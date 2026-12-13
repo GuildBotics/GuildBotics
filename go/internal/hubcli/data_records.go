@@ -101,7 +101,7 @@ func matchesRecord(pattern, relative string) bool {
 	return matched
 }
 
-func checkRecords(roots []string, upgrading bool) ([]recordEdit, error) {
+func checkRecords(language string, roots []string, upgrading bool) ([]recordEdit, error) {
 	var edits []recordEdit
 	for _, root := range roots {
 		err := walkRecords(root, func(file, relative string, info fs.DirEntry) error {
@@ -115,7 +115,7 @@ func checkRecords(roots []string, upgrading bool) ([]recordEdit, error) {
 			}
 			edit, err := checkRecord(root, file, relative, upgrading)
 			if err != nil {
-				return fmt.Errorf("%s: %w", file, err)
+				return base.RecordDecodeError(language, file, err)
 			}
 			if edit != nil {
 				edits = append(edits, recordEdit{file: file, data: edit})
@@ -214,7 +214,7 @@ func checkSharedSchema(raw jsontext.Value) error {
 	}
 	var version uint64
 	if err := json.Unmarshal(raw, &version); err != nil {
-		return fmt.Errorf("unsupported record schema: %w", err)
+		return fmt.Errorf("unsupported record schema: %s", base.DecodeReason("", err))
 	}
 	if version < 1 || version > base.SharedRecordSchemaVersion {
 		return fmt.Errorf("unsupported record schema %d", version)
@@ -241,7 +241,7 @@ func checkConfigRecord(raw []byte, ext string, object bool) error {
 		}
 		doc, err := config.ParseYAML(string(raw))
 		if err != nil {
-			return fmt.Errorf("invalid data file: %w", err)
+			return err
 		}
 		if fields, ok := doc.(map[string]any); ok {
 			if version, found := fields["schema_version"]; found {
@@ -264,7 +264,7 @@ func checkRecordLines(data []byte, read func([]byte) error) error {
 		number++
 		if len(bytes.TrimSpace(line)) != 0 {
 			if err := read(line); err != nil {
-				return fmt.Errorf("line %d: %w", number, err)
+				return base.LineDecodeError(number, err)
 			}
 		}
 	}

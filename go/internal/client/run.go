@@ -211,7 +211,10 @@ func (c commandConnection) finish(status int, body jsontext.Value) (string, erro
 	var result struct {
 		Output *string `json:"output"`
 	}
-	if err := json.Unmarshal(body, &result); err != nil || result.Output == nil {
+	if err := json.Unmarshal(body, &result); err != nil {
+		return "", base.ResponseDecodeError(c.language, "Hub command result", err)
+	}
+	if result.Output == nil {
 		return "", c.invalidOutput()
 	}
 	return *result.Output, nil

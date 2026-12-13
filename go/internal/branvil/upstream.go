@@ -124,7 +124,11 @@ func (a *App) upstreamUser(ctx context.Context, name string) (upstreamUser, erro
 		return upstreamUser{}, errConflictCode("no_account", "The GitHub credential of %s is not on this machine (backups do not carry it); set it again.", m.Name)
 	}
 	var c upstreamCredential
-	if json.Unmarshal([]byte(raw), &c) != nil || c.validate() != nil {
+	if err := json.Unmarshal([]byte(raw), &c); err != nil {
+		return upstreamUser{}, errConflictCode("no_account", "%s",
+			base.RecordDecodeError("", "GitHub credential for "+m.Name, err))
+	}
+	if c.validate() != nil {
 		return upstreamUser{}, errConflictCode("no_account", "The GitHub credential of %s is malformed.", m.Name)
 	}
 	token, err := a.upstream.github.token(ctx, c)

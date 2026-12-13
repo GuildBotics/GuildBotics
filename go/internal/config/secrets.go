@@ -154,16 +154,18 @@ type sealed struct {
 // and this version's JSON write it. A file that is there but invalid is an
 // error, never an empty index.
 func ReadSecretIndex(config string) ([]string, error) {
-	raw, present, err := base.ReadIfPresent(filepath.Join(config, "secrets.yml"))
+	path := filepath.Join(config, "secrets.yml")
+	raw, present, err := base.ReadIfPresent(path)
 	if err != nil || !present {
 		return []string{}, err
 	}
 	if !utf8.Valid(raw) {
-		return nil, errors.New("secret index unreadable")
+		reason := errors.New(base.T("", "runtime.decode.invalid_utf8"))
+		return nil, base.RecordDecodeError("", path, reason)
 	}
 	value, err := ParseYAML(string(raw))
 	if err != nil {
-		return nil, errors.New("secret index unreadable")
+		return nil, base.RecordDecodeError("", path, err)
 	}
 	index, ok := value.(map[string]any)
 	keys, listed := index["keys"].([]any)
@@ -185,13 +187,14 @@ func ReadSecretIndex(config string) ([]string, error) {
 // ReadStoreID reads the namespace of local's secrets.json without changing
 // it; false when there is no file.
 func ReadStoreID(local string) (string, bool, error) {
-	raw, present, err := base.ReadIfPresent(filepath.Join(local, "secrets.json"))
+	path := filepath.Join(local, "secrets.json")
+	raw, present, err := base.ReadIfPresent(path)
 	if err != nil || !present {
 		return "", false, err
 	}
 	value, err := base.ParseJSON(raw)
 	if err != nil {
-		return "", false, errors.New("secret namespace unreadable")
+		return "", false, base.RecordDecodeError("", path, err)
 	}
 	object, _ := value.(map[string]any)
 	id, _ := object["store_id"].(string)
@@ -235,7 +238,8 @@ func (s *SecretStore) load() (string, map[string]string, error) {
 	if err != nil {
 		return "", nil, err
 	}
-	raw, present, err := base.ReadIfPresent(filepath.Join(s.root, "local", "secrets.enc.json"))
+	path := filepath.Join(s.root, "local", "secrets.enc.json")
+	raw, present, err := base.ReadIfPresent(path)
 	if err != nil {
 		return "", nil, err
 	}
@@ -255,7 +259,7 @@ func (s *SecretStore) load() (string, map[string]string, error) {
 	defer clear(key)
 	nonce, ciphertext, err := decodeSealed(raw)
 	if err != nil {
-		return "", nil, err
+		return "", nil, base.RecordDecodeError("", path, err)
 	}
 	plain, err := gcm(key).Open(nil, nonce, ciphertext, secretsAAD(id))
 	if err != nil {
@@ -284,8 +288,8 @@ func CheckSealedSecrets(raw []byte) error {
 
 func decodeSealed(raw []byte) (nonce, ciphertext []byte, err error) {
 	var record sealed
-	if base.DecodeJSON(raw, &record, json.RejectUnknownMembers(true)) != nil {
-		return nil, nil, errors.New("encrypted secret file malformed")
+	if err := base.DecodeJSON(raw, &record, json.RejectUnknownMembers(true)); err != nil {
+		return nil, nil, err
 	}
 	if record.Version != 1 {
 		return nil, nil, errors.New("encrypted secret version unsupported")

@@ -310,7 +310,7 @@ func Restore(ctx context.Context, from, dataDir, gitPath string, out io.Writer) 
 	}
 	var m backupManifest
 	if err := json.Unmarshal(text, &m); err != nil {
-		return err
+		return base.RecordDecodeError("", filepath.Join(from, backupManifestName), err)
 	}
 	if m.Format != 1 || m.Service != "branvil" || m.SchemaVersion != store.SchemaVersion && m.SchemaVersion != store.RedbSchemaVersion {
 		return fmt.Errorf("unsupported Branvil backup format or schema (%d, %d)", m.Format, m.SchemaVersion)

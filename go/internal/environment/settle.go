@@ -3,6 +3,7 @@ package environment
 import (
 	"strconv"
 
+	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/vm"
 	"guildbotics/go/internal/wire"
 )
@@ -16,9 +17,14 @@ func finishCommand(ended vm.Ended, err error) (wire.CommandReplyJson, error) {
 		return wire.CommandReplyJson{}, err
 	}
 	var reply wire.CommandReplyJson
-	if wire.Read(ended.Reply, &reply) != nil {
+	if err := wire.Read(ended.Reply, &reply); err != nil {
+		code := strconv.Itoa(ended.Code)
+		if len(ended.Reply) != 0 {
+			return wire.CommandReplyJson{}, &vm.Failure{Key: base.ResponseDecodeKey,
+				Params: []string{"source", "command guest (exit " + code + ")", "reason", base.DecodeReason("", err)}}
+		}
 		return wire.CommandReplyJson{}, &vm.Failure{
-			Key: "intelligences.agent_environment.runtime.no_reply", Params: []string{"code", strconv.Itoa(ended.Code)},
+			Key: "intelligences.agent_environment.runtime.no_reply", Params: []string{"code", code},
 		}
 	}
 	return reply, nil

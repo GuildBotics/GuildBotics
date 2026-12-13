@@ -158,7 +158,7 @@ func (c *OwnerClient) issueGitCredential(ctx context.Context, origin string, dev
 		Password *string `json:"password"`
 	}
 	if err := json.UnmarshalRead(io.LimitReader(res.Body, 1<<20), &answer); err != nil {
-		return nil, invalidCodeHost()
+		return nil, base.ResponseDecodeError(c.language, "Hub POST /git-credentials", err)
 	}
 	if answer == nil {
 		return nil, nil
@@ -250,7 +250,8 @@ func codeHostOwner(ctx context.Context, client *http.Client, origin, token strin
 		if isTimeout(err) {
 			return "", unreachable(err)
 		}
-		return "", invalidCodeHost()
+		return "", base.ServiceDiagnostic(base.ServiceFailure, base.ResponseDecodeKey,
+			map[string]string{"source": "Branvil GET /api/v1/me", "reason": base.DecodeReason("", err)})
 	}
 	if answer.Kind != "owner" || answer.Name == "" || strings.ContainsAny(answer.Name, "\r\n") {
 		return "", nil

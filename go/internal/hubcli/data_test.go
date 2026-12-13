@@ -103,7 +103,9 @@ func TestHubDataChecksEveryRecordAndValidatesAllRootsBeforeUpgrading(t *testing.
 		{"bad.yml", "schema_version: 999\n", "unsupported record schema"},
 		{"bad.jsonl", `{"schema_version":4}` + "\n" + `{"schema_version":999}` + "\n", "line 2: unsupported record schema"},
 		{"torn.jsonl", "{}\ntorn row\n", "line 2:"},
-		{"bad.yaml", "a: [\n", "invalid data file"},
+		{"bad.yaml", "a: [\n", "Invalid YAML"},
+		{"wrong-schema.json", `{"schema_version":[1]}`, "Go uint64"},
+		{"syntax.json", "{@", "Invalid JSON syntax near byte"},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			env := cliTestEnv(t).With("LANGUAGE", "en")
@@ -144,6 +146,25 @@ func TestHubDataChecksEveryRecordAndValidatesAllRootsBeforeUpgrading(t *testing.
 				t.Errorf("schema was not updated: %q, %v", raw, err)
 			}
 		})
+	}
+}
+
+func TestHubDataUpgradeReportsAnIdentityThatIsNotAMapping(t *testing.T) {
+	t.Parallel()
+	env := cliTestEnv(t).With("LANGUAGE", "en")
+	root := filepath.Join(env.Home, "archive")
+	identity := filepath.Join(root, "0", ".guildbotics", "config", "team", "members", "mira", "identity.yml")
+	writeFixture(t, identity, "- fixture\n", 0o600)
+	if err := writeBackupManifest(root, []string{filepath.Join(env.Home, "identity")}); err != nil {
+		t.Fatal(err)
+	}
+	cmd := basetest.Command(t, "guildbotics", env, "server", "hub-data", "upgrade", "--data-dir", root)
+	out, err := cmd.CombinedOutput()
+	if err == nil || !strings.Contains(string(out), identity) || !strings.Contains(string(out), "expected a YAML mapping") {
+		t.Fatalf("upgrade: %v %s", err, out)
+	}
+	if data, err := os.ReadFile(identity); err != nil || string(data) != "- fixture\n" {
+		t.Errorf("identity changed after a refused upgrade: %q %v", data, err)
 	}
 }
 
@@ -219,7 +240,7 @@ func TestHubDataBackupCallsTheRunningHubAndCopiesAllRegisteredRoots(t *testing.T
 	if requested != filepath.Join(archive, backupCodeHost) {
 		t.Fatalf("backup requested at %q", requested)
 	}
-	copies, err := archivedRoots(archive)
+	copies, err := archivedRoots("en", archive)
 	if err != nil || !slices.Equal(copies.Locations, []string{identity, first, second}) {
 		t.Fatalf("copied roots %+v: %v", copies, err)
 	}

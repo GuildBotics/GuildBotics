@@ -83,7 +83,7 @@ func TestTheLockNamesItsHolderAndRefusesASecondOne(t *testing.T) {
 
 func TestAHeldLockWithAnInvalidRecordIsAnError(t *testing.T) {
 	t.Parallel()
-	for _, record := range []string{"", " not json", ` {"pid":0,"port":8765}`, ` {"pid":1,"port":0}`, ` {"pid":1,"port":65536}`} {
+	for _, record := range []string{` {"pid":0,"port":8765}`, ` {"pid":1,"port":0}`, ` {"pid":1,"port":65536}`} {
 		data := t.TempDir()
 		held, err := HoldLock(data, 8765, "en")
 		if err != nil {
@@ -101,5 +101,23 @@ func TestAHeldLockWithAnInvalidRecordIsAnError(t *testing.T) {
 			}
 		}
 		held.Release()
+	}
+}
+
+func TestAHeldLockWithMissingMetadataNamesTheFileAndField(t *testing.T) {
+	t.Parallel()
+	data := t.TempDir()
+	held, err := HoldLock(data, 8765, "en")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Release()
+	if err := writeRecord(held.File(), []byte(` {"pid":1}`)); err != nil {
+		t.Fatal(err)
+	}
+	running, err := Running(data, "en")
+	if running != nil || err == nil || !strings.Contains(err.Error(), filepath.Join(data, LockFile)) ||
+		!strings.Contains(err.Error(), "missing field `port`") {
+		t.Fatalf("running: %v, %v", running, err)
 	}
 }

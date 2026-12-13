@@ -49,9 +49,15 @@ func TestHostConversationWritesAndRotatesOnlyItsBoundWork(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer reply.Body.Close()
-		var payload struct{ Result map[string]any }
+		var payload struct {
+			Result map[string]any
+			Error  struct{ Message string }
+		}
 		if err := json.UnmarshalRead(reply.Body, &payload, json.MatchCaseInsensitiveNames(true)); err != nil {
 			t.Fatal(err)
+		}
+		if payload.Result == nil {
+			return reply.StatusCode, map[string]any{"message": payload.Error.Message}
 		}
 		return reply.StatusCode, payload.Result
 	}
@@ -94,6 +100,19 @@ func TestHostConversationWritesAndRotatesOnlyItsBoundWork(t *testing.T) {
 	raw, err := os.ReadFile(files[0])
 	if err != nil || !strings.Contains(string(raw), `"version":1`) {
 		t.Fatal("missing persisted conversation version")
+	}
+	if err := os.WriteFile(files[0], []byte("["), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	key["work_identity"] = "ticket-a"
+	code, failure := call("resolve", map[string]any{"key": key, "policy": "auto"})
+	message := stringField(failure, "message")
+	if code == 200 || !strings.Contains(message, files[0]) || !strings.Contains(message, "Go map") {
+		t.Fatalf("conversation decode failure: %d %s", code, message)
+	}
+	if _, found, err := ProviderSessionID(root, "mira", "codex", "ticket", "ticket-a"); found || err == nil ||
+		!strings.Contains(err.Error(), files[0]) || !strings.Contains(err.Error(), "Go map") {
+		t.Fatalf("provider session decode failure: found=%t, err=%v", found, err)
 	}
 }
 

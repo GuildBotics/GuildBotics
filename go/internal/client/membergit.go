@@ -321,8 +321,8 @@ func (c *OwnerClient) runGit(ctx context.Context, request protocol.MemberRequest
 	}
 	var known []string
 	raw, _ := json.Marshal(answer["known"])
-	if json.Unmarshal(raw, &known) != nil {
-		return none, c.invalidResponse()
+	if err := json.Unmarshal(raw, &known); err != nil {
+		return none, base.ResponseDecodeError(c.language, "Hub member Git known commits", err)
 	}
 	if err := os.MkdirAll(filepath.Join(data, "run"), 0o700); err != nil {
 		return none, err
@@ -416,8 +416,11 @@ func (c *OwnerClient) phase(ctx context.Context, request *protocol.MemberRequest
 	reader := bufio.NewReader(res.Body)
 	line, err := protocol.ReadMemberLine(reader, protocol.MaxMemberResult)
 	var result protocol.MemberResult
-	if err != nil || json.Unmarshal(line, &result) != nil {
+	if err != nil {
 		return nil, c.invalidResponse()
+	}
+	if err := json.Unmarshal(line, &result); err != nil {
+		return nil, base.ResponseDecodeError(c.language, "Hub POST /member/git", err)
 	}
 	if result.ExitCode != 0 {
 		return nil, errors.New(strings.TrimRight(result.Stderr, " \t\r\n"))
@@ -425,7 +428,10 @@ func (c *OwnerClient) phase(ctx context.Context, request *protocol.MemberRequest
 	size := 0
 	if value, exists := result.Metadata["size"]; exists {
 		raw, _ := json.Marshal(value)
-		if json.Unmarshal(raw, &size) != nil || size < 0 || size > protocol.MaxMemberBundle || download == "" && size > 0 {
+		if err := json.Unmarshal(raw, &size); err != nil {
+			return nil, base.ResponseDecodeError(c.language, "Hub member Git metadata.size", err)
+		}
+		if size < 0 || size > protocol.MaxMemberBundle || download == "" && size > 0 {
 			return nil, c.invalidResponse()
 		}
 	}
@@ -448,8 +454,8 @@ func (c *OwnerClient) phase(ctx context.Context, request *protocol.MemberRequest
 		return nil, c.invalidResponse()
 	}
 	var answer map[string]any
-	if json.Unmarshal([]byte(result.Stdout), &answer) != nil {
-		return nil, c.invalidResponse()
+	if err := json.Unmarshal([]byte(result.Stdout), &answer); err != nil {
+		return nil, base.ResponseDecodeError(c.language, "Hub member Git result", err)
 	}
 	return answer, nil
 }

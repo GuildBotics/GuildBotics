@@ -338,7 +338,7 @@ func (c *OwnerClient) plan(ctx context.Context, request protocol.MemberRequest) 
 		Result *protocol.MemberResult `json:"result"`
 	}
 	if err := json.Unmarshal(data, &wire); err != nil {
-		return result, nil, member.Refusal("cli.member.client.invalid_response")
+		return result, nil, base.ResponseDecodeError(c.language, "Hub POST /member/plan", err)
 	}
 	if wire.Result != nil {
 		return *wire.Result, nil, nil
@@ -358,13 +358,22 @@ func (c *OwnerClient) exchange(ctx context.Context, path, kind string, data []by
 	}
 	reader := bufio.NewReader(res.Body)
 	line, err := protocol.ReadMemberLine(reader, protocol.MaxMemberResult)
-	if err != nil || json.Unmarshal(line, &result) != nil {
+	if err != nil {
 		return result, nil, member.Refusal("cli.member.client.invalid_response")
+	}
+	if err := json.Unmarshal(line, &result); err != nil {
+		return result, nil, base.ResponseDecodeError(c.language, "Hub POST "+path, err)
 	}
 	size := 0
 	if value, exists := result.Metadata["size"]; exists {
 		encoded, err := json.Marshal(value)
-		if err != nil || json.Unmarshal(encoded, &size) != nil || size < 0 || size > limit {
+		if err != nil {
+			return result, nil, err
+		}
+		if err := json.Unmarshal(encoded, &size); err != nil {
+			return result, nil, base.ResponseDecodeError(c.language, "Hub POST "+path+" metadata.size", err)
+		}
+		if size < 0 || size > limit {
 			return result, nil, member.Refusal("cli.member.client.invalid_response")
 		}
 	}
@@ -384,7 +393,10 @@ func (c *OwnerClient) saveDownload(reply *protocol.MemberResult, content []byte,
 		Destination string   `json:"destination"`
 		Attachment  []string `json:"attachment"`
 	}
-	if err := json.Unmarshal(meta, &download); err != nil || download.Destination == "" {
+	if err := json.Unmarshal(meta, &download); err != nil {
+		return base.ResponseDecodeError(c.language, "Hub member download metadata", err)
+	}
+	if download.Destination == "" {
 		return member.Refusal("cli.member.client.invalid_response")
 	}
 	destination, err := callerPath(download.Destination, base.UserHome(env.Lookup), env.Cwd)
@@ -393,7 +405,7 @@ func (c *OwnerClient) saveDownload(reply *protocol.MemberResult, content []byte,
 	}
 	payload := map[string]any{}
 	if err := json.Unmarshal([]byte(reply.Stdout), &payload); err != nil {
-		return err
+		return base.ResponseDecodeError(c.language, "Hub member download result", err)
 	}
 	r := bytes.NewReader(content)
 	var files []string

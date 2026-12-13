@@ -12,6 +12,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 	"guildbotics/go/internal/base"
+	"guildbotics/go/internal/config"
 )
 
 type Settings struct {
@@ -35,13 +36,17 @@ func ReadSettings(workspace string) (Settings, error) {
 	decoder := yaml.NewDecoder(bytes.NewReader(data))
 	decoder.KnownFields(true)
 	if !utf8.Valid(data) {
-		return settings, errors.New("invalid UTF-8 in service settings")
+		reason := errors.New(base.T("", "runtime.decode.invalid_utf8"))
+		return settings, base.RecordDecodeError("", path, reason)
 	}
 	if err := decoder.Decode(&settings); err != nil {
-		return settings, err
+		return settings, base.RecordDecodeError("", path, config.YAMLDecodeError(string(data), err))
 	}
 	var extra any
 	if err := decoder.Decode(&extra); err != io.EOF {
+		if err != nil {
+			return settings, base.RecordDecodeError("", path, config.YAMLDecodeError(string(data), err))
+		}
 		return settings, errors.New("expected one service settings document")
 	}
 	return settings, settings.validate()

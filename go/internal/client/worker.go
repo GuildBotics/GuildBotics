@@ -603,7 +603,11 @@ func (w *Worker) offered(ctx context.Context, relay *memberrun.Relay, incoming <
 	if packet, ok = <-incoming; !ok {
 		return errors.New("member result was not acknowledged")
 	}
-	if control, payload, err := memberrun.Decode(packet); err != nil || control.Kind != memberrun.ControlFinished || len(payload) > 0 {
+	control, payload, err := memberrun.Decode(packet)
+	if err != nil {
+		return base.ResponseDecodeError(language, "Hub member result acknowledgement", err)
+	}
+	if control.Kind != memberrun.ControlFinished || len(payload) > 0 {
 		return errors.New("member result was not acknowledged")
 	}
 	return nil

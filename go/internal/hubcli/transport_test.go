@@ -220,6 +220,25 @@ func TestCLIResumeAndCancelDoNotReadWorkspaceOrStdin(t *testing.T) {
 	}
 }
 
+func TestCLIResumeReportsTheCommandResultDecodeFailure(t *testing.T) {
+	t.Parallel()
+	p := newCLIPeer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/commands/runs/fixture.1" {
+			t.Errorf("unexpected receipt request: %s %s", r.Method, r.URL.Path)
+		}
+		io.WriteString(w, `{"state":"finished","status":200,"result":{"output":42}}`)
+	})
+	cmd := basetest.Command(t, "guildbotics", p.env, "run", "--resume", "fixture.1")
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	exit, ok := err.(*exec.ExitError)
+	if !ok || exit.ExitCode() != 1 || len(out) != 0 ||
+		!strings.Contains(stderr.String(), "Hub command result") || !strings.Contains(stderr.String(), "Go string") {
+		t.Fatalf("resume: %v stdout %q stderr %q", err, out, stderr.String())
+	}
+}
+
 func TestCLIServiceWritesOnlyOneRequestAndPreservesServerRefusals(t *testing.T) {
 	t.Parallel()
 	for _, test := range []struct {

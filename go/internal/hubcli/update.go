@@ -207,7 +207,10 @@ func (h *hubUpdater) cli(ctx context.Context, value any, args ...string) error {
 	if err != nil {
 		return err
 	}
-	return json.Unmarshal([]byte(result), value)
+	if err := json.Unmarshal([]byte(result), value); err != nil {
+		return base.ResponseDecodeError("", "GuildBotics "+strings.Join(args, " "), err)
+	}
+	return nil
 }
 
 func (h *hubUpdater) activeSource(ctx context.Context) (string, error) {
@@ -348,7 +351,10 @@ func (h *hubUpdater) restoreService(ctx context.Context) error {
 	var before struct {
 		Running *bool `json:"service_running"`
 	}
-	if err := base.DecodeJSON(raw, &before); err != nil || before.Running == nil {
+	if err := base.DecodeJSON(raw, &before); err != nil {
+		return base.RecordDecodeError("", path, err)
+	}
+	if before.Running == nil {
 		return errors.New("Invalid previous service state")
 	}
 	var active serviceState

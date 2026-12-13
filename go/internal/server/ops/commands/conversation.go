@@ -49,7 +49,7 @@ func (t *turns) conversation(call string, args jsontext.Value) (any, *host.CallE
 	if found {
 		previous, err = readConversation(data)
 		if err != nil {
-			return nil, t.recordError("host_conversation_unavailable")
+			return nil, host.Refused(base.RecordDecodeError(t.lang, path, err).Error())
 		}
 	}
 	now := t.started.setting.now().UTC()
@@ -181,7 +181,7 @@ func ProviderSessionID(workspace, person, adapter, kind, identity string) (id st
 	}
 	record, err := readConversation(data)
 	if err != nil {
-		return "", false, err
+		return "", false, base.RecordDecodeError("", path, err)
 	}
 	id, found = record["provider_session_id"].(string)
 	return id, found, nil

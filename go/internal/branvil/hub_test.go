@@ -33,6 +33,7 @@ func TestHubOriginIsBoundToItsLocalServer(t *testing.T) {
 func TestHubReadsOnlyItsLocalServerAndOmitsRemoteErrorBodies(t *testing.T) {
 	t.Parallel()
 	one, two := strings.Repeat("1", 40), strings.Repeat("2", 40)
+	broken := strings.Repeat("3", 40)
 	const credential = "owner-fixture"
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer "+credential {
@@ -44,6 +45,8 @@ func TestHubReadsOnlyItsLocalServerAndOmitsRemoteErrorBodies(t *testing.T) {
 			t.Errorf("wrong repository path: %s", r.URL.EscapedPath())
 		}
 		switch {
+		case strings.HasSuffix(r.URL.Path, "/releases") && r.URL.Query().Get("since") == broken:
+			_, _ = w.Write([]byte(`{"since_on_main":"fixture-private-value"}`))
 		case strings.HasSuffix(r.URL.Path, "/releases"):
 			fmt.Fprintf(w, `{"releases":[{"name":"v1","sha":%q}],"since_on_main":true}`, one)
 		case strings.HasSuffix(r.URL.Path, "/verification/commits") && r.URL.Query().Get("cursor") == "":
@@ -61,6 +64,11 @@ func TestHubReadsOnlyItsLocalServerAndOmitsRemoteErrorBodies(t *testing.T) {
 	got, err := branvil.HubReleases(t.Context(), s.URL, credential, "", origin, two)
 	if err != nil || !got.SinceOnMain || len(got.Releases) != 1 || got.Releases[0].SHA != one {
 		t.Fatalf("releases: %+v, %v", got, err)
+	}
+	if _, err := branvil.HubReleases(t.Context(), s.URL, credential, "", origin, broken); err == nil ||
+		!strings.Contains(err.Error(), "/releases") || !strings.Contains(err.Error(), "bool") ||
+		strings.Contains(err.Error(), "fixture-private-value") {
+		t.Errorf("invalid releases response: %v", err)
 	}
 	if err := branvil.HubRequireVerified(t.Context(), s.URL, credential, origin, one); err != nil {
 		t.Error(err)

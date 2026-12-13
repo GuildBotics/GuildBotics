@@ -53,6 +53,7 @@ const (
 	slackAlreadyReacted
 	slackMissingScope
 	slackMissingCredential
+	slackInvalidJSON
 )
 
 // slackError is how a call failed. It holds only a classification and the
@@ -61,6 +62,7 @@ type slackError struct {
 	kind             slackErrorKind
 	code             string
 	needed, provided string
+	source, reason   string
 }
 
 func (e *slackError) Error() string { return "slack: " + e.code }
@@ -72,6 +74,9 @@ func (e *slackError) port() error {
 		return base.ErrServiceUnavailable
 	case slackInvalidResult:
 		return base.ErrServiceInvalidResult
+	case slackInvalidJSON:
+		return base.ServiceDiagnostic(base.ServiceFailure, base.ResponseDecodeKey,
+			map[string]string{"source": e.source, "reason": e.reason})
 	case slackThreadMissing:
 		return base.ErrServiceNotFound
 	case slackMissingCredential:
@@ -87,6 +92,8 @@ func (e *slackError) port() error {
 // check of the member's token named tokenName.
 func (e *slackError) credentialError(member, tokenName string) (string, map[string]string) {
 	switch e.kind {
+	case slackInvalidJSON:
+		return base.ResponseDecodeKey, map[string]string{"source": e.source, "reason": e.reason}
 	case slackAuth:
 		return "integrations.slack.chat_service.authentication_failed",
 			map[string]string{"member": member, "code": e.code, "name": tokenName}
@@ -152,7 +159,7 @@ func (a slackAPI) postPayload(ctx context.Context, method, token string, fields 
 	}
 	payload, err := base.ParseJSON(body)
 	if err != nil {
-		return nil, &slackError{kind: slackInvalidResult}
+		return nil, &slackError{kind: slackInvalidJSON, source: "Slack " + method, reason: base.DecodeReason("", err)}
 	}
 	return payload, nil
 }

@@ -80,7 +80,8 @@ func TestNamesAreNoMembersAndFailuresNeverFallBackToPlainText(t *testing.T) {
 	if err := os.WriteFile(sealed, []byte("{}"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := vault.Get("account_github_0f1e"); err == nil || !strings.Contains(err.Error(), "malformed") {
+	if _, _, err := vault.Get("account_github_0f1e"); err == nil || !strings.Contains(err.Error(), sealed) ||
+		!strings.Contains(err.Error(), "missing field `version`") {
 		t.Errorf("corrupted: %v", err)
 	}
 	if vault.Set("webhook_1a2b", "secret-2") == nil {

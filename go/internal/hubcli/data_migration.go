@@ -227,9 +227,12 @@ func upgradeIdentity(root string, device config.DeviceKey) error {
 				continue
 			}
 			value, err := config.ParseYAML(string(raw))
+			if err != nil {
+				return base.RecordDecodeError("", file, err)
+			}
 			fields, ok := value.(map[string]any)
-			if err != nil || !ok {
-				return fmt.Errorf("invalid data file: %s", file)
+			if !ok {
+				return errors.New(base.T("", "runtime.decode.record_yaml_mapping", "source", file))
 			}
 			for _, suffix := range []string{"BRANVIL_TOKEN", "BRANVIL_TOKEN_ID"} {
 				keys = append(keys, config.PersonSecretName(member.Name(), suffix))

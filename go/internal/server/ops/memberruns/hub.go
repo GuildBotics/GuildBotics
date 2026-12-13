@@ -230,7 +230,7 @@ func Open(file string, log *slog.Logger) (*Hub, error) {
 	if found {
 		var saved map[string]location
 		if err := base.DecodeJSON(data, &saved); err != nil {
-			return nil, err
+			return nil, base.RecordDecodeError("", file, err)
 		}
 		for key, place := range saved {
 			locations[key] = &place

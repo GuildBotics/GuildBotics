@@ -1,9 +1,28 @@
 package branvil
 
 import (
+	"net/http"
 	"strings"
 	"testing"
+
+	"guildbotics/go/internal/base/basetest"
 )
+
+func TestGitHubReadIdentifiesAnInvalidResponse(t *testing.T) {
+	t.Parallel()
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /repos/acme/demo/pulls/1", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"number":"fixture-private-value"}`))
+	})
+	g := newGitHub(GitHubConfig{APIURL: "http://github.test"})
+	g.http = basetest.ServeInMemory(t, mux)
+	var pull githubPull
+	err := g.get(t.Context(), upstreamUser{member: "fixture", token: "fixture"}, "/repos/acme/demo/pulls/1", &pull)
+	if err == nil || !strings.Contains(err.Error(), "GitHub") || !strings.Contains(err.Error(), "uint64") ||
+		strings.Contains(err.Error(), "fixture-private-value") {
+		t.Fatalf("GitHub pull response: %v", err)
+	}
+}
 
 func TestGitHubRepositoryNamesAndReferenceEncoding(t *testing.T) {
 	t.Parallel()

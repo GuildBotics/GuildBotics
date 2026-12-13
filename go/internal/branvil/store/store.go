@@ -65,7 +65,7 @@ func (r *Reader) CheckRows(table Table, check func(key, value []byte) error) err
 			return fmt.Errorf("%s key %x: unexpected nested bucket", table, key)
 		}
 		if err := check(key, value); err != nil {
-			return fmt.Errorf("%s key %x: %w", table, key, err)
+			return fmt.Errorf("%s key %x: %s", table, key, base.DecodeReason("", err))
 		}
 		return nil
 	})
@@ -303,7 +303,7 @@ func open(path string, readConcurrency int, create bool) (*Store, error) {
 		found, err := w.Get(Meta, versionKey(), &version)
 		switch {
 		case err != nil:
-			return fmt.Errorf("%s key %x: %w", Meta, versionKey(), err)
+			return fmt.Errorf("%s key %x: %s", Meta, versionKey(), base.DecodeReason("", err))
 		case !found && create:
 			return w.Put(Meta, versionKey(), uint64(SchemaVersion))
 		case !found:

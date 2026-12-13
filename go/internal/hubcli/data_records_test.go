@@ -42,7 +42,9 @@ func TestHubDataUpgradesOldCheckoutRecords(t *testing.T) {
 	}
 	launch("check", first, "schema_version")
 	writeFixture(t, second, `{"repository":false}`, 0o600)
-	launch("upgrade", second, "repository")
+	launch("upgrade", second, "Go string")
+	writeFixture(t, second, `{@"synthetic-marker"}`, 0o600)
+	launch("upgrade", second, "Invalid JSON syntax near byte")
 	if data, err := os.ReadFile(first); err != nil || string(data) != old {
 		t.Fatalf("upgrade changed the first root despite the invalid second root: %v", err)
 	}
@@ -86,18 +88,45 @@ func TestHubDataChecksSavedRecordKinds(t *testing.T) {
 		t.Fatalf("obsolete grant files prevented checking the archive: %v\n%s", err, out)
 	}
 
+	t.Run("localized", func(t *testing.T) {
+		const chat = "local/services/chat/channel.jsonl"
+		const firstMessage = `{"message_id":"message","occurred_at":"2026-12-13T00:00:00Z"}` + "\n"
+		const invalidReaction = firstMessage + `{"message_id":false,"reaction":"ack"}` + "\n"
+		const invalidTimestamp = firstMessage + `{"message_id":"second","occurred_at":"fixture-invalid-time"}` + "\n"
+		for _, fixture := range []struct{ file, data, language, reason string }{
+			{"local/secrets.json", "{", "ja", "JSON が途中で終わっています"},
+			{"config/settings.jsonl", "{}\n{@\n", "ja", "2 行目: JSON の"},
+			{chat, invalidReaction, "en", "line 2: Expected message_id to be a string"},
+			{chat, invalidTimestamp, "en", "line 2: Expected occurred_at to be an RFC3339 timestamp"},
+			{chat, invalidReaction, "ja", "2 行目: message_id は文字列である必要があります"},
+			{chat, invalidTimestamp, "ja", "2 行目: occurred_at は RFC3339 形式の日時である必要があります"},
+		} {
+			record := filepath.Join(root, filepath.FromSlash(fixture.file))
+			writeFixture(t, record, fixture.data, 0o600)
+			out, err := basetest.Command(t, "guildbotics", env.With("LANGUAGE", fixture.language),
+				"server", "hub-data", "check", "--data-dir", archive).CombinedOutput()
+			if err == nil || !strings.Contains(string(out), fixture.reason) || strings.Count(string(out), record) != 1 ||
+				strings.Contains(string(out), "fixture-invalid-time") {
+				t.Errorf("check did not safely localize %s (%s): %v\n%s", fixture.file, fixture.language, err, out)
+			}
+			if err := os.Remove(record); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+
 	cases := []struct{ file, data, reason string }{
 		{"local/member_git/member/checkouts/record.json", "null", "invalid type"},
 		{"local/member_git/member/runner-checkouts/slot/record.json", "null", "invalid type"},
 		{"local/service.yml", "routine_interval_minutes: 0", "invalid service settings values"},
 		{"local/agent-runtime/conversations/member/adapter/work.json", `{"version":2}`, "conversation record version"},
-		{"local/services/chat/channel.jsonl", `{"message_id":"message"}` + "\n", "line 1: invalid chat"},
+		{"local/services/chat/channel.jsonl", `{"message_id":"message","occurred_at":"2026-12-13T00:00:00Z"}` + "\n{@\n", "line 2: Invalid JSON syntax near byte"},
 		{"local/chat-receivers/record.json", "{}", "requires state and checked_at"},
 		{"local/chat-cache/local/member/threads/channel/thread.json", "null", "record object"},
 		{"local/run/interactive_trace_state.json", "{}", "interactive sessions object"},
 		{"local/secrets.json", "{}", "missing store_id"},
 		{"config/secrets.yml", "{}", "must contain only keys"},
-		{"local/secrets.enc.json", "{}", "encrypted secret file malformed"},
+		{"local/secrets.enc.json", "{}", "missing field `version`"},
 		{"local/debug.env", "\xff", "invalid UTF-8"},
 		{"state/task-runs/example/result.json", "{}", "run_id"},
 		{"state/schema.json", `{"schema_version":0}`, "unsupported record schema"},
@@ -186,5 +215,16 @@ func TestHubDataChecksEveryBranvilTable(t *testing.T) {
 				return err
 			})
 		})
+	}
+
+	key := store.Key{}.S("schema_version")
+	const badVersion = "synthetic-private-version"
+	mutate(t, func(w *store.Writer) error {
+		return w.PutRaw(store.Meta, key, []byte(`"`+badVersion+`"`))
+	})
+	out, err := basetest.Command(t, "guildbotics", env, "server", "hub-data", "check", "--data-dir", archive).CombinedOutput()
+	if err == nil || !strings.Contains(string(out), fmt.Sprintf("%x", key)) ||
+		!strings.Contains(string(out), "Go uint64") || strings.Contains(string(out), badVersion) {
+		t.Fatalf("check did not safely diagnose metadata: %v\n%s", err, out)
 	}
 }

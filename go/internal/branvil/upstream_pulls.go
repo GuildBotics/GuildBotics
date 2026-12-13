@@ -49,7 +49,8 @@ func publication(p *Pull) (*publishedPull, error) {
 	}
 	var x publishedPull
 	if err := json.Unmarshal(*p.Upstream, &x); err != nil {
-		return nil, errInternal("invalid upstream pull record")
+		return nil, newError(http.StatusInternalServerError, "internal",
+			base.RecordDecodeError("", fmt.Sprint("Branvil pull ", p.Repo, "#", p.Number, " upstream publication"), err).Error())
 	}
 	if x.CheckHistory == nil {
 		x.CheckHistory = make(map[string]map[string]HostCheck)

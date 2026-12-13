@@ -204,7 +204,7 @@ func githubFailure(resp *http.Response, token string) error {
 
 func githubDecode(body []byte, out any) error {
 	if err := json.Unmarshal(body, out); err != nil {
-		return &githubError{0, "GitHub sent an invalid JSON response."}
+		return &githubError{0, base.ResponseDecodeError("", "GitHub", err).Error()}
 	}
 	return nil
 }

@@ -138,6 +138,14 @@ func (w *Workspace) save(slot string, record checkout) error {
 	return nil
 }
 
+func (w *Workspace) readCheckout(path string, data []byte) (checkout, error) {
+	record, err := readCheckout(data)
+	if err != nil {
+		return record, capability.Refusal(base.RecordDecodeKey, "source", path, "reason", base.DecodeReason(w.Language, err))
+	}
+	return record, nil
+}
+
 func (w *Workspace) records() (map[string]checkout, error) {
 	root := w.checkoutRecords()
 	if err := os.MkdirAll(root, 0o700); err != nil {
@@ -156,12 +164,13 @@ func (w *Workspace) records() (map[string]checkout, error) {
 		if err := object(slot[:min(len(slot), 40)]); err != nil {
 			return nil, err
 		}
-		data, err := os.ReadFile(filepath.Join(root, entry.Name()))
+		path := filepath.Join(root, entry.Name())
+		data, err := os.ReadFile(path)
 		if err != nil {
 			return nil, failure("git_failed")
 		}
-		if records[slot], err = readCheckout(data); err != nil {
-			return nil, failure("path")
+		if records[slot], err = w.readCheckout(path, data); err != nil {
+			return nil, err
 		}
 	}
 	return records, nil
@@ -264,16 +273,17 @@ func (w *Workspace) assignment(ctx context.Context, p string) (*checkout, error)
 	if path.Base(common.Text()) != ".git" || path.Dir(place) != clones {
 		return nil, nil
 	}
-	data, found, err := base.ReadIfPresent(w.recordPath(path.Base(place)))
+	recordPath := w.recordPath(path.Base(place))
+	data, found, err := base.ReadIfPresent(recordPath)
 	if err != nil {
 		return nil, failure("git_failed")
 	}
 	if !found {
 		return nil, nil
 	}
-	record, err := readCheckout(data)
+	record, err := w.readCheckout(recordPath, data)
 	if err != nil {
-		return nil, failure("path")
+		return nil, err
 	}
 	owner, err := w.owner()
 	if err != nil {

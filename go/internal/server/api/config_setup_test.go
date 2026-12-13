@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/json/v2"
 	"errors"
+	"fmt"
 	"maps"
 	"mime/multipart"
 	"net/http"
@@ -975,9 +976,11 @@ func TestConfigServiceSettingsMergeAndPreserveLegacyRecordsOnRefusal(t *testing.
 		t.Fatalf("saved settings %v", saved)
 	}
 	wantConfigCode(t, f.result(t, "PATCH", path, map[string]any{"routine": false}, 422), "validation_error")
-	replaceFixtureFile(t, file, "unknown: true\n")
+	const unknownSettings = "synthetic_private_field: true\n"
+	replaceFixtureFile(t, file, unknownSettings)
 	refused := f.request(t, "PATCH", path, map[string]any{}, 400, "X-GuildBotics-Language", "ja").JSON(t)
-	if refused["context"].(map[string]any)["path"] != file || string(fileBytes(t, file)) != "unknown: true\n" {
+	if refused["context"].(map[string]any)["path"] != file || string(fileBytes(t, file)) != unknownSettings ||
+		strings.Contains(fmt.Sprint(refused), "synthetic_private_field") {
 		t.Fatalf("invalid service file %v", refused)
 	}
 	wantConfigCode(t, refused, "service_settings_invalid")

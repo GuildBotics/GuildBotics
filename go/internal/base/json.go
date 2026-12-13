@@ -140,7 +140,7 @@ func parseNumber(text string) (any, error) {
 	}
 	f, err := strconv.ParseFloat(text, 64)
 	if err != nil {
-		return nil, fmt.Errorf("number out of range: %s", text)
+		return nil, fmt.Errorf("number out of range: %s: %w", text, strconv.ErrRange)
 	}
 	return f, nil
 }

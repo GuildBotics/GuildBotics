@@ -151,11 +151,12 @@ func (a *API) call(ctx context.Context, r request, out any) (int, error) {
 		return resp.StatusCode, nil
 	}
 	data, err := io.ReadAll(resp.Body)
-	if err == nil {
-		err = base.DecodeJSON(data, out)
-	}
 	if err != nil {
 		return 0, unreachable(err)
+	}
+	if err := base.DecodeJSON(data, out); err != nil {
+		path, _, _ := strings.Cut(r.path, "?")
+		return 0, base.ResponseDecodeError("", "Hub "+r.method+" "+path, err)
 	}
 	return resp.StatusCode, nil
 }
@@ -389,13 +390,13 @@ func (a *API) claim(ctx context.Context, report *ci.RunnerReport) (*work, error)
 	if _, isMember := members["work"]; isMember {
 		var claimed ci.ClaimedWork
 		if err := json.Unmarshal(body, &claimed); err != nil {
-			return nil, err
+			return nil, base.ResponseDecodeError("", "Hub POST /runner/claim", err)
 		}
 		return &work{member: &claimed}, nil
 	}
 	var claim Claim
 	if err := base.DecodeJSON(body, &claim); err != nil {
-		return nil, err
+		return nil, base.ResponseDecodeError("", "Hub POST /runner/claim", err)
 	}
 	return &work{attempt: &claim}, nil
 }

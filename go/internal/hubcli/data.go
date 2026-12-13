@@ -77,7 +77,7 @@ func (e cliEntry) hubData(ctx context.Context, action string, cmd hubDataArgumen
 	}
 	if action == "reindex" {
 		if archive != "" {
-			if _, err := archivedRoots(archive); err != nil {
+			if _, err := archivedRoots(e.language, archive); err != nil {
 				return err
 			}
 		}
@@ -85,14 +85,14 @@ func (e cliEntry) hubData(ctx context.Context, action string, cmd hubDataArgumen
 	}
 	var roots dataRoots
 	if archive != "" {
-		roots, err = archivedRoots(archive)
+		roots, err = archivedRoots(e.language, archive)
 	} else {
 		roots, err = liveRoots(data)
 	}
 	if err != nil {
 		return err
 	}
-	localEdits, err := checkRecords(roots.Files, action == "upgrade")
+	localEdits, err := checkRecords(e.language, roots.Files, action == "upgrade")
 	if err != nil {
 		return err
 	}
@@ -120,7 +120,7 @@ func (e cliEntry) hubData(ctx context.Context, action string, cmd hubDataArgumen
 		if err := replaceRecords(localEdits); err != nil {
 			return err
 		}
-		if _, err := checkRecords(roots.Files, false); err != nil {
+		if _, err := checkRecords(e.language, roots.Files, false); err != nil {
 			return err
 		}
 	}
@@ -158,7 +158,7 @@ func (e cliEntry) backup(ctx context.Context, data, to string, excludeCI bool) e
 }
 
 func (e cliEntry) restore(ctx context.Context, from, to string) error {
-	roots, err := archivedRoots(from)
+	roots, err := archivedRoots(e.language, from)
 	if err != nil {
 		return err
 	}
@@ -185,7 +185,7 @@ func (e cliEntry) restore(ctx context.Context, from, to string) error {
 			return err
 		}
 	}
-	localEdits, err := checkRecords(files, true)
+	localEdits, err := checkRecords(e.language, files, true)
 	if err != nil {
 		return err
 	}
@@ -246,8 +246,9 @@ func liveRoots(data string) (dataRoots, error) {
 	return dataRoots{Files: roots, Locations: roots}, nil
 }
 
-func archivedRoots(archive string) (dataRoots, error) {
-	raw, found, err := base.ReadHostFileIfPresent(filepath.Join(archive, backupManifest))
+func archivedRoots(language, archive string) (dataRoots, error) {
+	path := filepath.Join(archive, backupManifest)
+	raw, found, err := base.ReadHostFileIfPresent(path)
 	if err != nil {
 		return dataRoots{}, err
 	}
@@ -256,7 +257,7 @@ func archivedRoots(archive string) (dataRoots, error) {
 	}
 	var manifest backup
 	if err := json.Unmarshal(raw, &manifest); err != nil {
-		return dataRoots{}, errors.New("invalid backup manifest")
+		return dataRoots{}, base.RecordDecodeError(language, path, err)
 	}
 	if manifest.Version != 2 {
 		return dataRoots{}, errors.New("unsupported backup manifest")
