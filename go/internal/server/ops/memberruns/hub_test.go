@@ -5,6 +5,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -500,6 +501,20 @@ func TestBuildCacheOwnersFollowWorkspaceRegistrationAndMemberParticipation(t *te
 		t.Fatalf("%v, want only %s", got, firstAlice)
 	}
 
+	legacy := environment.CloneVolume(environment.LegacyCloneKey(first, "alice"))
+	tracked := environment.CloneVolume(strings.Repeat("a", 64))
+	firstDisk, secondDisk := environment.BuildCacheVolume(firstAlice), environment.BuildCacheVolume(firstAlice+"-2")
+	disks := &volumes{names: map[string]bool{
+		legacy: true, tracked: true, firstDisk: true, secondDisk: true,
+		environment.BuildCacheVolume(firstBob): true, environment.BuildCacheVolume(firstBob + "-2"): true,
+	}}
+	h := opened(t)
+	h.collectMemberDisks(t.Context(), disks, []string{first}, identity)
+	want := map[string]bool{tracked: true, firstDisk: true, secondDisk: true}
+	if !maps.Equal(disks.names, want) {
+		t.Fatalf("kept disks: %v, want %v", disks.names, want)
+	}
+
 	// A broken project file is an error, not a workspace without a team.
 	project := filepath.Join(first, ".guildbotics", "config", "team", "project.yml")
 	write(project, "[")
@@ -827,11 +842,7 @@ func TestCollectionDeletesTakenOverClonesAndPreservesLiveCheckouts(t *testing.T)
 		local := filepath.Join(root, ".guildbotics", "local")
 		member := filepath.Join(local, "member_git", "bot")
 		limits := defaultLimits()
-
-		warm := h.Enqueue(work("warm", "a-warm"))
-		claimHub(h, machine(), limits)
-		warm.Registration.Release()
-		h.CloseSubject("a-warm")
+		limits.MaxJobs = 2
 
 		remoteRun := h.Enqueue(work("remote-run", "ticket"))
 		if h.claim("runner", limits) == nil {
@@ -846,6 +857,16 @@ func TestCollectionDeletesTakenOverClonesAndPreservesLiveCheckouts(t *testing.T)
 		if !ok || admission.Placement.Lease() != nil || slot == "" {
 			t.Fatalf("the resumed work must have a Hub checkout: %+v", admission)
 		}
+
+		warmWork := work("warm", "a-warm")
+		warmWork.allocation = ci.Usage{Slots: 1, CPUs: 1, MemoryMiB: 1000}
+		warm := h.Enqueue(warmWork)
+		claimHub(h, machine(), limits)
+		if _, ok := received(warm); !ok {
+			t.Fatal("the Hub did not prepare the second checkout")
+		}
+		warm.Registration.Release()
+		h.CloseSubject("a-warm")
 
 		writeRecord := func(group, slot string) {
 			if err := os.MkdirAll(group, 0o755); err != nil {

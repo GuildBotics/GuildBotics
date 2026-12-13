@@ -125,8 +125,7 @@ func (a *API) runOnce(run asked) commands.Answer {
 			release()
 			return refusalAnswer(lang, stopping)
 		}
-		// One manual run that writes at a time; it holds its place until it
-		// has settled.
+		// Register cancellation for the writing run until it has settled.
 		if refusal := started.Claim(&a.manual, request.RequestID, run.consent); refusal != nil {
 			release()
 			return refusalAnswer(lang, refusal)

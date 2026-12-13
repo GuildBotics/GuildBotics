@@ -279,7 +279,7 @@ test("chooses the landing page using the viewed workspace's configuration", asyn
 });
 
 const touchTest = test.extend({ hasTouch: true });
-touchTest("keeps member rows compact and opens details", async ({ page }) => {
+touchTest("shows concurrent member work and opens details", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const base = "/workspaces/acme/repos/demo";
   const model = "gpt-6.2-" + "long-model-name-".repeat(10) + "preview";
@@ -373,12 +373,13 @@ touchTest("keeps member rows compact and opens details", async ({ page }) => {
   const active = ticket("42", "Align the member status layout", "local-agent", {
     pull_requests: [change],
   });
+  const waiting = ticket("43", "Confirm that the latest usage reading is visible", "local-agent");
   await page.route("**/board/cards?*", (route) =>
     route.fulfill({
       json: {
         items: [
           active,
-          ticket("43", "Confirm that the latest usage reading is visible", "local-agent"),
+          waiting,
           ticket("44", "Review the deployment procedure", "mira", {
             interactive_ancestor: active,
           }),
@@ -388,6 +389,7 @@ touchTest("keeps member rows compact and opens details", async ({ page }) => {
           ticket("48", "Verify the deployment log", "local-agent"),
           ticket("49", "Update the rollout plan for the next release", "local-agent"),
           ticket("50", "Check release notes", "local-agent"),
+          ticket("51", "Verify the rollback plan", "local-agent"),
         ],
         next_cursor: null,
       },
@@ -404,6 +406,15 @@ touchTest("keeps member rows compact and opens details", async ({ page }) => {
             started_at: started,
             command: "workflows/ticket_driven_workflow",
             target: { kind: "pull_request", authored: true, ...change },
+          },
+          {
+            id: "waiting-run",
+            source: "routine",
+            person_id: "local-agent",
+            started_at: "2026-12-02T05:12:00Z",
+            command: "workflows/ticket_driven_workflow",
+            target: { kind: "ticket", url: waiting.url, label: "#43", title: waiting.title },
+            waiting_for_capacity: true,
           },
         ],
         member_routines: [{ person_id: "mira", last_routine_at: "2026-12-02T08:06:00Z" }],
@@ -545,13 +556,35 @@ touchTest("keeps member rows compact and opens details", async ({ page }) => {
   const sam = table
     .getByRole("row")
     .filter({ has: page.getByRole("rowheader", { name: "Sam Reed" }) });
-  await expect(alex.getByRole("link", { name: /#42 Align the member status layout/ })).toHaveCount(
-    1,
-  );
-  await expect(
-    alex.getByRole("link", { name: "!16 Show active work and assigned tickets" }),
-  ).toHaveCount(1);
-  const step = alex.getByRole("link", { name: /repository\/pr_inspect 12 min/ });
+  const running = alex.getByRole("cell").nth(0);
+  const assigned = alex.getByRole("cell").nth(1);
+  const workFor = (url: string) =>
+    running.locator(".member-status-lines").filter({
+      has: page.locator(`a[href="${url}"]`),
+    });
+  const pullLabel = "!16 Show active work and assigned tickets";
+  const pullWork = workFor(change.url);
+  const waitingWork = workFor(waiting.url);
+  const pull = pullWork.getByRole("link", { name: pullLabel, exact: true });
+  const sourceTicket = pullWork.getByRole("link", { name: `#42 ${active.title}` });
+  const waitingLabel = `#43 ${waiting.title}`;
+  const waitingTicket = waitingWork
+    .getByRole("link", { name: waitingLabel, exact: true })
+    .or(
+      waitingWork.getByRole("link", { name: `${waiting.repository}${waitingLabel}`, exact: true }),
+    );
+  const capacity = waitingWork.getByText("Waiting for capacity", { exact: true });
+  const waitingLog = waitingWork.getByRole("link", { name: "Execution log 180 min" });
+  await expect(pull).toBeVisible();
+  await expect(sourceTicket).toBeVisible();
+  await expect(waitingTicket).toBeVisible();
+  await expect(waitingTicket).toHaveAttribute("href", waiting.url);
+  await expect(capacity).toBeVisible();
+  await expect(pullWork.getByRole("img", { name: "Running now" })).toHaveCount(1);
+  await expect(waitingWork.getByRole("img", { name: "Running now" })).toHaveCount(0);
+  await expect(running.getByRole("link", { name: `#42 ${active.title}` })).toHaveCount(1);
+  await expect(assigned.getByRole("link", { name: /#42 |#43 |!16 / })).toHaveCount(0);
+  const step = running.getByRole("link", { name: /repository\/pr_inspect 12 min/ });
   await expect(step).toBeVisible();
   await expect(table).not.toContainText("Synthetic diff output");
   await expect(alex.getByRole("meter")).toHaveCount(1);
@@ -568,9 +601,9 @@ touchTest("keeps member rows compact and opens details", async ({ page }) => {
   await expect(mira.getByRole("cell").first()).toContainText("Idle · Last patrol");
   await expect(mira.getByRole("cell").nth(1)).toContainText("Interactive via #42");
   await expect(table.getByRole("rowheader")).toHaveCount(3);
-  const more = alex.getByRole("link", { name: "2 more tickets" });
+  const more = assigned.getByRole("link", { name: "2 more tickets" });
   await expect(more).toBeVisible();
-  await expect(alex).not.toContainText("Update the rollout plan");
+  await expect(assigned).not.toContainText("Verify the rollback plan");
 
   const directory = process.env.GUILDBOTICS_SCREENSHOT_DIR;
   if (directory) mkdirSync(directory, { recursive: true });
@@ -594,26 +627,42 @@ touchTest("keeps member rows compact and opens details", async ({ page }) => {
   await expect(modelLine).toBeVisible();
   const identity = alex.getByRole("button", { name: "Alex Rivera" });
   const details = page.locator(`[id="${await identity.getAttribute("aria-controls")}"]`);
+  const expectLabelFits = async (label: Locator) => {
+    const { textWidth, labelWidth } = await label.evaluate((node) => {
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      return {
+        textWidth: range.getBoundingClientRect().width,
+        labelWidth: node.getBoundingClientRect().width,
+      };
+    });
+    expect(textWidth).toBeLessThanOrEqual(labelWidth);
+  };
   for (const width of [1440, 1024]) {
     await page.setViewportSize({ width, height: 900 });
     const bounds = await table
       .locator(".list-row")
       .evaluateAll((rows) => rows.map((row) => row.getBoundingClientRect().height));
     expect(bounds).toHaveLength(3);
-    expect(new Set(bounds).size).toBe(1);
+    expect(bounds[1]).toBe(bounds[2]);
+    await expect(pull).toBeInViewport({ ratio: 1 });
+    await expect(sourceTicket).toBeInViewport({ ratio: 1 });
+    await expect(waitingTicket).toBeInViewport({ ratio: 1 });
+    await expect(capacity).toBeInViewport({ ratio: 1 });
+    await expectLabelFits(capacity);
+    expect(
+      await waitingLog.getByText("180 min", { exact: true }).evaluate((elapsed) => {
+        const row = elapsed.closest(".member-status-lines")!.getBoundingClientRect();
+        const text = elapsed.getBoundingClientRect();
+        return text.right <= row.right && text.bottom <= row.bottom;
+      }),
+    ).toBe(true);
     expect(await resets.evaluate((line) => line.scrollWidth <= line.clientWidth)).toBe(true);
     expect(await modelLine.evaluate((line) => line.scrollWidth > line.clientWidth)).toBe(true);
-    const usageLabelsFit = await alex
-      .locator(".member-status-usage-window")
-      .evaluateAll((labels) => labels.every((label) => label.scrollWidth <= label.clientWidth));
-    expect(usageLabelsFit).toBe(true);
+    await expectLabelFits(alex.getByText("1w Fable", { exact: true }));
     const badge = mira.getByText("Interactive via #42");
     await expect(badge).toHaveCSS("font-size", "12px");
-    const label = await badge.evaluate(({ scrollWidth, clientWidth }) => ({
-      scrollWidth,
-      clientWidth,
-    }));
-    expect(label.scrollWidth).toBeLessThanOrEqual(label.clientWidth);
+    await expectLabelFits(badge);
     expect(await table.evaluate((list) => list.scrollWidth)).toBe(
       await table.evaluate((list) => list.clientWidth),
     );
@@ -677,7 +726,7 @@ touchTest("keeps member rows compact and opens details", async ({ page }) => {
   await page.goBack();
   await more.tap();
   await expect(page).toHaveURL(/\/task-flow\?assignee=local-agent&lane=in_progress$/);
-  await expect(page.getByRole("main")).toContainText("Update the rollout plan");
+  await expect(page.getByRole("main")).toContainText("Verify the rollback plan");
   await expect(page.getByRole("main")).not.toContainText("Review the deployment procedure");
 
   if (directory) {

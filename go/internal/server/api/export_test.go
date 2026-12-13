@@ -32,7 +32,7 @@ func (a *API) Receipts() *commands.Receipts { return &a.receipts }
 // release.
 func (a *API) OccupyManual(trace string) (release func()) {
 	place, _ := a.manual.Take(nil, "")
-	place.Hold(trace, trace)
+	place.Hold(trace)
 	return place.Release
 }
 

@@ -61,6 +61,9 @@ func (s *Started) commandSession(ctx context.Context, c environment.Command, res
 		t.checkpoint = placed.Checkpoint
 	}
 	var session environment.Session
+	if placed != nil && placed.KeepCheckout {
+		session.CloneSlot = placed.Slot
+	}
 	if r.MemberHandler != nil {
 		session.Processes = environment.NewGuestProcesses()
 		// The member window works in the checkout of the machine the run

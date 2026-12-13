@@ -1900,9 +1900,9 @@ pre {
   }
 
   .member-status-list {
-    grid-template-columns: minmax(230px, 1fr) minmax(100px, 1.2fr) minmax(180px, 1.2fr) minmax(
-        130px,
-        0.8fr
+    grid-template-columns: minmax(216px, 0.9fr) minmax(162px, 1.4fr) minmax(162px, 1.2fr) minmax(
+        100px,
+        0.7fr
       );
     column-gap: 10px;
     min-width: 0;
@@ -1921,12 +1921,22 @@ pre {
 
   .member-status-row {
     align-items: start;
-    /* Five lines of content, shared by all columns. */
-    height: 117px;
+    min-height: 117px;
   }
 
   .member-status-row > div {
     min-width: 0;
+  }
+
+  .member-status-row > :last-child .mantine-Badge-root {
+    height: auto;
+    min-height: var(--badge-height);
+    padding-block: 2px;
+  }
+
+  .member-status-row > :last-child .mantine-Badge-label {
+    overflow-wrap: anywhere;
+    white-space: normal;
   }
 
   .member-status-info {
@@ -1945,7 +1955,7 @@ pre {
 
   .member-status-lines {
     display: grid;
-    grid-auto-rows: 20px;
+    grid-auto-rows: minmax(20px, auto);
     align-items: center;
   }
 
@@ -1953,14 +1963,24 @@ pre {
     min-width: 0;
   }
 
+  /* Reserve room for the ticket reference beside the badge. */
+  .member-status-lines .list-line-group > .mantine-Badge-root {
+    max-width: calc(100% - 38px);
+  }
+
+  .member-status-progress {
+    flex-wrap: wrap;
+    row-gap: 0;
+  }
+
+  .member-status-lines .member-status-progress > .mantine-Badge-root {
+    max-width: 100%;
+  }
+
   .member-status-details {
     padding: 12px;
     border-top: 1px solid var(--color-border-subtle);
     background: var(--color-bg-panel-subtle);
-  }
-
-  .member-status-details .member-status-lines {
-    grid-auto-rows: auto;
   }
 
   /* One grid for the whole member: label / 52px bar / value. display:contents

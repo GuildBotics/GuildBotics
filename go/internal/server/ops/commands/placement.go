@@ -24,6 +24,7 @@ type Placing struct {
 	Guest       environment.Guest
 	Interrupted <-chan struct{}
 	Log         *slog.Logger
+	Waiting     func(bool)
 }
 
 // Placed is where a run was placed: the guest its entry runs in, the
@@ -32,6 +33,7 @@ type Placing struct {
 type Placed struct {
 	Guest        environment.Guest
 	Runner, Slot string
+	KeepCheckout bool
 	Release      func()
 	// Checkpoint saves a tool's session the run's microVM on another
 	// machine holds, then calls persist; nil on the Hub's machine.

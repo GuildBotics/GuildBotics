@@ -268,7 +268,7 @@ func (w *Worker) prepare(ctx context.Context, api *runner.API, stage *ci.Prepara
 		switch {
 		case status.BuildCaches != nil && listed == nil:
 			for _, key := range existing {
-				if !slices.Contains(*status.BuildCaches, key) {
+				if !slices.Contains(*status.BuildCaches, environment.BuildCacheOwner(key)) {
 					if err := w.runtime.RemoveVolume(ctx, environment.BuildCacheVolume(key)); err != nil {
 						w.log.Warn("cannot remove unused member build cache: " + err.Error())
 					}
@@ -629,7 +629,7 @@ func (w *Worker) execute(ctx context.Context, plan memberrun.Plan, archive []byt
 		src := filepath.Join(files.Staged, strconv.Itoa(index))
 		capture := filepath.Join(files.Returned, strconv.Itoa(index))
 		var path, volume string
-		readonly := false
+		readonly, pool := false, false
 		switch mount.Source {
 		case memberrun.SourceCode:
 			path, readonly = packageAt(w.root), true
@@ -640,7 +640,7 @@ func (w *Worker) execute(ctx context.Context, plan memberrun.Plan, archive []byt
 			}
 			volume = environment.CloneVolume(plan.Key)
 		case memberrun.SourceBuildCache:
-			volume = environment.BuildCacheVolume(plan.BuildCache)
+			volume, pool = environment.BuildCacheVolume(plan.BuildCache), true
 		case memberrun.SourceArtifacts, memberrun.SourceSessionDir, memberrun.SourceSessionFile:
 			if _, err := os.Lstat(src); err == nil {
 				if err := os.Rename(src, capture); err != nil {
@@ -676,7 +676,7 @@ func (w *Worker) execute(ctx context.Context, plan memberrun.Plan, archive []byt
 		if mount.QuotaMiB != nil {
 			quota = *mount.QuotaMiB
 		}
-		mounts = append(mounts, vm.Mount{Guest: mount.At, Host: path, Readonly: readonly, QuotaMiB: quota, Volume: volume})
+		mounts = append(mounts, vm.Mount{Guest: mount.At, Host: path, Readonly: readonly, QuotaMiB: quota, Volume: volume, VolumePool: pool})
 	}
 	for _, port := range plan.ConnectionPorts {
 		ln, err := relayListener(port)

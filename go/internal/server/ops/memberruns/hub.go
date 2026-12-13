@@ -113,7 +113,7 @@ func (s Snapshot) on(report *ci.RunnerReport) (string, bool) {
 			return "", false
 		}
 	}
-	return name, slices.Contains(inventory.Snapshots, name)
+	return name, name != "" && slices.Contains(inventory.Snapshots, name)
 }
 
 // Placement is where a run was placed: the Hub's machine (no lease), with
@@ -457,13 +457,13 @@ type UpkeepSource interface {
 // Upkeep, from now and every minute until ctx ends, lets go of the
 // checkouts of closed work items and of runners the code host no longer
 // has, then removes what the Hub no longer keeps from the workspaces (the
-// execution roots and the selected one). volumes is the microVM runtime
-// whose disks hold the clones of checkouts the Hub took over.
-func (h *Hub) Upkeep(ctx context.Context, source UpkeepSource, selected func() string, volumes func(context.Context) (membergit.Volumes, error)) {
+// execution roots and the selected one). Volumes are the microVM runtime's
+// clone and build-cache disks.
+func (h *Hub) Upkeep(ctx context.Context, source UpkeepSource, selected func() string, volumes func(context.Context) (membergit.Volumes, error), identityRoot string) {
 	tick := time.NewTicker(time.Minute)
 	defer tick.Stop()
 	for {
-		h.upkeep(ctx, source, selected, volumes)
+		h.upkeep(ctx, source, selected, volumes, identityRoot)
 		select {
 		case <-ctx.Done():
 			return
@@ -472,7 +472,7 @@ func (h *Hub) Upkeep(ctx context.Context, source UpkeepSource, selected func() s
 	}
 }
 
-func (h *Hub) upkeep(ctx context.Context, source UpkeepSource, selected func() string, volumes func(context.Context) (membergit.Volumes, error)) {
+func (h *Hub) upkeep(ctx context.Context, source UpkeepSource, selected func() string, volumes func(context.Context) (membergit.Volumes, error), identityRoot string) {
 	closed := map[string]bool{}
 	for _, subject := range h.Subjects("") {
 		if source.MemberSubjectClosed(ctx, subject) {
@@ -512,6 +512,56 @@ func (h *Hub) upkeep(ctx context.Context, source UpkeepSource, selected func() s
 	}
 	for _, workspace := range sorted {
 		membergit.RemoveRetiredRunnerCheckouts(ctx, h.log, workspace, HubRunner, runtime)
+	}
+	if identityRoot != "" {
+		h.collectMemberDisks(ctx, runtime, sorted, identityRoot)
+	}
+}
+
+// collectMemberDisks removes the old per-member clone disks and build caches whose members are gone.
+func (h *Hub) collectMemberDisks(ctx context.Context, runtime membergit.Volumes, workspaces []string, identityRoot string) {
+	keys, err := runtime.VolumeKeys(ctx, environment.BuildCacheVolumePrefix)
+	if err != nil {
+		h.log.Warn("cannot list member build caches", "error", err)
+		return
+	}
+	clones, err := runtime.VolumeKeys(ctx, environment.CloneVolumePrefix)
+	if err != nil {
+		h.log.Warn("cannot list old member clone disks", "error", err)
+	}
+	keep := map[string]bool{}
+	for _, workspace := range workspaces {
+		people, err := cacheMembers(workspace, identityRoot)
+		if err != nil {
+			h.log.Warn("cannot read member build cache owners", "error", err)
+			return
+		}
+		legacy := make(map[string]bool, len(people))
+		for _, person := range people {
+			keep[BuildCacheKey(workspace, person)] = true
+			legacy[person] = true
+		}
+		dirs, _ := os.ReadDir(filepath.Join(workspace, ".guildbotics", "local", "member_git"))
+		for _, dir := range dirs {
+			if dir.IsDir() {
+				legacy[dir.Name()] = true
+			}
+		}
+		for person := range legacy {
+			key := environment.LegacyCloneKey(workspace, person)
+			if slices.Contains(clones, key) {
+				if err := runtime.RemoveVolume(ctx, environment.CloneVolume(key)); err != nil {
+					h.log.Warn("cannot remove the old member clone disk", "error", err)
+				}
+			}
+		}
+	}
+	for _, key := range keys {
+		if !keep[environment.BuildCacheOwner(key)] {
+			if err := runtime.RemoveVolume(ctx, environment.BuildCacheVolume(key)); err != nil {
+				h.log.Warn("cannot remove unused member build cache", "error", err)
+			}
+		}
 	}
 }
 
@@ -713,7 +763,7 @@ func (h *Hub) placeCheckout(id string, checkout Checkout, runner, snapshot strin
 	switch {
 	case previous != nil && previous.Runner == runner:
 		slot = previous.Slot
-	case reusedKey != "" && runner != HubRunner:
+	case reusedKey != "":
 		slot, reused = reusedSlot, reusedKey
 	case previous != nil:
 		sum := sha256.Sum256([]byte(id))
@@ -723,9 +773,7 @@ func (h *Hub) placeCheckout(id string, checkout Checkout, runner, snapshot strin
 	}
 	var place Placement
 	if runner == HubRunner {
-		if slot != checkout.Key {
-			place.checkout = slot
-		}
+		place.checkout = slot
 	} else {
 		place.lease = newLease(h.clock(), id, runner, slot, snapshot)
 	}
@@ -920,8 +968,10 @@ type placeTotal struct {
 func (h *Hub) rejectUnplaceable(places []placeTotal) {
 	h.waiting = slices.DeleteFunc(h.waiting, func(w *waiter) bool {
 		var eligible []placeTotal
+		checkout := w.work.checkout
+		remote := checkout != nil && (checkout.Snapshot.name != "" || checkout.Snapshot.image != nil)
 		for _, place := range places {
-			if place.name == HubRunner || w.work.checkout != nil {
+			if place.name == HubRunner || remote {
 				eligible = append(eligible, place)
 			}
 		}
@@ -1016,19 +1066,31 @@ func buildCaches(data, identityRoot string) ([]string, error) {
 	}
 	keep := map[string]bool{}
 	for _, workspace := range workspaces {
-		configDir := filepath.Join(workspace, ".guildbotics", "config")
-		team, err := config.LoadTeam(configDir, identityRoot)
-		if errors.Is(err, os.ErrNotExist) && errorPath(err) == filepath.Join(configDir, "team", "project.yml") {
-			continue
-		}
+		people, err := cacheMembers(workspace, identityRoot)
 		if err != nil {
 			return nil, err
 		}
-		for _, member := range team.Members {
-			keep[BuildCacheKey(workspace, member.PersonID)] = true
+		for _, person := range people {
+			keep[BuildCacheKey(workspace, person)] = true
 		}
 	}
 	return slices.Sorted(maps.Keys(keep)), nil
+}
+
+func cacheMembers(workspace, identityRoot string) ([]string, error) {
+	configDir := filepath.Join(workspace, ".guildbotics", "config")
+	var people []string
+	team, err := config.LoadTeam(configDir, identityRoot)
+	if errors.Is(err, os.ErrNotExist) && errorPath(err) == filepath.Join(configDir, "team", "project.yml") {
+		return people, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	for _, member := range team.Members {
+		people = append(people, member.PersonID)
+	}
+	return people, nil
 }
 
 // errorPath is the configuration file err is about, if any.

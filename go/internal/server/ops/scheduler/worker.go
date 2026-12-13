@@ -19,6 +19,7 @@ import (
 	"guildbotics/go/internal/observability"
 	"guildbotics/go/internal/protocol"
 	"guildbotics/go/internal/server/ops/commands"
+	"guildbotics/go/internal/server/ops/execution"
 	"guildbotics/go/internal/server/runhistory"
 	"guildbotics/go/internal/wire"
 )
@@ -32,6 +33,8 @@ const (
 	deferred outcome = iota
 	succeeded
 	failed
+	failedRepair
+	launched
 )
 
 type heartbeat struct {
@@ -41,8 +44,8 @@ type heartbeat struct {
 }
 
 type pendingSchedule struct {
-	index int
-	at    time.Time
+	index       int
+	at, readyAt time.Time
 }
 
 type member struct {
@@ -57,6 +60,7 @@ type member struct {
 	nextCheck, nextRoutine, nextRoutineCheck, patrolRetry time.Time
 	patrol, woken                                         bool
 	attempted                                             map[string]bool
+	dispatch                                              func(string, func(context.Context) outcome, func(outcome)) outcome
 	heartbeat                                             atomic.Pointer[heartbeat]
 }
 
@@ -188,7 +192,7 @@ func (m *member) cycle(ctx context.Context, r *running, wake bool, local time.Ti
 	now := wallTime(local)
 	started := r.opts.Setting.Now()
 	settings := r.settings
-	if settings.Scheduled && !now.Before(m.nextCheck) && len(m.pending) == 0 {
+	if settings.Scheduled && !now.Before(m.nextCheck) {
 		m.nextCheck = now.Add(time.Minute)
 		for i := range m.scheduled {
 			ready, err := m.scheduled[i].ready(now)
@@ -196,20 +200,24 @@ func (m *member) cycle(ctx context.Context, r *running, wake bool, local time.Ti
 				return failed
 			}
 			if ready {
-				m.pending = append(m.pending, pendingSchedule{i, now})
+				m.pending = append(m.pending, pendingSchedule{index: i, at: now, readyAt: now})
 			}
 		}
 	}
-	if settings.Scheduled && len(m.pending) > 0 {
-		pending := m.pending[0]
-		m.pending = m.pending[1:]
-		s := &m.scheduled[pending.index]
-		m.lastSource = "scheduled"
-		result := m.runLine(ctx, r, s.line, "scheduled", pending.at)
-		if result == deferred {
-			s.executed = false
+	if settings.Scheduled {
+		i := slices.IndexFunc(m.pending, func(p pendingSchedule) bool { return !now.Before(p.readyAt) })
+		if i >= 0 {
+			pending := m.pending[i]
+			m.pending = slices.Delete(m.pending, i, i+1)
+			m.lastSource = "scheduled"
+			return m.runLine(ctx, r, m.scheduled[pending.index].line, "scheduled", pending.at, func(result outcome) {
+				if result == deferred || result == failedRepair {
+					// Retry the same occurrence even if the schedule has advanced while it ran.
+					pending.readyAt = wallTime(r.opts.Setting.Now().Local()).Truncate(time.Minute).Add(time.Minute)
+					m.pending = append(m.pending, pending)
+				}
+			})
 		}
-		return result
 	}
 	routineDue := !now.Before(m.nextRoutineCheck) && (m.patrol || !now.Before(m.nextRoutine))
 	woken := !routineDue && m.woken && slices.Contains(m.routines, TicketCommand)
@@ -232,11 +240,14 @@ func (m *member) cycle(ctx context.Context, r *running, wake bool, local time.Ti
 				m.woken = false
 				result, exhausted = m.patrolCycle(ctx, r, "routine", now, nil)
 				m.patrolRetry = time.Time{}
-				if result != succeeded || !exhausted {
+				if result != succeeded && result != launched {
 					m.patrolRetry = now.Add(time.Minute)
 				}
+				if result == launched && !exhausted {
+					m.nextRoutineCheck = now
+				}
 			} else {
-				result = m.runLine(ctx, r, line, "routine", now)
+				result = m.runLine(ctx, r, line, "routine", now, nil)
 			}
 			if woken {
 				m.woken = !exhausted
@@ -268,29 +279,55 @@ func (m *member) cycle(ctx context.Context, r *running, wake bool, local time.Ti
 				work.Work.Before = func(context.Context) error {
 					return r.appendEvidence(store, work.Work.RunID, "chat_batch", map[string]any{"event_ids": work.EventIDs})
 				}
-				_, refusal := m.runCommand(ctx, r, work.Request, work.Work)
-				if ctx.Err() == nil && work.Settle != nil {
-					if err := work.Settle(ctx, refusal); err != nil {
-						r.opts.Setting.Log.Warn("cannot settle chat work", "person", m.person, "error", err)
+				return m.submit(ctx, "event_queue", func(ctx context.Context) outcome {
+					settled := false
+					settle := func(ctx context.Context, refusal *commands.Refusal) {
+						settled = true
+						if ctx.Err() == nil && work.Settle != nil {
+							if err := work.Settle(ctx, refusal); err != nil {
+								r.opts.Setting.Log.Warn("cannot settle chat work", "person", m.person, "error", err)
+							}
+						}
 					}
-				}
+					work.Work.After = func(ctx context.Context, _ *commands.Started, refusal *commands.Refusal) *commands.Refusal {
+						settle(ctx, refusal)
+						return refusal
+					}
+					_, refusal := m.runCommand(ctx, r, work.Request, work.Work)
+					if !settled {
+						settle(ctx, refusal)
+					}
+					return m.disposition(ctx, r, work.Request.Command, refusal)
+				}, nil)
 			}
 		}
 	}
 	return deferred
 }
 
-func (m *member) runLine(ctx context.Context, r *running, line, source string, at time.Time) outcome {
+func (m *member) submit(ctx context.Context, source string, run func(context.Context) outcome, finish func(outcome)) outcome {
+	if m.dispatch != nil {
+		return m.dispatch(source, run, finish)
+	}
+	result := run(ctx)
+	if finish != nil {
+		finish(result)
+	}
+	return result
+}
+
+func (m *member) runLine(ctx context.Context, r *running, line, source string, at time.Time, finish func(outcome)) outcome {
 	words, err := splitCommand(line)
 	if err != nil || len(words) == 0 {
 		name := "command"
 		if raw := strings.Fields(line); len(raw) > 0 {
 			name = raw[0]
 		}
-		return m.run(ctx, r, name, nil, commands.Work{Source: source, Kind: line, Identity: m.slot(source, line, at), InvalidLine: true})
+		work := commands.Work{Source: source, Kind: line, Identity: m.slot(source, line, at), InvalidLine: true}
+		return m.submit(ctx, source, func(ctx context.Context) outcome { return m.run(ctx, r, name, nil, work) }, finish)
 	}
 	if words[0] == TicketCommand {
-		result, _ := m.patrolCycle(ctx, r, source, at, words[1:])
+		result, _ := m.patrolWithFinish(ctx, r, source, at, words[1:], finish)
 		return result
 	}
 	trigger := wire.WorkflowInvocationTriggerTypeGeneric
@@ -301,7 +338,7 @@ func (m *member) runLine(ctx context.Context, r *running, line, source string, a
 		Attributes: map[string]string{"service_run_id": r.id},
 		Invocation: &wire.CommandRequestJsonInvocation{Command: words[0], PersonID: m.person,
 			Source: wire.WorkflowInvocationSource(source), TriggerType: trigger}}
-	return m.run(ctx, r, words[0], words[1:], work)
+	return m.submit(ctx, source, func(ctx context.Context) outcome { return m.run(ctx, r, words[0], words[1:], work) }, finish)
 }
 
 func (m *member) run(ctx context.Context, r *running, name string, args []string, work commands.Work) outcome {
@@ -344,24 +381,52 @@ func AttemptLimit(raw string) int {
 }
 
 func (m *member) patrolCycle(ctx context.Context, r *running, source string, at time.Time, args []string) (outcome, bool) {
+	return m.patrolWithFinish(ctx, r, source, at, args, nil)
+}
+
+func (m *member) patrolWithFinish(ctx context.Context, r *running, source string, at time.Time, args []string, finish func(outcome)) (outcome, bool) {
 	if m.tickets == nil {
+		if finish != nil {
+			finish(deferred)
+		}
 		return deferred, true
 	}
 	task, exhausted, err := m.nextTask(ctx, r, source)
 	result := succeeded
 	if err != nil {
 		result = m.selectionFailed(ctx, r, source, err)
+		if finish != nil {
+			finish(result)
+		}
 	} else if task != nil {
-		_, refusal := m.runTicket(ctx, r, task, source, at, protocol.RunRequest{Command: TicketCommand, Person: &m.person, Args: args})
-		result = m.disposition(ctx, r, TicketCommand, refusal)
+		result = m.submit(ctx, source, func(ctx context.Context) outcome {
+			_, refusal := m.runTicket(ctx, r, task, source, at, protocol.RunRequest{Command: TicketCommand, Person: &m.person, Args: args})
+			result := m.disposition(ctx, r, TicketCommand, refusal)
+			if task.Repair && result == failed {
+				// Failed repairs count as attempts but do not stop the worker.
+				return failedRepair
+			}
+			return result
+		}, func(result outcome) {
+			if result == deferred {
+				delete(m.attempted, task.URL)
+				if source == "routine" && m.dispatch != nil {
+					// A launched run can defer after its scan ended.
+					m.woken = true
+					m.patrolRetry = wallTime(r.opts.Setting.Now().Local()).Add(time.Minute)
+				}
+			}
+			if finish != nil {
+				finish(result)
+			}
+		})
 		if result == deferred {
 			exhausted = false
 		} else {
 			m.attempted[task.URL] = true
 		}
-		if task.Repair && result == failed {
-			result = deferred
-		}
+	} else if finish != nil {
+		finish(result)
 	}
 	if exhausted {
 		clear(m.attempted)
@@ -369,7 +434,12 @@ func (m *member) patrolCycle(ctx context.Context, r *running, source string, at 
 	return result, exhausted
 }
 
-func (m *member) nextTask(ctx context.Context, r *running, source string) (*branvil.Task, bool, error) {
+type selectedTask struct {
+	*branvil.Task
+	work ticketWork
+}
+
+func (m *member) nextTask(ctx context.Context, r *running, source string) (*selectedTask, bool, error) {
 	if m.tickets == nil {
 		return nil, true, base.ErrServiceUnsupported
 	}
@@ -423,6 +493,12 @@ func (m *member) nextTask(ctx context.Context, r *running, source string) (*bran
 		if task == nil || runhistory.Mentions(m.person, fresh).Processed(task) {
 			continue
 		}
+		work := m.ticketWork(ctx, task)
+		if source != "manual" && r.opts.Runner != nil && r.opts.Runner.Boundary != nil {
+			if r.opts.Runner.Boundary.HasWork(execution.Item(r.opts.Setting.Workspace, m.person, work.kind, work.subject)) {
+				continue
+			}
+		}
 		if task.TriggerReason == "pull_request_review_limit" {
 			m.reviewLimit(ctx, r, task)
 			continue
@@ -437,7 +513,7 @@ func (m *member) nextTask(ctx context.Context, r *running, source string) (*bran
 				continue
 			}
 		}
-		return task, i == len(all)-1, nil
+		return &selectedTask{task, work}, i == len(all)-1, nil
 	}
 	return nil, true, nil
 }

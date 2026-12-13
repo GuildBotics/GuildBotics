@@ -125,11 +125,7 @@ func TestAnAuthoringTurnIsAReadOnlyRunOfItsConversationAnsweredAsABadGateway(t *
 		return wire.CommandReplyJson{Failure: &wire.CommandReplyJsonFailure{Command: true, Type: "CommandError", Message: "No model."}}, nil
 	})
 	a.write(filepath.Join(a.commands(), "shared.md"), "---\nbrain: none\n---\nShared.\n")
-	// The manual place is taken and a routine holds the member's lease: a
-	// read-only assistant runs anyway.
 	defer a.API.OccupyManual("inflight")()
-	lease := must(base.TryLock(filepath.Join(a.Workspace(), ".guildbotics", "local", "run", "person-leases", "bot.lock")))
-	defer lease.Release()
 	status, answer := a.call("POST", "/commands/author", authoring("edit"))
 	trace, _ := answer["context"].(map[string]any)["trace_id"].(string)
 	if status != http.StatusBadGateway || answer["code"] != "command_authoring_failed" || answer["message"] != "No model." || trace == "" {

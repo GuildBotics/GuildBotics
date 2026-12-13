@@ -167,6 +167,7 @@ export type RuntimeActiveWork = {
   command: string;
   started_at: string;
   target?: RuntimeWorkTarget | null;
+  waiting_for_capacity?: boolean;
 };
 
 export type MemberRateLimit = {

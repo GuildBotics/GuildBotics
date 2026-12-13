@@ -339,7 +339,7 @@ func (s *Server) keepMemberRuns(ctx context.Context, embedded Embedded, upkept *
 		volumes = func(ctx context.Context) (membergit.Volumes, error) { return environment.Runtime(ctx) }
 	}
 	upkept.Go(func() {
-		s.runs.Hub.Upkeep(ctx, app, func() string { return s.api.Selected().Workspace }, volumes)
+		s.runs.Hub.Upkeep(ctx, app, func() string { return s.api.Selected().Workspace }, volumes, s.opts.IdentityRoot)
 	})
 }
 

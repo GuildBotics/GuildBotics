@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -92,10 +93,10 @@ func (r *Runtime) Start(ctx context.Context, b Boot) (*Machine, error) {
 	if scratch == 0 {
 		scratch = ScratchMiB
 	}
-	volumes := mounts(m.name, b.Mounts, scratch)
 	removeStaleDisks(ctx, sdkVolumes, r.volumes(), time.Now(), m.log)
 	// The named disks stay held, as the host's files, until it is removed.
-	release, err := holdDisks(ctx, b.Mounts)
+	mountList := slices.Clone(b.Mounts)
+	release, err := holdDisks(ctx, mountList)
 	if err != nil {
 		m.Close()
 		if b.Release != nil {
@@ -103,6 +104,7 @@ func (r *Runtime) Start(ctx context.Context, b Boot) (*Machine, error) {
 		}
 		return nil, err
 	}
+	volumes := mounts(m.name, mountList, scratch)
 	m.release = func() {
 		release()
 		if b.Release != nil {
