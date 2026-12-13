@@ -90,13 +90,18 @@ export function MemberStatusPage({ workspace }: { workspace?: string }) {
             <ListMessage>{t("memberStatus.noMembers")}</ListMessage>
           ) : (
             members.map((member) => {
-              const works = memberWork(status.data?.active_works ?? [], member.person_id);
               const routine = status.data?.member_routines.find(
                 (r) => r.person_id === member.person_id,
               );
               const assigned = assignedTickets(inProgress, member.person_id);
+              const works = memberWork(status.data?.active_works ?? [], member.person_id).map(
+                (work) => ({
+                  work,
+                  ticket: assigned.find((card) => workTargetsTicket(work, card)),
+                }),
+              );
               const remaining = assigned.filter(
-                (card) => !works.some((work) => workTargetsTicket(work, card)),
+                (card) => !works.some(({ ticket }) => ticket === card),
               );
               const load =
                 schedulerRunning && !ticketLoadError
@@ -123,12 +128,12 @@ export function MemberStatusPage({ workspace }: { workspace?: string }) {
                   <div role="cell">
                     {works.length > 0 ? (
                       <Stack gap="sm">
-                        {works.map((work) => (
+                        {works.map(({ work, ticket }) => (
                           <ActiveWork
                             key={work.id}
                             work={work}
                             cards={inProgress}
-                            assignedTicket={assigned.find((card) => workTargetsTicket(work, card))}
+                            assignedTicket={ticket}
                             onlyRepo={onlyRepo}
                           />
                         ))}
@@ -318,10 +323,9 @@ function ActiveWork({
     (target?.kind === "ticket"
       ? cards.find((candidate) => sameItem(candidate.url, target.url))
       : undefined);
-  const label =
-    assignedTicket && target?.kind === "ticket"
-      ? ticketLabel(assignedTicket, onlyRepo)
-      : targetLabel(target, work.command, t, onlyRepo);
+  const label = assignedTicket
+    ? ticketLabel(assignedTicket, onlyRepo)
+    : targetLabel(target, work.command, t, onlyRepo);
   const url = target && target.kind !== "chat" ? target.url : null;
   const step = [
     record?.command,
@@ -338,7 +342,7 @@ function ActiveWork({
 
   return (
     <div className="member-status-lines">
-      {assignedTicket && target?.kind === "ticket" ? (
+      {assignedTicket ? (
         <TicketLine
           card={assignedTicket}
           running={!work.waiting_for_capacity}
@@ -355,6 +359,12 @@ function ActiveWork({
             </WorkspaceLink>
           )}
         </div>
+      )}
+      {authoredPull && assignedTicket && (
+        <ItemLink
+          url={authoredPull.url}
+          label={pullLabel(authoredPull, assignedTicket.repository)}
+        />
       )}
       <OpenPull
         pulls={card?.pull_requests ?? linked.data?.items ?? []}

@@ -82,6 +82,11 @@ describe("member status", () => {
       assignee: assignee("aiko"),
       pull_requests: [pull(7, "Working on usage"), pull(10, "Another open PR")],
     });
+    const alsoLinked = card("46", "in_progress", {
+      title: "Document the usage report",
+      assignee: assignee("aiko"),
+      pull_requests: [pull(7, "Working on usage")],
+    });
     const owned = card("44", "in_progress", {
       title: "Confirm layout",
       assignee: assignee("owner"),
@@ -157,7 +162,8 @@ describe("member status", () => {
           followup,
           owned,
           reviewed,
-          ...["46", "47", "48", "49", "50", "51"].map((key) =>
+          alsoLinked,
+          ...["47", "48", "49", "50", "51"].map((key) =>
             card(key, "in_progress", { assignee: assignee("aiko") }),
           ),
         ],
@@ -198,6 +204,9 @@ describe("member status", () => {
     expect(within(assigned).queryByRole("link", { name: /#42 Add member status/ })).toBeNull();
     expect(within(assigned).queryByRole("link", { name: "!1 Show active work" })).toBeNull();
     expect(within(assigned).queryByRole("link", { name: /#43 Investigate usage/ })).toBeNull();
+    expect(
+      within(assigned).getByRole("link", { name: /#46 Document the usage report/ }),
+    ).toBeVisible();
     expect(within(row(/^aiko/)).queryByText("Closed change")).toBeNull();
     expect(within(running).getAllByRole("img", { name: "Running now" })).toHaveLength(1);
     const diagnostics = await within(running).findByRole("link", {
@@ -216,6 +225,7 @@ describe("member status", () => {
       "mantine-Badge-label",
     );
     expect(within(running).getByRole("link", { name: /!7 Working on usage/ })).toBeVisible();
+    expect(within(running).getByRole("link", { name: /#43 Investigate usage/ })).toBeVisible();
     expect(within(running).getByText("Waiting for capacity")).toBeVisible();
     const member = within(row(/^aiko/)).getByRole("button", { name: "aiko" });
     member.focus();
@@ -225,7 +235,7 @@ describe("member status", () => {
     // The row above already names the member.
     expect(within(details).queryByText("aiko")).toBeNull();
     expect(within(details).queryByRole("link", { name: /!7 Working on usage/ })).toBeNull();
-    expect(within(assigned).getByRole("link", { name: "2 more tickets" })).toHaveAttribute(
+    expect(within(assigned).getByRole("link", { name: "3 more tickets" })).toHaveAttribute(
       "href",
       "/workspaces/acme/task-flow?assignee=aiko&lane=in_progress",
     );

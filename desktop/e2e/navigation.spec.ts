@@ -567,15 +567,17 @@ touchTest("shows concurrent member work and opens details", async ({ page }) => 
   const pullWork = workFor(pullLabel);
   const waitingWork = workFor(waitingLabel);
   const pull = pullWork.getByRole("link", { name: pullLabel, exact: true });
+  const sourceTicket = pullWork.getByRole("link", { name: `#42 ${active.title}` });
   const waitingTicket = waitingWork.getByRole("link", { name: waitingLabel, exact: true });
   const capacity = waitingWork.getByText("Waiting for capacity", { exact: true });
   const waitingLog = waitingWork.getByRole("link", { name: "Execution log 180 min" });
   await expect(pull).toBeVisible();
+  await expect(sourceTicket).toBeVisible();
   await expect(waitingTicket).toBeVisible();
   await expect(capacity).toBeVisible();
   await expect(pullWork.getByRole("img", { name: "Running now" })).toHaveCount(1);
   await expect(waitingWork.getByRole("img", { name: "Running now" })).toHaveCount(0);
-  await expect(running.getByRole("link", { name: `#42 ${active.title}` })).toHaveCount(0);
+  await expect(running.getByRole("link", { name: `#42 ${active.title}` })).toHaveCount(1);
   await expect(assigned.getByRole("link", { name: /#42 |#43 |!16 / })).toHaveCount(0);
   const step = running.getByRole("link", { name: /repository\/pr_inspect 12 min/ });
   await expect(step).toBeVisible();
@@ -639,6 +641,7 @@ touchTest("shows concurrent member work and opens details", async ({ page }) => 
     expect(bounds).toHaveLength(3);
     expect(bounds[1]).toBe(bounds[2]);
     await expect(pull).toBeInViewport({ ratio: 1 });
+    await expect(sourceTicket).toBeInViewport({ ratio: 1 });
     await expect(waitingTicket).toBeInViewport({ ratio: 1 });
     await expect(capacity).toBeInViewport({ ratio: 1 });
     await expectLabelFits(capacity);
