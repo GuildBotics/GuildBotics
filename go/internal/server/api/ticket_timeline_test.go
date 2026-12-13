@@ -20,9 +20,95 @@ import (
 	"guildbotics/go/internal/environment"
 	"guildbotics/go/internal/environment/envtest"
 	"guildbotics/go/internal/observability"
+	"guildbotics/go/internal/protocol"
 	"guildbotics/go/internal/server/servertest"
 	"guildbotics/go/internal/wire"
 )
+
+func TestTicketTimelineCountsInteractiveWorkWithoutReads(t *testing.T) {
+	world := branviltest.NewWorld(t, nil)
+	ticket := func(title string) string {
+		return world.Want(201, "POST", world.RepoPath()+"/tickets", world.Owner, map[string]any{
+			"title": title, "lane": "in_progress",
+		}).S("url")
+	}
+	worked, readOnly, linked := ticket("Worked"), ticket("Read only"), ticket("Linked to PR")
+	world.PushChange("feature", "work.txt", "changed\n")
+	pull := world.OpenPull("feature", []map[string]any{{"url": linked}})
+	day := must(time.Parse(time.RFC3339Nano, pull.S("created_at"))).UTC().Truncate(24 * time.Hour).Add(24 * time.Hour)
+	started := day.Add(time.Hour)
+	now := started
+	f := newSetupFixture(t, servertest.Options{Now: func() time.Time { return now }})
+	f.init(t, map[string]any{"services": map[string]any{
+		"ticket_service":       map[string]any{"name": "branvil"},
+		"code_hosting_service": map[string]any{"name": "branvil"},
+	}})
+	f.add(t, agentSetup("mira"))
+	f.API.AttachCodeHost(schedulerBranvil{world.Service})
+	if err := world.Service.App.RegisterExecutionRoot(f.Workspace(), branviltest.WS); err != nil {
+		t.Fatal(err)
+	}
+	workspace := f.result(t, "GET", "/health", nil, 200)["workspace_id"].(string)
+	call := func(stdin string, args ...string) {
+		t.Helper()
+		request := protocol.MemberRequest{
+			Version: base.BuildVersion(), WorkspaceID: workspace,
+			InteractiveHost: "fixture-client", InteractiveThreadKey: "conversation",
+			Arguments: append(args, "--person", "mira"), Stdin: stdin,
+		}
+		result := memberResult(t, f.request(t, "POST", "/member/run", request, 200))
+		if result.ExitCode != 0 {
+			t.Fatalf("%v: %s", args, result.Stderr)
+		}
+	}
+	read := func() []any {
+		t.Helper()
+		query := url.Values{"start": {day.Format(time.RFC3339)}, "end": {day.Add(24 * time.Hour).Format(time.RFC3339)}}.Encode()
+		return diagnosticRows(t, f.result(t, "GET", "/ticket-timeline?"+query, nil, 200)["tickets"])
+	}
+
+	call("", "ticket", "read", "--resource", "tickets", "--subject", readOnly)
+	now = now.Add(time.Minute)
+	call("", "pr", "read", "--resource", "pull_requests", "--subject", pull.S("url"))
+	if rows := read(); len(rows) != 0 {
+		t.Errorf("tickets after read-only commands: %v", rows)
+	}
+	now = now.Add(time.Minute)
+	call("Work on this ticket", "ticket", "comment", "--url", worked, "--content-stdin")
+	lastWork := now
+	now = now.Add(time.Minute)
+	call("", "ticket", "read", "--resource", "tickets", "--subject", worked)
+
+	rows := read()
+	if len(rows) != 1 {
+		t.Errorf("tickets after writing and rereading: %v", rows)
+	}
+	row := diagnosticRow(t, rows, "url", worked)
+	bars := diagnosticRows(t, row["work"])
+	if len(bars) != 1 {
+		t.Fatalf("interactive work bars: %v", bars)
+	}
+	bar := diagnosticFields(t, bars[0])
+	if bar["mode"] != "interactive" ||
+		!must(time.Parse(time.RFC3339Nano, bar["started_at"].(string))).Equal(started) ||
+		!must(time.Parse(time.RFC3339Nano, bar["ended_at"].(string))).Equal(lastWork) {
+		t.Errorf("work bar = %v, want interactive work from %v to %v", bar, started, lastWork)
+	}
+	for _, kind := range []string{"target.recorded", "member.command.finished"} {
+		inspections := map[string]bool{}
+		for _, record := range diagnostics(t, f.Fixture, kind) {
+			attrs := diagnosticFields(t, record["attributes"])
+			if attrs["target.action"] == "inspected" {
+				inspections[attrs["target.url"].(string)] = true
+			}
+		}
+		for _, target := range []string{readOnly, pull.S("url"), worked} {
+			if !inspections[target] {
+				t.Errorf("%s missing inspected target %s", kind, target)
+			}
+		}
+	}
+}
 
 func TestTicketTimelineJoinsRunsReviewsAndCIThroughBranvil(t *testing.T) {
 	world := branviltest.NewWorld(t, nil)

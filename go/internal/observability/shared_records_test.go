@@ -876,14 +876,15 @@ func TestAConversationKeepsEveryTargetItWorkedOnOnceWithWhen(t *testing.T) {
 		})
 		return saved
 	}
-	record("http://hub.test/tickets/1", "commented", "2026-11-03T10:05:00+00:00")
+	record("http://hub.test/tickets/1", "", "2026-11-03T10:05:00+00:00")
 	record("http://hub.test/tickets/2", "commented", "2026-11-03T10:10:00+00:00")
 	// Only read: not a ticket it worked on.
 	record("http://hub.test/tickets/3", "inspected", "2026-11-03T10:15:00+00:00")
 	saved := record("http://hub.test/tickets/1", "commented", "2026-11-03T10:20:00+00:00")
 	srEqual(t, srGet(saved, "attributes", "target.url"), "http://hub.test/tickets/1")
+	srEqual(t, srGet(saved, "attributes", "target.action"), nil)
 	srEqual(t, saved["targets"], srParse(t, `[
-		{"target.action":"commented","target.kind":"ticket","target.url":"http://hub.test/tickets/1",
+		{"target.kind":"ticket","target.url":"http://hub.test/tickets/1",
 			"first_at":"2026-11-03T10:05:00+00:00","last_at":"2026-11-03T10:20:00+00:00"},
 		{"target.action":"commented","target.kind":"ticket","target.url":"http://hub.test/tickets/2",
 			"first_at":"2026-11-03T10:10:00+00:00","last_at":"2026-11-03T10:10:00+00:00"}]`))

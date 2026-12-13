@@ -47,12 +47,11 @@ func (s *session) record(payload answer) error {
 	target := payload.target
 	entry := map[string]any{"label": target.Label, "title": strings.TrimSpace(target.Title), "url": target.URL}
 	attributes := map[string]string{"target.provider": "branvil", "target.kind": target.Kind, "target.label": target.Label, "target.title": strings.TrimSpace(target.Title), "target.url": target.URL}
-	action := ""
 	if s.command.ReadOnly {
-		action = "inspected"
+		attributes["target.action"] = "inspected"
 	}
 	event := map[string]any{target.Kind: entry}
-	records := []targetEvent{{"target.recorded", action, event}}
+	records := []targetEvent{{kind: "target.recorded", payload: event}}
 	switch s.command.Name {
 	case "ticket create":
 		records = append(records, targetEvent{"ticket.item", "opened", map[string]any{"action": "opened", "ticket": entry}})
