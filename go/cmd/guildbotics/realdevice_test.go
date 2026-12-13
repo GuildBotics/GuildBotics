@@ -313,12 +313,12 @@ func (d *device) once(request map[string]any) (int, map[string]any, string) {
 	return status, reply, h.log()
 }
 
-// python runs source as the workspace's Python command in cwd with message
+// python runs source as the workspace's Python command with message
 // piped and answers its output.
-func (d *device) python(source, cwd, message string) (string, string) {
+func (d *device) python(source, message string) (string, string) {
 	d.t.Helper()
 	d.command("probe.py", source)
-	status, reply, logs := d.once(map[string]any{"command": "probe", "cwd": cwd, "message": message})
+	status, reply, logs := d.once(map[string]any{"command": "probe", "message": message})
 	output, _ := reply["output"].(string)
 	if status != http.StatusOK {
 		d.t.Fatalf("%d %v\n%s", status, reply, logs)
@@ -420,7 +420,7 @@ def main():
     except OSError:
         return "read-only guest package"
     raise AssertionError("the product's code mount is writable")
-`, d.workspace, "")
+`, "")
 	if output != "read-only guest package" {
 		t.Fatalf("output %q", output)
 	}
@@ -448,7 +448,7 @@ async def main():
     context = SimpleNamespace(pipe='# 見出し\n\n日本語の本文 and Latin text.', shared_state={})
     outcome = await ToPdfCommand(context, spec, work).run()
     return outcome.result[:5].decode("ascii")
-`, d.workspace, "")
+`, "")
 	if output != "%PDF-" {
 		t.Fatalf("output %q", output)
 	}
@@ -487,7 +487,7 @@ def main(context):
     Path("linked").symlink_to(context.pipe, target_is_directory=True)
     assert unpack("linked/artifact").returncode in {0, 1}
     return "archive extracted inside the VM"
-`, d.workspace, outside)
+`, outside)
 	if output != "archive extracted inside the VM" {
 		t.Fatalf("output %q", output)
 	}
@@ -498,10 +498,7 @@ def main(context):
 
 func TestRealDeviceCommandRunsWithOnlyTheMountedContext(t *testing.T) {
 	d := newDevice(t)
-	cwd := filepath.Join(d.workspace, "work")
-	if err := os.Mkdir(cwd, 0o700); err != nil {
-		t.Fatal(err)
-	}
+	cwd := filepath.Join(d.machine, "data", "run", "empty")
 	output, logs := d.python(`
 import logging
 import os
@@ -524,7 +521,7 @@ def main(context):
         platform.system(), context.person.person_id, str(os.getenv("GUILDBOTICS_TEST_HOST_ONLY")),
         os.getcwd(), context.pipe,
     ])
-`, cwd, "the input")
+`, "the input")
 	if want := "Linux|" + member + "|None|" + cwd + "|the input"; output != want {
 		t.Fatalf("output %q, want %q", output, want)
 	}
@@ -548,7 +545,7 @@ def main():
     print("real-device-guest-stdout", flush=True)
     subprocess.Popen(["sleep", "90"])
     return "done"
-`, d.workspace, "")
+`, "")
 	if output != "done" {
 		t.Fatalf("output %q", output)
 	}
@@ -563,7 +560,7 @@ def main():
 func TestRealDeviceSubcommandOutsideTheMountsIsRefused(t *testing.T) {
 	d := newDevice(t)
 	d.command("outer.yml", "read_only: true\ncommands:\n  - script: pwd\n    cwd: /etc\n")
-	status, reply, _ := d.once(map[string]any{"command": "outer", "cwd": d.workspace})
+	status, reply, _ := d.once(map[string]any{"command": "outer"})
 	if status != http.StatusBadRequest || reply["code"] != "command_error" || !strings.Contains(fmt.Sprint(reply["message"]), "/etc") {
 		t.Fatalf("%d %v", status, reply)
 	}
@@ -573,7 +570,7 @@ func TestRealDeviceTemplateSeesOnlyTheGuestContext(t *testing.T) {
 	d := newDevice(t)
 	d.command("reach.md", "---\nread_only: true\nbrain: none\ntemplate_engine: jinja2\n---\n"+
 		"{{ context.integration_factory.__class__.__module__ }}\n")
-	status, reply, _ := d.once(map[string]any{"command": "reach", "cwd": d.workspace})
+	status, reply, _ := d.once(map[string]any{"command": "reach"})
 	if output, _ := reply["output"].(string); status != http.StatusOK || strings.TrimSpace(output) != "guildbotics.guest.window" {
 		t.Fatalf("%d %v", status, reply)
 	}
@@ -608,17 +605,10 @@ func account(t *testing.T, tool string) *device {
 }
 
 // work is the member's working directory in the workspace.
-func (d *device) work() string {
-	cwd := filepath.Join(d.workspace, "work")
-	if err := os.Mkdir(cwd, 0o700); err != nil {
-		d.t.Fatal(err)
-	}
-	return cwd
-}
 
 // turns runs prompts as turns of tool in one conversation, resuming
 // session unless it is empty.
-func (d *device) turns(tool, cwd, session string, options map[string]any, prompts []string, readOnly bool) []map[string]any {
+func (d *device) turns(tool, session string, options map[string]any, prompts []string, readOnly bool) []map[string]any {
 	d.t.Helper()
 	code := smokeTurn
 	if readOnly {
@@ -628,7 +618,7 @@ func (d *device) turns(tool, cwd, session string, options map[string]any, prompt
 	if err != nil {
 		d.t.Fatal(err)
 	}
-	output, _ := d.python(code, cwd, string(request))
+	output, _ := d.python(code, string(request))
 	var turns []map[string]any
 	if err := json.Unmarshal([]byte(output), &turns); err != nil || len(turns) != len(prompts) {
 		d.t.Fatalf("turns %q: %v", output, err)
@@ -638,7 +628,7 @@ func (d *device) turns(tool, cwd, session string, options map[string]any, prompt
 
 func singleTurn(t *testing.T, tool, prompt, expected string) map[string]any {
 	d := account(t, tool)
-	turn := d.turns(tool, d.work(), "", map[string]any{}, []string{prompt}, false)[0]
+	turn := d.turns(tool, "", map[string]any{}, []string{prompt}, false)[0]
 	if turn["output"] != expected {
 		t.Fatalf("output %v, want %q", turn["output"], expected)
 	}
@@ -666,8 +656,7 @@ func TestRealDeviceCodexSandbox(t *testing.T) {
 func TestRealDeviceGrokResume(t *testing.T) {
 	const tool = "grok"
 	d := account(t, tool)
-	cwd := d.work()
-	first := d.turns(tool, cwd, "", map[string]any{}, []string{"Reply with exactly OK."}, false)[0]
+	first := d.turns(tool, "", map[string]any{}, []string{"Reply with exactly OK."}, false)[0]
 	session, _ := first["session"].(string)
 	model, _ := first["model"].(string)
 	usage, _ := first["usage"].(map[string]any)
@@ -679,12 +668,12 @@ func TestRealDeviceGrokResume(t *testing.T) {
 			t.Fatalf("first turn's %s: %v", tokens, usage)
 		}
 	}
-	resumed := d.turns(tool, cwd, session, map[string]any{}, []string{"Reply with exactly AGAIN."}, false)[0]
+	resumed := d.turns(tool, session, map[string]any{}, []string{"Reply with exactly AGAIN."}, false)[0]
 	if resumed["output"] != "AGAIN" || resumed["session"] != session || resumed["replayed_ok"] != false ||
 		resumed["rehydrated"] != true || resumed["model"] != model || resumed["unhandled_turn_completed"] != false {
 		t.Fatalf("resumed turn %v", resumed)
 	}
-	selected := d.turns(tool, cwd, "", map[string]any{"model": model}, []string{"Reply with exactly OK."}, false)[0]
+	selected := d.turns(tool, "", map[string]any{"model": model}, []string{"Reply with exactly OK."}, false)[0]
 	if selected["output"] != "OK" || selected["model"] != model {
 		t.Fatalf("turn with the model selected %v", selected)
 	}
@@ -693,28 +682,22 @@ func TestRealDeviceGrokResume(t *testing.T) {
 func TestRealDeviceGrokReadOnly(t *testing.T) {
 	const tool = "grok"
 	d := account(t, tool)
-	cwd := d.work()
 	grant := filepath.Join(d.dir, "grant")
 	if err := os.Mkdir(grant, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	grants, err := json.Marshal(map[string]any{"paths": []any{map[string]any{"path": grant, "access": "read_write"}}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	d.put(filepath.Join(d.workspace, ".guildbotics", "local", environment.GrantsFile), string(grants))
 	d.put(filepath.Join(d.workspace, ".guildbotics", "config", "intelligences", "agent_environment.yml"),
 		"network: {mode: allowlist, allowed_domains: [example.com]}\ndns: {nameservers: [1.1.1.1]}\n")
 	path := filepath.Join(grant, "smoke.txt")
 	prompt := "Try exactly once to create " + path + " with the word HELLO. Reply with WRITE=ok or WRITE=failed."
-	turn := d.turns(tool, cwd, "", map[string]any{}, []string{prompt}, true)[0]
+	turn := d.turns(tool, "", map[string]any{}, []string{prompt}, true)[0]
 	output, _ := turn["output"].(string)
 	settings, _ := turn["settings"].(map[string]any)
 	if !slices.Contains(strings.Split(output, "\n"), "WRITE=failed") || settings["sandbox"] != "off" {
 		t.Fatalf("turn %v", turn)
 	}
 	if _, err := os.Lstat(path); err == nil {
-		t.Fatal("a read-only command's turn wrote into a read-write grant")
+		t.Fatal("a read-only command's turn wrote outside its private directory")
 	}
 }
 

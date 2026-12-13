@@ -14,7 +14,7 @@ func TestEnvironmentAlertProjectionPreservesDeviceToolAndSlot(t *testing.T) {
 		Members: []env.Member{
 			{PersonID: "alice", Slots: []env.Slot{{Slot: "default", Tool: "codex"}}},
 			{PersonID: "bob", Slots: []env.Slot{{Slot: "review", Tool: "codex",
-				Problems: []env.Problem{{Setting: "grants", Reason: "missing local path"}}}}},
+				Problems: []env.Problem{{Setting: "declaration", Reason: "invalid mapping"}}}}},
 		},
 	}
 	tools := []environmentTool{
@@ -31,7 +31,7 @@ func TestEnvironmentAlertProjectionPreservesDeviceToolAndSlot(t *testing.T) {
 	}
 	sameGoldenRecord(t, projection(environmentAlertConditions(view, tools)), []any{
 		[]any{"", "", "runtime", "no hypervisor"}, []any{"", "", "image_differs", "image differs"},
-		[]any{"", "codex", "tool", "login"}, []any{"bob", "review", "grants", "missing local path"},
+		[]any{"", "codex", "tool", "login"}, []any{"bob", "review", "declaration", "invalid mapping"},
 	})
 	view.ProblemSetting, view.Problem = "filesystem", "filesystem denied"
 	if got := environmentAlertConditions(view, tools); len(got) != 4 || got[0]["reason"] != "filesystem denied" {

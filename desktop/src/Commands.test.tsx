@@ -1042,19 +1042,6 @@ describe("Command editor screen", () => {
     expect(screen.getByRole("button", { name: t("commands.saveAndRun") })).toBeDisabled();
   });
 
-  it("keeps only the cwd input inside the collapsed advanced section", async () => {
-    const user = userEvent.setup();
-    await renderPage();
-    await findEditor();
-
-    expect(
-      screen.getByRole("button", { name: t("commands.runner", { member: "Bot" }) }),
-    ).toBeInTheDocument();
-    expect(screen.queryByRole("textbox", { name: t("commands.cwd") })).not.toBeInTheDocument();
-    await user.click(screen.getByText(t("commands.advanced")));
-    expect(screen.getByRole("textbox", { name: t("commands.cwd") })).toBeInTheDocument();
-  });
-
   it("shows the latest command run, also one that ended while no screen was open", async () => {
     runs = [run("run-0", "success", [printed("report written")])];
     const user = userEvent.setup();

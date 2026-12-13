@@ -47,8 +47,8 @@ type Device struct {
 	// is what a command runs on that the declaration does not name.
 	Refusal, Warning error
 
-	view                    DeviceView
-	dnsProblem, accessError error
+	view       DeviceView
+	dnsProblem error
 }
 
 // refuse makes err, unless nil, the refusal unless there is one already,
@@ -67,9 +67,6 @@ func (d *Device) View(language string) DeviceView {
 	view.Problem = refusal
 	if d.dnsProblem != nil {
 		view.DNS.Problem = Spoken(d.dnsProblem, language)
-	}
-	if d.accessError != nil {
-		view.Access.Problem = Spoken(d.accessError, language)
 	}
 	switch view.ProblemSetting {
 	case "runtime":
@@ -110,7 +107,7 @@ func platform() string {
 
 // ReadDevice reads the preflight of workspace on this device: the runtime,
 // the declaration (resources, recipe, base image, network), the image the
-// runtime holds, the snapshot, and the filesystem the workspace grants. The
+// runtime holds, and the snapshot. The
 // first problem is the refusal; a snapshot that is not ready keeps a
 // command from starting, but only a snapshot problem leaves it buildable.
 func ReadDevice(ctx context.Context, host Host, workspace string, m Machine) *Device {
@@ -179,13 +176,6 @@ func ReadDevice(ctx context.Context, host Host, workspace string, m Machine) *De
 	}
 	d.Image = declared
 	d.readSnapshot(workspace, recipe.Name(held))
-	access, err := Resolve(Exposure{Workspace: workspace, Home: host.Home, Registered: host.Registered})
-	if err != nil {
-		d.accessError = err
-		d.refuse(err, "filesystem")
-	} else {
-		d.view.Access = access.View
-	}
 	return d
 }
 

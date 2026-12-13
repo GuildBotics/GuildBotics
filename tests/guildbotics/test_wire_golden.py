@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import io
 import json
 import subprocess
 import sys
@@ -121,42 +120,3 @@ def test_mount_fixture_excludes_parent_traversal():
     for case in _load("admits"):
         for path in [case["cwd"], *case["mounts"]]:
             assert ".." not in PurePosixPath(path).parts, (case["id"], path)
-
-
-def _write_files(root, files):
-    for file in files:
-        path = root / file["path"]
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(file["text"].encode())
-        path.chmod(0o755 if file["executable"] else 0o644)
-
-
-def _jsonl(text):
-    return [json.loads(line) for line in text.splitlines()]
-
-
-@pytest.mark.asyncio
-async def test_worktree_producer_and_host_consumers(tmp_path, monkeypatch):
-    from guildbotics.guest import worktree_copy
-
-    case = _load("worktree")
-    source, destination = tmp_path / "source", tmp_path / "destination"
-    _write_files(source, case["before"])
-    monkeypatch.setattr(sys, "stdout", io.StringIO())
-    argv = lambda operation: [
-        arg.replace("{source}", str(source)).replace("{destination}", str(destination))
-        for arg in case["argv"][operation]
-    ]
-    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(case["copy_manifest"])))
-    assert worktree_copy.main(argv("copy")) == 0
-    assert _jsonl(sys.stdout.getvalue()) == _jsonl(case["copied_jsonl"])
-    assert not (destination / "mounted").exists()
-    assert not (destination / ".GIT").exists()
-
-    _write_files(destination, case["after"])
-    for name in case["delete"]:
-        (destination / name).unlink()
-    monkeypatch.setattr(sys, "stdin", io.StringIO(case["copied_jsonl"]))
-    monkeypatch.setattr(sys, "stdout", io.StringIO())
-    assert worktree_copy.main(argv("changes")) == 0
-    assert _jsonl(sys.stdout.getvalue()) == _jsonl(case["changes_jsonl"])

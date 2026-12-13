@@ -42,8 +42,6 @@ export type CommandEditorPersisted = {
   argValues: Record<string, string>;
   extraArgs: string;
   message: string;
-  cwd: string;
-  showAdvanced: boolean;
   activeTab: string | null;
 };
 
@@ -53,8 +51,6 @@ export const EMPTY_EDITOR_STATE: CommandEditorPersisted = {
   argValues: {},
   extraArgs: "",
   message: "",
-  cwd: "",
-  showAdvanced: false,
   activeTab: "events",
 };
 
@@ -95,8 +91,6 @@ export function loadEditorState(storageDir?: string): CommandEditorPersisted {
       argValues: stringRecord(parsed.argValues),
       extraArgs: typeof parsed.extraArgs === "string" ? parsed.extraArgs : "",
       message: typeof parsed.message === "string" ? parsed.message : "",
-      cwd: typeof parsed.cwd === "string" ? parsed.cwd : "",
-      showAdvanced: parsed.showAdvanced === true,
       activeTab: typeof parsed.activeTab === "string" ? parsed.activeTab : "events",
     };
   } catch {

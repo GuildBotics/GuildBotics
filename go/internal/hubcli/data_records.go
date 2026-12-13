@@ -14,7 +14,6 @@ import (
 
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/config"
-	"guildbotics/go/internal/environment"
 	"guildbotics/go/internal/integrations"
 	"guildbotics/go/internal/observability"
 	"guildbotics/go/internal/server/ops/commands"
@@ -55,10 +54,6 @@ var recordKinds = []recordKind{
 		_, err := scheduler.ReadSettings(root)
 		return err
 	}},
-	{patterns: []string{"local/" + environment.GrantsFile, "config/intelligences/" + environment.GrantsFile},
-		read: func(_, file string, data []byte) error {
-			return environment.CheckGrantFile(file, data, filepath.Base(filepath.Dir(file)) == "local")
-		}},
 	{patterns: []string{observability.InteractiveTraceRecord}, read: readBytes(observability.CheckInteractiveState)},
 	{patterns: []string{"local/debug.env"}, read: readBytes(checkText)},
 	{patterns: []string{"state/workspace.json"}, read: func(root, _ string, _ []byte) error {
@@ -135,6 +130,11 @@ func checkRecords(roots []string, upgrading bool) ([]recordEdit, error) {
 }
 
 func checkRecord(root, file, relative string, upgrading bool) ([]byte, error) {
+	switch relative {
+	case "config/intelligences/cli_agent_filesystem_grants.yml", "local/cli_agent_filesystem_grants.yml":
+		// Older workspaces may retain the files after grants were removed.
+		return nil, nil
+	}
 	for _, kind := range recordKinds {
 		for _, pattern := range kind.patterns {
 			if !matchesRecord(pattern, relative) {

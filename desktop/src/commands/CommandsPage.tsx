@@ -139,8 +139,6 @@ function CommandsWorkspace({ storageDir }: { storageDir: string | undefined }) {
   const [extraArgs, setExtraArgs] = useState(initial.extraArgs);
   const [message, setMessage] = useState(initial.message);
   const [uploads, setUploads] = useState<Record<string, string>>({});
-  const [cwd, setCwd] = useState(initial.cwd);
-  const [showAdvanced, setShowAdvanced] = useState(initial.showAdvanced);
   const [runError, setRunError] = useState<{
     message: string;
     traceId: string | null;
@@ -519,7 +517,6 @@ function CommandsWorkspace({ storageDir }: { storageDir: string | undefined }) {
         args,
         person: selectedPerson ?? undefined,
         message: runFile.inputs.message !== "hidden" ? message : "",
-        cwd: cwd.trim() || undefined,
         input_ids:
           runFile.inputs.message === "hidden"
             ? []
@@ -551,7 +548,6 @@ function CommandsWorkspace({ storageDir }: { storageDir: string | undefined }) {
     }
   }, [
     argValues,
-    cwd,
     detail,
     dirty,
     runPerson,
@@ -579,23 +575,11 @@ function CommandsWorkspace({ storageDir }: { storageDir: string | undefined }) {
       argValues,
       extraArgs,
       message,
-      cwd,
-      showAdvanced,
       activeTab,
     };
     const handle = window.setTimeout(() => saveEditorState(state, storageDir), 400);
     return () => window.clearTimeout(handle);
-  }, [
-    selectedFileId,
-    person,
-    argValues,
-    extraArgs,
-    message,
-    cwd,
-    showAdvanced,
-    activeTab,
-    storageDir,
-  ]);
+  }, [selectedFileId, person, argValues, extraArgs, message, activeTab, storageDir]);
 
   // Warn before the window/tab closes with unsaved edits.
   const dirtyRef = useRef(dirty);
@@ -844,11 +828,6 @@ function CommandsWorkspace({ storageDir }: { storageDir: string | undefined }) {
                     message={message}
                     onUpload={(id, path) => setUploads((current) => ({ ...current, [id]: path }))}
                     onMessageChange={setMessage}
-                    cwd={cwd}
-                    onCwdChange={setCwd}
-                    workspaceCwd={config.data?.cwd ?? ""}
-                    showAdvanced={showAdvanced}
-                    onToggleAdvanced={setShowAdvanced}
                     executionStatus={dirty ? null : (executionStatusQuery.data ?? null)}
                     executionStatusError={dirty ? null : executionStatusQuery.error}
                     checkingStatus={!dirty && executionStatusQuery.isFetching}

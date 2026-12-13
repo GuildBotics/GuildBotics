@@ -620,7 +620,7 @@ func TestAnOwnerLetsABrowserAndAnAppIn(t *testing.T) {
 	}
 	// An app runs nothing in a directory of this machine.
 	run := map[string]any{"command": "functions/get_os_ui_language", "cwd": "/"}
-	if response := f.Do(t, f.Request(t, "POST", api.Prefix+"/commands/run", run, "Authorization", app)); response.Status != http.StatusBadRequest || response.JSON(t)["code"] != "command_client_cwd_refused" {
+	if response := f.Do(t, f.Request(t, "POST", api.Prefix+"/commands/run", run, "Authorization", app)); response.Status != http.StatusUnprocessableEntity || response.JSON(t)["code"] != "validation_error" {
 		t.Errorf("an app's run: %d %s", response.Status, response.Body)
 	}
 }

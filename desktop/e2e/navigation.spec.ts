@@ -244,21 +244,13 @@ test("opens each member screen directly and manages CI images with the agent env
   await expect(page.getByText("Webhook URL", { exact: true })).toBeVisible();
 });
 
-test("keeps environment save in view while editing directories", async ({ page }) => {
+test("keeps environment save in view while inspecting the device", async ({ page }) => {
   await page.setViewportSize({ width: 1024, height: 750 });
   await page.goto("/workspaces/acme/setup?section=environment");
   const save = page.getByRole("button", { name: "Save", exact: true });
-  const directories = page.getByTestId("grants:device");
-  const add = directories.getByRole("button", { name: /add/i });
-  await add.scrollIntoViewIfNeeded();
+  await page.getByTestId("agent-environment").scrollIntoViewIfNeeded();
   await expect(save).toBeInViewport();
   await expect(page.getByRole("link", { name: "Agent execution environment" })).toBeInViewport();
-  await add.click();
-  const dialog = page.getByRole("dialog");
-  await expect(dialog.getByRole("textbox")).toBeFocused();
-  await page.keyboard.press("Escape");
-  await expect(dialog).toHaveCount(0);
-  await expect(add).toBeFocused();
 });
 
 test("chooses the landing page using the viewed workspace's configuration", async ({ page }) => {

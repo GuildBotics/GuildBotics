@@ -73,12 +73,23 @@ func TestHubDataChecksSavedRecordKinds(t *testing.T) {
 	env := cliTestEnv(t).With("LANGUAGE", "en")
 	archive := filepath.Join(env.Home, "archive")
 	root := filepath.Join(archive, "0", ".guildbotics")
+	if err := writeBackupManifest(archive, []string{filepath.Join(env.Home, "identity")}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Workspace selection and command execution no longer read either file.
+	for _, scope := range []string{"config/intelligences", "local"} {
+		writeFixture(t, filepath.Join(root, scope, "cli_agent_filesystem_grants.yml"), "documents: [", 0o600)
+	}
+	out, err := basetest.Command(t, "guildbotics", env, "server", "hub-data", "check", "--data-dir", archive).CombinedOutput()
+	if err != nil {
+		t.Fatalf("obsolete grant files prevented checking the archive: %v\n%s", err, out)
+	}
+
 	cases := []struct{ file, data, reason string }{
 		{"local/member_git/member/checkouts/record.json", "null", "invalid type"},
 		{"local/member_git/member/runner-checkouts/slot/record.json", "null", "invalid type"},
 		{"local/service.yml", "routine_interval_minutes: 0", "invalid service settings values"},
-		{"local/cli_agent_filesystem_grants.yml", "paths: wrong", "paths"},
-		{"config/intelligences/cli_agent_filesystem_grants.yml", "documents: wrong", "documents"},
 		{"local/agent-runtime/conversations/member/adapter/work.json", `{"version":2}`, "conversation record version"},
 		{"local/services/chat/channel.jsonl", `{"message_id":"message"}` + "\n", "line 1: invalid chat"},
 		{"local/chat-receivers/record.json", "{}", "requires state and checked_at"},
@@ -121,9 +132,6 @@ func TestHubDataChecksSavedRecordKinds(t *testing.T) {
 		t.Run(fixture.file, func(t *testing.T) {
 			record := filepath.Join(root, filepath.FromSlash(fixture.file))
 			writeFixture(t, record, fixture.data, 0o600)
-			if err := writeBackupManifest(archive, []string{filepath.Join(env.Home, "identity")}); err != nil {
-				t.Fatal(err)
-			}
 			out, err := basetest.Command(t, "guildbotics", env, "server", "hub-data", "check", "--data-dir", archive).CombinedOutput()
 			if err == nil || !strings.Contains(string(out), record) || !strings.Contains(string(out), fixture.reason) {
 				t.Fatalf("check accepted or failed to diagnose %s: %v\n%s", fixture.file, err, out)

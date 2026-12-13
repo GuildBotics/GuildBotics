@@ -5,8 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-
-	"guildbotics/go/internal/environment"
 )
 
 // codeHost stands in for the code host the upkeep reads: the work items
@@ -49,47 +47,5 @@ func TestAStartingHubCollectsWhatChangedWhileItWasDown(t *testing.T) {
 	place, kept := reopened.locations["ticket"]
 	if _, gone := reopened.locations["gone"]; gone || kept && !place.Closed {
 		t.Fatalf("not collected: %+v", reopened.locations)
-	}
-}
-
-// A run whose member may read the Hub machine's files never goes to a
-// runner on another machine.
-func TestARunGrantedTheHubsFilesIsNotGivenToAnotherMachine(t *testing.T) {
-	root := t.TempDir()
-	host := environment.Host{Data: filepath.Join(root, "data"), Home: filepath.Join(root, "home"), Package: packageDir(t)}
-	workspace := filepath.Join(root, "workspace")
-	config := filepath.Join(workspace, ".guildbotics", "config")
-	for _, dir := range []string{filepath.Join(host.Home, "Documents", "reference"), filepath.Join(config, "intelligences"), host.Data} {
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			t.Fatal(err)
-		}
-	}
-	command := environment.Command{Workspace: workspace, PersonID: "aiko", WorkKind: "ticket", WorkIdentity: "ticket"}
-	device := environment.ReadDevice(t.Context(), host, workspace, environment.Machine{StandIn: true})
-	if _, remote, err := remoteSnapshot(host, command, device); err != nil || !remote {
-		t.Fatalf("a ticket's run without grants stays on the Hub: %v", err)
-	}
-	grants := filepath.Join(config, "intelligences", environment.GrantsFile)
-	if err := os.WriteFile(grants, []byte("documents:\n  - path: Documents/reference\n    access: read\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if _, remote, err := remoteSnapshot(host, command, device); err != nil || remote {
-		t.Fatalf("a run granted the Hub's files may go to another machine: %v", err)
-	}
-	// Nor does a run that only reads, works in a client's copy, or works on
-	// something else than a ticket or pull request.
-	if err := os.Remove(grants); err != nil {
-		t.Fatal(err)
-	}
-	for _, other := range []func(*environment.Command){
-		func(c *environment.Command) { c.Access.ReadOnly = true },
-		func(c *environment.Command) { c.ClientCopy = true },
-		func(c *environment.Command) { c.WorkKind = "chat" },
-	} {
-		c := command
-		other(&c)
-		if _, remote, err := remoteSnapshot(host, c, device); err != nil || remote {
-			t.Fatalf("%+v may go to another machine: %v", c, err)
-		}
 	}
 }

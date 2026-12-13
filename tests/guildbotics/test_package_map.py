@@ -171,7 +171,7 @@ def _unreached_shared_packages(graph: grimp.ImportGraph) -> list[str]:
     directory's copy, and the brains the bundled mapping names (loaded by
     name, so no import reaches them), and bundled commands loaded by path."""
     mapping = yaml.safe_load(_BRAIN_MAPPING.read_text(encoding="utf-8"))
-    roots = {"guildbotics.guest.entry", "guildbotics.guest.worktree_copy"} | {
+    roots = {"guildbotics.guest.entry"} | {
         {
             "model": "guildbotics.intelligences.brains.agno_agent",
             "ai_cli": "guildbotics.guest.cli_agent",

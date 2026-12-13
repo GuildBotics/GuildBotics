@@ -739,63 +739,6 @@ export type NetworkPolicy = {
   allow_local_network: boolean;
 };
 
-export type GrantAccess = "read" | "read_write";
-
-// A directory below the home directory the workspace's agents use for their
-// work; shared, resolved on every device the same way.
-export type DocumentGrant = {
-  path: string;
-  access: GrantAccess;
-};
-
-// The workspace-shared part of what agents may reach.
-export type SharedGrants = {
-  documents: DocumentGrant[];
-};
-
-// A path this device alone grants; may be absolute, never in the workspace config.
-export type LocalPathGrant = {
-  path: string;
-  access: GrantAccess;
-};
-
-export type LocalGrants = {
-  paths: LocalPathGrant[];
-  // Corners of what is open that this device closes.
-  deny: string[];
-};
-
-export type GrantScope = "document" | "local" | "deny";
-
-// What a grant the user is about to add would mean on this device.
-export type GrantEvaluation = {
-  valid: boolean;
-  reason: string;
-  present: boolean;
-};
-
-// A document or local path grant as it resolves on this device. `path` is for
-// display; `grant` is the entry as the grant file spells it, which is what the
-// editor's own list holds.
-export type EnvironmentGrantStatus = {
-  grant: string;
-  access: string;
-  present: boolean;
-  // Granted by GuildBotics itself (the exchange directory): shown, not editable.
-  builtin: boolean;
-};
-
-export type EnvironmentDenyStatus = {
-  path: string;
-  builtin: boolean;
-};
-
-export type EnvironmentAccessStatus = {
-  documents: EnvironmentGrantStatus[];
-  paths: EnvironmentGrantStatus[];
-  denied: EnvironmentDenyStatus[];
-};
-
 export type EnvironmentProblem = {
   reason: string;
 };
@@ -906,7 +849,6 @@ export type AgentEnvironmentStatusResponse = {
   network: NetworkPolicy | null;
   dns: EnvironmentDnsStatus;
   tools: EnvironmentToolStatus[];
-  access: EnvironmentAccessStatus;
   members: EnvironmentMemberStatus[];
 };
 
@@ -941,10 +883,6 @@ export type IntelligenceConfig = {
   cli_agent_mapping: Record<string, string>;
   cli_agents: CliAgentDefinition[];
   brain_mapping: BrainAssignment[];
-  // The workspace's shared grants (the team's, whichever scope is read) and
-  // this device's own extra paths.
-  filesystem_grants?: SharedGrants;
-  local_grants?: LocalGrants;
   // The workspace's agent environment declaration (the team's, whichever
   // scope is read).
   agent_environment?: AgentEnvironmentDeclaration | null;
@@ -967,8 +905,6 @@ export type IntelligenceConfigUpdateRequest = {
   cli_agent_mapping?: Record<string, string>;
   cli_agents?: CliAgentDefinition[];
   brain_mapping?: BrainAssignment[];
-  filesystem_grants?: SharedGrants;
-  local_grants?: LocalGrants;
   agent_environment?: AgentEnvironmentDeclaration;
 };
 
@@ -1353,23 +1289,12 @@ export async function getAgentEnvironmentImages(): Promise<EnvironmentImagesResp
   return request("/intelligences/agent-environment/images");
 }
 
-export async function evaluateGrant(query: {
-  scope: GrantScope;
-  path: string;
-  access?: GrantAccess;
-}): Promise<GrantEvaluation> {
-  const params = new URLSearchParams({ scope: query.scope, path: query.path });
-  if (query.access) params.set("access", query.access);
-  return request(`/intelligences/grant-evaluation?${params.toString()}`);
-}
-
 export async function runCommand(body: {
   command: string;
   input_ids?: string[];
   args?: string[];
   person?: string;
   message?: string;
-  cwd?: string;
   expected_command_file_id?: string;
   expected_command_file_revision?: string;
 }): Promise<void> {

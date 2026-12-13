@@ -11,9 +11,7 @@ import (
 // microVM still runs the host's processes, and is what the run answers.
 type Settle func(wire.CommandReplyJson, error) (wire.CommandReplyJson, error)
 
-// finishCommand is the reply the entry ended with; only a reply that is no
-// failure has its worktree written back, by writeBack.
-func finishCommand(ended vm.Ended, err error, writeBack func() error) (wire.CommandReplyJson, error) {
+func finishCommand(ended vm.Ended, err error) (wire.CommandReplyJson, error) {
 	if err != nil {
 		return wire.CommandReplyJson{}, err
 	}
@@ -21,11 +19,6 @@ func finishCommand(ended vm.Ended, err error, writeBack func() error) (wire.Comm
 	if wire.Read(ended.Reply, &reply) != nil {
 		return wire.CommandReplyJson{}, &vm.Failure{
 			Key: "intelligences.agent_environment.runtime.no_reply", Params: []string{"code", strconv.Itoa(ended.Code)},
-		}
-	}
-	if reply.Failure == nil {
-		if err := writeBack(); err != nil {
-			return wire.CommandReplyJson{}, err
 		}
 	}
 	return reply, nil

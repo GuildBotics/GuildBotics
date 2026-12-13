@@ -47,8 +47,7 @@ type Runner struct {
 	// Package is the Python package: the bundled templates, and the code the
 	// guest runs.
 	Package string
-	// Home is the person's home directory, which ~ in a working directory
-	// names.
+	// Home is the host user home.
 	Home string
 	// HostLocale is the host's UI language as gettext names it ("" when it
 	// names none) and its IANA time zone, which every run is told afresh.
@@ -91,14 +90,11 @@ type Refusal struct {
 	FailureCategory, RetryAt, RetryText string
 }
 
-// Ran is what a run that succeeded answers: its trace and output, its
-// result when its work reads one, and the changes it made to a client's
-// copy of its directory, if any.
+// Ran is the trace, output and optional structured result of a successful run.
 type Ran struct {
-	TraceID         string
-	Output          string
-	Result          jsontext.Value
-	WorktreeChanges *string
+	TraceID string
+	Output  string
+	Result  jsontext.Value
 }
 
 // Started is a run whose member, file and working directory are settled,
@@ -158,27 +154,16 @@ func Defect(log *slog.Logger, what error, errorType string) *Refusal {
 		Context: map[string]any{"error_type": errorType}}
 }
 
-// Manual is how a person asked for a run, beside its request.
-type Manual struct {
-	// RemoteCopy: a CLI authorization asked, and the run works in a copy of
-	// the client's own directory, named as the client names it.
-	RemoteCopy bool
-	// Upload is the client's directory as data, which the run works in a
-	// copy of.
-	Upload *environment.WorktreeUpload
-}
-
 // Start settles what request runs in the setting, for a caller who reads
 // language: the request's own checks, the workspace, the member, the
 // command's file and access, and its working directory.
-func (r *Runner) Start(s Setting, request protocol.RunRequest, language string, manual Manual) (*Started, *Refusal) {
-	return r.start(s, request, language, Work{Source: "manual", Kind: "manual", RemoteCopy: manual.RemoteCopy, Upload: manual.Upload})
+func (r *Runner) Start(s Setting, request protocol.RunRequest, language string) (*Started, *Refusal) {
+	return r.start(s, request, language, Work{Source: "manual", Kind: "manual"})
 }
 
 // ValidateRequest checks the caller's fields before any work selection.
 func ValidateRequest(s Setting, request protocol.RunRequest) *Refusal {
-	if request.Cwd != nil && request.ClientCwd != nil || request.Command == "" ||
-		request.Upload != nil && (request.ClientCwd == nil || request.Preflight) ||
+	if request.Command == "" ||
 		(request.ExpectedCommandFileID != nil) != (request.ExpectedCommandFileRevision != nil) {
 		return refused(422, "validation_error")
 	}
@@ -236,31 +221,14 @@ func (r *Runner) start(s Setting, request protocol.RunRequest, language string, 
 	// Where the run works is settled once its member and file are known; a
 	// directory of its own is made without following a link on the way.
 	var err error
-	cwd, defaultCwd := filepath.Join(s.Data, "run", "empty"), false
-	switch {
-	case work.Cwd != "":
+	cwd := filepath.Join(s.Data, "run", "empty")
+	if work.Cwd != "" {
 		dir, err := base.OpenHostDirectory(work.Cwd, true)
 		if err != nil {
 			return nil, Defect(s.Log, err, "OSError")
 		}
 		_ = dir.Close()
 		cwd = work.Cwd
-	case work.RemoteCopy && request.ClientCwd != nil:
-		cwd = *request.ClientCwd
-	case request.ClientCwd != nil || request.Preflight && request.Cwd != nil:
-		name := request.Cwd
-		if request.ClientCwd != nil {
-			name = request.ClientCwd
-		}
-		if cwd, err = base.NormalizePath(*name, ""); err != nil {
-			return nil, Defect(s.Log, err, "OSError")
-		}
-	case request.Cwd != nil:
-		if cwd, refusal = workingDirectory(*request.Cwd, r.Home, language); refusal != nil {
-			return nil, refusal
-		}
-	default:
-		defaultCwd = true
 	}
 	var access wire.CommandAccess
 	var preparation *Refusal
@@ -275,11 +243,6 @@ func (r *Runner) start(s Setting, request protocol.RunRequest, language string, 
 	}
 	if preparation != nil && work.Source == "manual" {
 		return nil, preparation
-	}
-	if !work.RemoteCopy && (request.Preflight || request.ClientCwd != nil) {
-		if refusal := r.clientName(s, cwd, person.PersonID, access.ReadOnly); refusal != nil {
-			return nil, refusal
-		}
 	}
 	if request.Preflight {
 		return &Started{declaration: &Declaration{ReadOnly: access.ReadOnly, Person: person.PersonID}}, nil
@@ -332,7 +295,7 @@ func (r *Runner) start(s Setting, request protocol.RunRequest, language string, 
 	return &Started{
 		runner: r, setting: s, language: language, roots: roots, repair: work.Repair, before: work.Before, after: work.After, preparation: preparation, interrupted: work.Interrupted,
 		label: label, failedStatus: work.FailedStatus, failedCode: work.FailedCode, result: work.Result,
-		defaultCwd: defaultCwd, inputs: inputs, place: work.Place,
+		defaultCwd: work.Cwd == "", inputs: inputs, place: work.Place,
 		record: observability.RunRecord{SchemaVersion: base.SharedRecordSchemaVersion, RunID: traceID, WorkKind: work.Kind,
 			WorkIdentity: work.Identity, ExecutionMode: mode, MemberID: person.PersonID, DeviceID: device.DeviceID, Source: work.Source,
 			Attributes: work.Attributes, StartedAt: base.FormatRFC3339(s.now()), Status: observability.Running},
@@ -342,8 +305,6 @@ func (r *Runner) start(s Setting, request protocol.RunRequest, language string, 
 			Args: request.Args, Cwd: cwd, Pipe: request.Message, Access: access,
 			PersonID: person.PersonID, RunID: traceID, TraceID: traceID,
 			WorkKind: kind, WorkIdentity: identity, Invocation: work.Invocation, WantsResult: work.Result != nil,
-			ClientCopy: request.ClientCwd != nil, RemoteCopy: work.RemoteCopy, Upload: work.Upload,
-			Returned: new(environment.WorktreeReturned),
 		},
 		trace: trace,
 	}, nil
@@ -542,10 +503,6 @@ func (s *Started) runTraced(ctx context.Context) (Ran, *Refusal) {
 		return Ran{}, answer
 	}
 	ran := Ran{TraceID: c.TraceID, Output: output, Result: result}
-	if changes, ok := c.Returned.Get(); ok {
-		text := base.UTF8Lossy(changes)
-		ran.WorktreeChanges = &text
-	}
 	return ran, nil
 }
 
@@ -662,14 +619,14 @@ func (s *Started) run(ctx context.Context) (wire.CommandReplyJson, error) {
 		return wire.CommandReplyJson{}, commandFailure{err}
 	}
 	defer closeSession()
-	session.Mounts = append(session.Mounts, s.inputs...)
+	session.Inputs = s.inputs
 	if r.HostLocale != nil {
 		c.Language, c.TimeZone = r.HostLocale(ctx)
 	}
 	c.Stop = vm.Stop{Cancelled: ctx.Done(), Interrupted: s.interrupted}
 	return environment.Run(ctx, guest, device, c, session, func(warning error) {
 		s.setting.Log.Warn(environment.Spoken(warning, s.language))
-	}, s.cancellation())
+	})
 }
 
 // failedInEnvironment is a command's failure as the guest entry said: its
@@ -721,21 +678,6 @@ func (f *failed) FailureMessage() (string, bool) {
 		return "", false
 	}
 	return *f.message, true
-}
-
-// workingDirectory is cwd with ~ as home, which must then be absolute,
-// spelled plainly.
-func workingDirectory(cwd, home, language string) (string, *Refusal) {
-	expanded := base.ExpandHome(cwd, home)
-	if !filepath.IsAbs(expanded) {
-		return "", &Refusal{Status: 400, Code: "command_cwd_not_absolute",
-			Key: "app_api.errors.command_cwd_not_absolute", Params: []string{"cwd", cwd}}
-	}
-	normalized, err := base.NormalizePath(expanded, "")
-	if err != nil {
-		return "", commandError(err.Error(), nil)
-	}
-	return normalized, nil
 }
 
 // resolvedGuest is what the guest is told of its member and the

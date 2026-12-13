@@ -68,16 +68,6 @@ describe("SetupPage", () => {
     ).toBeVisible();
   });
 
-  it("opens the device access settings from an environment alert link", async () => {
-    routes[paths.intelligences] = json(200, teamIntelligenceConfig());
-    renderSetupPage("/setup?section=environment&focus=grants-device");
-
-    expect(
-      await screen.findByRole("heading", { name: t("setup.agentEnvironment.title") }),
-    ).toBeInTheDocument();
-    expect(await screen.findByTestId("grants:device")).toBeInTheDocument();
-  });
-
   it("groups shared settings before local status, login, and directories", async () => {
     routes[paths.intelligences] = json(200, teamIntelligenceConfig());
     renderSetupPage("/setup?section=environment");
@@ -87,19 +77,15 @@ describe("SetupPage", () => {
     });
     const device = screen.getByRole("region", { name: t("setup.agentEnvironment.scope.device") });
     const declaration = within(shared).getByTestId("agent-environment-declaration");
-    const docs = within(shared).getByTestId("grants:document");
     const status = within(device).getByTestId("agent-environment");
     const login = within(device).getByRole("heading", {
       name: t("setup.intelligence.environment.toolLoginTitle"),
     });
-    const dirs = within(device).getByTestId("grants:device");
 
     expect(
-      declaration.compareDocumentPosition(docs) & Node.DOCUMENT_POSITION_FOLLOWING,
+      declaration.compareDocumentPosition(status) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
-    expect(docs.compareDocumentPosition(status) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(status.compareDocumentPosition(login) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(login.compareDocumentPosition(dirs) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it("links each AI CLI tool to its own login row and back to its settings", async () => {
@@ -225,8 +211,6 @@ describe("SetupPage", () => {
     expect(body).toMatchObject({
       expected_revisions: { "intelligences/agent_environment.yml": "env-1" },
       agent_environment: { resources: { memory_mib: 8192, cpus: 2 } },
-      filesystem_grants: { documents: [] },
-      local_grants: { paths: [], deny: [] },
     });
     expect(body).not.toHaveProperty("model_mapping");
     expect(body).not.toHaveProperty("cli_agent_mapping");

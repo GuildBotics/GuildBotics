@@ -33,7 +33,6 @@
     "--content-stdin",
     "--continuation",
     "--cursor",
-    "--cwd",
     "--dest",
     "--draft",
     "--drop-issue-links",

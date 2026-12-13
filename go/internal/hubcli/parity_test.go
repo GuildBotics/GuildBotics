@@ -97,7 +97,7 @@ func TestRunOptionsAndMemberGrammarMatchTheCatalog(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"--person", "--cwd", "--resume", "--cancel", "--help"}
+	want := []string{"--person", "--resume", "--cancel", "--help"}
 	for _, flag := range want {
 		if !bytes.Contains(help, []byte(flag)) || !slices.Contains(catalog.Options, flag) {
 			t.Errorf("run option %s missing from help or catalog", flag)

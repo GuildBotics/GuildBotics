@@ -14,10 +14,9 @@ type DeviceView struct {
 	// Problem is why no command can start here, "" when one can, and
 	// ProblemSetting the setting that has to change: runtime, declaration,
 	// image, snapshot, building or filesystem.
-	Problem        string     `json:"problem"`
-	ProblemSetting string     `json:"problem_setting"`
-	Warning        string     `json:"warning"`
-	Access         GrantsView `json:"access"`
+	Problem        string `json:"problem"`
+	ProblemSetting string `json:"problem_setting"`
+	Warning        string `json:"warning"`
 }
 
 // RuntimeView is whether the microVM runtime can run here.

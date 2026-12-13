@@ -421,7 +421,7 @@ body {
   overflow-wrap: anywhere;
 }
 
-.agent-environment-settings :is([id^="agent-environment"], [id^="grants-"]) {
+.agent-environment-settings [id^="agent-environment"] {
   scroll-margin-top: 8rem;
 }
 
@@ -435,16 +435,11 @@ body {
   gap: var(--mantine-spacing-xs);
 }
 
-.environment-grant-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 30%) minmax(0, 8rem) 22px;
-}
-
-.list > :is(.environment-tool-row, .environment-grant-row, .environment-image-row) {
+.list > :is(.environment-tool-row, .environment-image-row) {
   padding: var(--mantine-spacing-xs);
 }
 
-.list > :is(.environment-tool-row, .environment-grant-row, .environment-image-row) + .setting-row {
+.list > :is(.environment-tool-row, .environment-image-row) + .setting-row {
   border-top: 1px solid var(--color-border);
 }
 

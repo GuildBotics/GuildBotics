@@ -708,6 +708,8 @@ func stage(e environment.Entry, s staging, root string) ([]memberrun.Mount, []ou
 			class = memberrun.SourceCheckout
 		case m.Guest == cache:
 			class = memberrun.SourceBuildCache
+		case m.Guest == e.Process.Cwd && m.Host == "":
+			class = memberrun.SourcePrivate
 		case m.Guest == e.Process.Cwd:
 			path, err := source()
 			if err != nil {
@@ -765,7 +767,7 @@ func stage(e environment.Entry, s staging, root string) ([]memberrun.Mount, []ou
 				return nil, nil, err
 			}
 			for _, leaf := range t.Provision.Persisted {
-				if strings.ContainsAny(leaf, `/\`) || slices.Contains(e.LentMounts, m.Guest+"/"+leaf) {
+				if e.ReadOnly || strings.ContainsAny(leaf, `/\`) || slices.Contains(e.LentMounts, m.Guest+"/"+leaf) {
 					continue
 				}
 				generated = append(generated, memberrun.Generated{Leaf: leaf, Index: uint64(next)})

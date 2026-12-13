@@ -59,12 +59,6 @@ func below(path, root string) ([]string, bool) {
 	return names[len(rootNames):], true
 }
 
-// depth is how many components path has.
-func depth(path string) int {
-	_, names := pathParts(path)
-	return len(names)
-}
-
 // foldedParts are the components of path compared as Windows and macOS
 // compare names: each decomposed (NFD), then fully case folded, apart, so
 // sibling prefixes stay distinct.
