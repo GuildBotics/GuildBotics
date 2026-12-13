@@ -24,7 +24,7 @@ type Configuration struct {
 }
 
 // CopyConfiguration copies the configuration of workspace, as the host
-// spells it, into the device's data, where no grant reaches. It copies under
+// spells it, into the device's data, outside guest mounts. It copies under
 // the workspace's shared write lock, so no save is half made in it, and
 // reaches the configuration without following a link. Directories and files
 // are copied with their modes, and links as links: one naming a place in the

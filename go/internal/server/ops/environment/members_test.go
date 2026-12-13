@@ -3,30 +3,25 @@ package environment
 import (
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"guildbotics/go/internal/config"
 	"guildbotics/go/internal/wire"
 )
 
-func TestMemberSlotsOnlyRepeatLocalGrantProblemsAndKeepToolGuidanceOnDevice(t *testing.T) {
+func TestMemberSlotsReportDeclarationProblems(t *testing.T) {
 	t.Parallel()
 	resolved := wire.ResolvedGuestJson{Brains: wire.ResolvedGuestJsonBrains{
 		"default": {Definition: wire.ResolvedBrainDefinition{"adapter": []byte(`"claude"`)}},
 		"broken":  {Definition: wire.ResolvedBrainDefinition{"error": []byte(`"invalid mapping"`)}},
 	}}
-	slots := memberSlots(resolved, []string{"/absent/local"}, "en")
+	slots := memberSlots(resolved)
 	valid, invalid := slots[1], slots[0]
-	if valid.Slot != "default" || valid.Tool != "claude" || len(valid.Problems) != 1 ||
-		valid.Problems[0].Setting != "grants" || !strings.Contains(valid.Problems[0].Reason, "/absent/local") {
+	if valid.Slot != "default" || valid.Tool != "claude" || len(valid.Problems) != 0 {
 		t.Errorf("%+v", valid)
 	}
 	if invalid.Slot != "broken" || invalid.Problems[0] != (Problem{"declaration", "invalid mapping"}) {
 		t.Errorf("%+v", invalid)
-	}
-	if got := memberSlots(resolved, nil, "ja")[1].Problems; got == nil || len(got) != 0 {
-		t.Errorf("%#v", got)
 	}
 }
 
@@ -49,7 +44,7 @@ func TestDiagnosticsPreservesGuestConfigFileAndParseReason(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	got := members(config.CommandRoots{Config: configDir, Templates: filepath.Join(root, "templates")}, workspace, filepath.Join(root, "identity"), nil, "en")
+	got := members(config.CommandRoots{Config: configDir, Templates: filepath.Join(root, "templates")}, workspace, filepath.Join(root, "identity"), "en")
 	if len(got) != 1 || got[0].PersonID != "mirabel" || got[0].Slots[0].Problems[0] != (Problem{"declaration", mapping + ": Invalid configuration YAML"}) {
 		t.Errorf("%+v", got)
 	}

@@ -2,7 +2,6 @@ package api_test
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json/v2"
 	"fmt"
 	"net/http"
@@ -19,9 +18,6 @@ import (
 	"github.com/google/uuid"
 
 	"guildbotics/go/internal/base"
-	"guildbotics/go/internal/branvil"
-	"guildbotics/go/internal/branvil/branviltest"
-	"guildbotics/go/internal/branvil/store"
 	"guildbotics/go/internal/config"
 	"guildbotics/go/internal/environment"
 	"guildbotics/go/internal/environment/envtest"
@@ -118,9 +114,7 @@ func traceRecords(t *testing.T, f *servertest.Fixture, id, kind string) []map[st
 
 // A run asked under the client's ID is the server's: the client reads its
 // result by the ID once it ended, however its request went; the ID never
-// starts work twice, and an ID this server did not issue, or issued too
-// long ago, starts none. A client's directory is checked by name before,
-// and the history it did not send must be completed first.
+// starts work twice. Unknown and expired IDs start no work.
 func TestAReceiptRunsOnceAndKeepsItsResult(t *testing.T) {
 	t.Parallel()
 	var runs atomic.Int32
@@ -131,13 +125,15 @@ func TestAReceiptRunsOnceAndKeepsItsResult(t *testing.T) {
 	f.API.StartSystemSession()
 	replaceFixtureFile(t, configPath(f, "commands/functions/probe.py"), "async def main(context):\n    return 'done'\n")
 	app := "Bearer " + f.AppToken(t, "Laptop")
-	absent := filepath.Join(f.Root, "client-only", "absent")
 	for _, c := range []struct {
 		extra  map[string]any
 		status int
-	}{{nil, http.StatusOK}, {map[string]any{"cwd": "/host"}, http.StatusBadRequest}, {map[string]any{"input_ids": []string{"host-upload"}}, http.StatusBadRequest}} {
+	}{{nil, http.StatusOK}, {map[string]any{"cwd": "/host"}, http.StatusUnprocessableEntity},
+		{map[string]any{"client_cwd": "/client"}, http.StatusUnprocessableEntity},
+		{map[string]any{"upload": "copy"}, http.StatusUnprocessableEntity},
+		{map[string]any{"input_ids": []string{"host-upload"}}, http.StatusBadRequest}} {
 		body := map[string]any{"command": "functions/probe", "person": member, "preflight": true,
-			"client_cwd": "/c/Users/me/repo", "expected_workspace": workspaceID}
+			"expected_workspace": workspaceID}
 		for key, value := range c.extra {
 			body[key] = value
 		}
@@ -145,49 +141,15 @@ func TestAReceiptRunsOnceAndKeepsItsResult(t *testing.T) {
 			t.Errorf("an app's preflight %v: %d %s", c.extra, response.Status, response.Body)
 		}
 	}
-	mixed := f.Call(t, "POST", runPath, map[string]any{"command": "functions/probe", "person": member, "preflight": true,
-		"cwd": f.Root, "client_cwd": absent})
-	if mixed.Status != http.StatusUnprocessableEntity {
-		t.Errorf("both directories: %d %s", mixed.Status, mixed.Body)
-	}
 	preflight := f.Call(t, "POST", runPath, map[string]any{"command": "functions/probe", "person": member, "preflight": true,
-		"client_cwd": absent, "expected_workspace": workspaceID, "remotes": map[string]string{"external": "https://unavailable.invalid/repo.git"}})
+		"expected_workspace": workspaceID})
 	var declaration map[string]any
 	if preflight.Status != http.StatusOK || json.Unmarshal([]byte(preflight.JSON(t)["output"].(string)), &declaration) != nil ||
-		!reflect.DeepEqual(declaration, map[string]any{"read_only": false, "person": member, "remotes": []any{}}) {
+		!reflect.DeepEqual(declaration, map[string]any{"read_only": false, "person": member}) {
 		t.Errorf("preflight %d %s", preflight.Status, preflight.Body)
 	}
-	if _, err := os.Stat(filepath.Join(f.Root, "client-only")); !os.IsNotExist(err) {
-		t.Errorf("a preflight made the client's directory: %v", err)
-	}
-	upload := map[string]any{"directories": []any{}, "nested": []any{}, "git": nil,
-		"files": []any{map[string]any{"path": "notes.txt", "executable": false, "source": map[string]any{"content": base64.StdEncoding.EncodeToString([]byte("notes"))}}}}
 	id := receiptID()
-	data := map[string]any{"command": "functions/probe", "person": member, "request_id": id, "expected_workspace": workspaceID,
-		"client_cwd": absent, "upload": upload}
-	// The history a client did not send is completed before anything is
-	// kept for it.
-	incremental := map[string]any{"directories": []any{}, "files": []any{}, "nested": []any{}, "git": map[string]any{
-		"bundle": "", "bases": []string{"refs/remotes/origin/main"}, "object_format": "sha1", "head": "refs/heads/main",
-		"refs": map[string]any{}, "index": nil, "exclude": nil, "remotes": map[string]string{"origin": "https://unavailable.invalid/repo.git"},
-		"objects": map[string]any{}, "shared_indexes": map[string]any{}}}
-	history := f.Call(t, "POST", runPath, map[string]any{"command": "functions/probe", "person": member, "request_id": id,
-		"client_cwd": absent, "upload": incremental})
-	if history.Status != http.StatusConflict || history.JSON(t)["code"] != "command_history_required" {
-		t.Errorf("history: %d %s", history.Status, history.Body)
-	}
-	// An upload is checked before an ID is kept or anything runs.
-	for _, receipt := range []bool{true, false} {
-		invalid := map[string]any{"command": "functions/probe", "person": member, "client_cwd": absent,
-			"upload": map[string]any{"directories": []any{}, "nested": []any{}, "git": nil,
-				"files": []any{map[string]any{"path": "../invalid", "executable": false, "source": map[string]any{"content": ""}}}}}
-		if receipt {
-			invalid["request_id"] = id
-		}
-		if response := f.Call(t, "POST", runPath, invalid); response.Status != http.StatusUnprocessableEntity || response.JSON(t)["code"] != "validation_error" {
-			t.Errorf("an invalid upload: %d %s", response.Status, response.Body)
-		}
-	}
+	data := map[string]any{"command": "functions/probe", "person": member, "request_id": id, "expected_workspace": workspaceID}
 	if missing := f.Call(t, "GET", api.Prefix+"/commands/runs/"+id, nil); missing.Status != http.StatusNotFound || runs.Load() != 0 {
 		t.Fatalf("refused requests kept or ran: %d %s, %d runs", missing.Status, missing.Body, runs.Load())
 	}
@@ -275,8 +237,7 @@ func TestCancellingAWritingRunReleasesItsSlotAndLeavesOtherWorkRunning(t *testin
 	caller, other := "Bearer "+f.AppToken(t, "First"), "Bearer "+f.AppToken(t, "Second")
 	receipt := receiptID()
 	submitted := f.Do(t, f.Request(t, "POST", runPath, map[string]any{"command": "write", "message": "blocked", "person": member,
-		"request_id": receipt, "client_cwd": filepath.Join(f.Root, "other-device"),
-		"upload": map[string]any{"directories": []any{}, "files": []any{}, "nested": []any{}, "git": nil}}, "Authorization", caller))
+		"request_id": receipt}, "Authorization", caller))
 	if submitted.Status != http.StatusOK {
 		t.Fatalf("submitted %d %s", submitted.Status, submitted.Body)
 	}
@@ -341,7 +302,7 @@ func TestCancellingAWritingRunReleasesItsSlotAndLeavesOtherWorkRunning(t *testin
 		t.Errorf("the place stayed taken: %d %s", next.Status, next.Body)
 	}
 	result := awaitReceipt(t, f, receipt)["result"].(map[string]any)
-	if result["code"] != "command_cancelled" || result["message"] != base.T("en", "app_api.errors.command_cancelled_by_user") || result["worktree_changes"] != nil {
+	if result["code"] != "command_cancelled" || result["message"] != base.T("en", "app_api.errors.command_cancelled_by_user") {
 		t.Errorf("result %v", result)
 	}
 	if looked := <-look; looked.Status != http.StatusOK || looked.JSON(t)["output"] != "finished" {
@@ -693,46 +654,6 @@ func (g *switchedGuest) Machine() environment.Machine {
 	}}
 }
 
-// A preflight names the client's remotes whose repository the member's
-// code host holds, and no other.
-func TestAPreflightNamesTheRemotesTheMembersCodeHostHolds(t *testing.T) {
-	t.Parallel()
-	f, _ := runFixture(t, func(context.Context, environment.Entry) (wire.CommandReplyJson, error) {
-		t.Error("a preflight ran")
-		return wire.CommandReplyJson{}, nil
-	})
-	w := branviltest.NewWorld(t, nil)
-	ws := f.Workspace()
-	if err := w.Service.Store.Write(func(writer *store.Writer) error {
-		workspaces, err := store.PrefixAll[branvil.Workspace](&writer.Reader, store.Workspaces, nil)
-		if err != nil {
-			return err
-		}
-		for _, entry := range workspaces {
-			if entry.Name == branviltest.WS {
-				entry.ExecutionRoot = &ws
-				return writer.Put(store.Workspaces, store.Key{}.S(entry.ID), &entry)
-			}
-		}
-		return fmt.Errorf("no workspace %s", branviltest.WS)
-	}); err != nil {
-		t.Fatal(err)
-	}
-	f.API.AttachCodeHost(schedulerBranvil{w.Service})
-	replaceFixtureFile(t, configPath(f, "team/project.yml"), "language: en\nservices:\n  code_hosting_service: {name: branvil}\n")
-	w.Member(w.Owner, member, "agent")
-	agent := w.Service.Agent(branviltest.WS, member, "Fixture Member", nil)
-	defer agent.Close()
-	origin := must(agent.CloneURL(branviltest.Repo))
-	preflight := f.Call(t, "POST", runPath, map[string]any{"command": probe, "person": member, "preflight": true,
-		"client_cwd": filepath.Join(f.Root, "client-only"), "remotes": map[string]string{"origin": origin, "external": "https://unavailable.invalid/repo.git"}})
-	var declaration map[string]any
-	if preflight.Status != http.StatusOK || json.Unmarshal([]byte(preflight.JSON(t)["output"].(string)), &declaration) != nil ||
-		!reflect.DeepEqual(declaration, map[string]any{"read_only": true, "person": member, "remotes": []any{"origin"}}) {
-		t.Errorf("preflight %d %s", preflight.Status, preflight.Body)
-	}
-}
-
 // The ticket workflow asked for by name alone, by the owner or a CLI
 // authorization, runs the next ticket of the member's patrol, its start and
 // failure published under the trace it answers; asked with arguments it is
@@ -757,8 +678,7 @@ func TestTheTicketWorkflowByNameAloneRunsTheNextTicketAndWithArgumentsACommand(t
 		mu.Unlock()
 	})
 	app := "Bearer " + f.AppToken(t, "Laptop")
-	response := f.Do(t, f.Request(t, "POST", runPath, map[string]any{"command": patrol, "person": member,
-		"client_cwd": filepath.Join(f.Root, "client")}, "Authorization", app))
+	response := f.Do(t, f.Request(t, "POST", runPath, map[string]any{"command": patrol, "person": member}, "Authorization", app))
 	answer := response.JSON(t)
 	trace, _ := answer["context"].(map[string]any)["trace_id"].(string)
 	if response.Status != http.StatusBadRequest || answer["code"] != "command_error" || trace == "" {
@@ -777,10 +697,9 @@ func TestTheTicketWorkflowByNameAloneRunsTheNextTicketAndWithArgumentsACommand(t
 	}
 	record := must(observability.OpenRunStore(f.Workspace()).Read(trace))
 	workflow, facts := must(envtest.Request(given[0])), must(envtest.Facts(given[0]))
-	// The ticket's run works where the patrol's would, not in the client's
-	// directory.
+	expected := must(environment.GuestPath(must(environment.RunFilesDir(f.Data(), trace))))
 	if record == nil || record.Source != "manual" || workflow.Name != patrol || workflow.Invocation == nil ||
-		facts.RunID != trace || facts.WorkIdentity != url || strings.Contains(workflow.Cwd, "client") {
+		facts.RunID != trace || facts.WorkIdentity != url || workflow.Cwd != expected {
 		t.Errorf("record %+v, request %+v, facts %+v", record, workflow, facts)
 	}
 	// With arguments, the workflow's file runs as asked, for no ticket.

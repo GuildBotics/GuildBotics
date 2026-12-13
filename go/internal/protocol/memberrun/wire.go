@@ -81,6 +81,7 @@ const (
 	SourceCode        Source = "code"
 	SourceCheckout    Source = "checkout"
 	SourceBuildCache  Source = "build_cache"
+	SourcePrivate     Source = "private"
 	SourceArtifacts   Source = "artifacts"
 	SourceReadOnly    Source = "read_only"
 	SourceStandIn     Source = "stand_in"
@@ -91,7 +92,7 @@ const (
 // UnmarshalText refuses other sources.
 func (s *Source) UnmarshalText(text []byte) error {
 	switch source := Source(text); source {
-	case SourceCode, SourceCheckout, SourceBuildCache, SourceArtifacts, SourceReadOnly,
+	case SourceCode, SourceCheckout, SourceBuildCache, SourcePrivate, SourceArtifacts, SourceReadOnly,
 		SourceStandIn, SourceSessionDir, SourceSessionFile:
 		*s = source
 		return nil

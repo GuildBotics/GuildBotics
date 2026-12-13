@@ -34,7 +34,7 @@ The user's currently open repository is the shared pair-programming workspace.
 "$HOME/.guildbotics/bin/guildbotics" member git push --person <person_id> --repo-path <current_repo_path> --workspace-mode current
 ```
 
-- To delegate a one-off task to another member, write the request to a temporary file and feed it through stdin to `"$HOME/.guildbotics/bin/guildbotics" run ask --person <person_id> --cwd <current_repo_path>`, with the repository root as cwd. It runs in that member's isolated environment on a copy and writes changed regular files back only when it succeeds; review them with plain git before committing. Allow several minutes with a long tool timeout or background execution. If the CLI stops, `guildbotics run --resume <ID>` with the printed run ID retrieves the result and writes it back. Never start it from inside an isolated environment.
+- To delegate a one-off task to another member, write the request to a temporary file and feed it through stdin to `"$HOME/.guildbotics/bin/guildbotics" run ask --person <person_id>`. Include the PR URL, ticket URL or published repository and branch in the request. The member uses an isolated checkout. Local edits are not transferred. Review the patch returned on stdout before applying any delegated edits. Allow several minutes with a long tool timeout or background execution. If the CLI stops, `guildbotics run --resume <ID>` with the printed run ID retrieves the result. Never start it from inside an isolated environment.
 
 ## Starting ticket work in the conversation
 

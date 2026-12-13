@@ -92,7 +92,6 @@ function status(
         problem: "Grok Build is not provisioned in the agent environment yet.",
       },
     ],
-    access: { documents: [], paths: [], denied: [] },
     members: [],
     ...overrides,
   };

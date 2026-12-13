@@ -440,7 +440,7 @@ func validate(path string, ctx *kong.Context, args []string) *usageProblem {
 	switch {
 	case path == "run":
 		for _, action := range []string{"--resume", "--cancel"} {
-			for _, other := range []string{"<COMMAND>", "--person", "--cwd", "--cancel"} {
+			for _, other := range []string{"<COMMAND>", "--person", "--cancel"} {
 				if action == other {
 					continue
 				}

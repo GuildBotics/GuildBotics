@@ -91,26 +91,6 @@ func jsonText(t *testing.T, value any) string {
 	return string(text)
 }
 
-func TestDeviceSnapshotRefusalPrecedesFilesystemAndReadySnapshotExposesFilesystemProblem(t *testing.T) {
-	t.Parallel()
-	host, workspace := deviceFixture(t)
-	put(t, workspace, sharedGrants, "documents:\n  - path: .ssh\n    access: read\n")
-	missing := readDevice(t, host, workspace, deviceMachine(nil))
-	if view := missing.View("en"); view.ProblemSetting != "snapshot" || missing.Refusal == nil {
-		t.Errorf("%+v", view)
-	}
-	mkdirs(t, filepath.Join(SnapshotsDir(workspace), defaultSnapshot(t, host)))
-	ready := readDevice(t, host, workspace, deviceMachine(nil))
-	view := ready.View("en")
-	failure, ok := errors.AsType[*vm.Failure](ready.Refusal)
-	if view.ProblemSetting != "filesystem" || !ok || !strings.HasPrefix(failure.Key, "safe_paths.protected") {
-		t.Fatalf("%+v: %v", view, ready.Refusal)
-	}
-	if view.Access.Problem != failure.Text("en") || !refused(failure) {
-		t.Error(view.Access.Problem)
-	}
-}
-
 func TestDeviceDNSRefusalPrecedesMissingImageAndSnapshot(t *testing.T) {
 	t.Parallel()
 	host, workspace := deviceFixture(t)
@@ -121,20 +101,12 @@ func TestDeviceDNSRefusalPrecedesMissingImageAndSnapshot(t *testing.T) {
 	}
 }
 
-func TestDeviceDeclarationPrecedesSnapshotAndAccessPreviewKeepsDocumentRows(t *testing.T) {
+func TestDeviceDeclarationPrecedesSnapshot(t *testing.T) {
 	t.Parallel()
 	host, workspace := deviceFixture(t)
 	put(t, workspace, declarationFile, "resources: {cpus: false}")
 	if view := readDevice(t, host, workspace, deviceMachine(nil)).View("en"); view.ProblemSetting != "declaration" {
 		t.Errorf("%+v", view)
-	}
-	put(t, workspace, declarationFile, "dns: {nameservers: [1.1.1.1]}")
-	access := readDevice(t, host, workspace, deviceMachine(nil)).View("en").Access
-	if documents, paths := jsonText(t, access.Documents), jsonText(t, access.Paths); documents != "[]" || paths != "[]" {
-		t.Errorf("%s %s", documents, paths)
-	}
-	if exists(filepath.Join(host.Home, "Documents")) {
-		t.Error("a preview created a granted directory")
 	}
 }
 

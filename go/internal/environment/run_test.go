@@ -122,7 +122,7 @@ func TestAReadOnlyCommandRunsInItsOwnMicroVMWithOnlyWhatItIsGiven(t *testing.T) 
 			t.Errorf("boot %+v", entry.Boot)
 		}
 		return wire.CommandReplyJson{TextOutput: "ja"}, nil
-	}), host, command, session, nil, nil)
+	}), host, command, session, nil)
 	if err != nil || reply.TextOutput != "ja" {
 		t.Errorf("%+v %v", reply, err)
 	}
@@ -150,7 +150,7 @@ var errNoRuntime = errors.New("no runtime here")
 func TestACommandTheDeviceRefusesDoesNotStart(t *testing.T) {
 	t.Parallel()
 	host, command, session := fixture(t)
-	if _, err := environment.Run(t.Context(), unavailable{t}, host, command, session, nil, nil); !errors.Is(err, errNoRuntime) {
+	if _, err := environment.Run(t.Context(), unavailable{t}, host, command, session, nil); !errors.Is(err, errNoRuntime) {
 		t.Errorf("%v", err)
 	}
 }

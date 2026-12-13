@@ -608,7 +608,11 @@ export function systemAlertCopy(
 }
 
 export function systemAlertSetupTarget(alert: SystemAlert): string {
-  if (alert.code === "agent_environment_unavailable" && alert.setting === "declaration") {
+  if (
+    (alert.code === "agent_environment_unavailable" ||
+      alert.code === "agent_environment_slot_blocked") &&
+    alert.setting === "declaration"
+  ) {
     const search = new URLSearchParams({
       section: "environment",
       focus: "agent-environment-declaration",
@@ -617,15 +621,6 @@ export function systemAlertSetupTarget(alert: SystemAlert): string {
   }
   if (
     alert.code === "agent_environment_slot_blocked" ||
-    (alert.code === "agent_environment_unavailable" && alert.setting === "filesystem")
-  ) {
-    const search = new URLSearchParams({
-      section: "environment",
-      focus: "grants-device",
-    });
-    return `/setup?${search.toString()}`;
-  }
-  if (
     alert.code === "agent_environment_unavailable" ||
     alert.code === "agent_environment_image_differs" ||
     alert.code === "agent_environment_tool_unavailable"

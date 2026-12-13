@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"testing"
 
-	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/config"
 	"guildbotics/go/internal/wire"
 )
@@ -18,28 +17,6 @@ func write(t *testing.T, path, text string) {
 	}
 	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
 		t.Fatal(err)
-	}
-}
-
-func TestWorkingDirectoriesExpandHomeAndAdmitOnlyAbsolutePaths(t *testing.T) {
-	t.Parallel()
-	home, err := base.NormalizePath(filepath.Join(t.TempDir(), "home"), "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(filepath.Join(home, "work"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	for _, cwd := range []string{"~/work", filepath.Join(home, "work")} {
-		if got, refusal := workingDirectory(cwd, home, "en"); refusal != nil || got != filepath.Join(home, "work") {
-			t.Errorf("%s: %s %+v", cwd, got, refusal)
-		}
-	}
-	if _, refusal := workingDirectory("relative", home, "en"); refusal == nil || refusal.Code != "command_cwd_not_absolute" {
-		t.Errorf("relative: %+v", refusal)
-	}
-	if got, refusal := workingDirectory("~/missing", home, "en"); refusal != nil || got != filepath.Join(home, "missing") {
-		t.Errorf("missing: %s %+v", got, refusal)
 	}
 }
 

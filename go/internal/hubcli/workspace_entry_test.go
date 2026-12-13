@@ -59,7 +59,7 @@ func TestWorkspaceCLISelectsAndReportsWithoutReadingBrokenGrants(t *testing.T) {
 	}
 }
 
-func TestWorkspaceCLIRefusesGrantedLocationsAndReportsRegistryDamage(t *testing.T) {
+func TestWorkspaceCLIReportsRegistryDamage(t *testing.T) {
 	t.Parallel()
 	env := cliTestEnv(t).With("LANGUAGE", "en")
 	root, err := base.Canonicalize(env.Home)
@@ -68,19 +68,6 @@ func TestWorkspaceCLIRefusesGrantedLocationsAndReportsRegistryDamage(t *testing.
 	}
 	data := filepath.Join(root, ".guildbotics", "data")
 	env = env.With("HOME", root, "GUILDBOTICS_HOME", filepath.Dir(data))
-	project := filepath.Join(root, "Documents", "shared", "project")
-	writeFixture(t, filepath.Join(project, ".guildbotics/config/intelligences/cli_agent_filesystem_grants.yml"),
-		"documents: [{path: Documents/shared, access: read_write}]", 0o600)
-	for _, args := range [][]string{{"workspace", "use", project}, {"environment", "--workspace", project, "status"},
-		{"environment", "status", "--workspace", project}, {"secrets", "--workspace", project, "status"}} {
-		out, err := basetest.Command(t, "guildbotics", env, args...).CombinedOutput()
-		if err == nil || !bytes.Contains(out, []byte("inside granted directory")) {
-			t.Fatalf("%v: %v %s", args, err, out)
-		}
-	}
-	if _, err := os.Stat(filepath.Join(data, "workspaces.json")); !os.IsNotExist(err) {
-		t.Fatal("a refused workspace was registered")
-	}
 	allowed := filepath.Join(root, "workspace")
 	if err := os.Mkdir(allowed, 0o700); err != nil {
 		t.Fatal(err)

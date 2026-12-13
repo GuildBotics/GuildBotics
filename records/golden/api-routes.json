@@ -121,10 +121,6 @@
   ],
   [
     "get",
-    "/intelligences/grant-evaluation"
-  ],
-  [
-    "get",
     "/intelligences/inference-failures"
   ],
   [

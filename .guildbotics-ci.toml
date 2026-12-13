@@ -171,12 +171,10 @@ export UV_CACHE_DIR=/work/.ci/uv UV_LOCKED=1
 uv sync --extra test
 scripts/go-build.sh -o target/go/browser-test-server ./go/cmd/browser-test-server
 scripts/go-build.sh -o target/go/guildbotics ./go/cmd/guildbotics
-go build -o target/go/worktree-transfer ./go/cmd/worktree-transfer
-go build -o target/go/worktree-list ./go/cmd/worktree-list
 export GUILDBOTICS_BLACKBOX_SERVER="$PWD/target/go/browser-test-server"
 export GUILDBOTICS_BLACKBOX_MEMBER_CLI="$GUILDBOTICS_BLACKBOX_SERVER"
 export GUILDBOTICS_BLACKBOX_CLI="$PWD/target/go/guildbotics"
-uv run --no-sync python -m pytest -rP --junitxml=.ci/blackbox-junit.xml -o junit_logging=system-err tests/blackbox/test_member.py tests/blackbox/test_code_host.py tests/blackbox/test_current_git.py tests/blackbox/test_config_service.py tests/blackbox/test_harness.py tests/blackbox/test_golden.py tests/integration/test_worktree_transfer.py
+uv run --no-sync python -m pytest -rP --junitxml=.ci/blackbox-junit.xml -o junit_logging=system-err tests/blackbox/test_member.py tests/blackbox/test_code_host.py tests/blackbox/test_current_git.py tests/blackbox/test_config_service.py tests/blackbox/test_harness.py tests/blackbox/test_golden.py
 ''']
 timeout_secs = 1800
 cache = { paths = [".ci/go", ".ci/uv"], key_files = ["go.sum", "uv.lock"] }

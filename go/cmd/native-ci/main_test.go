@@ -35,7 +35,7 @@ func TestRealDeviceSession(t *testing.T) {}`,
 // Exercise both build selections on Branvil without running foreign binaries.
 func TestNativePlans(t *testing.T) {
 	for _, c := range []struct{ target, arch, hostOnly, shared string }{
-		{"windows", "amd64", "client.TestWindowsReplacesARunningImage", "environment.TestColonNamesFollowTheHostPlatform"},
+		{"windows", "amd64", "client.TestWindowsReplacesARunningImage", "environment.TestHostCredentialRootsCannotBeExposedByRuntimeMounts"},
 		{"darwin", "arm64", "config/keychain.TestMacOSLockedStatusIsLockedAndOthersUnavailable", "base.TestTheOSLinksAtTheTopAreSpelledAsWhatTheyName"},
 	} {
 		cmd := exec.Command("go", listArgs(c.target)...)

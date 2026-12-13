@@ -54,7 +54,7 @@ func RunShared(args []string, model *Commands, command string, stdin io.Reader, 
 		}
 		options := model.Run
 		output, err := client.RunCommand(ctx, client.RunOptions{
-			Spec: options.Command, Person: options.Person, Cwd: options.Cwd,
+			Spec: options.Command, Person: options.Person,
 			Resume: options.Resume, Cancel: options.Cancel, Args: options.Args,
 			Message: func() (string, error) {
 				if file, ok := stdin.(*os.File); ok && term.IsTerminal(int(file.Fd())) {

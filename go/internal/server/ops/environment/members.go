@@ -5,7 +5,6 @@ import (
 	"maps"
 	"slices"
 
-	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/config"
 	"guildbotics/go/internal/wire"
 )
@@ -31,10 +30,8 @@ type Member struct {
 	Slots    []Slot `json:"slots"`
 }
 
-// members are the workspace's active AI members, each slot with what keeps
-// it from running here: its declaration, and the device's own grants whose
-// paths are missing, missingLocal. No team reads as no member.
-func members(roots config.CommandRoots, workspace, identityRoot string, missingLocal []string, language string) []Member {
+// members lists active AI members and their slot declaration problems.
+func members(roots config.CommandRoots, workspace, identityRoot string, language string) []Member {
 	list := []Member{}
 	team, err := config.LoadTeam(roots.Config, identityRoot)
 	if err != nil {
@@ -46,7 +43,7 @@ func members(roots config.CommandRoots, workspace, identityRoot string, missingL
 		}
 		member := Member{PersonID: m.PersonID, Name: m.Name}
 		if resolved, err := config.ResolveGuest(roots, workspace, identityRoot, m.PersonID); err == nil {
-			member.Slots = memberSlots(resolved, missingLocal, language)
+			member.Slots = memberSlots(resolved)
 		} else {
 			member.Slots = []Slot{{Slot: "default", Problems: []Problem{{Setting: "declaration", Reason: err.Error()}}}}
 		}
@@ -55,20 +52,14 @@ func members(roots config.CommandRoots, workspace, identityRoot string, missingL
 	return list
 }
 
-// memberSlots are resolved's brain slots with what keeps each from running
-// here. Only the device's own grants are repeated: the shared documents are
-// the team's, whose absence the device's own view shows.
-func memberSlots(resolved wire.ResolvedGuestJson, missingLocal []string, language string) []Slot {
+// memberSlots lists the resolved slots and any declaration errors.
+func memberSlots(resolved wire.ResolvedGuestJson) []Slot {
 	slots := []Slot{}
 	for _, name := range slices.Sorted(maps.Keys(resolved.Brains)) {
 		definition := resolved.Brains[name].Definition
 		slot := Slot{Slot: name, Tool: text(definition["adapter"]), Problems: []Problem{}}
 		if reason, ok := definition["error"]; ok {
 			slot.Problems = append(slot.Problems, Problem{Setting: "declaration", Reason: text(reason)})
-		}
-		for _, path := range missingLocal {
-			slot.Problems = append(slot.Problems, Problem{Setting: "grants",
-				Reason: base.T(language, "intelligences.agent_environment.grants.local_path_missing", "path", path)})
 		}
 		slots = append(slots, slot)
 	}

@@ -102,7 +102,7 @@ func newCLIPeer(t *testing.T, handler http.HandlerFunc) cliPeer {
 		"GUILDBOTICS_SERVER_PORT", portText, "LANGUAGE", "en"), data: data, release: release}
 }
 
-func TestCLIRunSendsArgumentsAndStdinOnceThenWritesBackTheReceipt(t *testing.T) {
+func TestCLIRunSendsArgumentsAndStdinOnceWithoutSendingTheWorkingDirectory(t *testing.T) {
 	t.Parallel()
 	for _, lostResponse := range []bool{false, true} {
 		t.Run(fmt.Sprintf("lost-response=%t", lostResponse), func(t *testing.T) {
@@ -123,30 +123,23 @@ func TestCLIRunSendsArgumentsAndStdinOnceThenWritesBackTheReceipt(t *testing.T) 
 				case "/commands/run":
 					call++
 					var request protocol.RunRequest
-					if err := json.UnmarshalRead(r.Body, &request); err != nil {
+					if err := json.UnmarshalRead(r.Body, &request, json.RejectUnknownMembers(true)); err != nil {
 						t.Errorf("invalid run: %v", err)
 					}
 					if request.Command != "ask" || request.Person == nil || *request.Person != "alice" ||
-						request.Message != message || request.ClientCwd == nil || *request.ClientCwd != working ||
+						request.Message != message ||
 						request.ExpectedWorkspace == nil || *request.ExpectedWorkspace != peerWorkspace ||
 						!slices.Equal(request.Args, []string{"topic=review", "value"}) {
 						t.Errorf("wrong run request: %+v", request)
 					}
-					if call == 1 {
-						if !request.Preflight || request.Upload != nil || request.RequestID != nil {
-							t.Errorf("preflight sent work: %+v", request)
-						}
-						fmt.Fprintf(w, `{"output":%q}`, `{"read_only":false,"person":"alice","remotes":[]}`)
-						return
-					}
-					if request.Preflight || request.RequestID == nil || request.Upload == nil || call != 2 {
+					if request.Preflight || request.RequestID == nil || call != 1 {
 						t.Errorf("invalid submission %d: %+v", call, request)
 						http.Error(w, "invalid", 400)
 						return
 					}
 					id = *request.RequestID
-					if !strings.HasPrefix(id, "fixture.100000.") || !bytes.Contains(*request.Upload, []byte("b3JpZ2luYWw=")) {
-						t.Errorf("receipt or upload omitted: %q", id)
+					if !strings.HasPrefix(id, "fixture.100000.") {
+						t.Errorf("receipt omitted: %q", id)
 					}
 					if lostResponse {
 						conn, _, err := w.(http.Hijacker).Hijack()
@@ -160,12 +153,7 @@ func TestCLIRunSendsArgumentsAndStdinOnceThenWritesBackTheReceipt(t *testing.T) 
 					if r.URL.Path != "/commands/runs/"+id {
 						t.Errorf("unexpected command request %s", r.URL.Path)
 					}
-					changes := strings.Join([]string{
-						`{"path":"input.txt","content":"ZWRpdGVk"}`,
-						`{"path":"remove.txt","deleted":true}`,
-						`{"path":"new.txt","content":"Y3JlYXRlZA=="}`,
-					}, "\n")
-					fmt.Fprintf(w, `{"state":"finished","status":200,"result":{"output":"review output","worktree_changes":%q}}`, changes)
+					io.WriteString(w, "{\"state\":\"finished\",\"status\":200,\"result\":{\"output\":\"review output\"}}")
 				}
 			})
 			mu.Lock()
@@ -174,7 +162,7 @@ func TestCLIRunSendsArgumentsAndStdinOnceThenWritesBackTheReceipt(t *testing.T) 
 			mu.Unlock()
 			writeFixture(t, filepath.Join(working, "input.txt"), "original", 0o600)
 			writeFixture(t, filepath.Join(working, "remove.txt"), "before", 0o600)
-			cmd := basetest.Command(t, "guildbotics", p.env, "run", "ask@bob", "--person", "alice", "--cwd", "work", "topic=review", "value")
+			cmd := basetest.Command(t, "guildbotics", p.env, "run", "ask@bob", "--person", "alice", "topic=review", "value")
 			cmd.Dir, cmd.Stdin = caller, strings.NewReader(message)
 			var stderr bytes.Buffer
 			cmd.Stderr = &stderr
@@ -184,27 +172,15 @@ func TestCLIRunSendsArgumentsAndStdinOnceThenWritesBackTheReceipt(t *testing.T) 
 			}
 			mu.Lock()
 			defer mu.Unlock()
-			want := []string{"GET /health", "POST /commands/run", "POST /commands/run", "GET /commands/runs/" + id}
+			want := []string{"GET /health", "POST /commands/run", "GET /commands/runs/" + id}
 			if !slices.Equal(paths, want) || !strings.Contains(stderr.String(), id) {
 				t.Fatalf("requests %v, stderr %q", paths, &stderr)
 			}
-			for name, expected := range map[string]string{"input.txt": "edited", "new.txt": "created"} {
-				raw, err := os.ReadFile(filepath.Join(working, name))
-				if err != nil || string(raw) != expected {
-					t.Errorf("%s: %q, %v", name, raw, err)
-				}
-			}
-			for _, path := range []string{filepath.Join(working, "remove.txt"), writebackFixture(p.data, id)} {
-				if _, err := os.Stat(path); !os.IsNotExist(err) {
-					t.Errorf("expected %s to be removed: %v", path, err)
-				}
+			if raw, err := os.ReadFile(filepath.Join(working, "input.txt")); err != nil || string(raw) != "original" {
+				t.Errorf("caller file changed: %v", err)
 			}
 		})
 	}
-}
-
-func writebackFixture(data, id string) string {
-	return filepath.Join(data, "run", "worktree-receipts", id+".json")
 }
 
 func TestCLIResumeAndCancelDoNotReadWorkspaceOrStdin(t *testing.T) {
@@ -216,7 +192,7 @@ func TestCLIResumeAndCancelDoNotReadWorkspaceOrStdin(t *testing.T) {
 		requests = append(requests, r.Method+" "+r.URL.Path)
 		mu.Unlock()
 		if r.Method == "GET" {
-			io.WriteString(w, `{"state":"finished","status":200,"result":{"output":"previous output","worktree_changes":""}}`)
+			io.WriteString(w, `{"state":"finished","status":200,"result":{"output":"previous output"}}`)
 		} else {
 			io.WriteString(w, `{"request_id":"saved.1"}`)
 		}
@@ -229,19 +205,13 @@ func TestCLIResumeAndCancelDoNotReadWorkspaceOrStdin(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer input.Close()
-		if action == "--cancel" {
-			writeFixture(t, writebackFixture(p.data, "saved.1"), "{}", 0o600)
-		}
 		out, err := cmd.CombinedOutput()
 		if err != nil || len(out) == 0 {
 			t.Fatalf("%s: %v %s", action, err, out)
 		}
-		if action == "--resume" && (!bytes.Contains(out, []byte("previous output")) || !bytes.Contains(out, []byte("already written back"))) {
+		if action == "--resume" && (!bytes.Contains(out, []byte("previous output"))) {
 			t.Fatalf("%q", out)
 		}
-	}
-	if _, err := os.Stat(writebackFixture(p.data, "saved.1")); !os.IsNotExist(err) {
-		t.Fatal("cancel did not discard its saved copy")
 	}
 	mu.Lock()
 	defer mu.Unlock()

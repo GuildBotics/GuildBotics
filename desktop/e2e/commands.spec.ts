@@ -216,7 +216,7 @@ for (const width of [1440, 1024]) {
       if (phase === "after") {
         const run = page.getByRole("button", { name: "Save and run" });
         await expect(run).toBeInViewport();
-        await expect(page.getByText("Detailed settings", { exact: true })).toBeInViewport();
+        await expect(page.getByRole("textbox", { name: "Input text" })).toBeInViewport();
         await expect(blocked).toBeInViewport();
         const session = await page.context().newCDPSession(page);
         for (const type of ["protanopia", "deuteranopia", "tritanopia"] as const) {
