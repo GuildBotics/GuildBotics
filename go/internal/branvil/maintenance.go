@@ -15,59 +15,113 @@ import (
 // Offline maintenance of the data directory: the server must be stopped,
 // since the database refuses a second opener.
 
-// expectedIndex is every index entry the primary tables imply.
-func expectedIndex(r *store.Reader) ([]ixEntry, error) {
-	var out []ixEntry
-	pullOwner := func(key []byte, kinds string) string {
-		parts, ok := store.DecodeKey(key, kinds)
-		if !ok {
-			return ""
-		}
-		return fmt.Sprintf("pull:%s:%d", parts[0].Str, parts[1].Num)
-	}
-	return out, errors.Join(
-		indexed(r, store.Tokens, &out, func(_ []byte, x *Token) []ixEntry { return tokenIndex(x) }),
-		indexed(r, store.Repos, &out, func(_ []byte, x *Repo) []ixEntry { return repoIndex(x) }),
-		indexed(r, store.Workspaces, &out, func(_ []byte, x *Workspace) []ixEntry { return workspaceIndex(x) }),
-		indexed(r, store.Tickets, &out, func(_ []byte, x *Ticket) []ixEntry { return ticketIndex(x) }),
-		indexed(r, store.Pulls, &out, func(_ []byte, x *Pull) []ixEntry { return pullIndex(x) }),
-		indexed(r, store.Comments, &out, func(k []byte, x *Comment) []ixEntry { return commentIndex(x, k) }),
-		indexed(r, store.Reviews, &out, func(k []byte, x *Review) []ixEntry {
-			return entryIndex(x.ID, "review", pullOwner(k, "suu"), k)
-		}),
-		indexed(r, store.Inline, &out, func(k []byte, x *InlineComment) []ixEntry {
-			return entryIndex(x.ID, "inline", pullOwner(k, "suuu"), k)
-		}),
-		indexed(r, store.Idempotency, &out, func(k []byte, x *IdempotencyRecord) []ixEntry {
-			parts, ok := store.DecodeKey(k, "ss")
-			if !ok {
-				return nil
-			}
-			return idempotencyIndex(parts[0].Str, parts[1].Str, x)
-		}),
-		ciExpectedIndex(r, &out),
-	)
+// recordCheck reads a primary table and optionally derives its indexes.
+type recordCheck func(*store.Reader, store.Table, *[]ixEntry) error
+
+type primaryRecord struct {
+	check   recordCheck
+	indexed bool
 }
 
-// indexed adds to out the index entries of every record of table.
-func indexed[T any](r *store.Reader, table store.Table, out *[]ixEntry, index func(key []byte, x *T) []ixEntry) error {
-	entries, err := r.PrefixRaw(table, nil, nil, store.NoLimit)
-	for _, e := range entries {
-		var x T
-		if err != nil {
-			break
+var primaryRecords = map[store.Table]primaryRecord{
+	store.Meta:     {check: func(r *store.Reader, _ store.Table, _ *[]ixEntry) error { return r.CheckMetadata() }},
+	store.Counters: plainRecord[uint64](),
+	store.Members:  plainRecord[Member](),
+	store.Avatars: {check: func(r *store.Reader, _ store.Table, _ *[]ixEntry) error {
+		return r.CheckRows(store.Avatars, func(_ []byte, value []byte) error {
+			if imageType(value) == "" {
+				return errors.New("unreadable picture")
+			}
+			return nil
+		})
+	}},
+	store.Tokens:      indexRecord(func(_ []byte, x *Token) []ixEntry { return tokenIndex(x) }),
+	store.Repos:       indexRecord(func(_ []byte, x *Repo) []ixEntry { return repoIndex(x) }),
+	store.Workspaces:  indexRecord(func(_ []byte, x *Workspace) []ixEntry { return workspaceIndex(x) }),
+	store.Tickets:     indexRecord(func(_ []byte, x *Ticket) []ixEntry { return ticketIndex(x) }),
+	store.TicketMoves: plainRecord[ItemID](),
+	store.Comments:    indexRecord(func(k []byte, x *Comment) []ixEntry { return commentIndex(x, k) }),
+	store.Attachments: plainRecord[Attachment](),
+	store.Landing:     plainRecord[landingRecord](),
+	store.Pulls:       indexRecord(func(_ []byte, x *Pull) []ixEntry { return pullIndex(x) }),
+	store.Reviews: indexRecord(func(k []byte, x *Review) []ixEntry {
+		return entryIndex(x.ID, "review", pullOwner(k, "suu"), k)
+	}),
+	store.Threads: plainRecord[Thread](),
+	store.Inline: indexRecord(func(k []byte, x *InlineComment) []ixEntry {
+		return entryIndex(x.ID, "inline", pullOwner(k, "suuu"), k)
+	}),
+	store.Refs:    plainRecord[string](),
+	store.Journal: plainRecord[journalEntry](),
+	store.Idempotency: indexRecord(func(k []byte, x *IdempotencyRecord) []ixEntry {
+		parts, ok := store.DecodeKey(k, "ss")
+		if !ok {
+			return nil
 		}
-		if err = store.Decode(e.Value, &x); err == nil {
-			*out = append(*out, index(e.Key, &x)...)
+		return idempotencyIndex(parts[0].Str, parts[1].Str, x)
+	}),
+	store.RepairPending:   plainRecord[repairPending](),
+	store.CINarrowings:    indexRecord(func(_ []byte, x *narrowing) []ixEntry { return narrowingIndex(x) }),
+	store.CIVerifications: plainRecord[verification](),
+	store.CIReleases:      plainRecord[releaseState](),
+	store.CIReleasePoints: plainRecord[[]releaseNote](),
+	store.CIRuns:          indexRecord(func(_ []byte, x *Run) []ixEntry { return runIndex(x) }),
+	store.CIAttempts:      indexRecord(func(_ []byte, x *Attempt) []ixEntry { return attemptIndex(x) }),
+	store.CITestFailures:  plainRecord[[]TestFailure](),
+}
+
+func pullOwner(key []byte, kinds string) string {
+	parts, ok := store.DecodeKey(key, kinds)
+	if !ok {
+		return ""
+	}
+	return fmt.Sprintf("pull:%s:%d", parts[0].Str, parts[1].Num)
+}
+
+func plainRecord[T any]() primaryRecord {
+	return primaryRecord{check: decodeRows[T](nil)}
+}
+
+func indexRecord[T any](index func([]byte, *T) []ixEntry) primaryRecord {
+	return primaryRecord{check: decodeRows(index), indexed: true}
+}
+
+func decodeRows[T any](index func([]byte, *T) []ixEntry) recordCheck {
+	return func(r *store.Reader, table store.Table, out *[]ixEntry) error {
+		return r.CheckRows(table, func(key, value []byte) error {
+			var record T
+			if err := store.Decode(value, &record); err != nil {
+				return err
+			}
+			if index != nil {
+				// The cursor owns key. Index entries must outlive the transaction.
+				*out = append(*out, index(bytes.Clone(key), &record)...)
+			}
+			return nil
+		})
+	}
+}
+
+func expectedIndex(r *store.Reader, checkAll bool) ([]ixEntry, error) {
+	var out []ixEntry
+	for _, table := range store.PrimaryTables {
+		record, classified := primaryRecords[table]
+		if !classified {
+			return nil, fmt.Errorf("unclassified storage table %s", table)
+		}
+		if checkAll || record.indexed {
+			if err := record.check(r, table, &out); err != nil {
+				return nil, err
+			}
 		}
 	}
-	return err
+	return out, nil
 }
 
 // indexProblems are the differences between the stored indexes and the
 // expected ones.
 func indexProblems(r *store.Reader) ([]string, error) {
-	expected, err := expectedIndex(r)
+	expected, err := expectedIndex(r, true)
 	if err != nil {
 		return nil, err
 	}
@@ -115,7 +169,7 @@ func rebuildIndexes(w *store.Writer) (int, error) {
 			return 0, err
 		}
 	}
-	expected, err := expectedIndex(&w.Reader)
+	expected, err := expectedIndex(&w.Reader, false)
 	for _, e := range expected {
 		if err == nil {
 			err = w.PutRaw(e.table, e.key, e.value)
@@ -127,7 +181,7 @@ func rebuildIndexes(w *store.Writer) (int, error) {
 // openOffline opens the database of dataDir for maintenance; ok is false
 // when the directory has no data yet, which the server's first start
 // creates.
-func openOffline(dataDir string, out io.Writer) (*store.Store, bool, error) {
+func openOffline(dataDir string, out io.Writer, open func(string, int) (*store.Store, error)) (*store.Store, bool, error) {
 	if err := unconverted(Layout(dataDir)); err != nil {
 		return nil, false, err
 	}
@@ -136,14 +190,14 @@ func openOffline(dataDir string, out io.Writer) (*store.Store, bool, error) {
 		fmt.Fprintf(out, "%s has no data yet\n", dataDir)
 		return nil, false, nil
 	}
-	s, err := store.Open(db, 1)
+	s, err := open(db, 1)
 	return s, err == nil, err
 }
 
 // Check checks the configuration, the database structure and that every
 // index matches the records of dataDir, writing what it found to out.
 func Check(dataDir string, out io.Writer) error {
-	s, ok, err := openOffline(dataDir, out)
+	s, ok, err := openOffline(dataDir, out, store.OpenExisting)
 	if !ok {
 		return err
 	}
@@ -152,15 +206,6 @@ func Check(dataDir string, out io.Writer) error {
 		return err
 	}
 	fmt.Fprintln(out, "configuration: ok")
-	if err := s.Read(func(r *store.Reader) error {
-		_, verificationErr := store.PrefixAll[verification](r, store.CIVerifications, nil)
-		_, releaseErr := store.PrefixAll[releaseState](r, store.CIReleases, nil)
-		_, pointsErr := store.PrefixAll[[]releaseNote](r, store.CIReleasePoints, nil)
-		_, repairErr := store.PrefixAll[repairPending](r, store.RepairPending, nil)
-		return errors.Join(verificationErr, releaseErr, pointsErr, repairErr)
-	}); err != nil {
-		return err
-	}
 	problems, err := read(s, indexProblems)
 	if err != nil {
 		return err
@@ -187,7 +232,7 @@ func Check(dataDir string, out io.Writer) error {
 
 // Reindex rebuilds every derived index of dataDir from the records.
 func Reindex(dataDir string, out io.Writer) error {
-	s, ok, err := openOffline(dataDir, out)
+	s, ok, err := openOffline(dataDir, out, store.Open)
 	if !ok {
 		return err
 	}

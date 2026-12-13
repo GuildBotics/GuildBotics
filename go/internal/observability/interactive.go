@@ -3,6 +3,8 @@ package observability
 // Device-local interactive identity and its one shared lifecycle record.
 
 import (
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -68,12 +70,45 @@ func OpenInteractiveSessions(workspace string) InteractiveSessions {
 	return InteractiveSessions{root: workspace}
 }
 
+// InteractiveTraceRecord is the local record of conversations still open.
+const InteractiveTraceRecord = "local/run/interactive_trace_state.json"
+
+// readInteractiveState keeps the readable sessions even if another entry is
+// malformed. Offline check reports the error instead of losing the entry.
+func readInteractiveState(data []byte) (map[string]InteractiveSession, error) {
+	sessions := map[string]InteractiveSession{}
+	value, err := base.ParseJSON(data)
+	if err != nil {
+		return sessions, err
+	}
+	entries, ok := asObject(get(value, "sessions"))
+	if !ok {
+		return sessions, errors.New("expected an interactive sessions object")
+	}
+	var invalid error
+	for key, entry := range entries {
+		session, err := InteractiveSessionFromValue(entry)
+		if err == nil {
+			sessions[key] = session
+		} else if invalid == nil {
+			invalid = fmt.Errorf("invalid interactive session: %w", err)
+		}
+	}
+	return sessions, invalid
+}
+
+// CheckInteractiveState reads the saved sessions without renewing them.
+func CheckInteractiveState(data []byte) error {
+	_, err := readInteractiveState(data)
+	return err
+}
+
 // StartOrTouch is the conversation of the member's client, kept alive until
 // idle after now. The local state is also changed under the caller's
 // workspace lock: simultaneous commands must select the same conversation
 // identity.
 func (s InteractiveSessions) StartOrTouch(writer *base.Writer, person, host, thread string, now time.Time, idle time.Duration) (InteractiveSession, error) {
-	path := filepath.Join(s.root, ".guildbotics/local/run/interactive_trace_state.json")
+	path := filepath.Join(s.root, ".guildbotics", filepath.FromSlash(InteractiveTraceRecord))
 	if err := writer.Check(path); err != nil {
 		return InteractiveSession{}, err
 	}
@@ -81,15 +116,7 @@ func (s InteractiveSessions) StartOrTouch(writer *base.Writer, person, host, thr
 	if err != nil {
 		return InteractiveSession{}, err
 	}
-	sessions := map[string]InteractiveSession{}
-	if state, err := base.ParseJSON(data); err == nil {
-		entries, _ := asObject(get(state, "sessions"))
-		for key, entry := range entries {
-			if session, err := InteractiveSessionFromValue(entry); err == nil {
-				sessions[key] = session
-			}
-		}
-	}
+	sessions, _ := readInteractiveState(data)
 	for key, session := range sessions {
 		if expires, ok := parseRFC3339(session.ExpiresAt); !ok || expires.Before(now) {
 			delete(sessions, key)

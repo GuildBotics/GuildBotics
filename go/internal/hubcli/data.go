@@ -3,7 +3,6 @@ package hubcli
 import (
 	"bytes"
 	"context"
-	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -20,6 +19,7 @@ import (
 	"guildbotics/go/internal/branvil"
 	"guildbotics/go/internal/config"
 	"guildbotics/go/internal/config/keychain"
+	"guildbotics/go/internal/observability"
 	"guildbotics/go/internal/protocol"
 	"guildbotics/go/internal/workspace"
 )
@@ -92,7 +92,8 @@ func (e cliEntry) hubData(ctx context.Context, action string, cmd hubDataArgumen
 	if err != nil {
 		return err
 	}
-	if err := checkRecords(roots.Files); err != nil {
+	localEdits, err := checkRecords(roots.Files, action == "upgrade")
+	if err != nil {
 		return err
 	}
 	if action == "upgrade" {
@@ -116,7 +117,10 @@ func (e cliEntry) hubData(ctx context.Context, action string, cmd hubDataArgumen
 		if err := migration.apply(); err != nil {
 			return err
 		}
-		if err := checkRecords(roots.Files); err != nil {
+		if err := replaceRecords(localEdits); err != nil {
+			return err
+		}
+		if _, err := checkRecords(roots.Files, false); err != nil {
 			return err
 		}
 	}
@@ -181,7 +185,8 @@ func (e cliEntry) restore(ctx context.Context, from, to string) error {
 			return err
 		}
 	}
-	if err := checkRecords(files); err != nil {
+	localEdits, err := checkRecords(files, true)
+	if err != nil {
 		return err
 	}
 	migration, err := planWorkspaceMigration(dataRoots{Files: files, Locations: roots.Locations})
@@ -201,6 +206,9 @@ func (e cliEntry) restore(ctx context.Context, from, to string) error {
 		return err
 	}
 	if err := migration.apply(); err != nil {
+		return err
+	}
+	if err := replaceRecords(localEdits); err != nil {
 		return err
 	}
 	if err := writeBackupManifest(stage, roots.Locations); err != nil {
@@ -347,7 +355,7 @@ func copyRecords(source, target string) ([]string, error) {
 	}
 	var copied []string
 	err := walkRecords(source, func(path, rel string, info fs.DirEntry) error {
-		dest := filepath.Join(root, rel)
+		dest := filepath.Join(root, filepath.FromSlash(rel))
 		if info.IsDir() {
 			return os.MkdirAll(dest, 0o700)
 		}
@@ -397,8 +405,15 @@ func walkRecords(root string, visit func(path, relative string, info fs.DirEntry
 			if err != nil {
 				return err
 			}
-			switch filepath.ToSlash(rel) {
-			case "local/clones", "local/cache", "local/build-cache", "local/run", "local/agent_environment/snapshots", "local/msb":
+			rel = filepath.ToSlash(rel)
+			switch rel {
+			case "local/clones", "local/cache", "local/build-cache", "local/agent_environment/snapshots", "local/msb":
+				if info.IsDir() {
+					return fs.SkipDir
+				}
+				return nil
+			}
+			if strings.HasPrefix(rel, "local/run/") && rel != observability.InteractiveTraceRecord {
 				if info.IsDir() {
 					return fs.SkipDir
 				}
@@ -414,76 +429,6 @@ func walkRecords(root string, visit func(path, relative string, info fs.DirEntry
 		})
 		if err != nil {
 			return err
-		}
-	}
-	return nil
-}
-
-func checkRecords(roots []string) error {
-	for _, root := range roots {
-		if err := walkRecords(root, checkRecord); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func checkRecord(path, relative string, info fs.DirEntry) error {
-	ext := filepath.Ext(path)
-	if info.IsDir() || filepath.ToSlash(relative) == "local/secrets.enc.json" ||
-		!slices.Contains([]string{".json", ".jsonl", ".yaml", ".yml"}, ext) {
-		return nil
-	}
-	data, found, err := base.ReadHostFileIfPresent(path)
-	if err != nil || !found {
-		return err
-	}
-	verify := func(record map[string]jsontext.Value) error {
-		if raw, found := record["schema_version"]; found {
-			var version uint64
-			if json.Unmarshal(raw, &version) != nil || version < 1 || version > base.SharedRecordSchemaVersion {
-				return fmt.Errorf("unsupported record schema: %s", path)
-			}
-		}
-		return nil
-	}
-	if ext == ".yaml" || ext == ".yml" {
-		doc, err := config.ParseYAML(string(data))
-		if err != nil {
-			return fmt.Errorf("invalid data file: %s", path)
-		}
-		if fields, ok := doc.(map[string]any); ok {
-			if version, found := fields["schema_version"]; found {
-				raw, err := json.Marshal(version)
-				if err != nil {
-					return err
-				}
-				return verify(map[string]jsontext.Value{"schema_version": raw})
-			}
-		}
-		return nil
-	}
-	for line := range bytes.SplitSeq(data, []byte{'\n'}) {
-		if ext == ".json" {
-			line = data
-		}
-		raw := jsontext.Value(line)
-		valid := raw.IsValid()
-		if !valid && ext == ".json" {
-			return fmt.Errorf("invalid data file: %s", path)
-		}
-		if valid && raw.Kind() == '{' {
-			var record map[string]jsontext.Value
-			if err := json.Unmarshal(line, &record); err == nil {
-				if err := verify(record); err != nil {
-					return err
-				}
-			} else if ext == ".json" {
-				return fmt.Errorf("invalid data file: %s", path)
-			}
-		}
-		if ext == ".json" {
-			break
 		}
 	}
 	return nil

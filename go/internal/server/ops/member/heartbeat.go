@@ -1,6 +1,7 @@
 package member
 
 import (
+	"errors"
 	"path/filepath"
 	"sync"
 	"time"
@@ -31,14 +32,31 @@ func (h *ReceiverHeartbeat) path(service, person, channel string) string {
 }
 
 func (h *ReceiverHeartbeat) State(service, person, channel string, when time.Time) string {
-	record, err := readLocalRecord(h.path(service, person, channel))
-	stamp, ok := record["checked_at"].(float64)
-	state := textAt(record, "state")
+	state, stamp, err := readHeartbeat(h.path(service, person, channel))
 	age := float64(when.UnixMilli())/1000 - stamp
-	if err == nil && ok && age >= 0 && age <= 15 && (state == "ready" || state == "catching_up") {
+	if err == nil && age >= 0 && age <= 15 && (state == "ready" || state == "catching_up") {
 		return state
 	}
 	return "unavailable"
+}
+
+// CheckReceiverHeartbeat reads the saved state independently of its age.
+func CheckReceiverHeartbeat(path string) error {
+	_, _, err := readHeartbeat(path)
+	return err
+}
+
+func readHeartbeat(path string) (string, float64, error) {
+	record, err := readLocalRecord(path)
+	if err != nil {
+		return "", 0, err
+	}
+	state, stateOK := record["state"].(string)
+	stamp, stampOK := record["checked_at"].(float64)
+	if !stateOK || !stampOK {
+		return "", 0, errors.New("receiver heartbeat requires state and checked_at")
+	}
+	return state, stamp, nil
 }
 
 func (h *ReceiverHeartbeat) Save(service, person, channel, state string, wall, monotonic time.Time) error {
