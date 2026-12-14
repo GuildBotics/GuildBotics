@@ -1,5 +1,5 @@
 #!/bin/sh
-# Build and run the integrated Hub as one macOS user agent.
+# Build and run the integrated Hub as a user service.
 set -eu
 umask 077
 
@@ -7,21 +7,21 @@ usage() {
     cat <<'EOF'
 Usage: scripts/hub-server.sh install | update | restart | status | recover | uninstall | auto-install | auto-uninstall | auto-once
 
-install    Build HEAD, install the CLI and skill, and start the LaunchAgent.
+install    Build HEAD, install the CLI and skill, and start the Hub service.
            Set GUILDBOTICS_CODE_HOST_DATA_DIR to the absolute path of the code host's data
            (the first start creates it), and GUILDBOTICS_HUB_SIGNING_IDENTITY
-           to the code signing identity. Set GUILDBOTICS_HUB_STORAGE to an
+           to the code signing identity on macOS. Set GUILDBOTICS_HUB_STORAGE to an
            absolute path to keep builds and backups on another disk.
 update     Build HEAD, back up the Hub's records, rehearse the upgrade, and switch builds.
 restart    Let in-flight work finish, then start the current build again.
-status     Show the LaunchAgent and its last exit.
+status     Show the Hub service and its last exit.
 recover    Resume an interrupted update or return to the previous build.
-uninstall  Let in-flight work finish and remove the LaunchAgent.
-auto-install    Register automatic updates that follow releases, using this PATH.
+uninstall  Let in-flight work finish and remove the Hub service.
+auto-install    Register automatic updates that follow releases.
 auto-uninstall  Stop and unregister automatic updates.
 auto-once       Run one automatic update inspection (also used by tests).
 
-Run install and update from the Hub owner's macOS desktop session.
+Run as the Hub owner, in a desktop session on macOS or with systemd --user on Linux.
 Set GUILDBOTICS_HUB_INSTANCE to run a separate Hub copy beside the Hub.
 EOF
 }
@@ -34,7 +34,8 @@ case "$action" in
     install|update|restart|status|recover|uninstall|auto-install|auto-uninstall|auto-once) ;;
     *) usage >&2; exit 2 ;;
 esac
-[ "$(uname -s)" = Darwin ] || fail "Supported system: macOS."
+os=$(uname -s)
+case "$os" in Darwin|Linux) ;; *) fail "Supported systems: macOS and Linux." ;; esac
 
 repo=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd -P)
 # A Hub copy, for verifying updates beside the Hub, has its own agents and state.
@@ -48,12 +49,31 @@ if [ -n "$instance" ]; then self="env GUILDBOTICS_HUB_INSTANCE=$instance"
 else self="env -u GUILDBOTICS_HUB_INSTANCE"; fi
 self="$self $(quote "$repo/scripts/hub-server.sh")"
 label=local.guildbotics${instance:+.$instance}
-domain=gui/$(id -u)
-target=$domain/$label
-plist=$HOME/Library/LaunchAgents/$label.plist
-logs=$HOME/Library/Logs/guildbotics${instance:+-$instance}
+if [ "$os" = Linux ]; then
+    : "${XDG_CONFIG_HOME:=$HOME/.config}" "${XDG_STATE_HOME:=$HOME/.local/state}" "${LANG:=C.UTF-8}"
+    case "$XDG_STATE_HOME:$XDG_CONFIG_HOME" in /*:/*) ;; *) fail "XDG directories must be absolute paths." ;; esac
+    case "$XDG_CONFIG_HOME$XDG_STATE_HOME$LANG$repo" in
+        *'
+'*) fail "Paths and environment settings must not contain line breaks." ;;
+    esac
+    export XDG_CONFIG_HOME XDG_STATE_HOME LANG
+    service="systemd unit"
+    hub=$XDG_STATE_HOME/guildbotics/Hub${instance:+-$instance}
+    units=$XDG_CONFIG_HOME/systemd/user
+    target=$label.service
+    agent_file=$units/$target
+    logs=$hub/logs/guildbotics
+    if [ "$action" = status ]; then exec systemctl --user status "$target"; fi
+else
+    service=LaunchAgent
+    domain=gui/$(id -u)
+    target=$domain/$label
+    agent_file=$HOME/Library/LaunchAgents/$label.plist
+    logs=$HOME/Library/Logs/guildbotics${instance:+-$instance}
+    hub="$HOME/Library/Application Support/GuildBotics/Hub${instance:+-$instance}"
+    if [ "$action" = status ]; then exec launchctl print "$target"; fi
+fi
 log=$logs.log
-hub="$HOME/Library/Application Support/GuildBotics/Hub${instance:+-$instance}"
 builds=$hub/builds
 # launchd runs a signed copy of the active build at one fixed path, so macOS
 # keeps the Documents folder access it granted to that path. The copy is the
@@ -70,12 +90,10 @@ backups=$hub/backups
 # Never the lock: however the storage path is spelled, removing this keeps it.
 scratch=$storage/update-files
 
-if [ "$action" = status ]; then exec launchctl print "$target"; fi
-
 # The loop invokes update, which acquires its own operation lock.
 if [ "$action" = auto-once ]; then exec "$current" server hub-auto-update --checkout "$repo" --once; fi
 
-# Use one lock for the build pointer, backup rotation and LaunchAgent changes.
+# Use one lock for the build pointer, backup rotation and service changes.
 mkdir -p "$builds"
 lock=$hub/operation
 mkdir "$lock" 2>/dev/null || fail "Another Hub operation holds $lock."
@@ -94,23 +112,97 @@ trap 'finish "$?"' 0
 trap 'exit 130' INT
 trap 'exit 143' HUP TERM
 
+# Only read the Environment lines generated here. Never source unit content.
+unit_escape() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g; s/%/%%/g'; }
+unit_env() { printf 'Environment="%s=%s"\n' "$1" "$(unit_escape "$2")"; }
+unit_setting() {
+    sed -n "s/^Environment=\"$1=\\(.*\\)\"$/\\1/p" "$agent_file" |
+        sed 's/%%/%/g; s/\\\(["\\]\)/\1/g' | grep .
+}
+write_unit() {
+    mkdir -p "$units" "$(dirname "$log")" || return
+    {
+        printf '[Unit]\nStartLimitIntervalSec=0\n[Service]\nRestartSec=15\n'
+        for key in HOME XDG_CONFIG_HOME XDG_STATE_HOME LANG PATH GUILDBOTICS_HUB_INSTANCE GUILDBOTICS_HOME GUILDBOTICS_CODE_HOST_DATA_DIR GUILDBOTICS_SERVER_PORT GUILDBOTICS_IDENTITY_ROOT GUILDBOTICS_HUB_STORAGE; do
+            eval "value=\${$key:-}"
+            unit_env "$key" "$value"
+        done
+        # The ':' prefix turns off ExecStart variable expansion.
+        printf 'ExecStart=:/usr/bin/env "%s" server ' "$(unit_escape "$current")"
+        if [ "$1" = "$target" ]; then
+            printf 'start\nRestart=on-failure\nTimeoutStopSec=%s\n' "$exit_timeout"
+            output=$log
+        else
+            printf 'hub-auto-update --checkout "%s"\nRestart=always\n' "$(unit_escape "$repo")"
+            output=$logs-update.log
+        fi
+        printf 'StandardOutput=append:%s\nStandardError=inherit\n' "$(printf '%s' "$output" | sed 's/%/%%/g')"
+        printf '[Install]\nWantedBy=default.target\n'
+    } >"$lock/unit" || return
+    mv -f "$lock/unit" "$units/$1" &&
+        systemctl --user daemon-reload &&
+        systemctl --user enable --now "$1"
+}
+remove_unit() {
+    if [ -f "$units/$1" ]; then
+        systemctl --user disable --now "$1"
+        rm -f "$units/$1"
+        systemctl --user daemon-reload
+    fi
+}
+
+plist_value() { plutil -extract "$1" raw -o - "$agent_file" 2>/dev/null; }
+setting() {
+    if [ "$os" = Linux ]; then unit_setting "$1"
+    else plist_value "EnvironmentVariables.$1"; fi
+}
+use_storage() {
+    [ -n "${GUILDBOTICS_HUB_STORAGE:-}" ] || return 0
+    storage=$GUILDBOTICS_HUB_STORAGE/Hub${instance:+-$instance}
+    sources=$storage/builds
+    backups=$storage/backups
+    scratch=$storage/update-files
+}
+read_settings() {
+    # Run commands against the same
+    # machine root, code host data directory and port as the installed agent.
+    agent_path=$(setting PATH)
+    GUILDBOTICS_CODE_HOST_DATA_DIR=$(setting GUILDBOTICS_CODE_HOST_DATA_DIR) ||
+        fail "The $service has no GUILDBOTICS_CODE_HOST_DATA_DIR."
+    GUILDBOTICS_HOME=$(setting GUILDBOTICS_HOME)
+    GUILDBOTICS_SERVER_PORT=$(setting GUILDBOTICS_SERVER_PORT || true)
+    GUILDBOTICS_IDENTITY_ROOT=$(setting GUILDBOTICS_IDENTITY_ROOT || true)
+    GUILDBOTICS_HUB_STORAGE=$(setting GUILDBOTICS_HUB_STORAGE || true)
+    export GUILDBOTICS_CODE_HOST_DATA_DIR GUILDBOTICS_HOME GUILDBOTICS_SERVER_PORT GUILDBOTICS_IDENTITY_ROOT
+    if [ "$os" = Linux ]; then
+        LANG=$(unit_setting LANG)
+        export LANG PATH="$agent_path" GUILDBOTICS_HUB_STORAGE
+    fi
+    use_storage
+}
 case "$action" in
     auto-install|auto-uninstall)
         auto_label=$label.update
-        auto_plist=$HOME/Library/LaunchAgents/$auto_label.plist
-        auto_target=$domain/$auto_label
-        if launchctl print "$auto_target" >/dev/null 2>&1; then
-            launchctl bootout "$auto_target" || true
-            auto_waited=0
-            while launchctl print "$auto_target" >/dev/null 2>&1; do
-                [ "$auto_waited" -lt 30 ] || fail "The automatic update agent did not stop."
-                sleep 1
-                auto_waited=$((auto_waited + 1))
-            done
+        if [ "$os" = Linux ]; then
+            remove_unit "$auto_label.service"
+            if [ "$action" = auto-uninstall ]; then exit 0; fi
+            read_settings
+        else
+            auto_plist=$HOME/Library/LaunchAgents/$auto_label.plist
+            auto_target=$domain/$auto_label
+            if launchctl print "$auto_target" >/dev/null 2>&1; then
+                launchctl bootout "$auto_target" || true
+                auto_waited=0
+                while launchctl print "$auto_target" >/dev/null 2>&1; do
+                    [ "$auto_waited" -lt 30 ] || fail "The automatic update agent did not stop."
+                    sleep 1
+                    auto_waited=$((auto_waited + 1))
+                done
+            fi
+            if [ "$action" = auto-uninstall ]; then rm -f "$auto_plist"; exit 0; fi
         fi
-        if [ "$action" = auto-uninstall ]; then rm -f "$auto_plist"; exit 0; fi
         # launchd runs the loop from the signed build, which names it to macOS.
-        [ -x "$current" ] || fail "The integrated LaunchAgent is not installed. Run: $self install"
+        [ -x "$current" ] || fail "The integrated $service is not installed. Run: $self install"
         # Updates build with these tools from the recorded PATH.
         node --version | grep -Eq '^v24\.' || fail "Node.js 24 must be in PATH."
         npm --version >/dev/null
@@ -118,6 +210,11 @@ case "$action" in
         # Without a download: the Go in PATH must build go.mod itself.
         (cd "$repo" && GOTOOLCHAIN=local go list -m >/dev/null) ||
             fail "Put Go $(sed -n 's/^go //p' "$repo/go.mod") or later in PATH."
+        if [ "$os" = Linux ]; then
+            loginctl enable-linger
+            write_unit "$auto_label.service"
+            exit 0
+        fi
         mkdir -p "$(dirname "$auto_plist")" "$HOME/Library/Logs"
         auto_xml() { printf '%s' "$1" | sed 's/\&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g'; }
         {
@@ -139,30 +236,44 @@ case "$action" in
         ;;
 esac
 
-loaded() { launchctl print "$target" >/dev/null 2>&1; }
-# launchctl bootout can return, or fail with "Operation now in progress",
-# while launchd still lists the job, and a bootstrap or install refuses a
-# listed job. Wait until it is gone, as long as launchd may take to stop it.
-unload() {
-    loaded || return 0
-    launchctl bootout "$target" || true
-    limit=$(($(setting ExitTimeOut) + 30))
-    waited=0
-    while loaded; do
-        if [ "$waited" -ge "$limit" ]; then
-            printf 'launchd still lists %s after %s seconds.\n' "$label" "$limit" >&2
-            return 1
-        fi
-        sleep 1
-        waited=$((waited + 1))
-    done
-}
-job_pid() { launchctl print "$target" 2>/dev/null | awk '$1 == "pid" && $2 == "=" { print $3; exit }'; }
-setting() { plutil -extract "$1" raw -o - "$plist" 2>/dev/null; }
-installed() { [ "$(setting ProgramArguments.0)" = "$current" ]; }
+if [ "$os" = Linux ]; then
+    loaded() { systemctl --user is-active --quiet "$target"; }
+    unload() {
+        if [ -f "$agent_file" ]; then systemctl --user stop "$target"; fi
+    }
+    job_pid() { systemctl --user show --property=MainPID --value "$target"; }
+    installed() { grep -Fqx "ExecStart=:/usr/bin/env \"$(unit_escape "$current")\" server start" "$agent_file" 2>/dev/null; }
+    bootstrap() {
+        exit_timeout=$("$current" server hub-probe --exit-timeout) && write_unit "$target"
+    }
+else
+    loaded() { launchctl print "$target" >/dev/null 2>&1; }
+    # launchctl bootout can return, or fail with "Operation now in progress",
+    # while launchd still lists the job, and a bootstrap or install refuses a
+    # listed job. Wait until it is gone, as long as launchd may take to stop it.
+    unload() {
+        loaded || return 0
+        launchctl bootout "$target" || true
+        limit=$(($(plist_value ExitTimeOut) + 30))
+        waited=0
+        while loaded; do
+            if [ "$waited" -ge "$limit" ]; then
+                printf 'launchd still lists %s after %s seconds.\n' "$label" "$limit" >&2
+                return 1
+            fi
+            sleep 1
+            waited=$((waited + 1))
+        done
+    }
+    job_pid() { launchctl print "$target" 2>/dev/null | awk '$1 == "pid" && $2 == "=" { print $3; exit }'; }
+    installed() { [ "$(plist_value ProgramArguments.0)" = "$current" ]; }
+    bootstrap() {
+        write_plist && launchctl enable "$target" && launchctl bootstrap "$domain" "$agent_file"
+    }
+fi
 require_agent() {
     installed && [ -x "$current" ] ||
-        fail "The integrated LaunchAgent is not installed. Run: $self install"
+        fail "The integrated $service is not installed. Run: $self install"
 }
 assert_stopped() {
     holder=$("$1" server hub-probe) || return
@@ -172,7 +283,7 @@ stop_agent() {
     holder=$("$current" server hub-probe) || return
     if [ -n "$holder" ]; then
         [ "$holder" = "$(job_pid)" ] ||
-            fail "A GuildBotics server outside this LaunchAgent is running (PID $holder)."
+            fail "A GuildBotics server outside this $service is running (PID $holder)."
         # This script is newer than the build it stops: a request goes in the
         # environment, which a build without it ignores, never as an option.
         env -u GUILDBOTICS_HUB_STOP_REASON -u GUILDBOTICS_HUB_SERVICE_STATE -u GUILDBOTICS_HUB_STOP_INTERRUPT ${1:+"GUILDBOTICS_HUB_SERVICE_STATE=$1"} "GUILDBOTICS_HUB_STOP_REASON=${2:-stop}" ${3:+"GUILDBOTICS_HUB_STOP_INTERRUPT=$3"} "$current" server stop || return
@@ -183,15 +294,17 @@ agent_ready() {
     holder=$("$current" server hub-probe --ready) &&
         [ -n "$holder" ] && [ "$holder" = "$(job_pid)" ]
 }
-bootstrap() {
-    write_plist && launchctl enable "$target" && launchctl bootstrap "$domain" "$plist"
-}
 wait_ready() {
     # The proof is served after both servers are ready. Match the lock holder
     # to this job, and allow the owner time to answer macOS access dialogs.
     deadline=$(($(date +%s) + 1200))
     while [ "$(date +%s)" -lt "$deadline" ]; do
         if agent_ready; then return 0; fi
+        if [ "$os" = Linux ]; then
+            loaded || return 1
+            sleep 1
+            continue
+        fi
         job=$(launchctl print "$target") || return 1
         if printf '%s\n' "$job" | awk '
             $1 == "pid" && $2 == "=" { running = 1 }
@@ -220,11 +333,13 @@ built_from() {
 team_of() { codesign -dv "$1" 2>&1 | sed -n 's/^TeamIdentifier=//p'; }
 
 build_head() {
-    stage="checking the signing identity"
-    # Match the whole SHA-1 or the whole quoted name of a valid identity.
-    security find-identity -v -p codesigning |
-        awk -v id="$identity" '$2 == id || index($0, "\"" id "\"") { found = 1 } END { exit !found }' ||
-        fail "\"$identity\" is not a valid code signing identity in the Keychain."
+    if [ "$os" = Darwin ]; then
+        stage="checking the signing identity"
+        # Match the whole SHA-1 or the whole quoted name of a valid identity.
+        security find-identity -v -p codesigning |
+            awk -v id="$identity" '$2 == id || index($0, "\"" id "\"") { found = 1 } END { exit !found }' ||
+            fail "\"$identity\" is not a valid code signing identity in the Keychain."
+    fi
     stage=build
     revision=$(git -C "$repo" rev-parse --verify HEAD)
     source=$sources/$revision
@@ -251,17 +366,19 @@ build_head() {
                 scripts/go-build.sh --embed-runtime -o "$candidate.new" ./go/cmd/guildbotics
         )
     fi
-    # Sign a reused build too, so that every build carries the recorded identity.
-    stage=signing
-    # Every Hub runs the same program, so a copy keeps the Hub's signing identifier.
-    codesign --force -s "$identity" -i local.guildbotics "$candidate.new"
-    # Keychain access survives a rebuild only for a signer with a Team ID, and
-    # only while that Team ID stays the same.
-    team=$(team_of "$candidate.new")
-    printf '%s\n' "$team" | grep -Eq '^[0-9A-Z]{10}$' ||
-        fail "\"$identity\" has no Team ID, so macOS would ask for Keychain access after every update."
-    [ "$team" = "${running_team-$team}" ] ||
-        fail "\"$identity\" signs for Team ID $team, but the running build is signed for $running_team. To change teams, $(reinstall_hint)."
+    if [ "$os" = Darwin ]; then
+        # Sign a reused build too, so that every build carries the recorded identity.
+        stage=signing
+        # Every Hub runs the same program, so a copy keeps the Hub's signing identifier.
+        codesign --force -s "$identity" -i local.guildbotics "$candidate.new"
+        # Keychain access survives a rebuild only for a signer with a Team ID, and
+        # only while that Team ID stays the same.
+        team=$(team_of "$candidate.new")
+        printf '%s\n' "$team" | grep -Eq '^[0-9A-Z]{10}$' ||
+            fail "\"$identity\" has no Team ID, so macOS would ask for Keychain access after every update."
+        [ "$team" = "${running_team-$team}" ] ||
+            fail "\"$identity\" signs for Team ID $team, but the running build is signed for $running_team. To change teams, $(reinstall_hint)."
+    fi
     mv -f "$candidate.new" "$candidate"
     "$candidate" server hub-build-info --checkout "$repo" --to "$source"
 }
@@ -293,7 +410,7 @@ xml() { printf '%s' "$1" | sed 's/\&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g'; }
 entry() { printf '<key>%s</key><string>%s</string>\n' "$1" "$(xml "$2")"; }
 write_plist() {
     exit_timeout=$("$current" server hub-probe --exit-timeout) || return
-    mkdir -p "$(dirname "$plist")" "$(dirname "$log")" || return
+    mkdir -p "$(dirname "$agent_file")" "$(dirname "$log")" || return
     {
         printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' '<plist version="1.0"><dict>'
         entry Label "$label"
@@ -315,33 +432,13 @@ write_plist() {
         printf '%s\n' '</dict></plist>'
     } >"$lock/agent.plist" || return
     plutil -lint "$lock/agent.plist" >/dev/null || return
-    mv -f "$lock/agent.plist" "$plist"
+    mv -f "$lock/agent.plist" "$agent_file"
 }
 # A disk that is not mounted stops the operation: creating its path would put
 # the build on another disk, which the mounted disk would later hide.
 require_storage() {
     [ -z "${GUILDBOTICS_HUB_STORAGE:-}" ] || [ -d "$GUILDBOTICS_HUB_STORAGE" ] ||
         fail "GUILDBOTICS_HUB_STORAGE ($GUILDBOTICS_HUB_STORAGE) is not available. Mount the disk and retry."
-}
-use_storage() {
-    [ -n "${GUILDBOTICS_HUB_STORAGE:-}" ] || return 0
-    storage=$GUILDBOTICS_HUB_STORAGE/Hub${instance:+-$instance}
-    sources=$storage/builds
-    backups=$storage/backups
-    scratch=$storage/update-files
-}
-read_plist() {
-    # Build with the invoking shell's tools, but run commands against the same
-    # machine root, code host data directory and port as the installed agent.
-    agent_path=$(setting EnvironmentVariables.PATH)
-    GUILDBOTICS_CODE_HOST_DATA_DIR=$(setting EnvironmentVariables.GUILDBOTICS_CODE_HOST_DATA_DIR) ||
-        fail "The LaunchAgent has no GUILDBOTICS_CODE_HOST_DATA_DIR."
-    GUILDBOTICS_HOME=$(setting EnvironmentVariables.GUILDBOTICS_HOME)
-    GUILDBOTICS_SERVER_PORT=$(setting EnvironmentVariables.GUILDBOTICS_SERVER_PORT || true)
-    GUILDBOTICS_IDENTITY_ROOT=$(setting EnvironmentVariables.GUILDBOTICS_IDENTITY_ROOT || true)
-    GUILDBOTICS_HUB_STORAGE=$(setting EnvironmentVariables.GUILDBOTICS_HUB_STORAGE || true)
-    export GUILDBOTICS_CODE_HOST_DATA_DIR GUILDBOTICS_HOME GUILDBOTICS_SERVER_PORT GUILDBOTICS_IDENTITY_ROOT
-    use_storage
 }
 # Guidance runs with this Hub's settings, whatever the shell it is pasted into
 # sets: a bare guildbotics may run another Hub's build against other data.
@@ -399,7 +496,8 @@ rollback() {
     # The previous build may refuse the upgraded schema. Leave the data in
     # place and stay stopped for the operator to decide how to restore it.
     if ! "$current" server hub-data check; then
-        launchctl disable "$target" || return
+        if [ "$os" = Linux ]; then systemctl --user disable "$target" || return
+        else launchctl disable "$target" || return; fi
         printf 'The previous build cannot check the live data. Backups: %s. Decide what to restore before restarting.\n' "$backups" >&2
         return 1
     fi
@@ -408,7 +506,7 @@ rollback() {
 
 if [ "$action" != install ]; then
     require_agent
-    read_plist
+    read_settings
     # Uninstalling stays possible while the disk is away.
     [ "$action" = uninstall ] || require_storage
 fi
@@ -426,7 +524,7 @@ case "$action" in
         case "$GUILDBOTICS_HOME" in /*) ;; *) fail "GUILDBOTICS_HOME must be an absolute path." ;; esac
         case "${GUILDBOTICS_HUB_STORAGE:-}" in ''|/*) ;; *) fail "GUILDBOTICS_HUB_STORAGE must be an absolute path." ;; esac
         identity=${GUILDBOTICS_HUB_SIGNING_IDENTITY:-}
-        [ -n "$identity" ] ||
+        [ "$os" = Linux ] || [ -n "$identity" ] ||
             fail "Set GUILDBOTICS_HUB_SIGNING_IDENTITY to the code signing identity."
         case "$HOME$PATH$GUILDBOTICS_HOME$GUILDBOTICS_CODE_HOST_DATA_DIR${GUILDBOTICS_IDENTITY_ROOT:-}${GUILDBOTICS_SERVER_PORT:-}${GUILDBOTICS_HUB_STORAGE:-}$identity" in
             *'
@@ -443,9 +541,9 @@ case "$action" in
                 "$state_root"/*) fail "GUILDBOTICS_HUB_STORAGE must be outside $state_root." ;;
             esac
         fi
-        if [ -e "$plist" ] || loaded; then
-            installed || fail "Remove the existing $label LaunchAgent before installing the integrated server."
-            [ "$(setting EnvironmentVariables.GUILDBOTICS_HUB_STORAGE || true)" = "${GUILDBOTICS_HUB_STORAGE:-}" ] ||
+        if [ -e "$agent_file" ] || loaded; then
+            installed || fail "Remove the existing $label $service before installing the integrated server."
+            [ "$(setting GUILDBOTICS_HUB_STORAGE || true)" = "${GUILDBOTICS_HUB_STORAGE:-}" ] ||
                 fail "GUILDBOTICS_HUB_STORAGE differs from the installed Hub's. To change it, run: $self uninstall, then install."
         fi
         use_storage
@@ -458,9 +556,12 @@ case "$action" in
         "$candidate" server hub-data check
         unload
         stage="installing the agent"
+        if [ "$os" = Linux ]; then loginctl enable-linger; fi
         point_current "$candidate"
-        printf '%s\n' "$identity" >"$signing"
-        printf 'Allow Keychain access and Documents folder access if macOS asks.\n'
+        if [ "$os" = Darwin ]; then
+            printf '%s\n' "$identity" >"$signing"
+            printf 'Allow Keychain access and Documents folder access if macOS asks.\n'
+        fi
         if ! start_agent; then
             unload
             exit 1
@@ -471,11 +572,13 @@ case "$action" in
     update)
         stage="checking the running server"
         agent_ready ||
-            fail "Start the installed LaunchAgent before updating. Run: $self restart"
-        [ -f "$signing" ] ||
-            fail "No signing identity is recorded: $(reinstall_hint)."
-        identity=$(cat "$signing")
-        running_team=$(team_of "$current")
+            fail "Start the installed $service before updating. Run: $self restart"
+        if [ "$os" = Darwin ]; then
+            [ -f "$signing" ] ||
+                fail "No signing identity is recorded: $(reinstall_hint)."
+            identity=$(cat "$signing")
+            running_team=$(team_of "$current")
+        fi
         # Fetch releases explicitly: the commit may already have been fetched
         # on a previous poll, before its release tag was published.
         stage="fetching release tags"
@@ -542,6 +645,7 @@ case "$action" in
     uninstall)
         stage=uninstall
         stop_agent
-        rm -f "$plist"
+        if [ "$os" = Linux ]; then remove_unit "$target"
+        else rm -f "$agent_file"; fi
         ;;
 esac

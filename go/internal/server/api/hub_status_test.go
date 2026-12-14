@@ -111,8 +111,8 @@ func TestHubDefaultStopDiscardsPreparedUpdate(t *testing.T) {
 }
 
 func TestHubManualUpdateConfirmationUsesSessionAndMatchesSteps(t *testing.T) {
-	dir := t.TempDir()
-	f := newSetupFixture(t, servertest.Options{HubUpdateDir: dir})
+	dir := filepath.Join(t.TempDir(), ".local", "state", "guildbotics", "Hub-copy")
+	f := newSetupFixture(t, servertest.Options{HubExecutable: filepath.Join(dir, "builds", "current")})
 	const sha = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	const next = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 	write := func(commit string, version string) {

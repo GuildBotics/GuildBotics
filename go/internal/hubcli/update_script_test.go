@@ -52,7 +52,7 @@ func newScriptHub(t *testing.T) scriptHub {
 		}
 		writeFixture(t, copy.target, string(raw), 0o700)
 	}
-	for _, tool := range strings.Fields("uname id launchctl npm node go plutil security codesign sleep") {
+	for _, tool := range strings.Fields("uname id systemctl loginctl launchctl npm node go plutil security codesign sleep") {
 		if err := os.Symlink("stub", filepath.Join(tools, tool)); err != nil {
 			t.Fatal(err)
 		}

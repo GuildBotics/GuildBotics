@@ -37,3 +37,5 @@ ja:
   runner_kvm_unavailable: "ランナーの参加には /dev/kvm の読み書きが必要です: %{reason}。KVM を有効にし、デスクトップのユーザーに権限を付けてログインし直してください。"
   runner_credential_unavailable: "ランナーのトークンを systemd の暗号化した資格情報として保存できません: %{reason}。Linux のランナーには、`systemd-creds --user` を使える systemd 256 以上が必要です。"
   runner_linger_failed: "このユーザーの常駐（`loginctl enable-linger`）を有効にできなかったため、ランナーはログインするまで起動しません。管理者に `sudo loginctl enable-linger <ユーザー>` を依頼してから、もう一度 guildbotics runner join を実行してください。"
+  hub_platform: "Hub には macOS または Linux が必要です。"
+  hub_unit_missing: "%{path} に %{name} が設定されていません。"

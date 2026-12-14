@@ -41,8 +41,8 @@ type Options struct {
 	UI string
 	// InstanceID names this run of the server, so a screen sees a restart.
 	InstanceID string
-	// HubUpdateDir is the device-local updater directory.
-	HubUpdateDir string
+	// HubExecutable is the path of the running Hub binary.
+	HubExecutable string
 	// Keychain holds the machine's key to its secret stores.
 	Keychain config.Keychain
 	// Workspace is the workspace selected at the start, or "".
@@ -133,7 +133,6 @@ func New(opts Options) *API {
 		machineName:        opts.MachineName,
 		ui:                 opts.UI,
 		instanceID:         opts.InstanceID,
-		hubUpdateDir:       opts.HubUpdateDir,
 		keychain:           opts.Keychain,
 		codeHost:           opts.CodeHost,
 		hookPaths:          opts.HookPaths,
@@ -153,10 +152,10 @@ func New(opts Options) *API {
 		Shutdown:           newShutdown(),
 		Work:               newWork(),
 	}
-	if a.hubUpdateDir == "" {
-		executable, _ := os.Executable()
-		a.hubUpdateDir = hubUpdateDirectory(executable)
+	if opts.HubExecutable == "" {
+		opts.HubExecutable, _ = os.Executable()
 	}
+	a.hubUpdateDir = hubUpdateDirectory(opts.HubExecutable)
 	if a.log == nil {
 		a.log = slog.New(slog.DiscardHandler)
 	}

@@ -120,7 +120,7 @@ export const resources = {
         },
         environmentFix: {
           runtime:
-            "{{machine}} cannot host the agent execution environment. Members run on the Hub, which needs an Apple Silicon Mac.",
+            "{{machine}} cannot host the agent execution environment. Members run on the Hub, which requires Linux with KVM or an Apple Silicon Mac.",
           declaration:
             'Fix the "Environment declaration" under "Agent execution environment", then build again.',
           image:
@@ -1666,7 +1666,7 @@ export const resources = {
         },
         environmentFix: {
           runtime:
-            "{{machine}} ではエージェント実行環境を用意できません。メンバーは Hub で動き、Hub には Apple Silicon の Mac が必要です。",
+            "{{machine}} ではエージェント実行環境を用意できません。メンバーは Hub で動き、Hub には KVM が使える Linux または Apple Silicon の Mac が必要です。",
           declaration:
             "「エージェント実行環境」の「環境の宣言」を直してから、もう一度ビルドしてください。",
           image:

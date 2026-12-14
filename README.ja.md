@@ -13,9 +13,9 @@ GuildBotics はリポジトリ・PR・CI・チケットを持つコードホス�
 
 ## 必要なもの
 
-- Hub（GuildBotics とメンバーが動くマシン）: Apple Silicon の Mac。Git、`go.mod` の版以上の Go（`scripts/hub-server.sh` のビルドに使います）、Node.js 24 と npm。
+- Hub（GuildBotics とメンバーが動くマシン）: KVM と systemd のユーザーサービスが使える Linux、または Apple Silicon の Mac。どちらも Git、`go.mod` の版以上の Go（`scripts/hub-server.sh` のビルドに使います）、Node.js 24 と npm。
 - OpenAI・Anthropic・Google Gemini のいずれかの API キーと、Codex・Claude Code・Grok Build のいずれかのアカウント。
-- 他のマシン（Windows・Linux・macOS）に必要なのは OpenSSH クライアントだけです。Hub ではリモートログインを有効にします。
+- 他のマシン（Windows・Linux・macOS）に必要なのは OpenSSH クライアントだけです。Hub が Linux なら OpenSSH サーバー、macOS ならリモートログインを有効にします。
 
 ## はじめる
 
@@ -30,7 +30,7 @@ target/go/guildbotics install
 "$HOME/.guildbotics/bin/guildbotics" server start
 ```
 
-別のターミナルで `"$HOME/.guildbotics/bin/guildbotics" open` を実行すると、60秒で切れるリンクでブラウザに画面（`http://127.0.0.1:7878`）が開きます。初回の起動では、macOS のキーチェーンの `GuildBotics` へのアクセスを**常に許可**にします。
+別のターミナルで `"$HOME/.guildbotics/bin/guildbotics" open` を実行すると、60秒で切れるリンクでブラウザに画面（`http://127.0.0.1:7878`）が開きます。Linux ではユーザーサービスからロック解除済みの Secret Service のキーリングを利用できるようにします。macOS では初回起動時にキーチェーンの `GuildBotics` へのアクセスを**常に許可**にします。
 
 **はじめに**の画面で:
 
@@ -40,7 +40,7 @@ target/go/guildbotics install
 4. **メンバー**: メンバーを1人以上追加します。
 5. **初期設定を作成**を押し、**設定 → 検証 → 設定を検証**を実行します。**コマンド編集**で `translate` を実行すると、LLM の答えを確かめられます。
 
-ログイン時に Hub を起動して自動で更新させる場合は、下の方法で clone の AI CLI に `scripts/hub-server.sh install` と `auto-install` の準備を頼みます。Apple Development の署名の識別と、自動更新だけが使う別の clone が必要です。
+Hub を常駐させて自動で更新させる場合は、下の方法で clone の AI CLI に `scripts/hub-server.sh install` と `auto-install` の準備を頼みます。自動更新専用の clone を用意します。Linux では導入時に lingering が有効になり、OS の起動時にサービスが立ち上がります。macOS では Apple Development の署名用の証明書も必要です。
 
 ## 他のマシンから使う
 

@@ -132,7 +132,7 @@ func TestHubScriptRejectsInstallBeforeBuilding(t *testing.T) {
 		{name: "relative code host", setting: "GUILDBOTICS_CODE_HOST_DATA_DIR", value: "relative"},
 		{name: "relative home", setting: "GUILDBOTICS_HOME", value: "relative"},
 		{name: "multiline home", setting: "GUILDBOTICS_HOME", value: "/hub\nstate"},
-		{name: "unsupported OS", osName: "Linux", message: "macOS"},
+		{name: "unsupported OS", osName: "FreeBSD", message: "macOS"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newScriptHub(t)
@@ -1328,4 +1328,69 @@ func TestHubScriptRejectsUnavailableOrOverlappingStorage(t *testing.T) {
 	}
 	h.operation("uninstall", true)
 	requireHubFile(t, h.plist(), false)
+}
+
+func linuxHub(t *testing.T) scriptHub {
+	t.Helper()
+	h := newScriptHub(t)
+	h.write("os", "Linux\n")
+	writeFixture(t, filepath.Join(h.home, ".microsandbox", "lib", "libkrunfw.so.5.6.1"), "libkrunfw\n", 0o600)
+	h.state = filepath.Join(h.root, "state dir", "guildbotics", "Hub")
+	h.env = h.env.With("XDG_STATE_HOME", filepath.Join(h.root, "state dir"), "XDG_CONFIG_HOME", filepath.Join(h.root, "config"), "LANG", "ja_JP.UTF-8")
+	return h
+}
+
+func TestHubLinuxService(t *testing.T) {
+	h := linuxHub(t)
+	const unit = "local.guildbotics.service"
+	const auto = "local.guildbotics.update.service"
+	dir := filepath.Join(h.root, "config", "systemd", "user")
+	home := filepath.Join(h.root, `Hub 50% "test" $data`)
+	storage := t.TempDir()
+	h.operationWith(h.env.With("GUILDBOTICS_HOME", home, "GUILDBOTICS_SERVER_PORT", "7890",
+		"GUILDBOTICS_HUB_STORAGE", storage), "install", true)
+	calls := h.read("calls")
+	requireHubOrder(t, calls, "loginctl|enable-linger", "systemctl|--user|daemon-reload", "systemctl|--user|enable|--now|"+unit)
+	if strings.Contains(calls, "codesign") || strings.Contains(calls, "launchctl") {
+		t.Fatal(calls)
+	}
+	requireHubText(t, readHubFixture(t, filepath.Join(dir, unit)), "TimeoutStopSec=91", "RestartSec=15", "Restart=on-failure", "LANG=ja_JP.UTF-8", "StandardOutput=append:"+filepath.Join(h.state, "logs", "guildbotics.log"))
+	h.operation("status", true)
+	h.operation("restart", true)
+	h.operation("auto-install", true)
+	requireHubText(t, readHubFixture(t, filepath.Join(dir, auto)), "Restart=always", "hub-auto-update --checkout", "GUILDBOTICS_SERVER_PORT=7890", "LANG=ja_JP.UTF-8")
+	h.remote()
+	h.publishCandidate("new")
+	h.operationWith(h.env.With("GUILDBOTICS_HOME", "/unrelated", "GUILDBOTICS_SERVER_PORT", "9999"), "auto-once", true)
+	h.current("new")
+	requireHubText(t, h.read("settings"), "home="+home, "port=7890")
+	requireHubText(t, readHubFixture(t, filepath.Join(dir, unit)), "TimeoutStopSec=92")
+	requireHubFile(t, filepath.Join(storage, "Hub", "backups"), true)
+	requireHubFile(t, filepath.Join(h.state, "backups"), false)
+	h.operation("auto-uninstall", true)
+	h.operation("uninstall", true)
+	for _, name := range []string{unit, auto} {
+		requireHubFile(t, filepath.Join(dir, name), false)
+	}
+}
+
+func TestHubLinuxRollback(t *testing.T) {
+	h := linuxHub(t)
+	h.operation("install", true)
+	h.commit("new", 10)
+	h.write("fail-start", "new")
+	h.operation("update", false)
+	h.current("old")
+	requireHubText(t, h.read("holder"), "42")
+	h.write("change-gb-schema", "")
+	h.write("fail-gb-live", "")
+	h.operation("update", false)
+	requireHubText(t, h.read("calls"), "systemctl|--user|disable|local.guildbotics.service")
+	requireHubFile(t, h.buildFile("update-from"), true)
+	h.write("fail-start", "")
+	if err := os.Remove(filepath.Join(h.root, "fail-gb-live")); err != nil {
+		t.Fatal(err)
+	}
+	h.operation("recover", true)
+	h.current("new")
 }
