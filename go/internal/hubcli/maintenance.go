@@ -82,7 +82,7 @@ func (e cliEntry) server(ctx context.Context, action string, args serverArgument
 		}
 	case "hub-prune":
 		err = e.hubPrune(args.HubPrune.Builds, args.HubPrune.Keep)
-	case "hub-data backup", "hub-data restore", "hub-data check", "hub-data upgrade", "hub-data reindex":
+	case "hub-data backup", "hub-data restore", "hub-data check", "hub-data upgrade", "hub-data reindex", "hub-data relocate":
 		err = e.operation(e.hubData(ctx, strings.TrimPrefix(action, "hub-data "), *args.HubData))
 	case "hub-auto-update":
 		err = e.hubAutoUpdate(ctx, args.HubAutoUpdate.Checkout, args.HubAutoUpdate.Once)

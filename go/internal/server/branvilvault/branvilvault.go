@@ -38,3 +38,12 @@ func (v *Vault) Set(name, value string) error { return v.store().Set(key(name), 
 
 // Delete removes the secret name.
 func (v *Vault) Delete(name string) error { return v.store().Delete(key(name)) }
+
+// Rename moves only Branvil's names in the shared identity store.
+func (v *Vault) Rename(names map[string]string, webhook string) error {
+	keys := map[string]string{}
+	for old, to := range names {
+		keys[key(old)] = key(to)
+	}
+	return v.store().Rename(keys, key(webhook))
+}

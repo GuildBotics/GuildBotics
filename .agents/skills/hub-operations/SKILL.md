@@ -55,6 +55,22 @@ Usage, checks and messages are in `scripts/hub-server.sh`, `scripts/hub-forward.
 - `hub-data backup` lacks the Keychain key, upstream credentials and the webhook URL; on another machine the owner re-enters them.
 - Replacing live data is manual: stop, restore into a new directory, start the server on it at the same port so recorded URLs stay valid.
 
+## Move a stopped Hub
+
+1. Record the canonical absolute paths of `GUILDBOTICS_HOME`, `GUILDBOTICS_CODE_HOST_DATA_DIR`, `GUILDBOTICS_IDENTITY_ROOT`, `GUILDBOTICS_HUB_STORAGE`, each workspace and the code host's `config.toml` settings `[ci.executor] work_dir` and `[ci.microsandbox] home`. Include the defaults under the machine root (`identity`, `runner/work`, `runner/msb-home` and the Hub runtime `data/msb`). Take a backup. Have the owner stop automatic updates and the Hub (`auto-uninstall`, then `uninstall` on macOS), and stop runners using these directories. Keep both copies offline until verification.
+2. Enable ownership on the destination volume. Check the owner of the volume root and each top-level destination folder with `ls -ld`. Give the Hub user ownership of its folders and access through every parent. Use real directories throughout. Symlinks cannot redirect the Hub. An encrypted volume locks on unmount and needs its password to mount again. Ensure it is unlocked before login services start.
+3. Copy each distinct tree, including hidden files and the encrypted identity store, into an empty destination. Use a sparse-aware copy such as `rsync -aHS "$source/" "$destination/"`. Compare allocated space with `du -sk` on both trees and verify file contents. Check the CI cache separately. A `tar -S` transfer expanded 30 GB to 171 GB. Keep the source intact. On a different machine the destination keychain must already be able to unlock the copied store. Relocation does not transfer device keys.
+4. Set the four environment variables above to their new absolute paths and edit both CI paths in the copied code host configuration. Use a CLI of the same release as the data. Supply the recorded old paths even if the old disk is gone. Repeat `--workspace` for every changed root. Use disjoint pairs with existing destinations.
+
+   ```sh
+   guildbotics server hub-data relocate \
+     --from-home "$old_home" --from-code-host "$old_code_host" \
+     --workspace "$old_workspace=$new_workspace"
+   guildbotics server hub-data check
+   ```
+
+5. If interrupted, keep the Hub stopped and rerun the same command. It updates the copied records in place, including the names of upstream credentials and the webhook, disk descriptors and snapshot indexes. Existing backup manifests still describe their original sources. After the check passes, have the owner reinstall with the new settings and original port. Verify the selected workspace, run an isolated command and a CI job, and confirm upstream access and webhook delivery before enabling automatic updates or retiring the source.
+
 ## Other machines
 
 - SSH forwarding: the owner runs `ssh <hub>` once to accept the host key. No `LocalForward` in that host entry; one forwarder per port; forward only the server port (default 7878). Windows needs the OpenSSH Client (and Authentication Agent if used) enabled.
