@@ -122,6 +122,7 @@ describe("registered workspaces", () => {
 
 it.each([
   ["clientDownload", "x86_64-pc-windows-gnu", "guildbotics.exe"],
+  ["macClientDownload", "aarch64-apple-darwin", "guildbotics"],
   ["linuxClientDownload", "x86_64-unknown-linux-gnu", "guildbotics"],
 ])("downloads the client through the authenticated Hub session (%s)", (label, target, file) => {
   renderSettings();

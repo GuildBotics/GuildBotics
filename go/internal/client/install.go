@@ -36,6 +36,18 @@ func asset(name string) []byte {
 	return data
 }
 
+// machineRoot is the machine root, absolute.
+func machineRoot(env Environment) (string, error) {
+	root, err := base.MachineRoot(env.Lookup)
+	if err != nil || filepath.IsAbs(root) {
+		return root, err
+	}
+	if env.Cwd == "" {
+		return "", errors.New("current directory is unavailable")
+	}
+	return filepath.Join(env.Cwd, root), nil
+}
+
 // Install installs the running executable as the machine's managed CLI, the
 // GuildBotics skill for every AI CLI tool installed, and the Git credential
 // helper for the server's origin. cleanup (the client build) then offers to

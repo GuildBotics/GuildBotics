@@ -62,6 +62,7 @@ TestCredentialsEnterOnStdinAndLeaveOnlyAsRegularUnlinkedFiles
 `
 
 const darwin = `
+TestClientUpdatesForTheNativePlatformAndResumes
 TestExistingSymlinkAncestorsDecideTheLockScope
 TestANameIsAbsolutePlainAndClimbsNowhere
 TestCanonicalizeResolvesLinksAsTheOSSpellsThem

@@ -40,7 +40,7 @@ func TestTheRunnerHostServesTheHubsClientRelease(t *testing.T) {
 		unavailable["message"] != base.T("ja", "cli.server.update_unavailable") {
 		t.Fatalf("unpublished: %d %s", w.Code, w.Body)
 	}
-	if err := clientrelease.Publish(data, base.BuildVersion(), [2][]byte{[]byte("windows"), []byte("linux")}); err != nil {
+	if err := clientrelease.Publish(data, base.BuildVersion(), [...][]byte{[]byte("windows"), []byte("linux"), []byte("macos")}); err != nil {
 		t.Fatal(err)
 	}
 	// The manifest the Hub's own /clients answers.
