@@ -75,16 +75,18 @@ func prepareWith(ctx context.Context, env Environment, executable string, stderr
 	if err != nil {
 		return "", err
 	}
-	return prepareAt(ctx, owner, executable, base.BuildVersion(), updateTarget(), env.Entries, stderr)
+	return prepareAt(ctx, owner, executable, base.BuildVersion(), updateTarget(runtime.GOOS+"/"+runtime.GOARCH), env.Entries, stderr)
 }
 
 // updateTarget is the client build this process is, or "unsupported".
-func updateTarget() string {
-	switch runtime.GOOS + "/" + runtime.GOARCH {
+func updateTarget(platform string) string {
+	switch platform {
 	case "windows/amd64":
 		return protocol.ClientTargets[0].Triple
 	case "linux/amd64":
 		return protocol.ClientTargets[1].Triple
+	case "darwin/arm64":
+		return protocol.ClientTargets[2].Triple
 	}
 	return "unsupported"
 }

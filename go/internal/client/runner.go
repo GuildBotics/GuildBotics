@@ -1,3 +1,5 @@
+//go:build !darwin || cgo
+
 package client
 
 import (
@@ -172,18 +174,6 @@ func join(ctx context.Context, m Machine, windows, linux bool) error {
 	}
 	_, err = fmt.Fprintln(m.Stdout, base.T(language, "cli.server.runner_joined"))
 	return err
-}
-
-// machineRoot is the machine root, absolute.
-func machineRoot(env Environment) (string, error) {
-	root, err := base.MachineRoot(env.Lookup)
-	if err != nil || filepath.IsAbs(root) {
-		return root, err
-	}
-	if env.Cwd == "" {
-		return "", errors.New("current directory is unavailable")
-	}
-	return filepath.Join(env.Cwd, root), nil
 }
 
 // joinPlatform is whether the runner joins as a systemd service (Linux,

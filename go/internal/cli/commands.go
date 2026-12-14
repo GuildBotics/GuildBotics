@@ -1,11 +1,6 @@
 package cli
 
-import (
-	"io"
-
-	"guildbotics/go/internal/base"
-	"guildbotics/go/internal/runner"
-)
+import "io"
 
 // Commands is the grammar shared by the Hub and client binaries.
 type Commands struct {
@@ -45,34 +40,6 @@ type RunnerArgs struct {
 		Image string `arg:""`
 	} `cmd:""`
 	Doctor *struct{} `cmd:""`
-}
-
-// Options are the parsed runner options with the environment defaults.
-func (a RunnerArgs) Options(path string, env base.LookupEnv) runner.Options {
-	options := runner.Options{WorkDir: a.WorkDir, URL: a.URL, Token: a.Token, Config: a.Config, DataDir: a.DataDir}
-	switch path {
-	case "runner join":
-		options.Command.Kind = runner.Join
-	case "runner register":
-		options.Command = runner.Command{Kind: runner.Register, Name: a.Register.Name}
-	case "runner pull":
-		options.Command = runner.Command{Kind: runner.Pull, Image: a.Pull.Image}
-	case "runner doctor":
-		options.Command.Kind = runner.Doctor
-	}
-	for _, entry := range []struct {
-		Name string
-		Flag *string
-	}{
-		{"GUILDBOTICS_RUNNER_URL", &options.URL},
-		{"GUILDBOTICS_RUNNER_TOKEN", &options.Token},
-		{"GUILDBOTICS_CODE_HOST_DATA_DIR", &options.DataDir},
-	} {
-		if *entry.Flag == "" {
-			*entry.Flag, _ = env(entry.Name)
-		}
-	}
-	return options
 }
 
 // RunClient runs the command line of the client build.

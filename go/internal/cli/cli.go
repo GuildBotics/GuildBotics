@@ -9,17 +9,14 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"os/signal"
 	"runtime"
 	"strings"
-	"syscall"
 
 	"golang.org/x/term"
 
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/client"
 	"guildbotics/go/internal/config/keychain"
-	"guildbotics/go/internal/runner"
 )
 
 // RunShared executes a command parsed by the Hub or client CLI.
@@ -83,37 +80,7 @@ func RunShared(args []string, model *Commands, command string, stdin io.Reader, 
 		}
 		return 0
 	}
-	return runRunner(ctx, args, model.Runner.Options(command, env.Lookup), env, stdout, stderr)
-}
-
-// runRunner runs `guildbotics runner`: join enrolls this machine, the rest
-// run against the forwarded Hub once this build is the Hub's.
-func runRunner(ctx context.Context, args []string, options runner.Options, env client.Environment, stdout, stderr io.Writer) int {
-	m := machine(env, stdout, stderr)
-	if options.Command.Kind == runner.Join {
-		return outcome(stderr, client.JoinRunner(ctx, m))
-	}
-	var prepare func(executable string) (string, error)
-	if options.Command.Kind == runner.Serve {
-		prepare = func(executable string) (string, error) {
-			server, token, err := client.RunnerUpdateServer(ctx, options, m)
-			if err != nil {
-				return "", err
-			}
-			return client.PrepareRunnerUpdate(ctx, env, executable, server, token, stderr)
-		}
-	}
-	if code, resumed := update(ctx, args, nil, env, stdout, stderr, prepare); resumed {
-		return code
-	}
-	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	code, err := client.ServeRunner(ctx, options, m)
-	if err != nil {
-		fmt.Fprintln(stderr, "Error: "+err.Error())
-		return max(code, 1)
-	}
-	return code
+	return runRunner(ctx, args, model.Runner, command, env, stdout, stderr)
 }
 
 // update replaces this executable when the Hub runs another version, then

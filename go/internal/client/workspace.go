@@ -4,7 +4,6 @@ import (
 	"errors"
 
 	"guildbotics/go/internal/base"
-	"guildbotics/go/internal/environment"
 	"guildbotics/go/internal/workspace"
 )
 
@@ -14,7 +13,7 @@ func WorkspaceLocation(path, language string, env base.LookupEnv) (string, error
 	if home == "" {
 		return "", errors.New(base.T(language, "cli.workspace.home_required"))
 	}
-	root, err := environment.WorkspaceLocation(path, home)
+	root, err := workspaceLocation(path, home)
 	return root, localizedFailure(err, language)
 }
 

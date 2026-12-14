@@ -44,6 +44,11 @@ jobs:
         env:
           CGO_ENABLED: "1"
         run: go run ./go/cmd/native-ci
+      - name: Install the macOS client without the native runner SDK
+        if: steps.changes.outputs.go == 'true'
+        env:
+          CGO_ENABLED: "0"
+        run: go test -count=1 ./go/cmd/guildbotics-client
 
   go-windows:
     # Branvil cross-checks the client and runs the shared tests on Linux.

@@ -1,4 +1,4 @@
-// Command guildbotics-client is the CLI of Windows and Linux clients, built as guildbotics[.exe].
+// Command guildbotics-client is the CLI of Windows, Linux and macOS clients, built as guildbotics[.exe].
 package main
 
 import (

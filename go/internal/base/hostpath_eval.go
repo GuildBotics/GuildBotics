@@ -1,3 +1,5 @@
+//go:build linux || (darwin && !cgo)
+
 package base
 
 import (
@@ -5,8 +7,7 @@ import (
 	"path/filepath"
 )
 
-// Canonicalize is the path with every link resolved, as Rust's
-// fs::canonicalize (realpath) spells it on Linux.
+// Canonicalize is the path with every link resolved, using Go's path resolver.
 func Canonicalize(path string) (string, error) {
 	if !filepath.IsAbs(path) {
 		return "", &fs.PathError{Op: "realpath", Path: path, Err: errRelative}
