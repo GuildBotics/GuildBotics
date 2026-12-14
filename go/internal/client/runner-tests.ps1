@@ -73,7 +73,10 @@ function Get-Process {
     $target
 }
 function New-ScheduledTaskAction { param($Execute, $Argument) [pscustomobject]$PSBoundParameters }
-function New-ScheduledTaskTrigger { param([switch]$AtLogOn, $User) [pscustomobject]$PSBoundParameters }
+function New-ScheduledTaskTrigger {
+    param([switch]$AtLogOn, $User, [switch]$Once, $At, $RepetitionInterval)
+    [pscustomobject]$PSBoundParameters | Add-Member -PassThru Repetition ([pscustomobject]@{ Interval=$RepetitionInterval })
+}
 function New-ScheduledTaskPrincipal { param($UserId, $LogonType, $RunLevel) [pscustomobject]$PSBoundParameters }
 function New-ScheduledTaskSettingsSet {
     param($ExecutionTimeLimit, $RestartCount, $RestartInterval, $MultipleInstances,
@@ -95,6 +98,9 @@ Assert ($registration.Action.Argument.StartsWith('--headless '))
 Assert ($registration.Principal.RunLevel -eq 'Limited')
 Assert ($registration.Principal.LogonType -eq 'Interactive')
 Assert ($registration.Trigger.User -eq $global:sid)
+# A console that exits at sign-in leaves the task "completed", which
+# RestartCount never retries; the repeat starts it again (IgnoreNew).
+Assert ($registration.Trigger.AtLogOn -and $registration.Trigger.Repetition.Interval.TotalMinutes -eq 5)
 Assert ($registration.Settings.StartWhenAvailable)
 Assert ($registration.Settings.MultipleInstances -eq 'IgnoreNew')
 Assert ($registration.Settings.ExecutionTimeLimit.TotalSeconds -eq 0)
