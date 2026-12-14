@@ -56,7 +56,8 @@ func TestLinuxHubCredentials(t *testing.T) {
 		w.Write([]byte(`{"kind":"owner","name":"test"}`))
 	}))
 	defer server.Close()
-	git := keychain.HubCredential{Root: root, Language: "en", Name: keychain.Git}
+	git := deviceCredential(root, "en")
+	git.Name = keychain.Git
 	if err := git.SaveGitTokens(map[string]string{server.URL: "fixture"}); err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +89,7 @@ func TestLinuxHubCredentials(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := store.Set("BRANVIL_ADMIN_TOKEN", "obsolete"); err != nil {
+	if err := store.Set(legacyAdminToken, "obsolete"); err != nil {
 		t.Fatal(err)
 	}
 	for _, args := range [][]string{{"server", "hub-notify"}, {"server", "hub-data", "upgrade"}, {"secrets", "--identities", "list"}} {
@@ -96,7 +97,7 @@ func TestLinuxHubCredentials(t *testing.T) {
 			t.Fatalf("%v: %s", args, out)
 		}
 	}
-	if _, found, err := store.Get("BRANVIL_ADMIN_TOKEN"); err != nil || found {
+	if _, found, err := store.Get(legacyAdminToken); err != nil || found {
 		t.Fatal("upgrade did not remove the old credential", err)
 	}
 }

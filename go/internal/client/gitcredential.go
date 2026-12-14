@@ -103,9 +103,16 @@ func AnswerGitCredential(action string, input GitCredentialInput, stdout, stderr
 	return err
 }
 
+// HubCredential shares the runner's service tool environment.
+func HubCredential(root, language, name string, lookup base.LookupEnv, lookPath func(string) (string, error)) keychain.HubCredential {
+	program, _ := lookPath("systemd-creds")
+	dir, _ := lookup("CREDENTIALS_DIRECTORY")
+	return keychain.HubCredential{Root: root, Language: language, Name: name, Program: program, Directory: dir, Env: childEnv(lookup)}
+}
+
 // RunGitCredential is `guildbotics git-credential <action>`: Git's
 // credential helper for the code hosts this machine serves.
-func RunGitCredential(ctx context.Context, action string, input GitCredentialInput, stdout, stderr io.Writer, env Environment, linuxHub bool) error {
+func RunGitCredential(ctx context.Context, action string, input GitCredentialInput, stdout, stderr io.Writer, env Environment, hubLookPath func(string) (string, error)) error {
 	language := language(ctx, env.Lookup)
 	return AnswerGitCredential(action, input, stdout, stderr, language, func(origin string) (*base.GitCredential, error) {
 		if origin == "" {
@@ -117,8 +124,8 @@ func RunGitCredential(ctx context.Context, action string, input GitCredentialInp
 		}
 		var read func() (string, bool, error)
 		var keep func(string) error
-		if linuxHub {
-			c := keychain.HubCredential{Root: filepath.Dir(data), Language: language, Name: keychain.Git}
+		if hubLookPath != nil {
+			c := HubCredential(filepath.Dir(data), language, keychain.Git, env.Lookup, hubLookPath)
 			var tokens map[string]string
 			read = func() (string, bool, error) {
 				var err error
@@ -132,7 +139,7 @@ func RunGitCredential(ctx context.Context, action string, input GitCredentialInp
 			read, keep = item.Read, item.Set
 		}
 		return acquire(ctx, gitHTTP(), origin, data, read, keep, func() (*base.GitCredential, error) {
-			owner, _, err := resolveServer(ctx, data, language, env, linuxHub)
+			owner, _, err := resolveServer(ctx, data, language, env, hubLookPath != nil)
 			if err != nil {
 				return nil, err
 			}

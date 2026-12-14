@@ -114,6 +114,7 @@ propagated	go/internal/config/catalog.go parsedSource parseYAMLOrdered x1
 propagated	go/internal/config/commands.go sourceMetadata parseYAMLOrdered x1
 diagnostic	go/internal/config/credentialvault.go Login.JSON ParseJSON x1
 diagnostic	go/internal/config/credentialvault.go UnsealCredentials ParseJSON x1
+protected	go/internal/config/keychain/hub.go HubCredential.GitTokens Unmarshal x1
 component	go/internal/config/pyliteral.go jsonNumberText ParseJSON x1
 diagnostic	go/internal/config/repository.go Snapshot.Value ParseYAML x1
 propagated	go/internal/config/resolvedguest.go readConfigValue ParseYAML x1

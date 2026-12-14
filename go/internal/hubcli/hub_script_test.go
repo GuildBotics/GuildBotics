@@ -4,6 +4,7 @@ package hubcli
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json/v2"
 	"fmt"
 	"os"
@@ -1383,6 +1384,10 @@ func TestHubLinuxService(t *testing.T) {
 	const auto = "local.guildbotics.update.service"
 	dir := filepath.Join(h.root, "config", "systemd", "user")
 	home := filepath.Join(h.root, `Hub 50% "test" $data`)
+	// Seed the fake backend with a recognizable, synthetic device key.
+	key := base64.StdEncoding.EncodeToString(make([]byte, 32))
+	encoded := base64.StdEncoding.EncodeToString([]byte(key))
+	writeFixture(t, filepath.Join(home, "hub", "guildbotics-device.cred"), encoded, 0600)
 	storage := t.TempDir()
 	h.operationWith(h.env.With("GUILDBOTICS_HOME", home, "GUILDBOTICS_SERVER_PORT", "7890",
 		"GUILDBOTICS_HUB_STORAGE", storage), "install", true)
@@ -1398,8 +1403,12 @@ func TestHubLinuxService(t *testing.T) {
 	h.operation("auto-install", true)
 	requireHubText(t, readHubFixture(t, filepath.Join(dir, auto)), "Restart=always", "hub-auto-update --checkout", "GUILDBOTICS_SERVER_PORT=7890", "LANG=ja_JP.UTF-8")
 	for _, service := range []string{unit, auto} {
+		contents := readHubFixture(t, filepath.Join(dir, service))
+		if strings.Contains(contents, key) || strings.Contains(contents, encoded) {
+			t.Fatalf("%s embeds the device credential", service)
+		}
 		for _, name := range []string{"guildbotics-device", "guildbotics-git"} {
-			requireHubText(t, readHubFixture(t, filepath.Join(dir, service)), "LoadCredentialEncrypted="+name+":"+strings.ReplaceAll(home, "%", "%%")+"/hub/"+name+".cred\n")
+			requireHubText(t, contents, "LoadCredentialEncrypted="+name+":"+strings.ReplaceAll(home, "%", "%%")+"/hub/"+name+".cred\n")
 		}
 	}
 	h.remote()

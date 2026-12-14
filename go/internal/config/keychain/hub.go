@@ -2,10 +2,10 @@ package keychain
 
 import (
 	"bytes"
+	"context"
 	"encoding/json/v2"
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 
 	"guildbotics/go/internal/base"
@@ -15,6 +15,8 @@ import (
 // initialize a missing file. A normal read must never replace a lost key.
 type HubCredential struct {
 	Root, Language, Name string
+	Program, Directory   string
+	Env                  []string
 	Install              bool
 }
 
@@ -35,17 +37,20 @@ func (c HubCredential) failure(reason string) error {
 func (c HubCredential) path() string { return filepath.Join(c.Root, "hub", c.Name+".cred") }
 
 func (c HubCredential) transform(action string, input []byte) ([]byte, error) {
+	if !filepath.IsAbs(c.Program) {
+		return nil, c.failure("unsupported")
+	}
 	args := []string{"--user", action, "--name=" + c.Name}
 	if action == "encrypt" {
 		args = append(args, "--with-key=host+tpm2")
 	}
-	cmd := exec.Command("systemd-creds", append(args, "-", "-")...)
+	cmd := base.Command(context.Background(), c.Program, append(args, "-", "-"), c.Env, "/")
 	cmd.Stdin = bytes.NewReader(input)
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	// Never include process output in diagnostics, including on early exit.
 	if err := cmd.Run(); err != nil || out.Len() == 0 {
-		if exec.Command("systemd-creds", "--user", "--version").Run() != nil {
+		if base.Command(context.Background(), c.Program, []string{"--user", "--version"}, c.Env, "/").Run() != nil {
 			return nil, c.failure("unsupported")
 		}
 		return nil, c.failure(action)
@@ -54,7 +59,7 @@ func (c HubCredential) transform(action string, input []byte) ([]byte, error) {
 }
 
 func (c HubCredential) Read() (string, bool, error) {
-	if dir := os.Getenv("CREDENTIALS_DIRECTORY"); dir != "" && !c.Install {
+	if dir := c.Directory; dir != "" && !c.Install {
 		value, err := os.ReadFile(filepath.Join(dir, c.Name))
 		if err != nil || len(value) == 0 {
 			return "", false, c.failure("missing")
