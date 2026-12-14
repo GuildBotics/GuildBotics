@@ -21,8 +21,6 @@ export type TimedBar = Span & {
   runner?: string | null;
   /** When a CI job began to wait for a runner. */
   queued?: number;
-  /** The other ticket it ran on, for a member's work elsewhere. */
-  on?: string;
   /** A run still going on, until now. */
   running?: boolean;
 };

@@ -20,7 +20,6 @@ import {
   getTicketTimeline,
   memberAvatarUrl,
   type TicketTimelineAttempt,
-  type TicketTimelineBar,
   type TicketTimelineResponse,
   type TicketTimelineTicket,
 } from "../api/client";
@@ -100,10 +99,14 @@ export function TicketTimelinePage() {
         : { start: day, end: addDays(day, 1) },
     [focused, focusStart, focusEnd, day],
   );
+  const paramsForTimeline = {
+    start: range.start.toISOString(),
+    end: range.end.toISOString(),
+    ticket: focused ? (focus ?? undefined) : undefined,
+  };
   const timeline = useQuery({
-    queryKey: ["ticket-timeline", range.start.toISOString(), range.end.toISOString()],
-    queryFn: () =>
-      getTicketTimeline({ start: range.start.toISOString(), end: range.end.toISOString() }),
+    queryKey: ["ticket-timeline", paramsForTimeline],
+    queryFn: () => getTicketTimeline(paramsForTimeline),
     // A past span no longer changes; only one that reaches now keeps up.
     refetchInterval: () => (range.end.getTime() > Date.now() ? 30000 : false),
   });
@@ -225,7 +228,6 @@ export function barText(t: TFunction, bar: TimedBar, names: Names, day = bar.sta
     t("timeline.bar.time", { start: clock(bar.start, day), end: clock(bar.end, day) }),
   ];
   if (bar.runner) details.unshift(bar.runner);
-  if (bar.on) details.unshift(bar.on);
   if (bar.queued !== undefined && bar.queued < bar.start)
     details.push(t("timeline.bar.queued", { time: clock(bar.queued) }));
   if (bar.running) details.push(t("timeline.bar.running"));
@@ -504,8 +506,6 @@ function TimelineChart({
     }
   });
 
-  if (focus && tickets.length) rows.push(...memberRows(t, data, tickets[0].ticket, day));
-
   const selectedTicket = tickets.findIndex(({ ticket }) => ticket.url === selected?.ticket);
   const selectedGap = rows.some((row) => row.ticket === selectedTicket && row.key === selected?.row)
     ? tickets[selectedTicket]?.gaps.find((gap) => gap.start === selected?.start)
@@ -563,7 +563,7 @@ function TimelineChart({
         </div>
         {rows.map((row) => {
           const item = tickets[row.ticket];
-          const gaps = item?.gaps ?? [];
+          const gaps = item.gaps;
           const visible = row.bars.filter((bar) => shows(bar, day));
           const people = row.showPeople
             ? [...new Set(visible.map((bar) => bar.person_id).filter(Boolean))]
@@ -575,7 +575,7 @@ function TimelineChart({
             setSelected({ row: row.key, ticket: item.ticket.url, start: gap.start });
           };
           return (
-            <Fragment key={`${item?.ticket.url ?? ""}:${row.key}`}>
+            <Fragment key={`${item.ticket.url}:${row.key}`}>
               <div
                 className={row.depth === 0 ? "timeline-row timeline-row-ticket" : "timeline-row"}
               >
@@ -595,7 +595,7 @@ function TimelineChart({
                   ) : (
                     <span className="timeline-toggle-space" />
                   )}
-                  {item && row.depth === 0 && (
+                  {row.depth === 0 && (
                     <span className="timeline-assignee">
                       {row.assignee && (
                         <TimelineAvatar person={row.assignee} member={members.get(row.assignee)} />
@@ -735,63 +735,6 @@ function TimelineChart({
       </div>
     </Stack>
   );
-}
-
-/**
- * What the focused ticket's members ran elsewhere at the time, one row each:
- * a review that waited shows its reviewer's run on another ticket.
- */
-export function memberRows(
-  t: TFunction,
-  data: TicketTimelineResponse,
-  ticket: TicketTimelineTicket,
-  day: Span,
-): Row[] {
-  const ownSessions = [
-    ticket.work,
-    ...ticket.pulls.flatMap((pull) => [pull.work, pull.reviews]),
-  ].flat();
-  const ownTraces = new Set(ownSessions.map((bar) => bar.trace_id));
-  const own = sessionBars(ownSessions).filter((bar) => shows(bar, day));
-  const people = [...new Set(own.map((bar) => bar.person_id).filter(Boolean))];
-  if (!people.length) return [];
-  // Only runs: a member keeps working in a conversation alongside other
-  // work, so one elsewhere does not mean it was busy.
-  const runs = (bars: TicketTimelineBar[]) =>
-    bars.filter((bar) => bar.mode === "workflow" && !ownTraces.has(bar.trace_id));
-  const elsewhere = data.tickets
-    .filter((other) => other.url !== ticket.url)
-    .flatMap((other) =>
-      [
-        ...sessionBars(runs(other.work)),
-        ...other.pulls.flatMap((pull) => [
-          ...sessionBars(runs(pull.work)),
-          ...sessionBars(runs(pull.reviews), true),
-        ]),
-      ].map((bar) => ({ ...bar, on: other.label })),
-    );
-  const members = new Map(data.members.map((member) => [member.person_id, member]));
-  return [
-    { key: "members", ticket: -1, depth: 0, label: t("timeline.rows.others"), bars: [] },
-    ...people.map((person) => {
-      const member = members.get(person);
-      const name = member?.name ?? person;
-      return {
-        key: `members:${person}`,
-        ticket: -1,
-        depth: 1,
-        label: (
-          <span className="timeline-member">
-            <TimelineAvatar person={person} member={member} />
-            <span className="timeline-label-text" title={name}>
-              {t("timeline.rows.elsewhere", { name })}
-            </span>
-          </span>
-        ),
-        bars: elsewhere.filter((bar) => bar.person_id === person),
-      };
-    }),
-  ];
 }
 
 /** Allow room for the minimum rendered width when stacking upstream checks. */

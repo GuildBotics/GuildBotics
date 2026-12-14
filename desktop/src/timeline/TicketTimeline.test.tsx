@@ -6,7 +6,7 @@ import { memberAvatarUrl, type TicketTimelineResponse } from "../api/client";
 import i18n from "../i18n";
 import { fakeApi, json } from "../test/http";
 import { renderWithProviders } from "../test/render";
-import { memberRows, TicketTimelinePage } from "./TicketTimeline";
+import { TicketTimelinePage } from "./TicketTimeline";
 
 const endpoint = "/-/guildbotics/api/ticket-timeline";
 const route = "GET " + endpoint;
@@ -401,6 +401,8 @@ describe("TicketTimelinePage", () => {
     await user.click(await screen.findByRole("link", { name: "#445 Timeline" }));
     // From its start (6/30 17:00) until now (7/1 20:00), with room on each side.
     const asked = Object.fromEntries(new URLSearchParams(requests().at(-1)?.search));
+    expect(new URLSearchParams(requests()[0].search).has("ticket")).toBe(false);
+    expect(asked.ticket).toBe(`${HUB}/tickets/445`);
     expect(Date.parse(asked.start)).toBeLessThan(new Date(2026, 5, 30, 17).getTime());
     expect(Date.parse(asked.end)).toBeGreaterThan(new Date(2026, 6, 1, 20).getTime());
     expect(Date.parse(asked.end) - Date.parse(asked.start)).toBeLessThan(30 * 60 * 60 * 1000);
@@ -412,56 +414,18 @@ describe("TicketTimelinePage", () => {
     for (const row of ["ワークフロー", "レビュー", "CI", "test"])
       expect(screen.getByText(row, { selector: ".timeline-label-text" })).toBeInTheDocument();
 
-    // What its reviewer did meanwhile, on another ticket.
-    expect(screen.getByText("同じ時間のメンバーの動き")).toBeInTheDocument();
+    expect(screen.queryByText("同じ時間のメンバーの動き")).not.toBeInTheDocument();
+    expect(screen.queryByText(/のほかの作業/)).not.toBeInTheDocument();
     for (const [track, person, label] of [
       [`track-${HUB}/pulls/7:work`, "aiko", "Aiko (aiko)"],
       [`track-${HUB}/pulls/7:reviews`, "yuki", "Yuki (yuki)"],
-      ["track-members:yuki", "yuki", "Yuki (yuki)"],
     ]) {
       const row = screen.getByTestId(track).parentElement!;
       const icon = within(row).getByRole("img", { name: label });
       expect(icon.querySelector("img")).toHaveAttribute("src", memberAvatarUrl(person));
     }
-    const yuki = screen.getByTestId("track-members:yuki");
-    // Its runs only: a conversation elsewhere does not keep a member from reviewing.
-    expect(
-      within(yuki)
-        .getAllByRole("img")
-        .map((bar) => bar.getAttribute("aria-label")),
-    ).toEqual([expect.stringMatching(/^Yuki のワークフロー（#446、/)]);
-    expect(within(screen.getByTestId("track-members:aiko")).queryAllByRole("img")).toEqual([]);
-
     await user.click(screen.getByRole("link", { name: "1 日全体へ戻る" }));
     expect(await screen.findByRole("link", { name: "#446 Other work" })).toBeInTheDocument();
-  });
-
-  it("excludes the focused ticket's runs from other work when a pull is shared", async () => {
-    const shared = structuredClone(TIMELINE);
-    const [focused, other] = shared.tickets;
-    const [pull] = focused.pulls;
-    // The API clips each ticket's bars at its own start, so the same trace can
-    // have different times on the two tickets.
-    other.pulls.push({
-      ...pull,
-      work: pull.work.slice(1),
-      reviews: pull.reviews.map((review) => ({ ...review, started_at: at(13, 35) })),
-    });
-    responses[route] = json(200, shared);
-    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
-    renderWithProviders(<TicketTimelinePage />, { router: "memory" });
-    await user.click(await screen.findByRole("link", { name: "#445 Timeline" }));
-
-    expect(
-      within(await screen.findByTestId(`track-${pull.url}:reviews`)).getAllByRole("img"),
-    ).toHaveLength(1);
-    const yuki = screen.getByTestId("track-members:yuki");
-    expect(
-      within(yuki)
-        .getAllByRole("img")
-        .map((bar) => bar.getAttribute("aria-label")),
-    ).toEqual([expect.stringMatching(/^Yuki のワークフロー（#446、/)]);
-    expect(within(screen.getByTestId("track-members:aiko")).queryAllByRole("img")).toEqual([]);
   });
 
   it("shows the assignee and preserves the interactive badge on ticket rows", async () => {
@@ -515,16 +479,6 @@ describe("TicketTimelinePage", () => {
   });
 
   it("counts only the work shown in the span", async () => {
-    const [first] = TIMELINE.tickets;
-    // The run on #446 and the talk on #447 ended before the morning shown.
-    const morning = { start: DAY.getTime(), end: new Date(2026, 6, 1, 10, 45).getTime() };
-    // Yuki's review is after the morning: it is not among the ticket's members then.
-    const t = i18n.getFixedT("ja");
-    expect(memberRows(t, TIMELINE, first, morning).map((row) => row.key)).toEqual([
-      "members",
-      "members:aiko",
-    ]);
-
     const before = structuredClone(TIMELINE);
     before.tickets[1].work[0].started_at = new Date(2026, 5, 30, 22).toISOString();
     before.tickets[1].work[0].ended_at = new Date(2026, 5, 30, 23).toISOString();

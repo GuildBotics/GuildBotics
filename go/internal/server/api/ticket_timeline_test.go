@@ -185,6 +185,10 @@ func TestTicketTimelineJoinsRunsReviewsAndCIThroughBranvil(t *testing.T) {
 	}
 	for _, target := range []string{first, ciOnly} {
 		row := diagnosticRow(t, rows, "url", target)
+		focused := f.result(t, "GET", readPath+"?"+query+"&ticket="+url.QueryEscape(target), nil, 200)
+		if focused["summary"] != nil || !reflect.DeepEqual(focused["tickets"], []any{row}) {
+			t.Fatalf("focused timeline %v", focused)
+		}
 		pr := diagnosticRow(t, row["pulls"], "url", pull.S("url"))
 		attempts := diagnosticRows(t, diagnosticRow(t, pr["jobs"], "name", "test")["attempts"])
 		if pr["person_id"] != "mira" || len(attempts) != 2 ||
@@ -213,6 +217,10 @@ func TestTicketTimelineJoinsRunsReviewsAndCIThroughBranvil(t *testing.T) {
 			diagnosticRow(t, pr["reviews"], "trace_id", "review-run")
 		}
 	}
+	for _, invalid := range []string{"", pull.S("url"), "https://example.org/tickets/1"} {
+		f.result(t, "GET", readPath+"?ticket="+url.QueryEscape(invalid), nil, 422)
+	}
+	f.result(t, "GET", readPath+"?ticket="+url.QueryEscape(first)+"&ticket="+url.QueryEscape(ciOnly), nil, 422)
 	pastEnd := must(time.Parse(time.RFC3339Nano, paused)).Add(time.Microsecond)
 	pastQuery := url.Values{"start": {now.Add(-2 * time.Hour).Format(time.RFC3339Nano)}, "end": {pastEnd.Format(time.RFC3339Nano)}}.Encode()
 	past := diagnosticRow(t, f.result(t, "GET", readPath+"?"+pastQuery, nil, 200)["tickets"], "url", first)

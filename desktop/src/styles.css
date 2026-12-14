@@ -2140,13 +2140,6 @@ pre {
     flex-shrink: 0;
   }
 
-  .timeline-member {
-    align-items: center;
-    display: flex;
-    gap: 4px;
-    min-width: 0;
-  }
-
   .timeline-label-text a {
     color: inherit;
     text-decoration: none;

@@ -163,9 +163,7 @@ export const resources = {
           interactive: "Interactive",
           reviews: "Reviews",
           ci: "CI",
-          others: "Members' other work at the time",
           otherJobs: "Other jobs ({{count}})",
-          elsewhere: "{{name}} elsewhere",
         },
         bar: {
           workflow: "{{name}}'s workflow",
@@ -1711,9 +1709,7 @@ export const resources = {
           interactive: "対話",
           reviews: "レビュー",
           ci: "CI",
-          others: "同じ時間のメンバーの動き",
           otherJobs: "ほかのジョブ（{{count}} 件）",
-          elsewhere: "{{name}} のほかの作業",
         },
         bar: {
           workflow: "{{name}} のワークフロー",
