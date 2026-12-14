@@ -44,26 +44,6 @@ const (
 // name in the systemd unit and in $CREDENTIALS_DIRECTORY on Linux.
 const runnerService = "guildbotics-runner"
 
-// childVariables are the variables the service managers' tools get from
-// this process: what reaches the user's systemd and D-Bus, and what
-// Windows PowerShell needs to load its modules.
-var childVariables = []string{
-	"PATH", "HOME", "USER", "LOGNAME", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS",
-	"SystemRoot", "SystemDrive", "windir", "PATHEXT", "ComSpec", "USERPROFILE", "USERNAME", "USERDOMAIN",
-	"COMPUTERNAME", "TEMP", "TMP", "APPDATA", "LOCALAPPDATA", "ProgramData", "ProgramFiles",
-	"ProgramFiles(x86)", "PSModulePath",
-}
-
-func childEnv(lookup base.LookupEnv) []string {
-	env := []string{}
-	for _, name := range childVariables {
-		if value, ok := lookup(name); ok {
-			env = append(env, name+"="+value)
-		}
-	}
-	return env
-}
-
 // JoinRunner joins this machine as the Hub's runner through the owner's
 // consent, and registers the per-user service that serves it.
 func JoinRunner(ctx context.Context, m Machine) error {

@@ -3,11 +3,13 @@ package hubcli
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -16,6 +18,8 @@ import (
 	"guildbotics/go/internal/base/basetest"
 	"guildbotics/go/internal/branvil"
 	"guildbotics/go/internal/branvil/store"
+	"guildbotics/go/internal/config"
+	"guildbotics/go/internal/config/keychain"
 	"guildbotics/go/internal/environment"
 	"guildbotics/go/internal/protocol"
 	"guildbotics/go/internal/server/branvilvault"
@@ -47,6 +51,17 @@ func TestRelocateCopiedHub(t *testing.T) {
 	must(workspace.WriteActive(data, before))
 	must(workspace.Register(data, next))
 	keys := &relocationKeys{}
+	invoke := func(out *bytes.Buffer, args []string) int {
+		return runCLI(args, out, out, func(string, string) config.Keychain { return keys })
+	}
+	if runtime.GOOS == "linux" {
+		// Exercise the production entry with a synthetic systemd credential.
+		dir := t.TempDir()
+		keys.key = base64.StdEncoding.EncodeToString(make([]byte, 32))
+		writeFixture(t, filepath.Join(dir, keychain.Device), keys.key, 0400)
+		t.Setenv("CREDENTIALS_DIRECTORY", dir)
+		invoke = func(out *bytes.Buffer, args []string) int { return Run(args, out, out) }
+	}
 	vault := branvilvault.New(identity, machine, keys)
 	oldHost := filepath.Join(old, "code")
 	source, dest := branvil.NewSecrets(vault, oldHost), branvil.NewSecrets(vault, host)
@@ -80,7 +95,7 @@ func TestRelocateCopiedHub(t *testing.T) {
 	run := func(want int) string {
 		t.Helper()
 		var out bytes.Buffer
-		code := runCLI(args, &out, &out, keys)
+		code := invoke(&out, args)
 		if strings.Contains(out.String(), value) || strings.Contains(out.String(), hook.URL) {
 			t.Fatal("secret in output")
 		}

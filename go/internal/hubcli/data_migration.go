@@ -201,6 +201,8 @@ func rewriteRun(record map[string]jsontext.Value) bool {
 	return changed
 }
 
+const legacyAdminToken = "BRANVIL_ADMIN_TOKEN"
+
 func upgradeIdentity(root string, device config.DeviceKey) error {
 	writes := base.NewSharedWrites(root, "")
 	dir := filepath.Join(root, ".guildbotics", "config")
@@ -212,7 +214,7 @@ func upgradeIdentity(root string, device config.DeviceKey) error {
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
-		keys := []string{"BRANVIL_ADMIN_TOKEN"}
+		keys := []string{legacyAdminToken}
 		edits := make(map[string]map[string]any)
 		for _, member := range entries {
 			if !member.IsDir() {

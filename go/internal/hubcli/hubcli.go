@@ -22,7 +22,6 @@ import (
 	"guildbotics/go/internal/branvil"
 	"guildbotics/go/internal/cli"
 	"guildbotics/go/internal/config"
-	"guildbotics/go/internal/config/keychain"
 	"guildbotics/go/internal/environment"
 	"guildbotics/go/internal/environment/host"
 	"guildbotics/go/internal/protocol"
@@ -40,10 +39,12 @@ import (
 
 // Run runs the command line args and returns the exit code.
 func Run(args []string, stdout, stderr io.Writer) int {
-	return runCLI(args, stdout, stderr, keychain.OS(config.KeyService, config.KeyAccount))
+	return runCLI(args, stdout, stderr, hubKey)
 }
 
-func runCLI(args []string, stdout, stderr io.Writer, keys config.Keychain) int {
+type keyProvider func(root, language string) config.Keychain
+
+func runCLI(args []string, stdout, stderr io.Writer, keys keyProvider) int {
 	var options hubArguments
 	command, code := cli.Parse(&options, args, stdout, stderr, true)
 	if command == "" {
@@ -78,7 +79,7 @@ func runCLI(args []string, stdout, stderr io.Writer, keys config.Keychain) int {
 }
 
 type cliEntry struct {
-	keys           config.Keychain
+	keys           keyProvider
 	stdin          io.Reader
 	stdout, stderr io.Writer
 	language       string
@@ -218,7 +219,7 @@ func ServerOptions(language string) (server.Options, error) {
 		return executor.NewMicrosandbox(executor.Options{Home: runtime.home, Runtime: opened, RuntimeError: err,
 			Runner: name, Git: gitPath, GitEnv: runner.GitEnv(os.DevNull, nil), Log: logger})
 	}}
-	codeHost := server.Branvil(codeHostDir, gitPath, branvilvault.New(identity, filepath.Dir(data), keychain.OS(config.KeyService, config.KeyAccount)), hubRunner, nil)
+	codeHost := server.Branvil(codeHostDir, gitPath, branvilvault.New(identity, filepath.Dir(data), hubKey(filepath.Dir(data), language)), hubRunner, nil)
 	chatAttemptLimit := 0
 	if value, ok := os.LookupEnv("GUILDBOTICS_CHAT_MAX_ATTEMPTS"); ok {
 		chatAttemptLimit = scheduler.AttemptLimit(value)
@@ -226,7 +227,7 @@ func ServerOptions(language string) (server.Options, error) {
 	return server.Options{
 		ChatAttemptLimit: chatAttemptLimit,
 		Data:             data, IdentityRoot: identity, Port: port, Language: language,
-		Keychain:      keychain.OS(config.KeyService, config.KeyAccount),
+		Keychain:      hubKey(filepath.Dir(data), language),
 		WorkspaceRoot: os.Getenv(workspace.RootEnv), ConfigDir: os.Getenv(workspace.ConfigDirEnv),
 		MachineName:  workspace.MachineName(os.LookupEnv),
 		AttemptLimit: scheduler.AttemptLimit(os.Getenv("GUILDBOTICS_TICKET_MAX_ATTEMPTS")),

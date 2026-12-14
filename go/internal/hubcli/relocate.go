@@ -88,7 +88,7 @@ func (e cliEntry) relocate(data, host string, args relocation) error {
 			return err
 		}
 	}
-	vault := branvilvault.New(identity, machine, e.keys)
+	vault := branvilvault.New(identity, machine, e.keys(machine, e.language))
 	if err := branvil.Relocate(host, oldHost, moves, vault.Rename, invalid); err != nil {
 		if errors.Is(err, config.ErrSecretMissing) {
 			return e.textError("relocation_missing")

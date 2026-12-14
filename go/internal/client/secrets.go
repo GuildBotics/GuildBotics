@@ -87,6 +87,9 @@ func RunSecrets(s Secrets, command SecretsCommand) error {
 	switch command.Kind {
 	case SecretsStatus:
 		_, _, err := s.Keychain.Read()
+		if _, ok := errors.AsType[*keychain.CredentialError](err); ok {
+			return err
+		}
 		keys, keysErr := s.Store.Keys()
 		count := strconv.Itoa(len(keys))
 		if keysErr != nil {
