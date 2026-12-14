@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -163,42 +162,23 @@ func (a *App) attemptSummary(repoPath string, x *Attempt) AttemptSummary {
 		URL: a.jobURL(repoPath, x.ID)}
 }
 
-// PullAttempts is every check attempt of every commit of pull request
-// number, in the order they were queued: each head pushed to it, with their
-// retries, also heads it has replaced since (Run.Pulls).
-func (a *App) PullAttempts(ctx context.Context, c *caller, repoPath string, number uint64) ([]AttemptSummary, error) {
-	repo, p, err := a.visiblePull(c, repoPath, number)
+// PullAttempts lists check attempts requested by this pull, including replaced heads.
+func (a *App) PullAttempts(c *caller, repoPath string, number uint64) ([]AttemptSummary, error) {
+	repo, _, err := a.visiblePull(c, repoPath, number)
 	if err != nil {
 		return nil, err
 	}
-	// A closed pull request that did not merge reads its commits from where
-	// its branch is now, which may be another pull request's work since.
-	shas := map[string]bool{}
-	if p.State == "open" || p.Merged {
-		tips, err := a.tips(ctx, repo)
-		if err != nil {
-			return nil, err
-		}
-		if base, head := baseOf(p, tips), headOf(p, tips); base != "" && head != "" {
-			commits, err := a.git.commits(ctx, a.Layout.RepoDir(repo.Path), base+".."+head)
-			if err != nil {
-				return nil, err
-			}
-			for _, commit := range commits {
-				shas[commit.SHA] = true
-			}
-		}
-	}
+	return a.pullAttempts(repo, number)
+}
+
+func (a *App) pullAttempts(repo *Repo, number uint64) ([]AttemptSummary, error) {
 	attempts, err := read(a.Store, func(r *store.Reader) ([]Attempt, error) {
 		asked, err := PullSHAs(r, repo.ID, number)
 		if err != nil {
 			return nil, err
 		}
-		for _, sha := range asked {
-			shas[sha] = true
-		}
 		var out []Attempt
-		for _, sha := range slices.Sorted(maps.Keys(shas)) {
+		for _, sha := range asked {
 			of, err := AttemptsOf(r, repo.ID, sha)
 			if err != nil {
 				return nil, err
@@ -1046,7 +1026,7 @@ func (a *App) ciRoutes() []Route {
 			return a.JobAttempts(r.caller, r.path("repo"), r.path("id"))
 		})},
 		{"GET", "/repos/{repo}/pulls/{number}/attempts", member, pullOK(func(r *request, n uint64) ([]AttemptSummary, error) {
-			return a.PullAttempts(r.ctx(), r.caller, r.path("repo"), n)
+			return a.PullAttempts(r.caller, r.path("repo"), n)
 		})},
 		{"GET", "/repos/{repo}/jobs/{id}/log", member, ok(func(r *request) (*JobLogView, error) {
 			tail := uint64(64 << 10)

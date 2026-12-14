@@ -1,7 +1,6 @@
 package api
 
 import (
-	"context"
 	"maps"
 	"slices"
 	"time"
@@ -79,8 +78,8 @@ func (t *timeline) bars(session map[string]any, start time.Time) []any {
 	return bars
 }
 
-func (t *timeline) jobs(ctx context.Context, pull *branvil.PullView, since time.Time) ([]any, error) {
-	all, err := t.pullAttempts(ctx, pull)
+func (t *timeline) jobs(pull *branvil.TimelinePull, since time.Time) ([]any, error) {
+	all, err := t.pullAttempts(pull)
 	if err != nil {
 		return nil, err
 	}

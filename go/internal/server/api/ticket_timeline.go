@@ -1,7 +1,6 @@
 package api
 
 import (
-	"context"
 	"maps"
 	"net/http"
 	"slices"
@@ -26,7 +25,7 @@ type timeline struct {
 	now      time.Time
 	people   map[string]string
 	attempts map[string][]branvil.AttemptSummary
-	pulls    map[timelineItem]*branvil.PullView
+	pulls    map[timelineItem]*branvil.TimelinePull
 }
 
 func (a *API) ticketTimeline(w http.ResponseWriter, r *http.Request) {
@@ -51,7 +50,7 @@ func (a *API) ticketTimeline(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	t := timeline{host: host, activityWindow: window, activity: read, now: now, people: map[string]string{},
-		attempts: map[string][]branvil.AttemptSummary{}, pulls: map[timelineItem]*branvil.PullView{}}
+		attempts: map[string][]branvil.AttemptSummary{}, pulls: map[timelineItem]*branvil.TimelinePull{}}
 	for _, raw := range t.members {
 		member := jsonObject(raw)
 		delete(member, "roles")
@@ -78,7 +77,7 @@ func (a *API) ticketTimeline(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	tickets, summary, err := t.read(r.Context(), workspace, focus)
+	tickets, summary, err := t.read(workspace, focus)
 	a.diagnosticResult(w, r, map[string]any{"start": observability.IsoTimestamp(window.start), "end": observability.IsoTimestamp(window.end),
 		"members": t.members, "summary": summary, "tickets": tickets}, err)
 }
@@ -92,22 +91,22 @@ func (t *timeline) person(account string) string {
 	return firstDiagnosticText(t.people[account], account)
 }
 
-func (t *timeline) pull(ctx context.Context, name timelineItem) (*branvil.PullView, error) {
+func (t *timeline) pull(name timelineItem) (*branvil.TimelinePull, error) {
 	if cached := t.pulls[name]; cached != nil {
 		return cached, nil
 	}
-	pull, err := t.host.Pull(ctx, name.repo, name.key)
+	pull, err := t.host.Pull(name.repo, name.key)
 	if err == nil {
 		t.pulls[name] = pull
 	}
 	return pull, err
 }
 
-func (t *timeline) pullAttempts(ctx context.Context, pull *branvil.PullView) ([]branvil.AttemptSummary, error) {
+func (t *timeline) pullAttempts(pull *branvil.TimelinePull) ([]branvil.AttemptSummary, error) {
 	if cached, present := t.attempts[pull.URL]; present {
 		return cached, nil
 	}
-	jobs, err := t.host.Attempts(ctx, pull)
+	jobs, err := t.host.Attempts(pull)
 	if err == nil {
 		t.attempts[pull.URL] = jobs
 	}
@@ -124,7 +123,7 @@ func optionalTime(stamp *string) time.Time {
 	return recordStamp(*stamp)
 }
 
-func (t *timeline) read(ctx context.Context, workspace string, focus *timelineItem) ([]any, any, error) {
+func (t *timeline) read(workspace string, focus *timelineItem) ([]any, any, error) {
 	order := []timelineItem{}
 	seen := map[timelineItem]bool{}
 	add := func(name timelineItem) {
@@ -166,7 +165,7 @@ func (t *timeline) read(ctx context.Context, workspace string, focus *timelineIt
 			continue
 		}
 		for name := range subjectPulls {
-			if pull, err := t.pull(ctx, name); err == nil {
+			if pull, err := t.pull(name); err == nil {
 				for _, link := range pull.Tickets {
 					if ticket, ok := t.item(link.URL, "tickets"); ok {
 						tickets[ticket] = true
@@ -196,7 +195,7 @@ func (t *timeline) read(ctx context.Context, workspace string, focus *timelineIt
 			}
 		}
 		summary = map[string]int{"closed_tickets": closedTickets, "merged_pulls": mergedPulls}
-		ciTickets, err := t.ciTickets(ctx, workspace, closed)
+		ciTickets, err := t.ciTickets(workspace, closed)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -206,7 +205,7 @@ func (t *timeline) read(ctx context.Context, workspace string, focus *timelineIt
 	}
 	rows := []any{}
 	for _, name := range order {
-		row, err := t.ticket(ctx, name, work)
+		row, err := t.ticket(name, work)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -226,7 +225,7 @@ func orderedTimelineItems[T any](items map[timelineItem]T) []timelineItem {
 	})
 }
 
-func (t *timeline) ciTickets(ctx context.Context, workspace string, closed []branvil.ClosedItem) ([]timelineItem, error) {
+func (t *timeline) ciTickets(workspace string, closed []branvil.ClosedItem) ([]timelineItem, error) {
 	cards, err := t.host.Cards(workspace)
 	if err != nil {
 		return nil, err
@@ -266,14 +265,14 @@ func (t *timeline) ciTickets(ctx context.Context, workspace string, closed []bra
 	}
 	rows := []timelineItem{}
 	for _, name := range orderedTimelineItems(names) {
-		pull, err := t.pull(ctx, name)
+		pull, err := t.pull(name)
 		if err != nil || pull.State != "open" && optionalTime(pull.ClosedAt).Before(t.start) ||
 			recordStamp(pull.CreatedAt).After(t.end) {
 			continue
 		}
 		moved := t.contains(optionalTime(pull.MergedAt)) || t.upstreamActive(pull.Upstream)
 		if !moved {
-			jobs, _ := t.pullAttempts(ctx, pull)
+			jobs, _ := t.pullAttempts(pull)
 			moved = slices.ContainsFunc(jobs, func(job branvil.AttemptSummary) bool {
 				start := optionalTime(job.StartedAt)
 				return !start.IsZero() && !start.After(t.end) && !t.ended(job.FinishedAt).Before(t.start)
@@ -297,7 +296,7 @@ func (t *timeline) ended(value *string) time.Time {
 	return t.now
 }
 
-func (t *timeline) ticket(ctx context.Context, name timelineItem, sessions []timelineSession) (map[string]any, error) {
+func (t *timeline) ticket(name timelineItem, sessions []timelineSession) (map[string]any, error) {
 	view, err := t.host.Ticket(name.repo, name.key)
 	if err != nil {
 		return nil, err
@@ -312,7 +311,7 @@ func (t *timeline) ticket(ctx context.Context, name timelineItem, sessions []tim
 	}
 	type seenPull struct {
 		name          timelineItem
-		view          *branvil.PullView
+		view          *branvil.TimelinePull
 		author        string
 		work, reviews []any
 	}
@@ -320,7 +319,7 @@ func (t *timeline) ticket(ctx context.Context, name timelineItem, sessions []tim
 	urls := map[string]bool{view.URL: true}
 	for _, link := range linked {
 		if name, ok := t.item(link.URL, "pulls"); ok {
-			pull, err := t.pull(ctx, name)
+			pull, err := t.pull(name)
 			if err != nil {
 				return nil, err
 			}
@@ -372,7 +371,7 @@ func (t *timeline) ticket(ctx context.Context, name timelineItem, sessions []tim
 	rows := []any{}
 	for _, seen := range pulls {
 		pull := seen.view
-		activity, err := t.host.Activity(ctx, pull)
+		activity, err := t.host.Activity(pull)
 		if err != nil {
 			return nil, err
 		}
@@ -388,7 +387,7 @@ func (t *timeline) ticket(ctx context.Context, name timelineItem, sessions []tim
 		if pull.MergedAt != nil {
 			event("pull_merged", *pull.MergedAt, pull.Author, pull.URL)
 		}
-		jobs, err := t.jobs(ctx, pull, start)
+		jobs, err := t.jobs(pull, start)
 		if err != nil {
 			return nil, err
 		}

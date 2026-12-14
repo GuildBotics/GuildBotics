@@ -97,6 +97,15 @@ func threadsOf(r *store.Reader, p *Pull, headSHA, pullURL string) ([]ThreadView,
 }
 
 func activityOf(r *store.Reader, p *Pull, headSHA, pullURL string) (*Activity, error) {
+	a, err := conversationOf(r, p, pullURL)
+	if err != nil {
+		return nil, err
+	}
+	a.Threads, err = threadsOf(r, p, headSHA, pullURL)
+	return a, err
+}
+
+func conversationOf(r *store.Reader, p *Pull, pullURL string) (*Activity, error) {
 	comments, err := commentsOf(r, pullTarget(p))
 	if err != nil {
 		return nil, err
@@ -105,11 +114,7 @@ func activityOf(r *store.Reader, p *Pull, headSHA, pullURL string) (*Activity, e
 	if err != nil {
 		return nil, err
 	}
-	threads, err := threadsOf(r, p, headSHA, pullURL)
-	if err != nil {
-		return nil, err
-	}
-	a := &Activity{Comments: make([]CommentView, len(comments)), Reviews: make([]ReviewView, len(reviews)), Threads: threads}
+	a := &Activity{Comments: make([]CommentView, len(comments)), Reviews: make([]ReviewView, len(reviews))}
 	for i := range comments {
 		a.Comments[i] = commentView(&comments[i], pullURL)
 	}

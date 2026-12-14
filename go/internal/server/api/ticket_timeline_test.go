@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -120,8 +121,21 @@ func TestTicketTimelineJoinsRunsReviewsAndCIThroughBranvil(t *testing.T) {
 	}
 	readPath := "/ticket-timeline"
 	wantConfigCode(t, f.result(t, "GET", readPath, nil, 503), "branvil_stopped")
-	f.API.AttachCodeHost(schedulerBranvil{world.Service})
-	if err := world.Service.App.RegisterExecutionRoot(f.Workspace(), "acme"); err != nil {
+	// Only the timeline reader uses this git path. Background landing checks
+	// run against the same store with the service's own git executable.
+	git := filepath.Join(t.TempDir(), "git")
+	if err := os.WriteFile(git, []byte("#!/bin/sh\n: > \"$0.called\"\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if _, err := os.Stat(git + ".called"); !os.IsNotExist(err) {
+			t.Error("timeline invoked git")
+		}
+	})
+	reader := branvil.NewApp(world.Service.Config, world.URL, world.Service.Store, world.Vault, git)
+	t.Cleanup(reader.Close)
+	f.API.AttachCodeHost(schedulerBranvil{&branvil.Service{App: reader}})
+	if err := reader.RegisterExecutionRoot(f.Workspace(), "acme"); err != nil {
 		t.Fatal(err)
 	}
 	ticket := func(title, lane string) string {
@@ -131,10 +145,16 @@ func TestTicketTimelineJoinsRunsReviewsAndCIThroughBranvil(t *testing.T) {
 	}
 	first, ciOnly, unstarted := ticket("Timeline", "in_progress"), ticket("CI only", "in_progress"), ticket("Only touched", "ready")
 	runner := branviltest.NewRunner(world, "runner1")
-	world.PushChange("ticket/1", ".guildbotics-ci.toml", branviltest.Pipeline("test"))
+	parent := world.PushChange("parent", ".guildbotics-ci.toml", branviltest.Pipeline("test"))
+	world.OpenPull("parent", []any{})
+	if code, result := runner.Finish(runner.ClaimHead(parent), "failure"); code != 200 {
+		t.Fatalf("%d %v", code, result)
+	}
+	world.PushChange("ticket/1", "first.txt", "first head\n")
 	links := []map[string]any{{"url": first, "closes": true}, {"url": ciOnly, "closes": false}, {"url": unstarted, "closes": false}}
 	pull := world.OpenPull("ticket/1", links)
-	review := world.Want(201, "POST", world.PullPath(1)+"/reviews", world.Rowan, map[string]any{
+	comment := world.Want(201, "POST", world.PullPath(2)+"/comments", world.Rowan, map[string]string{"body": "Question"})
+	review := world.Want(201, "POST", world.PullPath(2)+"/reviews", world.Rowan, map[string]any{
 		"verdict": "approve", "body": "checked", "commit": pull.S("head_sha"),
 	})
 	job := runner.ClaimHead(pull.S("head_sha"))
@@ -178,7 +198,15 @@ func TestTicketTimelineJoinsRunsReviewsAndCIThroughBranvil(t *testing.T) {
 		t.Fatal(err)
 	}
 	query := url.Values{"start": {now.Add(-time.Hour).Format(time.RFC3339Nano)}, "end": {now.Add(time.Hour).Format(time.RFC3339Nano)}}.Encode()
+	list := world.OK(world.PullPath(2)+"/attempts", world.Mira)
+	if len(list.Items()) != 2 || list.S(0, "sha") != pull.S("head_sha") || list.S(1, "sha") != second {
+		t.Errorf("unexpected pull attempts %v", list)
+	}
 	answer := f.result(t, "GET", readPath+"?"+query, nil, 200)
+	summary := diagnosticFields(t, answer["summary"])
+	if summary["closed_tickets"] != float64(0) || summary["merged_pulls"] != float64(0) {
+		t.Fatal(summary)
+	}
 	rows := diagnosticRows(t, answer["tickets"])
 	if len(rows) != 2 {
 		t.Fatalf("tickets %v", rows)
@@ -198,6 +226,9 @@ func TestTicketTimelineJoinsRunsReviewsAndCIThroughBranvil(t *testing.T) {
 		queued := diagnosticRow(t, attempts, "sha", second)
 		if queued["created_at"] == nil || queued["started_at"] != nil {
 			t.Fatalf("pull with CI %v", pr)
+		}
+		if event := diagnosticRow(t, row["events"], "kind", "comment"); event["person_id"] != "rowan" || event["url"] != comment.S("url") {
+			t.Fatal(event)
 		}
 		if event := diagnosticRow(t, row["events"], "kind", "review"); event["verdict"] != "approve" || event["person_id"] != "rowan" || !strings.Contains(event["url"].(string), review.S("id")) {
 			t.Fatal(event)
