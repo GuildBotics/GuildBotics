@@ -158,6 +158,13 @@ func relocationRuntime(ctx context.Context, c *vmtest.Checks, home, root string)
 	c.Expect(vmtest.Snapshot(filepath.Join(dir, "sample"), digest) == nil && vmtest.Reindex(ctx, dir) == nil, "index")
 }
 
+func runRuntimeCLI(t *testing.T, role string, env basetest.Env, args ...string) {
+	t.Helper()
+	if out, err := basetest.Command(t, role, env, args...).CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+}
+
 func TestRelocateRuntime(t *testing.T) {
 	t.Parallel()
 	env := cliTestEnv(t)
@@ -167,13 +174,8 @@ func TestRelocateRuntime(t *testing.T) {
 	worker := t.TempDir()
 	writeFixture(t, filepath.Join(host, "config.toml"), "[ci.microsandbox]\nhome = '"+worker+"'\n", 0600)
 	home := func(root string) string { return filepath.Join(root, "data", "msb") }
-	run := func(role string, env basetest.Env, args ...string) {
-		t.Helper()
-		if out, err := basetest.Command(t, role, env, args...).CombinedOutput(); err != nil {
-			t.Fatalf("%v: %s", err, out)
-		}
-	}
-	run("relocation-runtime", env.With("MSB_HOME", home(old)), old)
+
+	runRuntimeCLI(t, "relocation-runtime", env.With("MSB_HOME", home(old)), old)
 	if err := os.Rename(old, next); err != nil {
 		t.Fatal(err)
 	}
@@ -181,9 +183,17 @@ func TestRelocateRuntime(t *testing.T) {
 	disk := filepath.Join(worker, "cache", "vmdk", "ci.vmdk")
 	writeFixture(t, disk, "RW 16 FLAT \"/old-worker/cache/fsmeta/a.erofs\" 0\n", 0600)
 	writeFixture(t, filepath.Join(worker, "cache", "fsmeta", "a.erofs"), "fixture", 0600)
-	relocate := func() {
-		run("guildbotics", env, "server", "hub-data", "relocate", "--from-home", old, "--from-code-host", host, "--workspace", old+"="+next)
+	args := []string{"server", "hub-data", "relocate", "--from-home", old, "--from-code-host", host, "--workspace", old + "=" + next}
+	broken := filepath.Join(worker, "db", "msb.db")
+	writeFixture(t, broken, "invalid sqlite database", 0600)
+	out, err := basetest.Command(t, "guildbotics", env, args...).CombinedOutput()
+	if err == nil || !bytes.Contains(out, []byte(broken)) {
+		t.Fatalf("missing database path: %v %s", err, out)
 	}
+	if err := os.Remove(broken); err != nil {
+		t.Fatal(err)
+	}
+	relocate := func() { runRuntimeCLI(t, "guildbotics", env, args...) }
 	relocate()
 	files, err := filepath.Glob(filepath.Join(home(next), "cache", "vmdk", "*.vmdk"))
 	if err != nil || len(files) == 0 {
@@ -204,5 +214,43 @@ func TestRelocateRuntime(t *testing.T) {
 	if err != nil || !os.SameFile(before, after) {
 		t.Fatal("rewrote current descriptor", err)
 	}
-	run("relocation-runtime", env.With("MSB_HOME", home(next)), next, "check")
+	runRuntimeCLI(t, "relocation-runtime", env.With("MSB_HOME", home(next)), next, "check")
+}
+
+// A runner indexes member snapshots under its own home. The default path
+// also matches the suffix rule, so exercise the old-home rule independently
+// in the Hub runtime where that fallback does not apply.
+func TestRelocateRuntimeHomeIndex(t *testing.T) {
+	for _, tc := range []struct{ name, source, target string }{
+		{"default runner", "runner/msb-home", "runner/msb-home"},
+		{"configured runner", "old-ci", "new-ci"},
+		{"hub", "data/msb", "data/msb"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			env := cliTestEnv(t)
+			old, next := filepath.Join(env.Home, "before"), filepath.Join(env.Home, "after")
+			src, dst := filepath.Join(old, tc.source), filepath.Join(next, tc.target)
+			host := t.TempDir()
+			if tc.source != tc.target {
+				writeFixture(t, filepath.Join(host, "config.toml"), "[ci.microsandbox]\nhome = '"+dst+"'\n", 0600)
+			}
+
+			runRuntimeCLI(t, "relocation-runtime", env.With("MSB_HOME", src), src)
+			if err := os.MkdirAll(filepath.Dir(dst), 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Rename(src, dst); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.RemoveAll(old); err != nil {
+				t.Fatal(err)
+			}
+			env = env.With(base.HomeEnv, next, base.IdentityRootEnv, t.TempDir(), "GUILDBOTICS_CODE_HOST_DATA_DIR", host)
+			for range 2 {
+				runRuntimeCLI(t, "guildbotics", env, "server", "hub-data", "relocate", "--from-home", old, "--from-code-host", host)
+				runRuntimeCLI(t, "relocation-runtime", env.With("MSB_HOME", dst), dst, "check")
+			}
+		})
+	}
 }

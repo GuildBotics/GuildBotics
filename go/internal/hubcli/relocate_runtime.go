@@ -2,6 +2,7 @@ package hubcli
 
 import (
 	"database/sql"
+	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -77,7 +78,7 @@ func (p *runtimeMove) disks(home string, invalid error) error {
 			return err
 		}
 		if !ok {
-			return invalid
+			return fmt.Errorf("%s: %w", path, invalid)
 		}
 		lines := strings.Split(string(raw), "\n")
 		extents := 0
@@ -89,7 +90,7 @@ func (p *runtimeMove) disks(home string, invalid error) error {
 			extent, end, closed := strings.Cut(tail, `"`)
 			folder := filepath.Base(filepath.Dir(extent))
 			if !found || !closed || !filepath.IsAbs(extent) || filepath.Ext(extent) != ".erofs" || (folder != "layers" && folder != "fsmeta") || filepath.Base(filepath.Dir(filepath.Dir(extent))) != "cache" {
-				return invalid
+				return fmt.Errorf("%s: %w", path, invalid)
 			}
 			extents++
 			next := filepath.Join(home, "cache", folder, filepath.Base(extent))
@@ -101,12 +102,12 @@ func (p *runtimeMove) disks(home string, invalid error) error {
 				return err
 			}
 			if !info.Mode().IsRegular() {
-				return invalid
+				return fmt.Errorf("%s: %w", path, invalid)
 			}
 			lines[i] = prefix + ` FLAT "` + next + `"` + end
 		}
 		if extents == 0 {
-			return invalid
+			return fmt.Errorf("%s: %w", path, invalid)
 		}
 		if text := strings.Join(lines, "\n"); text != string(raw) {
 			if p.files == nil {
@@ -132,17 +133,17 @@ func (p *runtimeMove) snapshots(home, old string, moves map[string]string, worke
 		return err
 	}
 	if !info.Mode().IsRegular() {
-		return invalid
+		return fmt.Errorf("%s: %w", path, invalid)
 	}
 	u := url.URL{Scheme: "file", Path: path, RawQuery: "mode=rw&_txlock=immediate"}
 	db, err := sql.Open("sqlite3", u.String())
 	if err != nil {
-		return err
+		return fmt.Errorf("%s: %w", path, err)
 	}
 	p.databases = append(p.databases, db)
 	tx, err := db.Begin()
 	if err != nil {
-		return err
+		return fmt.Errorf("%s: %w", path, err)
 	}
 	p.transactions = append(p.transactions, tx)
 	translate := func(path string) string {
@@ -168,7 +169,10 @@ func (p *runtimeMove) snapshots(home, old string, moves map[string]string, worke
 		}
 		return path
 	}
-	return moveSnapshots(tx, translate, invalid)
+	if err := moveSnapshots(tx, translate, invalid); err != nil {
+		return fmt.Errorf("%s: %w", path, err)
+	}
+	return nil
 }
 
 func moveSnapshots(tx *sql.Tx, translate func(string) string, invalid error) error {

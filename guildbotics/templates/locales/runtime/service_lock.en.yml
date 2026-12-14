@@ -21,7 +21,7 @@ en:
   invalid_port: "%{variable} must name a TCP port, not %{value}."
   auth_records_unreadable: "The server's credential records in %{path} cannot be read: %{reason}. Restore the file, or delete it: the server then starts with a new owner token, and every session and app token ends."
   relocation_conflict: "Old and new code host secrets differ. Check the identity store before retrying."
-  relocation_missing: "An upstream credential is missing under both names. Check the original code host path and copied identity store."
+  relocation_missing: "An upstream credential is missing under both names. Check the original code host path and copied identity store. If you restored a backup, set the upstream credential again."
   relocation_help: |
     Update paths and secret names after copying a stopped Hub to the configured directories
 

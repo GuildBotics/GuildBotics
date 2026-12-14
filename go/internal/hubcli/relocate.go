@@ -2,6 +2,7 @@ package hubcli
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -57,7 +58,7 @@ func (e cliEntry) relocate(data, host string, args relocation) error {
 		moves[old] = next
 		targets[next] = true
 	}
-	selectRoots, err := workspace.RelocateSelection(data, moves, invalid)
+	selectRoots, err := workspace.RelocateSelection(data, moves, fmt.Errorf("%s: %w", filepath.Join(data, workspace.ActiveFile), invalid))
 	if err != nil {
 		return err
 	}
