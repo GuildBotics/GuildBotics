@@ -146,6 +146,10 @@ func selectedPath(ctx *kong.Context) string {
 }
 
 func helpText(path string, hub bool) string {
+	if hub && (path == "server hub-data transfer-key" || path == "server hub-data import" || path == "server hub-data export") {
+		tag, _ := base.PosixTag(os.LookupEnv)
+		return base.T(base.Language(tag), "runtime.service_lock.transfer_help")
+	}
 	if hub && path == "server hub-data relocate" {
 		tag, _ := base.PosixTag(os.LookupEnv)
 		return base.T(base.Language(tag), "runtime.service_lock.relocation_help")

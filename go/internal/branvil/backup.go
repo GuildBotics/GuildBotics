@@ -84,13 +84,35 @@ func (a *App) backup(ctx context.Context, c *caller, input backupInput) (*backup
 		return nil, errInvalid("The backup directory must be new or empty.")
 	}
 
+	return a.writeBackup(ctx, dest, input.WithoutCIFiles)
+}
+
+// BackupOffline uses the same bundles and checksums without starting workers.
+func BackupOffline(ctx context.Context, source, dest, url, git string) error {
+	cfg, err := LoadConfig("", source)
+	if err != nil {
+		return err
+	}
+	if _, err := os.Stat(Layout(source).DB()); err != nil {
+		return err
+	}
+	db, err := store.OpenExisting(Layout(source).DB(), 1)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	_, err = NewApp(cfg, url, db, nil, git).writeBackup(ctx, dest, false)
+	return err
+}
+
+func (a *App) writeBackup(ctx context.Context, dest string, withoutCI bool) (*backupManifest, error) {
 	m := &backupManifest{Format: 1, Service: "branvil", Version: base.BuildVersion(), SchemaVersion: store.SchemaVersion,
 		CreatedAt: now(), BaseURL: a.BaseURL, Repositories: []backupRepo{}, Accounts: []backupAccount{},
 		Excluded: []string{"members' upstream credentials and the webhook URL", "hooks/ and git/", "Git reflogs and repository-local Git configuration"}}
-	if input.WithoutCIFiles {
+	if withoutCI {
 		m.Excluded = append(m.Excluded, "CI logs and artifacts")
 	}
-	err = a.Finish(ctx, func(ctx context.Context) error {
+	err := a.Finish(ctx, func(ctx context.Context) error {
 		if err := os.MkdirAll(dest, 0o700); err != nil {
 			return err
 		}
@@ -101,7 +123,7 @@ func (a *App) backup(ctx context.Context, c *caller, input backupInput) (*backup
 		}
 		_ = reservation.Close()
 		defer os.Remove(reservation.Name())
-		if err := a.copyBackup(ctx, dest, input.WithoutCIFiles, m); err != nil {
+		if err := a.copyBackup(ctx, dest, withoutCI, m); err != nil {
 			return err
 		}
 		m.Files, err = checksums(dest, filepath.Base(reservation.Name()))

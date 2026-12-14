@@ -87,6 +87,15 @@ type relocation struct {
 }
 
 type hubDataArguments struct {
+	TransferKey *struct{} `cmd:""`
+	Export      *struct {
+		To   string `required:""`
+		Peer string `required:""`
+	} `cmd:""`
+	Import *struct {
+		From string `required:""`
+		Peer string `required:""`
+	} `cmd:""`
 	Relocate *relocation `cmd:""`
 	Backup   *struct {
 		To             string `required:""`

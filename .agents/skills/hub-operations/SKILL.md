@@ -54,8 +54,27 @@ Usage, checks and messages are in `scripts/hub-server.sh`, `scripts/hub-forward.
 
 ## Backup and restore
 
-- `hub-data backup` lacks the Keychain key, upstream credentials and the webhook URL; on another machine the owner re-enters them.
+- `hub-data backup` lacks the Keychain key, upstream credentials and the webhook URL; use the offline transfer below for a different machine.
 - Replacing live data is manual: stop, restore into a new directory, start the server on it at the same port so recorded URLs stay valid.
+
+## Transfer a stopped macOS Hub to Linux
+
+1. Use Hub binaries built from the same commit. Before stopping, take a normal backup. Record the Mac service's absolute home, identity, code host and port settings. Stop updates, both Hubs and runners as above and keep them stopped throughout. On the Mac run in the owner's desktop session with those settings exported. On Linux use a fresh, private, absolute `GUILDBOTICS_HOME` on one filesystem, unset `GUILDBOTICS_IDENTITY_ROOT`, set `GUILDBOTICS_CODE_HOST_DATA_DIR="$GUILDBOTICS_HOME/data/code-host"` and export the **same** `GUILDBOTICS_SERVER_PORT` on both sides (default 7878). This preserves the loopback BaseURL. Do not start the new service to provision it.
+2. On Linux run `guildbotics server hub-credentials` as the service user to prepare systemd credentials. On each machine run `guildbotics server hub-data transfer-key`. Verify these **public** keys directly on the two consoles or via authenticated SSH before using them as `mac_public` and `linux_public`. Never accept a key from the archive. Never transfer the device keys.
+3. Use a nonexistent absolute export path outside the source trees. Protect the directory as a full backup. Only secret stores and tool logins are encrypted, the whole tree is authenticated. Transfer the complete directory over SSH without renaming or adding files, outside the Linux home tree. Allow space on Linux for a private copy, the restored data and a compacted database.
+
+   ```sh
+   # Mac
+   guildbotics server hub-data export --peer "$linux_public" --to "$export_dir"
+   rsync -a "$export_dir/" "$linux_host:$incoming/"
+   # Linux
+   guildbotics server hub-data import --peer "$mac_public" --from "$incoming"
+   guildbotics server hub-data check
+   ```
+
+4. On interruption keep services stopped. Repeat export if the directory was never published. Repeat import with the same archive, settings and keys. Leave `$GUILDBOTICS_HOME/.hub-import` intact for resumption. A different archive needs a fresh destination. Never merge a partial import with an existing Hub.
+5. Identity is under `identity`, registered workspace records under `workspaces/<number>`. Only the workspace records covered by backup travel. The code host carries its Git repositories, tickets, PRs, runner registrations, attachments, CI logs and artifacts. App token digests survive. The Linux server creates its own device ID and owner token. Browser sessions and active interactive conversations end. Client distribution files, Git credential cache, clones, snapshots and VMs are local. CI work and VM directories revert to Linux defaults. Keep historical device IDs in completed runs.
+6. Have the owner install on Linux with those settings. Check the selected workspace, a registered client and runner, upstream access, webhook delivery, a tool login, a repository and CI history before enabling updates. Keep the Mac stopped for rollback. Securely retire the transfer copies after acceptance.
 
 ## Move a stopped Hub
 

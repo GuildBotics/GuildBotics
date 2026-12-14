@@ -365,3 +365,23 @@ func randomHex(n int) string {
 	rand.Read(b)
 	return hex.EncodeToString(b)
 }
+
+// CopyRegistrations transfers app digests only. Open issues a fresh owner token.
+func CopyRegistrations(from, to string, port int) error {
+	path := filepath.Join(protocol.CredentialsDir(from, port), recordsFile)
+	raw, found, err := base.ReadHostFileIfPresent(path)
+	if err != nil || !found {
+		return err
+	}
+	var r records
+	if err := base.DecodeJSON(raw, &r, json.RejectUnknownMembers(true)); err != nil {
+		return &UnreadableRecordsError{path, err}
+	}
+	for id, t := range r.Tokens {
+		if t.Label == ownerLabel {
+			delete(r.Tokens, id)
+		}
+	}
+	r.Sessions = nil
+	return (&Auth{dir: protocol.CredentialsDir(to, port)}).save(r)
+}

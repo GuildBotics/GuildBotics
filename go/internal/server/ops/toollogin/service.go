@@ -358,3 +358,42 @@ func (s *Service) refresh(ctx context.Context, workspace string, t Tool, stale s
 	}
 	return result.Files, nil
 }
+
+// CopyLogins authenticates every saved login with its catalog label before resealing.
+func CopyLogins(from, to string, old, next config.DeviceKey, invalid error) error {
+	dir := filepath.Join(from, "agent_environment")
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			if entry.Type()&fs.ModeSymlink != 0 {
+				return invalid
+			}
+			continue
+		}
+		path := filepath.Join(dir, entry.Name(), "login.sealed")
+		if info, err := os.Lstat(path); errors.Is(err, fs.ErrNotExist) {
+			continue
+		} else if err != nil || !info.Mode().IsRegular() {
+			return invalid
+		}
+		tool, ok := Find(entry.Name())
+		if !ok {
+			return invalid
+		}
+		dest, label := (&Service{Data: to}).vault(tool)
+		files, ok, err := config.UnsealCredentials(old, path, label)
+		if err != nil || !ok {
+			return invalid
+		}
+		if err := config.SealCredentials(next, dest, label, files); err != nil {
+			return err
+		}
+	}
+	return nil
+}

@@ -149,6 +149,8 @@ fallback	go/internal/hubcli/environment.go cliEntry.tool ParseYAML x1
 propagated	go/internal/hubcli/local_migration.go upgradeCheckout Unmarshal x1
 diagnostic	go/internal/hubcli/maintenance.go parseMigration DecodeJSON x2
 diagnostic	go/internal/hubcli/maintenance.go parseMigration Unmarshal x1
+protected	go/internal/hubcli/transfer.go cliEntry.importHub Unmarshal x2
+propagated	go/internal/hubcli/transfer.go resetRunnerPaths Unmarshal x1
 propagated	go/internal/hubcli/update.go cliEntry.hubAutoUpdate Unmarshal x1
 diagnostic	go/internal/hubcli/update.go hubUpdater.cli Unmarshal x1
 diagnostic	go/internal/hubcli/update.go hubUpdater.restoreService DecodeJSON x1
@@ -237,6 +239,7 @@ input	go/internal/server/api/intelligences.go declaration DecodeJSON x1
 input	go/internal/server/api/intelligences.go declaration ParseYAML x1
 propagated	go/internal/server/api/intelligences.go yamlMapping ParseYAML x1
 input	go/internal/server/api/tool_login.go API.browserLogin Unmarshal x1
+diagnostic	go/internal/server/ops/auth/auth.go CopyRegistrations DecodeJSON x1
 diagnostic	go/internal/server/ops/auth/auth.go Open DecodeJSON x1
 propagated	go/internal/server/ops/chat/dispatch.go Dispatcher.notice DecodeJSON x1
 propagated	go/internal/server/ops/chat/dispatch.go Dispatcher.prepare DecodeJSON x1

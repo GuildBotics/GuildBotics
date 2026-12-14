@@ -32,3 +32,12 @@ en:
           --from-code-host <FROM_CODE_HOST>  Previous canonical code host data directory
           --workspace <OLD=NEW>              Absolute workspace paths (repeat for each move)
       -h, --help                             Print help
+  transfer_peer: "Check the other Hub's public transfer key."
+  transfer_target: "Use a new export path or a fresh destination with the default identity and code host paths."
+  transfer_invalid: "Check the transfer contents, both public keys, workspace registrations and server port."
+  transfer_help: |
+    Move a stopped Hub to a fresh machine. Verify each public key over a trusted channel.
+
+    guildbotics server hub-data transfer-key
+    guildbotics server hub-data export --peer <DESTINATION_PUBLIC_KEY> --to <NEW_DIRECTORY>
+    guildbotics server hub-data import --peer <SOURCE_PUBLIC_KEY> --from <DIRECTORY>

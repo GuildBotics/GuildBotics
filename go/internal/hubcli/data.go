@@ -74,6 +74,9 @@ func (e cliEntry) hubData(ctx context.Context, action string, cmd hubDataArgumen
 			return err
 		}
 	}
+	if action == "transfer-key" || action == "export" || action == "import" {
+		return e.transfer(ctx, action, data, codeHost, cmd)
+	}
 	if action == "relocate" {
 		return e.relocate(data, codeHost, *cmd.Relocate)
 	}
