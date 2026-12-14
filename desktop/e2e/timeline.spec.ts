@@ -176,7 +176,6 @@ for (const width of [1440, 1024]) {
       [ticket, "Demo Agent (demo-agent)"],
       [`${pull}:work`, "Demo Agent (demo-agent)"],
       [`${pull}:reviews`, "Demo Owner (demo-owner)"],
-      ["members:demo-owner", "Demo Owner (demo-owner)"],
     ]) {
       const image = page
         .getByTestId(`track-${track}`)

@@ -15,8 +15,8 @@ import (
 
 type timelineItem struct{ repo, key string }
 type timelineSession struct {
-	value          map[string]any
-	tickets, pulls map[timelineItem]bool
+	value                        map[string]any
+	tickets, pulls, subjectPulls map[timelineItem]bool
 }
 
 type timeline struct {
@@ -62,12 +62,23 @@ func (a *API) ticketTimeline(w http.ResponseWriter, r *http.Request) {
 		}
 		t.people[account] = id
 	}
-	workspace, err := app.AgentWorkspace(root)
-	if err != nil {
-		a.diagnosticResult(w, r, nil, err)
-		return
+	var workspace string
+	var focus *timelineItem
+	if q := r.URL.Query(); q.Has("ticket") {
+		name, valid := t.item(q.Get("ticket"), "tickets")
+		if !valid || len(q["ticket"]) != 1 {
+			fail(w, r, 422, "validation_error", nil)
+			return
+		}
+		focus = &name
+	} else {
+		workspace, err = app.AgentWorkspace(root)
+		if err != nil {
+			a.diagnosticResult(w, r, nil, err)
+			return
+		}
 	}
-	tickets, summary, err := t.read(r.Context(), workspace)
+	tickets, summary, err := t.read(r.Context(), workspace, focus)
 	a.diagnosticResult(w, r, map[string]any{"start": observability.IsoTimestamp(window.start), "end": observability.IsoTimestamp(window.end),
 		"members": t.members, "summary": summary, "tickets": tickets}, err)
 }
@@ -113,7 +124,7 @@ func optionalTime(stamp *string) time.Time {
 	return recordStamp(*stamp)
 }
 
-func (t *timeline) read(ctx context.Context, workspace string) ([]any, any, error) {
+func (t *timeline) read(ctx context.Context, workspace string, focus *timelineItem) ([]any, any, error) {
 	order := []timelineItem{}
 	seen := map[timelineItem]bool{}
 	add := func(name timelineItem) {
@@ -121,6 +132,9 @@ func (t *timeline) read(ctx context.Context, workspace string) ([]any, any, erro
 			order = append(order, name)
 			seen[name] = true
 		}
+	}
+	if focus != nil {
+		add(*focus)
 	}
 	work := []timelineSession{}
 	for _, raw := range t.sessions {
@@ -146,6 +160,11 @@ func (t *timeline) read(ctx context.Context, workspace string) ([]any, any, erro
 			tickets, subjectPulls = map[timelineItem]bool{}, map[timelineItem]bool{}
 			addLink(subject, tickets, subjectPulls)
 		}
+		if focus != nil {
+			work = append(work, timelineSession{row, tickets, pulls, subjectPulls})
+			// The focused ticket supplies its linked pulls, so discovery is unnecessary.
+			continue
+		}
 		for name := range subjectPulls {
 			if pull, err := t.pull(ctx, name); err == nil {
 				for _, link := range pull.Tickets {
@@ -155,10 +174,10 @@ func (t *timeline) read(ctx context.Context, workspace string) ([]any, any, erro
 				}
 			}
 		}
+		work = append(work, timelineSession{row, tickets, pulls, nil})
 		for _, name := range orderedTimelineItems(tickets) {
 			add(name)
 		}
-		work = append(work, timelineSession{row, tickets, pulls})
 	}
 	var summary any
 	if workspace != "" {
@@ -311,7 +330,8 @@ func (t *timeline) ticket(ctx context.Context, name timelineItem, sessions []tim
 	}
 	work := []any{}
 	for _, session := range sessions {
-		if !session.tickets[name] {
+		if !session.tickets[name] && (len(session.subjectPulls) == 0 ||
+			!slices.ContainsFunc(pulls, func(p seenPull) bool { return session.subjectPulls[p.name] })) {
 			continue
 		}
 		part := t.conversationPart(session.value, urls)

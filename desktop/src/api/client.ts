@@ -1162,7 +1162,7 @@ export type TicketTimelineTicket = {
 };
 
 export type TicketTimelineResponse = {
-  /** What the workspace closed in the span; null when it is not on the code host. */
+  /** What the workspace closed in the span; null for focused views or workspaces outside the code host. */
   summary: { closed_tickets: number; merged_pulls: number } | null;
   members: { person_id: string; name: string; person_type: string }[];
   tickets: TicketTimelineTicket[];
@@ -1171,8 +1171,10 @@ export type TicketTimelineResponse = {
 export async function getTicketTimeline(params: {
   start: string;
   end: string;
+  ticket?: string;
 }): Promise<TicketTimelineResponse> {
   const search = new URLSearchParams({ start: params.start, end: params.end });
+  if (params.ticket) search.set("ticket", params.ticket);
   return request(`/ticket-timeline?${search.toString()}`);
 }
 
