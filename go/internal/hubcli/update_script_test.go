@@ -332,8 +332,28 @@ func TestHubScriptFailedActivationWaitsForAnotherRelease(t *testing.T) {
 		t.Fatalf("failed update: %+v", state)
 	}
 	h.remove("fail-build")
+	h.write("fail-releases", "")
+	h.operation("auto-once", true)
+	if status := h.updateState().Status; status == nil || status.Failure == nil || status.Failure.Stage != "releases" {
+		t.Fatalf("missing release check failure: %+v", status)
+	}
+	h.remove("fail-releases")
 	h.operation("auto-once", true)
 	h.current("old")
+	state := h.updateState()
+	if state.Status != nil || state.Failure == nil || state.Failure.Failure == nil || state.Failure.Failure.SHA != target {
+		t.Fatalf("expected the original activation failure after recovery: %+v", state)
+	}
+	h.git("remote", "rename", "origin", "offline")
+	h.operation("auto-once", true)
+	if status := h.updateState().Status; status == nil || status.Failure == nil || status.Failure.Stage != "preflight" {
+		t.Fatalf("missing fetch failure: %+v", status)
+	}
+	h.git("remote", "rename", "offline", "origin")
+	h.operation("auto-once", true)
+	if state := h.updateState(); state.Status != nil || state.Result != "failed" {
+		t.Fatalf("stale fetch failure: %+v", state)
+	}
 	later := h.commit("later", 10)
 	h.git("push", "origin", "main")
 	h.git("reset", "--hard", "HEAD^")

@@ -57,9 +57,6 @@ func (h *hubUpdater) inspect(ctx context.Context, sha, stage *string) error {
 	if err := h.cli(ctx, &history, "server", "hub-releases", "--checkout", h.checkout, "--since", head); err != nil {
 		return err
 	}
-	if status := h.state.Status; status != nil && status.Failure != nil && status.Failure.Stage == *stage {
-		h.state.Status = nil
-	}
 	h.clearBlocker(*stage)
 	*stage = "preflight"
 	source, err := h.activeSource(ctx)
@@ -101,15 +98,7 @@ func (h *hubUpdater) inspect(ctx context.Context, sha, stage *string) error {
 		releases = append(releases, release)
 	}
 	if len(releases) == 0 {
-		h.clearBlocker("migration")
-		if interrupted != "" {
-			h.reportInterrupted(ctx, interrupted)
-		} else if h.state.Status != nil {
-			state := h.state
-			state.Status = nil
-			return h.setState(state)
-		}
-		return nil
+		return h.skipUpdate(ctx, interrupted)
 	}
 	*stage = "migration"
 	candidate, err := h.candidate(ctx, running, releases)
@@ -123,10 +112,7 @@ func (h *hubUpdater) inspect(ctx context.Context, sha, stage *string) error {
 	}
 	*sha = candidate.SHA
 	if h.state.Attempt == *sha && (h.state.Result == "failed" || h.state.Result == "updating") {
-		if interrupted == *sha {
-			h.reportInterrupted(ctx, interrupted)
-		}
-		return nil
+		return h.skipUpdate(ctx, interrupted)
 	}
 	dirty, err := h.git(ctx, "status", "--porcelain")
 	if err != nil {
@@ -176,6 +162,19 @@ func (h *hubUpdater) inspect(ctx context.Context, sha, stage *string) error {
 	}
 	h.clearBlocker(*stage)
 	return h.apply(ctx, *sha, workspace.Root, marker, stage)
+}
+
+// A successful check can reveal an earlier activation failure again.
+func (h *hubUpdater) skipUpdate(ctx context.Context, interrupted string) error {
+	h.clearBlocker("migration")
+	if interrupted != "" {
+		h.reportInterrupted(ctx, interrupted)
+	} else if h.state.Status != nil {
+		state := h.state
+		state.Status = nil
+		return h.setState(state)
+	}
+	return nil
 }
 
 func (h *hubUpdater) candidate(ctx context.Context, running string, releases []branvil.HubRelease) (*branvil.HubRelease, error) {
