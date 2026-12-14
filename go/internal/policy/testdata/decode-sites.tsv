@@ -84,7 +84,7 @@ diagnostic	go/internal/branvil/upstream.go App.upstreamUser Unmarshal x1
 fallback	go/internal/branvil/upstream_pulls.go App.acceptUpstreamMerge Unmarshal x1
 diagnostic	go/internal/branvil/upstream_pulls.go publication Unmarshal x1
 component	go/internal/cli/parse.go loadHelp Unmarshal x1
-propagated	go/internal/client/connect.go exchange UnmarshalRead x1
+propagated	go/internal/client/enroll.go Enroll UnmarshalRead x1
 diagnostic	go/internal/client/gitcredential.go OwnerClient.issueGitCredential UnmarshalRead x1
 diagnostic	go/internal/client/gitcredential.go codeHostOwner UnmarshalRead x1
 fallback	go/internal/client/install.go cleanup.directory Unmarshal x1
@@ -217,7 +217,6 @@ component	go/internal/runner/ci/util.go decodeDenying ReadValue x1
 component	go/internal/runner/ci/util.go decodeDenying Unmarshal x1
 component	go/internal/runner/ci/util.go decodeValue DecodeJSON x1
 component	go/internal/runner/ci/util.go decodeValue ReadValue x1
-diagnostic	go/internal/runner/command.go RegisterMember Unmarshal x1
 fallback	go/internal/runner/command.go errorMessage Unmarshal x1
 fallback	go/internal/runner/workspace/cache.go entryOwner DecodeJSON x1
 propagated	go/internal/server/api/chat.go chatConfiguration ParseYAML x1
@@ -239,7 +238,9 @@ input	go/internal/server/api/intelligences.go declaration DecodeJSON x1
 input	go/internal/server/api/intelligences.go declaration ParseYAML x1
 propagated	go/internal/server/api/intelligences.go yamlMapping ParseYAML x1
 input	go/internal/server/api/tool_login.go API.browserLogin Unmarshal x1
+diagnostic	go/internal/server/ops/auth/auth.go BackupRegistrations DecodeJSON x1
 diagnostic	go/internal/server/ops/auth/auth.go CopyRegistrations DecodeJSON x1
+diagnostic	go/internal/server/ops/auth/auth.go RestoreRegistrations DecodeJSON x1
 diagnostic	go/internal/server/ops/auth/auth.go Open DecodeJSON x1
 propagated	go/internal/server/ops/chat/dispatch.go Dispatcher.notice DecodeJSON x1
 propagated	go/internal/server/ops/chat/dispatch.go Dispatcher.prepare DecodeJSON x1

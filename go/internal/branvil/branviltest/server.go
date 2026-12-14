@@ -255,6 +255,9 @@ func (s *Server) Want(status int, method, path, token string, body any) J {
 func (s *Server) Member(owner, name, kind string) string {
 	s.t.Helper()
 	s.Want(http.StatusCreated, "POST", "/members", owner, map[string]any{"name": name, "kind": kind})
+	if kind == "runner" {
+		return s.FixtureToken(name, "runner")
+	}
 	return s.Want(http.StatusCreated, "POST", "/members/"+name+"/tokens", owner, map[string]any{"label": "test"}).S("token")
 }
 
@@ -279,3 +282,5 @@ func init() {
 		os.Exit(branvil.RunHook(os.Args[3], os.Getenv, os.Stdin, os.Stderr))
 	}
 }
+func (Host) MachineAllowed(string, bool) bool  { return false }
+func (Host) MachineRunners() map[string]string { return nil }

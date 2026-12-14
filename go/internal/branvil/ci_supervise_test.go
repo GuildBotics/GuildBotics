@@ -80,10 +80,10 @@ func TestTheHubRunnerIsRestartedWithAFreshTokenInItsEnvironmentOnly(t *testing.T
 	if len(tokens) != 2 || tokens[0] == tokens[1] {
 		t.Fatalf("tokens %q", tokens)
 	}
-	if _, err := a.authenticateToken(tokens[0]); err == nil {
+	if _, err := a.authenticateFor(tokens[0], false); err == nil {
 		t.Error("the first child's token still authenticates")
 	}
-	if m, err := a.authenticateToken(tokens[1]); err != nil || m.Kind != MemberRunner || m.Name != HubRunnerName {
+	if m, err := a.authenticateFor(tokens[1], false); err != nil || m.Kind != MemberRunner || m.Name != HubRunnerName {
 		t.Errorf("the current token: %v %v", m, err)
 	}
 	attempts := must[[]Attempt](t)(read(s, func(r *store.Reader) ([]Attempt, error) { return AttemptsOf(r, "repo_1", "aaaa") }))

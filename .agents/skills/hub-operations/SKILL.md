@@ -54,6 +54,8 @@ Usage, checks and messages are in `scripts/hub-server.sh`, `scripts/hub-forward.
 
 ## Backup and restore
 
+After `server hub-data restore`, access stays paused. On the Hub, run `guildbotics machine list`. Compare the backup time with last connections, disconnect lost or unverified machines with `guildbotics machine disconnect ID`, then run `guildbotics machine resume ID` for each trusted machine. Sign in again with `guildbotics open`. If the SSH host key changed, repeat join and verify the new fingerprint on the Hub. A stopped Hub moved by export/import retains its current approvals.
+
 - `hub-data backup` lacks the Keychain key, upstream credentials and the webhook URL; use the offline transfer below for a different machine.
 - Replacing live data is manual: stop, restore into a new directory, start the server on it at the same port so recorded URLs stay valid.
 
@@ -94,12 +96,18 @@ Usage, checks and messages are in `scripts/hub-server.sh`, `scripts/hub-forward.
 
 ## Other machines
 
-- SSH forwarding: the owner runs `ssh <hub>` once to accept the host key. No `LocalForward` in that host entry; one forwarder per port; forward only the server port (default 7878). Windows needs the OpenSSH Client (and Authentication Agent if used) enabled.
-- Forwarder status is no health check; open `http://127.0.0.1:7878`.
-- Client: on the Hub run `guildbotics open --print`, open the link on the client, download from Settings → This machine, run `install`, then `guildbotics connect` and approve. It updates itself to the Hub's build.
-- On Apple Silicon, download the macOS client from the forwarded Hub. In the download directory run `chmod +x guildbotics` and `./guildbotics install`, check that `~/.local/bin` is on PATH, then connect. If macOS blocks the first launch, verify the download came from that Hub before approving it in Privacy & Security. The member CLI and `guildbotics git-credential` access Keychain via Apple's `/usr/bin/security`, so the caller stays the same when the client updates. The distributed Mac client has no CI runner.
-- Clients pass no `--workspace`; the Hub's selection applies.
-- Keep no credential helper after the one `install` adds for the Hub origin, or the owner token is stored there.
-- CI runner: with forwarding and a connected client, `guildbotics runner join` and approve. The runner updates itself with its own token. Linux x86_64 also needs glibc 2.36+, Git, libcap-ng, systemd 256+ and read/write `/dev/kvm`, and joins from a desktop session (the connect credential is in the keyring).
-- Linux runner service: `runner join` keeps the token as a user-scoped encrypted systemd credential (`~/.guildbotics/runner/guildbotics-runner-<port>.cred`, TPM2 and host key), the unit loads it with `LoadCredentialEncrypted=`, and join enables lingering (`loginctl enable-linger`), so it starts after a reboot without a desktop login. Started by hand, the runner on Linux has no stored token; pass `--token` or restart the service. A runner joined with a unit that has no `LoadCredentialEncrypted=` line fails with "run guildbotics runner join first": run `guildbotics runner join` again from a desktop session, then `journalctl --user -u guildbotics-runner-<port>` shows it connecting. The old keyring entry (service `guildbotics-runner`) is no longer read; remove it with the desktop's password manager.
+| Role | Access | Choose for |
+|---|---|---|
+| Owner | Use the GuildBotics screens | Your everyday browser |
+| Member | Call agents in interactive mode | Claude Code, Codex and other interactive agents |
+| Runner | Run isolated environments for member runs and CI | A Windows or Linux worker |
+| Backup (planned) | Receive and copy Hub backups | A backup destination |
+
+1. On the Hub, an administrator runs `sudo sh scripts/hub-server.sh forward-setup` once, checks `sudo sh scripts/hub-server.sh forward-status`, then the owner restarts the Hub. In **Settings → Connected machines**, find the host key fingerprint and the join command.
+2. On the other machine, use the scripts from the same release. Run `sh scripts/hub-forward.sh join --hub HOST` or on Windows `powershell -File scripts/hub-forward.ps1 -Action join -Hub HOST`. Compare the SSH fingerprint before accepting. The script uses a dedicated key.
+3. Compare the machine name and approval code on both screens. Select roles and approve. Without a signed-in browser, use `guildbotics machine list` and, for example, `guildbotics machine approve CODE --member` on the Hub. **Keep Owner off interactive agent machines** because agents could act as the owner.
+4. Join installs the client and any runner service and opens the browser for owners. Repeat join to change roles. Use `status` to check forwarding and `leave` to retire a machine. For a lost machine, disconnect it on the Hub. If recovered, run leave before joining again. Ordinary Git credentials allow fetch only. Use member Git commands to push.
+
+Linux runners need x86_64, glibc 2.36+, Git, libcap-ng, systemd 256+, and read/write access to `/dev/kvm`. Join from a desktop session. The service loads an encrypted systemd credential and uses lingering to start after reboot. Check `journalctl --user -u guildbotics-runner-<port>`.
+Clients use the Hub's workspace selection. Keep only the managed Git helper for the Hub origin.
 - GitHub upstream: the reader needs Checks and Actions read-only (classic: `repo`). Point the owner webhook at a channel no member watches.

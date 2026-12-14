@@ -46,7 +46,7 @@ export function NoSessionGuide({
       <Text size="sm">{t("session.guide.run")}</Text>
       <Code block>guildbotics open</Code>
       <Text size="sm">{t("session.guide.remote")}</Text>
-      <Code block>ssh &lt;server&gt; guildbotics open --print</Code>
+      <Code block>sh scripts/hub-forward.sh join --hub &lt;Hub&gt;</Code>
       {onRetry ? (
         <Group>
           <Button variant="default" onClick={onRetry}>

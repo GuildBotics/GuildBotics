@@ -16,7 +16,6 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
-	"time"
 	"unicode"
 	"unicode/utf16"
 	"unicode/utf8"
@@ -29,7 +28,6 @@ import (
 	"guildbotics/go/internal/runner/ci"
 	"guildbotics/go/internal/runner/executor"
 	"guildbotics/go/internal/vm"
-	"guildbotics/go/internal/workspace"
 )
 
 // Remote runner enrollment and per-user services.
@@ -44,13 +42,7 @@ const (
 // name in the systemd unit and in $CREDENTIALS_DIRECTORY on Linux.
 const runnerService = "guildbotics-runner"
 
-// JoinRunner joins this machine as the Hub's runner through the owner's
-// consent, and registers the per-user service that serves it.
-func JoinRunner(ctx context.Context, m Machine) error {
-	return join(ctx, m, windowsJoin, linuxJoin)
-}
-
-func join(ctx context.Context, m Machine, windows, linux bool) error {
+func join(ctx context.Context, m Machine, windows, linux bool, token string) error {
 	language := language(ctx, m.Env.Lookup)
 	systemd, err := joinPlatform(windows, linux, language, func() error {
 		kvm, err := os.OpenFile("/dev/kvm", os.O_RDWR, 0)
@@ -63,18 +55,6 @@ func join(ctx context.Context, m Machine, windows, linux bool) error {
 		return err
 	}
 	port, err := protocol.ParsePort(m.Env.get(protocol.PortEnv), language)
-	if err != nil {
-		return err
-	}
-	data, err := base.DataDir(m.Env.Lookup)
-	if err != nil {
-		return err
-	}
-	// Prove the forwarded Hub is reachable before opening the consent screen.
-	if _, _, err := cliServer(ctx, data, language, m.Env); err != nil {
-		return err
-	}
-	device, err := workspace.EnsureDeviceIdentity(data, workspace.MachineName(m.Env.Lookup), time.Now())
 	if err != nil {
 		return err
 	}
@@ -120,10 +100,6 @@ func join(ctx context.Context, m Machine, windows, linux bool) error {
 		}
 	}
 	if _, err := prepareRuntime(ctx, filepath.Join(machineRoot, "runner", "runtime"), language, m.Transport); err != nil {
-		return err
-	}
-	token, err := connectRunner(ctx, port, strings.ReplaceAll(device.DeviceID, "-", ""), language, m.Stdout, m.Open)
-	if err != nil {
 		return err
 	}
 	if systemd {
@@ -277,6 +253,7 @@ Environment="GUILDBOTICS_HOME=%[2]s"
 UnsetEnvironment=GUILDBOTICS_RUNNER_TOKEN
 LoadCredentialEncrypted=%[3]s:%[4]s
 ExecStart=/usr/bin/env -- "%[5]s" runner
+RestartPreventExitStatus=77
 Restart=always
 RestartSec=15
 
@@ -309,9 +286,6 @@ func ServeRunner(ctx context.Context, o runner.Options, m Machine) (int, error) 
 	o.Stdout, o.Stderr = m.Stdout, m.Stderr
 	joinable := windowsJoin || linuxJoin
 	code, err := runner.Configured(ctx, o, "http://127.0.0.1:"+strconv.Itoa(port), root,
-		func(context.Context) (string, error) {
-			return "", errors.New(base.T(language, "cli.server.runner_join_required"))
-		},
 		func(ctx context.Context, s *runner.Settings) error {
 			var opened *vm.Runtime
 			if needsRuntime && joinable {
@@ -335,6 +309,9 @@ func ServeRunner(ctx context.Context, o runner.Options, m Machine) (int, error) 
 		})
 	if errors.Is(err, runner.ErrVersionChanged) {
 		err = errors.New(base.T(language, "cli.server.runner_version_changed"))
+	}
+	if errors.Is(err, runner.ErrUnauthorized) {
+		return 77, errors.New(base.T(language, "cli.server.machine_revoked"))
 	}
 	return code, err
 }
@@ -446,4 +423,52 @@ func serviceScript(executable string, port int, machineRoot string) string {
 		port, literal(machineRoot), literal(executable), read("runner-loop.ps1"))
 	return strings.NewReplacer("$port = 0", "$port = "+strconv.Itoa(port),
 		"$encoded = ''", "$encoded = '"+encodeCommand(supervisor)+"'").Replace(read("runner-service.ps1"))
+}
+
+func enrollRunner(ctx context.Context, m Machine, token string) error {
+	return join(ctx, m, windowsJoin, linuxJoin, token)
+}
+
+func removeRunner(ctx context.Context, m Machine, port int) error {
+	lang := language(ctx, m.Env.Lookup)
+	name := runnerService + "-" + strconv.Itoa(port)
+	if linuxJoin {
+		home := base.UserHome(m.Env.Lookup)
+		if home == "" {
+			return serviceError(lang)
+		}
+		dir := m.Env.get("XDG_CONFIG_HOME")
+		if !filepath.IsAbs(dir) {
+			dir = filepath.Join(home, ".config")
+		}
+		unit := filepath.Join(dir, "systemd", "user", name+".service")
+		if _, err := os.Stat(unit); err == nil {
+			if err := systemctl(ctx, m, lang, "disable", "--now", name+".service"); err != nil {
+				return err
+			}
+			if err := os.Remove(unit); err != nil {
+				return err
+			}
+			if err := systemctl(ctx, m, lang, "daemon-reload"); err != nil {
+				return err
+			}
+		} else if !os.IsNotExist(err) {
+			return err
+		}
+		err := os.Remove(filepath.Join(home, ".guildbotics", "runner", name+".cred"))
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	if windowsJoin {
+		shell, err := m.LookPath("powershell.exe")
+		if err != nil {
+			return err
+		}
+		script := "$ErrorActionPreference='Stop'; $n='guildbotics-runner-'+[Security.Principal.WindowsIdentity]::GetCurrent().User.Value+'-" + strconv.Itoa(port) + "'; if(Get-ScheduledTask -TaskName $n -ErrorAction SilentlyContinue){Stop-ScheduledTask -TaskName $n; Unregister-ScheduledTask -TaskName $n -Confirm:$false}"
+		cmd := base.Command(ctx, shell, []string{"-NoProfile", "-NonInteractive", "-EncodedCommand", encodeCommand(script)}, childEnv(m.Env.Lookup), filepath.Dir(shell))
+		return errors.Join(cmd.Run(), m.Keychain(runnerService, account(port)).Delete())
+	}
+	return nil
 }

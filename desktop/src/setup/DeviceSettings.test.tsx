@@ -120,15 +120,11 @@ describe("registered workspaces", () => {
   });
 });
 
-it.each([
-  ["clientDownload", "x86_64-pc-windows-gnu", "guildbotics.exe"],
-  ["macClientDownload", "aarch64-apple-darwin", "guildbotics"],
-  ["linuxClientDownload", "x86_64-unknown-linux-gnu", "guildbotics"],
-])("downloads the client through the authenticated Hub session (%s)", (label, target, file) => {
+it("leaves client installation to join", () => {
   renderSettings();
-  const link = screen.getByRole("link", { name: t(`setup.device.${label}`) });
-  expect(link).toHaveAttribute("href", `/-/guildbotics/api/clients/${target}/binary`);
-  expect(link).toHaveAttribute("download", file);
+  expect(
+    screen.queryByRole("link", { name: t("setup.device.clientDownload") }),
+  ).not.toBeInTheDocument();
 });
 
 it("keeps the workspace and Git loading and failure states in their cards", async () => {

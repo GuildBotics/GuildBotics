@@ -2,7 +2,6 @@ package api_test
 
 import (
 	"bytes"
-	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"net/url"
@@ -15,7 +14,6 @@ import (
 
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/environment"
-	"guildbotics/go/internal/loopbackauth"
 	"guildbotics/go/internal/observability"
 	"guildbotics/go/internal/server/servertest"
 )
@@ -395,29 +393,5 @@ func TestTeamFailureKeepsSecurityHeadersAndJSONAcrossPreflights(t *testing.T) {
 				t.Fatal(denied.Header)
 			}
 		}
-	}
-}
-
-func TestAppConsentRejectsInvalidFormAndKeepsTheStateBounds(t *testing.T) {
-	f := newSetupFixture(t, servertest.Options{})
-	sum := sha256.Sum256([]byte("verifier"))
-	challenge := loopbackauth.B64(sum[:])
-	form := func(key, value string) map[string]any {
-		result := map[string]any{"client": "Example CLI", "redirect_uri": "http://127.0.0.1:12345/callback", "state": "state", "code_challenge": challenge}
-		result[key] = value
-		return result
-	}
-	for _, pair := range [][2]string{
-		{"client", ""}, {"client", "   "}, {"client", strings.Repeat("a", 65)}, {"client", "bad/name"},
-		{"redirect_uri", "https://127.0.0.1/callback"}, {"redirect_uri", "http://evil.example/callback"},
-		{"redirect_uri", "http://user@127.0.0.1/callback"}, {"redirect_uri", "http://127.0.0.1/callback#x"},
-		{"redirect_uri", "http://127.0.0.1:99999/callback"}, {"state", ""}, {"state", strings.Repeat("s", 513)},
-		{"code_challenge", "short"}, {"code_challenge", challenge[:len(challenge)-1] + "="},
-		{"redirect_uri", "http://127.0.0.1/callback?code=existing"}, {"redirect_uri", "http://127.0.0.1/callback?state=existing"},
-	} {
-		wantConfigCode(t, f.result(t, "POST", "/apps/authorizations", form(pair[0], pair[1]), 400), "invalid")
-	}
-	for _, length := range []int{1, 512} {
-		f.request(t, "POST", "/apps/authorizations", form("state", strings.Repeat("s", length)), 201)
 	}
 }

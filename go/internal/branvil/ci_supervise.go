@@ -61,7 +61,7 @@ func (a *App) mintRunnerToken() (string, error) {
 		if err := revokeAll(w, HubRunnerName, &label); err != nil {
 			return minted{}, err
 		}
-		_, token, err := issueToken(w, HubRunnerName, autoLabel)
+		_, token, err := issueScopedToken(w, HubRunnerName, autoLabel, runnerScope)
 		return minted{token, changed}, err
 	})
 	if err != nil {

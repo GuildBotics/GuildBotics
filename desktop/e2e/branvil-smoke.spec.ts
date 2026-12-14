@@ -40,7 +40,7 @@ test("enters through the host session and keeps it across reloads", async ({ pag
   await context.clearCookies();
   await page.goto("/settings/repositories");
   await expect(page.getByText("guildbotics open", { exact: true })).toBeVisible();
-  await expect(page.getByText("ssh <server> guildbotics open --print", { exact: true })).toBeVisible();
+  await expect(page.getByText("sh scripts/hub-forward.sh join --hub <Hub>", { exact: true })).toBeVisible();
   await expect(page.getByRole("textbox")).toHaveCount(0);
   await page.goto("/enter#reused-or-made-up");
   await expect(

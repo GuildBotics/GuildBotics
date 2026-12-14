@@ -9,7 +9,7 @@ Use this skill when the user asks you to act as a GuildBotics member: handle a t
 
 ## Required First Step
 
-The GuildBotics server must be running on the Hub; the member CLI delegates every command to it, including `--help`. On another machine, forward the Hub's port and run `guildbotics connect` first. Run the managed CLI by its absolute path:
+The GuildBotics server must be running on the Hub; the member CLI delegates every command to it, including `--help`. On another machine, run `sh scripts/hub-forward.sh join --hub HOST` (Windows: `powershell -File scripts/hub-forward.ps1 -Action join -Hub HOST`). Verify the fingerprint and approval code with the Hub owner and request Member only. Owner access would let the agent act as the owner. Run the managed CLI by its absolute path:
 
 ```bash
 "$HOME/.guildbotics/bin/guildbotics" member context --person <person_id>

@@ -73,8 +73,10 @@ func RunShared(args []string, model *Commands, command string, stdin io.Reader, 
 	case "version":
 		fmt.Fprintln(stdout, base.BuildVersion())
 		return 0
-	case "connect":
-		return outcome(stderr, client.Connect(ctx, machine(env, stdout, stderr)))
+	case "enroll":
+		return outcome(stderr, client.Enroll(ctx, machine(env, stdout, stderr), stdin))
+	case "leave":
+		return outcome(stderr, client.Leave(ctx, machine(env, stdout, stderr)))
 	case "open":
 		link, err := client.EntryLink(ctx, machine(env, stdout, stderr))
 		if err != nil {
@@ -104,6 +106,10 @@ func update(ctx context.Context, args []string, input *string, env client.Enviro
 		}
 	}
 	updated, err := prepare(executable)
+	if revoked, ok := errors.AsType[*client.MachineRevoked](err); ok {
+		fmt.Fprintln(stderr, revoked)
+		return 77, true
+	}
 	if err != nil {
 		return failed(stderr, err), true
 	}

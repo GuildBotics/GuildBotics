@@ -20,9 +20,6 @@ import (
 
 func (e cliEntry) localRunner(ctx context.Context, path string, args cli.RunnerArgs) (int, bool) {
 	options := args.Options(path, os.LookupEnv)
-	if options.Command.Kind == runner.Join {
-		return 0, false
-	}
 	data, running, err := e.running()
 	if err != nil {
 		return e.outcome(err), true
@@ -45,10 +42,7 @@ func (e cliEntry) localRunner(ctx context.Context, path string, args cli.RunnerA
 	options.Stdout, options.Stderr = e.stdout, e.stderr
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	code, err := runner.Run(ctx, options, "http://127.0.0.1:"+strconv.Itoa(port), dir, func(ctx context.Context) (string, error) {
-		_, token, err := e.localOwner(ctx, data)
-		return token, err
-	})
+	code, err := runner.Run(ctx, options, "http://127.0.0.1:"+strconv.Itoa(port), dir)
 	if errors.Is(err, runner.ErrVersionChanged) {
 		err = errors.New(base.T(e.language, "cli.server.runner_version_changed"))
 	}

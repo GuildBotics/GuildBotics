@@ -71,20 +71,6 @@ export async function resumeSession(): Promise<boolean> {
   }
 }
 
-/** A local app's request on the consent page, as the server checks it. */
-export type AppAuthorizationRequest = {
-  runner?: string;
-  client: string;
-  redirect_uri: string;
-  state: string;
-  code_challenge: string;
-};
-
-/** Allow a local app: the address to send the browser to with its code. */
-export async function authorizeApp(body: AppAuthorizationRequest): Promise<{ redirect: string }> {
-  return request("/apps/authorizations", { method: "POST", body });
-}
-
 export function memberAvatarUrl(personId: string, cacheBust?: number | string): string {
   const query = cacheBust === undefined ? "" : `?${new URLSearchParams({ t: String(cacheBust) })}`;
   return `${API_PREFIX}/config/members/${encodeURIComponent(personId)}/avatar${query}`;

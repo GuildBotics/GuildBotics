@@ -1,26 +1,11 @@
 # Windows PowerShell 5.1. No application runtime is needed.
-<#
-.SYNOPSIS
-Install, replace, inspect or remove a per-user OpenSSH forwarding task.
-.DESCRIPTION
-Use an SSH config alias or user@host as -Hub. Connect with ssh first to accept
-the host key. Use an unencrypted key or the
-Windows OpenSSH agent. SSH configuration and keys are never modified. The task
-runs at login, without a visible console, and retries ssh after 15 seconds.
-.EXAMPLE
-powershell -ExecutionPolicy Bypass -File hub-forward.ps1 -Action install -Hub my-hub -Port "12345,23456"
-.EXAMPLE
-powershell -ExecutionPolicy Bypass -File hub-forward.ps1 -Action status
-.EXAMPLE
-powershell -ExecutionPolicy Bypass -File hub-forward.ps1 -Action uninstall
-#>
 [CmdletBinding()]
 param(
-    [ValidateSet('install', 'uninstall', 'status')]
+    [ValidateSet('join', 'leave', 'status')]
     [string]$Action = 'status',
     [string]$Hub,
     # -File in Windows PowerShell 5.1 cannot pass array-valued parameters.
-    [string]$Port
+    [string]$Port = '7878'
 )
 $ErrorActionPreference = 'Stop'
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
@@ -62,30 +47,63 @@ if ($Action -eq 'status') {
         }) -join [Environment]::NewLine } else { 'Unknown ports. Install the task again to inspect forwarding ports.' }
         LastSshEndedAt = $lastExit.EndedAt; LastSshExitCode = $lastExit.ExitCode
         LastSshStderr = $lastExit.Stderr -join [Environment]::NewLine
-        DiagnosticStatus = if ($lastExit) { 'Recorded' } else {
+        DiagnosticStatus = if ($lastExit.Stderr -match 'Permission denied') { 'Key refused. Check the Hub. If disconnected, run leave before join.' } elseif ($lastExit) { 'Hub unreachable. Check the connection and host fingerprint.' } else {
             'No SSH exit recorded yet. Tasks installed with an earlier version must be installed again to record SSH exits.'
         }
         DiagnosticPath = $exitPath
     }
     return
 }
-if ($Action -eq 'install') {
-    if (-not $Hub -or $Hub -notmatch '^[a-zA-Z0-9_.@:%+\[\]-]+$' -or $Hub.StartsWith('-')) {
-        throw 'Use an SSH config alias or [user@]host as -Hub.'
+$key = Join-Path $stateDir 'identity'
+$known = Join-Path $stateDir 'hosts'
+$config = Join-Path $stateDir 'connection.json'
+$root = if ($env:GUILDBOTICS_HOME) { $env:GUILDBOTICS_HOME } else { Join-Path $env:USERPROFILE '.guildbotics' }
+$client = Join-Path $root 'bin\guildbotics.exe'
+$saved = if (Test-Path -LiteralPath $config) { Get-Content -LiteralPath $config -Raw | ConvertFrom-Json }
+if ($Action -eq 'leave') {
+    $Hub = $saved.Hub
+    $Port = $saved.Port
+} elseif ($saved -and ($Hub -ne $saved.Hub -or $Port -ne $saved.Port)) {
+    throw 'Run leave before switching Hubs.'
+}
+if ($Hub -or $Action -eq 'join') {
+    if ($Hub -notmatch '^[a-zA-Z0-9_.:][a-zA-Z0-9_.:-]*$' -or $Port -notmatch '^[1-9][0-9]{0,4}$' -or [int]$Port -gt 65535) {
+        throw 'Provide a hostname and a valid Hub port.'
     }
-    if (-not $Port) { throw 'Pass a comma-separated list of ports with -Port.' }
-    $ports = @($Port.Split(',') | ForEach-Object {
-        if ($_ -notmatch '^[1-9][0-9]{0,4}$' -or [int]$_ -gt 65535) {
-            throw 'Each port must be an integer from 1 to 65535.'
-        }
-        [int]$_
-    } | Select-Object -Unique)
+    $env:GUILDBOTICS_SERVER_PORT = $Port
+    $dest = "gbf$Port@$Hub"
     $ssh = (Get-Command ssh.exe -CommandType Application).Source
-    $sshArgs = @('-N', '-T', '-o', 'ExitOnForwardFailure=yes', '-o', 'ServerAliveInterval=15',
-        '-o', 'ServerAliveCountMax=3', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes',
-        '-o', 'ControlMaster=no', '-o', 'ControlPath=none')
-    foreach ($p in $ports) { $sshArgs += @('-L', "127.0.0.1:${p}:127.0.0.1:${p}") }
-    $sshArgs += @('--', $Hub)
+    $common = @('-F', 'none', '-T', '-i', $key, '-o', 'IdentitiesOnly=yes', '-o', 'IdentityAgent=none',
+        '-o', 'GlobalKnownHostsFile=none', '-o', 'HostKeyAlgorithms=ssh-ed25519', '-o', 'ConnectTimeout=10')
+    $pinned = $common + @('-o', ('UserKnownHostsFile=\"' + $known + '\"'), '-o', 'StrictHostKeyChecking=yes', '-o', 'BatchMode=yes')
+}
+if ($Action -eq 'join') {
+    New-Item -ItemType Directory -Path $stateDir -Force | Out-Null
+    if (-not (Test-Path -LiteralPath $key)) {
+        & ssh-keygen.exe -q -t ed25519 -N '""' -f $key
+        if ($LASTEXITCODE) { throw 'Cannot create a forwarding key.' }
+    }
+    @{Hub=$Hub; Port=$Port} | ConvertTo-Json | Set-Content -LiteralPath $config -Encoding UTF8
+    $fresh = Join-Path $stateDir ([guid]::NewGuid().ToString())
+    $machine = $env:COMPUTERNAME
+    if ($machine -notmatch '^[A-Za-z0-9._-]{1,128}$') { throw 'Invalid machine name.' }
+    Write-Host $machine
+    $first = $true
+    $grant = $null
+    & $ssh @common -o ('UserKnownHostsFile=\"' + $fresh + '\"') -o StrictHostKeyChecking=ask -- $dest "join $machine" |
+        ForEach-Object {
+            if ($first) { Write-Host "Approval: $_"; $first = $false }
+            else { $grant = $_ }
+        }
+    if ($LASTEXITCODE -or $grant -notmatch '^[a-zA-Z0-9_-]{43}$') { throw 'Join failed. Check the Hub and approval. For a disconnected key, run leave before join.' }
+    Move-Item -LiteralPath $fresh -Destination $known -Force
+    $sshArgs = $pinned + @('-N', '-o', 'ExitOnForwardFailure=yes', '-o', 'ServerAliveInterval=15',
+        '-o', 'ServerAliveCountMax=3', '-L', "127.0.0.1:${Port}:127.0.0.1:${Port}", '--', $dest)
+} elseif ($saved) {
+    try {
+        & $ssh @pinned -- $dest leave
+        if ($LASTEXITCODE) { Write-Warning 'Check that the Hub disconnected this machine.' }
+    } catch { Write-Warning 'Check that the Hub disconnected this machine.' }
 }
 $existing = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
 if ($existing) {
@@ -110,7 +128,15 @@ if ($existing) {
             $parent -and $parent.CreationDate -le $child.CreationDate -and $child.CreationDate -lt $ended })
     }
 }
-if ($Action -eq 'uninstall') { return }
+if ($Action -eq 'leave') {
+    if ($saved -and (Test-Path -LiteralPath $client)) {
+        & $client leave
+        if ($LASTEXITCODE) { throw 'Retry leave to finish cleanup.' }
+        Remove-Item -LiteralPath $client -Force
+    }
+    Remove-Item -LiteralPath $key, "$key.pub", $config, $known, $exitPath -Force -ErrorAction SilentlyContinue
+    return
+}
 New-Item -ItemType Directory -Path $stateDir -Force | Out-Null
 Remove-Item -LiteralPath $exitPath -Force -ErrorAction SilentlyContinue
 # Encode arguments as PowerShell literals, without evaluating any user text.
@@ -169,6 +195,20 @@ $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) 
 Register-ScheduledTask -TaskName $taskName -Action $taskAction -Trigger $trigger `
     -Principal $principal -Settings $settings -Force | Out-Null
 Start-ScheduledTask -TaskName $taskName
-Write-Output 'Installed hub-forward. Use -Action status to inspect the task.'
-Write-Output 'Use an SSH config alias or user@host as -Hub. Connect with ssh first to accept the host key.'
-Write-Output 'After a few seconds, use -Action status and check that each port shows Listening=True.'
+$download = Join-Path $stateDir ('client-' + [guid]::NewGuid() + '.exe')
+try {
+    $url = "http://127.0.0.1:$Port/-/guildbotics/api/clients/x86_64-pc-windows-gnu/binary"
+    for ($attempt = 0; ; $attempt++) {
+        try {
+            Invoke-WebRequest -UseBasicParsing -Uri $url -Headers @{'X-GuildBotics-Join'=$grant} -OutFile $download -MaximumRedirection 0 -TimeoutSec 60
+            break
+        } catch {
+            if ($attempt -ge 8) { throw 'Could not download the Hub client.' }
+            Start-Sleep -Seconds 1
+        }
+    }
+    $grant | & $download enroll
+    if ($LASTEXITCODE) { throw 'Enrollment failed.' }
+} finally {
+    Remove-Item -LiteralPath $download -Force -ErrorAction SilentlyContinue
+}

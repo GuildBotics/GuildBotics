@@ -9,7 +9,7 @@ import i18n from "../i18n";
 import "../i18n";
 import { TestMantineProvider } from "../test/TestMantineProvider";
 import { EntryPage } from "./EntryPage";
-import { leavePage, replacePage } from "./pageNavigation";
+import { replacePage } from "./pageNavigation";
 
 vi.mock("./pageNavigation", () => ({ leavePage: vi.fn(), replacePage: vi.fn() }));
 const t = i18n.getFixedT("en");
@@ -75,16 +75,6 @@ function renderPage(path: string) {
   );
 }
 
-const CHALLENGE = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
-const REDIRECT = "http://127.0.0.1:53682/callback";
-const REQUEST = {
-  client: "GuildBotics CLI laptop",
-  redirect_uri: REDIRECT,
-  state: "s&1",
-  code_challenge: CHALLENGE,
-};
-const AUTHORIZE = `/authorize?${new URLSearchParams({ ...REQUEST, code_challenge_method: "S256" })}`;
-
 beforeEach(() => {
   localStorage.clear();
 });
@@ -113,7 +103,7 @@ describe("a page the server serves", () => {
 
     expect(await screen.findByText(t("session.guide.title"))).toBeInTheDocument();
     expect(screen.getByText("guildbotics open")).toBeInTheDocument();
-    expect(screen.getByText("ssh <server> guildbotics open --print")).toBeInTheDocument();
+    expect(screen.getByText("sh scripts/hub-forward.sh join --hub <Hub>")).toBeInTheDocument();
     expect(screen.queryByText(/Screen read/)).not.toBeInTheDocument();
   });
 
@@ -238,30 +228,10 @@ describe("the entry page", () => {
     expect(window.location.pathname + window.location.search).toBe("/enter");
   });
 
-  it("resumes the consent page before default next and consumes it once", async () => {
-    const path = "/authorize?client=CLI";
+  it("honors an explicit destination", async () => {
     serve({ "POST /-/guildbotics/api/session": SESSION });
-    window.localStorage.setItem(
-      "guildbotics.entryReturn",
-      JSON.stringify({ path, expires: Date.now() + 60_000 }),
-    );
-    renderPage("/enter?next=%2F#code-1");
-    await waitFor(() => expect(replacePage).toHaveBeenCalledWith(path));
-    expect(window.localStorage.getItem("guildbotics.entryReturn")).toBeNull();
-  });
-
-  it("honors an explicit destination while consuming the pending consent", async () => {
-    serve({ "POST /-/guildbotics/api/session": SESSION });
-    window.localStorage.setItem(
-      "guildbotics.entryReturn",
-      JSON.stringify({
-        path: "/authorize?client=app",
-        expires: Date.now() + 60_000,
-      }),
-    );
     renderPage("/enter?next=%2Fcommands#code-1");
     await waitFor(() => expect(replacePage).toHaveBeenCalledWith("/commands"));
-    expect(window.localStorage.getItem("guildbotics.entryReturn")).toBeNull();
   });
 
   it("opens the App when no page, or a page of another site, is named", async () => {
@@ -305,118 +275,5 @@ describe("the entry page", () => {
 
     expect(await screen.findByText(t("session.guide.title"))).toBeInTheDocument();
     expect(calls).toEqual([]);
-  });
-});
-
-describe("the consent page", () => {
-  it("refuses an invalid runner identifier before offering consent", async () => {
-    const calls = serve({ "GET /-/guildbotics/api/session": SESSION });
-    renderPage(`${AUTHORIZE}&runner=not-a-device`);
-    expect(await screen.findByText(/runner/)).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: t("session.authorize.allow") })).toBeNull();
-    expect(calls).toEqual([]);
-  });
-
-  it("shows runner execution permission and binds the device to consent", async () => {
-    const id = "0123456789abcdef0123456789abcdef";
-    const calls = serve({
-      "GET /-/guildbotics/api/session": SESSION,
-      "POST /-/guildbotics/api/apps/authorizations": {
-        status: 201,
-        body: { redirect: `${REDIRECT}?code=runner&state=s%261` },
-      },
-    });
-    renderPage(`${AUTHORIZE}&runner=${id}`);
-    expect(
-      await screen.findByText(t("session.authorize.runner", { client: REQUEST.client })),
-    ).toBeInTheDocument();
-    await userEvent
-      .setup()
-      .click(screen.getByRole("button", { name: t("session.authorize.allow") }));
-    await waitFor(() =>
-      expect(
-        calls.find((call) => call.url === "/-/guildbotics/api/apps/authorizations")?.body,
-      ).toEqual({ ...REQUEST, runner: id }),
-    );
-  });
-
-  it("refuses an invalid request without offering anything", async () => {
-    const calls = serve({ "GET /-/guildbotics/api/session": SESSION });
-
-    renderPage(AUTHORIZE.replace("127.0.0.1", "attacker.example"));
-
-    expect(await screen.findByText(/redirect_uri/)).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: t("session.authorize.allow") })).toBeNull();
-    expect(screen.queryByRole("button", { name: t("session.authorize.deny") })).toBeNull();
-    expect(calls).toEqual([]);
-  });
-
-  it("allows the app with the session's CSRF value and goes to its address", async () => {
-    const redirect = `${REDIRECT}?code=c-1&state=s%261`;
-    const calls = serve({
-      "GET /-/guildbotics/api/session": SESSION,
-      "POST /-/guildbotics/api/apps/authorizations": { status: 201, body: { redirect } },
-    });
-    const user = userEvent.setup();
-
-    renderPage(AUTHORIZE);
-
-    const title = t("session.authorize.title", { client: REQUEST.client });
-    expect(await screen.findByRole("heading", { name: title })).toBeInTheDocument();
-    expect(
-      screen.getByText(t("session.authorize.returns", { address: "http://127.0.0.1:53682" })),
-    ).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: t("session.authorize.allow") }));
-
-    await waitFor(() => expect(leavePage).toHaveBeenCalledWith(redirect));
-    const sent = calls.find((call) => call.url === "/-/guildbotics/api/apps/authorizations");
-    expect(sent?.body).toEqual(REQUEST);
-    expect(sent?.headers["X-GuildBotics-CSRF"]).toBe("csrf-1");
-    expect(localStorage.length).toBe(0);
-  });
-
-  it("denies by going to the app's address with access_denied, without asking the server", async () => {
-    const calls = serve({ "GET /-/guildbotics/api/session": SESSION });
-    const user = userEvent.setup();
-
-    renderPage(AUTHORIZE);
-    await user.click(await screen.findByRole("button", { name: t("session.authorize.deny") }));
-
-    expect(leavePage).toHaveBeenCalledWith(`${REDIRECT}?error=access_denied&state=s%261`);
-    expect(calls.map((call) => call.url)).toEqual(["/-/guildbotics/api/session"]);
-  });
-
-  it("stays, showing the refusal, when the server refuses", async () => {
-    serve({
-      "GET /-/guildbotics/api/session": SESSION,
-      "POST /-/guildbotics/api/apps/authorizations": refused(400, "invalid"),
-    });
-    const user = userEvent.setup();
-
-    renderPage(AUTHORIZE);
-    await user.click(await screen.findByRole("button", { name: t("session.authorize.allow") }));
-
-    expect(await screen.findByRole("alert")).toHaveTextContent(t("session.authorize.failed"));
-    expect(leavePage).not.toHaveBeenCalled();
-  });
-
-  it("without a session says how to enter, and entering returns here", async () => {
-    serve({
-      "GET /-/guildbotics/api/session": NO_SESSION,
-      "POST /-/guildbotics/api/session": SESSION,
-    });
-
-    const first = renderPage(AUTHORIZE);
-
-    expect(
-      await screen.findByText(t("session.authorize.enterFirst", { client: REQUEST.client })),
-    ).toBeInTheDocument();
-    expect(screen.getByText("guildbotics open")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: t("session.authorize.allow") })).toBeNull();
-
-    first.unmount();
-    renderPage("/enter#code-1");
-
-    await waitFor(() => expect(replacePage).toHaveBeenCalledWith(AUTHORIZE));
   });
 });

@@ -5,13 +5,12 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 
 import { onConnectionLost, type ConnectionLoss } from "../api/client";
 import { ChangeStreamLost, useChangeStream } from "../repository/query/events";
-import { AuthorizeView } from "./AuthorizeView";
 import { EnterView } from "./EnterView";
-import { AUTHORIZE_PATH, ENTER_PATH, SESSION_QUERY } from "./entryPages";
+import { ENTER_PATH, SESSION_QUERY } from "./entryPages";
 import { Connecting, NoSessionGuide, UnreachableNotice } from "./Guidance";
 
 /**
- * A page the server serves: the entry and consent pages by their path, and
+ * A page the server serves: the entry page by its path, and
  * otherwise `children` (the App) once this browser's session is taken up.
  */
 type Props = { children: ReactNode; contentClient?: QueryClient };
@@ -25,19 +24,12 @@ export function EntryPage({ children, contentClient }: Props) {
       </EntryTitle>
     );
   }
-  if (page === AUTHORIZE_PATH) {
-    return (
-      <EntryTitle authorize>
-        <AuthorizeView />
-      </EntryTitle>
-    );
-  }
   return <AppSession contentClient={contentClient}>{children}</AppSession>;
 }
 
-function EntryTitle({ children, authorize }: { children: ReactNode; authorize?: boolean }) {
+function EntryTitle({ children }: { children: ReactNode }) {
   const { t } = useTranslation();
-  usePageTitle(t(authorize ? "session.authorize.pageTitle" : "session.pageTitle"));
+  usePageTitle(t("session.pageTitle"));
   return children;
 }
 

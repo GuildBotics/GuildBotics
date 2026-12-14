@@ -167,7 +167,7 @@ func TestRealDeviceJobsRunInMicroVMsWithoutNetworkOrHostFiles(t *testing.T) {
 		_, err := runner.Run(ctx, runner.Options{Command: runner.Command{Kind: runner.Serve}, URL: w.URL, Token: token,
 			WorkDir: filepath.Join(dir, "work"), Config: config, RunnerHome: filepath.Join(dir, "runner"), Dir: dir,
 			Git: bt.GitPath(t), Log: slog.New(slog.NewTextHandler(logFile, &slog.HandlerOptions{Level: slog.LevelDebug})),
-			Stdout: logFile, Stderr: logFile}, w.URL, dir, nil)
+			Stdout: logFile, Stderr: logFile}, w.URL, dir)
 		served <- err
 	}()
 	runnerLog := func() string {

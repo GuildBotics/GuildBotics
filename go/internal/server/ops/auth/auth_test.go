@@ -1,7 +1,6 @@
 package auth
 
 import (
-	"crypto/sha256"
 	"encoding/json/v2"
 	"io/fs"
 	"net/http"
@@ -13,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/loopbackauth"
 	"guildbotics/go/internal/protocol"
 )
@@ -75,38 +73,6 @@ func openSession(t *testing.T, a *Auth) (cookie, csrf string) {
 	return cookie, csrf
 }
 
-func challenge(verifier string) string {
-	sum := sha256.Sum256([]byte(verifier))
-	return loopbackauth.B64(sum[:])
-}
-
-func queryValue(t *testing.T, raw, key string) string {
-	t.Helper()
-	u, err := base.ParseURL(raw)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, pair := range u.QueryPairs() {
-		if pair[0] == key {
-			return pair[1]
-		}
-	}
-	t.Fatalf("%s has no %s", raw, key)
-	return ""
-}
-
-func TestRunnerConsentRejectsInvalidDeviceIdentifiers(t *testing.T) {
-	t.Parallel()
-	a := open(t, t.TempDir(), time.Now)
-	for _, id := range []string{"", "not-a-device", "0123456789abcdef0123456789abcdef00", "../other-runner"} {
-		request := Authorization{Runner: &id, Client: "runner", RedirectURI: "http://127.0.0.1:54321/callback",
-			State: "fixture", CodeChallenge: strings.Repeat("a", 43)}
-		if _, ok := a.Authorize(request); ok {
-			t.Errorf("%q was consented to", id)
-		}
-	}
-}
-
 func TestSessionUseNeverRenewsItsThirtyDayExpiryAndExpiredCookiesAreRefused(t *testing.T) {
 	t.Parallel()
 	c := newClock()
@@ -139,83 +105,6 @@ func TestSessionUseNeverRenewsItsThirtyDayExpiryAndExpiredCookiesAreRefused(t *t
 	for _, method := range []string{"GET", "POST"} {
 		if denied := a.Authenticate(method, h, false); denied != Unauthorized {
 			t.Errorf("%s: %v", method, denied)
-		}
-	}
-}
-
-func TestAppConsentPKCEIsSingleUseBoundToRedirectAndRevokesThePreviousAppToken(t *testing.T) {
-	t.Parallel()
-	c := newClock()
-	data := t.TempDir()
-	a := open(t, data, c.Now)
-	verifier := strings.Repeat("a", 43)
-	const redirect = "http://127.0.0.1:54321/callback?own=value"
-	consentCode := func() string {
-		to, ok := a.Authorize(Authorization{Client: "test-app", RedirectURI: redirect, State: "state-1", CodeChallenge: challenge(verifier)})
-		if !ok {
-			t.Fatal("no consent")
-		}
-		if queryValue(t, to, "own") != "value" || queryValue(t, to, "state") != "state-1" {
-			t.Errorf("redirect %s", to)
-		}
-		return queryValue(t, to, "code")
-	}
-	exchange := func(code, uri, verifier string) (Issued, bool) {
-		issued, ok, err := a.AppToken(Exchange{code, uri, verifier})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return issued, ok
-	}
-	code := consentCode()
-	issued, ok := exchange(code, redirect, verifier)
-	if !ok || issued.Label != "app:test-app" {
-		t.Fatalf("issued %+v", issued)
-	}
-	if _, ok := exchange(code, redirect, verifier); ok {
-		t.Error("a code was spent twice")
-	}
-	if !a.knownToken(issued.Token, true) || a.knownToken(issued.Token, false) {
-		t.Error("an app token is known only where apps are allowed")
-	}
-	records, _ := os.ReadFile(filepath.Join(protocol.CredentialsDir(data, 8765), "auth.json"))
-	if strings.Contains(string(records), issued.Token) {
-		t.Error("the records hold a token")
-	}
-	moved := t.TempDir()
-	if err := CopyRegistrations(data, moved, 8765); err != nil {
-		t.Fatal(err)
-	}
-	restored := open(t, moved, c.Now)
-	if !restored.knownToken(issued.Token, true) || restored.knownToken(ownerToken(t, a), false) {
-		t.Fatal("expected only app access to survive transfer")
-	}
-	next, _ := exchange(consentCode(), redirect, verifier)
-	if !a.knownToken(next.Token, true) || a.knownToken(issued.Token, true) {
-		t.Error("a new app token did not replace the previous one")
-	}
-	for _, c := range [][2]string{{"http://127.0.0.1:54321/other", verifier}, {redirect, "wrong"}} {
-		code := consentCode()
-		if _, ok := exchange(code, c[0], c[1]); ok {
-			t.Errorf("exchanged with %v", c)
-		}
-		if _, ok := exchange(code, redirect, verifier); ok {
-			t.Error("a refused exchange left its code")
-		}
-	}
-	code = consentCode()
-	c.Advance(loopbackauth.CodeLifetime + time.Second)
-	if _, ok := exchange(code, redirect, verifier); ok {
-		t.Error("an expired code was exchanged")
-	}
-	for _, uri := range []string{
-		"https://example.com/callback",
-		"http://0.0.0.0:123/callback",
-		"http://127.0.0.1:123/callback?code=owned",
-		"http://127.0.0.1:123/callback?state=owned",
-	} {
-		if _, ok := a.Authorize(Authorization{Client: "test-app", RedirectURI: uri, State: "state", CodeChallenge: strings.Repeat("a", 43)}); ok {
-			t.Errorf("%s was consented to", uri)
 		}
 	}
 }
@@ -408,10 +297,10 @@ func TestRecordsThePythonVersionWroteAreReadAndKept(t *testing.T) {
 	if denied := a.Authenticate("GET", app, false); denied != Unauthorized {
 		t.Errorf("an app token on an owner route: %v", denied)
 	}
-	if denied := a.Authenticate("POST", app, true); denied != 0 {
+	if denied := a.Authenticate("POST", app, true); denied != Unauthorized {
 		t.Errorf("an app token where apps are allowed: %v", denied)
 	}
-	// A new owner token ends the sessions, and keeps the app's token.
+	// A new owner token ends the sessions, and discards unbound tokens.
 	if _, ok := a.SessionCSRF(headers("Cookie", a.CookieName()+"=cookie")); ok {
 		t.Error("a session survived the new owner token")
 	}
@@ -427,7 +316,7 @@ func TestRecordsThePythonVersionWroteAreReadAndKept(t *testing.T) {
 	if err := json.Unmarshal(text, &kept); err != nil {
 		t.Fatal(err)
 	}
-	if kept.Tokens["00112233445566ff"].Label != "app:Laptop" || len(kept.Tokens) != 2 {
+	if len(kept.Tokens) != 1 {
 		t.Errorf("kept %s", text)
 	}
 }

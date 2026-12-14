@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json/v2"
-	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -73,39 +72,15 @@ type standInRunner struct {
 
 func enroll(t *testing.T, s *branviltest.Server, name string) standInRunner {
 	t.Helper()
-	call := func(path string, body any) []byte {
-		data, err := json.Marshal(body)
-		if err != nil {
-			t.Fatal(err)
-		}
-		r, err := http.NewRequest("POST", s.URL+branvil.APIPrefix+path, bytes.NewReader(data))
-		if err != nil {
-			t.Fatal(err)
-		}
-		r.Header.Set("Authorization", "Bearer "+branviltest.OwnerToken)
-		r.Header.Set("Content-Type", "application/json")
-		response, err := http.DefaultClient.Do(r)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer response.Body.Close()
-		answer, err := io.ReadAll(response.Body)
-		if err != nil || response.StatusCode != http.StatusCreated {
-			t.Fatalf("POST %s: %d %s", path, response.StatusCode, answer)
-		}
-		return answer
+	token, err := s.Service.App.MachineRunner(name, "", name)
+	if err != nil {
+		t.Fatal(err)
 	}
-	call("/members", map[string]any{"name": name, "kind": "runner"})
+	name = "runner-" + name
 	if err := s.Service.App.SetRunnerMemberRuns(name, true); err != nil {
 		t.Fatal(err)
 	}
-	var issued struct {
-		Token string `json:"token"`
-	}
-	if err := json.Unmarshal(call("/members/"+name+"/tokens", map[string]any{"label": "runner"}), &issued); err != nil {
-		t.Fatal(err)
-	}
-	return standInRunner{t: t, base: s.URL + branvil.APIPrefix + "/runner", name: name, token: issued.Token}
+	return standInRunner{t: t, base: s.URL + branvil.APIPrefix + "/runner", name: name, token: token}
 }
 
 func (r standInRunner) do(method, path, lease string, body any) *http.Response {

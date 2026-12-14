@@ -366,16 +366,51 @@ func TestAgentGitCredentialLivesForOneRunAndOwnerRotationIsPerDevice(t *testing.
 	a1 := owner(w.Service.OwnerGitCredential(w.URL, "019691c2-8dc0-7654-8000-0000abc01234", "First"))
 	b := owner(w.Service.OwnerGitCredential(w.URL, "019691c2-8dc0-7654-8000-0000deadbeef", "Second"))
 	a2 := owner(w.Service.OwnerGitCredential(w.URL, "019691c2-8dc0-7654-8000-0000abc01234", "Renamed"))
-	member(*a1, http.StatusUnauthorized)
-	member(*b, http.StatusOK)
-	member(*a2, http.StatusOK)
+	fetch := func(c *base.GitCredential, want int) {
+		req, err := http.NewRequestWithContext(ctx, "GET", w.URL+"/git/acme/demo.git/info/refs?service=git-upload-pack", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.SetBasicAuth(c.Username(), c.Password())
+		if status, _ := w.Do(req); status != want {
+			t.Fatalf("fetch status %d want %d", status, want)
+		}
+	}
+	fetch(a1, http.StatusUnauthorized)
+	member(*a2, http.StatusUnauthorized)
+	fetch(b, http.StatusOK)
+	fetch(a2, http.StatusOK)
+	dir := t.TempDir()
+	git := func(args ...string) error {
+		_, err := branviltest.GitHTTP(t, dir, a2.Username(), a2.Password(), args...)
+		return err
+	}
+	if err := git("clone", "-q", w.URL+"/git/acme/demo.git", "."); err != nil {
+		t.Fatal(err)
+	}
+	if err := git("fetch", "origin", "main"); err != nil {
+		t.Fatal(err)
+	}
+	if err := git("push", "origin", "HEAD:refs/heads/device-write"); err == nil {
+		t.Fatal("device pushed")
+	}
+	for _, endpoint := range []struct{ method, path string }{{"GET", "info/refs?service=git-receive-pack"}, {"POST", "git-receive-pack"}} {
+		req, err := http.NewRequestWithContext(ctx, endpoint.method, w.URL+"/git/acme/demo.git/"+endpoint.path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.SetBasicAuth(a2.Username(), a2.Password())
+		if status, _ := w.Do(req); status != http.StatusForbidden {
+			t.Fatalf("push status %d", status)
+		}
+	}
 	if other := owner(w.Service.OwnerGitCredential("http://127.0.0.1:1", "019691c2-8dc0-7654-8000-0000abc01234", "First")); other != nil {
 		t.Fatal("foreign origin received owner credential")
 	}
 	left := cred(a.GitCredential(ctx))
 	w.Restart()
 	member(left, http.StatusUnauthorized)
-	member(*b, http.StatusOK)
+	fetch(b, http.StatusOK)
 }
 
 func TestAgentTicketPatrolFiltersMentionsAndRetainsAssignmentEvidence(t *testing.T) {

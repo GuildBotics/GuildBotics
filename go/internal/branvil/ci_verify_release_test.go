@@ -65,14 +65,14 @@ func TestOnlyTheOwnerReleasesAndReleaseTagsAreNeverPushed(t *testing.T) {
 			t.Fatalf("release %s: %v", sha, got)
 		}
 	}
-	owner := w.Want(201, "POST", "/members/alice/tokens", w.Owner, map[string]any{"label": "release-test"})
-	for _, user := range [][2]string{{"alice", owner.S("token")}, {"rowan", w.Rowan}} {
+	owner := w.FixtureToken("alice", "push")
+	for _, user := range [][2]string{{"alice", owner}, {"rowan", w.FixtureToken("rowan", "push")}} {
 		out, err := bt.GitHTTP(t, w.Work, user[0], user[1], "push", "-q", remote, "HEAD:refs/tags/release/by-hand")
 		if err == nil || !strings.Contains(out, "is a release tag") {
 			t.Fatalf("%s pushed a reserved tag: %s (%v)", user[0], out, err)
 		}
 	}
-	if out, err := bt.GitHTTP(t, w.Work, "rowan", w.Rowan, "push", "-q", remote, "HEAD:refs/tags/v1"); err != nil {
+	if out, err := bt.GitHTTP(t, w.Work, "rowan", w.FixtureToken("rowan", "push"), "push", "-q", remote, "HEAD:refs/tags/v1"); err != nil {
 		t.Fatalf("ordinary tag: %s (%v)", out, err)
 	}
 }
@@ -683,9 +683,9 @@ func TestReleaseViewKeepsOlderPrefixesAndFiltersTheFirstParentHistory(t *testing
 	if list := result.Items("releases"); !result.B("since_on_main") || len(list) != 1 || list[0].S("name") != "v-second" {
 		t.Fatalf("release history since %s: %v", base, result)
 	}
-	owner := w.Want(201, "POST", "/members/alice/tokens", w.Owner, map[string]any{"label": "release-test"})
+	owner := w.FixtureToken("alice", "push")
 	remote := w.URL + "/git/" + bt.Repo + ".git"
-	if out, err := bt.GitHTTP(t, w.Work, "alice", owner.S("token"), "push", "-q", remote, ":refs/tags/release/first"); err == nil ||
+	if out, err := bt.GitHTTP(t, w.Work, "alice", owner, "push", "-q", remote, ":refs/tags/release/first"); err == nil ||
 		!strings.Contains(out, "is a release tag") {
 		t.Fatalf("previous release prefix became writable: %s (%v)", out, err)
 	}

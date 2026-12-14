@@ -5,6 +5,28 @@ import type { MessageKey } from "./en";
 import ciMessages from "../../../../guildbotics/templates/locales/integrations/branvil/ci.json";
 
 export const ja: Record<MessageKey, string> = {
+  "machines.title": "接続するマシン",
+  "machines.check": "新しいマシンで join を実行し、ホスト鍵の指紋と承認コードを見比べてください。",
+  "machines.fingerprint": "Hub のホスト鍵の指紋",
+  "machines.pending": "承認待ち",
+  "machines.registered": "登録済みのマシン",
+  "machines.none": "該当するマシンはありません。",
+  "machines.owner": "オーナー",
+  "machines.member": "メンバー",
+  "machines.runner": "ランナー",
+  "machines.ownerHelp": "GuildBotics の画面を操作できる",
+  "machines.memberHelp": "対話モードでエージェントを呼び出せる",
+  "machines.runnerHelp": "隔離環境（メンバーの run と CI）を動かせる",
+  "machines.warning": "このマシンのエージェントはオーナーとして動けます。",
+  "machines.approve": "承認",
+  "machines.reject": "拒否",
+  "machines.disconnect": "切り離す",
+  "machines.resume": "再開",
+  "machines.seen": "最後の接続",
+  "machines.paused": "退避時刻 {{time}}。その後に切り離したマシンは再開せず、切り離してください。",
+  "machines.confirm":
+    "{{name}} を切り離すと元に戻せません。通常はマシンで leave を実行してください。オフラインのマシンは leave まで接続を再試行します。残ったデータは leave で片付け、再接続は join からやり直してください。",
+  "machines.rejoin": "以前のランナーはランナーの役割で参加し直してください。",
   "verification.verified": "確認済み",
   "verification.verifying": "確認中",
   "ticket.repair": "修復",
@@ -582,6 +604,8 @@ export const ja: Record<MessageKey, string> = {
   "member.kind.runner": "ランナー",
 
   "token.title": "トークン",
+  "token.permissions":
+    "汎用トークンはマシンにひも付かず、API と Git の読み取りに使えます。push には guildbotics member git を使ってください。",
   "token.none": "トークンはありません。",
   "token.unnamed": "名前のないトークン",
   "token.label": "ラベル",
@@ -825,8 +849,6 @@ export const ja: Record<MessageKey, string> = {
   "ci.settings.diagnosticOutput": "診断出力",
   "ci.settings.editNetwork": "リポジトリの CI 設定",
   "ci.settings.editNetworkFor": "{{repo}} の CI 設定",
-  "ci.settings.tokensHelp":
-    "このランナーのトークンを管理します。ランナーを削除すると、トークンも失効します。",
   "ci.settings.editRunner": "{{name}} を編集",
   "ci.settings.runnerConfiguration": "{{name}} の設定",
   "ci.settings.ciSwitch": "CI",

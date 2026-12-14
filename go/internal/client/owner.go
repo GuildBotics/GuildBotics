@@ -125,6 +125,11 @@ func (c *OwnerClient) get(ctx context.Context, path string, value any) error {
 	return json.UnmarshalRead(io.LimitReader(res.Body, 1<<20), value)
 }
 
+// MachineRevoked stops a service even when authorization fails during the update check.
+type MachineRevoked struct{ message string }
+
+func (e *MachineRevoked) Error() string { return e.message }
+
 func (c *OwnerClient) health(ctx context.Context, value any) error {
 	ctx, cancel := context.WithTimeout(ctx, requestTimeout)
 	defer cancel()
@@ -139,6 +144,9 @@ func (c *OwnerClient) health(ctx context.Context, value any) error {
 		return failed(err)
 	}
 	defer res.Body.Close()
+	if res.StatusCode == http.StatusUnauthorized && strings.HasSuffix(c.origin, "/api/v1/runner") {
+		return &MachineRevoked{base.T(c.language, "cli.server.machine_revoked")}
+	}
 	if err := checked(res); err != nil {
 		reason := res.Status
 		if err.Error() != "HTTP "+res.Status {

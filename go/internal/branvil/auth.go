@@ -14,7 +14,11 @@ import (
 // compared in constant time), the host's owner credentials, and the checks of
 // what a member's kind may do.
 
-const tokenPrefix = "bvt_"
+const (
+	tokenPrefix   = "bvt_"
+	gitWriteScope = "push-"
+	runnerScope   = "runner-"
+)
 
 // Host is the embedding host's authentication. Its owner is Branvil's
 // owner: the host's owner Bearer token and its browser session both identify
@@ -26,6 +30,8 @@ type Host interface {
 	CheckSession(cookie string, csrf *string) (string, error)
 	// OwnerToken is whether token is the host owner's Bearer token.
 	OwnerToken(token string) bool
+	MachineAllowed(generation string, runner bool) bool
+	MachineRunners() map[string]string
 	// RunnerClient answers the host's client release for target to a
 	// runner: the manifest, or with binary the executable.
 	RunnerClient(w http.ResponseWriter, r *http.Request, target string, binary bool)
@@ -75,7 +81,12 @@ func (c *caller) requireSelfOrOwner(name string) error {
 // issueToken creates a token for a member inside a write transaction and
 // returns the stored record and the token text (shown once).
 func issueToken(w *store.Writer, member, label string) (*Token, string, error) {
-	id := strings.ToLower(newULID().String())
+	return issueScopedToken(w, member, label, "")
+}
+
+// Scope is part of the indexed ID, so changing it invalidates a credential.
+func issueScopedToken(w *store.Writer, member, label, scope string) (*Token, string, error) {
+	id := scope + strings.ToLower(newULID().String())
 	secret := loopbackauth.RandomSecret(32)
 	token := &Token{
 		ID: "tok_" + id, Member: fold(member), Label: label,
@@ -172,12 +183,15 @@ func checkToken(r *store.Reader, text string) (*Member, *Token, error) {
 	if err != nil || !found {
 		return nil, nil, err
 	}
+	if member.Kind == MemberRunner && !strings.HasPrefix(token.ID, "tok_"+runnerScope) {
+		return nil, nil, nil
+	}
 	return &member, &token, nil
 }
 
 // authenticateToken authenticates a token and records its use (at most
 // once a minute).
-func (a *App) authenticateToken(text string) (*Member, error) {
+func (a *App) authenticateFor(text string, allowGitRead bool) (*Member, error) {
 	var member *Member
 	var token *Token
 	err := a.Store.Read(func(r *store.Reader) (err error) {
@@ -187,8 +201,22 @@ func (a *App) authenticateToken(text string) (*Member, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Retire unbound device credentials. Only fetch and the credential helper
+	// identity check accept the read-only kind.
 	if member == nil {
 		return nil, errUnauthorized()
+	}
+	if strings.HasPrefix(token.ID, "tok_"+gitReadScope) {
+		if !allowGitRead {
+			return nil, errUnauthorized()
+		}
+	} else if member.Kind == MemberOwner && strings.HasPrefix(token.Label, deviceGitPrefix) {
+		return nil, errUnauthorized()
+	}
+	if generation, _, bound := strings.Cut(strings.TrimPrefix(strings.TrimPrefix(token.ID, "tok_"+gitReadScope), "tok_"+runnerScope), "."); bound {
+		if a.host == nil || !a.host.MachineAllowed(generation, member.Kind == MemberRunner) {
+			return nil, errUnauthorized()
+		}
 	}
 	if a.touchToken(token.ID) {
 		// Bookkeeping only: the request does not wait behind other writers
@@ -230,7 +258,7 @@ func (a *App) authenticate(req *http.Request) (*caller, error) {
 			m, err := a.readOwner()
 			return &caller{m}, err
 		}
-		m, err := a.authenticateToken(token)
+		m, err := a.authenticateFor(token, req.Method == http.MethodGet && req.URL.Path == APIPrefix+"/me")
 		if err != nil {
 			return nil, err
 		}
@@ -273,4 +301,11 @@ func (a *App) hostSession(req *http.Request) (*Member, string, error) {
 	}
 	m, err := a.readOwner()
 	return m, value, err
+}
+
+func machineScope(scope, generation string) string {
+	if generation == "" {
+		return scope
+	}
+	return scope + generation + "."
 }

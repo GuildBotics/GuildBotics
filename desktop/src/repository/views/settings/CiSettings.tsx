@@ -2,7 +2,6 @@ import {
   Button,
   Card,
   Group,
-  Modal,
   NumberInput,
   SimpleGrid,
   Stack,
@@ -25,16 +24,15 @@ import {
   type Tone,
 } from "../../components/common";
 import { ActivityIndicator } from "../../../ui/ActivityIndicator";
-import { useConfirmation } from "../../components/Confirmation";
+
 import { Header } from "../../../ui/Header";
 import { useT, type MessageKey } from "../../i18n";
 import { resourceShortfallText } from "../../i18n/resourceShortfall";
-import { useCiChange, useCiSettings, useMembers, useRunnerLabel } from "../../query/hooks";
+import { useCiSettings, useMembers, useRunnerLabel } from "../../query/hooks";
 import { keys } from "../../query/keys";
 import { Link } from "../../router/Router";
 import { href } from "../../router/routes";
 import { IMAGE_SECTION_ID } from "../../../setup/EnvironmentImages";
-import { Tokens } from "./MemberAccount";
 
 const CONNECTION_TONE: Record<CiRunner["connection"], Tone> = {
   online: "neutral",
@@ -187,7 +185,7 @@ function RunnerList({ runner }: { runner: Settings["runner"] }) {
   const t = useT();
   const label = useRunnerLabel();
   const [editing, setEditing] = useState<string | null>(null);
-  const [adding, setAdding] = useState(false);
+
   const [saving, setSaving] = useState(false);
   if (editing !== null && !runner.runners.some((row) => row.name === editing)) {
     setEditing(null);
@@ -218,11 +216,7 @@ function RunnerList({ runner }: { runner: Settings["runner"] }) {
   return (
     <Section
       title={t("ci.settings.runner")}
-      action={
-        <Button size="xs" variant="default" onClick={() => setAdding(true)}>
-          {t("ci.settings.addRunner")}
-        </Button>
-      }
+      action={<Link to={href.settings("machines")}>{t("machines.title")}</Link>}
     >
       <Stack gap="md">
         <Group gap="xs">
@@ -237,6 +231,9 @@ function RunnerList({ runner }: { runner: Settings["runner"] }) {
             {description}
           </Text>
         </Group>
+        <Text size="sm" c="dimmed">
+          {t("machines.rejoin")}
+        </Text>
         {runner.runners.length === 0 ? (
           <div className="empty-row">{t("ci.settings.noRunners")}</div>
         ) : (
@@ -279,30 +276,6 @@ function RunnerList({ runner }: { runner: Settings["runner"] }) {
           </Stack>
         )}
       </Stack>
-      <Modal
-        opened={adding}
-        onClose={() => setAdding(false)}
-        title={t("ci.settings.addRunner")}
-        closeButtonProps={{ "aria-label": t("common.close") }}
-        centered
-      >
-        <Stack component="ol" gap="sm" ps="lg" my={0}>
-          <Text component="li" size="sm">
-            {t("ci.settings.hostKey")} <code>{t("ci.settings.hostKeyCommand")}</code>{" "}
-            {t("ci.settings.hostKeyAccept")}
-          </Text>
-          <Text component="li" size="sm">
-            {t("ci.settings.forwarding")} <code>{t("ci.settings.forwardingCommand")}</code>{" "}
-            {t("ci.settings.forwardingAgent")} {t("ci.settings.forwardingWindows")}
-          </Text>
-          <Text component="li" size="sm">
-            {t("ci.settings.joinCommand")} <code>guildbotics runner join</code>
-          </Text>
-          <Text component="li" size="sm">
-            {t("ci.settings.joinApproval")}
-          </Text>
-        </Stack>
-      </Modal>
     </Section>
   );
 }
@@ -443,7 +416,7 @@ function RunnerEditor({
   onSaving: (saving: boolean) => void;
 }) {
   const t = useT();
-  const { ask, dialog } = useConfirmation();
+
   const label = useRunnerLabel();
   const members = useMembers();
   const client = useQueryClient();
@@ -497,8 +470,8 @@ function RunnerEditor({
     onMutate: () => onSaving(true),
     onSettled: () => onSaving(false),
   });
-  const remove = useCiChange(api.admin.deleteRunner);
-  const pending = save.isPending || remove.isPending;
+
+  const pending = save.isPending;
   function edit(change: RunnerDraft) {
     save.reset();
     setDraft({ ...draft, ...change });
@@ -514,7 +487,6 @@ function RunnerEditor({
       aria-label={title}
       style={{ overflow: "visible" }}
     >
-      {dialog}
       <div className="setting-editor-header">
         <Header
           order={4}
@@ -617,31 +589,6 @@ function RunnerEditor({
             </section>
           </Stack>
         </form>
-        <section aria-label={t("token.title")}>
-          <Header order={5} title={t("token.title")} description={t("ci.settings.tokensHelp")} />
-          <Tokens name={name} />
-        </section>
-        <div>
-          <Button
-            size="xs"
-            variant="default"
-            color="danger"
-            loading={remove.isPending}
-            disabled={pending}
-            aria-label={t("ci.settings.deleteRunnerLabel", { name: label(name, true) })}
-            onClick={() =>
-              ask({
-                label: t("ci.settings.deleteRunner"),
-                message: t("ci.settings.confirmDeleteRunner", { name: label(name, true) }),
-                onConfirm: () => remove.mutate(name),
-                danger: true,
-              })
-            }
-          >
-            {t("ci.settings.deleteRunner")}
-          </Button>
-          {remove.isError && <ErrorMessage error={remove.error} />}
-        </div>
       </Stack>
     </Card>
   );

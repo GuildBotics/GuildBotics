@@ -1008,6 +1008,7 @@ function SetupSectionNav({
     core("environment", Cpu),
     core("integrations", Plug),
     core("members", Users),
+    repo("machines", repoT("machines.title"), Monitor),
     repo("ci", repoT("ci.settings.title"), CheckCircle2),
     repo("notifications", repoT("settings.notifications"), Bell),
     core("device", Monitor),

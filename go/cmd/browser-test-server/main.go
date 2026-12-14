@@ -101,6 +101,11 @@ func controls(ready chan *branvil.App) {
 	}
 	text := func(request map[string]any, key string) string { value, _ := request[key].(string); return value }
 	actions := map[string]func(request map[string]any) error{
+		"seed-git": func(request map[string]any) error {
+			return on(func(app *branvil.App) error {
+				return app.FixtureToken(text(request, "owner"), "push", text(request, "id"), text(request, "secret"))
+			})
+		},
 		// check queues the commit's single CI job anew and, with a
 		// conclusion, finishes it without a runner.
 		"check": func(request map[string]any) error {

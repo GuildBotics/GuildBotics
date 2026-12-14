@@ -1,13 +1,12 @@
 package server
 
 import (
-	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json/v2"
 	"errors"
 	"maps"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"strings"
 	"testing"
@@ -15,7 +14,6 @@ import (
 
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/branvil"
-	"guildbotics/go/internal/loopbackauth"
 	"guildbotics/go/internal/protocol"
 	"guildbotics/go/internal/server/ops/auth"
 	"guildbotics/go/internal/server/ops/clientrelease"
@@ -98,20 +96,19 @@ func TestBranvilUsesOnlyTheLiveOwnerCookieItsCSRFAndTheOwnerFileToken(t *testing
 	if !host.OwnerToken(strings.TrimSpace(string(owner))) {
 		t.Error("the owner file's token was refused")
 	}
-	verifier := strings.Repeat("v", 43)
-	sum := sha256.Sum256([]byte(verifier))
-	const redirect = "http://127.0.0.1:54321/callback"
-	to, ok := credentials.Authorize(auth.Authorization{Client: "test-app", RedirectURI: redirect, State: "s",
-		CodeChallenge: loopbackauth.B64(sum[:])})
-	parsed, err := url.Parse(to)
-	if !ok || err != nil {
-		t.Fatalf("no consent: %s %v", to, err)
+	key := base64.StdEncoding.EncodeToString([]byte("\x00\x00\x00\x0bssh-ed25519\x00\x00\x00\x20" + strings.Repeat("x", 32)))
+	code, r, err := credentials.Apply(key, "test-app")
+	if err != nil {
+		t.Fatal(err)
 	}
-	app, ok, err := credentials.AppToken(auth.Exchange{Code: parsed.Query().Get("code"), RedirectURI: redirect, CodeVerifier: verifier})
-	if !ok || err != nil {
-		t.Fatalf("no app token: %v", err)
+	if err := credentials.Decide(code, []auth.Role{auth.Member}); err != nil {
+		t.Fatal(err)
 	}
-	for _, refused := range []string{app.Token, "", "gbt_unknown_token"} {
+	_, app, err := credentials.Redeem(<-r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, refused := range []string{app, "", "gbt_unknown_token"} {
 		if host.OwnerToken(refused) {
 			t.Errorf("Branvil took %q as the owner", refused)
 		}

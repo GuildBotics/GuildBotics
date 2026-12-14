@@ -234,3 +234,26 @@ func TestFirstExecutableOnPathIsReportedOnlyWhenItShadowsManaged(t *testing.T) {
 		}
 	}
 }
+
+func TestLeaveClearsMachineKeysAndRunnerCacheOffline(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Scheduled tasks are exercised by the Windows script tests")
+	}
+	env := basetest.NewEnv(t)
+	root := filepath.Join(env.Home, ".guildbotics")
+	env = env.With("GUILDBOTICS_HOME", root, "GUILDBOTICS_SERVER_PORT", "7878")
+	cache := filepath.Join(root, "runner")
+	if err := os.MkdirAll(cache, 0700); err != nil {
+		t.Fatal(err)
+	}
+	var removed []string
+	m := Machine{Env: Environment{Lookup: func(k string) (string, bool) { v, ok := env.Vars[k]; return v, ok }}, Keychain: func(service, account string) keychain.Item {
+		return cleanupKeychainItem{remove: func() error { removed = append(removed, service); return nil }}
+	}}
+	if err := Leave(t.Context(), m); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(cache); !os.IsNotExist(err) || !slices.Equal(removed, []string{serverService, gitKeychain}) {
+		t.Fatal("incomplete cleanup")
+	}
+}

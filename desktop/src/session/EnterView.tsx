@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { ApiRequestError, enterSession } from "../api/client";
-import { samePagePath, takeReturn } from "./entryPages";
+import { samePagePath } from "./entryPages";
 import { Connecting, NoSessionGuide } from "./Guidance";
 import { replacePage } from "./pageNavigation";
 
@@ -26,9 +26,7 @@ export function EnterView() {
     queryKey: ["enter", code],
     queryFn: async () => {
       await enterSession(code);
-      const pending = takeReturn();
-      const explicit = next !== null && next !== "/";
-      replacePage(explicit ? next : (pending ?? next ?? "/"));
+      replacePage(next ?? "/");
       return true;
     },
     enabled: code !== "",

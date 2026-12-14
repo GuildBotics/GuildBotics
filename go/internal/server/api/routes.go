@@ -3,9 +3,11 @@ package api
 import (
 	"net/http"
 	"slices"
+	"strings"
 
 	"guildbotics/go/internal/loopbackauth"
 	"guildbotics/go/internal/protocol"
+	"guildbotics/go/internal/server/ops/auth"
 	"guildbotics/go/internal/server/ops/commands"
 	"guildbotics/go/internal/setup"
 )
@@ -29,6 +31,9 @@ type route struct {
 // routes is the API's one table, which registers and lists its routes.
 func (a *API) routes() []route {
 	return []route{
+		{Route: loopbackauth.Route{Method: "GET", Path: "/machines", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.machines)}},
+		{Route: loopbackauth.Route{Method: "POST", Path: "/machines", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.machines)}},
+		{Route: loopbackauth.Route{Method: "POST", Path: "/machines/exchange", Auth: loopbackauth.Public, Handler: http.HandlerFunc(a.machineExchange)}, limit: 1024},
 		{Route: loopbackauth.Route{Method: "GET", Path: "/runtime/debug", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.runtimeDebug)}},
 		{Route: loopbackauth.Route{Method: "PUT", Path: "/runtime/debug", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.runtimeDebug)}},
 		{Route: loopbackauth.Route{Method: "GET", Path: "/ticket-timeline", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.ticketTimeline)}},
@@ -83,24 +88,22 @@ func (a *API) routes() []route {
 		{Route: loopbackauth.Route{Method: "POST", Path: "/scheduler/start", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.schedulerStart)}, stopping: true},
 		{Route: loopbackauth.Route{Method: "POST", Path: "/scheduler/stop", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.schedulerStop)}},
 		{Route: loopbackauth.Route{Method: "GET", Path: "/service/member-ticket-load", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.memberTicketLoad)}},
-		{Route: loopbackauth.Route{Method: "POST", Path: "/member/run", Auth: loopbackauth.OwnerOrConsent, Handler: http.HandlerFunc(a.memberRun)}, limit: protocol.MaxMemberRequest + protocol.MaxMemberBundle + 1},
-		{Route: loopbackauth.Route{Method: "POST", Path: "/member/git", Auth: loopbackauth.OwnerOrConsent, Handler: http.HandlerFunc(a.memberGit)}, limit: protocol.MaxMemberRequest + protocol.MaxMemberBundle + 1},
-		{Route: loopbackauth.Route{Method: "POST", Path: "/member/plan", Auth: loopbackauth.OwnerOrConsent, Handler: http.HandlerFunc(a.memberPlan)}, limit: protocol.MaxMemberRequest + 1},
-		{Route: loopbackauth.Route{Method: "POST", Path: "/git-credentials", Auth: loopbackauth.OwnerOrConsent, Handler: http.HandlerFunc(a.gitCredentials)}},
-		{Route: loopbackauth.Route{Method: "GET", Path: "/member/redaction-keys", Auth: loopbackauth.OwnerOrConsent, Handler: http.HandlerFunc(a.memberRedactionKeys)}},
-		{Route: loopbackauth.Route{Method: "GET", Path: "/health", Auth: loopbackauth.OwnerOrConsent, Handler: http.HandlerFunc(a.health)}},
-		{Route: loopbackauth.Route{Method: "GET", Path: "/clients/{target}", Auth: loopbackauth.OwnerOrConsent, Handler: http.HandlerFunc(a.clientManifest)}},
-		{Route: loopbackauth.Route{Method: "GET", Path: "/clients/{target}/binary", Auth: loopbackauth.OwnerOrConsent, Handler: http.HandlerFunc(a.clientBinary)}},
+		{Route: loopbackauth.Route{Method: "POST", Path: "/member/run", Auth: loopbackauth.MachineMember, Handler: http.HandlerFunc(a.memberRun)}, limit: protocol.MaxMemberRequest + protocol.MaxMemberBundle + 1},
+		{Route: loopbackauth.Route{Method: "POST", Path: "/member/git", Auth: loopbackauth.MachineMember, Handler: http.HandlerFunc(a.memberGit)}, limit: protocol.MaxMemberRequest + protocol.MaxMemberBundle + 1},
+		{Route: loopbackauth.Route{Method: "POST", Path: "/member/plan", Auth: loopbackauth.MachineMember, Handler: http.HandlerFunc(a.memberPlan)}, limit: protocol.MaxMemberRequest + 1},
+		{Route: loopbackauth.Route{Method: "POST", Path: "/git-credentials", Auth: loopbackauth.OwnerOrMember, Handler: http.HandlerFunc(a.gitCredentials)}},
+		{Route: loopbackauth.Route{Method: "GET", Path: "/member/redaction-keys", Auth: loopbackauth.MachineMember, Handler: http.HandlerFunc(a.memberRedactionKeys)}},
+		{Route: loopbackauth.Route{Method: "GET", Path: "/health", Auth: loopbackauth.AnyMachine, Handler: http.HandlerFunc(a.health)}},
+		{Route: loopbackauth.Route{Method: "GET", Path: "/clients/{target}", Auth: loopbackauth.AnyMachine, Handler: http.HandlerFunc(a.clientManifest)}},
+		{Route: loopbackauth.Route{Method: "GET", Path: "/clients/{target}/binary", Auth: loopbackauth.AnyMachine, Handler: http.HandlerFunc(a.clientBinary)}},
 		{Route: loopbackauth.Route{Method: "POST", Path: "/shutdown", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.shutdown)}},
-		{Route: loopbackauth.Route{Method: "POST", Path: "/apps/authorizations", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.authorizeApp)}},
 		{Route: loopbackauth.Route{Method: "GET", Path: "/session", Auth: loopbackauth.Session, Handler: http.HandlerFunc(a.session)}},
 		// A client asks before trusting the port enough to send its token.
 		{Route: loopbackauth.Route{Method: "POST", Path: "/local-api/proof", Auth: loopbackauth.Public, Handler: http.HandlerFunc(a.proof)}},
 		// The entry code is the credential; a browser holds nothing else yet.
 		{Route: loopbackauth.Route{Method: "POST", Path: "/session", Auth: loopbackauth.Public, Handler: http.HandlerFunc(a.startSession)}},
-		{Route: loopbackauth.Route{Method: "POST", Path: "/apps/token", Auth: loopbackauth.Public, Handler: http.HandlerFunc(a.appToken)}},
-		{Route: loopbackauth.Route{Method: "POST", Path: "/session/links", Auth: loopbackauth.OwnerOrConsent, Handler: http.HandlerFunc(a.entryLink)}},
-		{Route: loopbackauth.Route{Method: "POST", Path: "/commands/run", Auth: loopbackauth.OwnerOrConsent, Handler: http.HandlerFunc(a.runCommand)},
+		{Route: loopbackauth.Route{Method: "POST", Path: "/session/links", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.entryLink)}},
+		{Route: loopbackauth.Route{Method: "POST", Path: "/commands/run", Auth: loopbackauth.OwnerOrMember, Handler: http.HandlerFunc(a.runCommand)},
 			stopping: true, limit: 32 << 20},
 		{Route: loopbackauth.Route{Method: "GET", Path: "/commands/options", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.commandOptions)}},
 		{Route: loopbackauth.Route{Method: "GET", Path: "/commands/routine-options", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.routineOptions)}},
@@ -112,8 +115,8 @@ func (a *API) routes() []route {
 		{Route: loopbackauth.Route{Method: "PUT", Path: "/commands/files/{id}", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.updateCommandFile)}, limit: fileRequestLimit},
 		{Route: loopbackauth.Route{Method: "DELETE", Path: "/commands/files/{id}", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.deleteCommandFile)}},
 		{Route: loopbackauth.Route{Method: "POST", Path: "/commands/author/apply", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.applyCommandChanges)}, limit: 10 * fileRequestLimit},
-		{Route: loopbackauth.Route{Method: "GET", Path: "/commands/runs/{id}", Auth: loopbackauth.OwnerOrConsent, Handler: http.HandlerFunc(a.runResult)}},
-		{Route: loopbackauth.Route{Method: "POST", Path: "/commands/runs/{id}/cancel", Auth: loopbackauth.OwnerOrConsent, Handler: http.HandlerFunc(a.cancelRun)}},
+		{Route: loopbackauth.Route{Method: "GET", Path: "/commands/runs/{id}", Auth: loopbackauth.OwnerOrMember, Handler: http.HandlerFunc(a.runResult)}},
+		{Route: loopbackauth.Route{Method: "POST", Path: "/commands/runs/{id}/cancel", Auth: loopbackauth.OwnerOrMember, Handler: http.HandlerFunc(a.cancelRun)}},
 		{Route: loopbackauth.Route{Method: "POST", Path: "/commands/input-files", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.uploadInput)},
 			limit: commands.InputFileRequestLimit},
 		{Route: loopbackauth.Route{Method: "GET", Path: "/config/intelligences", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.readIntelligence)}},
@@ -190,8 +193,35 @@ func (a *API) admit(r route) func(loopbackauth.Route, http.Handler) http.Handler
 					deny(w, req, denied)
 					return
 				}
-			case loopbackauth.OwnerSession, loopbackauth.OwnerOrConsent:
-				if denied := a.auth.Authenticate(req.Method, req.Header, lr.Auth == loopbackauth.OwnerOrConsent); denied != 0 {
+			case loopbackauth.OwnerSession, loopbackauth.OwnerOrMember, loopbackauth.MachineMember, loopbackauth.AnyMachine:
+				if strings.HasPrefix(lr.Path, "/clients/") && a.auth.Download(req.Header.Get("X-GuildBotics-Join")) {
+					break
+				}
+				if generation := a.auth.MachineGeneration(req.Header); generation != "" {
+					roles := []auth.Role{auth.Owner}
+					switch lr.Auth {
+					case loopbackauth.MachineMember:
+						roles = []auth.Role{auth.Member}
+					case loopbackauth.OwnerOrMember:
+						roles = append(roles, auth.Member)
+					case loopbackauth.AnyMachine:
+						roles = append(roles, auth.Member, auth.Runner)
+					}
+					if !a.auth.Allows(generation, roles...) {
+						key := "cli.server.machine_role"
+						if !a.auth.Allows(generation, auth.Owner, auth.Member, auth.Runner) {
+							key = "cli.server.machine_revoked"
+						}
+						refuse(w, req, &commands.Refusal{Status: http.StatusUnauthorized, Code: "machine_revoked", Key: key})
+						return
+					}
+					break
+				}
+				if lr.Auth == loopbackauth.MachineMember && len(req.Header.Values("Authorization")) == 0 && !a.auth.BrowserRole(req.Header, auth.Member) {
+					deny(w, req, auth.Unauthorized)
+					return
+				}
+				if denied := a.auth.Authenticate(req.Method, req.Header, false); denied != 0 {
 					deny(w, req, denied)
 					return
 				}

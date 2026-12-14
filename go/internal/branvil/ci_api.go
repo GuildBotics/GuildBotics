@@ -478,7 +478,7 @@ func runnerBody[T any](r *request) (T, error) {
 
 func requireRunner(c *caller) error {
 	if c.member.Kind != MemberRunner {
-		return errForbidden("The runner API needs a token of a runner member (`guildbotics runner register`).")
+		return errForbidden("The runner API needs a token of a runner member.")
 	}
 	return nil
 }

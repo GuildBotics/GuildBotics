@@ -142,7 +142,7 @@ export function MemberAccount({
         </Stack>
       </div>
       <div>
-        <Header order={4} title={t("token.title")} />
+        <Header order={4} title={t("token.title")} description={t("token.permissions")} />
         <Tokens name={member.name} />
       </div>
     </Stack>
@@ -465,8 +465,8 @@ function AccountRow({
   );
 }
 
-/** A member's tokens (a runner's on Settings → CI): issued once, listed, revoked. */
-export function Tokens({ name }: { name: string }) {
+/** A member's tokens: issued once, listed, revoked. */
+function Tokens({ name }: { name: string }) {
   const t = useT();
   const { ask, dialog } = useConfirmation();
   const client = useQueryClient();

@@ -1,7 +1,6 @@
 package runner
 
 import (
-	"bytes"
 	"context"
 	"encoding/json/v2"
 	"errors"
@@ -26,23 +25,15 @@ type CommandKind uint8
 const (
 	// Serve claims and runs work until the runner stops.
 	Serve CommandKind = iota
-	// Join joins this machine as a runner through the owner consent screen;
-	// only the GuildBotics client does.
-	Join
-	// Register creates a runner member and prints its token once (needs the
-	// owner's token).
-	Register
 	// Pull pulls an image into the runner's image cache (jobs never pull).
 	Pull
 	// Doctor shows the runtime home and whether the executor is ready.
 	Doctor
 )
 
-// Command is the runner's command: Name is the member Register creates,
 // Image the reference by tag Pull pulls.
 type Command struct {
 	Kind  CommandKind
-	Name  string
 	Image string
 }
 
@@ -170,21 +161,20 @@ func (s *Settings) microsandbox(ctx context.Context, runner string) (*executor.M
 // api is the runner API, which needs the runner's token.
 func (s *Settings) api() (*API, error) {
 	if s.Token == "" {
-		return nil, errors.New("a runner token is needed: pass --token or set GUILDBOTICS_RUNNER_TOKEN (`guildbotics runner register`)")
+		return nil, errors.New("a runner token is needed: pass --token or set GUILDBOTICS_RUNNER_TOKEN")
 	}
 	return NewAPI(s.URL, s.Token, s.Transport), nil
 }
 
 // Run runs the runner command of o: url and dataDir are the server's on
-// this machine, used when o names none, and ownerToken gives the owner's
-// token for Register. Returns the exit code.
-func Run(ctx context.Context, o Options, url, dataDir string, ownerToken func(context.Context) (string, error)) (int, error) {
-	return Configured(ctx, o, url, dataDir, ownerToken, nil)
+// this machine, used when o names none.
+func Run(ctx context.Context, o Options, url, dataDir string) (int, error) {
+	return Configured(ctx, o, url, dataDir, nil)
 }
 
 // Configured is Run, letting configure (when set) install the client's
 // runtime and attach a member worker using the same runtime home as CI.
-func Configured(ctx context.Context, o Options, url, dataDir string, ownerToken func(context.Context) (string, error),
+func Configured(ctx context.Context, o Options, url, dataDir string,
 	configure func(context.Context, *Settings) error) (int, error) {
 	if o.DataDir != "" {
 		dataDir = o.DataDir
@@ -211,13 +201,6 @@ func Configured(ctx context.Context, o Options, url, dataDir string, ownerToken 
 		}
 	}
 	switch o.Command.Kind {
-	case Join:
-		err = message("Join requires the GuildBotics client")
-	case Register:
-		var token string
-		if token, err = ownerToken(ctx); err == nil {
-			err = RegisterMember(ctx, settings.URL, token, o.Command.Name, o.Transport, o.Stdout)
-		}
 	case Pull:
 		err = PullImage(ctx, settings, o.Command.Image, o.Stderr)
 	case Doctor:
@@ -241,55 +224,6 @@ func errorMessage(body []byte) (string, bool) {
 	_ = json.Unmarshal(body, &reply)
 	message, ok := reply.Error.Message.(string)
 	return message, ok
-}
-
-// RegisterMember creates the runner member name at the server at url and
-// prints its token once to stdout.
-func RegisterMember(ctx context.Context, url, ownerToken, name string, transport http.RoundTripper, stdout io.Writer) error {
-	client := newClient(transport)
-	call := func(path string, body any) (*http.Response, []byte, error) {
-		data, err := json.Marshal(body)
-		if err != nil {
-			return nil, nil, err
-		}
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, url+"/api/v1"+path, bytes.NewReader(data))
-		if err != nil {
-			return nil, nil, err
-		}
-		req.Header.Set("Authorization", "Bearer "+ownerToken)
-		req.Header.Set("Content-Type", "application/json")
-		resp, err := client.Do(req)
-		if err != nil {
-			return nil, nil, withoutURL(err)
-		}
-		defer resp.Body.Close()
-		reply, _ := io.ReadAll(resp.Body)
-		return resp, reply, nil
-	}
-	resp, reply, err := call("/members", map[string]string{"name": name, "kind": "runner"})
-	if err != nil {
-		return fmt.Errorf("the server is not reachable at %s: %w", url, err)
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		message, ok := errorMessage(reply)
-		if !ok {
-			message = "failed"
-		}
-		return fmt.Errorf("creating runner member %s: %s", name, message)
-	}
-	if _, reply, err = call("/members/"+ci.EncodeSegment(name)+"/tokens", map[string]string{"label": "runner"}); err != nil {
-		return err
-	}
-	var created map[string]any
-	if err := json.Unmarshal(reply, &created); err != nil {
-		return base.ResponseDecodeError("", "Hub runner registration", err)
-	}
-	token, ok := created["token"].(string)
-	if !ok {
-		return errors.New("the service did not return a token")
-	}
-	_, err = fmt.Fprintln(stdout, token)
-	return err
 }
 
 // PullImage pulls image, a reference by tag, into the runner's image cache,
@@ -348,7 +282,7 @@ func ServeClaims(ctx context.Context, s *Settings) error {
 	fields, _ := me.(map[string]any)
 	if kind := fields["kind"]; kind != "runner" {
 		shown, _ := base.CompactJSON(kind)
-		return fmt.Errorf("the token belongs to a %s member; the runner needs a runner member's token (`guildbotics runner register`)", shown)
+		return fmt.Errorf("the token belongs to a %s member; the runner needs a runner member's token", shown)
 	}
 	name, ok := fields["name"].(string)
 	if !ok {

@@ -7,6 +7,7 @@ usage() {
     cat <<'EOF'
 Usage: scripts/hub-server.sh install | update | restart | status | recover | uninstall | auto-install | auto-uninstall | auto-once
 
+forward-setup | forward-status   Configure or check the dedicated forwarding account as root.
 install    Build HEAD, install the CLI and skill, and start the Hub service.
            Set GUILDBOTICS_CODE_HOST_DATA_DIR to the absolute path of the code host's data
            (the first start creates it), and GUILDBOTICS_HUB_SIGNING_IDENTITY
@@ -30,6 +31,7 @@ quote() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
 action=${1:-help}
 [ "$#" -le 1 ] || fail "No options are accepted."
 case "$action" in
+    forward-setup|forward-status) exec sh "$(dirname "$0")/hub-accept.sh" "$action" ;;
     -h|--help|help) usage; exit 0 ;;
     install|update|restart|status|recover|uninstall|auto-install|auto-uninstall|auto-once) ;;
     *) usage >&2; exit 2 ;;

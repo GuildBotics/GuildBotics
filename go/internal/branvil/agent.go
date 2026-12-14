@@ -293,7 +293,13 @@ func (a *Agent) GitCredential(ctx context.Context) (base.GitCredential, error) {
 	defer a.tokenMu.Unlock()
 	return agentCall(ctx, a, "members_issue_token", func(c *caller) (base.GitCredential, error) {
 		if a.token == nil {
-			issued, err := a.app.issueMemberToken(c, c.name(), NewToken{Label: GitTokenLabel})
+			issued, err := write(a.app.Store, func(w *store.Writer) (IssuedToken, error) {
+				token, value, err := issueScopedToken(w, c.name(), GitTokenLabel, gitWriteScope)
+				if err != nil {
+					return IssuedToken{}, err
+				}
+				return IssuedToken{ID: token.ID, Token: value}, nil
+			})
 			if err != nil {
 				return base.GitCredential{}, err
 			}

@@ -1,65 +1,108 @@
 package api_test
 
 import (
-	"crypto/sha256"
-	"net/http"
+	"encoding/base64"
 	"path/filepath"
 	"strings"
 	"testing"
 
-	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/branvil"
 	"guildbotics/go/internal/branvil/branviltest"
-	"guildbotics/go/internal/loopbackauth"
 	"guildbotics/go/internal/server/api"
+	"guildbotics/go/internal/server/ops/auth"
 	"guildbotics/go/internal/server/servertest"
 )
 
-// The owner's consent to a runner gives a token of the code host's runner
-// member that reaches only the runner API; joining again revokes the last
-// one.
-func TestRunnerConsentIssuesOnlyRunnerAccessAndRejoinRevokesPrevious(t *testing.T) {
-	t.Parallel()
+func TestRunnerMachineEnrollmentRotatesCredentials(t *testing.T) {
 	f := servertest.New(t, servertest.Options{NoWorkspace: true, CodeHost: true})
 	data := filepath.Join(t.TempDir(), "data")
 	branviltest.Initialize(t, data, "ownerfixture")
-	s := branviltest.Start(t, data, &branvil.MemoryVault{})
-	f.API.AttachCodeHost(codeHost{s.Service.Handler(), s.Service})
-	cookie, csrf := sessionOf(t, f)
-	verifier := strings.Repeat("v", 43)
-	sum := sha256.Sum256([]byte(verifier))
-	const redirect = "http://127.0.0.1:54321/callback"
-	var tokens []string
+	host := machineHost{Host: branviltest.Host{}, auth: f.Auth}
+	s := branviltest.StartHosted(t, data, &branvil.MemoryVault{}, host)
+	f.API.AttachCodeHost(embedded{s.Service.App})
+	key := base64.StdEncoding.EncodeToString([]byte("\x00\x00\x00\x0bssh-ed25519\x00\x00\x00\x20" + strings.Repeat("a", 32)))
+	previous := ""
 	for range 2 {
-		consent := map[string]any{"runner": "0123456789abcdef0123456789abcdef", "client": "Runner",
-			"redirect_uri": redirect, "state": "s", "code_challenge": loopbackauth.B64(sum[:])}
-		authorized := f.Do(t, f.Request(t, "POST", api.Prefix+"/apps/authorizations", consent, "Cookie", cookie, loopbackauth.CSRFHeader, csrf))
-		if authorized.Status != http.StatusCreated {
-			t.Fatalf("consent %d %s", authorized.Status, authorized.Body)
+		code, r, err := f.Auth.Apply(key, "test")
+		if err != nil {
+			t.Fatal(err)
 		}
-		code := ""
-		for _, pair := range must(base.ParseURL(authorized.JSON(t)["redirect"].(string))).QueryPairs() {
-			if pair[0] == "code" {
-				code = pair[1]
+		if err := f.Auth.Decide(code, []auth.Role{auth.Runner}); err != nil {
+			t.Fatal(err)
+		}
+		request := map[string]any{"code": <-r}
+		res := f.Do(t, f.Request(t, "POST", api.Prefix+"/machines/exchange", request))
+		if res.Status != 201 {
+			t.Fatal(res.Status)
+		}
+		token := res.JSON(t)["runner"].(string)
+		if status, _ := s.Get("/runner/health", token); status != 200 {
+			t.Fatal(status)
+		}
+		if status, _ := s.Get("/members", token); status != 403 {
+			t.Fatal(status)
+		}
+		if previous != "" {
+			if status, _ := s.Get("/runner/health", previous); status != 401 {
+				t.Fatal(status)
 			}
 		}
-		issued := f.Do(t, f.Request(t, "POST", api.Prefix+"/apps/token", map[string]any{"code": code, "redirect_uri": redirect, "code_verifier": verifier}))
-		token, _ := issued.JSON(t)["token"].(string)
-		if issued.Status != http.StatusCreated || token == "" {
-			t.Fatalf("token %d %s", issued.Status, issued.Body)
+		if f.Do(t, f.Request(t, "POST", api.Prefix+"/machines/exchange", request)).Status != 401 {
+			t.Fatal("grant replay")
 		}
-		tokens = append(tokens, token)
+		previous = token
 	}
-	for i, token := range tokens {
-		if status, body := s.Get("/runner/health", token); status != map[bool]int{true: http.StatusUnauthorized, false: http.StatusOK}[i == 0] {
-			t.Errorf("token %d on the runner API: %d %v", i, status, body)
+}
+
+type machineHost struct {
+	branviltest.Host
+	auth *auth.Auth
+}
+
+func (h machineHost) MachineAllowed(g string, runner bool) bool {
+	if runner {
+		return h.auth.Allows(g, auth.Runner)
+	}
+	return h.auth.Allows(g, auth.Member, auth.Owner)
+}
+
+func TestMachineGitCredentialsFollowMembership(t *testing.T) {
+	f := servertest.New(t, servertest.Options{NoWorkspace: true, CodeHost: true})
+	data := filepath.Join(t.TempDir(), "data")
+	branviltest.Initialize(t, data, "ownerfixture")
+	s := branviltest.StartHosted(t, data, &branvil.MemoryVault{}, machineHost{auth: f.Auth})
+	f.API.AttachCodeHost(embedded{s.Service.App})
+	key := base64.StdEncoding.EncodeToString([]byte("\x00\x00\x00\x0bssh-ed25519\x00\x00\x00\x20" + strings.Repeat("c", 32)))
+	for _, role := range []auth.Role{auth.Owner, auth.Member} {
+		code, result, err := f.Auth.Apply(key, "studio")
+		if err != nil {
+			t.Fatal(err)
 		}
-	}
-	if status, _ := s.Get("/members", tokens[1]); status != http.StatusForbidden {
-		t.Errorf("the runner's token on members: %d", status)
-	}
-	replay := f.Do(t, f.Request(t, "POST", api.Prefix+"/apps/token", map[string]any{"code": "unapproved", "redirect_uri": redirect, "code_verifier": strings.Repeat("a", 43)}))
-	if replay.Status != http.StatusBadRequest {
-		t.Errorf("an unapproved code: %d %s", replay.Status, replay.Body)
+		if err := f.Auth.Decide(code, []auth.Role{role}); err != nil {
+			t.Fatal(err)
+		}
+		m, bearer, err := f.Auth.Redeem(<-result)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body := map[string]string{"device_id": "019691c2-8dc0-7654-8000-0000abc01234", "origin": s.URL, "display_name": "studio"}
+		resp := f.Do(t, f.Request(t, "POST", api.Prefix+"/git-credentials", body, "Authorization", "Bearer "+bearer))
+		if resp.Status != 200 {
+			t.Fatal(resp.Status)
+		}
+		credential := resp.JSON(t)["password"].(string)
+		if status, _ := s.Get("/me", credential); status != 200 {
+			t.Fatal(status)
+		}
+		if status, _ := s.Get("/members", credential); status != 401 {
+			t.Fatal(status)
+		}
+		if err := f.Auth.Detach(m.ID); err != nil {
+			t.Fatal(err)
+		}
+		if status, _ := s.Get("/me", credential); status != 401 {
+			t.Fatal(status)
+		}
+		key = base64.StdEncoding.EncodeToString([]byte("\x00\x00\x00\x0bssh-ed25519\x00\x00\x00\x20" + strings.Repeat("d", 32)))
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"guildbotics/go/internal/branvil"
+	"guildbotics/go/internal/loopbackauth"
 	"guildbotics/go/internal/runner"
 )
 
@@ -72,13 +73,24 @@ func (w *World) PushTo(repo, refspec string) {
 	w.ownerGit("push", "-q", w.URL+"/git/"+repo+".git", refspec)
 }
 
+// FixtureToken seeds internal credentials without exposing a public issuance route.
+func (s *Server) FixtureToken(name, scope string) string {
+	s.t.Helper()
+	id := strings.ReplaceAll(loopbackauth.RandomSecret(16), "_", "-")
+	secret := loopbackauth.RandomSecret(32)
+	if err := s.Service.FixtureToken(name, scope, id, secret); err != nil {
+		s.t.Fatal(err)
+	}
+	return "bvt_" + scope + "-" + id + "_" + secret
+}
+
 // ownerGit runs git over HTTP in the work clone as the owner, with a token
 // of its own.
 func (w *World) ownerGit(args ...string) {
 	w.T.Helper()
-	token := w.Want(201, "POST", "/members/alice/tokens", w.Owner, map[string]any{"label": "git-fixture"})
-	defer w.Want(204, "DELETE", "/members/alice/tokens/"+token.S("id"), w.Owner, nil)
-	if out, err := GitHTTP(w.T, w.Work, "alice", token.S("token"), args...); err != nil {
+	token := w.FixtureToken("alice", "push")
+	defer w.Want(204, "DELETE", "/members/alice/tokens/tok_"+strings.Split(token, "_")[1], w.Owner, nil)
+	if out, err := GitHTTP(w.T, w.Work, "alice", token, args...); err != nil {
 		w.T.Fatalf("git %v: %v: %s", args, err, out)
 	}
 }

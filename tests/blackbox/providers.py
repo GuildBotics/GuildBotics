@@ -1,6 +1,7 @@
 """Embedded Branvil setup and human/CI controls outside the member interface."""
 
 import base64
+import secrets
 import time
 from dataclasses import dataclass
 from http import HTTPStatus
@@ -64,9 +65,10 @@ class BranvilProvider:
         repo = self.post("repos", {"path": self.repository})
         self.clone_url = repo["clone_url"]
         owner = self.api.get("me").json()["name"]
-        token = self.post(f"members/{owner}/tokens", {"label": "blackbox seed"})[
-            "token"
-        ]
+        identifier = secrets.token_hex(16)
+        secret = secrets.token_hex(32)
+        control(action="seed-git", owner=owner, id=identifier, secret=secret)
+        token = f"bvt_push-{identifier}_{secret}"
         basic = base64.b64encode(f"{owner}:{token}".encode()).decode()
         # Generated test credentials only; never inherit a host credential helper.
         self.git_env = {

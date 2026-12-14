@@ -92,7 +92,7 @@ func init() {
 	code, err := runner.Run(ctx, runner.Options{
 		Command: runner.Command{Kind: runner.Serve}, URL: *url, Token: os.Getenv("GUILDBOTICS_RUNNER_TOKEN"),
 		Config: *config, DataDir: *data, RunnerHome: filepath.Join(root, "hub-runner"), Dir: root, Git: git,
-	}, *url, *data, nil)
+	}, *url, *data)
 	if err != nil {
 		os.Stderr.WriteString("runner: " + err.Error() + "\n")
 	}

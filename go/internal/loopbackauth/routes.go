@@ -15,14 +15,16 @@ const (
 	MemberSession
 	RunnerBearer
 	Session
-	OwnerOrConsent
+	OwnerOrMember
+	MachineMember
+	AnyMachine
 	Basic
 	HookSecret
 	Public
 )
 
 var routeAuthNames = [...]string{"", "OwnerSession", "MemberSession", "RunnerBearer", "Session",
-	"OwnerOrConsent", "Basic", "HookSecret", "Public"}
+	"OwnerOrMember", "MachineMember", "AnyMachine", "Basic", "HookSecret", "Public"}
 
 func (a RouteAuth) String() string {
 	if a < OwnerSession || a > Public {

@@ -6,27 +6,18 @@ import { apiError, fakeApi, json, renderApp, SESSION } from "../test/fakeApi";
 const page = (items: unknown[]) => json(200, { items, next_cursor: null });
 
 describe("entering through the host", () => {
-  it.each(["en", "ja"] as const)(
-    "explains how to open the printed link in the same browser (%s)",
-    async (language) => {
-      fakeApi({
-        "GET /-/guildbotics/api/session": apiError(
-          401,
-          "unauthorized",
-          "No valid token or session.",
-        ),
-      });
-      renderApp("/", language);
-      expect(await screen.findByText("ssh <server> guildbotics open --print")).toBeInTheDocument();
-      expect(
-        screen.getByText(
-          language === "en"
-            ? /paste the printed link into this browser's address bar/
-            : /表示されたリンクをこのブラウザのアドレスバーに貼り付けて/,
-        ),
-      ).toBeInTheDocument();
-    },
-  );
+  it.each(["en", "ja"] as const)("explains owner enrollment (%s)", async (language) => {
+    fakeApi({
+      "GET /-/guildbotics/api/session": apiError(401, "unauthorized", "No valid token or session."),
+    });
+    renderApp("/", language);
+    expect(
+      await screen.findByText("sh scripts/hub-forward.sh join --hub <Hub>"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(language === "en" ? /request the owner role/ : /オーナーの役割を申請/),
+    ).toBeInTheDocument();
+  });
 
   it("shows the same entry instructions on a repository deep link", async () => {
     fakeApi({

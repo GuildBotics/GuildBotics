@@ -220,6 +220,12 @@ func (s *Server) Stop(force bool) { s.api.Shutdown.Request(force) }
 // screens and the CLI stay available while the server drains: the API
 // refuses only what would start more work for it to wait for.
 func (s *Server) Serve() (*Held, error) {
+	closeForward, err := s.credentials.ForwardListener(s.opts.Port)
+	if err != nil {
+		_ = s.listener.Close()
+		return &Held{s.lock}, err
+	}
+	defer closeForward()
 	shutdown, work := s.api.Shutdown, s.api.Work
 	// Every request reaches the API's guard: net/http would answer OPTIONS *
 	// itself, without the Host check and the security headers.

@@ -25,9 +25,11 @@ func (a *App) smartHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Not a GuildBotics Git URL.", http.StatusNotFound)
 		return
 	}
+	operation := service
 	switch {
 	case r.Method == http.MethodGet && service == "info/refs":
-		if name := r.URL.Query().Get("service"); name != "git-upload-pack" && name != "git-receive-pack" {
+		operation = r.URL.Query().Get("service")
+		if r.URL.RawQuery != "service="+operation || (operation != "git-upload-pack" && operation != "git-receive-pack") {
 			http.Error(w, "Only the smart protocol is offered.", http.StatusForbidden)
 			return
 		}
@@ -41,7 +43,7 @@ func (a *App) smartHTTP(w http.ResponseWriter, r *http.Request) {
 		gitChallenge(w)
 		return
 	}
-	member, err := a.authenticateToken(token)
+	member, err := a.authenticateFor(token, true)
 	if err != nil || fold(member.Name) != fold(user) {
 		gitChallenge(w)
 		return
@@ -49,6 +51,13 @@ func (a *App) smartHTTP(w http.ResponseWriter, r *http.Request) {
 	if member.Kind == MemberRunner {
 		http.Error(w, "A runner uses only the runner API.", http.StatusForbidden)
 		return
+	}
+	if operation == "git-receive-pack" {
+		id, _, _ := parseToken(token)
+		if !strings.HasPrefix(id, "tok_"+gitWriteScope) {
+			http.Error(w, "Read-only Git token. Use guildbotics member git for writes.", http.StatusForbidden)
+			return
+		}
 	}
 	repo, err := read(a.Store, func(rd *store.Reader) (*Repo, error) { return repoByPath(rd, path) })
 	if err != nil {

@@ -19,10 +19,6 @@ import (
 func (a RunnerArgs) Options(path string, env base.LookupEnv) runner.Options {
 	options := runner.Options{WorkDir: a.WorkDir, URL: a.URL, Token: a.Token, Config: a.Config, DataDir: a.DataDir}
 	switch path {
-	case "runner join":
-		options.Command.Kind = runner.Join
-	case "runner register":
-		options.Command = runner.Command{Kind: runner.Register, Name: a.Register.Name}
 	case "runner pull":
 		options.Command = runner.Command{Kind: runner.Pull, Image: a.Pull.Image}
 	case "runner doctor":
@@ -48,9 +44,6 @@ func (a RunnerArgs) Options(path string, env base.LookupEnv) runner.Options {
 func runRunner(ctx context.Context, args []string, model RunnerArgs, command string, env client.Environment, stdout, stderr io.Writer) int {
 	options := model.Options(command, env.Lookup)
 	m := machine(env, stdout, stderr)
-	if options.Command.Kind == runner.Join {
-		return outcome(stderr, client.JoinRunner(ctx, m))
-	}
 	var prepare func(executable string) (string, error)
 	if options.Command.Kind == runner.Serve {
 		prepare = func(executable string) (string, error) {

@@ -1,6 +1,7 @@
 package client
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -100,5 +101,19 @@ func TestReplacementIsCompleteAndHashFailurePreservesTheExecutable(t *testing.T)
 	}
 	if data, _ := os.ReadFile(executable); string(data) != "new" {
 		t.Fatal(string(data))
+	}
+}
+
+func TestRevokedRunnerStopsBeforeCheckingTheRelease(t *testing.T) {
+	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/runner/health" {
+			t.Error(r.URL.Path)
+		}
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer hub.Close()
+	_, err := prepareAt(t.Context(), runnerClient(hub.URL, "en", "fixture"), "unused", "old", "unused", nil, nil)
+	if _, ok := errors.AsType[*MachineRevoked](err); !ok {
+		t.Fatalf("unexpected update response %v", err)
 	}
 }
