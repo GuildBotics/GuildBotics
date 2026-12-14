@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"encoding/json/v2"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -200,20 +201,26 @@ func updateRegistry(data string, apply func([]string) ([]string, bool)) ([]strin
 
 // RelocateSelection reads the stored selection without resolving the old path.
 // Its returned operation can resume between the registry and selection writes.
-func RelocateSelection(data string, moves map[string]string, invalid error) (func() error, error) {
+func RelocateSelection(data, language string, moves map[string]string, invalid error) (func() error, error) {
 	roots, err := Registered(data)
 	if err != nil {
 		return nil, err
 	}
-	raw, found, err := base.ReadHostFileIfPresent(filepath.Join(data, ActiveFile))
+	path := filepath.Join(data, ActiveFile)
+	raw, found, err := base.ReadHostFileIfPresent(path)
 	if err != nil {
 		return nil, err
 	}
 	var active struct {
 		Workspace string `json:"workspace"`
 	}
-	if found && (base.DecodeJSON(raw, &active) != nil || !filepath.IsAbs(active.Workspace)) {
-		return nil, invalid
+	if found {
+		if err := base.DecodeJSON(raw, &active); err != nil {
+			return nil, base.RecordDecodeError(language, path, err)
+		}
+		if !filepath.IsAbs(active.Workspace) {
+			return nil, fmt.Errorf("%s: %w", path, invalid)
+		}
 	}
 	seen := map[string]bool{}
 	var updated []string

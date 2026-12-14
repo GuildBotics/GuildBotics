@@ -302,3 +302,4 @@ component	go/internal/wire/read.go checkClosed Unmarshal x3
 diagnostic	go/internal/workspace/identity.go readIdentity DecodeJSON x1
 fallback	go/internal/workspace/selection.go ReadActive Unmarshal x1
 diagnostic	go/internal/workspace/selection.go Registered DecodeJSON x1
+diagnostic	go/internal/workspace/selection.go RelocateSelection DecodeJSON x1

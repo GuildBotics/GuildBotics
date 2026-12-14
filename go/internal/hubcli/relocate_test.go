@@ -77,7 +77,7 @@ func TestRelocateCopiedHub(t *testing.T) {
 	}))
 	must(svc.Close())
 	args := []string{"server", "hub-data", "relocate", "--from-home", old, "--from-code-host", oldHost, "--workspace", before + "=" + next}
-	run := func(want int) {
+	run := func(want int) string {
 		t.Helper()
 		var out bytes.Buffer
 		code := runCLI(args, &out, &out, keys)
@@ -87,11 +87,20 @@ func TestRelocateCopiedHub(t *testing.T) {
 		if code != want {
 			t.Fatalf("exit %d: %s", code, out.String())
 		}
+		return out.String()
 	}
 	lock, err := base.TryLock(filepath.Join(data, protocol.LockFile))
 	must(err)
 	run(1)
 	lock.Release()
+	activePath := filepath.Join(data, workspace.ActiveFile)
+	original, err := os.ReadFile(activePath)
+	must(err)
+	must(os.WriteFile(activePath, []byte(`{"workspace":`), 0600))
+	if out := run(1); !strings.Contains(out, activePath) || !strings.Contains(out, base.T("en", "runtime.decode.unexpected_end")) {
+		t.Fatalf("missing selection diagnostic: %s", out)
+	}
+	must(os.WriteFile(activePath, original, 0600))
 	args[6] = filepath.Join(old, "wrong")
 	run(1)
 	args[6] = oldHost
