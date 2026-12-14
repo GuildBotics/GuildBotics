@@ -163,6 +163,17 @@ use_storage() {
     backups=$storage/backups
     scratch=$storage/update-files
 }
+installed() {
+    if [ "$os" = Linux ]; then
+        grep -Fqx "ExecStart=:/usr/bin/env \"$(unit_escape "$current")\" server start" "$agent_file" 2>/dev/null
+    else
+        [ "$(plist_value ProgramArguments.0)" = "$current" ]
+    fi
+}
+require_agent() {
+    installed && [ -x "$current" ] ||
+        fail "The integrated $service is not installed. Run: $self install"
+}
 read_settings() {
     # Run commands against the same
     # machine root, code host data directory and port as the installed agent.
@@ -184,8 +195,11 @@ case "$action" in
     auto-install|auto-uninstall)
         auto_label=$label.update
         if [ "$os" = Linux ]; then
-            remove_unit "$auto_label.service"
-            if [ "$action" = auto-uninstall ]; then exit 0; fi
+            if [ "$action" = auto-uninstall ]; then
+                remove_unit "$auto_label.service"
+                exit 0
+            fi
+            require_agent
             read_settings
         else
             auto_plist=$HOME/Library/LaunchAgents/$auto_label.plist
@@ -200,9 +214,9 @@ case "$action" in
                 done
             fi
             if [ "$action" = auto-uninstall ]; then rm -f "$auto_plist"; exit 0; fi
+            # launchd runs the loop from the signed build, which names it to macOS.
+            [ -x "$current" ] || fail "The integrated $service is not installed. Run: $self install"
         fi
-        # launchd runs the loop from the signed build, which names it to macOS.
-        [ -x "$current" ] || fail "The integrated $service is not installed. Run: $self install"
         # Updates build with these tools from the recorded PATH.
         node --version | grep -Eq '^v24\.' || fail "Node.js 24 must be in PATH."
         npm --version >/dev/null
@@ -212,6 +226,7 @@ case "$action" in
             fail "Put Go $(sed -n 's/^go //p' "$repo/go.mod") or later in PATH."
         if [ "$os" = Linux ]; then
             loginctl enable-linger
+            remove_unit "$auto_label.service"
             write_unit "$auto_label.service"
             exit 0
         fi
@@ -242,7 +257,6 @@ if [ "$os" = Linux ]; then
         if [ -f "$agent_file" ]; then systemctl --user stop "$target"; fi
     }
     job_pid() { systemctl --user show --property=MainPID --value "$target"; }
-    installed() { grep -Fqx "ExecStart=:/usr/bin/env \"$(unit_escape "$current")\" server start" "$agent_file" 2>/dev/null; }
     bootstrap() {
         exit_timeout=$("$current" server hub-probe --exit-timeout) && write_unit "$target"
     }
@@ -266,15 +280,10 @@ else
         done
     }
     job_pid() { launchctl print "$target" 2>/dev/null | awk '$1 == "pid" && $2 == "=" { print $3; exit }'; }
-    installed() { [ "$(plist_value ProgramArguments.0)" = "$current" ]; }
     bootstrap() {
         write_plist && launchctl enable "$target" && launchctl bootstrap "$domain" "$agent_file"
     }
 fi
-require_agent() {
-    installed && [ -x "$current" ] ||
-        fail "The integrated $service is not installed. Run: $self install"
-}
 assert_stopped() {
     holder=$("$1" server hub-probe) || return
     [ -z "$holder" ] || fail "A GuildBotics server is running (PID $holder). Stop it before continuing."

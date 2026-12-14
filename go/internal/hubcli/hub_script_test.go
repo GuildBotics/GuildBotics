@@ -1340,6 +1340,28 @@ func linuxHub(t *testing.T) scriptHub {
 	return h
 }
 
+func TestHubLinuxAutoInstallRequiresInstalledService(t *testing.T) {
+	h := linuxHub(t)
+	auto := filepath.Join(h.root, "config", "systemd", "user", "local.guildbotics.update.service")
+	check := func(hasUpdater bool) {
+		t.Helper()
+		out := h.operation("auto-install", false)
+		requireHubText(t, out, "not installed. Run:", "hub-server.sh' install")
+		if strings.Contains(out, "sed:") {
+			t.Fatal(out)
+		}
+		requireHubFile(t, auto, hasUpdater)
+		h.operation("auto-uninstall", true)
+		requireHubFile(t, auto, false)
+	}
+	check(false)
+	h.operation("install", true)
+	h.operation("auto-install", true)
+	h.operation("uninstall", true)
+	requireHubFile(t, h.buildFile("current"), true)
+	check(true)
+}
+
 func TestHubLinuxService(t *testing.T) {
 	h := linuxHub(t)
 	const unit = "local.guildbotics.service"
