@@ -199,8 +199,8 @@ describe("TicketTimelinePage", () => {
         .map((line) => line.textContent),
     ).toEqual([
       "#445 待ち 2 時間 14 分（10:05〜12:19）",
-      "前：Aiko のワークフロー（09:00〜10:05、質問で終了）",
-      "後：Aiko のワークフロー（12:19〜13:00）",
+      "前：Aiko のワークフロー（09:00〜10:05（1 時間 5 分）、質問で終了）",
+      "後：Aiko のワークフロー（12:19〜13:00（41 分））",
       "あいだ：12:10 Owner のコメント",
     ]);
     expect(wait).toHaveAttribute("aria-pressed", "true");
@@ -209,7 +209,7 @@ describe("TicketTimelinePage", () => {
     await user.tab();
     expect(detail()).toHaveTextContent("#445 待ち 20 分（13:00〜13:20）");
     expect(detail()).toHaveTextContent(
-      "後：CI のジョブ test（r1、13:20〜13:25、13:00 から待ち、成功で終了）",
+      "後：CI のジョブ test（r1、13:20〜13:25（5 分）、13:00 から 20 分待ち、成功で終了）",
     );
     await user.tab({ shift: true });
     await user.tab({ shift: true });
@@ -223,7 +223,7 @@ describe("TicketTimelinePage", () => {
         .getAllByRole("button")
         .map((gap) => gap.getAttribute("aria-label")),
     ).toEqual([
-      "待ち 30 分（10:30〜11:00） 前：作業中に移動（10:30） 後：Yuki のワークフロー（11:00〜12:00）",
+      "待ち 30 分（10:30〜11:00） 前：作業中に移動（10:30） 後：Yuki のワークフロー（11:00〜12:00（1 時間 0 分））",
       expect.stringMatching(/^待ち 4 時間 0 分（12:00〜16:00）/),
     ]);
 
@@ -231,7 +231,7 @@ describe("TicketTimelinePage", () => {
     await user.click(
       screen.getByRole("button", { name: /待ち 6 時間 20 分（13:40〜、続いている）/ }),
     );
-    expect(detail()).toHaveTextContent("前：Yuki のレビュー（13:30〜13:40、完了で終了）");
+    expect(detail()).toHaveTextContent("前：Yuki のレビュー（13:30〜13:40（10 分）、完了で終了）");
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("status", { name: "選んだ待ち" })).not.toBeInTheDocument();
   });
@@ -356,7 +356,7 @@ describe("TicketTimelinePage", () => {
     const job = screen.getByTestId(`track-${HUB}/pulls/7:ci:test`);
     expect(within(job).getByRole("img", { name: /CI のジョブ test（r1、/ })).toBeInTheDocument();
     // Its time in the queue is blank like any wait; its text tells when it began.
-    expect(within(job).getByRole("img", { name: /13:00 から待ち/ })).toBeInTheDocument();
+    expect(within(job).getByRole("img", { name: /13:00 から 20 分待ち/ })).toBeInTheDocument();
     // The job that ended the CI has its own row; the others fold into one.
     expect(screen.queryByTestId(`track-${HUB}/pulls/7:ci:lint`)).not.toBeInTheDocument();
     const others = screen.getByTestId(`track-${HUB}/pulls/7:ci:others`);
@@ -387,9 +387,9 @@ describe("TicketTimelinePage", () => {
 
     // A click on a child row keeps the gap selected.
     fireEvent.click(reviews, { clientX: 11 * 60 });
-    expect(reviews.parentElement?.nextElementSibling).toBe(detail());
     expect(detail()).toHaveTextContent("#445 待ち 2 時間 14 分（10:05〜12:19）");
     const other = screen.getByTestId(`track-${HUB}/tickets/446`);
+    expect(detail().nextElementSibling).toBe(other.parentElement);
     await user.click(within(other).getByRole("button", { name: /^待ち 30 分/ }));
     expect(other.parentElement?.nextElementSibling).toBe(detail());
     expect(detail()).toHaveTextContent("#446 待ち 30 分（10:30〜11:00）");
@@ -409,6 +409,7 @@ describe("TicketTimelinePage", () => {
 
     // The ticket itself is linked from the heading; only it is charted.
     const heading = await screen.findByRole("link", { name: "#445 Timeline" });
+    expect(screen.getByText("6/30 17:00〜7/1 20:00（27 時間 0 分）")).toBeInTheDocument();
     expect(heading).toHaveAttribute("href", `${HUB}/tickets/445`);
     expect(screen.queryByText("#446 Other work")).not.toBeInTheDocument();
     for (const row of ["ワークフロー", "レビュー", "CI", "test"])
@@ -542,8 +543,8 @@ describe("TicketTimelinePage", () => {
         .getAllByRole("img")
         .map((bar) => bar.getAttribute("aria-label")),
     ).toEqual([
-      "Yuki のワークフロー（11:00〜12:00）",
-      "Yuki のワークフロー（15:00〜15:30、実行中）",
+      "Yuki のワークフロー（11:00〜12:00（1 時間 0 分））",
+      "Yuki のワークフロー（15:00〜15:30（30 分）、実行中）",
     ]);
     const ticket = screen.getByTestId(`track-${HUB}/tickets/445`);
     expect(within(ticket).queryByRole("img", { name: /のマージ/ })).not.toBeInTheDocument();

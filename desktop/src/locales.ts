@@ -173,10 +173,10 @@ export const resources = {
           upstreamCheck: timelineMessages.en.upstreamCheck,
           ended: "ended: {{outcome}}",
           running: "still running",
-          queued: "waiting since {{time}}",
-          time: "{{start}}-{{end}}",
+          queued: "queued for {{duration}} from {{time}}",
           detail: "{{what}} ({{details}})",
         },
+        period: "{{start}}-{{end}} ({{duration}})",
         separator: ", ",
         summary: {
           moved: "Tickets moved",
@@ -189,7 +189,6 @@ export const resources = {
         focus: {
           select: "Focus on {{name}}",
           back: "Back to the whole day",
-          period: "{{start}} - {{end}}",
         },
         gap: {
           label: "Waited {{duration}} ({{start}}-{{end}})",
@@ -1720,10 +1719,10 @@ export const resources = {
           upstreamCheck: timelineMessages.ja.upstreamCheck,
           ended: "{{outcome}}で終了",
           running: "実行中",
-          queued: "{{time}} から待ち",
-          time: "{{start}}〜{{end}}",
+          queued: "{{time}} から {{duration}}待ち",
           detail: "{{what}}（{{details}}）",
         },
+        period: "{{start}}〜{{end}}（{{duration}}）",
         separator: "、",
         summary: {
           moved: "動いたチケット",
@@ -1736,7 +1735,6 @@ export const resources = {
         focus: {
           select: "{{name}} に絞って見る",
           back: "1 日全体へ戻る",
-          period: "{{start}}〜{{end}}",
         },
         gap: {
           label: "待ち {{duration}}（{{start}}〜{{end}}）",

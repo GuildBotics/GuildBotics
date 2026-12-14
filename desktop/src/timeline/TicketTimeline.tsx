@@ -42,7 +42,7 @@ import {
   type TimedBar,
   MIN_GAP_MS,
 } from "./gaps";
-import { focusSpan, ticks, tickLabel } from "./scale";
+import { focusSpan, ticks, tickLabel, workSpan } from "./scale";
 
 const BAR_KINDS = ["work", "review", "job", "upstreamCheck"] as const;
 
@@ -54,7 +54,7 @@ const MIN_BAR_WIDTH = 8;
 type Names = Map<string, string>;
 type TimelineMember = TicketTimelineResponse["members"][number];
 type Members = Map<string, TimelineMember>;
-type Selection = { row: string; ticket: string; start: number };
+type Selection = { ticket: string; start: number };
 type Row = {
   key: string;
   ticket: number;
@@ -113,6 +113,7 @@ export function TicketTimelinePage() {
   const locale = i18n.resolvedLanguage === "ja" ? "ja-JP" : "en-US";
   const span = { start: range.start.getTime(), end: range.end.getTime() };
   const ticket = focused ? timeline.data?.tickets.find((item) => item.url === focus) : undefined;
+  const work = ticket && workSpan(ticket, timeline.dataUpdatedAt);
   return (
     <Stack className="timeline-page" gap="lg">
       <Header
@@ -129,12 +130,11 @@ export function TicketTimelinePage() {
                   <ItemLink url={ticket.url} label={ticket.label} title={ticket.title} />
                 </Text>
               ) : null}
-              <Text size="sm" c="dimmed">
-                {t("timeline.focus.period", {
-                  start: clock(span.start, 0),
-                  end: clock(span.end, 0),
-                })}
-              </Text>
+              {work && (
+                <Text size="sm" c="dimmed">
+                  {periodText(t, work, 0)}
+                </Text>
+              )}
             </div>
           ) : (
             <div className="timeline-header">
@@ -205,12 +205,21 @@ function clock(time: number, day = time): string {
 }
 
 export function durationText(t: TFunction, ms: number): string {
+  if (ms < MIN_GAP_MS) return t("timeline.duration.seconds", { seconds: Math.ceil(ms / 1000) });
   const total = Math.floor(ms / 60000);
   const hours = Math.floor(total / 60);
   const minutes = total % 60;
   return hours > 0
     ? t("timeline.duration.hours", { hours, minutes })
     : t("timeline.duration.minutes", { minutes });
+}
+
+function periodText(t: TFunction, { start, end }: Span, day: number) {
+  return t("timeline.period", {
+    start: clock(start, day),
+    end: clock(end, day),
+    duration: durationText(t, end - start),
+  });
 }
 
 function outcomeText(t: TFunction, outcome: string | null): string {
@@ -224,12 +233,15 @@ export function barText(t: TFunction, bar: TimedBar, names: Names, day = bar.sta
       : bar.kind === "upstreamCheck"
         ? t("timeline.bar.upstreamCheck", { host: bar.host, job: bar.job })
         : t(`timeline.bar.${bar.kind}`, { name: names.get(bar.person_id) ?? bar.person_id });
-  const details = [
-    t("timeline.bar.time", { start: clock(bar.start, day), end: clock(bar.end, day) }),
-  ];
+  const details = [periodText(t, bar, day)];
   if (bar.runner) details.unshift(bar.runner);
   if (bar.queued !== undefined && bar.queued < bar.start)
-    details.push(t("timeline.bar.queued", { time: clock(bar.queued) }));
+    details.push(
+      t("timeline.bar.queued", {
+        time: clock(bar.queued, day),
+        duration: durationText(t, bar.start - bar.queued),
+      }),
+    );
   if (bar.running) details.push(t("timeline.bar.running"));
   else if (bar.outcome)
     details.push(t("timeline.bar.ended", { outcome: outcomeText(t, bar.outcome) }));
@@ -254,10 +266,7 @@ export function gapLines(
   const lines = [
     t(`timeline.gap.${heading}`, {
       host: gap.mergeHost,
-      duration:
-        gap.end - gap.start < MIN_GAP_MS
-          ? t("timeline.duration.seconds", { seconds: Math.ceil((gap.end - gap.start) / 1000) })
-          : durationText(t, gap.end - gap.start),
+      duration: durationText(t, gap.end - gap.start),
       start: clock(gap.start),
       end: clock(gap.end),
     }),
@@ -507,9 +516,7 @@ function TimelineChart({
   });
 
   const selectedTicket = tickets.findIndex(({ ticket }) => ticket.url === selected?.ticket);
-  const selectedGap = rows.some((row) => row.ticket === selectedTicket && row.key === selected?.row)
-    ? tickets[selectedTicket]?.gaps.find((gap) => gap.start === selected?.start)
-    : undefined;
+  const selectedGap = tickets[selectedTicket]?.gaps.find((gap) => gap.start === selected?.start);
   const activeGap = hovered ? tickets[hovered.ticket]?.gaps[hovered.gap] : selectedGap;
   const activeTicket = hovered?.ticket ?? selectedTicket;
   const visibleKinds = new Set(
@@ -561,7 +568,7 @@ function TimelineChart({
             ))}
           </div>
         </div>
-        {rows.map((row) => {
+        {rows.map((row, index) => {
           const item = tickets[row.ticket];
           const gaps = item.gaps;
           const visible = row.bars.filter((bar) => shows(bar, day));
@@ -569,10 +576,10 @@ function TimelineChart({
             ? [...new Set(visible.map((bar) => bar.person_id).filter(Boolean))]
             : [];
           const lanes = row.stack ? barLanes(visible, day, trackWidth) : [visible];
-          const hasDetail = row.ticket === selectedTicket && row.key === selected?.row;
+          const hasDetail = row.ticket === selectedTicket && rows[index + 1]?.ticket !== row.ticket;
           const selectGap = (gap: Gap) => {
             setHovered(null);
-            setSelected({ row: row.key, ticket: item.ticket.url, start: gap.start });
+            setSelected({ ticket: item.ticket.url, start: gap.start });
           };
           return (
             <Fragment key={`${item.ticket.url}:${row.key}`}>
