@@ -51,7 +51,7 @@ Hub を常駐させて自動で更新させる場合は、下の方法で clone 
    - `powershell -ExecutionPolicy Bypass -File hub-forward.ps1 -Action install -Hub <Hub> -Port 7878`
 4. `ssh <Hub> '~/.guildbotics/bin/guildbotics open --print'` が表示するリンクをブラウザで開きます。
 5. CLI を使う場合は、**設定 → このマシン**からクライアントをダウンロードして `install` を実行し、`guildbotics connect` を実行してブラウザで許可します。クライアントは Hub の版へ自動で更新されます。
-   Apple Silicon の Mac では **macOS（Apple Silicon）版**を選び、ダウンロード先で `chmod +x guildbotics`、`./guildbotics install` の順に実行します。接続前に `~/.local/bin` が PATH に含まれていることを確認してください。member の CLI と `install` が登録する Git ヘルパーは、`/usr/bin/security` を通じて macOS のキーチェーンを使います。
+   Apple Silicon の Mac では **macOS（Apple Silicon）版**を選び、ダウンロード先で `chmod +x guildbotics`、`./guildbotics install` の順に実行します。macOS が初回の起動をブロックした場合は、`guildbotics` が自分の Hub からダウンロードしたファイルであることを確認してください。確認できた場合のみ、**システム設定 → プライバシーとセキュリティ**で `guildbotics` の「このまま開く」を選び、`./guildbotics install` を再実行します。接続前に `~/.local/bin` が PATH に含まれていることを確認してください。member の CLI と `install` が登録する Git ヘルパーは、`/usr/bin/security` を通じて macOS のキーチェーンを使います。
 6. Windows・Linux で CI のランナーにする場合は `guildbotics runner join` を実行し、ブラウザでランナーを承認します。
 
 ## AI CLI に頼む

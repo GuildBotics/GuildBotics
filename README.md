@@ -51,7 +51,7 @@ To run the Hub as a user service and update it automatically, ask an AI CLI in t
    - `powershell -ExecutionPolicy Bypass -File hub-forward.ps1 -Action install -Hub <Hub> -Port 7878`
 4. Run `ssh <Hub> '~/.guildbotics/bin/guildbotics open --print'` and open the printed link in the browser.
 5. For the CLI, download the client in **Settings → This machine**, run its `install`, then `guildbotics connect` and approve in the browser. It updates itself to the Hub's build.
-   On an Apple Silicon Mac, choose **macOS (Apple Silicon)**. In the download directory, run `chmod +x guildbotics` and `./guildbotics install`. Make sure `~/.local/bin` is on your PATH before connecting. The client uses macOS Keychain through `/usr/bin/security` for the member CLI and the Git helper installed by `install`.
+   On an Apple Silicon Mac, choose **macOS (Apple Silicon)**. In the download directory, run `chmod +x guildbotics` and `./guildbotics install`. If macOS blocks the first launch, verify that you downloaded `guildbotics` from your own Hub. Only then go to **System Settings → Privacy & Security**, choose **Open Anyway** for `guildbotics`, and retry `./guildbotics install`. Make sure `~/.local/bin` is on your PATH before connecting. The client uses macOS Keychain through `/usr/bin/security` for the member CLI and the Git helper installed by `install`.
 6. To make a Windows or Linux machine a CI runner, run `guildbotics runner join` and approve the runner in the browser.
 
 ## Ask an AI CLI
