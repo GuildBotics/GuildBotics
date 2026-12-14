@@ -300,11 +300,14 @@ func (h *hubUpdater) notice(ctx context.Context, sha, stage, reason, next, key s
 	if slices.Contains(h.state.Notified, key) {
 		return
 	}
-	copyName := ""
+	label := ""
 	if h.instance != "" {
-		copyName = fmt.Sprintf(" copy %[1]s (GUILDBOTICS_HUB_INSTANCE=%[1]s)", h.instance)
+		label = fmt.Sprintf(" copy %[1]s (GUILDBOTICS_HUB_INSTANCE=%[1]s)", h.instance)
 	}
-	message := fmt.Sprintf("Hub%s %s: %s: %s. Next: %s.", copyName, sha, stage, reason, next)
+	if sha != "" {
+		label += " " + sha
+	}
+	message := fmt.Sprintf("Hub%s: %s: %s. Next: %s.", label, stage, reason, next)
 	fmt.Fprintf(h.stderr, "%s %s\n", time.Now().UTC().Format("2006-01-02T15:04:05.000Z"), message)
 	h.state.Pending[key] = message
 	h.persist()
@@ -548,10 +551,7 @@ func (h *hubUpdater) reconcile(ctx context.Context, running string) (string, err
 }
 
 func (h *hubUpdater) tick(ctx context.Context) {
-	sha, stage := h.state.Attempt, "preflight"
-	if sha == "" {
-		sha = "unknown"
-	}
+	sha, stage := "", "preflight"
 	for key, message := range maps.Clone(h.state.Pending) {
 		h.deliver(ctx, key, message)
 	}

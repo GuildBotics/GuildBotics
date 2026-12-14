@@ -7,7 +7,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"guildbotics/go/internal/branvil"
 	"guildbotics/go/internal/branvil/branviltest"
@@ -120,5 +123,40 @@ func TestWebhookIsVaultScopedAndMasksDeliveryErrors(t *testing.T) {
 	}
 	if view := w.Want(200, "DELETE", path, w.Owner, nil); view.B("set") {
 		t.Error("the webhook stayed configured")
+	}
+}
+
+func TestReleaseCheckRetriesOnlyTransientFailures(t *testing.T) {
+	for _, tc := range []struct {
+		name                    string
+		status, failures, calls int
+		success                 bool
+	}{
+		{"recovers", 503, 2, 3, true},
+		{"unreachable", 0, 4, 4, false},
+		{"unauthorized", 401, 1, 1, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if int(calls.Add(1)) <= tc.failures {
+					if tc.status == 0 {
+						panic(http.ErrAbortHandler)
+					}
+					w.WriteHeader(tc.status)
+					return
+				}
+				fmt.Fprint(w, `{"since_on_main":true,"releases":[]}`)
+			}))
+			defer server.Close()
+			synctest.Test(t, func(t *testing.T) {
+				start := time.Now()
+				releases, err := branvil.HubReleases(t.Context(), server.URL, "fixture", "acme/demo", "", strings.Repeat("1", 40))
+				if (err == nil) != tc.success || releases.SinceOnMain != tc.success || int(calls.Load()) != tc.calls ||
+					time.Since(start) != time.Duration(tc.calls-1)*10*time.Second {
+					t.Fatalf("calls=%d elapsed=%v releases=%+v err=%v", calls.Load(), time.Since(start), releases, err)
+				}
+			})
+		})
 	}
 }

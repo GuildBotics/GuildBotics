@@ -1,0 +1,10 @@
+{
+  "en": {
+    "hub.checkFailed": "Could not check for Hub updates",
+    "hub.checkRetry": "The Hub will retry at the next scheduled check. If this continues, check the Hub logs."
+  },
+  "ja": {
+    "hub.checkFailed": "Hub の更新情報を確認できませんでした",
+    "hub.checkRetry": "次回の定期確認で再試行します。繰り返し失敗する場合は Hub のログを確認してください。"
+  }
+}

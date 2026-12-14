@@ -90,3 +90,21 @@ it("polls Hub status faster during maintenance", async () => {
     vi.useRealTimers();
   }
 });
+
+it("reports a release check without showing the installed build as a failed update", async () => {
+  fakeApi({
+    "GET /api/v1/session": json(200, SESSION),
+    "GET /api/v1/workspaces": json(200, { items: [], next_cursor: null }),
+    "GET /api/v1/members": json(200, { items: [], next_cursor: null }),
+    "GET /-/guildbotics/api/hub-status": json(200, {
+      current: { sha: "abcdef012345", subject: "Current build", url: null },
+      operation: null,
+      target: null,
+      update: { kind: "failed", stage: "releases", sha: "" },
+    }),
+  });
+  renderApp("/", "en");
+  const alert = await screen.findByRole("alert", { name: "Could not check for Hub updates" });
+  expect(alert).toHaveTextContent(/next scheduled check/);
+  expect(alert.querySelector(".sha")).toBeNull();
+});

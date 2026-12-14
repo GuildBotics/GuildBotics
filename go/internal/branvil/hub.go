@@ -75,6 +75,8 @@ func asciiAlnum(c rune) bool {
 	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9'
 }
 
+type transientHubError struct{ error }
+
 func hubRequest(ctx context.Context, method, hub, token, path string, body any, timeout time.Duration) (*http.Response, error) {
 	u, err := localHub(hub)
 	if err != nil {
@@ -96,11 +98,16 @@ func hubRequest(ctx context.Context, method, hub, token, path string, body any, 
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, errors.New("cannot reach the Hub")
+		return nil, transientHubError{errors.New("cannot reach the Hub")}
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		resp.Body.Close()
-		return nil, fmt.Errorf("GuildBotics HTTP %d", resp.StatusCode)
+		err := fmt.Errorf("GuildBotics HTTP %d", resp.StatusCode)
+		switch resp.StatusCode {
+		case http.StatusRequestTimeout, http.StatusTooManyRequests, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+			return nil, transientHubError{err}
+		}
+		return nil, err
 	}
 	return resp, nil
 }
@@ -113,7 +120,11 @@ func hubJSON(ctx context.Context, hub, token, path string, value any) error {
 	defer resp.Body.Close()
 	if err := json.NewDecoder(resp.Body).Decode(value); err != nil {
 		endpoint, _, _ := strings.Cut(path, "?")
-		return base.ResponseDecodeError("", "Hub GET "+endpoint, err)
+		failure := base.ResponseDecodeError("", "Hub GET "+endpoint, err)
+		if _, network := errors.AsType[net.Error](err); network || errors.Is(err, io.ErrUnexpectedEOF) {
+			return transientHubError{failure}
+		}
+		return failure
 	}
 	return nil
 }
@@ -147,9 +158,20 @@ func HubReleases(ctx context.Context, hub, token, repo, origin, since string) (H
 		return HubReleaseList{}, errors.New("invalid commit SHA")
 	}
 	var list HubReleaseList
-	err := hubJSON(ctx, hub, token, "/repos/"+url.PathEscape(repo)+"/releases?since="+since, &list)
-	if err != nil {
-		return HubReleaseList{}, err
+	path := "/repos/" + url.PathEscape(repo) + "/releases?since=" + since
+	for attempt := 0; ; attempt++ {
+		err := hubJSON(ctx, hub, token, path, &list)
+		if err == nil {
+			break
+		}
+		if _, transient := errors.AsType[transientHubError](err); !transient || attempt == 3 {
+			return HubReleaseList{}, err
+		}
+		select {
+		case <-ctx.Done():
+			return HubReleaseList{}, ctx.Err()
+		case <-time.After(10 * time.Second):
+		}
 	}
 	if list.Releases == nil {
 		return HubReleaseList{}, errors.New("releases missing")
