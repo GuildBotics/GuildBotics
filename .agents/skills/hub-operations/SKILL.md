@@ -1,19 +1,25 @@
 ---
 name: hub-operations
-description: Use when installing, updating, recovering or troubleshooting the macOS Hub (scripts/hub-server.sh), or when connecting another machine to it as a client or CI runner.
+description: Use when installing, updating, recovering or troubleshooting the Linux or macOS Hub (scripts/hub-server.sh), or when connecting another machine to it as a client or CI runner.
 ---
 
 # Hub operations
 
-Usage, checks and messages are in `scripts/hub-server.sh`, `scripts/hub-forward.{sh,ps1}`, `go/internal/hubcli/update.go` and `--help`. Below is only what they do not say. `HUB="$HOME/Library/Application Support/GuildBotics/Hub"`.
+Usage, checks and messages are in `scripts/hub-server.sh`, `scripts/hub-forward.{sh,ps1}`, `go/internal/hubcli/update.go` and `--help`. Below is only what they do not say. On macOS use `HUB="$HOME/Library/Application Support/GuildBotics/Hub"`.
 
 ## Ground rules
 
-- `install`, `update`, `recover`, `restart`, `uninstall`, `auto-*` and answering macOS dialogs are the owner's actions in the Hub's desktop session. Propose them; do not run them unasked.
-- The Hub checkout (the path in `~/Library/LaunchAgents/local.guildbotics.update.plist`) belongs to automatic update: never edit, commit, switch or reset it. It is its own `git clone`, never a linked worktree.
+- `install`, `update`, `recover`, `restart`, `uninstall`, `auto-*` and answering macOS dialogs are the owner's actions in the Hub account (desktop session on macOS). Propose them; do not run them unasked.
+- The Hub checkout (the checkout in the Linux update unit or `~/Library/LaunchAgents/local.guildbotics.update.plist`) belongs to automatic update: never edit, commit, switch or reset it. It is its own `git clone`, never a linked worktree.
 - Never delete `builds/current`, `builds/update-from` or `builds/update-to` under `$HUB` by hand.
 
-## Signing identity
+## Linux user services
+
+- Use `HUB="${XDG_STATE_HOME:-$HOME/.local/state}/guildbotics/Hub"` and `units="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"`. Keep the same XDG roots for all operations. The units are `local.guildbotics.service` and `local.guildbotics.update.service`. Logs are `$HUB/logs/guildbotics.log` and `$HUB/logs/guildbotics-update.log`.
+- Check read/write access to `/dev/kvm`, an unlocked Secret Service keyring accessible to the service, and `systemctl --user status`. From the dedicated clone set LANG, PATH and an absolute GUILDBOTICS_CODE_HOST_DATA_DIR, then run `scripts/hub-server.sh install` and `scripts/hub-server.sh auto-install`. Both services use the PATH and LANG recorded at install. No signing identity is needed.
+- Check `loginctl show-user "$USER" -p Linger` for yes and `systemctl --user status local.guildbotics.service local.guildbotics.update.service` for two running services. Inspect individual settings with `grep '^Environment="LANG=' "$units/local.guildbotics.service"`. Lingering starts the user manager at boot but does not unlock the keyring.
+
+## Signing identity (macOS)
 
 - Builds are signed so macOS keeps grants across updates: Keychain grants follow the Team ID, the Documents (TCC) grant follows the path and signature.
 - Create an "Apple Development" certificate in Xcode → Settings → Apple Accounts → Manage Certificates (a free Personal Team works). Use the SHA-1 from `security find-identity -v -p codesigning` as `GUILDBOTICS_HUB_SIGNING_IDENTITY`.
@@ -23,18 +29,18 @@ Usage, checks and messages are in `scripts/hub-server.sh`, `scripts/hub-forward.
 
 ## Install
 
-- Run `install` and `auto-install` from a plain shell (Terminal.app, no development venv): its `PATH` (Git, Go at the `go.mod` version or later, Node.js 24, npm) is recorded and used by every later build. The build installs the microVM runtime the microsandbox SDK pins in `~/.microsandbox` (downloading it unless it is there) and embeds it.
-- `GUILDBOTICS_HOME`, `GUILDBOTICS_SERVER_PORT` and `GUILDBOTICS_HUB_STORAGE` are fixed in the plist at `install`. Changing them or the signing team means `auto-uninstall`, `uninstall`, reinstall.
-- `install` neither backs up nor upgrades data, so reinstall from the running build's commit: `git switch --detach "$(basename "$("$HUB/builds/current" server hub-probe --source)")"`, reinstall, check the plist with `plutil -extract EnvironmentVariables.<KEY> raw`, then back to `main` and `auto-install`.
-- First start: the owner allows Keychain access to service `GuildBotics` / account `agent-environment-credentials` ("Always Allow") and Documents access when workspaces live under `~/Documents`.
-- `GUILDBOTICS_HUB_STORAGE`: an existing APFS directory, not via a symlink, on a disk mounted at login (the running build reads its source there). The old location is not cleaned automatically.
+- Run `install` and `auto-install` from a plain shell (on macOS, Terminal.app, no development venv): its `PATH` (Git, Go at the `go.mod` version or later, Node.js 24, npm) is recorded and used by every later build. The build installs the microVM runtime the microsandbox SDK pins in `~/.microsandbox` (downloading it unless it is there) and embeds it.
+- `GUILDBOTICS_HOME`, `GUILDBOTICS_SERVER_PORT` and `GUILDBOTICS_HUB_STORAGE` are fixed in the unit or plist at `install`. Changing them or the signing team means `auto-uninstall`, `uninstall`, reinstall.
+- `install` neither backs up nor upgrades data, so reinstall from the running build's commit: `git switch --detach "$(basename "$("$HUB/builds/current" server hub-probe --source)")"`, reinstall, check the unit as above or the macOS plist with `plutil -extract EnvironmentVariables.<KEY> raw`, then back to `main` and `auto-install`.
+- First start on macOS: the owner allows Keychain access to service `GuildBotics` / account `agent-environment-credentials` ("Always Allow") and Documents access when workspaces live under `~/Documents`.
+- `GUILDBOTICS_HUB_STORAGE`: an existing directory (APFS on macOS), not via a symlink, on a disk mounted before service startup (the running build reads its source there). The old location is not cleaned automatically.
 
 ## Update and recovery
 
 - Manual update: fast-forward the Hub checkout to a release commit, then `update`. Advance the stored-format version one release at a time.
 - A manual-step release stops automatic update until the owner does the listed tickets' work and presses the confirm button in the update banner.
-- A failed commit is not retried; a newer suitable release or a manual fix moves on. Look at the terminal, `$HUB/last-failure`, `~/Library/Logs/guildbotics.log` and `guildbotics-update.log`.
-- Previous build cannot check the upgraded data (LaunchAgent disabled): the owner decides what to restore, since writes after the backup may exist. For the code host, put the `branvil-schema-<version>-<time>.redb` copy in place of `branvil.redb`; `backups/` also holds repositories, logs and artifacts. Then `recover`.
+- A failed commit is not retried; a newer suitable release or a manual fix moves on. Look at the terminal, `$HUB/last-failure`, `~/Library/Logs/guildbotics.log` and `guildbotics-update.log` on macOS, or the Linux logs above.
+- Previous build cannot check the upgraded data (service disabled): the owner decides what to restore, since writes after the backup may exist. For the code host, put the `branvil-schema-<version>-<time>.redb` copy in place of `branvil.redb`; `backups/` also holds repositories, logs and artifacts. Then `recover`.
 - Leftover `$HUB/operation`: remove it only after `ps` shows no `hub-server.sh`, `go` or `hub-auto-update` operation running.
 - To end a normal stop waiting for work or CI, find its process with `status` and send SIGTERM.
 - Recipe-changing PRs need no snapshot prebuilt before merge: the server rebuilds missing or stale snapshots itself.

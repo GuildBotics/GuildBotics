@@ -84,8 +84,8 @@ func (k *TestKeychain) Create(string) error {
 type Options struct {
 	// NoWorkspace selects no workspace.
 	NoWorkspace bool
-	// HubUpdateDir holds the fixture's updater records.
-	HubUpdateDir string
+	// HubExecutable identifies the fixture's running build.
+	HubExecutable string
 	// UI is the build of the screens, "" for none.
 	UI string
 	// CodeHost embeds a code host whose Git hooks call HookPaths.
@@ -178,7 +178,7 @@ func New(t *testing.T, opts Options) *Fixture {
 	f.API = api.New(api.Options{
 		MemberRuns: f.MemberRuns,
 		Auth:       f.Auth, Data: data, IdentityRoot: filepath.Join(root, "identity"), MachineName: MachineName, UI: opts.UI,
-		InstanceID: "instance", HubUpdateDir: opts.HubUpdateDir, Keychain: f.Keys, Workspace: workspace,
+		InstanceID: "instance", HubExecutable: opts.HubExecutable, Keychain: f.Keys, Workspace: workspace,
 		CodeHost: opts.CodeHost, HookPaths: opts.HookPaths, Now: now, MemberTimeout: opts.MemberTimeout, ChatTransport: opts.ChatTransport,
 		ConfigWriteTimeout: opts.ConfigWriteTimeout,
 		Commands: &commands.Runner{

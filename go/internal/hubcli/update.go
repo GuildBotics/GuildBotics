@@ -3,6 +3,7 @@
 package hubcli
 
 import (
+	"cmp"
 	"context"
 	"encoding/hex"
 	"encoding/json/v2"
@@ -74,7 +75,7 @@ func updateSeconds(variable string, fallback uint64) (time.Duration, error) {
 
 func (e cliEntry) hubAutoUpdate(ctx context.Context, checkout string, once bool) error {
 	if runtime.GOOS == "windows" {
-		return errors.New("The Hub runs only on macOS")
+		return errors.New(base.T(e.language, "cli.server.hub_platform"))
 	}
 	interval, err := updateSeconds("GUILDBOTICS_HUB_UPDATE_INTERVAL", 300)
 	if err != nil {
@@ -103,7 +104,17 @@ func (e cliEntry) hubAutoUpdate(ctx context.Context, checkout string, once bool)
 		}
 		return separator + instance
 	}
-	dir := filepath.Join(home, "Library", "Application Support", "GuildBotics", "Hub"+suffix("-"))
+	// Use the same platform detection as hub-server.sh.
+	platform, err := exec.CommandContext(ctx, "uname", "-s").Output()
+	if err != nil {
+		return err
+	}
+	linux := strings.TrimSpace(string(platform)) == "Linux"
+	root := filepath.Join(home, "Library", "Application Support", "GuildBotics")
+	if linux {
+		root = filepath.Join(cmp.Or(os.Getenv("XDG_STATE_HOME"), filepath.Join(home, ".local", "state")), "guildbotics")
+	}
+	dir := filepath.Join(root, "Hub"+suffix("-"))
 	updater := &hubUpdater{cliEntry: e, checkout: checkout, instance: instance, dir: dir,
 		current: filepath.Join(dir, "builds", "current"), wait: wait, settings: make(map[string]*string)}
 	content, found, err := base.ReadHostFileIfPresent(filepath.Join(dir, base.HubUpdateStateFile))
@@ -121,16 +132,24 @@ func (e cliEntry) hubAutoUpdate(ctx context.Context, checkout string, once bool)
 	if updater.state.Blockers == nil {
 		updater.state.Blockers = make(map[string]episode)
 	}
-	plist := filepath.Join(home, "Library", "LaunchAgents", "local.guildbotics"+suffix(".")+".plist")
-	for i, name := range agentSettings {
-		value, err := updater.command(ctx, "plutil", "", "", "-extract", "EnvironmentVariables."+name, "raw", "-o", "-", plist)
-		if err != nil {
-			if i < 2 {
-				return err
+	label := "local.guildbotics" + suffix(".")
+	if linux {
+		config := cmp.Or(os.Getenv("XDG_CONFIG_HOME"), filepath.Join(home, ".config"))
+		if err := updater.readUnit(filepath.Join(config, "systemd", "user", label+".service")); err != nil {
+			return err
+		}
+	} else {
+		plist := filepath.Join(home, "Library", "LaunchAgents", label+".plist")
+		for i, name := range agentSettings {
+			value, err := updater.command(ctx, "plutil", "", "", "-extract", "EnvironmentVariables."+name, "raw", "-o", "-", plist)
+			if err != nil {
+				if i < 2 {
+					return err
+				}
+				updater.settings[name] = nil
+			} else {
+				updater.settings[name] = &value
 			}
-			updater.settings[name] = nil
-		} else {
-			updater.settings[name] = &value
 		}
 	}
 	for {
@@ -152,6 +171,41 @@ func (e cliEntry) hubAutoUpdate(ctx context.Context, checkout string, once bool)
 	}
 }
 
+// Read just the quoted assignments emitted by hub-server.sh.
+func (h *hubUpdater) readUnit(path string) error {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	values := map[string]string{}
+	for line := range strings.Lines(string(raw)) {
+		quoted, ok := strings.CutPrefix(strings.TrimSpace(line), "Environment=")
+		if !ok {
+			continue
+		}
+		pair, err := strconv.Unquote(quoted)
+		if err != nil {
+			return fmt.Errorf("%s: %w", path, err)
+		}
+		name, value, _ := strings.Cut(pair, "=")
+		values[name] = strings.ReplaceAll(value, "%%", "%")
+	}
+	for _, name := range slices.Concat(agentSettings, []string{"LANG", "PATH", "GUILDBOTICS_HUB_STORAGE"}) {
+		value := values[name]
+		if value == "" {
+			switch name {
+			case "GUILDBOTICS_SERVER_PORT", "GUILDBOTICS_IDENTITY_ROOT", "GUILDBOTICS_HUB_STORAGE":
+				h.settings[name] = nil
+			default:
+				return errors.New(base.T(h.language, "cli.server.hub_unit_missing", "path", path, "name", name))
+			}
+		} else {
+			h.settings[name] = &value
+		}
+	}
+	return nil
+}
+
 func (h *hubUpdater) command(ctx context.Context, program, input, waiting string, args ...string) (string, error) {
 	command := exec.CommandContext(ctx, program, args...)
 	command.Dir = h.checkout
@@ -160,8 +214,8 @@ func (h *hubUpdater) command(ctx context.Context, program, input, waiting string
 		_, found := h.settings[name]
 		return found
 	})
-	for _, name := range agentSettings {
-		if value := h.settings[name]; value != nil {
+	for name, value := range h.settings {
+		if value != nil {
 			command.Env = append(command.Env, name+"="+*value)
 		}
 	}

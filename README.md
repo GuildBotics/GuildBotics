@@ -13,9 +13,9 @@ GuildBotics includes a code host with repositories, pull requests, CI and ticket
 
 ## What You Need
 
-- The Hub, where GuildBotics and the members run: an Apple Silicon Mac with Git, Go at the version in `go.mod` or later (`scripts/hub-server.sh` builds with it), and Node.js 24 with npm.
+- The Hub, where GuildBotics and the members run: Linux with KVM access and systemd user services, or an Apple Silicon Mac. Both need Git, Go at the version in `go.mod` or later (`scripts/hub-server.sh` builds with it), and Node.js 24 with npm.
 - An API key for OpenAI, Anthropic or Google Gemini, and an account for Codex, Claude Code or Grok Build.
-- Other machines (Windows, Linux or macOS) need only an OpenSSH client; enable Remote Login on the Hub.
+- Other machines (Windows, Linux or macOS) need only an OpenSSH client. Enable the OpenSSH server on Linux or Remote Login on macOS on the Hub.
 
 ## Getting Started
 
@@ -30,7 +30,7 @@ target/go/guildbotics install
 "$HOME/.guildbotics/bin/guildbotics" server start
 ```
 
-In another terminal, run `"$HOME/.guildbotics/bin/guildbotics" open`. The browser opens the screens (`http://127.0.0.1:7878`) with a link that expires after 60 seconds. On first start, allow macOS Keychain access for `GuildBotics` with **Always Allow**.
+In another terminal, run `"$HOME/.guildbotics/bin/guildbotics" open`. The browser opens the screens (`http://127.0.0.1:7878`) with a link that expires after 60 seconds. On Linux, make sure the user service can access an unlocked Secret Service keyring. On macOS, allow Keychain access for `GuildBotics` with **Always Allow**.
 
 In **First setup**:
 
@@ -40,7 +40,7 @@ In **First setup**:
 4. **Members**: add at least one member.
 5. Click **Create initial settings**, then **Settings → Verification → Validate settings**. Run the `translate` command in **Edit Command** to see the LLM answer.
 
-To start the Hub at login and update it automatically, ask an AI CLI in the clone (below) to set up `scripts/hub-server.sh install` and `auto-install`. They need an Apple Development signing identity and a separate clone that only the automatic update uses.
+To run the Hub as a user service and update it automatically, ask an AI CLI in the clone (below) to set up `scripts/hub-server.sh install` and `auto-install`. Use a separate clone for automatic updates. On Linux, installation enables lingering so the service starts at boot. Only macOS needs an Apple Development signing identity.
 
 ## Use It from Another Machine
 

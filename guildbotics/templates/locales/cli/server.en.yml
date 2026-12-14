@@ -37,3 +37,5 @@ en:
   runner_kvm_unavailable: "Runner join needs read and write access to /dev/kvm: %{reason}. Enable KVM and grant your desktop user access, then sign in again."
   runner_credential_unavailable: "The runner token cannot be kept as an encrypted systemd credential: %{reason}. Linux runners need systemd 256 or later for `systemd-creds --user`."
   runner_linger_failed: "Lingering for this user (`loginctl enable-linger`) could not be enabled, so the runner would start only at a login. Ask an administrator to run `sudo loginctl enable-linger <user>`, then run guildbotics runner join again."
+  hub_platform: "The Hub requires macOS or Linux."
+  hub_unit_missing: "%{path} does not define %{name}."

@@ -101,6 +101,7 @@ artifacts = [{ name = "web-tests", paths = ["desktop/test-results/timing.json"] 
 name = "go-check"
 required = true
 paths = [
+  "scripts/go-build.sh", ".guildbotics-ci.toml",
   "go/**", "go.mod", "go.sum", "assets.go",
   # assets.go embeds them.
   "skills/guildbotics/SKILL.md", "guildbotics/templates/locales/**",
@@ -118,7 +119,9 @@ go generate ./go/internal/wire
 git diff --exit-code -- go/internal/wire
 untracked="$(git status --porcelain -- go/internal/wire)"
 if [ -n "$untracked" ]; then echo "commit the generated files: $untracked" >&2; exit 1; fi
-# Built for this machine before GOOS selects the target it checks.
+# The build runs msb-runtime and embeds native binaries. Keep it and
+# staticcheck on the runner's architecture before selecting cross targets.
+scripts/go-build.sh --embed-runtime -o target/go/guildbotics ./go/cmd/guildbotics
 staticcheck="$(go tool -n staticcheck)"
 export GOARCH=amd64 CGO_ENABLED=1
 GOOS=linux CC=x86_64-linux-gnu-gcc go vet ./go/... .

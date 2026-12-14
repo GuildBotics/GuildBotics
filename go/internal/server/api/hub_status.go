@@ -25,7 +25,7 @@ func hubUpdateDirectory(executable string) string {
 	name := filepath.Base(dir)
 	if filepath.Base(executable) == "current" && filepath.Base(builds) == "builds" &&
 		(name == "Hub" || strings.HasPrefix(name, "Hub-")) &&
-		strings.HasSuffix(filepath.Dir(dir), string(filepath.Separator)+filepath.Join("Library", "Application Support", "GuildBotics")) {
+		(filepath.Base(filepath.Dir(dir)) == "guildbotics" || strings.HasSuffix(filepath.Dir(dir), string(filepath.Separator)+filepath.Join("Library", "Application Support", "GuildBotics"))) {
 		return dir
 	}
 	return ""

@@ -23,7 +23,7 @@ case "$name" in
             # go run ./go/cmd/msb-runtime: tests/scripts/test_go_build.py
             # covers the runtime install.
             run) : ;;
-            env) printf 'darwin\n' ;;
+            env) tr '[:upper:]' '[:lower:]' <"$FAKE_ROOT/os" ;;
             build)
                 if [ -f "$FAKE_ROOT/start-during-build" ]; then touch "$FAKE_ROOT/service-running"; fi
                 if [ -f "$FAKE_ROOT/stop-during-build" ]; then rm -f "$FAKE_ROOT/service-running"; fi
@@ -71,6 +71,26 @@ case "$name" in
         fi
         [ -n "$line" ] || exit 1
         printf '%s\n' "$line" | sed 's/&lt;/</g; s/&gt;/>/g; s/&amp;/\&/g'
+        ;;
+    loginctl) [ "$1" = enable-linger ] ;;
+    systemctl)
+        [ "$1" = --user ] || exit 2
+        case "$2" in
+            is-active|status) [ -f "$FAKE_ROOT/job-pid" ] ;;
+            show) cat "$FAKE_ROOT/job-pid" ;;
+            daemon-reload|disable) : ;;
+            stop) rm -f "$FAKE_ROOT/job-pid" "$FAKE_ROOT/holder" ;;
+            enable)
+                case "$4" in *.update.service) exit 0 ;; esac
+                bin=$(sed -n 's/^ExecStart=:\/usr\/bin\/env "\(.*\)" server start$/\1/p' "$XDG_CONFIG_HOME/systemd/user/$4")
+                build=$(sed -n 's/^# build: //p' "$bin")
+                if [ "$build" != "$(cat "$FAKE_ROOT/fail-start" 2>/dev/null)" ]; then
+                    echo 42 >"$FAKE_ROOT/job-pid"
+                    echo 42 >"$FAKE_ROOT/holder"
+                fi
+                ;;
+            *) exit 2 ;;
+        esac
         ;;
     launchctl)
         case "$1" in
