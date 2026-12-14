@@ -32,3 +32,12 @@ ja:
           --from-code-host <FROM_CODE_HOST>  移動前のコードホストのデータディレクトリの正規パス
           --workspace <OLD=NEW>              ワークスペースの新旧の絶対パス（複数指定可）
       -h, --help                             ヘルプを表示
+  transfer_peer: "相手の Hub の移行用公開鍵を確認してください。"
+  transfer_target: "書き出し先は新しいパスを、取り込み先は identity とコードホストの場所が既定の新しい環境を指定してください。"
+  transfer_invalid: "移行データ、双方の公開鍵、ワークスペースの登録、サーバーのポートを確認してください。"
+  transfer_help: |
+    停止した Hub を新しいマシンに移します。双方の公開鍵を信頼できる経路で確認してください。
+
+    guildbotics server hub-data transfer-key
+    guildbotics server hub-data export --peer <移行先の公開鍵> --to <新しいディレクトリ>
+    guildbotics server hub-data import --peer <移行元の公開鍵> --from <ディレクトリ>

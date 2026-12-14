@@ -182,6 +182,14 @@ func TestAppConsentPKCEIsSingleUseBoundToRedirectAndRevokesThePreviousAppToken(t
 	if strings.Contains(string(records), issued.Token) {
 		t.Error("the records hold a token")
 	}
+	moved := t.TempDir()
+	if err := CopyRegistrations(data, moved, 8765); err != nil {
+		t.Fatal(err)
+	}
+	restored := open(t, moved, c.Now)
+	if !restored.knownToken(issued.Token, true) || restored.knownToken(ownerToken(t, a), false) {
+		t.Fatal("expected only app access to survive transfer")
+	}
 	next, _ := exchange(consentCode(), redirect, verifier)
 	if !a.knownToken(next.Token, true) || a.knownToken(issued.Token, true) {
 		t.Error("a new app token did not replace the previous one")

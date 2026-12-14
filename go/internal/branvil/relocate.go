@@ -8,8 +8,8 @@ import (
 
 // Relocate validates the resulting assignments before moving the vault names.
 // The old path is already canonical and may not exist on this machine.
-func Relocate(dir, from string, roots map[string]string, rename func(map[string]string, string) error, conflict error) error {
-	old, next := Secrets{place: from}, NewSecrets(nil, dir)
+func Relocate(dir, from, target string, roots map[string]string, rename func(map[string]string, string) error, conflict error) error {
+	old, next := Secrets{place: from}, NewSecrets(nil, target)
 	names := map[string]string{old.Webhook(): next.Webhook()}
 	db, ok, err := openOffline(dir, io.Discard, store.OpenExisting)
 	if err != nil {
@@ -39,6 +39,9 @@ func Relocate(dir, from string, roots map[string]string, rename func(map[string]
 				continue
 			}
 			root := *row.ExecutionRoot
+			if dir != target && roots[root] == "" {
+				return conflict
+			}
 			if to, ok := roots[root]; ok {
 				root = to
 				row.ExecutionRoot = &root
