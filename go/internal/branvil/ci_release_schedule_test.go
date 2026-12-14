@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"guildbotics/go/internal/branvil/store"
@@ -239,6 +240,47 @@ func TestReleaseScheduleChangeAndRestorationWaitForTheNextTime(t *testing.T) {
 		t.Fatal(err)
 	}
 	advance(31, 1, 0, 2) // December 1
+}
+
+func TestReleaseScheduleAfterResume(t *testing.T) {
+	for _, first := range []string{"before next slot", "at next slot"} {
+		t.Run(first, func(t *testing.T) {
+			t.Parallel()
+			a, owner, repo, _ := pullFixture(t)
+			work := newWorkTree(t, a, "main")
+			work.write(PipelinePath, "[release]\nschedule=['*:00']\ntime_zone='UTC'\n[[jobs]]\nname='test'\nimage='alpine'\ncommands=['true']\n")
+			sha := work.commit("hourly")
+			work.push(repo, sha+":refs/heads/main")
+			ctx := t.Context()
+			must[string](t)(a.git.runOK(ctx, a.Layout.RepoDir(repo.Path), "update-ref", "refs/branvil/verified/"+sha, sha, zeroSHA))
+			synctest.Test(t, func(t *testing.T) {
+				pause := func(paused bool) {
+					t.Helper()
+					must[*releaseView](t)(a.releases(ctx, owner, repo.Path, nil, &releaseInput{Paused: &paused}))
+				}
+				patrol := func(want int) {
+					t.Helper()
+					if err := a.advanceRelease(ctx, repo, time.Now()); err != nil {
+						t.Fatal(err)
+					}
+					view := must[*releaseView](t)(a.releases(ctx, owner, repo.Path, nil, nil))
+					if len(view.Releases) != want || (want == 1 && view.Releases[0].SHA != sha) {
+						t.Fatalf("%s: releases %v, want %d", time.Now(), view.Releases, want)
+					}
+				}
+				patrol(0)
+				pause(true)
+				// No patrol observes the two scheduled times missed while paused.
+				time.Sleep(150 * time.Minute)
+				pause(false)
+				if first == "before next slot" {
+					patrol(0)
+				}
+				time.Sleep(30 * time.Minute)
+				patrol(1)
+			})
+		})
+	}
 }
 
 func TestReleaseScheduleResumesAfterRecordingATagThatCouldNotBeWritten(t *testing.T) {

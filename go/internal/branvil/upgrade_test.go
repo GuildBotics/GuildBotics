@@ -295,6 +295,8 @@ func TestRestoringABackupOfTheRustBuildKeepsEveryRecord(t *testing.T) {
 	fixtureJSON(t, "backup/manifest.json", &manifest)
 	var answers map[string]any
 	fixtureJSON(t, "api.json", &answers)
+	// The Rust build predates pausing. Restored repositories start unpaused.
+	answers["/repos/acme%2Fdemo/releases"].(map[string]any)["paused"] = false
 	synctest.Test(t, func(t *testing.T) {
 		time.Sleep(time.Until(manifest.CreatedAt))
 		s := branviltest.StartAs(t, data, &branvil.MemoryVault{}, manifest.BaseURL)
