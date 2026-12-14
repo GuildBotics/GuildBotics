@@ -40,13 +40,17 @@ import (
 
 // Run runs the command line args and returns the exit code.
 func Run(args []string, stdout, stderr io.Writer) int {
+	return runCLI(args, stdout, stderr, keychain.OS(config.KeyService, config.KeyAccount))
+}
+
+func runCLI(args []string, stdout, stderr io.Writer, keys config.Keychain) int {
 	var options hubArguments
 	command, code := cli.Parse(&options, args, stdout, stderr, true)
 	if command == "" {
 		return code
 	}
 	ctx := context.Background()
-	entry := cliEntry{stdin: os.Stdin, stdout: stdout, stderr: stderr, language: Language(os.LookupEnv)}
+	entry := cliEntry{keys: keys, stdin: os.Stdin, stdout: stdout, stderr: stderr, language: Language(os.LookupEnv)}
 	var err error
 	category, action, _ := strings.Cut(command, " ")
 	switch category {
@@ -74,6 +78,7 @@ func Run(args []string, stdout, stderr io.Writer) int {
 }
 
 type cliEntry struct {
+	keys           config.Keychain
 	stdin          io.Reader
 	stdout, stderr io.Writer
 	language       string

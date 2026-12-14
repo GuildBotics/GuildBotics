@@ -55,7 +55,7 @@ func (e cliEntry) hubData(ctx context.Context, action string, cmd hubDataArgumen
 		archive = cmd.Check.DataDir
 	case "upgrade":
 		archive = cmd.Upgrade.DataDir
-	default:
+	case "reindex":
 		archive = cmd.Reindex.DataDir
 	}
 	if archive == "" {
@@ -74,6 +74,9 @@ func (e cliEntry) hubData(ctx context.Context, action string, cmd hubDataArgumen
 		if err != nil {
 			return err
 		}
+	}
+	if action == "relocate" {
+		return e.relocate(data, codeHost, *cmd.Relocate)
 	}
 	if action == "reindex" {
 		if archive != "" {

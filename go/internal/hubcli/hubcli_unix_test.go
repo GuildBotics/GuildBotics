@@ -149,7 +149,24 @@ func serveUntil(t *testing.T, signal syscall.Signal) {
 	_ = listener.Close()
 	env := basetest.NewEnv(t)
 	root := filepath.Join(env.Home, "root")
-	cmd := basetest.Command(t, "guildbotics", env.With("GUILDBOTICS_HOME", root, protocol.PortEnv, strconv.Itoa(port), "LANG", "en_US.UTF-8"), "server", "start")
+	env = env.With("GUILDBOTICS_HOME", root, protocol.PortEnv, strconv.Itoa(port), "LANG", "en_US.UTF-8")
+	if signal == syscall.SIGTERM {
+		old := filepath.Join(env.Home, "gone")
+		next := t.TempDir()
+		for _, dir := range []string{"identity", "data/code-host"} {
+			if err := os.MkdirAll(filepath.Join(root, dir), 0700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := workspace.WriteActive(filepath.Join(root, "data"), old); err != nil {
+			t.Fatal(err)
+		}
+		out, err := basetest.Command(t, "guildbotics", env, "server", "hub-data", "relocate", "--from-home", old, "--from-code-host", filepath.Join(old, "code-host"), "--workspace", old+"="+next).CombinedOutput()
+		if err != nil {
+			t.Fatalf("relocate: %v %s", err, out)
+		}
+	}
+	cmd := basetest.Command(t, "guildbotics", env, "server", "start")
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)

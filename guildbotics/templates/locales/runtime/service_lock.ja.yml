@@ -16,6 +16,19 @@ ja:
   services_started: "サービスを開始しました。"
   services_stopped: "サービスを停止しました。"
   teardown_timeout: "実行中の作業をキャンセルしたあともサーバーが終了しませんでした。"
+  relocation_invalid: "移動元と移動先の絶対パス、重複、移動先の記録を確認してください。"
   hub_operation_failed: "Hub の操作に失敗しました: %{reason}"
   invalid_port: "%{variable} には TCP のポート番号を指定してください（%{value} は使えません）。"
   auth_records_unreadable: "サーバーの認証の記録 %{path} を読めません: %{reason}。ファイルを戻すか、削除してください。削除すると、サーバーは新しいオーナーのトークンで起動し、すべてのセッションとアプリのトークンが無効になります。"
+  relocation_conflict: "コードホストの新旧の秘密が一致しません。再実行の前に identity のストアを確認してください。"
+  relocation_missing: "上流の資格情報が新旧どちらの名前でも見つかりません。移動前のコードホストのパスとコピーした identity のストアを確認してください。"
+  relocation_help: |
+    停止した Hub のデータを設定先にコピーした後、パスと秘密の名前を更新します。
+
+    Usage: guildbotics server hub-data relocate [OPTIONS] --from-home <FROM_HOME> --from-code-host <FROM_CODE_HOST>
+
+    Options:
+          --from-home <FROM_HOME>            移動前の GUILDBOTICS_HOME の絶対パス
+          --from-code-host <FROM_CODE_HOST>  移動前のコードホストのデータディレクトリの正規パス
+          --workspace <OLD=NEW>              ワークスペースの新旧の絶対パス（複数指定可）
+      -h, --help                             ヘルプを表示

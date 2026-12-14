@@ -197,3 +197,46 @@ func updateRegistry(data string, apply func([]string) ([]string, bool)) ([]strin
 	}
 	return locations, base.AtomicWrite(filepath.Join(data, registryFile), []byte("["+strings.Join(quoted, ", ")+"]\n"))
 }
+
+// RelocateSelection reads the stored selection without resolving the old path.
+// Its returned operation can resume between the registry and selection writes.
+func RelocateSelection(data string, moves map[string]string, invalid error) (func() error, error) {
+	roots, err := Registered(data)
+	if err != nil {
+		return nil, err
+	}
+	raw, found, err := base.ReadHostFileIfPresent(filepath.Join(data, ActiveFile))
+	if err != nil {
+		return nil, err
+	}
+	var active struct {
+		Workspace string `json:"workspace"`
+	}
+	if found && (base.DecodeJSON(raw, &active) != nil || !filepath.IsAbs(active.Workspace)) {
+		return nil, invalid
+	}
+	seen := map[string]bool{}
+	var updated []string
+	for _, root := range roots {
+		if to := moves[root]; to != "" {
+			root = to
+		}
+		if !seen[root] {
+			updated = append(updated, root)
+			seen[root] = true
+		}
+	}
+	to := moves[active.Workspace]
+	return func() error {
+		if !slices.Equal(roots, updated) {
+			_, err := updateRegistry(data, func([]string) ([]string, bool) { return updated, true })
+			if err != nil {
+				return err
+			}
+		}
+		if to != "" {
+			return WriteActive(data, to)
+		}
+		return nil
+	}, nil
+}

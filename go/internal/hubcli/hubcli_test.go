@@ -13,12 +13,14 @@ import (
 	"guildbotics/go/internal/base/basetest"
 	"guildbotics/go/internal/cli"
 	"guildbotics/go/internal/protocol"
+	"guildbotics/go/internal/vm/vmtest"
 )
 
 func TestMain(m *testing.M) {
 	basetest.Main(m, map[string]func() int{
-		"guildbotics": func() int { return Run(os.Args[1:], os.Stdout, os.Stderr) },
-		"client":      func() int { return cli.RunClient(os.Args[1:], os.Stdin, os.Stdout, os.Stderr) },
+		"relocation-runtime": func() int { return vmtest.Checked(relocationRuntime) },
+		"guildbotics":        func() int { return Run(os.Args[1:], os.Stdout, os.Stderr) },
+		"client":             func() int { return cli.RunClient(os.Args[1:], os.Stdin, os.Stdout, os.Stderr) },
 	})
 }
 
