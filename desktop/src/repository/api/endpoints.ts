@@ -131,6 +131,8 @@ export const repos = {
       limit: 30,
     }),
   releases: (repo: string) => get<Releases>(`/repos/${enc(repo)}/releases`),
+  setReleasePaused: (repo: string, paused: boolean) =>
+    request<Releases>("POST", `/repos/${enc(repo)}/releases`, { body: { paused } }),
   /** `name` follows the release tag prefix; absent takes the default name. */
   release: (repo: string, sha: string, name?: string) =>
     request<Releases>("POST", `/repos/${enc(repo)}/releases`, { body: { sha, name } }),

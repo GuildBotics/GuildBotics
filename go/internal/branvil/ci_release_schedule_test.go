@@ -232,6 +232,13 @@ func TestReleaseScheduleChangeAndRestorationWaitForTheNextTime(t *testing.T) {
 	commit(ten+job+"# back\n", "restore")
 	advance(29, 2, 0, 1)
 	advance(30, 1, 0, 2)
+	commit(ten+job+"# pause\n", "pause")
+	state := advance(30, 2, 0, 2)
+	state.Paused = true
+	if err := a.putRelease(repo, state); err != nil {
+		t.Fatal(err)
+	}
+	advance(31, 1, 0, 2) // December 1
 }
 
 func TestReleaseScheduleResumesAfterRecordingATagThatCouldNotBeWritten(t *testing.T) {

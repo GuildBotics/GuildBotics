@@ -28,6 +28,10 @@ export const ja: Record<MessageKey, string> = {
   "release.daily": "毎日 {{time}}",
   "release.hourly": "毎時 {{minute}} 分",
   "release.and": "、",
+  "release.pausedSchedule": "再開後の予定は {{times}}（{{zone}}）です。",
+  "release.pause": "自動リリースの一時停止",
+  "release.resume": "自動リリースの再開",
+  "release.paused": "自動リリースを一時停止中です。手動でのリリースは引き続き可能です。",
   "release.nextAt": "次の自動のリリース",
   "release.manualOnly":
     "リリースはこの画面からだけ行います。.guildbotics-ci.toml の [release] に時刻を書くと、決まった時刻に自動でリリースします。",

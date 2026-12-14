@@ -26,6 +26,10 @@ type releaseRule struct {
 	zone     *time.Location
 }
 
+func (rule releaseRule) scheduleKey() string {
+	return strings.Join(rule.schedule, ",") + " " + rule.zone.String()
+}
+
 func defaultReleaseRule() releaseRule {
 	return releaseRule{defaultTagPrefix, []string{}, time.UTC}
 }
@@ -162,6 +166,7 @@ func releaseSlots(rule releaseRule, at time.Time) (time.Time, time.Time) {
 }
 
 type releaseState struct {
+	Paused   bool              `json:"paused,omitempty"`
 	LastSlot *string           `json:"last_slot"`
 	Schedule *string           `json:"schedule"`
 	Released map[string]string `json:"released"`
@@ -310,6 +315,9 @@ func (a *App) advanceRelease(ctx context.Context, repo *Repo, at time.Time) erro
 	if err != nil {
 		return err
 	}
+	if state.Paused {
+		return nil
+	}
 	if problem != nil || len(rule.schedule) == 0 {
 		if state.Schedule == nil && state.LastSlot == nil {
 			return nil
@@ -317,7 +325,7 @@ func (a *App) advanceRelease(ctx context.Context, repo *Repo, at time.Time) erro
 		state.Schedule, state.LastSlot = nil, nil
 		return a.putRelease(repo, state)
 	}
-	schedule := strings.Join(rule.schedule, ",") + " " + rule.zone.String()
+	schedule := rule.scheduleKey()
 	slot, _ := releaseSlots(rule, at)
 	if deref(state.Schedule) != schedule {
 		state.Schedule, state.LastSlot = &schedule, ptr(formatTime(slot))
@@ -385,8 +393,9 @@ func (a *App) releaseLatestAndNewer(repo *Repo) ([]string, error) {
 }
 
 type releaseInput struct {
-	SHA  string  `json:"sha"`
-	Name *string `json:"name"`
+	Paused *bool   `json:"paused"`
+	SHA    string  `json:"sha,omitzero"`
+	Name   *string `json:"name"`
 }
 
 type releaseSummary struct {
@@ -395,6 +404,7 @@ type releaseSummary struct {
 }
 
 type releaseView struct {
+	Paused      bool             `json:"paused"`
 	TagPrefix   string           `json:"tag_prefix"`
 	Schedule    []string         `json:"schedule"`
 	TimeZone    string           `json:"time_zone"`
@@ -414,7 +424,11 @@ func (a *App) releases(ctx context.Context, c *caller, path string, since *strin
 		if err := c.requireOwner(); err != nil {
 			return nil, err
 		}
-		if !oid(input.SHA) {
+		if input.Paused != nil {
+			if input.SHA != "" || input.Name != nil {
+				return nil, errInvalid("Specify paused separately from sha and name.")
+			}
+		} else if !oid(input.SHA) {
 			return nil, errInvalid("sha must be a full commit SHA.")
 		}
 	}
@@ -439,7 +453,21 @@ func (a *App) releases(ctx context.Context, c *caller, path string, since *strin
 			return err
 		}
 		at := time.Now()
-		if input != nil {
+		prev, next := releaseSlots(rule, at)
+		if input != nil && input.Paused != nil {
+			if m.state.Paused != *input.Paused {
+				m.state.Paused = *input.Paused
+				// Resume at the next scheduled time, even if no patrol ran while paused.
+				m.state.Schedule, m.state.LastSlot = nil, nil
+				if !m.state.Paused && !prev.IsZero() {
+					m.state.Schedule, m.state.LastSlot = ptr(rule.scheduleKey()), ptr(formatTime(prev))
+				}
+				if err := a.putRelease(repo, m.state); err != nil {
+					return err
+				}
+				a.Events.Publish("release", repo.Path, "")
+			}
+		} else if input != nil {
 			if err := a.requestRelease(ctx, repo, m, rule, problem, input, at); err != nil {
 				return err
 			}
@@ -448,10 +476,9 @@ func (a *App) releases(ctx context.Context, c *caller, path string, since *strin
 		if err != nil {
 			return err
 		}
-		view = &releaseView{TagPrefix: rule.prefix, Schedule: rule.schedule, TimeZone: rule.zone.String(),
+		view = &releaseView{Paused: m.state.Paused, TagPrefix: rule.prefix, Schedule: rule.schedule, TimeZone: rule.zone.String(),
 			Problem: problem, NextName: m.nextName(rule, at), Points: points, Releases: []releaseSummary{}}
-		_, next := releaseSlots(rule, at)
-		if !next.IsZero() && problem == nil {
+		if !view.Paused && !next.IsZero() && problem == nil {
 			view.NextAt = ptr(formatTime(next))
 		}
 		history := m.history

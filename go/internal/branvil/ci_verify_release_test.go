@@ -661,6 +661,30 @@ func TestRepairCreationNotifiesOnceAndRecoverySendsNothing(t *testing.T) {
 	}
 }
 
+func TestOwnerPausesOnlyAutomaticReleases(t *testing.T) {
+	t.Parallel()
+	w := bt.NewWorld(t, nil)
+	path := w.RepoPath() + "/releases"
+	runner := bt.NewRunner(w, "schedule-runner")
+	pipeline := "[release]\nschedule=['12:00']\ntime_zone='Asia/Tokyo'\n" + bt.Pipeline("test")
+	head := w.Land("schedule", []bt.File{{Path: ciPipelineFile, Content: pipeline}}, nil)
+	finishAs(runner, t, runner.ClaimHead(head), "success")
+	awaitVerification(w, head, "passed")
+	pause := map[string]any{"paused": true}
+	w.Want(403, "POST", path, w.Rowan, pause)
+	w.Want(400, "POST", path, w.Owner, map[string]any{"paused": true, "sha": head})
+	w.Want(200, "POST", path, w.Owner, pause)
+	if got := w.OK(path, w.Rowan); !got.B("paused") || !got.Null("next_at") {
+		t.Fatalf("paused: %v", got)
+	}
+	if got := w.Want(200, "POST", path, w.Owner, map[string]any{"sha": head}); !got.B("paused") || len(got.Items("releases")) != 1 {
+		t.Fatalf("manual: %v", got)
+	}
+	if got := w.Want(200, "POST", path, w.Owner, map[string]any{"paused": false}); got.B("paused") || got.S("next_at") == "" {
+		t.Fatalf("resumed: %v", got)
+	}
+}
+
 func TestReleaseViewKeepsOlderPrefixesAndFiltersTheFirstParentHistory(t *testing.T) {
 	t.Parallel()
 	w := bt.NewWorld(t, nil)
