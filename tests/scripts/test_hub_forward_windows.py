@@ -75,7 +75,10 @@ function New-ScheduledTaskAction {
     param($Execute, $Argument)
     [pscustomobject]$PSBoundParameters
 }
-function New-ScheduledTaskTrigger { param([switch]$AtLogOn, $User) [pscustomobject]$PSBoundParameters }
+function New-ScheduledTaskTrigger {
+    param([switch]$AtLogOn, $User, [switch]$Once, $At, $RepetitionInterval)
+    [pscustomobject]$PSBoundParameters | Add-Member -PassThru Repetition ([pscustomobject]@{Interval=$RepetitionInterval})
+}
 function New-ScheduledTaskPrincipal { param($UserId, $LogonType, $RunLevel) [pscustomobject]$PSBoundParameters }
 function New-ScheduledTaskSettingsSet {
     param($ExecutionTimeLimit, $MultipleInstances, [switch]$AllowStartIfOnBatteries,
@@ -178,6 +181,9 @@ $written = Test-Path -LiteralPath $env:LOCALAPPDATA
     assert 'powershell.exe" -NoProfile -NonInteractive -EncodedCommand ' in argument
     assert "-File" not in argument
     assert initial["Trigger"]["AtLogOn"]["IsPresent"]
+    # A console that exits at sign-in leaves the task "completed", which
+    # RestartCount never retries; the repeat starts it again (IgnoreNew).
+    assert initial["Trigger"]["Repetition"]["Interval"]["TotalMinutes"] == 5
     assert initial["Principal"]["LogonType"] == "Interactive"
     assert initial["Principal"]["RunLevel"] == "Limited"
     assert initial["Settings"]["ExecutionTimeLimit"]["Ticks"] == 0

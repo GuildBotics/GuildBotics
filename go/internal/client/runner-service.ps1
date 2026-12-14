@@ -94,6 +94,9 @@ $shell = Join-Path $PSHOME 'powershell.exe'
 $conhost = Join-Path $env:windir 'System32\conhost.exe'
 $action = New-ScheduledTaskAction -Execute $conhost -Argument "--headless `"$shell`" -NoProfile -NonInteractive -EncodedCommand $encoded"
 $trigger = New-ScheduledTaskTrigger -AtLogOn -User $sid
+# A console that exits at sign-in leaves the task completed, which RestartCount
+# never retries. Repeating the trigger starts it again; IgnoreNew skips a running one.
+$trigger.Repetition = (New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Minutes 5)).Repetition
 $principal = New-ScheduledTaskPrincipal -UserId $sid -LogonType Interactive -RunLevel Limited
 $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable
 Register-ScheduledTask -TaskName $name -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null

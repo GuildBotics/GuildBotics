@@ -159,6 +159,9 @@ $conhost = Join-Path $env:windir 'System32\conhost.exe'
 $taskAction = New-ScheduledTaskAction -Execute $conhost -Argument "--headless `"$shell`" -NoProfile -NonInteractive -EncodedCommand $encoded"
 $user = $identity.Name
 $trigger = New-ScheduledTaskTrigger -AtLogOn -User $user
+# A console that exits at sign-in leaves the task completed, which RestartCount
+# never retries. Repeating the trigger starts it again; IgnoreNew skips a running one.
+$trigger.Repetition = (New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Minutes 5)).Repetition
 $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited
 $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) `
     -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
