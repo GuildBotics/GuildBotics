@@ -234,6 +234,11 @@ func secretsAAD(id string) []byte { return []byte("guildbotics.secrets.v1\x00" +
 
 // load is the store's namespace ("" when there is none) and values.
 func (s *SecretStore) load() (string, map[string]string, error) {
+	return s.loadRenaming(nil, nil)
+}
+
+// Only an interrupted rename may have written the ciphertext but not the index.
+func (s *SecretStore) loadRenaming(rename map[string]string, repair *bool) (string, map[string]string, error) {
 	names, err := ReadSecretIndex(filepath.Join(s.root, "config"))
 	if err != nil {
 		return "", nil, err
@@ -278,7 +283,14 @@ func (s *SecretStore) load() (string, map[string]string, error) {
 		return "", nil, errors.New("encrypted secret payload has invalid names")
 	}
 	if !slices.Equal(slices.Sorted(maps.Keys(values)), names) {
-		return "", nil, errors.New("secret index and encrypted file disagree")
+		expected := map[string]string{}
+		for _, name := range names {
+			expected[name] = ""
+		}
+		if repair == nil || !renameSecrets(expected, rename) || !slices.Equal(slices.Sorted(maps.Keys(values)), slices.Sorted(maps.Keys(expected))) {
+			return "", nil, errors.New("secret index and encrypted file disagree")
+		}
+		*repair = true
 	}
 	return id, values, nil
 }
@@ -410,6 +422,10 @@ func (s *SecretStore) UpdateWith(w *base.Writer, apply func(map[string]string)) 
 		id = hex.EncodeToString(u[:])
 	}
 	apply(values)
+	return s.save(w, id, values)
+}
+
+func (s *SecretStore) save(w *base.Writer, id string, values map[string]string) error {
 	if !allValid(values) {
 		return errors.New("invalid secret key name")
 	}
@@ -454,10 +470,61 @@ func persistRecords(root, id string, record sealed, values map[string]string, wr
 	if err := write(filepath.Join(root, "local", "secrets.enc.json"), record); err != nil {
 		return err
 	}
+	return writeIndex(root, values, write)
+}
+
+func writeIndex(root string, values map[string]string, write func(string, any) error) error {
 	// JSON is a YAML subset that quotes every name unambiguously.
 	names := []any{}
 	for _, name := range slices.Sorted(maps.Keys(values)) {
 		names = append(names, name)
 	}
 	return write(filepath.Join(root, "config", "secrets.yml"), map[string]any{"keys": names})
+}
+
+// ErrSecretConflict prevents a rename from overwriting another value.
+var ErrSecretConflict = errors.New("conflicting secret names")
+
+// ErrSecretMissing indicates that neither name of a required value exists.
+var ErrSecretMissing = errors.New("missing secret")
+
+// Rename moves disjoint names together under the shared write lock.
+// Optional names can be absent at both locations.
+func (s *SecretStore) Rename(names map[string]string, optional ...string) error {
+	return s.writes.Transaction(func(w *base.Writer) error {
+		var repair bool
+		id, values, err := s.loadRenaming(names, &repair)
+		if err != nil {
+			return err
+		}
+		for old, to := range names {
+			value, source := values[old]
+			other, target := values[to]
+			if source && target && value != other {
+				return ErrSecretConflict
+			}
+			if !source && !target && !slices.Contains(optional, old) {
+				return ErrSecretMissing
+			}
+		}
+		if repair {
+			return writeIndex(s.root, values, w.WriteJSON)
+		}
+		if !renameSecrets(values, names) {
+			return nil
+		}
+		return s.save(w, id, values)
+	})
+}
+
+func renameSecrets(values, names map[string]string) bool {
+	changed := false
+	for old, to := range names {
+		if value, ok := values[old]; ok && old != to {
+			values[to] = value
+			delete(values, old)
+			changed = true
+		}
+	}
+	return changed
 }

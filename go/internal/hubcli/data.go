@@ -54,7 +54,7 @@ func (e cliEntry) hubData(ctx context.Context, action string, cmd hubDataArgumen
 		archive = cmd.Check.DataDir
 	case "upgrade":
 		archive = cmd.Upgrade.DataDir
-	default:
+	case "reindex":
 		archive = cmd.Reindex.DataDir
 	}
 	if archive == "" {
@@ -73,6 +73,9 @@ func (e cliEntry) hubData(ctx context.Context, action string, cmd hubDataArgumen
 		if err != nil {
 			return err
 		}
+	}
+	if action == "relocate" {
+		return e.relocate(data, codeHost, *cmd.Relocate)
 	}
 	if action == "reindex" {
 		if archive != "" {
@@ -100,7 +103,7 @@ func (e cliEntry) hubData(ctx context.Context, action string, cmd hubDataArgumen
 		if err != nil {
 			return err
 		}
-		device := config.DeviceKey{MachineRoot: filepath.Dir(data), Keychain: hubKey(filepath.Dir(data), e.language)}
+		device := config.DeviceKey{MachineRoot: filepath.Dir(data), Keychain: e.keys(filepath.Dir(data), e.language)}
 		if err := upgradeIdentity(roots.Files[0], device); err != nil {
 			return err
 		}

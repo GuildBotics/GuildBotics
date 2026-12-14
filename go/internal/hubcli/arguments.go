@@ -80,8 +80,15 @@ type dataDirectory struct {
 	DataDir string
 }
 
+type relocation struct {
+	FromHome     string   `required:""`
+	FromCodeHost string   `required:""`
+	Workspace    []string `sep:"none"`
+}
+
 type hubDataArguments struct {
-	Backup *struct {
+	Relocate *relocation `cmd:""`
+	Backup   *struct {
 		To             string `required:""`
 		WithoutCIFiles bool   `name:"without-ci-files"`
 	} `cmd:""`

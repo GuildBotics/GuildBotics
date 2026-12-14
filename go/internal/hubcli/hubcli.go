@@ -21,6 +21,7 @@ import (
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/branvil"
 	"guildbotics/go/internal/cli"
+	"guildbotics/go/internal/config"
 	"guildbotics/go/internal/environment"
 	"guildbotics/go/internal/environment/host"
 	"guildbotics/go/internal/protocol"
@@ -38,13 +39,19 @@ import (
 
 // Run runs the command line args and returns the exit code.
 func Run(args []string, stdout, stderr io.Writer) int {
+	return runCLI(args, stdout, stderr, hubKey)
+}
+
+type keyProvider func(root, language string) config.Keychain
+
+func runCLI(args []string, stdout, stderr io.Writer, keys keyProvider) int {
 	var options hubArguments
 	command, code := cli.Parse(&options, args, stdout, stderr, true)
 	if command == "" {
 		return code
 	}
 	ctx := context.Background()
-	entry := cliEntry{stdin: os.Stdin, stdout: stdout, stderr: stderr, language: Language(os.LookupEnv)}
+	entry := cliEntry{keys: keys, stdin: os.Stdin, stdout: stdout, stderr: stderr, language: Language(os.LookupEnv)}
 	var err error
 	category, action, _ := strings.Cut(command, " ")
 	switch category {
@@ -72,6 +79,7 @@ func Run(args []string, stdout, stderr io.Writer) int {
 }
 
 type cliEntry struct {
+	keys           keyProvider
 	stdin          io.Reader
 	stdout, stderr io.Writer
 	language       string

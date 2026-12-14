@@ -47,7 +47,7 @@ func (e cliEntry) environment(ctx context.Context, action string, args environme
 	runtime := &microVMs{home: filepath.Join(data, "msb")}
 	service := &ops.Service{Data: data, IdentityRoot: identity, Home: base.UserHome(os.LookupEnv),
 		Package: base.PythonPackage(), Runtime: runtime.open, Resolvers: deviceResolvers, Log: slog.Default()}
-	tools := service.ToolLogin(hubKey(filepath.Dir(data), e.language))
+	tools := service.ToolLogin(e.keys(filepath.Dir(data), e.language))
 	switch action {
 	case "image load", "image list", "image declare":
 		return e.images(ctx, action, service, root, *args.Image)

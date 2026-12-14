@@ -82,7 +82,7 @@ func (e cliEntry) server(ctx context.Context, action string, args serverArgument
 		}
 	case "hub-prune":
 		err = e.hubPrune(args.HubPrune.Builds, args.HubPrune.Keep)
-	case "hub-data backup", "hub-data restore", "hub-data check", "hub-data upgrade", "hub-data reindex":
+	case "hub-data backup", "hub-data restore", "hub-data check", "hub-data upgrade", "hub-data reindex", "hub-data relocate":
 		err = e.operation(e.hubData(ctx, strings.TrimPrefix(action, "hub-data "), *args.HubData))
 	case "hub-auto-update":
 		err = e.hubAutoUpdate(ctx, args.HubAutoUpdate.Checkout, args.HubAutoUpdate.Once)
@@ -164,7 +164,7 @@ func (e cliEntry) hubNotify(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	vault := branvilvault.New(identity, filepath.Dir(data), hubKey(filepath.Dir(data), e.language))
+	vault := branvilvault.New(identity, filepath.Dir(data), e.keys(filepath.Dir(data), e.language))
 	sent, err := branvil.HubNotify(ctx, vault, dir, string(message))
 	if err != nil {
 		return err

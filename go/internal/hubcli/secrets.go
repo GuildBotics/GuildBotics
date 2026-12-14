@@ -42,7 +42,7 @@ func (e cliEntry) secrets(_ context.Context, action string, args secretsArgument
 		}
 		root, scope = selected, config.WorkspaceScope
 	}
-	key := hubKey(machine, e.language)
+	key := e.keys(machine, e.language)
 	store, err := config.NewSecretStore(base.NewSharedWrites(identity, selected), scope, config.DeviceKey{
 		MachineRoot: machine, Keychain: key,
 	})

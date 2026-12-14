@@ -1,0 +1,280 @@
+package hubcli
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"testing"
+
+	"guildbotics/go/internal/base"
+	"guildbotics/go/internal/base/basetest"
+	"guildbotics/go/internal/branvil"
+	"guildbotics/go/internal/branvil/store"
+	"guildbotics/go/internal/config"
+	"guildbotics/go/internal/config/keychain"
+	"guildbotics/go/internal/environment"
+	"guildbotics/go/internal/protocol"
+	"guildbotics/go/internal/server/branvilvault"
+	"guildbotics/go/internal/vm"
+	"guildbotics/go/internal/vm/vmtest"
+	"guildbotics/go/internal/workspace"
+)
+
+type relocationKeys struct{ key string }
+
+func (k *relocationKeys) Read() (string, bool, error) { return k.key, k.key != "", nil }
+func (k *relocationKeys) Create(value string) error   { k.key = value; return nil }
+
+func TestRelocateCopiedHub(t *testing.T) {
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	machine, host, identity, next := t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir()
+	data := filepath.Join(machine, "data")
+	old := filepath.Join(machine, "gone")
+	before := filepath.Join(old, "workspace")
+	t.Setenv(base.HomeEnv, machine)
+	t.Setenv(base.IdentityRootEnv, identity)
+	t.Setenv("GUILDBOTICS_CODE_HOST_DATA_DIR", host)
+	t.Setenv("LANGUAGE", "en")
+	must(workspace.WriteActive(data, before))
+	must(workspace.Register(data, next))
+	keys := &relocationKeys{}
+	invoke := func(out *bytes.Buffer, args []string) int {
+		return runCLI(args, out, out, func(string, string) config.Keychain { return keys })
+	}
+	if runtime.GOOS == "linux" {
+		// Exercise the production entry with a synthetic systemd credential.
+		dir := t.TempDir()
+		keys.key = base64.StdEncoding.EncodeToString(make([]byte, 32))
+		writeFixture(t, filepath.Join(dir, keychain.Device), keys.key, 0400)
+		t.Setenv("CREDENTIALS_DIRECTORY", dir)
+		invoke = func(out *bytes.Buffer, args []string) int { return Run(args, out, out) }
+	}
+	vault := branvilvault.New(identity, machine, keys)
+	oldHost := filepath.Join(old, "code")
+	source, dest := branvil.NewSecrets(vault, oldHost), branvil.NewSecrets(vault, host)
+	hook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) }))
+	defer hook.Close()
+	const value = "fixture-only-upstream"
+	account := func(s branvil.Secrets) string { return s.Account("owner", "github") }
+	must(vault.Set(account(source), value))
+	must(vault.Set(source.Webhook(), hook.URL))
+	index := filepath.Join(identity, ".guildbotics", "config", "secrets.yml")
+	previous, err := os.ReadFile(index)
+	must(err)
+	cfg, err := branvil.LoadConfig("", host)
+	must(err)
+	git, err := exec.LookPath("git")
+	must(err)
+	svc, err := branvil.Open(cfg, vault, "http://localhost", git)
+	must(err)
+	must(svc.RegisterExecutionRoot(before, "Original"))
+	must(svc.Store.Write(func(w *store.Writer) error {
+		key := store.Key{}.S("owner")
+		var m branvil.Member
+		if _, err := w.Get(store.Members, key, &m); err != nil {
+			return err
+		}
+		m.Accounts = []branvil.Account{{Provider: "github", Kind: "token", Login: "fixture"}}
+		return w.Put(store.Members, key, &m)
+	}))
+	must(svc.Close())
+	args := []string{"server", "hub-data", "relocate", "--from-home", old, "--from-code-host", oldHost, "--workspace", before + "=" + next}
+	run := func(want int) string {
+		t.Helper()
+		var out bytes.Buffer
+		code := invoke(&out, args)
+		if strings.Contains(out.String(), value) || strings.Contains(out.String(), hook.URL) {
+			t.Fatal("secret in output")
+		}
+		if code != want {
+			t.Fatalf("exit %d: %s", code, out.String())
+		}
+		return out.String()
+	}
+	lock, err := base.TryLock(filepath.Join(data, protocol.LockFile))
+	must(err)
+	run(1)
+	lock.Release()
+	activePath := filepath.Join(data, workspace.ActiveFile)
+	original, err := os.ReadFile(activePath)
+	must(err)
+	must(os.WriteFile(activePath, []byte(`{"workspace":`), 0600))
+	if out := run(1); !strings.Contains(out, activePath) || !strings.Contains(out, base.T("en", "runtime.decode.unexpected_end")) {
+		t.Fatalf("missing selection diagnostic: %s", out)
+	}
+	must(os.WriteFile(activePath, original, 0600))
+	args[6] = filepath.Join(old, "wrong")
+	run(1)
+	args[6] = oldHost
+	must(vault.Set(account(dest), "different"))
+	run(1)
+	if roots, err := workspace.Registered(data); err != nil || !slices.Contains(roots, before) {
+		t.Fatal(roots, err)
+	}
+	if _, found, err := vault.Get(source.Webhook()); !found || err != nil {
+		t.Fatal("changed webhook", err)
+	}
+	must(vault.Delete(account(dest)))
+	run(0)
+	// Simulate a stop after sealing the renamed values but before indexing them.
+	must(os.WriteFile(index, previous, 0600))
+	run(0)
+	run(0)
+	for _, name := range []string{account(source), source.Webhook()} {
+		if _, found, err := vault.Get(name); err != nil || found {
+			t.Fatal("old name remains", err)
+		}
+	}
+	if got, ok, err := vault.Get(account(dest)); err != nil || !ok || got != value {
+		t.Fatal("missing credential", err)
+	}
+	if active, err := workspace.ReadActive(data); err != nil || active != next {
+		t.Fatal(active, err)
+	}
+	if roots, err := liveRoots(data); err != nil || !slices.Equal(roots.Files, []string{identity, next}) {
+		t.Fatal(roots, err)
+	}
+	svc, err = branvil.Open(cfg, vault, "http://localhost", git)
+	must(err)
+	defer svc.Close()
+	if name, err := svc.AgentWorkspace(next); err != nil || name != "Original" {
+		t.Fatal(name, err)
+	}
+	if sent, err := svc.SendWebhook(t.Context(), "fixture"); !sent || err != nil {
+		t.Fatal("webhook", err)
+	}
+}
+
+func relocationRuntime(ctx context.Context, c *vmtest.Checks, home, root string) {
+	r, err := vm.Open(ctx, home, vmtest.Bundle)
+	if err != nil {
+		c.Expect(false, "%v", err)
+		return
+	}
+	dir := environment.SnapshotsDir(root)
+	if len(os.Args) > 2 {
+		rows, err := vmtest.Rows(ctx)
+		c.Expect(err == nil && slices.Equal(rows, []string{filepath.Join(dir, "sample")}), "index %v %v", rows, err)
+		_, err = vmtest.Manifest(ctx, vmtest.SweepTag)
+		c.Expect(err == nil, "manifest %v", err)
+		return
+	}
+	archive := filepath.Join(root, "image.tar")
+	_, err = vmtest.ImageArchive(archive, vmtest.SweepTag, "fixture")
+	c.Expect(err == nil, "archive %v", err)
+	_, err = r.LoadImage(ctx, archive, nil)
+	c.Expect(err == nil, "load %v", err)
+	digest, err := vmtest.Manifest(ctx, vmtest.SweepTag)
+	c.Expect(err == nil, "manifest %v", err)
+	c.Expect(vmtest.Snapshot(filepath.Join(dir, "sample"), digest) == nil && vmtest.Reindex(ctx, dir) == nil, "index")
+}
+
+func runRuntimeCLI(t *testing.T, role string, env basetest.Env, args ...string) {
+	t.Helper()
+	if out, err := basetest.Command(t, role, env, args...).CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+}
+
+func TestRelocateRuntime(t *testing.T) {
+	t.Parallel()
+	env := cliTestEnv(t)
+	old := filepath.Join(env.Home, "before")
+	next := filepath.Join(env.Home, "after")
+	host := t.TempDir()
+	worker := t.TempDir()
+	writeFixture(t, filepath.Join(host, "config.toml"), "[ci.microsandbox]\nhome = '"+worker+"'\n", 0600)
+	home := func(root string) string { return filepath.Join(root, "data", "msb") }
+
+	runRuntimeCLI(t, "relocation-runtime", env.With("MSB_HOME", home(old)), old)
+	if err := os.Rename(old, next); err != nil {
+		t.Fatal(err)
+	}
+	env = env.With(base.HomeEnv, next, base.IdentityRootEnv, t.TempDir(), "GUILDBOTICS_CODE_HOST_DATA_DIR", host)
+	disk := filepath.Join(worker, "cache", "vmdk", "ci.vmdk")
+	writeFixture(t, disk, "RW 16 FLAT \"/old-worker/cache/fsmeta/a.erofs\" 0\n", 0600)
+	writeFixture(t, filepath.Join(worker, "cache", "fsmeta", "a.erofs"), "fixture", 0600)
+	args := []string{"server", "hub-data", "relocate", "--from-home", old, "--from-code-host", host, "--workspace", old + "=" + next}
+	broken := filepath.Join(worker, "db", "msb.db")
+	writeFixture(t, broken, "invalid sqlite database", 0600)
+	out, err := basetest.Command(t, "guildbotics", env, args...).CombinedOutput()
+	if err == nil || !bytes.Contains(out, []byte(broken)) {
+		t.Fatalf("missing database path: %v %s", err, out)
+	}
+	if err := os.Remove(broken); err != nil {
+		t.Fatal(err)
+	}
+	relocate := func() { runRuntimeCLI(t, "guildbotics", env, args...) }
+	relocate()
+	files, err := filepath.Glob(filepath.Join(home(next), "cache", "vmdk", "*.vmdk"))
+	if err != nil || len(files) == 0 {
+		t.Fatal(files, err)
+	}
+	for _, path := range append(files, disk) {
+		raw, err := os.ReadFile(path)
+		if err != nil || !bytes.Contains(raw, []byte(filepath.Dir(filepath.Dir(path)))) || bytes.Contains(raw, []byte(old)) {
+			t.Fatal(path, err)
+		}
+	}
+	before, err := os.Stat(disk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	relocate()
+	after, err := os.Stat(disk)
+	if err != nil || !os.SameFile(before, after) {
+		t.Fatal("rewrote current descriptor", err)
+	}
+	runRuntimeCLI(t, "relocation-runtime", env.With("MSB_HOME", home(next)), next, "check")
+}
+
+// A runner indexes member snapshots under its own home. The default path
+// also matches the suffix rule, so exercise the old-home rule independently
+// in the Hub runtime where that fallback does not apply.
+func TestRelocateRuntimeHomeIndex(t *testing.T) {
+	for _, tc := range []struct{ name, source, target string }{
+		{"default runner", "runner/msb-home", "runner/msb-home"},
+		{"configured runner", "old-ci", "new-ci"},
+		{"hub", "data/msb", "data/msb"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			env := cliTestEnv(t)
+			old, next := filepath.Join(env.Home, "before"), filepath.Join(env.Home, "after")
+			src, dst := filepath.Join(old, tc.source), filepath.Join(next, tc.target)
+			host := t.TempDir()
+			if tc.source != tc.target {
+				writeFixture(t, filepath.Join(host, "config.toml"), "[ci.microsandbox]\nhome = '"+dst+"'\n", 0600)
+			}
+
+			runRuntimeCLI(t, "relocation-runtime", env.With("MSB_HOME", src), src)
+			if err := os.MkdirAll(filepath.Dir(dst), 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Rename(src, dst); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.RemoveAll(old); err != nil {
+				t.Fatal(err)
+			}
+			env = env.With(base.HomeEnv, next, base.IdentityRootEnv, t.TempDir(), "GUILDBOTICS_CODE_HOST_DATA_DIR", host)
+			for range 2 {
+				runRuntimeCLI(t, "guildbotics", env, "server", "hub-data", "relocate", "--from-home", old, "--from-code-host", host)
+				runRuntimeCLI(t, "relocation-runtime", env.With("MSB_HOME", dst), dst, "check")
+			}
+		})
+	}
+}
