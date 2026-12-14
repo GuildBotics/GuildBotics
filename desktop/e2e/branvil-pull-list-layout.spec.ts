@@ -89,7 +89,7 @@ const pulls = TITLES.map((title, i) => ({
     member: `review-bot-${n}`,
     requested: n % 4 === 3,
     verdict: ["approve", "request_changes", "comment", null][n % 4],
-    outdated: n % 3 === 2,
+    outdated: i === 4 && n < 3,
   })),
   approvals: 0,
   tickets: [],
@@ -208,6 +208,22 @@ for (const locale of ["en-US", "ja-JP"]) {
           await expect(page.getByRole("tooltip", { name: /^Example Reviewer/ }).first()).toBeVisible();
           await expect(page).toHaveURL(/\/workspaces\/acme\/pulls/);
           await page.keyboard.press("Tab");
+        }
+        const current = rows.nth(2);
+        const previous = rows.nth(4);
+        for (const verdict of ["approve", "request_changes", "comment"]) {
+          const stale = previous.locator(`.review-mark.${verdict}`);
+          await expect(stale).toHaveCSS("border-style", "dashed");
+          const colors = await stale.evaluate((mark) => {
+            const style = getComputedStyle(mark);
+            return { ink: style.color, base: style.backgroundColor };
+          });
+          await expect(stale).toHaveCSS("border-color", colors.ink);
+          if (verdict !== "comment") {
+            const mark = current.locator(`.review-mark.${verdict}`);
+            await expect(mark).toHaveCSS("background-color", colors.ink);
+            await expect(mark).toHaveCSS("color", colors.base);
+          }
         }
         const issues = await table.evaluate((element) => {
           const issues: string[] = [];
