@@ -113,6 +113,13 @@ export function HubUpdateNotice({ update }: { update: HubUpdate }) {
     onSettled: () => client.invalidateQueries({ queryKey: ["hub-status"] }),
   });
   if (update.kind === "failed") {
+    if (update.stage === "releases") {
+      return (
+        <AlertBand tone="danger" title={t("hub.checkFailed")}>
+          <Text size="sm">{t("hub.checkRetry")}</Text>
+        </AlertBand>
+      );
+    }
     const stage = t(`hub.stage.${update.stage}`, { defaultValue: t("hub.stage.unknown") });
     return (
       <AlertBand tone="danger" title={t("hub.failed")}>
@@ -120,7 +127,7 @@ export function HubUpdateNotice({ update }: { update: HubUpdate }) {
         <Text size="sm">
           {t(`hub.recovery.${update.stage}`, { defaultValue: t("hub.recovery.default") })}
         </Text>
-        <Sha value={update.sha} />
+        {update.sha && <Sha value={update.sha} />}
       </AlertBand>
     );
   }

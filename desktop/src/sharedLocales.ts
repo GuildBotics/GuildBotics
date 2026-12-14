@@ -1,4 +1,7 @@
+import hubUpdate from "../../guildbotics/templates/locales/app_api/hub_update.json";
+
 const en = {
+  ...hubUpdate.en,
   "board.interactive": "Interactive",
   "board.interactiveInherited": "Interactive via {{ticket}}",
   "markdown.diagram": "Diagram",
@@ -53,6 +56,7 @@ const en = {
 };
 
 const ja = {
+  ...hubUpdate.ja,
   "board.interactive": "対話",
   "board.interactiveInherited": "{{ticket}} で対話",
   "markdown.diagram": "図",

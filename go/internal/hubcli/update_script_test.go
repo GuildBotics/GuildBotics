@@ -492,3 +492,25 @@ func TestHubScriptRehearsesBeforeStopAndKeepsRunningOnFailure(t *testing.T) {
 		})
 	}
 }
+
+func TestReleaseCheckAfterSuccessfulUpdate(t *testing.T) {
+	h := newScriptHub(t)
+	h.operation("install", true)
+	h.remote()
+	sha := h.publishCandidate("new")
+	h.operation("auto-once", true)
+	h.write("fail-releases", "")
+	h.operation("auto-once", true)
+	state := h.updateState()
+	if state.Attempt != sha || state.Result != "success" || state.Status == nil || state.Status.Failure == nil {
+		t.Fatalf("missing check failure after successful update: %+v", state)
+	}
+	if failure := state.Status.Failure; failure.Stage != "releases" || failure.SHA != "" || strings.Contains(h.read("notifications"), sha) {
+		t.Fatalf("state=%+v notification=%s", state, h.read("notifications"))
+	}
+	h.remove("fail-releases")
+	h.operation("auto-once", true)
+	if state := h.updateState(); state.Status != nil || len(state.Blockers) != 0 {
+		t.Fatalf("after recovery: %+v", state)
+	}
+}

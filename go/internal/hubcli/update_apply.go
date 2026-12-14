@@ -40,7 +40,7 @@ func (h *hubUpdater) inspect(ctx context.Context, sha, stage *string) error {
 	if err := h.restoreService(ctx); err != nil {
 		return err
 	}
-	h.finishSnapshot(ctx, *sha)
+	h.finishSnapshot(ctx, h.state.Attempt)
 	*stage = "preflight"
 	if _, err := os.Stat(operation); !errors.Is(err, fs.ErrNotExist) {
 		return err
@@ -52,10 +52,16 @@ func (h *hubUpdater) inspect(ctx context.Context, sha, stage *string) error {
 	if err != nil {
 		return err
 	}
+	*stage = "releases"
 	var history branvil.HubReleaseList
 	if err := h.cli(ctx, &history, "server", "hub-releases", "--checkout", h.checkout, "--since", head); err != nil {
 		return err
 	}
+	if status := h.state.Status; status != nil && status.Failure != nil && status.Failure.Stage == *stage {
+		h.state.Status = nil
+	}
+	h.clearBlocker(*stage)
+	*stage = "preflight"
 	source, err := h.activeSource(ctx)
 	if err != nil {
 		return err
