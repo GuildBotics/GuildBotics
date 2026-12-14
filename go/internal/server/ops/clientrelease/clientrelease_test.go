@@ -62,7 +62,7 @@ func TestArchiveVerificationRejectsWrongTargetCommitAndChecksum(t *testing.T) {
 	}
 }
 
-func TestAVersionIsPublishedOnlyWithBothVerifiedTargets(t *testing.T) {
+func TestAVersionIsPublishedOnlyWithAllVerifiedTargets(t *testing.T) {
 	t.Parallel()
 	data := t.TempDir()
 	commit := strings.Repeat("a", 40)
@@ -70,15 +70,16 @@ func TestAVersionIsPublishedOnlyWithBothVerifiedTargets(t *testing.T) {
 	if err != nil || version != "0.1.0+"+commit {
 		t.Fatalf("version %q %v", version, err)
 	}
+	byName := map[string]protocol.ClientTarget{}
+	for _, target := range protocol.ClientTargets {
+		byName[target.Artifact] = target
+	}
 	for _, missing := range protocol.ClientTargets {
 		err := Prepare(t.Context(), data, commit, func(_ context.Context, artifact string) ([]byte, error) {
 			if artifact == missing.Artifact {
 				return nil, errors.New("artifact missing")
 			}
-			target := windows
-			if artifact == linux.Artifact {
-				target = linux
-			}
+			target := byName[artifact]
 			return fixtureArchive(t, target, commit, []byte("client"), protocol.ClientDigest([]byte("client"))), nil
 		})
 		if err == nil {
@@ -92,13 +93,10 @@ func TestAVersionIsPublishedOnlyWithBothVerifiedTargets(t *testing.T) {
 	fetched := 0
 	err = Prepare(t.Context(), data, commit, func(_ context.Context, artifact string) ([]byte, error) {
 		fetched++
-		target := windows
-		if artifact == linux.Artifact {
-			target = linux
-		}
+		target := byName[artifact]
 		return fixtureArchive(t, target, commit, []byte(artifact), protocol.ClientDigest([]byte(artifact))), nil
 	})
-	if err != nil || fetched != 2 {
+	if err != nil || fetched != len(protocol.ClientTargets) {
 		t.Fatalf("prepare: %v after %d fetches", err, fetched)
 	}
 	for _, target := range protocol.ClientTargets {

@@ -26,10 +26,10 @@ func TestConcurrentCallsDownloadOnceThenResumeAndFailuresDoNotReplace(t *testing
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) {
 		fmt.Fprintf(w, `{"version":%q}`, version)
 	})
-	mux.HandleFunc("GET /clients/test", func(w http.ResponseWriter, _ *http.Request) {
-		fmt.Fprintf(w, `{"version":%q,"target":"test","sha256":%q}`, version, protocol.ClientDigest(binary))
+	mux.HandleFunc("GET /clients/aarch64-apple-darwin", func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprintf(w, `{"version":%q,"target":"aarch64-apple-darwin","sha256":%q}`, version, protocol.ClientDigest(binary))
 	})
-	mux.HandleFunc("GET /clients/test/binary", func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc("GET /clients/aarch64-apple-darwin/binary", func(w http.ResponseWriter, _ *http.Request) {
 		calls.Add(1)
 		w.Write(binary)
 	})
@@ -49,7 +49,7 @@ func TestConcurrentCallsDownloadOnceThenResumeAndFailuresDoNotReplace(t *testing
 	results, errs := make([]string, 2), make([]error, 2)
 	for i := range 2 {
 		wg.Go(func() {
-			results[i], errs[i] = prepareAt(t.Context(), owner, exe, "old", "test", entries, &strings.Builder{})
+			results[i], errs[i] = prepareAt(t.Context(), owner, exe, "old", updateTarget("darwin/arm64"), entries, &strings.Builder{})
 		})
 	}
 	wg.Wait()

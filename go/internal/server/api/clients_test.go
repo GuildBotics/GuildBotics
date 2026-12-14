@@ -16,7 +16,7 @@ func TestConsentDownloadsOnlyTheRunningBuildsVerifiedClient(t *testing.T) {
 	t.Parallel()
 	f := servertest.New(t, servertest.Options{NoWorkspace: true})
 	cookie, _ := sessionOf(t, f)
-	windows, linux := protocol.ClientTargets[0], protocol.ClientTargets[1]
+	windows := protocol.ClientTargets[0]
 	get := func(path string, headers ...string) servertest.Response {
 		return f.Do(t, f.Request(t, "GET", api.Prefix+"/clients/"+path, nil, append([]string{"X-Guildbotics-Language", "ja"}, headers...)...))
 	}
@@ -24,7 +24,7 @@ func TestConsentDownloadsOnlyTheRunningBuildsVerifiedClient(t *testing.T) {
 	if unavailable.Status != http.StatusServiceUnavailable || unavailable.JSON(t)["message"] != base.T("ja", "cli.server.update_unavailable") {
 		t.Fatalf("unpublished: %d %s", unavailable.Status, unavailable.Body)
 	}
-	if err := clientrelease.Publish(f.Data(), base.BuildVersion(), [2][]byte{[]byte(windows.Artifact), []byte(linux.Artifact)}); err != nil {
+	if err := clientrelease.Publish(f.Data(), base.BuildVersion(), [...][]byte{[]byte("client-windows"), []byte("client-linux"), []byte("client-macos")}); err != nil {
 		t.Fatal(err)
 	}
 	if other := get("other", "Cookie", cookie); other.Status != http.StatusServiceUnavailable {
@@ -35,6 +35,9 @@ func TestConsentDownloadsOnlyTheRunningBuildsVerifiedClient(t *testing.T) {
 	}
 	app := "Bearer " + f.AppToken(t, "Laptop")
 	for _, target := range protocol.ClientTargets {
+		if target.Artifact == "client-macos" && target.Triple != "aarch64-apple-darwin" {
+			t.Fatalf("unexpected macOS target: %v", target)
+		}
 		manifest := get(target.Triple, "Authorization", app)
 		want := map[string]any{"version": base.BuildVersion(), "target": target.Triple, "sha256": protocol.ClientDigest([]byte(target.Artifact))}
 		if manifest.Status != http.StatusOK || len(manifest.JSON(t)) != 3 {

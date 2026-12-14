@@ -685,8 +685,9 @@ export const resources = {
         device: {
           clientTitle: "Hub clients",
           clientBody:
-            "Set up SSH forwarding first. On Windows, run guildbotics.exe install. On Linux, open a terminal in the download directory and run chmod +x guildbotics, then ./guildbotics install. Finally, run guildbotics connect.",
+            "Set up SSH forwarding first. On Windows, run guildbotics.exe install. On Linux or macOS, open a terminal in the download directory and run chmod +x guildbotics, then ./guildbotics install. If macOS blocks the first launch, verify that the file came from your Hub before choosing Open Anyway for guildbotics in System Settings → Privacy & Security. Then retry ./guildbotics install. Finally, run guildbotics connect.",
           clientDownload: "Download for Windows x86_64",
+          macClientDownload: "Download for macOS (Apple Silicon)",
           linuxClientDownload: "Download for Linux x86_64",
           title: "This machine",
           subtitle: "These settings belong to this machine rather than to a workspace.",
@@ -1879,8 +1880,9 @@ export const resources = {
         device: {
           clientTitle: "Hub クライアント",
           clientBody:
-            "先に SSH 転送を設定してください。Windows では guildbotics.exe install を実行します。Linux ではダウンロード先で chmod +x guildbotics、./guildbotics install の順に実行します。最後に guildbotics connect を実行してください。",
+            "先に SSH 転送を設定してください。Windows では guildbotics.exe install を実行します。Linux・macOS ではダウンロード先で chmod +x guildbotics、./guildbotics install の順に実行します。macOS が初回起動をブロックしたら、自分の Hub から取得したファイルと確認できた場合のみ、システム設定 → プライバシーとセキュリティで guildbotics の「このまま開く」を選び、./guildbotics install を再実行します。最後に guildbotics connect を実行してください。",
           clientDownload: "Windows x86_64 版をダウンロード",
+          macClientDownload: "macOS（Apple Silicon）版をダウンロード",
           linuxClientDownload: "Linux x86_64 版をダウンロード",
           title: "このマシン",
           subtitle: "ワークスペースではなく、このマシン自体に属する設定です。",

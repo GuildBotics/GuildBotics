@@ -1,3 +1,5 @@
+//go:build !darwin || cgo
+
 package client
 
 import (
@@ -41,26 +43,6 @@ const (
 // runnerService is the keychain service on Windows, and the credential's
 // name in the systemd unit and in $CREDENTIALS_DIRECTORY on Linux.
 const runnerService = "guildbotics-runner"
-
-// childVariables are the variables the service managers' tools get from
-// this process: what reaches the user's systemd and D-Bus, and what
-// Windows PowerShell needs to load its modules.
-var childVariables = []string{
-	"PATH", "HOME", "USER", "LOGNAME", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS",
-	"SystemRoot", "SystemDrive", "windir", "PATHEXT", "ComSpec", "USERPROFILE", "USERNAME", "USERDOMAIN",
-	"COMPUTERNAME", "TEMP", "TMP", "APPDATA", "LOCALAPPDATA", "ProgramData", "ProgramFiles",
-	"ProgramFiles(x86)", "PSModulePath",
-}
-
-func childEnv(lookup base.LookupEnv) []string {
-	env := []string{}
-	for _, name := range childVariables {
-		if value, ok := lookup(name); ok {
-			env = append(env, name+"="+value)
-		}
-	}
-	return env
-}
 
 // JoinRunner joins this machine as the Hub's runner through the owner's
 // consent, and registers the per-user service that serves it.
@@ -172,18 +154,6 @@ func join(ctx context.Context, m Machine, windows, linux bool) error {
 	}
 	_, err = fmt.Fprintln(m.Stdout, base.T(language, "cli.server.runner_joined"))
 	return err
-}
-
-// machineRoot is the machine root, absolute.
-func machineRoot(env Environment) (string, error) {
-	root, err := base.MachineRoot(env.Lookup)
-	if err != nil || filepath.IsAbs(root) {
-		return root, err
-	}
-	if env.Cwd == "" {
-		return "", errors.New("current directory is unavailable")
-	}
-	return filepath.Join(env.Cwd, root), nil
 }
 
 // joinPlatform is whether the runner joins as a systemd service (Linux,

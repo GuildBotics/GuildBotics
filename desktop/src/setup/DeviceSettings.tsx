@@ -71,6 +71,14 @@ export function DeviceSettings({
               >
                 {t("setup.device.linuxClientDownload")}
               </Button>
+              <Button
+                variant="default"
+                component="a"
+                href="/-/guildbotics/api/clients/aarch64-apple-darwin/binary"
+                download="guildbotics"
+              >
+                {t("setup.device.macClientDownload")}
+              </Button>
             </Group>
           </Stack>
         </Card>

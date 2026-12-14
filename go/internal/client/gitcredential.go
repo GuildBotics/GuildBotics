@@ -103,13 +103,6 @@ func AnswerGitCredential(action string, input GitCredentialInput, stdout, stderr
 	return err
 }
 
-// HubCredential shares the runner's service tool environment.
-func HubCredential(root, language, name string, lookup base.LookupEnv, lookPath func(string) (string, error)) keychain.HubCredential {
-	program, _ := lookPath("systemd-creds")
-	dir, _ := lookup("CREDENTIALS_DIRECTORY")
-	return keychain.HubCredential{Root: root, Language: language, Name: name, Program: program, Directory: dir, Env: childEnv(lookup)}
-}
-
 // RunGitCredential is `guildbotics git-credential <action>`: Git's
 // credential helper for the code hosts this machine serves.
 func RunGitCredential(ctx context.Context, action string, input GitCredentialInput, stdout, stderr io.Writer, env Environment, hubLookPath func(string) (string, error)) error {

@@ -66,7 +66,7 @@ var entries = []string{"go/cmd", "go/internal/cli", "go/internal/hubcli"}
 var targets = []string{"darwin/arm64", "linux/arm64", "linux/amd64", "windows/amd64"}
 
 // clientTargets are the client builds.
-var clientTargets = []string{"linux/amd64", "windows/amd64"}
+var clientTargets = []string{"linux/amd64", "windows/amd64", "darwin/arm64"}
 
 func isEntry(path string) bool {
 	return slices.ContainsFunc(entries, func(entry string) bool {
@@ -93,10 +93,15 @@ func repoRoot(t *testing.T) string {
 // goList runs `go list -json` for one target, GOOS/GOARCH, in the repository.
 func goList(t *testing.T, target string, args ...string) []pkg {
 	t.Helper()
+	return listWithCGO(t, target, "1", args...)
+}
+
+func listWithCGO(t *testing.T, target, cgo string, args ...string) []pkg {
+	t.Helper()
 	goos, goarch, _ := strings.Cut(target, "/")
 	cmd := exec.Command("go", append([]string{"list", "-e", "-json"}, args...)...)
 	cmd.Dir = repoRoot(t)
-	cmd.Env = append(os.Environ(), "GOOS="+goos, "GOARCH="+goarch, "CGO_ENABLED=1")
+	cmd.Env = append(os.Environ(), "GOOS="+goos, "GOARCH="+goarch, "CGO_ENABLED="+cgo)
 	out, err := cmd.Output()
 	if err != nil {
 		t.Fatalf("go list %v (%s): %v\n%s", args, target, err, stderrOf(err))
@@ -227,19 +232,23 @@ func TestImportsFollowTheLayers(t *testing.T) {
 }
 
 // The client build leaves out Branvil, the Hub and the microVM runtime the
-// Hub embeds, but keeps the VM that its runners start.
+// Hub embeds, keeping the VM only on platforms that ship a runner.
 func TestTheClientBuildHasNoHubPackages(t *testing.T) {
 	for _, target := range clientTargets {
-		deps := goList(t, target, "-deps", "./go/cmd/guildbotics-client")
+		cgo := "1"
+		if target == "darwin/arm64" {
+			cgo = "0"
+		}
+		deps := listWithCGO(t, target, cgo, "-deps", "./go/cmd/guildbotics-client")
 		files := map[string][]string{}
 		for _, p := range deps {
 			files[p.ImportPath] = p.GoFiles
 		}
-		if files[internal+"vm"] == nil {
-			t.Errorf("the %s client build has no VM", target)
+		if hasVM := files[internal+"vm"] != nil; hasVM != (target != "darwin/arm64") {
+			t.Errorf("unexpected VM dependency for %s: %t", target, hasVM)
 		}
 		// The embedded runtime is a build tag: it must select nothing here.
-		for _, p := range goList(t, target, "-tags", "embed_runtime", "-deps", "./go/cmd/guildbotics-client") {
+		for _, p := range listWithCGO(t, target, cgo, "-tags", "embed_runtime", "-deps", "./go/cmd/guildbotics-client") {
 			if !slices.Equal(files[p.ImportPath], p.GoFiles) {
 				t.Errorf("embed_runtime changes %s of the %s client build", p.ImportPath, target)
 			}
