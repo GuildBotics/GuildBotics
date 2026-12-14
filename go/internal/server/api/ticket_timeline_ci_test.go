@@ -43,12 +43,12 @@ func TestTimelineReadsCIOnlyForStartedTickets(t *testing.T) {
 	}
 	now := time.Now().UTC()
 	tl := timeline{host: host, now: now, activityWindow: activityWindow{start: now.Add(-time.Hour), end: now.Add(time.Hour)},
-		attempts: map[string][]branvil.AttemptSummary{}, pulls: map[timelineItem]*branvil.PullView{}}
+		attempts: map[string][]branvil.AttemptSummary{}, pulls: map[timelineItem]*branvil.TimelinePull{}}
 	closed, err := host.Closed("acme", tl.start.Format(time.RFC3339Nano), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	items, err := tl.ciTickets(t.Context(), "acme", closed)
+	items, err := tl.ciTickets("acme", closed)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,8 +1,9 @@
 package branvil
 
 import (
-	"context"
 	"strconv"
+
+	"guildbotics/go/internal/branvil/store"
 )
 
 // Timeline reads the code host's side of the owner's ticket timeline.
@@ -28,12 +29,32 @@ func (t Timeline) Ticket(repo, key string) (*TicketView, error) {
 	return t.app.getTicket(t.owner, repo, key)
 }
 
-func (t Timeline) Pull(ctx context.Context, repo, key string) (*PullView, error) {
+// TimelinePull pairs a visible saved pull with its links, without resolving live refs.
+type TimelinePull struct {
+	*Pull
+	repo       *Repo
+	URL, Label string
+	Upstream   *PublishedView
+}
+
+func (t Timeline) Pull(repoPath, key string) (*TimelinePull, error) {
 	number, err := strconv.ParseUint(key, 10, 64)
 	if err != nil {
 		return nil, err
 	}
-	return t.app.getPull(ctx, t.owner, repo, number)
+	repo, p, err := t.app.visiblePull(t.owner, repoPath, number)
+	if err != nil {
+		return nil, err
+	}
+	upstream, err := publication(p)
+	if err != nil {
+		return nil, err
+	}
+	v := &TimelinePull{Pull: p, repo: repo, URL: t.app.pullURL(repo.Path, number), Label: "!" + key}
+	if upstream != nil {
+		v.Upstream = upstream.view()
+	}
+	return v, nil
 }
 
 func (t Timeline) Comments(repo, key string) ([]CommentView, error) {
@@ -48,12 +69,14 @@ func (t Timeline) LinkedPulls(repo, key string) ([]LinkedPull, error) {
 	})
 }
 
-func (t Timeline) Activity(ctx context.Context, pull *PullView) (*Activity, error) {
-	return t.app.pullActivity(ctx, t.owner, pull.Repository, pull.Number)
+func (t Timeline) Activity(pull *TimelinePull) (*Activity, error) {
+	return read(t.app.Store, func(r *store.Reader) (*Activity, error) {
+		return conversationOf(r, pull.Pull, pull.URL)
+	})
 }
 
-func (t Timeline) Attempts(ctx context.Context, pull *PullView) ([]AttemptSummary, error) {
-	return t.app.PullAttempts(ctx, t.owner, pull.Repository, pull.Number)
+func (t Timeline) Attempts(pull *TimelinePull) ([]AttemptSummary, error) {
+	return t.app.pullAttempts(pull.repo, pull.Number)
 }
 
 func (t Timeline) Cards(workspace string) ([]CardView, error) {
