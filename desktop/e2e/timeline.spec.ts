@@ -9,7 +9,7 @@ import { test } from "./stack-context";
 test.use({ timezoneId: "UTC", colorScheme: "light" });
 
 for (const width of [1440, 1024]) {
-  test(`shows a GitHub rerun with the selected wait under its row at ${width}px`, async ({
+  test(`shows a GitHub rerun with the selected wait below the ticket at ${width}px`, async ({
     page,
   }) => {
     const at = (time: string) => `2026-10-16T${time}:00Z`;
@@ -147,10 +147,14 @@ for (const width of [1440, 1024]) {
     await expect(ticketRow.getByText("Interactive", { exact: true })).toHaveClass(
       /mantine-Badge-label/,
     );
-    const detail = ticketRow.locator("+ .timeline-gap-detail");
+    await expect(page.locator(".timeline-header")).toContainText(
+      "10/16 07:50-10/16 08:22 (32 min)",
+    );
+    const lastRow = host.locator("..");
+    const detail = lastRow.locator("+ .timeline-gap-detail");
     await expect(detail).toHaveAccessibleName("Selected wait");
     await expect(detail).toContainText("08:15-08:19");
-    const rowBox = (await ticketRow.boundingBox())!;
+    const rowBox = (await lastRow.boundingBox())!;
     expect((await detail.boundingBox())?.y).toBeCloseTo(rowBox.y + rowBox.height, 0);
     await expect(page).toHaveTitle("Timeline");
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
