@@ -17,7 +17,6 @@ import (
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/client"
 	"guildbotics/go/internal/config"
-	"guildbotics/go/internal/config/keychain"
 	"guildbotics/go/internal/workspace"
 )
 
@@ -43,7 +42,7 @@ func (e cliEntry) secrets(_ context.Context, action string, args secretsArgument
 		}
 		root, scope = selected, config.WorkspaceScope
 	}
-	key := keychain.OS(config.KeyService, config.KeyAccount)
+	key := hubKey(machine, e.language)
 	store, err := config.NewSecretStore(base.NewSharedWrites(identity, selected), scope, config.DeviceKey{
 		MachineRoot: machine, Keychain: key,
 	})

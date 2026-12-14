@@ -1330,10 +1330,25 @@ func TestHubScriptRejectsUnavailableOrOverlappingStorage(t *testing.T) {
 	requireHubFile(t, h.plist(), false)
 }
 
+const fakeCreds = `#!/bin/sh
+set -eu
+[ "$1" = --user ] || exit 1
+[ "$2" != --version ] || exit 0
+case "$3" in --name=guildbotics-device|--name=guildbotics-git) ;; *) exit 1 ;; esac
+case "$2" in
+    encrypt) [ "$#" = 6 ] && [ "$4" = --with-key=host+tpm2 ] && [ "$5" = - ] && [ "$6" = - ] || exit 1
+        base64 ;;
+    decrypt) [ "$#" = 5 ] && [ "$4" = - ] && [ "$5" = - ] || exit 1
+        base64 -d ;;
+    *) exit 1 ;;
+esac
+`
+
 func linuxHub(t *testing.T) scriptHub {
 	t.Helper()
 	h := newScriptHub(t)
 	h.write("os", "Linux\n")
+	writeFixture(t, filepath.Join(h.root, "tools", "systemd-creds"), fakeCreds, 0700)
 	writeFixture(t, filepath.Join(h.home, ".microsandbox", "lib", "libkrunfw.so.5.6.1"), "libkrunfw\n", 0o600)
 	h.state = filepath.Join(h.root, "state dir", "guildbotics", "Hub")
 	h.env = h.env.With("XDG_STATE_HOME", filepath.Join(h.root, "state dir"), "XDG_CONFIG_HOME", filepath.Join(h.root, "config"), "LANG", "ja_JP.UTF-8")
@@ -1371,6 +1386,7 @@ func TestHubLinuxService(t *testing.T) {
 	storage := t.TempDir()
 	h.operationWith(h.env.With("GUILDBOTICS_HOME", home, "GUILDBOTICS_SERVER_PORT", "7890",
 		"GUILDBOTICS_HUB_STORAGE", storage), "install", true)
+	requireHubText(t, h.read("actions"), "old|server|hub-credentials\n")
 	calls := h.read("calls")
 	requireHubOrder(t, calls, "loginctl|enable-linger", "systemctl|--user|daemon-reload", "systemctl|--user|enable|--now|"+unit)
 	if strings.Contains(calls, "codesign") || strings.Contains(calls, "launchctl") {
@@ -1381,6 +1397,11 @@ func TestHubLinuxService(t *testing.T) {
 	h.operation("restart", true)
 	h.operation("auto-install", true)
 	requireHubText(t, readHubFixture(t, filepath.Join(dir, auto)), "Restart=always", "hub-auto-update --checkout", "GUILDBOTICS_SERVER_PORT=7890", "LANG=ja_JP.UTF-8")
+	for _, service := range []string{unit, auto} {
+		for _, name := range []string{"guildbotics-device", "guildbotics-git"} {
+			requireHubText(t, readHubFixture(t, filepath.Join(dir, service)), "LoadCredentialEncrypted="+name+":"+strings.ReplaceAll(home, "%", "%%")+"/hub/"+name+".cred\n")
+		}
+	}
 	h.remote()
 	h.publishCandidate("new")
 	h.operationWith(h.env.With("GUILDBOTICS_HOME", "/unrelated", "GUILDBOTICS_SERVER_PORT", "9999"), "auto-once", true)

@@ -127,6 +127,9 @@ write_unit() {
             eval "value=\${$key:-}"
             unit_env "$key" "$value"
         done
+        for name in guildbotics-device guildbotics-git; do
+            printf 'LoadCredentialEncrypted=%s:%s/hub/%s.cred\n' "$name" "$(printf '%s' "$GUILDBOTICS_HOME" | sed 's/%/%%/g')" "$name"
+        done
         # The ':' prefix turns off ExecStart variable expansion.
         printf 'ExecStart=:/usr/bin/env "%s" server ' "$(unit_escape "$current")"
         if [ "$1" = "$target" ]; then
@@ -562,6 +565,7 @@ case "$action" in
         fi
         stage="checking the stopped server"
         assert_stopped "$candidate"
+        if [ "$os" = Linux ]; then "$candidate" server hub-credentials; fi
         "$candidate" server hub-data check
         unload
         stage="installing the agent"

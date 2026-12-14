@@ -105,7 +105,7 @@ func AnswerGitCredential(action string, input GitCredentialInput, stdout, stderr
 
 // RunGitCredential is `guildbotics git-credential <action>`: Git's
 // credential helper for the code hosts this machine serves.
-func RunGitCredential(ctx context.Context, action string, input GitCredentialInput, stdout, stderr io.Writer, env Environment) error {
+func RunGitCredential(ctx context.Context, action string, input GitCredentialInput, stdout, stderr io.Writer, env Environment, linuxHub bool) error {
 	language := language(ctx, env.Lookup)
 	return AnswerGitCredential(action, input, stdout, stderr, language, func(origin string) (*base.GitCredential, error) {
 		if origin == "" {
@@ -115,9 +115,24 @@ func RunGitCredential(ctx context.Context, action string, input GitCredentialInp
 		if err != nil {
 			return nil, err
 		}
-		item := keychain.OS(gitKeychain, origin)
-		return acquire(ctx, gitHTTP(), origin, data, item.Read, item.Set, func() (*base.GitCredential, error) {
-			owner, _, err := cliServer(ctx, data, language, env)
+		var read func() (string, bool, error)
+		var keep func(string) error
+		if linuxHub {
+			c := keychain.HubCredential{Root: filepath.Dir(data), Language: language, Name: keychain.Git}
+			var tokens map[string]string
+			read = func() (string, bool, error) {
+				var err error
+				tokens, err = c.GitTokens(tokens != nil)
+				value, found := tokens[origin]
+				return value, found, err
+			}
+			keep = func(value string) error { tokens[origin] = value; return c.SaveGitTokens(tokens) }
+		} else {
+			item := keychain.OS(gitKeychain, origin)
+			read, keep = item.Read, item.Set
+		}
+		return acquire(ctx, gitHTTP(), origin, data, read, keep, func() (*base.GitCredential, error) {
+			owner, _, err := resolveServer(ctx, data, language, env, linuxHub)
 			if err != nil {
 				return nil, err
 			}

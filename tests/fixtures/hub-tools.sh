@@ -164,6 +164,7 @@ case "$name" in
         printf '\n' >>"$FAKE_ROOT/actions"
         case "$1:${2:-}" in
             server:hub-build-info) exec "$GUILDBOTICS_TEST_BINARY" "$@" ;;
+            server:hub-credentials) exec "$GUILDBOTICS_TEST_BINARY" "$@" ;;
             server:hub-phase) [ ! -f "$FAKE_ROOT/fail-hub-phase" ] ;;
             server:hub-data)
                 case "$3" in

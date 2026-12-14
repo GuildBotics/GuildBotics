@@ -252,7 +252,7 @@ func TestGitCredentialProtocolIgnoresNonGetWithoutReadingIdentity(t *testing.T) 
 	const wire = "protocol=https\nhost=forge.example.invalid:9443\npath=a/b\npassword=fake-do-not-echo\n"
 	for _, action := range []string{"store", "erase", "unknown"} {
 		var stdout, stderr bytes.Buffer
-		if err := RunGitCredential(t.Context(), action, readInput(t, wire), &stdout, &stderr, env); err != nil {
+		if err := RunGitCredential(t.Context(), action, readInput(t, wire), &stdout, &stderr, env, false); err != nil {
 			t.Fatal(err)
 		}
 		if stdout.Len() != 0 || stderr.Len() != 0 {
@@ -276,7 +276,7 @@ func TestGitCredentialIgnoresInvalidOriginsWithoutReadingIdentityOrKeychain(t *t
 		"host=127.0.0.1:7878\r\n",
 	} {
 		var stdout, stderr bytes.Buffer
-		if err := RunGitCredential(t.Context(), "get", readInput(t, request+"password=fake-do-not-echo\n\n"), &stdout, &stderr, env); err != nil {
+		if err := RunGitCredential(t.Context(), "get", readInput(t, request+"password=fake-do-not-echo\n\n"), &stdout, &stderr, env, false); err != nil {
 			t.Fatal(err)
 		}
 		if stdout.Len() != 0 || stderr.String() != "GuildBotics is connected to no service at  on this machine.\n" {

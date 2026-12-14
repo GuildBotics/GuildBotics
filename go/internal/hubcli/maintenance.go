@@ -18,8 +18,6 @@ import (
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/branvil"
 	"guildbotics/go/internal/client"
-	"guildbotics/go/internal/config"
-	"guildbotics/go/internal/config/keychain"
 	"guildbotics/go/internal/protocol"
 	"guildbotics/go/internal/server/branvilvault"
 	"guildbotics/go/internal/server/ops/clientrelease"
@@ -34,6 +32,8 @@ func (e cliEntry) server(ctx context.Context, action string, args serverArgument
 		return branvil.RunHook(args.GitHook.Name, os.Getenv, e.stdin, e.stderr)
 	case "stop":
 		err = e.serverStop(ctx, args.Stop.Force, args.Stop.Interrupt)
+	case "hub-credentials":
+		err = installCredentials(e.language)
 	case "hub-probe":
 		switch {
 		case args.HubProbe.Source:
@@ -164,7 +164,7 @@ func (e cliEntry) hubNotify(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	vault := branvilvault.New(identity, filepath.Dir(data), keychain.OS(config.KeyService, config.KeyAccount))
+	vault := branvilvault.New(identity, filepath.Dir(data), hubKey(filepath.Dir(data), e.language))
 	sent, err := branvil.HubNotify(ctx, vault, dir, string(message))
 	if err != nil {
 		return err

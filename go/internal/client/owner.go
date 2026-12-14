@@ -156,6 +156,10 @@ func (c *OwnerClient) health(ctx context.Context, value any) error {
 }
 
 func cliServer(ctx context.Context, data, language string, env Environment) (*OwnerClient, bool, error) {
+	return resolveServer(ctx, data, language, env, false)
+}
+
+func resolveServer(ctx context.Context, data, language string, env Environment, localOnly bool) (*OwnerClient, bool, error) {
 	running, err := protocol.Running(data, language)
 	if err != nil {
 		return nil, false, err
@@ -170,6 +174,9 @@ func cliServer(ctx context.Context, data, language string, env Environment) (*Ow
 			return owner, true, nil
 		}
 		return nil, true, unavailable
+	}
+	if localOnly {
+		return nil, false, unavailable
 	}
 	port, err := protocol.ParsePort(env.get(protocol.PortEnv), language)
 	if err != nil {

@@ -18,7 +18,6 @@ import (
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/branvil"
 	"guildbotics/go/internal/config"
-	"guildbotics/go/internal/config/keychain"
 	"guildbotics/go/internal/observability"
 	"guildbotics/go/internal/protocol"
 	"guildbotics/go/internal/workspace"
@@ -101,7 +100,7 @@ func (e cliEntry) hubData(ctx context.Context, action string, cmd hubDataArgumen
 		if err != nil {
 			return err
 		}
-		device := config.DeviceKey{MachineRoot: filepath.Dir(data), Keychain: keychain.OS(config.KeyService, config.KeyAccount)}
+		device := config.DeviceKey{MachineRoot: filepath.Dir(data), Keychain: hubKey(filepath.Dir(data), e.language)}
 		if err := upgradeIdentity(roots.Files[0], device); err != nil {
 			return err
 		}

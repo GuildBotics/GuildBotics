@@ -30,8 +30,7 @@ import (
 	"guildbotics/go/internal/config/keychain"
 )
 
-// The keychain item of the device key, which entry points open with
-// keychain.OS(KeyService, KeyAccount).
+// OS keychain identifiers for platforms that use the login keychain.
 const (
 	KeyService = "GuildBotics"
 	KeyAccount = "agent-environment-credentials"
@@ -39,9 +38,11 @@ const (
 
 var b64 = base64.StdEncoding.Strict()
 
-// keychainError keeps only whether the keychain is locked: any other
-// failure is unavailable, and no backend text gets through.
+// Keep only sanitized credential diagnostics and the lock state.
 func keychainError(err error) error {
+	if e, ok := errors.AsType[*keychain.CredentialError](err); ok {
+		return e
+	}
 	if errors.Is(err, keychain.ErrLocked) {
 		return keychain.ErrLocked
 	}
@@ -69,6 +70,9 @@ func (d DeviceKey) read() ([]byte, bool, error) {
 	}
 	return key, true, nil
 }
+
+// Ensure creates the device key at installation or validates the existing key.
+func (d DeviceKey) Ensure() error { _, err := d.key(true); return err }
 
 // key is the device key, created under the machine's lock when create is
 // set and there is none.

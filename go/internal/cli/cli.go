@@ -39,13 +39,15 @@ func RunShared(args []string, model *Commands, command string, stdin io.Reader, 
 		if err != nil {
 			return failed(stderr, err)
 		}
-		if input.NeedsHub(action) {
+		// A Linux Hub can use its cached Git credential while the server is stopped.
+		linuxHub := runtime.GOOS == "linux" && !clientBuild
+		if input.NeedsHub(action) && !linuxHub {
 			replay := input.Replay()
 			if code, resumed := update(ctx, args, &replay, env, stdout, stderr, nil); resumed {
 				return code
 			}
 		}
-		return outcome(stderr, client.RunGitCredential(ctx, action, input, stdout, stderr, env))
+		return outcome(stderr, client.RunGitCredential(ctx, action, input, stdout, stderr, env, linuxHub))
 	case "install":
 		return outcome(stderr, client.Install(ctx, machine(env, stdout, stderr), stdin, clientBuild))
 	case "run":
