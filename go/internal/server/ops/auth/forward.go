@@ -56,6 +56,22 @@ func (a *Auth) forward(port, command string) http.Handler {
 				return
 			}
 			fmt.Fprint(w, a.AuthorizedKey(key, command, port))
+		case "/watch":
+			ch := a.watchForward(id, arg)
+			if ch == nil {
+				return
+			}
+			fmt.Fprintln(w, "active")
+			if http.NewResponseController(w).Flush() != nil {
+				return
+			}
+			select {
+			case <-ch:
+				fmt.Fprintln(w, "stop")
+			case <-time.After(30 * time.Second):
+				fmt.Fprintln(w, "renew")
+			case <-r.Context().Done():
+			}
 		case "/apply":
 			if arg == "leave" {
 				if err := a.Detach(id); err != nil {
@@ -100,4 +116,21 @@ func (a *Auth) cancelRequest(code string, result <-chan string) {
 		delete(a.requests, code)
 		close(req.result)
 	}
+}
+
+// Check and subscribe under the same lock as revocation, including on renewal.
+func (a *Auth) watchForward(id, approval string) <-chan struct{} {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	m, ok := a.records.Machines[id]
+	if !ok || m.Detached || m.PausedAt != "" || approval != m.forwardID() {
+		return nil
+	}
+	if a.forwards == nil {
+		a.forwards = make(map[string]chan struct{})
+	}
+	if a.forwards[id] == nil {
+		a.forwards[id] = make(chan struct{})
+	}
+	return a.forwards[id]
 }

@@ -108,6 +108,7 @@ type Auth struct {
 	mu       sync.Mutex
 	records  records
 	requests map[string]*Application
+	forwards map[string]chan struct{}
 	grants   loopbackauth.Codes[string]
 	entries  loopbackauth.Codes[string]
 }
