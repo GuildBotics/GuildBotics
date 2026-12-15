@@ -115,7 +115,25 @@ function Invoke-WebRequest {
     param([switch]$UseBasicParsing, $Uri, $Headers, $OutFile, $MaximumRedirection, $TimeoutSec)
     if ($Headers['X-GuildBotics-Join'] -ne ('x' * 43)) { throw 'missing approval' }
     if (-not (Test-Path $env:HF_CLIENT)) {
-        Add-Type -TypeDefinition 'public class Client { public static int Main(string[] a) { return a[0]=="enroll" && System.Console.ReadLine().Length==43 ? 0 : 1; } }' -OutputAssembly $env:HF_CLIENT -OutputType ConsoleApplication
+        $source = @'
+using System;
+using System.IO;
+public class Client {
+    public static int Main(string[] args) {
+        string root = Environment.GetEnvironmentVariable("GUILDBOTICS_HOME");
+        if (args[0] == "leave") {
+            File.AppendAllText(Path.Combine(root, "left.txt"),
+                Environment.GetEnvironmentVariable("GUILDBOTICS_SERVER_PORT") + Environment.NewLine);
+            return 0;
+        }
+        if (args[0] != "enroll" || Console.ReadLine().Length != 43) return 1;
+        string bin = Directory.CreateDirectory(Path.Combine(root, "bin")).FullName;
+        File.Copy(Environment.GetEnvironmentVariable("HF_CLIENT"), Path.Combine(bin, "guildbotics.exe"), true);
+        return 0;
+    }
+}
+'@
+        Add-Type -TypeDefinition $source -OutputAssembly $env:HF_CLIENT -OutputType ConsoleApplication
     }
     Copy-Item $env:HF_CLIENT $OutFile
 
@@ -204,6 +222,9 @@ $written = Test-Path -LiteralPath $env:LOCALAPPDATA
 """,
     )
     initial = result["initial"]
+    managed = tmp_path / "managed"
+    assert (managed / "left.txt").read_text().splitlines() == ["12345", "34567"]
+    assert not (managed / "bin" / "guildbotics.exe").exists()
     assert initial["TaskName"].startswith("hub-forward-S-1-")
     # A headless console: -WindowStyle Hidden still shows one as it starts.
     assert initial["Action"]["Execute"].lower().endswith("\\system32\\conhost.exe")
