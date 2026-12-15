@@ -60,12 +60,24 @@ In Settings → Connected machines set the interval for light backups (60 minute
 
 This assumes the Hub distributes trusted client binaries. Keep a separate offline copy inaccessible to the Hub to protect against a compromised software distributor.
 
-To recover, stop the Hub and copy one completed timestamp directory under `guildbotics-full` or `guildbotics-light` to a private staging directory on the Hub. Preserve its structure and leave the original untouched. With the original Hub settings, run `guildbotics server hub-data restore --from /staging/generation --data-dir /new/empty/data`. Verify the restored records and start the Hub on the restored data with the original port. Connections wait for explicit resumption. Before resuming any, disconnect every machine detached since the backup in Connected machines or with the local CLI.
+To recover, keep the lost Hub stopped and copy one completed timestamp directory under `guildbotics-full` or `guildbotics-light` to a private staging directory on the machine that will run the Hub. Preserve its structure and leave the original untouched. To inspect it first, run `guildbotics server hub-data restore --from /staging/generation --data-dir /new/empty/dir`, then `server hub-data check --data-dir` on that directory.
 
-After `server hub-data restore`, access stays paused. On the Hub, run `guildbotics machine list`. Compare the backup time with last connections, disconnect lost or unverified machines with `guildbotics machine disconnect ID`, then run `guildbotics machine resume ID` for each trusted machine. Sign in again with `guildbotics open`. If the SSH host key changed, verify the new fingerprint against the Hub on each machine and repeat join. A stopped Hub moved by export/import retains its current approvals.
+Before installing or starting the new Hub, export the settings it will be installed with (`GUILDBOTICS_HOME`, `GUILDBOTICS_IDENTITY_ROOT` unless it is the default, `GUILDBOTICS_CODE_HOST_DATA_DIR`) and the original `GUILDBOTICS_SERVER_PORT`, so recorded URLs stay valid. On macOS work in the owner's desktop session, where the keychain opens. On Linux first run `guildbotics server hub-credentials` as the Hub user. Then restore without `--data-dir`:
 
-- `hub-data backup` lacks the Keychain key, upstream credentials and the webhook URL; use the offline transfer below for a different machine.
-- Replacing live data is manual: stop, restore into a new directory, start the server on it at the same port so recorded URLs stay valid.
+```sh
+guildbotics server hub-data restore --from /staging/generation \
+  --from-code-host "$old_code_host" --workspace "$old_workspace=$new_workspace"
+```
+
+- The records go to the identity root, the code host directory, the port's server registrations and each workspace's `.guildbotics`. None may hold records yet. Workspaces return to their old paths (the `roots` in the backup's `manifest.json`) unless moved with `--workspace`. Omit `--from-code-host` when the code host directory is unchanged. Upstream credentials are named after that path, and restore refuses a wrong one.
+- Member clones are not backed up. `member git prepare` creates them again from the code host. The code host's CI work and microsandbox directories return to this machine's defaults.
+- Secret stores open only with the device key that sealed them: the macOS login keychain, or `$GUILDBOTICS_HOME/hub` on Linux. Otherwise restore empties them and prints what to set again: each secret (`guildbotics secrets ... set`), the upstream accounts and the webhook URL. Backups never include AI CLI tool logins. Sign in again with `guildbotics environment login`.
+- With several workspaces, choose one with `guildbotics workspace use`. Then have the owner install the Hub with those settings.
+
+Access stays paused. On the Hub, run `guildbotics machine list`. Compare the backup time with last connections, disconnect lost or unverified machines with `guildbotics machine disconnect ID`, then run `guildbotics machine resume ID` for each trusted machine. Disconnect every machine detached since the backup before resuming any. Sign in again with `guildbotics open`. If the SSH host key changed, verify the new fingerprint against the Hub on each machine and repeat join. A stopped Hub moved by export/import retains its current approvals.
+
+- To keep the secrets when the old machine still runs, use the transfer below instead.
+- To replace live data, stop the Hub, move its records aside and restore into the emptied locations at the same port.
 
 ## Transfer a stopped macOS Hub to Linux
 

@@ -18,9 +18,11 @@ import (
 
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/branvil"
+	"guildbotics/go/internal/branvil/store"
 	"guildbotics/go/internal/config"
 	"guildbotics/go/internal/observability"
 	"guildbotics/go/internal/protocol"
+	"guildbotics/go/internal/server/branvilvault"
 	"guildbotics/go/internal/server/ops/auth"
 	"guildbotics/go/internal/workspace"
 )
@@ -48,7 +50,16 @@ func (e cliEntry) hubData(ctx context.Context, action string, cmd hubDataArgumen
 		return e.backup(ctx, data, cmd.Backup.To, cmd.Backup.WithoutCIFiles)
 	}
 	if action == "restore" {
-		return e.restore(ctx, cmd.Restore.From, cmd.Restore.DataDir)
+		to := cmd.Restore.DataDir
+		if to == nil {
+			return e.restoreHub(ctx, data, *cmd.Restore)
+		}
+		// Present but empty, as from an unset script variable, still names
+		// a directory and so is refused rather than restoring into the Hub.
+		if cmd.Restore.FromCodeHost != "" || len(cmd.Restore.Workspace) != 0 {
+			return e.textError("relocation_invalid")
+		}
+		return e.restore(ctx, cmd.Restore.From, *to)
 	}
 	var archive string
 	switch action {
@@ -200,36 +211,12 @@ func (e cliEntry) restore(ctx context.Context, from, to string) error {
 		return err
 	}
 	files := make([]string, len(roots.Files))
-	for i, source := range roots.Files {
+	for i := range files {
 		files[i] = filepath.Join(stage, strconv.Itoa(i))
-		if _, err := copyRecords(source, files[i]); err != nil {
-			return err
-		}
 	}
-	localEdits, err := checkRecords(e.language, files, true)
-	if err != nil {
-		return err
-	}
-	migration, err := planWorkspaceMigration(dataRoots{Files: files, Locations: roots.Locations})
-	if err != nil {
-		return err
-	}
-	git, err := exec.LookPath("git")
-	if err != nil {
-		return err
-	}
-	codeHost := filepath.Join(stage, backupCodeHost)
 	var restored bytes.Buffer
-	if err := branvil.Restore(ctx, filepath.Join(from, backupCodeHost), codeHost, git, &restored); err != nil {
-		return err
-	}
-	if err := branvil.BindExecutionRoots(codeHost, migration.roots); err != nil {
-		return err
-	}
-	if err := migration.apply(); err != nil {
-		return err
-	}
-	if err := replaceRecords(localEdits); err != nil {
+	excluded, err := e.restoreRecords(ctx, from, roots, files, filepath.Join(stage, backupCodeHost), &restored)
+	if err != nil {
 		return err
 	}
 	if err := writeBackupManifest(stage, roots.Locations); err != nil {
@@ -245,7 +232,358 @@ func (e cliEntry) restore(ctx context.Context, from, to string) error {
 		return err
 	}
 	fmt.Fprint(e.stdout, strings.ReplaceAll(restored.String(), stage, target))
+	e.excludedAccounts(excluded)
 	return nil
+}
+
+// restoreRecords copies, checks and upgrades the backup's roots into files
+// and restores its code host into host, with the roots at their old
+// locations. It answers the upstream credentials the code host left out.
+func (e cliEntry) restoreRecords(ctx context.Context, from string, roots dataRoots, files []string, host string, out io.Writer) ([]branvil.BackupAccount, error) {
+	for i, source := range roots.Files {
+		if _, err := copyRecords(source, files[i]); err != nil {
+			return nil, err
+		}
+	}
+	localEdits, err := checkRecords(e.language, files, true)
+	if err != nil {
+		return nil, err
+	}
+	migration, err := planWorkspaceMigration(dataRoots{Files: files, Locations: roots.Locations})
+	if err != nil {
+		return nil, err
+	}
+	git, err := exec.LookPath("git")
+	if err != nil {
+		return nil, err
+	}
+	excluded, err := branvil.Restore(ctx, filepath.Join(from, backupCodeHost), host, git, out)
+	if err != nil {
+		return nil, err
+	}
+	if err := branvil.BindExecutionRoots(host, migration.roots); err != nil {
+		return nil, err
+	}
+	if err := migration.apply(); err != nil {
+		return nil, err
+	}
+	return excluded, replaceRecords(localEdits)
+}
+
+func (e cliEntry) excludedAccounts(accounts []branvil.BackupAccount) {
+	for _, a := range accounts {
+		fmt.Fprintln(e.stdout, e.sentence("restore_account", "provider", a.Provider, "member", a.Member))
+	}
+}
+
+// restoreHub restores a backup into the Hub's own locations, which must hold
+// no records yet: the identity root, the code host directory, the server's
+// registrations and each workspace, at its old location unless moved.
+func (e cliEntry) restoreHub(ctx context.Context, data string, args restoration) error {
+	invalid := e.textError("relocation_invalid")
+	roots, err := archivedRoots(e.language, args.From)
+	if err != nil {
+		return err
+	}
+	if data, err = base.HostDirectory(data, true); err != nil {
+		return err
+	}
+	lock, err := base.TryLock(filepath.Join(data, protocol.LockFile))
+	if err != nil {
+		return err
+	}
+	if lock == nil {
+		return e.textError("already_running")
+	}
+	defer lock.Release()
+	port, err := protocol.ParsePort(os.Getenv(protocol.PortEnv), e.language)
+	if err != nil {
+		return err
+	}
+	identity, err := base.IdentityRoot(os.LookupEnv)
+	if err != nil {
+		return err
+	}
+	host, err := codeHostDirectory(data)
+	if err != nil {
+		return err
+	}
+	if host, err = base.HostDirectory(host, true); err != nil {
+		return err
+	}
+	oldHost := host
+	if args.FromCodeHost != "" {
+		if oldHost, err = base.NormalizePath(args.FromCodeHost, ""); err != nil {
+			return err
+		}
+	}
+	moves := map[string]string{}
+	for _, pair := range args.Workspace {
+		old, next, ok := strings.Cut(pair, "=")
+		if !ok {
+			return invalid
+		}
+		if old, err = base.NormalizePath(old, ""); err != nil {
+			return err
+		}
+		if !slices.Contains(roots.Locations[1:], old) || moves[old] != "" {
+			return invalid
+		}
+		if moves[old], err = base.HostDirectory(next, true); err != nil {
+			return err
+		}
+	}
+	server := protocol.CredentialsDir(data, port)
+	targets := make([]string, len(roots.Locations))
+	for i, location := range roots.Locations {
+		target := moves[location]
+		if i == 0 {
+			target = identity
+		}
+		if target == "" {
+			target = location
+		}
+		moves[location] = target
+		if targets[i], err = base.HostDirectory(target, true); err != nil {
+			return err
+		}
+		if slices.Contains(targets[:i], targets[i]) {
+			return invalid
+		}
+	}
+	// Staging writes into each workspace and beside the code host, so no
+	// destination may lie inside another before anything is written.
+	destinations := []string{host, server}
+	for _, target := range targets {
+		destinations = append(destinations, filepath.Join(target, ".guildbotics"))
+	}
+	for i, path := range append(slices.Clone(destinations), targets...) {
+		for j, other := range destinations {
+			if i != j && withinPath(path, other) {
+				return errors.New(e.sentence("restore_overlap", "path", path, "other", other))
+			}
+		}
+	}
+	for _, path := range destinations[1:] {
+		if _, err := os.Lstat(path); !errors.Is(err, fs.ErrNotExist) {
+			return errors.New(e.sentence("restore_target", "path", path))
+		}
+	}
+	if entries, err := os.ReadDir(host); len(entries) != 0 {
+		return errors.New(e.sentence("restore_target", "path", host))
+	} else if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+
+	home := filepath.Dir(data)
+	// Restored stores open only with the key this machine seals with.
+	device := config.DeviceKey{MachineRoot: home, Keychain: e.keys(home, e.language)}
+	if err := device.Ensure(); err != nil {
+		return fmt.Errorf("%w %s", err, e.sentence("restore_device_key"))
+	}
+	// Beside data/server, so that installing the registrations renames.
+	stage, err := os.MkdirTemp(data, ".hub-restore-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(stage)
+	if err := auth.RestoreRegistrations(args.From, stage, port); err != nil {
+		return err
+	}
+	// Stage each part beside its destination, so that installing it renames.
+	files := make([]string, len(targets))
+	for i, target := range targets {
+		if err := os.MkdirAll(target, 0o700); err != nil {
+			return err
+		}
+		if files[i], err = os.MkdirTemp(target, ".guildbotics-restore-"); err != nil {
+			return err
+		}
+		defer os.RemoveAll(files[i])
+	}
+	if err := os.MkdirAll(filepath.Dir(host), 0o700); err != nil {
+		return err
+	}
+	hostStage, err := os.MkdirTemp(filepath.Dir(host), ".code-host-restore-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(hostStage)
+	staged := filepath.Join(hostStage, backupCodeHost)
+	var restored bytes.Buffer
+	excluded, err := e.restoreRecords(ctx, args.From, roots, files, staged, &restored)
+	if err != nil {
+		return err
+	}
+
+	unsealed := make([][]string, len(files))
+	sealed := make([]bool, len(files))
+	for i, root := range files {
+		if unsealed[i], sealed[i], err = resetSealedSecrets(files[0], root, i == 0, device); err != nil {
+			return err
+		}
+	}
+	if !sealed[0] {
+		// The webhook is optional to the rename, so another name would be
+		// left behind unnoticed.
+		secrets, err := config.NewSecretStore(base.NewSharedWrites(files[0], ""), config.IdentityScope, device)
+		if err != nil {
+			return err
+		}
+		names, err := secrets.Keys()
+		if err != nil {
+			return err
+		}
+		webhook := "branvil_" + branvil.NewSecrets(nil, oldHost).Webhook()
+		for _, name := range names {
+			if strings.HasPrefix(name, "branvil_webhook_") && name != webhook {
+				return e.textError("restore_code_host")
+			}
+		}
+	}
+	rename := branvilvault.New(files[0], home, device.Keychain).Rename
+	if sealed[0] {
+		// The upstream credentials went with the identity's store.
+		rename = func(map[string]string, string) error { return nil }
+	}
+	if err := branvil.Relocate(staged, oldHost, host, moves, rename, invalid); err != nil {
+		if errors.Is(err, config.ErrSecretMissing) {
+			return e.textError("relocation_missing")
+		}
+		if errors.Is(err, config.ErrSecretConflict) {
+			return e.textError("relocation_conflict")
+		}
+		return err
+	}
+	// CI work directories are this machine's, as after an import.
+	if err := resetRunnerPaths(staged); err != nil {
+		return err
+	}
+	if err := branvil.Check(staged, io.Discard); err != nil {
+		return err
+	}
+	executed, err := executionRoots(staged)
+	if err != nil {
+		return err
+	}
+
+	// A failure after the first record moves puts back what moved, so that
+	// nothing is left to clear before a retry.
+	var moved [][2]string
+	var registered, added []string
+	publish := func() error {
+		if err := createEmpty(host, "restore"); err != nil {
+			return err
+		}
+		if err := os.Remove(host); err != nil {
+			return err
+		}
+		steps := [][2]string{{staged, host}}
+		if _, err := os.Lstat(filepath.Join(stage, "server")); err == nil {
+			if err := os.MkdirAll(filepath.Dir(server), 0o700); err != nil {
+				return err
+			}
+			steps = append(steps, [2]string{protocol.CredentialsDir(stage, port), server})
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		for i, target := range targets {
+			steps = append(steps, [2]string{filepath.Join(files[i], ".guildbotics"), filepath.Join(target, ".guildbotics")})
+		}
+		for _, step := range steps {
+			if err := os.Rename(step[0], step[1]); err != nil {
+				return err
+			}
+			moved = append(moved, step)
+		}
+		for i, target := range targets {
+			// The identity's root is a workspace too when the code host runs there.
+			if i > 0 || slices.Contains(executed, target) {
+				// Registered before is not this restore's to forget.
+				fresh, err := workspace.Add(data, target)
+				if err != nil {
+					return err
+				}
+				if fresh {
+					added = append(added, target)
+				}
+				registered = append(registered, target)
+			}
+		}
+		if len(registered) == 1 {
+			return workspace.WriteActive(data, registered[0])
+		}
+		return nil
+	}
+	if err := publish(); err != nil {
+		for _, target := range added {
+			_, _ = workspace.Unregister(data, target)
+		}
+		for i := len(moved) - 1; i >= 0; i-- {
+			_ = os.Rename(moved[i][1], moved[i][0])
+		}
+		return err
+	}
+
+	fmt.Fprint(e.stdout, strings.ReplaceAll(restored.String(), staged, host))
+	if sealed[0] {
+		e.excludedAccounts(excluded)
+	}
+	for i, names := range unsealed {
+		scope := "--identities"
+		if i > 0 {
+			scope = "--workspace " + targets[i]
+		}
+		for _, name := range names {
+			if i > 0 || !strings.HasPrefix(name, "branvil_") {
+				fmt.Fprintln(e.stdout, e.sentence("restore_secret", "name", name, "scope", scope))
+			} else if strings.HasPrefix(name, "branvil_webhook_") {
+				fmt.Fprintln(e.stdout, e.sentence("restore_webhook"))
+			}
+		}
+	}
+	fmt.Fprintln(e.stdout, e.sentence("restore_logins"))
+	if len(registered) > 1 {
+		fmt.Fprintln(e.stdout, e.sentence("restore_select"))
+	}
+	fmt.Fprintln(e.stdout, e.sentence("restore_machines"))
+	return nil
+}
+
+// resetSealedSecrets empties a restored store that this machine's device key
+// cannot open (another machine sealed it), answering the names it held.
+func executionRoots(host string) ([]string, error) {
+	db, err := store.Open(branvil.Layout(host).DB(), 1)
+	if err != nil {
+		return nil, err
+	}
+	defer db.Close()
+	return (&branvil.App{Store: db}).ExecutionRoots()
+}
+
+func resetSealedSecrets(identity, root string, isIdentity bool, device config.DeviceKey) ([]string, bool, error) {
+	scope, workspace := config.IdentityScope, ""
+	if !isIdentity {
+		scope, workspace = config.WorkspaceScope, root
+	}
+	secrets, err := config.NewSecretStore(base.NewSharedWrites(identity, workspace), scope, device)
+	if err != nil {
+		return nil, false, err
+	}
+	if _, err = secrets.Keys(); !errors.Is(err, config.ErrSecretAuthentication) {
+		return nil, false, err
+	}
+	records := filepath.Join(root, ".guildbotics")
+	names, err := config.ReadSecretIndex(filepath.Join(records, "config"))
+	if err != nil {
+		return nil, false, err
+	}
+	for _, file := range []string{"local/secrets.enc.json", "local/secrets.json", "config/secrets.yml"} {
+		if err := os.Remove(filepath.Join(records, filepath.FromSlash(file))); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return nil, false, err
+		}
+	}
+	return names, true, nil
 }
 
 func liveRoots(data string) (dataRoots, error) {

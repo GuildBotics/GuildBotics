@@ -369,7 +369,7 @@ func (e cliEntry) importHub(ctx context.Context, home, from, git string, port in
 		}
 	}
 	host := filepath.Join(data, backupCodeHost)
-	if err := branvil.Restore(ctx, filepath.Join(archive, backupCodeHost), host, git, io.Discard); err != nil {
+	if _, err := branvil.Restore(ctx, filepath.Join(archive, backupCodeHost), host, git, io.Discard); err != nil {
 		return err
 	}
 	if err := resetRunnerPaths(host); err != nil {

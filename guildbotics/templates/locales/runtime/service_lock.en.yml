@@ -32,6 +32,16 @@ en:
           --from-code-host <FROM_CODE_HOST>  Previous canonical code host data directory
           --workspace <OLD=NEW>              Absolute workspace paths (repeat for each move)
       -h, --help                             Print help
+  restore_target: "%{path} already has records. Restore into new locations: an empty identity root and code host directory, no server registrations for this port, and workspaces without .guildbotics (move them with --workspace OLD=NEW)."
+  restore_overlap: "Restore destinations must not lie inside one another: %{path} is inside %{other}. Choose separate locations; nothing was written."
+  restore_device_key: "Prepare this machine's device key first: on Linux run guildbotics server hub-credentials as the Hub's user; on macOS work in the owner's desktop session."
+  restore_code_host: "The backup's upstream secrets are named after another code host directory. Pass the backed-up Hub's GUILDBOTICS_CODE_HOST_DATA_DIR with --from-code-host."
+  restore_account: "Set the %{provider} account of %{member} again under Accounts on code hosts."
+  restore_webhook: "Set the webhook URL again under Settings → Notifications."
+  restore_secret: "This machine cannot open the backup's secrets. Set %{name} again: guildbotics secrets %{scope} set %{name}"
+  restore_logins: "Backups hold no AI CLI tool logins. Sign in again: guildbotics environment login <TOOL>"
+  restore_select: "Select the workspace to open: guildbotics workspace use <WORKSPACE_DIR>"
+  restore_machines: "Connections stay paused. After starting the Hub, run guildbotics machine list, disconnect machines you do not trust with guildbotics machine disconnect <ID>, and resume the others with guildbotics machine resume <ID>."
   transfer_peer: "Check the other Hub's public transfer key."
   transfer_target: "Use a new export path or a fresh destination with the default identity and code host paths."
   transfer_invalid: "Check the transfer contents, both public keys, workspace registrations and server port."

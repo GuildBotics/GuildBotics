@@ -39,7 +39,7 @@ type backupManifest struct {
 	Repositories  []backupRepo      `json:"repositories"`
 	Files         []backupFile      `json:"files"`
 	Excluded      []string          `json:"excluded"`
-	Accounts      []backupAccount   `json:"account_tokens_excluded"`
+	Accounts      []BackupAccount   `json:"account_tokens_excluded"`
 }
 
 type backupRepo struct {
@@ -56,7 +56,8 @@ type backupFile struct {
 	SHA256 string `json:"sha256"`
 }
 
-type backupAccount struct {
+// BackupAccount is a member's upstream credential a backup leaves out.
+type BackupAccount struct {
 	Member   string `json:"member"`
 	Provider string `json:"provider"`
 }
@@ -107,7 +108,7 @@ func BackupOffline(ctx context.Context, source, dest, url, git string) error {
 
 func (a *App) writeBackup(ctx context.Context, dest string, withoutCI bool) (*backupManifest, error) {
 	m := &backupManifest{Format: 1, Service: "branvil", Version: base.BuildVersion(), SchemaVersion: store.SchemaVersion,
-		CreatedAt: now(), BaseURL: a.BaseURL, Repositories: []backupRepo{}, Accounts: []backupAccount{},
+		CreatedAt: now(), BaseURL: a.BaseURL, Repositories: []backupRepo{}, Accounts: []BackupAccount{},
 		Excluded: []string{"members' upstream credentials and the webhook URL", "hooks/ and git/", "Git reflogs and repository-local Git configuration"}}
 	if withoutCI {
 		m.Excluded = append(m.Excluded, "CI logs and artifacts")
@@ -204,7 +205,7 @@ func (a *App) backupRepos(ctx context.Context, dest string, withoutCI bool, m *b
 		members, err := store.PrefixAll[Member](r, store.Members, nil)
 		for _, member := range members {
 			for _, account := range member.Accounts {
-				m.Accounts = append(m.Accounts, backupAccount{member.Name, account.Provider})
+				m.Accounts = append(m.Accounts, BackupAccount{member.Name, account.Provider})
 			}
 		}
 		return err
@@ -319,47 +320,48 @@ func checksums(root, ignore string) ([]backupFile, error) {
 }
 
 // Restore verifies a backup before replacing a new or empty data directory
-// with the restored store and repositories.
-func Restore(ctx context.Context, from, dataDir, gitPath string, out io.Writer) error {
+// with the restored store and repositories. It answers the upstream
+// credentials the backup left out.
+func Restore(ctx context.Context, from, dataDir, gitPath string, out io.Writer) ([]BackupAccount, error) {
 	root, err := os.OpenRoot(from)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer root.Close()
 	text, err := root.ReadFile(backupManifestName)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	var m backupManifest
 	if err := json.Unmarshal(text, &m); err != nil {
-		return base.RecordDecodeError("", filepath.Join(from, backupManifestName), err)
+		return nil, base.RecordDecodeError("", filepath.Join(from, backupManifestName), err)
 	}
 	if m.Format != 1 || m.Service != "branvil" || m.SchemaVersion != store.SchemaVersion && m.SchemaVersion != store.RedbSchemaVersion {
-		return fmt.Errorf("unsupported Branvil backup format or schema (%d, %d)", m.Format, m.SchemaVersion)
+		return nil, fmt.Errorf("unsupported Branvil backup format or schema (%d, %d)", m.Format, m.SchemaVersion)
 	}
 	dest, err := base.HostDirectory(dataDir, true)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if err := emptyDirectory(dest); err != nil {
-		return err
+		return nil, err
 	}
 	if err := os.MkdirAll(filepath.Dir(dest), 0o700); err != nil {
-		return err
+		return nil, err
 	}
 	// Keep the destination empty until verification and Git import succeed.
 	stage, err := os.MkdirTemp(filepath.Dir(dest), ".branvil-restore-")
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer os.RemoveAll(stage)
 	layout := Layout(stage)
 	if err := layout.Create(); err != nil {
-		return err
+		return nil, err
 	}
 	bundles, err := restoreFiles(root, stage, &m)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if m.SchemaVersion == store.RedbSchemaVersion {
 		_, config, err := upgradeRedb(layout)
@@ -367,29 +369,26 @@ func Restore(ctx context.Context, from, dataDir, gitPath string, out io.Writer) 
 			err = config.write()
 		}
 		if err != nil {
-			return err
+			return nil, err
 		}
 		fmt.Fprintf(out, "upgraded the backup from schema version %d to %d\n", store.RedbSchemaVersion, store.SchemaVersion)
 	}
 	git := newGit(layout, gitPath, 1, time.Hour)
 	if err := restoreRepos(ctx, git, m.Repositories, bundles, out); err != nil {
-		return err
+		return nil, err
 	}
 	if err := Check(stage, out); err != nil {
-		return err
+		return nil, err
 	}
 	if err := emptyDirectory(dest); err != nil {
-		return err
+		return nil, err
 	}
 	if err := os.Rename(stage, dest); err != nil {
-		return err
+		return nil, err
 	}
 	// initBare used the staging layout. Rebuild the hooks path at Open.
-	for _, a := range m.Accounts {
-		fmt.Fprintf(out, "warning: set the %s credential of %s again\n", a.Provider, a.Member)
-	}
 	fmt.Fprintf(out, "restored into %s\n", dest)
-	return nil
+	return m.Accounts, nil
 }
 
 func restoreFiles(root *os.Root, stage string, m *backupManifest) (map[string]string, error) {

@@ -32,6 +32,16 @@ ja:
           --from-code-host <FROM_CODE_HOST>  移動前のコードホストのデータディレクトリの正規パス
           --workspace <OLD=NEW>              ワークスペースの新旧の絶対パス（複数指定可）
       -h, --help                             ヘルプを表示
+  restore_target: "%{path} にはすでに記録があります。新しい場所に戻してください: 空の identity とコードホストのディレクトリ、このポートのサーバーの登録なし、.guildbotics のないワークスペース（--workspace OLD=NEW で移せます）。"
+  restore_overlap: "戻し先どうしを入れ子にはできません: %{path} は %{other} の中にあります。別々の場所を指定してください（何も書き込んでいません）。"
+  restore_device_key: "先にこのマシンの端末の鍵を用意してください。Linux では Hub のユーザーで guildbotics server hub-credentials を実行し、macOS ではオーナーのデスクトップのセッションで作業してください。"
+  restore_code_host: "退避の上流の秘密は、別のコードホストのディレクトリの名前で保存されています。退避した Hub の GUILDBOTICS_CODE_HOST_DATA_DIR を --from-code-host で指定してください。"
+  restore_account: "%{member} の %{provider} のアカウントを「コードホストのアカウント」で設定し直してください。"
+  restore_webhook: "設定 → 通知 で Webhook の URL を設定し直してください。"
+  restore_secret: "このマシンでは退避の秘密を開けません。%{name} を設定し直してください: guildbotics secrets %{scope} set %{name}"
+  restore_logins: "退避には AI CLI ツールのログインが含まれません。ログインし直してください: guildbotics environment login <TOOL>"
+  restore_select: "開くワークスペースを選んでください: guildbotics workspace use <WORKSPACE_DIR>"
+  restore_machines: "接続は一時停止したままです。Hub を起動したら guildbotics machine list で確かめ、信頼できないマシンを guildbotics machine disconnect <ID> で切り離し、ほかを guildbotics machine resume <ID> で再開してください。"
   transfer_peer: "相手の Hub の移行用公開鍵を確認してください。"
   transfer_target: "書き出し先は新しいパスを、取り込み先は identity とコードホストの場所が既定の新しい環境を指定してください。"
   transfer_invalid: "移行データ、双方の公開鍵、ワークスペースの登録、サーバーのポートを確認してください。"
