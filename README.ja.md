@@ -46,14 +46,19 @@ Hub を常駐させて自動で更新させる場合は、下の方法で clone 
 
 | 役割 | できること | 付けるマシン |
 |---|---|---|
-| オーナー | GuildBotics の画面を操作できる | ふだん画面を使うマシン |
-| メンバー | 対話モードでエージェントを呼び出せる | Claude Code や Codex などを動かすマシン |
+| オーナー | GuildBotics の画面を操作できる | 画面を使うマシン（対話で開発する場合はメンバーも付ける） |
+| メンバー | 対話モードでエージェントを呼び出せる | Claude Code や Codex などを動かすマシン（画面を使う場合はオーナーも付ける） |
 | ランナー | 隔離環境（メンバーの run と CI）を動かせる | Windows または Linux の実行用マシン |
 | バックアップ | Hub のデータの退避を受け取って写せる | Hub の写しを置くマシン |
 
 1. Hub で管理者が一度だけ `sudo sh scripts/hub-server.sh forward-setup` を実行し、`sudo sh scripts/hub-server.sh forward-status` で確認します。オーナーが Hub を再起動し、**設定 → 接続するマシン**でホスト鍵の指紋と参加コマンドを確認します。
 2. 接続する側で同じリリースのスクリプトを使い、`sh scripts/hub-forward.sh join --hub HOST`（Windows は `powershell -File scripts/hub-forward.ps1 -Action join -Hub HOST`）を実行します。SSH の指紋が一致することを確かめてから許可します。転送専用の鍵が作られます。
-3. 両方に表示されたマシン名と承認コードを照合して、役割を選び承認します。画面を開けないときは Hub 上で `guildbotics machine list` を確認し、例えば `guildbotics machine approve CODE --member` を実行します。**対話モードのエージェントを動かすマシンにはオーナーを付けないでください。** エージェントがオーナーとして動けてしまいます。
+3. 両方に表示されたマシン名と承認コードを照合し、用途に合わせて役割を選び、承認します。
+   - GuildBotics の画面を見ながら対話で開発するマシンには、**オーナーとメンバー**を付けます。同じ OS アカウントで動く対話モードのエージェントも、オーナーとして Hub を操作できます。
+   - エージェントにオーナーの操作をさせたくない場合は、エージェントを動かすマシンに**メンバーだけ**を付けます。そのマシンでは GuildBotics の画面を使えません。
+
+   承認画面を開けないときは、Hub 上で `guildbotics machine list` を確認します。メンバーだけを付ける場合は `guildbotics machine approve CODE --member` を実行します。
+
 4. クライアントと必要なランナーが入り、オーナーなら画面が開きます。役割の変更は再度 `join`、転送の確認は `status`、手放すときは `leave` を実行します。紛失時は Hub で切り離し、見つかったら `leave` の後に参加し直します。通常の Git は読み取り専用です。push には member git を使います。
 
 外部スクリプトで行っていた転送と時刻指定は製品で行えます。受け取る側で `sh scripts/hub-forward.sh join --hub HOST --backup-dir /mnt/archive --keep-light 24 --keep-full 7`（Windows は `powershell -File scripts/hub-forward.ps1 -Action join -Hub HOST -BackupDir D:\Archive -KeepLight 24 -KeepFull 7`）を実行し、承認時に「バックアップ」を選びます。Hub 上なら `guildbotics machine approve CODE --backup` で承認できます。保存先は管理対象のインストール先の外に置き、ハードリンクを使える専用のディレクトリを絶対パスで指定します。保持数は受け取り側で決め、変更時は再度 `join` します。役割を外したときも `leave` 後も写しは残ります。
