@@ -328,10 +328,33 @@ esac
         )
         assert (tmp_path / "watch").read_text().strip() == f"{key} {approval}"
         stopped.unlink()
+        # A file restored from another version is reported and rewritten.
+        conf_path = tmp_path / f"etc/ssh/sshd_config.d/00-guildbotics-{port}.conf"
+        for path, stale in (
+            (keys, "#!/bin/sh\nexit 1\n"),
+            (keys.parent / "apply", "#!/bin/sh\nexit 1\n"),
+            # Every effective setting that sshd -T reports still matches.
+            (conf_path, conf.replace("    PermitTunnel no\n", "")),
+        ):
+            current = path.read_text()
+            path.write_text(stale)
+            status = subprocess.run(
+                ["sh", str(script), "forward-status"],
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=10,
+            )
+            assert status.returncode == 1 and "Not ready" in status.stderr
+            subprocess.run(
+                ["sh", str(script), "forward-setup"], env=env, check=True, timeout=10
+            )
+            assert path.read_text() == current
     calls = (tmp_path / "calls").read_text()
     assert calls.count(
         "launchctl kickstart" if os_name == "Darwin" else "systemctl reload"
-    ) == len(("7878", "8787"))
+    ) == 4 * len(("7878", "8787"))
     assert ("PrimaryGroupID -2" if os_name == "Darwin" else "useradd --system") in calls
 
 
