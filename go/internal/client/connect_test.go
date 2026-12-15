@@ -1,27 +1,79 @@
 package client
 
 import (
+	"net"
+	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/config/keychain"
+	"guildbotics/go/internal/protocol"
 )
 
 func TestALockedKeychainIsReportedAndOtherFailuresMeanNoCredential(t *testing.T) {
 	for _, language := range []string{"en", "ja"} {
-		_, err := consentClient(t.Context(), 1, language, func() (string, bool, error) { return "", false, keychain.ErrLocked })
+		_, err := consentClient(t.Context(), t.TempDir(), 1, language, func() (string, bool, error) { return "", false, keychain.ErrLocked })
 		expected := base.T(language, "cli.server.keychain_locked")
 		if err == nil || err.Error() != expected || strings.Contains(expected, "cli.server.") || expected == base.T(language, "cli.server.unreachable") {
 			t.Fatalf("%s: %v", language, err)
 		}
 	}
-	for _, read := range []func() (string, bool, error){
-		func() (string, bool, error) { return "", false, keychain.ErrUnavailable },
-		func() (string, bool, error) { return "", false, nil },
+	if _, err := consentClient(t.Context(), t.TempDir(), 1, "en", func() (string, bool, error) { return "", false, keychain.ErrUnavailable }); err == nil || err.Error() != base.T("en", "cli.server.unreachable") {
+		t.Fatal(err)
+	}
+}
+
+// `guildbotics open` on a joined machine without the owner or member role
+// (no consent credential) asks for the role rather than suspecting the
+// forwarding. With the credential, or on the Hub's own machine, which keeps
+// the owner's token in its data, a Hub that does not answer is to be checked.
+func TestOpenTellsAMissingRoleFromAnUnreachableHub(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := listener.Addr().(*net.TCPAddr).Port
+	listener.Close()
+	for _, c := range []struct {
+		token, key string
+		hub        bool
+	}{
+		{"", "cli.server.role_missing", false},
+		{"gbt_0123456789abcdef_fixture", "cli.server.unreachable", false},
+		{"", "cli.server.unreachable", true},
 	} {
-		if _, err := consentClient(t.Context(), 1, "en", read); err == nil || err.Error() != base.T("en", "cli.server.unreachable") {
-			t.Fatal(err)
+		root := t.TempDir()
+		if c.hub {
+			credentials := protocol.CredentialsDir(filepath.Join(root, "data"), port)
+			if err := os.MkdirAll(credentials, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(credentials, protocol.OwnerTokenFile), []byte("gbt_0123456789abcdef_owner"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		env := map[string]string{base.HomeEnv: root, protocol.PortEnv: strconv.Itoa(port), "LANGUAGE": "en"}
+		m := Machine{
+			Env: Environment{Lookup: func(name string) (string, bool) { value, ok := env[name]; return value, ok }},
+			Keychain: func(service, account string) keychain.Item {
+				return readOnlyItem{func() (string, bool, error) { return c.token, c.token != "", nil }}
+			},
+		}
+		if _, err := EntryLink(t.Context(), m); err == nil || err.Error() != base.T("en", c.key) {
+			t.Errorf("%+v: %v", c, err)
 		}
 	}
 }
+
+// readOnlyItem is a keychain item that the test only reads.
+type readOnlyItem struct {
+	read func() (string, bool, error)
+}
+
+func (i readOnlyItem) Read() (string, bool, error) { return i.read() }
+func (readOnlyItem) Create(string) error           { panic("written") }
+func (readOnlyItem) Set(string) error              { panic("written") }
+func (readOnlyItem) Delete() error                 { panic("written") }

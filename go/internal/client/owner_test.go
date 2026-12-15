@@ -83,7 +83,7 @@ func TestOwnerAndConsentSendFreshProofsBeforeCredentials(t *testing.T) {
 	if err != nil || idGot != "selected" {
 		t.Fatalf("%q %v", idGot, err)
 	}
-	consent, err := consentClient(t.Context(), port, "ja", func() (string, bool, error) { return token, true, nil })
+	consent, err := consentClient(t.Context(), t.TempDir(), port, "ja", func() (string, bool, error) { return token, true, nil })
 	if consent == nil || err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +93,7 @@ func TestOwnerAndConsentSendFreshProofsBeforeCredentials(t *testing.T) {
 	if connect(t.Context(), port, token, "ja") != nil {
 		t.Fatal("bad proof authenticated owner")
 	}
-	if _, err := consentClient(t.Context(), port, "ja", func() (string, bool, error) { return token, true, nil }); err == nil {
+	if _, err := consentClient(t.Context(), t.TempDir(), port, "ja", func() (string, bool, error) { return token, true, nil }); err == nil {
 		t.Fatal("bad proof authenticated consent")
 	}
 	mu.Lock()

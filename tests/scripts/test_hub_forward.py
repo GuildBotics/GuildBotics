@@ -44,8 +44,13 @@ elif name == 'ssh' and args[-1].startswith('join '):
     path = next(v for v in args if v.startswith('UserKnownHostsFile='))
     Path(path.split('=',1)[1].strip('"')).touch()
     outcome = os.environ.get('HF_JOIN')
-    if outcome in ('refused', 'offline'):
-        print('Permission denied' if outcome == 'refused' else 'Connection refused', file=sys.stderr)
+    errors = {
+        'refused': 'Permission denied',
+        'offline': 'Connection refused',
+        'timeout': 'ssh_dispatch_run_fatal: Connection to 192.0.2.1 port 22: Broken pipe',
+    }
+    if outcome in errors:
+        print(errors[outcome], file=sys.stderr)
         sys.exit(255)
     print('ABCD-EFGH')
     if outcome == 'pending':
@@ -53,6 +58,11 @@ elif name == 'ssh' and args[-1].startswith('join '):
     print('x'*43)
 elif name == 'curl':
     assert 'x'*43 in sys.stdin.read()
+    # As curl --retry does, report each failed attempt before the next one.
+    print('curl: (7) Failed to connect to 127.0.0.1', file=sys.stderr)
+    if os.environ.get('HF_DOWNLOAD') == 'failed':
+        print('curl: (22) The requested URL returned error: 404', file=sys.stderr)
+        sys.exit(22)
     Path(args[-1]).write_text('#!/bin/sh\\nread code && test "$1" = enroll && test "${#code}" = 43\\n')
 if os.environ.get('HF_FAIL') == name + ' ' + ' '.join(args):
     sys.exit(7)
@@ -144,7 +154,8 @@ def installer(tmp_path, request):
 
 def test_join_update_and_leave(installer):
     join = ("join", "--hub", "hub", "--port", "12345")
-    installer.run(*join)
+    # A retried attempt that the next one recovers is not a failure.
+    assert "curl:" not in installer.run(*join).stderr
     service = installer.definition()
     if installer.os_name == "Darwin":
         assert service["KeepAlive"] is True
@@ -173,7 +184,8 @@ def test_join_update_and_leave(installer):
     installer.run("status")
     installer.env["HF_DETACHED"] = "1"
     installer.run("leave")
-    assert not key.exists() and not installer.service.exists()
+    assert not (installer.home / ".hub-forward").exists()
+    assert not installer.service.exists()
     assert any(c[0] == "ssh" and c[-1] == "leave" for c in installer.calls)
     installer.run("leave")
     assert not (installer.home / ".ssh").exists()
@@ -364,6 +376,7 @@ esac
         ("pending", "Approval expired or refused"),
         ("refused", "Key refused"),
         ("offline", "Hub unreachable"),
+        ("timeout", "Run join again and answer the prompt promptly"),
     ],
 )
 def test_join_failure_before_and_after_code(installer, outcome, message):
@@ -374,3 +387,10 @@ def test_join_failure_before_and_after_code(installer, outcome, message):
     assert ("Hub unreachable" in result.stderr) == (outcome == "offline")
     assert not installer.service.exists()
     assert not any(call[0] == "curl" for call in installer.calls)
+
+
+def test_failed_download_shows_only_the_last_attempt(installer):
+    installer.env["HF_DOWNLOAD"] = "failed"
+    result = installer.run("join", "--hub", "hub", ok=False)
+    assert result.stderr.strip().splitlines()[-1].startswith("curl: (22)")
+    assert "curl: (7)" not in result.stderr

@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"net/http"
 	"os"
@@ -190,18 +191,27 @@ func resolveServer(ctx context.Context, data, language string, env Environment, 
 	if err != nil {
 		return nil, false, err
 	}
-	client, err := consentClient(ctx, port, language, func() (string, bool, error) {
+	client, err := consentClient(ctx, data, port, language, func() (string, bool, error) {
 		return keychain.OS("guildbotics-server", fmt.Sprintf("127.0.0.1:%d", port)).Read()
 	})
 	return client, false, err
 }
 
-func consentClient(ctx context.Context, port int, language string, read func() (string, bool, error)) (*OwnerClient, error) {
+func consentClient(ctx context.Context, data string, port int, language string, read func() (string, bool, error)) (*OwnerClient, error) {
 	token, found, err := read()
 	if errors.Is(err, keychain.ErrLocked) {
 		return nil, errors.New(base.T(language, "cli.server.keychain_locked"))
 	}
-	if err == nil && found {
+	if err == nil && !found {
+		// The Hub's machine keeps the owner's token in its data instead, even
+		// while the Hub is stopped; elsewhere only the owner and member roles
+		// keep this credential.
+		_, err := os.Stat(filepath.Join(protocol.CredentialsDir(data, port), protocol.OwnerTokenFile))
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, errors.New(base.T(language, "cli.server.role_missing"))
+		}
+	}
+	if err == nil {
 		if client := connect(ctx, port, token, language); client != nil {
 			return client, nil
 		}

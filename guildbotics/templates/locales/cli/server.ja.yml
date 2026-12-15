@@ -1,5 +1,6 @@
 ja:
   unreachable: "Hub と転送の状態を確認してください。未接続なら hub-forward.sh join --hub <Hub> または hub-forward.ps1 join -Hub <Hub> で参加してください。"
+  role_missing: "このマシンにはオーナーかメンバーの役割がないため、Hub の資格情報がありません。hub-forward.sh join --hub <Hub> または hub-forward.ps1 join -Hub <Hub> を実行し、--owner か --member を付けて承認してもらってください。"
   keychain_locked: "OS のキーチェーン（ログインのキーリング）がロックされているため、保存した資格情報を読めません。このマシンのデスクトップにログインすると開きます。ログインしてから、もう一度実行してください。"
   health_timeout: "GuildBotics サーバーが本人確認に応答した後、状態の取得が時間切れになりました。混雑している可能性があります。しばらくしてから再試行してください。"
   health_http_error: "GuildBotics サーバーの状態 (/health) を取得できませんでした。HTTP %{reason}"
@@ -19,7 +20,7 @@ ja:
   update_hash_mismatch: "クライアントの sha256 が一致しません。"
   update_skills_failed: "スキルの導入に失敗しました。コマンドを実行する前に guildbotics install を再試行してください。"
   runner_service_failed: "ランナーの常駐登録に失敗しました。hub-forward.sh join を再実行してください。"
-  runner_joined: "このマシンが CI ランナーとして参加しました。"
+  machine_joined: "このマシンが次の役割で参加しました: %{roles}"
   runner_join_required: "先に join でランナーの役割を付けてください。"
   runner_version_changed: "Hub の版が変わりました。実行中の試行を終えたランナーを再起動します。"
   command_line_unreadable: "コマンド行にコマンドの名前がないか、引用符が閉じていないか、末尾がバックスラッシュです。"

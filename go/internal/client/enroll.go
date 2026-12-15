@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json/v2"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -98,6 +99,9 @@ func Enroll(ctx context.Context, m Machine, stdin io.Reader) error {
 			return err
 		}
 	} else if err := removeRunner(ctx, m, port); err != nil {
+		return err
+	}
+	if _, err := fmt.Fprintln(m.Stdout, base.T(lang, "cli.server.machine_joined", "roles", strings.Join(answer.Roles, ", "))); err != nil {
 		return err
 	}
 	if owner {

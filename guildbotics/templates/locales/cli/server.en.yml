@@ -1,5 +1,6 @@
 en:
   unreachable: "Check the Hub and forwarding status. On new machines run hub-forward.sh join --hub <Hub> or hub-forward.ps1 join -Hub <Hub>."
+  role_missing: "This machine has no owner or member role, so it holds no credential for the Hub. Run hub-forward.sh join --hub <Hub> or hub-forward.ps1 join -Hub <Hub> and have the request approved with --owner or --member."
   keychain_locked: "The OS keychain (the login keyring) is locked, so the saved credential cannot be read. It opens when you sign in to this machine's desktop; sign in, then run the command again."
   health_timeout: "The status request timed out after the GuildBotics server responded to the identity check. The server may be busy. Try again shortly."
   health_http_error: "Could not read the GuildBotics server status (/health). HTTP %{reason}"
@@ -19,7 +20,7 @@ en:
   update_hash_mismatch: "Client sha256 mismatch."
   update_skills_failed: "Skill installation failed. Retry guildbotics install before running the command."
   runner_service_failed: "Runner service registration failed. Run hub-forward.sh join again."
-  runner_joined: "This machine joined as a CI runner."
+  machine_joined: "This machine joined with the roles: %{roles}."
   runner_join_required: "Run join with the runner role first."
   runner_version_changed: "The Hub version changed. Restarting the runner after draining its attempts."
   command_line_unreadable: "The command line names no command, has an unclosed quote, or ends with a backslash."

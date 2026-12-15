@@ -125,8 +125,7 @@ func join(ctx context.Context, m Machine, windows, linux bool, kvm func() error,
 			return serviceError(language)
 		}
 	}
-	_, err = fmt.Fprintln(m.Stdout, base.T(language, "cli.server.runner_joined"))
-	return err
+	return nil
 }
 
 // joinPlatform is whether the runner joins as a systemd service (Linux,
