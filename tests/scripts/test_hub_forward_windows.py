@@ -139,6 +139,7 @@ def run_powershell(tmp_path, body):
     $hostsPath = ($args | Where-Object { $_ -like 'UserKnownHostsFile=*' }) -replace '^UserKnownHostsFile=', ''
     New-Item -ItemType File -Path $hostsPath.Trim([char[]]@(92,34)) | Out-Null
     'ABCD-EFGH'
+    if ($env:HF_NO_GRANT) { exit 0 }
     'x' * 43
     exit 0
 }
@@ -403,3 +404,17 @@ try { & $env:HF_SCRIPT -Action join OPTIONS | Out-Null } catch { $failed = $true
 """.replace("OPTIONS", options),
     )
     assert result == {"failed": True, "calls": []}
+
+
+def test_join_without_grant_stops_before_registration(tmp_path):
+    result = run_powershell(
+        tmp_path,
+        r"""
+$env:HF_NO_GRANT = '1'
+try { & $env:HF_SCRIPT -Action join -Hub studio } catch { $message = $_.Exception.Message }
+@{message=$message; registered=$global:HFexists} | ConvertTo-Json |
+    Set-Content -Encoding UTF8 (Join-Path $PSScriptRoot 'result.json')
+""",
+    )
+    assert "Approval expired or refused" in result["message"]
+    assert not result["registered"]

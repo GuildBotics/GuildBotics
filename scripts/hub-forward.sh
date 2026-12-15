@@ -54,10 +54,15 @@ if [ "$action" = join ]; then
     trap 'rm -rf "$tmp"' EXIT
     # A new private hosts file forces explicit confirmation even after a restore.
     grant=$("$ssh_path" -F /dev/null -T -i "$key" -o IdentitiesOnly=yes -o IdentityAgent=none -o HostKeyAlgorithms=ssh-ed25519 -o StrictHostKeyChecking=ask -o GlobalKnownHostsFile=/dev/null -o "UserKnownHostsFile=\"$tmp/hosts\"" -o ConnectTimeout=10 -- "$dest" "join $machine" 2>"$state/error" |
-        { IFS= read -r code && printf 'Approval: %s\n' "$code" >&2 && IFS= read -r answer && printf %s "$answer"; }) ||
+        {
+            IFS= read -r code || exit 1
+            printf 'Approval: %s\n' "$code" >&2
+            # EOF after the approval code means no grant was issued.
+            if IFS= read -r answer; then printf %s "$answer"; fi
+        }) ||
         { cat "$state/error" >&2; diagnose "$state/error"; exit 1; }
     case "$grant" in *[!a-zA-Z0-9_-]*) fail 'Invalid approval.';; esac
-    [ "${#grant}" = 43 ] || fail 'Approval expired or refused.'
+    [ "${#grant}" = 43 ] || fail 'Approval expired or refused. Run join again.'
     mv "$tmp/hosts" "$known"
 fi
 if [ "$os" = Darwin ]; then

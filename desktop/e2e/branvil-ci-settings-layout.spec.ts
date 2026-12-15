@@ -193,7 +193,13 @@ test("captures the settings comparison", async ({ page }) => {
           fingerprint: "SHA256:example",
           pending: [{ code: "ABCD-EFGH", name: "Laptop", roles: ["member"] }],
           machines: [
-            { id: "test", name: "Workshop", roles: ["runner"], last_seen: "2026-11-26T12:00:00Z" },
+            {
+              id: "test",
+              name: "Workshop",
+              roles: ["runner"],
+              paused_at: "2026-11-27T12:00:00Z",
+              last_seen: "2026-11-26T12:00:00Z",
+            },
           ],
         },
       }),

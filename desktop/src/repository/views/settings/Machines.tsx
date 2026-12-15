@@ -142,7 +142,14 @@ export function Machines() {
         {machines.map((m) => (
           <Card key={m.id} withBorder>
             <Stack gap="xs">
-              {m.paused_at && <Text fw={600}>{t("machines.paused", { time: m.paused_at })}</Text>}
+              {m.paused_at && (
+                <Stack gap={4}>
+                  <Text fw={600}>
+                    {t("machines.backup")} <Time value={m.paused_at} />
+                  </Text>
+                  <Text size="sm">{t("machines.paused")}</Text>
+                </Stack>
+              )}
               <Group justify="space-between">
                 <Stack gap={4}>
                   <Text fw={600}>{m.name}</Text>

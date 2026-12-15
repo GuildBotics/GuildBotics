@@ -23,7 +23,8 @@ export const ja: Record<MessageKey, string> = {
   "machines.disconnect": "切り離す",
   "machines.resume": "再開",
   "machines.seen": "最後の接続",
-  "machines.paused": "退避時刻 {{time}}。その後に切り離したマシンは再開せず、切り離してください。",
+  "machines.backup": "退避時刻",
+  "machines.paused": "その後に切り離したマシンは再開せず、切り離してください。",
   "machines.confirm":
     "{{name}} を切り離すと元に戻せません。通常はマシンで leave を実行してください。オフラインのマシンは leave まで接続を再試行します。残ったデータは leave で片付け、再接続は join からやり直してください。",
   "machines.rejoin": "以前のランナーはランナーの役割で参加し直してください。",

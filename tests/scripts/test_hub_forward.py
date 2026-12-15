@@ -42,7 +42,13 @@ elif name == 'ssh-keygen':
 elif name == 'ssh' and args[-1].startswith('join '):
     path = next(v for v in args if v.startswith('UserKnownHostsFile='))
     Path(path.split('=',1)[1].strip('"')).touch()
+    outcome = os.environ.get('HF_JOIN')
+    if outcome in ('refused', 'offline'):
+        print('Permission denied' if outcome == 'refused' else 'Connection refused', file=sys.stderr)
+        sys.exit(255)
     print('ABCD-EFGH')
+    if outcome == 'pending':
+        sys.exit(0)
     print('x'*43)
 elif name == 'curl':
     assert 'x'*43 in sys.stdin.read()
@@ -287,3 +293,21 @@ esac
         "launchctl kickstart" if os_name == "Darwin" else "systemctl reload"
     ) == len(("7878", "8787"))
     assert ("PrimaryGroupID -2" if os_name == "Darwin" else "useradd --system") in calls
+
+
+@pytest.mark.parametrize(
+    ("outcome", "message"),
+    [
+        ("pending", "Approval expired or refused"),
+        ("refused", "Key refused"),
+        ("offline", "Hub unreachable"),
+    ],
+)
+def test_join_failure_before_and_after_code(installer, outcome, message):
+    installer.env["HF_JOIN"] = outcome
+    result = installer.run("join", "--hub", "studio", ok=False)
+    assert message in result.stderr
+    assert ("Approval: ABCD-EFGH" in result.stderr) == (outcome == "pending")
+    assert ("Hub unreachable" in result.stderr) == (outcome == "offline")
+    assert not installer.service.exists()
+    assert not any(call[0] == "curl" for call in installer.calls)

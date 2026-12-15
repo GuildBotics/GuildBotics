@@ -22,8 +22,8 @@ export const en = {
   "machines.disconnect": "Disconnect",
   "machines.resume": "Resume",
   "machines.seen": "Last connection",
-  "machines.paused":
-    "Backup taken at {{time}}. Disconnect any machines revoked since then before resuming access.",
+  "machines.backup": "Backup taken at",
+  "machines.paused": "Disconnect any machines revoked since then before resuming access.",
   "machines.confirm":
     "Disconnecting {{name}} cannot be undone. Normally, run leave on the machine. Offline machines keep retrying until you run leave. Use leave to clean up local data and join to reconnect.",
   "machines.rejoin": "Previous runners need to join again with the runner role.",

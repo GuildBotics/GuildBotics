@@ -95,6 +95,7 @@ if ($Action -eq 'join') {
             if ($first) { Write-Host "Approval: $_"; $first = $false }
             else { $grant = $_ }
         }
+    if (-not $first -and -not $grant) { throw 'Approval expired or refused. Run join again.' }
     if ($LASTEXITCODE -or $grant -notmatch '^[a-zA-Z0-9_-]{43}$') { throw 'Join failed. Check the Hub and approval. For a disconnected key, run leave before join.' }
     Move-Item -LiteralPath $fresh -Destination $known -Force
     $sshArgs = $pinned + @('-N', '-o', 'ExitOnForwardFailure=yes', '-o', 'ServerAliveInterval=15',

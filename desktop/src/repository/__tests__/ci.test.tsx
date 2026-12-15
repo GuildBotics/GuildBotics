@@ -1136,6 +1136,9 @@ it("reviews role changes and confirms disconnection after restore", async () => 
   });
   renderApp("/settings/repositories/machines");
   expect(await screen.findByRole("checkbox", { name: "Member" })).toBeChecked();
+  for (const value of [data.machines[0].paused_at, data.machines[0].last_seen]) {
+    expect(screen.getByTitle(value)).toHaveTextContent(new Date(value).toLocaleString("en"));
+  }
   await user.click(screen.getByRole("checkbox", { name: "Owner" }));
   expect(screen.getByText(/Agents on this machine/)).toBeVisible();
   const click = async (name: string) => user.click(screen.getByRole("button", { name }));
