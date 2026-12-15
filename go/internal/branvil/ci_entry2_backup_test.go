@@ -80,7 +80,7 @@ func restoreCI(t *testing.T, withoutCIFiles, finished bool) *restoredCI {
 	}
 	target := filepath.Join(t.TempDir(), "data")
 	var out strings.Builder
-	if err := branvil.Restore(t.Context(), backup, target, bt.GitPath(t), &out); err != nil {
+	if _, err := branvil.Restore(t.Context(), backup, target, bt.GitPath(t), &out); err != nil {
 		t.Fatalf("restore: %v\n%s", err, out.String())
 	}
 	address := w.URL

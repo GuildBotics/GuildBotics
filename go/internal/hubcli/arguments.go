@@ -87,6 +87,14 @@ type relocation struct {
 	Workspace    []string `sep:"none"`
 }
 
+// restoration fills DataDir when given, else the Hub's own locations.
+type restoration struct {
+	From         string `required:""`
+	DataDir      string
+	FromCodeHost string
+	Workspace    []string `sep:"none"`
+}
+
 type hubDataArguments struct {
 	TransferKey *struct{} `cmd:""`
 	Export      *struct {
@@ -102,10 +110,7 @@ type hubDataArguments struct {
 		To             string `required:""`
 		WithoutCIFiles bool   `name:"without-ci-files"`
 	} `cmd:""`
-	Restore *struct {
-		From    string `required:""`
-		DataDir string `required:""`
-	} `cmd:""`
+	Restore *restoration   `cmd:""`
 	Check   *dataDirectory `cmd:""`
 	Upgrade *dataDirectory `cmd:""`
 	Reindex *dataDirectory `cmd:""`

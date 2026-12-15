@@ -1,0 +1,295 @@
+package hubcli
+
+import (
+	"bytes"
+	"encoding/base64"
+	"encoding/json/v2"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"guildbotics/go/internal/base"
+	"guildbotics/go/internal/branvil"
+	"guildbotics/go/internal/branvil/store"
+	"guildbotics/go/internal/client"
+	"guildbotics/go/internal/config"
+	"guildbotics/go/internal/protocol"
+	transfer "guildbotics/go/internal/protocol/backup"
+	"guildbotics/go/internal/server"
+	"guildbotics/go/internal/server/branvilvault"
+	"guildbotics/go/internal/server/ops/auth"
+	"guildbotics/go/internal/workspace"
+)
+
+// A backup a backup machine received starts a Hub elsewhere: on the same
+// machine its secrets follow the moved paths; on another, whose device key
+// cannot open them, the restore names what to set again.
+func TestRestoreReceivedBackupStartsAHubElsewhere(t *testing.T) {
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	join := filepath.Join
+	tmp, err := base.Canonicalize(t.TempDir())
+	must(err)
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	must(err)
+	port := listener.Addr().(*net.TCPAddr).Port
+	must(listener.Close())
+	t.Setenv(protocol.PortEnv, strconv.Itoa(port))
+	t.Setenv("LANGUAGE", "en")
+	git, err := exec.LookPath("git")
+	must(err)
+	const secret = "synthetic-restore-fixture"
+	type machine struct {
+		home, data, host, identity, project string
+		keys                                config.Keychain
+	}
+	place := func(name string) machine {
+		home := join(tmp, name)
+		return machine{home, join(home, "data"), join(home, "data", "code-host"), join(home, "identity"), join(home, "project"), &relocationKeys{}}
+	}
+	settle := func(m machine) {
+		t.Setenv(base.HomeEnv, m.home)
+		t.Setenv(base.IdentityRootEnv, m.identity)
+		t.Setenv("GUILDBOTICS_CODE_HOST_DATA_DIR", m.host)
+	}
+	// cli runs a command line in the environment settle chose for m.
+	cli := func(m machine, args ...string) (string, int) {
+		var out bytes.Buffer
+		code := runCLI(args, &out, &out, func(string, string) config.Keychain { return m.keys })
+		if strings.Contains(out.String(), secret) {
+			return "secret in output", -1
+		}
+		return out.String(), code
+	}
+	run := func(m machine, want int, args ...string) string {
+		t.Helper()
+		settle(m)
+		out, code := cli(m, args...)
+		if code != want {
+			t.Fatalf("%v returned %d: %s", args, code, out)
+		}
+		return out
+	}
+	// served runs a command line in serve's work, which cannot fail the test.
+	served := func(m machine, args ...string) string {
+		out, code := cli(m, args...)
+		if code != 0 {
+			panic(fmt.Sprint(args, " returned ", code, ": ", out))
+		}
+		return out
+	}
+	device := func(m machine) config.DeviceKey { return config.DeviceKey{MachineRoot: m.home, Keychain: m.keys} }
+	vault := func(m machine) *branvilvault.Vault { return branvilvault.New(m.identity, m.home, m.keys) }
+	workspaceSecrets := func(m machine) *config.SecretStore {
+		s, err := config.NewSecretStore(base.NewSharedWrites(m.identity, m.project), config.WorkspaceScope, device(m))
+		must(err)
+		return s
+	}
+	// serve runs m's Hub until work, given its owner's API, returns.
+	serve := func(m machine, work func(api func(method, path string, body any) (int, map[string]any))) {
+		t.Helper()
+		settle(m)
+		ready := make(chan *branvil.App, 1)
+		hub, err := server.Start(server.Options{Data: m.data, IdentityRoot: m.identity, Port: port, Keychain: m.keys, Language: "en",
+			CodeHost: server.Branvil(m.host, git, vault(m), nil, func(app *branvil.App) error { ready <- app; return nil })})
+		must(err)
+		failure := make(chan any, 1)
+		go func() {
+			defer hub.Stop(true)
+			defer func() { failure <- recover() }()
+			app := <-ready
+			if name, err := app.AgentWorkspace(m.project); err != nil || name != "Example" {
+				panic(fmt.Sprintf("workspace %q: %v", name, err))
+			}
+			origin, token, err := client.LocalOwner(t.Context(), m.data, port, "en")
+			if err != nil {
+				panic(err)
+			}
+			api := func(method, path string, body any) (int, map[string]any) {
+				raw, err := json.Marshal(body)
+				if err != nil {
+					panic(err)
+				}
+				req, err := http.NewRequestWithContext(t.Context(), method, origin+branvil.APIPrefix+path, bytes.NewReader(raw))
+				if err != nil {
+					panic(err)
+				}
+				req.Header.Set("Authorization", "Bearer "+token)
+				req.Header.Set("Content-Type", "application/json")
+				res, err := http.DefaultClient.Do(req)
+				if err != nil {
+					panic(err)
+				}
+				defer res.Body.Close()
+				var view map[string]any
+				_ = json.UnmarshalRead(res.Body, &view)
+				return res.StatusCode, view
+			}
+			// ready runs before the code host's handler is installed.
+			for code, _ := api("GET", "/repos", nil); code == http.StatusServiceUnavailable; code, _ = api("GET", "/repos", nil) {
+				time.Sleep(10 * time.Millisecond)
+			}
+			work(api)
+		}()
+		held, err := hub.Serve()
+		if held != nil {
+			held.Release()
+		}
+		must(err)
+		if failed := <-failure; failed != nil {
+			t.Fatal(failed)
+		}
+	}
+
+	// The Hub that is lost: a workspace and identity with secrets, a
+	// repository with a ticket, and two connected machines.
+	src := place("lost")
+	must(device(src).Ensure())
+	must(os.MkdirAll(src.project, 0o700))
+	must(workspace.WriteActive(src.data, src.project))
+	must(workspaceSecrets(src).Set("TEST_NAME", secret))
+	names := branvil.NewSecrets(vault(src), src.host)
+	must(vault(src).Set(names.Webhook(), secret))
+	must(vault(src).Set(names.Account("owner", "github"), secret))
+	cfg, err := branvil.LoadConfig("", src.host)
+	must(err)
+	svc, err := branvil.Open(cfg, vault(src), "http://127.0.0.1:"+strconv.Itoa(port), git)
+	must(err)
+	must(svc.RegisterExecutionRoot(src.project, "Example"))
+	must(svc.Store.Write(func(w *store.Writer) error {
+		var member branvil.Member
+		key := store.Key{}.S("owner")
+		if _, err := w.Get(store.Members, key, &member); err != nil {
+			return err
+		}
+		member.Accounts = []branvil.Account{{Provider: "github", Kind: "token", Login: "fixture"}}
+		return w.Put(store.Members, key, &member)
+	}))
+	must(svc.Close())
+	writeFixture(t, join(src.host, "config.toml"), "[ci.executor]\nwork_dir = '"+src.home+"/work'\n", 0o600)
+	registrations, err := auth.Open(src.data, port, time.Now)
+	must(err)
+	var ids []string
+	for n := range 2 {
+		key := base64.StdEncoding.EncodeToString([]byte("\x00\x00\x00\x0bssh-ed25519\x00\x00\x00\x20" + strings.Repeat(string(rune('a'+n)), 32)))
+		code, _, err := registrations.Apply(key, "machine-"+strconv.Itoa(n))
+		must(err)
+		must(registrations.Decide(code, []auth.Role{auth.Runner}))
+		id, _, _ := auth.KeyIdentity(key)
+		ids = append(ids, id)
+	}
+	archive := join(tmp, "taken")
+	serve(src, func(api func(string, string, any) (int, map[string]any)) {
+		if code, view := api("POST", "/repos", map[string]any{"path": "Example/demo"}); code != 201 {
+			panic(fmt.Sprint("repository: ", code, view))
+		}
+		if code, view := api("POST", "/repos/Example%2Fdemo/tickets", map[string]any{"title": "Survives the restore"}); code != 201 {
+			panic(fmt.Sprint("ticket: ", code, view))
+		}
+		served(src, "server", "hub-data", "backup", "--to", archive, "--without-ci-files")
+	})
+	// The backup machine receives it as a light backup.
+	var stream bytes.Buffer
+	must(transfer.Send(&stream, archive))
+	received := join(tmp, "backup-machine")
+	must(transfer.Receive(&stream, received, "light", 1))
+	copies, err := os.ReadDir(join(received, "guildbotics-light"))
+	if err != nil || len(copies) != 1 {
+		t.Fatal(copies, err)
+	}
+	generation := join(received, "guildbotics-light", copies[0].Name())
+
+	// The same machine, another place: the device key opens the secrets,
+	// named after the old code host directory.
+	moved := place("moved")
+	moved.keys = src.keys
+	if out := run(moved, 1, "server", "hub-data", "restore", "--from", generation,
+		"--workspace", src.project+"="+moved.project); !strings.Contains(out, "--from-code-host") {
+		t.Fatal(out)
+	}
+	out := run(moved, 0, "server", "hub-data", "restore", "--from", generation,
+		"--from-code-host", src.host, "--workspace", src.project+"="+moved.project)
+	if strings.Contains(out, "TEST_NAME") || strings.Contains(out, "account of owner") {
+		t.Fatalf("readable secrets reported as lost: %s", out)
+	}
+	if v, ok, err := workspaceSecrets(moved).Get("TEST_NAME"); err != nil || !ok || v != secret {
+		t.Fatal("workspace secret did not follow", err)
+	}
+	names = branvil.NewSecrets(vault(moved), moved.host)
+	for _, key := range []string{names.Webhook(), names.Account("owner", "github")} {
+		if v, ok, err := vault(moved).Get(key); err != nil || !ok || v != secret {
+			t.Fatal("upstream secret did not follow the code host", err)
+		}
+	}
+
+	// Another machine: its device key cannot open them. Without a key
+	// (Linux before hub-credentials) nothing is restored.
+	other := place("other")
+	other.keys = unprovisionedKeys{}
+	restore := []string{"server", "hub-data", "restore", "--from", generation, "--workspace", src.project + "=" + other.project}
+	if out := run(other, 1, restore...); !strings.Contains(out, "hub-credentials") {
+		t.Fatal(out)
+	}
+	if _, err := os.Stat(other.identity); !os.IsNotExist(err) {
+		t.Fatal("restored without a device key", err)
+	}
+	other.keys = &relocationKeys{}
+	out = run(other, 0, restore...)
+	for _, want := range []string{"Set TEST_NAME again: guildbotics secrets --workspace " + other.project + " set TEST_NAME",
+		"Set the github account of owner again", "Set the webhook URL again", "guildbotics environment login", "guildbotics machine resume"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q: %s", want, out)
+		}
+	}
+	if _, ok, err := workspaceSecrets(other).Get("TEST_NAME"); err != nil || ok {
+		t.Fatal("unreadable store kept", err)
+	}
+	must(workspaceSecrets(other).Set("TEST_NAME", secret))
+	if raw, err := os.ReadFile(join(other.host, "config.toml")); err != nil || strings.Contains(string(raw), src.home) {
+		t.Fatalf("CI work directory of the lost machine: %s %v", raw, err)
+	}
+	// A second restore must not mix with the restored Hub.
+	if out := run(other, 1, restore...); !strings.Contains(out, "already has records") {
+		t.Fatal(out)
+	}
+	if root, err := workspace.ReadActive(other.data); err != nil || root != other.project {
+		t.Fatal("selected workspace", root, err)
+	}
+	serve(other, func(api func(string, string, any) (int, map[string]any)) {
+		if code, view := api("GET", "/repos/Example%2Fdemo", nil); code != 200 || view["path"] != "example/demo" && view["path"] != "Example/demo" {
+			panic(fmt.Sprint("repository: ", code, view))
+		}
+		if code, view := api("GET", "/repos/Example%2Fdemo/tickets/1", nil); code != 200 || view["title"] != "Survives the restore" {
+			panic(fmt.Sprint("ticket: ", code, view))
+		}
+		listed := served(other, "machine", "list")
+		if strings.Count(listed, "Backup taken at") != 2 {
+			panic("machines not paused: " + listed)
+		}
+		served(other, "machine", "resume", ids[0])
+		served(other, "machine", "disconnect", ids[1])
+		listed = served(other, "machine", "list")
+		if strings.Contains(listed, "Backup taken at") || !strings.Contains(listed, ids[0]) || strings.Contains(listed, ids[1]) {
+			panic("machine states: " + listed)
+		}
+	})
+}
+
+// unprovisionedKeys is a keychain the CLI cannot add the device key to, as
+// a Linux Hub's before server hub-credentials.
+type unprovisionedKeys struct{}
+
+func (unprovisionedKeys) Read() (string, bool, error) { return "", false, nil }
+func (unprovisionedKeys) Create(string) error         { return errors.New("credential missing") }

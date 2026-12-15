@@ -49,6 +49,10 @@ func keychainError(err error) error {
 	return keychain.ErrUnavailable
 }
 
+// ErrSecretAuthentication is a store another device key sealed, or one
+// changed since.
+var ErrSecretAuthentication = errors.New("encrypted secret authentication failed")
+
 // DeviceKey is the machine's key in its keychain; the machine root holds
 // the lock its first creation is serialized with.
 type DeviceKey struct {
@@ -272,7 +276,7 @@ func (s *SecretStore) loadRenaming(rename map[string]string, repair *bool) (stri
 	}
 	plain, err := gcm(key).Open(nil, nonce, ciphertext, secretsAAD(id))
 	if err != nil {
-		return "", nil, errors.New("encrypted secret authentication failed")
+		return "", nil, ErrSecretAuthentication
 	}
 	defer clear(plain)
 	values, ok := stringObject(plain)

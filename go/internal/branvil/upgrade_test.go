@@ -48,7 +48,7 @@ func restoreSchema58(t *testing.T) (data, out string) {
 	t.Helper()
 	data = filepath.Join(t.TempDir(), "data")
 	var b strings.Builder
-	if err := branvil.Restore(t.Context(), filepath.Join(schema58, "backup"), data, branviltest.GitPath(t), &b); err != nil {
+	if _, err := branvil.Restore(t.Context(), filepath.Join(schema58, "backup"), data, branviltest.GitPath(t), &b); err != nil {
 		t.Fatalf("restore: %v, %s", err, b.String())
 	}
 	return data, b.String()

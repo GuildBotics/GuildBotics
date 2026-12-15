@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -231,11 +232,12 @@ func TestRunningBackupRestoresGitAndLinkedRecords(t *testing.T) {
 	w.Want(400, "POST", "/admin/backup", w.Owner, map[string]any{"to": filepath.Join(w.Data, "inside")})
 	dest := filepath.Join(w.Dir, "restored")
 	var out strings.Builder
-	if err := branvil.Restore(t.Context(), from, dest, branviltest.GitPath(t), &out); err != nil {
+	excluded, err := branvil.Restore(t.Context(), from, dest, branviltest.GitPath(t), &out)
+	if err != nil {
 		t.Fatalf("restore: %v, %s", err, out.String())
 	}
-	if !strings.Contains(out.String(), "set the github credential of alice again") {
-		t.Errorf("missing credential warning: %s", out.String())
+	if !slices.Contains(excluded, branvil.BackupAccount{Member: "alice", Provider: "github"}) {
+		t.Errorf("missing excluded credential: %v", excluded)
 	}
 	restored := branvil.NewSecrets(w.Vault, dest)
 	if _, found, err := w.Vault.Get(restored.Account("alice", "github")); err != nil || found {
@@ -271,7 +273,7 @@ func TestRunningBackupRestoresGitAndLinkedRecords(t *testing.T) {
 		t.Fatal(err)
 	}
 	invalid := filepath.Join(w.Dir, "invalid")
-	if err := branvil.Restore(context.Background(), from, invalid, branviltest.GitPath(t), io.Discard); err == nil {
+	if _, err := branvil.Restore(context.Background(), from, invalid, branviltest.GitPath(t), io.Discard); err == nil {
 		t.Error("accepted an escaping manifest path")
 	}
 	if err := os.WriteFile(manifest, blob, 0o600); err != nil {
@@ -280,7 +282,7 @@ func TestRunningBackupRestoresGitAndLinkedRecords(t *testing.T) {
 	if err := os.WriteFile(branvil.Layout(from).DB(), []byte("corrupt snapshot"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := branvil.Restore(t.Context(), from, invalid, branviltest.GitPath(t), io.Discard); err == nil {
+	if _, err := branvil.Restore(t.Context(), from, invalid, branviltest.GitPath(t), io.Discard); err == nil {
 		t.Error("accepted a corrupted file")
 	}
 	if _, err := os.Stat(invalid); !os.IsNotExist(err) {
