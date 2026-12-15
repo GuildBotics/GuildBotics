@@ -54,7 +54,15 @@ Usage, checks and messages are in `scripts/hub-server.sh`, `scripts/hub-forward.
 
 ## Backup and restore
 
-After `server hub-data restore`, access stays paused. On the Hub, run `guildbotics machine list`. Compare the backup time with last connections, disconnect lost or unverified machines with `guildbotics machine disconnect ID`, then run `guildbotics machine resume ID` for each trusted machine. Sign in again with `guildbotics open`. If the SSH host key changed, repeat join and verify the new fingerprint on the Hub. A stopped Hub moved by export/import retains its current approvals.
+The backup service replaces external scheduling and transfer scripts. On the receiving machine use `sh scripts/hub-forward.sh join --hub HOST --backup-dir /mnt/archive --keep-light 24 --keep-full 7` or `powershell -File scripts/hub-forward.ps1 -Action join -Hub HOST -BackupDir D:\Archive -KeepLight 24 -KeepFull 7`. Select Backup when approving, or use `guildbotics machine approve CODE --backup` (add `--runner` if needed). Use a private absolute directory on a filesystem with hard links, outside the managed installation. The receiver controls retention. Repeat join to change it. Leaving or removing the role keeps the copies.
+
+In Settings → Connected machines set the interval for light backups (60 minutes by default, excluding CI logs and artifacts) and the daily full backup time (21:00 on the Hub by default). Check the destination, retention, last successes and any warnings there. The receiver polls once per minute and catches up once per kind after downtime.
+
+This assumes the Hub distributes trusted client binaries. Keep a separate offline copy inaccessible to the Hub to protect against a compromised software distributor.
+
+To recover, stop the Hub and copy one completed timestamp directory under `guildbotics-full` or `guildbotics-light` to a private staging directory on the Hub. Preserve its structure and leave the original untouched. With the original Hub settings, run `guildbotics server hub-data restore --from /staging/generation --data-dir /new/empty/data`. Verify the restored records and start the Hub on the restored data with the original port. Connections wait for explicit resumption. Before resuming any, disconnect every machine detached since the backup in Connected machines or with the local CLI.
+
+After `server hub-data restore`, access stays paused. On the Hub, run `guildbotics machine list`. Compare the backup time with last connections, disconnect lost or unverified machines with `guildbotics machine disconnect ID`, then run `guildbotics machine resume ID` for each trusted machine. Sign in again with `guildbotics open`. If the SSH host key changed, verify the new fingerprint against the Hub on each machine and repeat join. A stopped Hub moved by export/import retains its current approvals.
 
 - `hub-data backup` lacks the Keychain key, upstream credentials and the webhook URL; use the offline transfer below for a different machine.
 - Replacing live data is manual: stop, restore into a new directory, start the server on it at the same port so recorded URLs stay valid.
@@ -101,7 +109,7 @@ After `server hub-data restore`, access stays paused. On the Hub, run `guildboti
 | Owner | Use the GuildBotics screens | Your everyday browser |
 | Member | Call agents in interactive mode | Claude Code, Codex and other interactive agents |
 | Runner | Run isolated environments for member runs and CI | A Windows or Linux worker |
-| Backup (planned) | Receive and copy Hub backups | A backup destination |
+| Backup | Receive and copy Hub backups | A backup destination |
 
 1. On the Hub, an administrator runs `sudo sh scripts/hub-server.sh forward-setup` once, checks `sudo sh scripts/hub-server.sh forward-status`, then the owner restarts the Hub. In **Settings → Connected machines**, find the host key fingerprint and the join command.
 2. On the other machine, use the scripts from the same release. Run `sh scripts/hub-forward.sh join --hub HOST` or on Windows `powershell -File scripts/hub-forward.ps1 -Action join -Hub HOST`. Compare the SSH fingerprint before accepting. The script uses a dedicated key.

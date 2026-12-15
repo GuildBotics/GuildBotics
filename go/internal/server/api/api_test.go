@@ -249,7 +249,7 @@ func TestRegisteredRoutesAreFrozenEndpoints(t *testing.T) {
 	routes, _ := f.API.Routes()
 	for _, route := range routes {
 		// These endpoints were added after the golden was captured.
-		if strings.HasPrefix(route.Path, "/machines") || strings.HasPrefix(route.Path, "/hub-status") || route.Path == "/ticket-timeline" ||
+		if route.Path == "/backup" || strings.HasPrefix(route.Path, "/machines") || strings.HasPrefix(route.Path, "/hub-status") || route.Path == "/ticket-timeline" ||
 			route.Path == "/diagnostics/traces/{id}/files" || route.Path == "/diagnostics/traces/{id}/file" {
 			continue
 		}
@@ -316,6 +316,7 @@ func TestEveryMutatingRouteIsClassifiedForAStoppingServer(t *testing.T) {
 		"PUT /runtime/debug":          "writes device-local debug settings",
 		"POST /scheduler/stop":        "asks for the service to stop",
 		"POST /shutdown":              "asks for the stop itself",
+		"POST /backup":                "records a transfer result",
 		"POST /machines":              "machine registration and decisions",
 		"POST /machines/exchange":     "machine credential digests",
 		"POST /session":               "machine-local authentication records",

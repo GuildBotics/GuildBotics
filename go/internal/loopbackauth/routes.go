@@ -17,6 +17,7 @@ const (
 	Session
 	OwnerOrMember
 	MachineMember
+	BackupMachine
 	AnyMachine
 	Basic
 	HookSecret
@@ -24,7 +25,7 @@ const (
 )
 
 var routeAuthNames = [...]string{"", "OwnerSession", "MemberSession", "RunnerBearer", "Session",
-	"OwnerOrMember", "MachineMember", "AnyMachine", "Basic", "HookSecret", "Public"}
+	"OwnerOrMember", "MachineMember", "BackupMachine", "AnyMachine", "Basic", "HookSecret", "Public"}
 
 func (a RouteAuth) String() string {
 	if a < OwnerSession || a > Public {

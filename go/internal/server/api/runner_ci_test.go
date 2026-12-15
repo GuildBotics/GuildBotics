@@ -27,7 +27,7 @@ func TestRunnerMachineEnrollmentRotatesCredentials(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := f.Auth.Decide(code, []auth.Role{auth.Runner}); err != nil {
+		if err := f.Auth.Decide(code, []auth.Role{auth.Runner, auth.Backup}); err != nil {
 			t.Fatal(err)
 		}
 		request := map[string]any{"code": <-r}
@@ -36,6 +36,12 @@ func TestRunnerMachineEnrollmentRotatesCredentials(t *testing.T) {
 			t.Fatal(res.Status)
 		}
 		token := res.JSON(t)["runner"].(string)
+		if status, _ := s.Get("/runner/health", res.JSON(t)["backup"].(string)); status != 401 {
+			t.Fatal(status)
+		}
+		if f.Do(t, f.Request(t, "POST", api.Prefix+"/backup", nil, "Authorization", "Bearer "+token)).Status != 401 {
+			t.Fatal("runner backup access")
+		}
 		if status, _ := s.Get("/runner/health", token); status != 200 {
 			t.Fatal(status)
 		}

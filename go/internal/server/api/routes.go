@@ -33,6 +33,7 @@ func (a *API) routes() []route {
 	return []route{
 		{Route: loopbackauth.Route{Method: "GET", Path: "/machines", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.machines)}},
 		{Route: loopbackauth.Route{Method: "POST", Path: "/machines", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.machines)}},
+		{Route: loopbackauth.Route{Method: "POST", Path: "/backup", Auth: loopbackauth.BackupMachine, Handler: http.HandlerFunc(a.backup)}, limit: 8192},
 		{Route: loopbackauth.Route{Method: "POST", Path: "/machines/exchange", Auth: loopbackauth.Public, Handler: http.HandlerFunc(a.machineExchange)}, limit: 1024},
 		{Route: loopbackauth.Route{Method: "GET", Path: "/runtime/debug", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.runtimeDebug)}},
 		{Route: loopbackauth.Route{Method: "PUT", Path: "/runtime/debug", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.runtimeDebug)}},
@@ -188,6 +189,11 @@ func (a *API) admit(r route) func(loopbackauth.Route, http.Handler) http.Handler
 	return func(lr loopbackauth.Route, next http.Handler) http.Handler {
 		return routed(lr, http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 			switch lr.Auth {
+			case loopbackauth.BackupMachine:
+				if a.auth.BackupGeneration(req.Header) == "" {
+					deny(w, req, auth.Unauthorized)
+					return
+				}
 			case loopbackauth.Session:
 				if denied := a.auth.AuthenticateSession(req.Method, req.Header); denied != 0 {
 					deny(w, req, denied)

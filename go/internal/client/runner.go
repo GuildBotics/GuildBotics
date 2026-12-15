@@ -108,7 +108,7 @@ func join(ctx context.Context, m Machine, windows, linux bool, token string) err
 			err = base.AtomicWriteMode(credential, encrypted, 0o600)
 		}
 		if err == nil {
-			err = installSystemd(ctx, m, port, unit, language)
+			err = installSystemd(ctx, m, runnerService, port, unit, language)
 		}
 		if err != nil {
 			return err
@@ -155,6 +155,10 @@ func serviceError(language string) error {
 // default key (TPM2 and the host key), which needs no login to decrypt at
 // boot.
 func encrypt(ctx context.Context, lookPath func(string) (string, error), secret []byte, language string, env []string) ([]byte, error) {
+	return encryptFor(ctx, lookPath, secret, language, env, runnerService)
+}
+
+func encryptFor(ctx context.Context, lookPath func(string) (string, error), secret []byte, language string, env []string, service string) ([]byte, error) {
 	failed := func(reason string) error {
 		return errors.New(base.T(language, "cli.server.runner_credential_unavailable", "reason", reason))
 	}
@@ -163,7 +167,7 @@ func encrypt(ctx context.Context, lookPath func(string) (string, error), secret 
 		return nil, failed(err.Error())
 	}
 	var stdout, stderr bytes.Buffer
-	cmd := base.Command(ctx, program, []string{"--user", "encrypt", "--name=" + runnerService, "-", "-"}, env, "/")
+	cmd := base.Command(ctx, program, []string{"--user", "encrypt", "--name=" + service, "-", "-"}, env, "/")
 	// A refusal may exit before reading; its status and stderr tell why.
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = bytes.NewReader(secret), &stdout, &stderr
 	err = cmd.Run()
@@ -208,7 +212,7 @@ func systemctl(ctx context.Context, m Machine, language string, args ...string) 
 
 // installSystemd writes the unit to the user's systemd configuration and
 // (re)starts it.
-func installSystemd(ctx context.Context, m Machine, port int, unit, language string) error {
+func installSystemd(ctx context.Context, m Machine, service string, port int, unit, language string) error {
 	dir := m.Env.get("XDG_CONFIG_HOME")
 	if !filepath.IsAbs(dir) {
 		if dir = base.UserHome(m.Env.Lookup); dir == "" {
@@ -216,7 +220,7 @@ func installSystemd(ctx context.Context, m Machine, port int, unit, language str
 		}
 		dir = filepath.Join(dir, ".config")
 	}
-	name := runnerService + "-" + strconv.Itoa(port) + ".service"
+	name := service + "-" + strconv.Itoa(port) + ".service"
 	if err := base.AtomicWrite(filepath.Join(dir, "systemd", "user", name), []byte(unit)); err != nil {
 		return err
 	}
@@ -234,6 +238,10 @@ func installSystemd(ctx context.Context, m Machine, port int, unit, language str
 // ExecStart; a credential path is taken unquoted. False when a path has a
 // control character or is not UTF-8.
 func serviceUnit(executable string, port int, machineRoot, credential string) (string, bool) {
+	return userUnit(executable, port, machineRoot, credential, runnerService, "runner")
+}
+
+func userUnit(executable string, port int, machineRoot, credential, service, command string) (string, bool) {
 	plain := func(path string) bool {
 		return utf8.ValidString(path) && !strings.ContainsFunc(path, unicode.IsControl)
 	}
@@ -242,7 +250,7 @@ func serviceUnit(executable string, port int, machineRoot, credential string) (s
 		return "", false
 	}
 	return fmt.Sprintf(`[Unit]
-Description=GuildBotics CI runner (port %[1]d)
+Description=GuildBotics %[6]s (port %[1]d)
 After=hub-forward.service
 StartLimitIntervalSec=0
 
@@ -252,15 +260,15 @@ Environment="GUILDBOTICS_SERVER_PORT=%[1]d"
 Environment="GUILDBOTICS_HOME=%[2]s"
 UnsetEnvironment=GUILDBOTICS_RUNNER_TOKEN
 LoadCredentialEncrypted=%[3]s:%[4]s
-ExecStart=/usr/bin/env -- "%[5]s" runner
+ExecStart=/usr/bin/env -- "%[5]s" %[6]s
 RestartPreventExitStatus=77
 Restart=always
 RestartSec=15
 
 [Install]
 WantedBy=default.target
-`, port, quoted.Replace(machineRoot), runnerService, strings.ReplaceAll(credential, "%", "%%"),
-		strings.ReplaceAll(quoted.Replace(executable), "$", "$$")), true
+`, port, quoted.Replace(machineRoot), service, strings.ReplaceAll(credential, "%", "%%"),
+		strings.ReplaceAll(quoted.Replace(executable), "$", "$$"), command), true
 }
 
 // ServeRunner runs `guildbotics runner` other than join against the
@@ -437,22 +445,7 @@ func removeRunner(ctx context.Context, m Machine, port int) error {
 		if home == "" {
 			return serviceError(lang)
 		}
-		dir := m.Env.get("XDG_CONFIG_HOME")
-		if !filepath.IsAbs(dir) {
-			dir = filepath.Join(home, ".config")
-		}
-		unit := filepath.Join(dir, "systemd", "user", name+".service")
-		if _, err := os.Stat(unit); err == nil {
-			if err := systemctl(ctx, m, lang, "disable", "--now", name+".service"); err != nil {
-				return err
-			}
-			if err := os.Remove(unit); err != nil {
-				return err
-			}
-			if err := systemctl(ctx, m, lang, "daemon-reload"); err != nil {
-				return err
-			}
-		} else if !os.IsNotExist(err) {
+		if err := removeSystemd(ctx, m, name, home, lang); err != nil {
 			return err
 		}
 		err := os.Remove(filepath.Join(home, ".guildbotics", "runner", name+".cred"))
@@ -469,6 +462,28 @@ func removeRunner(ctx context.Context, m Machine, port int) error {
 		script := "$ErrorActionPreference='Stop'; $n='guildbotics-runner-'+[Security.Principal.WindowsIdentity]::GetCurrent().User.Value+'-" + strconv.Itoa(port) + "'; if(Get-ScheduledTask -TaskName $n -ErrorAction SilentlyContinue){Stop-ScheduledTask -TaskName $n; Unregister-ScheduledTask -TaskName $n -Confirm:$false}"
 		cmd := base.Command(ctx, shell, []string{"-NoProfile", "-NonInteractive", "-EncodedCommand", encodeCommand(script)}, childEnv(m.Env.Lookup), filepath.Dir(shell))
 		return errors.Join(cmd.Run(), m.Keychain(runnerService, account(port)).Delete())
+	}
+	return nil
+}
+
+func removeSystemd(ctx context.Context, m Machine, name, home, lang string) error {
+	dir := m.Env.get("XDG_CONFIG_HOME")
+	if !filepath.IsAbs(dir) {
+		dir = filepath.Join(home, ".config")
+	}
+	unit := filepath.Join(dir, "systemd", "user", name+".service")
+	if _, err := os.Stat(unit); err == nil {
+		if err := systemctl(ctx, m, lang, "disable", "--now", name+".service"); err != nil {
+			return err
+		}
+		if err := os.Remove(unit); err != nil {
+			return err
+		}
+		if err := systemctl(ctx, m, lang, "daemon-reload"); err != nil {
+			return err
+		}
+	} else if !os.IsNotExist(err) {
+		return err
 	}
 	return nil
 }

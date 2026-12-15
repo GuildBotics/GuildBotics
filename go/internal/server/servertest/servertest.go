@@ -82,6 +82,7 @@ func (k *TestKeychain) Create(string) error {
 
 // Options change the fixture's server.
 type Options struct {
+	Backup func(context.Context, string, bool) error
 	// NoWorkspace selects no workspace.
 	NoWorkspace bool
 	// HubExecutable identifies the fixture's running build.
@@ -176,6 +177,7 @@ func New(t *testing.T, opts Options) *Fixture {
 		}
 	}
 	f.API = api.New(api.Options{
+		Backup:     opts.Backup,
 		MemberRuns: f.MemberRuns,
 		Auth:       f.Auth, Data: data, IdentityRoot: filepath.Join(root, "identity"), MachineName: MachineName, UI: opts.UI,
 		InstanceID: "instance", HubExecutable: opts.HubExecutable, Keychain: f.Keys, Workspace: workspace,

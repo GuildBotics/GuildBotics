@@ -141,6 +141,37 @@ describe("CI settings", () => {
       expect.stringContaining("/machines"),
     );
   });
+  it("shows backup failures with the receiver retention", async () => {
+    fakeApi({
+      ...SHELL,
+      "GET /-/guildbotics/api/machines": json(200, {
+        schedule: { Minutes: 60, Daily: "21:00" },
+        host: "studio",
+        port: "7878",
+        fingerprint: "SHA256:example",
+        pending: [],
+        machines: [
+          {
+            id: "test",
+            name: "Workshop",
+            roles: ["runner", "backup"],
+            last_seen: "2026-11-27T12:00:00Z",
+            backup_state: {
+              Since: "2026-11-25T12:00:00Z",
+              Light: "2026-11-27T11:00:00Z",
+              Full: "2026-11-26T21:00:00Z",
+              Reason: "write",
+              Failed: "2026-11-27T12:00:00Z",
+              Destination: { Path: "/archive", Light: 24, Full: 7 },
+            },
+          },
+        ],
+      }),
+    });
+    renderApp("/settings/repositories/machines");
+    expect(await screen.findByText(/Write failed/)).toHaveAttribute("role", "alert");
+    expect(screen.getByText(/keep 24/)).toBeInTheDocument();
+  });
   it("shows the blocked job, runner and resource shortfall, and reports unknown capacity", async () => {
     const resource_wait = {
       attempt_id: "att_waiting",
@@ -1090,6 +1121,7 @@ it("reviews machine roles, warns about combined access and confirms disconnect",
     host: "hub",
     port: "7878",
     fingerprint: "SHA256:test",
+    schedule: { Minutes: 60, Daily: "21:00" },
   };
   const path = "/-/guildbotics/api/machines";
   const fake = fakeApi({
@@ -1118,6 +1150,7 @@ it("reviews role changes and confirms disconnection after restore", async () => 
     host: "studio",
     port: "7878",
     fingerprint: "SHA256:example",
+    schedule: { Minutes: 60, Daily: "21:00" },
     pending: [{ code: "ABCD-EFGH", name: "Laptop", roles: ["member"] }],
     machines: [
       {

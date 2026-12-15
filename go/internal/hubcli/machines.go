@@ -19,6 +19,7 @@ type machineArguments struct {
 		Owner  bool
 		Member bool
 		Runner bool
+		Backup bool
 	} `cmd:""`
 	Reject *struct {
 		Code string `arg:""`
@@ -63,6 +64,9 @@ func (e cliEntry) machine(ctx context.Context, action string, args machineArgume
 		}
 		if a.Member {
 			roles = append(roles, auth.Member)
+		}
+		if a.Backup {
+			roles = append(roles, auth.Backup)
 		}
 		if a.Runner {
 			roles = append(roles, auth.Runner)

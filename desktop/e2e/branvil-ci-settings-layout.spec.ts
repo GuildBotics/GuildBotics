@@ -188,6 +188,7 @@ test("captures the settings comparison", async ({ page }) => {
     await page.route("**/-/guildbotics/api/machines", (route) =>
       route.fulfill({
         json: {
+          schedule: { Minutes: 60, Daily: "21:00" },
           host: "studio",
           port: "7878",
           fingerprint: "SHA256:example",
@@ -196,7 +197,15 @@ test("captures the settings comparison", async ({ page }) => {
             {
               id: "test",
               name: "Workshop",
-              roles: ["runner"],
+              roles: ["runner", "backup"],
+              backup_state: {
+                Since: "2026-11-25T12:00:00Z",
+                Light: "2026-11-27T11:00:00Z",
+                Full: "2026-11-26T21:00:00Z",
+                Reason: "write",
+                Failed: "2026-11-27T12:00:00Z",
+                Destination: { Path: "/archive", Light: 24, Full: 7 },
+              },
               paused_at: "2026-11-27T12:00:00Z",
               last_seen: "2026-11-26T12:00:00Z",
             },
