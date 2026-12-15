@@ -6,6 +6,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 
@@ -13,7 +14,7 @@ import (
 )
 
 func backupToken(m Machine, port int) (string, bool, error) {
-	if !linuxJoin {
+	if runtime.GOOS != "linux" {
 		return m.Keychain(backupService, account(port)).Read()
 	}
 	dir := m.Env.get("CREDENTIALS_DIRECTORY")
@@ -41,7 +42,7 @@ func backupDaemon(ctx context.Context, m Machine, root string, port int, token, 
 		cmd.Stderr = m.Stderr
 		return cmd.Run()
 	}
-	if linuxJoin {
+	if runtime.GOOS == "linux" {
 		credential := filepath.Join(root, name+".cred")
 		if token == "" {
 			if err := removeSystemd(ctx, m, name, home, lang); err != nil {
@@ -74,7 +75,7 @@ func backupDaemon(ctx context.Context, m Machine, root string, port int, token, 
 			return err
 		}
 	}
-	if windowsJoin {
+	if runtime.GOOS == "windows" {
 		script := "$ErrorActionPreference='Stop'; $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value; $name='guildbotics-backup-'+$sid+'-" + number + "'; if(Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue){Stop-ScheduledTask -TaskName $name; Unregister-ScheduledTask -TaskName $name -Confirm:$false}; "
 		if token != "" {
 			command := "$env:GUILDBOTICS_SERVER_PORT='" + number + "'; $env:GUILDBOTICS_HOME=" + literal(root) + "; & " + literal(m.Executable) + " backup-serve; exit $LASTEXITCODE"

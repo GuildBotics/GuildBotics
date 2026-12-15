@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"guildbotics/go/internal/protocol"
 	"guildbotics/go/internal/protocol/backup"
@@ -55,8 +56,9 @@ func TestMachineRoutePermissions(t *testing.T) {
 }
 
 func TestMachineGrantExchangeAndDetach(t *testing.T) {
+	clock := &manualClock{now: time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)}
 	var archive string
-	f := servertest.New(t, servertest.Options{Backup: func(_ context.Context, dir string, light bool) error {
+	f := servertest.New(t, servertest.Options{Now: clock.Now, Backup: func(_ context.Context, dir string, light bool) error {
 		archive = dir
 		if !light {
 			t.Error("expected light")
@@ -112,6 +114,10 @@ func TestMachineGrantExchangeAndDetach(t *testing.T) {
 	if machines[0].BackupState.Reason != "write" {
 		t.Fatal("failure lost")
 	}
+	if call(pull).Status != 204 {
+		t.Fatal("immediate retry")
+	}
+	clock.Advance(time.Hour)
 	transfer := call(pull)
 	if transfer.Status != 200 {
 		t.Fatal(transfer.Status)

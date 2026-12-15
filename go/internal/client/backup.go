@@ -137,11 +137,15 @@ func (c *OwnerClient) pullBackup(ctx context.Context, d protocol.BackupDestinati
 	result := "ok"
 	if err = backup.Receive(body, d.Path, kind, keep); err != nil {
 		result = "stream"
-		if _, ok := errors.AsType[*os.PathError](err); ok {
+		_, pathError := errors.AsType[*os.PathError](err)
+		_, linkError := errors.AsType[*os.LinkError](err)
+		if pathError || linkError {
 			result = "write"
 		}
 	}
-	body.Close()
+	// Report local failures before closing an unread stream. Otherwise the Hub
+	// can record the broken connection first and discard the write failure.
+	defer body.Close()
 	if reply, _, _ := send(protocol.BackupRequest{Kind: kind, Result: result}); reply != nil {
 		reply.Close()
 	}

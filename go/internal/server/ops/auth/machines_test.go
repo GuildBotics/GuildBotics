@@ -216,3 +216,52 @@ func TestBackupCatchesUpOnce(t *testing.T) {
 	pull("light")
 	pull("")
 }
+
+func TestBackupFailureWaitsForItsOwnSchedule(t *testing.T) {
+	for _, result := range []string{"create", "stream", "write", ""} {
+		t.Run("report-"+result, func(t *testing.T) {
+			now := time.Date(2026, 1, 1, 20, 0, 0, 0, time.UTC)
+			root := t.TempDir()
+			clock := func() time.Time { return now }
+			a := open(t, root, clock)
+			code, r, err := a.Apply(publicKey(5), "archive")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = a.Decide(code, []Role{Backup}); err != nil {
+				t.Fatal(err)
+			}
+			m, _, err := a.Redeem(<-r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			poll := func(after time.Duration, want, report string) {
+				t.Helper()
+				now = now.Add(after)
+				got, err := a.Transfer(m.Generation, protocol.BackupRequest{Destination: protocol.BackupDestination{Path: "/copies", Light: 24, Full: 7}})
+				if err != nil || got != want {
+					t.Fatalf("%v: got %q, want %q (%v)", now, got, want, err)
+				}
+				if report != "" {
+					if _, err = a.Transfer(m.Generation, protocol.BackupRequest{Kind: got, Result: report}); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			poll(0, "light", "ok")
+			poll(time.Hour, "full", result)
+			a = open(t, root, clock)
+			poll(time.Minute, "light", result)
+			poll(time.Minute, "", "")
+			machines, _ := a.Machines()
+			state := machines[0].BackupState
+			if !state.Full.IsZero() || state.Light.Hour() != 20 || state.Reason == "" {
+				t.Fatal("lost failure or changed success")
+			}
+			poll(59*time.Minute, "light", "ok")
+			poll(22*time.Hour+58*time.Minute, "light", "ok")
+			poll(time.Minute, "full", "ok")
+			poll(time.Minute, "", "")
+		})
+	}
+}

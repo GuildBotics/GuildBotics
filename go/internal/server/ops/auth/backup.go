@@ -16,6 +16,9 @@ type BackupState struct {
 	Reason                     string
 	Destination                protocol.BackupDestination
 	Pending                    string
+	// Reserve each slot before creating its archive, even if no report arrives.
+	LightAttempt time.Time `json:",omitzero"`
+	FullAttempt  time.Time `json:",omitzero"`
 }
 
 func (a *Auth) Schedule() Schedule {
@@ -85,10 +88,11 @@ func (s Schedule) due(b BackupState, now time.Time) string {
 	if now.Before(at) {
 		at = at.AddDate(0, 0, -1)
 	}
-	if !at.Before(b.Since) && b.Full.Before(at) {
+	if !at.Before(b.Since) && b.Full.Before(at) && b.FullAttempt.Before(at) {
 		return "full"
 	}
-	if b.Light.IsZero() || now.Sub(b.Light) >= time.Duration(s.Minutes)*time.Minute {
+	interval := time.Duration(s.Minutes) * time.Minute
+	if now.Sub(b.Light) >= interval && now.Sub(b.LightAttempt) >= interval {
 		return "light"
 	}
 	return ""
@@ -141,6 +145,12 @@ func (a *Auth) Transfer(gen string, q protocol.BackupRequest) (string, error) {
 			}
 			b.Destination = q.Destination
 			b.Pending = kind
+			switch kind {
+			case "full":
+				b.FullAttempt = now
+			case "light":
+				b.LightAttempt = now
+			}
 		}
 		m.BackupState = &b
 		return b.Pending, a.replaceMachine(m)

@@ -1,15 +1,27 @@
+//go:build linux || darwin
+
 package client
 
 import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
 	"guildbotics/go/internal/base/basetest"
 	"guildbotics/go/internal/config/keychain"
 )
+
+type backupTestItem struct {
+	keychain.Item
+	value string
+}
+
+func (i *backupTestItem) Set(value string) error      { i.value = value; return nil }
+func (i *backupTestItem) Read() (string, bool, error) { return i.value, i.value != "", nil }
+func (i *backupTestItem) Delete() error               { i.value = ""; return nil }
 
 func TestBackupServiceRetainsGenerations(t *testing.T) {
 	for _, leave := range []bool{false, true} {
@@ -22,14 +34,34 @@ func TestBackupServiceRetainsGenerations(t *testing.T) {
 			t.Fatal(err)
 		}
 		var output bytes.Buffer
+		var item backupTestItem
+
 		m := Machine{Env: Environment{Lookup: func(k string) (string, bool) { v, ok := env.Vars[k]; return v, ok }}, Executable: filepath.Join(root, "bin", "guildbotics"), LookPath: func(string) (string, error) { return tool, nil }, Keychain: func(service, account string) keychain.Item {
+			if service == backupService {
+				if runtime.GOOS == "linux" {
+					t.Fatal("Linux backups must use systemd credentials")
+				}
+				return &item
+			}
 			return cleanupKeychainItem{remove: func() error { return nil }}
 		}, Stdout: &output, Stderr: &output}
 		if err := configureBackup(t.Context(), m, root, 7878, "example"); err != nil {
 			t.Fatal(err)
 		}
 		unit := filepath.Join(env.Home, "systemd", "user", "guildbotics-backup-7878.service")
-		if b, err := os.ReadFile(unit); err != nil || !strings.Contains(string(b), " backup-serve\n") {
+		if runtime.GOOS == "darwin" {
+			unit = filepath.Join(env.Home, "Library", "LaunchAgents", "guildbotics-backup-7878.plist")
+		} else {
+			// Stand in for systemd delivering the decrypted credential.
+			env = env.With("CREDENTIALS_DIRECTORY", env.Home)
+			if err := os.WriteFile(filepath.Join(env.Home, backupService), []byte("example"), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if value, ok, err := backupToken(m, 7878); err != nil || !ok || value != "example" {
+			t.Fatal("credential not available")
+		}
+		if b, err := os.ReadFile(unit); err != nil || !strings.Contains(string(b), "backup-serve") {
 			t.Fatal("missing service", err)
 		}
 		generation := filepath.Join(dest, "guildbotics-full", "saved")
@@ -42,7 +74,7 @@ func TestBackupServiceRetainsGenerations(t *testing.T) {
 		} else {
 			err = configureBackup(t.Context(), m, root, 7878, "")
 		}
-		if err != nil || !strings.Contains(output.String(), dest) {
+		if err != nil || item.value != "" || !strings.Contains(output.String(), dest) {
 			t.Fatal("cleanup", err, output.String())
 		}
 		if _, err = os.Stat(generation); err != nil {
