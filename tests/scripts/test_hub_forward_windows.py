@@ -11,6 +11,8 @@ import pytest
 
 SSH_FAILURE = 255
 LISTENING_PORT = 12345
+PROFILE = "profile space ' 東京"
+LOCAL_APP_DATA = "local space 東京"
 RESTART_SECONDS = 60
 REPEAT_MINUTES = 5
 ITERATIONS = 2
@@ -181,8 +183,8 @@ if ($args.Count -gt 0 -and $args[-1] -eq 'leave') { exit 255 }
         ],
         env={
             **os.environ,
-            "LOCALAPPDATA": str(tmp_path / "local space 東京"),
-            "USERPROFILE": str(tmp_path / "profile space ' 東京"),
+            "LOCALAPPDATA": str(tmp_path / LOCAL_APP_DATA),
+            "USERPROFILE": str(tmp_path / PROFILE),
             "HF_SCRIPT": str(SCRIPT),
             "HF_CLIENT": str(tmp_path / "client.exe"),
             "GUILDBOTICS_HOME": str(tmp_path / "managed"),
@@ -215,9 +217,7 @@ $updated = Get-Loop
 $freshStatus = & $env:HF_SCRIPT -Action status
 & $env:HF_SCRIPT -Action leave
 & $env:HF_SCRIPT -Action leave
-# A file the task read could be hidden from it (a packaged app's AppData).
-$written = Test-Path -LiteralPath $env:LOCALAPPDATA
-@{initial=$initial; updated=$updated; calls=$global:HFcalls; written=$written; status=$status; statusText=$statusText; freshStatus=$freshStatus} |
+@{initial=$initial; updated=$updated; calls=$global:HFcalls; status=$status; statusText=$statusText; freshStatus=$freshStatus} |
     ConvertTo-Json -Depth 10 | Set-Content -Encoding UTF8 (Join-Path $PSScriptRoot 'result.json')
 """,
     )
@@ -261,7 +261,9 @@ $written = Test-Path -LiteralPath $env:LOCALAPPDATA
         "unregister",
         *kills,
     ]
-    assert not result["written"]
+    # Packaged apps may hide files in AppData from the scheduled task.
+    app_data = tmp_path / LOCAL_APP_DATA
+    assert not app_data.exists() or not any(app_data.iterdir())
     status = result["status"]
     assert status["State"] == "Running"
     assert status["Ports"].splitlines() == [
@@ -296,13 +298,12 @@ $written = Test-Path -LiteralPath $env:LOCALAPPDATA
         "ExitOnForwardFailure=yes",
     ):
         assert option in first
-    assert not (
-        tmp_path / "profile space ' 東京" / ".hub-forward" / "identity"
-    ).exists()
+    assert not (tmp_path / PROFILE / ".hub-forward" / "identity").exists()
 
 
 @pytest.mark.parametrize("ports", [[12345], [12345, 23456, 12345]])
 def test_status_reads_existing_task_without_state_files(tmp_path, ports):
+    (tmp_path / PROFILE).mkdir()
     forwards = ", ".join(f"'-L', '127.0.0.1:{p}:127.0.0.1:{p}'" for p in ports)
     result = run_powershell(
         tmp_path,
@@ -320,7 +321,7 @@ $global:HFregistration = [pscustomobject]@{
 }
 $global:HFexists = $true
 $status = & $env:HF_SCRIPT -Action status
-@{status=$status; written=(Test-Path -LiteralPath $env:USERPROFILE); calls=$global:HFcalls} |
+@{status=$status; calls=$global:HFcalls} |
     ConvertTo-Json -Depth 10 | Set-Content -Encoding UTF8 (Join-Path $PSScriptRoot 'result.json')
 """.replace("FORWARDS", forwards),
     )
@@ -331,7 +332,7 @@ $status = & $env:HF_SCRIPT -Action status
     assert "No SSH exit recorded yet" in result["status"]["DiagnosticStatus"]
     assert "installed again" in result["status"]["DiagnosticStatus"]
     assert result["status"]["LastSshEndedAt"] is None
-    assert not result["written"]
+    assert not (tmp_path / PROFILE / ".hub-forward").exists()
     assert result["calls"] == ["status"]
 
 
@@ -352,6 +353,7 @@ $status | ConvertTo-Json -Depth 10 |
     assert "Unknown ports" in result["Ports"]
     assert "Install the task again" in result["Ports"]
     assert "No SSH exit recorded yet" in result["DiagnosticStatus"]
+    assert not (tmp_path / PROFILE / ".hub-forward").exists()
 
 
 def test_native_stderr_is_retained_without_stopping_retries(tmp_path):
