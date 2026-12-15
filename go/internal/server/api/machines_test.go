@@ -1,11 +1,17 @@
 package api_test
 
 import (
+	"bytes"
+	"context"
 	"encoding/base64"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"guildbotics/go/internal/protocol"
+	"guildbotics/go/internal/protocol/backup"
 	"guildbotics/go/internal/server/api"
 	"guildbotics/go/internal/server/ops/auth"
 	"guildbotics/go/internal/server/servertest"
@@ -33,6 +39,7 @@ func TestMachineRoutePermissions(t *testing.T) {
 					t.Errorf("%s status %d want allowed %v", path, response.Status, allowed)
 				}
 			}
+			check("POST", "/backup", false)
 			check("GET", "/health", true)
 			check("POST", "/member/run", role == auth.Member)
 			check("POST", "/commands/run", role != auth.Runner)
@@ -48,7 +55,22 @@ func TestMachineRoutePermissions(t *testing.T) {
 }
 
 func TestMachineGrantExchangeAndDetach(t *testing.T) {
-	f := servertest.New(t, servertest.Options{})
+	var archive string
+	f := servertest.New(t, servertest.Options{Backup: func(_ context.Context, dir string, light bool) error {
+		archive = dir
+		if !light {
+			t.Error("expected light")
+		}
+		if err := os.MkdirAll(filepath.Join(dir, "code-host"), 0700); err != nil {
+			return err
+		}
+		for _, name := range []string{"manifest.json", "code-host/manifest.json"} {
+			if err := os.WriteFile(filepath.Join(dir, name), []byte("{}"), 0600); err != nil {
+				return err
+			}
+		}
+		return nil
+	}})
 	key := base64.StdEncoding.EncodeToString([]byte("\x00\x00\x00\x0bssh-ed25519\x00\x00\x00\x20" + strings.Repeat("b", 32)))
 	id, _, _ := auth.KeyIdentity(key)
 	code, result, err := f.Auth.Apply(key, "desktop")
@@ -58,7 +80,7 @@ func TestMachineGrantExchangeAndDetach(t *testing.T) {
 	post := func(body any) int {
 		return f.Do(t, f.Request(t, "POST", api.Prefix+"/machines", body, "Authorization", "Bearer "+f.Token, "Content-Type", "application/json")).Status
 	}
-	if status := post(map[string]any{"action": "approve", "id": code, "roles": []string{"owner"}}); status != 200 {
+	if status := post(map[string]any{"action": "approve", "id": code, "roles": []string{"owner", "backup"}}); status != 200 {
 		t.Fatal(status)
 	}
 	grant := <-result
@@ -71,6 +93,37 @@ func TestMachineGrantExchangeAndDetach(t *testing.T) {
 	response := exchange()
 	if response.Status != 201 || exchange().Status != 401 || f.Auth.Download(grant) {
 		t.Fatal("single use", response.Status)
+	}
+	bt := response.JSON(t)["backup"].(string)
+	for _, path := range []string{"/session/links", "/member/run", "/backup", "/machines"} {
+		res := f.Do(t, f.Request(t, "POST", api.Prefix+path, map[string]string{}, "Authorization", "Bearer "+bt, "Content-Type", "application/json"))
+		if (res.Status == 401) != (path != "/backup") {
+			t.Fatal(path, res.Status)
+		}
+	}
+	call := func(q protocol.BackupRequest) servertest.Response {
+		return f.Do(t, f.Request(t, "POST", api.Prefix+"/backup", q, "Authorization", "Bearer "+bt, "Content-Type", "application/json"))
+	}
+	pull := protocol.BackupRequest{Destination: protocol.BackupDestination{Path: "/archive", Light: 24, Full: 7}}
+	if call(pull).Status != 200 || call(protocol.BackupRequest{Kind: "light", Result: "write"}).Status != 204 {
+		t.Fatal("failure report")
+	}
+	machines, _ := f.Auth.Machines()
+	if machines[0].BackupState.Reason != "write" {
+		t.Fatal("failure lost")
+	}
+	transfer := call(pull)
+	if transfer.Status != 200 {
+		t.Fatal(transfer.Status)
+	}
+	if err := backup.Receive(bytes.NewReader(transfer.Body), t.TempDir(), transfer.Header.Get("X-Backup-Kind"), 24); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(archive); !os.IsNotExist(err) {
+		t.Fatal("temporary copy remains")
+	}
+	if call(protocol.BackupRequest{Kind: "light", Result: "ok"}).Status != 204 || call(pull).Status != 204 {
+		t.Fatal("unconfirmed")
 	}
 	token := response.JSON(t)["token"].(string)
 	list := func() int {

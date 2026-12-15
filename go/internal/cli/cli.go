@@ -73,6 +73,8 @@ func RunShared(args []string, model *Commands, command string, stdin io.Reader, 
 	case "version":
 		fmt.Fprintln(stdout, base.BuildVersion())
 		return 0
+	case "backup-serve":
+		return outcome(stderr, client.ServeBackup(ctx, machine(env, stdout, stderr)))
 	case "enroll":
 		return outcome(stderr, client.Enroll(ctx, machine(env, stdout, stderr), stdin))
 	case "leave":

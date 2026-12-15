@@ -16,10 +16,11 @@ type Commands struct {
 		Command string   `arg:"" optional:""`
 		Args    []string `arg:"" optional:"" sep:"none"`
 	} `cmd:""`
-	Version struct{} `cmd:""`
-	Enroll  struct{} `cmd:"" hidden:""`
-	Leave   struct{} `cmd:"" hidden:""`
-	Open    struct {
+	Version     struct{} `cmd:""`
+	BackupServe struct{} `cmd:"" hidden:""`
+	Enroll      struct{} `cmd:"" hidden:""`
+	Leave       struct{} `cmd:"" hidden:""`
+	Open        struct {
 		Print bool
 	} `cmd:""`
 	Runner RunnerArgs `cmd:""`

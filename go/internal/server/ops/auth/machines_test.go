@@ -5,11 +5,14 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"guildbotics/go/internal/protocol"
 )
 
 func publicKey(n byte) string {
 	return base64.StdEncoding.EncodeToString([]byte("\x00\x00\x00\x0bssh-ed25519\x00\x00\x00\x20" + strings.Repeat(string([]byte{n}), 32)))
 }
+
 func TestMachineApprovalAndRevocation(t *testing.T) {
 	c := newClock()
 	root := t.TempDir()
@@ -84,6 +87,7 @@ func TestMachineApprovalAndRevocation(t *testing.T) {
 		t.Fatal("detached key reapplied")
 	}
 }
+
 func TestApplicationLimits(t *testing.T) {
 	c := newClock()
 	a := open(t, t.TempDir(), c.Now)
@@ -164,4 +168,51 @@ func TestBackupRequiresExplicitResume(t *testing.T) {
 	if copy.Resume(m.ID) == nil {
 		t.Fatal("detachment undone")
 	}
+}
+
+func TestBackupCatchesUpOnce(t *testing.T) {
+	now := time.Date(2026, 1, 1, 19, 0, 0, 0, time.UTC)
+	root := t.TempDir()
+	clock := func() time.Time { return now }
+	a := open(t, root, clock)
+	code, result, err := a.Apply(publicKey(4), "store")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = a.Decide(code, []Role{Backup}); err != nil {
+		t.Fatal(err)
+	}
+	m, _, err := a.Redeem(<-result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = a.SetSchedule(Schedule{30, "20:00"}); err != nil {
+		t.Fatal(err)
+	}
+	pull := func(want string) {
+		q := protocol.BackupRequest{Destination: protocol.BackupDestination{Path: "/local", Light: 2, Full: 2}}
+		got, err := a.Transfer(m.Generation, q)
+		if err != nil || got != want {
+			t.Fatal(got, want, err)
+		}
+		if got != "" {
+			if _, err = a.Transfer(m.Generation, protocol.BackupRequest{Kind: got, Result: "ok"}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	pull("light")
+	pull("")
+	a = open(t, root, clock)
+	now = now.Add(30 * time.Minute)
+	pull("light")
+	pull("")
+	now = now.Add(30 * time.Minute)
+	pull("full")
+	pull("light")
+	pull("")
+	now = now.Add(73 * time.Hour)
+	pull("full")
+	pull("light")
+	pull("")
 }

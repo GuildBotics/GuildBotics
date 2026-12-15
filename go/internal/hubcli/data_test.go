@@ -16,6 +16,7 @@ import (
 	"guildbotics/go/internal/base/basetest"
 	"guildbotics/go/internal/branvil"
 	"guildbotics/go/internal/branvil/store"
+	transfer "guildbotics/go/internal/protocol/backup"
 )
 
 func TestHubDataRestoresAnActualRustBackupAndMigratesOnlyCopiedRoots(t *testing.T) {
@@ -48,6 +49,18 @@ func TestHubDataRestoresAnActualRustBackupAndMigratesOnlyCopiedRoots(t *testing.
 	if err := os.CopyFS(filepath.Join(archive, backupCodeHost), os.DirFS(fixture)); err != nil {
 		t.Fatal(err)
 	}
+	var stream bytes.Buffer
+	if err := transfer.Send(&stream, archive); err != nil {
+		t.Fatal(err)
+	}
+	if err := transfer.Receive(&stream, env.Home, "full", 1); err != nil {
+		t.Fatal(err)
+	}
+	copies, err := os.ReadDir(filepath.Join(env.Home, "guildbotics-full"))
+	if err != nil || len(copies) != 1 {
+		t.Fatal(err)
+	}
+	archive = filepath.Join(env.Home, "guildbotics-full", copies[0].Name())
 	target := filepath.Join(env.Home, "rehearsal")
 	runCLI := func(args ...string) string {
 		t.Helper()

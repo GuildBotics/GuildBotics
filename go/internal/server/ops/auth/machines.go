@@ -19,6 +19,7 @@ import (
 type Role string
 
 const (
+	Backup           Role = "backup"
 	Owner            Role = "owner"
 	Member           Role = "member"
 	Runner           Role = "runner"
@@ -29,14 +30,15 @@ const (
 var ErrApplication = errors.New("invalid or expired machine application")
 
 type Machine struct {
-	ID         string `json:"id"`
-	Name       string `json:"name"`
-	Key        string `json:"key"`
-	Roles      []Role `json:"roles"`
-	LastSeen   string `json:"last_seen"`
-	PausedAt   string `json:"paused_at,omitzero"`
-	Detached   bool   `json:"detached"`
-	Generation string `json:"generation"`
+	BackupState *BackupState `json:"backup_state,omitempty"`
+	ID          string       `json:"id"`
+	Name        string       `json:"name"`
+	Key         string       `json:"key"`
+	Roles       []Role       `json:"roles"`
+	LastSeen    string       `json:"last_seen"`
+	PausedAt    string       `json:"paused_at,omitzero"`
+	Detached    bool         `json:"detached"`
+	Generation  string       `json:"generation"`
 }
 
 type Application struct {
@@ -103,6 +105,11 @@ func (a *Auth) Machines() ([]Machine, []Application) {
 	for _, m := range a.records.Machines {
 		if !m.Detached {
 			m.Roles = slices.Clone(m.Roles)
+			if m.BackupState != nil {
+				b := *m.BackupState
+				b.Reason = b.warning(a.now(), a.records.Schedule.defaults())
+				m.BackupState = &b
+			}
 			machines = append(machines, m)
 		}
 	}
@@ -131,7 +138,7 @@ func (a *Auth) Decide(code string, roles []Role) error {
 			return ErrApplication
 		}
 		for i, role := range roles {
-			if (role != Owner && role != Member && role != Runner) || slices.Contains(roles[:i], role) {
+			if (role != Owner && role != Member && role != Runner && role != Backup) || slices.Contains(roles[:i], role) {
 				return ErrApplication
 			}
 		}
@@ -139,6 +146,11 @@ func (a *Auth) Decide(code string, roles []Role) error {
 		m.PausedAt = ""
 		m.Generation = randomHex(16)
 		m.Roles = slices.Clone(roles)
+		if !slices.Contains(roles, Backup) {
+			m.BackupState = nil
+		} else if m.BackupState == nil {
+			m.BackupState = &BackupState{Since: a.now()}
+		}
 		m.LastSeen = iso(a.now())
 		if err := a.replaceMachine(m); err != nil {
 			return err
@@ -242,7 +254,7 @@ func (a *Auth) Redeem(grant string) (Machine, string, error) {
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if !a.permits(m.Generation, Owner, Member, Runner) {
+	if !a.permits(m.Generation, Owner, Member, Runner, Backup) {
 		return Machine{}, "", ErrApplication
 	}
 	id, digest, text := newToken()
@@ -257,6 +269,9 @@ func (a *Auth) Redeem(grant string) (Machine, string, error) {
 // MachineGeneration returns only an authenticated machine identity. An
 // expired generation still identifies a revoked credential for diagnostics.
 func (a *Auth) MachineGeneration(header http.Header) string {
+	return a.generation(header, "machine:")
+}
+func (a *Auth) generation(header http.Header, prefix string) string {
 	values := header.Values("Authorization")
 	if len(values) != 1 || !loopbackauth.VisibleASCII(values[0]) {
 		return ""
@@ -269,7 +284,7 @@ func (a *Auth) MachineGeneration(header http.Header) string {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	t, ok := a.records.Tokens[id]
-	generation, matched := strings.CutPrefix(t.Label, "machine:")
+	generation, matched := strings.CutPrefix(t.Label, prefix)
 	if !ok || !matched || !loopbackauth.DigestMatches(secret, t.Digest) {
 		return ""
 	}
@@ -349,5 +364,5 @@ func (a *Auth) RequestGeneration(header http.Header) (string, bool) {
 
 func (a *Auth) Download(grant string) bool {
 	generation, ok := a.grants.Peek(grant, a.now())
-	return ok && a.Allows(generation, Owner, Member, Runner)
+	return ok && a.Allows(generation, Owner, Member, Runner, Backup)
 }

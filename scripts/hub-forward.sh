@@ -6,14 +6,18 @@ action=${1:-help}
 [ "$#" -eq 0 ] || shift
 case "$action" in
     join|leave|status) ;;
-    -h|--help|help) echo 'hub-forward.sh join --hub HOST [--port PORT] | leave | status'; exit 0 ;;
+    -h|--help|help) echo 'hub-forward.sh join --hub HOST [--port PORT] [--backup-dir PATH --keep-light N --keep-full N] | leave | status'; exit 0 ;;
     *) fail 'Use join, leave or status.' ;;
 esac
 hub= port=7878
+export GB_BACKUP_DIR= GB_KEEP_LIGHT=24 GB_KEEP_FULL=7
 while [ "$#" -gt 0 ]; do
     [ "$#" -ge 2 ] || fail 'Missing option value.'
     case "$1" in
         --hub) hub=$2 ;;
+        --backup-dir) GB_BACKUP_DIR=$2 ;;
+        --keep-light) GB_KEEP_LIGHT=$2 ;;
+        --keep-full) GB_KEEP_FULL=$2 ;;
         --port) port=$2 ;;
         *) fail "Unknown option: $1" ;;
     esac

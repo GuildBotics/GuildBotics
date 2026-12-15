@@ -4,6 +4,9 @@ param(
     [ValidateSet('join', 'leave', 'status')]
     [string]$Action = 'status',
     [string]$Hub,
+    [string]$BackupDir,
+    [int]$KeepLight = 24,
+    [int]$KeepFull = 7,
     # -File in Windows PowerShell 5.1 cannot pass array-valued parameters.
     [string]$Port = '7878'
 )
@@ -208,6 +211,9 @@ try {
             Start-Sleep -Seconds 1
         }
     }
+    $env:GB_BACKUP_DIR = $BackupDir
+    $env:GB_KEEP_LIGHT = "$KeepLight"
+    $env:GB_KEEP_FULL = "$KeepFull"
     $grant | & $download enroll
     if ($LASTEXITCODE) { throw 'Enrollment failed.' }
 } finally {

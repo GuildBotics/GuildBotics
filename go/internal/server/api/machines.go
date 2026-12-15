@@ -15,15 +15,18 @@ import (
 func (a *API) machines(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodPost {
 		var req struct {
-			Action string      `json:"action"`
-			ID     string      `json:"id"`
-			Roles  []auth.Role `json:"roles,omitzero"`
+			Schedule auth.Schedule `json:"schedule,omitzero"`
+			Action   string        `json:"action"`
+			ID       string        `json:"id"`
+			Roles    []auth.Role   `json:"roles,omitzero"`
 		}
 		if !decode(w, r, &req, json.RejectUnknownMembers(true)) {
 			return
 		}
 		err := auth.ErrApplication
 		switch req.Action {
+		case "schedule":
+			err = a.auth.SetSchedule(req.Schedule)
 		case "approve":
 			if len(req.Roles) > 0 {
 				err = a.auth.Decide(req.ID, req.Roles)
@@ -53,7 +56,7 @@ func (a *API) machines(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	port := strings.TrimPrefix(a.auth.BaseURL(), "http://127.0.0.1:")
-	reply(w, http.StatusOK, map[string]any{"machines": machines, "pending": pending, "host": host, "port": port, "fingerprint": fingerprint})
+	reply(w, http.StatusOK, map[string]any{"schedule": a.auth.Schedule(), "machines": machines, "pending": pending, "host": host, "port": port, "fingerprint": fingerprint})
 }
 
 func (a *API) machineExchange(w http.ResponseWriter, r *http.Request) {
@@ -68,6 +71,14 @@ func (a *API) machineExchange(w http.ResponseWriter, r *http.Request) {
 		deny(w, r, auth.Unauthorized)
 		return
 	}
+	backup := ""
+	if slices.Contains(m.Roles, auth.Backup) {
+		backup, err = a.auth.BackupToken(m.Generation)
+		if err != nil {
+			fail(w, r, 500, "internal_error", nil)
+			return
+		}
+	}
 	runner := ""
 	if slices.Contains(m.Roles, auth.Runner) {
 		app := a.memberApp()
@@ -81,5 +92,5 @@ func (a *API) machineExchange(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	reply(w, http.StatusCreated, map[string]any{"roles": m.Roles, "token": token, "runner": runner})
+	reply(w, http.StatusCreated, map[string]any{"backup": backup, "roles": m.Roles, "token": token, "runner": runner})
 }

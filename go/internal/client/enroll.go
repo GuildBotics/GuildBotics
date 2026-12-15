@@ -52,12 +52,17 @@ func Enroll(ctx context.Context, m Machine, stdin io.Reader) error {
 	var answer struct {
 		Token  string   `json:"token"`
 		Roles  []string `json:"roles"`
+		Backup string   `json:"backup"`
 		Runner string   `json:"runner"`
 	}
 	if json.UnmarshalRead(io.LimitReader(res.Body, 4096), &answer) != nil {
 		return invalid
 	}
 	if _, _, ok := protocol.ParseToken(answer.Token); !ok {
+		return invalid
+	}
+	_, _, valid := protocol.ParseToken(answer.Backup)
+	if slices.Contains(answer.Roles, "backup") != valid || !valid && answer.Backup != "" {
 		return invalid
 	}
 	owner := slices.Contains(answer.Roles, "owner")
@@ -83,6 +88,9 @@ func Enroll(ctx context.Context, m Machine, stdin io.Reader) error {
 		return err
 	}
 	if err = m.Keychain(gitKeychain, origin).Delete(); err != nil {
+		return err
+	}
+	if err := configureBackup(ctx, m, root, port, answer.Backup); err != nil {
 		return err
 	}
 	if runner {
@@ -112,5 +120,5 @@ func Leave(ctx context.Context, m Machine) error {
 	if err != nil {
 		return err
 	}
-	return errors.Join(removeRunner(ctx, m, port), m.Keychain(serverService, account(port)).Delete(), m.Keychain(gitKeychain, "http://"+account(port)).Delete(), os.RemoveAll(filepath.Join(root, "runner")))
+	return errors.Join(configureBackup(ctx, m, root, port, ""), removeRunner(ctx, m, port), m.Keychain(serverService, account(port)).Delete(), m.Keychain(gitKeychain, "http://"+account(port)).Delete(), os.RemoveAll(filepath.Join(root, "runner")))
 }

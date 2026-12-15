@@ -56,13 +56,14 @@ type session struct {
 // records are auth.json: the tokens by id, the sessions by the digest of
 // their cookie.
 type records struct {
+	Schedule Schedule           `json:"schedule,omitzero"`
 	Machines map[string]Machine `json:"machines,omitzero"`
 	Tokens   map[string]token   `json:"tokens,omitzero"`
 	Sessions map[string]session `json:"sessions,omitzero"`
 }
 
 func (r records) clone() records {
-	c := records{Tokens: make(map[string]token, len(r.Tokens)), Sessions: make(map[string]session, len(r.Sessions))}
+	c := records{Schedule: r.Schedule, Tokens: make(map[string]token, len(r.Tokens)), Sessions: make(map[string]session, len(r.Sessions))}
 	for id, t := range r.Tokens {
 		c.Tokens[id] = t
 	}
@@ -139,7 +140,7 @@ func Open(data string, port int, now func() time.Time) (*Auth, error) {
 		}
 		a.records = read.clone()
 		for id, t := range a.records.Tokens {
-			if t.Label != ownerLabel && !strings.HasPrefix(t.Label, "machine:") {
+			if t.Label != ownerLabel && !strings.HasPrefix(t.Label, "machine:") && !strings.HasPrefix(t.Label, "backup:") {
 				delete(a.records.Tokens, id)
 			}
 		}
@@ -425,11 +426,11 @@ func BackupRegistrations(data, archive string, port int, at time.Time) error {
 	}
 	r.Sessions = nil
 	for id, t := range r.Tokens {
-		if !strings.HasPrefix(t.Label, "machine:") {
+		if !strings.HasPrefix(t.Label, "machine:") && !strings.HasPrefix(t.Label, "backup:") {
 			delete(r.Tokens, id)
 		}
 	}
-	if len(r.Machines) == 0 {
+	if len(r.Machines) == 0 && r.Schedule.Minutes == 0 {
 		return nil
 	}
 	raw, err = base.EncodeJSON(machineArchive{iso(at), r}, json.Deterministic(true))
@@ -460,7 +461,7 @@ func RestoreRegistrations(archive, data string, port int) error {
 	r := copy.Records
 	r.Sessions = nil
 	for _, t := range r.Tokens {
-		if !strings.HasPrefix(t.Label, "machine:") {
+		if !strings.HasPrefix(t.Label, "machine:") && !strings.HasPrefix(t.Label, "backup:") {
 			return ErrApplication
 		}
 	}

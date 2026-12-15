@@ -227,6 +227,9 @@ func ServerOptions(language string) (server.Options, error) {
 		chatAttemptLimit = scheduler.AttemptLimit(value)
 	}
 	return server.Options{
+		Backup: func(ctx context.Context, to string, light bool) error {
+			return (cliEntry{language: language}).backup(ctx, data, to, light)
+		},
 		ChatAttemptLimit: chatAttemptLimit,
 		Data:             data, IdentityRoot: identity, Port: port, Language: language,
 		Keychain:      hubKey(filepath.Dir(data), language),

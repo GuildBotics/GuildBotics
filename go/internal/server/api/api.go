@@ -28,7 +28,8 @@ import (
 
 // Options are what the API serves.
 type Options struct {
-	Auth *auth.Auth
+	Backup func(context.Context, string, bool) error
+	Auth   *auth.Auth
 	// Data is the machine's own records: <machine root>/data.
 	Data string
 	// IdentityRoot is the root of the members' identities, which every
@@ -81,6 +82,8 @@ type Selected struct {
 
 // API is what every request of the server shares.
 type API struct {
+	createBackup           func(context.Context, string, bool) error
+	backupLock             sync.Mutex
 	auth                   *auth.Auth
 	data, identityRoot, ui string
 	machineName            string
@@ -127,6 +130,7 @@ type API struct {
 // New is the API of opts.
 func New(opts Options) *API {
 	a := &API{
+		createBackup:       opts.Backup,
 		auth:               opts.Auth,
 		data:               opts.Data,
 		identityRoot:       opts.IdentityRoot,
