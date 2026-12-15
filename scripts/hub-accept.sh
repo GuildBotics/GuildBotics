@@ -46,7 +46,8 @@ renew' ] || break
             while same_monitor; do
                 sleep 1
                 same_monitor || break
-                pkill -P "$monitor" -u "gbf$port" -x 'sshd|sshd-session' && break
+                # macOS sshd renames its session process to "sshd-session: <user>".
+                pkill -P "$monitor" -u "gbf$port" '^sshd(-session)?(:|$)' && break
             done
         ) </dev/null >/dev/null 2>&1 &
         printf '%s\n' "${answer% *}";;

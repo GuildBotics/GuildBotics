@@ -294,7 +294,14 @@ case "${0##*/}" in
         */keys) echo "$ANSWER";;
         */watch) echo "$input" > "$ROOT/watch"; echo active; echo stop;;
     esac;;
- pkill) echo "$*" > "$ROOT/pending"; mv "$ROOT/pending" "$ROOT/stopped";;
+ pkill)
+    # Match the session's process name as each OS reports it.
+    name=sshd-session
+    [ "$OS_NAME" = Darwin ] && name="sshd-session: gbf$GUILDBOTICS_SERVER_PORT"
+    for pattern; do :; done
+    case " $* " in *" -x "*) pattern="^($pattern)"'$';; esac
+    printf '%s\n' "$name" | grep -Eq -- "$pattern" || exit 1
+    echo "$*" > "$ROOT/pending"; mv "$ROOT/pending" "$ROOT/stopped";;
 esac
 """)
         stub.chmod(0o755)
@@ -335,10 +342,7 @@ esac
         deadline = time.monotonic() + 5
         while not stopped.exists() and time.monotonic() < deadline:
             time.sleep(0.02)
-        assert (
-            stopped.read_text().strip()
-            == f"-P {os.getpid()} -u gbf{port} -x sshd|sshd-session"
-        )
+        assert stopped.read_text().startswith(f"-P {os.getpid()} -u gbf{port} ")
         assert (tmp_path / "watch").read_text().strip() == f"{key} {approval}"
         stopped.unlink()
         # A file restored from another version is reported and rewritten.
