@@ -50,13 +50,16 @@ func (e cliEntry) hubData(ctx context.Context, action string, cmd hubDataArgumen
 		return e.backup(ctx, data, cmd.Backup.To, cmd.Backup.WithoutCIFiles)
 	}
 	if action == "restore" {
-		if cmd.Restore.DataDir == "" {
+		to := cmd.Restore.DataDir
+		if to == nil {
 			return e.restoreHub(ctx, data, *cmd.Restore)
 		}
+		// Present but empty, as from an unset script variable, still names
+		// a directory and so is refused rather than restoring into the Hub.
 		if cmd.Restore.FromCodeHost != "" || len(cmd.Restore.Workspace) != 0 {
 			return e.textError("relocation_invalid")
 		}
-		return e.restore(ctx, cmd.Restore.From, cmd.Restore.DataDir)
+		return e.restore(ctx, cmd.Restore.From, *to)
 	}
 	var archive string
 	switch action {
@@ -348,10 +351,20 @@ func (e cliEntry) restoreHub(ctx context.Context, data string, args restoration)
 			return invalid
 		}
 	}
-	for _, path := range append([]string{server}, targets...) {
-		if path != server {
-			path = filepath.Join(path, ".guildbotics")
+	// Staging writes into each workspace and beside the code host, so no
+	// destination may lie inside another before anything is written.
+	destinations := []string{host, server}
+	for _, target := range targets {
+		destinations = append(destinations, filepath.Join(target, ".guildbotics"))
+	}
+	for i, path := range append(slices.Clone(destinations), targets...) {
+		for j, other := range destinations {
+			if i != j && withinPath(path, other) {
+				return errors.New(e.sentence("restore_overlap", "path", path, "other", other))
+			}
 		}
+	}
+	for _, path := range destinations[1:] {
 		if _, err := os.Lstat(path); !errors.Is(err, fs.ErrNotExist) {
 			return errors.New(e.sentence("restore_target", "path", path))
 		}
@@ -368,7 +381,8 @@ func (e cliEntry) restoreHub(ctx context.Context, data string, args restoration)
 	if err := device.Ensure(); err != nil {
 		return fmt.Errorf("%w %s", err, e.sentence("restore_device_key"))
 	}
-	stage, err := os.MkdirTemp(home, ".hub-restore-")
+	// Beside data/server, so that installing the registrations renames.
+	stage, err := os.MkdirTemp(data, ".hub-restore-")
 	if err != nil {
 		return err
 	}
@@ -453,42 +467,57 @@ func (e cliEntry) restoreHub(ctx context.Context, data string, args restoration)
 		return err
 	}
 
-	if _, err := os.Lstat(filepath.Join(stage, "server")); err == nil {
-		if err := os.MkdirAll(filepath.Dir(server), 0o700); err != nil {
-			return err
-		}
-		if err := os.Rename(protocol.CredentialsDir(stage, port), server); err != nil {
-			return err
-		}
-	} else if !errors.Is(err, fs.ErrNotExist) {
-		return err
-	}
-	if err := createEmpty(host, "restore"); err != nil {
-		return err
-	}
-	if err := os.Remove(host); err != nil {
-		return err
-	}
-	if err := os.Rename(staged, host); err != nil {
-		return err
-	}
+	// A failure after the first record moves puts back what moved, so that
+	// nothing is left to clear before a retry.
+	var moved [][2]string
 	var registered []string
-	for i, target := range targets {
-		if err := os.Rename(filepath.Join(files[i], ".guildbotics"), filepath.Join(target, ".guildbotics")); err != nil {
+	publish := func() error {
+		if err := createEmpty(host, "restore"); err != nil {
 			return err
 		}
-		// The identity's root is a workspace too when the code host runs there.
-		if i > 0 || slices.Contains(executed, target) {
-			if err := workspace.Register(data, target); err != nil {
+		if err := os.Remove(host); err != nil {
+			return err
+		}
+		steps := [][2]string{{staged, host}}
+		if _, err := os.Lstat(filepath.Join(stage, "server")); err == nil {
+			if err := os.MkdirAll(filepath.Dir(server), 0o700); err != nil {
 				return err
 			}
-			registered = append(registered, target)
-		}
-	}
-	if len(registered) == 1 {
-		if err := workspace.WriteActive(data, registered[0]); err != nil {
+			steps = append(steps, [2]string{protocol.CredentialsDir(stage, port), server})
+		} else if !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
+		for i, target := range targets {
+			steps = append(steps, [2]string{filepath.Join(files[i], ".guildbotics"), filepath.Join(target, ".guildbotics")})
+		}
+		for _, step := range steps {
+			if err := os.Rename(step[0], step[1]); err != nil {
+				return err
+			}
+			moved = append(moved, step)
+		}
+		for i, target := range targets {
+			// The identity's root is a workspace too when the code host runs there.
+			if i > 0 || slices.Contains(executed, target) {
+				if err := workspace.Register(data, target); err != nil {
+					return err
+				}
+				registered = append(registered, target)
+			}
+		}
+		if len(registered) == 1 {
+			return workspace.WriteActive(data, registered[0])
+		}
+		return nil
+	}
+	if err := publish(); err != nil {
+		for _, target := range registered {
+			_, _ = workspace.Unregister(data, target)
+		}
+		for i := len(moved) - 1; i >= 0; i-- {
+			_ = os.Rename(moved[i][1], moved[i][0])
+		}
+		return err
 	}
 
 	fmt.Fprint(e.stdout, strings.ReplaceAll(restored.String(), staged, host))

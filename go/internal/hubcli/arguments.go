@@ -90,7 +90,7 @@ type relocation struct {
 // restoration fills DataDir when given, else the Hub's own locations.
 type restoration struct {
 	From         string `required:""`
-	DataDir      string
+	DataDir      *string
 	FromCodeHost string
 	Workspace    []string `sep:"none"`
 }

@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -246,6 +247,32 @@ func TestRestoreReceivedBackupStartsAHubElsewhere(t *testing.T) {
 		t.Fatal("restored without a device key", err)
 	}
 	other.keys = &relocationKeys{}
+	// An empty --data-dir, as from an unset variable, does not restore into
+	// the Hub; nor does a workspace inside the code host directory. Neither
+	// leaves anything that stops the corrected retry below.
+	if out := run(other, 1, append(slices.Clone(restore), "--data-dir=")...); strings.Contains(out, "restored into") {
+		t.Fatal(out)
+	}
+	nested := []string{"server", "hub-data", "restore", "--from", generation, "--workspace", src.project + "=" + join(other.host, "project")}
+	if out := run(other, 1, nested...); !strings.Contains(out, "must not lie inside one another") {
+		t.Fatal(out)
+	}
+	if _, err := os.Stat(join(other.host, "project")); !os.IsNotExist(err) {
+		t.Fatal("wrote into the code host before refusing", err)
+	}
+	// A failure after the first record moves puts every part back.
+	registry := join(other.data, "workspaces.json")
+	must(os.WriteFile(registry, []byte("{"), 0o600))
+	run(other, 1, restore...)
+	for _, left := range []string{join(other.identity, ".guildbotics"), join(other.project, ".guildbotics"), join(other.host, "config.toml")} {
+		if _, err := os.Stat(left); !os.IsNotExist(err) {
+			t.Fatal("left after a failed restore:", left, err)
+		}
+	}
+	if entries, _ := os.ReadDir(join(other.data, "server")); len(entries) != 0 {
+		t.Fatal("machine registrations left after a failed restore")
+	}
+	must(os.Remove(registry))
 	out = run(other, 0, restore...)
 	for _, want := range []string{"Set TEST_NAME again: guildbotics secrets --workspace " + other.project + " set TEST_NAME",
 		"Set the github account of owner again", "Set the webhook URL again", "guildbotics environment login", "guildbotics machine resume"} {

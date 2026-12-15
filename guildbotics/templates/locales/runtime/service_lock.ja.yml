@@ -33,6 +33,7 @@ ja:
           --workspace <OLD=NEW>              ワークスペースの新旧の絶対パス（複数指定可）
       -h, --help                             ヘルプを表示
   restore_target: "%{path} にはすでに記録があります。新しい場所に戻してください: 空の identity とコードホストのディレクトリ、このポートのサーバーの登録なし、.guildbotics のないワークスペース（--workspace OLD=NEW で移せます）。"
+  restore_overlap: "戻し先どうしを入れ子にはできません: %{path} は %{other} の中にあります。別々の場所を指定してください（何も書き込んでいません）。"
   restore_device_key: "先にこのマシンの端末の鍵を用意してください。Linux では Hub のユーザーで guildbotics server hub-credentials を実行し、macOS ではオーナーのデスクトップのセッションで作業してください。"
   restore_code_host: "退避の上流の秘密は、別のコードホストのディレクトリの名前で保存されています。退避した Hub の GUILDBOTICS_CODE_HOST_DATA_DIR を --from-code-host で指定してください。"
   restore_account: "%{member} の %{provider} のアカウントを「コードホストのアカウント」で設定し直してください。"
