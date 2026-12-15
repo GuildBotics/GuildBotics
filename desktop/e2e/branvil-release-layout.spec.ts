@@ -23,6 +23,7 @@ const releases = {
   tag_prefix: "release/",
   schedule: ["12:00"],
   time_zone: "Asia/Tokyo",
+  paused: false,
   next_at: "2026-11-27T03:00:00Z",
   problem: null,
   next_name: "release/2026-11-27-1",
@@ -44,11 +45,21 @@ for (const width of [1440, 1024]) {
   test(`keeps release list columns aligned at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 1240 });
     let candidatesData = commits;
+    let paused = false;
+    let archived = false;
     let historyData = releases.releases;
     await page.route("**/api/v1/**", async (route) => {
       const path = decodeURIComponent(new URL(route.request().url()).pathname);
       if (path.endsWith(`/repos/${repo}/releases`)) {
-        return route.fulfill({ json: { ...releases, releases: historyData } });
+        if (route.request().method() === "POST") {
+          if (archived) {
+            return route.fulfill({ status: 409, json: { error: { code: "repo_archived", message: "Archived" } } });
+          }
+          paused = route.request().postDataJSON().paused;
+        }
+        return route.fulfill({
+          json: { ...releases, paused, next_at: paused ? null : releases.next_at, releases: historyData },
+        });
       }
       if (path.endsWith(`/repos/${repo}/verification/commits`)) {
         return route.fulfill({
@@ -108,6 +119,17 @@ for (const width of [1440, 1024]) {
     const history = page.getByRole("table", { name: "これまでのリリース" });
     await expect(history.getByRole("row")).toHaveCount(3);
     await captureRepositoryScreen(page, "releases", width);
+    const pause = page.getByRole("button", { name: "自動リリースの一時停止" });
+    await pause.tap();
+    const resume = page.getByRole("button", { name: "自動リリースの再開" });
+    await expect(resume).toBeVisible();
+    await captureRepositoryScreen(page, "paused", width);
+    await resume.tap();
+    await expect(pause).toBeVisible();
+    archived = true;
+    await pause.tap();
+    await expect(page.getByText(/アーカイブしたリポジトリは変更できません/)).toBeVisible();
+    await expect(pause).toBeEnabled();
     await expect(candidates.getByRole("columnheader")).toHaveCount(7);
     await expect(history.getByRole("columnheader")).toHaveCount(5);
     await expect(history.getByRole("button", { name: "タグ" })).toHaveCount(0);

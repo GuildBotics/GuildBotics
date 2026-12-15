@@ -26,6 +26,10 @@ export const en = {
   "release.daily": "every day at {{time}}",
   "release.hourly": "every hour at minute {{minute}}",
   "release.and": ", ",
+  "release.pausedSchedule": "Schedule after resuming: {{times}} ({{zone}}).",
+  "release.pause": "Pause automatic releases",
+  "release.resume": "Resume automatic releases",
+  "release.paused": "Automatic releases are paused. Manual releases are still available.",
   "release.nextAt": "Next automatic release",
   "release.manualOnly":
     "Releases are made only from this page. Write release times in the [release] section of .guildbotics-ci.toml to release automatically.",

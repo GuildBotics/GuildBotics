@@ -726,6 +726,7 @@ export interface Releases {
   /** `HH:MM` every day, `*:MM` every hour. */
   schedule: string[];
   time_zone: string;
+  paused: boolean;
   next_at: string | null;
   problem: string | null;
   next_name: string;
