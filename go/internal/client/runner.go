@@ -42,15 +42,9 @@ const (
 // name in the systemd unit and in $CREDENTIALS_DIRECTORY on Linux.
 const runnerService = "guildbotics-runner"
 
-func join(ctx context.Context, m Machine, windows, linux bool, token string) error {
+func join(ctx context.Context, m Machine, windows, linux bool, kvm func() error, token string) error {
 	language := language(ctx, m.Env.Lookup)
-	systemd, err := joinPlatform(windows, linux, language, func() error {
-		kvm, err := os.OpenFile("/dev/kvm", os.O_RDWR, 0)
-		if err == nil {
-			kvm.Close()
-		}
-		return err
-	})
+	systemd, err := joinPlatform(windows, linux, language, kvm)
 	if err != nil {
 		return err
 	}
@@ -60,6 +54,9 @@ func join(ctx context.Context, m Machine, windows, linux bool, token string) err
 	}
 	machineRoot, err := machineRoot(m.Env)
 	if err != nil {
+		return err
+	}
+	if err := protectStorage(filepath.Join(machineRoot, "runner"), machineRoot, language); err != nil {
 		return err
 	}
 	// The credential and task are per OS user and port, even when a
@@ -297,6 +294,11 @@ func ServeRunner(ctx context.Context, o runner.Options, m Machine) (int, error) 
 		func(ctx context.Context, s *runner.Settings) error {
 			var opened *vm.Runtime
 			if needsRuntime && joinable {
+				// Stopped, the runner shows as offline instead of serving without
+				// its volumes and caches; its service retries until this is fixed.
+				if err := protectStorage(s.MsbHome, machineRoot, language); err != nil {
+					return err
+				}
 				files, err := prepareRuntime(ctx, filepath.Join(root, "runtime"), language, m.Transport)
 				if err != nil {
 					return err
@@ -434,7 +436,13 @@ func serviceScript(executable string, port int, machineRoot string) string {
 }
 
 func enrollRunner(ctx context.Context, m Machine, token string) error {
-	return join(ctx, m, windowsJoin, linuxJoin, token)
+	return join(ctx, m, windowsJoin, linuxJoin, func() error {
+		kvm, err := os.OpenFile("/dev/kvm", os.O_RDWR, 0)
+		if err == nil {
+			kvm.Close()
+		}
+		return err
+	}, token)
 }
 
 func removeRunner(ctx context.Context, m Machine, port int) error {

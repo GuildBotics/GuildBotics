@@ -72,3 +72,7 @@ func Touch(file *os.File, t time.Time) error {
 	ft := windows.NsecToFiletime(t.UnixNano())
 	return windows.SetFileTime(windows.Handle(file.Fd()), nil, nil, &ft)
 }
+
+// ProtectNewFiles does nothing on Windows, where new files take their
+// parent's access control list rather than a umask.
+func ProtectNewFiles() {}

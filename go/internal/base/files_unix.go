@@ -57,3 +57,10 @@ func Touch(file *os.File, t time.Time) error {
 	tv := unix.NsecToTimeval(t.UnixNano())
 	return unix.Futimes(int(file.Fd()), []unix.Timeval{tv, tv})
 }
+
+// ProtectNewFiles keeps every file and directory this process and its
+// children create from being writable by other accounts, whatever umask
+// they inherited (Ubuntu's 0002 would make them group-writable).
+func ProtectNewFiles() {
+	unix.Umask(unix.Umask(0o022) | 0o022)
+}

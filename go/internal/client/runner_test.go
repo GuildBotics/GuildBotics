@@ -67,7 +67,7 @@ func TestUnsupportedJoinExplainsThePlatformWithoutOpeningConsent(t *testing.T) {
 			return "", nil
 		},
 	}
-	if err := join(t.Context(), m, false, false, ""); err == nil || !strings.Contains(err.Error(), "Windows x86_64") {
+	if err := join(t.Context(), m, false, false, nil, ""); err == nil || !strings.Contains(err.Error(), "Windows x86_64") {
 		t.Fatal(err)
 	}
 	for _, language := range []string{"en", "ja"} {
