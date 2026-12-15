@@ -64,7 +64,16 @@ if [ "$action" = join ]; then
             # EOF after the approval code means no grant was issued.
             if IFS= read -r answer; then printf %s "$answer"; fi
         }) ||
-        { cat "$state/error" >&2; diagnose "$state/error"; exit 1; }
+        {
+            cat "$state/error" >&2
+            # sshd drops a connection still unauthenticated after its login grace time;
+            # one refused before the host key (kex_exchange_identification) is not that.
+            if ! grep -qiE 'Permission denied|kex_exchange_identification' "$state/error" &&
+                grep -qiE 'Broken pipe|Connection (closed|reset) by' "$state/error"; then
+                echo 'The Hub closed the connection, as it does when the host fingerprint prompt waits too long. Run join again and answer the prompt promptly.' >&2
+            else diagnose "$state/error"; fi
+            exit 1
+        }
     case "$grant" in *[!a-zA-Z0-9_-]*) fail 'Invalid approval.';; esac
     [ "${#grant}" = 43 ] || fail 'Approval expired or refused. Run join again.'
     mv "$tmp/hosts" "$known"
@@ -102,7 +111,7 @@ if [ "$action" = leave ]; then
         "$root/bin/guildbotics" leave
         rm -f "$root/bin/guildbotics"
     fi
-    rm -f "$key" "$key.pub" "$known" "$state/port" "$state/hub" "$state/error"
+    rm -rf "$state"
     exit 0
 fi
 set -- "$ssh_path" -F /dev/null -i "$key" -o IdentitiesOnly=yes -o IdentityAgent=none -o "UserKnownHostsFile=\"$known\"" -o GlobalKnownHostsFile=/dev/null -N -T -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o BatchMode=yes -o StrictHostKeyChecking=yes -L "127.0.0.1:$port:127.0.0.1:$port" -- "$dest"
@@ -148,6 +157,8 @@ case "$os/$(uname -m)" in
     Linux/x86_64) target=x86_64-unknown-linux-gnu ;;
     *) fail 'No client for this architecture.' ;;
 esac
-printf 'X-GuildBotics-Join: %s\n' "$grant" | curl -q --noproxy '*' -fsS --retry 8 --retry-connrefused --retry-delay 1 -H @- "http://127.0.0.1:$port/-/guildbotics/api/clients/$target/binary" -o "$tmp/guildbotics"
+# curl reports every failed attempt; only the last one is a failure.
+printf 'X-GuildBotics-Join: %s\n' "$grant" | curl -q --noproxy '*' -fsS --retry 8 --retry-connrefused --retry-delay 1 -H @- "http://127.0.0.1:$port/-/guildbotics/api/clients/$target/binary" -o "$tmp/guildbotics" 2>"$tmp/curl" ||
+    { tail -n 1 "$tmp/curl" >&2; exit 1; }
 chmod 700 "$tmp/guildbotics"
 printf '%s\n' "$grant" | "$tmp/guildbotics" enroll

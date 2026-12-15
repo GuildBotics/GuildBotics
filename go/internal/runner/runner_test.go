@@ -132,3 +132,26 @@ func TestMalformedHealthResponseIdentifiesTheResponseAndMissingField(t *testing.
 		t.Fatalf("health response failure: %v", err)
 	}
 }
+
+// A serving runner stopped on request (systemd's stop, an interrupt) exits
+// 0, so its service is not left failed; one the Hub refuses still fails.
+func TestAServingRunnerStoppedOnRequestEndsCleanly(t *testing.T) {
+	for _, stop := range []bool{true, false} {
+		ctx, cancel := context.WithCancel(t.Context())
+		mux := http.NewServeMux()
+		mux.HandleFunc("GET /api/v1/me", func(w http.ResponseWriter, _ *http.Request) {
+			if stop {
+				cancel()
+			}
+			w.WriteHeader(http.StatusServiceUnavailable)
+		})
+		client := basetest.ServeInMemory(t, mux)
+		temp := t.TempDir()
+		o := Options{URL: "http://hub.test", Token: "fixture", RunnerHome: temp, Dir: temp, Transport: client.Transport}
+		code, err := Run(ctx, o, "", temp)
+		cancel()
+		if stopped := code == 0 && err == nil; stopped != stop {
+			t.Errorf("stop %v: code %d, %v", stop, code, err)
+		}
+	}
+}

@@ -174,8 +174,15 @@ func Run(ctx context.Context, o Options, url, dataDir string) (int, error) {
 
 // Configured is Run, letting configure (when set) install the client's
 // runtime and attach a member worker using the same runtime home as CI.
+// A serving runner that ctx stops (a service stop, an interrupt) ends
+// cleanly: 0 without an error, so its service does not show as failed.
 func Configured(ctx context.Context, o Options, url, dataDir string,
-	configure func(context.Context, *Settings) error) (int, error) {
+	configure func(context.Context, *Settings) error) (code int, err error) {
+	defer func() {
+		if err != nil && o.Command.Kind == Serve && ctx.Err() != nil {
+			code, err = 0, nil
+		}
+	}()
 	if o.DataDir != "" {
 		dataDir = o.DataDir
 	}

@@ -9,7 +9,6 @@ import (
 	"net/http"
 
 	"guildbotics/go/internal/base"
-	"guildbotics/go/internal/config/keychain"
 	"guildbotics/go/internal/protocol"
 )
 
@@ -31,16 +30,10 @@ func EntryLink(ctx context.Context, m Machine) (string, error) {
 		return "", err
 	}
 	if owner == nil {
-		token, found, err := m.Keychain(serverService, account(port)).Read()
-		if errors.Is(err, keychain.ErrLocked) {
-			return "", errors.New(base.T(language, "cli.server.keychain_locked"))
+		// Only the owner role may ask for an entry link (POST /session/links).
+		if owner, err = consentClient(ctx, data, port, language, "cli.server.role_missing_owner", m.Keychain(serverService, account(port)).Read); err != nil {
+			return "", err
 		}
-		if err == nil && found {
-			owner = connect(ctx, port, token, language)
-		}
-	}
-	if owner == nil {
-		return "", errors.New(base.T(language, "cli.server.unreachable"))
 	}
 	var answer map[string]any
 	if err := owner.postLink(ctx, &answer); err != nil {
