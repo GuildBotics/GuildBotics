@@ -531,10 +531,14 @@ func (s *Service) View() map[string]any {
 		"active_works": s.boundary.Active(), "has_active_work": status.Running || s.boundary.Busy()}
 }
 
-func (s *Service) Running() bool {
+// RequestShutdown snapshots the service after any in-flight start and
+// closes admission before another start or stop can change the result.
+func (s *Service) RequestShutdown(request func(bool), force bool) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.state.State == "running" || s.state.State == "starting"
+	running := s.state.State == "running"
+	request(force)
+	return running
 }
 
 func (s *Service) TicketLoad(ctx context.Context, language string) map[string]any {

@@ -37,16 +37,17 @@ func (a *API) announceHubStatus() {
 	}
 }
 
-func (a *API) drainHub(reason string, force bool) {
+func (a *API) drainHub(reason string, force bool) bool {
 	a.hubMu.Lock()
 	phase := &hubPhase{Kind: reason, Phase: "draining", Since: a.now().UTC().Format(time.RFC3339Nano)}
 	if reason == "update" && a.hubPhase != nil {
 		phase.Commit, phase.Subject = a.hubPhase.Commit, a.hubPhase.Subject
 	}
 	a.hubPhase = phase
-	a.Shutdown.Request(force)
+	running := a.scheduler.RequestShutdown(a.Shutdown.Request, force)
 	a.hubMu.Unlock()
 	a.announceHubStatus()
+	return running
 }
 
 func (a *API) setHubStatus(w http.ResponseWriter, r *http.Request) {

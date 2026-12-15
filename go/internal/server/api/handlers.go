@@ -88,8 +88,8 @@ func (a *API) shutdown(w http.ResponseWriter, r *http.Request) {
 	if request.Reason != nil {
 		reason = *request.Reason
 	}
-	a.drainHub(reason, request.Force)
-	reply(w, http.StatusAccepted, map[string]any{"service_running": a.scheduler.Running()})
+	running := a.drainHub(reason, request.Force)
+	reply(w, http.StatusAccepted, map[string]any{"service_running": running})
 }
 
 func lowerHex(value string, length int) bool {

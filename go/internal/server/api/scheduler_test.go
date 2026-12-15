@@ -294,7 +294,11 @@ func TestSchedulerDrainsOrForcesARunningCommand(t *testing.T) {
 					t.Fatal("stop returned while its worker was active")
 				default:
 				}
+				response := f.Call(t, "POST", api.Prefix+"/shutdown", map[string]any{"interrupt": true})
 				close(release)
+				if response.Status != http.StatusAccepted || response.JSON(t)["service_running"] != false {
+					t.Fatalf("%d %s", response.Status, response.Body)
+				}
 			}
 			stopped := (<-result).JSON(t)
 			if stopped["has_active_work"] != false {
@@ -310,6 +314,33 @@ func TestSchedulerDrainsOrForcesARunningCommand(t *testing.T) {
 			}
 
 		})
+	}
+}
+
+// Finish the server's stop during the hub status announcement, before
+// the shutdown handler can send its response.
+type shutdownHost struct {
+	http.Handler
+	server *api.API
+}
+
+func (h shutdownHost) MemberApp() *branvil.App {
+	if h.server.Shutdown.Stopping() {
+		h.server.StopService(false, h.server.Shutdown.Interrupting())
+	}
+	return nil
+}
+
+func TestShutdownReportsServiceBeforeDrain(t *testing.T) {
+	f, _ := runFixture(t, nil)
+	f.RunService(t)
+	f.API.AttachCodeHost(shutdownHost{http.NotFoundHandler(), f.API})
+	response := f.Call(t, "POST", api.Prefix+"/shutdown", map[string]any{"interrupt": true, "reason": "update"})
+	if response.Status != http.StatusAccepted || response.JSON(t)["service_running"] != true {
+		t.Fatalf("%d %s", response.Status, response.Body)
+	}
+	if state := serviceState(t, f); state["state"] != "stopped" {
+		t.Fatalf("shutdown did not finish during announcement: %v", state)
 	}
 }
 
@@ -665,6 +696,46 @@ func TestSchedulerForceTimeoutKeepsItsLockUntilTheGuestSettles(t *testing.T) {
 	assertMissing(t, filepath.Join(f.Data(), "active-workspace.json"))
 	if got := f.Call(t, "GET", api.Prefix+"/health", nil).JSON(t)["workspace"]; got != f.Workspace() {
 		t.Fatalf("refused switch selected %v", got)
+	}
+}
+
+func TestShutdownDuringServiceStart(t *testing.T) {
+	entered, release := make(chan struct{}), make(chan struct{})
+	var starting, shuttingDown atomic.Bool
+	now := func() time.Time {
+		if starting.CompareAndSwap(true, false) {
+			// Start holds the scheduler lock until it succeeds or fails.
+			close(entered)
+			<-release
+		} else if shuttingDown.CompareAndSwap(true, false) {
+			// The shutdown handler timestamps the draining phase.
+			close(release)
+		}
+		return time.Now()
+	}
+	setup := newSetupFixture(t, servertest.Options{Now: now})
+	setup.init(t, nil)
+	setup.add(t, agentSetup("alice"))
+	f := setup.Fixture
+	started := make(chan servertest.Response, 1)
+	starting.Store(true)
+	go func() { started <- f.Call(t, "POST", schedulerURL+"/start", nil) }()
+	select {
+	case <-entered:
+	case response := <-started:
+		t.Fatalf("start returned early: %s", response.Body)
+	}
+	shuttingDown.Store(true)
+	response := f.Call(t, "POST", api.Prefix+"/shutdown", map[string]any{"reason": "update"})
+	if start := <-started; start.Status != http.StatusOK {
+		t.Fatalf("start: %s", start.Body)
+	}
+	if response.Status != http.StatusAccepted || response.JSON(t)["service_running"] != true {
+		t.Fatalf("shutdown: %d %s", response.Status, response.Body)
+	}
+	denied := f.Call(t, "POST", schedulerURL+"/start", nil)
+	if denied.Status != http.StatusServiceUnavailable || denied.JSON(t)["code"] != "server_stopping" {
+		t.Fatalf("%d %s", denied.Status, denied.Body)
 	}
 }
 
