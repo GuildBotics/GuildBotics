@@ -57,7 +57,9 @@ To run the Hub as a user service and update it automatically, ask an AI CLI in t
    - To develop with an interactive agent while using the GuildBotics screens, select **Owner and Member**. Interactive agents running under the same OS account as you can also operate the Hub as the owner.
    - To keep agents from acting as the owner, select **Member only** on the machine that runs them. You can't use the GuildBotics screens on that machine.
 
-   If you can't open the approval screen, run `guildbotics machine list` on the Hub. To grant only the Member role, run `guildbotics machine approve CODE --member`.
+   If you can't open the approval screen, run `guildbotics machine list` on the Hub. Then run the command for the roles you chose.
+   - For **Owner and Member**, run `guildbotics machine approve CODE --owner --member`. The CLI warns that agents can act as the owner.
+   - For **Member only**, run `guildbotics machine approve CODE --member`.
 
 4. Join installs the client and any runner service and opens the browser for owners. Repeat join to change roles. Use `status` to check forwarding and `leave` to retire a machine. For a lost machine, disconnect it on the Hub. If recovered, run leave before joining again. Ordinary Git credentials allow fetch only. Use member Git commands to push.
 

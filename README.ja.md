@@ -57,7 +57,9 @@ Hub を常駐させて自動で更新させる場合は、下の方法で clone 
    - GuildBotics の画面を見ながら対話で開発するマシンには、**オーナーとメンバー**を付けます。同じ OS アカウントで動く対話モードのエージェントも、オーナーとして Hub を操作できます。
    - エージェントにオーナーの操作をさせたくない場合は、エージェントを動かすマシンに**メンバーだけ**を付けます。そのマシンでは GuildBotics の画面を使えません。
 
-   承認画面を開けないときは、Hub 上で `guildbotics machine list` を確認します。メンバーだけを付ける場合は `guildbotics machine approve CODE --member` を実行します。
+   承認画面を開けないときは、Hub 上で `guildbotics machine list` を確認します。選んだ役割に応じて次のコマンドを実行します。
+   - **オーナーとメンバー**の場合は `guildbotics machine approve CODE --owner --member`（エージェントがオーナーとして動けるという警告が出ます）
+   - **メンバーだけ**の場合は `guildbotics machine approve CODE --member`
 
 4. クライアントと必要なランナーが入り、オーナーなら画面が開きます。役割の変更は再度 `join`、転送の確認は `status`、手放すときは `leave` を実行します。紛失時は Hub で切り離し、見つかったら `leave` の後に参加し直します。通常の Git は読み取り専用です。push には member git を使います。
 
