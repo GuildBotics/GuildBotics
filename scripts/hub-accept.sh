@@ -12,7 +12,7 @@ dir=/etc/guildbotics-forward/$port
 conf=/etc/ssh/sshd_config.d/00-guildbotics-$port.conf
 bridge=$((1024 + (port + 32000) % 64512))
 check() {
-    [ -x "$dir/keys" ] && [ -x "$dir/apply" ] && [ -f "$conf" ] && id "$user" >/dev/null 2>&1 || return 1
+    [ -x "$dir/keys" ] && [ -f "$dir/watched" ] && [ -x "$dir/apply" ] && [ -f "$conf" ] && id "$user" >/dev/null 2>&1 || return 1
     settings=$(sshd -T -C "user=$user,host=localhost,addr=127.0.0.1") || return 1
     for setting in "authorizedkeysfile none" "authorizedkeyscommand $dir/keys %k" "authorizedkeyscommanduser $user" "authenticationmethods publickey" "passwordauthentication no" "kbdinteractiveauthentication no" "allowtcpforwarding local" "allowstreamlocalforwarding no" "permitopen 127.0.0.1:$port"; do
         printf '%s\n' "$settings" | grep -Fxiq "$setting" || return 1
@@ -27,7 +27,7 @@ fi
 mkdir -p "$dir" /etc/ssh/sshd_config.d
 chown root "$dir"
 chmod 755 "$dir"
-if [ ! -e "$dir/keys" ]; then
+if [ ! -f "$dir/watched" ]; then
     cat >"$dir/keys" <<'KEYS'
 #!/bin/sh
 set -eu
@@ -37,8 +37,35 @@ bridge=$((1024 + (port + 32000) % 64512))
 case "$1" in ''|*[!A-Za-z0-9+/]*) exit 1;; esac
 answer=$(printf %s "$1" | /usr/bin/curl -q -fsS --noproxy '*' --max-time 3 -H 'X-GuildBotics-SSH: 1' --data-binary @- "http://127.0.0.1:$bridge/keys") || exit 1
 suffix="command=\"/etc/guildbotics-forward/$port/apply $1\" ssh-ed25519 $1"
+approval=${answer##* }
 case "$answer" in
-    "restrict,$suffix"|"restrict,port-forwarding,permitopen=\"127.0.0.1:$port\",$suffix") printf '%s\n' "$answer";;
+    "restrict,$suffix") printf '%s\n' "$answer";;
+    "restrict,port-forwarding,permitopen=\"127.0.0.1:$port\",$suffix $approval")
+        case "$approval" in *[!0-9a-f]*) exit 1;; esac
+        [ "${#approval}" = 64 ] || exit 1
+        # AuthorizedKeysCommand runs under this connection's privileged
+        # monitor. Only its post-auth child runs as the forwarding user.
+        monitor=$PPID
+        started=$(ps -p "$monitor" -o lstart=) || exit 1
+        same_monitor() {
+            current=$(ps -p "$monitor" -o lstart=) && [ "$started" = "$current" ]
+        }
+        (
+            trap '' HUP
+            while same_monitor; do
+                reply=$(printf '%s %s' "$1" "$approval" | /usr/bin/curl -q -fsS --noproxy '*' --max-time 35 -H 'X-GuildBotics-SSH: 1' --data-binary @- "http://127.0.0.1:$bridge/watch") || break
+                [ "$reply" = 'active
+renew' ] || break
+            done
+            # Let a concurrent join receive its grant. If revocation raced
+            # authentication, wait for the unprivileged child to appear.
+            while same_monitor; do
+                sleep 1
+                same_monitor || break
+                pkill -P "$monitor" -u "gbf$port" -x 'sshd|sshd-session' && break
+            done
+        ) </dev/null >/dev/null 2>&1 &
+        printf '%s\n' "${answer% *}";;
 esac
 KEYS
     cat >"$dir/apply" <<'APPLY'
@@ -56,6 +83,7 @@ case "${SSH_ORIGINAL_COMMAND:-}" in leave|"join "*) ;; *) exit 1;; esac
 printf '%s %s' "$key" "$SSH_ORIGINAL_COMMAND" | /usr/bin/curl -q -NfsS --noproxy '*' --max-time 310 -H 'X-GuildBotics-SSH: 1' --data-binary @- "http://127.0.0.1:$bridge/apply"
 APPLY
     chmod 755 "$dir/keys" "$dir/apply"
+    touch "$dir/watched"
 fi
 if ! id "$user" >/dev/null 2>&1; then
     if [ "$os" = Darwin ]; then

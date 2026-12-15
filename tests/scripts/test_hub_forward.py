@@ -9,6 +9,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -144,6 +145,12 @@ def installer(tmp_path, request):
 def test_join_update_and_leave(installer):
     join = ("join", "--hub", "hub", "--port", "12345")
     installer.run(*join)
+    service = installer.definition()
+    if installer.os_name == "Darwin":
+        assert service["KeepAlive"] is True
+    else:
+        assert service["Restart"] == "always"
+        assert service["RestartSec"] == "15"
     args = installer.ssh_args()
     assert args[0] == str(installer.tools / "ssh")
     assert args[-4:] == ["-L", "127.0.0.1:12345:127.0.0.1:12345", "--", "gbf12345@hub"]
@@ -255,6 +262,7 @@ def test_hub_setup_and_copy(tmp_path, os_name):
         "systemctl",
         "launchctl",
         "chown",
+        "pkill",
         "curl",
     ):
         stub = tools / command
@@ -266,7 +274,14 @@ case "${0##*/}" in
  useradd) touch "$ROOT/gbf$GUILDBOTICS_SERVER_PORT";;
  dscl) if [ "$2" = -create ]; then touch "$ROOT/gbf$GUILDBOTICS_SERVER_PORT"; fi;;
  sshd) if [ "$1" = -T ]; then sed 's/^ *//' "$ROOT/etc/ssh/sshd_config.d/00-guildbotics-$GUILDBOTICS_SERVER_PORT.conf"; fi;;
- curl) cat >/dev/null; exit 7;;
+ curl)
+    input=$(cat)
+    [ -n "$ANSWER" ] || exit 7
+    case "$*" in
+        */keys) echo "$ANSWER";;
+        */watch) echo "$input" > "$ROOT/watch"; echo active; echo stop;;
+    esac;;
+ pkill) echo "$*" > "$ROOT/pending"; mv "$ROOT/pending" "$ROOT/stopped";;
 esac
 """)
         stub.chmod(0o755)
@@ -288,6 +303,31 @@ esac
             f":{1024 + (int(port) + 32000) % 64512}/keys"
             in (tmp_path / "calls").read_text()
         )
+        key = "a" * 68
+        approval = "f" * 64
+        allowed = (
+            f'restrict,port-forwarding,permitopen="127.0.0.1:{port}",'
+            f'command="{keys.parent}/apply {key}" ssh-ed25519 {key}'
+        )
+        result = subprocess.run(
+            [str(keys), key],
+            env={**env, "ANSWER": f"{allowed} {approval}"},
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=10,
+        )
+        assert result.stdout.strip() == allowed
+        stopped = tmp_path / "stopped"
+        deadline = time.monotonic() + 5
+        while not stopped.exists() and time.monotonic() < deadline:
+            time.sleep(0.02)
+        assert (
+            stopped.read_text().strip()
+            == f"-P {os.getpid()} -u gbf{port} -x sshd|sshd-session"
+        )
+        assert (tmp_path / "watch").read_text().strip() == f"{key} {approval}"
+        stopped.unlink()
     calls = (tmp_path / "calls").read_text()
     assert calls.count(
         "launchctl kickstart" if os_name == "Darwin" else "systemctl reload"

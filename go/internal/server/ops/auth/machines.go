@@ -165,7 +165,15 @@ func (a *Auth) Decide(code string, roles []Role) error {
 func (a *Auth) replaceMachine(m Machine) error {
 	kept := a.records.clone()
 	kept.Machines[m.ID] = m
-	return a.save(kept)
+	old := a.records.Machines[m.ID]
+	if err := a.save(kept); err != nil {
+		return err
+	}
+	if ch := a.forwards[m.ID]; ch != nil && old.Generation != m.Generation {
+		close(ch)
+		delete(a.forwards, m.ID)
+	}
+	return nil
 }
 
 func (a *Auth) Detach(id string) error {
@@ -216,11 +224,18 @@ func (a *Auth) AuthorizedKey(key, command, port string) string {
 	if m.Detached {
 		return ""
 	}
-	options := "restrict"
+	options, comment := "restrict", ""
 	if known && m.PausedAt == "" {
+		comment = " " + m.forwardID()
 		options += `,port-forwarding,permitopen="127.0.0.1:` + port + `"`
 	}
-	return options + `,command="` + command + " " + key + `" ssh-ed25519 ` + key
+	return options + `,command="` + command + " " + key + `" ssh-ed25519 ` + key + comment
+}
+
+// The helper needs to distinguish approvals without receiving the credential.
+func (m Machine) forwardID() string {
+	sum := sha256.Sum256([]byte("forward:" + m.Generation))
+	return hex.EncodeToString(sum[:])
 }
 
 // permits is called with mu held. A generation is never reused.

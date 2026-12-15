@@ -132,10 +132,41 @@ func TestForwardEnrollment(t *testing.T) {
 			keys("restrict")
 		}
 	}
-	keys(`restrict,port-forwarding,permitopen="127.0.0.1:8765"`)
+	watch := func() (*bufio.Scanner, string) {
+		t.Helper()
+		s := post("/keys", key)
+		prefix := `restrict,port-forwarding,permitopen="127.0.0.1:8765"` + suffix + " "
+		if !s.Scan() || !strings.HasPrefix(s.Text(), prefix) || len(s.Text()) != len(prefix)+64 {
+			t.Fatal("missing session identity")
+		}
+		body := key + " " + strings.TrimPrefix(s.Text(), prefix)
+		end(s)
+		w := post("/watch", body)
+		line(w, "active")
+		return w, body
+	}
+	old, body := watch()
+	join := post("/apply", key+" join laptop")
+	line(join, code)
+	if err := a.Decide(code, []Role{Runner}); err != nil {
+		t.Fatal(err)
+	}
+	if !join.Scan() {
+		t.Fatal("missing new grant")
+	}
+	end(join)
+	line(old, "stop")
+	end(old)
+	end(post("/watch", body))
+	first, _ := watch()
+	second, _ := watch()
 	left := post("/apply", key+" leave")
 	line(left, "left")
 	end(left)
+	for _, w := range []*bufio.Scanner{first, second} {
+		line(w, "stop")
+		end(w)
+	}
 	keys("")
 	if machines, _ := a.Machines(); len(machines) != 0 {
 		t.Fatal("machine remained after leave")
