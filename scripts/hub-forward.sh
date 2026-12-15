@@ -66,8 +66,10 @@ if [ "$action" = join ]; then
         }) ||
         {
             cat "$state/error" >&2
-            # sshd drops a connection still unauthenticated after its login grace time.
-            if ! grep -qi 'Permission denied' "$state/error" && grep -qiE 'Broken pipe|Connection (closed|reset) by' "$state/error"; then
+            # sshd drops a connection still unauthenticated after its login grace time;
+            # one refused before the host key (kex_exchange_identification) is not that.
+            if ! grep -qiE 'Permission denied|kex_exchange_identification' "$state/error" &&
+                grep -qiE 'Broken pipe|Connection (closed|reset) by' "$state/error"; then
                 echo 'The Hub closed the connection, as it does when the host fingerprint prompt waits too long. Run join again and answer the prompt promptly.' >&2
             else diagnose "$state/error"; fi
             exit 1

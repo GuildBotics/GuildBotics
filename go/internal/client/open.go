@@ -30,7 +30,8 @@ func EntryLink(ctx context.Context, m Machine) (string, error) {
 		return "", err
 	}
 	if owner == nil {
-		if owner, err = consentClient(ctx, data, port, language, m.Keychain(serverService, account(port)).Read); err != nil {
+		// Only the owner role may ask for an entry link (POST /session/links).
+		if owner, err = consentClient(ctx, data, port, language, "cli.server.role_missing_owner", m.Keychain(serverService, account(port)).Read); err != nil {
 			return "", err
 		}
 	}

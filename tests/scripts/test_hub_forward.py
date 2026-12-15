@@ -48,6 +48,7 @@ elif name == 'ssh' and args[-1].startswith('join '):
         'refused': 'Permission denied',
         'offline': 'Connection refused',
         'timeout': 'ssh_dispatch_run_fatal: Connection to 192.0.2.1 port 22: Broken pipe',
+        'busy': 'kex_exchange_identification: Connection closed by remote host',
     }
     if outcome in errors:
         print(errors[outcome], file=sys.stderr)
@@ -377,6 +378,7 @@ esac
         ("refused", "Key refused"),
         ("offline", "Hub unreachable"),
         ("timeout", "Run join again and answer the prompt promptly"),
+        ("busy", "Hub unreachable"),
     ],
 )
 def test_join_failure_before_and_after_code(installer, outcome, message):
@@ -384,7 +386,7 @@ def test_join_failure_before_and_after_code(installer, outcome, message):
     result = installer.run("join", "--hub", "studio", ok=False)
     assert message in result.stderr
     assert ("Approval: ABCD-EFGH" in result.stderr) == (outcome == "pending")
-    assert ("Hub unreachable" in result.stderr) == (outcome == "offline")
+    assert ("Hub unreachable" in result.stderr) == (outcome in ("offline", "busy"))
     assert not installer.service.exists()
     assert not any(call[0] == "curl" for call in installer.calls)
 

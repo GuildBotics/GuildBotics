@@ -15,20 +15,20 @@ import (
 
 func TestALockedKeychainIsReportedAndOtherFailuresMeanNoCredential(t *testing.T) {
 	for _, language := range []string{"en", "ja"} {
-		_, err := consentClient(t.Context(), t.TempDir(), 1, language, func() (string, bool, error) { return "", false, keychain.ErrLocked })
+		_, err := consentClient(t.Context(), t.TempDir(), 1, language, "cli.server.role_missing", func() (string, bool, error) { return "", false, keychain.ErrLocked })
 		expected := base.T(language, "cli.server.keychain_locked")
 		if err == nil || err.Error() != expected || strings.Contains(expected, "cli.server.") || expected == base.T(language, "cli.server.unreachable") {
 			t.Fatalf("%s: %v", language, err)
 		}
 	}
-	if _, err := consentClient(t.Context(), t.TempDir(), 1, "en", func() (string, bool, error) { return "", false, keychain.ErrUnavailable }); err == nil || err.Error() != base.T("en", "cli.server.unreachable") {
+	if _, err := consentClient(t.Context(), t.TempDir(), 1, "en", "cli.server.role_missing", func() (string, bool, error) { return "", false, keychain.ErrUnavailable }); err == nil || err.Error() != base.T("en", "cli.server.unreachable") {
 		t.Fatal(err)
 	}
 }
 
 // `guildbotics open` on a joined machine without the owner or member role
-// (no consent credential) asks for the role rather than suspecting the
-// forwarding. With the credential, or on the Hub's own machine, which keeps
+// (no consent credential) asks for the owner role, the only one the screens
+// admit, rather than suspecting the forwarding. With the credential, or on the Hub's own machine, which keeps
 // the owner's token in its data, a Hub that does not answer is to be checked.
 func TestOpenTellsAMissingRoleFromAnUnreachableHub(t *testing.T) {
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
@@ -41,7 +41,7 @@ func TestOpenTellsAMissingRoleFromAnUnreachableHub(t *testing.T) {
 		token, key string
 		hub        bool
 	}{
-		{"", "cli.server.role_missing", false},
+		{"", "cli.server.role_missing_owner", false},
 		{"gbt_0123456789abcdef_fixture", "cli.server.unreachable", false},
 		{"", "cli.server.unreachable", true},
 	} {
