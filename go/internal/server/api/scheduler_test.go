@@ -596,49 +596,66 @@ func TestGuestTranscriptKeepsLocalIOAndBoundsDecisionMetadata(t *testing.T) {
 }
 
 func TestSchedulerRunsDueCommandsBeforeTheNextRoutine(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		seen := make(chan string, 6)
-		f, _ := runFixture(t, func(_ context.Context, e environment.Entry) (wire.CommandReplyJson, error) {
-			r, err := envtest.Request(e)
-			if err != nil {
-				return wire.CommandReplyJson{}, err
-			}
-			seen <- r.Args[0]
-			return wire.CommandReplyJson{}, nil
-		})
-		replaceFixtureFile(t, filepath.Join(f.Workspace(), ".guildbotics/local/service.yml"),
-			"event_queue: false\nroutine_interval_minutes: 1\n")
-		replaceFixtureFile(t, filepath.Join(f.Workspace(), ".guildbotics/config/team/members", member, "member.yml"),
-			"is_active: true\nroutine_commands: [functions/talk_as first, functions/talk_as second]\ntask_schedules: [{command: functions/talk_as cron, schedules: ['* * * * *']}]\n")
-		f.RunService(t)
-		for _, want := range []string{"first", "cron", "second"} {
-			select {
-			case command := <-seen:
-				if command != want {
-					t.Fatalf("command %q, wanted %q", command, want)
-				}
-			case <-time.After(2 * time.Minute):
-				t.Fatal("command did not become due")
-			}
-		}
-		stopScheduler(t, f, false)
-		records := must(observability.OpenRunStore(f.Workspace()).Records())
-		if len(records) != 3 {
-			t.Fatal(records)
-		}
-		var cronRuns int
-		for _, record := range records {
-			if record.WorkKind == "functions/talk_as cron" {
-				cronRuns++
-				if record.Source != "scheduled" || record.WorkIdentity["slot_kind"] != "scheduled" {
-					t.Fatal(record)
-				}
-			}
-		}
-		if cronRuns != 1 {
-			t.Fatalf("cron ran %d times", cronRuns)
-		}
+	t.Parallel()
+	start := time.Now().Truncate(time.Minute)
+	var shift atomic.Int64
+	guest := envtest.Guest(func(context.Context, environment.Entry) (wire.CommandReplyJson, error) {
+		return wire.CommandReplyJson{}, nil
 	})
+	pkg := must(filepath.Abs("../../../../guildbotics"))
+	f, _ := runFixtureIn(t, servertest.New(t, servertest.Options{Guest: guest, Package: pkg,
+		Now: func() time.Time { return start.Add(time.Duration(shift.Load())) },
+	}), pkg)
+	want := []string{"first", "cron", "second"}
+	for _, name := range want {
+		replaceFixtureFile(t, configPath(f, "commands/"+name+".md"), "---\nbrain: none\n---\n")
+	}
+	replaceFixtureFile(t, filepath.Join(f.Workspace(), ".guildbotics/local/service.yml"),
+		"event_queue: false\nroutine_interval_minutes: 1\n")
+	replaceFixtureFile(t, filepath.Join(f.Workspace(), ".guildbotics/config/team/members", member, "member.yml"),
+		"is_active: true\nroutine_commands: [first, second]\ntask_schedules: [{command: cron, schedules: ['* * * * *']}]\n")
+	f.RunService(t)
+	// Keep the scheduler clock fixed while real network and lock waits
+	// progress independently. Both commands become due on the same tick.
+	awaitRun(t, f, member)
+	shift.Store(int64(time.Minute))
+	store := observability.OpenRunStore(f.Workspace())
+	until(t, "three scheduler runs settle", func() bool {
+		records := must(store.Records())
+		return len(records) >= 3 && !slices.ContainsFunc(records, func(r observability.RunRecord) bool {
+			return r.FinishedAt == nil
+		})
+	})
+	stopScheduler(t, f, false)
+
+	// Starts are recorded before placement allows another selection.
+	// Concurrent guests can reach the fixture in either order.
+	var got []string
+	for _, event := range diagnostics(t, f, "command.started") {
+		got = append(got, event["command"].(string))
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("command starts %v, want %v", got, want)
+	}
+	records := must(store.Records())
+	if len(records) != 3 {
+		t.Fatal(records)
+	}
+	var cronRuns int
+	for _, record := range records {
+		if record.Status != observability.Succeeded {
+			t.Fatal(record)
+		}
+		if record.WorkKind == "cron" {
+			cronRuns++
+			if record.Source != "scheduled" || record.WorkIdentity["slot_kind"] != "scheduled" {
+				t.Fatal(record)
+			}
+		}
+	}
+	if cronRuns != 1 {
+		t.Fatalf("cron ran %d times", cronRuns)
+	}
 }
 
 func TestSchedulerRecordsMalformedRoutineWithoutStartingTheGuest(t *testing.T) {
