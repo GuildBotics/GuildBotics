@@ -46,14 +46,21 @@ To run the Hub as a user service and update it automatically, ask an AI CLI in t
 
 | Role | Access | Choose for |
 |---|---|---|
-| Owner | Use the GuildBotics screens | Your everyday browser |
-| Member | Call agents in interactive mode | Claude Code, Codex and other interactive agents |
+| Owner | Use the GuildBotics screens | Machines where you use the screens (also select Member for interactive development) |
+| Member | Call agents in interactive mode | Machines running Claude Code, Codex or other interactive agents (also select Owner to use the screens) |
 | Runner | Run isolated environments for member runs and CI | A Windows or Linux worker |
 | Backup | Receive and copy Hub backups | A backup destination |
 
 1. On the Hub, an administrator runs `sudo sh scripts/hub-server.sh forward-setup` once, checks `sudo sh scripts/hub-server.sh forward-status`, then the owner restarts the Hub. In **Settings → Connected machines**, find the host key fingerprint and the join command.
 2. On the other machine, use the scripts from the same release. Run `sh scripts/hub-forward.sh join --hub HOST` or on Windows `powershell -File scripts/hub-forward.ps1 -Action join -Hub HOST`. Compare the SSH fingerprint before accepting. The script uses a dedicated key.
-3. Compare the machine name and approval code on both screens. Select roles and approve. Without a signed-in browser, use `guildbotics machine list` and, for example, `guildbotics machine approve CODE --member` on the Hub. **Keep Owner off interactive agent machines** because agents could act as the owner.
+3. Compare the machine name and approval code on both screens. Choose roles based on how you use the machine, then approve it.
+   - To develop with an interactive agent while using the GuildBotics screens, select **Owner and Member**. Interactive agents running under the same OS account as you can also operate the Hub as the owner.
+   - To keep agents from acting as the owner, select **Member only** on the machine that runs them. You can't use the GuildBotics screens on that machine.
+
+   If you can't open the approval screen, run `guildbotics machine list` on the Hub. Then run the command for the roles you chose.
+   - For **Owner and Member**, run `guildbotics machine approve CODE --owner --member`. The CLI warns that agents can act as the owner.
+   - For **Member only**, run `guildbotics machine approve CODE --member`.
+
 4. Join installs the client and any runner service and opens the browser for owners. Repeat join to change roles. Use `status` to check forwarding and `leave` to retire a machine. For a lost machine, disconnect it on the Hub. If recovered, run leave before joining again. Ordinary Git credentials allow fetch only. Use member Git commands to push.
 
 The backup service replaces external scheduling and transfer scripts. On the receiving machine use `sh scripts/hub-forward.sh join --hub HOST --backup-dir /mnt/archive --keep-light 24 --keep-full 7` or `powershell -File scripts/hub-forward.ps1 -Action join -Hub HOST -BackupDir D:\Archive -KeepLight 24 -KeepFull 7`. Select Backup when approving, or use `guildbotics machine approve CODE --backup` (add `--runner` if needed). Use a private absolute directory on a filesystem with hard links, outside the managed installation. The receiver controls retention. Repeat join to change it. Leaving or removing the role keeps the copies.
