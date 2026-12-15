@@ -12,13 +12,33 @@ import (
 	"guildbotics/go/internal/base"
 )
 
+// unsafeAncestor is a directory leading to the storage that another
+// account could use to substitute a path, and that is not GuildBotics's to
+// fix.
+type unsafeAncestor string
+
+func (u unsafeAncestor) Error() string { return string(u) }
+
 // protectStorage creates storage and secures the directories leading to
-// it as the runtime's catalog requires: owned by this account or root and,
-// above the first directory private to this account, not writable by group
-// or others unless sticky. Directories at or under managed, GuildBotics's
-// own, lose group and other write; any other unsafe one stops with how to
-// fix it, as the runtime would otherwise run without its volumes and caches.
+// it as the runtime's catalog requires, as the runtime would otherwise run
+// without its volumes and caches. Every way it fails tells how to fix it.
 func protectStorage(storage, managed, language string) error {
+	err := secureStorage(storage, managed)
+	if unsafe, ok := errors.AsType[unsafeAncestor](err); ok {
+		return errors.New(base.T(language, "cli.server.runner_storage_unprotected", "path", string(unsafe)))
+	}
+	if failure, ok := errors.AsType[*fs.PathError](err); ok {
+		return errors.New(base.T(language, "cli.server.runner_storage_failed", "path", failure.Path, "reason", failure.Err.Error()))
+	}
+	return err
+}
+
+// secureStorage applies the catalog's rule: every directory down to
+// storage is owned by this account or root and, above the first directory
+// private to this account, not writable by group or others unless sticky.
+// Directories at or under managed, GuildBotics's own, lose group and other
+// write; another unsafe one is an unsafeAncestor.
+func secureStorage(storage, managed string) error {
 	if err := os.MkdirAll(storage, 0o700); err != nil {
 		return err
 	}
@@ -50,7 +70,7 @@ func protectStorage(storage, managed, language string) error {
 			}
 		}
 		if owner != uid && owner != 0 || !private && mode&0o022 != 0 && mode&fs.ModeSticky == 0 {
-			return errors.New(base.T(language, "cli.server.runner_storage_unprotected", "path", dir))
+			return unsafeAncestor(dir)
 		}
 		private = private || owner == uid && mode&0o077 == 0
 	}
