@@ -92,6 +92,7 @@ test("opens the repository list and editor in the same settings layout", async (
     "Agent execution environment",
     "Integrations",
     "Members",
+    "Connected machines",
     "CI",
     "Notifications",
     "This machine",
