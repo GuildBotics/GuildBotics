@@ -2,7 +2,7 @@
 // to be one of them, in the files the Python version keeps: whoever can read
 // the owner token file is the owner and can ask for an entry link, a
 // single-use code a browser exchanges for its session cookie; an app on
-// another machine gets a token through a consent and PKCE. Tokens and
+// another machine exchanges its one-time approval code for a token. Tokens and
 // sessions are kept in <data>/server/<port>/auth.json, only as digests; the
 // single-use codes only in memory, so a restart spends them.
 package auth
@@ -13,6 +13,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"io/fs"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -35,8 +36,8 @@ const (
 	// end each other's sessions.
 	cookiePrefix = "guildbotics_session"
 	ownerLabel   = "owner-file"
-	appPrefix    = "app:"
-	recordsFile  = "auth.json"
+
+	recordsFile = "auth.json"
 )
 
 type token struct {
@@ -46,13 +47,16 @@ type token struct {
 }
 
 type session struct {
-	CSRF      string  `json:"csrf"`
-	ExpiresAt float64 `json:"expires_at"`
+	Bound      bool    `json:"bound,omitzero"`
+	Generation string  `json:"generation,omitzero"`
+	CSRF       string  `json:"csrf"`
+	ExpiresAt  float64 `json:"expires_at"`
 }
 
 // records are auth.json: the tokens by id, the sessions by the digest of
 // their cookie.
 type records struct {
+	Machines map[string]Machine `json:"machines,omitzero"`
 	Tokens   map[string]token   `json:"tokens,omitzero"`
 	Sessions map[string]session `json:"sessions,omitzero"`
 }
@@ -64,6 +68,10 @@ func (r records) clone() records {
 	}
 	for id, s := range r.Sessions {
 		c.Sessions[id] = s
+	}
+	c.Machines = maps.Clone(r.Machines)
+	if c.Machines == nil {
+		c.Machines = make(map[string]Machine)
 	}
 	return c
 }
@@ -91,10 +99,6 @@ func (e *UnreadableRecordsError) Sentence(language string) string {
 	return base.T(language, "runtime.service_lock.auth_records_unreadable", "path", e.Path, "reason", e.Err.Error())
 }
 
-type consent struct {
-	runner, client, redirectURI, challenge string
-}
-
 // Auth is the credentials of the server on one port.
 type Auth struct {
 	baseURL, cookie, dir string
@@ -102,8 +106,9 @@ type Auth struct {
 
 	mu       sync.Mutex
 	records  records
-	entries  loopbackauth.Codes[struct{}]
-	consents loopbackauth.Codes[consent]
+	requests map[string]*Application
+	grants   loopbackauth.Codes[string]
+	entries  loopbackauth.Codes[string]
 }
 
 // Open is the credentials of the server on port, under data, read at the
@@ -133,6 +138,11 @@ func Open(data string, port int, now func() time.Time) (*Auth, error) {
 			return nil, &UnreadableRecordsError{path, err}
 		}
 		a.records = read.clone()
+		for id, t := range a.records.Tokens {
+			if t.Label != ownerLabel && !strings.HasPrefix(t.Label, "machine:") {
+				delete(a.records.Tokens, id)
+			}
+		}
 	}
 	if err := a.keepOwnerToken(); err != nil {
 		return nil, err
@@ -154,6 +164,12 @@ func (a *Auth) OwnerTokenPath() string { return filepath.Join(a.dir, protocol.Ow
 // CSRF value on every write. A request with an Authorization header is
 // decided by it alone.
 func (a *Auth) Authenticate(method string, header http.Header, allowApps bool) Denied {
+	if generation := a.MachineGeneration(header); generation != "" {
+		if a.Allows(generation, Owner) || allowApps && a.Allows(generation, Member) {
+			return 0
+		}
+		return Unauthorized
+	}
 	if values := header.Values("Authorization"); len(values) > 0 {
 		scheme, token, _ := strings.Cut(values[0], " ")
 		if !loopbackauth.VisibleASCII(values[0]) || !asciiEqualFold(scheme, "bearer") || !a.knownToken(token, allowApps) {
@@ -192,7 +208,7 @@ func (a *Auth) SessionCSRF(header http.Header) (string, bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	s, ok := a.records.Sessions[loopbackauth.Digest(cookie)]
-	if !ok || s.ExpiresAt <= seconds(a.now()) {
+	if !ok || !s.Bound || s.ExpiresAt <= seconds(a.now()) || s.Generation != "" && !a.permits(s.Generation, Owner) {
 		return "", false
 	}
 	return s.CSRF, true
@@ -219,8 +235,11 @@ type EntryLink struct {
 // EntryLink lands on next, a path of this server. The code travels in the
 // URL's fragment, which a browser never sends.
 func (a *Auth) EntryLink(next string) EntryLink {
+	return a.entryLink(next, "")
+}
+func (a *Auth) entryLink(next, generation string) EntryLink {
 	now := a.now()
-	code := a.entries.Issue(struct{}{}, now)
+	code := a.entries.Issue(generation, now)
 	query := ""
 	if next != "/" {
 		u, _ := base.ParseURL("http://x/")
@@ -235,19 +254,23 @@ func (a *Auth) EntryLink(next string) EntryLink {
 // CSRF value, ok false for a code that is not live.
 func (a *Auth) StartSession(code string) (cookie, csrf string, ok bool, err error) {
 	now := a.now()
-	if _, ok := a.entries.Take(code, now); !ok {
+	generation, valid := a.entries.Take(code, now)
+	if !valid {
 		return "", "", false, nil
 	}
 	cookie, csrf = loopbackauth.RandomSecret(32), loopbackauth.RandomSecret(32)
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if generation != "" && !a.permits(generation, Owner) {
+		return "", "", false, nil
+	}
 	kept := a.records.clone()
 	for digest, s := range kept.Sessions {
 		if s.ExpiresAt <= seconds(now) {
 			delete(kept.Sessions, digest)
 		}
 	}
-	kept.Sessions[loopbackauth.Digest(cookie)] = session{csrf, seconds(now.Add(SessionLifetime))}
+	kept.Sessions[loopbackauth.Digest(cookie)] = session{true, generation, csrf, seconds(now.Add(SessionLifetime))}
 	if err := a.save(kept); err != nil {
 		return "", "", false, err
 	}
@@ -270,7 +293,7 @@ func (a *Auth) ConsentID(header http.Header) string {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	t, ok := a.records.Tokens[id]
-	if !ok || !strings.HasPrefix(t.Label, appPrefix) || !loopbackauth.DigestMatches(secret, t.Digest) {
+	if !ok || !strings.HasPrefix(t.Label, "machine:") || !loopbackauth.DigestMatches(secret, t.Digest) {
 		return ""
 	}
 	return id
@@ -284,7 +307,7 @@ func (a *Auth) knownToken(text string, allowApps bool) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	t, ok := a.records.Tokens[id]
-	return ok && (t.Label == ownerLabel || allowApps && strings.HasPrefix(t.Label, appPrefix)) &&
+	return ok && t.Label == ownerLabel &&
 		loopbackauth.DigestMatches(secret, t.Digest)
 }
 
@@ -298,7 +321,9 @@ func (a *Auth) keepOwnerToken() error {
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	kept := records{Tokens: map[string]token{}, Sessions: map[string]session{}}
+	kept := a.records.clone()
+	kept.Sessions = map[string]session{}
+	kept.Tokens = map[string]token{}
 	for id, t := range a.records.Tokens {
 		if t.Label != ownerLabel {
 			kept.Tokens[id] = t
@@ -384,4 +409,69 @@ func CopyRegistrations(from, to string, port int) error {
 	}
 	r.Sessions = nil
 	return (&Auth{dir: protocol.CredentialsDir(to, port)}).save(r)
+}
+
+// BackupRegistrations excludes local owner credentials and browser sessions.
+// The archive is port independent, including when restored to a test Hub.
+func BackupRegistrations(data, archive string, port int, at time.Time) error {
+	path := filepath.Join(protocol.CredentialsDir(data, port), recordsFile)
+	raw, found, err := base.ReadHostFileIfPresent(path)
+	if err != nil || !found {
+		return err
+	}
+	var r records
+	if err := base.DecodeJSON(raw, &r, json.RejectUnknownMembers(true)); err != nil {
+		return &UnreadableRecordsError{path, err}
+	}
+	r.Sessions = nil
+	for id, t := range r.Tokens {
+		if !strings.HasPrefix(t.Label, "machine:") {
+			delete(r.Tokens, id)
+		}
+	}
+	if len(r.Machines) == 0 {
+		return nil
+	}
+	raw, err = base.EncodeJSON(machineArchive{iso(at), r}, json.Deterministic(true))
+	if err != nil {
+		return err
+	}
+	return base.AtomicWrite(filepath.Join(archive, "machines.json"), raw)
+}
+
+type machineArchive struct {
+	At      string  `json:"backed_up_at"`
+	Records records `json:"registrations"`
+}
+
+func RestoreRegistrations(archive, data string, port int) error {
+	path := filepath.Join(archive, "machines.json")
+	raw, found, err := base.ReadHostFileIfPresent(path)
+	if err != nil || !found {
+		return err
+	}
+	var copy machineArchive
+	if err := base.DecodeJSON(raw, &copy, json.RejectUnknownMembers(true)); err != nil {
+		return &UnreadableRecordsError{path, err}
+	}
+	if _, err := time.Parse(time.RFC3339Nano, copy.At); err != nil {
+		return err
+	}
+	r := copy.Records
+	r.Sessions = nil
+	for _, t := range r.Tokens {
+		if !strings.HasPrefix(t.Label, "machine:") {
+			return ErrApplication
+		}
+	}
+	for id, m := range r.Machines {
+		if key, _, ok := KeyIdentity(m.Key); !ok || key != id || id != m.ID {
+			return ErrApplication
+		}
+		if !m.Detached {
+			m.PausedAt = copy.At
+			r.Machines[id] = m
+		}
+	}
+	return (&Auth{dir: protocol.CredentialsDir(data, port)}).save(r)
 }

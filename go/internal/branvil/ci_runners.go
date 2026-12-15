@@ -710,10 +710,20 @@ func (a *App) RunnerDiagnostics(requiredImages []string) (*RunnerDiagnostics, er
 	absent := a.ci.absent()
 	settings := a.ci.settings
 	var members []Member
+	var approved map[string]string
+	if a.host != nil {
+		approved = a.host.MachineRunners()
+	}
 	var live, enabled []runnerSeen
 	for _, m := range s.members {
 		if m.Kind != MemberRunner {
 			continue
+		}
+		if approved != nil && strings.HasPrefix(m.Name, "runner-") && len(m.Name) == len("runner-")+32 {
+			_, ok := approved[m.Name]
+			if !ok {
+				continue
+			}
 		}
 		members = append(members, m)
 		if seen, ok := reports[fold(m.Name)]; ok && seen.online(absent) {

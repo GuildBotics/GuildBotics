@@ -9,6 +9,13 @@ from pathlib import Path
 
 import pytest
 
+SSH_FAILURE = 255
+LISTENING_PORT = 12345
+PROFILE = "profile space ' 東京"
+LOCAL_APP_DATA = "local space 東京"
+RESTART_SECONDS = 60
+REPEAT_MINUTES = 5
+ITERATIONS = 2
 pytestmark = [
     pytest.mark.windows,
     pytest.mark.skipif(os.name != "nt", reason="Windows PowerShell 5.1"),
@@ -102,6 +109,37 @@ function Get-Loop {
     $encoded = [regex]::Match($global:HFregistration.Action.Argument, '-EncodedCommand (\S+)$').Groups[1].Value
     [Text.Encoding]::Unicode.GetString([Convert]::FromBase64String($encoded))
 }
+function ssh-keygen.exe {
+    New-Item -ItemType File -Path $args[-1] | Out-Null
+    $global:LASTEXITCODE = 0
+}
+function Invoke-WebRequest {
+    param([switch]$UseBasicParsing, $Uri, $Headers, $OutFile, $MaximumRedirection, $TimeoutSec)
+    if ($Headers['X-GuildBotics-Join'] -ne ('x' * 43)) { throw 'missing approval' }
+    if (-not (Test-Path $env:HF_CLIENT)) {
+        $source = @'
+using System;
+using System.IO;
+public class Client {
+    public static int Main(string[] args) {
+        string root = Environment.GetEnvironmentVariable("GUILDBOTICS_HOME");
+        if (args[0] == "leave") {
+            File.AppendAllText(Path.Combine(root, "left.txt"),
+                Environment.GetEnvironmentVariable("GUILDBOTICS_SERVER_PORT") + Environment.NewLine);
+            return 0;
+        }
+        if (args[0] != "enroll" || Console.ReadLine().Length != 43) return 1;
+        string bin = Directory.CreateDirectory(Path.Combine(root, "bin")).FullName;
+        File.Copy(Environment.GetEnvironmentVariable("HF_CLIENT"), Path.Combine(bin, "guildbotics.exe"), true);
+        return 0;
+    }
+}
+'@
+        Add-Type -TypeDefinition $source -OutputAssembly $env:HF_CLIENT -OutputType ConsoleApplication
+    }
+    Copy-Item $env:HF_CLIENT $OutFile
+
+}
 function Get-Command { param($Name, $CommandType) [pscustomobject]@{Source=$env:HF_SSH} }
 function Start-Sleep {
     param($Seconds)
@@ -117,6 +155,16 @@ def run_powershell(tmp_path, body):
     harness.write_text(HARNESS + body, encoding="utf-8-sig")
     stub = tmp_path / "ssh space ' 東京.ps1"
     stub.write_text(
+        """if ($args.Count -gt 0 -and $args[-1] -like 'join *') {
+    $hostsPath = ($args | Where-Object { $_ -like 'UserKnownHostsFile=*' }) -replace '^UserKnownHostsFile=', ''
+    New-Item -ItemType File -Path $hostsPath.Trim([char[]]@(92,34)) | Out-Null
+    'ABCD-EFGH'
+    if ($env:HF_NO_GRANT) { exit 0 }
+    'x' * 43
+    exit 0
+}
+if ($args.Count -gt 0 -and $args[-1] -eq 'leave') { exit 255 }
+"""
         "ConvertTo-Json -InputObject @($args) -Compress | "
         "Add-Content -LiteralPath $env:HF_LOG -Encoding UTF8\n"
         '1..8 | ForEach-Object { Write-Error "Permission denied $_" -ErrorAction Continue }\n'
@@ -135,9 +183,11 @@ def run_powershell(tmp_path, body):
         ],
         env={
             **os.environ,
-            "LOCALAPPDATA": str(tmp_path / "local space 東京"),
-            "USERPROFILE": str(tmp_path / "profile space ' 東京"),
+            "LOCALAPPDATA": str(tmp_path / LOCAL_APP_DATA),
+            "USERPROFILE": str(tmp_path / PROFILE),
             "HF_SCRIPT": str(SCRIPT),
+            "HF_CLIENT": str(tmp_path / "client.exe"),
+            "GUILDBOTICS_HOME": str(tmp_path / "managed"),
             "HF_SSH": str(stub),
             "HF_LOG": str(tmp_path / "ssh.jsonl"),
         },
@@ -153,26 +203,28 @@ def test_install_update_status_remove_and_retry(tmp_path):
     result = run_powershell(
         tmp_path,
         r"""
-& $env:HF_SCRIPT -Action install -Hub 'user@hub' -Port '12345,23456,12345' | Out-Null
+& $env:HF_SCRIPT -Action join -Hub hub -Port 12345 | Out-Null
 $initial = $global:HFregistration
-& $env:HF_SCRIPT -Action install -Hub 'user@hub' -Port '12345,23456' | Out-Null
+& $env:HF_SCRIPT -Action join -Hub hub -Port 12345 | Out-Null
 if ($initial.Action.Argument -ne $global:HFregistration.Action.Argument) { throw 'not idempotent' }
 $global:HFiterations = 0
 try { . ([scriptblock]::Create((Get-Loop))) } catch { if ($_.Exception.Message -ne 'end-loop') { throw } }
 $status = & $env:HF_SCRIPT -Action status
 $statusText = $status | Out-String -Width 200
-& $env:HF_SCRIPT -Action install -Hub 'other-hub' -Port 34567 | Out-Null
+& $env:HF_SCRIPT -Action leave
+& $env:HF_SCRIPT -Action join -Hub 'other-hub' -Port 34567 | Out-Null
 $updated = Get-Loop
 $freshStatus = & $env:HF_SCRIPT -Action status
-& $env:HF_SCRIPT -Action uninstall
-& $env:HF_SCRIPT -Action uninstall
-# A file the task read could be hidden from it (a packaged app's AppData).
-$written = Test-Path -LiteralPath $env:LOCALAPPDATA
-@{initial=$initial; updated=$updated; calls=$global:HFcalls; written=$written; status=$status; statusText=$statusText; freshStatus=$freshStatus} |
+& $env:HF_SCRIPT -Action leave
+& $env:HF_SCRIPT -Action leave
+@{initial=$initial; updated=$updated; calls=$global:HFcalls; status=$status; statusText=$statusText; freshStatus=$freshStatus} |
     ConvertTo-Json -Depth 10 | Set-Content -Encoding UTF8 (Join-Path $PSScriptRoot 'result.json')
 """,
     )
     initial = result["initial"]
+    managed = tmp_path / "managed"
+    assert (managed / "left.txt").read_text().splitlines() == ["12345", "34567"]
+    assert not (managed / "bin" / "guildbotics.exe").exists()
     assert initial["TaskName"].startswith("hub-forward-S-1-")
     # A headless console: -WindowStyle Hidden still shows one as it starts.
     assert initial["Action"]["Execute"].lower().endswith("\\system32\\conhost.exe")
@@ -183,12 +235,14 @@ $written = Test-Path -LiteralPath $env:LOCALAPPDATA
     assert initial["Trigger"]["AtLogOn"]["IsPresent"]
     # A console that exits at sign-in leaves the task "completed", which
     # RestartCount never retries; the repeat starts it again (IgnoreNew).
-    assert initial["Trigger"]["Repetition"]["Interval"]["TotalMinutes"] == 5
+    assert (
+        initial["Trigger"]["Repetition"]["Interval"]["TotalMinutes"] == REPEAT_MINUTES
+    )
     assert initial["Principal"]["LogonType"] == "Interactive"
     assert initial["Principal"]["RunLevel"] == "Limited"
     assert initial["Settings"]["ExecutionTimeLimit"]["Ticks"] == 0
     assert initial["Settings"]["MultipleInstances"] == "IgnoreNew"
-    assert initial["Settings"]["RestartInterval"]["TotalSeconds"] == 60
+    assert initial["Settings"]["RestartInterval"]["TotalSeconds"] == RESTART_SECONDS
     # Replacing and removing end what the task left, found by its loop even
     # after its console ended, a generation at a time, each gone before its
     # children are listed: the ssh started after the first listing ends too,
@@ -207,20 +261,21 @@ $written = Test-Path -LiteralPath $env:LOCALAPPDATA
         "unregister",
         *kills,
     ]
-    assert not result["written"]
+    # Packaged apps may hide files in AppData from the scheduled task.
+    app_data = tmp_path / LOCAL_APP_DATA
+    assert not app_data.exists() or not any(app_data.iterdir())
     status = result["status"]
     assert status["State"] == "Running"
     assert status["Ports"].splitlines() == [
         "12345: Listening=True",
-        "23456: Listening=False",
     ]
-    assert status["LastSshExitCode"] == 255
+    assert status["LastSshExitCode"] == SSH_FAILURE
     assert status["LastSshEndedAt"]
     assert status["LastSshStderr"].splitlines() == [
         f"Permission denied {i}" for i in range(4, 9)
     ]
     assert "Permission denied 8" in result["statusText"]
-    assert "23456: Listening=False" in result["statusText"]
+    assert "Key refused" in result["statusText"]
     assert status["DiagnosticPath"].endswith("last-exit.json")
     assert result["freshStatus"]["LastSshEndedAt"] is None
     assert "No SSH exit recorded yet" in result["freshStatus"]["DiagnosticStatus"]
@@ -229,37 +284,26 @@ $written = Test-Path -LiteralPath $env:LOCALAPPDATA
     assert "34567" in result["updated"]
     lines = (tmp_path / "ssh.jsonl").read_text(encoding="utf-8-sig").splitlines()
     assert (
-        len(lines) == 2
+        len(lines) == ITERATIONS
     )  # A failed ssh restarts too, without relying on Task Scheduler.
-    expected_args = [
+    first, second = map(json.loads, lines)
+    assert first == second
+    assert first[-4:] == ["-L", "127.0.0.1:12345:127.0.0.1:12345", "--", "gbf12345@hub"]
+    for option in (
         "-N",
         "-T",
-        "-o",
-        "ExitOnForwardFailure=yes",
-        "-o",
-        "ServerAliveInterval=15",
-        "-o",
-        "ServerAliveCountMax=3",
-        "-o",
-        "BatchMode=yes",
-        "-o",
+        "IdentityAgent=none",
+        "IdentitiesOnly=yes",
         "StrictHostKeyChecking=yes",
-        "-o",
-        "ControlMaster=no",
-        "-o",
-        "ControlPath=none",
-        "-L",
-        "127.0.0.1:12345:127.0.0.1:12345",
-        "-L",
-        "127.0.0.1:23456:127.0.0.1:23456",
-        "--",
-        "user@hub",
-    ]
-    assert [json.loads(line) for line in lines] == [expected_args, expected_args]
+        "ExitOnForwardFailure=yes",
+    ):
+        assert option in first
+    assert not (tmp_path / PROFILE / ".hub-forward" / "identity").exists()
 
 
 @pytest.mark.parametrize("ports", [[12345], [12345, 23456, 12345]])
 def test_status_reads_existing_task_without_state_files(tmp_path, ports):
+    (tmp_path / PROFILE).mkdir()
     forwards = ", ".join(f"'-L', '127.0.0.1:{p}:127.0.0.1:{p}'" for p in ports)
     result = run_powershell(
         tmp_path,
@@ -277,18 +321,18 @@ $global:HFregistration = [pscustomobject]@{
 }
 $global:HFexists = $true
 $status = & $env:HF_SCRIPT -Action status
-@{status=$status; written=(Test-Path -LiteralPath $env:USERPROFILE); calls=$global:HFcalls} |
+@{status=$status; calls=$global:HFcalls} |
     ConvertTo-Json -Depth 10 | Set-Content -Encoding UTF8 (Join-Path $PSScriptRoot 'result.json')
 """.replace("FORWARDS", forwards),
     )
     assert result["status"]["State"] == "Running"
     assert result["status"]["Ports"].splitlines() == [
-        f"{p}: Listening={p == 12345}" for p in dict.fromkeys(ports)
+        f"{p}: Listening={p == LISTENING_PORT}" for p in dict.fromkeys(ports)
     ]
     assert "No SSH exit recorded yet" in result["status"]["DiagnosticStatus"]
     assert "installed again" in result["status"]["DiagnosticStatus"]
     assert result["status"]["LastSshEndedAt"] is None
-    assert not result["written"]
+    assert not (tmp_path / PROFILE / ".hub-forward").exists()
     assert result["calls"] == ["status"]
 
 
@@ -309,6 +353,7 @@ $status | ConvertTo-Json -Depth 10 |
     assert "Unknown ports" in result["Ports"]
     assert "Install the task again" in result["Ports"]
     assert "No SSH exit recorded yet" in result["DiagnosticStatus"]
+    assert not (tmp_path / PROFILE / ".hub-forward").exists()
 
 
 def test_native_stderr_is_retained_without_stopping_retries(tmp_path):
@@ -318,18 +363,19 @@ def test_native_stderr_is_retained_without_stopping_retries(tmp_path):
 $native = Join-Path $PSScriptRoot 'ssh native.cmd'
 @('@echo off', 'for /L %%i in (1,1,8) do echo Permission denied %%i 1>&2', 'exit /b 255') |
     Set-Content -LiteralPath $native -Encoding ASCII
-$env:HF_SSH = $native
-& $env:HF_SCRIPT -Action install -Hub hub -Port 12345 | Out-Null
+$stub = $env:HF_SSH
+& $env:HF_SCRIPT -Action join -Hub hub -Port 12345 | Out-Null
+$loopText = (Get-Loop).Replace($stub.Replace("'", "''"), $native.Replace("'", "''"))
 $global:HFiterations = 0
-try { . ([scriptblock]::Create((Get-Loop))) } catch { if ($_.Exception.Message -ne 'end-loop') { throw } }
+try { . ([scriptblock]::Create($loopText)) } catch { if ($_.Exception.Message -ne 'end-loop') { throw } }
 $status = & $env:HF_SCRIPT -Action status
 @{status=$status; iterations=$global:HFiterations} | ConvertTo-Json -Depth 10 |
     Set-Content -Encoding UTF8 (Join-Path $PSScriptRoot 'result.json')
 """,
     )
-    assert result["iterations"] == 2
+    assert result["iterations"] == ITERATIONS
     exit_record = result["status"]
-    assert exit_record["LastSshExitCode"] == 255
+    assert exit_record["LastSshExitCode"] == SSH_FAILURE
     assert exit_record["LastSshEndedAt"]
     assert [line.strip() for line in exit_record["LastSshStderr"].splitlines()] == [
         f"Permission denied {i}" for i in range(4, 9)
@@ -372,12 +418,26 @@ def test_invalid_input_preserves_task(tmp_path, options):
     result = run_powershell(
         tmp_path,
         r"""
-& $env:HF_SCRIPT -Action install -Hub hub -Port 12345 | Out-Null
+& $env:HF_SCRIPT -Action join -Hub hub -Port 12345 | Out-Null
 $global:HFcalls = @()
 $failed = $false
-try { & $env:HF_SCRIPT -Action install OPTIONS | Out-Null } catch { $failed = $true }
+try { & $env:HF_SCRIPT -Action join OPTIONS | Out-Null } catch { $failed = $true }
 @{failed=$failed; calls=@($global:HFcalls)} | ConvertTo-Json |
     Set-Content -Encoding UTF8 (Join-Path $PSScriptRoot 'result.json')
 """.replace("OPTIONS", options),
     )
     assert result == {"failed": True, "calls": []}
+
+
+def test_join_without_grant_stops_before_registration(tmp_path):
+    result = run_powershell(
+        tmp_path,
+        r"""
+$env:HF_NO_GRANT = '1'
+try { & $env:HF_SCRIPT -Action join -Hub studio } catch { $message = $_.Exception.Message }
+@{message=$message; registered=$global:HFexists} | ConvertTo-Json |
+    Set-Content -Encoding UTF8 (Join-Path $PSScriptRoot 'result.json')
+""",
+    )
+    assert "Approval expired or refused" in result["message"]
+    assert not result["registered"]

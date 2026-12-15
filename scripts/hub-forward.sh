@@ -1,65 +1,70 @@
 #!/bin/sh
-# A per-user OpenSSH forward, independent of any application runtime.
 set -eu
 umask 077
-
-usage() {
-    cat <<'EOF'
-Usage: hub-forward.sh install --hub <SSH destination> --port <port> [--port <port> ...]
-                              [--agent-socket <absolute path>] (Linux only)
-       hub-forward.sh status | uninstall
-
-install replaces the complete port list and starts the service now and at login.
-First connect with ssh <destination> to accept the host key. Use an unencrypted
-key or an unlocked ssh-agent. On Linux, pass its stable socket path explicitly;
-without --agent-socket the service disables agent use. No SSH configuration or
-keys are written. Restart attempts are throttled to 15-second intervals.
-EOF
-}
 fail() { printf '%s\n' "$*" >&2; exit 1; }
 action=${1:-help}
 [ "$#" -eq 0 ] || shift
 case "$action" in
-    -h|--help|help) usage; exit 0 ;;
-    install|status|uninstall) ;;
-    *) usage >&2; exit 1 ;;
+    join|leave|status) ;;
+    -h|--help|help) echo 'hub-forward.sh join --hub HOST [--port PORT] | leave | status'; exit 0 ;;
+    *) fail 'Use join, leave or status.' ;;
 esac
-hub= agent_socket= ports=
+hub= port=7878
 while [ "$#" -gt 0 ]; do
-    [ "$action" = install ] || fail "Only install accepts options."
-    [ "$#" -ge 2 ] || fail "Missing option value: $1"
+    [ "$#" -ge 2 ] || fail 'Missing option value.'
     case "$1" in
         --hub) hub=$2 ;;
-        --agent-socket) agent_socket=$2 ;;
-        --port)
-            case "$2" in ''|*[!0-9]*|0*) fail "Port must be an integer from 1 to 65535." ;; esac
-            [ "${#2}" -le 5 ] && [ "$2" -le 65535 ] || fail "Port out of range."
-            case " $ports " in *" $2 "*) ;; *) ports="${ports:+$ports }$2" ;; esac ;;
+        --port) port=$2 ;;
         *) fail "Unknown option: $1" ;;
     esac
     shift 2
 done
+state=$HOME/.hub-forward
+root=${GUILDBOTICS_HOME:-$HOME/.guildbotics}
+key=$state/identity
+known=$state/hosts
+if [ "$action" != join ] && [ -f "$state/port" ]; then port=$(cat "$state/port"); hub=$(cat "$state/hub"); fi
+case "$port" in ''|0*|*[!0-9]*) fail 'Invalid port.';; esac
+[ "${#port}" -le 5 ] && [ "$port" -le 65535 ] || fail 'Invalid port.'
+export GUILDBOTICS_SERVER_PORT=$port
 os=$(uname -s)
-case "$os" in Darwin|Linux) ;; *) fail "Supported systems: macOS and Linux." ;; esac
-if [ "$action" = install ]; then
-    # A destination is one operand, never an option, URI, or remote command.
-    case "$hub" in ''|-*|*[!a-zA-Z0-9_.@:%+\[\]-]*) fail "Invalid SSH destination; use an SSH config alias or [user@]host." ;; esac
-    [ -n "$ports" ] || fail "At least one --port is required."
-    case "$agent_socket" in
-        '') ;;
-        /*) [ "$os" = Linux ] || fail "--agent-socket is Linux only." ;;
-        *) fail "Agent socket must be an absolute path." ;;
-    esac
-    # Service formats cannot represent embedded line breaks safely.
-    case "$HOME$agent_socket" in *'
-'*) fail "Paths must not contain line breaks." ;; esac
-    if printf '%s' "$HOME$agent_socket" | LC_ALL=C grep '[[:cntrl:]]' >/dev/null; then
-        fail "Paths must not contain control characters."
-    fi
-    ssh_path=$(command -v ssh) || fail "OpenSSH client (ssh) is required."
-    case "$ssh_path" in /*) ;; *) fail "ssh must resolve to an absolute executable path." ;; esac
-fi
+case "$os" in Darwin|Linux) ;; *) fail 'Use macOS or Linux.';; esac
+ssh_path=$(command -v ssh || :)
+case "$hub" in -*|*[!a-zA-Z0-9_.:-]*) fail 'Use a hostname or IP address.';; esac
+dest=gbf$port@$hub
 name=hub-forward
+diagnose() {
+    if grep -qi 'Permission denied' "$1" 2>/dev/null; then
+        echo 'Key refused. Check Settings > Connected machines. If disconnected, run leave before join.' >&2
+    else echo 'Hub unreachable. Check the connection and host fingerprint.' >&2; fi
+}
+if [ "$action" = join ]; then
+    [ -n "$hub" ] && [ -n "$ssh_path" ] || fail 'Provide --hub and install OpenSSH.'
+    case "$HOME" in *'
+'*) fail 'Invalid home path.';; esac
+    mkdir -p "$state"
+    if [ -f "$state/hub" ] && { [ "$(cat "$state/hub")" != "$hub" ] || [ "$(cat "$state/port")" != "$port" ]; }; then fail 'Run leave before switching Hubs.'; fi
+    if [ ! -f "$key" ]; then ssh-keygen -q -t ed25519 -N '' -f "$key"; fi
+    printf '%s\n' "$hub" >"$state/hub"
+    printf '%s\n' "$port" >"$state/port"
+    machine=$(hostname -s)
+    case "$machine" in ''|*[!a-zA-Z0-9._-]*) fail 'Invalid machine name.';; esac
+    printf '%s\n' "$machine"
+    tmp=$(mktemp -d "$state/join.XXXXXXXX")
+    trap 'rm -rf "$tmp"' EXIT
+    # A new private hosts file forces explicit confirmation even after a restore.
+    grant=$("$ssh_path" -F /dev/null -T -i "$key" -o IdentitiesOnly=yes -o IdentityAgent=none -o HostKeyAlgorithms=ssh-ed25519 -o StrictHostKeyChecking=ask -o GlobalKnownHostsFile=/dev/null -o "UserKnownHostsFile=\"$tmp/hosts\"" -o ConnectTimeout=10 -- "$dest" "join $machine" 2>"$state/error" |
+        {
+            IFS= read -r code || exit 1
+            printf 'Approval: %s\n' "$code" >&2
+            # EOF after the approval code means no grant was issued.
+            if IFS= read -r answer; then printf %s "$answer"; fi
+        }) ||
+        { cat "$state/error" >&2; diagnose "$state/error"; exit 1; }
+    case "$grant" in *[!a-zA-Z0-9_-]*) fail 'Invalid approval.';; esac
+    [ "${#grant}" = 43 ] || fail 'Approval expired or refused. Run join again.'
+    mv "$tmp/hosts" "$known"
+fi
 if [ "$os" = Darwin ]; then
     domain=gui/$(id -u)
     target=$domain/local.$name
@@ -68,6 +73,7 @@ else
     file=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/$name.service
 fi
 if [ "$action" = status ]; then
+    if [ -s "$state/error" ]; then diagnose "$state/error"; fi
     if [ "$os" = Darwin ]; then
         launchctl print "$target"
     else
@@ -80,30 +86,25 @@ if [ "$os" = Darwin ]; then
     if launchctl print "$target" >/dev/null 2>&1; then
         launchctl bootout "$target"
     fi
-elif [ "$action" = uninstall ] && [ ! -f "$file" ]; then
-    exit 0
 fi
-if [ "$action" = uninstall ]; then
-    if [ "$os" = Linux ]; then systemctl --user disable --now "$name.service"; fi
+if [ "$action" = leave ]; then
+    if [ -f "$key" ] && [ -n "$hub" ]; then
+        ssh -F /dev/null -T -i "$key" -o IdentityAgent=none -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=\"$known\"" -o ConnectTimeout=5 -- "$dest" leave || echo 'Check that the machine is disconnected on the Hub.' >&2
+    fi
+    if [ "$os" = Linux ] && [ -f "$file" ]; then systemctl --user disable --now "$name.service"; fi
     rm -f "$file"
     if [ "$os" = Linux ]; then systemctl --user daemon-reload; fi
+    if [ -f "$state/hub" ] && [ -x "$root/bin/guildbotics" ]; then
+        "$root/bin/guildbotics" leave
+        rm -f "$root/bin/guildbotics"
+    fi
+    rm -f "$key" "$key.pub" "$known" "$state/port" "$state/hub" "$state/error"
     exit 0
 fi
-set -- "$ssh_path" -N -T -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 \
-    -o ServerAliveCountMax=3 -o BatchMode=yes -o StrictHostKeyChecking=yes \
-    -o ControlMaster=no -o ControlPath=none
-if [ "$os" = Linux ]; then
-    if [ -n "$agent_socket" ]; then
-        set -- "$@" -o IdentityAgent=SSH_AUTH_SOCK
-    else
-        set -- "$@" -o IdentityAgent=none
-    fi
-fi
-for port in $ports; do set -- "$@" -L "127.0.0.1:$port:127.0.0.1:$port"; done
-set -- "$@" -- "$hub"
+set -- "$ssh_path" -F /dev/null -i "$key" -o IdentitiesOnly=yes -o IdentityAgent=none -o "UserKnownHostsFile=\"$known\"" -o GlobalKnownHostsFile=/dev/null -N -T -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o BatchMode=yes -o StrictHostKeyChecking=yes -L "127.0.0.1:$port:127.0.0.1:$port" -- "$dest"
 mkdir -p "$(dirname "$file")"
 temp=$(mktemp "$file.XXXXXX")
-trap 'rm -f "$temp"' 0 HUP INT TERM
+trap 'rm -f "$temp"; rm -rf "$tmp"' EXIT
 if [ "$os" = Darwin ]; then
     xml() { printf '%s' "$1" | sed 's/\&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g; s/"/\&quot;/g; s/'"'"'/\&apos;/g'; }
     {
@@ -113,7 +114,7 @@ if [ "$os" = Darwin ]; then
         for arg do printf '<string>%s</string>\n' "$(xml "$arg")"; done
         printf '%s\n' '</array>' '<key>RunAtLoad</key><true/>' '<key>KeepAlive</key><true/>' \
             '<key>ThrottleInterval</key><integer>15</integer>'
-        printf '<key>StandardErrorPath</key><string>%s/Library/Logs/%s.log</string>\n' "$(xml "$HOME")" "$name"
+        printf '<key>StandardErrorPath</key><string>%s/error</string>\n' "$(xml "$state")"
         printf '%s\n' '</dict></plist>'
     } >"$temp"
     mkdir -p "$HOME/Library/Logs"
@@ -126,8 +127,7 @@ else
     {
         printf '%s\n' '[Unit]' 'Description=SSH loopback port forwarding' 'StartLimitIntervalSec=0' \
             '[Service]' 'Type=simple' 'Restart=always' 'RestartSec=15'
-        # Environment= does not perform dollar expansion.
-        printf 'Environment="SSH_AUTH_SOCK=%s"\n' "$(printf '%s' "$agent_socket" | sed 's/\\/\\\\/g; s/"/\\"/g; s/%/%%/g')"
+        printf 'StandardError=truncate:%s/error\n' "$(unit_word "$state")"
         # systemd forbids dollar signs in the executable word, even quoted.
         # env execs ssh, so the service still tracks the SSH process itself.
         printf 'ExecStart=/usr/bin/env '
@@ -139,4 +139,11 @@ else
     systemctl --user enable "$name.service"
     systemctl --user restart "$name.service"
 fi
-printf 'Installed %s. Use status to inspect the process and its last exit.\n' "$name"
+case "$os/$(uname -m)" in
+    Darwin/arm64) target=aarch64-apple-darwin ;;
+    Linux/x86_64) target=x86_64-unknown-linux-gnu ;;
+    *) fail 'No client for this architecture.' ;;
+esac
+printf 'X-GuildBotics-Join: %s\n' "$grant" | curl -q --noproxy '*' -fsS --retry 8 --retry-connrefused --retry-delay 1 -H @- "http://127.0.0.1:$port/-/guildbotics/api/clients/$target/binary" -o "$tmp/guildbotics"
+chmod 700 "$tmp/guildbotics"
+printf '%s\n' "$grant" | "$tmp/guildbotics" enroll

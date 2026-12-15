@@ -1,7 +1,6 @@
 package api_test
 
 import (
-	"crypto/sha256"
 	"encoding/json/v2"
 	"net/http"
 	"net/http/httptest"
@@ -29,7 +28,7 @@ func concrete(path string) string {
 }
 
 func owned(auth loopbackauth.RouteAuth) bool {
-	return auth == loopbackauth.OwnerSession || auth == loopbackauth.OwnerOrConsent
+	return auth == loopbackauth.OwnerSession || auth == loopbackauth.OwnerOrMember || auth == loopbackauth.MachineMember || auth == loopbackauth.AnyMachine
 }
 
 // sessionOf opens a browser session through the entry link the owner asks
@@ -250,7 +249,7 @@ func TestRegisteredRoutesAreFrozenEndpoints(t *testing.T) {
 	routes, _ := f.API.Routes()
 	for _, route := range routes {
 		// These endpoints were added after the golden was captured.
-		if strings.HasPrefix(route.Path, "/hub-status") || route.Path == "/ticket-timeline" ||
+		if strings.HasPrefix(route.Path, "/machines") || strings.HasPrefix(route.Path, "/hub-status") || route.Path == "/ticket-timeline" ||
 			route.Path == "/diagnostics/traces/{id}/files" || route.Path == "/diagnostics/traces/{id}/file" {
 			continue
 		}
@@ -268,6 +267,9 @@ func TestRegisteredRoutesAreFrozenEndpoints(t *testing.T) {
 	}
 	// And every frozen endpoint is registered.
 	for _, e := range frozen {
+		if strings.HasPrefix(e[1], "/apps/") {
+			continue
+		}
 		if !slices.ContainsFunc(routes, func(route loopbackauth.Route) bool {
 			return strings.ToUpper(e[0]) == route.Method && variable.ReplaceAllString(e[1], "{}") == variable.ReplaceAllString(route.Path, "{}")
 		}) {
@@ -314,8 +316,8 @@ func TestEveryMutatingRouteIsClassifiedForAStoppingServer(t *testing.T) {
 		"PUT /runtime/debug":          "writes device-local debug settings",
 		"POST /scheduler/stop":        "asks for the service to stop",
 		"POST /shutdown":              "asks for the stop itself",
-		"POST /apps/authorizations":   "a consent code held in memory",
-		"POST /apps/token":            "a machine-local app token digest",
+		"POST /machines":              "machine registration and decisions",
+		"POST /machines/exchange":     "machine credential digests",
 		"POST /session":               "machine-local authentication records",
 		"POST /session/links":         "an entry code held in memory",
 		"POST /member/run":            "member work stays available during graceful drain until Work closes",
@@ -556,7 +558,7 @@ func TestShutdownAsksTheServerToStop(t *testing.T) {
 
 // A client proves the port's holder is its server before it sends the
 // token; an entry link opens a browser session; an app gets a token through
-// the owner's consent, which reaches only the routes consent may.
+// the owner's member credential, which reaches only the routes member credential may.
 func TestAnOwnerLetsABrowserAndAnAppIn(t *testing.T) {
 	t.Parallel()
 	f := servertest.New(t, servertest.Options{NoWorkspace: true})
@@ -581,43 +583,7 @@ func TestAnOwnerLetsABrowserAndAnAppIn(t *testing.T) {
 	if response := f.Do(t, f.Request(t, "POST", api.Prefix+"/session", map[string]any{"code": "spent"})); response.Status != http.StatusUnauthorized {
 		t.Errorf("an unknown code: %d", response.Status)
 	}
-	verifier := strings.Repeat("v", 43)
-	sum := sha256.Sum256([]byte(verifier))
-	const redirect = "http://127.0.0.1:54321/callback"
-	consent := map[string]any{"client": "Laptop", "redirect_uri": redirect, "state": "s", "code_challenge": loopbackauth.B64(sum[:])}
-	authorized := f.Do(t, f.Request(t, "POST", api.Prefix+"/apps/authorizations", consent, "Cookie", cookie, loopbackauth.CSRFHeader, csrf))
-	if authorized.Status != http.StatusCreated {
-		t.Fatalf("consent %d %s", authorized.Status, authorized.Body)
-	}
-	to := must(base.ParseURL(authorized.JSON(t)["redirect"].(string)))
-	code := ""
-	for _, pair := range to.QueryPairs() {
-		if pair[0] == "code" {
-			code = pair[1]
-		}
-	}
-	exchange := map[string]any{"code": code, "redirect_uri": redirect, "code_verifier": verifier}
-	issued := f.Do(t, f.Request(t, "POST", api.Prefix+"/apps/token", exchange))
-	if issued.Status != http.StatusCreated || issued.JSON(t)["label"] != "app:Laptop" {
-		t.Fatalf("token %d %s", issued.Status, issued.Body)
-	}
-	if again := f.Do(t, f.Request(t, "POST", api.Prefix+"/apps/token", exchange)); again.Status != http.StatusBadRequest || again.JSON(t)["code"] != "invalid" {
-		t.Errorf("a spent code: %d %s", again.Status, again.Body)
-	}
-	app := "Bearer " + issued.JSON(t)["token"].(string)
-	routes, _ := f.API.Routes()
-	for _, route := range routes {
-		if !owned(route.Auth) {
-			continue
-		}
-		response := f.Do(t, f.Request(t, route.Method, api.Prefix+concrete(route.Path), nil, "Authorization", app))
-		if (response.Status == http.StatusUnauthorized) != (route.Auth == loopbackauth.OwnerSession) {
-			t.Errorf("an app on %s %s: %d", route.Method, route.Path, response.Status)
-		}
-	}
-	if response := f.Call(t, "POST", api.Prefix+"/apps/authorizations", map[string]any{"client": "Laptop", "redirect_uri": "https://example.com/", "state": "s", "code_challenge": loopbackauth.B64(sum[:])}); response.Status != http.StatusBadRequest {
-		t.Errorf("a remote redirect: %d", response.Status)
-	}
+	app := "Bearer " + f.AppToken(t, "Laptop")
 	// An app runs nothing in a directory of this machine.
 	run := map[string]any{"command": "functions/get_os_ui_language", "cwd": "/"}
 	if response := f.Do(t, f.Request(t, "POST", api.Prefix+"/commands/run", run, "Authorization", app)); response.Status != http.StatusUnprocessableEntity || response.JSON(t)["code"] != "validation_error" {
@@ -625,11 +591,11 @@ func TestAnOwnerLetsABrowserAndAnAppIn(t *testing.T) {
 	}
 }
 
-// A CLI's consent reaches only the routes a CLI runs commands, member work,
+// A CLI's member credential reaches only the routes a CLI runs commands, member work,
 // Git credentials, its client and entry links through; every other owner
 // route refuses it. Its redaction keys are the identity's and the
 // workspace's secret names.
-func TestConsentIsConfinedToCLIRoutesAndEntryLinks(t *testing.T) {
+func TestMemberIsConfinedToCLIRoutes(t *testing.T) {
 	t.Parallel()
 	f := servertest.New(t, servertest.Options{})
 	for _, dir := range []string{filepath.Join(f.Root, "identity"), f.Workspace()} {
@@ -648,22 +614,22 @@ func TestConsentIsConfinedToCLIRoutesAndEntryLinks(t *testing.T) {
 	permitted := []string{
 		"GET /health", "GET /clients/{target}", "GET /clients/{target}/binary", "POST /commands/run",
 		"GET /commands/runs/{id}", "POST /commands/runs/{id}/cancel", "GET /member/redaction-keys",
-		"POST /member/run", "POST /member/plan", "POST /member/git", "POST /git-credentials", "POST /session/links",
+		"POST /member/run", "POST /member/plan", "POST /member/git", "POST /git-credentials",
 	}
-	consent := "Bearer " + f.AppToken(t, "Laptop")
+	credential := "Bearer " + f.AppToken(t, "Laptop")
 	routes, _ := f.API.Routes()
 	for _, route := range routes {
 		key := route.Method + " " + route.Path
 		allowed := slices.Contains(permitted, key)
-		if (route.Auth == loopbackauth.OwnerOrConsent) != allowed {
+		if (owned(route.Auth) && route.Auth != loopbackauth.OwnerSession) != allowed {
 			t.Errorf("%s: %v", key, route.Auth)
 		}
 		if !owned(route.Auth) {
 			continue
 		}
-		response := f.Do(t, f.Request(t, route.Method, api.Prefix+concrete(route.Path), nil, "Authorization", consent))
+		response := f.Do(t, f.Request(t, route.Method, api.Prefix+concrete(route.Path), nil, "Authorization", credential))
 		if (response.Status == http.StatusUnauthorized) == allowed {
-			t.Errorf("a consent on %s: %d", key, response.Status)
+			t.Errorf("a member credential on %s: %d", key, response.Status)
 		}
 		if key == "GET /member/redaction-keys" {
 			var keys []string

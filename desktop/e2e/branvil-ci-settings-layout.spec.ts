@@ -76,15 +76,10 @@ test("saves runner settings together and opens the repository CI editor from Net
   await studio.click();
   await expect(editor).toBeVisible();
 
-  await page.getByRole("button", { name: "Add runner" }).click();
-  const steps = page.getByRole("dialog", { name: "Add runner" }).getByRole("listitem");
-  await expect(steps).toHaveText([
-    /ssh <SSH destination>.*host key/,
-    /scripts\/hub-forward\.sh install/,
-    /guildbotics runner join/,
-    /Approve the runner.*token/,
-  ]);
-  await page.keyboard.press("Escape");
+  await expect(page.getByRole("link", { name: "Connected machines" }).first()).toHaveAttribute(
+    "href",
+    /machines/,
+  );
 
   const save = editor.getByRole("button", { name: "Save", exact: true });
   await expect(page.getByRole("button", { name: "Save", exact: true })).toHaveCount(1);
@@ -164,23 +159,9 @@ test("captures the settings comparison", async ({ page }) => {
       },
     });
   });
-  await page.route(`**/api/v1/members/${runnerName}/tokens`, async (route) => {
-    if (route.request().method() !== "POST") return route.fallback();
-    await route.fulfill({
-      status: 201,
-      json: {
-        id: "test",
-        label: "",
-        token: "synthetic-example",
-        created_at: "2026-11-26T12:00:00Z",
-      },
-    });
-  });
   await page.reload();
   await page.getByRole("button", { name: "Edit Studio (studio-runner)", exact: true }).click();
   await expect(page.getByText("Hub version (example-build)")).toBeVisible();
-  await page.getByRole("button", { name: "Issue token" }).click();
-  await expect(page.locator(".secret")).toBeVisible();
   await capture(page, `ci-${phase}`);
 
   await page.route("**/-/guildbotics/api/intelligences/agent-environment", async (route) => {
@@ -202,6 +183,30 @@ test("captures the settings comparison", async ({ page }) => {
   await capture(page, `environment-${phase}`);
 
   if (phase === "after") {
+    await page.goto("/settings/repositories/machines");
+    await expect(page.getByText("Registered machines")).toBeVisible();
+    await page.route("**/-/guildbotics/api/machines", (route) =>
+      route.fulfill({
+        json: {
+          host: "studio",
+          port: "7878",
+          fingerprint: "SHA256:example",
+          pending: [{ code: "ABCD-EFGH", name: "Laptop", roles: ["member"] }],
+          machines: [
+            {
+              id: "test",
+              name: "Workshop",
+              roles: ["runner"],
+              paused_at: "2026-11-27T12:00:00Z",
+              last_seen: "2026-11-26T12:00:00Z",
+            },
+          ],
+        },
+      }),
+    );
+    await page.reload();
+    await expect(page.getByText("Workshop", { exact: true })).toBeVisible();
+    await capture(page, "machines");
     await page.goto("/workspaces/acme/repos/demo/settings");
     await expect(page.getByRole("tab", { name: "CI", exact: true, selected: true })).toBeVisible();
     await capture(page, "repositories-reference");

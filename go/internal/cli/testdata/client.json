@@ -4,7 +4,7 @@
       "-h"
     ],
     "code": 0,
-    "stdout": "GuildBotics\n\nUsage: guildbotics <COMMAND>\n\nCommands:\n  member          Operate as a configured member through the running server\n  git-credential  Supply Git with this machine's credential; issuing a token requires the server\n  install         Install this executable and the GuildBotics skill for this user\n  run             Run a command on the server in the selected workspace's isolated environment\n  version         Print the binary's version\n  connect         Connect this machine's CLI through the server's consent screen\n  open            Open the GuildBotics screens in the browser. The browser enters with a single-use link that expires after 60 seconds\n  runner          Run the CI runner, a separate process that executes jobs in microVMs\n  help            Print this message or the help of the given subcommand(s)\n\nOptions:\n  -h, --help     Print help\n  -V, --version  Print version\n",
+    "stdout": "GuildBotics\n\nUsage: guildbotics <COMMAND>\n\nCommands:\n  member          Operate as a configured member through the running server\n  git-credential  Supply Git with this machine's credential; issuing a token requires the server\n  install         Install this executable and the GuildBotics skill for this user\n  run             Run a command on the server in the selected workspace's isolated environment\n  version         Print the binary's version\n  open            Open the GuildBotics screens in the browser. The browser enters with a single-use link that expires after 60 seconds\n  runner          Run the CI runner, a separate process that executes jobs in microVMs\n  help            Print this message or the help of the given subcommand(s)\n\nOptions:\n  -h, --help     Print help\n  -V, --version  Print version\n",
     "stderr": ""
   },
   {
@@ -54,15 +54,6 @@
   },
   {
     "args": [
-      "connect",
-      "-h"
-    ],
-    "code": 0,
-    "stdout": "Connect this machine's CLI through the server's consent screen\n\nUsage: guildbotics connect\n\nOptions:\n  -h, --help  Print help\n",
-    "stderr": ""
-  },
-  {
-    "args": [
       "open",
       "-h"
     ],
@@ -76,27 +67,7 @@
       "-h"
     ],
     "code": 0,
-    "stdout": "Run the CI runner, a separate process that executes jobs in microVMs\n\nUsage: guildbotics runner [OPTIONS]\n       guildbotics runner <COMMAND>\n\nCommands:\n  join      Join this machine as a runner through the owner consent screen\n  register  Create a runner member and print its token once (needs the owner's token)\n  pull      Pull an image into the runner's image cache (jobs never pull)\n  doctor    Show the SDK home and whether the executor is ready\n  help      Print this message or the help of the given subcommand(s)\n\nOptions:\n      --work-dir <WORK_DIR>  Per-job work directories and the dependency cache [default: ci.executor.work_dir of the configuration, else <machine root>/runner/work]\n      --url <URL>            Base URL of the server [default: the server on this machine] [env: GUILDBOTICS_RUNNER_URL=]\n      --token <TOKEN>        The runner's token [env: GUILDBOTICS_RUNNER_TOKEN]\n      --config <CONFIG>      Configuration file for this machine [default: the one of the data directory]\n      --data-dir <DATA_DIR>  Data directory of the configuration [default: the server's] [env: GUILDBOTICS_CODE_HOST_DATA_DIR=]\n  -h, --help                 Print help\n",
-    "stderr": ""
-  },
-  {
-    "args": [
-      "runner",
-      "join",
-      "-h"
-    ],
-    "code": 0,
-    "stdout": "Join this machine as a runner through the owner consent screen\n\nUsage: guildbotics runner join\n\nOptions:\n  -h, --help  Print help\n",
-    "stderr": ""
-  },
-  {
-    "args": [
-      "runner",
-      "register",
-      "-h"
-    ],
-    "code": 0,
-    "stdout": "Create a runner member and print its token once (needs the owner's token)\n\nUsage: guildbotics runner register <NAME>\n\nArguments:\n  <NAME>  Name of the runner member, e.g. runner1\n\nOptions:\n  -h, --help  Print help\n",
+    "stdout": "Run the CI runner, a separate process that executes jobs in microVMs\n\nUsage: guildbotics runner [OPTIONS]\n       guildbotics runner <COMMAND>\n\nCommands:\n  pull      Pull an image into the runner's image cache (jobs never pull)\n  doctor    Show the SDK home and whether the executor is ready\n  help      Print this message or the help of the given subcommand(s)\n\nOptions:\n      --work-dir <WORK_DIR>  Per-job work directories and the dependency cache [default: ci.executor.work_dir of the configuration, else <machine root>/runner/work]\n      --url <URL>            Base URL of the server [default: the server on this machine] [env: GUILDBOTICS_RUNNER_URL=]\n      --token <TOKEN>        The runner's token [env: GUILDBOTICS_RUNNER_TOKEN]\n      --config <CONFIG>      Configuration file for this machine [default: the one of the data directory]\n      --data-dir <DATA_DIR>  Data directory of the configuration [default: the server's] [env: GUILDBOTICS_CODE_HOST_DATA_DIR=]\n  -h, --help                 Print help\n",
     "stderr": ""
   },
   {

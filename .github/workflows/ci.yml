@@ -69,12 +69,22 @@ jobs:
         run: |
           changed="$(git -c core.quotePath=false diff --name-only --no-renames "$BASE" HEAD)"
           go=false
+          forward=false
           while IFS= read -r path; do
             case "$path" in
               .github/workflows/ci.yml | go/* | *.go | go.mod | go.sum | guildbotics/templates/* | skills/guildbotics/SKILL.md | hub-update.json | records/golden/* | scripts/go-build.sh) go=true ;;
             esac
+            case "$path" in
+              .github/workflows/ci.yml | scripts/hub-forward.ps1 | tests/scripts/test_hub_forward_windows.py) forward=true ;;
+            esac
           done <<<"$changed"
           echo "go=$go" >> "$GITHUB_OUTPUT"
+          echo "forward=$forward" >> "$GITHUB_OUTPUT"
+      - name: Test forwarding with Windows PowerShell 5.1
+        if: steps.changes.outputs.forward == 'true'
+        run: |
+          python -m pip install pytest==9.0.3 pytest-timeout==2.4.0
+          python -m pytest --confcutdir=tests/scripts tests/scripts/test_hub_forward_windows.py
       - uses: actions/setup-go@v7
         if: steps.changes.outputs.go == 'true'
         with:

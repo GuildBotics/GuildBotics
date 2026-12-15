@@ -27,7 +27,6 @@ var mainPaths = []string{
 	"/service",
 	"/diagnostics",
 	"/enter",
-	"/authorize",
 }
 
 const assetPath = "/assets/{path...}"

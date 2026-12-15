@@ -58,30 +58,14 @@ export const resources = {
         entryFailed:
           "Could not sign in to GuildBotics. Check that the server is running, then retry.",
         guide: {
-          title: "Open GuildBotics from the server machine",
-          run: "Run this on the machine the GuildBotics server runs on. It opens GuildBotics in that machine's browser.",
-          remote:
-            "If this browser is on another machine, run this in a terminal on the browser's machine (<server> is the server machine's SSH host), then paste the printed link into this browser's address bar:",
+          title: "Open GuildBotics",
+          run: "On the Hub or a machine with the owner role, run this command.",
+          remote: "On a new machine, join the Hub and request the owner role.",
           expired: "This link has already been used or has expired. Get a new one.",
         },
         unreachable: {
           title: "Cannot reach GuildBotics",
           body: "The GuildBotics server does not answer. Check that it is running, then retry. What is on the screen stays as it is.",
-        },
-        authorize: {
-          pageTitle: "App authorization",
-          failed: "Could not authorize this app. Try again.",
-          title: "Allow {{client}} to use GuildBotics?",
-          runner:
-            "Allow this machine to execute CI jobs as a runner. It does not receive owner access.",
-          rights:
-            "{{client}} gets the same rights as you on this GuildBotics server. Allowing it again replaces the access it had.",
-          returns: "After you choose, you return to {{address}}.",
-          allow: "Allow",
-          deny: "Deny",
-          invalid: "This request from an app is not valid ({{fields}}). Start again from the app.",
-          enterFirst:
-            "To allow {{client}}, open the shared GuildBotics entry link in this browser first. Within 10 minutes, entering brings you back to this page.",
         },
       },
       systemAlerts: {
@@ -682,12 +666,6 @@ export const resources = {
           device: "This machine",
         },
         device: {
-          clientTitle: "Hub clients",
-          clientBody:
-            "Set up SSH forwarding first. On Windows, run guildbotics.exe install. On Linux or macOS, open a terminal in the download directory and run chmod +x guildbotics, then ./guildbotics install. If macOS blocks the first launch, verify that the file came from your Hub before choosing Open Anyway for guildbotics in System Settings → Privacy & Security. Then retry ./guildbotics install. Finally, run guildbotics connect.",
-          clientDownload: "Download for Windows x86_64",
-          macClientDownload: "Download for macOS (Apple Silicon)",
-          linuxClientDownload: "Download for Linux x86_64",
           title: "This machine",
           subtitle: "These settings belong to this machine rather than to a workspace.",
           git: {
@@ -1604,31 +1582,14 @@ export const resources = {
         entryFailed:
           "GuildBotics にサインインできませんでした。サーバーを確認してから、再試行してください。",
         guide: {
-          title: "サーバーのマシンから GuildBotics を開いてください",
-          run: "GuildBotics のサーバーが動くマシンで、次のコマンドを実行してください。そのマシンのブラウザで GuildBotics が開きます。",
-          remote:
-            "このブラウザが別のマシンにあるときは、ブラウザのあるマシンのターミナルで次のコマンドを実行し（<server> はサーバーのマシンの SSH のホスト）、表示されたリンクをこのブラウザのアドレスバーに貼り付けてください。",
+          title: "GuildBotics を開いてください",
+          run: "Hub またはオーナーのマシンで次のコマンドを実行してください。",
+          remote: "まだ接続していないマシンでは、join で参加し、オーナーの役割を申請してください。",
           expired: "このリンクは使用済みか、期限が切れています。新しいリンクを取得してください。",
         },
         unreachable: {
           title: "GuildBotics に接続できません",
           body: "GuildBotics のサーバーが応答しません。サーバーが動いていることを確かめてから再試行してください。画面の内容はそのまま残ります。",
-        },
-        authorize: {
-          pageTitle: "アプリの認可",
-          failed: "このアプリを認可できませんでした。もう一度お試しください。",
-          title: "{{client}} に GuildBotics の使用を許可しますか？",
-          runner:
-            "このマシンがランナーとして CI ジョブを実行することを許可します。オーナー権限は付与しません。",
-          rights:
-            "{{client}} は、この GuildBotics のサーバーであなたと同じ権限を持ちます。もう一度許可すると、それまでのアクセスは置き換わります。",
-          returns: "選ぶと {{address}} に戻ります。",
-          allow: "許可",
-          deny: "拒否",
-          invalid:
-            "アプリからの要求が正しくありません（{{fields}}）。アプリからやり直してください。",
-          enterFirst:
-            "{{client}} を許可するには、先にこのブラウザで共通の入口リンクを開いてください。10 分以内に開くと、このページに戻ります。",
         },
       },
       systemAlerts: {
@@ -1876,12 +1837,6 @@ export const resources = {
           device: "このマシン",
         },
         device: {
-          clientTitle: "Hub クライアント",
-          clientBody:
-            "先に SSH 転送を設定してください。Windows では guildbotics.exe install を実行します。Linux・macOS ではダウンロード先で chmod +x guildbotics、./guildbotics install の順に実行します。macOS が初回起動をブロックしたら、自分の Hub から取得したファイルと確認できた場合のみ、システム設定 → プライバシーとセキュリティで guildbotics の「このまま開く」を選び、./guildbotics install を再実行します。最後に guildbotics connect を実行してください。",
-          clientDownload: "Windows x86_64 版をダウンロード",
-          macClientDownload: "macOS（Apple Silicon）版をダウンロード",
-          linuxClientDownload: "Linux x86_64 版をダウンロード",
           title: "このマシン",
           subtitle: "ワークスペースではなく、このマシン自体に属する設定です。",
           git: {

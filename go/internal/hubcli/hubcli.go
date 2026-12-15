@@ -55,6 +55,8 @@ func runCLI(args []string, stdout, stderr io.Writer, keys keyProvider) int {
 	var err error
 	category, action, _ := strings.Cut(command, " ")
 	switch category {
+	case "machine":
+		err = entry.machine(ctx, action, options.Machine)
 	case "server":
 		return entry.server(ctx, action, options.Server)
 	case "workspace":

@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json/v2"
 	"errors"
 	"io"
@@ -21,7 +22,6 @@ import (
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/base/basetest"
 	"guildbotics/go/internal/environment"
-	"guildbotics/go/internal/loopbackauth"
 	"guildbotics/go/internal/server/api"
 	"guildbotics/go/internal/server/ops/auth"
 	"guildbotics/go/internal/server/ops/commands"
@@ -296,26 +296,18 @@ func (f *Fixture) RunService(t *testing.T) map[string]any {
 // CLI of another machine holds it.
 func (f *Fixture) AppToken(t *testing.T, client string) string {
 	t.Helper()
-	verifier := strings.Repeat("v", 43)
-	sum := sha256.Sum256([]byte(verifier))
-	const redirect = "http://127.0.0.1:54321/callback"
-	to, ok := f.Auth.Authorize(auth.Authorization{Client: client, RedirectURI: redirect, State: "s", CodeChallenge: loopbackauth.B64(sum[:])})
-	if !ok {
-		t.Fatal("consent refused")
-	}
-	u, err := base.ParseURL(to)
+	hash := sha256.Sum256([]byte(client))
+	key := base64.StdEncoding.EncodeToString(append([]byte("\x00\x00\x00\x0bssh-ed25519\x00\x00\x00\x20"), hash[:]...))
+	code, r, err := f.Auth.Apply(key, client)
 	if err != nil {
 		t.Fatal(err)
 	}
-	code := ""
-	for _, pair := range u.QueryPairs() {
-		if pair[0] == "code" {
-			code = pair[1]
-		}
+	if err := f.Auth.Decide(code, []auth.Role{auth.Member}); err != nil {
+		t.Fatal(err)
 	}
-	issued, ok, err := f.Auth.AppToken(auth.Exchange{Code: code, RedirectURI: redirect, CodeVerifier: verifier})
-	if err != nil || !ok {
-		t.Fatalf("app token: %v", err)
+	_, token, err := f.Auth.Redeem(<-r)
+	if err != nil {
+		t.Fatal(err)
 	}
-	return issued.Token
+	return token
 }

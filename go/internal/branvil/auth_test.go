@@ -92,3 +92,5 @@ func TestTokensParseAndVerify(t *testing.T) {
 		t.Errorf("stored %+v, %v", stored, err)
 	}
 }
+func (ownerHost) MachineAllowed(string, bool) bool  { return false }
+func (ownerHost) MachineRunners() map[string]string { return nil }

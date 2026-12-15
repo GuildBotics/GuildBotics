@@ -296,7 +296,7 @@ test("follows the first setup, saves the workspace, and opens Service", async ({
   }
 });
 
-test("one entry opens both screens, APIs and the consent page", async ({ page, context }) => {
+test("one entry opens both screens and the machine settings API", async ({ page, context }) => {
   await expect.poll(async () => (await page.request.get("/api/v1/session")).status()).toBe(200);
   const gb = await (await page.request.get("/-/guildbotics/api/session")).json();
   const bv = await (await page.request.get("/api/v1/session")).json();
@@ -321,44 +321,10 @@ test("one entry opens both screens, APIs and the consent page", async ({ page, c
   await expect(page).toHaveURL(/\/(?:members|setup)$/);
   await page.goto("/workspaces/shared-session/task-flow");
   await expect(page.getByRole("heading", { name: /^(Task flow|タスクフロー)$/ })).toBeVisible();
-  const query = new URLSearchParams({
-    client: "test-app",
-    redirect_uri: "http://127.0.0.1:12345/callback",
-    state: "fixture",
-    code_challenge: "a".repeat(43),
-    code_challenge_method: "S256",
-  });
-  await page.goto(`/authorize?${query}`);
-  await expect(page.getByRole("button", { name: /^(Allow|許可する|許可)$/ })).toBeVisible();
+  expect((await page.request.get("/-/guildbotics/api/machines")).status()).toBe(200);
   await page.goto("/");
   expect((await page.request.get("/-/guildbotics/api/session")).status()).toBe(200);
   expect(
     (await page.request.post("/api/v1/session", { data: { code: "old-code" } })).status(),
   ).toBe(405);
-});
-
-test("unsigned consent resumes through the common entry", async ({ page, context }) => {
-  const query = new URLSearchParams({
-    client: "test-app",
-    redirect_uri: "http://127.0.0.1:12345/callback",
-    state: "fixture",
-    code_challenge: "a".repeat(43),
-    code_challenge_method: "S256",
-  });
-  const path = "/authorize";
-  await context.clearCookies();
-  await page.goto(`${path}?${query}`);
-  await expect(page.getByRole("button", { name: /^(Allow|許可する|許可)$/ })).toHaveCount(0);
-  await expect
-    .poll(() => page.evaluate(() => localStorage.getItem("guildbotics.entryReturn")))
-    .not.toBeNull();
-  const response = await ownerApi(readStackContext("setup"), "/session/links", {
-    method: "POST",
-    body: JSON.stringify({ next: "/" }),
-  });
-  const { url } = await response.json();
-  await page.goto(url);
-  await expect(page).toHaveURL(new RegExp(path.replaceAll("/", "\\/") + "\\?"));
-  await expect(page.getByRole("button", { name: /^(Allow|許可する|許可)$/ })).toBeVisible();
-  expect(await page.evaluate(() => localStorage.getItem("guildbotics.entryReturn"))).toBeNull();
 });

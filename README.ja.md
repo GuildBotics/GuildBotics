@@ -44,15 +44,19 @@ Hub を常駐させて自動で更新させる場合は、下の方法で clone 
 
 ## 他のマシンから使う
 
-1. そのマシンの公開鍵（`ssh-keygen -t ed25519` で作れます）を Hub の `~/.ssh/authorized_keys` に加えます。
-2. 一度 `ssh <Hub>` で接続し、Hub で `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` が示す指紋と比べてからホスト鍵を受け入れます。
-3. このリポジトリの `scripts/hub-forward.sh`（macOS・Linux）か `scripts/hub-forward.ps1`（Windows）を取得し、ポートの転送を常駐させます。
-   - `sh hub-forward.sh install --hub <Hub> --port 7878`。Linux で ssh-agent 経由の鍵を使う場合は `--agent-socket <エージェントのソケットの固定の絶対パス>` を付けます。
-   - `powershell -ExecutionPolicy Bypass -File hub-forward.ps1 -Action install -Hub <Hub> -Port 7878`
-4. `ssh <Hub> '~/.guildbotics/bin/guildbotics open --print'` が表示するリンクをブラウザで開きます。
-5. CLI を使う場合は、**設定 → このマシン**からクライアントをダウンロードして `install` を実行し、`guildbotics connect` を実行してブラウザで許可します。クライアントは Hub の版へ自動で更新されます。
-   Apple Silicon の Mac では **macOS（Apple Silicon）版**を選び、ダウンロード先で `chmod +x guildbotics`、`./guildbotics install` の順に実行します。macOS が初回の起動をブロックした場合は、`guildbotics` が自分の Hub からダウンロードしたファイルであることを確認してください。確認できた場合のみ、**システム設定 → プライバシーとセキュリティ**で `guildbotics` の「このまま開く」を選び、`./guildbotics install` を再実行します。接続前に `~/.local/bin` が PATH に含まれていることを確認してください。member の CLI と `install` が登録する Git ヘルパーは、`/usr/bin/security` を通じて macOS のキーチェーンを使います。
-6. Windows・Linux で CI のランナーにする場合は `guildbotics runner join` を実行し、ブラウザでランナーを承認します。
+| 役割 | できること | 付けるマシン |
+|---|---|---|
+| オーナー | GuildBotics の画面を操作できる | ふだん画面を使うマシン |
+| メンバー | 対話モードでエージェントを呼び出せる | Claude Code や Codex などを動かすマシン |
+| ランナー | 隔離環境（メンバーの run と CI）を動かせる | Windows または Linux の実行用マシン |
+| バックアップ（今後対応） | Hub のデータの退避を受け取って写せる | Hub の写しを置くマシン |
+
+1. Hub で管理者が一度だけ `sudo sh scripts/hub-server.sh forward-setup` を実行し、`sudo sh scripts/hub-server.sh forward-status` で確認します。オーナーが Hub を再起動し、**設定 → 接続するマシン**でホスト鍵の指紋と参加コマンドを確認します。
+2. 接続する側で同じリリースのスクリプトを使い、`sh scripts/hub-forward.sh join --hub HOST`（Windows は `powershell -File scripts/hub-forward.ps1 -Action join -Hub HOST`）を実行します。SSH の指紋が一致することを確かめてから許可します。転送専用の鍵が作られます。
+3. 両方に表示されたマシン名と承認コードを照合して、役割を選び承認します。画面を開けないときは Hub 上で `guildbotics machine list` を確認し、例えば `guildbotics machine approve CODE --member` を実行します。**対話モードのエージェントを動かすマシンにはオーナーを付けないでください。** エージェントがオーナーとして動けてしまいます。
+4. クライアントと必要なランナーが入り、オーナーなら画面が開きます。役割の変更は再度 `join`、転送の確認は `status`、手放すときは `leave` を実行します。紛失時は Hub で切り離し、見つかったら `leave` の後に参加し直します。通常の Git は読み取り専用です。push には member git を使います。
+
+`server hub-data restore` 後は接続が止まります。Hub 上で `guildbotics machine list` を実行し、退避時刻と最終接続時刻を見比べます。紛失したものや確認できないものは `guildbotics machine disconnect ID` で切り離し、確認できたものだけ `guildbotics machine resume ID` で再開します。画面には `guildbotics open` で入り直します。SSH のホスト鍵が変わったら `join` をやり直し、Hub で新しい指紋を照合してください。停止した Hub の export/import では最新の承認状態を引き継ぎます。
 
 ## AI CLI に頼む
 

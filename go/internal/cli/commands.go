@@ -17,7 +17,8 @@ type Commands struct {
 		Args    []string `arg:"" optional:"" sep:"none"`
 	} `cmd:""`
 	Version struct{} `cmd:""`
-	Connect struct{} `cmd:""`
+	Enroll  struct{} `cmd:"" hidden:""`
+	Leave   struct{} `cmd:"" hidden:""`
 	Open    struct {
 		Print bool
 	} `cmd:""`
@@ -26,16 +27,13 @@ type Commands struct {
 
 // RunnerArgs describes both direct runner options and its subcommands.
 type RunnerArgs struct {
-	WorkDir  string
-	URL      string `name:"url"`
-	Token    string
-	Config   string
-	DataDir  string
-	Serve    *struct{} `cmd:"" default:"1" hidden:""`
-	Join     *struct{} `cmd:""`
-	Register *struct {
-		Name string `arg:""`
-	} `cmd:""`
+	WorkDir string
+	URL     string `name:"url"`
+	Token   string
+	Config  string
+	DataDir string
+	Serve   *struct{} `cmd:"" default:"1" hidden:""`
+
 	Pull *struct {
 		Image string `arg:""`
 	} `cmd:""`

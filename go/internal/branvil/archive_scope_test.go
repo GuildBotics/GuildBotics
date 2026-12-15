@@ -142,6 +142,7 @@ func TestEveryChangeRouteOfAnArchivedRepositoryIsRefusedAndWritesNothing(t *test
 	// The database as it is with the service stopped, once a start has
 	// written what a start writes.
 	w.Restart()
+	push := w.FixtureToken("mira", "push")
 	w.Stop()
 	before := archiveTables(t, w.Data)
 	w.Restart()
@@ -180,7 +181,7 @@ func TestEveryChangeRouteOfAnArchivedRepositoryIsRefusedAndWritesNothing(t *test
 	}
 	w.Git("commit", "--allow-empty", "-qm", "late")
 	remote := w.URL + "/git/" + branviltest.Repo + ".git"
-	out, err := branviltest.GitHTTP(t, w.Work, "mira", w.Mira, "push", remote, "HEAD:refs/heads/late")
+	out, err := branviltest.GitHTTP(t, w.Work, "mira", push, "push", remote, "HEAD:refs/heads/late")
 	if err == nil || !strings.Contains(out, "Repository "+branviltest.Repo+" is archived") {
 		t.Errorf("push to an archived repository: %v %s", err, out)
 	}

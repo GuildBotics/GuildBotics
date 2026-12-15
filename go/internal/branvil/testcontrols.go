@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"guildbotics/go/internal/branvil/store"
+	"guildbotics/go/internal/loopbackauth"
 	"guildbotics/go/internal/runner/ci"
 )
 
@@ -88,4 +89,21 @@ func (a *App) FixtureMerge(ctx context.Context, repo string, number uint64, head
 	}
 	_, err = a.mergePull(ctx, repository.ID, number, mergeInput{Head: head, Base: base}, false)
 	return err
+}
+
+// FixtureToken seeds credentials for protected branch setup and runner tests.
+// Only in-process test fixtures and the test server's stdin reach it.
+func (a *App) FixtureToken(name, scope, id, secret string) error {
+	return a.Store.Write(func(w *store.Writer) error {
+		m, err := memberByName(&w.Reader, name)
+		if err != nil {
+			return err
+		}
+		prefix := gitWriteScope
+		if scope == "runner" {
+			prefix = runnerScope
+		}
+		t := &Token{ID: "tok_" + prefix + id, Member: fold(m.Name), Label: "fixture", Hash: loopbackauth.Digest(secret), CreatedAt: now()}
+		return putIndexed(w, store.Tokens, idKey(t.ID), nil, t, tokenIndex(t))
+	})
 }

@@ -14,12 +14,14 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/branvil"
 	"guildbotics/go/internal/config"
 	"guildbotics/go/internal/observability"
 	"guildbotics/go/internal/protocol"
+	"guildbotics/go/internal/server/ops/auth"
 	"guildbotics/go/internal/workspace"
 )
 
@@ -153,6 +155,13 @@ func (e cliEntry) backup(ctx context.Context, data, to string, excludeCI bool) e
 	if err != nil {
 		return err
 	}
+	port, err := protocol.ParsePort(os.Getenv(protocol.PortEnv), e.language)
+	if err != nil {
+		return err
+	}
+	if err := auth.BackupRegistrations(data, dest, port, time.Now()); err != nil {
+		return err
+	}
 	if err := branvil.RequestBackup(ctx, hub, token, filepath.Join(dest, backupCodeHost), excludeCI); err != nil {
 		return err
 	}
@@ -183,6 +192,13 @@ func (e cliEntry) restore(ctx context.Context, from, to string) error {
 		return err
 	}
 	defer os.RemoveAll(stage)
+	port, err := protocol.ParsePort(os.Getenv(protocol.PortEnv), e.language)
+	if err != nil {
+		return err
+	}
+	if err := auth.RestoreRegistrations(from, stage, port); err != nil {
+		return err
+	}
 	files := make([]string, len(roots.Files))
 	for i, source := range roots.Files {
 		files[i] = filepath.Join(stage, strconv.Itoa(i))

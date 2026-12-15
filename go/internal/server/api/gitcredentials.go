@@ -59,7 +59,12 @@ func (a *API) gitCredentials(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer lock.Release()
-	credential, err := app.OwnerGitCredential(request.Origin, request.DeviceID, request.DisplayName)
+	generation, ok := a.auth.RequestGeneration(r.Header)
+	if !ok {
+		fail(w, r, http.StatusUnauthorized, "unauthorized", nil)
+		return
+	}
+	credential, err := app.MachineGitCredential(request.Origin, request.DeviceID, request.DisplayName, generation)
 	if service, ok := errors.AsType[*base.ServiceError](err); ok {
 		var params []string
 		for k, v := range service.Args() {

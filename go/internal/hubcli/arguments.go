@@ -11,6 +11,7 @@ import (
 )
 
 type hubArguments struct {
+	Machine      machineArguments `cmd:""`
 	cli.Commands `embed:""`
 	Environment  environmentArguments `cmd:""`
 	Server       serverArguments      `cmd:""`

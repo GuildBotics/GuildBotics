@@ -96,3 +96,23 @@ type MemberRuns struct {
 	Hub     *memberruns.Hub
 	Machine memberruns.Machine
 }
+
+func (b branvilOwner) MachineAllowed(generation string, runner bool) bool {
+	if runner {
+		return b.auth.Allows(generation, auth.Runner)
+	}
+	return b.auth.Allows(generation, auth.Member, auth.Owner)
+}
+
+func (b branvilOwner) MachineRunners() map[string]string {
+	machines, _ := b.auth.Machines()
+	runners := map[string]string{}
+	for _, m := range machines {
+		for _, role := range m.Roles {
+			if role == auth.Runner && m.PausedAt == "" {
+				runners["runner-"+m.ID[:32]] = m.Name
+			}
+		}
+	}
+	return runners
+}

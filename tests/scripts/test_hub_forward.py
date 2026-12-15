@@ -24,7 +24,7 @@ root = Path(os.environ['HF_ROOT'])
 with (root / 'calls').open('a', encoding='utf-8') as f:
     f.write(json.dumps([name, *args]) + '\\n')
 if name == 'uname':
-    print(os.environ['HF_OS'])
+    print(('arm64' if os.environ['HF_OS']=='Darwin' else 'x86_64') if args==['-m'] else os.environ['HF_OS'])
 elif name == 'id':
     print('1234')
 elif name == 'launchctl':
@@ -35,8 +35,24 @@ elif name == 'launchctl':
         loaded.unlink()
     if args[0] == 'bootstrap':
         loaded.touch()
-elif name == 'ssh':
-    sys.exit(0)
+elif name == 'ssh' and os.environ.get('HF_DETACHED'):
+    sys.exit(255)
+elif name == 'ssh-keygen':
+    Path(args[-1]).touch()
+elif name == 'ssh' and args[-1].startswith('join '):
+    path = next(v for v in args if v.startswith('UserKnownHostsFile='))
+    Path(path.split('=',1)[1].strip('"')).touch()
+    outcome = os.environ.get('HF_JOIN')
+    if outcome in ('refused', 'offline'):
+        print('Permission denied' if outcome == 'refused' else 'Connection refused', file=sys.stderr)
+        sys.exit(255)
+    print('ABCD-EFGH')
+    if outcome == 'pending':
+        sys.exit(0)
+    print('x'*43)
+elif name == 'curl':
+    assert 'x'*43 in sys.stdin.read()
+    Path(args[-1]).write_text('#!/bin/sh\\nread code && test "$1" = enroll && test "${#code}" = 43\\n')
 if os.environ.get('HF_FAIL') == name + ' ' + ' '.join(args):
     sys.exit(7)
 """
@@ -59,7 +75,15 @@ class Installer:
             "HF_OS": os_name,
             "SSH_AUTH_SOCK": "/must/not/inherit",
         }
-        for name in ("launchctl", "systemctl", "ssh", "uname", "id"):
+        for name in (
+            "launchctl",
+            "systemctl",
+            "ssh",
+            "ssh-keygen",
+            "curl",
+            "uname",
+            "id",
+        ):
             path = self.tools / name
             path.write_text(f"#!{sys.executable}\n{STUB}", encoding="utf-8")
             path.chmod(0o755)
@@ -117,115 +141,41 @@ def installer(tmp_path, request):
     return Installer(tmp_path, request.param)
 
 
-def test_install_update_and_remove(installer):
-    installer.run(
-        "install",
-        "--hub",
-        "user@hub-alias",
-        "--port",
-        "12345",
-        "--port",
-        "23456",
-        "--port",
-        "12345",
-    )
+def test_join_update_and_leave(installer):
+    join = ("join", "--hub", "hub", "--port", "12345")
+    installer.run(*join)
     args = installer.ssh_args()
     assert args[0] == str(installer.tools / "ssh")
-    assert args[-2:] == ["--", "user@hub-alias"]
-    assert args.count("-N") == 1
+    assert args[-4:] == ["-L", "127.0.0.1:12345:127.0.0.1:12345", "--", "gbf12345@hub"]
     for option in (
-        "ExitOnForwardFailure=yes",
-        "ServerAliveInterval=15",
-        "ServerAliveCountMax=3",
+        "-N",
+        "IdentitiesOnly=yes",
+        "IdentityAgent=none",
         "BatchMode=yes",
         "StrictHostKeyChecking=yes",
-        "ControlMaster=no",
-        "ControlPath=none",
+        "ExitOnForwardFailure=yes",
     ):
-        assert args[args.index(option) - 1] == "-o"
-    forwards = [args[i + 1] for i, arg in enumerate(args) if arg == "-L"]
-    assert forwards == [
-        "127.0.0.1:12345:127.0.0.1:12345",
-        "127.0.0.1:23456:127.0.0.1:23456",
-    ]
-    if installer.os_name == "Linux":
-        definition = installer.definition()
-        assert definition["Restart"] == "always"
-        assert definition["RestartSec"] == "15"
-        assert definition["StartLimitIntervalSec"] == "0"
-        assert definition["Environment"] == '"SSH_AUTH_SOCK="'
-        assert "IdentityAgent=none" in args
-        assert installer.calls[-3:] == [
-            ["systemctl", "--user", "daemon-reload"],
-            ["systemctl", "--user", "enable", "hub-forward.service"],
-            ["systemctl", "--user", "restart", "hub-forward.service"],
-        ]
-    else:
-        definition = installer.definition()
-        assert definition["KeepAlive"] is True
-        assert definition["RunAtLoad"] is True
-        assert definition["ThrottleInterval"] == 15
-        assert definition["StandardErrorPath"] == str(
-            installer.home / "Library/Logs/hub-forward.log"
-        )
-        assert installer.calls[-2:] == [
-            ["launchctl", "enable", "gui/1234/local.hub-forward"],
-            ["launchctl", "bootstrap", "gui/1234", str(installer.service)],
-        ]
-    subprocess.run(args, env=installer.env, check=True, timeout=10)
-    assert installer.calls[-1] == ["ssh", *args[1:]]
+        assert option in args
+    assert args[args.index("-F") + 1] == "/dev/null"
+    key = Path(args[args.index("-i") + 1])
+    assert key.is_file()
     original = installer.service.read_bytes()
-    installer.run(
-        "install", "--hub", "user@hub-alias", "--port", "12345", "--port", "23456"
-    )
+    installer.run(*join)
     assert installer.service.read_bytes() == original
-    installer.run("install", "--hub", "next-hub", "--port", "34567")
-    assert installer.ssh_args()[-4:] == [
-        "-L",
-        "127.0.0.1:34567:127.0.0.1:34567",
-        "--",
-        "next-hub",
-    ]
-    assert "23456" not in installer.service.read_text()
-    if installer.os_name == "Darwin":
-        assert ["launchctl", "bootout", "gui/1234/local.hub-forward"] in installer.calls
+    assert not any(c[0] == "ssh-keygen" for c in installer.calls)
     installer.run("status")
-    assert installer.calls[-1] == (
-        ["launchctl", "print", "gui/1234/local.hub-forward"]
-        if installer.os_name == "Darwin"
-        else ["systemctl", "--user", "status", "hub-forward.service"]
-    )
-    installer.run("uninstall")
-    assert not installer.service.exists()
-    if installer.os_name == "Linux":
-        assert installer.calls[-2:] == [
-            ["systemctl", "--user", "disable", "--now", "hub-forward.service"],
-            ["systemctl", "--user", "daemon-reload"],
-        ]
-    installer.run("uninstall")
+    installer.env["HF_DETACHED"] = "1"
+    installer.run("leave")
+    assert not key.exists() and not installer.service.exists()
+    assert any(c[0] == "ssh" and c[-1] == "leave" for c in installer.calls)
+    installer.run("leave")
     assert not (installer.home / ".ssh").exists()
-
-
-def test_agent_socket_is_explicit_and_replaced(tmp_path):
-    installer = Installer(tmp_path, "Linux")
-    socket = str(installer.home / 'agent " % socket')
-    installer.run("install", "--hub", "hub", "--port", "1", "--agent-socket", socket)
-    definition = installer.definition()
-    assert (
-        definition["Environment"]
-        == '"SSH_AUTH_SOCK=' + socket.replace('"', '\\"').replace("%", "%%") + '"'
-    )
-    assert "IdentityAgent=SSH_AUTH_SOCK" in installer.ssh_args()
-    installer.run("install", "--hub", "hub", "--port", "65535")
-    assert installer.definition()["Environment"] == '"SSH_AUTH_SOCK="'
-    assert "IdentityAgent=none" in installer.ssh_args()
 
 
 @pytest.mark.parametrize(
     "args",
     [
         [],
-        ["--hub", "hub"],
         ["--port", "12345"],
         ["--hub", "-oProxyCommand=evil", "--port", "12345"],
         ["--hub", "hub; touch bad", "--port", "12345"],
@@ -242,9 +192,9 @@ def test_agent_socket_is_explicit_and_replaced(tmp_path):
     ],
 )
 def test_rejects_invalid_input_without_changing_service(installer, args):
-    installer.run("install", "--hub", "hub", "--port", "10000")
+    installer.run("join", "--hub", "hub", "--port", "10000")
     before = installer.service.read_bytes()
-    installer.run("install", *args, ok=False)
+    installer.run("join", *args, ok=False)
     assert installer.service.read_bytes() == before
     assert not any(
         call[0] in ("systemctl", "launchctl", "ssh") for call in installer.calls
@@ -252,21 +202,13 @@ def test_rejects_invalid_input_without_changing_service(installer, args):
 
 
 def test_command_failure_is_visible(installer):
-    installer.run("install", "--hub", "hub", "--port", "12345")
+    installer.run("join", "--hub", "hub", "--port", "12345")
     installer.env["HF_FAIL"] = (
         "launchctl bootout gui/1234/local.hub-forward"
         if installer.os_name == "Darwin"
         else "systemctl --user restart hub-forward.service"
     )
-    installer.run("install", "--hub", "hub", "--port", "12345", ok=False)
-
-
-def test_script_has_no_application_specific_defaults():
-    for extension in ("sh", "ps1"):
-        text = SCRIPT.with_suffix(f".{extension}").read_text().lower()
-        assert "guildbotics" not in text
-        assert "branvil" not in text
-        assert "7878" not in text
+    installer.run("join", "--hub", "hub", "--port", "12345", ok=False)
 
 
 def test_systemd_accepts_generated_definition(tmp_path):
@@ -274,7 +216,7 @@ def test_systemd_accepts_generated_definition(tmp_path):
     if not analyzer:
         pytest.skip("systemd-analyze is not installed")
     installer = Installer(tmp_path, "Linux")
-    installer.run("install", "--hub", "hub", "--port", "12345")
+    installer.run("join", "--hub", "hub", "--port", "12345")
     result = subprocess.run(
         [analyzer, "verify", str(installer.service)],
         text=True,
@@ -283,3 +225,89 @@ def test_systemd_accepts_generated_definition(tmp_path):
         check=False,
     )
     assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize("os_name", ["Darwin", "Linux"])
+def test_hub_setup_and_copy(tmp_path, os_name):
+    tools = tmp_path / "bin"
+    tools.mkdir()
+    env = {
+        "HOME": str(tmp_path),
+        "PATH": f"{tools}:/usr/bin:/bin",
+        "OS_NAME": os_name,
+        "ROOT": str(tmp_path),
+    }
+    # Relocate the privileged installation and replace its OS commands.
+    script = tmp_path / "setup"
+    source = SCRIPT.with_name("hub-accept.sh").read_text()
+    script.write_text(
+        source.replace("/etc/", str(tmp_path) + "/etc/").replace(
+            "/usr/bin/curl", str(tools / "curl")
+        )
+    )
+    for command in (
+        "uname",
+        "id",
+        "dscl",
+        "dseditgroup",
+        "useradd",
+        "sshd",
+        "systemctl",
+        "launchctl",
+        "chown",
+        "curl",
+    ):
+        stub = tools / command
+        stub.write_text("""#!/bin/sh
+echo "${0##*/} $*" >> "$ROOT/calls"
+case "${0##*/}" in
+ uname) echo "$OS_NAME";;
+ id) if [ "$1" = -u ]; then echo 0; else test -e "$ROOT/$1"; fi;;
+ useradd) touch "$ROOT/gbf$GUILDBOTICS_SERVER_PORT";;
+ dscl) if [ "$2" = -create ]; then touch "$ROOT/gbf$GUILDBOTICS_SERVER_PORT"; fi;;
+ sshd) if [ "$1" = -T ]; then sed 's/^ *//' "$ROOT/etc/ssh/sshd_config.d/00-guildbotics-$GUILDBOTICS_SERVER_PORT.conf"; fi;;
+ curl) cat >/dev/null; exit 7;;
+esac
+""")
+        stub.chmod(0o755)
+    for port in ("7878", "8787"):
+        env["GUILDBOTICS_SERVER_PORT"] = port
+        for action in ("forward-setup", "forward-setup", "forward-status"):
+            subprocess.run(["sh", str(script), action], env=env, check=True, timeout=10)
+        conf = (
+            tmp_path / f"etc/ssh/sshd_config.d/00-guildbotics-{port}.conf"
+        ).read_text()
+        assert f"Match User gbf{port}\n" in conf
+        assert f"PermitOpen 127.0.0.1:{port}\n" in conf
+        keys = tmp_path / f"etc/guildbotics-forward/{port}/keys"
+        response = subprocess.run(
+            [str(keys), "a" * 68], env=env, capture_output=True, check=False, timeout=10
+        )
+        assert response.returncode and not response.stdout
+        assert (
+            f":{1024 + (int(port) + 32000) % 64512}/keys"
+            in (tmp_path / "calls").read_text()
+        )
+    calls = (tmp_path / "calls").read_text()
+    assert calls.count(
+        "launchctl kickstart" if os_name == "Darwin" else "systemctl reload"
+    ) == len(("7878", "8787"))
+    assert ("PrimaryGroupID -2" if os_name == "Darwin" else "useradd --system") in calls
+
+
+@pytest.mark.parametrize(
+    ("outcome", "message"),
+    [
+        ("pending", "Approval expired or refused"),
+        ("refused", "Key refused"),
+        ("offline", "Hub unreachable"),
+    ],
+)
+def test_join_failure_before_and_after_code(installer, outcome, message):
+    installer.env["HF_JOIN"] = outcome
+    result = installer.run("join", "--hub", "studio", ok=False)
+    assert message in result.stderr
+    assert ("Approval: ABCD-EFGH" in result.stderr) == (outcome == "pending")
+    assert ("Hub unreachable" in result.stderr) == (outcome == "offline")
+    assert not installer.service.exists()
+    assert not any(call[0] == "curl" for call in installer.calls)

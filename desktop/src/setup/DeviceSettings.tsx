@@ -50,38 +50,6 @@ export function DeviceSettings({
           badge={<ServerMachineBadge />}
           description={t("setup.device.subtitle")}
         />
-        <Card p="lg">
-          <Stack gap="sm">
-            <Header order={4} grow title={t("setup.device.clientTitle")} />
-            <Text size="sm">{t("setup.device.clientBody")}</Text>
-            <Group>
-              <Button
-                variant="default"
-                component="a"
-                href="/-/guildbotics/api/clients/x86_64-pc-windows-gnu/binary"
-                download="guildbotics.exe"
-              >
-                {t("setup.device.clientDownload")}
-              </Button>
-              <Button
-                variant="default"
-                component="a"
-                href="/-/guildbotics/api/clients/x86_64-unknown-linux-gnu/binary"
-                download="guildbotics"
-              >
-                {t("setup.device.linuxClientDownload")}
-              </Button>
-              <Button
-                variant="default"
-                component="a"
-                href="/-/guildbotics/api/clients/aarch64-apple-darwin/binary"
-                download="guildbotics"
-              >
-                {t("setup.device.macClientDownload")}
-              </Button>
-            </Group>
-          </Stack>
-        </Card>
         <RegisteredWorkspacesCard
           switching={switching}
           switchError={switchError}

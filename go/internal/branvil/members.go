@@ -283,8 +283,12 @@ func (a *App) issueMemberToken(c *caller, name string, input NewToken) (IssuedTo
 		return IssuedToken{}, errInvalid("The label %s is reserved for tokens GuildBotics issues itself.", input.Label)
 	}
 	return write(a.Store, func(w *store.Writer) (IssuedToken, error) {
-		if _, err := memberByName(&w.Reader, name); err != nil {
+		member, err := memberByName(&w.Reader, name)
+		if err != nil {
 			return IssuedToken{}, err
+		}
+		if member.Kind == MemberRunner {
+			return IssuedToken{}, errForbidden("Runner credentials require machine approval.")
 		}
 		if input.Replace {
 			if err := revokeAll(w, name, &input.Label); err != nil {
@@ -299,15 +303,12 @@ func (a *App) issueMemberToken(c *caller, name string, input NewToken) (IssuedTo
 	})
 }
 
-// JoinRunner is a new token of the runner on device, the member
-// `runner-<device>` created when missing, as the owner's consent to the
-// runner issues it; it revokes the runner's previous join tokens.
-func (a *App) JoinRunner(device string) (string, error) {
+func (a *App) MachineRunner(device, generation, display string) (string, error) {
 	name, label := "runner-"+device, "runner-join"
 	return write(a.Store, func(w *store.Writer) (string, error) {
 		m, err := memberByName(&w.Reader, name)
 		if err != nil && appError(err).Code == "not_found" {
-			m, err = InsertMember(w, NewMember{Name: name, Kind: MemberRunner})
+			m, err = InsertMember(w, NewMember{Name: name, Kind: MemberRunner, DisplayName: &display})
 		}
 		if err != nil {
 			return "", err
@@ -318,7 +319,7 @@ func (a *App) JoinRunner(device string) (string, error) {
 		if err := revokeAll(w, name, &label); err != nil {
 			return "", err
 		}
-		_, text, err := issueToken(w, name, label)
+		_, text, err := issueScopedToken(w, name, label, machineScope(runnerScope, generation))
 		return text, err
 	})
 }

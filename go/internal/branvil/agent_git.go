@@ -41,9 +41,15 @@ func (a *Agent) DefaultBranch(ctx context.Context, path string) (string, error) 
 	})
 }
 
+const deviceGitPrefix = "git:"
+const gitReadScope = "read-"
+
 // OwnerGitCredential rotates this device's own Git token for the embedded
 // service. Other devices keep their credentials.
 func (a *App) OwnerGitCredential(origin, deviceID, display string) (*base.GitCredential, error) {
+	return a.MachineGitCredential(origin, deviceID, display, "")
+}
+func (a *App) MachineGitCredential(origin, deviceID, display, generation string) (*base.GitCredential, error) {
 	if !strings.EqualFold(origin, strings.TrimRight(a.BaseURL, "/")) {
 		return nil, nil
 	}
@@ -60,7 +66,7 @@ func (a *App) OwnerGitCredential(origin, deviceID, display string) (*base.GitCre
 	default:
 	}
 	suffix := "(" + deviceID[len(deviceID)-8:] + ")"
-	label := "git:" + display + " " + suffix
+	label := deviceGitPrefix + display + " " + suffix
 	if err := checkText("label", label, 256); err != nil {
 		return nil, agentError(err, "members_issue_token")
 	}
@@ -74,13 +80,13 @@ func (a *App) OwnerGitCredential(origin, deviceID, display string) (*base.GitCre
 			return nil, err
 		}
 		for _, entry := range entries {
-			if entry.Member == fold(owner.Name) && strings.HasPrefix(entry.Label, "git:") && strings.HasSuffix(entry.Label, suffix) {
+			if entry.Member == fold(owner.Name) && strings.HasPrefix(entry.Label, deviceGitPrefix) && strings.HasSuffix(entry.Label, suffix) {
 				if err := revoke(w, &entry); err != nil {
 					return nil, err
 				}
 			}
 		}
-		_, value, err := issueToken(w, owner.Name, label)
+		_, value, err := issueScopedToken(w, owner.Name, label, machineScope(gitReadScope, generation))
 		if err != nil {
 			return nil, err
 		}

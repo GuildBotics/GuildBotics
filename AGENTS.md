@@ -22,7 +22,7 @@
 - チャットは発生時刻を時間窓、`position` を順序に使い、返信や外部書き込みの前に依頼元スレッドの新着を確かめる。接続できないサービスで見送った予定は消化せず、連続失敗に数えない。
 - 共有ファイルの更新は `go/internal/base/sharedwrites.go` の書き込み境界を通す（identityが先、共有lockが先）。設定の比較・書き込み・revisionは `go/internal/config/repository.go` だけで扱う。端末固有の `local/` は共有しない。
 - 秘密は暗号化ストアとOSキーチェーンに置き、平文のファイルへ逃がさない。壊れた索引を空として扱わない。共有記録に端末固有の値を入れず、マスクとサイズ制限は共通の処理で行う。診断の文脈を捨てるためにエラー全体を隠さない。実データや token の中身を見ない。
-- Branvilはloopbackだけで待ち受け、リモート接続はOSのOpenSSHの転送を使う。画面のテーマ・トークン・Mantineの版はdesktopとそろえ、共通部品は `desktop/src/ui/` に置く。
+- Branvilはloopbackだけで待ち受け、リモート接続はOSのOpenSSHの転送を使う。Hub への転送は専用の受け付け用ユーザーで、GuildBotics が許可した鍵だけに限る。マシンの役割は Hub が決め、オーナーの役割のないマシンにはオーナーの資格情報を置かない。画面のテーマ・トークン・Mantineの版はdesktopとそろえ、共通部品は `desktop/src/ui/` に置く。
 - メンバーの手順の正本は `guildbotics/templates/member/reference.md`。workflowの封筒、起動元ごとの情報、手順の本文を分け、複数のプロンプトが使う規則は共通の層に置く。
 
 ## 保存形式を変えるとき

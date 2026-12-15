@@ -138,6 +138,7 @@ func TestStartupRecordsPushWhenPostReceiveCrashes(t *testing.T) {
 	w.OpenPull("feature", []any{})
 	path := landPath(w, 1)
 	before := w.OK(path, w.Mira)
+	push := w.FixtureToken("mira", "push")
 	w.Stop()
 	url, wait := startCrashFixture(t, w, "post_receive_before_record")
 	if err := os.WriteFile(filepath.Join(w.Work, "f.txt"), []byte("one\ntwo\n"), 0o600); err != nil {
@@ -145,7 +146,7 @@ func TestStartupRecordsPushWhenPostReceiveCrashes(t *testing.T) {
 	}
 	w.Git("commit", "-qam", "unrecorded")
 	head := w.Git("rev-parse", "HEAD")
-	_, _ = branviltest.GitHTTP(t, w.Work, "mira", w.Mira, "push", "-q", url+"/git/acme/demo.git", "HEAD:refs/heads/feature")
+	_, _ = branviltest.GitHTTP(t, w.Work, "mira", push, "push", "-q", url+"/git/acme/demo.git", "HEAD:refs/heads/feature")
 	wait()
 	w.Restart()
 	after := w.OK(path, w.Mira)

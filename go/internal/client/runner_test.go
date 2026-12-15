@@ -21,7 +21,6 @@ func TestCredentialsAreRequiredOnlyForServingAndExplicitValuesWin(t *testing.T) 
 	for _, o := range []runner.Options{
 		{Token: "fixture"},
 		{Command: runner.Command{Kind: runner.Doctor}},
-		{Command: runner.Command{Kind: runner.Register, Name: "test-runner"}},
 		{Command: runner.Command{Kind: runner.Pull, Image: "test:latest"}},
 	} {
 		if err := resolveToken(&o, "ja", unneeded); err != nil {
@@ -36,7 +35,7 @@ func TestCredentialsAreRequiredOnlyForServingAndExplicitValuesWin(t *testing.T) 
 		o := runner.Options{}
 		err := resolveToken(&o, language, func() (string, bool, error) { return "", false, nil })
 		expected := base.T(language, "cli.server.runner_join_required")
-		if err == nil || err.Error() != expected || !strings.Contains(expected, "guildbotics runner join") || strings.Contains(expected, "cli.server.") {
+		if err == nil || err.Error() != expected || !strings.Contains(expected, "join") || strings.Contains(expected, "cli.server.") {
 			t.Fatalf("%s: %v", language, err)
 		}
 	}
@@ -68,7 +67,7 @@ func TestUnsupportedJoinExplainsThePlatformWithoutOpeningConsent(t *testing.T) {
 			return "", nil
 		},
 	}
-	if err := join(t.Context(), m, false, false); err == nil || !strings.Contains(err.Error(), "Windows x86_64") {
+	if err := join(t.Context(), m, false, false, ""); err == nil || !strings.Contains(err.Error(), "Windows x86_64") {
 		t.Fatal(err)
 	}
 	for _, language := range []string{"en", "ja"} {

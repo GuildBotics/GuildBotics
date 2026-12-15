@@ -3,6 +3,30 @@
 import ciMessages from "../../../../guildbotics/templates/locales/integrations/branvil/ci.json";
 
 export const en = {
+  "machines.title": "Connected machines",
+  "machines.check":
+    "Run join on the new machine and compare the host fingerprint and approval code.",
+  "machines.fingerprint": "Hub host key fingerprint",
+  "machines.pending": "Pending approval",
+  "machines.registered": "Registered machines",
+  "machines.none": "No machines here.",
+  "machines.owner": "Owner",
+  "machines.member": "Member",
+  "machines.runner": "Runner",
+  "machines.ownerHelp": "Use the GuildBotics screens",
+  "machines.memberHelp": "Call agents in interactive mode",
+  "machines.runnerHelp": "Run isolated environments for member runs and CI",
+  "machines.warning": "Agents on this machine can act as the owner.",
+  "machines.approve": "Approve",
+  "machines.reject": "Reject",
+  "machines.disconnect": "Disconnect",
+  "machines.resume": "Resume",
+  "machines.seen": "Last connection",
+  "machines.backup": "Backup taken at",
+  "machines.paused": "Disconnect any machines revoked since then before resuming access.",
+  "machines.confirm":
+    "Disconnecting {{name}} cannot be undone. Normally, run leave on the machine. Offline machines keep retrying until you run leave. Use leave to clean up local data and join to reconnect.",
+  "machines.rejoin": "Previous runners need to join again with the runner role.",
   "verification.verified": "verified",
   "verification.verifying": "verifying",
   "ticket.repair": "Repair",
@@ -584,6 +608,8 @@ export const en = {
   "member.kind.runner": "runner",
 
   "token.title": "Tokens",
+  "token.permissions":
+    "These tokens allow API access and Git fetch. They are not tied to a machine. Use guildbotics member git to push.",
   "token.none": "No tokens.",
   "token.unnamed": "Unnamed token",
   "token.label": "Label",
@@ -826,8 +852,6 @@ export const en = {
   "ci.settings.diagnosticOutput": "Diagnostic output",
   "ci.settings.editNetwork": "Repository CI settings",
   "ci.settings.editNetworkFor": "CI settings for {{repo}}",
-  "ci.settings.tokensHelp":
-    "Manage this runner’s tokens. Removing the runner also revokes its tokens.",
   "ci.settings.editRunner": "Edit {{name}}",
   "ci.settings.runnerConfiguration": "{{name}} settings",
   "ci.settings.ciSwitch": "CI",

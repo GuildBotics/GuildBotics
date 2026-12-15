@@ -44,15 +44,19 @@ To run the Hub as a user service and update it automatically, ask an AI CLI in t
 
 ## Use It from Another Machine
 
-1. Add the machine's public key (`ssh-keygen -t ed25519` creates one) to the Hub's `~/.ssh/authorized_keys`.
-2. Run `ssh <Hub>` once and accept the host key after comparing it with `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` on the Hub.
-3. Get `scripts/hub-forward.sh` (macOS, Linux) or `scripts/hub-forward.ps1` (Windows) from this repository and keep the port forwarded:
-   - `sh hub-forward.sh install --hub <Hub> --port 7878`; on Linux, to use a key through ssh-agent, add `--agent-socket <stable absolute path of the agent socket>`.
-   - `powershell -ExecutionPolicy Bypass -File hub-forward.ps1 -Action install -Hub <Hub> -Port 7878`
-4. Run `ssh <Hub> '~/.guildbotics/bin/guildbotics open --print'` and open the printed link in the browser.
-5. For the CLI, download the client in **Settings → This machine**, run its `install`, then `guildbotics connect` and approve in the browser. It updates itself to the Hub's build.
-   On an Apple Silicon Mac, choose **macOS (Apple Silicon)**. In the download directory, run `chmod +x guildbotics` and `./guildbotics install`. If macOS blocks the first launch, verify that you downloaded `guildbotics` from your own Hub. Only then go to **System Settings → Privacy & Security**, choose **Open Anyway** for `guildbotics`, and retry `./guildbotics install`. Make sure `~/.local/bin` is on your PATH before connecting. The client uses macOS Keychain through `/usr/bin/security` for the member CLI and the Git helper installed by `install`.
-6. To make a Windows or Linux machine a CI runner, run `guildbotics runner join` and approve the runner in the browser.
+| Role | Access | Choose for |
+|---|---|---|
+| Owner | Use the GuildBotics screens | Your everyday browser |
+| Member | Call agents in interactive mode | Claude Code, Codex and other interactive agents |
+| Runner | Run isolated environments for member runs and CI | A Windows or Linux worker |
+| Backup (planned) | Receive and copy Hub backups | A backup destination |
+
+1. On the Hub, an administrator runs `sudo sh scripts/hub-server.sh forward-setup` once, checks `sudo sh scripts/hub-server.sh forward-status`, then the owner restarts the Hub. In **Settings → Connected machines**, find the host key fingerprint and the join command.
+2. On the other machine, use the scripts from the same release. Run `sh scripts/hub-forward.sh join --hub HOST` or on Windows `powershell -File scripts/hub-forward.ps1 -Action join -Hub HOST`. Compare the SSH fingerprint before accepting. The script uses a dedicated key.
+3. Compare the machine name and approval code on both screens. Select roles and approve. Without a signed-in browser, use `guildbotics machine list` and, for example, `guildbotics machine approve CODE --member` on the Hub. **Keep Owner off interactive agent machines** because agents could act as the owner.
+4. Join installs the client and any runner service and opens the browser for owners. Repeat join to change roles. Use `status` to check forwarding and `leave` to retire a machine. For a lost machine, disconnect it on the Hub. If recovered, run leave before joining again. Ordinary Git credentials allow fetch only. Use member Git commands to push.
+
+After `server hub-data restore`, access stays paused. On the Hub, run `guildbotics machine list`. Compare the backup time with last connections, disconnect lost or unverified machines with `guildbotics machine disconnect ID`, then run `guildbotics machine resume ID` for each trusted machine. Sign in again with `guildbotics open`. If the SSH host key changed, repeat join and verify the new fingerprint on the Hub. A stopped Hub moved by export/import retains its current approvals.
 
 ## Ask an AI CLI
 

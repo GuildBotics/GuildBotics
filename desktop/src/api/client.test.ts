@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   ApiRequestError,
-  authorizeApp,
   enterSession,
   onConnectionLost,
   resumeSession,
@@ -210,24 +209,6 @@ describe("session", () => {
     await expect(getConfigStatus()).rejects.toBe(offline);
 
     expect(losses).toEqual(["signed_out", "unreachable"]);
-  });
-
-  it("allows a local app with the consent page's request", async () => {
-    const calls = queueFetch(jsonResponse({ redirect: "http://127.0.0.1:5000/cb?code=c" }));
-    const body = {
-      client: "GuildBotics CLI laptop",
-      redirect_uri: "http://127.0.0.1:5000/cb",
-      state: "s",
-      code_challenge: "c".repeat(43),
-    };
-
-    await expect(authorizeApp(body)).resolves.toEqual({
-      redirect: "http://127.0.0.1:5000/cb?code=c",
-    });
-    expect(calls[0].url).toBe("/-/guildbotics/api/apps/authorizations");
-    expect(calls[0].init.method).toBe("POST");
-    expect(calls[0].init.body).toBe(JSON.stringify(body));
-    expect(headerValue(calls[0].init, "X-GuildBotics-CSRF")).toBe("test-csrf");
   });
 });
 

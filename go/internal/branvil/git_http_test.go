@@ -65,7 +65,7 @@ func TestSmartHTTPCloneFetchAndPushRequireTheMembersToken(t *testing.T) {
 			t.Fatalf("%v: %v %s", args, err, out)
 		}
 	}
-	if out, err := branviltest.GitHTTP(t, work, "rowan", w.Rowan, "push", "-q", "origin", "feature"); err != nil {
+	if out, err := branviltest.GitHTTP(t, work, "rowan", w.FixtureToken("rowan", "push"), "push", "-q", "origin", "feature"); err != nil {
 		t.Fatalf("agent push: %v %s", err, out)
 	}
 	sha, err := branviltest.Git(t, work, "rev-parse", "HEAD")
@@ -87,15 +87,15 @@ func TestProtectedBranchesAndInternalRefsRefusePushes(t *testing.T) {
 	t.Parallel()
 	w := branviltest.NewWorld(t, nil)
 	remote := w.URL + "/git/acme/demo.git"
-	ownerToken := w.Want(201, "POST", "/members/alice/tokens", w.Owner, map[string]any{"label": "owner-git"}).S("token")
+	ownerToken := w.FixtureToken("alice", "push")
 	sha := w.PushChange("feature", "f.txt", "one\n")
 	w.Want(200, "PATCH", w.RepoPath(), w.Owner, map[string]any{"protected_branches": []string{"stable"}, "revision": 2})
 	for _, c := range []struct{ user, token, ref, reason string }{
 		{"alice", ownerToken, "+HEAD:main", "protected"},
 		{"alice", ownerToken, ":main", "protected"},
 		{"alice", ownerToken, "HEAD:refs/branvil/verified/" + sha, "hidden ref"},
-		{"rowan", w.Rowan, "HEAD:refs/pull/1/head", "branch or tag"},
-		{"rowan", w.Rowan, "HEAD:refs/heads/stable", "protected"},
+		{"rowan", w.FixtureToken("rowan", "push"), "HEAD:refs/pull/1/head", "branch or tag"},
+		{"rowan", w.FixtureToken("rowan", "push"), "HEAD:refs/heads/stable", "protected"},
 	} {
 		out, err := branviltest.GitHTTP(t, w.Work, c.user, c.token, "push", remote, c.ref)
 		if err == nil || !strings.Contains(out, c.reason) {
@@ -134,7 +134,7 @@ func TestSmartHTTPUsesServiceHooksAndOneSlotOfEachKind(t *testing.T) {
 		t.Fatal(err)
 	}
 	request.ContentLength = -1
-	request.SetBasicAuth("mira", w.Mira)
+	request.SetBasicAuth("mira", w.FixtureToken("mira", "push"))
 	if status, _ := w.Do(request); status != 413 {
 		t.Errorf("oversized chunked push: got %d", status)
 	}
@@ -240,4 +240,27 @@ func TestSourceGitStartErrors(t *testing.T) {
 	checkGitStart(t, w, req, "git pack-objects", func(ctx context.Context, action func()) context.Context {
 		return afterRefs{ctx, action}
 	})
+}
+
+func TestOnlyInternalGitCredentialsPush(t *testing.T) {
+	t.Parallel()
+	w := branviltest.NewWorld(t, nil)
+	remote := w.URL + "/git/acme/demo.git"
+	for _, name := range []string{"alice", "rowan"} {
+		generic := w.Want(201, "POST", "/members/"+name+"/tokens", w.Owner, map[string]any{"label": branvil.GitTokenLabel}).S("token")
+		if out, err := branviltest.GitHTTP(t, w.Work, name, generic, "push", remote, "HEAD:refs/heads/direct"); err == nil || !strings.Contains(out, "guildbotics member git") {
+			t.Fatalf("generic push: %v %s", err, out)
+		}
+	}
+	agent := w.Service.Agent(branviltest.WS, "rowan", "Rowan", map[string]string{"rowan": "Rowan"})
+	defer agent.Close()
+	c, err := agent.GitCredential(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out, err := branviltest.GitHTTP(t, w.Work, c.Username(), c.Password(), "push", remote, "HEAD:refs/heads/internal"); err != nil {
+		t.Fatalf("member git: %v %s", err, out)
+	}
+	w.Member(w.Owner, "builder", "runner")
+	w.Want(403, "POST", "/members/builder/tokens", w.Owner, map[string]any{"label": "runner-join"})
 }

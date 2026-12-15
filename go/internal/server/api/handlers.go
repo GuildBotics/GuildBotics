@@ -2,7 +2,6 @@ package api
 
 import (
 	"encoding/json/v2"
-	"errors"
 	"net/http"
 	"strings"
 	"sync/atomic"
@@ -148,7 +147,12 @@ func (a *API) entryLink(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, http.StatusUnprocessableEntity, "validation_error", nil)
 		return
 	}
-	reply(w, http.StatusCreated, a.auth.EntryLink(next))
+	link, ok := a.auth.MachineLink(r.Header, next)
+	if !ok {
+		deny(w, r, auth.Unauthorized)
+		return
+	}
+	reply(w, http.StatusCreated, link)
 }
 
 // startSession spends an entry code for the browser's session cookie.
@@ -184,61 +188,4 @@ func (a *API) session(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	reply(w, http.StatusOK, map[string]any{"csrf": csrf})
-}
-
-// authorizeApp is the owner's consent to an app: where the browser takes
-// the app's code.
-func (a *API) authorizeApp(w http.ResponseWriter, r *http.Request) {
-	var request auth.Authorization
-	if !decode(w, r, &request, json.RejectUnknownMembers(true)) {
-		return
-	}
-	redirect, ok := a.auth.Authorize(request)
-	if !ok {
-		fail(w, r, http.StatusBadRequest, "invalid", nil)
-		return
-	}
-	reply(w, http.StatusCreated, map[string]any{"redirect": redirect})
-}
-
-// appToken spends a consent's code for the app's token.
-func (a *API) appToken(w http.ResponseWriter, r *http.Request) {
-	var request auth.Exchange
-	if !decode(w, r, &request, json.RejectUnknownMembers(true)) {
-		return
-	}
-	issued, ok, err := a.auth.AppToken(request)
-	switch {
-	case err != nil:
-		a.log.Error("cannot save app token", "error", err)
-		fail(w, r, http.StatusInternalServerError, "internal_error", nil)
-	case !ok:
-		fail(w, r, http.StatusBadRequest, "invalid", nil)
-	case issued.Runner != "":
-		// The code host issues a runner's token, as its owner.
-		var host RunnerJoin
-		if handler := a.codeHostHandler.Load(); handler != nil {
-			host, _ = (*handler).(RunnerJoin)
-		}
-		token, err := "", errors.New("code host unavailable")
-		if host != nil {
-			token, err = host.JoinRunner(issued.Runner)
-		}
-		if err != nil {
-			a.log.Error("cannot issue the runner's token", "error", err)
-			fail(w, r, http.StatusInternalServerError, "internal_error", nil)
-			return
-		}
-		reply(w, http.StatusCreated, map[string]string{"token": token})
-	default:
-		reply(w, http.StatusCreated, issued)
-	}
-}
-
-// RunnerJoin is the embedded code host as the owner's consent to a runner
-// reaches it (*branvil.Service offers it).
-type RunnerJoin interface {
-	// JoinRunner is a new token of the runner on device; it revokes the
-	// runner's previous one.
-	JoinRunner(device string) (string, error)
 }
