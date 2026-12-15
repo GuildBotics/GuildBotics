@@ -143,17 +143,25 @@ func registryError(path string, err error) error {
 
 // Register remembers workspace in the machine's registry.
 func Register(data, workspace string) error {
+	_, err := Add(data, workspace)
+	return err
+}
+
+// Add is Register answering whether workspace was not registered before.
+func Add(data, workspace string) (bool, error) {
 	workspace, err := base.HostDirectory(workspace, true)
 	if err != nil {
-		return err
+		return false, err
 	}
+	added := false
 	_, err = updateRegistry(data, func(locations []string) ([]string, bool) {
 		if slices.Contains(locations, workspace) {
 			return locations, false
 		}
+		added = true
 		return append(locations, workspace), true
 	})
-	return err
+	return added && err == nil, err
 }
 
 // Unregister forgets workspace, named as it was registered, without

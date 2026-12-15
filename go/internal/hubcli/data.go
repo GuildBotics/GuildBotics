@@ -470,7 +470,7 @@ func (e cliEntry) restoreHub(ctx context.Context, data string, args restoration)
 	// A failure after the first record moves puts back what moved, so that
 	// nothing is left to clear before a retry.
 	var moved [][2]string
-	var registered []string
+	var registered, added []string
 	publish := func() error {
 		if err := createEmpty(host, "restore"); err != nil {
 			return err
@@ -499,8 +499,13 @@ func (e cliEntry) restoreHub(ctx context.Context, data string, args restoration)
 		for i, target := range targets {
 			// The identity's root is a workspace too when the code host runs there.
 			if i > 0 || slices.Contains(executed, target) {
-				if err := workspace.Register(data, target); err != nil {
+				// Registered before is not this restore's to forget.
+				fresh, err := workspace.Add(data, target)
+				if err != nil {
 					return err
+				}
+				if fresh {
+					added = append(added, target)
 				}
 				registered = append(registered, target)
 			}
@@ -511,7 +516,7 @@ func (e cliEntry) restoreHub(ctx context.Context, data string, args restoration)
 		return nil
 	}
 	if err := publish(); err != nil {
-		for _, target := range registered {
+		for _, target := range added {
 			_, _ = workspace.Unregister(data, target)
 		}
 		for i := len(moved) - 1; i >= 0; i-- {

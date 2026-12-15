@@ -273,6 +273,19 @@ func TestRestoreReceivedBackupStartsAHubElsewhere(t *testing.T) {
 		t.Fatal("machine registrations left after a failed restore")
 	}
 	must(os.Remove(registry))
+	// The put-back forgets only what this restore registered.
+	active := join(other.data, workspace.ActiveFile)
+	must(os.Mkdir(active, 0o700))
+	run(other, 1, restore...)
+	if roots, err := workspace.Registered(other.data); err != nil || len(roots) != 0 {
+		t.Fatal("registration left after a failed restore", roots, err)
+	}
+	must(workspace.Register(other.data, other.project))
+	run(other, 1, restore...)
+	if roots, err := workspace.Registered(other.data); err != nil || !slices.Equal(roots, []string{other.project}) {
+		t.Fatal("registration made before the restore was lost", roots, err)
+	}
+	must(os.Remove(active))
 	out = run(other, 0, restore...)
 	for _, want := range []string{"Set TEST_NAME again: guildbotics secrets --workspace " + other.project + " set TEST_NAME",
 		"Set the github account of owner again", "Set the webhook URL again", "guildbotics environment login", "guildbotics machine resume"} {
