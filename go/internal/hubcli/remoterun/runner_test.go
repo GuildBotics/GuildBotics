@@ -113,7 +113,7 @@ func startMachine(t *testing.T, enabled bool, digests map[string]string, images 
 		t.Fatal(err)
 	}
 	codeHostData := filepath.Join(root, "branvil")
-	limits := "[ci.runner_limits.fixture-runner]\nmember_runs_enabled = " + map[bool]string{true: "true", false: "false"}[enabled] + "\n"
+	limits := "[ci.runner_limits.runner-fixture]\nmember_runs_enabled = " + map[bool]string{true: "true", false: "false"}[enabled] + "\n"
 	write(t, branvil.Layout(codeHostData).ConfigFile(), limits)
 	if digests != nil {
 		// A workspace without a team, so that only its declaration is read.
@@ -133,7 +133,12 @@ func startMachine(t *testing.T, enabled bool, digests map[string]string, images 
 	if err != nil {
 		t.Fatal(err)
 	}
-	codeHost := server.Branvil(codeHostData, branviltest.GitPath(t), &branvil.MemoryVault{}, nil, nil)
+	var token string
+	codeHost := server.Branvil(codeHostData, branviltest.GitPath(t), &branvil.MemoryVault{}, nil, func(app *branvil.App) error {
+		var err error
+		token, err = app.MachineRunner("fixture", "", "runner-fixture")
+		return err
+	})
 	embedded, err := codeHost.Prepare(t.Context(), credentials, data, &server.MemberRuns{Hub: hub, Machine: memberruns.Machine{
 		Data: data, Package: packageDir(t), IdentityRoot: filepath.Join(root, "identity")}}, func() (map[string]string, error) { return map[string]string{}, nil })
 	if err != nil {
@@ -150,15 +155,7 @@ func startMachine(t *testing.T, enabled bool, digests map[string]string, images 
 		t.Fatal(err)
 	}
 	m := &machine{t: t, runner: filepath.Join(root, "runner"), base: served.URL, owner: strings.TrimSpace(string(owner))}
-	m.call(http.MethodPost, "/members", map[string]any{"name": "fixture-runner", "kind": "runner"}, http.StatusCreated)
-	var issued struct {
-		Token string `json:"token"`
-	}
-	if err := json.Unmarshal(m.call(http.MethodPost, "/members/fixture-runner/tokens", map[string]any{"label": "runner"},
-		http.StatusCreated), &issued); err != nil {
-		t.Fatal(err)
-	}
-	m.api = runner.NewAPI(served.URL, issued.Token, nil)
+	m.api = runner.NewAPI(served.URL, token, nil)
 	vmHome := filepath.Join(m.runner, "msb-home")
 	if err := os.MkdirAll(environment.SnapshotsDir(vmHome), 0o755); err != nil {
 		t.Fatal(err)
@@ -243,7 +240,7 @@ func (m *machine) row(shown func(row map[string]jsontext.Value) bool) map[string
 			m.t.Fatal(err)
 		}
 		for _, row := range view.Runner.Runners {
-			if string(row["name"]) == `"fixture-runner"` && shown(row) {
+			if string(row["name"]) == `"runner-fixture"` && shown(row) {
 				return row
 			}
 		}
@@ -437,7 +434,7 @@ func TestARunnerThatTakesNoMemberRunsPreparesNothing(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	m.call(http.MethodPut, "/admin/ci/runners/fixture-runner/member-runs", map[string]any{"enabled": true}, http.StatusOK)
+	m.call(http.MethodPut, "/admin/ci/runners/runner-fixture/member-runs", map[string]any{"enabled": true}, http.StatusOK)
 	// The next round is 20 seconds away; a report after the switch tells
 	// what the runner holds of the last one.
 	seen := string(m.row(func(map[string]jsontext.Value) bool { return true })["last_seen_at"])
