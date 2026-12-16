@@ -150,7 +150,10 @@ func serveUntil(t *testing.T, signal syscall.Signal) {
 	env := basetest.NewEnv(t)
 	root := filepath.Join(env.Home, "root")
 	env = env.With("GUILDBOTICS_HOME", root, protocol.PortEnv, strconv.Itoa(port), "LANG", "en_US.UTF-8")
+	runnerRoot := filepath.Join(root, "runner")
 	if signal == syscall.SIGTERM {
+		runnerRoot = t.TempDir()
+		writeFixture(t, filepath.Join(root, "data", "code-host", "config.toml"), "[runner]\ndata_dir = "+strconv.Quote(runnerRoot)+"\n", 0600)
 		old := filepath.Join(env.Home, "gone")
 		next := t.TempDir()
 		for _, dir := range []string{"identity", "data/code-host"} {
@@ -203,7 +206,7 @@ func serveUntil(t *testing.T, signal syscall.Signal) {
 		t.Fatal(err, stderr.String())
 	}
 	_ = response.Body.Close()
-	// The server runs the Hub's own CI runner, over the Hub's runtime home.
+	// The server runs the Hub's own CI runner, with its own runtime home.
 	type runner struct {
 		Name       string `json:"name"`
 		Connection string `json:"connection"`
@@ -236,7 +239,10 @@ func serveUntil(t *testing.T, signal syscall.Signal) {
 			t.Fatalf("the Hub's runner is not online: %+v %s", settings, stderr.String())
 		}
 	}
-	if want := filepath.Join(data, "msb"); settings.Executor.Home != want {
+	if _, err := os.Stat(filepath.Join(runnerRoot, "work", "runner.lock")); err != nil {
+		t.Fatal(err)
+	}
+	if want := filepath.Join(runnerRoot, "msb-home"); settings.Executor.Home != want {
 		t.Errorf("the Hub runner's runtime home is %q, not %q", settings.Executor.Home, want)
 	}
 	if err := cmd.Process.Signal(signal); err != nil {

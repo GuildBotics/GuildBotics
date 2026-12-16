@@ -151,6 +151,8 @@ fallback	go/internal/hubcli/environment.go cliEntry.tool ParseYAML x1
 propagated	go/internal/hubcli/local_migration.go upgradeCheckout Unmarshal x1
 diagnostic	go/internal/hubcli/maintenance.go parseMigration DecodeJSON x2
 diagnostic	go/internal/hubcli/maintenance.go parseMigration Unmarshal x1
+propagated	go/internal/hubcli/runner.go executeRunner Unmarshal x1
+input	go/internal/hubcli/runner.go runnerExecutor UnmarshalRead x1
 protected	go/internal/hubcli/transfer.go cliEntry.importHub Unmarshal x2
 propagated	go/internal/hubcli/transfer.go resetRunnerPaths Unmarshal x1
 propagated	go/internal/hubcli/update.go cliEntry.hubAutoUpdate Unmarshal x1

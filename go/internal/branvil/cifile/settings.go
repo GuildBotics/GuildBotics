@@ -115,10 +115,6 @@ const timeLayout = "2006-01-02T15:04:05.000Z"
 
 // Control is the owner's CI settings: the runners' switches and job
 // resources, kept in `config.toml`, and the image operation.
-//
-// The Rust Control also gave the supervised runner's image cache
-// (`microsandbox`), from the Hub's VM home or `[ci.microsandbox] home`; the
-// service builds that executor itself.
 type Control struct {
 	file string
 	// validate refuses a configuration text the service could not start

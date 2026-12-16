@@ -27,7 +27,7 @@ const hubRunnerVariable = "GB_TEST_HUB_RUNNER_GIT"
 
 // HubRunnerChild is the Hub runner a supervisor starts in tests: the test
 // binary serving claims as `guildbotics runner` does, with the runtime home
-// of the service's configuration (`[ci.microsandbox] home`).
+// of the service's configuration (`[runner] data_dir`).
 func HubRunnerChild(t testing.TB) branvil.HubRunner {
 	t.Helper()
 	binary, err := os.Executable()
@@ -37,11 +37,11 @@ func HubRunnerChild(t testing.TB) branvil.HubRunner {
 	return branvil.HubRunner{Program: binary, Env: []string{hubRunnerVariable + "=" + GitPath(t)}}
 }
 
-// IsolatedRuntime is the `[ci.microsandbox]` table that gives the Hub's
+// IsolatedRuntime is the `[runner]` table that gives the Hub's
 // runner a runtime home of its own under dir, where no runtime is
 // installed.
 func IsolatedRuntime(dir string) string {
-	return "\n[ci.microsandbox]\nhome = " + strconv.Quote(filepath.Join(dir, "msb-home")) + "\n"
+	return "\n[runner]\ndata_dir = " + strconv.Quote(dir) + "\n"
 }
 
 // CISettings are the owner's CI settings.
@@ -91,7 +91,7 @@ func init() {
 	root := filepath.Dir(*data)
 	code, err := runner.Run(ctx, runner.Options{
 		Command: runner.Command{Kind: runner.Serve}, URL: *url, Token: os.Getenv("GUILDBOTICS_RUNNER_TOKEN"),
-		Config: *config, DataDir: *data, RunnerHome: filepath.Join(root, "hub-runner"), Dir: root, Git: git,
+		Config: *config, DataDir: *data, RunnerHome: filepath.Join(root, "hub-runner"), Git: git,
 	}, *url, *data)
 	if err != nil {
 		os.Stderr.WriteString("runner: " + err.Error() + "\n")

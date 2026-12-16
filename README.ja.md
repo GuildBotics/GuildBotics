@@ -63,7 +63,7 @@ Hub を常駐させて自動で更新させる場合は、下の方法で clone 
 
 4. クライアントと必要なランナーが入り、オーナーなら画面が開きます。役割の変更は再度 `join`、転送の確認は `status`、手放すときは `leave` を実行します。紛失時は Hub で切り離し、見つかったら `leave` の後に参加し直します。通常の Git は読み取り専用です。push には member git を使います。
 
-ランナーの `runner/config.toml` で `[ci.executor]` の `work_dir` を指定すると、CI ジョブ、依存キャッシュ、メンバーの run の作業データをまとめて配置できます。メンバーの run はその中の `member-runs`（既定は `~/.guildbotics/runner/work/member-runs`）を使います。サンドボックスのイメージ、スナップショット、ディスクの保存先は `[ci.microsandbox]` の `home` で別に指定します。
+ランナーのデータを置くディスクは、`[runner]` の `data_dir` に絶対パスを指定して選びます。クライアントでは `<machine root>/runner/config.toml`、Hub 自身のランナーではコードホストの `config.toml` を編集します。既定の保存先は `<machine root>/runner` です。その下の `work` に CI のジョブと依存キャッシュ、`msb-home` にサンドボックスのイメージ・ディスク・スナップショット、`member-runs` にメンバーの作業データ、`runtime` にクライアントのランタイムを置きます。更新前に `[ci.executor] work_dir` と `[ci.microsandbox] home` を削除してください。どちらかが残っていると起動できません。保存先を変更しても既存のファイルは移動しません。
 
 外部スクリプトで行っていた転送と時刻指定は製品で行えます。受け取る側で `sh scripts/hub-forward.sh join --hub HOST --backup-dir /mnt/archive --keep-light 24 --keep-full 7`（Windows は `powershell -File scripts/hub-forward.ps1 -Action join -Hub HOST -BackupDir D:\Archive -KeepLight 24 -KeepFull 7`）を実行し、承認時に「バックアップ」を選びます。Hub 上なら `guildbotics machine approve CODE --backup` で承認できます。保存先は管理対象のインストール先の外に置き、ハードリンクを使える専用のディレクトリを絶対パスで指定します。保持数は受け取り側で決め、変更時は再度 `join` します。役割を外したときも `leave` 後も写しは残ります。
 

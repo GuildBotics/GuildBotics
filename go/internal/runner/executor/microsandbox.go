@@ -43,7 +43,7 @@ type Options struct {
 	// of its volumes' names.
 	Runner string
 	// Snapshots is the directory of member snapshots whose images Collect
-	// keeps; "" on the Hub, which sweeps all snapshots separately.
+	// keeps.
 	Snapshots string
 	// Git is the git the runner checks the source out with, an absolute
 	// path ("" when none was found), and GitEnv its environment
@@ -176,7 +176,7 @@ func (m *Microsandbox) Images(ctx context.Context) ([]ImageInfo, error) {
 }
 
 // Collect removes the runner's images no snapshot of its members, no tag
-// and no microVM uses. The Hub sweeps all workspace snapshots separately.
+// and no microVM uses.
 func (m *Microsandbox) Collect(ctx context.Context) {
 	if m.snapshots == "" {
 		return

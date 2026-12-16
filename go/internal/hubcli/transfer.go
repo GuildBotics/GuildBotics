@@ -440,11 +440,8 @@ func resetRunnerPaths(host string) error {
 	if err := toml.Unmarshal(raw, &doc); err != nil {
 		return err
 	}
-	ci, _ := doc["ci"].(map[string]any)
-	for section, key := range map[string]string{"executor": "work_dir", "microsandbox": "home"} {
-		fields, _ := ci[section].(map[string]any)
-		delete(fields, key)
-	}
+	runner, _ := doc["runner"].(map[string]any)
+	delete(runner, "data_dir")
 	raw, err = toml.Marshal(doc)
 	if err != nil {
 		return err

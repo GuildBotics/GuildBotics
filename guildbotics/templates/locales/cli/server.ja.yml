@@ -34,6 +34,7 @@ ja:
   runner_runtime_invalid: "ランナーの runtime のハッシュまたは版の検証に失敗しました。"
   runner_join_unsupported: "runner join は Windows x86_64、glibc を使う Linux x86_64、macOS（Apple Silicon） に対応しています。他の環境では --token または GUILDBOTICS_RUNNER_TOKEN を明示して guildbotics runner を実行してください。"
   runner_kvm_unavailable: "ランナーの参加には /dev/kvm の読み書きが必要です: %{reason}。KVM を有効にし、デスクトップのユーザーに権限を付けてログインし直してください。"
+  runner_data_migration: "config.toml から [ci.executor] work_dir と [ci.microsandbox] home を削除してください。保存先を変更する場合は [runner] data_dir に絶対パスを指定してください。"
   runner_storage_unprotected: "%{path} はほかのアカウントから書き換えられるため、ランナーはサンドボックスとキャッシュをその下に置けません。所有者をあなたか root にし、グループとほかのユーザーの書き込みを外してください（例: `chmod go-w %{path}`）。参加の途中で止まった場合は、hub-forward.sh join をもう一度実行してください。参加済みのランナーは自分で再試行します。"
   runner_storage_failed: "ランナーの保存先 %{path} を用意できません: %{reason}。その場所に書き込めること、所有者があなたで、グループとほかのユーザーが書き込めないことを確かめてください。参加の途中で止まった場合は、hub-forward.sh join をもう一度実行してください。参加済みのランナーは自分で再試行します。"
   hub_credential_unsupported: "systemd の資格情報 %{name} を使うには systemd-creds --user に対応した systemd 256 以上が必要です。"

@@ -199,8 +199,8 @@ func TestRelocateRuntime(t *testing.T) {
 	old := filepath.Join(env.Home, "before")
 	next := filepath.Join(env.Home, "after")
 	host := t.TempDir()
-	worker := t.TempDir()
-	writeFixture(t, filepath.Join(host, "config.toml"), "[ci.microsandbox]\nhome = '"+worker+"'\n", 0600)
+	worker := filepath.Join(t.TempDir(), "msb-home")
+	writeFixture(t, filepath.Join(host, "config.toml"), "[runner]\ndata_dir = '"+filepath.Dir(worker)+"'\n", 0600)
 	home := func(root string) string { return filepath.Join(root, "data", "msb") }
 
 	runRuntimeCLI(t, "relocation-runtime", env.With("MSB_HOME", home(old)), old)
@@ -251,7 +251,7 @@ func TestRelocateRuntime(t *testing.T) {
 func TestRelocateRuntimeHomeIndex(t *testing.T) {
 	for _, tc := range []struct{ name, source, target string }{
 		{"default runner", "runner/msb-home", "runner/msb-home"},
-		{"configured runner", "old-ci", "new-ci"},
+		{"configured runner", "old-ci/msb-home", "new-ci/msb-home"},
 		{"hub", "data/msb", "data/msb"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -261,7 +261,7 @@ func TestRelocateRuntimeHomeIndex(t *testing.T) {
 			src, dst := filepath.Join(old, tc.source), filepath.Join(next, tc.target)
 			host := t.TempDir()
 			if tc.source != tc.target {
-				writeFixture(t, filepath.Join(host, "config.toml"), "[ci.microsandbox]\nhome = '"+dst+"'\n", 0600)
+				writeFixture(t, filepath.Join(host, "config.toml"), "[runner]\ndata_dir = '"+filepath.Dir(dst)+"'\n", 0600)
 			}
 
 			runRuntimeCLI(t, "relocation-runtime", env.With("MSB_HOME", src), src)

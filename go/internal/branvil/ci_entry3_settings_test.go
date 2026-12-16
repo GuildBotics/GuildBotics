@@ -115,6 +115,12 @@ func TestTheOwnerChangesTheRunnerAndLimitsAndTheySurviveARestart(t *testing.T) {
 	}
 
 	v := w.CISettings()
+	if _, err := os.Stat(filepath.Join(filepath.Dir(w.Data), "work", "runner.lock")); err != nil {
+		t.Fatal(err)
+	}
+	if got := v.S("executor", "home"); got != filepath.Join(filepath.Dir(w.Data), "msb-home") {
+		t.Fatal(got)
+	}
 	if state := branviltest.RunnerRow(t, v, "hub-runner").S("ci_state"); state != "disabled" {
 		t.Errorf("hub-runner: %s", state)
 	}

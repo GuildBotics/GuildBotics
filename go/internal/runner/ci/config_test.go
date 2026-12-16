@@ -5,8 +5,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/pelletier/go-toml/v2"
 )
 
 // loadText loads text as the configuration file named on the command line.
@@ -20,17 +18,9 @@ func loadText(t *testing.T, text string) (ConfigFile, error) {
 	return Load(file, dir)
 }
 
-func TestARetiredBinarySettingDoesNotDiscardTheExistingImageHome(t *testing.T) {
-	loaded, err := loadText(t, "[ci.microsandbox]\nmsb_path = '/missing/old-msb'\nhome = '/existing/ci-store'\n")
-	if err != nil {
+func TestRetiredBinarySetting(t *testing.T) {
+	if _, err := loadText(t, "[ci.microsandbox]\nmsb_path = '/missing/old-msb'\n"); err != nil {
 		t.Fatal(err)
-	}
-	if home := loaded.CI.Microsandbox.Home; home == nil || *home != "/existing/ci-store" {
-		t.Fatalf("home %v", home)
-	}
-	written, err := toml.Marshal(loaded.CI.Microsandbox)
-	if err != nil || strings.Contains(string(written), "msb_path") {
-		t.Fatalf("written %q, %v", written, err)
 	}
 	if _, err := loadText(t, "[ci.microsandbox]\nhom = '/typo'\n"); err == nil || !strings.Contains(err.Error(), "unknown field `ci.microsandbox.hom`") {
 		t.Fatalf("a misspelled key: %v", err)

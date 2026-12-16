@@ -179,7 +179,7 @@ func TestRestoreReceivedBackupStartsAHubElsewhere(t *testing.T) {
 		return w.Put(store.Members, key, &member)
 	}))
 	must(svc.Close())
-	writeFixture(t, join(src.host, "config.toml"), "[ci.executor]\nwork_dir = '"+src.home+"/work'\n", 0o600)
+	writeFixture(t, join(src.host, "config.toml"), "[runner]\ndata_dir = '"+src.home+"/work'\n", 0o600)
 	registrations, err := auth.Open(src.data, port, time.Now)
 	must(err)
 	var ids []string

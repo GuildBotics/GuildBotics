@@ -152,8 +152,8 @@ func TestRealDeviceJobsRunInMicroVMsWithoutNetworkOrHostFiles(t *testing.T) {
 	dir := t.TempDir()
 	config := filepath.Join(dir, "runner.toml")
 	// 1 vCPU and 512 MiB per job.
-	if err := os.WriteFile(config, []byte(fmt.Sprintf("[ci.executor]\nmax_cpus = 1\nmax_memory_mib = 512\n\n[ci.microsandbox]\nhome = '%s'\n",
-		filepath.Join(data, "msb"))), 0o600); err != nil {
+	if err := os.WriteFile(config, []byte(fmt.Sprintf("[ci.executor]\nmax_cpus = 1\nmax_memory_mib = 512\n\n[runner]\ndata_dir = '%s'\n",
+		data)), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	logFile, err := os.Create(filepath.Join(dir, "runner.log"))
@@ -165,7 +165,7 @@ func TestRealDeviceJobsRunInMicroVMsWithoutNetworkOrHostFiles(t *testing.T) {
 	served := make(chan error, 1)
 	go func() {
 		_, err := runner.Run(ctx, runner.Options{Command: runner.Command{Kind: runner.Serve}, URL: w.URL, Token: token,
-			WorkDir: filepath.Join(dir, "work"), Config: config, RunnerHome: filepath.Join(dir, "runner"), Dir: dir,
+			WorkDir: filepath.Join(dir, "work"), Config: config, RunnerHome: filepath.Join(dir, "runner"),
 			Git: bt.GitPath(t), Log: slog.New(slog.NewTextHandler(logFile, &slog.HandlerOptions{Level: slog.LevelDebug})),
 			Stdout: logFile, Stderr: logFile}, w.URL, dir)
 		served <- err

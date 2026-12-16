@@ -121,20 +121,31 @@ func TestJoinedRunnerStopsWithHowToFixUnsafeStorage(t *testing.T) {
 	}
 }
 
-func TestRunnerRejectsUnsafeMemberStorage(t *testing.T) {
-	m, home, _ := storageMachine(t)
-	if err := os.Chmod(home, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	work := filepath.Join(home, "external")
-	if err := os.Mkdir(work, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chmod(work, 0o775); err != nil {
-		t.Fatal(err)
-	}
-	code, err := ServeRunner(t.Context(), runner.Options{Token: "fixture", WorkDir: work}, m)
-	if unsafe := base.T("en", "cli.server.runner_storage_unprotected", "path", work); code != 1 || err == nil || err.Error() != unsafe {
-		t.Fatal(code, err)
+func TestRunnerRejectsUnsafeStorage(t *testing.T) {
+	for _, child := range []string{"", "msb-home", "member-runs", "runtime", "work"} {
+		m, home, root := storageMachine(t)
+		dir := filepath.Join(home, "external")
+		unsafe := filepath.Join(dir, child)
+		if err := os.MkdirAll(unsafe, 0755); err != nil {
+			t.Fatal(err)
+		}
+		for _, path := range []string{home, dir} {
+			if err := os.Chmod(path, 0755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.Chmod(unsafe, 0775); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Join(root, "runner"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, "runner", "config.toml"), []byte("[runner]\ndata_dir = '"+dir+"'\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		code, err := ServeRunner(t.Context(), runner.Options{Token: "fixture"}, m)
+		if want := base.T("en", "cli.server.runner_storage_unprotected", "path", unsafe); code != 1 || err == nil || err.Error() != want {
+			t.Fatal(child, code, err)
+		}
 	}
 }

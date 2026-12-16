@@ -16,10 +16,11 @@ import (
 // ConfigFile is `config.toml`. Every member is optional; a missing file
 // means the defaults.
 type ConfigFile struct {
-	Storage  StorageConfig  `toml:"storage"`
-	Limits   LimitsConfig   `toml:"limits"`
-	CI       map[string]any `toml:"ci"`
-	Upstream UpstreamConfig `toml:"upstream"`
+	Runner   ci.RunnerConfig `toml:"runner"`
+	Storage  StorageConfig   `toml:"storage"`
+	Limits   LimitsConfig    `toml:"limits"`
+	CI       map[string]any  `toml:"ci"`
+	Upstream UpstreamConfig  `toml:"upstream"`
 }
 
 // StorageConfig is how the database is read.
@@ -140,6 +141,9 @@ func ParseConfigText(text []byte) (ConfigFile, error) {
 			}
 			return file, fmt.Errorf("unknown field `%s`", strings.Join(keys, "`, `"))
 		}
+		return file, err
+	}
+	if err := file.Runner.Validate(); err != nil {
 		return file, err
 	}
 	_, err := ci.ParseConfig(file.CI)
