@@ -54,15 +54,15 @@ func TestConnectionHealthAndServerGuidanceKeepOneRemedyInBothLanguages(t *testin
 		server := httptest.NewServer(mux)
 		owner := &OwnerClient{http: newHTTP(), origin: server.URL, token: "fixture", language: language}
 		exe := filepath.Join(t.TempDir(), "missing-client")
-		if _, err := prepareAt(t.Context(), owner, exe, "old", "unavailable", nil, nil); err == nil || err.Error() != advice {
+		if _, err := prepareAt(t.Context(), owner, exe, "old", "unavailable", Environment{}, nil); err == nil || err.Error() != advice {
 			t.Errorf("%s: %v", language, err)
 		}
-		if _, err := prepareAt(t.Context(), owner, exe, "old", "unsupported", nil, nil); err == nil ||
+		if _, err := prepareAt(t.Context(), owner, exe, "old", "unsupported", Environment{}, nil); err == nil ||
 			err.Error() != base.T(language, "cli.server.update_unsupported") {
 			t.Errorf("%s: %v", language, err)
 		}
 		owner.origin += "/missing"
-		if _, err := prepareAt(t.Context(), owner, exe, "old", "unavailable", nil, nil); err == nil ||
+		if _, err := prepareAt(t.Context(), owner, exe, "old", "unavailable", Environment{}, nil); err == nil ||
 			err.Error() != base.T(language, "cli.server.health_http_error", "reason", "404 Not Found") {
 			t.Errorf("%s: %v", language, err)
 		}
@@ -80,7 +80,7 @@ func TestARunnerReadsTheRunnerAPIWithItsOwnToken(t *testing.T) {
 	defer server.Close()
 	runner := runnerClient(server.URL, "en", "bvt_fixture")
 	exe := filepath.Join(t.TempDir(), "client")
-	if updated, err := prepareAt(t.Context(), runner, exe, "same", "test", nil, nil); updated != "" || err != nil {
+	if updated, err := prepareAt(t.Context(), runner, exe, "same", "test", Environment{}, nil); updated != "" || err != nil {
 		t.Fatal(updated, err)
 	}
 }
@@ -112,7 +112,7 @@ func TestRevokedRunnerStopsBeforeCheckingTheRelease(t *testing.T) {
 		w.WriteHeader(http.StatusUnauthorized)
 	}))
 	defer hub.Close()
-	_, err := prepareAt(t.Context(), runnerClient(hub.URL, "en", "fixture"), "unused", "old", "unused", nil, nil)
+	_, err := prepareAt(t.Context(), runnerClient(hub.URL, "en", "fixture"), "unused", "old", "unused", Environment{}, nil)
 	if _, ok := errors.AsType[*MachineRevoked](err); !ok {
 		t.Fatalf("unexpected update response %v", err)
 	}

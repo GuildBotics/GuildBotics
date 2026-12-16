@@ -28,6 +28,7 @@ type Environment struct {
 	Lookup   base.LookupEnv
 	Entries  []string
 	Cwd, Git string
+	codesign string
 }
 
 func (env Environment) get(name string) string {

@@ -18,6 +18,7 @@ ja:
   update_unsupported: "この OS のクライアントは配布していません。Hub と同じ commit から CLI をビルドしてください。"
   update_changed: "配信するクライアントが変わりました。コマンドを再試行してください。"
   update_missing_hash: "配信情報に sha256 がありません。"
+  signing_team: "Team ID のある署名用 ID が必要です。更新時は参加時と同じ Team ID を使ってください。"
   update_hash_mismatch: "クライアントの sha256 が一致しません。"
   update_skills_failed: "スキルの導入に失敗しました。コマンドを実行する前に guildbotics install を再試行してください。"
   runner_service_failed: "ランナーの常駐登録に失敗しました。hub-forward.sh join を再実行してください。"

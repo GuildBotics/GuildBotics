@@ -57,12 +57,17 @@ func launchAgent(ctx context.Context, m Machine, root string, port int, service,
 		// launchd retries nonzero exits. Only revocation (77) stops the
 		// runner, including when the CLI resumes after a self-update.
 		// Forward launchd's stop to the runner and wait for its cleanup.
-		const supervise = `"$@" &
+		const supervise = `mask=$(umask)
+umask 077
+exec 2>"$1"
+umask "$mask"
+shift
+"$@" &
 pid=$!
 trap 'kill -TERM "$pid"; wait "$pid"; exit 1' TERM
 wait "$pid"
 test "$?" -eq 77`
-		args = append([]string{"/bin/sh", "-c", supervise, "sh"}, args...)
+		args = append([]string{"/bin/sh", "-c", supervise, "sh", filepath.Join(root, name+".log")}, args...)
 		keepAlive = "<dict><key>SuccessfulExit</key><false/></dict>"
 	}
 	for i, arg := range args {
