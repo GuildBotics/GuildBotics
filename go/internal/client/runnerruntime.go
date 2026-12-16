@@ -1,5 +1,3 @@
-//go:build !darwin || cgo
-
 package client
 
 import (
@@ -37,11 +35,33 @@ var linuxRuntime = [2]runtimeAsset{
 	{"libkrunfw-linux-x86_64.so", "lib/libkrunfw.so", "e5480f2feb911c5d9a508559cc13e35983c9811acc2f136e24bb8040461a7a52"},
 }
 
-func ownRuntime() [2]runtimeAsset {
-	if runtime.GOOS == "windows" {
-		return windowsRuntime
+var macRuntime = [2]runtimeAsset{
+	{"msb-darwin-aarch64", "bin/msb", "825e8a1e948b8a578739d66cfddeb9dd02deb17a517eb31de09fceba8b4ab155"},
+	{"libkrunfw-darwin-aarch64.dylib", "lib/libkrunfw.5.dylib", "0104316ba962bb6f4bbf6da882e4b1dc5eb0453af8153c3e636d7433508d80ef"},
+}
+
+type runnerTarget struct {
+	os    string
+	files [2]runtimeAsset
+}
+
+func targetFor(platform string) runnerTarget {
+	switch platform {
+	case "windows/amd64":
+		return runnerTarget{"windows", windowsRuntime}
+	case "linux/amd64":
+		return runnerTarget{"linux", linuxRuntime}
+	case "darwin/arm64":
+		return runnerTarget{"darwin", macRuntime}
 	}
-	return linuxRuntime
+	return runnerTarget{}
+}
+
+func (m Machine) target() runnerTarget {
+	if m.runnerTarget != nil {
+		return *m.runnerTarget
+	}
+	return targetFor(runtime.GOOS + "/" + runtime.GOARCH)
 }
 
 func digestMatches(data []byte, expected string) bool {
@@ -61,8 +81,8 @@ func runtimeInstalled(root string, files [2]runtimeAsset) bool {
 
 // prepareRuntime installs this OS's pinned runtime under root and returns
 // it as the files ("msb" and "libkrunfw") vm.Open places.
-func prepareRuntime(ctx context.Context, root, language string, transport http.RoundTripper) (fs.FS, error) {
-	files := ownRuntime()
+func (target runnerTarget) prepareRuntime(ctx context.Context, root, language string, transport http.RoundTripper) (fs.FS, error) {
+	files := target.files
 	err := prepareRuntimeFrom(ctx, root, language, files, runtimeReleases+"/v"+vm.Version(), transport)
 	return placedRuntime{root, files}, err
 }

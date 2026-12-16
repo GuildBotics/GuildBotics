@@ -48,7 +48,7 @@ Hub を常駐させて自動で更新させる場合は、下の方法で clone 
 |---|---|---|
 | オーナー | GuildBotics の画面を操作できる | 画面を使うマシン（対話で開発する場合はメンバーも付ける） |
 | メンバー | 対話モードでエージェントを呼び出せる | Claude Code や Codex などを動かすマシン（画面を使う場合はオーナーも付ける） |
-| ランナー | 隔離環境（メンバーの run と CI）を動かせる | Windows または Linux の実行用マシン |
+| ランナー | 隔離環境（メンバーの run と CI）を動かせる | Windows・Linux（x86_64）または macOS（Apple Silicon）の実行用マシン |
 | バックアップ | Hub のデータの退避を受け取って写せる | Hub の写しを置くマシン |
 
 1. Hub で管理者が一度だけ `sudo sh scripts/hub-server.sh forward-setup` を実行し、`sudo sh scripts/hub-server.sh forward-status` で確認します。オーナーが Hub を再起動し、**設定 → 接続するマシン**でホスト鍵の指紋と参加コマンドを確認します。

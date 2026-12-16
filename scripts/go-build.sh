@@ -70,6 +70,12 @@ if "$embed"; then
     tags=(-tags embed_runtime)
 fi
 
+linkmode=""
+if [[ "$package" == ./go/cmd/guildbotics-client && "$(go env GOOS)" == darwin ]]; then
+    # Use Go's Darwin system imports without a macOS framework SDK on Linux.
+    linkmode=" -linkmode=internal"
+    tags=(-tags client_keychain)
+fi
 base=guildbotics/go/internal/base
 source_arg="$base.sourceRoot=$root"
 # go build splits -ldflags independently of the shell. Quote the full
@@ -81,5 +87,5 @@ else
 fi
 cd "$root"
 exec go build -buildvcs=false ${tags[@]+"${tags[@]}"} \
-    -ldflags "-s -w -X $base.buildVersion=$(version) -X $source_arg" \
+    -ldflags "-s -w${linkmode} -X $base.buildVersion=$(version) -X $source_arg" \
     -o "$output" "$@" "$package"

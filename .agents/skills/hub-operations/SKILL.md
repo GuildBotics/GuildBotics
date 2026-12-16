@@ -120,7 +120,7 @@ Access stays paused. On the Hub, run `guildbotics machine list`. Compare the bac
 |---|---|---|
 | Owner | Use the GuildBotics screens | Machines where you use the screens (also select Member for interactive development) |
 | Member | Call agents in interactive mode | Machines running Claude Code, Codex or other interactive agents (also select Owner to use the screens) |
-| Runner | Run isolated environments for member runs and CI | A Windows or Linux worker |
+| Runner | Run isolated environments for member runs and CI | A Windows or Linux x86_64 worker or an Apple Silicon Mac |
 | Backup | Receive and copy Hub backups | A backup destination |
 
 1. On the Hub, an administrator runs `sudo sh scripts/hub-server.sh forward-setup` once, checks `sudo sh scripts/hub-server.sh forward-status`, then the owner restarts the Hub. In **Settings → Connected machines**, find the host key fingerprint and the join command.
@@ -134,6 +134,8 @@ Access stays paused. On the Hub, run `guildbotics machine list`. Compare the bac
    - For **Member only**, run `guildbotics machine approve CODE --member`.
 
 4. Join installs the client and any runner service and opens the browser for owners. Repeat join to change roles. Use `status` to check forwarding and `leave` to retire a machine. For a lost machine, disconnect it on the Hub. If recovered, run leave before joining again. Ordinary Git credentials allow fetch only. Use member Git commands to push.
+
+On an Apple Silicon Mac, join from the desktop session. The runner uses the login Keychain and a per-user LaunchAgent. Check it with `launchctl print gui/$(id -u)/guildbotics-runner-7878` (adjust the port). On an amd64 Hub, publish a Linux arm64 image for these runners with `guildbotics environment image load --ci IMAGE.tar` in the Branvil workspace.
 
 Linux runners need x86_64, glibc 2.36+, Git, libcap-ng, systemd 256+, and read/write access to `/dev/kvm`. Join from a desktop session. The service loads an encrypted systemd credential and uses lingering to start after reboot. Check `journalctl --user -u guildbotics-runner-<port>`.
 Clients use the Hub's workspace selection. Keep only the managed Git helper for the Hub origin.

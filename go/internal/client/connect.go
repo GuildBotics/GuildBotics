@@ -18,6 +18,7 @@ const serverService = "guildbotics-server"
 // program the commands start (systemctl, powershell.exe, ...); Open shows
 // an address in the browser.
 type Machine struct {
+	runnerTarget   *runnerTarget
 	Env            Environment
 	Executable     string
 	Keychain       func(service, account string) keychain.Item

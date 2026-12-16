@@ -1,5 +1,3 @@
-//go:build !darwin || cgo
-
 package client
 
 import (
@@ -34,7 +32,7 @@ func TestLinuxRuntimeWithTamperedFirmwareInstallsNeitherFile(t *testing.T) {
 }
 
 func TestEachRuntimeRequiresBothPinnedFiles(t *testing.T) {
-	for _, files := range [][2]runtimeAsset{windowsRuntime, linuxRuntime} {
+	for _, files := range [][2]runtimeAsset{windowsRuntime, linuxRuntime, macRuntime} {
 		root := t.TempDir()
 		if runtimeInstalled(root, files) {
 			t.Fatal("an empty root is installed")
@@ -68,4 +66,15 @@ func isHex(text string) bool {
 		}
 	}
 	return true
+}
+
+func TestRunnerTargets(t *testing.T) {
+	for platform, want := range map[string]runnerTarget{
+		"windows/amd64": {"windows", windowsRuntime}, "linux/amd64": {"linux", linuxRuntime}, "darwin/arm64": {"darwin", macRuntime},
+		"darwin/amd64": {}, "linux/arm64": {}, "windows/arm64": {},
+	} {
+		if got := targetFor(platform); got != want {
+			t.Errorf("%s: %v", platform, got)
+		}
+	}
 }

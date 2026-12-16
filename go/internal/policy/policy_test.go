@@ -93,15 +93,10 @@ func repoRoot(t *testing.T) string {
 // goList runs `go list -json` for one target, GOOS/GOARCH, in the repository.
 func goList(t *testing.T, target string, args ...string) []pkg {
 	t.Helper()
-	return listWithCGO(t, target, "1", args...)
-}
-
-func listWithCGO(t *testing.T, target, cgo string, args ...string) []pkg {
-	t.Helper()
 	goos, goarch, _ := strings.Cut(target, "/")
 	cmd := exec.Command("go", append([]string{"list", "-e", "-json"}, args...)...)
 	cmd.Dir = repoRoot(t)
-	cmd.Env = append(os.Environ(), "GOOS="+goos, "GOARCH="+goarch, "CGO_ENABLED="+cgo)
+	cmd.Env = append(os.Environ(), "GOOS="+goos, "GOARCH="+goarch, "CGO_ENABLED=1")
 	out, err := cmd.Output()
 	if err != nil {
 		t.Fatalf("go list %v (%s): %v\n%s", args, target, err, stderrOf(err))
@@ -232,23 +227,23 @@ func TestImportsFollowTheLayers(t *testing.T) {
 }
 
 // The client build leaves out Branvil, the Hub and the microVM runtime the
-// Hub embeds, keeping the VM only on platforms that ship a runner.
+// Hub embeds, keeping the VM for the runner on all client platforms.
 func TestTheClientBuildHasNoHubPackages(t *testing.T) {
 	for _, target := range clientTargets {
-		cgo := "1"
+		tags := ""
 		if target == "darwin/arm64" {
-			cgo = "0"
+			tags = "client_keychain"
 		}
-		deps := listWithCGO(t, target, cgo, "-deps", "./go/cmd/guildbotics-client")
+		deps := goList(t, target, "-tags", tags, "-deps", "./go/cmd/guildbotics-client")
 		files := map[string][]string{}
 		for _, p := range deps {
 			files[p.ImportPath] = p.GoFiles
 		}
-		if hasVM := files[internal+"vm"] != nil; hasVM != (target != "darwin/arm64") {
-			t.Errorf("unexpected VM dependency for %s: %t", target, hasVM)
+		if files[internal+"vm"] == nil {
+			t.Errorf("missing runner VM dependency for %s", target)
 		}
 		// The embedded runtime is a build tag: it must select nothing here.
-		for _, p := range listWithCGO(t, target, cgo, "-tags", "embed_runtime", "-deps", "./go/cmd/guildbotics-client") {
+		for _, p := range goList(t, target, "-tags", strings.TrimSpace(tags+" embed_runtime"), "-deps", "./go/cmd/guildbotics-client") {
 			if !slices.Equal(files[p.ImportPath], p.GoFiles) {
 				t.Errorf("embed_runtime changes %s of the %s client build", p.ImportPath, target)
 			}
