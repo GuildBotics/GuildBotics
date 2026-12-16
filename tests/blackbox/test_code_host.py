@@ -72,7 +72,7 @@ def assert_ready(result, head):
 
 def test_tickets_and_their_relations(stack):
     parent = create_ticket(stack, "Parent")
-    blocker = create_ticket(stack, "Blocker")
+    blocker = create_ticket(stack, "Blocker", "--assignee", PERSON)
     url = create_ticket(
         stack,
         "Fix login",

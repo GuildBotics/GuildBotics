@@ -214,3 +214,17 @@ func TestCurrentGitClaimsBeforeTheLocalCommitAndReleasesOnExit(t *testing.T) {
 	responseObject(t, result)
 	responseObject(t, update())
 }
+
+func TestInteractiveCloseRequiresAssignmentEvenWithApproval(t *testing.T) {
+	e := newGitEntry(t)
+	e.s.Boundary = new(execution.Boundary)
+	url := e.ticket("unassigned", nil)
+	result := e.operation(nil, "", "ticket", "update", "--url", url, "--state", "closed", "--state-reason", "completed", "--human-approved")
+	if result.ExitCode == 0 || !strings.Contains(result.Stderr, url) {
+		t.Fatal(result)
+	}
+	ticket, err := e.agent().TicketView(t.Context(), url)
+	if err != nil || ticket.State != "open" {
+		t.Fatal(ticket, err)
+	}
+}
