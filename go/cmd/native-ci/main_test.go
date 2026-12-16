@@ -53,6 +53,8 @@ func TestNativePlans(t *testing.T) {
 			for _, test := range []string{
 				"client.TestInstallOnlyDeletesListedDesktopCopiesAfterConfirmation",
 				"client.TestLeaveClearsMachineKeysAndRunnerCacheOffline",
+				"client.TestMacRunnerEnrollmentAndRemoval",
+				"client.TestMacRunnerAcceptsMemberRun",
 			} {
 				if p.pending[prefix+test] {
 					t.Errorf("selected a test that skips Windows: %s", test)
