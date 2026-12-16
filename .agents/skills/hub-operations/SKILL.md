@@ -135,6 +135,8 @@ Access stays paused. On the Hub, run `guildbotics machine list`. Compare the bac
 
 4. Join installs the client and any runner service and opens the browser for owners. Repeat join to change roles. Use `status` to check forwarding and `leave` to retire a machine. For a lost machine, disconnect it on the Hub. If recovered, run leave before joining again. Ordinary Git credentials allow fetch only. Use member Git commands to push.
 
+In the runner's `runner/config.toml`, set `work_dir` under `[ci.executor]` to choose where CI jobs, dependency caches and member runs store their data. Member runs use `member-runs` inside that directory (by default, `~/.guildbotics/runner/work/member-runs`). Set `home` under `[ci.microsandbox]` separately for sandbox images, snapshots and disks. The runner recreates member data without reading or moving the former `runner/member-runs` directory.
+
 On an Apple Silicon Mac, join from the desktop session. The runner uses the login Keychain and a per-user LaunchAgent. Check it with `launchctl print gui/$(id -u)/guildbotics-runner-7878` (adjust the port). On an amd64 Hub, publish a Linux arm64 image for these runners with `guildbotics environment image load --ci IMAGE.tar` in the Branvil workspace.
 
 Linux runners need x86_64, glibc 2.36+, Git, libcap-ng, systemd 256+, and read/write access to `/dev/kvm`. Join from a desktop session. The service loads an encrypted systemd credential and uses lingering to start after reboot. Check `journalctl --user -u guildbotics-runner-<port>`.

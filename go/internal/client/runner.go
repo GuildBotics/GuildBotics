@@ -285,11 +285,15 @@ func ServeRunner(ctx context.Context, o runner.Options, m Machine) (int, error) 
 	joinable := target.os != ""
 	code, err := runner.Configured(ctx, o, "http://127.0.0.1:"+strconv.Itoa(port), root,
 		func(ctx context.Context, s *runner.Settings) error {
+			memberDir := filepath.Join(s.WorkDir, "member-runs")
 			var opened *vm.Runtime
 			if needsRuntime && joinable {
 				// Stopped, the runner shows as offline instead of serving without
 				// its volumes and caches; its service retries until this is fixed.
 				if err := protectStorage(s.MsbHome, machineRoot, language); err != nil {
+					return err
+				}
+				if err := protectStorage(memberDir, machineRoot, language); err != nil {
 					return err
 				}
 				files, err := target.prepareRuntime(ctx, filepath.Join(root, "runtime"), language, m.Transport)
@@ -306,7 +310,7 @@ func ServeRunner(ctx context.Context, o runner.Options, m Machine) (int, error) 
 			}
 			s.MemberSnapshots = environment.SnapshotsDir(s.MsbHome)
 			if joinable {
-				s.MemberRuns = memberWorker(filepath.Join(root, "member-runs"), s.MsbHome, opened, s.Transport, s.Log)
+				s.MemberRuns = memberWorker(memberDir, s.MsbHome, opened, s.Transport, s.Log)
 			}
 			return nil
 		})

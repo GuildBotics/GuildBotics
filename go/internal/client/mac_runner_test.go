@@ -118,6 +118,11 @@ func TestMacRunnerAcceptsMemberRun(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Unix runtime fixture")
 	}
+	t.Run("default", func(t *testing.T) { checkMemberClaim(t, "") })
+	t.Run("configured", func(t *testing.T) { checkMemberClaim(t, t.TempDir()) })
+}
+
+func checkMemberClaim(t *testing.T, work string) {
 	env := basetest.NewEnv(t)
 	target, data := macFixture()
 	for i, file := range target.files {
@@ -126,6 +131,23 @@ func TestMacRunnerAcceptsMemberRun(t *testing.T) {
 			t.Fatal(err)
 		}
 		if err := os.WriteFile(path, []byte(data[i]), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	root := filepath.Join(env.Home, "runner")
+	if work == "" {
+		work = filepath.Join(root, "work")
+	} else {
+		config := fmt.Sprintf("[ci.executor]\nwork_dir = %q\n", work)
+		if err := os.WriteFile(filepath.Join(root, "config.toml"), []byte(config), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The first inventory clears abandoned runs only in the active worker's directory.
+	active := filepath.Join(work, "member-runs", "runs")
+	old := filepath.Join(root, "member-runs", "runs")
+	for _, dir := range []string{active, old} {
+		if err := os.MkdirAll(dir, 0700); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -163,6 +185,12 @@ func TestMacRunnerAcceptsMemberRun(t *testing.T) {
 		}
 	default:
 		t.Fatal("member assignment was not received")
+	}
+	if _, err := os.Stat(active); !os.IsNotExist(err) {
+		t.Fatalf("abandoned runs at %s: %v", active, err)
+	}
+	if _, err := os.Stat(old); err != nil {
+		t.Fatal(err)
 	}
 }
 

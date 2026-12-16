@@ -120,3 +120,21 @@ func TestJoinedRunnerStopsWithHowToFixUnsafeStorage(t *testing.T) {
 		t.Fatal(code, err)
 	}
 }
+
+func TestRunnerRejectsUnsafeMemberStorage(t *testing.T) {
+	m, home, _ := storageMachine(t)
+	if err := os.Chmod(home, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	work := filepath.Join(home, "external")
+	if err := os.Mkdir(work, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(work, 0o775); err != nil {
+		t.Fatal(err)
+	}
+	code, err := ServeRunner(t.Context(), runner.Options{Token: "fixture", WorkDir: work}, m)
+	if unsafe := base.T("en", "cli.server.runner_storage_unprotected", "path", work); code != 1 || err == nil || err.Error() != unsafe {
+		t.Fatal(code, err)
+	}
+}
