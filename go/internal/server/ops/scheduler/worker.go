@@ -494,6 +494,9 @@ func (m *member) nextTask(ctx context.Context, r *running, source string) (*sele
 			continue
 		}
 		work := m.ticketWork(ctx, task)
+		if work.kind == "" {
+			continue
+		}
 		if source != "manual" && r.opts.Runner != nil && r.opts.Runner.Boundary != nil {
 			if r.opts.Runner.Boundary.HasWork(execution.Item(r.opts.Setting.Workspace, m.person, work.kind, work.subject)) {
 				continue

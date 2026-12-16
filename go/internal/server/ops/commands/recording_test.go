@@ -173,3 +173,27 @@ func TestACommandSessionAdmitsTheConversationsOfItsMembersAiCliTools(t *testing.
 		t.Fatalf("another tool was admitted: %d", code)
 	}
 }
+
+func TestChatConversationFollowsThePull(t *testing.T) {
+	root := t.TempDir()
+	c := environment.Command{Workspace: root, PersonID: "mira", WorkKind: "chat", WorkIdentity: "thread", RunID: "chat-run"}
+	s := &Started{command: c}
+	key := map[string]any{"person_id": "mira", "adapter": "codex", "work_kind": "chat", "work_identity": "thread"}
+	path := filepath.Join(root, ".guildbotics/local/agent-runtime/conversations/mira/codex", digestConversation(key)+".json")
+	raw, err := base.EncodeJSON(map[string]any{"key": key, "version": 1, "provider_session_id": "fixture", "last_run_id": c.RunID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = base.AtomicWriteMode(path, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.handoffConversation([][2]string{{"pull_request", "pull"}}); err != nil {
+		t.Fatal(err)
+	}
+	if id, ok, err := ProviderSessionID(root, "mira", "codex", "pull_request", "pull"); err != nil || !ok || id != "fixture" {
+		t.Fatal(id, ok, err)
+	}
+	if _, found, err := base.ReadIfPresent(path); err != nil || found {
+		t.Fatal(found, err)
+	}
+}

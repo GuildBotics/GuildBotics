@@ -64,6 +64,15 @@ func (s *session) gitWorkspace() (*membergit.Workspace, func()) {
 		Name: name, Email: email, Language: s.language, Deadline: time.Now().Add(Timeout),
 		RenderError: func(err error) string { return errorText(err, s.language, s.mask) },
 	}
+	if s.holder != "" {
+		w.Claim = func(repo, branch string) ([2]string, error) {
+			a, err := code()
+			if err != nil {
+				return [2]string{}, err
+			}
+			return s.branchClaim(a, repo, branch)
+		}
+	}
 	if s.service.Branvil != nil {
 		w.Program = s.service.Branvil.GitProgram()
 	}
@@ -162,6 +171,23 @@ func (s *session) prepare(w *membergit.Workspace) (answer, error) {
 		}
 		repo, branch, mode, start = ticket.Repository, "ticket/"+ticket.Key, "issue", &base
 	}
+	if w.Claim != nil {
+		var work [2]string
+		var err error
+		if pull != "" {
+			a, e := w.Code()
+			if e != nil {
+				return answer{}, e
+			}
+			work, err = s.pullClaim(a, pull, false)
+		} else {
+			work, err = w.Claim(repo, branch)
+		}
+		if err != nil {
+			return answer{}, err
+		}
+		w.Work = &work
+	}
 	result, err := w.Prepare(s.ctx, repo, branch, start)
 	if err != nil {
 		return answer{}, err
@@ -178,6 +204,19 @@ func (s *session) exchange(request protocol.MemberRequest, incoming io.Reader) R
 	if !slices.Contains([]string{"git commit", "git push", "git publish"}, s.command.Name) ||
 		s.command.Text("workspace-mode") != "current" || s.invocation != nil {
 		return Response{Result: renderError(capability.Refusal("cli.member.current_requires_exchange"), s.language, s.mask, false)}
+	}
+	// The client commits locally between exchanges. Keep the reservation
+	// until its final phase, with bounded cleanup if the client disconnects.
+	if id := textAt(request.Data, "operation_id"); id != "" && s.service.Boundary != nil {
+		holder := "interactive/" + s.person.PersonID + "/" + id
+		if phase == protocol.MemberRelease {
+			s.service.Boundary.Release(holder)
+			return Response{Result: protocol.MemberResult{Stdout: "{}\n"}}
+		}
+		s.holder = holder
+		defer func() { s.holder = "" }()
+		b := s.service.Boundary
+		time.AfterFunc(Timeout, func() { b.Release(holder) })
 	}
 	recorded := phase == protocol.MemberPush || phase == protocol.MemberRecord && s.command.Name == "git commit"
 	started := false

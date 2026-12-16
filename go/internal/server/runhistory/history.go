@@ -20,6 +20,10 @@ func Read(person string, records []observability.RunRecord) branvil.RunHistory {
 			continue
 		}
 		run := branvil.RecordedRun{RunID: record.RunID, URL: record.WorkIdentity["ticket_url"], Completed: record.Result != nil}
+		if record.Result != nil {
+			run.Kind, run.Subject = record.WorkKind, record.Result.SubjectID
+			run.Pending = record.Result.Status == observability.Blocked || record.Result.Status == observability.Asking || record.Result.Status == observability.AwaitingChecks
+		}
 		if started, ok := base.ParseTimestamp(record.StartedAt); ok {
 			run.StartedAt = &started
 		}
@@ -60,7 +64,20 @@ type MentionCompletions map[string]time.Time
 func Mentions(person string, records []observability.RunRecord) MentionCompletions {
 	latest := MentionCompletions{}
 	for _, record := range records {
-		if record.MemberID != person || record.WorkKind != "ticket_mention" || record.Result == nil {
+		if record.MemberID != person {
+			continue
+		}
+		for _, v := range record.ProviderEvidence {
+			payload := object(object(v)["payload"])
+			url := text(payload["answered_mention_url"])
+			if url == "" {
+				continue
+			}
+			if at, ok := base.ParseTimestamp(text(payload["answered_mention_at"])); ok && at.After(latest[url]) {
+				latest[url] = at
+			}
+		}
+		if record.WorkKind != "ticket_mention" || record.Result == nil {
 			continue
 		}
 		if url := record.WorkIdentity["ticket_url"]; url != "" {

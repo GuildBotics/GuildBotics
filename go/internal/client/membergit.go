@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json/v2"
 	"errors"
 	"io"
@@ -272,9 +273,28 @@ func (c *OwnerClient) runGit(ctx context.Context, request protocol.MemberRequest
 	if err != nil {
 		return none, err
 	}
+	listed, err := k.text("remote", "get-url", "--push", "--all", "origin")
+	if err != nil {
+		return none, err
+	}
+	remotes := []any{}
+	for line := range strings.Lines(listed) {
+		remote := strings.TrimSuffix(line, "\n")
+		if u, err := url.Parse(remote); err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.User != nil {
+			return none, c.gitError("credentials_in_remote")
+		}
+		remotes = append(remotes, remote)
+	}
+	exchange := map[string]any{"remotes": remotes, "operation_id": rand.Text()}
+	defer func() { _, _ = c.phase(ctx, &request, protocol.MemberRelease, exchange, "", "") }()
 	var commit map[string]any
 	if operation == "commit" || operation == "publish" {
-		identity, err := c.phase(ctx, &request, protocol.MemberIdentity, map[string]any{}, "", "")
+		branch, err := k.reference()
+		if err != nil {
+			return none, err
+		}
+		exchange["branch"] = branch
+		identity, err := c.phase(ctx, &request, protocol.MemberIdentity, exchange, "", "")
 		if err != nil {
 			return none, err
 		}
@@ -302,19 +322,7 @@ func (c *OwnerClient) runGit(ctx context.Context, request protocol.MemberRequest
 	if err != nil {
 		return none, err
 	}
-	listed, err := k.text("remote", "get-url", "--push", "--all", "origin")
-	if err != nil {
-		return none, err
-	}
-	remotes := []any{}
-	for line := range strings.Lines(listed) {
-		remote := strings.TrimSuffix(line, "\n")
-		if u, err := url.Parse(remote); err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.User != nil {
-			return none, c.gitError("credentials_in_remote")
-		}
-		remotes = append(remotes, remote)
-	}
-	exchange := map[string]any{"remotes": remotes, "branch": branch, "head": head, "repo_path": k.root}
+	exchange["branch"], exchange["head"], exchange["repo_path"] = branch, head, k.root
 	answer, err := c.phase(ctx, &request, protocol.MemberKnown, exchange, "", "")
 	if err != nil {
 		return none, err

@@ -260,3 +260,45 @@ func pullWork(p *PullView, activity *Activity, me string, limit uint32, latest *
 	}
 	return "pull_request_review"
 }
+
+// PullMention distinguishes a response in the member's own review from
+// a request addressed to them in conversation, review text or an inline.
+func (a *Agent) PullMention(ctx context.Context, p *PullView, id string) (*time.Time, bool, error) {
+	activity, err := agentCall(ctx, a, "pulls_activity", func(c *caller) (*Activity, error) {
+		return a.app.pullActivity(ctx, c, p.Repository, p.Number)
+	})
+	if err != nil {
+		return nil, false, err
+	}
+	var at, spoken string
+	var review bool
+	note := func(author, body, when string) {
+		if strings.EqualFold(author, a.person) {
+			spoken = max(spoken, when)
+		} else if len(mentionedNames(body, []Member{{Name: a.person}})) > 0 {
+			at = max(at, when)
+		}
+	}
+	for _, c := range activity.Comments {
+		note(c.Author, c.Body, c.CreatedAt)
+	}
+	for _, r := range activity.Reviews {
+		review = review || strings.EqualFold(r.Author, a.person)
+		note(r.Author, r.Body, r.SubmittedAt)
+	}
+	for _, thread := range activity.Threads {
+		mine, target := false, false
+		for _, c := range thread.Comments {
+			mine = mine || strings.EqualFold(c.Author, a.person)
+			target = target || c.ID == id
+			note(c.Author, c.Body, c.CreatedAt)
+		}
+		if mine && target {
+			return nil, true, nil
+		}
+	}
+	if at > spoken {
+		return agentTime(at), false, nil
+	}
+	return nil, review, nil
+}

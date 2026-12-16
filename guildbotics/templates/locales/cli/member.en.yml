@@ -1,4 +1,7 @@
 en:
+  work_busy: "%{person} has unfinished %{kind} work on %{url}. Report this to the requester."
+  work_owner: "Only the assignee or pull request author may change %{url}."
+  work_ambiguous: "Multiple work items match %{url}. Ask the requester which ticket to use."
   client:
     invalid_response: "The server returned an invalid member command response."
     remote_workspace_required: "No workspace is selected on the Hub. Select one on the Hub machine with `guildbotics workspace use <path>` or in its screens."

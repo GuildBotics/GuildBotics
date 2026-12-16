@@ -15,6 +15,7 @@ import (
 	"guildbotics/go/internal/observability"
 	"guildbotics/go/internal/protocol"
 	"guildbotics/go/internal/server/ops/commands"
+	"guildbotics/go/internal/server/ops/execution"
 	"guildbotics/go/internal/wire"
 )
 
@@ -28,9 +29,13 @@ func (m *member) ticketWork(ctx context.Context, task *branvil.Task) ticketWork 
 	if task.PullRequestURL != nil {
 		kind, target, pullURL = "pull_request_review", "pull_request", *task.PullRequestURL
 		if task.TriggerReason == "pull_request_feedback" {
-			kind = "pull_request"
-			if url := m.authorTicket(ctx, pullURL); url != "" {
-				kind, subject = "ticket", url
+			pr, err := m.code.PullView(ctx, pullURL)
+			if err != nil || pr == nil {
+				return ticketWork{}
+			}
+			kind, subject, err = execution.PullWork(ctx, m.code, m.tickets, pullURL, pr.Author)
+			if err != nil {
+				return ticketWork{}
 			}
 		}
 	} else if task.TriggerReason == "issue_mention" && (task.Assignee == nil || *task.Assignee != m.person) {
@@ -142,31 +147,6 @@ func (m *member) runTicket(ctx context.Context, r *running, selection *selectedT
 	}
 	work.Place = r.place
 	return m.runCommand(ctx, r, request, work)
-}
-
-func (m *member) authorTicket(ctx context.Context, url string) string {
-	pr, err := m.code.PullView(ctx, url)
-	if err != nil || pr == nil {
-		return ""
-	}
-	links, err := m.code.LinkedTickets(ctx, url)
-	if err != nil {
-		return ""
-	}
-	matched := ""
-	for _, link := range links {
-		ticket, err := m.tickets.TicketView(ctx, link.URL)
-		if err != nil || ticket == nil {
-			return ""
-		}
-		if ticket.State == "open" && ticket.Assignee != nil && ticket.Assignee.Name == pr.Author {
-			if matched != "" && matched != ticket.URL {
-				return ""
-			}
-			matched = ticket.URL
-		}
-	}
-	return matched
 }
 
 func (r *running) appendEvidence(store observability.RunStore, id, kind string, payload any) error {

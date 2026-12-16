@@ -613,6 +613,10 @@ func mentions(r *store.Reader, text string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	return mentionedNames(text, members), nil
+}
+
+func mentionedNames(text string, members []Member) []string {
 	word := func(b byte) bool { return isAlnum(b) || b == '_' }
 	var out []string
 	for at := 0; at < len(text); at++ {
@@ -635,7 +639,7 @@ func mentions(r *store.Reader, text string) ([]string, error) {
 			}
 		}
 	}
-	return out, nil
+	return out
 }
 
 func asciiEqualFold(a, b string) bool {

@@ -10,6 +10,7 @@ import (
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/branvil"
 	"guildbotics/go/internal/server/ops/commands"
+	"guildbotics/go/internal/server/ops/execution"
 )
 
 type patrolInputs struct {
@@ -69,6 +70,12 @@ func TestPatrolRefreshesPullsFirstAndRestrictsOnlyNewTicketsByQuota(t *testing.T
 	if !slices.Equal(pulls.refreshed, []string{"pull pull"}) || len(tickets.refreshed) != 0 {
 		t.Fatal(pulls.refreshed, tickets.refreshed)
 	}
+	boundary := new(execution.Boundary)
+	run.opts.Runner = &commands.Runner{Boundary: boundary}
+	boundary.Claim("chat", execution.Item(run.opts.Setting.Workspace, person.person, "pull_request_review", pull.URL))
+	want("routine", "current")
+	boundary.Release("chat")
+	want("routine", "pull")
 	pulls.pulls = nil
 	want("routine", "current")
 	want("scheduled", "current")
@@ -118,14 +125,15 @@ func TestAuthorFeedbackUsesOnlyOneReadableOpenTicketOwnedByTheAuthor(t *testing.
 		{[]string{"closed", "other", "one"}, "one"},
 		{[]string{"one", "two"}, ""},
 		{[]string{"one", "missing"}, ""},
-		{[]string{"closed", "other"}, ""},
+		{[]string{"closed", "other"}, "pull"},
 	} {
 		links := authorLinks{tickets: tickets}
 		for _, url := range test.urls {
 			links.links = append(links.links, branvil.LinkView{URL: url})
 		}
 		person := member{person: "mira", tickets: links, code: links}
-		if got := person.authorTicket(t.Context(), "pull"); got != test.want {
+		url := "pull"
+		if got := person.ticketWork(t.Context(), &branvil.Task{URL: url, PullRequestURL: &url, TriggerReason: "pull_request_feedback"}).subject; got != test.want {
 			t.Fatalf("%v chose %s, wanted %s", test.urls, got, test.want)
 		}
 	}

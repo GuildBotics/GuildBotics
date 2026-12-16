@@ -20,11 +20,13 @@ import (
 	capability "guildbotics/go/internal/member"
 	"guildbotics/go/internal/observability"
 	"guildbotics/go/internal/protocol"
+	"guildbotics/go/internal/server/ops/execution"
 )
 
 const Timeout = 300 * time.Second
 
 type Service struct {
+	Boundary                                   *execution.Boundary
 	Workspace, IdentityRoot, Data, MachineName string
 	Keychain                                   config.Keychain
 	Recorder                                   *observability.Recorder
@@ -50,6 +52,10 @@ type answer struct {
 }
 
 type session struct {
+	branchWork       [2]string
+	authorTicket     string
+	holder           string
+	mentionAt        string
 	service          Service
 	ctx              context.Context
 	invocation       *host.Invocation
@@ -104,6 +110,8 @@ func (s Service) Execute(ctx context.Context, request protocol.MemberRequest, pl
 	if err := call.load(path); err != nil {
 		return Response{Result: renderError(err, language, call.mask, false)}
 	}
+	call.beginClaims()
+	defer call.endClaims()
 	if request.Phase != nil {
 		return call.exchange(request, incoming)
 	}
