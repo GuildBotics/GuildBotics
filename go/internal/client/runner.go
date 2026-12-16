@@ -434,20 +434,26 @@ func encodeCommand(script string) string {
 	return base64.StdEncoding.EncodeToString(data)
 }
 
+func runnerAsset(name string) string {
+	data, err := guildbotics.Assets.ReadFile("go/internal/client/" + name)
+	if err != nil {
+		panic(err) // embedded
+	}
+	return string(data)
+}
+
 // serviceScript registers the runner's scheduled task, which supervises
 // the runner. No credentials enter the task or the child's command line.
 func serviceScript(executable string, port int, machineRoot string) string {
-	read := func(name string) string {
-		data, err := guildbotics.Assets.ReadFile("go/internal/client/" + name)
-		if err != nil {
-			panic(err) // embedded
-		}
-		return string(data)
-	}
 	supervisor := fmt.Sprintf("$env:GUILDBOTICS_SERVER_PORT='%d'; $env:GUILDBOTICS_HOME=%s;\n$runner=%s\n%s",
-		port, literal(machineRoot), literal(executable), read("runner-loop.ps1"))
+		port, literal(machineRoot), literal(executable), runnerAsset("runner-loop.ps1"))
+	return runnerTaskScript(port, encodeCommand(supervisor))
+}
+
+// An empty supervisor removes the task after its process tree has stopped.
+func runnerTaskScript(port int, encoded string) string {
 	return strings.NewReplacer("$port = 0", "$port = "+strconv.Itoa(port),
-		"$encoded = ''", "$encoded = '"+encodeCommand(supervisor)+"'").Replace(read("runner-service.ps1"))
+		"$encoded = ''", "$encoded = '"+encoded+"'").Replace(runnerAsset("runner-service.ps1"))
 }
 
 func enrollRunner(ctx context.Context, m Machine, token string) error {
@@ -484,7 +490,7 @@ func removeRunner(ctx context.Context, m Machine, port int) error {
 		if err != nil {
 			return err
 		}
-		script := "$ErrorActionPreference='Stop'; $n='guildbotics-runner-'+[Security.Principal.WindowsIdentity]::GetCurrent().User.Value+'-" + strconv.Itoa(port) + "'; if(Get-ScheduledTask -TaskName $n -ErrorAction SilentlyContinue){Stop-ScheduledTask -TaskName $n; Unregister-ScheduledTask -TaskName $n -Confirm:$false}"
+		script := runnerTaskScript(port, "")
 		cmd := base.Command(ctx, shell, []string{"-NoProfile", "-NonInteractive", "-EncodedCommand", encodeCommand(script)}, childEnv(m.Env.Lookup), filepath.Dir(shell))
 		return errors.Join(cmd.Run(), m.Keychain(runnerService, account(port)).Delete())
 	}

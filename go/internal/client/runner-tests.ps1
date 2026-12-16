@@ -1,5 +1,6 @@
 # Execute the real installer and decoded supervisor without registering tasks.
 $ErrorActionPreference = 'Stop'
+$env:LOCALAPPDATA = Split-Path -Parent $env:RUNNER_TEST_INSTALLER
 $global:sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 $global:registered = $null
 $global:killed = @()
@@ -36,6 +37,12 @@ function Invoke-CimMethod {
     }).Count -eq 1)
     [pscustomobject]@{ Sid=$InputObject.Owner }
 }
+function Unregister-ScheduledTask {
+    param($TaskName, [switch]$Confirm)
+    Assert ($TaskName -eq $registration.TaskName -and -not $Confirm)
+    $global:existing = $null
+    Assert ($global:killed -contains 12)
+}
 function Stop-ScheduledTask {
     param($TaskName)
     $global:stops++
@@ -64,6 +71,7 @@ function Get-Process {
         @($global:processes | Where-Object { $_.ProcessId -eq $this.Id -and $_.CreationDate -eq $this.Created }).Count -eq 0
     }
     $target | Add-Member -MemberType ScriptMethod -Name Kill -Value {
+        if ($global:killDenied -and $this.Id -in @(12, 15, 16)) { throw 'kill denied' }
         $global:processes = @($global:processes | Where-Object ProcessId -ne $this.Id)
         if ($global:race -and $this.Id -eq 12) { throw 'exited naturally before kill' }
         $global:killed += $this.Id
@@ -139,14 +147,56 @@ $global:existing = [pscustomobject]@{ Actions=@([pscustomobject]@{ Arguments=$re
 $earlier = (Get-Date).AddMinutes(-1)
 $global:processes = @(
     (New-TestProcess 10 1 ('console ' + $registration.Action.Argument) $earlier $global:sid),
-    (New-TestProcess 12 10 'runner' $earlier $global:sid))
+    (New-TestProcess 12 10 'runner' $earlier $global:sid),
+    (New-TestProcess 16 10 'job' $earlier $global:sid),
+    (New-TestProcess 15 10 'another child' $earlier $global:sid))
 $before = $global:stops
 $refused = $false
 try { & $env:RUNNER_TEST_INSTALLER } catch { $refused = $true }
 Assert $refused
 Assert ($global:stops -eq $before)
 Assert ($null -ne $global:existing)
+# Leave must keep the task and its tree available for a retry.
+$global:killed = @()
+$global:registered = $null
+$refused = $false
+try { & $env:RUNNER_TEST_REMOVER } catch { $refused = $true }
+Assert $refused
+Assert ($global:stops -eq $before)
+Assert ($null -ne $global:existing)
 $global:denied = $false
+$task = $global:existing
+$tree = $global:processes
+& $env:RUNNER_TEST_REMOVER
+Assert ($global:stops -eq ($before + 1))
+Assert ($global:killed -contains 12)
+Assert ($null -eq $global:existing -and $null -eq $global:registered)
+
+# A kill can also fail after the scheduler has stopped the parent.
+$global:existing = $task
+$global:processes = $tree
+$global:killed = @()
+$global:spawned = $false
+$global:processes += New-TestProcess 17 10 'future' (Get-Date).AddMinutes(1) $global:sid
+$global:killDenied = $true
+$refused = $false
+try { & $env:RUNNER_TEST_REMOVER } catch { $refused = $true }
+Assert $refused
+Assert ($global:stops -eq ($before + 2))
+Assert ($null -ne $global:existing)
+Assert ($global:killed -contains 14)
+$global:killDenied = $false
+# Retry without recreating the parent. Ignore a recycled PID and a new owner.
+($global:processes | Where-Object ProcessId -eq 15).Owner = 'other-sid'
+$global:processes = @($global:processes | Where-Object ProcessId -ne 16)
+$global:processes += New-TestProcess 16 1 'reused' (Get-Date).AddSeconds(-1) $global:sid
+& $env:RUNNER_TEST_REMOVER
+Assert ($global:killed -contains 12)
+Assert ($global:killed -notcontains 17)
+Assert ($global:killed -notcontains 16 -and $global:killed -notcontains 15)
+Assert ($null -eq $global:existing)
+Assert (-not (Test-Path (Join-Path $env:LOCALAPPDATA ($registration.TaskName + '.pending'))))
+
 # Malformed task arguments must never become an empty/broad process match.
 $global:existing = [pscustomobject]@{ Actions=@([pscustomobject]@{ Arguments='-EncodedCommand ' }) }
 $global:killed = @()
