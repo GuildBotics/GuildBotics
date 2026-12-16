@@ -74,6 +74,11 @@ case "$name" in
         ;;
     loginctl) [ "$1" = enable-linger ] ;;
     systemctl)
+        if [ "$1" = show ] && [ "$2" = --property=UnitFileState ] && [ "$3" = --value ]; then
+            if [ -f "$FAKE_ROOT/$4" ]; then cat "$FAKE_ROOT/$4"
+            else echo masked; fi
+            exit 0
+        fi
         [ "$1" = --user ] || exit 2
         case "$2" in
             is-active|status) [ -f "$FAKE_ROOT/job-pid" ] ;;

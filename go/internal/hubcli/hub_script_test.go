@@ -1378,6 +1378,20 @@ func TestHubLinuxAutoInstallRequiresInstalledService(t *testing.T) {
 	check(true)
 }
 
+func TestHubLinuxInstallRequiresSleepMasks(t *testing.T) {
+	h := linuxHub(t)
+	const targets = "sleep.target suspend.target hibernate.target hybrid-sleep.target"
+	for _, target := range strings.Fields(targets) {
+		h.write(target, "static\n")
+		out := h.operation("install", false)
+		requireHubText(t, out, target, "root", "systemctl mask "+targets)
+		if calls := h.read("calls"); strings.Contains(calls, "loginctl|") || strings.Contains(calls, "go|build") {
+			t.Fatal(calls)
+		}
+		h.remove(target)
+	}
+}
+
 func TestHubLinuxService(t *testing.T) {
 	h := linuxHub(t)
 	const unit = "local.guildbotics.service"

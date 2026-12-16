@@ -31,7 +31,6 @@ import (
 	"guildbotics/go/internal/server/branvilvault"
 	"guildbotics/go/internal/server/ops/commands"
 	opsenvironment "guildbotics/go/internal/server/ops/environment"
-	"guildbotics/go/internal/server/ops/execution"
 	"guildbotics/go/internal/server/ops/scheduler"
 	"guildbotics/go/internal/vm"
 	"guildbotics/go/internal/workspace"
@@ -202,7 +201,6 @@ func ServerOptions(language string) (server.Options, error) {
 		ui = filepath.Join(root, "desktop", "dist")
 	}
 	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelDebug - 4}))
-	awakeProgram := awakeExecutable()
 	runtime := &microVMs{home: filepath.Join(data, "msb")}
 	home := base.UserHome(os.LookupEnv)
 	codeHostDir, err := codeHostDirectory(data)
@@ -244,7 +242,7 @@ func ServerOptions(language string) (server.Options, error) {
 		UI:           ui, Announce: server.AnnounceOnStdout, CodeHost: codeHost,
 		Commands: runtime.runs(logger, &commands.Runner{
 			Package: base.PythonPackage(), Home: home, HostLocale: hostLocale,
-			HoldAwake: func() func() { return execution.HoldAwake(awakeProgram, data, logger) },
+			HoldAwake: awakeHook(data, logger),
 			Inherited: captureEnvironment(os.Environ()), Resolvers: deviceResolvers, LocalAppData: os.Getenv("LOCALAPPDATA"),
 		}),
 		Environment: &opsenvironment.Service{
@@ -340,15 +338,27 @@ func captureEnvironment(values []string) base.LookupEnv {
 	return func(name string) (string, bool) { value, ok := env[name]; return value, ok }
 }
 
-func awakeExecutable() string {
-	switch runtime.GOOS {
-	case "darwin":
-		return "/usr/bin/caffeinate"
-	case "linux":
-		program, err := exec.LookPath("systemd-inhibit")
-		if err == nil && filepath.IsAbs(program) {
-			return program
+func awakeHook(data string, logger *slog.Logger) func() func() {
+	if runtime.GOOS != "darwin" {
+		return nil
+	}
+	warn := sync.OnceFunc(func() {
+		logger.Warn(base.T("en", "app_api.errors.keep_awake_unavailable"))
+	})
+	return func() func() {
+		cmd := base.Command(context.Background(), "/usr/bin/caffeinate", []string{"-i"}, []string{}, data)
+		if err := cmd.Start(); err != nil {
+			warn()
+			return func() {}
+		}
+		done := make(chan struct{})
+		go func() {
+			_ = cmd.Wait()
+			close(done)
+		}()
+		return func() {
+			_ = cmd.Process.Kill()
+			<-done
 		}
 	}
-	return ""
 }
