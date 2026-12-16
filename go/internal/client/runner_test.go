@@ -1,5 +1,3 @@
-//go:build !darwin || cgo
-
 package client
 
 import (
@@ -60,14 +58,15 @@ func TestTheUpdateGoesToTheServerTheRunnerClaimsFrom(t *testing.T) {
 
 func TestUnsupportedJoinExplainsThePlatformWithoutOpeningConsent(t *testing.T) {
 	m := Machine{
-		Env:  Environment{Lookup: func(name string) (string, bool) { return "en", name == "LANGUAGE" }},
-		Open: func(string) { t.Fatal("unsupported platform must not connect") },
+		runnerTarget: &runnerTarget{},
+		Env:          Environment{Lookup: func(name string) (string, bool) { return "en", name == "LANGUAGE" }},
+		Open:         func(string) { t.Fatal("unsupported platform must not connect") },
 		LookPath: func(string) (string, error) {
 			t.Fatal("unsupported platform must not start a program")
 			return "", nil
 		},
 	}
-	if err := join(t.Context(), m, false, false, nil, ""); err == nil || !strings.Contains(err.Error(), "Windows x86_64") {
+	if err := join(t.Context(), m, nil, ""); err == nil || !strings.Contains(err.Error(), "Windows x86_64") {
 		t.Fatal(err)
 	}
 	for _, language := range []string{"en", "ja"} {
@@ -79,11 +78,11 @@ func TestUnsupportedJoinExplainsThePlatformWithoutOpeningConsent(t *testing.T) {
 }
 
 func TestLinuxAcceptsEnrollmentAndReportsInaccessibleKVM(t *testing.T) {
-	if systemd, err := joinPlatform(false, true, "en", func() error { return nil }); err != nil || !systemd {
+	if systemd, err := joinPlatform("linux", "en", func() error { return nil }); err != nil || !systemd {
 		t.Fatal(systemd, err)
 	}
 	for _, language := range []string{"en", "ja"} {
-		_, err := joinPlatform(false, true, language, func() error {
+		_, err := joinPlatform("linux", language, func() error {
 			return &os.PathError{Op: "open", Path: "/dev/kvm", Err: os.ErrPermission}
 		})
 		if err == nil || !strings.Contains(err.Error(), "/dev/kvm") || strings.Contains(err.Error(), "cli.server.") {

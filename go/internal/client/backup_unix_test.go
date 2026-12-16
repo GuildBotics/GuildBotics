@@ -63,6 +63,8 @@ func TestBackupServiceRetainsGenerations(t *testing.T) {
 		}
 		if b, err := os.ReadFile(unit); err != nil || !strings.Contains(string(b), "backup-serve") {
 			t.Fatal("missing service", err)
+		} else if runtime.GOOS == "darwin" && (!strings.Contains(string(b), "<key>KeepAlive</key><true/>") || strings.Contains(string(b), "/bin/sh")) {
+			t.Fatal("backup must run directly and always restart")
 		}
 		generation := filepath.Join(dest, "guildbotics-full", "saved")
 		if err := os.MkdirAll(generation, 0700); err != nil {

@@ -167,6 +167,27 @@ def test_a_build_links_the_version_and_the_source_tree(
     assert not (repo / "go").exists()
 
 
+def test_macos_client_uses_the_system_keychain_and_go_linker(
+    repo: Path, tmp_path: Path
+) -> None:
+    tools = fake_go(tmp_path)
+    args = tmp_path / "args"
+    result = build(
+        repo,
+        "-o",
+        "out/guildbotics",
+        "./go/cmd/guildbotics-client",
+        PATH=f"{tools}:/usr/bin:/bin",
+        GO_ARGS=str(args),
+        GOOS="darwin",
+        GOARCH="arm64",
+    )
+    assert result.returncode == 0, result.stderr
+    go_args = args.read_text().splitlines()
+    assert go_args[go_args.index("-tags") + 1] == "client_keychain"
+    assert "-linkmode=internal" in shlex.split(go_args[go_args.index("-ldflags") + 1])
+
+
 @pytest.mark.parametrize(
     ("reported", "embedded"), [("msb 1.2.3", "krun"), ("msb 1.2.2", "installed")]
 )

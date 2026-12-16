@@ -267,7 +267,9 @@ image = "guildbotics/agent-environment:dev"
 commands = ['''
 set -eu
 export GOMODCACHE=/work/.ci/go/mod GOCACHE=/work/.ci/go/build GOFLAGS=-modcacherw
-GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 scripts/go-build.sh -o target/client/guildbotics ./go/cmd/guildbotics-client
+# Zig supplies Darwin headers for the microsandbox C bridge.
+uv pip install --target /work/.ci/zig ziglang==0.14.1
+GOOS=darwin GOARCH=arm64 CGO_ENABLED=1 CC="/work/.ci/zig/ziglang/zig cc -target aarch64-macos" scripts/go-build.sh -o target/client/guildbotics ./go/cmd/guildbotics-client
 size=$(wc -c < target/client/guildbotics)
 # 1 MiB below the 64 MiB artifact limits, for the metadata and the zip.
 echo "macOS client size: $size bytes (limit: 66060288)"

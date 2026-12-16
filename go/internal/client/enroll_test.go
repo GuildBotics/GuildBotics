@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json/v2"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -61,6 +62,25 @@ func TestEnrollNamesTheApprovedRoles(t *testing.T) {
 	}))
 	t.Cleanup(hub.Close)
 	_, port, _ := strings.Cut(hub.URL, "127.0.0.1:")
+	m, _ := enrollmentMachine(t, port)
+	var opened []string
+	m.Open = func(url string) { opened = append(opened, url) }
+	var output bytes.Buffer
+	m.Stdout, m.Stderr = &output, &output
+	if err := Enroll(t.Context(), m, strings.NewReader(strings.Repeat("x", 43)+"\n")); err != nil {
+		t.Fatalf("%v\n%s", err, &output)
+	}
+	lines := strings.Split(strings.TrimSpace(output.String()), "\n")
+	if last := lines[len(lines)-1]; last != base.T("en", "cli.server.machine_joined", "roles", "owner, member") {
+		t.Errorf("last line %q", last)
+	}
+	if len(opened) != 1 || opened[0] != link {
+		t.Errorf("opened %v", opened)
+	}
+}
+
+func enrollmentMachine(t *testing.T, port string) (Machine, map[string]*string) {
+	t.Helper()
 	env := basetest.NewEnv(t)
 	home, err := filepath.EvalSymlinks(env.Home)
 	if err != nil {
@@ -74,30 +94,24 @@ func TestEnrollNamesTheApprovedRoles(t *testing.T) {
 		t.Fatal(err)
 	}
 	items := map[string]*string{}
-	var output bytes.Buffer
-	var opened []string
 	m := Machine{
 		Env: Environment{Entries: env.List(), Cwd: home, Lookup: func(name string) (string, bool) {
 			value, found := env.Vars[name]
 			return value, found
 		}},
-		Executable: binary, Stdout: &output, Stderr: &output, LookPath: exec.LookPath,
+		Executable: binary, Stdout: io.Discard, Stderr: io.Discard,
+		LookPath: func(name string) (string, error) {
+			if name == "launchctl" {
+				return "/usr/bin/false", nil
+			}
+			return exec.LookPath(name)
+		},
 		Keychain: func(service, account string) keychain.Item {
 			if items[service] == nil {
 				items[service] = new(string)
 			}
 			return memoryItem{items[service]}
 		},
-		Open: func(url string) { opened = append(opened, url) },
 	}
-	if err := Enroll(t.Context(), m, strings.NewReader(strings.Repeat("x", 43)+"\n")); err != nil {
-		t.Fatalf("%v\n%s", err, &output)
-	}
-	lines := strings.Split(strings.TrimSpace(output.String()), "\n")
-	if last := lines[len(lines)-1]; last != base.T("en", "cli.server.machine_joined", "roles", "owner, member") {
-		t.Errorf("last line %q", last)
-	}
-	if len(opened) != 1 || opened[0] != link {
-		t.Errorf("opened %v", opened)
-	}
+	return m, items
 }

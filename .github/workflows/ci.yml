@@ -44,10 +44,11 @@ jobs:
         env:
           CGO_ENABLED: "1"
         run: go run ./go/cmd/native-ci
-      - name: Install the macOS client without the native runner SDK
+      - name: Test the macOS client with the distributed Keychain adapter
         if: steps.changes.outputs.go == 'true'
         env:
-          CGO_ENABLED: "0"
+          CGO_ENABLED: "1"
+          GOFLAGS: "-tags=client_keychain -ldflags=-linkmode=internal"
         run: go test -count=1 ./go/cmd/guildbotics-client
 
   go-windows:

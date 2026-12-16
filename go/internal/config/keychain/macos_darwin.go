@@ -1,4 +1,4 @@
-//go:build darwin && cgo
+//go:build darwin && cgo && !client_keychain
 
 package keychain
 

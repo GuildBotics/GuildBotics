@@ -39,6 +39,11 @@ func TestForeignArchiveIsStoredWithoutTouchingTheExecutor(t *testing.T) {
 	if err != nil || len(catalog) != 1 || catalog[0].Images[0].Architecture != architecture {
 		t.Errorf("catalog %v %v", catalog, err)
 	}
+	runner := branviltest.NewRunner(w, "runner1")
+	images := w.OK("/runner/images?architecture="+architecture, runner.Token)
+	if len(images.Items()) != 1 || images.S(0, "images", 0, "architecture") != architecture || images.S(0, "images", 0, "reference") != "test/image:dev" {
+		t.Fatalf("runner catalog: %v", images)
+	}
 	if _, err := os.Stat(cache); !os.IsNotExist(err) {
 		t.Errorf("the executor's home was touched: %v", err)
 	}

@@ -1,5 +1,3 @@
-//go:build !darwin || cgo
-
 package client
 
 import (
@@ -36,6 +34,7 @@ import (
 // runtime home, the one its process is bound to, without booting a microVM.
 func TestMain(m *testing.M) {
 	basetest.Main(m, map[string]func() int{
+		"mac-claims":         macClaims,
 		"member-preparation": func() int { return vmtest.Checked(preparationReportsActualWork) },
 	})
 }

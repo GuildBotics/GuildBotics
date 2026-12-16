@@ -72,7 +72,7 @@ func TestJoinSecuresGuildBoticsStorageAndStopsAtAnotherUnsafeDirectory(t *testin
 		t.Fatalf("looked up %s before the storage was secure", name)
 		return "", nil
 	}
-	if err := join(t.Context(), m, false, true, kvm, "bvt_fixture"); err == nil || err.Error() != unsafe {
+	if err := join(t.Context(), m, kvm, "bvt_fixture"); err == nil || err.Error() != unsafe {
 		t.Fatal(err)
 	}
 	if permissions(t, home) != 0o775 {
@@ -84,7 +84,7 @@ func TestJoinSecuresGuildBoticsStorageAndStopsAtAnotherUnsafeDirectory(t *testin
 		t.Fatal(err)
 	}
 	m.LookPath = func(string) (string, error) { return "", errors.New("absent") }
-	if err := join(t.Context(), m, false, true, kvm, "bvt_fixture"); err == nil || err.Error() != serviceError("en").Error() {
+	if err := join(t.Context(), m, kvm, "bvt_fixture"); err == nil || err.Error() != serviceError("en").Error() {
 		t.Fatal(err)
 	}
 	if permissions(t, root) != 0o755 || permissions(t, filepath.Join(root, "runner"))&0o022 != 0 {
@@ -108,7 +108,7 @@ func TestJoinExplainsStorageItCannotPrepare(t *testing.T) {
 		return "", nil
 	}
 	failed := base.T("en", "cli.server.runner_storage_failed", "path", storage, "reason", "not a directory")
-	if err := join(t.Context(), m, false, true, func() error { return nil }, "bvt_fixture"); err == nil || err.Error() != failed {
+	if err := join(t.Context(), m, func() error { return nil }, "bvt_fixture"); err == nil || err.Error() != failed {
 		t.Fatal(err)
 	}
 }

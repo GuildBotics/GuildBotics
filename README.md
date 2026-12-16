@@ -48,7 +48,7 @@ To run the Hub as a user service and update it automatically, ask an AI CLI in t
 |---|---|---|
 | Owner | Use the GuildBotics screens | Machines where you use the screens (also select Member for interactive development) |
 | Member | Call agents in interactive mode | Machines running Claude Code, Codex or other interactive agents (also select Owner to use the screens) |
-| Runner | Run isolated environments for member runs and CI | A Windows or Linux worker |
+| Runner | Run isolated environments for member runs and CI | A Windows or Linux x86_64 worker or an Apple Silicon Mac |
 | Backup | Receive and copy Hub backups | A backup destination |
 
 1. On the Hub, an administrator runs `sudo sh scripts/hub-server.sh forward-setup` once, checks `sudo sh scripts/hub-server.sh forward-status`, then the owner restarts the Hub. In **Settings → Connected machines**, find the host key fingerprint and the join command.

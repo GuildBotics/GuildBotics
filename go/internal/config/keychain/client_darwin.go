@@ -1,4 +1,4 @@
-//go:build !cgo
+//go:build !cgo || client_keychain
 
 package keychain
 

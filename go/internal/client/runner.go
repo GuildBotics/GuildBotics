@@ -1,5 +1,3 @@
-//go:build !darwin || cgo
-
 package client
 
 import (
@@ -13,7 +11,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"unicode"
@@ -32,19 +29,14 @@ import (
 
 // Remote runner enrollment and per-user services.
 
-// The platforms a runner joins on: Windows x86_64 and Linux x86_64.
-const (
-	windowsJoin = runtime.GOOS == "windows" && runtime.GOARCH == "amd64"
-	linuxJoin   = runtime.GOOS == "linux" && runtime.GOARCH == "amd64"
-)
-
-// runnerService is the keychain service on Windows, and the credential's
+// runnerService is the keychain service on Windows and macOS, and the credential's
 // name in the systemd unit and in $CREDENTIALS_DIRECTORY on Linux.
 const runnerService = "guildbotics-runner"
 
-func join(ctx context.Context, m Machine, windows, linux bool, kvm func() error, token string) error {
+func join(ctx context.Context, m Machine, kvm func() error, token string) error {
 	language := language(ctx, m.Env.Lookup)
-	systemd, err := joinPlatform(windows, linux, language, kvm)
+	target := m.target()
+	systemd, err := joinPlatform(target.os, language, kvm)
 	if err != nil {
 		return err
 	}
@@ -96,7 +88,7 @@ func join(ctx context.Context, m Machine, windows, linux bool, kvm func() error,
 			return err
 		}
 	}
-	if _, err := prepareRuntime(ctx, filepath.Join(machineRoot, "runner", "runtime"), language, m.Transport); err != nil {
+	if _, err := target.prepareRuntime(ctx, filepath.Join(machineRoot, "runner", "runtime"), language, m.Transport); err != nil {
 		return err
 	}
 	if systemd {
@@ -110,6 +102,8 @@ func join(ctx context.Context, m Machine, windows, linux bool, kvm func() error,
 		if err != nil {
 			return err
 		}
+	} else if target.os == "darwin" {
+		return launchAgent(ctx, m, machineRoot, port, runnerService, "runner", token, language)
 	} else {
 		if err := m.Keychain(runnerService, account(port)).Set(token); err != nil {
 			return err
@@ -128,19 +122,18 @@ func join(ctx context.Context, m Machine, windows, linux bool, kvm func() error,
 	return nil
 }
 
-// joinPlatform is whether the runner joins as a systemd service (Linux,
-// where kvm opens /dev/kvm for reading and writing) rather than a scheduled
-// task (Windows), refusing other platforms.
-func joinPlatform(windows, linux bool, language string, kvm func() error) (bool, error) {
-	if linux {
+// Linux uses systemd and requires read/write access to /dev/kvm.
+func joinPlatform(platform, language string, kvm func() error) (bool, error) {
+	switch platform {
+	case "linux":
 		if err := kvm(); err != nil {
 			return false, errors.New(base.T(language, "cli.server.runner_kvm_unavailable", "reason", err.Error()))
 		}
+		return true, nil
+	case "windows", "darwin":
+		return false, nil
 	}
-	if !windows && !linux {
-		return false, errors.New(base.T(language, "cli.server.runner_join_unsupported"))
-	}
-	return linux, nil
+	return false, errors.New(base.T(language, "cli.server.runner_join_unsupported"))
 }
 
 func serviceError(language string) error {
@@ -288,7 +281,8 @@ func ServeRunner(ctx context.Context, o runner.Options, m Machine) (int, error) 
 	root := filepath.Join(machineRoot, "runner")
 	o.DefaultWorkDir, o.RunnerHome, o.Dir, o.Git, o.Transport = filepath.Join(root, "work"), root, m.Env.Cwd, m.Env.Git, m.Transport
 	o.Stdout, o.Stderr = m.Stdout, m.Stderr
-	joinable := windowsJoin || linuxJoin
+	target := m.target()
+	joinable := target.os != ""
 	code, err := runner.Configured(ctx, o, "http://127.0.0.1:"+strconv.Itoa(port), root,
 		func(ctx context.Context, s *runner.Settings) error {
 			var opened *vm.Runtime
@@ -298,7 +292,7 @@ func ServeRunner(ctx context.Context, o runner.Options, m Machine) (int, error) 
 				if err := protectStorage(s.MsbHome, machineRoot, language); err != nil {
 					return err
 				}
-				files, err := prepareRuntime(ctx, filepath.Join(root, "runtime"), language, m.Transport)
+				files, err := target.prepareRuntime(ctx, filepath.Join(root, "runtime"), language, m.Transport)
 				if err != nil {
 					return err
 				}
@@ -391,7 +385,7 @@ func resolveToken(o *runner.Options, language string, stored func() (string, boo
 // someone logs in to the desktop.
 func storedToken(m Machine, port int) (string, bool, error) {
 	credentials, _ := m.Env.Lookup("CREDENTIALS_DIRECTORY")
-	return stored(linuxJoin, credentials, m.Keychain(runnerService, account(port)).Read)
+	return stored(m.target().os == "linux", credentials, m.Keychain(runnerService, account(port)).Read)
 }
 
 func stored(systemd bool, credentials string, keychain func() (string, bool, error)) (string, bool, error) {
@@ -435,7 +429,7 @@ func serviceScript(executable string, port int, machineRoot string) string {
 }
 
 func enrollRunner(ctx context.Context, m Machine, token string) error {
-	return join(ctx, m, windowsJoin, linuxJoin, func() error {
+	return join(ctx, m, func() error {
 		kvm, err := os.OpenFile("/dev/kvm", os.O_RDWR, 0)
 		if err == nil {
 			kvm.Close()
@@ -447,7 +441,10 @@ func enrollRunner(ctx context.Context, m Machine, token string) error {
 func removeRunner(ctx context.Context, m Machine, port int) error {
 	lang := language(ctx, m.Env.Lookup)
 	name := runnerService + "-" + strconv.Itoa(port)
-	if linuxJoin {
+	switch m.target().os {
+	case "darwin":
+		return launchAgent(ctx, m, "", port, runnerService, "runner", "", lang)
+	case "linux":
 		home := base.UserHome(m.Env.Lookup)
 		if home == "" {
 			return serviceError(lang)
@@ -460,8 +457,7 @@ func removeRunner(ctx context.Context, m Machine, port int) error {
 			return nil
 		}
 		return err
-	}
-	if windowsJoin {
+	case "windows":
 		shell, err := m.LookPath("powershell.exe")
 		if err != nil {
 			return err
