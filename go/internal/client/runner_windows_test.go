@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-// The real installer and decoded supervisor run against stubbed task and
+// The real installer, remover and decoded supervisor run against stubbed task and
 // process cmdlets (runner-tests.ps1), registering no task.
 func TestWindowsTaskReplacementAndSupervisorExecute(t *testing.T) {
 	temp := t.TempDir()
@@ -22,6 +22,10 @@ func TestWindowsTaskReplacementAndSupervisorExecute(t *testing.T) {
 	if err := os.WriteFile(installer, []byte(serviceScript(stub, 7878, root)), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	remover := filepath.Join(temp, "remove.ps1")
+	if err := os.WriteFile(remover, []byte(runnerTaskScript(7878, "")), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	harness, err := os.ReadFile("runner-tests.ps1")
 	if err != nil {
 		t.Fatal(err)
@@ -31,7 +35,7 @@ func TestWindowsTaskReplacementAndSupervisorExecute(t *testing.T) {
 		t.Fatal(err)
 	}
 	cmd := exec.Command("powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", harnessPath)
-	cmd.Env = append(os.Environ(), "RUNNER_TEST_INSTALLER="+installer, "RUNNER_TEST_STUB="+stub, "RUNNER_TEST_LOG="+log)
+	cmd.Env = append(os.Environ(), "RUNNER_TEST_INSTALLER="+installer, "RUNNER_TEST_REMOVER="+remover, "RUNNER_TEST_STUB="+stub, "RUNNER_TEST_LOG="+log)
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("%v\n%s", err, output)
 	}

@@ -1,4 +1,4 @@
-# Windows PowerShell 5.1; both placeholders are filled by service_script.
+# Windows PowerShell 5.1; an empty encoded command requests removal.
 $port = 0
 $encoded = ''
 $ErrorActionPreference = 'Stop'
@@ -90,6 +90,10 @@ if ($existing) {
     }
 }
 } finally { foreach ($target in $handles.Values) { $target.Dispose() } }
+if (-not $encoded) {
+    if ($existing) { Unregister-ScheduledTask -TaskName $name -Confirm:$false }
+    return
+}
 $shell = Join-Path $PSHOME 'powershell.exe'
 $conhost = Join-Path $env:windir 'System32\conhost.exe'
 $action = New-ScheduledTaskAction -Execute $conhost -Argument "--headless `"$shell`" -NoProfile -NonInteractive -EncodedCommand $encoded"

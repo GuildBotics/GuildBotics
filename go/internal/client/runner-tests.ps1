@@ -36,6 +36,12 @@ function Invoke-CimMethod {
     }).Count -eq 1)
     [pscustomobject]@{ Sid=$InputObject.Owner }
 }
+function Unregister-ScheduledTask {
+    param($TaskName, [switch]$Confirm)
+    Assert ($TaskName -eq $registration.TaskName -and -not $Confirm)
+    $global:existing = $null
+    Assert ($global:killed -contains 12)
+}
 function Stop-ScheduledTask {
     param($TaskName)
     $global:stops++
@@ -64,6 +70,7 @@ function Get-Process {
         @($global:processes | Where-Object { $_.ProcessId -eq $this.Id -and $_.CreationDate -eq $this.Created }).Count -eq 0
     }
     $target | Add-Member -MemberType ScriptMethod -Name Kill -Value {
+        if ($global:killDenied -and $this.Id -eq 12) { throw 'kill denied' }
         $global:processes = @($global:processes | Where-Object ProcessId -ne $this.Id)
         if ($global:race -and $this.Id -eq 12) { throw 'exited naturally before kill' }
         $global:killed += $this.Id
@@ -146,7 +153,34 @@ try { & $env:RUNNER_TEST_INSTALLER } catch { $refused = $true }
 Assert $refused
 Assert ($global:stops -eq $before)
 Assert ($null -ne $global:existing)
+# Leave must keep the task and its tree available for a retry.
+$global:killed = @()
+$global:registered = $null
+$refused = $false
+try { & $env:RUNNER_TEST_REMOVER } catch { $refused = $true }
+Assert $refused
+Assert ($global:stops -eq $before)
+Assert ($null -ne $global:existing)
 $global:denied = $false
+$task = $global:existing
+$tree = $global:processes
+& $env:RUNNER_TEST_REMOVER
+Assert ($global:stops -eq ($before + 1))
+Assert ($global:killed -contains 12)
+Assert ($null -eq $global:existing -and $null -eq $global:registered)
+
+# A kill can also fail after the scheduler has stopped the parent.
+$global:existing = $task
+$global:processes = $tree
+$global:killed = @()
+$global:killDenied = $true
+$refused = $false
+try { & $env:RUNNER_TEST_REMOVER } catch { $refused = $true }
+Assert $refused
+Assert ($global:stops -eq ($before + 2))
+Assert ($null -ne $global:existing)
+$global:killDenied = $false
+
 # Malformed task arguments must never become an empty/broad process match.
 $global:existing = [pscustomobject]@{ Actions=@([pscustomobject]@{ Arguments='-EncodedCommand ' }) }
 $global:killed = @()
