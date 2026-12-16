@@ -86,13 +86,19 @@ else
     file=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/$name.service
 fi
 if [ "$action" = status ]; then
-    if [ -s "$state/error" ]; then diagnose "$state/error"; fi
+    code=0
     if [ "$os" = Darwin ]; then
-        launchctl print "$target"
+        detail=$(launchctl print "$target") || code=$?
     else
-        systemctl --user status "$name.service"
+        detail=$(systemctl --user status "$name.service") || code=$?
     fi
-    exit $?
+    printf '%s\n' "$detail"
+    # The error file describes the last ssh run; a running ssh supersedes it.
+    case "$detail" in
+        *'state = running'*|*'Active: active (running)'*) echo 'Forwarding is running.' ;;
+        *) if [ -s "$state/error" ]; then diagnose "$state/error"; fi ;;
+    esac
+    exit "$code"
 fi
 if [ "$os" = Darwin ]; then
     # Do not suppress an actual failure to stop a loaded job.
@@ -124,10 +130,12 @@ if [ "$os" = Darwin ]; then
         printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' '<plist version="1.0"><dict>'
         printf '<key>Label</key><string>local.%s</string>\n' "$name"
         printf '%s\n' '<key>ProgramArguments</key><array>'
-        for arg do printf '<string>%s</string>\n' "$(xml "$arg")"; done
+        # launchd appends to StandardErrorPath; keep only the current ssh run.
+        for arg in /bin/sh -c 'f=$1; shift; exec "$@" 2>"$f"' sh "$state/error" "$@"; do
+            printf '<string>%s</string>\n' "$(xml "$arg")"
+        done
         printf '%s\n' '</array>' '<key>RunAtLoad</key><true/>' '<key>KeepAlive</key><true/>' \
             '<key>ThrottleInterval</key><integer>15</integer>'
-        printf '<key>StandardErrorPath</key><string>%s/error</string>\n' "$(xml "$state")"
         printf '%s\n' '</dict></plist>'
     } >"$temp"
     mkdir -p "$HOME/Library/Logs"
