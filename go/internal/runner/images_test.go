@@ -26,7 +26,7 @@ import (
 // one its process is bound to, without booting a microVM.
 func TestMain(m *testing.M) {
 	basetest.Main(m, map[string]func() int{
-		"hub-defers":         func() int { return vmtest.Checked(hubDefersOldVersions) },
+		"hub-collects":       func() int { return vmtest.Checked(hubCollectsOldVersions) },
 		"concurrent-install": func() int { return vmtest.Checked(concurrentInstall) },
 	})
 }
@@ -46,11 +46,9 @@ func imageArchive(c *vmtest.Checks, root, tag, version string) (string, string) 
 	return path, config.String()
 }
 
-// hubDefersOldVersions loads a tag's next version on the Hub runner, then
-// collects there and on a runner sharing the cache.
-func hubDefersOldVersions(ctx context.Context, c *vmtest.Checks, home, root string) {
+func hubCollectsOldVersions(ctx context.Context, c *vmtest.Checks, home, root string) {
 	log := slog.New(slog.DiscardHandler)
-	hub, _ := (&Settings{VMHome: home, RuntimeFiles: vmtest.Bundle, Log: log}).microsandbox(ctx, "test")
+	hub, _ := (&Settings{MsbHome: home, MemberSnapshots: filepath.Join(home, "member-snapshots"), RuntimeFiles: vmtest.Bundle, Log: log}).microsandbox(ctx, "test")
 	lock, err := hub.LockImages(ctx, true, nil)
 	if c.Expect(err == nil, "locking: %v", err); err != nil {
 		return
@@ -84,22 +82,14 @@ func hubDefersOldVersions(ctx context.Context, c *vmtest.Checks, home, root stri
 
 	lock.Release()
 	hub.Collect(ctx)
-	held := inspect(pin)
-	c.Expect(held != nil && held.Digest == first.Digest, "the Hub runner collected the first version: %+v", held)
-
-	remote, _ := (&Settings{MsbHome: home, MemberSnapshots: filepath.Join(home, "member-snapshots"), Log: log}).
-		microsandbox(ctx, "remote")
-	remote.Collect(ctx)
 	c.Expect(inspect(pin) == nil, "the runner kept the first version")
-	held = inspect(first.Reference)
+	held := inspect(first.Reference)
 	c.Expect(held != nil && held.Digest == current.Digest, "the runner collected the current version: %+v", held)
 }
 
-// On the Hub runner an older version stays pinned for the snapshot sweep;
-// a runner's collection removes it.
-func TestHubRunnerDefersOldVersionsToTheSnapshotSweep(t *testing.T) {
+func TestHubRunnerCollectsSupersededImages(t *testing.T) {
 	t.Parallel()
-	vmtest.InRole(t, "hub-defers")
+	vmtest.InRole(t, "hub-collects")
 }
 
 // concurrentInstall synchronizes the cache with a server that installs

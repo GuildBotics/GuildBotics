@@ -15,7 +15,6 @@ import (
 	"guildbotics/go/internal/branvil/store"
 	"guildbotics/go/internal/loopbackauth"
 	"guildbotics/go/internal/runner/ci"
-	"guildbotics/go/internal/runner/executor"
 )
 
 // The owner's CI settings (`/api/v1/admin/ci`, Settings → CI): the runner,
@@ -73,15 +72,7 @@ type ciRepoNetwork struct {
 
 func (a *App) ciSettingsView(ctx context.Context) (*CISettingsView, error) {
 	settings := a.ci.settings
-	ms := a.hubExecutor(HubRunnerName)
-	view := &CISettingsView{Executor: ciExecutorView{Home: ms.Home()}, Limits: settings.Limits(),
-		Operation: settings.Operation(), Images: ciImagesView{Cached: []ciCachedImage{}, Missing: []ciMissing{}},
-		Repositories: []ciRepoNetwork{}}
-	if msb, err := ms.RuntimeBinary(); err == nil {
-		view.Executor.MSB = &msb
-	} else {
-		view.Executor.Problem = ptr(err.Error())
-	}
+	view := &CISettingsView{Limits: settings.Limits(), Operation: settings.Operation(), Repositories: []ciRepoNetwork{}}
 	repos, err := read(a.Store, func(r *store.Reader) ([]Repo, error) { return store.PrefixAll[Repo](r, store.Repos, nil) })
 	if err != nil {
 		return nil, err
@@ -101,32 +92,11 @@ func (a *App) ciSettingsView(ctx context.Context) (*CISettingsView, error) {
 	// Non-nil even when no pipeline names an image: every runner row then
 	// misses none ([]), as against diagnostics, which ask for none (null).
 	required := append([]string{}, slices.Sorted(maps.Keys(uses))...)
-	images := &view.Images
-	if view.Executor.MSB != nil {
-		list, err := ms.Images(ctx)
-		if err != nil {
-			images.Error = ptr(err.Error())
-		}
-		for _, i := range list {
-			images.Cached = append(images.Cached, ciCachedImage{Reference: i.Reference, Digest: i.ConfigDigest,
-				SizeBytes: i.SizeBytes, CreatedAt: i.CreatedAt, UsedBy: []ciUsedBy{}})
-		}
+	result, err := a.runExecutor(ctx, RunnerOperation{Action: "view", Uses: uses})
+	if err != nil {
+		return nil, err
 	}
-	for _, image := range required {
-		if view.Executor.MSB != nil && images.Error == nil {
-			// Without the lock: a load in progress holds it for minutes.
-			held, err := ms.Inspect(ctx, image)
-			if err != nil {
-				images.Error = ptr(err.Error())
-			} else if held != nil {
-				if i := slices.IndexFunc(images.Cached, func(c ciCachedImage) bool { return c.Reference == held.Reference }); i >= 0 {
-					images.Cached[i].UsedBy = append(images.Cached[i].UsedBy, uses[image]...)
-					continue
-				}
-			}
-		}
-		images.Missing = append(images.Missing, ciMissing{Image: image, Repositories: uses[image]})
-	}
+	view.Executor, view.Images = result.Executor, result.Images
 	if view.Runner, err = a.RunnerDiagnostics(required); err != nil {
 		return nil, err
 	}
@@ -240,26 +210,8 @@ func (a *App) pullCIImage(reference string) error {
 		return settingsError(err)
 	}
 	go func() {
-		ctx := context.Background()
-		ms := a.hubExecutor(HubRunnerName)
-		a.ci.settings.End(func() ([]cifile.Loaded, error) {
-			lock, err := ms.LockImages(ctx, true, nil)
-			if err != nil {
-				return nil, err
-			}
-			defer lock.Release()
-			if err := ms.Pull(ctx, reference); err != nil {
-				return nil, err
-			}
-			info, err := ms.Inspect(ctx, reference)
-			if err == nil && info == nil {
-				err = operationFailure("The SDK did not register the pulled image")
-			}
-			if err != nil {
-				return nil, err
-			}
-			return []cifile.Loaded{{Reference: info.Reference}}, nil
-		}())
+		result, err := a.runExecutor(context.Background(), RunnerOperation{Action: "pull", Target: reference})
+		a.ci.settings.End(result.Loaded, err)
 	}()
 	return nil
 }
@@ -286,14 +238,14 @@ func (a *App) loadCIImage(ctx context.Context, path string) (*CISettingsView, er
 		return nil, settingsError(err)
 	}
 	go func() {
-		a.ci.settings.End(storeArchive(context.Background(), a.hubExecutor(HubRunnerName), string(a.Layout), path))
+		a.ci.settings.End(a.storeArchive(context.Background(), string(a.Layout), path))
 	}()
 	return a.ciSettingsView(ctx)
 }
 
 // storeArchive keeps the archive at path in the Hub's catalog for the
-// runners of its CPU, and loads it into ms when it is this machine's CPU.
-func storeArchive(ctx context.Context, ms *executor.Microsandbox, root, path string) ([]cifile.Loaded, error) {
+// runners of its CPU, and loads it into the runner cache when it is this machine's CPU.
+func (a *App) storeArchive(ctx context.Context, root, path string) ([]cifile.Loaded, error) {
 	archive, err := cifile.SaveImage(root, path)
 	if err != nil {
 		return nil, err
@@ -303,20 +255,8 @@ func storeArchive(ctx context.Context, ms *executor.Microsandbox, root, path str
 		if err != nil {
 			return nil, err
 		}
-		lock, err := ms.LockImages(ctx, true, nil)
-		if err != nil {
-			return nil, err
-		}
-		defer lock.Release()
-		names, err := ms.Load(ctx, stored)
-		if err != nil {
-			return nil, err
-		}
-		loaded := make([]cifile.Loaded, len(names))
-		for i, name := range names {
-			loaded[i] = cifile.Loaded{Reference: name}
-		}
-		return loaded, nil
+		result, err := a.runExecutor(ctx, RunnerOperation{Action: "load", Target: stored})
+		return result.Loaded, err
 	}
 	loaded := make([]cifile.Loaded, len(archive.Images))
 	for i, image := range archive.Images {

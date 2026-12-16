@@ -207,11 +207,8 @@ func TestTheAutomaticRunnerStartingAgainQueuesTheJobsItsPredecessorHeldInTheirPl
 	// Long leases: what follows is not their expiry. A runtime home of its
 	// own: without a runtime the automatic runner leaves work queued for a
 	// ready runner instead of taking incompatible attempts.
-	var home string
 	w := bt.NewWorld(t, func(data string) {
-		home = t.TempDir()
-		bt.SetCIConfig(t, data, map[string]any{"lease_secs": 600, "runner": "auto",
-			"microsandbox": map[string]any{"home": home + "/msb-home"}})
+		bt.SetCIConfig(t, data, map[string]any{"lease_secs": 600, "runner": "auto"})
 	})
 	// As the automatic runner, which dies with its service.
 	runner := bt.NewRunner(w, branvil.HubRunnerName)

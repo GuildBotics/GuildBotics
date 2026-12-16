@@ -11,6 +11,8 @@ import (
 	"strings"
 
 	"github.com/pelletier/go-toml/v2"
+
+	"guildbotics/go/internal/base"
 )
 
 // RunnerMode is the legacy Hub switch of `[ci] runner`.
@@ -61,7 +63,6 @@ type Config struct {
 	Executor              ExecutorConfig `toml:"executor"`
 	// RunnerLimits are `[ci.runner_limits.<runner>]`, read by hand.
 	RunnerLimits map[string]RunnerSettings `toml:"-"`
-	Microsandbox MicrosandboxConfig        `toml:"microsandbox"`
 }
 
 // DefaultConfig is the `[ci]` table when config.toml gives none.
@@ -89,9 +90,6 @@ type RunnerSettings struct {
 
 // ExecutorConfig is what the runner gives every job.
 type ExecutorConfig struct {
-	// WorkDir holds per-job work directories and the dependency cache
-	// [default: <machine root>/runner/work].
-	WorkDir *string `toml:"work_dir,omitempty"`
 	// MaxCPUs and MaxMemoryMiB are the CPUs and memory of every job's microVM.
 	MaxCPUs      uint32 `toml:"max_cpus"`
 	MaxMemoryMiB uint64 `toml:"max_memory_mib"`
@@ -188,11 +186,14 @@ func (c *ExecutorConfig) Limits() JobLimits {
 	}
 }
 
-// MicrosandboxConfig is `[ci.microsandbox]`.
-type MicrosandboxConfig struct {
-	// Home is the SDK home for CI and member runs
-	// [default: <machine root>/runner/msb-home].
-	Home *string `toml:"home,omitempty"`
+// ErrRunnerPaths stops both services before either uses an unintended disk.
+var ErrRunnerPaths = errors.New(base.T("en", "cli.server.runner_data_migration"))
+
+func RunnerError(err error, language string) error {
+	if errors.Is(err, ErrRunnerPaths) {
+		return errors.New(strings.Replace(err.Error(), ErrRunnerPaths.Error(), base.T(language, "cli.server.runner_data_migration"), 1))
+	}
+	return err
 }
 
 // ParseConfig reads the `[ci]` table of config.toml, as go-toml decodes a
@@ -200,6 +201,12 @@ type MicrosandboxConfig struct {
 // unknown keys are refused. Existing files may still name the retired
 // `[ci.microsandbox] msb_path`, which is ignored.
 func ParseConfig(table map[string]any) (Config, error) {
+	for section, key := range map[string]string{"executor": "work_dir", "microsandbox": "home"} {
+		fields, _ := table[section].(map[string]any)
+		if _, exists := fields[key]; exists {
+			return Config{}, ErrRunnerPaths
+		}
+	}
 	config := DefaultConfig()
 	rest := maps.Clone(table)
 	runners, err := takeTable(rest, "runner_limits")
@@ -207,9 +214,12 @@ func ParseConfig(table map[string]any) (Config, error) {
 		return Config{}, err
 	}
 	if sandbox, ok := rest["microsandbox"].(map[string]any); ok {
-		sandbox = maps.Clone(sandbox)
-		delete(sandbox, "msb_path")
-		rest["microsandbox"] = sandbox
+		delete(rest, "microsandbox")
+		for key := range sandbox {
+			if key != "msb_path" {
+				return Config{}, fmt.Errorf("unknown field `ci.microsandbox.%s`", key)
+			}
+		}
 	}
 	if err := decodeTOML(rest, &config); err != nil {
 		return Config{}, err

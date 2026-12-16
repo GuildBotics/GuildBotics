@@ -49,23 +49,15 @@ type Options struct {
 	// URL is the base URL of the server.
 	URL   string
 	Token string
-	// WorkDir holds the per-job work directories and the dependency cache;
-	// it precedes ci.executor.work_dir of the configuration, which precedes
-	// DefaultWorkDir, which precedes RunnerHome's work.
-	WorkDir        string
-	DefaultWorkDir string
+	// WorkDir overrides the CI work and dependency cache path for this invocation.
+	WorkDir string
 	// Config is this machine's configuration file; DataDir the data
 	// directory of the configuration.
-	Config  string
-	DataDir string
-	// VMHome is the runtime home of the Hub's runner, which RuntimeFiles
-	// (msb and libkrunfw) are placed in; "" runs with the machine's.
-	VMHome       string
+	Config       string
+	DataDir      string
 	RuntimeFiles fs.FS
-	// RunnerHome is <machine root>/runner, absolute; Dir the working
-	// directory, which a relative runtime home of the configuration is in.
+	// RunnerHome is the default absolute runner data directory.
 	RunnerHome string
-	Dir        string
 	// Git is the git the runner checks the source out with, an absolute
 	// path ("" when none was found).
 	Git string
@@ -83,8 +75,9 @@ func (o *Options) NeedsToken() bool { return o.Command.Kind == Serve && o.Token 
 // Settings are what the runner process needs, resolved from the options and
 // the optional configuration.
 type Settings struct {
-	URL   string
-	Token string
+	RunnerHome string
+	URL        string
+	Token      string
 	// WorkDir holds the per-job work directories and the dependency cache.
 	WorkDir string
 	// MsbHome is the machine's runtime home, absolute.
@@ -95,65 +88,42 @@ type Settings struct {
 	// MemberSnapshots is the directory of member snapshots whose images the
 	// runner keeps.
 	MemberSnapshots string
-	// VMHome and RuntimeFiles are those of Options.
-	VMHome       string
-	RuntimeFiles fs.FS
-	Git          string
-	Transport    http.RoundTripper
-	Log          *slog.Logger
+	RuntimeFiles    fs.FS
+	Git             string
+	Transport       http.RoundTripper
+	Log             *slog.Logger
 }
 
-// NewSettings resolves the settings of o for the server at url, with the
-// configuration config (nil when none was read).
-func NewSettings(o Options, url string, config *ci.ConfigFile) (*Settings, error) {
+func newSettings(o Options, url string, config ci.RunnerConfig) (*Settings, error) {
 	normalized, err := ci.NormalizeBaseURL(url)
 	if err != nil {
 		return nil, err
 	}
-	configured := ci.DefaultConfig()
-	if config != nil {
-		configured = config.CI
-	}
+	root := config.Root(o.RunnerHome)
 	workDir := o.WorkDir
-	switch {
-	case workDir != "":
-	case configured.Executor.WorkDir != nil:
-		workDir = *configured.Executor.WorkDir
-	case o.DefaultWorkDir != "":
-		workDir = o.DefaultWorkDir
-	default:
-		workDir = filepath.Join(o.RunnerHome, "work")
+	if workDir == "" {
+		workDir = filepath.Join(root, "work")
 	}
-	home := filepath.Join(o.RunnerHome, "msb-home")
-	if configured.Microsandbox.Home != nil {
-		home = *configured.Microsandbox.Home
-	}
-	if !filepath.IsAbs(home) {
-		home = filepath.Join(o.Dir, home)
-	}
+	home := filepath.Join(root, "msb-home")
 	log := o.Log
 	if log == nil {
 		log = slog.Default()
 	}
 	return &Settings{
 		URL: normalized, Token: o.Token, WorkDir: workDir, MsbHome: home, IdleWait: DefaultIdleWait,
-		VMHome: o.VMHome, RuntimeFiles: o.RuntimeFiles, Git: o.Git, Transport: o.Transport, Log: log,
+		RunnerHome: root, RuntimeFiles: o.RuntimeFiles, Git: o.Git, Transport: o.Transport, Log: log,
 	}, nil
 }
 
 // microsandbox is the executor that labels its microVMs with runner, over
 // the runtime of this process (nil when it could not be opened).
 func (s *Settings) microsandbox(ctx context.Context, runner string) (*executor.Microsandbox, *vm.Runtime) {
-	home, snapshots := s.MsbHome, s.MemberSnapshots
-	if s.VMHome != "" {
-		home, snapshots = s.VMHome, ""
-	}
-	runtime, err := vm.Open(ctx, home, s.RuntimeFiles)
-	if err != nil && s.VMHome != "" {
-		s.Log.Warn("installing the Hub runtime failed: " + err.Error())
+	runtime, err := vm.Open(ctx, s.MsbHome, s.RuntimeFiles)
+	if err != nil {
+		s.Log.Warn("installing the runtime failed: " + err.Error())
 	}
 	return executor.NewMicrosandbox(executor.Options{
-		Home: home, Runtime: runtime, RuntimeError: err, Runner: runner, Snapshots: snapshots,
+		Home: s.MsbHome, Runtime: runtime, RuntimeError: err, Runner: runner, Snapshots: s.MemberSnapshots,
 		Git: s.Git, GitEnv: GitEnv(os.DevNull, nil), Log: s.Log,
 	}), runtime
 }
@@ -186,19 +156,14 @@ func Configured(ctx context.Context, o Options, url, dataDir string,
 	if o.DataDir != "" {
 		dataDir = o.DataDir
 	}
-	// A configuration named explicitly has to be read for its machine
-	// settings.
-	var config *ci.ConfigFile
-	loaded, err := ci.Load(o.Config, dataDir)
-	if err == nil {
-		config = &loaded
-	} else if o.Config != "" {
+	config, err := ci.Load(o.Config, dataDir)
+	if err != nil {
 		return 1, err
 	}
 	if o.URL != "" {
 		url = o.URL
 	}
-	settings, err := NewSettings(o, url, config)
+	settings, err := newSettings(o, url, config.Runner)
 	if err != nil {
 		return 1, err
 	}

@@ -16,32 +16,15 @@ import (
 	"guildbotics/go/internal/runner/executor"
 )
 
-func TestMachineWorkDirPrecedesTheClientsDefault(t *testing.T) {
-	root := t.TempDir()
-	file := filepath.Join(root, "config.toml")
-	if err := os.WriteFile(file, []byte("[ci.executor]\nwork_dir = 'local'\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	config, err := ci.Load(file, root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, c := range []struct {
-		flag       string
-		configured *ci.ConfigFile
-		expected   string
-	}{
-		{"flag", &config, "flag"},
-		{"", &config, "local"},
-		{"", nil, "default"},
-	} {
-		o := Options{WorkDir: c.flag, DefaultWorkDir: "default", RunnerHome: filepath.Join(root, "runner"), Dir: root}
-		settings, err := NewSettings(o, "http://127.0.0.1:7878", c.configured)
-		if err != nil {
+func TestRunnerRejectsRetiredPaths(t *testing.T) {
+	for _, setting := range []string{"[ci.executor]\nwork_dir", "[ci.microsandbox]\nhome"} {
+		root := t.TempDir()
+		if err := os.WriteFile(filepath.Join(root, "config.toml"), []byte(setting+" = 'old'"), 0600); err != nil {
 			t.Fatal(err)
 		}
-		if settings.WorkDir != c.expected {
-			t.Errorf("%+v: work directory %q", c, settings.WorkDir)
+		code, err := Run(t.Context(), Options{}, "http://hub.test", root)
+		if code == 0 || err == nil || !strings.Contains(err.Error(), "[runner] data_dir") {
+			t.Fatal(code, err)
 		}
 	}
 }
@@ -147,7 +130,7 @@ func TestAServingRunnerStoppedOnRequestEndsCleanly(t *testing.T) {
 		})
 		client := basetest.ServeInMemory(t, mux)
 		temp := t.TempDir()
-		o := Options{URL: "http://hub.test", Token: "fixture", RunnerHome: temp, Dir: temp, Transport: client.Transport}
+		o := Options{URL: "http://hub.test", Token: "fixture", RunnerHome: temp, Transport: client.Transport}
 		code, err := Run(ctx, o, "", temp)
 		cancel()
 		if stopped := code == 0 && err == nil; stopped != stop {

@@ -1,7 +1,9 @@
 package branvil_test
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -11,6 +13,7 @@ import (
 	"testing"
 
 	"guildbotics/go/internal/base"
+	"guildbotics/go/internal/branvil"
 	"guildbotics/go/internal/branvil/branviltest"
 )
 
@@ -115,6 +118,12 @@ func TestTheOwnerChangesTheRunnerAndLimitsAndTheySurviveARestart(t *testing.T) {
 	}
 
 	v := w.CISettings()
+	if _, err := os.Stat(filepath.Join(filepath.Dir(w.Data), "work", "runner.lock")); err != nil {
+		t.Fatal(err)
+	}
+	if got := v.S("executor", "home"); got != filepath.Join(filepath.Dir(w.Data), "msb-home") {
+		t.Fatal(got)
+	}
 	if state := branviltest.RunnerRow(t, v, "hub-runner").S("ci_state"); state != "disabled" {
 		t.Errorf("hub-runner: %s", state)
 	}
@@ -593,4 +602,32 @@ func TestTheOwnerDeletesAStoppedRunnerAndItCanJoinAgain(t *testing.T) {
 	if again := branviltest.RunnerRow(t, w.CISettings(), "old-runner"); again.S("connection") != "never_seen" || again.S("limits_source") != "default" {
 		t.Errorf("joined again %v", again)
 	}
+}
+
+func TestCISettingsRemainAvailableWhenTheExecutorFails(t *testing.T) {
+	t.Parallel()
+	w := worldWithConfig(t, "")
+	landPipeline(w)
+	const problem = "runner storage is unsafe"
+	w.Service.SetHubRunner(branvil.HubRunner{Execute: func(context.Context, branvil.RunnerOperation) (branvil.RunnerResult, error) {
+		return branvil.RunnerResult{}, errors.New(problem)
+	}})
+	check := func(v branviltest.J) {
+		t.Helper()
+		if v.S("executor", "problem") != problem || v.S("executor", "home") != filepath.Join(filepath.Dir(w.Data), "msb-home") || !v.Null("executor", "msb") ||
+			!branviltest.Same(v.At("images", "cached"), "[]") || v.S("images", "missing", 0, "image") != branviltest.RunnerImage || v.S("images", "missing", 0, "repositories", 0, "repository") != "acme/demo" {
+			t.Fatalf("executor %v, images %v", v.At("executor"), v.At("images"))
+		}
+	}
+	check(w.CISettings())
+	changed := w.Want(http.StatusOK, "PUT", "/admin/ci/limits", w.Owner, object(t, settingsLimits))
+	check(changed)
+	if !branviltest.Same(changed.At("limits"), settingsLimits) || !strings.Contains(configText(t, w), "max_jobs = 3") {
+		t.Fatal("updated limits missing from response or configuration")
+	}
+	check(w.Want(http.StatusAccepted, "POST", "/admin/ci/images/pull", w.Owner, map[string]any{"reference": branviltest.RunnerImage}))
+	branviltest.Eventually(t, "the failed pull to be reported", func() bool {
+		op := w.CISettings().At("operation")
+		return op.S("state") == "failed" && op.S("detail") == problem
+	})
 }

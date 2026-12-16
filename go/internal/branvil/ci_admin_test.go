@@ -18,7 +18,7 @@ func TestForeignArchiveIsStoredWithoutTouchingTheExecutor(t *testing.T) {
 	t.Parallel()
 	cache := filepath.Join(t.TempDir(), "cache")
 	w := branviltest.NewWorld(t, func(data string) {
-		text := "[ci.microsandbox]\nhome = " + strconv.Quote(cache) + "\n"
+		text := "[runner]\ndata_dir = " + strconv.Quote(cache) + "\n"
 		if err := os.WriteFile(filepath.Join(data, "config.toml"), []byte(text), 0o600); err != nil {
 			t.Fatal(err)
 		}

@@ -27,7 +27,19 @@ import (
 	"guildbotics/go/internal/vm"
 )
 
-// Remote runner enrollment and per-user services.
+// ProtectRunnerStorage checks the root first, then any existing children
+// whose permissions can differ from those on their parent.
+func ProtectRunnerStorage(root, machine, language string, children ...string) error {
+	if err := protectStorage(root, machine, language); err != nil {
+		return err
+	}
+	for _, child := range children {
+		if err := protectStorage(filepath.Join(root, child), machine, language); err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
 // runnerService is the keychain service on Windows and macOS, and the credential's
 // name in the systemd unit and in $CREDENTIALS_DIRECTORY on Linux.
@@ -48,7 +60,16 @@ func join(ctx context.Context, m Machine, kvm func() error, token string) error 
 	if err != nil {
 		return err
 	}
-	if err := protectStorage(filepath.Join(machineRoot, "runner"), machineRoot, language); err != nil {
+	root := filepath.Join(machineRoot, "runner")
+	if err := protectStorage(root, machineRoot, language); err != nil {
+		return err
+	}
+	config, err := ci.Load("", root)
+	if err != nil {
+		return ci.RunnerError(err, language)
+	}
+	root = config.Runner.Root(root)
+	if err := ProtectRunnerStorage(root, machineRoot, language, "work", "msb-home", "runtime", "member-runs"); err != nil {
 		return err
 	}
 	// The credential and task are per OS user and port, even when a
@@ -88,7 +109,7 @@ func join(ctx context.Context, m Machine, kvm func() error, token string) error 
 			return err
 		}
 	}
-	if _, err := target.prepareRuntime(ctx, filepath.Join(machineRoot, "runner", "runtime"), language, m.Transport); err != nil {
+	if _, err := target.prepareRuntime(ctx, filepath.Join(root, "runtime"), language, m.Transport); err != nil {
 		return err
 	}
 	if systemd {
@@ -279,17 +300,18 @@ func ServeRunner(ctx context.Context, o runner.Options, m Machine) (int, error) 
 		return 1, err
 	}
 	root := filepath.Join(machineRoot, "runner")
-	o.DefaultWorkDir, o.RunnerHome, o.Dir, o.Git, o.Transport = filepath.Join(root, "work"), root, m.Env.Cwd, m.Env.Git, m.Transport
+	o.RunnerHome, o.Git, o.Transport = root, m.Env.Git, m.Transport
 	o.Stdout, o.Stderr = m.Stdout, m.Stderr
 	target := m.target()
 	joinable := target.os != ""
 	code, err := runner.Configured(ctx, o, "http://127.0.0.1:"+strconv.Itoa(port), root,
 		func(ctx context.Context, s *runner.Settings) error {
+			root := s.RunnerHome
 			var opened *vm.Runtime
 			if needsRuntime && joinable {
 				// Stopped, the runner shows as offline instead of serving without
 				// its volumes and caches; its service retries until this is fixed.
-				if err := protectStorage(s.MsbHome, machineRoot, language); err != nil {
+				if err := ProtectRunnerStorage(root, machineRoot, language, "work", "msb-home", "runtime", "member-runs"); err != nil {
 					return err
 				}
 				files, err := target.prepareRuntime(ctx, filepath.Join(root, "runtime"), language, m.Transport)
@@ -316,7 +338,7 @@ func ServeRunner(ctx context.Context, o runner.Options, m Machine) (int, error) 
 	if errors.Is(err, runner.ErrUnauthorized) {
 		return 77, errors.New(base.T(language, "cli.server.machine_revoked"))
 	}
-	return code, err
+	return code, ci.RunnerError(err, language)
 }
 
 // memberWorker is the runner's member-run worker over its work directory

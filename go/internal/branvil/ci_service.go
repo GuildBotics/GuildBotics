@@ -3,7 +3,7 @@ package branvil
 import (
 	"context"
 	"encoding/json/v2"
-	"errors"
+
 	"fmt"
 	"log/slog"
 	"slices"
@@ -16,7 +16,6 @@ import (
 	"guildbotics/go/internal/branvil/cifile"
 	"guildbotics/go/internal/branvil/store"
 	"guildbotics/go/internal/runner/ci"
-	"guildbotics/go/internal/runner/executor"
 )
 
 // The CI service (Rust's `ci::Ci`). The merge path, the checks endpoints and
@@ -67,9 +66,9 @@ type HubRunner struct {
 	// Env is the child's environment, built by the host; the supervisor
 	// adds the runner's token and drops any failpoint.
 	Env []string
-	// Executor is the Hub runner's image cache and microVMs, labelled with
-	// runner; nil gives one without a runtime.
-	Executor func(runner string) *executor.Microsandbox
+	// DataDir is the Hub's default runner root. Execute isolates its SDK from the Hub's.
+	DataDir string
+	Execute func(context.Context, RunnerOperation) (RunnerResult, error)
 }
 
 // runnerSeen is what the service last heard from a runner, kept in memory:
@@ -183,19 +182,6 @@ func (a *App) hubRunner() HubRunner {
 
 // CISettings are what the owner changes from Settings → CI.
 func (a *App) CISettings() *cifile.Control { return a.ci.settings }
-
-// hubExecutor is the Hub runner's executor labelled with runner.
-func (a *App) hubExecutor(runner string) *executor.Microsandbox {
-	if hub := a.hubRunner(); hub.Executor != nil {
-		return hub.Executor(runner)
-	}
-	home := ""
-	if a.ci.config.Microsandbox.Home != nil {
-		home = *a.ci.config.Microsandbox.Home
-	}
-	return executor.NewMicrosandbox(executor.Options{Home: home, Runner: runner,
-		RuntimeError: errors.New("this host gives the Hub runner no runtime")})
-}
 
 // ciMessage is the English text of a CI notice; the GUI renders its own
 // language from the same catalog.

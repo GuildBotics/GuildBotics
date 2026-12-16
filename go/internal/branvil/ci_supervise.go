@@ -141,7 +141,9 @@ func (a *App) runHubRunner(ctx context.Context, url string) error {
 	a.ci.log.Warn(fmt.Sprintf("CI: the automatic runner exited (%v); restarting", status))
 	// A dead child could not remove its microVMs.
 	a.runnerStopped(HubRunnerName)
-	a.hubExecutor(HubRunnerName).Sweep(ctx)
+	if _, err := a.runExecutor(ctx, RunnerOperation{Action: "sweep"}); err != nil {
+		a.ci.log.Warn("sweeping runner: " + err.Error())
+	}
 	return nil
 }
 

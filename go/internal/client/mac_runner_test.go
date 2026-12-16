@@ -40,6 +40,9 @@ func macFixture() (runnerTarget, [2]string) {
 type macRelease [2]string
 
 func (data macRelease) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.URL.Hostname() == "127.0.0.1" {
+		return http.DefaultTransport.RoundTrip(r)
+	}
 	for i, file := range macRuntime {
 		if r.URL.String() == runtimeReleases+"/v"+vm.Version()+"/"+file.asset {
 			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(data[i]))}, nil
@@ -74,11 +77,22 @@ func TestMacRunnerEnrollmentAndRemoval(t *testing.T) {
 				}
 				return lookup(name)
 			}
+			storage := t.TempDir()
+			root := filepath.Join(home, ".guildbotics", "runner")
+			if err := os.MkdirAll(root, 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(root, "config.toml"), []byte(fmt.Sprintf("[runner]\ndata_dir = %q\n", storage)), 0600); err != nil {
+				t.Fatal(err)
+			}
 			target, data := macFixture()
 			m.runnerTarget = &target
 			m.Transport = macRelease(data)
 			enroll := func() error { return Enroll(t.Context(), m, strings.NewReader(strings.Repeat("x", 43))) }
 			if err := enroll(); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Stat(filepath.Join(storage, "runtime", target.files[0].path)); err != nil {
 				t.Fatal(err)
 			}
 			name := "guildbotics-runner-" + port
@@ -118,16 +132,28 @@ func TestMacRunnerAcceptsMemberRun(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Unix runtime fixture")
 	}
+	t.Run("default", func(t *testing.T) { checkMemberClaim(t, "") })
+	t.Run("configured", func(t *testing.T) { checkMemberClaim(t, t.TempDir()) })
+}
+
+func checkMemberClaim(t *testing.T, work string) {
 	env := basetest.NewEnv(t)
-	target, data := macFixture()
-	for i, file := range target.files {
-		path := filepath.Join(env.Home, "runner", "runtime", file.path)
-		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+	root := filepath.Join(env.Home, "runner")
+	if work == "" {
+		work = root
+	} else {
+		if err := os.MkdirAll(root, 0700); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(path, []byte(data[i]), 0700); err != nil {
+		config := fmt.Sprintf("[runner]\ndata_dir = %q\n", work)
+		if err := os.WriteFile(filepath.Join(root, "config.toml"), []byte(config), 0600); err != nil {
 			t.Fatal(err)
 		}
+	}
+	// First inventory removes abandoned run files from the active worker only.
+	active := filepath.Join(work, "member-runs", "runs")
+	if err := os.MkdirAll(active, 0700); err != nil {
+		t.Fatal(err)
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/v1/me", func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, `{"kind":"runner"}`) })
@@ -164,15 +190,29 @@ func TestMacRunnerAcceptsMemberRun(t *testing.T) {
 	default:
 		t.Fatal("member assignment was not received")
 	}
+	if _, err := os.Stat(active); !os.IsNotExist(err) {
+		t.Fatalf("abandoned runs at %s: %v", active, err)
+	}
+	for _, name := range []string{"work/runner.lock", "runtime/install.lock", "msb-home/version"} {
+		if _, err := os.Stat(filepath.Join(work, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if root != work {
+		entries, err := os.ReadDir(root)
+		if err != nil || len(entries) != 1 || entries[0].Name() != "config.toml" {
+			t.Fatalf("unexpected files at %s: %v %v", root, entries, err)
+		}
+	}
 }
 
 func macClaims() int {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	target, _ := macFixture()
+	target, files := macFixture()
 	value := "bvt_fixture"
 	m := Machine{
-		runnerTarget: &target, Env: Environment{Lookup: os.LookupEnv, Cwd: os.Getenv("HOME")},
+		runnerTarget: &target, Transport: macRelease(files), Env: Environment{Lookup: os.LookupEnv, Cwd: os.Getenv("HOME")},
 		Stdout: io.Discard, Stderr: os.Stderr,
 		Keychain: func(service, account string) keychain.Item { return memoryItem{&value} },
 	}

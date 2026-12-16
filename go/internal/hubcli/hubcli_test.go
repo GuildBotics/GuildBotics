@@ -103,3 +103,18 @@ func TestServerStartRefusesAPortThatIsNoTCPPort(t *testing.T) {
 		t.Errorf("an unknown option: %v", err)
 	}
 }
+
+func TestServerRejectsRetiredRunnerPaths(t *testing.T) {
+	for _, key := range []string{"[ci.executor]\nwork_dir", "[ci.microsandbox]\nhome"} {
+		env := cliTestEnv(t)
+		host := t.TempDir()
+		writeFixture(t, filepath.Join(host, "config.toml"), key+" = 'old'\n", 0600)
+		cmd := basetest.Command(t, "guildbotics", env.With(base.HomeEnv, env.Home, "GUILDBOTICS_CODE_HOST_DATA_DIR", host), "server", "start")
+		timer := time.AfterFunc(15*time.Second, func() { cmd.Cancel() })
+		out, err := cmd.CombinedOutput()
+		timer.Stop()
+		if err == nil || !strings.Contains(string(out), "[runner] data_dir") {
+			t.Fatalf("%s: %v %s", key, err, out)
+		}
+	}
+}

@@ -9,7 +9,6 @@ import (
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/branvil"
 	"guildbotics/go/internal/config"
-	"guildbotics/go/internal/runner/ci"
 	"guildbotics/go/internal/server/branvilvault"
 	"guildbotics/go/internal/workspace"
 )
@@ -65,19 +64,9 @@ func (e cliEntry) relocate(data, host string, args relocation) error {
 	if err != nil {
 		return err
 	}
-	runner, err := ci.ParseConfig(cfg.CI)
-	if err != nil {
-		return err
-	}
 	machine := filepath.Dir(data)
 	home := filepath.Join(data, "msb")
-	worker := filepath.Join(machine, "runner", "msb-home")
-	if runner.Microsandbox.Home != nil {
-		worker, err = base.NormalizePath(*runner.Microsandbox.Home, "")
-		if err != nil {
-			return err
-		}
-	}
+	worker := filepath.Join(cfg.Runner.Root(filepath.Join(machine, "runner")), "msb-home")
 	var plan runtimeMove
 	defer plan.close()
 	if err := plan.prepare(home, filepath.Join(from, "data", "msb"), moves, false, invalid); err != nil {

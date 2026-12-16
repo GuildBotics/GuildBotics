@@ -104,7 +104,7 @@ func TestTransferStoppedHub(t *testing.T) {
 		return w.Put(store.Members, key, &member)
 	}))
 	must(svc.Close())
-	writeFixture(t, join(host, "config.toml"), "[ci.executor]\nwork_dir = '"+mac+"/work'\n[ci.microsandbox]\nhome = '"+mac+"/msb'\n", 0600)
+	writeFixture(t, join(host, "config.toml"), "[runner]\ndata_dir = '"+mac+"/work'\n", 0600)
 	for _, file := range []string{"ci/logs/fixture.log", "ci/artifacts/fixture/file", "attachments/fixture"} {
 		writeFixture(t, join(host, file), "history", 0600)
 	}

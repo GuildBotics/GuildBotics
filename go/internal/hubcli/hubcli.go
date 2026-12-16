@@ -21,12 +21,12 @@ import (
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/branvil"
 	"guildbotics/go/internal/cli"
+	"guildbotics/go/internal/client"
 	"guildbotics/go/internal/config"
 	"guildbotics/go/internal/environment"
 	"guildbotics/go/internal/environment/host"
 	"guildbotics/go/internal/protocol"
-	"guildbotics/go/internal/runner"
-	"guildbotics/go/internal/runner/executor"
+	"guildbotics/go/internal/runner/ci"
 	"guildbotics/go/internal/server"
 	"guildbotics/go/internal/server/branvilvault"
 	"guildbotics/go/internal/server/ops/commands"
@@ -45,6 +45,9 @@ func Run(args []string, stdout, stderr io.Writer) int {
 type keyProvider func(root, language string) config.Keychain
 
 func runCLI(args []string, stdout, stderr io.Writer, keys keyProvider) int {
+	if len(args) == 1 && args[0] == "__runner-executor" {
+		return runnerExecutor(stdout, stderr)
+	}
 	var options hubArguments
 	command, code := cli.Parse(&options, args, stdout, stderr, true)
 	if command == "" {
@@ -92,7 +95,7 @@ func (e cliEntry) outcome(err error) int {
 		if localized, ok := errors.AsType[*vm.Failure](err); ok {
 			err = errors.New(localized.Text(e.language))
 		}
-		fmt.Fprintln(e.stderr, "Error: "+err.Error())
+		fmt.Fprintln(e.stderr, "Error: "+ci.RunnerError(err, e.language).Error())
 		return 1
 	}
 	return 0
@@ -214,13 +217,15 @@ func ServerOptions(language string) (server.Options, error) {
 	if err != nil {
 		return server.Options{}, err
 	}
-	// The Hub's own CI runner is this program's `runner`, over the runtime
-	// home of the server's microVMs.
-	hubRunner := &branvil.HubRunner{Program: program, Env: os.Environ(), Executor: func(name string) *executor.Microsandbox {
-		opened, err := runtime.open(context.Background())
-		return executor.NewMicrosandbox(executor.Options{Home: runtime.home, Runtime: opened, RuntimeError: err,
-			Runner: name, Git: gitPath, GitEnv: runner.GitEnv(os.DevNull, nil), Log: logger})
-	}}
+	hubRunner := &branvil.HubRunner{
+		Program: program, Env: os.Environ(), DataDir: filepath.Join(filepath.Dir(data), "runner"),
+		Execute: func(ctx context.Context, op branvil.RunnerOperation) (branvil.RunnerResult, error) {
+			if err := client.ProtectRunnerStorage(filepath.Dir(op.Home), filepath.Dir(data), language, "msb-home"); err != nil {
+				return branvil.RunnerResult{}, err
+			}
+			return executeRunner(ctx, program, op)
+		},
+	}
 	codeHost := server.Branvil(codeHostDir, gitPath, branvilvault.New(identity, filepath.Dir(data), hubKey(filepath.Dir(data), language)), hubRunner, nil)
 	chatAttemptLimit := 0
 	if value, ok := os.LookupEnv("GUILDBOTICS_CHAT_MAX_ATTEMPTS"); ok {
