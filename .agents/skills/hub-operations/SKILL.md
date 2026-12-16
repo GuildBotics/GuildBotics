@@ -50,7 +50,18 @@ Usage, checks and messages are in `scripts/hub-server.sh`, `scripts/hub-forward.
 ## Hub copy for update testing
 
 - Set `GUILDBOTICS_HUB_INSTANCE` and a different `GUILDBOTICS_HOME`, `GUILDBOTICS_CODE_HOST_DATA_DIR` and `GUILDBOTICS_SERVER_PORT`; unset `GUILDBOTICS_IDENTITY_ROOT`; use a separate checkout.
-- The copy overwrites the AI CLI user skills. After removing it, run the Hub's `builds/current install`.
+
+### Remove the test copy
+
+1. Keep the test environment and checkout. Verify the instance name is set, the port belongs to the copy and both data directories are private to it. In the platform-specific `HUB` path above, replace the final `Hub` with `Hub-$GUILDBOTICS_HUB_INSTANCE`. Run `sh scripts/hub-server.sh auto-uninstall`, then `sh scripts/hub-server.sh uninstall`. Stop on any failure.
+2. As the installing user, set `key="credential.http://127.0.0.1:${GUILDBOTICS_SERVER_PORT}.helper"` and check `git config --global --get-all "$key"`. Run `git config --global --unset-all "$key"` only if the entries are exactly an empty reset followed by the test copy's CLI with `git-credential`. If mixed with other entries, review them manually before deleting the CLI. Preserve unrelated helpers.
+3. Before deleting files, use `readlink` to identify installer links such as `~/.guildbotics/bin/guildbotics`. Unlink only those pointing into the copy. On macOS, also remove the test logs `~/Library/Logs/guildbotics-$GUILDBOTICS_HUB_INSTANCE.log` and `~/Library/Logs/guildbotics-$GUILDBOTICS_HUB_INSTANCE-update.log` only if exclusive to the copy. A second instance named `$GUILDBOTICS_HUB_INSTANCE-update` shares the update log.
+4. Clear the read-only Go modules with `GOMODCACHE="$HUB/go/mod" go clean -modcache`. If using separate storage, substitute `$GUILDBOTICS_HUB_STORAGE/Hub-$GUILDBOTICS_HUB_INSTANCE` for `$HUB` in that command. Then remove the verified test directories (`$HUB`, `$GUILDBOTICS_HOME`, `$GUILDBOTICS_CODE_HOST_DATA_DIR` and any separate instance storage).
+5. If you ran `forward-setup`, disconnect test clients. As root on the Hub, use the test port for `<port>` throughout. Remove `/etc/ssh/sshd_config.d/00-guildbotics-<port>.conf`. Only after `sshd -t` succeeds, reload sshd (`systemctl reload sshd` or `systemctl reload ssh` on Linux, `launchctl kickstart -k system/com.openssh.sshd` on macOS).
+
+   Still as root, verify `/etc/guildbotics-forward/<port>/managed` exists before removing the account or directory. If missing, stop. On Linux record the UID of `gbf<port>`, run `userdel gbf<port>` and undo the setup mask with `systemctl unmask user@<uid>.service`. On macOS, if `com.apple.access_ssh` exists and lists the account, run `dseditgroup -o edit -d gbf<port> -t user com.apple.access_ssh` first. Then remove the macOS account with `dscl . -delete /Users/gbf<port>`. After successful account removal, delete `/etc/guildbotics-forward/<port>/`.
+
+6. As the installing user, restore the original Hub's environment and run its `builds/current install` to restore the AI CLI user skills overwritten by the copy.
 
 ## Backup and restore
 
