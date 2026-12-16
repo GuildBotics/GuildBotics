@@ -50,6 +50,8 @@ func TestRelocateCopiedHub(t *testing.T) {
 	t.Setenv("LANGUAGE", "en")
 	must(workspace.WriteActive(data, before))
 	must(workspace.Register(data, next))
+	second, secondNext := filepath.Join(old, "second"), t.TempDir()
+	must(workspace.Register(data, second))
 	keys := &relocationKeys{}
 	invoke := func(out *bytes.Buffer, args []string) int {
 		return runCLI(args, out, out, func(string, string) config.Keychain { return keys })
@@ -91,7 +93,7 @@ func TestRelocateCopiedHub(t *testing.T) {
 		return w.Put(store.Members, key, &m)
 	}))
 	must(svc.Close())
-	args := []string{"server", "hub-data", "relocate", "--from-home", old, "--from-code-host", oldHost, "--workspace", before + "=" + next}
+	args := []string{"server", "hub-data", "relocate", "--from-home", old, "--from-code-host", oldHost, "--workspace", before + "=" + next, "--workspace", second + "=" + secondNext}
 	run := func(want int) string {
 		t.Helper()
 		var out bytes.Buffer
@@ -144,7 +146,9 @@ func TestRelocateCopiedHub(t *testing.T) {
 	if active, err := workspace.ReadActive(data); err != nil || active != next {
 		t.Fatal(active, err)
 	}
-	if roots, err := liveRoots(data); err != nil || !slices.Equal(roots.Files, []string{identity, next}) {
+	want := []string{identity, next, secondNext}
+	slices.Sort(want[1:])
+	if roots, err := liveRoots(data); err != nil || !slices.Equal(roots.Files, want) {
 		t.Fatal(roots, err)
 	}
 	svc, err = branvil.Open(cfg, vault, "http://localhost", git)

@@ -430,7 +430,7 @@ func validate(path string, ctx *kong.Context, args []string) *usageProblem {
 			if value, set := explicit[name]; set && step.Flag.Target.Kind() == reflect.Bool {
 				return &usageProblem{fmt.Sprintf("unexpected value '%s' for '%s' found; no more were expected", value, name), path + " " + name}
 			}
-			if _, duplicate := seen[name]; duplicate && name != "--digest" && name != "--kind" && name != "--keep" {
+			if _, duplicate := seen[name]; duplicate && step.Flag.Target.Kind() != reflect.Slice {
 				return &usageProblem{"the argument '" + label(path, name, true) + "' cannot be used multiple times", ""}
 			}
 			seen[name] = fmt.Sprint(ctx.FlagValue(step.Flag))
