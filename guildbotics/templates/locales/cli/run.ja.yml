@@ -2,7 +2,7 @@ ja:
   empty_command: "コマンド名を指定してください。"
   invalid_output: "GuildBotics サーバーから返されたコマンドの結果が無効です。"
 
-  no_runner: "メンバーの実行を受け付けるランナーがないため、ランナーを待っています。"
+  no_runner: "メンバーの実行を受け付けるランナーがないため、ランナーを待っています。設定 → CI で対象のランナーの「メンバーの run」を有効にしてください。"
   runner_offline: "メンバーの実行を受け付けるランナーが接続されていないため、接続を待っています。"
   receipt: "実行 ID: %{id}。guildbotics run --resume %{id} で結果を取り直せます。"
   workspace_mismatch: "サーバーは別のワークスペースを選んでいます。実行中の作業を終え、guildbotics server stop、guildbotics workspace use <パス>、guildbotics server start の順に切り替えてください。"
