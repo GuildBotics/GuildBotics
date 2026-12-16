@@ -100,6 +100,9 @@ check() {
         [ -x "$dir/$helper" ] && same "${helper}_helper" "$dir/$helper" || return 1
     done
     same conf_text "$conf" && id "$user" >/dev/null 2>&1 || return 1
+    if [ "$os" = Linux ]; then
+        [ -d /var/empty ] && [ "$(systemctl is-enabled "user@$(id -u "$user").service" 2>/dev/null)" = masked ] || return 1
+    fi
     settings=$(sshd -T -C "user=$user,host=localhost,addr=127.0.0.1") || return 1
     for setting in "authorizedkeysfile none" "authorizedkeyscommand $dir/keys %k" "authorizedkeyscommanduser $user" "authenticationmethods publickey" "passwordauthentication no" "kbdinteractiveauthentication no" "allowtcpforwarding local" "allowstreamlocalforwarding no" "permitopen 127.0.0.1:$port"; do
         printf '%s\n' "$settings" | grep -Fxiq "$setting" || return 1
@@ -136,6 +139,13 @@ if ! id "$user" >/dev/null 2>&1; then
         useradd --system --user-group --no-create-home --home-dir /var/empty --shell "$dir/apply" "$user"
     fi
     touch "$dir/managed"
+fi
+if [ "$os" = Linux ]; then
+    # sshd enters the home directory, and logind would start a service
+    # manager with the desktop's user services for each forwarding login.
+    mkdir -p /var/empty
+    uid=$(id -u "$user")
+    systemctl mask "user@$uid.service" >/dev/null
 fi
 conf_text >"$conf"
 if ! sshd -t || ! check; then rm -f "$conf"; exit 1; fi
