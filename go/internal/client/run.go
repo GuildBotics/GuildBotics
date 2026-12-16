@@ -53,7 +53,7 @@ func RunCommand(ctx context.Context, args RunOptions, env Environment, stderr io
 	case args.Cancel != nil:
 		return connection.cancel(ctx, *args.Cancel)
 	case args.Resume != nil:
-		return connection.collect(ctx, *args.Resume)
+		return connection.collect(ctx, *args.Resume, stderr)
 	default:
 		return connection.run(ctx, args, stderr)
 	}
@@ -107,7 +107,7 @@ func (c commandConnection) run(ctx context.Context, args RunOptions, stderr io.W
 	if err := c.submit(ctx, request); err != nil {
 		return "", err
 	}
-	return c.collect(ctx, id)
+	return c.collect(ctx, id, stderr)
 }
 
 func (c commandConnection) checkWorkspace(expected string) error {
@@ -157,21 +157,30 @@ func (c commandConnection) cancel(ctx context.Context, id string) (string, error
 	return base.T(c.language, "cli.run.cancelled", "id", id), nil
 }
 
-func (c commandConnection) collect(ctx context.Context, id string) (string, error) {
+func (c commandConnection) collect(ctx context.Context, id string, stderr io.Writer) (string, error) {
 	if !validRunID(id) {
 		return "", errors.New(base.T(c.language, "cli.run.invalid_id"))
 	}
+	lastWait := ""
 	for {
 		var answer struct {
-			State  string         `json:"state"`
-			Status int            `json:"status"`
-			Result jsontext.Value `json:"result"`
+			WaitReason string         `json:"wait_reason"`
+			State      string         `json:"state"`
+			Status     int            `json:"status"`
+			Result     jsontext.Value `json:"result"`
 		}
 		if err := c.receipt(ctx, id, &answer); err != nil {
 			return "", err
 		}
 		switch answer.State {
 		case "running":
+			if answer.WaitReason != lastWait {
+				lastWait = answer.WaitReason
+				switch lastWait {
+				case "no_runner", "runner_offline":
+					fmt.Fprintln(stderr, base.T(c.language, "cli.run."+lastWait))
+				}
+			}
 			if err := stopAfter(ctx, 500*time.Millisecond); err != nil {
 				return "", err
 			}

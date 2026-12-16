@@ -82,7 +82,7 @@ func (a *API) runOnce(run asked) commands.Answer {
 			return false
 		}
 	}
-	if app := a.memberApp(); app != nil && !app.MemberRunsEnabled() {
+	if app := a.memberApp(); app != nil && (request.RequestID == nil || request.Preflight) && !app.MemberRunsEnabled() {
 		release()
 		return refusalAnswer(lang, &commands.Refusal{Status: http.StatusServiceUnavailable, Code: "command_error",
 			Reason: base.T(lang, "cli.server.member_runners_disabled")})
@@ -150,6 +150,9 @@ func (a *API) runOnce(run asked) commands.Answer {
 				done <- ended{refusal: commands.Defect(a.log, panicked{p}, "RuntimeError")}
 			}
 		}()
+		if request.RequestID != nil {
+			ctx = a.receipts.WithReceipt(ctx, *request.RequestID)
+		}
 		ran, refusal := execute(ctx)
 		done <- ended{ran, refusal}
 	})

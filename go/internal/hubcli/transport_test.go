@@ -183,6 +183,39 @@ func TestCLIRunSendsArgumentsAndStdinOnceWithoutSendingTheWorkingDirectory(t *te
 	}
 }
 
+func TestCLIRunReportsRunnerWaitUntilClaimed(t *testing.T) {
+	t.Parallel()
+	var mu sync.Mutex
+	polls := 0
+	p := newCLIPeer(t, func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		switch r.URL.Path {
+		case "/health":
+			fmt.Fprintf(w, `{"workspace_id":%q,"service_instance_id":"fixture","command_time":1}`, peerWorkspace)
+		case "/commands/run":
+			io.WriteString(w, `{"state":"running"}`)
+		default:
+			polls++
+			switch polls {
+			case 1:
+				io.WriteString(w, `{"state":"running","wait_reason":"no_runner"}`)
+			case 2, 3:
+				io.WriteString(w, `{"state":"running","wait_reason":"runner_offline"}`)
+			default:
+				io.WriteString(w, `{"state":"finished","status":200,"result":{"output":"done"}}`)
+			}
+		}
+	})
+	cmd := basetest.Command(t, "guildbotics", p.env, "run", "ask", "--person", "alice")
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil || string(out) != "done\n" || strings.Count(stderr.String(), "Waiting for a runner") != 2 || !strings.Contains(stderr.String(), "none is enabled") || !strings.Contains(stderr.String(), "none is connected") {
+		t.Fatalf("%v stdout %q stderr %q", err, out, &stderr)
+	}
+}
+
 func TestCLIResumeAndCancelDoNotReadWorkspaceOrStdin(t *testing.T) {
 	t.Parallel()
 	var mu sync.Mutex

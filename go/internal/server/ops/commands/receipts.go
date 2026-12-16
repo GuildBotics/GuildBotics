@@ -1,6 +1,7 @@
 package commands
 
 import (
+	"context"
 	"encoding/json/jsontext"
 	"net/http"
 	"strconv"
@@ -37,8 +38,9 @@ type Receipts struct {
 // receipt is an admitted ID: when it was issued, and its answer once the
 // run ended.
 type receipt struct {
-	issued uint64
-	result *Answer
+	waitReason string
+	issued     uint64
+	result     *Answer
 }
 
 // Answer is what a run answered: its status and its body as JSON.
@@ -160,6 +162,25 @@ func (r *Receipts) Finish(id string, answer Answer) {
 	r.prune(ReceiptTime())
 }
 
+type waitKey struct{}
+
+// WithReceipt lets placement report a temporary wait on this request.
+func (r *Receipts) WithReceipt(ctx context.Context, id string) context.Context {
+	return context.WithValue(ctx, waitKey{}, func(reason string) {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		if entry := r.entries[id]; entry != nil {
+			entry.waitReason = reason
+		}
+	})
+}
+
+// WaitReporter is nil for runs without a polling client.
+func WaitReporter(ctx context.Context) func(string) {
+	report, _ := ctx.Value(waitKey{}).(func(string))
+	return report
+}
+
 // Read is the state of id's run as a client reads it, false for an ID not
 // kept.
 func (r *Receipts) Read(id string) (map[string]any, bool) {
@@ -171,7 +192,11 @@ func (r *Receipts) Read(id string) (map[string]any, bool) {
 		return nil, false
 	}
 	if entry.result == nil {
-		return map[string]any{"request_id": id, "state": "running"}, true
+		state := map[string]any{"request_id": id, "state": "running"}
+		if entry.waitReason != "" {
+			state["wait_reason"] = entry.waitReason
+		}
+		return state, true
 	}
 	return map[string]any{"request_id": id, "state": "finished", "status": entry.result.Status, "result": entry.result.Body}, true
 }

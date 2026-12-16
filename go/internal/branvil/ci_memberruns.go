@@ -32,7 +32,8 @@ type MemberRunCapacity struct {
 // RemoteMemberCapacity is a runner on another machine that takes member
 // runs.
 type RemoteMemberCapacity struct {
-	Name string
+	Online bool
+	Name   string
 	// Total is nil for an enabled runner with no machine report yet: its
 	// capacity is unknown.
 	Total *ci.Usage
@@ -254,12 +255,13 @@ func (a *App) memberRunCapacity(r *store.Reader, pollingHub bool) (*MemberRunCap
 		}
 		remote := RemoteMemberCapacity{Name: member.Name}
 		if seen, ok := reports[fold(runner.Runner)]; ok && seen.online(absent) {
+			remote.Online = seen.online(lease)
 			if machine := seen.report.Machine; machine != nil {
 				total := ci.Capacity(machine, runner.Limits)
 				remote.Total = &total
 			}
 			report := &seen.report
-			if seen.online(lease) && report.Accept && report.CanRun() && report.Machine != nil &&
+			if remote.Online && report.Accept && report.CanRun() && report.Machine != nil &&
 				report.MemberRuns != nil && len(report.MemberRuns.Snapshots) > 0 {
 				admitted, err := admission(member.Name, runner.Limits, &seen, report)
 				if err != nil {

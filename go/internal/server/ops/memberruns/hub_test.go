@@ -598,9 +598,9 @@ func TestWorkNoEligibleMachineFitsIsRefusedWithoutBlockingTheNextRun(t *testing.
 	east := total
 	east.CPUs, east.MemoryMiB = 8, 2000
 	reject := func(unknown string) {
-		places := []placeTotal{{HubRunner, &total}, {"_east_", &east}}
+		places := []placeTotal{{true, HubRunner, &total}, {true, "_east_", &east}}
 		if unknown != "" {
-			places = append(places, placeTotal{unknown, nil})
+			places = append(places, placeTotal{false, unknown, nil})
 		}
 		h.mu.Lock()
 		defer h.mu.Unlock()
@@ -650,7 +650,7 @@ func TestWaitingForFreeMemoryReservesTheFirstRunUntilCapacityChanges(t *testing.
 		total := ci.Capacity(&m, limits)
 		h.mu.Lock()
 		defer h.mu.Unlock()
-		h.rejectUnplaceable([]placeTotal{{HubRunner, &total}})
+		h.rejectUnplaceable([]placeTotal{{true, HubRunner, &total}})
 	}
 	check(limits)
 	claimHub(h, m, limits)

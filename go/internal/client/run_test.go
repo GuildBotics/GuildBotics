@@ -87,7 +87,7 @@ func TestForwardedCommandResumesWithoutLookingForALocalWorkspace(t *testing.T) {
 				if raw, readErr := os.ReadFile(file); string(raw) != "before" || readErr != nil {
 					t.Fatalf("file changed before resume: %q %v", raw, readErr)
 				}
-				out, err = c.collect(t.Context(), receipt)
+				out, err = c.collect(t.Context(), receipt, io.Discard)
 			}
 			if err != nil || out != "done" {
 				t.Fatalf("result %q %v", out, err)

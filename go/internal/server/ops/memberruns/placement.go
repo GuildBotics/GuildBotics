@@ -65,7 +65,11 @@ func (p *Placer) Place(ctx context.Context, run commands.Placing) (*commands.Pla
 		run.Waiting(true)
 		defer run.Waiting(false)
 	}
+	work.reportWait = commands.WaitReporter(ctx)
 	place, registration, err := p.Hub.Reserve(waiting, app, work)
+	if work.reportWait != nil {
+		work.reportWait("")
+	}
 	stop()
 	switch {
 	case errors.Is(err, ErrCancelled) && ctx.Err() != nil:

@@ -42,6 +42,7 @@ const relocateAfter = 600 * time.Second
 // Work is a member run waiting for a machine: Hub-only work, or work with a
 // checkout that any machine holding its snapshot may run.
 type Work struct {
+	reportWait func(string)
 	id         string
 	checkout   *Checkout
 	allocation ci.Usage
@@ -397,10 +398,10 @@ func (h *Hub) FillLocalCapacity(capacity *branvil.MemberRunCapacity) bool {
 			usage := ci.Capacity(machine, capacity.Limits)
 			total = &usage
 		}
-		places = append(places, placeTotal{HubRunner, total})
+		places = append(places, placeTotal{true, HubRunner, total})
 	}
 	for _, runner := range capacity.Remote {
-		places = append(places, placeTotal{runner.Name, runner.Total})
+		places = append(places, placeTotal{runner.Online, runner.Name, runner.Total})
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -958,33 +959,46 @@ func (h *Hub) nextAssignment(requesting string, hub *ci.Machine, capacity *branv
 }
 
 type placeTotal struct {
-	name  string
-	total *ci.Usage
+	online bool
+	name   string
+	total  *ci.Usage
 }
 
 // rejectUnplaceable refuses the waiting work that fits no eligible
-// machine of a known size: none at all when no machine is eligible.
+// machine of a known size. With no eligible machine, clients polling
+// a receipt can wait for a settings change.
 // Hub-only work counts only the Hub. h.mu is held.
 func (h *Hub) rejectUnplaceable(places []placeTotal) {
 	h.waiting = slices.DeleteFunc(h.waiting, func(w *waiter) bool {
-		var eligible []placeTotal
+		var limits []MachineLimit
 		checkout := w.work.checkout
 		remote := checkout != nil && (checkout.Snapshot.name != "" || checkout.Snapshot.image != nil)
+		report := w.work.reportWait
+		offline := false
 		for _, place := range places {
-			if place.name == HubRunner || remote {
-				eligible = append(eligible, place)
+			if place.name != HubRunner && !remote {
+				continue
 			}
+			if place.total != nil && !w.work.allocation.Within(*place.total) {
+				limits = append(limits, MachineLimit{place.name, *place.total})
+				continue
+			}
+			if report == nil {
+				return false
+			}
+			if place.online {
+				report("")
+				return false
+			}
+			offline = true
 		}
-		if slices.ContainsFunc(eligible, func(place placeTotal) bool {
-			return place.total == nil || w.work.allocation.Within(*place.total)
-		}) {
+		if offline {
+			report("runner_offline")
 			return false
 		}
-		var limits []MachineLimit
-		for _, place := range eligible {
-			if place.total != nil {
-				limits = append(limits, MachineLimit{place.name, *place.total})
-			}
+		if len(limits) == 0 && report != nil {
+			report("no_runner")
+			return false
 		}
 		var failure error = ErrRunnersDisabled
 		if len(limits) > 0 {
