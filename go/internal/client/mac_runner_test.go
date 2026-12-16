@@ -1,17 +1,21 @@
 package client
 
 import (
+	"bufio"
 	"context"
 	"encoding/json/v2"
+	"encoding/xml"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -82,10 +86,13 @@ func TestMacRunnerEnrollmentAndRemoval(t *testing.T) {
 			plist, err := os.ReadFile(path)
 			if err != nil ||
 				!strings.Contains(string(plist), "<string>runner</string>") ||
-				!strings.Contains(string(plist), "<key>KeepAlive</key><true/>") ||
+				!strings.Contains(string(plist), "<key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>") ||
 				!strings.Contains(string(plist), base.ManagedCLI(filepath.Join(home, ".guildbotics"))) ||
 				strings.Contains(string(plist), "bvt_") || items[runnerService] == nil || *items[runnerService] != "bvt_fixture" {
 				t.Fatal("runner service or credential missing or unsafe", err)
+			}
+			if !leave {
+				checkRunnerExits(t, plist, base.ManagedCLI(filepath.Join(home, ".guildbotics")))
 			}
 			if leave {
 				err = Leave(t.Context(), m)
@@ -175,4 +182,53 @@ func macClaims() int {
 		return 1
 	}
 	return 0
+}
+
+// Run the actual LaunchAgent arguments against a stand-in managed client.
+// Only revocation should look like a successful exit to launchd.
+func checkRunnerExits(t *testing.T, plist []byte, executable string) {
+	t.Helper()
+	var agent struct {
+		Args []string `xml:"dict>array>string"`
+	}
+	if err := xml.Unmarshal(plist, &agent); err != nil || len(agent.Args) == 0 {
+		t.Fatalf("LaunchAgent arguments: %v", err)
+	}
+	if err := os.WriteFile(executable, []byte("#!/bin/sh\n[ \"$1\" = runner ] || exit 2\nexit \"$STATUS\"\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, code := range []int{77, 0, 1} {
+		cmd := exec.CommandContext(t.Context(), agent.Args[0], agent.Args[1:]...)
+		cmd.Env = []string{fmt.Sprintf("STATUS=%d", code)}
+		err := cmd.Run()
+		if cmd.ProcessState == nil || (err == nil) != (code == 77) {
+			t.Errorf("runner exit %d: launchd received %v", code, err)
+		}
+	}
+
+	// A job-directed stop must reach the worker before the supervisor exits.
+	const worker = `#!/bin/sh
+trap 'echo stopped; exit 0' TERM
+echo ready
+for i in 1 2 3 4 5; do /bin/sleep 1; done
+`
+	if err := os.WriteFile(executable, []byte(worker), 0700); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(t.Context(), agent.Args[0], agent.Args[1:]...)
+	cmd.Env = []string{}
+	pipe, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	lines := bufio.NewScanner(pipe)
+	if !lines.Scan() || lines.Text() != "ready" || cmd.Process.Signal(syscall.SIGTERM) != nil || !lines.Scan() || lines.Text() != "stopped" {
+		t.Error("runner missed SIGTERM")
+	}
+	if err := cmd.Wait(); err == nil {
+		t.Error("stop reported as revocation")
+	}
 }

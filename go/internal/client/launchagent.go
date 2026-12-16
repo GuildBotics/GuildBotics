@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 
 	"guildbotics/go/internal/base"
 )
@@ -50,10 +51,27 @@ func launchAgent(ctx context.Context, m Machine, root string, port int, service,
 		}
 		return item.Delete()
 	}
+	args := []string{m.Executable, command}
+	keepAlive := "<true/>"
+	if service == runnerService {
+		// launchd retries nonzero exits. Only revocation (77) stops the
+		// runner, including when the CLI resumes after a self-update.
+		// Forward launchd's stop to the runner and wait for its cleanup.
+		const supervise = `"$@" &
+pid=$!
+trap 'kill -TERM "$pid"; wait "$pid"; exit 1' TERM
+wait "$pid"
+test "$?" -eq 77`
+		args = append([]string{"/bin/sh", "-c", supervise, "sh"}, args...)
+		keepAlive = "<dict><key>SuccessfulExit</key><false/></dict>"
+	}
+	for i, arg := range args {
+		args[i] = html.EscapeString(arg)
+	}
 	plist := fmt.Sprintf(`<plist version="1.0"><dict><key>Label</key><string>%s</string>
-<key>ProgramArguments</key><array><string>%s</string><string>%s</string></array>
+<key>ProgramArguments</key><array><string>%s</string></array>
 <key>EnvironmentVariables</key><dict><key>GUILDBOTICS_HOME</key><string>%s</string><key>GUILDBOTICS_SERVER_PORT</key><string>%s</string></dict>
-<key>RunAtLoad</key><true/><key>KeepAlive</key><true/><key>ThrottleInterval</key><integer>15</integer></dict></plist>`, name, html.EscapeString(m.Executable), command, html.EscapeString(root), number)
+<key>RunAtLoad</key><true/><key>KeepAlive</key>%s<key>ThrottleInterval</key><integer>15</integer></dict></plist>`, name, strings.Join(args, "</string><string>"), html.EscapeString(root), number, keepAlive)
 	if err := base.AtomicWrite(file, []byte(plist)); err != nil {
 		return err
 	}
