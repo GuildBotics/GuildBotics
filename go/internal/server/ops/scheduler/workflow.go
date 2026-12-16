@@ -249,7 +249,7 @@ func (m *member) holdFailure(ctx context.Context, r *running, store observabilit
 		r.opts.Setting.Log.Warn("cannot record the failed run's hold", "error", err)
 	}
 	if err == nil && result.View != nil && fields.Reason == base.ReasonFailed && !task.Repair && source != "manual" {
-		m.notify(ctx, r, task, id, "failed", result.View.URL)
+		m.notify(ctx, r, task, id, "failed", result.View.URL, result.View.Body)
 	}
 }
 
@@ -277,7 +277,7 @@ func (m *member) notifyCompletion(ctx context.Context, r *running, task *branvil
 		}
 		return
 	}
-	comment, latest := "", ""
+	var comment, latest map[string]any
 	for _, raw := range record.ProviderEvidence {
 		item, _ := raw.(map[string]any)
 		switch item["type"] {
@@ -288,19 +288,21 @@ func (m *member) notifyCompletion(ctx context.Context, r *running, task *branvil
 				continue
 			}
 			target, _ := payload["target"].(map[string]any)
-			latest = url
+			latest = payload
 			if target["url"] == task.URL {
-				comment = url
+				comment = payload
 			}
 		}
 	}
-	if comment == "" {
+	if comment == nil {
 		comment = latest
 	}
-	m.notify(ctx, r, task, record.RunID, string(completion), comment)
+	url, _ := comment["url"].(string)
+	body, _ := comment["body"].(string)
+	m.notify(ctx, r, task, record.RunID, string(completion), url, body)
 }
 
-func (m *member) notify(ctx context.Context, r *running, task *branvil.Task, id, reason, comment string) {
+func (m *member) notify(ctx context.Context, r *running, task *branvil.Task, id, reason, comment, body string) {
 	if r.opts.Host == nil {
 		return
 	}
@@ -309,10 +311,24 @@ func (m *member) notify(ctx context.Context, r *running, task *branvil.Task, id,
 		url = *task.PullRequestURL
 	}
 	message := base.T(m.language, "capabilities.work_stops."+reason, "name", m.name, "item", strings.TrimSpace(task.Label+" "+task.Title), "url", url)
+	mask, maskErr := r.opts.Runner.RecordingMask(r.opts.Setting, false)
 	if comment != "" {
 		message += "\n" + base.T(m.language, "capabilities.work_stops.comment", "url", comment)
+		if maskErr != nil {
+			r.opts.Setting.Log.Warn("cannot mask work stop comment", "person", m.person)
+		} else if body != "" {
+			// Stay below the shared record limit so truncation is detectable.
+			const limit = 300
+			preview := []rune(mask.Text(body))
+			key := "capabilities.work_stops.body"
+			if len(preview) > limit {
+				preview = preview[:limit]
+				key = "capabilities.work_stops.excerpt"
+			}
+			message += "\n" + base.T(m.language, key, "body", string(preview))
+		}
 	}
-	delivered, err := r.opts.Host.SendWebhook(ctx, message)
+	delivered, err := r.opts.Host.SendWebhook(ctx, mask.Local(message).(string))
 	if err != nil {
 		r.opts.Setting.Log.Warn("work stop notification failed", "person", m.person)
 	}

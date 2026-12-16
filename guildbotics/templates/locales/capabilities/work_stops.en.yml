@@ -4,3 +4,5 @@ en:
   failed: "%{name} stopped working on %{item} after an error and is waiting for someone to respond there: %{url}"
   comment: "The member's comment: %{url}"
   review_limit: "%{name} reached the automatic re-review limit for %{item}. The PR is now a draft and waits for a human to mark it Ready for review: %{url}"
+  body: "%{body}"
+  excerpt: "%{body}… (Read the rest in the comment.)"

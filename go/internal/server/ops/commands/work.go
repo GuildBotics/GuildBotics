@@ -76,16 +76,20 @@ func (s Setting) now() time.Time {
 }
 
 func (s *Started) recordingMasks(required bool) (observability.Redactor, error) {
-	r := s.runner
-	device := config.DeviceKey{MachineRoot: filepath.Dir(s.setting.Data), Keychain: r.Keychain}
-	writes := base.NewSharedWrites(s.setting.IdentityRoot, s.setting.Workspace)
+	return s.runner.RecordingMask(s.setting, required)
+}
+
+// RecordingMask collects the values used to redact shared output.
+func (r *Runner) RecordingMask(setting Setting, required bool) (observability.Redactor, error) {
+	device := config.DeviceKey{MachineRoot: filepath.Dir(setting.Data), Keychain: r.Keychain}
+	writes := base.NewSharedWrites(setting.IdentityRoot, setting.Workspace)
 	names := []string{"OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GOOGLE_API_KEY", "GEMINI_API_KEY", "JEV_API_KEY", "TYPESAFE_API_KEY"}
 	var values []string
 	var failure error
 	for _, scope := range []config.Scope{config.IdentityScope, config.WorkspaceScope} {
-		root := s.setting.Workspace
+		root := setting.Workspace
 		if scope == config.IdentityScope {
-			root = s.setting.IdentityRoot
+			root = setting.IdentityRoot
 		}
 		indexed, err := config.ReadSecretIndex(filepath.Join(root, ".guildbotics", "config"))
 		if err != nil {

@@ -134,46 +134,75 @@ func TestManualPatrolReportsTheActiveTargetWhileAnIndependentCommandRuns(t *test
 	}
 }
 
-func TestSchedulerNotifiesOwnerFromBlockedRunAndSuppressesWaitForActiveAgent(t *testing.T) {
-	for _, asking := range []bool{false, true} {
-		t.Run(fmt.Sprint(asking), func(t *testing.T) {
+func workStopHook(t *testing.T, s *branviltest.Server) <-chan string {
+	t.Helper()
+	hookCalls := make(chan string, 4)
+	hook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var message map[string]any
+		if json.UnmarshalRead(r.Body, &message) != nil {
+			w.WriteHeader(400)
+			return
+		}
+		text, _ := message["text"].(string)
+		hookCalls <- text
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(hook.Close)
+	s.Want(200, "PUT", "/admin/webhook", branviltest.OwnerToken, map[string]any{"url": hook.URL})
+	return hookCalls
+}
+
+func wantStopComment(t *testing.T, calls <-chan string, url, body string) string {
+	t.Helper()
+	select {
+	case text := <-calls:
+		if body == "" || !strings.Contains(text, url) || !strings.Contains(text, body) {
+			t.Fatalf("missing work stop URL or body in %q", text)
+		}
+		return text
+	case <-time.After(5 * time.Second):
+		t.Fatal("missing work stop webhook")
+		return ""
+	}
+}
+
+func TestSchedulerNotifiesOwnerAndSuppressesWaitForActiveAgent(t *testing.T) {
+	for _, reason := range []string{"blocked", "asking", "agent"} {
+		t.Run(reason, func(t *testing.T) {
 			t.Parallel()
-			hookCalls := make(chan string, 4)
-			hook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				var message map[string]any
-				if json.UnmarshalRead(r.Body, &message) != nil {
-					w.WriteHeader(400)
-					return
-				}
-				text, _ := message["text"].(string)
-				hookCalls <- text
-				w.WriteHeader(http.StatusNoContent)
-			}))
-			t.Cleanup(hook.Close)
-			f, _ := runFixture(t, func(ctx context.Context, e environment.Entry) (wire.CommandReplyJson, error) {
+			agentOnly := reason == "agent"
+			comment := "Waiting for fixture-private-value."
+			if reason == "asking" {
+				comment = strings.Repeat("問", 300) + "後半"
+			}
+			guest := envtest.Guest(func(ctx context.Context, e environment.Entry) (wire.CommandReplyJson, error) {
 				facts, err := envtest.Facts(e)
 				if err != nil {
 					return wire.CommandReplyJson{}, err
 				}
-				comment := "Waiting for details."
-				status := []string{"task", "complete", "--status", "blocked"}
-				if asking && facts.PersonID == member {
-					comment = "@rowan can you check?"
+				body := comment
+				status := []string{"task", "complete", "--status", reason}
+				if agentOnly && facts.PersonID == member {
+					body = "@rowan can you check?"
 					status = []string{"task", "complete", "--status", "asking", "--waiting-for", "rowan"}
 				}
 				if facts.PersonID != "fixture-member" {
 					status = []string{"task", "complete", "--status", "done"}
 				}
-				if err = hostMember(ctx, e, comment, "ticket", "comment", "--url", facts.WorkIdentity); err != nil {
+				if err = hostMember(ctx, e, body, "ticket", "comment", "--url", facts.WorkIdentity); err != nil {
 					return wire.CommandReplyJson{}, err
 				}
 				err = hostMember(ctx, e, "Waiting.", status...)
 				return wire.CommandReplyJson{}, err
 			})
+			pkg := must(filepath.Abs("../../../../guildbotics"))
+			f, _ := runFixtureIn(t, servertest.New(t, servertest.Options{Guest: guest, Package: pkg, Inherited: func(key string) (string, bool) {
+				return "fixture-private-value", key == "OPENAI_API_KEY"
+			}}), pkg)
 			s, path := patrolFixture(t, f)
-			s.Want(200, "PUT", "/admin/webhook", branviltest.OwnerToken, map[string]any{"url": hook.URL})
+			hookCalls := workStopHook(t, s)
 			setRoutine(t, f, patrol, 3)
-			if asking {
+			if agentOnly {
 				root := filepath.Join(f.Workspace(), ".guildbotics", "config", "team", "members", "rowan")
 				identity := filepath.Join(f.Root, "identity", ".guildbotics", "config", "team", "members", "rowan")
 				replaceFixtureFile(t, filepath.Join(root, "member.yml"), "is_active: true\nroutine_commands: [workflows/ticket_driven_workflow]\n")
@@ -184,15 +213,15 @@ func TestSchedulerNotifiesOwnerFromBlockedRunAndSuppressesWaitForActiveAgent(t *
 				s.Want(201, "POST", path, branviltest.OwnerToken, map[string]any{"title": "Review", "assignee": "rowan", "lane": "ready"})
 			}
 			lane := "ready"
-			if asking {
+			if agentOnly {
 				lane = "in_progress"
 			}
-			url := s.Want(201, "POST", path, branviltest.OwnerToken, map[string]any{"title": "Fix login", "assignee": member, "lane": lane}).S("url")
+			url := s.Want(201, "POST", path, branviltest.OwnerToken, map[string]any{"title": "Fix fixture-private-value", "assignee": member, "lane": lane}).S("url")
 			f.RunService(t)
 			run := awaitRun(t, f, member)
 			stopScheduler(t, f, false)
 			trace := observability.NewRecorder(nil).Diagnostics(f.Workspace())
-			if asking {
+			if agentOnly {
 				if run.Result == nil || run.Result.Status != observability.Asking || len(run.Result.WaitingFor) != 1 || run.Result.WaitingFor[0] != "rowan" {
 					t.Fatal(run)
 				}
@@ -206,16 +235,19 @@ func TestSchedulerNotifiesOwnerFromBlockedRunAndSuppressesWaitForActiveAgent(t *
 				default:
 				}
 			} else {
-				if run.Result == nil || run.Result.Status != observability.Blocked {
+				if run.Result == nil || string(run.Result.Status) != reason {
 					t.Fatal(run)
 				}
-				select {
-				case text := <-hookCalls:
-					if !strings.Contains(text, url) {
-						t.Errorf("webhook did not name its ticket: %q", text)
+				if reason == "asking" {
+					text := wantStopComment(t, hookCalls, url, strings.Repeat("問", 300)+"…")
+					if strings.Contains(text, "後半") {
+						t.Fatal("webhook included omitted text")
 					}
-				default:
-					t.Fatal("blocked run did not notify the owner")
+				} else {
+					text := wantStopComment(t, hookCalls, url, "Waiting for ***.")
+					if strings.Contains(text, "fixture-private-value") {
+						t.Fatal("unmasked webhook")
+					}
 				}
 			}
 		})
@@ -255,6 +287,7 @@ func TestSchedulerFailureSpeechUsesTheBoundRunAndFallsBackToNotice(t *testing.T)
 				return wire.CommandReplyJson{Result: jsontext.Value(must(json.Marshal(map[string]any{"content": speech})))}, nil
 			})
 			s, path := patrolFixture(t, f)
+			calls := workStopHook(t, s)
 			setRoutine(t, f, patrol, 1)
 			url := readyFixtureTicket(t, s, path, "Needs attention")
 			f.RunService(t)
@@ -274,6 +307,7 @@ func TestSchedulerFailureSpeechUsesTheBoundRunAndFallsBackToNotice(t *testing.T)
 			if want == "" {
 				want = base.T("en", "drivers.task_scheduler.task_error")
 			}
+			wantStopComment(t, calls, comment.URL, want)
 			if comment.Body != want {
 				t.Fatalf("comment %q, want %q", comment.Body, want)
 			}
@@ -315,6 +349,7 @@ func TestSchedulerDraftsPullPastItsReviewLimitWithoutStartingGuest(t *testing.T)
 		return wire.CommandReplyJson{}, nil
 	})
 	w := pullPatrolFixture(t, f)
+	calls := workStopHook(t, w.Server)
 	ws := f.Workspace()
 	setRoutine(t, f, patrol, 3)
 	_, repo := w.Get(w.RepoPath(), w.Owner)
@@ -341,6 +376,8 @@ func TestSchedulerDraftsPullPastItsReviewLimitWithoutStartingGuest(t *testing.T)
 			if json.Unmarshal(page.Items[0], &comment) != nil || comment.Meta == nil || !strings.Contains(string(*comment.Meta), `"reason":"review_limit"`) {
 				t.Fatal("no review limit notice")
 			}
+			body := []rune(comment.Body)
+			wantStopComment(t, calls, comment.URL, string(body[:min(len(body), 300)]))
 			if guests.Load() != 0 || len(must(observability.OpenRunStore(ws).Records())) != 0 {
 				t.Fatal("a guest ran for the review limit")
 			}
