@@ -507,6 +507,45 @@ func (r standIn) finish(relay *memberrun.Relay) {
 	}
 }
 
+func TestManualCommandWaitsForAnEnabledConnectedRunner(t *testing.T) {
+	t.Parallel()
+	f, s, _ := memberRunFixture(t, nil)
+	runner := enrollStandIn(t, s, "fixture-runner")
+	if err := s.Service.App.SetRunnerMemberRuns("hub-runner", false); err != nil {
+		t.Fatal(err)
+	}
+	id := receiptID()
+	response := f.Call(t, "POST", runPath, map[string]any{"command": "repository/issue_inspect", "person": member, "request_id": id})
+	if response.Status != http.StatusOK {
+		t.Fatalf("%d %s", response.Status, response.Body)
+	}
+	receipt := func() map[string]any { return f.Call(t, "GET", api.Prefix+"/commands/runs/"+id, nil).JSON(t) }
+	for _, reason := range []string{"no_runner", "runner_offline"} {
+		deadline := time.Now().Add(10 * time.Second)
+		for {
+			state := receipt()
+			if state["state"] == "running" && state["wait_reason"] == reason {
+				break
+			}
+			if state["state"] == "finished" || time.Now().After(deadline) {
+				t.Fatalf("want %s, got %v", reason, state)
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		if reason == "no_runner" {
+			remoteRunners(t, s)
+		}
+	}
+	relay, _, _ := runner.connect(runner.claimMemberRun())
+	if state := receipt(); state["wait_reason"] != nil {
+		t.Errorf("claimed: %v", state)
+	}
+	runner.finish(relay)
+	if answer := awaitReceipt(t, f, id); answer["status"] != float64(http.StatusOK) {
+		t.Fatalf("receipt %v", answer)
+	}
+}
+
 func TestRemoteManualCommandCompletesWithTheHubDisabled(t *testing.T) {
 	t.Parallel()
 	f, s, _ := memberRunFixture(t, nil)

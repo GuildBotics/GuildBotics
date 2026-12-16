@@ -183,6 +183,52 @@ func TestCLIRunSendsArgumentsAndStdinOnceWithoutSendingTheWorkingDirectory(t *te
 	}
 }
 
+func TestCLIRunReportsRunnerWaitUntilClaimed(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct{ language, waiting, disabled, settings, offline string }{
+		{"en", "Waiting for a runner", "none is enabled", "Settings → CI", "none is connected"},
+		{"ja", "待っています", "受け付けるランナーがない", "設定 → CI", "接続されていない"},
+	} {
+		t.Run(test.language, func(t *testing.T) {
+			t.Parallel()
+			var mu sync.Mutex
+			polls := 0
+			p := newCLIPeer(t, func(w http.ResponseWriter, r *http.Request) {
+				mu.Lock()
+				defer mu.Unlock()
+				switch r.URL.Path {
+				case "/health":
+					fmt.Fprintf(w, `{"workspace_id":%q,"service_instance_id":"fixture","command_time":1}`, peerWorkspace)
+				case "/commands/run":
+					io.WriteString(w, `{"state":"running"}`)
+				default:
+					polls++
+					switch polls {
+					case 1:
+						io.WriteString(w, `{"state":"running","wait_reason":"no_runner"}`)
+					case 2, 3:
+						io.WriteString(w, `{"state":"running","wait_reason":"runner_offline"}`)
+					default:
+						io.WriteString(w, `{"state":"finished","status":200,"result":{"output":"done"}}`)
+					}
+				}
+			})
+			cmd := basetest.Command(t, "guildbotics", p.env.With("LANGUAGE", test.language), "run", "ask", "--person", "alice")
+			var stderr bytes.Buffer
+			cmd.Stderr = &stderr
+			out, err := cmd.Output()
+			log := stderr.String()
+			_, waits, _ := strings.Cut(log, "\n")
+			disabled, offline, _ := strings.Cut(waits, "\n")
+			if err != nil || string(out) != "done\n" || strings.Count(waits, test.waiting) != 2 ||
+				!strings.Contains(disabled, test.disabled) || !strings.Contains(disabled, test.settings) ||
+				!strings.Contains(offline, test.offline) || strings.Contains(offline, test.settings) {
+				t.Fatalf("%v stdout %q stderr %q", err, out, log)
+			}
+		})
+	}
+}
+
 func TestCLIResumeAndCancelDoNotReadWorkspaceOrStdin(t *testing.T) {
 	t.Parallel()
 	var mu sync.Mutex
