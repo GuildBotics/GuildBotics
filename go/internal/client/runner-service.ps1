@@ -7,6 +7,7 @@ $name = 'guildbotics-runner-' + $sid + '-' + $port
 # Keep process handles until the whole tree is drained: Windows cannot reuse
 # their IDs while a handle is open, even after the process has exited.
 $handles = @{}
+$retry = Join-Path $env:LOCALAPPDATA ($name + '.pending')
 function Get-RunnerProcess($process) {
     $key = "$($process.ProcessId):$($process.CreationDate.Ticks)"
     if ($handles.ContainsKey($key)) { return $handles[$key] }
@@ -27,18 +28,27 @@ function Get-RunnerProcess($process) {
 }
 try {
 $existing = Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue
-if ($existing) {
+$saved = @()
+if (Test-Path -LiteralPath $retry) { $saved = [IO.File]::ReadAllLines($retry) }
+if ($existing -or $saved) {
     $generation = @()
-    if ($existing.Actions[0].Arguments -match '-EncodedCommand ([A-Za-z0-9+/=]+)$') {
+    $pattern = $null
+    if ($existing -and $existing.Actions[0].Arguments -match '-EncodedCommand ([A-Za-z0-9+/=]+)$') {
         $pattern = '-EncodedCommand ' + [regex]::Escape($Matches[1]) + '$'
+    }
+    if ($pattern -or $saved) {
         # Snapshot before stopping: older tasks directly started PowerShell,
         # whose runner child loses its identifiable parent when the task stops.
         $observed = @(Get-CimInstance Win32_Process)
         $generation = @($observed | Where-Object {
-            $_.CommandLine -and $_.CommandLine -match $pattern -and
+            if ($saved -contains "$($_.ProcessId):$($_.CreationDate.Ticks)") {
+                return (Invoke-CimMethod -InputObject $_ -MethodName GetOwnerSid).Sid -eq $sid
+            }
+            $pattern -and $_.CommandLine -and $_.CommandLine -match $pattern -and
                 (Invoke-CimMethod -InputObject $_ -MethodName GetOwnerSid -ErrorAction SilentlyContinue).Sid -eq $sid
         })
     }
+    $snapshot = Get-Date
     $initial = $observed
     # Open handles for the observed tree before task shutdown can erase its
     # intermediate processes. Descendants discovered later keep theirs too.
@@ -47,23 +57,30 @@ if ($existing) {
         foreach ($process in $pending) { $null = Get-RunnerProcess $process }
         $pending = @($initial | Where-Object {
             $child = $_
+            if ($child.CreationDate -ge $snapshot) { return $false }
             $pending | Where-Object {
                 $_.ProcessId -eq $child.ParentProcessId -and $_.CreationDate -le $child.CreationDate
             }
         })
     }
-    Stop-ScheduledTask -TaskName $name
-    # Keep its action registered until the replacement succeeds, so a retry
-    # can still find descendants when stopping a process fails.
+    # Save identities before losing the encoded parent. Append so a failed
+    # retry cannot erase a previous snapshot. Only live matches are reused.
+    if ($handles.Count) { [IO.File]::AppendAllLines($retry, [string[]]$handles.Keys) }
+    if ($existing) { Stop-ScheduledTask -TaskName $name }
+    $failure = $null
     while ($generation) {
         foreach ($process in $generation) {
-            $target = Get-RunnerProcess $process
-            if ($target -and -not $target.HasExited) {
-                try {
+            $target = $null
+            try {
+                $target = Get-RunnerProcess $process
+                if ($target -and -not $target.HasExited) {
                     $target.Kill()
                     if (-not $target.WaitForExit(10000)) { throw [TimeoutException]::new() }
                 }
-                catch { if (-not $target.HasExited) { throw } }
+            }
+            catch {
+                # Still scan for late children of siblings already stopped.
+                if (-not $target -or -not $target.HasExited) { $failure = $_ }
             }
         }
         $ended = Get-Date
@@ -87,7 +104,14 @@ if ($existing) {
                     $_.ProcessId -eq $parent.ProcessId -and $_.CreationDate -eq $parent.CreationDate
                 })
         })
+        $late = @($generation | ForEach-Object {
+            $key = "$($_.ProcessId):$($_.CreationDate.Ticks)"
+            if (-not $handles.ContainsKey($key)) { $key }
+        })
+        if ($late) { [IO.File]::AppendAllLines($retry, [string[]]$late) }
     }
+    if ($failure) { throw $failure }
+    if (Test-Path -LiteralPath $retry) { Remove-Item -LiteralPath $retry }
 }
 } finally { foreach ($target in $handles.Values) { $target.Dispose() } }
 if (-not $encoded) {
