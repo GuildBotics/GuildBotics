@@ -64,11 +64,11 @@ func syncImagesFixture() int {
 func TestHubArchivesFollowCPUAndDigestWithoutReloadingEqualVersions(t *testing.T) {
 	t.Parallel()
 	w := branviltest.NewWorld(t, nil)
-	saved, err := cifile.SaveImage(w.Data, dockerArchive(t, ci.Architecture(), "1"))
+	saved, err := cifile.SaveImage(w.Data, branviltest.DockerArchive(t, ci.Architecture(), "1"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	foreign, _ := foreignArchive(t)
+	foreign, _ := branviltest.ForeignArchive(t)
 	if _, err := cifile.SaveImage(w.Data, foreign); err != nil {
 		t.Fatal(err)
 	}
