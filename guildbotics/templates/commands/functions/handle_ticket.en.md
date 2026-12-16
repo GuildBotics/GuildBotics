@@ -29,7 +29,7 @@ Understand ticket and pull request work, then investigate, edit, and publish as 
 <scope>
 - Your primary objective is this ticket / pull request, and you must finish with `guildbotics member task complete` or `guildbotics member checks await`.
 - Other-domain actions such as chat (e.g. "also post the result to the chat") are secondary and only when the ticket explicitly asks for them. They never replace handling the primary objective or the required `task complete` or `checks await`.
-- Continue author work on the single open linked ticket assigned to the author, or on the PR if none matches. Keep that checkout and conversation when resuming checks for a PR created in chat. Reviewer replies and reactions in their review threads belong to separate review work. Skip mentions already answered from chat.
+- Continue author work on the single open linked ticket assigned to the author, or on the PR if none or several match. Keep that checkout and conversation when resuming checks for a PR created in chat. Reviewer replies and reactions in their review threads belong to separate review work. Skip mentions already answered from chat.
 </scope>
 
 <instructions>

@@ -91,7 +91,7 @@ func TestPatrolRefreshesPullsFirstAndRestrictsOnlyNewTicketsByQuota(t *testing.T
 }
 
 type authorLinks struct {
-	branvil.PatrolSource
+	*patrolInputs
 	links   []branvil.LinkView
 	tickets map[string]*branvil.TicketView
 }
@@ -119,22 +119,38 @@ func TestAuthorFeedbackUsesOnlyOneReadableOpenTicketOwnedByTheAuthor(t *testing.
 		"other":  {URL: "other", State: "open", Assignee: other},
 	}
 	for _, test := range []struct {
-		urls []string
-		want string
+		urls    []string
+		want    string
+		resumes *branvil.AwaitedRun
 	}{
-		{[]string{"closed", "other", "one"}, "one"},
-		{[]string{"one", "two"}, ""},
-		{[]string{"one", "missing"}, ""},
-		{[]string{"closed", "other"}, "pull"},
+		{[]string{"closed", "other", "one"}, "one", nil},
+		{[]string{"one", "two"}, "pull", nil},
+		{[]string{"one", "two"}, "one", &branvil.AwaitedRun{RunID: "prior", WorkKind: "ticket", WorkIdentity: "one"}},
+		{[]string{"one", "missing"}, "", nil},
+		{[]string{"one", "two", "missing"}, "", nil},
+		{[]string{"closed", "other"}, "pull", nil},
 	} {
 		links := authorLinks{tickets: tickets}
 		for _, url := range test.urls {
 			links.links = append(links.links, branvil.LinkView{URL: url})
 		}
-		person := member{person: "mira", tickets: links, code: links}
 		url := "pull"
-		if got := person.ticketWork(t.Context(), &branvil.Task{URL: url, PullRequestURL: &url, TriggerReason: "pull_request_feedback"}).subject; got != test.want {
-			t.Fatalf("%v chose %s, wanted %s", test.urls, got, test.want)
+		links.patrolInputs = &patrolInputs{pulls: []branvil.Task{{URL: url, PullRequestURL: &url, TriggerReason: "pull_request_feedback", Resumes: test.resumes}}}
+		person := member{person: "mira", tickets: links, code: links, attempted: map[string]bool{}}
+		run := &running{opts: Options{Setting: commands.Setting{Workspace: t.TempDir(), Log: slog.New(slog.DiscardHandler)}}}
+		task, _, err := person.nextTask(t.Context(), run, "routine")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if test.want == "" && task == nil {
+			continue
+		}
+		kind := "ticket"
+		if test.want == url {
+			kind = "pull_request"
+		}
+		if task == nil || task.work.kind != kind || task.work.subject != test.want {
+			t.Errorf("%v chose %+v, wanted %s", test.urls, task, test.want)
 		}
 	}
 }

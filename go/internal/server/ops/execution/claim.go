@@ -13,6 +13,7 @@ var ErrAmbiguous = errors.New("multiple assigned tickets")
 
 func AuthorTicket(ctx context.Context, tickets branvil.PatrolSource, author string, urls []string) (string, error) {
 	var matched string
+	ambiguous := false
 	for _, url := range urls {
 		t, err := tickets.TicketView(ctx, url)
 		if err != nil {
@@ -23,10 +24,13 @@ func AuthorTicket(ctx context.Context, tickets branvil.PatrolSource, author stri
 		}
 		if t.State == "open" && t.Assignee != nil && strings.EqualFold(t.Assignee.Name, author) {
 			if matched != "" && matched != t.URL {
-				return "", ErrAmbiguous
+				ambiguous = true
 			}
 			matched = t.URL
 		}
+	}
+	if ambiguous {
+		return "", ErrAmbiguous
 	}
 	return matched, nil
 }

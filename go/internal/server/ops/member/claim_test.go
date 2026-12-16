@@ -122,7 +122,7 @@ func TestChatMentionCompletionAndOwnership(t *testing.T) {
 	}
 	other := e.s.Branvil.Agent("acme", "ben", "Ben", nil)
 	defer other.Close()
-	ticket, err := other.CreateTicket(t.Context(), gitRepo, branvil.NewTicket{Title: "question", Body: "@alex please check"})
+	ticket, err := other.CreateTicket(t.Context(), gitRepo, branvil.NewTicket{Title: "question", Assignee: new("ben"), Body: "@alex please check"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -215,16 +215,50 @@ func TestCurrentGitClaimsBeforeTheLocalCommitAndReleasesOnExit(t *testing.T) {
 	responseObject(t, update())
 }
 
-func TestInteractiveCloseRequiresAssignmentEvenWithApproval(t *testing.T) {
+func TestInteractiveCloseRespectsActiveAssignment(t *testing.T) {
 	e := newGitEntry(t)
-	e.s.Boundary = new(execution.Boundary)
-	url := e.ticket("unassigned", nil)
-	result := e.operation(nil, "", "ticket", "update", "--url", url, "--state", "closed", "--state-reason", "completed", "--human-approved")
-	if result.ExitCode == 0 || !strings.Contains(result.Stderr, url) {
+	inv := e.chat()
+	url := e.assigned("assigned")
+	responseObject(t, e.operation(inv, "chat", "ticket", "comment", "--url", url))
+	closeTicket := func(url string) protocol.MemberResult {
+		return e.operation(nil, "", "ticket", "update", "--url", url, "--state", "closed", "--state-reason", "completed", "--human-approved")
+	}
+	if result := closeTicket(url); result.ExitCode == 0 || !strings.Contains(result.Stderr, url) {
 		t.Fatal(result)
 	}
 	ticket, err := e.agent().TicketView(t.Context(), url)
 	if err != nil || ticket.State != "open" {
 		t.Fatal(ticket, err)
+	}
+	free := e.ticket("unassigned", nil)
+	responseObject(t, e.operation(inv, "draft", "ticket", "update", "--url", free))
+	if r := closeTicket(free); r.ExitCode == 0 || !strings.Contains(r.Stderr, free) {
+		t.Fatal(r)
+	}
+	e.s.Boundary.Release(inv.RunID)
+	responseObject(t, closeTicket(free))
+}
+
+func TestChatPullMentionUsesReviewWork(t *testing.T) {
+	e := newGitEntry(t)
+	inv := e.chat()
+	e.branch("mention", "file", "new")
+	other := e.s.Branvil.Agent("acme", "ben", "Ben", nil)
+	defer other.Close()
+	pull, err := other.CreatePull(t.Context(), gitRepo, branvil.NewPull{Title: "mention", Head: "mention", Base: "main"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	url := pull.Target.URL
+	if _, err = other.CommentPull(t.Context(), url, "@alex please check", nil); err != nil {
+		t.Fatal(err)
+	}
+	responseObject(t, e.operation(inv, "checked", "pr", "comment", "--url", url))
+	if !e.s.Boundary.HasWork(execution.Item(e.s.Workspace, "alex", "pull_request_review", url)) {
+		t.Fatal("review not reserved")
+	}
+	e.s.Boundary.Release(inv.RunID)
+	if task, err := e.agent().RefreshPullRequest(t.Context(), url, branvil.RunHistory{}); err != nil || task != nil {
+		t.Fatal(task, err)
 	}
 }

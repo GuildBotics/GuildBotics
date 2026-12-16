@@ -60,7 +60,7 @@ func (s *session) ticketClaim(tickets *branvil.Agent, url string, ownerOnly bool
 	if err != nil {
 		return err
 	}
-	if t.Assignee != nil && strings.EqualFold(t.Assignee.Name, s.person.PersonID) {
+	if t.Assignee == nil && s.command.Name == "ticket update" || t.Assignee != nil && strings.EqualFold(t.Assignee.Name, s.person.PersonID) {
 		return s.claim("ticket", t.URL)
 	}
 	if ownerOnly {
@@ -70,10 +70,7 @@ func (s *session) ticketClaim(tickets *branvil.Agent, url string, ownerOnly bool
 	if err != nil || task == nil || task.MentionAt == nil {
 		return err
 	}
-	return s.mentionClaim(task)
-}
 
-func (s *session) mentionClaim(task *branvil.Task) error {
 	records, err := observability.OpenRunStore(s.service.Workspace).MemberRecords(s.person.PersonID)
 	if err != nil || runhistory.Mentions(s.person.PersonID, records).Processed(task) {
 		return err
@@ -100,15 +97,6 @@ func (s *session) pullClaim(code *branvil.Agent, url string, ownerOnly bool) ([2
 			return work, capability.Refusal("cli.member.work_owner", "url", url)
 		}
 		work = [2]string{"pull_request_review", p.URL}
-		if s.command.Name == "pr comment" || s.command.Name == "pr reaction add" {
-			at, review, err := code.PullMention(s.ctx, p, s.command.Text("comment-id"))
-			if err != nil {
-				return work, err
-			}
-			if !review && at != nil {
-				return work, s.mentionClaim(&branvil.Task{URL: p.URL, MentionAt: at})
-			}
-		}
 	} else {
 		tickets, err := s.agent("ticket_service")
 		if err != nil {
