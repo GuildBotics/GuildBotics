@@ -271,9 +271,9 @@ def test_hub_setup_and_copy(tmp_path, os_name):
     script = tmp_path / "setup"
     source = SCRIPT.with_name("hub-accept.sh").read_text()
     script.write_text(
-        source.replace("/etc/", str(tmp_path) + "/etc/").replace(
-            "/usr/bin/curl", str(tools / "curl")
-        )
+        source.replace("/etc/", str(tmp_path) + "/etc/")
+        .replace("/var/empty", str(tmp_path) + "/var/empty")
+        .replace("/usr/bin/curl", str(tools / "curl"))
     )
     for command in (
         "uname",
@@ -293,10 +293,18 @@ def test_hub_setup_and_copy(tmp_path, os_name):
 echo "${0##*/} $*" >> "$ROOT/calls"
 case "${0##*/}" in
  uname) echo "$OS_NAME";;
- id) if [ "$1" = -u ]; then echo 0; else test -e "$ROOT/$1"; fi;;
+ id)
+    if [ "$1" != -u ]; then test -e "$ROOT/$1"
+    elif [ -n "$2" ]; then test -e "$ROOT/$2" || exit 1; echo "${2#gbf}"
+    else echo 0; fi;;
  useradd) touch "$ROOT/gbf$GUILDBOTICS_SERVER_PORT";;
  dscl) if [ "$2" = -create ]; then touch "$ROOT/gbf$GUILDBOTICS_SERVER_PORT"; fi;;
  sshd) if [ "$1" = -T ]; then sed 's/^ *//' "$ROOT/etc/ssh/sshd_config.d/00-guildbotics-$GUILDBOTICS_SERVER_PORT.conf"; fi;;
+ systemctl)
+    case "$1" in
+        mask) touch "$ROOT/masked-$2";;
+        is-enabled) if [ -e "$ROOT/masked-$2" ]; then echo masked; else echo enabled; exit 1; fi;;
+    esac;;
  curl)
     input=$(cat)
     [ -n "$ANSWER" ] || exit 7
@@ -378,10 +386,32 @@ esac
                 ["sh", str(script), "forward-setup"], env=env, check=True, timeout=10
             )
             assert path.read_text() == current
+        if os_name == "Linux":
+            # A forwarding login has a home to enter and starts no service manager.
+            assert (tmp_path / "var/empty").is_dir()
+            masked = tmp_path / f"masked-user@{port}.service"
+            for undo in (masked.unlink, (tmp_path / "var/empty").rmdir):
+                undo()
+                status = subprocess.run(
+                    ["sh", str(script), "forward-status"],
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                    timeout=10,
+                )
+                assert status.returncode == 1 and "Not ready" in status.stderr
+                subprocess.run(
+                    ["sh", str(script), "forward-setup"],
+                    env=env,
+                    check=True,
+                    timeout=10,
+                )
+                assert masked.exists() and (tmp_path / "var/empty").is_dir()
     calls = (tmp_path / "calls").read_text()
     assert calls.count(
         "launchctl kickstart" if os_name == "Darwin" else "systemctl reload"
-    ) == 4 * len(("7878", "8787"))
+    ) == (4 if os_name == "Darwin" else 6) * len(("7878", "8787"))
     assert ("PrimaryGroupID -2" if os_name == "Darwin" else "useradd --system") in calls
 
 
