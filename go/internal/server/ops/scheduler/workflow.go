@@ -114,7 +114,7 @@ func (m *member) runTicket(ctx context.Context, r *running, selection *selectedT
 		}
 		if refusal == nil && record != nil && record.Result != nil {
 			if source != "manual" {
-				m.notifyCompletion(ctx, r, task, record)
+				m.notifyCompletion(ctx, r, task, execution, record)
 			}
 			return nil
 		}
@@ -249,11 +249,11 @@ func (m *member) holdFailure(ctx context.Context, r *running, store observabilit
 		r.opts.Setting.Log.Warn("cannot record the failed run's hold", "error", err)
 	}
 	if err == nil && result.View != nil && fields.Reason == base.ReasonFailed && !task.Repair && source != "manual" {
-		m.notify(ctx, r, task, id, "failed", result.View.URL, result.View.Body)
+		m.notify(ctx, r, task, execution, id, "failed", result.View.URL, result.View.Body)
 	}
 }
 
-func (m *member) notifyCompletion(ctx context.Context, r *running, task *branvil.Task, record *observability.RunRecord) {
+func (m *member) notifyCompletion(ctx context.Context, r *running, task *branvil.Task, execution *commands.Started, record *observability.RunRecord) {
 	completion := record.Result.Status
 	if completion != observability.Asking && completion != observability.Blocked {
 		return
@@ -277,7 +277,7 @@ func (m *member) notifyCompletion(ctx context.Context, r *running, task *branvil
 		}
 		return
 	}
-	var comment, latest map[string]any
+	var comment, latest string
 	for _, raw := range record.ProviderEvidence {
 		item, _ := raw.(map[string]any)
 		switch item["type"] {
@@ -288,21 +288,31 @@ func (m *member) notifyCompletion(ctx context.Context, r *running, task *branvil
 				continue
 			}
 			target, _ := payload["target"].(map[string]any)
-			latest = payload
+			latest = url
 			if target["url"] == task.URL {
-				comment = payload
+				comment = url
 			}
 		}
 	}
-	if comment == nil {
+	if comment == "" {
 		comment = latest
 	}
-	url, _ := comment["url"].(string)
-	body, _ := comment["body"].(string)
-	m.notify(ctx, r, task, record.RunID, string(completion), url, body)
+	var body string
+	if comment != "" {
+		source := m.code
+		if task.PullRequestURL == nil {
+			source = m.tickets
+		}
+		var err error
+		body, err = source.OwnCommentBody(ctx, comment)
+		if err != nil {
+			r.opts.Setting.Log.Warn("cannot read work stop comment", "person", m.person)
+		}
+	}
+	m.notify(ctx, r, task, execution, record.RunID, string(completion), comment, body)
 }
 
-func (m *member) notify(ctx context.Context, r *running, task *branvil.Task, id, reason, comment, body string) {
+func (m *member) notify(ctx context.Context, r *running, task *branvil.Task, execution *commands.Started, id, reason, comment, body string) {
 	if r.opts.Host == nil {
 		return
 	}
@@ -311,15 +321,15 @@ func (m *member) notify(ctx context.Context, r *running, task *branvil.Task, id,
 		url = *task.PullRequestURL
 	}
 	message := base.T(m.language, "capabilities.work_stops."+reason, "name", m.name, "item", strings.TrimSpace(task.Label+" "+task.Title), "url", url)
-	mask, maskErr := r.opts.Runner.RecordingMask(r.opts.Setting, false)
+	mask, complete := r.opts.Runner.NotificationMask(r.opts.Setting, execution)
 	if comment != "" {
 		message += "\n" + base.T(m.language, "capabilities.work_stops.comment", "url", comment)
-		if maskErr != nil {
+		if !complete {
 			r.opts.Setting.Log.Warn("cannot mask work stop comment", "person", m.person)
 		} else if body != "" {
-			// Stay below the shared record limit so truncation is detectable.
-			const limit = 300
-			preview := []rune(mask.Text(body))
+			// Leave room for the heading and links.
+			const limit = 3500
+			preview := []rune(mask.Local(body).(string))
 			key := "capabilities.work_stops.body"
 			if len(preview) > limit {
 				preview = preview[:limit]

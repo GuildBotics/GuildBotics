@@ -171,9 +171,10 @@ func TestSchedulerNotifiesOwnerAndSuppressesWaitForActiveAgent(t *testing.T) {
 		t.Run(reason, func(t *testing.T) {
 			t.Parallel()
 			agentOnly := reason == "agent"
-			comment := "Waiting for fixture-private-value."
+			var rotated atomic.Bool
+			comment := strings.Repeat("問", 3496) + "fixture-private-value。後半"
 			if reason == "asking" {
-				comment = strings.Repeat("問", 300) + "後半"
+				comment = strings.Repeat("問", 1200) + "後半 fixture-private-value"
 			}
 			guest := envtest.Guest(func(ctx context.Context, e environment.Entry) (wire.CommandReplyJson, error) {
 				facts, err := envtest.Facts(e)
@@ -192,11 +193,17 @@ func TestSchedulerNotifiesOwnerAndSuppressesWaitForActiveAgent(t *testing.T) {
 				if err = hostMember(ctx, e, body, "ticket", "comment", "--url", facts.WorkIdentity); err != nil {
 					return wire.CommandReplyJson{}, err
 				}
+				if reason == "asking" {
+					rotated.Store(true)
+				}
 				err = hostMember(ctx, e, "Waiting.", status...)
 				return wire.CommandReplyJson{}, err
 			})
 			pkg := must(filepath.Abs("../../../../guildbotics"))
 			f, _ := runFixtureIn(t, servertest.New(t, servertest.Options{Guest: guest, Package: pkg, Inherited: func(key string) (string, bool) {
+				if rotated.Load() {
+					return "fixture-replacement", key == "OPENAI_API_KEY"
+				}
 				return "fixture-private-value", key == "OPENAI_API_KEY"
 			}}), pkg)
 			s, path := patrolFixture(t, f)
@@ -239,12 +246,15 @@ func TestSchedulerNotifiesOwnerAndSuppressesWaitForActiveAgent(t *testing.T) {
 					t.Fatal(run)
 				}
 				if reason == "asking" {
-					text := wantStopComment(t, hookCalls, url, strings.Repeat("問", 300)+"…")
+					text := wantStopComment(t, hookCalls, url, strings.Repeat("問", 1200)+"後半 ***")
+					if strings.Contains(text, "fixture-private-value") {
+						t.Fatal("webhook exposed a rotated value")
+					}
+				} else {
+					text := wantStopComment(t, hookCalls, url, strings.Repeat("問", 3496)+"***。…")
 					if strings.Contains(text, "後半") {
 						t.Fatal("webhook included omitted text")
 					}
-				} else {
-					text := wantStopComment(t, hookCalls, url, "Waiting for ***.")
 					if strings.Contains(text, "fixture-private-value") {
 						t.Fatal("unmasked webhook")
 					}
@@ -376,8 +386,7 @@ func TestSchedulerDraftsPullPastItsReviewLimitWithoutStartingGuest(t *testing.T)
 			if json.Unmarshal(page.Items[0], &comment) != nil || comment.Meta == nil || !strings.Contains(string(*comment.Meta), `"reason":"review_limit"`) {
 				t.Fatal("no review limit notice")
 			}
-			body := []rune(comment.Body)
-			wantStopComment(t, calls, comment.URL, string(body[:min(len(body), 300)]))
+			wantStopComment(t, calls, comment.URL, comment.Body)
 			if guests.Load() != 0 || len(must(observability.OpenRunStore(ws).Records())) != 0 {
 				t.Fatal("a guest ran for the review limit")
 			}

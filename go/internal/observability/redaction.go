@@ -49,6 +49,11 @@ func RedactorWithMinLength(values []string, minimumChars int) Redactor {
 	return Redactor{deduped}
 }
 
+// Union preserves longest-first masking across two secret snapshots.
+func (r Redactor) Union(other Redactor) Redactor {
+	return RedactorWithMinLength(slices.Concat(r.secrets, other.secrets), 0)
+}
+
 func (r Redactor) mask(text string) string {
 	for _, secret := range r.secrets {
 		text = strings.ReplaceAll(text, secret, "***")

@@ -575,6 +575,6 @@ func (m *member) reviewLimit(ctx context.Context, r *running, task *branvil.Task
 				setting.Log.Warn("cannot record review limit activity", "error", err)
 			}
 		}
-		m.notify(ctx, r, task, trace.ID(), "review_limit", comment, body)
+		m.notify(ctx, r, task, nil, trace.ID(), "review_limit", comment, body)
 	})
 }

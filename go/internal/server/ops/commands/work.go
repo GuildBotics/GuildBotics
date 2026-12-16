@@ -76,11 +76,20 @@ func (s Setting) now() time.Time {
 }
 
 func (s *Started) recordingMasks(required bool) (observability.Redactor, error) {
-	return s.runner.RecordingMask(s.setting, required)
+	return s.runner.recordingMask(s.setting, required)
 }
 
-// RecordingMask collects the values used to redact shared output.
-func (r *Runner) RecordingMask(setting Setting, required bool) (observability.Redactor, error) {
+// NotificationMask covers values rotated while the command was running.
+// Review limits can stop work before a command starts.
+func (r *Runner) NotificationMask(setting Setting, run *Started) (observability.Redactor, bool) {
+	mask, err := r.recordingMask(setting, false)
+	if run == nil {
+		return mask, err == nil
+	}
+	return mask.Union(run.mask), err == nil && run.maskComplete
+}
+
+func (r *Runner) recordingMask(setting Setting, required bool) (observability.Redactor, error) {
 	device := config.DeviceKey{MachineRoot: filepath.Dir(setting.Data), Keychain: r.Keychain}
 	writes := base.NewSharedWrites(setting.IdentityRoot, setting.Workspace)
 	names := []string{"OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GOOGLE_API_KEY", "GEMINI_API_KEY", "JEV_API_KEY", "TYPESAFE_API_KEY"}
