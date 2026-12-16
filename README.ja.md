@@ -65,6 +65,8 @@ Hub を常駐させて自動で更新させる場合は、下の方法で clone 
 
 ランナーのデータを置くディスクは、`[runner]` の `data_dir` に絶対パスを指定して選びます。クライアントでは `<machine root>/runner/config.toml`、Hub 自身のランナーではコードホストの `config.toml` を編集します。既定の保存先は `<machine root>/runner` です。その下の `work` に CI のジョブと依存キャッシュ、`msb-home` にサンドボックスのイメージ・ディスク・スナップショット、`member-runs` にメンバーの作業データ、`runtime` にクライアントのランタイムを置きます。更新前に `[ci.executor] work_dir` と `[ci.microsandbox] home` を削除してください。どちらかが残っていると起動できません。保存先を変更しても既存のファイルは移動しません。
 
+Mac で外付けディスクを使う場合は、`security find-identity -v -p codesigning` で Team ID のある Apple Development の署名用 ID を探します。次の `SHA-1` をその ID のハッシュに置き換えて、`GUILDBOTICS_CLIENT_SIGNING_IDENTITY='SHA-1' sh scripts/hub-forward.sh join --hub HOST` で参加（または再参加）します。クライアントは ID を記憶し、更新のたびに管理 CLI を `local.guildbotics.client` として署名します。証明書を更新したら、同じ Team ID の新しい SHA-1 を指定して `join` をやり直します。署名をやめるには、`leave` の後に `GUILDBOTICS_CLIENT_SIGNING_IDENTITY` を指定せずに `join` します。**システム設定 → プライバシーとセキュリティ → ファイルとフォルダ**で、`guildbotics` に「リムーバブルボリューム」へのアクセスを一度許可してください。内蔵ディスクだけを使う場合は署名を省略できます。
+
 外部スクリプトで行っていた転送と時刻指定は製品で行えます。受け取る側で `sh scripts/hub-forward.sh join --hub HOST --backup-dir /mnt/archive --keep-light 24 --keep-full 7`（Windows は `powershell -File scripts/hub-forward.ps1 -Action join -Hub HOST -BackupDir D:\Archive -KeepLight 24 -KeepFull 7`）を実行し、承認時に「バックアップ」を選びます。Hub 上なら `guildbotics machine approve CODE --backup` で承認できます。保存先は管理対象のインストール先の外に置き、ハードリンクを使える専用のディレクトリを絶対パスで指定します。保持数は受け取り側で決め、変更時は再度 `join` します。役割を外したときも `leave` 後も写しは残ります。
 
 **設定 → 接続するマシン**で、CI のログと成果物を省く軽い退避の間隔（既定は 60 分）と全体の退避時刻（既定は Hub の 21:00）を設定します。保存先、保持数、最終成功時刻、失敗や遅れもここで確認できます。受け取り側は毎分確認し、停止中に過ぎた分は種類ごとに 1 回だけ取り直します。

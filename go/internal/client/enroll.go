@@ -124,5 +124,27 @@ func Leave(ctx context.Context, m Machine) error {
 	if err != nil {
 		return err
 	}
-	return errors.Join(configureBackup(ctx, m, root, port, ""), removeRunner(ctx, m, port), m.Keychain(serverService, account(port)).Delete(), m.Keychain(gitKeychain, "http://"+account(port)).Delete(), os.RemoveAll(filepath.Join(root, "runner")))
+	err = errors.Join(
+		configureBackup(ctx, m, root, port, ""),
+		removeRunner(ctx, m, port),
+		m.Keychain(serverService, account(port)).Delete(),
+		m.Keychain(gitKeychain, "http://"+account(port)).Delete(),
+		os.RemoveAll(filepath.Join(root, "runner")),
+	)
+	if err == nil && m.target().os == "darwin" {
+		cli := base.ManagedCLI(root)
+		// Install replaces a linked bin directory rather than managing its contents.
+		info, statErr := os.Lstat(filepath.Dir(cli))
+		if os.IsNotExist(statErr) || statErr == nil && info.Mode()&os.ModeSymlink != 0 {
+			return nil
+		}
+		if statErr != nil {
+			return statErr
+		}
+		err = os.Remove(cli + signingSuffix)
+		if os.IsNotExist(err) {
+			return nil
+		}
+	}
+	return err
 }

@@ -105,6 +105,7 @@ fallback	go/internal/client/owner.go checked UnmarshalRead x1
 protected	go/internal/client/owner.go connect UnmarshalRead x1
 diagnostic	go/internal/client/run.go commandConnection.finish Unmarshal x2
 propagated	go/internal/client/run.go commandConnection.receipt UnmarshalRead x1
+propagated	go/internal/client/signing.go Environment.writeMacCLI Unmarshal x1
 propagated	go/internal/client/update.go downloadUpdate UnmarshalRead x1
 propagated	go/internal/client/update.go fetch UnmarshalRead x1
 propagated	go/internal/client/worker.go ServeMemberCommands Decode x1

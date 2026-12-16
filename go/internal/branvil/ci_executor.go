@@ -32,9 +32,23 @@ func (a *App) runExecutor(ctx context.Context, op RunnerOperation) (RunnerResult
 	}
 	op.Home = filepath.Join(a.Config.Runner.Root(root), "msb-home")
 	if hub.Execute != nil {
-		return hub.Execute(ctx, op)
+		result, err := hub.Execute(ctx, op)
+		// A failed probe is a diagnostic, including in the response to a
+		// saved settings change. Mutating operations still report errors.
+		if err != nil && op.Action == "view" {
+			return op.unavailable(err), nil
+		}
+		return result, err
 	}
 	return op.Run(ctx, executor.NewMicrosandbox(executor.Options{Home: op.Home, Runner: HubRunnerName, RuntimeError: errors.New("this host gives the Hub runner no runtime")}))
+}
+
+func (op RunnerOperation) unavailable(err error) RunnerResult {
+	images := ciImagesView{Cached: []ciCachedImage{}, Missing: []ciMissing{}}
+	for _, image := range slices.Sorted(maps.Keys(op.Uses)) {
+		images.Missing = append(images.Missing, ciMissing{Image: image, Repositories: op.Uses[image]})
+	}
+	return RunnerResult{Executor: ciExecutorView{Home: op.Home, Problem: ptr(err.Error())}, Images: images}
 }
 
 func (op RunnerOperation) Run(ctx context.Context, ms *executor.Microsandbox) (view RunnerResult, err error) {
@@ -48,27 +62,23 @@ func (op RunnerOperation) Run(ctx context.Context, ms *executor.Microsandbox) (v
 		}
 	case "view":
 		uses := op.Uses
-		required := slices.Sorted(maps.Keys(uses))
-		view.Executor.Home = ms.Home()
+		msb, err := ms.RuntimeBinary()
+		if err != nil {
+			return op.unavailable(err), nil
+		}
+		view.Executor = ciExecutorView{Home: ms.Home(), MSB: &msb}
 		view.Images = ciImagesView{Cached: []ciCachedImage{}, Missing: []ciMissing{}}
-		if msb, err := ms.RuntimeBinary(); err == nil {
-			view.Executor.MSB = &msb
-		} else {
-			view.Executor.Problem = ptr(err.Error())
-		}
 		images := &view.Images
-		if view.Executor.MSB != nil {
-			list, err := ms.Images(ctx)
-			if err != nil {
-				images.Error = ptr(err.Error())
-			}
-			for _, i := range list {
-				images.Cached = append(images.Cached, ciCachedImage{Reference: i.Reference, Digest: i.ConfigDigest,
-					SizeBytes: i.SizeBytes, CreatedAt: i.CreatedAt, UsedBy: []ciUsedBy{}})
-			}
+		list, err := ms.Images(ctx)
+		if err != nil {
+			images.Error = ptr(err.Error())
 		}
-		for _, image := range required {
-			if view.Executor.MSB != nil && images.Error == nil {
+		for _, i := range list {
+			images.Cached = append(images.Cached, ciCachedImage{Reference: i.Reference, Digest: i.ConfigDigest,
+				SizeBytes: i.SizeBytes, CreatedAt: i.CreatedAt, UsedBy: []ciUsedBy{}})
+		}
+		for _, image := range slices.Sorted(maps.Keys(uses)) {
+			if images.Error == nil {
 				// Without the lock: a load in progress holds it for minutes.
 				held, err := ms.Inspect(ctx, image)
 				if err != nil {

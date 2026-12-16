@@ -81,7 +81,7 @@ func Install(ctx context.Context, m Machine, stdin io.Reader, cleanup bool) erro
 		return err
 	}
 	managed := base.ManagedCLI(canonical)
-	if err := installBinary(m.Executable, managed); err != nil {
+	if err := m.installBinary(ctx, managed, language); err != nil {
 		return err
 	}
 	if runtime.GOOS == "windows" {
@@ -307,19 +307,27 @@ func shadowing(path, managed, pathext string) string {
 }
 
 // installBinary copies source to destination, unless destination is it.
-func installBinary(source, destination string) error {
+func (m Machine) installBinary(ctx context.Context, destination, lang string) error {
+	source := m.Executable
+	identity := ""
+	if m.target().os == "darwin" {
+		identity = m.Env.get("GUILDBOTICS_CLIENT_SIGNING_IDENTITY")
+	}
 	if info, err := os.Lstat(destination); err == nil && info.Mode().IsRegular() {
 		resolved, err := base.Canonicalize(source)
 		if err != nil {
 			return err
 		}
-		if resolved == destination {
+		if resolved == destination && identity == "" {
 			return nil
 		}
 	}
 	data, err := os.ReadFile(source)
 	if err != nil {
 		return err
+	}
+	if m.target().os == "darwin" {
+		return m.Env.writeMacCLI(ctx, destination, data, identity, lang)
 	}
 	return base.AtomicWriteMode(destination, data, 0o755)
 }
