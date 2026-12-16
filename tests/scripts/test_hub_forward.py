@@ -31,11 +31,20 @@ elif name == 'id':
 elif name == 'launchctl':
     loaded = root / 'loaded'
     if args[0] == 'print':
-        sys.exit(0 if loaded.exists() else 1)
+        if not loaded.exists():
+            sys.exit(1)
+        print('state = ' + os.environ.get('HF_STATE', 'running'))
     if args[0] == 'bootout':
         loaded.unlink()
     if args[0] == 'bootstrap':
         loaded.touch()
+elif name == 'systemctl' and args[1:2] == ['status']:
+    state = os.environ.get('HF_STATE', 'running')
+    print('Active: ' + ('active (running)' if state == 'running' else 'activating (auto-restart)'))
+    sys.exit(0 if state == 'running' else 3)
+elif name == 'ssh' and '-N' in args:
+    print('Permission denied (publickey).', file=sys.stderr)
+    sys.exit(255)
 elif name == 'ssh' and os.environ.get('HF_DETACHED'):
     sys.exit(255)
 elif name == 'ssh-keygen':
@@ -140,7 +149,8 @@ class Installer:
     def ssh_args(self):
         definition = self.definition()
         if self.os_name == "Darwin":
-            return definition["ProgramArguments"]
+            # Drop the shell that points stderr at the error file.
+            return definition["ProgramArguments"][5:]
         # Decode the subset of systemd syntax emitted here. Actual ssh is a stub.
         return [
             word.replace("%%", "%").replace("$$", "$")
@@ -400,3 +410,36 @@ def test_failed_download_shows_only_the_last_attempt(installer):
     result = installer.run("join", "--hub", "hub", ok=False)
     assert result.stderr.strip().splitlines()[-1].startswith("curl: (22)")
     assert "curl: (7)" not in result.stderr
+
+
+def test_status_reports_the_current_ssh_run(installer):
+    installer.run("join", "--hub", "hub", "--port", "12345")
+    error = installer.home / ".hub-forward/error"
+    # Earlier runs left a refusal and harmless warnings behind.
+    error.write_text(
+        "Permission denied (publickey).\n"
+        "Could not chdir to home directory /var/empty: No such file or directory\n"
+    )
+    result = installer.run("status")
+    assert "Forwarding is running." in result.stdout
+    assert "Key refused" not in result.stderr
+    assert "Hub unreachable" not in result.stderr
+    # The forwarding ssh is refused now and waits to restart.
+    if installer.os_name == "Darwin":
+        # launchd appends; the wrapper replaces the earlier runs' records.
+        subprocess.run(
+            installer.definition()["ProgramArguments"],
+            env=installer.env,
+            timeout=20,
+            check=False,
+        )
+    else:
+        # systemd truncates the file each time it starts ssh.
+        unit = installer.definition()["StandardError"]
+        assert unit.replace("%%", "%").replace("$$", "$") == f"truncate:{error}"
+        error.write_text("Permission denied (publickey).\n")
+    assert error.read_text() == "Permission denied (publickey).\n"
+    installer.env["HF_STATE"] = "not running"
+    result = installer.run("status", ok=installer.os_name == "Darwin")
+    assert "Forwarding is running." not in result.stdout
+    assert "Key refused" in result.stderr
