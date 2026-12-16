@@ -48,13 +48,14 @@ func Branvil(data, git string, vault branvil.Vault, hub *branvil.HubRunner, read
 				service.SetHubRunner(*hub)
 				service.SuperviseHubRunner(credentials.BaseURL())
 			}
-			return branvilEmbedded{service.Handler(), service}, nil
+			return branvilEmbedded{Handler: service.Handler(), CIImages: service.App, service: service}, nil
 		},
 	}
 }
 
 type branvilEmbedded struct {
 	http.Handler
+	api.CIImages
 	service *branvil.Service
 }
 
