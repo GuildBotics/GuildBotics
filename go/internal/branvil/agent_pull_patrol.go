@@ -27,6 +27,7 @@ type PatrolSource interface {
 	LinkedTickets(context.Context, string) ([]LinkView, error)
 	TicketView(context.Context, string) (*TicketView, error)
 	PullView(context.Context, string) (*PullView, error)
+	OwnCommentBody(context.Context, string) (string, error)
 	CommentTicket(context.Context, string, string, *base.WorkflowStatus) (Written[*CommentView], error)
 	CommentPull(context.Context, string, string, *base.WorkflowStatus) (Written[*CommentView], error)
 }

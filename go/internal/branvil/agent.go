@@ -245,6 +245,52 @@ func agentCall[T any](ctx context.Context, a *Agent, operation string, fn func(*
 	return result, agentError(err, operation)
 }
 
+// OwnCommentBody reads the full comment or review behind a patrol notification.
+// Shared run evidence retains its URL but bounds its text.
+func (a *Agent) OwnCommentBody(ctx context.Context, url string) (string, error) {
+	item, id, _ := strings.Cut(url, "#")
+	kind := "ticket"
+	path, key, err := a.item(item, "tickets")
+	if err != nil {
+		kind = "pull"
+		path, key, err = a.item(item, "pulls")
+		if err != nil {
+			return "", err
+		}
+	}
+	if err := a.CheckPush(path); err != nil {
+		return "", err
+	}
+	number, _ := strconv.ParseUint(key, 10, 64)
+	return agentCall(ctx, a, "comment_body", func(c *caller) (string, error) {
+		repo, err := a.app.visible(c, path)
+		if err != nil {
+			return "", err
+		}
+		return read(a.app.Store, func(r *store.Reader) (string, error) {
+			target := Target{kind, repo.ID, number}
+			e, err := entry(r, id, target.owner())
+			if err != nil || e == nil {
+				return "", err
+			}
+			key, err := entryKey(e)
+			if err != nil {
+				return "", err
+			}
+			table := map[string]store.Table{"comment": store.Comments, "review": store.Reviews, "inline": store.Inline}[e.Kind]
+			var comment struct {
+				Author string `json:"author"`
+				Body   string `json:"body"`
+			}
+			found, err := r.Get(table, key, &comment)
+			if err != nil || !found || comment.Author != c.name() {
+				return "", err
+			}
+			return comment.Body, nil
+		})
+	})
+}
+
 type WorkTarget struct {
 	Kind   string `json:"kind"`
 	URL    string `json:"url"`

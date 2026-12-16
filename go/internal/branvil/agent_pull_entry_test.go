@@ -58,6 +58,20 @@ func TestAgentPullCoordinatesReviewReplyAndFeedback(t *testing.T) {
 	if reply.View.ReplyToID == nil || *reply.View.ReplyToID != thread.View.ID || reply.View.Body != "Addressed" {
 		t.Fatalf("reply %+v", reply.View)
 	}
+	other := w.Service.Agent("other", "mira", "Mira", nil)
+	defer other.Close()
+	if _, err := other.OwnCommentBody(ctx, approved.View.URL); !errors.Is(err, base.ErrServiceOutOfScope) {
+		t.Fatalf("out-of-workspace review: %v", err)
+	}
+	body := agentResult[string](t)
+	for url, want := range map[string]string{approved.View.URL: "looks good", thread.View.URL: "Clarify this", comment.View.URL: "One more question"} {
+		if got := body(reviewer.OwnCommentBody(ctx, url)); got != want {
+			t.Fatalf("notification body %q, want %q", got, want)
+		}
+	}
+	if body(author.OwnCommentBody(ctx, reply.View.URL)) != "Addressed" || body(reviewer.OwnCommentBody(ctx, reply.View.URL)) != "" {
+		t.Fatal("reply was not scoped to its author")
+	}
 	report := agentResult[*branvil.Readiness](t)(author.Readiness(ctx, p.URL, false, branvil.MaxAgentLogTail))
 	if report.Feedback.Reviews.Count != 1 || report.Feedback.Reviews.Latest.ID != approved.View.ID ||
 		report.Feedback.Comments.Count != 1 || report.Feedback.Comments.Latest.ID != comment.View.ID ||
