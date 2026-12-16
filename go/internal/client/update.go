@@ -75,7 +75,7 @@ func prepareWith(ctx context.Context, env Environment, executable string, stderr
 	if err != nil {
 		return "", err
 	}
-	return prepareAt(ctx, owner, executable, base.BuildVersion(), updateTarget(runtime.GOOS+"/"+runtime.GOARCH), env.Entries, stderr)
+	return prepareAt(ctx, owner, executable, base.BuildVersion(), updateTarget(runtime.GOOS+"/"+runtime.GOARCH), env, stderr)
 }
 
 // updateTarget is the client build this process is, or "unsupported".
@@ -97,9 +97,9 @@ type serverAdvice struct{ message string }
 func (a *serverAdvice) Error() string { return a.message }
 
 // prepareAt replaces executable with the target's build of the version the
-// owner's Hub runs, unless it runs ownVersion. entries is the environment
+// owner's Hub runs, unless it runs ownVersion. env is the environment
 // executable is asked its version with.
-func prepareAt(ctx context.Context, owner *OwnerClient, executable, ownVersion, target string, entries []string, stderr io.Writer) (string, error) {
+func prepareAt(ctx context.Context, owner *OwnerClient, executable, ownVersion, target string, env Environment, stderr io.Writer) (string, error) {
 	if strings.HasSuffix(ownVersion, ".dev") {
 		return "", nil
 	}
@@ -118,7 +118,7 @@ func prepareAt(ctx context.Context, owner *OwnerClient, executable, ownVersion, 
 	if target == "unsupported" {
 		return "", errors.New(base.T(language, "cli.server.update_unsupported"))
 	}
-	updated, err := downloadUpdate(ctx, owner, executable, version, target, entries, stderr)
+	updated, err := downloadUpdate(ctx, owner, executable, version, target, env, stderr)
 	if err != nil {
 		if _, advice := errors.AsType[*serverAdvice](err); !advice {
 			err = errors.New(base.T(language, "cli.server.update_failed", "reason", err.Error()))
@@ -127,15 +127,24 @@ func prepareAt(ctx context.Context, owner *OwnerClient, executable, ownVersion, 
 	return updated, err
 }
 
-func downloadUpdate(ctx context.Context, owner *OwnerClient, executable, version, target string, entries []string, stderr io.Writer) (string, error) {
+func downloadUpdate(ctx context.Context, owner *OwnerClient, executable, version, target string, env Environment, stderr io.Writer) (string, error) {
 	language := owner.language
+	mac := target == updateTarget("darwin/arm64")
+	if mac {
+		// A PATH symlink must share the managed binary's signing record and lock.
+		resolved, err := base.Canonicalize(executable)
+		if err != nil {
+			return "", err
+		}
+		executable = resolved
+	}
 	lock, err := base.HoldLock(strings.TrimSuffix(executable, filepath.Ext(executable))+".update.lock", base.SharedWriteTimeout)
 	if err != nil {
 		return "", err
 	}
 	defer lock.Release()
 	// Another caller may already have installed this version while we waited.
-	if installedVersion(ctx, executable, entries) == version {
+	if installedVersion(ctx, executable, env.Entries) == version {
 		return executable, nil
 	}
 	path := "/clients/" + target
@@ -162,7 +171,12 @@ func downloadUpdate(ctx context.Context, owner *OwnerClient, executable, version
 	if protocol.ClientDigest(binary) != hash {
 		return "", errors.New(base.T(language, "cli.server.update_hash_mismatch"))
 	}
-	if err := replaceExecutable(executable, binary); err != nil {
+	if mac {
+		err = env.writeMacCLI(ctx, executable, binary, "", language)
+	} else {
+		err = replaceExecutable(executable, binary)
+	}
+	if err != nil {
 		return "", err
 	}
 	if _, err := io.WriteString(stderr, base.T(language, "cli.server.update_installed", "version", version)+"\n"); err != nil {

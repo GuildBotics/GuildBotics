@@ -445,6 +445,8 @@ def test_failed_download_shows_only_the_last_attempt(installer):
 def test_status_reports_the_current_ssh_run(installer):
     installer.run("join", "--hub", "hub", "--port", "12345")
     error = installer.home / ".hub-forward/error"
+    if installer.os_name == "Darwin":
+        error = installer.home / ".guildbotics/hub-forward.log"
     # Earlier runs left a refusal and harmless warnings behind.
     error.write_text(
         "Permission denied (publickey).\n"

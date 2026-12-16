@@ -92,7 +92,7 @@ func TestMacRunnerEnrollmentAndRemoval(t *testing.T) {
 				t.Fatal("runner service or credential missing or unsafe", err)
 			}
 			if !leave {
-				checkRunnerExits(t, plist, base.ManagedCLI(filepath.Join(home, ".guildbotics")))
+				checkRunnerExits(t, plist, base.ManagedCLI(filepath.Join(home, ".guildbotics")), filepath.Join(home, ".guildbotics", name+".log"))
 			}
 			if leave {
 				err = Leave(t.Context(), m)
@@ -186,7 +186,7 @@ func macClaims() int {
 
 // Run the actual LaunchAgent arguments against a stand-in managed client.
 // Only revocation should look like a successful exit to launchd.
-func checkRunnerExits(t *testing.T, plist []byte, executable string) {
+func checkRunnerExits(t *testing.T, plist []byte, executable, log string) {
 	t.Helper()
 	var agent struct {
 		Args []string `xml:"dict>array>string"`
@@ -194,13 +194,16 @@ func checkRunnerExits(t *testing.T, plist []byte, executable string) {
 	if err := xml.Unmarshal(plist, &agent); err != nil || len(agent.Args) == 0 {
 		t.Fatalf("LaunchAgent arguments: %v", err)
 	}
-	if err := os.WriteFile(executable, []byte("#!/bin/sh\n[ \"$1\" = runner ] || exit 2\nexit \"$STATUS\"\n"), 0700); err != nil {
+	if err := os.WriteFile(executable, []byte("#!/bin/sh\n[ \"$1\" = runner ] || exit 2\necho failed-$STATUS >&2\nexit \"$STATUS\"\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
 	for _, code := range []int{77, 0, 1} {
 		cmd := exec.CommandContext(t.Context(), agent.Args[0], agent.Args[1:]...)
 		cmd.Env = []string{fmt.Sprintf("STATUS=%d", code)}
 		err := cmd.Run()
+		if data, readErr := os.ReadFile(log); readErr != nil || string(data) != fmt.Sprintf("failed-%d\n", code) {
+			t.Fatalf("latest stderr %q: %v", data, readErr)
+		}
 		if cmd.ProcessState == nil || (err == nil) != (code == 77) {
 			t.Errorf("runner exit %d: launchd received %v", code, err)
 		}

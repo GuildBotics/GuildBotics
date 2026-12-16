@@ -78,7 +78,9 @@ if [ "$action" = join ]; then
     [ "${#grant}" = 43 ] || fail 'Approval expired or refused. Run join again.'
     mv "$tmp/hosts" "$known"
 fi
+log=$state/error
 if [ "$os" = Darwin ]; then
+    log=$root/hub-forward.log
     domain=gui/$(id -u)
     target=$domain/local.$name
     file=$HOME/Library/LaunchAgents/local.$name.plist
@@ -96,7 +98,7 @@ if [ "$action" = status ]; then
     # The error file describes the last ssh run; a running ssh supersedes it.
     case "$detail" in
         *'state = running'*|*'Active: active (running)'*) echo 'Forwarding is running.' ;;
-        *) if [ -s "$state/error" ]; then diagnose "$state/error"; fi ;;
+        *) if [ -s "$log" ]; then diagnose "$log"; fi ;;
     esac
     exit "$code"
 fi
@@ -131,14 +133,14 @@ if [ "$os" = Darwin ]; then
         printf '<key>Label</key><string>local.%s</string>\n' "$name"
         printf '%s\n' '<key>ProgramArguments</key><array>'
         # launchd appends to StandardErrorPath; keep only the current ssh run.
-        for arg in /bin/sh -c 'f=$1; shift; exec "$@" 2>"$f"' sh "$state/error" "$@"; do
+        for arg in /bin/sh -c 'umask 077; f=$1; shift; exec "$@" 2>"$f"' sh "$log" "$@"; do
             printf '<string>%s</string>\n' "$(xml "$arg")"
         done
         printf '%s\n' '</array>' '<key>RunAtLoad</key><true/>' '<key>KeepAlive</key><true/>' \
             '<key>ThrottleInterval</key><integer>15</integer>'
         printf '%s\n' '</dict></plist>'
     } >"$temp"
-    mkdir -p "$HOME/Library/Logs"
+    mkdir -p "$root"
     mv -f "$temp" "$file"
     launchctl enable "$target"
     launchctl bootstrap "$domain" "$file"
