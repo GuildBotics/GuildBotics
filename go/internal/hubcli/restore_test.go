@@ -192,6 +192,9 @@ func TestRestoreReceivedBackupStartsAHubElsewhere(t *testing.T) {
 		ids = append(ids, id)
 	}
 	archive := join(tmp, "taken")
+	multi := join(tmp, "multi")
+	second := join(src.home, "second")
+	writeFixture(t, join(second, ".guildbotics", "config", "marker"), "second", 0600)
 	serve(src, func(api func(string, string, any) (int, map[string]any)) {
 		if code, view := api("POST", "/repos", map[string]any{"path": "Example/demo"}); code != 201 {
 			panic(fmt.Sprint("repository: ", code, view))
@@ -200,6 +203,10 @@ func TestRestoreReceivedBackupStartsAHubElsewhere(t *testing.T) {
 			panic(fmt.Sprint("ticket: ", code, view))
 		}
 		served(src, "server", "hub-data", "backup", "--to", archive, "--without-ci-files")
+		if err := workspace.Register(src.data, second); err != nil {
+			panic(err)
+		}
+		served(src, "server", "hub-data", "backup", "--to", multi, "--without-ci-files")
 	})
 	// The backup machine receives it as a light backup.
 	var stream bytes.Buffer
@@ -220,8 +227,12 @@ func TestRestoreReceivedBackupStartsAHubElsewhere(t *testing.T) {
 		"--workspace", src.project+"="+moved.project); !strings.Contains(out, "--from-code-host") {
 		t.Fatal(out)
 	}
-	out := run(moved, 0, "server", "hub-data", "restore", "--from", generation,
-		"--from-code-host", src.host, "--workspace", src.project+"="+moved.project)
+	out := run(moved, 0, "server", "hub-data", "restore", "--from", multi,
+		"--from-code-host", src.host, "--workspace", src.project+"="+moved.project,
+		"--workspace", second+"="+join(moved.home, "second"))
+	if got, err := os.ReadFile(join(moved.home, "second", ".guildbotics", "config", "marker")); err != nil || string(got) != "second" {
+		t.Fatal("second workspace was not restored", err)
+	}
 	if strings.Contains(out, "TEST_NAME") || strings.Contains(out, "account of owner") {
 		t.Fatalf("readable secrets reported as lost: %s", out)
 	}
