@@ -100,6 +100,7 @@ type API struct {
 	chatTransport          http.RoundTripper
 	attemptLimit           int
 	chatAttemptLimit       int
+	boundary               *execution.Boundary
 	scheduler              *scheduler.Service
 	healthMu               sync.Mutex
 	debugMu                sync.Mutex
@@ -176,6 +177,7 @@ func New(opts Options) *API {
 		a.attemptLimit = scheduler.AttemptLimit("")
 	}
 	boundary := new(execution.Boundary)
+	a.boundary = boundary
 	a.scheduler = scheduler.New(boundary, a.now)
 	if a.commands != nil {
 		commandRunner := *a.commands
@@ -184,7 +186,7 @@ func New(opts Options) *API {
 		commandRunner.Keychain = a.keychain
 		commandRunner.MemberHandler = a.memberHandler
 		if opts.MemberRuns != nil {
-			commandRunner.Placement = &memberruns.Placer{Hub: opts.MemberRuns, App: a.memberApp}
+			commandRunner.Placement = &memberruns.Placer{Hub: opts.MemberRuns, Destinations: boundary.Destinations, App: a.memberApp}
 		}
 		a.commands = &commandRunner
 	}

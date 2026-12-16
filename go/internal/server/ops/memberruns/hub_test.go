@@ -994,3 +994,28 @@ func TestRunnerKeepsAnUnanchoredCheckoutOnlyWhileRunning(t *testing.T) {
 		t.Errorf("finished: %v", keep)
 	}
 }
+
+func TestChatPlacementIsReusedByThePullAfterRestart(t *testing.T) {
+	h := opened(t)
+	w := work("chat", "thread")
+	w.checkout.Subject = ""
+	wait := h.Enqueue(w)
+	claimHub(h, machine(), defaultLimits())
+	first, ok := received(wait)
+	if !ok || first.Err != nil {
+		t.Fatal(first)
+	}
+	h.retain(first.Placement, "pull", "example", "pull")
+	wait.Registration.Release()
+	next, err := Open(h.file, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again := next.Enqueue(work("checks", "pull"))
+	defer again.Registration.Release()
+	claimHub(next, machine(), defaultLimits())
+	resumed, ok := received(again)
+	if !ok || resumed.Err != nil || resumed.Placement.Checkout() != "thread" {
+		t.Fatal(resumed)
+	}
+}

@@ -194,6 +194,21 @@ func (s *session) control() (answer, error) {
 			return answer{}, err
 		}
 	}
+	destinations := map[string][2]string{}
+	if inChat && len(waitPlans) > 0 && s.holder != "" {
+		code, err := s.agent("code_hosting_service")
+		if err != nil {
+			return answer{}, err
+		}
+		defer code.Close()
+		for _, pr := range waitPlans {
+			work, err := s.pullClaim(code, pr.Target.URL, true)
+			if err != nil {
+				return answer{}, err
+			}
+			destinations[pr.Target.URL] = work
+		}
+	}
 	err = s.writes.Transaction(func(w *base.Writer) error {
 		current, err := s.snapshot()
 		if err != nil {
@@ -203,9 +218,13 @@ func (s *session) control() (answer, error) {
 			return capability.Refusal("capabilities.task_runs.identity_changed")
 		}
 		for _, pr := range waitPlans {
+			kind, identity := inv.WorkKind, inv.WorkIdentity
+			if dest, ok := destinations[pr.Target.URL]; ok {
+				kind, identity = dest[0], dest[1]
+			}
 			meta, err := base.NewWorkflowStatus(base.WorkflowStatusFields{
 				Reason: base.ReasonAwaitingChecks, PersonID: inv.PersonID, RunID: inv.RunID,
-				WorkKind: inv.WorkKind, WorkIdentity: inv.WorkIdentity, Subject: subjectID, Head: pr.Head,
+				WorkKind: kind, WorkIdentity: identity, Subject: subjectID, Head: pr.Head,
 			})
 			if err != nil {
 				return err

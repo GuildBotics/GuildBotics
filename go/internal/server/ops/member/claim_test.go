@@ -1,0 +1,264 @@
+package member
+
+import (
+	"strings"
+	"testing"
+
+	"guildbotics/go/internal/branvil"
+	"guildbotics/go/internal/environment/host"
+	"guildbotics/go/internal/observability"
+	"guildbotics/go/internal/protocol"
+	"guildbotics/go/internal/server/ops/execution"
+	"guildbotics/go/internal/server/runhistory"
+	"guildbotics/go/internal/wire"
+)
+
+func (e *gitEntry) chat() *host.Invocation {
+	e.s.Boundary = new(execution.Boundary)
+	inv := &host.Invocation{PersonID: "alex", RunID: "chat-run", WorkKind: "chat", WorkIdentity: "thread", Cwd: e.clones, ChatSubject: &wire.ChatSubject{Service: "local", ChannelID: "general", ThreadID: "thread", EventID: "original", SelfUserID: "local-alex"}}
+	startChatBatch(e.t, e.s, *inv)
+	responseObject(e.t, e.operation(inv, "", "chat", "updates"))
+	return inv
+}
+
+func (e *gitEntry) operation(inv *host.Invocation, body string, args ...string) protocol.MemberResult {
+	e.t.Helper()
+	args = append(args, "--person", "alex", "--format", "json")
+	if body != "" {
+		args = append(args, "--content-stdin")
+	}
+	return e.s.Execute(e.t.Context(), protocol.MemberRequest{Arguments: args, Stdin: body}, false, nil, inv).Result
+}
+
+func (e *gitEntry) assigned(title string) string {
+	alex := "alex"
+	result, err := e.agent().CreateTicket(e.t.Context(), gitRepo, branvil.NewTicket{Title: title, Assignee: &alex})
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return result.Target.URL
+}
+
+func TestChatClaimsTwoTicketsAndRejectsConcurrentWrites(t *testing.T) {
+	e := newGitEntry(t)
+	inv := e.chat()
+	one, two := e.assigned("one"), e.assigned("two")
+	manual := &host.Invocation{PersonID: "alex", RunID: "ask-run", WorkKind: "command", WorkIdentity: "ask"}
+	update := func(i *host.Invocation, url, title string) protocol.MemberResult {
+		return e.operation(i, "", "ticket", "update", "--url", url, "--title", title)
+	}
+	for _, url := range []string{one, two} {
+		responseObject(t, update(inv, url, "chat"))
+		if !e.s.Boundary.HasWork(execution.Item(e.s.Workspace, "alex", "ticket", url)) {
+			t.Fatal(url)
+		}
+		for _, i := range []*host.Invocation{nil, manual} {
+			if r := update(i, url, "wrong"); r.ExitCode == 0 || !strings.Contains(r.Stderr, url) {
+				t.Fatal(r)
+			}
+		}
+		view, err := e.agent().TicketView(t.Context(), url)
+		if err != nil || view.Title != "chat" {
+			t.Fatal(view, err)
+		}
+	}
+	e.s.Boundary.Release(inv.RunID)
+	responseObject(t, update(nil, one, "outside"))
+	responseObject(t, update(manual, one, "manual"))
+	if r := update(inv, one, "wrong"); r.ExitCode == 0 {
+		t.Fatal(r)
+	}
+}
+
+func TestChatPullKeepsCheckoutAndWaitAfterRelease(t *testing.T) {
+	e := newGitEntry(t)
+	e.commitMain(".guildbotics-ci.toml", pipeline(true))
+	e.branch("topic", "file", "change")
+	inv := e.chat()
+	processes, stop := e.vm.serve(t)
+	defer stop()
+	prepare := func(i host.Invocation, args ...string) string {
+		result := e.s.Guest(t.Context(), append([]string{"git", "prepare", "--person", "alex"}, args...), "", i, processes)
+		return okGit(t, result)["repo_path"].(string)
+	}
+	path := prepare(*inv, "--repo", gitRepo, "--branch", "topic")
+	stage(t, path, "pending")
+	pr := responseObject(t, e.operation(inv, "body", "pr", "create", "--repo", gitRepo, "--head", "topic", "--title", "original"))
+	url := pr["url"].(string)
+	responseObject(t, e.operation(inv, "waiting", "checks", "await"))
+	e.s.Boundary.Release(inv.RunID)
+	for _, i := range []*host.Invocation{nil, {PersonID: "alex", RunID: "other", WorkKind: "chat", WorkIdentity: "second"}} {
+		if r := e.operation(i, "", "pr", "update", "--url", url, "--title", "wrong"); r.ExitCode == 0 || !strings.Contains(r.Stderr, url) {
+			t.Fatal(r)
+		}
+	}
+	view, err := e.agent().PullView(t.Context(), url)
+	if err != nil || view.Title != "original" {
+		t.Fatal(view, err)
+	}
+	records, err := observability.OpenRunStore(e.s.Workspace).MemberRecords("alex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, e.seed, "checkout", "-q", "topic")
+	gitIn(t, e.seed, "commit", "--allow-empty", "-qm", "next")
+	gitIn(t, e.seed, "push", "-q", "origin", "topic")
+	task, err := e.agent().RefreshPullRequest(t.Context(), url, runhistory.Read("alex", records))
+	if err != nil || task == nil || task.Resumes == nil || task.Resumes.WorkIdentity != url || task.Resumes.WorkKind != "pull_request" {
+		t.Fatal(task, err)
+	}
+	resumed := host.Invocation{PersonID: "alex", WorkKind: task.Resumes.WorkKind, WorkIdentity: task.Resumes.WorkIdentity, Cwd: e.clones}
+	if got := prepare(resumed, "--pr-url", url); got != path || gitIn(t, path, "status", "--porcelain") == "" {
+		t.Fatal(got, path)
+	}
+}
+
+func TestChatMentionCompletionAndOwnership(t *testing.T) {
+	e := newGitEntry(t)
+	inv := e.chat()
+	agent := e.agent()
+	if _, err := agent.DefaultBranch(t.Context(), gitRepo); err != nil {
+		t.Fatal(err)
+	}
+	other := e.s.Branvil.Agent("acme", "ben", "Ben", nil)
+	defer other.Close()
+	ticket, err := other.CreateTicket(t.Context(), gitRepo, branvil.NewTicket{Title: "question", Assignee: new("ben"), Body: "@alex please check"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	url := ticket.Target.URL
+	task, err := agent.RefreshTicket(t.Context(), url, branvil.RunHistory{})
+	if err != nil || task == nil || task.MentionAt == nil {
+		t.Fatal(task, err)
+	}
+	if r := e.operation(inv, "", "ticket", "update", "--url", url, "--title", "wrong"); r.ExitCode == 0 {
+		t.Fatal(r)
+	}
+	responseObject(t, e.operation(inv, "answer", "ticket", "comment", "--url", url))
+	records, err := observability.OpenRunStore(e.s.Workspace).MemberRecords("alex")
+	if err != nil || !runhistory.Mentions("alex", records).Processed(task) {
+		t.Fatal(err, task)
+	}
+}
+
+func TestChatRejectsAmbiguousAndUnreadableWorkBeforeCreatingPull(t *testing.T) {
+	e := newGitEntry(t)
+	inv := e.chat()
+	e.branch("change", "file", "body")
+	one, two := e.assigned("first"), e.assigned("second")
+	for _, url := range []string{two, one + "9999"} {
+		r := e.operation(inv, "body", "pr", "create", "--repo", gitRepo, "--head", "change", "--title", "change", "--issue-url", one, "--issue-url", url)
+		if r.ExitCode == 0 {
+			t.Fatal(r)
+		}
+	}
+	if urls, err := e.agent().OpenPullRequests(t.Context(), gitRepo, "change"); err != nil || len(urls) != 0 {
+		t.Fatal(urls, err)
+	}
+	responseObject(t, e.operation(inv, "body", "pr", "create", "--repo", gitRepo, "--head", "change", "--title", "change", "--issue-url", one))
+	if r := e.operation(nil, "", "ticket", "update", "--url", one, "--title", "wrong"); r.ExitCode == 0 {
+		t.Fatal(r)
+	}
+}
+
+func TestReviewRepliesRemainIndependentOfAuthorWork(t *testing.T) {
+	e := newGitEntry(t)
+	inv := e.chat()
+	head := e.branch("review", "file", "new")
+	other := e.s.Branvil.Agent("acme", "ben", "Ben", nil)
+	defer other.Close()
+	pull, err := other.CreatePull(t.Context(), gitRepo, branvil.NewPull{Title: "review", Head: "review", Base: "main"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	url := pull.Target.URL
+	author := execution.Item(e.s.Workspace, "ben", "pull_request", url)
+	e.s.Boundary.Claim("author", author)
+	if r := e.operation(inv, "", "pr", "update", "--url", url, "--title", "wrong"); r.ExitCode == 0 {
+		t.Fatal(r)
+	}
+	inline := responseObject(t, e.operation(inv, "question", "pr", "review-comment", "--url", url, "--head", head, "--path", "file", "--side", "RIGHT", "--line", "1"))
+	id := inline["id"].(string)
+	reply, err := other.Reply(t.Context(), url, id, "answer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"reply", "--reply-target-id", id}, {"reaction", "add", "--comment-id", reply.View.ID, "--reaction", "ack"}} {
+		body := ""
+		if args[0] == "reply" {
+			body = "thanks"
+		}
+		command := append([]string{"pr"}, args...)
+		command = append(command, "--url", url)
+		if r := e.operation(nil, body, command...); r.ExitCode == 0 || !strings.Contains(r.Stderr, "pull_request_review") {
+			t.Fatal(r)
+		}
+		responseObject(t, e.operation(inv, body, command...))
+	}
+}
+
+func TestCurrentGitClaimsBeforeTheLocalCommitAndReleasesOnExit(t *testing.T) {
+	e := newGitEntry(t)
+	e.s.Boundary = new(execution.Boundary)
+	url := e.assigned("assigned")
+	data := map[string]any{"remotes": []any{e.s.Branvil.BaseURL + "/git/" + gitRepo + ".git"}, "branch": "ticket/" + lastSegment(url), "operation_id": "one"}
+	result, _ := e.exchange(protocol.MemberIdentity, data, nil)
+	responseObject(t, result)
+	update := func() protocol.MemberResult {
+		return e.operation(nil, "", "ticket", "update", "--url", url, "--title", "next")
+	}
+	if r := update(); r.ExitCode == 0 || !strings.Contains(r.Stderr, url) {
+		t.Fatal(r)
+	}
+	result, _ = e.exchange(protocol.MemberRelease, data, nil)
+	responseObject(t, result)
+	responseObject(t, update())
+}
+
+func TestInteractiveCloseRespectsActiveAssignment(t *testing.T) {
+	e := newGitEntry(t)
+	inv := e.chat()
+	url := e.assigned("assigned")
+	responseObject(t, e.operation(inv, "chat", "ticket", "comment", "--url", url))
+	closeTicket := func(url string) protocol.MemberResult {
+		return e.operation(nil, "", "ticket", "update", "--url", url, "--state", "closed", "--state-reason", "completed", "--human-approved")
+	}
+	if result := closeTicket(url); result.ExitCode == 0 || !strings.Contains(result.Stderr, url) {
+		t.Fatal(result)
+	}
+	ticket, err := e.agent().TicketView(t.Context(), url)
+	if err != nil || ticket.State != "open" {
+		t.Fatal(ticket, err)
+	}
+	free := e.ticket("unassigned", nil)
+	responseObject(t, e.operation(inv, "draft", "ticket", "update", "--url", free))
+	if r := closeTicket(free); r.ExitCode == 0 || !strings.Contains(r.Stderr, free) {
+		t.Fatal(r)
+	}
+	e.s.Boundary.Release(inv.RunID)
+	responseObject(t, closeTicket(free))
+}
+
+func TestChatPullMentionUsesReviewWork(t *testing.T) {
+	e := newGitEntry(t)
+	inv := e.chat()
+	e.branch("mention", "file", "new")
+	other := e.s.Branvil.Agent("acme", "ben", "Ben", nil)
+	defer other.Close()
+	pull, err := other.CreatePull(t.Context(), gitRepo, branvil.NewPull{Title: "mention", Head: "mention", Base: "main"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	url := pull.Target.URL
+	if _, err = other.CommentPull(t.Context(), url, "@alex please check", nil); err != nil {
+		t.Fatal(err)
+	}
+	responseObject(t, e.operation(inv, "checked", "pr", "comment", "--url", url))
+	if !e.s.Boundary.HasWork(execution.Item(e.s.Workspace, "alex", "pull_request_review", url)) {
+		t.Fatal("review not reserved")
+	}
+	e.s.Boundary.Release(inv.RunID)
+	if task, err := e.agent().RefreshPullRequest(t.Context(), url, branvil.RunHistory{}); err != nil || task != nil {
+		t.Fatal(task, err)
+	}
+}

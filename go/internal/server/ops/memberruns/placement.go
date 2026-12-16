@@ -21,7 +21,8 @@ import (
 // the Hub's queue, once a code host is attached: CI and member runs share
 // each machine's slots.
 type Placer struct {
-	Hub *Hub
+	Hub          *Hub
+	Destinations func(string) [][2]string
 	// App is the code host attached now; nil while none is, when every run
 	// stays on the Hub's machine without a reservation.
 	App func() *branvil.App
@@ -87,13 +88,30 @@ func (p *Placer) Place(ctx context.Context, run commands.Placing) (*commands.Pla
 		return nil, &commands.PlacementFailure{ErrorType: "CommandError", Say: func(string) string { return err.Error() }}
 	}
 	recordRunner(run, place.Runner(), registration.LostCheckout())
+	release := func() {
+		if c.WorkKind == "chat" && p.Destinations != nil {
+			for _, dest := range p.Destinations(c.RunID) {
+				kind := "pulls"
+				if dest[0] == "ticket" {
+					kind = "tickets"
+				}
+				if repo, _, ok := app.ItemOf(dest[1], kind); ok {
+					key, err := checkoutKey(c.Workspace, c.PersonID, dest[0], dest[1])
+					if err == nil {
+						p.Hub.retain(place, key, c.Workspace+":"+c.PersonID+":"+repo, dest[1])
+					}
+				}
+			}
+		}
+		registration.Release()
+	}
 	lease := place.Lease()
 	if lease == nil {
-		return &commands.Placed{Guest: run.Guest, Runner: HubRunner, Slot: place.Checkout(), KeepCheckout: work.checkout != nil && work.checkout.Subject != "", Release: registration.Release}, nil
+		return &commands.Placed{Guest: run.Guest, Runner: HubRunner, Slot: place.Checkout(), KeepCheckout: c.WorkKind == "chat" || work.checkout != nil && work.checkout.Subject != "", Release: release}, nil
 	}
 	guest := newRemote(run.Guest, lease, staging{workspace: c.Workspace, person: c.PersonID, kind: c.WorkKind,
 		identity: c.WorkIdentity, data: run.Host.Data, pkg: run.Host.Package}, run.Log)
-	return &commands.Placed{Guest: guest, Runner: lease.Runner(), Slot: lease.Slot(), Release: registration.Release,
+	return &commands.Placed{Guest: guest, Runner: lease.Runner(), Slot: lease.Slot(), Release: release,
 		Checkpoint: guest.Checkpoint}, nil
 }
 
@@ -104,11 +122,12 @@ func (p *Placer) work(host environment.Host, c environment.Command, device *envi
 	if err != nil {
 		return nil, err
 	}
-	data := []byte(c.RunID)
+	sum := sha256.Sum256([]byte(c.RunID))
+	key := hex.EncodeToString(sum[:])
 	repository, subject := "", ""
 	for _, kind := range []string{"tickets", "pulls"} {
 		if repo, _, ok := app.ItemOf(c.WorkIdentity, kind); ok {
-			data, err = json.Marshal([]string{c.Workspace, c.PersonID, c.WorkKind, c.WorkIdentity})
+			key, err = checkoutKey(c.Workspace, c.PersonID, c.WorkKind, c.WorkIdentity)
 			if err != nil {
 				return nil, err
 			}
@@ -117,8 +136,7 @@ func (p *Placer) work(host environment.Host, c environment.Command, device *envi
 			break
 		}
 	}
-	sum := sha256.Sum256(data)
-	key := hex.EncodeToString(sum[:])
+
 	return WithCheckout(c.RunID, Checkout{Key: key, Repository: repository, Subject: subject, Snapshot: snapshot}, allocation), nil
 }
 
@@ -145,4 +163,25 @@ func recordRunner(run commands.Placing, runner string, lostCheckout bool) {
 	if err != nil && run.Log != nil {
 		run.Log.Warn("cannot record the member runner", "error", err)
 	}
+}
+
+func checkoutKey(workspace, person, kind, url string) (string, error) {
+	data, err := json.Marshal([]string{workspace, person, kind, url})
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:]), nil
+}
+
+// retain records the chat's actual clone volume before releasing its slot.
+func (h *Hub) retain(place Placement, key, repository, subject string) {
+	slot := place.Checkout()
+	if lease := place.Lease(); lease != nil {
+		slot = lease.Slot()
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.locations[key] = &location{Runner: place.Runner(), Slot: slot, Repository: repository, Subject: &subject}
+	h.save()
 }

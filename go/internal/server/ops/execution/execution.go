@@ -24,6 +24,7 @@ type Boundary struct {
 	force    context.Context
 	cancel   context.CancelFunc
 	mu       sync.Mutex
+	handoffs map[string][][2]string
 	active   map[string]Active
 	work     map[WorkKey]string
 	pending  map[string]bool
@@ -197,7 +198,9 @@ func (b *Boundary) Run(ctx context.Context, a Admission, run func(context.Contex
 	record := a.Record
 	if b.active == nil {
 		b.active = make(map[string]Active)
-		b.work = make(map[WorkKey]string)
+		if b.work == nil {
+			b.work = make(map[WorkKey]string)
+		}
 	}
 	active := Active{ID: record.RunID, Source: record.Source, Person: record.MemberID,
 		Command: a.Redactor.Text(a.Command), Started: record.StartedAt, Target: target(record, a.Redactor)}
@@ -230,7 +233,7 @@ func (b *Boundary) Run(ctx context.Context, a Admission, run func(context.Contex
 		b.mu.Lock()
 		defer b.mu.Unlock()
 		delete(b.active, a.Record.RunID)
-		delete(b.work, a.Key)
+		b.release(record.RunID)
 		if b.draining && len(b.active) == 0 {
 			close(b.idle)
 		}

@@ -369,7 +369,6 @@ func TestChatUpdatesDeliverSortedInputBeforeWritesWithoutConsumingIt(t *testing.
 	s := memberFixture(t, false)
 	s.Keychain = &memoryKey{}
 	const summaryMarker = "secret-sentinel"
-	now := s.Now()
 	subject := &wire.ChatSubject{Service: "local", ChannelID: "general", ThreadID: "thread", EventID: "original", SelfUserID: "local-alex"}
 	inv := host.Invocation{PersonID: "alex", RunID: "chat-run", WorkKind: "chat", ChatSubject: subject}
 	writes := base.NewSharedWrites(s.IdentityRoot, s.Workspace)
@@ -380,19 +379,7 @@ func TestChatUpdatesDeliverSortedInputBeforeWritesWithoutConsumingIt(t *testing.
 	if err := secrets.Set("TEST_SENTINEL", summaryMarker); err != nil {
 		t.Fatal(err)
 	}
-	if err := writes.Transaction(func(w *base.Writer) error {
-		record := observability.RunRecord{RunID: inv.RunID, WorkKind: inv.WorkKind, MemberID: inv.PersonID,
-			StartedAt: base.FormatRFC3339(now), ExecutionMode: observability.Autonomous, Status: observability.Running, DeviceID: "test-device"}
-		_, err := observability.OpenRunStore(s.Workspace).Append(w, record,
-			map[string]any{"kind": "evidence", "evidence_type": "chat_batch", "payload": map[string]any{"event_ids": []any{"original"}}},
-			base.FormatRFC3339(now), observability.Redactor{})
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if err := NewReceiverHeartbeat(s.Workspace).Save("local", "alex", "general", "ready", now, now); err != nil {
-		t.Fatal(err)
-	}
+	startChatBatch(t, s, inv)
 	queue := filepath.Join(s.Workspace, ".guildbotics/state/chat_state/local/alex/pending_events/general.json")
 	contents := `{"events":[{"event_id":"later","message_id":"two","thread_id":"thread","occurred_at":"2026-05-01T00:00:02Z","author_id":"ben","text":"second"},{"event_id":"other","message_id":"other","thread_id":"other","occurred_at":"2026-05-01T00:00:00Z","author_id":"ben"},{"event_id":"earlier","message_id":"one","thread_id":"thread","occurred_at":"2026-05-01T00:00:01Z","author_id":"ben","text":null}]}`
 	memberFile(t, queue, contents)
@@ -806,6 +793,25 @@ func TestGuestDownloadReportsItsStartFailureWithoutOpeningHostPaths(t *testing.T
 		t.Fatal("attachment was not sent to the guest")
 	}
 	if _, err := os.Stat(dest); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal(err)
+	}
+}
+
+func startChatBatch(t *testing.T, s Service, inv host.Invocation) {
+	t.Helper()
+	now := s.Now()
+	writes := base.NewSharedWrites(s.IdentityRoot, s.Workspace)
+	if err := writes.Transaction(func(w *base.Writer) error {
+		record := observability.RunRecord{RunID: inv.RunID, WorkKind: inv.WorkKind, MemberID: inv.PersonID,
+			StartedAt: base.FormatRFC3339(now), ExecutionMode: observability.Autonomous, Status: observability.Running, DeviceID: "test-device"}
+		_, err := observability.OpenRunStore(s.Workspace).Append(w, record,
+			map[string]any{"kind": "evidence", "evidence_type": "chat_batch", "payload": map[string]any{"event_ids": []any{"original"}}},
+			base.FormatRFC3339(now), observability.Redactor{})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := NewReceiverHeartbeat(s.Workspace).Save("local", "alex", "general", "ready", now, now); err != nil {
 		t.Fatal(err)
 	}
 }

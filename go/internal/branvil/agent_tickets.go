@@ -259,3 +259,11 @@ func (a *Agent) UploadAttachment(ctx context.Context, repo string, name *string,
 		return a.app.uploadAttachment(c, repo, name, content)
 	})
 }
+
+func (a *Agent) BranchTicket(repo, branch string) string {
+	key, ok := strings.CutPrefix(branch, "ticket/")
+	if !ok || !canonicalAgentNumber(key) {
+		return ""
+	}
+	return itemURL(a.app.BaseURL, repo, "tickets", key)
+}

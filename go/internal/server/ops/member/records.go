@@ -32,6 +32,10 @@ func (s *session) record(payload answer) error {
 		if payload.target != nil {
 			result["target"] = targetPayload(payload.target)
 		}
+		if s.mentionAt != "" {
+			result["answered_mention_at"] = s.mentionAt
+			result["answered_mention_url"] = s.command.Text("url")
+		}
 		if err := s.appendEvidence(kind, result); err != nil {
 			return err
 		}

@@ -336,6 +336,9 @@ func (s *Started) Run(ctx context.Context) (Ran, *Refusal) {
 			s.place.Hold(c.RunID)
 		}
 		ran, refusal = s.runTraced(ctx)
+		if err := s.handoffConversation(boundary.Destinations(c.RunID)); err != nil {
+			refusal = Defect(s.setting.Log, err, "RuntimeError")
+		}
 		if s.after != nil {
 			refusal = s.after(ctx, s, refusal)
 		}

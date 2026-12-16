@@ -5,6 +5,7 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -204,4 +205,58 @@ func readConversation(data []byte) (map[string]any, error) {
 func CheckConversation(data []byte) error {
 	_, err := readConversation(data)
 	return err
+}
+
+// handoffConversation runs after the last provider save, while both the
+// source thread and the destination work are still held.
+func (s *Started) handoffConversation(destinations [][2]string) error {
+	if len(destinations) == 0 {
+		return nil
+	}
+	c := s.command
+	root := filepath.Join(c.Workspace, ".guildbotics", "local", "agent-runtime", "conversations", c.PersonID)
+	adapters, err := os.ReadDir(root)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for _, adapter := range adapters {
+		if !adapter.IsDir() {
+			continue
+		}
+		dir := filepath.Join(root, adapter.Name())
+		key := map[string]any{"person_id": c.PersonID, "adapter": adapter.Name(), "work_kind": c.WorkKind, "work_identity": c.WorkIdentity}
+		source := filepath.Join(dir, digestConversation(key)+".json")
+		data, found, err := base.ReadIfPresent(source)
+		if err != nil {
+			return err
+		}
+		if !found {
+			continue
+		}
+		record, err := readConversation(data)
+		if err != nil {
+			return err
+		}
+		if stringField(record, "last_run_id") != c.RunID {
+			continue
+		}
+		for _, work := range destinations {
+			key["work_kind"], key["work_identity"] = work[0], work[1]
+			record["key"] = key
+			raw, err := base.EncodeJSON(record)
+			if err != nil {
+				return err
+			}
+			if err = base.AtomicWriteMode(filepath.Join(dir, digestConversation(key)+".json"), raw, 0600); err != nil {
+				return err
+			}
+		}
+		if err = os.Remove(source); err != nil {
+			return err
+		}
+	}
+	return nil
 }

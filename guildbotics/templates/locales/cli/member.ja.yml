@@ -1,4 +1,7 @@
 ja:
+  work_busy: "%{person} の %{kind}（%{url}）は作業途中です。依頼元に伝えてください。"
+  work_owner: "%{url} の担当者または PR 作者だけが操作できます。"
+  work_ambiguous: "%{url} の作業が複数あります。依頼元で対象のチケットを確認してください。"
   client:
     invalid_response: "サーバーから返されたメンバーコマンドの応答が無効です。"
     remote_workspace_required: "Hub でワークスペースが選ばれていません。Hub のマシンで `guildbotics workspace use <path>` を実行するか、画面で選択してください。"

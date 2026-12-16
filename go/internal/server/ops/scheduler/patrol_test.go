@@ -10,6 +10,7 @@ import (
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/branvil"
 	"guildbotics/go/internal/server/ops/commands"
+	"guildbotics/go/internal/server/ops/execution"
 )
 
 type patrolInputs struct {
@@ -69,6 +70,12 @@ func TestPatrolRefreshesPullsFirstAndRestrictsOnlyNewTicketsByQuota(t *testing.T
 	if !slices.Equal(pulls.refreshed, []string{"pull pull"}) || len(tickets.refreshed) != 0 {
 		t.Fatal(pulls.refreshed, tickets.refreshed)
 	}
+	boundary := new(execution.Boundary)
+	run.opts.Runner = &commands.Runner{Boundary: boundary}
+	boundary.Claim("chat", execution.Item(run.opts.Setting.Workspace, person.person, "pull_request_review", pull.URL))
+	want("routine", "current")
+	boundary.Release("chat")
+	want("routine", "pull")
 	pulls.pulls = nil
 	want("routine", "current")
 	want("scheduled", "current")
@@ -84,7 +91,7 @@ func TestPatrolRefreshesPullsFirstAndRestrictsOnlyNewTicketsByQuota(t *testing.T
 }
 
 type authorLinks struct {
-	branvil.PatrolSource
+	*patrolInputs
 	links   []branvil.LinkView
 	tickets map[string]*branvil.TicketView
 }
@@ -112,21 +119,38 @@ func TestAuthorFeedbackUsesOnlyOneReadableOpenTicketOwnedByTheAuthor(t *testing.
 		"other":  {URL: "other", State: "open", Assignee: other},
 	}
 	for _, test := range []struct {
-		urls []string
-		want string
+		urls    []string
+		want    string
+		resumes *branvil.AwaitedRun
 	}{
-		{[]string{"closed", "other", "one"}, "one"},
-		{[]string{"one", "two"}, ""},
-		{[]string{"one", "missing"}, ""},
-		{[]string{"closed", "other"}, ""},
+		{[]string{"closed", "other", "one"}, "one", nil},
+		{[]string{"one", "two"}, "pull", nil},
+		{[]string{"one", "two"}, "one", &branvil.AwaitedRun{RunID: "prior", WorkKind: "ticket", WorkIdentity: "one"}},
+		{[]string{"one", "missing"}, "", nil},
+		{[]string{"one", "two", "missing"}, "", nil},
+		{[]string{"closed", "other"}, "pull", nil},
 	} {
 		links := authorLinks{tickets: tickets}
 		for _, url := range test.urls {
 			links.links = append(links.links, branvil.LinkView{URL: url})
 		}
-		person := member{person: "mira", tickets: links, code: links}
-		if got := person.authorTicket(t.Context(), "pull"); got != test.want {
-			t.Fatalf("%v chose %s, wanted %s", test.urls, got, test.want)
+		url := "pull"
+		links.patrolInputs = &patrolInputs{pulls: []branvil.Task{{URL: url, PullRequestURL: &url, TriggerReason: "pull_request_feedback", Resumes: test.resumes}}}
+		person := member{person: "mira", tickets: links, code: links, attempted: map[string]bool{}}
+		run := &running{opts: Options{Setting: commands.Setting{Workspace: t.TempDir(), Log: slog.New(slog.DiscardHandler)}}}
+		task, _, err := person.nextTask(t.Context(), run, "routine")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if test.want == "" && task == nil {
+			continue
+		}
+		kind := "ticket"
+		if test.want == url {
+			kind = "pull_request"
+		}
+		if task == nil || task.work.kind != kind || task.work.subject != test.want {
+			t.Errorf("%v chose %+v, wanted %s", test.urls, task, test.want)
 		}
 	}
 }

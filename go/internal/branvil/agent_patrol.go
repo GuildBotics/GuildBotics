@@ -52,11 +52,13 @@ type RecordedState struct {
 // RecordedRun is the evidence the host recorded about a member turn. It may
 // carry states about additional items besides the one that started the run.
 type RecordedRun struct {
-	RunID     string
-	URL       string
-	StartedAt *time.Time
-	Completed bool
-	States    []RecordedState
+	Kind, Subject string
+	Pending       bool
+	RunID         string
+	URL           string
+	StartedAt     *time.Time
+	Completed     bool
+	States        []RecordedState
 }
 
 func (r RecordedRun) state(url string, reasons ...base.WorkflowStatusReason) *base.WorkflowStatus {
@@ -381,4 +383,29 @@ func (a *Agent) ClosedSince(ctx context.Context, start, end time.Time) ([]Closed
 			return a.app.closed(c, a.workspace, q, page)
 		})
 	})
+}
+
+// Unfinished reports the latest disposition for this work, including waits
+// recorded by a different run (for example a chat that opened a pull).
+func (h RunHistory) Unfinished(kind, url string, now time.Time) bool {
+	for _, r := range slices.Backward(h.runs) {
+		for _, entry := range slices.Backward(r.States) {
+			f := entry.Status.Fields()
+			if f.WorkKind != kind || f.WorkIdentity != url {
+				continue
+			}
+			switch f.Reason {
+			case base.ReasonCompleted:
+				return false
+			case base.ReasonFailed, base.ReasonRateLimited:
+				return entry.Status.HoldsSelection(now)
+			default:
+				return true
+			}
+		}
+		if r.Completed && r.Kind == kind && r.Subject == url {
+			return r.Pending
+		}
+	}
+	return false
 }

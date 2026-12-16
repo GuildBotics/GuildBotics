@@ -10,6 +10,7 @@ import (
 	"guildbotics/go/internal/branvil"
 	capability "guildbotics/go/internal/member"
 	"guildbotics/go/internal/protocol"
+	"guildbotics/go/internal/server/ops/execution"
 )
 
 func (s *session) repository(request protocol.MemberRequest, incoming io.Reader) (answer, error) {
@@ -67,6 +68,9 @@ func (s *session) repository(request protocol.MemberRequest, incoming io.Reader)
 		}
 		var err error
 		agent, err = s.agent(kind)
+		if err == nil && s.holder != "" && !p.ReadOnly {
+			err = s.claimWrite(agent)
+		}
 		return agent, err
 	}
 	defer func() {
@@ -355,6 +359,25 @@ func (s *session) pullWrite(acquire func() (*branvil.Agent, error)) (answer, err
 		})
 		if err != nil {
 			return answer{}, err
+		}
+		if result.Created && s.holder != "" && s.invocation != nil {
+			// Existing tickets were reserved before creation. A new pull URL
+			// is only known now. Keep the original branch until run settlement.
+			work := [2]string{"ticket", s.authorTicket}
+			if s.authorTicket == "" {
+				work = [2]string{"pull_request", result.View.URL}
+				if _, ok := s.service.Boundary.Claim(s.holder, execution.Item(s.service.Workspace, s.person.PersonID, work[0], work[1])); !ok {
+					return answer{}, capability.Refusal("cli.member.work_busy", "person", s.person.PersonID, "kind", work[0], "url", work[1])
+				}
+			}
+			w, done := s.gitWorkspace()
+			defer done()
+			if err = w.BindBranch(result.View.Repository, result.View.Head, s.branchWork, work); err != nil {
+				return answer{}, err
+			}
+			if s.invocation.ChatSubject != nil {
+				s.service.Boundary.Handoff(s.holder, work)
+			}
 		}
 		return answer{payload: struct {
 			*branvil.PullView

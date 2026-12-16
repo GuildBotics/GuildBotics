@@ -44,7 +44,8 @@ type Workspace struct {
 	// mounts; Cwd is where relative paths start.
 	Clones, Cwd string
 	// Work is the kind and identity of the work the command runs for.
-	Work *[2]string
+	Work  *[2]string
+	Claim func(repo, branch string) ([2]string, error)
 	// Processes run in the command's microVM.
 	Processes *environment.GuestProcesses
 	// Code and Tickets are the code host and the ticket service.
@@ -284,6 +285,24 @@ func (w *Workspace) assignment(ctx context.Context, p string) (*checkout, error)
 	record, err := w.readCheckout(recordPath, data)
 	if err != nil {
 		return nil, err
+	}
+	if w.Claim != nil {
+		current, err := w.git(ctx, p, nil, "symbolic-ref", "--short", "HEAD")
+		if err != nil {
+			return nil, err
+		}
+		work, err := w.Claim(record.Repository, current.Text())
+		if err != nil {
+			return nil, err
+		}
+		if current.Text() != record.Branch {
+			original, err := w.Claim(record.Repository, record.Branch)
+			if err != nil {
+				return nil, err
+			}
+			work = original
+		}
+		w.Work = &work
 	}
 	owner, err := w.owner()
 	if err != nil {
@@ -653,8 +672,10 @@ func (w *Workspace) Commit(ctx context.Context, p, message string) (Commit, erro
 		return Commit{}, err
 	}
 	defer lock.Release()
-	if _, err := w.assignment(ctx, p); err != nil {
+	if record, err := w.assignment(ctx, p); err != nil {
 		return Commit{}, err
+	} else if record == nil && w.Claim != nil {
+		return Commit{}, failure("assignment")
 	}
 	return w.commit(ctx, p, message)
 }
@@ -892,7 +913,9 @@ func PublishedReceipt(pushed map[string]any, sha *string, changed bool) map[stri
 func (w *Workspace) Exchange(ctx context.Context, phase protocol.MemberPhase, data map[string]any, incoming []byte, beforePush func()) (map[string]any, []byte, error) {
 	switch phase {
 	case protocol.MemberIdentity:
-		return map[string]any{"user": w.Name, "email": w.Email}, nil, nil
+		if w.Claim == nil {
+			return map[string]any{"user": w.Name, "email": w.Email}, nil, nil
+		}
 	case protocol.MemberRecord:
 		if err := w.Guard(); err != nil {
 			return nil, nil, err
@@ -912,6 +935,15 @@ func (w *Workspace) Exchange(ctx context.Context, phase protocol.MemberPhase, da
 	repository, ok := code.RepositoryFromRemote(remote)
 	if !ok {
 		return nil, nil, failure("path")
+	}
+	if w.Claim != nil && (phase == protocol.MemberPush || phase == protocol.MemberIdentity || phase == protocol.MemberKnown) {
+		branch, _ := data["branch"].(string)
+		if _, err := w.Claim(repository, branch); err != nil {
+			return nil, nil, err
+		}
+	}
+	if phase == protocol.MemberIdentity {
+		return map[string]any{"user": w.Name, "email": w.Email}, nil, nil
 	}
 	if err := code.CheckPush(repository); err != nil {
 		return nil, nil, err
@@ -1037,4 +1069,27 @@ func (o *Origin) tracking(ctx context.Context, data map[string]any) (map[string]
 		bundle, err = bundle.checkedBundle()
 	}
 	return answer, bundle.Stdout, err
+}
+
+// BindBranch hands a checkout prepared before a pull existed to its author work.
+func (w *Workspace) BindBranch(repo, branch string, prior, work [2]string) error {
+	if prior == work {
+		return nil
+	}
+	lock, err := hold(filepath.Join(w.HostRoot, "git.lock"), w.Deadline)
+	if err != nil {
+		return err
+	}
+	defer lock.Release()
+	records, err := w.records()
+	if err != nil {
+		return err
+	}
+	for slot, r := range records {
+		if r.Repository == repo && r.Branch == branch && !r.Discarded && r.Owner == Digest(prior[0], prior[1]) {
+			r.Owner, r.Target = Digest(work[0], work[1]), &work
+			return w.save(slot, r)
+		}
+	}
+	return nil
 }

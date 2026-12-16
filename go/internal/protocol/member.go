@@ -25,6 +25,7 @@ const (
 type MemberPhase string
 
 const (
+	MemberRelease  MemberPhase = "release"
 	MemberIdentity MemberPhase = "identity"
 	MemberRecord   MemberPhase = "record"
 	MemberKnown    MemberPhase = "known"
@@ -34,7 +35,7 @@ const (
 
 func (p *MemberPhase) UnmarshalText(data []byte) error {
 	switch value := MemberPhase(data); value {
-	case MemberIdentity, MemberRecord, MemberKnown, MemberPush, MemberTracking:
+	case MemberRelease, MemberIdentity, MemberRecord, MemberKnown, MemberPush, MemberTracking:
 		*p = value
 		return nil
 	default:
