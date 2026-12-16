@@ -193,8 +193,13 @@ def test_join_update_and_leave(installer):
     assert installer.service.read_bytes() == original
     assert not any(c[0] == "ssh-keygen" for c in installer.calls)
     installer.run("status")
+    # The installer stub leaves no CLI to perform local cleanup.
+    signing = installer.home / ".guildbotics/bin/guildbotics.signing"
+    signing.parent.mkdir(parents=True)
+    signing.write_text("previous identity")
     installer.env["HF_DETACHED"] = "1"
     installer.run("leave")
+    assert signing.exists() == (installer.os_name != "Darwin")
     assert not (installer.home / ".hub-forward").exists()
     assert not installer.service.exists()
     assert any(c[0] == "ssh" and c[-1] == "leave" for c in installer.calls)

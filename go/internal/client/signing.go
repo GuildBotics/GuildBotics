@@ -13,11 +13,13 @@ import (
 	"guildbotics/go/internal/base"
 )
 
+const signingSuffix = ".signing"
+
 var teamID = regexp.MustCompile(`(?m)^TeamIdentifier=([A-Z0-9]{10})$`)
 
 // Sign only a staged copy. A failed update must leave the running service restartable.
 func (env Environment) writeMacCLI(ctx context.Context, path string, data []byte, identity, lang string) error {
-	record := path + ".signing"
+	record := path + signingSuffix
 	signer := struct{ Identity, Team string }{Identity: identity}
 	invalid := errors.New(base.T(lang, "cli.server.signing_team"))
 	if identity == "" {

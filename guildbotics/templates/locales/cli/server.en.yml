@@ -18,7 +18,7 @@ en:
   update_unsupported: "This OS has no distributed client. Build the CLI from the same commit as the Hub."
   update_changed: "The client release changed. Retry the command."
   update_missing_hash: "The release has no sha256."
-  signing_team: "The signing identity must have a Team ID matching the one used at enrollment."
+  signing_team: "The signing identity must have a Team ID. Updates require the same Team ID used at enrollment."
   update_hash_mismatch: "Client sha256 mismatch."
   update_skills_failed: "Skill installation failed. Retry guildbotics install before running the command."
   runner_service_failed: "Runner service registration failed. Run hub-forward.sh join again."

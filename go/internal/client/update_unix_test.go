@@ -156,4 +156,43 @@ fi
 		t.Fatal(err)
 	}
 	check(binary)
+
+	// A role change keeps the identity. Leaving ends that enrollment.
+	if err := enroll(); err != nil {
+		t.Fatal(err)
+	}
+	check("client")
+	if err := Leave(t.Context(), m); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{exe, tool} {
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := enroll(); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(exe); err != nil || string(got) != "client" {
+		t.Fatalf("unsigned re-enrollment: %q %v", got, err)
+	}
+	// A linked bin belongs to a different installation.
+	other := t.TempDir()
+	record := filepath.Join(other, "guildbotics.signing")
+	if err := os.WriteFile(record, []byte("other"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Dir(exe)
+	if err := os.Rename(bin, bin+".old"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(other, bin); err != nil {
+		t.Fatal(err)
+	}
+	if err := Leave(t.Context(), m); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(record); err != nil {
+		t.Fatal(err)
+	}
 }

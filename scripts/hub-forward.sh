@@ -115,9 +115,14 @@ if [ "$action" = leave ]; then
     if [ "$os" = Linux ] && [ -f "$file" ]; then systemctl --user disable --now "$name.service"; fi
     rm -f "$file"
     if [ "$os" = Linux ]; then systemctl --user daemon-reload; fi
-    if [ -f "$state/hub" ] && [ -x "$root/bin/guildbotics" ]; then
-        "$root/bin/guildbotics" leave
-        rm -f "$root/bin/guildbotics"
+    if [ -f "$state/hub" ] && [ ! -L "$root/bin" ]; then
+        if [ -x "$root/bin/guildbotics" ]; then
+            "$root/bin/guildbotics" leave
+            rm -f "$root/bin/guildbotics"
+        elif [ "$os" = Darwin ]; then
+            # An interrupted install can leave a record without a runnable CLI.
+            rm -f "$root/bin/guildbotics.signing"
+        fi
     fi
     rm -rf "$state"
     exit 0

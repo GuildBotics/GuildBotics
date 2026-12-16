@@ -63,7 +63,7 @@ Hub を常駐させて自動で更新させる場合は、下の方法で clone 
 
 4. クライアントと必要なランナーが入り、オーナーなら画面が開きます。役割の変更は再度 `join`、転送の確認は `status`、手放すときは `leave` を実行します。紛失時は Hub で切り離し、見つかったら `leave` の後に参加し直します。通常の Git は読み取り専用です。push には member git を使います。
 
-Mac で外付けディスクを使う場合は、`security find-identity -v -p codesigning` で Team ID のある Apple Development の署名用 ID を探します。次の `SHA-1` をその ID のハッシュに置き換えて、`GUILDBOTICS_CLIENT_SIGNING_IDENTITY='SHA-1' sh scripts/hub-forward.sh join --hub HOST` で参加（または再参加）します。クライアントは ID を記憶し、更新のたびに管理 CLI を `local.guildbotics.client` として署名します。**システム設定 → プライバシーとセキュリティ → ファイルとフォルダ**で、`guildbotics` に「リムーバブルボリューム」へのアクセスを一度許可してください。内蔵ディスクだけを使う場合は署名を省略できます。
+Mac で外付けディスクを使う場合は、`security find-identity -v -p codesigning` で Team ID のある Apple Development の署名用 ID を探します。次の `SHA-1` をその ID のハッシュに置き換えて、`GUILDBOTICS_CLIENT_SIGNING_IDENTITY='SHA-1' sh scripts/hub-forward.sh join --hub HOST` で参加（または再参加）します。クライアントは ID を記憶し、更新のたびに管理 CLI を `local.guildbotics.client` として署名します。証明書を更新したら、同じ Team ID の新しい SHA-1 を指定して `join` をやり直します。署名をやめるには、`leave` の後に `GUILDBOTICS_CLIENT_SIGNING_IDENTITY` を指定せずに `join` します。**システム設定 → プライバシーとセキュリティ → ファイルとフォルダ**で、`guildbotics` に「リムーバブルボリューム」へのアクセスを一度許可してください。内蔵ディスクだけを使う場合は署名を省略できます。
 
 外部スクリプトで行っていた転送と時刻指定は製品で行えます。受け取る側で `sh scripts/hub-forward.sh join --hub HOST --backup-dir /mnt/archive --keep-light 24 --keep-full 7`（Windows は `powershell -File scripts/hub-forward.ps1 -Action join -Hub HOST -BackupDir D:\Archive -KeepLight 24 -KeepFull 7`）を実行し、承認時に「バックアップ」を選びます。Hub 上なら `guildbotics machine approve CODE --backup` で承認できます。保存先は管理対象のインストール先の外に置き、ハードリンクを使える専用のディレクトリを絶対パスで指定します。保持数は受け取り側で決め、変更時は再度 `join` します。役割を外したときも `leave` 後も写しは残ります。
 
