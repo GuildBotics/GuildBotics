@@ -52,6 +52,14 @@ else self="env -u GUILDBOTICS_HUB_INSTANCE"; fi
 self="$self $(quote "$repo/scripts/hub-server.sh")"
 label=local.guildbotics${instance:+.$instance}
 if [ "$os" = Linux ]; then
+    if [ "$action" = install ]; then
+        sleep_targets="sleep.target suspend.target hibernate.target hybrid-sleep.target"
+        for unit in $sleep_targets; do
+            state=$(systemctl show --property=UnitFileState --value "$unit") &&
+                [ "$state" = masked ] ||
+                fail "The Hub requires $unit to be masked. Run as root: systemctl mask $sleep_targets"
+        done
+    fi
     : "${XDG_CONFIG_HOME:=$HOME/.config}" "${XDG_STATE_HOME:=$HOME/.local/state}" "${LANG:=C.UTF-8}"
     case "$XDG_STATE_HOME:$XDG_CONFIG_HOME" in /*:/*) ;; *) fail "XDG directories must be absolute paths." ;; esac
     case "$XDG_CONFIG_HOME$XDG_STATE_HOME$LANG$repo" in
