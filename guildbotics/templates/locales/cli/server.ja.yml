@@ -1,7 +1,7 @@
 ja:
   unreachable: "Hub と転送の状態を確認してください。未接続なら hub-forward.sh join --hub <Hub> または hub-forward.ps1 join -Hub <Hub> で参加してください。"
   role_missing: "このマシンにはオーナーもメンバーの役割もないため、Hub の資格情報がありません。メンバーのコマンド（guildbotics member）にはメンバーの役割、guildbotics run と Git の利用にはメンバーかオーナーの役割が要ります。hub-forward.sh join --hub <Hub> または hub-forward.ps1 join -Hub <Hub> を実行し、要る役割（--member か --owner）を付けて承認してもらってください。"
-  role_missing_owner: "画面（guildbotics open）にはオーナーの役割が要りますが、このマシンにはありません。hub-forward.sh join --hub <Hub> または hub-forward.ps1 join -Hub <Hub> を実行し、--owner を付けて承認してもらってください。"
+  role_missing_owner: "画面（guildbotics open）と診断（guildbotics diagnostics）にはオーナーの役割が要りますが、このマシンにはありません。hub-forward.sh join --hub <Hub> または hub-forward.ps1 join -Hub <Hub> を実行し、--owner を付けて承認してもらってください。"
   keychain_locked: "OS のキーチェーン（ログインのキーリング）がロックされているため、保存した資格情報を読めません。このマシンのデスクトップにログインすると開きます。ログインしてから、もう一度実行してください。"
   health_timeout: "GuildBotics サーバーが本人確認に応答した後、状態の取得が時間切れになりました。混雑している可能性があります。しばらくしてから再試行してください。"
   health_http_error: "GuildBotics サーバーの状態 (/health) を取得できませんでした。HTTP %{reason}"

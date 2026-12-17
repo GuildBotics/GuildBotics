@@ -47,6 +47,8 @@ func TestMachineRoutePermissions(t *testing.T) {
 			check("POST", "/git-credentials", role != auth.Runner)
 			check("POST", "/session/links", role == auth.Owner)
 			check("GET", "/runtime/debug", role == auth.Owner)
+			check("GET", "/diagnostics/decisions", role == auth.Owner)
+			check("GET", "/diagnostics/decisions/export", role == auth.Owner)
 			if err := f.Auth.Detach(m.ID); err != nil {
 				t.Fatal(err)
 			}

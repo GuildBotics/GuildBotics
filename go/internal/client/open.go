@@ -16,25 +16,11 @@ import (
 // this machine's port: the local owner's when it runs here, else the
 // forwarded Hub's through the CLI's consent credential.
 func EntryLink(ctx context.Context, m Machine) (string, error) {
-	language := language(ctx, m.Env.Lookup)
-	port, err := protocol.ParsePort(m.Env.get(protocol.PortEnv), language)
+	owner, err := ownerConnection(ctx, m)
 	if err != nil {
 		return "", err
 	}
-	data, err := base.DataDir(m.Env.Lookup)
-	if err != nil {
-		return "", err
-	}
-	owner, err := ConnectLocal(ctx, data, port, language)
-	if err != nil {
-		return "", err
-	}
-	if owner == nil {
-		// Only the owner role may ask for an entry link (POST /session/links).
-		if owner, err = consentClient(ctx, data, port, language, "cli.server.role_missing_owner", m.Keychain(serverService, account(port)).Read); err != nil {
-			return "", err
-		}
-	}
+	language := owner.language
 	var answer map[string]any
 	if err := owner.postLink(ctx, &answer); err != nil {
 		return "", errors.New(base.T(language, "cli.server.refused", "reason", err.Error()))
@@ -59,4 +45,48 @@ func (c *OwnerClient) postLink(ctx context.Context, answer any) error {
 		return err
 	}
 	return json.UnmarshalRead(io.LimitReader(res.Body, 1<<20), answer)
+}
+
+func ownerConnection(ctx context.Context, m Machine) (*OwnerClient, error) {
+	language := language(ctx, m.Env.Lookup)
+	port, err := protocol.ParsePort(m.Env.get(protocol.PortEnv), language)
+	if err != nil {
+		return nil, err
+	}
+	data, err := base.DataDir(m.Env.Lookup)
+	if err != nil {
+		return nil, err
+	}
+	owner, err := ConnectLocal(ctx, data, port, language)
+	if err != nil {
+		return nil, err
+	}
+	if owner == nil {
+		// The Hub enforces the owner role on each request.
+		if owner, err = consentClient(ctx, data, port, language, "cli.server.role_missing_owner", m.Keychain(serverService, account(port)).Read); err != nil {
+			return nil, err
+		}
+	}
+	return owner, nil
+}
+
+func ReadDiagnostic(ctx context.Context, m Machine, path, workspace string) ([]byte, error) {
+	if m.Env.get("GUILDBOTICS_RESOLVED_GUEST") != "" {
+		return nil, errors.New(base.T(language(ctx, m.Env.Lookup), "cli.server.role_missing_owner"))
+	}
+	owner, err := ownerConnection(ctx, m)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 6*requestTimeout)
+	defer cancel()
+	res, err := owner.workspaceRequest(ctx, http.MethodGet, "/diagnostics/"+path, "", nil, workspace)
+	if err != nil {
+		return nil, withoutURL(err)
+	}
+	defer res.Body.Close()
+	if err := checked(res); err != nil {
+		return nil, err
+	}
+	return io.ReadAll(res.Body)
 }

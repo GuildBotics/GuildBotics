@@ -4,7 +4,8 @@ import "io"
 
 // Commands is the grammar shared by the Hub and client binaries.
 type Commands struct {
-	Member        struct{} `cmd:""`
+	Diagnostics   DiagnosticsArguments `cmd:""`
+	Member        struct{}             `cmd:""`
 	GitCredential struct {
 		Action string `arg:""`
 	} `cmd:""`
@@ -49,4 +50,36 @@ func RunClient(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return code
 	}
 	return RunShared(args, &shared, command, stdin, stdout, stderr, true)
+}
+
+type DiagnosticsArguments struct {
+	Workspace string
+	File      *struct {
+		ID     string `arg:""`
+		Path   string `arg:""`
+		Output string `required:""`
+	} `cmd:""`
+	Decisions *struct {
+		Person, Route, Source, Since, Until string
+		List                                *struct{} `cmd:"" default:"1" hidden:""`
+		Export                              *struct {
+			EvaluationID []string `required:"" sep:"none"`
+			Output       string   `required:""`
+		} `cmd:""`
+	} `cmd:""`
+	Format string `default:"json" enum:"markdown,json"`
+	Traces *struct {
+		Source, Person, Query, AttrKey, AttrValue *string
+		IncludeAssistant, NoIncludeAssistant      bool
+		Limit                                     uint32 `default:"50"`
+	} `cmd:""`
+	Trace *struct {
+		TraceID string   `arg:"" name:"trace-id"`
+		Kind    []string `enum:"event,log,io,memory" sep:"none"`
+		Level   *string
+		Limit   uint32 `default:"200"`
+	} `cmd:""`
+	System *struct {
+		Limit uint32 `default:"50"`
+	} `cmd:""`
 }

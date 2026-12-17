@@ -44,6 +44,8 @@ func (a *API) routes() []route {
 		{Route: loopbackauth.Route{Method: "GET", Path: "/diagnostics/traces/{id}/files", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.diagnosticFiles)}},
 		{Route: loopbackauth.Route{Method: "GET", Path: "/diagnostics/traces/{id}/file", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.diagnosticFile)}},
 		{Route: loopbackauth.Route{Method: "GET", Path: "/diagnostics/memory-events", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.diagnosticMemory)}},
+		{Route: loopbackauth.Route{Method: "GET", Path: "/diagnostics/decisions", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.diagnosticDecisions)}},
+		{Route: loopbackauth.Route{Method: "GET", Path: "/diagnostics/decisions/export", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.diagnosticCases)}},
 		{Route: loopbackauth.Route{Method: "GET", Path: "/diagnostics/traces", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.diagnosticTraces)}},
 		{Route: loopbackauth.Route{Method: "GET", Path: "/diagnostics/traces/{id}", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.diagnosticTrace)}},
 		{Route: loopbackauth.Route{Method: "GET", Path: "/diagnostics/global", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.diagnosticGlobal)}},
