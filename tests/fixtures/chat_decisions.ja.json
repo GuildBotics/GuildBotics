@@ -24,6 +24,26 @@
       }
     },
     {
+      "id": "pause-after-completion",
+      "expected_routes": ["agent"],
+      "state": {
+        "thread_context": [{"author": "aiko", "text": "#123 の修正を公開しました。テストも成功しています。"}],
+        "unprocessed_messages": [{"message_ts": "2", "author": "user", "text": "@aiko #123 の作業をいったん一時停止してください。"}]
+      }
+    },
+    {
+      "id": "pause-already-answered",
+      "expected_routes": ["reaction-only", "no-op"],
+      "state": {
+        "thread_context": [
+          {"author": "aiko", "text": "#123 の修正を公開しました。テストも成功しています。"},
+          {"author": "user", "text": "@aiko #123 の作業をいったん一時停止してください。"},
+          {"author": "aiko", "text": "#123 の作業を一時停止しました。"}
+        ],
+        "unprocessed_messages": [{"message_ts": "2", "author": "user", "text": "ありがとうございます！"}]
+      }
+    },
+    {
       "id": "request-then-thanks",
       "expected_routes": ["agent"],
       "state": {
