@@ -12,10 +12,12 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/environment"
 	"guildbotics/go/internal/environment/host"
 	"guildbotics/go/internal/observability"
 	"guildbotics/go/internal/protocol/memberrun"
+	"guildbotics/go/internal/server/ops/execution"
 	"guildbotics/go/internal/server/ops/toollogin"
 	"guildbotics/go/internal/wire"
 )
@@ -54,8 +56,9 @@ func TestSteerThroughRunnerWindow(t *testing.T) {
 	diagnostics := recorder.Diagnostics(root)
 	trace := observability.OpenTrace(diagnostics, "command")
 	tool, _ := toollogin.Find("claude")
-	started := Started{trace: trace, setting: Setting{Workspace: root, Log: log, Recorder: recorder}, runner: &Runner{
-		ToolLogin:     claudeService(t, root, tool, nil),
+	boundary := new(execution.Boundary)
+	started := Started{trace: trace, setting: Setting{IdentityRoot: t.TempDir(), Workspace: root, Log: log, Recorder: recorder}, runner: &Runner{
+		Boundary: boundary, ToolLogin: claudeService(t, root, tool, nil),
 		MemberHandler: func(string, *environment.GuestProcesses) host.Handler { return nil },
 	}}
 	guest := wire.ResolvedGuestJson{Brains: wire.ResolvedGuestJsonBrains{"primary": {Kind: wire.ResolvedBrainKindAiCli, Definition: wire.ResolvedBrainDefinition{"adapter": []byte(`"claude"`)}}}}
@@ -112,6 +115,40 @@ func TestSteerThroughRunnerWindow(t *testing.T) {
 		if err != nil || (event != nil) != ok || ok && objectField(event, "payload")["prompt"] != "change" {
 			t.Fatalf("record for %v: %v %v", ok, event, err)
 		}
+	}
+	// A rejected message stays ahead of subsequent events on the same work.
+	store := observability.OpenRunStore(root)
+	if err := base.NewSharedWrites(started.setting.IdentityRoot, root).Transaction(func(w *base.Writer) error {
+		_, err := store.Start(w, observability.RunRecord{RunID: run, WorkKind: "ticket", MemberID: "mira", StartedAt: base.FormatRFC3339(time.Now()), ExecutionMode: observability.Autonomous, Status: observability.Running, DeviceID: "test"}, observability.Redactor{})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	first := execution.Instruction{Kind: "ticket", URL: "ticket", Owner: "mira", Event: "one", Position: "1", Text: "最初の指示"}
+	second := first
+	second.Event, second.Position, second.Text = "two", "2", "next message"
+	boundary.Claim(run, first.Work(root))
+	if err := boundary.Instructions.Enqueue(root, []execution.Instruction{second, first}, func(batch []execution.Instruction) error {
+		return started.setting.AppendEvidence(store, run, "work_instruction", batch)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for index, want := range []string{first.Text, first.Text, second.Text} {
+		msg := call(ctx, "wait_instruction", grant)
+		if msg.code != 200 || !strings.Contains(msg.result.Text, want) {
+			t.Fatalf("instruction %d: %+v", index, msg)
+		}
+		if call(ctx, "wait_instruction", grant).code == 200 {
+			t.Fatal("accepted later input before acknowledgment")
+		}
+		ack := call(ctx, "instruction_ack", fmt.Sprintf(`{"turn_grant":%q,"id":%q,"delivered":%t}`, begin.result.Grant, msg.result.ID, index != 0))
+		if ack.code != 200 {
+			t.Fatal(ack)
+		}
+	}
+	var restored execution.Instructions
+	if pending, err := restored.Pending(root, "mira"); err != nil || len(pending) != 0 {
+		t.Fatal(pending, err)
 	}
 	if call(ctx, "end_turn", grant).code != 200 || Steer(ctx, run, "late") || call(ctx, "wait_instruction", grant).code == 200 {
 		t.Fatal("ended turn still accepts instructions")

@@ -338,3 +338,22 @@ func (s *serviceChat) Status(status map[string]any) {
 	status["events_missing_credential_count"], status["events_missing_credential_persons"] = len(credentials), credentials
 	status["events_missing_channel_count"], status["events_missing_channel_persons"] = len(channels), channels
 }
+
+func (s *serviceChat) ReplyInstruction(ctx context.Context, i execution.Instruction, text string) error {
+	provider, _, factory, err := s.member(i.Receiver)
+	if err != nil {
+		return err
+	}
+	if factory == nil || provider != i.Service {
+		return base.ErrServiceUnsupported
+	}
+	client, err := factory.ChatService()
+	if err != nil {
+		return err
+	}
+	if _, err := client.ListThreadEvents(ctx, i.Channel, i.Thread, "", 1); err != nil {
+		return err
+	}
+	_, err = client.PostMessage(ctx, i.Channel, text, i.Thread, nil)
+	return err
+}

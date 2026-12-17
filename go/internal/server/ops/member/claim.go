@@ -40,19 +40,23 @@ func (s *session) claim(kind, url string) error {
 	fresh, ok := b.Claim(s.holder, key)
 	busy := capability.Refusal("cli.member.work_busy", "person", person, "kind", kind, "url", url)
 	if !ok {
-		return busy
+		return s.forward(person, kind, url, busy)
 	}
 	if kind == "branch" {
 		return nil
 	}
 	records, err := observability.OpenRunStore(s.service.Workspace).MemberRecords(person)
-	if err == nil && runhistory.Read(person, records).Unfinished(kind, url, s.service.Now()) {
-		err = busy
+	if err == nil && !runhistory.Read(person, records).Unfinished(kind, url, s.service.Now()) {
+		return nil
 	}
-	if err != nil && fresh {
+	// Do not offer the instruction back to this chat's temporary claim.
+	if fresh {
 		b.Drop(s.holder, key)
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	return s.forward(person, kind, url, busy)
 }
 
 func (s *session) ticketClaim(tickets *branvil.Agent, url string, ownerOnly bool) error {
@@ -62,6 +66,20 @@ func (s *session) ticketClaim(tickets *branvil.Agent, url string, ownerOnly bool
 	}
 	if t.Assignee == nil && s.command.Name == "ticket update" || t.Assignee != nil && strings.EqualFold(t.Assignee.Name, s.person.PersonID) {
 		return s.claim("ticket", t.URL)
+	}
+	if t.Assignee != nil && s.invocation != nil && s.invocation.ChatSubject != nil {
+		owner := t.Assignee.Name
+		busy := ownerOnly || s.service.Boundary.HasWork(execution.Item(s.service.Workspace, owner, "ticket", t.URL))
+		if !busy {
+			records, err := observability.OpenRunStore(s.service.Workspace).MemberRecords(owner)
+			if err != nil {
+				return err
+			}
+			busy = runhistory.Read(owner, records).Unfinished("ticket", t.URL, s.service.Now())
+		}
+		if busy {
+			return s.forward(owner, "ticket", t.URL, capability.Refusal("cli.member.work_owner", "url", url))
+		}
 	}
 	if ownerOnly {
 		return capability.Refusal("cli.member.work_owner", "url", url)
@@ -92,33 +110,38 @@ func (s *session) pullClaim(code *branvil.Agent, url string, ownerOnly bool) ([2
 	if err != nil {
 		return work, err
 	}
-	if !strings.EqualFold(p.Author, s.person.PersonID) {
-		if ownerOnly {
-			return work, capability.Refusal("cli.member.work_owner", "url", url)
-		}
-		work = [2]string{"pull_request_review", p.URL}
-	} else {
-		tickets, err := s.agent("ticket_service")
-		if err != nil {
-			return work, err
-		}
-		defer tickets.Close()
-		kind, subject, err := execution.PullWork(s.ctx, code, tickets, p.URL, p.Author)
-		if err != nil {
-			return work, workError(err, url)
-		}
-		work = [2]string{kind, subject}
-		if len(p.Unanswered) > 0 && !s.service.Boundary.Owns(s.holder, execution.Item(s.service.Workspace, s.person.PersonID, kind, subject)) {
-			return work, capability.Refusal("cli.member.work_busy", "person", s.person.PersonID, "kind", kind, "url", subject)
-		}
+	author := strings.EqualFold(p.Author, s.person.PersonID)
+	if !author && !ownerOnly {
+		return [2]string{"pull_request_review", p.URL}, s.claim("pull_request_review", p.URL)
+	}
+	refusal := capability.Refusal("cli.member.work_owner", "url", url)
+	if !author && (s.invocation == nil || s.invocation.ChatSubject == nil) {
+		return work, refusal
+	}
+	tickets, err := s.agent("ticket_service")
+	if err != nil {
+		return work, err
+	}
+	defer tickets.Close()
+	kind, subject, err := execution.PullWork(s.ctx, code, tickets, p.URL, p.Author)
+	if err != nil {
+		return work, workError(err, url)
+	}
+	if !author {
+		return work, s.forward(p.Author, kind, subject, refusal)
+	}
+	work = [2]string{kind, subject}
+	if len(p.Unanswered) > 0 && !s.service.Boundary.Owns(s.holder, execution.Item(s.service.Workspace, s.person.PersonID, kind, subject)) {
+		return work, s.forward(s.person.PersonID, kind, subject, capability.Refusal("cli.member.work_busy", "person", s.person.PersonID, "kind", kind, "url", subject))
 	}
 	return work, s.claim(work[0], work[1])
 }
 
 func (s *session) branchClaim(code *branvil.Agent, repo, branch string) ([2]string, error) {
 	work := [2]string{"branch", repo + "@" + branch}
-	if err := s.claim(work[0], work[1]); err != nil {
-		return work, err
+	branchErr := s.claim(work[0], work[1])
+	if branchErr != nil && (s.invocation == nil || s.invocation.ChatSubject == nil) {
+		return work, branchErr
 	}
 	pulls, err := code.OpenPullRequests(s.ctx, repo, branch)
 	if err != nil {
@@ -128,7 +151,11 @@ func (s *session) branchClaim(code *branvil.Agent, repo, branch string) ([2]stri
 		return work, workError(execution.ErrAmbiguous, work[1])
 	}
 	if len(pulls) == 1 {
-		return s.pullClaim(code, pulls[0], true)
+		work, err = s.pullClaim(code, pulls[0], true)
+		if err != nil {
+			return work, err
+		}
+		return work, branchErr
 	}
 	if url := code.BranchTicket(repo, branch); url != "" {
 		tickets, err := s.agent("ticket_service")
@@ -136,9 +163,12 @@ func (s *session) branchClaim(code *branvil.Agent, repo, branch string) ([2]stri
 			return work, err
 		}
 		defer tickets.Close()
-		return [2]string{"ticket", url}, s.ticketClaim(tickets, url, true)
+		work = [2]string{"ticket", url}
+		if err := s.ticketClaim(tickets, url, true); err != nil {
+			return work, err
+		}
 	}
-	return work, nil
+	return work, branchErr
 }
 
 func (s *session) claimWrite(a *branvil.Agent) error {

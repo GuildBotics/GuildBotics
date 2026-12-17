@@ -19,6 +19,8 @@ import (
 
 // Work describes an autonomous run at the same boundary as a manual command.
 type Work struct {
+	// InputAccepted is called once the guest can accept further instructions.
+	InputAccepted                func()
 	Source, Kind, Subject, RunID string
 	Interrupted                  <-chan struct{}
 	Identity                     observability.WorkIdentity

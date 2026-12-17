@@ -262,3 +262,44 @@ func TestChatPullMentionUsesReviewWork(t *testing.T) {
 		t.Fatal(task, err)
 	}
 }
+
+func TestChatForwardsOnlyHumanEventsAndCanStillChangeFreeTicket(t *testing.T) {
+	e := newGitEntry(t)
+	inv := e.chat()
+	busy, free := e.assigned("busy"), e.assigned("free")
+	memberFile(t, e.s.Workspace+"/.guildbotics/state/chat_state/local/alex/pending_events/general.json", `{"events":[
+ {"event_id":"b","message_id":"2","thread_id":"thread","occurred_at":"2026-05-01T00:00:02Z","author_id":"owner","text":"second"},
+ {"event_id":"bot","message_id":"3","thread_id":"thread","occurred_at":"2026-05-01T00:00:03Z","author_id":"another","text":"ignore","is_bot_message":true},
+ {"event_id":"original","message_id":"1","thread_id":"thread","occurred_at":"2026-05-01T00:00:01Z","author_id":"owner","text":"  原文  "}]}`)
+	responseObject(t, e.operation(inv, "", "chat", "updates"))
+	e.s.Boundary.Claim("working", execution.Item(e.s.Workspace, "alex", "ticket", busy))
+	for range 2 {
+		if result := e.operation(inv, "", "ticket", "update", "--url", busy, "--title", "summary"); result.ExitCode == 0 || !strings.Contains(result.Stderr, busy) {
+			t.Fatal(result)
+		}
+	}
+	responseObject(t, e.operation(inv, "", "ticket", "update", "--url", free, "--title", "changed"))
+	for url, title := range map[string]string{busy: "busy", free: "changed"} {
+		view, err := e.agent().TicketView(t.Context(), url)
+		if err != nil || view.Title != title {
+			t.Fatal(view, err)
+		}
+	}
+	other, err := e.agent().CreateTicket(t.Context(), gitRepo, branvil.NewTicket{Title: "other", Assignee: new("ben")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	url := other.Target.URL
+	e.s.Boundary.Claim("another", execution.Item(e.s.Workspace, "ben", "ticket", url))
+	if result := e.operation(inv, "", "ticket", "update", "--url", url, "--title", "ignored"); result.ExitCode == 0 {
+		t.Fatal(result)
+	}
+	var restored execution.Instructions
+	if forwarded, err := restored.Pending(e.s.Workspace, "ben"); err != nil || len(forwarded) != 2 || forwarded[0].URL != url || forwarded[0].Receiver != "alex" {
+		t.Fatal(forwarded, err)
+	}
+	rows, err := restored.Pending(e.s.Workspace, "alex")
+	if err != nil || len(rows) != 2 || rows[0].Text != "  原文  " || rows[1].Text != "second" || rows[0].Thread != "thread" || rows[0].URL != busy {
+		t.Fatal(rows, err)
+	}
+}

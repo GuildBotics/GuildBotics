@@ -49,6 +49,7 @@ type pendingSchedule struct {
 }
 
 type member struct {
+	nextInstruction                                       time.Time
 	lastSource                                            string
 	environmentProblem                                    string
 	person, name, language                                string
@@ -192,6 +193,9 @@ func (m *member) cycle(ctx context.Context, r *running, wake bool, local time.Ti
 	now := wallTime(local)
 	started := r.opts.Setting.Now()
 	settings := r.settings
+	if result, handled := m.instructions(ctx, r, now); handled {
+		return result
+	}
 	if settings.Scheduled && !now.Before(m.nextCheck) {
 		m.nextCheck = now.Add(time.Minute)
 		for i := range m.scheduled {

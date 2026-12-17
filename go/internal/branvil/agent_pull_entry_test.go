@@ -182,6 +182,9 @@ func TestAgentAwaitedChecksResumeAfterFailureOrNewHead(t *testing.T) {
 	if got := refresh(a.RefreshPullRequest(ctx, p.URL, history)); got != nil {
 		t.Fatalf("required checks still running %+v", got)
 	}
+	if got := refresh(a.RefreshPullRequest(ctx, p.URL, history.WithInstruction(p.URL))); got == nil || got.Resumes == nil || got.Resumes.RunID != "id" || got.Resumes.WorkIdentity != "ticket-url" {
+		t.Fatalf("instruction during checks: %+v", got)
+	}
 	finishOK(t, r, claim, "failure")
 	if got := refresh(reviewer.RefreshPullRequest(ctx, p.URL, history)); got != nil {
 		t.Fatalf("another member resumed author's work after the checks ended: %+v", got)

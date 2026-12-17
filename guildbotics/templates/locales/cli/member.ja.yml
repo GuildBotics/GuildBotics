@@ -1,4 +1,13 @@
 ja:
+  instruction_closed: "%{url} は終了済みのため、指示を記録し、run は開始しませんでした。"
+  instruction_held: "%{url} の指示を保存しました。巡回での選択が保留されています。"
+  instruction_limit: "%{url} の指示を保存しました。作業中の件数が上限に達しています。"
+  instruction_blocked: "%{url} の指示を保存しました。先行チケットが未完了です。"
+  instruction_lane: "%{url} の指示を保存しました。着手可・作業中のチケットではありません。"
+  instruction_owner: "%{url} の指示を保存しました。担当が変わりました。"
+  instruction_interactive: "%{url} の指示を保存しました。対話で進めています。"
+  instruction_human: "%{url} は人が担当しているため、指示を記録し、run は開始しません。スレッドに理由を返信してください。"
+  instruction_sent: "%{url} の操作を行わず、原文を %{person} の作業に記録しました。返信は作業側が行います。"
   work_busy: "%{person} の %{kind}（%{url}）は作業途中です。依頼元に伝えてください。"
   work_owner: "%{url} の担当者または PR 作者だけが操作できます。"
   work_ambiguous: "%{url} の作業が複数あります。依頼元で対象のチケットを確認してください。"

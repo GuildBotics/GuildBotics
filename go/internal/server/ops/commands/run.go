@@ -100,20 +100,21 @@ type Ran struct {
 // Started is a run whose member, file and working directory are settled,
 // ready to run.
 type Started struct {
-	runner       *Runner
-	setting      Setting
-	language     string
-	roots        config.CommandRoots
-	command      environment.Command
-	trace        observability.Trace
-	record       observability.RunRecord
-	repair       bool
-	after        func(context.Context, *Started, *Refusal) *Refusal
-	before       func(context.Context) error
-	mask         observability.Redactor
-	maskComplete bool
-	preparation  *Refusal
-	interrupted  <-chan struct{}
+	inputAccepted func()
+	runner        *Runner
+	setting       Setting
+	language      string
+	roots         config.CommandRoots
+	command       environment.Command
+	trace         observability.Trace
+	record        observability.RunRecord
+	repair        bool
+	after         func(context.Context, *Started, *Refusal) *Refusal
+	before        func(context.Context) error
+	mask          observability.Redactor
+	maskComplete  bool
+	preparation   *Refusal
+	interrupted   <-chan struct{}
 	// label is what the trace and events call the run.
 	label string
 	// failedStatus and failedCode answer a failed command.
@@ -293,7 +294,7 @@ func (r *Runner) start(s Setting, request protocol.RunRequest, language string, 
 	}
 
 	return &Started{
-		runner: r, setting: s, language: language, roots: roots, repair: work.Repair, before: work.Before, after: work.After, preparation: preparation, interrupted: work.Interrupted,
+		runner: r, setting: s, language: language, roots: roots, repair: work.Repair, before: work.Before, inputAccepted: work.InputAccepted, after: work.After, preparation: preparation, interrupted: work.Interrupted,
 		label: label, failedStatus: work.FailedStatus, failedCode: work.FailedCode, result: work.Result,
 		defaultCwd: work.Cwd == "", inputs: inputs, place: work.Place,
 		record: observability.RunRecord{SchemaVersion: base.SharedRecordSchemaVersion, RunID: traceID, WorkKind: work.Kind,

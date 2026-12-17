@@ -62,7 +62,10 @@ async def test_a_ticket_run_is_one_turn_in_the_members_clone(guest, host, workfl
 
     reply = await guest.run(
         "workflows/ticket_driven_workflow",
-        invocation=_invocation(ISSUE_URL),
+        invocation=_invocation(
+            ISSUE_URL,
+            chat_instructions=[{"text": "方針変更", "thread_id": "origin-thread"}],
+        ),
         work_kind="ticket",
         work_identity=ISSUE_URL,
     )
@@ -72,6 +75,7 @@ async def test_a_ticket_run_is_one_turn_in_the_members_clone(guest, host, workfl
     (begin,) = [args for name, args in host.calls if name == "begin_turn"]
     assert begin["cwd"] == str(guest.clone)
     prompt = _prompt(workflow)
+    assert "方針変更" in prompt and "origin-thread" in prompt
     assert (
         f"guildbotics member git prepare --person aiko --issue-url {ISSUE_URL}"
         in prompt

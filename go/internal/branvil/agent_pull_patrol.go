@@ -119,13 +119,19 @@ func (a *Agent) pullCandidate(ctx context.Context, c *caller, p *PullView, activ
 		}
 	}
 	reason := pullWork(p, activity, me, repo.ReviewRounds, latest, now)
+	directed := history.instruction == p.URL
+	if directed && latest != nil {
+		if hold := latest.hold(p.URL); hold != nil && hold.HoldsSelection(now) && reason == "" {
+			return nil, nil
+		}
+	}
 	var resumes *AwaitedRun
 	if !recipient && agentFold(p.Author) == me && latest != nil {
 		if status := latest.state(p.URL, base.ReasonAwaitingChecks); status != nil {
 			fields := status.Fields()
 			resumes = &AwaitedRun{RunID: fields.RunID, WorkKind: fields.WorkKind, WorkIdentity: fields.WorkIdentity}
 			if reason == "" {
-				if fields.Head == p.HeadSHA {
+				if !directed && fields.Head == p.HeadSHA {
 					r, err := a.readiness(ctx, c, p.Repository, p.Number, false, MaxAgentLogTail)
 					if err != nil {
 						if ctx.Err() != nil {
@@ -139,6 +145,12 @@ func (a *Agent) pullCandidate(ctx context.Context, c *caller, p *PullView, activ
 				}
 				reason = "pull_request_checks"
 			}
+		}
+	}
+	if directed && reason == "" {
+		reason = "pull_request_feedback"
+		if agentFold(p.Author) != me {
+			reason = "pull_request_review"
 		}
 	}
 	if reason == "" || recipient && reason != "pull_request_review" && reason != "pull_request_feedback" {
