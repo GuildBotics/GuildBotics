@@ -46,7 +46,7 @@ func (e cliEntry) diagnostics(_ context.Context, action string, options cli.Diag
 		export := options.Decisions.Export
 		cases, err := reader.DecisionCases(export.EvaluationID)
 		if err != nil {
-			return errors.New(base.T(e.language, "app_api.errors.validation_error"))
+			return e.decisionError(err, "app_api.errors.validation_error")
 		}
 		content, err := base.EncodeJSON(cases)
 		if err != nil {
@@ -68,11 +68,18 @@ func (e cliEntry) diagnostics(_ context.Context, action string, options cli.Diag
 		}
 		view, err = reader.Decisions(filter)
 		if err != nil {
-			return errors.New(base.T(e.language, "app_api.errors.internal_error"))
+			return e.decisionError(err, "app_api.errors.internal_error")
 		}
 	}
 	if err != nil {
 		return err
 	}
 	return cli.PrintDiagnostics(e.stdout, options, view)
+}
+
+func (e cliEntry) decisionError(err error, fallback string) error {
+	if record, ok := errors.AsType[*observability.DecisionReadError](err); ok {
+		return errors.New(base.T(e.language, "cli.server.decision_unreadable", "id", record.ID))
+	}
+	return errors.New(base.T(e.language, fallback))
 }

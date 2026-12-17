@@ -519,10 +519,16 @@ func TestDiagnosticsOnClientAndStoppedHub(t *testing.T) {
 	}
 	deny("guildbotics", local.With("GUILDBOTICS_RESOLVED_GUEST", "/resolved"), "cli.server.role_missing_owner")
 	deny("client", env.With("GUILDBOTICS_RESOLVED_GUEST", "/resolved"), "cli.server.role_missing_owner")
-	writeFixture(t, filepath.Join(f.Workspace(), ".guildbotics/local/run/required-io", id+".json"), `{"timestamp":"private","payload":{"evaluation_id":"`+id+`","selection":{}}}`, 0600)
-	out, err := basetest.Command(t, "guildbotics", local, "diagnostics", "decisions").CombinedOutput()
-	if err == nil || bytes.Contains(out, []byte("private")) {
-		t.Fatal("malformed record must fail without printing its contents")
+	for _, bad := range []string{`{"private":`, `{"timestamp":"private","payload":{"evaluation_id":"` + id + `","selection":{}}}`} {
+		writeFixture(t, filepath.Join(f.Workspace(), ".guildbotics/local/run/required-io", id+".json"), bad, 0600)
+		for _, args := range [][]string{{"diagnostics", "decisions"}, {"diagnostics", "decisions", "export", "--evaluation-id", id, "--output", file}} {
+			cmd := basetest.Command(t, "guildbotics", local, args...)
+			var stderr bytes.Buffer
+			cmd.Stderr = &stderr
+			if out, err := cmd.Output(); err == nil || len(out) != 0 || !strings.Contains(stderr.String(), id) || strings.Contains(stderr.String(), "private") {
+				t.Error("expected only safe record identification on stderr")
+			}
+		}
 	}
 	grant(auth.Member)
 	deny("client", env, "cli.server.machine_role")

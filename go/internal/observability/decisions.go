@@ -12,6 +12,15 @@ import (
 	"guildbotics/go/internal/base"
 )
 
+// DecisionReadError identifies a record by its validated filename, never by payload fields.
+type DecisionReadError struct {
+	ID    string
+	cause error
+}
+
+func (e *DecisionReadError) Error() string { return "cannot read decision " + e.ID }
+func (e *DecisionReadError) Unwrap() error { return e.cause }
+
 type DecisionFilter struct {
 	Person, Source, Route string
 	Since, Until          time.Time
@@ -26,12 +35,12 @@ func (d Diagnostics) DecisionCases(ids []string) (any, error) {
 		}
 		record, err := d.decision(id)
 		if err != nil {
-			return nil, err
+			return nil, &DecisionReadError{id, err}
 		}
 		payload := get(record, "payload")
 		state := get(payload, "input", "state")
 		if str(payload, "evaluation_id") != id || state == nil || get(payload, "selection") == nil {
-			return nil, fs.ErrInvalid
+			return nil, &DecisionReadError{id, fs.ErrInvalid}
 		}
 		cases = append(cases, map[string]any{"id": id, "state": state, "original_selection": get(payload, "selection")})
 	}
@@ -65,7 +74,7 @@ func (d Diagnostics) Decisions(f DecisionFilter) (any, error) {
 		}
 		record, err := d.decision(id)
 		if err != nil {
-			return nil, err
+			return nil, &DecisionReadError{id, err}
 		}
 		p := get(record, "payload")
 		if str(p, "evaluation_id") != id || get(p, "selection") == nil {
@@ -75,7 +84,7 @@ func (d Diagnostics) Decisions(f DecisionFilter) (any, error) {
 		stamp := str(record, "timestamp")
 		when, err := time.Parse(time.RFC3339, stamp)
 		if err != nil {
-			return nil, err
+			return nil, &DecisionReadError{id, err}
 		}
 		if f.Person != "" && person != f.Person || f.Route != "" && route != f.Route || when.Before(f.Since) || !f.Until.IsZero() && !when.Before(f.Until) {
 			continue
@@ -84,7 +93,7 @@ func (d Diagnostics) Decisions(f DecisionFilter) (any, error) {
 		if source == "" {
 			run, err := d.runStore().Read(str(record, "trace_id"))
 			if err != nil {
-				return nil, err
+				return nil, &DecisionReadError{id, err}
 			}
 			if run != nil {
 				source = run.Source
