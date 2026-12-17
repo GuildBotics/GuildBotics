@@ -145,9 +145,9 @@ func (m *member) runTicket(ctx context.Context, r *running, selection *selectedT
 		}
 		if b := r.opts.Runner.Boundary; b != nil {
 			initial = b.Instructions.Take(key)
-			inputs := initial
+			inputs := slices.DeleteFunc(slices.Clone(initial), func(i execution.Instruction) bool { return i.Service == "desktop" })
 			if d := selection.direct; d != nil {
-				inputs = append(slices.Clone(initial), d.input)
+				inputs = append(inputs, d.input)
 				slices.SortStableFunc(inputs, func(a, b execution.Instruction) int { return strings.Compare(a.Position, b.Position) })
 			}
 			if len(inputs) > 0 {

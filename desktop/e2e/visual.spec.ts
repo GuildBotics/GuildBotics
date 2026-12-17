@@ -19,6 +19,7 @@ const setupSections = [
 const screens = {
   service: "/service",
   members: "/members",
+  pulls: "/workspaces/acme/pulls",
   "members-empty": "/members?capture=empty",
   "members-one": "/members?capture=one",
   "members-error": "/members?capture=error",
@@ -237,6 +238,7 @@ for (const width of [1440, 1024]) {
         const active = (id: string, command: string, minutes: number) => ({
           id,
           command,
+          stoppable: true,
           person_id: "local-agent",
           source: "routine",
           started_at: new Date(Date.now() - minutes * 60_000).toISOString(),
@@ -252,9 +254,17 @@ for (const width of [1440, 1024]) {
                       ...active("sample-review", "Review the proposed status display", 2),
                       waiting_for_capacity: true,
                     },
+                    active("sample-stopping", "Check the release notes", 3),
                     active("sample-feedback", "Respond to feedback about concurrent runs", 1),
                   ]),
             ],
+            paused_works:
+              fixture === "one"
+                ? []
+                : [
+                    { ...active("sample-stopping", "Check the release notes", 3), paused: true },
+                    { ...active("sample-paused", "Update the test plan", 5), paused: true },
+                  ],
             member_routines: [],
             rate_limits: {},
           },
@@ -316,6 +326,7 @@ for (const width of [1440, 1024]) {
         }
         if (phase === "after" && screen === "members") {
           const currentWork = main.getByRole("table", { name: "Member status" });
+          await expect(currentWork.getByText("Stopping", { exact: true })).toBeInViewport();
           await expect(currentWork.getByText("Waiting for capacity")).toBeInViewport({ ratio: 1 });
           for (const name of [
             "Respond to feedback about concurrent runs",

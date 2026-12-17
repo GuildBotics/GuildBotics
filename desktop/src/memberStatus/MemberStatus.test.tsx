@@ -110,7 +110,15 @@ describe("member status", () => {
     const { pathname } = new URL(active.url);
     const memberStatus = {
       active_works: [
-        run("t1", "aiko", { kind: "ticket", url: pathname, label: "#42", title: active.title }),
+        {
+          ...run("t1", "aiko", {
+            kind: "ticket",
+            url: pathname,
+            label: "#42",
+            title: active.title,
+          }),
+          stoppable: true,
+        },
         {
           ...run("t7", "aiko", {
             kind: "pull_request",
@@ -143,12 +151,34 @@ describe("member status", () => {
       member_routines: [{ person_id: "yuki", last_routine_at: old }],
       rate_limits: { aiko: { retry_after_at: "", retry_after_text: "shortly" } },
     };
+    let paused = false;
+    let stopping = true;
     const traceOutput = "Full diff: " + "+ added line\n".repeat(200);
     const routes: Parameters<typeof fakeApi>[0] = {
       ...toolRoutes,
       ["GET " + prefix + "/team"]: json(200, team),
       ["GET " + prefix + "/scheduler/status"]: json(200, runtimeStatus()),
-      ["GET " + prefix + "/members/status"]: json(200, memberStatus),
+      ["GET " + prefix + "/members/status"]: () =>
+        json(
+          200,
+          paused
+            ? {
+                ...memberStatus,
+                active_works: stopping
+                  ? memberStatus.active_works
+                  : memberStatus.active_works.slice(1),
+                paused_works: [{ ...memberStatus.active_works[0], paused: true }],
+              }
+            : memberStatus,
+        ),
+      ["POST " + prefix + "/members/runs/t1/stop"]: () => {
+        paused = true;
+        return json(200, { id: "t1" });
+      },
+      ["POST " + prefix + "/members/runs/t1/resume"]: () => {
+        paused = false;
+        return json(200, { id: "t1" });
+      },
       ["GET " + prefix + "/intelligences/cli-agents/last-turns"]: json(200, [
         { person_id: "aiko", agent: "codex", model: longModel, effort: "high" },
       ]),
@@ -183,7 +213,7 @@ describe("member status", () => {
       });
     }
     const api = fakeApi(routes);
-    renderWithProviders(<MemberStatusPage workspace="acme" />, {
+    const { queryClient } = renderWithProviders(<MemberStatusPage workspace="acme" />, {
       router: "memory",
       initialPath: "/workspaces/acme/members",
     });
@@ -257,6 +287,19 @@ describe("member status", () => {
         .calls("GET", "/api/v1/workspaces/acme/board/cards")
         .map(({ search }) => Object.fromEntries(new URLSearchParams(search))),
     ).toContainEqual({ state: "open", lane: "in_progress", comments: "none", limit: "100" });
+    await userEvent.click(within(running).getByRole("button", { name: "Stop" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(api.calls("POST", prefix + "/members/runs/t1/stop")).toHaveLength(0);
+    await userEvent.click(within(dialog).getByRole("button", { name: "Stop" }));
+    expect(await within(running).findByText("Stopping")).toBeVisible();
+    expect(within(running).queryByRole("button", { name: "Resume" })).toBeNull();
+    stopping = false;
+    await queryClient.invalidateQueries({ queryKey: ["member-status"] });
+    expect(await within(running).findByText("Paused")).toBeVisible();
+    expect(api.calls("POST", prefix + "/members/runs/t1/stop")).toHaveLength(1);
+    await userEvent.click(within(running).getByRole("button", { name: "Resume" }));
+    expect(await within(running).findByRole("button", { name: "Stop" })).toBeVisible();
+    expect(api.calls("POST", prefix + "/members/runs/t1/resume")).toHaveLength(1);
   });
 
   it("shows the highest usage in the row and every period in member details", async () => {

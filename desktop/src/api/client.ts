@@ -154,6 +154,8 @@ export type RuntimeActiveWork = {
   started_at: string;
   target?: RuntimeWorkTarget | null;
   waiting_for_capacity?: boolean;
+  stoppable?: boolean;
+  paused?: boolean;
 };
 
 export type MemberRateLimit = {
@@ -162,6 +164,7 @@ export type MemberRateLimit = {
 };
 
 export type MemberStatus = {
+  paused_works?: RuntimeActiveWork[];
   active_works: RuntimeActiveWork[];
   member_routines: RuntimeMemberRoutine[];
   rate_limits: Record<string, MemberRateLimit>;
@@ -1071,6 +1074,10 @@ export async function getTraceDetail(traceId: string): Promise<TraceDetailRespon
 
 export async function getGlobalRecords(): Promise<TraceDetailResponse> {
   return request("/diagnostics/global?limit=200");
+}
+
+export function controlMemberRun(id: string, action: "stop" | "resume") {
+  return request(`/members/runs/${encodeURIComponent(id)}/${action}`, { method: "POST" });
 }
 
 export async function getMemberStatus(): Promise<MemberStatus> {

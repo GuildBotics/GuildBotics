@@ -1,9 +1,10 @@
 import { ActivityIndicator } from "../ui/ActivityIndicator";
-import { Card, Stack, Text } from "@mantine/core";
-import { useQuery } from "@tanstack/react-query";
+import { Button, Modal, Group, Card, Stack, Text } from "@mantine/core";
+import { useMutation, useQueryClient, useQuery } from "@tanstack/react-query";
 import { Fragment, useEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import {
+  controlMemberRun,
   getMemberStatus,
   getSchedulerStatus,
   getTeam,
@@ -63,6 +64,11 @@ export function MemberStatusPage({ workspace }: { workspace?: string }) {
   const error = team.error ?? status.error ?? cards.error ?? team.data?.problem;
   const loading = team.isPending || status.isPending || (Boolean(workspace) && cards.isPending);
   const members = team.data?.members.filter((m) => m.person_type === "agent" && m.is_active) ?? [];
+  const paused = status.data?.paused_works ?? [];
+  const workRows = [
+    ...paused,
+    ...(status.data?.active_works ?? []).filter((work) => !paused.some((p) => p.id === work.id)),
+  ];
   const inProgress = cards.data?.items ?? [];
   const repositories = useWorkspaceRepos(workspace ?? "").repos;
   const onlyRepo = repositories.length === 1 ? repositories[0].path : undefined;
@@ -94,12 +100,10 @@ export function MemberStatusPage({ workspace }: { workspace?: string }) {
                 (r) => r.person_id === member.person_id,
               );
               const assigned = assignedTickets(inProgress, member.person_id);
-              const works = memberWork(status.data?.active_works ?? [], member.person_id).map(
-                (work) => ({
-                  work,
-                  ticket: assigned.find((card) => workTargetsTicket(work, card)),
-                }),
-              );
+              const works = memberWork(workRows, member.person_id).map((work) => ({
+                work,
+                ticket: assigned.find((card) => workTargetsTicket(work, card)),
+              }));
               const remaining = assigned.filter(
                 (card) => !works.some(({ ticket }) => ticket === card),
               );
@@ -132,6 +136,10 @@ export function MemberStatusPage({ workspace }: { workspace?: string }) {
                           <ActiveWork
                             key={work.id}
                             work={work}
+                            stopping={Boolean(
+                              work.paused &&
+                              status.data?.active_works.some((active) => active.id === work.id),
+                            )}
                             cards={inProgress}
                             assignedTicket={ticket}
                             onlyRepo={onlyRepo}
@@ -287,11 +295,13 @@ function AssignedTickets({
 }
 
 function ActiveWork({
+  stopping,
   work,
   cards,
   assignedTicket,
   onlyRepo,
 }: {
+  stopping: boolean;
   work: RuntimeActiveWork;
   cards: TicketCard[];
   assignedTicket?: TicketCard;
@@ -301,15 +311,16 @@ function ActiveWork({
   const trace = useQuery({
     queryKey: ["member-status-trace", work.id],
     queryFn: () => getTraceDetail(work.id),
-    enabled: !work.waiting_for_capacity,
+    enabled: !work.paused && !work.waiting_for_capacity,
     refetchInterval: 1000,
     retry: false,
   });
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
+    if (work.paused) return;
     const interval = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(interval);
-  }, []);
+  }, [work.paused]);
   const minutes = elapsedMinutes(work.started_at, now);
   const target = work.target;
   const diagnostics = `/diagnostics?tab=executions&trace_id=${encodeURIComponent(work.id)}`;
@@ -345,12 +356,12 @@ function ActiveWork({
       {assignedTicket ? (
         <TicketLine
           card={assignedTicket}
-          running={!work.waiting_for_capacity}
+          running={!work.paused && !work.waiting_for_capacity}
           onlyRepo={onlyRepo}
         />
       ) : (
         <div className="list-line-group">
-          {!work.waiting_for_capacity && <RunningDot />}
+          {!work.paused && !work.waiting_for_capacity && <RunningDot />}
           {url ? (
             <ItemLink url={url} label={label} />
           ) : (
@@ -372,25 +383,34 @@ function ActiveWork({
         except={authoredPull}
       />
       <div className="list-line-group member-status-progress">
-        {work.waiting_for_capacity && (
-          <StateBadge tone="warning">{t("memberStatus.waitingForCapacity")}</StateBadge>
+        {stopping ? (
+          <ActivityIndicator state="stopping" label={t("overview.runtimeStates.stopping")} />
+        ) : work.paused ? (
+          <StateBadge tone="warning">{t("memberStatus.paused")}</StateBadge>
+        ) : (
+          <>
+            {work.waiting_for_capacity && (
+              <StateBadge tone="warning">{t("memberStatus.waitingForCapacity")}</StateBadge>
+            )}
+            <WorkspaceLink
+              className="list-line-group"
+              to={diagnostics}
+              aria-label={elapsed ? `${stepLabel} ${elapsed}` : stepLabel}
+            >
+              {(!work.waiting_for_capacity || !elapsed) && (
+                <Text span size="xs" truncate>
+                  {stepLabel}
+                </Text>
+              )}
+              {elapsed && (
+                <Text span size="xs" c="dimmed" style={{ flexShrink: 0 }}>
+                  {elapsed}
+                </Text>
+              )}
+            </WorkspaceLink>
+          </>
         )}
-        <WorkspaceLink
-          className="list-line-group"
-          to={diagnostics}
-          aria-label={elapsed ? `${stepLabel} ${elapsed}` : stepLabel}
-        >
-          {(!work.waiting_for_capacity || !elapsed) && (
-            <Text span size="xs" truncate>
-              {stepLabel}
-            </Text>
-          )}
-          {elapsed && (
-            <Text span size="xs" c="dimmed" style={{ flexShrink: 0 }}>
-              {elapsed}
-            </Text>
-          )}
-        </WorkspaceLink>
+        {!stopping && (work.stoppable || work.paused) && <WorkControl work={work} label={label} />}
       </div>
     </div>
   );
@@ -413,4 +433,53 @@ function targetLabel(
         ? [route.repo === onlyRepo ? "" : route.repo, `!${route.number}`].filter(Boolean).join(" ")
         : target.label;
   return [ref, target.title].filter(Boolean).join(" ") || command;
+}
+
+function WorkControl({ work, label }: { work: RuntimeActiveWork; label: string }) {
+  const { t } = useTranslation();
+  const client = useQueryClient();
+  const [confirm, setConfirm] = useState(false);
+  const action = useMutation({
+    mutationFn: () => controlMemberRun(work.id, work.paused ? "resume" : "stop"),
+    onSettled: () => client.invalidateQueries({ queryKey: ["member-status"] }),
+  });
+  const submit = () => {
+    setConfirm(false);
+    action.mutate();
+  };
+  return (
+    <>
+      {work.paused ? (
+        <Button size="compact-xs" loading={action.isPending} onClick={submit}>
+          {t("memberStatus.resume")}
+        </Button>
+      ) : (
+        <Button
+          size="compact-xs"
+          color="danger"
+          loading={action.isPending}
+          onClick={() => setConfirm(true)}
+        >
+          {t("memberStatus.stop")}
+        </Button>
+      )}
+      {action.error && <ErrorMessage error={action.error} />}
+      <Modal
+        opened={confirm && !work.paused}
+        onClose={() => setConfirm(false)}
+        title={t("memberStatus.confirmStop")}
+      >
+        <Stack gap="sm">
+          <Text size="sm">{label}</Text>
+          <Text size="sm">{t("memberStatus.stopWarning")}</Text>
+          <Group justify="flex-end">
+            <Button onClick={() => setConfirm(false)}>{t("memberStatus.cancel")}</Button>
+            <Button color="danger" onClick={submit}>
+              {t("memberStatus.stop")}
+            </Button>
+          </Group>
+        </Stack>
+      </Modal>
+    </>
+  );
 }

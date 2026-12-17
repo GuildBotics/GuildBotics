@@ -249,6 +249,10 @@
   ],
   [
     "post",
+    "/members/runs/{id}/{action}"
+  ],
+  [
+    "post",
     "/scheduler/start"
   ],
   [

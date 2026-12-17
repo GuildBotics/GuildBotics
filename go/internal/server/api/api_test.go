@@ -337,6 +337,7 @@ func TestEveryMutatingRouteIsClassifiedForAStoppingServer(t *testing.T) {
 		"POST /config/providers/slack/app-registrations":   "builds a manifest link",
 		"POST /config/providers/slack/verify-tokens":       "checks Slack setup",
 
+		"POST /members/runs/{id}/{action}":                      "records a pause or resume synchronously and leaves new admissions to patrol",
 		"POST /commands/runs/{id}/cancel":                       "cancels a run the server holds already, starting none",
 		"POST /commands/input-files":                            "keeps an upload synchronously, starting no work",
 		"POST /intelligences/decisions/credential":              "writes the workspace secret synchronously",
