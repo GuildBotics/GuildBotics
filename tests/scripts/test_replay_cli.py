@@ -115,6 +115,31 @@ def test_case_set_writes_the_same_report_to_stdout_and_disk(replay, capsys):
     assert host.members == []
 
 
+@pytest.mark.parametrize(
+    ("route", "reason", "matches"),
+    [
+        ("agent", "context", True),
+        ("agent", "request", False),
+        ("no-op", "context", False),
+    ],
+)
+def test_case_requires_both_expected_route_and_reason(
+    replay, capsys, route, reason, matches
+):
+    run, _, _, _ = replay
+    case = {
+        **CASE_SET["cases"][0],
+        "expected_routes": [route],
+        "expected_reason": reason,
+    }
+    run({**CASE_SET, "cases": [case]})
+
+    item = json.loads(capsys.readouterr().out)
+    assert item["selection"]["route"] == "agent"
+    assert item["selection"]["reason"] == "context"
+    assert item["matches_expectation"] is matches
+
+
 def test_saved_judgment_uses_saved_questions_and_keeps_its_original_selection(
     replay, capsys
 ):
