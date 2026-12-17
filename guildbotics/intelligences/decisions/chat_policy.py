@@ -10,7 +10,7 @@ from guildbotics.intelligences.decisions.models import (
 )
 from guildbotics.runtime.port import SEMANTIC_REACTIONS, SemanticReaction
 
-QUESTION_VERSION = "chat-4"
+QUESTION_VERSION = "chat-5"
 RULE_VERSION = "chat-5"
 ADOPTION_VERSION = "jev-noul-0.4-0.6-choice-top-3/structured-1"
 
@@ -23,8 +23,9 @@ _GUIDANCE = (
 _NOULS = {
     "context_sufficient": "Does the input contain enough conversation and response-status information to decide whether this member's substantive response or work can safely be omitted? Distinguish information needed to decide whether to act from information needed to perform the task. A clear request to review a linked PR establishes a need to act even if its diff is not included. Missing memory or research needed to rule out an obligation or a useful contribution means insufficient context; missing material needed only to perform an already identified task does not.",
     "pending_request": (
-        "Is there any question or work request from a human addressed to this member "
-        "that has neither been cancelled nor answered by this member in the thread? "
+        "Is there any question or work request addressed to this member by someone else "
+        "that this member has not yet answered in the thread? "
+        "Exclude requests later cancelled or explicitly resolved. "
         "Include requests needing clarification. A completion report does not answer "
         "a later request about the same work, such as pausing, resuming or changing course."
     ),

@@ -123,7 +123,11 @@ async def main() -> None:
             **recorder.records.get(evaluation_id, {}),
         }
         if "expected_routes" in case:
-            item["matches_expectation"] = selection.route in case["expected_routes"]
+            route_matches = selection.route in case["expected_routes"]
+            item["matches_expectation"] = route_matches and (
+                "expected_reason" not in case
+                or selection.reason == case["expected_reason"]
+            )
         if "original_selection" in case:
             item["original_selection"] = case["original_selection"]
         report.append(item)
