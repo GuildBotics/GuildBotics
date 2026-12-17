@@ -1062,7 +1062,7 @@ async def test_a_stopped_turn_cancels_its_session_before_grok_is_stopped(
 @pytest.mark.parametrize(
     ("answer", "accepted"),
     [
-        ({"result": {"status": "queued"}}, True),
+        ({"result": {"result": {"status": "queued"}}}, True),
         ({"error": {"code": -32602, "message": "Invalid params"}}, False),
         ({"silent": True}, False),
     ],
@@ -1100,7 +1100,7 @@ async def test_grok_delivery_follows_wire_order_in_one_write(
     log = tmp_path / "grok.log"
     host.instruct("change")
     method = "_x.ai/interject"
-    queued = {"reply_to": method, "result": {"status": "queued"}}
+    queued = {"reply_to": method, "result": {"result": {"status": "queued"}}}
     end = {"reply_to": "session/prompt", "result": {"stopReason": "end_turn"}}
     replies = [queued, end] if queued_first else [end, queued]
     tool = grok(

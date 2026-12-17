@@ -109,6 +109,22 @@ func TestSteerThroughRunnerWindow(t *testing.T) {
 	if Steer(ctx, run, "no waiter") {
 		t.Fatal("accepted without a waiter")
 	}
+	// A rejected message stays ahead of subsequent events on the same work.
+	store := observability.OpenRunStore(root)
+	if err := base.NewSharedWrites(started.setting.IdentityRoot, root).Transaction(func(w *base.Writer) error {
+		_, err := store.Start(w, observability.RunRecord{RunID: run, WorkKind: "ticket", MemberID: "mira", StartedAt: base.FormatRFC3339(time.Now()), ExecutionMode: observability.Autonomous, Status: observability.Running, DeviceID: "test"}, observability.Redactor{})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	service := memberops.Service{Workspace: root, IdentityRoot: identity, Data: t.TempDir(), MachineName: "test", Keychain: configtest.UntouchableKeychain(t), Branvil: w.Service.App, Recorder: recorder, Boundary: boundary, Offer: started.runner.Offer}
+	boundary.Claim(run, execution.Item(root, "mira", "ticket", url))
+	forwardLocalChat(t, service, url)
+	first := call(ctx, "wait_instruction", grant)
+	if !strings.Contains(first.result.Text, "最初の指示") || call(ctx, "instruction_ack", fmt.Sprintf(`{"turn_grant":%q,"id":%q,"delivered":false}`, begin.result.Grant, first.result.ID)).code != 200 {
+		t.Fatal(first)
+	}
+	// The same turn should receive live steering, not either queued chat.
 	for _, ok := range []bool{false, true} {
 		reply := make(chan turnResponse, 1)
 		go func() { reply <- call(ctx, "wait_instruction", grant) }()
@@ -144,18 +160,12 @@ func TestSteerThroughRunnerWindow(t *testing.T) {
 			t.Fatalf("record for %v: %v %v", ok, event, err)
 		}
 	}
-	// A rejected message stays ahead of subsequent events on the same work.
-	store := observability.OpenRunStore(root)
-	if err := base.NewSharedWrites(started.setting.IdentityRoot, root).Transaction(func(w *base.Writer) error {
-		_, err := store.Start(w, observability.RunRecord{RunID: run, WorkKind: "ticket", MemberID: "mira", StartedAt: base.FormatRFC3339(time.Now()), ExecutionMode: observability.Autonomous, Status: observability.Running, DeviceID: "test"}, observability.Redactor{})
-		return err
-	}); err != nil {
-		t.Fatal(err)
+	if call(ctx, "end_turn", grant).code != 200 {
+		t.Fatal("could not end first turn")
 	}
-	service := memberops.Service{Workspace: root, IdentityRoot: identity, Data: t.TempDir(), MachineName: "test", Keychain: configtest.UntouchableKeychain(t), Branvil: w.Service.App, Recorder: recorder, Boundary: boundary, Offer: started.runner.Offer}
-	boundary.Claim(run, execution.Item(root, "mira", "ticket", url))
-	forwardLocalChat(t, service, url)
-	for index, want := range []string{"最初の指示", "最初の指示", "next message"} {
+	begin = call(ctx, "begin_turn", `{"tool":"claude","cwd":"/work"}`)
+	grant = fmt.Sprintf(`{"turn_grant":%q}`, begin.result.Grant)
+	for index, want := range []string{"最初の指示", "next message"} {
 		msg := call(ctx, "wait_instruction", grant)
 		if msg.code != 200 || !strings.Contains(msg.result.Text, want) {
 			t.Fatalf("instruction %d: %+v", index, msg)
@@ -163,10 +173,24 @@ func TestSteerThroughRunnerWindow(t *testing.T) {
 		if call(ctx, "wait_instruction", grant).code == 200 {
 			t.Fatal("accepted later input before acknowledgment")
 		}
-		ack := call(ctx, "instruction_ack", fmt.Sprintf(`{"turn_grant":%q,"id":%q,"delivered":%t}`, begin.result.Grant, msg.result.ID, index != 0))
+		ack := call(ctx, "instruction_ack", fmt.Sprintf(`{"turn_grant":%q,"id":%q,"delivered":true}`, begin.result.Grant, msg.result.ID))
 		if ack.code != 200 {
 			t.Fatal(ack)
 		}
+	}
+	detail, err := diagnostics.TraceDetail(run, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var recorded int
+	for _, raw := range detail.(map[string]any)["records"].([]any) {
+		event := raw.(map[string]any)
+		if event["type"] == "cli_agent.request" && objectField(event, "payload")["prompt"] == first.result.Text {
+			recorded++
+		}
+	}
+	if recorded != 1 {
+		t.Fatalf("first chat recorded %d times", recorded)
 	}
 	send := func(ctx context.Context, body string) protocol.MemberResult {
 		return service.Execute(ctx, protocol.MemberRequest{Arguments: []string{"task", "instruct", "--person", "mira", "--issue-url", url, "--content-stdin"}, Stdin: body}, false, nil, nil).Result

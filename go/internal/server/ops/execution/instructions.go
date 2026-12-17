@@ -12,6 +12,7 @@ import (
 
 // Instruction carries a chat event or an interactive member request.
 type Instruction struct {
+	lastTurn <-chan struct{}
 	Expired  <-chan struct{} `json:"-"`
 	TurnDone <-chan struct{} `json:"-"`
 	Ack      chan bool       `json:"-"`
@@ -252,6 +253,7 @@ func (b *Boundary) NextInstruction(id string, done <-chan struct{}) ([]Instructi
 	if q.changed == nil {
 		q.changed = make(chan struct{})
 	}
+	deferred := make(map[WorkKey]bool)
 	for n, i := range q.pending {
 		select {
 		case <-i.Expired:
@@ -259,7 +261,16 @@ func (b *Boundary) NextInstruction(id string, done <-chan struct{}) ([]Instructi
 		default:
 		}
 		key := i.Work(q.root)
-		if !i.Closed && q.eligible(key, i, id) && (i.Ack == nil || i.TurnDone == done) && !q.sending[key] && b.Owns(id, key) {
+		if i.Closed || !q.eligible(key, i, id) || deferred[key] {
+			continue
+		}
+		// A chat still pending after an offer must wait for another turn.
+		// Keep later messages for the same work behind it.
+		if done != nil && i.lastTurn == done {
+			deferred[key] = true
+			continue
+		}
+		if (i.Ack == nil || i.TurnDone == done) && !q.sending[key] && b.Owns(id, key) {
 			if q.sending == nil {
 				q.sending = map[WorkKey]bool{}
 			}
@@ -267,6 +278,8 @@ func (b *Boundary) NextInstruction(id string, done <-chan struct{}) ([]Instructi
 			// Taking a one-shot offer and withdrawing it are mutually exclusive.
 			if i.Ack != nil {
 				q.pending = slices.Delete(q.pending, n, n+1)
+			} else {
+				q.pending[n].lastTurn = done
 			}
 			return []Instruction{i}, nil
 		}
@@ -283,6 +296,7 @@ func (q *Instructions) UpdateNotice(i Instruction) {
 			if i.Closed && i.Reported {
 				q.pending = slices.Delete(q.pending, n, n+1)
 			} else {
+				i.lastTurn = row.lastTurn
 				q.pending[n] = i
 			}
 			return
