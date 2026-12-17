@@ -66,7 +66,7 @@ func runCLI(args []string, stdout, stderr io.Writer, keys keyProvider) int {
 	case "secrets":
 		err = entry.secrets(ctx, action, options.Secrets)
 	case "diagnostics":
-		if options.Diagnostics.Workspace == "" || strings.HasPrefix(action, "decisions") || action == "file" || os.Getenv("GUILDBOTICS_RESOLVED_GUEST") != "" {
+		if os.Getenv("GUILDBOTICS_RESOLVED_GUEST") != "" {
 			return cli.RunShared(args, &options.Commands, command, entry.stdin, stdout, stderr, false)
 		}
 		err = entry.diagnostics(ctx, action, options.Diagnostics)

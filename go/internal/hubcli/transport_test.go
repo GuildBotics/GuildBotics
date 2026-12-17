@@ -439,7 +439,7 @@ func TestCLIOpenProvesTheListenerAndPassesOneEntryLinkToTheBrowser(t *testing.T)
 	}
 }
 
-func TestClientDiagnostics(t *testing.T) {
+func TestDiagnosticsOnClientAndStoppedHub(t *testing.T) {
 	t.Parallel()
 	f := servertest.New(t, servertest.Options{})
 	handler := f.API.Handler()
@@ -479,33 +479,51 @@ func TestClientDiagnostics(t *testing.T) {
 		writeFixture(t, filepath.Join(f.Workspace(), ".guildbotics/local/run/required-io", key+".json"), `{"source":"chat","timestamp":"2026-01-01T00:00:00Z","payload":{"evaluation_id":"`+key+`","input":{"state":{"thread_context":"private"}},"selection":{"route":"agent"}}}`, 0600)
 	}
 	file := filepath.Join(t.TempDir(), "out")
-	for _, args := range [][]string{{"traces"}, {"system"}, {"trace", id, "--kind", "io"}, {"decisions", "--source", "chat"}, {"decisions", "export", "--evaluation-id", id, "--evaluation-id", strings.Repeat("b", 32), "--output", file}, {"file", id, "a&b", "--output", file}} {
-		out, err := basetest.Command(t, "client", env, append([]string{"diagnostics"}, args...)...).CombinedOutput()
-		if err != nil || bytes.Contains(out, []byte("private")) || len(out) == 0 {
-			t.Fatalf("%v %v %s", args, err, out)
-		}
-		if args[0] == "decisions" && !bytes.Contains(out, []byte(id)) {
-			t.Fatal("missing decision")
-		}
-		if slices.Contains(args, "--output") {
-			data, err := os.ReadFile(file)
-			want := 1
-			if args[0] == "decisions" {
-				want = 2
+	local := env.With("GUILDBOTICS_HOME", filepath.Dir(f.Data()), "GUILDBOTICS_WORKSPACE_ROOT", f.Workspace())
+	for _, tc := range []struct {
+		binary string
+		env    basetest.Env
+		flags  []string
+	}{
+		{"client", env, nil},
+		{"guildbotics", local, nil},
+		{"guildbotics", local.With("GUILDBOTICS_WORKSPACE_ROOT", "/unselected"), []string{"--workspace", f.Workspace()}},
+	} {
+		for _, args := range [][]string{{"traces"}, {"system"}, {"trace", id, "--kind", "io"}, {"decisions", "--source", "chat"}, {"decisions", "export", "--evaluation-id", id, "--evaluation-id", strings.Repeat("b", 32), "--output", file}, {"file", id, "a&b", "--output", file}} {
+			out, err := basetest.Command(t, tc.binary, tc.env, append(append([]string{"diagnostics"}, tc.flags...), args...)...).CombinedOutput()
+			if err != nil || bytes.Contains(out, []byte("private")) || len(out) == 0 {
+				t.Errorf("%s %v %v %v %s", tc.binary, tc.flags, args, err, out)
+				continue
 			}
-			if err != nil || bytes.Count(data, []byte("private")) != want {
-				t.Fatalf("missing output %v", args)
+			if args[0] == "decisions" && !bytes.Contains(out, []byte(id)) {
+				t.Fatal("missing decision")
 			}
-			os.Remove(file)
+			if slices.Contains(args, "--output") {
+				data, err := os.ReadFile(file)
+				want := 1
+				if args[0] == "decisions" {
+					want = 2
+				}
+				if err != nil || bytes.Count(data, []byte("private")) != want {
+					t.Fatalf("missing output %v", args)
+				}
+				os.Remove(file)
+			}
 		}
 	}
-	deny := func(e basetest.Env, key string) {
-		out, err := basetest.Command(t, "client", e, "diagnostics", "traces").CombinedOutput()
+	deny := func(binary string, e basetest.Env, key string) {
+		out, err := basetest.Command(t, binary, e, "diagnostics", "traces").CombinedOutput()
 		if err == nil || !strings.Contains(string(out), base.T("en", key)) {
 			t.Fatalf("denial: %s", out)
 		}
 	}
-	deny(env.With("GUILDBOTICS_RESOLVED_GUEST", "/resolved"), "cli.server.role_missing_owner")
+	deny("guildbotics", local.With("GUILDBOTICS_RESOLVED_GUEST", "/resolved"), "cli.server.role_missing_owner")
+	deny("client", env.With("GUILDBOTICS_RESOLVED_GUEST", "/resolved"), "cli.server.role_missing_owner")
+	writeFixture(t, filepath.Join(f.Workspace(), ".guildbotics/local/run/required-io", id+".json"), `{"timestamp":"private","payload":{"evaluation_id":"`+id+`","selection":{}}}`, 0600)
+	out, err := basetest.Command(t, "guildbotics", local, "diagnostics", "decisions").CombinedOutput()
+	if err == nil || bytes.Contains(out, []byte("private")) {
+		t.Fatal("malformed record must fail without printing its contents")
+	}
 	grant(auth.Member)
-	deny(env, "cli.server.machine_role")
+	deny("client", env, "cli.server.machine_role")
 }

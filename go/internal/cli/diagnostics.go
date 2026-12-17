@@ -109,14 +109,18 @@ func diagnostics(ctx context.Context, m client.Machine, action string, o Diagnos
 		return err
 	}
 	if ids != nil {
-		if err := base.AtomicWriteMode(output, data, 0600); err != nil {
-			return err
-		}
-		return printDiagnostic(m.Stdout, map[string]any{"count": len(ids), "ids": ids})
+		return SaveDiagnostic(m.Stdout, output, data, ids)
 	}
 	value, err := base.ParseJSON(data)
 	if err != nil {
 		return err
 	}
 	return PrintDiagnostics(m.Stdout, o, value)
+}
+
+func SaveDiagnostic(out io.Writer, output string, data []byte, ids []string) error {
+	if err := base.AtomicWriteMode(output, data, 0600); err != nil {
+		return err
+	}
+	return printDiagnostic(out, map[string]any{"count": len(ids), "ids": ids})
 }
