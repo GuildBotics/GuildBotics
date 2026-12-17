@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/branvil"
 	"guildbotics/go/internal/environment/host"
 	"guildbotics/go/internal/observability"
@@ -274,7 +275,7 @@ func TestChatForwardsOnlyHumanEventsAndCanStillChangeFreeTicket(t *testing.T) {
 	responseObject(t, e.operation(inv, "", "chat", "updates"))
 	e.s.Boundary.Claim("working", execution.Item(e.s.Workspace, "alex", "ticket", busy))
 	for range 2 {
-		if result := e.operation(inv, "", "ticket", "update", "--url", busy, "--title", "summary"); result.ExitCode == 0 || !strings.Contains(result.Stderr, busy) {
+		if result := e.operation(inv, "", "ticket", "update", "--url", busy, "--title", "summary"); result.ExitCode == 0 || !strings.Contains(result.Stderr, base.T("en", "cli.member.instruction_sent", "person", "alex", "url", busy)) {
 			t.Fatal(result)
 		}
 	}
@@ -345,8 +346,16 @@ func TestOwnerControlsActiveWorkFromChat(t *testing.T) {
 	if paused, err := restored.Paused(key); err != nil || !paused {
 		t.Fatal(paused, err)
 	}
-	if r := e.operation(inv, "", "ticket", "update", "--url", url, "--title", "change"); r.ExitCode == 0 {
-		t.Fatal("edited a paused ticket")
+	other, err := e.agent().CreateTicket(t.Context(), gitRepo, branvil.NewTicket{Title: "other", Assignee: new("ben")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	responseObject(t, e.operation(inv, "", "task", "pause", "--kind", "ticket", "--url", other.Target.URL, "--event-id", "original"))
+	for _, target := range []string{url, other.Target.URL} {
+		r := e.operation(inv, "", "ticket", "update", "--url", target, "--title", "change")
+		if r.ExitCode == 0 || !strings.Contains(r.Stderr, base.T("en", "cli.member.instruction_paused", "url", target)) {
+			t.Errorf("paused update: %v", r)
+		}
 	}
 	if got, err := b.Instructions.Pending(e.s.Workspace, "alex"); err != nil || len(got) != 0 {
 		t.Fatal(got, err)
@@ -363,5 +372,34 @@ func TestOwnerControlsActiveWorkFromChat(t *testing.T) {
 	work.RunID = "resumed"
 	if prepare() != path || gitIn(t, path, "show", ":readme") != "pending change" {
 		t.Fatal("lost staged work")
+	}
+}
+
+func TestChatReportsPausedPullAuthorAndReviewWork(t *testing.T) {
+	e := newGitEntry(t)
+	inv := e.chat()
+	e.branch("paused", "file", "new")
+	author := e.s.Branvil.Agent("acme", "ben", "Ben", nil)
+	defer author.Close()
+	pull, err := author.CreatePull(t.Context(), gitRepo, branvil.NewPull{Title: "paused", Head: "paused", Base: "main"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	url := pull.Target.URL
+	memberFile(t, e.s.Workspace+"/.guildbotics/state/chat_state/local/alex/pending_events/general.json", `{"events":[
+ {"event_id":"original","message_id":"1","thread_id":"thread","occurred_at":"2026-05-01T00:00:01Z","author_id":"local-casey","text":"pause author and review"},
+ {"event_id":"b","message_id":"2","thread_id":"thread","occurred_at":"2026-05-01T00:00:02Z","author_id":"local-casey","text":"change"}]}`)
+	responseObject(t, e.operation(inv, "", "chat", "updates"))
+	for _, kind := range []string{"pull_request", "pull_request_review"} {
+		responseObject(t, e.operation(inv, "", "task", "pause", "--kind", kind, "--url", url, "--event-id", "original"))
+		var result protocol.MemberResult
+		if kind == "pull_request" {
+			result = e.operation(inv, "", "pr", "update", "--url", url, "--title", "change")
+		} else {
+			result = e.operation(inv, "change", "pr", "comment", "--url", url)
+		}
+		if result.ExitCode == 0 || !strings.Contains(result.Stderr, base.T("en", "cli.member.instruction_paused", "url", url)) {
+			t.Fatal(kind, result)
+		}
 	}
 }

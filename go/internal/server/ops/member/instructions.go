@@ -85,6 +85,13 @@ func (s *session) forward(owner, kind, url string, refusal error) error {
 	if action != "" {
 		return nil
 	}
+	paused, err := s.service.Boundary.Instructions.Paused(execution.Item(s.service.Workspace, owner, kind, url))
+	if err != nil {
+		return err
+	}
+	if paused {
+		return capability.Refusal("cli.member.instruction_paused", "url", url)
+	}
 	return capability.Refusal("cli.member.instruction_sent", "person", owner, "url", url)
 }
 

@@ -8,6 +8,7 @@ en:
   instruction_interactive: "Instruction saved for %{url}. No run started because the ticket is being handled interactively."
   instruction_human: "A human owns %{url}. The instruction was saved without starting a run. Explain this in the thread."
   owner_event: "Specify an owner event from this chat thread."
+  instruction_paused: "%{url} is paused. The instruction was saved and will be delivered when the owner resumes work. Explain this in the thread."
   instruction_sent: "Operation skipped. The original messages were recorded for %{person} on %{url}. The work will reply."
   work_busy: "%{person} has unfinished %{kind} work on %{url}. Report this to the requester."
   work_owner: "Only the assignee or pull request author may change %{url}."
