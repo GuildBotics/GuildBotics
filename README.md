@@ -17,6 +17,8 @@ GuildBotics includes a code host with repositories, pull requests, CI and ticket
 - An API key for OpenAI, Anthropic or Google Gemini, and an account for Codex, Claude Code or Grok Build.
 - Other machines (Windows, Linux or macOS) need only an OpenSSH client. Enable the OpenSSH server on Linux or Remote Login on macOS on the Hub.
 
+To send chat instructions to a member while work is in progress, we recommend at least **two slots in total** across machines that accept member runs, including the Hub if it accepts them. The work and the chat each use one slot. If you have only one such machine, set **Parallel jobs** to at least 2 under **Settings → CI**, provided it has enough CPU and memory. CI shares these slots, so allow an extra slot for each concurrent CI job.
+
 ## Getting Started
 
 On the Hub:
