@@ -1668,6 +1668,41 @@
     "content_required": false,
     "help": "React to a conversation comment, a review thread comment, or a review's body of the PR, by the id its read gave it."
   },
+  "task instruct": {
+    "options": [
+      {
+        "spelling": "--person",
+        "required": true
+      },
+      {
+        "spelling": "--issue-url",
+        "help": "Ticket URL. Specify this or --pr-url."
+      },
+      {
+        "spelling": "--pr-url",
+        "help": "Pull request URL."
+      },
+      {
+        "spelling": "--content-file",
+        "path": "content"
+      },
+      {
+        "spelling": "--content-stdin",
+        "flag": true
+      },
+      {
+        "spelling": "--format",
+        "default": "json",
+        "choices": [
+          "json",
+          "markdown"
+        ]
+      }
+    ],
+    "read_only": false,
+    "content_required": true,
+    "help": "Send instructions from an interactive session to the member’s ticket or pull request work."
+  },
   "task complete": {
     "options": [
       {

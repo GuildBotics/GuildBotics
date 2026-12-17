@@ -79,12 +79,12 @@ func Steer(ctx context.Context, runID, text string) bool {
 	}
 }
 
-func (t *turns) queuedInstruction() (*instruction, <-chan struct{}, error) {
+func (t *turns) queuedInstruction(box *inbox) (*instruction, <-chan struct{}, error) {
 	boundary := t.started.runner.Boundary
 	if boundary == nil {
 		return nil, nil, nil
 	}
-	batch, wake := boundary.NextInstruction(t.command.RunID)
+	batch, wake := boundary.NextInstruction(t.command.RunID, box.done)
 	if len(batch) == 0 {
 		return nil, wake, nil
 	}
@@ -100,7 +100,8 @@ func (t *turns) queuedInstruction() (*instruction, <-chan struct{}, error) {
 			s := t.started.setting
 			if err := s.AppendEvidence(observability.OpenRunStore(t.workspace), t.command.RunID, "instruction_delivered", execution.InstructionEvidence(batch)); err != nil {
 				s.Log.Warn("cannot record instruction delivery", "error", err)
-				delivered = false
+				// A failed write cannot undo provider acceptance. Only chat retries.
+				delivered = batch[0].Ack != nil
 			}
 		}
 		boundary.Instructions.Finish(key, batch, delivered)
@@ -122,7 +123,7 @@ func (t *turns) waitInstruction(ctx context.Context, grant string) (any, *host.C
 	timeout := time.NewTimer(240 * time.Second)
 	defer timeout.Stop()
 	for {
-		i, wake, err := t.queuedInstruction()
+		i, wake, err := t.queuedInstruction(b)
 		if err != nil {
 			return nil, t.fail("turn_invalid")
 		}
@@ -182,4 +183,57 @@ func (s Setting) AppendEvidence(store observability.RunStore, id, kind string, p
 			base.FormatRFC3339(s.now().UTC()), observability.NewRedactor(nil))
 		return err
 	})
+}
+
+// Offer uses the ordered chat queue but limits delivery to the current turn.
+func (r *Runner) Offer(ctx context.Context, root string, i execution.Instruction) (string, string, error) {
+	id := r.Boundary.WorkHolder(i.Work(root))
+	if id == "" {
+		return "", "", nil
+	}
+	value, ok := liveTurns.Load(id)
+	if !ok || ctx.Err() != nil {
+		return "busy", "", nil
+	}
+	t := value.(*turns)
+	t.mu.Lock()
+	box := t.instructions
+	t.mu.Unlock()
+	if box == nil {
+		return "busy", "", nil
+	}
+	q := &r.Boundary.Instructions
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	i.Expired = ctx.Done()
+	i.TurnDone = box.done
+	i.Ack = make(chan bool, 1)
+	if err := q.Enqueue(root, []execution.Instruction{i}, func([]execution.Instruction) error { return ctx.Err() }); err != nil {
+		if ctx.Err() != nil {
+			return "busy", "", nil
+		}
+		return "", "", err
+	}
+	confirmed := func(delivered bool) (string, string, error) {
+		if delivered {
+			return "injected", id, nil
+		}
+		return "busy", "", nil
+	}
+	select {
+	case delivered := <-i.Ack:
+		return confirmed(delivered)
+	case <-box.done:
+	case <-ctx.Done():
+	case <-t.ctx.Done():
+	}
+	if q.Withdraw(i) {
+		return confirmed(false)
+	}
+	select {
+	case delivered := <-i.Ack:
+		return confirmed(delivered)
+	default:
+		return "offered", id, nil
+	}
 }

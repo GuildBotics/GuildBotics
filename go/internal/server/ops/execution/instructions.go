@@ -10,8 +10,11 @@ import (
 	"guildbotics/go/internal/observability"
 )
 
-// Instruction is captured from the receiver queue, never from member arguments.
+// Instruction carries a chat event or an interactive member request.
 type Instruction struct {
+	Expired  <-chan struct{} `json:"-"`
+	TurnDone <-chan struct{} `json:"-"`
+	Ack      chan bool       `json:"-"`
 	// Local projection of the source run, never part of the guest input.
 	Closed     bool     `json:"-"`
 	SaveReport bool     `json:"-"`
@@ -167,7 +170,7 @@ func (q *Instructions) Pending(root, owner string) ([]Instruction, error) {
 	}
 	var out []Instruction
 	for _, i := range q.pending {
-		if i.Owner == owner && !q.sending[i.Work(root)] {
+		if i.Ack == nil && i.Owner == owner && !q.sending[i.Work(root)] {
 			out = append(out, i)
 		}
 	}
@@ -178,20 +181,14 @@ func (q *Instructions) Pending(root, owner string) ([]Instruction, error) {
 func (q *Instructions) Take(key WorkKey) []Instruction {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	return q.take(key, false)
-}
 
-func (q *Instructions) take(key WorkKey, single bool) []Instruction {
 	if q.sending[key] {
 		return nil
 	}
 	var batch []Instruction
 	for _, i := range q.pending {
-		if !i.Closed && i.Work(q.root) == key {
+		if !i.Closed && i.Work(q.root) == key && i.Ack == nil {
 			batch = append(batch, i)
-			if single {
-				break
-			}
 		}
 	}
 	if len(batch) > 0 {
@@ -207,6 +204,11 @@ func (q *Instructions) Finish(key WorkKey, batch []Instruction, delivered bool) 
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	delete(q.sending, key)
+	if len(batch) == 1 && batch[0].Ack != nil {
+		batch[0].Ack <- delivered
+		delete(q.seen, batch[0].Key())
+		return
+	}
 	if delivered {
 		q.pending = slices.DeleteFunc(q.pending, func(i Instruction) bool {
 			return slices.ContainsFunc(batch, func(row Instruction) bool { return i.Key() == row.Key() })
@@ -216,17 +218,30 @@ func (q *Instructions) Finish(key WorkKey, batch []Instruction, delivered bool) 
 
 // NextInstruction subscribes and checks the admitted run's claims atomically
 // with respect to newly queued messages. An offer lasts until ack or turn end.
-func (b *Boundary) NextInstruction(id string) ([]Instruction, <-chan struct{}) {
+func (b *Boundary) NextInstruction(id string, done <-chan struct{}) ([]Instruction, <-chan struct{}) {
 	q := &b.Instructions
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	if q.changed == nil {
 		q.changed = make(chan struct{})
 	}
-	for _, i := range q.pending {
+	for n, i := range q.pending {
+		select {
+		case <-i.Expired:
+			continue
+		default:
+		}
 		key := i.Work(q.root)
-		if !i.Closed && !q.sending[key] && b.Owns(id, key) {
-			return q.take(key, true), nil
+		if !i.Closed && (i.Ack == nil || i.TurnDone == done) && !q.sending[key] && b.Owns(id, key) {
+			if q.sending == nil {
+				q.sending = map[WorkKey]bool{}
+			}
+			q.sending[key] = true
+			// Taking a one-shot offer and withdrawing it are mutually exclusive.
+			if i.Ack != nil {
+				q.pending = slices.Delete(q.pending, n, n+1)
+			}
+			return []Instruction{i}, nil
 		}
 	}
 	return nil, q.changed
@@ -246,4 +261,22 @@ func (q *Instructions) UpdateNotice(i Instruction) {
 			return
 		}
 	}
+}
+
+func (b *Boundary) WorkHolder(key WorkKey) string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.work[key]
+}
+
+func (q *Instructions) Withdraw(i Instruction) bool {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	n := slices.IndexFunc(q.pending, func(row Instruction) bool { return row.Ack == i.Ack })
+	if n < 0 {
+		return false
+	}
+	q.pending = slices.Delete(q.pending, n, n+1)
+	delete(q.seen, i.Key())
+	return true
 }

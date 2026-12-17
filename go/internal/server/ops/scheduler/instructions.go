@@ -157,7 +157,7 @@ func (m *member) instructionTask(ctx context.Context, r *running, h branvil.RunH
 	if work.kind != i.Kind || work.subject != i.URL {
 		return nil, "owner", nil
 	}
-	return &selectedTask{task, work}, "", nil
+	return &selectedTask{Task: task, work: work}, "", nil
 }
 
 // Pending replies follow the work across checks waits, independently of
@@ -175,6 +175,9 @@ func (r *running) pendingReplies(record *observability.RunRecord) map[[2]string]
 				continue
 			}
 			for _, i := range batch {
+				if i.Service == "member" {
+					continue
+				}
 				i.Text, i.Parts = "", nil
 				threads[[2]string{i.Channel, i.Thread}] = i
 			}
@@ -209,4 +212,90 @@ func (r *running) replyInstructions(ctx context.Context, record *observability.R
 			r.opts.Setting.Log.Warn("cannot relay instruction result", "error", err)
 		}
 	}
+}
+
+type directInput struct {
+	input    execution.Instruction
+	admitted chan string
+	expired  <-chan struct{}
+	started  chan string
+}
+
+// Instruct returns when the admitted run has its input, before the guest finishes.
+func (s *Service) Instruct(ctx context.Context, root string, i execution.Instruction) (string, string, error) {
+	s.mu.Lock()
+	r := s.current
+	s.mu.Unlock()
+	if r == nil || r.opts.Setting.Workspace != root || !r.settings.Routine {
+		return "unavailable", "", nil
+	}
+	for _, m := range r.members {
+		if m.person != i.Owner || m.tickets == nil || !slices.Contains(m.routines, TicketCommand) {
+			continue
+		}
+		d := &directInput{input: i, admitted: make(chan string), expired: ctx.Done(), started: make(chan string, 1)}
+		type rejection struct {
+			reason string
+			err    error
+		}
+		refused := make(chan rejection, 1)
+		request := func(worker context.Context, available bool) {
+			if !available || ctx.Err() != nil {
+				refused <- rejection{"patrol_busy", nil}
+				return
+			}
+			if r.opts.Host != nil && !r.opts.Host.MemberRunsEnabled() || r.opts.Runner.Available(ctx, r.opts.Setting) != nil {
+				refused <- rejection{"unavailable", nil}
+				return
+			}
+			records, err := observability.OpenRunStore(root).MemberRecords(i.Owner)
+			if err != nil {
+				refused <- rejection{"", err}
+				return
+			}
+			task, reason, err := m.instructionTask(ctx, r, runhistory.Read(i.Owner, records), i)
+			if err != nil || task == nil {
+				refused <- rejection{reason, err}
+				return
+			}
+			if ctx.Err() != nil {
+				return
+			}
+			task.direct = d
+			m.submit(worker, "routine", func(ctx context.Context) outcome {
+				defer close(d.started)
+				_, refusal := m.runTicket(ctx, r, task, "routine", wallTime(s.now().Local()), protocol.RunRequest{Command: TicketCommand, Person: &m.person})
+				return m.disposition(ctx, r, TicketCommand, refusal)
+			}, nil)
+		}
+		select {
+		case m.requests <- request:
+		case <-r.done:
+			return "unavailable", "", nil
+		case <-time.After(time.Second):
+			return "patrol_busy", "", nil
+		case <-ctx.Done():
+			return "patrol_busy", "", nil
+		}
+		select {
+		case res := <-refused:
+			return res.reason, "", res.err
+		case id := <-d.admitted:
+			// The run now owns the input, even if recording it takes longer than the request.
+			select {
+			case started := <-d.started:
+				if started == "" {
+					return "held", "", nil
+				}
+				return "started", id, nil
+			case <-ctx.Done():
+				return "offered", id, nil
+			}
+		case <-d.started:
+			return "held", "", nil
+		case <-ctx.Done():
+			return "patrol_busy", "", nil
+		}
+	}
+	return "unavailable", "", nil
 }

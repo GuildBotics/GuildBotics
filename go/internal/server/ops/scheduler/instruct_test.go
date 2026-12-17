@@ -1,0 +1,113 @@
+package scheduler
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"guildbotics/go/internal/base"
+	"guildbotics/go/internal/branvil/branviltest"
+	"guildbotics/go/internal/config/configtest"
+	"guildbotics/go/internal/environment"
+	"guildbotics/go/internal/environment/envtest"
+	"guildbotics/go/internal/environment/host"
+	"guildbotics/go/internal/protocol"
+	"guildbotics/go/internal/server/ops/execution"
+	memberops "guildbotics/go/internal/server/ops/member"
+	"guildbotics/go/internal/wire"
+)
+
+func TestInstructFromMember(t *testing.T) {
+	w := branviltest.NewWorld(t, nil)
+	f := newPatrolFixture(t, w)
+	s := f.run.opts.Setting
+	if err := w.Service.App.RegisterExecutionRoot(s.Workspace, branviltest.WS); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(s.Workspace, ".guildbotics/config/team/project.yml"), []byte("name: Fixture\nlanguage: en\nservices:\n  ticket_service: {name: branvil}\n  code_hosting_service: {name: branvil}\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	b := new(execution.Boundary)
+	f.run.opts.Runner.Boundary = b
+	scheduler := New(b, s.Now)
+	scheduler.current = f.run
+	f.run.members = []*member{f.member}
+	f.member.requests = make(chan func(context.Context, bool))
+	service := memberops.Service{Workspace: s.Workspace, IdentityRoot: s.IdentityRoot, Data: s.Data, MachineName: "test", Keychain: configtest.UntouchableKeychain(t), Branvil: w.Service.App, Now: s.Now, Recorder: s.Recorder, Boundary: b, Offer: f.run.opts.Runner.Offer, Instruct: scheduler.Instruct}
+	const original = "  今回は返信だけ\n順番を維持\n"
+	issue := func(url string) protocol.MemberResult {
+		return service.Execute(t.Context(), protocol.MemberRequest{Arguments: []string{"task", "instruct", "--person", patrolPerson, "--issue-url", url, "--content-stdin"}, Stdin: original}, false, nil, nil).Result
+	}
+	send := func(url string, available bool) map[string]any {
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			select {
+			case request := <-f.member.requests:
+				request(t.Context(), available)
+			case <-t.Context().Done():
+			}
+		}()
+		res := issue(url)
+		var got map[string]any
+		if res.ExitCode != 0 || base.DecodeJSON([]byte(res.Stdout), &got) != nil {
+			t.Fatal(res.Stderr, res.Stdout)
+		}
+		<-done
+		return got
+	}
+	held := w.Want(201, "POST", w.RepoPath()+"/tickets", w.Owner, map[string]any{"title": "later", "assignee": patrolPerson, "lane": "new"}).S("url")
+	if got := send(held, true); got["status"] != "not_started" || got["reason"] != "lane" || len(f.records()) != 0 {
+		t.Fatal(got)
+	}
+	url := f.ticket("change").S("url")
+	// A worker still selecting other work must not be reported as a busy turn.
+	if res := issue(url); res.ExitCode != 0 || !strings.Contains(res.Stdout, "patrol_busy") {
+		t.Fatal(res)
+	}
+	if got := send(url, false); got["reason"] != "patrol_busy" || len(f.records()) != 0 {
+		t.Fatal(got)
+	}
+	w.PushChange("multiple", "file", "change")
+	pull := w.OpenPull("multiple", []any{map[string]any{"url": held, "closes": false}, map[string]any{"url": f.ticket("another").S("url"), "closes": false}}).S("url")
+	res := service.Execute(t.Context(), protocol.MemberRequest{Arguments: []string{"task", "instruct", "--person", patrolPerson, "--pr-url", pull, "--content-stdin"}, Stdin: original}, false, nil, nil).Result
+	if res.ExitCode == 0 || !strings.Contains(res.Stderr, pull) {
+		t.Fatal(res.Stderr, res.Stdout)
+	}
+	var run string
+	f.run.opts.Runner.Guest = func(context.Context) (environment.Guest, error) {
+		return envtest.Guest(func(ctx context.Context, entry environment.Entry) (wire.CommandReplyJson, error) {
+			req, err := envtest.Request(entry)
+			if err != nil {
+				return wire.CommandReplyJson{}, err
+			}
+			if req.Name != TicketCommand {
+				return wire.CommandReplyJson{}, nil
+			}
+			var batch []execution.Instruction
+			if req.Invocation == nil || base.DecodeJSON(req.Invocation.Payload["chat_instructions"], &batch) != nil || len(batch) != 1 || batch[0].Text != original || batch[0].Service != "member" {
+				t.Errorf("input %v", batch)
+			}
+			run = req.Invocation.RunID
+			inv := &host.Invocation{PersonID: patrolPerson, RunID: run, WorkKind: "ticket", WorkIdentity: url}
+			call := func(body string, args ...string) protocol.MemberResult {
+				return service.Execute(ctx, protocol.MemberRequest{Arguments: append(args, "--person", patrolPerson, "--content-stdin"), Stdin: body}, false, nil, inv).Result
+			}
+			if r := call("done", "task", "complete", "--status", "done"); r.ExitCode == 0 || !strings.Contains(r.Stderr, url) {
+				t.Errorf("missing reply guard: %v", r)
+			}
+			if r := call("返信だけにします", "ticket", "comment", "--url", url); r.ExitCode != 0 {
+				t.Error(r.Stderr)
+			}
+			if r := call("done", "task", "complete", "--status", "done"); r.ExitCode != 0 {
+				t.Error(r.Stderr)
+			}
+			return wire.CommandReplyJson{}, nil
+		}), nil
+	}
+	if got := send(url, true); got["status"] != "started" || got["url"] != url || got["run_id"] != run || run == "" {
+		t.Fatal(got)
+	}
+}

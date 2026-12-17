@@ -11,6 +11,7 @@ import (
 	"guildbotics/go/internal/config"
 	capability "guildbotics/go/internal/member"
 	"guildbotics/go/internal/observability"
+	"guildbotics/go/internal/server/ops/execution"
 	"guildbotics/go/internal/server/runhistory"
 	"guildbotics/go/internal/workspace"
 )
@@ -136,6 +137,28 @@ func (s *session) control() (answer, error) {
 	}
 	if p.Name == "task status" {
 		return plain(s.completionStatus(record))
+	}
+	// Only a comment on the requested item after delivery answers the request.
+	pending := map[string]bool{}
+	for _, item := range record.ProviderEvidence {
+		kind, payload := evidence(item)
+		switch kind {
+		case "instruction_delivered":
+			batch, err := execution.ReadInstructions(asObject(item)["payload"])
+			if err != nil {
+				return answer{}, err
+			}
+			for _, i := range batch {
+				if i.Service == "member" {
+					pending[i.URL] = true
+				}
+			}
+		case "issue_comment", "pr_comment":
+			delete(pending, textAt(objectAt(payload, "target"), "url"))
+		}
+	}
+	for url := range pending {
+		return answer{}, capability.Refusal("cli.member.instruct_reply", "url", url)
 	}
 	status := observability.Completion(p.Text("status"))
 	if p.Name == "checks await" {
