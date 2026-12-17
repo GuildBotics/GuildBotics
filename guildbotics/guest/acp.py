@@ -244,10 +244,8 @@ class AcpAdapterBase(JsonRpcAdapter):
             )
 
             async def deliver(text: str) -> bool:
-                return (
-                    not response.done()
-                    and not prompt_task.done()
-                    and await self._interject(session_id, text)
+                return not prompt_task.done() and await self._interject(
+                    session_id, text, response
                 )
 
             assert self._environment is not None
@@ -309,7 +307,9 @@ class AcpAdapterBase(JsonRpcAdapter):
             )
 
     @abstractmethod
-    async def _interject(self, session_id: str, text: str) -> bool:
+    async def _interject(
+        self, session_id: str, text: str, prompt_response: asyncio.Future[Any]
+    ) -> bool:
         """Send an instruction while the ACP prompt is outstanding."""
 
     async def _end_cancelled_prompt(

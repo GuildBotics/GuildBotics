@@ -1090,3 +1090,27 @@ async def test_grok_interjects_during_the_prompt(
     assert params["sessionId"] == SESSION and params["text"] == "change"
     assert params["interjectionId"] and params["interjectionId"] != "offer"
     assert host.deliveries() == [("offer", accepted)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("queued_first", [False, True])
+async def test_grok_delivery_follows_wire_order_in_one_write(
+    guest, host, tmp_path, queued_first
+):
+    log = tmp_path / "grok.log"
+    host.instruct("change")
+    method = "_x.ai/interject"
+    queued = {"reply_to": method, "result": {"status": "queued"}}
+    end = {"reply_to": "session/prompt", "result": {"stopReason": "end_turn"}}
+    replies = [queued, end] if queued_first else [end, queued]
+    tool = grok(
+        log,
+        answers={method: {"silent": True}},
+        after={
+            "session/prompt": [],
+            method: [{"together": [chunk("done"), *replies]}],
+        },
+    )
+    reply = await run_turn(guest, host, tool)
+    assert reply.text_output == "done"
+    assert host.deliveries() == [("offer", queued_first)]

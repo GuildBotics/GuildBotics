@@ -12,6 +12,7 @@ Only the xAI-specific half lives here; the protocol itself is in
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 from uuid import uuid4
 
@@ -85,7 +86,9 @@ class GrokAcpAdapter(AcpAdapterBase):
         self._confirmed_model = ""
         self._turn_effort = ""
 
-    async def _interject(self, session_id: str, text: str) -> bool:
+    async def _interject(
+        self, session_id: str, text: str, prompt_response: asyncio.Future[Any]
+    ) -> bool:
         reply = await self._transport.request(
             "_x.ai/interject",
             {
@@ -93,6 +96,7 @@ class GrokAcpAdapter(AcpAdapterBase):
                 "interjectionId": str(uuid4()),
                 "text": text,
             },
+            until=prompt_response,
         )
         return as_dict(reply).get("status") == "queued"
 
