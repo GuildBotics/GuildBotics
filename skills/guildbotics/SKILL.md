@@ -44,8 +44,8 @@ The user's currently open repository is the shared pair-programming workspace.
 
 ## Checks in the interactive session
 
-- Keep checks requiring Hub records, production data or owner operations in the interactive ticket. Use the owner machine's `guildbotics diagnostics` for records outside member access. Find runs with `traces`, inspect them with `trace <id>` or `system`, and save artifacts with `file <id> <path> --output <file>`.
-- Use `decisions --person <id> --source <source> --route <route> --since <RFC3339> --until <RFC3339>` with the filters you need. Use the original trigger source to exclude manual replays. Save cases with `decisions export --evaluation-id <id> --output <file>`, repeating the ID option as needed. Pass files directly to replay or analysis. Report only results on tickets and PRs.
+- Keep checks requiring Hub records, production data or owner operations in the interactive ticket. Use the owner machine's `guildbotics diagnostics` for records outside member access. Run `guildbotics help diagnostics <subcommand>` for arguments and output paths. Find runs with `traces`, inspect them with `trace <id>` or `system`, and save run artifacts with `file`.
+- Filter `guildbotics diagnostics decisions` by member, route, source and time range. Select the original trigger source to exclude manual replays. Use `guildbotics help diagnostics decisions export` to check how to supply one or more evaluation IDs and save the cases to a file. Pass files directly to replay or analysis. Report only results on tickets and PRs.
 - Wait for delegated work by reading its run records yourself. When a member marks a ticket started here as asking for such a check, perform it in this session and return the result through `member task instruct` or a comment on the ticket.
 
 ## Reviewing a pull request
