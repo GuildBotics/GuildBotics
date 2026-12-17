@@ -12,6 +12,7 @@ import (
 
 // Instruction carries a chat event or an interactive member request.
 type Instruction struct {
+	Expired  <-chan struct{} `json:"-"`
 	TurnDone <-chan struct{} `json:"-"`
 	Ack      chan bool       `json:"-"`
 	// Local projection of the source run, never part of the guest input.
@@ -205,7 +206,8 @@ func (q *Instructions) Finish(key WorkKey, batch []Instruction, delivered bool) 
 	delete(q.sending, key)
 	if len(batch) == 1 && batch[0].Ack != nil {
 		batch[0].Ack <- delivered
-		delivered = true // An interactive offer never carries over to another turn.
+		delete(q.seen, batch[0].Key())
+		return
 	}
 	if delivered {
 		q.pending = slices.DeleteFunc(q.pending, func(i Instruction) bool {
@@ -223,13 +225,22 @@ func (b *Boundary) NextInstruction(id string, done <-chan struct{}) ([]Instructi
 	if q.changed == nil {
 		q.changed = make(chan struct{})
 	}
-	for _, i := range q.pending {
+	for n, i := range q.pending {
+		select {
+		case <-i.Expired:
+			continue
+		default:
+		}
 		key := i.Work(q.root)
 		if !i.Closed && (i.Ack == nil || i.TurnDone == done) && !q.sending[key] && b.Owns(id, key) {
 			if q.sending == nil {
 				q.sending = map[WorkKey]bool{}
 			}
 			q.sending[key] = true
+			// Taking a one-shot offer and withdrawing it are mutually exclusive.
+			if i.Ack != nil {
+				q.pending = slices.Delete(q.pending, n, n+1)
+			}
 			return []Instruction{i}, nil
 		}
 	}
@@ -258,9 +269,14 @@ func (b *Boundary) WorkHolder(key WorkKey) string {
 	return b.work[key]
 }
 
-func (q *Instructions) Withdraw(i Instruction) {
+func (q *Instructions) Withdraw(i Instruction) bool {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	q.pending = slices.DeleteFunc(q.pending, func(row Instruction) bool { return row.Ack == i.Ack })
+	n := slices.IndexFunc(q.pending, func(row Instruction) bool { return row.Ack == i.Ack })
+	if n < 0 {
+		return false
+	}
+	q.pending = slices.Delete(q.pending, n, n+1)
 	delete(q.seen, i.Key())
+	return true
 }

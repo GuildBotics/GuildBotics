@@ -109,6 +109,13 @@ func (m *member) runTicket(ctx context.Context, r *running, selection *selectedT
 		})
 	}
 	before := func(ctx context.Context) error {
+		if d := selection.direct; d != nil {
+			select {
+			case d.admitted <- invocation.RunID:
+			case <-d.expired:
+				return context.Canceled
+			}
+		}
 		if kind != "ticket_mention" && task.Status == "ready" && task.ID != "" {
 			if _, err := m.tickets.MoveTicket(ctx, task.URL, "in_progress"); err != nil {
 				return err

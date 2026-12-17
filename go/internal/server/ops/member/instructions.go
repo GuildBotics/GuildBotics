@@ -1,6 +1,7 @@
 package member
 
 import (
+	"context"
 	"crypto/rand"
 	"slices"
 	"strings"
@@ -120,9 +121,15 @@ func (s *session) instruct() (answer, error) {
 	}
 	id := rand.Text()
 	i := execution.Instruction{Owner: person, Kind: kind, URL: url, Receiver: person, Service: "member", Event: id, Position: integrations.MessagePosition(s.service.Now(), id), Text: s.mask.Local(*s.body).(string)}
-	status, run, err := s.service.Offer(s.ctx, s.service.Workspace, i)
+	requestCtx := s.ctx
+	if !s.service.InstructionDeadline.IsZero() {
+		var cancel context.CancelFunc
+		requestCtx, cancel = context.WithDeadline(s.ctx, s.service.InstructionDeadline)
+		defer cancel()
+	}
+	status, run, err := s.service.Offer(requestCtx, s.service.Workspace, i)
 	if status == "" && err == nil {
-		status, run, err = s.service.Instruct(s.ctx, s.service.Workspace, i)
+		status, run, err = s.service.Instruct(requestCtx, s.service.Workspace, i)
 	}
 	if err != nil {
 		return answer{}, err

@@ -37,17 +37,20 @@ func TestInstructFromMember(t *testing.T) {
 	f.member.requests = make(chan func(context.Context, bool))
 	service := memberops.Service{Workspace: s.Workspace, IdentityRoot: s.IdentityRoot, Data: s.Data, MachineName: "test", Keychain: configtest.UntouchableKeychain(t), Branvil: w.Service.App, Now: s.Now, Recorder: s.Recorder, Boundary: b, Offer: f.run.opts.Runner.Offer, Instruct: scheduler.Instruct}
 	const original = "  今回は返信だけ\n順番を維持\n"
-	send := func(url string) map[string]any {
+	issue := func(url string) protocol.MemberResult {
+		return service.Execute(t.Context(), protocol.MemberRequest{Arguments: []string{"task", "instruct", "--person", patrolPerson, "--issue-url", url, "--content-stdin"}, Stdin: original}, false, nil, nil).Result
+	}
+	send := func(url string, available bool) map[string]any {
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
 			select {
 			case request := <-f.member.requests:
-				request(t.Context(), true)
+				request(t.Context(), available)
 			case <-t.Context().Done():
 			}
 		}()
-		res := service.Execute(t.Context(), protocol.MemberRequest{Arguments: []string{"task", "instruct", "--person", patrolPerson, "--issue-url", url, "--content-stdin"}, Stdin: original}, false, nil, nil).Result
+		res := issue(url)
 		var got map[string]any
 		if res.ExitCode != 0 || base.DecodeJSON([]byte(res.Stdout), &got) != nil {
 			t.Fatal(res.Stderr, res.Stdout)
@@ -56,10 +59,17 @@ func TestInstructFromMember(t *testing.T) {
 		return got
 	}
 	held := w.Want(201, "POST", w.RepoPath()+"/tickets", w.Owner, map[string]any{"title": "later", "assignee": patrolPerson, "lane": "new"}).S("url")
-	if got := send(held); got["status"] != "not_started" || got["reason"] != "lane" || len(f.records()) != 0 {
+	if got := send(held, true); got["status"] != "not_started" || got["reason"] != "lane" || len(f.records()) != 0 {
 		t.Fatal(got)
 	}
 	url := f.ticket("change").S("url")
+	// A worker still selecting other work must not be reported as a busy turn.
+	if res := issue(url); res.ExitCode != 0 || !strings.Contains(res.Stdout, "patrol_busy") {
+		t.Fatal(res)
+	}
+	if got := send(url, false); got["reason"] != "patrol_busy" || len(f.records()) != 0 {
+		t.Fatal(got)
+	}
 	w.PushChange("multiple", "file", "change")
 	pull := w.OpenPull("multiple", []any{map[string]any{"url": held, "closes": false}, map[string]any{"url": f.ticket("another").S("url"), "closes": false}}).S("url")
 	res := service.Execute(t.Context(), protocol.MemberRequest{Arguments: []string{"task", "instruct", "--person", patrolPerson, "--pr-url", pull, "--content-stdin"}, Stdin: original}, false, nil, nil).Result
@@ -97,7 +107,7 @@ func TestInstructFromMember(t *testing.T) {
 			return wire.CommandReplyJson{}, nil
 		}), nil
 	}
-	if got := send(url); got["status"] != "started" || got["url"] != url || got["run_id"] != run || run == "" {
+	if got := send(url, true); got["status"] != "started" || got["url"] != url || got["run_id"] != run || run == "" {
 		t.Fatal(got)
 	}
 }

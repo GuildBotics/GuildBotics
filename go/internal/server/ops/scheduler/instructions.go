@@ -215,8 +215,10 @@ func (r *running) replyInstructions(ctx context.Context, record *observability.R
 }
 
 type directInput struct {
-	input   execution.Instruction
-	started chan string
+	input    execution.Instruction
+	admitted chan string
+	expired  <-chan struct{}
+	started  chan string
 }
 
 // Instruct returns when the admitted run has its input, before the guest finishes.
@@ -231,14 +233,18 @@ func (s *Service) Instruct(ctx context.Context, root string, i execution.Instruc
 		if m.person != i.Owner || m.tickets == nil || !slices.Contains(m.routines, TicketCommand) {
 			continue
 		}
-		d := &directInput{i, make(chan string, 1)}
+		d := &directInput{input: i, admitted: make(chan string), expired: ctx.Done(), started: make(chan string, 1)}
 		type rejection struct {
 			reason string
 			err    error
 		}
 		refused := make(chan rejection, 1)
 		request := func(worker context.Context, available bool) {
-			if !available || ctx.Err() != nil || r.opts.Host != nil && !r.opts.Host.MemberRunsEnabled() || r.opts.Runner.Available(ctx, r.opts.Setting) != nil {
+			if !available || ctx.Err() != nil {
+				refused <- rejection{"patrol_busy", nil}
+				return
+			}
+			if r.opts.Host != nil && !r.opts.Host.MemberRunsEnabled() || r.opts.Runner.Available(ctx, r.opts.Setting) != nil {
 				refused <- rejection{"unavailable", nil}
 				return
 			}
@@ -250,6 +256,9 @@ func (s *Service) Instruct(ctx context.Context, root string, i execution.Instruc
 			task, reason, err := m.instructionTask(ctx, r, runhistory.Read(i.Owner, records), i)
 			if err != nil || task == nil {
 				refused <- rejection{reason, err}
+				return
+			}
+			if ctx.Err() != nil {
 				return
 			}
 			task.direct = d
@@ -264,20 +273,28 @@ func (s *Service) Instruct(ctx context.Context, root string, i execution.Instruc
 		case <-r.done:
 			return "unavailable", "", nil
 		case <-time.After(time.Second):
-			return "busy", "", nil
+			return "patrol_busy", "", nil
 		case <-ctx.Done():
-			return "", "", ctx.Err()
+			return "patrol_busy", "", nil
 		}
 		select {
 		case res := <-refused:
 			return res.reason, "", res.err
-		case id := <-d.started:
-			if id == "" {
-				return "held", "", nil
+		case id := <-d.admitted:
+			// The run now owns the input, even if recording it takes longer than the request.
+			select {
+			case started := <-d.started:
+				if started == "" {
+					return "held", "", nil
+				}
+				return "started", id, nil
+			case <-ctx.Done():
+				return "offered", id, nil
 			}
-			return "started", id, nil
+		case <-d.started:
+			return "held", "", nil
 		case <-ctx.Done():
-			return "", "", ctx.Err()
+			return "patrol_busy", "", nil
 		}
 	}
 	return "unavailable", "", nil

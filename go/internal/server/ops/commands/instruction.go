@@ -100,7 +100,8 @@ func (t *turns) queuedInstruction(box *inbox) (*instruction, <-chan struct{}, er
 			s := t.started.setting
 			if err := s.AppendEvidence(observability.OpenRunStore(t.workspace), t.command.RunID, "instruction_delivered", execution.InstructionEvidence(batch)); err != nil {
 				s.Log.Warn("cannot record instruction delivery", "error", err)
-				delivered = false
+				// A failed write cannot undo provider acceptance. Only chat retries.
+				delivered = batch[0].Ack != nil
 			}
 		}
 		boundary.Instructions.Finish(key, batch, delivered)
@@ -190,43 +191,49 @@ func (r *Runner) Offer(ctx context.Context, root string, i execution.Instruction
 	if id == "" {
 		return "", "", nil
 	}
-	ok, err := offer(ctx, root, id, i)
-	if ok {
-		return "injected", id, nil
-	}
-	return "busy", "", err
-}
-
-func offer(ctx context.Context, root, id string, i execution.Instruction) (bool, error) {
 	value, ok := liveTurns.Load(id)
-	if !ok {
-		return false, nil
+	if !ok || ctx.Err() != nil {
+		return "busy", "", nil
 	}
 	t := value.(*turns)
 	t.mu.Lock()
 	box := t.instructions
 	t.mu.Unlock()
 	if box == nil {
-		return false, nil
+		return "busy", "", nil
 	}
-	q := &t.started.runner.Boundary.Instructions
+	q := &r.Boundary.Instructions
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	i.Expired = ctx.Done()
 	i.TurnDone = box.done
 	i.Ack = make(chan bool, 1)
-	if err := q.Enqueue(root, []execution.Instruction{i}, func([]execution.Instruction) error { return nil }); err != nil {
-		return false, err
+	if err := q.Enqueue(root, []execution.Instruction{i}, func([]execution.Instruction) error { return ctx.Err() }); err != nil {
+		if ctx.Err() != nil {
+			return "busy", "", nil
+		}
+		return "", "", err
 	}
-	defer q.Withdraw(i)
+	confirmed := func(delivered bool) (string, string, error) {
+		if delivered {
+			return "injected", id, nil
+		}
+		return "busy", "", nil
+	}
 	select {
 	case delivered := <-i.Ack:
-		return delivered, nil
+		return confirmed(delivered)
 	case <-box.done:
 	case <-ctx.Done():
 	case <-t.ctx.Done():
 	}
+	if q.Withdraw(i) {
+		return confirmed(false)
+	}
 	select {
 	case delivered := <-i.Ack:
-		return delivered, nil
+		return confirmed(delivered)
 	default:
-		return false, nil
+		return "offered", id, nil
 	}
 }

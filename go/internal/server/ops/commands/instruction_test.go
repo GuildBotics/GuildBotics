@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -171,22 +172,67 @@ func TestSteerThroughRunnerWindow(t *testing.T) {
 		}
 	}
 	service := memberops.Service{Workspace: root, IdentityRoot: identity, Data: t.TempDir(), MachineName: "test", Keychain: configtest.UntouchableKeychain(t), Branvil: w.Service.App, Recorder: recorder, Boundary: boundary, Offer: started.runner.Offer}
-	const original = "変更を止めてください"
-	result := make(chan protocol.MemberResult, 1)
-	go func() {
-		result <- service.Execute(ctx, protocol.MemberRequest{Arguments: []string{"task", "instruct", "--person", "mira", "--issue-url", url, "--content-stdin"}, Stdin: original}, false, nil, nil).Result
-	}()
-	msg := call(ctx, "wait_instruction", grant)
-	if msg.code != 200 || !strings.Contains(msg.result.Text, original) {
-		t.Fatal(msg.code, msg.result.Text)
+	send := func(ctx context.Context, body string) protocol.MemberResult {
+		return service.Execute(ctx, protocol.MemberRequest{Arguments: []string{"task", "instruct", "--person", "mira", "--issue-url", url, "--content-stdin"}, Stdin: body}, false, nil, nil).Result
 	}
-	if ack := call(ctx, "instruction_ack", fmt.Sprintf(`{"turn_grant":%q,"id":%q,"delivered":true}`, begin.result.Grant, msg.result.ID)); ack.code != 200 {
-		t.Fatal(ack)
+	check := func(res protocol.MemberResult, status, id string) {
+		t.Helper()
+		var got map[string]any
+		if res.ExitCode != 0 || base.DecodeJSON([]byte(res.Stdout), &got) != nil || got["status"] != status || got["run_id"] != id || got["url"] != url {
+			t.Fatal(res.Stderr, res.Stdout)
+		}
 	}
-	res := <-result
-	var got map[string]any
-	if res.ExitCode != 0 || base.DecodeJSON([]byte(res.Stdout), &got) != nil || got["status"] != "injected" || got["run_id"] != run || got["url"] != url {
-		t.Fatal(res.Stderr, res.Stdout)
+	// With no waiter an expired request must not reach the next poll.
+	service.InstructionDeadline = time.Now().Add(50 * time.Millisecond)
+	check(send(ctx, "withdraw me"), "not_started", "")
+	service.InstructionDeadline = time.Time{}
+	for _, want := range []string{"offered", "not_started", "injected"} {
+		original := "変更を止めてください " + want
+		attempt, stop := context.WithCancel(ctx)
+		result := make(chan protocol.MemberResult, 1)
+		go func() { result <- send(attempt, original) }()
+		msg := call(ctx, "wait_instruction", grant)
+		if msg.code != 200 || !strings.Contains(msg.result.Text, original) {
+			stop()
+			t.Fatal(msg.code, msg.result.Text)
+		}
+		if want == "offered" {
+			stop()
+			check(<-result, want, run)
+		}
+		ack := call(ctx, "instruction_ack", fmt.Sprintf(`{"turn_grant":%q,"id":%q,"delivered":%t}`, begin.result.Grant, msg.result.ID, want != "not_started"))
+		if want == "not_started" {
+			check(<-result, want, "")
+		} else if want == "injected" {
+			check(<-result, want, run)
+		}
+		stop()
+		if ack.code != 200 {
+			t.Fatal(ack)
+		}
+	}
+	record, err := store.Read(run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var direct []string
+	for _, v := range record.ProviderEvidence {
+		e, _ := v.(map[string]any)
+		if e["type"] != "instruction_delivered" {
+			continue
+		}
+		rows, err := execution.ReadInstructions(e["payload"])
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, i := range rows {
+			if i.Service == "member" {
+				direct = append(direct, i.Text)
+			}
+		}
+	}
+	if !slices.Equal(direct, []string{"変更を止めてください offered", "変更を止めてください injected"}) {
+		t.Fatal(direct)
 	}
 	var restored execution.Instructions
 	if pending, err := restored.Pending(root, "mira"); err != nil || len(pending) != 0 {

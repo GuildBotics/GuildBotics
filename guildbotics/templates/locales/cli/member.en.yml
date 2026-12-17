@@ -3,6 +3,8 @@ en:
   instruct_target: "Specify either --issue-url or --pr-url."
   instruct_started: "Started a run."
   instruct_injected: "Delivered to the active turn."
+  instruct_patrol_busy: "Patrol is busy. Wait a moment and try again."
+  instruct_offered: "Delivery is in progress. Check the work item for a reply before resending."
   instruct_busy: "The active work could not accept the instruction."
   instruct_unavailable: "Patrol is stopped or unavailable for this member."
   instruct_held: "Patrol cannot select this work."

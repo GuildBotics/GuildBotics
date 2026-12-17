@@ -3,6 +3,8 @@ ja:
   instruct_target: "--issue-url か --pr-url のどちらかを指定してください。"
   instruct_started: "run を開始しました。"
   instruct_injected: "実行中のターンに差し込みました。"
+  instruct_patrol_busy: "巡回がほかの処理中です。少し待ってから再送してください。"
+  instruct_offered: "指示を送信中です。受領確認が取れていないため、再送せずに作業先のコメントを確認してください。"
   instruct_busy: "実行中の作業が指示を受領できませんでした。"
   instruct_unavailable: "巡回が停止中か、このメンバーの巡回を利用できません。"
   instruct_held: "巡回の選択条件を満たしていません。"

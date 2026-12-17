@@ -26,6 +26,7 @@ import (
 const Timeout = 300 * time.Second
 
 type Service struct {
+	InstructionDeadline                        time.Time
 	Offer, Instruct                            func(context.Context, string, execution.Instruction) (string, string, error)
 	Boundary                                   *execution.Boundary
 	Workspace, IdentityRoot, Data, MachineName string
