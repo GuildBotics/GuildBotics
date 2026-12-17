@@ -359,7 +359,7 @@ func (s *Started) Run(ctx context.Context) (Ran, *Refusal) {
 	switch {
 	case errors.Is(err, execution.ErrDuplicate):
 		return Ran{}, refused(409, "execution_duplicate")
-	case errors.Is(err, execution.ErrDraining):
+	case errors.Is(err, execution.ErrDraining), errors.Is(err, execution.ErrPaused):
 		return Ran{}, refused(409, "execution_deferred")
 	case err != nil:
 		if busy, ok := errors.AsType[*execution.WorkBusy](err); ok {

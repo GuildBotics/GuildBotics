@@ -74,6 +74,7 @@ A publication command rejects unchecked input, newly arrived messages, or unavai
 </before_publication>
 
 <instructions>
+- For an explicit owner request to pause or resume work, verify the target and author. After chat updates and before other actions run `guildbotics member task pause --person {person_id} --kind ticket --url <URL> --event-id <event_id>`. Replace pause with resume to continue. Use pull_request for author work or pull_request_review for your review. Clarify ambiguous targets in the thread. Skip checkout and edits. Confirm that the pause was recorded. A running turn sees it at the next model call. Leave the resume result to the work. Additional instructions alone do not resume paused work.
 1. Read the thread context according to `guildbotics_thread_context`. Run `guildbotics member chat inspect thread --person {person_id} --channel-id {channel_id} --thread-id {thread_id}` only in `inspect_required` mode.
 2. If `inspect thread` fails in `inspect_required` mode, do not post or react in the chat. Write a safe summary and complete the run with status `blocked`.
 3. Use the thread permalink when it can be built, otherwise `{thread_id}`, as this run's memory source key.

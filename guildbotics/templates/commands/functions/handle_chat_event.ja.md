@@ -74,6 +74,7 @@ GuildBotics は、この prompt の前に `guildbotics_thread_context` を付加
 </before_publication>
 
 <instructions>
+- オーナーから一時停止・再開の明示的な依頼があれば、対象と発言者を確認し、chat updates の確認後、ほかの操作より先に `guildbotics member task pause --person {person_id} --kind ticket --url <URL> --event-id <event_id>` を使ってください。再開は pause を resume に替えます。PR 作者の作業は pull_request、自分のレビューは pull_request_review を kind に指定します。対象が曖昧ならスレッドで確認します。作業の checkout や更新は行わず、停止を記録したことを返信してください。実行中の処理は次のモデル呼び出しで止まります。再開後の結果は作業側が返信します。停止中の追加指示だけでは再開しません。
 1. `guildbotics_thread_context` の mode に従って thread 文脈を読み、`inspect_required` の場合だけ `guildbotics member chat inspect thread --person {person_id} --channel-id {channel_id} --thread-id {thread_id}` を実行してください。
 2. `inspect_required` で `inspect thread` が失敗した場合はチャットへ投稿・reaction せず、safe summary を書いて status `blocked` で complete してください。
 3. この run の memory source key は、組み立て可能なら thread permalink、そうでなければ `{thread_id}` です。

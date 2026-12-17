@@ -303,3 +303,65 @@ func TestChatForwardsOnlyHumanEventsAndCanStillChangeFreeTicket(t *testing.T) {
 		t.Fatal(rows, err)
 	}
 }
+
+func TestOwnerControlsActiveWorkFromChat(t *testing.T) {
+	e := newGitEntry(t)
+	inv := e.chat()
+	url := e.assigned("pause")
+	b := e.s.Boundary
+	key := execution.Item(e.s.Workspace, "alex", "ticket", url)
+	b.Claim("working", key)
+	work := &host.Invocation{PersonID: "alex", WorkKind: "ticket", WorkIdentity: url, RunID: "working", Repair: true}
+	processes, stop := e.vm.serve(t)
+	defer stop()
+	work.Cwd = e.clones
+	prepare := func() string {
+		return repoPath(t, e.s.Guest(t.Context(), []string{"git", "prepare", "--person", "alex", "--issue-url", url}, "", *work, processes))
+	}
+	path := prepare()
+	stage(t, path, "pending change")
+	responseObject(t, e.operation(work, "started", "ticket", "comment", "--url", url))
+	queue := e.s.Workspace + "/.guildbotics/state/chat_state/local/alex/pending_events/general.json"
+	events := `{"events":[
+ {"event_id":"original","message_id":"1","thread_id":"thread","occurred_at":"2026-05-01T00:00:01Z","author_id":"local-casey","text":"pause"},
+ {"event_id":"b","message_id":"2","thread_id":"thread","occurred_at":"2026-05-01T00:00:02Z","author_id":"local-ben","text":"change"}`
+	memberFile(t, queue, events+"]}")
+	responseObject(t, e.operation(inv, "", "chat", "updates"))
+	control := func(action, id string) protocol.MemberResult {
+		return e.operation(inv, "", "task", action, "--kind", "ticket", "--url", url, "--event-id", id)
+	}
+	responseObject(t, control("pause", "original"))
+	batch, _ := b.NextInstruction("working")
+	if len(batch) != 1 || batch[0].Action != "pause" {
+		t.Fatal(batch)
+	}
+	b.Instructions.Finish(key, batch, true)
+	responseObject(t, e.operation(work, "kept changes", "task", "complete", "--status", "done"))
+	b.Release("working")
+	if control("resume", "b").ExitCode == 0 {
+		t.Fatal("non-owner resumed")
+	}
+	var restored execution.Instructions
+	if paused, err := restored.Paused(key); err != nil || !paused {
+		t.Fatal(paused, err)
+	}
+	if r := e.operation(inv, "", "ticket", "update", "--url", url, "--title", "change"); r.ExitCode == 0 {
+		t.Fatal("edited a paused ticket")
+	}
+	if got, err := b.Instructions.Pending(e.s.Workspace, "alex"); err != nil || len(got) != 0 {
+		t.Fatal(got, err)
+	}
+	memberFile(t, queue, events+`,{"event_id":"c","message_id":"3","thread_id":"thread","occurred_at":"2026-05-01T00:00:03Z","author_id":"local-casey","text":"resume"}]}`)
+	responseObject(t, e.operation(inv, "", "chat", "updates"))
+	responseObject(t, control("resume", "c"))
+	if got, err := b.Instructions.Pending(e.s.Workspace, "alex"); err != nil || len(got) != 2 || got[0].Text != "change" || got[1].Action != "resume" {
+		t.Fatal(got, err)
+	}
+	if paused, err := b.Instructions.Paused(key); err != nil || paused {
+		t.Fatal(paused, err)
+	}
+	work.RunID = "resumed"
+	if prepare() != path || gitIn(t, path, "show", ":readme") != "pending change" {
+		t.Fatal("lost staged work")
+	}
+}

@@ -37,8 +37,17 @@ func (s *session) claim(kind, url string) error {
 	person := s.person.PersonID
 	key := execution.Item(s.service.Workspace, person, kind, url)
 	b := s.service.Boundary
-	fresh, ok := b.Claim(s.holder, key)
 	busy := capability.Refusal("cli.member.work_busy", "person", person, "kind", kind, "url", url)
+	if kind != "branch" {
+		paused, err := b.Instructions.Paused(key)
+		if err != nil {
+			return err
+		}
+		if paused {
+			return s.forward(person, kind, url, busy)
+		}
+	}
+	fresh, ok := b.Claim(s.holder, key)
 	if !ok {
 		return s.forward(person, kind, url, busy)
 	}
@@ -69,7 +78,12 @@ func (s *session) ticketClaim(tickets *branvil.Agent, url string, ownerOnly bool
 	}
 	if t.Assignee != nil && s.invocation != nil && s.invocation.ChatSubject != nil {
 		owner := t.Assignee.Name
-		busy := ownerOnly || s.service.Boundary.HasWork(execution.Item(s.service.Workspace, owner, "ticket", t.URL))
+		key := execution.Item(s.service.Workspace, owner, "ticket", t.URL)
+		paused, err := s.service.Boundary.Instructions.Paused(key)
+		if err != nil {
+			return err
+		}
+		busy := ownerOnly || paused || s.service.Boundary.HasWork(key)
 		if !busy {
 			records, err := observability.OpenRunStore(s.service.Workspace).MemberRecords(owner)
 			if err != nil {

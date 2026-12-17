@@ -15,6 +15,9 @@ import (
 
 func (s *session) repository(request protocol.MemberRequest, incoming io.Reader) (answer, error) {
 	p := s.command
+	if p.Name == "task pause" || p.Name == "task resume" {
+		return s.controlWork()
+	}
 	if p.Name == "task complete" || p.Name == "task status" || p.Name == "checks await" {
 		return s.control()
 	}

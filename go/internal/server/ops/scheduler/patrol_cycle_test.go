@@ -19,6 +19,7 @@ import (
 	"guildbotics/go/internal/environment/envtest"
 	"guildbotics/go/internal/observability"
 	"guildbotics/go/internal/server/ops/commands"
+	"guildbotics/go/internal/server/ops/execution"
 	"guildbotics/go/internal/wire"
 	"guildbotics/go/internal/workspace"
 )
@@ -339,7 +340,8 @@ func TestPatrolCancellationLeavesTheCandidateAvailable(t *testing.T) {
 	}
 }
 
-func TestPatrolFailedRepairDoesNotStarveLaterWork(t *testing.T) {
+func repairFixture(t *testing.T) (*patrolFixture, branviltest.J) {
+	t.Helper()
 	w := branviltest.NewWorld(t, nil)
 	// Seed the repair CI leaves before making it ready during a patrol batch.
 	repair := w.Want(201, "POST", w.RepoPath()+"/tickets", w.Owner,
@@ -353,7 +355,39 @@ func TestPatrolFailedRepairDoesNotStarveLaterWork(t *testing.T) {
 		t.Fatal(err)
 	}
 	w.Restart()
-	f := newPatrolFixture(t, w)
+	return newPatrolFixture(t, w), repair
+}
+
+func TestIdleRepairWaitsForOwnerResume(t *testing.T) {
+	f, repair := repairFixture(t)
+	w := f.world
+	f.cycle(t.Context(), succeeded, true, f.ticket("seed").S("url"))
+	path := w.RepoPath() + "/tickets/" + repair.S("key")
+	url := w.Want(200, "PUT", path+"/board", w.Owner, map[string]any{"lane": "ready"}).S("url")
+	i := execution.Instruction{Action: "pause", Owner: patrolPerson, Kind: "ticket", URL: url, Event: "pause", Position: "2020-01-01T00:00:00.000000Z 1"}
+	if err := f.run.appendEvidence(observability.OpenRunStore(f.run.opts.Setting.Workspace), f.records()[0].RunID, "work_instruction", []execution.Instruction{i}); err != nil {
+		t.Fatal(err)
+	}
+	f.run.opts.Runner.Boundary = new(execution.Boundary)
+	for _, comment := range []struct{ author, body string }{{w.Rowan, "/resume"}, {w.Owner, "still planning"}, {w.Owner, "/resume"}} {
+		w.Want(201, "POST", path+"/comments", comment.author, map[string]any{"body": comment.body})
+		f.member.cycle(t.Context(), f.run, false, f.now)
+		f.now = f.now.Add(time.Minute)
+		if comment.author == w.Owner && comment.body == "/resume" {
+			break
+		}
+		if len(f.records()) != 1 {
+			t.Fatal("started a paused repair", f.calls)
+		}
+	}
+	if len(f.calls) != 2 || f.calls[1] != url {
+		t.Fatal(f.calls)
+	}
+}
+
+func TestPatrolFailedRepairDoesNotStarveLaterWork(t *testing.T) {
+	f, repair := repairFixture(t)
+	w := f.world
 	first := f.ticket("First ordinary ticket")
 	ticket := f.ticket("Remaining ordinary ticket")
 	for _, item := range []branviltest.J{first, ticket} {

@@ -17,6 +17,7 @@ type Instruction struct {
 	SaveReport bool     `json:"-"`
 	SourceRun  string   `json:"-"`
 	Reported   bool     `json:"-"`
+	Action     string   `json:"action,omitzero"`
 	Owner      string   `json:"owner"`
 	Kind       string   `json:"kind"`
 	URL        string   `json:"url"`
@@ -74,6 +75,7 @@ type Instructions struct {
 	mu      sync.Mutex
 	changed chan struct{}
 	root    string
+	control map[WorkKey]Instruction
 	pending []Instruction
 	seen    map[[7]string]bool
 	sending map[WorkKey]bool
@@ -124,17 +126,30 @@ func (q *Instructions) load(root string) error {
 			seen[i.Key()] = true
 		}
 	}
+	q.control = nil
 	q.add(pending)
 	return nil
 }
 
 func (q *Instructions) add(batch []Instruction) {
 	for _, i := range batch {
+		if i.Action != "" {
+			if q.control == nil {
+				q.control = map[WorkKey]Instruction{}
+			}
+			k := i.Work(q.root)
+			if old, ok := q.control[k]; !ok || old.Position < i.Position {
+				q.control[k] = i
+			}
+		}
 		if !q.seen[i.Key()] {
 			q.pending = append(q.pending, i)
 			q.seen[i.Key()] = true
 		}
 	}
+	q.pending = slices.DeleteFunc(q.pending, func(i Instruction) bool {
+		return i.Action == "pause" && q.control[i.Work(q.root)].Key() != i.Key()
+	})
 	slices.SortStableFunc(q.pending, func(a, b Instruction) int { return cmp.Compare(a.Position, b.Position) })
 }
 
@@ -167,7 +182,7 @@ func (q *Instructions) Pending(root, owner string) ([]Instruction, error) {
 	}
 	var out []Instruction
 	for _, i := range q.pending {
-		if i.Owner == owner && !q.sending[i.Work(root)] {
+		if i.Owner == owner && i.Action != "pause" && q.control[i.Work(root)].Action != "pause" && !q.sending[i.Work(root)] {
 			out = append(out, i)
 		}
 	}
@@ -187,7 +202,7 @@ func (q *Instructions) take(key WorkKey, single bool) []Instruction {
 	}
 	var batch []Instruction
 	for _, i := range q.pending {
-		if !i.Closed && i.Work(q.root) == key {
+		if !i.Closed && i.Work(q.root) == key && q.eligible(key, i, single) {
 			batch = append(batch, i)
 			if single {
 				break
@@ -225,7 +240,7 @@ func (b *Boundary) NextInstruction(id string) ([]Instruction, <-chan struct{}) {
 	}
 	for _, i := range q.pending {
 		key := i.Work(q.root)
-		if !i.Closed && !q.sending[key] && b.Owns(id, key) {
+		if !i.Closed && q.eligible(key, i, true) && !q.sending[key] && b.Owns(id, key) {
 			return q.take(key, true), nil
 		}
 	}
@@ -246,4 +261,37 @@ func (q *Instructions) UpdateNotice(i Instruction) {
 			return
 		}
 	}
+}
+
+// Only a live turn receives a stop. Keep later input for the next run.
+func (q *Instructions) eligible(key WorkKey, i Instruction, live bool) bool {
+	c := q.control[key]
+	if c.Action == "pause" {
+		return live && c.Key() == i.Key()
+	}
+	return i.Action != "pause"
+}
+
+func (q *Instructions) Paused(key WorkKey) (bool, error) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if err := q.load(key[1]); err != nil {
+		return false, err
+	}
+	return q.control[key].Action == "pause", nil
+}
+
+func (q *Instructions) Stops(root, person string) ([]Instruction, error) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if err := q.load(root); err != nil {
+		return nil, err
+	}
+	var out []Instruction
+	for _, i := range q.control {
+		if i.Owner == person && i.Action == "pause" {
+			out = append(out, i)
+		}
+	}
+	return out, nil
 }

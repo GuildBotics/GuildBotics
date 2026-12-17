@@ -39,6 +39,10 @@ func (s *session) forward(owner, kind, url string, refusal error) error {
 			}
 		}
 	}
+	action := ""
+	if s.command.Name == "task pause" || s.command.Name == "task resume" {
+		action = strings.TrimPrefix(s.command.Name, "task ")
+	}
 	var batch []execution.Instruction
 	rows, _ := queue["events"].([]any)
 	for _, v := range rows {
@@ -47,12 +51,15 @@ func (s *session) forward(owner, kind, url string, refusal error) error {
 		if !ids[id] || textAt(row, "thread_id") != subject.ThreadID || row["is_bot_message"] == true || textAt(row, "author_id") == subject.SelfUserID || row["status"] != nil {
 			continue
 		}
+		if action != "" && (id != s.command.Text("event-id") || !s.ownerEvent(subject.Service, textAt(row, "author_id"))) {
+			continue
+		}
 		at, err := time.Parse(time.RFC3339Nano, textAt(row, "occurred_at"))
 		if err != nil {
 			return err
 		}
 		batch = append(batch, execution.Instruction{
-			SourceRun: s.invocation.RunID, Owner: owner, Kind: kind, URL: url,
+			Action: action, SourceRun: s.invocation.RunID, Owner: owner, Kind: kind, URL: url,
 			Receiver: s.person.PersonID, Service: subject.Service, Channel: subject.ChannelID, Thread: subject.ThreadID,
 			Event: id, Author: textAt(row, "author_id"),
 			Position: integrations.MessagePosition(at, textAt(row, "message_id")), Text: s.mask.Local(textAt(row, "text")).(string),
@@ -61,15 +68,74 @@ func (s *session) forward(owner, kind, url string, refusal error) error {
 	if len(batch) == 0 {
 		return refusal
 	}
+	agent := slices.ContainsFunc(s.people, func(p map[string]any) bool {
+		return strings.EqualFold(textAt(p, "person_id"), owner) && textAt(p, "person_type") == "agent"
+	})
+	if !agent && action != "" {
+		return capability.Refusal("cli.member.instruction_human", "url", url)
+	}
 	if err := s.service.Boundary.Instructions.Enqueue(s.service.Workspace, batch, func(rows []execution.Instruction) error {
 		return s.appendEvidence("work_instruction", execution.InstructionEvidence(rows))
 	}); err != nil {
 		return err
 	}
-	if !slices.ContainsFunc(s.people, func(p map[string]any) bool {
-		return strings.EqualFold(textAt(p, "person_id"), owner) && textAt(p, "person_type") == "agent"
-	}) {
+	if !agent {
 		return capability.Refusal("cli.member.instruction_human", "url", url)
 	}
+	if action != "" {
+		return nil
+	}
 	return capability.Refusal("cli.member.instruction_sent", "person", owner, "url", url)
+}
+
+func (s *session) ownerEvent(service, author string) bool {
+	return (service == "slack" || service == "local") && author != "" && slices.ContainsFunc(s.people, func(p map[string]any) bool {
+		return textAt(p, "person_type") == "human" && s.serviceAccount(p, service) == author
+	})
+}
+
+func (s *session) controlWork() (answer, error) {
+	p := s.command
+	url, kind, owner := p.Text("url"), p.Text("kind"), s.person.PersonID
+	refusal := capability.Refusal("cli.member.owner_event")
+	if s.invocation == nil || s.invocation.ChatSubject == nil || s.service.Boundary == nil {
+		return answer{}, refusal
+	}
+	tickets, err := s.agent("ticket_service")
+	if err != nil {
+		return answer{}, err
+	}
+	defer tickets.Close()
+	if kind == "ticket" {
+		t, err := tickets.TicketView(s.ctx, url)
+		if err != nil {
+			return answer{}, err
+		}
+		if t.Assignee == nil || t.State != "open" {
+			return answer{}, capability.Refusal("cli.member.work_owner", "url", url)
+		}
+		owner, url = t.Assignee.Name, t.URL
+	} else {
+		code, err := s.agent("code_hosting_service")
+		if err != nil {
+			return answer{}, err
+		}
+		defer code.Close()
+		pr, err := code.PullView(s.ctx, url)
+		if err != nil {
+			return answer{}, err
+		}
+		url = pr.URL
+		if kind == "pull_request" {
+			owner = pr.Author
+			kind, url, err = execution.PullWork(s.ctx, code, tickets, url, owner)
+			if err != nil {
+				return answer{}, workError(err, pr.URL)
+			}
+		}
+	}
+	if err := s.forward(owner, kind, url, refusal); err != nil {
+		return answer{}, err
+	}
+	return answer{payload: map[string]any{"url": url, "kind": kind, "owner": owner, "action": p.Name}}, nil
 }

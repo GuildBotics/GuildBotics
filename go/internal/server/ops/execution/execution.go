@@ -16,6 +16,7 @@ import (
 )
 
 var (
+	ErrPaused    = errors.New("work is paused")
 	ErrDraining  = errors.New("execution is draining")
 	ErrDuplicate = errors.New("work already admitted")
 )
@@ -191,7 +192,24 @@ type Admission struct {
 // Run holds the work key through settlement, including after cancellation
 // or a panic. Only the journal write of a manual run is best effort.
 func (b *Boundary) Run(ctx context.Context, a Admission, run func(context.Context) observability.RunState) (err error) {
-	b.mu.Lock()
+	// Lock in the same order as NextInstruction. A pause after selection
+	// either prevents admission or reaches the newly claimed run.
+	if a.Key[0] == "item" {
+		q := &b.Instructions
+		q.mu.Lock()
+		if err := q.load(a.Workspace); err != nil {
+			q.mu.Unlock()
+			return err
+		}
+		if q.control[a.Key].Action == "pause" {
+			q.mu.Unlock()
+			return ErrPaused
+		}
+		b.mu.Lock()
+		q.mu.Unlock()
+	} else {
+		b.mu.Lock()
+	}
 	if b.draining {
 		b.mu.Unlock()
 		return ErrDraining
