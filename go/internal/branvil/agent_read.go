@@ -96,7 +96,7 @@ func agentReadConditions(resource Resource, parameters jsontext.Value, cursor st
 				case "branch":
 					c.branch, valid = s, resource == CIAttempts
 				case "sha":
-					c.sha, valid = s, resource == CIAttempts
+					c.sha, valid = strings.ToLower(s), resource == CIAttempts && isSHA(s)
 				case "conclusion":
 					c.conclusion, valid = s, resource == CIAttempts
 				case "text":
