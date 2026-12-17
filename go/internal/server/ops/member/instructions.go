@@ -200,17 +200,35 @@ func (s *session) instruct() (answer, error) {
 		requestCtx, cancel = context.WithDeadline(s.ctx, s.service.InstructionDeadline)
 		defer cancel()
 	}
-	status, run, err := s.service.Offer(requestCtx, s.service.Workspace, i)
-	if status == "" && err == nil {
-		status, run, err = s.service.Instruct(requestCtx, s.service.Workspace, i)
-	}
+	status, run, err := s.sendInstruction(requestCtx, i)
 	if err != nil {
 		return answer{}, err
 	}
-	result := map[string]any{"work_kind": kind, "url": url, "status": status, "run_id": run, "message": base.T(s.language, "cli.member.instruct_"+status)}
+	result := map[string]any{"work_kind": kind, "url": url, "status": status, "run_id": run, "message": base.T(s.language, "cli.member.instruct_"+status, "url", url)}
 	if run == "" {
 		result["status"] = "not_started"
 		result["reason"] = status
 	}
 	return answer{payload: result}, nil
+}
+
+func (s *session) sendInstruction(ctx context.Context, i execution.Instruction) (string, string, error) {
+	root := s.service.Workspace
+	key := i.Work(root)
+	q := &s.service.Boundary.Instructions
+	if paused, err := q.Paused(key); err != nil || paused {
+		return "paused", "", err
+	}
+	status, run, err := s.service.Offer(ctx, root, i)
+	if status == "" && err == nil {
+		status, run, err = s.service.Instruct(ctx, root, i)
+	}
+	// A pause can race with the offer or admission. Never suggest resending
+	// an instruction already taken by a turn, even if its ack is pending.
+	if run == "" && err == nil {
+		if paused, err := q.Paused(key); err != nil || paused {
+			return "paused", "", err
+		}
+	}
+	return status, run, err
 }

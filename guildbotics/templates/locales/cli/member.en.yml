@@ -7,6 +7,7 @@ en:
   instruct_offered: "Delivery is in progress. Check the work item for a reply before resending."
   instruct_busy: "The active work could not accept the instruction."
   instruct_unavailable: "Patrol is stopped or unavailable for this member."
+  instruct_paused: "%{url} is paused. The instruction was not saved. Resend it after the owner resumes work in chat or posts /resume on the first line of a comment."
   instruct_held: "Patrol cannot select this work."
   instruct_limit: "The in-progress limit was reached."
   instruct_closed: "The work is closed."

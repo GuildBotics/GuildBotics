@@ -41,21 +41,29 @@ func TestInstructFromMember(t *testing.T) {
 	issue := func(url string) protocol.MemberResult {
 		return service.Execute(t.Context(), protocol.MemberRequest{Arguments: []string{"task", "instruct", "--person", patrolPerson, "--issue-url", url, "--content-stdin"}, Stdin: original}, false, nil, nil).Result
 	}
+	decode := func(res protocol.MemberResult) map[string]any {
+		t.Helper()
+		var got map[string]any
+		if res.ExitCode != 0 || base.DecodeJSON([]byte(res.Stdout), &got) != nil {
+			t.Fatal(res.Stderr, res.Stdout)
+		}
+		return got
+	}
+	var beforeRequest func()
 	send := func(url string, available bool) map[string]any {
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
 			select {
 			case request := <-f.member.requests:
+				if beforeRequest != nil {
+					beforeRequest()
+				}
 				request(t.Context(), available)
 			case <-t.Context().Done():
 			}
 		}()
-		res := issue(url)
-		var got map[string]any
-		if res.ExitCode != 0 || base.DecodeJSON([]byte(res.Stdout), &got) != nil {
-			t.Fatal(res.Stderr, res.Stdout)
-		}
+		got := decode(issue(url))
 		<-done
 		return got
 	}
@@ -115,12 +123,21 @@ func TestInstructFromMember(t *testing.T) {
 	// A direct instruction cannot wake a paused ticket or become a queued chat message.
 	paused := f.ticket("paused").S("url")
 	stop := execution.Instruction{Owner: patrolPerson, Kind: "ticket", URL: paused, Service: "local", Event: "stop", Action: "pause", Position: "2026-01-01T00:00:00.000000Z 1"}
-	if err := b.Instructions.Enqueue(s.Workspace, []execution.Instruction{stop}, func(rows []execution.Instruction) error {
-		return f.run.appendEvidence(observability.OpenRunStore(s.Workspace), run, "work_instruction", rows)
-	}); err != nil {
-		t.Fatal(err)
+	beforeRequest = func() {
+		if err := b.Instructions.Enqueue(s.Workspace, []execution.Instruction{stop}, func(rows []execution.Instruction) error {
+			return f.run.appendEvidence(observability.OpenRunStore(s.Workspace), run, "work_instruction", rows)
+		}); err != nil {
+			t.Error(err)
+		}
 	}
-	if got := send(paused, true); got["status"] != "not_started" || got["reason"] != "held" || len(f.records()) != 1 {
-		t.Fatal(got)
+	checkPaused := func(got map[string]any) {
+		t.Helper()
+		if got["status"] != "not_started" || got["reason"] != "paused" || got["message"] != base.T("en", "cli.member.instruct_paused", "url", paused) || len(f.records()) != 1 {
+			t.Errorf("paused instruction: %v", got)
+		}
 	}
+	// Pause after the offer but before admission.
+	checkPaused(send(paused, true))
+	// Already paused before the request.
+	checkPaused(decode(issue(paused)))
 }

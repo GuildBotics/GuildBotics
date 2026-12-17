@@ -336,9 +336,18 @@ func TestOwnerControlsActiveWorkFromChat(t *testing.T) {
 	if len(batch) != 1 || batch[0].Action != "pause" {
 		t.Fatal(batch)
 	}
-	b.Instructions.Finish(key, batch, true)
-	responseObject(t, e.operation(work, "kept changes", "task", "complete", "--status", "done"))
-	b.Release("working")
+	b.Instructions.Finish(key, work.RunID, batch, true)
+	checkPausedUpdate := func(target string) {
+		r := e.operation(inv, "", "ticket", "update", "--url", target, "--title", "change")
+		if r.ExitCode == 0 || !strings.Contains(r.Stderr, base.T("en", "cli.member.instruction_paused", "url", target)) {
+			t.Errorf("paused update: %v", r)
+		}
+	}
+	checkPausedUpdate(url)
+	if late, _ := b.NextInstruction("working", nil); len(late) != 0 {
+		t.Fatalf("stopping turn received %+v", late)
+	}
+
 	if control("resume", "b").ExitCode == 0 {
 		t.Fatal("non-owner resumed")
 	}
@@ -351,18 +360,19 @@ func TestOwnerControlsActiveWorkFromChat(t *testing.T) {
 		t.Fatal(err)
 	}
 	responseObject(t, e.operation(inv, "", "task", "pause", "--kind", "ticket", "--url", other.Target.URL, "--event-id", "original"))
-	for _, target := range []string{url, other.Target.URL} {
-		r := e.operation(inv, "", "ticket", "update", "--url", target, "--title", "change")
-		if r.ExitCode == 0 || !strings.Contains(r.Stderr, base.T("en", "cli.member.instruction_paused", "url", target)) {
-			t.Errorf("paused update: %v", r)
-		}
-	}
+	checkPausedUpdate(other.Target.URL)
 	if got, err := b.Instructions.Pending(e.s.Workspace, "alex"); err != nil || len(got) != 0 {
 		t.Fatal(got, err)
 	}
 	memberFile(t, queue, events+`,{"event_id":"c","message_id":"3","thread_id":"thread","occurred_at":"2026-05-01T00:00:03Z","author_id":"local-casey","text":"resume"}]}`)
 	responseObject(t, e.operation(inv, "", "chat", "updates"))
 	responseObject(t, control("resume", "c"))
+	// A quick resume belongs to the next run, even before the old one exits.
+	if late, _ := b.NextInstruction("working", nil); len(late) != 0 {
+		t.Fatalf("stopping turn consumed resumed input: %+v", late)
+	}
+	responseObject(t, e.operation(work, "kept changes", "task", "complete", "--status", "done"))
+	b.Release("working")
 	if got, err := b.Instructions.Pending(e.s.Workspace, "alex"); err != nil || len(got) != 2 || got[0].Text != "change" || got[1].Action != "resume" {
 		t.Fatal(got, err)
 	}

@@ -211,6 +211,19 @@ func TestSteerThroughRunnerWindow(t *testing.T) {
 			t.Fatal(ack)
 		}
 	}
+	// The turn still holds the item while stopping.
+	pause := first
+	pause.Event, pause.Action, pause.Position = "stop", "pause", "3"
+	if err := boundary.Instructions.Enqueue(root, []execution.Instruction{pause}, func(rows []execution.Instruction) error {
+		return started.setting.AppendEvidence(store, run, "work_instruction", rows)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	res := send(ctx, "do not queue")
+	check(res, "not_started", "")
+	if !strings.Contains(res.Stdout, base.T("en", "cli.member.instruct_paused", "url", url)) {
+		t.Fatal(res.Stdout)
+	}
 	record, err := store.Read(run)
 	if err != nil {
 		t.Fatal(err)

@@ -7,6 +7,7 @@ ja:
   instruct_offered: "指示を送信中です。受領確認が取れていないため、再送せずに作業先のコメントを確認してください。"
   instruct_busy: "実行中の作業が指示を受領できませんでした。"
   instruct_unavailable: "巡回が停止中か、このメンバーの巡回を利用できません。"
+  instruct_paused: "%{url} は一時停止中です。指示は保存されていません。オーナーがチャットで再開を指示するか、コメントの先頭行に /resume と書いて再開してから、指示を再送してください。"
   instruct_held: "巡回の選択条件を満たしていません。"
   instruct_limit: "作業中の件数が上限です。"
   instruct_closed: "終了済みです。"

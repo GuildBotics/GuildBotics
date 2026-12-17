@@ -172,7 +172,7 @@ func (s *session) control() (answer, error) {
 	}
 	paused := false
 	if !inChat && s.service.Boundary != nil && status == observability.Done && !remains {
-		paused, err = s.service.Boundary.Instructions.Paused(execution.Item(s.service.Workspace, inv.PersonID, inv.WorkKind, inv.WorkIdentity))
+		paused, err = s.service.Boundary.Instructions.PausedFor(execution.Item(s.service.Workspace, inv.PersonID, inv.WorkKind, inv.WorkIdentity), inv.RunID)
 		if err != nil {
 			return answer{}, err
 		}
