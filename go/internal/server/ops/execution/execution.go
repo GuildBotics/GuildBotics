@@ -35,13 +35,15 @@ type Boundary struct {
 }
 
 type Active struct {
-	ID      string         `json:"id"`
-	Source  string         `json:"source"`
-	Person  string         `json:"person_id"`
-	Command string         `json:"command"`
-	Started string         `json:"started_at"`
-	Target  map[string]any `json:"target"`
-	Waiting bool           `json:"waiting_for_capacity"`
+	ID        string         `json:"id"`
+	Source    string         `json:"source"`
+	Person    string         `json:"person_id"`
+	Command   string         `json:"command"`
+	Started   string         `json:"started_at"`
+	Target    map[string]any `json:"target"`
+	Paused    bool           `json:"paused,omitzero"`
+	Stoppable bool           `json:"stoppable,omitzero"`
+	Waiting   bool           `json:"waiting_for_capacity"`
 }
 
 // WorkKey names an item within a workspace. Chat threads are shared by members.
@@ -194,14 +196,20 @@ type Admission struct {
 func (b *Boundary) Run(ctx context.Context, a Admission, run func(context.Context) observability.RunState) (err error) {
 	// Lock in the same order as NextInstruction. A pause after selection
 	// either prevents admission or reaches the newly claimed run.
-	if a.Key[0] == "item" {
+	// Scheduled commands have no item claim. Use the configured command line
+	// for pause checks without reserving unrelated scheduled slots.
+	controlKey := a.Key
+	if controlKey == (WorkKey{}) && a.Record.Source != "manual" {
+		controlKey = Item(a.Workspace, a.Record.MemberID, "command", a.Redactor.Text(a.Record.WorkKind))
+	}
+	if controlKey != (WorkKey{}) {
 		q := &b.Instructions
 		q.mu.Lock()
 		if err := q.load(a.Workspace); err != nil {
 			q.mu.Unlock()
 			return err
 		}
-		if q.control[a.Key].Action == "pause" {
+		if q.control[controlKey].Action == "pause" {
 			q.mu.Unlock()
 			return ErrPaused
 		}
@@ -293,9 +301,25 @@ func (b *Boundary) Run(ctx context.Context, a Admission, run func(context.Contex
 		}
 		a.Log.Warn("cannot record manual command admission", "error", err)
 	}
+	q := &b.Instructions
+	if controlKey != (WorkKey{}) {
+		q.mu.Lock()
+		if q.running == nil {
+			q.running = map[string]ownerRun{}
+		}
+		q.running[record.RunID] = ownerRun{controlKey, record.MemberID, cancel}
+		b.mu.Lock()
+		active.Stoppable = true
+		b.active[record.RunID] = active
+		b.mu.Unlock()
+		q.mu.Unlock()
+	}
 	state := observability.Cancelled
 	defer func() {
 		panicValue := recover()
+		q.mu.Lock()
+		delete(q.running, record.RunID)
+		q.mu.Unlock()
 		if panicValue != nil {
 			state = observability.Failed
 		}
@@ -309,6 +333,11 @@ func (b *Boundary) Run(ctx context.Context, a Admission, run func(context.Contex
 		case observability.Interrupted:
 			attributes["interrupted_for"] = "server_stop"
 			summary = "Interrupted for the server to stop; the next run resumes the work."
+		}
+		if errors.Is(context.Cause(ctx), ErrPaused) {
+			state = observability.Cancelled
+			attributes["cancelled_by"] = "owner"
+			summary = "Stopped by the owner. Work paused."
 		}
 		finish := writes.Transaction(func(writer *base.Writer) error {
 			_, err := store.Finish(writer, record.RunID, observability.RunFinish{

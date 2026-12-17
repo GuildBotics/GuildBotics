@@ -19,6 +19,7 @@ const setupSections = [
 const screens = {
   service: "/service",
   members: "/members",
+  pulls: "/workspaces/acme/pulls",
   "members-empty": "/members?capture=empty",
   "members-one": "/members?capture=one",
   "members-error": "/members?capture=error",
@@ -237,6 +238,7 @@ for (const width of [1440, 1024]) {
         const active = (id: string, command: string, minutes: number) => ({
           id,
           command,
+          stoppable: true,
           person_id: "local-agent",
           source: "routine",
           started_at: new Date(Date.now() - minutes * 60_000).toISOString(),
@@ -255,6 +257,10 @@ for (const width of [1440, 1024]) {
                     active("sample-feedback", "Respond to feedback about concurrent runs", 1),
                   ]),
             ],
+            paused_works:
+              fixture === "one"
+                ? []
+                : [{ ...active("sample-paused", "Update the test plan", 5), paused: true }],
             member_routines: [],
             rate_limits: {},
           },

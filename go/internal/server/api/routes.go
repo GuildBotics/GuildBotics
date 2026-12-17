@@ -54,6 +54,7 @@ func (a *API) routes() []route {
 		{Route: loopbackauth.Route{Method: "GET", Path: "/system-alerts", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.systemAlerts)}},
 		{Route: loopbackauth.Route{Method: "POST", Path: "/system-alerts/dismiss", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.systemAlerts)}},
 		{Route: loopbackauth.Route{Method: "GET", Path: "/members/status", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.memberStatus)}},
+		{Route: loopbackauth.Route{Method: "POST", Path: "/members/runs/{id}/{action}", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.controlMemberRun)}},
 		{Route: loopbackauth.Route{Method: "GET", Path: "/hub-status", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.hubStatus)}},
 		{Route: loopbackauth.Route{Method: "POST", Path: "/hub-status", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.setHubStatus)}},
 		{Route: loopbackauth.Route{Method: "POST", Path: "/hub-status/confirm", Auth: loopbackauth.Session, Handler: http.HandlerFunc(a.confirmHubUpdate)}},

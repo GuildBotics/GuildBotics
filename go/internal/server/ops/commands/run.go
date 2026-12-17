@@ -344,6 +344,9 @@ func (s *Started) Run(ctx context.Context) (Ran, *Refusal) {
 			refusal = s.after(ctx, s, refusal)
 		}
 		switch {
+		case errors.Is(context.Cause(ctx), execution.ErrPaused):
+			refusal = refused(409, "execution_deferred")
+			return observability.Cancelled
 		case ctx.Err() != nil, s.place != nil && s.place.Cancellation().IsCancelled():
 			return observability.Cancelled
 		case refusal == nil:

@@ -161,9 +161,39 @@ func (a *API) memberStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	result := map[string]any{"active_works": []any{}, "member_routines": []any{}, "rate_limits": limits}
 	if root == a.Selected().Workspace {
+		paused, err := a.boundary.Instructions.PausedWorks(root)
+		if err != nil {
+			a.diagnosticResult(w, r, nil, err)
+			return
+		}
+		result["paused_works"] = paused
 		view := a.scheduler.View()
 		result["active_works"] = view["active_works"]
 		result["member_routines"] = jsonObject(view["scheduler"])["member_routines"]
 	}
 	reply(w, 200, result)
+}
+
+func (a *API) controlMemberRun(w http.ResponseWriter, r *http.Request) {
+	setting := a.commandSetting()
+	id, action := r.PathValue("id"), r.PathValue("action")
+	if setting.Workspace == "" || (action != "stop" && action != "resume") {
+		http.NotFound(w, r)
+		return
+	}
+	ok, err := a.boundary.Instructions.ControlRun(setting.Workspace, id, action, a.now(), func(payload any) error {
+		return setting.AppendEvidence(observability.OpenRunStore(setting.Workspace), id, "work_instruction", payload)
+	})
+	if err != nil {
+		a.diagnosticResult(w, r, nil, err)
+		return
+	}
+	if !ok {
+		fail(w, r, 409, "member_work_changed", nil)
+		return
+	}
+	if action == "resume" {
+		a.boundary.Wake("")
+	}
+	reply(w, 200, map[string]string{"id": id})
 }

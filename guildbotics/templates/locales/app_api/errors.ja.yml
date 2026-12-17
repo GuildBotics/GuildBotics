@@ -62,6 +62,7 @@ ja:
   command_already_running: "別のコマンドがすでに実行中です。"
   command_already_running_with_id: "コマンドが実行中です（ID: %{id}）。取り消すには guildbotics run --cancel %{id} を実行してください。"
   command_run_not_active: "その ID に該当する書き込み可能な手動実行はありません。"
+  member_work_changed: "作業の状態が変わりました。更新してからやり直してください。"
   command_run_finishing: "実行は終了処理に入っているため、取り消せません。"
   command_run_cancel_forbidden: "この実行を取り消せるのは、実行を開始した CLI の認可または Hub のオーナーです。"
   command_file_not_found:

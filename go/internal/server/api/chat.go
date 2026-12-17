@@ -183,7 +183,12 @@ func (s *serviceChat) Next(ctx context.Context, person string) (*scheduler.ChatW
 	}
 	dispatch := chat.Dispatcher{AttemptLimit: s.attemptLimit, People: people, Language: language, Store: chat.Store{Writes: base.NewSharedWrites(s.setting.IdentityRoot, s.setting.Workspace)},
 		Service: provider, Person: person, Client: client, Recorder: chatRecorder{s.setting, person}, ThreadBusy: func(channel, thread string) bool {
-			return s.boundary != nil && s.boundary.HasWork(execution.Thread(s.setting.Workspace, provider, channel, thread))
+			if s.boundary == nil {
+				return false
+			}
+			key := execution.Thread(s.setting.Workspace, provider, channel, thread)
+			paused, err := s.boundary.Instructions.Paused(key)
+			return err != nil || paused || s.boundary.HasWork(key)
 		}, Ready: func(channel string) bool {
 			return s.heartbeat.State(provider, person, channel, s.setting.Now()) == "ready"
 		}}

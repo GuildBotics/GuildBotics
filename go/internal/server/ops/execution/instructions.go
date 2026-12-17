@@ -71,7 +71,12 @@ func (i Instruction) Key() [7]string {
 	return [7]string{i.Owner, i.Kind, i.URL, i.Service, i.Channel, i.Thread, i.Event}
 }
 
-func (i Instruction) Work(root string) WorkKey { return Item(root, i.Owner, i.Kind, i.URL) }
+func (i Instruction) Work(root string) WorkKey {
+	if i.Kind == "chat" {
+		return Thread(root, i.URL, i.Channel, i.Thread)
+	}
+	return Item(root, i.Owner, i.Kind, i.URL)
+}
 
 // A resume unblocks new runs. A turn that accepted the stop must still
 // finish without consuming any more input.
@@ -86,6 +91,7 @@ type Instructions struct {
 	changed chan struct{}
 	root    string
 	control map[WorkKey]workControl
+	running map[string]ownerRun
 	pending []Instruction
 	seen    map[[7]string]bool
 	sending map[WorkKey]bool
@@ -151,6 +157,9 @@ func (q *Instructions) add(batch []Instruction) {
 			if old, ok := q.control[k]; !ok || old.Position < i.Position {
 				q.control[k] = workControl{Instruction: i, stoppingRun: old.stoppingRun}
 			}
+		}
+		if i.Service == "desktop" && (i.Action == "pause" || i.Kind == "command" || i.Kind == "chat") {
+			continue
 		}
 		if !q.seen[i.Key()] {
 			q.pending = append(q.pending, i)
@@ -321,7 +330,7 @@ func (q *Instructions) Stops(root, person string) ([]Instruction, error) {
 	}
 	var out []Instruction
 	for _, i := range q.control {
-		if i.Owner == person && i.Action == "pause" {
+		if i.Kind != "chat" && i.Kind != "command" && i.Owner == person && i.Action == "pause" {
 			out = append(out, i.Instruction)
 		}
 	}

@@ -420,6 +420,11 @@ func TestARunWhoseRunnerGoesQuietEndsInterruptedAndTellsTheTicket(t *testing.T) 
 // worker does; the relay stops at the end of the test.
 func (r standIn) connect(claim map[string]any) (*memberrun.Relay, memberrun.Plan, []byte) {
 	r.t.Helper()
+	return r.connectStream(claim, make(chan []byte, 16))
+}
+
+func (r standIn) connectStream(claim map[string]any, incoming chan []byte) (*memberrun.Relay, memberrun.Plan, []byte) {
+	r.t.Helper()
 	header := http.Header{}
 	header.Set("Authorization", "Bearer "+r.token)
 	header.Set(ci.LeaseHeader, claim["lease"].(string))
@@ -431,7 +436,6 @@ func (r standIn) connect(claim map[string]any) (*memberrun.Relay, memberrun.Plan
 	}
 	relay := memberrun.NewRelay(context.Background(), nil)
 	r.t.Cleanup(relay.Stop)
-	incoming := make(chan []byte, 16)
 	go relay.Connect(conn, incoming)
 	select {
 	case packet := <-incoming:
@@ -778,5 +782,72 @@ func TestRunnerDecisionReplay(t *testing.T) {
 	data := must(os.ReadFile("../../../../tests/scripts/decision-export.json"))
 	if err := json.Unmarshal(data, &want); err != nil || !reflect.DeepEqual(replay, want) {
 		t.Fatalf("replay differs from the script fixture: %v", err)
+	}
+}
+
+func TestOwnerStopsRemoteMemberRun(t *testing.T) {
+	t.Parallel()
+	f, s, path := memberRunFixture(t, nil)
+	remoteRunners(t, s)
+	if err := s.Service.App.CISettings().SetMemberRunsEnabled("third-runner", true); err != nil {
+		t.Fatal(err)
+	}
+	ticket := readyFixtureTicket(t, s, path, "Remote work")
+	otherPatrolTickets(t, f, s, path)
+	f.RunService(t)
+	var runner standIn
+	var relay *memberrun.Relay
+	var id string
+	var others []string
+	incoming := make(chan []byte, 16)
+	for _, name := range []string{"fixture-runner", "other-runner", "third-runner"} {
+		remote := enrollStandIn(t, s, name)
+		claim := remote.claimMemberRun()
+		run := claim["id"].(string)
+		if must(observability.OpenRunStore(f.Workspace()).Read(run)).WorkIdentity["ticket_url"] == ticket {
+			runner, id = remote, run
+			relay, _, _ = runner.connectStream(claim, incoming)
+		} else {
+			remote.connect(claim)
+			others = append(others, run)
+		}
+	}
+	if r := f.Call(t, "POST", api.Prefix+"/members/runs/"+id+"/stop", nil); r.Status != 200 {
+		t.Fatalf("stop: %d %s", r.Status, r.Body)
+	}
+	select {
+	case packet := <-incoming:
+		control, _, err := memberrun.Decode(packet)
+		if err != nil || control.Kind != memberrun.ControlStop {
+			t.Fatalf("stop: %v %v", control.Kind, err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("no remote stop")
+	}
+	runner.finish(relay)
+	if record := finished(t, f, id); record.Status != observability.Cancelled || record.Attributes["cancelled_by"] != "owner" {
+		t.Fatal(record.Status)
+	}
+	assertOtherRuns(t, f, others)
+}
+
+func TestOwnerStopsBeforePlacement(t *testing.T) {
+	t.Parallel()
+	f, s, path := memberRunFixture(t, nil)
+	remoteRunners(t, s)
+	runner := enrollStandIn(t, s, "fixture-runner")
+	readyFixtureTicket(t, s, path, "Queued work")
+	setRoutine(t, f, patrol, 3)
+	f.RunService(t)
+	id := firstRun(t, f)
+	until(t, "waiting for placement", func() bool {
+		rows := f.Call(t, "GET", api.Prefix+"/members/status", nil).JSON(t)["active_works"].([]any)
+		return len(rows) == 1 && rows[0].(map[string]any)["waiting_for_capacity"] == true
+	})
+	if r := f.Call(t, "POST", api.Prefix+"/members/runs/"+id+"/stop", nil); r.Status != 200 {
+		t.Fatal(r.Status)
+	}
+	if finished(t, f, id).Status != observability.Cancelled || runner.claim()["work"] == "member" {
+		t.Fatal("cancelled work was placed")
 	}
 }

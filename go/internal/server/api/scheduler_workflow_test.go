@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -210,11 +211,7 @@ func TestSchedulerNotifiesOwnerAndSuppressesWaitForActiveAgent(t *testing.T) {
 			hookCalls := workStopHook(t, s)
 			setRoutine(t, f, patrol, 3)
 			if agentOnly {
-				root := filepath.Join(f.Workspace(), ".guildbotics", "config", "team", "members", "rowan")
-				identity := filepath.Join(f.Root, "identity", ".guildbotics", "config", "team", "members", "rowan")
-				replaceFixtureFile(t, filepath.Join(root, "member.yml"), "is_active: true\nroutine_commands: [workflows/ticket_driven_workflow]\n")
-				replaceFixtureFile(t, filepath.Join(identity, "identity.yml"), "person_id: rowan\nname: Rowan\nperson_type: agent\n")
-				s.Member(branviltest.OwnerToken, "rowan", "agent")
+				addRowan(t, f, s)
 				replaceFixtureFile(t, filepath.Join(f.Workspace(), ".guildbotics/local/service.yml"),
 					"scheduled: false\nevent_queue: false\nmax_in_progress_tickets: 1\n")
 				s.Want(201, "POST", path, branviltest.OwnerToken, map[string]any{"title": "Review", "assignee": "rowan", "lane": "ready"})
@@ -802,5 +799,108 @@ func TestFailedRepairDoesNotCountTowardSchedulerErrorLimit(t *testing.T) {
 	})
 	if view := stopScheduler(t, f, false)["scheduler"].(map[string]any); view["cycle_failure_count"] != float64(0) {
 		t.Fatalf("the repair was counted against the worker: %v", view)
+	}
+}
+
+func TestOwnerStopsAndResumesPatrol(t *testing.T) {
+	t.Parallel()
+	started := make(chan wire.CommandFactsJson, 4)
+	f, _ := runFixture(t, func(ctx context.Context, entry environment.Entry) (wire.CommandReplyJson, error) {
+		facts, err := envtest.Facts(entry)
+		if err != nil {
+			return wire.CommandReplyJson{}, err
+		}
+		// Stand in for an AI CLI that never reads turn instructions.
+		cli := exec.CommandContext(ctx, "sleep", "60")
+		if err := cli.Start(); err != nil {
+			return wire.CommandReplyJson{}, err
+		}
+		started <- facts
+		err = cli.Wait()
+		return wire.CommandReplyJson{}, err
+	})
+	host, path := patrolFixture(t, f)
+	ticket := readyFixtureTicket(t, host, path, "Stop this work")
+	otherPatrolTickets(t, f, host, path)
+	f.RunService(t)
+	next := func() wire.CommandFactsJson {
+		select {
+		case facts := <-started:
+			return facts
+		case <-time.After(10 * time.Second):
+			t.Fatal("no patrol run")
+			return wire.CommandFactsJson{}
+		}
+	}
+	var first wire.CommandFactsJson
+	var others []string
+	for range 3 {
+		facts := next()
+		if facts.WorkIdentity == ticket {
+			first = facts
+		} else {
+			others = append(others, facts.RunID)
+		}
+	}
+	endpoint := api.Prefix + "/members/runs/" + first.RunID
+	if r := f.Call(t, "POST", endpoint+"/stop", nil); r.Status != 200 {
+		t.Fatalf("stop: %d %s", r.Status, r.Body)
+	}
+	if record := finished(t, f, first.RunID); record.Status != observability.Cancelled || record.Attributes["cancelled_by"] != "owner" {
+		t.Fatal(record.Status, record.Attributes)
+	}
+	status := f.Call(t, "GET", api.Prefix+"/members/status", nil).JSON(t)
+	assertOtherRuns(t, f, others)
+	paused := status["paused_works"].([]any)
+	if len(paused) != 1 || paused[0].(map[string]any)["id"] != first.RunID {
+		t.Fatal(status)
+	}
+	// A manual patrol sees the other busy ticket, skipping the paused one.
+	r := f.Call(t, "POST", runPath, map[string]any{"command": patrol, "person": member})
+	details, _ := r.JSON(t)["context"].(map[string]any)
+	if r.Status != 409 || (details["run_id"] != others[0] && details["run_id"] != others[1]) {
+		t.Fatalf("paused patrol: %d %s", r.Status, r.Body)
+	}
+	if r := f.Call(t, "POST", endpoint+"/resume", nil); r.Status != 200 {
+		t.Fatalf("resume: %d %s", r.Status, r.Body)
+	}
+	if resumed := next(); resumed.WorkIdentity != ticket || resumed.RunID == first.RunID {
+		t.Fatal(resumed.WorkIdentity)
+	}
+	stopScheduler(t, f, true)
+}
+
+func addRowan(t *testing.T, f *servertest.Fixture, s *branviltest.Server) {
+	t.Helper()
+	root := filepath.Join(f.Workspace(), ".guildbotics", "config", "team", "members", "rowan")
+	identity := filepath.Join(f.Root, "identity", ".guildbotics", "config", "team", "members", "rowan")
+	replaceFixtureFile(t, filepath.Join(root, "member.yml"), "is_active: true\nroutine_commands: [workflows/ticket_driven_workflow]\n")
+	replaceFixtureFile(t, filepath.Join(identity, "identity.yml"), "person_id: rowan\nname: Rowan\nperson_type: agent\n")
+	s.Member(branviltest.OwnerToken, "rowan", "agent")
+
+}
+
+func otherPatrolTickets(t *testing.T, f *servertest.Fixture, s *branviltest.Server, path string) {
+	t.Helper()
+	setRoutine(t, f, patrol, 3)
+	addRowan(t, f, s)
+	replaceFixtureFile(t, filepath.Join(f.Workspace(), ".guildbotics/local/service.yml"), "scheduled: false\nevent_queue: false\nmax_in_progress_tickets: 3\n")
+	readyFixtureTicket(t, s, path, "Same member")
+	s.Want(201, "POST", path, branviltest.OwnerToken, map[string]any{"title": "Other member", "lane": "ready", "assignee": "rowan"})
+}
+
+func assertOtherRuns(t *testing.T, f *servertest.Fixture, ids []string) {
+	t.Helper()
+	store := observability.OpenRunStore(f.Workspace())
+	people := map[string]bool{}
+	for _, id := range ids {
+		record := must(store.Read(id))
+		if record.Status != observability.Running {
+			t.Fatalf("other work ended: %s", record.Status)
+		}
+		people[record.MemberID] = true
+	}
+	if !people[member] || !people["rowan"] {
+		t.Fatalf("other runs: %v", people)
 	}
 }

@@ -63,6 +63,7 @@ en:
   command_already_running: "Another command is already running."
   command_already_running_with_id: "A command is already running (ID: %{id}). To cancel it, run guildbotics run --cancel %{id}."
   command_run_not_active: "No active writable manual run matches that ID."
+  member_work_changed: "The work status has changed. Refresh and try again."
   command_run_finishing: "The run is finishing and can no longer be cancelled."
   command_run_cancel_forbidden: "Only the CLI authorization that started this run or the Hub owner can cancel it."
   command_file_not_found:
