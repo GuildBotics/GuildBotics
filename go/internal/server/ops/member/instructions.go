@@ -52,7 +52,7 @@ func (s *session) forward(owner, kind, url string, refusal error) error {
 			return err
 		}
 		batch = append(batch, execution.Instruction{
-			Owner: owner, Kind: kind, URL: url,
+			SourceRun: s.invocation.RunID, Owner: owner, Kind: kind, URL: url,
 			Receiver: s.person.PersonID, Service: subject.Service, Channel: subject.ChannelID, Thread: subject.ThreadID,
 			Event: id, Author: textAt(row, "author_id"),
 			Position: integrations.MessagePosition(at, textAt(row, "message_id")), Text: s.mask.Local(textAt(row, "text")).(string),

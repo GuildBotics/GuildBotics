@@ -1,4 +1,5 @@
 ja:
+  instruction_closed: "%{url} は終了済みのため、指示を記録し、run は開始しませんでした。"
   instruction_held: "%{url} の指示を保存しました。巡回での選択が保留されています。"
   instruction_limit: "%{url} の指示を保存しました。作業中の件数が上限に達しています。"
   instruction_blocked: "%{url} の指示を保存しました。先行チケットが未完了です。"

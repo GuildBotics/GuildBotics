@@ -2,7 +2,6 @@ package scheduler
 
 import (
 	"context"
-
 	"slices"
 	"time"
 
@@ -42,24 +41,54 @@ func (m *member) instructions(ctx context.Context, r *running, now time.Time) (o
 		return m.selectionFailed(ctx, r, "routine", err), true
 	}
 	history := runhistory.Read(m.person, records)
+	failedThreads := map[[3]string]bool{}
 	for _, i := range pending {
-		if b.HasWork(i.Work(root)) {
+		thread := [3]string{i.Service, i.Channel, i.Thread}
+		if failedThreads[thread] || b.HasWork(i.Work(root)) {
 			continue
 		}
-		task, reason, err := m.instructionTask(ctx, r, history, i)
-		if err != nil {
-			return m.selectionFailed(ctx, r, "routine", err), true
+		var task *selectedTask
+		reason := "closed"
+		if !i.Closed && !i.SaveReport {
+			task, reason, err = m.instructionTask(ctx, r, history, i)
+			if err != nil {
+				return m.selectionFailed(ctx, r, "routine", err), true
+			}
 		}
 		if task == nil {
-			if chat, ok := r.opts.Chat.(threadReplies); ok && !m.notified[i.Key()] {
+			marker := i
+			marker.Text, marker.Parts = "", nil
+			save := func(kind string) error {
+				return r.appendEvidence(store, i.SourceRun, kind, []execution.Instruction{marker})
+			}
+			// Retire the input before posting. If chat is unavailable only the notice
+			// is retried, even if the work reopens before the next poll.
+			if reason == "closed" && !i.Closed && !i.SaveReport {
+				if err := save("instruction_closed"); err != nil {
+					return m.selectionFailed(ctx, r, "routine", err), true
+				}
+				i.Closed = true
+				b.Instructions.UpdateNotice(i)
+			}
+			if i.Reported {
+				continue
+			}
+			if !i.SaveReport {
+				chat, ok := r.opts.Chat.(threadReplies)
+				if !ok {
+					continue
+				}
 				if err := chat.ReplyInstruction(ctx, i, base.T(m.language, "cli.member.instruction_"+reason, "url", i.URL)); err != nil {
 					r.opts.Setting.Log.Warn("cannot report pending instruction", "error", err)
-				} else {
-					if m.notified == nil {
-						m.notified = map[[7]string]bool{}
-					}
-					m.notified[i.Key()] = true
+					failedThreads[thread] = true
+					continue
 				}
+			}
+			err = save("instruction_reported")
+			i.SaveReport, i.Reported = err != nil, err == nil
+			b.Instructions.UpdateNotice(i)
+			if err != nil {
+				return m.selectionFailed(ctx, r, "routine", err), true
 			}
 			continue
 		}
@@ -73,7 +102,6 @@ func (m *member) instructions(ctx context.Context, r *running, now time.Time) (o
 
 func (m *member) instructionTask(ctx context.Context, r *running, h branvil.RunHistory, i execution.Instruction) (*selectedTask, string, error) {
 	var task *branvil.Task
-	var err error
 	pull := h.AwaitedPull(i.Kind, i.URL)
 	if i.Kind == "ticket" || i.Kind == "ticket_mention" {
 		view, err := m.tickets.TicketView(ctx, i.URL)
@@ -81,11 +109,13 @@ func (m *member) instructionTask(ctx context.Context, r *running, h branvil.RunH
 			return nil, "", err
 		}
 		switch {
+		case view.State != "open":
+			return nil, "closed", nil
 		case view.Interactive || view.InteractiveAncestor != nil:
 			return nil, "interactive", nil
 		case i.Kind == "ticket" && (view.Assignee == nil || view.Assignee.Name != m.person):
 			return nil, "owner", nil
-		case view.State != "open" || i.Kind == "ticket" && view.Lane != "ready" && view.Lane != "in_progress":
+		case i.Kind == "ticket" && view.Lane != "ready" && view.Lane != "in_progress":
 			return nil, "lane", nil
 		case slices.ContainsFunc(view.BlockedBy, func(t branvil.TicketRef) bool { return t.State == "open" }):
 			return nil, "blocked", nil
@@ -107,9 +137,20 @@ func (m *member) instructionTask(ctx context.Context, r *running, h branvil.RunH
 		if m.code == nil {
 			return nil, "held", nil
 		}
-		task, err = m.code.RefreshPullRequest(ctx, pull, h.WithInstruction(pull))
-		if err != nil || task == nil || task.TriggerReason == "pull_request_review_limit" {
-			return nil, "held", err
+		view, err := m.code.PullView(ctx, pull)
+		if err != nil {
+			return nil, "", err
+		}
+		if view.Merged || view.State != "open" {
+			// An awaited pull can end while the ticket itself remains actionable.
+			if task == nil {
+				return nil, "closed", nil
+			}
+		} else {
+			task, err = m.code.RefreshPullRequest(ctx, pull, h.WithInstruction(pull))
+			if err != nil || task == nil || task.TriggerReason == "pull_request_review_limit" {
+				return nil, "held", err
+			}
 		}
 	}
 	work := m.ticketWork(ctx, task)

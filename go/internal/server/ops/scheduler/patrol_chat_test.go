@@ -147,6 +147,7 @@ func TestPatrolKeepsIneligibleInstructionsAndReportsWhy(t *testing.T) {
 	root := f.run.opts.Setting.Workspace
 	seed := f.records()[0].RunID
 	blocker := w.Ticket("blocker").S("url")
+	var laneKey string
 	var batch []execution.Instruction
 	for reason, fields := range map[string]map[string]any{
 		"interactive": {"interactive": true, "lane": "ready"},
@@ -157,6 +158,9 @@ func TestPatrolKeepsIneligibleInstructionsAndReportsWhy(t *testing.T) {
 		fields["assignee"] = patrolPerson
 		fields["title"] = reason
 		ticket := w.Want(201, "POST", w.RepoPath()+"/tickets", w.Owner, fields)
+		if reason == "lane" {
+			laneKey = ticket.S("key")
+		}
 		batch = append(batch, execution.Instruction{Owner: patrolPerson, Receiver: "rowan", Kind: "ticket", URL: ticket.S("url"), Channel: "C", Thread: "T", Event: reason, Service: "local"})
 	}
 	f.run.settings.TicketLimit = 1
@@ -175,5 +179,98 @@ func TestPatrolKeepsIneligibleInstructionsAndReportsWhy(t *testing.T) {
 		if !strings.Contains(want, i.URL) || !slices.Contains(chat.replies, want) {
 			t.Fatal(want, chat.replies)
 		}
+	}
+
+	w.Want(200, "PATCH", w.RepoPath()+"/tickets/"+laneKey, w.Owner, map[string]any{"state": "closed"})
+	w.PushChange("finished", "readme", "change")
+	pull := w.OpenPull("finished", nil)
+	w.Want(200, "POST", w.RepoPath()+"/pulls/1/close", w.Mira, map[string]any{})
+	closed := execution.Instruction{Owner: patrolPerson, Receiver: "rowan", Kind: "pull_request", URL: pull.S("url"), Channel: "C", Thread: "T", Event: "closed", Service: "local"}
+	if err := f.run.appendEvidence(observability.OpenRunStore(root), seed, "work_instruction", []execution.Instruction{closed}); err != nil {
+		t.Fatal(err)
+	}
+	// The closed pull must stop accepting input even if chat is unavailable.
+	f.run.opts.Chat = nil
+	for attempt := range 3 {
+		f.run.opts.Runner.Boundary = new(execution.Boundary)
+		f.member = &member{person: patrolPerson, language: "en", tickets: f.faults, code: f.faults, routines: []string{TicketCommand}, attempted: map[string]bool{}}
+		f.member.cycle(t.Context(), f.run, false, f.now)
+		f.now = f.now.Add(time.Minute)
+		if attempt == 0 {
+			if got := f.run.opts.Runner.Boundary.Instructions.Take(closed.Work(root)); len(got) != 0 {
+				t.Fatal("closed pull still accepts input", got)
+			}
+			f.run.opts.Chat = chat
+			continue
+		}
+		if len(chat.replies) != len(batch)+1 || chat.replies[len(batch)] != "rowan/C/T "+base.T("en", "cli.member.instruction_closed", "url", closed.URL) {
+			t.Fatal(chat.replies)
+		}
+		var restored execution.Instructions
+		pending, err := restored.Pending(root, patrolPerson)
+		if err != nil || len(pending) != 3 || slices.ContainsFunc(pending, func(i execution.Instruction) bool { return i.Event == "lane" || i.Event == "closed" }) {
+			t.Fatal(pending, err)
+		}
+	}
+}
+
+// Both a completed head and a new instruction can wake the same chat-created PR.
+func TestChatInstructionAndFinishedChecksResumeOnePull(t *testing.T) {
+	w := branviltest.NewWorld(t, nil)
+	f := newPatrolFixture(t, w)
+	head := w.PushChange("topic", "file", "change")
+	url := w.OpenPull("topic", nil).S("url")
+	chat := &queuedChat{}
+	f.run.opts.Chat = chat
+	f.run.opts.Runner.Boundary = new(execution.Boundary)
+	s := f.run.opts.Setting
+	store := observability.OpenRunStore(s.Workspace)
+	writes := base.NewSharedWrites(s.IdentityRoot, s.Workspace)
+	const prior = "chat-origin"
+	now := base.FormatRFC3339(f.now.Add(-time.Minute))
+	wait, err := base.NewWorkflowStatus(base.WorkflowStatusFields{Reason: base.ReasonAwaitingChecks, PersonID: patrolPerson, RunID: prior, Head: head, WorkKind: "pull_request", WorkIdentity: url})
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := execution.Instruction{Owner: patrolPerson, Receiver: patrolPerson, Kind: "pull_request", URL: url, Event: "next", Text: "adjust order", Thread: "T", Channel: "C", Service: "local"}
+	if err := writes.Transaction(func(writer *base.Writer) error {
+		_, err := store.Start(writer, observability.RunRecord{RunID: prior, WorkKind: "chat", WorkIdentity: observability.WorkIdentity{"service": "local", "channel_id": "C", "thread_id": "T"}, MemberID: patrolPerson, StartedAt: now, ExecutionMode: observability.Autonomous, Status: observability.Running, DeviceID: "test"}, observability.Redactor{})
+		if err != nil {
+			return err
+		}
+		_, err = store.RecordCompletion(writer, prior, observability.RunCompletion{MemberID: patrolPerson, Now: now, Summary: "opened PR", Result: observability.RunResult{SubjectType: "chat", SubjectID: "thread", Status: observability.AwaitingChecks}}, observability.Redactor{})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.run.appendEvidence(store, prior, "checks_awaited", map[string]any{"target": map[string]any{"url": url}, "meta": wait.Payload()}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.run.appendEvidence(store, prior, "work_instruction", []execution.Instruction{input}); err != nil {
+		t.Fatal(err)
+	}
+	f.run.opts.Runner.Guest = func(context.Context) (environment.Guest, error) {
+		return envtest.Guest(func(ctx context.Context, entry environment.Entry) (wire.CommandReplyJson, error) {
+			req, err := envtest.Request(entry)
+			if err != nil || req.Name != TicketCommand {
+				return wire.CommandReplyJson{}, err
+			}
+			inv := req.Invocation
+			if inv == nil || inv.Work.Kind != "pull_request" || inv.Work.Identity != url || inv.RunID == prior || string(inv.Payload["awaited_run_id"]) != `"chat-origin"` || !strings.Contains(string(inv.Payload["chat_instructions"]), input.Text) {
+				t.Errorf("wrong continuation: %+v", inv)
+			}
+			f.calls = append(f.calls, inv.RunID)
+			return wire.CommandReplyJson{}, writes.Transaction(func(writer *base.Writer) error {
+				_, err := store.RecordCompletion(writer, inv.RunID, observability.RunCompletion{MemberID: patrolPerson, Now: base.FormatRFC3339(f.now), Summary: "changed", Result: observability.RunResult{SubjectType: "pull_request", SubjectID: url, SubjectURL: url, Status: observability.Done}}, observability.Redactor{})
+				return err
+			})
+		}), nil
+	}
+	for range 2 {
+		f.member.cycle(t.Context(), f.run, false, f.now)
+		f.now = f.now.Add(time.Minute)
+	}
+	if len(f.calls) != 1 || !slices.Equal(chat.replies, []string{patrolPerson + "/C/T changed"}) {
+		t.Fatal(f.calls, chat.replies)
 	}
 }

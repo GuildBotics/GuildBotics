@@ -50,7 +50,6 @@ type pendingSchedule struct {
 
 type member struct {
 	nextInstruction                                       time.Time
-	notified                                              map[[7]string]bool
 	lastSource                                            string
 	environmentProblem                                    string
 	person, name, language                                string

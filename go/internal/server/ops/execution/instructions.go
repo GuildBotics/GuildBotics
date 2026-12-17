@@ -12,18 +12,23 @@ import (
 
 // Instruction is captured from the receiver queue, never from member arguments.
 type Instruction struct {
-	Owner    string   `json:"owner"`
-	Kind     string   `json:"kind"`
-	URL      string   `json:"url"`
-	Receiver string   `json:"receiver"`
-	Service  string   `json:"service"`
-	Channel  string   `json:"channel_id"`
-	Thread   string   `json:"thread_id"`
-	Event    string   `json:"event_id"`
-	Author   string   `json:"author_id"`
-	Position string   `json:"position"`
-	Text     string   `json:"text,omitzero"`
-	Parts    []string `json:"parts,omitzero"`
+	// Local projection of the source run, never part of the guest input.
+	Closed     bool     `json:"-"`
+	SaveReport bool     `json:"-"`
+	SourceRun  string   `json:"-"`
+	Reported   bool     `json:"-"`
+	Owner      string   `json:"owner"`
+	Kind       string   `json:"kind"`
+	URL        string   `json:"url"`
+	Receiver   string   `json:"receiver"`
+	Service    string   `json:"service"`
+	Channel    string   `json:"channel_id"`
+	Thread     string   `json:"thread_id"`
+	Event      string   `json:"event_id"`
+	Author     string   `json:"author_id"`
+	Position   string   `json:"position"`
+	Text       string   `json:"text,omitzero"`
+	Parts      []string `json:"parts,omitzero"`
 }
 
 // InstructionEvidence bounds each shared text without dropping the end of a message.
@@ -83,27 +88,42 @@ func (q *Instructions) load(root string) error {
 		return err
 	}
 	seen := map[[7]string]bool{}
+	reported := map[[7]string]bool{}
+	closed := map[[7]string]bool{}
 	var pending []Instruction
 	for _, record := range records {
 		for _, v := range record.ProviderEvidence {
 			e, _ := v.(map[string]any)
 			switch e["type"] {
-			case "work_instruction", "instruction_delivered":
+			case "work_instruction", "instruction_delivered", "instruction_reported", "instruction_closed":
 				batch, err := ReadInstructions(e["payload"])
 				if err != nil {
 					return err
 				}
-				if e["type"] == "instruction_delivered" {
-					for _, i := range batch {
+				for _, i := range batch {
+					switch e["type"] {
+					case "work_instruction":
+						i.SourceRun = record.RunID
+						pending = append(pending, i)
+					case "instruction_closed":
+						closed[i.Key()] = true
+					case "instruction_reported":
+						reported[i.Key()] = true
+					default:
 						seen[i.Key()] = true
 					}
-				} else {
-					pending = append(pending, batch...)
 				}
 			}
 		}
 	}
 	q.root, q.seen, q.pending = root, seen, nil
+	for n, i := range pending {
+		pending[n].Reported = reported[i.Key()]
+		pending[n].Closed = closed[i.Key()]
+		if pending[n].Closed && pending[n].Reported {
+			seen[i.Key()] = true
+		}
+	}
 	q.add(pending)
 	return nil
 }
@@ -167,7 +187,7 @@ func (q *Instructions) take(key WorkKey, single bool) []Instruction {
 	}
 	var batch []Instruction
 	for _, i := range q.pending {
-		if i.Work(q.root) == key {
+		if !i.Closed && i.Work(q.root) == key {
 			batch = append(batch, i)
 			if single {
 				break
@@ -205,9 +225,25 @@ func (b *Boundary) NextInstruction(id string) ([]Instruction, <-chan struct{}) {
 	}
 	for _, i := range q.pending {
 		key := i.Work(q.root)
-		if !q.sending[key] && b.Owns(id, key) {
+		if !i.Closed && !q.sending[key] && b.Owns(id, key) {
 			return q.take(key, true), nil
 		}
 	}
 	return nil, q.changed
+}
+
+// UpdateNotice tracks notice retries without releasing a provider reservation.
+func (q *Instructions) UpdateNotice(i Instruction) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	for n, row := range q.pending {
+		if row.Key() == i.Key() {
+			if i.Closed && i.Reported {
+				q.pending = slices.Delete(q.pending, n, n+1)
+			} else {
+				q.pending[n] = i
+			}
+			return
+		}
+	}
 }
