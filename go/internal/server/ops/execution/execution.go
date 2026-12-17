@@ -21,15 +21,16 @@ var (
 )
 
 type Boundary struct {
-	force    context.Context
-	cancel   context.CancelFunc
-	mu       sync.Mutex
-	handoffs map[string][][2]string
-	active   map[string]Active
-	work     map[WorkKey]string
-	pending  map[string]bool
-	draining bool
-	idle     chan struct{}
+	Instructions Instructions
+	force        context.Context
+	cancel       context.CancelFunc
+	mu           sync.Mutex
+	handoffs     map[string][][2]string
+	active       map[string]Active
+	work         map[WorkKey]string
+	pending      map[string]bool
+	draining     bool
+	idle         chan struct{}
 }
 
 type Active struct {

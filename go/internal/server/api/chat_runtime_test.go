@@ -670,3 +670,72 @@ func TestChatRunsAnotherThreadBeforeTakingTheNextMessageOfTheActiveThread(t *tes
 	next("C1:M2")
 	stopScheduler(t, f, false)
 }
+
+// The first guest has no provider waiter. Its chat input must survive the end
+// of that run, and only the member doing the work should report the outcome.
+func TestLocalChatInstructionResumesTicketAndRepliesOnce(t *testing.T) {
+	t.Parallel()
+	var ticket string
+	original := "@local-" + member + " change the order"
+	forwarded := make(chan struct{})
+	tickets := make(chan string, 4)
+	f, _ := runFixture(t, func(ctx context.Context, e environment.Entry) (wire.CommandReplyJson, error) {
+		req, err := envtest.Request(e)
+		if err != nil || req.Invocation == nil {
+			return wire.CommandReplyJson{}, err
+		}
+		inv := req.Invocation
+		if inv.TriggerType == "chat" {
+			_, answer, err := hostCall(ctx, e, "member", map[string]any{"arguments": []string{"chat", "updates", "--person", member}})
+			if err != nil || answer["result"].(map[string]any)["exit_code"] != float64(0) {
+				return wire.CommandReplyJson{}, fmt.Errorf("updates: %v %v", answer, err)
+			}
+			if err := hostMember(ctx, e, "ignored", "ticket", "comment", "--url", ticket); err == nil || !strings.Contains(err.Error(), "original messages") {
+				return wire.CommandReplyJson{}, fmt.Errorf("chat write: %v", err)
+			}
+			err = hostMember(ctx, e, "Forwarded.", "chat", "complete", "--status", "done")
+			close(forwarded)
+			return wire.CommandReplyJson{}, err
+		}
+		if inv.TriggerType != "ticket" {
+			return wire.CommandReplyJson{}, nil
+		}
+		tickets <- inv.RunID
+		summary, status := "Which order?", "asking"
+		if raw := inv.Payload["chat_instructions"]; len(raw) > 0 {
+			var batch []map[string]string
+			if err := json.Unmarshal(raw, &batch); err != nil || len(batch) != 1 || batch[0]["text"] != original || batch[0]["thread_id"] != "M1" {
+				return wire.CommandReplyJson{}, fmt.Errorf("input: %s", raw)
+			}
+			summary, status = "Order changed.", "done"
+		} else {
+			select {
+			case <-forwarded:
+			case <-ctx.Done():
+				return wire.CommandReplyJson{}, ctx.Err()
+			}
+		}
+		if err := hostMember(ctx, e, summary, "ticket", "comment", "--url", ticket); err != nil {
+			return wire.CommandReplyJson{}, err
+		}
+		return wire.CommandReplyJson{}, hostMember(ctx, e, summary, "task", "complete", "--status", status)
+	})
+	s, path := patrolFixture(t, f)
+	ticket = readyFixtureTicket(t, s, path, "Order")
+	root := filepath.Join(f.Workspace(), ".guildbotics")
+	replaceFixtureFile(t, filepath.Join(root, "config/team/members", member, "member.yml"), "is_active: true\nroutine_commands: ["+patrol+"]\nmessage_channels:\n- name: general\n  chat: {channel_id: C1}\n")
+	replaceFixtureFile(t, filepath.Join(root, "local/service.yml"), "scheduled: false\nroutine: true\nevent_queue: true\nroutine_interval_minutes: 60\n")
+	channel := chatChannel(f)
+	replaceFixtureFile(t, channel, chatMessage("M1", "M1", original))
+	f.RunService(t)
+	defer stopScheduler(t, f, true)
+	eventually(t, "no reply to the original thread", func() bool { return len(replies(t, channel, "Order changed.")) > 0 })
+	got := replies(t, channel, "Order changed.")
+	if len(got) != 1 || got[0]["thread_id"] != "M1" || len(tickets) != 2 {
+		t.Fatal(got, len(tickets))
+	}
+	first, second := <-tickets, <-tickets
+	if first == second {
+		t.Fatal("reused run ID", first)
+	}
+}

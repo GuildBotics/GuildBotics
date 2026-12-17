@@ -3,14 +3,18 @@ package scheduler
 import (
 	"context"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/branvil/branviltest"
+	"guildbotics/go/internal/environment"
+	"guildbotics/go/internal/environment/envtest"
 	"guildbotics/go/internal/observability"
 	"guildbotics/go/internal/protocol"
 	"guildbotics/go/internal/server/ops/commands"
+	"guildbotics/go/internal/server/ops/execution"
 	"guildbotics/go/internal/wire"
 )
 
@@ -18,6 +22,12 @@ import (
 type queuedChat struct {
 	work    *ChatWork
 	settled []*commands.Refusal
+	replies []string
+}
+
+func (c *queuedChat) ReplyInstruction(_ context.Context, i execution.Instruction, text string) error {
+	c.replies = append(c.replies, i.Receiver+"/"+i.Channel+"/"+i.Thread+" "+text)
+	return nil
 }
 
 func (c *queuedChat) Next(context.Context, string) (*ChatWork, error) {
@@ -79,5 +89,91 @@ func TestPatrolOutagesDeferWithoutFailedRunsAndChatGoesOn(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestPatrolResumesWorkOnceWithOriginalChatInput(t *testing.T) {
+	f := newPatrolFixture(t, branviltest.NewWorld(t, nil))
+	root := f.run.opts.Setting.Workspace
+	b := new(execution.Boundary)
+	f.run.opts.Runner.Boundary = b
+	url := f.ticket("change direction").S("url")
+	f.cycle(t.Context(), succeeded, true, url)
+	first := f.records()[0].RunID
+	i := execution.Instruction{Owner: patrolPerson, Receiver: "rowan", Kind: "ticket", URL: url, Event: "event", Text: "change direction now", Thread: "T", Channel: "C", Service: "local"}
+	if err := f.run.appendEvidence(observability.OpenRunStore(root), first, "work_instruction", []execution.Instruction{i}); err != nil {
+		t.Fatal(err)
+	}
+	// Another run has the item, but its provider has already stopped.
+	b.Claim("ending", i.Work(root))
+	f.member.cycle(t.Context(), f.run, false, f.now)
+	b.Release("ending")
+	if len(f.calls) != 1 {
+		t.Fatal(f.calls)
+	}
+	f.run.opts.Runner.Guest = func(context.Context) (environment.Guest, error) {
+		return envtest.Guest(func(ctx context.Context, entry environment.Entry) (wire.CommandReplyJson, error) {
+			req, err := envtest.Request(entry)
+			if err != nil {
+				return wire.CommandReplyJson{}, err
+			}
+			var got []execution.Instruction
+			if req.Invocation == nil || req.Invocation.RunID == first || base.DecodeJSON(req.Invocation.Payload["chat_instructions"], &got) != nil || len(got) != 1 || got[0].Text != i.Text || got[0].Key() != i.Key() {
+				t.Errorf("instruction missing or changed: %v", got)
+			}
+			return f.runGuest(ctx, entry)
+		}), nil
+	}
+	for range 2 {
+		f.now = f.now.Add(time.Minute)
+		f.member.cycle(t.Context(), f.run, false, f.now)
+	}
+	if !slices.Equal(f.calls, []string{url, url}) {
+		t.Fatal(f.calls)
+	}
+	var restored execution.Instructions
+	if pending, err := restored.Pending(root, patrolPerson); err != nil || len(pending) != 0 {
+		t.Fatal(pending, err)
+	}
+}
+
+func TestPatrolKeepsIneligibleInstructionsAndReportsWhy(t *testing.T) {
+	w := branviltest.NewWorld(t, nil)
+	f := newPatrolFixture(t, w)
+	chat := &queuedChat{}
+	f.run.opts.Chat = chat
+	f.run.opts.Runner.Boundary = new(execution.Boundary)
+	f.cycle(t.Context(), succeeded, true, f.ticket("seed").S("url"))
+	root := f.run.opts.Setting.Workspace
+	seed := f.records()[0].RunID
+	blocker := w.Ticket("blocker").S("url")
+	var batch []execution.Instruction
+	for reason, fields := range map[string]map[string]any{
+		"interactive": {"interactive": true, "lane": "ready"},
+		"blocked":     {"lane": "ready", "blocked_by": []string{blocker}},
+		"lane":        {"lane": "new"},
+		"limit":       {"lane": "ready"},
+	} {
+		fields["assignee"] = patrolPerson
+		fields["title"] = reason
+		ticket := w.Want(201, "POST", w.RepoPath()+"/tickets", w.Owner, fields)
+		batch = append(batch, execution.Instruction{Owner: patrolPerson, Receiver: "rowan", Kind: "ticket", URL: ticket.S("url"), Channel: "C", Thread: "T", Event: reason, Service: "local"})
+	}
+	f.run.settings.TicketLimit = 1
+	if err := f.run.appendEvidence(observability.OpenRunStore(root), seed, "work_instruction", batch); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		f.member.cycle(t.Context(), f.run, false, f.now)
+		f.now = f.now.Add(time.Minute)
+	}
+	if len(f.calls) != 1 || len(chat.replies) != len(batch) {
+		t.Fatal(f.calls, chat.replies)
+	}
+	for _, i := range batch {
+		want := "rowan/C/T " + base.T("en", "cli.member.instruction_"+i.Event, "url", i.URL)
+		if !strings.Contains(want, i.URL) || !slices.Contains(chat.replies, want) {
+			t.Fatal(want, chat.replies)
+		}
 	}
 }

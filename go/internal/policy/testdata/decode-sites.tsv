@@ -271,6 +271,7 @@ fallback	go/internal/server/ops/commands/work.go Started.Speak Unmarshal x1
 propagated	go/internal/server/ops/environment/ciimage.go CIImagesOffered ParseYAML x1
 input	go/internal/server/ops/environment/declare.go declaration ParseYAML x1
 component	go/internal/server/ops/environment/members.go text Unmarshal x1
+propagated	go/internal/server/ops/execution/instructions.go ReadInstructions Unmarshal x1
 fallback	go/internal/server/ops/member/control.go decodedPayload ParseJSON x1
 input	go/internal/server/ops/member/repository.go session.pullBodies Unmarshal x1
 input	go/internal/server/ops/member/repository.go session.repository ParseJSON x1

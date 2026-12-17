@@ -1,4 +1,12 @@
 en:
+  instruction_held: "Instruction saved for %{url}. Run deferred due to patrol selection on hold."
+  instruction_limit: "Instruction saved for %{url}. Run deferred due to in-progress limit reached."
+  instruction_blocked: "Instruction saved for %{url}. Run deferred due to open blockers."
+  instruction_lane: "Instruction saved for %{url}. Run deferred due to outside the ready or working lanes."
+  instruction_owner: "Instruction saved for %{url}. Run deferred due to assignment changed."
+  instruction_interactive: "Instruction saved for %{url}. Run deferred due to interactive work."
+  instruction_human: "A human owns %{url}. The instruction was saved without starting a run. Explain this in the thread."
+  instruction_sent: "Operation skipped. The original messages were recorded for %{person} on %{url}. The work will reply."
   work_busy: "%{person} has unfinished %{kind} work on %{url}. Report this to the requester."
   work_owner: "Only the assignee or pull request author may change %{url}."
   work_ambiguous: "Multiple work items match %{url}. Ask the requester which ticket to use."

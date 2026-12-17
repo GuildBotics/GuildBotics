@@ -8,6 +8,7 @@ import (
 	"guildbotics/go/internal/config"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"guildbotics/go/internal/base"
@@ -55,6 +56,7 @@ func (m *member) runTicket(ctx context.Context, r *running, selection *selectedT
 	kind, target, subject, pullURL := selected.kind, selected.target, selected.subject, selected.pullURL
 	store := observability.OpenRunStore(r.opts.Setting.Workspace)
 	awaitedID, summary := "", ""
+	var replies []execution.Instruction
 	if awaited := task.Resumes; awaited != nil {
 		awaitedID = awaited.RunID
 		record, err := store.Read(awaitedID)
@@ -63,6 +65,9 @@ func (m *member) runTicket(ctx context.Context, r *running, selection *selectedT
 		}
 		if record != nil {
 			summary = record.SafeSummary
+			for _, thread := range r.pendingReplies(record) {
+				replies = append(replies, thread)
+			}
 		}
 	}
 	payload := wire.WorkflowInvocationPayload{}
@@ -85,9 +90,31 @@ func (m *member) runTicket(ctx context.Context, r *running, selection *selectedT
 		Command: TicketCommand, PersonID: m.person, Payload: payload, Source: wire.WorkflowInvocationSource(source),
 		TriggerType: wire.WorkflowInvocationTriggerTypeTicket, Work: &wire.CommandRequestJsonInvocationWork{Kind: kind, Identity: subject},
 	}
+	key := execution.Item(r.opts.Setting.Workspace, m.person, kind, subject)
+	var initial []execution.Instruction
+	var settled sync.Once
+	settle := func(accepted bool) {
+		settled.Do(func() {
+			if len(initial) == 0 {
+				return
+			}
+			if accepted {
+				if err := r.appendEvidence(store, invocation.RunID, "instruction_delivered", execution.InstructionEvidence(initial)); err != nil {
+					r.opts.Setting.Log.Warn("cannot acknowledge initial instructions", "error", err)
+					accepted = false
+				}
+			}
+			r.opts.Runner.Boundary.Instructions.Finish(key, initial, accepted)
+		})
+	}
 	before := func(ctx context.Context) error {
 		if kind != "ticket_mention" && task.Status == "ready" && task.ID != "" {
 			if _, err := m.tickets.MoveTicket(ctx, task.URL, "in_progress"); err != nil {
+				return err
+			}
+		}
+		if len(replies) > 0 {
+			if err := r.appendEvidence(store, invocation.RunID, "instruction_replies", replies); err != nil {
 				return err
 			}
 		}
@@ -108,10 +135,21 @@ func (m *member) runTicket(ctx context.Context, r *running, selection *selectedT
 				_ = r.appendEvidence(store, invocation.RunID, "checks_yield_failed", payload)
 			}
 		}
+		if b := r.opts.Runner.Boundary; b != nil {
+			initial = b.Instructions.Take(key)
+			if len(initial) > 0 {
+				raw, err := json.Marshal(initial)
+				if err != nil {
+					return err
+				}
+				payload["chat_instructions"] = raw
+			}
+		}
 		return nil
 	}
 	after := func(ctx context.Context, execution *commands.Started, refusal *commands.Refusal) *commands.Refusal {
 		id := execution.ID()
+		settle(refusal == nil)
 		m.runnerNotices(ctx, r, store, task, id, refusal)
 		if ctx.Err() != nil || refusal != nil && (refusal.Code == "execution_deferred" || refusal.Code == "execution_interrupted") {
 			return refusal
@@ -121,6 +159,7 @@ func (m *member) runTicket(ctx context.Context, r *running, selection *selectedT
 			r.opts.Setting.Log.Warn("cannot read workflow completion", "error", err)
 		}
 		if refusal == nil && record != nil && record.Result != nil {
+			r.replyInstructions(ctx, record)
 			if source != "manual" {
 				m.notifyCompletion(ctx, r, task, execution, record)
 			}
@@ -141,7 +180,7 @@ func (m *member) runTicket(ctx context.Context, r *running, selection *selectedT
 		return refusal
 	}
 	work := commands.Work{
-		Source: source, Kind: kind, Subject: subject, Identity: slot, Invocation: invocation, Repair: task.Repair, Before: before, After: after,
+		Source: source, Kind: kind, Subject: subject, Identity: slot, Invocation: invocation, Repair: task.Repair, Before: before, After: after, InputAccepted: func() { settle(true) },
 		Attributes: map[string]string{"target.kind": target, "target.url": task.URL, "target.label": task.Label, "target.title": task.Title,
 			"target.provider": task.Provider, "service_run_id": r.id},
 	}
@@ -154,18 +193,7 @@ func (m *member) runTicket(ctx context.Context, r *running, selection *selectedT
 
 func (r *running) appendEvidence(store observability.RunStore, id, kind string, payload any) error {
 	s := r.opts.Setting
-	return base.NewSharedWrites(s.IdentityRoot, s.Workspace).Transaction(func(writer *base.Writer) error {
-		record, err := store.Read(id)
-		if err != nil {
-			return err
-		}
-		if record == nil {
-			return errors.New("run must start before evidence")
-		}
-		_, err = store.Append(writer, *record, map[string]any{"kind": "evidence", "evidence_type": kind, "payload": payload},
-			base.FormatRFC3339(s.Now().UTC()), observability.NewRedactor(nil))
-		return err
-	})
+	return s.AppendEvidence(store, id, kind, payload)
 }
 
 // runnerNotices tells the work item what became of the machine its run

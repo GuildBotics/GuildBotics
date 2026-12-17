@@ -79,7 +79,38 @@ func (r RecordedRun) touches(url string) bool {
 }
 
 // RunHistory is ordered by start time, with undated entries first.
-type RunHistory struct{ runs []RecordedRun }
+type RunHistory struct {
+	runs        []RecordedRun
+	instruction string
+}
+
+func (h RunHistory) WithInstruction(url string) RunHistory {
+	h.instruction = url
+	return h
+}
+
+// AwaitedPull preserves the checkout and conversation of a chat-originated wait.
+func (h RunHistory) AwaitedPull(kind, subject string) string {
+	for _, r := range slices.Backward(h.runs) {
+		for _, entry := range slices.Backward(r.States) {
+			f := entry.Status.Fields()
+			if f.WorkKind == kind && f.WorkIdentity == subject {
+				if f.Reason == base.ReasonAwaitingChecks {
+					// ticket_work follows checks_awaited and names the ticket, not the pull.
+					if kind == "ticket" && entry.URL == subject {
+						continue
+					}
+					return entry.URL
+				}
+				return ""
+			}
+		}
+		if r.Completed && r.Kind == kind && r.Subject == subject {
+			return ""
+		}
+	}
+	return ""
+}
 
 func NewRunHistory(runs []RecordedRun) RunHistory {
 	ordered := slices.Clone(runs)
@@ -313,6 +344,16 @@ func (a *Agent) selectTicket(card CardView, patrol bool, history RunHistory, now
 			return nil
 		}
 		task.TriggerReason = "working_lane"
+		return task
+	}
+	if history.instruction == card.URL {
+		if slices.ContainsFunc(card.BlockedBy, func(t TicketRef) bool { return t.State == "open" }) {
+			return nil
+		}
+		task.TriggerReason = "working_lane"
+		if card.Lane == "ready" {
+			task.TriggerReason = "ready_lane"
+		}
 		return task
 	}
 	linkedPull := latestLinkedPull(card.PullRequests)

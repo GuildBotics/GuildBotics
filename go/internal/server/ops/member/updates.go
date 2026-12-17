@@ -206,7 +206,7 @@ func CompletedChatEvents(items []any, status observability.Completion) []string 
 			} else {
 				updates = add(updates, ids)
 			}
-		case "chat_post", "chat_reply", "chat_reaction", "issue_comment", "pr_comment", "pr_review", "pr_review_comment", "pr_reply",
+		case "work_instruction", "chat_post", "chat_reply", "chat_reaction", "issue_comment", "pr_comment", "pr_review", "pr_review_comment", "pr_reply",
 			"reaction_add", "pr_create", "pr_update", "git_publish", "git_push", "issue_create", "issue_update":
 			handled = add(handled, updates)
 		}

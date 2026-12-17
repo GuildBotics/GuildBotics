@@ -1,0 +1,213 @@
+package execution
+
+import (
+	"cmp"
+	"encoding/json/v2"
+	"slices"
+	"strings"
+	"sync"
+
+	"guildbotics/go/internal/observability"
+)
+
+// Instruction is captured from the receiver queue, never from member arguments.
+type Instruction struct {
+	Owner    string   `json:"owner"`
+	Kind     string   `json:"kind"`
+	URL      string   `json:"url"`
+	Receiver string   `json:"receiver"`
+	Service  string   `json:"service"`
+	Channel  string   `json:"channel_id"`
+	Thread   string   `json:"thread_id"`
+	Event    string   `json:"event_id"`
+	Author   string   `json:"author_id"`
+	Position string   `json:"position"`
+	Text     string   `json:"text,omitzero"`
+	Parts    []string `json:"parts,omitzero"`
+}
+
+// InstructionEvidence bounds each shared text without dropping the end of a message.
+func InstructionEvidence(batch []Instruction) []Instruction {
+	rows := slices.Clone(batch)
+	for index, i := range rows {
+		if len([]rune(i.Text)) > observability.MaxSharedTextChars {
+			rows[index].Text = ""
+			for part := range slices.Chunk([]rune(i.Text), observability.MaxSharedTextChars) {
+				rows[index].Parts = append(rows[index].Parts, string(part))
+			}
+		}
+	}
+	return rows
+}
+
+func ReadInstructions(payload any) ([]Instruction, error) {
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return nil, err
+	}
+	var batch []Instruction
+	if err := json.Unmarshal(raw, &batch); err != nil {
+		return nil, err
+	}
+	for n, i := range batch {
+		if len(i.Parts) > 0 {
+			batch[n].Text = strings.Join(i.Parts, "")
+			batch[n].Parts = nil
+		}
+	}
+	return batch, nil
+}
+
+func (i Instruction) Key() [7]string {
+	return [7]string{i.Owner, i.Kind, i.URL, i.Service, i.Channel, i.Thread, i.Event}
+}
+
+func (i Instruction) Work(root string) WorkKey { return Item(root, i.Owner, i.Kind, i.URL) }
+
+// The cache is only a projection. Source and destination run evidence survive restart.
+type Instructions struct {
+	mu      sync.Mutex
+	changed chan struct{}
+	root    string
+	pending []Instruction
+	seen    map[[7]string]bool
+	sending map[WorkKey]bool
+}
+
+func (q *Instructions) load(root string) error {
+	if q.root == root && q.seen != nil {
+		return nil
+	}
+	records, err := observability.OpenRunStore(root).Records()
+	if err != nil {
+		return err
+	}
+	seen := map[[7]string]bool{}
+	var pending []Instruction
+	for _, record := range records {
+		for _, v := range record.ProviderEvidence {
+			e, _ := v.(map[string]any)
+			switch e["type"] {
+			case "work_instruction", "instruction_delivered":
+				batch, err := ReadInstructions(e["payload"])
+				if err != nil {
+					return err
+				}
+				if e["type"] == "instruction_delivered" {
+					for _, i := range batch {
+						seen[i.Key()] = true
+					}
+				} else {
+					pending = append(pending, batch...)
+				}
+			}
+		}
+	}
+	q.root, q.seen, q.pending = root, seen, nil
+	q.add(pending)
+	return nil
+}
+
+func (q *Instructions) add(batch []Instruction) {
+	for _, i := range batch {
+		if !q.seen[i.Key()] {
+			q.pending = append(q.pending, i)
+			q.seen[i.Key()] = true
+		}
+	}
+	slices.SortStableFunc(q.pending, func(a, b Instruction) int { return cmp.Compare(a.Position, b.Position) })
+}
+
+func (q *Instructions) Enqueue(root string, batch []Instruction, save func([]Instruction) error) error {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if err := q.load(root); err != nil {
+		return err
+	}
+	batch = slices.DeleteFunc(batch, func(i Instruction) bool { return q.seen[i.Key()] })
+	if len(batch) == 0 {
+		return nil
+	}
+	if err := save(batch); err != nil {
+		return err
+	}
+	q.add(batch)
+	if q.changed != nil {
+		close(q.changed)
+		q.changed = nil
+	}
+	return nil
+}
+
+func (q *Instructions) Pending(root, owner string) ([]Instruction, error) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if err := q.load(root); err != nil {
+		return nil, err
+	}
+	var out []Instruction
+	for _, i := range q.pending {
+		if i.Owner == owner && !q.sending[i.Work(root)] {
+			out = append(out, i)
+		}
+	}
+	return out, nil
+}
+
+// Reserve the oldest outstanding input until the provider answers.
+func (q *Instructions) Take(key WorkKey) []Instruction {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return q.take(key, false)
+}
+
+func (q *Instructions) take(key WorkKey, single bool) []Instruction {
+	if q.sending[key] {
+		return nil
+	}
+	var batch []Instruction
+	for _, i := range q.pending {
+		if i.Work(q.root) == key {
+			batch = append(batch, i)
+			if single {
+				break
+			}
+		}
+	}
+	if len(batch) > 0 {
+		if q.sending == nil {
+			q.sending = map[WorkKey]bool{}
+		}
+		q.sending[key] = true
+	}
+	return batch
+}
+
+func (q *Instructions) Finish(key WorkKey, batch []Instruction, delivered bool) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	delete(q.sending, key)
+	if delivered {
+		q.pending = slices.DeleteFunc(q.pending, func(i Instruction) bool {
+			return slices.ContainsFunc(batch, func(row Instruction) bool { return i.Key() == row.Key() })
+		})
+	}
+}
+
+// NextInstruction subscribes and checks the admitted run's claims atomically
+// with respect to newly queued messages. An offer lasts until ack or turn end.
+func (b *Boundary) NextInstruction(id string) ([]Instruction, <-chan struct{}) {
+	q := &b.Instructions
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.changed == nil {
+		q.changed = make(chan struct{})
+	}
+	for _, i := range q.pending {
+		key := i.Work(q.root)
+		if !q.sending[key] && b.Owns(id, key) {
+			return q.take(key, true), nil
+		}
+	}
+	return nil, q.changed
+}

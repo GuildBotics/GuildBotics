@@ -324,7 +324,7 @@ func (s *session) checkEvidence(record observability.RunRecord, status observabi
 		enough = !chat || has("chat_post", "chat_reply")
 	case observability.Done:
 		if chat {
-			enough = has("chat_post", "chat_reply", "chat_reaction", "chat_noop")
+			enough = has("chat_post", "chat_reply", "chat_reaction", "chat_noop", "work_instruction")
 		} else {
 			enough = has("checks_retry", "issue_comment", "pr_comment", "pr_review", "pr_review_comment", "pr_reply", "reaction_add", "pr_create", "pr_update", "git_publish", "issue_create")
 			if enough && !inv.Repair && !has("pr_create") {

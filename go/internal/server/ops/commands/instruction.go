@@ -3,10 +3,15 @@ package commands
 import (
 	"context"
 	"crypto/rand"
+	"encoding/json/v2"
+	"errors"
 	"sync"
 	"time"
 
+	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/environment/host"
+	"guildbotics/go/internal/observability"
+	"guildbotics/go/internal/server/ops/execution"
 	"guildbotics/go/internal/wire"
 )
 
@@ -25,12 +30,16 @@ func (b *inbox) stop() {
 	case <-b.done:
 	default:
 		close(b.done)
+		if b.pending != nil {
+			b.pending.ack(false)
+			b.pending = nil
+		}
 	}
 }
 
 type instruction struct {
 	message wire.WaitInstructionResultJson
-	ack     chan bool
+	ack     func(bool)
 }
 
 // Steer delivers text only to a waiting guest and waits for provider acceptance.
@@ -46,18 +55,19 @@ func Steer(ctx context.Context, runID, text string) bool {
 	if b == nil {
 		return false
 	}
-	i := &instruction{wire.WaitInstructionResultJson{ID: rand.Text(), Text: text}, make(chan bool, 1)}
+	ack := make(chan bool, 1)
+	i := &instruction{wire.WaitInstructionResultJson{ID: rand.Text(), Text: text}, func(delivered bool) { ack <- delivered }}
 	select {
 	case b.offers <- i:
 	default:
 		return false
 	}
 	select {
-	case delivered := <-i.ack:
+	case delivered := <-ack:
 		return delivered
 	case <-b.done:
 		select {
-		case delivered := <-i.ack:
+		case delivered := <-ack:
 			return delivered
 		default:
 			return false
@@ -69,6 +79,35 @@ func Steer(ctx context.Context, runID, text string) bool {
 	}
 }
 
+func (t *turns) queuedInstruction() (*instruction, <-chan struct{}, error) {
+	boundary := t.started.runner.Boundary
+	if boundary == nil {
+		return nil, nil, nil
+	}
+	batch, wake := boundary.NextInstruction(t.command.RunID)
+	if len(batch) == 0 {
+		return nil, wake, nil
+	}
+	key := batch[0].Work(t.workspace)
+	raw, err := json.Marshal(batch)
+	if err != nil {
+		boundary.Instructions.Finish(key, batch, false)
+		return nil, nil, err
+	}
+	message := wire.WaitInstructionResultJson{ID: rand.Text(), Text: "<chat_instructions>" + string(raw) + "</chat_instructions>"}
+	ack := func(delivered bool) {
+		if delivered {
+			s := t.started.setting
+			if err := s.AppendEvidence(observability.OpenRunStore(t.workspace), t.command.RunID, "instruction_delivered", execution.InstructionEvidence(batch)); err != nil {
+				s.Log.Warn("cannot record instruction delivery", "error", err)
+				delivered = false
+			}
+		}
+		boundary.Instructions.Finish(key, batch, delivered)
+	}
+	return &instruction{message, ack}, nil, nil
+}
+
 func (t *turns) waitInstruction(ctx context.Context, grant string) (any, *host.CallError) {
 	t.mu.Lock()
 	b := t.instructions
@@ -77,22 +116,39 @@ func (t *turns) waitInstruction(ctx context.Context, grant string) (any, *host.C
 		return nil, t.fail("turn_invalid")
 	}
 	t.mu.Unlock()
-	select {
-	case i := <-b.offers:
+	if t.started.inputAccepted != nil {
+		t.started.inputAccepted()
+	}
+	timeout := time.NewTimer(240 * time.Second)
+	defer timeout.Stop()
+	for {
+		i, wake, err := t.queuedInstruction()
+		if err != nil {
+			return nil, t.fail("turn_invalid")
+		}
+		if i == nil {
+			select {
+			case <-wake:
+				continue
+			case i = <-b.offers:
+			case <-ctx.Done():
+			case <-t.ctx.Done():
+			case <-b.done:
+			case <-timeout.C:
+			}
+			if i == nil {
+				return wire.WaitInstructionResultJson{}, nil
+			}
+		}
 		t.mu.Lock()
 		defer t.mu.Unlock()
-		if b != t.instructions || b.pending != nil {
-			i.ack <- false
+		if b != t.instructions || b.pending != nil || ctx.Err() != nil {
+			i.ack(false)
 			return nil, t.fail("turn_invalid")
 		}
 		b.pending = i
 		return i.message, nil
-	case <-ctx.Done():
-	case <-t.ctx.Done():
-	case <-b.done:
-	case <-time.After(240 * time.Second):
 	}
-	return wire.WaitInstructionResultJson{}, nil
 }
 
 func (t *turns) ackInstruction(req wire.InstructionAckArgumentsJson) (any, *host.CallError) {
@@ -109,6 +165,21 @@ func (t *turns) ackInstruction(req wire.InstructionAckArgumentsJson) (any, *host
 			"prompt": i.message.Text, "cli_agent": b.tool, "person_id": t.command.PersonID,
 		}})
 	}
-	i.ack <- req.Delivered
+	i.ack(req.Delivered)
 	return nil, nil
+}
+
+func (s Setting) AppendEvidence(store observability.RunStore, id, kind string, payload any) error {
+	return base.NewSharedWrites(s.IdentityRoot, s.Workspace).Transaction(func(writer *base.Writer) error {
+		record, err := store.Read(id)
+		if err != nil {
+			return err
+		}
+		if record == nil {
+			return errors.New("run must start before evidence")
+		}
+		_, err = store.Append(writer, *record, map[string]any{"kind": "evidence", "evidence_type": kind, "payload": payload},
+			base.FormatRFC3339(s.now().UTC()), observability.NewRedactor(nil))
+		return err
+	})
 }

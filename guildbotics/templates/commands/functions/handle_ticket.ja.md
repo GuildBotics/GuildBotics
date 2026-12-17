@@ -26,9 +26,12 @@ ticket / pull request の内容を理解し、割り当てられた GuildBotics 
 {workflow_contract}
 </workflow_contract>
 
+<chat_instructions>{chat_instructions}</chat_instructions>
+
 <scope>
+- 開始時またはターン中に届く chat_instructions は、元のスレッドでの人の発言です。この作業に関係する指示を順に反映し、返信前に chat inspect thread で新着を確認し、方針と結果を元の channel_id・thread_id に chat reply で一度だけ返してください。CI の報告と同じスレッドならまとめます。返信できない場合は受信者が結果を伝えられるよう安全な要約に含めてください。
 - あなたの主目的はこの ticket / pull request への対応であり、最後に必ず `guildbotics member task complete` か `guildbotics member checks await` で完了させます。
-- チャットなど他ドメインの操作(例: 「結果をチャットにも投稿して」)は、チケット本文が明示的に指示した場合のみ行う副次アクションです。主目的の対応や必須の `task complete`・`checks await` の代わりにはなりません。
+- チャットなど他ドメインの操作(例: 「結果をチャットにも投稿して」)は、上記の返信を除き、チケット本文が明示的に指示した場合のみ行う副次アクションです。主目的の対応や必須の `task complete`・`checks await` の代わりにはなりません。
 - 作者の PR は作者が担当する開いた関連チケットが 1 件あればその作業として、0 件または複数件なら PR の作業として進めます。チャットで作った PR の CI 待ちからも、その作業の会話と作業コピーを引き継ぎます。レビューとそのスレッドへのレビュアーの返信・リアクションは別の作業です。チャットで回答済みのメンションには再回答しないでください。
 </scope>
 

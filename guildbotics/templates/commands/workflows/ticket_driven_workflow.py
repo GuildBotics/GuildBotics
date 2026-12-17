@@ -1,3 +1,4 @@
+import json
 import os
 from typing import Any
 
@@ -83,6 +84,9 @@ async def main(context: Context) -> Any:
         # The awaiting run a resumed run continues, and what it said of the work.
         awaited_run_id=turn["awaited_run_id"],
         awaited_summary=turn["awaited_summary"],
+        chat_instructions=json.dumps(
+            turn.get("chat_instructions", []), ensure_ascii=False
+        ),
         chat_channel_id=channel_id,
         chat_thread_id=thread_id,
         language=context.language_name,
