@@ -3,8 +3,8 @@ ticket's, a pull request's, or a repository's resources.
 
 Tickets and pull requests are named by their URLs, and the comments, reviews,
 threads, and jobs in them by opaque ids that mean something only together
-with the item's URL. A repository is named by its path. The host checks every
-read's conditions before it reads.
+with the item's URL. A repository is named by its path and a CI attempt by
+its job URL. The host checks every read's conditions before it reads.
 """
 
 from __future__ import annotations
@@ -47,6 +47,8 @@ RESOURCE_SUBJECTS: dict[str, ReadSubject] = {
     "pull_request_files": "pull_request",
     "pull_request_threads": "pull_request",
     "pull_request_readiness": "pull_request",
+    "ci_attempts": "repository",
+    "ci_job_log": "repository",
     "dependency_alerts": "repository",
 }
 #: The resources the ticket service reads; the code host reads the others,

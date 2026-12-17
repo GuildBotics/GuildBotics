@@ -10,6 +10,8 @@ import (
 	"unicode/utf8"
 
 	"guildbotics/go/internal/base"
+	"guildbotics/go/internal/branvil/store"
+	"guildbotics/go/internal/runner/ci"
 )
 
 // Resource is a named collection or detail in the member API.
@@ -27,6 +29,8 @@ const (
 	PullRequestFiles     Resource = "pull_request_files"
 	PullRequestThreads   Resource = "pull_request_threads"
 	PullRequestReadiness Resource = "pull_request_readiness"
+	CIAttempts           Resource = "ci_attempts"
+	CIJobLog             Resource = "ci_job_log"
 	DependencyAlerts     Resource = "dependency_alerts"
 
 	MaxAgentPageBytes = 10 * 1024 * 1024 / 16
@@ -40,10 +44,11 @@ type ReadPage struct {
 }
 
 type readConditions struct {
-	limit                        int
-	text, state, label, lane, id string
-	failedLogs                   bool
-	tail                         int
+	since, until, job, branch, sha, conclusion string
+	limit                                      int
+	text, state, label, lane, id               string
+	failedLogs                                 bool
+	tail                                       int
 }
 
 func agentReadConditions(resource Resource, parameters jsontext.Value, cursor string) (readConditions, error) {
@@ -52,9 +57,9 @@ func agentReadConditions(resource Resource, parameters jsontext.Value, cursor st
 	switch resource {
 	case TrackerTickets, DependencyAlerts:
 		c.state = "open"
-	case Tickets, PullRequests, PullRequestReadiness:
+	case Tickets, PullRequests, PullRequestReadiness, CIJobLog:
 		detail = true
-	case TicketComments, TicketAttachments, TicketPullRequests, PullRequestComments, PullRequestReviews, PullRequestFiles, PullRequestThreads:
+	case CIAttempts, TicketComments, TicketAttachments, TicketPullRequests, PullRequestComments, PullRequestReviews, PullRequestFiles, PullRequestThreads:
 	default:
 		return c, base.ErrServiceInvalidResource
 	}
@@ -71,13 +76,29 @@ func agentReadConditions(resource Resource, parameters jsontext.Value, cursor st
 		case "page_size":
 			valid = !detail && raw.Kind() == '0' && json.Unmarshal(raw, &c.limit) == nil && c.limit >= 1 && c.limit <= 100
 		case "log_tail_bytes":
-			valid = resource == PullRequestReadiness && raw.Kind() == '0' && json.Unmarshal(raw, &c.tail) == nil && c.tail >= 1 && c.tail <= MaxAgentLogTail
+			valid = (resource == PullRequestReadiness || resource == CIJobLog) && raw.Kind() == '0' && json.Unmarshal(raw, &c.tail) == nil && c.tail >= 1 && c.tail <= MaxAgentLogTail
 		case "failed_logs":
 			valid = resource == PullRequestReadiness && (raw.Kind() == 't' || raw.Kind() == 'f') && json.Unmarshal(raw, &c.failedLogs) == nil
 		default:
 			var s string
 			if raw.Kind() == '"' && json.Unmarshal(raw, &s) == nil && utf8.RuneCountInString(s) <= 256 {
 				switch key {
+				case "since", "until":
+					t, err := parseTime(s)
+					valid = resource == CIAttempts && err == nil
+					if key == "since" {
+						c.since = t
+					} else {
+						c.until = t
+					}
+				case "job":
+					c.job, valid = s, resource == CIAttempts
+				case "branch":
+					c.branch, valid = s, resource == CIAttempts
+				case "sha":
+					c.sha, valid = s, resource == CIAttempts
+				case "conclusion":
+					c.conclusion, valid = s, resource == CIAttempts
 				case "text":
 					c.text, valid = s, resource == TrackerTickets
 				case "label":
@@ -97,6 +118,9 @@ func agentReadConditions(resource Resource, parameters jsontext.Value, cursor st
 			return c, base.ErrServiceInvalidParameters
 		}
 	}
+	if c.until != "" && c.since >= c.until {
+		return c, base.ErrServiceInvalidParameters
+	}
 	if c.id != "" && (len(values) != 1 || cursor != "") {
 		return c, base.ErrServiceInvalidParameters
 	}
@@ -106,6 +130,10 @@ func agentReadConditions(resource Resource, parameters jsontext.Value, cursor st
 // operation names the Branvil call used in service refusals.
 func (q readConditions) operation(resource Resource) string {
 	switch resource {
+	case CIAttempts:
+		return "ci_attempts"
+	case CIJobLog:
+		return "job_log"
 	case TrackerTickets:
 		if q.lane != "" {
 			return "list_tickets"
@@ -200,7 +228,10 @@ func (a *Agent) Read(ctx context.Context, resource Resource, subject string, par
 		return ReadPage{}, agentDiagnostic(base.ServiceUnsupported, "foreign_ticket", "url", subject)
 	}
 	return agentCall(ctx, a, q.operation(resource), func(c *caller) (ReadPage, error) {
-		binding, err := json.Marshal([]string{string(resource), subject, q.text, q.state, q.label, q.lane, strconv.Itoa(q.limit)})
+		binding, err := json.Marshal([]string{
+			string(resource), subject, q.text, q.state, q.label, q.lane, strconv.Itoa(q.limit),
+			q.since, q.until, q.job, q.branch, q.sha, q.conclusion,
+		})
 		if err != nil {
 			return ReadPage{}, base.ErrServiceInvalidParameters
 		}
@@ -212,6 +243,21 @@ func (a *Agent) Read(ctx context.Context, resource Resource, subject string, par
 			return ReadPage{}, err
 		}
 		switch resource {
+		case CIAttempts:
+			return readPageOf(a.ciAttempts(c, subject, q, page))
+		case CIJobLog:
+			path, id, ok := parseItemURL(a.app.BaseURL, subject, "jobs")
+			if !ok || !ci.ValidAttemptID(id) {
+				return ReadPage{}, base.ErrServiceNotFound
+			}
+			if err := a.CheckPush(path); err != nil {
+				return ReadPage{}, err
+			}
+			log, err := a.app.JobLog(ctx, c, path, id, uint64(q.tail))
+			if err != nil {
+				return ReadPage{}, err
+			}
+			return agentDetail(log, nil)
 		case TrackerTickets, DependencyAlerts:
 			if err := agentRepo(subject); err != nil {
 				return ReadPage{}, err
@@ -309,4 +355,41 @@ func (a *Agent) readBoardTracker(c *caller, subject string, q readConditions, cu
 		result.NextCursor = ptr(strconv.Itoa(end))
 	}
 	return readPageOf(result, nil)
+}
+
+func (a *Agent) ciAttempts(c *caller, path string, q readConditions, page *pageReq) (Page[AttemptSummary], error) {
+	if err := a.CheckPush(path); err != nil {
+		return Page[AttemptSummary]{}, err
+	}
+	repo, err := a.app.visible(c, path)
+	if err != nil {
+		return Page[AttemptSummary]{}, err
+	}
+	prefix := store.Key{}.S(repo.ID)
+	if q.sha != "" {
+		prefix = prefix.S(q.sha)
+	}
+	return read(a.app.Store, func(r *store.Reader) (Page[AttemptSummary], error) {
+		return scanPrefixes(page, r, store.IxCISha, [][]byte{prefix}, func(_, id []byte) (*AttemptSummary, error) {
+			x, err := GetAttempt(r, string(id))
+			if err != nil || x == nil {
+				return nil, err
+			}
+			if x.CreatedAt < q.since || q.until != "" && x.CreatedAt >= q.until ||
+				q.job != "" && x.Job.Name != q.job || q.conclusion != "" && (x.Conclusion == nil || *x.Conclusion != q.conclusion) {
+				return nil, nil
+			}
+			// A branch may have moved since this attempt was queued.
+			if q.branch != "" && x.CacheScope != "branch:"+q.branch {
+				run, err := GetRun(r, repo.ID, x.SHA)
+				if err != nil || run == nil {
+					return nil, err
+				}
+				if !slices.Contains(run.Branches, q.branch) && !slices.Contains(run.ProtectedBranches, q.branch) {
+					return nil, nil
+				}
+			}
+			return ptr(a.app.attemptSummary(repo.Path, x)), nil
+		})
+	})
 }

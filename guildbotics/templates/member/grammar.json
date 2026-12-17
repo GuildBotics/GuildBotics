@@ -1979,6 +1979,8 @@
         "spelling": "--resource",
         "required": true,
         "choices": [
+          "ci_attempts",
+          "ci_job_log",
           "dependency_alerts"
         ],
         "help": "Resource to read; see member help for its conditions."
@@ -1986,7 +1988,7 @@
       {
         "spelling": "--subject",
         "required": true,
-        "help": "Repository path."
+        "help": "Repository path or, for ci_job_log, the attempt URL."
       },
       {
         "spelling": "--params",
@@ -2007,7 +2009,7 @@
         ]
       }
     ],
-    "help": "Read one bounded page of the repository's dependency_alerts, the repository named by its path. It accepts state (open by default, resolved, dismissed) and page_size (1-100, default 30). With an id condition, it returns that one alert and accepts no other condition or continuation. For formatted or JSON alerts, run repository/security_alerts in a ready command environment. Results contain the items and continuation; reuse identical conditions for the next page. HTTP methods, headers, and GraphQL are not accepted."
+    "help": "Read ci_job_log by attempt URL with log_tail_bytes (1-65536), or page through ci_attempts by repository path with since (inclusive), until (exclusive) on RFC 3339 queue times, job, branch, sha, conclusion and page_size (1-100, default 30). dependency_alerts accepts state (open by default, resolved, dismissed) and page_size (1-100, default 30). With an id condition, it returns that one alert and accepts no other condition or continuation. For formatted or JSON alerts, run repository/security_alerts in a ready command environment. Results contain the items and continuation; reuse identical conditions for the next page. HTTP methods, headers, and GraphQL are not accepted."
   },
   "checks retry": {
     "help": "Retry a CI job by its page URL.",
