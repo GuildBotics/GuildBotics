@@ -450,3 +450,73 @@ func (h RunHistory) Unfinished(kind, url string, now time.Time) bool {
 	}
 	return false
 }
+
+// OwnerResume accepts an explicit command, including on a linked author PR.
+func (a *Agent) OwnerResume(ctx context.Context, url string, ticket bool, after time.Time) (*CommentView, error) {
+	owner, err := a.app.OwnerName()
+	if err != nil {
+		return nil, err
+	}
+	return agentCall(ctx, a, "resume", func(c *caller) (*CommentView, error) {
+		var latest *CommentView
+		scan := func(rows []CommentView, err error) error {
+			if err != nil {
+				return err
+			}
+			for _, row := range rows {
+				line, _, _ := strings.Cut(row.Body, "\n")
+				if row.Author != owner || strings.TrimSpace(line) != "/resume" {
+					continue
+				}
+				at, err := time.Parse(time.RFC3339Nano, row.CreatedAt)
+				if err != nil {
+					return err
+				}
+				if at.After(after) {
+					latest = &row
+					after = at
+				}
+			}
+			return nil
+		}
+		pulls := []string{url}
+		if ticket {
+			repo, key, err := a.item(url, "tickets")
+			if err != nil {
+				return nil, err
+			}
+			if err := scan(agentPages(a, c, url, func(p *pageReq) (Page[CommentView], error) { return a.app.listComments(c, repo, key, p) })); err != nil {
+				return nil, err
+			}
+			links, err := agentPages(a, c, url, func(p *pageReq) (Page[LinkedPull], error) { return a.app.ticketPulls(c, repo, key, p) })
+			if err != nil {
+				return nil, err
+			}
+			pulls = nil
+			for _, link := range links {
+				if link.State == "open" {
+					pulls = append(pulls, link.URL)
+				}
+			}
+		}
+		for _, pull := range pulls {
+			repo, n, err := a.pullItem(pull)
+			if err != nil {
+				return nil, err
+			}
+			if ticket {
+				view, err := a.app.getPull(ctx, c, repo, n)
+				if err != nil {
+					return nil, err
+				}
+				if !strings.EqualFold(view.Author, a.person) {
+					continue
+				}
+			}
+			if err := scan(agentPages(a, c, pull, func(p *pageReq) (Page[CommentView], error) { return a.app.listPullComments(c, repo, n, p) })); err != nil {
+				return nil, err
+			}
+		}
+		return latest, nil
+	})
+}

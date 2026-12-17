@@ -30,19 +30,7 @@ func (s *session) context() (answer, error) {
 		services := map[string]any{}
 		for _, kind := range []string{"code_hosting_service", "ticket_service", "chat_service"} {
 			provider := textAt(s.serviceConfig(kind), "name")
-			var account string
-			switch provider {
-			case "local":
-				account = "local-" + id
-			case "branvil":
-				if textAt(person, "person_type") == "agent" {
-					account = cases.Fold().String(strings.TrimSpace(id))
-				} else if s.service.Branvil != nil && textAt(person, "person_type") == "human" {
-					account, _ = s.service.Branvil.OwnerName()
-				}
-			case "slack":
-				account = strings.TrimSpace(textAt(objectAt(person, "account_info"), "slack_user_id"))
-			}
+			account := s.serviceAccount(person, provider)
 			if account != "" {
 				mention := "@" + account
 				if provider == "slack" {
@@ -138,4 +126,22 @@ func joinedText(raw any) string {
 		}
 	}
 	return strings.Join(clean(stringsOnly), ", ")
+}
+
+func (s *session) serviceAccount(person map[string]any, provider string) string {
+	id := textAt(person, "person_id")
+	var account string
+	switch provider {
+	case "local":
+		account = "local-" + id
+	case "branvil":
+		if textAt(person, "person_type") == "agent" {
+			account = cases.Fold().String(strings.TrimSpace(id))
+		} else if s.service.Branvil != nil && textAt(person, "person_type") == "human" {
+			account, _ = s.service.Branvil.OwnerName()
+		}
+	case "slack":
+		account = strings.TrimSpace(textAt(objectAt(person, "account_info"), "slack_user_id"))
+	}
+	return account
 }

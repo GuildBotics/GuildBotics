@@ -503,8 +503,14 @@ func (m *member) nextTask(ctx context.Context, r *running, source string) (*sele
 		if work.kind == "" {
 			continue
 		}
-		if source != "manual" && r.opts.Runner != nil && r.opts.Runner.Boundary != nil {
-			if r.opts.Runner.Boundary.HasWork(execution.Item(r.opts.Setting.Workspace, m.person, work.kind, work.subject)) {
+		if r.opts.Runner != nil && r.opts.Runner.Boundary != nil {
+			b := r.opts.Runner.Boundary
+			key := execution.Item(r.opts.Setting.Workspace, m.person, work.kind, work.subject)
+			paused, err := b.Instructions.Paused(key)
+			if err != nil {
+				return nil, false, err
+			}
+			if paused || source != "manual" && b.HasWork(key) {
 				continue
 			}
 		}

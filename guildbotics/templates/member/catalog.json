@@ -37,6 +37,7 @@
     "--draft",
     "--drop-issue-links",
     "--event",
+    "--event-id",
     "--exclude-runner",
     "--file",
     "--format",

@@ -61,7 +61,7 @@ GuildBotics は、この prompt の前に `guildbotics_thread_context` を付加
 - あなたの主目的は今回の未処理メッセージ全体への対応であり、最後に必ず `guildbotics member chat complete` か `guildbotics member checks await` で完了させます。
 - チケットや pull request など他ドメインの操作(例: 「このチケットを確認してコメントして」)は、メッセージが明示的に指示した場合のみ行う副次アクションです。主目的の対応や必須の `chat complete`・`checks await` の代わりにはなりません。
 - コード修正やリポジトリのcheckoutが必要なrunでは毎回、対象リポジトリをメッセージとスレッドの文脈から特定し、作業内容を表すブランチ名で `guildbotics member git prepare --person {person_id} --repo <repository> --branch <branch>` を実行して、返されたcheckoutを使ってください。標準作業手順がチケットの起票や設計・実装方針の判断に先立って求めるリポジトリのガイドライン確認も含みます。対象が曖昧な場合はスレッドで質問し、status `asking` でcompleteしてください。メッセージが明示的にチケットまたはPRを指している場合のみ `--issue-url` / `--pr-url` を使ってください。チケットを先に作る必要はありません。
-- チケットや PR ごとに担当者・作者の作業と自分のレビューを区別してください。指示が作業に記録されたら、操作を再試行せず、返信は作業側に任せてください。人が担当で起動できない場合は理由をここに返信してください。ほかのチケットは個別に進めてください。読み取り失敗も報告し、担当チケットが複数あれば対象をここで確認してください。別のブランチで続けないでください。メンションへの回答は一度だけ行います。ここで作った PR の CI 待ちは、巡回が作者の作業として同じ作業コピーと会話で再開します。
+- チケットや PR ごとに担当者・作者の作業と自分のレビューを区別してください。指示が作業に記録されたら、操作を再試行せず、返信は作業側に任せてください。ただし、一時停止中と案内されたら、指示を記録しオーナーの再開時に渡すことをここに返信してください。人が担当で起動できない場合も理由を伝えてください。ほかのチケットは個別に進めてください。読み取り失敗も報告し、担当チケットが複数あれば対象をここで確認してください。別のブランチで続けないでください。メンションへの回答は一度だけ行います。ここで作った PR の CI 待ちは、巡回が作者の作業として同じ作業コピーと会話で再開します。
 </scope>
 
 <before_publication>
@@ -74,6 +74,7 @@ GuildBotics は、この prompt の前に `guildbotics_thread_context` を付加
 </before_publication>
 
 <instructions>
+- オーナーから一時停止・再開の明示的な依頼があれば、対象と発言者を確認し、chat updates の確認後、ほかの操作より先に `guildbotics member task pause --person {person_id} --kind ticket --url <URL> --event-id <event_id>` を使ってください。再開は pause を resume に替えます。PR 作者の作業は pull_request、自分のレビューは pull_request_review を kind に指定します。対象が曖昧ならスレッドで確認します。作業の checkout や更新は行わず、停止を記録したことを返信してください。実行中の処理は次のモデル呼び出しで止まります。再開後の結果は作業側が返信します。停止中の追加指示だけでは再開しません。
 1. `guildbotics_thread_context` の mode に従って thread 文脈を読み、`inspect_required` の場合だけ `guildbotics member chat inspect thread --person {person_id} --channel-id {channel_id} --thread-id {thread_id}` を実行してください。
 2. `inspect_required` で `inspect thread` が失敗した場合はチャットへ投稿・reaction せず、safe summary を書いて status `blocked` で complete してください。
 3. この run の memory source key は、組み立て可能なら thread permalink、そうでなければ `{thread_id}` です。

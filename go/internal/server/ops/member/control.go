@@ -170,7 +170,14 @@ func (s *session) control() (answer, error) {
 	if remains && (!ticketWork || status != observability.Done) {
 		return answer{}, capability.Refusal("capabilities.task_runs.work_remains_status")
 	}
-	if status != observability.AwaitingChecks {
+	paused := false
+	if !inChat && s.service.Boundary != nil && status == observability.Done && !remains {
+		paused, err = s.service.Boundary.Instructions.PausedFor(execution.Item(s.service.Workspace, inv.PersonID, inv.WorkKind, inv.WorkIdentity), inv.RunID)
+		if err != nil {
+			return answer{}, err
+		}
+	}
+	if !paused && status != observability.AwaitingChecks {
 		if err := s.checkEvidence(record, status, summary); err != nil {
 			return answer{}, err
 		}
@@ -189,7 +196,7 @@ func (s *session) control() (answer, error) {
 	}
 	readiness := []*branvil.Readiness{}
 	var waitPlans []*branvil.Readiness
-	if status == observability.Done || status == observability.AwaitingChecks {
+	if !paused && (status == observability.Done || status == observability.AwaitingChecks) {
 		readiness, err = s.readiness(record, remains, status)
 		if err != nil {
 			return answer{}, err
@@ -256,7 +263,7 @@ func (s *session) control() (answer, error) {
 				return err
 			}
 		}
-		if ticketWork {
+		if ticketWork && !paused {
 			reason := base.WorkflowStatusReason(status)
 			if status == observability.Done {
 				reason = base.ReasonCompleted

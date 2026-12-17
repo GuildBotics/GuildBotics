@@ -91,7 +91,7 @@ func (t *turns) queuedInstruction(box *inbox) (*instruction, <-chan struct{}, er
 	key := batch[0].Work(t.workspace)
 	raw, err := json.Marshal(batch)
 	if err != nil {
-		boundary.Instructions.Finish(key, batch, false)
+		boundary.Instructions.Finish(key, t.command.RunID, batch, false)
 		return nil, nil, err
 	}
 	message := wire.WaitInstructionResultJson{ID: rand.Text(), Text: "<chat_instructions>" + string(raw) + "</chat_instructions>"}
@@ -104,7 +104,7 @@ func (t *turns) queuedInstruction(box *inbox) (*instruction, <-chan struct{}, er
 				delivered = batch[0].Ack != nil
 			}
 		}
-		boundary.Instructions.Finish(key, batch, delivered)
+		boundary.Instructions.Finish(key, t.command.RunID, batch, delivered)
 	}
 	return &instruction{message, ack}, nil, nil
 }

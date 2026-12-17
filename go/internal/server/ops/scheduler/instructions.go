@@ -3,10 +3,12 @@ package scheduler
 import (
 	"context"
 	"slices"
+	"strings"
 	"time"
 
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/branvil"
+	"guildbotics/go/internal/integrations"
 	"guildbotics/go/internal/observability"
 	"guildbotics/go/internal/protocol"
 	"guildbotics/go/internal/server/ops/execution"
@@ -19,10 +21,50 @@ type threadReplies interface {
 
 func (m *member) instructions(ctx context.Context, r *running, now time.Time) (outcome, bool) {
 	b := r.opts.Runner.Boundary
-	if b == nil || m.tickets == nil || now.Before(m.nextInstruction) {
+	if b == nil || m.tickets == nil || !r.settings.Routine || !slices.Contains(m.routines, TicketCommand) || now.Before(m.nextInstruction) {
 		return deferred, false
 	}
 	root := r.opts.Setting.Workspace
+	stops, err := b.Instructions.Stops(root, m.person)
+	if err != nil {
+		return m.selectionFailed(ctx, r, "routine", err), true
+	}
+	store := observability.OpenRunStore(root)
+	if len(stops) > 0 {
+		m.nextInstruction = now.Add(5 * time.Second)
+	}
+	for _, i := range stops {
+		src := m.tickets
+		if i.Kind != "ticket" {
+			src = m.code
+		}
+		if src == nil {
+			continue
+		}
+		stamp, _, _ := strings.Cut(i.Position, " ")
+		at, err := time.Parse(time.RFC3339Nano, stamp)
+		if err != nil {
+			return m.selectionFailed(ctx, r, "routine", err), true
+		}
+		comment, err := src.OwnerResume(ctx, i.URL, i.Kind == "ticket", at)
+		if err != nil {
+			r.opts.Setting.Log.Warn("cannot read resume comments", "error", err)
+			continue
+		}
+		if comment == nil {
+			continue
+		}
+		created, err := time.Parse(time.RFC3339Nano, comment.CreatedAt)
+		if err != nil {
+			return m.selectionFailed(ctx, r, "routine", err), true
+		}
+		resume := execution.Instruction{SourceRun: i.SourceRun, Owner: i.Owner, Kind: i.Kind, URL: i.URL, Service: "branvil", Action: "resume", Event: comment.URL, Author: comment.Author, Position: integrations.MessagePosition(created, comment.ID), Text: comment.URL}
+		if err := b.Instructions.Enqueue(root, []execution.Instruction{resume}, func(rows []execution.Instruction) error {
+			return r.appendEvidence(store, i.SourceRun, "work_instruction", rows)
+		}); err != nil {
+			return m.selectionFailed(ctx, r, "routine", err), true
+		}
+	}
 	pending, err := b.Instructions.Pending(root, m.person)
 	if err != nil {
 		r.opts.Setting.Log.Warn("cannot read instructions", "error", err)
@@ -32,10 +74,7 @@ func (m *member) instructions(ctx context.Context, r *running, now time.Time) (o
 		return deferred, false
 	}
 	m.nextInstruction = now.Add(5 * time.Second)
-	store := observability.OpenRunStore(root)
-	if !r.settings.Routine || !slices.Contains(m.routines, TicketCommand) {
-		return deferred, false
-	}
+
 	records, err := store.MemberRecords(m.person)
 	if err != nil {
 		return m.selectionFailed(ctx, r, "routine", err), true
@@ -70,7 +109,7 @@ func (m *member) instructions(ctx context.Context, r *running, now time.Time) (o
 				i.Closed = true
 				b.Instructions.UpdateNotice(i)
 			}
-			if i.Reported {
+			if i.Reported || i.Thread == "" {
 				continue
 			}
 			if !i.SaveReport {
@@ -175,7 +214,7 @@ func (r *running) pendingReplies(record *observability.RunRecord) map[[2]string]
 				continue
 			}
 			for _, i := range batch {
-				if i.Service == "member" {
+				if i.Service == "member" || i.Thread == "" || i.Action == "pause" {
 					continue
 				}
 				i.Text, i.Parts = "", nil

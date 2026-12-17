@@ -96,7 +96,6 @@ func TestPatrolResumesWorkOnceWithOriginalChatInput(t *testing.T) {
 	f := newPatrolFixture(t, branviltest.NewWorld(t, nil))
 	root := f.run.opts.Setting.Workspace
 	b := new(execution.Boundary)
-	f.run.opts.Runner.Boundary = b
 	url := f.ticket("change direction").S("url")
 	f.cycle(t.Context(), succeeded, true, url)
 	first := f.records()[0].RunID
@@ -104,6 +103,7 @@ func TestPatrolResumesWorkOnceWithOriginalChatInput(t *testing.T) {
 	if err := f.run.appendEvidence(observability.OpenRunStore(root), first, "work_instruction", []execution.Instruction{i}); err != nil {
 		t.Fatal(err)
 	}
+	f.run.opts.Runner.Boundary = b
 	// Another run has the item, but its provider has already stopped.
 	b.Claim("ending", i.Work(root))
 	f.member.cycle(t.Context(), f.run, false, f.now)
@@ -142,8 +142,8 @@ func TestPatrolKeepsIneligibleInstructionsAndReportsWhy(t *testing.T) {
 	f := newPatrolFixture(t, w)
 	chat := &queuedChat{}
 	f.run.opts.Chat = chat
-	f.run.opts.Runner.Boundary = new(execution.Boundary)
 	f.cycle(t.Context(), succeeded, true, f.ticket("seed").S("url"))
+	f.run.opts.Runner.Boundary = new(execution.Boundary)
 	root := f.run.opts.Setting.Workspace
 	seed := f.records()[0].RunID
 	blocker := w.Ticket("blocker").S("url")
@@ -246,8 +246,22 @@ func TestChatInstructionAndFinishedChecksResumeOnePull(t *testing.T) {
 	if err := f.run.appendEvidence(store, prior, "checks_awaited", map[string]any{"target": map[string]any{"url": url}, "meta": wait.Payload()}); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.run.appendEvidence(store, prior, "work_instruction", []execution.Instruction{input}); err != nil {
+	stop := input
+	stop.Action, stop.Event, stop.Position = "pause", "stop", "2020-01-01T00:00:00.000000Z 1"
+	input.Position = "2020-01-01T00:01:00.000000Z 2"
+	if err := f.run.appendEvidence(store, prior, "work_instruction", []execution.Instruction{stop, input}); err != nil {
 		t.Fatal(err)
+	}
+	w.Want(201, "POST", w.RepoPath()+"/pulls/1/reviews", w.Rowan, map[string]any{"verdict": "request_changes", "commit": head, "body": "adjust order"})
+	for _, author := range []string{w.Rowan, w.Owner} {
+		w.Want(201, "POST", w.RepoPath()+"/pulls/1/comments", author, map[string]any{"body": "/resume"})
+		if author == w.Rowan {
+			f.member.cycle(t.Context(), f.run, false, f.now)
+			f.now = f.now.Add(time.Minute)
+			if len(f.calls) != 0 || len(f.records()) != 1 {
+				t.Fatal("paused checks resumed", f.calls)
+			}
+		}
 	}
 	f.run.opts.Runner.Guest = func(context.Context) (environment.Guest, error) {
 		return envtest.Guest(func(ctx context.Context, entry environment.Entry) (wire.CommandReplyJson, error) {
@@ -256,7 +270,7 @@ func TestChatInstructionAndFinishedChecksResumeOnePull(t *testing.T) {
 				return wire.CommandReplyJson{}, err
 			}
 			inv := req.Invocation
-			if inv == nil || inv.Work.Kind != "pull_request" || inv.Work.Identity != url || inv.RunID == prior || string(inv.Payload["awaited_run_id"]) != `"chat-origin"` || !strings.Contains(string(inv.Payload["chat_instructions"]), input.Text) {
+			if inv == nil || inv.Work.Kind != "pull_request" || inv.Work.Identity != url || inv.RunID == prior || string(inv.Payload["awaited_run_id"]) != `"chat-origin"` || !strings.Contains(string(inv.Payload["chat_instructions"]), input.Text) || strings.Contains(string(inv.Payload["chat_instructions"]), `"action":"pause"`) {
 				t.Errorf("wrong continuation: %+v", inv)
 			}
 			f.calls = append(f.calls, inv.RunID)
@@ -272,5 +286,31 @@ func TestChatInstructionAndFinishedChecksResumeOnePull(t *testing.T) {
 	}
 	if len(f.calls) != 1 || !slices.Equal(chat.replies, []string{patrolPerson + "/C/T changed"}) {
 		t.Fatal(f.calls, chat.replies)
+	}
+}
+
+func TestTicketPauseCoversAuthorFeedbackOnLinkedPull(t *testing.T) {
+	w := branviltest.NewWorld(t, nil)
+	f := newPatrolFixture(t, w)
+	url := f.ticket("linked").S("url")
+	f.cycle(t.Context(), succeeded, true, url)
+	w.PushChange("linked", "file", "change")
+	w.OpenPull("linked", []any{map[string]any{"url": url, "closes": true}})
+	root := f.run.opts.Setting.Workspace
+	stop := execution.Instruction{Owner: patrolPerson, Kind: "ticket", URL: url, Action: "pause", Event: "stop", Position: "2020-01-01T00:00:00.000000Z 1"}
+	if err := f.run.appendEvidence(observability.OpenRunStore(root), f.records()[0].RunID, "work_instruction", []execution.Instruction{stop}); err != nil {
+		t.Fatal(err)
+	}
+	f.run.opts.Runner.Boundary = new(execution.Boundary)
+	w.Want(201, "POST", w.RepoPath()+"/pulls/1/comments", w.Rowan, map[string]any{"body": "Please revise"})
+	f.member.cycle(t.Context(), f.run, false, f.now)
+	if len(f.records()) != 1 {
+		t.Fatal("feedback resumed a paused ticket", f.calls)
+	}
+	w.Want(201, "POST", w.RepoPath()+"/pulls/1/comments", w.Owner, map[string]any{"body": "/resume"})
+	f.now = f.now.Add(time.Minute)
+	f.member.cycle(t.Context(), f.run, false, f.now)
+	if !slices.Equal(f.calls, []string{url, url}) {
+		t.Fatal(f.calls)
 	}
 }

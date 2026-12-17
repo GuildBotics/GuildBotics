@@ -105,7 +105,7 @@ func (m *member) runTicket(ctx context.Context, r *running, selection *selectedT
 					accepted = false
 				}
 			}
-			r.opts.Runner.Boundary.Instructions.Finish(key, initial, accepted)
+			r.opts.Runner.Boundary.Instructions.Finish(key, invocation.RunID, initial, accepted)
 		})
 	}
 	before := func(ctx context.Context) error {

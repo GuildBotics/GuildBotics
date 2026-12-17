@@ -13,6 +13,7 @@ import (
 // PatrolSource is the in-process API the host uses to discover and check
 // work. Choosing and starting a workflow belongs to the embedding host.
 type PatrolSource interface {
+	OwnerResume(context.Context, string, bool, time.Time) (*CommentView, error)
 	TicketCandidates(context.Context, RunHistory) ([]Task, error)
 	RefreshTicket(context.Context, string, RunHistory) (*Task, error)
 	ReceiveTicketCandidate(context.Context, string, RunHistory) (*Task, error)
