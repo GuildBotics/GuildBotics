@@ -118,7 +118,9 @@ class LineJsonRpcTransport:
         self._process: ProviderProcess | None = None
         self._reader_task: asyncio.Task[None] | None = None
         self._stderr_task: asyncio.Task[None] | None = None
-        self._pending: dict[int, asyncio.Future[Any]] = {}
+        self._pending: dict[
+            int, tuple[asyncio.Future[Any], asyncio.Future[Any] | None]
+        ] = {}
         self._notifications: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
         self._request_id = 0
         self._stderr: list[str] = []
@@ -174,10 +176,16 @@ class LineJsonRpcTransport:
         params: dict[str, Any],
         *,
         timeout: float | None | _DefaultTimeout = DEFAULT_TIMEOUT,
+        response: asyncio.Future[Any] | None = None,
+        until: asyncio.Future[Any] | None = None,
     ) -> Any:
         """Send a request and wait for its correlated response.
 
         Args:
+            until: Another response that closes the request window. Return
+                None without sending if closed, or discard a late result.
+            response: Optional future for observing the reply as soon as it
+                arrives, before the requesting task is scheduled again.
             method: The peer method to call.
             params: The request parameters.
             timeout: Seconds to wait, ``None`` to wait indefinitely, or the
@@ -185,10 +193,16 @@ class LineJsonRpcTransport:
                 A protocol whose response marks the end of a whole turn needs
                 ``None``; the caller bounds that work itself.
         """
+        if until is not None and until.done():
+            return None
         self._request_id += 1
         request_id = self._request_id
-        future: asyncio.Future[Any] = asyncio.get_running_loop().create_future()
-        self._pending[request_id] = future
+        future = (
+            response
+            if response is not None
+            else asyncio.get_running_loop().create_future()
+        )
+        self._pending[request_id] = future, until
         effective = (
             self._request_timeout if isinstance(timeout, _DefaultTimeout) else timeout
         )
@@ -320,15 +334,18 @@ class LineJsonRpcTransport:
 
     def _resolve(self, response_id: Any, message: dict[str, Any]) -> None:
         try:
-            future = self._pending.get(int(response_id))
-        except TypeError, ValueError:
+            future, until = self._pending[int(response_id)]
+        except KeyError, TypeError, ValueError:
             return
-        if future is None or future.done():
+        if future.done():
             return
         if "error" in message:
             future.set_exception(RpcError(message["error"]))
         else:
-            future.set_result(message.get("result"))
+            # Sample the boundary here: both lines can be buffered before
+            # either requester resumes.
+            late = until is not None and until.done()
+            future.set_result(None if late else message.get("result"))
 
     async def _dispatch_reverse_request(self, message: dict[str, Any]) -> None:
         method = str(message.get("method", ""))
@@ -348,6 +365,6 @@ class LineJsonRpcTransport:
                 del self._stderr[:-_MAX_STDERR_LINES]
 
     def _fail_pending(self, error: Exception) -> None:
-        for future in self._pending.values():
+        for future, _ in self._pending.values():
             if not future.done():
                 future.set_exception(error)

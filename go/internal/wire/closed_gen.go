@@ -17,6 +17,7 @@ var closed = map[reflect.Type]bool{
 	reflect.TypeFor[DecisionEvaluatedPayload]():             true,
 	reflect.TypeFor[EndTurnArgumentsJson]():                 true,
 	reflect.TypeFor[EvidenceArgumentsJson]():                true,
+	reflect.TypeFor[InstructionAckArgumentsJson]():          true,
 	reflect.TypeFor[MarkUnhealthyArgumentsJson]():           true,
 	reflect.TypeFor[MemberArgumentsJson]():                  true,
 	reflect.TypeFor[ReadPageJson]():                         true,
@@ -31,6 +32,7 @@ var closed = map[reflect.Type]bool{
 	reflect.TypeFor[ResolvedGuestJson]():                    true,
 	reflect.TypeFor[SaveArgumentsJson]():                    true,
 	reflect.TypeFor[TroubleshootingResultJson]():            true,
+	reflect.TypeFor[WaitInstructionArgumentsJson]():         true,
 }
 
 // closedAt are the members that read a type closed which other schemas

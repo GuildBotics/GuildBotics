@@ -41,13 +41,14 @@ type turns struct {
 	loans     map[string]*toollogin.Loan
 	limits    map[string]int
 
-	mu       sync.Mutex
-	ready    bool
-	work     map[string]bool
-	mounts   map[string]bool
-	released chan struct{}
-	grant    string
-	active   *toollogin.Loan
+	instructions *inbox
+	mu           sync.Mutex
+	ready        bool
+	work         map[string]bool
+	mounts       map[string]bool
+	released     chan struct{}
+	grant        string
+	active       *toollogin.Loan
 	// checkpoint saves a session on the machine of a run placed on another
 	// one; nil on the Hub's.
 	checkpoint Checkpoint
@@ -85,6 +86,12 @@ func (s *Started) commandSession(ctx context.Context, c environment.Command, res
 	}
 	var gateways []*host.Gateway
 	closeSession := func() {
+		liveTurns.CompareAndDelete(c.RunID, t)
+		t.mu.Lock()
+		if t.instructions != nil {
+			t.instructions.stop()
+		}
+		t.mu.Unlock()
 		if t.broker != nil {
 			t.broker.Close()
 		}
@@ -182,6 +189,9 @@ func (s *Started) commandSession(ctx context.Context, c environment.Command, res
 			return reply, err
 		}
 	}
+	if c.RunID != "" {
+		liveTurns.Store(c.RunID, t)
+	}
 	ok = true
 	return session, closeSession, nil
 }
@@ -269,6 +279,18 @@ func (t *turns) fail(name string) *host.CallError { return host.Refused(base.T(t
 
 func (t *turns) call(ctx context.Context, call string, args jsontext.Value) (any, *host.CallError) {
 	switch call {
+	case "wait_instruction":
+		var req wire.WaitInstructionArgumentsJson
+		if wire.Read(args, &req) != nil {
+			return nil, t.fail("turn_invalid")
+		}
+		return t.waitInstruction(ctx, req.TurnGrant)
+	case "instruction_ack":
+		var req wire.InstructionAckArgumentsJson
+		if wire.Read(args, &req) != nil {
+			return nil, t.fail("turn_invalid")
+		}
+		return t.ackInstruction(req)
 	case "begin_turn":
 		var req struct{ Tool, Cwd string }
 		if json.Unmarshal(args, &req, json.MatchCaseInsensitiveNames(true)) != nil {
@@ -400,6 +422,7 @@ func (t *turns) begin(ctx context.Context, tool, cwd string) (any, *host.CallErr
 		return nil, host.Refused(err.Error())
 	}
 	t.active, t.grant = loan, t.broker.Activate()
+	t.instructions = &inbox{tool: tool, offers: make(chan *instruction), done: make(chan struct{})}
 	token := t.window.Guest().Token
 	env["GUILDBOTICS_MEMBER_BROKER_TOKEN"] = token
 	return map[string]any{
@@ -416,6 +439,8 @@ func (t *turns) end(grant string) (any, *host.CallError) {
 		return nil, t.fail("turn_invalid")
 	}
 	t.broker.Deactivate()
+	t.instructions.stop()
+	t.instructions = nil
 	reason := t.active.End()
 	t.active, t.grant = nil, ""
 	close(t.released)

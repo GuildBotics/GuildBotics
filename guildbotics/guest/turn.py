@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import os
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, Protocol
 
@@ -121,6 +121,8 @@ class Turn:
         self._client = client
         self._context = context
         self._ended = False
+        self._listener: asyncio.Task[None] | None = None
+        self._acknowledging = False
         self.spec = TurnSpec(
             cwd=started.cwd,
             home=started.home,
@@ -128,6 +130,44 @@ class Turn:
             mounts=started.mounts,
         )
         self.broker = TurnBroker(turn_grant=started.turn_grant, **started.member)
+
+    def listen(self, deliver: Callable[[str], Awaitable[bool]]) -> None:
+        """Accept one instruction at a time until the provider finishes."""
+        self._listener = asyncio.create_task(self._receive(deliver))
+
+    async def _receive(self, deliver: Callable[[str], Awaitable[bool]]) -> None:
+        grant = self.broker.turn_grant
+        try:
+            while self._listener is not None:
+                self._acknowledging = False
+                message = await self._client.acall("wait_instruction", turn_grant=grant)
+                if not message["id"]:
+                    continue
+                try:
+                    delivered = self._listener is not None and await deliver(
+                        message["text"]
+                    )
+                except RuntimeError, OSError, asyncio.CancelledError:
+                    delivered = False
+                self._acknowledging = True
+                await self._client.acall(
+                    "instruction_ack",
+                    turn_grant=grant,
+                    id=message["id"],
+                    delivered=delivered,
+                )
+        except HostCallError:
+            get_logger().warning("The instruction window closed.")
+
+    async def stop_listening(self) -> None:
+        """Cancel a long poll, but finish acknowledging an accepted request."""
+        task, self._listener = self._listener, None
+        if task is not None:
+            # Let a reply read alongside the final result settle first.
+            await asyncio.sleep(0)
+            if not self._acknowledging:
+                task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
 
     async def run(self, command: str, *args: str, limit: int) -> ChildProcess:
         """Start ``command`` in the turn's working directory and environment.
@@ -160,6 +200,7 @@ class Turn:
         if self._ended:
             return
         self._ended = True
+        await self.stop_listening()
         try:
             refusal = await self._client.end_turn(self.broker.turn_grant)
         except HostCallError as exc:

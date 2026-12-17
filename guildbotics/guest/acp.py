@@ -222,6 +222,7 @@ class AcpAdapterBase(JsonRpcAdapter):
                 events.append(event)
                 await publish(emit, event)
 
+            response = asyncio.get_running_loop().create_future()
             prompt_task = asyncio.create_task(
                 self._transport.request(
                     "session/prompt",
@@ -238,8 +239,17 @@ class AcpAdapterBase(JsonRpcAdapter):
                     # per-request deadline would cut real work short. The whole turn
                     # is bounded by the adapter's turn deadline instead.
                     timeout=None,
+                    response=response,
                 )
             )
+
+            async def deliver(text: str) -> bool:
+                return not prompt_task.done() and await self._interject(
+                    session_id, text, response
+                )
+
+            assert self._environment is not None
+            self._environment.listen(deliver)
             try:
                 stop_reason = await self._consume_turn(
                     prompt_task, session_id, record, chunks, usage
@@ -264,6 +274,7 @@ class AcpAdapterBase(JsonRpcAdapter):
                 raise
             finally:
                 prompt_task.cancel()
+                await self._environment.stop_listening()
                 with suppress(asyncio.CancelledError, Exception):
                     await prompt_task
                 with suppress(Exception):
@@ -294,6 +305,12 @@ class AcpAdapterBase(JsonRpcAdapter):
                 model=effective_model,
                 effort=effective_effort,
             )
+
+    @abstractmethod
+    async def _interject(
+        self, session_id: str, text: str, prompt_response: asyncio.Future[Any]
+    ) -> bool:
+        """Send an instruction while the ACP prompt is outstanding."""
 
     async def _end_cancelled_prompt(
         self,

@@ -161,6 +161,8 @@ class CodexAppServerAdapter(JsonRpcAdapter):
                     raise _agent_error_from_rpc(exc) from exc
                 turn = as_dict(as_dict(response).get("turn"))
                 self._active_turn_id = _identifier(turn)
+                if self._active_turn_id:
+                    environment.listen(self._steer)
                 events: list[AgentEvent] = []
                 assistant_deltas: list[str] = []
                 assistant_final = ""
@@ -205,6 +207,7 @@ class CodexAppServerAdapter(JsonRpcAdapter):
                                 raise refreshed from notification_error
                         raise notification_error
                     if method == "turn/completed":
+                        await environment.stop_listening()
                         completed_turn = as_dict(params.get("turn"))
                         finish_reason = str(
                             completed_turn.get("status")
@@ -247,6 +250,20 @@ class CodexAppServerAdapter(JsonRpcAdapter):
                 )
         finally:
             self._active_turn_id = ""
+
+    async def _steer(self, text: str) -> bool:
+        if not self._active_turn_id:
+            return False
+        turn_id = self._active_turn_id
+        reply = await self._request(
+            "turn/steer",
+            {
+                "threadId": self._active_thread_id,
+                "expectedTurnId": turn_id,
+                "input": [{"type": "text", "text": text}],
+            },
+        )
+        return as_dict(reply).get("turnId") == turn_id
 
     async def _cancel_turn(self) -> None:
         if self._active_thread_id and self._active_turn_id:

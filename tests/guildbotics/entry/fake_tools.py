@@ -84,8 +84,15 @@ LOG = %(log)r
 with open(LOG, "a", encoding="utf-8") as file:
     file.write(json.dumps({"argv": sys.argv[1:], "pid": os.getpid()}) + "\n")
     file.write(json.dumps({"env": dict(os.environ)}) + "\n")
-    file.write(json.dumps({"stdin": sys.stdin.read()}) + "\n")
+    file.write(json.dumps({"stdin": sys.stdin.readline()}) + "\n")
 for line in SCENARIO["lines"]:
+    if line == "read_user":
+        incoming = json.loads(sys.stdin.readline())
+        with open(LOG, "a", encoding="utf-8") as file:
+            file.write(json.dumps({"instruction": incoming}) + "\n")
+        continue
+    if line == "replay_user":
+        line = {**incoming, "isReplay": True}
     sys.stdout.write((line if isinstance(line, str) else json.dumps(line)) + "\n")
 sys.stdout.flush()
 sys.stderr.write(SCENARIO.get("stderr", ""))
@@ -131,7 +138,7 @@ def stream_tool(
     exit_code: int = 0,
     linger: bool = False,
 ) -> str:
-    """A tool that reads its input whole, writes ``lines`` (JSON values, or
+    """A tool that reads its initial line, writes ``lines`` (JSON values, or
     raw text), then ``stderr``, and exits with ``exit_code`` -- or, when it
     ``linger``s, keeps running until it is ended. It logs its arguments, its
     process id (``pid``) and its environment (``env``) too."""

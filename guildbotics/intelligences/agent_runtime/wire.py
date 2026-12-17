@@ -344,6 +344,16 @@ class EndTurnArguments(BaseModel):
     turn_grant: str
 
 
+class InstructionResult(TypedDict):
+    id: str
+    text: str
+
+
+class InstructionAckArguments(EndTurnArguments):
+    id: str
+    delivered: bool
+
+
 class RequireCompletionArguments(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -443,6 +453,8 @@ HOST_ARGUMENTS = {
     "acquire_inference": AcquireInferenceArguments,
     "begin_turn": BeginTurnArguments,
     "end_turn": EndTurnArguments,
+    "wait_instruction": EndTurnArguments,
+    "instruction_ack": InstructionAckArguments,
     "require_completion": RequireCompletionArguments,
     "evidence": EvidenceArguments,
     "record_completed": RecordCompletedArguments,

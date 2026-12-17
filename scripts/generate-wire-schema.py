@@ -44,6 +44,8 @@ HOST_RESULTS = {
     "acquire_inference": type(None),
     "begin_turn": wire.HostTurn,
     "end_turn": wire.EndTurnResult,
+    "wait_instruction": wire.InstructionResult,
+    "instruction_ack": type(None),
     "require_completion": type(None),
     "evidence": list[wire.Evidence],
     "record_completed": type(None),

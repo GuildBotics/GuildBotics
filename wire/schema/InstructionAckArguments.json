@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "delivered": {
+      "title": "Delivered",
+      "type": "boolean"
+    },
+    "id": {
+      "title": "Id",
+      "type": "string"
+    },
+    "turn_grant": {
+      "title": "Turn Grant",
+      "type": "string"
+    }
+  },
+  "required": [
+    "turn_grant",
+    "id",
+    "delivered"
+  ],
+  "title": "InstructionAckArguments",
+  "type": "object"
+}
