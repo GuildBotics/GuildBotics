@@ -49,6 +49,7 @@ type pendingSchedule struct {
 }
 
 type member struct {
+	requests                                              chan func(context.Context, bool)
 	nextInstruction                                       time.Time
 	lastSource                                            string
 	environmentProblem                                    string
@@ -103,7 +104,7 @@ func makeMembers(opts Options, now time.Time, only string) ([]*member, error) {
 		if p.PersonType != "agent" || only != "" && p.PersonID != only || only == "" && !p.IsActive {
 			continue
 		}
-		m := &member{person: p.PersonID, name: p.Name, language: team.Language, attempted: make(map[string]bool)}
+		m := &member{requests: make(chan func(context.Context, bool)), person: p.PersonID, name: p.Name, language: team.Language, attempted: make(map[string]bool)}
 		if hostWorkspace != "" {
 			agent := opts.Host.Agent(hostWorkspace, p.PersonID, p.Name, roster)
 			if branvilConfigured("ticket_service") {
@@ -440,7 +441,8 @@ func (m *member) patrolWithFinish(ctx context.Context, r *running, source string
 
 type selectedTask struct {
 	*branvil.Task
-	work ticketWork
+	work   ticketWork
+	direct *directInput
 }
 
 func (m *member) nextTask(ctx context.Context, r *running, source string) (*selectedTask, bool, error) {
@@ -526,7 +528,7 @@ func (m *member) nextTask(ctx context.Context, r *running, source string) (*sele
 				continue
 			}
 		}
-		return &selectedTask{task, work}, i == len(all)-1, nil
+		return &selectedTask{Task: task, work: work}, i == len(all)-1, nil
 	}
 	return nil, true, nil
 }

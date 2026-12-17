@@ -332,7 +332,7 @@ func TestOwnerControlsActiveWorkFromChat(t *testing.T) {
 		return e.operation(inv, "", "task", action, "--kind", "ticket", "--url", url, "--event-id", id)
 	}
 	responseObject(t, control("pause", "original"))
-	batch, _ := b.NextInstruction("working")
+	batch, _ := b.NextInstruction("working", nil)
 	if len(batch) != 1 || batch[0].Action != "pause" {
 		t.Fatal(batch)
 	}

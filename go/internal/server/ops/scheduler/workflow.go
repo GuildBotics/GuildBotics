@@ -5,14 +5,15 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
-	"guildbotics/go/internal/config"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/branvil"
+	"guildbotics/go/internal/config"
 	"guildbotics/go/internal/observability"
 	"guildbotics/go/internal/protocol"
 	"guildbotics/go/internal/server/ops/commands"
@@ -108,6 +109,13 @@ func (m *member) runTicket(ctx context.Context, r *running, selection *selectedT
 		})
 	}
 	before := func(ctx context.Context) error {
+		if d := selection.direct; d != nil {
+			select {
+			case d.admitted <- invocation.RunID:
+			case <-d.expired:
+				return context.Canceled
+			}
+		}
 		if kind != "ticket_mention" && task.Status == "ready" && task.ID != "" {
 			if _, err := m.tickets.MoveTicket(ctx, task.URL, "in_progress"); err != nil {
 				return err
@@ -137,12 +145,25 @@ func (m *member) runTicket(ctx context.Context, r *running, selection *selectedT
 		}
 		if b := r.opts.Runner.Boundary; b != nil {
 			initial = b.Instructions.Take(key)
-			if len(initial) > 0 {
-				raw, err := json.Marshal(initial)
+			inputs := initial
+			if d := selection.direct; d != nil {
+				inputs = append(slices.Clone(initial), d.input)
+				slices.SortStableFunc(inputs, func(a, b execution.Instruction) int { return strings.Compare(a.Position, b.Position) })
+			}
+			if len(inputs) > 0 {
+				raw, err := json.Marshal(inputs)
 				if err != nil {
 					return err
 				}
 				payload["chat_instructions"] = raw
+			}
+			// The admitted run now has its input. Record the reply obligation before
+			// the guest can comment, even for providers without a live instruction window.
+			if d := selection.direct; d != nil {
+				if err := r.appendEvidence(store, invocation.RunID, "instruction_delivered", execution.InstructionEvidence([]execution.Instruction{d.input})); err != nil {
+					return err
+				}
+				d.started <- invocation.RunID
 			}
 		}
 		return nil

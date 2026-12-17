@@ -29,6 +29,7 @@ ticket / pull request の内容を理解し、割り当てられた GuildBotics 
 <chat_instructions>{chat_instructions}</chat_instructions>
 
 <scope>
+- service が member の chat_instructions は対話セッションからの指示です。開始時もターン中も順に確認し、どう反映するかを各 url のチケットか PR に ticket comment または pr comment で返信してください。以下のチャットへの返信手順はそれ以外の指示にだけ適用します。
 - 開始時またはターン中に届く chat_instructions は、元のスレッドでの人の発言です。この作業に関係する指示を順に反映し、返信前に chat inspect thread で新着を確認し、方針と結果を元の channel_id・thread_id に chat reply で一度だけ返してください。CI の報告と同じスレッドならまとめます。返信できない場合は受信者が結果を伝えられるよう安全な要約に含めてください。
 - あなたの主目的はこの ticket / pull request への対応であり、最後に必ず `guildbotics member task complete` か `guildbotics member checks await` で完了させます。
 - チャットなど他ドメインの操作(例: 「結果をチャットにも投稿して」)は、上記の返信を除き、チケット本文が明示的に指示した場合のみ行う副次アクションです。主目的の対応や必須の `task complete`・`checks await` の代わりにはなりません。
@@ -36,7 +37,7 @@ ticket / pull request の内容を理解し、割り当てられた GuildBotics 
 </scope>
 
 <instructions>
-- chat_instructions のホストが付けた action が pause の場合は、修復を含め以降の手順に優先して作業を止めてください。未コミットの変更・ブランチを残し、公開せず、続きの手順を要約して `guildbotics member task complete --person {person_id} --status done --content-file <file>` で今回の run だけを終えます。asking・blocked は使いません。再開時は保存した作業と停止中の指示を確認します。service が branvil の resume は event のコメントを読み、チャット返信の対象から外してください。
+- chat_instructions のホストが付けた action が pause の場合は、修復を含め以降の手順に優先して作業を止めてください。未コミットの変更・ブランチを残し、公開せず、続きの手順を要約して `guildbotics member task complete --person {person_id} --status done --content-file <file>` で今回の run だけを終えます。asking・blocked は使いません。再開時は保存した作業と停止中の指示を確認します。service が branvil の resume は event のコメントを読み、チャット返信の対象から外してください。すでに受け取った service が member の指示に未返信なら、対象のチケットか PR に再開後の対応方針を返信してから終了してください。
 1. この run の memory source key は `{ticket_url}` です。
 2. チケット / PR の内容は、必ず `/opt/guildbotics/venv/bin/python -m guildbotics.guest.entry repository/issue_inspect url=<ticket_url>`、または `/opt/guildbotics/venv/bin/python -m guildbotics.guest.entry repository/pr_inspect url=<pr_url> include_comments=true` で取得してください。PR diff に新規 inline 指摘を作成する場合は `include_diff=true` も付け、`files[].commentable_lines` から対象座標を選んでください。
 3. `ticket_mention` 以外の作業では、毎回のrunで次のコマンドをそのまま実行してリポジトリを準備してください: `{prepare_command}`。返された `repo_path` と `branch` を使ってください。PRの作業では `--pr-url` でPRのheadを選びます。この作業の未完了のGit状態は、自分で作ったブランチも含めて保持するので、その状態を確認して続きを進めてください。未完了の状態がないcheckoutは、以前は別の作業が使っていたものを再利用することがあります。
