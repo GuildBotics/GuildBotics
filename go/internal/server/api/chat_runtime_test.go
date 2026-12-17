@@ -674,6 +674,14 @@ func TestChatRunsAnotherThreadBeforeTakingTheNextMessageOfTheActiveThread(t *tes
 // The first guest has no provider waiter. Its chat input must survive the end
 // of that run, and only the member doing the work should report the outcome.
 func TestLocalChatInstructionResumesTicketAndRepliesOnce(t *testing.T) {
+	testLocalChatInstruction(t, false)
+}
+
+func TestLocalChatForwardResumesAskingTicket(t *testing.T) {
+	testLocalChatInstruction(t, true)
+}
+
+func testLocalChatInstruction(t *testing.T, explicit bool) {
 	t.Parallel()
 	var ticket string
 	original := "@local-" + member + " change the order"
@@ -690,7 +698,12 @@ func TestLocalChatInstructionResumesTicketAndRepliesOnce(t *testing.T) {
 			if err != nil || answer["result"].(map[string]any)["exit_code"] != float64(0) {
 				return wire.CommandReplyJson{}, fmt.Errorf("updates: %v %v", answer, err)
 			}
-			if err := hostMember(ctx, e, "ignored", "ticket", "comment", "--url", ticket); err == nil || !strings.Contains(err.Error(), "original messages") {
+			if explicit {
+				_, answer, err = hostCall(ctx, e, "member", map[string]any{"arguments": []string{"task", "forward", "--person", member, "--kind", "ticket", "--url", ticket}})
+				if err != nil || answer["result"].(map[string]any)["exit_code"] != float64(0) {
+					return wire.CommandReplyJson{}, fmt.Errorf("forward: %v %v", answer, err)
+				}
+			} else if err := hostMember(ctx, e, "ignored", "ticket", "comment", "--url", ticket); err == nil || !strings.Contains(err.Error(), "original messages") {
 				return wire.CommandReplyJson{}, fmt.Errorf("chat write: %v", err)
 			}
 			err = hostMember(ctx, e, "Forwarded.", "chat", "complete", "--status", "done")
@@ -704,11 +717,11 @@ func TestLocalChatInstructionResumesTicketAndRepliesOnce(t *testing.T) {
 		summary, status := "Which order?", "asking"
 		if raw := inv.Payload["chat_instructions"]; len(raw) > 0 {
 			var batch []map[string]string
-			if err := json.Unmarshal(raw, &batch); err != nil || len(batch) != 1 || batch[0]["text"] != original || batch[0]["thread_id"] != "M1" {
+			if err := json.Unmarshal(raw, &batch); err != nil || len(batch) != 1 || batch[0]["text"] != original || batch[0]["thread_id"] != "M1" || explicit && batch[0]["event_id"] != "C1:M2" {
 				return wire.CommandReplyJson{}, fmt.Errorf("input: %s", raw)
 			}
 			summary, status = "Order changed.", "done"
-		} else {
+		} else if !explicit {
 			select {
 			case <-forwarded:
 			case <-ctx.Done():
@@ -726,10 +739,37 @@ func TestLocalChatInstructionResumesTicketAndRepliesOnce(t *testing.T) {
 	replaceFixtureFile(t, filepath.Join(root, "config/team/members", member, "member.yml"), "is_active: true\nroutine_commands: ["+patrol+"]\nmessage_channels:\n- name: general\n  chat: {channel_id: C1}\n")
 	replaceFixtureFile(t, filepath.Join(root, "local/service.yml"), "scheduled: false\nroutine: true\nevent_queue: true\nroutine_interval_minutes: 60\n")
 	channel := chatChannel(f)
-	replaceFixtureFile(t, channel, chatMessage("M1", "M1", original))
+	if explicit {
+		replaceFixtureFile(t, channel, chatMessage("M1", "M1", "Which order?"))
+	} else {
+		replaceFixtureFile(t, channel, chatMessage("M1", "M1", original))
+	}
 	f.RunService(t)
 	defer stopScheduler(t, f, true)
+	if explicit {
+		eventually(t, "ticket did not ask", func() bool {
+			for _, r := range must(observability.OpenRunStore(f.Workspace()).MemberRecords(member)) {
+				if r.WorkIdentity["ticket_url"] == ticket && r.Result != nil && r.Result.Status == observability.Asking {
+					return true
+				}
+			}
+			return false
+		})
+		appendChat(t, channel, chatMessage("M2", "M1", original))
+	}
 	eventually(t, "no reply to the original thread", func() bool { return len(replies(t, channel, "Order changed.")) > 0 })
+	eventually(t, "forwarding chat did not finish", func() bool {
+		for _, r := range must(observability.OpenRunStore(f.Workspace()).MemberRecords(member)) {
+			if r.WorkKind != "chat" || r.FinishedAt == nil {
+				continue
+			}
+			if r.Status != observability.Succeeded || r.Result == nil || r.Result.Status != observability.Done {
+				t.Fatalf("forwarding chat %s: %s, result %+v", r.RunID, r.Status, r.Result)
+			}
+			return true
+		}
+		return false
+	})
 	got := replies(t, channel, "Order changed.")
 	if len(got) != 1 || got[0]["thread_id"] != "M1" || len(tickets) != 2 {
 		t.Fatal(got, len(tickets))
