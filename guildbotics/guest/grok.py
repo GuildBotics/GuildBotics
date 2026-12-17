@@ -98,7 +98,7 @@ class GrokAcpAdapter(AcpAdapterBase):
             },
             until=prompt_response,
         )
-        return as_dict(reply).get("status") == "queued"
+        return as_dict(as_dict(reply).get("result")).get("status") == "queued"
 
     def _launch_argv(self, context: AgentExecutionContext) -> tuple[str, ...]:
         return (
