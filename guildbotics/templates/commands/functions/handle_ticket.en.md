@@ -29,6 +29,7 @@ Understand ticket and pull request work, then investigate, edit, and publish as 
 <chat_instructions>{chat_instructions}</chat_instructions>
 
 <scope>
+- For chat_instructions with service member, received at startup or mid-turn, explain how you will apply them in order using ticket comment or pr comment on each work URL (url). The following chat reply rule applies only to other instructions.
 - Apply relevant human messages in chat_instructions received at startup or mid-turn in order. Check chat inspect thread for updates and use chat reply once per original channel_id and thread_id to explain your decision and outcome. Combine this with a checks report for that thread. If unable to reply, include the outcome in the safe summary for the receiving member to relay.
 - Your primary objective is this ticket / pull request, and you must finish with `guildbotics member task complete` or `guildbotics member checks await`.
 - Other-domain actions such as chat (e.g. "also post the result to the chat") are secondary and, apart from these replies, only when the ticket explicitly asks for them. They never replace handling the primary objective or the required `task complete` or `checks await`.

@@ -26,6 +26,7 @@ import (
 const Timeout = 300 * time.Second
 
 type Service struct {
+	Offer, Instruct                            func(context.Context, string, execution.Instruction) (string, string, error)
 	Boundary                                   *execution.Boundary
 	Workspace, IdentityRoot, Data, MachineName string
 	Keychain                                   config.Keychain
@@ -229,6 +230,8 @@ func (s *session) load(path string) error {
 
 func (s *session) execute(request protocol.MemberRequest, incoming io.Reader) (answer, error) {
 	switch name := s.command.Name; {
+	case name == "task instruct":
+		return s.instruct()
 	case name == "context":
 		return s.context()
 	case strings.HasPrefix(name, "memory "):

@@ -7,17 +7,23 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/coder/websocket"
 	"guildbotics/go/internal/base"
+	"guildbotics/go/internal/branvil/branviltest"
+	"guildbotics/go/internal/config/configtest"
 	"guildbotics/go/internal/environment"
 	"guildbotics/go/internal/environment/host"
 	"guildbotics/go/internal/observability"
+	"guildbotics/go/internal/protocol"
 	"guildbotics/go/internal/protocol/memberrun"
 	"guildbotics/go/internal/server/ops/execution"
+	memberops "guildbotics/go/internal/server/ops/member"
 	"guildbotics/go/internal/server/ops/toollogin"
 	"guildbotics/go/internal/wire"
 )
@@ -51,13 +57,31 @@ func runnerWindow(t *testing.T, w environment.Window) environment.Window {
 
 func TestSteerThroughRunnerWindow(t *testing.T) {
 	root := t.TempDir()
+	w := branviltest.NewWorld(t, nil)
+	if err := w.Service.App.RegisterExecutionRoot(root, branviltest.WS); err != nil {
+		t.Fatal(err)
+	}
+	url := w.Want(201, "POST", w.RepoPath()+"/tickets", w.Owner, map[string]any{"title": "active", "assignee": "mira"}).S("url")
+	identity := t.TempDir()
+	for path, data := range map[string]string{
+		filepath.Join(root, ".guildbotics/config/team/project.yml"):                   "language: en\nservices: {ticket_service: {name: branvil}}\n",
+		filepath.Join(root, ".guildbotics/config/team/members/mira/member.yml"):       "is_active: true\n",
+		filepath.Join(identity, ".guildbotics/config/team/members/mira/identity.yml"): "person_id: mira\nname: Mira\nperson_type: agent\n",
+	} {
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	log := slog.New(slog.DiscardHandler)
 	recorder := observability.NewRecorder(log)
 	diagnostics := recorder.Diagnostics(root)
 	trace := observability.OpenTrace(diagnostics, "command")
 	tool, _ := toollogin.Find("claude")
 	boundary := new(execution.Boundary)
-	started := Started{trace: trace, setting: Setting{IdentityRoot: t.TempDir(), Workspace: root, Log: log, Recorder: recorder}, runner: &Runner{
+	started := Started{trace: trace, setting: Setting{IdentityRoot: identity, Workspace: root, Log: log, Recorder: recorder}, runner: &Runner{
 		Boundary: boundary, ToolLogin: claudeService(t, root, tool, nil),
 		MemberHandler: func(string, *environment.GuestProcesses) host.Handler { return nil },
 	}}
@@ -124,7 +148,7 @@ func TestSteerThroughRunnerWindow(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	first := execution.Instruction{Kind: "ticket", URL: "ticket", Owner: "mira", Event: "one", Position: "1", Text: "最初の指示"}
+	first := execution.Instruction{Kind: "ticket", URL: url, Owner: "mira", Event: "one", Position: "1", Text: "最初の指示"}
 	second := first
 	second.Event, second.Position, second.Text = "two", "2", "next message"
 	boundary.Claim(run, first.Work(root))
@@ -145,6 +169,24 @@ func TestSteerThroughRunnerWindow(t *testing.T) {
 		if ack.code != 200 {
 			t.Fatal(ack)
 		}
+	}
+	service := memberops.Service{Workspace: root, IdentityRoot: identity, Data: t.TempDir(), MachineName: "test", Keychain: configtest.UntouchableKeychain(t), Branvil: w.Service.App, Recorder: recorder, Boundary: boundary, Offer: started.runner.Offer}
+	const original = "変更を止めてください"
+	result := make(chan protocol.MemberResult, 1)
+	go func() {
+		result <- service.Execute(ctx, protocol.MemberRequest{Arguments: []string{"task", "instruct", "--person", "mira", "--issue-url", url, "--content-stdin"}, Stdin: original}, false, nil, nil).Result
+	}()
+	msg := call(ctx, "wait_instruction", grant)
+	if msg.code != 200 || !strings.Contains(msg.result.Text, original) {
+		t.Fatal(msg.code, msg.result.Text)
+	}
+	if ack := call(ctx, "instruction_ack", fmt.Sprintf(`{"turn_grant":%q,"id":%q,"delivered":true}`, begin.result.Grant, msg.result.ID)); ack.code != 200 {
+		t.Fatal(ack)
+	}
+	res := <-result
+	var got map[string]any
+	if res.ExitCode != 0 || base.DecodeJSON([]byte(res.Stdout), &got) != nil || got["status"] != "injected" || got["run_id"] != run || got["url"] != url {
+		t.Fatal(res.Stderr, res.Stdout)
 	}
 	var restored execution.Instructions
 	if pending, err := restored.Pending(root, "mira"); err != nil || len(pending) != 0 {

@@ -79,12 +79,12 @@ func Steer(ctx context.Context, runID, text string) bool {
 	}
 }
 
-func (t *turns) queuedInstruction() (*instruction, <-chan struct{}, error) {
+func (t *turns) queuedInstruction(box *inbox) (*instruction, <-chan struct{}, error) {
 	boundary := t.started.runner.Boundary
 	if boundary == nil {
 		return nil, nil, nil
 	}
-	batch, wake := boundary.NextInstruction(t.command.RunID)
+	batch, wake := boundary.NextInstruction(t.command.RunID, box.done)
 	if len(batch) == 0 {
 		return nil, wake, nil
 	}
@@ -122,7 +122,7 @@ func (t *turns) waitInstruction(ctx context.Context, grant string) (any, *host.C
 	timeout := time.NewTimer(240 * time.Second)
 	defer timeout.Stop()
 	for {
-		i, wake, err := t.queuedInstruction()
+		i, wake, err := t.queuedInstruction(b)
 		if err != nil {
 			return nil, t.fail("turn_invalid")
 		}
@@ -182,4 +182,51 @@ func (s Setting) AppendEvidence(store observability.RunStore, id, kind string, p
 			base.FormatRFC3339(s.now().UTC()), observability.NewRedactor(nil))
 		return err
 	})
+}
+
+// Offer uses the ordered chat queue but limits delivery to the current turn.
+func (r *Runner) Offer(ctx context.Context, root string, i execution.Instruction) (string, string, error) {
+	id := r.Boundary.WorkHolder(i.Work(root))
+	if id == "" {
+		return "", "", nil
+	}
+	ok, err := offer(ctx, root, id, i)
+	if ok {
+		return "injected", id, nil
+	}
+	return "busy", "", err
+}
+
+func offer(ctx context.Context, root, id string, i execution.Instruction) (bool, error) {
+	value, ok := liveTurns.Load(id)
+	if !ok {
+		return false, nil
+	}
+	t := value.(*turns)
+	t.mu.Lock()
+	box := t.instructions
+	t.mu.Unlock()
+	if box == nil {
+		return false, nil
+	}
+	q := &t.started.runner.Boundary.Instructions
+	i.TurnDone = box.done
+	i.Ack = make(chan bool, 1)
+	if err := q.Enqueue(root, []execution.Instruction{i}, func([]execution.Instruction) error { return nil }); err != nil {
+		return false, err
+	}
+	defer q.Withdraw(i)
+	select {
+	case delivered := <-i.Ack:
+		return delivered, nil
+	case <-box.done:
+	case <-ctx.Done():
+	case <-t.ctx.Done():
+	}
+	select {
+	case delivered := <-i.Ack:
+		return delivered, nil
+	default:
+		return false, nil
+	}
 }

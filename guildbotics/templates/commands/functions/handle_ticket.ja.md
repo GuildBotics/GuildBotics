@@ -29,6 +29,7 @@ ticket / pull request の内容を理解し、割り当てられた GuildBotics 
 <chat_instructions>{chat_instructions}</chat_instructions>
 
 <scope>
+- service が member の chat_instructions は対話セッションからの指示です。開始時もターン中も順に確認し、どう反映するかを各 url のチケットか PR に ticket comment または pr comment で返信してください。以下のチャットへの返信手順はそれ以外の指示にだけ適用します。
 - 開始時またはターン中に届く chat_instructions は、元のスレッドでの人の発言です。この作業に関係する指示を順に反映し、返信前に chat inspect thread で新着を確認し、方針と結果を元の channel_id・thread_id に chat reply で一度だけ返してください。CI の報告と同じスレッドならまとめます。返信できない場合は受信者が結果を伝えられるよう安全な要約に含めてください。
 - あなたの主目的はこの ticket / pull request への対応であり、最後に必ず `guildbotics member task complete` か `guildbotics member checks await` で完了させます。
 - チャットなど他ドメインの操作(例: 「結果をチャットにも投稿して」)は、上記の返信を除き、チケット本文が明示的に指示した場合のみ行う副次アクションです。主目的の対応や必須の `task complete`・`checks await` の代わりにはなりません。

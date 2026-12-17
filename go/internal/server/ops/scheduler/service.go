@@ -362,6 +362,8 @@ func (s *Service) serve(run *running, stop, ctx context.Context, subscription *b
 					finish(done)
 				case <-placing:
 					placing, selectWork = nil, true
+				case request := <-member.requests:
+					request(ctx, placing == nil && !s.boundary.Waiting(member.person) && stop.Err() == nil)
 				case <-tick.C:
 					selectWork = true
 				case <-stopSignal:

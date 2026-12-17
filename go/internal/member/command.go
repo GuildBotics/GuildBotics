@@ -89,7 +89,7 @@ var groups = map[string]string{
 	"pr artifact":       "CI artifact operations.",
 	"pr reaction":       "Reactions to pull request comments and reviews.",
 	"repo-info":         "Read information about the repository as a whole.",
-	"task":              "Completion records of runs other than a chat event's.",
+	"task":              "Send instructions and manage run completion records.",
 	"ticket":            "Read, create, update, and comment on tickets, react to their comments, and transfer their attachments.",
 	"ticket attachment": "Attachment operations.",
 	"ticket reaction":   "Reactions to ticket comments.",
