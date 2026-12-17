@@ -758,6 +758,18 @@ func testLocalChatInstruction(t *testing.T, explicit bool) {
 		appendChat(t, channel, chatMessage("M2", "M1", original))
 	}
 	eventually(t, "no reply to the original thread", func() bool { return len(replies(t, channel, "Order changed.")) > 0 })
+	eventually(t, "forwarding chat did not finish", func() bool {
+		for _, r := range must(observability.OpenRunStore(f.Workspace()).MemberRecords(member)) {
+			if r.WorkKind != "chat" || r.FinishedAt == nil {
+				continue
+			}
+			if r.Status != observability.Succeeded || r.Result == nil || r.Result.Status != observability.Done {
+				t.Fatalf("forwarding chat %s: %s, result %+v", r.RunID, r.Status, r.Result)
+			}
+			return true
+		}
+		return false
+	})
 	got := replies(t, channel, "Order changed.")
 	if len(got) != 1 || got[0]["thread_id"] != "M1" || len(tickets) != 2 {
 		t.Fatal(got, len(tickets))
