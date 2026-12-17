@@ -28,8 +28,11 @@
       "expected_routes": ["agent"],
       "expected_reason": "request",
       "state": {
-        "thread_context": [{"author": "aiko", "text": "#123 の修正を公開しました。テストも成功しています。"}],
-        "unprocessed_messages": [{"message_ts": "2", "author": "user", "text": "@aiko #123 の作業をいったん一時停止してください。"}]
+        "thread_context": [
+          {"author": "user", "author_type": "User", "timestamp": "0", "content": "@aiko #123 の修正結果を教えてください。"},
+          {"author": "aiko", "author_type": "Assistant", "timestamp": "1", "content": "#123 の修正を公開しました。テストも成功しています。"}
+        ],
+        "unprocessed_messages": [{"timestamp": "2", "author": "user", "author_type": "User", "content": "@aiko #123 の作業をいったん一時停止してください。"}]
       }
     },
     {
