@@ -779,3 +779,45 @@ func testLocalChatInstruction(t *testing.T, explicit bool) {
 		t.Fatal("reused run ID", first)
 	}
 }
+
+func TestOwnerStopsChatThread(t *testing.T) {
+	t.Parallel()
+	turns := make(chan chatTurn, 4)
+	f, _ := runFixture(t, func(ctx context.Context, e environment.Entry) (wire.CommandReplyJson, error) {
+		turn, err := turnOf(e)
+		if err != nil {
+			return wire.CommandReplyJson{}, err
+		}
+		turns <- turn
+		<-ctx.Done()
+		return wire.CommandReplyJson{}, ctx.Err()
+	})
+	configureChat(t, f, "local")
+	channel := chatChannel(f)
+	address := "@local-" + member + " "
+	replaceFixtureFile(t, channel, chatMessage("M1", "M1", address+"first"))
+	f.RunService(t)
+	next := func(thread string, events ...string) string {
+		t.Helper()
+		select {
+		case turn := <-turns:
+			if got := turn.Invocation.Work.Chat.ThreadID; got != thread {
+				t.Fatalf("started %s, want %s", got, thread)
+			}
+			if got := turn.Invocation.Payload.Prompt.EventIDs; !slices.Equal(got, events) {
+				t.Fatalf("events %v, want %v", got, events)
+			}
+			return turn.Invocation.RunID
+		case <-time.After(15 * time.Second):
+			t.Fatalf("no run for %s", thread)
+			return ""
+		}
+	}
+	id := next("M1", "C1:M1")
+	controlRun(t, f, id, "stop")
+	appendChat(t, channel, chatMessage("M2", "M1", address+"follow-up")+chatMessage("M3", "M3", address+"independent"))
+	next("M3", "C1:M3")
+	controlRun(t, f, id, "resume")
+	next("M1", "C1:M1", "C1:M2")
+	stopScheduler(t, f, true)
+}

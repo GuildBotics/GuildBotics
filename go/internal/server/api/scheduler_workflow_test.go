@@ -810,6 +810,13 @@ func TestOwnerStopsAndResumesPatrol(t *testing.T) {
 		if err != nil {
 			return wire.CommandReplyJson{}, err
 		}
+		req, err := envtest.Request(entry)
+		if err != nil {
+			return wire.CommandReplyJson{}, err
+		}
+		if len(req.Invocation.Payload["chat_instructions"]) != 0 {
+			t.Error("desktop control reached the guest as chat input")
+		}
 		// Stand in for an AI CLI that never reads turn instructions.
 		cli := exec.CommandContext(ctx, "sleep", "60")
 		if err := cli.Start(); err != nil {

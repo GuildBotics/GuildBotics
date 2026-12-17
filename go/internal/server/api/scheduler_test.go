@@ -806,3 +806,86 @@ func TestSchedulerAcceptedStartOutlivesClient(t *testing.T) {
 		}
 	})
 }
+
+func controlRun(t *testing.T, f *servertest.Fixture, id, action string) {
+	t.Helper()
+	r := f.Call(t, "POST", api.Prefix+"/members/runs/"+id+"/"+action, nil)
+	if r.Status != 200 {
+		t.Fatalf("%s: %d %s", action, r.Status, r.Body)
+	}
+	if action == "stop" && finished(t, f, id).Status != observability.Cancelled {
+		t.Fatal("run not cancelled")
+	}
+}
+
+func TestOwnerStopsScheduledCommand(t *testing.T) {
+	t.Parallel()
+	start := time.Date(2026, 1, 5, 10, 0, 0, 0, time.Local)
+	var shift atomic.Int64
+	started := make(chan string, 4)
+	guest := envtest.Guest(func(ctx context.Context, e environment.Entry) (wire.CommandReplyJson, error) {
+		req, err := envtest.Request(e)
+		if err != nil {
+			return wire.CommandReplyJson{}, err
+		}
+		if req.Name == "cron" {
+			started <- req.Invocation.RunID
+			<-ctx.Done()
+			return wire.CommandReplyJson{}, ctx.Err()
+		}
+		return wire.CommandReplyJson{}, nil
+	})
+	pkg := must(filepath.Abs("../../../../guildbotics"))
+	f, _ := runFixtureIn(t, servertest.New(t, servertest.Options{Guest: guest, Package: pkg,
+		Now: func() time.Time { return start.Add(time.Duration(shift.Load())) },
+	}), pkg)
+	patrolFixture(t, f)
+	for _, name := range []string{"cron", "marker"} {
+		replaceFixtureFile(t, configPath(f, "commands/"+name+".md"), "---\nbrain: none\n---\n")
+	}
+	replaceFixtureFile(t, filepath.Join(f.Workspace(), ".guildbotics/local/service.yml"), "event_queue: false\nroutine_interval_minutes: 1\n")
+	replaceFixtureFile(t, filepath.Join(f.Workspace(), ".guildbotics/config/team/members", member, "member.yml"), "is_active: true\nroutine_commands: [marker, "+patrol+"]\ntask_schedules: [{command: cron, schedules: ['1 * * * *']}]\n")
+	f.RunService(t)
+	awaitRun(t, f, member)
+	next := func() string {
+		t.Helper()
+		select {
+		case id := <-started:
+			return id
+		case <-time.After(10 * time.Second):
+			t.Fatal("scheduled command did not start")
+			return ""
+		}
+	}
+	// Only one occurrence is due. A fresh schedule cannot mask a lost retry.
+	shift.Store(int64(time.Minute))
+	id := next()
+	controlRun(t, f, id, "stop")
+	until(t, "first patrol after cron", func() bool {
+		rows := serviceState(t, f)["member_routines"].([]any)
+		return len(rows) == 1 && rows[0].(map[string]any)["last_routine_at"] == base.FormatRFC3339(start.Add(time.Minute))
+	})
+	// The next routine runs only after the scheduler tries the deferred slot.
+	shift.Store(int64(2 * time.Minute))
+	until(t, "marker after skipped command", func() bool {
+		count := 0
+		for _, r := range must(observability.OpenRunStore(f.Workspace()).Records()) {
+			if r.WorkKind == "cron" && r.RunID != id {
+				t.Fatal("paused command restarted")
+			}
+			if r.WorkKind == "marker" {
+				count++
+			}
+		}
+		return count == 2
+	})
+	controlRun(t, f, id, "resume")
+	shift.Store(int64(3 * time.Minute))
+	next()
+	for _, event := range diagnostics(t, f, "command.failed") {
+		if event["command"] == patrol {
+			t.Fatalf("unexpected failure after scheduled resume: %v", event["command"])
+		}
+	}
+	stopScheduler(t, f, true)
+}

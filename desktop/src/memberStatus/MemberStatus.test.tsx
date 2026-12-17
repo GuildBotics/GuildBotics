@@ -152,6 +152,7 @@ describe("member status", () => {
       rate_limits: { aiko: { retry_after_at: "", retry_after_text: "shortly" } },
     };
     let paused = false;
+    let stopping = true;
     const traceOutput = "Full diff: " + "+ added line\n".repeat(200);
     const routes: Parameters<typeof fakeApi>[0] = {
       ...toolRoutes,
@@ -163,7 +164,9 @@ describe("member status", () => {
           paused
             ? {
                 ...memberStatus,
-                active_works: memberStatus.active_works.slice(1),
+                active_works: stopping
+                  ? memberStatus.active_works
+                  : memberStatus.active_works.slice(1),
                 paused_works: [{ ...memberStatus.active_works[0], paused: true }],
               }
             : memberStatus,
@@ -210,7 +213,7 @@ describe("member status", () => {
       });
     }
     const api = fakeApi(routes);
-    renderWithProviders(<MemberStatusPage workspace="acme" />, {
+    const { queryClient } = renderWithProviders(<MemberStatusPage workspace="acme" />, {
       router: "memory",
       initialPath: "/workspaces/acme/members",
     });
@@ -288,6 +291,10 @@ describe("member status", () => {
     const dialog = await screen.findByRole("dialog");
     expect(api.calls("POST", prefix + "/members/runs/t1/stop")).toHaveLength(0);
     await userEvent.click(within(dialog).getByRole("button", { name: "Stop" }));
+    expect(await within(running).findByText("Stopping")).toBeVisible();
+    expect(within(running).queryByRole("button", { name: "Resume" })).toBeNull();
+    stopping = false;
+    await queryClient.invalidateQueries({ queryKey: ["member-status"] });
     expect(await within(running).findByText("Paused")).toBeVisible();
     expect(api.calls("POST", prefix + "/members/runs/t1/stop")).toHaveLength(1);
     await userEvent.click(within(running).getByRole("button", { name: "Resume" }));

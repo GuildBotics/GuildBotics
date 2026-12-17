@@ -136,6 +136,10 @@ export function MemberStatusPage({ workspace }: { workspace?: string }) {
                           <ActiveWork
                             key={work.id}
                             work={work}
+                            stopping={Boolean(
+                              work.paused &&
+                              status.data?.active_works.some((active) => active.id === work.id),
+                            )}
                             cards={inProgress}
                             assignedTicket={ticket}
                             onlyRepo={onlyRepo}
@@ -291,11 +295,13 @@ function AssignedTickets({
 }
 
 function ActiveWork({
+  stopping,
   work,
   cards,
   assignedTicket,
   onlyRepo,
 }: {
+  stopping: boolean;
   work: RuntimeActiveWork;
   cards: TicketCard[];
   assignedTicket?: TicketCard;
@@ -377,7 +383,9 @@ function ActiveWork({
         except={authoredPull}
       />
       <div className="list-line-group member-status-progress">
-        {work.paused ? (
+        {stopping ? (
+          <ActivityIndicator state="stopping" label={t("overview.runtimeStates.stopping")} />
+        ) : work.paused ? (
           <StateBadge tone="warning">{t("memberStatus.paused")}</StateBadge>
         ) : (
           <>
@@ -402,7 +410,7 @@ function ActiveWork({
             </WorkspaceLink>
           </>
         )}
-        {(work.stoppable || work.paused) && <WorkControl work={work} label={label} />}
+        {!stopping && (work.stoppable || work.paused) && <WorkControl work={work} label={label} />}
       </div>
     </div>
   );
