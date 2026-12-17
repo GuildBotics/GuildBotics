@@ -65,6 +65,9 @@ func TestSteerThroughRunnerWindow(t *testing.T) {
 	url := w.Want(201, "POST", w.RepoPath()+"/tickets", w.Owner, map[string]any{"title": "active", "assignee": "mira"}).S("url")
 	identity := t.TempDir()
 	for path, data := range map[string]string{
+		filepath.Join(root, ".guildbotics/state/chat_state/local/mira/pending_events/general.json"): `{"events":[
+ {"event_id":"two","message_id":"2","thread_id":"thread","occurred_at":"2026-05-01T00:00:02Z","author_id":"owner","text":"next message"},
+ {"event_id":"one","message_id":"1","thread_id":"thread","occurred_at":"2026-05-01T00:00:01Z","author_id":"owner","text":"最初の指示"}]}`,
 		filepath.Join(root, ".guildbotics/config/team/project.yml"):                   "language: en\nservices: {ticket_service: {name: branvil}}\n",
 		filepath.Join(root, ".guildbotics/config/team/members/mira/member.yml"):       "is_active: true\n",
 		filepath.Join(identity, ".guildbotics/config/team/members/mira/identity.yml"): "person_id: mira\nname: Mira\nperson_type: agent\n",
@@ -149,16 +152,10 @@ func TestSteerThroughRunnerWindow(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	first := execution.Instruction{Kind: "ticket", URL: url, Owner: "mira", Event: "one", Position: "1", Text: "最初の指示"}
-	second := first
-	second.Event, second.Position, second.Text = "two", "2", "next message"
-	boundary.Claim(run, first.Work(root))
-	if err := boundary.Instructions.Enqueue(root, []execution.Instruction{second, first}, func(batch []execution.Instruction) error {
-		return started.setting.AppendEvidence(store, run, "work_instruction", batch)
-	}); err != nil {
-		t.Fatal(err)
-	}
-	for index, want := range []string{first.Text, first.Text, second.Text} {
+	service := memberops.Service{Workspace: root, IdentityRoot: identity, Data: t.TempDir(), MachineName: "test", Keychain: configtest.UntouchableKeychain(t), Branvil: w.Service.App, Recorder: recorder, Boundary: boundary, Offer: started.runner.Offer}
+	boundary.Claim(run, execution.Item(root, "mira", "ticket", url))
+	forwardLocalChat(t, service, url)
+	for index, want := range []string{"最初の指示", "最初の指示", "next message"} {
 		msg := call(ctx, "wait_instruction", grant)
 		if msg.code != 200 || !strings.Contains(msg.result.Text, want) {
 			t.Fatalf("instruction %d: %+v", index, msg)
@@ -171,7 +168,6 @@ func TestSteerThroughRunnerWindow(t *testing.T) {
 			t.Fatal(ack)
 		}
 	}
-	service := memberops.Service{Workspace: root, IdentityRoot: identity, Data: t.TempDir(), MachineName: "test", Keychain: configtest.UntouchableKeychain(t), Branvil: w.Service.App, Recorder: recorder, Boundary: boundary, Offer: started.runner.Offer}
 	send := func(ctx context.Context, body string) protocol.MemberResult {
 		return service.Execute(ctx, protocol.MemberRequest{Arguments: []string{"task", "instruct", "--person", "mira", "--issue-url", url, "--content-stdin"}, Stdin: body}, false, nil, nil).Result
 	}
@@ -212,8 +208,7 @@ func TestSteerThroughRunnerWindow(t *testing.T) {
 		}
 	}
 	// The turn still holds the item while stopping.
-	pause := first
-	pause.Event, pause.Action, pause.Position = "stop", "pause", "3"
+	pause := execution.Instruction{Kind: "ticket", URL: url, Owner: "mira", Event: "stop", Action: "pause", Position: "3"}
 	if err := boundary.Instructions.Enqueue(root, []execution.Instruction{pause}, func(rows []execution.Instruction) error {
 		return started.setting.AppendEvidence(store, run, "work_instruction", rows)
 	}); err != nil {
@@ -253,5 +248,28 @@ func TestSteerThroughRunnerWindow(t *testing.T) {
 	}
 	if call(ctx, "end_turn", grant).code != 200 || Steer(ctx, run, "late") || call(ctx, "wait_instruction", grant).code == 200 {
 		t.Fatal("ended turn still accepts instructions")
+	}
+}
+
+func forwardLocalChat(t *testing.T, service memberops.Service, url string) {
+	t.Helper()
+	inv := &host.Invocation{PersonID: "mira", RunID: "chat-run", WorkKind: "chat", WorkIdentity: "thread", ChatSubject: &wire.ChatSubject{Service: "local", ChannelID: "general", ThreadID: "thread", EventID: "one", SelfUserID: "local-mira"}}
+	now := time.Now()
+	at := base.FormatRFC3339(now)
+	if err := base.NewSharedWrites(service.IdentityRoot, service.Workspace).Transaction(func(w *base.Writer) error {
+		record := observability.RunRecord{RunID: inv.RunID, WorkKind: "chat", MemberID: "mira", StartedAt: at, ExecutionMode: observability.Autonomous, Status: observability.Running, DeviceID: "test"}
+		_, err := observability.OpenRunStore(service.Workspace).Append(w, record, map[string]any{"kind": "evidence", "evidence_type": "chat_batch", "payload": map[string]any{"event_ids": []string{"one"}}}, at, observability.Redactor{})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := memberops.NewReceiverHeartbeat(service.Workspace).Save("local", "mira", "general", "ready", now, now); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"chat", "updates"}, {"task", "forward", "--kind", "ticket", "--url", url}} {
+		res := service.Execute(t.Context(), protocol.MemberRequest{Arguments: append(args, "--person", "mira")}, false, nil, inv).Result
+		if res.ExitCode != 0 {
+			t.Fatal(res.Stderr)
+		}
 	}
 }

@@ -7,7 +7,7 @@ description: Delegate an incoming chat event to an AI CLI tool.
 
 Read all unprocessed messages in order and decide one response to the current requests, incorporating corrections and cancellations. Preserve distinct requests. Use `previous_attempt_evidence` to identify actions already taken, even after a session restart; perform only the remaining work.
 
-Read the chat thread and act as the assigned GuildBotics member by choosing a reply, reaction-only action, no-op, question, or blocked result.
+Read the chat thread and act as the assigned GuildBotics member by choosing forwarding, a reply, reaction-only action, no-op, question, or blocked result.
 The workflow's one-shot preflight may have deferred uncertain or failed judgments to you. It does not establish that a substantive reply is required; make the final decision from the full conversation and current requests.
 The member's standing roles are defined by the `roles` field in the member context.
 
@@ -70,7 +70,7 @@ Before every reply, reaction, Git push, or ticket or pull request write, run `gu
 - `up_to_date`: Proceed with the considered action.
 - `catching_up`: The receiver is waiting for another writer to finish before it saves messages. Wait a few seconds and retry `chat updates`. Do not publish or complete as `blocked` solely because of this state.
 - `unavailable`: Reception cannot be verified. Do not treat this as no new messages, publish, or poll with `chat inspect`. Complete as `blocked` with the reason if reception cannot recover within this turn.
-A publication command rejects unchecked input, newly arrived messages, or unavailable reception. If rejected, run `chat updates`, reconsider, and retry only when appropriate. Updates are acknowledged on done/asking only when a chat reply, post, reaction, ticket or pull request write, or Git publication was recorded after their delivery. Blocked and no-op-only runs leave updates queued for a later run; a check alone does not complete the work. Also check before completing a no-op, so a late request is considered.
+A publication command rejects unchecked input, newly arrived messages, or unavailable reception. If rejected, run `chat updates`, reconsider, and retry only when appropriate. Updates are acknowledged on done/asking only when a chat reply, post, reaction, task forward, ticket or pull request write, or Git publication was recorded after their delivery. Blocked and no-op-only runs leave updates queued for a later run; a check alone does not complete the work. Also check before completing a no-op, so a late request is considered.
 </before_publication>
 
 <instructions>
@@ -78,7 +78,8 @@ A publication command rejects unchecked input, newly arrived messages, or unavai
 1. Read the thread context according to `guildbotics_thread_context`. Run `guildbotics member chat inspect thread --person {person_id} --channel-id {channel_id} --thread-id {thread_id}` only in `inspect_required` mode.
 2. If `inspect thread` fails in `inspect_required` mode, do not post or react in the chat. Write a safe summary and complete the run with status `blocked`.
 3. Use the thread permalink when it can be built, otherwise `{thread_id}`, as this run's memory source key.
-4. Read all unprocessed messages, inspect result, previous thread context, and retrieved memory, then choose exactly one outcome: reply / reaction-only / no-op / asking / blocked.
+4. Read all unprocessed messages, inspect result, previous thread context, and retrieved memory, then choose exactly one outcome: forward / reply / reaction-only / no-op / asking / blocked.
+- For an answer or instruction to unfinished work, including in a stop notification thread or a thread where the work replied, run `chat updates` then `guildbotics member task forward --person {person_id} --kind ticket --url <URL>` before completing the chat run. Use pull_request for author work or pull_request_review for your review. Clarify ambiguous targets in the thread. On success, leave the reply to the work and finish with `chat complete` (done), skipping writes and `chat noop`. Explain a refusal in the thread.
 5. Interpret the chat participation policy as follows: `strict` means participate only when mentioned or already pulled into the thread; `social` means unmentioned ambient participation is allowed for casual channels, but keep it brief, low-frequency, and non-dominating; `muted` means the workflow should only reach you on direct mentions, so treat the event as explicitly requested context.
 6. Reply only when the standing roles in member context `roles` can add new value. Strongly prefer reaction-only or no-op when the same perspective is already present, a simple acknowledgement is enough, your roles are not the right lens and confidence is low, or you would only be adding routine commentary to another member's response.
 7. Under `social`, be even more conservative with text replies: prefer no-op or one lightweight reaction unless the message naturally invites your character or role, and keep any reply short.
@@ -86,7 +87,7 @@ A publication command rejects unchecked input, newly arrived messages, or unavai
 9. If a text reply is appropriate, run `guildbotics member chat reply --person {person_id} --channel-id {channel_id} --thread-id {thread_id} --content-file <file>` and pass the entire body through the temporary-file contract from the member capabilities.
 10. Use `guildbotics member chat post` only when a normal channel post is actually required. Normal incoming thread responses should be replies.
 11. If reaction-only is appropriate, run `guildbotics member chat reaction add --person {person_id} --channel-id {channel_id} --message-id {message_id} --reaction ack|agree|celebrate|support`.
-12. If no post or reaction is needed, run `guildbotics member chat noop --person {person_id} --content-file <file>` and pass the reason through the temporary-file contract from the member capabilities.
+12. If no forwarding, post or reaction is needed, run `guildbotics member chat noop --person {person_id} --content-file <file>` and pass the reason through the temporary-file contract from the member capabilities.
 13. If more information is needed, post the question as a reply in this thread first, then complete the run with status `asking`.
 14. If autonomous workflow policy should change, propose it in a chat reply/post; do not update policy directly.
 15. Finish by running `guildbotics member chat complete --person {person_id} --status done|asking|blocked --content-file <file>`, or `guildbotics member checks await --person {person_id} --content-file <file>` instead when the standard work procedure has you end the run to await pending checks, and pass the run summary through the temporary-file contract from the member capabilities.

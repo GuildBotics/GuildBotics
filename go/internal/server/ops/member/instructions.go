@@ -95,6 +95,9 @@ func (s *session) forward(owner, kind, url string, refusal error) error {
 	if paused {
 		return capability.Refusal("cli.member.instruction_paused", "url", url)
 	}
+	if s.command.Name == "task forward" {
+		return nil
+	}
 	return capability.Refusal("cli.member.instruction_sent", "person", owner, "url", url)
 }
 
@@ -108,6 +111,10 @@ func (s *session) controlWork() (answer, error) {
 	p := s.command
 	url, kind, owner := p.Text("url"), p.Text("kind"), s.person.PersonID
 	refusal := capability.Refusal("cli.member.owner_event")
+	explicit := p.Name == "task forward"
+	if explicit {
+		refusal = capability.Refusal("cli.member.forward_event")
+	}
 	if s.invocation == nil || s.invocation.ChatSubject == nil || s.service.Boundary == nil {
 		return answer{}, refusal
 	}
@@ -122,6 +129,9 @@ func (s *session) controlWork() (answer, error) {
 			return answer{}, err
 		}
 		if t.Assignee == nil || t.State != "open" {
+			if explicit {
+				return answer{}, capability.Refusal("cli.member.forward_inactive", "url", url)
+			}
 			return answer{}, capability.Refusal("cli.member.work_owner", "url", url)
 		}
 		owner, url = t.Assignee.Name, t.URL
@@ -135,6 +145,9 @@ func (s *session) controlWork() (answer, error) {
 		if err != nil {
 			return answer{}, err
 		}
+		if explicit && pr.State != "open" {
+			return answer{}, capability.Refusal("cli.member.forward_inactive", "url", url)
+		}
 		url = pr.URL
 		if kind == "pull_request" {
 			owner = pr.Author
@@ -142,6 +155,15 @@ func (s *session) controlWork() (answer, error) {
 			if err != nil {
 				return answer{}, workError(err, pr.URL)
 			}
+		}
+	}
+	if explicit {
+		busy, err := s.unfinished(owner, kind, url)
+		if err != nil {
+			return answer{}, err
+		}
+		if !busy {
+			return answer{}, capability.Refusal("cli.member.forward_inactive", "url", url)
 		}
 	}
 	if err := s.forward(owner, kind, url, refusal); err != nil {

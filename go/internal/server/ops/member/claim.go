@@ -68,6 +68,23 @@ func (s *session) claim(kind, url string) error {
 	return s.forward(person, kind, url, busy)
 }
 
+func (s *session) unfinished(owner, kind, url string) (bool, error) {
+	key := execution.Item(s.service.Workspace, owner, kind, url)
+	b := s.service.Boundary
+	paused, err := b.Instructions.Paused(key)
+	if err != nil {
+		return false, err
+	}
+	if holder := b.WorkHolder(key); paused || holder != "" && holder != s.holder {
+		return true, nil
+	}
+	records, err := observability.OpenRunStore(s.service.Workspace).MemberRecords(owner)
+	if err != nil {
+		return false, err
+	}
+	return runhistory.Read(owner, records).Unfinished(kind, url, s.service.Now()), nil
+}
+
 func (s *session) ticketClaim(tickets *branvil.Agent, url string, ownerOnly bool) error {
 	t, err := tickets.TicketView(s.ctx, url)
 	if err != nil {
@@ -78,18 +95,12 @@ func (s *session) ticketClaim(tickets *branvil.Agent, url string, ownerOnly bool
 	}
 	if t.Assignee != nil && s.invocation != nil && s.invocation.ChatSubject != nil {
 		owner := t.Assignee.Name
-		key := execution.Item(s.service.Workspace, owner, "ticket", t.URL)
-		paused, err := s.service.Boundary.Instructions.Paused(key)
+		busy := ownerOnly
+		if !busy {
+			busy, err = s.unfinished(owner, "ticket", t.URL)
+		}
 		if err != nil {
 			return err
-		}
-		busy := ownerOnly || paused || s.service.Boundary.HasWork(key)
-		if !busy {
-			records, err := observability.OpenRunStore(s.service.Workspace).MemberRecords(owner)
-			if err != nil {
-				return err
-			}
-			busy = runhistory.Read(owner, records).Unfinished("ticket", t.URL, s.service.Now())
 		}
 		if busy {
 			return s.forward(owner, "ticket", t.URL, capability.Refusal("cli.member.work_owner", "url", url))

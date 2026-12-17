@@ -24,6 +24,8 @@ ja:
   instruction_owner: "%{url} の指示を保存しました。担当が変わりました。"
   instruction_interactive: "%{url} の指示を保存しました。対話で進めています。"
   instruction_human: "%{url} は人が担当しているため、指示を記録し、run は開始しません。スレッドに理由を返信してください。"
+  forward_inactive: "%{url} に転送先となる未完了の作業がありません。"
+  forward_event: "チャットの実行中に、このスレッドの未処理の人の発言を転送してください。"
   owner_event: "このスレッドのオーナーのイベントを指定してください。"
   instruction_paused: "%{url} は一時停止中です。指示を記録し、オーナーが再開したときに作業へ渡します。このことをスレッドに返信してください。"
   instruction_sent: "%{url} の操作を行わず、原文を %{person} の作業に記録しました。返信は作業側が行います。"

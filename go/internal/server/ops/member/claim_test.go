@@ -274,6 +274,25 @@ func TestChatForwardsOnlyHumanEventsAndCanStillChangeFreeTicket(t *testing.T) {
  {"event_id":"original","message_id":"1","thread_id":"thread","occurred_at":"2026-05-01T00:00:01Z","author_id":"owner","text":"  原文  "}]}`)
 	responseObject(t, e.operation(inv, "", "chat", "updates"))
 	e.s.Boundary.Claim("working", execution.Item(e.s.Workspace, "alex", "ticket", busy))
+	forward := func(url string) protocol.MemberResult {
+		return e.operation(inv, "", "task", "forward", "--kind", "ticket", "--url", url)
+	}
+	at := base.FormatRFC3339(e.s.Now())
+	done := observability.RunRecord{RunID: "finished", WorkKind: "ticket", MemberID: "alex", DeviceID: "test", ExecutionMode: observability.Autonomous,
+		WorkIdentity: observability.WorkIdentity{"ticket_url": free}, StartedAt: at, FinishedAt: &at, Status: observability.Succeeded,
+		Result: &observability.RunResult{SubjectType: "ticket", SubjectID: free, Status: observability.Done}}
+	if err := base.NewSharedWrites(e.s.IdentityRoot, e.s.Workspace).Transaction(func(w *base.Writer) error {
+		_, err := observability.OpenRunStore(e.s.Workspace).Start(w, done, observability.Redactor{})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if r := forward(free); r.ExitCode == 0 || !strings.Contains(r.Stderr, base.T("en", "cli.member.forward_inactive", "url", free)) {
+		t.Fatal(r)
+	}
+	if r := forward(free + "000"); r.ExitCode == 0 || r.Stderr == "" {
+		t.Fatal(r)
+	}
 	for range 2 {
 		if result := e.operation(inv, "", "ticket", "update", "--url", busy, "--title", "summary"); result.ExitCode == 0 || !strings.Contains(result.Stderr, base.T("en", "cli.member.instruction_sent", "person", "alex", "url", busy)) {
 			t.Fatal(result)
