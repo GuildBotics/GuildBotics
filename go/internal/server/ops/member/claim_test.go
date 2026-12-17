@@ -321,7 +321,6 @@ func TestOwnerControlsActiveWorkFromChat(t *testing.T) {
 	}
 	path := prepare()
 	stage(t, path, "pending change")
-	responseObject(t, e.operation(work, "started", "ticket", "comment", "--url", url))
 	queue := e.s.Workspace + "/.guildbotics/state/chat_state/local/alex/pending_events/general.json"
 	events := `{"events":[
  {"event_id":"original","message_id":"1","thread_id":"thread","occurred_at":"2026-05-01T00:00:01Z","author_id":"local-casey","text":"pause"},
@@ -372,6 +371,9 @@ func TestOwnerControlsActiveWorkFromChat(t *testing.T) {
 		t.Fatalf("stopping turn consumed resumed input: %+v", late)
 	}
 	responseObject(t, e.operation(work, "kept changes", "task", "complete", "--status", "done"))
+	if got := responseObject(t, e.operation(work, "", "task", "status")); got["status"] != "done" {
+		t.Fatal(got)
+	}
 	b.Release("working")
 	if got, err := b.Instructions.Pending(e.s.Workspace, "alex"); err != nil || len(got) != 2 || got[0].Text != "change" || got[1].Action != "resume" {
 		t.Fatal(got, err)
