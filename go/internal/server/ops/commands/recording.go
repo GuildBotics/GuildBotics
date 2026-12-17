@@ -87,7 +87,7 @@ func (t *turns) requiredIO(args jsontext.Value) (any, *host.CallError) {
 	}
 	do := func() error {
 		value := maskKeys(t.requiredMask, map[string]any{
-			"trace_id": s.record.RunID, "person_id": s.record.MemberID, "timestamp": base.FormatRFC3339(s.setting.now().UTC()), "payload": req.Payload,
+			"source": s.record.Source, "trace_id": s.record.RunID, "person_id": s.record.MemberID, "timestamp": base.FormatRFC3339(s.setting.now().UTC()), "payload": req.Payload,
 		})
 		data, err := base.CompactJSON(value)
 		if err != nil {

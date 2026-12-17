@@ -192,3 +192,15 @@ def test_replay_refuses_requests_outside_its_command(
         run(CASE_SET, **options)
 
     assert not report.exists() and host.calls == [] and gateway.requests == []
+
+
+def test_replay_hub_export(replay, capsys):
+    run, _, _, gateway = replay
+    source = Path(__file__).with_name("decision-export.json")
+    payload = json.loads(source.read_text(encoding="utf-8"))
+    run(payload)
+    item = json.loads(capsys.readouterr().out)
+    case = payload["cases"][0]
+    assert item["case"] == case["id"]
+    assert item["original_selection"] == case["original_selection"]
+    assert len(gateway.requests) == 1

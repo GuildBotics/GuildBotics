@@ -1,7 +1,8 @@
 en:
+  decision_unreadable: "Cannot read decision record %{id}. Check the file and its permissions."
   unreachable: "Check the Hub and forwarding status. On new machines run hub-forward.sh join --hub <Hub> or hub-forward.ps1 join -Hub <Hub>."
   role_missing: "This machine has neither the owner nor the member role, so it holds no credential for the Hub. Member commands (guildbotics member) need the member role; guildbotics run and Git access need the member or owner role. Run hub-forward.sh join --hub <Hub> or hub-forward.ps1 join -Hub <Hub> and have the request approved with the role you need (--member or --owner)."
-  role_missing_owner: "The screens (guildbotics open) need the owner role, which this machine does not have. Run hub-forward.sh join --hub <Hub> or hub-forward.ps1 join -Hub <Hub> and have the request approved with --owner."
+  role_missing_owner: "The screens (guildbotics open) and diagnostics (guildbotics diagnostics) need the owner role, which this machine does not have. Run hub-forward.sh join --hub <Hub> or hub-forward.ps1 join -Hub <Hub> and have the request approved with --owner."
   keychain_locked: "The OS keychain (the login keyring) is locked, so the saved credential cannot be read. It opens when you sign in to this machine's desktop; sign in, then run the command again."
   health_timeout: "The status request timed out after the GuildBotics server responded to the identity check. The server may be busy. Try again shortly."
   health_http_error: "Could not read the GuildBotics server status (/health). HTTP %{reason}"

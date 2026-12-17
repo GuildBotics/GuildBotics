@@ -1,9 +1,12 @@
 package api
 
 import (
+	"errors"
+	"io/fs"
 	"net/http"
 	"net/url"
 	"strconv"
+	"time"
 
 	"golang.org/x/text/cases"
 	tag "golang.org/x/text/language"
@@ -84,7 +87,7 @@ func (a *API) diagnosticTraces(w http.ResponseWriter, r *http.Request) {
 	value, err := a.recorder.Diagnostics(root).SearchTraces(observability.TraceSearch{
 		Source: queryText(q, "source"), Person: queryText(q, "person_id"), Command: queryText(q, "command"),
 		Query: queryText(q, "q"), AttrKey: queryText(q, "attr_key"), AttrValue: queryText(q, "attr_value"),
-		Limit: limit, IncludeAssistant: true, IncludeSystem: true, PreferRunningIn: preferRunning,
+		Limit: limit, IncludeAssistant: q.Get("include_assistant") != "false", SearchTranscript: q.Get("search_transcript") == "true", IncludeSystem: true, PreferRunningIn: preferRunning,
 	}, chatTraceTitle(r))
 	a.diagnosticResult(w, r, value, err)
 }
@@ -108,7 +111,10 @@ func (a *API) diagnosticGlobal(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	root := a.Selected().Workspace
+	root, ok := a.requestedWorkspace(w, r)
+	if !ok {
+		return
+	}
 	if root == "" {
 		reply(w, 200, emptyTrace(""))
 		return
@@ -125,4 +131,48 @@ func (a *API) diagnosticGlobal(w http.ResponseWriter, r *http.Request) {
 	records, _ := result["records"].([]any)
 	result["transcript_available"] = len(records) != 0
 	reply(w, 200, a.presentTrace(result))
+}
+
+func (a *API) diagnosticDecisions(w http.ResponseWriter, r *http.Request) {
+	root, ok := a.requestedWorkspace(w, r)
+	if !ok {
+		return
+	}
+	if root == "" {
+		fail(w, r, 404, "config_not_found", nil)
+		return
+	}
+	q := r.URL.Query()
+	f := observability.DecisionFilter{Person: q.Get("person_id"), Route: q.Get("route"), Source: q.Get("source")}
+	for key, target := range map[string]*time.Time{"since": &f.Since, "until": &f.Until} {
+		if q.Has(key) {
+			t, err := time.Parse(time.RFC3339, q.Get(key))
+			if err != nil {
+				fail(w, r, 422, "validation_error", nil)
+				return
+			}
+			*target = t
+		}
+	}
+	value, err := a.recorder.Diagnostics(root).Decisions(f)
+	a.diagnosticResult(w, r, value, err)
+}
+
+func (a *API) diagnosticCases(w http.ResponseWriter, r *http.Request) {
+	root, ok := a.requestedWorkspace(w, r)
+	if !ok {
+		return
+	}
+	ids := r.URL.Query()["evaluation_id"]
+	if root == "" || len(ids) == 0 {
+		fail(w, r, 422, "validation_error", nil)
+		return
+	}
+	value, err := a.recorder.Diagnostics(root).DecisionCases(ids)
+	if errors.Is(err, fs.ErrInvalid) || errors.Is(err, fs.ErrNotExist) {
+		fail(w, r, 422, "validation_error", nil)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	a.diagnosticResult(w, r, value, err)
 }

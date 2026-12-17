@@ -87,12 +87,19 @@ func randBytes() []byte {
 }
 
 func (c *OwnerClient) request(ctx context.Context, method, path, kind string, body io.Reader) (*http.Response, error) {
+	return c.workspaceRequest(ctx, method, path, kind, body, "")
+}
+
+func (c *OwnerClient) workspaceRequest(ctx context.Context, method, path, kind string, body io.Reader, workspace string) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, method, c.origin+path, body)
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("Authorization", "Bearer "+c.token)
 	req.Header.Set("X-Guildbotics-Language", c.language)
+	if workspace != "" {
+		req.Header.Set("X-GuildBotics-Workspace", workspace)
+	}
 	if kind != "" {
 		req.Header.Set("Content-Type", kind)
 	}

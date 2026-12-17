@@ -3,10 +3,12 @@ package hubcli
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json/v2"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -20,7 +22,10 @@ import (
 
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/base/basetest"
+	"guildbotics/go/internal/environment"
 	"guildbotics/go/internal/protocol"
+	"guildbotics/go/internal/server/ops/auth"
+	"guildbotics/go/internal/server/servertest"
 )
 
 const (
@@ -432,4 +437,99 @@ func TestCLIOpenProvesTheListenerAndPassesOneEntryLinkToTheBrowser(t *testing.T)
 	if raw, err := os.ReadFile(received); err != nil || string(raw) != "1\n"+link+"\n" {
 		t.Fatalf("browser arguments %q: %v", raw, err)
 	}
+}
+
+func TestDiagnosticsOnClientAndStoppedHub(t *testing.T) {
+	t.Parallel()
+	f := servertest.New(t, servertest.Options{})
+	handler := f.API.Handler()
+	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.Host = strings.TrimPrefix(servertest.Origin, "http://")
+		handler.ServeHTTP(w, r)
+	}))
+	defer hub.Close()
+	port := hub.Listener.Addr().(*net.TCPAddr).Port
+	env := cliTestEnv(t)
+	root := filepath.Join(env.Home, "machine")
+	env = env.With("GUILDBOTICS_HOME", root, protocol.PortEnv, strconv.Itoa(port), "LANGUAGE", "en")
+	grant := func(role auth.Role) {
+		key := base64.StdEncoding.EncodeToString([]byte("\x00\x00\x00\x0bssh-ed25519\x00\x00\x00\x20" + strings.Repeat(string(role[0]), 32)))
+		code, result, err := f.Auth.Apply(key, string(role))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := f.Auth.Decide(code, []auth.Role{role}); err != nil {
+			t.Fatal(err)
+		}
+		_, credential, err := f.Auth.Redeem(<-result)
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeFixture(t, filepath.Join(protocol.CredentialsDir(filepath.Join(root, "data"), port), protocol.OwnerTokenFile), credential, 0600)
+	}
+	grant(auth.Owner)
+	id := strings.Repeat("a", 32)
+	lease, err := environment.PrepareRunFiles(f.Data(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFixture(t, filepath.Join(lease.Path, "a&b"), "private", 0600)
+	lease.Release()
+	for _, key := range []string{id, strings.Repeat("b", 32)} {
+		writeFixture(t, filepath.Join(f.Workspace(), ".guildbotics/local/run/required-io", key+".json"), `{"source":"chat","timestamp":"2026-01-01T00:00:00Z","payload":{"evaluation_id":"`+key+`","input":{"state":{"thread_context":"private"}},"selection":{"route":"agent"}}}`, 0600)
+	}
+	file := filepath.Join(t.TempDir(), "out")
+	local := env.With("GUILDBOTICS_HOME", filepath.Dir(f.Data()), "GUILDBOTICS_WORKSPACE_ROOT", f.Workspace())
+	for _, tc := range []struct {
+		binary string
+		env    basetest.Env
+		flags  []string
+	}{
+		{"client", env, nil},
+		{"guildbotics", local, nil},
+		{"guildbotics", local.With("GUILDBOTICS_WORKSPACE_ROOT", "/unselected"), []string{"--workspace", f.Workspace()}},
+	} {
+		for _, args := range [][]string{{"traces"}, {"system"}, {"trace", id, "--kind", "io"}, {"decisions", "--source", "chat"}, {"decisions", "export", "--evaluation-id", id, "--evaluation-id", strings.Repeat("b", 32), "--output", file}, {"file", id, "a&b", "--output", file}} {
+			out, err := basetest.Command(t, tc.binary, tc.env, append(append([]string{"diagnostics"}, tc.flags...), args...)...).CombinedOutput()
+			if err != nil || bytes.Contains(out, []byte("private")) || len(out) == 0 {
+				t.Errorf("%s %v %v %v %s", tc.binary, tc.flags, args, err, out)
+				continue
+			}
+			if args[0] == "decisions" && !bytes.Contains(out, []byte(id)) {
+				t.Fatal("missing decision")
+			}
+			if slices.Contains(args, "--output") {
+				data, err := os.ReadFile(file)
+				want := 1
+				if args[0] == "decisions" {
+					want = 2
+				}
+				if err != nil || bytes.Count(data, []byte("private")) != want {
+					t.Fatalf("missing output %v", args)
+				}
+				os.Remove(file)
+			}
+		}
+	}
+	deny := func(binary string, e basetest.Env, key string) {
+		out, err := basetest.Command(t, binary, e, "diagnostics", "traces").CombinedOutput()
+		if err == nil || !strings.Contains(string(out), base.T("en", key)) {
+			t.Fatalf("denial: %s", out)
+		}
+	}
+	deny("guildbotics", local.With("GUILDBOTICS_RESOLVED_GUEST", "/resolved"), "cli.server.role_missing_owner")
+	deny("client", env.With("GUILDBOTICS_RESOLVED_GUEST", "/resolved"), "cli.server.role_missing_owner")
+	for _, bad := range []string{`{"private":`, `{"timestamp":"private","payload":{"evaluation_id":"` + id + `","selection":{}}}`} {
+		writeFixture(t, filepath.Join(f.Workspace(), ".guildbotics/local/run/required-io", id+".json"), bad, 0600)
+		for _, args := range [][]string{{"diagnostics", "decisions"}, {"diagnostics", "decisions", "export", "--evaluation-id", id, "--output", file}} {
+			cmd := basetest.Command(t, "guildbotics", local, args...)
+			var stderr bytes.Buffer
+			cmd.Stderr = &stderr
+			if out, err := cmd.Output(); err == nil || len(out) != 0 || !strings.Contains(stderr.String(), id) || strings.Contains(stderr.String(), "private") {
+				t.Error("expected only safe record identification on stderr")
+			}
+		}
+	}
+	grant(auth.Member)
+	deny("client", env, "cli.server.machine_role")
 }

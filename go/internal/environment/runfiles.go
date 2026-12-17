@@ -323,3 +323,24 @@ func (r *RunFiles) List(limit int64) (files, oversized []string, err error) {
 	slices.Sort(files)
 	return
 }
+
+// RunFileLimit applies to both listed and downloaded artifacts.
+const RunFileLimit = 64 << 20
+
+func ReadRunFile(data, id, path string) ([]byte, error) {
+	run, err := CompletedRunFiles(data, id)
+	if err != nil {
+		return nil, err
+	}
+	defer run.Close()
+	file, err := run.Regular(path)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	content, err := io.ReadAll(io.LimitReader(file, RunFileLimit+1))
+	if len(content) > RunFileLimit {
+		return nil, fs.ErrInvalid
+	}
+	return content, err
+}

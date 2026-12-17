@@ -60,12 +60,12 @@ func TestRelocatedClientInstallsEmbeddedSkillsAndHasOnlyClientCommands(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"member", "run", "git-credential", "open", "install", "version"} {
+	for _, name := range []string{"member", "run", "git-credential", "open", "diagnostics", "install", "version"} {
 		if !strings.Contains(help, name) {
 			t.Errorf("%s is missing from\n%s", name, help)
 		}
 	}
-	for _, name := range []string{"connect", "machine", "server", "service", "environment", "secrets", "workspace", "diagnostics", "branvil"} {
+	for _, name := range []string{"connect", "machine", "server", "service", "environment", "secrets", "workspace", "branvil"} {
 		if _, _, err := run(name, "--help"); err == nil {
 			t.Errorf("the client has %s", name)
 		}

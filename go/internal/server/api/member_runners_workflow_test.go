@@ -6,9 +6,12 @@ import (
 	"compress/gzip"
 	"context"
 	"encoding/json/v2"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -730,5 +733,50 @@ func TestHubRunsMountSeparateCheckoutDisksAndKeepItemlessClonesPrivate(t *testin
 	}
 	if got := <-response; got.Status != http.StatusOK {
 		t.Fatalf("itemless command: %d %s", got.Status, got.Body)
+	}
+}
+
+func TestRunnerDecisionReplay(t *testing.T) {
+	t.Parallel()
+	f, s, _ := memberRunFixture(t, nil)
+	remoteRunners(t, s)
+	runner := enrollStandIn(t, s, "fixture-runner")
+	configureChat(t, f, "local")
+	replaceFixtureFile(t, chatChannel(f), chatMessage("M1", "M1", "@local-"+member+" can you look?"))
+	f.RunService(t)
+	claim := runner.claimMemberRun()
+	relay, plan, _ := runner.connect(claim)
+	var entry environment.Entry
+	entry.Process.Env = map[string]string{}
+	for _, pair := range plan.Env {
+		entry.Process.Env[pair[0]] = pair[1]
+	}
+	endpoint := must(url.Parse(entry.Process.Env["GUILDBOTICS_HOST_URL"]))
+	port := must(strconv.ParseUint(endpoint.Port(), 10, 16))
+	ln := must(net.Listen("tcp", "127.0.0.1:0"))
+	go relay.Listen(ln, uint16(port))
+	endpoint.Host = ln.Addr().String()
+	entry.Process.Env["GUILDBOTICS_HOST_URL"] = endpoint.String()
+	const id = "abc0123456789defabc0123456789def"
+	state := map[string]any{"service": "local", "thread_context_complete": true, "thread_context": "private input"}
+	payload := map[string]any{"evaluation_id": id, "question_version": "chat-6", "selection": map[string]any{"route": "agent", "reason": "direct"}, "input": map[string]any{"state": state}}
+	if status, _, err := hostCall(t.Context(), entry, "required_io", map[string]any{"record_id": id, "payload": payload}); status != 200 || err != nil {
+		t.Fatalf("record %d %v", status, err)
+	}
+	runner.finish(relay)
+	record := finished(t, f, claim["id"].(string))
+	path := api.Prefix + "/diagnostics/decisions"
+	list := f.Call(t, "GET", path+"?route=agent&person_id="+member+"&source="+record.Source+"&since=2020-01-01T00:00:00Z", nil)
+	if list.Status != 200 || !bytes.Contains(list.Body, []byte(id)) || bytes.Contains(list.Body, []byte("private input")) {
+		t.Fatalf("list %s", list.Body)
+	}
+	if r := f.Call(t, "GET", path+"?source=manual", nil); r.Status != 200 || bytes.Contains(r.Body, []byte(id)) {
+		t.Fatal("source filter")
+	}
+	replay := f.Call(t, "GET", path+"/export?evaluation_id="+id, nil).JSON(t)
+	var want map[string]any
+	data := must(os.ReadFile("../../../../tests/scripts/decision-export.json"))
+	if err := json.Unmarshal(data, &want); err != nil || !reflect.DeepEqual(replay, want) {
+		t.Fatalf("replay differs from the script fixture: %v", err)
 	}
 }

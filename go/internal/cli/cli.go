@@ -23,6 +23,9 @@ import (
 func RunShared(args []string, model *Commands, command string, stdin io.Reader, stdout, stderr io.Writer, clientBuild bool) int {
 	ctx := context.Background()
 	env := entryEnvironment()
+	if strings.HasPrefix(command, "diagnostics ") {
+		return outcome(stderr, diagnostics(ctx, machine(env, stdout, stderr), strings.TrimPrefix(command, "diagnostics "), model.Diagnostics))
+	}
 	switch command {
 	case "member":
 		if code, resumed := update(ctx, args, nil, env, stdout, stderr, nil); resumed {

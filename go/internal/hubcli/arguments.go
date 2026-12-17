@@ -16,7 +16,6 @@ type hubArguments struct {
 	Environment  environmentArguments `cmd:""`
 	Server       serverArguments      `cmd:""`
 	Workspace    workspaceArguments   `cmd:""`
-	Diagnostics  diagnosticsArguments `cmd:""`
 	Secrets      secretsArguments     `cmd:""`
 	Service      serviceArguments     `cmd:""`
 }
@@ -114,25 +113,6 @@ type hubDataArguments struct {
 	Check   *dataDirectory `cmd:""`
 	Upgrade *dataDirectory `cmd:""`
 	Reindex *dataDirectory `cmd:""`
-}
-
-type diagnosticsArguments struct {
-	Workspace string
-	Format    string `default:"json" enum:"markdown,json"`
-	Traces    *struct {
-		Source, Person, Query, AttrKey, AttrValue *string
-		IncludeAssistant, NoIncludeAssistant      bool
-		Limit                                     uint32 `default:"50"`
-	} `cmd:""`
-	Trace *struct {
-		TraceID string   `arg:"" name:"trace-id"`
-		Kind    []string `enum:"event,log,io,memory" sep:"none"`
-		Level   *string
-		Limit   uint32 `default:"200"`
-	} `cmd:""`
-	System *struct {
-		Limit uint32 `default:"50"`
-	} `cmd:""`
 }
 
 type secretsArguments struct {
