@@ -910,3 +910,41 @@ async def test_a_turn_interrupted_for_the_server_to_stop_keeps_its_thread(
     record = host.conversation()
     assert (record.healthy, record.provider_session_id) == (True, THREAD)
     assert "interrupted" in [event.name for event in host.events()]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("accepted", [True, False])
+async def test_codex_steers_the_active_turn(guest, host, tmp_path, accepted):
+    log = tmp_path / "codex.log"
+    host.instruct("change")
+    answer = (
+        {"result": {"turnId": TURN}}
+        if accepted
+        else {"error": {"code": -32600, "message": "no active turn to steer"}}
+    )
+    host.tool(
+        "codex",
+        rpc_tool(
+            log,
+            {
+                "model/list": {"result": CATALOG},
+                "thread/start": {"result": {"thread": {"id": THREAD}}},
+                "turn/start": {"result": {"turn": {"id": TURN}}},
+                "turn/steer": answer,
+            },
+            {"turn/steer": [delta("done"), completed()]},
+        ),
+    )
+    guest.ai_cli("agent", "codex")
+    guest.command("hello", "---\nbrain: agent\n---\nSay hello\n", suffix=".md")
+    reply = await guest.run("hello")
+    assert reply.text_output == "done"
+    assert (
+        "turn/steer",
+        {
+            "threadId": THREAD,
+            "expectedTurnId": TURN,
+            "input": [{"type": "text", "text": "change"}],
+        },
+    ) in requests(log)
+    assert host.deliveries() == [("offer", accepted)]

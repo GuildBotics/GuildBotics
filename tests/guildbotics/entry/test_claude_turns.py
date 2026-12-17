@@ -673,3 +673,33 @@ async def test_a_turn_cut_short_ends_claude_and_keeps_its_session(
     assert _ended(_logged(log, "pid"))
     record = host.conversation()
     assert (record.provider_session_id, record.healthy) == ("unfinished", True)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("late", [True, False])
+async def test_claude_reads_the_instruction_and_returns_the_last_result(
+    guest, host, tmp_path, late
+):
+    log = tmp_path / "claude.log"
+    text = 'one\n{"type":"result"}'
+    host.instruct(text)
+    lines = [_init(), "read_user"]
+    if late:
+        lines.append(_result("first"))
+    _claude(guest, host, log, [*lines, "replay_user", _result("updated")])
+    reply = await guest.run("ask")
+    assert reply.text_output == "updated"
+    assert _logged(log, "instruction") == {
+        "type": "user",
+        "message": {"role": "user", "content": [{"type": "text", "text": text}]},
+    }
+    assert host.deliveries() == [("offer", True)]
+
+
+@pytest.mark.asyncio
+async def test_claude_exits_without_replaying_the_instruction(guest, host, tmp_path):
+    host.instruct("change")
+    _claude(guest, host, tmp_path / "log", [_init(), "read_user", _result()])
+    reply = await guest.run("ask")
+    assert reply.text_output == "final"
+    assert host.deliveries() == [("offer", False)]

@@ -66,7 +66,7 @@ func OpenWindow(calls Calls, broker *Broker) (*Window, error) {
 		}
 		call := r.PathValue("call")
 		ctx := r.Context()
-		if call != "begin_turn" && call != "acquire_inference" {
+		if call != "begin_turn" && call != "wait_instruction" && call != "acquire_inference" {
 			serial.Lock()
 			defer serial.Unlock()
 			// Accepted writes settle even if the guest disconnects.

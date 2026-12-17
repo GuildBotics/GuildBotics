@@ -259,6 +259,7 @@ fallback	go/internal/server/ops/commands/diagnostics.go Runner.Diagnostic Decode
 fallback	go/internal/server/ops/commands/inference.go Started.commandSession Unmarshal x4
 fallback	go/internal/server/ops/commands/inference.go inferencePolicy Unmarshal x2
 input	go/internal/server/ops/commands/inference.go turns.call Unmarshal x5
+input	go/internal/server/ops/commands/inference.go turns.call wire.Read x2
 input	go/internal/server/ops/commands/inference.go turns.credentialOutcomes Unmarshal x1
 input	go/internal/server/ops/commands/inference.go turns.credentialOutcomes wire.Read x2
 input	go/internal/server/ops/commands/recording.go turns.ledger wire.Read x2

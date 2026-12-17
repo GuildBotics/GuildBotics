@@ -44,6 +44,8 @@ type turnResponse struct {
 }
 
 type turnResponseResult struct {
+	ID      string            `json:"id"`
+	Text    string            `json:"text"`
 	Grant   string            `json:"turn_grant"`
 	Env     map[string]string `json:"env"`
 	Refusal string            `json:"refusal"`
@@ -56,16 +58,7 @@ type turnResponseResult struct {
 func testHostTurns(t *testing.T, ctx context.Context, tool toollogin.Tool, prepare func(context.Context, string) (vm.Boot, toollogin.Private, error), configure ...func(*turns)) (*toollogin.Loan, func(context.Context, string, string) turnResponse) {
 	t.Helper()
 	root := t.TempDir()
-	service := &toollogin.Service{Data: filepath.Join(root, "data"), Keychain: withSyntheticKey{}, Log: slog.New(slog.DiscardHandler), Prepare: prepare}
-	doc, _ := json.Marshal(map[string]any{"claudeAiOauth": map[string]any{
-		"accessToken": "synthetic-access", "refreshToken": "synthetic-refresh", "expiresAt": time.Now().Add(time.Hour).UnixMilli(),
-	}})
-	err := config.SealCredentials(config.DeviceKey{MachineRoot: root, Keychain: withSyntheticKey{}},
-		filepath.Join(service.Data, "agent_environment", "claude", "login.sealed"), "claude:default:claude-oauth",
-		config.CredentialFiles{tool.Provision.Auth: doc})
-	if err != nil {
-		t.Fatal(err)
-	}
+	service := claudeService(t, root, tool, prepare)
 	loan, err := service.OpenLoan(root, tool, "en", nil)
 	if err != nil {
 		t.Fatal(err)
@@ -92,6 +85,21 @@ func testHostTurns(t *testing.T, ctx context.Context, tool toollogin.Tool, prepa
 		Mounts:     []vm.Mount{{Guest: "/work"}, {Guest: "/work/secret", Readonly: true}},
 	})
 	return loan, turnCaller(w.Guest())
+}
+
+func claudeService(t *testing.T, root string, tool toollogin.Tool, prepare func(context.Context, string) (vm.Boot, toollogin.Private, error)) *toollogin.Service {
+	t.Helper()
+	service := &toollogin.Service{Data: filepath.Join(root, "data"), Keychain: withSyntheticKey{}, Log: slog.New(slog.DiscardHandler), Prepare: prepare}
+	doc, _ := json.Marshal(map[string]any{"claudeAiOauth": map[string]any{
+		"accessToken": "synthetic-access", "refreshToken": "synthetic-refresh", "expiresAt": time.Now().Add(time.Hour).UnixMilli(),
+	}})
+	err := config.SealCredentials(config.DeviceKey{MachineRoot: root, Keychain: withSyntheticKey{}},
+		filepath.Join(service.Data, "agent_environment", "claude", "login.sealed"), "claude:default:claude-oauth",
+		config.CredentialFiles{tool.Provision.Auth: doc})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return service
 }
 
 func turnCaller(window environment.Window) func(context.Context, string, string) turnResponse {

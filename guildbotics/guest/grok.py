@@ -13,6 +13,7 @@ Only the xAI-specific half lives here; the protocol itself is in
 from __future__ import annotations
 
 from typing import Any
+from uuid import uuid4
 
 from guildbotics.guest.acp import AcpAdapterBase, non_negative_int
 from guildbotics.guest.jsonrpc import RpcError
@@ -83,6 +84,17 @@ class GrokAcpAdapter(AcpAdapterBase):
         self._turn_model = ""
         self._confirmed_model = ""
         self._turn_effort = ""
+
+    async def _interject(self, session_id: str, text: str) -> bool:
+        reply = await self._transport.request(
+            "_x.ai/interject",
+            {
+                "sessionId": session_id,
+                "interjectionId": str(uuid4()),
+                "text": text,
+            },
+        )
+        return as_dict(reply).get("status") == "queued"
 
     def _launch_argv(self, context: AgentExecutionContext) -> tuple[str, ...]:
         return (

@@ -174,10 +174,13 @@ class LineJsonRpcTransport:
         params: dict[str, Any],
         *,
         timeout: float | None | _DefaultTimeout = DEFAULT_TIMEOUT,
+        response: asyncio.Future[Any] | None = None,
     ) -> Any:
         """Send a request and wait for its correlated response.
 
         Args:
+            response: Optional future for observing the reply as soon as it
+                arrives, before the requesting task is scheduled again.
             method: The peer method to call.
             params: The request parameters.
             timeout: Seconds to wait, ``None`` to wait indefinitely, or the
@@ -187,7 +190,11 @@ class LineJsonRpcTransport:
         """
         self._request_id += 1
         request_id = self._request_id
-        future: asyncio.Future[Any] = asyncio.get_running_loop().create_future()
+        future = (
+            response
+            if response is not None
+            else asyncio.get_running_loop().create_future()
+        )
         self._pending[request_id] = future
         effective = (
             self._request_timeout if isinstance(timeout, _DefaultTimeout) else timeout

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 from dataclasses import replace
@@ -122,16 +123,30 @@ class ClaudeStreamJsonAdapter(StreamJsonAdapter):
         terminal_seen = False
         retry_error: AgentRuntimeError | None = None
         active_items: dict[str, AgentEvent] = {}
-        input_message = {
-            "type": "user",
-            "message": {
-                "role": "user",
-                "content": [{"type": "text", "text": broker.prompt(prompt)}],
-            },
-        }
-        process.stdin.write(
-            (json.dumps(input_message, ensure_ascii=False) + "\n").encode()
-        )
+
+        def write_user(text: str) -> None:
+            content = [{"type": "text", "text": text}]
+            message = {"type": "user", "message": {"role": "user", "content": content}}
+            process.stdin.write(
+                (json.dumps(message, ensure_ascii=False) + "\n").encode()
+            )
+
+        replay: asyncio.Future[bool] | None = None
+        pending = ""
+
+        async def deliver(text: str) -> bool:
+            nonlocal replay, pending
+            pending = text
+            replay = asyncio.get_running_loop().create_future()
+            try:
+                write_user(text)
+                await process.stdin.drain()
+            except OSError:
+                replay.set_result(False)
+                raise
+            return await replay
+
+        write_user(broker.prompt(prompt))
         policy_event = AgentEvent(
             AgentEventKind.APPROVAL,
             "policy",
@@ -141,10 +156,20 @@ class ClaudeStreamJsonAdapter(StreamJsonAdapter):
         events.append(policy_event)
         await publish(emit, policy_event)
         await process.stdin.drain()
-        process.stdin.close()
+        self._environment.listen(deliver)
         try:
             async with turn_deadline(_LABEL, self._timeout, self.interrupt):
                 while (raw := await output.next_event()) is not None:
+                    if (
+                        raw.get("type") == "user"
+                        and raw.get("isReplay")
+                        and replay
+                        and not replay.done()
+                    ):
+                        content = as_dict(raw.get("message")).get("content")
+                        if content == [{"type": "text", "text": pending}]:
+                            replay.set_result(True)
+                            terminal_seen = False
                     session_id = str(raw.get("session_id", "") or session_id)
                     conversation.provider_session_id = session_id
                     reported_model = _reported_model(raw) or reported_model
@@ -189,8 +214,16 @@ class ClaudeStreamJsonAdapter(StreamJsonAdapter):
                                 details={"subtype": raw.get("subtype")},
                                 rotate_session=True,
                             )
-                        break
+                        if replay is None or replay.done():
+                            break
+                        # Claude can read a queued line after this result and
+                        # start another turn in the same stream.
+                        continue
         finally:
+            if replay and not replay.done():
+                replay.set_result(False)
+            process.stdin.close()
+            await self._environment.stop_listening()
             await output.finish()
             await self._close_environment()
             self._process = None

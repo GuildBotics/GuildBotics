@@ -132,6 +132,8 @@ class HostDouble:
         self._active: str | None = None
         self._handlers: dict[str, Handler] = {
             "begin_turn": self._begin_turn,
+            "wait_instruction": lambda _: {"id": "", "text": ""},
+            "instruction_ack": lambda _: None,
             "end_turn": self._end_turn,
             "record": self._record,
             "resolve": self._resolve,
@@ -161,6 +163,20 @@ class HostDouble:
     def close(self) -> None:
         self._server.shutdown()
         self._server.server_close()
+
+    def instruct(self, text: str) -> None:
+        messages = [{"id": "offer", "text": text}]
+        self.on(
+            "wait_instruction",
+            lambda _: messages.pop() if messages else {"id": "", "text": ""},
+        )
+
+    def deliveries(self) -> list[tuple[str, bool]]:
+        return [
+            (args["id"], args["delivered"])
+            for name, args in self.calls
+            if name == "instruction_ack"
+        ]
 
     def on(self, name: str, handler: Handler) -> None:
         """Answer the calls named ``name`` with ``handler`` from now on."""
