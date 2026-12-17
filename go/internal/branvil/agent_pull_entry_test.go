@@ -704,3 +704,106 @@ func TestAgentOpenPullRequestsVisitsEveryPageInOrder(t *testing.T) {
 		t.Fatalf("absent head returned open pulls: %v", got)
 	}
 }
+
+func TestAgentReadsSuccessfulCIHistory(t *testing.T) {
+	t.Parallel()
+	w, a, _ := agentFixture(t)
+	ctx := t.Context()
+	r := branviltest.NewRunner(w, "history")
+	pipeline := branviltest.Pipeline("test") + "paths=['f.txt']\n"
+	main := w.Land("setup", []branviltest.File{{Path: ciPipelineFile, Content: pipeline}}, r)
+	var source string
+	heads := []string{}
+	for _, body := range []string{"one", "two"} {
+		head := w.PushChange("feature", "f.txt", body)
+		heads = append(heads, head)
+		if len(heads) == 1 {
+			w.OpenPull("feature", []any{})
+		}
+		claim := r.ClaimHead(head)
+		source = claim.S("attempt_id")
+		if code, _ := r.Raw("POST", claim, "log", []byte("before\nlog tail")); code != 200 {
+			t.Fatalf("log append status %d", code)
+		}
+		finishOK(t, r, claim, "success")
+	}
+	read := agentResult[branvil.ReadPage](t)
+	params := jsontext.Value(`{"branch":"feature","job":"test","since":"2000-01-01T00:00:00Z","until":"2100-01-01T00:00:00Z","conclusion":"success","page_size":1}`)
+	page := read(a.Read(ctx, branvil.CIAttempts, agentRepo, params, ""))
+	if len(page.Items) != 1 || page.Continuation == nil {
+		t.Fatalf("first page %+v", page)
+	}
+	x := decodeAgent[branvil.AttemptSummary](t, page.Items[0])
+	if !slices.Contains(heads, x.SHA) || x.Job != "test" || x.Runner == nil || x.StartedAt == nil || x.FinishedAt == nil {
+		t.Fatalf("attempt %+v", x)
+	}
+	page = read(a.Read(ctx, branvil.CIAttempts, agentRepo, params, *page.Continuation))
+	if len(page.Items) != 1 || page.Continuation != nil || decodeAgent[branvil.AttemptSummary](t, page.Items[0]).SHA == x.SHA {
+		t.Fatalf("second page %+v", page)
+	}
+	page = read(a.Read(ctx, branvil.CIJobLog, x.URL, jsontext.Value(`{"log_tail_bytes":8}`), ""))
+	if log := decodeAgent[branvil.JobLogView](t, page.Items[0]); log.Log != "log tail" || !log.Truncated {
+		t.Fatalf("log %+v", log)
+	}
+	bySHA := jsontext.Value(fmt.Sprintf(`{"sha":%q}`, strings.ToUpper(x.SHA)))
+	page = read(a.Read(ctx, branvil.CIAttempts, agentRepo, bySHA, ""))
+	if len(page.Items) != 1 || decodeAgent[branvil.AttemptSummary](t, page.Items[0]).URL != x.URL {
+		t.Errorf("commit filter %+v", page)
+	}
+	page = read(a.Read(ctx, branvil.CIAttempts, agentRepo, jsontext.Value(`{"branch":"main"}`), ""))
+	if len(page.Items) != 1 || decodeAgent[branvil.AttemptSummary](t, page.Items[0]).SHA != main {
+		t.Errorf("main filter returned %d attempts or wrong commit", len(page.Items))
+	}
+	for _, sha := range []string{x.SHA[:8], strings.Repeat("z", 40), ""} {
+		if _, err := a.Read(ctx, branvil.CIAttempts, agentRepo, jsontext.Value(fmt.Sprintf(`{"sha":%q}`, sha)), ""); !errors.Is(err, base.ErrServiceInvalidParameters) {
+			t.Errorf("invalid SHA %q: %v", sha, err)
+		}
+	}
+	for _, q := range []string{`{"job":"absent"}`, `{"until":"2000-01-01T00:00:00Z"}`, `{"conclusion":"failure"}`} {
+		if got := read(a.Read(ctx, branvil.CIAttempts, agentRepo, jsontext.Value(q), "")); len(got.Items) != 0 {
+			t.Fatalf("unexpected attempts for %s", q)
+		}
+	}
+	reused := r.ClaimHead(w.PushChange("feature", "docs.md", "only docs"))
+	if status, _ := r.Post(reused, "finish", map[string]any{
+		"lease": reused.S("lease"), "conclusion": "success",
+		"reused_from": source, "image_digest": branviltest.RunnerDigest,
+	}); status != http.StatusOK {
+		t.Fatalf("finish reuse: %d", status)
+	}
+	page = read(a.Read(ctx, branvil.CIAttempts, agentRepo, jsontext.Value(`{"branch":"feature","conclusion":"success"}`), ""))
+	if len(page.Items) != 3 {
+		t.Fatalf("successful attempts: %d", len(page.Items))
+	}
+	for _, item := range page.Items {
+		row := decodeAgent[map[string]any](t, item)
+		var want any
+		if row["id"] == reused.S("attempt_id") {
+			want = source
+		}
+		if got, ok := row["reused_from"]; !ok || got != want {
+			t.Errorf("attempt %s reused_from=%v, want %v", row["id"], got, want)
+		}
+	}
+	// Once main moves, the original commit is no longer a branch tip.
+	w.Land("advance-main", []branviltest.File{{Path: "f.txt", Content: "main advanced"}}, r)
+	history := jsontext.Value(fmt.Sprintf(`{"branch":"main","sha":%q}`, main))
+	page = read(a.Read(ctx, branvil.CIAttempts, agentRepo, history, ""))
+	if len(page.Items) != 1 || decodeAgent[branvil.AttemptSummary](t, page.Items[0]).SHA != main {
+		t.Fatalf("missing former main attempt for %s", main)
+	}
+}
+
+func TestAgentCannotReadCIOutsideWorkspace(t *testing.T) {
+	w, _, _ := agentFixture(t)
+	other := w.Service.Agent("other", "mira", "Mira", nil)
+	defer other.Close()
+	for resource, subject := range map[branvil.Resource]string{
+		branvil.CIAttempts: agentRepo,
+		branvil.CIJobLog:   w.URL + "/workspaces/" + strings.Replace(agentRepo, "/", "/repos/", 1) + "/jobs/att_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+	} {
+		if _, err := other.Read(t.Context(), resource, subject, nil, ""); !errors.Is(err, base.ErrServiceOutOfScope) {
+			t.Fatalf("%s: %v", resource, err)
+		}
+	}
+}

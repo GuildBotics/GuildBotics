@@ -23,6 +23,12 @@ from tests.guildbotics.entry.host_double import Refused
 TICKET = "local://tickets/acme/team/demo/T-1"
 PULL = "local://code/acme/team/demo/pulls/3"
 REPOSITORY = "local://code/acme/team/demo"
+ATTEMPT = f"{REPOSITORY}/jobs/att_01ARZ3NDEKTSV4RRFFQ69G5FAV"
+LOG_PAGE = {"items": [{"log": "tail", "truncated": True}], "continuation": None}
+ATTEMPT_PAGE = {
+    "items": [{"url": ATTEMPT, "conclusion": "success"}],
+    "continuation": "c2",
+}
 SERVICES = """
 from dataclasses import asdict
 
@@ -115,6 +121,22 @@ def _read(group: str, resource: str, subject: str, params: str = "{}", more=""):
             PAGE,
             PAGE,
             _read("pr", "pull_request_comments", PULL),
+            "",
+        ),
+        (
+            f'(await code.read("ci_attempts", "{REPOSITORY}", '
+            'parameters={"job": "test"}, continuation="c1")).model_dump()',
+            ATTEMPT_PAGE,
+            ATTEMPT_PAGE,
+            _read("repo-info", "ci_attempts", REPOSITORY, '{"job": "test"}', "c1"),
+            "",
+        ),
+        (
+            f'(await code.read("ci_job_log", "{ATTEMPT}", '
+            'parameters={"log_tail_bytes": 4})).model_dump()',
+            LOG_PAGE,
+            LOG_PAGE,
+            _read("repo-info", "ci_job_log", ATTEMPT, '{"log_tail_bytes": 4}'),
             "",
         ),
         (

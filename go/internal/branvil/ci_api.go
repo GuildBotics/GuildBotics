@@ -141,6 +141,7 @@ func (a *App) attemptOf(c *caller, repoPath, id string) (*Repo, *Attempt, error)
 // AttemptSummary is one attempt of a commit's job, as the list of that
 // job's attempts shows it.
 type AttemptSummary struct {
+	ReusedFrom *string `json:"reused_from"`
 	ID         string  `json:"id"`
 	Job        string  `json:"job"`
 	SHA        string  `json:"sha"`
@@ -157,7 +158,7 @@ type AttemptSummary struct {
 }
 
 func (a *App) attemptSummary(repoPath string, x *Attempt) AttemptSummary {
-	return AttemptSummary{ID: x.ID, Job: x.Job.Name, SHA: x.SHA, Attempt: x.Number, Runner: x.Runner, Status: x.Status,
+	return AttemptSummary{ID: x.ID, ReusedFrom: x.ReusedFrom, Job: x.Job.Name, SHA: x.SHA, Attempt: x.Number, Runner: x.Runner, Status: x.Status,
 		Conclusion: x.Conclusion, CreatedAt: x.CreatedAt, StartedAt: x.StartedAt, FinishedAt: x.FinishedAt,
 		URL: a.jobURL(repoPath, x.ID)}
 }
