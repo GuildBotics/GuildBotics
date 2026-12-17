@@ -170,15 +170,10 @@ func (s *session) control() (answer, error) {
 	if remains && (!ticketWork || status != observability.Done) {
 		return answer{}, capability.Refusal("capabilities.task_runs.work_remains_status")
 	}
-	paused := false
-	if !inChat && s.service.Boundary != nil && status == observability.Done && !remains {
-		paused, err = s.service.Boundary.Instructions.PausedFor(execution.Item(s.service.Workspace, inv.PersonID, inv.WorkKind, inv.WorkIdentity), inv.RunID)
+	var paused bool
+	if status != observability.AwaitingChecks {
+		paused, err = s.checkCompletion(record, status, summary, remains)
 		if err != nil {
-			return answer{}, err
-		}
-	}
-	if !paused && status != observability.AwaitingChecks {
-		if err := s.checkEvidence(record, status, summary); err != nil {
 			return answer{}, err
 		}
 	}
@@ -330,6 +325,17 @@ func evidenceTypes(record observability.RunRecord) []string {
 	return slices.Compact(kinds)
 }
 
+func (s *session) checkCompletion(record observability.RunRecord, status observability.Completion, summary string, remains bool) (paused bool, err error) {
+	inv := s.invocation
+	if inv.ChatSubject == nil && s.service.Boundary != nil && status == observability.Done && !remains {
+		paused, err = s.service.Boundary.Instructions.PausedFor(execution.Item(s.service.Workspace, inv.PersonID, inv.WorkKind, inv.WorkIdentity), inv.RunID)
+		if err != nil || paused {
+			return paused, err
+		}
+	}
+	return false, s.checkEvidence(record, status, summary)
+}
+
 func (s *session) checkEvidence(record observability.RunRecord, status observability.Completion, summary string) error {
 	inv := s.invocation
 	chat := inv.ChatSubject != nil
@@ -378,7 +384,7 @@ func (s *session) completionStatus(record observability.RunRecord) (map[string]a
 	if result == nil || record.FinishedAt == nil || record.Status == observability.Running {
 		return nil, capability.Refusal("capabilities.task_runs.not_completed")
 	}
-	if err := s.checkEvidence(record, result.Status, record.SafeSummary); err != nil {
+	if _, err := s.checkCompletion(record, result.Status, record.SafeSummary, false); err != nil {
 		return nil, err
 	}
 	kinds := evidenceTypes(record)
