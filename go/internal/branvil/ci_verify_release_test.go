@@ -781,6 +781,30 @@ func TestPostMergeJobsRunAfterMainReceivesTheHead(t *testing.T) {
 	}
 }
 
+func TestMainVerifiesASquashCommitAndThePullShowsItsChecks(t *testing.T) {
+	t.Parallel()
+	w := bt.NewWorld(t, nil)
+	runner := bt.NewRunner(w, "squash-runner")
+	head := w.PushChange("feature", ciPipelineFile, bt.Pipeline("fast"))
+	pull := w.OpenPull("feature", []any{})
+	n := numberOf(pull)
+	finishAs(runner, t, runner.ClaimHead(head), "success")
+	input := mergeInputFor(pull)
+	input["method"] = "squash"
+	squash := w.Want(200, "POST", w.PullPath(n)+"/merge", w.Owner, input).S("merge_sha")
+	verified := runner.ClaimHead(squash)
+	if verified.S("job", "name") != "fast" {
+		t.Fatalf("main claim: %v", verified)
+	}
+	finishAs(runner, t, verified, "success")
+	awaitVerification(w, squash, "passed")
+	report := w.Checks(n)
+	if report.S("post_merge_checks", "sha") != squash || report.S("head_sha") != head ||
+		bt.Check(t, report.At("post_merge_checks"), "fast").S("attempt_id") != verified.S("attempt_id") {
+		t.Fatalf("post-merge checks of the squash commit: %v", report)
+	}
+}
+
 func TestPathSkippedHeadsLandAndMainRunsTheirJobs(t *testing.T) {
 	t.Parallel()
 	for _, auto := range []bool{false, true} {
