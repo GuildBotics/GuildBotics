@@ -4,18 +4,17 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+SYSTEM_CA = Path("/etc/ssl/certs/ca-certificates.crt")
+"""The system trust roots of the environment's image."""
 
-def trust_turn(
-    turn: dict[str, Any],
-    *,
-    system_ca: Path = Path("/etc/ssl/certs/ca-certificates.crt"),
-) -> dict[str, Any]:
+
+def trust_turn(turn: dict[str, Any]) -> dict[str, Any]:
     """Append the private gateway CA to system roots, never replace them."""
     env = dict(turn.get("env", {}))
     announced = env.get("NODE_EXTRA_CA_CERTS")
     if announced is None:
         return turn
-    system = system_ca.read_bytes()
+    system = SYSTEM_CA.read_bytes()
     authority = Path(announced).read_bytes()
     if not system.strip() or not authority.strip():
         raise ValueError("The system and gateway CA bundles must be non-empty")

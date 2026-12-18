@@ -18,7 +18,12 @@ import (
 )
 
 func TestConcurrentCallsDownloadOnceThenResumeAndFailuresDoNotReplace(t *testing.T) {
-	exe := filepath.Join(t.TempDir(), "guildbotics")
+	// macOS reaches the temporary directory through /var, a link to /private/var.
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	exe := filepath.Join(dir, "guildbotics")
 	const version = "0.1.0+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	binary := []byte("#!/bin/sh\nif [ \"$1\" = version ]; then echo " + version + "; else printf '%s\\n' \"$*\"; fi\n")
 	var calls atomic.Int32

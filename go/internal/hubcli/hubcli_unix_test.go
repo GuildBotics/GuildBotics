@@ -7,7 +7,6 @@ import (
 	"context"
 	"encoding/json/v2"
 	"io"
-	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -35,12 +34,7 @@ func TestServerStartReportsDrainAndCancellationWhileOpeningAWorkspace(t *testing
 	}
 	releaseRegistry := sync.OnceFunc(registry.Release)
 	defer releaseRegistry()
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	port := listener.Addr().(*net.TCPAddr).Port
-	_ = listener.Close()
+	port := freePort(t)
 	cmd := basetest.Command(t, "guildbotics", env.With("GUILDBOTICS_HOME", machine, protocol.PortEnv,
 		strconv.Itoa(port), workspace.RootEnv, t.TempDir(), "LANGUAGE", "en"), "server", "start")
 	stdout, err := cmd.StdoutPipe()
@@ -141,12 +135,7 @@ func TestServerStartServesUntilASignalStopsIt(t *testing.T) {
 
 func serveUntil(t *testing.T, signal syscall.Signal) {
 	t.Helper()
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	port := listener.Addr().(*net.TCPAddr).Port
-	_ = listener.Close()
+	port := freePort(t)
 	env := basetest.NewEnv(t)
 	root := filepath.Join(env.Home, "root")
 	env = env.With("GUILDBOTICS_HOME", root, protocol.PortEnv, strconv.Itoa(port), "LANG", "en_US.UTF-8")

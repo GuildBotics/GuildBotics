@@ -27,7 +27,7 @@ from typing import Any
 from pydantic import TypeAdapter
 
 from guildbotics.commands.registry import get_command_extensions
-from guildbotics.guest import entry
+from guildbotics.guest import entry, gateway_relays
 from guildbotics.guest.host_client import HostClient
 from guildbotics.intelligences.agent_runtime.models import (
     AgentEvent,
@@ -440,6 +440,10 @@ class Guest:
         self.clone = self.root / "clones" / self.person_id
         self.clone.mkdir(parents=True, exist_ok=True)
         self.clone_paths.setdefault(self.person_id, str(self.clone))
+        # The image's own trust roots, whatever the machine running the test has.
+        self.system_ca = self.root / "system-ca.crt"
+        self.system_ca.write_text("system authority\n", encoding="utf-8")
+        self.monkeypatch.setattr(gateway_relays, "SYSTEM_CA", self.system_ca)
 
     def ai_cli(self, slot: str, adapter: str, **definition: Any) -> None:
         """Resolve the brain slot ``slot`` to the AI CLI tool ``adapter``."""

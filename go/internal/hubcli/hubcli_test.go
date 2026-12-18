@@ -28,12 +28,7 @@ func TestServerStartRefusesAnExplicitlyEmptyCodeHostDirectory(t *testing.T) {
 	t.Parallel()
 	env := cliTestEnv(t)
 	work := t.TempDir()
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	port := strconv.Itoa(listener.Addr().(*net.TCPAddr).Port)
-	_ = listener.Close()
+	port := strconv.Itoa(freePort(t))
 	cmd := basetest.Command(t, "guildbotics", env.With(
 		"GUILDBOTICS_HOME", filepath.Join(env.Home, "machine"),
 		"GUILDBOTICS_CODE_HOST_DATA_DIR", "", protocol.PortEnv, port, "LANGUAGE", "en"), "server", "start")
@@ -45,6 +40,7 @@ func TestServerStartRefusesAnExplicitlyEmptyCodeHostDirectory(t *testing.T) {
 	}
 	exited := make(chan error, 1)
 	go func() { exited <- cmd.Wait() }()
+	var err error
 	select {
 	case err = <-exited:
 	case <-time.After(5 * time.Second):
@@ -67,6 +63,31 @@ func cliTestEnv(t *testing.T) basetest.Env {
 	return basetest.NewEnv(t).With("GORACE", "atexit_sleep_ms=0")
 }
 
+// freePort is a loopback port nothing listens on, so a server a test starts
+// never meets one this machine already uses, such as a client's forward.
+func freePort(t *testing.T) int {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	return listener.Addr().(*net.TCPAddr).Port
+}
+
+// realTempDir is t.TempDir as the product resolves it: macOS reaches the
+// temporary directory through /var, a link to /private/var.
+func realTempDir(t *testing.T) string {
+	t.Helper()
+	dir, err := base.NormalizePath(t.TempDir(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+// With no variable naming one, the OS setting decides, which a test leaves
+// unread; base tests how a macOS setting is read.
 func TestTheLanguageIsTheFirstGettextVariableNamingOne(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
@@ -76,7 +97,6 @@ func TestTheLanguageIsTheFirstGettextVariableNamingOne(t *testing.T) {
 		{map[string]string{"LANGUAGE": "ja:en", "LANG": "en_US.UTF-8"}, "ja"},
 		{map[string]string{"LANGUAGE": "", "LC_ALL": "C", "LANG": "ja_JP.UTF-8"}, "en"},
 		{map[string]string{"LC_MESSAGES": "ja_JP.UTF-8"}, "ja"},
-		{map[string]string{}, "en"},
 	} {
 		if got := Language(func(name string) (string, bool) { v, ok := c.env[name]; return v, ok }); got != c.want {
 			t.Errorf("%v: %s", c.env, got)
@@ -109,7 +129,8 @@ func TestServerRejectsRetiredRunnerPaths(t *testing.T) {
 		env := cliTestEnv(t)
 		host := t.TempDir()
 		writeFixture(t, filepath.Join(host, "config.toml"), key+" = 'old'\n", 0600)
-		cmd := basetest.Command(t, "guildbotics", env.With(base.HomeEnv, env.Home, "GUILDBOTICS_CODE_HOST_DATA_DIR", host), "server", "start")
+		cmd := basetest.Command(t, "guildbotics", env.With(base.HomeEnv, env.Home, "GUILDBOTICS_CODE_HOST_DATA_DIR", host,
+			protocol.PortEnv, strconv.Itoa(freePort(t))), "server", "start")
 		timer := time.AfterFunc(15*time.Second, func() { cmd.Cancel() })
 		out, err := cmd.CombinedOutput()
 		timer.Stop()

@@ -2,6 +2,7 @@ package basetest
 
 import (
 	"os"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"testing"
@@ -21,9 +22,13 @@ var windowsSystem = []string{"SystemRoot", "SystemDrive", "windir", "ProgramData
 
 // NewEnv is an environment with a temporary HOME and the PATH of the test
 // process, so tests reach git and the other tools they run, and on Windows
-// the system's own variables.
+// the system's own variables. HOME is spelled as the product resolves it:
+// macOS reaches the temporary directory through /var, a link to /private/var.
 func NewEnv(t *testing.T) Env {
-	home := t.TempDir()
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	vars := map[string]string{"HOME": home, "PATH": os.Getenv("PATH")}
 	if runtime.GOOS == "windows" {
 		for _, key := range windowsSystem {
