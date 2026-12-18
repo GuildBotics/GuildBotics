@@ -366,12 +366,14 @@ for (const width of [1440, 1024]) {
     const filter = page.getByRole("textbox", { name: "テキスト" });
     await filter.fill("検索結果の件数");
     await expect(card(2)).toBeVisible();
-    await expect(closed).toBeVisible();
+    await expect(closed).toHaveCount(0);
     await expect(card(3)).toHaveCount(0);
     await screenshot(page, "flow-context", width);
     if (before) return;
 
     await expect(card(1)).toHaveCSS("opacity", "1");
+    await card(1).click({ position: { x: 6, y: 30 } });
+    await expect(closed).toBeVisible();
     for (const context of [card(2), closed]) {
       await expect(context).toHaveCSS("opacity", "0.7");
       await expect(context).toHaveCSS("outline-style", "none");
@@ -390,6 +392,8 @@ for (const width of [1440, 1024]) {
       await cdp.detach();
     }
 
+    await page.keyboard.press("Escape");
+    await expect(closed).toHaveCount(0);
     await filter.fill("一致しない検索");
     await expect(page.getByRole("article")).toHaveCount(0);
     await filter.clear();

@@ -83,7 +83,7 @@ describe("relations graph", () => {
     // B, which R waits for, and X, which waits for R, stay beside it; Y, a step further, and S do not.
     expect(layout(g.level)).toBe("B | P[Q[R]] | X");
     expect(lines(g)).toEqual(["B>R", "R>X"]);
-    // So do closed ones, while other closed tickets stay hidden.
+    // Closed dependencies stay hidden even when loaded.
     const withClosed = board({
       R: { blockedBy: ["B"] },
       B: { closed: true },
@@ -96,23 +96,14 @@ describe("relations graph", () => {
       open: new Set(),
       filter: textFilter("Title of R"),
     });
-    expect(layout(closed.level)).toBe("B | R | X");
-    // A ticket shown stands in the frames of its ancestors, closed or not: the closed B, which the
-    // matching A waits for, in its closed parent P, which opens; so too when A is selected.
+    expect(layout(closed.level)).toBe("R");
+    expect(lines(closed)).toEqual([]);
+    // Selecting A reveals its closed blocker B inside the closed parent P.
     const nested = board({
       P: { closed: true },
       B: { parent: "P", closed: true },
       A: { blockedBy: ["B"] },
     });
-    expect(
-      layout(
-        buildGraph(nested, {
-          includeClosed: false,
-          open: new Set(),
-          filter: textFilter("Title of A"),
-        }).level,
-      ),
-    ).toBe("P[B] | A");
     expect(
       layout(
         buildGraph(nested, {
@@ -133,6 +124,7 @@ describe("relations graph", () => {
     const deep = buildGraph(deeper, {
       includeClosed: false,
       open: new Set(),
+      related: new Set(["acme/demo#A", "acme/demo#B"]),
       filter: textFilter("Deploy"),
     });
     expect(layout(deep.level)).toBe("G[P[B]] | A");

@@ -1232,17 +1232,21 @@ describe("relations: the selected ticket", () => {
     expect(isSelected("5")).toBe(true);
   });
 
-  it("marks the closed tickets a matching ticket waits for while filtering, without a click", async () => {
+  it("reads and shows closed relations only on selection while filtering", async () => {
     const user = userEvent.setup();
     const fake = fakeApi(routes({ open, all }));
     renderApp("/workspaces/acme/task-flow");
     await screen.findByRole("article", { name: /^acme\/demo#8 / });
     expect(allReads(fake)).toHaveLength(0);
     await fill(user, screen.getByRole("textbox", { name: "Text" }), "Title of 8");
-    // #9, which #8 waits for, is read and shown faint; its closed child #6 is not (it is not before or after it).
+    expect(allReads(fake)).toHaveLength(0);
+    expect(screen.queryByRole("article", { name: /^acme\/demo#9 / })).not.toBeInTheDocument();
+    await user.click(article("8"));
     expect(await screen.findByRole("article", { name: /^acme\/demo#9 / })).toHaveClass("dim");
     expect(allReads(fake).length).toBeGreaterThan(0);
-    expect(screen.queryByRole("article", { name: /^acme\/demo#6 / })).not.toBeInTheDocument();
+    expect(edge("9", "8")).not.toBeNull();
+    await user.click(background());
+    expect(screen.queryByRole("article", { name: /^acme\/demo#9 / })).not.toBeInTheDocument();
     expect(screen.queryByRole("article", { name: /^acme\/demo#5 / })).not.toBeInTheDocument();
   });
 
