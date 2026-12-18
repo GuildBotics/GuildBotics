@@ -211,3 +211,79 @@ func TestOnlyTheOwnerEnablesAutolandAndStartupFindsWaitingWork(t *testing.T) {
 	w.Restart()
 	waitForLanding(t, w, func() bool { return w.OK(landPath(w, 1), w.Mira).B("merged") })
 }
+
+func TestOwnerMergesOrSquashesAHeadAndKeepsTheMergedHead(t *testing.T) {
+	t.Parallel()
+	w := branviltest.NewWorld(t, nil)
+	ticket := w.Ticket("squashed")
+	bare := branvil.Layout(w.Data).RepoDir(branviltest.Repo)
+	// Each head starts from the first main, which the base passes before
+	// each merge, so no merge is a fast-forward.
+	w.PushChange("merged", "m.txt", "merged\n")
+	w.Git("checkout", "-q", "main")
+	w.PushChange("squashed", "s.txt", "squashed\n")
+	w.Git("-c", "user.name=Rowan", "-c", "user.email=rowan@guildbotics.local", "commit", "-q", "--allow-empty", "-m", "note")
+	w.PushTo(branviltest.Repo, "+HEAD:refs/heads/squashed")
+	w.Git("checkout", "-q", "main")
+	w.PushChange("advance", "a.txt", "advance\n")
+	w.OpenPull("advance", []any{})
+	w.Want(200, "POST", landPath(w, 1)+"/merge", w.Owner, mergeInputFor(w.OK(landPath(w, 1), w.Owner)))
+	w.OpenPull("merged", []any{})
+	w.OpenPull("squashed", []any{map[string]any{"url": ticket.S("url"), "closes": true}})
+
+	for i, method := range []string{"merge", "squash"} {
+		n := i + 2
+		path := landPath(w, n)
+		pull := w.OK(path, w.Owner)
+		input := mergeInputFor(pull)
+		input["method"] = method
+		merged := w.Want(200, "POST", path+"/merge", w.Owner, input)
+		head, base, sha := pull.S("head_sha"), pull.S("base_sha"), merged.S("merge_sha")
+		if !merged.B("merged") || merged.S("head_sha") != head || sha == head {
+			t.Fatalf("%s: %s", method, merged.String())
+		}
+		commit := w.OK(w.RepoPath()+"/commits/"+sha, w.Mira)
+		parents := []string{base, head}
+		if method == "squash" {
+			parents = []string{base}
+			want := "PR squashed (!3)\n\nbody\n\nCloses " + ticket.S("url") + "\n\nCo-authored-by: Rowan <rowan@guildbotics.local>"
+			if strings.TrimSpace(commit.S("message")) != want || commit.S("author") != "Test" {
+				t.Errorf("squash commit: %s", commit.String())
+			}
+		}
+		if !slices.Equal(stringsOf(commit.Items("parents")), parents) {
+			t.Errorf("%s parents: %s, want %v", method, commit.String(), parents)
+		}
+		w.SyncMain()
+		if got, want := w.Git("rev-parse", sha+"^{tree}"), w.Git("merge-tree", "--write-tree", base, head); got != want {
+			t.Errorf("%s tree %s, want the merge of head into base %s", method, got, want)
+		}
+		if w.Git("rev-parse", "main") != sha {
+			t.Errorf("%s: main is not the merge", method)
+		}
+		if got, err := branviltest.Git(t, bare, "rev-parse", fmt.Sprintf("refs/branvil/merged/%d", n)); err != nil || got != head {
+			t.Errorf("%s merged head ref: %q %v", method, got, err)
+		}
+		files := w.OK(path+"/files", w.Mira).Items("items")
+		commits := w.OK(path+"/commits", w.Mira).Items("items")
+		if len(files) != 1 || !slices.Contains(stringsOf(commits, "sha"), head) {
+			t.Errorf("%s reads after merge: %v %v", method, files, commits)
+		}
+	}
+	if w.OK(w.RepoPath()+"/tickets/1", w.Mira).S("state") != "closed" {
+		t.Error("the squash did not close its ticket")
+	}
+	pull := w.OK(landPath(w, 2), w.Owner)
+	status, v := w.Post(landPath(w, 2)+"/merge", w.Owner, map[string]any{
+		"expected_head": pull.S("head_sha"), "expected_base": pull.S("base_sha"), "method": "rebase"})
+	branviltest.WantError(t, status, v, 400, "invalid", "unknown method")
+}
+
+// stringsOf are the strings of items, or of each item's field at path.
+func stringsOf(items []branviltest.J, path ...any) []string {
+	out := make([]string, 0, len(items))
+	for _, item := range items {
+		out = append(out, item.S(path...))
+	}
+	return out
+}

@@ -443,6 +443,9 @@ export interface CheckSet {
   checks_expected: boolean;
 }
 
+/** How a merge lands the head: as it is (fast-forward, or a merge commit), or as one new commit. */
+export type MergeMethod = "merge" | "squash";
+
 export interface MergeChecks {
   source: "merge" | "publication" | "upstream_merge";
   required_checks: "passed" | "running" | "failed";

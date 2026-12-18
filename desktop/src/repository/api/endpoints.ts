@@ -34,6 +34,7 @@ import type {
   Member,
   Page,
   PullCommit,
+  MergeMethod,
   PullRequest,
   PublishPreview,
   PublicPullText,
@@ -274,9 +275,15 @@ export const pulls = {
     request<unknown>(on ? "POST" : "DELETE", `${pullPath(repo, number)}/reactions`, {
       body: { target_id: targetId, reaction },
     }),
-  merge: (repo: string, number: number, expectedHead: string, expectedBase: string) =>
+  merge: (
+    repo: string,
+    number: number,
+    expectedHead: string,
+    expectedBase: string,
+    method: MergeMethod,
+  ) =>
     request<PullRequest>("POST", `${pullPath(repo, number)}/merge`, {
-      body: { expected_head: expectedHead, expected_base: expectedBase },
+      body: { expected_head: expectedHead, expected_base: expectedBase, method },
     }),
   /** What publishing to the upstream host would post. */
   publishPreview: (repo: string, number: number) =>

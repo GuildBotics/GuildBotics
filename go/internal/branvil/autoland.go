@@ -206,7 +206,7 @@ func (a *App) sweepPullLanding(ctx context.Context, id string, number uint64, no
 			err = a.notifyUpstreamMerge(ctx, upstreamRepo, number, *input, notify)
 		}
 	default:
-		_, err = a.mergePull(ctx, id, number, *input, true)
+		_, err = a.mergePull(ctx, id, number, mergeRequest{mergeInput: *input}, true)
 	}
 	if err != nil && slices.Contains([]string{"head_moved", "base_moved", "repo_archived", "not_mergeable"}, appError(err).Code) {
 		return nil
