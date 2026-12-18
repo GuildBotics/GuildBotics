@@ -78,8 +78,14 @@ func (g MicroVM) start(ctx context.Context, e Entry) (*vm.Machine, error) {
 	return g.Runtime.Start(ctx, boot)
 }
 
+// booted is what ran asks of the microVM it runs the entry in.
+type booted interface {
+	Capture(ctx context.Context, argv []string, input []byte, env map[string]string, limit int) ([]byte, error)
+	Exec(ctx context.Context, p vm.Process, stop vm.Stop) (vm.Ended, error)
+}
+
 // ran starts the guest entry in the microVM and collects its reply.
-func (g MicroVM) ran(ctx context.Context, machine *vm.Machine, e Entry) (wire.CommandReplyJson, error) {
+func (g MicroVM) ran(ctx context.Context, machine booted, e Entry) (wire.CommandReplyJson, error) {
 	// IPv6 goes before tools use resolvers: the policy and upstreams are IPv4.
 	if _, err := machine.Capture(ctx, []string{"sh", "-ec", "echo 1 > /proc/sys/net/ipv6/conf/all/disable_ipv6"}, nil, nil, setupLimit); err != nil {
 		return wire.CommandReplyJson{}, err

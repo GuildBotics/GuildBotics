@@ -293,6 +293,7 @@ func TestAClaimedRunRunsTheOfferedPlanAndReturnsItsFiles(t *testing.T) {
 		Mounts: []memberrun.Mount{
 			{At: "/session", Source: memberrun.SourceSessionDir, Generated: []memberrun.Generated{{Leaf: "state.json", Index: 1}}},
 			{At: "/clones", Source: memberrun.SourceCheckout},
+			{At: "/cache", Source: memberrun.SourceBuildCache},
 		},
 		Cwd: "/clones/work", Env: [][2]string{{"LANGUAGE", "ja"}}, Request: []byte(`{"fixture":true}`),
 		ConnectionPorts: []uint16{}, Domains: []string{}, Nameservers: []string{},
@@ -389,8 +390,9 @@ func TestAClaimedRunRunsTheOfferedPlanAndReturnsItsFiles(t *testing.T) {
 		}
 	}
 	mounts := booted.Boot.Mounts
-	if len(mounts) != 2 || mounts[0].Guest != "/session" || mounts[1].Volume != environment.CloneVolume(plan.Key) ||
-		mounts[1].Host != "" || booted.Boot.Snapshot != filepath.Join(environment.SnapshotsDir(vmHome), snapshot) ||
+	// The microVM empties a nearly full build cache by its writable disk's name.
+	if len(mounts) != 3 || mounts[0].Guest != "/session" || mounts[1].Volume != environment.CloneVolume(plan.Key) ||
+		mounts[1].Host != "" || mounts[2].Volume != environment.BuildCacheVolume(plan.BuildCache) || mounts[2].Readonly || booted.Boot.Snapshot != filepath.Join(environment.SnapshotsDir(vmHome), snapshot) ||
 		booted.Process.Env["LANGUAGE"] != "ja" || string(booted.Process.Stdin) != `{"fixture":true}` {
 		t.Errorf("booted %+v", booted)
 	}
