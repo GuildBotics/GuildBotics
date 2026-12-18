@@ -83,6 +83,21 @@ class TurnLogin:
     refusal: Callable[[], str] = lambda: ""
 
 
+class TurnCompletion(Protocol):
+    """The run a completion-managed turn works for, as its adapter asks it
+    whenever the provider ends a turn."""
+
+    @property
+    def attempt(self) -> int:
+        """The attempt running now."""
+        ...
+
+    async def continuation(self) -> str:
+        """The input that continues the session in the same process, or
+        ``""`` when the run has recorded its completion or no attempt is left."""
+        ...
+
+
 @dataclass(frozen=True, slots=True)
 class AgentExecutionContext:
     person_id: str
@@ -105,6 +120,9 @@ class AgentExecutionContext:
     rebuild_context_complete: bool = False
     attempt: int = 1
     continuation_input: str = ""
+    #: For a turn whose run must record its completion: the provider ending
+    #: a turn does not end it while the run has not.
+    completion: TurnCompletion | None = None
     participant_labels: str = ""
     #: The diagnostics trace the turn runs inside. The member commands the
     #: broker runs record into it, so what the agent read or changed shows up on
@@ -197,6 +215,23 @@ def context_compaction_event(
         provider_session_id=provider_session_id,
         provider_turn_id=provider_turn_id,
         item_id=item_id,
+        details=details,
+    )
+
+
+#: The provider started work in the background of the session, which a later
+#: run must not resume: the provider may fail to.
+BACKGROUND_WORK = "background_work"
+
+
+def background_work_event(
+    provider_session_id: str, details: dict[str, Any]
+) -> AgentEvent:
+    """The event reporting that the provider started work in the background."""
+    return AgentEvent(
+        AgentEventKind.TURN,
+        BACKGROUND_WORK,
+        provider_session_id=provider_session_id,
         details=details,
     )
 

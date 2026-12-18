@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from collections.abc import Awaitable, Callable, Mapping
 from typing import Any, Protocol
@@ -51,6 +52,68 @@ class CompletionRetryExhausted(Exception):
         self.last_error = last_error
 
 
+class RunCompletion:
+    """The run's completion as the attempts of one logical turn see it.
+
+    An attempt is one turn of the provider, whether the adapter continues the
+    session in the provider's process when a turn ends without the run's
+    completion (:meth:`continuation`), or the turn is invoked again: both
+    count against the same budget, and every attempt that ends is checked
+    once against the run's record.
+    """
+
+    def __init__(
+        self, ledger: RunLedger, max_attempts: int, continuation_input: str
+    ) -> None:
+        self._ledger = ledger
+        self._continuation_input = continuation_input
+        self.max_attempts = max_attempts
+        #: The attempt running now, counted from 1 in this dispatch.
+        self.attempt = 1
+        self.completed = False
+        self.last_error: Exception = RuntimeError("no attempts were made")
+        #: What failed the check an adapter asked for, which fails the run as
+        #: a failed check after the turn does: not the turn's own failure.
+        self.error: Exception | None = None
+
+    @property
+    def exhausted(self) -> bool:
+        return self.attempt > self.max_attempts
+
+    def check(self) -> bool:
+        """Whether the run recorded its completion in the running attempt;
+        when it did not, the miss is recorded and the next attempt begins."""
+        try:
+            self._ledger.require_completion()
+        except Exception as exc:
+            _raise_terminal_failure(exc)
+            self._ledger.record_completion_missing(
+                self.attempt, self.max_attempts, str(exc)
+            )
+            self.fail(exc)
+            return False
+        self._ledger.record_completed(self.attempt)
+        self.completed = True
+        return True
+
+    def fail(self, error: Exception) -> None:
+        """End the running attempt with ``error``; the next one begins."""
+        self.last_error = error
+        self.attempt += 1
+
+    async def continuation(self) -> str:
+        """What an adapter sends its provider's session when a turn ends:
+        the input continuing the run, or ``""`` when the run has recorded its
+        completion or no attempt is left, and the provider is done."""
+        try:
+            if await asyncio.to_thread(self.check) or self.exhausted:
+                return ""
+        except Exception as exc:
+            self.error = exc
+            return ""
+        return self._continuation_input
+
+
 async def run_agent_turn(
     *,
     invoke: Callable[[dict[str, Any], dict[str, str]], Awaitable[Any]],
@@ -67,7 +130,9 @@ async def run_agent_turn(
     a chat event gets ``previous_attempt_evidence``, the actions its run has already taken,
     re-read before every attempt so a session that had to be recreated does
     not repeat them. These parameters replace any the workflow passed under
-    the same name.
+    the same name. The context carries the run's :class:`RunCompletion` as
+    ``completion``, through which the turn's adapter continues the session
+    in the same process while the run is not complete.
 
     Returns:
         The response of the attempt after which the run was complete.
@@ -77,44 +142,47 @@ async def run_agent_turn(
             caller is responsible for reporting the failure to the requester.
     """
     context = dict(execution_context)
-    attempts = max(1, int(context["max_completion_attempts"]))
     first_attempt = max(1, int(context.get("attempt") or 1))
     retry_invoke_exceptions = bool(context.get("retry_invoke_exceptions", True))
-    last_error: Exception = RuntimeError("no attempts were made")
+    continuation_input = _continuation_input(ledger, context)
+    completion = RunCompletion(
+        ledger, max(1, int(context["max_completion_attempts"])), continuation_input
+    )
 
-    for offset in range(attempts):
+    while not completion.exhausted:
         # Agent attempts are logical; diagnostics count this dispatch's attempts.
-        logical_attempt = first_attempt + offset
-        dispatch_attempt = offset + 1
+        offset = completion.attempt - 1
         turn_context = {
             **context,
-            "attempt": logical_attempt,
+            "attempt": first_attempt + offset,
             "resume_policy": (
                 context.get("resume_policy", "fresh") if offset == 0 else "auto"
             ),
-            "continuation_input": _continuation_input(ledger, context),
+            "continuation_input": continuation_input,
+            "completion": completion,
         }
         try:
             response = await invoke(turn_context, _turn_parameters(ledger, context))
         except Exception as exc:
+            if completion.error is not None:
+                raise completion.error from exc
+            # The run is complete whatever ended its turn after: another
+            # attempt would take up work that is done.
+            if completion.completed:
+                return None
             _raise_terminal_failure(exc)
-            if retry_invoke_exceptions:
-                last_error = exc
-                continue
-            raise
-
-        try:
-            ledger.require_completion()
-        except Exception as exc:
-            _raise_terminal_failure(exc)
-            ledger.record_completion_missing(dispatch_attempt, attempts, str(exc))
-            last_error = exc
+            if not retry_invoke_exceptions:
+                raise
+            completion.fail(exc)
             continue
+        if completion.error is not None:
+            raise completion.error
+        # The adapter has checked the turns it continued; the last one is
+        # checked here unless the budget ended with it.
+        if completion.completed or (not completion.exhausted and completion.check()):
+            return response
 
-        ledger.record_completed(dispatch_attempt)
-        return response
-
-    raise CompletionRetryExhausted(attempts, last_error)
+    raise CompletionRetryExhausted(completion.max_attempts, completion.last_error)
 
 
 def _answers_chat_event(context: Mapping[str, Any]) -> bool:

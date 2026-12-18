@@ -87,6 +87,7 @@ with open(LOG, "a", encoding="utf-8") as file:
     file.write(json.dumps({"stdin": sys.stdin.readline()}) + "\n")
 for line in SCENARIO["lines"]:
     if line == "read_user":
+        sys.stdout.flush()
         incoming = json.loads(sys.stdin.readline())
         with open(LOG, "a", encoding="utf-8") as file:
             file.write(json.dumps({"instruction": incoming}) + "\n")

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from collections.abc import Awaitable, Callable
 from contextlib import suppress
 from logging import getLogger
 from pathlib import PurePosixPath
@@ -17,7 +18,9 @@ from guildbotics.guest.jsonrpc import (
 from guildbotics.guest.provider_process import (
     JsonRpcAdapter,
     as_dict,
+    continuation,
     publish,
+    terminal_reply,
     turn_deadline,
 )
 from guildbotics.guest.turn import (
@@ -123,7 +126,7 @@ class CodexAppServerAdapter(JsonRpcAdapter):
         emit: EventSink,
     ) -> AgentTerminalResult:
         try:
-            async with turn_deadline("Codex", self._timeout, self.interrupt):
+            async with turn_deadline("Codex", self._timeout, self.interrupt) as restart:
                 environment = await self._ensure_started(context, emit)
                 await self._check_account()
                 await self._check_rate_limits()
@@ -141,114 +144,29 @@ class CodexAppServerAdapter(JsonRpcAdapter):
                 effective_model, effective_effort = await self._effective_settings(
                     turn_settings, conversation
                 )
-                try:
-                    response = await self._request(
-                        "turn/start",
-                        {
-                            "threadId": thread_id,
-                            "input": [
-                                {
-                                    "type": "text",
-                                    "text": environment.broker.prompt(prompt),
-                                }
-                            ],
-                            "cwd": str(context.cwd),
-                            "approvalPolicy": _APPROVAL_POLICY,
-                            **turn_settings,
-                        },
-                    )
-                except RpcError as exc:
-                    raise _agent_error_from_rpc(exc) from exc
-                turn = as_dict(as_dict(response).get("turn"))
-                self._active_turn_id = _identifier(turn)
-                if self._active_turn_id:
-                    environment.listen(self._steer)
                 events: list[AgentEvent] = []
-                assistant_deltas: list[str] = []
-                assistant_final = ""
                 usage: dict[str, int] = {}
-                finish_reason = "completed"
+                text = environment.broker.prompt(prompt)
 
                 async def record(event: AgentEvent) -> None:
                     events.append(event)
                     await publish(emit, event)
 
                 while True:
-                    message = await self._transport.next_notification()
-                    method = str(message.get("method", ""))
-                    if method == FATAL_NOTIFICATION:
-                        raise self._transport.fatal_error or AgentRuntimeError(
-                            AgentRuntimeErrorCategory.PROCESS,
-                            "Codex App Server stopped unexpectedly.",
-                            rotate_session=True,
-                        )
-                    params = as_dict(message.get("params"))
-                    if not _belongs_to_turn(params, thread_id, self._active_turn_id):
-                        continue
-                    event = _decode_notification(method, params)
-                    if event is not None:
-                        await record(event)
-                        if event.kind is AgentEventKind.ASSISTANT and event.message:
-                            if event.name == "delta":
-                                assistant_deltas.append(event.message)
-                            else:  # An agent message item, completed.
-                                assistant_final = event.message
-                        if event.kind is AgentEventKind.USAGE:
-                            for key, count in event.usage.items():
-                                usage[key] = usage.get(key, 0) + count
-                            if "input_tokens" in event.usage:
-                                usage["context_used_tokens"] = (
-                                    event.usage["input_tokens"]
-                                    + event.usage.get("cached_input_tokens", 0)
-                                    + event.usage.get("cache_creation_input_tokens", 0)
-                                )
-                            window = event.details.get("model_context_window")
-                            if isinstance(window, int) and window > 0:
-                                usage["context_size_tokens"] = window
-                    notification_error = _error_notification(method, params)
-                    if notification_error is not None:
-                        if (
-                            notification_error.category
-                            is AgentRuntimeErrorCategory.RATE_LIMITED
-                        ):
-                            try:
-                                await self._check_rate_limits()
-                            except AgentRuntimeError as refreshed:
-                                raise refreshed from notification_error
-                        raise notification_error
-                    if method == "turn/completed":
-                        await environment.stop_listening()
-                        completed_turn = as_dict(params.get("turn"))
-                        finish_reason = str(
-                            completed_turn.get("status")
-                            or params.get("status")
-                            or "completed"
-                        )
-                        terminal_error = _turn_error(completed_turn.get("error"))
-                        if terminal_error is not None:
-                            raise terminal_error
+                    turn, output, finish_reason = await self._turn(
+                        environment,
+                        context,
+                        thread_id,
+                        text,
+                        turn_settings,
+                        record,
+                        usage,
+                    )
+                    text = await continuation(context, emit, thread_id, restart)
+                    if not text:
                         break
-
-                output = "".join(assistant_deltas).strip() or assistant_final.strip()
-                if finish_reason not in {"completed", "success"}:
-                    category = (
-                        AgentRuntimeErrorCategory.CANCELLED
-                        if finish_reason in {"interrupted", "cancelled"}
-                        else AgentRuntimeErrorCategory.PROCESS
-                    )
-                    raise AgentRuntimeError(
-                        category,
-                        f"Codex turn finished with status '{finish_reason}'.",
-                        rotate_session=True,
-                    )
-                if not output:
-                    raise AgentRuntimeError(
-                        AgentRuntimeErrorCategory.PROTOCOL,
-                        "Codex turn completed without a terminal response.",
-                        rotate_session=True,
-                    )
                 return AgentTerminalResult(
-                    output=output,
+                    output=terminal_reply("Codex", output),
                     events=tuple(events),
                     provider_session_id=thread_id,
                     provider_turn_id=_identifier(turn) or self._active_turn_id,
@@ -260,6 +178,107 @@ class CodexAppServerAdapter(JsonRpcAdapter):
                 )
         finally:
             self._active_turn_id = ""
+
+    async def _turn(
+        self,
+        environment: Turn,
+        context: AgentExecutionContext,
+        thread_id: str,
+        text: str,
+        turn_settings: dict[str, Any],
+        record: Callable[[AgentEvent], Awaitable[None]],
+        usage: dict[str, int],
+    ) -> tuple[dict[str, Any], str, str]:
+        """Run one turn of the thread on ``text`` until it completes, adding
+        its usage to ``usage``: the turn, its reply and how it finished."""
+        try:
+            response = await self._request(
+                "turn/start",
+                {
+                    "threadId": thread_id,
+                    "input": [{"type": "text", "text": text}],
+                    "cwd": str(context.cwd),
+                    "approvalPolicy": _APPROVAL_POLICY,
+                    **turn_settings,
+                },
+            )
+        except RpcError as exc:
+            raise _agent_error_from_rpc(exc) from exc
+        turn = as_dict(as_dict(response).get("turn"))
+        self._active_turn_id = _identifier(turn)
+        if self._active_turn_id:
+            environment.listen(self._steer)
+        assistant_deltas: list[str] = []
+        assistant_final = ""
+        finish_reason = "completed"
+
+        while True:
+            message = await self._transport.next_notification()
+            method = str(message.get("method", ""))
+            if method == FATAL_NOTIFICATION:
+                raise self._transport.fatal_error or AgentRuntimeError(
+                    AgentRuntimeErrorCategory.PROCESS,
+                    "Codex App Server stopped unexpectedly.",
+                    rotate_session=True,
+                )
+            params = as_dict(message.get("params"))
+            if not _belongs_to_turn(params, thread_id, self._active_turn_id):
+                continue
+            event = _decode_notification(method, params)
+            if event is not None:
+                await record(event)
+                if event.kind is AgentEventKind.ASSISTANT and event.message:
+                    if event.name == "delta":
+                        assistant_deltas.append(event.message)
+                    else:  # An agent message item, completed.
+                        assistant_final = event.message
+                if event.kind is AgentEventKind.USAGE:
+                    for key, count in event.usage.items():
+                        usage[key] = usage.get(key, 0) + count
+                    if "input_tokens" in event.usage:
+                        usage["context_used_tokens"] = (
+                            event.usage["input_tokens"]
+                            + event.usage.get("cached_input_tokens", 0)
+                            + event.usage.get("cache_creation_input_tokens", 0)
+                        )
+                    window = event.details.get("model_context_window")
+                    if isinstance(window, int) and window > 0:
+                        usage["context_size_tokens"] = window
+            notification_error = _error_notification(method, params)
+            if notification_error is not None:
+                if (
+                    notification_error.category
+                    is AgentRuntimeErrorCategory.RATE_LIMITED
+                ):
+                    try:
+                        await self._check_rate_limits()
+                    except AgentRuntimeError as refreshed:
+                        raise refreshed from notification_error
+                raise notification_error
+            if method == "turn/completed":
+                await environment.stop_listening()
+                completed_turn = as_dict(params.get("turn"))
+                finish_reason = str(
+                    completed_turn.get("status") or params.get("status") or "completed"
+                )
+                terminal_error = _turn_error(completed_turn.get("error"))
+                if terminal_error is not None:
+                    raise terminal_error
+                break
+
+        output = "".join(assistant_deltas).strip() or assistant_final.strip()
+        if finish_reason not in {"completed", "success"}:
+            category = (
+                AgentRuntimeErrorCategory.CANCELLED
+                if finish_reason in {"interrupted", "cancelled"}
+                else AgentRuntimeErrorCategory.PROCESS
+            )
+            raise AgentRuntimeError(
+                category,
+                f"Codex turn finished with status '{finish_reason}'.",
+                rotate_session=True,
+            )
+        return turn, output, finish_reason
 
     async def _steer(self, text: str) -> bool:
         if not self._active_turn_id:

@@ -171,6 +171,17 @@ class HostDouble:
             lambda _: messages.pop() if messages else {"id": "", "text": ""},
         )
 
+    def complete_after(self, *checks: bool) -> None:
+        """Answer the run's completion checks in turn: recorded for ``True``."""
+        answers = iter(checks)
+        self.completed = True
+
+        def require_completion(_: dict[str, Any]) -> None:
+            if not next(answers):
+                raise Refused("Run completion has not been recorded.")
+
+        self.on("require_completion", require_completion)
+
     def deliveries(self) -> list[tuple[str, bool]]:
         return [
             (args["id"], args["delivered"])

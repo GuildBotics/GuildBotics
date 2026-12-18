@@ -113,6 +113,9 @@ class CommandRunner:
         if isinstance(execution_context, dict) and execution_context.get(
             "max_completion_attempts"
         ):
+            # Every attempt reads what the first did: an attempt's response
+            # becomes the pipe, and must not reach the next as the user's.
+            message = kwargs.get("message", self.context.pipe)
 
             async def _invoke_turn(
                 turn_context: dict[str, Any], parameters: dict[str, str]
@@ -123,6 +126,7 @@ class CommandRunner:
                     {
                         **kwargs,
                         **parameters,
+                        "message": message,
                         "agent_execution_context": turn_context,
                     },
                     cwd,

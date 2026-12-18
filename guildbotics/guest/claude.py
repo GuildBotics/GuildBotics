@@ -14,7 +14,9 @@ from guildbotics.guest.provider_process import (
     StreamJsonAdapter,
     StreamJsonProcess,
     as_dict,
+    continuation,
     publish,
+    terminal_reply,
     turn_deadline,
 )
 from guildbotics.guest.turn import (
@@ -33,6 +35,7 @@ from guildbotics.intelligences.agent_runtime.models import (
     AgentTerminalResult,
     ConversationRecord,
     EventSink,
+    background_work_event,
     context_compaction_event,
     model_and_effort,
 )
@@ -53,6 +56,8 @@ _ENVIRONMENT = {"IS_SANDBOX": "1"}
 _EFFORT_SETTING_KEYS = frozenset({"model", "effort"})
 #: The levels `claude --help` advertises for `--effort`.
 _EFFORT_VALUES = frozenset({"low", "medium", "high", "xhigh", "max"})
+#: Claude Code's tools whose work goes on after their call returns.
+_BACKGROUND_TOOLS = frozenset({"Monitor", "ScheduleWakeup"})
 _LOGGER = getLogger(__name__)
 _SESSION_LIMIT_PATTERN = re.compile(
     r"\AYou've hit your session limit"
@@ -124,6 +129,7 @@ class ClaudeStreamJsonAdapter(StreamJsonAdapter):
         terminal_seen = False
         retry_error: AgentRuntimeError | None = None
         active_items: dict[str, AgentEvent] = {}
+        background = False
 
         def write_user(text: str) -> None:
             content = [{"type": "text", "text": text}]
@@ -159,7 +165,7 @@ class ClaudeStreamJsonAdapter(StreamJsonAdapter):
         await process.stdin.drain()
         self._environment.listen(deliver)
         try:
-            async with turn_deadline(_LABEL, self._timeout, self.interrupt):
+            async with turn_deadline(_LABEL, self._timeout, self.interrupt) as restart:
                 while (raw := await output.next_event()) is not None:
                     if (
                         raw.get("type") == "user"
@@ -189,6 +195,13 @@ class ClaudeStreamJsonAdapter(StreamJsonAdapter):
                         message = as_dict(raw.get("message"))
                         if message.get("usage"):
                             last_message = message
+                    if not background and (tool := _background_tool(raw)):
+                        # Claude Code may not resume a session that ran work
+                        # in the background, even work it saw end.
+                        background = True
+                        event = background_work_event(session_id, {"tool": tool})
+                        events.append(event)
+                        await publish(emit, event)
                     for decoded in _decode_events(raw, session_id):
                         event = decoded
                         if event.item_id and event.name == "started":
@@ -225,7 +238,18 @@ class ClaudeStreamJsonAdapter(StreamJsonAdapter):
                                 rotate_session=True,
                             )
                         if replay is None or replay.done():
-                            break
+                            text = await continuation(
+                                context, emit, session_id, restart
+                            )
+                            if not text:
+                                break
+                            # The turn it starts ends with a result after its
+                            # replay; until then the last result is not its.
+                            pending, terminal_seen, retry_error = text, False, None
+                            replay = asyncio.get_running_loop().create_future()
+                            write_user(text)
+                            await process.stdin.drain()
+                            continue
                         # Claude can read a queued line after this result and
                         # start another turn in the same stream.
                         continue
@@ -257,14 +281,8 @@ class ClaudeStreamJsonAdapter(StreamJsonAdapter):
                 "Claude Code returned no session id.",
                 rotate_session=True,
             )
-        if not terminal_output:
-            raise AgentRuntimeError(
-                AgentRuntimeErrorCategory.PROTOCOL,
-                "Claude Code completed without a terminal response.",
-                rotate_session=True,
-            )
         return AgentTerminalResult(
-            output=terminal_output,
+            output=terminal_reply(_LABEL, terminal_output),
             events=tuple(events),
             provider_session_id=session_id,
             finish_reason="completed",
@@ -447,6 +465,29 @@ def _session_limit_error(message: str) -> AgentRuntimeError | None:
         details=details,
         rotate_session=False,
     )
+
+
+def _background_tool(raw: dict[str, Any]) -> str:
+    """The tool of a call in ``raw`` that starts work in the background, if any.
+
+    Claude Code runs a subagent in the background unless the call says not
+    to, and a shell command when it says to.
+    """
+    if raw.get("type") != "assistant":
+        return ""
+    content = as_dict(raw.get("message")).get("content")
+    for block in content if isinstance(content, list) else []:
+        if not isinstance(block, dict) or block.get("type") != "tool_use":
+            continue
+        name = str(block.get("name", "") or "")
+        background = as_dict(block.get("input")).get("run_in_background")
+        if (
+            name in _BACKGROUND_TOOLS
+            or background is True
+            or (name == "Agent" and background is not False)
+        ):
+            return name
+    return ""
 
 
 def _decode_events(raw: dict[str, Any], session_id: str) -> list[AgentEvent]:
