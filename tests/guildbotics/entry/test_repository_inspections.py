@@ -1,5 +1,5 @@
 """The bundled inspections a member runs
-(``python -m guildbotics.guest.entry repository/issue_inspect url=...``):
+(``python -P -m guildbotics.guest.entry repository/issue_inspect url=...``):
 they read every page through the member's read commands, combine them, keep
 the evidence, and fail rather than answer with a gap."""
 

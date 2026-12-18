@@ -29,7 +29,7 @@ func (s Service) Guest(ctx context.Context, args []string, stdin string, inv hos
 		}
 		file := parsed.Text("file")
 		content, err := guest.Execute(ctx, vm.GuestProcess{
-			Argv: guestArgv("guildbotics.guest.attachment_upload", file, strconv.Itoa(protocol.MaxMemberAttachment)),
+			Argv: environment.GuestArgv("guildbotics.guest.attachment_upload", file, strconv.Itoa(protocol.MaxMemberAttachment)),
 			Cwd:  cwd, Limit: protocol.MaxMemberAttachment,
 		})
 		if err != nil || content.Code != 0 && content.Code != 2 {
@@ -52,7 +52,7 @@ func (s Service) Guest(ctx context.Context, args []string, stdin string, inv hos
 		return guestError("cli.member.execution_failed")
 	}
 	meta := asObject(result.Metadata["download"])
-	argv := guestArgv("guildbotics.guest.artifact_archive", textAt(meta, "destination"))
+	argv := environment.GuestArgv("guildbotics.guest.artifact_archive", textAt(meta, "destination"))
 	if attachment, ok := meta["attachment"].([]string); ok {
 		argv = append(argv, attachment...)
 	}
@@ -64,10 +64,6 @@ func (s Service) Guest(ctx context.Context, args []string, stdin string, inv hos
 		return guestError("cli.member.execution_failed")
 	}
 	return host.MemberResult{ExitCode: reply.Code, Stdout: base.UTF8Lossy(reply.Stdout), Stderr: base.UTF8Lossy(reply.Stderr)}
-}
-
-func guestArgv(module string, args ...string) []string {
-	return append([]string{environment.EntryArgv[0], "-B", "-m", module}, args...)
 }
 
 func guestError(key string) host.MemberResult {
