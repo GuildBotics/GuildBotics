@@ -190,6 +190,17 @@ test("captures the settings comparison", async ({ page }) => {
   await expect(page.getByText("Use recommended 3")).toBeVisible();
   await capture(page, `ci-${phase}`);
 
+  const parallel = page.getByRole("textbox", { name: "Parallel runs" });
+  const position = () =>
+    parallel.evaluate(
+      (input) =>
+        input.getBoundingClientRect().top - input.closest("form")!.getBoundingClientRect().top,
+    );
+  const before = await position();
+  await parallel.clear();
+  await expect(page.getByRole("button", { name: "Use recommended 3" })).toBeDisabled();
+  expect(await position()).toBe(before);
+
   await page.route("**/-/guildbotics/api/intelligences/agent-environment", async (route) => {
     const response = await route.fetch();
     const status = await response.json();

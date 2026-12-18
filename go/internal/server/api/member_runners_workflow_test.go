@@ -941,8 +941,49 @@ func TestMemberRunResourcesInJournalAndTrace(t *testing.T) {
 				if err := workspace.Register(f.Data(), f.Workspace()); err != nil {
 					t.Fatal(err)
 				}
-				v := s.Want(http.StatusOK, "POST", "/admin/ci/runners/fixture-runner/capacity", branviltest.OwnerToken, limits)
-				if v.At("members", "cpu_fallback").V != false || v.N("estimated_memory_mib") != float64(limits.MaxMemoryMiB*uint64(limits.MaxJobs)+52*uint64(limits.MaxMemberRuns)) || v.N("full", "max_member_runs") == 0 {
+				runs := observability.OpenRunStore(f.Workspace())
+				writes := base.NewSharedWrites(filepath.Join(f.Root, "identity"), f.Workspace())
+				if err := writes.Transaction(func(w *base.Writer) error {
+					for _, sample := range []struct {
+						id, runner string
+						state      observability.RunState
+					}{
+						{"failed", runnerName, observability.Failed}, {"elsewhere", "other-runner", observability.Succeeded},
+					} {
+						record := observability.RunRecord{RunID: sample.id, WorkKind: "manual", ExecutionMode: observability.Autonomous, MemberID: member, DeviceID: "device", StartedAt: run.StartedAt, Status: observability.Running}
+						if _, err := runs.Start(w, record, observability.Redactor{}); err != nil {
+							return err
+						}
+						res := sampling.Resources{Runner: sample.runner, CPUs: 1, MemoryMiB: 64, Usage: usage}
+						res.GuestPeakMemoryMiB = new(uint64(63))
+						if _, err := runs.Finish(w, sample.id, observability.RunFinish{State: sample.state, Now: *run.FinishedAt, Resources: &res}, observability.Redactor{}); err != nil {
+							return err
+						}
+					}
+					return nil
+				}); err != nil {
+					t.Fatal(err)
+				}
+				preview := func(l ci.JobLimits) branviltest.J {
+					return s.Want(http.StatusOK, "POST", "/admin/ci/runners/fixture-runner/capacity", branviltest.OwnerToken, l)
+				}
+				limits.MaxCPUs, limits.MaxJobs, limits.MaxMemberRuns = 4, 1, 1
+				v := preview(limits)
+				for _, field := range []string{"cpu", "memory"} {
+					changed := limits
+					if field == "cpu" {
+						changed.MemberCPUs++
+					} else {
+						changed.MemberMemoryMiB++
+					}
+					result := preview(changed)
+					if !result.B("members", "cpu_fallback") || !result.B("members", "memory_fallback") {
+						t.Errorf("%s: %v", field, result)
+					}
+				}
+				wantCPU := 4 + float64(*usage.CPUMs)/float64(*usage.DurationMs)
+				if v.At("members", "cpu_fallback").V != false || v.At("members", "memory_fallback").V != false ||
+					v.N("estimated_memory_mib") != float64(limits.MaxMemoryMiB+52) || v.N("estimated_cpus") != wantCPU || v.N("full", "max_member_runs") != 5 {
 					t.Fatal(v)
 				}
 			}

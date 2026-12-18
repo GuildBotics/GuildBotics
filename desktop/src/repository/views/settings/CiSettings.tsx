@@ -11,7 +11,7 @@ import {
   TextInput,
 } from "@mantine/core";
 import { useDebouncedValue } from "@mantine/hooks";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { FolderGit2 } from "lucide-react";
 import { useId, useState, type ReactNode } from "react";
 import { workspacePath } from "../../../api/client";
@@ -463,9 +463,12 @@ function RunnerEditor({
     ],
     queryFn: () => api.admin.runnerCapacity(name, values),
     enabled: ready,
+    placeholderData: keepPreviousData,
     retry: false,
   });
-  const totals = ready ? preview.data : null;
+  const totals = runner.machine ? preview.data : null;
+  const outdated =
+    !ready || preview.isPlaceholderData || preview.fetchStatus !== "idle" || preview.isError;
   const advice = policy === "full" ? totals?.full : totals?.spare;
   const changedLimits = fields.some(({ key }) => Number(limits[key]) !== runner.limits[key]);
   const displayName = (draft.displayName ?? savedName).trim();
@@ -588,7 +591,12 @@ function RunnerEditor({
                     </Group>
                     {ready && preview.isError && <ErrorMessage error={preview.error} />}
                     {totals && advice && (
-                      <Stack gap={4} aria-live="polite">
+                      <Stack
+                        gap={4}
+                        aria-live="polite"
+                        aria-busy={outdated}
+                        c={outdated ? "dimmed" : undefined}
+                      >
                         <Text size="sm">
                           {t("ci.settings.cpuTotals", {
                             allocated: totals.allocated_cpus,
@@ -671,7 +679,7 @@ function RunnerEditor({
                                     type="button"
                                     size="xs"
                                     variant="default"
-                                    disabled={pending || count === values[key]}
+                                    disabled={pending || outdated || count === values[key]}
                                     onClick={() =>
                                       edit({ limits: { ...draft.limits, [key]: count } })
                                     }

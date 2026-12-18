@@ -969,6 +969,10 @@ describe("CI settings", () => {
       machine: { logical_cpus: 16, total_memory_mib: 32768, available_memory_mib: 16000 },
     };
     const source = { cpu_fallback: false, memory_fallback: true };
+    let release!: () => void;
+    const refresh = new Promise<void>((resolve) => {
+      release = resolve;
+    });
     const runner = { ...CI.runner, runners: [HUB_RUNNER, measured, NEW_RUNNER, offlineMatch] };
     const saved = {
       ...REMOTE_RUNNER,
@@ -977,15 +981,24 @@ describe("CI settings", () => {
     const path = "/api/v1/admin/ci/runners/desktop-runner/limits";
     const fake = fakeApi({
       ...SHELL,
-      "POST /api/v1/admin/ci/runners/desktop-runner/capacity": json(200, {
-        full: { max_jobs: 4, max_member_runs: 3, cpu_limit: 16, memory_limit_mib: 29491 },
-        spare: { max_jobs: 0, max_member_runs: 2, cpu_limit: 12, memory_limit_mib: 22118 },
-        ci: source,
-        members: source,
-        allocated_cpus: 14,
-        estimated_cpus: 8,
-        estimated_memory_mib: 12288,
-      }),
+      "POST /api/v1/admin/ci/runners/desktop-runner/capacity": async ({ body }) => {
+        const updated = (body as { max_member_runs: number }).max_member_runs === 3;
+        if (updated) await refresh;
+        return json(200, {
+          full: {
+            max_jobs: updated ? 1 : 4,
+            max_member_runs: 3,
+            cpu_limit: 16,
+            memory_limit_mib: 29491,
+          },
+          spare: { max_jobs: 0, max_member_runs: 2, cpu_limit: 12, memory_limit_mib: 22118 },
+          ci: source,
+          members: source,
+          allocated_cpus: updated ? 18 : 14,
+          estimated_cpus: 8,
+          estimated_memory_mib: 12288,
+        });
+      },
       [`GET /api/v1/members/${offlineMatch.name}/tokens`]: page([]),
       [`GET /api/v1/members/${NEW_RUNNER.name}/tokens`]: page([]),
       "GET /api/v1/admin/ci": json(200, { ...CI, runner }),
@@ -1056,6 +1069,19 @@ describe("CI settings", () => {
     await user.click(config.getByText("Use full capacity"));
     await user.click(runs.getByRole("button", { name: "Use recommended 3" }));
     expect(parallel).toHaveValue("3");
+    const total = config.getByText(/14 allocated/);
+    const recommendation = job.getByRole("button", { name: "Use recommended 4" });
+    expect(recommendation).toBeDisabled();
+    await waitFor(() =>
+      expect(fake.calls("POST", "/api/v1/admin/ci/runners/desktop-runner/capacity")).toHaveLength(
+        2,
+      ),
+    );
+    expect(total).toBeVisible();
+    expect(recommendation).toBeDisabled();
+    release();
+    expect(await job.findByRole("button", { name: "Use recommended 1" })).toBeEnabled();
+    expect(config.getByText(/18 allocated/)).toBeVisible();
     expect(job.getByRole("textbox", { name: "Parallel jobs" })).toHaveValue("2");
     expect(job.getByRole("textbox", { name: "Memory per job (MiB)" })).toHaveValue("4096");
     const cpus = job.getByRole("textbox", { name: "CPUs per job" });
