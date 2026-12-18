@@ -965,7 +965,7 @@ func TestMemberRunResourcesInJournalAndTrace(t *testing.T) {
 					t.Fatal(err)
 				}
 				preview := func(l ci.JobLimits) branviltest.J {
-					return s.Want(http.StatusOK, "POST", "/admin/ci/runners/fixture-runner/capacity", branviltest.OwnerToken, l)
+					return s.Want(http.StatusOK, "POST", "/admin/ci/runners/fixture-runner/capacity", branviltest.OwnerToken, map[string]any{"limits": l, "ci_enabled": true, "member_runs_enabled": true})
 				}
 				limits.MaxCPUs, limits.MaxJobs, limits.MaxMemberRuns = 4, 1, 1
 				v := preview(limits)

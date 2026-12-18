@@ -698,7 +698,8 @@ func TestCapacityWithSuccessfulJob(t *testing.T) {
 	limits["member_cpus"] = 1
 	limits["max_jobs"] = 1
 	limits["max_member_runs"] = 1
-	v := w.Want(http.StatusOK, "POST", "/admin/ci/runners/worker/capacity", w.Owner, limits)
+	input := map[string]any{"limits": limits, "ci_enabled": true, "member_runs_enabled": true}
+	v := w.Want(http.StatusOK, "POST", "/admin/ci/runners/worker/capacity", w.Owner, input)
 	if v.N("estimated_memory_mib") != 1345 || v.At("ci", "memory_fallback").V != false || v.At("ci", "cpu_fallback").V != false ||
 		v.N("estimated_cpus") != 2.5 || v.N("full", "max_jobs") != 10 {
 		t.Fatal(v)
@@ -707,10 +708,61 @@ func TestCapacityWithSuccessfulJob(t *testing.T) {
 	for _, field := range []string{"max_cpus", "max_memory_mib"} {
 		original := limits[field]
 		limits[field] = original.(float64) + 1
-		changed := w.Want(http.StatusOK, "POST", "/admin/ci/runners/worker/capacity", w.Owner, limits)
+		changed := w.Want(http.StatusOK, "POST", "/admin/ci/runners/worker/capacity", w.Owner, input)
 		if !changed.B("ci", "cpu_fallback") || !changed.B("ci", "memory_fallback") {
 			t.Errorf("%s: %v", field, changed)
 		}
 		limits[field] = original
+	}
+}
+
+func TestCapacitySwitches(t *testing.T) {
+	t.Parallel()
+	w := branviltest.NewWorld(t, nil)
+	worker := branviltest.NewRunner(w, "worker")
+	report := branviltest.RunnerReport()
+	report.Machine = &ci.Machine{LogicalCPUs: 4, TotalMemoryMiB: 31324, AvailableMemoryMiB: 31324}
+	worker.ClaimWith(report)
+	limits := w.CISettings().At("limits").V.(map[string]any)
+	limits["max_jobs"], limits["max_member_runs"] = 1, 1
+	limits["max_cpus"], limits["member_cpus"] = 4, 2
+	limits["max_memory_mib"], limits["member_memory_mib"] = 6144, 4096
+	const path = "/admin/ci/runners/worker/capacity"
+	input := map[string]any{"limits": limits, "ci_enabled": false, "member_runs_enabled": true}
+	v := w.Want(http.StatusOK, "POST", path, w.Owner, input)
+	if v.N("spare", "max_member_runs") != 1 || v.N("full", "max_member_runs") != 2 || v.N("allocated_cpus") != 2 || v.N("estimated_cpus") != 2 || v.N("estimated_memory_mib") != 4096 {
+		t.Fatal(v)
+	}
+
+	input["ci_enabled"], input["member_runs_enabled"] = true, false
+	v = w.Want(http.StatusOK, "POST", path, w.Owner, input)
+	if v.N("full", "max_jobs") != 1 || v.N("estimated_cpus") != 4 || v.N("allocated_cpus") != 4 || v.N("estimated_memory_mib") != 6144 {
+		t.Fatal(v)
+	}
+	checkSingleJob := func(v branviltest.J) {
+		t.Helper()
+		reason := v.At("spare", "job_shortfalls", 0)
+		if reason.S("resource") != "cpu" || reason.N("estimate") != 4 || reason.N("limit") != 3 || reason.At("other_count").V != float64(0) {
+			t.Fatal(reason)
+		}
+	}
+	checkSingleJob(v)
+	input["member_runs_enabled"] = true
+	v = w.Want(http.StatusOK, "POST", path, w.Owner, input)
+	checkSingleJob(v)
+	reason := v.At("full", "run_shortfalls", 0)
+	if reason.S("resource") != "cpu" || reason.N("estimate") != 6 || reason.N("limit") != 4 || reason.N("other_count") != 1 {
+		t.Fatal(v)
+	}
+
+	limits["member_memory_mib"] = 24576
+	v = w.Want(http.StatusOK, "POST", path, w.Owner, input)
+	memory := v.At("full", "run_shortfalls", 1)
+	if memory.S("resource") != "memory" || memory.N("estimate") != 30720 || memory.N("limit") != 28191 || memory.N("other_count") != 1 {
+		t.Fatal(v)
+	}
+	memory = v.At("spare", "run_shortfalls", 1)
+	if memory.S("resource") != "memory" || memory.N("estimate") != 24576 || memory.N("limit") != 21143 || memory.At("other_count").V != float64(0) {
+		t.Fatal(memory)
 	}
 }

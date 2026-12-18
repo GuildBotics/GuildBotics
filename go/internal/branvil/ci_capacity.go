@@ -49,11 +49,20 @@ func perRun(samples []RunSample, cpus, mib float64) runEstimate {
 	return e
 }
 
+type shortfall struct {
+	Resource string  `json:"resource"`
+	Estimate float64 `json:"estimate"`
+	Limit    float64 `json:"limit"`
+	Other    uint32  `json:"other_count"`
+}
+
 type recommendation struct {
-	Jobs   int     `json:"max_jobs"`
-	Runs   int     `json:"max_member_runs"`
-	CPUs   float64 `json:"cpu_limit"`
-	Memory uint64  `json:"memory_limit_mib"`
+	JobShortfalls []shortfall `json:"job_shortfalls,omitempty"`
+	RunShortfalls []shortfall `json:"run_shortfalls,omitempty"`
+	Jobs          int         `json:"max_jobs"`
+	Runs          int         `json:"max_member_runs"`
+	CPUs          float64     `json:"cpu_limit"`
+	Memory        uint64      `json:"memory_limit_mib"`
 }
 
 type capacityView struct {
@@ -66,21 +75,36 @@ type capacityView struct {
 	Spare     recommendation `json:"spare"`
 }
 
+func (r recommendation) count(one, other runEstimate, current, held uint32) (int, []shortfall) {
+	if current == 0 {
+		return 0, nil
+	}
+	n := 64
+	var reasons []shortfall
+	check := func(resource string, per, shared, limit float64) {
+		used := shared * float64(held)
+		if per > limit {
+			reasons = append(reasons, shortfall{resource, per, limit, 0})
+		} else if per+used > limit {
+			reasons = append(reasons, shortfall{resource, per + used, limit, held})
+		}
+		for n > 0 && per*float64(n)+used > limit {
+			n--
+		}
+	}
+	check("cpu", one.cpu, other.cpu, r.CPUs)
+	check("memory", one.memory, other.memory, float64(r.Memory))
+	return n, reasons
+}
+
 func planCapacity(m *ci.Machine, l ci.JobLimits, jobs, runs runEstimate) capacityView {
 	cpu := func(j, r uint32) float64 { return jobs.cpu*float64(j) + runs.cpu*float64(r) }
 	mem := func(j, r uint32) uint64 { return uint64(jobs.memory)*uint64(j) + uint64(runs.memory)*uint64(r) }
 	available := m.TotalMemoryMiB - l.MemoryReserveMiB(m.TotalMemoryMiB)
 	recommend := func(fraction float64) recommendation {
 		out := recommendation{CPUs: float64(m.LogicalCPUs) * fraction, Memory: uint64(float64(available) * fraction)}
-		fits := func(j, r uint32) bool { return cpu(j, r) <= out.CPUs && mem(j, r) <= out.Memory }
-		for n := uint32(1); n <= 64; n++ {
-			if fits(n, l.MaxMemberRuns) {
-				out.Jobs = int(n)
-			}
-			if fits(l.MaxJobs, n) {
-				out.Runs = int(n)
-			}
-		}
+		out.Jobs, out.JobShortfalls = out.count(jobs, runs, l.MaxJobs, l.MaxMemberRuns)
+		out.Runs, out.RunShortfalls = out.count(runs, jobs, l.MaxMemberRuns, l.MaxJobs)
 		return out
 	}
 	return capacityView{CI: jobs, Members: runs, Allocated: l.MaxJobs*l.MaxCPUs + l.MaxMemberRuns*uint32(l.MemberCPUs),
@@ -91,12 +115,23 @@ func (a *App) runnerCapacity(r *request) (*capacityView, error) {
 	if err := r.caller.requireOwner(); err != nil {
 		return nil, err
 	}
-	l, err := decode[ci.JobLimits](r)
+	input, err := decode[struct {
+		Limits            ci.JobLimits `json:"limits"`
+		CIEnabled         bool         `json:"ci_enabled"`
+		MemberRunsEnabled bool         `json:"member_runs_enabled"`
+	}](r)
 	if err != nil {
 		return nil, err
 	}
+	l := input.Limits
 	if err := cifile.CheckLimits(l); err != nil {
 		return nil, settingsError(err)
+	}
+	if !input.CIEnabled {
+		l.MaxJobs = 0
+	}
+	if !input.MemberRunsEnabled {
+		l.MaxMemberRuns = 0
 	}
 	seen := a.ci.reports()[fold(r.path("name"))]
 	name, m := seen.name, seen.report.Machine
