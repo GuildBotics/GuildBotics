@@ -767,13 +767,13 @@ async def test_claude_run_usage_and_latest_input(guest, host, tmp_path):
 @pytest.mark.asyncio
 @COMPLETION_CASES
 async def test_a_turn_goes_on_in_claude_until_its_run_completes(
-    guest, host, tmp_path, checks, answer
+    guest, host, tmp_path, first, checks, answer
 ):
     """A turn that ends without its run's completion goes on in the same
     Claude Code, told what continues the run, within the run's attempts."""
     log = tmp_path / "claude.log"
     host.complete_after(*checks)
-    lines: list[Any] = [_init(), _result("first")]
+    lines: list[Any] = [_init(), _result(first)]
     if len(checks) > 1:
         lines += ["read_user", "replay_user", _result("second")]
     _claude(guest, host, log, lines)

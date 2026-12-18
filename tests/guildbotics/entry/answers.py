@@ -30,15 +30,18 @@ def completing(guest: Guest, name: str) -> None:
     )
 
 
-#: How a turn of :func:`completing` goes: the run's completion as it is
-#: checked after each of the provider's turns (``True`` when recorded), and
-#: the run's reply, none when its attempts run out first.
+#: How a turn of :func:`completing` goes: the provider's first reply, the
+#: run's completion as it is checked after each of the provider's turns
+#: (``True`` when recorded), and the run's reply -- none when its attempts run
+#: out first, empty when its completion came without one.
 COMPLETION_CASES = pytest.mark.parametrize(
-    ("checks", "answer"),
+    ("first", "checks", "answer"),
     [
-        pytest.param([False, True], "second", id="continued"),
-        pytest.param([True], "first", id="complete"),
-        pytest.param([False, False], None, id="out-of-attempts"),
+        pytest.param("first", [False, True], "second", id="continued"),
+        pytest.param("first", [True], "first", id="complete"),
+        pytest.param("first", [False, False], None, id="out-of-attempts"),
+        pytest.param("", [False, True], "second", id="continued-after-no-reply"),
+        pytest.param("", [True], "", id="complete-without-a-reply"),
     ],
 )
 
@@ -49,13 +52,13 @@ def continuation() -> str:
 
 
 def assert_completing(reply: Any, answer: str | None) -> None:
-    """The run of :func:`completing` replied ``answer``, or failed out of
-    attempts for none."""
+    """The run of :func:`completing` replied ``answer`` -- nothing for an
+    empty one -- or failed out of attempts for none."""
     if answer is None:
         assert reply.failure is not None
         assert reply.failure.type == "CompletionRetryExhausted"
     else:
-        assert reply.failure is None and reply.result == answer
+        assert reply.failure is None and reply.result == (answer or None)
 
 
 def codex_answering(host: HostDouble, log: Path, *answers: str) -> None:

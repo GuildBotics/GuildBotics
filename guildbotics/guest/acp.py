@@ -229,6 +229,12 @@ class AcpAdapterBase(JsonRpcAdapter):
                 text = await continuation(context, emit, session_id, restart)
                 if not text:
                     break
+            if not output:
+                raise AgentRuntimeError(
+                    AgentRuntimeErrorCategory.PROTOCOL,
+                    f"{self.agent_label} completed the turn without a terminal response.",
+                    rotate_session=True,
+                )
             if self._context_size > 0:
                 usage["context_used_tokens"] = self._context_used
                 usage["context_size_tokens"] = self._context_size
@@ -311,12 +317,6 @@ class AcpAdapterBase(JsonRpcAdapter):
 
         if stop_reason != "end_turn":
             raise self._stop_reason_error(stop_reason)
-        if not output:
-            raise AgentRuntimeError(
-                AgentRuntimeErrorCategory.PROTOCOL,
-                f"{self.agent_label} completed the turn without a terminal response.",
-                rotate_session=True,
-            )
         return output
 
     @abstractmethod

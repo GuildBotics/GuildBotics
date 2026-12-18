@@ -237,10 +237,8 @@ class ClaudeStreamJsonAdapter(StreamJsonAdapter):
                                 rotate_session=True,
                             )
                         if replay is None or replay.done():
-                            text = (
-                                await continuation(context, emit, session_id, restart)
-                                if terminal_output
-                                else ""
+                            text = await continuation(
+                                context, emit, session_id, restart
                             )
                             if not text:
                                 break

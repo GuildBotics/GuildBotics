@@ -978,7 +978,7 @@ async def test_codex_steers_the_active_turn(guest, host, tmp_path, accepted):
 @pytest.mark.asyncio
 @COMPLETION_CASES
 async def test_a_turn_goes_on_in_codex_until_its_run_completes(
-    guest, host, tmp_path, turn_deadline, checks, answer
+    guest, host, tmp_path, turn_deadline, first, checks, answer
 ):
     """A turn that ends without its run's completion goes on in the same
     Codex thread with a turn of what continues the run, within the run's
@@ -986,7 +986,7 @@ async def test_a_turn_goes_on_in_codex_until_its_run_completes(
     be steered."""
     log = tmp_path / "codex.log"
     host.complete_after(*checks)
-    codex(host, log, [[delta("first"), completed()], [delta("second"), completed()]])
+    codex(host, log, [[delta(first), completed()], [delta("second"), completed()]])
     guest.ai_cli("agent", "codex")
     guest.command("hello", "---\nbrain: agent\n---\nSay hello\n", suffix=".md")
     completing(guest, "hello")

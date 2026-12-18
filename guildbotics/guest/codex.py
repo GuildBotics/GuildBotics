@@ -164,6 +164,12 @@ class CodexAppServerAdapter(JsonRpcAdapter):
                     text = await continuation(context, emit, thread_id, restart)
                     if not text:
                         break
+                if not output:
+                    raise AgentRuntimeError(
+                        AgentRuntimeErrorCategory.PROTOCOL,
+                        "Codex turn completed without a terminal response.",
+                        rotate_session=True,
+                    )
                 return AgentTerminalResult(
                     output=output,
                     events=tuple(events),
@@ -275,12 +281,6 @@ class CodexAppServerAdapter(JsonRpcAdapter):
             raise AgentRuntimeError(
                 category,
                 f"Codex turn finished with status '{finish_reason}'.",
-                rotate_session=True,
-            )
-        if not output:
-            raise AgentRuntimeError(
-                AgentRuntimeErrorCategory.PROTOCOL,
-                "Codex turn completed without a terminal response.",
                 rotate_session=True,
             )
         return turn, output, finish_reason

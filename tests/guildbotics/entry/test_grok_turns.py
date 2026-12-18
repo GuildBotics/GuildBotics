@@ -1188,7 +1188,7 @@ async def test_grok_run_usage_and_latest_input(guest, host, tmp_path):
 @pytest.mark.asyncio
 @COMPLETION_CASES
 async def test_a_turn_goes_on_in_grok_until_its_run_completes(
-    guest, host, tmp_path, checks, answer
+    guest, host, tmp_path, first, checks, answer
 ):
     """A turn that ends without its run's completion goes on in the same
     Grok session with a prompt of what continues the run, within the run's
@@ -1201,7 +1201,7 @@ async def test_a_turn_goes_on_in_grok_until_its_run_completes(
         "grok",
         grok(
             log,
-            after={"session/prompt": [[chunk("first"), end], [chunk("second"), end]]},
+            after={"session/prompt": [[chunk(first), end], [chunk("second"), end]]},
         ),
     )
     guest.ai_cli("agent", "grok")
