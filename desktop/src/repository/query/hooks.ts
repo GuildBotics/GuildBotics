@@ -84,16 +84,18 @@ export const useRepoPulls = (repo: string, state: "open" | "closed" | "all") =>
 export const useMembers = (enabled = true) =>
   useQuery({ queryKey: keys.members(), queryFn: () => api.members.list(), enabled });
 
-/** Those pickers offer (an assignee, reviewers): everyone but runners; empty while loading or on failure. */
-export function usePeople(): { name: string; kind: MemberKind }[] {
-  const { data } = useMembers();
-  return useMemo(
+/** Assignee and reviewer pickers offer everyone except runners. */
+export function usePeople() {
+  const members = useMembers();
+  const data = members.data;
+  const people = useMemo(
     () =>
       (data?.items ?? [])
         .filter((m) => m.kind !== "runner")
         .map((m) => ({ name: m.name, kind: m.kind })),
     [data],
   );
+  return { members, people };
 }
 
 export function useMemberLookup(enabled = true) {

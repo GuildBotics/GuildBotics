@@ -233,7 +233,7 @@ function Reviewers({
   disabled: boolean;
 }) {
   const t = useT();
-  const people = usePeople();
+  const { members, people } = usePeople();
   const personLabel = usePersonLabel();
   const names = draft.reviewers.map((name) => personLabel(name)).join(", ");
   const label = personLabel(member.name);
@@ -243,20 +243,24 @@ function Reviewers({
         {t("member.reviewersExplain", { name: label })}
       </Text>
       <Group gap="sm">
-        <PeopleToggle
-          people={people}
-          except={member.name}
-          shown={draft.reviewers}
-          on={(name) => draft.reviewers.includes(name)}
-          label={t("member.reviewersTrigger", {
-            name: label,
-            names: names || t("member.reviewersNobody"),
-          })}
-          help={t("member.reviewersHelp", { name: label })}
-          onToggle={draft.toggleReviewer}
-          disabled={disabled}
-          position="bottom-start"
-        />
+        {members.isError ? (
+          <ErrorMessage error={members.error} retry={members.refetch} />
+        ) : (
+          <PeopleToggle
+            people={people}
+            except={member.name}
+            shown={draft.reviewers}
+            on={(name) => draft.reviewers.includes(name)}
+            label={t("member.reviewersTrigger", {
+              name: label,
+              names: names || t("member.reviewersNobody"),
+            })}
+            help={t("member.reviewersHelp", { name: label })}
+            onToggle={draft.toggleReviewer}
+            disabled={disabled}
+            position="bottom-start"
+          />
+        )}
         {!names && (
           <Text size="sm" c="dimmed">
             {t("member.reviewersNone")}

@@ -275,13 +275,13 @@ export function App() {
       page === "/overview" ||
       WORKSPACE_PAGES.has(page));
   // A failed list cannot tell us whether the remembered workspace still exists.
-  const rememberedWorkspaceUnresolved =
+  const workspaceUnresolved =
     current.query.isError &&
-    Boolean(current.rememberedName) &&
-    current.rememberedName !== config.data?.workspace_name;
+    ((Boolean(current.rememberedName) && current.rememberedName !== config.data?.workspace_name) ||
+      (Boolean(repositorySettings) && !current.name));
   const waitingForWorkspace =
     selectsWorkspace &&
-    (config.isPending || (hosted && (current.query.isPending || rememberedWorkspaceUnresolved)));
+    (config.isPending || (hosted && (current.query.isPending || workspaceUnresolved)));
   const visibleWorkspace = waitingForWorkspace || localSetup ? null : current.name;
   const scope = visibleWorkspace ? workspacePath(visibleWorkspace) : "";
   const runtimeStatus = useQuery({

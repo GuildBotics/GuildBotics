@@ -750,6 +750,7 @@ describe("settings", () => {
     const saved = { ...REPO, labels: ["bug", "ui"], revision: 5 };
     const fake = fakeApi({
       ...SHELL,
+      "GET /api/v1/members": page([]),
       "GET /api/v1/repos": [page([REPO]), page([saved])],
       "PATCH /api/v1/repos/acme/demo": json(200, saved),
     });

@@ -49,14 +49,16 @@ export function Loading() {
 export function ErrorMessage({
   error,
   optional,
+  retry,
   message,
   title,
 }:
-  | { error: unknown; optional?: boolean; message?: never; title?: string }
+  | { error: unknown; retry?: () => void; optional?: boolean; message?: never; title?: string }
   | {
       message: string;
       error?: never;
       optional?: never;
+      retry?: never;
       title?: string;
     }) {
   const t = useT();
@@ -67,7 +69,16 @@ export function ErrorMessage({
       </Text>
     );
   }
-  return <Refusal title={title}>{message ?? errorText(error, t)}</Refusal>;
+  return (
+    <Refusal title={title}>
+      {message ?? errorText(error, t)}
+      {retry && (
+        <Button ml="xs" size="compact-sm" variant="default" onClick={() => retry()}>
+          {t("common.retry")}
+        </Button>
+      )}
+    </Refusal>
+  );
 }
 
 /** Shared guidance, including the places that embed an error in a notice. */

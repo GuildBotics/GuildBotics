@@ -437,3 +437,19 @@ describe("collapsible sidebar", () => {
     }
   });
 });
+
+it("waits for a workspace before showing empty repository settings", async () => {
+  let failed = true;
+  fakeApi({
+    "GET /api/v1/workspaces": () => (failed ? json(503, {}) : page([workspace("acme")])),
+    "GET /api/v1/repos": page([]),
+  });
+  renderApp("/settings/repositories");
+  await screen.findByText("Could not load workspaces.");
+  expect(screen.queryByText(/A workspace holds repositories/)).not.toBeInTheDocument();
+  failed = false;
+  await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+  await waitFor(() =>
+    expect(window.location.pathname).toBe("/workspaces/acme/settings/repositories"),
+  );
+});

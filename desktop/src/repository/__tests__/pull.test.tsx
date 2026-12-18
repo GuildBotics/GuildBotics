@@ -2687,3 +2687,51 @@ it.each([
     expect(files).not.toHaveBeenCalled();
   },
 );
+
+it.each(["repository", "members", "open pulls"])(
+  "recovers from unavailable %s on retry",
+  async (resource) => {
+    const repo = "/api/v1/repos/acme/demo";
+    const job = resource === "open pulls";
+    const path = job ? repo + "/pulls" : resource === "members" ? "/api/v1/members" : repo;
+    const routes = pullRoutes();
+    const success = job
+      ? json(200, { items: [pull()], next_cursor: null })
+      : resource === "members"
+        ? json(200, {
+            items: [
+              { name: "ken", display_name: "Ken", kind: "agent", accounts: [], reviewers: [] },
+            ],
+            next_cursor: null,
+          })
+        : routes["GET /api/v1/repos/acme/demo"];
+    let failed = true;
+    const api = fakeApi({
+      ...routes,
+      [`GET ${repo}/jobs/att_1`]: json(200, {
+        id: "att_1",
+        job: "test",
+        sha: HEAD,
+        status: "completed",
+        conclusion: "success",
+        artifact_names: [],
+      }),
+      [`GET ${path}`]: () => (failed ? apiError(503, "unavailable", "Read failed") : success),
+    });
+    renderApp("/workspaces/acme/repos/demo/" + (job ? "jobs/att_1" : "pulls/3"));
+    expect(await screen.findByText("Read failed")).toBeVisible();
+    if (job) expect(api.requests.some((r) => r.path.includes("/commits/"))).toBe(false);
+    failed = false;
+    await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+    if (job) {
+      expect(await screen.findByRole("heading", { name: "!3 Fix login" })).toBeVisible();
+    } else {
+      const reviewers = await screen.findByRole("button", { name: /^Reviewers:/ });
+      if (resource === "members") {
+        await userEvent.click(reviewers);
+        await screen.findByRole("menuitem", { name: /^ken/i });
+      }
+    }
+    expect(screen.queryByText("Read failed")).not.toBeInTheDocument();
+  },
+);
