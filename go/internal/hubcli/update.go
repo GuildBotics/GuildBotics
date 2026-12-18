@@ -132,6 +132,12 @@ func (e cliEntry) hubAutoUpdate(ctx context.Context, checkout string, once bool)
 	if updater.state.Blockers == nil {
 		updater.state.Blockers = make(map[string]episode)
 	}
+	// The server starting alongside refuses Git requests until Branvil is
+	// ready, so the preflight wait counts from this start.
+	if current, found := updater.state.Blockers["preflight"]; found {
+		current.Since = time.Now().UnixMilli()
+		updater.state.Blockers["preflight"] = current
+	}
 	label := "local.guildbotics" + suffix(".")
 	if linux {
 		config := cmp.Or(os.Getenv("XDG_CONFIG_HOME"), filepath.Join(home, ".config"))
@@ -556,7 +562,13 @@ func (h *hubUpdater) tick(ctx context.Context) {
 		h.deliver(ctx, key, message)
 	}
 	if err := h.inspect(ctx, &sha, &stage); err != nil {
-		h.blocker(ctx, sha, stage, err.Error(), "inspect the auto-update log and correct the cause", "", 0)
+		// The running build keeps serving, so a preflight failure is
+		// reported only once it outlasts transient refusals.
+		delay := time.Duration(0)
+		if stage == "preflight" {
+			delay = h.wait
+		}
+		h.blocker(ctx, sha, stage, err.Error(), "inspect the auto-update log and correct the cause", "", delay)
 	}
 }
 
