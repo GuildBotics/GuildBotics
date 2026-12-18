@@ -1695,7 +1695,7 @@ func prepareAutoRetry(w *store.Writer, old *Attempt, b retryBudget, now string) 
 	return next, nil
 }
 
-// AddArtifact records an uploaded artifact (the file is already in place).
+// AddArtifact stages the record for an uploaded artifact.
 func AddArtifact(w *store.Writer, id, lease string, meta ArtifactMeta, now string) error {
 	old, err := Leased(&w.Reader, id, lease, now)
 	if err != nil {
