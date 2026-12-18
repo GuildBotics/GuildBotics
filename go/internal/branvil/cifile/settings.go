@@ -69,8 +69,12 @@ func check(limits ci.JobLimits) error {
 		return out("max_jobs", "1–64")
 	case limits.MemoryReservePercent > 100:
 		return out("memory_reserve_percent", "0–100")
-	case limits.CPUMultiplierPercent > 6400:
-		return out("cpu_multiplier_percent", "0–6400")
+	case limits.MaxMemberRuns < 1 || limits.MaxMemberRuns > 64:
+		return out("max_member_runs", "1–64")
+	case limits.MemberCPUs == 0:
+		return out("member_cpus", "1–255")
+	case limits.MemberMemoryMiB == 0:
+		return out("member_memory_mib", "1–4294967295")
 	}
 	return nil
 }
@@ -388,7 +392,9 @@ func writeLimits(t tomlTable, limits ci.JobLimits) error {
 		{"max_cpus", uint64(limits.MaxCPUs)},
 		{"max_jobs", uint64(limits.MaxJobs)},
 		{"memory_reserve_percent", uint64(limits.MemoryReservePercent)},
-		{"cpu_multiplier_percent", uint64(limits.CPUMultiplierPercent)},
+		{"max_member_runs", uint64(limits.MaxMemberRuns)},
+		{"member_cpus", uint64(limits.MemberCPUs)},
+		{"member_memory_mib", uint64(limits.MemberMemoryMiB)},
 		{"max_memory_mib", limits.MaxMemoryMiB},
 		{"work_quota_mib", limits.WorkQuotaMiB},
 		{"max_timeout_secs", limits.MaxTimeoutSecs},

@@ -119,6 +119,9 @@ func (e cliEntry) hubData(ctx context.Context, action string, cmd hubDataArgumen
 		if err != nil {
 			return err
 		}
+		if err := branvil.UpgradeRunnerLimits(codeHost, migration.member.CPUs, migration.member.MemoryMiB); err != nil {
+			return err
+		}
 		device := config.DeviceKey{MachineRoot: filepath.Dir(data), Keychain: e.keys(filepath.Dir(data), e.language)}
 		if err := upgradeIdentity(roots.Files[0], device); err != nil {
 			return err
@@ -141,6 +144,18 @@ func (e cliEntry) hubData(ctx context.Context, action string, cmd hubDataArgumen
 		if _, err := checkRecords(e.language, roots.Files, false); err != nil {
 			return err
 		}
+	}
+	for _, root := range roots.Files[1:] {
+		declaration, _, err := legacyDeclaration(root)
+		if err != nil {
+			return err
+		}
+		if declaration != nil {
+			return errors.New(e.sentence("runner_limits_upgrade", "path", filepath.Join(root, ".guildbotics/config", config.AgentEnvironmentPath)))
+		}
+	}
+	if _, err := branvil.LoadConfig("", codeHost); err != nil {
+		return err
 	}
 	return branvil.Check(codeHost, e.stdout)
 }
@@ -257,7 +272,7 @@ func (e cliEntry) restoreRecords(ctx context.Context, from string, roots dataRoo
 	if err != nil {
 		return nil, err
 	}
-	excluded, err := branvil.Restore(ctx, filepath.Join(from, backupCodeHost), host, git, out)
+	excluded, err := branvil.RestoreWithLimits(ctx, filepath.Join(from, backupCodeHost), host, git, out, migration.member.CPUs, migration.member.MemoryMiB)
 	if err != nil {
 		return nil, err
 	}

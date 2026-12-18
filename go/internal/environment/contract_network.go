@@ -120,13 +120,11 @@ func ReadNetwork(configDir, templates string, readOnly bool, resolvers func() []
 		return refused("not_a_mapping", "where", path)
 	}
 	for key := range declared {
-		if !slices.Contains([]string{"image", "resources", "network", "dns"}, key) {
+		if !slices.Contains([]string{"image", "network", "dns"}, key) {
 			return refused("invalid_field")
 		}
 	}
-	if _, err := config.ReadResources(configDir, templates); err != nil {
-		return vm.Network{}, view, err
-	}
+
 	if _, err := config.ReadBaseImage(configDir, templates); err != nil {
 		return vm.Network{}, view, err
 	}

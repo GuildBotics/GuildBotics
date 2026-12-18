@@ -3,11 +3,10 @@ package environment
 // DeviceView is the device's preflight as the screens and the CLI show it.
 type DeviceView struct {
 	// Platform is the device's operating system: macos, linux or windows.
-	Platform  string         `json:"platform"`
-	Runtime   RuntimeView    `json:"runtime"`
-	Resources *ResourcesView `json:"resources"`
-	Snapshot  SnapshotView   `json:"snapshot"`
-	Image     ImageView      `json:"image"`
+	Platform string       `json:"platform"`
+	Runtime  RuntimeView  `json:"runtime"`
+	Snapshot SnapshotView `json:"snapshot"`
+	Image    ImageView    `json:"image"`
 	// Network is the declared network, null when it cannot be read.
 	Network *DeclaredNetwork `json:"network"`
 	DNS     DNSView          `json:"dns"`
@@ -25,12 +24,6 @@ type RuntimeView struct {
 	Reason    string `json:"reason"`
 	Version   string `json:"version"`
 	Home      string `json:"home"`
-}
-
-// ResourcesView are what each microVM boots with.
-type ResourcesView struct {
-	MemoryMiB uint32 `json:"memory_mib"`
-	CPUs      uint8  `json:"cpus"`
 }
 
 // SnapshotView is the workspace's snapshot for the declaration.

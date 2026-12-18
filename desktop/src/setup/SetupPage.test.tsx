@@ -130,17 +130,20 @@ describe("SetupPage", () => {
     answerOnce(paths.saveIntelligences, refusal(error));
     renderSetupPage("/setup?section=environment");
 
-    const memory = await screen.findByRole("textbox", {
-      name: t("setup.intelligence.environment.declaration.memory"),
-    });
-    await user.clear(memory);
-    await user.type(memory, "8192");
+    const dns = t("setup.intelligence.environment.declaration.nameserversList");
+    await user.click(
+      await screen.findByRole("combobox", {
+        name: t("setup.intelligence.environment.declaration.nameservers"),
+      }),
+    );
+    await user.click(await screen.findByRole("option", { name: dns }));
+    await user.type(await screen.findByRole("combobox", { name: dns }), "192.0.2.53{Enter}");
     const save = screen.getByRole("button", { name: t("setup.save.action") });
     await user.click(save);
     const header = within(save.closest(".setting-editor-header") as HTMLElement);
     expect(await header.findByRole("alert")).toHaveTextContent(t(message));
     expect(header.queryByText(error.message)).not.toBeInTheDocument();
-    expect(memory).toHaveValue("8192");
+    expect(screen.getByText("192.0.2.53")).toBeVisible();
   });
 
   it("shows on each provider why its key was refused until a call succeeds", async () => {
@@ -199,18 +202,21 @@ describe("SetupPage", () => {
     );
     renderSetupPage("/setup?section=environment");
 
-    const memory = await screen.findByRole("textbox", {
-      name: t("setup.intelligence.environment.declaration.memory"),
-    });
-    await user.clear(memory);
-    await fill(user, memory, "8192");
+    const dns = t("setup.intelligence.environment.declaration.nameserversList");
+    await user.click(
+      await screen.findByRole("combobox", {
+        name: t("setup.intelligence.environment.declaration.nameservers"),
+      }),
+    );
+    await user.click(await screen.findByRole("option", { name: dns }));
+    await user.type(await screen.findByRole("combobox", { name: dns }), "192.0.2.53{Enter}");
     await saveSection(user);
 
     await waitFor(() => expect(requests(paths.saveIntelligences)).toHaveLength(1));
     const body = writes<IntelligenceConfigUpdateRequest>(paths.saveIntelligences)[0];
     expect(body).toMatchObject({
       expected_revisions: { "intelligences/agent_environment.yml": "env-1" },
-      agent_environment: { resources: { memory_mib: 8192, cpus: 2 } },
+      agent_environment: { dns: { nameservers: ["192.0.2.53"] } },
     });
     expect(body).not.toHaveProperty("model_mapping");
     expect(body).not.toHaveProperty("cli_agent_mapping");

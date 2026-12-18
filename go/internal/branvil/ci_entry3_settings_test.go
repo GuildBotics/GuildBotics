@@ -24,7 +24,7 @@ import (
 // repositories, and image operations refuse what is not an image reference
 // or a regular file.
 
-const settingsLimits = `{"max_cpus": 8, "max_memory_mib": 8192, "work_quota_mib": 32768, "max_timeout_secs": 5400, "cache_max_mib": 4096, "max_jobs": 3, "memory_reserve_percent": 15, "cpu_multiplier_percent": 125}`
+const settingsLimits = `{"max_cpus": 8, "max_memory_mib": 8192, "work_quota_mib": 32768, "max_timeout_secs": 5400, "cache_max_mib": 4096, "max_jobs": 3, "memory_reserve_percent": 15, "max_member_runs":2,"member_cpus":3,"member_memory_mib":6144}`
 
 // imagePipeline is the pipeline of one job, test, in RunnerImage.
 const imagePipeline = "[[jobs]]\nname = \"test\"\nimage = \"" + branviltest.RunnerImage + "\"\ncommands = [\"true\"]\n"
@@ -127,7 +127,7 @@ func TestTheOwnerChangesTheRunnerAndLimitsAndTheySurviveARestart(t *testing.T) {
 	if state := branviltest.RunnerRow(t, v, "hub-runner").S("ci_state"); state != "disabled" {
 		t.Errorf("hub-runner: %s", state)
 	}
-	if !branviltest.Same(v.At("limits"), `{"max_cpus": 4, "max_memory_mib": 4096, "work_quota_mib": 16384, "max_timeout_secs": 3600, "cache_max_mib": 16384, "max_jobs": 1, "memory_reserve_percent": 10, "cpu_multiplier_percent": 0}`) {
+	if !branviltest.Same(v.At("limits"), `{"max_cpus": 4, "max_memory_mib": 4096, "work_quota_mib": 16384, "max_timeout_secs": 3600, "cache_max_mib": 16384, "max_jobs": 1, "memory_reserve_percent": 10, "max_member_runs":1,"member_cpus":2,"member_memory_mib":4096}`) {
 		t.Errorf("limits %v", v.At("limits"))
 	}
 	if !branviltest.Same(v.At("repositories"), `[{"path": "acme/demo", "ci_network": false}]`) {
@@ -148,24 +148,27 @@ func TestTheOwnerChangesTheRunnerAndLimitsAndTheySurviveARestart(t *testing.T) {
 		t.Errorf("config.toml:\n%s", text)
 	}
 
-	limits := object(t, `{"max_cpus": 8, "max_memory_mib": 8192, "work_quota_mib": 32768, "max_timeout_secs": 5400, "cache_max_mib": 4096, "max_jobs": 2, "memory_reserve_percent": 15, "cpu_multiplier_percent": 125}`)
+	limits := object(t, `{"max_cpus": 8, "max_memory_mib": 8192, "work_quota_mib": 32768, "max_timeout_secs": 5400, "cache_max_mib": 4096, "max_jobs": 2, "memory_reserve_percent": 15, "max_member_runs":2,"member_cpus":2,"member_memory_mib":4096}`)
 	limitsText, _ := json.Marshal(limits)
 	v = w.Want(http.StatusOK, "PUT", "/admin/ci/limits", w.Owner, limits)
 	if !branviltest.Same(v.At("limits"), string(limitsText)) {
 		t.Errorf("limits %v", v.At("limits"))
 	}
-	for _, bad := range []string{
-		`{"max_cpus": 0, "max_memory_mib": 8192, "work_quota_mib": 32768, "max_timeout_secs": 5400, "cache_max_mib": 4096, "max_jobs": 2}`,
-		`{"max_cpus": 8, "max_memory_mib": 64, "work_quota_mib": 32768, "max_timeout_secs": 5400, "cache_max_mib": 4096, "max_jobs": 2}`,
-		`{"max_cpus": 8, "max_memory_mib": 8192, "work_quota_mib": 512, "max_timeout_secs": 5400, "cache_max_mib": 4096, "max_jobs": 2}`,
-		`{"max_cpus": 8, "max_memory_mib": 8192, "work_quota_mib": 32768, "max_timeout_secs": 0, "cache_max_mib": 4096, "max_jobs": 2}`,
-		`{"max_cpus": 8, "max_memory_mib": 8192, "work_quota_mib": 32768, "max_timeout_secs": 5400, "cache_max_mib": 4096, "max_jobs": 0}`,
-		`{"max_cpus": 8, "max_memory_mib": 8192, "work_quota_mib": 32768, "max_timeout_secs": 5400, "cache_max_mib": 4096}`,
-		`{"max_cpus": 8, "max_memory_mib": 8192, "max_timeout_secs": 5400, "cache_max_mib": 4096, "max_jobs": 2}`,
-		`{"max_cpus": 8}`,
+	for field, value := range map[string]any{
+		"max_cpus": 0, "max_memory_mib": 64, "work_quota_mib": 512, "max_timeout_secs": 0, "max_jobs": 0,
+		"max_member_runs": 0, "member_cpus": 0, "member_memory_mib": 0,
 	} {
-		if status, v := w.Put("/admin/ci/limits", w.Owner, object(t, bad)); status != http.StatusBadRequest {
-			t.Errorf("%s: %d %v", bad, status, v)
+		bad := object(t, string(limitsText))
+		bad[field] = value
+		if status, v := w.Put("/admin/ci/limits", w.Owner, bad); status != http.StatusBadRequest {
+			t.Errorf("%s: %d %v", field, status, v)
+		}
+	}
+	for _, field := range []string{"max_jobs", "work_quota_mib", "max_member_runs", "member_cpus", "member_memory_mib"} {
+		bad := object(t, string(limitsText))
+		delete(bad, field)
+		if status, v := w.Put("/admin/ci/limits", w.Owner, bad); status != http.StatusBadRequest {
+			t.Errorf("missing %s: %d %v", field, status, v)
 		}
 	}
 
@@ -450,7 +453,7 @@ func TestJobDetailsKeepTheClaimAndTheOtherRunnersShortfall(t *testing.T) {
 	if job.S("runner") != "large" || !branviltest.Same(job.At("runner_claim"), `{
 		"machine": {"logical_cpus": 8, "total_memory_mib": 10000, "available_memory_mib": 8000, "commit_available_mib": null},
 		"memory_samples": 0,
-		"budget": {"memory_reserve_mib": 1000, "remaining_cpus": 4, "remaining_memory_mib": 2904, "remaining_commit_mib": null}}`) {
+		"budget": {"memory_reserve_mib": 1000, "remaining_cpus": 0, "remaining_memory_mib": 2904, "remaining_commit_mib": null}}`) {
 		t.Errorf("job %v", job)
 	}
 	deferrals, _ := job.At("runner_deferrals").V.(map[string]any)

@@ -244,21 +244,7 @@ export function AgentEnvironmentCard({ focusElement }: { focusElement?: string }
                   </Stack>
                 </Table.Td>
               </Table.Tr>
-              <Table.Tr>
-                <Table.Th scope="row" style={narrow}>
-                  {t("setup.intelligence.environment.resources")}
-                </Table.Th>
-                <Table.Td>
-                  <Text size="sm">
-                    {data.resources
-                      ? t("setup.intelligence.environment.resourceValues", {
-                          memory: data.resources.memory_mib,
-                          cpus: data.resources.cpus,
-                        })
-                      : t("setup.intelligence.environment.resourcesUnavailable")}
-                  </Text>
-                </Table.Td>
-              </Table.Tr>
+
               <Table.Tr>
                 <Table.Th scope="row" style={narrow}>
                   {t("setup.intelligence.environment.network")}

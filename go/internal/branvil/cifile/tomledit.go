@@ -6,7 +6,9 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/pelletier/go-toml/v2"
 	"github.com/pelletier/go-toml/v2/unstable"
+	"maps"
 )
 
 // A TOML document edited in place: values are set and keys removed by
@@ -322,4 +324,59 @@ func quoteKey(key string) string {
 	}
 	b.WriteByte('"')
 	return b.String()
+}
+
+// SplitRunnerLimits upgrades only tables with independent limits. Switch-only
+// runners continue to inherit the executor, including its new member limits.
+func SplitRunnerLimits(text []byte, cpus uint8, memory uint32) ([]byte, error) {
+	var cfg struct {
+		CI struct {
+			Executor map[string]any
+			Runners  map[string]map[string]any `toml:"runner_limits"`
+		}
+	}
+	if err := toml.Unmarshal(text, &cfg); err != nil {
+		return nil, err
+	}
+	doc, err := parseTOML(text)
+	if err != nil {
+		return nil, err
+	}
+	update := func(path []string, fields map[string]any) error {
+		table, err := doc.table(path)
+		if err != nil {
+			return err
+		}
+		if err := table.remove("cpu_multiplier_percent"); err != nil {
+			return err
+		}
+		if table.has("max_member_runs") {
+			return nil
+		}
+		jobs, ok := fields["max_jobs"]
+		if !ok {
+			jobs = 1
+		}
+		if err := table.set("max_member_runs", jobs); err != nil {
+			return err
+		}
+		if err := table.set("member_cpus", cpus); err != nil {
+			return err
+		}
+		return table.set("member_memory_mib", memory)
+	}
+	if cfg.CI.Executor != nil || cpus != 2 || memory != 4096 {
+		if err := update([]string{"ci", "executor"}, cfg.CI.Executor); err != nil {
+			return nil, err
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(cfg.CI.Runners)) {
+		fields := cfg.CI.Runners[name]
+		if _, ok := fields["max_jobs"]; ok {
+			if err := update([]string{"ci", "runner_limits", name}, fields); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return doc.text, nil
 }

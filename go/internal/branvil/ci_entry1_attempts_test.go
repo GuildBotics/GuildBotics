@@ -85,7 +85,7 @@ func checkRetryRouting(t *testing.T, main bool) {
 func TestAJobsAttemptsListEveryTryOfThatJobOnTheCommit(t *testing.T) {
 	t.Parallel()
 	w := newCIWorld(t)
-	first := branviltest.NewRunner(w.World, "runner1")
+	first := branviltest.NewParallelRunner(w.World, "runner1")
 	second := branviltest.NewRunner(w.World, "runner2")
 	noClaim(t, second, "runner2 before any work")
 	w.PushChange("feature", ".guildbotics-ci.toml", branviltest.Pipeline("test", "lint"))

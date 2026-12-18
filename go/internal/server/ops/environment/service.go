@@ -146,10 +146,7 @@ func (s *Service) BuildSnapshot(ctx context.Context, workspace string, force boo
 	}
 	configDir := filepath.Join(workspace, ".guildbotics", "config")
 	templates := filepath.Join(s.Package, "templates")
-	resources, err := config.ReadResources(configDir, templates)
-	if err != nil {
-		return "", false, err
-	}
+	resources := config.DefaultResources()
 	recipe, err := env.LoadRecipe(templates)
 	if err != nil {
 		return "", false, err

@@ -237,13 +237,13 @@ func TestDeviceDNSProblemIsRenderedEvenWhenRuntimeHealthTakesPrecedence(t *testi
 	}
 }
 
-func TestStandInRuntimeHoldsAReadySnapshotWithTheDeclaredResources(t *testing.T) {
+func TestStandInRuntimeHoldsAReadySnapshotWithDefaultResources(t *testing.T) {
 	t.Parallel()
 	host, workspace := deviceFixture(t)
-	put(t, workspace, declarationFile, "resources: {memory_mib: 2048, cpus: 1}\ndns: {nameservers: [1.1.1.1]}")
+	put(t, workspace, declarationFile, "dns: {nameservers: [1.1.1.1]}")
 	device := readDevice(t, host, workspace, Machine{StandIn: true})
 	view := device.View("en")
-	if device.Refusal != nil || device.Snapshot == "" || device.Resources.MemoryMiB != 2048 || device.Resources.CPUs != 1 {
+	if device.Refusal != nil || device.Snapshot == "" || device.Resources.MemoryMiB != 4096 || device.Resources.CPUs != 2 {
 		t.Errorf("%+v", device)
 	}
 	if view.Snapshot.State != "ready" || view.Snapshot.Name != defaultSnapshot(t, host) || view.ProblemSetting != "" {

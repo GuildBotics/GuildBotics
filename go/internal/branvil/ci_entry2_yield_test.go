@@ -44,7 +44,7 @@ func requestChanges(w *bt.World, path, head, body string) {
 
 func authorYieldsOnlyDeferredRunningChecks(t *testing.T, reason string) {
 	w := bt.NewWorld(t, nil)
-	runner := bt.NewRunner(w, "yield-runner")
+	runner := bt.NewParallelRunner(w, "yield-runner")
 	pipeline := bt.Pipeline("test", "lint", "wait")
 	if reason == "failure" {
 		pipeline = bt.RequiredPipeline("test", "lint", "wait")

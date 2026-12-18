@@ -323,6 +323,10 @@ func checksums(root, ignore string) ([]backupFile, error) {
 // with the restored store and repositories. It answers the upstream
 // credentials the backup left out.
 func Restore(ctx context.Context, from, dataDir, gitPath string, out io.Writer) ([]BackupAccount, error) {
+	return RestoreWithLimits(ctx, from, dataDir, gitPath, out, 2, 4096)
+}
+
+func RestoreWithLimits(ctx context.Context, from, dataDir, gitPath string, out io.Writer, cpus uint8, memory uint32) ([]BackupAccount, error) {
 	root, err := os.OpenRoot(from)
 	if err != nil {
 		return nil, err
@@ -361,6 +365,9 @@ func Restore(ctx context.Context, from, dataDir, gitPath string, out io.Writer) 
 	}
 	bundles, err := restoreFiles(root, stage, &m)
 	if err != nil {
+		return nil, err
+	}
+	if err := UpgradeRunnerLimits(stage, cpus, memory); err != nil {
 		return nil, err
 	}
 	if m.SchemaVersion == store.RedbSchemaVersion {

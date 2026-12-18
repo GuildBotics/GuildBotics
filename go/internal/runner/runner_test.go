@@ -72,7 +72,7 @@ func TestAClaimCarriesTheHubsLimitsBesideTheAttempt(t *testing.T) {
 		`"timeout_secs":null,"tmpfs_mib":null,"ram_workspace":null,"artifacts":[],"cache":null},` +
 		`"verified_sha":null,"cache_write":true,"network":false,"queued_secs":3,"reuse":null`
 	const limits = `"limits":{"max_cpus":3,"max_memory_mib":4096,"work_quota_mib":2048,"max_timeout_secs":900,` +
-		`"cache_max_mib":512,"max_jobs":2,"memory_reserve_percent":10,"cpu_multiplier_percent":100},` +
+		`"cache_max_mib":512,"max_jobs":2,"memory_reserve_percent":10,"max_member_runs":2,"member_cpus":2,"member_memory_mib":4096},` +
 		`"artifacts_max_mib":64,`
 	for _, c := range []struct {
 		body   string

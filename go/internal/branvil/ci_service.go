@@ -96,10 +96,6 @@ func (s *runnerSeen) markAbsent(log *slog.Logger, absent time.Duration) {
 	}
 }
 
-func acceptsWork(report *ci.RunnerReport, limits ci.JobLimits, memberUsage ci.Usage) bool {
-	return report.Accept && report.CanRun() && max(report.RunningJobs, memberUsage.Slots) < uint64(limits.MaxJobs)
-}
-
 // ciService is the CI's state beside the App.
 type ciService struct {
 	config   ci.Config

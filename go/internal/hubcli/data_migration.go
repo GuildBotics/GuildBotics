@@ -22,14 +22,25 @@ import (
 const workspaceProject = ".guildbotics/config/team/project.yml"
 
 type workspaceMigration struct {
-	files    []string
-	roots    map[string]string
-	projects map[string]map[string]any
+	declarations map[string]map[string]any
+	member       config.Resources
+	files        []string
+	roots        map[string]string
+	projects     map[string]map[string]any
 }
 
 func planWorkspaceMigration(records dataRoots) (workspaceMigration, error) {
-	migration := workspaceMigration{files: records.Files, roots: map[string]string{}, projects: map[string]map[string]any{}}
+	migration := workspaceMigration{declarations: map[string]map[string]any{}, files: records.Files, roots: map[string]string{}, projects: map[string]map[string]any{}}
 	for index, root := range records.Files[1:] {
+		declaration, resources, err := legacyDeclaration(root)
+		if err != nil {
+			return migration, err
+		}
+		if declaration != nil {
+			migration.declarations[root] = declaration
+		}
+		migration.member.CPUs = max(migration.member.CPUs, resources.CPUs)
+		migration.member.MemoryMiB = max(migration.member.MemoryMiB, resources.MemoryMiB)
 		location := records.Locations[index+1]
 		file := filepath.Join(root, workspaceProject)
 		data, found, err := base.ReadHostFileIfPresent(file)
@@ -84,6 +95,9 @@ func planWorkspaceMigration(records dataRoots) (workspaceMigration, error) {
 		}
 		migration.projects[root] = project
 	}
+	if migration.member.CPUs == 0 {
+		migration.member = config.DefaultResources()
+	}
 	return migration, nil
 }
 
@@ -101,6 +115,14 @@ func (m workspaceMigration) apply() error {
 	for _, root := range m.files[1:] {
 		writes := base.NewSharedWrites(m.files[0], root)
 		if err := writes.Transaction(func(writer *base.Writer) error {
+			if declaration, ok := m.declarations[root]; ok {
+				if err := writer.WriteJSON(filepath.Join(root, ".guildbotics/config", config.AgentEnvironmentPath), declaration); err != nil {
+					return err
+				}
+				if err := writer.WriteJSON(filepath.Join(root, ".guildbotics/state/schema.json"), map[string]any{"schema_version": base.SharedRecordSchemaVersion}); err != nil {
+					return err
+				}
+			}
 			store := observability.OpenRunStore(root)
 			if err := store.DiscardIndex(writer); err != nil {
 				return err
@@ -292,4 +314,23 @@ func upgradeIdentity(root string, device config.DeviceKey) error {
 		}
 		return nil
 	})
+}
+
+func legacyDeclaration(root string) (map[string]any, config.Resources, error) {
+	path := filepath.Join(root, ".guildbotics/config", config.AgentEnvironmentPath)
+	raw, found, err := base.ReadHostFileIfPresent(path)
+	if err != nil || !found {
+		return nil, config.DefaultResources(), err
+	}
+	value, err := config.ParseYAML(string(raw))
+	if err != nil {
+		return nil, config.Resources{}, err
+	}
+	fields, _ := value.(map[string]any)
+	if _, ok := fields["resources"]; !ok {
+		return nil, config.DefaultResources(), nil
+	}
+	resources, err := config.LegacyResources(path, fields)
+	delete(fields, "resources")
+	return fields, resources, err
 }

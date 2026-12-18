@@ -98,7 +98,12 @@ func (r *Runner) Serve(ctx context.Context, current executor.Executor) error {
 	if err := r.cache.RemoveEarlierForms(); err != nil {
 		r.Log.Warn("removing cache entries of an earlier form failed: " + err.Error())
 	}
-	ended := make(chan error)
+	type completion struct {
+		err    error
+		member bool
+	}
+	ended := make(chan completion)
+	members := 0
 	running := 0
 	synced := make(chan error)
 	syncCtx, stopSync := context.WithCancel(ctx)
@@ -134,7 +139,7 @@ claiming:
 				syncing = true
 				go func() { synced <- current.Synchronize(syncCtx, r.API.SyncImages) }()
 			}
-			return r.claim(ctx, current, !versionChanged, *hub.MaxJobs, running)
+			return r.claim(ctx, current, !versionChanged, *hub.MaxJobs, running-members)
 		}()
 		if ctx.Err() != nil {
 			break
@@ -162,21 +167,26 @@ claiming:
 				r.MemberRuns.Retain(*keep)
 			}
 			running++
-			go func() { ended <- r.run(ctx, current, claimed.health, claimed.attempt) }()
+			go func() { ended <- completion{err: r.run(ctx, current, claimed.health, claimed.attempt)} }()
 			continue
 		default:
 			if r.MemberRuns != nil {
 				r.MemberRuns.Retain(claimed.member.Keep)
 				if member := claimed.member.Claim; member != nil {
 					running++
-					go func() { ended <- r.MemberRuns.Run(ctx, r.API, *member) }()
+					members++
+					go func() { ended <- completion{r.MemberRuns.Run(ctx, r.API, *member), true} }()
 					continue
 				}
 			}
 			backoff = 1
 		}
 		select {
-		case err := <-ended:
+		case done := <-ended:
+			err := done.err
+			if done.member {
+				members--
+			}
 			running--
 			if errors.Is(err, ErrUnauthorized) {
 				result = ErrUnauthorized

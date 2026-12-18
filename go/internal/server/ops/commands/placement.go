@@ -5,6 +5,7 @@ import (
 	"log/slog"
 
 	"guildbotics/go/internal/base"
+	"guildbotics/go/internal/config"
 	"guildbotics/go/internal/environment"
 )
 
@@ -34,6 +35,7 @@ const HubRunner = "hub-runner"
 // runner and slot of the checkout it works in (Slot "" when it keeps none
 // of a runner's), and its reservation, which Release gives back.
 type Placed struct {
+	Resources    config.Resources
 	Guest        environment.Guest
 	Runner, Slot string
 	KeepCheckout bool

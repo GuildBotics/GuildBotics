@@ -36,10 +36,6 @@ func (r resources) minus(o resources) resources {
 	return resources{saturatingSub(r.cpus, o.cpus), saturatingSub(r.memory, o.memory)}
 }
 
-func (r resources) plus(o resources) resources {
-	return resources{saturatingAdd(r.cpus, o.cpus), saturatingAdd(r.memory, o.memory)}
-}
-
 func saturatingSub(a, b uint64) uint64 {
 	if a < b {
 		return 0
@@ -980,9 +976,7 @@ func (c *ClaimRunner) ramCapable(a *Attempt) bool {
 		!ram.MemoryCapacityAllows(a.Job.TmpfsMiB, c.Limits.MaxMemoryMiB, c.Limits, machine.TotalMemoryMiB) {
 		return false
 	}
-	if total, _ := capacity(machine, c.Limits, nil, ci.Usage{}); total.cpus < uint64(c.Limits.MaxCPUs) {
-		return false
-	}
+
 	i := slices.IndexFunc(c.Images, func(image ci.Image) bool { return image.Supports(a.Job.Image) })
 	return i >= 0 && !slices.Contains(c.RAMUnsupportedImages, c.Images[i].Digest) && c.ramCacheAvailable(a)
 }
@@ -995,17 +989,18 @@ func (c *ClaimRunner) budget(running []Attempt) *budget {
 	if !c.HasFreeSlot {
 		return nil
 	}
-	if c.Machine == nil {
-		return &budget{}
-	}
+
 	var mine []*Attempt
 	for i := range running {
 		if runsOn(&running[i], c.Name) {
 			mine = append(mine, &running[i])
 		}
 	}
-	if uint64(len(mine))+c.MemberUsage.Slots >= uint64(c.Limits.MaxJobs) {
+	if uint64(len(mine)) >= uint64(c.Limits.MaxJobs) {
 		return nil
+	}
+	if c.Machine == nil {
+		return &budget{}
 	}
 	b := &budget{physical: true}
 	b.total, b.free = capacity(c.Machine, c.Limits, mine, c.MemberUsage)
@@ -1062,33 +1057,6 @@ func ReadClaimQueue(r *store.Reader) (*ClaimQueue, error) {
 	}
 	ordered, err := ScheduledJobs(r, false)
 	return &ClaimQueue{running, ordered}, err
-}
-
-// UsageByRunner is what the attempts runner name runs hold.
-func (q *ClaimQueue) UsageByRunner(name string) ci.Usage {
-	var usage ci.Usage
-	for i := range q.active {
-		a := &q.active[i]
-		if !runsOn(a, name) {
-			continue
-		}
-		var held resources
-		if a.Allocation != nil {
-			held = a.Allocation.resources()
-		}
-		usage = usage.Plus(ci.Usage{Slots: 1, CPUs: held.cpus, MemoryMiB: held.memory})
-	}
-	return usage
-}
-
-// NextJob is the attempt runner would claim now; alternatives are the
-// other runners that could take work, read only when a choice needs them.
-func (q *ClaimQueue) NextJob(r *store.Reader, runner *ClaimRunner, now string, alternatives func() ([]ClaimRunner, error)) (*Attempt, error) {
-	choice, _, err := q.selectFor(r, runner, now, alternatives)
-	if err != nil || choice == nil {
-		return nil, err
-	}
-	return &q.ordered[choice.index].Attempt, nil
 }
 
 func (q *ClaimQueue) selectFor(r *store.Reader, runner *ClaimRunner, now string, alternatives func() ([]ClaimRunner, error)) (*claimChoice, []claimWait, error) {
@@ -1310,7 +1278,7 @@ func (s *claimScan) choices(r *store.Reader, runner *ClaimRunner) ([]claimChoice
 			MemoryShortfallMiB: short.memory, CommitShortfallMiB: commitShortfall}})
 		need := est.allocation.resources()
 		if beforeChoice && reserve == (resources{}) && b.physical && need.minus(b.total) == (resources{}) {
-			reserve = need
+			reserve = resources{memory: need.memory}
 			ramMemory = runner.ramMemory(b, reserve)
 		}
 	}
@@ -1420,11 +1388,11 @@ func alternativeCanRun(r *store.Reader, a *Attempt, alternatives []*ClaimRunner,
 func capacity(machine *ci.Machine, limits ci.JobLimits, running []*Attempt, memberUsage ci.Usage) (resources, resources) {
 	offered := ci.Capacity(machine, limits)
 	reserve := limits.MemoryReserveMiB(machine.TotalMemoryMiB)
-	total := resources{offered.CPUs, offered.MemoryMiB}
-	used := resources{memberUsage.CPUs, memberUsage.MemoryMiB}
+	total := resources{uint64(limits.MaxCPUs) * uint64(limits.MaxJobs), offered.MemoryMiB}
+	used := resources{uint64(len(running)) * uint64(limits.MaxCPUs), memberUsage.MemoryMiB}
 	for _, a := range running {
 		if a.Allocation != nil {
-			used = used.plus(a.Allocation.resources())
+			used.memory = saturatingAdd(used.memory, a.Allocation.ReservedMemoryMiB)
 		}
 	}
 	free := total.minus(used)

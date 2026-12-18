@@ -347,7 +347,7 @@ func (e cliEntry) environmentStatus(view environment.DeviceView, rows []map[stri
 			return out
 		}
 		return printJSON(e.stdout, map[string]any{"refusal": view.Problem, "setting": view.ProblemSetting, "warning": view.Warning,
-			"runtime": view.Runtime, "resources": view.Resources, "network": view.Network, "dns": view.DNS, "tools": rows,
+			"runtime": view.Runtime, "network": view.Network, "dns": view.DNS, "tools": rows,
 			"snapshot": project(view.Snapshot, "state", "name", "path", "detail", "next_retry_at"),
 			"image":    project(view.Image, "reference", "architecture", "digest", "digests", "present", "held", "problem", "warning")}, true)
 	}
@@ -365,11 +365,6 @@ func (e cliEntry) environmentStatus(view environment.DeviceView, rows []map[stri
 	}
 	if view.Runtime.Home != "" {
 		fmt.Fprintln(w, "runtime home: "+view.Runtime.Home)
-	}
-	if view.Resources == nil {
-		fmt.Fprintln(w, "resources: unavailable")
-	} else {
-		fmt.Fprintf(w, "resources: %d MiB, %d vCPU\n", view.Resources.MemoryMiB, view.Resources.CPUs)
 	}
 	image := view.Image
 	if image.Reference == "" {

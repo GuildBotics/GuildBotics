@@ -209,7 +209,6 @@ export function mockSetupPageApi() {
         brain_mapping: [],
         agent_environment: {
           image: null,
-          resources: { memory_mib: 4096, cpus: 2 },
           network: { mode: "deny", allowed_domains: [], allow_local_network: false },
           dns: { nameservers: "host" },
         },
@@ -342,7 +341,6 @@ export function environmentStatus(
       version: "0.6.17",
       home: "/Users/me/.guildbotics/data/msb",
     },
-    resources: { memory_mib: 4096, cpus: 2 },
     snapshot: { state: "ready", name: "guildbotics-abc", detail: "", output: [] },
     image: {
       default: "node:24.22.1-bookworm",
@@ -569,7 +567,6 @@ export function teamIntelligenceConfig(
     ],
     agent_environment: {
       image: null,
-      resources: { memory_mib: 4096, cpus: 2 },
       network: { mode: "deny", allowed_domains: [], allow_local_network: false },
       dns: { nameservers: "host" },
     },

@@ -7,6 +7,7 @@ import (
 
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/base/sampling"
+	"guildbotics/go/internal/config"
 	"guildbotics/go/internal/vm"
 	"guildbotics/go/internal/wire"
 )
@@ -40,6 +41,7 @@ type Host struct {
 // what it declared, and its arguments, working directory (as the host
 // spells it) and input.
 type Command struct {
+	Resources config.Resources
 	Workspace string
 	// Config is the configuration the run reads, once: its file is in it.
 	Config      *Configuration
@@ -152,7 +154,10 @@ func Run(ctx context.Context, guest Guest, host Host, c Command, s Session, warn
 	if device.Warning != nil && warn != nil {
 		warn(device.Warning)
 	}
-	resources := device.Resources
+	resources := c.Resources
+	if resources.CPUs == 0 {
+		resources = config.DefaultResources()
+	}
 	l, err := launch(host, c, s)
 	if err != nil {
 		return wire.CommandReplyJson{}, err

@@ -24,7 +24,7 @@ propagated	go/internal/base/sharedwrites.go Writer.UpdateJSON ParseJSON x1
 component	go/internal/base/uilanguage.go <package> Unmarshal x1
 input	go/internal/branvil/agent_read.go agentReadConditions Unmarshal x5
 input	go/internal/branvil/agent_readiness.go agentJSONSize Unmarshal x1
-diagnostic	go/internal/branvil/backup.go Restore Unmarshal x1
+diagnostic	go/internal/branvil/backup.go RestoreWithLimits Unmarshal x1
 fixture	go/internal/branvil/branviltest/ci.go Runner.call Unmarshal x1
 fixture	go/internal/branvil/branviltest/ci.go SetCIConfig Unmarshal x1
 fixture	go/internal/branvil/branviltest/ci_entry3.go Same Unmarshal x1
@@ -50,6 +50,7 @@ propagated	go/internal/branvil/cifile/images.go InspectImages Unmarshal x1
 propagated	go/internal/branvil/cifile/images.go ListImages DecodeJSON x1
 propagated	go/internal/branvil/cifile/images.go manifests Unmarshal x1
 propagated	go/internal/branvil/cifile/images.go metadataJSON Unmarshal x1
+propagated	go/internal/branvil/cifile/tomledit.go SplitRunnerLimits Unmarshal x1
 propagated	go/internal/branvil/config.go ParseConfigText Decode x1
 component	go/internal/branvil/domain.go orderedJSON ParseJSON x1
 component	go/internal/branvil/domain.go orderedJSON ReadValue x1
@@ -140,6 +141,7 @@ input	go/internal/environment/host/window.go Window.authorize UnmarshalRead x1
 propagated	go/internal/environment/recipe.go LoadRecipe Unmarshal x1
 diagnostic	go/internal/environment/settle.go finishCommand wire.Read x1
 diagnostic	go/internal/hubcli/data.go archivedRoots Unmarshal x1
+propagated	go/internal/hubcli/data_migration.go legacyDeclaration ParseYAML x1
 propagated	go/internal/hubcli/data_migration.go migrateRunURLs Unmarshal x1
 propagated	go/internal/hubcli/data_migration.go planWorkspaceMigration ParseYAML x1
 fallback	go/internal/hubcli/data_migration.go rewriteRun Unmarshal x5

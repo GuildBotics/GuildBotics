@@ -800,9 +800,6 @@ export const resources = {
             runtimeUnavailable: "Unavailable",
             runtimeHelp: "Check the isolated runtime installation on this device.",
             runtimeHome: "Runtime home",
-            resources: "Resources",
-            resourceValues: "{{memory}} MiB · {{cpus}} vCPU",
-            resourcesUnavailable: "The declaration could not be read",
             snapshot: "Environment",
             snapshotName: "Snapshot name",
             nextRetry: "Next automatic build: <timestamp/>",
@@ -872,7 +869,7 @@ export const resources = {
             declaration: {
               title: "Environment declaration",
               description:
-                "The base image the environment is built from, the resources assigned at boot, where every turn may connect, and the DNS resolvers the environment uses. Shared by the workspace; only changing the image rebuilds the environment.",
+                "The base image the environment is built from, where every turn may connect, and the DNS resolvers the environment uses. Shared by the workspace; only changing the image rebuilds the environment.",
               image: "Base image",
               imageDefault: "GuildBotics default ({{reference}})",
               imageHint:
@@ -882,12 +879,6 @@ export const resources = {
               imageNotDeclaredHere:
                 "{{reference}} is declared for {{declared}} but not for {{machine}} ({{architecture}}). Pick the image loaded on {{machine}} to declare it for {{architecture}}.",
               imageDeclared: "Declared: {{digests}}",
-              memory: "Memory (MiB)",
-              memoryHint:
-                "Workspace-wide. Assigned to every turn and snapshot build. Default: 4096.",
-              cpus: "Virtual CPUs",
-              cpusHint: "Workspace-wide. Assigned to every turn and snapshot build. Default: 2.",
-              positiveInteger: "Enter a whole number greater than zero.",
               nameservers: "DNS resolvers",
               nameserversHost:
                 "The resolvers of {{machine}}, read when a turn starts (for networks that block outside DNS)",
@@ -1976,9 +1967,6 @@ export const resources = {
             runtimeUnavailable: "利用不可",
             runtimeHelp: "この端末の隔離ランタイムのインストール状態を確認してください。",
             runtimeHome: "ランタイムのホーム",
-            resources: "リソース",
-            resourceValues: "{{memory}} MiB・{{cpus}} vCPU",
-            resourcesUnavailable: "宣言を読み取れません",
             snapshot: "環境",
             snapshotName: "スナップショット名",
             nextRetry: "次の自動ビルド：<timestamp/>",
@@ -2050,7 +2038,7 @@ export const resources = {
             declaration: {
               title: "環境の宣言",
               description:
-                "環境をビルドする元になるベースイメージ、起動時に割り当てるリソース、全 turn の接続先、環境が使う DNS リゾルバです。ワークスペースで共有され、image を変えたときだけ環境が再ビルドされます。",
+                "環境をビルドする元になるベースイメージ、全 turn の接続先、環境が使う DNS リゾルバです。ワークスペースで共有され、image を変えたときだけ環境が再ビルドされます。",
               image: "ベースイメージ",
               imageDefault: "GuildBotics 既定（{{reference}}）",
               imageHint:
@@ -2060,13 +2048,6 @@ export const resources = {
               imageNotDeclaredHere:
                 "{{reference}} は {{declared}} 向けに宣言されていますが、{{machine}}（{{architecture}}）向けには未宣言です。{{machine}} に読み込み済みの image を選ぶと {{architecture}} 向けに宣言されます。",
               imageDeclared: "宣言: {{digests}}",
-              memory: "メモリ（MiB）",
-              memoryHint:
-                "ワークスペース共通です。すべての turn と snapshot build に割り当てます。既定値: 4096。",
-              cpus: "仮想 CPU 数",
-              cpusHint:
-                "ワークスペース共通です。すべての turn と snapshot build に割り当てます。既定値: 2。",
-              positiveInteger: "1 以上の整数を入力してください。",
               nameservers: "DNS リゾルバ",
               nameserversHost:
                 "{{machine}} のリゾルバ（turn 開始時に読む。外部 DNS が遮断された網向け）",

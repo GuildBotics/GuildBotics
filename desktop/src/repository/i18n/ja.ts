@@ -857,7 +857,6 @@ export const ja: Record<MessageKey, string> = {
   "ci.settings.joinCommand": "ランナーにするマシンで実行",
   "ci.settings.joinApproval":
     "ブラウザでランナーの参加を許可します。コマンドがトークンを発行し、マシンの資格情報ストアに保存します。",
-  "ci.settings.runTypes": "CI とメンバーの run",
   "ci.settings.connected": "接続中のランナー {{count}} 台",
   "ci.settings.noRunnerDetail":
     "直近 {{seconds}} 秒間、Hub に連絡したランナーがいません。待機中のジョブは開始できません。",
@@ -872,12 +871,12 @@ export const ja: Record<MessageKey, string> = {
   "ci.settings.editRunner": "{{name}} を編集",
   "ci.settings.runnerConfiguration": "{{name}} の設定",
   "ci.settings.ciSwitch": "CI",
-  "ci.settings.ciSwitchHelp": "OFF にすると、新しい試行を取らず、実行中の試行は完了まで続けます。",
+  "ci.settings.ciSwitchHelp":
+    "保存した設定は次に始まる CI ジョブから適用されます。OFF にすると、新しい試行を取らず、実行中の試行は完了まで続けます。",
   "ci.settings.ciState.draining": "停止待ち",
   "ci.settings.ciState.disabled": "CI 停止中",
   "ci.settings.machineLimits": "マシン全体",
-  "ci.settings.machineLimitsHelp":
-    "このマシンで動く CI ジョブとメンバーの run の合計に適用する上限です。",
+  "ci.settings.machineLimitsHelp": "ほかの作業のために残すメモリです。",
   "ci.settings.memberRunsSwitch": "メンバーの run",
   "ci.settings.memberRunsSwitchHelp":
     "このマシンで新しいメンバーの run を開始します。再利用できる clone がなければ、空きのあるランナーが先に受け取り、入りきらない分は Hub で動きます。無効にしても実行中の作業は続きます。",
@@ -895,9 +894,6 @@ export const ja: Record<MessageKey, string> = {
   "ci.settings.memberPreparation.reason.image_architecture":
     "このランナーの CPU 用のダイジェストが宣言されていない独自イメージがあります。ワークスペースのイメージの宣言に、この CPU のダイジェストを追加してください。",
   "ci.settings.memberPreparation.reason.snapshot": "スナップショットを準備できませんでした。",
-  "ci.settings.jobLimits": "CI のジョブ 1 本",
-  "ci.settings.jobLimitsHelp":
-    "保存した VM リソースと上限は、次に始める CI ジョブから適用されます。",
   "ci.settings.connectedRunnersDisabled": ciMessages.ja.connected_runners_disabled,
   "ci.runnersDisabled": ciMessages.ja.runners_disabled,
   "ci.settings.runners": "ランナー一覧",
@@ -935,11 +931,11 @@ export const ja: Record<MessageKey, string> = {
   "ci.settings.executor": "実行環境",
   "ci.settings.msb": "使用中の msb",
   "ci.settings.imageCache": "イメージのキャッシュ",
-  "ci.settings.limits": "ジョブのリソース",
+  "ci.settings.limits": "CI とメンバーの run",
   "ci.settings.limitsSource.default": "Hub の既定値",
   "ci.settings.limitsSource.runner": "このランナー用に保存済み",
-  "ci.settings.maxCpus": "CPU 数",
-  "ci.settings.maxMemory": "メモリ（MiB）",
+  "ci.settings.maxCpus": "1 本の CPU 数",
+  "ci.settings.maxMemory": "1 本のメモリ（MiB）",
   "ci.settings.workQuota": "作業ディレクトリの容量（MiB）",
   "ci.settings.workQuotaHelp":
     "チェックアウトとキャッシュの復元に使った領域に加えて、ジョブが書き込める容量です。",
@@ -949,7 +945,9 @@ export const ja: Record<MessageKey, string> = {
   "ci.settings.cacheMax": "キャッシュの容量（MiB）",
   "ci.settings.maxJobs": "同時実行数",
   "ci.settings.memoryReserve": "マシンのメモリの予備（%）",
-  "ci.settings.cpuMultiplier": "論理 CPU の倍率（%、0 は自動）",
+  "ci.settings.parallelRuns": "同時実行数",
+  "ci.settings.memberCpus": "1 本の CPU 数",
+  "ci.settings.memberMemory": "1 本のメモリ（MiB）",
   "ci.settings.machine": "論理 CPU {{cpus}}、メモリ {{total}} MiB、空き {{available}} MiB",
   "ci.settings.machineUnknown": "マシンの空きは不明",
   "ci.settings.resourceQueue": "空きを待つ CI ジョブ",

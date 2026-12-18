@@ -652,6 +652,7 @@ func (s *Started) run(ctx context.Context) (wire.CommandReplyJson, error) {
 		}
 		defer placed.Release()
 		guest = placed.Guest
+		c.Resources = placed.Resources
 	}
 	execution.Placed(ctx)
 	session, closeSession, err := s.commandSession(ctx, c, &resolved, placed)

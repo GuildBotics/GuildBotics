@@ -28,7 +28,7 @@ type Machine struct {
 	// Open is the runtime, or why it cannot run here.
 	Open func(ctx context.Context) (ImageStore, error)
 	// StandIn is a test's stand-in for the runtime: it is ready and holds
-	// the workspace's snapshot, so only the declared resources are read.
+	// the workspace's snapshot, so no local image is needed.
 	StandIn bool
 }
 
@@ -106,7 +106,7 @@ func platform() string {
 }
 
 // ReadDevice reads the preflight of workspace on this device: the runtime,
-// the declaration (resources, recipe, base image, network), the image the
+// the declaration (recipe, base image, network), the image the
 // runtime holds, and the snapshot. The
 // first problem is the refusal; a snapshot that is not ready keeps a
 // command from starting, but only a snapshot problem leaves it buildable.
@@ -115,7 +115,7 @@ func ReadDevice(ctx context.Context, host Host, workspace string, m Machine) *De
 	templates := filepath.Join(host.Package, "templates")
 	configDir := filepath.Join(workspace, ".guildbotics", "config")
 	if m.StandIn {
-		return standInDevice(home, configDir, templates)
+		return standInDevice(home, templates)
 	}
 	images, health := m.Open(ctx)
 	architecture := DeviceArchitecture()
@@ -129,13 +129,6 @@ func ReadDevice(ctx context.Context, host Host, workspace string, m Machine) *De
 		},
 	}
 	d.refuse(health, "runtime")
-	resources, err := config.ReadResources(configDir, templates)
-	if err != nil {
-		d.refuse(declarationError(err), "declaration")
-		return d
-	}
-	d.Resources = resources
-	d.view.Resources = &ResourcesView{MemoryMiB: resources.MemoryMiB, CPUs: resources.CPUs}
 	recipe, err := LoadRecipe(templates)
 	if err != nil {
 		dir := filepath.Join(templates, "environment")
@@ -149,7 +142,7 @@ func ReadDevice(ctx context.Context, host Host, workspace string, m Machine) *De
 		return d
 	}
 	if _, network, err := ReadNetwork(configDir, templates, false, host.resolvers()); err != nil {
-		d.view.Resources = nil
+
 		d.dnsProblem = declarationError(err)
 		d.refuse(d.dnsProblem, "declaration")
 	} else {
@@ -212,18 +205,13 @@ func (d *Device) readSnapshot(workspace, name string) {
 
 // standInDevice is the preflight over a test's stand-in runtime under home:
 // ready, with its snapshot.
-func standInDevice(home, configDir, templates string) *Device {
+func standInDevice(home, templates string) *Device {
 	recipe, err := LoadRecipe(templates)
 	if err != nil {
 		panic("a stand-in runtime reads the recipe: " + err.Error())
 	}
-	resources, err := config.ReadResources(configDir, templates)
-	if err != nil {
-		panic("a stand-in runtime reads a valid declaration: " + err.Error())
-	}
-	return &Device{
-		Resources: resources,
-		Snapshot:  filepath.Join(home, "snapshot"),
-		view:      DeviceView{Snapshot: SnapshotView{State: SnapshotReady.String(), Name: recipe.Name("")}},
+	return &Device{Resources: config.DefaultResources(),
+		Snapshot: filepath.Join(home, "snapshot"),
+		view:     DeviceView{Snapshot: SnapshotView{State: SnapshotReady.String(), Name: recipe.Name("")}},
 	}
 }

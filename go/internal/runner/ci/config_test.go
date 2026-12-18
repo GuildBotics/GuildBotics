@@ -42,6 +42,9 @@ work_quota_mib = 1024
 max_timeout_secs = 600
 cache_max_mib = 2048
 max_jobs = 2
+max_member_runs=3
+member_cpus=2
+member_memory_mib=4096
 `)
 	if err != nil {
 		t.Fatal(err)
@@ -56,11 +59,11 @@ max_jobs = 2
 		t.Fatalf("switch-only %+v", switchOnly)
 	}
 	own := loaded.CI.RunnerLimits["own.limits"]
-	want := JobLimits{MaxCPUs: 8, MaxMemoryMiB: 8192, WorkQuotaMiB: 1024, MaxTimeoutSecs: 600, CacheMaxMiB: 2048, MaxJobs: 2, MemoryReservePercent: 10}
+	want := JobLimits{MaxCPUs: 8, MaxMemoryMiB: 8192, WorkQuotaMiB: 1024, MaxTimeoutSecs: 600, CacheMaxMiB: 2048, MaxJobs: 2, MaxMemberRuns: 3, MemberCPUs: 2, MemberMemoryMiB: 4096, MemoryReservePercent: 10}
 	if own.CIEnabled == nil || !*own.CIEnabled || own.MemberRunsEnabled != nil || own.Limits == nil || *own.Limits != want {
 		t.Fatalf("own limits %+v", own)
 	}
-	if _, err := loadText(t, "[ci.runner_limits.partial]\nci_enabled = true\ncpu_multiplier_percent = 150\n"); err == nil ||
+	if _, err := loadText(t, "[ci.runner_limits.partial]\nci_enabled = true\nmember_cpus = 2\n"); err == nil ||
 		!strings.Contains(err.Error(), "missing field `max_cpus`") {
 		t.Fatalf("partial limits: %v", err)
 	}

@@ -37,10 +37,8 @@ func claimHub(h *Hub, machine ci.Machine, limits ci.JobLimits) {
 	h.FillLocalCapacity(&branvil.MemberRunCapacity{HubEnabled: true, HubMachine: &machine, Limits: limits})
 }
 
-var allocation = ci.Usage{Slots: 1, CPUs: 2, MemoryMiB: 4000}
-
 func work(id, key string) *Work {
-	return WithCheckout(id, Checkout{Key: key, Repository: "example", Subject: key, Snapshot: DefaultSnapshot("recipe")}, allocation)
+	return WithCheckout(id, Checkout{Key: key, Repository: "example", Subject: key, Snapshot: DefaultSnapshot("recipe")})
 }
 
 func machine() ci.Machine {
@@ -93,8 +91,8 @@ func capacity(limits ci.JobLimits, hubEnabled bool, remote ...remoteRunner) *bra
 			usage := ci.Capacity(runner.report.Machine, limits)
 			total = &usage
 		}
-		c.Remote = append(c.Remote, branvil.RemoteMemberCapacity{Name: runner.name, Total: total,
-			Ready: &branvil.RemoteMemberReady{Report: clone(runner.report), Limits: limits, CI: branvil.CIAdmission{Usage: runner.ci}}})
+		c.Remote = append(c.Remote, branvil.RemoteMemberCapacity{Name: runner.name, Allocation: limits.MemberAllocation(), Total: total,
+			Ready: &branvil.RemoteMemberReady{Report: clone(runner.report), Limits: limits, CI: runner.ci}})
 	}
 	return c
 }
@@ -145,102 +143,45 @@ func placedOn(t *testing.T, w *Wait) string {
 	return admission.Placement.Runner()
 }
 
-func TestLocalPlacementAndRemoteClaimUseTheSameSlotPriority(t *testing.T) {
-	ciQueued := time.Unix(10, 0)
-	older, newer := ciQueued.Add(-time.Second), ciQueued.Add(time.Second)
-	// Both kinds running requires a third slot to test which gets it.
-	for _, runner := range []string{HubRunner, "runner"} {
-		for _, row := range []struct {
-			slots              uint32
-			ciRunning, members int
-			ciWaiting          bool
-			age                time.Time
-			fits               bool
-			expected           []bool
-		}{
-			{2, 1, 0, true, newer, true, []bool{true}},
-			{2, 0, 1, true, older, true, []bool{false}},
-			{2, 0, 0, true, older, true, []bool{true, false}},
-			{2, 0, 0, true, newer, true, []bool{false}},
-			{3, 1, 1, true, older, true, []bool{true}},
-			{3, 1, 1, true, newer, true, []bool{false}},
-			{2, 0, 0, false, newer, true, []bool{true, true}},
-			{2, 0, 1, false, newer, true, []bool{true}},
-			{2, 1, 0, true, older, false, []bool{false}},
-			{1, 0, 0, true, older, true, []bool{false}},
-		} {
-			limits := defaultLimits()
-			limits.MaxJobs = row.slots
-			h := opened(t)
-			r := report(limits)
-			claim := func(c *branvil.MemberRunCapacity, r *ci.RunnerReport) bool {
-				if runner == HubRunner {
-					return h.FillLocalCapacity(c)
-				}
-				work := h.RemoteClaim(runner, r, c)
-				return work != nil && work.Work == ci.WorkMember
+func TestSeparateMemberSlots(t *testing.T) {
+	for _, runner := range []string{HubRunner, "remote"} {
+		h := opened(t)
+		limits := defaultLimits()
+		limits.MaxMemberRuns = 2
+		r := report(limits)
+		r.RunningJobs = 1
+		active := ci.Usage{Slots: 1, MemoryMiB: 1000}
+		c := capacity(limits, true)
+		c.CI = active
+		c.HubMachine = r.Machine
+		if runner != HubRunner {
+			c = capacity(limits, false, remoteRunner{runner, r, active})
+		}
+		for i := range 3 {
+			id := fmt.Sprint(i)
+			wait := h.Enqueue(work(id, id))
+			if runner == HubRunner {
+				h.FillLocalCapacity(c)
+			} else {
+				h.RemoteClaim(runner, &r, c)
 			}
-			snapshot := func(r ci.RunnerReport, admission branvil.CIAdmission) *branvil.MemberRunCapacity {
-				if runner == HubRunner {
-					c := capacity(limits, true)
-					c.HubMachine = r.Machine
-					c.CI = admission
-					return c
-				}
-				c := capacity(limits, false, remoteRunner{runner, r, admission.Usage})
-				c.Remote[0].Ready.CI = admission
-				return c
-			}
-			for n := range row.members {
-				run := h.Enqueue(work(fmt.Sprint("active-", n), fmt.Sprint("active-", n)))
-				if !claim(snapshot(r, branvil.CIAdmission{}), &r) {
-					t.Fatalf("%s: the running member was not placed", runner)
-				}
-				if got := placedOn(t, run); got != runner {
-					t.Fatalf("placed on %q", got)
-				}
-			}
-			waits := []*Wait{h.Enqueue(work("first", "first")), h.Enqueue(work("second", "second"))}
-			h.mu.Lock()
-			for _, w := range h.waiting {
-				w.queuedAt = row.age
-			}
-			h.mu.Unlock()
-			if !row.fits {
-				r.Machine.AvailableMemoryMiB = 1
-			}
-			admission := branvil.CIAdmission{Usage: ci.Usage{Slots: uint64(row.ciRunning)}}
-			if row.ciWaiting {
-				admission.QueuedAt = &ciQueued
-			}
-			c := snapshot(r, admission)
-			for i, granted := range row.expected {
-				if got := claim(c, &r); got != granted {
-					t.Fatalf("%s, slots %d, running CI %d, running members %d, expected %v", runner, row.slots, row.ciRunning, row.members, row.expected)
-				}
-				want := ""
-				if granted {
-					want = runner
-				}
-				if got := placedOn(t, waits[i]); got != want {
-					t.Fatalf("%s: placed on %q, want %q", runner, got, want)
-				}
+			if got := placedOn(t, wait); (got == runner) != (i < 2) {
+				t.Fatalf("%s run %d: %s", runner, i, got)
 			}
 		}
 	}
 }
-
 func TestHubTakesOnlyOverflowAndHubOnlyWorkWhenItPollsFirst(t *testing.T) {
 	h := opened(t)
 	remoteLimits := defaultLimits()
-	remoteLimits.MaxJobs = 1
+	remoteLimits.MaxMemberRuns = 1
 	r := report(remoteLimits)
 	candidates := capacity(remoteLimits, true, remoteRunner{"runner", r, ci.Usage{}})
-	candidates.Limits.MaxJobs = 2
+	candidates.Limits.MaxMemberRuns = 2
 
 	first := h.Enqueue(work("first", "first"))
 	overflow := h.Enqueue(work("overflow", "overflow"))
-	manual := h.Enqueue(HubOnly(allocation))
+	manual := h.Enqueue(HubOnly())
 
 	h.hubWith(candidates)
 	if got := placedOn(t, first); got != "" {
@@ -261,7 +202,7 @@ func TestHubTakesOnlyOverflowAndHubOnlyWorkWhenItPollsFirst(t *testing.T) {
 
 func TestHubOnlyWorkDoesNotWaitForOrChangeACheckout(t *testing.T) {
 	limits := defaultLimits()
-	limits.MaxJobs = 2
+	limits.MaxMemberRuns = 2
 	for _, runner := range []string{"runner", HubRunner} {
 		for _, running := range []bool{false, true} {
 			h := opened(t)
@@ -289,7 +230,7 @@ func TestHubOnlyWorkDoesNotWaitForOrChangeACheckout(t *testing.T) {
 				}
 			}
 			hubSlots := h.Usage(HubRunner).Slots
-			diagnostic := h.Enqueue(HubOnly(allocation))
+			diagnostic := h.Enqueue(HubOnly())
 
 			claimHub(h, machine(), limits)
 			admission, ok := received(diagnostic)
@@ -376,7 +317,7 @@ func TestAnIdleCheckoutOutranksAColdRunnerAndTheRunnerWinsAnIdleTie(t *testing.T
 
 func TestRemoteTiesPreferTheMostFreeSlotsThenTheFirstPoll(t *testing.T) {
 	limits := defaultLimits()
-	limits.MaxJobs = 2
+	limits.MaxMemberRuns = 2
 	busy := ci.Usage{Slots: 1}
 	for _, row := range []struct {
 		left, right ci.Usage
@@ -388,6 +329,7 @@ func TestRemoteTiesPreferTheMostFreeSlotsThenTheFirstPoll(t *testing.T) {
 		h := opened(t)
 		r := report(limits)
 		candidates := capacity(limits, false, remoteRunner{"second", r, row.right}, remoteRunner{"first", r, row.left})
+		candidates.Remote[1].Ready.Limits.MaxMemberRuns -= uint32(row.left.Slots)
 		run := h.Enqueue(work("job", "job"))
 		claim := func(runner string) ci.WorkKind { return h.RemoteClaim(runner, &r, candidates).Work }
 		first := claim("first")
@@ -583,96 +525,24 @@ func TestCustomWorkRequiresTheClaimingCPUsSnapshotAndCurrentImage(t *testing.T) 
 	}
 }
 
-func TestWorkNoEligibleMachineFitsIsRefusedWithoutBlockingTheNextRun(t *testing.T) {
-	h := opened(t)
-	limits := defaultLimits()
-	limits.CPUMultiplierPercent, limits.MemoryReservePercent = 100, 10
-	large := work("large", "large")
-	large.allocation.CPUs, large.allocation.MemoryMiB = 5, 16000
-	oversized := h.Enqueue(large)
-	// Hub-only work that only the other machine could fit.
-	hubOnly := h.Enqueue(HubOnly(ci.Usage{Slots: 1, CPUs: 6, MemoryMiB: 1000}))
-	next := h.Enqueue(work("next", "next"))
-	m := machine()
-	total := ci.Capacity(&m, limits)
-	east := total
-	east.CPUs, east.MemoryMiB = 8, 2000
-	reject := func(unknown string) {
-		places := []placeTotal{{true, HubRunner, &total}, {true, "_east_", &east}}
-		if unknown != "" {
-			places = append(places, placeTotal{false, unknown, nil})
-		}
-		h.mu.Lock()
-		defer h.mu.Unlock()
-		h.rejectUnplaceable(places)
-	}
-	refusal := func(w *Wait) string {
-		t.Helper()
-		admission, ok := received(w)
-		refusal, isRefusal := errors.AsType[*CapacityRefusal](admission.Err)
-		if !ok || !isRefusal {
-			t.Fatalf("the run must receive its refusal: %+v", admission)
-		}
-		return refusal.Render("en")
-	}
-	// A machine of unknown capacity may still fit the work, but Hub-only
-	// work counts only the Hub.
-	reject("unknown")
-	if _, ok := received(oversized); ok {
-		t.Fatal("work a machine of unknown size may fit was refused")
-	}
-	message := refusal(hubOnly)
-	hubLimit := "- `hub-runner` (4 vCPU, 14400 MiB of memory)"
-	if !strings.Contains(message, hubLimit) || strings.Contains(message, "_east_") {
-		t.Fatal(message)
-	}
-	reject("")
-	message = refusal(oversized)
-	if !strings.Contains(message, "5 vCPU and 16000 MiB") || !strings.Contains(message, hubLimit+"\n- `_east_` (8 vCPU, 2000 MiB of memory)") {
-		t.Fatal(message)
-	}
-	claimHub(h, machine(), limits)
-	if got := placedOn(t, next); got != HubRunner {
-		t.Fatalf("the next run went to %q", got)
-	}
-}
-
-func TestWaitingForFreeMemoryReservesTheFirstRunUntilCapacityChanges(t *testing.T) {
+func TestMemberMemoryWaitAndRefusal(t *testing.T) {
 	h := opened(t)
 	limits := defaultLimits()
 	m := machine()
 	m.AvailableMemoryMiB = 5000
-	first := h.Enqueue(work("first", "first"))
-	small := work("small", "small")
-	small.allocation.MemoryMiB = 1000
-	smallWait := h.Enqueue(small)
-	check := func(limits ci.JobLimits) {
-		total := ci.Capacity(&m, limits)
-		h.mu.Lock()
-		defer h.mu.Unlock()
-		h.rejectUnplaceable([]placeTotal{{true, HubRunner, &total}})
-	}
-	check(limits)
+	wait := h.Enqueue(work("first", "first"))
 	claimHub(h, m, limits)
-	if _, ok := received(first); ok {
-		t.Fatal("the first run was answered")
+	if _, ok := received(wait); ok {
+		t.Fatal("must wait for free memory")
 	}
-	if _, ok := received(smallWait); ok {
-		t.Fatal("the small run went before the first")
-	}
-
 	limits.MemoryReservePercent = 80
-	check(limits)
-	if admission, ok := received(first); !ok || !errors.As(admission.Err, new(*CapacityRefusal)) {
-		t.Fatalf("the first run must be refused: %+v", admission)
-	}
-	m.AvailableMemoryMiB = m.TotalMemoryMiB
 	claimHub(h, m, limits)
-	if got := placedOn(t, smallWait); got != HubRunner {
-		t.Fatalf("the small run went to %q", got)
+	admission, ok := received(wait)
+	refusal, isRefusal := errors.AsType[*CapacityRefusal](admission.Err)
+	if !ok || !isRefusal || !strings.Contains(refusal.Render("en"), "3200 MiB") {
+		t.Fatalf("expected memory refusal: %+v", admission)
 	}
 }
-
 func TestHubCompactsExistingRecordsAndKeepsIdleCheckoutPriority(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "placements.json")
 	saved := map[string]map[string]any{}
@@ -842,7 +712,7 @@ func TestCollectionDeletesTakenOverClonesAndPreservesLiveCheckouts(t *testing.T)
 		local := filepath.Join(root, ".guildbotics", "local")
 		member := filepath.Join(local, "member_git", "bot")
 		limits := defaultLimits()
-		limits.MaxJobs = 2
+		limits.MaxMemberRuns = 2
 
 		remoteRun := h.Enqueue(work("remote-run", "ticket"))
 		if h.claim("runner", limits) == nil {
@@ -859,7 +729,6 @@ func TestCollectionDeletesTakenOverClonesAndPreservesLiveCheckouts(t *testing.T)
 		}
 
 		warmWork := work("warm", "a-warm")
-		warmWork.allocation = ci.Usage{Slots: 1, CPUs: 1, MemoryMiB: 1000}
 		warm := h.Enqueue(warmWork)
 		claimHub(h, machine(), limits)
 		if _, ok := received(warm); !ok {
@@ -982,7 +851,7 @@ func TestAnIdleCheckoutOnlyTakesPriorityWhenItsRunnerCanFitTheRun(t *testing.T) 
 
 func TestRunnerKeepsAnUnanchoredCheckoutOnlyWhileRunning(t *testing.T) {
 	h := opened(t)
-	w := h.Enqueue(WithCheckout("one", Checkout{Key: "temporary", Snapshot: DefaultSnapshot("recipe")}, allocation))
+	w := h.Enqueue(WithCheckout("one", Checkout{Key: "temporary", Snapshot: DefaultSnapshot("recipe")}))
 	if claim := h.claim("runner", defaultLimits()); claim == nil || claim.ID != "one" {
 		t.Fatalf("claim: %v", claim)
 	}

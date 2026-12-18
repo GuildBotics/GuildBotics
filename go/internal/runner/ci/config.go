@@ -100,9 +100,9 @@ type ExecutorConfig struct {
 	// MaxJobs is the jobs run at once, each in its own microVM.
 	MaxJobs              uint32 `toml:"max_jobs"`
 	MemoryReservePercent uint32 `toml:"memory_reserve_percent"`
-	// CPUMultiplierPercent zero preserves the configured concurrency on the
-	// reported machine.
-	CPUMultiplierPercent uint32 `toml:"cpu_multiplier_percent"`
+	MaxMemberRuns        uint32 `toml:"max_member_runs"`
+	MemberCPUs           uint8  `toml:"member_cpus"`
+	MemberMemoryMiB      uint32 `toml:"member_memory_mib"`
 	// MaxTimeoutSecs is the time limit of a job that gives none, and the cap
 	// of a pipeline's `timeout_secs`.
 	MaxTimeoutSecs uint64 `toml:"max_timeout_secs"`
@@ -123,6 +123,9 @@ func DefaultExecutorConfig() ExecutorConfig {
 		MaxMemoryMiB:         4096,
 		WorkQuotaMiB:         16384,
 		MaxJobs:              1,
+		MaxMemberRuns:        1,
+		MemberCPUs:           2,
+		MemberMemoryMiB:      4096,
 		MemoryReservePercent: defaultMemoryReservePercent,
 		MaxTimeoutSecs:       3600,
 		CacheMaxMiB:          16384,
@@ -140,10 +143,12 @@ type JobLimits struct {
 	CacheMaxMiB          uint64 `json:"cache_max_mib"`
 	MaxJobs              uint32 `json:"max_jobs"`
 	MemoryReservePercent uint32 `json:"memory_reserve_percent"`
-	CPUMultiplierPercent uint32 `json:"cpu_multiplier_percent"`
+	MaxMemberRuns        uint32 `json:"max_member_runs"`
+	MemberCPUs           uint8  `json:"member_cpus"`
+	MemberMemoryMiB      uint32 `json:"member_memory_mib"`
 }
 
-// jobLimitsInput is JobLimits as read: the last two members may be missing.
+// jobLimitsInput is JobLimits as read: the memory reserve may be missing.
 type jobLimitsInput struct {
 	MaxCPUs              uint32 `json:"max_cpus"`
 	MaxMemoryMiB         uint64 `json:"max_memory_mib"`
@@ -152,11 +157,13 @@ type jobLimitsInput struct {
 	CacheMaxMiB          uint64 `json:"cache_max_mib"`
 	MaxJobs              uint32 `json:"max_jobs"`
 	MemoryReservePercent uint32 `json:"memory_reserve_percent,omitzero"`
-	CPUMultiplierPercent uint32 `json:"cpu_multiplier_percent,omitzero"`
+	MaxMemberRuns        uint32 `json:"max_member_runs"`
+	MemberCPUs           uint8  `json:"member_cpus"`
+	MemberMemoryMiB      uint32 `json:"member_memory_mib"`
 }
 
 // UnmarshalJSONFrom refuses unknown members; a missing memory reserve is
-// 10 percent and a missing CPU multiplier zero.
+// 10 percent.
 func (l *JobLimits) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 	in := jobLimitsInput{MemoryReservePercent: defaultMemoryReservePercent}
 	if err := decodeDenying(dec, &in); err != nil {
@@ -182,7 +189,9 @@ func (c *ExecutorConfig) Limits() JobLimits {
 		CacheMaxMiB:          c.CacheMaxMiB,
 		MaxJobs:              c.MaxJobs,
 		MemoryReservePercent: c.MemoryReservePercent,
-		CPUMultiplierPercent: c.CPUMultiplierPercent,
+		MaxMemberRuns:        c.MaxMemberRuns,
+		MemberCPUs:           c.MemberCPUs,
+		MemberMemoryMiB:      c.MemberMemoryMiB,
 	}
 }
 

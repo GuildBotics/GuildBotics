@@ -239,7 +239,7 @@ func declaration(data map[string]any, lang string) (map[string]any, error) {
 		return nil, declarationError(lang, key, params...)
 	}
 	for key := range data {
-		if !slices.Contains([]string{"network", "dns", "resources", "image"}, key) {
+		if !slices.Contains([]string{"network", "dns", "image"}, key) {
 			return fail("declaration.invalid_field")
 		}
 	}
@@ -272,10 +272,7 @@ func declaration(data map[string]any, lang string) (map[string]any, error) {
 		return fail("declaration.invalid", "error", err.Error())
 	}
 	declared, _ := parsed.(map[string]any)
-	resources, err := config.ParseResources(config.AgentEnvironmentPath, declared)
-	if err != nil {
-		return fail("declaration.invalid_resources")
-	}
+
 	if _, err := config.ParseBaseImage(config.AgentEnvironmentPath, declared); err != nil {
 		if problem, ok := errors.AsType[*config.DeclarationProblem](err); ok && problem.Issue != nil {
 			issue := problem.Issue
@@ -316,8 +313,7 @@ func declaration(data map[string]any, lang string) (map[string]any, error) {
 		}
 	}
 	return map[string]any{
-		"resources": map[string]any{"memory_mib": resources.MemoryMiB, "cpus": resources.CPUs},
-		"dns":       dns, "image": data["image"],
+		"dns": dns, "image": data["image"],
 		"network": map[string]any{"mode": network.Mode, "allowed_domains": emptySlice(network.AllowedDomains), "allow_local_network": network.AllowLocalNetwork},
 	}, nil
 }
