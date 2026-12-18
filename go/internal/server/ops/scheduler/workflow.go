@@ -36,10 +36,7 @@ func (m *member) ticketWork(ctx context.Context, task *branvil.Task) ticketWork 
 				return ticketWork{}
 			}
 			kind, subject, err = execution.PullWork(ctx, m.code, m.tickets, pullURL, pr.Author)
-			if errors.Is(err, execution.ErrAmbiguous) {
-				// Patrol can handle feedback on the PR without choosing a linked ticket.
-				kind, subject = "pull_request", pullURL
-			} else if err != nil {
+			if err != nil {
 				return ticketWork{}
 			}
 		}

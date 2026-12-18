@@ -82,7 +82,7 @@ func TestInstructFromMember(t *testing.T) {
 	w.PushChange("multiple", "file", "change")
 	pull := w.OpenPull("multiple", []any{map[string]any{"url": held, "closes": false}, map[string]any{"url": f.ticket("another").S("url"), "closes": false}}).S("url")
 	res := service.Execute(t.Context(), protocol.MemberRequest{Arguments: []string{"task", "instruct", "--person", patrolPerson, "--pr-url", pull, "--content-stdin"}, Stdin: original}, false, nil, nil).Result
-	if res.ExitCode == 0 || !strings.Contains(res.Stderr, pull) {
+	if got := decode(res); got["work_kind"] != "pull_request" || got["url"] != pull || got["reason"] != "patrol_busy" {
 		t.Fatal(res.Stderr, res.Stdout)
 	}
 	var run string

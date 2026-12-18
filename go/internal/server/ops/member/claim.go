@@ -2,7 +2,6 @@ package member
 
 import (
 	"crypto/rand"
-	"errors"
 	"slices"
 	"strings"
 
@@ -122,13 +121,6 @@ func (s *session) ticketClaim(tickets *branvil.Agent, url string, ownerOnly bool
 	return s.claim("ticket_mention", task.URL)
 }
 
-func workError(err error, url string) error {
-	if errors.Is(err, execution.ErrAmbiguous) {
-		return capability.Refusal("cli.member.work_ambiguous", "url", url)
-	}
-	return err
-}
-
 func (s *session) pullClaim(code *branvil.Agent, url string, ownerOnly bool) ([2]string, error) {
 	var work [2]string
 	p, err := code.PullView(s.ctx, url)
@@ -150,7 +142,7 @@ func (s *session) pullClaim(code *branvil.Agent, url string, ownerOnly bool) ([2
 	defer tickets.Close()
 	kind, subject, err := execution.PullWork(s.ctx, code, tickets, p.URL, p.Author)
 	if err != nil {
-		return work, workError(err, url)
+		return work, err
 	}
 	if !author {
 		return work, s.forward(p.Author, kind, subject, refusal)
@@ -173,7 +165,7 @@ func (s *session) branchClaim(code *branvil.Agent, repo, branch string) ([2]stri
 		return work, err
 	}
 	if len(pulls) > 1 {
-		return work, workError(execution.ErrAmbiguous, work[1])
+		return work, capability.Refusal("cli.member.work_ambiguous", "url", work[1])
 	}
 	if len(pulls) == 1 {
 		work, err = s.pullClaim(code, pulls[0], true)
@@ -209,7 +201,6 @@ func (s *session) claimWrite(a *branvil.Agent) error {
 			return err
 		}
 		s.branchWork = work
-		url = repo + "@" + head
 	case "pr update", "pr comment", "pr reaction add", "pr reply", "pr review", "pr review-comment":
 		if _, err := s.pullClaim(a, url, p.Name == "pr update"); err != nil {
 			return err
@@ -225,12 +216,15 @@ func (s *session) claimWrite(a *branvil.Agent) error {
 		defer tickets.Close()
 		ticket, err := execution.AuthorTicket(s.ctx, tickets, s.person.PersonID, urls)
 		if err != nil {
-			return workError(err, url)
+			return err
 		}
 		if ticket != "" {
 			s.authorTicket = ticket
 			return s.claim("ticket", ticket)
 		}
+	}
+	if p.Name == "pr update" && s.changesPullLinks() {
+		return s.claim("pull_request", url)
 	}
 	return nil
 }

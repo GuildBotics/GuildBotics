@@ -153,7 +153,7 @@ func (s *session) controlWork() (answer, error) {
 			owner = pr.Author
 			kind, url, err = execution.PullWork(s.ctx, code, tickets, url, owner)
 			if err != nil {
-				return answer{}, workError(err, pr.URL)
+				return answer{}, err
 			}
 		}
 	}
@@ -210,7 +210,7 @@ func (s *session) instruct() (answer, error) {
 		if strings.EqualFold(p.Author, person) {
 			kind, url, err = execution.PullWork(s.ctx, code, tickets, p.URL, person)
 			if err != nil {
-				return answer{}, workError(err, pull)
+				return answer{}, err
 			}
 		}
 	}
