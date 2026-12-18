@@ -461,3 +461,29 @@ func TestChatReportsPausedPullAuthorAndReviewWork(t *testing.T) {
 		}
 	}
 }
+
+func TestChatReservesPullBeforeDroppingTicketLinks(t *testing.T) {
+	e := newGitEntry(t)
+	inv := e.chat()
+	e.branch("change", "file", "body")
+	ticket := e.assigned("first")
+	pr := responseObject(t, e.operation(inv, "body", "pr", "create", "--repo", gitRepo, "--head", "change", "--title", "change", "--issue-url", ticket))
+	url := pr["url"].(string)
+	key := execution.Item(e.s.Workspace, "alex", "pull_request", url)
+	drop := func() protocol.MemberResult {
+		return e.operation(inv, "", "pr", "update", "--url", url, "--drop-issue-links")
+	}
+	b := e.s.Boundary
+	b.Claim("patrol", key)
+	if r := drop(); r.ExitCode == 0 {
+		t.Fatal("removed links while patrol held the pull")
+	}
+	if links, err := e.agent().LinkedTickets(t.Context(), url); err != nil || len(links) != 1 {
+		t.Fatal(links, err)
+	}
+	b.Release("patrol")
+	responseObject(t, drop())
+	if links, err := e.agent().LinkedTickets(t.Context(), url); err != nil || len(links) != 0 || !b.Owns(inv.RunID, key) {
+		t.Fatal(links, err)
+	}
+}

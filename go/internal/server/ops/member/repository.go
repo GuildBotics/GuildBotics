@@ -324,6 +324,10 @@ func (s *session) ticketUpdate() (branvil.AgentTicketUpdate, error) {
 	return update, nil
 }
 
+func (s *session) changesPullLinks() bool {
+	return len(s.command.List("issue-url")) != 0 || s.command.Flag("drop-issue-links")
+}
+
 func (s *session) pullWrite(acquire func() (*branvil.Agent, error)) (answer, error) {
 	p := s.command
 	urls := p.List("issue-url")
@@ -388,7 +392,7 @@ func (s *session) pullWrite(acquire func() (*branvil.Agent, error)) (answer, err
 		}{result.View, result.Created}, target: &result.Target}, nil
 	}
 	var patchLinks *[]branvil.LinkInput
-	if len(links) != 0 || p.Flag("drop-issue-links") {
+	if s.changesPullLinks() {
 		patchLinks = &links
 	}
 	if body == nil && title == nil && public == nil && patchLinks == nil {

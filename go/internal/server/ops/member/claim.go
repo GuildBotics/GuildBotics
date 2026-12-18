@@ -222,9 +222,9 @@ func (s *session) claimWrite(a *branvil.Agent) error {
 			s.authorTicket = ticket
 			return s.claim("ticket", ticket)
 		}
-		if p.Name == "pr update" {
-			return s.claim("pull_request", url)
-		}
+	}
+	if p.Name == "pr update" && s.changesPullLinks() {
+		return s.claim("pull_request", url)
 	}
 	return nil
 }
