@@ -8,7 +8,7 @@ import { ticketRef, type Card, type Lane, type Ticket } from "../api/types";
 import { ErrorMessage, Loading, Notice, Refusal, usePersonLabel } from "../components/common";
 import { Header } from "../../ui/Header";
 import { type Translate, useT } from "../i18n";
-import { useBoard, useCards, useMembers, usePeople, useSession } from "../query/hooks";
+import { useBoard, useCards, usePeople, useSession } from "../query/hooks";
 import { useStored } from "../../ui/storage";
 import { CardFilters } from "./board/CardFilters";
 import { ciUrlsOf, moveRefusal, type Notice as BoardNotice } from "./board/CardView";
@@ -209,14 +209,13 @@ export function RelationsView({ workspace }: { workspace: string }) {
     [cards, includeClosed, related, open, filter, expansion.parents],
   );
   const lanes = useMemo(() => boardQuery.data?.lanes ?? [], [boardQuery.data]);
-  const people = usePeople();
+  const { members, people } = usePeople();
   // Checks are loaded for the pull requests of the cards the figure shows.
   const ciUrls = useMemo(() => ciUrlsOf(cardsOf(graph.level)), [graph]);
   const refresh = () => client.invalidateQueries({ queryKey: ["board"] });
 
   // The owner's pickup orders: only the owner reads members' kinds, and decides what comes first.
   const owner = useSession().data?.me.kind === "owner";
-  const members = useMembers();
   const isAgent = useMemo(() => {
     const agents = new Set(
       (members.data?.items ?? [])
@@ -475,7 +474,7 @@ export function RelationsView({ workspace }: { workspace: string }) {
             </Button>
           </Group>
         )}
-        {owner && members.isError && <ErrorMessage error={members.error} />}
+        {members.isError && <ErrorMessage error={members.error} retry={members.refetch} />}
         {!shown ? (
           !required.isError && <Loading />
         ) : (

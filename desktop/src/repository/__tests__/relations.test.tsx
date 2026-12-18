@@ -1,3 +1,4 @@
+import { unavailable } from "./retry";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
@@ -1889,4 +1890,18 @@ it("keeps the selection when Escape closes the menu opened over the task flow on
   } finally {
     restore();
   }
+});
+
+it("retries unavailable assignees on the task flow for a non-owner", async () => {
+  const read = unavailable(MEMBERS);
+  fakeApi(
+    routes(undefined, {
+      "GET /api/v1/session": json(200, { ...SESSION, me: MEMBERS.items[1] }),
+      "GET /api/v1/members": read.reply,
+    }),
+  );
+  await shown();
+  await read.retry();
+  await userEvent.click(await screen.findByRole("combobox", { name: "Assignee" }));
+  expect(await screen.findByRole("option", { name: "Aiko" })).toBeVisible();
 });

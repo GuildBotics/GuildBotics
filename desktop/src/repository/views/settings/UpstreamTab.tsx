@@ -77,25 +77,31 @@ export function UpstreamTab({
       </Group>
       {(up || form.repository.trim()) && (
         <Stack gap="xxs">
-          <MemberSelect
-            label={t("upstream.readerChange")}
-            placeholder={t("upstream.readerChoose")}
-            members={(members.data?.items ?? []).filter((member) =>
-              member.accounts.some((account) => account.provider === form.provider),
-            )}
-            choice={{ value: PICK_AGAIN, label: t("upstream.readerPickAgain") }}
-            value={form.reader === null ? PICK_AGAIN : (form.reader ?? null)}
-            onChange={(value) => {
-              const reader = value === PICK_AGAIN ? null : (value ?? undefined);
-              onChange({
-                ...form,
-                reader:
-                  up?.reader.chosen && reader === up.reader.member && form.provider === up.provider
-                    ? undefined
-                    : reader,
-              });
-            }}
-          />
+          {members.isError ? (
+            <ErrorMessage error={members.error} retry={members.refetch} />
+          ) : (
+            <MemberSelect
+              label={t("upstream.readerChange")}
+              placeholder={t("upstream.readerChoose")}
+              members={(members.data?.items ?? []).filter((member) =>
+                member.accounts.some((account) => account.provider === form.provider),
+              )}
+              choice={{ value: PICK_AGAIN, label: t("upstream.readerPickAgain") }}
+              value={form.reader === null ? PICK_AGAIN : (form.reader ?? null)}
+              onChange={(value) => {
+                const reader = value === PICK_AGAIN ? null : (value ?? undefined);
+                onChange({
+                  ...form,
+                  reader:
+                    up?.reader.chosen &&
+                    reader === up.reader.member &&
+                    form.provider === up.provider
+                      ? undefined
+                      : reader,
+                });
+              }}
+            />
+          )}
           {up &&
             (up.reader.member ? (
               <Group gap="xxs">

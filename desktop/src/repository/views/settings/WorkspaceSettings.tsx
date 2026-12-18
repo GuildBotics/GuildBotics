@@ -450,15 +450,21 @@ function EditableRepo({ repo, tab }: { repo: Repository; tab: "basic" | "ci" }) 
             </Tabs.Panel>
             <Tabs.Panel value="ci" pt="md">
               <Stack gap="md">
-                <MemberSelect
-                  label={t("settings.responder")}
-                  description={t("settings.responderHelp")}
-                  members={(members.data?.items ?? []).filter((member) => member.kind === "agent")}
-                  choice={{ value: "", label: t("settings.responderAuto") }}
-                  value={form.ci.responder ?? ""}
-                  onChange={(value) => edit({ ci: { ...form.ci, responder: value || null } })}
-                  allowDeselect={false}
-                />
+                {members.isError ? (
+                  <ErrorMessage error={members.error} retry={members.refetch} />
+                ) : (
+                  <MemberSelect
+                    label={t("settings.responder")}
+                    description={t("settings.responderHelp")}
+                    members={(members.data?.items ?? []).filter(
+                      (member) => member.kind === "agent",
+                    )}
+                    choice={{ value: "", label: t("settings.responderAuto") }}
+                    value={form.ci.responder ?? ""}
+                    onChange={(value) => edit({ ci: { ...form.ci, responder: value || null } })}
+                    allowDeselect={false}
+                  />
+                )}
                 <Switch
                   label={t("settings.ciNetwork")}
                   description={t("settings.ciNetworkHelp")}

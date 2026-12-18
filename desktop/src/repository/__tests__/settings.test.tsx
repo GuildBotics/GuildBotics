@@ -1,7 +1,8 @@
+import { unavailable } from "./retry";
 import { en } from "../i18n/en";
 import type { Member } from "../api/types";
 import { ja } from "../i18n/ja";
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { fakeApi, json, ME, renderApp, SESSION } from "../test/fakeApi";
@@ -750,6 +751,7 @@ describe("settings", () => {
     const saved = { ...REPO, labels: ["bug", "ui"], revision: 5 };
     const fake = fakeApi({
       ...SHELL,
+      "GET /api/v1/members": page([]),
       "GET /api/v1/repos": [page([REPO]), page([saved])],
       "PATCH /api/v1/repos/acme/demo": json(200, saved),
     });
@@ -939,4 +941,53 @@ it("explains repair-ticket creation notices in both languages", () => {
     ja["notifications.help"].indexOf("webhookのURLは"),
   );
   expect(ja["notifications.help"]).not.toContain("。 ");
+});
+
+it.each(["Default responder", "Change the reading account"])(
+  "retries unavailable members for %s",
+  async (label) => {
+    const read = unavailable({
+      items: [
+        {
+          ...ME,
+          name: "ken",
+          display_name: "Ken",
+          kind: "agent",
+          accounts: [{ provider: "github", login: "x", set_at: "2026-10-16T00:00:00Z" }],
+        },
+      ],
+      next_cursor: null,
+    });
+    fakeApi({ ...SHELL, "GET /api/v1/repos": page([REPO]), "GET /api/v1/members": read.reply });
+    renderApp("/workspaces/acme/repos/demo/settings");
+    const user = userEvent.setup();
+    if (label === "Change the reading account") {
+      await user.click(await screen.findByRole("tab", { name: "Upstream" }));
+      await fill(user, screen.getByRole("textbox", { name: "Repository there" }), "octo/demo");
+    }
+    await read.retry();
+    await choose(user, label, "Ken");
+    expect(screen.getByRole("combobox", { name: label })).toHaveValue("Ken");
+  },
+);
+
+it("retries unavailable reviewers when refreshing an open member editor", async () => {
+  const ken = { ...ME, name: "ken", display_name: "Ken", kind: "agent" };
+  const read = unavailable({ items: [ME, ken], next_cursor: null });
+  fakeApi({
+    ...MEMBERS,
+    "GET /api/v1/members": [page([ken]), read.reply],
+    "GET /api/v1/members/ken/tokens": page([]),
+  });
+  const { client } = renderApp(MEMBERS_PATH);
+  const row = (await screen.findByText("Ken", { exact: true })).closest<HTMLElement>(
+    "[role=listitem]",
+  ) as HTMLElement;
+  await userEvent.click(within(row).getByRole("button", { name: "Edit" }));
+  await act(async () => {
+    await client.invalidateQueries({ queryKey: ["members"], exact: true });
+  });
+  await read.retry(row);
+  await userEvent.click(await within(row).findByRole("button", { name: /^Reviewers of Ken/ }));
+  expect(await screen.findByRole("menuitem", { name: /^owner/i })).toBeVisible();
 });

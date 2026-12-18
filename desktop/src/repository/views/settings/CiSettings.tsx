@@ -558,7 +558,7 @@ function RunnerEditor({
               {members.isPending ? (
                 <Loading />
               ) : members.isError ? (
-                <ErrorMessage error={members.error} />
+                <ErrorMessage error={members.error} retry={members.refetch} />
               ) : (
                 <TextInput
                   aria-label={t("ci.settings.displayName")}

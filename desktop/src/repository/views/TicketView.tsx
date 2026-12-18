@@ -83,7 +83,7 @@ export function TicketView({
   );
   const refresh = () => void client.invalidateQueries({ queryKey: keys.ticket(repo, ticketKey) });
   const refreshBoards = () => void client.invalidateQueries({ queryKey: ["board"] });
-  const people = usePeople();
+  const { members, people } = usePeople();
 
   const addComment = useMutation({
     mutationFn: (body: string) => api.tickets.addComment(repo, ticketKey, body),
@@ -303,12 +303,16 @@ export function TicketView({
                 <Text size="sm" fw={500}>
                   {t("ticket.assignee")}
                 </Text>
-                <AssigneePicker
-                  current={tk.assignee?.name ?? null}
-                  people={people}
-                  disabled={assignee.isPending}
-                  onChoose={assignee.mutate}
-                />
+                {members.isError ? (
+                  <ErrorMessage error={members.error} retry={members.refetch} />
+                ) : (
+                  <AssigneePicker
+                    current={tk.assignee?.name ?? null}
+                    people={people}
+                    disabled={assignee.isPending}
+                    onChoose={assignee.mutate}
+                  />
+                )}
                 {assignee.isError && <ErrorMessage error={assignee.error} />}
               </Stack>
               <Select
@@ -345,7 +349,9 @@ export function TicketView({
                     ))}
                   </Group>
                 )}
-                {repoQuery.isError && <ErrorMessage error={repoQuery.error} />}
+                {repoQuery.isError && (
+                  <ErrorMessage error={repoQuery.error} retry={repoQuery.refetch} />
+                )}
                 {updateError("add_labels") ?? updateError("remove_labels")}
               </Stack>
               <Stack gap={4}>

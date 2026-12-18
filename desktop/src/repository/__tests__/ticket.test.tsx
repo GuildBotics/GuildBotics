@@ -1,3 +1,4 @@
+import { unavailable } from "./retry";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
@@ -1196,4 +1197,23 @@ describe("attaching images", () => {
       }),
     );
   });
+});
+
+it.each(["members", "repository"])("retries unavailable %s on the ticket", async (resource) => {
+  const members = resource === "members";
+  const read = unavailable(members ? { items: [SESSION.me], next_cursor: null } : REPO);
+  fakeApi(
+    ticketRoutes({
+      [`GET ${TICKET}`]: json(200, card("1", "new")),
+      [members ? "GET /api/v1/members" : "GET /api/v1/repos/acme/demo"]: read.reply,
+    }),
+  );
+  renderApp("/workspaces/acme/repos/demo/tickets/1");
+  await read.retry();
+  if (members) {
+    await userEvent.click(await screen.findByRole("button", { name: /^Assignee:/ }));
+    expect(await screen.findByRole("menuitem", { name: /^Owner/i })).toBeVisible();
+  } else {
+    expect(await screen.findByRole("checkbox", { name: "bug" })).toBeEnabled();
+  }
 });

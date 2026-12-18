@@ -57,7 +57,7 @@ export function PullView({
   const [bodyEdit, setBodyEdit] = useState<TextSnapshot | null>(null);
   const [check, setCheck] = useState<CheckTarget | null>(openJob ? { attemptId: openJob } : null);
   const refresh = () => void client.invalidateQueries({ queryKey: keys.pull(repo, number) });
-  const people = usePeople();
+  const { members, people } = usePeople();
 
   const updateText = useMutation({
     mutationFn: ({
@@ -253,13 +253,17 @@ export function PullView({
             onOpenCheck={(c) => setCheck(drawerTarget(c))}
             reviewers={
               <>
-                <ReviewersPicker
-                  people={people}
-                  states={pr.review_states}
-                  author={pr.author}
-                  disabled={reviewer.isPending}
-                  onToggle={(name, request) => reviewer.mutate({ name, request })}
-                />
+                {members.isError ? (
+                  <ErrorMessage error={members.error} retry={members.refetch} />
+                ) : (
+                  <ReviewersPicker
+                    people={people}
+                    states={pr.review_states}
+                    author={pr.author}
+                    disabled={reviewer.isPending}
+                    onToggle={(name, request) => reviewer.mutate({ name, request })}
+                  />
+                )}
                 {reviewer.isError && <ErrorMessage error={reviewer.error} />}
               </>
             }
@@ -297,7 +301,7 @@ export function PullView({
             }
           />
         ) : repository.isError ? (
-          <ErrorMessage error={repository.error} />
+          <ErrorMessage error={repository.error} retry={repository.refetch} />
         ) : (
           <Loading />
         ))}
