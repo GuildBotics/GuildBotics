@@ -18,6 +18,7 @@ from guildbotics.guest.host_client import (
 )
 from guildbotics.guest.turn import turn_window
 from guildbotics.intelligences.agent_runtime.models import (
+    BACKGROUND_WORK,
     CONTEXT_COMPACTION,
     AgentEvent,
     AgentEventKind,
@@ -66,6 +67,8 @@ _RECORD_SECONDS = 0.5
 #: How often a turn's resumable state goes to the host while it runs, and the
 #: events that mean the session has progressed since.
 _SESSION_CHECKPOINT_SECONDS = 60.0
+#: The turn events after which the work's next run starts a new session.
+_ROTATING_EVENTS = frozenset({CONTEXT_COMPACTION, BACKGROUND_WORK})
 _CHECKPOINT_KINDS = frozenset(
     {
         AgentEventKind.ASSISTANT,
@@ -234,7 +237,11 @@ def _native_turn_input(
         )
     if _feeds_chat_thread(context):
         mode = "full" if context.rebuild_context_complete else "inspect_required"
-        return _thread_context_input(input, configured, mode=mode)
+        input = _thread_context_input(input, configured, mode=mode)
+    if context.attempt > 1 and context.continuation_input:
+        # A new session takes up an attempt after one that ended without the
+        # run's completion, which it is told along with the work.
+        return f"{context.continuation_input}\n\n{input}"
     return input
 
 
@@ -498,6 +505,7 @@ class CliAgentBrain(Brain):
             rebuild_context_complete=bool(configured.get("rebuild_context_complete")),
             attempt=int(configured.get("attempt") or 1),
             continuation_input=str(configured.get("continuation_input") or ""),
+            completion=configured.get("completion"),
             participant_labels=str(configured.get("participant_labels") or ""),
         )
         return await self._execute_native_turn(
@@ -541,12 +549,9 @@ class CliAgentBrain(Brain):
 
             async def emit(event: Any) -> None:
                 nonlocal checkpoint_at, checkpointed
-                if (
-                    event.kind is AgentEventKind.TURN
-                    and event.name == CONTEXT_COMPACTION
-                ):
+                if event.kind is AgentEventKind.TURN and event.name in _ROTATING_EVENTS:
                     conversation.healthy = False
-                    conversation.rotation_reason = CONTEXT_COMPACTION
+                    conversation.rotation_reason = event.name
                 await records.add(
                     EventEntry(
                         span=current_span(),

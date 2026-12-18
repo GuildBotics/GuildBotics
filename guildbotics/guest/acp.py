@@ -26,6 +26,7 @@ from guildbotics.guest.jsonrpc import (
 from guildbotics.guest.provider_process import (
     JsonRpcAdapter,
     as_dict,
+    continuation,
     publish,
     turn_deadline,
 )
@@ -183,7 +184,9 @@ class AcpAdapterBase(JsonRpcAdapter):
         conversation: ConversationRecord,
         emit: EventSink,
     ) -> AgentTerminalResult:
-        async with turn_deadline(self.agent_label, self._timeout, self.interrupt):
+        async with turn_deadline(
+            self.agent_label, self._timeout, self.interrupt
+        ) as restart:
             await self._ensure_started(context, emit)
             await self._prepare_turn(context)
             self._warn_unusable_settings(context)
@@ -191,7 +194,6 @@ class AcpAdapterBase(JsonRpcAdapter):
             self._tool_kinds = {}
             self._context_used = 0
             self._context_size = 0
-            self._turn_rate_limit = {}
             await publish(
                 emit,
                 AgentEvent(
@@ -215,79 +217,18 @@ class AcpAdapterBase(JsonRpcAdapter):
                 ),
             )
             events: list[AgentEvent] = []
-            chunks = _AssistantBuffer()
             usage: dict[str, int] = {}
 
             async def record(event: AgentEvent) -> None:
                 events.append(event)
                 await publish(emit, event)
 
-            response = asyncio.get_running_loop().create_future()
-            prompt_task = asyncio.create_task(
-                self._transport.request(
-                    "session/prompt",
-                    {
-                        "sessionId": session_id,
-                        "prompt": [
-                            {
-                                "type": "text",
-                                "text": self._member_broker.prompt(prompt),
-                            }
-                        ],
-                    },
-                    # ACP answers session/prompt only when the turn ends, so a
-                    # per-request deadline would cut real work short. The whole turn
-                    # is bounded by the adapter's turn deadline instead.
-                    timeout=None,
-                    response=response,
-                )
-            )
-
-            async def deliver(text: str) -> bool:
-                return not prompt_task.done() and await self._interject(
-                    session_id, text, response
-                )
-
-            assert self._environment is not None
-            self._environment.listen(deliver)
-            try:
-                stop_reason = await self._consume_turn(
-                    prompt_task, session_id, record, chunks, usage
-                )
-                output = chunks.text().strip()
-                if stop_reason == "end_turn" and output:
-                    # ACP has no terminal assistant update, but every adapter must
-                    # end a finished stream with the whole reply: the display layer
-                    # drops the per-chunk records once it arrives.
-                    await record(
-                        AgentEvent(
-                            AgentEventKind.ASSISTANT,
-                            "completed",
-                            message=output,
-                            provider_session_id=session_id,
-                        )
-                    )
-            except RpcError as exc:
-                raise self._agent_error_from_rpc(exc) from exc
-            except asyncio.CancelledError:
-                await self._end_cancelled_prompt(prompt_task, session_id, record)
-                raise
-            finally:
-                prompt_task.cancel()
-                await self._environment.stop_listening()
-                with suppress(asyncio.CancelledError, Exception):
-                    await prompt_task
-                with suppress(Exception):
-                    await self._publish_extension_summary(emit, session_id)
-
-            if stop_reason != "end_turn":
-                raise self._stop_reason_error(stop_reason)
-            if not output:
-                raise AgentRuntimeError(
-                    AgentRuntimeErrorCategory.PROTOCOL,
-                    f"{self.agent_label} completed the turn without a terminal response.",
-                    rotate_session=True,
-                )
+            text = self._member_broker.prompt(prompt)
+            while True:
+                output = await self._prompt(session_id, text, record, usage, emit)
+                text = await continuation(context, emit, session_id, restart)
+                if not text:
+                    break
             if self._context_size > 0:
                 usage["context_used_tokens"] = self._context_used
                 usage["context_size_tokens"] = self._context_size
@@ -305,6 +246,78 @@ class AcpAdapterBase(JsonRpcAdapter):
                 model=effective_model,
                 effort=effective_effort,
             )
+
+    async def _prompt(
+        self,
+        session_id: str,
+        text: str,
+        record: Callable[[AgentEvent], Awaitable[None]],
+        usage: dict[str, int],
+        emit: EventSink,
+    ) -> str:
+        """Run one ``session/prompt`` of ``text`` until the agent answers it,
+        updating ``usage``: the reply."""
+        self._turn_rate_limit = {}
+        chunks = _AssistantBuffer()
+        response = asyncio.get_running_loop().create_future()
+        prompt_task = asyncio.create_task(
+            self._transport.request(
+                "session/prompt",
+                {"sessionId": session_id, "prompt": [{"type": "text", "text": text}]},
+                # ACP answers session/prompt only when the turn ends, so a
+                # per-request deadline would cut real work short. The whole turn
+                # is bounded by the adapter's turn deadline instead.
+                timeout=None,
+                response=response,
+            )
+        )
+
+        async def deliver(text: str) -> bool:
+            return not prompt_task.done() and await self._interject(
+                session_id, text, response
+            )
+
+        assert self._environment is not None
+        self._environment.listen(deliver)
+        try:
+            stop_reason = await self._consume_turn(
+                prompt_task, session_id, record, chunks, usage
+            )
+            output = chunks.text().strip()
+            if stop_reason == "end_turn" and output:
+                # ACP has no terminal assistant update, but every adapter must
+                # end a finished stream with the whole reply: the display layer
+                # drops the per-chunk records once it arrives.
+                await record(
+                    AgentEvent(
+                        AgentEventKind.ASSISTANT,
+                        "completed",
+                        message=output,
+                        provider_session_id=session_id,
+                    )
+                )
+        except RpcError as exc:
+            raise self._agent_error_from_rpc(exc) from exc
+        except asyncio.CancelledError:
+            await self._end_cancelled_prompt(prompt_task, session_id, record)
+            raise
+        finally:
+            prompt_task.cancel()
+            await self._environment.stop_listening()
+            with suppress(asyncio.CancelledError, Exception):
+                await prompt_task
+            with suppress(Exception):
+                await self._publish_extension_summary(emit, session_id)
+
+        if stop_reason != "end_turn":
+            raise self._stop_reason_error(stop_reason)
+        if not output:
+            raise AgentRuntimeError(
+                AgentRuntimeErrorCategory.PROTOCOL,
+                f"{self.agent_label} completed the turn without a terminal response.",
+                rotate_session=True,
+            )
+        return output
 
     @abstractmethod
     async def _interject(

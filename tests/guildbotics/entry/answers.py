@@ -3,9 +3,59 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
+import pytest
+
+from guildbotics.utils.i18n_tool import t
 from tests.guildbotics.entry.fake_tools import rpc_tool
-from tests.guildbotics.entry.host_double import HostDouble
+from tests.guildbotics.entry.host_double import Guest, HostDouble
+
+#: The attempts a run of :func:`completing` has to record its completion.
+COMPLETION_ATTEMPTS = 2
+
+
+def completing(guest: Guest, name: str) -> None:
+    """Install the command ``complete``, whose turn of the command ``name``
+    goes on until the run records its completion, as the workflows' do."""
+    guest.command(
+        "complete",
+        "async def main(context):\n"
+        "    return await context.invoke(\n"
+        f"        {name!r},\n"
+        "        agent_execution_context={\n"
+        f"            'max_completion_attempts': {COMPLETION_ATTEMPTS}\n"
+        "        },\n"
+        "    )\n",
+    )
+
+
+#: How a turn of :func:`completing` goes: the run's completion as it is
+#: checked after each of the provider's turns (``True`` when recorded), and
+#: the run's reply, none when its attempts run out first.
+COMPLETION_CASES = pytest.mark.parametrize(
+    ("checks", "answer"),
+    [
+        pytest.param([False, True], "second", id="continued"),
+        pytest.param([True], "first", id="complete"),
+        pytest.param([False, False], None, id="out-of-attempts"),
+    ],
+)
+
+
+def continuation() -> str:
+    """What a turn of :func:`completing` is continued with."""
+    return t("commands.workflows.common.agent_continuation", run_id="run-1")
+
+
+def assert_completing(reply: Any, answer: str | None) -> None:
+    """The run of :func:`completing` replied ``answer``, or failed out of
+    attempts for none."""
+    if answer is None:
+        assert reply.failure is not None
+        assert reply.failure.type == "CompletionRetryExhausted"
+    else:
+        assert reply.failure is None and reply.result == answer
 
 
 def codex_answering(host: HostDouble, log: Path, *answers: str) -> None:

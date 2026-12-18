@@ -21,6 +21,7 @@ from guildbotics.guest.jsonrpc import LineJsonRpcTransport
 from guildbotics.guest.turn import ProviderProcess, Turn
 from guildbotics.intelligences.agent_runtime.models import (
     AgentEvent,
+    AgentEventKind,
     AgentExecutionContext,
     AgentRuntimeError,
     AgentRuntimeErrorCategory,
@@ -44,11 +45,45 @@ async def publish(emit: EventSink, event: AgentEvent) -> None:
         await result
 
 
+async def continuation(
+    context: AgentExecutionContext,
+    emit: EventSink,
+    session_id: str,
+    restart: Callable[[], None],
+) -> str:
+    """What the adapter sends the session when its provider ended a turn.
+
+    A turn whose run must record its completion goes on in the provider's
+    process while the run has not: ending it would end what the provider
+    still runs with it. Each turn of the provider has the whole deadline
+    (``restart``), as an attempt in a process of its own has. ``""`` when the
+    turn is over.
+    """
+    completion = context.completion
+    if completion is None:
+        return ""
+    text = await completion.continuation()
+    if text:
+        restart()
+        await publish(
+            emit,
+            AgentEvent(
+                AgentEventKind.TURN,
+                "continued",
+                message="the run has not recorded its completion",
+                provider_session_id=session_id,
+                details={"attempt": completion.attempt},
+            ),
+        )
+    return text
+
+
 @asynccontextmanager
 async def turn_deadline(
     label: str, timeout: float, interrupt: Callable[[], Awaitable[None]]
-) -> AsyncIterator[None]:
-    """Bound a turn's provider work by ``timeout`` seconds.
+) -> AsyncIterator[Callable[[], None]]:
+    """Bound a turn's provider work by ``timeout`` seconds, from now or from
+    when the block's value is called.
 
     A turn that runs out of time, or is cancelled, interrupts its provider
     first: the interrupt may still need the turn's identity, which the adapter
@@ -58,8 +93,10 @@ async def turn_deadline(
         AgentRuntimeError: ``timeout`` when the deadline passes.
     """
     try:
-        async with asyncio.timeout(timeout):
-            yield
+        async with asyncio.timeout(timeout) as deadline:
+            yield lambda: deadline.reschedule(
+                asyncio.get_running_loop().time() + timeout
+            )
     except TimeoutError as exc:
         await interrupt()
         raise AgentRuntimeError(

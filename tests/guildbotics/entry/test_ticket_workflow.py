@@ -14,7 +14,13 @@ import pytest
 
 from guildbotics.utils.i18n_tool import t
 from tests.guildbotics.entry.answers import codex_answering
-from tests.guildbotics.entry.fake_tools import received, rpc_tool
+from tests.guildbotics.entry.fake_tools import (
+    argv,
+    read_log,
+    received,
+    rpc_tool,
+    stream_tool,
+)
 from tests.guildbotics.entry.host_double import Refused
 
 ISSUE_URL = "https://github.com/GuildBotics/GuildBotics/issues/1"
@@ -228,3 +234,100 @@ async def test_a_rate_limited_turn_ends_the_run_at_once(guest, host, workflow):
     assert reply.failure.cli_agent_result is not None
     assert reply.failure.cli_agent_result["error_category"] == "rate_limited"
     assert len(received(workflow, "turn/start")) == 1
+
+
+@pytest.mark.asyncio
+async def test_an_attempt_in_a_new_session_is_told_the_run_is_not_complete(
+    guest, host, tmp_path
+):
+    """An attempt after one that ended without the run's completion, in a new
+    session -- Claude Code ran work in the background in the last, and ended
+    without answering what continued it -- is told that the run has not
+    completed."""
+    log = tmp_path / "claude.log"
+    subagent = {"type": "tool_use", "id": "tool-1", "name": "Agent", "input": {}}
+    host.tool(
+        "claude",
+        stream_tool(
+            log,
+            [
+                {"type": "system", "subtype": "init", "session_id": "session-1"},
+                {"type": "assistant", "message": {"content": [subagent]}},
+                {"type": "result", "session_id": "session-1", "result": DONE},
+                "read_user",
+            ],
+        ),
+    )
+    guest.ai_cli("agent", "claude")
+    host.complete_after(False, True)
+
+    reply = await guest.run(
+        "workflows/ticket_driven_workflow", invocation=_invocation(ISSUE_URL)
+    )
+
+    assert reply.failure is None
+    _, second = argv(log)
+    assert "--resume" not in second
+    _, prompt = [entry["stdin"] for entry in read_log(log) if "stdin" in entry]
+    assert (
+        t("commands.workflows.common.agent_continuation", run_id="run-1")
+        in (json.loads(prompt)["message"]["content"][0]["text"])
+    )
+    assert "guildbotics_execution_mode=workflow" in prompt
+    assert ("record_completed", {"attempt": ATTEMPTS}) in host.calls
+
+
+@pytest.mark.asyncio
+async def test_an_attempt_is_not_given_the_last_attempts_reply(guest, host, gateway):
+    """A model the agent slot runs ends its turn as it answers; the next
+    attempt reads what the first did, not that answer."""
+    guest.model("agent", guest.brains["default"]["definition"])
+    gateway.answers = [json.dumps({"status": "done", "message": "the earlier answer"})]
+    host.complete_after(False, True)
+
+    reply = await guest.run(
+        "workflows/ticket_driven_workflow", invocation=_invocation(ISSUE_URL)
+    )
+
+    assert reply.failure is None
+    first, second = gateway.requests
+    assert "the earlier answer" not in second.prompt()
+    assert first.prompt() == second.prompt()
+
+
+@pytest.mark.asyncio
+async def test_a_run_complete_before_its_turn_failed_is_not_tried_again(
+    guest, host, workflow
+):
+    """A turn whose login the host refused at its end, after the run recorded
+    its completion, leaves the run complete."""
+    codex_answering(host, workflow, DONE)
+    host.refusal = "The login expired."
+
+    reply = await guest.run(
+        "workflows/ticket_driven_workflow", invocation=_invocation(ISSUE_URL)
+    )
+
+    assert reply.failure is None
+    assert len(received(workflow, "turn/start")) == 1
+    assert ("record_completed", {"attempt": 1}) in host.calls
+
+
+@pytest.mark.asyncio
+async def test_a_completion_the_host_cannot_record_fails_the_run(guest, host, workflow):
+    codex_answering(host, workflow, DONE)
+
+    def unavailable(_):
+        raise Refused("The host is not there.", "unavailable")
+
+    host.on("record_completed", unavailable)
+
+    reply = await guest.run(
+        "workflows/ticket_driven_workflow", invocation=_invocation(ISSUE_URL)
+    )
+
+    assert reply.failure is not None
+    assert "The host is not there." in reply.failure.message
+    assert len(received(workflow, "turn/start")) == 1
+    # The turn itself ended well: its session is the work's to resume.
+    assert host.conversation().healthy

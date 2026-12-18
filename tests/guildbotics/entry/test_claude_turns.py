@@ -23,6 +23,12 @@ from guildbotics.intelligences.agent_runtime.models import (
 )
 from guildbotics.intelligences.agent_runtime.wire import MEMBER_BROKER_TOKEN_ENV
 from guildbotics.utils.process_limits import STREAM_READ_LIMIT
+from tests.guildbotics.entry.answers import (
+    COMPLETION_CASES,
+    assert_completing,
+    completing,
+    continuation,
+)
 from tests.guildbotics.entry.fake_tools import argv, read_log, stream_tool
 from tests.guildbotics.entry.host_double import Refused
 
@@ -756,3 +762,96 @@ async def test_claude_run_usage_and_latest_input(guest, host, tmp_path):
     }
     record = host.conversation()
     assert (record.context_used_tokens, record.context_size_tokens) == (87, 1000000)
+
+
+@pytest.mark.asyncio
+@COMPLETION_CASES
+async def test_a_turn_goes_on_in_claude_until_its_run_completes(
+    guest, host, tmp_path, checks, answer
+):
+    """A turn that ends without its run's completion goes on in the same
+    Claude Code, told what continues the run, within the run's attempts."""
+    log = tmp_path / "claude.log"
+    host.complete_after(*checks)
+    lines: list[Any] = [_init(), _result("first")]
+    if len(checks) > 1:
+        lines += ["read_user", "replay_user", _result("second")]
+    _claude(guest, host, log, lines)
+    completing(guest, "ask")
+
+    reply = await guest.run("complete")
+
+    sent = [
+        entry["instruction"]["message"]["content"][0]["text"]
+        for entry in read_log(log)
+        if "instruction" in entry
+    ]
+    assert sent == [continuation()] * (len(checks) - 1)
+    assert len(argv(log)) == 1
+    assert_completing(reply, answer)
+
+
+@pytest.mark.asyncio
+async def test_a_result_before_claude_reads_the_continuation_does_not_end_it(
+    guest, host, tmp_path
+):
+    """A turn Claude Code ran before it read what continues the run -- one a
+    background task's end started -- is not the continued turn."""
+    log = tmp_path / "claude.log"
+    host.complete_after(False, True)
+    _claude(
+        guest,
+        host,
+        log,
+        [
+            _init(),
+            _result("first"),
+            _result("notified"),
+            "read_user",
+            "replay_user",
+            _result("second"),
+        ],
+    )
+    completing(guest, "ask")
+
+    reply = await guest.run("complete")
+
+    assert reply.failure is None and reply.result == "second"
+
+
+def _tool_use(name: str, **arguments: Any) -> dict:
+    content = [{"type": "tool_use", "id": "tool-1", "name": name, "input": arguments}]
+    return {"type": "assistant", "message": {"content": content}}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("call", "resumed"),
+    [
+        pytest.param(_tool_use("Agent", prompt="check"), False, id="subagent"),
+        pytest.param(
+            _tool_use("Bash", command="make", run_in_background=True),
+            False,
+            id="background-shell",
+        ),
+        pytest.param(
+            _tool_use("Agent", prompt="check", run_in_background=False),
+            True,
+            id="foreground-subagent",
+        ),
+    ],
+)
+async def test_a_session_that_ran_work_in_the_background_is_not_resumed(
+    guest, host, tmp_path, call, resumed
+):
+    """Claude Code can fail to resume a session that ran work in the
+    background, even work that ended in the turn: the next run starts anew."""
+    log = tmp_path / "claude.log"
+    _claude(guest, host, log, [_init(), call, _result()])
+
+    await guest.run("resume")
+    await guest.run("resume")
+
+    first, second = argv(log)
+    assert "--resume" not in first
+    assert ("--resume" in second) is resumed

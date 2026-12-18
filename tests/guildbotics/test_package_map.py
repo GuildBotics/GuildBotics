@@ -91,6 +91,8 @@ async def invoke_once(name, args, kwargs, cwd):
 
 runner = CommandRunner.__new__(CommandRunner)
 runner._ledger = Ledger()
+# What the run has piped so far, which every attempt reads.
+runner.context = type("Context", (), {"pipe": ""})()
 runner._invoke_once = invoke_once
 result = asyncio.run(
     runner._invoke(

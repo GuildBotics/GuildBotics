@@ -18,6 +18,12 @@ from guildbotics.intelligences.agent_runtime.models import (
     ConversationRecord,
 )
 from guildbotics.intelligences.agent_runtime.wire import CommandRequest
+from tests.guildbotics.entry.answers import (
+    COMPLETION_CASES,
+    assert_completing,
+    completing,
+    continuation,
+)
 from tests.guildbotics.entry.fake_tools import argv, read_log, received, rpc_tool
 
 THREAD = "thread-1"
@@ -967,3 +973,33 @@ async def test_codex_steers_the_active_turn(guest, host, tmp_path, accepted):
         },
     ) in requests(log)
     assert host.deliveries() == [("offer", accepted)]
+
+
+@pytest.mark.asyncio
+@COMPLETION_CASES
+async def test_a_turn_goes_on_in_codex_until_its_run_completes(
+    guest, host, tmp_path, turn_deadline, checks, answer
+):
+    """A turn that ends without its run's completion goes on in the same
+    Codex thread with a turn of what continues the run, within the run's
+    attempts, each with the whole deadline: a turn that has completed cannot
+    be steered."""
+    log = tmp_path / "codex.log"
+    host.complete_after(*checks)
+    codex(host, log, [[delta("first"), completed()], [delta("second"), completed()]])
+    guest.ai_cli("agent", "codex")
+    guest.command("hello", "---\nbrain: agent\n---\nSay hello\n", suffix=".md")
+    completing(guest, "hello")
+
+    reply = await guest.run("complete")
+
+    sent = [params for method, params in requests(log) if method == "turn/start"]
+    assert [params["input"][0]["text"] for params in sent[1:]] == [continuation()] * (
+        len(checks) - 1
+    )
+    assert {params["threadId"] for params in sent} == {THREAD}
+    assert len(argv(log)) == 1
+    (deadline,) = turn_deadline
+    # The test's deadline never passes until a continued turn sets it anew.
+    assert (deadline.when() is not None) == (len(checks) > 1)
+    assert_completing(reply, answer)

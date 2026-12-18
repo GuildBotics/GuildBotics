@@ -20,6 +20,12 @@ from guildbotics.intelligences.agent_runtime.models import (
     ConversationRecord,
 )
 from guildbotics.intelligences.agent_runtime.wire import CLIENT_INFO
+from tests.guildbotics.entry.answers import (
+    COMPLETION_CASES,
+    assert_completing,
+    completing,
+    continuation,
+)
 from tests.guildbotics.entry.fake_tools import argv, read_log, received, rpc_tool
 
 SESSION = "019fad69-10a7-7931-81a0-1639a139c964"
@@ -1177,3 +1183,37 @@ async def test_grok_run_usage_and_latest_input(guest, host, tmp_path):
     }
     record = host.conversation()
     assert (record.context_used_tokens, record.context_size_tokens) == (12593, 256000)
+
+
+@pytest.mark.asyncio
+@COMPLETION_CASES
+async def test_a_turn_goes_on_in_grok_until_its_run_completes(
+    guest, host, tmp_path, checks, answer
+):
+    """A turn that ends without its run's completion goes on in the same
+    Grok session with a prompt of what continues the run, within the run's
+    attempts: an interjection after the prompt's answer starts a turn that
+    never reports its end."""
+    log = tmp_path / "grok.log"
+    host.complete_after(*checks)
+    end = {"reply_to": "session/prompt", "result": {"stopReason": "end_turn"}}
+    host.tool(
+        "grok",
+        grok(
+            log,
+            after={"session/prompt": [[chunk("first"), end], [chunk("second"), end]]},
+        ),
+    )
+    guest.ai_cli("agent", "grok")
+    guest.command("ask", "---\nbrain: agent\n---\nDo the work\n", suffix=".md")
+    completing(guest, "ask")
+
+    reply = await guest.run("complete")
+
+    prompts = received(log, "session/prompt")
+    assert [params["prompt"][0]["text"] for params in prompts[1:]] == [
+        continuation()
+    ] * (len(checks) - 1)
+    assert {params["sessionId"] for params in prompts} == {SESSION}
+    assert len(argv(log)) == 1
+    assert_completing(reply, answer)
