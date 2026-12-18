@@ -241,6 +241,8 @@ export const en = {
   "pull.state.closed": "Closed",
   "pull.state.merged": "Merged",
   "pull.draft": "Draft",
+  "pull.noMergeBase": "No diff available. The branches have no common ancestor.",
+  "pull.noMergeBaseShort": "No diff · No shared base",
   "pull.branchGone": "branch is gone",
   "pull.tickets": "Related tickets",
   "pull.closesTicket": "(closed on merge)",

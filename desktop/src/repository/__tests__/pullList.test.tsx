@@ -279,3 +279,17 @@ describe("pull request pagination", () => {
     expect(screen.queryByText("Try again")).not.toBeInTheDocument();
   });
 });
+
+it("marks the affected pull without hiding other rows", async () => {
+  fakeApi({
+    ...shell,
+    "GET /api/v1/repos": page([repository("acme/demo")]),
+    "GET /api/v1/repos/acme/demo/pulls": page([
+      { ...row("acme/demo", 3, 1), diff_error: "no_merge_base" },
+      row("acme/demo", 5, 2),
+    ]),
+  });
+  renderApp("/workspaces/acme/pulls", "ja");
+  expect(await screen.findByText("共通祖先なし・差分表示不可")).toBeVisible();
+  expect(screen.getByRole("row", { name: "acme/demo !5 Change 5" })).toBeVisible();
+});

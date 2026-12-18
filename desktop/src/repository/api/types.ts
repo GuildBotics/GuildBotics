@@ -245,6 +245,7 @@ export interface PullRequest {
   /** The statements that wait on the author's answer; none while the pull request awaits none (its author is the owner, or it links an interactive ticket). */
   unanswered: Unanswered[];
   tickets: TicketLink[];
+  diff_error?: "no_merge_base";
   changed_files: number;
   created_at: string;
   updated_at: string;

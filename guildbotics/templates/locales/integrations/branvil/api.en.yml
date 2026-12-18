@@ -2,6 +2,7 @@ en:
   authentication: "The code host did not accept the member."
   not_found: "GuildBotics has no such item: %{message}"
   unsupported: "GuildBotics does not offer this: %{message}"
+  no_merge_base: "The head and base have no common ancestor. A diff is unavailable."
   head_moved: "The pull request's head is no longer the commit the member read: read the new commits, then submit again on the current head."
   ticket_ready_current: "A workflow or delegated run cannot move its own ticket to ready."
   ticket_ready_closed: "A closed ticket cannot move to ready."

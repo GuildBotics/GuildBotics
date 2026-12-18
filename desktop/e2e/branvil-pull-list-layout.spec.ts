@@ -95,6 +95,7 @@ const pulls = TITLES.map((title, i) => ({
   tickets: [],
   labels: [],
   changed_files: 0,
+  diff_error: i === 0 ? "no_merge_base" : undefined,
   created_at: AT,
   updated_at: AT,
   revision: 1,

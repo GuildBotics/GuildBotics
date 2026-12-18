@@ -159,6 +159,17 @@ export function PullsView({ workspace, repo }: { workspace: string; repo: string
                     </span>
                     <span className="list-line" role="cell" title={p.title}>
                       {p.title}
+                      {p.diff_error && (
+                        <Text
+                          span
+                          display="block"
+                          size="xs"
+                          c="var(--color-danger-text)"
+                          title={t("pull.noMergeBase")}
+                        >
+                          {t("pull.noMergeBaseShort")}
+                        </Text>
+                      )}
                     </span>
                     <span className="pull-list-state" role="cell">
                       {s !== "open" ? (

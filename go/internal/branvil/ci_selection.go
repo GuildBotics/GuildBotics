@@ -154,19 +154,15 @@ func (a *App) selectBases(ctx context.Context, repo *Repo, sha string, jobs []ci
 			all = true
 			continue
 		}
-		out, err := a.git.run(ctx, dir, "merge-base", b.BaseSHA, sha)
+		ancestor, err := a.git.mergeBase(ctx, dir, b.BaseSHA, sha)
 		if err != nil {
 			return nil, err
 		}
-		switch out.Status {
-		case 0:
-			b.MergeBase = ptr(strings.TrimSpace(out.text()))
-		case 1:
+		if ancestor == "" {
 			all = true
 			continue
-		default:
-			return nil, errInternal(fmt.Sprintf("selecting CI merge-base: %s", strings.TrimSpace(out.Stderr)))
 		}
+		b.MergeBase = &ancestor
 		changed, err := a.pathsChanged(ctx, dir, *b.MergeBase, sha, []string{PipelinePath})
 		if err != nil {
 			return nil, err

@@ -2646,3 +2646,16 @@ describe.each(["en", "ja"] as const)("conflict guidance (%s)", (language) => {
     }
   });
 });
+
+it("explains why unrelated branches cannot be compared and hides the file action", async () => {
+  fakeApi(
+    pullRoutes({
+      [`GET ${P}`]: json(200, pull({ diff_error: "no_merge_base", changed_files: 0 })),
+    }),
+  );
+  renderApp("/workspaces/acme/repos/demo/pulls/3");
+  expect(
+    await screen.findByText("No diff available. The branches have no common ancestor."),
+  ).toBeVisible();
+  expect(screen.queryByRole("button", { name: /file\(s\)/ })).not.toBeInTheDocument();
+});

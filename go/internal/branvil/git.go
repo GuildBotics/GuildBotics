@@ -569,3 +569,19 @@ func removeStaleLocks(dir string) error {
 	}
 	return nil
 }
+
+// mergeBase returns an empty SHA only for unrelated histories.
+func (g *Git) mergeBase(ctx context.Context, dir, base, head string) (string, error) {
+	out, err := g.run(ctx, dir, "merge-base", base, head)
+	if err != nil {
+		return "", err
+	}
+	switch out.Status {
+	case 0:
+		return strings.TrimSpace(out.text()), nil
+	case 1:
+		return "", nil
+	default:
+		return "", errInternal(fmt.Sprintf("finding the merge base of %s and %s: %s", head, base, strings.TrimSpace(out.Stderr)))
+	}
+}
