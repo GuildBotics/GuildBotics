@@ -142,22 +142,49 @@ func TestChatMentionCompletionAndOwnership(t *testing.T) {
 	}
 }
 
-func TestChatRejectsAmbiguousAndUnreadableWorkBeforeCreatingPull(t *testing.T) {
+func TestChatRejectsUnreadableWorkBeforeCreatingPull(t *testing.T) {
 	e := newGitEntry(t)
 	inv := e.chat()
 	e.branch("change", "file", "body")
 	one, two := e.assigned("first"), e.assigned("second")
-	for _, url := range []string{two, one + "9999"} {
-		r := e.operation(inv, "body", "pr", "create", "--repo", gitRepo, "--head", "change", "--title", "change", "--issue-url", one, "--issue-url", url)
-		if r.ExitCode == 0 {
-			t.Fatal(r)
-		}
+	if r := e.operation(inv, "body", "pr", "create", "--repo", gitRepo, "--head", "change", "--title", "change", "--issue-url", one, "--issue-url", two, "--issue-url", one+"9999"); r.ExitCode == 0 {
+		t.Fatal(r)
 	}
 	if urls, err := e.agent().OpenPullRequests(t.Context(), gitRepo, "change"); err != nil || len(urls) != 0 {
 		t.Fatal(urls, err)
 	}
-	responseObject(t, e.operation(inv, "body", "pr", "create", "--repo", gitRepo, "--head", "change", "--title", "change", "--issue-url", one))
+	pr := responseObject(t, e.operation(inv, "body", "pr", "create", "--repo", gitRepo, "--head", "change", "--title", "change", "--issue-url", one))
 	if r := e.operation(nil, "", "ticket", "update", "--url", one, "--title", "wrong"); r.ExitCode == 0 {
+		t.Fatal(r)
+	}
+	url := pr["url"].(string)
+	responseObject(t, e.operation(inv, "", "pr", "update", "--url", url, "--issue-url", one, "--issue-url", two))
+	if !e.s.Boundary.Owns(inv.RunID, execution.Item(e.s.Workspace, "alex", "pull_request", url)) {
+		t.Fatal("updated pull was not reserved")
+	}
+}
+
+func TestChatClaimsPullWithTwoAssignedTickets(t *testing.T) {
+	e := newGitEntry(t)
+	inv := e.chat()
+	head := e.branch("change", "file", "body")
+	one, two := e.assigned("first"), e.assigned("second")
+	pr := responseObject(t, e.operation(inv, "body", "pr", "create", "--repo", gitRepo, "--head", "change", "--title", "change", "--issue-url", one, "--issue-url", two))
+	url := pr["url"].(string)
+	key := execution.Item(e.s.Workspace, "alex", "pull_request", url)
+	links, err := e.agent().LinkedTickets(t.Context(), url)
+	if err != nil || len(links) != 2 || !e.s.Boundary.Owns(inv.RunID, key) {
+		t.Fatal(links, err)
+	}
+	responseObject(t, e.operation(inv, "", "pr", "update", "--url", url, "--title", "updated"))
+	other := e.s.Branvil.Agent("acme", "ben", "Ben", nil)
+	defer other.Close()
+	comment, err := other.ReviewComment(t.Context(), url, branvil.NewInline{Body: "question", Commit: head, Path: "file", Side: "RIGHT", Line: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	responseObject(t, e.operation(inv, "answer", "pr", "reply", "--url", url, "--reply-target-id", comment.View.ID))
+	if r := e.operation(nil, "", "pr", "update", "--url", url, "--title", "wrong"); r.ExitCode == 0 {
 		t.Fatal(r)
 	}
 }

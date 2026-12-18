@@ -2,14 +2,11 @@ package execution
 
 import (
 	"context"
-	"errors"
 	"strings"
 
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/branvil"
 )
-
-var ErrAmbiguous = errors.New("multiple assigned tickets")
 
 func AuthorTicket(ctx context.Context, tickets branvil.PatrolSource, author string, urls []string) (string, error) {
 	var matched string
@@ -30,7 +27,7 @@ func AuthorTicket(ctx context.Context, tickets branvil.PatrolSource, author stri
 		}
 	}
 	if ambiguous {
-		return "", ErrAmbiguous
+		return "", nil
 	}
 	return matched, nil
 }

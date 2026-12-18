@@ -457,3 +457,32 @@ func TestDeferredRoutineCompletionWakesAnExhaustedPatrol(t *testing.T) {
 		t.Fatalf("deferred candidate stayed out of the next patrol: %v", got)
 	}
 }
+
+func TestPatrolWaitsForPullWithMultipleAssignedTickets(t *testing.T) {
+	w := branviltest.NewWorld(t, nil)
+	f := newPatrolFixture(t, w)
+	b := new(execution.Boundary)
+	f.run.opts.Runner.Boundary = b
+	var links []any
+	for _, title := range []string{"one", "two"} {
+		ticket := w.Want(201, "POST", w.RepoPath()+"/tickets", w.Owner, map[string]any{"title": title, "assignee": patrolPerson, "lane": "new"})
+		links = append(links, map[string]any{"url": ticket.S("url"), "closes": false})
+	}
+	w.PushChange("feature", "file", "change")
+	url := w.OpenPull("feature", links).S("url")
+	reviewer := w.Service.Agent(branviltest.WS, "rowan", "Rowan", nil)
+	defer reviewer.Close()
+	if _, err := reviewer.CommentPull(t.Context(), url, "Please check.", nil); err != nil {
+		t.Fatal(err)
+	}
+	b.Claim("chat", execution.Item(f.run.opts.Setting.Workspace, patrolPerson, "pull_request", url))
+	f.member.cycle(t.Context(), f.run, false, f.now)
+	if len(f.records()) != 0 {
+		t.Fatal(f.records())
+	}
+	b.Release("chat")
+	f.member.cycle(t.Context(), f.run, false, f.now.Add(time.Hour))
+	if !slices.Equal(f.calls, []string{url}) {
+		t.Fatal(f.calls)
+	}
+}
