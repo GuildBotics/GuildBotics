@@ -287,10 +287,10 @@ describe("member status", () => {
         .calls("GET", "/api/v1/workspaces/acme/board/cards")
         .map(({ search }) => Object.fromEntries(new URLSearchParams(search))),
     ).toContainEqual({ state: "open", lane: "in_progress", comments: "none", limit: "100" });
-    await userEvent.click(within(running).getByRole("button", { name: "Stop" }));
+    await userEvent.click(within(running).getByRole("button", { name: "Pause" }));
     const dialog = await screen.findByRole("dialog");
     expect(api.calls("POST", prefix + "/members/runs/t1/stop")).toHaveLength(0);
-    await userEvent.click(within(dialog).getByRole("button", { name: "Stop" }));
+    await userEvent.click(within(dialog).getByRole("button", { name: "Pause" }));
     expect(await within(running).findByText("Stopping")).toBeVisible();
     expect(within(running).queryByRole("button", { name: "Resume" })).toBeNull();
     stopping = false;
@@ -298,7 +298,7 @@ describe("member status", () => {
     expect(await within(running).findByText("Paused")).toBeVisible();
     expect(api.calls("POST", prefix + "/members/runs/t1/stop")).toHaveLength(1);
     await userEvent.click(within(running).getByRole("button", { name: "Resume" }));
-    expect(await within(running).findByRole("button", { name: "Stop" })).toBeVisible();
+    expect(await within(running).findByRole("button", { name: "Pause" })).toBeVisible();
     expect(api.calls("POST", prefix + "/members/runs/t1/resume")).toHaveLength(1);
   });
 

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"guildbotics/go/internal/base"
+	"guildbotics/go/internal/base/sampling"
 )
 
 // ExecutionMode is who started a run.
@@ -164,6 +165,7 @@ const ResumedEvent = "workflow.resumed"
 
 // RunFinish is how a run ended.
 type RunFinish struct {
+	Resources  *sampling.Resources
 	State      RunState
 	Summary    string
 	Attributes map[string]string
@@ -339,6 +341,7 @@ func (s RunStore) Start(writer *base.Writer, incoming RunRecord, redactor Redact
 		}
 		if _, ok := record.Attributes["runner"]; ok {
 			record.Attributes[runnerFromPreviousAttempt] = "true"
+			delete(record.Attributes, "resources")
 		}
 	}
 	record.WorkKind = incoming.WorkKind
@@ -428,6 +431,17 @@ func (s RunStore) Finish(writer *base.Writer, id string, finish RunFinish, redac
 	record := *current
 	before := keysOf(record)
 	firstSeen(record.Attributes, finish.Attributes, redactor)
+	// Keep the strict shared record readable by earlier builds. Attributes
+	// carry strings, including the JSON object for this execution.
+	if res := finish.Resources; res != nil && res.CPUs != 0 {
+		data, err := json.Marshal(res)
+		if err != nil {
+			return nil, err
+		}
+		record.Attributes["resources"] = string(data)
+		record.Attributes["runner"] = res.Runner
+		delete(record.Attributes, runnerFromPreviousAttempt)
+	}
 	if record.FinishedAt == nil {
 		now := finish.Now
 		record.FinishedAt = &now

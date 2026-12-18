@@ -28,6 +28,9 @@ type Placing struct {
 	Waiting     func(bool)
 }
 
+// HubRunner names the Hub machine even without an attached code host.
+const HubRunner = "hub-runner"
+
 // Placed is where a run was placed: the guest its entry runs in, the
 // runner and slot of the checkout it works in (Slot "" when it keeps none
 // of a runner's), and its reservation, which Release gives back.

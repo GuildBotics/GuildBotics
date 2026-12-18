@@ -20,6 +20,7 @@ import (
 	"github.com/google/uuid"
 
 	"guildbotics/go/internal/base"
+	"guildbotics/go/internal/base/sampling"
 	"guildbotics/go/internal/environment"
 	"guildbotics/go/internal/protocol/memberrun"
 	"guildbotics/go/internal/server/ops/commands"
@@ -229,7 +230,7 @@ func (g *remote) bridge(ctx context.Context, e environment.Entry, jobs *environm
 	if err != nil {
 		return err
 	}
-	if err := g.acceptResult(packet, outputs, restored, relay); err != nil {
+	if err := g.acceptResult(packet, e.Usage, outputs, restored, relay); err != nil {
 		return err
 	}
 	return ctx.Err()
@@ -265,10 +266,13 @@ func (g *remote) offer(e environment.Entry, mounts []memberrun.Mount, staged str
 
 // acceptResult takes the runner's result while the lease holds: its files
 // go back to their places on the Hub, and the runner is told.
-func (g *remote) acceptResult(packet []byte, outputs []output, restored *RestoredFiles, relay *memberrun.Relay) error {
-	_, archive, err := g.finish(packet)
+func (g *remote) acceptResult(packet []byte, usage *sampling.Usage, outputs []output, restored *RestoredFiles, relay *memberrun.Relay) error {
+	result, archive, err := finishResult(g.lease, g.log, packet)
 	if err != nil {
 		return err
+	}
+	if usage != nil && result.Usage != nil {
+		*usage = *result.Usage
 	}
 	if len(archive) > 0 {
 		received, err := os.MkdirTemp(filepath.Join(g.staging.data, "run"), "member-returned-")
@@ -298,28 +302,24 @@ func (g *remote) acceptResult(packet []byte, outputs []output, restored *Restore
 	return nil
 }
 
-// finish is the result packet's reply and archive, while the lease still
+// finishResult is the result packet's reply and archive, while the lease still
 // holds: an expired assignment returns nothing.
-func (g *remote) finish(packet []byte) (memberrun.MemberReply, []byte, error) {
-	return finishResult(g.lease, g.log, packet)
-}
-
-func finishResult(lease *Lease, log *slog.Logger, packet []byte) (memberrun.MemberReply, []byte, error) {
+func finishResult(lease *Lease, log *slog.Logger, packet []byte) (memberrun.Finish, []byte, error) {
 	if !lease.Admitted(lease.Runner(), lease.Claim().Lease) {
-		return memberrun.MemberReply{}, nil, ErrInterrupted
+		return memberrun.Finish{}, nil, ErrInterrupted
 	}
 	control, archive, err := memberrun.Decode(packet)
 	if err != nil {
-		return memberrun.MemberReply{}, nil, runnerDecodeFailure("member result", err)
+		return memberrun.Finish{}, nil, runnerDecodeFailure("member result", err)
 	}
 	if control.Kind != memberrun.ControlFinish {
-		return memberrun.MemberReply{}, nil, transferFailed(log, errors.New("unexpected member result"))
+		return memberrun.Finish{}, nil, transferFailed(log, errors.New("unexpected member result"))
 	}
 	reply := control.Finish.Reply
 	if len(archive) == 0 && reply.Failure == nil {
-		return memberrun.MemberReply{}, nil, transferFailed(log, errors.New("missing member run archive"))
+		return memberrun.Finish{}, nil, transferFailed(log, errors.New("missing member run archive"))
 	}
-	return reply, archive, nil
+	return control.Finish, archive, nil
 }
 
 // replyOf is the command's reply, or how it failed on the runner.

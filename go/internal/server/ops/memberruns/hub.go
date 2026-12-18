@@ -24,12 +24,13 @@ import (
 	"guildbotics/go/internal/config"
 	"guildbotics/go/internal/environment"
 	"guildbotics/go/internal/runner/ci"
+	"guildbotics/go/internal/server/ops/commands"
 	"guildbotics/go/internal/server/ops/membergit"
 	"guildbotics/go/internal/workspace"
 )
 
 // HubRunner is the Hub's own machine as a place for member runs.
-const HubRunner = "hub-runner"
+const HubRunner = commands.HubRunner
 
 // PlacementsFile is where, under the machine's data, the Hub keeps which
 // machine holds each work item's checkout.

@@ -18,6 +18,7 @@ import (
 	"github.com/coder/websocket"
 
 	"guildbotics/go/internal/base"
+	"guildbotics/go/internal/base/sampling"
 	"guildbotics/go/internal/config"
 	"guildbotics/go/internal/environment"
 	"guildbotics/go/internal/protocol/memberrun"
@@ -705,7 +706,9 @@ func (w *Worker) execute(ctx context.Context, plan memberrun.Plan, archive []byt
 	}
 	vmDone := make(chan ran, 1)
 	go func() {
+		var usage sampling.Usage
 		reply, err := w.guest.Run(ctx, environment.Entry{
+			Usage: &usage,
 			Boot: vm.Boot{Snapshot: snapshot, MemoryMiB: plan.MemoryMiB, CPUs: plan.CPUs, Mounts: mounts,
 				Network: vm.Network{Unrestricted: plan.Unrestricted, Domains: plan.Domains,
 					HostPorts: plan.ConnectionPorts, LocalNetwork: plan.LocalNetwork, Nameservers: plan.Nameservers}},
@@ -714,7 +717,7 @@ func (w *Worker) execute(ctx context.Context, plan memberrun.Plan, archive []byt
 			Processes: commands,
 			Settle: func(reply wire.CommandReplyJson, err error) (wire.CommandReplyJson, error) {
 				// The Hub has the reply, a failure included, once it acknowledged it.
-				if files.SendResult(generated, reply, err, language, relay, acknowledged, relay.Context().Done()) != nil {
+				if files.SendResult(generated, reply, err, &usage, language, relay, acknowledged, relay.Context().Done()) != nil {
 					return wire.CommandReplyJson{}, &vm.Failure{Key: "cli.server.member_runner_interrupted", Runtime: true}
 				}
 				return reply, nil
@@ -806,7 +809,7 @@ func (f *MemberRunFiles) Close() { _ = os.RemoveAll(f.Dir) }
 // SendResult copies each generated tool state (source, target) into the
 // returned files and sends the run's result with them, then waits until the
 // Hub acknowledged it or stop closes.
-func (f *MemberRunFiles) SendResult(generated [][2]string, reply wire.CommandReplyJson, failed error, language string,
+func (f *MemberRunFiles) SendResult(generated [][2]string, reply wire.CommandReplyJson, failed error, usage *sampling.Usage, language string,
 	relay *memberrun.Relay, acknowledged, stop <-chan struct{}) error {
 	for _, pair := range generated {
 		if err := memberrun.CopyStateFile(pair[0], pair[1]); err != nil {
@@ -825,7 +828,7 @@ func (f *MemberRunFiles) SendResult(generated [][2]string, reply wire.CommandRep
 		return err
 	}
 	packet, err := memberrun.Encode(memberrun.Control{Kind: memberrun.ControlFinish,
-		Finish: memberrun.Finish{Reply: result, BootLogs: vm.BootLogs(failed)}}, archive)
+		Finish: memberrun.Finish{Usage: usage, Reply: result, BootLogs: vm.BootLogs(failed)}}, archive)
 	if err != nil {
 		return err
 	}

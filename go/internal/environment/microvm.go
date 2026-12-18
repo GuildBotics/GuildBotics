@@ -3,7 +3,9 @@ package environment
 import (
 	"context"
 	"log/slog"
+	"time"
 
+	"guildbotics/go/internal/base/sampling"
 	"guildbotics/go/internal/vm"
 	"guildbotics/go/internal/wire"
 )
@@ -29,12 +31,44 @@ func (g MicroVM) Run(ctx context.Context, e Entry) (wire.CommandReplyJson, error
 	}
 	defer machine.Close()
 	return settleBeforeStopping(func() (wire.CommandReplyJson, error) {
-		return g.ran(ctx, machine, e)
+		return g.measured(ctx, machine, e)
 	}, settle, func(stopped <-chan struct{}) {
 		if jobs != nil {
 			serve(ctx, machine, jobs, e, stopped)
 		}
 	})
+}
+
+// measured samples until the entry returns. Settlement may wait for the
+// Hub to acknowledge these counters, so it is outside the timed interval.
+func (g MicroVM) measured(ctx context.Context, machine *vm.Machine, e Entry) (reply wire.CommandReplyJson, err error) {
+	usage := e.Usage
+	if usage == nil {
+		return g.ran(ctx, machine, e)
+	}
+	sample := func() *vm.Metrics {
+		sampleCtx, cancel := context.WithTimeout(ctx, sampling.Interval)
+		defer cancel()
+		m, err := machine.Metrics(sampleCtx)
+		if err != nil {
+			return nil
+		}
+		return &m
+	}
+	record := func(m *vm.Metrics) {
+		if m != nil {
+			usage.CPUMs = sampling.MaxKnown(usage.CPUMs, new(m.CPUMs()))
+			usage.GuestPeakMemoryMiB = sampling.MaxKnown(usage.GuestPeakMemoryMiB, m.GuestMiB())
+		}
+	}
+	started := time.Now()
+	err = sampling.Observe(func() error {
+		reply, err = g.ran(ctx, machine, e)
+		return err
+	}, sample, record)
+	usage.DurationMs = new(uint64(time.Since(started).Milliseconds()))
+	record(sample())
+	return reply, err
 }
 
 func (g MicroVM) start(ctx context.Context, e Entry) (*vm.Machine, error) {

@@ -1,6 +1,7 @@
 import { ActivityIndicator } from "../ui/ActivityIndicator";
 import { Button, Modal, Group, Card, Stack, Text } from "@mantine/core";
 import { useMutation, useQueryClient, useQuery } from "@tanstack/react-query";
+import { Pause, Play } from "lucide-react";
 import { Fragment, useEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import {
@@ -450,13 +451,21 @@ function WorkControl({ work, label }: { work: RuntimeActiveWork; label: string }
   return (
     <>
       {work.paused ? (
-        <Button size="compact-xs" loading={action.isPending} onClick={submit}>
+        <Button
+          className="member-status-control"
+          size="compact-xs"
+          leftSection={<Play size={12} />}
+          loading={action.isPending}
+          onClick={submit}
+        >
           {t("memberStatus.resume")}
         </Button>
       ) : (
         <Button
+          className="member-status-control"
           size="compact-xs"
           color="danger"
+          leftSection={<Pause size={12} />}
           loading={action.isPending}
           onClick={() => setConfirm(true)}
         >

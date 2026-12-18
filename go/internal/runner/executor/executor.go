@@ -184,14 +184,6 @@ func logPeakMemory(log chan<- []byte, mib uint64) *uint64 {
 	return &mib
 }
 
-// maxKnown is the larger of a and b; nil (unknown) is less than any value.
-func maxKnown(a, b *uint64) *uint64 {
-	if a == nil || b != nil && *b > *a {
-		return b
-	}
-	return a
-}
-
 // millis is the milliseconds since start, for the log.
 func millis(now func() time.Time, start time.Time) string {
 	return strconv.FormatInt(now().Sub(start).Milliseconds(), 10)
