@@ -116,7 +116,7 @@ async function fixture(
     revision: 1,
     landing: hasUpstream
       ? {
-          next: published ? "host_checks" : "owner_publish",
+          next: published ? "owner_merge_host" : "owner_publish",
           ...(published ? { host_url: publishedUrl } : {}),
           blockers: [],
           met: [
@@ -351,8 +351,10 @@ for (const colorScheme of ["light", "dark"] as const) {
             .getByText("search-count")
             .evaluate((head) => head.parentElement!.textContent),
         ).toBe("search-count → main");
-        const actions = page.getByRole("region", { name: "PRの操作" });
-        await expect(actions.getByRole("button", { name: "クローズ" })).toBeInViewport();
+        // The pull request's own actions wait in one menu at the heading's right.
+        const actions = page.getByRole("button", { name: "PRの操作" });
+        await expect(actions).toBeInViewport();
+        await expect(page.getByRole("button", { name: "クローズ", exact: true })).toHaveCount(0);
         const checks = page.getByRole("region", { name: "チェック", exact: true });
         const rows = checks.getByRole("button");
         await expect(rows).toHaveCount(3);
@@ -376,14 +378,24 @@ for (const colorScheme of ["light", "dark"] as const) {
         );
 
         const capture = async (
-          screen: "pull" | "ticket" | "preview" | "published" | "merged" | "files" | "public-edit",
+          screen:
+            | "pull"
+            | "ticket"
+            | "preview"
+            | "published"
+            | "menu"
+            | "merged"
+            | "files"
+            | "public-edit",
+          // An open menu floats over the viewport; a full-page capture resizes it away from its button.
+          fullPage = screen !== "menu",
         ) => {
           const file = `detail-${screen}-${width}-${colorScheme}.png`;
           await page.screenshot({
             path: process.env.GUILDBOTICS_SCREENSHOT_DIR
               ? resolve(process.env.GUILDBOTICS_SCREENSHOT_DIR, file)
               : info.outputPath(file),
-            fullPage: true,
+            fullPage,
             animations: "disabled",
             caret: "hide",
             style: '[aria-label="システム健全性アラート"] { display: none !important; }',
@@ -492,8 +504,20 @@ for (const colorScheme of ["light", "dark"] as const) {
         await expect(
           approvals.getByRole("button", { name: /^レビュアー: ken · 承認/ }),
         ).toBeInViewport();
-        await expect(actions.getByRole("button", { name: /^レビュアー:/ })).toHaveCount(0);
-        await expect(actions.getByRole("button", { name: "ドラフトに戻す" })).toBeInViewport();
+        await expect(
+          actions.locator("xpath=..").getByRole("button", { name: /^レビュアー:/ }),
+        ).toHaveCount(0);
+        // Merging on the host is the main button under the next step; setting back to draft is in the menu.
+        const merge = journey.getByRole("link", { name: `${upstream.host}でマージする` });
+        await expect(merge).toBeInViewport();
+        await expect(merge).toHaveAttribute("href", publishedUrl);
+        await expect(page.getByRole("button", { name: "ドラフトに戻す" })).toHaveCount(0);
+        await actions.click();
+        await expect(page.getByRole("menuitem", { name: "ドラフトに戻す" })).toBeVisible();
+        if (process.env.GUILDBOTICS_SCREENSHOT_DIR) await capture("menu");
+        // Closing with the pointer, as a person would, leaves no keyboard focus ring in the captures.
+        await actions.click();
+        await expect(page.getByRole("menuitem", { name: "ドラフトに戻す" })).toBeHidden();
         await expect(
           page.locator(".post > .post-head").getByText("dev", { exact: true }),
         ).toBeVisible();

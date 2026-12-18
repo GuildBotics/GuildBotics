@@ -417,29 +417,36 @@ describe("pull request detail actions", () => {
     { action: "markDraft", method: "PATCH", suffix: "", state: "open" },
     { action: "close", method: "POST", suffix: "/close", state: "open" },
     { action: "reopen", method: "POST", suffix: "/reopen", state: "closed" },
-  ] as const)("shows the $action error below its button in the header", async (scenario) => {
-    const { action, method, suffix, state } = scenario;
-    fakeApi(
-      pullRoutes({
-        [`GET ${P}`]: json(200, pull({ state, draft: false, body: "Details" })),
-        [`${method} ${P}${suffix}`]: apiError(409, "conflict", "Could not change the PR."),
-      }),
-    );
-    const user = userEvent.setup();
-    renderApp("/workspaces/acme/repos/demo/pulls/3");
-    const controls = await screen.findByRole("region", {
-      name: dictionaries.en["pull.otherActions"],
-    });
-    const button = within(controls).getByRole("button", {
-      name: dictionaries.en[`pull.${action}`],
-    });
-    const description = screen.getByRole("region", { name: "Description" });
-    expect(controls.compareDocumentPosition(description)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
-    await user.click(button);
-    const error = await within(controls).findByRole("alert");
-    expect(error).toHaveTextContent("Could not change the PR.");
-    expect(button.nextElementSibling).toBe(error);
-  });
+  ] as const)(
+    "runs $action from the header's actions menu and shows its error below the menu",
+    async (scenario) => {
+      const { action, method, suffix, state } = scenario;
+      fakeApi(
+        pullRoutes({
+          [`GET ${P}`]: json(200, pull({ state, draft: false, body: "Details" })),
+          [`${method} ${P}${suffix}`]: apiError(409, "conflict", "Could not change the PR."),
+        }),
+      );
+      const user = userEvent.setup();
+      renderApp("/workspaces/acme/repos/demo/pulls/3");
+      const menu = await screen.findByRole("button", {
+        name: dictionaries.en["pull.otherActions"],
+      });
+      const description = screen.getByRole("region", { name: "Description" });
+      expect(menu.compareDocumentPosition(description)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+      // No action that sets the pull request back or closes it is one click away.
+      expect(
+        screen.queryByRole("button", { name: dictionaries.en[`pull.${action}`] }),
+      ).not.toBeInTheDocument();
+      await user.click(menu);
+      await user.click(
+        await screen.findByRole("menuitem", { name: dictionaries.en[`pull.${action}`] }),
+      );
+      const error = await screen.findByRole("alert");
+      expect(error).toHaveTextContent("Could not change the PR.");
+      expect(menu.nextElementSibling).toBe(error);
+    },
+  );
 
   it.each(["title", "body", "reviewer"] as const)(
     "saves an open text editor after changing the %s on the same page",

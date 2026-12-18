@@ -3,7 +3,6 @@ import {
   href,
   LANDING_ACTION_FRAGMENT,
   LANDING_CONDITIONS_FRAGMENT,
-  PULL_ACTIONS_FRAGMENT,
   PULL_CHECKS_FRAGMENT,
   REVIEW_FORM_FRAGMENT,
 } from "../../router/routes";
@@ -15,6 +14,7 @@ import {
   CircleDashed,
   CircleX,
   Cloud,
+  ExternalLink,
   Hand,
   GitBranch,
   GitMerge,
@@ -199,6 +199,7 @@ export function LandingJourney({
   pull,
   repo,
   readyAction,
+  closeAction,
   checksRepo = pull.repository,
   reviewers,
   onOpenFiles,
@@ -207,6 +208,8 @@ export function LandingJourney({
   pull: PullRequest;
   repo: Repository;
   readyAction?: ReactNode;
+  /** Closes the pull request where a condition or the next step asks for it. */
+  closeAction?: ReactNode;
   checksRepo?: string;
   /** Shown in the approvals condition, where approvals are counted. */
   reviewers?: ReactNode;
@@ -275,16 +278,21 @@ export function LandingJourney({
     </Button>
   );
   const hostUrl = l?.host_url ?? pull.upstream?.url;
+  // Merging on the host is the owner's one step left, so it is the card's main button.
+  const mergeOnHost = l?.next === "owner_merge_host";
   const hostLink = hostUrl && (
     <Button
       component="a"
       href={hostUrl}
       target="_blank"
       rel="noopener noreferrer"
-      size="compact-xs"
-      variant="default"
+      size={mergeOnHost ? "sm" : "compact-xs"}
+      variant={mergeOnHost ? "filled" : "default"}
+      rightSection={mergeOnHost && <ExternalLink size={14} aria-hidden="true" />}
     >
-      {t("landing.action")}
+      {mergeOnHost
+        ? t("landing.mergeOnHost", { host: repo.upstream?.host ?? "" })
+        : t("landing.action")}
     </Button>
   );
   const unanswered = pull.unanswered.map((u) => (
@@ -298,11 +306,6 @@ export function LandingJourney({
       {t(`landing.statement.${u.kind}`, { author: u.author })}
     </Button>
   ));
-  const closeLink = (
-    <Button component="a" href={`#${PULL_ACTIONS_FRAGMENT}`} size="compact-xs" variant="default">
-      {t("pull.close")}
-    </Button>
-  );
   const repoSettingsLink = (
     <Button
       component="a"
@@ -362,7 +365,7 @@ export function LandingJourney({
           )
         );
       case "already_in_base":
-        return closeLink;
+        return closeAction;
       case "public_text_missing":
       case "public_text_hub_links":
         return landingLink;
@@ -425,7 +428,7 @@ export function LandingJourney({
           <Group gap="xs">
             {showUnanswered && unanswered}
             {showHost && hostLink}
-            {l?.next === "host_closed" && closeLink}
+            {l?.next === "host_closed" && closeAction}
             {l?.next === "owner_fix_following" && repoSettingsLink}
             {showLanding && landingLink}
           </Group>

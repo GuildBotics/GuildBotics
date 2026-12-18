@@ -10,7 +10,7 @@ import { describe, expect, it } from "vitest";
 import type { Check, Landing, LandingNext, Repository } from "../api/types";
 import { dictionaries } from "../test/words";
 import { JourneyBadge, LandingJourney, whereabouts } from "../views/pull/LandingStatus";
-import { fakeApi, json, renderApp, SESSION } from "../test/fakeApi";
+import { apiError, fakeApi, json, renderApp, SESSION } from "../test/fakeApi";
 import { BASE, HEAD, landing, pull } from "./fixtures";
 
 const P = "/api/v1/repos/acme/demo/pulls/3";
@@ -536,6 +536,46 @@ describe("independent landing", () => {
             .replaceAll("{{base}}", "main"),
         ),
       ).toBeInTheDocument();
+    },
+  );
+  const journeyRegion = () =>
+    screen.findByRole("region", { name: words["landing.journey"].replace("{{base}}", "main") });
+  it.each([
+    ["owner_merge_host", "landing.mergeOnHost", "filled"],
+    ["host_checks", "landing.action", "default"],
+  ] as const)("opens the host for %s with the %s button", async (next, key, variant) => {
+    fakeApi(routes(landing({ next })));
+    renderApp("/workspaces/acme/repos/demo/pulls/3", "ja");
+    const link = within(await journeyRegion()).getByRole("link", {
+      name: words[key].replace("{{host}}", "GitHub"),
+    });
+    expect(link).toHaveAttribute("href", "https://example.test/pulls/3");
+    expect(link).toHaveAttribute("target", "_blank");
+    expect(link).toHaveAttribute("data-variant", variant);
+  });
+  it.each<{ next: LandingNext; blockers: Landing["blockers"] }>([
+    { next: "host_closed", blockers: [] },
+    {
+      next: "conditions",
+      blockers: [{ code: "already_in_base", message: "", jobs: [], files: [] }],
+    },
+  ])(
+    "closes the pull request from the journey and shows the error there ($next)",
+    async ({ next, blockers }) => {
+      const fake = fakeApi(
+        routes(landing({ next, blockers }), {
+          [`POST ${P}/close`]: apiError(409, "conflict", "Could not close."),
+        }),
+      );
+      const user = userEvent.setup();
+      renderApp("/workspaces/acme/repos/demo/pulls/3", "ja");
+      const journey = await journeyRegion();
+      const close = within(journey).getByRole("button", { name: words["pull.close"] });
+      await user.click(close);
+      const error = await within(journey).findByRole("alert");
+      expect(error).toHaveTextContent("Could not close.");
+      expect(close.nextElementSibling).toBe(error);
+      expect(fake.calls("POST", `${P}/close`)).toHaveLength(1);
     },
   );
   it.each(["en", "ja"] as const)("translates conflict details (%s)", async (language) => {
