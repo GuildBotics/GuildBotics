@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"guildbotics/go/internal/base"
+	"guildbotics/go/internal/base/sampling"
 	"guildbotics/go/internal/observability"
 )
 
@@ -824,6 +825,7 @@ func TestAResumedRunRecordsWhenItStoodStillAndAFreshOrFinishedOneDoesNot(t *test
 		_, err := runs.Start(w, r, observability.Redactor{})
 		return err
 	}
+	resources := &sampling.Resources{Runner: "fixture-runner", CPUs: 1, MemoryMiB: 64, Usage: sampling.Usage{CPUMs: new(uint64(123))}}
 	srTransaction(t, root, func(w *base.Writer) error {
 		for _, id := range []string{"undone", "done"} {
 			if err := start(w, id, "2026-11-03T10:00:00Z"); err != nil {
@@ -831,7 +833,9 @@ func TestAResumedRunRecordsWhenItStoodStillAndAFreshOrFinishedOneDoesNot(t *test
 			}
 		}
 		for id, state := range map[string]observability.RunState{"undone": observability.Interrupted, "done": observability.Succeeded} {
-			if _, err := runs.Finish(w, id, srFinish(state, "", "2026-11-03T10:10:00Z"), observability.Redactor{}); err != nil {
+			finish := srFinish(state, "", "2026-11-03T10:10:00Z")
+			finish.Resources = resources
+			if _, err := runs.Finish(w, id, finish, observability.Redactor{}); err != nil {
 				return err
 			}
 		}
@@ -842,6 +846,17 @@ func TestAResumedRunRecordsWhenItStoodStillAndAFreshOrFinishedOneDoesNot(t *test
 		}
 		return nil
 	})
+	for _, id := range []string{"undone", "done"} {
+		r, err := runs.Read(id)
+		srMust(t, err)
+		saved, hasResources := r.Attributes["resources"]
+		if id == "done" {
+			srEqual(t, srParse(t, saved), resources)
+		}
+		if hasResources != (id == "done") || r.Attributes["runner"] != "fixture-runner" {
+			t.Fatalf("%s after restart: %v", id, r.Attributes)
+		}
+	}
 	// chrono's DateTime<Utc>::MIN_UTC and MAX_UTC.
 	minUTC := time.Date(-262143, 1, 1, 0, 0, 0, 0, time.UTC)
 	maxUTC := time.Date(262142, 12, 31, 23, 59, 59, 999_999_999, time.UTC)
