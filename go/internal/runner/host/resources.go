@@ -1,18 +1,13 @@
 package host
 
 import (
-	"cmp"
 	"math/big"
 	"math/bits"
 	"runtime"
-	"sync"
-	"time"
 
+	"guildbotics/go/internal/base/sampling"
 	"guildbotics/go/internal/runner/ci"
 )
-
-// Interval is how often a running operation is sampled.
-const Interval = 500 * time.Millisecond
 
 // Process is one sample of a process's cumulative counters. A nil value
 // could not be read, which is not zero. Callers may fill it from elsewhere
@@ -53,9 +48,9 @@ func startMeter(read cpuReader) *Meter {
 
 // Sample records process and the host's CPU load since the last sample.
 func (m *Meter) Sample(process Process) {
-	m.process.WriteBytes = maxKnown(m.process.WriteBytes, process.WriteBytes)
-	m.process.CPUMs = maxKnown(m.process.CPUMs, process.CPUMs)
-	m.process.RSSKiB = maxKnown(m.process.RSSKiB, process.RSSKiB)
+	m.process.WriteBytes = sampling.MaxKnown(m.process.WriteBytes, process.WriteBytes)
+	m.process.CPUMs = sampling.MaxKnown(m.process.CPUMs, process.CPUMs)
+	m.process.RSSKiB = sampling.MaxKnown(m.process.RSSKiB, process.RSSKiB)
 	current, ok := m.read()
 	if !ok {
 		return
@@ -69,7 +64,7 @@ func (m *Meter) Sample(process Process) {
 	if total > 0 && busy <= total {
 		m.busy += busy
 		m.total += total
-		m.peak = maxKnown(m.peak, new(basisPoints(busy, total)))
+		m.peak = sampling.MaxKnown(m.peak, new(basisPoints(busy, total)))
 	}
 }
 
@@ -81,7 +76,7 @@ func (m *Meter) Finish(result *ci.PhaseResources) *uint64 {
 		result.HostCPUBusyTicks += m.busy
 		result.HostCPUTotalTicks += m.total
 		result.HostCPUAverageBps = new(basisPoints(result.HostCPUBusyTicks, result.HostCPUTotalTicks))
-		result.HostCPUPeakBps = maxKnown(result.HostCPUPeakBps, m.peak)
+		result.HostCPUPeakBps = sampling.MaxKnown(result.HostCPUPeakBps, m.peak)
 	}
 	return m.process.RSSKiB
 }
@@ -129,7 +124,7 @@ func (m *CommandMeter) Finish(result *ci.AttemptResources) *uint64 {
 	if m.commands == nil {
 		return m.meter.Finish(&result.Commands)
 	}
-	return maxKnown(m.commands.Finish(&result.Commands), m.meter.Finish(&result.Save))
+	return sampling.MaxKnown(m.commands.Finish(&result.Commands), m.meter.Finish(&result.Save))
 }
 
 // basisPoints is busy/total in hundredths of a percent; busy <= total > 0.
@@ -155,14 +150,6 @@ func machCPUMs(user, system uint64, numer, denom uint32) *uint64 {
 	return new(ms.Uint64())
 }
 
-// maxKnown is the larger of a and b; unknown is less than any value.
-func maxKnown[T cmp.Ordered](a, b *T) *T {
-	if a == nil || (b != nil && *b > *a) {
-		return b
-	}
-	return a
-}
-
 // since is current less baseline, unknown when either is or it would be
 // negative.
 func since(current, baseline *uint64) *uint64 {
@@ -172,51 +159,11 @@ func since(current, baseline *uint64) *uint64 {
 	return new(*current - *baseline)
 }
 
-// Observe runs operation and, every Interval from its start until it
-// returns, passes sample's result to record. It neither extends
-// operation's time nor changes its cancellation: Observe returns as soon
-// as operation does, and a sample still being taken then is dropped.
-// record runs on another goroutine while operation runs and never after
-// Observe returns, so it must not share state with operation. sample may
-// still be finishing after Observe returns, so it must be safe to call
-// again then.
-func Observe[T, S any](operation func() T, sample func() S, record func(S)) T {
-	var mu sync.Mutex
-	stopped := false
-	stop := make(chan struct{})
-	go func() {
-		ticker := time.NewTicker(Interval)
-		defer ticker.Stop()
-		for {
-			value := sample()
-			mu.Lock()
-			if stopped {
-				mu.Unlock()
-				return
-			}
-			record(value)
-			mu.Unlock()
-			select {
-			case <-stop:
-				return
-			case <-ticker.C:
-			}
-		}
-	}()
-	defer func() {
-		mu.Lock()
-		stopped = true
-		mu.Unlock()
-		close(stop)
-	}()
-	return operation()
-}
-
 // ObservePhase runs operation, sampling it and the host's CPU load into
 // resources.
 func ObservePhase[T any](operation func() T, sample func() Process, resources *ci.PhaseResources) T {
 	meter := StartMeter()
-	value := Observe(operation, sample, meter.Sample)
+	value := sampling.Observe(operation, sample, meter.Sample)
 	meter.Sample(Process{})
 	meter.Finish(resources)
 	return value

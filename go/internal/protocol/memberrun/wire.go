@@ -18,6 +18,7 @@ import (
 	"math"
 
 	"guildbotics/go/internal/base"
+	"guildbotics/go/internal/base/sampling"
 )
 
 // Plan is what a runner needs to run the member command in its microVM.
@@ -169,6 +170,7 @@ type CaptureSession struct {
 
 // Finish is the run's result.
 type Finish struct {
+	Usage    *sampling.Usage   `json:"usage,omitempty"`
 	Reply    MemberReply       `json:"reply"`
 	BootLogs map[string]string `json:"boot_logs,omitempty"`
 }

@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"guildbotics/go/internal/base"
+	"guildbotics/go/internal/base/sampling"
 	"guildbotics/go/internal/branvil"
 	"guildbotics/go/internal/branvil/branviltest"
 	"guildbotics/go/internal/environment"
@@ -506,9 +507,13 @@ func TestARunnersResultCannotWriteOutsideTheRunsFiles(t *testing.T) {
 }
 
 func (r standIn) finish(relay *memberrun.Relay) {
+	r.finishWithUsage(relay, nil)
+}
+
+func (r standIn) finishWithUsage(relay *memberrun.Relay, usage *sampling.Usage) {
 	r.t.Helper()
 	packet := must(memberrun.Encode(memberrun.Control{Kind: memberrun.ControlFinish, Finish: memberrun.Finish{
-		Reply: memberrun.MemberReply{Reply: must(json.Marshal(wire.CommandReplyJson{}))}}}, must(memberrun.Pack(r.t.TempDir()))))
+		Usage: usage, Reply: memberrun.MemberReply{Reply: must(json.Marshal(wire.CommandReplyJson{}))}}}, must(memberrun.Pack(r.t.TempDir()))))
 	if err := relay.SendControl(packet); err != nil {
 		r.t.Fatal(err)
 	}
@@ -849,5 +854,55 @@ func TestOwnerStopsBeforePlacement(t *testing.T) {
 	}
 	if finished(t, f, id).Status != observability.Cancelled || runner.claim()["work"] == "member" {
 		t.Fatal("cancelled work was placed")
+	}
+}
+
+func TestMemberRunResourcesInJournalAndTrace(t *testing.T) {
+	for _, name := range []string{"hub", "remote", "unavailable"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			usage := sampling.Usage{CPUMs: new(uint64(321)), GuestPeakMemoryMiB: new(uint64(52)), DurationMs: new(uint64(456))}
+			want := map[string]any{"runner": "hub-runner", "cpus": float64(1), "memory_mib": float64(64), "cpu_ms": float64(321), "guest_peak_memory_mib": float64(52), "duration_ms": float64(456)}
+			if name == "unavailable" {
+				usage.CPUMs, usage.GuestPeakMemoryMiB = nil, nil
+				want["cpu_ms"], want["guest_peak_memory_mib"] = nil, nil
+			}
+			f, s, _ := memberRunFixture(t, func(_ context.Context, e environment.Entry) (wire.CommandReplyJson, error) {
+				*e.Usage = usage
+				return wire.CommandReplyJson{}, nil
+			})
+			replaceFixtureFile(t, configPath(f, "intelligences/agent_environment.yml"), "resources:\n  memory_mib: 64\n  cpus: 1\ndns: {nameservers: [192.0.2.53]}\n")
+			if name == "remote" {
+				remoteRunners(t, s)
+				want["runner"] = "fixture-runner"
+			}
+			id := receiptID()
+			response := f.Call(t, "POST", runPath, map[string]any{"command": "repository/issue_inspect", "person": member, "request_id": id})
+			if response.Status != http.StatusOK {
+				t.Fatalf("%d %s", response.Status, response.Body)
+			}
+			if name == "remote" {
+				runner := enrollStandIn(t, s, "fixture-runner")
+				relay, _, _ := runner.connect(runner.claimMemberRun())
+				runner.finishWithUsage(relay, &usage)
+			}
+			if answer := awaitReceipt(t, f, id); answer["status"] != float64(http.StatusOK) {
+				t.Fatalf("receipt %v", answer)
+			}
+			run := finished(t, f, firstRun(t, f))
+			var got map[string]any
+			if err := json.Unmarshal([]byte(run.Attributes["resources"]), &got); err != nil || !reflect.DeepEqual(got, want) || run.Status != observability.Succeeded {
+				t.Fatalf("journal %s %v: %v", run.Status, run.Attributes, err)
+			}
+			for _, event := range diagnosticTrace(t, f, run.RunID) {
+				if event["type"] == "command.resources" {
+					if !reflect.DeepEqual(event["payload"].(map[string]any)["resources"], want) {
+						t.Fatalf("trace %v", event)
+					}
+					return
+				}
+			}
+			t.Fatal("missing command.resources")
+		})
 	}
 }

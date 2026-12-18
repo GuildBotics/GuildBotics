@@ -43,11 +43,11 @@ func TestAnExpiredAssignmentCannotReturnAResultAndDefersWorkflowRetry(t *testing
 			t.Fatal(err)
 		}
 		log := slog.New(slog.DiscardHandler)
-		reply, archive, err := finishResult(lease, log, packet)
-		if err != nil || reply.Failure == nil || len(archive) != 0 {
-			t.Fatalf("expected the VM failure: %+v %v", reply, err)
+		finished, archive, err := finishResult(lease, log, packet)
+		if err != nil || finished.Reply.Failure == nil || len(archive) != 0 {
+			t.Fatalf("expected the VM failure: %+v %v", finished, err)
 		}
-		_, failed := replyOf(log, memberrun.Finish{Reply: reply})
+		_, failed := replyOf(log, finished)
 		if failure, ok := errors.AsType[*commands.PlacementFailure](failed); !ok || failure.Deferred {
 			t.Fatalf("a failure on the runner defers the workflow: %v", failed)
 		}

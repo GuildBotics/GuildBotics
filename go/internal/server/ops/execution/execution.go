@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"guildbotics/go/internal/base"
+	"guildbotics/go/internal/base/sampling"
 	"guildbotics/go/internal/observability"
 )
 
@@ -183,6 +184,7 @@ func (b *Boundary) TakeWake(person string) bool {
 }
 
 type Admission struct {
+	Resources                    *sampling.Resources
 	Workspace, Identity, Command string
 	Record                       observability.RunRecord
 	Redactor                     observability.Redactor
@@ -340,7 +342,7 @@ func (b *Boundary) Run(ctx context.Context, a Admission, run func(context.Contex
 			summary = "Stopped by the owner. Work paused."
 		}
 		finish := writes.Transaction(func(writer *base.Writer) error {
-			_, err := store.Finish(writer, record.RunID, observability.RunFinish{
+			_, err := store.Finish(writer, record.RunID, observability.RunFinish{Resources: a.Resources,
 				State: state, Summary: summary, Now: base.FormatRFC3339(a.Now()), Attributes: attributes,
 			}, a.Redactor)
 			return err
