@@ -665,6 +665,16 @@ touchTest("shows concurrent member work and opens details", async ({ page }) => 
     const badge = mira.getByText("Interactive via #42");
     await expect(badge).toHaveCSS("font-size", "12px");
     await expectLabelFits(badge);
+    // The badge never squeezes the ticket beside it below its reference.
+    const interactiveTicket = mira.getByRole("cell").nth(1).getByRole("link");
+    expect(
+      await interactiveTicket.evaluate((link) => {
+        const range = document.createRange();
+        range.setStart(link.firstChild!, 0);
+        range.setEnd(link.firstChild!, "#44 Review".length);
+        return range.getBoundingClientRect().width <= link.getBoundingClientRect().width;
+      }),
+    ).toBe(true);
     expect(await table.evaluate((list) => list.scrollWidth)).toBe(
       await table.evaluate((list) => list.clientWidth),
     );

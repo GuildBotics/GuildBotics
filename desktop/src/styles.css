@@ -2034,18 +2034,20 @@ pre {
     min-width: 0;
   }
 
-  /* Reserve room for the ticket reference beside the badge. */
+  /* A badge keeps its whole label: when the line cannot also hold the
+     ticket's reference, the badge moves to the next line. */
   .member-status-lines .list-line-group > .mantine-Badge-root {
-    max-width: calc(100% - 38px);
+    max-width: 100%;
   }
 
-  .member-status-progress {
+  .member-status-progress,
+  .member-status-ticket {
     flex-wrap: wrap;
     row-gap: 0;
   }
 
-  .member-status-lines .member-status-progress > .mantine-Badge-root {
-    max-width: 100%;
+  .member-status-ticket > .list-line {
+    flex: 1 1 4em;
   }
 
   /* A work item's control sits at the right end of its progress line. */
