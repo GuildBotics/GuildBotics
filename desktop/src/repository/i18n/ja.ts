@@ -309,6 +309,7 @@ export const ja: Record<MessageKey, string> = {
   "landing.next.auto_merge": "{{base}}へマージしています",
   "landing.next.owner_merge": "オーナーの番：PR画面から{{base}}へマージしてください",
   "landing.action": "操作する画面を開く",
+  "landing.mergeOnHost": "{{host}}でマージする",
   "landing.unanswered": "作者の返答待ち",
   "landing.detail.draft": "このPRはドラフトです。",
   "landing.detail.already_in_base": "このPRの変更はbaseに取り込み済みです。",

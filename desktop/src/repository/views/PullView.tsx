@@ -1,8 +1,8 @@
 import { PullStateBadge } from "./pull/PullStateBadge";
 import { useNavigate } from "react-router";
-import { Anchor, Button, Group, Stack, Text } from "@mantine/core";
+import { ActionIcon, Anchor, Button, Group, Menu, Stack, Text } from "@mantine/core";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { FileDiff } from "lucide-react";
+import { Ellipsis, FileDiff } from "lucide-react";
 import { useState } from "react";
 import { isApiError } from "../../api/client";
 import * as api from "../api/endpoints";
@@ -25,7 +25,7 @@ import {
 } from "../query/hooks";
 import { keys } from "../query/keys";
 import { Link } from "../router/Router";
-import { href, PULL_ACTIONS_FRAGMENT } from "../router/routes";
+import { href } from "../router/routes";
 import { CheckDrawer, ChecksCard, drawerTarget, type CheckTarget } from "./pull/Checks";
 import { Conversation } from "./pull/Conversation";
 import { FilesDrawer } from "./pull/FilesDrawer";
@@ -93,8 +93,9 @@ export function PullView({
     onSuccess: (p) => client.setQueryData(keys.pull(repo, number), p),
     onSettled: refresh,
   });
+  // `from` says which button asked, so the failure shows next to that button.
   const closeReopen = useMutation({
-    mutationFn: (close: boolean) =>
+    mutationFn: ({ close }: { close: boolean; from: "header" | "landing" }) =>
       close ? api.pulls.close(repo, number) : api.pulls.reopen(repo, number),
     onSuccess: (p) => client.setQueryData(keys.pull(repo, number), p),
     onSettled: refresh,
@@ -203,43 +204,35 @@ export function PullView({
         }
         action={
           !pr.merged && (
-            <Group
-              gap="xs"
-              justify="flex-end"
-              align="flex-start"
-              maw="min(24rem, 50vw)"
-              component="section"
-              aria-label={t("pull.otherActions")}
-              id={PULL_ACTIONS_FRAGMENT}
-              tabIndex={-1}
-            >
-              {isOpen && !pr.draft && (
-                <Stack gap="xs" align="flex-end" maw="10rem">
-                  <Button
-                    variant="default"
-                    onClick={() => setDraft.mutate(true)}
-                    disabled={setDraft.isPending}
+            <Stack gap="xs" align="flex-end" maw="min(24rem, 50vw)">
+              <Menu position="bottom-end" withinPortal>
+                <Menu.Target>
+                  <ActionIcon
+                    color="neutral"
+                    aria-label={t("pull.otherActions")}
+                    loading={setDraft.isPending || closeReopen.isPending}
                   >
-                    {t("pull.markDraft")}
-                  </Button>
-                  {setDraft.isError && setDraft.variables === true && (
-                    <ErrorMessage error={setDraft.error} />
+                    <Ellipsis size={18} />
+                  </ActionIcon>
+                </Menu.Target>
+                <Menu.Dropdown>
+                  {isOpen && !pr.draft && (
+                    <Menu.Item onClick={() => setDraft.mutate(true)}>
+                      {t("pull.markDraft")}
+                    </Menu.Item>
                   )}
-                </Stack>
+                  <Menu.Item onClick={() => closeReopen.mutate({ close: isOpen, from: "header" })}>
+                    {isOpen ? t("pull.close") : t("pull.reopen")}
+                  </Menu.Item>
+                </Menu.Dropdown>
+              </Menu>
+              {setDraft.isError && setDraft.variables === true && (
+                <ErrorMessage error={setDraft.error} />
               )}
-              <Stack gap="xs" align="flex-end" maw="10rem">
-                <Button
-                  variant="default"
-                  onClick={() => closeReopen.mutate(isOpen)}
-                  disabled={closeReopen.isPending}
-                >
-                  {isOpen ? t("pull.close") : t("pull.reopen")}
-                </Button>
-                {closeReopen.isError && closeReopen.variables === isOpen && (
-                  <ErrorMessage error={closeReopen.error} />
-                )}
-              </Stack>
-            </Group>
+              {closeReopen.isError && closeReopen.variables.from === "header" && (
+                <ErrorMessage error={closeReopen.error} />
+              )}
+            </Stack>
           )
         }
       />
@@ -263,6 +256,21 @@ export function PullView({
                 />
                 {reviewer.isError && <ErrorMessage error={reviewer.error} />}
               </>
+            }
+            closeAction={
+              <Stack gap={4} align="flex-start">
+                <Button
+                  variant="default"
+                  size="compact-xs"
+                  onClick={() => closeReopen.mutate({ close: true, from: "landing" })}
+                  loading={closeReopen.isPending}
+                >
+                  {t("pull.close")}
+                </Button>
+                {closeReopen.isError && closeReopen.variables.from === "landing" && (
+                  <ErrorMessage error={closeReopen.error} />
+                )}
+              </Stack>
             }
             readyAction={
               pr.draft && (

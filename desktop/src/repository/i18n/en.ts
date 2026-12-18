@@ -308,6 +308,7 @@ export const en = {
   "landing.next.auto_merge": "Merging into {{base}}",
   "landing.next.owner_merge": "Your turn: merge into {{base}} from the pull request",
   "landing.action": "Open for action",
+  "landing.mergeOnHost": "Merge on {{host}}",
   "landing.unanswered": "Awaiting the author's answer",
   "landing.detail.draft": "The pull request is a draft.",
   "landing.detail.already_in_base": "The head adds nothing to the base.",
