@@ -418,11 +418,25 @@ touchTest("shows concurrent member work and opens details", async ({ page }) => 
             target: { kind: "ticket", url: waiting.url, label: "#43", title: waiting.title },
             waiting_for_capacity: true,
           },
+          // Two works without a pull request line, each with its control: the most
+          // a row holds within the height every closed row shares.
+          ...["Draft the changelog", "Check the rollback plan"].map((command, index) => ({
+            id: `sam-${index}`,
+            source: "routine",
+            person_id: "sam",
+            started_at: started,
+            command,
+            stoppable: true,
+          })),
         ],
         member_routines: [{ person_id: "mira", last_routine_at: "2026-12-02T08:06:00Z" }],
         rate_limits: { mira: { retry_after_at: "", retry_after_text: "12:00" } },
       },
     }),
+  );
+  // Sam's works have no records yet, so each shows its execution log link.
+  await page.route(/\/diagnostics\/traces\/sam-\d$/, (route) =>
+    route.fulfill({ status: 404, json: { code: "not_found", message: "Not found." } }),
   );
   await page.route("**/diagnostics/traces/active-run", (route) =>
     route.fulfill({
@@ -508,6 +522,13 @@ touchTest("shows concurrent member work and opens details", async ({ page }) => 
                 },
                 weekly,
                 { ...weekly, window: "model", label: "Fable", used_percent: 92 },
+                // Providers name extra periods freely; a long name must not widen the list.
+                {
+                  ...weekly,
+                  window: "model",
+                  label: "gpt-5.3-codex-spark-extended-reserve",
+                  used_percent: 4,
+                },
               ]
             : [{ ...weekly, used_percent: 73 }],
           reset_credits: codex
@@ -640,13 +661,49 @@ touchTest("shows concurrent member work and opens details", async ({ page }) => 
     });
     expect(textWidth).toBeLessThanOrEqual(labelWidth);
   };
+  let reserved = 0;
   for (const width of [1440, 1024]) {
     await page.setViewportSize({ width, height: 900 });
     const bounds = await table
       .locator(".list-row")
       .evaluateAll((rows) => rows.map((row) => row.getBoundingClientRect().height));
     expect(bounds).toHaveLength(3);
-    expect(bounds[1]).toBe(bounds[2]);
+    // Closed rows share one height at every width. At 1440px it holds two works,
+    // each with its control; at 1024px the column wraps each control onto a
+    // line of its own, so only the idle row keeps the shared height.
+    reserved ||= bounds[1];
+    expect(bounds[1]).toBe(reserved);
+    if (width === 1440) expect(bounds[2]).toBe(reserved);
+    // Every control keeps a gap from what lies above it, also when it wraps.
+    const controls = await table.locator(".member-status-control").evaluateAll((controls) =>
+      controls.map((control) => {
+        const progress = control.parentElement!;
+        const top = control.getBoundingClientRect().top;
+        const above = [...progress.parentElement!.children, ...progress.children]
+          .filter((element) => element !== progress && element !== control)
+          .map((element) => element.getBoundingClientRect().bottom)
+          .filter((bottom) => bottom <= top + 0.5);
+        return {
+          gap: above.length > 0 ? top - Math.max(...above) : null,
+          wrapped: top > progress.getBoundingClientRect().top,
+        };
+      }),
+    );
+    expect(controls).toHaveLength(2);
+    for (const { gap, wrapped } of controls) {
+      expect(gap).toBeGreaterThanOrEqual(6);
+      expect(wrapped).toBe(width === 1024);
+    }
+    // A work's progress line keeps a gap from the line above it, and the running
+    // column keeps the group gap from the next column.
+    const progressGap = await pullWork.evaluate((lines) => {
+      const progress = lines.querySelector(".member-status-progress")!;
+      const above = progress.previousElementSibling!;
+      return progress.getBoundingClientRect().top - above.getBoundingClientRect().bottom;
+    });
+    expect(progressGap).toBeGreaterThanOrEqual(6);
+    const [runningBox, assignedBox] = [await running.boundingBox(), await assigned.boundingBox()];
+    expect(assignedBox!.x - (runningBox!.x + runningBox!.width)).toBeCloseTo(16, 0);
     await expect(pull).toBeInViewport({ ratio: 1 });
     await expect(sourceTicket).toBeInViewport({ ratio: 1 });
     await expect(waitingTicket).toBeInViewport({ ratio: 1 });
@@ -717,7 +774,10 @@ touchTest("shows concurrent member work and opens details", async ({ page }) => 
   await identity.press("Enter");
   await expect(identity).toHaveAttribute("aria-expanded", "true");
   await expect(details.getByText(model, { exact: false })).toBeVisible();
-  await expect(details.getByRole("meter")).toHaveCount(3);
+  await expect(details.getByRole("meter")).toHaveCount(4);
+  expect(await table.evaluate((list) => list.scrollWidth)).toBe(
+    await table.evaluate((list) => list.clientWidth),
+  );
   await expect(details.getByRole("listitem")).toHaveText([
     /^Expires .+ · Plan reset$/,
     /^Expires .+ · Additional reset for the workspace subscription$/,
@@ -725,11 +785,45 @@ touchTest("shows concurrent member work and opens details", async ({ page }) => 
   ]);
   // The details start on the edge of the row's avatar and meters, not on the open/close mark's.
   const left = (box: { x: number } | null) => box?.x;
-  expect(left(await details.getByRole("cell").boundingBox())).toBe(
+  expect(left(await details.getByRole("cell").first().boundingBox())).toBe(
     left(await alex.locator(".member-status-readings").boundingBox()),
   );
   await expect(details.getByText("1 more", { exact: true })).toBeVisible();
   await identity.press("Enter");
+  // The details start right under the row's content: the open row gives up its
+  // reserved height, so only the row's own bottom padding (8px) lies between them.
+  // Mira's content is shorter than the reserved height, so the reserve would show.
+  const miraIdentity = mira.getByRole("button", { name: "Mira Chen" });
+  const miraDetails = page.locator(`[id="${await miraIdentity.getAttribute("aria-controls")}"]`);
+  await miraIdentity.press("Enter");
+  const contentBottom = await mira
+    .getByRole("cell")
+    .or(mira.getByRole("rowheader"))
+    .evaluateAll((cells) => Math.max(...cells.map((cell) => cell.getBoundingClientRect().bottom)));
+  const panelTop = (await miraDetails.locator(".member-status-panel").boundingBox())!.y;
+  expect(panelTop - contentBottom).toBeGreaterThanOrEqual(0);
+  expect(panelTop - contentBottom).toBeLessThanOrEqual(8);
+  // The open row and its details share one background that differs from the card's,
+  // and the row's meter track stays visible on it, in both themes.
+  for (const colorScheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme });
+    await expect(page.locator("html")).toHaveAttribute("data-mantine-color-scheme", colorScheme);
+    const colors = await mira.evaluate((row) => {
+      const background = (element: Element | null) =>
+        element ? getComputedStyle(element).backgroundColor : "";
+      return {
+        row: background(row),
+        details: background(row.nextElementSibling),
+        card: background(row.closest(".mantine-Card-root")),
+        track: background(row.querySelector('[role="meter"]')),
+      };
+    });
+    expect(colors.details).toBe(colors.row);
+    expect(colors.row).not.toBe(colors.card);
+    expect(colors.track).not.toBe(colors.row);
+  }
+  await page.emulateMedia({ colorScheme: null });
+  await miraIdentity.press("Enter");
   await step.press("Enter");
   await expect(page).toHaveURL(/\/diagnostics\?tab=executions&trace_id=active-run$/);
   await page.getByRole("button", { name: /Command output.*Synthetic diff output/ }).press("Enter");

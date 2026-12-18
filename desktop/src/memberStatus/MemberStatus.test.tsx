@@ -265,6 +265,14 @@ describe("member status", () => {
     // The row above already names the member.
     expect(within(details).queryByText("aiko")).toBeNull();
     expect(within(details).queryByRole("link", { name: /!7 Working on usage/ })).toBeNull();
+    // Opening adds the details under the row and leaves the row's summary as it was,
+    // so the rate-limit badge stays in the row only.
+    expect(within(row(/^aiko/)).getByText(longModel, { exact: false })).toHaveAttribute(
+      "data-truncate",
+      "end",
+    );
+    expect(within(row(/^aiko/)).getByText("Rate limited shortly")).toBeVisible();
+    expect(within(details).queryByText("Rate limited shortly")).toBeNull();
     expect(within(assigned).getByRole("link", { name: "3 more tickets" })).toHaveAttribute(
       "href",
       "/workspaces/acme/task-flow?assignee=aiko&lane=in_progress",
@@ -328,6 +336,11 @@ describe("member status", () => {
     expect(await row.findAllByRole("meter")).toHaveLength(1);
     expect(row.getByRole("meter", { name: "1w Fable 100%" })).toHaveAttribute("tabindex", "0");
     expect(row.getByText(/^Rate limited/)).toHaveClass("mantine-Badge-label");
+    // Keyboard focus on the row's meter shows its details, as hovering does.
+    await userEvent.tab();
+    await userEvent.tab();
+    expect(row.getByRole("meter")).toHaveFocus();
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(/^1w Fable · Used 100%/);
     await userEvent.click(row.getByRole("button", { name: "Sample" }));
     const details = within(screen.getAllByRole("row")[1]);
     expect(details.getAllByRole("meter").map((meter) => meter.getAttribute("aria-label"))).toEqual([
@@ -335,6 +348,24 @@ describe("member status", () => {
       "1w 70%",
       "1w Fable 100%",
     ]);
+    // One table line per period, its figures in their own columns.
+    const usage = within(details.getByRole("table", { name: "Usage" }));
+    expect(usage.getAllByRole("columnheader").map((cell) => cell.textContent)).toEqual([
+      "Period",
+      "Used",
+      "Elapsed",
+      "Pace",
+      "Resets",
+    ]);
+    expect(usage.getAllByRole("rowheader").map((cell) => cell.textContent)).toEqual([
+      "5h",
+      "1w",
+      "1w Fable",
+    ]);
+    expect(usage.getAllByRole("row")[3]).toHaveTextContent("100%");
+    // The row keeps its single summary meter and badge.
+    expect(row.getAllByRole("meter")).toHaveLength(1);
+    expect(screen.getAllByText(/^Rate limited/)).toHaveLength(1);
   });
 
   const resetUsage = {
@@ -389,6 +420,7 @@ describe("member status", () => {
     expect(later.querySelector("time")).toHaveAttribute("datetime", "2027-01-10T13:00:00Z");
     expect(noExpiry).toHaveTextContent("No expiration · Usage limit reset");
     expect(screen.getByText("1 more")).toBeVisible();
+    expect(row.getByText("4 usage limit resets")).toBeVisible();
     expect(early.className).toBe(later.className);
     expect(screen.queryByRole("button", { name: /reset|redeem/i })).toBeNull();
   });
