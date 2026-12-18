@@ -10,6 +10,8 @@ import (
 
 	"github.com/pelletier/go-toml/v2"
 
+	"guildbotics/go/internal/base"
+	"guildbotics/go/internal/branvil/cifile"
 	"guildbotics/go/internal/runner/ci"
 )
 
@@ -198,4 +200,28 @@ func (l Layout) Create() error {
 		return os.WriteFile(l.GitConfig(), nil, 0o600)
 	}
 	return nil
+}
+
+// UpgradeRunnerLimits validates before replacing the machine configuration.
+func UpgradeRunnerLimits(dir string, cpus uint8, memory uint32) error {
+	path := Layout(dir).ConfigFile()
+	text, _, err := base.ReadIfPresent(path)
+	if err != nil {
+		return err
+	}
+	edited, err := cifile.SplitRunnerLimits(text, cpus, memory)
+	if err != nil {
+		return err
+	}
+	if bytes.Equal(text, edited) {
+		return nil
+	}
+	check, err := cifile.RemoveSetting(edited, []string{"storage"}, "cache_size_mib")
+	if err != nil {
+		return err
+	}
+	if _, err := ParseConfigText(check); err != nil {
+		return err
+	}
+	return base.AtomicWriteMode(path, edited, 0o600)
 }
