@@ -1,4 +1,4 @@
-import { ActionIcon, Group, Stack, Text, Tooltip } from "@mantine/core";
+import { ActionIcon, Group, Stack, Table, Text, Tooltip } from "@mantine/core";
 import type { TFunction } from "i18next";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { useId, useState, type CSSProperties, type ReactNode } from "react";
@@ -61,7 +61,10 @@ export function MemberCell({
 
   return (
     <>
-      <div className="list-row member-status-cols member-status-row" role="row">
+      <div
+        className={`list-row member-status-cols member-status-row${expanded ? " member-status-open" : ""}`}
+        role="row"
+      >
         <div role="rowheader" aria-label={name}>
           <Group gap="xs" wrap="nowrap" align="flex-start">
             {/* Only the mark opens the details: the row's other cells hold their own links. */}
@@ -105,12 +108,7 @@ export function MemberCell({
               )
             )}
             {reading && (
-              <MemberUsageMeters
-                usage={reading}
-                current={current}
-                refreshing={refreshing}
-                compact
-              />
+              <MemberUsageMeters usage={reading} current={current} refreshing={refreshing} />
             )}
             {resets && (
               <Text size="xs" c="dimmed" truncate>
@@ -121,31 +119,33 @@ export function MemberCell({
         </div>
         {children}
       </div>
-      <div className="member-status-details" role="row" hidden={!expanded} id={detailsId}>
+      {/* The row above stays as it was; the details are added right under it, in a frame. */}
+      <div
+        className="member-status-details member-status-open"
+        role="row"
+        hidden={!expanded}
+        id={detailsId}
+      >
         {expanded && (
           <div role="cell" aria-colspan={4}>
-            <Stack gap="xs">
-              {agent && (
+            <div className="member-status-panel">
+              {(agent || reading) && (
                 <Text size="xs" c="dimmed" style={{ overflowWrap: "anywhere" }}>
-                  {agent}
+                  {[agent, reading && usageReadingStatus(reading, refreshing, current, t)]
+                    .filter(Boolean)
+                    .join(" · ")}
                 </Text>
               )}
               {ticketLoadError && <ErrorMessage message={ticketLoadError} />}
-              {limit && (
-                <div>
-                  <StateBadge tone="warning">{status}</StateBadge>
+              {reading && (reading.windows.length > 0 || resets) && (
+                <div className="member-status-panel-sections">
+                  {reading.windows.length > 0 && (
+                    <MemberUsageTable usage={reading} current={current} />
+                  )}
+                  {resets && <MemberResetCredits resets={resets} />}
                 </div>
               )}
-              {reading && (
-                <Stack gap={4}>
-                  <Text size="xs" c="dimmed">
-                    {usageReadingStatus(reading, refreshing, current, t)}
-                  </Text>
-                  <MemberUsageMeters usage={reading} current={current} refreshing={refreshing} />
-                  {resets && <MemberResetCredits resets={resets} />}
-                </Stack>
-              )}
-            </Stack>
+            </div>
           </div>
         )}
       </div>
@@ -157,10 +157,10 @@ function MemberResetCredits({ resets }: { resets: NonNullable<CliAgentUsage["res
   const { t } = useTranslation();
   const remaining = resets.available_count - resets.credits.length;
   return (
-    <Stack gap="xxs" mt="xs">
+    <Stack gap="xxs">
       <Heading order={5}>{t("memberStatus.resets.title")}</Heading>
       {resets.credits.length > 0 && (
-        <Stack component="ul" role="list" gap="xs" p={0} m={0} style={{ listStyleType: "none" }}>
+        <Stack component="ul" role="list" gap="xxs" p={0} m={0} style={{ listStyleType: "none" }}>
           {resets.credits.map((credit) => (
             <Text component="li" key={credit.id} size="sm" style={{ overflowWrap: "anywhere" }}>
               {credit.expires_at ? (
@@ -279,8 +279,8 @@ export function usageWindowElapsedPercent(
   return Math.max(0, Math.min(100, Math.round(elapsed)));
 }
 
-// The pace wording: the elapsed share minus the used share, in points of the
-// displayed (rounded) values, followed by the full reset timestamp.
+// The tooltip wording: used share, elapsed share and pace, followed by the
+// full reset timestamp.
 function usageWindowDetail(
   window: CliAgentUsage["windows"][number],
   percent: number,
@@ -289,20 +289,26 @@ function usageWindowDetail(
 ): string {
   const parts = [t("memberStatus.usage.used", { percent })];
   if (elapsed !== null) {
-    const headroom = elapsed - percent;
     parts.push(
       t("memberStatus.usage.elapsed", { percent: elapsed }),
-      headroom === 0
-        ? t("memberStatus.usage.onPace")
-        : t(headroom > 0 ? "memberStatus.usage.headroom" : "memberStatus.usage.over", {
-            points: Math.abs(headroom),
-          }),
+      usagePace(percent, elapsed, t),
     );
   }
   if (window.resets_at) {
     parts.push(t("memberStatus.usage.resets", { reset: formatShortTimestamp(window.resets_at) }));
   }
   return parts.join(" · ");
+}
+
+// The pace: the elapsed share minus the used share, in points of the
+// displayed (rounded) values.
+function usagePace(percent: number, elapsed: number, t: TFunction): string {
+  const headroom = elapsed - percent;
+  return headroom === 0
+    ? t("memberStatus.usage.onPace")
+    : t(headroom > 0 ? "memberStatus.usage.headroom" : "memberStatus.usage.over", {
+        points: Math.abs(headroom),
+      });
 }
 
 // When the reading was taken, and whether a newer one is coming or the last
@@ -318,79 +324,147 @@ function usageReadingStatus(
   return t(`memberStatus.usage.${key}`, { time });
 }
 
+// The row's summary: the single most used period, its bar, and a short value.
 function MemberUsageMeters({
   usage,
   refreshing,
   current,
-  compact = false,
 }: {
   usage: CliAgentUsage;
   refreshing: boolean;
   current: boolean;
-  compact?: boolean;
 }) {
   const { t } = useTranslation();
   if (usage.windows.length === 0) {
     return null;
   }
-  const windows = compact
-    ? [
-        usage.windows.reduce((highest, window) =>
-          window.used_percent > highest.used_percent ? window : highest,
-        ),
-      ]
-    : usage.windows;
+  const window = usage.windows.reduce((highest, candidate) =>
+    candidate.used_percent > highest.used_percent ? candidate : highest,
+  );
   const status = usageReadingStatus(usage, refreshing, current, t);
+  const percent = usagePercent(window);
+  const elapsed = usageWindowElapsedPercent(window, usage.checked_at);
+  const label = usageWindowName(window, t);
+  const reset = window.resets_at ? formatCompactReset(window.resets_at) : "";
+  const title = [label, usageWindowDetail(window, percent, elapsed, t), status]
+    .filter(Boolean)
+    .join(" · ");
   return (
-    <div className={`member-status-usage${current ? "" : " member-status-usage-previous"}`}>
-      {windows.map((window, index) => {
-        const percent = Math.max(0, Math.min(100, Math.round(window.used_percent)));
-        const elapsed = usageWindowElapsedPercent(window, usage.checked_at);
-        const detail = usageWindowDetail(window, percent, elapsed, t);
-        const label = usageWindowName(window, t);
-        const labelPrefix = label ? `${label} ` : "";
-        const reset = window.resets_at ? formatCompactReset(window.resets_at) : "";
-        const level = percent >= 100 ? "danger" : percent >= 80 ? "warning" : "";
-        const title = [label, detail, status].filter(Boolean).join(" · ");
-        return (
-          <span
-            key={`${window.window}-${index}`}
-            className={`member-status-usage-row${level ? ` member-status-usage-${level}` : ""}`}
-          >
-            {label ? (
-              <span className="member-status-usage-window" title={title}>
-                {label}
-              </span>
-            ) : null}
-            {/* A native title never shows on keyboard focus, so focus gets the
-                same text through a tooltip; hover keeps the native one. */}
-            <Tooltip label={title} events={{ hover: false, focus: true, touch: true }} withinPortal>
-              <span
-                className="member-status-usage-bar"
-                role="meter"
-                tabIndex={compact ? 0 : -1}
-                title={title}
-                aria-valuemin={0}
-                aria-valuemax={100}
-                aria-valuenow={percent}
-                aria-label={`${labelPrefix}${percent}%`}
-              >
-                <span className="member-status-usage-fill" style={{ width: `${percent}%` }} />
-                {elapsed !== null ? (
-                  <span
-                    className="member-status-usage-elapsed"
-                    style={{ "--usage-elapsed": `${elapsed}%` } as CSSProperties}
-                    aria-hidden="true"
-                  />
-                ) : null}
-              </span>
-            </Tooltip>
-            <span className="member-status-usage-value" title={title}>
-              {compact ? `${percent}%${reset ? ` · ${reset}` : ""}` : detail}
-            </span>
-          </span>
-        );
-      })}
+    <div
+      className={`member-status-usage${usageLevelClass(percent)}${current ? "" : " member-status-usage-previous"}`}
+    >
+      {label ? (
+        <span className="member-status-usage-window" title={title}>
+          {label}
+        </span>
+      ) : null}
+      {/* A native title never shows on keyboard focus, so focus gets the
+          same text through a tooltip; hover keeps the native one. */}
+      <Tooltip label={title} events={{ hover: false, focus: true, touch: true }} withinPortal>
+        <UsageBar label={label} percent={percent} elapsed={elapsed} title={title} focusable />
+      </Tooltip>
+      <span className="member-status-usage-value" title={title}>
+        {`${percent}%${reset ? ` · ${reset}` : ""}`}
+      </span>
     </div>
+  );
+}
+
+// The opened details: one line per period, each figure in its own column.
+function MemberUsageTable({ usage, current }: { usage: CliAgentUsage; current: boolean }) {
+  const { t } = useTranslation();
+  const headingId = useId();
+  return (
+    <Stack gap="xxs" className={current ? undefined : "member-status-usage-previous"}>
+      <Heading order={5} id={headingId}>
+        {t("memberStatus.usage.title")}
+      </Heading>
+      <Table
+        className="member-status-usage-table"
+        withRowBorders={false}
+        aria-labelledby={headingId}
+      >
+        <Table.Thead>
+          <Table.Tr>
+            <Table.Th scope="col">{t("memberStatus.usage.period")}</Table.Th>
+            <Table.Th scope="col">{t("memberStatus.usage.usedColumn")}</Table.Th>
+            <Table.Th scope="col">{t("memberStatus.usage.elapsedColumn")}</Table.Th>
+            <Table.Th scope="col">{t("memberStatus.usage.paceColumn")}</Table.Th>
+            <Table.Th scope="col">{t("memberStatus.usage.resetColumn")}</Table.Th>
+          </Table.Tr>
+        </Table.Thead>
+        <Table.Tbody>
+          {usage.windows.map((window, index) => {
+            const percent = usagePercent(window);
+            const elapsed = usageWindowElapsedPercent(window, usage.checked_at);
+            const label = usageWindowName(window, t);
+            return (
+              <Table.Tr key={`${window.window}-${index}`} className={usageLevelClass(percent)}>
+                <Table.Th scope="row">{label}</Table.Th>
+                <Table.Td>
+                  <span className="member-status-usage-cell">
+                    <UsageBar label={label} percent={percent} elapsed={elapsed} />
+                    {`${percent}%`}
+                  </span>
+                </Table.Td>
+                <Table.Td>{elapsed === null ? "—" : `${elapsed}%`}</Table.Td>
+                <Table.Td>{elapsed === null ? "—" : usagePace(percent, elapsed, t)}</Table.Td>
+                <Table.Td>{window.resets_at ? <Time value={window.resets_at} /> : "—"}</Table.Td>
+              </Table.Tr>
+            );
+          })}
+        </Table.Tbody>
+      </Table>
+    </Stack>
+  );
+}
+
+function usagePercent(window: CliAgentUsage["windows"][number]): number {
+  return Math.max(0, Math.min(100, Math.round(window.used_percent)));
+}
+
+function usageLevelClass(percent: number): string {
+  return percent >= 100
+    ? " member-status-usage-danger"
+    : percent >= 80
+      ? " member-status-usage-warning"
+      : "";
+}
+
+function UsageBar({
+  label,
+  percent,
+  elapsed,
+  title,
+  focusable = false,
+  ...rest
+}: {
+  label: string;
+  percent: number;
+  elapsed: number | null;
+  title?: string;
+  focusable?: boolean;
+}) {
+  return (
+    <span
+      {...rest}
+      className="member-status-usage-bar"
+      role="meter"
+      tabIndex={focusable ? 0 : -1}
+      title={title}
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={percent}
+      aria-label={`${label ? `${label} ` : ""}${percent}%`}
+    >
+      <span className="member-status-usage-fill" style={{ width: `${percent}%` }} />
+      {elapsed !== null ? (
+        <span
+          className="member-status-usage-elapsed"
+          style={{ "--usage-elapsed": `${elapsed}%` } as CSSProperties}
+          aria-hidden="true"
+        />
+      ) : null}
+    </span>
   );
 }

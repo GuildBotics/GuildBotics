@@ -508,6 +508,13 @@ touchTest("shows concurrent member work and opens details", async ({ page }) => 
                 },
                 weekly,
                 { ...weekly, window: "model", label: "Fable", used_percent: 92 },
+                // Providers name extra periods freely; a long name must not widen the list.
+                {
+                  ...weekly,
+                  window: "model",
+                  label: "gpt-5.3-codex-spark-extended-reserve",
+                  used_percent: 4,
+                },
               ]
             : [{ ...weekly, used_percent: 73 }],
           reset_credits: codex
@@ -647,6 +654,16 @@ touchTest("shows concurrent member work and opens details", async ({ page }) => 
       .evaluateAll((rows) => rows.map((row) => row.getBoundingClientRect().height));
     expect(bounds).toHaveLength(3);
     expect(bounds[1]).toBe(bounds[2]);
+    // A work's progress line, with its control, keeps a gap from the line above it,
+    // and the running column keeps the group gap from the next column.
+    const progressGap = await pullWork.evaluate((lines) => {
+      const progress = lines.querySelector(".member-status-progress")!;
+      const above = progress.previousElementSibling!;
+      return progress.getBoundingClientRect().top - above.getBoundingClientRect().bottom;
+    });
+    expect(progressGap).toBeGreaterThanOrEqual(6);
+    const [runningBox, assignedBox] = [await running.boundingBox(), await assigned.boundingBox()];
+    expect(assignedBox!.x - (runningBox!.x + runningBox!.width)).toBeCloseTo(16, 0);
     await expect(pull).toBeInViewport({ ratio: 1 });
     await expect(sourceTicket).toBeInViewport({ ratio: 1 });
     await expect(waitingTicket).toBeInViewport({ ratio: 1 });
@@ -717,7 +734,10 @@ touchTest("shows concurrent member work and opens details", async ({ page }) => 
   await identity.press("Enter");
   await expect(identity).toHaveAttribute("aria-expanded", "true");
   await expect(details.getByText(model, { exact: false })).toBeVisible();
-  await expect(details.getByRole("meter")).toHaveCount(3);
+  await expect(details.getByRole("meter")).toHaveCount(4);
+  expect(await table.evaluate((list) => list.scrollWidth)).toBe(
+    await table.evaluate((list) => list.clientWidth),
+  );
   await expect(details.getByRole("listitem")).toHaveText([
     /^Expires .+ · Plan reset$/,
     /^Expires .+ · Additional reset for the workspace subscription$/,
@@ -725,11 +745,45 @@ touchTest("shows concurrent member work and opens details", async ({ page }) => 
   ]);
   // The details start on the edge of the row's avatar and meters, not on the open/close mark's.
   const left = (box: { x: number } | null) => box?.x;
-  expect(left(await details.getByRole("cell").boundingBox())).toBe(
+  expect(left(await details.getByRole("cell").first().boundingBox())).toBe(
     left(await alex.locator(".member-status-readings").boundingBox()),
   );
   await expect(details.getByText("1 more", { exact: true })).toBeVisible();
   await identity.press("Enter");
+  // The details start right under the row's content: the open row gives up its
+  // reserved height, so only the row's own bottom padding (8px) lies between them.
+  // Mira's content is shorter than the reserved height, so the reserve would show.
+  const miraIdentity = mira.getByRole("button", { name: "Mira Chen" });
+  const miraDetails = page.locator(`[id="${await miraIdentity.getAttribute("aria-controls")}"]`);
+  await miraIdentity.press("Enter");
+  const contentBottom = await mira
+    .getByRole("cell")
+    .or(mira.getByRole("rowheader"))
+    .evaluateAll((cells) => Math.max(...cells.map((cell) => cell.getBoundingClientRect().bottom)));
+  const panelTop = (await miraDetails.locator(".member-status-panel").boundingBox())!.y;
+  expect(panelTop - contentBottom).toBeGreaterThanOrEqual(0);
+  expect(panelTop - contentBottom).toBeLessThanOrEqual(8);
+  // The open row and its details share one background that differs from the card's,
+  // and the row's meter track stays visible on it, in both themes.
+  for (const colorScheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme });
+    await expect(page.locator("html")).toHaveAttribute("data-mantine-color-scheme", colorScheme);
+    const colors = await mira.evaluate((row) => {
+      const background = (element: Element | null) =>
+        element ? getComputedStyle(element).backgroundColor : "";
+      return {
+        row: background(row),
+        details: background(row.nextElementSibling),
+        card: background(row.closest(".mantine-Card-root")),
+        track: background(row.querySelector('[role="meter"]')),
+      };
+    });
+    expect(colors.details).toBe(colors.row);
+    expect(colors.row).not.toBe(colors.card);
+    expect(colors.track).not.toBe(colors.row);
+  }
+  await page.emulateMedia({ colorScheme: null });
+  await miraIdentity.press("Enter");
   await step.press("Enter");
   await expect(page).toHaveURL(/\/diagnostics\?tab=executions&trace_id=active-run$/);
   await page.getByRole("button", { name: /Command output.*Synthetic diff output/ }).press("Enter");

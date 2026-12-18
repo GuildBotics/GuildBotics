@@ -1899,17 +1899,21 @@ pre {
     transform: translate(-50%, -50%);
   }
 
+  /* At 1024px the list is 672px wide: the minimums and the three 16px gaps fill it exactly. */
   .member-status-list {
-    grid-template-columns: minmax(216px, 0.9fr) minmax(162px, 1.4fr) minmax(162px, 1.2fr) minmax(
+    grid-template-columns: minmax(216px, 0.9fr) minmax(154px, 1.4fr) minmax(154px, 1.2fr) minmax(
         100px,
         0.7fr
       );
-    column-gap: 10px;
+    column-gap: var(--mantine-spacing-md);
     min-width: 0;
     overflow-x: auto;
   }
 
+  /* Columns hold separate things, so they keep the gap between groups; the rows
+     set their own gap, which a subgrid uses over the list's. */
   .member-status-cols {
+    column-gap: var(--mantine-spacing-md);
     grid-column: 1 / -1;
     grid-template-columns: subgrid;
   }
@@ -2046,6 +2050,12 @@ pre {
     row-gap: 0;
   }
 
+  /* A work reads as two parts: what it is (title, PR) and how it is going with its
+     control. The gap keeps the taller control off the title line above. */
+  .member-status-progress {
+    margin-top: var(--mantine-spacing-xxs);
+  }
+
   .member-status-ticket > .list-line {
     flex: 1 1 4em;
   }
@@ -2055,18 +2065,48 @@ pre {
     margin-inline-start: auto;
   }
 
-  .member-status-details {
-    padding: 12px;
-    border-top: 1px solid var(--color-border-subtle);
-    background: var(--color-bg-panel-subtle);
+  /* An open row and its details read as one unit: one background, no line between
+     them, and the next row's line under the details. The panel color differs from
+     the card's in both themes. While open, the row drops its reserved height so the
+     details start right under its content. */
+  .member-status-open {
+    --usage-surface: var(--color-bg-panel);
+    background: var(--usage-surface);
   }
 
-  /* One grid for the whole member: label / 52px bar / value. display:contents
-   on the row lets every window share those columns, so bars stay aligned
-   without subgrid (which WebView may ignore). The bar track is a fixed 52px
-   so a longer label ellipsizes instead of shrinking this member's meters. */
+  .member-status-row.member-status-open {
+    min-height: 0;
+  }
+
+  .member-status-details {
+    padding: 0 12px 12px;
+  }
+
+  /* The opened details are a unit of their own, so a frame encloses them. */
+  .member-status-panel {
+    --usage-surface: var(--color-bg-panel-subtle);
+    background: var(--usage-surface);
+    border: 1px solid var(--color-border);
+    border-radius: 6px;
+    display: flex;
+    flex-direction: column;
+    gap: var(--mantine-spacing-sm);
+    padding: var(--mantine-spacing-sm);
+  }
+
+  /* Usage and resets side by side; resets move under usage when the row is narrow. */
+  .member-status-panel-sections {
+    align-items: flex-start;
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--mantine-spacing-md) calc(2 * var(--mantine-spacing-md));
+  }
+
+  /* The row's meter: label / 52px bar / value. The bar track is a fixed 52px so
+     a longer label ellipsizes instead of shrinking the meter. */
   .member-status-usage {
     align-items: center;
+    color: var(--color-text-subtle);
     display: grid;
     grid-template-columns: minmax(0, 1fr) 52px max-content;
     column-gap: 4px;
@@ -2078,12 +2118,8 @@ pre {
     width: 100%;
   }
 
-  .member-status-usage-row {
-    color: var(--color-text-subtle);
-    display: contents;
-  }
-
-  .member-status-usage-previous .member-status-usage-row {
+  .member-status-usage.member-status-usage-previous,
+  .member-status-usage-previous .member-status-usage-table tbody {
     color: var(--color-text-muted);
   }
 
@@ -2095,8 +2131,10 @@ pre {
     white-space: nowrap;
   }
 
+  /* The track differs from every background a meter sits on: the card, an open
+     row and the details frame. */
   .member-status-usage-bar {
-    background: var(--color-border);
+    background: var(--color-control-border-subtle);
     border-radius: 2px;
     grid-column: 2;
     height: 4px;
@@ -2119,7 +2157,7 @@ pre {
   .member-status-usage-elapsed {
     background: var(--color-text-main);
     bottom: -3px;
-    box-shadow: 0 0 0 1px var(--color-bg-panel-subtle);
+    box-shadow: 0 0 0 1px var(--usage-surface, var(--color-bg-panel-subtle));
     left: clamp(1px, var(--usage-elapsed), calc(100% - 1px));
     position: absolute;
     top: -3px;
@@ -2140,13 +2178,38 @@ pre {
     white-space: nowrap;
   }
 
-  .member-status-details .member-status-usage {
-    grid-template-columns: minmax(0, max-content) 52px minmax(0, 1fr);
+  /* One line per period: the figures line up in columns, and the table takes
+     only the width its figures need. */
+  .member-status-usage-table {
+    font-size: var(--mantine-font-size-sm);
+    width: auto;
   }
 
-  .member-status-details :is(.member-status-usage-window, .member-status-usage-value) {
+  .member-status-usage-table :is(th, td) {
+    padding: 2px var(--mantine-spacing-sm) 2px 0;
+    white-space: nowrap;
+  }
+
+  .member-status-usage-table th {
+    font-weight: normal;
+  }
+
+  /* A period's name comes from the provider and can be long: it wraps so the
+     table still fits the row. */
+  .member-status-usage-table tbody th {
     overflow-wrap: anywhere;
     white-space: normal;
+  }
+
+  .member-status-usage-table thead th {
+    color: var(--color-text-subtle);
+    font-size: var(--mantine-font-size-xs);
+  }
+
+  .member-status-usage-cell {
+    align-items: center;
+    display: inline-flex;
+    gap: var(--mantine-spacing-xxs);
   }
 
   .timeline-chart {
