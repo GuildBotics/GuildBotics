@@ -195,16 +195,8 @@ func (g *Git) mergeCommit(ctx context.Context, dir, base, head, tree, message st
 	if out.Status != 1 {
 		return "", errInternal("Git could not compare the merge parents")
 	}
-	env := []string{"GIT_AUTHOR_NAME=GuildBotics", "GIT_AUTHOR_EMAIL=guildbotics@localhost",
-		"GIT_COMMITTER_NAME=GuildBotics", "GIT_COMMITTER_EMAIL=guildbotics@localhost"}
-	out, err = g.runEnv(ctx, dir, env, "commit-tree", tree, "-p", base, "-p", head, "-m", message)
-	if err != nil {
-		return "", err
-	}
-	if !out.ok() {
-		return "", errInternal("Git could not create the merge commit")
-	}
-	return strings.TrimSpace(out.text()), nil
+	author := []string{"GIT_AUTHOR_NAME=GuildBotics", "GIT_AUTHOR_EMAIL=guildbotics@localhost"}
+	return g.commitTree(ctx, dir, author, tree, message, base, head)
 }
 
 // squashCommit is one commit on base with tree, the result of merging head
@@ -232,13 +224,24 @@ func (g *Git) squashCommit(ctx context.Context, dir, base, head, tree, message s
 	if len(coAuthors) > 0 {
 		message += "\n\n" + strings.Join(coAuthors, "\n")
 	}
+	return g.commitTree(ctx, dir, author, tree, message, base)
+}
+
+// commitTree writes a commit of tree on parents by author, committed by
+// GuildBotics. The message goes on standard input, as a pull request body
+// can be longer than Linux allows a single argument.
+func (g *Git) commitTree(ctx context.Context, dir string, author []string, tree, message string, parents ...string) (string, error) {
+	args := []string{"commit-tree", tree}
+	for _, parent := range parents {
+		args = append(args, "-p", parent)
+	}
 	env := append(author, "GIT_COMMITTER_NAME=GuildBotics", "GIT_COMMITTER_EMAIL=guildbotics@localhost")
-	out, err := g.runEnv(ctx, dir, env, "commit-tree", tree, "-p", base, "-m", message)
+	out, err := g.runInput(ctx, dir, env, strings.NewReader(message+"\n"), append(args, "-F", "-")...)
 	if err != nil {
 		return "", err
 	}
 	if !out.ok() {
-		return "", errInternal("Git could not create the squash commit")
+		return "", errInternal(fmt.Sprintf("Git could not create the commit: %s", strings.TrimSpace(out.Stderr)))
 	}
 	return strings.TrimSpace(out.text()), nil
 }

@@ -230,6 +230,9 @@ func TestOwnerMergesOrSquashesAHeadAndKeepsTheMergedHead(t *testing.T) {
 	w.Want(200, "POST", landPath(w, 1)+"/merge", w.Owner, mergeInputFor(w.OK(landPath(w, 1), w.Owner)))
 	w.OpenPull("merged", []any{})
 	w.OpenPull("squashed", []any{map[string]any{"url": ticket.S("url"), "closes": true}})
+	// A body longer than Linux allows one argument still lands whole.
+	body := strings.Repeat("body ", 30_000)
+	w.Want(200, "PATCH", landPath(w, 3), w.Mira, map[string]any{"body": body})
 
 	for i, method := range []string{"merge", "squash"} {
 		n := i + 2
@@ -246,7 +249,7 @@ func TestOwnerMergesOrSquashesAHeadAndKeepsTheMergedHead(t *testing.T) {
 		parents := []string{base, head}
 		if method == "squash" {
 			parents = []string{base}
-			want := "PR squashed (!3)\n\nbody\n\nCloses " + ticket.S("url") + "\n\nCo-authored-by: Rowan <rowan@guildbotics.local>"
+			want := "PR squashed (!3)\n\n" + strings.TrimSpace(body) + "\n\nCloses " + ticket.S("url") + "\n\nCo-authored-by: Rowan <rowan@guildbotics.local>"
 			if strings.TrimSpace(commit.S("message")) != want || commit.S("author") != "Test" {
 				t.Errorf("squash commit: %s", commit.String())
 			}
