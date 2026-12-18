@@ -193,7 +193,7 @@ func (e cliEntry) images(ctx context.Context, action string, s *ops.Service, wor
 			}
 			if digest == "" {
 				return errors.New(text("missing", "reference", *declaration.Reference, "architecture", arch,
-					"command", "guildbotics environment image load <archive.tar>"))
+					"command", environment.ImageLoadCommand(filepath.Dir(s.Data))))
 			}
 			digests[arch] = digest
 		}

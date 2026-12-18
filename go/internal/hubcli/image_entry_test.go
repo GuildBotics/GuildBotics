@@ -6,6 +6,7 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -14,6 +15,7 @@ import (
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/base/basetest"
 	"guildbotics/go/internal/environment"
+	"guildbotics/go/internal/vm"
 )
 
 func TestEnvironmentImageCLIValidatesArchivesBeforePlacingTheRuntime(t *testing.T) {
@@ -109,6 +111,42 @@ func TestEnvironmentImageDeclareMergesDigestsAndPreservesOtherSettings(t *testin
 	var settings map[string]any
 	if err != nil || json.Unmarshal(raw, &settings) != nil || !bytes.Contains(raw, []byte("8.8.8.8")) || !bytes.Contains(raw, []byte(other)) {
 		t.Fatalf("declaration %s %v", raw, err)
+	}
+}
+
+func TestEnvironmentImageDeclareOfAnImageNotHeldShowsTheManagedCLIsLoadCommand(t *testing.T) {
+	t.Parallel()
+	env := cliTestEnv(t).With("LANGUAGE", "en")
+	root := filepath.Join(env.Home, `it's a "machine"`)
+	env = env.With("GUILDBOTICS_HOME", root)
+	workspace := filepath.Join(env.Home, "workspace")
+	writeFixture(t, filepath.Join(workspace, workspaceProject), "name: Fixture\n", 0o600)
+	// The runtime holds no image, so declaring one reads the empty store
+	// without running the placeholder runtime files.
+	for _, path := range vm.RuntimeFiles(filepath.Join(root, "data", "msb")) {
+		writeFixture(t, path, "runtime", 0o755)
+	}
+	cmd := basetest.Command(t, "guildbotics", env, "environment", "--workspace", workspace, "image", "declare", "local/agent:1")
+	// Test binaries have no source tree, so the templates resolve from here.
+	templates, err := filepath.Abs(filepath.Join("..", "..", "..", "guildbotics"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd.Dir = templates
+	out, err := cmd.CombinedOutput()
+	if err == nil || cmd.ProcessState.ExitCode() != 1 {
+		t.Fatalf("declared an image the device does not hold: %v %s", err, out)
+	}
+	_, command, _ := strings.Cut(string(out), "`")
+	command, _, _ = strings.Cut(command, "`")
+	words, found := strings.CutSuffix(command, " <archive.tar>")
+	if !found {
+		t.Fatalf("no load command in %s", out)
+	}
+	split, err := exec.Command("sh", "-c", `printf '%s\n' `+words).Output()
+	want := strings.Join([]string{base.ManagedCLI(root), "environment", "image", "load"}, "\n") + "\n"
+	if err != nil || string(split) != want {
+		t.Fatalf("load command %q splits into %q: %v", command, split, err)
 	}
 }
 
