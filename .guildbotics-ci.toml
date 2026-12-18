@@ -121,7 +121,7 @@ untracked="$(git status --porcelain -- go/internal/wire)"
 if [ -n "$untracked" ]; then echo "commit the generated files: $untracked" >&2; exit 1; fi
 # The build runs msb-runtime and embeds native binaries. Keep it and
 # staticcheck on the runner's architecture before selecting cross targets.
-scripts/go-build.sh --embed-runtime -o target/go/guildbotics ./go/cmd/guildbotics
+MSB_HOME=/work/.ci/go/microsandbox scripts/go-build.sh --embed-runtime -o target/go/guildbotics ./go/cmd/guildbotics
 staticcheck="$(go tool -n staticcheck)"
 export GOARCH=amd64 CGO_ENABLED=1
 GOOS=linux CC=x86_64-linux-gnu-gcc go vet ./go/... .
@@ -133,7 +133,9 @@ go vet $client
 "$staticcheck" $client
 ''']
 timeout_secs = 900
-cache = { paths = [".ci/go"], key_files = ["go.sum"] }
+# Exact cache hits are never rewritten. Include the SDK pin in the key,
+# even when go.sum already contains the new version.
+cache = { paths = [".ci/go"], key_files = ["go.mod", "go.sum"] }
 
 [[jobs]]
 name = "go-test"
