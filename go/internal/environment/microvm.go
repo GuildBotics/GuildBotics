@@ -3,6 +3,7 @@ package environment
 import (
 	"context"
 	"log/slog"
+	"strings"
 	"time"
 
 	"guildbotics/go/internal/base/sampling"
@@ -77,26 +78,54 @@ func (g MicroVM) start(ctx context.Context, e Entry) (*vm.Machine, error) {
 	return g.Runtime.Start(ctx, boot)
 }
 
+// booted is what ran asks of the microVM it runs the entry in.
+type booted interface {
+	Capture(ctx context.Context, argv []string, input []byte, env map[string]string, limit int) ([]byte, error)
+	Exec(ctx context.Context, p vm.Process, stop vm.Stop) (vm.Ended, error)
+}
+
 // ran starts the guest entry in the microVM and collects its reply.
-func (g MicroVM) ran(ctx context.Context, machine *vm.Machine, e Entry) (wire.CommandReplyJson, error) {
+func (g MicroVM) ran(ctx context.Context, machine booted, e Entry) (wire.CommandReplyJson, error) {
 	// IPv6 goes before tools use resolvers: the policy and upstreams are IPv4.
 	if _, err := machine.Capture(ctx, []string{"sh", "-ec", "echo 1 > /proc/sys/net/ipv6/conf/all/disable_ipv6"}, nil, nil, setupLimit); err != nil {
 		return wire.CommandReplyJson{}, err
 	}
-	// A named disk keeps on the host what its files once took until the
-	// guest discards the blocks: give back what earlier commands deleted.
-	trim := []string{"sh", "-ec", `for d; do fstrim "$d"; done`, "sh"}
-	for _, m := range e.Boot.Mounts {
-		if m.Volume != "" && !m.Readonly {
-			trim = append(trim, m.Guest)
-		}
-	}
-	if len(trim) > 4 {
-		if _, err := machine.Capture(ctx, trim, nil, nil, setupLimit); err != nil {
+	if setup := diskSetup(e.Boot.Mounts); setup != nil {
+		if _, err := machine.Capture(ctx, setup, nil, nil, setupLimit); err != nil {
 			g.log().Warn("Discarding the unused blocks of named disks failed", "error", err)
 		}
 	}
 	return finishCommand(machine.Exec(ctx, e.Process, e.Stop))
+}
+
+// diskSetup is the guest command that readies the writable named disks of
+// mounts, nil without one. Go removes build cache entries only after five
+// days unused, never by size, and a full cache stops every command that
+// writes there: a build cache with less than a quarter of its capacity
+// free starts empty. A named disk keeps on the host what its files once
+// took until the guest discards the blocks: then every disk gives back
+// what earlier commands deleted.
+func diskSetup(mounts []vm.Mount) []string {
+	var caches, disks []string
+	for _, m := range mounts {
+		if m.Volume == "" || m.Readonly {
+			continue
+		}
+		if strings.HasPrefix(m.Volume, BuildCacheVolumePrefix) {
+			caches = append(caches, m.Guest)
+		}
+		disks = append(disks, m.Guest)
+	}
+	if disks == nil {
+		return nil
+	}
+	const script = `while [ "$1" != -- ]; do
+  if df -Pk "$1" | awk 'NR == 2 {low = $4 * 4 < $2} END {exit !low}'; then find "$1" -mindepth 1 -delete; fi
+  shift
+done
+shift
+for d; do fstrim "$d"; done`
+	return append(append(append([]string{"sh", "-ec", script, "sh"}, caches...), "--"), disks...)
 }
 
 func (g MicroVM) log() *slog.Logger {
