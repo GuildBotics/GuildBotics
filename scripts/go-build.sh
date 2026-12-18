@@ -61,7 +61,10 @@ if "$embed"; then
     esac
     pinned="$(cd "$root" && go list -m -f '{{.Version}}' github.com/superradcompany/microsandbox/sdk/go)"
     if [[ "$("$home/bin/msb" --version 2>/dev/null)" != "msb ${pinned#v}" ]]; then
+        echo "Installing microsandbox $pinned" >&2
         (cd "$root" && go run ./go/cmd/msb-runtime "$home")
+    else
+        echo "Reusing microsandbox $pinned" >&2
     fi
     runtime="$root/go/internal/environment/host/runtime"
     mkdir -p "$runtime"

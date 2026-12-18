@@ -23,7 +23,9 @@ case "$1" in
     # Install the runtime the SDK pins: an msb that reports 1.2.3.
     run)
         printf '%s\\n' "$@" > "$GO_RUN"
+        mkdir -p "$3/bin" "$3/lib"
         printf '#!/bin/sh\\necho msb 1.2.3\\n' > "$3/bin/msb"
+        chmod +x "$3/bin/msb"
         echo installed > "$3/lib/libkrunfw.5.dylib"
         ;;
     *) printf '%s\\n' "$@" > "$GO_ARGS" ;;
@@ -189,19 +191,21 @@ def test_macos_client_uses_the_system_keychain_and_go_linker(
 
 
 @pytest.mark.parametrize(
-    ("reported", "embedded"), [("msb 1.2.3", "krun"), ("msb 1.2.2", "installed")]
+    ("reported", "embedded"),
+    [(None, "installed"), ("msb 1.2.3", "krun"), ("msb 1.2.2", "installed")],
 )
 def test_the_hub_build_embeds_the_pinned_runtime_of_msb_home(
-    repo: Path, tmp_path: Path, reported: str, embedded: str
+    repo: Path, tmp_path: Path, reported: str | None, embedded: str
 ) -> None:
     tools = fake_go(tmp_path)
     args, run = tmp_path / "args", tmp_path / "run"
     msb_home = tmp_path / "msb"
-    (msb_home / "bin").mkdir(parents=True)
-    (msb_home / "lib").mkdir()
-    (msb_home / "bin/msb").write_text(f"#!/bin/sh\necho {reported}\n")
-    (msb_home / "bin/msb").chmod(0o755)
-    (msb_home / "lib/libkrunfw.5.dylib").write_text("krun\n")
+    if reported:
+        (msb_home / "bin").mkdir(parents=True)
+        (msb_home / "lib").mkdir()
+        (msb_home / "bin/msb").write_text(f"#!/bin/sh\necho {reported}\n")
+        (msb_home / "bin/msb").chmod(0o755)
+        (msb_home / "lib/libkrunfw.5.dylib").write_text("krun\n")
     result = build(
         repo,
         "--embed-runtime",
@@ -214,6 +218,8 @@ def test_the_hub_build_embeds_the_pinned_runtime_of_msb_home(
         MSB_HOME=str(msb_home),
     )
     assert result.returncode == 0, result.stderr
+    if embedded == "krun":
+        assert "Reusing microsandbox v1.2.3" in result.stderr
     # A runtime at another version than the pinned one is replaced first.
     assert run.exists() == (embedded == "installed")
     if run.exists():
