@@ -577,7 +577,7 @@ func (a *App) Claim(ctx context.Context, c *caller, report ci.RunnerReport) (any
 	runner := c.name()
 	limits, _ := a.ci.settings.RunnerLimits(runner)
 	memberUsage := a.memberUsage(runner)
-	accept := acceptsWork(&report, limits, memberUsage)
+	accept := report.Accept && report.CanRun()
 	reportedAt := a.ReportRunner(runner, c.member.DisplayName, report)
 	work, hubPlaced, err := a.memberRunWork(ctx, runner, &report, accept)
 	if err != nil || hubPlaced {
@@ -596,7 +596,7 @@ func (a *App) Claim(ctx context.Context, c *caller, report ci.RunnerReport) (any
 		}
 		return work
 	}
-	if !accept || !a.ci.settings.CIEnabled(runner) {
+	if !accept || report.RunningJobs >= uint64(limits.MaxJobs) || !a.ci.settings.CIEnabled(runner) {
 		return idle(), nil
 	}
 	claimRunner, err := a.claimRunner(runner, &report, limits, reportedAt, memberUsage)

@@ -17,6 +17,7 @@ import (
 	"guildbotics/go/internal/branvil"
 	"guildbotics/go/internal/branvil/store"
 	transfer "guildbotics/go/internal/protocol/backup"
+	"guildbotics/go/internal/runner/ci"
 )
 
 func TestHubDataRestoresAnActualRustBackupAndMigratesOnlyCopiedRoots(t *testing.T) {
@@ -264,5 +265,64 @@ func TestHubDataBackupCallsTheRunningHubAndCopiesAllRegisteredRoots(t *testing.T
 		if _, err := os.Stat(filepath.Join(copy, ".guildbotics", "local", "cache")); !os.IsNotExist(err) {
 			t.Errorf("cached data in backup: %v", err)
 		}
+	}
+}
+
+func TestUpgradeRunnerLimitsFromArchivedWorkspaces(t *testing.T) {
+	env := cliTestEnv(t).With("LANGUAGE", "en")
+	root := filepath.Join(env.Home, "archive")
+	if err := writeBackupManifest(root, []string{filepath.Join(env.Home, "identity"), filepath.Join(env.Home, "a"), filepath.Join(env.Home, "b")}); err != nil {
+		t.Fatal(err)
+	}
+	writeFixture(t, filepath.Join(root, "0", ".guildbotics/state/schema.json"), "{\"schema_version\":5}", 0600)
+	for i, value := range map[string]string{"1": "{cpus: 5, memory_mib: 1024}", "2": "{cpus: 1, memory_mib: 7168}"} {
+		writeFixture(t, filepath.Join(root, i, ".guildbotics/config/intelligences/agent_environment.yml"), "resources: "+value+"\ndns: {nameservers: host}\n", 0600)
+	}
+	path := branvil.Layout(filepath.Join(root, backupCodeHost)).ConfigFile()
+	writeFixture(t, path, "[ci.executor]\nmax_jobs=3\ncpu_multiplier_percent=150\n[ci.runner_limits.remote]\nmax_jobs=2\nmax_cpus=4\nmax_memory_mib=4096\nwork_quota_mib=4096\nmax_timeout_secs=60\ncache_max_mib=0\ncpu_multiplier_percent=100\n", 0600)
+	for i, action := range []string{"check", "upgrade", "check", "upgrade"} {
+		cmd := basetest.Command(t, "guildbotics", env, "server", "hub-data", action, "--data-dir", root)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			if i == 0 && strings.Contains(string(out), "obsolete resources") {
+				continue
+			}
+			t.Fatalf("%s: %v %s", action, err, out)
+		}
+		if i == 0 {
+			t.Fatal("check accepted old workspace resources")
+		}
+	}
+	for _, i := range []string{"1", "2"} {
+		data, err := os.ReadFile(filepath.Join(root, i, ".guildbotics/config/intelligences/agent_environment.yml"))
+		if err != nil || bytes.Contains(data, []byte("resources")) || !bytes.Contains(data, []byte("nameservers")) {
+			t.Fatalf("declaration %s: %v %s", i, err, data)
+		}
+		marker, err := os.ReadFile(filepath.Join(root, i, ".guildbotics/state/schema.json"))
+		var version struct {
+			Schema uint64 `json:"schema_version"`
+		}
+		if err != nil || json.Unmarshal(marker, &version) != nil || version.Schema <= 5 {
+			t.Fatalf("old build would accept %s: %v", marker, err)
+		}
+	}
+	data, err := os.ReadFile(path)
+	if err != nil || strings.Contains(string(data), "cpu_multiplier_percent") {
+		t.Fatalf("%v %s", err, data)
+	}
+	cfg, err := branvil.LoadConfig("", filepath.Dir(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings, err := ci.ParseConfig(cfg.CI)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if settings.Executor.MaxMemberRuns != 3 || settings.Executor.MaxJobs != 3 || settings.Executor.MemberCPUs != 5 || settings.Executor.MemberMemoryMiB != 7168 {
+		t.Fatalf("%+v", settings.Executor)
+	}
+	remote := settings.RunnerLimits["remote"].Limits
+	if remote.MaxMemberRuns != 2 || remote.MaxJobs != 2 || remote.MemberCPUs != 5 || remote.MemberMemoryMiB != 7168 {
+		t.Fatalf("%+v", remote)
 	}
 }

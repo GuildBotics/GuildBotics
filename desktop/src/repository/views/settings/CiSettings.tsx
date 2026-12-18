@@ -378,15 +378,14 @@ const LIMIT_GROUPS: { title: MessageKey; help: MessageKey; fields: LimitField[] 
     title: "ci.settings.machineLimits",
     help: "ci.settings.machineLimitsHelp",
     fields: [
-      { key: "max_jobs", label: "ci.settings.maxJobs", min: 1, max: 64 },
       { key: "memory_reserve_percent", label: "ci.settings.memoryReserve", min: 0, max: 100 },
-      { key: "cpu_multiplier_percent", label: "ci.settings.cpuMultiplier", min: 0, max: 6400 },
     ],
   },
   {
-    title: "ci.settings.jobLimits",
-    help: "ci.settings.jobLimitsHelp",
+    title: "ci.settings.ciSwitch",
+    help: "ci.settings.ciSwitchHelp",
     fields: [
+      { key: "max_jobs", label: "ci.settings.maxJobs", min: 1, max: 64 },
       { key: "max_cpus", label: "ci.settings.maxCpus", min: 1, max: 64 },
       { key: "max_memory_mib", label: "ci.settings.maxMemory", min: 128, max: 65536 },
       {
@@ -404,6 +403,15 @@ const LIMIT_GROUPS: { title: MessageKey; help: MessageKey; fields: LimitField[] 
         max: 86400,
       },
       { key: "cache_max_mib", label: "ci.settings.cacheMax", min: 0, max: 1048576 },
+    ],
+  },
+  {
+    title: "ci.settings.memberRunsSwitch",
+    help: "ci.settings.memberRunsSwitchHelp",
+    fields: [
+      { key: "max_member_runs", label: "ci.settings.parallelRuns", min: 1, max: 64 },
+      { key: "member_cpus", label: "ci.settings.memberCpus", min: 1, max: 255 },
+      { key: "member_memory_mib", label: "ci.settings.memberMemory", min: 1, max: 4294967295 },
     ],
   },
 ];
@@ -534,28 +542,7 @@ function RunnerEditor({
                 />
               )}
             </section>
-            <section aria-label={t("ci.settings.runTypes")}>
-              <Header order={5} title={t("ci.settings.runTypes")} />
-              <Stack gap="sm">
-                <Switch
-                  label={t("ci.settings.ciSwitch")}
-                  aria-label={t("ci.settings.ciSwitch")}
-                  description={t("ci.settings.ciSwitchHelp")}
-                  checked={newCiEnabled}
-                  disabled={pending}
-                  onChange={(event) => edit({ ciEnabled: event.currentTarget.checked })}
-                />
-                <Switch
-                  label={t("ci.settings.memberRunsSwitch")}
-                  aria-label={t("ci.settings.memberRunsSwitch")}
-                  description={t("ci.settings.memberRunsSwitchHelp")}
-                  checked={memberRuns}
-                  disabled={pending}
-                  onChange={(event) => edit({ memberRuns: event.currentTarget.checked })}
-                />
-                <MemberPreparation runner={runner} />
-              </Stack>
-            </section>
+
             <section aria-label={t("ci.settings.limits")}>
               <Header order={5} title={t("ci.settings.limits")} />
               <Stack gap="md">
@@ -563,12 +550,40 @@ function RunnerEditor({
                   {t(`ci.settings.limitsSource.${runner.limits_source}`)}
                 </Text>
                 {LIMIT_GROUPS.map(({ title, help, fields }) => (
-                  <section key={title} aria-label={t(title)}>
-                    <Header order={5} title={t(title)} description={t(help)} />
-                    <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="sm">
+                  <Stack gap="sm" component="section" key={title} aria-label={t(title)}>
+                    {title === "ci.settings.machineLimits" ? (
+                      <Header order={5} title={t(title)} description={t(help)} />
+                    ) : title === "ci.settings.ciSwitch" ? (
+                      <Switch
+                        label={t("ci.settings.ciSwitch")}
+                        aria-label={t("ci.settings.ciSwitch")}
+                        description={t(help)}
+                        checked={newCiEnabled}
+                        disabled={pending}
+                        onChange={(event) => edit({ ciEnabled: event.currentTarget.checked })}
+                      />
+                    ) : (
+                      <>
+                        <Switch
+                          label={t("ci.settings.memberRunsSwitch")}
+                          aria-label={t("ci.settings.memberRunsSwitch")}
+                          description={t(help)}
+                          checked={memberRuns}
+                          disabled={pending}
+                          onChange={(event) => edit({ memberRuns: event.currentTarget.checked })}
+                        />
+                        <MemberPreparation runner={runner} />
+                      </>
+                    )}
+                    <SimpleGrid
+                      type="container"
+                      cols={fields.length === 1 ? 1 : { base: 1, "18rem": 2, "32rem": 3 }}
+                      spacing="sm"
+                    >
                       {fields.map((field) => (
                         <NumberInput
                           key={field.key}
+                          inputWrapperOrder={["label", "input", "description", "error"]}
                           label={t(field.label)}
                           description={field.description && t(field.description)}
                           min={field.min}
@@ -583,7 +598,7 @@ function RunnerEditor({
                         />
                       ))}
                     </SimpleGrid>
-                  </section>
+                  </Stack>
                 ))}
               </Stack>
             </section>

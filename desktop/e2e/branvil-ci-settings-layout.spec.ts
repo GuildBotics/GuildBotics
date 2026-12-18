@@ -88,6 +88,8 @@ test("saves runner settings together and opens the repository CI editor from Net
   const wasEnabled = await ci.isChecked();
   await ci.click();
   await editor.getByRole("textbox", { name: "CPUs", exact: true }).fill("3");
+  await editor.getByRole("textbox", { name: "Parallel runs" }).fill("2");
+  await editor.getByRole("textbox", { name: "CPUs per run" }).fill("5");
   await expect(save).toBeInViewport();
 
   await save.click();
@@ -97,6 +99,8 @@ test("saves runner settings together and opens the repository CI editor from Net
     .getByRole("button", { name: "Edit Studio CI (studio-settings-runner)", exact: true })
     .click();
   const saved = page.getByRole("region", { name: "Studio CI (studio-settings-runner) settings" });
+  await expect(saved.getByRole("textbox", { name: "Parallel runs" })).toHaveValue("2");
+  await expect(saved.getByRole("textbox", { name: "CPUs per run" })).toHaveValue("5");
   await expect(saved.getByRole("textbox", { name: "Display name" })).toHaveValue("Studio CI");
   await expect(saved.getByRole("switch", { name: "CI", exact: true })).toBeChecked({
     checked: !wasEnabled,
@@ -147,6 +151,13 @@ test("captures the settings comparison", async ({ page }) => {
                 ? {
                     ...runner,
                     connection: "online",
+                    machine: {
+                      logical_cpus: 16,
+                      total_memory_mib: 32768,
+                      available_memory_mib: 24576,
+                    },
+                    member_runs_enabled: true,
+                    member_run_preparation: { state: "preparing" },
                     executor: "microsandbox",
                     executor_state: "ready",
                     last_seen_at: "2026-11-26T12:00:00Z",

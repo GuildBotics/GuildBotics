@@ -56,15 +56,15 @@ type Checkout struct {
 	Snapshot                 Snapshot
 }
 
-// WithCheckout is run id, working in checkout, holding allocation.
-func WithCheckout(id string, checkout Checkout, allocation ci.Usage) *Work {
-	return &Work{id: id, checkout: &checkout, allocation: allocation}
+// WithCheckout is run id, working in checkout, sized at placement.
+func WithCheckout(id string, checkout Checkout) *Work {
+	return &Work{id: id, checkout: &checkout}
 }
 
 // HubOnly is work only the Hub's machine runs. A helper can share its
 // parent's run ID, but needs its own reservation.
-func HubOnly(allocation ci.Usage) *Work {
-	return &Work{id: "hub-" + hex.EncodeToString(randomBytes(16)), allocation: allocation}
+func HubOnly() *Work {
+	return &Work{id: "hub-" + hex.EncodeToString(randomBytes(16))}
 }
 
 func randomBytes(n int) []byte {
@@ -152,14 +152,14 @@ var ErrRunnersDisabled = errors.New("member runs are disabled on every eligible 
 
 // MachineLimit is what an eligible machine offers.
 type MachineLimit struct {
-	Name  string
-	Total ci.Usage
+	Name     string
+	Total    ci.Usage
+	Required ci.Usage
 }
 
 // CapacityRefusal is work larger than every eligible machine.
 type CapacityRefusal struct {
-	Required ci.Usage
-	Limits   []MachineLimit
+	Limits []MachineLimit
 }
 
 func (c *CapacityRefusal) Error() string { return c.Render("en") }
@@ -169,10 +169,10 @@ func (c *CapacityRefusal) Render(language string) string {
 	limits := make([]string, len(c.Limits))
 	for i, limit := range c.Limits {
 		limits[i] = base.T(language, "cli.server.member_runner_capacity_limit",
-			"cpus", itoa(limit.Total.CPUs), "memory", itoa(limit.Total.MemoryMiB), "name", limit.Name)
+			"required", itoa(limit.Required.MemoryMiB), "memory", itoa(limit.Total.MemoryMiB), "name", limit.Name)
 	}
 	return base.T(language, "cli.server.member_runner_capacity",
-		"cpus", itoa(c.Required.CPUs), "memory", itoa(c.Required.MemoryMiB), "limits", strings.Join(limits, "\n"))
+		"limits", strings.Join(limits, "\n"))
 }
 
 // Hub is the Hub's queue of member runs and where each work item's
@@ -195,9 +195,8 @@ type Hub struct {
 }
 
 type waiter struct {
-	work     *Work
-	reply    chan Admission
-	queuedAt time.Time
+	work  *Work
+	reply chan Admission
 }
 
 type activeRun struct {
@@ -328,7 +327,7 @@ func (h *Hub) Enqueue(work *Work) *Wait {
 			place.waitingSince = h.clock().Now()
 		}
 	}
-	h.waiting = append(h.waiting, &waiter{work: work, reply: reply, queuedAt: time.Now()})
+	h.waiting = append(h.waiting, &waiter{work: work, reply: reply})
 	h.notify()
 	return &Wait{Placement: reply, Registration: &Registration{hub: h, id: work.id}}
 }
@@ -398,10 +397,10 @@ func (h *Hub) FillLocalCapacity(capacity *branvil.MemberRunCapacity) bool {
 			usage := ci.Capacity(machine, capacity.Limits)
 			total = &usage
 		}
-		places = append(places, placeTotal{true, HubRunner, total})
+		places = append(places, placeTotal{true, HubRunner, total, capacity.Limits.MemberAllocation()})
 	}
 	for _, runner := range capacity.Remote {
-		places = append(places, placeTotal{runner.Online, runner.Name, runner.Total})
+		places = append(places, placeTotal{runner.Online, runner.Name, runner.Total, runner.Allocation})
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -795,13 +794,12 @@ const (
 // candidate is a machine that may take a run in this pass, with what the
 // earlier runs of the pass would hold of it.
 type candidate struct {
-	name             string
-	report           *ci.RunnerReport
-	machine          *ci.Machine
-	limits           ci.JobLimits
-	usage            ci.Usage
-	ci               branvil.CIAdmission
-	memberSlots      uint64
+	name    string
+	report  *ci.RunnerReport
+	machine *ci.Machine
+	limits  ci.JobLimits
+	usage   ci.Usage
+
 	plannedMemoryMiB uint64
 	idleRepositories map[string]bool
 }
@@ -820,7 +818,7 @@ func (c *candidate) rank(w *Work, h *Hub, now time.Time) (rank, bool) {
 			return 0, false
 		}
 	}
-	if !w.allocation.Fits(c.machine, c.limits) {
+	if !c.limits.MemberAllocation().Fits(c.machine, c.limits) {
 		return 0, false
 	}
 	checkout := w.checkout
@@ -855,7 +853,9 @@ func (c *candidate) fits(allocation ci.Usage) bool {
 		(c.machine.Commit == nil || allocation.MemoryMiB <= subSaturating(c.machine.Commit.AvailableMiB, c.usage.MemoryMiB))
 }
 
-func (c *candidate) remaining() uint64 { return subSaturating(uint64(c.limits.MaxJobs), c.usage.Slots) }
+func (c *candidate) remaining() uint64 {
+	return subSaturating(uint64(c.limits.MaxMemberRuns), c.usage.Slots)
+}
 
 // idleRepositories are the repositories of runner's closed checkouts it
 // still holds (all its closed ones without an inventory); h.mu is held.
@@ -878,7 +878,7 @@ func (h *Hub) nextAssignment(requesting string, hub *ci.Machine, capacity *branv
 	if hub != nil {
 		members := h.usage(HubRunner)
 		candidates = append(candidates, &candidate{name: HubRunner, machine: hub, limits: capacity.Limits,
-			usage: capacity.CI.Usage.Plus(members), ci: capacity.CI, memberSlots: members.Slots,
+			usage:            members.Plus(ci.Usage{MemoryMiB: capacity.CI.MemoryMiB}),
 			idleRepositories: h.idleRepositories(HubRunner, nil)})
 	}
 	for _, runner := range capacity.Remote {
@@ -887,10 +887,9 @@ func (h *Hub) nextAssignment(requesting string, hub *ci.Machine, capacity *branv
 			continue
 		}
 		members := h.usage(runner.Name)
-		usage := ready.CI.Usage.Plus(members)
-		usage.Slots = max(usage.Slots, ready.Report.RunningJobs)
+		usage := members.Plus(ci.Usage{MemoryMiB: ready.CI.MemoryMiB})
 		candidates = append(candidates, &candidate{name: runner.Name, report: &ready.Report, machine: ready.Report.Machine,
-			usage: usage, limits: ready.Limits, ci: ready.CI, memberSlots: members.Slots,
+			usage: usage, limits: ready.Limits,
 			idleRepositories: h.idleRepositories(runner.Name, ready.Report.MemberRuns)})
 	}
 	if !slices.ContainsFunc(candidates, func(c *candidate) bool { return c.name == requesting }) {
@@ -906,7 +905,7 @@ func (h *Hub) nextAssignment(requesting string, hub *ci.Machine, capacity *branv
 		best, found := rank(0), false
 		for _, c := range candidates {
 			r, ok := c.rank(w.work, h, now)
-			if ok && (c.name == HubRunner || c.fits(w.work.allocation)) && (!found || r < best) {
+			if ok && (c.name == HubRunner || c.fits(c.limits.MemberAllocation())) && (!found || r < best) {
 				best, found = r, true
 			}
 		}
@@ -929,8 +928,7 @@ func (h *Hub) nextAssignment(requesting string, hub *ci.Machine, capacity *branv
 			}
 			isHub := c.name == HubRunner
 			hubEligible = hubEligible || isHub
-			if isHub && hubBlocked || !c.fits(w.work.allocation) ||
-				!c.ci.AllowsMember(c.limits.MaxJobs, c.memberSlots, w.queuedAt) {
+			if isHub && hubBlocked || !c.fits(c.limits.MemberAllocation()) {
 				continue
 			}
 			score := [4]uint64{uint64(r), boolInt(isHub), math.MaxUint64 - c.remaining(), boolInt(c.name != requesting)}
@@ -945,11 +943,13 @@ func (h *Hub) nextAssignment(requesting string, hub *ci.Machine, capacity *branv
 		}
 		if selected.name == requesting {
 			snapshot, _ := selected.snapshot(w.work)
+			w.work.allocation = selected.limits.MemberAllocation()
 			return next.index, snapshot, true
 		}
-		selected.usage = selected.usage.Plus(w.work.allocation)
-		selected.memberSlots += w.work.allocation.Slots
-		selected.plannedMemoryMiB += w.work.allocation.MemoryMiB
+		allocation := selected.limits.MemberAllocation()
+		selected.usage = selected.usage.Plus(allocation)
+
+		selected.plannedMemoryMiB += allocation.MemoryMiB
 		if checkout := w.work.checkout; checkout != nil &&
 			(selectedRank == rankIdle || selectedRank == rankExisting && h.locations[checkout.Key].Closed) {
 			delete(selected.idleRepositories, checkout.Repository)
@@ -959,9 +959,10 @@ func (h *Hub) nextAssignment(requesting string, hub *ci.Machine, capacity *branv
 }
 
 type placeTotal struct {
-	online bool
-	name   string
-	total  *ci.Usage
+	online     bool
+	name       string
+	total      *ci.Usage
+	allocation ci.Usage
 }
 
 // rejectUnplaceable refuses the waiting work that fits no eligible
@@ -979,8 +980,8 @@ func (h *Hub) rejectUnplaceable(places []placeTotal) {
 			if place.name != HubRunner && !remote {
 				continue
 			}
-			if place.total != nil && !w.work.allocation.Within(*place.total) {
-				limits = append(limits, MachineLimit{place.name, *place.total})
+			if place.total != nil && !place.allocation.Within(*place.total) {
+				limits = append(limits, MachineLimit{place.name, *place.total, place.allocation})
 				continue
 			}
 			if report == nil {
@@ -1002,7 +1003,7 @@ func (h *Hub) rejectUnplaceable(places []placeTotal) {
 		}
 		var failure error = ErrRunnersDisabled
 		if len(limits) > 0 {
-			failure = &CapacityRefusal{Required: w.work.allocation, Limits: limits}
+			failure = &CapacityRefusal{Limits: limits}
 		}
 		w.reply <- Admission{Err: failure}
 		return true

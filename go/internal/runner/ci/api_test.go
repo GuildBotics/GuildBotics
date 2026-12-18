@@ -56,12 +56,12 @@ func TestMembersAreRefusedOnlyWhereRustRefusesThem(t *testing.T) {
 		t.Fatalf("an unknown member of the report: %v", err)
 	}
 	limits := roundTrip[ExecutionLimits](t, `{"limits":{"max_cpus":4,"max_memory_mib":4096,"work_quota_mib":1,"max_timeout_secs":60,`+
-		`"cache_max_mib":1,"max_jobs":1,"memory_reserve_percent":0,"cpu_multiplier_percent":0},"artifacts_max_mib":64}`)
+		`"cache_max_mib":1,"max_jobs":1,"memory_reserve_percent":0,"max_member_runs":2,"member_cpus":2,"member_memory_mib":4096},"artifacts_max_mib":64}`)
 	if limits.Limits.MemoryReservePercent != 0 {
 		t.Fatalf("limits %+v", limits)
 	}
 	var defaulted JobLimits
-	if err := base.DecodeJSON([]byte(`{"max_cpus":4,"max_memory_mib":4096,"work_quota_mib":1,"max_timeout_secs":60,"cache_max_mib":1,"max_jobs":1}`), &defaulted); err != nil ||
+	if err := base.DecodeJSON([]byte(`{"max_cpus":4,"max_memory_mib":4096,"work_quota_mib":1,"max_timeout_secs":60,"cache_max_mib":1,"max_jobs":1,"max_member_runs":1,"member_cpus":2,"member_memory_mib":4096}`), &defaulted); err != nil ||
 		defaulted.MemoryReservePercent != 10 {
 		t.Fatalf("limits without a reserve: %+v, %v", defaulted, err)
 	}

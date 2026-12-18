@@ -124,7 +124,7 @@ func ReadBaseImage(config, templates string) (*BaseImage, error) {
 	return ParseBaseImage(path, declared)
 }
 
-// ParseBaseImage validates the image in an environment declaration.
+// ParseBaseImage validates the image for hub-data upgrade.
 func ParseBaseImage(path string, declared map[string]any) (*BaseImage, error) {
 	value := declared["image"]
 	if value == nil {
@@ -165,18 +165,8 @@ func ParseBaseImage(path string, declared map[string]any) (*BaseImage, error) {
 	return image, nil
 }
 
-// ReadResources are the resources the workspace whose configuration is
-// config declares, or the templates' declaration without one of its own.
-func ReadResources(config, templates string) (Resources, error) {
-	path, declared, err := declaration(config, templates, DeclaredResources)
-	if err != nil {
-		return Resources{}, err
-	}
-	return ParseResources(path, declared)
-}
-
-// ParseResources validates the resources in an environment declaration.
-func ParseResources(path string, declared map[string]any) (Resources, error) {
+// LegacyResources validates the resources for hub-data upgrade.
+func LegacyResources(path string, declared map[string]any) (Resources, error) {
 	resources := DefaultResources()
 	value, found := declared["resources"]
 	if !found {

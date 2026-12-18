@@ -11,15 +11,15 @@ import (
 
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/branvil"
+	"guildbotics/go/internal/config"
 	"guildbotics/go/internal/environment"
 	"guildbotics/go/internal/observability"
-	"guildbotics/go/internal/runner/ci"
 	"guildbotics/go/internal/server/ops/commands"
 )
 
 // Placer places each run on the Hub's machine or a runner's, through
-// the Hub's queue, once a code host is attached: CI and member runs share
-// each machine's slots.
+// the Hub's queue, once a code host is attached: CI and member runs use
+// separate slots.
 type Placer struct {
 	Hub          *Hub
 	Destinations func(string) [][2]string
@@ -44,8 +44,7 @@ func (p *Placer) Place(ctx context.Context, run commands.Placing) (*commands.Pla
 		// The run refuses to start on its own.
 		return hubPlaced, nil
 	}
-	allocation := ci.Usage{Slots: 1, CPUs: uint64(device.Resources.CPUs), MemoryMiB: uint64(device.Resources.MemoryMiB)}
-	work, err := p.work(run.Host, c, device, app, allocation)
+	work, err := p.work(run.Host, c, device, app)
 	if err != nil {
 		return nil, &commands.PlacementFailure{ErrorType: "CommandError", Say: func(string) string { return err.Error() }}
 	}
@@ -105,19 +104,20 @@ func (p *Placer) Place(ctx context.Context, run commands.Placing) (*commands.Pla
 		}
 		registration.Release()
 	}
+	resources := config.Resources{CPUs: uint8(work.allocation.CPUs), MemoryMiB: uint32(work.allocation.MemoryMiB)}
 	lease := place.Lease()
 	if lease == nil {
-		return &commands.Placed{Guest: run.Guest, Runner: HubRunner, Slot: place.Checkout(), KeepCheckout: c.WorkKind == "chat" || work.checkout != nil && work.checkout.Subject != "", Release: release}, nil
+		return &commands.Placed{Resources: resources, Guest: run.Guest, Runner: HubRunner, Slot: place.Checkout(), KeepCheckout: c.WorkKind == "chat" || work.checkout != nil && work.checkout.Subject != "", Release: release}, nil
 	}
 	guest := newRemote(run.Guest, lease, staging{workspace: c.Workspace, person: c.PersonID, kind: c.WorkKind,
 		identity: c.WorkIdentity, data: run.Host.Data, pkg: run.Host.Package}, run.Log)
-	return &commands.Placed{Guest: guest, Runner: lease.Runner(), Slot: lease.Slot(), Release: release,
+	return &commands.Placed{Resources: resources, Guest: guest, Runner: lease.Runner(), Slot: lease.Slot(), Release: release,
 		Checkpoint: guest.Checkpoint}, nil
 }
 
 // work is the run as the queue takes it: with a checkout any machine
 // holding its snapshot may run, or Hub-only.
-func (p *Placer) work(host environment.Host, c environment.Command, device *environment.Device, app *branvil.App, allocation ci.Usage) (*Work, error) {
+func (p *Placer) work(host environment.Host, c environment.Command, device *environment.Device, app *branvil.App) (*Work, error) {
 	snapshot, err := remoteSnapshot(host, device)
 	if err != nil {
 		return nil, err
@@ -137,7 +137,7 @@ func (p *Placer) work(host environment.Host, c environment.Command, device *envi
 		}
 	}
 
-	return WithCheckout(c.RunID, Checkout{Key: key, Repository: repository, Subject: subject, Snapshot: snapshot}, allocation), nil
+	return WithCheckout(c.RunID, Checkout{Key: key, Repository: repository, Subject: subject, Snapshot: snapshot}), nil
 }
 
 // remoteSnapshot is the snapshot a runner needs for this run.

@@ -854,7 +854,6 @@ export const en = {
   "ci.settings.joinCommand": "On the runner machine, run",
   "ci.settings.joinApproval":
     "Approve the runner in the browser. The command issues its token and stores it in the machine’s credential store.",
-  "ci.settings.runTypes": "CI and member runs",
   "ci.settings.connected": "Connected runners: {{count}}",
   "ci.settings.noRunnerDetail":
     "No runner has contacted the Hub in the last {{seconds}} seconds. Queued jobs fail to start.",
@@ -874,7 +873,7 @@ export const en = {
   "ci.settings.ciState.draining": "Waiting for CI to stop",
   "ci.settings.ciState.disabled": "CI stopped",
   "ci.settings.machineLimits": "Whole machine",
-  "ci.settings.machineLimitsHelp": "Capacity shared by CI jobs and member runs on this machine.",
+  "ci.settings.machineLimitsHelp": "Memory kept free across both kinds of work.",
   "ci.settings.memberRunsSwitch": "Member runs",
   "ci.settings.memberRunsSwitchHelp":
     "Allow new member runs on this machine. When there is no reusable checkout, runners with room come first and the Hub takes overflow. Running work continues when this is off.",
@@ -891,8 +890,6 @@ export const en = {
   "ci.settings.memberPreparation.reason.image_architecture":
     "A custom image has no declared digest for this runner’s CPU. Add the digest for this CPU to the workspace’s image declaration.",
   "ci.settings.memberPreparation.reason.snapshot": "Could not prepare the snapshot.",
-  "ci.settings.jobLimits": "One CI job",
-  "ci.settings.jobLimitsHelp": "Each new CI job uses the saved VM resources and limits.",
   "ci.settings.connectedRunnersDisabled": ciMessages.en.connected_runners_disabled,
   "ci.runnersDisabled": ciMessages.en.runners_disabled,
   "ci.settings.runners": "Runners",
@@ -930,7 +927,7 @@ export const en = {
   "ci.settings.executor": "Executor",
   "ci.settings.msb": "msb in use",
   "ci.settings.imageCache": "Image cache",
-  "ci.settings.limits": "Job resources",
+  "ci.settings.limits": "CI and member runs",
   "ci.settings.limitsSource.default": "Hub defaults",
   "ci.settings.limitsSource.runner": "Saved for this runner",
   "ci.settings.maxCpus": "CPUs",
@@ -944,7 +941,9 @@ export const en = {
   "ci.settings.cacheMax": "Cache size (MiB)",
   "ci.settings.maxJobs": "Parallel jobs",
   "ci.settings.memoryReserve": "Machine memory reserve (%)",
-  "ci.settings.cpuMultiplier": "Logical CPU multiplier (%, 0 for automatic)",
+  "ci.settings.parallelRuns": "Parallel runs",
+  "ci.settings.memberCpus": "CPUs per run",
+  "ci.settings.memberMemory": "Memory per run (MiB)",
   "ci.settings.machine": "{{cpus}} logical CPUs, {{total}} MiB memory, {{available}} MiB available",
   "ci.settings.machineUnknown": "Machine capacity is unknown",
   "ci.settings.resourceQueue": "CI jobs waiting for capacity",

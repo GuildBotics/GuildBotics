@@ -290,7 +290,7 @@ func TestExpiredRunnerReportsStayInTheListWithoutAffectingReadiness(t *testing.T
 func TestDisabledFailureNamesOnlyCapableRunnersAndWaitsForAnEnabledRunner(t *testing.T) {
 	t.Parallel()
 	for _, enabled := range []string{"unreported", "unreported_timed_out", "off_unreported", "old_build",
-		"old_build_timed_out", "hub_not_registered", "offline", "busy", "wrong_image", "small_cpu", "small_memory"} {
+		"old_build_timed_out", "hub_not_registered", "offline", "busy", "wrong_image", "small_memory"} {
 		t.Run(enabled, func(t *testing.T) {
 			a, _ := ciServiceApp(t)
 			if enabled == "unreported_timed_out" || enabled == "old_build_timed_out" {
@@ -315,16 +315,14 @@ func TestDisabledFailureNamesOnlyCapableRunnersAndWaitsForAnEnabledRunner(t *tes
 				on.Images = nil
 			case "old_build", "old_build_timed_out":
 				on.Version = "old-build"
-			case "small_cpu", "small_memory", "busy":
+			case "small_memory", "busy":
 				limits := a.ci.settings.Limits()
-				limits.CPUMultiplierPercent = 100
+
 				if err := a.SetRunnerLimits("on", limits); err != nil {
 					t.Fatal(err)
 				}
 				on.Machine = &ci.Machine{LogicalCPUs: 8, TotalMemoryMiB: 8192}
-				if enabled == "small_cpu" {
-					on.Machine.LogicalCPUs = 1
-				}
+
 				if enabled == "small_memory" {
 					on.Machine.TotalMemoryMiB = 512
 				}

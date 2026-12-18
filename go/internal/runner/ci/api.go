@@ -166,24 +166,22 @@ func (u Usage) Plus(other Usage) Usage {
 	}
 }
 
-// Capacity is what a runner with these limits offers on machine. A zero
-// CPU multiplier keeps the configured concurrency on the machine.
+func (l JobLimits) MemberAllocation() Usage {
+	return Usage{Slots: 1, CPUs: uint64(l.MemberCPUs), MemoryMiB: uint64(l.MemberMemoryMiB)}
+}
+
+// Capacity bounds member runs by their own slots and shared memory.
 func Capacity(machine *Machine, limits JobLimits) Usage {
-	cpus := uint64(machine.LogicalCPUs) * uint64(limits.CPUMultiplierPercent) / 100
-	if limits.CPUMultiplierPercent == 0 {
-		cpus = max(uint64(machine.LogicalCPUs), uint64(limits.MaxCPUs)*uint64(limits.MaxJobs))
-	}
 	reserve := limits.MemoryReserveMiB(machine.TotalMemoryMiB)
 	return Usage{
-		Slots:     uint64(limits.MaxJobs),
-		CPUs:      cpus,
+		Slots:     uint64(limits.MaxMemberRuns),
 		MemoryMiB: saturatingSub(machine.TotalMemoryMiB, reserve),
 	}
 }
 
-// Within is whether u fits in capacity.
+// Within checks slots and memory. CPU count is per VM.
 func (u Usage) Within(capacity Usage) bool {
-	return u.Slots <= capacity.Slots && u.CPUs <= capacity.CPUs && u.MemoryMiB <= capacity.MemoryMiB
+	return u.Slots <= capacity.Slots && u.MemoryMiB <= capacity.MemoryMiB
 }
 
 // Fits is whether u fits in what a runner with limits offers on machine.

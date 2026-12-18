@@ -35,7 +35,9 @@ const LIMITS = {
   cache_max_mib: 16384,
   max_jobs: 1,
   memory_reserve_percent: 10,
-  cpu_multiplier_percent: 0,
+  max_member_runs: 1,
+  member_cpus: 2,
+  member_memory_mib: 4096,
 };
 const HUB_RUNNER: CiRunner = {
   name: "hub-runner",
@@ -294,7 +296,7 @@ describe("CI settings", () => {
     const row = within(runner).getByRole("listitem");
     expect(row.firstElementChild?.nextElementSibling).toBe(configuration);
     const editor = within(configuration);
-    for (const section of ["Display name", "CI and member runs", "Job resources"]) {
+    for (const section of ["Display name", "CI and member runs"]) {
       expect(editor.getByRole("region", { name: section })).toBeInTheDocument();
     }
     expect(
@@ -963,7 +965,10 @@ describe("CI settings", () => {
   it("shows runner reports and saves the selected offline runner's resources without a global warning", async () => {
     const offlineMatch = { ...HUB_RUNNER, name: "stopped-runner", connection: "offline" };
     const runner = { ...CI.runner, runners: [HUB_RUNNER, REMOTE_RUNNER, NEW_RUNNER, offlineMatch] };
-    const saved = { ...REMOTE_RUNNER, limits: { ...REMOTE_RUNNER.limits, max_cpus: 8 } };
+    const saved = {
+      ...REMOTE_RUNNER,
+      limits: { ...REMOTE_RUNNER.limits, max_cpus: 8, max_member_runs: 3 },
+    };
     const path = "/api/v1/admin/ci/runners/desktop-runner/limits";
     const fake = fakeApi({
       ...SHELL,
@@ -1009,7 +1014,7 @@ describe("CI settings", () => {
     await waitFor(() => expect(fake.calls("GET", "/api/v1/admin/diagnostics")).toHaveLength(1));
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 
-    const limits = () => screen.getByRole("region", { name: "Job resources" });
+    const limits = () => screen.getByRole("region", { name: "CI and member runs" });
     expect(within(limits()).getByRole("textbox", { name: "CPUs" })).toHaveValue("4");
     expect(screen.getByText("Hub defaults")).toBeInTheDocument();
     await user.click(within(list).getByRole("button", { name: "Edit desktop-runner" }));
@@ -1019,9 +1024,9 @@ describe("CI settings", () => {
     expect(within(list).getByText("Missing images for amd64: debian:bookworm")).toBeInTheDocument();
     const config = within(screen.getByRole("region", { name: "desktop-runner settings" }));
     const machine = within(config.getByRole("region", { name: "Whole machine" }));
-    const job = within(config.getByRole("region", { name: "One CI job" }));
-    expect(machine.getAllByRole("textbox")).toHaveLength(3);
-    expect(job.getAllByRole("textbox")).toHaveLength(5);
+    const job = within(config.getByRole("region", { name: "CI" }));
+    expect(machine.getAllByRole("textbox")).toHaveLength(1);
+    expect(job.getAllByRole("textbox")).toHaveLength(6);
     expect(
       job.getByRole("textbox", { name: "Work directory space (MiB)" }),
     ).toHaveAccessibleDescription(
@@ -1030,10 +1035,11 @@ describe("CI settings", () => {
     expect(job.getByRole("textbox", { name: "Time limit (seconds)" })).toHaveAccessibleDescription(
       "Caps the pipeline’s timeout_secs and sets the limit for jobs that omit it.",
     );
-    expect(
-      job.getByText("Each new CI job uses the saved VM resources and limits."),
-    ).toBeInTheDocument();
-    expect(machine.getByRole("textbox", { name: "Parallel jobs" })).toHaveValue("2");
+    const runs = within(config.getByRole("region", { name: "Member runs" }));
+    const parallel = runs.getByRole("textbox", { name: "Parallel runs" });
+    await user.clear(parallel);
+    await user.type(parallel, "3");
+    expect(job.getByRole("textbox", { name: "Parallel jobs" })).toHaveValue("2");
     const cpus = job.getByRole("textbox", { name: "CPUs" });
     expect(cpus).toHaveValue("6");
     expect(screen.getByText("Saved for this runner")).toBeInTheDocument();

@@ -315,7 +315,11 @@ func TestARunRecordsItsRunnerAndACheckoutLeftOnAQuietOne(t *testing.T) {
 	t.Parallel()
 	f, s, path := memberRunFixture(t, nil)
 	// The run fits the Hub machine the test runs on.
-	replaceFixtureFile(t, filepath.Join(f.Workspace(), ".guildbotics/config/intelligences/agent_environment.yml"), "resources:\n  memory_mib: 1024\n  cpus: 1\n")
+	limits := s.Service.App.CISettings().Limits()
+	limits.MemberMemoryMiB = 128
+	if err := s.Service.App.CISettings().SetLimits(memberruns.HubRunner, limits); err != nil {
+		t.Fatal(err)
+	}
 	clock := &manualClock{now: time.Now()}
 	f.MemberRuns.Clock = clock
 	if err := s.Service.App.CISettings().SetMemberRunsEnabled("other-runner", true); err != nil {
@@ -557,6 +561,11 @@ func TestRemoteManualCommandCompletesWithTheHubDisabled(t *testing.T) {
 	t.Parallel()
 	f, s, _ := memberRunFixture(t, nil)
 	remoteRunners(t, s)
+	limits := s.Service.App.CISettings().Limits()
+	limits.MemberCPUs, limits.MemberMemoryMiB = 3, 3072
+	if err := s.Service.App.CISettings().SetLimits("fixture-runner", limits); err != nil {
+		t.Fatal(err)
+	}
 	runner := enrollStandIn(t, s, "fixture-runner")
 	replaceFixtureFile(t, configPath(f, "commands/functions/manual.py"), "async def main(context):\n    return 'ok'\n")
 	inputs := commands.InputsOf(f.Data())
@@ -576,6 +585,9 @@ func TestRemoteManualCommandCompletesWithTheHubDisabled(t *testing.T) {
 		}
 		claim := runner.claimMemberRun()
 		relay, plan, files := runner.connect(claim)
+		if plan.CPUs != 3 || plan.MemoryMiB != 3072 {
+			t.Fatalf("remote boot %d/%d", plan.CPUs, plan.MemoryMiB)
+		}
 		root := t.TempDir()
 		if err := memberrun.Unpack(files, root, 64<<20); err != nil {
 			t.Fatal(err)
@@ -645,6 +657,9 @@ func TestHubRunsMountSeparateCheckoutDisksAndKeepItemlessClonesPrivate(t *testin
 			return wire.CommandReplyJson{}, err
 		}
 		runner, slot, _ := entry.Processes.Location()
+		if entry.Boot.CPUs != 1 || entry.Boot.MemoryMiB != 64 {
+			t.Errorf("Hub boot %d/%d", entry.Boot.CPUs, entry.Boot.MemoryMiB)
+		}
 		view := launch{facts: facts, runner: runner, slot: slot}
 		for _, mount := range entry.Boot.Mounts {
 			if mount.QuotaMiB == environment.CloneVolumeMiB {
@@ -667,11 +682,11 @@ func TestHubRunsMountSeparateCheckoutDisksAndKeepItemlessClonesPrivate(t *testin
 		return wire.CommandReplyJson{}, hostMember(ctx, entry, "Done.", "task", "complete", "--status", "done")
 	})
 	t.Cleanup(unblock)
-	replaceFixtureFile(t, configPath(f, "intelligences/agent_environment.yml"), "resources:\n  memory_mib: 64\n  cpus: 1\ndns: {nameservers: [192.0.2.53]}\n")
+	replaceFixtureFile(t, configPath(f, "intelligences/agent_environment.yml"), "dns: {nameservers: [192.0.2.53]}\n")
 	replaceFixtureFile(t, configPath(f, "commands/itemless.md"), "---\nbrain: none\n---\n")
 	settings := host.Service.App.CISettings()
 	limits, _ := settings.RunnerLimits(memberruns.HubRunner)
-	limits.MaxJobs, limits.MemoryReservePercent = 2, 0
+	limits.MaxMemberRuns, limits.MemberCPUs, limits.MemberMemoryMiB, limits.MemoryReservePercent = 2, 1, 64, 0
 	if err := settings.SetLimits(memberruns.HubRunner, limits); err != nil {
 		t.Fatal(err)
 	}

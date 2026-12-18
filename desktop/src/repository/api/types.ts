@@ -648,7 +648,9 @@ export interface CiLimits {
   cache_max_mib: number;
   max_jobs: number;
   memory_reserve_percent: number;
-  cpu_multiplier_percent: number;
+  max_member_runs: number;
+  member_cpus: number;
+  member_memory_mib: number;
 }
 
 export interface CachedImage {

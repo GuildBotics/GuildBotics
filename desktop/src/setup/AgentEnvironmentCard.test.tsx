@@ -31,7 +31,6 @@ function status(
       version: "0.6.17",
       home: "/Users/me/.guildbotics/data/msb",
     },
-    resources: { memory_mib: 4096, cpus: 2 },
     snapshot: { state: "ready", name: "guildbotics-abc", detail: "", output: [] },
     image: {
       default: "node:24.22.1-bookworm",
@@ -135,53 +134,6 @@ describe("AgentEnvironmentCard", () => {
     routes = { "GET /-/guildbotics/api/health": json(200, { machine_name: "studio" }) };
     http = fakeApi(routes);
   });
-
-  it.each(["en", "ja"])(
-    "shows the resources assigned to each environment in %s",
-    async (language) => {
-      await i18n.changeLanguage(language);
-      const tr = i18n.getFixedT(language);
-      routes[environment] = json(200, status());
-
-      renderCard();
-
-      expect(await screen.findByText(tr("setup.intelligence.environment.resources"))).toBeVisible();
-      expect(
-        screen.getByText(
-          tr("setup.intelligence.environment.resourceValues", {
-            memory: 4096,
-            cpus: 2,
-          }),
-        ),
-      ).toBeVisible();
-      expect(screen.getAllByRole("rowheader").map((header) => header.textContent)).toEqual([
-        tr("setup.intelligence.environment.runtime"),
-        tr("setup.intelligence.environment.image"),
-        tr("setup.intelligence.environment.snapshot"),
-        tr("setup.intelligence.environment.resources"),
-        tr("setup.intelligence.environment.network"),
-        tr("setup.intelligence.environment.dns"),
-      ]);
-    },
-  );
-
-  it.each(["en", "ja"])(
-    "says when the resource declaration cannot be read in %s",
-    async (language) => {
-      await i18n.changeLanguage(language);
-      const tr = i18n.getFixedT(language);
-      routes[environment] = json(200, status({ resources: null }));
-
-      renderCard();
-
-      const label = await screen.findByText(tr("setup.intelligence.environment.resources"));
-      expect(
-        within(label.closest("tr")!).getByText(
-          tr("setup.intelligence.environment.resourcesUnavailable"),
-        ),
-      ).toBeVisible();
-    },
-  );
 
   it.each([
     { language: "en", used: false },

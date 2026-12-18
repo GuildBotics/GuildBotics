@@ -7,7 +7,6 @@ import (
 	"sync"
 	"time"
 
-	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/branvil/cifile"
 	"guildbotics/go/internal/branvil/store"
 	"guildbotics/go/internal/loopbackauth"
@@ -25,15 +24,16 @@ type MemberRunCapacity struct {
 	Remote     []RemoteMemberCapacity
 	// Limits are the Hub runner's job resources.
 	Limits ci.JobLimits
-	// CI is the Hub runner's running CI and the next job it can claim.
-	CI CIAdmission
+	// CI is the Hub runner's running CI.
+	CI ci.Usage
 }
 
 // RemoteMemberCapacity is a runner on another machine that takes member
 // runs.
 type RemoteMemberCapacity struct {
-	Online bool
-	Name   string
+	Online     bool
+	Name       string
+	Allocation ci.Usage
 	// Total is nil for an enabled runner with no machine report yet: its
 	// capacity is unknown.
 	Total *ci.Usage
@@ -46,34 +46,7 @@ type RemoteMemberCapacity struct {
 type RemoteMemberReady struct {
 	Report ci.RunnerReport
 	Limits ci.JobLimits
-	CI     CIAdmission
-}
-
-// CIAdmission is a machine's running CI allocations and when the next job
-// it can actually claim was queued (nil for none).
-type CIAdmission struct {
-	Usage    ci.Usage
-	QueuedAt *time.Time
-}
-
-// AllowsMember is whether a member run waiting since waitingSince may take
-// a slot before the waiting CI job: with more than one slot, CI and member
-// runs each keep one slot when the other holds none, and otherwise the
-// one that waited longer goes first.
-func (c CIAdmission) AllowsMember(maxJobs uint32, memberSlots uint64, waitingSince time.Time) bool {
-	if c.QueuedAt == nil {
-		return true
-	}
-	if maxJobs <= 1 {
-		return false
-	}
-	switch ciIdle, membersIdle := c.Usage.Slots == 0, memberSlots == 0; {
-	case !ciIdle && membersIdle:
-		return true
-	case ciIdle && !membersIdle:
-		return false
-	}
-	return waitingSince.Before(*c.QueuedAt)
+	CI     ci.Usage
 }
 
 // MemberRunnerRouteKind is a runner's member-run request the host answers.
@@ -100,7 +73,7 @@ type MemberRunnerRoute struct {
 }
 
 // MemberRunHost is a host that places member runs on the Hub's machine and
-// on runners: CI and member runs share each machine's slots. A host that is
+// on runners: CI and member runs share each machine's memory. A host that is
 // not one places none.
 type MemberRunHost interface {
 	// MemberUsage is what the member runs placed on runner hold.
@@ -213,35 +186,16 @@ func (a *App) memberRunCapacity(r *store.Reader, pollingHub bool) (*MemberRunCap
 	settings := a.ci.settings
 	reports := a.ci.reports()
 	absent, lease := a.ci.absent(), ci.MemberLeaseSecs*time.Second
-	queue, err := ReadClaimQueue(r)
+	running, err := active(r)
 	if err != nil {
 		return nil, err
 	}
-	at := now()
-	host := a.memberRuns()
-	admission := func(name string, limits ci.JobLimits, seen *runnerSeen, report *ci.RunnerReport) (CIAdmission, error) {
-		out := CIAdmission{Usage: queue.UsageByRunner(name)}
-		var memberUsage ci.Usage
-		if host != nil {
-			memberUsage = host.MemberUsage(name)
+	usage := map[string]ci.Usage{}
+	for _, job := range running {
+		if job.Runner != nil && job.Allocation != nil {
+			key := fold(*job.Runner)
+			usage[key] = usage[key].Plus(ci.Usage{MemoryMiB: job.Allocation.ReservedMemoryMiB})
 		}
-		if seen == nil || a.Stopping() || !settings.CIEnabled(name) || !acceptsWork(report, limits, memberUsage) {
-			return out, nil
-		}
-		runner, err := a.claimRunner(name, report, limits, seen.seen, memberUsage)
-		if err != nil {
-			return out, err
-		}
-		next, err := queue.NextJob(r, runner, at, func() ([]ClaimRunner, error) { return a.onlineAlternatives(r, name) })
-		if err != nil || next == nil {
-			return out, err
-		}
-		queued, err := base.ParseRFC3339(next.CreatedAt)
-		if err != nil {
-			return out, errInternal(err)
-		}
-		out.QueuedAt = &queued
-		return out, nil
 	}
 	capacity := &MemberRunCapacity{Remote: []RemoteMemberCapacity{}}
 	for _, runner := range settings.RemoteMemberRunLimits() {
@@ -253,7 +207,7 @@ func (a *App) memberRunCapacity(r *store.Reader, pollingHub bool) (*MemberRunCap
 		if !found || member.Kind != MemberRunner {
 			continue
 		}
-		remote := RemoteMemberCapacity{Name: member.Name}
+		remote := RemoteMemberCapacity{Name: member.Name, Allocation: runner.Limits.MemberAllocation()}
 		if seen, ok := reports[fold(runner.Runner)]; ok && seen.online(absent) {
 			remote.Online = seen.online(lease)
 			if machine := seen.report.Machine; machine != nil {
@@ -263,11 +217,7 @@ func (a *App) memberRunCapacity(r *store.Reader, pollingHub bool) (*MemberRunCap
 			report := &seen.report
 			if remote.Online && report.Accept && report.CanRun() && report.Machine != nil &&
 				report.MemberRuns != nil && len(report.MemberRuns.Snapshots) > 0 {
-				admitted, err := admission(member.Name, runner.Limits, &seen, report)
-				if err != nil {
-					return nil, err
-				}
-				remote.Ready = &RemoteMemberReady{Report: *report, Limits: runner.Limits, CI: admitted}
+				remote.Ready = &RemoteMemberReady{Report: *report, Limits: runner.Limits, CI: usage[fold(member.Name)]}
 			}
 		}
 		capacity.Remote = append(capacity.Remote, remote)
@@ -292,22 +242,8 @@ func (a *App) memberRunCapacity(r *store.Reader, pollingHub bool) (*MemberRunCap
 			capacity.HubMachine = hubSeen.report.Machine
 		}
 	}
-	var hubReport *ci.RunnerReport
-	if hubSeen != nil {
-		report := hubSeen.report
-		if !pollingHub {
-			// Placement on the Hub has a fresh sample and knows the active
-			// leases. The last poll's slot count may be stale.
-			report.RunningJobs = 0
-			report.Machine = capacity.HubMachine
-		}
-		hubReport = &report
-	}
-	if !capacity.HubEnabled {
-		hubSeen = nil
-	}
-	capacity.CI, err = admission(HubRunnerName, capacity.Limits, hubSeen, hubReport)
-	return capacity, err
+	capacity.CI = usage[HubRunnerName]
+	return capacity, nil
 }
 
 // memberRunWork is the member-run part of runner's claim, given whether it

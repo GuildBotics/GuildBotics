@@ -54,8 +54,6 @@ func DeclarationFailure(problem *config.DeclarationProblem) *vm.Failure {
 	switch problem.Part {
 	case config.DeclaredImage:
 		return &vm.Failure{Key: declarationKeys + "invalid_image", Params: []string{"path", problem.Path}}
-	case config.DeclaredResources:
-		reason = &vm.Failure{Key: declarationKeys + "invalid_resources"}
 	default:
 		issue := problem.Issue
 		reason = map[config.ImageIssueKind]*vm.Failure{

@@ -128,7 +128,7 @@ func TestConcurrentClaimsPairTheRAMJobAndKeepBothSlotsWorking(t *testing.T) {
 func TestRAMPreferenceFallsBackWhenThePeerCannotStartIt(t *testing.T) {
 	t.Parallel()
 	for _, c := range []string{"busy", "stale", "unknown", "cache-miss", "cache-other-repo", "guest-unsupported",
-		"image", "cpu", "retry-selected", "retry-excluded"} {
+		"image", "retry-selected", "retry-excluded"} {
 		ciStore(t, func(w *store.Writer) error {
 			registration := ramRegistration("head", "feature", "rust-test", "rust-clippy")
 			peer := claimRunner("linux", 8192)
@@ -148,9 +148,7 @@ func TestRAMPreferenceFallsBackWhenThePeerCannotStartIt(t *testing.T) {
 				peer.RAMUnsupportedImages = []string{heldImage().Digest}
 			case "image":
 				peer.Images = nil
-			case "cpu":
-				peer.Limits.CPUMultiplierPercent = 100
-				peer.Machine.LogicalCPUs = peer.Limits.MaxCPUs - 1
+
 			}
 			registerClaimed(t, w, registration)
 			if strings.HasPrefix(c, "retry") {
@@ -448,7 +446,7 @@ func TestResourceClaimsRouteToARunnerThatFitsAndReserveTheHead(t *testing.T) {
 	t.Parallel()
 	ciStore(t, func(w *store.Writer) error {
 		limits := ciLimits()
-		limits.MemoryReservePercent, limits.CPUMultiplierPercent, limits.MaxJobs, limits.MaxMemoryMiB = 0, 100, 2, 8192
+		limits.MemoryReservePercent, limits.MaxJobs, limits.MaxMemoryMiB = 0, 2, 8192
 		machine := func(total, available uint64) *ci.Machine {
 			return &ci.Machine{LogicalCPUs: 8, TotalMemoryMiB: total, AvailableMemoryMiB: available}
 		}
@@ -560,20 +558,10 @@ func TestResourceClaimsCountHeldAllocationsAndKeepTheDefaultCPUCapacity(t *testi
 		if first, _ := claimWith(limits, ciT0); first.Attempt.Job.Name != "a" {
 			t.Errorf("first %s", first.Attempt.Job.Name)
 		}
-		explicit := limits
-		explicit.CPUMultiplierPercent, explicit.MaxCPUs = 100, 1
-		if blocked, reason := claimWith(explicit, ciT0); blocked != nil || reason.CPUShortfall != 1 {
-			t.Errorf("explicit: %v %+v", blocked, reason)
-		}
-		wider := explicit
-		wider.MaxCPUs = 2
-		if blocked, live := claimWith(wider, ciT1); blocked != nil || live.CPUShortfall != 2 {
-			t.Errorf("wider: %v %+v", blocked, live)
-		}
 		for _, name := range []string{"b", "c"} {
 			c, _ := claimWith(limits, ciT1)
 			d := c.Attempt.RunnerDeferrals["r"]
-			if c.Attempt.Job.Name != name || d.At != ciT0 || d.CPUShortfall != 1 {
+			if c.Attempt.Job.Name != name || d.CPUShortfall != 0 {
 				t.Errorf("%s: %s %+v", name, c.Attempt.Job.Name, d)
 			}
 		}

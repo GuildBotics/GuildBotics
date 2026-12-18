@@ -60,7 +60,7 @@ func newControl(file string) *Control { return NewControl(file, ci.DefaultConfig
 func limits() ci.JobLimits {
 	return ci.JobLimits{
 		MaxCPUs: 8, MaxMemoryMiB: 8192, WorkQuotaMiB: 32768, MaxTimeoutSecs: 5400, CacheMaxMiB: 4096,
-		MaxJobs: 3, MemoryReservePercent: 15, CPUMultiplierPercent: 125,
+		MaxJobs: 3, MemoryReservePercent: 15, MaxMemberRuns: 2, MemberCPUs: 3, MemberMemoryMiB: 8000,
 	}
 }
 
