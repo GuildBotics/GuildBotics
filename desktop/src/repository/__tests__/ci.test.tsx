@@ -646,7 +646,7 @@ describe("CI settings", () => {
     const name = await screen.findByRole("textbox", { name: "Display name" });
     await user.clear(name);
     await user.type(name, "Build Studio");
-    const cpus = screen.getByRole("textbox", { name: "CPUs" });
+    const cpus = screen.getByRole("textbox", { name: "CPUs per job" });
     await user.clear(cpus);
     await user.type(cpus, "3");
     await user.click(screen.getByRole("switch", { name: "CI" }));
@@ -1015,7 +1015,7 @@ describe("CI settings", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 
     const limits = () => screen.getByRole("region", { name: "CI and member runs" });
-    expect(within(limits()).getByRole("textbox", { name: "CPUs" })).toHaveValue("4");
+    expect(within(limits()).getByRole("textbox", { name: "CPUs per job" })).toHaveValue("4");
     expect(screen.getByText("Hub defaults")).toBeInTheDocument();
     await user.click(within(list).getByRole("button", { name: "Edit desktop-runner" }));
     expect(
@@ -1040,7 +1040,8 @@ describe("CI settings", () => {
     await user.clear(parallel);
     await user.type(parallel, "3");
     expect(job.getByRole("textbox", { name: "Parallel jobs" })).toHaveValue("2");
-    const cpus = job.getByRole("textbox", { name: "CPUs" });
+    expect(job.getByRole("textbox", { name: "Memory per job (MiB)" })).toHaveValue("4096");
+    const cpus = job.getByRole("textbox", { name: "CPUs per job" });
     expect(cpus).toHaveValue("6");
     expect(screen.getByText("Saved for this runner")).toBeInTheDocument();
     await user.clear(cpus);
@@ -1049,7 +1050,7 @@ describe("CI settings", () => {
     expect(await screen.findByText("Saved.")).toBeInTheDocument();
     expect(fake.calls("PUT", path)[0]?.body).toEqual(saved.limits);
     await user.click(within(list).getByRole("button", { name: "Edit new-runner" }));
-    expect(within(limits()).getByRole("textbox", { name: "CPUs" })).toHaveValue("4");
+    expect(within(limits()).getByRole("textbox", { name: "CPUs per job" })).toHaveValue("4");
   });
 
   it("follows a runner switched on until it reports", async () => {

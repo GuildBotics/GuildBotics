@@ -151,7 +151,7 @@ func (e cliEntry) hubData(ctx context.Context, action string, cmd hubDataArgumen
 			return err
 		}
 		if declaration != nil {
-			return fmt.Errorf("%s: obsolete resources in %s", root, config.AgentEnvironmentPath)
+			return errors.New(e.sentence("runner_limits_upgrade", "path", filepath.Join(root, ".guildbotics/config", config.AgentEnvironmentPath)))
 		}
 	}
 	if _, err := branvil.LoadConfig("", codeHost); err != nil {

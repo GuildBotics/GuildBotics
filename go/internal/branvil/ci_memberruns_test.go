@@ -150,78 +150,91 @@ func TestCIAndMemberRunsHaveIndependentSlotsWhenTheHubOrARemoteRunnerPolls(t *te
 	t.Parallel()
 	const ciQueued = "2026-01-02T00:00:00.000Z"
 	for _, runner := range []string{HubRunnerName, "fixture-runner"} {
-		a, _ := ciServiceApp(t)
-		host := &schedulingHost{}
-		a.SetHost(host)
-		limits := a.ci.settings.Limits()
-		limits.MaxMemberRuns = 2
-		limits.MaxJobs, limits.MaxCPUs, limits.MaxMemoryMiB = 1, 1, 1024
-		settings := a.ci.settings
-		for _, err := range []error{
-			settings.SetLimits(runner, limits), settings.SetCIEnabled(runner, true),
-			settings.SetMemberRunsEnabled(runner, true),
-		} {
-			if err != nil {
-				t.Fatal(err)
-			}
-		}
-		if runner != HubRunnerName {
-			if err := settings.SetMemberRunsEnabled(HubRunnerName, false); err != nil {
-				t.Fatal(err)
-			}
-		}
-		var member *Member
-		if err := a.Store.Write(func(w *store.Writer) error {
-			var err error
-			if member, err = InsertMember(w, NewMember{Name: runner, Kind: MemberRunner}); err != nil {
-				return err
-			}
-			putCIRepo(t, w, 0)
-			jobs := []ci.JobDef{}
-			for n := range 2 {
-				job := ciJob(fmt.Sprintf("build-%02d", n))
-				job.TimeoutSecs = nil
-				jobs = append(jobs, job)
-			}
-			if _, err := Register(w, Registration{Repo: "repo_1", RepoPath: "acme/demo", SHA: "head", Tree: ptr("tree"),
-				Branch: "main", Pipeline: PipelineState{State: PipelineJobs, Jobs: jobs}, Inputs: map[string]string{}}, 20, ciQueued); err != nil {
-				return err
-			}
-			return nil
-		}); err != nil {
-			t.Fatal(err)
-		}
-
-		report := ci.RunnerReport{Version: base.BuildVersion(), MaxJobs: 1, Architecture: "amd64",
-			Executor: "fixture", ExecutorState: ci.ExecutorReady, Images: []ci.Image{}, Accept: true,
-			Machine: &ci.Machine{LogicalCPUs: 8, TotalMemoryMiB: 16384, AvailableMemoryMiB: 16384}}
-		report.Images = []ci.Image{heldImage()}
-		// The Hub's CI subprocess has no remote member worker.
-		if runner != HubRunnerName {
-			report.MemberRuns = &ci.MemberInventory{Snapshots: []string{"fixture-image"}, Checkouts: []string{}}
-		}
-		first, err := a.Claim(t.Context(), &caller{member: member}, report)
-		if _, ok := first.(*ClaimView); err != nil || !ok {
-			t.Fatalf("%s: first CI claim %v %v", runner, first, err)
-		}
-		report.RunningJobs = 1
-		host.waiting = 3
-		for n := range 2 {
-			answer, err := a.Claim(t.Context(), &caller{member: member}, report)
-			if err != nil || host.MemberUsage(runner).Slots != uint64(n+1) {
-				t.Fatalf("%s: member claim %d: %v %v", runner, n, answer, err)
-			}
-			if runner != HubRunnerName {
-				work, ok := answer.(*ci.ClaimedWork)
-				if !ok || work.Work != ci.WorkMember {
-					t.Fatalf("remote claim: %v", answer)
+		for _, membersFirst := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/membersFirst=%t", runner, membersFirst), func(t *testing.T) {
+				a, _ := ciServiceApp(t)
+				host := &schedulingHost{}
+				a.SetHost(host)
+				limits := a.ci.settings.Limits()
+				limits.MaxMemberRuns = 2
+				limits.MaxJobs, limits.MaxCPUs, limits.MaxMemoryMiB = 1, 1, 1024
+				settings := a.ci.settings
+				for _, err := range []error{
+					settings.SetLimits(runner, limits), settings.SetCIEnabled(runner, true),
+					settings.SetMemberRunsEnabled(runner, true),
+				} {
+					if err != nil {
+						t.Fatal(err)
+					}
 				}
-			}
-		}
-		// The active attempt counts even if the next report is stale.
-		report.RunningJobs = 0
-		if extra, err := a.Claim(t.Context(), &caller{member: member}, report); err != nil || extra != nil || host.running != 2 {
-			t.Fatalf("extra claim %v %v", extra, err)
+				if runner != HubRunnerName {
+					if err := settings.SetMemberRunsEnabled(HubRunnerName, false); err != nil {
+						t.Fatal(err)
+					}
+				}
+				var member *Member
+				if err := a.Store.Write(func(w *store.Writer) error {
+					var err error
+					if member, err = InsertMember(w, NewMember{Name: runner, Kind: MemberRunner}); err != nil {
+						return err
+					}
+					putCIRepo(t, w, 0)
+					jobs := []ci.JobDef{}
+					for n := range 2 {
+						job := ciJob(fmt.Sprintf("build-%02d", n))
+						job.TimeoutSecs = nil
+						jobs = append(jobs, job)
+					}
+					if _, err := Register(w, Registration{Repo: "repo_1", RepoPath: "acme/demo", SHA: "head", Tree: ptr("tree"),
+						Branch: "main", Pipeline: PipelineState{State: PipelineJobs, Jobs: jobs}, Inputs: map[string]string{}}, 20, ciQueued); err != nil {
+						return err
+					}
+					return nil
+				}); err != nil {
+					t.Fatal(err)
+				}
+
+				report := ci.RunnerReport{Version: base.BuildVersion(), MaxJobs: 1, Architecture: "amd64",
+					Executor: "fixture", ExecutorState: ci.ExecutorReady, Images: []ci.Image{}, Accept: true,
+					Machine: &ci.Machine{LogicalCPUs: 8, TotalMemoryMiB: 16384, AvailableMemoryMiB: 16384}}
+				report.Images = []ci.Image{heldImage()}
+				// The Hub's CI subprocess has no remote member worker.
+				if runner != HubRunnerName {
+					report.MemberRuns = &ci.MemberInventory{Snapshots: []string{"fixture-image"}, Checkouts: []string{}}
+				}
+				claimCI := func() {
+					t.Helper()
+					first, err := a.Claim(t.Context(), &caller{member: member}, report)
+					if _, ok := first.(*ClaimView); err != nil || !ok {
+						t.Fatalf("%s: first CI claim %v %v", runner, first, err)
+					}
+					report.RunningJobs = 1
+				}
+				if !membersFirst {
+					claimCI()
+				}
+				host.waiting = 3
+				for n := range 2 {
+					answer, err := a.Claim(t.Context(), &caller{member: member}, report)
+					if err != nil || host.MemberUsage(runner).Slots != uint64(n+1) {
+						t.Fatalf("%s: member claim %d: %v %v", runner, n, answer, err)
+					}
+					if runner != HubRunnerName {
+						work, ok := answer.(*ci.ClaimedWork)
+						if !ok || work.Work != ci.WorkMember {
+							t.Fatalf("remote claim: %v", answer)
+						}
+					}
+				}
+				if membersFirst {
+					claimCI()
+				}
+				// The active attempt counts even if the next report is stale.
+				report.RunningJobs = 0
+				if extra, err := a.Claim(t.Context(), &caller{member: member}, report); err != nil || extra != nil || host.running != 2 {
+					t.Fatalf("extra claim %v %v", extra, err)
+				}
+			})
 		}
 	}
 }

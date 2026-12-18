@@ -87,7 +87,7 @@ test("saves runner settings together and opens the repository CI editor from Net
   const ci = editor.getByRole("switch", { name: "CI", exact: true });
   const wasEnabled = await ci.isChecked();
   await ci.click();
-  await editor.getByRole("textbox", { name: "CPUs", exact: true }).fill("3");
+  await editor.getByRole("textbox", { name: "CPUs per job", exact: true }).fill("3");
   await editor.getByRole("textbox", { name: "Parallel runs" }).fill("2");
   await editor.getByRole("textbox", { name: "CPUs per run" }).fill("5");
   await expect(save).toBeInViewport();
@@ -105,7 +105,7 @@ test("saves runner settings together and opens the repository CI editor from Net
   await expect(saved.getByRole("switch", { name: "CI", exact: true })).toBeChecked({
     checked: !wasEnabled,
   });
-  await expect(saved.getByRole("textbox", { name: "CPUs", exact: true })).toHaveValue("3");
+  await expect(saved.getByRole("textbox", { name: "CPUs per job", exact: true })).toHaveValue("3");
 
   await page.getByRole("link", { name: "CI settings for acme/demo" }).click();
   await expect(page.getByRole("tab", { name: "CI", exact: true, selected: true })).toBeVisible();

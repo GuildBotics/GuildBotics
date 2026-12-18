@@ -869,7 +869,7 @@ export const en = {
   "ci.settings.runnerConfiguration": "{{name}} settings",
   "ci.settings.ciSwitch": "CI",
   "ci.settings.ciSwitchHelp":
-    "Turning off CI lets running attempts finish and stops new assignments.",
+    "Saved limits apply to new CI jobs. Turning off CI lets running attempts finish and stops new assignments.",
   "ci.settings.ciState.draining": "Waiting for CI to stop",
   "ci.settings.ciState.disabled": "CI stopped",
   "ci.settings.machineLimits": "Whole machine",
@@ -930,8 +930,8 @@ export const en = {
   "ci.settings.limits": "CI and member runs",
   "ci.settings.limitsSource.default": "Hub defaults",
   "ci.settings.limitsSource.runner": "Saved for this runner",
-  "ci.settings.maxCpus": "CPUs",
-  "ci.settings.maxMemory": "Memory (MiB)",
+  "ci.settings.maxCpus": "CPUs per job",
+  "ci.settings.maxMemory": "Memory per job (MiB)",
   "ci.settings.workQuota": "Work directory space (MiB)",
   "ci.settings.workQuotaHelp":
     "Additional space a job can write after checkout and cache restoration.",

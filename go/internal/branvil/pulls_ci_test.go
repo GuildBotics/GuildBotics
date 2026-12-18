@@ -128,7 +128,7 @@ func patrolWalk(w *branviltest.World, token string, limit int) []string {
 func TestThePatrolPutsFirstWhatWaitsForLeastOnceTheWorkIsDone(t *testing.T) {
 	t.Parallel()
 	w := branviltest.NewWorld(t, nil)
-	runner := branviltest.NewRunner(w, "patrol-runner")
+	runner := branviltest.NewParallelRunner(w, "patrol-runner")
 	land := func(n uint64) {
 		t.Helper()
 		at := pullAt(w, n)

@@ -16,6 +16,7 @@ en:
   services_started: "The services started."
   services_stopped: "The services stopped."
   teardown_timeout: "The server did not terminate after cancelling its work."
+  runner_limits_upgrade: "Run guildbotics server hub-data upgrade to migrate the resources in %{path} to runner settings."
   relocation_invalid: "Check the absolute source and destination paths, conflicting mappings and copied records."
   hub_operation_failed: "Hub operation failed: %{reason}"
   invalid_port: "%{variable} must name a TCP port, not %{value}."

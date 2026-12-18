@@ -67,7 +67,7 @@ func TestApprovalsAndChecksAreReportedByTheSharedConditionFunction(t *testing.T)
 func TestHeadCheckBlockerJobsOnlyListUnmetRequiredChecks(t *testing.T) {
 	t.Parallel()
 	w := branviltest.NewWorld(t, nil)
-	runner := branviltest.NewRunner(w, "landing-runner")
+	runner := branviltest.NewParallelRunner(w, "landing-runner")
 	w.Land("setup", []branviltest.File{{Path: ".guildbotics-ci.toml", Content: branviltest.RequiredPipeline("failed", "running", "passed")}}, runner)
 	w.PushChange("feature", "f.txt", "feature")
 	n := int(w.OpenPull("feature", []any{}).N("number"))

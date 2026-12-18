@@ -284,7 +284,7 @@ func TestUpgradeRunnerLimitsFromArchivedWorkspaces(t *testing.T) {
 		cmd := basetest.Command(t, "guildbotics", env, "server", "hub-data", action, "--data-dir", root)
 		out, err := cmd.CombinedOutput()
 		if err != nil {
-			if i == 0 && strings.Contains(string(out), "obsolete resources") {
+			if i == 0 && strings.Contains(string(out), "hub-data upgrade") && strings.Contains(string(out), "agent_environment.yml") {
 				continue
 			}
 			t.Fatalf("%s: %v %s", action, err, out)

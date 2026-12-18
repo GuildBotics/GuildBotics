@@ -144,6 +144,7 @@ type Runner struct {
 	t          testing.TB
 	URL, Token string
 	client     *http.Client
+	maxJobs    uint32
 }
 
 // NewRunner creates the runner member name in w and a runner with its
@@ -151,6 +152,17 @@ type Runner struct {
 func NewRunner(w *World, name string) *Runner {
 	w.T.Helper()
 	return RunnerAt(w.T, w.URL, w.Member(w.Owner, name, "runner"))
+}
+
+// NewParallelRunner can hold two live attempts, even without a machine report.
+func NewParallelRunner(w *World, name string) *Runner {
+	w.T.Helper()
+	runner := NewRunner(w, name)
+	limits := w.CISettings().At("limits").V.(map[string]any)
+	limits["max_jobs"] = 2
+	w.Want(http.StatusOK, "PUT", "/admin/ci/runners/"+name+"/limits", w.Owner, limits)
+	runner.maxJobs = 2
+	return runner
 }
 
 // RunnerAt is a runner of the service at url with token.
@@ -210,7 +222,11 @@ func (r *Runner) call(path string, body any) (int, J) {
 }
 
 // Claim asks for work with RunnerReport; nil when there is none (204).
-func (r *Runner) Claim() *J { return r.ClaimWith(RunnerReport()) }
+func (r *Runner) Claim() *J {
+	report := RunnerReport()
+	report.MaxJobs = max(report.MaxJobs, r.maxJobs)
+	return r.ClaimWith(report)
+}
 
 // ClaimWith asks for work with report; nil when there is none (204).
 func (r *Runner) ClaimWith(report ci.RunnerReport) *J {

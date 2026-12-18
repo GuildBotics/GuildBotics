@@ -21,7 +21,7 @@ func TestTheWorkspaceIdentityIsCreatedOnceAndThenRead(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if first.SchemaVersion != 5 || !isUUID(first.WorkspaceID) || first.WorkspaceID[14] != '7' ||
+	if first.SchemaVersion != base.SharedRecordSchemaVersion || !isUUID(first.WorkspaceID) || first.WorkspaceID[14] != '7' ||
 		first.CreatedAt != "2026-11-02T01:02:03.123456Z" {
 		t.Errorf("created %+v", first)
 	}
@@ -30,8 +30,8 @@ func TestTheWorkspaceIdentityIsCreatedOnceAndThenRead(t *testing.T) {
 		t.Errorf("again %+v: %v", again, err)
 	}
 	text, err := os.ReadFile(WorkspaceIdentityPath(workspace))
-	want := fmt.Sprintf("{\n  \"created_at\": \"%s\",\n  \"schema_version\": 5,\n  \"workspace_id\": \"%s\"\n}\n",
-		first.CreatedAt, first.WorkspaceID)
+	want := fmt.Sprintf("{\n  \"created_at\": \"%s\",\n  \"schema_version\": %d,\n  \"workspace_id\": \"%s\"\n}\n",
+		first.CreatedAt, base.SharedRecordSchemaVersion, first.WorkspaceID)
 	if err != nil || string(text) != want {
 		t.Errorf("written %q: %v", text, err)
 	}
@@ -106,7 +106,7 @@ func TestARecordInAnotherShapeIsRefusedRatherThanReplaced(t *testing.T) {
 		`{"workspace_id": "` + id + `", "created_at": "2026-01-01T00:00:00Z", "extra": 1}`,
 		`{"workspace_id": "x", "created_at": "2026-01-01T00:00:00Z"}`,
 		`{"workspace_id": "` + id + `", "created_at": "yesterday"}`,
-		`{"schema_version": 6, "workspace_id": "` + id + `", "created_at": "2026-01-01T00:00:00Z"}`,
+		fmt.Sprintf(`{"schema_version": %d, "workspace_id": "%s", "created_at": "2026-01-01T00:00:00Z"}`, base.SharedRecordSchemaVersion+1, id),
 		"not json",
 	} {
 		if err := os.WriteFile(path, []byte(refused), 0o600); err != nil {
@@ -124,7 +124,7 @@ func TestARecordInAnotherShapeIsRefusedRatherThanReplaced(t *testing.T) {
 		t.Fatal(err)
 	}
 	read, err := EnsureWorkspaceIdentity(identities, workspace, created)
-	if err != nil || read.SchemaVersion != 5 || read.WorkspaceID != id {
+	if err != nil || read.SchemaVersion != base.SharedRecordSchemaVersion || read.WorkspaceID != id {
 		t.Errorf("older %+v: %v", read, err)
 	}
 }

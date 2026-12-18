@@ -871,7 +871,8 @@ export const ja: Record<MessageKey, string> = {
   "ci.settings.editRunner": "{{name}} を編集",
   "ci.settings.runnerConfiguration": "{{name}} の設定",
   "ci.settings.ciSwitch": "CI",
-  "ci.settings.ciSwitchHelp": "OFF にすると、新しい試行を取らず、実行中の試行は完了まで続けます。",
+  "ci.settings.ciSwitchHelp":
+    "保存した設定は次に始まる CI ジョブから適用されます。OFF にすると、新しい試行を取らず、実行中の試行は完了まで続けます。",
   "ci.settings.ciState.draining": "停止待ち",
   "ci.settings.ciState.disabled": "CI 停止中",
   "ci.settings.machineLimits": "マシン全体",
@@ -933,8 +934,8 @@ export const ja: Record<MessageKey, string> = {
   "ci.settings.limits": "CI とメンバーの run",
   "ci.settings.limitsSource.default": "Hub の既定値",
   "ci.settings.limitsSource.runner": "このランナー用に保存済み",
-  "ci.settings.maxCpus": "CPU 数",
-  "ci.settings.maxMemory": "メモリ（MiB）",
+  "ci.settings.maxCpus": "1 本の CPU 数",
+  "ci.settings.maxMemory": "1 本のメモリ（MiB）",
   "ci.settings.workQuota": "作業ディレクトリの容量（MiB）",
   "ci.settings.workQuotaHelp":
     "チェックアウトとキャッシュの復元に使った領域に加えて、ジョブが書き込める容量です。",
