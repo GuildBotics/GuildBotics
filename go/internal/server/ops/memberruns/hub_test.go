@@ -892,3 +892,77 @@ func TestChatPlacementIsReusedByThePullAfterRestart(t *testing.T) {
 		t.Fatal(resumed)
 	}
 }
+
+func TestWorkLeavesABusyReadyRunnerAfterTwoMinutesAndAQuietOneAfterTen(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := opened(t)
+		limits := defaultLimits()
+		limits.MaxMemberRuns = 1
+		r := report(limits)
+		pollAs := func(runner string, ready ...string) {
+			var remote []remoteRunner
+			for _, name := range ready {
+				remote = append(remote, remoteRunner{name, r, ci.Usage{}})
+			}
+			h.RemoteClaim(runner, &r, capacity(limits, false, remote...))
+		}
+		// holder keeps the checkouts of a and b, and is full with c.
+		for _, key := range []string{"a", "b"} {
+			run := h.Enqueue(work(key, key))
+			pollAs("holder", "holder")
+			if got := placedOn(t, run); got != "holder" {
+				t.Fatalf("%s went to %q", key, got)
+			}
+			run.Registration.Release()
+		}
+		busy := h.Enqueue(work("c", "c"))
+		pollAs("holder", "holder")
+		if got := placedOn(t, busy); got != "holder" {
+			t.Fatalf("c went to %q", got)
+		}
+
+		// Ready and full: a waits two minutes, then another runner takes it.
+		resumed := h.Enqueue(work("a-again", "a"))
+		time.Sleep(relocateFromBusyAfter - time.Second)
+		pollAs("other", "holder", "other")
+		if got := placedOn(t, resumed); got != "" {
+			t.Fatalf("a left its ready runner early for %q", got)
+		}
+		time.Sleep(time.Second)
+		pollAs("other", "holder", "other")
+		if got := placedOn(t, resumed); got != "other" {
+			t.Fatalf("a went to %q after two minutes", got)
+		}
+
+		// Preparing the snapshot, or quiet: b waits ten minutes for holder.
+		quiet := h.Enqueue(work("b-again", "b"))
+		time.Sleep(relocateFromBusyAfter)
+		preparing := clone(r)
+		preparing.MemberRuns.Snapshots = []string{"older"}
+		h.RemoteClaim("spare", &r, capacity(limits, false, remoteRunner{"holder", preparing, ci.Usage{}}, remoteRunner{"spare", r, ci.Usage{}}))
+		if got := placedOn(t, quiet); got != "" {
+			t.Fatalf("b left a runner preparing its snapshot early for %q", got)
+		}
+		pollAs("spare", "spare")
+		if got := placedOn(t, quiet); got != "" {
+			t.Fatalf("b left its quiet runner early for %q", got)
+		}
+		time.Sleep(relocateAfter - relocateFromBusyAfter)
+		pollAs("spare", "spare")
+		if got := placedOn(t, quiet); got != "spare" {
+			t.Fatalf("b went to %q after ten minutes", got)
+		}
+
+		// Freed within the two minutes, holder resumes its own checkout.
+		busy.Registration.Release()
+		back := h.Enqueue(work("c-again", "c"))
+		pollAs("third", "holder", "third")
+		if got := placedOn(t, back); got != "" {
+			t.Fatalf("c left its free runner for %q", got)
+		}
+		pollAs("holder", "holder", "third")
+		if got := placedOn(t, back); got != "holder" {
+			t.Fatalf("c went to %q instead of its free runner", got)
+		}
+	})
+}

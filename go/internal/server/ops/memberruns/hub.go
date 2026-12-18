@@ -36,9 +36,15 @@ const HubRunner = commands.HubRunner
 // machine holds each work item's checkout.
 const PlacementsFile = "member-run-placements.json"
 
-// relocateAfter is how long a checkout's work waits for its runner before
-// it may move to another machine.
+// relocateAfter is how long a checkout's work waits for its machine before
+// it may move to another: long enough for a runner the Hub's update
+// restarts to come back.
 const relocateAfter = 600 * time.Second
+
+// relocateFromBusyAfter is how long the work waits instead when its machine
+// is ready for it and only full: about what a move costs to restore a
+// clone, the dependencies and the build cache elsewhere.
+const relocateFromBusyAfter = 120 * time.Second
 
 // Work is a member run waiting for a machine: Hub-only work, or work with a
 // checkout that any machine holding its snapshot may run.
@@ -823,14 +829,20 @@ func (c *candidate) snapshot(w *Work) (string, bool) {
 	return w.checkout.Snapshot.on(c.report)
 }
 
-// rank is how well the machine suits w, if it can run it at all.
-func (c *candidate) rank(w *Work, h *Hub, now time.Time) (rank, bool) {
+// runs is whether the machine can run w at all.
+func (c *candidate) runs(w *Work) bool {
 	if c.report != nil {
 		if _, ok := c.snapshot(w); !ok {
-			return 0, false
+			return false
 		}
 	}
-	if !c.limits.MemberAllocation().Fits(c.machine, c.limits) {
+	return c.limits.MemberAllocation().Fits(c.machine, c.limits)
+}
+
+// rank is how well the machine suits w, if it can run it at all; others
+// are the machines of the pass.
+func (c *candidate) rank(w *Work, h *Hub, now time.Time, others []*candidate) (rank, bool) {
+	if !c.runs(w) {
 		return 0, false
 	}
 	checkout := w.checkout
@@ -844,7 +856,11 @@ func (c *candidate) rank(w *Work, h *Hub, now time.Time) (rank, bool) {
 		if place.Runner == c.name {
 			return rankExisting, true
 		}
-		if !place.waitingSince.IsZero() && now.Sub(place.waitingSince) < relocateAfter {
+		wait := relocateAfter
+		if slices.ContainsFunc(others, func(o *candidate) bool { return o.name == place.Runner && o.runs(w) }) {
+			wait = relocateFromBusyAfter
+		}
+		if !place.waitingSince.IsZero() && now.Sub(place.waitingSince) < wait {
 			return 0, false
 		}
 	}
@@ -916,7 +932,7 @@ func (h *Hub) nextAssignment(requesting string, hub *ci.Machine, capacity *branv
 	for index, w := range h.waiting {
 		best, found := rank(0), false
 		for _, c := range candidates {
-			r, ok := c.rank(w.work, h, now)
+			r, ok := c.rank(w.work, h, now, candidates)
 			if ok && (c.name == HubRunner || c.fits(c.limits.MemberAllocation())) && (!found || r < best) {
 				best, found = r, true
 			}
@@ -934,7 +950,7 @@ func (h *Hub) nextAssignment(requesting string, hub *ci.Machine, capacity *branv
 		var selectedRank rank
 		var bestScore [4]uint64
 		for _, c := range candidates {
-			r, ok := c.rank(w.work, h, now)
+			r, ok := c.rank(w.work, h, now, candidates)
 			if !ok {
 				continue
 			}
