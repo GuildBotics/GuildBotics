@@ -197,9 +197,11 @@ class CodexAppServerAdapter(JsonRpcAdapter):
                             for key, count in event.usage.items():
                                 usage[key] = usage.get(key, 0) + count
                             if "input_tokens" in event.usage:
-                                usage["context_used_tokens"] = event.usage[
-                                    "input_tokens"
-                                ] + event.usage.get("cached_input_tokens", 0)
+                                usage["context_used_tokens"] = (
+                                    event.usage["input_tokens"]
+                                    + event.usage.get("cached_input_tokens", 0)
+                                    + event.usage.get("cache_creation_input_tokens", 0)
+                                )
                             window = event.details.get("model_context_window")
                             if isinstance(window, int) and window > 0:
                                 usage["context_size_tokens"] = window
@@ -805,6 +807,7 @@ def _usage(raw: dict[str, Any]) -> dict[str, int]:
         "input_tokens": ("inputTokens", "input_tokens"),
         "output_tokens": ("outputTokens", "output_tokens"),
         "cached_input_tokens": ("cachedInputTokens", "cached_input_tokens"),
+        "cache_creation_input_tokens": ("cacheWriteInputTokens",),
         "reasoning_output_tokens": (
             "reasoningOutputTokens",
             "reasoning_output_tokens",
@@ -820,7 +823,10 @@ def _usage(raw: dict[str, Any]) -> dict[str, int]:
                 continue
     if "input_tokens" in output:
         output["input_tokens"] = max(
-            0, output["input_tokens"] - output.get("cached_input_tokens", 0)
+            0,
+            output["input_tokens"]
+            - output.get("cached_input_tokens", 0)
+            - output.get("cache_creation_input_tokens", 0),
         )
     return output
 
