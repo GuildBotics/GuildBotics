@@ -342,8 +342,13 @@ func (h *hubUpdater) tryFinishSnapshot(ctx context.Context) (err error) {
 		case "building":
 			return nil
 		case "missing", "stale", "failed":
-			next := "run " + h.guildbotics() + " environment build --workspace " + base.ShellJoin(cleanup.Workspace) + "; cleanup will retry automatically"
-			h.notice(ctx, cleanup.SHA, "snapshot", "Snapshot is "+snapshot, next, cleanup.SHA+":snapshot:"+snapshot)
+			reason := base.T(h.language, "cli.server.snapshot_"+snapshot)
+			next := base.T(h.language, "cli.server.snapshot_rebuild")
+			if snapshot == "failed" {
+				command := h.guildbotics() + " environment build --workspace " + base.ShellJoin(cleanup.Workspace)
+				next = base.T(h.language, "cli.server.snapshot_retry", "command", command)
+			}
+			h.noticeIn(ctx, h.language, cleanup.SHA, "snapshot", reason, next, cleanup.SHA+":snapshot:"+snapshot)
 			return nil
 		default:
 			return errors.New("Snapshot state is unavailable")

@@ -679,7 +679,7 @@ func TestHubScriptRechecksSnapshotCleanupAfterActivation(t *testing.T) {
 				requireHubFile(t, obsolete, true)
 			} else {
 				h.operation("auto-once", true)
-				if notices := h.read("notifications"); strings.Count(notices, "Snapshot is failed") != 1 {
+				if notices := h.read("notifications"); strings.Count(notices, "Snapshot build failed. Next: the server will retry automatically") != 1 {
 					t.Fatalf("expected one failed snapshot notice:\n%s", notices)
 				}
 			}
@@ -757,6 +757,7 @@ func TestHubScriptCleanupFailuresKeepUpdatesRecoverable(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newScriptHub(t)
+			h.env = h.env.With("LANGUAGE", "ja")
 			h.operation("install", true)
 			h.remote()
 			first := h.publishCandidate("new")
@@ -790,7 +791,7 @@ func TestHubScriptCleanupFailuresKeepUpdatesRecoverable(t *testing.T) {
 			} else {
 				h.current("newer")
 				notices := h.read("notifications")
-				requireHubText(t, notices, "snapshot: Snapshot cleanup failed")
+				requireHubText(t, notices, "snapshot: Snapshot cleanup failed", ". Next: inspect environment status")
 				if strings.Contains(notices, "preflight:") {
 					t.Fatalf("snapshot cleanup was treated as preflight failure:\n%s", notices)
 				}
@@ -1022,7 +1023,7 @@ func TestHubScriptCopyUsesSeparateLaunchAgentAndStorage(t *testing.T) {
 	h.remote()
 	h.publishCandidate("new")
 	h.write("fail-prune", "")
-	h.write("environment", `{"image":{"reference":null},"snapshot":{"state":"missing"}}`)
+	h.write("environment", `{"image":{"reference":null},"snapshot":{"state":"failed"}}`)
 	out := h.operationWith(copyEnv, "auto-once", true)
 	calls := h.read("calls")
 	requireHubText(t, readHubFixture(t, current), "# build: new\n")
@@ -1036,8 +1037,9 @@ func TestHubScriptCopyUsesSeparateLaunchAgentAndStorage(t *testing.T) {
 		t.Fatalf("copy prune guidance used settings %q, want %q", got, wantSettings)
 	}
 	notice := h.read("notifications")
-	_, command, found := strings.Cut(notice, "Next: run ")
-	command, _, ends := strings.Cut(command, " environment build")
+	_, command, found := strings.Cut(notice, "To rebuild now, run ")
+	command, _, ends := strings.Cut(command, " environment build --workspace ")
+	requireHubText(t, notice, filepath.Join(h.root, "workspace"))
 	if !found || !ends {
 		t.Fatalf("missing copy build guidance:\n%s", notice)
 	}

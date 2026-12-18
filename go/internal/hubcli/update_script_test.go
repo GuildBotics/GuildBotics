@@ -441,8 +441,16 @@ func TestHubScriptResumesServiceAndDefersSnapshotCleanup(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(h.root, "service-running")); err != nil {
 		t.Fatal("the previously running service was not restored")
 	}
-	if h.updateState().Cleanup == nil || !strings.Contains(h.read("notifications"), "Snapshot is missing") {
+	if h.updateState().Cleanup == nil {
 		t.Fatal("snapshot cleanup was not deferred")
+	}
+	h.write("environment", `{"snapshot":{"state":"stale"}}`)
+	h.operationWith(h.env.With("LANGUAGE", "ja"), "auto-once", true)
+	notices := h.read("notifications")
+	requireHubText(t, notices, "Snapshot is missing. Next: the server will rebuild the snapshot automatically",
+		"スナップショットが古くなっています。サーバーが自動でスナップショットを作り直します")
+	if strings.Contains(notices, "environment build") {
+		t.Fatalf("automatic rebuild requested manual action:\n%s", notices)
 	}
 	h.releases()
 	h.write("environment", `{"image":{"reference":null},"snapshot":{"state":"ready"}}`)
@@ -462,6 +470,7 @@ func TestHubScriptPreflightAndRecoveryFailuresDoNotActivate(t *testing.T) {
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			h := newScriptHub(t)
+			h.env = h.env.With("LANGUAGE", "ja")
 			h.operation("install", true)
 			h.remote()
 			target := h.commit("new", 10)
@@ -478,6 +487,9 @@ func TestHubScriptPreflightAndRecoveryFailuresDoNotActivate(t *testing.T) {
 			}
 			if actual := h.read("notifications"); strings.Count(actual, row.reason) != 1 {
 				t.Fatalf("notifications: %s", actual)
+			}
+			if row.name == "image" {
+				requireHubText(t, h.read("notifications"), "custom:latest. Next: load the declared image with ", "environment image load.")
 			}
 			h.remove(row.marker)
 			h.operation("auto-once", true)
