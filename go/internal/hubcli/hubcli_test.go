@@ -67,6 +67,8 @@ func cliTestEnv(t *testing.T) basetest.Env {
 	return basetest.NewEnv(t).With("GORACE", "atexit_sleep_ms=0")
 }
 
+// With no variable naming one, the OS setting decides, which a test leaves
+// unread; base tests how a macOS setting is read.
 func TestTheLanguageIsTheFirstGettextVariableNamingOne(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
@@ -76,7 +78,6 @@ func TestTheLanguageIsTheFirstGettextVariableNamingOne(t *testing.T) {
 		{map[string]string{"LANGUAGE": "ja:en", "LANG": "en_US.UTF-8"}, "ja"},
 		{map[string]string{"LANGUAGE": "", "LC_ALL": "C", "LANG": "ja_JP.UTF-8"}, "en"},
 		{map[string]string{"LC_MESSAGES": "ja_JP.UTF-8"}, "ja"},
-		{map[string]string{}, "en"},
 	} {
 		if got := Language(func(name string) (string, bool) { v, ok := c.env[name]; return v, ok }); got != c.want {
 			t.Errorf("%v: %s", c.env, got)
