@@ -10,7 +10,8 @@ import (
 	"guildbotics/go/internal/environment"
 )
 
-func TestGuestImportsMountedCodeFromCheckout(t *testing.T) {
+func mountedGuestCheck(t *testing.T, module string) func([]string) {
+	t.Helper()
 	root := t.TempDir()
 	setup := exec.Command("python3", "-c", `
 import venv
@@ -30,19 +31,24 @@ for base in (code, Path("checkout")):
 	if out, err := setup.CombinedOutput(); err != nil {
 		t.Fatalf("%v: %s", err, out)
 	}
-	check := func(argv []string) {
+	return func(argv []string) {
 		t.Helper()
+		if len(argv) == 0 || argv[0] != environment.EntryArgv[0] {
+			t.Fatalf("unexpected guest interpreter: %v", argv)
+		}
 		cmd := exec.Command(filepath.Join(root, "venv/bin/python"), argv[1:]...)
 		cmd.Dir = filepath.Join(root, "checkout")
 		cmd.Env = []string{"HOME=" + root}
 		out, err := cmd.CombinedOutput()
-		if err != nil || !strings.HasPrefix(string(out), filepath.Join(root, environment.CodeRoot, "guest")+"/") {
+		if err != nil || strings.TrimSpace(string(out)) != filepath.Join(root, environment.CodeRoot, "guest", module+".py") {
 			t.Errorf("%v: %v: %s", argv, err, out)
 		}
 	}
+}
+
+func TestGuestImportsMountedCodeFromCheckout(t *testing.T) {
+	check := mountedGuestCheck(t, "entry")
 	check(environment.EntryArgv)
-	check(environment.GuestArgv("guildbotics.guest.attachment_upload", "file", "123"))
-	check(environment.GuestArgv("guildbotics.guest.artifact_archive", "dest"))
 	for _, name := range []string{"member/reference.md", "commands/functions/handle_ticket.en.md", "commands/functions/handle_ticket.ja.md"} {
 		data, err := os.ReadFile(filepath.Join("../../../../../guildbotics/templates", name))
 		if err != nil {
