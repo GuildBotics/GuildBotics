@@ -3,7 +3,10 @@ package memberruns
 import (
 	"net/http"
 
+	"guildbotics/go/internal/base"
+	"guildbotics/go/internal/base/sampling"
 	"guildbotics/go/internal/branvil"
+	"guildbotics/go/internal/observability"
 	"guildbotics/go/internal/runner/ci"
 )
 
@@ -31,4 +34,37 @@ func (b BranvilHost) MemberRunsForRunner(runner string, report *ci.RunnerReport,
 }
 func (b BranvilHost) MemberRunnerRequest(w http.ResponseWriter, r *http.Request, runner string, route branvil.MemberRunnerRoute) {
 	b.Hub.Request(w, r, b.Machine, runner, route)
+}
+
+func (b BranvilHost) MemberSamples(runner string, cpus uint8, memory uint32) ([]branvil.RunSample, error) {
+	roots, err := registeredWorkspaces(b.Machine.Data)
+	if err != nil {
+		return nil, err
+	}
+	var samples []branvil.RunSample
+	for _, root := range roots {
+		records, err := observability.OpenRunStore(root).Records()
+		if err != nil {
+			return nil, err
+		}
+		for _, record := range records {
+			raw := record.Attributes["resources"]
+			if record.Status != observability.Succeeded || record.FinishedAt == nil || raw == "" {
+				continue
+			}
+			var res sampling.Resources
+			if err := base.DecodeJSON([]byte(raw), &res); err != nil {
+				return nil, err
+			}
+			if res.Runner != runner || res.CPUs != cpus || res.MemoryMiB != memory {
+				continue
+			}
+			end, err := base.ParseRFC3339(*record.FinishedAt)
+			if err != nil {
+				return nil, err
+			}
+			samples = append(samples, branvil.RunSample{Finished: end, Usage: res.Usage})
+		}
+	}
+	return samples, nil
 }

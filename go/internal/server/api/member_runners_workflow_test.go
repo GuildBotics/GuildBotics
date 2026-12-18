@@ -33,6 +33,7 @@ import (
 	"guildbotics/go/internal/server/ops/memberruns"
 	"guildbotics/go/internal/server/servertest"
 	"guildbotics/go/internal/wire"
+	"guildbotics/go/internal/workspace"
 
 	"github.com/coder/websocket"
 )
@@ -935,6 +936,15 @@ func TestMemberRunResourcesInJournalAndTrace(t *testing.T) {
 			var got map[string]any
 			if err := json.Unmarshal([]byte(run.Attributes["resources"]), &got); err != nil || !reflect.DeepEqual(got, want) || run.Status != observability.Succeeded {
 				t.Fatalf("journal %s %v: %v", run.Status, run.Attributes, err)
+			}
+			if name == "remote" {
+				if err := workspace.Register(f.Data(), f.Workspace()); err != nil {
+					t.Fatal(err)
+				}
+				v := s.Want(http.StatusOK, "POST", "/admin/ci/runners/fixture-runner/capacity", branviltest.OwnerToken, limits)
+				if v.At("members", "cpu_fallback").V != false || v.N("estimated_memory_mib") != float64(limits.MaxMemoryMiB*uint64(limits.MaxJobs)+52*uint64(limits.MaxMemberRuns)) || v.N("full", "max_member_runs") == 0 {
+					t.Fatal(v)
+				}
 			}
 			for _, event := range diagnosticTrace(t, f, run.RunID) {
 				if event["type"] == "command.resources" {

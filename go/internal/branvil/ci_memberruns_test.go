@@ -111,6 +111,8 @@ func (h *schedulingHost) place(maxJobs uint32) bool {
 	return true
 }
 
+func (h *schedulingHost) MemberSamples(string, uint8, uint32) ([]RunSample, error) { return nil, nil }
+
 func (h *schedulingHost) MemberUsage(string) ci.Usage {
 	h.mu.Lock()
 	defer h.mu.Unlock()

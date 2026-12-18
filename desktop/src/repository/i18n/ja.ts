@@ -875,6 +875,18 @@ export const ja: Record<MessageKey, string> = {
     "保存した設定は次に始まる CI ジョブから適用されます。OFF にすると、新しい試行を取らず、実行中の試行は完了まで続けます。",
   "ci.settings.ciState.draining": "停止待ち",
   "ci.settings.ciState.disabled": "CI 停止中",
+  "ci.settings.basis": "推奨の基準",
+  "ci.settings.full": "最大まで使う",
+  "ci.settings.spare": "余裕を残す（75%）",
+  "ci.settings.cpuTotals":
+    "CPU　割り当て {{allocated}} ／ 見積もり {{estimated}} ／ 論理 CPU {{logical}} ／ 上限 {{limit}}",
+  "ci.settings.memoryTotals":
+    "メモリ　見積もり {{estimated}} MiB ／ 使用可能 {{available}} MiB ／ 上限 {{limit}} MiB",
+  "ci.settings.noRoom": "1 本も入りません",
+  "ci.settings.applyCount": "推奨の {{n}} 本を入力",
+  "ci.settings.assumeBoth": "CPU とメモリは割り当てで見積もり",
+  "ci.settings.assumeCpu": "CPU は割り当てで見積もり",
+  "ci.settings.assumeMemory": "メモリは割り当てで見積もり",
   "ci.settings.machineLimits": "マシン全体",
   "ci.settings.machineLimitsHelp": "ほかの作業のために残すメモリです。",
   "ci.settings.memberRunsSwitch": "メンバーの run",

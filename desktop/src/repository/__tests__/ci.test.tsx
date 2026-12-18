@@ -964,7 +964,12 @@ describe("CI settings", () => {
 
   it("shows runner reports and saves the selected offline runner's resources without a global warning", async () => {
     const offlineMatch = { ...HUB_RUNNER, name: "stopped-runner", connection: "offline" };
-    const runner = { ...CI.runner, runners: [HUB_RUNNER, REMOTE_RUNNER, NEW_RUNNER, offlineMatch] };
+    const measured = {
+      ...REMOTE_RUNNER,
+      machine: { logical_cpus: 16, total_memory_mib: 32768, available_memory_mib: 16000 },
+    };
+    const source = { cpu_fallback: false, memory_fallback: true };
+    const runner = { ...CI.runner, runners: [HUB_RUNNER, measured, NEW_RUNNER, offlineMatch] };
     const saved = {
       ...REMOTE_RUNNER,
       limits: { ...REMOTE_RUNNER.limits, max_cpus: 8, max_member_runs: 3 },
@@ -972,6 +977,15 @@ describe("CI settings", () => {
     const path = "/api/v1/admin/ci/runners/desktop-runner/limits";
     const fake = fakeApi({
       ...SHELL,
+      "POST /api/v1/admin/ci/runners/desktop-runner/capacity": json(200, {
+        full: { max_jobs: 4, max_member_runs: 3, cpu_limit: 16, memory_limit_mib: 29491 },
+        spare: { max_jobs: 0, max_member_runs: 2, cpu_limit: 12, memory_limit_mib: 22118 },
+        ci: source,
+        members: source,
+        allocated_cpus: 14,
+        estimated_cpus: 8,
+        estimated_memory_mib: 12288,
+      }),
       [`GET /api/v1/members/${offlineMatch.name}/tokens`]: page([]),
       [`GET /api/v1/members/${NEW_RUNNER.name}/tokens`]: page([]),
       "GET /api/v1/admin/ci": json(200, { ...CI, runner }),
@@ -1037,8 +1051,11 @@ describe("CI settings", () => {
     );
     const runs = within(config.getByRole("region", { name: "Member runs" }));
     const parallel = runs.getByRole("textbox", { name: "Parallel runs" });
-    await user.clear(parallel);
-    await user.type(parallel, "3");
+    expect(await job.findByText("No capacity for even one")).toBeVisible();
+    expect(runs.getByRole("button", { name: "Use recommended 2" })).toBeEnabled();
+    await user.click(config.getByText("Use full capacity"));
+    await user.click(runs.getByRole("button", { name: "Use recommended 3" }));
+    expect(parallel).toHaveValue("3");
     expect(job.getByRole("textbox", { name: "Parallel jobs" })).toHaveValue("2");
     expect(job.getByRole("textbox", { name: "Memory per job (MiB)" })).toHaveValue("4096");
     const cpus = job.getByRole("textbox", { name: "CPUs per job" });

@@ -15,6 +15,7 @@ import (
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/branvil"
 	"guildbotics/go/internal/branvil/branviltest"
+	"guildbotics/go/internal/runner/ci"
 )
 
 // The owner's CI settings (`/api/v1/admin/ci`, Settings → CI) against a real
@@ -633,4 +634,31 @@ func TestCISettingsRemainAvailableWhenTheExecutorFails(t *testing.T) {
 		op := w.CISettings().At("operation")
 		return op.S("state") == "failed" && op.S("detail") == problem
 	})
+}
+
+func TestCapacityWithSuccessfulJob(t *testing.T) {
+	t.Parallel()
+	w := branviltest.NewWorld(t, nil)
+	worker := branviltest.NewRunner(w, "worker")
+	queuePipeline(w, "setup")
+	c := worker.NextClaim()
+	resources := ci.AttemptResources{GuestPeakMemoryMiB: new(uint64(321)), Commands: ci.PhaseResources{CPUTimeMs: new(uint64(1))}}
+	status, result := worker.Post(c, "finish", map[string]any{
+		"lease": c.S("lease"), "conclusion": "success", "image_digest": branviltest.RunnerDigest, "resources": resources,
+	})
+	if status != http.StatusOK {
+		t.Fatal(status, result)
+	}
+	report := branviltest.RunnerReport()
+	report.Machine = &ci.Machine{LogicalCPUs: 16, TotalMemoryMiB: 32768, AvailableMemoryMiB: 32768}
+	worker.ClaimWith(report)
+	limits := w.CISettings().At("limits").V.(map[string]any)
+	limits["member_memory_mib"] = 1024
+	limits["member_cpus"] = 1
+	limits["max_jobs"] = 1
+	limits["max_member_runs"] = 1
+	v := w.Want(http.StatusOK, "POST", "/admin/ci/runners/worker/capacity", w.Owner, limits)
+	if v.N("estimated_memory_mib") != 1345 || v.At("ci", "memory_fallback").V != false || v.N("full", "max_jobs") == 0 {
+		t.Fatal(v)
+	}
 }
