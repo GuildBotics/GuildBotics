@@ -1,3 +1,4 @@
+import { unavailable } from "./retry";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
@@ -1272,4 +1273,20 @@ it("reviews role changes and confirms disconnection after restore", async () => 
     { action: "resume", id: "test" },
     { action: "disconnect", id: "test" },
   ]);
+});
+
+it("retries unavailable runner display names", async () => {
+  const read = unavailable({
+    items: [{ ...ME, name: HUB_RUNNER.name, kind: "runner", display_name: "Studio" }],
+    next_cursor: null,
+  });
+  fakeApi({
+    ...SHELL,
+    "GET /api/v1/admin/ci": json(200, CI),
+    "GET /api/v1/members": read.reply,
+    "GET /api/v1/members/hub-runner/tokens": page([]),
+  });
+  renderApp("/settings/repositories/ci?runner=hub-runner");
+  await read.retry();
+  expect(await screen.findByRole("textbox", { name: "Display name" })).toHaveValue("Studio");
 });
