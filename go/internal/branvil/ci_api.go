@@ -857,9 +857,7 @@ type ArtifactStored struct {
 	Bytes uint64 `json:"bytes"`
 }
 
-// artifactPut stores an artifact: a temporary file, synced, checked to be a
-// zip archive, renamed into place, then recorded; the file goes when the
-// record fails. The bytes never enter the database.
+// artifactPut receives and syncs the archive before taking the store writer.
 func (a *App) artifactPut(r *request) (*ArtifactStored, error) {
 	x, err := a.sourceAttempt(r)
 	if err != nil {
@@ -882,20 +880,22 @@ func (a *App) artifactPut(r *request) (*ArtifactStored, error) {
 		return nil, errInternal(err)
 	}
 	temporary := filepath.Join(dir, fmt.Sprintf(".%s.%s.part", name, loopbackauth.RandomSecret(8)))
+	defer os.Remove(temporary)
 	size, err := a.receiveArtifact(r.Body, temporary)
 	if err != nil {
-		_ = os.Remove(temporary)
 		return nil, err
 	}
-	path := a.ArtifactPath(x.ID, name)
-	if err := os.Rename(temporary, path); err != nil {
-		return nil, errInternal(err)
-	}
-	at := now()
 	if err := a.Store.Write(func(w *store.Writer) error {
-		return AddArtifact(w, x.ID, lease, ArtifactMeta{Name: name, Bytes: size}, at)
+		// Recheck the lease and stage the record before replacing an existing
+		// archive. A failed rename rolls back the record.
+		if err := AddArtifact(w, x.ID, lease, ArtifactMeta{Name: name, Bytes: size}, now()); err != nil {
+			return err
+		}
+		if err := os.Rename(temporary, a.ArtifactPath(x.ID, name)); err != nil {
+			return errInternal(err)
+		}
+		return nil
 	}); err != nil {
-		_ = os.Remove(path)
 		return nil, err
 	}
 	return &ArtifactStored{name, size}, nil
