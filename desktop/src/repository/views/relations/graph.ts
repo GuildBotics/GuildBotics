@@ -93,7 +93,7 @@ export function buildGraph(
   const filtering = filter !== undefined && hasFilter(filter);
   const matches = eligible.filter((c) => !filtering || matchesFilter(c, filter));
   const matched = new Set(matches.map(ticketRef));
-  // Dependencies of matches and relations of the selected ticket can be shown even when closed.
+  // Dependencies of matches stay within the same closed-ticket scope as the matches.
   const context = new Set(options.related);
   for (const c of matches) {
     for (const r of [...c.blocked_by, ...c.blocks]) context.add(ticketRef(r));
@@ -105,7 +105,7 @@ export function buildGraph(
     }
   }
   const members = filtering
-    ? cards.filter((c) => matched.has(ticketRef(c)) || context.has(ticketRef(c)))
+    ? eligible.filter((c) => matched.has(ticketRef(c)) || context.has(ticketRef(c)))
     : eligible;
   // A ticket shown is drawn in its ancestors' frames, which open automatically while filtering.
   const framing = ancestorsOf(members);
