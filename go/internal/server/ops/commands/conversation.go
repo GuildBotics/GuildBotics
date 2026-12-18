@@ -110,8 +110,6 @@ func rotationReason(record map[string]any, now time.Time) string {
 		return "unhealthy_session"
 	case numeric(record, "turn_count") >= 100:
 		return "turn_limit"
-	case numeric(record, "input_tokens")+numeric(record, "output_tokens") >= 1_000_000:
-		return "usage_limit"
 	case numeric(record, "context_size_tokens") > 0 && numeric(record, "context_used_tokens")/numeric(record, "context_size_tokens") >= 0.9:
 		return "context_limit"
 	}

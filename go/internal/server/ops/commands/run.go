@@ -101,6 +101,7 @@ type Ran struct {
 // Started is a run whose member, file and working directory are settled,
 // ready to run.
 type Started struct {
+	usage         observability.TokenUsage
 	resources     *sampling.Resources
 	inputAccepted func()
 	runner        *Runner
@@ -332,7 +333,7 @@ func (s *Started) Run(ctx context.Context) (Ran, *Refusal) {
 	}
 	s.resources = new(sampling.Resources)
 	err := boundary.Run(ctx, execution.Admission{
-		Resources: s.resources,
+		Resources: s.resources, Usage: &s.usage,
 		Workspace: s.setting.Workspace, Identity: s.setting.IdentityRoot, Command: c.Name, Record: s.record,
 		Redactor: s.mask, Key: workKey(c),
 		Now: s.setting.now, Log: s.setting.Log,

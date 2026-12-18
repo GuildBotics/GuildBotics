@@ -835,6 +835,10 @@ func TestAResumedRunRecordsWhenItStoodStillAndAFreshOrFinishedOneDoesNot(t *test
 		for id, state := range map[string]observability.RunState{"undone": observability.Interrupted, "done": observability.Succeeded} {
 			finish := srFinish(state, "", "2026-11-03T10:10:00Z")
 			finish.Resources = resources
+			finish.Usage = new(observability.TokenUsage)
+			finish.Usage.Add(map[string]any{"input_tokens": 8.0, "cached_input_tokens": 56.0, "cache_creation_input_tokens": 23.0, "output_tokens": 1.0, "other_tokens": 12.0})
+			finish.Usage.Add(map[string]any{"input_tokens": 2.0, "output_tokens": 3.0})
+
 			if _, err := runs.Finish(w, id, finish, observability.Redactor{}); err != nil {
 				return err
 			}
@@ -849,6 +853,9 @@ func TestAResumedRunRecordsWhenItStoodStillAndAFreshOrFinishedOneDoesNot(t *test
 	for _, id := range []string{"undone", "done"} {
 		r, err := runs.Read(id)
 		srMust(t, err)
+		if r.Attributes["usage.input_tokens"] != "10" || r.Attributes["usage.cached_input_tokens"] != "56" || r.Attributes["usage.cache_creation_input_tokens"] != "23" || r.Attributes["usage.output_tokens"] != "4" || r.Attributes["usage.other_tokens"] != "" {
+			t.Fatalf("usage: %v", r.Attributes)
+		}
 		saved, hasResources := r.Attributes["resources"]
 		if id == "done" {
 			srEqual(t, srParse(t, saved), resources)

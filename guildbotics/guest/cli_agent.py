@@ -710,8 +710,6 @@ class CliAgentBrain(Brain):
             conversation.last_event_id = context.event_id
             conversation.last_run_id = context.run_id
             conversation.turn_count += 1
-            conversation.input_tokens += terminal.usage.get("input_tokens", 0)
-            conversation.output_tokens += terminal.usage.get("output_tokens", 0)
             # Context usage is the provider's absolute session size, so the latest
             # snapshot replaces the stored one instead of being summed with it.
             if "context_size_tokens" in terminal.usage:
