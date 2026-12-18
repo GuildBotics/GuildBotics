@@ -23,6 +23,7 @@ export const resources = {
       app: {
         nav: {
           members: "Member status",
+          machines: "Machine status",
           timeline: "Timeline",
           service: "Service",
           commands: "Edit Command",
@@ -1544,6 +1545,7 @@ export const resources = {
       app: {
         nav: {
           members: "メンバー状況",
+          machines: "マシン状況",
           timeline: "タイムライン",
           service: "サービス実行",
           commands: "コマンド編集",

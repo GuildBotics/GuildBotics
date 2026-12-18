@@ -1914,6 +1914,72 @@ pre {
     grid-template-columns: subgrid;
   }
 
+  .machine-status-list {
+    grid-template-columns: minmax(132px, 0.9fr) minmax(210px, 1.2fr) minmax(136px, 1fr) minmax(
+        136px,
+        1fr
+      );
+    column-gap: 12px;
+    min-width: 0;
+    overflow-x: auto;
+  }
+
+  .machine-status-cols {
+    grid-column: 1 / -1;
+    grid-template-columns: subgrid;
+  }
+
+  .machine-status-list > .empty-row {
+    grid-column: 1 / -1;
+  }
+
+  /* Each row fits five lines: a kind's switch, size, two running items and the rest. */
+  .machine-status-row {
+    align-items: start;
+    min-height: 137px;
+  }
+
+  .machine-status-row > div {
+    min-width: 0;
+  }
+
+  .machine-status-lines {
+    display: grid;
+    grid-auto-rows: minmax(20px, auto);
+    align-items: center;
+    row-gap: 4px;
+  }
+
+  .machine-status-badges {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--mantine-spacing-xxs);
+  }
+
+  .machine-status-none {
+    grid-column: 2 / -1;
+  }
+
+  /* A bar, its figures and the over badge, in one line. */
+  .machine-status-meter {
+    display: grid;
+    grid-template-columns: 40px max-content max-content;
+    align-items: center;
+    column-gap: 6px;
+    justify-content: start;
+  }
+
+  .machine-status-meter .member-status-usage-bar {
+    grid-column: auto;
+    min-width: 40px;
+    width: 40px;
+  }
+
+  .machine-status-icon-space {
+    flex: none;
+    width: 28px;
+  }
+
   .member-status-list > .empty-row,
   .member-status-details {
     grid-column: 1 / -1;

@@ -101,6 +101,7 @@ type API struct {
 	attemptLimit           int
 	chatAttemptLimit       int
 	boundary               *execution.Boundary
+	memberRuns             *memberruns.Hub
 	scheduler              *scheduler.Service
 	healthMu               sync.Mutex
 	debugMu                sync.Mutex
@@ -136,6 +137,7 @@ func New(opts Options) *API {
 		data:               opts.Data,
 		identityRoot:       opts.IdentityRoot,
 		machineName:        opts.MachineName,
+		memberRuns:         opts.MemberRuns,
 		ui:                 opts.UI,
 		instanceID:         opts.InstanceID,
 		keychain:           opts.Keychain,

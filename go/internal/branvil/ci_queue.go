@@ -1891,15 +1891,24 @@ func NextSweepAt(r *store.Reader, sweptAt string, absentSecs uint64) (*string, e
 }
 
 // RunningByRunner is the in-progress attempts by (folded) runner name.
-func RunningByRunner(r *store.Reader) (map[string]int, error) {
+func RunningByRunner(r *store.Reader) (map[string][]RunningJob, error) {
 	running, err := active(r)
-	counts := map[string]int{}
+	jobs := map[string][]RunningJob{}
 	for _, a := range running {
 		if a.Runner != nil {
-			counts[fold(*a.Runner)]++
+			jobs[fold(*a.Runner)] = append(jobs[fold(*a.Runner)], RunningJob{Repo: a.RepoPath, ID: a.ID, Job: a.Job.Name, SHA: a.SHA})
 		}
 	}
-	return counts, err
+	return jobs, err
+}
+
+// RunningJob is an attempt a runner holds: its job page and the commit it
+// checks.
+type RunningJob struct {
+	Repo string `json:"repo"`
+	ID   string `json:"id"`
+	Job  string `json:"job"`
+	SHA  string `json:"sha"`
 }
 
 // requeued is the same work as old, queued at its original position

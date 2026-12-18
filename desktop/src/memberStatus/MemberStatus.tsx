@@ -417,7 +417,7 @@ function ActiveWork({
   );
 }
 
-function targetLabel(
+export function targetLabel(
   target: RuntimeWorkTarget | null | undefined,
   command: string,
   t: ReturnType<typeof useTranslation>["t"],

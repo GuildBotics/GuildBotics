@@ -109,10 +109,8 @@ func (b branvilOwner) MachineRunners() map[string]string {
 	machines, _ := b.auth.Machines()
 	runners := map[string]string{}
 	for _, m := range machines {
-		for _, role := range m.Roles {
-			if role == auth.Runner && m.PausedAt == "" {
-				runners["runner-"+m.ID[:32]] = m.Name
-			}
+		if name := m.RunnerName(); name != "" {
+			runners[name] = m.Name
 		}
 	}
 	return runners

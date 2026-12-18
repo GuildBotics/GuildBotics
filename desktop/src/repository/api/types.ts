@@ -621,7 +621,8 @@ export interface CiRunner {
     | null;
   connection: "online" | "offline" | "never_seen";
   last_seen_at: string | null;
-  running_jobs: number;
+  /** The attempts the runner holds. */
+  running: { repo: string; id: string; job: string; sha: string }[];
   version: string | null;
   version_matches: boolean | null;
   max_jobs: number | null;

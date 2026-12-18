@@ -177,6 +177,7 @@ describe("workspace navigation", () => {
         .map((link) => link.textContent.trim()),
     ).toEqual([
       "Member status",
+      "Machine status",
       "Task flow",
       "Timeline",
       "Pull requests",
