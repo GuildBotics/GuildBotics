@@ -35,6 +35,7 @@ fixture	go/internal/branvil/branviltest/records.go EditRecords Decode x1
 fixture	go/internal/branvil/branviltest/records.go Records Unmarshal x1
 fixture	go/internal/branvil/branviltest/server.go Server.Do Unmarshal x1
 fixture	go/internal/branvil/branviltest/sse.go HasChange Unmarshal x1
+diagnostic	go/internal/branvil/ci_capacity.go App.runnerCapacity Decode x1
 fallback	go/internal/branvil/ci_narrow.go App.attachNarrowingHint Unmarshal x1
 component	go/internal/branvil/ci_narrow.go narrowPending.UnmarshalJSONFrom Unmarshal x2
 component	go/internal/branvil/ci_narrow.go narrowPending.UnmarshalJSONFrom UnmarshalDecode x1
@@ -285,6 +286,7 @@ propagated	go/internal/server/ops/member/updates.go readLocalRecord Unmarshal x1
 diagnostic	go/internal/server/ops/membergit/checkout.go readCheckout DecodeJSON x1
 input	go/internal/server/ops/membergit/workspace.go recorded DecodeJSON x1
 input	go/internal/server/ops/membergit/workspace.go recorded Unmarshal x1
+propagated	go/internal/server/ops/memberruns/branvilhost.go BranvilHost.MemberSamples DecodeJSON x1
 diagnostic	go/internal/server/ops/memberruns/execution.go commandBridge.run Decode x1
 diagnostic	go/internal/server/ops/memberruns/execution.go finishResult Decode x1
 diagnostic	go/internal/server/ops/memberruns/execution.go replyOf wire.Read x1
