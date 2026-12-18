@@ -186,6 +186,9 @@ func agentError(err error, operation string) error {
 	case http.StatusNotFound:
 		return agentDiagnostic(base.ServiceNotFound, "not_found", "message", message)
 	case http.StatusUnprocessableEntity:
+		if e.Code == noMergeBase {
+			return agentDiagnostic(base.ServiceUnsupported, noMergeBase)
+		}
 		return agentDiagnostic(base.ServiceUnsupported, "unsupported", "message", message)
 	}
 	switch e.Code {

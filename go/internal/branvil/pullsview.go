@@ -466,7 +466,11 @@ func (a *App) inlineComment(ctx context.Context, c *caller, repoPath string, num
 	if err != nil {
 		return nil, err
 	}
-	if rng := diffRange(p, tips); rng != "" {
+	rng, err := a.diffRange(ctx, repo, p, tips)
+	if err != nil {
+		return nil, err
+	}
+	if rng != "" {
 		paths, err := a.git.changedPaths(ctx, a.Layout.RepoDir(repo.Path), rng)
 		if err != nil {
 			return nil, err
@@ -720,7 +724,11 @@ func (a *App) pullFiles(ctx context.Context, c *caller, repoPath string, number 
 		return Page[FileChange]{}, err
 	}
 	var all []FileChange
-	if rng := diffRange(p, tips); rng != "" {
+	rng, err := a.diffRange(ctx, repo, p, tips)
+	if err != nil {
+		return Page[FileChange]{}, err
+	}
+	if rng != "" {
 		if all, err = a.git.diffFiles(ctx, a.Layout.RepoDir(repo.Path), rng, patchLimit); err != nil {
 			return Page[FileChange]{}, err
 		}

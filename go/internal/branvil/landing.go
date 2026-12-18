@@ -137,7 +137,8 @@ func (a *App) evaluateLanding(ctx context.Context, repo *Repo, p *Pull, tips map
 		if err != nil {
 			return nil, err
 		}
-		if tree == "" && len(conflicts) == 0 {
+		unrelated := tree == "" && len(conflicts) == 0
+		if unrelated {
 			// Unrelated histories may still have useful conflict paths
 			// to display. The strict result still disallows landing.
 			_, conflicts, err = a.git.mergeTree(ctx, dir, baseSHA, head, true)
@@ -147,6 +148,8 @@ func (a *App) evaluateLanding(ctx context.Context, repo *Repo, p *Pull, tips map
 		}
 		v.tree, v.Conflicts = tree, conflicts
 		switch {
+		case unrelated:
+			v.condition(false, "conflict", errNoMergeBase().Message).Files = conflicts
 		case len(conflicts) > 0 || tree == "":
 			v.condition(false, "conflict", "The head conflicts with the base.").Files = conflicts
 		default:

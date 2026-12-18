@@ -129,7 +129,7 @@ function ThreadView({
   number: number;
   thread: Thread;
   kindOf: (name: string) => MemberKind | undefined;
-  onOpenFile: (path: string) => void;
+  onOpenFile?: (path: string) => void;
 }) {
   const t = useT();
   const client = useQueryClient();
@@ -173,10 +173,11 @@ function ThreadView({
           component="button"
           type="button"
           maw="100%"
-          title={t("thread.openFile")}
+          disabled={!onOpenFile}
+          title={onOpenFile ? t("thread.openFile") : t("pull.noMergeBase")}
           onClick={(e) => {
             e.preventDefault();
-            onOpenFile(thread.path);
+            onOpenFile?.(thread.path);
           }}
         >
           <code className="list-line">
@@ -251,7 +252,7 @@ export function Conversation({
   commits: PullCommit[] | undefined;
   commitsError: unknown;
   kindOf: (name: string) => MemberKind | undefined;
-  onOpenFile: (path: string) => void;
+  onOpenFile?: (path: string) => void;
 }) {
   const t = useT();
   const client = useQueryClient();

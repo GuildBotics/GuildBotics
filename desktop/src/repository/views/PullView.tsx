@@ -51,7 +51,7 @@ export function PullView({
   const activity = usePullActivity(repo, number);
   const threads = usePullThreads(repo, number);
   const commits = usePullCommits(repo, number);
-  const files = usePullFiles(repo, number, pull.data?.head_sha);
+  const files = usePullFiles(repo, number, pull.data?.diff_error ? undefined : pull.data?.head_sha);
   const kindOf = useMemberKinds();
   const [filesOpen, setFilesOpen] = useState<{ focus: string | null } | null>(null);
   const [bodyEdit, setBodyEdit] = useState<TextSnapshot | null>(null);
@@ -182,24 +182,30 @@ export function PullView({
             <Text span size="xs" c="dimmed">
               ·
             </Text>
-            <Button
-              variant="default"
-              size="compact-xs"
-              component="button"
-              type="button"
-              onClick={() => setFilesOpen({ focus: null })}
-            >
-              <Group gap={4} wrap="nowrap">
-                <FileDiff size={14} />
-                {t("files.summary", { count: fileItems?.length ?? pr.changed_files })}
-                {fileItems && (
-                  <>
-                    <span className="add">+{fileItems.reduce((n, f) => n + f.additions, 0)}</span>
-                    <span className="del">−{fileItems.reduce((n, f) => n + f.deletions, 0)}</span>
-                  </>
-                )}
-              </Group>
-            </Button>
+            {pr.diff_error ? (
+              <Text span size="sm" c="var(--color-danger-text)">
+                {t("pull.noMergeBase")}
+              </Text>
+            ) : (
+              <Button
+                variant="default"
+                size="compact-xs"
+                component="button"
+                type="button"
+                onClick={() => setFilesOpen({ focus: null })}
+              >
+                <Group gap={4} wrap="nowrap">
+                  <FileDiff size={14} />
+                  {t("files.summary", { count: fileItems?.length ?? pr.changed_files })}
+                  {fileItems && (
+                    <>
+                      <span className="add">+{fileItems.reduce((n, f) => n + f.additions, 0)}</span>
+                      <span className="del">−{fileItems.reduce((n, f) => n + f.deletions, 0)}</span>
+                    </>
+                  )}
+                </Group>
+              </Button>
+            )}
           </>
         }
         action={
@@ -243,7 +249,7 @@ export function PullView({
             pull={pr}
             repo={repository.data}
             checksRepo={repo}
-            onOpenFiles={(focus) => setFilesOpen({ focus })}
+            onOpenFiles={pr.diff_error ? undefined : (focus) => setFilesOpen({ focus })}
             onOpenCheck={(c) => setCheck(drawerTarget(c))}
             reviewers={
               <>
@@ -359,18 +365,20 @@ export function PullView({
         commits={commits.data?.items}
         commitsError={commits.error}
         kindOf={kindOf}
-        onOpenFile={(path) => setFilesOpen({ focus: path })}
+        onOpenFile={pr.diff_error ? undefined : (path) => setFilesOpen({ focus: path })}
       />
 
-      <FilesDrawer
-        repo={repo}
-        number={number}
-        headSha={pr.head_sha}
-        baseSha={pr.base_sha}
-        opened={filesOpen !== null}
-        focus={filesOpen?.focus ?? null}
-        onClose={() => setFilesOpen(null)}
-      />
+      {!pr.diff_error && (
+        <FilesDrawer
+          repo={repo}
+          number={number}
+          headSha={pr.head_sha}
+          baseSha={pr.base_sha}
+          opened={filesOpen !== null}
+          focus={filesOpen?.focus ?? null}
+          onClose={() => setFilesOpen(null)}
+        />
+      )}
       <CheckDrawer
         repo={repo}
         check={check}

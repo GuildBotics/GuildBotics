@@ -58,11 +58,12 @@ const pageOf = (items: unknown[]) => ({ items, next_cursor: null });
 async function fixture(
   page: Page,
   origin: string,
-  state: "draft" | "preview" | "published" | "merged" = "draft",
+  state: "draft" | "preview" | "published" | "merged" | "unrelated" = "draft",
 ) {
   const published = state === "published";
   const merged = state === "merged";
-  const reviewed = state !== "draft";
+  const unrelated = state === "unrelated";
+  const reviewed = state !== "draft" && !unrelated;
   const hasUpstream = published || state === "preview";
   const repository = { ...repo, upstream: hasUpstream ? upstream : null };
   const linked = { ...ticket, url: origin + pagePath + "/tickets/12" };
@@ -86,7 +87,8 @@ async function fixture(
     author: "dev",
     created_at: at,
     updated_at: at,
-    changed_files: 3,
+    changed_files: unrelated ? 0 : 3,
+    diff_error: unrelated ? "no_merge_base" : undefined,
     review_states: [
       {
         member: "ken",
@@ -131,11 +133,12 @@ async function fixture(
           next: "conditions",
           blockers: [
             { code: "draft", jobs: [] },
+            ...(unrelated ? [{ code: "conflict", jobs: [], files: [] }] : []),
             { code: "approvals", jobs: [], count: 0, required: 1 },
             { code: "head_checks", jobs: ["browser-tests"] },
           ],
           met: [
-            { code: "conflict", jobs: [] },
+            ...(unrelated ? [] : [{ code: "conflict", jobs: [] }]),
             { code: "unanswered", jobs: [] },
           ],
         },
@@ -384,6 +387,7 @@ for (const colorScheme of ["light", "dark"] as const) {
             | "preview"
             | "published"
             | "menu"
+            | "unrelated"
             | "merged"
             | "files"
             | "public-edit",
@@ -564,6 +568,12 @@ for (const colorScheme of ["light", "dark"] as const) {
           process.env.GUILDBOTICS_SCREENSHOT_PHASE
         )
           await capture("merged");
+
+        await page.unroute("**/api/v1/**");
+        await fixture(page, baseURL!, "unrelated");
+        await page.goto(pagePath + "/pulls/3");
+        await expect(page.getByText("共通の祖先がないため差分を表示できません。")).toBeVisible();
+        if (process.env.GUILDBOTICS_SCREENSHOT_DIR) await capture("unrelated");
       });
     }
   });

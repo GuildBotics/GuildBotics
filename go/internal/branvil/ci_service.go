@@ -592,16 +592,9 @@ func (a *App) judgeRequired(ctx context.Context, repo *Repo, head, base string) 
 // nil when they do not merge.
 func (a *App) requiredAfterMerge(ctx context.Context, repo *Repo, head, base string) (*RequiredJobs, error) {
 	dir := a.Layout.RepoDir(repo.Path)
-	out, err := a.git.run(ctx, dir, "merge-base", base, head)
-	if err != nil {
+	ancestor, err := a.git.mergeBase(ctx, dir, base, head)
+	if err != nil || ancestor == "" {
 		return nil, err
-	}
-	switch out.Status {
-	case 0:
-	case 1:
-		return nil, nil
-	default:
-		return nil, errInternal(fmt.Sprintf("finding the merge base of %s and %s: %s", head, base, strings.TrimSpace(out.Stderr)))
 	}
 	tree, _, err := a.git.mergeTree(ctx, dir, base, head, false)
 	if err != nil || tree == "" {

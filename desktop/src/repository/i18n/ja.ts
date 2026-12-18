@@ -242,6 +242,8 @@ export const ja: Record<MessageKey, string> = {
   "pull.state.closed": "クローズ",
   "pull.state.merged": "マージ済み",
   "pull.draft": "ドラフト",
+  "pull.noMergeBase": "共通の祖先がないため差分を表示できません。",
+  "pull.noMergeBaseShort": "共通祖先なし・差分表示不可",
   "pull.branchGone": "ブランチがありません",
   "pull.tickets": "関連チケット",
   "pull.closesTicket": "（マージで閉じる）",

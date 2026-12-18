@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"guildbotics/go/internal/branvil/branviltest"
@@ -274,6 +275,15 @@ func TestChecksReportConflictsForUnrelatedHistoriesWithoutLosingCI(t *testing.T)
 	write("unrelated.txt", "independent\n")
 	w.Git("add", ".")
 	w.Git("commit", "-qm", "unrelated")
+	w.PushTo(branviltest.Repo, "orphan:refs/heads/orphan")
+	pulls := w.RepoPath() + "/pulls"
+	w.Want(422, "POST", pulls, w.Mira, map[string]any{"head": "orphan", "title": "No base"})
+	if checks := w.OK(w.RepoPath()+"/commits/"+w.Git("rev-parse", "HEAD")+"/checks", w.Owner); checks.At("run_registered").V != false {
+		t.Fatalf("unexpected run: %v", checks)
+	}
+	if got := w.OK(pulls, w.Owner).Items("items"); len(got) != 1 {
+		t.Fatalf("pulls after rejection: %v", got)
+	}
 	for _, conflict := range []bool{false, true} {
 		if conflict {
 			write("README.md", "different root\n")
@@ -282,7 +292,20 @@ func TestChecksReportConflictsForUnrelatedHistoriesWithoutLosingCI(t *testing.T)
 		}
 		w.PushTo(branviltest.Repo, "+orphan:refs/heads/feature")
 		head := w.Git("rev-parse", "HEAD")
-		checks := w.OK(w.RepoPath()+"/pulls/1/checks", w.Owner)
+		path := pulls + "/1"
+		pull := w.OK(path, w.Owner)
+		for _, item := range []branviltest.J{pull, w.OK(pulls, w.Owner).At("items", 0)} {
+			if item.S("diff_error") != "no_merge_base" {
+				t.Fatalf("missing diff error: %v", item)
+			}
+		}
+		w.Want(422, "GET", path+"/files", w.Owner, nil)
+		w.Want(422, "POST", path+"/inline-comments", w.Rowan, map[string]any{"body": "here", "commit": head, "path": "unrelated.txt", "line": 1, "side": "RIGHT"})
+		rejection := w.Want(409, "POST", path+"/merge", w.Owner, mergeInputFor(pull))
+		if !strings.Contains(rejection.S("error", "message"), "no common ancestor") {
+			t.Fatalf("merge rejection: %v", rejection)
+		}
+		checks := w.OK(path+"/checks", w.Owner)
 		want := map[bool]string{false: `[]`, true: `["README.md"]`}[conflict]
 		if _, ok := checks.At("checks").V.([]any); checks.S("head_sha") != head || !ok || !branviltest.Same(checks.At("conflicts"), want) {
 			t.Errorf("conflict %v: %v", conflict, checks)

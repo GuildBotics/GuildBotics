@@ -145,6 +145,7 @@ function useBlockerDetails(pull: PullRequest, load = true, checksRepo = pull.rep
       case "unanswered":
         return [t("landing.unanswered")];
       case "conflict":
+        if (pull.diff_error) return [t("pull.noMergeBaseShort")];
         return [t("landing.detail.conflict", { files: b.files.join(", ") })];
       case "host_failed":
         return [t("landing.detail.host_failed", { jobs: b.jobs.join(", ") })];

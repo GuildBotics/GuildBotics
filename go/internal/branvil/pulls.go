@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/branvil/store"
 )
 
@@ -58,6 +59,7 @@ type PullView struct {
 	Unanswered   []Unanswered   `json:"unanswered"`
 	Tickets      []LinkView     `json:"tickets"`
 	Labels       []string       `json:"labels"`
+	DiffError    string         `json:"diff_error,omitzero"`
 	ChangedFiles uint64         `json:"changed_files"`
 	ReadyAt      *string        `json:"ready_at"`
 	CreatedAt    string         `json:"created_at"`
@@ -165,22 +167,42 @@ func deref(s *string) string {
 	return *s
 }
 
-// diffRange is the diff range a pull request shows: from the merge base to
-// the head, or what the merge brought in once merged; "" for none.
-func diffRange(p *Pull, tips map[string]string) string {
+const noMergeBase = "no_merge_base"
+
+func errNoMergeBase() *AppError {
+	return newError(http.StatusUnprocessableEntity, noMergeBase, base.T("en", "integrations.branvil.api.no_merge_base"))
+}
+
+// diffRange compares the head to the common ancestor, or to the recorded base after merge.
+func (a *App) diffRange(ctx context.Context, repo *Repo, p *Pull, tips map[string]string) (string, error) {
 	base, head := baseOf(p, tips), headOf(p, tips)
-	switch {
-	case base == "" || head == "":
-		return ""
-	case p.Merged:
-		return base + ".." + head
+	if base == "" || head == "" {
+		return "", nil
 	}
-	return base + "..." + head
+	if !p.Merged {
+		ancestor, err := a.git.mergeBase(ctx, a.Layout.RepoDir(repo.Path), base, head)
+		if err != nil {
+			return "", err
+		}
+		if ancestor == "" {
+			return "", errNoMergeBase()
+		}
+		base = ancestor
+	}
+	return base + ".." + head, nil
 }
 
 func (a *App) pullView(ctx context.Context, repo *Repo, p *Pull, tips map[string]string) (*PullView, error) {
 	var changed uint64
-	if rng := diffRange(p, tips); rng != "" {
+	rng, err := a.diffRange(ctx, repo, p, tips)
+	if err != nil && appError(err).Code != noMergeBase {
+		return nil, err
+	}
+	var diffError string
+	if err != nil {
+		diffError = noMergeBase
+	}
+	if rng != "" {
 		paths, err := a.git.changedPaths(ctx, a.Layout.RepoDir(repo.Path), rng)
 		if err != nil {
 			return nil, err
@@ -193,7 +215,7 @@ func (a *App) pullView(ctx context.Context, repo *Repo, p *Pull, tips map[string
 		URL: url, Repository: repo.Path, Number: p.Number, Label: fmt.Sprintf("!%d", p.Number), Title: p.Title,
 		Body: p.Body, PublicText: p.PublicText, State: p.State, Merged: p.Merged, Draft: p.Draft, Author: p.Author,
 		Head: p.Head, HeadRepository: repo.Path, HeadSHA: head, Base: p.Base, BaseSHA: tips[p.Base],
-		Reviewers: p.Reviewers, Tickets: make([]LinkView, len(p.Tickets)), Labels: p.Labels, ChangedFiles: changed,
+		Reviewers: p.Reviewers, Tickets: make([]LinkView, len(p.Tickets)), Labels: p.Labels, ChangedFiles: changed, DiffError: diffError,
 		ReadyAt: p.ReadyAt, CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt, ClosedAt: p.ClosedAt,
 		MergedAt: p.MergedAt, MergeSHA: p.MergeSHA, Revision: p.Revision,
 	}
@@ -379,6 +401,13 @@ func (a *App) createPull(ctx context.Context, c *caller, repoPath string, input 
 			if _, ok := tips[b]; !ok {
 				return errNotFound("Branch %s was not found in %s.", b, repo.Path)
 			}
+		}
+		ancestor, err := a.git.mergeBase(ctx, a.Layout.RepoDir(repo.Path), tips[base], tips[input.Head])
+		if err != nil {
+			return err
+		}
+		if ancestor == "" {
+			return errNoMergeBase()
 		}
 		p, err = write(a.Store, func(w *store.Writer) (*Pull, error) {
 			r := &w.Reader

@@ -2646,3 +2646,44 @@ describe.each(["en", "ja"] as const)("conflict guidance (%s)", (language) => {
     }
   });
 });
+
+it.each([
+  ["en", "No diff available. The branches have no common ancestor.", "No diff · No shared base"],
+  ["ja", "共通の祖先がないため差分を表示できません。", "共通祖先なし・差分表示不可"],
+] as const)(
+  "explains unrelated branches and disables file actions (%s)",
+  async (language, reason, summary) => {
+    const message = "The head and base have no common ancestor. A diff is unavailable.";
+    const files = vi.fn(() => json(422, { error: { code: "no_merge_base", message } }));
+    fakeApi(
+      pullRoutes({
+        [`GET ${P}`]: json(
+          200,
+          pull({
+            diff_error: "no_merge_base",
+            changed_files: 0,
+            landing: landing({
+              next: "conditions",
+              blockers: [{ code: "conflict", message, jobs: [], files: [] }],
+            }),
+          }),
+        ),
+        [`GET ${P}/files`]: files,
+      }),
+    );
+    renderApp("/workspaces/acme/repos/demo/pulls/3", language);
+    const t = i18n.getFixedT(language, "repository");
+    expect(await screen.findByText(reason)).toBeVisible();
+    expect(screen.queryByRole("button", { name: /file\(s\)|ファイル/ })).not.toBeInTheDocument();
+    const conditions = within(screen.getByRole("group", { name: t("landing.stop.conditions") }));
+    expect(conditions.getByText(summary)).toBeVisible();
+    expect(conditions.queryByText(/Conflicting files|衝突したファイル/)).not.toBeInTheDocument();
+    expect(
+      conditions.queryByRole("button", { name: t("landing.viewFiles") }),
+    ).not.toBeInTheDocument();
+    const file = await screen.findByRole("button", { name: "src/login.rs:12" });
+    expect(file).toBeDisabled();
+    expect(file).toHaveAttribute("title", reason);
+    expect(files).not.toHaveBeenCalled();
+  },
+);
