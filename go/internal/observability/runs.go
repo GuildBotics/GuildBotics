@@ -12,7 +12,9 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"guildbotics/go/internal/base"
@@ -165,6 +167,7 @@ const ResumedEvent = "workflow.resumed"
 
 // RunFinish is how a run ended.
 type RunFinish struct {
+	Usage      *TokenUsage
 	Resources  *sampling.Resources
 	State      RunState
 	Summary    string
@@ -443,6 +446,7 @@ func (s RunStore) Finish(writer *base.Writer, id string, finish RunFinish, redac
 		delete(record.Attributes, runnerFromPreviousAttempt)
 	}
 	if record.FinishedAt == nil {
+		finish.Usage.save(record.Attributes)
 		now := finish.Now
 		record.FinishedAt = &now
 		record.Status = finish.State
@@ -652,4 +656,36 @@ func checkedID(id string) error {
 		return errors.New("invalid record identifier")
 	}
 	return nil
+}
+
+// TokenUsage totals CLI turn summaries across a run. Only these numeric
+// counts may cross the boundary into shared attributes.
+type TokenUsage struct {
+	mu     sync.Mutex
+	totals map[string]int64
+}
+
+func (u *TokenUsage) Add(usage map[string]any) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if u.totals == nil {
+		u.totals = make(map[string]int64)
+	}
+	for _, key := range []string{"input_tokens", "cached_input_tokens", "cache_creation_input_tokens", "output_tokens"} {
+		if n, ok := usage[key].(float64); ok && n >= 0 && n <= 1<<53 && float64(int64(n)) == n {
+			u.totals["usage."+key] += int64(n)
+		}
+	}
+}
+
+func (u *TokenUsage) save(attributes map[string]string) {
+	if u == nil {
+		return
+	}
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	for key, n := range u.totals {
+		previous, _ := strconv.ParseInt(attributes[key], 10, 64)
+		attributes[key] = strconv.FormatInt(previous+n, 10)
+	}
 }

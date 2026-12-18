@@ -215,9 +215,23 @@ async def test_a_turn_runs_on_a_fresh_thread_and_decodes_what_codex_streams(
                     "last": {
                         "inputTokens": 3,
                         "cachedInputTokens": 1,
+                        "cacheWriteInputTokens": 1,
                         "outputTokens": 2,
-                        "reasoningOutputTokens": "n/a",
                         "totalTokens": 6,
+                    },
+                    "modelContextWindow": 200000,
+                },
+            ),
+            note(
+                "thread/tokenUsage/updated",
+                tokenUsage={
+                    "last": {
+                        "inputTokens": 1000,
+                        "cachedInputTokens": 100,
+                        "cacheWriteInputTokens": 50,
+                        "outputTokens": 10,
+                        "reasoningOutputTokens": "n/a",
+                        "totalTokens": 1010,
                     },
                     "modelContextWindow": 200000,
                 },
@@ -325,6 +339,7 @@ async def test_a_turn_runs_on_a_fresh_thread_and_decodes_what_codex_streams(
         ("assistant", "delta", "world", "", ""),
         ("assistant", "completed", "hi", "", ""),
         ("usage", "updated", "", "", ""),
+        ("usage", "updated", "", "", ""),
         ("turn", "plan/updated", "", "", ""),
         ("turn", "completed", "", "", ""),
     ]
@@ -342,12 +357,16 @@ async def test_a_turn_runs_on_a_fresh_thread_and_decodes_what_codex_streams(
     summary = host.summaries()[-1]
     assert (summary.model, summary.effort) == ("gpt-default", "low")
     assert summary.usage == {
-        "input_tokens": 3,
-        "cached_input_tokens": 1,
-        "output_tokens": 2,
-        "total_tokens": 6,
+        "input_tokens": 851,
+        "cached_input_tokens": 101,
+        "cache_creation_input_tokens": 51,
+        "output_tokens": 12,
+        "total_tokens": 1016,
+        "context_used_tokens": 1000,
+        "context_size_tokens": 200000,
     }
     record = host.conversation()
+    assert (record.context_used_tokens, record.context_size_tokens) == (1000, 200000)
     assert record.healthy
     assert (record.provider_session_id, record.provider_turn_id) == (THREAD, TURN)
     assert (record.effective_model, record.effective_effort) == ("gpt-default", "low")

@@ -247,7 +247,9 @@ func (t *turns) transcript(entry map[string]any) {
 			kind = "jev"
 		}
 		attributes["agent.kind"], attributes["agent.slot"], attributes["agent.adapter"] = kind, entry["slot"], tool
-		if kind != "cli_agent" {
+		if kind == "cli_agent" {
+			s.usage.Add(objectField(entry, "usage"))
+		} else {
 			attributes["credential.provider"] = kind
 			if entry["status"] == "failed" {
 				attributes["error.category"], attributes["error.status_code"] = entry["error_category"], entry["error_status_code"]

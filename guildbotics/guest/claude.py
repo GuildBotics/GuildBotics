@@ -120,6 +120,7 @@ class ClaudeStreamJsonAdapter(StreamJsonAdapter):
         reported_model = ""
         terminal_output = ""
         usage: dict[str, int] = {}
+        last_message: dict[str, Any] = {}
         terminal_seen = False
         retry_error: AgentRuntimeError | None = None
         active_items: dict[str, AgentEvent] = {}
@@ -182,6 +183,12 @@ class ClaudeStreamJsonAdapter(StreamJsonAdapter):
                                 retry_error = error
                         else:
                             raise error
+                    if raw.get("type") == "assistant" and not raw.get(
+                        "parent_tool_use_id"
+                    ):
+                        message = as_dict(raw.get("message"))
+                        if message.get("usage"):
+                            last_message = message
                     for decoded in _decode_events(raw, session_id):
                         event = decoded
                         if event.item_id and event.name == "started":
@@ -202,6 +209,9 @@ class ClaudeStreamJsonAdapter(StreamJsonAdapter):
                         terminal_seen = True
                         terminal_output = str(raw.get("result", "") or "").strip()
                         usage = _usage(raw.get("usage"))
+                        usage.update(
+                            _context(last_message, as_dict(raw.get("modelUsage")))
+                        )
                         if bool(raw.get("is_error")):
                             if retry_error is not None:
                                 raise retry_error
@@ -576,6 +586,33 @@ def _tool_path(tool_input: dict[str, Any]) -> str:
     return ""
 
 
+def _context(message: dict[str, Any], models: dict[str, Any]) -> dict[str, int]:
+    counts = _usage(message.get("usage"))
+    if "input_tokens" not in counts:
+        return {}
+    # The modelUsage key may include [1m] even when the message model does not.
+    name = message.get("model")
+    window = next(
+        (
+            data.get("contextWindow")
+            for key, data in models.items()
+            if isinstance(data, dict)
+            and name
+            and (key == name or data.get("canonicalModel") == name)
+        ),
+        None,
+    )
+    used = (
+        counts["input_tokens"]
+        + counts.get("cached_input_tokens", 0)
+        + counts.get("cache_creation_input_tokens", 0)
+    )
+    context = {"context_used_tokens": used}
+    if isinstance(window, int) and window > 0:
+        context["context_size_tokens"] = window
+    return context
+
+
 def _usage(value: Any) -> dict[str, int]:
     raw = as_dict(value)
     output: dict[str, int] = {}
@@ -588,7 +625,8 @@ def _usage(value: Any) -> dict[str, int]:
         if key not in raw:
             continue
         try:
-            output[key] = max(0, int(raw.get(key, 0) or 0))
+            target = "cached_input_tokens" if key == "cache_read_input_tokens" else key
+            output[target] = max(0, int(raw.get(key, 0) or 0))
         except TypeError, ValueError:
             continue
     return output

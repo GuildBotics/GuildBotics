@@ -82,6 +82,7 @@ class GrokAcpAdapter(AcpAdapterBase):
         timeout: float = TURN_TIMEOUT_SECONDS,
     ) -> None:
         super().__init__(executable=executable, timeout=timeout)
+        self._windows: dict[str, int] = {}
         self._turn_model = ""
         self._confirmed_model = ""
         self._turn_effort = ""
@@ -147,7 +148,21 @@ class GrokAcpAdapter(AcpAdapterBase):
                     AgentRuntimeErrorCategory.CONFIGURATION,
                     f"Grok did not confirm {option_id} for the session.",
                 )
-        self._confirmed_model = current.get("model", "")
+        models = as_dict(result.get("models"))
+        self._confirmed_model = current.get("model") or str(
+            models.get("currentModelId", "")
+        )
+        self._windows = {
+            str(model["modelId"]): size
+            for model in models.get("availableModels", [])
+            if isinstance(model, dict)
+            and model.get("modelId")
+            and (
+                size := non_negative_int(
+                    as_dict(model.get("_meta")).get("totalContextTokens")
+                )
+            )
+        }
         self._turn_effort = current.get("reasoning_effort", "")
 
     def _policy_details(self, context: AgentExecutionContext) -> dict[str, Any]:
@@ -219,9 +234,24 @@ class GrokAcpAdapter(AcpAdapterBase):
             return [context_compaction_event(session_id, {"detected_by": kind})]
         if kind == "retry_state":
             return _retry_state_events(update, session_id)
+        if kind == "response_completed":
+            # Grok 1.0.112 splits cached input on each response, but includes
+            # it in the turn's inputTokens.
+            raw = as_dict(update.get("usage"))
+            if "input_tokens" in raw:
+                self._context_used = sum(
+                    non_negative_int(raw.get(key)) or 0
+                    for key in (
+                        "input_tokens",
+                        "cache_read_input_tokens",
+                        "cache_creation_input_tokens",
+                    )
+                )
+                self._context_size = self._windows.get(
+                    self._turn_model or self._confirmed_model, self._context_size
+                )
+            return []
         if kind == "turn_completed":
-            # Grok Build (observed from 0.2.114 through 1.0.44) never emits the
-            # standard ACP usage_update; the only token counts it reports arrive here.
             return _turn_usage_events(update, session_id)
         return super()._decode_extension(update, session_id)
 
@@ -241,12 +271,20 @@ def _turn_usage_events(update: dict[str, Any], session_id: str) -> list[AgentEve
         ("inputTokens", "input_tokens"),
         ("outputTokens", "output_tokens"),
         ("cachedReadTokens", "cached_input_tokens"),
+        ("cacheCreationTokens", "cache_creation_input_tokens"),
         ("reasoningTokens", "reasoning_output_tokens"),
         ("totalTokens", "total_tokens"),
     ):
         value = non_negative_int(raw.get(source))
         if value is not None:
             usage[target] = value
+    if "input_tokens" in usage:
+        usage["input_tokens"] = max(
+            0,
+            usage["input_tokens"]
+            - usage.get("cached_input_tokens", 0)
+            - usage.get("cache_creation_input_tokens", 0),
+        )
     if not usage:
         return []
     details: dict[str, Any] = {"stop_reason": update.get("stop_reason")}

@@ -889,3 +889,47 @@ func TestOwnerStopsScheduledCommand(t *testing.T) {
 	}
 	stopScheduler(t, f, true)
 }
+
+func TestRunRecordsOnlyCLISummaryUsage(t *testing.T) {
+	t.Parallel()
+	f, _ := runFixture(t, func(ctx context.Context, e environment.Entry) (wire.CommandReplyJson, error) {
+		for _, turn := range []struct {
+			slot, tool string
+			input      int
+		}{
+			{"agent", "codex", 850},
+			{"default", "openai", 9000},
+			{"agent", "codex", 8},
+		} {
+			summary := map[string]any{
+				"type": "summary", "status": "finished", "slot": turn.slot, "tool": turn.tool,
+				"model_specified": true, "span": nil,
+				"usage": map[string]int{
+					"input_tokens": turn.input, "cached_input_tokens": 100, "cache_creation_input_tokens": 50,
+					"output_tokens": 10, "context_used_tokens": turn.input + 150,
+				},
+			}
+			if code, _, err := hostCall(ctx, e, "record", map[string]any{"entries": []any{summary}}); err != nil || code != 200 {
+				return wire.CommandReplyJson{}, fmt.Errorf("record %s: %d %v", turn.tool, code, err)
+			}
+		}
+		return wire.CommandReplyJson{}, nil
+	})
+	reply := f.Call(t, "POST", runPath, map[string]any{"command": probe})
+	if reply.Status != 200 {
+		t.Fatalf("%d %s", reply.Status, reply.Body)
+	}
+	run := must(observability.OpenRunStore(f.Workspace()).Read(reply.JSON(t)["trace_id"].(string)))
+	if run == nil || run.Status != observability.Succeeded {
+		t.Fatal(run)
+	}
+	for key, want := range map[string]string{
+		"usage.input_tokens": "858", "usage.cached_input_tokens": "200",
+		"usage.cache_creation_input_tokens": "100", "usage.output_tokens": "20",
+		"usage.context_used_tokens": "",
+	} {
+		if got := run.Attributes[key]; got != want {
+			t.Errorf("%s = %q, want %q", key, got, want)
+		}
+	}
+}

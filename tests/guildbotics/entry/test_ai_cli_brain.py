@@ -231,7 +231,11 @@ async def test_a_turn_answers_the_command_and_the_host_records_it(
     assert saved.key == ConversationKey("aiko", "codex", "manual", "run-1")
     assert (saved.provider_session_id, saved.provider_turn_id) == (THREAD, "turn-1")
     assert (saved.last_run_id, saved.turn_count) == ("run-1", 1)
-    assert (saved.input_tokens, saved.output_tokens) == (7, 3)
+    assert summary.usage == {
+        "input_tokens": 7,
+        "output_tokens": 3,
+        "context_used_tokens": 7,
+    }
     assert (saved.effective_model, saved.effective_effort) == (
         sent["model"],
         sent.get("effort", ""),

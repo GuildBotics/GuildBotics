@@ -428,7 +428,7 @@ async def test_xai_extensions_report_usage_compaction_and_the_model(
     assert reply.text_output == "OK"
     turn = named(host, "turn")[0]
     assert turn.usage == {
-        "input_tokens": 12593,
+        "input_tokens": 11569,
         "output_tokens": 19,
         "cached_input_tokens": 1024,
         "reasoning_output_tokens": 18,
@@ -455,7 +455,10 @@ async def test_xai_extensions_report_usage_compaction_and_the_model(
     conversation = host.conversation()
     assert not conversation.healthy
     assert conversation.rotation_reason == "context_compaction"
-    assert (conversation.input_tokens, conversation.output_tokens) == (12593, 19)
+    assert (conversation.context_used_tokens, conversation.context_size_tokens) == (
+        90000,
+        500000,
+    )
     # The model Grok reports for the turn is the one it ran with.
     assert host.summaries()[0].model == "grok-4.7"
     assert conversation.effective_model == "grok-4.7"
@@ -658,7 +661,7 @@ async def test_the_conversations_exact_session_is_resumed_without_its_history(
     assert not [e for e in host.events() if e.item_id == "old"]
     conversation = host.conversation()
     assert conversation.provider_session_id == SESSION
-    assert (conversation.input_tokens, conversation.output_tokens) == (112, 3)
+    assert host.summaries()[0].usage["input_tokens"] == 12
     # The context the session was restored with is the replay's last one.
     assert (conversation.context_used_tokens, conversation.context_size_tokens) == (
         4_000,
@@ -1114,3 +1117,63 @@ async def test_grok_delivery_follows_wire_order_in_one_write(
     reply = await run_turn(guest, host, tool)
     assert reply.text_output == "done"
     assert host.deliveries() == [("offer", queued_first)]
+
+
+@pytest.mark.asyncio
+async def test_grok_run_usage_and_latest_input(guest, host, tmp_path):
+    # Grok Build 1.0.112 ACP with a local chat completions endpoint.
+    model = "grok-4.7"
+    models = {
+        "currentModelId": model,
+        "availableModels": [
+            {"modelId": model, "_meta": {"totalContextTokens": 256000}}
+        ],
+    }
+    await run_turn(
+        guest,
+        host,
+        grok(
+            tmp_path / "grok.log",
+            xai(
+                "response_completed",
+                usage={
+                    "input_tokens": 500,
+                    "cache_read_input_tokens": 0,
+                    "output_tokens": 1,
+                },
+            ),
+            chunk("OK"),
+            xai(
+                "response_completed",
+                usage={
+                    "input_tokens": 11569,
+                    "cache_read_input_tokens": 1024,
+                    "cache_creation_input_tokens": 0,
+                    "output_tokens": 19,
+                },
+            ),
+            xai(
+                "turn_completed",
+                usage={
+                    "inputTokens": 13093,
+                    "cachedReadTokens": 1024,
+                    "cacheCreationTokens": 0,
+                    "outputTokens": 20,
+                    "modelCalls": 2,
+                },
+            ),
+            answers={
+                "session/new": {"result": {"sessionId": SESSION, "models": models}}
+            },
+        ),
+    )
+    assert host.summaries()[0].usage == {
+        "input_tokens": 12069,
+        "cached_input_tokens": 1024,
+        "cache_creation_input_tokens": 0,
+        "output_tokens": 20,
+        "context_used_tokens": 12593,
+        "context_size_tokens": 256000,
+    }
+    record = host.conversation()
+    assert (record.context_used_tokens, record.context_size_tokens) == (12593, 256000)

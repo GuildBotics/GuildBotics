@@ -346,7 +346,7 @@ async def test_a_resumed_turn_runs_claude_in_its_session_and_records_what_it_did
     assert finished.usage == {
         "input_tokens": 4,
         "output_tokens": 3,
-        "cache_read_input_tokens": 0,
+        "cached_input_tokens": 0,
     }
 
     record = host.conversation()
@@ -356,7 +356,6 @@ async def test_a_resumed_turn_runs_claude_in_its_session_and_records_what_it_did
         "claude-sonnet-5",
         "high",
     )
-    assert (record.input_tokens, record.output_tokens) == (4, 3)
     # A compacted session is not resumed again.
     assert (record.healthy, record.rotation_reason) == (False, "context_compaction")
     (summary,) = host.summaries()
@@ -703,3 +702,57 @@ async def test_claude_exits_without_replaying_the_instruction(guest, host, tmp_p
     reply = await guest.run("ask")
     assert reply.text_output == "final"
     assert host.deliveries() == [("offer", False)]
+
+
+@pytest.mark.asyncio
+async def test_claude_run_usage_and_latest_input(guest, host, tmp_path):
+    # Claude Code 2.1.346 stream-json with a local Messages endpoint.
+    model = "claude-sonnet-4-6"
+
+    def assistant(n):
+        return {
+            "type": "assistant",
+            "message": {
+                "model": model,
+                "content": [{"type": "text", "text": "OK"}],
+                "usage": {
+                    "input_tokens": n,
+                    "cache_read_input_tokens": 56,
+                    "cache_creation_input_tokens": 23,
+                    "output_tokens": 1,
+                },
+            },
+        }
+
+    _claude(
+        guest,
+        host,
+        tmp_path / "claude.log",
+        [
+            _init(model=model),
+            assistant(12),
+            assistant(8),
+            _result(
+                usage={
+                    "input_tokens": 20,
+                    "cache_read_input_tokens": 112,
+                    "cache_creation_input_tokens": 46,
+                    "output_tokens": 2,
+                },
+                modelUsage={
+                    model + "[1m]": {"canonicalModel": model, "contextWindow": 1000000}
+                },
+            ),
+        ],
+    )
+    await guest.run("resume")
+    assert host.summaries()[0].usage == {
+        "input_tokens": 20,
+        "cached_input_tokens": 112,
+        "cache_creation_input_tokens": 46,
+        "output_tokens": 2,
+        "context_used_tokens": 87,
+        "context_size_tokens": 1000000,
+    }
+    record = host.conversation()
+    assert (record.context_used_tokens, record.context_size_tokens) == (87, 1000000)

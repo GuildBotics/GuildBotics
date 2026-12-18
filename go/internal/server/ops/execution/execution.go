@@ -184,6 +184,7 @@ func (b *Boundary) TakeWake(person string) bool {
 }
 
 type Admission struct {
+	Usage                        *observability.TokenUsage
 	Resources                    *sampling.Resources
 	Workspace, Identity, Command string
 	Record                       observability.RunRecord
@@ -342,7 +343,7 @@ func (b *Boundary) Run(ctx context.Context, a Admission, run func(context.Contex
 			summary = "Stopped by the owner. Work paused."
 		}
 		finish := writes.Transaction(func(writer *base.Writer) error {
-			_, err := store.Finish(writer, record.RunID, observability.RunFinish{Resources: a.Resources,
+			_, err := store.Finish(writer, record.RunID, observability.RunFinish{Resources: a.Resources, Usage: a.Usage,
 				State: state, Summary: summary, Now: base.FormatRFC3339(a.Now()), Attributes: attributes,
 			}, a.Redactor)
 			return err
