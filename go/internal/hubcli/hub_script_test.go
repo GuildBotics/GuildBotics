@@ -757,6 +757,7 @@ func TestHubScriptCleanupFailuresKeepUpdatesRecoverable(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newScriptHub(t)
+			h.env = h.env.With("LANGUAGE", "ja")
 			h.operation("install", true)
 			h.remote()
 			first := h.publishCandidate("new")
@@ -790,7 +791,7 @@ func TestHubScriptCleanupFailuresKeepUpdatesRecoverable(t *testing.T) {
 			} else {
 				h.current("newer")
 				notices := h.read("notifications")
-				requireHubText(t, notices, "snapshot: Snapshot cleanup failed")
+				requireHubText(t, notices, "snapshot: Snapshot cleanup failed", ". Next: inspect environment status")
 				if strings.Contains(notices, "preflight:") {
 					t.Fatalf("snapshot cleanup was treated as preflight failure:\n%s", notices)
 				}

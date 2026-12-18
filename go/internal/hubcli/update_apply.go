@@ -348,7 +348,7 @@ func (h *hubUpdater) tryFinishSnapshot(ctx context.Context) (err error) {
 				command := h.guildbotics() + " environment build --workspace " + base.ShellJoin(cleanup.Workspace)
 				next = base.T(h.language, "cli.server.snapshot_retry", "command", command)
 			}
-			h.notice(ctx, cleanup.SHA, "snapshot", reason, next, cleanup.SHA+":snapshot:"+snapshot)
+			h.noticeIn(ctx, h.language, cleanup.SHA, "snapshot", reason, next, cleanup.SHA+":snapshot:"+snapshot)
 			return nil
 		default:
 			return errors.New("Snapshot state is unavailable")

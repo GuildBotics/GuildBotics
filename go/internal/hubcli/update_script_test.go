@@ -470,6 +470,7 @@ func TestHubScriptPreflightAndRecoveryFailuresDoNotActivate(t *testing.T) {
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			h := newScriptHub(t)
+			h.env = h.env.With("LANGUAGE", "ja")
 			h.operation("install", true)
 			h.remote()
 			target := h.commit("new", 10)
@@ -488,7 +489,7 @@ func TestHubScriptPreflightAndRecoveryFailuresDoNotActivate(t *testing.T) {
 				t.Fatalf("notifications: %s", actual)
 			}
 			if row.name == "image" {
-				requireHubText(t, h.read("notifications"), "environment image load")
+				requireHubText(t, h.read("notifications"), "custom:latest. Next: load the declared image with ", "environment image load.")
 			}
 			h.remove(row.marker)
 			h.operation("auto-once", true)

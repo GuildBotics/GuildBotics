@@ -300,6 +300,10 @@ func (h *hubUpdater) setState(state updateState) error {
 }
 
 func (h *hubUpdater) notice(ctx context.Context, sha, stage, reason, next, key string) {
+	h.noticeIn(ctx, "en", sha, stage, reason, next, key)
+}
+
+func (h *hubUpdater) noticeIn(ctx context.Context, language, sha, stage, reason, next, key string) {
 	if key == "" {
 		key = sha + ":" + stage
 	}
@@ -313,7 +317,7 @@ func (h *hubUpdater) notice(ctx context.Context, sha, stage, reason, next, key s
 	if sha != "" {
 		label += " " + sha
 	}
-	message := base.T(h.language, "cli.server.update_notice", "label", label, "stage", stage, "reason", reason, "next", next)
+	message := base.T(language, "cli.server.update_notice", "label", label, "stage", stage, "reason", reason, "next", next)
 	fmt.Fprintf(h.stderr, "%s %s\n", time.Now().UTC().Format("2006-01-02T15:04:05.000Z"), message)
 	h.state.Pending[key] = message
 	h.persist()
