@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -15,6 +16,8 @@ import (
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/branvil"
 	"guildbotics/go/internal/branvil/branviltest"
+	"guildbotics/go/internal/branvil/store"
+	"guildbotics/go/internal/runner/ci"
 )
 
 // The owner's CI settings (`/api/v1/admin/ci`, Settings → CI) against a real
@@ -633,4 +636,81 @@ func TestCISettingsRemainAvailableWhenTheExecutorFails(t *testing.T) {
 		op := w.CISettings().At("operation")
 		return op.S("state") == "failed" && op.S("detail") == problem
 	})
+}
+
+func TestCapacityWithSuccessfulJob(t *testing.T) {
+	t.Parallel()
+	w := branviltest.NewWorld(t, nil)
+	worker := branviltest.NewRunner(w, "worker")
+	queuePipeline(w, "setup")
+	c := worker.NextClaim()
+	resources := ci.AttemptResources{GuestPeakMemoryMiB: new(uint64(321)),
+		Restore:  ci.PhaseResources{CPUTimeMs: new(uint64(100))},
+		Commands: ci.PhaseResources{CPUTimeMs: new(uint64(1200))},
+		Save:     ci.PhaseResources{CPUTimeMs: new(uint64(200))}}
+	status, result := worker.Post(c, "finish", map[string]any{
+		"lease": c.S("lease"), "conclusion": "success", "image_digest": branviltest.RunnerDigest, "resources": resources,
+	})
+	if status != http.StatusOK {
+		t.Fatal(status, result)
+	}
+	// Fix the duration independently of the HTTP round trip. Only the original
+	// execution should contribute, even with 20 newer reused results.
+	id := c.S("attempt_id")
+	err := w.Service.App.Store.Write(func(tx *store.Writer) error {
+		job, err := branvil.GetAttempt(&tx.Reader, id)
+		if err != nil {
+			return err
+		}
+		job.StartedAt, job.FinishedAt = new("2026-01-01T00:00:00Z"), new("2026-01-01T00:00:01Z")
+		put := func(a branvil.Attempt) error { return tx.Put(store.CIAttempts, branvil.AttemptKey(a.ID), &a) }
+		if err := put(*job); err != nil {
+			return err
+		}
+		other := *job
+		other.ID, other.Runner = "other", new("other-runner")
+		other.Resources = &ci.AttemptResources{GuestPeakMemoryMiB: new(uint64(2048))}
+		if err := put(other); err != nil {
+			return err
+		}
+		other.ID, other.Runner, other.Conclusion = "failed", job.Runner, new("failure")
+		if err := put(other); err != nil {
+			return err
+		}
+		reused := *job
+		reused.Resources, reused.ReusedFrom, reused.FinishedAt = nil, &id, new("2026-01-01T00:00:02Z")
+		for i := range 20 {
+			reused.ID = fmt.Sprintf("reuse-%d", i)
+			if err := put(reused); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	report := branviltest.RunnerReport()
+	report.Machine = &ci.Machine{LogicalCPUs: 16, TotalMemoryMiB: 32768, AvailableMemoryMiB: 32768}
+	worker.ClaimWith(report)
+	limits := w.CISettings().At("limits").V.(map[string]any)
+	limits["member_memory_mib"] = 1024
+	limits["member_cpus"] = 1
+	limits["max_jobs"] = 1
+	limits["max_member_runs"] = 1
+	v := w.Want(http.StatusOK, "POST", "/admin/ci/runners/worker/capacity", w.Owner, limits)
+	if v.N("estimated_memory_mib") != 1345 || v.At("ci", "memory_fallback").V != false || v.At("ci", "cpu_fallback").V != false ||
+		v.N("estimated_cpus") != 2.5 || v.N("full", "max_jobs") != 10 {
+		t.Fatal(v)
+	}
+
+	for _, field := range []string{"max_cpus", "max_memory_mib"} {
+		original := limits[field]
+		limits[field] = original.(float64) + 1
+		changed := w.Want(http.StatusOK, "POST", "/admin/ci/runners/worker/capacity", w.Owner, limits)
+		if !changed.B("ci", "cpu_fallback") || !changed.B("ci", "memory_fallback") {
+			t.Errorf("%s: %v", field, changed)
+		}
+		limits[field] = original
+	}
 }

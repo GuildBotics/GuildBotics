@@ -170,10 +170,36 @@ test("captures the settings comparison", async ({ page }) => {
       },
     });
   });
+  const source = { cpu_fallback: false, memory_fallback: true };
+  await page.route("**/runners/studio-runner/capacity", (route) =>
+    route.fulfill({
+      json: {
+        full: { max_jobs: 4, max_member_runs: 3, cpu_limit: 16, memory_limit_mib: 29491 },
+        spare: { max_jobs: 3, max_member_runs: 2, cpu_limit: 12, memory_limit_mib: 22118 },
+        ci: source,
+        members: source,
+        allocated_cpus: 6,
+        estimated_cpus: 4.2,
+        estimated_memory_mib: 8192,
+      },
+    }),
+  );
   await page.reload();
   await page.getByRole("button", { name: "Edit Studio (studio-runner)", exact: true }).click();
   await expect(page.getByText("Hub version (example-build)")).toBeVisible();
+  await expect(page.getByText("Use recommended 3")).toBeVisible();
   await capture(page, `ci-${phase}`);
+
+  const parallel = page.getByRole("textbox", { name: "Parallel runs" });
+  const position = () =>
+    parallel.evaluate(
+      (input) =>
+        input.getBoundingClientRect().top - input.closest("form")!.getBoundingClientRect().top,
+    );
+  const before = await position();
+  await parallel.clear();
+  await expect(page.getByRole("button", { name: "Use recommended 3" })).toBeDisabled();
+  expect(await position()).toBe(before);
 
   await page.route("**/-/guildbotics/api/intelligences/agent-environment", async (route) => {
     const response = await route.fetch();

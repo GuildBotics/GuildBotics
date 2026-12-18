@@ -147,6 +147,7 @@ func (a *App) ciAdminRoutes() []Route {
 			}
 			return view(r)
 		})},
+		{"POST", "/admin/ci/runners/{name}/capacity", owner, ok(a.runnerCapacity)},
 		{"PUT", "/admin/ci/runners/{name}/ci", owner, switched(a.SetRunnerCI)},
 		{"PUT", "/admin/ci/runners/{name}/member-runs", owner, switched(a.SetRunnerMemberRuns)},
 		{"PUT", "/admin/ci/limits", owner, change(func(r *request) error {

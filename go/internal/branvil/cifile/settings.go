@@ -49,10 +49,10 @@ func errorf(kind ErrorKind, format string, args ...any) *Error {
 	return &Error{Kind: kind, Message: fmt.Sprintf(format, args...)}
 }
 
-// check refuses job resources out of range. The time limit has the range of
+// CheckLimits refuses job resources out of range. The time limit has the range of
 // a pipeline's `timeout_secs`, so that any value a pipeline gives can be
 // the job's own.
-func check(limits ci.JobLimits) error {
+func CheckLimits(limits ci.JobLimits) error {
 	out := func(what, valid string) error { return errorf(Invalid, "%s must be within %s.", what, valid) }
 	switch {
 	case limits.MaxCPUs < 1 || limits.MaxCPUs > 64:
@@ -253,7 +253,7 @@ func (c *Control) RunnerLimits(name string) (ci.JobLimits, LimitsSource) {
 // SetLimits saves the job resources of runner, of every runner without its
 // own when runner is "", without changing the snapshot of any held attempt.
 func (c *Control) SetLimits(runner string, limits ci.JobLimits) error {
-	if err := check(limits); err != nil {
+	if err := CheckLimits(limits); err != nil {
 		return err
 	}
 	c.writing.Lock()

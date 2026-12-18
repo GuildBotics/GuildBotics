@@ -872,6 +872,18 @@ export const en = {
     "Saved limits apply to new CI jobs. Turning off CI lets running attempts finish and stops new assignments.",
   "ci.settings.ciState.draining": "Waiting for CI to stop",
   "ci.settings.ciState.disabled": "CI stopped",
+  "ci.settings.basis": "Recommendation basis",
+  "ci.settings.full": "Use full capacity",
+  "ci.settings.spare": "Leave room (75%)",
+  "ci.settings.cpuTotals":
+    "CPU · {{allocated}} allocated · {{estimated}} estimated · {{logical}} logical · limit {{limit}}",
+  "ci.settings.memoryTotals":
+    "Memory · {{estimated}} MiB estimated · {{available}} MiB usable · limit {{limit}} MiB",
+  "ci.settings.noRoom": "No capacity for even one",
+  "ci.settings.applyCount": "Use recommended {{n}}",
+  "ci.settings.assumeBoth": "Using allocated CPU and memory",
+  "ci.settings.assumeCpu": "Using allocated CPU",
+  "ci.settings.assumeMemory": "Using allocated memory",
   "ci.settings.machineLimits": "Whole machine",
   "ci.settings.machineLimitsHelp": "Memory kept free across both kinds of work.",
   "ci.settings.memberRunsSwitch": "Member runs",

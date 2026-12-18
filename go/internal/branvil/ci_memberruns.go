@@ -78,6 +78,7 @@ type MemberRunnerRoute struct {
 type MemberRunHost interface {
 	// MemberUsage is what the member runs placed on runner hold.
 	MemberUsage(runner string) ci.Usage
+	MemberSamples(runner string, cpus uint8, memory uint32) ([]RunSample, error)
 	// MemberWorkWaiting is whether a member run waits for a machine.
 	MemberWorkWaiting() bool
 	// MemberSubjects are the work items (ticket and pull request URLs)

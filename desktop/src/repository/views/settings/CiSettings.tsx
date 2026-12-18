@@ -4,12 +4,14 @@ import {
   Group,
   NumberInput,
   SimpleGrid,
+  SegmentedControl,
   Stack,
   Switch,
   Text,
   TextInput,
 } from "@mantine/core";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useDebouncedValue } from "@mantine/hooks";
+import { keepPreviousData, useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { FolderGit2 } from "lucide-react";
 import { useId, useState, type ReactNode } from "react";
 import { workspacePath } from "../../../api/client";
@@ -445,6 +447,29 @@ function RunnerEditor({
       Number(value) <= max
     );
   });
+  const values = { ...runner.limits };
+  for (const { key } of fields) values[key] = Number(limits[key]);
+  const [policy, setPolicy] = useState("spare");
+  const signature = JSON.stringify(values);
+  const [settled] = useDebouncedValue(signature, 250);
+  const ready = valid && runner.machine !== null && settled === signature;
+  const preview = useQuery({
+    queryKey: [
+      "runner-capacity",
+      name,
+      values,
+      runner.machine?.logical_cpus,
+      runner.machine?.total_memory_mib,
+    ],
+    queryFn: () => api.admin.runnerCapacity(name, values),
+    enabled: ready,
+    placeholderData: keepPreviousData,
+    retry: false,
+  });
+  const totals = runner.machine ? preview.data : null;
+  const outdated =
+    !ready || preview.isPlaceholderData || preview.fetchStatus !== "idle" || preview.isError;
+  const advice = policy === "full" ? totals?.full : totals?.spare;
   const changedLimits = fields.some(({ key }) => Number(limits[key]) !== runner.limits[key]);
   const displayName = (draft.displayName ?? savedName).trim();
   const newCiEnabled = draft.ciEnabled ?? ciEnabled;
@@ -467,8 +492,6 @@ function RunnerEditor({
         setDraft((current) => ({ ...current, displayName: undefined }));
       }
       if (changedLimits) {
-        const values = { ...runner.limits };
-        for (const { key } of fields) values[key] = Number(limits[key]);
         await apply(await api.admin.setRunnerLimits(name, values), "limits");
       }
       if (changedCi) await apply(await api.admin.setRunnerCi(name, newCiEnabled), "ciEnabled");
@@ -549,6 +572,50 @@ function RunnerEditor({
                 <Text size="xs" c="dimmed">
                   {t(`ci.settings.limitsSource.${runner.limits_source}`)}
                 </Text>
+                {runner.machine && (
+                  <Stack gap="xs">
+                    <Group gap="sm">
+                      <Text size="sm" fw={500}>
+                        {t("ci.settings.basis")}
+                      </Text>
+                      <SegmentedControl
+                        size="xs"
+                        aria-label={t("ci.settings.basis")}
+                        value={policy}
+                        onChange={setPolicy}
+                        data={[
+                          { value: "full", label: t("ci.settings.full") },
+                          { value: "spare", label: t("ci.settings.spare") },
+                        ]}
+                      />
+                    </Group>
+                    {ready && preview.isError && <ErrorMessage error={preview.error} />}
+                    {totals && advice && (
+                      <Stack
+                        gap={4}
+                        aria-live="polite"
+                        aria-busy={outdated}
+                        c={outdated ? "dimmed" : undefined}
+                      >
+                        <Text size="sm">
+                          {t("ci.settings.cpuTotals", {
+                            allocated: totals.allocated_cpus,
+                            estimated: Number(totals.estimated_cpus.toFixed(2)),
+                            logical: runner.machine.logical_cpus,
+                            limit: advice.cpu_limit,
+                          })}
+                        </Text>
+                        <Text size="sm">
+                          {t("ci.settings.memoryTotals", {
+                            estimated: totals.estimated_memory_mib,
+                            available: totals.full.memory_limit_mib,
+                            limit: advice.memory_limit_mib,
+                          })}
+                        </Text>
+                      </Stack>
+                    )}
+                  </Stack>
+                )}
                 {LIMIT_GROUPS.map(({ title, help, fields }) => (
                   <Stack gap="sm" component="section" key={title} aria-label={t(title)}>
                     {title === "ci.settings.machineLimits" ? (
@@ -580,23 +647,62 @@ function RunnerEditor({
                       cols={fields.length === 1 ? 1 : { base: 1, "18rem": 2, "32rem": 3 }}
                       spacing="sm"
                     >
-                      {fields.map((field) => (
-                        <NumberInput
-                          key={field.key}
-                          inputWrapperOrder={["label", "input", "description", "error"]}
-                          label={t(field.label)}
-                          description={field.description && t(field.description)}
-                          min={field.min}
-                          max={field.max}
-                          allowDecimal={false}
-                          allowNegative={false}
-                          value={limits[field.key]}
-                          disabled={pending}
-                          onChange={(value) =>
-                            edit({ limits: { ...draft.limits, [field.key]: value } })
-                          }
-                        />
-                      ))}
+                      {fields.map((field) => {
+                        const key = field.key;
+                        const count =
+                          key === "max_jobs" || key === "max_member_runs"
+                            ? advice?.[key]
+                            : undefined;
+                        const source = key === "max_jobs" ? totals?.ci : totals?.members;
+                        return (
+                          <Stack key={key} gap={4}>
+                            <NumberInput
+                              inputWrapperOrder={["label", "input", "description", "error"]}
+                              label={t(field.label)}
+                              description={field.description && t(field.description)}
+                              min={field.min}
+                              max={field.max}
+                              allowDecimal={false}
+                              allowNegative={false}
+                              value={limits[field.key]}
+                              disabled={pending}
+                              onChange={(value) =>
+                                edit({ limits: { ...draft.limits, [field.key]: value } })
+                              }
+                            />
+                            {count !== undefined && source && (
+                              <Stack gap={4}>
+                                {count === 0 ? (
+                                  <Text size="xs">{t("ci.settings.noRoom")}</Text>
+                                ) : (
+                                  <Button
+                                    type="button"
+                                    size="xs"
+                                    variant="default"
+                                    disabled={pending || outdated || count === values[key]}
+                                    onClick={() =>
+                                      edit({ limits: { ...draft.limits, [key]: count } })
+                                    }
+                                  >
+                                    {t("ci.settings.applyCount", { n: count })}
+                                  </Button>
+                                )}
+                                {(source.cpu_fallback || source.memory_fallback) && (
+                                  <Text size="xs" c="dimmed">
+                                    {t(
+                                      source.cpu_fallback
+                                        ? source.memory_fallback
+                                          ? "ci.settings.assumeBoth"
+                                          : "ci.settings.assumeCpu"
+                                        : "ci.settings.assumeMemory",
+                                    )}
+                                  </Text>
+                                )}
+                              </Stack>
+                            )}
+                          </Stack>
+                        );
+                      })}
                     </SimpleGrid>
                   </Stack>
                 ))}

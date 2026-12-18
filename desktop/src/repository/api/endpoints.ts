@@ -18,6 +18,7 @@ import type {
   Checks,
   CiLimits,
   CiSettings,
+  RunnerCapacity,
   Comment,
   Commit,
   CommitChecks,
@@ -317,6 +318,12 @@ export const admin = {
     request<CiSettings>("PUT", `/admin/ci/runners/${encodeURIComponent(runner)}/ci`, {
       body: { enabled },
     }),
+  runnerCapacity: (runner: string, limits: CiLimits) =>
+    request<RunnerCapacity | null>(
+      "POST",
+      `/admin/ci/runners/${encodeURIComponent(runner)}/capacity`,
+      { body: limits },
+    ),
   setRunnerLimits: (runner: string, limits: CiLimits) =>
     request<CiSettings>("PUT", `/admin/ci/runners/${encodeURIComponent(runner)}/limits`, {
       body: limits,

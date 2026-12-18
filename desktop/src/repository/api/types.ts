@@ -640,6 +640,26 @@ export interface CiRunner {
   limits_source: "default" | "runner";
 }
 
+interface Recommendation {
+  max_jobs: number;
+  max_member_runs: number;
+  cpu_limit: number;
+  memory_limit_mib: number;
+}
+interface EstimateSource {
+  cpu_fallback: boolean;
+  memory_fallback: boolean;
+}
+export interface RunnerCapacity {
+  full: Recommendation;
+  spare: Recommendation;
+  ci: EstimateSource;
+  members: EstimateSource;
+  allocated_cpus: number;
+  estimated_cpus: number;
+  estimated_memory_mib: number;
+}
+
 export interface CiLimits {
   max_cpus: number;
   max_memory_mib: number;
