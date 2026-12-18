@@ -450,6 +450,9 @@ function RunnerEditor({
   const values = { ...runner.limits };
   for (const { key } of fields) values[key] = Number(limits[key]);
   const [policy, setPolicy] = useState("spare");
+  const newCiEnabled = draft.ciEnabled ?? ciEnabled;
+  const memberRuns = draft.memberRuns ?? runner.member_runs_enabled;
+  const request = { limits: values, ci_enabled: newCiEnabled, member_runs_enabled: memberRuns };
   const signature = JSON.stringify(values);
   const [settled] = useDebouncedValue(signature, 250);
   const ready = valid && runner.machine !== null && settled === signature;
@@ -457,11 +460,11 @@ function RunnerEditor({
     queryKey: [
       "runner-capacity",
       name,
-      values,
+      request,
       runner.machine?.logical_cpus,
       runner.machine?.total_memory_mib,
     ],
-    queryFn: () => api.admin.runnerCapacity(name, values),
+    queryFn: () => api.admin.runnerCapacity(name, request),
     enabled: ready,
     placeholderData: keepPreviousData,
     retry: false,
@@ -472,8 +475,6 @@ function RunnerEditor({
   const advice = policy === "full" ? totals?.full : totals?.spare;
   const changedLimits = fields.some(({ key }) => Number(limits[key]) !== runner.limits[key]);
   const displayName = (draft.displayName ?? savedName).trim();
-  const newCiEnabled = draft.ciEnabled ?? ciEnabled;
-  const memberRuns = draft.memberRuns ?? runner.member_runs_enabled;
   const changedName = draft.displayName !== undefined && displayName !== savedName;
   const changedCi = newCiEnabled !== ciEnabled;
   const changedRuns = memberRuns !== runner.member_runs_enabled;
@@ -650,7 +651,8 @@ function RunnerEditor({
                       {fields.map((field) => {
                         const key = field.key;
                         const count =
-                          key === "max_jobs" || key === "max_member_runs"
+                          (key === "max_jobs" && newCiEnabled) ||
+                          (key === "max_member_runs" && memberRuns)
                             ? advice?.[key]
                             : undefined;
                         const source = key === "max_jobs" ? totals?.ci : totals?.members;
@@ -673,7 +675,29 @@ function RunnerEditor({
                             {count !== undefined && source && (
                               <Stack gap={4}>
                                 {count === 0 ? (
-                                  <Text size="xs">{t("ci.settings.noRoom")}</Text>
+                                  (key === "max_jobs"
+                                    ? advice?.job_shortfalls
+                                    : advice?.run_shortfalls
+                                  )?.map(({ resource, estimate, limit, other_count }) => (
+                                    <Text key={resource} size="xs">
+                                      {t(
+                                        other_count === 0
+                                          ? "ci.settings.exceedsAlone"
+                                          : key === "max_jobs"
+                                            ? "ci.settings.exceedsWithRuns"
+                                            : "ci.settings.exceedsWithJobs",
+                                        {
+                                          n: other_count,
+                                          detail: t(
+                                            resource === "cpu"
+                                              ? "ci.settings.cpuExcess"
+                                              : "ci.settings.memoryExcess",
+                                            { estimate: Number(estimate.toFixed(2)), limit },
+                                          ),
+                                        },
+                                      )}
+                                    </Text>
+                                  ))
                                 ) : (
                                   <Button
                                     type="button"

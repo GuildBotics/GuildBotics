@@ -146,7 +146,7 @@ test("captures the settings comparison", async ({ page }) => {
             .filter(({ name }: { name: string }) =>
               [runnerName, "workshop-runner", "offline-runner"].includes(name),
             )
-            .map((runner: { name: string }) =>
+            .map((runner: { name: string; limits: object }) =>
               runner.name === runnerName
                 ? {
                     ...runner,
@@ -156,6 +156,7 @@ test("captures the settings comparison", async ({ page }) => {
                       total_memory_mib: 32768,
                       available_memory_mib: 24576,
                     },
+                    limits: { ...runner.limits, max_jobs: 4 },
                     member_runs_enabled: true,
                     member_run_preparation: { state: "preparing" },
                     executor: "microsandbox",
@@ -174,13 +175,19 @@ test("captures the settings comparison", async ({ page }) => {
   await page.route("**/runners/studio-runner/capacity", (route) =>
     route.fulfill({
       json: {
-        full: { max_jobs: 4, max_member_runs: 3, cpu_limit: 16, memory_limit_mib: 29491 },
-        spare: { max_jobs: 3, max_member_runs: 2, cpu_limit: 12, memory_limit_mib: 22118 },
+        full: { max_jobs: 4, max_member_runs: 2, cpu_limit: 16, memory_limit_mib: 29491 },
+        spare: {
+          max_jobs: 3,
+          max_member_runs: 0,
+          run_shortfalls: [{ resource: "cpu", estimate: 14, limit: 12, other_count: 4 }],
+          cpu_limit: 12,
+          memory_limit_mib: 22118,
+        },
         ci: source,
         members: source,
-        allocated_cpus: 6,
-        estimated_cpus: 4.2,
-        estimated_memory_mib: 8192,
+        allocated_cpus: 18,
+        estimated_cpus: 14,
+        estimated_memory_mib: 20480,
       },
     }),
   );
@@ -188,6 +195,7 @@ test("captures the settings comparison", async ({ page }) => {
   await page.getByRole("button", { name: "Edit Studio (studio-runner)", exact: true }).click();
   await expect(page.getByText("Hub version (example-build)")).toBeVisible();
   await expect(page.getByText("Use recommended 3")).toBeVisible();
+  await expect(page.getByText(/CPU limit .*estimated 14, limit 12/)).toBeVisible();
   await capture(page, `ci-${phase}`);
 
   const parallel = page.getByRole("textbox", { name: "Parallel runs" });

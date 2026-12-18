@@ -318,7 +318,10 @@ export const admin = {
     request<CiSettings>("PUT", `/admin/ci/runners/${encodeURIComponent(runner)}/ci`, {
       body: { enabled },
     }),
-  runnerCapacity: (runner: string, limits: CiLimits) =>
+  runnerCapacity: (
+    runner: string,
+    limits: { limits: CiLimits; ci_enabled: boolean; member_runs_enabled: boolean },
+  ) =>
     request<RunnerCapacity | null>(
       "POST",
       `/admin/ci/runners/${encodeURIComponent(runner)}/capacity`,

@@ -882,7 +882,12 @@ export const ja: Record<MessageKey, string> = {
     "CPU　割り当て {{allocated}} ／ 見積もり {{estimated}} ／ 論理 CPU {{logical}} ／ 上限 {{limit}}",
   "ci.settings.memoryTotals":
     "メモリ　見積もり {{estimated}} MiB ／ 使用可能 {{available}} MiB ／ 上限 {{limit}} MiB",
-  "ci.settings.noRoom": "1 本も入りません",
+  "ci.settings.exceedsAlone": "1 本だけで{{detail}}",
+  "ci.settings.exceedsWithRuns": "メンバーの run {{n}} 本と合わせると{{detail}}",
+  "ci.settings.exceedsWithJobs": "CI {{n}} 本と合わせると{{detail}}",
+  "ci.settings.cpuExcess": " CPU が上限を超えます（見積もり {{estimate}} ／ 上限 {{limit}}）",
+  "ci.settings.memoryExcess":
+    "メモリが上限を超えます（見積もり {{estimate}} MiB ／ 上限 {{limit}} MiB）",
   "ci.settings.applyCount": "推奨の {{n}} 本を入力",
   "ci.settings.assumeBoth": "CPU とメモリは割り当てで見積もり",
   "ci.settings.assumeCpu": "CPU は割り当てで見積もり",

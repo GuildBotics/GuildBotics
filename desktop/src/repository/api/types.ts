@@ -640,7 +640,15 @@ export interface CiRunner {
   limits_source: "default" | "runner";
 }
 
+interface CapacityShortfall {
+  resource: "cpu" | "memory";
+  estimate: number;
+  limit: number;
+  other_count: number;
+}
 interface Recommendation {
+  job_shortfalls?: CapacityShortfall[];
+  run_shortfalls?: CapacityShortfall[];
   max_jobs: number;
   max_member_runs: number;
   cpu_limit: number;

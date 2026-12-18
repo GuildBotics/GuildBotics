@@ -879,7 +879,11 @@ export const en = {
     "CPU · {{allocated}} allocated · {{estimated}} estimated · {{logical}} logical · limit {{limit}}",
   "ci.settings.memoryTotals":
     "Memory · {{estimated}} MiB estimated · {{available}} MiB usable · limit {{limit}} MiB",
-  "ci.settings.noRoom": "No capacity for even one",
+  "ci.settings.exceedsAlone": "One alone exceeds the {{detail}}",
+  "ci.settings.exceedsWithRuns": "With member runs ({{n}}), one job exceeds the {{detail}}",
+  "ci.settings.exceedsWithJobs": "With CI jobs ({{n}}), one run exceeds the {{detail}}",
+  "ci.settings.cpuExcess": "CPU limit (estimated {{estimate}}, limit {{limit}})",
+  "ci.settings.memoryExcess": "memory limit (estimated {{estimate}} MiB, limit {{limit}} MiB)",
   "ci.settings.applyCount": "Use recommended {{n}}",
   "ci.settings.assumeBoth": "Using allocated CPU and memory",
   "ci.settings.assumeCpu": "Using allocated CPU",
