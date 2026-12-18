@@ -418,11 +418,25 @@ touchTest("shows concurrent member work and opens details", async ({ page }) => 
             target: { kind: "ticket", url: waiting.url, label: "#43", title: waiting.title },
             waiting_for_capacity: true,
           },
+          // Two works without a pull request line, each with its control: the most
+          // a row holds within the height every closed row shares.
+          ...["Draft the changelog", "Check the rollback plan"].map((command, index) => ({
+            id: `sam-${index}`,
+            source: "routine",
+            person_id: "sam",
+            started_at: started,
+            command,
+            stoppable: true,
+          })),
         ],
         member_routines: [{ person_id: "mira", last_routine_at: "2026-12-02T08:06:00Z" }],
         rate_limits: { mira: { retry_after_at: "", retry_after_text: "12:00" } },
       },
     }),
+  );
+  // Sam's works have no records yet, so each shows its execution log link.
+  await page.route(/\/diagnostics\/traces\/sam-\d$/, (route) =>
+    route.fulfill({ status: 404, json: { code: "not_found", message: "Not found." } }),
   );
   await page.route("**/diagnostics/traces/active-run", (route) =>
     route.fulfill({
@@ -647,15 +661,41 @@ touchTest("shows concurrent member work and opens details", async ({ page }) => 
     });
     expect(textWidth).toBeLessThanOrEqual(labelWidth);
   };
+  let reserved = 0;
   for (const width of [1440, 1024]) {
     await page.setViewportSize({ width, height: 900 });
     const bounds = await table
       .locator(".list-row")
       .evaluateAll((rows) => rows.map((row) => row.getBoundingClientRect().height));
     expect(bounds).toHaveLength(3);
-    expect(bounds[1]).toBe(bounds[2]);
-    // A work's progress line, with its control, keeps a gap from the line above it,
-    // and the running column keeps the group gap from the next column.
+    // Closed rows share one height at every width. At 1440px it holds two works,
+    // each with its control; at 1024px the column wraps each control onto a
+    // line of its own, so only the idle row keeps the shared height.
+    reserved ||= bounds[1];
+    expect(bounds[1]).toBe(reserved);
+    if (width === 1440) expect(bounds[2]).toBe(reserved);
+    // Every control keeps a gap from what lies above it, also when it wraps.
+    const controls = await table.locator(".member-status-control").evaluateAll((controls) =>
+      controls.map((control) => {
+        const progress = control.parentElement!;
+        const top = control.getBoundingClientRect().top;
+        const above = [...progress.parentElement!.children, ...progress.children]
+          .filter((element) => element !== progress && element !== control)
+          .map((element) => element.getBoundingClientRect().bottom)
+          .filter((bottom) => bottom <= top + 0.5);
+        return {
+          gap: above.length > 0 ? top - Math.max(...above) : null,
+          wrapped: top > progress.getBoundingClientRect().top,
+        };
+      }),
+    );
+    expect(controls).toHaveLength(2);
+    for (const { gap, wrapped } of controls) {
+      expect(gap).toBeGreaterThanOrEqual(6);
+      expect(wrapped).toBe(width === 1024);
+    }
+    // A work's progress line keeps a gap from the line above it, and the running
+    // column keeps the group gap from the next column.
     const progressGap = await pullWork.evaluate((lines) => {
       const progress = lines.querySelector(".member-status-progress")!;
       const above = progress.previousElementSibling!;

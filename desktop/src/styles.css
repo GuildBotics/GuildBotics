@@ -1994,9 +1994,13 @@ pre {
     grid-column: 1 / -1;
   }
 
+  /* Every closed row keeps one height: room for two works without a pull request
+     line, each with its control (title line 21.7 + gap 6 + control 22, twice, plus
+     12 between them), and the row's 16px padding and 1px line. The five ticket
+     lines of the next column (5 × 21.7) fit as well. */
   .member-status-row {
     align-items: start;
-    min-height: 117px;
+    min-height: 129px;
   }
 
   .member-status-row > div {
@@ -2051,9 +2055,11 @@ pre {
   }
 
   /* A work reads as two parts: what it is (title, PR) and how it is going with its
-     control. The gap keeps the taller control off the title line above. */
+     control. The gap keeps the taller control off the line above, also when a
+     narrow column wraps the control onto a line of its own. */
   .member-status-progress {
     margin-top: var(--mantine-spacing-xxs);
+    row-gap: var(--mantine-spacing-xxs);
   }
 
   .member-status-ticket > .list-line {
