@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"guildbotics/go/internal/base"
 )
 
 func testZip(t *testing.T, names ...string) *bytes.Reader {
@@ -53,7 +55,11 @@ func TestArtifactValidatesEntriesBeforeWriting(t *testing.T) {
 }
 
 func TestArtifactAndAttachmentDoNotReplaceFiles(t *testing.T) {
-	dst := t.TempDir()
+	// macOS reaches the temporary directory through /var, which host paths spell /private/var.
+	dst, err := base.NormalizePath(t.TempDir(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
 	archive := testZip(t, "folder/details.txt")
 	paths, err := ExtractArtifact(dst, archive, archive.Size())
 	if err != nil || len(paths) != 1 || paths[0] != filepath.Join(dst, "folder", "details.txt") {

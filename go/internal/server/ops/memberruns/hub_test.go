@@ -389,7 +389,11 @@ func TestDisconnectedAndRestartedRunnersReuseAReportedClosedCheckout(t *testing.
 }
 
 func TestBuildCacheOwnersFollowWorkspaceRegistrationAndMemberParticipation(t *testing.T) {
-	root := t.TempDir()
+	// macOS reaches the temporary directory through /var, which host paths spell /private/var.
+	root, err := base.NormalizePath(t.TempDir(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
 	identity := filepath.Join(root, "identity")
 	first, second := filepath.Join(root, "first"), filepath.Join(root, "second")
 	withoutTeam := filepath.Join(root, "without-team")
@@ -460,7 +464,7 @@ func TestBuildCacheOwnersFollowWorkspaceRegistrationAndMemberParticipation(t *te
 	// A broken project file is an error, not a workspace without a team.
 	project := filepath.Join(first, ".guildbotics", "config", "team", "project.yml")
 	write(project, "[")
-	_, err := buildCaches(root, identity)
+	_, err = buildCaches(root, identity)
 	if file, ok := errors.AsType[*config.FileError](err); !ok || file.Path != project {
 		t.Fatalf("%v", err)
 	}
