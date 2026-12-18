@@ -55,7 +55,7 @@ const HUB_RUNNER: CiRunner = {
   version: "hub-build",
   version_matches: true,
   max_jobs: 1,
-  running_jobs: 1,
+  running: [{ repo: "acme/demo", id: "att_1", job: "test", sha: "abcdef0123456789" }],
   missing_images: [],
   limits: LIMITS,
   limits_source: "default",
@@ -68,7 +68,7 @@ const REMOTE_RUNNER: CiRunner = {
   architecture: "amd64",
   version: "older-build",
   version_matches: false,
-  running_jobs: 0,
+  running: [],
   missing_images: ["debian:bookworm"],
   limits: { ...LIMITS, max_cpus: 6, max_jobs: 2 },
   limits_source: "runner",
@@ -87,7 +87,7 @@ const NEW_RUNNER: CiRunner = {
   version: null,
   version_matches: null,
   max_jobs: null,
-  running_jobs: 0,
+  running: [],
   machine: null,
   resource_wait: null,
   missing_images: null,
@@ -257,6 +257,14 @@ describe("CI settings", () => {
     expect(link.parentElement?.textContent).toBe(
       "acme/demo · rust-test — hub-runner is short by 4096 MiB of commit headroom",
     );
+  });
+  it("opens the runner the machine status page links to", async () => {
+    fakeApi({ ...SHELL, "GET /api/v1/admin/ci": json(200, CI) });
+    renderApp("/settings/repositories/ci?runner=hub-runner");
+    const runner = await screen.findByRole("region", { name: "Runner" });
+    expect(
+      await within(runner).findByRole("region", { name: "hub-runner settings" }),
+    ).toBeInTheDocument();
   });
   it("places one editor under the selected runner and keeps shared settings outside the list", async () => {
     fakeApi({ ...SHELL, "GET /api/v1/admin/ci": json(200, CI) });
@@ -781,9 +789,13 @@ describe("CI settings", () => {
 
   it("switches CI for the selected runner and shows draining separately from contact", async () => {
     const path = "/api/v1/admin/ci/runners/desktop-runner/ci";
-    const remote = { ...REMOTE_RUNNER, connection: "online", running_jobs: 1 };
+    const remote = {
+      ...REMOTE_RUNNER,
+      connection: "online",
+      running: [{ repo: "acme/demo", id: "att_1", job: "test", sha: "abcdef0123456789" }],
+    };
     const draining = { ...remote, ci_state: "draining" };
-    const stopped = { ...draining, connection: "offline", ci_state: "disabled", running_jobs: 0 };
+    const stopped = { ...draining, connection: "offline", ci_state: "disabled", running: [] };
     const settings = (runner: typeof remote | typeof draining | typeof stopped) => ({
       ...CI,
       runner: { ...CI.runner, runners: [HUB_RUNNER, runner] },

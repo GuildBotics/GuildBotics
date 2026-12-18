@@ -45,6 +45,29 @@ async function capture(page: Page, kind: string) {
   }
 }
 
+test("lists the machines and runners and opens a runner's settings from its row", async ({
+  page,
+}) => {
+  await page.goto("/workspaces/acme/machines");
+  await addRunner(page, "machine-status-runner", "Bench");
+  await page.reload();
+  const table = page.getByRole("table", { name: "Machine status" });
+  await expect(
+    table
+      .getByRole("row")
+      .filter({ has: page.getByText("Hub", { exact: true }) })
+      .getByText("The runner has not connected yet"),
+  ).toBeVisible();
+  const bench = table.getByRole("row").filter({ hasText: "Bench" });
+  await expect(bench.getByRole("switch", { name: "CI on Bench" })).toBeVisible();
+  await expect(bench.getByRole("switch", { name: "Member runs on Bench" })).toBeVisible();
+  await bench.getByRole("link", { name: "Bench settings" }).click();
+  await expect(page).toHaveURL(/\/settings\/repositories\/ci\?runner=machine-status-runner$/);
+  await expect(
+    page.getByRole("region", { name: "Bench (machine-status-runner) settings" }),
+  ).toBeVisible();
+});
+
 test("saves runner settings together and opens the repository CI editor from Network", async ({
   page,
 }) => {

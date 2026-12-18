@@ -41,6 +41,15 @@ type Machine struct {
 	Generation  string       `json:"generation"`
 }
 
+// RunnerName is the CI runner a machine with the runner role joins as; ""
+// for a machine without the role or one that is paused.
+func (m Machine) RunnerName() string {
+	if !slices.Contains(m.Roles, Runner) || m.PausedAt != "" {
+		return ""
+	}
+	return "runner-" + m.ID[:32]
+}
+
 type Application struct {
 	Machine
 	Code    string `json:"code"`

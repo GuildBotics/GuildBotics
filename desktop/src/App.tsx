@@ -55,6 +55,7 @@ import {
   Play,
   RotateCcw,
   Search,
+  Server,
   Settings,
   Sparkles,
   Square,
@@ -85,6 +86,7 @@ import {
   useSearchParams,
 } from "react-router";
 
+import { MachineStatusPage } from "./machineStatus/MachineStatus";
 import { MemberStatusPage } from "./memberStatus/MemberStatus";
 import { TicketTimelinePage } from "./timeline/TicketTimeline";
 import { CommandsPage } from "./commands/CommandsPage";
@@ -153,6 +155,7 @@ const MEMORY_EVENT_LIMIT = 500;
 const MEMORY_FILTER_ALL = "__all__";
 const WORKSPACE_PAGES = new Set([
   "/members",
+  "/machines",
   "/timeline",
   "/service",
   "/commands",
@@ -206,6 +209,7 @@ export function App() {
     "/";
   const labels = {
     "/members": t("app.nav.members"),
+    "/machines": t("app.nav.machines"),
     "/timeline": t("app.nav.timeline"),
     "/service": t("app.nav.service"),
     "/commands": t("app.nav.commands"),
@@ -311,6 +315,11 @@ export function App() {
             ) : null}
             {visibleWorkspace && hosted && (
               <>
+                <GuardedNavLink
+                  to={scope + "/machines"}
+                  icon={<Server size={18} />}
+                  label={labels["/machines"]}
+                />
                 <GuardedNavLink
                   to={href.workspace(visibleWorkspace)}
                   active={route.name === "ticket"}
@@ -433,6 +442,7 @@ function desktopRoutes(configured: boolean, loading: boolean, scope: string, not
         path="members"
         element={<ConfiguredRoute configured={configured} loading={loading} scope={scope} />}
       />
+      <Route path="machines" element={<MachineStatusPage workspace={workspaceFromPath(scope)} />} />
       <Route path="timeline" element={<TicketTimelinePage />} />
       <Route path="service" element={<ServicePage />} />
       <Route path="overview" element={<Navigate replace to={scope + "/service"} />} />

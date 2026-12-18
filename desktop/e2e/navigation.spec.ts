@@ -14,6 +14,7 @@ test("uses one sidebar and session when changing screens and workspaces", async 
   await expect(workspace).toHaveValue("acme");
   await expect(nav.getByRole("link")).toHaveText([
     "Member status",
+    "Machine status",
     "Task flow",
     "Timeline",
     "Pull requests",

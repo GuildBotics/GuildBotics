@@ -156,6 +156,8 @@ export type RuntimeActiveWork = {
   waiting_for_capacity?: boolean;
   stoppable?: boolean;
   paused?: boolean;
+  /** The runner the run is placed on; missing while it waits for one. */
+  runner?: string;
 };
 
 export type MemberRateLimit = {

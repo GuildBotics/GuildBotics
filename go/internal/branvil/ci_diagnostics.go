@@ -144,7 +144,7 @@ func (a *App) RunningCIJobs() (*int, error) {
 	}
 	count := 0
 	for _, jobs := range counts {
-		count += jobs
+		count += len(jobs)
 	}
 	return &count, nil
 }

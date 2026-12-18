@@ -330,7 +330,7 @@ func TestTheRunnerListCombinesMembersReportsAttemptsAndSavedLimits(t *testing.T)
 	v = w.CISettings()
 	if row := branviltest.RunnerRow(t, v, "remote-runner"); row.S("connection") != "online" || row.S("last_seen_at") == "" ||
 		row.S("executor_state") != "ready" || row.At("version_matches").V != false ||
-		!branviltest.Same(row.At("missing_images"), `["`+branviltest.RunnerImage+`"]`) || row.N("running_jobs") != 0 {
+		!branviltest.Same(row.At("missing_images"), `["`+branviltest.RunnerImage+`"]`) || !branviltest.Same(row.At("running"), `[]`) {
 		t.Errorf("remote %v", row)
 	}
 	for _, info := range []branviltest.J{v.At("runner"), w.OK("/admin/diagnostics", w.Owner).At("runner")} {
@@ -386,7 +386,8 @@ func TestTheRunnerListCombinesMembersReportsAttemptsAndSavedLimits(t *testing.T)
 	}
 	v = w.CISettings()
 	if row := branviltest.RunnerRow(t, v, "remote-runner"); row.At("version_matches").V != true ||
-		!branviltest.Same(row.At("missing_images"), `[]`) || row.N("running_jobs") != 1 || !row.Null("machine") ||
+		!branviltest.Same(row.At("missing_images"), `[]`) || len(row.Items("running")) != 1 || row.S("running", 0, "id") != claimed.S("attempt_id") ||
+		row.S("running", 0, "job") != "test" || row.S("running", 0, "repo") != branviltest.Repo || row.S("running", 0, "sha") == "" || !row.Null("machine") ||
 		!row.Null("resource_wait") {
 		t.Errorf("remote %v", row)
 	}
@@ -410,7 +411,7 @@ func TestTheRunnerListCombinesMembersReportsAttemptsAndSavedLimits(t *testing.T)
 	if saved := w.OK(w.RepoPath()+"/jobs/"+claimed.S("attempt_id"), w.Rowan); !branviltest.Same(saved.At("resources"), resources) {
 		t.Errorf("job %v", saved)
 	}
-	if n := branviltest.RunnerRow(t, w.CISettings(), "remote-runner").N("running_jobs"); n != 0 {
+	if n := branviltest.RunnerRow(t, w.CISettings(), "remote-runner").Items("running"); len(n) != 0 {
 		t.Errorf("running %v", n)
 	}
 

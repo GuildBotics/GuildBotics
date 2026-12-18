@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"guildbotics/go/internal/server/ops/auth"
+	"guildbotics/go/internal/server/ops/commands"
 )
 
 func (a *API) machines(w http.ResponseWriter, r *http.Request) {
@@ -43,7 +44,15 @@ func (a *API) machines(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	machines, pending := a.auth.Machines()
+	records, pending := a.auth.Machines()
+	type machine struct {
+		auth.Machine
+		Runner string `json:"runner,omitzero"`
+	}
+	machines := make([]machine, len(records))
+	for i, m := range records {
+		machines[i] = machine{m, m.RunnerName()}
+	}
 	host, _ := os.Hostname()
 	fingerprint := ""
 	if key, err := os.ReadFile("/etc/ssh/ssh_host_ed25519_key.pub"); err == nil {
@@ -56,7 +65,8 @@ func (a *API) machines(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	port := strings.TrimPrefix(a.auth.BaseURL(), "http://127.0.0.1:")
-	reply(w, http.StatusOK, map[string]any{"schedule": a.auth.Schedule(), "machines": machines, "pending": pending, "host": host, "port": port, "fingerprint": fingerprint})
+	reply(w, http.StatusOK, map[string]any{"schedule": a.auth.Schedule(), "machines": machines, "pending": pending, "host": host, "port": port, "fingerprint": fingerprint,
+		"hub": map[string]string{"name": a.machineName, "runner": commands.HubRunner}})
 }
 
 func (a *API) machineExchange(w http.ResponseWriter, r *http.Request) {

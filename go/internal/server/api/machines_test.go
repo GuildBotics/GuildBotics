@@ -142,3 +142,31 @@ func TestMachineGrantExchangeAndDetach(t *testing.T) {
 		t.Fatal("access before, disconnect, after", before, status, after)
 	}
 }
+
+func TestMachinesNameTheRunnerEachJoinsAs(t *testing.T) {
+	f := servertest.New(t, servertest.Options{})
+	ids := map[string]string{}
+	for name, role := range map[string]auth.Role{"builder": auth.Runner, "laptop": auth.Owner} {
+		key := base64.StdEncoding.EncodeToString([]byte("\x00\x00\x00\x0bssh-ed25519\x00\x00\x00\x20" + strings.Repeat(name[:1], 32)))
+		ids[name], _, _ = auth.KeyIdentity(key)
+		code, _, err := f.Auth.Apply(key, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := f.Auth.Decide(code, []auth.Role{role}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	view := f.Call(t, "GET", api.Prefix+"/machines", nil).JSON(t)
+	runners := map[string]any{}
+	for _, raw := range view["machines"].([]any) {
+		m := raw.(map[string]any)
+		runners[m["name"].(string)] = m["runner"]
+	}
+	if runners["builder"] != "runner-"+ids["builder"][:32] || runners["laptop"] != nil {
+		t.Fatalf("runners %v", runners)
+	}
+	if hub := view["hub"].(map[string]any); hub["name"] != servertest.MachineName || hub["runner"] != "hub-runner" {
+		t.Fatalf("hub %v", hub)
+	}
+}

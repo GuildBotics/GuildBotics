@@ -7,6 +7,7 @@ import (
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/observability"
 	env "guildbotics/go/internal/server/ops/environment"
+	"guildbotics/go/internal/server/ops/execution"
 )
 
 func (a *API) lastTurns(w http.ResponseWriter, _ *http.Request) {
@@ -168,7 +169,20 @@ func (a *API) memberStatus(w http.ResponseWriter, r *http.Request) {
 		}
 		result["paused_works"] = paused
 		view := a.scheduler.View()
-		result["active_works"] = view["active_works"]
+		active, _ := view["active_works"].([]execution.Active)
+		var runners map[string]string
+		if a.memberRuns != nil {
+			runners = a.memberRuns.Runners()
+		}
+		type placed struct {
+			execution.Active
+			Runner string `json:"runner,omitzero"`
+		}
+		works := make([]placed, len(active))
+		for i, work := range active {
+			works[i] = placed{work, runners[work.ID]}
+		}
+		result["active_works"] = works
 		result["member_routines"] = jsonObject(view["scheduler"])["member_routines"]
 	}
 	reply(w, 200, result)

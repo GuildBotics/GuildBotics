@@ -360,6 +360,14 @@ func TestARunRecordsItsRunnerAndACheckoutLeftOnAQuietOne(t *testing.T) {
 	if got := attributes(id); got["runner"] != "other-runner" || got["runner_lost_checkout"] != "" {
 		t.Fatalf("first run %v", got)
 	}
+	// Member status says which machine each run is on.
+	placed := map[any]any{}
+	for _, row := range f.Call(t, "GET", api.Prefix+"/members/status", nil).JSON(t)["active_works"].([]any) {
+		placed[row.(map[string]any)["id"]] = row.(map[string]any)["runner"]
+	}
+	if placed[id] != "other-runner" {
+		t.Fatalf("status %v", placed)
+	}
 	stopScheduler(t, f, true)
 	// The runner that holds the checkout stops taking member runs. The
 	// ticket's next run waits for it until it has been quiet long enough,

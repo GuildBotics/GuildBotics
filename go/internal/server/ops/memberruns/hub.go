@@ -689,6 +689,17 @@ func (h *Hub) Usage(runner string) ci.Usage {
 	return h.usage(runner)
 }
 
+// Runners is the machine each placed run is on, by run ID.
+func (h *Hub) Runners() map[string]string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	runners := make(map[string]string, len(h.active))
+	for id, run := range h.active {
+		runners[id] = run.place.Runner()
+	}
+	return runners
+}
+
 func (h *Hub) usage(runner string) ci.Usage {
 	var total ci.Usage
 	for _, run := range h.active {

@@ -8,12 +8,14 @@ import { CopyButton, ErrorMessage, Loading, Time } from "../../components/common
 import { useConfirmation } from "../../components/Confirmation";
 
 const roles = ["owner", "member", "runner", "backup"] as const;
-type Role = (typeof roles)[number];
+export type Role = (typeof roles)[number];
 type Machine = {
   id: string;
   name: string;
   roles: Role[] | null;
   last_seen: string;
+  /** The CI runner the machine joins as, when it has the runner role. */
+  runner?: string;
   backup_state?: {
     Since: string;
     Light: string;
@@ -26,13 +28,15 @@ type Machine = {
 };
 type Pending = Machine & { code: string };
 type Schedule = { Minutes: number; Daily: string };
-type View = {
+export type MachinesView = {
   schedule: Schedule;
   machines: Machine[];
   pending: Pending[];
   fingerprint: string;
   host: string;
   port: string;
+  /** The Hub's own machine and the runner it runs. */
+  hub: { name: string; runner: string };
 };
 type Change = {
   schedule?: Schedule;
@@ -142,11 +146,11 @@ export function Machines() {
   const { ask, dialog } = useConfirmation();
   const view = useQuery({
     queryKey: ["machines"],
-    queryFn: () => request<View>("/machines"),
+    queryFn: () => request<MachinesView>("/machines"),
     refetchInterval: 3000,
   });
   const save = useMutation({
-    mutationFn: (body: Change) => request<View>("/machines", { method: "POST", body }),
+    mutationFn: (body: Change) => request<MachinesView>("/machines", { method: "POST", body }),
     onSuccess: async () => {
       await view.refetch();
     },

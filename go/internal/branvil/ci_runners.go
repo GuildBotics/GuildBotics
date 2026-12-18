@@ -646,7 +646,7 @@ type RunnerRow struct {
 	MemberRunPreparation *ci.PreparationState `json:"member_run_preparation"`
 	Connection           string               `json:"connection"`
 	LastSeenAt           *string              `json:"last_seen_at"`
-	RunningJobs          int                  `json:"running_jobs"`
+	Running              []RunningJob         `json:"running"`
 	Version              *string              `json:"version"`
 	VersionMatches       *bool                `json:"version_matches"`
 	MaxJobs              *uint32              `json:"max_jobs"`
@@ -676,7 +676,7 @@ func (a *App) RunnerDiagnostics(requiredImages []string) (*RunnerDiagnostics, er
 	reports := a.ci.reports()
 	type state struct {
 		members                     []Member
-		running                     map[string]int
+		running                     map[string][]RunningJob
 		queued, inProgress, waiting int
 		waits                       map[string]ResourceWait
 	}
@@ -757,14 +757,14 @@ func (a *App) RunnerDiagnostics(requiredImages []string) (*RunnerDiagnostics, er
 	for _, m := range members {
 		key := fold(m.Name)
 		seen, ok := reports[key]
-		row := RunnerRow{Name: m.Name, Connection: "never_seen", RunningJobs: s.running[key],
+		row := RunnerRow{Name: m.Name, Connection: "never_seen", Running: append([]RunningJob{}, s.running[key]...),
 			MemberRunsEnabled: settings.MemberRunsEnabled(m.Name)}
 		row.Limits, row.LimitsSource = settings.RunnerLimits(m.Name)
 		ciEnabled := settings.CIEnabled(m.Name)
 		switch {
 		case ciEnabled:
 			row.CIState = "enabled"
-		case row.RunningJobs == 0:
+		case len(row.Running) == 0:
 			row.CIState = "disabled"
 		default:
 			row.CIState = "draining"

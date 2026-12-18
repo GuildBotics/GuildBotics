@@ -14,6 +14,7 @@ import { useDebouncedValue } from "@mantine/hooks";
 import { keepPreviousData, useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { FolderGit2 } from "lucide-react";
 import { useId, useState, type ReactNode } from "react";
+import { useSearchParams } from "react-router";
 import { workspacePath } from "../../../api/client";
 import * as api from "../../api/endpoints";
 import type { CiLimits, CiRunner, CiSettings as Settings } from "../../api/types";
@@ -186,7 +187,9 @@ function Section({
 function RunnerList({ runner }: { runner: Settings["runner"] }) {
   const t = useT();
   const label = useRunnerLabel();
-  const [editing, setEditing] = useState<string | null>(null);
+  // The machine status page opens a runner's settings with ?runner=.
+  const [searchParams] = useSearchParams();
+  const [editing, setEditing] = useState<string | null>(searchParams.get("runner"));
 
   const [saving, setSaving] = useState(false);
   if (editing !== null && !runner.runners.some((row) => row.name === editing)) {
@@ -249,10 +252,10 @@ function RunnerList({ runner }: { runner: Settings["runner"] }) {
                   <Text size="xs" className="setting-row-summary" c="dimmed">
                     {row.connection === "online" && row.max_jobs !== null
                       ? t("ci.settings.capacity", {
-                          running: row.running_jobs,
+                          running: row.running.length,
                           max: row.max_jobs,
                         })
-                      : t("ci.settings.active", { running: row.running_jobs })}
+                      : t("ci.settings.active", { running: row.running.length })}
                   </Text>
                   <Group gap={4} wrap="nowrap" className="ci-runner-row-state">
                     <StateBadge tone={CONNECTION_TONE[row.connection]}>
