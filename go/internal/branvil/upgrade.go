@@ -147,30 +147,6 @@ type configEdit struct {
 	text, edited []byte
 }
 
-// UpgradeRunnerLimits validates before replacing the machine configuration.
-func UpgradeRunnerLimits(dir string, cpus uint8, memory uint32) error {
-	path := Layout(dir).ConfigFile()
-	text, _, err := base.ReadIfPresent(path)
-	if err != nil {
-		return err
-	}
-	edited, err := cifile.SplitRunnerLimits(text, cpus, memory)
-	if err != nil {
-		return err
-	}
-	if bytes.Equal(text, edited) {
-		return nil
-	}
-	check, err := cifile.RemoveSetting(edited, []string{"storage"}, "cache_size_mib")
-	if err != nil {
-		return err
-	}
-	if _, err := ParseConfigText(check); err != nil {
-		return err
-	}
-	return base.AtomicWriteMode(path, edited, 0o600)
-}
-
 // upgradedConfig reads the configuration and refuses one this build could
 // not start with once the setting is gone.
 func upgradedConfig(layout Layout) (configEdit, error) {
