@@ -225,6 +225,17 @@ type Metrics struct {
 	DiskWriteBytes uint64
 }
 
+// CPUMs is cumulative vCPU time in milliseconds.
+func (m Metrics) CPUMs() uint64 { return m.VCPUTimeNs / 1_000_000 }
+
+// GuestMiB rounds guest-reported usage up to whole MiB.
+func (m Metrics) GuestMiB() *uint64 {
+	if !m.GuestReports || m.GuestBytes == 0 {
+		return nil
+	}
+	return new(1 + (m.GuestBytes-1)/(1<<20))
+}
+
 // Metrics samples the microVM's memory.
 func (m *Machine) Metrics(ctx context.Context) (Metrics, error) {
 	sample, err := m.sandbox.Metrics(ctx)

@@ -351,6 +351,7 @@ func TestAClaimedRunRunsTheOfferedPlanAndReturnsItsFiles(t *testing.T) {
 	w := NewWorker(WorkerOptions{Root: root, VMHome: vmHome, Unavailable: errors.New("no runtime"), Log: discardLog(),
 		Guest: envtest.Guest(func(ctx context.Context, entry environment.Entry) (wire.CommandReplyJson, error) {
 			booted = entry
+			entry.Usage.CPUMs = new(uint64(42))
 			session := entry.Boot.Mounts[0].Host
 			if err := os.WriteFile(filepath.Join(session, "later.jsonl"), []byte("later"), 0o644); err != nil {
 				return wire.CommandReplyJson{}, err
@@ -370,6 +371,9 @@ func TestAClaimedRunRunsTheOfferedPlanAndReturnsItsFiles(t *testing.T) {
 	}
 	if result.control.Kind != memberrun.ControlFinish || result.control.Finish.Reply.Failure != nil {
 		t.Fatalf("finished with %+v", result.control)
+	}
+	if usage := result.control.Finish.Usage; usage == nil || usage.CPUMs == nil || *usage.CPUMs != 42 {
+		t.Fatalf("usage %+v", usage)
 	}
 	var reply wire.CommandReplyJson
 	if err := wire.Read(result.control.Finish.Reply.Reply, &reply); err != nil || reply.TextOutput != "done" {

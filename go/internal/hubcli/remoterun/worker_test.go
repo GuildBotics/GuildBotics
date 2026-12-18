@@ -317,7 +317,7 @@ func TestStoppingOrTimingOutReturnsSessionFilesBeforeAcknowledgingAndCleaningUp(
 				`"message":"timed out","cli_agent_result":{"error_category":"timeout"}}}`), &reply); err != nil {
 				t.Error(err)
 			}
-			if err := files.SendResult([][2]string{{generated, filepath.Join(files.Returned, "8")}}, reply, failed, "en",
+			if err := files.SendResult([][2]string{{generated, filepath.Join(files.Returned, "8")}}, reply, failed, nil, "en",
 				pair.Runner, acknowledged, ctx.Done()); err != nil {
 				t.Error(err)
 			}

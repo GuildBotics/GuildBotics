@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"guildbotics/go/internal/base/sampling"
 	"guildbotics/go/internal/runner/ci"
 	"guildbotics/go/internal/runner/host"
 	"guildbotics/go/internal/vm"
@@ -99,7 +100,7 @@ func hostProcess(machine *vm.Machine) host.Process {
 
 // processOf is the host usage a metrics sample shows.
 func processOf(sample vm.Metrics) host.Process {
-	process := host.Process{CPUMs: new(sample.VCPUTimeNs / 1_000_000), WriteBytes: new(sample.DiskWriteBytes)}
+	process := host.Process{CPUMs: new(sample.CPUMs()), WriteBytes: new(sample.DiskWriteBytes)}
 	if sample.HostResidentBytes != nil {
 		process.RSSKiB = new(divCeil(*sample.HostResidentBytes, 1024))
 	}
@@ -130,7 +131,7 @@ func (m *Microsandbox) helper(ctx context.Context, job *JobRun, what string, quo
 	defer machine.Close()
 	sample := func() host.Process { return hostProcess(machine) }
 	meter := host.StartMeter()
-	err = host.Observe(func() error {
+	err = sampling.Observe(func() error {
 		done := make(chan error, 1)
 		go func() {
 			code, stderr, err := machine.Run(ctx, []string{"/bin/sh", "-c", script})
@@ -203,7 +204,7 @@ func (m *Microsandbox) runJob(ctx context.Context, job *JobRun, disk diskMount, 
 	sample := func() sampled {
 		return sampled{hostProcess(machine), ram != nil && ram.exitCode() != nil}
 	}
-	outcome := host.Observe(func() Outcome {
+	outcome := sampling.Observe(func() Outcome {
 		return settleCommands(ctx,
 			func(ctx context.Context) Outcome { return streamJob(ctx, machine, job, ram, log, started) },
 			func(ctx context.Context) bool {
@@ -219,7 +220,7 @@ func (m *Microsandbox) runJob(ctx context.Context, job *JobRun, disk diskMount, 
 	last := sample()
 	meter.Sample(last.process, last.collecting)
 	if kib := meter.Finish(&job.Resources); kib != nil {
-		job.PeakMemoryMiB = maxKnown(job.PeakMemoryMiB, new(divCeil(*kib, 1024)))
+		job.PeakMemoryMiB = sampling.MaxKnown(job.PeakMemoryMiB, new(divCeil(*kib, 1024)))
 	}
 	sampleGuest(machine, job)
 	if runtime.GOOS == "windows" {
@@ -305,11 +306,9 @@ func sampleGuest(machine *vm.Machine, job *JobRun) {
 		return
 	}
 	if sample.HostResidentBytes != nil {
-		job.PeakMemoryMiB = maxKnown(job.PeakMemoryMiB, new(divCeil(*sample.HostResidentBytes, 1<<20)))
+		job.PeakMemoryMiB = sampling.MaxKnown(job.PeakMemoryMiB, new(divCeil(*sample.HostResidentBytes, 1<<20)))
 	}
-	if sample.GuestReports && sample.GuestBytes > 0 {
-		job.Resources.GuestPeakMemoryMiB = maxKnown(job.Resources.GuestPeakMemoryMiB, new(divCeil(sample.GuestBytes, 1<<20)))
-	}
+	job.Resources.GuestPeakMemoryMiB = sampling.MaxKnown(job.Resources.GuestPeakMemoryMiB, sample.GuestMiB())
 }
 
 // streamJob runs the job's script in machine, its output to log, sampling
@@ -361,7 +360,7 @@ func relayJob(ctx context.Context, stream jobStream, sample func(), log chan<- [
 			}
 		}
 	})
-	memory := time.NewTicker(host.Interval)
+	memory := time.NewTicker(sampling.Interval)
 	defer memory.Stop()
 	var started time.Time
 	for {

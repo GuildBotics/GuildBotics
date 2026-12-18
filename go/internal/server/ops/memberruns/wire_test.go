@@ -140,7 +140,7 @@ func TestTheHubRelaysProcessesAndCheckpointsUntilTheRunnersResultSettles(t *test
 	if reply := <-settledWith; reply.TextOutput != "done" {
 		t.Fatalf("settled %+v", reply)
 	}
-	if reply, _, err := finishResult(lease, log, packet); err != nil || reply.Failure != nil {
+	if finished, _, err := finishResult(lease, log, packet); err != nil || finished.Reply.Failure != nil {
 		t.Fatalf("the result is not the runner's: %v", err)
 	}
 	jobs.Close()

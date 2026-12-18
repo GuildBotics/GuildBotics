@@ -6,6 +6,7 @@ import (
 	"log/slog"
 
 	"guildbotics/go/internal/base"
+	"guildbotics/go/internal/base/sampling"
 	"guildbotics/go/internal/vm"
 	"guildbotics/go/internal/wire"
 )
@@ -66,6 +67,7 @@ type Command struct {
 // Session is a command's host windows and non-secret data, owned until its
 // microVM stops.
 type Session struct {
+	Resources *sampling.Resources
 	// CloneSlot holds clones that outlive this session.
 	CloneSlot string
 	// Processes are the host's processes the microVM runs for the member
@@ -96,6 +98,7 @@ type Window struct {
 
 // Entry is the guest entry to run: the microVM it runs in, and the process.
 type Entry struct {
+	Usage    *sampling.Usage
 	ReadOnly bool
 	Boot     vm.Boot
 	Process  vm.Process
@@ -162,7 +165,13 @@ func Run(ctx context.Context, guest Guest, host Host, c Command, s Session, warn
 	if err != nil {
 		return wire.CommandReplyJson{}, err
 	}
+	var usage *sampling.Usage
+	if s.Resources != nil {
+		s.Resources.CPUs, s.Resources.MemoryMiB = resources.CPUs, resources.MemoryMiB
+		usage = &s.Resources.Usage
+	}
 	return guest.Run(ctx, Entry{
+		Usage:    usage,
 		ReadOnly: c.Access.ReadOnly,
 		Boot: vm.Boot{
 			Snapshot: device.Snapshot, MemoryMiB: resources.MemoryMiB, CPUs: resources.CPUs,

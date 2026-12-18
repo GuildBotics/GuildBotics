@@ -21,6 +21,7 @@ import (
 	textlanguage "golang.org/x/text/language"
 
 	"guildbotics/go/internal/base"
+	"guildbotics/go/internal/base/sampling"
 	"guildbotics/go/internal/config"
 	"guildbotics/go/internal/environment"
 	"guildbotics/go/internal/environment/host"
@@ -100,6 +101,7 @@ type Ran struct {
 // Started is a run whose member, file and working directory are settled,
 // ready to run.
 type Started struct {
+	resources     *sampling.Resources
 	inputAccepted func()
 	runner        *Runner
 	setting       Setting
@@ -328,7 +330,9 @@ func (s *Started) Run(ctx context.Context) (Ran, *Refusal) {
 	if boundary == nil {
 		boundary = new(execution.Boundary)
 	}
+	s.resources = new(sampling.Resources)
 	err := boundary.Run(ctx, execution.Admission{
+		Resources: s.resources,
 		Workspace: s.setting.Workspace, Identity: s.setting.IdentityRoot, Command: c.Name, Record: s.record,
 		Redactor: s.mask, Key: workKey(c),
 		Now: s.setting.now, Log: s.setting.Log,
@@ -656,6 +660,23 @@ func (s *Started) run(ctx context.Context) (wire.CommandReplyJson, error) {
 	}
 	defer closeSession()
 	session.Inputs = s.inputs
+	if s.resources != nil {
+		session.Resources = s.resources
+		s.resources.Runner = HubRunner
+		if placed != nil {
+			s.resources.Runner = placed.Runner
+		}
+		defer func() {
+			res := s.resources
+			if res.CPUs == 0 {
+				return
+			}
+			if peak := res.GuestPeakMemoryMiB; peak != nil && (*peak == 0 || *peak > uint64(res.MemoryMiB)) {
+				res.GuestPeakMemoryMiB = nil
+			}
+			s.trace.Person(c.PersonID).Command(s.label).Announced(nil).Event("command.resources", map[string]any{"resources": *res})
+		}()
+	}
 	if r.HostLocale != nil {
 		c.Language, c.TimeZone = r.HostLocale(ctx)
 	}
