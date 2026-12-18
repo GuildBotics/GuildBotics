@@ -801,8 +801,9 @@ async def test_the_files_the_host_lends_a_turn_are_there_when_it_starts(
     assert (lent / "auth.json").read_text(encoding="utf-8") == '{"stand_in": true}'
     assert (lent / "stand-in.json").stat().st_mode & 0o777 == 0o600
     (bundle,) = lent.glob("guildbotics-ca-*.pem")
-    system = Path("/etc/ssl/certs/ca-certificates.crt").read_text(encoding="utf-8")
-    assert bundle.read_text(encoding="utf-8") == f"{system}\ngateway authority\n"
+    assert (
+        bundle.read_text(encoding="utf-8") == "system authority\n\ngateway authority\n"
+    )
 
 
 @pytest.mark.asyncio
