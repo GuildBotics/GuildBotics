@@ -882,7 +882,11 @@ func (a *App) notifyUpstreamMerge(ctx context.Context, repo *Repo, number uint64
 		if err != nil || view.Landing.Next != "owner_merge_host" || view.HeadSHA != input.Head || view.Landing.NotifiedAt != nil {
 			return err
 		}
-		message := fmt.Sprintf("%s (%s !%d) is ready to merge on GitHub.\n%s\n%s", p.Title, repo.Path, number, view.URL, *x.URL)
+		lang, err := a.Layout.ownerLanguage()
+		if err != nil {
+			return err
+		}
+		message := base.T(base.Language(lang.Language), "integrations.branvil.api.merge_ready", "number", strconv.FormatUint(number, 10), "repo", repo.Path, "title", p.Title) + "\n" + view.URL + "\n" + *x.URL
 		sent, err := a.SendWebhook(ctx, message)
 		if err != nil {
 			*notify = false

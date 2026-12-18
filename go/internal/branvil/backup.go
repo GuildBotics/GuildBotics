@@ -153,6 +153,13 @@ func (a *App) copyBackup(ctx context.Context, dest string, withoutCI bool, m *ba
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
+	if lang, err := a.Layout.ownerLanguage(); err != nil {
+		return err
+	} else if lang.Language != "" {
+		if err := base.AtomicWrite(Layout(dest).path(languageFile), []byte(lang.Language)); err != nil {
+			return err
+		}
+	}
 	for _, dir := range backupDirs(withoutCI) {
 		if err := copyBackupTree(filepath.Join(string(a.Layout), dir), filepath.Join(dest, dir)); err != nil {
 			return err
@@ -411,7 +418,7 @@ func restoreFiles(root *os.Root, stage string, m *backupManifest) (map[string]st
 		seen[f.Path] = true
 		var dst string
 		switch {
-		case f.Path == db || f.Path == "config.toml":
+		case f.Path == db || f.Path == "config.toml" || f.Path == languageFile:
 			dst = filepath.Join(stage, f.Path)
 		case strings.HasPrefix(f.Path, "repos/") && strings.Count(f.Path, "/") == 1 && strings.HasSuffix(f.Path, ".bundle"):
 			dst = filepath.Join(stage, "bundles", filepath.Base(f.Path))

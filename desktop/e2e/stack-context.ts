@@ -42,12 +42,12 @@ export function readStackContext(stackName: string): StackContext {
  * wrote to its owner token file (`guildbotics/app_api/auth.py`), read where
  * `start-stack.mjs` reads it.
  */
-export function ownerApi(ctx: StackContext, path: string, init: RequestInit = {}) {
+function ownerRequest(ctx: StackContext, path: string, init: RequestInit) {
   const token = readFileSync(
     join(ctx.homeDir, ".guildbotics", "data", "server", String(ctx.backendPort), "owner.token"),
     "utf-8",
   ).trim();
-  return fetch(`http://${ctx.host}:${ctx.backendPort}/-/guildbotics/api${path}`, {
+  return fetch(`http://${ctx.host}:${ctx.backendPort}${path}`, {
     ...init,
     headers: {
       Authorization: `Bearer ${token}`,
@@ -55,6 +55,10 @@ export function ownerApi(ctx: StackContext, path: string, init: RequestInit = {}
       ...init.headers,
     },
   });
+}
+
+export function ownerApi(ctx: StackContext, path: string, init: RequestInit = {}) {
+  return ownerRequest(ctx, `/-/guildbotics/api${path}`, init);
 }
 
 /**
@@ -77,8 +81,18 @@ export async function enter(page: Page, ctx: StackContext): Promise<void> {
  * its own, from the stack its project is named after (`playwright.config.ts`).
  */
 export const test = base.extend({
-  page: async ({ page }, use, testInfo) => {
-    await enter(page, readStackContext(testInfo.project.name));
+  page: async ({ page, locale }, use, testInfo) => {
+    const ctx = readStackContext(testInfo.project.name);
+    // Configured journeys share a Hub whose saved language takes precedence over the browser.
+    if (ctx.stackName === "configured") {
+      const language = locale?.startsWith("ja") ? "ja" : "en";
+      const response = await ownerRequest(ctx, "/api/v1/admin/language", {
+        method: "PUT",
+        body: JSON.stringify({ language, initialize: false }),
+      });
+      if (!response.ok) throw new Error(`owner language: status ${response.status}`);
+    }
+    await enter(page, ctx);
     await use(page);
   },
 });

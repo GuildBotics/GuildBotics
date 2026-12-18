@@ -1,3 +1,4 @@
+import i18n, { loadOwnerLanguage, setAppLanguage } from "./i18n";
 import { useHubStatus, HubStatusBand, HubUpdateNotice } from "./HubStatus";
 import { RunFiles } from "./commands/RunFiles";
 import { usePageTitle } from "./usePageTitle";
@@ -203,6 +204,26 @@ export function App() {
   });
   const configured = Boolean(config.data?.project_file_exists);
   const hosted = config.data?.branvil_available !== false;
+  useEffect(() => {
+    if (!hosted) return;
+    let active = true;
+    const cancel = () => {
+      active = false;
+    };
+    i18n.on("languageChanged", cancel);
+    void loadOwnerLanguage().then(
+      (language) => {
+        if (active && language) void setAppLanguage(language);
+      },
+      () => {
+        // Keep the browser preference when the Hub is unavailable.
+      },
+    );
+    return () => {
+      cancel();
+      i18n.off("languageChanged", cancel);
+    };
+  }, [hosted]);
   const current = useCurrentWorkspace(workspace, config.data?.workspace_name, hosted);
   const page =
     (workspace ? pathname.replace(/^\/workspaces\/[^/]+/, "") : pathname).replace(/\/+$/, "") ||

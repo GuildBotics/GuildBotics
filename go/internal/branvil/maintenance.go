@@ -205,6 +205,9 @@ func Check(dataDir string, out io.Writer) error {
 	if _, err := LoadConfig("", dataDir); err != nil {
 		return err
 	}
+	if _, err := Layout(dataDir).ownerLanguage(); err != nil {
+		return err
+	}
 	fmt.Fprintln(out, "configuration: ok")
 	problems, err := read(s, indexProblems)
 	if err != nil {
