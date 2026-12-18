@@ -379,7 +379,10 @@ export const en = {
   "merge.title": "Merge",
   "merge.approvals": "Approvals: {{count}} / {{required}}",
   "merge.expected": "Merges exactly head / base:",
-  "merge.submit": "Merge (fast-forward)",
+  "merge.submit": "Merge",
+  "merge.squash": "Squash and merge",
+  "merge.methods":
+    "Merge keeps the head's commits, with a merge commit when the base has moved. Squash and merge adds the same changes to the base as one commit.",
   "merge.merging": "Merging…",
   "merge.done": "Merged.",
   "merge.auto":

@@ -380,7 +380,10 @@ export const ja: Record<MessageKey, string> = {
   "merge.title": "マージ",
   "merge.approvals": "承認：{{count}} / {{required}}",
   "merge.expected": "マージ対象（head / base）：",
-  "merge.submit": "マージ（fast-forward）",
+  "merge.submit": "マージ",
+  "merge.squash": "squash してマージ",
+  "merge.methods":
+    "マージは head のコミットをそのまま残し、base が進んでいればマージコミットを作ります。squash してマージは、同じ変更を 1 つのコミットにまとめて base に加えます。",
   "merge.merging": "マージ中…",
   "merge.done": "マージしました。",
   "merge.auto":

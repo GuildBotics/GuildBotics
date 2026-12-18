@@ -173,23 +173,22 @@ func errNoMergeBase() *AppError {
 	return newError(http.StatusUnprocessableEntity, noMergeBase, base.T("en", "integrations.branvil.api.no_merge_base"))
 }
 
-// diffRange compares the head to the common ancestor, or to the recorded base after merge.
+// diffRange compares the head to its common ancestor with the base: the
+// base's tip until the merge, then the base it merged into, so a merged
+// pull request does not show it undoing what the base had gained.
 func (a *App) diffRange(ctx context.Context, repo *Repo, p *Pull, tips map[string]string) (string, error) {
 	base, head := baseOf(p, tips), headOf(p, tips)
 	if base == "" || head == "" {
 		return "", nil
 	}
-	if !p.Merged {
-		ancestor, err := a.git.mergeBase(ctx, a.Layout.RepoDir(repo.Path), base, head)
-		if err != nil {
-			return "", err
-		}
-		if ancestor == "" {
-			return "", errNoMergeBase()
-		}
-		base = ancestor
+	ancestor, err := a.git.mergeBase(ctx, a.Layout.RepoDir(repo.Path), base, head)
+	if err != nil {
+		return "", err
 	}
-	return base + ".." + head, nil
+	if ancestor == "" {
+		return "", errNoMergeBase()
+	}
+	return ancestor + ".." + head, nil
 }
 
 func (a *App) pullView(ctx context.Context, repo *Repo, p *Pull, tips map[string]string) (*PullView, error) {

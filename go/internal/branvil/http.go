@@ -521,7 +521,7 @@ func (a *App) routes() []Route {
 			if err := r.caller.requireOwner(); err != nil {
 				return nil, err
 			}
-			input, err := decode[mergeInput](r)
+			input, err := decode[mergeRequest](r)
 			if err != nil {
 				return nil, err
 			}

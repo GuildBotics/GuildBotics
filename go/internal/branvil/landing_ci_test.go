@@ -57,9 +57,13 @@ func TestApprovalsAndChecksAreReportedByTheSharedConditionFunction(t *testing.T)
 		} else if !branviltest.Same(blocker.At("jobs"), `["test"]`) {
 			t.Errorf("head_checks blocker %v", blocker)
 		}
-		body := w.Want(http.StatusConflict, "POST", landPath(w, 1)+"/merge", w.Owner, mergeInputFor(w.OK(landPath(w, 1), w.Owner)))
-		if !strings.Contains(body.S("error", "message"), c.code) {
-			t.Errorf("merge with %s: %v", c.code, body)
+		for _, method := range []string{"merge", "squash"} {
+			input := mergeInputFor(w.OK(landPath(w, 1), w.Owner))
+			input["method"] = method
+			body := w.Want(http.StatusConflict, "POST", landPath(w, 1)+"/merge", w.Owner, input)
+			if !strings.Contains(body.S("error", "message"), c.code) {
+				t.Errorf("%s with %s: %v", method, c.code, body)
+			}
 		}
 	}
 }

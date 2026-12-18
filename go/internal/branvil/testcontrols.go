@@ -87,7 +87,7 @@ func (a *App) FixtureMerge(ctx context.Context, repo string, number uint64, head
 	if err != nil {
 		return err
 	}
-	_, err = a.mergePull(ctx, repository.ID, number, mergeInput{Head: head, Base: base}, false)
+	_, err = a.mergePull(ctx, repository.ID, number, mergeRequest{mergeInput: mergeInput{Head: head, Base: base}}, false)
 	return err
 }
 

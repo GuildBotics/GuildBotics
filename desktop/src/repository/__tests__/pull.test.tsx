@@ -1732,7 +1732,7 @@ describe("pull request review", () => {
     },
   );
 
-  it("merges with the expected head and base and shows the refusal", async () => {
+  it("merges or squashes with the expected head and base and shows the refusal", async () => {
     const fake = fakeApi(
       pullRoutes({
         [`GET ${P}/checks`]: json(200, CHECKS),
@@ -1741,7 +1741,7 @@ describe("pull request review", () => {
     );
     const user = userEvent.setup();
     renderApp("/workspaces/acme/repos/demo/pulls/3");
-    const merge = await screen.findByRole("button", { name: "Merge (fast-forward)" });
+    const merge = await screen.findByRole("button", { name: "Merge" });
     await waitFor(() => expect(merge).toBeEnabled());
     await user.click(merge);
 
@@ -1751,6 +1751,15 @@ describe("pull request review", () => {
     expect(fake.calls("POST", `${P}/merge`)[0]?.body).toEqual({
       expected_head: HEAD,
       expected_base: BASE,
+      method: "merge",
+    });
+
+    await user.click(screen.getByRole("button", { name: "Squash and merge" }));
+    await waitFor(() => expect(fake.calls("POST", `${P}/merge`)).toHaveLength(2));
+    expect(fake.calls("POST", `${P}/merge`)[1]?.body).toEqual({
+      expected_head: HEAD,
+      expected_base: BASE,
+      method: "squash",
     });
   });
 
@@ -1837,7 +1846,7 @@ describe("pull request review", () => {
   );
 
   for (const upstream of [false, true]) {
-    const action = upstream ? "Publish to GitHub" : "Merge (fast-forward)";
+    const action = upstream ? "Publish to GitHub" : "Merge";
     const repository = {
       ...UPSTREAM_REPOSITORY,
       upstream: upstream ? UPSTREAM_REPOSITORY.upstream : null,
@@ -1919,6 +1928,11 @@ describe("pull request review", () => {
         const button = screen.getByRole("button", { name: action });
         expect(button).toBeDisabled();
         await user.click(button);
+        if (!upstream) {
+          const squash = screen.getByRole("button", { name: "Squash and merge" });
+          expect(squash).toBeDisabled();
+          await user.click(squash);
+        }
         expect(fake.calls("POST", `${P}/${upstream ? "publish" : "merge"}`)).toHaveLength(0);
       },
     );
@@ -2078,7 +2092,7 @@ describe("pull request review", () => {
     const preview = await screen.findByRole("figure", { name: "What will be posted" });
     expect(within(preview).getByText(/Closes #7/)).toBeInTheDocument();
     expect(within(preview).getByText("Posted on GitHub as aiko-bot.")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Merge (fast-forward)" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Merge" })).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "GitHub octo/demo#42" })).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Publish to GitHub" }));
     await waitFor(() => expect(fake.calls("POST", `${P}/publish`)).toHaveLength(1));

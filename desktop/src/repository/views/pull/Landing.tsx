@@ -5,10 +5,11 @@ import { PullStateBadge } from "./PullStateBadge";
 import { Button, Card, Group, Stack, Text, Textarea, TextInput } from "@mantine/core";
 import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { CloudUpload, GitMerge, Users } from "lucide-react";
+import { CloudUpload, GitCommitVertical, GitMerge, Users } from "lucide-react";
 import { isApiError } from "../../../api/client";
 import * as api from "../../api/endpoints";
 import type {
+  MergeMethod,
   Published,
   PublicPullText,
   PublishPreview,
@@ -43,7 +44,8 @@ export function MergeCard({ pull, repo }: { pull: PullRequest; repo: Repository 
   const blocked = pull.landing?.next !== "owner_merge";
   const client = useQueryClient();
   const merge = useMutation({
-    mutationFn: () => api.pulls.merge(pull.repository, pull.number, pull.head_sha, pull.base_sha),
+    mutationFn: (method: MergeMethod) =>
+      api.pulls.merge(pull.repository, pull.number, pull.head_sha, pull.base_sha, method),
     onSuccess: (p) => client.setQueryData(keys.pull(pull.repository, pull.number), p),
     onSettled: () => {
       void client.invalidateQueries({ queryKey: keys.repo(pull.repository) });
@@ -76,15 +78,27 @@ export function MergeCard({ pull, repo }: { pull: PullRequest; repo: Repository 
             {t("merge.auto")}
           </Text>
         )}
+        <Text size="sm" c="dimmed">
+          {t("merge.methods")}
+        </Text>
         <Group justify="flex-end">
-          <Button
-            variant="filled"
-            leftSection={<GitMerge size={16} />}
-            disabled={merge.isPending || pull.draft || !pull.head_sha || !pull.base_sha || blocked}
-            onClick={() => merge.mutate()}
-          >
-            {merge.isPending ? t("merge.merging") : t("merge.submit")}
-          </Button>
+          {(["squash", "merge"] as const).map((method) => (
+            <Button
+              key={method}
+              variant={method === "merge" ? "filled" : "default"}
+              leftSection={
+                method === "merge" ? <GitMerge size={16} /> : <GitCommitVertical size={16} />
+              }
+              disabled={
+                merge.isPending || pull.draft || !pull.head_sha || !pull.base_sha || blocked
+              }
+              onClick={() => merge.mutate(method)}
+            >
+              {merge.isPending && merge.variables === method
+                ? t("merge.merging")
+                : t(method === "merge" ? "merge.submit" : "merge.squash")}
+            </Button>
+          ))}
         </Group>
       </Stack>
     </Card>

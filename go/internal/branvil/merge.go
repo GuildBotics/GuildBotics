@@ -14,6 +14,19 @@ type mergeInput struct {
 	Base string `json:"expected_base"`
 }
 
+// mergeRequest is a merge of the expected revisions by one method: "merge"
+// (the default) fast-forwards the base, or makes a merge commit when the
+// head does not contain it; "squash" puts one new commit on the base.
+type mergeRequest struct {
+	mergeInput `json:",inline"`
+	Method     string `json:"method,omitzero"`
+}
+
+const (
+	mergeMethodMerge  = "merge"
+	mergeMethodSquash = "squash"
+)
+
 type mergeChecks struct {
 	Source         string       `json:"source"`
 	RequiredChecks string       `json:"required_checks"`
@@ -38,7 +51,12 @@ type journalOp struct {
 	Checks *mergeChecks `json:"checks,omitzero"`
 }
 
-func (a *App) mergePull(ctx context.Context, id string, number uint64, input mergeInput, auto bool) (*PullView, error) {
+func (a *App) mergePull(ctx context.Context, id string, number uint64, input mergeRequest, auto bool) (*PullView, error) {
+	switch input.Method {
+	case "", mergeMethodMerge, mergeMethodSquash:
+	default:
+		return nil, errInvalid("The merge method must be %s or %s.", mergeMethodMerge, mergeMethodSquash)
+	}
 	var merged *Pull
 	var repo *Repo
 	err := a.Locked(ctx, id, func(ctx context.Context) (err error) {
@@ -61,7 +79,7 @@ func (a *App) mergePull(ctx context.Context, id string, number uint64, input mer
 	return a.currentView(ctx, repo, merged)
 }
 
-func (a *App) mergeLocked(ctx context.Context, repo *Repo, number uint64, input mergeInput, auto bool) (*Pull, error) {
+func (a *App) mergeLocked(ctx context.Context, repo *Repo, number uint64, input mergeRequest, auto bool) (*Pull, error) {
 	if err := writable(repo); err != nil {
 		return nil, err
 	}
@@ -115,7 +133,12 @@ func (a *App) mergeLocked(ctx context.Context, repo *Repo, number uint64, input 
 		return nil, errConflictCode("not_mergeable", "%s", strings.Join(blockers, "; "))
 	}
 	dir := a.Layout.RepoDir(repo.Path)
-	sha, err := a.git.mergeCommit(ctx, dir, base, head, view.tree, fmt.Sprintf("Merge !%d: %s", number, p.Title))
+	var sha string
+	if input.Method == mergeMethodSquash {
+		sha, err = a.git.squashCommit(ctx, dir, base, head, view.tree, squashMessage(p))
+	} else {
+		sha, err = a.git.mergeCommit(ctx, dir, base, head, view.tree, fmt.Sprintf("Merge !%d: %s", number, p.Title))
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -172,16 +195,76 @@ func (g *Git) mergeCommit(ctx context.Context, dir, base, head, tree, message st
 	if out.Status != 1 {
 		return "", errInternal("Git could not compare the merge parents")
 	}
-	env := []string{"GIT_AUTHOR_NAME=GuildBotics", "GIT_AUTHOR_EMAIL=guildbotics@localhost",
-		"GIT_COMMITTER_NAME=GuildBotics", "GIT_COMMITTER_EMAIL=guildbotics@localhost"}
-	out, err = g.runEnv(ctx, dir, env, "commit-tree", tree, "-p", base, "-p", head, "-m", message)
+	author := []string{"GIT_AUTHOR_NAME=GuildBotics", "GIT_AUTHOR_EMAIL=guildbotics@localhost"}
+	return g.commitTree(ctx, dir, author, tree, message, base, head)
+}
+
+// squashCommit is one commit on base with tree, the result of merging head
+// into it. Its author is the author of the first commit head adds, and the
+// other authors of those commits are its co-authors.
+func (g *Git) squashCommit(ctx context.Context, dir, base, head, tree, message string) (string, error) {
+	log, err := g.runOK(ctx, dir, "log", "--reverse", "--format=%an%x00%ae", base+".."+head, "--")
+	if err != nil {
+		return "", err
+	}
+	var author, coAuthors []string
+	seen := map[string]bool{}
+	for line := range strings.Lines(log) {
+		name, email, _ := strings.Cut(strings.TrimSuffix(line, "\n"), "\x00")
+		if seen[strings.ToLower(email)] {
+			continue
+		}
+		seen[strings.ToLower(email)] = true
+		if author == nil {
+			author = []string{"GIT_AUTHOR_NAME=" + name, "GIT_AUTHOR_EMAIL=" + email}
+		} else {
+			coAuthors = append(coAuthors, fmt.Sprintf("Co-authored-by: %s <%s>", name, email))
+		}
+	}
+	if len(coAuthors) > 0 {
+		message += "\n\n" + strings.Join(coAuthors, "\n")
+	}
+	return g.commitTree(ctx, dir, author, tree, message, base)
+}
+
+// commitTree writes a commit of tree on parents by author, committed by
+// GuildBotics. The message goes on standard input, as a pull request body
+// can be longer than Linux allows a single argument.
+func (g *Git) commitTree(ctx context.Context, dir string, author []string, tree, message string, parents ...string) (string, error) {
+	args := []string{"commit-tree", tree}
+	for _, parent := range parents {
+		args = append(args, "-p", parent)
+	}
+	env := append(author, "GIT_COMMITTER_NAME=GuildBotics", "GIT_COMMITTER_EMAIL=guildbotics@localhost")
+	out, err := g.runInput(ctx, dir, env, strings.NewReader(message+"\n"), append(args, "-F", "-")...)
 	if err != nil {
 		return "", err
 	}
 	if !out.ok() {
-		return "", errInternal("Git could not create the merge commit")
+		return "", errInternal(fmt.Sprintf("Git could not create the commit: %s", strings.TrimSpace(out.Stderr)))
 	}
 	return strings.TrimSpace(out.text()), nil
+}
+
+// squashMessage is the pull request's title and number, its body, and the
+// tickets it closes or refers to.
+func squashMessage(p *Pull) string {
+	parts := []string{fmt.Sprintf("%s (!%d)", p.Title, p.Number)}
+	if body := strings.TrimSpace(p.Body); body != "" {
+		parts = append(parts, body)
+	}
+	var links []string
+	for _, l := range p.Tickets {
+		action := "Refs "
+		if l.Closes && l.Local != nil {
+			action = "Closes "
+		}
+		links = append(links, action+l.URL)
+	}
+	if len(links) > 0 {
+		parts = append(parts, strings.Join(links, "\n"))
+	}
+	return strings.Join(parts, "\n\n")
 }
 
 func (a *App) clearJournal(id string) error {
