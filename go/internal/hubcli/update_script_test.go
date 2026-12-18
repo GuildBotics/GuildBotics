@@ -3,6 +3,7 @@
 package hubcli
 
 import (
+	"context"
 	"encoding/json/v2"
 	"fmt"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"guildbotics/go/internal/base/basetest"
 	"guildbotics/go/internal/branvil"
@@ -344,22 +346,83 @@ func TestHubScriptFailedActivationWaitsForAnotherRelease(t *testing.T) {
 	if state.Status != nil || state.Failure == nil || state.Failure.Failure == nil || state.Failure.Failure.SHA != target {
 		t.Fatalf("expected the original activation failure after recovery: %+v", state)
 	}
-	h.git("remote", "rename", "origin", "offline")
-	h.operation("auto-once", true)
-	if status := h.updateState().Status; status == nil || status.Failure == nil || status.Failure.Stage != "preflight" {
-		t.Fatalf("missing fetch failure: %+v", status)
-	}
-	h.git("remote", "rename", "offline", "origin")
-	h.operation("auto-once", true)
-	if state := h.updateState(); state.Status != nil || state.Result != "failed" {
-		t.Fatalf("stale fetch failure: %+v", state)
-	}
 	later := h.commit("later", 10)
 	h.git("push", "origin", "main")
 	h.git("reset", "--hard", "HEAD^")
 	h.releases(later)
 	h.operation("auto-once", true)
 	h.current("later")
+}
+
+func TestHubScriptPreflightFailureIsReportedAfterTheWaitFromStart(t *testing.T) {
+	h := newScriptHub(t)
+	h.operation("install", true)
+	h.remote()
+	h.git("remote", "rename", "origin", "offline")
+	const reason = "preflight: git fetch exited 128"
+	notifications := func() string {
+		raw, err := os.ReadFile(filepath.Join(h.root, "notifications"))
+		if err != nil && !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
+		return string(raw)
+	}
+	// The same failure was recorded long before the Hub stopped.
+	writeFixture(t, filepath.Join(h.state, "auto-update.json"),
+		`{"blockers":{"preflight":{"identity":"git fetch exited 128","key":"preflight-1","since":1}}}`, 0o600)
+	h.operation("auto-once", true)
+	if state := h.updateState(); strings.Contains(notifications(), reason) || state.Status != nil || state.Blockers["preflight"].Key != "preflight-1" {
+		t.Fatalf("reported the failure at start: %+v\n%s", state, notifications())
+	}
+
+	// The loop runs while the active build is the one it was built from.
+	current := h.buildFile("current")
+	built := readHubFixture(t, current)
+	writeFixture(t, current, strings.Replace(built, "# source: "+h.activeSource(), "# source: .", 1), 0o700)
+	h.write("actions", "")
+	env := h.env.With("GUILDBOTICS_HUB_UPDATE_INTERVAL", "1", "GUILDBOTICS_HUB_WAIT_NOTICE", "1")
+	cmd := basetest.Command(t, "guildbotics", env, "server", "hub-auto-update", "--checkout", h.repo)
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cmd.Process.Kill() })
+	deadline, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	poll := time.NewTicker(20 * time.Millisecond)
+	defer poll.Stop()
+	ticks := func() int { return strings.Count(h.read("actions"), "|server|hub-probe|--source") }
+	notified := -1
+	for notified < 0 || ticks() < notified+2 {
+		if notified < 0 && strings.Contains(notifications(), reason) {
+			notified = ticks()
+		}
+		select {
+		case <-deadline.Done():
+			t.Fatalf("loop did not report the lasting failure:\n%s", h.read("actions"))
+		case <-poll.C:
+		}
+	}
+	_ = cmd.Process.Kill()
+	_ = cmd.Wait()
+	actions := h.read("actions")
+	if first := strings.Index(actions, "|server|hub-notify"); first < strings.Index(actions, "|server|hub-probe|--source") {
+		t.Fatalf("the first check after start reported the failure:\n%s", actions)
+	}
+	if got := strings.Count(notifications(), reason); got != 1 {
+		t.Fatalf("notifications: %s", notifications())
+	}
+	if status := h.updateState().Status; status == nil || status.Failure == nil || status.Failure.Stage != "preflight" {
+		t.Fatalf("missing fetch failure: %+v", status)
+	}
+
+	writeFixture(t, current, built, 0o700)
+	h.git("remote", "rename", "offline", "origin")
+	h.publishCandidate("new")
+	h.operation("auto-once", true)
+	h.current("new")
+	if state := h.updateState(); state.Status != nil || len(state.Blockers) != 0 || strings.Count(notifications(), reason) != 1 {
+		t.Fatalf("stale fetch failure: %+v\n%s", state, notifications())
+	}
 }
 
 func TestHubScriptResumesServiceAndDefersSnapshotCleanup(t *testing.T) {
