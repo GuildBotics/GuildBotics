@@ -6,7 +6,6 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
-	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -43,10 +42,7 @@ func TestRestoreReceivedBackupStartsAHubElsewhere(t *testing.T) {
 	join := filepath.Join
 	tmp, err := base.Canonicalize(t.TempDir())
 	must(err)
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	must(err)
-	port := listener.Addr().(*net.TCPAddr).Port
-	must(listener.Close())
+	port := freePort(t)
 	t.Setenv(protocol.PortEnv, strconv.Itoa(port))
 	t.Setenv("LANGUAGE", "en")
 	git, err := exec.LookPath("git")

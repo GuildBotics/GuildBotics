@@ -247,7 +247,10 @@ func TestLeaveClearsMachineKeysAndRunnerCacheOffline(t *testing.T) {
 		t.Fatal(err)
 	}
 	var removed []string
-	m := Machine{Env: Environment{Lookup: func(k string) (string, bool) { v, ok := env.Vars[k]; return v, ok }}, Keychain: func(service, account string) keychain.Item {
+	// The Linux service manager has nothing registered here, so a Mac running
+	// this test leaves its own launchd alone.
+	linux := targetFor("linux/amd64")
+	m := Machine{runnerTarget: &linux, Env: Environment{Lookup: func(k string) (string, bool) { v, ok := env.Vars[k]; return v, ok }}, Keychain: func(service, account string) keychain.Item {
 		return cleanupKeychainItem{remove: func() error { removed = append(removed, service); return nil }}
 	}}
 	if err := Leave(t.Context(), m); err != nil {

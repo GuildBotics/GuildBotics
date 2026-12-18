@@ -3,7 +3,6 @@ package hubcli
 import (
 	"bytes"
 	"io/fs"
-	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -30,16 +29,13 @@ func TestTransferStoppedHub(t *testing.T) {
 		}
 	}
 	join := filepath.Join
-	mac := join(t.TempDir(), "Users", "test", "hub")
-	linux := join(t.TempDir(), "home", "test", "hub")
+	mac := join(realTempDir(t), "Users", "test", "hub")
+	linux := join(realTempDir(t), "home", "test", "hub")
 	source := join(mac, "project")
 	data := join(mac, "data")
 	host := join(data, "code-host")
-	archive := join(t.TempDir(), "transfer")
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	must(err)
-	port := listener.Addr().(*net.TCPAddr).Port
-	must(listener.Close())
+	archive := join(realTempDir(t), "transfer")
+	port := freePort(t)
 	t.Setenv(protocol.PortEnv, strconv.Itoa(port))
 	t.Setenv("LANGUAGE", "en")
 	a, b := &relocationKeys{}, &relocationKeys{}

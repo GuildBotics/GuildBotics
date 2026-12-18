@@ -40,7 +40,7 @@ func TestRelocateCopiedHub(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	machine, host, identity, next := t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir()
+	machine, host, identity, next := realTempDir(t), realTempDir(t), realTempDir(t), realTempDir(t)
 	data := filepath.Join(machine, "data")
 	old := filepath.Join(machine, "gone")
 	before := filepath.Join(old, "workspace")
@@ -50,7 +50,7 @@ func TestRelocateCopiedHub(t *testing.T) {
 	t.Setenv("LANGUAGE", "en")
 	must(workspace.WriteActive(data, before))
 	must(workspace.Register(data, next))
-	second, secondNext := filepath.Join(old, "second"), t.TempDir()
+	second, secondNext := filepath.Join(old, "second"), realTempDir(t)
 	must(workspace.Register(data, second))
 	keys := &relocationKeys{}
 	invoke := func(out *bytes.Buffer, args []string) int {
