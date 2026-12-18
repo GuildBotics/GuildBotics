@@ -154,7 +154,9 @@ def test_guest_entry_instructions_use_the_snapshot_interpreter():
         "guildbotics/templates/commands/functions/handle_ticket.en.md",
         "guildbotics/templates/commands/functions/handle_ticket.ja.md",
     }
-    pattern = re.compile(r"([^\s`\"']+)[`\"']?\s+-m\s+guildbotics\.guest\.entry\b")
+    pattern = re.compile(
+        r"([^\s`\"']+)[`\"']?\s+(?:(-P)\s+)?-m\s+guildbotics\.guest\.entry\b"
+    )
     documented = set()
     for name in tracked_files():
         if name.startswith("tests/") or Path(name).suffix not in {
@@ -167,5 +169,5 @@ def test_guest_entry_instructions_use_the_snapshot_interpreter():
         paths = pattern.findall((ROOT / name).read_text(encoding="utf-8"))
         if paths:
             documented.add(name)
-            assert all(path == interpreter for path in paths), (name, paths)
+            assert all(pair == (interpreter, "-P") for pair in paths), (name, paths)
     assert required <= documented

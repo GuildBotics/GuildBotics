@@ -23,7 +23,12 @@ const (
 var reserved = []string{"/opt/guildbotics", "/run/guildbotics"}
 
 // EntryArgv starts the guest entry.
-var EntryArgv = []string{"/opt/guildbotics/venv/bin/python", "-B", "-m", "guildbotics.guest.entry"}
+var EntryArgv = GuestArgv("guildbotics.guest.entry")
+
+// GuestArgv keeps the working checkout from shadowing the mounted guest package.
+func GuestArgv(module string, args ...string) []string {
+	return append([]string{"/opt/guildbotics/venv/bin/python", "-B", "-P", "-m", module}, args...)
+}
 
 // GuestPath is where the host path is inside a microVM: a POSIX path as it
 // is spelled, a Windows drive's as /c/....
