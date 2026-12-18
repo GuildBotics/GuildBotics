@@ -56,7 +56,7 @@ test("lists the machines and runners and opens a runner's settings from its row"
     table
       .getByRole("row")
       .filter({ has: page.getByText("Hub", { exact: true }) })
-      .getByText("The Hub's runner has not connected yet"),
+      .getByText("The runner has not connected yet"),
   ).toBeVisible();
   const bench = table.getByRole("row").filter({ hasText: "Bench" });
   await expect(bench.getByRole("switch", { name: "CI on Bench" })).toBeVisible();

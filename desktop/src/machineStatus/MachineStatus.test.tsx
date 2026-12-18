@@ -86,6 +86,21 @@ describe("machine status", () => {
             runner: "runner-windows",
           },
           { id: "m2", name: "laptop", roles: ["owner"], last_seen: "2026-12-18T04:00:00Z" },
+          // Restored from a backup: it keeps the role but joins as no runner until resumed.
+          {
+            id: "m3",
+            name: "restored",
+            roles: ["runner"],
+            last_seen: "2026-12-18T04:00:00Z",
+            paused_at: "2026-12-18T04:30:00Z",
+          },
+          {
+            id: "m4",
+            name: "new-box",
+            roles: ["runner"],
+            last_seen: "2026-12-18T04:00:00Z",
+            runner: "runner-new",
+          },
         ],
         pending: [],
         schedule: { Minutes: 15, Daily: "03:00" },
@@ -144,14 +159,14 @@ describe("machine status", () => {
     renderWithProviders(<MachineStatusPage workspace="acme" />, { router: "memory" });
 
     const table = await screen.findByRole("table", { name: "Machine status" });
-    await waitFor(() => expect(within(table).getAllByRole("row")).toHaveLength(4));
-    const [, linux, windows, laptop] = within(table).getAllByRole("row");
+    await waitFor(() => expect(within(table).getAllByRole("row")).toHaveLength(6));
+    const [, linux, windows, laptop, restored, newBox] = within(table).getAllByRole("row");
 
     // The Hub's machine goes by its runner's display name.
     await within(linux).findByText("Linux 2");
     within(linux).getByText("Hub");
     await within(linux).findByText("CPU 2 / 4");
-    within(linux).getByText("CI stopped");
+    within(linux).getByText("Off · up to 3");
     within(linux).getByRole("img", { name: /Aiko/ });
     expect(
       within(linux).getByRole("link", { name: "acme/demo#772 Count OFF kinds as zero" }),
@@ -171,9 +186,12 @@ describe("machine status", () => {
     within(laptop).getByText("laptop");
     within(laptop).getByText("Owner");
     within(laptop).getByText(/Without the runner role/);
+    within(restored).getByText(/Waiting to be resumed/);
+    within(newBox).getByText("The runner has not connected yet");
 
     await userEvent.click(within(linux).getByRole("switch", { name: "Member runs on Linux 2" }));
-    await within(linux).findByText("Off");
+    // Aiko's run placed there still finishes.
+    await within(linux).findByText("Draining · 1 / 1");
     expect(requests.find((r) => r.method === "PUT")?.body).toEqual({ enabled: false });
   });
 });

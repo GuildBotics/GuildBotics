@@ -1975,6 +1975,11 @@ pre {
     width: 40px;
   }
 
+  /* A stopped kind's state wraps only between the state and its figures. */
+  .machine-status-state {
+    word-break: keep-all;
+  }
+
   .machine-status-icon-space {
     flex: none;
     width: 28px;

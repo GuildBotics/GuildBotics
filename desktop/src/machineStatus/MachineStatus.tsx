@@ -41,6 +41,8 @@ type Row = {
   hub: boolean;
   roles: Role[];
   lastSeen: string | null;
+  /** Restored from a backup and not resumed yet: it joins as no runner. */
+  paused: boolean;
   runner?: CiRunner;
 };
 
@@ -78,6 +80,7 @@ export function MachineStatusPage({ workspace }: { workspace?: string }) {
       hub: true,
       roles: [],
       lastSeen: null,
+      paused: false,
       runner: runners.get(hub.runner),
     });
     for (const m of machines.data.machines) {
@@ -87,6 +90,7 @@ export function MachineStatusPage({ workspace }: { workspace?: string }) {
         hub: false,
         roles: m.roles ?? [],
         lastSeen: m.last_seen,
+        paused: Boolean(m.paused_at),
         runner: m.runner ? runners.get(m.runner) : undefined,
       });
     }
@@ -99,6 +103,7 @@ export function MachineStatusPage({ workspace }: { workspace?: string }) {
           hub: false,
           roles: ["runner"],
           lastSeen: null,
+          paused: false,
           runner,
         });
       }
@@ -231,7 +236,13 @@ function MachineRow({
       ) : (
         <div role="cell" className="machine-status-none">
           <Text size="xs" c="dimmed">
-            {t(row.hub ? "machineStatus.hubRunnerAbsent" : "machineStatus.notRunner")}
+            {t(
+              row.paused
+                ? "machineStatus.paused"
+                : row.hub || row.roles.includes("runner")
+                  ? "machineStatus.runnerAbsent"
+                  : "machineStatus.notRunner",
+            )}
           </Text>
         </div>
       )}
@@ -411,10 +422,14 @@ function CiCell({ runner, name, onlyRepo }: { runner: CiRunner; name: string; on
   const { i18n } = useTranslation();
   const toggle = useRunnerSwitch(runner.name, "ci");
   const running = runner.running;
+  // A stopped kind still shows its saved limit, to read before turning it back on.
+  const max = runner.limits.max_jobs;
   const state =
     runner.ci_state === "enabled"
-      ? t("machineStatus.count", { running: running.length, max: runner.limits.max_jobs })
-      : t(`ci.settings.ciState.${runner.ci_state}`);
+      ? t("machineStatus.count", { running: running.length, max })
+      : runner.ci_state === "draining"
+        ? t("machineStatus.draining", { running: running.length, max })
+        : t("machineStatus.off", { max });
   return (
     <>
       <KindHead
@@ -423,7 +438,7 @@ function CiCell({ runner, name, onlyRepo }: { runner: CiRunner; name: string; on
         pending={toggle.isPending}
         onChange={(enabled) => toggle.mutate(enabled)}
         state={
-          <Text size="sm" truncate>
+          <Text size="sm" className="machine-status-state">
             {state}
           </Text>
         }
@@ -468,6 +483,14 @@ function MemberRunsCell({
   const { t: appT, i18n } = useTranslation();
   const toggle = useRunnerSwitch(runner.name, "members");
   const enabled = runner.member_runs_enabled;
+  // Turning member runs off takes no new ones; the placed ones still finish.
+  const max = runner.limits.max_member_runs;
+  const running = works.length;
+  const state = enabled
+    ? t("machineStatus.count", { running, max })
+    : running > 0
+      ? t("machineStatus.draining", { running, max })
+      : t("machineStatus.off", { max });
   return (
     <>
       <KindHead
@@ -476,13 +499,8 @@ function MemberRunsCell({
         pending={toggle.isPending}
         onChange={(value) => toggle.mutate(value)}
         state={
-          <Text size="sm" truncate>
-            {enabled
-              ? t("machineStatus.count", {
-                  running: works.length,
-                  max: runner.limits.max_member_runs,
-                })
-              : t("machineStatus.off")}
+          <Text size="sm" className="machine-status-state">
+            {state}
           </Text>
         }
       />
