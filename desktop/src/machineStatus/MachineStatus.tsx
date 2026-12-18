@@ -48,7 +48,7 @@ type Row = {
 
 export function MachineStatusPage({ workspace }: { workspace?: string }) {
   const { t } = useTranslation();
-  const rt = useT();
+  const repoT = useT();
   const title = t("app.nav.machines");
   const label = useRunnerLabel();
   const machines = useQuery({
@@ -118,10 +118,10 @@ export function MachineStatusPage({ workspace }: { workspace?: string }) {
       <Card p="lg">
         <div className="list machine-status-list" role="table" aria-label={title}>
           <div className="list-header machine-status-cols" role="row">
-            <span role="columnheader">{rt("machineStatus.machine")}</span>
-            <span role="columnheader">{rt("machineStatus.spec")}</span>
-            <span role="columnheader">{rt("ci.settings.ciSwitch")}</span>
-            <span role="columnheader">{rt("ci.settings.memberRunsSwitch")}</span>
+            <span role="columnheader">{repoT("machineStatus.machine")}</span>
+            <span role="columnheader">{repoT("machineStatus.spec")}</span>
+            <span role="columnheader">{repoT("ci.settings.ciSwitch")}</span>
+            <span role="columnheader">{repoT("ci.settings.memberRunsSwitch")}</span>
           </div>
           {error ? (
             <ListMessage>
@@ -132,7 +132,7 @@ export function MachineStatusPage({ workspace }: { workspace?: string }) {
               <Loading />
             </ListMessage>
           ) : rows.length === 0 ? (
-            <ListMessage>{rt("machines.none")}</ListMessage>
+            <ListMessage>{repoT("machines.none")}</ListMessage>
           ) : (
             rows.map((row) => (
               <MachineRow
@@ -174,7 +174,7 @@ function MachineRow({
   workspace?: string;
   onlyRepo?: string;
 }) {
-  const t = useT();
+  const repoT = useT();
   const { runner } = row;
   return (
     <div className="list-row machine-status-cols machine-status-row" role="row">
@@ -186,8 +186,8 @@ function MachineRow({
               variant="subtle"
               component={Link}
               to={`${href.settings("ci", workspace)}?runner=${encodeURIComponent(runner.name)}`}
-              aria-label={t("ci.settings.runnerConfiguration", { name: row.name })}
-              title={t("ci.settings.runnerConfiguration", { name: row.name })}
+              aria-label={repoT("ci.settings.runnerConfiguration", { name: row.name })}
+              title={repoT("ci.settings.runnerConfiguration", { name: row.name })}
             >
               <Settings size={16} />
             </ActionIcon>
@@ -199,10 +199,10 @@ function MachineRow({
           </Text>
         </Group>
         <div className="machine-status-badges">
-          {row.hub && <StateBadge tone="neutral">{t("machineStatus.hub")}</StateBadge>}
+          {row.hub && <StateBadge tone="neutral">{repoT("machineStatus.hub")}</StateBadge>}
           {row.roles.map((role) => (
             <StateBadge key={role} tone="neutral">
-              {t(`machines.${role}`)}
+              {repoT(`machines.${role}`)}
             </StateBadge>
           ))}
         </div>
@@ -210,7 +210,7 @@ function MachineRow({
         {runner?.version_matches === false && (
           <div>
             <StateBadge tone="warning">
-              {t("ci.settings.versionMismatch", { version: runner.version ?? "" })}
+              {repoT("ci.settings.versionMismatch", { version: runner.version ?? "" })}
             </StateBadge>
           </div>
         )}
@@ -236,7 +236,7 @@ function MachineRow({
       ) : (
         <div role="cell" className="machine-status-none">
           <Text size="xs" c="dimmed">
-            {t(
+            {repoT(
               row.paused
                 ? "machineStatus.paused"
                 : row.hub || row.roles.includes("runner")
@@ -251,12 +251,12 @@ function MachineRow({
 }
 
 function Connection({ row }: { row: Row }) {
-  const t = useT();
+  const repoT = useT();
   const connection = row.runner?.connection;
   if (connection === "online")
     return (
       <div>
-        <StateBadge tone="success">{t("ci.settings.connection.online")}</StateBadge>
+        <StateBadge tone="success">{repoT("ci.settings.connection.online")}</StateBadge>
       </div>
     );
   const seen = row.runner?.last_seen_at ?? row.lastSeen;
@@ -264,17 +264,17 @@ function Connection({ row }: { row: Row }) {
   const today = seen !== null && new Date(seen).toDateString() === new Date().toDateString();
   return seen ? (
     <Text size="xs" c="dimmed" truncate>
-      {t("machines.seen")} <Time value={seen} timeOnly={today} date={!today} />
+      {repoT("machines.seen")} <Time value={seen} timeOnly={today} date={!today} />
     </Text>
   ) : connection ? (
     <Text size="xs" c="dimmed" truncate>
-      {t(`ci.settings.connection.${connection}`)}
+      {repoT(`ci.settings.connection.${connection}`)}
     </Text>
   ) : null;
 }
 
 function Spec({ runner }: { runner: CiRunner }) {
-  const t = useT();
+  const repoT = useT();
   const { i18n } = useTranslation();
   const locale = i18n.language;
   const machine = runner.machine;
@@ -300,20 +300,20 @@ function Spec({ runner }: { runner: CiRunner }) {
   if (!machine)
     return (
       <Text size="xs" c="dimmed">
-        {t("machineStatus.noSpec")}
+        {repoT("machineStatus.noSpec")}
       </Text>
     );
   const totals = capacity.data;
   return (
     <>
       <Text size="sm" truncate>
-        {t("machineStatus.machineSpec", {
+        {repoT("machineStatus.machineSpec", {
           cpus: machine.logical_cpus,
           memory: gib(machine.total_memory_mib, locale),
         })}
       </Text>
       <Text size="xs" c="dimmed" truncate>
-        {t("machineStatus.free", { memory: gib(machine.available_memory_mib, locale) })}
+        {repoT("machineStatus.free", { memory: gib(machine.available_memory_mib, locale) })}
       </Text>
       {capacity.isError ? (
         <ErrorMessage error={capacity.error} />
@@ -321,7 +321,7 @@ function Spec({ runner }: { runner: CiRunner }) {
         totals && (
           <>
             <Meter
-              label={t("machineStatus.cpu", {
+              label={repoT("machineStatus.cpu", {
                 estimated: Number(totals.estimated_cpus.toFixed(1)),
                 limit: machine.logical_cpus,
               })}
@@ -329,7 +329,7 @@ function Spec({ runner }: { runner: CiRunner }) {
               limit={totals.full.cpu_limit}
             />
             <Meter
-              label={t("machineStatus.memory", {
+              label={repoT("machineStatus.memory", {
                 estimated: gib(totals.estimated_memory_mib, locale),
                 limit: gib(totals.full.memory_limit_mib, locale),
               })}
@@ -344,7 +344,7 @@ function Spec({ runner }: { runner: CiRunner }) {
 }
 
 function Meter({ label, value, limit }: { label: string; value: number; limit: number }) {
-  const t = useT();
+  const repoT = useT();
   const over = value > limit;
   const percent = limit > 0 ? Math.min(100, Math.round((value / limit) * 100)) : 100;
   return (
@@ -362,7 +362,7 @@ function Meter({ label, value, limit }: { label: string; value: number; limit: n
       <Text span size="xs">
         {label}
       </Text>
-      {over && <StateBadge tone="warning">{t("machineStatus.over")}</StateBadge>}
+      {over && <StateBadge tone="warning">{repoT("machineStatus.over")}</StateBadge>}
     </span>
   );
 }
@@ -404,21 +404,23 @@ function KindHead({
 }
 
 function RunningDot() {
-  const t = useT();
-  return <ActivityIndicator state="running" label={t("machineStatus.running")} compact="labeled" />;
+  const repoT = useT();
+  return (
+    <ActivityIndicator state="running" label={repoT("machineStatus.running")} compact="labeled" />
+  );
 }
 
 function More({ count }: { count: number }) {
-  const t = useT();
+  const repoT = useT();
   return count > 0 ? (
     <Text size="xs" c="dimmed">
-      {t("machineStatus.more", { count })}
+      {repoT("machineStatus.more", { count })}
     </Text>
   ) : null;
 }
 
 function CiCell({ runner, name, onlyRepo }: { runner: CiRunner; name: string; onlyRepo?: string }) {
-  const t = useT();
+  const repoT = useT();
   const { i18n } = useTranslation();
   const toggle = useRunnerSwitch(runner.name, "ci");
   const running = runner.running;
@@ -426,14 +428,14 @@ function CiCell({ runner, name, onlyRepo }: { runner: CiRunner; name: string; on
   const max = runner.limits.max_jobs;
   const state =
     runner.ci_state === "enabled"
-      ? t("machineStatus.count", { running: running.length, max })
+      ? repoT("machineStatus.count", { running: running.length, max })
       : runner.ci_state === "draining"
-        ? t("machineStatus.draining", { running: running.length, max })
-        : t("machineStatus.off", { max });
+        ? repoT("machineStatus.draining", { running: running.length, max })
+        : repoT("machineStatus.off", { max });
   return (
     <>
       <KindHead
-        label={t("machineStatus.ciSwitch", { name })}
+        label={repoT("machineStatus.ciSwitch", { name })}
         checked={runner.ci_state === "enabled"}
         pending={toggle.isPending}
         onChange={(enabled) => toggle.mutate(enabled)}
@@ -445,7 +447,7 @@ function CiCell({ runner, name, onlyRepo }: { runner: CiRunner; name: string; on
       />
       {toggle.error && <ErrorMessage error={toggle.error} />}
       <Text size="xs" c="dimmed" truncate>
-        {t("machineStatus.size", {
+        {repoT("machineStatus.size", {
           cpus: runner.limits.max_cpus,
           memory: gib(runner.limits.max_memory_mib, i18n.language),
         })}
@@ -479,7 +481,7 @@ function MemberRunsCell({
   people: Map<string, string>;
   onlyRepo?: string;
 }) {
-  const t = useT();
+  const repoT = useT();
   const { t: appT, i18n } = useTranslation();
   const toggle = useRunnerSwitch(runner.name, "members");
   const enabled = runner.member_runs_enabled;
@@ -487,14 +489,14 @@ function MemberRunsCell({
   const max = runner.limits.max_member_runs;
   const running = works.length;
   const state = enabled
-    ? t("machineStatus.count", { running, max })
+    ? repoT("machineStatus.count", { running, max })
     : running > 0
-      ? t("machineStatus.draining", { running, max })
-      : t("machineStatus.off", { max });
+      ? repoT("machineStatus.draining", { running, max })
+      : repoT("machineStatus.off", { max });
   return (
     <>
       <KindHead
-        label={t("machineStatus.memberRunsSwitch", { name })}
+        label={repoT("machineStatus.memberRunsSwitch", { name })}
         checked={enabled}
         pending={toggle.isPending}
         onChange={(value) => toggle.mutate(value)}
@@ -506,7 +508,7 @@ function MemberRunsCell({
       />
       {toggle.error && <ErrorMessage error={toggle.error} />}
       <Text size="xs" c="dimmed" truncate>
-        {t("machineStatus.size", {
+        {repoT("machineStatus.size", {
           cpus: runner.limits.member_cpus,
           memory: gib(runner.limits.member_memory_mib, i18n.language),
         })}
@@ -544,10 +546,12 @@ function MemberRunsCell({
 }
 
 function Idle({ runner }: { runner: CiRunner }) {
-  const t = useT();
+  const repoT = useT();
   return (
     <Text size="xs" c="dimmed">
-      {runner.connection === "online" ? t("machineStatus.idle") : t("machineStatus.waiting")}
+      {runner.connection === "online"
+        ? repoT("machineStatus.idle")
+        : repoT("machineStatus.waiting")}
     </Text>
   );
 }
