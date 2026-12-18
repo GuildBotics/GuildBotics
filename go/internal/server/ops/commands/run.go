@@ -674,7 +674,7 @@ func (s *Started) run(ctx context.Context) (wire.CommandReplyJson, error) {
 			if peak := res.GuestPeakMemoryMiB; peak != nil && (*peak == 0 || *peak > uint64(res.MemoryMiB)) {
 				res.GuestPeakMemoryMiB = nil
 			}
-			s.trace.Event("command.resources", map[string]any{"resources": *res})
+			s.trace.Person(c.PersonID).Command(s.label).Announced(nil).Event("command.resources", map[string]any{"resources": *res})
 		}()
 	}
 	if r.HostLocale != nil {

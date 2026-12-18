@@ -163,7 +163,7 @@ func TestAnOwnerRunsACommandInItsOwnEnvironmentAndReadsItsOutput(t *testing.T) {
 	if string(got) != want {
 		t.Errorf("resolved %s", got)
 	}
-	if types := traceTypes(t, f, traceID); !slices.Equal(types, []string{"command.started", "command.output", "command.finished"}) {
+	if types := traceTypes(t, f, traceID); !slices.Equal(types, []string{"command.started", "command.resources", "command.output", "command.finished"}) {
 		t.Errorf("trace %v", types)
 	}
 }
@@ -231,10 +231,14 @@ func TestARunThatFailsAnswersHowItEnded(t *testing.T) {
 				t.Errorf("%d %s", response.Status, response.Body)
 			}
 			text := string(must(os.ReadFile(filepath.Join(f.Workspace(), ".guildbotics", "local", "run", "sessions", sessions[0].Name()))))
-			want := []string{"command.started", "command.failed"}
-			if c.name == "command" {
-				want = []string{"command.started", "command.output", "command.failed"}
+			want := []string{"command.started"}
+			if c.reply != nil {
+				want = append(want, "command.resources")
 			}
+			if c.name == "command" {
+				want = append(want, "command.output")
+			}
+			want = append(want, "command.failed")
 			if types := traceTypes(t, f, id); !slices.Equal(types, want) ||
 				!strings.Contains(text, `"error_type":"`+c.ended+`"`) || strings.Contains(text, "secret details") {
 				t.Errorf("trace %s", text)
