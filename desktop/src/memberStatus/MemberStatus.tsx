@@ -239,7 +239,7 @@ function TicketLine({
       ? `#${ancestor.key}`
       : `${ancestor.repository}#${ancestor.key}`);
   return (
-    <div className="list-line-group">
+    <div className="list-line-group member-status-ticket">
       {running && <RunningDot />}
       <ItemLink url={card.url} label={ticketLabel(card, onlyRepo)} />
       {(card.interactive || ancestorLabel) && (

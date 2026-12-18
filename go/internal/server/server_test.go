@@ -52,7 +52,11 @@ func freePort(t *testing.T) int {
 }
 
 func options(t *testing.T, port int) Options {
-	root := t.TempDir()
+	// macOS reaches the temporary directory through /var, which host paths spell /private/var.
+	root, err := base.NormalizePath(t.TempDir(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
 	return Options{Data: filepath.Join(root, "data"), IdentityRoot: filepath.Join(root, "identity"), Port: port, Language: "en"}
 }
 

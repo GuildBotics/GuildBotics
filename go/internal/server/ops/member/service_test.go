@@ -38,7 +38,11 @@ func memberFixture(t *testing.T, code bool) Service {
 func memberServer(t *testing.T, code bool) (Service, *branviltest.Server) {
 	t.Helper()
 	var server *branviltest.Server
-	root := t.TempDir()
+	// macOS reaches the temporary directory through /var, which host paths spell /private/var.
+	root, err := base.NormalizePath(t.TempDir(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
 	s := Service{
 		Workspace: filepath.Join(root, "workspace"), IdentityRoot: filepath.Join(root, "identity"), Data: filepath.Join(root, "data"),
 		MachineName: "test-machine", Keychain: configtest.UntouchableKeychain(t),
