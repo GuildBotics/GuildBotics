@@ -16,6 +16,7 @@ from guildbotics.guest.provider_process import (
     as_dict,
     continuation,
     publish,
+    terminal_reply,
     turn_deadline,
 )
 from guildbotics.guest.turn import (
@@ -280,14 +281,8 @@ class ClaudeStreamJsonAdapter(StreamJsonAdapter):
                 "Claude Code returned no session id.",
                 rotate_session=True,
             )
-        if not terminal_output:
-            raise AgentRuntimeError(
-                AgentRuntimeErrorCategory.PROTOCOL,
-                "Claude Code completed without a terminal response.",
-                rotate_session=True,
-            )
         return AgentTerminalResult(
-            output=terminal_output,
+            output=terminal_reply(_LABEL, terminal_output),
             events=tuple(events),
             provider_session_id=session_id,
             finish_reason="completed",

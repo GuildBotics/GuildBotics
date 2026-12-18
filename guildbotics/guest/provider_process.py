@@ -78,6 +78,22 @@ async def continuation(
     return text
 
 
+def terminal_reply(label: str, output: str) -> str:
+    """The reply ``output`` of the last turn, once :func:`continuation` has
+    not continued it: a turn that went on may have ended without one.
+
+    Raises:
+        AgentRuntimeError: ``protocol`` when the turn ended without a reply.
+    """
+    if not output:
+        raise AgentRuntimeError(
+            AgentRuntimeErrorCategory.PROTOCOL,
+            f"{label} completed the turn without a terminal response.",
+            rotate_session=True,
+        )
+    return output
+
+
 @asynccontextmanager
 async def turn_deadline(
     label: str, timeout: float, interrupt: Callable[[], Awaitable[None]]

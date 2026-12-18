@@ -28,6 +28,7 @@ from guildbotics.guest.provider_process import (
     as_dict,
     continuation,
     publish,
+    terminal_reply,
     turn_deadline,
 )
 from guildbotics.guest.turn import (
@@ -229,18 +230,12 @@ class AcpAdapterBase(JsonRpcAdapter):
                 text = await continuation(context, emit, session_id, restart)
                 if not text:
                     break
-            if not output:
-                raise AgentRuntimeError(
-                    AgentRuntimeErrorCategory.PROTOCOL,
-                    f"{self.agent_label} completed the turn without a terminal response.",
-                    rotate_session=True,
-                )
             if self._context_size > 0:
                 usage["context_used_tokens"] = self._context_used
                 usage["context_size_tokens"] = self._context_size
             effective_model, effective_effort = self._effective_settings(context)
             return AgentTerminalResult(
-                output=output,
+                output=terminal_reply(self.agent_label, output),
                 events=tuple(events),
                 provider_session_id=session_id,
                 # ACP has no standard provider turn identifier; JSON-RPC request ids
