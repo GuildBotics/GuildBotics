@@ -644,40 +644,52 @@ func TestGitHubFeatureChildrenLandBeforeParentIsPublished(t *testing.T) {
 
 func TestGitHubAutolandNotifiesOnlyOnceForReadyHead(t *testing.T) {
 	t.Parallel()
-	w, gh := githubWorld(t)
-	configureUpstream(w)
-	w.Want(200, "PUT", "/members/mira/accounts/github", w.Owner, map[string]string{"token": fixtureWriter})
-	w.PushChange("feature", "f.txt", "one\n")
-	w.OpenPull("feature", []any{})
-	path := landPath(w, 1)
-	w.Want(200, "PATCH", path, w.Mira, map[string]any{"public_text": map[string]string{"title": "Feature", "body": "[Hub](/api/v1/workspaces)"}})
-	var notices atomic.Int32
-	webhook := httptest.NewServer(http.HandlerFunc(func(out http.ResponseWriter, r *http.Request) {
-		var msg struct{ Text string }
-		if json.NewDecoder(r.Body).Decode(&msg) != nil || !strings.Contains(msg.Text, "https://github.test/octo/demo/pull/1") {
-			t.Error("unexpected notification")
-		}
-		notices.Add(1)
-		out.WriteHeader(204)
-	}))
-	defer webhook.Close()
-	w.Want(200, "PUT", "/admin/webhook", w.Owner, map[string]string{"url": webhook.URL})
-	repo := w.OK(w.RepoPath(), w.Owner)
-	w.Want(200, "PATCH", w.RepoPath(), w.Owner, map[string]any{"auto_land": true, "revision": repo.N("revision")})
-	if got := w.OK(path, w.Mira); got.S("landing", "next") != "conditions" {
-		t.Fatal(got)
-	}
-	w.Want(200, "PATCH", path, w.Mira, map[string]any{"public_text": map[string]string{"title": "Feature", "body": "Public details"}})
-	waitForLanding(t, w, func() bool { return !w.OK(path, w.Mira).Null("landing", "notified_at") })
-	p := w.OK(path, w.Mira)
-	if !p.B("upstream", "auto") || gh.Pull().S("user", "login") != "mira-bot" || p.S("landing", "next") != "owner_merge_host" || notices.Load() != 1 {
-		t.Fatal(p)
-	}
-	for range 2 {
-		w.Want(200, "POST", w.RepoPath()+"/upstream/refresh", w.Mira, nil)
-	}
-	if notices.Load() != 1 {
-		t.Fatalf("sent %d notifications", notices.Load())
+	for lang, want := range map[string]string{
+		"en": "PR feature (acme/demo !1) is ready to merge on GitHub.",
+		"ja": "「PR feature」（acme/demo !1）は着地の関門を通りました。GitHub でマージしてください。",
+	} {
+		t.Run(lang, func(t *testing.T) {
+			w, gh := githubWorld(t)
+			w.Want(200, "PUT", "/admin/language", w.Owner, map[string]any{"language": lang, "initialize": false})
+			if got := w.OK("/admin/language", w.Owner).S("language"); got != lang {
+				t.Fatal(got)
+			}
+			configureUpstream(w)
+			w.Want(200, "PUT", "/members/mira/accounts/github", w.Owner, map[string]string{"token": fixtureWriter})
+			w.PushChange("feature", "f.txt", "one\n")
+			pull := w.OpenPull("feature", []any{})
+			want += "\n" + pull.S("url") + "\nhttps://github.test/octo/demo/pull/1"
+			path := landPath(w, 1)
+			w.Want(200, "PATCH", path, w.Mira, map[string]any{"public_text": map[string]string{"title": "Feature", "body": "[Hub](/api/v1/workspaces)"}})
+			var notices atomic.Int32
+			webhook := httptest.NewServer(http.HandlerFunc(func(out http.ResponseWriter, r *http.Request) {
+				var msg struct{ Text string }
+				if json.NewDecoder(r.Body).Decode(&msg) != nil || msg.Text != want {
+					t.Errorf("got %q, want %q", msg.Text, want)
+				}
+				notices.Add(1)
+				out.WriteHeader(204)
+			}))
+			defer webhook.Close()
+			w.Want(200, "PUT", "/admin/webhook", w.Owner, map[string]string{"url": webhook.URL})
+			repo := w.OK(w.RepoPath(), w.Owner)
+			w.Want(200, "PATCH", w.RepoPath(), w.Owner, map[string]any{"auto_land": true, "revision": repo.N("revision")})
+			if got := w.OK(path, w.Mira); got.S("landing", "next") != "conditions" {
+				t.Fatal(got)
+			}
+			w.Want(200, "PATCH", path, w.Mira, map[string]any{"public_text": map[string]string{"title": "Feature", "body": "Public details"}})
+			waitForLanding(t, w, func() bool { return !w.OK(path, w.Mira).Null("landing", "notified_at") })
+			p := w.OK(path, w.Mira)
+			if !p.B("upstream", "auto") || gh.Pull().S("user", "login") != "mira-bot" || p.S("landing", "next") != "owner_merge_host" || notices.Load() != 1 {
+				t.Fatal(p)
+			}
+			for range 2 {
+				w.Want(200, "POST", w.RepoPath()+"/upstream/refresh", w.Mira, nil)
+			}
+			if notices.Load() != 1 {
+				t.Fatalf("sent %d notifications", notices.Load())
+			}
+		})
 	}
 }
 

@@ -737,6 +737,13 @@ func (a *App) routes() []Route {
 		})},
 		{"GET", "/events", member, a.events},
 		{"GET", "/admin/diagnostics", owner, ok(a.diagnostics)},
+		{"GET", "/admin/language", owner, ok(func(r *request) (ownerLanguage, error) {
+			if err := r.caller.requireOwner(); err != nil {
+				return ownerLanguage{}, err
+			}
+			return a.Layout.ownerLanguage()
+		})},
+		{"PUT", "/admin/language", owner, ok(a.setOwnerLanguage)},
 		{"GET", "/admin/webhook", owner, ok(func(r *request) (webhookView, error) {
 			return a.webhookStatus(r.caller)
 		})},

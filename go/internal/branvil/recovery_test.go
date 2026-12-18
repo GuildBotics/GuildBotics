@@ -213,6 +213,7 @@ func TestRunningBackupRestoresGitAndLinkedRecords(t *testing.T) {
 	path := landPath(w, 1)
 	w.Want(201, "POST", path+"/reviews", w.Rowan, map[string]any{"verdict": "approve", "commit": head})
 	w.Want(201, "POST", path+"/comments", w.Mira, map[string]any{"body": "ready"})
+	w.Want(200, "PUT", "/admin/language", w.Owner, map[string]any{"language": "ja", "initialize": true})
 	w.Want(200, "PUT", "/admin/webhook", w.Owner, map[string]any{"url": "http://127.0.0.1:9001/fixture-credential"})
 	w.Stop()
 	branviltest.EditRecords(t, branvil.Layout(w.Data).DB(), store.Members, func(member map[string]any) {
@@ -244,6 +245,9 @@ func TestRunningBackupRestoresGitAndLinkedRecords(t *testing.T) {
 		t.Errorf("an upstream credential crossed the restore, found=%t error=%v", found, err)
 	}
 	s := branviltest.Start(t, dest, w.Vault)
+	if got := s.OK("/admin/language", w.Owner).S("language"); got != "ja" {
+		t.Fatalf("restored owner language: %q", got)
+	}
 	pull := s.OK(path, w.Mira)
 	if pull.S("head_sha") != head || !pull.B("tickets", 0, "closes") || pull.N("approvals") != 1 {
 		t.Fatalf("restored pull: %s", pull.String())

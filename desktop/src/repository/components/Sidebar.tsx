@@ -1,3 +1,5 @@
+import { notifications } from "@mantine/notifications";
+import { useMutation } from "@tanstack/react-query";
 import {
   ActionIcon,
   Button,
@@ -11,7 +13,7 @@ import {
 import { Check, Languages, Tag } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { normalizeLanguage, setAppLanguage } from "../../i18n";
+import { normalizeLanguage, saveOwnerLanguage, setAppLanguage, type AppLanguage } from "../../i18n";
 import { useSidebarCompact } from "../../ui/AppShell";
 import type { HubStatus } from "../../HubStatus";
 import { useT } from "../i18n";
@@ -106,8 +108,16 @@ export function WorkspaceSelect({
     if (next === NEW_WORKSPACE) setCreating(true);
     else if (next && next !== name) onWorkspaceChange(next);
   };
+  const save = useMutation({
+    scope: { id: "owner-language" },
+    mutationFn: (value: AppLanguage) => saveOwnerLanguage(value),
+    onError: () =>
+      notifications.show({ color: "danger", message: appT("app.language.saveFailed") }),
+  });
   const chooseLanguage = (value: string | null) => {
-    if (value === "en" || value === "ja") void setAppLanguage(value);
+    if (value !== "en" && value !== "ja") return;
+    void setAppLanguage(value);
+    if (available) save.mutate(value);
   };
   return (
     <>

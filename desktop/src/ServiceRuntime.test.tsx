@@ -2,7 +2,7 @@ import { focusManager } from "@tanstack/react-query";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 
 import { App } from "./App";
 import type { RuntimeStatus, ServiceSettings } from "./api/client";
@@ -987,17 +987,42 @@ describe("App routing and layout", () => {
     expect(setupLink).not.toHaveAttribute("aria-current");
   });
 
-  it("calls setAppLanguage when the language select changes", async () => {
+  const readLanguage = "GET /api/v1/admin/language";
+  const writeLanguage = "PUT /api/v1/admin/language";
+
+  it("saves the sidebar selection on the Hub", async () => {
+    routes[readLanguage] = json(200, { language: "en" });
+    routes[writeLanguage] = json(200, { language: "ja" });
     const user = userEvent.setup();
-    const changeSpy = vi.spyOn(i18n, "changeLanguage");
-    renderApp("/service");
-    await screen.findByRole("heading", { name: t("app.nav.service") });
-
-    await user.click(screen.getByRole("combobox", { name: t("app.language.label") }));
+    const view = renderApp("/service");
+    await user.click(await screen.findByRole("combobox", { name: "Display language" }));
     await user.click(await screen.findByRole("option", { name: "日本語" }));
+    expect(await screen.findByRole("combobox", { name: "表示言語" })).toBeVisible();
+    await waitFor(() =>
+      expect(requests(writeLanguage)[0]?.body).toEqual({ language: "ja", initialize: false }),
+    );
+    view.unmount();
+    await i18n.changeLanguage("en");
+  });
 
-    await waitFor(() => expect(changeSpy).toHaveBeenCalledWith("ja"));
-    changeSpy.mockRestore();
+  it("starts in the Hub language even when the browser saved English", async () => {
+    localStorage.setItem("guildbotics.appLanguage", "en");
+    routes[readLanguage] = json(200, { language: "ja" });
+    const view = renderApp("/service");
+    expect(await screen.findByRole("combobox", { name: "表示言語" })).toBeVisible();
+    expect(requests(writeLanguage)).toHaveLength(0);
+    view.unmount();
+    await i18n.changeLanguage("en");
+  });
+
+  it("initializes a missing Hub preference from the browser", async () => {
+    localStorage.setItem("guildbotics.appLanguage", "ja");
+    routes[readLanguage] = json(200, { language: "" });
+    routes[writeLanguage] = json(200, { language: "ja" });
+    const view = renderApp("/service");
+    expect(await screen.findByRole("combobox", { name: "表示言語" })).toBeVisible();
+    expect(requests(writeLanguage)[0]?.body).toEqual({ language: "ja", initialize: true });
+    view.unmount();
     await i18n.changeLanguage("en");
   });
 });

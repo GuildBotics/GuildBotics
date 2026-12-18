@@ -37,6 +37,7 @@ type App struct {
 	upstream       *upstreamSync
 	webhookClient  *http.Client
 	webhookMu      sync.Mutex
+	languageMu     sync.Mutex
 	webhookProblem *string
 	crashAt        string
 	// repoLocks are the one boundary per repository for ref changes Branvil

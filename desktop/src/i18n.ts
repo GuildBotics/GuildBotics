@@ -4,7 +4,7 @@ import { readStored, writeStored } from "./ui/storage";
 import { shared } from "./sharedLocales";
 import { en } from "./repository/i18n/en";
 import { ja } from "./repository/i18n/ja";
-import { setApiLanguage } from "./api/client";
+import { repositoryGet, repositoryRequest, setApiLanguage } from "./api/client";
 import { resources } from "./locales";
 import { providerResources } from "./setup/providers/resources";
 
@@ -66,6 +66,19 @@ i18n.on("languageChanged", (language) => {
 
 export async function setAppLanguage(language: AppLanguage) {
   await i18n.changeLanguage(language);
+}
+
+type Preference = { language: AppLanguage | "" };
+const languagePath = "/admin/language";
+
+export function saveOwnerLanguage(language: AppLanguage, initialize = false) {
+  return repositoryRequest<Preference>("PUT", languagePath, { body: { language, initialize } });
+}
+
+export async function loadOwnerLanguage() {
+  const saved = await repositoryGet<Preference>(languagePath);
+  if (saved.language) return saved.language;
+  return (await saveOwnerLanguage(getInitialAppLanguage(), true)).language;
 }
 
 export default i18n;

@@ -1,4 +1,6 @@
 en:
+  invalid_language: "Choose en or ja."
+  merge_ready: "%{title} (%{repo} !%{number}) is ready to merge on GitHub."
   authentication: "The code host did not accept the member."
   not_found: "GuildBotics has no such item: %{message}"
   unsupported: "GuildBotics does not offer this: %{message}"

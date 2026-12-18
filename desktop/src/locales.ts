@@ -46,6 +46,7 @@ export const resources = {
         language: {
           english: "English",
           japanese: "Japanese",
+          saveFailed: "Could not save the display language on the Hub.",
         },
         serverMachine: {
           fallback: "the server machine",
@@ -1568,6 +1569,7 @@ export const resources = {
         language: {
           english: "English",
           japanese: "日本語",
+          saveFailed: "Hub に表示言語を保存できませんでした。",
         },
         serverMachine: {
           fallback: "サーバーのマシン",
