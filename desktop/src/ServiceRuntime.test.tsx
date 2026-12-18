@@ -990,20 +990,30 @@ describe("App routing and layout", () => {
   const readLanguage = "GET /api/v1/admin/language";
   const writeLanguage = "PUT /api/v1/admin/language";
 
-  it("saves the sidebar selection on the Hub", async () => {
-    routes[readLanguage] = json(200, { language: "en" });
-    routes[writeLanguage] = json(200, { language: "ja" });
-    const user = userEvent.setup();
-    const view = renderApp("/service");
-    await user.click(await screen.findByRole("combobox", { name: "Display language" }));
-    await user.click(await screen.findByRole("option", { name: "日本語" }));
-    expect(await screen.findByRole("combobox", { name: "表示言語" })).toBeVisible();
-    await waitFor(() =>
-      expect(requests(writeLanguage)[0]?.body).toEqual({ language: "ja", initialize: false }),
-    );
-    view.unmount();
-    await i18n.changeLanguage("en");
-  });
+  it.each(["before", "after"])(
+    "saves the sidebar selection when startup completes %s the selection",
+    async (timing) => {
+      let answerRead!: () => void;
+      routes[readLanguage] = () =>
+        new Promise((resolve) => (answerRead = () => resolve(json(200, { language: "en" }))));
+      routes[writeLanguage] = json(200, { language: "ja" });
+      const user = userEvent.setup();
+      const view = renderApp("/service");
+      const picker = await screen.findByRole("combobox", { name: "Display language" });
+      if (timing === "before") await act(async () => answerRead());
+      await user.click(picker);
+      await user.click(await screen.findByRole("option", { name: "日本語" }));
+      expect(await screen.findByRole("combobox", { name: "表示言語" })).toBeVisible();
+      await waitFor(() =>
+        expect(requests(writeLanguage)[0]?.body).toEqual({ language: "ja", initialize: false }),
+      );
+      if (timing === "after") await act(async () => answerRead());
+      expect(requests(writeLanguage)).toHaveLength(1);
+      expect(screen.getByRole("combobox", { name: "表示言語" })).toHaveValue("日本語");
+      view.unmount();
+      await i18n.changeLanguage("en");
+    },
+  );
 
   it("starts in the Hub language even when the browser saved English", async () => {
     localStorage.setItem("guildbotics.appLanguage", "en");

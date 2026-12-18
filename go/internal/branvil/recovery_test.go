@@ -214,6 +214,13 @@ func TestRunningBackupRestoresGitAndLinkedRecords(t *testing.T) {
 	w.Want(201, "POST", path+"/reviews", w.Rowan, map[string]any{"verdict": "approve", "commit": head})
 	w.Want(201, "POST", path+"/comments", w.Mira, map[string]any{"body": "ready"})
 	w.Want(200, "PUT", "/admin/language", w.Owner, map[string]any{"language": "ja", "initialize": true})
+	late := w.Want(200, "PUT", "/admin/language", w.Owner, map[string]any{"language": "en", "initialize": true})
+	if got := late.S("language"); got != "ja" {
+		t.Fatalf("late initialization returned %q", got)
+	}
+	if got := w.OK("/admin/language", w.Owner).S("language"); got != "ja" {
+		t.Fatalf("late initialization left %q", got)
+	}
 	w.Want(200, "PUT", "/admin/webhook", w.Owner, map[string]any{"url": "http://127.0.0.1:9001/fixture-credential"})
 	w.Stop()
 	branviltest.EditRecords(t, branvil.Layout(w.Data).DB(), store.Members, func(member map[string]any) {
