@@ -687,7 +687,7 @@ func testLocalChatInstruction(t *testing.T, explicit bool) {
 	original := "@local-" + member + " change the order"
 	forwarded := make(chan struct{})
 	tickets := make(chan string, 4)
-	f, _ := runFixture(t, func(ctx context.Context, e environment.Entry) (wire.CommandReplyJson, error) {
+	guest := envtest.Guest(func(ctx context.Context, e environment.Entry) (wire.CommandReplyJson, error) {
 		req, err := envtest.Request(e)
 		if err != nil || req.Invocation == nil {
 			return wire.CommandReplyJson{}, err
@@ -733,6 +733,13 @@ func testLocalChatInstruction(t *testing.T, explicit bool) {
 		}
 		return wire.CommandReplyJson{}, hostMember(ctx, e, summary, "task", "complete", "--status", status)
 	})
+	clock := &manualClock{now: time.Now()}
+	ticks := make(chan time.Time, 1)
+	pkg := must(filepath.Abs("../../../../guildbotics"))
+	f, _ := runFixtureIn(t, servertest.New(t, servertest.Options{
+		Guest: guest, Package: pkg, Now: clock.Now,
+		SchedulerTick: func(time.Duration) <-chan time.Time { return ticks },
+	}), pkg)
 	s, path := patrolFixture(t, f)
 	ticket = readyFixtureTicket(t, s, path, "Order")
 	root := filepath.Join(f.Workspace(), ".guildbotics")
@@ -757,7 +764,22 @@ func testLocalChatInstruction(t *testing.T, explicit bool) {
 		})
 		appendChat(t, channel, chatMessage("M2", "M1", original))
 	}
-	eventually(t, "no reply to the original thread", func() bool { return len(replies(t, channel, "Order changed.")) > 0 })
+	eventually(t, "no reply to the original thread", func() bool {
+		if len(replies(t, channel, "Order changed.")) > 0 {
+			return true
+		}
+		select {
+		case <-forwarded:
+			// A pending instruction can need another poll while the first run finishes.
+			clock.Advance(5 * time.Second)
+		default:
+		}
+		select {
+		case ticks <- clock.Now():
+		default:
+		}
+		return false
+	})
 	eventually(t, "forwarding chat did not finish", func() bool {
 		for _, r := range must(observability.OpenRunStore(f.Workspace()).MemberRecords(member)) {
 			if r.WorkKind != "chat" || r.FinishedAt == nil {

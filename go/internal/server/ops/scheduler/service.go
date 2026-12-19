@@ -28,10 +28,11 @@ type Service struct {
 	current  *running
 	boundary *execution.Boundary
 	now      func() time.Time
+	Tick     func(time.Duration) <-chan time.Time
 }
 
 func New(boundary *execution.Boundary, now func() time.Time) *Service {
-	return &Service{state: Status{State: "stopped"}, boundary: boundary, now: now}
+	return &Service{state: Status{State: "stopped"}, boundary: boundary, now: now, Tick: time.Tick}
 }
 
 type Status struct {
@@ -325,8 +326,7 @@ func (s *Service) serve(run *running, stop, ctx context.Context, subscription *b
 					done.finish(done.result)
 				}
 			}
-			tick := time.NewTicker(5 * time.Second)
-			defer tick.Stop()
+			tick := s.Tick(5 * time.Second)
 			stopSignal := stop.Done()
 			selectWork := true
 			for {
@@ -364,7 +364,7 @@ func (s *Service) serve(run *running, stop, ctx context.Context, subscription *b
 					placing, selectWork = nil, true
 				case request := <-member.requests:
 					request(ctx, placing == nil && !s.boundary.Waiting(member.person) && stop.Err() == nil)
-				case <-tick.C:
+				case <-tick:
 					selectWork = true
 				case <-stopSignal:
 				}
