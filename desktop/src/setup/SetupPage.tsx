@@ -77,7 +77,6 @@ import {
   Folder,
   FolderGit2,
   KeyRound,
-  Monitor,
   Network,
   Plug,
   Plus,
@@ -157,7 +156,7 @@ import { CliAgentLastTurnDetails } from "./CliAgentLastTurnDetails";
 import { InferenceFailureNotice, useInferenceFailures } from "./InferenceFailureNotice";
 import { PROVIDER_UIS, useServiceProviders } from "./providers";
 import type { MemberContext } from "./providers/types";
-import { DeviceSettings } from "./DeviceSettings";
+import { RegisteredWorkspaces } from "./RegisteredWorkspaces";
 import { isBusyConfigSave, isStaleConfigSave } from "./configRevisions";
 import { EffortSettingsField, ToolSettingsField } from "./EffortSettingsField";
 import { AgentEnvironmentCard, agentToolLoginId, cliToolSettingId } from "./AgentEnvironmentCard";
@@ -194,9 +193,6 @@ const CORE_SETUP_SECTIONS_INITIAL = [
   "intelligence",
   "integrations",
   "members",
-  // The registered workspaces belong to the machine rather than to a
-  // workspace, so the section has to be reachable before there is one.
-  "device",
   "verification",
 ] as const;
 const CORE_SETUP_SECTIONS_CONFIGURED = [
@@ -205,7 +201,6 @@ const CORE_SETUP_SECTIONS_CONFIGURED = [
   "environment",
   "integrations",
   "members",
-  "device",
   "verification",
 ] as const;
 type CoreSection = (typeof CORE_SETUP_SECTIONS_CONFIGURED)[number];
@@ -457,8 +452,7 @@ export function SetupPage({
   const focusElement = searchParams.get("focus")?.trim() || undefined;
   const openAdvanced = searchParams.get("advanced") === "intelligence";
   const [saveFeedback, setSaveFeedback] = useState<SaveFeedback & { section: CoreSection }>();
-  const [workspaceSwitchError, setWorkspaceSwitchError] = useState<CoreSection>();
-  const [switchSection, setSwitchSection] = useState<CoreSection>("project");
+  const [workspaceSwitchError, setWorkspaceSwitchError] = useState(false);
   const [workspaceSwitching, setWorkspaceSwitching] = useState(false);
   const [pendingWorkspaceSwitch, setPendingWorkspaceSwitch] = useState("");
   const [forceWorkspaceSwitching, setForceWorkspaceSwitching] = useState(false);
@@ -506,13 +500,7 @@ export function SetupPage({
   );
   const activeSection = coreSections.includes(section) ? section : coreSections[0];
   const feedback = saveFeedback?.section === activeSection ? saveFeedback : undefined;
-  const switchError = workspaceSwitchError === activeSection;
   const workspaceScope = workspace ? workspacePath(workspace) : "";
-  useEffect(() => {
-    if (activeSection === "device" && focusElement === "registered-workspaces") {
-      scrollToElement(focusElement);
-    }
-  }, [activeSection, focusElement]);
   const currentCoreSectionIndex = coreSections.indexOf(activeSection);
   const currentCoreSection =
     currentCoreSectionIndex >= 0 ? coreSections[currentCoreSectionIndex] : null;
@@ -656,18 +644,15 @@ export function SetupPage({
     const switchId = workspaceSwitchId.current + 1;
     workspaceSwitchId.current = switchId;
     setWorkspaceSwitching(true);
-    setSwitchSection(activeSection);
-    setWorkspaceSwitchError(undefined);
+    setWorkspaceSwitchError(false);
     void applyWorkspaceSwitch(workspace, switchId)
       .catch((error: unknown) => {
         if (workspaceSwitchId.current === switchId) {
           if (isWorkspaceSwitchBlocked(error)) {
             setPendingWorkspaceSwitch(workspace);
           } else {
-            setWorkspaceSwitchError(activeSection);
-            if (activeSection === "project") {
-              form.setFieldValue("workspaceDir", config.data?.workspace ?? "");
-            }
+            setWorkspaceSwitchError(true);
+            form.setFieldValue("workspaceDir", config.data?.workspace ?? "");
           }
         }
       })
@@ -698,14 +683,14 @@ export function SetupPage({
     workspaceSwitchId.current = switchId;
     setForceWorkspaceSwitching(true);
     setWorkspaceSwitching(true);
-    setWorkspaceSwitchError(undefined);
+    setWorkspaceSwitchError(false);
     try {
       await stopScheduler({ force: true });
       await applyWorkspaceSwitch(workspace, switchId);
       setPendingWorkspaceSwitch("");
     } catch {
       if (workspaceSwitchId.current === switchId) {
-        setWorkspaceSwitchError(switchSection);
+        setWorkspaceSwitchError(true);
       }
     } finally {
       if (workspaceSwitchId.current === switchId) {
@@ -770,8 +755,7 @@ export function SetupPage({
                 onSave={saveNow}
                 onWorkspaceChange={changeWorkspace}
                 workspaceSwitching={workspaceSwitching}
-                workspaceSwitchError={switchError && !pendingWorkspaceSwitch}
-                registeredWorkspacesUrl={`${workspaceScope}/setup?section=device&focus=registered-workspaces`}
+                workspaceSwitchError={workspaceSwitchError && !pendingWorkspaceSwitch}
               />
             ) : null}
             {activeSection === "intelligence" ? (
@@ -808,14 +792,6 @@ export function SetupPage({
                 persisted={canSaveProject && !workspaceSwitching}
                 saving={saveMutation.isPending}
                 onSave={saveNow}
-              />
-            ) : null}
-            {activeSection === "device" ? (
-              <DeviceSettings
-                gitAvailable={repositoriesAvailable}
-                switching={workspaceSwitching}
-                switchError={switchError && !pendingWorkspaceSwitch}
-                onSelect={startWorkspaceSwitch}
               />
             ) : null}
             {activeSection === "verification" ? (
@@ -1010,9 +986,7 @@ function SetupSectionNav({
     core("integrations", Plug),
     core("members", Users),
     repo("machines", repoT("machines.title"), Network),
-    repo("ci", repoT("ci.settings.title"), CheckCircle2),
     repo("notifications", repoT("settings.notifications"), Bell),
-    core("device", Monitor),
     core("verification", ClipboardCheck),
   ];
   return (
@@ -1064,7 +1038,6 @@ function ProjectSection({
   onWorkspaceChange,
   workspaceSwitching,
   workspaceSwitchError,
-  registeredWorkspacesUrl,
 }: {
   form: ProjectForm;
   feedback?: SaveFeedback;
@@ -1074,7 +1047,6 @@ function ProjectSection({
   onWorkspaceChange: (value: string) => void;
   workspaceSwitching: boolean;
   workspaceSwitchError: boolean;
-  registeredWorkspacesUrl: string;
 }) {
   const { t } = useTranslation();
   return (
@@ -1088,9 +1060,7 @@ function ProjectSection({
           />
           {workspaceSwitching && <Loading />}
           {workspaceSwitchError && <Refusal>{t("setup.workspaceSwitchError")}</Refusal>}
-          <Anchor size="sm" component={Link} to={registeredWorkspacesUrl}>
-            {t("setup.device.registeredWorkspaces.title")}
-          </Anchor>
+          <RegisteredWorkspaces disabled={workspaceSwitching} />
         </Stack>
       </Card>
       <Card withBorder radius="md" p="lg">
@@ -1552,19 +1522,14 @@ function AgentEnvironmentSection({
           </Stack>
         </Card>
 
-        <Card
-          p="md"
-          withBorder
-          component="section"
-          aria-labelledby="agent-environment-device-scope"
-        >
+        <Card p="md" withBorder component="section" aria-labelledby="agent-environment-hub-scope">
           <Stack gap="sm">
             <Header
               order={4}
               grow
               title={
-                <span id="agent-environment-device-scope">
-                  {t("setup.agentEnvironment.scope.device")}
+                <span id="agent-environment-hub-scope">
+                  {t("setup.agentEnvironment.scope.hub")}
                 </span>
               }
               badge={<ServerMachineBadge />}

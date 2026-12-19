@@ -6,11 +6,7 @@ import { useTranslation } from "react-i18next";
 import { StateBadge } from "./repository/components/common";
 import { getServerMachineName } from "./api/client";
 
-/**
- * The name of the machine the server runs on. "This machine" on these screens
- * is that machine, which a browser on another one would otherwise take for
- * its own.
- */
+/** The name of the machine the Hub runs on. */
 export function useServerMachineName(): string | undefined {
   return useQuery({ queryKey: ["server-machine-name"], queryFn: getServerMachineName }).data;
 }
@@ -27,7 +23,7 @@ export function useServerPathHint(): string {
   return t("app.serverMachine.pathHint", { machine: useServerMachineLabel() });
 }
 
-/** The server machine's name, beside a heading that says "this machine". */
+/** The Hub's machine name, beside a heading about the Hub. */
 export function ServerMachineBadge() {
   const { t } = useTranslation();
   const machine = useServerMachineName();

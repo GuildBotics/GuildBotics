@@ -7,11 +7,23 @@ import { apiError, fakeApi, json, ME, renderApp, SESSION } from "../test/fakeApi
 
 const page = (items: unknown[]) => json(200, { items, next_cursor: null });
 
+const MACHINES_PATH = "/-/guildbotics/api/machines";
+const MACHINES = {
+  schedule: { Minutes: 60, Daily: "21:00" },
+  host: "studio",
+  port: "7878",
+  fingerprint: "SHA256:example",
+  pending: [],
+  machines: [],
+  hub: { name: "hub-runner", runner: "hub-runner" },
+};
+
 const SHELL = {
   "GET /api/v1/session": json(200, SESSION),
   "GET /api/v1/workspaces": page([{ name: "acme", lanes: [] }]),
   "GET /api/v1/admin/diagnostics": json(200, {}),
   "GET /api/v1/members": page([]),
+  [`GET ${MACHINES_PATH}`]: json(200, MACHINES),
 };
 
 const DIGEST = `sha256:${"4".repeat(64)}`;
@@ -112,11 +124,6 @@ const CI = {
   limits: LIMITS,
   images: { error: null, cached: [CACHED], missing: [] },
   operation: null,
-  repositories: [
-    { path: "acme/demo", ci_network: false },
-    { path: "acme/web", ci_network: true },
-    { path: "sandbox/ci-check", ci_network: true },
-  ],
 };
 
 const withImages = (images: Partial<CiSettings["images"]>, operation: unknown = null) => ({
@@ -136,23 +143,93 @@ const RUNNING = {
 };
 
 describe("CI settings", () => {
-  it("links to machine approval instead of issuing runner credentials", async () => {
+  it("shows how to join next to Add machine", async () => {
     fakeApi({ ...SHELL, "GET /api/v1/admin/ci": json(200, CI) });
-    renderApp("/settings/repositories/ci");
-    expect((await screen.findAllByRole("link", { name: "Connected machines" }))[0]).toHaveAttribute(
-      "href",
-      expect.stringContaining("/machines"),
-    );
+    renderApp("/settings/repositories/machines");
+    const user = userEvent.setup();
+    const add = await screen.findByRole("button", { name: "Add machine" });
+    expect(add).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByText(/hub-forward/)).not.toBeInTheDocument();
+    await user.click(add);
+    const guide = within(screen.getByRole("region", { name: "Add machine" }));
+    expect(guide.getByText("SHA256:example")).toBeInTheDocument();
+    guide.getByText("sh scripts/hub-forward.sh join --hub studio --port 7878");
+    guide.getByText("powershell -File scripts/hub-forward.ps1 -Action join -Hub studio -Port 7878");
+    await user.click(add);
+    expect(screen.queryByText(/hub-forward/)).not.toBeInTheDocument();
   });
+
+  it("lists the Hub first, then each machine, and only a runner of neither asks to join again", async () => {
+    const schedule = { Minutes: 60, Daily: "21:00" };
+    const fake = fakeApi({
+      ...SHELL,
+      "GET /api/v1/admin/ci": json(200, {
+        ...CI,
+        runner: {
+          ...CI.runner,
+          runners: [
+            { ...NEW_RUNNER, name: "old-runner" },
+            { ...REMOTE_RUNNER, ci_state: "disabled", connection: "online" },
+            HUB_RUNNER,
+          ],
+        },
+      }),
+      [`GET ${MACHINES_PATH}`]: json(200, {
+        ...MACHINES,
+        machines: [
+          {
+            id: "one",
+            name: "Gaming PC",
+            roles: ["member", "runner"],
+            last_seen: "2026-12-10T12:00:00Z",
+            runner: REMOTE_RUNNER.name,
+          },
+          { id: "two", name: "Laptop", roles: ["owner"], last_seen: "2026-12-10T12:00:00Z" },
+        ],
+      }),
+      [`POST ${MACHINES_PATH}`]: json(200, {
+        ...MACHINES,
+        schedule: { ...schedule, Minutes: 30 },
+      }),
+    });
+    renderApp("/settings/repositories/machines");
+    const user = userEvent.setup();
+    const list = await screen.findByRole("list", { name: "Machines" });
+    const [hub, gaming, laptop, old] = within(list).getAllByRole("listitem") as HTMLElement[];
+    expect(hub).toHaveTextContent(/hub-runner.*Connected.*Hub.*CI on.*Member runs on/);
+    expect(gaming).toHaveTextContent(
+      /Gaming PC.*Version differs.*Connected.*Member \/ Runner.*CI stopped.*Member runs off/,
+    );
+    expect(laptop).toHaveTextContent(/Laptop.*Last connection.*Owner/);
+    expect(laptop).not.toHaveTextContent("CI");
+    expect(old).toHaveTextContent(/old-runner.*Needs to join again/);
+    expect(within(list).getAllByText("Needs to join again")).toHaveLength(1);
+    expect(old).not.toHaveTextContent("No contact");
+
+    // Only a registered machine can be disconnected, and only the Hub has the schedule.
+    await user.click(within(laptop!).getByRole("button", { name: "Edit Laptop" }));
+    expect(within(laptop!).getByRole("button", { name: "Disconnect" })).toBeEnabled();
+    expect(within(laptop!).queryByRole("button", { name: "Save" })).not.toBeInTheDocument();
+    await user.click(within(hub!).getByRole("button", { name: "Edit hub-runner" }));
+    expect(screen.queryByRole("button", { name: "Disconnect" })).not.toBeInTheDocument();
+    const minutes = screen.getByRole("textbox", { name: "Light backup interval (minutes)" });
+    const save = screen.getByRole("button", { name: "Save" });
+    await user.clear(minutes);
+    expect(save).toBeDisabled();
+    await user.type(minutes, "30");
+    await user.click(save);
+    expect(await screen.findByText("Saved.")).toBeInTheDocument();
+    expect(fake.calls("POST", MACHINES_PATH).map((call) => call.body)).toEqual([
+      { action: "schedule", id: "", schedule: { ...schedule, Minutes: 30 } },
+    ]);
+  });
+
   it("shows backup failures with the receiver retention", async () => {
     fakeApi({
       ...SHELL,
-      "GET /-/guildbotics/api/machines": json(200, {
-        schedule: { Minutes: 60, Daily: "21:00" },
-        host: "studio",
-        port: "7878",
-        fingerprint: "SHA256:example",
-        pending: [],
+      "GET /api/v1/admin/ci": json(200, CI),
+      [`GET ${MACHINES_PATH}`]: json(200, {
+        ...MACHINES,
         machines: [
           {
             id: "test",
@@ -172,29 +249,21 @@ describe("CI settings", () => {
       }),
     });
     renderApp("/settings/repositories/machines");
-    expect(await screen.findByText(/Write failed/)).toHaveAttribute("role", "alert");
+    expect(await screen.findByText("Backup failed")).toBeInTheDocument();
+    await userEvent.setup().click(screen.getByRole("button", { name: "Edit Workshop" }));
+    expect(screen.getByText(/Write failed/)).toHaveAttribute("role", "alert");
     expect(screen.getByText(/keep 24/)).toBeInTheDocument();
   });
-  it("shows the blocked job, runner and resource shortfall, and reports unknown capacity", async () => {
-    const resource_wait = {
-      attempt_id: "att_waiting",
-      repo: "acme/demo",
-      job: "rust-test",
-      cpu_shortfall: 2,
-      memory_shortfall_mib: 2048,
-    };
+  it("reports a runner's capacity, or that it is unknown", async () => {
     const machine = { logical_cpus: 8, total_memory_mib: 16384, available_memory_mib: 1024 };
     fakeApi({
       ...SHELL,
       "GET /api/v1/admin/ci": json(200, {
         ...CI,
-        runner: {
-          ...CI.runner,
-          runners: [{ ...HUB_RUNNER, machine, resource_wait }, REMOTE_RUNNER],
-        },
+        runner: { ...CI.runner, runners: [{ ...HUB_RUNNER, machine }, REMOTE_RUNNER] },
       }),
     });
-    renderApp("/settings/repositories/ci");
+    renderApp("/settings/repositories/machines");
     const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: `Edit ${HUB_RUNNER.name}` }));
     expect(
@@ -202,133 +271,42 @@ describe("CI settings", () => {
     ).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: `Edit ${REMOTE_RUNNER.name}` }));
     expect(screen.getByText("Machine capacity is unknown")).toBeInTheDocument();
-    const queue = screen.getByRole("region", { name: "CI jobs waiting for capacity" });
-    expect(within(queue).getByRole("link", { name: "acme/demo · rust-test" })).toHaveAttribute(
-      "href",
-      "/workspaces/acme/repos/demo/jobs/att_waiting",
-    );
-    expect(queue).toHaveTextContent("hub-runner is short by 2 vCPUs and 2048 MiB of memory");
   });
-  it.each([
-    ["en", 1, 0, "hub-runner has a vCPU shortfall of 1"],
-    ["en", 2, 0, "hub-runner has a vCPU shortfall of 2"],
-    ["en", 0, 2048, "hub-runner is short by 2048 MiB of memory"],
-    ["ja", 2, 0, "hub-runner で vCPU 2 不足"],
-    ["ja", 0, 2048, "hub-runner でメモリ 2048 MiB 不足"],
-  ] as const)(
-    "shows only missing resources in %s when short by %i vCPUs and %i MiB",
-    async (language, cpu_shortfall, memory_shortfall_mib, label) => {
-      const resource_wait = {
-        attempt_id: "att_waiting",
-        repo: "acme/demo",
-        job: "rust-test",
-        cpu_shortfall,
-        memory_shortfall_mib,
-      };
-      fakeApi({
-        ...SHELL,
-        "GET /api/v1/admin/ci": json(200, {
-          ...CI,
-          runner: { ...CI.runner, runners: [{ ...HUB_RUNNER, resource_wait }] },
-        }),
-      });
-      renderApp("/settings/repositories/ci", language);
-      const link = await screen.findByRole("link", { name: "acme/demo · rust-test" });
-      expect(link.parentElement?.textContent).toBe(`acme/demo · rust-test — ${label}`);
-    },
-  );
-  it("shows a commit headroom shortfall on its own", async () => {
-    const resource_wait = {
-      attempt_id: "att_waiting",
-      repo: "acme/demo",
-      job: "rust-test",
-      cpu_shortfall: 0,
-      memory_shortfall_mib: 0,
-      commit_shortfall_mib: 4096,
-    };
+  it("opens the machine the machine status page links to, with one Save under its row", async () => {
+    fakeApi({ ...SHELL, "GET /api/v1/admin/ci": json(200, CI) });
+    renderApp("/settings/repositories/machines?machine=hub-runner");
+    const editor = await screen.findByRole("region", { name: "hub-runner settings" });
+    const row = screen.getByRole("listitem");
+    expect(row.lastElementChild).toBe(editor);
+    expect(within(row).getByRole("button", { name: "Edit hub-runner" })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+    for (const section of ["Display name", "CI and member runs", "Scheduled backups"]) {
+      expect(within(editor).getByRole("region", { name: section })).toBeInTheDocument();
+    }
+    expect(screen.getAllByRole("button", { name: "Save" })).toHaveLength(1);
+    const sections = screen.getByRole("navigation", { name: "Settings sections" });
+    expect(within(sections).getByRole("link", { name: "Machines" })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+    for (const removed of ["CI", "This machine"]) {
+      expect(within(sections).queryByRole("link", { name: removed })).not.toBeInTheDocument();
+    }
+  });
+
+  it("shows why the Hub cannot use msb, with the images", async () => {
     fakeApi({
       ...SHELL,
       "GET /api/v1/admin/ci": json(200, {
         ...CI,
-        runner: { ...CI.runner, runners: [{ ...HUB_RUNNER, resource_wait }] },
+        executor: { msb: null, problem: "msb exited with 1", home: CI.executor.home },
       }),
     });
-    renderApp("/settings/repositories/ci");
-    const link = await screen.findByRole("link", { name: "acme/demo · rust-test" });
-    expect(link.parentElement?.textContent).toBe(
-      "acme/demo · rust-test — hub-runner is short by 4096 MiB of commit headroom",
-    );
-  });
-  it("opens the runner the machine status page links to", async () => {
-    fakeApi({ ...SHELL, "GET /api/v1/admin/ci": json(200, CI) });
-    renderApp("/settings/repositories/ci?runner=hub-runner");
-    const runner = await screen.findByRole("region", { name: "Runner" });
-    expect(
-      await within(runner).findByRole("region", { name: "hub-runner settings" }),
-    ).toBeInTheDocument();
-  });
-  it("places one editor under the selected runner and keeps shared settings outside the list", async () => {
-    fakeApi({ ...SHELL, "GET /api/v1/admin/ci": json(200, CI) });
-    renderApp("/settings/repositories/ci");
-    const sections = await screen.findByRole("navigation", { name: "Settings sections" });
-    expect(await within(sections).findByRole("link", { name: "CI" })).toHaveAttribute(
-      "aria-current",
-      "page",
-    );
-    expect(await screen.findByRole("heading", { name: "CI" })).toBeInTheDocument();
-    expect(
-      screen.getByText("Manage runners, resource limits, and network access for CI jobs."),
-    ).toBeInTheDocument();
-
-    const runner = await screen.findByRole("region", { name: "Runner" });
-    expect(within(runner).getByText("Ready")).toBeInTheDocument();
-    expect(within(runner).getByText("Connected runners: 1")).toBeInTheDocument();
-    expect(
-      within(runner).queryByRole("region", { name: "hub-runner settings" }),
-    ).not.toBeInTheDocument();
-    await userEvent.setup().click(within(runner).getByRole("button", { name: "Edit hub-runner" }));
-    const configuration = within(runner).getByRole("region", { name: "hub-runner settings" });
-    expect(within(configuration).getByRole("switch", { name: "CI" })).toBeChecked();
-    expect(
-      within(within(runner).getByRole("list", { name: "Runners" })).getByText("hub-runner"),
-    ).toBeInTheDocument();
-
-    const executor = screen.getByRole("region", { name: "Executor" });
-    expect(
-      within(executor).getByText("/Users/u/.guildbotics/data/msb/bin/msb"),
-    ).toBeInTheDocument();
-    expect(
-      within(executor).getByRole("link", { name: "Manage images in Agent execution environment" }),
-    ).toHaveAttribute("href", "/workspaces/acme/setup?section=environment#agent-environment-image");
-    expect(screen.queryByRole("region", { name: "Images" })).not.toBeInTheDocument();
-
-    const row = within(runner).getByRole("listitem");
-    expect(row.firstElementChild?.nextElementSibling).toBe(configuration);
-    const editor = within(configuration);
-    for (const section of ["Display name", "CI and member runs"]) {
-      expect(editor.getByRole("region", { name: section })).toBeInTheDocument();
-    }
-    expect(
-      editor.queryByRole("button", { name: "Delete runner hub-runner" }),
-    ).not.toBeInTheDocument();
-    expect(screen.getAllByRole("button", { name: "Save" })).toEqual([
-      editor.getByRole("button", { name: "Save" }),
-    ]);
-    expect(screen.getByRole("region", { name: "Shared CI settings" })).toContainElement(executor);
-    expect(runner).not.toContainElement(executor);
-
-    // Each repository links to its editor on the CI tab.
-    const network = within(screen.getByRole("region", { name: "Network" })).getByRole("list", {
-      name: "Network",
-    });
-    const [demo, web] = within(network).getAllByRole("listitem") as [HTMLElement, HTMLElement];
-    expect(within(demo).getByRole("link", { name: "CI settings for acme/demo" })).toHaveAttribute(
-      "href",
-      "/workspaces/acme/repos/demo/settings",
-    );
-    expect(within(demo).getByText("Not allowed")).toBeInTheDocument();
-    expect(within(web).getByText("Allowed")).toBeInTheDocument();
-    expect(within(network).queryByText("sandbox/ci-check")).not.toBeInTheDocument();
+    renderApp("/workspaces/acme/setup?section=environment");
+    const alert = await screen.findByText("The Hub cannot use msb.");
+    expect(alert.closest("[role=alert]")).toHaveTextContent("msb exited with 1");
   });
 
   it("lists the cached images with their size, date, users, and digest, and copies the tag as the reference", async () => {
@@ -567,33 +545,6 @@ describe("CI settings", () => {
     expect(within(dialog).getByRole("button", { name: "Add" })).toBeDisabled();
   });
 
-  it("opens a repository's editor on its CI tab from the network list", async () => {
-    fakeApi({
-      ...SHELL,
-      "GET /api/v1/admin/ci": json(200, CI),
-      "GET /api/v1/repos": page([
-        {
-          path: "acme/demo",
-          default_branch: "main",
-          clone_url: "",
-          url: "",
-          protected_branches: [],
-          responder: { member: "aiko", chosen: false, automatic: "aiko" },
-          ci_network: false,
-          labels: [],
-          upstream: null,
-          revision: 1,
-        },
-      ]),
-    });
-    const user = userEvent.setup();
-    renderApp("/settings/repositories/ci");
-    await user.click(await screen.findByRole("link", { name: "CI settings for acme/demo" }));
-    expect(window.location.pathname).toBe("/workspaces/acme/repos/demo/settings");
-    expect(await screen.findByRole("tab", { name: "CI", selected: true })).toBeInTheDocument();
-    expect(screen.getByRole("switch", { name: /^Network for jobs/ })).not.toBeChecked();
-  });
-
   it("switches member work independently from CI", async () => {
     const path = "/api/v1/admin/ci/runners/desktop-runner/member-runs";
     const settings = (member_runs_enabled: boolean) => ({
@@ -609,8 +560,8 @@ describe("CI settings", () => {
       [`PUT ${path}`]: json(200, settings(true)),
     });
     const user = userEvent.setup();
-    renderApp("/settings/repositories/ci");
-    const list = await screen.findByRole("list", { name: "Runners" });
+    renderApp("/settings/repositories/machines");
+    const list = await screen.findByRole("list", { name: "Machines" });
     await user.click(within(list).getByRole("button", { name: `Edit ${HUB_RUNNER.name}` }));
     expect(screen.getByRole("switch", { name: "Member runs" })).toBeChecked();
     await user.click(within(list).getByRole("button", { name: `Edit ${REMOTE_RUNNER.name}` }));
@@ -650,8 +601,8 @@ describe("CI settings", () => {
       [`PUT ${base}/member-runs`]: [apiError(500, "internal", "Save failed"), settings(afterRuns)],
     });
     const user = userEvent.setup();
-    renderApp("/settings/repositories/ci");
-    await user.click(await screen.findByRole("button", { name: "Edit Studio (hub-runner)" }));
+    renderApp("/settings/repositories/machines");
+    await user.click(await screen.findByRole("button", { name: "Edit Studio" }));
     const name = await screen.findByRole("textbox", { name: "Display name" });
     await user.clear(name);
     await user.type(name, "Build Studio");
@@ -673,13 +624,6 @@ describe("CI settings", () => {
     expect(fake.calls("PUT", `${base}/limits`)).toHaveLength(1);
     expect(fake.calls("PUT", `${base}/ci`)).toHaveLength(1);
     expect(fake.calls("PUT", `${base}/member-runs`)).toHaveLength(2);
-  });
-
-  it("localizes server status on a Japanese screen", async () => {
-    fakeApi({ ...SHELL, "GET /api/v1/admin/ci": json(200, CI) });
-    renderApp("/settings/repositories/ci", "ja");
-    expect(await screen.findByText("接続中のランナー 1 台")).toBeInTheDocument();
-    expect(screen.queryByText(CI.runner.detail)).not.toBeInTheDocument();
   });
 
   it.each([
@@ -740,7 +684,7 @@ describe("CI settings", () => {
         }),
       });
       const user = userEvent.setup();
-      renderApp("/settings/repositories/ci", language);
+      renderApp("/settings/repositories/machines", language);
       const editRunner =
         language === "ja" ? (name: string) => `${name} を編集` : (name: string) => `Edit ${name}`;
       await user.click(await screen.findByRole("button", { name: editRunner(REMOTE_RUNNER.name) }));
@@ -780,7 +724,7 @@ describe("CI settings", () => {
         },
       }),
     });
-    renderApp("/settings/repositories/ci");
+    renderApp("/settings/repositories/machines");
     await userEvent
       .setup()
       .click(await screen.findByRole("button", { name: `Edit ${HUB_RUNNER.name}` }));
@@ -807,8 +751,8 @@ describe("CI settings", () => {
       [`PUT ${path}`]: [json(200, settings(draining)), json(200, settings(remote))],
     });
     const user = userEvent.setup();
-    renderApp("/settings/repositories/ci");
-    const list = await screen.findByRole("list", { name: "Runners" });
+    renderApp("/settings/repositories/machines");
+    const list = await screen.findByRole("list", { name: "Machines" });
     const panel = (name: string) =>
       within(screen.getByRole("region", { name: `${name} settings` }));
     await user.click(within(list).getByRole("button", { name: `Edit ${HUB_RUNNER.name}` }));
@@ -843,7 +787,7 @@ describe("CI settings", () => {
       "GET /api/v1/admin/ci": json(200, { ...CI, runner }),
       "GET /api/v1/admin/diagnostics": json(200, { runner }),
     });
-    renderApp("/settings/repositories/ci");
+    renderApp("/settings/repositories/machines");
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent(
       "desktop-runner reported version older-build, which differs from the Hub.",
@@ -851,19 +795,12 @@ describe("CI settings", () => {
   });
 
   it("names runners by their display names and renames the selected one on this page", async () => {
-    const resource_wait = {
-      attempt_id: "att_waiting",
-      repo: "acme/demo",
-      job: "rust-test",
-      cpu_shortfall: 2,
-      memory_shortfall_mib: 0,
-    };
     const runner = {
       ...CI.runner,
       state: "executor_unavailable",
       detail: "runner build differs",
       version_mismatch: { name: REMOTE_RUNNER.name, version: REMOTE_RUNNER.version },
-      runners: [{ ...HUB_RUNNER, resource_wait }, REMOTE_RUNNER, NEW_RUNNER],
+      runners: [HUB_RUNNER, REMOTE_RUNNER, NEW_RUNNER],
     };
     const member = (name: string, display_name: string) => ({
       name,
@@ -897,35 +834,26 @@ describe("CI settings", () => {
       [`GET /api/v1/members/${REMOTE_RUNNER.name}/tokens`]: page([]),
     });
     const user = userEvent.setup();
-    renderApp("/settings/repositories/ci");
-    const list = await screen.findByRole("list", { name: "Runners" });
-    const edit = await within(list).findByRole("button", { name: "Edit Mac mini (hub-runner)" });
+    renderApp("/settings/repositories/machines");
+    const list = await screen.findByRole("list", { name: "Machines" });
+    const edit = await within(list).findByRole("button", { name: "Edit Mac mini" });
     expect(edit).toHaveAttribute("aria-expanded", "false");
-    expect(
-      screen.queryByRole("region", { name: "Mac mini (hub-runner) settings" }),
-    ).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Mac mini settings" })).not.toBeInTheDocument();
     await user.click(edit);
     expect(edit).toHaveAttribute("aria-expanded", "true");
     expect(edit.closest("[role=listitem]")).toContainElement(
-      screen.getByRole("region", { name: "Mac mini (hub-runner) settings" }),
+      screen.getByRole("region", { name: "Mac mini settings" }),
     );
-    expect(
-      within(list).getByRole("button", { name: "Edit Gaming PC (desktop-runner)" }),
-    ).toBeInTheDocument();
+    expect(within(list).getByRole("button", { name: "Edit Gaming PC" })).toBeInTheDocument();
     expect(within(list).getByRole("button", { name: "Edit new-runner" })).toBeInTheDocument();
-    expect(screen.getByRole("region", { name: "CI jobs waiting for capacity" })).toHaveTextContent(
-      "Mac mini has a vCPU shortfall of 2",
-    );
-    expect(
-      screen.getByRole("region", { name: "Mac mini (hub-runner) settings" }),
-    ).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Mac mini settings" })).toBeInTheDocument();
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Gaming PC reported version older-build, which differs from the Hub.",
     );
 
     // The selected runner is renamed here, by its name; every place shows the new display name.
     const naming = screen.getByRole("region", { name: "Display name" });
-    expect(naming).toHaveTextContent("Leave it empty to show hub-runner.");
+    expect(naming).toHaveTextContent("When it is empty, checks and jobs show hub-runner.");
     const field = within(naming).getByRole("textbox", { name: "Display name" });
     expect(field).toHaveValue("Mac mini");
     await user.clear(field);
@@ -934,13 +862,14 @@ describe("CI settings", () => {
     expect(fake.calls("PATCH", `/api/v1/members/${HUB_RUNNER.name}`)[0]?.body).toEqual({
       display_name: "Studio",
     });
-    expect(
-      await within(list).findByRole("button", { name: "Edit Studio (hub-runner)" }),
-    ).toHaveAttribute("aria-expanded", "true");
+    expect(await within(list).findByRole("button", { name: "Edit Studio" })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
     expect(within(naming).getByRole("textbox", { name: "Display name" })).toHaveValue("Studio");
 
     expect(screen.queryByRole("button", { name: "Issue token" })).not.toBeInTheDocument();
-    await user.click(within(list).getByRole("button", { name: "Edit Gaming PC (desktop-runner)" }));
+    await user.click(within(list).getByRole("button", { name: "Edit Gaming PC" }));
     expect(edit).toHaveAttribute("aria-expanded", "false");
   });
 
@@ -954,11 +883,11 @@ describe("CI settings", () => {
       "GET /api/v1/admin/ci": [json(200, before), json(200, after)],
     });
     const user = userEvent.setup();
-    renderApp("/settings/repositories/ci");
+    renderApp("/settings/repositories/machines");
     const edit = await screen.findByRole("button", { name: `Edit ${REMOTE_RUNNER.name}` });
     await user.click(edit);
     const editor = screen.getByRole("region", { name: `${REMOTE_RUNNER.name} settings` });
-    const list = screen.getByRole("list", { name: "Runners" });
+    const list = screen.getByRole("list", { name: "Machines" });
     await waitFor(
       () =>
         expect(
@@ -970,9 +899,8 @@ describe("CI settings", () => {
       within(list).getByRole("button", { name: `Edit ${REMOTE_RUNNER.name}` }),
     ).toHaveAttribute("aria-expanded", "true");
     expect(editor).toBeInTheDocument();
-    expect(within(editor).getByRole("textbox", { name: "Display name" })).toHaveValue(
-      REMOTE_RUNNER.name,
-    );
+    // It has no display name of its own.
+    expect(within(editor).getByRole("textbox", { name: "Display name" })).toHaveValue("");
   });
 
   it("shows runner reports and saves the selected offline runner's resources without a global warning", async () => {
@@ -1032,8 +960,8 @@ describe("CI settings", () => {
       }),
     });
     const user = userEvent.setup();
-    renderApp("/settings/repositories/ci");
-    const list = await screen.findByRole("list", { name: "Runners" });
+    renderApp("/settings/repositories/machines");
+    const list = await screen.findByRole("list", { name: "Machines" });
     const row = (name: string) =>
       within(
         within(list)
@@ -1046,7 +974,6 @@ describe("CI settings", () => {
     for (const label of ["Connected", "microsandbox · Ready", "Hub version (hub-build)"]) {
       expect(tone(row(HUB_RUNNER.name).getByText(label))).toBe("var(--color-bg-hover)");
     }
-    expect(row(HUB_RUNNER.name).getByText("1 / 1 running attempts")).toBeInTheDocument();
     for (const offline of [REMOTE_RUNNER, offlineMatch]) {
       await user.click(within(list).getByRole("button", { name: `Edit ${offline.name}` }));
       expect(tone(row(offline.name).getByText("Contact lost"))).toContain("warning");
@@ -1058,7 +985,6 @@ describe("CI settings", () => {
     expect(tone(row(offlineMatch.name).getByText("Hub version (hub-build)"))).toBe(
       "var(--color-bg-hover)",
     );
-    expect(within(list).getByText("No contact since the Hub started")).toBeInTheDocument();
     await waitFor(() => expect(fake.calls("GET", "/api/v1/admin/diagnostics")).toHaveLength(1));
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 
@@ -1130,50 +1056,6 @@ describe("CI settings", () => {
     expect(within(limits()).getByRole("textbox", { name: "CPUs per job" })).toHaveValue("4");
   });
 
-  it("follows a runner switched on until it reports", async () => {
-    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
-    const starting = {
-      ...CI,
-      runner: {
-        ...CI.runner,
-        state: "no_runner",
-        detail: "No runner has contacted Branvil.",
-        runners: [],
-      },
-    };
-    const fake = fakeApi({
-      ...SHELL,
-      "GET /api/v1/admin/ci": [json(200, starting), json(200, CI)],
-    });
-    renderApp("/settings/repositories/ci");
-    const runner = await screen.findByRole("region", { name: "Runner" });
-    expect(within(runner).getByText("No runner")).toBeInTheDocument();
-    expect(fake.calls("GET", "/api/v1/admin/ci")).toHaveLength(1);
-    await act(() => vi.advanceTimersByTimeAsync(3_000));
-    expect(await within(runner).findByText("Ready")).toBeInTheDocument();
-    expect(fake.calls("GET", "/api/v1/admin/ci")).toHaveLength(2);
-  });
-
-  it("shows that the service waits for the running jobs before it stops", async () => {
-    const stopping = {
-      ...CI,
-      runner: {
-        ...CI.runner,
-        state: "stopping",
-        detail: "Branvil is stopping (an update or a restart).",
-      },
-    };
-    fakeApi({ ...SHELL, "GET /api/v1/admin/ci": json(200, stopping) });
-    renderApp("/settings/repositories/ci");
-    const runner = await screen.findByRole("region", { name: "Runner" });
-    expect(within(runner).getByText("Stopping")).toBeInTheDocument();
-    expect(
-      within(runner).getByText(
-        "The Hub is stopping for an update or restart. New jobs stay queued and running jobs can finish.",
-      ),
-    ).toBeInTheDocument();
-  });
-
   it("is not offered to members other than the owner", async () => {
     const fake = fakeApi({
       ...SHELL,
@@ -1181,13 +1063,13 @@ describe("CI settings", () => {
       "GET /api/v1/members": page([]),
       "GET /api/v1/admin/ci": json(200, CI),
     });
-    renderApp("/settings/repositories/ci");
+    renderApp("/settings/repositories/machines");
     const sections = await screen.findByRole("navigation", { name: "Settings sections" });
     await within(sections).findByRole("link", {
       name: "Repositories",
       current: "page",
     });
-    expect(within(sections).queryByRole("link", { name: "CI" })).not.toBeInTheDocument();
+    expect(within(sections).queryByRole("link", { name: "Machines" })).not.toBeInTheDocument();
     expect(fake.calls("GET", "/api/v1/admin/ci")).toHaveLength(0);
   });
 });
@@ -1200,16 +1082,14 @@ it("reviews machine roles, warns about combined access and confirms disconnect",
     last_seen: "2026-12-10T12:00:00Z",
   };
   const view = {
+    ...MACHINES,
     machines: [machine],
     pending: [{ ...machine, code: "ABCD-1234" }],
-    host: "hub",
-    port: "7878",
-    fingerprint: "SHA256:test",
-    schedule: { Minutes: 60, Daily: "21:00" },
   };
-  const path = "/-/guildbotics/api/machines";
+  const path = MACHINES_PATH;
   const fake = fakeApi({
     ...SHELL,
+    "GET /api/v1/admin/ci": json(200, CI),
     [`GET ${path}`]: json(200, view),
     [`POST ${path}`]: json(200, view),
   });
@@ -1219,6 +1099,7 @@ it("reviews machine roles, warns about combined access and confirms disconnect",
   expect(screen.getByRole("checkbox", { name: "Member" })).toBeChecked();
   await user.click(screen.getByRole("checkbox", { name: "Owner" }));
   expect(screen.getByText("Agents on this machine can act as the owner.")).toBeInTheDocument();
+  await user.click(await screen.findByRole("button", { name: "Edit Laptop" }));
   for (const label of ["Approve", "Reject", "Disconnect"]) {
     await user.click(screen.getByRole("button", { name: label }));
   }
@@ -1229,12 +1110,9 @@ it("reviews machine roles, warns about combined access and confirms disconnect",
 
 it("reviews role changes and confirms disconnection after restore", async () => {
   const user = userEvent.setup();
-  const path = "/-/guildbotics/api/machines";
+  const path = MACHINES_PATH;
   const data = {
-    host: "studio",
-    port: "7878",
-    fingerprint: "SHA256:example",
-    schedule: { Minutes: 60, Daily: "21:00" },
+    ...MACHINES,
     pending: [{ code: "ABCD-EFGH", name: "Laptop", roles: ["member"] }],
     machines: [
       {
@@ -1248,11 +1126,14 @@ it("reviews role changes and confirms disconnection after restore", async () => 
   };
   const api = fakeApi({
     ...SHELL,
+    "GET /api/v1/admin/ci": json(200, CI),
     ["GET " + path]: json(200, data),
     ["POST " + path]: json(200, data),
   });
   renderApp("/settings/repositories/machines");
   expect(await screen.findByRole("checkbox", { name: "Member" })).toBeChecked();
+  expect(await screen.findByText("Waiting to be resumed")).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Edit Workshop" }));
   for (const value of [data.machines[0].paused_at, data.machines[0].last_seen]) {
     expect(screen.getByTitle(value)).toHaveTextContent(new Date(value).toLocaleString("en"));
   }
@@ -1286,7 +1167,7 @@ it("retries unavailable runner display names", async () => {
     "GET /api/v1/members": read.reply,
     "GET /api/v1/members/hub-runner/tokens": page([]),
   });
-  renderApp("/settings/repositories/ci?runner=hub-runner");
+  renderApp("/settings/repositories/machines?machine=hub-runner");
   await read.retry();
   expect(await screen.findByRole("textbox", { name: "Display name" })).toHaveValue("Studio");
 });

@@ -63,7 +63,6 @@ export const paths = {
   saveProject: "PUT " + apiRoot + "/config/project",
   startSlack: "POST " + apiRoot + "/config/providers/slack/app-registrations",
   verifySlack: "POST " + apiRoot + "/config/providers/slack/verify-tokens",
-  gitConfig: "POST " + apiRoot + "/config/providers/branvil/git_config",
 };
 
 export let routes: Parameters<typeof fakeApi>[0];
@@ -110,9 +109,6 @@ export function defaultTeam() {
     members: [{ person_id: "alice", name: "Alice", is_active: true, roles: ["product"] }],
   };
 }
-
-const CODE_HOST_GIT_CONFIG =
-  '[credential "http://127.0.0.1:8866"]\n\thelper = "!guildbotics git-credential"';
 
 export function mockSetupPageApi() {
   beforeEach(() => {
@@ -287,7 +283,6 @@ export function mockSetupPageApi() {
         app_token_source: "input",
         channels: [],
       }),
-      [paths.gitConfig]: json(200, { git_config: CODE_HOST_GIT_CONFIG }),
     };
     const memberRoutes = [
       paths.member,

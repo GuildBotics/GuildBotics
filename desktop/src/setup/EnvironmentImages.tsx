@@ -22,6 +22,7 @@ import type {
   MissingImage,
 } from "../repository/api/types";
 import {
+  DiagnosticOutput,
   ErrorMessage,
   Loading,
   Notice,
@@ -31,7 +32,6 @@ import {
 } from "../repository/components/common";
 import { useT, type MessageKey } from "../repository/i18n";
 import { useCiChange, useCiSettings } from "../repository/query/hooks";
-import { useFragmentTarget } from "../repository/router/Router";
 import { formatBinarySize } from "../ui/binarySize";
 import { InfoCallout } from "../ui/formParts";
 import { ActivityIndicator } from "../ui/ActivityIndicator";
@@ -42,8 +42,6 @@ import { EnvironmentCommand } from "./EnvironmentCommand";
 function shorten(digest: string): string {
   return digest.length > 24 ? `${digest.slice(0, 15)}…${digest.slice(-9)}` : digest;
 }
-
-export const IMAGE_SECTION_ID = "agent-environment-image";
 
 export function EnvironmentImages({
   manageImages,
@@ -64,7 +62,6 @@ export function EnvironmentImages({
     }
   }, [client, imageLoadFinished]);
   const [adding, setAdding] = useState(false);
-  const fragment = useFragmentTarget(IMAGE_SECTION_ID);
   const belongsHere = ({ repository }: { repository: string }) =>
     workspace === null || repository.startsWith(`${workspace}/`);
   const missing = (images?.missing ?? [])
@@ -75,7 +72,7 @@ export function EnvironmentImages({
   );
 
   return (
-    <section id={IMAGE_SECTION_ID} aria-label={repoT("ci.settings.images")} {...fragment}>
+    <section aria-label={repoT("ci.settings.images")}>
       <Header
         order={4}
         title={repoT("ci.settings.images")}
@@ -86,6 +83,7 @@ export function EnvironmentImages({
             <Button
               size="xs"
               variant="default"
+              style={{ flexShrink: 0 }}
               leftSection={<Plus size={14} />}
               onClick={() => setAdding(true)}
             >
@@ -101,6 +99,12 @@ export function EnvironmentImages({
           <Text size="xs" c="dimmed">
             {repoT("ci.settings.imageCache")} <Code>{executor.home}</Code>
           </Text>
+        )}
+        {executor && !executor.msb && (
+          <Refusal>
+            {repoT("ci.settings.msbUnavailable")}
+            <DiagnosticOutput detail={executor.problem} />
+          </Refusal>
         )}
         {images?.error && <Refusal>{images.error}</Refusal>}
         {operation?.state === "running" && (

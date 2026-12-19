@@ -191,8 +191,8 @@ func TestCLIRunSendsArgumentsAndStdinOnceWithoutSendingTheWorkingDirectory(t *te
 func TestCLIRunReportsRunnerWaitUntilClaimed(t *testing.T) {
 	t.Parallel()
 	for _, test := range []struct{ language, waiting, disabled, settings, offline string }{
-		{"en", "Waiting for a runner", "none is enabled", "Settings → CI", "none is connected"},
-		{"ja", "待っています", "受け付けるランナーがない", "設定 → CI", "接続されていない"},
+		{"en", "Waiting for a runner", "none is enabled", "Settings → Machines", "none is connected"},
+		{"ja", "待っています", "受け付けるランナーがない", "設定 → マシン", "接続されていない"},
 	} {
 		t.Run(test.language, func(t *testing.T) {
 			t.Parallel()

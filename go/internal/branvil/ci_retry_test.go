@@ -191,7 +191,7 @@ func TestDisabledRunnerRecoveryPreservesTheProtectedRetryBudget(t *testing.T) {
 	t.Parallel()
 	// The service formats the locale's runners_disabled message.
 	disabled := func(*Attempt) (*Unavailable, error) {
-		return &Unavailable{Details: "CI is off on every runner that can take this job (worker). Turn CI on in Settings → CI, then retry.",
+		return &Unavailable{Details: "CI is off on every runner that can take this job (worker). Turn CI on in Settings → Machines, then retry.",
 			Disabled: true, Runners: []string{"worker"}}, nil
 	}
 	ciStore(t, func(w *store.Writer) error {

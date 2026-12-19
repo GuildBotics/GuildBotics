@@ -75,10 +75,10 @@ describe("SetupPage", () => {
     const shared = await screen.findByRole("region", {
       name: t("setup.agentEnvironment.workspace.title"),
     });
-    const device = screen.getByRole("region", { name: t("setup.agentEnvironment.scope.device") });
+    const hub = screen.getByRole("region", { name: t("setup.agentEnvironment.scope.hub") });
     const declaration = within(shared).getByTestId("agent-environment-declaration");
-    const status = within(device).getByTestId("agent-environment");
-    const login = within(device).getByRole("heading", {
+    const status = within(hub).getByTestId("agent-environment");
+    const login = within(hub).getByRole("heading", {
       name: t("setup.intelligence.environment.toolLoginTitle"),
     });
 
@@ -319,46 +319,33 @@ describe("SetupPage", () => {
     expect(requests(paths.selectWorkspace)).toHaveLength(1);
   });
 
-  it("switches to a registered workspace picked from the list", async () => {
-    const user = userEvent.setup();
+  it("lists the registered workspaces under the folder", async () => {
     renderSetupPage("/setup");
-    await waitFor(() => expect(screen.getByLabelText("Workspace")).toHaveValue("/workspace"));
-
-    await user.click(
-      screen.getByRole("link", { name: t("setup.device.registeredWorkspaces.title") }),
-    );
-    const list = await screen.findByRole("list", {
-      name: t("setup.device.registeredWorkspaces.title"),
-    });
+    const list = await screen.findByRole("list", { name: t("setup.registeredWorkspaces.title") });
     const rows = within(list).getAllByRole("listitem");
     expect(rows).toHaveLength(2);
-    expect(within(rows[0]).getByText(t("setup.device.registeredWorkspaces.active"))).toBeVisible();
-    const other = within(rows[1]);
+    expect(within(rows[0]).getByText(t("setup.registeredWorkspaces.active"))).toBeVisible();
     expect(
-      other.getByRole("button", {
-        name: t("setup.device.registeredWorkspaces.remove", { path: "/other-workspace" }),
+      within(rows[1]).getByRole("button", {
+        name: t("setup.registeredWorkspaces.removePath", { path: "/other-workspace" }),
       }),
     ).toBeEnabled();
-    await user.click(
-      other.getByRole("button", {
-        name: t("setup.device.registeredWorkspaces.select", { path: "/other-workspace" }),
-      }),
-    );
-
-    await waitFor(() =>
-      expect(writes(paths.selectWorkspace)).toContainEqual({ workspace_dir: "/other-workspace" }),
-    );
+    expect(
+      screen.getByLabelText("Workspace").compareDocumentPosition(list) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
   });
 
-  it("names the server machine beside the device settings", async () => {
-    renderSetupPage("/setup?section=device");
+  it("names the Hub's machine beside its environment", async () => {
+    routes[paths.intelligences] = json(200, teamIntelligenceConfig());
+    renderSetupPage("/setup?section=environment");
 
     const badge = await screen.findByLabelText(
       t("app.serverMachine.tooltip", { machine: "studio" }),
     );
     expect(badge).toHaveTextContent("studio");
     expect(badge.parentElement).toContainElement(
-      screen.getByRole("heading", { name: t("setup.device.title") }),
+      screen.getByRole("heading", { name: t("setup.agentEnvironment.scope.hub") }),
     );
   });
 
@@ -545,24 +532,6 @@ describe("SetupPage", () => {
     expect(screen.getByText(t("setup.project.agentLanguage"))).toBeInTheDocument();
   });
 
-  it("opens this machine's section before the project is saved", async () => {
-    // The machine-scoped section does not belong to a workspace, so it cannot
-    // wait for a saved project.
-    const user = userEvent.setup();
-    routes[paths.config] = json(200, configStatus({ project_file_exists: false }));
-    routes[paths.team] = refusal(
-      new ApiRequestError({ code: "not_found", message: "missing", context: {} }),
-    );
-    renderSetupPage("/setup");
-    await screen.findByRole("heading", { name: "First setup" });
-
-    await user.click(screen.getByRole("link", { name: t("setup.nav.device") }));
-
-    expect(
-      await screen.findByText(t("setup.device.registeredWorkspaces.body")),
-    ).toBeInTheDocument();
-  });
-
   it("lists only the sections that can be opened", async () => {
     // A nav entry that leaves the screen where it was reads as a broken app,
     // so sections the first-setup flow does not serve are not offered.
@@ -573,7 +542,7 @@ describe("SetupPage", () => {
     renderSetupPage("/setup");
     await screen.findByRole("heading", { name: "First setup" });
 
-    expect(screen.getByRole("link", { name: t("setup.nav.device") })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: t("setup.nav.members") })).toBeInTheDocument();
     expect(
       screen.queryByRole("link", { name: t("setup.nav.environment") }),
     ).not.toBeInTheDocument();
@@ -590,10 +559,10 @@ describe("SetupPage", () => {
         <Link to="/setup?section=project">open project from outside</Link>
         <SetupPage />
       </>,
-      { router: "memory", initialPath: "/setup?section=device" },
+      { router: "memory", initialPath: "/setup?section=integrations" },
     );
     expect(
-      await screen.findByRole("heading", { name: t("setup.device.title") }),
+      await screen.findByRole("heading", { name: t("setup.integrations.title") }),
     ).toBeInTheDocument();
 
     await user.click(screen.getByRole("link", { name: "open project from outside" }));
@@ -719,12 +688,6 @@ describe("SetupPage", () => {
     expect(writes<ProjectConfigUpdateRequest>(paths.saveProject)[0].services).toEqual(
       CODE_HOST_AND_SLACK,
     );
-  });
-
-  it("displays the Git credential helper in this machine's settings", async () => {
-    renderSetupPage("/setup?section=device", false, true);
-    const config = await screen.findByLabelText(t("setup.device.git.title"));
-    expect(config).toHaveTextContent('helper = "!guildbotics git-credential"');
   });
 
   it("navigates between sections with the next and back buttons", async () => {

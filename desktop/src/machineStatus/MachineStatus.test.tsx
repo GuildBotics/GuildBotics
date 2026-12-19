@@ -53,7 +53,6 @@ const ci = (runners: CiRunner[]) => ({
   executor: { msb: null, problem: null, home: "" },
   images: { error: null, cached: [], missing: [] },
   operation: null,
-  repositories: [],
 });
 const capacity = (cpus: number, cpuLimit: number) => ({
   ci: { cpu_fallback: false, memory_fallback: false },
@@ -67,7 +66,16 @@ const capacity = (cpus: number, cpuLimit: number) => ({
 
 describe("machine status", () => {
   it("shows each machine's roles, spec, running work and switches the runner's member runs", async () => {
-    const hub = runner("hub-runner", { ci_state: "disabled" });
+    const hub = runner("hub-runner", {
+      ci_state: "disabled",
+      resource_wait: {
+        attempt_id: "att_waiting",
+        repo: "acme/demo",
+        job: "rust-test",
+        cpu_shortfall: 2,
+        memory_shortfall_mib: 2048,
+      },
+    });
     const remote = runner("runner-windows", {
       version: "older-build",
       version_matches: false,
@@ -172,7 +180,7 @@ describe("machine status", () => {
       within(linux).getByRole("link", { name: "acme/demo#772 Count OFF kinds as zero" }),
     ).toBeTruthy();
     expect(within(linux).getByRole("link", { name: "Linux 2 settings" }).getAttribute("href")).toBe(
-      "/workspaces/acme/settings/repositories/ci?runner=hub-runner",
+      "/workspaces/acme/settings/repositories/machines?machine=hub-runner",
     );
 
     within(windows).getByText("Windows 2");
@@ -183,7 +191,16 @@ describe("machine status", () => {
     within(windows).getByRole("link", { name: "acme/demo test dce0600" });
     within(windows).getByText("1 more");
 
+    const waiting = within(linux).getByRole("link", { name: "acme/demo rust-test" });
+    expect(waiting.getAttribute("href")).toBe("/workspaces/acme/repos/demo/jobs/att_waiting");
+    const wait = waiting.parentElement!;
+    within(wait).getByText("Waiting for capacity");
+    expect(wait.title).toBe("Linux 2 is short by 2 vCPUs and 2048 MiB of memory");
+
     within(laptop).getByText("laptop");
+    expect(within(laptop).getByRole("link", { name: "laptop settings" }).getAttribute("href")).toBe(
+      "/workspaces/acme/settings/repositories/machines?machine=m2",
+    );
     within(laptop).getByText("Owner");
     within(laptop).getByText(/Without the runner role/);
     within(restored).getByText(/Waiting to be resumed/);

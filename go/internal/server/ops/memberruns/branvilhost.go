@@ -12,7 +12,7 @@ import (
 
 // BranvilHost is Host as Branvil's host that places member runs with Hub,
 // on the Hub's machine and on runners: CI and member runs share each
-// machine's slots.
+// machine's memory.
 type BranvilHost struct {
 	branvil.Host
 	Hub     *Hub

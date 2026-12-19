@@ -333,7 +333,6 @@ func TestEveryMutatingRouteIsClassifiedForAStoppingServer(t *testing.T) {
 		"PATCH /service/settings":                          "writes device-local service settings",
 		"POST /config/providers/branvil/workspaces":        "lists code host workspaces",
 		"POST /config/providers/branvil/workspaces/create": "creates a code host namespace",
-		"POST /config/providers/branvil/git_config":        "returns Git configuration",
 		"POST /config/providers/slack/app-registrations":   "builds a manifest link",
 		"POST /config/providers/slack/verify-tokens":       "checks Slack setup",
 

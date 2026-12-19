@@ -265,11 +265,8 @@ func TestConfigEmbeddedBranvilWorkspacesAndMemberProfiles(t *testing.T) {
 	t.Parallel()
 	f := newSetupFixture(t, servertest.Options{CodeHost: true})
 	const prefix = "/config/providers/branvil/"
-	for _, path := range []string{"workspaces", "git_config"} {
-		got := f.result(t, "POST", prefix+path, map[string]any{}, 400)
-		if got["message"] != base.T("en", "integrations.branvil.api.stopped") {
-			t.Fatalf("stopped service %v", got)
-		}
+	if got := f.result(t, "POST", prefix+"workspaces", map[string]any{}, 400); got["message"] != base.T("en", "integrations.branvil.api.stopped") {
+		t.Fatalf("stopped service %v", got)
 	}
 	host := branviltest.Start(t, filepath.Join(t.TempDir(), "branvil"), &branvil.MemoryVault{})
 	f.API.AttachCodeHost(schedulerBranvil{host.Service})
@@ -283,12 +280,6 @@ func TestConfigEmbeddedBranvilWorkspacesAndMemberProfiles(t *testing.T) {
 		}
 	}
 	f.request(t, "POST", prefix+"workspaces/create", map[string]any{"name": "acme"}, 400)
-	git := f.result(t, "POST", prefix+"git_config", nil, 200)["git_config"].(string)
-	helper := base.ManagedCLICommand(base.ManagedCLI(filepath.Dir(f.Data())), "git-credential")
-	helper = strings.NewReplacer("\\", "\\\\", "\"", "\\\"").Replace(helper)
-	if git != "[credential \""+host.Service.App.BaseURL+"\"]\n\thelper =\n\thelper = \"!"+helper+"\"\n" {
-		t.Fatalf("Git configuration %q", git)
-	}
 	f.request(t, "POST", "/config/init", map[string]any{"config_dir": f.config(), "language": "en"}, 200, "X-GuildBotics-Workspace", "acme")
 	if got := f.request(t, "GET", "/config/status", nil, 200, "X-GuildBotics-Workspace", "other").JSON(t); got["workspace"] != nil {
 		t.Fatalf("unassigned workspace %v", got)
@@ -348,7 +339,7 @@ func TestConfigEmbeddedBranvilWorkspacesAndMemberProfiles(t *testing.T) {
 func TestConfigProviderOperationsRequireOwner(t *testing.T) {
 	t.Parallel()
 	f := newSetupFixture(t, servertest.Options{})
-	for _, route := range []string{"branvil/workspaces", "branvil/workspaces/create", "branvil/git_config", "slack/app-registrations", "slack/verify-tokens"} {
+	for _, route := range []string{"branvil/workspaces", "branvil/workspaces/create", "slack/app-registrations", "slack/verify-tokens"} {
 		response := f.Do(t, f.Request(t, "POST", api.Prefix+"/config/providers/"+route, nil))
 		if response.Status != 401 {
 			t.Fatalf("%s without credential: %d", route, response.Status)

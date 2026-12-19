@@ -1,7 +1,7 @@
 ja:
   service_failed: "サービスの操作に失敗しました。"
   out_of_scope: "書き込みはプロジェクトに設定された範囲に限られます。"
-  missing_credential: "設定 > メンバー > 環境変数で、メンバーの %{name} を設定してください。"
+  missing_credential: "設定 → メンバーでメンバーを開き、サービスのタブで %{name} を設定してください。"
   credential_prefix_conflict: "メンバー '%{member}' と '%{conflicting_member}' の認証情報の接頭辞が重複しています。認証情報を設定する前に、いずれかのメンバー名を変更してください。"
   not_found: "このサービスに対象が見つかりません。"
   unavailable: "サービスへ接続できませんでした。"

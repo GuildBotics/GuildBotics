@@ -1,7 +1,7 @@
 en:
   code_host_not_configured: "The code hosting service is not configured."
   member_timed_out: "The member command timed out waiting for its response; it may still complete. Before running it again, read the target ticket, pull request, or thread to check the result."
-  member_workspace_mismatch: "This CLI uses a different workspace from the running server (%{workspace}). Stop the service on the Service screen and select the workspace under Setup → Project."
+  member_workspace_mismatch: "This CLI uses a different workspace from the running server (%{workspace}). Stop the service on the Service screen and select the workspace under Settings → Workspace."
   member_backend_closing: "The GuildBotics server is shutting down. Start it again after it has stopped, then run the command again."
   member_invalid_request: "The member transport request is invalid."
   member_version_mismatch: "CLI and server versions differ. Restart the server after updating its checkout, and use the CLI of the same checkout."
@@ -101,7 +101,7 @@ en:
   host_io_invalid: "Invalid IO record ID or payload."
   host_io_redaction_unavailable: "Required IO redaction unavailable."
   host_io_store_unavailable: "Required IO record could not be persisted."
-  keep_awake_unavailable: "This machine cannot be kept awake. It may sleep while GuildBotics works."
+  keep_awake_unavailable: "The Hub cannot be kept awake. It may sleep while GuildBotics works."
   execution_deferred: "The service is draining or the work is already running."
   work_already_running: "Work on %{target} is already running (started %{started_at})."
   run_completion_missing: "The workflow ended without recording its completion."

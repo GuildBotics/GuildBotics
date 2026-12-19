@@ -395,7 +395,7 @@ func TestMissingImagesExpireEvenWhileAnIncompatibleRunnerIsOnline(t *testing.T) 
 				t.Fatalf("%+v", attempt)
 			}
 			details := *attempt.Details
-			for _, part := range []string{"alpine", "amd64", "Settings → CI", "runner pull",
+			for _, part := range []string{"alpine", "amd64", "Settings → Agent execution environment", "runner pull",
 				map[string]string{"unavailable": "msb was not found", "sync": "disk full"}[c]} {
 				if !strings.Contains(details, part) {
 					t.Errorf("%q lacks %q", details, part)

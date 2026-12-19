@@ -448,7 +448,7 @@ func (r *Runner) work(ctx, job context.Context, e executor.Executor, health exec
 	case digest == "" && c.ReuseOnly:
 		return "deferred", nil, ci.ResultInfo{}
 	case digest == "":
-		why := fmt.Sprintf("The image %s is not in the runner's image cache (jobs never pull); pull or load it under Settings → CI for the runner on the Hub, or run `guildbotics runner pull %s` on the runner's machine.", def.Image, def.Image)
+		why := fmt.Sprintf("The image %s is not in the runner's image cache (jobs never pull); pull or load it under Settings → Agent execution environment for the runner on the Hub, or run `guildbotics runner pull %s` on the runner's machine.", def.Image, def.Image)
 		say(why)
 		return ended("startup_failure", why)
 	}

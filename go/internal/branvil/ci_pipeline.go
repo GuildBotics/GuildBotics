@@ -294,7 +294,7 @@ func validateJob(j *jobSchema) (*ci.JobDef, string) {
 		return nil, at("%s", why)
 	}
 	if j.runnerSettings {
-		return nil, at("cpus and memory_mib are not pipeline settings: every job runs with the CPUs and memory set for the runner (Settings → CI).")
+		return nil, at("cpus and memory_mib are not pipeline settings: every job runs with the CPUs and memory set for the runner (Settings → Machines).")
 	}
 	if len(j.artifacts) > maxArtifacts {
 		return nil, at("at most %d artifacts.", maxArtifacts)

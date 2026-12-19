@@ -8,14 +8,7 @@ import { makeTraceRecord } from "../src/test/factories";
 // Opt-in review evidence, using the same real, isolated backend as the journeys.
 const phase = process.env.GUILDBOTICS_SCREENSHOT_PHASE;
 const selectedScreens = process.env.GUILDBOTICS_SCREENSHOT_SCREENS?.split(",");
-const setupSections = [
-  "project",
-  "intelligence",
-  "environment",
-  "members",
-  "verification",
-  "device",
-];
+const setupSections = ["project", "intelligence", "environment", "members", "verification"];
 const screens = {
   service: "/service",
   members: "/members",
@@ -30,7 +23,7 @@ const screens = {
   "member-patrol": "/setup?section=members&person_id=local-agent&tab=patrol",
   "member-review": "/setup?section=members&person_id=local-agent&tab=review",
   setup: "/setup",
-  "settings-ci": "/settings/repositories/ci",
+  "settings-machines": "/settings/repositories/machines",
   "settings-repositories": "/settings/repositories",
   "settings-notifications": "/settings/repositories/notifications",
   ...Object.fromEntries(
@@ -597,23 +590,6 @@ for (const width of [1440, 1024]) {
             json: { code: "unavailable", message: "The project could not be saved." },
           });
       });
-      await page.route("**/-/guildbotics/api/config/providers/branvil/git_config", (route) =>
-        registry === "failed"
-          ? route.fulfill({
-              status: 503,
-              json: {
-                code: "unavailable",
-                message: "Git authentication settings could not be loaded.",
-              },
-            })
-          : route.fulfill({
-              json: {
-                git_config:
-                  '[credential "http://hub.example.test"]\n  helper = "!guildbotics git-credential"',
-              },
-            }),
-      );
-
       const capture = async (name: string) => {
         await expect(page.locator("html")).toHaveAttribute("data-mantine-color-scheme", scheme);
         expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
@@ -668,25 +644,21 @@ for (const width of [1440, 1024]) {
         await session.detach();
       }
 
-      await page.goto("/setup?section=device");
+      await page.goto("/setup?section=project");
       await expect(page.getByText(locations[1]!, { exact: true })).toBeVisible();
-      await expect(page.getByRole("button", { name: "Copy", exact: true })).toBeVisible();
-      if (phase === "after") {
-        const path = page.getByText(locations[0]!, { exact: true });
-        expect(await path.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
-      }
-      await capture("device");
       if (phase === "after" && width === 1024) {
         for (const state of ["empty", "many", "failed"] as const) {
           registry = state;
           await page.reload();
           const label =
             state === "empty"
-              ? "No workspaces are registered on this device."
+              ? "No workspaces are registered."
               : state === "many"
                 ? locations[1]!
                 : "The registry could not be read.";
-          await expect(page.getByText(label, { exact: true })).toBeVisible();
+          await expect(page.getByRole("region", { name: "Registered workspaces" })).toContainText(
+            label,
+          );
           if (state === "many") {
             const registry = page.getByRole("list", { name: "Registered workspaces" });
             const row = registry.getByRole("listitem").last();
@@ -697,7 +669,7 @@ for (const width of [1440, 1024]) {
               listBounds.x + listBounds.width,
             );
           }
-          await capture(`device-${state}`);
+          await capture(`workspace-${state}`);
         }
       }
     });

@@ -1,283 +1,312 @@
-import { TextInput, Button, Card, Checkbox, Code, Group, Stack, Text } from "@mantine/core";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { ActionIcon, Box, Button, Card, Checkbox, Code, Group, Stack, Text } from "@mantine/core";
+import { ChevronDown, ChevronRight, Plus } from "lucide-react";
 import { useState } from "react";
-import { request } from "../../../api/client";
+import { useSearchParams } from "react-router";
 import { Header } from "../../../ui/Header";
+import type { CiRunner } from "../../api/types";
+import {
+  CopyButton,
+  ErrorMessage,
+  Loading,
+  StateBadge,
+  Time,
+  type Tone,
+} from "../../components/common";
 import { useT } from "../../i18n";
-import { CopyButton, ErrorMessage, Loading, Time } from "../../components/common";
-import { useConfirmation } from "../../components/Confirmation";
+import {
+  machineRows,
+  ROLES,
+  useMachineChange,
+  useMachines,
+  type MachineRow,
+  type MachinesView,
+  type Pending,
+  type Role,
+  type Schedule,
+} from "../../machines";
+import { useCiSettings, useRunnerLabel } from "../../query/hooks";
+import { MachineEditor } from "./MachineEditor";
 
-const roles = ["owner", "member", "runner", "backup"] as const;
-export type Role = (typeof roles)[number];
-type Machine = {
-  id: string;
-  name: string;
-  roles: Role[] | null;
-  last_seen: string;
-  /** The CI runner the machine joins as, when it has the runner role. */
-  runner?: string;
-  backup_state?: {
-    Since: string;
-    Light: string;
-    Full: string;
-    Failed: string;
-    Reason: "" | "stream" | "write" | "create" | "late";
-    Destination: { Path: string; Light: number; Full: number };
-  };
-  paused_at?: string;
-};
-type Pending = Machine & { code: string };
-type Schedule = { Minutes: number; Daily: string };
-export type MachinesView = {
-  schedule: Schedule;
-  machines: Machine[];
-  pending: Pending[];
-  fingerprint: string;
-  host: string;
-  port: string;
-  /** The Hub's own machine and the runner it runs. */
-  hub: { name: string; runner: string };
-};
-type Change = {
-  schedule?: Schedule;
-  action: "schedule" | "approve" | "reject" | "disconnect" | "resume";
-  id: string;
-  roles?: Role[];
+const CONNECTION_TONE: Record<CiRunner["connection"], Tone> = {
+  online: "neutral",
+  offline: "warning",
+  never_seen: "neutral",
 };
 
-function Approval({
-  item,
-  save,
-  busy,
-}: {
-  item: Pending;
-  save: (c: Change) => void;
-  busy: boolean;
-}) {
+/** The Hub and the machines connected to it, each with all its settings under its row. */
+export function Machines() {
   const t = useT();
-  const [selected, setSelected] = useState<Role[]>(item.roles ?? []);
+  const view = useMachines(3000);
+  const [adding, setAdding] = useState(false);
   return (
-    <Card withBorder>
-      <Stack gap="sm">
-        <Group>
-          <Text fw={600}>{item.name}</Text>
-          <Code>{item.code}</Code>
-        </Group>
-        {roles.map((role) => (
-          <Checkbox
-            key={role}
-            label={t(`machines.${role}`)}
-            description={t(`machines.${role}Help`)}
-            checked={selected.includes(role)}
-            disabled={busy}
-            onChange={(e) =>
-              setSelected(
-                e.currentTarget.checked ? [...selected, role] : selected.filter((v) => v !== role),
-              )
-            }
-          />
-        ))}
-        {selected.includes("owner") && selected.includes("member") && (
-          <Text size="sm" c="var(--color-danger-text)" role="alert">
-            {t("machines.warning")}
-          </Text>
+    <Card p="lg" style={{ overflow: "visible" }}>
+      <Stack gap="md">
+        <Header
+          order={3}
+          grow
+          title={t("machines.title")}
+          description={t("machines.help")}
+          action={
+            view.isSuccess && (
+              <Button
+                size="xs"
+                variant="default"
+                leftSection={<Plus size={14} />}
+                aria-expanded={adding}
+                onClick={() => setAdding(!adding)}
+              >
+                {t("machines.add")}
+              </Button>
+            )
+          }
+        />
+        {view.isPending ? (
+          <Loading />
+        ) : view.isError ? (
+          <ErrorMessage error={view.error} retry={view.refetch} />
+        ) : (
+          <>
+            {adding && <JoinGuide view={view.data} />}
+            {view.data.pending.length > 0 && (
+              <Card p="md" withBorder component="section" aria-label={t("machines.pending")}>
+                <Header order={4} title={t("machines.pending")} />
+                <Stack gap="lg">
+                  {view.data.pending.map((item) => (
+                    <Approval key={item.code} item={item} />
+                  ))}
+                </Stack>
+              </Card>
+            )}
+            <MachineList view={view.data} />
+          </>
         )}
-        <Group>
-          <Button
-            disabled={busy || !selected.length}
-            onClick={() => save({ action: "approve", id: item.code, roles: selected })}
-          >
-            {t("machines.approve")}
-          </Button>
-          <Button
-            variant="default"
-            disabled={busy}
-            onClick={() => save({ action: "reject", id: item.code })}
-          >
-            {t("machines.reject")}
-          </Button>
-        </Group>
       </Stack>
     </Card>
   );
 }
 
-function BackupStatus({ machine }: { machine: Machine }) {
+/** How a new machine joins; its request then shows under this, to compare the codes. */
+function JoinGuide({ view: { host, port, fingerprint } }: { view: MachinesView }) {
   const t = useT();
-  const b = machine.backup_state;
-  if (!b) return null;
-  const light = b.Light.startsWith("0001") ? null : b.Light;
-  const full = b.Full.startsWith("0001") ? null : b.Full;
-  const d = b.Destination;
+  const commands = {
+    "macOS / Linux": `sh scripts/hub-forward.sh join --hub ${host} --port ${port}`,
+    Windows: `powershell -File scripts/hub-forward.ps1 -Action join -Hub ${host} -Port ${port}`,
+  };
   return (
-    <Stack gap={4}>
-      {d.Path && (
-        <Text size="sm" style={{ overflowWrap: "anywhere" }}>
-          {t("machines.destination")} <Code>{d.Path}</Code>
-        </Text>
-      )}
-      {(["light", "full"] as const).map((kind) => (
-        <Text key={kind} size="sm">
-          {t(`machines.${kind}`)}{" "}
-          {(kind === "light" ? light : full) ? (
-            <Time value={kind === "light" ? light : full} />
-          ) : (
-            "—"
-          )}{" "}
-          {d.Path && t("machines.keep", { count: kind === "light" ? d.Light : d.Full })}
-        </Text>
-      ))}
-      {b.Reason && b.Reason !== "late" ? (
-        <Text size="sm" role="alert" c="var(--color-danger-text)">
-          {t(`machines.${b.Reason}`)} <Time value={b.Failed} />
-        </Text>
-      ) : (
-        b.Reason === "late" && (
-          <Text role="alert" size="sm" c="var(--color-danger-text)">
-            {t("machines.late")}
+    <Card p="md" withBorder component="section" aria-label={t("machines.add")}>
+      <Stack gap="sm">
+        <Text size="sm">{t("machines.check")}</Text>
+        {Object.entries(commands).map(([system, command]) => (
+          <div key={system}>
+            <Text size="xs" c="dimmed">
+              {system}
+            </Text>
+            <Group gap="xs" wrap="nowrap">
+              <Code style={{ overflowWrap: "anywhere" }}>{command}</Code>
+              <CopyButton value={command} />
+            </Group>
+          </div>
+        ))}
+        <div>
+          <Text size="xs" c="dimmed">
+            {t("machines.fingerprint")}
           </Text>
-        )
+          <Code style={{ overflowWrap: "anywhere" }}>{fingerprint || "—"}</Code>
+        </div>
+      </Stack>
+    </Card>
+  );
+}
+
+function Approval({ item }: { item: Pending }) {
+  const t = useT();
+  const decide = useMachineChange();
+  const [selected, setSelected] = useState<Role[]>(item.roles ?? []);
+  return (
+    <Stack gap="sm">
+      <Group>
+        <Text fw={600}>{item.name}</Text>
+        <Code>{item.code}</Code>
+      </Group>
+      {ROLES.map((role) => (
+        <Checkbox
+          key={role}
+          label={t(`machines.${role}`)}
+          description={t(`machines.${role}Help`)}
+          checked={selected.includes(role)}
+          disabled={decide.isPending}
+          onChange={(e) =>
+            setSelected(
+              e.currentTarget.checked ? [...selected, role] : selected.filter((v) => v !== role),
+            )
+          }
+        />
+      ))}
+      {selected.includes("owner") && selected.includes("member") && (
+        <Text size="sm" c="var(--color-danger-text)" role="alert">
+          {t("machines.warning")}
+        </Text>
       )}
+      <Group>
+        <Button
+          disabled={decide.isPending || !selected.length}
+          onClick={() => decide.mutate({ action: "approve", id: item.code, roles: selected })}
+        >
+          {t("machines.approve")}
+        </Button>
+        <Button
+          variant="default"
+          disabled={decide.isPending}
+          onClick={() => decide.mutate({ action: "reject", id: item.code })}
+        >
+          {t("machines.reject")}
+        </Button>
+      </Group>
+      {decide.isError && <ErrorMessage error={decide.error} />}
     </Stack>
   );
 }
-export function Machines() {
+
+function MachineList({ view }: { view: MachinesView }) {
   const t = useT();
-  const { ask, dialog } = useConfirmation();
-  const view = useQuery({
-    queryKey: ["machines"],
-    queryFn: () => request<MachinesView>("/machines"),
-    refetchInterval: 3000,
-  });
-  const save = useMutation({
-    mutationFn: (body: Change) => request<MachinesView>("/machines", { method: "POST", body }),
-    onSuccess: async () => {
-      await view.refetch();
-    },
-  });
-  if (view.isPending) return <Loading />;
-  if (view.isError) return <ErrorMessage error={view.error} />;
-  const { host, port, fingerprint, pending, machines, schedule } = view.data;
+  const ci = useCiSettings();
+  const label = useRunnerLabel();
+  // The machine status page opens a machine's settings with ?machine=.
+  const [searchParams] = useSearchParams();
+  const [editing, setEditing] = useState<string | null>(searchParams.get("machine"));
+  const [saving, setSaving] = useState(false);
+  if (ci.isPending) return <Loading />;
+  if (ci.isError) return <ErrorMessage error={ci.error} retry={ci.refetch} />;
   return (
-    <Card p="lg">
-      <Stack gap="md">
-        {dialog}
-        <Header order={3} title={t("machines.title")} description={t("machines.check")} />
-        <Text size="sm">
-          {t("machines.fingerprint")} <Code>{fingerprint || "—"}</Code>
-        </Text>
-        {["sh scripts/hub-forward.sh", "powershell -File scripts/hub-forward.ps1"].map((script) => {
-          const command = script.startsWith("sh ")
-            ? `${script} join --hub ${host} --port ${port}`
-            : `${script} -Action join -Hub ${host} -Port ${port}`;
-          return (
-            <Group key={script} gap="xs">
-              <Code>{command}</Code>
-              <CopyButton value={command} />
-            </Group>
-          );
-        })}
-        {save.isError && <ErrorMessage error={save.error} />}
-        <Header order={4} title={t("machines.schedule")} />
-        <form
-          key={schedule.Minutes + schedule.Daily}
-          onSubmit={(event) => {
-            event.preventDefault();
-            const data = new FormData(event.currentTarget);
-            save.mutate({
-              action: "schedule",
-              id: "",
-              schedule: { Minutes: Number(data.get("minutes")), Daily: String(data.get("daily")) },
-            });
-          }}
+    <Stack gap="sm" role="list" aria-label={t("machines.title")} className="machine-setting-list">
+      {machineRows(view, ci.data.runner.runners, label).map((row) => (
+        <MachineItem
+          key={row.key}
+          row={row}
+          schedule={view.schedule}
+          open={editing === row.key}
+          disabled={saving}
+          onToggle={() => setEditing(editing === row.key ? null : row.key)}
+          onSaving={setSaving}
+        />
+      ))}
+    </Stack>
+  );
+}
+
+function MachineItem({
+  row,
+  schedule,
+  open,
+  disabled,
+  onToggle,
+  onSaving,
+}: {
+  row: MachineRow;
+  schedule: Schedule;
+  open: boolean;
+  disabled: boolean;
+  onToggle: () => void;
+  onSaving: (saving: boolean) => void;
+}) {
+  const t = useT();
+  const { runner } = row;
+  const toggle = t("ci.settings.editRunner", { name: row.name });
+  return (
+    <div role="listitem">
+      <div className="machine-setting-row">
+        <ActionIcon
+          variant="subtle"
+          className="machine-setting-toggle"
+          aria-expanded={open}
+          aria-label={toggle}
+          title={toggle}
+          disabled={disabled}
+          onClick={onToggle}
         >
-          <Group align="end" gap="sm">
-            <TextInput
-              required
-              type="number"
-              name="minutes"
-              label={t("machines.minutes")}
-              min={1}
-              max={1440}
-              defaultValue={schedule.Minutes}
-            />
-            <TextInput
-              required
-              type="time"
-              name="daily"
-              label={t("machines.daily")}
-              defaultValue={schedule.Daily}
-            />
-            <Button type="submit" loading={save.isPending}>
-              {t("machines.save")}
-            </Button>
-          </Group>
-        </form>
-        <Header order={4} title={t("machines.pending")} />
-        {!pending.length && (
-          <Text size="sm" c="dimmed">
-            {t("machines.none")}
-          </Text>
-        )}
-        {pending.map((item) => (
-          <Approval key={item.id} item={item} save={save.mutate} busy={save.isPending} />
-        ))}
-        <Header order={4} title={t("machines.registered")} />
-        {!machines.length && (
-          <Text size="sm" c="dimmed">
-            {t("machines.none")}
-          </Text>
-        )}
-        {machines.map((m) => (
-          <Card key={m.id} withBorder>
-            <Stack gap="xs">
-              {m.paused_at && (
-                <Stack gap={4}>
-                  <Text fw={600}>
-                    {t("machines.taken")} <Time value={m.paused_at} />
-                  </Text>
-                  <Text size="sm">{t("machines.paused")}</Text>
-                </Stack>
+          {open ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
+        </ActionIcon>
+        <Text size="sm" truncate className="machine-setting-name" title={row.name}>
+          {row.name}
+        </Text>
+        <Box className="machine-setting-state">
+          <Status row={row} />
+        </Box>
+        <Text size="xs" c="dimmed" truncate className="machine-setting-roles">
+          {row.hub
+            ? t("machineStatus.hub")
+            : row.roles.map((role) => t(`machines.${role}`)).join(" / ")}
+        </Text>
+        <Box className="machine-setting-work">{runner && <Work runner={runner} />}</Box>
+      </div>
+      {open && <MachineEditor row={row} schedule={schedule} onSaving={onSaving} />}
+    </div>
+  );
+}
+
+/** The connection, and what needs the owner's hand. */
+function Status({ row: { hub, roles, machine, runner } }: { row: MachineRow }) {
+  const t = useT();
+  const backup = machine?.backup_state?.Reason;
+  const online = runner?.connection === "online";
+  const unlinked = runner && !machine && !hub;
+  return (
+    <>
+      {unlinked && <StateBadge tone="warning">{t("machines.needsRejoin")}</StateBadge>}
+      {machine?.paused_at && <StateBadge tone="warning">{t("machines.needsResume")}</StateBadge>}
+      {backup && (
+        <StateBadge tone="danger">
+          {t(backup === "late" ? "machines.backupLate" : "machines.backupFailed")}
+        </StateBadge>
+      )}
+      {online && runner.version_matches === false && (
+        <StateBadge tone="warning">{t("machines.versionDiffers")}</StateBadge>
+      )}
+      {online && runner.executor_state !== null && runner.executor_state !== "ready" && (
+        <StateBadge tone="warning">{t("ci.settings.state.executor_unavailable")}</StateBadge>
+      )}
+      {runner
+        ? !(unlinked && runner.connection === "never_seen") && (
+            <StateBadge tone={CONNECTION_TONE[runner.connection]}>
+              {t(`ci.settings.connection.${runner.connection}`)}
+            </StateBadge>
+          )
+        : !machine?.paused_at && (
+            <Text size="xs" c="dimmed" truncate>
+              {hub || roles.includes("runner") ? (
+                t("machineStatus.runnerAbsent")
+              ) : (
+                <>
+                  {t("machines.seen")} <Time value={machine?.last_seen} />
+                </>
               )}
-              <Group justify="space-between">
-                <Stack gap={4}>
-                  <Text fw={600}>{m.name}</Text>
-                  <Text size="sm">{m.roles?.map((role) => t(`machines.${role}`)).join(" / ")}</Text>
-                  <Text size="sm">
-                    {t("machines.seen")} <Time value={m.last_seen} />
-                  </Text>
-                </Stack>
-                <Group>
-                  {m.paused_at && (
-                    <Button
-                      disabled={save.isPending}
-                      onClick={() => save.mutate({ action: "resume", id: m.id })}
-                    >
-                      {t("machines.resume")}
-                    </Button>
-                  )}
-                  <Button
-                    disabled={save.isPending}
-                    variant="default"
-                    color="danger"
-                    onClick={() =>
-                      ask({
-                        danger: true,
-                        label: t("machines.disconnect"),
-                        message: t("machines.confirm", { name: m.name }),
-                        onConfirm: () => save.mutate({ action: "disconnect", id: m.id }),
-                      })
-                    }
-                  >
-                    {t("machines.disconnect")}
-                  </Button>
-                </Group>
-              </Group>
-              <BackupStatus machine={m} />
-            </Stack>
-          </Card>
-        ))}
-      </Stack>
-    </Card>
+            </Text>
+          )}
+    </>
+  );
+}
+
+/** Whether the machine takes CI jobs and member runs; a stopped kind stands out by its badge. */
+function Work({ runner }: { runner: CiRunner }) {
+  const t = useT();
+  return (
+    <>
+      {runner.ci_state === "enabled" ? (
+        <Text size="xs" c="dimmed">
+          {t("machines.ciOn")}
+        </Text>
+      ) : (
+        <StateBadge tone={runner.ci_state === "draining" ? "warning" : "neutral"}>
+          {t(`ci.settings.ciState.${runner.ci_state}`)}
+        </StateBadge>
+      )}
+      {runner.member_runs_enabled ? (
+        <Text size="xs" c="dimmed">
+          {t("machines.runsOn")}
+        </Text>
+      ) : (
+        <StateBadge>{t("machines.runsOff")}</StateBadge>
+      )}
+    </>
   );
 }

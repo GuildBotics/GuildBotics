@@ -275,18 +275,16 @@ describe("settings", () => {
   });
 
   it("saves a repository's branches, CI and approvals, and labels with the revision the form was filled from", async () => {
+    const saved = { ...REPO, ci_network: true, revision: 5 };
     const fake = fakeApi({
       ...SHELL,
-      "GET /api/v1/repos": page([REPO]),
-      "PATCH /api/v1/repos/acme/demo": json(200, {
-        ...REPO,
-        ci_network: true,
-        revision: 5,
-      }),
+      "GET /api/v1/repos": [page([REPO]), page([saved])],
+      "PATCH /api/v1/repos/acme/demo": json(200, saved),
     });
     const user = userEvent.setup();
     renderApp("/settings/repositories");
     await user.click(await screen.findByRole("button", { name: "Edit" }));
+    expect(screen.queryByText("Network allowed")).not.toBeInTheDocument();
     expect(screen.getByText("http://127.0.0.1:7878/git/acme/demo.git")).toBeInTheDocument();
     // Approvals live on the CI tab, with the network for jobs.
     const basics = screen.getByRole("tabpanel", { name: "Basics" });
@@ -332,6 +330,8 @@ describe("settings", () => {
       responder: null,
       labels: ["bug", "ui"],
     });
+    // The list marks the repository whose jobs may use the network.
+    expect(await screen.findByText("Network allowed")).toBeInTheDocument();
   });
 
   it.each([
@@ -660,7 +660,7 @@ describe("settings", () => {
     expect(within(row).getByText("No one is asked yet.")).toBeInTheDocument();
     expect(fake.calls("PUT", reviewerPath)).toHaveLength(1);
 
-    // A runner is not a member of this list: it is on Settings → CI.
+    // A runner is not a member of this list: it is on Settings → Machines.
     expect(screen.queryByText("CI (ci)")).not.toBeInTheDocument();
   });
 

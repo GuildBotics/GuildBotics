@@ -170,7 +170,7 @@ func TestTheRunnersSettingsAreRefusedWithTheReason(t *testing.T) {
 	t.Parallel()
 	for _, extra := range []string{"cpus = 1\n", "memory_mib = 1024\n", "cpus = 2\nmemory_mib = 512\n"} {
 		why := refused(t, "[[jobs]]\nname = \"t\"\nimage = \"alpine\"\ncommands = [\"true\"]\n"+extra)
-		if why != "Job t: cpus and memory_mib are not pipeline settings: every job runs with the CPUs and memory set for the runner (Settings → CI)." {
+		if why != "Job t: cpus and memory_mib are not pipeline settings: every job runs with the CPUs and memory set for the runner (Settings → Machines)." {
 			t.Errorf("%q: %s", extra, why)
 		}
 	}

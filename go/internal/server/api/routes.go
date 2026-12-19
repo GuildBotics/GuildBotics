@@ -61,7 +61,6 @@ func (a *API) routes() []route {
 		{Route: loopbackauth.Route{Method: "GET", Path: "/config/providers", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.setupProviders)}},
 		{Route: loopbackauth.Route{Method: "POST", Path: "/config/providers/branvil/workspaces", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.branvilSetup)}},
 		{Route: loopbackauth.Route{Method: "POST", Path: "/config/providers/branvil/workspaces/create", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.branvilSetup)}},
-		{Route: loopbackauth.Route{Method: "POST", Path: "/config/providers/branvil/git_config", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.branvilSetup)}},
 		{Route: loopbackauth.Route{Method: "POST", Path: "/config/providers/slack/app-registrations", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.slackRegistration)}},
 		{Route: loopbackauth.Route{Method: "POST", Path: "/config/providers/slack/verify-tokens", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.slackVerify)}},
 		{Route: loopbackauth.Route{Method: "POST", Path: "/config/members/{name}/avatar/{provider}", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.slackAvatar)}},

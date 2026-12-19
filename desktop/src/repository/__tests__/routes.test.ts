@@ -47,9 +47,9 @@ describe("routes", () => {
     expect(parseRoute("/")).toEqual({ name: "home" });
     expect(parseRoute("/-/enter")).toEqual({ name: "not_found", pathname: "/-/enter" });
     expect(parseRoute("/settings/repositories")).toEqual({ name: "settings", section: null });
-    expect(parseRoute("/settings/repositories/ci")).toEqual({
+    expect(parseRoute("/settings/repositories/machines")).toEqual({
       name: "settings",
-      section: "ci",
+      section: "machines",
     });
     // A repository's editor in its workspace's settings.
     expect(parseRoute(href.repoSettings("acme/demo"))).toEqual({

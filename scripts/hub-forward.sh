@@ -39,7 +39,7 @@ dest=gbf$port@$hub
 name=hub-forward
 diagnose() {
     if grep -qi 'Permission denied' "$1" 2>/dev/null; then
-        echo 'Key refused. Check Settings > Connected machines. If disconnected, run leave before join.' >&2
+        echo 'Key refused. Check Settings > Machines. If disconnected, run leave before join.' >&2
     else echo 'Hub unreachable. Check the connection and host fingerprint.' >&2; fi
 }
 if [ "$action" = join ]; then

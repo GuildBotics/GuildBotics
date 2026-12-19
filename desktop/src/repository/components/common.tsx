@@ -122,6 +122,18 @@ export function Refusal({ children, title }: { children: ReactNode; title?: stri
   );
 }
 
+/** Raw output of a failed check, folded until it is needed. */
+export function DiagnosticOutput({ detail }: { detail: string | null }) {
+  const t = useT();
+  if (!detail) return null;
+  return (
+    <Text component="details" size="xs" c="dimmed" style={{ overflowWrap: "anywhere" }}>
+      <summary>{t("ci.settings.diagnosticOutput")}</summary>
+      <code>{detail}</code>
+    </Text>
+  );
+}
+
 /** A short confirmation (saved, created). */
 export function Notice({ children }: { children: ReactNode }) {
   return (

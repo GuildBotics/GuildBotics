@@ -17,18 +17,16 @@ import (
 	"guildbotics/go/internal/runner/ci"
 )
 
-// The owner's CI settings (`/api/v1/admin/ci`, Settings → CI): the runner,
-// the job resources, the runner's image cache, and which repositories let
-// jobs use the network.
+// The owner's CI settings (`/api/v1/admin/ci`, Settings → Machines): the runner,
+// the job resources and the runner's image cache.
 
 // CISettingsView is the owner's CI settings and the operation in progress.
 type CISettingsView struct {
-	Runner       *RunnerDiagnostics `json:"runner"`
-	Executor     ciExecutorView     `json:"executor"`
-	Limits       ci.JobLimits       `json:"limits"`
-	Images       ciImagesView       `json:"images"`
-	Operation    *cifile.Operation  `json:"operation"`
-	Repositories []ciRepoNetwork    `json:"repositories"`
+	Runner    *RunnerDiagnostics `json:"runner"`
+	Executor  ciExecutorView     `json:"executor"`
+	Limits    ci.JobLimits       `json:"limits"`
+	Images    ciImagesView       `json:"images"`
+	Operation *cifile.Operation  `json:"operation"`
 }
 
 type ciExecutorView struct {
@@ -65,14 +63,9 @@ type ciUsedBy struct {
 	Jobs       []string `json:"jobs"`
 }
 
-type ciRepoNetwork struct {
-	Path      string `json:"path"`
-	CINetwork bool   `json:"ci_network"`
-}
-
 func (a *App) ciSettingsView(ctx context.Context) (*CISettingsView, error) {
 	settings := a.ci.settings
-	view := &CISettingsView{Limits: settings.Limits(), Operation: settings.Operation(), Repositories: []ciRepoNetwork{}}
+	view := &CISettingsView{Limits: settings.Limits(), Operation: settings.Operation()}
 	repos, err := read(a.Store, func(r *store.Reader) ([]Repo, error) { return store.PrefixAll[Repo](r, store.Repos, nil) })
 	if err != nil {
 		return nil, err
@@ -87,7 +80,6 @@ func (a *App) ciSettingsView(ctx context.Context) (*CISettingsView, error) {
 		for _, image := range slices.Sorted(maps.Keys(byImage)) {
 			uses[image] = append(uses[image], ciUsedBy{Repository: repos[i].Path, Jobs: byImage[image]})
 		}
-		view.Repositories = append(view.Repositories, ciRepoNetwork{repos[i].Path, repos[i].CINetwork})
 	}
 	// Non-nil even when no pipeline names an image: every runner row then
 	// misses none ([]), as against diagnostics, which ask for none (null).
