@@ -27,6 +27,7 @@ import (
 	"guildbotics/go/internal/integrations/slacktest"
 	"guildbotics/go/internal/observability"
 	"guildbotics/go/internal/server/api"
+	"guildbotics/go/internal/server/ops/chat"
 	"guildbotics/go/internal/server/servertest"
 	"guildbotics/go/internal/wire"
 )
@@ -753,14 +754,32 @@ func testLocalChatInstruction(t *testing.T, explicit bool) {
 	}
 	f.RunService(t)
 	defer stopScheduler(t, f, true)
-	if explicit {
-		eventually(t, "ticket did not ask", func() bool {
-			for _, r := range must(observability.OpenRunStore(f.Workspace()).MemberRecords(member)) {
-				if r.WorkIdentity["ticket_url"] == ticket && r.Result != nil && r.Result.Status == observability.Asking {
-					return true
-				}
+	poll := func() {
+		select {
+		case ticks <- clock.Now():
+		default:
+		}
+	}
+	runs := observability.OpenRunStore(f.Workspace())
+	asked := func() bool {
+		for _, r := range must(runs.MemberRecords(member)) {
+			if r.WorkIdentity["ticket_url"] == ticket && r.FinishedAt != nil && r.Result != nil && r.Result.Status == observability.Asking {
+				return true
 			}
-			return false
+		}
+		return false
+	}
+	if explicit {
+		// Unprocessed messages in the same thread are forwarded together.
+		store := chat.Store{Writes: base.NewSharedWrites(filepath.Join(f.Root, "identity"), f.Workspace())}
+		eventually(t, "ticket did not ask or M1 was not processed", func() bool {
+			poll()
+			cursor, _, err := store.ReadQueue("local", member, "C1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			processed, _ := cursor["processed_event_ids"].([]any)
+			return slices.Contains(processed, any("C1:M1")) && asked()
 		})
 		appendChat(t, channel, chatMessage("M2", "M1", original))
 	}
@@ -770,14 +789,13 @@ func testLocalChatInstruction(t *testing.T, explicit bool) {
 		}
 		select {
 		case <-forwarded:
-			// A pending instruction can need another poll while the first run finishes.
-			clock.Advance(5 * time.Second)
+			// Only retry instruction selection between the two ticket runs.
+			if len(tickets) == 1 && asked() {
+				clock.Advance(5 * time.Second)
+			}
 		default:
 		}
-		select {
-		case ticks <- clock.Now():
-		default:
-		}
+		poll()
 		return false
 	})
 	eventually(t, "forwarding chat did not finish", func() bool {
