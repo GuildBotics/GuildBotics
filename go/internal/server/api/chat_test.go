@@ -151,7 +151,7 @@ func TestChatReplyRecordsTeammateHandoff(t *testing.T) {
 			err = fmt.Errorf("chat updates %d %v", status, ans)
 		}
 		if err == nil {
-			err = hostMember(ctx, e, "@local-yuki can you take the design?", "chat", "reply", "--channel-id", "C1", "--thread-id", "M1")
+			err = hostMember(ctx, e, "@yuki can you take the design?", "chat", "reply", "--channel-id", "C1", "--thread-id", "M1")
 		}
 		if err == nil {
 			err = hostMember(ctx, e, "Done.", "chat", "complete", "--status", "done")

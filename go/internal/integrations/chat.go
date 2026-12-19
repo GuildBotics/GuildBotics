@@ -136,8 +136,6 @@ type ChannelEventsQuery struct {
 type ChatService interface {
 	BotIdentity(ctx context.Context) (ChatIdentity, error)
 	CheckCredentials(ctx context.Context) ([]CredentialCheck, error)
-	// SelfUserID is the user ID of the service account the roster names.
-	SelfUserID(account base.ActorName) string
 	ParseMessageURL(url string) (ChatMessageRef, error)
 	// MentionedUserIDs lists each mentioned account once, in order of first
 	// appearance.

@@ -21,6 +21,8 @@ import (
 	"guildbotics/go/internal/config/configtest"
 	"guildbotics/go/internal/environment"
 	"guildbotics/go/internal/environment/host"
+	"guildbotics/go/internal/integrations"
+	"guildbotics/go/internal/integrations/slacktest"
 	capability "guildbotics/go/internal/member"
 	"guildbotics/go/internal/observability"
 	"guildbotics/go/internal/protocol"
@@ -820,4 +822,42 @@ func startChatBatch(t *testing.T, s Service, inv host.Invocation) {
 	if err := NewReceiverHeartbeat(s.Workspace).Save("local", "alex", "general", "ready", now, now); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func TestSlackRosterRetriesAndRefreshesAfterTokenChange(t *testing.T) {
+	s := memberFixture(t, false)
+	slack := slacktest.New(t)
+	s.ChatTransport = slack.Transport
+	s.ChatIdentities = &integrations.ChatIdentities{}
+	memberFile(t, filepath.Join(s.Workspace, ".guildbotics/config/team/project.yml"), "language: en\nservices: {chat_service: {name: slack, base_url: "+slacktest.Base+"}}\n")
+	s.Keychain = &memoryKey{}
+	store, err := config.NewSecretStore(base.NewSharedWrites(s.IdentityRoot, s.Workspace), config.IdentityScope, config.DeviceKey{MachineRoot: filepath.Dir(s.Data), Keychain: s.Keychain})
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := config.PersonSecretName("ben", "SLACK_BOT_TOKEN")
+	if err := store.Set(name, "first"); err != nil {
+		t.Fatal(err)
+	}
+	slack.BotUsers = map[string]string{"Bearer first": "U456", "Bearer second": "U789"}
+	slack.Reply("auth.test", 200, map[string]any{"ok": false, "error": "invalid_auth"})
+	check := func(want string, calls int) {
+		t.Helper()
+		got := responseObject(t, ownerMember(t, s, "", "context"))
+		mentions := map[string]string{}
+		for _, raw := range got["roster"].([]any) {
+			entry := asObject(raw)
+			mentions[textAt(entry, "person_id")] = textAt(objectAt(objectAt(entry, "services"), "slack"), "mention")
+		}
+		if mentions["alex"] != "<@U123>" || mentions["ben"] != want || len(slack.Calls()) != calls {
+			t.Fatalf("mentions %v, calls %d", mentions, len(slack.Calls()))
+		}
+	}
+	check("", 1)
+	check("<@U456>", 2)
+	check("<@U456>", 2)
+	if err := store.Set(name, "second"); err != nil {
+		t.Fatal(err)
+	}
+	check("<@U789>", 3)
 }

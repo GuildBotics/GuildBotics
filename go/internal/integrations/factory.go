@@ -1,9 +1,11 @@
 package integrations
 
 import (
+	"context"
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
 
@@ -16,6 +18,7 @@ import (
 
 // Config binds a factory to one roster member.
 type Config struct {
+	Identities *ChatIdentities
 	// LocalRoot holds the local provider's files.
 	LocalRoot   string
 	PersonID    string
@@ -79,6 +82,33 @@ func (f *Factory) slackBase() string {
 	return strings.TrimRight(f.config.SlackBaseURL, "/")
 }
 
+// ChatAccount resolves a roster entry using that member's own credentials.
+func (f *Factory) ChatAccount(ctx context.Context, person map[string]any) string {
+	id, _ := person["person_id"].(string)
+	switch f.config.ChatProvider {
+	case "local":
+		return "local-" + id
+	case "slack":
+		fields, _ := person["account_info"].(map[string]any)
+		account, _ := fields["slack_user_id"].(string)
+		if account = strings.TrimSpace(account); account != "" || person["person_type"] != "agent" {
+			return account
+		}
+		peer := *f
+		peer.config.PersonID = id
+		client, err := peer.ChatService()
+		if err == nil {
+			var identity ChatIdentity
+			identity, err = client.BotIdentity(ctx)
+			if err == nil {
+				return identity.UserID
+			}
+		}
+		slog.Warn("cannot resolve Slack member", "person", id, "error", err)
+	}
+	return ""
+}
+
 // ChatService is the member's chat.
 func (f *Factory) ChatService() (ChatService, error) {
 	switch f.config.ChatProvider {
@@ -94,12 +124,13 @@ func (f *Factory) ChatService() (ChatService, error) {
 			return nil, err
 		}
 		return &slackChat{
-			api:       newSlackAPI(f.slackBase(), f.config.Transport),
-			member:    f.config.PersonID,
-			token:     token,
-			tokenName: config.PersonSecretName(f.config.PersonID, "SLACK_BOT_TOKEN"),
-			appToken:  appToken,
-			channels:  map[string]string{},
+			identities: f.config.Identities,
+			api:        newSlackAPI(f.slackBase(), f.config.Transport),
+			member:     f.config.PersonID,
+			token:      token,
+			tokenName:  config.PersonSecretName(f.config.PersonID, "SLACK_BOT_TOKEN"),
+			appToken:   appToken,
+			channels:   map[string]string{},
 		}, nil
 	}
 	return nil, f.unsupported()

@@ -132,16 +132,14 @@ func (s *session) serviceAccount(person map[string]any, provider string) string 
 	id := textAt(person, "person_id")
 	var account string
 	switch provider {
-	case "local":
-		account = "local-" + id
+	case "local", "slack":
+		return s.chatFactory(provider).ChatAccount(s.ctx, person)
 	case "branvil":
 		if textAt(person, "person_type") == "agent" {
 			account = cases.Fold().String(strings.TrimSpace(id))
 		} else if s.service.Branvil != nil && textAt(person, "person_type") == "human" {
 			account, _ = s.service.Branvil.OwnerName()
 		}
-	case "slack":
-		account = strings.TrimSpace(textAt(objectAt(person, "account_info"), "slack_user_id"))
 	}
 	return account
 }

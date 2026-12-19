@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"maps"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,6 +18,7 @@ import (
 	"guildbotics/go/internal/config"
 	"guildbotics/go/internal/environment"
 	"guildbotics/go/internal/environment/host"
+	"guildbotics/go/internal/integrations"
 	capability "guildbotics/go/internal/member"
 	"guildbotics/go/internal/observability"
 	"guildbotics/go/internal/protocol"
@@ -26,6 +28,8 @@ import (
 const Timeout = 300 * time.Second
 
 type Service struct {
+	ChatIdentities                             *integrations.ChatIdentities
+	ChatTransport                              http.RoundTripper
 	InstructionDeadline                        time.Time
 	Offer, Instruct                            func(context.Context, string, execution.Instruction) (string, string, error)
 	Boundary                                   *execution.Boundary

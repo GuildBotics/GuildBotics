@@ -72,13 +72,21 @@ func (s *Started) commandSession(ctx context.Context, c environment.Command, res
 		if placed != nil && placed.Slot != "" {
 			session.Processes.SetLocation(placed.Runner, placed.Slot)
 		}
+		var prompt struct {
+			Labels map[string]string `json:"participant_labels"`
+		}
 		var subject *wire.ChatSubject
 		if c.Invocation != nil && c.Invocation.Work != nil {
 			subject = (*wire.ChatSubject)(c.Invocation.Work.Chat)
+			if raw := c.Invocation.Payload["prompt"]; subject != nil && raw != nil {
+				if err := json.Unmarshal(raw, &prompt); err != nil {
+					return session, nil, err
+				}
+			}
 		}
 		t.broker = host.NewNativeBroker(ctx, host.Invocation{
 			PersonID: c.PersonID, RunID: c.RunID, TraceID: c.TraceID, WorkKind: c.WorkKind, WorkIdentity: c.WorkIdentity,
-			Cwd: c.Cwd, Access: c.Access, Repair: s.repair, ChatSubject: subject,
+			Cwd: c.Cwd, Access: c.Access, Repair: s.repair, ChatSubject: subject, ParticipantLabels: prompt.Labels,
 		}, r.MemberHandler(c.Workspace, session.Processes), nil)
 	}
 	onDenied := func(route host.Route) {
