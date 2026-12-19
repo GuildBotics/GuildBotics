@@ -99,7 +99,7 @@ export const resources = {
         },
         keyRefusals: {
           authentication:
-            "The API key is missing, or the provider refused the key or its permissions. Check the key in Setup and its permissions on the provider's site.",
+            "The API key is missing, or the provider refused the key or its permissions. Check the key in Settings and its permissions on the provider's site.",
           credit:
             "The provider reports that the account is out of credit. Check the billing settings on the provider's site.",
         },
@@ -1214,7 +1214,7 @@ export const resources = {
         diagnosticChecks: {
           config_project_file: {
             title: "Project settings were not found",
-            description: "Open Setup and create the initial settings for this workspace.",
+            description: "Open Settings and create the initial settings for this workspace.",
           },
           secret_store: {
             title: "OS secret store is unavailable",
@@ -1251,7 +1251,7 @@ export const resources = {
           provider_secret: {
             title: "A provider's workspace credential is missing",
             description:
-              "{{target}} is not held on {{machine}}. Connect again under Setup → Integrations.",
+              "{{target}} is not held on {{machine}}. Connect again under Settings → Integrations.",
           },
           cli_agent_brain: {
             title: "AI CLI tool check failed",
@@ -2723,7 +2723,7 @@ export const resources = {
         diagnosticChecks: {
           config_project_file: {
             title: "プロジェクト設定が見つかりません",
-            description: "Setup でこの workspace の初期設定を作成してください。",
+            description: "「設定」でこのワークスペースの初期設定を作成してください。",
           },
           secret_store: {
             title: "OS 秘密ストアが利用できません",

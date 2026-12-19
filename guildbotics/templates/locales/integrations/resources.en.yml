@@ -1,7 +1,7 @@
 en:
   service_failed: "The service operation failed."
   out_of_scope: "Writes are limited to the project's configured scope."
-  missing_credential: "Set the member's %{name} credential in Settings > Members > Environment Variables."
+  missing_credential: "Open the member in Settings → Members and set %{name} on the service's tab."
   credential_prefix_conflict: "Members '%{member}' and '%{conflicting_member}' use the same credential prefix. Rename one member before configuring credentials."
   not_found: "The item was not found in this service."
   unavailable: "No connection was made to the service."
