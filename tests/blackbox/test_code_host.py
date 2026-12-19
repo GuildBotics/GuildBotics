@@ -97,10 +97,6 @@ def test_file_interactive_child_ticket_with_prerequisites(stack):
 
 def test_interactive_ticket_and_inherited_mode(stack):
     parent = create_ticket(stack, "Verify on Windows", "--interactive", "--lane", "new")
-    filed = ticket(stack, parent)
-    assert filed["interactive"] is True
-    assert filed["lane"] == "new"
-    assert filed["assignee"] is None
 
     child = create_ticket(stack, "Automate checks", "--parent", parent, "--lane", "new")
     inherited = ticket(stack, child)
@@ -124,6 +120,34 @@ def test_interactive_ticket_and_inherited_mode(stack):
     assert active["assignee"]["name"] == stack.provider.member_identity
     assert active["lane"] == "in_progress"
     assert active["parent"]["url"] == parent
+
+
+def test_device_checks_surround_isolated_implementation(stack):
+    before = create_ticket(stack, "Inspect device", "--interactive", "--lane", "new")
+    implementation = create_ticket(
+        stack, "Build fix", "--lane", "new", "--blocked-by", before
+    )
+    after = create_ticket(
+        stack,
+        "Verify build",
+        "--interactive",
+        "--lane",
+        "new",
+        "--blocked-by",
+        implementation,
+    )
+
+    for url, interactive, blockers in (
+        (before, True, []),
+        (implementation, False, [before]),
+        (after, True, [implementation]),
+    ):
+        item = ticket(stack, url)
+        assert item["interactive"] is interactive
+        assert item["interactive_ancestor"] is None
+        assert item["lane"] == "new"
+        assert item["assignee"] is None
+        assert [b["url"] for b in item["blocked_by"]] == blockers
 
 
 def test_tickets_and_their_relations(stack):

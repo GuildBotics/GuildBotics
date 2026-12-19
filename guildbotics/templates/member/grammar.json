@@ -1057,7 +1057,7 @@
     ],
     "read_only": false,
     "content_required": true,
-    "help": "Open a human-requested or approved ticket in the tracker named by repository. Follow explicit instructions. Within that approval, infer --interactive, --parent and --blocked-by independently from completion criteria and related tickets. Clarify ambiguity or conflicts before creating. Set all options in one call. For filing alone use --lane new and leave unassigned. For immediate interactive implementation use --interactive --assignee <person_id> --lane in_progress. Report links, settings and reasons. Creation approval does not authorize later changes to interactive mode."
+    "help": "Open a human-requested or approved ticket in the tracker named by repository. Follow explicit instructions. Within that approval, infer --interactive, --parent and --blocked-by independently from completion criteria and related tickets. Clarify ambiguity or conflicts before creating. Separate interactive checks from isolated implementation when feasible. Confirm approval covers all tickets. Set all options in one call per ticket. For filing alone use --lane new and leave unassigned. Clarify blocked requests before filing. For immediate interactive implementation with no open prerequisites use --interactive --assignee <person_id> --lane in_progress. Report links, settings and reasons. Creation approval does not authorize later changes to interactive mode."
   },
   "ticket update": {
     "options": [
