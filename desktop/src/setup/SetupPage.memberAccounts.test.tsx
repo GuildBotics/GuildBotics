@@ -40,7 +40,7 @@ describe("MembersSection", () => {
     const user = userEvent.setup();
     routes[paths.member] = json(200, memberConfigDetail({ chat_channels: ["general"] }));
     renderSetupPage("/setup?section=members");
-    await user.click(await screen.findByRole("button", { name: t("setup.members.editButton") }));
+    await user.click(await screen.findByRole("button", { name: /^Edit / }));
     await user.click(
       await screen.findByRole("tab", { name: t("setup.members.tabs.intelligence") }),
     );
@@ -92,7 +92,7 @@ describe("MembersSection", () => {
     const outside = () => screen.queryByRole("list", { name: "Members outside this workspace" });
     expect(outside()).toHaveTextContent("Bob");
 
-    await user.click(within(members).getByRole("button", { name: t("setup.members.editButton") }));
+    await user.click(within(members).getByRole("button", { name: /^Edit / }));
     await user.click(screen.getByRole("tab", { name: "Review and authentication" }));
     expect(
       await screen.findByRole("button", {
@@ -160,7 +160,7 @@ describe("MembersSection", () => {
     answerOnce("POST " + tokenPath, apiError(403, "forbidden", "Issuance refused."));
     renderSetupPage("/setup?section=members", false, true, "demo");
 
-    await user.click(await screen.findByRole("button", { name: t("setup.members.editButton") }));
+    await user.click(await screen.findByRole("button", { name: /^Edit / }));
     await user.click(await screen.findByRole("tab", { name: "Review and authentication" }));
     const issue = await screen.findByRole("button", { name: "Issue token" });
     const form = issue.closest("form");
@@ -184,7 +184,7 @@ describe("MembersSection", () => {
     });
     routes[paths.member] = json(200, memberConfigDetail());
     renderSetupPage("/setup?section=members", false, true, "demo");
-    await user.click(await screen.findByRole("button", { name: t("setup.members.editButton") }));
+    await user.click(await screen.findByRole("button", { name: /^Edit / }));
     await user.click(await screen.findByRole("tab", { name: "Review and authentication" }));
     expect(screen.queryByText(/Save the member first/)).not.toBeInTheDocument();
     await waitFor(() => expect(answer).toBeDefined());
@@ -222,13 +222,18 @@ describe("MembersSection", () => {
     const others = await screen.findByRole("list", { name: "Members outside this workspace" });
     const [owner, bob] = within(others).getAllByRole("listitem");
     expect(owner).toHaveTextContent("Owner");
-    await user.click(within(bob).getByRole("button", { name: "Edit" }));
+    const toggle = within(bob).getByRole("button", { name: "Edit Bob", expanded: false });
+    await user.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
     await user.click(await within(bob).findByRole("button", { name: "Revoke" }));
     const dialog = await screen.findByRole("dialog", { name: "Revoke" });
     await user.click(within(dialog).getByRole("button", { name: "Revoke" }));
     await waitFor(() =>
       expect(http.calls("DELETE", "/api/v1/members/bob/tokens/tok1")).toHaveLength(1),
     );
+    await user.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(within(bob).queryByRole("button", { name: "Save account" })).not.toBeInTheDocument();
   });
 
   it("does not take the team for members outside the workspace before it is read", async () => {
@@ -253,9 +258,7 @@ describe("MembersSection", () => {
     renderSetupPage("/setup?section=members", false, true, "demo");
     await screen.findByRole("list", { name: t("setup.members.title") });
     await waitFor(() => expect(http.calls("GET", "/api/v1/session")).toHaveLength(1));
-    await userEvent
-      .setup()
-      .click(screen.getByRole("button", { name: t("setup.members.editButton") }));
+    await userEvent.setup().click(screen.getByRole("button", { name: /^Edit / }));
     expect(
       screen.queryByRole("tab", { name: "Review and authentication" }),
     ).not.toBeInTheDocument();
@@ -404,7 +407,7 @@ describe("MembersSection", () => {
     );
     renderSetupPage("/setup?section=members&tab=slack");
 
-    await user.click(await screen.findByRole("button", { name: t("setup.members.editButton") }));
+    await user.click(await screen.findByRole("button", { name: /^Edit / }));
     const channel = await screen.findByDisplayValue("general");
     const save = screen.getByRole("button", { name: t("setup.members.saveButton") });
     await waitFor(() => expect(save).toBeEnabled());
@@ -456,7 +459,7 @@ describe("MembersSection", () => {
     routes[paths.member] = json(200, memberConfigDetail());
     renderSetupPage("/setup?section=members");
 
-    await user.click(await screen.findByRole("button", { name: t("setup.members.editButton") }));
+    await user.click(await screen.findByRole("button", { name: /^Edit / }));
     const slack = await screen.findByRole("button", {
       name: t("setup.members.avatar.importFrom", { provider: "Slack" }),
     });
@@ -552,7 +555,7 @@ describe("MembersSection", () => {
     const user = userEvent.setup();
     renderSetupPage("/setup?section=members&tab=slack");
 
-    await user.click(await screen.findByRole("button", { name: t("setup.members.editButton") }));
+    await user.click(await screen.findByRole("button", { name: /^Edit / }));
     await screen.findByRole("tab", { name: t("setup.members.tabs.basic") });
 
     expect(
@@ -598,7 +601,7 @@ describe("MembersSection", () => {
     renderSetupPage("/setup?section=members&tab=slack");
 
     const [aliceEdit, bobEdit] = await screen.findAllByRole("button", {
-      name: t("setup.members.editButton"),
+      name: /^Edit /,
     });
     await user.click(aliceEdit);
     await screen.findByRole("tab", { name: t("setup.members.tabs.basic") });
@@ -677,7 +680,7 @@ describe("MembersSection", () => {
     );
     renderSetupPage("/setup?section=members&tab=slack");
 
-    await user.click(await screen.findByRole("button", { name: t("setup.members.editButton") }));
+    await user.click(await screen.findByRole("button", { name: /^Edit / }));
     await screen.findByRole("tab", { name: t("setup.members.tabs.basic") });
     await screen.findByDisplayValue("general");
     await screen.findByDisplayValue("random");
@@ -717,7 +720,7 @@ describe("MembersSection", () => {
       }),
     );
     renderSetupPage("/setup?section=members&tab=slack");
-    await user.click(await screen.findByRole("button", { name: t("setup.members.editButton") }));
+    await user.click(await screen.findByRole("button", { name: /^Edit / }));
     const first = await screen.findByDisplayValue("general");
     const second = screen.getByDisplayValue("random");
     await user.clear(first);

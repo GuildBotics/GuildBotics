@@ -262,6 +262,7 @@ input	go/internal/server/ops/commands/conversation.go turns.conversation Unmarsh
 input	go/internal/server/ops/commands/conversation.go turns.saveOnRunner Unmarshal x1
 fallback	go/internal/server/ops/commands/diagnostics.go Runner.Diagnostic DecodeJSON x1
 fallback	go/internal/server/ops/commands/inference.go Started.commandSession Unmarshal x4
+propagated	go/internal/server/ops/commands/inference.go chatParticipants Unmarshal x1
 fallback	go/internal/server/ops/commands/inference.go inferencePolicy Unmarshal x2
 input	go/internal/server/ops/commands/inference.go turns.call Unmarshal x5
 input	go/internal/server/ops/commands/inference.go turns.call wire.Read x2

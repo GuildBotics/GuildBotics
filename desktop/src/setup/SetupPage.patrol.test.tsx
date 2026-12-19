@@ -62,7 +62,7 @@ const PATROL_ROUTINE_OPTIONS: CommandOption[] = [
 
 async function openPatrolTab(user: ReturnType<typeof userEvent.setup>) {
   renderSetupPage("/setup?section=members&tab=patrol");
-  await user.click(await screen.findByRole("button", { name: t("setup.members.editButton") }));
+  await user.click(await screen.findByRole("button", { name: /^Edit / }));
   await screen.findByText(t("setup.members.patrol.title"));
 }
 

@@ -53,6 +53,7 @@ type reply struct {
 type Double struct {
 	// Transport reaches the double at any address.
 	Transport http.RoundTripper
+	BotUsers  map[string]string
 
 	mu       sync.Mutex
 	calls    []Call
@@ -124,6 +125,9 @@ func (d *Double) call(w http.ResponseWriter, r *http.Request) {
 	d.mu.Lock()
 	d.calls = append(d.calls, Call{method, r.Header.Get("Authorization"), r.PostForm})
 	next := reply{http.StatusOK, d.usual(method, r.PostForm.Get("channel")), false}
+	if id := d.BotUsers[r.Header.Get("Authorization")]; method == "auth.test" && id != "" {
+		next.body = map[string]any{"ok": true, "user_id": id}
+	}
 	if queued := d.replies[method]; len(queued) > 0 {
 		next, d.replies[method] = queued[0], queued[1:]
 	}

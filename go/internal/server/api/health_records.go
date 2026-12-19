@@ -170,7 +170,7 @@ func (a *API) memberStatus(w http.ResponseWriter, r *http.Request) {
 		result["paused_works"] = paused
 		view := a.scheduler.View()
 		active, _ := view["active_works"].([]execution.Active)
-		waits, err := a.threadWaits(root, paused, active)
+		waits, err := a.threadWaits(r.Context(), root, paused, active)
 		if err != nil {
 			a.diagnosticResult(w, r, nil, err)
 			return

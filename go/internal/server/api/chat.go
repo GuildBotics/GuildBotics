@@ -110,6 +110,7 @@ func chatSubscribers(workspace, identities string) (string, []string, error) {
 }
 
 type serviceChat struct {
+	identities   *integrations.ChatIdentities
 	boundary     *execution.Boundary
 	setting      commands.Setting
 	keychain     config.Keychain
@@ -125,7 +126,7 @@ func (a *API) serviceChat(setting commands.Setting) *serviceChat {
 	if a.commands == nil {
 		return nil
 	}
-	return &serviceChat{boundary: a.commands.Boundary, attemptLimit: a.chatAttemptLimit, setting: setting, keychain: a.keychain, transport: a.chatTransport, templates: filepath.Join(a.commands.Package, "templates"), heartbeat: member.NewReceiverHeartbeat(setting.Workspace)}
+	return &serviceChat{identities: &a.chatIdentities, boundary: a.commands.Boundary, attemptLimit: a.chatAttemptLimit, setting: setting, keychain: a.keychain, transport: a.chatTransport, templates: filepath.Join(a.commands.Package, "templates"), heartbeat: member.NewReceiverHeartbeat(setting.Workspace)}
 }
 
 func (s *serviceChat) member(person string) (string, map[string]any, *integrations.Factory, error) {
@@ -151,7 +152,7 @@ func (s *serviceChat) member(person string) (string, map[string]any, *integratio
 	slackURL, _ := settings["base_url"].(string)
 	display, _ := metadata["name"].(string)
 	factory := integrations.NewFactory(integrations.Config{PersonID: person, DisplayName: display, ChatProvider: provider,
-		LocalRoot: filepath.Join(s.setting.Workspace, ".guildbotics", "local", "services"), SlackBaseURL: slackURL, Transport: s.transport}, secrets)
+		LocalRoot: filepath.Join(s.setting.Workspace, ".guildbotics", "local", "services"), SlackBaseURL: slackURL, Identities: s.identities, Transport: s.transport}, secrets)
 	return provider, metadata, factory, nil
 }
 
@@ -177,7 +178,7 @@ func (s *serviceChat) Next(ctx context.Context, person string) (*scheduler.ChatW
 	if err != nil {
 		return nil, err
 	}
-	people, language, err := s.roster(provider, client)
+	people, language, err := s.roster(ctx, factory)
 	if err != nil {
 		return nil, err
 	}
@@ -283,7 +284,7 @@ func chatConfiguration(root string) (map[string]any, error) {
 	return chatConfig, nil
 }
 
-func (s *serviceChat) roster(provider string, client integrations.ChatService) ([]chat.Person, string, error) {
+func (s *serviceChat) roster(ctx context.Context, factory *integrations.Factory) ([]chat.Person, string, error) {
 	root := filepath.Join(s.setting.Workspace, ".guildbotics", "config")
 	team, err := config.LoadTeam(root, s.setting.IdentityRoot)
 	if err != nil {
@@ -296,9 +297,9 @@ func (s *serviceChat) roster(provider string, client integrations.ChatService) (
 			return nil, "", err
 		}
 		roles, _ := metadata["roles"].(map[string]any)
-		account := chatAccount(provider, person.PersonID, metadata)
+		account := factory.ChatAccount(ctx, metadata)
 		if account != "" {
-			people = append(people, chat.Person{ID: person.PersonID, Name: person.Name, Account: client.SelfUserID(base.ActorName(account)), Roles: roles})
+			people = append(people, chat.Person{ID: person.PersonID, Name: person.Name, Account: account, Roles: roles})
 		}
 	}
 	return people, team.Language, nil
@@ -358,16 +359,6 @@ func (s *serviceChat) ReplyInstruction(ctx context.Context, i execution.Instruct
 	return err
 }
 
-func chatAccount(provider, person string, metadata map[string]any) string {
-	account := "local-" + person
-	if provider == "slack" {
-		fields, _ := metadata["account_info"].(map[string]any)
-		account, _ = fields["slack_user_id"].(string)
-		account = strings.TrimSpace(account)
-	}
-	return account
-}
-
 type threadWait struct {
 	Person  string `json:"person_id"`
 	Owner   string `json:"owner"`
@@ -376,19 +367,17 @@ type threadWait struct {
 	Paused  bool   `json:"paused"`
 }
 
-func (a *API) threadWaits(root string, paused, active []execution.Active) ([]threadWait, error) {
+func (a *API) threadWaits(ctx context.Context, root string, paused, active []execution.Active) ([]threadWait, error) {
 	waits := []threadWait{}
 	works := slices.Concat(paused, active)
 	if !slices.ContainsFunc(works, func(w execution.Active) bool { return w.Target["kind"] == "chat" }) {
 		return waits, nil
 	}
 	configRoot := filepath.Join(root, ".guildbotics", "config")
-	settings, err := chatConfiguration(configRoot)
-	if err != nil {
-		return nil, err
-	}
-	provider := strings.ToLower(jsonTextField(settings, "name"))
-	if provider != "local" && provider != "slack" {
+	setting := a.commandSetting()
+	setting.Workspace = root
+	service := a.serviceChat(setting)
+	if service == nil {
 		return waits, nil
 	}
 	team, err := config.LoadTeam(configRoot, a.identityRoot)
@@ -404,14 +393,14 @@ func (a *API) threadWaits(root string, paused, active []execution.Active) ([]thr
 		if !m.IsActive || m.PersonType == "human" {
 			continue
 		}
-		metadata, err := config.GuestMember(config.CommandRoots{Config: configRoot}, a.identityRoot, m.PersonID)
+		provider, metadata, factory, err := service.member(m.PersonID)
 		if err != nil {
 			return nil, err
 		}
-		account := chatAccount(provider, m.PersonID, metadata)
-		if account == "" || !chat.HasSubscriptions(metadata) {
+		if factory == nil {
 			continue
 		}
+		account := sync.OnceValue(func() string { return factory.ChatAccount(ctx, metadata) })
 		pending := map[string]map[string]bool{}
 		for _, w := range works {
 			if w.Person == m.PersonID || w.Target["kind"] != "chat" {

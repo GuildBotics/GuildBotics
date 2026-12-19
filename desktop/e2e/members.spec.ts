@@ -1,3 +1,4 @@
+import { expectEditorAligned } from "./setting-editor";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -107,16 +108,32 @@ test("adds a second member through the UI and persists it to the backend", async
   const firstRow = await first.boundingBox();
   expect(defaultExecutor!.y).toBeLessThan(firstRow!.y);
 
-  const edit = first.getByRole("button", { name: "Edit", exact: true });
+  const edit = first.getByRole("button", { name: "Edit Local Agent", exact: true });
   await edit.click();
   await expect(edit).toHaveAttribute("aria-expanded", "true");
   await expect(first.getByRole("tab", { name: "Basic" })).toBeVisible();
   await expect(second.getByRole("tab", { name: "Basic" })).toHaveCount(0);
   await expect(first.getByLabel("Display name")).toHaveValue("Local Agent");
 
+  await expectEditorAligned(
+    first.locator(".member-editor"),
+    first.locator(".member-setting-row .person-avatar"),
+  );
+
   await first.getByLabel("Relationship with other members").scrollIntoViewIfNeeded();
   await expect(first.getByRole("button", { name: "Save changes", exact: true })).toBeInViewport();
   expect(await page.evaluate(() => document.querySelector("main")!.scrollWidth)).toBe(
     await page.locator("main").evaluate((element) => element.clientWidth),
+  );
+});
+
+test("aligns the account editor with the avatar outside the team", async ({ page }) => {
+  await page.goto("/setup?section=members");
+  const accounts = page.getByRole("list", { name: "Members outside this workspace" });
+  const row = accounts.getByRole("listitem").first();
+  await row.getByRole("button", { name: /^Edit / }).click();
+  await expectEditorAligned(
+    row.locator(".account-setting-row + .mantine-Card-root"),
+    row.locator(".account-setting-row .person-avatar"),
   );
 });

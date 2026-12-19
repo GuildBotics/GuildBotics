@@ -1,5 +1,5 @@
+import { SettingToggle } from "./SettingToggle";
 import {
-  ActionIcon,
   Box,
   Button,
   Card,
@@ -14,7 +14,7 @@ import {
   TextInput,
 } from "@mantine/core";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { ChevronDown, ChevronRight, FolderGit2, Plus } from "lucide-react";
+import { FolderGit2, Plus } from "lucide-react";
 import { useId, useState } from "react";
 import { isApiError } from "../../../api/client";
 import * as api from "../../api/endpoints";
@@ -79,16 +79,12 @@ export function WorkspaceSettings({
         <Stack gap={6} role="list" aria-label={t("settings.repositories")}>
           {items.map((r) => (
             <div key={r.path} role="listitem">
-              <div className="setting-row">
-                <ActionIcon
-                  variant="subtle"
-                  onClick={() => setEditing(editing === r.path ? null : r.path)}
-                  aria-expanded={editing === r.path}
-                  aria-label={t("common.edit")}
-                  title={t("common.edit")}
-                >
-                  {editing === r.path ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
-                </ActionIcon>
+              <div className="setting-row repository-setting-row">
+                <SettingToggle
+                  name={r.path}
+                  open={editing === r.path}
+                  onToggle={() => setEditing(editing === r.path ? null : r.path)}
+                />
                 <FolderGit2 size={18} color="var(--color-text-subtle)" />
                 <Text size="sm" className="setting-row-name setting-row-summary" title={r.path}>
                   {r.path}

@@ -7,9 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
-	"net/http/httputil"
-	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -103,8 +100,13 @@ type chatTurn struct {
 		RunID   string `json:"run_id"`
 		Payload struct {
 			Prompt struct {
+				Labels     map[string]string `json:"participant_labels"`
+				Candidates []struct {
+					Mention string `json:"mention"`
+				} `json:"handoff_candidates"`
 				EventIDs []string `json:"event_ids"`
 				Messages []struct {
+					Author  string `json:"author"`
 					Content string `json:"content"`
 				} `json:"unprocessed_messages"`
 			} `json:"prompt"`
@@ -546,20 +548,25 @@ func configureSlack(t *testing.T, f *servertest.Fixture, api string) {
 func TestASlackMentionOverSocketModeIsAckedAndGetsTheMembersReply(t *testing.T) {
 	t.Parallel()
 	slack := slacktest.New(t)
+	slack.BotUsers = map[string]string{"Bearer xoxb-peer": "U0PEER"}
 	ts := fmt.Sprintf("%d.000100", time.Now().Unix())
-	asked := map[string]any{"type": "message", "channel": "C0GENERAL", "user": "U0OWNER", "text": "<@U01234567> can you look?", "ts": ts}
-	slack.SetMessages(asked)
+	asked := map[string]any{"type": "message", "channel": "C0GENERAL", "user": "U0PEER", "bot_id": "B1", "text": "<@U01234567> from <@U0PEER>", "ts": ts}
+	slack.SetMessages(asked, map[string]any{"type": "message", "channel": "C0GENERAL", "thread_ts": ts, "ts": ts + "1", "user": "U0OTHER", "bot_id": "B2", "text": "hello"})
 	envelope := must(json.Marshal(map[string]any{"type": "events_api", "envelope_id": "E1", "payload": map[string]any{"event": asked}}))
 	slack.Queue(slacktest.Socket{Frames: []string{`{"type":"hello"}`, string(envelope)}})
-	// The member's commands reach the Web API at its base URL, which hands
-	// each call to the double.
-	target := must(url.Parse("http://slack.test"))
-	web := httptest.NewServer(&httputil.ReverseProxy{Rewrite: func(r *httputil.ProxyRequest) { r.SetURL(target) }, Transport: slack.Transport})
-	defer web.Close()
-	replier := &answering{text: "On it."}
+	replier := &answering{text: "@peer On it. @agent_1"}
 	pkg := must(filepath.Abs("../../../../guildbotics"))
 	f, _ := runFixtureIn(t, servertest.New(t, servertest.Options{Guest: envtest.Guest(replier.guest), Package: pkg, ChatTransport: slack.Transport}), pkg)
-	configureSlack(t, f, web.URL+"/api")
+	configureSlack(t, f, slacktest.Base)
+	identity := filepath.Join(f.Root, "identity")
+	for _, id := range []string{"peer", "missing"} {
+		replaceFixtureFile(t, filepath.Join(identity, ".guildbotics/config/team/members", id, "identity.yml"), "person_id: "+id+"\nname: "+id+"\nperson_type: agent\n")
+		replaceFixtureFile(t, filepath.Join(f.Workspace(), ".guildbotics/config/team/members", id, "member.yml"), "is_active: true\nprofile: {roles: {reviewer: {summary: Reviews}}}\n")
+	}
+	secrets := must(config.NewSecretStore(base.NewSharedWrites(identity, f.Workspace()), config.IdentityScope, config.DeviceKey{MachineRoot: filepath.Dir(f.Data()), Keychain: f.Keys}))
+	if err := secrets.SetMany(map[string]string{config.PersonSecretName("peer", "SLACK_BOT_TOKEN"): "xoxb-peer"}); err != nil {
+		t.Fatal(err)
+	}
 	f.RunService(t)
 	var reply *slacktest.Call
 	eventually(t, "the member did not reply", func() bool {
@@ -575,10 +582,17 @@ func TestASlackMentionOverSocketModeIsAckedAndGetsTheMembersReply(t *testing.T) 
 	if acks := slack.Acks(); !slices.Equal(acks, []string{"E1"}) {
 		t.Fatalf("acks %v", acks)
 	}
-	if reply.Form.Get("channel") != "C0GENERAL" || reply.Form.Get("thread_ts") != ts || reply.Form.Get("text") != "On it." {
+	prompt := replier.given()[0].Invocation.Payload.Prompt
+	if prompt.Labels["U0PEER"] != "peer" || prompt.Labels["U0OTHER"] != "agent_1" || len(prompt.Candidates) != 1 || prompt.Candidates[0].Mention != "@peer" || len(prompt.Messages) == 0 || prompt.Messages[0].Author != "peer" || prompt.Messages[0].Content != "@"+member+" from @peer" {
+		t.Errorf("prompt %+v", prompt)
+	}
+	if reply.Form.Get("channel") != "C0GENERAL" || reply.Form.Get("thread_ts") != ts || reply.Form.Get("text") != "<@U0PEER> On it. agent_1" {
 		t.Fatalf("reply %v", reply.Form)
 	}
 	for _, call := range slack.Calls() {
+		if call.Method == "auth.test" && call.Authorization == "Bearer xoxb-peer" {
+			continue
+		}
 		kind := "xoxb"
 		if call.Method == "apps.connections.open" {
 			kind = "xapp"
@@ -946,7 +960,72 @@ func testSharedChatThread(t *testing.T, pause bool) {
 	}
 	release <- struct{}{}
 	appendChat(t, channel, chatMessage("M2", "M2", address+"alone"))
-	if next().Invocation.Work.Chat.ThreadID != "M2" || len(status()["thread_waits"].([]any)) != 0 {
+	if next().Invocation.Work.Chat.ThreadID != "M2" {
+		t.Fatal("single mention did not start")
+	}
+	self := strings.Replace(chatMessage("M4", "M2", "@local-helper self"), `"author":"owner"`, `"author":"local-helper"`, 1)
+	appendChat(t, channel, chatMessage("M3", "M2", address+"more")+self)
+	store := chat.Store{Writes: base.NewSharedWrites(filepath.Join(f.Root, "identity"), f.Workspace())}
+	eventually(t, "helper did not receive the reply", func() bool {
+		_, queue, err := store.ReadQueue("local", "helper", "C1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows, _ := queue["events"].([]any)
+		for _, id := range []string{"C1:M3", "C1:M4"} {
+			if !slices.ContainsFunc(rows, func(row any) bool { return row.(map[string]any)["event_id"] == id }) {
+				return false
+			}
+		}
+		return true
+	})
+	if len(status()["thread_waits"].([]any)) != 0 {
 		t.Fatal("unexpected wait for single mention")
+	}
+}
+
+func TestMemberStatusWhileSharingSlackThread(t *testing.T) {
+	t.Parallel()
+	slack := slacktest.New(t)
+	slack.BotUsers = map[string]string{"Bearer xoxb-peer": "U0PEER"}
+	ts := fmt.Sprintf("%d.000100", time.Now().Unix())
+	slack.SetMessages(map[string]any{"type": "message", "channel": "C0GENERAL", "user": "U0OWNER", "text": "<@U01234567> <@U0PEER> both", "ts": ts})
+	pkg := must(filepath.Abs("../../../../guildbotics"))
+	guest := envtest.Guest(func(ctx context.Context, e environment.Entry) (wire.CommandReplyJson, error) {
+		<-ctx.Done()
+		return wire.CommandReplyJson{}, ctx.Err()
+	})
+	f, _ := runFixtureIn(t, servertest.New(t, servertest.Options{Guest: guest, Package: pkg, ChatTransport: slack.Transport}), pkg)
+	configureSlack(t, f, slacktest.Base)
+	addAgent(t, f, "peer", "Peer", true)
+	replaceFixtureFile(t, configPath(f, "team/members/peer/member.yml"), "is_active: true\nmessage_channels:\n- name: general\n  chat: {channel_id: C0GENERAL}\n")
+	secrets := must(config.NewSecretStore(base.NewSharedWrites(filepath.Join(f.Root, "identity"), f.Workspace()), config.IdentityScope, config.DeviceKey{MachineRoot: filepath.Dir(f.Data()), Keychain: f.Keys}))
+	if err := secrets.SetMany(map[string]string{config.PersonSecretName("peer", "SLACK_BOT_TOKEN"): "xoxb-peer", config.PersonSecretName("peer", "SLACK_APP_TOKEN"): "xapp-peer"}); err != nil {
+		t.Fatal(err)
+	}
+	f.RunService(t)
+	defer stopScheduler(t, f, true)
+	eventually(t, "no pending Slack mention", func() bool {
+		status := f.Call(t, "GET", api.Prefix+"/members/status", nil).JSON(t)
+		active := status["active_works"].([]any)
+		if len(active) != 1 {
+			return false
+		}
+		other, owner := "peer", "Fixture Member"
+		if active[0].(map[string]any)["person_id"] == "peer" {
+			other, owner = member, "Peer"
+		}
+		return reflect.DeepEqual(status["thread_waits"], []any{map[string]any{"person_id": other, "owner": owner, "channel": "C0GENERAL", "thread": ts, "paused": false}})
+	})
+
+	f.Call(t, "GET", api.Prefix+"/members/status", nil).JSON(t)
+	lookups := 0
+	for _, call := range slack.Calls() {
+		if call.Method == "auth.test" {
+			lookups++
+		}
+	}
+	if lookups != 2 {
+		t.Fatalf("got %d identity lookups, want one per member", lookups)
 	}
 }

@@ -1,3 +1,4 @@
+import { expectEditorAligned } from "./setting-editor";
 import { mkdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { expect, type Page } from "@playwright/test";
@@ -82,12 +83,11 @@ test("saves one machine's settings together, under its row", async ({ page }) =>
   await expect(editor).toHaveCount(0);
   await studio.click();
   await expect(studio).toHaveAttribute("aria-expanded", "true");
-  await expect(
-    page
-      .getByRole("listitem")
-      .filter({ has: studio })
-      .getByRole("region", { name: "Studio settings" }),
-  ).toBeVisible();
+  const row = page.getByRole("listitem").filter({ has: studio });
+  await expectEditorAligned(
+    row.getByRole("region", { name: "Studio settings" }),
+    row.locator(".machine-setting-name"),
+  );
   await expect(editor.getByRole("textbox", { name: "Display name" })).toHaveValue("Studio");
 
   await addRunner(page, "workshop-settings-runner", "Workshop");

@@ -17,15 +17,16 @@ import (
 // Invocation is who and what a command's member requests act for. The host
 // decides it; the guest never chooses its person or workspace.
 type Invocation struct {
-	ChatSubject  *wire.ChatSubject  `json:"chat_subject"`
-	Repair       bool               `json:"repair"`
-	PersonID     string             `json:"person_id"`
-	RunID        string             `json:"run_id"`
-	TraceID      string             `json:"trace_id"`
-	WorkKind     string             `json:"work_kind"`
-	WorkIdentity string             `json:"work_identity"`
-	Cwd          string             `json:"cwd"`
-	Access       wire.CommandAccess `json:"access"`
+	ParticipantLabels map[string]string  `json:"-"`
+	ChatSubject       *wire.ChatSubject  `json:"chat_subject"`
+	Repair            bool               `json:"repair"`
+	PersonID          string             `json:"person_id"`
+	RunID             string             `json:"run_id"`
+	TraceID           string             `json:"trace_id"`
+	WorkKind          string             `json:"work_kind"`
+	WorkIdentity      string             `json:"work_identity"`
+	Cwd               string             `json:"cwd"`
+	Access            wire.CommandAccess `json:"access"`
 }
 
 // MemberRequest is a guest's member request. Decode it with unknown members

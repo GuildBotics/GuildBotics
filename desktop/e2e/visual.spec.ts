@@ -430,7 +430,7 @@ for (const width of [1440, 1024]) {
           await expect(page.getByText("Cannot run this command", { exact: true })).toBeVisible();
         }
         if (screen === "settings-repositories") {
-          await main.getByRole("button", { name: "Edit", exact: true }).first().click();
+          await main.getByRole("button", { name: "Edit acme/demo", exact: true }).click();
         }
         if (screen === "settings-notifications") {
           await expect(main.getByRole("heading", { name: "Notifications" })).toBeVisible();
@@ -586,7 +586,10 @@ for (const width of [1440, 1024]) {
         await capture("member-long");
       }
       await page.goto("/settings/repositories");
-      await page.locator("main").getByRole("button", { name: "Edit", exact: true }).first().click();
+      await page
+        .locator("main")
+        .getByRole("button", { name: "Edit acme/demo", exact: true })
+        .click();
       await capture("repository");
     });
   }
@@ -700,7 +703,7 @@ for (const width of [1440, 1024]) {
         });
       };
       await page.goto("/settings/repositories");
-      await page.getByRole("button", { name: "Edit", exact: true }).first().click();
+      await page.getByRole("button", { name: "Edit acme/demo", exact: true }).click();
       await capture("reference");
 
       await page.goto("/setup?section=project");

@@ -21,15 +21,18 @@ import (
 	"guildbotics/go/internal/protocol"
 )
 
-func (s *session) chatService() (integrations.ChatService, string, error) {
+func (s *session) chatFactory(name string) *integrations.Factory {
 	settings := s.serviceConfig("chat_service")
-	name := strings.ToLower(textAt(settings, "name"))
-	f := integrations.NewFactory(integrations.Config{
+	return integrations.NewFactory(integrations.Config{
 		LocalRoot: filepath.Join(s.service.Workspace, ".guildbotics", "local", "services"),
 		PersonID:  s.person.PersonID, DisplayName: s.person.Name, ChatProvider: name,
-		SlackBaseURL: textAt(settings, "base_url"),
+		Identities: s.service.ChatIdentities, Transport: s.service.ChatTransport, SlackBaseURL: textAt(settings, "base_url"),
 	}, s.secrets)
-	chat, err := f.ChatService()
+}
+
+func (s *session) chatService() (integrations.ChatService, string, error) {
+	name := strings.ToLower(textAt(s.serviceConfig("chat_service"), "name"))
+	chat, err := s.chatFactory(name).ChatService()
 	return chat, name, err
 }
 
@@ -153,7 +156,16 @@ func (s *session) chat(incoming io.Reader) (answer, error) {
 		}
 		labels := map[string]string{}
 		for _, person := range s.people {
-			labels[textAt(person, "person_id")] = textAt(person, "name")
+			if account := s.serviceAccount(person, name); account != "" {
+				labels[account] = textAt(person, "person_id")
+			}
+		}
+		if inv := s.invocation; inv != nil && inv.ChatSubject != nil && inv.ChatSubject.Service == name {
+			for id, label := range inv.ParticipantLabels {
+				if integrations.EphemeralLabel(label) {
+					labels[id] = label
+				}
+			}
 		}
 		text := chat.RenderParticipantText(*s.body, labels)
 		if err := s.guard(); err != nil {

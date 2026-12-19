@@ -248,8 +248,6 @@ func (l *localChat) CheckCredentials(context.Context) ([]CredentialCheck, error)
 	return []CredentialCheck{}, nil
 }
 
-func (l *localChat) SelfUserID(account base.ActorName) string { return string(account) }
-
 func (l *localChat) ParseMessageURL(link string) (ChatMessageRef, error) {
 	u, err := base.ParseURL(link)
 	if err != nil {
@@ -384,6 +382,9 @@ func (l *localChat) RenderParticipantText(text string, labels map[string]string)
 	return participantLabel.ReplaceAllStringFunc(text, func(match string) string {
 		for _, id := range ids {
 			if labels[id] == match[1:] {
+				if EphemeralLabel(labels[id]) {
+					return labels[id]
+				}
 				return "@" + id
 			}
 		}

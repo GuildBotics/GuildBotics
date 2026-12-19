@@ -33,10 +33,6 @@ func (c GitCredential) Password() string { return c.password }
 
 func (GitCredential) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, "GitCredential{…}") }
 
-// ActorName is a service's public account name, resolved through the
-// member roster.
-type ActorName string
-
 // SemanticReaction is a reaction a member adds, whatever emoji a service
 // shows for it.
 type SemanticReaction string
