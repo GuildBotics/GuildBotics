@@ -299,7 +299,9 @@ describe("relations", () => {
     const user = userEvent.setup();
     renderApp("/workspaces/acme/task-flow");
     await screen.findByRole("article", { name: /^acme\/demo#4 / });
-    await user.click(within(article("4")).getByRole("button", { name: /^Lane of/ }));
+    const lane = () => within(article("4")).getByRole("button", { name: /^Lane of/ });
+    expect(lane()).not.toHaveClass("in-progress");
+    await user.click(lane());
     await user.click(screen.getByRole("menuitem", { name: "In progress" }));
     // Settled: the figure shows the new lane, and its controls are usable again.
     await waitFor(() =>
@@ -307,6 +309,7 @@ describe("relations", () => {
         within(article("4")).getByRole("button", { name: /^Lane of acme\/demo#4: In progress/ }),
       ).toBeEnabled(),
     );
+    expect(lane()).toHaveClass("in-progress");
     expect(fake.calls("PUT", "/api/v1/repos/acme/demo/tickets/4/board").map((r) => r.body)).toEqual(
       [{ lane: "in_progress" }],
     );

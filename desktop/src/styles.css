@@ -96,6 +96,9 @@
   --color-info-border: light-dark(var(--literal-purple-100), oklch(0.35 0.08 290));
   --color-info-text: light-dark(oklch(0.45 0.25463 290), var(--literal-purple-400));
 
+  --color-progress-text: light-dark(oklch(0.46 0.15147 255), oklch(0.81 0.09698 255));
+  --color-progress-bg: color-mix(in srgb, var(--color-progress-text) 12%, var(--color-bg-panel));
+
   /* Kinds in figures: one hue family each, at its own lightness; text on them is dark. */
   --color-series-text: #101218;
   --color-series-1: oklch(0.88 0.25701 135);
@@ -3465,6 +3468,13 @@ pre {
     gap: 6px;
     line-height: 1.4;
     padding: 1px 6px;
+  }
+
+  .card-control.in-progress {
+    background: var(--color-progress-bg);
+    border-color: color-mix(in srgb, currentColor 55%, var(--color-bg-panel));
+    color: var(--color-progress-text);
+    font-weight: 600;
   }
 
   .card-control:hover:not(:disabled),
