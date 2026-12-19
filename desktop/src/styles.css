@@ -2066,15 +2066,22 @@ pre {
     min-width: 0;
   }
 
-  .member-status-row > :last-child .mantine-Badge-root {
+  .member-status-row > :last-child .mantine-Badge-root,
+  .member-status-wait .mantine-Badge-root {
     height: auto;
     min-height: var(--badge-height);
     padding-block: 2px;
   }
 
-  .member-status-row > :last-child .mantine-Badge-label {
+  .member-status-row > :last-child .mantine-Badge-label,
+  .member-status-wait .mantine-Badge-label {
     overflow-wrap: anywhere;
     white-space: normal;
+  }
+
+  .member-status-wait {
+    grid-template-columns: minmax(0, 1fr);
+    overflow-wrap: anywhere;
   }
 
   .member-status-info {

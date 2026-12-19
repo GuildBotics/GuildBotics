@@ -105,6 +105,10 @@ export function MemberStatusPage({ workspace }: { workspace?: string }) {
                 work,
                 ticket: assigned.find((card) => workTargetsTicket(work, card)),
               }));
+              const waits =
+                status.data?.thread_waits?.filter((wait) => wait.person_id === member.person_id) ??
+                [];
+              const shown = waits.slice(0, works.length ? 1 : 2);
               const remaining = assigned.filter(
                 (card) => !works.some(({ ticket }) => ticket === card),
               );
@@ -131,7 +135,7 @@ export function MemberStatusPage({ workspace }: { workspace?: string }) {
                   observedLimit={status.data?.rate_limits[member.person_id]}
                 >
                   <div role="cell">
-                    {works.length > 0 ? (
+                    {works.length > 0 || waits.length > 0 ? (
                       <Stack gap="sm">
                         {works.map(({ work, ticket }) => (
                           <ActiveWork
@@ -146,6 +150,35 @@ export function MemberStatusPage({ workspace }: { workspace?: string }) {
                             onlyRepo={onlyRepo}
                           />
                         ))}
+                        {shown.map(({ channel, thread, owner, paused }) => {
+                          const label = t("memberStatus.chat", { channel, thread });
+                          const reason = t(
+                            paused
+                              ? "memberStatus.waitingForResume"
+                              : "memberStatus.waitingForCompletion",
+                            { owner },
+                          );
+                          return (
+                            <div
+                              className="member-status-lines member-status-wait"
+                              key={JSON.stringify([channel, thread])}
+                            >
+                              <Text size="sm" lineClamp={2} title={label}>
+                                {label}
+                              </Text>
+                              <div className="list-line-group">
+                                <StateBadge tone="warning" title={reason}>
+                                  {reason}
+                                </StateBadge>
+                              </div>
+                            </div>
+                          );
+                        })}
+                        {waits.length > shown.length && (
+                          <Text size="xs" c="dimmed">
+                            {t("memberStatus.moreWaits", { count: waits.length - shown.length })}
+                          </Text>
+                        )}
                       </Stack>
                     ) : (
                       <Text size="xs" c="dimmed" truncate>

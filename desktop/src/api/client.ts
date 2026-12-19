@@ -166,6 +166,13 @@ export type MemberRateLimit = {
 };
 
 export type MemberStatus = {
+  thread_waits?: {
+    person_id: string;
+    owner: string;
+    channel: string;
+    thread: string;
+    paused: boolean;
+  }[];
   paused_works?: RuntimeActiveWork[];
   active_works: RuntimeActiveWork[];
   member_routines: RuntimeMemberRoutine[];

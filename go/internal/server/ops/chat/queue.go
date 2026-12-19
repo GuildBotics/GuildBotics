@@ -173,3 +173,28 @@ func (s Store) settle(service, person, channel string, ids []string, patch map[s
 		return writeRecord(w, queuePath, queue)
 	})
 }
+
+// PendingMentions returns the threads with unprocessed input addressed to account.
+func (s Store) PendingMentions(service, person string, account func() string, channel string) (map[string]bool, error) {
+	cursor, queue, err := s.ReadQueue(service, person, channel)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := queuedRows(queue)
+	if err != nil {
+		return nil, err
+	}
+	done := processed(cursor)
+	threads := map[string]bool{}
+	for _, row := range rows {
+		mentions, _ := row["mentions"].([]any)
+		if len(mentions) == 0 || slices.Contains(done, recordText(row, "event_id")) {
+			continue
+		}
+		self := account()
+		if self != "" && recordText(row, "author_id") != self && slices.Contains(mentions, any(self)) {
+			threads[recordText(row, "thread_id")] = true
+		}
+	}
+	return threads, nil
+}

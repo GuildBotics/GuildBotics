@@ -875,3 +875,157 @@ func TestOwnerStopsChatThread(t *testing.T) {
 	next("M1", "C1:M1", "C1:M2")
 	stopScheduler(t, f, true)
 }
+
+func TestMemberStatusWhileSharingChatThread(t *testing.T) {
+	t.Run("completion", func(t *testing.T) { testSharedChatThread(t, false) })
+	t.Run("pause", func(t *testing.T) { testSharedChatThread(t, true) })
+}
+func testSharedChatThread(t *testing.T, pause bool) {
+	t.Parallel()
+	turns := make(chan chatTurn, 4)
+	release := make(chan struct{})
+	f, _ := runFixture(t, func(ctx context.Context, e environment.Entry) (wire.CommandReplyJson, error) {
+		turn, err := turnOf(e)
+		if err != nil {
+			return wire.CommandReplyJson{}, err
+		}
+		turns <- turn
+		select {
+		case <-ctx.Done():
+			return wire.CommandReplyJson{}, ctx.Err()
+		case <-release:
+		}
+		if err := hostMember(ctx, e, "No reply needed.", "chat", "noop"); err != nil {
+			return wire.CommandReplyJson{}, err
+		}
+		return wire.CommandReplyJson{}, hostMember(ctx, e, "Done.", "chat", "complete", "--status", "done")
+	})
+	configureChat(t, f, "local")
+	addAgent(t, f, "helper", "Helper", true)
+	replaceFixtureFile(t, configPath(f, "team/members/helper/member.yml"), "is_active: true\nmessage_channels:\n- name: general\n  chat: {channel_id: C1}\n")
+	channel := chatChannel(f)
+	address := "@local-" + member + " "
+	replaceFixtureFile(t, channel, chatMessage("M1", "M1", address+"@local-helper both"))
+	f.RunService(t)
+	defer stopScheduler(t, f, true)
+	next := func() chatTurn {
+		t.Helper()
+		select {
+		case turn := <-turns:
+			return turn
+		case <-time.After(15 * time.Second):
+			t.Fatal("no chat run")
+			return chatTurn{}
+		}
+	}
+	first := next()
+	names := map[string]string{member: "Fixture Member", "helper": "Helper"}
+	owner := strings.TrimPrefix(first.Invocation.Work.Chat.SelfUserID, "local-")
+	other := "helper"
+	if owner == other {
+		other = member
+	}
+	status := func() map[string]any { return f.Call(t, "GET", api.Prefix+"/members/status", nil).JSON(t) }
+	check := func(paused bool) {
+		t.Helper()
+		want := []any{map[string]any{"person_id": other, "owner": names[owner], "channel": "C1", "thread": "M1", "paused": paused}}
+		var got any
+		for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); {
+			got = status()["thread_waits"]
+			if reflect.DeepEqual(got, want) {
+				return
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		t.Fatalf("waits %v, want %v", got, want)
+	}
+	check(false)
+	if pause {
+		controlRun(t, f, first.Invocation.RunID, "stop")
+		check(true)
+		controlRun(t, f, first.Invocation.RunID, "resume")
+		next()
+		if nextStatus := status(); len(nextStatus["paused_works"].([]any)) != 0 {
+			t.Fatal("thread still paused")
+		}
+		return
+	}
+	release <- struct{}{}
+	second := next()
+	current := status()
+	active := current["active_works"].([]any)
+	if second.Invocation.Work.Chat.SelfUserID != "local-"+other || len(current["thread_waits"].([]any)) != 0 ||
+		len(active) != 1 || active[0].(map[string]any)["person_id"] != other || active[0].(map[string]any)["id"] != second.Invocation.RunID {
+		t.Fatalf("handoff: %v", current)
+	}
+	release <- struct{}{}
+	appendChat(t, channel, chatMessage("M2", "M2", address+"alone"))
+	if next().Invocation.Work.Chat.ThreadID != "M2" {
+		t.Fatal("single mention did not start")
+	}
+	self := strings.Replace(chatMessage("M4", "M2", "@local-helper self"), `"author":"owner"`, `"author":"local-helper"`, 1)
+	appendChat(t, channel, chatMessage("M3", "M2", address+"more")+self)
+	store := chat.Store{Writes: base.NewSharedWrites(filepath.Join(f.Root, "identity"), f.Workspace())}
+	eventually(t, "helper did not receive the reply", func() bool {
+		_, queue, err := store.ReadQueue("local", "helper", "C1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows, _ := queue["events"].([]any)
+		for _, id := range []string{"C1:M3", "C1:M4"} {
+			if !slices.ContainsFunc(rows, func(row any) bool { return row.(map[string]any)["event_id"] == id }) {
+				return false
+			}
+		}
+		return true
+	})
+	if len(status()["thread_waits"].([]any)) != 0 {
+		t.Fatal("unexpected wait for single mention")
+	}
+}
+
+func TestMemberStatusWhileSharingSlackThread(t *testing.T) {
+	t.Parallel()
+	slack := slacktest.New(t)
+	slack.BotUsers = map[string]string{"Bearer xoxb-peer": "U0PEER"}
+	ts := fmt.Sprintf("%d.000100", time.Now().Unix())
+	slack.SetMessages(map[string]any{"type": "message", "channel": "C0GENERAL", "user": "U0OWNER", "text": "<@U01234567> <@U0PEER> both", "ts": ts})
+	pkg := must(filepath.Abs("../../../../guildbotics"))
+	guest := envtest.Guest(func(ctx context.Context, e environment.Entry) (wire.CommandReplyJson, error) {
+		<-ctx.Done()
+		return wire.CommandReplyJson{}, ctx.Err()
+	})
+	f, _ := runFixtureIn(t, servertest.New(t, servertest.Options{Guest: guest, Package: pkg, ChatTransport: slack.Transport}), pkg)
+	configureSlack(t, f, slacktest.Base)
+	addAgent(t, f, "peer", "Peer", true)
+	replaceFixtureFile(t, configPath(f, "team/members/peer/member.yml"), "is_active: true\nmessage_channels:\n- name: general\n  chat: {channel_id: C0GENERAL}\n")
+	secrets := must(config.NewSecretStore(base.NewSharedWrites(filepath.Join(f.Root, "identity"), f.Workspace()), config.IdentityScope, config.DeviceKey{MachineRoot: filepath.Dir(f.Data()), Keychain: f.Keys}))
+	if err := secrets.SetMany(map[string]string{config.PersonSecretName("peer", "SLACK_BOT_TOKEN"): "xoxb-peer", config.PersonSecretName("peer", "SLACK_APP_TOKEN"): "xapp-peer"}); err != nil {
+		t.Fatal(err)
+	}
+	f.RunService(t)
+	defer stopScheduler(t, f, true)
+	eventually(t, "no pending Slack mention", func() bool {
+		status := f.Call(t, "GET", api.Prefix+"/members/status", nil).JSON(t)
+		active := status["active_works"].([]any)
+		if len(active) != 1 {
+			return false
+		}
+		other, owner := "peer", "Fixture Member"
+		if active[0].(map[string]any)["person_id"] == "peer" {
+			other, owner = member, "Peer"
+		}
+		return reflect.DeepEqual(status["thread_waits"], []any{map[string]any{"person_id": other, "owner": owner, "channel": "C0GENERAL", "thread": ts, "paused": false}})
+	})
+
+	f.Call(t, "GET", api.Prefix+"/members/status", nil).JSON(t)
+	lookups := 0
+	for _, call := range slack.Calls() {
+		if call.Method == "auth.test" {
+			lookups++
+		}
+	}
+	if lookups != 2 {
+		t.Fatalf("got %d identity lookups, want one per member", lookups)
+	}
+}

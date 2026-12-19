@@ -310,6 +310,52 @@ describe("member status", () => {
     expect(api.calls("POST", prefix + "/members/runs/t1/resume")).toHaveLength(1);
   });
 
+  it("replaces queued mentions with the running thread and keeps other waits below work", async () => {
+    const target = { kind: "chat", channel: "C01", thread: "T01" } as const;
+    const work = run("chat", "rui", target);
+    let running = false;
+    const wait = {
+      person_id: "rui",
+      owner: "Mika Example",
+      channel: "C01",
+      thread: "T01",
+      paused: false,
+    };
+    fakeApi({
+      ...toolRoutes,
+      ["GET " + prefix + "/team"]: json(200, {
+        members: [{ person_id: "rui", name: "Rui", person_type: "agent", is_active: true }],
+      }),
+      ["GET " + prefix + "/scheduler/status"]: json(200, runtimeStatus()),
+      ["GET " + prefix + "/diagnostics/traces/chat"]: json(200, { records: [] }),
+      ["GET " + prefix + "/members/status"]: () =>
+        json(200, {
+          active_works: running ? [work] : [],
+          thread_waits: running
+            ? ["T02", "T03", "T04"].map((thread) => ({ ...wait, thread, paused: true }))
+            : [wait],
+          member_routines: [],
+          rate_limits: {},
+        }),
+    });
+    const { queryClient } = renderWithProviders(<MemberStatusPage />, {
+      router: "memory",
+      initialPath: "/workspaces/acme/members",
+    });
+    const row = (await screen.findByRole("rowheader", { name: "Rui" })).closest<HTMLElement>(
+      ".list-row",
+    )!;
+    expect(row).toHaveTextContent("Chat thread C01 / T01");
+    expect(within(row).getByText("Waiting for Mika Example to finish")).toBeVisible();
+    expect(within(row).queryByRole("img", { name: "Running now" })).toBeNull();
+    running = true;
+    await queryClient.invalidateQueries({ queryKey: ["member-status"] });
+    expect(await within(row).findByRole("link", { name: "Chat thread C01 / T01" })).toBeVisible();
+    expect(row).not.toHaveTextContent("to finish");
+    expect(row).toHaveTextContent(/T01.*T02.*Waiting for Mika Example to resume.*2 more/);
+    expect(row).not.toHaveTextContent("T03");
+  });
+
   it("shows the highest usage in the row and every period in member details", async () => {
     const windows = [
       ["short", "", 300, 20],
