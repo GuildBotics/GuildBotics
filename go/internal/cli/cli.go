@@ -52,7 +52,7 @@ func RunShared(args []string, model *Commands, command string, stdin io.Reader, 
 		}
 		return outcome(stderr, client.RunGitCredential(ctx, action, input, stdout, stderr, env, hubLookPath))
 	case "install":
-		return outcome(stderr, client.Install(ctx, machine(env, stdout, stderr), stdin, clientBuild))
+		return outcome(stderr, client.Install(ctx, machine(env, stdout, stderr), stdin, clientBuild && !model.Install.SkipCleanup))
 	case "run":
 		if code, resumed := update(ctx, args, nil, env, stdout, stderr, nil); resumed {
 			return code
@@ -122,7 +122,7 @@ func update(ctx context.Context, args []string, input *string, env client.Enviro
 		return 0, false
 	}
 	var output bytes.Buffer
-	install := exec.CommandContext(ctx, updated, "install")
+	install := exec.CommandContext(ctx, updated, "install", "--skip-cleanup")
 	install.Stdout, install.Stderr = &output, &output
 	installed := install.Run()
 	stderr.Write(output.Bytes())
