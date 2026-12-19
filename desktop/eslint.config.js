@@ -63,6 +63,77 @@ const uiLayer = {
   },
 };
 
+const layout = {
+  rules: {
+    "shared-disclosure": {
+      meta: {
+        type: "problem",
+        messages: { override: "Use the shared Accordion chevron and rotation." },
+      },
+      create(context) {
+        const accordions = new Set();
+        return {
+          ImportSpecifier(node) {
+            if (node.parent.source.value === "@mantine/core" && node.imported.name === "Accordion")
+              accordions.add(node.local.name);
+          },
+          JSXOpeningElement(node) {
+            const name = node.name;
+            const root =
+              name.type === "JSXMemberExpression" && name.property.name === "Control"
+                ? name.object
+                : name;
+            if (!accordions.has(root.name)) return;
+            for (const attr of node.attributes) {
+              if (
+                ["chevron", "chevronPosition", "disableChevronRotation"].includes(attr.name?.name)
+              )
+                context.report({ node: attr, messageId: "override" });
+            }
+          },
+        };
+      },
+    },
+    "shared-settings-heading": {
+      meta: {
+        type: "problem",
+        messages: {
+          sticky: "Use the shared .setting-editor-header for sticky settings headings.",
+          offset:
+            "Keep shared settings headings at the scrollport edge with calc(-1 * var(--workspace-top-padding)).",
+        },
+      },
+      create(context) {
+        const { sourceCode } = context;
+        return {
+          Declaration(node) {
+            if (!["position", "top", "inset-block-start"].includes(node.property)) return;
+            const rule = sourceCode.getParent(sourceCode.getParent(node));
+            if (rule?.type !== "Rule") return;
+            const value = sourceCode.getText(node.value);
+            for (const part of sourceCode.getText(rule.prelude).split(",")) {
+              const selector = part.trim();
+              if (!/\.([\w-]+-)?settings?-[\w-]*(header|heading)$/.test(selector)) continue;
+              if (node.property === "position") {
+                if (
+                  value === "sticky" &&
+                  ![".setting-editor-header", ".intelligence-settings-heading"].includes(selector)
+                )
+                  return context.report({ node, messageId: "sticky" });
+              } else if (
+                /\.(setting-editor-header|intelligence-settings-heading)$/.test(selector) &&
+                value.replace(/\s/g, "") !== "calc(-1*var(--workspace-top-padding))"
+              ) {
+                return context.report({ node, messageId: "offset" });
+              }
+            }
+          },
+        };
+      },
+    },
+  },
+};
+
 export default tseslint.config(
   {
     ignores: [
@@ -161,6 +232,16 @@ export default tseslint.config(
         },
       ],
     },
+  },
+  {
+    files: ["src/**/*.tsx"],
+    plugins: { layout },
+    rules: { "layout/shared-disclosure": "error" },
+  },
+  {
+    files: ["src/**/*.css"],
+    plugins: { layout },
+    rules: { "layout/shared-settings-heading": "error" },
   },
   {
     files: ["src/ui/**/*.{ts,tsx}"],

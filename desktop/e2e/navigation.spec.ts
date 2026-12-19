@@ -1,3 +1,10 @@
+import {
+  layoutProblems,
+  expectBelowHeading,
+  expectDisclosure,
+  expectLayout,
+  expectPinned,
+} from "./layout";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { expect, type Locator } from "@playwright/test";
@@ -114,52 +121,117 @@ test("opens the repository list and editor in the same settings layout", async (
   await expect(page).toHaveURL(/\/workspaces\/acme\/setup\?section=project$/);
 });
 
-test("points the advanced settings chevron right when closed and down when open", async ({
+test("layout checks distinguish scroll containers and modal overlays from defects", async ({
   page,
 }) => {
-  await page.goto("/setup?section=intelligence");
-  const advanced = page.getByRole("button", { name: "Advanced settings", exact: true });
-  // Include the rotation of the wrapper around the downward-pointing SVG.
-  const angle = () =>
-    advanced.locator("svg").evaluate((svg) => {
-      const matrix = (svg as SVGSVGElement).getScreenCTM()!;
-      return Math.round((Math.atan2(matrix.b, matrix.a) * 180) / Math.PI);
-    });
-  await expect.poll(angle).toBe(-90);
-  await advanced.click();
-  await expect.poll(angle).toBe(0);
-  await advanced.click();
-  await expect.poll(angle).toBe(-90);
+  await page.setContent(`
+    <main style="width:300px; overflow:auto">
+      <div style="overflow:auto"><div style="width:600px">timeline</div></div>
+      <button><span>Open</span></button><span style="position:relative"><input aria-label="Title"><i></i></span>
+    </main>
+    <dialog><button>Close</button></dialog>
+  `);
+  const main = page.locator("main");
+  await expectLayout(main);
+  await page.addStyleTag({
+    content: "main > div { width:600px } i { position:absolute; inset:0 }",
+  });
+  expect(await layoutProblems(main)).toEqual([
+    expect.stringContaining("horizontal overflow main"),
+    expect.stringContaining("blocked input Title"),
+  ]);
+  await page.addStyleTag({ content: "main > div { width:auto } i { display:none }" });
+  await page.locator("dialog").evaluate((dialog: HTMLDialogElement) => dialog.showModal());
+  await expectLayout(main);
 });
 
-test("pins the save heading to the top of the settings viewport", async ({ page }) => {
-  await page.goto("/setup?section=intelligence&advanced=intelligence");
-  await page.locator("#default-cli-settings").evaluate((el) => el.scrollIntoView());
-  const heading = page.locator(".intelligence-settings-heading");
-  await expect
-    .poll(() =>
-      heading.evaluate(
-        (el) =>
-          el.getBoundingClientRect().top - el.closest(".workspace")!.getBoundingClientRect().top,
-      ),
-    )
-    .toBe(0);
+test("layout checks ignore untestable centers at viewport edges but detect nearby overlays", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 400, height: 300 });
+  await page.setContent(`
+    <style>
+      main { position:fixed; inset:0 }
+      button { position:fixed; width:40px; height:20px; padding:0; border:0 }
+    </style>
+    <main>
+      <button style="left:20px; top:289.75px">Bottom</button>
+      <button style="left:379.75px; top:20px">Right</button>
+      <button style="left:100px; top:288px">Near</button>
+      <div style="position:fixed; inset:0"></div>
+    </main>
+  `);
+  expect(await layoutProblems(page.locator("main"))).toEqual([
+    expect.stringContaining("blocked button Near"),
+  ]);
 });
+
+test("layout checks allow scrolling under a sticky heading but report covered controls", async ({
+  page,
+}) => {
+  await page.setContent(`
+    <main style="height:120px; overflow:auto">
+      <header style="position:sticky; top:0; height:40px; background:white">
+        <span style="display:inline-block; width:120px; height:40px">Heading</span>
+        <button>Save</button>
+        <i><b></b></i>
+      </header>
+      <button>Details</button>
+      <div style="height:300px"></div>
+    </main>
+  `);
+  const main = page.locator("main");
+  await main.evaluate((root) => (root.scrollTop = 30));
+  await expect(page.getByText("Details")).toBeInViewport({ ratio: 1 });
+  expect(await layoutProblems(main)).toEqual([]);
+  await page.addStyleTag({ content: "i { position:absolute; inset:0 }" });
+  expect(await layoutProblems(main)).toEqual([expect.stringContaining("blocked button Save")]);
+  await page.addStyleTag({
+    content: "i { position:fixed } b { display:block; position:sticky; top:0; height:40px }",
+  });
+  expect
+    .soft(await layoutProblems(main))
+    .toEqual([
+      expect.stringContaining("blocked button Save"),
+      expect.stringContaining("blocked button Details"),
+    ]);
+  // A sticky section still in normal flow can genuinely overlap the next row.
+  await page.addStyleTag({ content: "i { display:none } header { margin:80px 0 -30px }" });
+  await main.evaluate((root) => (root.scrollTop = 30));
+  expect(await layoutProblems(main)).toEqual([expect.stringContaining("blocked button Details")]);
+});
+
+for (const width of [1440, 1024]) {
+  for (const colorScheme of ["light", "dark"] as const) {
+    test(`AI settings layout ${width}px ${colorScheme}`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 700 });
+      await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+      await page.goto("/setup?section=intelligence");
+      const workspace = page.locator(".workspace");
+      const advanced = page.getByRole("button", { name: "Advanced settings", exact: true });
+      await expect(advanced).toBeVisible();
+      await expect(page.locator("html")).toHaveAttribute("data-mantine-color-scheme", colorScheme);
+      await expectLayout(workspace);
+      const panel = page.locator(`[id="${await advanced.getAttribute("aria-controls")}"]`);
+      await expectDisclosure(advanced, panel, false);
+      await advanced.click();
+      await expectDisclosure(advanced, panel, true);
+      const heading = page.locator(".intelligence-settings-heading");
+      await expectPinned(
+        workspace,
+        heading,
+        heading.getByRole("button", { name: "Save", exact: true }),
+      );
+      await expectLayout(workspace);
+      await advanced.click();
+      await expectDisclosure(advanced, panel, false);
+    });
+  }
+}
 
 test("scrolls AI settings links below the fixed save heading", async ({ page }) => {
-  const expectBelowSaveHeader = async (destination: Locator) => {
-    await expect(destination).toBeInViewport();
-    await expect
-      .poll(() =>
-        destination.evaluate((element) => {
-          const header = document.querySelector(".intelligence-settings-heading")!;
-          const clearance =
-            element.getBoundingClientRect().top - header.getBoundingClientRect().bottom;
-          return clearance >= 0 && clearance <= 64;
-        }),
-      )
-      .toBe(true);
-  };
+  const expectBelowSaveHeader = (destination: Locator) =>
+    expectBelowHeading(destination, page.locator(".intelligence-settings-heading"), 64);
 
   for (const width of [1440, 1024]) {
     await page.setViewportSize({ width, height: 900 });
@@ -231,21 +303,18 @@ test("scrolls member AI settings links below the common Save header", async ({ p
   if (await inherit.isChecked()) await inherit.click();
   const advanced = page.getByRole("button", { name: "Advanced settings", exact: true });
   if ((await advanced.getAttribute("aria-expanded")) !== "true") await advanced.click();
+  await expectDisclosure(
+    advanced,
+    page.locator(`[id="${await advanced.getAttribute("aria-controls")}"]`),
+    true,
+  );
 
   const memberEditor = page.locator(".member-editor");
   const title = "Default LLM provider";
   await memberEditor.getByRole("link", { name: title, exact: true }).click();
   const heading = memberEditor.getByRole("heading", { name: title, exact: true });
-  await expect(heading).toBeInViewport();
+  await expectBelowHeading(heading, memberEditor.locator(".setting-editor-header"));
   await expect(memberEditor.getByRole("button", { name: "Save changes" })).toBeInViewport();
-  await expect
-    .poll(() =>
-      heading.evaluate((element) => {
-        const header = element.closest(".member-editor")!.querySelector(".setting-editor-header")!;
-        return element.getBoundingClientRect().top - header.getBoundingClientRect().bottom;
-      }),
-    )
-    .toBeGreaterThanOrEqual(0);
 });
 
 test("opens each member screen directly and manages CI images with the agent environment", async ({
@@ -763,25 +832,26 @@ touchTest("shows concurrent member work and opens details", async ({ page }) => 
     for (const colorScheme of ["light", "dark"] as const) {
       await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
       await expect(page.locator("html")).toHaveAttribute("data-mantine-color-scheme", colorScheme);
-      await capture("member-status", width, colorScheme);
-      if (directory && width === 1024) {
-        const session = await page.context().newCDPSession(page);
-        try {
-          for (const type of ["protanopia", "deuteranopia", "tritanopia"] as const) {
-            await session.send("Emulation.setEmulatedVisionDeficiency", { type });
-            await capture("member-status", width, colorScheme, `-${type}`);
+      await test.step(`Member status ${width}px ${colorScheme}`, async () => {
+        await expectLayout(page.locator(".workspace"));
+        await expectDisclosure(identity, details, false);
+        await capture("member-status", width, colorScheme);
+        if (directory && width === 1024) {
+          const session = await page.context().newCDPSession(page);
+          try {
+            for (const type of ["protanopia", "deuteranopia", "tritanopia"] as const) {
+              await session.send("Emulation.setEmulatedVisionDeficiency", { type });
+              await capture("member-status", width, colorScheme, `-${type}`);
+            }
+          } finally {
+            await session.send("Emulation.setEmulatedVisionDeficiency", { type: "none" });
+            await session.detach();
           }
-        } finally {
-          await session.send("Emulation.setEmulatedVisionDeficiency", { type: "none" });
-          await session.detach();
         }
-      }
-    }
-    if (directory) {
-      await identity.press("Enter");
-      await expect(details.getByRole("heading", { name: "Usage limit resets" })).toBeVisible();
-      for (const colorScheme of ["light", "dark"] as const) {
-        await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+        await identity.press("Enter");
+        await expect(details.getByRole("heading", { name: "Usage limit resets" })).toBeVisible();
+        await expectDisclosure(identity, details, true);
+        await expectLayout(page.locator(".workspace"));
         await expect(page.locator("html")).toHaveAttribute(
           "data-mantine-color-scheme",
           colorScheme,
@@ -790,8 +860,8 @@ touchTest("shows concurrent member work and opens details", async ({ page }) => 
           await table.evaluate((list) => list.clientWidth),
         );
         await capture("member-status-details", width, colorScheme);
-      }
-      await identity.press("Enter");
+        await identity.press("Enter");
+      });
     }
   }
 
