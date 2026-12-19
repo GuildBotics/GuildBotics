@@ -47,11 +47,14 @@ func (e cliEntry) hubData(ctx context.Context, action string, cmd hubDataArgumen
 		return err
 	}
 	if action == "backup" {
-		return e.backup(ctx, data, cmd.Backup.To, cmd.Backup.WithoutCIFiles)
+		return e.backup(ctx, data, cmd.Backup.To, cmd.Backup.WithoutCIFiles, os.Getenv("GUILDBOTICS_HUB_LINK_CI_ARTIFACTS") == "1")
 	}
 	if action == "restore" {
 		to := cmd.Restore.DataDir
 		if to == nil {
+			if cmd.Restore.LinkCIArtifacts {
+				return e.textError("restore_link_requires_directory")
+			}
 			return e.restoreHub(ctx, data, *cmd.Restore)
 		}
 		// Present but empty, as from an unset script variable, still names
@@ -59,7 +62,7 @@ func (e cliEntry) hubData(ctx context.Context, action string, cmd hubDataArgumen
 		if cmd.Restore.FromCodeHost != "" || len(cmd.Restore.Workspace) != 0 {
 			return e.textError("relocation_invalid")
 		}
-		return e.restore(ctx, cmd.Restore.From, *to)
+		return e.restore(ctx, cmd.Restore.From, *to, cmd.Restore.LinkCIArtifacts)
 	}
 	var archive string
 	switch action {
@@ -160,7 +163,7 @@ func (e cliEntry) hubData(ctx context.Context, action string, cmd hubDataArgumen
 	return branvil.Check(codeHost, e.stdout)
 }
 
-func (e cliEntry) backup(ctx context.Context, data, to string, excludeCI bool) error {
+func (e cliEntry) backup(ctx context.Context, data, to string, excludeCI, link bool) error {
 	roots, err := liveRoots(data)
 	if err != nil {
 		return err
@@ -188,7 +191,7 @@ func (e cliEntry) backup(ctx context.Context, data, to string, excludeCI bool) e
 	if err := auth.BackupRegistrations(data, dest, port, time.Now()); err != nil {
 		return err
 	}
-	if err := branvil.RequestBackup(ctx, hub, token, filepath.Join(dest, backupCodeHost), excludeCI); err != nil {
+	if err := branvil.RequestBackup(ctx, hub, token, filepath.Join(dest, backupCodeHost), excludeCI, link); err != nil {
 		return err
 	}
 	if err := copyLocked(roots.Files, dest); err != nil {
@@ -197,7 +200,7 @@ func (e cliEntry) backup(ctx context.Context, data, to string, excludeCI bool) e
 	return writeBackupManifest(dest, roots.Locations)
 }
 
-func (e cliEntry) restore(ctx context.Context, from, to string) error {
+func (e cliEntry) restore(ctx context.Context, from, to string, link bool) error {
 	roots, err := archivedRoots(e.language, from)
 	if err != nil {
 		return err
@@ -230,7 +233,7 @@ func (e cliEntry) restore(ctx context.Context, from, to string) error {
 		files[i] = filepath.Join(stage, strconv.Itoa(i))
 	}
 	var restored bytes.Buffer
-	excluded, err := e.restoreRecords(ctx, from, roots, files, filepath.Join(stage, backupCodeHost), &restored)
+	excluded, err := e.restoreRecords(ctx, from, roots, files, filepath.Join(stage, backupCodeHost), &restored, link)
 	if err != nil {
 		return err
 	}
@@ -254,7 +257,7 @@ func (e cliEntry) restore(ctx context.Context, from, to string) error {
 // restoreRecords copies, checks and upgrades the backup's roots into files
 // and restores its code host into host, with the roots at their old
 // locations. It answers the upstream credentials the code host left out.
-func (e cliEntry) restoreRecords(ctx context.Context, from string, roots dataRoots, files []string, host string, out io.Writer) ([]branvil.BackupAccount, error) {
+func (e cliEntry) restoreRecords(ctx context.Context, from string, roots dataRoots, files []string, host string, out io.Writer, link bool) ([]branvil.BackupAccount, error) {
 	for i, source := range roots.Files {
 		if _, err := copyRecords(source, files[i]); err != nil {
 			return nil, err
@@ -272,7 +275,7 @@ func (e cliEntry) restoreRecords(ctx context.Context, from string, roots dataRoo
 	if err != nil {
 		return nil, err
 	}
-	excluded, err := branvil.RestoreWithLimits(ctx, filepath.Join(from, backupCodeHost), host, git, out, migration.member.CPUs, migration.member.MemoryMiB)
+	excluded, err := branvil.RestoreWithLimits(ctx, filepath.Join(from, backupCodeHost), host, git, out, migration.member.CPUs, migration.member.MemoryMiB, link)
 	if err != nil {
 		return nil, err
 	}
@@ -426,7 +429,7 @@ func (e cliEntry) restoreHub(ctx context.Context, data string, args restoration)
 	defer os.RemoveAll(hostStage)
 	staged := filepath.Join(hostStage, backupCodeHost)
 	var restored bytes.Buffer
-	excluded, err := e.restoreRecords(ctx, args.From, roots, files, staged, &restored)
+	excluded, err := e.restoreRecords(ctx, args.From, roots, files, staged, &restored, false)
 	if err != nil {
 		return err
 	}

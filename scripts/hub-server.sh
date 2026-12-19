@@ -408,8 +408,8 @@ backup_and_rehearse() {
     stage=backup
     mkdir -p "$backups"
     backup=$(mktemp -d "$backups/hub-update-$(date -u +%Y%m%dT%H%M%SZ).XXXXXX")
-    # The running build backs up what its server serves.
-    "$current" server hub-data backup --to "$backup"
+    # Older builds ignore the environment variable and copy the ZIPs.
+    env GUILDBOTICS_HUB_LINK_CI_ARTIFACTS=1 "$current" server hub-data backup --to "$backup"
     printf 'Backup before update: %s\n' "$backup"
 
     # No other backup writer can run under operation. Remove interrupted copies.
@@ -424,7 +424,7 @@ backup_and_rehearse() {
 
     stage=rehearsal
     rehearsal=$scratch/rehearsal
-    "$candidate" server hub-data restore --from "$backup" --data-dir "$rehearsal"
+    "$candidate" server hub-data restore --from "$backup" --data-dir "$rehearsal" --link-ci-artifacts
     "$candidate" server hub-data upgrade --data-dir "$rehearsal"
 }
 

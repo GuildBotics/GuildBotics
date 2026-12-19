@@ -259,8 +259,8 @@ func HubArtifact(ctx context.Context, hub, token, origin, sha, name string) ([]b
 }
 
 // RequestBackup asks the live Hub to back up its code host under dest.
-func RequestBackup(ctx context.Context, hub, token, dest string, withoutCI bool) error {
-	input := backupInput{To: dest, WithoutCIFiles: withoutCI}
+func RequestBackup(ctx context.Context, hub, token, dest string, withoutCI, link bool) error {
+	input := backupInput{To: dest, WithoutCIFiles: withoutCI, LinkCIArtifacts: link}
 	resp, err := hubRequest(ctx, http.MethodPost, hub, token, "/admin/backup", input, time.Hour)
 	if err != nil {
 		return err

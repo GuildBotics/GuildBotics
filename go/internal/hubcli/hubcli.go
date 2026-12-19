@@ -234,7 +234,7 @@ func ServerOptions(language string) (server.Options, error) {
 	}
 	return server.Options{
 		Backup: func(ctx context.Context, to string, light bool) error {
-			return (cliEntry{language: language}).backup(ctx, data, to, light)
+			return (cliEntry{language: language}).backup(ctx, data, to, light, !light)
 		},
 		ChatAttemptLimit: chatAttemptLimit,
 		Data:             data, IdentityRoot: identity, Port: port, Language: language,

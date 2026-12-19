@@ -17,6 +17,7 @@ ja:
   services_stopped: "サービスを停止しました。"
   teardown_timeout: "実行中の作業をキャンセルしたあともサーバーが終了しませんでした。"
   runner_limits_upgrade: "%{path} の resources をランナー設定へ移すため、guildbotics server hub-data upgrade を実行してください。"
+  restore_link_requires_directory: "--link-ci-artifacts には --data-dir が必要です。"
   relocation_invalid: "移動元と移動先の絶対パス、重複、移動先の記録を確認してください。"
   hub_operation_failed: "Hub の操作に失敗しました: %{reason}"
   invalid_port: "%{variable} には TCP のポート番号を指定してください（%{value} は使えません）。"

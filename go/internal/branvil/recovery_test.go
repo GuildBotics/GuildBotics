@@ -234,7 +234,7 @@ func TestRunningBackupRestoresGitAndLinkedRecords(t *testing.T) {
 	}
 	w.Restart()
 	from := filepath.Join(w.Dir, "backup")
-	if err := branvil.RequestBackup(t.Context(), w.URL, w.Owner, from, false); err != nil {
+	if err := branvil.RequestBackup(t.Context(), w.URL, w.Owner, from, false, false); err != nil {
 		t.Fatal(err)
 	}
 	w.Want(400, "POST", "/admin/backup", w.Owner, map[string]any{"to": filepath.Join(w.Data, "inside")})

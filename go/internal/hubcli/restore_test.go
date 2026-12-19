@@ -187,6 +187,14 @@ func TestRestoreReceivedBackupStartsAHubElsewhere(t *testing.T) {
 		id, _, _ := auth.KeyIdentity(key)
 		ids = append(ids, id)
 	}
+	const linkEnv = "GUILDBOTICS_HUB_LINK_CI_ARTIFACTS"
+	t.Setenv(linkEnv, "")
+	artifact := join("ci", "artifacts", "attempt", "client.zip")
+	live := join(src.host, artifact)
+	payload := strings.Repeat("z", 1<<20)
+	update := join(tmp, "update")
+	transferStage := join(tmp, "transfer-stage")
+	lightStage := join(tmp, "light-stage")
 	archive := join(tmp, "taken")
 	multi := join(tmp, "multi")
 	second := join(src.home, "second")
@@ -202,8 +210,69 @@ func TestRestoreReceivedBackupStartsAHubElsewhere(t *testing.T) {
 		if err := workspace.Register(src.data, second); err != nil {
 			panic(err)
 		}
-		served(src, "server", "hub-data", "backup", "--to", multi, "--without-ci-files")
+		if err := os.MkdirAll(filepath.Dir(live), 0700); err != nil {
+			panic(err)
+		}
+		for path, body := range map[string]string{live: payload, live + ".part": "partial"} {
+			if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+				panic(err)
+			}
+		}
+		served(src, "server", "hub-data", "backup", "--to", multi)
+		// Full transfers share completed ZIPs independently of the update environment.
+		options, err := ServerOptions("en")
+		if err != nil {
+			panic(err)
+		}
+		if err := options.Backup(t.Context(), transferStage, false); err != nil {
+			panic(err)
+		}
+		if err := options.Backup(t.Context(), lightStage, true); err != nil {
+			panic(err)
+		}
+		t.Setenv(linkEnv, "1")
+		served(src, "server", "hub-data", "backup", "--to", update)
 	})
+	t.Setenv(linkEnv, "")
+	stat := func(path string) os.FileInfo {
+		t.Helper()
+		info, err := os.Stat(path)
+		must(err)
+		return info
+	}
+	zip := func(dir string) string { return join(dir, backupCodeHost, artifact) }
+	for _, path := range []string{zip(lightStage), zip(lightStage) + ".part"} {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatalf("unexpected CI file in light backup %s: %v", path, err)
+		}
+	}
+	manual := join(tmp, "manual")
+	run(src, 0, "server", "hub-data", "restore", "--from", multi, "--data-dir", manual)
+	if os.SameFile(stat(live), stat(zip(multi))) || os.SameFile(stat(zip(multi)), stat(zip(manual))) {
+		t.Fatal("manual backup or restore shared a ZIP")
+	}
+	must(os.Chmod(zip(multi), 0400))
+	before := stat(live)
+	if before.Mode().Perm() != 0600 {
+		t.Fatal("manual chmod reached the Hub")
+	}
+	must(os.Chmod(zip(multi), 0600))
+	rehearsal := join(tmp, "rehearsal")
+	run(src, 0, "server", "hub-data", "restore", "--from", update, "--data-dir", rehearsal, "--link-ci-artifacts")
+	for _, action := range []string{"upgrade", "check"} {
+		run(src, 0, "server", "hub-data", action, "--data-dir", rehearsal)
+	}
+	for _, dir := range []string{transferStage, update, rehearsal} {
+		if !os.SameFile(before, stat(zip(dir))) || os.SameFile(stat(live+".part"), stat(zip(dir)+".part")) {
+			t.Fatalf("wrong CI links in %s", dir)
+		}
+	}
+	if got, err := os.ReadFile(live); err != nil || string(got) != payload || stat(live).Mode() != before.Mode() {
+		t.Fatal("rehearsal changed the live ZIP", err)
+	}
+	must(os.Remove(zip(rehearsal)))
+	must(os.Remove(live))
+	run(src, 0, "server", "hub-data", "restore", "--from", update, "--data-dir", join(tmp, "retry"), "--link-ci-artifacts")
 	// The backup machine receives it as a light backup.
 	var stream bytes.Buffer
 	must(transfer.Send(&stream, archive))
@@ -223,9 +292,16 @@ func TestRestoreReceivedBackupStartsAHubElsewhere(t *testing.T) {
 		"--workspace", src.project+"="+moved.project); !strings.Contains(out, "--from-code-host") {
 		t.Fatal(out)
 	}
+	if out := run(moved, 1, "server", "hub-data", "restore", "--from", multi, "--link-ci-artifacts"); !strings.Contains(out, "--data-dir") {
+		t.Fatal(out)
+	}
 	out := run(moved, 0, "server", "hub-data", "restore", "--from", multi,
 		"--from-code-host", src.host, "--workspace", src.project+"="+moved.project,
 		"--workspace", second+"="+join(moved.home, "second"))
+	must(os.WriteFile(zip(multi), []byte("changed"), 0600))
+	if got, err := os.ReadFile(join(moved.host, artifact)); err != nil || string(got) != payload {
+		t.Fatal("live restore shares the archive", err)
+	}
 	if got, err := os.ReadFile(join(moved.home, "second", ".guildbotics", "config", "marker")); err != nil || string(got) != "second" {
 		t.Fatal("second workspace was not restored", err)
 	}

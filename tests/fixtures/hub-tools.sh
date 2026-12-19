@@ -173,8 +173,11 @@ case "$name" in
             server:hub-phase) [ ! -f "$FAKE_ROOT/fail-hub-phase" ] ;;
             server:hub-data)
                 case "$3" in
-                    backup) touch "$5/manifest.json" ;;
+                    backup)
+                        [ "$#" = 5 ] && [ "${GUILDBOTICS_HUB_LINK_CI_ARTIFACTS:-}" = 1 ] || exit 1
+                        touch "$5/manifest.json" ;;
                     restore)
+                        [ "$8" = --link-ci-artifacts ] && [ -z "${GUILDBOTICS_HUB_LINK_CI_ARTIFACTS:-}" ] || exit 1
                         [ -f "$5/manifest.json" ] || exit 1
                         mkdir "$7"
                         touch "$7/manifest.json" "$7/rehearsed"

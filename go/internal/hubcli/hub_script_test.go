@@ -350,6 +350,9 @@ func TestHubScriptStartFailureUsesOnlyACompatibleRollback(t *testing.T) {
 					t.Fatalf("unexpected actions after rollback:\n%s", actions)
 				}
 				requireHubFile(t, h.buildFile("update-from"), false)
+				h.remove("fail-start")
+				h.operation("update", true)
+				h.current("new")
 			} else {
 				h.current("old")
 				requireHubText(t, out, "cannot check the live data")
@@ -976,11 +979,15 @@ func TestHubScriptRecordsExternalStorageAndClearsScratchBeforeUnlock(t *testing.
 	scratch := filepath.Join(held, "update-files")
 	requireHubText(t, h.read("calls"), "tar|-xf|"+filepath.Join(scratch, "source.tar")+"|-C|")
 	for _, step := range []string{"restore", "upgrade"} {
+		suffix := "|--data-dir|" + filepath.Join(scratch, "rehearsal")
+		if step == "restore" {
+			suffix += "|--link-ci-artifacts"
+		}
 		actions := h.read("actions")
 		found := false
 		for line := range strings.Lines(actions) {
 			found = found || strings.HasPrefix(line, "new|server|hub-data|"+step+"|") &&
-				strings.HasSuffix(strings.TrimSpace(line), "|--data-dir|"+filepath.Join(scratch, "rehearsal"))
+				strings.HasSuffix(strings.TrimSpace(line), suffix)
 		}
 		if !found {
 			t.Errorf("%s did not use external scratch:\n%s", step, actions)
