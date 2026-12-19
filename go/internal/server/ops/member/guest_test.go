@@ -12,8 +12,20 @@ import (
 
 func mountedGuestCheck(t *testing.T, module string) func([]string) {
 	t.Helper()
-	root := t.TempDir()
-	setup := exec.Command("python3", "-c", `
+	// Python prints real paths, and finds its standard library from a venv only
+	// when the venv is made by the real interpreter: both can be symlinks.
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	python, err := exec.LookPath("python3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if python, err = filepath.EvalSymlinks(python); err != nil {
+		t.Fatal(err)
+	}
+	setup := exec.Command(python, "-c", `
 import venv
 from pathlib import Path
 venv.create("venv")
