@@ -2,11 +2,13 @@ package member
 
 import (
 	"bytes"
+	"encoding/binary"
 	"encoding/json/v2"
 	"fmt"
 	"image"
 	"image/png"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -20,6 +22,8 @@ import (
 	"guildbotics/go/internal/environment"
 	"guildbotics/go/internal/environment/host"
 	"guildbotics/go/internal/integrations"
+	"guildbotics/go/internal/observability"
+	"guildbotics/go/internal/protocol"
 	"guildbotics/go/internal/vm"
 	"guildbotics/go/internal/wire"
 )
@@ -152,16 +156,8 @@ func TestMemberChatImagesSlack(t *testing.T) {
 		}
 	}))
 	defer web.Close()
-	memberFile(t, filepath.Join(s.Workspace, ".guildbotics/config/team/project.yml"), "language: en\nservices: {chat_service: {name: slack, base_url: "+web.URL+"}}\n")
-	s.Keychain = &memoryKey{}
-	store, err := config.NewSecretStore(base.NewSharedWrites(s.IdentityRoot, s.Workspace), config.IdentityScope, config.DeviceKey{MachineRoot: filepath.Dir(s.Data), Keychain: s.Keychain})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := store.Set(config.PersonSecretName("alex", "SLACK_BOT_TOKEN"), "fixture"); err != nil {
-		t.Fatal(err)
-	}
-	inv := host.Invocation{PersonID: "alex", Cwd: "/workspace", RunID: "slack-run", WorkKind: "chat", ChatSubject: &wire.ChatSubject{Service: "slack", ChannelID: "C1", ThreadID: "1.0", EventID: "original", SelfUserID: "U123"}}
+	configureImageSlack(t, &s, web.URL)
+	inv := host.Invocation{PersonID: "alex", Cwd: "/workspace", RunID: "slack-run", TraceID: "slack-trace", WorkKind: "chat", ChatSubject: &wire.ChatSubject{Service: "slack", ChannelID: "C1", ThreadID: "1.0", EventID: "original", SelfUserID: "U123"}}
 	startChatBatch(t, s, inv)
 	if err := NewReceiverHeartbeat(s.Workspace).Save("slack", "alex", "C1", "ready", s.Now(), s.Now()); err != nil {
 		t.Fatal(err)
@@ -179,9 +175,14 @@ func TestMemberChatImagesSlack(t *testing.T) {
 	if tooLong.ExitCode == 0 || !strings.Contains(tooLong.Stderr, "3000") || requests.Load() != 0 {
 		t.Fatalf("requests=%d, error=%s", requests.Load(), tooLong.Stderr)
 	}
+	s.Recorder = observability.NewRecorder(slog.New(slog.DiscardHandler))
 	denied := reply("denied.png", body)
 	if denied.ExitCode == 0 || !strings.Contains(denied.Stderr, "files:write") || !strings.Contains(denied.Stderr, "reinstall") || posts.Load() != 0 {
 		t.Fatal(denied)
+	}
+	event, err := s.Recorder.Diagnostics(s.Workspace).Event(inv.TraceID, "member.command.failed")
+	if err != nil || !strings.Contains(textAt(objectAt(event, "attributes"), "error.message"), "missing_scope") {
+		t.Fatalf("failure event %v: %v", event, err)
 	}
 	if stale := reply("a.png", body); stale.ExitCode == 0 || !strings.Contains(stale.Stderr, base.T("en", "cli.member.chat_updates.new_messages")) || posts.Load() != 0 {
 		t.Fatal(stale)
@@ -191,5 +192,98 @@ func TestMemberChatImagesSlack(t *testing.T) {
 	posted := memberObject(t, result.ExitCode, result.Stdout, result.Stderr)
 	if posted["message_id"] != "2.0" || posts.Load() != 1 {
 		t.Fatal(posted)
+	}
+}
+
+func configureImageSlack(t *testing.T, s *Service, url string) {
+	memberFile(t, filepath.Join(s.Workspace, ".guildbotics/config/team/project.yml"), "language: en\nservices: {chat_service: {name: slack, base_url: "+url+"}}\n")
+	s.Keychain = &memoryKey{}
+	store, err := config.NewSecretStore(base.NewSharedWrites(s.IdentityRoot, s.Workspace), config.IdentityScope, config.DeviceKey{MachineRoot: filepath.Dir(s.Data), Keychain: s.Keychain})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Set(config.PersonSecretName("alex", "SLACK_BOT_TOKEN"), "fixture"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSlackImageFailureDiagnostics(t *testing.T) {
+	paths := []string{"files.getUploadURLExternal", "raw", "files.completeUploadExternal", "chat.postMessage"}
+	for _, tc := range []struct {
+		command    string
+		stage      int
+		status     int
+		code, want string
+	}{
+		{"post", 0, 429, "ratelimited", "ratelimited"},
+		{"post", 1, 200, "upload_failed", "upload_failed"},
+		{"reply", 1, 403, "private-content", ""},
+		{"post", 2, 200, "file_not_found", "file_not_found"},
+		{"reply", 3, 200, "invalid_blocks", "invalid_blocks"},
+		{"reply", 1, 0, "", "no response"},
+		{"post", 0, 200, "missing_scope", "missing_scope"},
+	} {
+		t.Run(fmt.Sprintf("%s-%d", paths[tc.stage], tc.status), func(t *testing.T) {
+			s := memberFixture(t, false)
+			s.Recorder = observability.NewRecorder(slog.New(slog.DiscardHandler))
+			_, data := imageGuest(t)
+			var calls atomic.Int32
+			web := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				i := int(calls.Add(1)) - 1
+				if i > tc.stage || r.URL.Path != "/"+paths[i] {
+					t.Error("unexpected request")
+					return
+				}
+				if i == tc.stage {
+					if tc.status == 0 {
+						panic(http.ErrAbortHandler)
+					}
+					w.WriteHeader(tc.status)
+					fmt.Fprintf(w, `{"ok":false,"error":%q,"needed":"files:write","detail":"private-content xoxb-fixture"}`, tc.code)
+					return
+				}
+				switch i {
+				case 0:
+					fmt.Fprintf(w, `{"ok":true,"upload_url":"http://%s/raw?signature=private-url","file_id":"a"}`, r.Host)
+				case 1:
+					fmt.Fprint(w, "OK")
+				case 2:
+					fmt.Fprint(w, `{"ok":true,"files":[{"id":"a"}]}`)
+				}
+			}))
+			defer web.Close()
+			configureImageSlack(t, &s, web.URL)
+			args := []string{"chat", tc.command, "--person", "alex", "--channel-id", "C1", "--content-stdin", "--file", "a.png"}
+			if tc.command == "reply" {
+				args = append(args, "--thread-id", "1.0")
+			}
+			incoming := bytes.NewReader(append(binary.BigEndian.AppendUint32(nil, uint32(len(data))), data...))
+			result := s.Execute(t.Context(), protocol.MemberRequest{Arguments: args, InteractiveHost: "codex", InteractiveThreadKey: "images", Stdin: "private-body"}, false, incoming, nil).Result
+			if result.ExitCode != 1 || calls.Load() != int32(tc.stage+1) {
+				t.Fatalf("%+v calls=%d", result, calls.Load())
+			}
+			logs, err := os.ReadFile(filepath.Join(s.Workspace, ".guildbotics/local/run/diagnostics.jsonl"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var failed string
+			for line := range strings.Lines(string(logs)) {
+				if decoded(t, line)["type"] == "member.command.failed" {
+					failed = line
+				}
+			}
+			stage := paths[tc.stage]
+			if stage == "raw" {
+				stage = "image upload"
+			}
+			for _, out := range []string{result.Stderr, failed} {
+				if !strings.Contains(out, stage) || !strings.Contains(out, tc.want) ||
+					(tc.status != 0 && !strings.Contains(out, fmt.Sprintf("HTTP %d", tc.status))) ||
+					(tc.status == 0 && strings.Contains(out, "HTTP ")) ||
+					strings.Contains(out, "private-") || strings.Contains(out, "xoxb-") || strings.Contains(out, "iVBOR") {
+					t.Errorf("unexpected diagnostic %q", out)
+				}
+			}
+		})
 	}
 }

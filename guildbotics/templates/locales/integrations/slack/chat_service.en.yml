@@ -4,3 +4,6 @@ en:
   missing_scope: "Slack needs these scopes: %{needed}. Granted scopes: %{provided}. Update OAuth & Permissions and reinstall the app."
   api_failed: "Slack API failed (%{code})."
   image_text_limit: "Shorten the text to 3000 characters or fewer when attaching images in Slack."
+  image_failed: "Slack %{operation} failed (HTTP %{status})%{code}."
+  image_no_response: "Slack %{operation} failed (no response)."
+  image_scope: "Slack %{operation} failed (HTTP %{status})%{code}. Slack needs these scopes: %{needed}. Granted scopes: %{provided}. Update OAuth & Permissions and reinstall the app."

@@ -121,14 +121,14 @@ type form map[string]string
 // post calls method with token and returns its answer, which says it is ok.
 // A call that never got a connection did not reach Slack.
 func (a slackAPI) post(ctx context.Context, method, token string, fields form) (map[string]any, error) {
-	payload, err := a.postPayload(ctx, method, token, fields)
+	payload, err := a.postPayload(ctx, method, token, fields, nil)
 	if err != nil {
 		return nil, err
 	}
 	return answer(payload)
 }
 
-func (a slackAPI) postPayload(ctx context.Context, method, token string, fields form) (any, error) {
+func (a slackAPI) postPayload(ctx context.Context, method, token string, fields form, status *int) (any, error) {
 	var connected atomic.Bool
 	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{GotConn: func(httptrace.GotConnInfo) { connected.Store(true) }})
 	pairs := make([][2]string, 0, len(fields))
@@ -150,10 +150,16 @@ func (a slackAPI) postPayload(ctx context.Context, method, token string, fields 
 		return nil, &slackError{kind: slackFailed}
 	}
 	defer func() { _ = response.Body.Close() }()
-	switch {
-	case response.StatusCode == http.StatusUnauthorized:
-		return nil, &slackError{kind: slackAuth, code: "unauthorized"}
-	case response.StatusCode < 200 || response.StatusCode > 299:
+	if status != nil {
+		*status = response.StatusCode
+	}
+	if response.StatusCode < 200 || response.StatusCode > 299 {
+		if status != nil {
+			return nil, slackResponseFailure(response)
+		}
+		if response.StatusCode == http.StatusUnauthorized {
+			return nil, &slackError{kind: slackAuth, code: "unauthorized"}
+		}
 		return nil, &slackError{kind: slackFailed}
 	}
 	body, err := io.ReadAll(io.LimitReader(response.Body, (16<<20)+1))
@@ -182,13 +188,15 @@ func answer(payload any) (map[string]any, error) {
 		"not_allowed_token_type":
 		return nil, &slackError{kind: slackAuth, code: code}
 	case "thread_not_found":
-		return nil, &slackError{kind: slackThreadMissing}
+		return nil, &slackError{kind: slackThreadMissing, code: code}
 	case "already_reacted":
-		return nil, &slackError{kind: slackAlreadyReacted}
+		return nil, &slackError{kind: slackAlreadyReacted, code: code}
 	case "missing_scope":
-		return nil, &slackError{kind: slackMissingScope,
+		return nil, &slackError{kind: slackMissingScope, code: code,
 			needed: safeScopes(text(object, "needed")), provided: safeScopes(text(object, "provided"))}
-	case "ratelimited", "team_access_not_granted":
+	case "ratelimited", "team_access_not_granted", "file_not_found", "invalid_blocks", "invalid_arguments",
+		"channel_not_found", "not_in_channel", "is_archived", "msg_too_long", "internal_error", "service_unavailable",
+		"invalid_arg_name", "invalid_array_arg", "invalid_charset", "invalid_form_data", "invalid_post_type", "request_timeout", "upload_failed", "file_uploads_disabled":
 		return nil, &slackError{kind: slackCoded, code: code}
 	}
 	return nil, &slackError{kind: slackFailed}
@@ -470,27 +478,81 @@ func (s *slackChat) ResolveChannelID(ctx context.Context, name string) (string, 
 	}
 }
 
+// Uploads normally return plain text. Only an explicit JSON failure overrides HTTP success.
+func slackResponseFailure(resp *http.Response) error {
+	body, err := io.ReadAll(io.LimitReader(resp.Body, (16<<20)+1))
+	if err == nil && len(body) <= 16<<20 {
+		value, _ := base.ParseJSON(body)
+		if obj, ok := value.(map[string]any); ok && (obj["ok"] == false || resp.StatusCode != http.StatusOK && obj["ok"] != true) {
+			_, failure := answer(obj)
+			return failure
+		}
+	}
+	if resp.StatusCode != http.StatusOK {
+		return &slackError{kind: slackFailed}
+	}
+	return nil
+}
+
+func imageFailure(operation string, status int, err error) error {
+	args := map[string]string{"operation": operation, "code": ""}
+	key := "image_failed"
+	if status == 0 {
+		key = "image_no_response"
+	} else {
+		args["status"] = strconv.Itoa(status)
+		if failure, ok := errors.AsType[*slackError](err); ok {
+			if failure.code != "" {
+				args["code"] = " (" + failure.code + ")"
+			}
+			if failure.kind == slackMissingScope {
+				key = "image_scope"
+				args["needed"], args["provided"] = failure.needed, failure.provided
+			}
+		}
+	}
+	return base.ServiceDiagnostic(base.ServiceFailure, "integrations.slack.chat_service."+key, args)
+}
+
+// Keep the status through validation of the method-specific success fields.
+func (s *slackChat) imagePost(ctx context.Context, method string, fields form) (map[string]any, int, error) {
+	if s.token == "" {
+		return nil, 0, base.MissingCredentialError(s.tokenName)
+	}
+	var status int
+	raw, err := s.api.postPayload(ctx, method, s.token, fields, &status)
+	var payload map[string]any
+	if err == nil {
+		payload, err = answer(raw)
+	}
+	if err != nil {
+		return nil, status, imageFailure(method, status, err)
+	}
+	return payload, status, nil
+}
+
 func (s *slackChat) uploadImage(ctx context.Context, image ChatImage) (string, error) {
-	payload, err := s.post(ctx, "files.getUploadURLExternal", form{"filename": image.Name, "length": strconv.Itoa(len(image.Data))})
+	const method = "files.getUploadURLExternal"
+	payload, status, err := s.imagePost(ctx, method, form{"filename": image.Name, "length": strconv.Itoa(len(image.Data))})
 	if err != nil {
 		return "", err
 	}
 	id, err := named(payload, "file_id")
 	if err != nil {
-		return "", err
+		return "", imageFailure(method, status, err)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, text(payload, "upload_url"), bytes.NewReader(image.Data))
 	if err != nil || req.URL.Host == "" || (req.URL.Scheme != "https" && !strings.HasPrefix(s.api.base, "http://")) {
-		return "", base.ErrServiceInvalidResult
+		return "", imageFailure(method, status, nil)
 	}
 	req.Header.Set("Content-Type", "application/octet-stream")
 	resp, err := s.api.web.Do(req)
 	if err != nil {
-		return "", base.ErrServiceFailed
+		return "", imageFailure("image upload", 0, nil)
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return "", base.ErrServiceFailed
+	if failure := slackResponseFailure(resp); failure != nil {
+		return "", imageFailure("image upload", resp.StatusCode, failure)
 	}
 	return id, nil
 }
@@ -515,17 +577,18 @@ func (s *slackChat) imageBlocks(ctx context.Context, body string, images []ChatI
 	if err != nil {
 		return "", err
 	}
-	result, err := s.post(ctx, "files.completeUploadExternal", form{"files": string(encoded)})
+	const method = "files.completeUploadExternal"
+	result, httpStatus, err := s.imagePost(ctx, method, form{"files": string(encoded)})
 	if err != nil {
 		return "", err
 	}
 	completed, _, err := listing(result, "files")
 	if err != nil || len(completed) != len(files) {
-		return "", base.ErrServiceInvalidResult
+		return "", imageFailure(method, httpStatus, nil)
 	}
 	for _, file := range files {
 		if !slices.ContainsFunc(completed, func(c map[string]any) bool { return text(c, "id") == file["id"] }) {
-			return "", base.ErrServiceInvalidResult
+			return "", imageFailure(method, httpStatus, nil)
 		}
 	}
 	data, err := base.EncodeJSON(blocks)
@@ -553,16 +616,24 @@ func (s *slackChat) PostMessage(ctx context.Context, channel, body, thread strin
 			}
 		}
 	}
-	payload, err := s.post(ctx, "chat.postMessage", fields)
+	const method = "chat.postMessage"
+	var payload map[string]any
+	var err error
+	var httpStatus int
+	if len(images) > 0 {
+		payload, httpStatus, err = s.imagePost(ctx, method, fields)
+	} else {
+		payload, err = s.post(ctx, method, fields)
+	}
 	if err != nil {
 		return ChatPostResult{}, portError(err)
 	}
-	ts, err := named(payload, "ts")
-	if err != nil {
-		return ChatPostResult{}, err
-	}
+	ts := text(payload, "ts")
 	occurredAt, err := slackTime(ts)
 	if err != nil {
+		if httpStatus != 0 {
+			return ChatPostResult{}, imageFailure(method, httpStatus, err)
+		}
 		return ChatPostResult{}, err
 	}
 	if thread == "" {
