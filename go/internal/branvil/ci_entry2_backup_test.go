@@ -64,13 +64,27 @@ func restoreCI(t *testing.T, withoutCIFiles, finished bool) *restoredCI {
 	before := w.Checks(n)
 
 	backup := filepath.Join(w.Dir, "backup")
-	request := map[string]any{"to": backup}
+	request := map[string]any{"to": backup, "link_ci_artifacts": !withoutCIFiles}
 	if withoutCIFiles {
 		request["without_ci_files"] = true
 	}
 	manifest := w.Want(200, "POST", "/admin/backup", w.Owner, request)
 	if counts := bt.TableCounts(t, branvil.Layout(backup).DB()); !reflect.DeepEqual(manifest.At("tables").V, counts) {
 		t.Errorf("manifest tables %v, not %v", manifest.At("tables"), counts)
+	}
+	if !withoutCIFiles {
+		id := claim.S("attempt_id")
+		if err := os.Remove(filepath.Join(w.Data, "ci/artifacts", id, "report.zip")); err != nil {
+			t.Fatal(err)
+		}
+		log, err := os.OpenFile(filepath.Join(w.Data, "ci/logs", id+".log"), os.O_WRONLY|os.O_APPEND, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = log.WriteString("after backup")
+		if closeErr := log.Close(); err != nil || closeErr != nil {
+			t.Fatal(err, closeErr)
+		}
 	}
 	if !finished {
 		// The backup leaves the running job of the live service alone.

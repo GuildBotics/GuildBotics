@@ -23,8 +23,9 @@ import (
 const backupManifestName = "manifest.json"
 
 type backupInput struct {
-	To             string `json:"to"`
-	WithoutCIFiles bool   `json:"without_ci_files,omitempty"`
+	LinkCIArtifacts bool   `json:"link_ci_artifacts,omitempty"`
+	To              string `json:"to"`
+	WithoutCIFiles  bool   `json:"without_ci_files,omitempty"`
 }
 
 type backupManifest struct {
@@ -85,7 +86,8 @@ func (a *App) backup(ctx context.Context, c *caller, input backupInput) (*backup
 		return nil, errInvalid("The backup directory must be new or empty.")
 	}
 
-	return a.writeBackup(ctx, dest, input.WithoutCIFiles)
+	input.To = dest
+	return a.writeBackup(ctx, input)
 }
 
 // BackupOffline uses the same bundles and checksums without starting workers.
@@ -102,15 +104,16 @@ func BackupOffline(ctx context.Context, source, dest, url, git string) error {
 		return err
 	}
 	defer db.Close()
-	_, err = NewApp(cfg, url, db, nil, git).writeBackup(ctx, dest, false)
+	_, err = NewApp(cfg, url, db, nil, git).writeBackup(ctx, backupInput{To: dest})
 	return err
 }
 
-func (a *App) writeBackup(ctx context.Context, dest string, withoutCI bool) (*backupManifest, error) {
+func (a *App) writeBackup(ctx context.Context, input backupInput) (*backupManifest, error) {
+	dest := input.To
 	m := &backupManifest{Format: 1, Service: "branvil", Version: base.BuildVersion(), SchemaVersion: store.SchemaVersion,
 		CreatedAt: now(), BaseURL: a.BaseURL, Repositories: []backupRepo{}, Accounts: []BackupAccount{},
 		Excluded: []string{"members' upstream credentials and the webhook URL", "hooks/ and git/", "Git reflogs and repository-local Git configuration"}}
-	if withoutCI {
+	if input.WithoutCIFiles {
 		m.Excluded = append(m.Excluded, "CI logs and artifacts")
 	}
 	err := a.Finish(ctx, func(ctx context.Context) error {
@@ -124,7 +127,7 @@ func (a *App) writeBackup(ctx context.Context, dest string, withoutCI bool) (*ba
 		}
 		_ = reservation.Close()
 		defer os.Remove(reservation.Name())
-		if err := a.copyBackup(ctx, dest, withoutCI, m); err != nil {
+		if err := a.copyBackup(ctx, input, m); err != nil {
 			return err
 		}
 		m.Files, err = checksums(dest, filepath.Base(reservation.Name()))
@@ -140,7 +143,8 @@ func (a *App) writeBackup(ctx context.Context, dest string, withoutCI bool) (*ba
 	return m, err
 }
 
-func (a *App) copyBackup(ctx context.Context, dest string, withoutCI bool, m *backupManifest) error {
+func (a *App) copyBackup(ctx context.Context, input backupInput, m *backupManifest) error {
+	dest, withoutCI := input.To, input.WithoutCIFiles
 	a.FileDeletions.Lock()
 	defer a.FileDeletions.Unlock()
 	if err := a.backupRepos(ctx, dest, withoutCI, m); err != nil {
@@ -161,7 +165,7 @@ func (a *App) copyBackup(ctx context.Context, dest string, withoutCI bool, m *ba
 		}
 	}
 	for _, dir := range backupDirs(withoutCI) {
-		if err := copyBackupTree(filepath.Join(string(a.Layout), dir), filepath.Join(dest, dir)); err != nil {
+		if err := copyBackupTree(string(a.Layout), dest, dir, input.LinkCIArtifacts); err != nil {
 			return err
 		}
 	}
@@ -277,7 +281,14 @@ func writeBackupFile(src io.Reader, dst string) error {
 	return errors.Join(err, f.Sync(), f.Close())
 }
 
-func copyBackupTree(src, dst string) error {
+// Only published ZIPs are immutable. Logs and partial uploads can still change.
+func linkArtifact(src, dst, name string) bool {
+	ok, _ := filepath.Match("ci/artifacts/*/?*.zip", name)
+	return ok && os.Link(src, dst) == nil
+}
+
+func copyBackupTree(src, dst, dir string, link bool) error {
+	src, dst = filepath.Join(src, dir), filepath.Join(dst, dir)
 	return filepath.WalkDir(src, func(path string, d fs.DirEntry, err error) error {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil
@@ -294,6 +305,9 @@ func copyBackupTree(src, dst string) error {
 		case d.IsDir():
 			return os.MkdirAll(to, 0o700)
 		case d.Type().IsRegular():
+			if link && linkArtifact(path, to, filepath.Join(dir, rel)) {
+				return nil
+			}
 			err := copyRegular(path, to)
 			if !errors.Is(err, fs.ErrNotExist) {
 				return err
@@ -330,10 +344,10 @@ func checksums(root, ignore string) ([]backupFile, error) {
 // with the restored store and repositories. It answers the upstream
 // credentials the backup left out.
 func Restore(ctx context.Context, from, dataDir, gitPath string, out io.Writer) ([]BackupAccount, error) {
-	return RestoreWithLimits(ctx, from, dataDir, gitPath, out, 2, 4096)
+	return RestoreWithLimits(ctx, from, dataDir, gitPath, out, 2, 4096, false)
 }
 
-func RestoreWithLimits(ctx context.Context, from, dataDir, gitPath string, out io.Writer, cpus uint8, memory uint32) ([]BackupAccount, error) {
+func RestoreWithLimits(ctx context.Context, from, dataDir, gitPath string, out io.Writer, cpus uint8, memory uint32, link bool) ([]BackupAccount, error) {
 	root, err := os.OpenRoot(from)
 	if err != nil {
 		return nil, err
@@ -370,7 +384,7 @@ func RestoreWithLimits(ctx context.Context, from, dataDir, gitPath string, out i
 	if err := layout.Create(); err != nil {
 		return nil, err
 	}
-	bundles, err := restoreFiles(root, stage, &m)
+	bundles, err := restoreFiles(root, stage, &m, link)
 	if err != nil {
 		return nil, err
 	}
@@ -405,7 +419,7 @@ func RestoreWithLimits(ctx context.Context, from, dataDir, gitPath string, out i
 	return m.Accounts, nil
 }
 
-func restoreFiles(root *os.Root, stage string, m *backupManifest) (map[string]string, error) {
+func restoreFiles(root *os.Root, stage string, m *backupManifest, link bool) (map[string]string, error) {
 	db := filepath.Base(Layout(stage).DB())
 	if m.SchemaVersion == store.RedbSchemaVersion {
 		db = filepath.Base(Layout(stage).Redb())
@@ -431,7 +445,7 @@ func restoreFiles(root *os.Root, stage string, m *backupManifest) (map[string]st
 		if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
 			return nil, err
 		}
-		if err := restoreFile(root, f, dst); err != nil {
+		if err := restoreFile(root, f, dst, link); err != nil {
 			return nil, err
 		}
 	}
@@ -441,7 +455,7 @@ func restoreFiles(root *os.Root, stage string, m *backupManifest) (map[string]st
 	return bundles, nil
 }
 
-func restoreFile(root *os.Root, entry backupFile, dst string) error {
+func restoreFile(root *os.Root, entry backupFile, dst string, link bool) error {
 	info, err := root.Lstat(entry.Path)
 	if err != nil {
 		return err
@@ -455,7 +469,20 @@ func restoreFile(root *os.Root, entry backupFile, dst string) error {
 	}
 	defer src.Close()
 	sum := sha256.New()
-	if err := writeBackupFile(io.TeeReader(src, sum), dst); err != nil {
+	if link && linkArtifact(filepath.Join(root.Name(), entry.Path), dst, entry.Path) {
+		// Check that the link names the file opened inside the backup root.
+		opened, err := src.Stat()
+		if err != nil {
+			return err
+		}
+		linked, err := os.Lstat(dst)
+		if err != nil || !os.SameFile(opened, linked) {
+			return fmt.Errorf("backup file changed: %s", entry.Path)
+		}
+		if _, err := io.Copy(sum, src); err != nil {
+			return err
+		}
+	} else if err := writeBackupFile(io.TeeReader(src, sum), dst); err != nil {
 		return err
 	}
 	if hex.EncodeToString(sum.Sum(nil)) != entry.SHA256 {
