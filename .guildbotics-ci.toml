@@ -110,7 +110,7 @@ PLAYWRIGHT_HTML_OPEN=never npm run e2e -- --reporter=line,html
 ''']
 timeout_secs = 1800
 cache = { paths = [".ci/npm", ".ci/go"], key_files = ["package-lock.json", "go.sum"] }
-artifacts = [{ name = "playwright", paths = ["desktop/playwright-report", "desktop/test-results"] }]
+artifacts = [{ name = "playwright", paths = ["desktop/playwright-report"] }]
 
 # go-check runs static checks for each client and Hub target
 # (macOS in .github/workflows/ci.yml), go-test runs every package's tests
