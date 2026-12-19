@@ -1,7 +1,6 @@
 # The checks of every push and pull request. GitHub Actions runs only what
 # this runner cannot: macOS static checks and Windows client tests
-# (.github/workflows/ci.yml), and Desktop E2E, including Branvil
-# (.github/workflows/desktop-e2e.yml).
+# (.github/workflows/ci.yml).
 # The runner supplies the image version, CPUs, memory and network access.
 # Commands start in /work, a Git checkout of the commit with its history and
 # tags, as a user that is not root, with CI metadata only; each array entry has
@@ -90,6 +89,28 @@ commands = [
 timeout_secs = 1800
 cache = { paths = [".ci/npm"], key_files = ["package-lock.json"] }
 artifacts = [{ name = "web-tests", paths = ["desktop/test-results/timing.json"] }]
+
+[[jobs]]
+name = "desktop-e2e"
+required = true
+paths = [
+  ".guildbotics-ci.toml", "desktop/**", "package.json", "package-lock.json",
+  "guildbotics/**", "pyproject.toml", "uv.lock",
+  "go/**", "go.mod", "go.sum", "assets.go", "scripts/go-build.sh",
+  "skills/guildbotics/SKILL.md", "hub-update.json",
+]
+image = "guildbotics/agent-environment:dev"
+commands = ['''
+set -eu
+export npm_config_cache=/work/.ci/npm
+export GOMODCACHE=/work/.ci/go/mod GOCACHE=/work/.ci/go/build GOFLAGS=-modcacherw
+npm ci
+cd desktop
+PLAYWRIGHT_HTML_OPEN=never npm run e2e -- --reporter=line,html
+''']
+timeout_secs = 1800
+cache = { paths = [".ci/npm", ".ci/go"], key_files = ["package-lock.json", "go.sum"] }
+artifacts = [{ name = "playwright", paths = ["desktop/playwright-report", "desktop/test-results"] }]
 
 # go-check runs static checks for each client and Hub target
 # (macOS in .github/workflows/ci.yml), go-test runs every package's tests
