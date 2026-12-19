@@ -151,7 +151,7 @@ func TestChatReplyRecordsTeammateHandoff(t *testing.T) {
 			err = fmt.Errorf("chat updates %d %v", status, ans)
 		}
 		if err == nil {
-			err = hostMember(ctx, e, "@yuki can you take the design?", "chat", "reply", "--channel-id", "C1", "--thread-id", "M1")
+			err = hostMember(ctx, e, "@yuki can you help @user_1 with the design?", "chat", "reply", "--channel-id", "C1", "--thread-id", "M1")
 		}
 		if err == nil {
 			err = hostMember(ctx, e, "Done.", "chat", "complete", "--status", "done")
@@ -209,7 +209,11 @@ func TestChatReplyRecordsTeammateHandoff(t *testing.T) {
 			if err := json.Unmarshal([]byte(lines[1]), &reply); err != nil {
 				t.Fatal(err)
 			}
-			if handoff.Person != "yuki" || handoff.Message != reply["message_id"] || handoff.Text != "@local-yuki can you take the design?" {
+			const want = "@local-yuki can you help user_1 with the design?"
+			if reply["text"] != want {
+				t.Fatalf("reply text %q", reply["text"])
+			}
+			if handoff.Person != "yuki" || handoff.Message != reply["message_id"] || handoff.Text != want {
 				t.Fatalf("handoff %+v", handoff)
 			}
 			return
