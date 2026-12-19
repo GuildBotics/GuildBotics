@@ -1,7 +1,7 @@
 name: CI
 
-# Branvil's CI (.guildbotics-ci.toml) runs every check it can on Linux. This
-# workflow checks the macOS host and the Windows client.
+# Branvil's CI (.guildbotics-ci.toml) runs every check it can on its own
+# runners. This workflow checks the Windows client.
 
 on:
   push:
@@ -13,44 +13,6 @@ permissions:
   contents: read
 
 jobs:
-  go-macos:
-    # Keep the job itself unconditional so the required check always reports.
-    runs-on: macos-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-      - name: Detect changes
-        id: changes
-        env:
-          BASE: ${{ github.event_name == 'push' && github.event.before || 'HEAD^1' }}
-        run: |
-          changed="$(git -c core.quotePath=false diff --name-only --no-renames "$BASE" HEAD)"
-          go=false
-          while IFS= read -r path; do
-            case "$path" in
-              .github/workflows/ci.yml | go/* | *.go | go.mod | go.sum | guildbotics/templates/* | skills/guildbotics/SKILL.md | hub-update.json) go=true ;;
-            esac
-          done <<<"$changed"
-          echo "go=$go" >> "$GITHUB_OUTPUT"
-      - uses: actions/setup-go@v7
-        if: steps.changes.outputs.go == 'true'
-        with:
-          go-version-file: go.mod
-      - name: Darwin SDK checks and native tests
-        if: steps.changes.outputs.go == 'true'
-        env:
-          CGO_ENABLED: "1"
-        run: go run ./go/cmd/native-ci
-      - name: Test the macOS client with the distributed Keychain adapter
-        if: steps.changes.outputs.go == 'true'
-        env:
-          CGO_ENABLED: "1"
-          GOFLAGS: "-tags=client_keychain -ldflags=-linkmode=internal"
-        run: go test -count=1 ./go/cmd/guildbotics-client
-
   go-windows:
     # Branvil cross-checks the client and runs the shared tests on Linux.
     runs-on: windows-latest
