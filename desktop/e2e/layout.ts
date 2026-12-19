@@ -45,8 +45,30 @@ export function layoutProblems(workspace: Locator) {
     )
       .filter((el) => el.checkVisibility({ visibilityProperty: true }))
       .at(-1);
-    const bounds = (dialog ?? root).getBoundingClientRect();
-    for (const control of (dialog ?? root).querySelectorAll(
+    const scope = dialog ?? root;
+    const bounds = scope.getBoundingClientRect();
+    // A scrolled row can pass behind a pinned heading. Its own controls and
+    // fixed overlays still need the same hit test as the rest of the page.
+    function behindHeading(hit: Element | null, control: Element, x: number, y: number) {
+      if (!scope.contains(hit) || scope.scrollTop <= 0) return false;
+      let pinned = false;
+      for (let el = hit; el && el !== scope; el = el.parentElement) {
+        const style = getComputedStyle(el);
+        if (style.position === "fixed") return false;
+        if (style.position !== "sticky" || style.top === "auto") continue;
+        if (el.contains(control)) return false;
+        const rect = el.getBoundingClientRect();
+        const inset = parseFloat(getComputedStyle(scope).paddingTop) + parseFloat(style.top);
+        pinned ||=
+          Math.abs(rect.top - bounds.top - scope.clientTop - inset) < 1 &&
+          x >= rect.left &&
+          x < rect.right &&
+          y >= rect.top &&
+          y < rect.bottom;
+      }
+      return pinned;
+    }
+    for (const control of scope.querySelectorAll(
       "button:enabled,input:enabled,textarea:enabled,select:enabled",
     )) {
       if (
@@ -72,6 +94,7 @@ export function layoutProblems(workspace: Locator) {
         continue;
       const hit = document.elementFromPoint(x, y);
       if (!control.contains(hit) && hit?.closest("label")?.control !== control) {
+        if (behindHeading(hit, control, x, y)) continue;
         const name =
           control.getAttribute("aria-label") ||
           control.id ||

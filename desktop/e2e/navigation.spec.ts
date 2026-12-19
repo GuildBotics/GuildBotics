@@ -145,6 +145,41 @@ test("layout checks distinguish scroll containers and modal overlays from defect
   await expectLayout(main);
 });
 
+test("layout checks allow scrolling under a sticky heading but report covered controls", async ({
+  page,
+}) => {
+  await page.setContent(`
+    <main style="height:120px; overflow:auto">
+      <header style="position:sticky; top:0; height:40px; background:white">
+        <span style="display:inline-block; width:120px; height:40px">Heading</span>
+        <button>Save</button>
+        <i><b></b></i>
+      </header>
+      <button>Details</button>
+      <div style="height:300px"></div>
+    </main>
+  `);
+  const main = page.locator("main");
+  await main.evaluate((root) => (root.scrollTop = 30));
+  await expect(page.getByText("Details")).toBeInViewport({ ratio: 1 });
+  expect(await layoutProblems(main)).toEqual([]);
+  await page.addStyleTag({ content: "i { position:absolute; inset:0 }" });
+  expect(await layoutProblems(main)).toEqual([expect.stringContaining("blocked button Save")]);
+  await page.addStyleTag({
+    content: "i { position:fixed } b { display:block; position:sticky; top:0; height:40px }",
+  });
+  expect
+    .soft(await layoutProblems(main))
+    .toEqual([
+      expect.stringContaining("blocked button Save"),
+      expect.stringContaining("blocked button Details"),
+    ]);
+  // A sticky section still in normal flow can genuinely overlap the next row.
+  await page.addStyleTag({ content: "i { display:none } header { margin:80px 0 -30px }" });
+  await main.evaluate((root) => (root.scrollTop = 30));
+  expect(await layoutProblems(main)).toEqual([expect.stringContaining("blocked button Details")]);
+});
+
 for (const width of [1440, 1024]) {
   for (const colorScheme of ["light", "dark"] as const) {
     test(`AI settings layout ${width}px ${colorScheme}`, async ({ page }) => {
@@ -166,6 +201,7 @@ for (const width of [1440, 1024]) {
         heading,
         heading.getByRole("button", { name: "Save", exact: true }),
       );
+      await expectLayout(workspace);
       await advanced.click();
       await expectDisclosure(advanced, panel, false);
     });
