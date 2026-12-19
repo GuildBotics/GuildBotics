@@ -17,9 +17,6 @@ import (
 // The Hub supervises one runner child. Its CI switch is enforced by the
 // claim endpoint, so it keeps reporting and finishing work when disabled.
 
-// autoRunnerDisplayName is the supervised runner member's display name.
-const autoRunnerDisplayName = "GuildBotics runner (automatic)"
-
 // Restarts back off from supervisorBackoff to supervisorBackoffMax; a
 // child that ran longer than supervisorSteady starts the backoff over.
 const (
@@ -48,7 +45,7 @@ func (a *App) mintRunnerToken() (string, error) {
 		case found && member.Kind != MemberRunner:
 			return minted{}, errConflict("The member %s exists and is not a runner; the automatic runner cannot use it.", HubRunnerName)
 		case !found:
-			if _, err := InsertMember(w, NewMember{Name: HubRunnerName, DisplayName: ptr(autoRunnerDisplayName), Kind: MemberRunner}); err != nil {
+			if _, err := InsertMember(w, NewMember{Name: HubRunnerName, Kind: MemberRunner}); err != nil {
 				return minted{}, err
 			}
 		}

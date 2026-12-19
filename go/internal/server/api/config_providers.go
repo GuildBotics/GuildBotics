@@ -52,12 +52,6 @@ func (a *API) branvilSetup(w http.ResponseWriter, r *http.Request) {
 		refuse(w, r, &commands.Refusal{Status: 400, Code: "branvil", Key: "integrations.branvil.api.stopped"})
 		return
 	}
-	if strings.HasSuffix(r.URL.Path, "/git_config") {
-		helper := "!" + base.ManagedCLICommand(base.ManagedCLI(filepath.Dir(a.data)), "git-credential")
-		helper = strings.NewReplacer("\\", "\\\\", "\"", "\\\"").Replace(helper)
-		reply(w, 200, map[string]string{"git_config": "[credential \"" + app.BaseURL + "\"]\n\thelper =\n\thelper = \"" + helper + "\"\n"})
-		return
-	}
 	if create {
 		if err := app.SetupCreateWorkspace(*req.Name); err != nil {
 			a.branvilSetupError(w, r, err, "repos_create_workspace")

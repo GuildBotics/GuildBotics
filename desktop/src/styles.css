@@ -381,21 +381,68 @@ body {
   display: none;
 }
 
-.ci-runner-row {
+/* A machine's name and what it needs, over its roles and what it takes. */
+.machine-setting-list {
+  container-type: inline-size;
+}
+
+.machine-setting-row {
+  align-items: center;
+  column-gap: 10px;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto;
-  row-gap: var(--mantine-spacing-xxs);
-  min-height: 48px;
+  grid-template-areas:
+    "toggle name state"
+    ". roles work";
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-rows: 28px 20px;
 }
 
-.ci-runner-row-state {
-  grid-column: 1 / 3;
-  grid-row: 2;
+.machine-setting-toggle {
+  grid-area: toggle;
 }
 
-.ci-runner-row-edit {
-  grid-column: 3;
-  grid-row: 1 / 3;
+.machine-setting-name {
+  grid-area: name;
+}
+
+.machine-setting-roles {
+  grid-area: roles;
+}
+
+.machine-setting-state,
+.machine-setting-work {
+  align-items: center;
+  display: flex;
+  gap: var(--mantine-spacing-xxs);
+  justify-content: flex-end;
+  min-width: 0;
+}
+
+.machine-setting-state {
+  grid-area: state;
+}
+
+.machine-setting-work {
+  gap: var(--mantine-spacing-sm);
+  grid-area: work;
+}
+
+@container (max-width: 560px) {
+  .machine-setting-row {
+    grid-template-areas:
+      "toggle name"
+      ". state"
+      ". roles"
+      ". work";
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-rows: 28px minmax(20px, auto) repeat(2, 20px);
+  }
+
+  .machine-setting-state,
+  .machine-setting-work {
+    flex-wrap: wrap;
+    justify-content: flex-start;
+  }
 }
 
 .setting-editor-header {
@@ -1949,6 +1996,7 @@ pre {
 
   .machine-status-lines {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     grid-auto-rows: minmax(20px, auto);
     align-items: center;
     row-gap: 4px;
@@ -1982,11 +2030,6 @@ pre {
   /* A stopped kind's state wraps only between the state and its figures. */
   .machine-status-state {
     word-break: keep-all;
-  }
-
-  .machine-status-icon-space {
-    flex: none;
-    width: 28px;
   }
 
   .member-status-list > .empty-row,

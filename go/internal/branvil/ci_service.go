@@ -176,7 +176,7 @@ func (a *App) hubRunner() HubRunner {
 	return a.ci.hub
 }
 
-// CISettings are what the owner changes from Settings → CI.
+// CISettings are what the owner changes from Settings → Machines.
 func (a *App) CISettings() *cifile.Control { return a.ci.settings }
 
 // ciMessage is the English text of a CI notice; the GUI renders its own

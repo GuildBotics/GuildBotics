@@ -2,12 +2,11 @@ import { Text } from "@mantine/core";
 import { Loading } from "../components/common";
 import { useT } from "../i18n";
 import { useSession } from "../query/hooks";
-import { CiSettings } from "./settings/CiSettings";
 import { NotificationsSettings } from "./settings/NotificationsSettings";
 import { WorkspaceSettings } from "./settings/WorkspaceSettings";
 
 import { Machines } from "./settings/Machines";
-export type RepositorySection = "machines" | "repositories" | "ci" | "notifications";
+export type RepositorySection = "machines" | "repositories" | "notifications";
 
 export function useRepositorySettings(
   section: string | null,
@@ -17,15 +16,11 @@ export function useRepositorySettings(
   const session = useSession(enabled);
   const owner = session.data?.me.kind === "owner";
   const current: RepositorySection =
-    owner && (section === "machines" || section === "ci" || section === "notifications")
-      ? section
-      : "repositories";
+    owner && (section === "machines" || section === "notifications") ? section : "repositories";
   return {
     current,
     owner,
-    pending:
-      session.isPending &&
-      (section === "machines" || section === "ci" || section === "notifications"),
+    pending: session.isPending && (section === "machines" || section === "notifications"),
     workspace,
   };
 }
@@ -43,8 +38,6 @@ export function RepositorySettingsPanel({
   switch (settings.current) {
     case "machines":
       return <Machines />;
-    case "ci":
-      return <CiSettings workspace={settings.workspace} />;
     case "notifications":
       return <NotificationsSettings />;
     case "repositories":

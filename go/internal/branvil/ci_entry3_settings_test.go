@@ -20,7 +20,7 @@ import (
 	"guildbotics/go/internal/runner/ci"
 )
 
-// The owner's CI settings (`/api/v1/admin/ci`, Settings → CI) against a real
+// The owner's CI settings (`/api/v1/admin/ci`, Settings → Machines) against a real
 // service: only the owner reads or changes them, the runner mode and the job
 // limits are written to `config.toml` and survive a restart, an image the
 // default branches' pipelines name and the cache lacks is listed with its
@@ -132,9 +132,6 @@ func TestTheOwnerChangesTheRunnerAndLimitsAndTheySurviveARestart(t *testing.T) {
 	}
 	if !branviltest.Same(v.At("limits"), `{"max_cpus": 4, "max_memory_mib": 4096, "work_quota_mib": 16384, "max_timeout_secs": 3600, "cache_max_mib": 16384, "max_jobs": 1, "memory_reserve_percent": 10, "max_member_runs":1,"member_cpus":2,"member_memory_mib":4096}`) {
 		t.Errorf("limits %v", v.At("limits"))
-	}
-	if !branviltest.Same(v.At("repositories"), `[{"path": "acme/demo", "ci_network": false}]`) {
-		t.Errorf("repositories %v", v.At("repositories"))
 	}
 	// No runtime in the isolated home, so the image the pipeline names is
 	// missing.
@@ -255,7 +252,7 @@ func TestDisabledRunnerKeepsItsLeaseAndFailsNewPRAttemptsUntilEnabled(t *testing
 		return w.OK(checks, w.Rowan).S("checks", 0, "conclusion") == "startup_failure"
 	})
 	failed := w.OK(checks, w.Rowan).At("checks", 0)
-	if !branviltest.Same(failed.At("ci_disabled_runners"), `["worker"]`) || !strings.Contains(failed.S("details"), "Settings → CI") {
+	if !branviltest.Same(failed.At("ci_disabled_runners"), `["worker"]`) || !strings.Contains(failed.S("details"), "Settings → Machines") {
 		t.Errorf("failed %v", failed)
 	}
 
@@ -518,7 +515,7 @@ func TestImageOperationsTakeOnlyImageReferencesAndRegularFiles(t *testing.T) {
 	}
 }
 
-// A runner that is no longer used is deleted from Settings → CI once it
+// A runner that is no longer used can be deleted once it
 // has stopped: its token stops working, it leaves the list and
 // `config.toml`, the jobs it ran keep its name, and it can join again.
 func TestTheOwnerDeletesAStoppedRunnerAndItCanJoinAgain(t *testing.T) {

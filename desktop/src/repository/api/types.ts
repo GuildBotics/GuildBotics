@@ -599,7 +599,6 @@ export interface CiSettings {
     missing: MissingImage[];
   };
   operation: ImageOperation | null;
-  repositories: { path: string; ci_network: boolean }[];
 }
 
 export interface CiRunner {

@@ -3,22 +3,17 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Settings } from "lucide-react";
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import {
-  getMemberStatus,
-  getTeam,
-  memberAvatarUrl,
-  request,
-  type RuntimeActiveWork,
-} from "../api/client";
+import { getMemberStatus, getTeam, memberAvatarUrl, type RuntimeActiveWork } from "../api/client";
 import { admin } from "../repository/api/endpoints";
 import type { CiRunner, CiSettings } from "../repository/api/types";
 import { ErrorMessage, Loading, Person, StateBadge, Time } from "../repository/components/common";
 import { useT } from "../repository/i18n";
+import { resourceShortfallText } from "../repository/i18n/resourceShortfall";
+import { machineRows, useMachines, type MachineRow as Row } from "../repository/machines";
 import { useRunnerLabel, useWorkspaceRepos } from "../repository/query/hooks";
 import { keys } from "../repository/query/keys";
 import { Link, ServiceLink } from "../repository/router/Router";
 import { href } from "../repository/router/routes";
-import type { MachinesView, Role } from "../repository/views/settings/Machines";
 import { targetLabel } from "../memberStatus/MemberStatus";
 import { ActivityIndicator } from "../ui/ActivityIndicator";
 import { Header } from "../ui/Header";
@@ -35,27 +30,12 @@ function gib(mib: number, locale: string) {
 // A cell lists this many running items; the rest are counted.
 const SHOWN = 2;
 
-type Row = {
-  key: string;
-  name: string;
-  hub: boolean;
-  roles: Role[];
-  lastSeen: string | null;
-  /** Restored from a backup and not resumed yet: it joins as no runner. */
-  paused: boolean;
-  runner?: CiRunner;
-};
-
 export function MachineStatusPage({ workspace }: { workspace?: string }) {
   const { t } = useTranslation();
   const repoT = useT();
   const title = t("app.nav.machines");
   const label = useRunnerLabel();
-  const machines = useQuery({
-    queryKey: ["machines"],
-    queryFn: () => request<MachinesView>("/machines"),
-    refetchInterval: POLL_MS,
-  });
+  const machines = useMachines(POLL_MS);
   const ci = useQuery({ queryKey: keys.ci(), queryFn: admin.ci, refetchInterval: POLL_MS });
   const status = useQuery({
     queryKey: ["member-status", workspace],
@@ -68,47 +48,8 @@ export function MachineStatusPage({ workspace }: { workspace?: string }) {
   const error = machines.error ?? ci.error ?? status.error;
   const loading = machines.isPending || ci.isPending || status.isPending;
 
-  const runners = new Map((ci.data?.runner.runners ?? []).map((r) => [r.name, r]));
-  const named = (runner: string | undefined, fallback: string) =>
-    runner && label(runner) !== runner ? label(runner) : fallback;
-  const rows: Row[] = [];
-  if (machines.data) {
-    const { hub } = machines.data;
-    rows.push({
-      key: hub.runner,
-      name: named(hub.runner, hub.name),
-      hub: true,
-      roles: [],
-      lastSeen: null,
-      paused: false,
-      runner: runners.get(hub.runner),
-    });
-    for (const m of machines.data.machines) {
-      rows.push({
-        key: m.id,
-        name: named(m.runner, m.name),
-        hub: false,
-        roles: m.roles ?? [],
-        lastSeen: m.last_seen,
-        paused: Boolean(m.paused_at),
-        runner: m.runner ? runners.get(m.runner) : undefined,
-      });
-    }
-    const listed = new Set(rows.flatMap((row) => (row.runner ? [row.runner.name] : [])));
-    for (const runner of runners.values()) {
-      if (!listed.has(runner.name)) {
-        rows.push({
-          key: runner.name,
-          name: label(runner.name),
-          hub: false,
-          roles: ["runner"],
-          lastSeen: null,
-          paused: false,
-          runner,
-        });
-      }
-    }
-  }
+  const rows =
+    machines.data && ci.data ? machineRows(machines.data, ci.data.runner.runners, label) : [];
   const works = status.data?.active_works ?? [];
   const people = new Map(team.data?.members.map((m) => [m.person_id, m.name]));
 
@@ -131,8 +72,6 @@ export function MachineStatusPage({ workspace }: { workspace?: string }) {
             <ListMessage>
               <Loading />
             </ListMessage>
-          ) : rows.length === 0 ? (
-            <ListMessage>{repoT("machines.none")}</ListMessage>
           ) : (
             rows.map((row) => (
               <MachineRow
@@ -180,21 +119,17 @@ function MachineRow({
     <div className="list-row machine-status-cols machine-status-row" role="row">
       <div role="cell" className="machine-status-lines">
         <Group gap={4} wrap="nowrap">
-          {/* The runner's settings change the whole row, so they open from its start. */}
-          {runner ? (
-            <ActionIcon
-              variant="subtle"
-              component={Link}
-              to={`${href.settings("ci", workspace)}?runner=${encodeURIComponent(runner.name)}`}
-              aria-label={repoT("ci.settings.runnerConfiguration", { name: row.name })}
-              title={repoT("ci.settings.runnerConfiguration", { name: row.name })}
-            >
-              <Settings size={16} />
-            </ActionIcon>
-          ) : (
-            <span className="machine-status-icon-space" aria-hidden />
-          )}
-          <Text size="sm" truncate>
+          {/* The machine's settings change the whole row, so they open from its start. */}
+          <ActionIcon
+            variant="subtle"
+            component={Link}
+            to={`${href.settings("machines", workspace)}?machine=${encodeURIComponent(row.key)}`}
+            aria-label={repoT("ci.settings.runnerConfiguration", { name: row.name })}
+            title={repoT("ci.settings.runnerConfiguration", { name: row.name })}
+          >
+            <Settings size={16} />
+          </ActionIcon>
+          <Text size="sm" truncate title={row.name}>
             {row.name}
           </Text>
         </Group>
@@ -237,7 +172,7 @@ function MachineRow({
         <div role="cell" className="machine-status-none">
           <Text size="xs" c="dimmed">
             {repoT(
-              row.paused
+              row.machine?.paused_at
                 ? "machineStatus.paused"
                 : row.hub || row.roles.includes("runner")
                   ? "machineStatus.runnerAbsent"
@@ -259,7 +194,7 @@ function Connection({ row }: { row: Row }) {
         <StateBadge tone="success">{repoT("ci.settings.connection.online")}</StateBadge>
       </div>
     );
-  const seen = row.runner?.last_seen_at ?? row.lastSeen;
+  const seen = row.runner?.last_seen_at ?? row.machine?.last_seen ?? null;
   // The time alone for today and the date alone before, to fit the narrow column.
   const today = seen !== null && new Date(seen).toDateString() === new Date().toDateString();
   return seen ? (
@@ -423,7 +358,9 @@ function CiCell({ runner, name, onlyRepo }: { runner: CiRunner; name: string; on
   const repoT = useT();
   const { i18n } = useTranslation();
   const toggle = useRunnerSwitch(runner.name, "ci");
-  const running = runner.running;
+  const { running, resource_wait: wait } = runner;
+  // The job waiting for room takes one of the lines.
+  const shown = wait ? SHOWN - 1 : SHOWN;
   // A stopped kind still shows its saved limit, to read before turning it back on.
   const max = runner.limits.max_jobs;
   const state =
@@ -452,7 +389,7 @@ function CiCell({ runner, name, onlyRepo }: { runner: CiRunner; name: string; on
           memory: gib(runner.limits.max_memory_mib, i18n.language),
         })}
       </Text>
-      {running.slice(0, SHOWN).map((job) => (
+      {running.slice(0, shown).map((job) => (
         <span key={job.id} className="list-line-group">
           <RunningDot />
           <Link className="list-line" to={href.job(job.repo, job.id)}>
@@ -462,8 +399,17 @@ function CiCell({ runner, name, onlyRepo }: { runner: CiRunner; name: string; on
           </Link>
         </span>
       ))}
-      <More count={running.length - SHOWN} />
-      {runner.ci_state === "enabled" && running.length === 0 && <Idle runner={runner} />}
+      <More count={running.length - shown} />
+      {wait ? (
+        <span className="list-line-group" title={resourceShortfallText(repoT, name, wait)}>
+          <StateBadge tone="warning">{repoT("machineStatus.jobWaits")}</StateBadge>
+          <Link className="list-line" to={href.job(wait.repo, wait.attempt_id)}>
+            {[wait.repo === onlyRepo ? "" : wait.repo, wait.job].filter(Boolean).join(" ")}
+          </Link>
+        </span>
+      ) : (
+        runner.ci_state === "enabled" && running.length === 0 && <Idle runner={runner} />
+      )}
     </>
   );
 }

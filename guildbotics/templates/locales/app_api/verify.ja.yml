@@ -17,7 +17,7 @@ ja:
     ok: "%{key} は設定されています。"
     error: "%{key} は設定されていません。"
   agent_environment:
-    ok: "このデバイスの隔離環境でコマンドを実行できます。"
+    ok: "Hub の隔離環境でコマンドを実行できます。"
   cli_agent_mapping:
     warning: "既定の AI CLI ツールを判別できませんでした。"
   cli_agent_environment:

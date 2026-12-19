@@ -3,13 +3,14 @@
 import ciMessages from "../../../../guildbotics/templates/locales/integrations/branvil/ci.json";
 
 export const en = {
-  "machines.title": "Connected machines",
+  "machines.title": "Machines",
+  "machines.help":
+    "The Hub and the machines connected to it. Open a row to change what runs on that machine.",
+  "machines.add": "Add machine",
   "machines.check":
-    "Run join on the new machine and compare the host fingerprint and approval code.",
+    "Run the command for the new machine on it. Its request then appears under “Pending approval”. Check that the host fingerprint and the approval code match.",
   "machines.fingerprint": "Hub host key fingerprint",
   "machines.pending": "Pending approval",
-  "machines.registered": "Registered machines",
-  "machines.none": "No machines here.",
   "machines.owner": "Owner",
   "machines.member": "Member",
   "machines.runner": "Runner",
@@ -27,7 +28,6 @@ export const en = {
   "machines.schedule": "Scheduled backups",
   "machines.minutes": "Light backup interval (minutes)",
   "machines.daily": "Full backup time (Hub time)",
-  "machines.save": "Save",
   "machines.destination": "Destination",
   "machines.light": "Last successful light backup",
   "machines.full": "Last successful full backup",
@@ -40,7 +40,16 @@ export const en = {
   "machines.paused": "Disconnect any machines revoked since then before resuming access.",
   "machines.confirm":
     "Disconnecting {{name}} cannot be undone. Normally, run leave on the machine. Offline machines keep retrying until you run leave. Use leave to clean up local data and join to reconnect.",
-  "machines.rejoin": "Previous runners need to join again with the runner role.",
+  "machines.rejoin":
+    "No connected machine runs this runner. Join again with the runner role from its machine.",
+  "machines.needsRejoin": "Needs to join again",
+  "machines.needsResume": "Waiting to be resumed",
+  "machines.versionDiffers": "Version differs",
+  "machines.backupFailed": "Backup failed",
+  "machines.backupLate": "Backup overdue",
+  "machines.ciOn": "CI on",
+  "machines.runsOn": "Member runs on",
+  "machines.runsOff": "Member runs off",
   "machineStatus.machine": "Machine",
   "machineStatus.spec": "Spec and estimate",
   "machineStatus.hub": "Hub",
@@ -60,6 +69,7 @@ export const en = {
   "machineStatus.more": "{{count}} more",
   "machineStatus.idle": "Idle",
   "machineStatus.waiting": "Waiting for it to connect",
+  "machineStatus.jobWaits": "Waiting for capacity",
   "machineStatus.runnerAbsent": "The runner has not connected yet",
   "machineStatus.paused": "Waiting to be resumed, so no CI or member runs run here",
   "machineStatus.notRunner": "Without the runner role, no CI or member runs run here",
@@ -863,33 +873,14 @@ export const en = {
   "settings.responderHelp":
     "Assigned when main verification fails and the repair ticket cannot be assigned to a PR author. Automatic uses the active author of the most recently merged agent PR, then the first active person_id. An unavailable selected agent falls back to automatic assignment.",
   "settings.ciNetwork": "Network for jobs",
+  "settings.ciNetworkAllowed": "Network allowed",
   "settings.ciNetworkHelp":
     "Lets this repository's CI jobs use the network. They reach public destinations only, never the Hub or private networks, and destinations are not filtered by host name.",
   "ci.runnerVersionMismatch": "{{name}} reported version {{version}}, which differs from the Hub.",
-  "ci.settings.title": "CI",
-  "ci.settings.help": "Manage runners, resource limits, and network access for CI jobs.",
-  "ci.settings.runner": "Runner",
   "ci.settings.state.ready": "Ready",
-  "ci.settings.state.no_runner": "No runner",
   "ci.settings.state.executor_unavailable": "Executor unavailable",
-  "ci.settings.state.stopping": "Stopping",
-  "ci.settings.state.disabled": "CI off",
-  "ci.settings.shared": "Shared CI settings",
-  "ci.settings.addRunner": "Add runner",
-  "ci.settings.joinCommand": "On the runner machine, run",
-  "ci.settings.joinApproval":
-    "Approve the runner in the browser. The command issues its token and stores it in the machine’s credential store.",
-  "ci.settings.connected": "Connected runners: {{count}}",
-  "ci.settings.noRunnerDetail":
-    "No runner has contacted the Hub in the last {{seconds}} seconds. Queued jobs fail to start.",
-  "ci.settings.stoppingDetail":
-    "The Hub is stopping for an update or restart. New jobs stay queued and running jobs can finish.",
-  "ci.settings.stoppingDeadline": "Waits until at most",
-  "ci.settings.executorUnavailable": "The connected runners cannot run CI jobs.",
   "ci.settings.msbUnavailable": "The Hub cannot use msb.",
   "ci.settings.diagnosticOutput": "Diagnostic output",
-  "ci.settings.editNetwork": "Repository CI settings",
-  "ci.settings.editNetworkFor": "CI settings for {{repo}}",
   "ci.settings.editRunner": "Edit {{name}}",
   "ci.settings.runnerConfiguration": "{{name}} settings",
   "ci.settings.ciSwitch": "CI",
@@ -931,42 +922,19 @@ export const en = {
   "ci.settings.memberPreparation.reason.image_architecture":
     "A custom image has no declared digest for this runner’s CPU. Add the digest for this CPU to the workspace’s image declaration.",
   "ci.settings.memberPreparation.reason.snapshot": "Could not prepare the snapshot.",
-  "ci.settings.connectedRunnersDisabled": ciMessages.en.connected_runners_disabled,
   "ci.runnersDisabled": ciMessages.en.runners_disabled,
-  "ci.settings.runners": "Runners",
-  "ci.settings.noRunners": "No runner members.",
-  "ci.settings.deleteRunner": "Delete",
-  "ci.settings.deleteRunnerLabel": "Delete runner {{name}}",
-  "ci.settings.confirmDeleteRunner":
-    "Delete the runner {{name}}? All its tokens are revoked, and it leaves the list and the job resource settings. Past jobs keep its name.",
   "ci.settings.displayName": "Display name",
   "ci.settings.displayNameHelp":
-    "The name the checks, jobs, and this page show for this runner. Leave it empty to show {{name}}.",
+    "The name of this machine in checks, jobs, and this page. When it is empty, checks and jobs show {{name}}.",
   "ci.settings.connection.online": "Connected",
   "ci.settings.connection.offline": "Contact lost",
   "ci.settings.connection.never_seen": "No contact since the Hub started",
-  "ci.settings.active": "{{running}} running attempts",
-  "ci.settings.capacity": "{{running}} / {{max}} running attempts",
   "ci.settings.reportedCapacity": "Parallel jobs: {{max}}",
   "ci.settings.versionMatches": "Hub version ({{version}})",
   "ci.settings.versionMismatch": "Version differs from the Hub ({{version}})",
   "ci.settings.runnerMissingImages": "Missing images for {{cpu}}: {{images}}",
-  "ci.settings.hostKey": "On the runner machine, first connect once with",
-  "ci.settings.hostKeyCommand": "ssh <SSH destination>",
-  "ci.settings.hostKeyAccept":
-    "and accept the Hub's host key. Use an unencrypted key or an unlocked ssh-agent.",
-  "ci.settings.forwarding":
-    "Then forward this Hub's port over SSH. From a checkout on the runner machine, run",
-  "ci.settings.forwardingCommand":
-    "sh scripts/hub-forward.sh install --hub <SSH destination> --port <port>",
-  "ci.settings.forwardingAgent":
-    "On Linux, to use the key through ssh-agent, add --agent-socket <stable absolute path of the agent socket>.",
-  "ci.settings.forwardingWindows":
-    "(on Windows: scripts/hub-forward.ps1 -Action install -Hub <SSH destination> -Port <port>)",
   "ci.settings.lastReport": "Last report",
   "ci.settings.lastSeen": "last seen",
-  "ci.settings.executor": "Executor",
-  "ci.settings.msb": "msb in use",
   "ci.settings.imageCache": "Image cache",
   "ci.settings.limits": "CI and member runs",
   "ci.settings.limitsSource.default": "Hub defaults",
@@ -987,13 +955,11 @@ export const en = {
   "ci.settings.memberMemory": "Memory per run (MiB)",
   "ci.settings.machine": "{{cpus}} logical CPUs, {{total}} MiB memory, {{available}} MiB available",
   "ci.settings.machineUnknown": "Machine capacity is unknown",
-  "ci.settings.resourceQueue": "CI jobs waiting for capacity",
   "ci.settings.resourceWait": "{{name}} is short by {{cpus}} vCPUs and {{memory}} MiB of memory",
   "ci.settings.resourceWaitCpu": "{{name}} has a vCPU shortfall of {{cpus}}",
   "ci.settings.resourceWaitMemory": "{{name}} is short by {{memory}} MiB of memory",
   "ci.settings.images": "Images",
   "ci.settings.sharedImages": "Images used by agent environments and CI jobs on the Hub.",
-  "ci.settings.manageImages": "Manage images in Agent execution environment",
   "ci.settings.addImage": "Add image",
   "ci.settings.emptyTitle": "Add an image for jobs to run in",
   "ci.settings.emptyHelp": "Write the added image's reference as image in .guildbotics-ci.toml.",
@@ -1015,11 +981,6 @@ export const en = {
   "ci.settings.busy": "Another image operation is running. Try again when it has finished.",
   "ci.settings.loaded": "Added images",
   "ci.settings.addedImage": "Added {{reference}}",
-  "ci.settings.network": "Network",
-  "ci.settings.networkHelp":
-    "Whether jobs in this workspace may use the network. Change it on the CI tab of the repository’s settings.",
-  "ci.settings.networkAllowed": "Allowed",
-  "ci.settings.networkDenied": "Not allowed",
 } as const;
 
 export type MessageKey = keyof typeof en;

@@ -17,7 +17,7 @@ GuildBotics はリポジトリ・PR・CI・チケットを持つコードホス�
 - OpenAI・Anthropic・Google Gemini のいずれかの API キーと、Codex・Claude Code・Grok Build のいずれかのアカウント。
 - 他のマシン（Windows・Linux・macOS）に必要なのは OpenSSH クライアントだけです。Hub が Linux なら OpenSSH サーバー、macOS ならリモートログインを有効にします。
 
-作業中のメンバーにチャットで指示を届けるには、メンバーの run を実行できるマシン全体で、同時実行数を**合計 2 以上**にすることをおすすめします。作業とチャットがそれぞれ 1 枠を使うためです。Hub も run を実行できる場合は合計に含めます。該当するマシンが 1 台なら、CPU とメモリに余裕があることを確認し、**設定 → CI** の「同時実行数」を 2 以上にします。CI も同じ枠を使うので、同時に動かす CI ジョブの数だけ追加の枠が必要です。
+作業中のメンバーにチャットで指示を届けるには、メンバーの run を実行できるマシン全体で、同時実行数を**合計 2 以上**にすることをおすすめします。作業とチャットがそれぞれ 1 枠を使うためです。Hub も run を実行できる場合は合計に含めます。該当するマシンが 1 台なら、CPU とメモリに余裕があることを確認し、**設定 → マシン** の「同時実行数」を 2 以上にします。CI も同じ枠を使うので、同時に動かす CI ジョブの数だけ追加の枠が必要です。
 
 ## はじめる
 
@@ -53,7 +53,7 @@ Hub を常駐させて自動で更新させる場合は、下の方法で clone 
 | ランナー | 隔離環境（メンバーの run と CI）を動かせる | Windows・Linux（x86_64）または macOS（Apple Silicon）の実行用マシン |
 | バックアップ | Hub のデータの退避を受け取って写せる | Hub の写しを置くマシン |
 
-1. Hub で管理者が一度だけ `sudo sh scripts/hub-server.sh forward-setup` を実行し、`sudo sh scripts/hub-server.sh forward-status` で確認します。オーナーが Hub を再起動し、**設定 → 接続するマシン**でホスト鍵の指紋と参加コマンドを確認します。
+1. Hub で管理者が一度だけ `sudo sh scripts/hub-server.sh forward-setup` を実行し、`sudo sh scripts/hub-server.sh forward-status` で確認します。オーナーが Hub を再起動し、**設定 → マシン**の「マシンを追加」でホスト鍵の指紋と参加コマンドを確認します。
 2. 接続する側で同じリリースのスクリプトを使い、`sh scripts/hub-forward.sh join --hub HOST`（Windows は `powershell -File scripts/hub-forward.ps1 -Action join -Hub HOST`）を実行します。SSH の指紋が一致することを確かめてから許可します。転送専用の鍵が作られます。
 3. 両方に表示されたマシン名と承認コードを照合し、用途に合わせて役割を選び、承認します。
    - GuildBotics の画面を見ながら対話で開発するマシンには、**オーナーとメンバー**を付けます。同じ OS アカウントで動く対話モードのエージェントも、オーナーとして Hub を操作できます。
@@ -71,7 +71,7 @@ Mac で外付けディスクを使う場合は、`security find-identity -v -p c
 
 外部スクリプトで行っていた転送と時刻指定は製品で行えます。受け取る側で `sh scripts/hub-forward.sh join --hub HOST --backup-dir /mnt/archive --keep-light 24 --keep-full 7`（Windows は `powershell -File scripts/hub-forward.ps1 -Action join -Hub HOST -BackupDir D:\Archive -KeepLight 24 -KeepFull 7`）を実行し、承認時に「バックアップ」を選びます。Hub 上なら `guildbotics machine approve CODE --backup` で承認できます。保存先は管理対象のインストール先の外に置き、ハードリンクを使える専用のディレクトリを絶対パスで指定します。保持数は受け取り側で決め、変更時は再度 `join` します。役割を外したときも `leave` 後も写しは残ります。
 
-**設定 → 接続するマシン**で、CI のログと成果物を省く軽い退避の間隔（既定は 60 分）と全体の退避時刻（既定は Hub の 21:00）を設定します。保存先、保持数、最終成功時刻、失敗や遅れもここで確認できます。受け取り側は毎分確認し、停止中に過ぎた分は種類ごとに 1 回だけ取り直します。
+**設定 → マシン**で Hub の行を開き、CI のログと成果物を省く軽い退避の間隔（既定は 60 分）と全体の退避時刻（既定は Hub の 21:00）を設定します。保存先、保持数、最終成功時刻、失敗や遅れは、バックアップの役割のマシンの行で確認できます。受け取り側は毎分確認し、停止中に過ぎた分は種類ごとに 1 回だけ取り直します。
 
 `server hub-data restore` 後は接続が止まります。Hub 上で `guildbotics machine list` を実行し、退避時刻と最終接続時刻を見比べます。紛失したものや確認できないものは `guildbotics machine disconnect ID` で切り離し、確認できたものだけ `guildbotics machine resume ID` で再開します。画面には `guildbotics open` で入り直します。SSH のホスト鍵が変わったら `join` をやり直し、Hub で新しい指紋を照合してください。停止した Hub の export/import では最新の承認状態を引き継ぎます。
 

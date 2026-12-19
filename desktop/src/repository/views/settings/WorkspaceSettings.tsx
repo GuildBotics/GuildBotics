@@ -93,6 +93,9 @@ export function WorkspaceSettings({
                 <Text size="sm" className="setting-row-name setting-row-summary" title={r.path}>
                   {r.path}
                 </Text>
+                {r.ci_network && (
+                  <StateBadge tone="warning">{t("settings.ciNetworkAllowed")}</StateBadge>
+                )}
                 {r.archived && <StateBadge>{t("settings.archived")}</StateBadge>}
               </div>
               {editing === r.path && (

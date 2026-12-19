@@ -36,7 +36,9 @@ async function capture(page: Page, kind: string) {
         mask: [
           page.locator(".secret, .mantine-PasswordInput-input, input[value^='/']"),
           page.getByLabel(/Private key/),
-          page.getByText(/\/(?:tmp|home|Users|Volumes|private|root)\//).filter({ visible: true }),
+          page
+            .getByText(/\/(?:tmp|var|home|Users|Volumes|private|root)\//)
+            .filter({ visible: true }),
         ],
         style:
           ".shell { height: auto; overflow: visible; } .workspace { overflow: visible; } [aria-label='Warnings'], [aria-label='System health alerts'] { display: none; }",
@@ -62,21 +64,19 @@ test("lists the machines and runners and opens a runner's settings from its row"
   await expect(bench.getByRole("switch", { name: "CI on Bench" })).toBeVisible();
   await expect(bench.getByRole("switch", { name: "Member runs on Bench" })).toBeVisible();
   await bench.getByRole("link", { name: "Bench settings" }).click();
-  await expect(page).toHaveURL(/\/settings\/repositories\/ci\?runner=machine-status-runner$/);
-  await expect(
-    page.getByRole("region", { name: "Bench (machine-status-runner) settings" }),
-  ).toBeVisible();
+  await expect(page).toHaveURL(
+    /\/settings\/repositories\/machines\?machine=machine-status-runner$/,
+  );
+  await expect(page.getByRole("region", { name: "Bench settings" })).toBeVisible();
 });
 
-test("saves runner settings together and opens the repository CI editor from Network", async ({
-  page,
-}) => {
-  await page.goto("/settings/repositories/ci");
+test("saves one machine's settings together, under its row", async ({ page }) => {
+  await page.goto("/settings/repositories/machines");
   await addRunner(page, "studio-settings-runner", "Studio");
   await page.reload();
-  const editor = page.getByRole("region", { name: "Studio (studio-settings-runner) settings" });
+  const editor = page.getByRole("region", { name: "Studio settings" });
   const studio = page.getByRole("button", {
-    name: "Edit Studio (studio-settings-runner)",
+    name: "Edit Studio",
     exact: true,
   });
   await expect(editor).toHaveCount(0);
@@ -86,23 +86,16 @@ test("saves runner settings together and opens the repository CI editor from Net
     page
       .getByRole("listitem")
       .filter({ has: studio })
-      .getByRole("region", { name: "Studio (studio-settings-runner) settings" }),
+      .getByRole("region", { name: "Studio settings" }),
   ).toBeVisible();
   await expect(editor.getByRole("textbox", { name: "Display name" })).toHaveValue("Studio");
 
   await addRunner(page, "workshop-settings-runner", "Workshop");
   await page.reload();
-  await page
-    .getByRole("button", { name: "Edit Workshop (workshop-settings-runner)", exact: true })
-    .click();
+  await page.getByRole("button", { name: "Edit Workshop", exact: true }).click();
   await expect(editor).toHaveCount(0);
   await studio.click();
   await expect(editor).toBeVisible();
-
-  await expect(page.getByRole("link", { name: "Connected machines" }).first()).toHaveAttribute(
-    "href",
-    /machines/,
-  );
 
   const save = editor.getByRole("button", { name: "Save", exact: true });
   await expect(page.getByRole("button", { name: "Save", exact: true })).toHaveCount(1);
@@ -118,10 +111,8 @@ test("saves runner settings together and opens the repository CI editor from Net
   await save.click();
   await expect(page.getByText("Saved.", { exact: true })).toBeVisible();
   await page.reload();
-  await page
-    .getByRole("button", { name: "Edit Studio CI (studio-settings-runner)", exact: true })
-    .click();
-  const saved = page.getByRole("region", { name: "Studio CI (studio-settings-runner) settings" });
+  await page.getByRole("button", { name: "Edit Studio CI", exact: true }).click();
+  const saved = page.getByRole("region", { name: "Studio CI settings" });
   await expect(saved.getByRole("textbox", { name: "Parallel runs" })).toHaveValue("2");
   await expect(saved.getByRole("textbox", { name: "CPUs per run" })).toHaveValue("5");
   await expect(saved.getByRole("textbox", { name: "Display name" })).toHaveValue("Studio CI");
@@ -129,12 +120,9 @@ test("saves runner settings together and opens the repository CI editor from Net
     checked: !wasEnabled,
   });
   await expect(saved.getByRole("textbox", { name: "CPUs per job", exact: true })).toHaveValue("3");
-
-  await page.getByRole("link", { name: "CI settings for acme/demo" }).click();
-  await expect(page.getByRole("tab", { name: "CI", exact: true, selected: true })).toBeVisible();
 });
 
-test("captures the settings comparison", async ({ page }) => {
+test("captures the machine settings and the screens its parts moved to", async ({ page }) => {
   const phase = process.env.GUILDBOTICS_SCREENSHOT_PHASE;
   test.skip(!process.env.GUILDBOTICS_SCREENSHOT_DIR || !phase, "Comparison capture only");
 
@@ -145,57 +133,102 @@ test("captures the settings comparison", async ({ page }) => {
       json: { ...(await response.json()), machine_name: "Test Hub" },
     });
   });
-  await page.goto("/settings/repositories/ci");
-  const runnerName = "studio-runner";
-  await addRunner(page, runnerName, "Studio");
-  await addRunner(page, "workshop-runner", "Workshop");
-  await addRunner(
-    page,
-    "offline-runner",
-    "Offline runner with a long display name for build and verification jobs",
-  );
+  const online = {
+    connection: "online",
+    ci_state: "enabled",
+    member_runs_enabled: true,
+    member_run_preparation: { state: "ready" },
+    executor: "microsandbox",
+    executor_state: "ready",
+    architecture: "arm64",
+    last_seen_at: "2026-11-26T12:00:00Z",
+    version: "example-build",
+    version_matches: true,
+    machine: { logical_cpus: 16, total_memory_mib: 32768, available_memory_mib: 24576 },
+  };
+  const runners = [
+    {
+      name: "hub-runner",
+      ...online,
+      resource_wait: {
+        attempt_id: "att_waiting",
+        repo: "acme/demo",
+        job: "rust-test",
+        cpu_shortfall: 2,
+        memory_shortfall_mib: 2048,
+      },
+    },
+    { name: "studio-runner", ...online, member_run_preparation: { state: "preparing" } },
+    { name: "workshop-runner", ...online, ci_state: "draining", version_matches: false },
+    { name: "offline-runner", ...online, connection: "offline", member_runs_enabled: false },
+    { name: "old-runner", connection: "never_seen" },
+  ];
+  const names: Record<string, string> = {
+    "offline-runner": "Offline runner with a long display name for build and verification jobs",
+    "old-runner": "Old build machine",
+  };
+  for (const { name } of runners) {
+    if (name !== "hub-runner") await addRunner(page, name, names[name] ?? "");
+  }
   await page.route("**/api/v1/admin/ci", async (route) => {
     const response = await route.fetch();
     const settings = await response.json();
+    const [base] = settings.runner.runners;
     await route.fulfill({
       response,
       json: {
         ...settings,
-        executor: { ...settings.executor, problem: null },
+        executor: { ...settings.executor, msb: null, problem: "msb exited with status 1" },
         runner: {
           ...settings.runner,
           state: "ready",
-          runners: settings.runner.runners
-            .filter(({ name }: { name: string }) =>
-              [runnerName, "workshop-runner", "offline-runner"].includes(name),
-            )
-            .map((runner: { name: string; limits: object }) =>
-              runner.name === runnerName
-                ? {
-                    ...runner,
-                    connection: "online",
-                    machine: {
-                      logical_cpus: 16,
-                      total_memory_mib: 32768,
-                      available_memory_mib: 24576,
-                    },
-                    limits: { ...runner.limits, max_jobs: 4 },
-                    member_runs_enabled: true,
-                    member_run_preparation: { state: "preparing" },
-                    executor: "microsandbox",
-                    executor_state: "ready",
-                    last_seen_at: "2026-11-26T12:00:00Z",
-                    version: "example-build",
-                    version_matches: true,
-                  }
-                : runner,
-            ),
+          runners: runners.map((runner) => ({ ...base, ...runner })),
         },
       },
     });
   });
+  const seen = "2026-11-26T12:00:00Z";
+  const machine = (id: string, name: string, roles: string[], more: object = {}) => ({
+    id,
+    name,
+    roles,
+    last_seen: seen,
+    ...more,
+  });
+  const view = {
+    schedule: { Minutes: 60, Daily: "21:00" },
+    host: "studio",
+    port: "7878",
+    fingerprint: "SHA256:example",
+    hub: { name: "Test Hub", runner: "hub-runner" },
+    pending: [] as object[],
+    machines: [] as object[],
+  };
+  const few = {
+    ...view,
+    pending: [{ code: "ABCD-EFGH", name: "Laptop", roles: ["member"] }],
+    machines: [
+      machine("m1", "Studio", ["member", "runner"], { runner: "studio-runner" }),
+      machine("m2", "Workshop", ["runner", "backup"], {
+        runner: "workshop-runner",
+        backup_state: {
+          Since: "2026-11-25T12:00:00Z",
+          Light: "2026-11-27T11:00:00Z",
+          Full: "2026-11-26T21:00:00Z",
+          Reason: "write",
+          Failed: "2026-11-27T12:00:00Z",
+          Destination: { Path: "/archive", Light: 24, Full: 7 },
+        },
+      }),
+      machine("m3", "Attic", ["runner"], { runner: "offline-runner" }),
+      machine("m4", "Restored", ["member", "runner"], { paused_at: seen }),
+      machine("m5", "Notebook", ["owner"]),
+    ],
+  };
+  let machines: typeof view = few;
+  await page.route("**/-/guildbotics/api/machines", (route) => route.fulfill({ json: machines }));
   const source = { cpu_fallback: false, memory_fallback: true };
-  await page.route("**/runners/studio-runner/capacity", (route) =>
+  await page.route("**/runners/*/capacity", (route) =>
     route.fulfill({
       json: {
         full: { max_jobs: 4, max_member_runs: 2, cpu_limit: 16, memory_limit_mib: 29491 },
@@ -214,12 +247,26 @@ test("captures the settings comparison", async ({ page }) => {
       },
     }),
   );
-  await page.reload();
-  await page.getByRole("button", { name: "Edit Studio (studio-runner)", exact: true }).click();
+  await page.goto("/settings/repositories/machines");
+  const list = page.getByRole("list", { name: "Machines" });
+  await expect(list.getByRole("listitem")).toHaveCount(7);
+  await page.getByRole("button", { name: "Add machine" }).click();
+  await capture(page, "machines-list");
+  await page.getByRole("button", { name: "Add machine" }).click();
+
+  const open = (name: string) =>
+    page.getByRole("button", { name: `Edit ${name}`, exact: true }).click();
+  await open("Workshop");
+  await expect(page.getByText(/Write failed/)).toBeVisible();
+  await capture(page, "machines-backup");
+  await open("Restored");
+  await expect(page.getByRole("button", { name: "Resume" })).toBeVisible();
+  await capture(page, "machines-paused");
+  await open("Test Hub");
   await expect(page.getByText("Hub version (example-build)")).toBeVisible();
   await expect(page.getByText("Use recommended 3")).toBeVisible();
   await expect(page.getByText(/CPU limit .*estimated 14, limit 12/)).toBeVisible();
-  await capture(page, `ci-${phase}`);
+  await capture(page, "machines-hub");
 
   const parallel = page.getByRole("textbox", { name: "Parallel runs" });
   const position = () =>
@@ -231,6 +278,17 @@ test("captures the settings comparison", async ({ page }) => {
   await parallel.clear();
   await expect(page.getByRole("button", { name: "Use recommended 3" })).toBeDisabled();
   expect(await position()).toBe(before);
+
+  machines = {
+    ...view,
+    machines: Array.from({ length: 20 }, (_, index) =>
+      machine(`n${index}`, `Machine ${index + 1}`, index % 2 ? ["owner"] : ["member"]),
+    ),
+  };
+  await page.goto("/settings/repositories/machines");
+  await expect(list.getByRole("listitem")).toHaveCount(25);
+  await capture(page, "machines-many");
+  machines = few;
 
   await page.route("**/-/guildbotics/api/intelligences/agent-environment", async (route) => {
     const response = await route.fetch();
@@ -246,46 +304,19 @@ test("captures the settings comparison", async ({ page }) => {
     });
   });
   await page.goto("/workspaces/acme/setup?section=environment");
-  await expect(page.getByRole("button", { name: "Save", exact: true })).toBeVisible();
+  await expect(page.getByText("The Hub cannot use msb.")).toBeVisible();
   await expect(page.getByRole("rowheader", { name: "Base image" })).toBeVisible();
   await capture(page, `environment-${phase}`);
 
-  if (phase === "after") {
-    await page.goto("/settings/repositories/machines");
-    await expect(page.getByText("Registered machines")).toBeVisible();
-    await page.route("**/-/guildbotics/api/machines", (route) =>
-      route.fulfill({
-        json: {
-          schedule: { Minutes: 60, Daily: "21:00" },
-          host: "studio",
-          port: "7878",
-          fingerprint: "SHA256:example",
-          pending: [{ code: "ABCD-EFGH", name: "Laptop", roles: ["member"] }],
-          machines: [
-            {
-              id: "test",
-              name: "Workshop",
-              roles: ["runner", "backup"],
-              backup_state: {
-                Since: "2026-11-25T12:00:00Z",
-                Light: "2026-11-27T11:00:00Z",
-                Full: "2026-11-26T21:00:00Z",
-                Reason: "write",
-                Failed: "2026-11-27T12:00:00Z",
-                Destination: { Path: "/archive", Light: 24, Full: 7 },
-              },
-              paused_at: "2026-11-27T12:00:00Z",
-              last_seen: "2026-11-26T12:00:00Z",
-            },
-          ],
-        },
-      }),
-    );
-    await page.reload();
-    await expect(page.getByText("Workshop", { exact: true })).toBeVisible();
-    await capture(page, "machines");
-    await page.goto("/workspaces/acme/repos/demo/settings");
-    await expect(page.getByRole("tab", { name: "CI", exact: true, selected: true })).toBeVisible();
-    await capture(page, "repositories-reference");
-  }
+  await page.goto("/workspaces/acme/machines");
+  await expect(page.getByRole("link", { name: /rust-test$/ })).toBeVisible();
+  await capture(page, "machine-status");
+
+  await page.goto("/workspaces/acme/setup?section=project");
+  await expect(page.getByRole("list", { name: "Registered workspaces" })).toBeVisible();
+  await capture(page, "workspace");
+
+  await page.goto("/workspaces/acme/repos/demo/settings");
+  await expect(page.getByRole("tab", { name: "CI", exact: true, selected: true })).toBeVisible();
+  await capture(page, "repositories-reference");
 });

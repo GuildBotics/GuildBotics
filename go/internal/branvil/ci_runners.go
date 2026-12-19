@@ -222,7 +222,7 @@ func (a *App) SweepCI(ctx context.Context) error {
 					}
 					reasons = append(reasons, fmt.Sprintf("runner %s (CPU %s): %s", r.name, r.report.Architecture, detail))
 				}
-				return ptr(fmt.Sprintf("No ready CI runner can execute image %s: %s. Check runner diagnostics for executor/synchronization failures. Register this CPU's archive under Settings → CI or `guildbotics environment image load --ci`, or for registry images run `guildbotics runner pull %s` on that runner",
+				return ptr(fmt.Sprintf("No ready CI runner can execute image %s: %s. Check runner diagnostics for executor/synchronization failures. Register this CPU's archive under Settings → Agent execution environment or `guildbotics environment image load --ci`, or for registry images run `guildbotics runner pull %s` on that runner",
 					x.Job.Image, strings.Join(reasons, "; "), x.Job.Image))
 			})
 		})

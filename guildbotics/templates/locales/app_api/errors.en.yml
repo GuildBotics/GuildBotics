@@ -101,7 +101,7 @@ en:
   host_io_invalid: "Invalid IO record ID or payload."
   host_io_redaction_unavailable: "Required IO redaction unavailable."
   host_io_store_unavailable: "Required IO record could not be persisted."
-  keep_awake_unavailable: "This machine cannot be kept awake. It may sleep while GuildBotics works."
+  keep_awake_unavailable: "The Hub cannot be kept awake. It may sleep while GuildBotics works."
   execution_deferred: "The service is draining or the work is already running."
   work_already_running: "Work on %{target} is already running (started %{started_at})."
   run_completion_missing: "The workflow ended without recording its completion."

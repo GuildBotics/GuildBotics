@@ -1232,11 +1232,11 @@ describe("pull request review", () => {
   it.each([
     [
       "en",
-      "CI is off on every runner that can take this job (worker). Turn CI on in Settings → CI, then retry.",
+      "CI is off on every runner that can take this job (worker). Turn CI on in Settings → Machines, then retry.",
     ],
     [
       "ja",
-      "このジョブを取れるランナー（worker）はすべて CI が OFF です。設定 → CI で ON にしてから、やり直してください。",
+      "このジョブを取れるランナー（worker）はすべて CI が OFF です。設定 → マシンで ON にしてから、やり直してください。",
     ],
   ] as const)("shows the disabled runner and recovery action in %s", async (language, reason) => {
     const failed = {

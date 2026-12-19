@@ -100,7 +100,7 @@ ja:
   host_io_invalid: "入出力記録の ID または本文が不正です。"
   host_io_redaction_unavailable: "必須の入出力記録に伏せ字を適用できません。"
   host_io_store_unavailable: "必須の入出力記録を保存できません。"
-  keep_awake_unavailable: "この端末のスリープを抑止できません。GuildBotics の作業中にスリープすることがあります。"
+  keep_awake_unavailable: "Hub のスリープを抑止できません。GuildBotics の作業中にスリープすることがあります。"
   execution_deferred: "サービスを停止中か、同じ作業を実行中です。"
   work_already_running: "%{target} の作業は実行中です（開始時刻 %{started_at}）。"
   run_completion_missing: "ワークフローが完了を記録せずに終了しました。"

@@ -249,7 +249,7 @@ test("follows the first setup, saves the workspace, and opens Service", async ({
   // An integer must not arrive quoted; a provider would reject that.
   expect(modelYaml).not.toContain("'4096'");
   if (process.env.GUILDBOTICS_SCREENSHOT_PHASE !== "before") {
-    await test.step("Switch and remove registered folders from This machine", async () => {
+    await test.step("Switch and remove registered folders from Workspace", async () => {
       const original = realpathSync.native(ctx.workspaceDir);
       const alternate = realpathSync.native(mkdtempSync(join(ctx.workspaceDir, "alternate-")));
       await page.getByRole("link", { name: "Workspace", exact: true }).click();
@@ -275,17 +275,16 @@ test("follows the first setup, saves the workspace, and opens Service", async ({
       const status = await ownerApi(ctx, "/config/status");
       const alternateName = (await status.json()).workspace_name;
       expect(alternateName).toMatch(/^alternate-/);
-      await page.goto(`/workspaces/${encodeURIComponent(alternateName)}/setup?section=device`);
+      await page.goto(`/workspaces/${encodeURIComponent(alternateName)}/setup?section=project`);
       const list = page.getByRole("list", { name: "Registered workspaces" });
       const alternateRow = list.getByRole("listitem").filter({ hasText: alternate });
       await expect(alternateRow.getByText("Selected", { exact: true })).toBeVisible();
       await expect(
         alternateRow.getByRole("button", { name: `Remove registration for ${alternate}` }),
       ).toBeDisabled();
-      await list.getByRole("button", { name: `Select ${original}`, exact: true }).click();
-      await expect(page).toHaveURL(
-        (url) => url.pathname === originalSettings && url.searchParams.get("section") === "device",
-      );
+      await path.fill(original);
+      await path.press("Enter");
+      await expect(page).toHaveURL((url) => url.pathname === originalSettings);
       const remove = alternateRow.getByRole("button", {
         name: `Remove registration for ${alternate}`,
       });

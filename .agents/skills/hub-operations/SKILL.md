@@ -68,7 +68,7 @@ Usage, checks and messages are in `scripts/hub-server.sh`, `scripts/hub-forward.
 
 The backup service replaces external scheduling and transfer scripts. On the receiving machine use `sh scripts/hub-forward.sh join --hub HOST --backup-dir /mnt/archive --keep-light 24 --keep-full 7` or `powershell -File scripts/hub-forward.ps1 -Action join -Hub HOST -BackupDir D:\Archive -KeepLight 24 -KeepFull 7`. Select Backup when approving, or use `guildbotics machine approve CODE --backup` (add `--runner` if needed). Use a private absolute directory on a filesystem with hard links, outside the managed installation. The receiver controls retention. Repeat join to change it. Leaving or removing the role keeps the copies.
 
-In Settings → Connected machines set the interval for light backups (60 minutes by default, excluding CI logs and artifacts) and the daily full backup time (21:00 on the Hub by default). Check the destination, retention, last successes and any warnings there. The receiver polls once per minute and catches up once per kind after downtime.
+In Settings → Machines, open the Hub and set the interval for light backups (60 minutes by default, excluding CI logs and artifacts) and the daily full backup time (21:00 on the Hub by default). Open a backup machine there to check its destination, retention, last successes and any warnings. The receiver polls once per minute and catches up once per kind after downtime.
 
 This assumes the Hub distributes trusted client binaries. Keep a separate offline copy inaccessible to the Hub to protect against a compromised software distributor.
 
@@ -135,7 +135,7 @@ Access stays paused. On the Hub, run `guildbotics machine list`. Compare the bac
 | Runner | Run isolated environments for member runs and CI | A Windows or Linux x86_64 worker or an Apple Silicon Mac |
 | Backup | Receive and copy Hub backups | A backup destination |
 
-1. On the Hub, an administrator runs `sudo sh scripts/hub-server.sh forward-setup` once, checks `sudo sh scripts/hub-server.sh forward-status`, then the owner restarts the Hub. In **Settings → Connected machines**, find the host key fingerprint and the join command.
+1. On the Hub, an administrator runs `sudo sh scripts/hub-server.sh forward-setup` once, checks `sudo sh scripts/hub-server.sh forward-status`, then the owner restarts the Hub. Press **Add machine** in **Settings → Machines** to see the join command and the host key fingerprint.
 2. On the other machine, use the scripts from the same release. Run `sh scripts/hub-forward.sh join --hub HOST` or on Windows `powershell -File scripts/hub-forward.ps1 -Action join -Hub HOST`. Compare the SSH fingerprint before accepting. The script uses a dedicated key.
 3. Compare the machine name and approval code on both screens. Choose roles based on how you use the machine, then approve it.
    - To develop with an interactive agent while using the GuildBotics screens, select **Owner and Member**. Interactive agents running under the same OS account as you can also operate the Hub as the owner.

@@ -50,8 +50,7 @@ export const resources = {
         },
         serverMachine: {
           fallback: "the server machine",
-          tooltip:
-            '"This machine" here is {{machine}}, the machine the GuildBotics server runs on.',
+          tooltip: "The Hub runs on {{machine}}.",
           pathHint: "Enter a path on {{machine}}, the machine the GuildBotics server runs on.",
         },
       },
@@ -301,9 +300,9 @@ export const resources = {
           description: "When off, the server starts alone and you start the services here.",
         },
         keepAwake: {
-          title: "Keep this machine awake",
+          title: "Keep the Hub awake",
           description:
-            "While the service runs, this machine does not go to sleep when left idle. It always stays awake while a command runs. Closing the lid or choosing Sleep still puts it to sleep. This setting applies to this machine only.",
+            "While the service runs, the Hub does not go to sleep when left idle. It always stays awake while a command runs. Closing the lid or choosing Sleep still puts it to sleep.",
         },
       },
       diagnostics: {
@@ -677,33 +676,18 @@ export const resources = {
           members: "Members",
           integrations: "Integrations",
           verification: "Verification",
-          device: "This machine",
         },
-        device: {
-          title: "This machine",
-          subtitle: "These settings belong to this machine rather than to a workspace.",
-          git: {
-            empty: "Git authentication settings are unavailable.",
-            title: "Git authentication",
-            hint: "To use the Hub as a Git remote, add this credential helper to your global Git configuration. Open it with git config --global --edit.",
-            copy: "Copy",
-            copied: "Copied",
-          },
-          registeredWorkspaces: {
-            selectLabel: "Select",
-            select: "Select {{path}}",
-            title: "Registered workspaces",
-            body: "Registration protects each workspace’s .guildbotics directory even when another workspace is selected. Removing a registration leaves the files in place.",
-            empty: "No workspaces are registered on this device.",
-            removeAction: "Remove",
-            removeLabel: "Remove registration",
-            remove: "Remove registration for {{path}}",
-            active: "Selected",
-            confirm:
-              "Remove {{path}} from this device’s protected workspaces? Its files will remain.",
-            confirmLabel: "Confirm removal",
-            cancel: "Cancel",
-          },
+        registeredWorkspaces: {
+          title: "Registered workspaces",
+          body: "While a workspace is registered, its .guildbotics directory stays hidden from agents even when another workspace is selected. Remove the registration of a workspace you no longer use. Its files stay.",
+          empty: "No workspaces are registered.",
+          remove: "Remove registration",
+          removePath: "Remove registration for {{path}}",
+          active: "Selected",
+          confirm:
+            "Remove the registration for {{path}}? Its files stay, but its .guildbotics directory is no longer hidden from agents.",
+          confirmLabel: "Confirm removal",
+          cancel: "Cancel",
         },
         verification: {
           results: "Validation results",
@@ -778,7 +762,7 @@ export const resources = {
           toolNotProvisionedTooltip:
             "This tool is not available in the agent execution environment yet.",
           cliHint:
-            "AI CLI tools run inside the agent execution environment. Log in to the selected tool on this machine.",
+            "AI CLI tools run inside the agent execution environment. Log in to the selected tool on the Hub.",
           openEnvironment: "Manage login",
           toolLoginLink: "Manage login for {{tool}}",
           network: {
@@ -800,13 +784,10 @@ export const resources = {
             allowLocalNetwork: "Allow localhost and LAN",
           },
           environment: {
-            title: "Status on this device",
-            description:
-              "Every AI CLI turn of this workspace runs inside an isolated environment built on this device from the shared declaration. Build it and log in to supported tools here. The login is saved on the Hub.",
             runtime: "Runtime",
             runtimeAvailable: "Available ({{version}})",
             runtimeUnavailable: "Unavailable",
-            runtimeHelp: "Check the isolated runtime installation on this device.",
+            runtimeHelp: "Check the isolated runtime installation on the Hub.",
             runtimeHome: "Runtime home",
             snapshot: "Environment",
             snapshotName: "Snapshot name",
@@ -824,19 +805,19 @@ export const resources = {
             buildError: "The build could not be started.",
             image: "Base image",
             imageDefault: "GuildBotics default",
-            imagePresent: "Loaded on this device",
-            imageMissing: "Not loaded on this device",
-            imageUndeclared: "Loaded; not declared for this device's architecture",
+            imagePresent: "Loaded on the Hub",
+            imageMissing: "Not loaded on the Hub",
+            imageUndeclared: "Loaded; not declared for the Hub's architecture",
             imageDiffers: "Loaded; not the declared digest",
             imageDeclaredFor: "Declared for: {{architectures}}",
             imageLoadHint:
-              "Load the image archive (docker save) on this device by running this command in a terminal:",
+              "Load the image archive (docker save) on the Hub by running this command in a terminal:",
             network: "Network",
             networkLocal: "localhost and LAN allowed",
             networkUnavailable: "Unavailable",
             networkUnrestricted: "Can connect directly to any Internet host",
             dns: "DNS resolvers",
-            dnsHost: "This device's resolvers",
+            dnsHost: "The Hub's resolvers",
             dnsError: "Check the DNS resolvers in the environment declaration.",
             toolNotProvisioned: "Not available in the environment yet",
             toolLoginTitle: "AI CLI tool login",
@@ -939,20 +920,16 @@ export const resources = {
           subtitle:
             "See the effective environment formed by workspace-wide declarations and the state and access settings of {{machine}}.",
           scope: {
-            device: "This device",
+            hub: "Hub",
           },
-          currentDevice: {
-            title: "Current device readiness",
+          readiness: {
+            title: "Readiness",
             description:
-              "Refresh and build apply immediately on this device. Save applies the workspace declaration and directory settings.",
+              "Refresh and build apply immediately on the Hub. Save applies the workspace declaration and directory settings.",
           },
           workspace: {
             title: "Workspace-wide settings",
             description: "The environment declaration applies once you save it.",
-          },
-          device: {
-            title: "Settings for this device only",
-            description: "The snapshot and installed tools are specific to this device.",
           },
           saveError: "Failed to save environment settings",
           staleSave:
@@ -1579,8 +1556,7 @@ export const resources = {
         },
         serverMachine: {
           fallback: "サーバーのマシン",
-          tooltip:
-            "ここでの「このマシン」は、GuildBotics のサーバーが動いている {{machine}} です。",
+          tooltip: "Hub は {{machine}} で動いています。",
           pathHint: "GuildBotics のサーバーが動いている {{machine}} のパスを入力します。",
         },
       },
@@ -1641,7 +1617,7 @@ export const resources = {
             "「エージェント実行環境」に表示されるコマンドで、宣言されたベースイメージを {{machine}} に読み込んでください。",
           snapshot: "「エージェント実行環境」で「ビルド」を押してください。",
           building: "実行環境のビルドが完了するまでお待ちください。",
-          filesystem: "この端末のファイルシステムへのアクセスを確認してください。",
+          filesystem: "Hub のファイルシステムへのアクセスを確認してください。",
         },
         actions: {
           diagnostics: "診断を実行",
@@ -1854,32 +1830,18 @@ export const resources = {
           members: "メンバー",
           integrations: "連携",
           verification: "検証",
-          device: "このマシン",
         },
-        device: {
-          title: "このマシン",
-          subtitle: "ワークスペースではなく、このマシン自体に属する設定です。",
-          git: {
-            empty: "Git の認証設定を利用できません。",
-            title: "Git の認証",
-            hint: "Hub を Git のリモートとして使うには、この認証ヘルパーをグローバルな Git 設定に追加してください。git config --global --edit で開けます。",
-            copy: "コピー",
-            copied: "コピーしました",
-          },
-          registeredWorkspaces: {
-            selectLabel: "選択",
-            select: "{{path}}を選択",
-            title: "登録済みのワークスペース",
-            body: "別のワークスペースを選択している間も、ここに登録された場所の.guildboticsをエージェントへの共有から保護します。使わなくなった場所だけ登録を外してください。登録を外してもファイルは削除されません。",
-            empty: "この端末に登録されたワークスペースはありません。",
-            removeAction: "登録を外す",
-            removeLabel: "登録を外す",
-            remove: "{{path}}の登録を外す",
-            active: "選択中",
-            confirm: "{{path}}をこの端末の保護対象から外しますか？ファイルは残ります。",
-            confirmLabel: "登録解除を確定",
-            cancel: "キャンセル",
-          },
+        registeredWorkspaces: {
+          title: "登録済みのワークスペース",
+          body: "登録している間は、別のワークスペースを選んでいても、その .guildbotics をエージェントから隠します。使わなくなったワークスペースは登録を外してください。ファイルは残ります。",
+          empty: "登録されたワークスペースはありません。",
+          remove: "登録を外す",
+          removePath: "{{path}}の登録を外す",
+          active: "選択中",
+          confirm:
+            "{{path}}の登録を外しますか？ファイルは残りますが、その .guildbotics はエージェントから隠されなくなります。",
+          confirmLabel: "登録解除を確定",
+          cancel: "キャンセル",
         },
         verification: {
           results: "検証結果",
@@ -1953,7 +1915,7 @@ export const resources = {
             "選択中の LLM プロバイダのAPIキーを、キーのボタンから設定してください。設定するまでこのセクションは未完了のままです。",
           toolNotProvisionedTooltip: "このツールはまだエージェント実行環境に導入できません。",
           cliHint:
-            "AI CLIツールはエージェント実行環境の中で動きます。このマシンで、選んだツールへログインしてください。",
+            "AI CLIツールはエージェント実行環境の中で動きます。Hub で、選んだツールへログインしてください。",
           openEnvironment: "ログイン設定",
           toolLoginLink: "{{tool}} のログイン設定",
           network: {
@@ -1975,13 +1937,10 @@ export const resources = {
             allowLocalNetwork: "localhost と LAN への接続を許可",
           },
           environment: {
-            title: "この端末の状態",
-            description:
-              "このワークスペースの AI CLI の turn はすべて、共有の宣言からこの端末でビルドした隔離環境の中で実行します。ビルドと対応ツールへのログインはここから行います。ログインは Hub に保存します。",
             runtime: "ランタイム",
             runtimeAvailable: "利用可（{{version}}）",
             runtimeUnavailable: "利用不可",
-            runtimeHelp: "この端末の隔離ランタイムのインストール状態を確認してください。",
+            runtimeHelp: "Hub の隔離ランタイムのインストール状態を確認してください。",
             runtimeHome: "ランタイムのホーム",
             snapshot: "環境",
             snapshotName: "スナップショット名",
@@ -1999,19 +1958,19 @@ export const resources = {
             buildError: "ビルドを開始できませんでした。",
             image: "ベースイメージ",
             imageDefault: "GuildBotics 既定",
-            imagePresent: "この端末に読み込み済み",
-            imageMissing: "この端末に未読み込み",
-            imageUndeclared: "読み込み済み。この端末のアーキテクチャ向けには未宣言",
+            imagePresent: "Hub に読み込み済み",
+            imageMissing: "Hub に未読み込み",
+            imageUndeclared: "読み込み済み。Hub のアーキテクチャ向けには未宣言",
             imageDiffers: "読み込み済み。宣言の digest とは別",
             imageDeclaredFor: "宣言済み: {{architectures}}",
             imageLoadHint:
-              "image のアーカイブ（docker save）をこの端末に読み込むには、ターミナルで次を実行してください。",
+              "image のアーカイブ（docker save）を Hub に読み込むには、ターミナルで次を実行してください。",
             network: "ネットワーク",
             networkLocal: "localhost と LAN を許可",
             networkUnavailable: "利用不可",
             networkUnrestricted: "任意の Internet host へ直接通信可能",
             dns: "DNS リゾルバ",
-            dnsHost: "この端末のリゾルバ",
+            dnsHost: "Hub のリゾルバ",
             dnsError: "環境の宣言にある DNS リゾルバの設定を確認してください。",
             toolNotProvisioned: "環境への導入は未対応",
             toolLoginTitle: "AI CLI ツールのログイン",
@@ -2116,20 +2075,16 @@ export const resources = {
           subtitle:
             "ワークスペース共通の宣言と、{{machine}} の状態・アクセス設定を合成した実際の実行環境を確認します。",
           scope: {
-            device: "この端末",
+            hub: "Hub",
           },
-          currentDevice: {
-            title: "現在の端末の準備状態",
+          readiness: {
+            title: "準備状態",
             description:
-              "表示の更新とビルドはこの端末にすぐ反映されます。「保存」は環境の宣言とディレクトリ設定に適用されます。",
+              "表示の更新とビルドは Hub にすぐ反映されます。「保存」は環境の宣言とディレクトリ設定に適用されます。",
           },
           workspace: {
             title: "ワークスペース共通設定",
             description: "環境の宣言は保存すると適用されます。",
-          },
-          device: {
-            title: "この端末だけの設定",
-            description: "スナップショットとインストール済みツールは端末ごとに異なります。",
           },
           saveError: "実行環境の設定を保存できませんでした",
           staleSave:
@@ -2382,9 +2337,9 @@ export const resources = {
           description: "オフのときは、サーバーだけが起動し、サービスはこの画面から開始します。",
         },
         keepAwake: {
-          title: "このマシンをスリープさせない",
+          title: "Hub をスリープさせない",
           description:
-            "サービスの実行中、操作がなくてもこのマシンがスリープしないようにします。コマンドの実行中は、この設定に関係なくスリープしません。蓋を閉じたときや手動でスリープしたときは対象外です。この設定はこのマシンだけに保存されます。",
+            "サービスの実行中、操作がなくても Hub がスリープしないようにします。コマンドの実行中は、この設定に関係なくスリープしません。蓋を閉じたときや手動でスリープしたときは対象外です。",
         },
       },
       diagnostics: {

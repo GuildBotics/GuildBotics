@@ -110,8 +110,8 @@ export function AgentEnvironmentCard({ focusElement }: { focusElement?: string }
         <Header
           order={5}
           grow
-          title={t("setup.agentEnvironment.currentDevice.title")}
-          description={t("setup.agentEnvironment.currentDevice.description")}
+          title={t("setup.agentEnvironment.readiness.title")}
+          description={t("setup.agentEnvironment.readiness.description")}
           action={
             <Button
               size="compact-xs"

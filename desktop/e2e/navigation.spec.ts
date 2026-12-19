@@ -93,10 +93,8 @@ test("opens the repository list and editor in the same settings layout", async (
     "Agent execution environment",
     "Integrations",
     "Members",
-    "Connected machines",
-    "CI",
+    "Machines",
     "Notifications",
-    "This machine",
     "Verification",
   ]);
   const originalMenu = await menu.elementHandle();
@@ -228,13 +226,7 @@ test("opens each member screen directly and manages CI images with the agent env
   await section("Members").click();
   await expect(page.getByRole("list", { name: "Members", exact: true })).toBeVisible();
 
-  await section("CI").click();
-  await expect(page.getByRole("region", { name: "Network" })).toContainText("acme/demo");
-  await expect(page.getByRole("region", { name: "Images" })).toHaveCount(0);
-  await page.getByRole("link", { name: "Manage images in Agent execution environment" }).click();
-  await expect(page).toHaveURL(
-    /\/workspaces\/acme\/setup\?section=environment#agent-environment-image$/,
-  );
+  await section("Agent execution environment").click();
   await expect(section("Agent execution environment")).toHaveAttribute("aria-current", "page");
   const images = page.getByRole("region", { name: "Images" });
   await expect(images).toHaveCount(1);

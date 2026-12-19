@@ -17,7 +17,7 @@ en:
     ok: "%{key} is configured."
     error: "%{key} is not configured."
   agent_environment:
-    ok: "The isolated agent environment can run commands on this device."
+    ok: "The isolated agent environment can run commands on the Hub."
   cli_agent_mapping:
     warning: "Default AI CLI tool could not be inferred."
   cli_agent_environment:
