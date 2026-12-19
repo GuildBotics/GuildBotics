@@ -193,6 +193,8 @@ func TestRestoreReceivedBackupStartsAHubElsewhere(t *testing.T) {
 	live := join(src.host, artifact)
 	payload := strings.Repeat("z", 1<<20)
 	update := join(tmp, "update")
+	transferStage := join(tmp, "transfer-stage")
+	lightStage := join(tmp, "light-stage")
 	archive := join(tmp, "taken")
 	multi := join(tmp, "multi")
 	second := join(src.home, "second")
@@ -217,6 +219,17 @@ func TestRestoreReceivedBackupStartsAHubElsewhere(t *testing.T) {
 			}
 		}
 		served(src, "server", "hub-data", "backup", "--to", multi)
+		// Full transfers share completed ZIPs independently of the update environment.
+		options, err := ServerOptions("en")
+		if err != nil {
+			panic(err)
+		}
+		if err := options.Backup(t.Context(), transferStage, false); err != nil {
+			panic(err)
+		}
+		if err := options.Backup(t.Context(), lightStage, true); err != nil {
+			panic(err)
+		}
 		t.Setenv(linkEnv, "1")
 		served(src, "server", "hub-data", "backup", "--to", update)
 	})
@@ -228,6 +241,11 @@ func TestRestoreReceivedBackupStartsAHubElsewhere(t *testing.T) {
 		return info
 	}
 	zip := func(dir string) string { return join(dir, backupCodeHost, artifact) }
+	for _, path := range []string{zip(lightStage), zip(lightStage) + ".part"} {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatalf("unexpected CI file in light backup %s: %v", path, err)
+		}
+	}
 	manual := join(tmp, "manual")
 	run(src, 0, "server", "hub-data", "restore", "--from", multi, "--data-dir", manual)
 	if os.SameFile(stat(live), stat(zip(multi))) || os.SameFile(stat(zip(multi)), stat(zip(manual))) {
@@ -244,7 +262,7 @@ func TestRestoreReceivedBackupStartsAHubElsewhere(t *testing.T) {
 	for _, action := range []string{"upgrade", "check"} {
 		run(src, 0, "server", "hub-data", action, "--data-dir", rehearsal)
 	}
-	for _, dir := range []string{update, rehearsal} {
+	for _, dir := range []string{transferStage, update, rehearsal} {
 		if !os.SameFile(before, stat(zip(dir))) || os.SameFile(stat(live+".part"), stat(zip(dir)+".part")) {
 			t.Fatalf("wrong CI links in %s", dir)
 		}
