@@ -62,7 +62,7 @@ func TestWebRequestsAndMetadata(t *testing.T) {
 		t.Fatal(err)
 	}
 	status := status(t)
-	posted, err := chat.PostMessage(t.Context(), "C1", "hello", "1.0", &status)
+	posted, err := chat.PostMessage(t.Context(), "C1", "hello", "1.0", integrations.ChatPostOptions{Status: &status})
 	if err != nil || posted.ThreadID != "1.0" || posted.OccurredAt.Nanosecond() != 1000 {
 		t.Fatalf("post %+v, %v", posted, err)
 	}
@@ -161,7 +161,7 @@ func TestStrictAnswersAndErrorTaxonomy(t *testing.T) {
 	}
 	for _, bad := range []any{nil, 42, "bad", ""} {
 		double.Reply("chat.postMessage", 200, ok(map[string]any{"ts": bad}))
-		if _, err := chat.PostMessage(t.Context(), "C", "x", "", nil); !errors.Is(err, base.ErrServiceInvalidResult) {
+		if _, err := chat.PostMessage(t.Context(), "C", "x", "", integrations.ChatPostOptions{}); !errors.Is(err, base.ErrServiceInvalidResult) {
 			t.Errorf("ts %v: %v", bad, err)
 		}
 	}

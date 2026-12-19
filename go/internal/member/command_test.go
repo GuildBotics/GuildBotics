@@ -139,7 +139,7 @@ func TestEveryContentAndPathOptionUsesItsDeclaredTransfer(t *testing.T) {
 		}
 	}
 	want := map[string]string{"git commit repo-path": "git", "git push repo-path": "git", "git publish repo-path": "git",
-		"pr artifact download dest": "download", "ticket attachment download dest": "download", "ticket attachment upload file": "upload"}
+		"pr artifact download dest": "download", "ticket attachment download dest": "download", "ticket attachment upload file": "upload", "chat post file": "upload", "chat reply file": "upload"}
 	if !maps.Equal(paths, want) {
 		t.Fatal(paths)
 	}

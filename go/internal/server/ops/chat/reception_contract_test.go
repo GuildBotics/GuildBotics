@@ -56,7 +56,7 @@ func TestASharedListenerFansOutLiveInputAndKeepsStatusNoticesOut(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	notice, err := d.Client.PostMessage(t.Context(), "C1", "Stopped", "", &status)
+	notice, err := d.Client.PostMessage(t.Context(), "C1", "Stopped", "", integrations.ChatPostOptions{Status: &status})
 	if err != nil {
 		t.Fatal(err)
 	}

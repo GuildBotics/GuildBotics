@@ -112,7 +112,7 @@ func (a *API) slackRegistration(w http.ResponseWriter, r *http.Request) {
 		"display_information": map[string]any{"name": name},
 		"features":            map[string]any{"bot_user": map[string]any{"display_name": display, "always_online": true}},
 		"oauth_config": map[string]any{"scopes": map[string]any{"bot": []string{
-			"chat:write", "reactions:write", "channels:history", "groups:history", "im:history", "mpim:history", "channels:read", "groups:read", "users:read",
+			"chat:write", "files:write", "reactions:write", "channels:history", "groups:history", "im:history", "mpim:history", "channels:read", "groups:read", "users:read",
 		}}},
 		"settings": map[string]any{"socket_mode_enabled": true, "org_deploy_enabled": false, "token_rotation_enabled": false,
 			"event_subscriptions": map[string]any{"bot_events": []string{"message.channels", "message.groups", "message.im", "message.mpim"}}},

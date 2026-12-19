@@ -150,7 +150,7 @@ type ChatService interface {
 	// when there is none.
 	ResolveChannelID(ctx context.Context, name string) (id string, found bool, err error)
 	// PostMessage posts text, as a reply when thread is not empty.
-	PostMessage(ctx context.Context, channel, text, thread string, status *base.WorkflowStatus) (ChatPostResult, error)
+	PostMessage(ctx context.Context, channel, text, thread string, options ChatPostOptions) (ChatPostResult, error)
 	// AddReaction adds the member's reaction; adding it again changes nothing.
 	AddReaction(ctx context.Context, channel, message string, reaction base.SemanticReaction) error
 	// NormalizeParticipantText writes the provider's mentions as @labels.
@@ -171,4 +171,16 @@ type EventListener interface {
 	Stop(ctx context.Context) error
 	// DrainEvents takes the queued events, in position order.
 	DrainEvents() []ChatEvent
+}
+
+type ChatPostOptions struct {
+	Status *base.WorkflowStatus
+	Images []ChatImage
+	// Recheck pending instructions after a remote upload, before publishing.
+	AfterUpload func() error
+}
+
+type ChatImage struct {
+	Name string `json:"name"`
+	Data []byte `json:"data"`
 }

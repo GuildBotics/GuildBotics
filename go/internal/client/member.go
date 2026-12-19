@@ -122,23 +122,26 @@ func runMember(ctx context.Context, args []string, stdin io.Reader, stderr io.Wr
 		request.Arguments = append(request.Arguments, "--format", "json")
 	}
 	kind := "application/json"
+	if len(plan.AttachmentFiles) > 0 && plan.Arguments[0] == "ticket" {
+		request.Data = map[string]any{"attachment_name": filepath.Base(plan.AttachmentFiles[0])}
+	}
 	envelope, err := json.Marshal(request)
-	if plan.AttachmentFile != nil {
-		p := *plan.AttachmentFile
-		info, statErr := os.Stat(p)
-		if statErr != nil || !info.Mode().IsRegular() {
-			return none, member.Refusal("cli.member.attachment_upload_read")
+	if len(plan.AttachmentFiles) > 0 {
+		envelope = append(envelope, '\n')
+		for _, p := range plan.AttachmentFiles {
+			info, statErr := os.Stat(p)
+			if statErr != nil || !info.Mode().IsRegular() {
+				return none, member.Refusal("cli.member.attachment_upload_read")
+			}
+			content, readErr := readLimitedFile(p, protocol.MaxMemberAttachment)
+			if errors.Is(readErr, protocol.ErrMemberLimit) {
+				return none, member.Refusal("cli.member.attachment_upload_size")
+			}
+			if readErr != nil {
+				return none, member.Refusal("cli.member.attachment_upload_read")
+			}
+			envelope = plan.AppendAttachment(envelope, content)
 		}
-		content, readErr := readLimitedFile(p, protocol.MaxMemberAttachment)
-		if errors.Is(readErr, protocol.ErrMemberLimit) {
-			return none, member.Refusal("cli.member.attachment_upload_size")
-		}
-		if readErr != nil {
-			return none, member.Refusal("cli.member.attachment_upload_read")
-		}
-		request.Data = map[string]any{"attachment_name": filepath.Base(p)}
-		envelope, err = json.Marshal(request)
-		envelope = append(append(envelope, '\n'), content...)
 		kind = "application/octet-stream"
 	}
 	if err != nil {

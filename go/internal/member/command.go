@@ -1,6 +1,7 @@
 package member
 
 import (
+	"encoding/binary"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
@@ -174,15 +175,23 @@ type Source struct {
 
 // Plan describes the transfer required to run a parsed command.
 type Plan struct {
-	Arguments      []string        `json:"arguments"`
-	OutputFormat   string          `json:"output_format"`
-	Download       bool            `json:"download"`
-	AttachmentFile *string         `json:"attachment_file"`
-	ContentFile    *string         `json:"content_file"`
-	FileSource     *Source         `json:"file_source"`
-	Stdin          bool            `json:"stdin"`
-	Memory         bool            `json:"memory"`
-	Git            *map[string]any `json:"git"`
+	Arguments       []string        `json:"arguments"`
+	OutputFormat    string          `json:"output_format"`
+	Download        bool            `json:"download"`
+	AttachmentFiles []string        `json:"attachment_files"`
+	ContentFile     *string         `json:"content_file"`
+	FileSource      *Source         `json:"file_source"`
+	Stdin           bool            `json:"stdin"`
+	Memory          bool            `json:"memory"`
+	Git             *map[string]any `json:"git"`
+}
+
+// AppendAttachment frames each chat image while ticket uploads use a single raw payload.
+func (p Plan) AppendAttachment(dst, data []byte) []byte {
+	if p.Arguments[0] == "chat" {
+		dst = binary.BigEndian.AppendUint32(dst, uint32(len(data)))
+	}
+	return append(dst, data...)
 }
 
 // Command is a member request parsed against the embedded grammar.
@@ -253,7 +262,9 @@ func (c Command) Plan() Plan {
 		Stdin: c.Has("content-file") || c.Flag("content-stdin"),
 	}
 	if c.Name == "ticket attachment upload" {
-		p.AttachmentFile = c.Optional("file")
+		p.AttachmentFiles = []string{c.Text("file")}
+	} else {
+		p.AttachmentFiles = c.List("file")
 	}
 	if strings.HasPrefix(c.Name, "git ") && c.Text("workspace-mode") == "current" {
 		params := map[string]any{"operation": strings.TrimPrefix(c.Name, "git ")}
@@ -348,6 +359,9 @@ func Parse(args []string) (Command, error) {
 		if opt.Required && !c.Has(opt.key()) {
 			return c, optionError("option_required", opt.primary())
 		}
+	}
+	if len(c.List("file")) > 49 {
+		return c, Refusal("cli.member.image_count")
 	}
 	if c.Flag("content-stdin") && c.Has("content-file") {
 		return c, Refusal("cli.member.content.exclusive")

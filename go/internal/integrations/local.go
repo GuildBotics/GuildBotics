@@ -303,7 +303,8 @@ func (l *localChat) ResolveChannelID(_ context.Context, name string) (string, bo
 
 // PostMessage posts now, or a microsecond after the channel's latest
 // message when that is not earlier, so posts keep their order.
-func (l *localChat) PostMessage(_ context.Context, c, body, thread string, status *base.WorkflowStatus) (ChatPostResult, error) {
+func (l *localChat) PostMessage(_ context.Context, c, body, thread string, options ChatPostOptions) (ChatPostResult, error) {
+	status, images := options.Status, options.Images
 	localWrites.Lock()
 	defer localWrites.Unlock()
 	messages, err := l.messages(c)
@@ -335,7 +336,8 @@ func (l *localChat) PostMessage(_ context.Context, c, body, thread string, statu
 		Text       string         `json:"text"`
 		Bot        bool           `json:"bot"`
 		Status     jsontext.Value `json:"status,omitzero"`
-	}{id, thread, base.FormatRFC3339(now), l.actor, body, true, payload})
+		Images     []ChatImage    `json:"images,omitempty"`
+	}{id, thread, base.FormatRFC3339(now), l.actor, body, true, payload, images})
 	if err != nil {
 		return ChatPostResult{}, err
 	}

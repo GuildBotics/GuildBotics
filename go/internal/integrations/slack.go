@@ -1,6 +1,7 @@
 package integrations
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -444,13 +445,84 @@ func (s *slackChat) ResolveChannelID(ctx context.Context, name string) (string, 
 	}
 }
 
-func (s *slackChat) PostMessage(ctx context.Context, channel, body, thread string, status *base.WorkflowStatus) (ChatPostResult, error) {
+func (s *slackChat) uploadImage(ctx context.Context, image ChatImage) (string, error) {
+	payload, err := s.post(ctx, "files.getUploadURLExternal", form{"filename": image.Name, "length": strconv.Itoa(len(image.Data))})
+	if err != nil {
+		return "", err
+	}
+	id, err := named(payload, "file_id")
+	if err != nil {
+		return "", err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, text(payload, "upload_url"), bytes.NewReader(image.Data))
+	if err != nil || req.URL.Host == "" || (req.URL.Scheme != "https" && !strings.HasPrefix(s.api.base, "http://")) {
+		return "", base.ErrServiceInvalidResult
+	}
+	req.Header.Set("Content-Type", "application/octet-stream")
+	resp, err := s.api.web.Do(req)
+	if err != nil {
+		return "", base.ErrServiceFailed
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", base.ErrServiceFailed
+	}
+	return id, nil
+}
+
+// Complete privately so only chat.postMessage publishes to the thread and returns its timestamp.
+func (s *slackChat) imageBlocks(ctx context.Context, body string, images []ChatImage) (string, error) {
+	blocks := []map[string]any{{"type": "section", "text": form{"type": "mrkdwn", "text": body}}}
+	var files []form
+	for _, img := range images {
+		id, err := s.uploadImage(ctx, img)
+		if err != nil {
+			return "", err
+		}
+		files = append(files, form{"id": id, "title": img.Name})
+		blocks = append(blocks, map[string]any{"type": "image", "slack_file": form{"id": id}, "alt_text": img.Name})
+	}
+	encoded, err := base.EncodeJSON(files)
+	if err != nil {
+		return "", err
+	}
+	result, err := s.post(ctx, "files.completeUploadExternal", form{"files": string(encoded)})
+	if err != nil {
+		return "", err
+	}
+	completed, _, err := listing(result, "files")
+	if err != nil || len(completed) != len(files) {
+		return "", base.ErrServiceInvalidResult
+	}
+	for _, file := range files {
+		if !slices.ContainsFunc(completed, func(c map[string]any) bool { return text(c, "id") == file["id"] }) {
+			return "", base.ErrServiceInvalidResult
+		}
+	}
+	data, err := base.EncodeJSON(blocks)
+	return string(data), err
+}
+
+func (s *slackChat) PostMessage(ctx context.Context, channel, body, thread string, options ChatPostOptions) (ChatPostResult, error) {
+	status, images := options.Status, options.Images
 	fields := form{"channel": channel, "text": body}
 	if thread != "" {
 		fields["thread_ts"] = thread
 	}
 	if status != nil {
 		fields["metadata"] = string(slackMetadata(*status))
+	}
+	if len(images) > 0 {
+		blocks, err := s.imageBlocks(ctx, body, images)
+		if err != nil {
+			return ChatPostResult{}, portError(err)
+		}
+		fields["blocks"] = blocks
+		if options.AfterUpload != nil {
+			if err := options.AfterUpload(); err != nil {
+				return ChatPostResult{}, err
+			}
+		}
 	}
 	payload, err := s.post(ctx, "chat.postMessage", fields)
 	if err != nil {

@@ -115,7 +115,7 @@ func TestAPostWithStatusIsListedWithItInAnInclusiveWindow(t *testing.T) {
 	t.Parallel()
 	chat := localChat(t, t.TempDir())
 	status, _ := base.WorkflowStatusFromPayload(jsontext.Value(`{"kind":"workflow_error","reason":"failed","person_id":"alice"}`))
-	post, err := chat.PostMessage(t.Context(), "window", "@local-alice @local-bob @local-alice", "", &status)
+	post, err := chat.PostMessage(t.Context(), "window", "@local-alice @local-bob @local-alice", "", integrations.ChatPostOptions{Status: &status})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,11 +140,11 @@ func TestPostsAfterAFutureClockTickStillFollowInOrder(t *testing.T) {
 	root := t.TempDir()
 	writeChannel(t, root, "clock", `{"message_id":"first","occurred_at":"2099-01-01T00:00:00Z","text":"first"}`+"\n")
 	chat := localChat(t, root)
-	first, err := chat.PostMessage(t.Context(), "clock", "second", "", nil)
+	first, err := chat.PostMessage(t.Context(), "clock", "second", "", integrations.ChatPostOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := chat.PostMessage(t.Context(), "clock", "third", "", nil)
+	second, err := chat.PostMessage(t.Context(), "clock", "third", "", integrations.ChatPostOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}

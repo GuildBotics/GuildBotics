@@ -238,7 +238,7 @@ func (s *session) execute(request protocol.MemberRequest, incoming io.Reader) (a
 	case strings.HasPrefix(name, "memory "):
 		return s.memory()
 	case strings.HasPrefix(name, "chat "):
-		return s.chat()
+		return s.chat(incoming)
 	case strings.HasPrefix(name, "git "):
 		return s.git()
 	default:
