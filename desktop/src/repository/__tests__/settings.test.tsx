@@ -574,7 +574,7 @@ describe("settings", () => {
     const row = (await screen.findByText("Aiko", { exact: true })).closest(
       "[role=listitem]",
     ) as HTMLElement;
-    await user.click(within(row).getByRole("button", { name: "Edit" }));
+    await user.click(within(row).getByRole("button", { name: "Edit Aiko" }));
     await fill(user, within(row).getByLabelText("GitHub token"), "gh-secret");
     await user.click(within(row).getByRole("button", { name: "Save account" }));
     await waitFor(() =>
@@ -619,7 +619,7 @@ describe("settings", () => {
     const row = (await screen.findByText("Aiko", { exact: true })).closest(
       "[role=listitem]",
     ) as HTMLElement;
-    await user.click(within(row).getByRole("button", { name: "Edit" }));
+    await user.click(within(row).getByRole("button", { name: "Edit Aiko" }));
     expect(within(row).getByText("No one is asked yet.")).toBeInTheDocument();
     await user.click(
       within(row).getByRole("button", {
@@ -691,7 +691,7 @@ describe("settings", () => {
     const row = (await screen.findByText("Aiko", { exact: true })).closest(
       "[role=listitem]",
     ) as HTMLElement;
-    await user.click(within(row).getByRole("button", { name: "Edit" }));
+    await user.click(within(row).getByRole("button", { name: "Edit Aiko" }));
     // The account's kind is shown and the form starts on it.
     expect(within(row).getAllByText("Token").length).toBeGreaterThan(0);
     expect(within(row).getByRole("radio", { name: "Token" })).toBeChecked();
@@ -983,7 +983,7 @@ it("retries unavailable reviewers when refreshing an open member editor", async 
   const row = (await screen.findByText("Ken", { exact: true })).closest<HTMLElement>(
     "[role=listitem]",
   ) as HTMLElement;
-  await userEvent.click(within(row).getByRole("button", { name: "Edit" }));
+  await userEvent.click(within(row).getByRole("button", { name: "Edit Ken" }));
   await act(async () => {
     await client.invalidateQueries({ queryKey: ["members"], exact: true });
   });

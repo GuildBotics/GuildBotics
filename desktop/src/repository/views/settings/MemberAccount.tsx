@@ -1,3 +1,4 @@
+import { SettingToggle } from "./SettingToggle";
 import {
   Button,
   Card,
@@ -174,7 +175,12 @@ export function OtherAccounts({ members }: { members: Member[] }) {
       <Stack gap={6} role="list" aria-label={t("member.others")}>
         {members.map((m) => (
           <div key={m.name} role="listitem">
-            <div className="setting-row">
+            <div className="setting-row account-setting-row">
+              <SettingToggle
+                name={m.display_name || m.name}
+                open={editing === m.name}
+                onToggle={() => setEditing(editing === m.name ? null : m.name)}
+              />
               <Person
                 name={m.name}
                 displayName={m.display_name}
@@ -185,14 +191,6 @@ export function OtherAccounts({ members }: { members: Member[] }) {
               />
               <AccountBadges member={m} />
               <StateBadge>{t(`member.kind.${m.kind}`)}</StateBadge>
-              <Button
-                size="xs"
-                variant="default"
-                onClick={() => setEditing(editing === m.name ? null : m.name)}
-                aria-expanded={editing === m.name}
-              >
-                {t("common.edit")}
-              </Button>
             </div>
             {editing === m.name && (
               <Card p="md" mt="sm" mb="sm" withBorder>

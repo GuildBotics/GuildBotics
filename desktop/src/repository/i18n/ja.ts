@@ -137,6 +137,7 @@ export const ja: Record<MessageKey, string> = {
   "common.refreshing": "更新中…",
   "common.save": "保存",
   "common.cancel": "キャンセル",
+  "common.editNamed": "{{name}} を編集",
   "common.edit": "編集",
   "common.copy": "コピー",
   "common.copied": "コピーしました",
@@ -887,7 +888,6 @@ export const ja: Record<MessageKey, string> = {
   "ci.settings.state.executor_unavailable": "実行環境を使えません",
   "ci.settings.msbUnavailable": "Hub で msb を使えません。",
   "ci.settings.diagnosticOutput": "診断出力",
-  "ci.settings.editRunner": "{{name}} を編集",
   "ci.settings.runnerConfiguration": "{{name}} の設定",
   "ci.settings.ciSwitch": "CI",
   "ci.settings.ciSwitchHelp":

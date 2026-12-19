@@ -50,7 +50,7 @@ describe("MembersSection", () => {
     const user = userEvent.setup();
     routes[paths.member] = json(200, memberConfigDetail({ person_name: "" }));
     renderSetupPage("/setup?section=members");
-    await user.click(await screen.findByRole("button", { name: t("setup.members.editButton") }));
+    await user.click(await screen.findByRole("button", { name: /^Edit / }));
     await user.click(
       await screen.findByRole("tab", { name: t("setup.members.tabs.intelligence") }),
     );
@@ -65,7 +65,7 @@ describe("MembersSection", () => {
     async function editAlice(user: ReturnType<typeof userEvent.setup>) {
       routes[paths.member] = json(200, memberConfigDetail());
       renderSetupPage("/setup?section=members");
-      await user.click(await screen.findByRole("button", { name: t("setup.members.editButton") }));
+      await user.click(await screen.findByRole("button", { name: /^Edit / }));
       await screen.findByRole("tab", { name: t("setup.members.tabs.basic") });
     }
 
@@ -78,8 +78,12 @@ describe("MembersSection", () => {
     }
 
     function expectFormHeld(held: boolean) {
-      for (const name of ["editButton", "newButton", "deleteButton"]) {
-        const button = screen.getByRole("button", { name: t(`setup.members.${name}`) });
+      for (const name of [
+        /^Edit /,
+        t("setup.members.newButton"),
+        t("setup.members.deleteButton"),
+      ]) {
+        const button = screen.getByRole("button", { name });
         if (held) {
           expect(button).toBeDisabled();
         } else {
@@ -137,8 +141,8 @@ describe("MembersSection", () => {
       );
       await waitFor(() => expect(requests(paths.removeMember)).toHaveLength(1));
 
-      for (const name of ["editButton", "newButton"]) {
-        expect(screen.getByRole("button", { name: t(`setup.members.${name}`) })).toBeDisabled();
+      for (const name of [/^Edit /, t("setup.members.newButton")]) {
+        expect(screen.getByRole("button", { name })).toBeDisabled();
       }
       deletion.settle(configWriteResponse());
     });
@@ -474,7 +478,7 @@ describe("MembersSection", () => {
     const reason = "local path '/opt/nowhere' does not exist on this device";
     expect(screen.queryByText(reason)).not.toBeInTheDocument();
     const row = badge.closest('[role="listitem"]') as HTMLElement;
-    const edit = within(row).getByRole("button", { name: t("setup.members.editButton") });
+    const edit = within(row).getByRole("button", { name: "Edit Kenji", expanded: false });
     await userEvent.click(edit);
     expect(await within(row).findByText(reason)).toBeVisible();
     expect(edit).toHaveAttribute("aria-expanded", "true");
@@ -685,7 +689,7 @@ describe("MembersSection", () => {
     routes[paths.member] = json(200, memberConfigDetail({ person_name: "Alice" }));
     renderSetupPage("/setup?section=members");
 
-    await user.click(await screen.findByRole("button", { name: t("setup.members.editButton") }));
+    await user.click(await screen.findByRole("button", { name: /^Edit / }));
     await waitFor(() => expect(requests(paths.member)[0]?.path.split("/").at(-1)).toBe("alice"));
 
     const list = screen.getByRole("list", { name: t("setup.members.title") });
@@ -747,7 +751,7 @@ describe("MembersSection", () => {
       routes[paths.member] = json(200, memberConfigDetail());
       renderSetupPage("/setup?section=members");
 
-      await user.click(await screen.findByRole("button", { name: t("setup.members.editButton") }));
+      await user.click(await screen.findByRole("button", { name: /^Edit / }));
       await waitFor(() => expect(requests(paths.member)[0]?.path.split("/").at(-1)).toBe("alice"));
 
       // The footer button opens the confirmation modal; the modal's own
@@ -925,7 +929,7 @@ describe("MembersSection", () => {
     });
     renderSetupPage("/setup?section=members");
 
-    await user.click(await screen.findByRole("button", { name: t("setup.members.editButton") }));
+    await user.click(await screen.findByRole("button", { name: /^Edit / }));
     await waitFor(() => expect(requests(paths.member)[0]?.path.split("/").at(-1)).toBe("alice"));
     await user.click(screen.getByRole("tab", { name: t("setup.members.tabs.diagnostics") }));
     await user.click(

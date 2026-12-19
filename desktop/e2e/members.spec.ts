@@ -107,7 +107,7 @@ test("adds a second member through the UI and persists it to the backend", async
   const firstRow = await first.boundingBox();
   expect(defaultExecutor!.y).toBeLessThan(firstRow!.y);
 
-  const edit = first.getByRole("button", { name: "Edit", exact: true });
+  const edit = first.getByRole("button", { name: "Edit Local Agent", exact: true });
   await edit.click();
   await expect(edit).toHaveAttribute("aria-expanded", "true");
   await expect(first.getByRole("tab", { name: "Basic" })).toBeVisible();
