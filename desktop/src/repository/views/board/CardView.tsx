@@ -271,7 +271,7 @@ export function LaneButton({
       trigger={(open) => (
         <button
           type="button"
-          className="card-control"
+          className={card.lane === "in_progress" ? "card-control in-progress" : "card-control"}
           aria-label={t("relations.lane", { key: ticketRef(card), lane })}
           onClick={open}
           disabled={disabled}
