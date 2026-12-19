@@ -566,7 +566,7 @@ func (d Dispatcher) notice(ctx context.Context, batch *Batch, failure Failure, n
 	if err != nil {
 		return false, err
 	}
-	post, err := d.Client.PostMessage(ctx, channel, body, thread, &status)
+	post, err := d.Client.PostMessage(ctx, channel, body, thread, integrations.ChatPostOptions{Status: &status})
 	if err != nil {
 		return outage(err), nil
 	}

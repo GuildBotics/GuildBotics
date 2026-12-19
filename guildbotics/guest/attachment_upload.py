@@ -1,4 +1,4 @@
-"""Read a ticket image inside the command's isolated environment."""
+"""Read an attachment inside the command's isolated environment."""
 
 import os
 import stat

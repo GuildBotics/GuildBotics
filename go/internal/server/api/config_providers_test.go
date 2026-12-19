@@ -53,7 +53,7 @@ func TestConfigProviderListingAndSlackManifest(t *testing.T) {
 		}
 		m := manifest.(map[string]any)
 		scopes := m["oauth_config"].(map[string]any)["scopes"].(map[string]any)["bot"]
-		want := []any{"chat:write", "reactions:write", "channels:history", "groups:history", "im:history", "mpim:history", "channels:read", "groups:read", "users:read"}
+		want := []any{"chat:write", "files:write", "reactions:write", "channels:history", "groups:history", "im:history", "mpim:history", "channels:read", "groups:read", "users:read"}
 		if !reflect.DeepEqual(scopes, want) {
 			t.Fatalf("scopes %v", scopes)
 		}

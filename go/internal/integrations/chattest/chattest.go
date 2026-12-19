@@ -122,11 +122,11 @@ func (f *Faults) ResolveChannelID(ctx context.Context, name string) (string, boo
 	return f.ChatService.ResolveChannelID(ctx, name)
 }
 
-func (f *Faults) PostMessage(ctx context.Context, channel, text, thread string, status *base.WorkflowStatus) (integrations.ChatPostResult, error) {
+func (f *Faults) PostMessage(ctx context.Context, channel, text, thread string, options integrations.ChatPostOptions) (integrations.ChatPostResult, error) {
 	if err := f.enter(ctx, Call{Operation: "post", Channel: channel}, channel); err != nil {
 		return integrations.ChatPostResult{}, err
 	}
-	return f.ChatService.PostMessage(ctx, channel, text, thread, status)
+	return f.ChatService.PostMessage(ctx, channel, text, thread, options)
 }
 
 func (f *Faults) AddReaction(ctx context.Context, channel, message string, reaction base.SemanticReaction) error {

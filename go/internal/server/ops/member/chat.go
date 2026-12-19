@@ -1,8 +1,15 @@
 package member
 
 import (
+	"bytes"
 	"cmp"
+	"encoding/binary"
 	"encoding/json/jsontext"
+	"image"
+	_ "image/gif"
+	_ "image/jpeg"
+	_ "image/png"
+	"io"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -11,6 +18,7 @@ import (
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/integrations"
 	capability "guildbotics/go/internal/member"
+	"guildbotics/go/internal/protocol"
 )
 
 func (s *session) chatService() (integrations.ChatService, string, error) {
@@ -25,7 +33,30 @@ func (s *session) chatService() (integrations.ChatService, string, error) {
 	return chat, name, err
 }
 
-func (s *session) chat() (answer, error) {
+func chatImages(files []string, incoming io.Reader) ([]integrations.ChatImage, error) {
+	var images []integrations.ChatImage
+	for _, file := range files {
+		var size uint32
+		if incoming == nil || binary.Read(incoming, binary.BigEndian, &size) != nil {
+			return nil, capability.Refusal("cli.member.attachment_upload_read")
+		}
+		if size > protocol.MaxMemberAttachment {
+			return nil, capability.Refusal("cli.member.attachment_upload_size")
+		}
+		data := make([]byte, size)
+		if _, err := io.ReadFull(incoming, data); err != nil {
+			return nil, capability.Refusal("cli.member.attachment_upload_read")
+		}
+		_, format, err := image.DecodeConfig(bytes.NewReader(data))
+		if err != nil || (format != "png" && format != "jpeg" && format != "gif") {
+			return nil, capability.Refusal("cli.member.image_format")
+		}
+		images = append(images, integrations.ChatImage{Name: filepath.Base(strings.ReplaceAll(file, `\`, "/")), Data: data})
+	}
+	return images, nil
+}
+
+func (s *session) chat(incoming io.Reader) (answer, error) {
 	p := s.command
 	switch p.Name {
 	case "chat updates":
@@ -116,6 +147,10 @@ func (s *session) chat() (answer, error) {
 		fields["next_cursor"], fields["messages"] = result.Cursor, chatEvents(result.Events)
 		return answer{payload: fields}, err
 	case "chat post", "chat reply":
+		images, err := chatImages(p.List("file"), incoming)
+		if err != nil {
+			return answer{}, err
+		}
 		labels := map[string]string{}
 		for _, person := range s.people {
 			labels[textAt(person, "person_id")] = textAt(person, "name")
@@ -124,7 +159,7 @@ func (s *session) chat() (answer, error) {
 		if err := s.guard(); err != nil {
 			return answer{}, err
 		}
-		post, err := chat.PostMessage(s.ctx, ref.ChannelID, text, ref.ThreadID, nil)
+		post, err := chat.PostMessage(s.ctx, ref.ChannelID, text, ref.ThreadID, integrations.ChatPostOptions{Images: images, AfterUpload: s.guard})
 		fields["channel_id"], fields["thread_id"], fields["message_id"] = post.ChannelID, post.ThreadID, post.MessageID
 		fields["occurred_at"], fields["text"], fields["posted"] = chatStamp(post.OccurredAt), text, true
 		return answer{payload: fields}, err

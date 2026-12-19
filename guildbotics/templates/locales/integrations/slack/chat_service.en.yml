@@ -3,3 +3,4 @@ en:
   request_failed: "Slack did not return a valid answer."
   missing_scope: "Slack needs these scopes: %{needed}. Granted scopes: %{provided}. Update OAuth & Permissions and reinstall the app."
   api_failed: "Slack API failed (%{code})."
+  image_text_limit: "Shorten the text to 3000 characters or fewer when attaching images in Slack."

@@ -16,6 +16,7 @@ import (
 	"guildbotics/go/internal/config"
 	"guildbotics/go/internal/environment"
 	"guildbotics/go/internal/environment/host"
+	"guildbotics/go/internal/member"
 	"guildbotics/go/internal/protocol"
 	"guildbotics/go/internal/server/ops/commands"
 	memberops "guildbotics/go/internal/server/ops/member"
@@ -86,7 +87,8 @@ func readMemberInput(w http.ResponseWriter, r *http.Request, plan, git bool, dir
 	if !input.binary {
 		return input, true
 	}
-	attachment := len(input.request.Arguments) >= 3 && slices.Equal(input.request.Arguments[:3], []string{"ticket", "attachment", "upload"})
+	command, parseErr := member.Parse(input.request.Arguments)
+	attachment := parseErr == nil && !command.Help && command.Has("file")
 	if attachment == git || attachment && input.request.Phase != nil {
 		fail(w, r, http.StatusUnprocessableEntity, "member_invalid_request", nil)
 		return input, false
@@ -94,6 +96,9 @@ func readMemberInput(w http.ResponseWriter, r *http.Request, plan, git bool, dir
 	limit, code := int64(protocol.MaxMemberBundle), "member_request_too_large"
 	if attachment {
 		limit, code = protocol.MaxMemberAttachment, "member_attachment_too_large"
+		if files := command.List("file"); len(files) > 0 {
+			limit = int64(len(files)) * (protocol.MaxMemberAttachment + 4)
+		}
 	}
 	input.file, err = os.CreateTemp(directory, "guildbotics-member-*")
 	if err != nil {

@@ -359,6 +359,6 @@ func (s *serviceChat) ReplyInstruction(ctx context.Context, i execution.Instruct
 	if _, err := client.ListThreadEvents(ctx, i.Channel, i.Thread, "", 1); err != nil {
 		return err
 	}
-	_, err = client.PostMessage(ctx, i.Channel, text, i.Thread, nil)
+	_, err = client.PostMessage(ctx, i.Channel, text, i.Thread, integrations.ChatPostOptions{})
 	return err
 }

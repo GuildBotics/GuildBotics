@@ -23,7 +23,7 @@ func (t *thread) ListThreadEvents(context.Context, string, string, string, int) 
 	return integrations.ChatEventPage{}, nil
 }
 
-func (t *thread) PostMessage(_ context.Context, channel, text, threadID string, _ *base.WorkflowStatus) (integrations.ChatPostResult, error) {
+func (t *thread) PostMessage(_ context.Context, channel, text, threadID string, _ integrations.ChatPostOptions) (integrations.ChatPostResult, error) {
 	t.posted = append(t.posted, text)
 	return integrations.ChatPostResult{ChannelID: channel, MessageID: "notice", ThreadID: threadID}, nil
 }

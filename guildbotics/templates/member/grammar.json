@@ -573,6 +573,12 @@
         "help": "Channel name (alternative to --channel-id)."
       },
       {
+        "spelling": "--file",
+        "multiple": true,
+        "path": "upload",
+        "help": "Attach a PNG, JPEG or GIF (10 MiB each). Repeat for multiple images."
+      },
+      {
         "spelling": "--content-file",
         "path": "content"
       },
@@ -618,6 +624,12 @@
         "spelling": "--message-url",
         "default": "",
         "help": "Chat message URL (alternative to --channel-id with --thread-id)."
+      },
+      {
+        "spelling": "--file",
+        "multiple": true,
+        "path": "upload",
+        "help": "Attach a PNG, JPEG or GIF (10 MiB each). Repeat for multiple images."
       },
       {
         "spelling": "--content-file",

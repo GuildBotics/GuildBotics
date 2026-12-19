@@ -22,24 +22,30 @@ func (s Service) Guest(ctx context.Context, args []string, stdin string, inv hos
 	request := protocol.MemberRequest{Arguments: args, Stdin: stdin}
 	var incoming io.Reader
 	parsed, err := capability.Parse(args)
-	if err == nil && !parsed.Help && parsed.Name == "ticket attachment upload" && !inv.Access.ReadOnly {
+	if err == nil && !parsed.Help && parsed.Has("file") && !inv.Access.ReadOnly {
 		cwd, err := environment.GuestPath(inv.Cwd)
 		if err != nil {
 			return guestError("cli.member.attachment_upload_read")
 		}
-		file := parsed.Text("file")
-		content, err := guest.Execute(ctx, vm.GuestProcess{
-			Argv: environment.GuestArgv("guildbotics.guest.attachment_upload", file, strconv.Itoa(protocol.MaxMemberAttachment)),
-			Cwd:  cwd, Limit: protocol.MaxMemberAttachment,
-		})
-		if err != nil || content.Code != 0 && content.Code != 2 {
-			return guestError("cli.member.attachment_upload_read")
+		plan := parsed.Plan()
+		var data []byte
+		for _, file := range plan.AttachmentFiles {
+			content, err := guest.Execute(ctx, vm.GuestProcess{
+				Argv: environment.GuestArgv("guildbotics.guest.attachment_upload", file, strconv.Itoa(protocol.MaxMemberAttachment)),
+				Cwd:  cwd, Limit: protocol.MaxMemberAttachment,
+			})
+			if err != nil || content.Code != 0 && content.Code != 2 {
+				return guestError("cli.member.attachment_upload_read")
+			}
+			if content.Code == 2 {
+				return guestError("cli.member.attachment_upload_size")
+			}
+			data = plan.AppendAttachment(data, content.Stdout)
 		}
-		if content.Code == 2 {
-			return guestError("cli.member.attachment_upload_size")
+		incoming = bytes.NewReader(data)
+		if parsed.Name == "ticket attachment upload" {
+			request.Data = map[string]any{"attachment_name": path.Base(parsed.Text("file"))}
 		}
-		incoming = bytes.NewReader(content.Stdout)
-		request.Data = map[string]any{"attachment_name": path.Base(file)}
 	}
 	s.processes = guest
 	response := s.Execute(ctx, request, false, incoming, &inv)
