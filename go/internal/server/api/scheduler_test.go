@@ -392,7 +392,9 @@ func hostCall(ctx context.Context, entry environment.Entry, call string, payload
 	}
 	request.Header.Set("Authorization", "Bearer "+entry.Process.Env["GUILDBOTICS_HOST_TOKEN"])
 	request.Header.Set("Content-Type", "application/json")
-	response, err := http.DefaultClient.Do(request)
+	// Another httptest.Server can close idle default connections outside our synctest bubble.
+	client := http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
+	response, err := client.Do(request)
 	if err != nil {
 		return 0, nil, err
 	}
