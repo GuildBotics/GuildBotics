@@ -54,6 +54,21 @@ type turns struct {
 	checkpoint Checkpoint
 }
 
+func chatParticipants(inv *wire.CommandRequestJsonInvocation) (*wire.ChatSubject, map[string]string, error) {
+	if inv == nil || inv.Work == nil || inv.Work.Chat == nil {
+		return nil, nil, nil
+	}
+	var prompt struct {
+		Labels map[string]string `json:"participant_labels"`
+	}
+	if raw := inv.Payload["prompt"]; raw != nil {
+		if err := json.Unmarshal(raw, &prompt); err != nil {
+			return nil, nil, err
+		}
+	}
+	return (*wire.ChatSubject)(inv.Work.Chat), prompt.Labels, nil
+}
+
 func (s *Started) commandSession(ctx context.Context, c environment.Command, resolved *wire.ResolvedGuestJson, placed *Placed) (environment.Session, func(), error) {
 	r := s.runner
 	t := &turns{started: s, command: c, tools: make(map[string]bool), summaryTools: make(map[string]bool), ctx: ctx, workspace: c.Workspace, lang: resolved.Language, loans: make(map[string]*toollogin.Loan),
@@ -72,21 +87,13 @@ func (s *Started) commandSession(ctx context.Context, c environment.Command, res
 		if placed != nil && placed.Slot != "" {
 			session.Processes.SetLocation(placed.Runner, placed.Slot)
 		}
-		var prompt struct {
-			Labels map[string]string `json:"participant_labels"`
-		}
-		var subject *wire.ChatSubject
-		if c.Invocation != nil && c.Invocation.Work != nil {
-			subject = (*wire.ChatSubject)(c.Invocation.Work.Chat)
-			if raw := c.Invocation.Payload["prompt"]; subject != nil && raw != nil {
-				if err := json.Unmarshal(raw, &prompt); err != nil {
-					return session, nil, err
-				}
-			}
+		subject, labels, err := chatParticipants(c.Invocation)
+		if err != nil {
+			return session, nil, err
 		}
 		t.broker = host.NewNativeBroker(ctx, host.Invocation{
 			PersonID: c.PersonID, RunID: c.RunID, TraceID: c.TraceID, WorkKind: c.WorkKind, WorkIdentity: c.WorkIdentity,
-			Cwd: c.Cwd, Access: c.Access, Repair: s.repair, ChatSubject: subject, ParticipantLabels: prompt.Labels,
+			Cwd: c.Cwd, Access: c.Access, Repair: s.repair, ChatSubject: subject, ParticipantLabels: labels,
 		}, r.MemberHandler(c.Workspace, session.Processes), nil)
 	}
 	onDenied := func(route host.Route) {
