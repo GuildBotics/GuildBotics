@@ -185,7 +185,7 @@ name = "go-macos"
 required = true
 os = "macos"
 paths = [
-  "go/**", "go.mod", "go.sum", "assets.go", ".guildbotics-ci.toml",
+  "go/**", "**/*.go", "go.mod", "go.sum", ".guildbotics-ci.toml",
   # assets.go embeds them.
   "skills/guildbotics/SKILL.md", "guildbotics/templates/**", "hub-update.json",
 ]
