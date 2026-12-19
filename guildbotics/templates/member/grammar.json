@@ -1017,7 +1017,7 @@
       {
         "spelling": "--interactive",
         "flag": true,
-        "help": "Create for interactive work."
+        "help": "Set this ticket's own mode for required owner operations, restricted data checks or hands-on device work, independently of inherited mode."
       },
       {
         "spelling": "--assignee",
@@ -1034,12 +1034,12 @@
       },
       {
         "spelling": "--parent",
-        "help": "Parent ticket URL."
+        "help": "URL of the ticket whose scope this work splits out."
       },
       {
         "spelling": "--blocked-by",
         "multiple": true,
-        "help": "Blocking ticket URL. Repeat for several blockers."
+        "help": "Repeat once per prerequisite ticket URL whose completion is required to start."
       },
       {
         "spelling": "--human-approved",
@@ -1057,7 +1057,7 @@
     ],
     "read_only": false,
     "content_required": true,
-    "help": "Open a follow-up ticket a human asked for, in the repository a ticket's read names (`repository`); every ticket is on the board. Creation settings are covered by the human's approval. The lane defaults to ready with a parent or blockers, new otherwise; interactive work starting now uses --interactive --assignee <person_id> --lane in_progress."
+    "help": "Open a human-requested or approved ticket in the tracker named by repository. Follow explicit instructions. Within that approval, infer --interactive, --parent and --blocked-by independently from completion criteria and related tickets. Clarify ambiguity or conflicts before creating. Set all options in one call. For filing alone use --lane new and leave unassigned. For immediate interactive implementation use --interactive --assignee <person_id> --lane in_progress. Report links, settings and reasons. Creation approval does not authorize later changes to interactive mode."
   },
   "ticket update": {
     "options": [
