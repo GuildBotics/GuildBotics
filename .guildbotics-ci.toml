@@ -1,6 +1,5 @@
 # The checks of every push and pull request. GitHub Actions runs only what
-# this runner cannot: macOS static checks and Windows client tests
-# (.github/workflows/ci.yml).
+# the runners cannot: Windows client tests (.github/workflows/ci.yml).
 # The runner supplies the image version, CPUs, memory and network access.
 # Commands start in /work, a Git checkout of the commit with its history and
 # tags, as a user that is not root, with CI metadata only; each array entry has
@@ -176,6 +175,28 @@ commands = ['''
 set -eu
 export GOMODCACHE=/work/.ci/go/mod GOCACHE=/work/.ci/go/build GOFLAGS=-modcacherw
 go test -race -count=1 ./go/... .
+''']
+timeout_secs = 1800
+cache = { paths = [".ci/go"], key_files = ["go.sum"] }
+
+# What needs the macOS SDK and cgo. scripts/macos-ci-image.sh builds the image.
+[[jobs]]
+name = "go-macos"
+required = true
+os = "macos"
+paths = [
+  "go/**", "**/*.go", "go.mod", "go.sum", ".guildbotics-ci.toml",
+  # assets.go embeds them.
+  "skills/guildbotics/SKILL.md", "guildbotics/templates/**", "hub-update.json",
+]
+image = "guildbotics/macos-ci:dev"
+commands = ['''
+set -eu
+export PATH="/usr/local/bin:$PATH" CGO_ENABLED=1
+export GOMODCACHE="$PWD/.ci/go/mod" GOCACHE="$PWD/.ci/go/build" GOFLAGS=-modcacherw
+go run ./go/cmd/native-ci
+# The client with the Keychain adapter it is distributed with.
+GOFLAGS="-modcacherw -tags=client_keychain -ldflags=-linkmode=internal" go test -count=1 ./go/cmd/guildbotics-client
 ''']
 timeout_secs = 1800
 cache = { paths = [".ci/go"], key_files = ["go.sum"] }
