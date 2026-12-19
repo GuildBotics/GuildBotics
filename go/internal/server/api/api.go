@@ -61,6 +61,7 @@ type Options struct {
 	ToolLogin          *toollogin.Service
 	Logger             *slog.Logger
 	Now                func() time.Time
+	SchedulerTick      func(time.Duration) <-chan time.Time
 	AttemptLimit       int
 	ChatAttemptLimit   int
 	MemberTimeout      time.Duration
@@ -181,6 +182,9 @@ func New(opts Options) *API {
 	boundary := new(execution.Boundary)
 	a.boundary = boundary
 	a.scheduler = scheduler.New(boundary, a.now)
+	if opts.SchedulerTick != nil {
+		a.scheduler.Tick = opts.SchedulerTick
+	}
 	if a.commands != nil {
 		commandRunner := *a.commands
 		commandRunner.ToolLogin = a.toolLogin

@@ -27,6 +27,7 @@ import (
 	"guildbotics/go/internal/integrations/slacktest"
 	"guildbotics/go/internal/observability"
 	"guildbotics/go/internal/server/api"
+	"guildbotics/go/internal/server/ops/chat"
 	"guildbotics/go/internal/server/servertest"
 	"guildbotics/go/internal/wire"
 )
@@ -687,7 +688,7 @@ func testLocalChatInstruction(t *testing.T, explicit bool) {
 	original := "@local-" + member + " change the order"
 	forwarded := make(chan struct{})
 	tickets := make(chan string, 4)
-	f, _ := runFixture(t, func(ctx context.Context, e environment.Entry) (wire.CommandReplyJson, error) {
+	guest := envtest.Guest(func(ctx context.Context, e environment.Entry) (wire.CommandReplyJson, error) {
 		req, err := envtest.Request(e)
 		if err != nil || req.Invocation == nil {
 			return wire.CommandReplyJson{}, err
@@ -733,6 +734,13 @@ func testLocalChatInstruction(t *testing.T, explicit bool) {
 		}
 		return wire.CommandReplyJson{}, hostMember(ctx, e, summary, "task", "complete", "--status", status)
 	})
+	clock := &manualClock{now: time.Now()}
+	ticks := make(chan time.Time, 1)
+	pkg := must(filepath.Abs("../../../../guildbotics"))
+	f, _ := runFixtureIn(t, servertest.New(t, servertest.Options{
+		Guest: guest, Package: pkg, Now: clock.Now,
+		SchedulerTick: func(time.Duration) <-chan time.Time { return ticks },
+	}), pkg)
 	s, path := patrolFixture(t, f)
 	ticket = readyFixtureTicket(t, s, path, "Order")
 	root := filepath.Join(f.Workspace(), ".guildbotics")
@@ -746,18 +754,50 @@ func testLocalChatInstruction(t *testing.T, explicit bool) {
 	}
 	f.RunService(t)
 	defer stopScheduler(t, f, true)
-	if explicit {
-		eventually(t, "ticket did not ask", func() bool {
-			for _, r := range must(observability.OpenRunStore(f.Workspace()).MemberRecords(member)) {
-				if r.WorkIdentity["ticket_url"] == ticket && r.Result != nil && r.Result.Status == observability.Asking {
-					return true
-				}
+	poll := func() {
+		select {
+		case ticks <- clock.Now():
+		default:
+		}
+	}
+	runs := observability.OpenRunStore(f.Workspace())
+	asked := func() bool {
+		for _, r := range must(runs.MemberRecords(member)) {
+			if r.WorkIdentity["ticket_url"] == ticket && r.FinishedAt != nil && r.Result != nil && r.Result.Status == observability.Asking {
+				return true
 			}
-			return false
+		}
+		return false
+	}
+	if explicit {
+		// Unprocessed messages in the same thread are forwarded together.
+		store := chat.Store{Writes: base.NewSharedWrites(filepath.Join(f.Root, "identity"), f.Workspace())}
+		eventually(t, "ticket did not ask or M1 was not processed", func() bool {
+			poll()
+			cursor, _, err := store.ReadQueue("local", member, "C1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			processed, _ := cursor["processed_event_ids"].([]any)
+			return slices.Contains(processed, any("C1:M1")) && asked()
 		})
 		appendChat(t, channel, chatMessage("M2", "M1", original))
 	}
-	eventually(t, "no reply to the original thread", func() bool { return len(replies(t, channel, "Order changed.")) > 0 })
+	eventually(t, "no reply to the original thread", func() bool {
+		if len(replies(t, channel, "Order changed.")) > 0 {
+			return true
+		}
+		select {
+		case <-forwarded:
+			// Only retry instruction selection between the two ticket runs.
+			if len(tickets) == 1 && asked() {
+				clock.Advance(5 * time.Second)
+			}
+		default:
+		}
+		poll()
+		return false
+	})
 	eventually(t, "forwarding chat did not finish", func() bool {
 		for _, r := range must(observability.OpenRunStore(f.Workspace()).MemberRecords(member)) {
 			if r.WorkKind != "chat" || r.FinishedAt == nil {

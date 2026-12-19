@@ -94,6 +94,7 @@ type Options struct {
 	HookPaths []string
 	// Now is the server's clock; time.Now by default.
 	Now                func() time.Time
+	SchedulerTick      func(time.Duration) <-chan time.Time
 	MemberTimeout      time.Duration
 	ChatTransport      http.RoundTripper
 	ConfigWriteTimeout time.Duration
@@ -181,7 +182,8 @@ func New(t *testing.T, opts Options) *Fixture {
 		MemberRuns: f.MemberRuns,
 		Auth:       f.Auth, Data: data, IdentityRoot: filepath.Join(root, "identity"), MachineName: MachineName, UI: opts.UI,
 		InstanceID: "instance", HubExecutable: opts.HubExecutable, Keychain: f.Keys, Workspace: workspace,
-		CodeHost: opts.CodeHost, HookPaths: opts.HookPaths, Now: now, MemberTimeout: opts.MemberTimeout, ChatTransport: opts.ChatTransport,
+		CodeHost: opts.CodeHost, HookPaths: opts.HookPaths, Now: now, SchedulerTick: opts.SchedulerTick,
+		MemberTimeout: opts.MemberTimeout, ChatTransport: opts.ChatTransport,
 		ConfigWriteTimeout: opts.ConfigWriteTimeout,
 		Commands: &commands.Runner{
 			Guest: func(context.Context) (environment.Guest, error) {

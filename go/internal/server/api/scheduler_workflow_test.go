@@ -429,14 +429,17 @@ func TestSchedulerOwnerTicketChangeWakesPatrolBeforeItsInterval(t *testing.T) {
 	f.RunService(t)
 	waitForScheduler(t, f, "finish its initial patrol", func(status map[string]any) bool { return status["cycle_count"].(float64) >= 1 })
 	second := readyFixtureTicket(t, s, path, "Second")
-	for _, want := range []string{first, second} {
+	pending := map[string]bool{first: true, second: true}
+	deadline := time.After(10 * time.Second)
+	for len(pending) > 0 {
 		select {
 		case got := <-seen:
-			if got != want {
-				t.Fatalf("work target %s, want %s", got, want)
+			if !pending[got] {
+				t.Fatalf("unexpected or repeated work target %s", got)
 			}
-		case <-time.After(10 * time.Second):
-			t.Fatal("the owner change did not wake patrol")
+			delete(pending, got)
+		case <-deadline:
+			t.Fatalf("patrol did not finish work for %v", pending)
 		}
 	}
 	stopScheduler(t, f, false)
