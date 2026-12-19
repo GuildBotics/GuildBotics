@@ -76,7 +76,20 @@ for (const width of [1440, 1024]) {
       await page.route("**/-/guildbotics/api/team", async (route) => {
         const response = await route.fetch();
         const team = await response.json();
-        if (new URL(page.url()).searchParams.get("section") !== "members") {
+        const url = new URL(page.url());
+        if (url.pathname.endsWith("/members") && !url.searchParams.has("capture")) {
+          const local = team.members.find(
+            (m: { person_id: string }) => m.person_id === "local-agent",
+          );
+          team.members.push(
+            ...["Rui", "Mika", "Sana"].map((name) => ({
+              ...local,
+              name,
+              person_id: name.toLowerCase(),
+            })),
+          );
+        }
+        if (url.searchParams.get("section") !== "members") {
           await route.fulfill({ response, json: team });
           return;
         }
@@ -212,6 +225,41 @@ for (const width of [1440, 1024]) {
         span_count: 0,
         attributes: {},
       };
+      await page.route("**/service/member-ticket-load", (route) =>
+        route.fulfill({
+          json: Object.fromEntries(
+            ["local-agent", "rui", "mika", "sana"].map((id, i) => [
+              id,
+              { count: i === 1 ? 1 : 0, limit: 3, deferred: false },
+            ]),
+          ),
+        }),
+      );
+      await page.route("**/board/cards?*", (route) =>
+        route.fulfill({
+          json: {
+            items: new URL(page.url()).searchParams.has("capture")
+              ? []
+              : [
+                  {
+                    key: "42",
+                    title: "Check the release plan",
+                    url: "/workspaces/acme/repos/demo/tickets/42",
+                    repository: "acme/demo",
+                    lane: "in_progress",
+                    state: "open",
+                    assignee: { name: "rui" },
+                    pull_requests: [],
+                    labels: [],
+                    children: [],
+                    blocked_by: [],
+                    blocks: [],
+                  },
+                ],
+            next_cursor: null,
+          },
+        }),
+      );
       await page.route("**/-/guildbotics/api/members/status", async (route) => {
         const fixture = new URL(page.url()).searchParams.get("capture");
         if (fixture === "empty") {
@@ -258,7 +306,25 @@ for (const width of [1440, 1024]) {
                     { ...active("sample-stopping", "Check the release notes", 3), paused: true },
                     { ...active("sample-paused", "Update the test plan", 5), paused: true },
                   ],
-            member_routines: [],
+            thread_waits: fixture
+              ? []
+              : [
+                  {
+                    person_id: "rui",
+                    channel: "general",
+                    thread: "T12",
+                    owner: "Local Agent",
+                    paused: false,
+                  },
+                  {
+                    person_id: "mika",
+                    channel: "design",
+                    thread: "T34",
+                    owner: "Local Agent",
+                    paused: true,
+                  },
+                ],
+            member_routines: [{ person_id: "sana", last_routine_at: new Date().toISOString() }],
             rate_limits: {},
           },
         });
@@ -317,6 +383,9 @@ for (const width of [1440, 1024]) {
           await session.send("Emulation.setEmulatedVisionDeficiency", { type: "none" });
           await session.detach();
         }
+        if (screen === "members-error") {
+          await expect(main.getByRole("table").getByRole("alert")).toBeVisible();
+        }
         if (phase === "after" && screen === "members") {
           const currentWork = main.getByRole("table", { name: "Member status" });
           await expect(currentWork.getByText("Stopping", { exact: true })).toBeInViewport();
@@ -336,6 +405,22 @@ for (const width of [1440, 1024]) {
           }
           await session.send("Emulation.setEmulatedVisionDeficiency", { type: "none" });
           await session.detach();
+          for (const action of ["finish", "resume"]) {
+            const badge = currentWork.getByText(`Waiting for Local Agent to ${action}`);
+            await badge.scrollIntoViewIfNeeded();
+            await expect(badge).toBeInViewport({ ratio: 1 });
+            expect(
+              await badge.evaluate((el) => {
+                const rect = el.getBoundingClientRect();
+                return (
+                  rect.top >= 0 &&
+                  rect.bottom <= window.innerHeight &&
+                  el.scrollWidth <= el.clientWidth &&
+                  el.scrollHeight <= el.clientHeight
+                );
+              }),
+            ).toBe(true);
+          }
         }
         if (screen.startsWith("member-")) {
           await expect(main.getByRole("tab", { name: "Basic" })).toBeVisible();

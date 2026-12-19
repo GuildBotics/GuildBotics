@@ -69,6 +69,11 @@ func (b *Boundary) HasWork(key WorkKey) bool {
 	return busy
 }
 
+func (b *Boundary) ThreadBusy(key WorkKey) (bool, error) {
+	paused, err := b.Instructions.Paused(key)
+	return paused || b.HasWork(key), err
+}
+
 func (b *Boundary) Waiting(person string) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()

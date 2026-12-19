@@ -187,8 +187,8 @@ func (s *serviceChat) Next(ctx context.Context, person string) (*scheduler.ChatW
 				return false
 			}
 			key := execution.Thread(s.setting.Workspace, provider, channel, thread)
-			paused, err := s.boundary.Instructions.Paused(key)
-			return err != nil || paused || s.boundary.HasWork(key)
+			busy, err := s.boundary.ThreadBusy(key)
+			return err != nil || busy
 		}, Ready: func(channel string) bool {
 			return s.heartbeat.State(provider, person, channel, s.setting.Now()) == "ready"
 		}}
@@ -296,12 +296,7 @@ func (s *serviceChat) roster(provider string, client integrations.ChatService) (
 			return nil, "", err
 		}
 		roles, _ := metadata["roles"].(map[string]any)
-		account := "local-" + person.PersonID
-		if provider == "slack" {
-			fields, _ := metadata["account_info"].(map[string]any)
-			account, _ = fields["slack_user_id"].(string)
-			account = strings.TrimSpace(account)
-		}
+		account := chatAccount(provider, person.PersonID, metadata)
 		if account != "" {
 			people = append(people, chat.Person{ID: person.PersonID, Name: person.Name, Account: client.SelfUserID(base.ActorName(account)), Roles: roles})
 		}
@@ -361,4 +356,86 @@ func (s *serviceChat) ReplyInstruction(ctx context.Context, i execution.Instruct
 	}
 	_, err = client.PostMessage(ctx, i.Channel, text, i.Thread, integrations.ChatPostOptions{})
 	return err
+}
+
+func chatAccount(provider, person string, metadata map[string]any) string {
+	account := "local-" + person
+	if provider == "slack" {
+		fields, _ := metadata["account_info"].(map[string]any)
+		account, _ = fields["slack_user_id"].(string)
+		account = strings.TrimSpace(account)
+	}
+	return account
+}
+
+type threadWait struct {
+	Person  string `json:"person_id"`
+	Owner   string `json:"owner"`
+	Channel string `json:"channel"`
+	Thread  string `json:"thread"`
+	Paused  bool   `json:"paused"`
+}
+
+func (a *API) threadWaits(root string, paused, active []execution.Active) ([]threadWait, error) {
+	waits := []threadWait{}
+	works := slices.Concat(paused, active)
+	if !slices.ContainsFunc(works, func(w execution.Active) bool { return w.Target["kind"] == "chat" }) {
+		return waits, nil
+	}
+	configRoot := filepath.Join(root, ".guildbotics", "config")
+	settings, err := chatConfiguration(configRoot)
+	if err != nil {
+		return nil, err
+	}
+	provider := strings.ToLower(jsonTextField(settings, "name"))
+	if provider != "local" && provider != "slack" {
+		return waits, nil
+	}
+	team, err := config.LoadTeam(configRoot, a.identityRoot)
+	if err != nil {
+		return nil, err
+	}
+	names := map[string]string{}
+	for _, m := range team.Members {
+		names[m.PersonID] = m.Name
+	}
+	store := chat.Store{Writes: base.NewSharedWrites(a.identityRoot, root)}
+	for _, m := range team.Members {
+		if !m.IsActive || m.PersonType == "human" {
+			continue
+		}
+		metadata, err := config.GuestMember(config.CommandRoots{Config: configRoot}, a.identityRoot, m.PersonID)
+		if err != nil {
+			return nil, err
+		}
+		account := chatAccount(provider, m.PersonID, metadata)
+		if account == "" || !chat.HasSubscriptions(metadata) {
+			continue
+		}
+		pending := map[string]map[string]bool{}
+		for _, w := range works {
+			if w.Person == m.PersonID || w.Target["kind"] != "chat" {
+				continue
+			}
+			channel, thread := jsonTextField(w.Target, "channel"), jsonTextField(w.Target, "thread")
+			if pending[channel] == nil {
+				pending[channel], err = store.PendingMentions(provider, m.PersonID, account, channel)
+				if err != nil {
+					return nil, err
+				}
+			}
+			if !pending[channel][thread] {
+				continue
+			}
+			busy, err := a.boundary.ThreadBusy(execution.Thread(root, provider, channel, thread))
+			if err != nil {
+				return nil, err
+			}
+			if busy {
+				waits = append(waits, threadWait{m.PersonID, names[w.Person], channel, thread, w.Paused})
+				delete(pending[channel], thread)
+			}
+		}
+	}
+	return waits, nil
 }
