@@ -64,6 +64,20 @@ describe("IntelligenceEditor (team default)", () => {
     );
   });
 
+  it("shows and hides the advanced settings with the disclosure", async () => {
+    const user = userEvent.setup();
+    renderSetupPage("/setup?section=intelligence");
+    const button = await screen.findByRole("button", { name: t("setup.intelligence.advanced") });
+    expect(button).toHaveAttribute("aria-expanded", "false");
+    await user.click(button);
+    expect(button).toHaveAttribute("aria-expanded", "true");
+    const models = await screen.findByText(t("setup.intelligence.tabs.models"));
+    expect(models).toBeVisible();
+    await user.click(button);
+    expect(button).toHaveAttribute("aria-expanded", "false");
+    await waitFor(() => expect(models).not.toBeVisible());
+  });
+
   it("renames an LLM slot on blur and sends it on save, without losing focus while typing", async () => {
     routes[paths.intelligences] = json(
       200,

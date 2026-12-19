@@ -114,6 +114,38 @@ test("opens the repository list and editor in the same settings layout", async (
   await expect(page).toHaveURL(/\/workspaces\/acme\/setup\?section=project$/);
 });
 
+test("points the advanced settings chevron right when closed and down when open", async ({
+  page,
+}) => {
+  await page.goto("/setup?section=intelligence");
+  const advanced = page.getByRole("button", { name: "Advanced settings", exact: true });
+  // Include the rotation of the wrapper around the downward-pointing SVG.
+  const angle = () =>
+    advanced.locator("svg").evaluate((svg) => {
+      const matrix = (svg as SVGSVGElement).getScreenCTM()!;
+      return Math.round((Math.atan2(matrix.b, matrix.a) * 180) / Math.PI);
+    });
+  await expect.poll(angle).toBe(-90);
+  await advanced.click();
+  await expect.poll(angle).toBe(0);
+  await advanced.click();
+  await expect.poll(angle).toBe(-90);
+});
+
+test("pins the save heading to the top of the settings viewport", async ({ page }) => {
+  await page.goto("/setup?section=intelligence&advanced=intelligence");
+  await page.locator("#default-cli-settings").evaluate((el) => el.scrollIntoView());
+  const heading = page.locator(".intelligence-settings-heading");
+  await expect
+    .poll(() =>
+      heading.evaluate(
+        (el) =>
+          el.getBoundingClientRect().top - el.closest(".workspace")!.getBoundingClientRect().top,
+      ),
+    )
+    .toBe(0);
+});
+
 test("scrolls AI settings links below the fixed save heading", async ({ page }) => {
   const expectBelowSaveHeader = async (destination: Locator) => {
     await expect(destination).toBeInViewport();
