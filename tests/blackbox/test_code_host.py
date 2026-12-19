@@ -70,6 +70,86 @@ def assert_ready(result, head):
     assert result["required_checks"] == "passed"
 
 
+def test_file_interactive_child_ticket_with_prerequisites(stack):
+    parent = create_ticket(stack, "Rollout")
+    prerequisites = [create_ticket(stack, title) for title in ("Build", "Provision")]
+    url = create_ticket(
+        stack,
+        "Verify on Windows",
+        "--interactive",
+        "--lane",
+        "new",
+        "--parent",
+        parent,
+        "--blocked-by",
+        prerequisites[0],
+        "--blocked-by",
+        prerequisites[1],
+    )
+    item = ticket(stack, url)
+    assert item["interactive"] is True
+    assert item["interactive_ancestor"] is None
+    assert item["lane"] == "new"
+    assert item["assignee"] is None
+    assert item["parent"]["url"] == parent
+    assert sorted(b["url"] for b in item["blocked_by"]) == sorted(prerequisites)
+
+
+def test_interactive_ticket_and_inherited_mode(stack):
+    parent = create_ticket(stack, "Verify on Windows", "--interactive", "--lane", "new")
+
+    child = create_ticket(stack, "Automate checks", "--parent", parent, "--lane", "new")
+    inherited = ticket(stack, child)
+    assert inherited["interactive"] is False
+    assert inherited["interactive_ancestor"]["url"] == parent
+    assert inherited["lane"] == "new"
+
+    started = create_ticket(
+        stack,
+        "Implement now",
+        "--interactive",
+        "--assignee",
+        PERSON,
+        "--lane",
+        "in_progress",
+        "--parent",
+        parent,
+    )
+    active = ticket(stack, started)
+    assert active["interactive"] is True
+    assert active["assignee"]["name"] == stack.provider.member_identity
+    assert active["lane"] == "in_progress"
+    assert active["parent"]["url"] == parent
+
+
+def test_device_checks_surround_isolated_implementation(stack):
+    before = create_ticket(stack, "Inspect device", "--interactive", "--lane", "new")
+    implementation = create_ticket(
+        stack, "Build fix", "--lane", "new", "--blocked-by", before
+    )
+    after = create_ticket(
+        stack,
+        "Verify build",
+        "--interactive",
+        "--lane",
+        "new",
+        "--blocked-by",
+        implementation,
+    )
+
+    for url, interactive, blockers in (
+        (before, True, []),
+        (implementation, False, [before]),
+        (after, True, [implementation]),
+    ):
+        item = ticket(stack, url)
+        assert item["interactive"] is interactive
+        assert item["interactive_ancestor"] is None
+        assert item["lane"] == "new"
+        assert item["assignee"] is None
+        assert [b["url"] for b in item["blocked_by"]] == blockers
+
+
 def test_tickets_and_their_relations(stack):
     parent = create_ticket(stack, "Parent")
     blocker = create_ticket(stack, "Blocker")
