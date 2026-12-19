@@ -9,8 +9,10 @@ type Commands struct {
 	GitCredential struct {
 		Action string `arg:""`
 	} `cmd:""`
-	Install struct{} `cmd:""`
-	Run     struct {
+	Install struct {
+		SkipCleanup bool `hidden:""`
+	} `cmd:""`
+	Run struct {
 		Person  string
 		Resume  *string
 		Cancel  *string
