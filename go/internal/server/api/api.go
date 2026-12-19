@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"guildbotics/go/internal/config"
+	"guildbotics/go/internal/integrations"
 	"guildbotics/go/internal/observability"
 	"guildbotics/go/internal/server/ops/auth"
 	"guildbotics/go/internal/server/ops/commands"
@@ -99,6 +100,7 @@ type API struct {
 	configWriteTimeout     time.Duration
 	memberLocalTime        func() *time.Location
 	chatTransport          http.RoundTripper
+	chatIdentities         integrations.ChatIdentities
 	attemptLimit           int
 	chatAttemptLimit       int
 	boundary               *execution.Boundary

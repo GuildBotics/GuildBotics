@@ -110,6 +110,7 @@ func chatSubscribers(workspace, identities string) (string, []string, error) {
 }
 
 type serviceChat struct {
+	identities   *integrations.ChatIdentities
 	boundary     *execution.Boundary
 	setting      commands.Setting
 	keychain     config.Keychain
@@ -125,7 +126,7 @@ func (a *API) serviceChat(setting commands.Setting) *serviceChat {
 	if a.commands == nil {
 		return nil
 	}
-	return &serviceChat{boundary: a.commands.Boundary, attemptLimit: a.chatAttemptLimit, setting: setting, keychain: a.keychain, transport: a.chatTransport, templates: filepath.Join(a.commands.Package, "templates"), heartbeat: member.NewReceiverHeartbeat(setting.Workspace)}
+	return &serviceChat{identities: &a.chatIdentities, boundary: a.commands.Boundary, attemptLimit: a.chatAttemptLimit, setting: setting, keychain: a.keychain, transport: a.chatTransport, templates: filepath.Join(a.commands.Package, "templates"), heartbeat: member.NewReceiverHeartbeat(setting.Workspace)}
 }
 
 func (s *serviceChat) member(person string) (string, map[string]any, *integrations.Factory, error) {
@@ -151,7 +152,7 @@ func (s *serviceChat) member(person string) (string, map[string]any, *integratio
 	slackURL, _ := settings["base_url"].(string)
 	display, _ := metadata["name"].(string)
 	factory := integrations.NewFactory(integrations.Config{PersonID: person, DisplayName: display, ChatProvider: provider,
-		LocalRoot: filepath.Join(s.setting.Workspace, ".guildbotics", "local", "services"), SlackBaseURL: slackURL, Transport: s.transport}, secrets)
+		LocalRoot: filepath.Join(s.setting.Workspace, ".guildbotics", "local", "services"), SlackBaseURL: slackURL, Identities: s.identities, Transport: s.transport}, secrets)
 	return provider, metadata, factory, nil
 }
 
@@ -177,7 +178,7 @@ func (s *serviceChat) Next(ctx context.Context, person string) (*scheduler.ChatW
 	if err != nil {
 		return nil, err
 	}
-	people, language, err := s.roster(provider, client)
+	people, language, err := s.roster(ctx, factory)
 	if err != nil {
 		return nil, err
 	}
@@ -283,7 +284,7 @@ func chatConfiguration(root string) (map[string]any, error) {
 	return chatConfig, nil
 }
 
-func (s *serviceChat) roster(provider string, client integrations.ChatService) ([]chat.Person, string, error) {
+func (s *serviceChat) roster(ctx context.Context, factory *integrations.Factory) ([]chat.Person, string, error) {
 	root := filepath.Join(s.setting.Workspace, ".guildbotics", "config")
 	team, err := config.LoadTeam(root, s.setting.IdentityRoot)
 	if err != nil {
@@ -296,14 +297,9 @@ func (s *serviceChat) roster(provider string, client integrations.ChatService) (
 			return nil, "", err
 		}
 		roles, _ := metadata["roles"].(map[string]any)
-		account := "local-" + person.PersonID
-		if provider == "slack" {
-			fields, _ := metadata["account_info"].(map[string]any)
-			account, _ = fields["slack_user_id"].(string)
-			account = strings.TrimSpace(account)
-		}
+		account := factory.ChatAccount(ctx, metadata)
 		if account != "" {
-			people = append(people, chat.Person{ID: person.PersonID, Name: person.Name, Account: client.SelfUserID(base.ActorName(account)), Roles: roles})
+			people = append(people, chat.Person{ID: person.PersonID, Name: person.Name, Account: account, Roles: roles})
 		}
 	}
 	return people, team.Language, nil

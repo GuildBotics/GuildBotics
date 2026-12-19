@@ -215,7 +215,7 @@ func (a *API) memberApp() *branvil.App {
 }
 
 func (a *API) memberService(selected string) memberops.Service {
-	return memberops.Service{Offer: a.commands.Offer, Instruct: a.scheduler.Instruct, Boundary: a.boundary, Workspace: selected, IdentityRoot: a.identityRoot, Data: a.data, MachineName: a.machineName, Keychain: a.keychain, Recorder: a.recorder, Branvil: a.memberApp(), Now: a.now, LocalTime: a.memberLocalTime}
+	return memberops.Service{ChatIdentities: &a.chatIdentities, ChatTransport: a.chatTransport, Offer: a.commands.Offer, Instruct: a.scheduler.Instruct, Boundary: a.boundary, Workspace: selected, IdentityRoot: a.identityRoot, Data: a.data, MachineName: a.machineName, Keychain: a.keychain, Recorder: a.recorder, Branvil: a.memberApp(), Now: a.now, LocalTime: a.memberLocalTime}
 }
 
 func (a *API) memberHandler(selected string, processes *environment.GuestProcesses) host.Handler {

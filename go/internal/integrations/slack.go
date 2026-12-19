@@ -3,6 +3,7 @@ package integrations
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"io"
 	"maps"
@@ -223,12 +224,22 @@ func text(v any, key string) string {
 	return s
 }
 
+// ChatIdentities retains one successful lookup per member in the Hub.
+type ChatIdentities struct{ members sync.Map }
+type cachedIdentity struct {
+	mu        sync.Mutex
+	base      string
+	tokenHash [32]byte
+	identity  ChatIdentity
+}
+
 type slackChat struct {
-	api       slackAPI
-	member    string
-	token     string
-	tokenName string
-	appToken  string
+	identities *ChatIdentities
+	api        slackAPI
+	member     string
+	token      string
+	tokenName  string
+	appToken   string
 
 	mu       sync.Mutex
 	channels map[string]string
@@ -290,6 +301,23 @@ func page(channel string, payload map[string]any) (ChatEventPage, error) {
 }
 
 func (s *slackChat) BotIdentity(ctx context.Context) (ChatIdentity, error) {
+	if s.identities == nil {
+		return s.lookupIdentity(ctx)
+	}
+	value, _ := s.identities.members.LoadOrStore(s.member, &cachedIdentity{})
+	entry := value.(*cachedIdentity)
+	entry.mu.Lock()
+	defer entry.mu.Unlock()
+	hash := sha256.Sum256([]byte(s.token))
+	if entry.base == s.api.base && entry.tokenHash == hash && entry.identity.UserID != "" {
+		return entry.identity, nil
+	}
+	identity, err := s.lookupIdentity(ctx)
+	entry.base, entry.tokenHash, entry.identity = s.api.base, hash, identity
+	return identity, err
+}
+
+func (s *slackChat) lookupIdentity(ctx context.Context) (ChatIdentity, error) {
 	payload, err := s.post(ctx, "auth.test", form{})
 	if err != nil {
 		return ChatIdentity{}, portError(err)
@@ -328,10 +356,6 @@ func (s *slackChat) CheckCredentials(ctx context.Context) ([]CredentialCheck, er
 		checks = append(checks, check)
 	}
 	return checks, nil
-}
-
-func (s *slackChat) SelfUserID(account base.ActorName) string {
-	return strings.TrimSpace(string(account))
 }
 
 // ParseMessageURL reads a permalink, .../archives/<channel>/p<digits>, or a
@@ -577,6 +601,8 @@ var (
 	ephemeralLabel = regexp.MustCompile(`(?i)^(?:user|agent)_\p{Nd}+$`)
 )
 
+func EphemeralLabel(label string) bool { return ephemeralLabel.MatchString(label) }
+
 // RenderParticipantText writes each @label as a mention of the user it
 // labels, ignoring ASCII case; among users with the same label, the last
 // by ID wins. A label that is ephemeral for anyone is written without its
@@ -586,7 +612,7 @@ func (s *slackChat) RenderParticipantText(text string, labels map[string]string)
 	return participantLabel.ReplaceAllStringFunc(text, func(match string) string {
 		label := match[1:]
 		for _, value := range labels {
-			if asciiEqualFold(value, label) && ephemeralLabel.MatchString(value) {
+			if asciiEqualFold(value, label) && EphemeralLabel(value) {
 				return label
 			}
 		}
