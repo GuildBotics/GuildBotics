@@ -62,7 +62,8 @@ func TestWebRequestsAndMetadata(t *testing.T) {
 		t.Fatal(err)
 	}
 	status := status(t)
-	posted, err := chat.PostMessage(t.Context(), "C1", "hello", "1.0", integrations.ChatPostOptions{Status: &status})
+	body := strings.Repeat("画", 3001)
+	posted, err := chat.PostMessage(t.Context(), "C1", body, "1.0", integrations.ChatPostOptions{Status: &status})
 	if err != nil || posted.ThreadID != "1.0" || posted.OccurredAt.Nanosecond() != 1000 {
 		t.Fatalf("post %+v, %v", posted, err)
 	}
@@ -83,7 +84,7 @@ func TestWebRequestsAndMetadata(t *testing.T) {
 	if got := calls[1].Form; got.Get("cursor") != "page2" || got.Get("ts") != "1.0" || got.Get("limit") != "2" {
 		t.Errorf("replies %v", got)
 	}
-	if got := calls[2].Form; got.Get("thread_ts") != "1.0" || got.Get("metadata") != metadata {
+	if got := calls[2].Form; got.Get("thread_ts") != "1.0" || got.Get("metadata") != metadata || got.Get("text") != body {
 		t.Errorf("post %v", got)
 	}
 	var names []string

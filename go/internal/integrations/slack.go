@@ -15,6 +15,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"guildbotics/go/internal/base"
 )
@@ -472,6 +473,10 @@ func (s *slackChat) uploadImage(ctx context.Context, image ChatImage) (string, e
 
 // Complete privately so only chat.postMessage publishes to the thread and returns its timestamp.
 func (s *slackChat) imageBlocks(ctx context.Context, body string, images []ChatImage) (string, error) {
+	// Keep mrkdwn intact in one section and reject oversize text before uploading any files.
+	if utf8.RuneCountInString(body) > 3000 {
+		return "", base.ServiceDiagnostic(base.ServiceFailure, "integrations.slack.chat_service.image_text_limit", nil)
+	}
 	blocks := []map[string]any{{"type": "section", "text": form{"type": "mrkdwn", "text": body}}}
 	var files []form
 	for _, img := range images {

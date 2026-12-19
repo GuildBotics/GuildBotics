@@ -102,10 +102,12 @@ func TestMemberChatImagesLocal(t *testing.T) {
 func TestMemberChatImagesSlack(t *testing.T) {
 	s := memberFixture(t, false)
 	guest, pngData := imageGuest(t)
-	var posts, uploads atomic.Int32
+	body := strings.Repeat("画", 3000)
+	var requests, posts, uploads atomic.Int32
 	queue := filepath.Join(s.Workspace, ".guildbotics/state/chat_state/slack/alex/pending_events/C1.json")
 	memberFile(t, queue, `{"events":[]}`)
 	web := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
 		switch r.URL.Path {
 		case "/files.getUploadURLExternal":
 			name := r.FormValue("filename")
@@ -138,10 +140,10 @@ func TestMemberChatImagesSlack(t *testing.T) {
 		case "/chat.postMessage":
 			posts.Add(1)
 			var blocks []map[string]any
-			if r.FormValue("channel") != "C1" || r.FormValue("thread_ts") != "1.0" || r.FormValue("text") != "pictures" ||
+			if r.FormValue("channel") != "C1" || r.FormValue("thread_ts") != "1.0" || r.FormValue("text") != body ||
 				json.Unmarshal([]byte(r.FormValue("blocks")), &blocks) != nil || len(blocks) != 3 ||
 				blocks[0]["type"] != "section" || blocks[1]["type"] != "image" || blocks[2]["type"] != "image" ||
-				objectAt(blocks[0], "text")["text"] != "pictures" || objectAt(blocks[1], "slack_file")["id"] != "a" || objectAt(blocks[2], "slack_file")["id"] != "b" {
+				objectAt(blocks[0], "text")["text"] != body || objectAt(blocks[1], "slack_file")["id"] != "a" || objectAt(blocks[2], "slack_file")["id"] != "b" {
 				t.Error("unexpected post")
 			}
 			fmt.Fprint(w, `{"ok":true,"ts":"2.0"}`)
@@ -170,18 +172,22 @@ func TestMemberChatImagesSlack(t *testing.T) {
 		}
 	}
 	check()
-	reply := func(file string) host.MemberResult {
-		return s.Guest(t.Context(), []string{"chat", "reply", "--person", "alex", "--channel-id", "C1", "--thread-id", "1.0", "--content-stdin", "--file", file, "--file", "b.png"}, "pictures", inv, guest)
+	reply := func(file, text string) host.MemberResult {
+		return s.Guest(t.Context(), []string{"chat", "reply", "--person", "alex", "--channel-id", "C1", "--thread-id", "1.0", "--content-stdin", "--file", file, "--file", "b.png"}, text, inv, guest)
 	}
-	denied := reply("denied.png")
+	tooLong := reply("a.png", body+"像")
+	if tooLong.ExitCode == 0 || !strings.Contains(tooLong.Stderr, "3000") || requests.Load() != 0 {
+		t.Fatalf("requests=%d, error=%s", requests.Load(), tooLong.Stderr)
+	}
+	denied := reply("denied.png", body)
 	if denied.ExitCode == 0 || !strings.Contains(denied.Stderr, "files:write") || !strings.Contains(denied.Stderr, "reinstall") || posts.Load() != 0 {
 		t.Fatal(denied)
 	}
-	if stale := reply("a.png"); stale.ExitCode == 0 || !strings.Contains(stale.Stderr, base.T("en", "cli.member.chat_updates.new_messages")) || posts.Load() != 0 {
+	if stale := reply("a.png", body); stale.ExitCode == 0 || !strings.Contains(stale.Stderr, base.T("en", "cli.member.chat_updates.new_messages")) || posts.Load() != 0 {
 		t.Fatal(stale)
 	}
 	check()
-	result := reply("a.png")
+	result := reply("a.png", body)
 	posted := memberObject(t, result.ExitCode, result.Stdout, result.Stderr)
 	if posted["message_id"] != "2.0" || posts.Load() != 1 {
 		t.Fatal(posted)

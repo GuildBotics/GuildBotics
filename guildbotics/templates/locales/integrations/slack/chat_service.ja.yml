@@ -3,3 +3,4 @@ ja:
   request_failed: "Slack から有効な応答がありませんでした。"
   missing_scope: "Slack に必要なスコープ: %{needed}。付与済みスコープ: %{provided}。OAuth & Permissions を更新してアプリを再インストールしてください。"
   api_failed: "Slack API に失敗しました（%{code}）。"
+  image_text_limit: "Slack で画像を添付する場合は、本文を 3000 文字以内に短くしてください。"
