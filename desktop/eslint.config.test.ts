@@ -165,3 +165,51 @@ describe("semantic color tokens", () => {
     expect(result.messages).toEqual([]);
   });
 });
+
+describe("shared desktop layout", () => {
+  it.each([
+    [
+      "tsx",
+      'import { Accordion as A } from "@mantine/core"; <A.Control chevron={<Icon />} />',
+      "shared-disclosure",
+    ],
+    [
+      "tsx",
+      'import { Accordion } from "@mantine/core"; <Accordion disableChevronRotation />',
+      "shared-disclosure",
+    ],
+    ["css", ".project-settings-header { position: sticky; top: 0; }", "shared-settings-heading"],
+    [
+      "tsx",
+      'import { Accordion } from "@mantine/core"; <Accordion><Accordion.Control /></Accordion>',
+      null,
+    ],
+    ["tsx", "<Menu chevron={<Icon />} />", null],
+    [
+      "css",
+      ".intelligence-settings-heading { position: sticky; top: 0; }",
+      "shared-settings-heading",
+    ],
+    [
+      "css",
+      ".setting-editor-header, .intelligence-settings-heading { position: sticky; top: calc(-1 * var(--workspace-top-padding)); }",
+      null,
+    ],
+    ["css", ".list-header { position: sticky; }", null],
+  ])("checks %s: %s", async (ext, code, rule) => {
+    const [result] = await eslint.lintText(code, { filePath: `src/Example.${ext}` });
+    expect(result.fatalErrorCount).toBe(0);
+    expect(result.messages.filter((m) => m.ruleId?.startsWith("layout/"))).toEqual(
+      rule
+        ? [
+            expect.objectContaining({
+              ruleId: `layout/${rule}`,
+              severity: 2,
+              line: 1,
+              column: expect.any(Number),
+            }),
+          ]
+        : [],
+    );
+  });
+});
