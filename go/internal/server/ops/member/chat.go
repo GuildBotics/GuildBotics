@@ -172,6 +172,9 @@ func (s *session) chat(incoming io.Reader) (answer, error) {
 			return answer{}, err
 		}
 		post, err := chat.PostMessage(s.ctx, ref.ChannelID, text, ref.ThreadID, integrations.ChatPostOptions{Images: images, AfterUpload: s.guard})
+		if len(images) > 0 && err != nil {
+			s.recordImageFailure(err)
+		}
 		fields["channel_id"], fields["thread_id"], fields["message_id"] = post.ChannelID, post.ThreadID, post.MessageID
 		fields["occurred_at"], fields["text"], fields["posted"] = chatStamp(post.OccurredAt), text, true
 		return answer{payload: fields}, err

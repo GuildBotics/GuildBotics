@@ -1,6 +1,7 @@
 package member
 
 import (
+	"errors"
 	"maps"
 	"strings"
 
@@ -165,4 +166,15 @@ func (s *session) interactiveStatus(status string) {
 		}, s.mask)
 		return err
 	})
+}
+
+func (s *session) recordImageFailure(err error) {
+	if failure, ok := errors.AsType[*base.ServiceError](err); ok && failure.Args()["operation"] != "" {
+		s.attributes = map[string]string{"error.message": s.mask.Text(strings.TrimSpace(renderError(err, s.language, s.mask, false).Stderr))}
+		if s.invocation != nil {
+			_ = s.writes.Transaction(func(w *base.Writer) error {
+				return s.recordEvent(w, "member.command.failed", map[string]any{"command": "member " + s.command.Name}, s.attributes)
+			})
+		}
+	}
 }

@@ -165,6 +165,7 @@ diagnostic	go/internal/hubcli/update.go hubUpdater.cli Unmarshal x1
 diagnostic	go/internal/hubcli/update.go hubUpdater.restoreService DecodeJSON x1
 diagnostic	go/internal/integrations/local.go parseLocalRecord ParseJSON x1
 diagnostic	go/internal/integrations/slack.go slackAPI.postPayload ParseJSON x1
+fallback	go/internal/integrations/slack.go slackResponseFailure ParseJSON x1
 fallback	go/internal/integrations/slacklistener.go slackListener.receiveFrame ParseJSON x1
 fixture	go/internal/integrations/slacktest/slacktest.go Double.socket Unmarshal x1
 component	go/internal/member/command.go loadGrammar ParseJSON x1

@@ -24,7 +24,7 @@ var setupSlackCode = regexp.MustCompile("^[a-z_]{1,80}$")
 var setupSlackScopes = regexp.MustCompile("^[a-z_:, ]*$")
 
 func (p SlackProbe) Call(ctx context.Context, method, token string, fields map[string]string) (map[string]any, string, string) {
-	value, err := p.api.postPayload(ctx, method, token, fields)
+	value, err := p.api.postPayload(ctx, method, token, fields, nil)
 	reply, ok := value.(map[string]any)
 	if err != nil || !ok {
 		return nil, "unreachable", ""
