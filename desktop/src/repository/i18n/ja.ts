@@ -138,7 +138,6 @@ export const ja: Record<MessageKey, string> = {
   "common.save": "保存",
   "common.cancel": "キャンセル",
   "common.editNamed": "{{name}} を編集",
-  "common.edit": "編集",
   "common.copy": "コピー",
   "common.copied": "コピーしました",
   "common.notProvided": "未記入",

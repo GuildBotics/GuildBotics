@@ -1,3 +1,4 @@
+import { expectEditorAligned } from "./setting-editor";
 import { expect, type Page } from "@playwright/test";
 import { captureRepositoryScreen } from "./repository-screenshot";
 import { test } from "./stack-context";
@@ -112,7 +113,7 @@ test("captures the repository editor and upstream failure", async ({ page }) => 
   await page
     .getByRole("listitem")
     .filter({ hasText: "acme/demo" })
-    .getByRole("button", { name: "Edit" })
+    .getByRole("button", { name: "Edit acme/demo", exact: true })
     .click();
   await capture(page, "repository-basics");
   await page.getByRole("tab", { name: "CI", exact: true }).click();
@@ -144,10 +145,11 @@ test("saves repository settings from different tabs and keeps Save in view", asy
   await page.setViewportSize({ width: 1024, height: 650 });
   await page.goto(settings);
   const repo = page.getByRole("listitem").filter({ hasText: "acme/demo" });
-  await repo.getByRole("button", { name: "Edit" }).click();
+  await repo.getByRole("button", { name: "Edit acme/demo", exact: true }).click();
   const editor = repo.getByRole("region", { name: "acme/demo" });
   const save = editor.getByRole("button", { name: "Save", exact: true });
   await expect(save).toBeDisabled();
+  await expectEditorAligned(editor, repo.locator(".setting-row-summary"));
   await editor.getByRole("tab", { name: "CI", exact: true }).click();
   const approvals = editor.getByRole("textbox", { name: "Required approvals" });
   await approvals.fill("2");
@@ -162,7 +164,7 @@ test("saves repository settings from different tabs and keeps Save in view", asy
   await save.click();
   await expect(editor.getByText("Saved.", { exact: true })).toBeVisible();
   await page.reload();
-  await repo.getByRole("button", { name: "Edit" }).click();
+  await repo.getByRole("button", { name: "Edit acme/demo", exact: true }).click();
   await editor.getByRole("tab", { name: "CI", exact: true }).click();
   await expect(approvals).toHaveValue("2");
   await editor.getByRole("tab", { name: "Labels", exact: true }).click();

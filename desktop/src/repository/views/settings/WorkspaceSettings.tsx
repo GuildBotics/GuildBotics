@@ -81,6 +81,7 @@ export function WorkspaceSettings({
             <div key={r.path} role="listitem">
               <div className="setting-row repository-setting-row">
                 <SettingToggle
+                  name={r.path}
                   open={editing === r.path}
                   onToggle={() => setEditing(editing === r.path ? null : r.path)}
                 />

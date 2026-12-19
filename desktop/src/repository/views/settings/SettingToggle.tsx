@@ -8,13 +8,13 @@ export function SettingToggle({
   disabled,
   onToggle,
 }: {
-  name?: string;
+  name: string;
   open: boolean;
   disabled?: boolean;
   onToggle: () => void;
 }) {
   const t = useT();
-  const label = name ? t("common.editNamed", { name }) : t("common.edit");
+  const label = t("common.editNamed", { name });
   return (
     <ActionIcon
       size="sm"
