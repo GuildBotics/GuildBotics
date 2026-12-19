@@ -727,6 +727,38 @@ describe("ticket view", () => {
     expect(screen.getAllByRole("alert")).toEqual([failure]);
   });
 
+  it("keeps a failed label entry available for retry", async () => {
+    let labels = ["bug"];
+    const shown = () => card("1", "new", { labels });
+    const fake = fakeApi(
+      ticketRoutes({
+        [`GET ${TICKET}`]: () => json(200, shown()),
+        [`PATCH ${TICKET}`]: [
+          apiError(400, "invalid", "Label rejected."),
+          () => {
+            labels = ["bug", "UI"];
+            return json(200, { ticket: shown(), state_changed: false });
+          },
+        ],
+      }),
+    );
+    const user = userEvent.setup();
+    renderApp("/workspaces/acme/repos/demo/tickets/1");
+    const group = within(await screen.findByRole("group", { name: "Labels" }));
+    await user.click(group.getByRole("button", { name: "+ New label" }));
+    const input = group.getByRole("textbox", { name: "Label name" });
+    await user.type(input, "UI{Enter}");
+    expect(await group.findByRole("alert")).toHaveTextContent("Label rejected.");
+    expect(input).toHaveValue("UI");
+    await user.click(group.getByRole("button", { name: "Create and select" }));
+    expect(await group.findByRole("checkbox", { name: "UI" })).toBeChecked();
+    expect(group.getByRole("checkbox", { name: "bug" })).toBeChecked();
+    expect(fake.calls("PATCH", TICKET)[1]?.body).toEqual({
+      add_labels: ["UI"],
+      define_labels: ["UI"],
+    });
+  });
+
   it("toggles the repository's labels on the ticket", async () => {
     const fake = fakeApi(
       ticketRoutes({

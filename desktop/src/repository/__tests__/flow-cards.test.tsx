@@ -652,6 +652,43 @@ describe("task flow cards", () => {
     });
   });
 
+  it("defines only selected draft labels when submitting the ticket", async () => {
+    const path = "/api/v1/repos/acme/demo/tickets";
+    const fake = fakeApi(flowRoutes({ ["POST " + path]: json(201, card("9", "new")) }));
+    const user = userEvent.setup();
+    renderApp("/workspaces/acme/task-flow");
+    await screen.findByText("Title of 1");
+    await user.click(screen.getByRole("button", { name: "Add ticket" }));
+    const dialog = within(await screen.findByRole("dialog"));
+    await user.type(dialog.getByRole("textbox", { name: "Title" }), "Search");
+    const open = async () => {
+      await user.click(dialog.getByRole("button", { name: "+ New label" }));
+      return dialog.getByRole("textbox", { name: "Label name" });
+    };
+    const input = await open();
+    expect(input).toHaveFocus();
+    await user.type(input, "  ");
+    expect(dialog.getByRole("button", { name: "Create and select" })).toBeDisabled();
+    await user.type(input, "検索");
+    fireEvent.keyDown(input, { key: "Enter", isComposing: true });
+    expect(dialog.queryByRole("checkbox", { name: "検索" })).toBeNull();
+    await user.keyboard("{Enter}");
+    await user.type(await open(), "temporary{Enter}");
+    await user.click(dialog.getByRole("checkbox", { name: "temporary" }));
+    await user.type(await open(), "bug{Enter}");
+    await user.type(await open(), "cancel{Escape}");
+    expect(dialog.queryByRole("textbox", { name: "Label name" })).toBeNull();
+    expect(fake.calls("POST", path)).toHaveLength(0);
+    await user.click(dialog.getByRole("button", { name: "Create ticket" }));
+    await waitFor(() =>
+      expect(fake.calls("POST", path)[0]?.body).toMatchObject({
+        title: "Search",
+        labels: ["検索", "bug"],
+        define_labels: ["検索"],
+      }),
+    );
+  });
+
   it("adds a ticket with its body and labels and remembers the repository", async () => {
     const fake = fakeApi(
       flowRoutes({

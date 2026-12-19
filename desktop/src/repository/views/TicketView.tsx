@@ -1,3 +1,4 @@
+import { TicketLabels } from "./ticket/TicketLabels";
 import { PullStateBadge } from "./pull/PullStateBadge";
 import { useNavigate } from "react-router";
 import {
@@ -6,7 +7,6 @@ import {
   Box,
   Button,
   Card,
-  Chip,
   Group,
   Menu,
   Select,
@@ -324,36 +324,30 @@ export function TicketView({
                 data={LANES.map((l) => ({ value: l, label: t(`lane.${l}`) }))}
               />
               {place.isError && <TicketError error={place.error} />}
-              <Stack gap={6} role="group" aria-label={t("ticket.labels")}>
-                <Text size="sm" fw={500}>
-                  {t("ticket.labels")}
-                </Text>
-                {repoQuery.data && repoQuery.data.labels.length === 0 ? (
-                  <Text size="xs" c="dimmed">
-                    {t("ticket.noLabelsDefined")}
-                  </Text>
-                ) : (
-                  <Group gap={6}>
-                    {(repoQuery.data?.labels ?? tk.labels).map((l) => (
-                      <Chip
-                        key={l}
-                        size="xs"
-                        checked={tk.labels.includes(l)}
-                        disabled={update.isPending}
-                        onChange={(on) =>
-                          update.mutate(on ? { add_labels: [l] } : { remove_labels: [l] })
+              <TicketLabels
+                key={tk.url}
+                options={[...new Set([...(repoQuery.data?.labels ?? []), ...tk.labels])]}
+                selected={tk.labels}
+                pending={update.isPending}
+                onToggle={(label, on, done) =>
+                  update.mutate(
+                    on
+                      ? {
+                          add_labels: [label],
+                          define_labels: repoQuery.data?.labels.includes(label)
+                            ? undefined
+                            : [label],
                         }
-                      >
-                        {l}
-                      </Chip>
-                    ))}
-                  </Group>
-                )}
+                      : { remove_labels: [label] },
+                    { onSuccess: done },
+                  )
+                }
+              >
                 {repoQuery.isError && (
                   <ErrorMessage error={repoQuery.error} retry={repoQuery.refetch} />
                 )}
                 {updateError("add_labels") ?? updateError("remove_labels")}
-              </Stack>
+              </TicketLabels>
               <Stack gap={4}>
                 <Switch
                   label={t("ticket.interactive")}

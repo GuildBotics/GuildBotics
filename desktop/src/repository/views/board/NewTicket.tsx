@@ -1,4 +1,5 @@
-import { Button, Chip, Group, Modal, Select, Stack, Text, TextInput } from "@mantine/core";
+import { TicketLabels } from "../ticket/TicketLabels";
+import { Button, Group, Modal, Select, Stack, Text, TextInput } from "@mantine/core";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import * as api from "../../api/endpoints";
@@ -27,6 +28,7 @@ interface Draft {
   title: string;
   body: string;
   labels: string[];
+  definitions: string[];
 }
 
 function useCreate(workspace: string, onCreated: (t: Ticket) => void) {
@@ -37,6 +39,7 @@ function useCreate(workspace: string, onCreated: (t: Ticket) => void) {
         title: draft.title.trim(),
         body: draft.body,
         labels: draft.labels,
+        define_labels: draft.definitions.length ? draft.definitions : undefined,
         lane,
       }),
     onSuccess: onCreated,
@@ -99,7 +102,7 @@ export function NewTicketModal({
   const [lane, setLane] = useState<CreateLane | null>(null);
   const [draft, setDraft] = useState<Omit<Draft, "repo"> | null>(null);
   const [uploading, setUploading] = useState(false);
-  const current = draft ?? { title: "", body: "", labels: [] };
+  const current = draft ?? { title: "", body: "", labels: [], definitions: [] };
   const openLanes = lanes.filter((lane) => lane !== "done");
   const chosenLane = lane ?? initialLane ?? openLanes[0] ?? "new";
   const repository = repos.find((r) => r.path === repo);
@@ -126,7 +129,14 @@ export function NewTicketModal({
         aria-label={t("board.newTicket")}
         onSubmit={(e) => {
           e.preventDefault();
-          create.mutate({ draft: { ...current, repo }, lane: chosenLane });
+          create.mutate({
+            draft: {
+              ...current,
+              repo,
+              definitions: current.definitions.filter((l) => current.labels.includes(l)),
+            },
+            lane: chosenLane,
+          });
         }}
       >
         <Stack gap="md">
@@ -140,7 +150,7 @@ export function NewTicketModal({
                 fixed={uploading || hasAttachment(current.body) ? t("attach.repoFixed") : undefined}
                 onChange={(r) => {
                   onRepo(r);
-                  setDraft({ ...current, labels: [] });
+                  setDraft({ ...current, labels: [], definitions: [] });
                 }}
               />
             )}
@@ -167,25 +177,26 @@ export function NewTicketModal({
             attachTo={repo}
             onUploading={setUploading}
           />
-          {repository && repository.labels.length > 0 && (
-            <Stack gap={6}>
-              <Text size="sm" fw={500}>
-                {t("ticket.labels")}
-              </Text>
-              <Chip.Group
-                multiple
-                value={current.labels}
-                onChange={(labels) => setDraft({ ...current, labels })}
-              >
-                <Group gap={6}>
-                  {repository.labels.map((l) => (
-                    <Chip key={l} value={l} size="xs">
-                      {l}
-                    </Chip>
-                  ))}
-                </Group>
-              </Chip.Group>
-            </Stack>
+          {repository && (
+            <TicketLabels
+              key={repo}
+              options={[...new Set([...repository.labels, ...current.definitions])]}
+              selected={current.labels}
+              pending={create.isPending}
+              onToggle={(label, on, done) => {
+                setDraft({
+                  ...current,
+                  labels: on
+                    ? [...current.labels, label]
+                    : current.labels.filter((l) => l !== label),
+                  definitions:
+                    !repository.labels.includes(label) && !current.definitions.includes(label)
+                      ? [...current.definitions, label]
+                      : current.definitions,
+                });
+                done?.();
+              }}
+            />
           )}
           {create.isError && <ErrorMessage error={create.error} />}
           <Group justify="flex-end">

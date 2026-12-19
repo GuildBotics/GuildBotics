@@ -360,9 +360,10 @@ func writeTicket(w *store.Writer, old, t *Ticket) error {
 
 // NewTicket is a ticket to create.
 type NewTicket struct {
-	Title  string   `json:"title"`
-	Body   string   `json:"body,omitzero"`
-	Labels []string `json:"labels,omitzero"`
+	Title        string   `json:"title"`
+	Body         string   `json:"body,omitzero"`
+	Labels       []string `json:"labels,omitzero"`
+	DefineLabels []string `json:"define_labels,omitzero"`
 	// Lane is the open lane of its workspace's board the ticket goes to the
 	// end of: new, ready or in_progress.
 	Lane        *string  `json:"lane"`
@@ -374,7 +375,28 @@ type NewTicket struct {
 	UpstreamIssue *string `json:"upstream_issue"`
 }
 
-func undefinedLabels(repo *Repo, labels []string) error {
+// Only the owner can define selected labels, in the same transaction as the ticket.
+func applyTicketLabels(w *store.Writer, c *caller, repo *Repo, labels, define []string) error {
+	if len(define) > 0 {
+		if err := c.requireOwner(); err != nil {
+			return err
+		}
+		if err := checkLabels(define); err != nil {
+			return err
+		}
+		for _, name := range define {
+			if !slices.Contains(labels, name) {
+				return errInvalid("Label '%s' is not selected.", name)
+			}
+		}
+		if next := appendNew(repo.Labels, define...); len(next) != len(repo.Labels) {
+			repo.Labels = next
+			repo.Revision++
+			if err := w.Put(store.Repos, idKey(repo.ID), repo); err != nil {
+				return err
+			}
+		}
+	}
 	var missing []string
 	for _, l := range labels {
 		if !slices.Contains(repo.Labels, l) {
@@ -440,7 +462,7 @@ func (a *App) createTicket(c *caller, repoPath string, input NewTicket) (*Ticket
 		if err := writable(repo); err != nil {
 			return nil, err
 		}
-		if err := undefinedLabels(repo, input.Labels); err != nil {
+		if err := applyTicketLabels(w, c, repo, input.Labels, input.DefineLabels); err != nil {
 			return nil, err
 		}
 		number, err := w.Next("ticket:" + repo.ID)
@@ -519,6 +541,9 @@ func (a *App) createTicket(c *caller, repoPath string, input NewTicket) (*Ticket
 		return nil, err
 	}
 	a.publishTickets(actor, view)
+	if len(input.DefineLabels) > 0 {
+		a.Events.PublishAs("repo", view.Repository, "", actor)
+	}
 	a.Events.PublishAs("board", workspaceOf(view.Repository), "", actor)
 	return view, nil
 }
@@ -733,6 +758,7 @@ type TicketPatch struct {
 	Title        *string            `json:"title"`
 	Body         *string            `json:"body"`
 	AddLabels    []string           `json:"add_labels,omitzero"`
+	DefineLabels []string           `json:"define_labels,omitzero"`
 	RemoveLabels []string           `json:"remove_labels,omitzero"`
 	Interactive  *bool              `json:"interactive"`
 	State        *string            `json:"state"`
@@ -865,7 +891,7 @@ func (a *App) updateTicket(c *caller, repoPath, key string, patch TicketPatch) (
 		if patch.Revision != nil && *patch.Revision != old.Revision {
 			return nil, errConflict("Ticket %s is at revision %d, not %d.", key, old.Revision, *patch.Revision)
 		}
-		if err := undefinedLabels(repo, patch.AddLabels); err != nil {
+		if err := applyTicketLabels(w, c, repo, patch.AddLabels, patch.DefineLabels); err != nil {
 			return nil, err
 		}
 		t := cloneTicket(old)
@@ -1027,6 +1053,9 @@ func (a *App) updateTicket(c *caller, repoPath, key string, patch TicketPatch) (
 	}
 	after := out.result.Ticket
 	a.publishTickets(actor, out.before, after)
+	if len(patch.DefineLabels) > 0 {
+		a.Events.PublishAs("repo", after.Repository, "", actor)
+	}
 	if after.Lane == "ready" && (after.Lane != out.before.Lane || after.Rank != out.before.Rank) {
 		a.Events.PublishAs("board", workspaceOf(after.Repository), "", actor)
 	}
