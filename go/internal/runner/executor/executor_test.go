@@ -162,7 +162,7 @@ func TestTheWorkDiskIsWholeExt4BlockGroups(t *testing.T) {
 
 func TestTheScriptQuotesEveryCommand(t *testing.T) {
 	t.Parallel()
-	s := jobScript([]string{"echo 'a b'", "exit 3"})
+	s := JobScript([]string{"echo 'a b'", "exit 3"})
 	if !strings.HasPrefix(s, "trap sync EXIT\n[ -w \"$HOME\" ] || { export HOME=/tmp/home; mkdir -p \"$HOME\"; }\n") {
 		t.Errorf("%q", s)
 	}

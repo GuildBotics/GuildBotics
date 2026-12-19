@@ -9,7 +9,9 @@ import (
 
 // Image is an image the runner's cache holds.
 type Image struct {
-	Reference    string `json:"reference"`
+	Reference string `json:"reference"`
+	// OS is "" for a Linux image, or the OS of the machines it was built on.
+	OS           string `json:"os,omitzero"`
 	Architecture string `json:"architecture"`
 	Digest       string `json:"digest"`
 }
@@ -53,9 +55,15 @@ func SameReference(a, b string) bool {
 	return okA && okB && refA == refB
 }
 
-// Supports is whether the image can run jobs that name reference.
-func (i Image) Supports(reference string) bool {
-	return SameReference(i.Reference, reference) && i.Digest != "" &&
+// MacOS is the OS of the jobs and images that run in macOS VMs.
+const MacOS = "macos"
+
+// Supports is whether the image can run the Linux jobs that name reference.
+func (i Image) Supports(reference string) bool { return i.Runs(&JobDef{Image: reference}) }
+
+// Runs is whether the image can run job.
+func (i Image) Runs(job *JobDef) bool {
+	return i.OS == job.OS && SameReference(i.Reference, job.Image) && i.Digest != "" &&
 		(i.Architecture == "arm64" || i.Architecture == "amd64")
 }
 

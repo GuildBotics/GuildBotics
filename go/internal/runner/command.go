@@ -16,6 +16,7 @@ import (
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/runner/ci"
 	"guildbotics/go/internal/runner/executor"
+	"guildbotics/go/internal/runner/native"
 	"guildbotics/go/internal/vm"
 )
 
@@ -61,6 +62,10 @@ type Options struct {
 	// Git is the git the runner checks the source out with, an absolute
 	// path ("" when none was found).
 	Git string
+	// UserHome is the home directory of the user the runner runs as.
+	UserHome string
+	// Language is the language of what the runner tells the owner.
+	Language string
 	// Transport carries the requests to the server, through the proxy the
 	// entry chose; nil is one without a proxy.
 	Transport      http.RoundTripper
@@ -90,6 +95,8 @@ type Settings struct {
 	MemberSnapshots string
 	RuntimeFiles    fs.FS
 	Git             string
+	UserHome        string
+	Language        string
 	Transport       http.RoundTripper
 	Log             *slog.Logger
 }
@@ -111,7 +118,7 @@ func newSettings(o Options, url string, config ci.RunnerConfig) (*Settings, erro
 	}
 	return &Settings{
 		URL: normalized, Token: o.Token, WorkDir: workDir, MsbHome: home, IdleWait: DefaultIdleWait,
-		RunnerHome: root, RuntimeFiles: o.RuntimeFiles, Git: o.Git, Transport: o.Transport, Log: log,
+		RunnerHome: root, RuntimeFiles: o.RuntimeFiles, Git: o.Git, UserHome: o.UserHome, Language: o.Language, Transport: o.Transport, Log: log,
 	}, nil
 }
 
@@ -234,6 +241,18 @@ func CheckExecutor(ctx context.Context, s *Settings, stdout io.Writer) (int, err
 	}
 	_, err := fmt.Fprintf(stdout, "runtime: SDK (msb %s)\nMSB_HOME: %s\nwork directory: %s\nexecutor: %s\n",
 		vm.Version(), ms.Home(), s.WorkDir, state)
+	if tart := native.Host(s.RunnerHome, s.UserHome, s.Language, s.Log); err == nil && tart != nil {
+		// The runner serves without it.
+		inventory := tart.Inventory()
+		state := "unavailable (" + inventory.Detail + ")"
+		if inventory.Detail == "" {
+			state = "ready"
+			for _, image := range inventory.Images {
+				state += "; " + image.Reference + " " + image.Digest
+			}
+		}
+		_, err = fmt.Fprintf(stdout, "macOS VM directory: %s\nmacOS VM: %s\n", tart.Home, state)
+	}
 	if err != nil || !health.Ready {
 		return 1, err
 	}
@@ -272,7 +291,12 @@ func ServeClaims(ctx context.Context, s *Settings) error {
 	runner.IdleWait, runner.MemberRuns, runner.Log = s.IdleWait, s.MemberRuns, s.Log
 	s.Log.Info(fmt.Sprintf("runner %s serving %s (work directory %s)", name, s.URL, s.WorkDir))
 	ms, runtime := s.microsandbox(ctx, name)
-	err = runner.Serve(ctx, ms)
+	runner.SyncImages = func(ctx context.Context) error { return api.SyncImages(ctx, ms) }
+	current := executor.Executor(ms)
+	if tart := native.Host(s.RunnerHome, s.UserHome, s.Language, s.Log); tart != nil {
+		current = WithNative(ms, tart)
+	}
+	err = runner.Serve(ctx, current)
 	if runtime != nil {
 		runtime.Drain(context.WithoutCancel(ctx))
 	}

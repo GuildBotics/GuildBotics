@@ -87,7 +87,7 @@ func managedImage(catalog []ci.Archive, image ci.Image) *ci.Image {
 }
 
 func sameImage(a, b ci.Image) bool {
-	return ci.SameReference(a.Reference, b.Reference) && a.Architecture == b.Architecture
+	return a.OS == b.OS && ci.SameReference(a.Reference, b.Reference) && a.Architecture == b.Architecture
 }
 
 // metadata reads only the bounded metadata entry wanted; layers remain on

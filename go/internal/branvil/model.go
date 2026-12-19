@@ -9,6 +9,7 @@ import (
 
 	"guildbotics/go/internal/branvil/store"
 	"guildbotics/go/internal/loopbackauth"
+	"guildbotics/go/internal/runner/ci"
 )
 
 // Records are the stored form, not the API shape: views are assembled from
@@ -46,6 +47,10 @@ type Member struct {
 	// Avatar is the version of the member's picture, whose bytes are in
 	// Avatars under the member's key; nil for none.
 	Avatar *string `json:"avatar,omitzero"`
+	// NativeImages are the images of its machine's own OS a ready runner
+	// last reported. The reports start empty when the service does, while
+	// the jobs of a disconnected machine keep waiting for it.
+	NativeImages []ci.Image `json:"native_images,omitzero"`
 }
 
 // Account is a member's account on an upstream code host.

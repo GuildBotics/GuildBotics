@@ -75,7 +75,11 @@ func (a *App) ciSettingsView(ctx context.Context) (*CISettingsView, error) {
 	for i := range repos {
 		byImage := map[string][]string{}
 		for _, job := range a.DefaultJobs(ctx, &repos[i]) {
-			byImage[job.Image] = append(byImage[job.Image], job.Name)
+			// The Hub hands out Linux images only; a runner tells in its own
+			// detail what its machine's image lacks.
+			if job.OS == "" {
+				byImage[job.Image] = append(byImage[job.Image], job.Name)
+			}
 		}
 		for _, image := range slices.Sorted(maps.Keys(byImage)) {
 			uses[image] = append(uses[image], ciUsedBy{Repository: repos[i].Path, Jobs: byImage[image]})

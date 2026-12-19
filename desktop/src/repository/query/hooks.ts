@@ -264,7 +264,8 @@ export const useJob = (repo: string, id: string, enabled = true) =>
     queryKey: keys.job(repo, id),
     queryFn: () => api.jobs.get(repo, id),
     enabled,
-    refetchInterval: (query) => (query.state.data?.retry_wait ? 5000 : false),
+    refetchInterval: (query) =>
+      query.state.data?.retry_wait || query.state.data?.awaited_runners ? 5000 : false,
   });
 
 export const useJobAttempts = (repo: string, id: string) =>

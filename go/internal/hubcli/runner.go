@@ -46,6 +46,7 @@ func (e cliEntry) localRunner(ctx context.Context, path string, args cli.RunnerA
 	options.RuntimeFiles = host.RuntimeFiles()
 	options.RunnerHome = filepath.Join(filepath.Dir(data), "runner")
 	options.Git, _ = exec.LookPath("git")
+	options.UserHome, options.Language = base.UserHome(os.LookupEnv), e.language
 	options.Stdout, options.Stderr = e.stdout, e.stderr
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()

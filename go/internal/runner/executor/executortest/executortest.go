@@ -8,7 +8,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -66,10 +65,6 @@ type Fake struct {
 	Ready atomic.Bool
 	// Controlled lets Finish end a waiting job.
 	Controlled bool
-	// SyncBlocked makes a synchronization wait for its end; SyncFailed
-	// fails it.
-	SyncBlocked atomic.Bool
-	SyncFailed  atomic.Bool
 	// HoldImages holds the image cache (as a pull or a load would): image
 	// checks wait.
 	HoldImages atomic.Bool
@@ -146,18 +141,6 @@ func (f *Fake) Inventory(context.Context) (executor.Inventory, error) {
 	}}, nil
 }
 
-// Synchronize does nothing, waits, or fails, as set.
-func (f *Fake) Synchronize(ctx context.Context, _ func(context.Context, *executor.Microsandbox) error) error {
-	if f.SyncBlocked.Load() {
-		<-ctx.Done()
-		return ctx.Err()
-	}
-	if f.SyncFailed.Load() {
-		return errors.New("broken archive")
-	}
-	return nil
-}
-
 // Health is Ready.
 func (f *Fake) Health(context.Context) executor.Health {
 	if f.Ready.Load() {
@@ -166,8 +149,8 @@ func (f *Fake) Health(context.Context) executor.Health {
 	return executor.Health{Detail: "fake executor switched off"}
 }
 
-// ResolveImage is the digest the fake cache holds image as.
-func (f *Fake) ResolveImage(ctx context.Context, image string, _ chan<- []byte) (string, *executor.ImageLock, error) {
+// ResolveImage is the digest the fake cache holds job's image as.
+func (f *Fake) ResolveImage(ctx context.Context, job *ci.JobDef, _ chan<- []byte) (string, *executor.ImageLock, error) {
 	if f.HoldImages.Load() {
 		<-ctx.Done()
 		return "", nil, ctx.Err()
@@ -175,7 +158,7 @@ func (f *Fake) ResolveImage(ctx context.Context, image string, _ chan<- []byte) 
 	if f.ChangeImageOnResolve.Swap(false) {
 		f.ChangedImage.Store(true)
 	}
-	return f.heldDigest(image), nil, nil
+	return f.heldDigest(job.Image), nil, nil
 }
 
 // Run interprets the job's commands.

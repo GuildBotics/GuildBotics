@@ -916,3 +916,61 @@ func TestPathsReuseBecomesPendingWhileProtectedWorkWaits(t *testing.T) {
 		t.Fatalf("old paths reuse remained current: %+v", report)
 	}
 }
+
+// returningMac is a host that is asked which machines are registered just
+// when the Mac's report arrives.
+type returningMac struct {
+	ownerHost
+	returns func()
+}
+
+func (h *returningMac) MachineRunners() map[string]string {
+	h.returns()
+	return nil
+}
+
+// A Mac that comes back in the middle of a sweep is back for all of the
+// sweep's decisions or for none: the jobs that waited for it do not fail.
+func TestAMacThatReturnsDuringASweepKeepsItsJobsWaiting(t *testing.T) {
+	t.Parallel()
+	for _, otherOff := range []bool{false, true} {
+		a, _ := ciServiceApp(t)
+		a.ci.started = a.ci.started.Add(-absentFor(a))
+		runnerMembers(t, a, "macbook", "idle-mac")
+		ready := testReport()
+		image := heldImage()
+		image.OS = ci.MacOS
+		ready.Images = []ci.Image{image}
+		if err := a.keepNativeImages("macbook", &ready); err != nil {
+			t.Fatal(err)
+		}
+		if otherOff {
+			if err := a.ci.settings.SetCIEnabled("idle-mac", false); err != nil {
+				t.Fatal(err)
+			}
+			a.ReportRunner("idle-mac", "", ready)
+		}
+		a.SetHost(&returningMac{returns: func() { a.ReportRunner("macbook", "", ready) }})
+		if err := a.Store.Write(func(w *store.Writer) error {
+			putCIRepo(t, w, 0)
+			r := reg("sha", "feature", "one", "two")
+			for i := range r.Pipeline.Jobs {
+				r.Pipeline.Jobs[i].OS = ci.MacOS
+			}
+			_, err := Register(w, r, 10, ciT0)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := a.SweepCI(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		for _, x := range must[[]Attempt](t)(read(a.Store, func(r *store.Reader) ([]Attempt, error) {
+			return store.PrefixAll[Attempt](r, store.CIAttempts, nil)
+		})) {
+			if x.Status != "queued" {
+				t.Errorf("another Mac off %v: %s %s: %v", otherOff, x.Job.Name, x.Status, x.DisplayDetails())
+			}
+		}
+	}
+}

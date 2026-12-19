@@ -229,6 +229,7 @@ component	go/internal/runner/ci/util.go decodeDenying Unmarshal x1
 component	go/internal/runner/ci/util.go decodeValue DecodeJSON x1
 component	go/internal/runner/ci/util.go decodeValue ReadValue x1
 fallback	go/internal/runner/command.go errorMessage Unmarshal x1
+diagnostic	go/internal/runner/native/tart.go Tart.images DecodeJSON x1
 fallback	go/internal/runner/workspace/cache.go entryOwner DecodeJSON x1
 propagated	go/internal/server/api/chat.go chatConfiguration ParseYAML x1
 input	go/internal/server/api/command_authoring.go authoringAnswer Unmarshal x1

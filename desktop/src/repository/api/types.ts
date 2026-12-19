@@ -430,6 +430,7 @@ export interface Check {
   details_url?: string;
   details?: string;
   ci_disabled_runners?: string[];
+  awaited_runners?: string[];
   reused_from?: ReusedFrom;
   started_at?: string;
   finished_at?: string;
@@ -550,6 +551,7 @@ export interface Job {
   finished_at: string | null;
   details: string | null;
   ci_disabled_runners?: string[];
+  awaited_runners?: string[];
   artifact_names: string[];
   reused_from: ReusedFrom | null;
 }

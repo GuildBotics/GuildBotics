@@ -563,6 +563,22 @@ function CheckList({
   );
 }
 
+/** Why a check is where it is: the runners it lacks or waits for, else the server's details. */
+function useCheckReason() {
+  const t = useT();
+  const label = useRunnerLabel();
+  return ({
+    details,
+    ci_disabled_runners,
+    awaited_runners,
+  }: Pick<Check, "ci_disabled_runners" | "awaited_runners"> & { details?: string | null }) => {
+    const names = (runners: string[]) => ({ names: runners.map((name) => label(name)).join(", ") });
+    if (ci_disabled_runners) return t("ci.runnersDisabled", names(ci_disabled_runners));
+    if (awaited_runners) return t("ci.awaitedRunners", names(awaited_runners));
+    return details;
+  };
+}
+
 function CheckRow({
   check,
   repo,
@@ -583,10 +599,11 @@ function CheckRow({
     check.attempt_id ?? "",
     !!check.attempt_id && !isHosted(check) && failed,
   );
-  const disabledRunners = job.data?.ci_disabled_runners ?? check.ci_disabled_runners;
-  const reason = disabledRunners
-    ? t("ci.runnersDisabled", { names: disabledRunners.map((name) => label(name)).join(", ") })
-    : (job.data?.details ?? check.details);
+  const reason = useCheckReason()({
+    details: job.data?.details ?? check.details,
+    ci_disabled_runners: job.data?.ci_disabled_runners ?? check.ci_disabled_runners,
+    awaited_runners: check.awaited_runners,
+  });
   const runner = check.runner ? `${t("ci.runner")}: ${label(check.runner)}` : undefined;
   return (
     <button
@@ -1042,6 +1059,7 @@ function JobDetails({
 }) {
   const t = useT();
   const label = useRunnerLabel();
+  const reason = useCheckReason()(j);
   return (
     <Stack gap="md">
       {j.path_skip && <PathSkipReason repo={repo} skip={j.path_skip} context={context} />}
@@ -1076,16 +1094,10 @@ function JobDetails({
             </dd>
           </>
         )}
-        {(j.details || j.ci_disabled_runners) && (
+        {reason && (
           <>
             <dt>{t("ci.reason")}</dt>
-            <dd>
-              {j.ci_disabled_runners
-                ? t("ci.runnersDisabled", {
-                    names: j.ci_disabled_runners.map((name) => label(name)).join(", "),
-                  })
-                : j.details}
-            </dd>
+            <dd>{reason}</dd>
           </>
         )}
         <RetryDetails repo={repo} job={j} />
@@ -1142,11 +1154,7 @@ function CheckSummary({
 }) {
   const t = useT();
   const label = useRunnerLabel();
-  const reason = check.ci_disabled_runners
-    ? t("ci.runnersDisabled", {
-        names: check.ci_disabled_runners.map((name) => label(name)).join(", "),
-      })
-    : check.details;
+  const reason = useCheckReason()(check);
   return (
     <>
       {check.runner && (

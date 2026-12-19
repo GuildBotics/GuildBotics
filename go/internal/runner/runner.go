@@ -52,6 +52,9 @@ type Runner struct {
 	IdleWait time.Duration
 	// MemberRuns runs the member runs the runner takes; nil takes none.
 	MemberRuns MemberRuns
+	// SyncImages brings the image cache in line with the Hub's archives; nil
+	// keeps it as it is.
+	SyncImages func(ctx context.Context) error
 	Log        *slog.Logger
 
 	// git checks the source out (an absolute path).
@@ -132,12 +135,12 @@ claiming:
 				}
 				return nil, errNoCapacity
 			}
-			if !versionChanged && !syncing && !time.Now().Before(nextSync) && current.Health(ctx).Ready {
+			if r.SyncImages != nil && !versionChanged && !syncing && !time.Now().Before(nextSync) && current.Health(ctx).Ready {
 				if r.currentSyncDetail() == "" {
 					r.setSyncDetail("CI image synchronization in progress")
 				}
 				syncing = true
-				go func() { synced <- current.Synchronize(syncCtx, r.API.SyncImages) }()
+				go func() { synced <- r.SyncImages(syncCtx) }()
 			}
 			return r.claim(ctx, current, !versionChanged, *hub.MaxJobs, running-members)
 		}()
@@ -426,8 +429,8 @@ func (r *Runner) work(ctx, job context.Context, e executor.Executor, health exec
 	if c.Network {
 		network = "public only"
 	}
-	say(fmt.Sprintf("attempt %d of job %s on %s %s (executor %s, image %s, %d cpu, %d MiB, timeout %d s, network %s)",
-		c.Attempt, def.Name, c.Repo, c.SHA, e.Name(), def.Image, limits.MaxCPUs, limits.MaxMemoryMiB, timeoutSecs, network))
+	say(fmt.Sprintf("attempt %d of job %s on %s %s (image %s, %d cpu, %d MiB, timeout %d s, network %s)",
+		c.Attempt, def.Name, c.Repo, c.SHA, def.Image, limits.MaxCPUs, limits.MaxMemoryMiB, timeoutSecs, network))
 	say(fmt.Sprintf("queued for %d s", c.QueuedSecs))
 	if t := def.TimeoutSecs; t != nil && *t > maxSecs {
 		say(fmt.Sprintf("timeout_secs %d exceeds the runner limit %d; using %d", *t, maxSecs, maxSecs))
@@ -435,7 +438,7 @@ func (r *Runner) work(ctx, job context.Context, e executor.Executor, health exec
 	// Checked before the source is fetched; the lock that comes with the
 	// check keeps a load or a pull from re-pointing the checked tag until
 	// the VM has picked the image.
-	digest, imageLock, err := e.ResolveImage(job, def.Image, log)
+	digest, imageLock, err := e.ResolveImage(job, def, log)
 	defer imageLock.Release()
 	switch {
 	case err != nil && job.Err() != nil:
@@ -597,7 +600,7 @@ func (r *Runner) steps(ctx, job context.Context, e executor.Executor, c *Claim, 
 		}
 	}
 	run := &executor.JobRun{
-		AttemptID: c.AttemptID, Resources: *measurements, Job: def, ImageLock: imageLock,
+		AttemptID: c.AttemptID, Resources: *measurements, Job: def, ImageDigest: digest, ImageLock: imageLock,
 		CPUs: limits.MaxCPUs, MemoryMiB: limits.MaxMemoryMiB, RAMLimits: &limits, WorkQuotaMiB: limits.WorkQuotaMiB,
 		TimeoutSecs: timeoutSecs, IO: io, CacheDisk: cacheDisk, Tree: checked.tree, CacheData: cacheData,
 		ExactCache: exactCache, SaveCache: c.CacheWrite, Work: work, Network: c.Network, Env: jobEnvironment(c),

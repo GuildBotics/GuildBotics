@@ -17,6 +17,7 @@ import (
 
 	"guildbotics/go/internal/branvil/branviltest"
 	"guildbotics/go/internal/runner"
+	"guildbotics/go/internal/runner/executor"
 	"guildbotics/go/internal/runner/executor/executortest"
 )
 
@@ -84,7 +85,7 @@ func (w *runnerWorld) revoke() {
 }
 
 // once runs one attempt, if there is one.
-func (w *runnerWorld) once(e *executortest.Fake) bool {
+func (w *runnerWorld) once(e executor.Executor) bool {
 	w.T.Helper()
 	ran, err := w.runner.Once(w.T.Context(), e)
 	if err != nil {
@@ -94,7 +95,7 @@ func (w *runnerWorld) once(e *executortest.Fake) bool {
 }
 
 // serve serves e until the test ends; the channel gets what it returned.
-func (w *runnerWorld) serve(e *executortest.Fake) <-chan error {
+func (w *runnerWorld) serve(e executor.Executor) <-chan error {
 	ctx, stop := context.WithCancel(context.Background())
 	result, done := make(chan error, 1), make(chan struct{})
 	go func() {
@@ -132,10 +133,14 @@ func TestSynchronizationDoesNotBlockCachedJobsOrRunnerReports(t *testing.T) {
 	t.Parallel()
 	for _, blocked := range []bool{false, true} {
 		w := newRunnerWorld(t, "[[jobs]]\nname = 'test'\nimage = 'alpine'\ncommands = ['echo ok']\n", 3, nil)
-		fake := executortest.NewFake()
-		fake.SyncBlocked.Store(blocked)
-		fake.SyncFailed.Store(!blocked)
-		served := w.serve(fake)
+		w.runner.SyncImages = func(ctx context.Context) error {
+			if blocked {
+				<-ctx.Done()
+				return ctx.Err()
+			}
+			return errors.New("broken archive")
+		}
+		served := w.serve(executortest.NewFake())
 		branviltest.Eventually(t, "the cached job succeeded", func() bool { return w.check("test").S("conclusion") == "success" })
 		detail := map[bool]string{true: "synchronization in progress", false: "broken archive"}[blocked]
 		branviltest.Eventually(t, detail, func() bool { return strings.Contains(w.Diagnostics().String(), detail) })
@@ -390,7 +395,7 @@ func TestTheRunnerLoopReportsResultsCancellationAndAnUnavailableExecutor(t *test
 	}
 	log := w.log(id)
 	first, rest, found := strings.Cut(log, "\n[guildbotics] queued for ")
-	if want := fmt.Sprintf("[guildbotics] attempt 1 of job ok on acme/demo %s (executor fake, image alpine, 3 cpu, 2048 MiB, timeout 100 s, network off)", sha); !found || first != want {
+	if want := fmt.Sprintf("[guildbotics] attempt 1 of job ok on acme/demo %s (image alpine, 3 cpu, 2048 MiB, timeout 100 s, network off)", sha); !found || first != want {
 		t.Errorf("first line %q", first)
 	}
 	if secs, after, found := strings.Cut(rest, " s\n"); !found || strings.Trim(secs, "0123456789") != "" ||

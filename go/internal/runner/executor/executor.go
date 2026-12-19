@@ -1,17 +1,20 @@
-// Package executor implements where a job's commands run.
-// The one implementation is microsandbox (one microVM per job), driven
-// through the SDK in go/internal/vm. There is no host executor: when the
-// executor is unusable, jobs conclude startup_failure.
+// Package executor defines where a job's commands run, and implements it
+// with microsandbox (one Linux microVM per job), driven through the SDK in
+// go/internal/vm. Package native runs the jobs of the machine's own OS.
+// There is no host executor: when the executor is unusable, jobs conclude
+// startup_failure.
 package executor
 
 import (
 	"context"
+	"os"
 	"strconv"
 	"sync"
 	"time"
 
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/runner/ci"
+	"guildbotics/go/internal/runner/host"
 	"guildbotics/go/internal/runner/workspace"
 )
 
@@ -103,6 +106,8 @@ type JobRun struct {
 	Resources ci.AttemptResources
 	// Job runs by its Image, the tag Executor.ResolveImage checked.
 	Job *ci.JobDef
+	// ImageDigest is the digest ResolveImage found for Image.
+	ImageDigest string
 	// ImageLock came with the image's check; it is held until the microVM
 	// has picked the image.
 	ImageLock *ImageLock
@@ -117,10 +122,11 @@ type JobRun struct {
 	// the host and /work, a disk of the job's own: it holds Checkout and
 	// receives Artifacts. Never mounted where the job's commands run.
 	IO string
-	// CacheBase is a hard link to the published raw image, used only as
-	// read-only backing; "" is none.
+	// CacheBase is a hard link to the published cache file, which is only
+	// read; "" is none. Its format is the executor's own: microsandbox keeps
+	// a raw disk image.
 	CacheBase string
-	// CacheDisk is a host path for the new raw image when the job saves one.
+	// CacheDisk is a host path for the new cache file when the job saves one.
 	CacheDisk string
 	// Tree is what the commit tracks, as its index records it.
 	Tree *workspace.Tree
@@ -156,20 +162,39 @@ type Executor interface {
 	// whose RAM workspace check failed lately, sorted.
 	RAMUnsupportedImages(images []ci.Image) []string
 	Inventory(ctx context.Context) (Inventory, error)
-	// Synchronize brings the image cache in line with the Hub's archives
-	// through sync, which the runner gives the Microsandbox.
-	Synchronize(ctx context.Context, sync func(context.Context, *Microsandbox) error) error
 	Health(ctx context.Context) Health
 	// ResolveImage is the configuration digest of the image the cache holds
 	// under the job's image, or "" when it holds none (telling log when it
 	// waits for a pull or a load). The lock that comes with the answer keeps
 	// the cache from re-pointing the tag until Run has started the job, so
 	// that the job runs the image of that digest. It ends when ctx does.
-	ResolveImage(ctx context.Context, image string, log chan<- []byte) (string, *ImageLock, error)
+	ResolveImage(ctx context.Context, job *ci.JobDef, log chan<- []byte) (string, *ImageLock, error)
 	// Run runs the job; output goes to log, and ctx ending stops it.
 	Run(ctx context.Context, job *JobRun, log chan<- []byte) Outcome
 	// Sweep removes leftovers of earlier runs of this runner.
 	Sweep(ctx context.Context)
+}
+
+// TakeArtifacts replaces the checkout at Work with the contents of archive,
+// what the job left at its artifacts' paths: a path it did not leave has no
+// artifact. An archive of more than max bytes is refused.
+func (j *JobRun) TakeArtifacts(archive string, max uint64, log chan<- []byte) {
+	notes, err := host.MeasureFilesystem(func() ([]string, uint64, error) {
+		if err := os.RemoveAll(j.Work); err != nil {
+			return nil, 0, err
+		}
+		if err := os.Mkdir(j.Work, 0o777); err != nil {
+			return nil, 0, err
+		}
+		return workspace.UnpackReturned(archive, max, j.Work)
+	}, &j.Resources.Save)
+	if err != nil {
+		say(log, "artifacts: unpacking failed: "+err.Error())
+		notes = nil
+	}
+	for _, note := range notes {
+		say(log, "artifacts: "+note)
+	}
 }
 
 // say sends text to log as a line of the runner.

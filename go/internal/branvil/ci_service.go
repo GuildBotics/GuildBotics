@@ -80,6 +80,8 @@ type runnerSeen struct {
 	resourceWait      *ResourceWait
 	// seen is on the monotonic clock.
 	seen time.Time
+	// connected is when it appeared, came back or changed its version.
+	connected time.Time
 	// disconnected: a timeout has been logged or the supervisor stopped the
 	// runner.
 	disconnected bool
@@ -107,6 +109,10 @@ type ciService struct {
 
 	mu      sync.Mutex
 	runners map[string]*runnerSeen
+	// native is the members' NativeImages, with the keys of runners;
+	// nativeLoaded is whether the recorded ones are in it.
+	native       map[string]nativeRunner
+	nativeLoaded bool
 	// required is what each (repository, head, base) requires, which never
 	// changes for a triple.
 	required map[[3]string]PullRequired
@@ -155,6 +161,7 @@ func newCIService(cfg *Config) *ciService {
 		log:          slog.Default(),
 		started:      time.Now(),
 		runners:      map[string]*runnerSeen{},
+		native:       map[string]nativeRunner{},
 		required:     map[[3]string]PullRequired{},
 		sweepChanged: make(chan struct{}, 1),
 		ended:        make(chan struct{}),
@@ -285,7 +292,7 @@ func (a *App) checkOf(at *Attempt, result *Source) CICheck {
 	return CICheck{PathSkip: clonePtr(at.PathSkip), Name: at.Job.Name, Status: at.Status,
 		Conclusion: clonePtr(at.Conclusion), AttemptID: ptr(at.ID), Attempt: ptr(at.Number), Runner: clonePtr(at.Runner),
 		RetryDecision: clonePtr(at.RetryDecision), RetryWait: a.retryWait(at), DetailsURL: ptr(a.jobURL(at.RepoPath, at.ID)),
-		Details: at.DisplayDetails(), CIDisabledRunners: at.CIDisabledRunners, ArtifactNames: names,
+		Details: at.DisplayDetails(), CIDisabledRunners: at.CIDisabledRunners, AwaitedRunners: a.awaitedRunners(at, a.ci.reports()), ArtifactNames: names,
 		ReusedFrom: a.reusedFrom(at, result), StartedAt: clonePtr(at.StartedAt), FinishedAt: clonePtr(at.FinishedAt)}
 }
 

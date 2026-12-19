@@ -132,12 +132,12 @@ func prepareScript(work, io string, r *restore) string {
 func keepScript(disk, io string, cached []string) string {
 	packed := io + "/" + cacheKept + ".packed"
 	return fmt.Sprintf("%srm -f %s\nif [ $# -gt 0 ]; then\n  { tar -cf - \"$@\" && : >%s; } | tar -xpf - -C %s\n  [ -f %s ]\nfi\nsync\nused=$(df -Pk %s | awk 'NR == 2 {print $3}')\n[ -n \"$used\" ]\necho \"$used\" >%s/%s\n",
-		pickPaths(cached), packed, packed, disk, packed, disk, io, cacheKept)
+		PickPaths(cached), packed, packed, disk, packed, disk, io, cacheKept)
 }
 
-// pickPaths selects paths relative to the working directory without
+// PickPaths selects paths relative to the working directory without
 // following links.
-func pickPaths(paths []string) string {
+func PickPaths(paths []string) string {
 	return "set --\n" + eachPath(paths,
 		`  if [ -z "$link" ] && { [ -e "./$q" ] || [ -h "./$q" ]; }; then set -- "$@" "./$q"; fi`)
 }
@@ -155,7 +155,7 @@ func packScript(io, name string, paths []string) string {
 	done := io + "/" + name + ".packed"
 	part := io + "/" + name + ".part"
 	return fmt.Sprintf("%srm -f %s\nif [ $# -gt 0 ]; then\n  { tar -cf - \"$@\" && : >%s; } | dd of=%s obs=4194304 conv=fsync 2>/dev/null || rm -f %s\nelse\n  dd if=/dev/zero of=%s bs=10240 count=1 conv=fsync 2>/dev/null && : >%s || rm -f %s\nfi\nif [ -f %s ]; then mv %s %s/%s; fi\n",
-		pickPaths(paths), done, done, part, done, part, done, done, done, part, io, name)
+		PickPaths(paths), done, done, part, done, part, done, done, done, part, io, name)
 }
 
 // collectScript packs artifacts of work into their archive in io, which is
@@ -184,11 +184,11 @@ type cacheSave struct {
 	paths []string
 }
 
-// jobScript is the shell script a job runs: a flush when it exits (as for
+// JobScript is the shell script a job runs: a flush when it exits (as for
 // the helpers, the microVM stops when it ends), HOME moved to /tmp/home when
 // the user cannot write the one the image gives it (or it has none), then
 // each command in its own shell.
-func jobScript(commands []string) string {
+func JobScript(commands []string) string {
 	var s strings.Builder
 	s.WriteString("trap sync EXIT\n")
 	s.WriteString("[ -w \"$HOME\" ] || { export HOME=/tmp/home; mkdir -p \"$HOME\"; }\n")
