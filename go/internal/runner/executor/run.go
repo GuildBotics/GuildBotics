@@ -282,8 +282,6 @@ func (m *Microsandbox) Run(ctx context.Context, job *JobRun, log chan<- []byte) 
 	// The volumes outlive their microVMs.
 	m.removeVolumes(lasting, []string{m.tmpVolume(job.AttemptID), name, freshName, cacheName})
 	say(log, "sandbox removed in "+millis(m.now, removing)+" ms")
-	// The work directory holds what came back, and nothing of the checkout:
-	// a path the job did not leave has no artifact.
 	if len(artifacts) > 0 {
 		returned := ramArchive
 		if returned == "" {
@@ -294,22 +292,7 @@ func (m *Microsandbox) Run(ctx context.Context, job *JobRun, log chan<- []byte) 
 		if checkArchive && !regularFile(returned) {
 			say(log, "packing "+Artifacts+" failed")
 		}
-		notes, err := host.MeasureFilesystem(func() ([]string, uint64, error) {
-			if err := os.RemoveAll(job.Work); err != nil {
-				return nil, 0, err
-			}
-			if err := os.Mkdir(job.Work, 0o777); err != nil {
-				return nil, 0, err
-			}
-			return workspace.UnpackReturned(returned, collectMiB<<20, job.Work)
-		}, &job.Resources.Save)
-		if err != nil {
-			say(log, "artifacts: unpacking failed: "+err.Error())
-			notes = nil
-		}
-		for _, note := range notes {
-			say(log, "artifacts: "+note)
-		}
+		job.TakeArtifacts(returned, collectMiB<<20, log)
 	}
 	return outcome
 }

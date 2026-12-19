@@ -1275,6 +1275,40 @@ describe("pull request review", () => {
     expect(await within(drawer).findByText(reason)).toBeInTheDocument();
   });
 
+  it("names the disconnected machine a queued check waits for", async () => {
+    const queued = {
+      status: "queued",
+      conclusion: null,
+      attempt: 1,
+      runner: null,
+      awaited_runners: ["macbook"],
+    };
+    fakeApi(
+      pullRoutes({
+        [`GET ${P}/checks`]: json(200, {
+          ...CHECKS,
+          checks: [{ ...queued, name: "test", attempt_id: "att_1" }],
+        }),
+        "GET /api/v1/repos/acme/demo/jobs/att_1": json(200, {
+          ...queued,
+          id: "att_1",
+          job: "test",
+          sha: HEAD,
+          artifact_names: [],
+        }),
+      }),
+    );
+    const user = userEvent.setup();
+    renderApp("/workspaces/acme/repos/demo/pulls/3", "ja");
+    const region = await screen.findByRole("region", { name: "チェック" });
+    const check = within(region).getByRole("button", { name: /test/ });
+    expect(check).toHaveTextContent("待機中");
+    expect(check).toHaveTextContent("理由: macbook の再接続を待っています");
+    await user.click(check);
+    const drawer = await screen.findByRole("dialog", { name: /test/ });
+    expect(await within(drawer).findByText("macbook の再接続を待っています")).toBeInTheDocument();
+  });
+
   it.each([
     ["en", "3m 12s", "1m 5s · about 55s left", "1m 7s · about 53s left", "1m 0s · 30s last time"],
     ["ja", "3分12秒", "1分5秒 · 残り約 55秒", "1分7秒 · 残り約 53秒", "1分0秒 · 前回 30秒"],

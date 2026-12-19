@@ -64,3 +64,8 @@ type Archive struct {
 	Images []Image `json:"images"`
 	ID     string  `json:"id"`
 }
+
+// NativeImage is whether reference names an image of a machine's own OS,
+// which the machine's owner builds there, rather than a Linux image that the
+// Hub can pull, load and hand out. The name alone tells the two apart.
+func NativeImage(reference string) bool { return strings.HasPrefix(reference, "guildbotics/macos-") }

@@ -372,11 +372,6 @@ func (m *Microsandbox) noteRAMTools(digest string, tools bool) {
 // Name is the executor's name.
 func (m *Microsandbox) Name() string { return "microsandbox" }
 
-// Synchronize brings the image cache in line through sync.
-func (m *Microsandbox) Synchronize(ctx context.Context, sync func(context.Context, *Microsandbox) error) error {
-	return sync(ctx, m)
-}
-
 // Inventory is what the cache holds that a job can name by tag.
 func (m *Microsandbox) Inventory(ctx context.Context) (Inventory, error) {
 	references, err := m.images.References(ctx)

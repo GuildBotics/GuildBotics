@@ -752,7 +752,7 @@ export const ja: Record<MessageKey, string> = {
   "alert.region": "警告",
   "alert.noRunnerTitle": "CI のランナーが接続されていません。",
   "alert.noRunner":
-    "チェックは実行されず、ジョブは起動失敗で終わります。Hub で、ランナーの状態を確かめてください。",
+    "Mac で動かすジョブは Mac の再接続を待ち、ほかのジョブは起動失敗で終わります。Hub で、ランナーの状態を確かめてください。",
   "alert.streamLostTitle": "サーバーとの接続が切れています。",
   "alert.streamLost": "画面は最新でないかもしれません。再接続しています…",
   "alert.executorUnavailableTitle": "CI ランナーがジョブを実行できません。",
@@ -930,6 +930,7 @@ export const ja: Record<MessageKey, string> = {
     "このランナーの CPU 用のダイジェストが宣言されていない独自イメージがあります。ワークスペースのイメージの宣言に、この CPU のダイジェストを追加してください。",
   "ci.settings.memberPreparation.reason.snapshot": "スナップショットを準備できませんでした。",
   "ci.runnersDisabled": ciMessages.ja.runners_disabled,
+  "ci.awaitedRunners": "{{names}} の再接続を待っています",
   "ci.settings.displayName": "表示名",
   "ci.settings.displayNameHelp":
     "チェックやジョブ、この画面で、このマシンを示す名前です。空にすると、チェックとジョブには {{name}} と示します。",

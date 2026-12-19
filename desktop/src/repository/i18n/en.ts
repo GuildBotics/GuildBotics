@@ -749,7 +749,7 @@ export const en = {
   "alert.region": "Warnings",
   "alert.noRunnerTitle": "No CI runner is connected.",
   "alert.noRunner":
-    "Checks do not run; their jobs end as startup failures. Check the runner on the Hub.",
+    "Checks do not run. Jobs for a Mac wait until it reconnects; the others end as startup failures. Check the runner on the Hub.",
   "alert.streamLostTitle": "The connection to the server is lost.",
   "alert.streamLost": "What you see may be out of date. Reconnecting…",
   "alert.executorUnavailableTitle": "The CI runner cannot run jobs.",
@@ -925,6 +925,7 @@ export const en = {
     "A custom image has no declared digest for this runner’s CPU. Add the digest for this CPU to the workspace’s image declaration.",
   "ci.settings.memberPreparation.reason.snapshot": "Could not prepare the snapshot.",
   "ci.runnersDisabled": ciMessages.en.runners_disabled,
+  "ci.awaitedRunners": "Waiting for {{names}} to reconnect",
   "ci.settings.displayName": "Display name",
   "ci.settings.displayNameHelp":
     "The name of this machine in checks, jobs, and this page. When it is empty, checks and jobs show {{name}}.",

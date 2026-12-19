@@ -59,12 +59,14 @@ type AttemptView struct {
 	Details         *string                     `json:"details"`
 	// CIDisabledRunners is left out when empty.
 	CIDisabledRunners []string `json:"ci_disabled_runners,omitempty"`
-	CancelRequested   bool     `json:"cancel_requested"`
-	CreatedAt         string   `json:"created_at"`
-	StartedAt         *string  `json:"started_at"`
-	FinishedAt        *string  `json:"finished_at"`
-	ArtifactNames     []string `json:"artifact_names"`
-	LogBytes          uint64   `json:"log_bytes"`
+	// AwaitedRunners is left out when empty.
+	AwaitedRunners  []string `json:"awaited_runners,omitempty"`
+	CancelRequested bool     `json:"cancel_requested"`
+	CreatedAt       string   `json:"created_at"`
+	StartedAt       *string  `json:"started_at"`
+	FinishedAt      *string  `json:"finished_at"`
+	ArtifactNames   []string `json:"artifact_names"`
+	LogBytes        uint64   `json:"log_bytes"`
 }
 
 // attemptView is x as a member sees it.
@@ -111,7 +113,7 @@ func (a *App) attemptView(x *Attempt) (*AttemptView, error) {
 		Attempt: x.Number, Runner: x.Runner, SHA: x.SHA, ImageDigest: x.ImageDigest, Allocation: x.Allocation,
 		RunnerClaim: x.RunnerClaim, PeakMemoryMiB: x.PeakMemoryMiB, Resources: x.Resources,
 		ReusedFrom: a.reusedFrom(x, &s.source), Status: x.Status, Conclusion: x.Conclusion, Details: s.details,
-		CIDisabledRunners: x.CIDisabledRunners, CancelRequested: x.CancelRequested, CreatedAt: x.CreatedAt,
+		CIDisabledRunners: x.CIDisabledRunners, AwaitedRunners: a.awaitedRunners(x), CancelRequested: x.CancelRequested, CreatedAt: x.CreatedAt,
 		StartedAt: x.StartedAt, FinishedAt: x.FinishedAt, ArtifactNames: names, LogBytes: a.LogSize(x.ID)}, nil
 }
 

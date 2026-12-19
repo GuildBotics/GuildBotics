@@ -1,12 +1,14 @@
 package branvil_test
 
 import (
+	"net/http"
 	"strings"
 	"testing"
 	"time"
 
 	"guildbotics/go/internal/branvil"
 	bt "guildbotics/go/internal/branvil/branviltest"
+	"guildbotics/go/internal/runner/ci"
 )
 
 // Absent runners, expired leases, stops and the supervised runner through
@@ -64,6 +66,86 @@ func TestNoRunnerMeansStartupFailureNotWaitingForever(t *testing.T) {
 	}
 	if diag := w.Diagnostics(); diag.S("runner", "state") != "no_runner" {
 		t.Errorf("diagnostics: %v", diag)
+	}
+}
+
+// A job on a Mac's own image waits for the Mac that has the image, across a
+// restart of the service and the Mac's own update, while a job any Linux
+// runner could take fails. It fails too once nobody can be waited for.
+func TestAJobForADisconnectedMacWaitsUntilItReturns(t *testing.T) {
+	t.Parallel()
+	const image = "guildbotics/macos-ci:dev"
+	w := bt.NewWorld(t, func(data string) { bt.SetCIConfig(t, data, map[string]any{"runner_absent_secs": 1}) })
+	mac := bt.NewRunner(w, "macbook")
+	w.PushChange("feature", ciPipelineFile, strings.ReplaceAll(bt.Pipeline("test"), bt.RunnerImage, image)+bt.Pipeline("linux"))
+	n := numberOf(w.OpenPull("feature", []any{}))
+	ready := bt.RunnerReport()
+	ready.Images[0].Reference = image
+	check := func(name string) bt.J { return bt.Check(t, w.Checks(n), name) }
+	run := func() {
+		t.Helper()
+		var claim *bt.J
+		bt.Eventually(t, "the Mac claims its job", func() bool {
+			claim = mac.ClaimWith(ready)
+			return claim != nil
+		})
+		if status, v := mac.Finish(*claim, "success"); status != 200 {
+			t.Fatalf("finish: %d %v", status, v)
+		}
+	}
+	// waits pushes a commit and waits until the sweep failed its Linux job.
+	waits := func(content string) {
+		t.Helper()
+		w.PushChange("feature", "f.txt", content)
+		bt.Eventually(t, "the Linux job fails", func() bool { return check("linux").S("conclusion") == "startup_failure" })
+		if c := check("test"); c.S("status") != "queued" || !bt.Same(c.At("awaited_runners"), `["macbook"]`) {
+			t.Fatalf("the Mac's job: %v", c)
+		}
+	}
+	run()
+	w.Restart()
+	mac.URL = w.URL
+	// Another Mac that has the image but no CI does not end the wait.
+	off := bt.NewRunner(w, "idle-mac")
+	w.Want(http.StatusOK, "PUT", "/admin/ci/runners/idle-mac/ci", w.Owner, map[string]any{"enabled": false})
+	off.ClaimWith(ready)
+	waits("1\n")
+	old := ready
+	old.Version, old.Accept = "older build", false
+	if claim := mac.ClaimWith(old); claim != nil {
+		t.Fatalf("an older build claimed %v", claim)
+	}
+	if c := check("test"); !bt.Same(c.At("awaited_runners"), `["macbook"]`) {
+		t.Errorf("while the Mac updates: %v", c)
+	}
+	// Back, it has some time to become ready.
+	starting := ready
+	starting.ExecutorState, starting.Images = ci.ExecutorUnavailable, ready.Images[:0]
+	mac.ClaimWith(starting)
+	if c := check("test"); !bt.Same(c.At("awaited_runners"), `["macbook"]`) {
+		t.Errorf("while the Mac's executor starts: %v", c)
+	}
+	run()
+	if c := check("test"); c.S("conclusion") != "success" || !c.Null("awaited_runners") {
+		t.Errorf("after the Mac returned: %v", c)
+	}
+
+	waits("2\n")
+	w.Want(http.StatusOK, "PUT", "/admin/ci/runners/macbook/ci", w.Owner, map[string]any{"enabled": false})
+	bt.Eventually(t, "CI off fails the job", func() bool { return check("test").S("conclusion") == "startup_failure" })
+	w.Want(http.StatusOK, "PUT", "/admin/ci/runners/macbook/ci", w.Owner, map[string]any{"enabled": true})
+
+	w.PushChange("feature", "f.txt", "3\n")
+	broken := ready
+	broken.Images, broken.ExecutorDetail = ready.Images[:0], new("Softnet has no permission")
+	off.ClaimWith(broken)
+	bt.Eventually(t, "a connected Mac without its image fails the job", func() bool {
+		mac.ClaimWith(broken)
+		return check("test").S("conclusion") == "startup_failure"
+	})
+	if c := check("test"); !strings.Contains(c.S("details"), "image not cached (Softnet has no permission)") ||
+		strings.Contains(c.S("details"), "guildbotics runner pull") {
+		t.Errorf("details: %v", c)
 	}
 }
 

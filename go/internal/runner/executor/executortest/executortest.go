@@ -8,7 +8,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -66,10 +65,6 @@ type Fake struct {
 	Ready atomic.Bool
 	// Controlled lets Finish end a waiting job.
 	Controlled bool
-	// SyncBlocked makes a synchronization wait for its end; SyncFailed
-	// fails it.
-	SyncBlocked atomic.Bool
-	SyncFailed  atomic.Bool
 	// HoldImages holds the image cache (as a pull or a load would): image
 	// checks wait.
 	HoldImages atomic.Bool
@@ -144,18 +139,6 @@ func (f *Fake) Inventory(context.Context) (executor.Inventory, error) {
 	return executor.Inventory{Images: []ci.Image{
 		{Reference: "alpine", Architecture: ci.Architecture(), Digest: f.heldDigest("alpine")},
 	}}, nil
-}
-
-// Synchronize does nothing, waits, or fails, as set.
-func (f *Fake) Synchronize(ctx context.Context, _ func(context.Context, *executor.Microsandbox) error) error {
-	if f.SyncBlocked.Load() {
-		<-ctx.Done()
-		return ctx.Err()
-	}
-	if f.SyncFailed.Load() {
-		return errors.New("broken archive")
-	}
-	return nil
 }
 
 // Health is Ready.

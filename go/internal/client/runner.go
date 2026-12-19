@@ -300,7 +300,7 @@ func ServeRunner(ctx context.Context, o runner.Options, m Machine) (int, error) 
 		return 1, err
 	}
 	root := filepath.Join(machineRoot, "runner")
-	o.RunnerHome, o.Git, o.Transport = root, m.Env.Git, m.Transport
+	o.RunnerHome, o.Git, o.UserHome, o.Language, o.Transport = root, m.Env.Git, base.UserHome(m.Env.Lookup), language, m.Transport
 	o.Stdout, o.Stderr = m.Stdout, m.Stderr
 	target := m.target()
 	joinable := target.os != ""

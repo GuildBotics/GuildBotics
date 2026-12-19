@@ -314,7 +314,7 @@ func sampleGuest(machine *vm.Machine, job *JobRun) {
 // streamJob runs the job's script in machine, its output to log, sampling
 // the microVM's memory meanwhile.
 func streamJob(ctx context.Context, machine *vm.Machine, job *JobRun, ram *ramWorkspace, log chan<- []byte, bootStarted time.Time) Outcome {
-	script := jobScript(job.Job.Commands)
+	script := JobScript(job.Job.Commands)
 	if ram != nil {
 		script = ram.script(job.Job)
 	}

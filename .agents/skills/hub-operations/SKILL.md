@@ -153,6 +153,13 @@ On a Mac that uses an external disk, run `security find-identity -v -p codesigni
 
 On an Apple Silicon Mac, join from the desktop session. The runner uses the login Keychain and a per-user LaunchAgent. Check it with `launchctl print gui/$(id -u)/guildbotics-runner-7878` (adjust the port). Read the latest startup errors in `guildbotics-runner-7878.log` and `hub-forward.log` under `${GUILDBOTICS_HOME:-$HOME/.guildbotics}`. Each LaunchAgent replaces its log on startup. On an amd64 Hub, publish a Linux arm64 image for these runners with `guildbotics environment image load --ci IMAGE.tar` in the Branvil workspace.
 
+To also run the macOS CI jobs of this repository on that Mac, prepare it as follows. It needs macOS 26 or later and about 100 GB of free space. `guildbotics runner doctor` shows what is still missing on its `macOS VM` line, and so does the runner's detail in **Settings → Machines**. Without this preparation the runner keeps running Linux jobs.
+
+1. Install the tools with `brew install openai/tools/tart openai/tools/softnet`.
+2. Let Softnet restrict the VMs' network: `sudo chown root "$(realpath /opt/homebrew/bin/softnet)"`, then `sudo chmod u+s "$(realpath /opt/homebrew/bin/softnet)"`. `brew upgrade` removes this permission, so grant it again after each upgrade.
+3. Build the image from a checkout of this repository while no macOS job runs: `scripts/macos-ci-image.sh DIRECTORY`, with the `macOS VM directory` that `guildbotics runner doctor` prints. Build it again after the Go version in `go.mod` changes or to take up a newer macOS.
+4. Keep the Mac from sleeping on AC power (`sudo pmset -c sleep 0`). A macOS VM needs the unlocked login Keychain, so log in after a restart. While the Mac is asleep, logged out or updating, its jobs wait and the checks of pull requests show which machine they wait for. To let them fail instead, turn off the machine's CI or disconnect the machine.
+
 Linux runners need x86_64, glibc 2.36+, Git, libcap-ng, systemd 256+, and read/write access to `/dev/kvm`. Join from a desktop session. The service loads an encrypted systemd credential and uses lingering to start after reboot. Check `journalctl --user -u guildbotics-runner-<port>`.
 Clients use the Hub's workspace selection. Keep only the managed Git helper for the Hub origin.
 - GitHub upstream: the reader needs Checks and Actions read-only (classic: `repo`). Point the owner webhook at a channel no member watches.

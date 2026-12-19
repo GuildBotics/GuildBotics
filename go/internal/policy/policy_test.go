@@ -54,6 +54,9 @@ var except = map[string][]string{
 	"hubcli": {},
 }
 
+// nativeJobs runs the jobs of the machine's own OS.
+const nativeJobs = internal + "runner/native"
+
 // hubOnly are the package trees the client build must not contain.
 var hubOnly = []string{"branvil", "server", "hubcli", "environment/host"}
 
@@ -146,6 +149,9 @@ func importProblem(from, to string) string {
 	}
 	fromLayer, fromBelow := layerOf(from)
 	toLayer, toBelow := layerOf(to)
+	if from == nativeJobs && toLayer == "vm" {
+		return "runner/native does not use the Linux microVMs"
+	}
 	if fromLayer == "" || toLayer == "" {
 		return ""
 	}
@@ -223,6 +229,40 @@ func TestImportsFollowTheLayers(t *testing.T) {
 			check(p.TestImports, true)
 			check(p.XTestImports, true)
 		}
+	}
+}
+
+// runner/native takes the types of runner/executor and the scripts the two
+// share, and nothing of the microVM implementation in the same package.
+func TestNativeJobsUseNothingOfTheMicroVMExecutor(t *testing.T) {
+	parse := func(path string) *ast.File {
+		t.Helper()
+		file, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return file
+	}
+	runner := filepath.Join(repoRoot(t), "go/internal/runner")
+	shared := map[string]bool{}
+	for _, name := range []string{"executor.go", "scripts.go"} {
+		for name := range parse(filepath.Join(runner, "executor", name)).Scope.Objects {
+			shared[name] = true
+		}
+	}
+	files, err := filepath.Glob(filepath.Join(runner, "native", "*.go"))
+	if err != nil || len(files) == 0 {
+		t.Fatal(files, err)
+	}
+	for _, path := range files {
+		ast.Inspect(parse(path), func(n ast.Node) bool {
+			if use, ok := n.(*ast.SelectorExpr); ok {
+				if from, ok := use.X.(*ast.Ident); ok && from.Name == "executor" && !shared[use.Sel.Name] {
+					t.Errorf("%s uses executor.%s of the microVM executor", filepath.Base(path), use.Sel.Name)
+				}
+			}
+			return true
+		})
 	}
 }
 

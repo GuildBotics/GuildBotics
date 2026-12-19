@@ -201,7 +201,7 @@ func (r *ramWorkspace) script(job *ci.JobDef) string {
 		panic("serializing the RAM workspace configuration: " + err.Error())
 	}
 	return "exec python3 -I -S -c " + shellQuote(supervisor) + " " + shellQuote(string(args)) + " " +
-		shellQuote(jobScript(job.Commands))
+		shellQuote(JobScript(job.Commands))
 }
 
 func (r *ramWorkspace) usedDisk() bool { return r.marked("disk") }
