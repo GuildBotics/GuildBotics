@@ -145,6 +145,27 @@ test("layout checks distinguish scroll containers and modal overlays from defect
   await expectLayout(main);
 });
 
+test("layout checks ignore untestable centers at viewport edges but detect nearby overlays", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 400, height: 300 });
+  await page.setContent(`
+    <style>
+      main { position:fixed; inset:0 }
+      button { position:fixed; width:40px; height:20px; padding:0; border:0 }
+    </style>
+    <main>
+      <button style="left:20px; top:289.75px">Bottom</button>
+      <button style="left:379.75px; top:20px">Right</button>
+      <button style="left:100px; top:288px">Near</button>
+      <div style="position:fixed; inset:0"></div>
+    </main>
+  `);
+  expect(await layoutProblems(page.locator("main"))).toEqual([
+    expect.stringContaining("blocked button Near"),
+  ]);
+});
+
 test("layout checks allow scrolling under a sticky heading but report covered controls", async ({
   page,
 }) => {

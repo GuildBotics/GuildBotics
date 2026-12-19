@@ -49,10 +49,10 @@ export function layoutProblems(workspace: Locator) {
     const bounds = scope.getBoundingClientRect();
     // A scrolled row can pass behind a pinned heading. Its own controls and
     // fixed overlays still need the same hit test as the rest of the page.
-    function behindHeading(hit: Element | null, control: Element, x: number, y: number) {
+    function behindHeading(hit: Element, control: Element, x: number, y: number) {
       if (!scope.contains(hit) || scope.scrollTop <= 0) return false;
       let pinned = false;
-      for (let el = hit; el && el !== scope; el = el.parentElement) {
+      for (let el: Element | null = hit; el && el !== scope; el = el.parentElement) {
         const style = getComputedStyle(el);
         if (style.position === "fixed") return false;
         if (style.position !== "sticky" || style.top === "auto") continue;
@@ -93,14 +93,16 @@ export function layoutProblems(workspace: Locator) {
       )
         continue;
       const hit = document.elementFromPoint(x, y);
-      if (!control.contains(hit) && hit?.closest("label")?.control !== control) {
+      // Chromium can round a fractional center at the viewport edge out of bounds.
+      if (!hit) continue;
+      if (!control.contains(hit) && hit.closest("label")?.control !== control) {
         if (behindHeading(hit, control, x, y)) continue;
         const name =
           control.getAttribute("aria-label") ||
           control.id ||
           control.textContent?.trim().slice(0, 40);
         problems.push(
-          `blocked ${control.localName} ${name} at ${x},${y} by ${hit?.localName}.${hit?.className}`,
+          `blocked ${control.localName} ${name} at ${x},${y} by ${hit.localName}.${hit.className}`,
         );
       }
     }
