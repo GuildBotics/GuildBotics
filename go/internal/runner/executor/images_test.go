@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"guildbotics/go/internal/runner/ci"
 	"guildbotics/go/internal/runner/executor"
 	"guildbotics/go/internal/runner/executor/executortest"
 )
@@ -27,13 +28,13 @@ func TestImagesResolveThroughTheCacheByTag(t *testing.T) {
 	}
 	log := make(chan []byte, 1)
 	for image, want := range map[string]string{"registry.test/tool:1": valid, "registry.test/none:1": ""} {
-		digest, lock, err := m.ResolveImage(t.Context(), image, log)
+		digest, lock, err := m.ResolveImage(t.Context(), &ci.JobDef{Image: image}, log)
 		if err != nil || digest != want {
 			t.Errorf("%s: %q, %v", image, digest, err)
 		}
 		lock.Release()
 	}
-	if _, _, err := m.ResolveImage(t.Context(), "registry.test/odd:1", log); err == nil ||
+	if _, _, err := m.ResolveImage(t.Context(), &ci.JobDef{Image: "registry.test/odd:1"}, log); err == nil ||
 		!strings.Contains(err.Error(), "not sha256:<64 hex>") {
 		t.Errorf("%v", err)
 	}

@@ -438,7 +438,7 @@ func (r *Runner) work(ctx, job context.Context, e executor.Executor, health exec
 	// Checked before the source is fetched; the lock that comes with the
 	// check keeps a load or a pull from re-pointing the checked tag until
 	// the VM has picked the image.
-	digest, imageLock, err := e.ResolveImage(job, def.Image, log)
+	digest, imageLock, err := e.ResolveImage(job, def, log)
 	defer imageLock.Release()
 	switch {
 	case err != nil && job.Err() != nil:

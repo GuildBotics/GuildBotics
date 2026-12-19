@@ -81,7 +81,7 @@ func (a *App) attemptView(x *Attempt) (*AttemptView, error) {
 		s := &state{runners: []string{}}
 		var err error
 		if x.Status == "completed" && x.Purpose == PurposeCheck {
-			if s.runners, err = a.matchingRunners(r, x.Job.Image); err != nil {
+			if s.runners, err = a.matchingRunners(r, &x.Job); err != nil {
 				return nil, err
 			}
 		}
@@ -113,7 +113,7 @@ func (a *App) attemptView(x *Attempt) (*AttemptView, error) {
 		Attempt: x.Number, Runner: x.Runner, SHA: x.SHA, ImageDigest: x.ImageDigest, Allocation: x.Allocation,
 		RunnerClaim: x.RunnerClaim, PeakMemoryMiB: x.PeakMemoryMiB, Resources: x.Resources,
 		ReusedFrom: a.reusedFrom(x, &s.source), Status: x.Status, Conclusion: x.Conclusion, Details: s.details,
-		CIDisabledRunners: x.CIDisabledRunners, AwaitedRunners: a.awaitedRunners(x), CancelRequested: x.CancelRequested, CreatedAt: x.CreatedAt,
+		CIDisabledRunners: x.CIDisabledRunners, AwaitedRunners: a.awaitedRunners(x, a.ci.reports()), CancelRequested: x.CancelRequested, CreatedAt: x.CreatedAt,
 		StartedAt: x.StartedAt, FinishedAt: x.FinishedAt, ArtifactNames: names, LogBytes: a.LogSize(x.ID)}, nil
 }
 
@@ -317,7 +317,7 @@ func (a *App) RetryJob(ctx context.Context, c *caller, repoPath, id string, sele
 // canonicalSelection names selection's runners as their members are named:
 // each must be a runner with x's image and the Hub's version.
 func (a *App) canonicalSelection(r *store.Reader, x *Attempt, selection *RunnerSelection) error {
-	names, err := a.matchingRunners(r, x.Job.Image)
+	names, err := a.matchingRunners(r, &x.Job)
 	if err != nil {
 		return err
 	}
@@ -580,6 +580,9 @@ func (a *App) Claim(ctx context.Context, c *caller, report ci.RunnerReport) (any
 	limits, _ := a.ci.settings.RunnerLimits(runner)
 	memberUsage := a.memberUsage(runner)
 	accept := report.Accept && report.CanRun()
+	if err := a.keepNativeImages(runner, &report); err != nil {
+		return nil, err
+	}
 	reportedAt := a.ReportRunner(runner, c.member.DisplayName, report)
 	work, hubPlaced, err := a.memberRunWork(ctx, runner, &report, accept)
 	if err != nil || hubPlaced {

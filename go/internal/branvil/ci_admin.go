@@ -77,7 +77,7 @@ func (a *App) ciSettingsView(ctx context.Context) (*CISettingsView, error) {
 		for _, job := range a.DefaultJobs(ctx, &repos[i]) {
 			// The Hub hands out Linux images only; a runner tells in its own
 			// detail what its machine's image lacks.
-			if !ci.NativeImage(job.Image) {
+			if job.OS == "" {
 				byImage[job.Image] = append(byImage[job.Image], job.Name)
 			}
 		}

@@ -1,7 +1,7 @@
 // Package native runs the CI jobs of the machine's own OS, each in a
 // disposable environment of its own: on a Mac, a macOS virtual machine run by
-// Tart, whose network Softnet restricts. scripts/macos-ci-image.sh builds the
-// image.
+// Tart, whose network Softnet restricts. Each repository builds and registers
+// the images of its own jobs.
 package native
 
 import (
@@ -104,8 +104,8 @@ func explained(what string, err error, text *bytes.Buffer) error {
 	return fmt.Errorf("%s: %w", what, err)
 }
 
-// images are the digests of the built images, by reference, as
-// scripts/macos-ci-image.sh records them.
+// images are the digests of the registered images, by reference. Whoever
+// builds one names its VM after the digest, then records it here.
 func (t *Tart) images() (map[string]string, error) {
 	images := map[string]string{}
 	data, err := os.ReadFile(filepath.Join(t.Home, "images.json"))
@@ -141,12 +141,12 @@ func (t *Tart) usable() ([]ci.Image, error) {
 	for _, reference := range slices.Sorted(maps.Keys(recorded)) {
 		digest := recorded[reference]
 		_, err := os.Stat(filepath.Join(t.TartHome(), "vms", imageVM(digest)))
-		if err == nil && ci.NativeImage(reference) && ci.ValidDigest(digest) {
-			images = append(images, ci.Image{Reference: reference, Architecture: ci.Architecture(), Digest: digest})
+		if err == nil && ci.ValidDigest(digest) {
+			images = append(images, ci.Image{Reference: reference, OS: ci.MacOS, Architecture: ci.Architecture(), Digest: digest})
 		}
 	}
 	if err == nil && len(images) == 0 {
-		missing("image", "path", t.Home)
+		missing("no_image", "path", t.Home)
 	}
 	if len(problems) > 0 {
 		return nil, errors.New(strings.Join(problems, " "))
@@ -166,20 +166,19 @@ func (t *Tart) Inventory() executor.Inventory {
 	return executor.Inventory{Images: images}
 }
 
-// ResolveImage is the digest of the image built as reference. It needs no
-// lock: an image's VM is named after its digest, which
-// Run starts from.
-func (t *Tart) ResolveImage(reference string) (string, error) {
+// ResolveImage is the digest of the image of job. It needs no lock: an
+// image's VM is named after its digest, which Run starts from.
+func (t *Tart) ResolveImage(job *ci.JobDef) (string, error) {
 	images, err := t.usable()
 	if err != nil {
 		return "", err
 	}
 	for _, image := range images {
-		if image.Supports(reference) {
+		if image.Runs(job) {
 			return image.Digest, nil
 		}
 	}
-	return "", errors.New(base.T(t.Language, "cli.server.runner_macos_image", "path", t.Home))
+	return "", errors.New(base.T(t.Language, "cli.server.runner_macos_image", "image", job.Image, "path", t.Home))
 }
 
 // Sweep removes the VMs earlier runs of this runner left.

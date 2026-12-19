@@ -69,18 +69,17 @@ func TestNoRunnerMeansStartupFailureNotWaitingForever(t *testing.T) {
 	}
 }
 
-// A job on a Mac's own image waits for the Mac that has the image, across a
+// A macOS job waits for the Mac that has the image, across a
 // restart of the service and the Mac's own update, while a job any Linux
 // runner could take fails. It fails too once nobody can be waited for.
 func TestAJobForADisconnectedMacWaitsUntilItReturns(t *testing.T) {
 	t.Parallel()
-	const image = "guildbotics/macos-ci:dev"
 	w := bt.NewWorld(t, func(data string) { bt.SetCIConfig(t, data, map[string]any{"runner_absent_secs": 1}) })
 	mac := bt.NewRunner(w, "macbook")
-	w.PushChange("feature", ciPipelineFile, strings.ReplaceAll(bt.Pipeline("test"), bt.RunnerImage, image)+bt.Pipeline("linux"))
+	w.PushChange("feature", ciPipelineFile, strings.Replace(bt.Pipeline("test"), "image =", "os = \"macos\"\nimage =", 1)+bt.Pipeline("linux"))
 	n := numberOf(w.OpenPull("feature", []any{}))
 	ready := bt.RunnerReport()
-	ready.Images[0].Reference = image
+	ready.Images[0].OS = ci.MacOS
 	check := func(name string) bt.J { return bt.Check(t, w.Checks(n), name) }
 	run := func() {
 		t.Helper()
@@ -102,7 +101,10 @@ func TestAJobForADisconnectedMacWaitsUntilItReturns(t *testing.T) {
 			t.Fatalf("the Mac's job: %v", c)
 		}
 	}
-	run()
+	// The Mac has told of its image, and has run no job yet.
+	idle := ready
+	idle.Accept = false
+	mac.ClaimWith(idle)
 	w.Restart()
 	mac.URL = w.URL
 	// Another Mac that has the image but no CI does not end the wait.

@@ -104,7 +104,7 @@ func (a *App) failDisabledAttempts(startupGrace bool) error {
 			return nil, nil
 		}
 		return FailUnavailableAttempts(w, now(), func(at *Attempt) (*Unavailable, error) {
-			if slices.ContainsFunc(pending, at.AllowsRunner) || len(a.awaitedRunners(at)) > 0 {
+			if slices.ContainsFunc(pending, at.AllowsRunner) || len(a.awaitedRunners(at, reports)) > 0 {
 				return nil, nil
 			}
 			var disabled []string
@@ -159,22 +159,27 @@ func (a *App) SweepCI(ctx context.Context) error {
 		return err
 	}
 	a.publishChecks(changed)
-	if err := a.loadNativeRunners(); err != nil {
+	if err := a.loadNativeImages(); err != nil {
 		return err
 	}
 	if err := a.failDisabledAttempts(startupGrace); err != nil {
 		return err
 	}
 	a.ci.mu.Lock()
-	lastContact, lastText := a.ci.started, ""
 	for _, seen := range a.ci.runners {
 		seen.markAbsent(a.ci.log, absent)
+	}
+	a.ci.mu.Unlock()
+	// One view of the reports for everything below: a runner that comes back
+	// meanwhile must not count as back for one decision and gone for another.
+	reports := a.ci.reports()
+	lastContact, lastText := a.ci.started, ""
+	for _, seen := range reports {
 		if seen.seen.After(lastContact) {
 			lastContact = seen.seen
 		}
 		lastText = max(lastText, seen.lastSeenAt)
 	}
-	a.ci.mu.Unlock()
 	if !startupGrace && time.Since(lastContact) >= absent {
 		if lastText == "" {
 			lastText = "none since GuildBotics started"
@@ -184,10 +189,10 @@ func (a *App) SweepCI(ctx context.Context) error {
 		before := Earlier(at, absentSecs)
 		changed, err := write(a.Store, func(w *store.Writer) ([][2]string, error) {
 			return FailUnavailable(w, before, at, func(x *Attempt) *string {
-				if len(a.awaitedRunners(x)) > 0 {
+				if len(a.awaitedRunners(x, reports)) > 0 {
 					return nil
 				}
-				return ptr(fmt.Sprintf("%s; missing image %s for CPU arm64 or amd64", details, x.Job.Image))
+				return ptr(fmt.Sprintf("%s; missing %s", details, imageText(&x.Job)))
 			})
 		})
 		if err != nil {
@@ -198,7 +203,7 @@ func (a *App) SweepCI(ctx context.Context) error {
 	if !startupGrace {
 		var live []runnerSeen
 		var available []ci.Image
-		for _, seen := range sortedReports(a.ci.reports()) {
+		for _, seen := range sortedReports(reports) {
 			if seen.online(absent) {
 				live = append(live, seen)
 				if seen.report.CanRun() && a.ci.settings.CIEnabled(seen.name) {
@@ -214,8 +219,8 @@ func (a *App) SweepCI(ctx context.Context) error {
 		before := Earlier(at, absentSecs)
 		changed, err := write(a.Store, func(w *store.Writer) ([][2]string, error) {
 			return FailUnavailable(w, before, at, func(x *Attempt) *string {
-				if slices.ContainsFunc(available, func(i ci.Image) bool { return i.Supports(x.Job.Image) }) ||
-					len(a.awaitedRunners(x)) > 0 {
+				if slices.ContainsFunc(available, func(i ci.Image) bool { return i.Runs(&x.Job) }) ||
+					len(a.awaitedRunners(x, reports)) > 0 {
 					return nil
 				}
 				var reasons []string
@@ -231,9 +236,9 @@ func (a *App) SweepCI(ctx context.Context) error {
 					}
 					reasons = append(reasons, fmt.Sprintf("runner %s (CPU %s): %s", r.name, r.report.Architecture, detail))
 				}
-				details := fmt.Sprintf("No ready CI runner can execute image %s: %s. Check runner diagnostics for executor/synchronization failures",
-					x.Job.Image, strings.Join(reasons, "; "))
-				if ci.NativeImage(x.Job.Image) {
+				details := fmt.Sprintf("No ready CI runner can execute %s: %s. Check runner diagnostics for executor/synchronization failures",
+					imageText(&x.Job), strings.Join(reasons, "; "))
+				if x.Job.OS != "" {
 					return &details
 				}
 				return ptr(fmt.Sprintf("%s. Register this CPU's archive under Settings → Agent execution environment or `guildbotics environment image load --ci`, or for registry images run `guildbotics runner pull %s` on that runner",
@@ -526,15 +531,20 @@ func (a *App) onlineAlternatives(r *store.Reader, runner string) ([]ClaimRunner,
 	return out, nil
 }
 
-// matchingRunners are the runners with CI on whose reports hold image.
-func (a *App) matchingRunners(r *store.Reader, image string) ([]string, error) {
+// imageText names job's image, and its OS unless that is Linux.
+func imageText(job *ci.JobDef) string {
+	return strings.TrimSpace(job.OS + " image " + job.Image)
+}
+
+// matchingRunners are the runners with CI on whose reports hold job's image.
+func (a *App) matchingRunners(r *store.Reader, job *ci.JobDef) ([]string, error) {
 	reported, err := a.reportedRunners(r)
 	if err != nil {
 		return nil, err
 	}
 	out := []string{}
 	for _, seen := range reported {
-		if a.ci.settings.CIEnabled(seen.name) && slices.ContainsFunc(seen.report.Images, func(i ci.Image) bool { return i.Supports(image) }) {
+		if a.ci.settings.CIEnabled(seen.name) && slices.ContainsFunc(seen.report.Images, func(i ci.Image) bool { return i.Runs(job) }) {
 			out = append(out, seen.name)
 		}
 	}
@@ -557,75 +567,90 @@ func (a *App) registeredRunner() func(name string) bool {
 	}
 }
 
-// nativeRunner is a runner and the images of its machine's own OS it was
-// last known to have.
+// nativeRunner is a runner and its member's NativeImages.
 type nativeRunner struct {
 	name   string
-	images []string
+	images []ci.Image
 }
 
-// loadNativeRunners reads once, from the recorded attempts, which runners
-// ran jobs on the images of their own OS: the reports start empty, and a
-// machine that sleeps while the service restarts sends none.
-func (a *App) loadNativeRunners() error {
+// loadNativeImages reads once what the runners had before the service
+// started.
+func (a *App) loadNativeImages() error {
 	a.ci.mu.Lock()
 	loaded := a.ci.nativeLoaded
 	a.ci.mu.Unlock()
 	if loaded {
 		return nil
 	}
-	ran, err := read(a.Store, func(r *store.Reader) (map[string]nativeRunner, error) {
-		attempts, err := store.PrefixAll[Attempt](r, store.CIAttempts, nil)
-		if err != nil {
-			return nil, err
-		}
-		ran := map[string]nativeRunner{}
-		for i := range attempts {
-			x := &attempts[i]
-			if !ci.NativeImage(x.Job.Image) || x.Runner == nil || !x.concluded("success") && !x.concluded("failure") {
-				continue
-			}
-			runner := ran[fold(*x.Runner)]
-			if slices.Contains(runner.images, x.Job.Image) {
-				continue
-			}
-			if found, err := r.Exists(store.Members, memberKey(*x.Runner)); err != nil {
-				return nil, err
-			} else if found {
-				ran[fold(*x.Runner)] = nativeRunner{*x.Runner, append(runner.images, x.Job.Image)}
-			}
-		}
-		return ran, nil
+	members, err := read(a.Store, func(r *store.Reader) ([]Member, error) {
+		return store.PrefixAll[Member](r, store.Members, nil)
 	})
 	if err != nil {
 		return err
 	}
 	a.ci.mu.Lock()
 	defer a.ci.mu.Unlock()
-	// A report that came meanwhile knows better.
-	maps.Copy(ran, a.ci.native)
-	a.ci.native, a.ci.nativeLoaded = ran, true
+	for _, m := range members {
+		// A report that came meanwhile knows better.
+		if _, reported := a.ci.native[fold(m.Name)]; !reported && len(m.NativeImages) > 0 {
+			a.ci.native[fold(m.Name)] = nativeRunner{m.Name, m.NativeImages}
+		}
+	}
+	a.ci.nativeLoaded = true
+	return nil
+}
+
+// keepNativeImages records the images of its machine's own OS that runner
+// name reports, when they changed. Only a ready executor can tell that the
+// runner lacks one.
+func (a *App) keepNativeImages(name string, report *ci.RunnerReport) error {
+	if !report.CanRun() {
+		return nil
+	}
+	images := slices.DeleteFunc(slices.Clone(report.Images), func(i ci.Image) bool { return i.OS == "" })
+	a.ci.mu.Lock()
+	known, ok := a.ci.native[fold(name)]
+	a.ci.mu.Unlock()
+	if ok && slices.Equal(known.images, images) {
+		return nil
+	}
+	found := false
+	if err := a.Store.Write(func(w *store.Writer) (err error) {
+		var m Member
+		found, err = w.Get(store.Members, memberKey(name), &m)
+		if err != nil || !found || slices.Equal(m.NativeImages, images) {
+			return err
+		}
+		m.NativeImages = images
+		return w.Put(store.Members, memberKey(name), m)
+	}); err != nil || !found {
+		return err
+	}
+	a.ci.mu.Lock()
+	defer a.ci.mu.Unlock()
+	a.ci.native[fold(name)] = nativeRunner{name, images}
 	return nil
 }
 
 // awaitedRunners are the runners a queued attempt waits for, however long it
-// takes: a job on an image of a machine's own OS runs only on the machines
-// that have it, so while they are disconnected, or are updating to this
-// build, it waits instead of failing. One that is back has as long as a
-// silent runner to become ready. None while a ready one has the image. A
-// runner whose CI is off or that is no longer registered is not waited for.
-func (a *App) awaitedRunners(at *Attempt) []string {
-	if at.Status != "queued" || !ci.NativeImage(at.Job.Image) || !canFailWithoutRunner(at) {
+// takes, as reports tell: a job that is not for Linux runs only on the
+// machines that have its image, so while they are disconnected, or are
+// updating to this build, it waits instead of failing. One that is back has
+// as long as a silent runner to become ready. None while a ready one has the
+// image. A runner whose CI is off or that is no longer registered is not
+// waited for.
+func (a *App) awaitedRunners(at *Attempt, reports map[string]runnerSeen) []string {
+	if at.Status != "queued" || at.Job.OS == "" || !canFailWithoutRunner(at) {
 		return nil
 	}
 	a.ci.mu.Lock()
 	known := maps.Clone(a.ci.native)
 	a.ci.mu.Unlock()
-	registered, reports, absent := a.registeredRunner(), a.ci.reports(), a.ci.absent()
+	registered, absent := a.registeredRunner(), a.ci.absent()
 	var awaited []string
 	for _, key := range slices.Sorted(maps.Keys(known)) {
 		name := known[key].name
-		if !slices.Contains(known[key].images, at.Job.Image) || !registered(name) ||
+		if !slices.ContainsFunc(known[key].images, func(i ci.Image) bool { return i.Runs(&at.Job) }) || !registered(name) ||
 			!a.ci.settings.CIEnabled(name) || !at.AllowsRunner(name) {
 			continue
 		}
@@ -701,16 +726,6 @@ func (a *App) ReportRunner(name, displayName string, report ci.RunnerReport) tim
 		connected = previous.connected
 	}
 	s.runners[key] = &runnerSeen{name: name, displayName: displayName, lastSeenAt: lastSeenAt, report: report, seen: seen, connected: connected}
-	// Only a ready executor can tell that the runner lacks an image.
-	if report.CanRun() {
-		native := nativeRunner{name: name}
-		for _, image := range report.Images {
-			if ci.NativeImage(image.Reference) {
-				native.images = append(native.images, image.Reference)
-			}
-		}
-		s.native[key] = native
-	}
 	s.mu.Unlock()
 	if capabilityChanged && s.hasDisabledReport() {
 		s.notifySweep()

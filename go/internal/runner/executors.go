@@ -2,23 +2,21 @@ package runner
 
 import (
 	"context"
-	"slices"
 
 	"guildbotics/go/internal/runner/ci"
 	"guildbotics/go/internal/runner/executor"
 	"guildbotics/go/internal/runner/native"
 )
 
-// executors runs each job where its image is: an image of the machine's own
-// OS in native, any other in the embedded executor, whose readiness is the
-// runner's. Without a usable native, the runner goes on without its images.
+// executors runs a job for Linux in the embedded executor, whose readiness is
+// the runner's, and one for the machine's own OS in native. Without a usable
+// native, the runner goes on without its images.
 type executors struct {
 	executor.Executor
 	native *native.Tart
 }
 
-// WithNative is e that also runs the jobs on images of the machine's own OS,
-// in tart.
+// WithNative is e that also runs the jobs for macOS, in tart.
 func WithNative(e executor.Executor, tart *native.Tart) executor.Executor {
 	return executors{e, tart}
 }
@@ -30,9 +28,7 @@ func (e executors) Inventory(ctx context.Context) (executor.Inventory, error) {
 		return inventory, err
 	}
 	own := e.native.Inventory()
-	inventory.Images = append(slices.DeleteFunc(inventory.Images, func(image ci.Image) bool {
-		return ci.NativeImage(image.Reference)
-	}), own.Images...)
+	inventory.Images = append(inventory.Images, own.Images...)
 	if inventory.Detail != "" && own.Detail != "" {
 		inventory.Detail += "; "
 	}
@@ -40,18 +36,18 @@ func (e executors) Inventory(ctx context.Context) (executor.Inventory, error) {
 	return inventory, nil
 }
 
-// ResolveImage resolves image where its jobs run.
-func (e executors) ResolveImage(ctx context.Context, image string, log chan<- []byte) (string, *executor.ImageLock, error) {
-	if ci.NativeImage(image) {
-		digest, err := e.native.ResolveImage(image)
+// ResolveImage resolves the image of job where it runs.
+func (e executors) ResolveImage(ctx context.Context, job *ci.JobDef, log chan<- []byte) (string, *executor.ImageLock, error) {
+	if job.OS != "" {
+		digest, err := e.native.ResolveImage(job)
 		return digest, nil, err
 	}
-	return e.Executor.ResolveImage(ctx, image, log)
+	return e.Executor.ResolveImage(ctx, job, log)
 }
 
-// Run runs the job where its image is.
+// Run runs the job on its OS.
 func (e executors) Run(ctx context.Context, job *executor.JobRun, log chan<- []byte) executor.Outcome {
-	if ci.NativeImage(job.Job.Image) {
+	if job.Job.OS != "" {
 		return e.native.Run(ctx, job, log)
 	}
 	return e.Executor.Run(ctx, job, log)

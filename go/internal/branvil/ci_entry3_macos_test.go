@@ -3,6 +3,7 @@ package branvil_test
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -17,7 +18,7 @@ import (
 
 	"guildbotics/go/internal/branvil/branviltest"
 	"guildbotics/go/internal/runner"
-	"guildbotics/go/internal/runner/executor"
+	"guildbotics/go/internal/runner/ci"
 	"guildbotics/go/internal/runner/executor/executortest"
 	"guildbotics/go/internal/runner/native"
 )
@@ -58,7 +59,9 @@ exec)
 esac
 `
 
-const macImage, macDigest = "guildbotics/macos-ci:dev", "abababababababababababababababababababababababababababababababab"
+// macImage is also the name of the Linux image the fake executor holds: a
+// job's OS alone decides where it runs.
+const macImage, macDigest = "alpine", "abababababababababababababababababababababababababababababababab"
 
 // standInTart is a prepared Mac's Tart; privileged is Softnet's permission.
 func standInTart(t *testing.T, privileged bool) *native.Tart {
@@ -77,7 +80,7 @@ func standInTart(t *testing.T, privileged bool) *native.Tart {
 		tart.Softnet: "",
 		tart.Caffeinate: "#!/bin/sh\necho \"caffeinate $*\" >>" +
 			"'" + filepath.Join(tart.TartHome(), "calls") + "'\n",
-		filepath.Join(dir, "images.json"):                                       `{"` + macImage + `": "sha256:` + macDigest + `"}`,
+		filepath.Join(dir, "images.json"):                                       `{"docker.io/library/alpine:latest": "sha256:` + macDigest + `"}`,
 		filepath.Join(tart.TartHome(), "vms", "image-"+macDigest, "from-image"): "",
 	} {
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -123,7 +126,7 @@ func onlyTheImageIsLeft(t *testing.T, tart *native.Tart) {
 }
 
 func macJob(name, rest string, commands ...string) string {
-	return fmt.Sprintf("[[jobs]]\nname = %q\nimage = %q\ncommands = ['''%s''']\n%s\n\n", name, macImage, strings.Join(commands, "''', '''"), rest)
+	return fmt.Sprintf("[[jobs]]\nname = %q\nos = \"macos\"\nimage = %q\ncommands = ['''%s''']\n%s\n\n", name, macImage, strings.Join(commands, "''', '''"), rest)
 }
 
 func TestAMacOSJobRunsInAVMOfItsOwn(t *testing.T) {
@@ -237,17 +240,44 @@ func TestAMacOSJobsVMGoesWithTheJob(t *testing.T) {
 	onlyTheImageIsLeft(t, tart)
 }
 
-// A Mac whose Tart cannot run jobs goes on with the Linux jobs and says why
-// it takes no macOS job.
-func TestAnUnusableTartLeavesTheLinuxJobs(t *testing.T) {
+// aMachine is the fake executor on a machine of known capacity, which member
+// runs need.
+type aMachine struct{ *executortest.Fake }
+
+func (aMachine) Machine() *ci.Machine {
+	return &ci.Machine{LogicalCPUs: 8, TotalMemoryMiB: 16384, AvailableMemoryMiB: 16384}
+}
+
+// preparedMembers is a runner's side of member runs, ready for one.
+type preparedMembers struct{ runner.MemberRuns }
+
+func (preparedMembers) Inventory(context.Context, *runner.API) ci.MemberInventory {
+	return ci.MemberInventory{Snapshots: []string{"prepared"}, Checkouts: []string{}}
+}
+
+// A Mac whose Tart cannot run jobs goes on with the Linux jobs and the member
+// runs, and says why it takes no macOS job.
+func TestAnUnusableTartLeavesTheLinuxJobsAndMemberRuns(t *testing.T) {
 	t.Parallel()
 	w := newRunnerWorld(t, "[[jobs]]\nname = 'linux'\nimage = 'alpine'\ncommands = ['echo ok']\n\n"+macJob("mac", "", "echo ok"), 3, nil)
-	both := runner.WithNative(executor.Executor(executortest.NewFake()), standInTart(t, false))
+	if err := w.Service.App.CISettings().SetMemberRunsEnabled("runner1", true); err != nil {
+		t.Fatal(err)
+	}
+	w.runner.MemberRuns = preparedMembers{}
+	both := runner.WithNative(aMachine{executortest.NewFake()}, standInTart(t, false))
 	if !w.once(both) || w.check("linux").S("conclusion") != "success" {
 		t.Errorf("linux: %v", w.check("linux"))
 	}
 	if w.once(both) {
 		t.Errorf("mac: %v", w.check("mac"))
+	}
+	capacity, release, err := w.Service.App.MemberRunCapacity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	release()
+	if len(capacity.Remote) != 1 || capacity.Remote[0].Ready == nil {
+		t.Errorf("the Mac takes no member run: %+v", capacity.Remote)
 	}
 	row := branviltest.RunnerRow(t, w.CISettings(), "runner1")
 	if detail := row.S("executor_detail"); row.S("executor_state") != "ready" || !strings.Contains(detail, "is not owned by root with the setuid bit") {

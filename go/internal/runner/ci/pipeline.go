@@ -18,10 +18,13 @@ const commandHeadroomMiB = 1024
 // JobDef is one job as recorded with its attempts (the snapshot taken when
 // the run was registered; retries reuse it).
 type JobDef struct {
-	VerifiedSHA bool     `json:"verified_sha"`
-	Name        string   `json:"name"`
-	Image       string   `json:"image"`
-	Commands    []string `json:"commands"`
+	VerifiedSHA bool   `json:"verified_sha"`
+	Name        string `json:"name"`
+	Image       string `json:"image"`
+	// OS is what the job runs on: "" for Linux, or the OS of the machines
+	// that can take it, in an image built there.
+	OS       string   `json:"os,omitzero"`
+	Commands []string `json:"commands"`
 	// Paths are Git pathspec globs selecting PR-head jobs; empty means every
 	// change.
 	Paths []string `json:"paths"`

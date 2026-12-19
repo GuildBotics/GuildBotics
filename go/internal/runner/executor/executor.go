@@ -168,7 +168,7 @@ type Executor interface {
 	// waits for a pull or a load). The lock that comes with the answer keeps
 	// the cache from re-pointing the tag until Run has started the job, so
 	// that the job runs the image of that digest. It ends when ctx does.
-	ResolveImage(ctx context.Context, image string, log chan<- []byte) (string, *ImageLock, error)
+	ResolveImage(ctx context.Context, job *ci.JobDef, log chan<- []byte) (string, *ImageLock, error)
 	// Run runs the job; output goes to log, and ctx ending stops it.
 	Run(ctx context.Context, job *JobRun, log chan<- []byte) Outcome
 	// Sweep removes leftovers of earlier runs of this runner.

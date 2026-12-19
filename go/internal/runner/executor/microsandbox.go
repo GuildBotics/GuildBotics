@@ -421,9 +421,9 @@ func (m *Microsandbox) Health(ctx context.Context) Health {
 	return h
 }
 
-// ResolveImage is the configuration digest of the image held as image,
+// ResolveImage is the configuration digest of the image held as job's,
 // with the shared image lock.
-func (m *Microsandbox) ResolveImage(ctx context.Context, image string, log chan<- []byte) (string, *ImageLock, error) {
+func (m *Microsandbox) ResolveImage(ctx context.Context, job *ci.JobDef, log chan<- []byte) (string, *ImageLock, error) {
 	lock, err := m.LockImages(ctx, false, func() {
 		select {
 		case log <- []byte("[guildbotics] waiting for an image pull or load to finish\n"):
@@ -433,10 +433,10 @@ func (m *Microsandbox) ResolveImage(ctx context.Context, image string, log chan<
 	if err != nil {
 		return "", nil, err
 	}
-	held, err := m.Inspect(ctx, image)
+	held, err := m.Inspect(ctx, job.Image)
 	if err == nil && held != nil && !ci.ValidDigest(held.ConfigDigest) {
 		err = fmt.Errorf("msb image inspect reports '%s' as the configuration digest of %s, not sha256:<64 hex>",
-			held.ConfigDigest, image)
+			held.ConfigDigest, job.Image)
 	}
 	if err != nil {
 		lock.Release()

@@ -45,6 +45,12 @@ sync
 
 mkdir -p "${home}/tart"
 home="$(cd "${home}" && pwd)"
+# Other repositories register their images in the same record.
+[ -e "${home}/images.json" ] || echo '{}' >"${home}/images.json"
+if ! jq -e 'type == "object"' "${home}/images.json" >/dev/null; then
+    echo "${home}/images.json cannot be read. Delete it, then register every image again." >&2
+    exit 1
+fi
 export TART_HOME="${home}/tart" TART_NO_AUTO_PRUNE=1
 work="$(mktemp -d)"
 vm=""
@@ -79,12 +85,11 @@ vm=""
 digest="$(shasum -a 256 "${work}/contents" | cut -d ' ' -f 1)"
 image="image-${digest}"
 if [ ! -d "${TART_HOME}/vms/${image}" ]; then "${tart}" rename "${building}" "${image}"; fi
-printf '{"%s": "sha256:%s"}\n' "${reference}" "${digest}" >"${home}/images.json.new"
+before="$(jq -r --arg name "${reference}" '.[$name] // empty' "${home}/images.json")"
+jq --arg name "${reference}" --arg digest "sha256:${digest}" '.[$name] = $digest' \
+    "${home}/images.json" >"${home}/images.json.new"
 mv "${home}/images.json.new" "${home}/images.json"
-"${tart}" list --source local --quiet | while read -r name; do
-    case "${name}" in
-    "${image}") ;;
-    image-*) "${tart}" delete "${name}" ;;
-    esac
-done
+if [ -n "${before}" ] && ! grep -qF "${before}" "${home}/images.json"; then
+    "${tart}" delete "image-${before#sha256:}" || true
+fi
 echo "Built ${reference} sha256:${digest}"

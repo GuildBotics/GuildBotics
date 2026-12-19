@@ -206,6 +206,7 @@ func parsePipeline(text string) (*parsedPipeline, string) {
 type jobSchema struct {
 	verifiedSHA, required, postMerge bool
 	name, image                      string
+	os                               *string
 	commands, paths                  []string
 	timeoutSecs                      *uint64
 	tmpfsMiB                         *uint32
@@ -220,11 +221,11 @@ type jobSchema struct {
 func readJobSchema(t tomlTable) jobSchema {
 	// serde reports a missing field only after every key it read: an
 	// unknown key comes first.
-	t.only("verified_sha", "required", "post_merge", "name", "image", "commands", "paths", "timeout_secs",
+	t.only("verified_sha", "required", "post_merge", "name", "image", "os", "commands", "paths", "timeout_secs",
 		"tmpfs_mib", "ram_workspace", "artifacts", "cache", "cpus", "memory_mib")
 	j := jobSchema{
 		verifiedSHA: t.bool("verified_sha"), required: t.bool("required"), postMerge: t.bool("post_merge"),
-		name: t.requiredString("name"), image: t.requiredString("image"), commands: t.requiredStrings("commands"),
+		name: t.requiredString("name"), image: t.requiredString("image"), os: t.string("os"), commands: t.requiredStrings("commands"),
 		paths: t.strings("paths"), timeoutSecs: t.uint("timeout_secs", math.MaxUint64),
 		runnerSettings: t.has("cpus") || t.has("memory_mib"),
 	}
@@ -262,6 +263,16 @@ func validateJob(j *jobSchema) (*ci.JobDef, string) {
 	}
 	if !ci.ValidImage(j.image) {
 		return nil, at("'%s' is not an image reference ([registry/]name[:tag], without a digest: a job runs the image the runner's cache holds under the tag).", j.image)
+	}
+	os := ""
+	if j.os != nil && *j.os != "linux" {
+		os = *j.os
+		if os != ci.MacOS {
+			return nil, at("os must be linux or %s.", ci.MacOS)
+		}
+		if j.tmpfsMiB != nil || j.ramWorkspace != nil {
+			return nil, at("tmpfs_mib and ram_workspace are only for os linux.")
+		}
 	}
 	if len(j.commands) == 0 || len(j.commands) > maxCommands {
 		return nil, at("commands must have 1 to %d entries.", maxCommands)
@@ -336,7 +347,7 @@ func validateJob(j *jobSchema) (*ci.JobDef, string) {
 			return nil, at("%s", why)
 		}
 	}
-	return &ci.JobDef{VerifiedSHA: j.verifiedSHA, Name: name, Image: j.image, Commands: j.commands,
+	return &ci.JobDef{VerifiedSHA: j.verifiedSHA, Name: name, Image: j.image, OS: os, Commands: j.commands,
 		Paths: j.paths, TimeoutSecs: j.timeoutSecs, TmpfsMiB: j.tmpfsMiB, RAMWorkspace: j.ramWorkspace,
 		Artifacts: j.artifacts, Cache: j.cache}, ""
 }

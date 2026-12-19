@@ -149,8 +149,8 @@ func (f *Fake) Health(context.Context) executor.Health {
 	return executor.Health{Detail: "fake executor switched off"}
 }
 
-// ResolveImage is the digest the fake cache holds image as.
-func (f *Fake) ResolveImage(ctx context.Context, image string, _ chan<- []byte) (string, *executor.ImageLock, error) {
+// ResolveImage is the digest the fake cache holds job's image as.
+func (f *Fake) ResolveImage(ctx context.Context, job *ci.JobDef, _ chan<- []byte) (string, *executor.ImageLock, error) {
 	if f.HoldImages.Load() {
 		<-ctx.Done()
 		return "", nil, ctx.Err()
@@ -158,7 +158,7 @@ func (f *Fake) ResolveImage(ctx context.Context, image string, _ chan<- []byte) 
 	if f.ChangeImageOnResolve.Swap(false) {
 		f.ChangedImage.Store(true)
 	}
-	return f.heldDigest(image), nil, nil
+	return f.heldDigest(job.Image), nil, nil
 }
 
 // Run interprets the job's commands.

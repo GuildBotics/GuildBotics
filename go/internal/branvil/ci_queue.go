@@ -977,7 +977,7 @@ func (c *ClaimRunner) ramCapable(a *Attempt) bool {
 		return false
 	}
 
-	i := slices.IndexFunc(c.Images, func(image ci.Image) bool { return image.Supports(a.Job.Image) })
+	i := slices.IndexFunc(c.Images, func(image ci.Image) bool { return image.Runs(&a.Job) })
 	return i >= 0 && !slices.Contains(c.RAMUnsupportedImages, c.Images[i].Digest) && c.ramCacheAvailable(a)
 }
 
@@ -1184,16 +1184,17 @@ func (s *claimScan) choices(r *store.Reader, runner *ClaimRunner) ([]claimChoice
 		image        *ci.Image
 		reuseMatches bool
 	}
-	images := map[string]*ci.Image{}
+	images := map[[2]string]*ci.Image{}
 	ordered := make([]entry, len(s.ordered))
 	for index := range s.ordered {
 		j := &s.ordered[index]
-		image, ok := images[j.Attempt.Job.Image]
+		named := [2]string{j.Attempt.Job.OS, j.Attempt.Job.Image}
+		image, ok := images[named]
 		if !ok {
-			if i := slices.IndexFunc(runner.Images, func(x ci.Image) bool { return x.Supports(j.Attempt.Job.Image) }); i >= 0 {
+			if i := slices.IndexFunc(runner.Images, func(x ci.Image) bool { return x.Runs(&j.Attempt.Job) }); i >= 0 {
 				image = &runner.Images[i]
 			}
-			images[j.Attempt.Job.Image] = image
+			images[named] = image
 		}
 		ordered[index] = entry{index, image, j.Reuse != nil && image != nil && j.Reuse.ImageDigest == image.Digest}
 	}
@@ -1365,7 +1366,7 @@ func alternativeCanRun(r *store.Reader, a *Attempt, alternatives []*ClaimRunner,
 			}
 		}
 		if jobs >= int(runner.Limits.MaxJobs) ||
-			!slices.ContainsFunc(runner.Images, func(i ci.Image) bool { return i.Supports(a.Job.Image) }) {
+			!slices.ContainsFunc(runner.Images, func(i ci.Image) bool { return i.Runs(&a.Job) }) {
 			continue
 		}
 		b := runner.budget(running)
@@ -2052,7 +2053,7 @@ type Unavailable struct {
 // FitsRunner is whether the runner name, with its images, limits and
 // machine (nil when unreported), could ever run a.
 func FitsRunner(r *store.Reader, a *Attempt, name string, images []ci.Image, limits ci.JobLimits, machine *ci.Machine) (bool, error) {
-	if !slices.ContainsFunc(images, func(i ci.Image) bool { return i.Supports(a.Job.Image) }) || !a.AllowsRunner(name) {
+	if !slices.ContainsFunc(images, func(i ci.Image) bool { return i.Runs(&a.Job) }) || !a.AllowsRunner(name) {
 		return false, nil
 	}
 	if machine == nil {
