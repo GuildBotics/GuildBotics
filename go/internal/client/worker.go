@@ -699,47 +699,26 @@ func (w *Worker) execute(ctx context.Context, plan memberrun.Plan, archive []byt
 	commands := environment.NewGuestProcesses()
 	stop := NewMemberStop(relay.Context())
 	defer stop.Cancel()
-	acknowledged := make(chan struct{})
-	type ran struct {
-		reply wire.CommandReplyJson
-		err   error
-	}
-	vmDone := make(chan ran, 1)
-	go func() {
-		var usage sampling.Usage
-		reply, err := w.guest.Run(ctx, environment.Entry{
-			Usage: &usage,
-			Boot: vm.Boot{Snapshot: snapshot, MemoryMiB: plan.MemoryMiB, CPUs: plan.CPUs, Mounts: mounts,
-				Network: vm.Network{Unrestricted: plan.Unrestricted, Domains: plan.Domains,
-					HostPorts: plan.ConnectionPorts, LocalNetwork: plan.LocalNetwork, Nameservers: plan.Nameservers}},
-			Process:   vm.Process{Argv: environment.EntryArgv, Cwd: plan.Cwd, Env: env, Stdin: plan.Request},
-			Stop:      stop.VM(),
-			Processes: commands,
-			Settle: func(reply wire.CommandReplyJson, err error) (wire.CommandReplyJson, error) {
-				// The Hub has the reply, a failure included, once it acknowledged it.
-				if files.SendResult(generated, reply, err, &usage, language, relay, acknowledged, relay.Context().Done()) != nil {
-					return wire.CommandReplyJson{}, &vm.Failure{Key: "cli.server.member_runner_interrupted", Runtime: true}
-				}
-				return reply, nil
-			},
-		})
-		vmDone <- ran{reply, err}
-	}()
-	bridged := make(chan struct{})
-	go func() {
-		defer close(bridged)
-		ServeUntilFinished(commands, relay, incoming, stop, language, acknowledged, sessionDirs, files.Dir)
-	}()
-	var result ran
-	select {
-	case result = <-vmDone:
-	case <-bridged:
-		result = <-vmDone
-	}
-	if result.err != nil {
-		return result.err
-	}
-	return nil
+	acknowledged := make(chan bool, 1)
+	go ServeUntilFinished(commands, relay, incoming, stop, language, acknowledged, sessionDirs, files.Dir)
+	var usage sampling.Usage
+	_, err = w.guest.Run(ctx, environment.Entry{
+		Usage: &usage,
+		Boot: vm.Boot{Snapshot: snapshot, MemoryMiB: plan.MemoryMiB, CPUs: plan.CPUs, Mounts: mounts,
+			Network: vm.Network{Unrestricted: plan.Unrestricted, Domains: plan.Domains,
+				HostPorts: plan.ConnectionPorts, LocalNetwork: plan.LocalNetwork, Nameservers: plan.Nameservers}},
+		Process:   vm.Process{Argv: environment.EntryArgv, Cwd: plan.Cwd, Env: env, Stdin: plan.Request},
+		Stop:      stop.VM(),
+		Processes: commands,
+		Settle: func(reply wire.CommandReplyJson, err error) (wire.CommandReplyJson, error) {
+			// The Hub has the reply, a failure included, once it acknowledged it.
+			if files.SendResult(generated, reply, err, &usage, language, relay, acknowledged) != nil {
+				return wire.CommandReplyJson{}, &vm.Failure{Key: "cli.server.member_runner_interrupted", Runtime: true}
+			}
+			return reply, nil
+		},
+	})
+	return err
 }
 
 // MemberStop stops a member's command on the runner: cancelled at once
@@ -807,10 +786,10 @@ func ReceiveMemberRunFiles(root string, archive []byte) (*MemberRunFiles, error)
 func (f *MemberRunFiles) Close() { _ = os.RemoveAll(f.Dir) }
 
 // SendResult copies each generated tool state (source, target) into the
-// returned files and sends the run's result with them, then waits until the
-// Hub acknowledged it or stop closes.
+// returned files and sends the result, then waits for the command reader
+// to report whether the Hub acknowledged it.
 func (f *MemberRunFiles) SendResult(generated [][2]string, reply wire.CommandReplyJson, failed error, usage *sampling.Usage, language string,
-	relay *memberrun.Relay, acknowledged, stop <-chan struct{}) error {
+	relay *memberrun.Relay, acknowledged <-chan bool) error {
 	for _, pair := range generated {
 		if err := memberrun.CopyStateFile(pair[0], pair[1]); err != nil {
 			return err
@@ -835,18 +814,11 @@ func (f *MemberRunFiles) SendResult(generated [][2]string, reply wire.CommandRep
 	if err := relay.SendControl(packet); err != nil {
 		return err
 	}
-	// The acknowledgement comes first when both are there.
-	select {
-	case <-acknowledged:
-		return nil
-	default:
-	}
-	select {
-	case <-acknowledged:
-		return nil
-	case <-stop:
+	// The relay can stop with Finished still queued for the reader.
+	if !<-acknowledged {
 		return errors.New("member result was not acknowledged")
 	}
+	return nil
 }
 
 // RemoteFailureOf is the failure sent to the Hub for err, in language: the
@@ -875,15 +847,15 @@ func runLanguage(env [][2]string) string {
 }
 
 // ServeUntilFinished serves the Hub's commands (ServeMemberCommands); it
-// closes acknowledged once the Hub acknowledged the result, and otherwise
-// cancels the command.
+// reports whether the Hub acknowledged the result on a buffered channel
+// and cancels the command on failure.
 func ServeUntilFinished(commands *environment.GuestProcesses, relay *memberrun.Relay, incoming <-chan []byte,
-	stop *MemberStop, language string, acknowledged chan<- struct{}, sessionDirs map[uint64]string, scratch string) {
-	if ServeMemberCommands(commands, relay, incoming, stop, language, sessionDirs, scratch) == nil {
-		close(acknowledged)
-	} else {
+	stop *MemberStop, language string, acknowledged chan<- bool, sessionDirs map[uint64]string, scratch string) {
+	err := ServeMemberCommands(commands, relay, incoming, stop, language, sessionDirs, scratch)
+	if err != nil {
 		stop.Cancel()
 	}
+	acknowledged <- err == nil
 }
 
 // ServeMemberCommands serves the Hub's controls one at a time: the

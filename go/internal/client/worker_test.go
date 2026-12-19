@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/coder/websocket"
@@ -22,6 +23,7 @@ import (
 	"guildbotics/go/internal/environment"
 	"guildbotics/go/internal/environment/envtest"
 	"guildbotics/go/internal/protocol/memberrun"
+	"guildbotics/go/internal/protocol/memberrun/memberruntest"
 	"guildbotics/go/internal/runner"
 	"guildbotics/go/internal/runner/ci"
 	"guildbotics/go/internal/runner/executor"
@@ -404,5 +406,69 @@ func TestAClaimedRunRunsTheOfferedPlanAndReturnsItsFiles(t *testing.T) {
 	}
 	if !slices.Equal(slots(filepath.Join(root, "work")), []string{plan.Key}) {
 		t.Error("the checkout is not reported")
+	}
+}
+
+func TestOfferedResultWhenHubClosesRelay(t *testing.T) {
+	for _, ack := range []bool{true, false} {
+		name := "without Finished"
+		if ack {
+			name = "after Finished"
+		}
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				pair := memberruntest.Paired(t, t.Context(), nil)
+				var warnings strings.Builder
+				home := t.TempDir()
+				w := NewWorker(WorkerOptions{Root: t.TempDir(), VMHome: home,
+					Log: slog.New(slog.NewTextHandler(&warnings, &slog.HandlerOptions{Level: slog.LevelWarn})),
+					Guest: envtest.Guest(func(context.Context, environment.Entry) (wire.CommandReplyJson, error) {
+						return wire.CommandReplyJson{TextOutput: "done"}, nil
+					})})
+				plan := memberrun.Plan{Snapshot: "guildbotics-0123456789abcdef", Key: strings.Repeat("c", 64)}
+				if err := os.MkdirAll(filepath.Join(environment.SnapshotsDir(home), plan.Snapshot), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				archive, err := memberrun.Pack(t.TempDir())
+				if err != nil {
+					t.Fatal(err)
+				}
+				start, err := memberrun.Encode(memberrun.Control{Kind: memberrun.ControlStart, Start: plan}, archive)
+				if err != nil {
+					t.Fatal(err)
+				}
+				incoming := make(chan []byte, 2)
+				incoming <- start
+				result := make(chan error, 1)
+				go func() { result <- w.offered(t.Context(), pair.Runner, incoming) }()
+				finish, _, err := memberrun.Decode(<-pair.HubIn)
+				if err != nil || finish.Kind != memberrun.ControlFinish || finish.Finish.Reply.Failure != nil {
+					t.Fatalf("unexpected result: %+v, %v", finish, err)
+				}
+				if ack {
+					done, _ := memberrun.Encode(memberrun.Control{Kind: memberrun.ControlFinished}, nil)
+					if err := pair.Hub.SendControl(done); err != nil {
+						t.Fatal(err)
+					}
+				}
+				pair.Hub.Stop()
+				// Let the result sender observe the disconnect before the
+				// command reader processes the controls already received.
+				<-pair.Runner.Context().Done()
+				synctest.Wait()
+				for packet := range pair.RunnerIn {
+					incoming <- packet
+				}
+				close(incoming)
+				err = <-result
+				if ack {
+					if err != nil || warnings.Len() != 0 {
+						t.Fatalf("acknowledged run: %v, %s", err, &warnings)
+					}
+				} else if err == nil || !strings.Contains(warnings.String(), base.T("en", "cli.server.member_runner_interrupted")) {
+					t.Fatalf("missing interruption: %v, %s", err, &warnings)
+				}
+			})
+		})
 	}
 }

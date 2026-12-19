@@ -118,7 +118,7 @@ func TestAnInterruptedRunFinishesItsAcceptedWriteInTheVMBeforeTheHubAcknowledges
 			}
 		}
 	})
-	acknowledged := make(chan struct{})
+	acknowledged := make(chan bool, 1)
 	// The entry: asked to interrupt, it replies, and waits for the Hub.
 	wg.Go(func() {
 		select {
@@ -135,7 +135,10 @@ func TestAnInterruptedRunFinishesItsAcceptedWriteInTheVMBeforeTheHubAcknowledges
 		note("replied")
 		close(release)
 		select {
-		case <-acknowledged:
+		case ok := <-acknowledged:
+			if !ok {
+				t.Error("missing acknowledgement")
+			}
 		case <-ctx.Done():
 		}
 		close(vmStopped)
@@ -304,7 +307,7 @@ func TestStoppingOrTimingOutReturnsSessionFilesBeforeAcknowledgingAndCleaningUp(
 		if err := os.WriteFile(generated, []byte("current settings"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		acknowledged := make(chan struct{})
+		acknowledged := make(chan bool, 1)
 		hubCancel := make(chan struct{})
 		var wg sync.WaitGroup
 		wg.Go(func() {
@@ -318,7 +321,7 @@ func TestStoppingOrTimingOutReturnsSessionFilesBeforeAcknowledgingAndCleaningUp(
 				t.Error(err)
 			}
 			if err := files.SendResult([][2]string{{generated, filepath.Join(files.Returned, "8")}}, reply, failed, nil, "en",
-				pair.Runner, acknowledged, ctx.Done()); err != nil {
+				pair.Runner, acknowledged); err != nil {
 				t.Error(err)
 			}
 			for name, content := range map[string]string{"session": "current session", "state": "current settings"} {
