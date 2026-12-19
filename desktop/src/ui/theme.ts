@@ -340,7 +340,10 @@ export const theme = createTheme({
             : {},
       }),
     }),
-    Accordion: Accordion.extend({ defaultProps: { chevronPosition: "left" } }),
+    Accordion: Accordion.extend({
+      defaultProps: { chevronPosition: "left" },
+      classNames: { chevron: "accordion-chevron" },
+    }),
     ActionIcon: ActionIcon.extend({ defaultProps: { variant: "subtle" } }),
   },
 });

@@ -461,11 +461,23 @@ body {
   }
 }
 
+.accordion-chevron {
+  transform: rotate(-90deg);
+}
+
+.accordion-chevron[data-rotate] {
+  transform: rotate(0deg);
+}
+
+.intelligence-settings-heading,
 .setting-editor-header {
   background: var(--color-bg-panel-subtle);
-  padding-block: var(--mantine-spacing-xs);
   position: sticky;
-  top: 0;
+  top: calc(-1 * var(--workspace-top-padding));
+}
+
+.setting-editor-header {
+  padding-block: var(--mantine-spacing-xs);
   z-index: 1;
 }
 
@@ -1069,18 +1081,14 @@ pre {
   }
 
   .intelligence-settings-heading {
-    position: sticky;
-    top: 0;
     z-index: 2;
-    background: var(--color-bg-panel-subtle);
     padding-block: var(--mantine-spacing-xxs);
   }
 
   .member-editor [data-intelligence-anchor],
   .intelligence-settings :is(#llm-api-settings, #default-cli-settings, [id^="intelligence-tool-"]) {
     scroll-margin-block-start: calc(
-      var(--workspace-top-padding) + var(--intelligence-heading-height, 8rem) +
-        var(--mantine-spacing-sm)
+      var(--intelligence-heading-height, 8rem) + var(--mantine-spacing-sm)
     );
   }
 
