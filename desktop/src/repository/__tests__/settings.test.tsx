@@ -224,7 +224,7 @@ describe("settings", () => {
     });
     const user = userEvent.setup();
     renderApp("/settings/repositories");
-    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.click(await screen.findByRole("button", { name: "Edit acme/demo" }));
     await user.click(screen.getByRole("tab", { name: "Labels" }));
     await addPills(user, "Ticket labels", ["x y"]);
     await user.click(screen.getAllByRole("button", { name: "Save" })[0] as HTMLElement);
@@ -244,7 +244,7 @@ describe("settings", () => {
     });
     const user = userEvent.setup();
     renderApp("/settings/repositories");
-    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.click(await screen.findByRole("button", { name: "Edit acme/demo" }));
     await user.click(screen.getByRole("button", { name: "Archive" }));
     expect(await screen.findByRole("dialog", { name: "Archive" })).toHaveTextContent(
       "Archive acme/demo?",
@@ -283,7 +283,7 @@ describe("settings", () => {
     });
     const user = userEvent.setup();
     renderApp("/settings/repositories");
-    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.click(await screen.findByRole("button", { name: "Edit acme/demo" }));
     expect(screen.queryByText("Network allowed")).not.toBeInTheDocument();
     expect(screen.getByText("http://127.0.0.1:7878/git/acme/demo.git")).toBeInTheDocument();
     // Approvals live on the CI tab, with the network for jobs.
@@ -384,7 +384,11 @@ describe("settings", () => {
       });
       const user = userEvent.setup();
       renderApp("/settings/repositories", lang);
-      await user.click(await screen.findByRole("button", { name: words["common.edit"] }));
+      await user.click(
+        await screen.findByRole("button", {
+          name: lang === "ja" ? "acme/demo を編集" : "Edit acme/demo",
+        }),
+      );
       await user.click(screen.getByRole("tab", { name: "CI" }));
       const ci = screen.getByRole("tabpanel", { name: "CI" });
       expect(within(ci).getByText(help)).toBeInTheDocument();
@@ -428,7 +432,7 @@ describe("settings", () => {
       });
       const user = userEvent.setup();
       renderApp("/settings/repositories");
-      await user.click(await screen.findByRole("button", { name: "Edit" }));
+      await user.click(await screen.findByRole("button", { name: "Edit acme/demo" }));
       await user.click(screen.getByRole("tab", { name: "CI" }));
       const ci = screen.getByRole("tabpanel", { name: "CI" });
       const auto = within(ci).getByRole("switch", { name: /^Land automatically/ });
@@ -502,7 +506,7 @@ describe("settings", () => {
     });
     const user = userEvent.setup();
     renderApp("/settings/repositories");
-    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.click(await screen.findByRole("button", { name: "Edit acme/demo" }));
     await user.click(screen.getByRole("tab", { name: "CI" }));
     const approvals = screen.getByRole("textbox", { name: "Required approvals" });
     await user.clear(approvals);
@@ -535,7 +539,11 @@ describe("settings", () => {
       });
       const user = userEvent.setup();
       renderApp("/settings/repositories", lang);
-      await user.click(await screen.findByRole("button", { name: words["common.edit"] }));
+      await user.click(
+        await screen.findByRole("button", {
+          name: lang === "ja" ? "acme/demo を編集" : "Edit acme/demo",
+        }),
+      );
       await user.click(screen.getByRole("tab", { name: "CI" }));
       const ci = screen.getByRole("tabpanel", { name: "CI" });
       expect(within(ci).getByText(help)).toBeInTheDocument();
@@ -574,7 +582,7 @@ describe("settings", () => {
     const row = (await screen.findByText("Aiko", { exact: true })).closest(
       "[role=listitem]",
     ) as HTMLElement;
-    await user.click(within(row).getByRole("button", { name: "Edit" }));
+    await user.click(within(row).getByRole("button", { name: "Edit Aiko" }));
     await fill(user, within(row).getByLabelText("GitHub token"), "gh-secret");
     await user.click(within(row).getByRole("button", { name: "Save account" }));
     await waitFor(() =>
@@ -619,7 +627,7 @@ describe("settings", () => {
     const row = (await screen.findByText("Aiko", { exact: true })).closest(
       "[role=listitem]",
     ) as HTMLElement;
-    await user.click(within(row).getByRole("button", { name: "Edit" }));
+    await user.click(within(row).getByRole("button", { name: "Edit Aiko" }));
     expect(within(row).getByText("No one is asked yet.")).toBeInTheDocument();
     await user.click(
       within(row).getByRole("button", {
@@ -691,7 +699,7 @@ describe("settings", () => {
     const row = (await screen.findByText("Aiko", { exact: true })).closest(
       "[role=listitem]",
     ) as HTMLElement;
-    await user.click(within(row).getByRole("button", { name: "Edit" }));
+    await user.click(within(row).getByRole("button", { name: "Edit Aiko" }));
     // The account's kind is shown and the form starts on it.
     expect(within(row).getAllByText("Token").length).toBeGreaterThan(0);
     expect(within(row).getByRole("radio", { name: "Token" })).toBeChecked();
@@ -757,7 +765,7 @@ describe("settings", () => {
     });
     const user = userEvent.setup();
     renderApp("/settings/repositories");
-    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.click(await screen.findByRole("button", { name: "Edit acme/demo" }));
     await user.click(screen.getByRole("tab", { name: "Upstream" }));
     const repository = screen.getByRole("textbox", { name: "Repository there" });
     await fill(user, repository, "octo/demo");
@@ -844,7 +852,7 @@ describe("settings", () => {
     });
     const user = userEvent.setup();
     renderApp("/settings/repositories");
-    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.click(await screen.findByRole("button", { name: "Edit acme/demo" }));
     await user.click(screen.getByRole("tab", { name: "Upstream" }));
     expect(screen.getByText("No upstream: pull requests are merged here.")).toBeInTheDocument();
     await fill(user, screen.getByRole("textbox", { name: "Repository there" }), "octo/demo");
@@ -983,7 +991,7 @@ it("retries unavailable reviewers when refreshing an open member editor", async 
   const row = (await screen.findByText("Ken", { exact: true })).closest<HTMLElement>(
     "[role=listitem]",
   ) as HTMLElement;
-  await userEvent.click(within(row).getByRole("button", { name: "Edit" }));
+  await userEvent.click(within(row).getByRole("button", { name: "Edit Ken" }));
   await act(async () => {
     await client.invalidateQueries({ queryKey: ["members"], exact: true });
   });

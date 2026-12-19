@@ -1,3 +1,4 @@
+import { SettingToggle } from "../repository/views/settings/SettingToggle";
 import { href as repositoryHref, type Route } from "../repository/router/routes";
 import { useT } from "../repository/i18n";
 import {
@@ -4468,6 +4469,12 @@ function MembersSection({
               return (
                 <div key={member.person_id} role="listitem">
                   <div className="setting-row member-setting-row" data-open={opened || undefined}>
+                    <SettingToggle
+                      name={member.name || member.person_id}
+                      open={opened}
+                      disabled={memberFormBusy}
+                      onToggle={() => startEditMode(member.person_id)}
+                    />
                     <Person
                       name={member.person_id}
                       displayName={member.name || t("setup.members.unnamed")}
@@ -4517,15 +4524,6 @@ function MembersSection({
                         </StateBadge>
                       )}
                     </div>
-                    <Button
-                      size="xs"
-                      variant="default"
-                      disabled={memberFormBusy}
-                      aria-expanded={opened}
-                      onClick={() => startEditMode(member.person_id)}
-                    >
-                      {t("setup.members.editButton")}
-                    </Button>
                   </div>
                   {opened && memberEditor}
                 </div>

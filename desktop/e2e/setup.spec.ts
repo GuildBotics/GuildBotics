@@ -118,7 +118,7 @@ test("follows the first setup, saves the workspace, and opens Service", async ({
   await page.getByRole("link", { name: "Members", exact: true }).click();
   const editMember = page
     .getByRole("list", { name: "Members", exact: true })
-    .getByRole("button", { name: "Edit", exact: true });
+    .getByRole("button", { name: "Edit Local Agent", exact: true });
   const slackTab = page.getByRole("tab", { name: "Slack", exact: true });
   await editMember.click();
   await page.getByRole("tab", { name: "Basic", exact: true }).click();

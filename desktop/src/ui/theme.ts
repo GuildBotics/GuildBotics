@@ -1,4 +1,5 @@
 import {
+  Accordion,
   ActionIcon,
   Alert,
   Anchor,
@@ -339,6 +340,7 @@ export const theme = createTheme({
             : {},
       }),
     }),
+    Accordion: Accordion.extend({ defaultProps: { chevronPosition: "left" } }),
     ActionIcon: ActionIcon.extend({ defaultProps: { variant: "subtle" } }),
   },
 });

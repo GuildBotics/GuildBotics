@@ -1,5 +1,6 @@
-import { ActionIcon, Box, Button, Card, Checkbox, Code, Group, Stack, Text } from "@mantine/core";
-import { ChevronDown, ChevronRight, Plus } from "lucide-react";
+import { SettingToggle } from "./SettingToggle";
+import { Box, Button, Card, Checkbox, Code, Group, Stack, Text } from "@mantine/core";
+import { Plus } from "lucide-react";
 import { useState } from "react";
 import { useSearchParams } from "react-router";
 import { Header } from "../../../ui/Header";
@@ -211,21 +212,10 @@ function MachineItem({
 }) {
   const t = useT();
   const { runner } = row;
-  const toggle = t("ci.settings.editRunner", { name: row.name });
   return (
     <div role="listitem">
       <div className="machine-setting-row">
-        <ActionIcon
-          variant="subtle"
-          className="machine-setting-toggle"
-          aria-expanded={open}
-          aria-label={toggle}
-          title={toggle}
-          disabled={disabled}
-          onClick={onToggle}
-        >
-          {open ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
-        </ActionIcon>
+        <SettingToggle name={row.name} open={open} disabled={disabled} onToggle={onToggle} />
         <Text size="sm" truncate className="machine-setting-name" title={row.name}>
           {row.name}
         </Text>

@@ -79,7 +79,7 @@ function memberIntelligenceConfig(overrides: Partial<IntelligenceConfig> = {}): 
 
 async function openMemberIntelligenceTab(user: ReturnType<typeof userEvent.setup>) {
   renderSetupPage("/setup?section=members");
-  await user.click(await screen.findByRole("button", { name: t("setup.members.editButton") }));
+  await user.click(await screen.findByRole("button", { name: /^Edit / }));
   await user.click(await screen.findByRole("tab", { name: t("setup.members.tabs.intelligence") }));
 }
 
@@ -296,7 +296,7 @@ describe("IntelligenceEditor (member override)", () => {
       configWriteResponse({ "team/members/alice/person.yml": "after-first-save" }),
     );
     renderSetupPage("/setup?section=members");
-    await user.click(await screen.findByRole("button", { name: t("setup.members.editButton") }));
+    await user.click(await screen.findByRole("button", { name: /^Edit / }));
 
     const name = await screen.findByLabelText(t("setup.members.personName"));
     await user.clear(name);

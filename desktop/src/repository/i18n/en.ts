@@ -136,7 +136,7 @@ export const en = {
   "common.refreshing": "Refreshing…",
   "common.save": "Save",
   "common.cancel": "Cancel",
-  "common.edit": "Edit",
+  "common.editNamed": "Edit {{name}}",
   "common.copy": "Copy",
   "common.copied": "Copied",
   "common.notProvided": "Not provided",
@@ -884,7 +884,6 @@ export const en = {
   "ci.settings.state.executor_unavailable": "Executor unavailable",
   "ci.settings.msbUnavailable": "The Hub cannot use msb.",
   "ci.settings.diagnosticOutput": "Diagnostic output",
-  "ci.settings.editRunner": "Edit {{name}}",
   "ci.settings.runnerConfiguration": "{{name}} settings",
   "ci.settings.ciSwitch": "CI",
   "ci.settings.ciSwitchHelp":
