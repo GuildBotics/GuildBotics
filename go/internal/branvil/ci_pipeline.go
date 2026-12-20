@@ -267,8 +267,8 @@ func validateJob(j *jobSchema) (*ci.JobDef, string) {
 	os := ""
 	if j.os != nil && *j.os != "linux" {
 		os = *j.os
-		if os != ci.MacOS {
-			return nil, at("os must be linux or %s.", ci.MacOS)
+		if os != ci.MacOS && os != ci.Windows {
+			return nil, at("os must be linux, %s or %s.", ci.MacOS, ci.Windows)
 		}
 		if j.tmpfsMiB != nil || j.ramWorkspace != nil {
 			return nil, at("tmpfs_mib and ram_workspace are only for os linux.")

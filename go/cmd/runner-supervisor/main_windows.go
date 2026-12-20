@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 	"unsafe"
@@ -44,6 +45,36 @@ func main() {
 	if err := os.Setenv("GUILDBOTICS_SERVER_PORT", os.Args[1]); err != nil {
 		os.Exit(1)
 	}
+	// The elevated task must not resolve Git, load modules or place
+	// temporary files using user-controlled paths.
+	var workerEnv []string
+	if windows.GetCurrentProcessToken().IsElevated() {
+		programs, err := windows.KnownFolderPath(windows.FOLDERID_ProgramFiles, 0)
+		if err != nil {
+			os.Exit(1)
+		}
+		if strings.EqualFold(root, filepath.Join(programs, "GuildBotics", "WindowsCI")) {
+			system, err := windows.GetSystemDirectory()
+			if err != nil {
+				os.Exit(1)
+			}
+			computer, err := os.Hostname()
+			if err != nil {
+				os.Exit(1)
+			}
+			win := filepath.Dir(system)
+			ps := filepath.Join(system, "WindowsPowerShell", "v1.0")
+			temp := filepath.Join(root, "temp")
+			workerEnv = []string{
+				"PATH=" + strings.Join([]string{system, filepath.Join(programs, "Git", "cmd"), ps}, ";"),
+				"COMPUTERNAME=" + computer, "SystemRoot=" + win, "windir=" + win, "SystemDrive=" + filepath.VolumeName(system),
+				"ProgramFiles=" + programs, "ComSpec=" + filepath.Join(system, "cmd.exe"),
+				"PATHEXT=.COM;.EXE;.BAT;.CMD", "PSModulePath=" + filepath.Join(ps, "Modules"),
+				"TEMP=" + temp, "TMP=" + temp, "USERPROFILE=" + root, "LOCALAPPDATA=" + root, "APPDATA=" + root,
+				"GUILDBOTICS_HOME=" + root, "GUILDBOTICS_SERVER_PORT=" + os.Args[1],
+			}
+		}
+	}
 	for delay := time.Second; ; {
 		if _, err := os.Stat(stopped); err == nil {
 			return
@@ -52,6 +83,9 @@ func main() {
 		}
 		start := time.Now()
 		cmd := exec.Command(exe, "runner")
+		if workerEnv != nil {
+			cmd.Env, cmd.Dir = workerEnv, root
+		}
 		cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NO_WINDOW, HideWindow: true}
 		err := cmd.Run()
 		if exit, ok := errors.AsType[*exec.ExitError](err); ok && exit.ExitCode() == 77 {

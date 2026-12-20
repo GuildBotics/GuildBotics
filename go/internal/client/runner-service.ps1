@@ -63,10 +63,26 @@ function Get-RunnerProcess($process) {
     finally { if (-not $handles.ContainsKey($key)) { $target.Dispose() } }
 }
 try {
-$existing = Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue
+$existing = Get-ScheduledTask -TaskPath '\' -TaskName $name -ErrorAction SilentlyContinue
+$protected = $mode -eq 'protected' -or $mode -eq 'preflight'
+if ($protected) {
+    # Never drain user-controlled PIDs or adopt the old task's arguments with elevation.
+    if (-not $existing -or $existing.State -ne 'Disabled' -or $existing.Actions.Count -ne 1 -or
+        [IO.Path]::GetFileName($existing.Actions[0].Execute) -ne 'guildbotics-runner.exe') {
+        throw [InvalidOperationException]::new()
+    }
+    # Disabling a trigger does not terminate an already running instance.
+    $pattern = '^("[^"]+"|\S+)\s+' + $port + '\s+'
+    foreach ($process in (Get-CimInstance Win32_Process -Filter "Name = 'guildbotics-runner.exe'")) {
+        if ($process.ExecutablePath -eq $existing.Actions[0].Execute -and $process.CommandLine -match $pattern) {
+            throw [InvalidOperationException]::new()
+        }
+    }
+    if ($mode -eq 'preflight') { return }
+}
 $saved = @()
-if (Test-Path -LiteralPath $retry) { $saved = [IO.File]::ReadAllLines($retry) }
-if ($existing -or $saved) {
+if (-not $protected -and (Test-Path -LiteralPath $retry)) { $saved = [IO.File]::ReadAllLines($retry) }
+if (-not $protected -and ($existing -or $saved)) {
     if ($existing -and $mode -eq 'remove') { Disable-ScheduledTask -TaskName $name | Out-Null }
     $generation = @()
     $previous = if ($existing) {
@@ -158,7 +174,8 @@ if ($mode -eq 'remove') {
     return
 }
 $action = New-RunnerAction $port
-$principal = New-ScheduledTaskPrincipal -UserId $sid -LogonType Interactive -RunLevel Limited
+$level = if ($protected) { 'Highest' } else { 'Limited' }
+$principal = New-ScheduledTaskPrincipal -UserId $sid -LogonType Interactive -RunLevel $level
 $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable
 Register-ScheduledTask -TaskName $name -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null
 $stop = Join-Path $root ('runner\stopped-' + $port)

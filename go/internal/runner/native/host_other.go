@@ -1,8 +1,8 @@
-//go:build !(darwin && arm64)
+//go:build !(darwin && arm64) && !(windows && amd64)
 
 package native
 
 import "log/slog"
 
-// Host is nil: only a Mac with Apple silicon runs macOS VMs.
-func Host(root, home, language string, log *slog.Logger) *Tart { return nil }
+// Host is nil on machines without a native executor.
+func Host(root, home, language string, log *slog.Logger) Executor { return nil }

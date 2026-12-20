@@ -20,6 +20,7 @@ import (
 	"guildbotics/go/internal/runner"
 	"guildbotics/go/internal/runner/ci"
 	"guildbotics/go/internal/runner/executor"
+	"guildbotics/go/internal/runner/native"
 	"guildbotics/go/internal/vm"
 )
 
@@ -307,10 +308,16 @@ func ServeRunner(ctx context.Context, o runner.Options, m Machine) (int, error) 
 					return err
 				}
 				files, err := target.prepareRuntime(ctx, filepath.Join(root, "runtime"), language, m.Transport)
-				if err != nil {
-					return err
+				if err == nil {
+					opened, err = vm.OpenBuilder(ctx, s.MsbHome, files, m.Env.Lookup)
 				}
-				if opened, err = vm.OpenBuilder(ctx, s.MsbHome, files, m.Env.Lookup); err != nil {
+				if err != nil {
+					if o.Command.Kind != runner.Pull {
+						if local := native.Host(root, s.UserHome, language, s.Log); local != nil && (o.Command.Kind == runner.Doctor || len(local.Inventory().Images) > 0) {
+							s.RuntimeError = err
+							return nil
+						}
+					}
 					if failure, ok := errors.AsType[*vm.Failure](err); ok {
 						return errors.New(failure.Text(language))
 					}
@@ -429,7 +436,7 @@ func windowsTasks(ctx context.Context, m Machine, root string, port int, mode st
 		return err
 	}
 	exe := filepath.Join(root, "bin", "guildbotics-runner.exe")
-	if mode != "remove" {
+	if mode != "remove" && mode != "preflight" && mode != "protected" {
 		if err := cleanupOld(exe); err != nil {
 			return err
 		}

@@ -104,11 +104,10 @@ func explained(what string, err error, text *bytes.Buffer) error {
 	return fmt.Errorf("%s: %w", what, err)
 }
 
-// images are the digests of the registered images, by reference. Whoever
-// builds one names its VM after the digest, then records it here.
-func (t *Tart) images() (map[string]string, error) {
+// readImages returns the digests registered by the image builder.
+func readImages(home string) (map[string]string, error) {
 	images := map[string]string{}
-	data, err := os.ReadFile(filepath.Join(t.Home, "images.json"))
+	data, err := os.ReadFile(filepath.Join(home, "images.json"))
 	if errors.Is(err, fs.ErrNotExist) {
 		return images, nil
 	}
@@ -133,7 +132,7 @@ func (t *Tart) usable() ([]ci.Image, error) {
 	} else if !t.Privileged(t.Softnet) {
 		missing("softnet_permission", "path", t.Softnet)
 	}
-	recorded, err := t.images()
+	recorded, err := readImages(t.Home)
 	if err != nil {
 		missing("images_unreadable", "path", t.Home, "reason", err.Error())
 	}
@@ -156,6 +155,8 @@ func (t *Tart) usable() ([]ci.Image, error) {
 
 // imageVM is the name of the VM that is the image of digest.
 func imageVM(digest string) string { return imagePrefix + strings.TrimPrefix(digest, "sha256:") }
+
+func (t *Tart) Location() (string, string, string) { return "macOS VM", t.Home, t.TartHome() }
 
 // Inventory is the images jobs can run on, or why none can.
 func (t *Tart) Inventory() executor.Inventory {

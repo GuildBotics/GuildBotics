@@ -42,18 +42,23 @@ func (a RunnerArgs) Options(path string, env base.LookupEnv) runner.Options {
 func runRunner(ctx context.Context, args []string, model RunnerArgs, command string, env client.Environment, stdout, stderr io.Writer) int {
 	options := model.Options(command, env.Lookup)
 	m := machine(env, stdout, stderr)
-	var prepare func(executable string) (string, error)
-	if options.Command.Kind == runner.Serve {
-		prepare = func(executable string) (string, error) {
-			server, token, err := client.RunnerUpdateServer(ctx, options, m)
-			if err != nil {
-				return "", err
-			}
-			return client.PrepareRunnerUpdate(ctx, env, executable, server, token, stderr)
-		}
+	if command == "runner windows-setup" {
+		return outcome(stderr, client.InstallWindowsRunner(ctx, m, model.WindowsSetup.SHA256, model.WindowsSetup.Subnet, model.WindowsSetup.DNS))
 	}
-	if code, resumed := update(ctx, args, nil, env, stdout, stderr, prepare); resumed {
-		return code
+	if !client.ProtectedRunner() {
+		var prepare func(executable string) (string, error)
+		if options.Command.Kind == runner.Serve {
+			prepare = func(executable string) (string, error) {
+				server, token, err := client.RunnerUpdateServer(ctx, options, m)
+				if err != nil {
+					return "", err
+				}
+				return client.PrepareRunnerUpdate(ctx, env, executable, server, token, stderr)
+			}
+		}
+		if code, resumed := update(ctx, args, nil, env, stdout, stderr, prepare); resumed {
+			return code
+		}
 	}
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()

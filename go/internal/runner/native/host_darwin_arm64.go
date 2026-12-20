@@ -9,7 +9,7 @@ import (
 
 // Host is the Tart of this Mac, with Homebrew's programs, under the runner's
 // data directory root, for the user of home.
-func Host(root, home, language string, log *slog.Logger) *Tart {
+func Host(root, home, language string, log *slog.Logger) Executor {
 	const bin = "/opt/homebrew/bin/"
 	return New(Options{
 		Home: filepath.Join(root, "native"), UserHome: home, Language: language, Log: log,
