@@ -37,6 +37,15 @@ func (a RunnerArgs) Options(path string, env base.LookupEnv) runner.Options {
 	return options
 }
 
+// HCS stages upper layers in the process temporary directory. Only the
+// windows-image command changes TMP, after the client validates the ACL.
+func windowsImportTemp(dir string) (string, error) {
+	if err := os.Setenv("TMP", dir); err != nil {
+		return "", err
+	}
+	return os.TempDir(), nil
+}
+
 // runRunner runs `guildbotics runner`: join enrolls this machine, the rest
 // run against the forwarded Hub once this build is the Hub's.
 func runRunner(ctx context.Context, args []string, model RunnerArgs, command string, env client.Environment, stdout, stderr io.Writer) int {
@@ -44,7 +53,7 @@ func runRunner(ctx context.Context, args []string, model RunnerArgs, command str
 	m := machine(env, stdout, stderr)
 	if command == "runner windows-image" {
 		image := model.WindowsImage
-		return outcome(stderr, client.RegisterWindowsImage(ctx, m, image.Reference, image.Digest, image.Source))
+		return outcome(stderr, client.RegisterWindowsImage(ctx, m, image.Reference, image.Digest, image.Source, windowsImportTemp))
 	}
 	if command == "runner windows-setup" {
 		return outcome(stderr, client.InstallWindowsRunner(ctx, m, model.WindowsSetup.SHA256, model.WindowsSetup.ReleaseKey, model.WindowsSetup.Subnet, model.WindowsSetup.DNS))

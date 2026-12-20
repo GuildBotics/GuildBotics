@@ -10,6 +10,6 @@ func InstallWindowsRunner(ctx context.Context, m Machine, _, _, _, _ string) err
 	return serviceError(language(ctx, m.Env.Lookup))
 }
 
-func RegisterWindowsImage(ctx context.Context, m Machine, _, _, _ string) error {
+func RegisterWindowsImage(ctx context.Context, m Machine, _, _, _ string, _ func(string) (string, error)) error {
 	return serviceError(language(ctx, m.Env.Lookup))
 }

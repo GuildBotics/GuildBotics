@@ -193,7 +193,7 @@ func adminOnly(sd *windows.SECURITY_DESCRIPTOR) bool {
 }
 
 // RegisterWindowsImage is only available from the installed, protected copy.
-func RegisterWindowsImage(ctx context.Context, m Machine, ref, digest, source string) error {
+func RegisterWindowsImage(ctx context.Context, m Machine, ref, digest, source string, useTemp func(string) (string, error)) error {
 	lang := language(ctx, m.Env.Lookup)
 	root, err := native.ProtectedRoot()
 	if err != nil {
@@ -214,11 +214,11 @@ func RegisterWindowsImage(ctx context.Context, m Machine, ref, digest, source st
 		return err
 	}
 	defer lock.Release()
-	// HCS stages upper layers using the process temporary directory.
-	if err := os.Setenv("TMP", temp); err != nil {
+	actual, err := useTemp(temp)
+	if err != nil {
 		return err
 	}
-	if !strings.EqualFold(filepath.Clean(os.TempDir()), temp) {
+	if !strings.EqualFold(filepath.Clean(actual), temp) {
 		return windows.ERROR_ACCESS_DENIED
 	}
 	if err := native.ImportWindowsImage(ctx, home, ref, digest, source); err != nil {
