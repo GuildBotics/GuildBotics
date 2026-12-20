@@ -1,8 +1,6 @@
-# The checks of every push and pull request. GitHub Actions runs only what
-# the runners cannot: Windows client tests (.github/workflows/ci.yml).
 # The runner supplies the image version, CPUs, memory and network access.
-# Commands start in /work, a Git checkout of the commit with its history and
-# tags, as a user that is not root, with CI metadata only; each array entry has
+# Commands start in a Git checkout of the commit with its history and
+# tags, as an unprivileged user with CI metadata. On Linux each entry has
 # its own shell. Keep dependency caches here, rather than relying on HOME.
 # PR heads select jobs by paths; default-branch verification runs execute
 # every job. repo-policy and markdown-links always run, as their inputs span the repo.
@@ -114,7 +112,7 @@ cache = { paths = [".ci/npm", ".ci/go"], key_files = ["package-lock.json", "go.s
 artifacts = [{ name = "playwright", paths = ["desktop/playwright-report"] }]
 
 # go-check runs static checks for each client and Hub target
-# (macOS in .github/workflows/ci.yml), go-test runs every package's tests
+# (Darwin checks run in go-macos), go-test runs every package's tests
 # with the race detector. Test results are never reused (-count=1): Go cannot
 # see the child processes and files outside the module that tests read. The
 # module and build caches are content-addressed, so a restored cache needs no
@@ -182,6 +180,48 @@ go test -race -count=1 ./go/... .
 ''']
 timeout_secs = 1800
 cache = { paths = [".ci/go"], key_files = ["go.sum"] }
+
+# scripts/windows-ci-image.py supplies the native tools. Download Go modules
+# here so that their versions and checksums always come from the checkout.
+[[jobs]]
+name = "go-windows"
+required = true
+os = "windows"
+paths = [
+  "go/**", "**/*.go", "go.mod", "go.sum", "guildbotics/templates/**",
+  "skills/guildbotics/SKILL.md", "hub-update.json", "records/golden/**",
+  "scripts/go-build.sh", "scripts/test-windows-client.sh", "scripts/hub-forward.ps1",
+  "scripts/windows-ci-image.py", ".guildbotics-ci.toml", ".github/workflows/ci.yml",
+]
+image = "guildbotics/windows-ci:dev"
+commands = ['''
+$env:Path = "C:\gb\go\bin;C:\gb\mingw64\bin;C:\gb\git\bin;C:\gb\git\usr\bin;$env:Path"
+$env:CGO_ENABLED = "1"
+$env:GOMODCACHE = "$PWD\.ci\go\mod"
+$env:GOCACHE = "$PWD\.ci\go\build"
+$env:GOFLAGS = "-modcacherw"
+go run ./go/cmd/native-ci
+''', '''
+# client-windows owns the release artifact. Exercise a separate local build.
+bash --noprofile --norc scripts/test-windows-client.sh
+''']
+timeout_secs = 1800
+cache = { paths = [".ci/go"], key_files = ["go.sum"] }
+
+[[jobs]]
+name = "hub-forward-windows"
+required = true
+os = "windows"
+paths = [
+  "scripts/hub-forward.ps1", "tests/scripts/test_hub_forward_windows.py",
+  "scripts/windows-ci-image.py", ".guildbotics-ci.toml", ".github/workflows/ci.yml",
+]
+image = "guildbotics/windows-ci:dev"
+commands = ['''
+$env:Path = "C:\gb\python;C:\gb\pwsh;$env:Path"
+python -m pytest --confcutdir=tests/scripts tests/scripts/test_hub_forward_windows.py
+''']
+timeout_secs = 1800
 
 # What needs the macOS SDK and cgo. scripts/macos-ci-image.sh builds the image.
 [[jobs]]
