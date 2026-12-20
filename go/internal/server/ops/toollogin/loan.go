@@ -3,6 +3,7 @@ package toollogin
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/json/v2"
 	"errors"
 	"io/fs"
@@ -33,6 +34,7 @@ type Loan struct {
 	files     config.CredentialFiles
 	refused   error
 	refreshed bool
+	group     *activeLoans
 }
 
 // OpenLoan prepares the command's gateway before the microVM opens its
@@ -153,12 +155,17 @@ func (l *Loan) begin(ctx context.Context, workspace, lang string, remote bool) (
 	}
 	t, p := l.tool, l.tool.Provision
 	b := p.Broker
+	l.group = l.service.join(t)
 	files, err := l.service.open(t)
 	if err != nil {
+		l.clear()
 		status := l.service.Status(t)
 		return nil, nil, l.service.problem(t, lang, "credentials_"+status.Credentials)
 	}
 	l.files = files
+	l.group.mu.Lock()
+	l.refreshed = l.group.fresh == sha256.Sum256(files[p.Auth])
+	l.group.mu.Unlock()
 	if _, err := l.access(ctx, workspace, lang, ""); err != nil {
 		l.clear()
 		return nil, nil, err
@@ -289,7 +296,7 @@ func (l *Loan) access(ctx context.Context, workspace, lang, rejected string) (st
 		return "", l.refused
 	}
 	l.refreshed = true
-	files, err := l.service.refresh(ctx, workspace, l.tool, token)
+	files, err := l.service.refresh(ctx, workspace, l.tool, token, l.group)
 	if err != nil {
 		l.refused = l.service.problem(l.tool, lang, "refresh_failed")
 		return "", l.refused
@@ -301,6 +308,10 @@ func (l *Loan) access(ctx context.Context, workspace, lang, rejected string) (st
 }
 
 func (l *Loan) clear() {
+	if l.group != nil {
+		l.service.leave(l.tool)
+		l.group = nil
+	}
 	eraseFiles(l.files)
 	l.files, l.refused, l.refreshed = nil, nil, false
 }
