@@ -8,8 +8,10 @@
 # every job. repo-policy and markdown-links always run, as their inputs span the repo.
 # post_merge = true keeps a job, such as the release builds, off PR heads: it
 # runs after merge. As with required, the base's file decides for its jobs.
-# required = true makes a job required of PRs into this branch: the base's file
-# decides, so a PR that drops a required job needs the owner's approval of its head.
+# The base sets required jobs with required = true. A PR can drop a requirement
+# only if both its head and the merge result have valid pipelines and the
+# merge result no longer requires that job. New requirements apply after merge.
+# A PR repairing an invalid base must pass all required jobs in the merge result.
 #
 # Releases are tags Branvil makes on verified commits of main; the Hub's
 # automatic update follows them. At each time below,
