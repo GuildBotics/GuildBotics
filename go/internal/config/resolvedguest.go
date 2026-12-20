@@ -157,7 +157,8 @@ func GuestMember(r CommandRoots, identityRoot, person string) (map[string]any, e
 	if err != nil {
 		return nil, err
 	}
-	if !slices.ContainsFunc(team.Members, func(m Member) bool { return m.PersonID == person }) {
+	index := slices.IndexFunc(team.Members, func(m Member) bool { return m.PersonID == person })
+	if index < 0 {
 		return nil, said("Unknown guest member")
 	}
 	identity, err := readConfigValue(filepath.Join(identityRoot, ".guildbotics", "config", "team", "members", person, "identity.yml"))
@@ -245,6 +246,7 @@ func GuestMember(r CommandRoots, identityRoot, person string) (map[string]any, e
 		roles[name] = role
 	}
 	member["roles"] = roles
+	member["is_active"] = team.Members[index].IsActive
 	return member, nil
 }
 

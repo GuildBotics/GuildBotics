@@ -710,6 +710,11 @@ func TestWaitingRecipientsNeedAnActivePatrolAndReachableItem(t *testing.T) {
 	if failed.ExitCode != 1 || !strings.Contains(failed.Stderr, base.T("en", "capabilities.task_runs.waiting_item", "person", "ben")) {
 		t.Fatalf("%#v", failed)
 	}
+	memberFile(t, prefs, "is_active: false\n")
+	inactive := call("Waiting", "task", "complete", "--status", "asking", "--waiting-for", "ben")
+	if inactive.ExitCode != 1 || !strings.Contains(inactive.Stderr, base.T("en", "cli.member.inactive_agent", "person", "ben")) {
+		t.Fatal(inactive)
+	}
 	memberFile(t, prefs, "is_active: true\nroutine_commands:\n  - workflows/ticket_driven_workflow\n")
 	unmet := call("Waiting", "task", "complete", "--status", "asking", "--waiting-for", "unknown")
 	if unmet.ExitCode != 1 || !strings.Contains(unmet.Stderr, base.T("en", "capabilities.task_runs.waiting_member", "person", "unknown")) {
@@ -853,11 +858,35 @@ func TestSlackRosterRetriesAndRefreshesAfterTokenChange(t *testing.T) {
 			t.Fatalf("mentions %v, calls %d", mentions, len(slack.Calls()))
 		}
 	}
-	check("", 1)
-	check("<@U456>", 2)
-	check("<@U456>", 2)
+	prefs := filepath.Join(s.Workspace, ".guildbotics/config/team/members/ben/member.yml")
+	memberFile(t, prefs, "is_active: false\nmessage_channels: [{name: general, chat: {channel_id: C0GENERAL}}]\n")
+	check("", 0)
+	inactive := s.Execute(t.Context(), protocol.MemberRequest{Arguments: []string{"chat", "post", "--person", "ben", "--channel-id", "C01234567", "--content-stdin"}, Stdin: "Hello"}, false, nil, nil).Result
+	if inactive.ExitCode != 1 || !strings.Contains(inactive.Stderr, base.T("en", "cli.member.inactive_agent", "person", "ben")) || len(slack.Calls()) != 0 {
+		t.Errorf("inactive sender: %v, calls %d", inactive, len(slack.Calls()))
+	}
+	if err := store.Set(config.PersonSecretName("alex", "SLACK_BOT_TOKEN"), "sender"); err != nil {
+		t.Fatal(err)
+	}
+	responseObject(t, ownerMember(t, s, "Hello @ben", "chat", "post", "--channel-id", "C01234567"))
+	if calls := slack.Calls(); len(calls) != 1 || calls[0].Method != "chat.postMessage" || calls[0].Form.Get("text") != "Hello @ben" {
+		t.Fatal("unexpected lookup or mention of inactive member")
+	}
+	memberFile(t, prefs, "is_active: true\n")
+	check("", 2)
+	check("<@U456>", 3)
+	check("<@U456>", 3)
 	if err := store.Set(name, "second"); err != nil {
 		t.Fatal(err)
 	}
-	check("<@U789>", 3)
+	check("<@U789>", 4)
+}
+
+func TestInactiveAssignee(t *testing.T) {
+	s := memberFixture(t, true)
+	memberFile(t, filepath.Join(s.Workspace, ".guildbotics/config/team/members/ben/member.yml"), "is_active: false\n")
+	result := ownerMember(t, s, "body", "ticket", "create", "--tracker", "acme/demo", "--title", "Assignment", "--assignee", "ben", "--human-approved")
+	if result.ExitCode != 1 || !strings.Contains(result.Stderr, base.T("en", "cli.member.inactive_agent", "person", "ben")) {
+		t.Fatalf("assignment: %#v", result)
+	}
 }

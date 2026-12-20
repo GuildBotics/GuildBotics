@@ -83,7 +83,10 @@ func (f *Factory) slackBase() string {
 }
 
 // ChatAccount resolves a roster entry using that member's own credentials.
-func (f *Factory) ChatAccount(ctx context.Context, person map[string]any) string {
+func (f *Factory) ChatAccount(ctx context.Context, person map[string]any, subscribed bool) string {
+	if person["person_type"] == "agent" && person["is_active"] != true {
+		return ""
+	}
 	id, _ := person["person_id"].(string)
 	switch f.config.ChatProvider {
 	case "local":
@@ -96,15 +99,19 @@ func (f *Factory) ChatAccount(ctx context.Context, person map[string]any) string
 		}
 		peer := *f
 		peer.config.PersonID = id
-		client, err := peer.ChatService()
+		client, err := peer.slackBot()
 		if err == nil {
+			if client.token == "" && !subscribed {
+				return ""
+			}
 			var identity ChatIdentity
-			identity, err = client.BotIdentity(ctx)
+			identity, err = client.botIdentity(ctx)
 			if err == nil {
 				return identity.UserID
 			}
 		}
-		slog.Warn("cannot resolve Slack member", "person", id, "error", err)
+		// Diagnostics retain only the message. Include only classified reasons.
+		slog.Warn(fmt.Sprintf("cannot resolve Slack member person_id=%s reason=%s", id, slackIdentityReason(err)))
 	}
 	return ""
 }
@@ -115,25 +122,32 @@ func (f *Factory) ChatService() (ChatService, error) {
 	case "local":
 		return newLocalChat(f.config.LocalRoot, "local-"+f.config.PersonID, f.config.DisplayName), nil
 	case "slack":
-		token, err := f.secret("SLACK_BOT_TOKEN")
+		client, err := f.slackBot()
 		if err != nil {
 			return nil, err
 		}
-		appToken, err := f.secret("SLACK_APP_TOKEN")
+		client.appToken, err = f.secret("SLACK_APP_TOKEN")
 		if err != nil {
 			return nil, err
 		}
-		return &slackChat{
-			identities: f.config.Identities,
-			api:        newSlackAPI(f.slackBase(), f.config.Transport),
-			member:     f.config.PersonID,
-			token:      token,
-			tokenName:  config.PersonSecretName(f.config.PersonID, "SLACK_BOT_TOKEN"),
-			appToken:   appToken,
-			channels:   map[string]string{},
-		}, nil
+		return client, nil
 	}
 	return nil, f.unsupported()
+}
+
+func (f *Factory) slackBot() (*slackChat, error) {
+	token, err := f.secret("SLACK_BOT_TOKEN")
+	if err != nil {
+		return nil, err
+	}
+	return &slackChat{
+		identities: f.config.Identities,
+		api:        newSlackAPI(f.slackBase(), f.config.Transport),
+		member:     f.config.PersonID,
+		token:      token,
+		tokenName:  config.PersonSecretName(f.config.PersonID, "SLACK_BOT_TOKEN"),
+		channels:   map[string]string{},
+	}, nil
 }
 
 // ListenerKey names the connection the member's listener uses: members of

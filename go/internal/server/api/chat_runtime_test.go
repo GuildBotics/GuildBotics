@@ -6,6 +6,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -23,6 +24,7 @@ import (
 	"guildbotics/go/internal/environment/envtest"
 	"guildbotics/go/internal/integrations/slacktest"
 	"guildbotics/go/internal/observability"
+	"guildbotics/go/internal/protocol"
 	"guildbotics/go/internal/server/api"
 	"guildbotics/go/internal/server/ops/chat"
 	"guildbotics/go/internal/server/servertest"
@@ -559,12 +561,14 @@ func TestASlackMentionOverSocketModeIsAckedAndGetsTheMembersReply(t *testing.T) 
 	f, _ := runFixtureIn(t, servertest.New(t, servertest.Options{Guest: envtest.Guest(replier.guest), Package: pkg, ChatTransport: slack.Transport}), pkg)
 	configureSlack(t, f, slacktest.Base)
 	identity := filepath.Join(f.Root, "identity")
+	addAgent(t, f, "away", "Away", false)
+	replaceFixtureFile(t, configPath(f, "team/members/away/member.yml"), "is_active: false\nprofile: {roles: {reviewer: {summary: Reviews}}}\nmessage_channels: [{name: general, chat: {channel_id: C0GENERAL}}]\n")
 	for _, id := range []string{"peer", "missing"} {
 		replaceFixtureFile(t, filepath.Join(identity, ".guildbotics/config/team/members", id, "identity.yml"), "person_id: "+id+"\nname: "+id+"\nperson_type: agent\n")
 		replaceFixtureFile(t, filepath.Join(f.Workspace(), ".guildbotics/config/team/members", id, "member.yml"), "is_active: true\nprofile: {roles: {reviewer: {summary: Reviews}}}\n")
 	}
 	secrets := must(config.NewSecretStore(base.NewSharedWrites(identity, f.Workspace()), config.IdentityScope, config.DeviceKey{MachineRoot: filepath.Dir(f.Data()), Keychain: f.Keys}))
-	if err := secrets.SetMany(map[string]string{config.PersonSecretName("peer", "SLACK_BOT_TOKEN"): "xoxb-peer"}); err != nil {
+	if err := secrets.SetMany(map[string]string{config.PersonSecretName("away", "SLACK_BOT_TOKEN"): "xoxb-away", config.PersonSecretName("peer", "SLACK_BOT_TOKEN"): "xoxb-peer"}); err != nil {
 		t.Fatal(err)
 	}
 	f.RunService(t)
@@ -1027,5 +1031,44 @@ func TestMemberStatusWhileSharingSlackThread(t *testing.T) {
 	}
 	if lookups != 2 {
 		t.Fatalf("got %d identity lookups, want one per member", lookups)
+	}
+}
+
+func TestSlackRosterDiagnostics(t *testing.T) {
+	slack := slacktest.New(t)
+	pkg := must(filepath.Abs("../../../../guildbotics"))
+	f, workspace := runFixtureIn(t, servertest.New(t, servertest.Options{Package: pkg, ChatTransport: slack.Transport}), pkg)
+	configureSlack(t, f, slacktest.Base)
+	replaceFixtureFile(t, configPath(f, "team/project.yml"), "language: en\nservices: {code_hosting_service: {name: branvil}, chat_service: {name: slack, base_url: "+slacktest.Base+"}}\n")
+	f.API.StartSystemSession()
+	previous := slog.Default()
+	slog.SetDefault(f.API.Logger())
+	defer slog.SetDefault(previous)
+	addAgent(t, f, "unused", "Unused", true)
+	addAgent(t, f, "away", "Away", false)
+	addAgent(t, f, "missing", "Missing", true)
+	replaceFixtureFile(t, configPath(f, "team/members/missing/member.yml"), "is_active: true\nmessage_channels: [{name: general, chat: {channel_id: C0GENERAL}}]\n")
+	slack.Reply("auth.test", 200, map[string]any{"ok": false, "error": "invalid_auth", "detail": "private-response"})
+	for range 2 {
+		result := memberResult(t, f.Call(t, "POST", api.Prefix+"/member/run", protocol.MemberRequest{Version: base.BuildVersion(), WorkspaceID: workspace, Arguments: []string{"context", "--person", member, "--format", "json"}}))
+		if result.ExitCode != 0 || !strings.Contains(result.Stdout, `"mention":"@unused"`) {
+			t.Fatal(result.ExitCode, result.Stderr)
+		}
+	}
+	logs := f.Call(t, "GET", api.Prefix+"/diagnostics/global", nil)
+	warnings := map[string]int{}
+	for _, raw := range logs.JSON(t)["records"].([]any) {
+		row := raw.(map[string]any)
+		message, _ := row["message"].(string)
+		if row["level"] == "WARNING" && strings.HasPrefix(message, "cannot resolve Slack member") {
+			warnings[message]++
+		}
+	}
+	want := map[string]int{
+		"cannot resolve Slack member person_id=" + member + " reason=invalid_auth":                       1,
+		"cannot resolve Slack member person_id=missing reason=integrations.resources.missing_credential": 2,
+	}
+	if !reflect.DeepEqual(warnings, want) || strings.Contains(string(logs.Body), "private-response") || strings.Contains(string(logs.Body), "xoxb-fixture") {
+		t.Fatal("unexpected warning or private data in diagnostics")
 	}
 }

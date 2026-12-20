@@ -66,6 +66,7 @@ ja:
     not_checked: "この入力に対する新着確認がまだ行われていません。"
     new_messages: "前回の確認後に元のスレッドへ新着メッセージが届いています。"
     required: "%{reason} guildbotics member chat updates --person %{person} を実行し、結果を読んで操作内容を再検討してから再試行してください。"
+  inactive_agent: "このワークスペースではエージェント %{person} は無効です。"
   ticket_assignee: "名簿のメンバー %{person} にチケットサービスのアカウントがありません。"
   ticket_assignment_lane: "チケットの担当とレーンの変更"
   ticket_update_interactive_only: "作業中への移動と、--lane ready を伴わない担当変更には、対話セッションが必要です。"

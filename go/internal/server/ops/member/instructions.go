@@ -71,6 +71,9 @@ func (s *session) forward(owner, kind, url string, refusal error) error {
 	if len(batch) == 0 {
 		return refusal
 	}
+	if err := s.checkAgentActive(owner); err != nil {
+		return err
+	}
 	agent := slices.ContainsFunc(s.people, func(p map[string]any) bool {
 		return strings.EqualFold(textAt(p, "person_id"), owner) && textAt(p, "person_type") == "agent"
 	})
@@ -181,6 +184,9 @@ func (s *session) instruct() (answer, error) {
 		return answer{}, capability.Refusal("cli.member.instruct_target")
 	}
 	person := s.person.PersonID
+	if err := s.checkAgentActive(person); err != nil {
+		return answer{}, err
+	}
 	tickets, err := s.agent("ticket_service")
 	if err != nil {
 		return answer{}, err

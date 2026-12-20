@@ -141,7 +141,7 @@ func (s *serviceChat) member(person string) (string, map[string]any, *integratio
 		return "", nil, nil, nil
 	}
 	metadata, err := config.GuestMember(config.CommandRoots{Config: root, Templates: s.templates}, s.setting.IdentityRoot, person)
-	if err != nil || !chat.HasSubscriptions(metadata) {
+	if err != nil || metadata["is_active"] != true || !chat.HasSubscriptions(metadata) {
 		return "", nil, nil, err
 	}
 	secrets, err := config.NewSecretStore(base.NewSharedWrites(s.setting.IdentityRoot, s.setting.Workspace), config.IdentityScope,
@@ -292,12 +292,15 @@ func (s *serviceChat) roster(ctx context.Context, factory *integrations.Factory)
 	}
 	var people []chat.Person
 	for _, person := range team.Members {
+		if !person.IsActive && person.PersonType == "agent" {
+			continue
+		}
 		metadata, err := config.GuestMember(config.CommandRoots{Config: root, Templates: s.templates}, s.setting.IdentityRoot, person.PersonID)
 		if err != nil {
 			return nil, "", err
 		}
 		roles, _ := metadata["roles"].(map[string]any)
-		account := factory.ChatAccount(ctx, metadata)
+		account := factory.ChatAccount(ctx, metadata, chat.HasSubscriptions(metadata))
 		if account != "" {
 			people = append(people, chat.Person{ID: person.PersonID, Name: person.Name, Account: account, Roles: roles})
 		}
@@ -400,7 +403,7 @@ func (a *API) threadWaits(ctx context.Context, root string, paused, active []exe
 		if factory == nil {
 			continue
 		}
-		account := sync.OnceValue(func() string { return factory.ChatAccount(ctx, metadata) })
+		account := sync.OnceValue(func() string { return factory.ChatAccount(ctx, metadata, true) })
 		pending := map[string]map[string]bool{}
 		for _, w := range works {
 			if w.Person == m.PersonID || w.Target["kind"] != "chat" {

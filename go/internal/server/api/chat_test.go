@@ -151,7 +151,7 @@ func TestChatReplyRecordsTeammateHandoff(t *testing.T) {
 			err = fmt.Errorf("chat updates %d %v", status, ans)
 		}
 		if err == nil {
-			err = hostMember(ctx, e, "@yuki can you help @user_1 with the design?", "chat", "reply", "--channel-id", "C1", "--thread-id", "M1")
+			err = hostMember(ctx, e, "@yuki can you help @user_1 with the design? cc @away", "chat", "reply", "--channel-id", "C1", "--thread-id", "M1")
 		}
 		if err == nil {
 			err = hostMember(ctx, e, "Done.", "chat", "complete", "--status", "done")
@@ -163,9 +163,8 @@ func TestChatReplyRecordsTeammateHandoff(t *testing.T) {
 		return wire.CommandReplyJson{}, err
 	})
 	configureChat(t, f, "local")
-	replaceFixtureFile(t, filepath.Join(f.Root, "identity/.guildbotics/config/team/members/yuki/identity.yml"),
-		"person_id: yuki\nname: Yuki\nperson_type: agent\nprofile: {}\n")
-	replaceFixtureFile(t, filepath.Join(f.Workspace(), ".guildbotics/config/team/members/yuki/member.yml"), "is_active: false\n")
+	addAgent(t, f, "yuki", "Yuki", true)
+	addAgent(t, f, "away", "Away", false)
 	channel := filepath.Join(f.Workspace(), ".guildbotics/local/services/chat/C1.jsonl")
 	at := base.FormatRFC3339(time.Now().UTC())
 	replaceFixtureFile(t, channel, fmt.Sprintf(`{"message_id":"M1","thread_id":"M1","author":"owner","text":"@local-%s can you look?","occurred_at":%q}`+"\n", member, at))
@@ -209,11 +208,11 @@ func TestChatReplyRecordsTeammateHandoff(t *testing.T) {
 			if err := json.Unmarshal([]byte(lines[1]), &reply); err != nil {
 				t.Fatal(err)
 			}
-			const want = "@local-yuki can you help user_1 with the design?"
+			const want = "@local-yuki can you help user_1 with the design? cc @away"
 			if reply["text"] != want {
 				t.Fatalf("reply text %q", reply["text"])
 			}
-			if handoff.Person != "yuki" || handoff.Message != reply["message_id"] || handoff.Text != want {
+			if len(state.Handoffs) != 1 || handoff.Person != "yuki" || handoff.Message != reply["message_id"] || handoff.Text != want {
 				t.Fatalf("handoff %+v", handoff)
 			}
 			return

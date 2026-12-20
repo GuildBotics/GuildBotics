@@ -68,6 +68,7 @@ type session struct {
 	command          capability.Command
 	body             *string
 	language         string
+	team             config.Team
 	person           config.Member
 	people           []map[string]any
 	project          map[string]any
@@ -193,9 +194,14 @@ func (s *session) load(path string) error {
 	if person.PersonType != "agent" {
 		return capability.Refusal("cli.member.human_subject")
 	}
+	s.team = team
 	s.person = person
 	roots := config.CommandRoots{Config: path, Templates: filepath.Join(base.PythonPackage(), "templates")}
 	for _, m := range team.Members {
+		// Human owners do not run patrols but remain reachable by name.
+		if !m.IsActive && m.PersonType == "agent" && m.PersonID != person.PersonID {
+			continue
+		}
 		metadata, err := config.GuestMember(roots, s.service.IdentityRoot, m.PersonID)
 		if err != nil {
 			return err
@@ -268,13 +274,16 @@ func (s *session) agent(kind string) (*branvil.Agent, error) {
 	if name == "" {
 		return nil, base.ErrServiceUnsupported
 	}
-	roster := map[string]string{}
-	for _, m := range s.people {
-		if textAt(m, "person_type") == "agent" {
-			roster[textAt(m, "person_id")] = textAt(m, "name")
+	return s.service.Branvil.Agent(name, s.person.PersonID, s.person.Name, s.team.AgentNames()), nil
+}
+
+func (s *session) checkAgentActive(id string) error {
+	for _, m := range s.team.Members {
+		if m.PersonType == "agent" && !m.IsActive && strings.EqualFold(m.PersonID, id) {
+			return capability.Refusal("cli.member.inactive_agent", "person", m.PersonID)
 		}
 	}
-	return s.service.Branvil.Agent(name, s.person.PersonID, s.person.Name, roster), nil
+	return nil
 }
 
 func renderError(err error, language string, mask observability.Redactor, plan bool) protocol.MemberResult {

@@ -308,7 +308,22 @@ func page(channel string, payload map[string]any) (ChatEventPage, error) {
 	return ChatEventPage{events, cursor}, nil
 }
 
+func slackIdentityReason(err error) string {
+	if failure, ok := errors.AsType[*slackError](err); ok && (failure.kind == slackAuth || failure.kind == slackCoded) {
+		return failure.code
+	}
+	if service, ok := errors.AsType[*base.ServiceError](portError(err)); ok {
+		return service.Key()
+	}
+	return base.ErrServiceFailed.Key()
+}
+
 func (s *slackChat) BotIdentity(ctx context.Context) (ChatIdentity, error) {
+	identity, err := s.botIdentity(ctx)
+	return identity, portError(err)
+}
+
+func (s *slackChat) botIdentity(ctx context.Context) (ChatIdentity, error) {
 	if s.identities == nil {
 		return s.lookupIdentity(ctx)
 	}
@@ -328,7 +343,7 @@ func (s *slackChat) BotIdentity(ctx context.Context) (ChatIdentity, error) {
 func (s *slackChat) lookupIdentity(ctx context.Context) (ChatIdentity, error) {
 	payload, err := s.post(ctx, "auth.test", form{})
 	if err != nil {
-		return ChatIdentity{}, portError(err)
+		return ChatIdentity{}, err
 	}
 	user, err := named(payload, "user_id")
 	if err != nil {

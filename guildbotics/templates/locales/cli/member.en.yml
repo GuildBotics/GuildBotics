@@ -66,6 +66,7 @@ en:
     not_checked: "Chat updates have not been checked for this input."
     new_messages: "New source-thread messages have arrived since the last check."
     required: "%{reason} Run guildbotics member chat updates --person %{person}, read its result, and reconsider the operation before retrying."
+  inactive_agent: "Agent %{person} is inactive in this workspace."
   ticket_assignee: "No ticket-service account for roster member %{person}."
   ticket_assignment_lane: "Changing the ticket assignee or lane"
   ticket_update_interactive_only: "Moving a ticket to in_progress or assigning it without --lane ready requires an interactive session."
