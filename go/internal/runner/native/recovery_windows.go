@@ -18,15 +18,21 @@ import (
 	"guildbotics/go/internal/base"
 )
 
+// Startup may enable a missing extension on a verified dedicated switch.
+// Only a newly created switch may roll back filters on verification failure.
+type switchPolicy struct {
+	enableExtension, rollbackFilters bool
+}
+
 // The runner holds its lock throughout startup. Inventory and diagnostics
 // must never create networks, edit registrations or enable extensions.
 type windowsSystem interface {
 	authorized(home, language string) error
 	networks(id string) ([]hcn.HostComputeNetwork, error)
 	survey(ctx context.Context, home string) (networkSurvey, error)
-	create(id string, settings hcn.HostComputeNetwork) error
+	create(id string, settings hcn.HostComputeNetwork) (created bool, err error)
 	remove(id string) error
-	guard(ctx context.Context, home, id string, enable bool) error
+	guard(ctx context.Context, home, id string, policy switchPolicy) error
 }
 
 type systemAPI struct{}
@@ -138,7 +144,7 @@ func (w *windowsHost) ensureNetwork(ctx context.Context, s privateNAT, flags hcn
 		}
 	}
 	if found {
-		return w.isolate(ctx, s.ID, false)
+		return w.isolate(ctx, s.ID, switchPolicy{enableExtension: true})
 	}
 	state, err := w.survey(ctx, w.home)
 	if err != nil {
@@ -180,19 +186,17 @@ func (w *windowsHost) ensureNetwork(ctx context.Context, s privateNAT, flags hcn
 			return err
 		}
 	}
-	err = w.create(s.ID, settings)
+	created, err := w.create(s.ID, settings)
 	if err != nil {
 		err = w.problem("create", err)
-	} else {
-		// Only roll back a network created by this invocation. Never take over
-		// an existing network, even one with the expected name and subnet.
-		if _, err = w.resolve(s); err == nil {
-			err = w.isolate(ctx, s.ID, true)
-		}
-		if err != nil {
-			if cleanup := w.remove(s.ID); cleanup != nil {
-				return errors.Join(err, cleanup)
-			}
+	} else if _, err = w.resolve(s); err == nil {
+		err = w.isolate(ctx, s.ID, switchPolicy{enableExtension: true, rollbackFilters: true})
+	}
+	// Handle close can fail after successful creation. Keep the registration
+	// until cleanup succeeds so the next startup can finish isolation.
+	if created && err != nil {
+		if cleanup := w.remove(s.ID); cleanup != nil {
+			return errors.Join(err, cleanup)
 		}
 	}
 	if install && err != nil {
@@ -201,8 +205,8 @@ func (w *windowsHost) ensureNetwork(ctx context.Context, s privateNAT, flags hcn
 	return err
 }
 
-func (w *windowsHost) isolate(ctx context.Context, id string, enable bool) error {
-	if err := w.guard(ctx, w.home, id, enable); err != nil {
+func (w *windowsHost) isolate(ctx context.Context, id string, policy switchPolicy) error {
+	if err := w.guard(ctx, w.home, id, policy); err != nil {
 		return w.problem("isolation", err)
 	}
 	return nil
@@ -211,19 +215,19 @@ func (w *windowsHost) isolate(ctx context.Context, id string, enable bool) error
 // PrepareNetwork records an explicit opt-in. Only protected runner startup
 // may subsequently restore the registered network.
 func PrepareNetwork(ctx context.Context, home, language, subnet, dns string) error {
-	return prepareNetwork(ctx, home, language, subnet, dns, hcn.None)
+	w := &windowsHost{home: home, language: language, windowsSystem: systemAPI{}}
+	return w.prepareNetwork(ctx, subnet, dns, hcn.None)
 }
 
-func prepareNetwork(ctx context.Context, home, language, subnet, dns string, flags hcn.NetworkFlags) error {
+func (w *windowsHost) prepareNetwork(ctx context.Context, subnet, dns string, flags hcn.NetworkFlags) error {
 	if subnet == "" && dns == "" {
 		return nil
 	}
-	w := &windowsHost{home: home, language: language, windowsSystem: systemAPI{}}
 	s := privateNAT{uuid.NewString(), dns, subnet}
 	if !s.valid() {
 		return w.problem("registration", windows.ERROR_INVALID_DATA)
 	}
-	path := filepath.Join(home, "network.json")
+	path := filepath.Join(w.home, "network.json")
 	if _, err := os.Lstat(path); err == nil {
 		return os.ErrExist
 	} else if !os.IsNotExist(err) {

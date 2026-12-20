@@ -618,17 +618,22 @@ func TestWindowsQueueSeparatesNetworkPoliciesForTheSameImage(t *testing.T) {
 			r := reg(name, name, "test")
 			r.Network = name == "online"
 			r.Pipeline.Jobs[0].OS = ci.Windows
-			registerClaimed(t, w, r)
+			if _, err := Register(w, r, 10, ciT0); err != nil {
+				return err
+			}
 		}
 		runner := claimRunner("windows", 8192)
 		runner.Images[0].OS = ci.Windows
-		if got := claimedJob(t, w, runner); got.Attempt.Network || got.Attempt.SHA != "offline" {
-			t.Fatalf("offline runner claimed %+v", got.Attempt)
-		}
-		runner.Name = "protected"
-		runner.Images[0].PublicNetwork = true
-		if got := claimedJob(t, w, runner); !got.Attempt.Network || got.Attempt.SHA != "online" {
-			t.Fatalf("protected runner claimed %+v", got.Attempt)
+		for _, name := range []string{"offline", "online"} {
+			runner.Name = name
+			runner.Images[0].PublicNetwork = name == "online"
+			got, _, err := claimFor(w, runner, 60, ciT0)
+			if err != nil {
+				return err
+			}
+			if got == nil || got.Attempt.Network != runner.Images[0].PublicNetwork || got.Attempt.SHA != name {
+				return fmt.Errorf("%s runner claimed %+v", name, got)
+			}
 		}
 		return nil
 	})

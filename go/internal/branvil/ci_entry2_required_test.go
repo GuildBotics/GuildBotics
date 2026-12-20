@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	bt "guildbotics/go/internal/branvil/branviltest"
+	"guildbotics/go/internal/runner/ci"
 )
 
 // Required checks and the merge gate through the service, its Git and a
@@ -210,9 +211,8 @@ func TestTheOwnerAloneMayOpenTheNetworkOfJobs(t *testing.T) {
 	}
 }
 
-func TestWindowsClaimWaitsForVerifiedIsolation(t *testing.T) {
-	t.Parallel()
-	w := bt.NewWorld(t, nil)
+func windowsNetworkJob(t *testing.T, w *bt.World) (*bt.Runner, uint64, ci.RunnerReport) {
+	t.Helper()
 	r := bt.NewRunner(w, "win-ci")
 	repo := w.OK(w.RepoPath(), w.Mira)
 	w.Want(200, "PATCH", w.RepoPath(), w.Owner, map[string]any{"revision": repo.At("revision").V, "ci_network": true})
@@ -225,12 +225,34 @@ func TestWindowsClaimWaitsForVerifiedIsolation(t *testing.T) {
 	report := bt.RunnerReport()
 	report.Architecture = "amd64"
 	report.Images[0].Architecture = report.Architecture
-	report.Images[0].OS = "windows"
+	report.Images[0].OS = ci.Windows
+	return r, n, report
+}
+
+func TestWindowsClaimWaitsForVerifiedIsolation(t *testing.T) {
+	t.Parallel()
+	r, _, report := windowsNetworkJob(t, bt.NewWorld(t, nil))
 	if got := r.ClaimWith(report); got != nil {
 		t.Fatalf("unprotected runner received a network job: %v", got)
 	}
 	report.Images[0].PublicNetwork = true
 	if got := r.ClaimWith(report); got == nil || !got.B("network") {
 		t.Fatalf("protected runner did not receive the network job: %v", got)
+	}
+}
+
+func TestWindowsNetworkFailureReportsIsolationDiagnostic(t *testing.T) {
+	t.Parallel()
+	w := bt.NewWorld(t, func(data string) { bt.SetCIConfig(t, data, map[string]any{"runner_absent_secs": 2}) })
+	r, n, report := windowsNetworkJob(t, w)
+	report.ExecutorDetail = new("dedicated NAT is missing")
+	bt.Eventually(t, "a Windows job without isolation shows the runner diagnostic", func() bool {
+		if got := r.ClaimWith(report); got != nil {
+			t.Fatalf("unexpected claim: %v", got)
+		}
+		return testCheck(t, w, n).S("conclusion") == "startup_failure"
+	})
+	if details := testCheck(t, w, n).S("details"); !strings.Contains(details, *report.ExecutorDetail) || strings.Contains(details, "image not cached") {
+		t.Errorf("startup failure: %s", details)
 	}
 }

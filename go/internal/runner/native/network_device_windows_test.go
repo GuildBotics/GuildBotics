@@ -91,7 +91,7 @@ func TestRealDeviceWindowsContainerNetwork(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 	defer cancel()
 	const subnet = "10.246.187.0/24"
-	if err := prepareNetwork(ctx, h.home, h.language, subnet, "1.1.1.1", hcn.EnableNonPersistent); err != nil {
+	if err := h.prepareNetwork(ctx, subnet, "1.1.1.1", hcn.EnableNonPersistent); err != nil {
 		t.Fatal(err)
 	}
 	idPath := filepath.Join(h.home, "network.json")
@@ -108,7 +108,7 @@ func TestRealDeviceWindowsContainerNetwork(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() {
-		n, err := h.network()
+		n, err := h.resolve(reg)
 		if err != nil || !strings.EqualFold(id.String(), n.Id) {
 			t.Errorf("cannot verify test network: %v", err)
 			return

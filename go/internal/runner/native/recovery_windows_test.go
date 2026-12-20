@@ -18,11 +18,12 @@ import (
 )
 
 type testNetwork struct {
-	existing                                          []hcn.HostComputeNetwork
-	state                                             networkSurvey
-	denied, queryErr, inspectErr, guardErr, createErr error
-	verifyErr                                         error
-	created, removed, checked, enabled                int
+	existing                                            []hcn.HostComputeNetwork
+	state                                               networkSurvey
+	denied, queryErr, inspectErr, guardErr, createErr   error
+	verifyErr, removeErr, closeErr                      error
+	disabled                                            bool
+	created, removed, checked, enabled, rollbackAllowed int
 }
 
 func (s *testNetwork) authorized(home, language string) error { return s.denied }
@@ -38,28 +39,41 @@ func (s *testNetwork) networks(id string) ([]hcn.HostComputeNetwork, error) {
 func (s *testNetwork) survey(context.Context, string) (networkSurvey, error) {
 	return s.state, s.inspectErr
 }
-func (s *testNetwork) create(id string, n hcn.HostComputeNetwork) error {
+func (s *testNetwork) create(id string, n hcn.HostComputeNetwork) (bool, error) {
 	s.created++
 	if s.createErr != nil {
-		return s.createErr
+		return false, s.createErr
 	}
+	s.disabled = true
 	n.Id = id
 	n.Health.Extra.SwitchGuid = id
 	s.existing = append(s.existing, n)
-	return nil
+	return true, s.closeErr
 }
 func (s *testNetwork) remove(id string) error {
 	s.removed++
+	if s.removeErr != nil {
+		return s.removeErr
+	}
 	if len(s.existing) != 1 || s.existing[0].Id != id {
 		return errors.New("foreign network")
 	}
 	s.existing = nil
 	return nil
 }
-func (s *testNetwork) guard(ctx context.Context, home, id string, enable bool) error {
+func (s *testNetwork) guard(ctx context.Context, home, id string, policy switchPolicy) error {
 	s.checked++
-	if enable {
+	if policy.rollbackFilters {
+		s.rollbackAllowed++
+	}
+	if s.disabled {
+		if !policy.enableExtension {
+			return errors.New("WFP disabled")
+		}
 		s.enabled++
+		if s.guardErr == nil {
+			s.disabled = false
+		}
 	}
 	if len(s.existing) != 1 || s.existing[0].Id != id {
 		return errors.New("wrong switch")
@@ -70,6 +84,19 @@ func (s *testNetwork) guard(ctx context.Context, home, id string, enable bool) e
 type networkTestHost struct{ *windowsHost }
 
 func (networkTestHost) Check(string) error { return nil }
+
+func TestWindowsSetupKeepsRegistrationUntilRollbackSucceeds(t *testing.T) {
+	t.Parallel()
+	api := &testNetwork{closeErr: errors.New("close failed"), removeErr: errors.New("remove failed")}
+	w := &windowsHost{home: t.TempDir(), language: "en", windowsSystem: api}
+	if err := w.prepareNetwork(t.Context(), "10.82.43.0/24", "1.1.1.1", hcn.None); !errors.Is(err, api.closeErr) || !errors.Is(err, api.removeErr) {
+		t.Fatalf("setup: %v", err)
+	}
+	w.Sweep(t.Context())
+	if err := w.CheckNetwork(); err != nil || api.created != 1 || api.removed != 1 || api.disabled || api.checked != 1 || api.rollbackAllowed != 0 {
+		t.Fatalf("resume setup: %v %+v", err, api)
+	}
+}
 
 func TestWindowsNetworkAtRunnerStartup(t *testing.T) {
 	t.Parallel()
@@ -94,6 +121,7 @@ func TestWindowsNetworkAtRunnerStartup(t *testing.T) {
 		{"unprotected", testNetwork{denied: failure}, "", 0, 0, 0},
 		{"invalid", testNetwork{}, "registration", 0, 0, 0},
 		{"lost", testNetwork{state: networkSurvey{Names: []string{"WSL"}, Switches: []string{foreign.Id}, Prefixes: []string{"192.168.0.0/16"}}}, "", 1, 0, 1},
+		{"interrupted", testNetwork{existing: []hcn.HostComputeNetwork{nat}, disabled: true}, "", 0, 0, 1},
 		{"healthy", testNetwork{existing: []hcn.HostComputeNetwork{nat}}, "", 0, 0, 1},
 		{"changed", testNetwork{existing: []hcn.HostComputeNetwork{changed}}, "conflict", 0, 0, 0},
 		{"same name", testNetwork{existing: []hcn.HostComputeNetwork{foreign}}, "conflict", 0, 0, 0},
@@ -105,6 +133,7 @@ func TestWindowsNetworkAtRunnerStartup(t *testing.T) {
 		{"route query", testNetwork{inspectErr: failure}, "query", 0, 0, 0},
 		{"creation failed", testNetwork{createErr: failure}, "create", 1, 0, 0},
 		{"post-create query", testNetwork{verifyErr: failure}, "query", 1, 1, 0},
+		{"failed cleanup", testNetwork{guardErr: failure, removeErr: failure}, "isolation", 1, 1, 1},
 		{"rollback", testNetwork{guardErr: failure}, "isolation", 1, 1, 1},
 		{"existing unguarded", testNetwork{existing: []hcn.HostComputeNetwork{nat}, guardErr: failure}, "isolation", 0, 0, 1},
 	} {
@@ -135,8 +164,12 @@ func TestWindowsNetworkAtRunnerStartup(t *testing.T) {
 					t.Fatalf("inventory before startup: %+v", inv)
 				}
 			}
+			wantEnables := min(tc.created, tc.checked)
+			if api.disabled {
+				wantEnables++
+			}
 			h.Sweep(t.Context())
-			if api.created != tc.created || api.removed != tc.removed || api.checked != tc.checked || api.enabled != min(tc.checked, tc.created) {
+			if api.created != tc.created || api.removed != tc.removed || api.checked != tc.checked || api.enabled != wantEnables || api.rollbackAllowed != min(tc.created, tc.checked) {
 				t.Fatalf("unexpected host operations: %+v", api)
 			}
 			if tc.name == "unprotected" {
@@ -146,13 +179,17 @@ func TestWindowsNetworkAtRunnerStartup(t *testing.T) {
 			if len(inv.Images) != 1 || inv.Images[0].PublicNetwork != (tc.issue == "") || !strings.Contains(strings.ToLower(inv.Detail), tc.issue) {
 				t.Fatalf("%+v", inv)
 			}
-			if tc.name == "lost" || tc.name == "rollback" {
+			if tc.name == "lost" || tc.name == "rollback" || tc.name == "failed cleanup" || tc.name == "interrupted" {
+				wantCreates := api.created
+				if len(api.existing) == 0 {
+					wantCreates++
+				}
 				api.guardErr = nil
 				h.Sweep(t.Context())
 				inv = h.Inventory()
-				if len(inv.Images) != 1 || !inv.Images[0].PublicNetwork || api.created != 1+tc.removed || len(api.existing) != 1 || api.existing[0].Id != reg.ID ||
+				if len(inv.Images) != 1 || !inv.Images[0].PublicNetwork || api.created != wantCreates || api.rollbackAllowed != api.created || api.disabled || len(api.existing) != 1 || api.existing[0].Id != reg.ID ||
 					api.existing[0].Ipams[0].Subnets[0].IpAddressPrefix != reg.Subnet ||
-					!slices.Equal(api.existing[0].Dns.ServerList, []string{reg.DNS}) {
+					(api.created > 0 && !slices.Equal(api.existing[0].Dns.ServerList, []string{reg.DNS})) {
 					t.Fatalf("restart: %+v %+v", inv, api)
 				}
 			}

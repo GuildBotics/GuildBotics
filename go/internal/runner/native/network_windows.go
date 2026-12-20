@@ -40,14 +40,14 @@ func (systemAPI) networks(id string) ([]hcn.HostComputeNetwork, error) {
 
 // hcsshim's Create always passes GUID_NULL. Reusing the registered ID
 // keeps the switch and WFP keys stable even across an interrupted repair.
-func (systemAPI) create(id string, settings hcn.HostComputeNetwork) error {
+func (systemAPI) create(id string, settings hcn.HostComputeNetwork) (bool, error) {
 	raw, err := json.Marshal(settings)
 	if err != nil {
-		return err
+		return false, err
 	}
 	data, err := windows.UTF16PtrFromString(string(raw))
 	if err != nil {
-		return err
+		return false, err
 	}
 	dll := windows.NewLazySystemDLL("computenetwork.dll")
 	create := dll.NewProc("HcnCreateNetwork")
@@ -62,12 +62,12 @@ func (systemAPI) create(id string, settings hcn.HostComputeNetwork) error {
 		windows.CoTaskMemFree(unsafe.Pointer(result))
 	}
 	if uint32(hr) != 0 || handle == 0 {
-		return fmt.Errorf("HcnCreateNetwork: %#x %.512s", uint32(hr), detail)
+		return false, fmt.Errorf("HcnCreateNetwork: %#x %.512s", uint32(hr), detail)
 	}
 	if hr, _, _ := closeNetwork.Call(uintptr(handle)); uint32(hr) != 0 {
-		return errors.Join(fmt.Errorf("HcnCloseNetwork: %#x", uint32(hr)), systemAPI{}.remove(id))
+		return true, fmt.Errorf("HcnCloseNetwork: %#x", uint32(hr))
 	}
-	return nil
+	return true, nil
 }
 
 func (systemAPI) remove(id string) error {
@@ -134,7 +134,7 @@ func switchEnvironment(system, psdir, home string) ([]string, error) {
 
 // Interrogate the running switch, not just its saved extension policy.
 // Use only inbox modules, a fixed script and a validated GUID.
-func (systemAPI) guard(ctx context.Context, home, id string, enable bool) error {
+func (systemAPI) guard(ctx context.Context, home, id string, policy switchPolicy) error {
 	const query = `$s=Get-VMSwitch -Id '%s'
 $id=[guid]'e7c3b2f0-f3c5-48df-af2b-10fed6d72e7a'
 $wfp=@($s | Get-VMSwitchExtension | Where-Object { [guid]$_.Id -eq $id })
@@ -142,7 +142,7 @@ if ($wfp.Count -ne 1) { $s | Get-VMSwitchExtension | Select-Object Id,Enabled; e
 if(%s -and -not $wfp[0].Enabled){ $wfp[0] | Enable-VMSwitchExtension }
 $enabled=@($s | Get-VMSwitchExtension | Where-Object { [guid]$_.Id -eq $id -and $_.Enabled })
 if ($enabled.Count -ne 1) { $wfp | Select-Object Id,Enabled; exit 1 }`
-	if _, err := switchCommand(ctx, home, fmt.Sprintf(query, id, fmt.Sprintf("$%t", enable))); err != nil {
+	if _, err := switchCommand(ctx, home, fmt.Sprintf(query, id, fmt.Sprintf("$%t", policy.enableExtension))); err != nil {
 		return err
 	}
 	blocked, err := blockedDestinations()
@@ -152,7 +152,7 @@ if ($enabled.Count -ne 1) { $wfp | Select-Object Id,Enabled; exit 1 }`
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	return guardSwitch(id, blocked, enable)
+	return guardSwitch(id, blocked, policy.rollbackFilters)
 }
 
 func (w *windowsHost) endpoint(ctx context.Context, name string) (*hcn.HostComputeEndpoint, error) {
@@ -160,7 +160,7 @@ func (w *windowsHost) endpoint(ctx context.Context, name string) (*hcn.HostCompu
 	if err != nil {
 		return nil, err
 	}
-	if err := w.isolate(ctx, n.Id, false); err != nil {
+	if err := w.isolate(ctx, n.Id, switchPolicy{}); err != nil {
 		return nil, w.blockNetwork(ctx, err)
 	}
 	if err := ctx.Err(); err != nil {
