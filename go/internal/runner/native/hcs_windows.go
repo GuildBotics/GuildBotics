@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	hcs "github.com/Microsoft/hcsshim"
@@ -25,13 +26,15 @@ const owner = "GuildBotics"
 const attemptPrefix = "gbci-"
 
 type windowsHost struct {
+	windowsSystem
+	networkErr     atomic.Pointer[error]
 	home, language string
 	log            *slog.Logger
 }
 
 func Host(root, _, language string, log *slog.Logger) Executor {
 	dir := filepath.Join(root, "native")
-	return &HyperV{Home: dir, Language: language, Runtime: &windowsHost{dir, language, log}}
+	return &HyperV{Home: dir, Language: language, Runtime: &windowsHost{home: dir, language: language, log: log, windowsSystem: systemAPI{}}}
 }
 
 func ProtectedRoot() (string, error) {
@@ -42,7 +45,7 @@ func ProtectedRoot() (string, error) {
 	return filepath.Join(programs, "GuildBotics", "WindowsCI"), nil
 }
 
-func (w *windowsHost) authorized() error {
+func (systemAPI) authorized(home, language string) error {
 	protected, err := ProtectedRoot()
 	if err != nil {
 		return err
@@ -52,9 +55,9 @@ func (w *windowsHost) authorized() error {
 		return err
 	}
 	if !windows.GetCurrentProcessToken().IsElevated() ||
-		!strings.EqualFold(w.home, filepath.Join(protected, "runner", "native")) ||
+		!strings.EqualFold(home, filepath.Join(protected, "runner", "native")) ||
 		!strings.EqualFold(exe, filepath.Join(protected, "bin", "guildbotics.exe")) {
-		return errors.New(base.T(w.language, "cli.server.runner_windows_setup"))
+		return errors.New(base.T(language, "cli.server.runner_windows_setup"))
 	}
 	return nil
 }
@@ -62,7 +65,7 @@ func (w *windowsHost) authorized() error {
 // Each registered directory contains the imported layers, newest first in
 // layers.json. Only local identifiers are accepted, never arbitrary paths.
 func (w *windowsHost) layers(digest string) ([]hcs.Layer, string, error) {
-	if err := w.authorized(); err != nil {
+	if err := w.authorized(w.home, w.language); err != nil {
 		return nil, "", err
 	}
 	bad := errors.New(base.T(w.language, "cli.server.runner_windows_image", "image", digest, "path", w.home))
@@ -190,7 +193,7 @@ func (w *windowsHost) start(ctx context.Context, spec ContainerSpec, layers []hc
 	}
 	if spec.Network {
 		if err = g.verifyGateway(ctx); err != nil {
-			return nil, err
+			return nil, w.blockNetwork(ctx, w.problem("isolation", err))
 		}
 	}
 	if err = ctx.Err(); err != nil {
@@ -227,8 +230,13 @@ func (g *containerGuest) Close() error {
 // Sweep runs under the runner lock. Never terminate an active container,
 // nor remove an endpoint outside the configured private network.
 func (w *windowsHost) Sweep(ctx context.Context) {
-	if w.authorized() != nil {
+	if w.authorized(w.home, w.language) != nil {
 		return
+	}
+	if err := w.recoverNetwork(ctx); err != nil {
+		w.networkErr.Store(&err)
+	} else {
+		w.networkErr.Store(nil)
 	}
 	driver := w.driver()
 	entries, err := os.ReadDir(driver.HomeDir)

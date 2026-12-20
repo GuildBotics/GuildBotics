@@ -116,14 +116,15 @@ func (f *filter) matches(other *filter) bool {
 	return true
 }
 
-func (f *filter) check(engine uintptr, install bool) error {
+func (f *filter) check(engine uintptr, added *bool) error {
 	var got *filter
 	code, _, _ := filterGet.Call(engine, uintptr(unsafe.Pointer(&f.key)), uintptr(unsafe.Pointer(&got)))
-	if uint32(code) == filterMissing && install {
+	if uint32(code) == filterMissing && added != nil {
 		code, _, _ = filterAdd.Call(engine, uintptr(unsafe.Pointer(f)), 0, 0)
 		if code != 0 {
 			return fmt.Errorf("FwpmFilterAdd0: %w", windows.Errno(code))
 		}
+		*added = true
 		return nil
 	}
 	if code != 0 {
@@ -162,6 +163,7 @@ func guardSwitch(id string, networks []netip.Prefix, fresh bool) (err error) {
 		}
 	}()
 	var rules []filter
+	var installed []netip.Prefix
 	name, _ := windows.UTF16PtrFromString("GuildBotics Windows CI")
 	// WFP compares the switch GUID as bytes: uppercase UTF-16, no braces or terminator.
 	text, _ := windows.UTF16FromString(strings.ToUpper(key.String()))
@@ -187,7 +189,11 @@ func guardSwitch(id string, networks []netip.Prefix, fresh bool) (err error) {
 		f := filter{key: ruleKey(key, prefix), name: name,
 			layer: layer, subLayer: universal, action: blockAction, count: uint32(len(conditions)), conditions: &conditions[0]}
 		rules = append(rules, f)
-		err = f.check(engine, true)
+		var added bool
+		err = f.check(engine, &added)
+		if added {
+			installed = append(installed, prefix)
+		}
 		runtime.KeepAlive(data)
 		runtime.KeepAlive(&mask)
 		if err != nil {
@@ -199,9 +205,9 @@ func guardSwitch(id string, networks []netip.Prefix, fresh bool) (err error) {
 	}
 	// Re-read committed filters before permitting an endpoint on the switch.
 	for i := range rules {
-		if err := rules[i].check(engine, false); err != nil {
+		if err := rules[i].check(engine, nil); err != nil {
 			if fresh {
-				err = errors.Join(err, removeRules(engine, key, networks))
+				err = errors.Join(err, removeRules(engine, key, installed))
 			}
 			return err
 		}

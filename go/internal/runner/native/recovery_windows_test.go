@@ -1,0 +1,161 @@
+//go:build windows && amd64
+
+package native
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/Microsoft/hcsshim/hcn"
+	"github.com/google/uuid"
+
+	"guildbotics/go/internal/base"
+)
+
+type testNetwork struct {
+	existing                                          []hcn.HostComputeNetwork
+	state                                             networkSurvey
+	denied, queryErr, inspectErr, guardErr, createErr error
+	verifyErr                                         error
+	created, removed, checked, enabled                int
+}
+
+func (s *testNetwork) authorized(home, language string) error { return s.denied }
+func (s *testNetwork) networks(id string) ([]hcn.HostComputeNetwork, error) {
+	if id != "" && s.verifyErr != nil {
+		return nil, s.verifyErr
+	}
+	if id != "" && len(s.existing) == 1 && s.existing[0].Id != id {
+		return nil, nil
+	}
+	return slices.Clone(s.existing), s.queryErr
+}
+func (s *testNetwork) survey(context.Context, string) (networkSurvey, error) {
+	return s.state, s.inspectErr
+}
+func (s *testNetwork) create(id string, n hcn.HostComputeNetwork) error {
+	s.created++
+	if s.createErr != nil {
+		return s.createErr
+	}
+	n.Id = id
+	n.Health.Extra.SwitchGuid = id
+	s.existing = append(s.existing, n)
+	return nil
+}
+func (s *testNetwork) remove(id string) error {
+	s.removed++
+	if len(s.existing) != 1 || s.existing[0].Id != id {
+		return errors.New("foreign network")
+	}
+	s.existing = nil
+	return nil
+}
+func (s *testNetwork) guard(ctx context.Context, home, id string, enable bool) error {
+	s.checked++
+	if enable {
+		s.enabled++
+	}
+	if len(s.existing) != 1 || s.existing[0].Id != id {
+		return errors.New("wrong switch")
+	}
+	return s.guardErr
+}
+
+type networkTestHost struct{ *windowsHost }
+
+func (networkTestHost) Check(string) error { return nil }
+
+func TestWindowsNetworkAtRunnerStartup(t *testing.T) {
+	t.Parallel()
+	reg := privateNAT{uuid.NewSHA1(uuid.NameSpaceDNS, []byte("dedicated.example")).String(), "1.1.1.1", "10.82.43.0/24"}
+	nat := hcn.HostComputeNetwork{Name: networkName, Type: hcn.NAT, Id: reg.ID, Flags: isolateVSwitch, Ipams: []hcn.Ipam{{Subnets: []hcn.Subnet{{IpAddressPrefix: reg.Subnet}}}}}
+	nat.Health.Extra.SwitchGuid = reg.ID
+	foreign := nat
+	foreign.Id = uuid.NewSHA1(uuid.NameSpaceDNS, []byte("foreign.example")).String()
+	foreign.Health.Extra.SwitchGuid = foreign.Id
+	other := foreign
+	other.Name = "other"
+	changed := nat
+	changed.Health.Extra.SwitchGuid = foreign.Id
+	failure := errors.New("access denied")
+	for _, tc := range []struct {
+		name                      string
+		api                       testNetwork
+		issue                     string
+		created, removed, checked int
+	}{
+		{"offline", testNetwork{}, "offline", 0, 0, 0},
+		{"unprotected", testNetwork{denied: failure}, "", 0, 0, 0},
+		{"invalid", testNetwork{}, "registration", 0, 0, 0},
+		{"lost", testNetwork{state: networkSurvey{Names: []string{"WSL"}, Switches: []string{foreign.Id}, Prefixes: []string{"192.168.0.0/16"}}}, "", 1, 0, 1},
+		{"healthy", testNetwork{existing: []hcn.HostComputeNetwork{nat}}, "", 0, 0, 1},
+		{"changed", testNetwork{existing: []hcn.HostComputeNetwork{changed}}, "conflict", 0, 0, 0},
+		{"same name", testNetwork{existing: []hcn.HostComputeNetwork{foreign}}, "conflict", 0, 0, 0},
+		{"subnet", testNetwork{existing: []hcn.HostComputeNetwork{other}}, "conflict", 0, 0, 0},
+		{"switch ID", testNetwork{state: networkSurvey{Switches: []string{reg.ID}}}, "conflict", 0, 0, 0},
+		{"WinNAT name", testNetwork{state: networkSurvey{Names: []string{strings.ToLower(networkName)}}}, "conflict", 0, 0, 0},
+		{"VPN route", testNetwork{state: networkSurvey{Prefixes: []string{"10.0.0.0/8"}}}, "conflict", 0, 0, 0},
+		{"HCN unavailable", testNetwork{queryErr: failure}, "query", 0, 0, 0},
+		{"route query", testNetwork{inspectErr: failure}, "query", 0, 0, 0},
+		{"creation failed", testNetwork{createErr: failure}, "create", 1, 0, 0},
+		{"post-create query", testNetwork{verifyErr: failure}, "query", 1, 1, 0},
+		{"rollback", testNetwork{guardErr: failure}, "isolation", 1, 1, 1},
+		{"existing unguarded", testNetwork{existing: []hcn.HostComputeNetwork{nat}, guardErr: failure}, "isolation", 0, 0, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			api := &tc.api
+			h := &HyperV{Home: home, Language: "en", Runtime: networkTestHost{&windowsHost{home: home, language: "en", windowsSystem: api}}}
+			write := func(name string, v any) {
+				data, err := base.EncodeJSON(v)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(home, name), data, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			write("images.json", map[string]string{"test/windows:dev": "sha256:" + strings.Repeat("a", 64)})
+			saved := reg
+			if tc.name == "invalid" {
+				saved.DNS = "127.0.0.1"
+			}
+			if tc.name != "offline" {
+				write("network.json", saved)
+			}
+			if tc.name == "lost" {
+				inv := h.Inventory()
+				if len(inv.Images) != 1 || inv.Images[0].PublicNetwork || api.created != 0 || !strings.Contains(inv.Detail, "missing") {
+					t.Fatalf("inventory before startup: %+v", inv)
+				}
+			}
+			h.Sweep(t.Context())
+			if api.created != tc.created || api.removed != tc.removed || api.checked != tc.checked || api.enabled != min(tc.checked, tc.created) {
+				t.Fatalf("unexpected host operations: %+v", api)
+			}
+			if tc.name == "unprotected" {
+				return
+			}
+			inv := h.Inventory()
+			if len(inv.Images) != 1 || inv.Images[0].PublicNetwork != (tc.issue == "") || !strings.Contains(strings.ToLower(inv.Detail), tc.issue) {
+				t.Fatalf("%+v", inv)
+			}
+			if tc.name == "lost" || tc.name == "rollback" {
+				api.guardErr = nil
+				h.Sweep(t.Context())
+				inv = h.Inventory()
+				if len(inv.Images) != 1 || !inv.Images[0].PublicNetwork || api.created != 1+tc.removed || len(api.existing) != 1 || api.existing[0].Id != reg.ID ||
+					api.existing[0].Ipams[0].Subnets[0].IpAddressPrefix != reg.Subnet ||
+					!slices.Equal(api.existing[0].Dns.ServerList, []string{reg.DNS}) {
+					t.Fatalf("restart: %+v %+v", inv, api)
+				}
+			}
+		})
+	}
+}

@@ -985,6 +985,11 @@ func (c *ClaimRunner) ramCacheAvailable(a *Attempt) bool {
 		slices.Contains(*c.CacheGroups, ci.CacheOwnerForJob(a.RepoPath, &a.Job, cache).Fingerprint()))
 }
 
+// Network policy is frozen on the attempt, independently of the job definition.
+func (a *Attempt) matchesImage(i ci.Image) bool {
+	return i.Runs(&a.Job) && (a.Job.OS != ci.Windows || !a.Network || i.PublicNetwork)
+}
+
 func (c *ClaimRunner) ramCapable(a *Attempt) bool {
 	ram, machine := a.Job.RAMWorkspace, c.Machine
 	if ram == nil || machine == nil ||
@@ -992,7 +997,7 @@ func (c *ClaimRunner) ramCapable(a *Attempt) bool {
 		return false
 	}
 
-	i := slices.IndexFunc(c.Images, func(image ci.Image) bool { return image.Runs(&a.Job) })
+	i := slices.IndexFunc(c.Images, a.matchesImage)
 	return i >= 0 && !slices.Contains(c.RAMUnsupportedImages, c.Images[i].Digest) && c.ramCacheAvailable(a)
 }
 
@@ -1199,14 +1204,18 @@ func (s *claimScan) choices(r *store.Reader, runner *ClaimRunner) ([]claimChoice
 		image        *ci.Image
 		reuseMatches bool
 	}
-	images := map[[2]string]*ci.Image{}
+	type target struct {
+		os, image string
+		network   bool
+	}
+	images := map[target]*ci.Image{}
 	ordered := make([]entry, len(s.ordered))
 	for index := range s.ordered {
 		j := &s.ordered[index]
-		named := [2]string{j.Attempt.Job.OS, j.Attempt.Job.Image}
+		named := target{j.Attempt.Job.OS, j.Attempt.Job.Image, j.Attempt.Network}
 		image, ok := images[named]
 		if !ok {
-			if i := slices.IndexFunc(runner.Images, func(x ci.Image) bool { return x.Runs(&j.Attempt.Job) }); i >= 0 {
+			if i := slices.IndexFunc(runner.Images, j.Attempt.matchesImage); i >= 0 {
 				image = &runner.Images[i]
 			}
 			images[named] = image
@@ -1381,7 +1390,7 @@ func alternativeCanRun(r *store.Reader, a *Attempt, alternatives []*ClaimRunner,
 			}
 		}
 		if jobs >= int(runner.Limits.MaxJobs) ||
-			!slices.ContainsFunc(runner.Images, func(i ci.Image) bool { return i.Runs(&a.Job) }) {
+			!slices.ContainsFunc(runner.Images, a.matchesImage) {
 			continue
 		}
 		b := runner.budget(running)
@@ -2070,7 +2079,7 @@ type Unavailable struct {
 // FitsRunner is whether the runner name, with its images, limits and
 // machine (nil when unreported), could ever run a.
 func FitsRunner(r *store.Reader, a *Attempt, name string, images []ci.Image, limits ci.JobLimits, machine *ci.Machine) (bool, error) {
-	if !slices.ContainsFunc(images, func(i ci.Image) bool { return i.Runs(&a.Job) }) || !a.AllowsRunner(name) {
+	if !slices.ContainsFunc(images, a.matchesImage) || !a.AllowsRunner(name) {
 		return false, nil
 	}
 	if machine == nil {

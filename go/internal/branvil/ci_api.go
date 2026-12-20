@@ -82,7 +82,7 @@ func (a *App) attemptView(x *Attempt) (*AttemptView, error) {
 		s := &state{runners: []string{}}
 		var err error
 		if x.Status == "completed" && x.Purpose == PurposeCheck {
-			if s.runners, err = a.matchingRunners(r, &x.Job); err != nil {
+			if s.runners, err = a.matchingRunners(r, x); err != nil {
 				return nil, err
 			}
 		}
@@ -318,7 +318,7 @@ func (a *App) RetryJob(ctx context.Context, c *caller, repoPath, id string, sele
 // canonicalSelection names selection's runners as their members are named:
 // each must be a runner with x's image and the Hub's version.
 func (a *App) canonicalSelection(r *store.Reader, x *Attempt, selection *RunnerSelection) error {
-	names, err := a.matchingRunners(r, &x.Job)
+	names, err := a.matchingRunners(r, x)
 	if err != nil {
 		return err
 	}

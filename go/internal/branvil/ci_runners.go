@@ -225,14 +225,15 @@ func (a *App) SweepCI(ctx context.Context) error {
 		before := Earlier(at, absentSecs)
 		changed, err := write(a.Store, func(w *store.Writer) ([][2]string, error) {
 			return FailUnavailable(w, before, at, func(x *Attempt) *string {
-				if slices.ContainsFunc(available, func(i ci.Image) bool { return i.Runs(&x.Job) }) ||
+				if slices.ContainsFunc(available, x.matchesImage) ||
 					len(a.awaitedRunners(x, reports)) > 0 {
 					return nil
 				}
 				var reasons []string
 				for _, r := range live {
 					detail := "runner version or executor unavailable"
-					if r.report.CanRun() {
+					missingIsolation := x.Job.OS == ci.Windows && x.Network && slices.ContainsFunc(r.report.Images, func(i ci.Image) bool { return i.Runs(&x.Job) && !i.PublicNetwork })
+					if r.report.CanRun() && !missingIsolation {
 						detail = "image not cached"
 						if r.report.ExecutorDetail != nil {
 							detail += " (" + *r.report.ExecutorDetail + ")"
@@ -542,15 +543,15 @@ func imageText(job *ci.JobDef) string {
 	return strings.TrimSpace(job.OS + " image " + job.Image)
 }
 
-// matchingRunners are the runners with CI on whose reports hold job's image.
-func (a *App) matchingRunners(r *store.Reader, job *ci.JobDef) ([]string, error) {
+// matchingRunners are the enabled runners that can run this attempt.
+func (a *App) matchingRunners(r *store.Reader, at *Attempt) ([]string, error) {
 	reported, err := a.reportedRunners(r)
 	if err != nil {
 		return nil, err
 	}
 	out := []string{}
 	for _, seen := range reported {
-		if a.ci.settings.CIEnabled(seen.name) && slices.ContainsFunc(seen.report.Images, func(i ci.Image) bool { return i.Runs(job) }) {
+		if a.ci.settings.CIEnabled(seen.name) && slices.ContainsFunc(seen.report.Images, at.matchesImage) {
 			out = append(out, seen.name)
 		}
 	}
@@ -659,7 +660,7 @@ func (a *App) awaitedRunners(at *Attempt, reports map[string]runnerSeen) []strin
 	var awaited []string
 	for _, key := range slices.Sorted(maps.Keys(known)) {
 		name := known[key].name
-		if !slices.ContainsFunc(known[key].images, func(i ci.Image) bool { return i.Runs(&at.Job) }) || !registered(name) ||
+		if !slices.ContainsFunc(known[key].images, at.matchesImage) || !registered(name) ||
 			!a.ci.settings.CIEnabled(name) || !at.AllowsRunner(name) {
 			continue
 		}

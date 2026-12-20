@@ -67,7 +67,7 @@ func deviceHost(t *testing.T) offlineTestHost {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return offlineTestHost{&windowsHost{home: dir, language: "en", log: slog.Default()}, layers, utility}
+	return offlineTestHost{&windowsHost{windowsSystem: systemAPI{}, home: dir, language: "en", log: slog.Default()}, layers, utility}
 }
 func TestRealDeviceWindowsContainerOffline(t *testing.T) {
 	impl := deviceHost(t)
