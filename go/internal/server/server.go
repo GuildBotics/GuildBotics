@@ -43,6 +43,8 @@ type Options struct {
 	IdentityRoot string
 	// Port is the loopback port the server listens on.
 	Port int
+	// Tests keep the assigned port bound from setup through Serve.
+	listener net.Listener
 	// Language is the sentences' language on the console.
 	Language string
 	// WorkspaceRoot and ConfigDir name the workspace to open, if any;
@@ -139,9 +141,13 @@ func start(opts Options, lock *base.FileLock) (*Server, error) {
 	// Only the process that holds the port touches the credentials of the
 	// server on it, so a failed bind leaves a running server's sessions
 	// alone.
-	listener, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(opts.Port)))
-	if err != nil {
-		return nil, err
+	listener := opts.listener
+	if listener == nil {
+		var err error
+		listener, err = net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(opts.Port)))
+		if err != nil {
+			return nil, err
+		}
 	}
 	credentials, err := auth.Open(opts.Data, opts.Port, opts.Now)
 	if unreadable, ok := errors.AsType[*auth.UnreadableRecordsError](err); ok {
