@@ -47,6 +47,7 @@ component	go/internal/branvil/ci_records.go ResourceDeferral.UnmarshalJSONFrom R
 component	go/internal/branvil/ci_records.go RunnerSelection.UnmarshalJSONFrom DecodeJSON x1
 component	go/internal/branvil/ci_records.go RunnerSelection.UnmarshalJSONFrom ReadValue x1
 component	go/internal/branvil/ci_service.go ciMessage Unmarshal x1
+diagnostic	go/internal/branvil/ci_spaces.go spaceIndex.snapshot Decode x1
 propagated	go/internal/branvil/cifile/images.go InspectImages Unmarshal x1
 propagated	go/internal/branvil/cifile/images.go ListImages DecodeJSON x1
 propagated	go/internal/branvil/cifile/images.go manifests Unmarshal x1

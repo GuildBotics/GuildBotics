@@ -2,7 +2,6 @@ package branvil
 
 import (
 	"cmp"
-	"encoding/json/v2"
 	"maps"
 	"slices"
 	"sync"
@@ -164,7 +163,7 @@ func (idx *spaceIndex) snapshot(db *store.Store, repo string) ([]spaceAttempt, e
 		err := db.Read(func(r *store.Reader) error {
 			return r.CheckRows(store.CIAttempts, func(_, raw []byte) error {
 				var x spaceAttempt
-				if err := json.Unmarshal(raw, &x); err != nil {
+				if err := store.Decode(raw, &x); err != nil {
 					return err
 				}
 				idx.add(x)
