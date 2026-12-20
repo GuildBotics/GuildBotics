@@ -89,6 +89,18 @@ else
     source_arg="'$source_arg'"
 fi
 cd "$root"
-exec go build -buildvcs=false ${tags[@]+"${tags[@]}"} \
+if [[ "$package" == ./go/cmd/guildbotics-client && "$(go env GOOS)" == windows ]]; then
+    # Distribute one CLI. Only its scheduled-task entry point uses the GUI
+    # subsystem, so interactive commands retain normal console semantics.
+    temp="$(mktemp -d)"
+    trap 'rm -rf "$temp"' EXIT
+    CGO_ENABLED=0 go build -buildvcs=false -trimpath -ldflags '-s -w -H windowsgui' \
+        -o "$temp/supervisor.exe" ./go/cmd/runner-supervisor
+    path="$temp"
+    if command -v cygpath >/dev/null; then path="$(cygpath -m "$temp")"; fi
+    printf '{"Replace":{"go/internal/client/runner-supervisor.exe":"%s/supervisor.exe"}}\n' "$path" > "$temp/overlay.json"
+    tags+=(-tags embed_supervisor -overlay "$temp/overlay.json")
+fi
+go build -buildvcs=false ${tags[@]+"${tags[@]}"} \
     -ldflags "-s -w${linkmode} -X $base.buildVersion=$(version) -X $source_arg" \
     -o "$output" "$@" "$package"

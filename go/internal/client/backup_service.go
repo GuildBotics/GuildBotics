@@ -4,14 +4,27 @@ package client
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/binary"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
+	"unicode/utf16"
 
 	"guildbotics/go/internal/base"
 )
+
+// encodeCommand is script as powershell -EncodedCommand takes it: base64
+// of UTF-16LE.
+func encodeCommand(script string) string {
+	var data []byte
+	for _, unit := range utf16.Encode([]rune(script)) {
+		data = binary.LittleEndian.AppendUint16(data, unit)
+	}
+	return base64.StdEncoding.EncodeToString(data)
+}
 
 func backupToken(m Machine, port int) (string, bool, error) {
 	if runtime.GOOS != "linux" {

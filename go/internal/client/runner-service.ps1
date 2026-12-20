@@ -1,9 +1,45 @@
-# Windows PowerShell 5.1; an empty encoded command requests removal.
-$port = 0
-$encoded = ''
+# Windows PowerShell 5.1. Values are supplied by the managed installer.
+param($supervisor, $root, $port, $mode)
 $ErrorActionPreference = 'Stop'
 $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-$name = 'guildbotics-runner-' + $sid + '-' + $port
+$prefix = 'guildbotics-runner-' + $sid + '-'
+function Get-PreviousActionId($encoded) {
+    $hash = [Security.Cryptography.SHA256]::Create()
+    try { 'previous-' + [BitConverter]::ToString($hash.ComputeHash([Text.Encoding]::ASCII.GetBytes($encoded))) }
+    finally { $hash.Dispose() }
+}
+function New-RunnerAction($number) {
+    New-ScheduledTaskAction -Execute $supervisor -Argument ($number.ToString() + ' "' + $root + '"')
+}
+$trigger = New-ScheduledTaskTrigger -AtLogOn -User $sid
+$trigger.Delay = 'PT10S'
+$trigger.Repetition = (New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Minutes 1)).Repetition
+if ($mode -eq 'refresh') {
+    # Keep the active instance, disabled state and principal. Never create a
+    # role or point another installation's task at this copy of the client.
+    foreach ($task in (Get-ScheduledTask -TaskPath '\' -TaskName ($prefix + '*'))) {
+        $number = $task.TaskName.Substring($prefix.Length)
+        if ($number -notmatch '^[1-9][0-9]{0,4}$' -or [int]$number -gt 65535) { continue }
+        if ($task.Actions.Count -ne 1 -or $task.Principal.RunLevel -eq 'Highest') { continue }
+        $old = $task.Actions[0]
+        $action = New-RunnerAction $number
+        if ($old.Arguments -match '-EncodedCommand ([A-Za-z0-9+/=]+)$') {
+            $source = [Text.Encoding]::Unicode.GetString([Convert]::FromBase64String($Matches[1]))
+            $expected = "`$env:GUILDBOTICS_SERVER_PORT='$number'; `$env:GUILDBOTICS_HOME='" + $root.Replace("'", "''") + "';"
+            if (-not $source.StartsWith($expected, [StringComparison]::OrdinalIgnoreCase)) { continue }
+            # A running legacy loop survives the in-place change. Retain only
+            # its fingerprint so a subsequent leave can still drain its tree.
+            $action.Id = Get-PreviousActionId $Matches[1]
+        } else {
+            if ($old.Execute -ne $supervisor -or $old.Arguments -ne $action.Arguments) { continue }
+            if ($task.Triggers[0].Delay -eq 'PT10S' -and $task.Triggers[0].Repetition.Interval -eq 'PT1M') { continue }
+            $action.Id = $old.Id
+        }
+        Set-ScheduledTask -TaskPath '\' -TaskName $task.TaskName -Action $action -Trigger $trigger | Out-Null
+    }
+    return
+}
+$name = $prefix + $port
 # Keep process handles until the whole tree is drained: Windows cannot reuse
 # their IDs while a handle is open, even after the process has exited.
 $handles = @{}
@@ -31,12 +67,14 @@ $existing = Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue
 $saved = @()
 if (Test-Path -LiteralPath $retry) { $saved = [IO.File]::ReadAllLines($retry) }
 if ($existing -or $saved) {
+    if ($existing -and $mode -eq 'remove') { Disable-ScheduledTask -TaskName $name | Out-Null }
     $generation = @()
-    $pattern = $null
-    if ($existing -and $existing.Actions[0].Arguments -match '-EncodedCommand ([A-Za-z0-9+/=]+)$') {
-        $pattern = '-EncodedCommand ' + [regex]::Escape($Matches[1]) + '$'
+    $previous = if ($existing) {
+        if ($existing.Actions[0].Arguments -match '-EncodedCommand ([A-Za-z0-9+/=]+)$') {
+            Get-PreviousActionId $Matches[1]
+        } else { $existing.Actions[0].Id }
     }
-    if ($pattern -or $saved) {
+    if ($saved -or $previous -like 'previous-*') {
         # Snapshot before stopping: older tasks directly started PowerShell,
         # whose runner child loses its identifiable parent when the task stops.
         $observed = @(Get-CimInstance Win32_Process)
@@ -44,7 +82,8 @@ if ($existing -or $saved) {
             if ($saved -contains "$($_.ProcessId):$($_.CreationDate.Ticks)") {
                 return (Invoke-CimMethod -InputObject $_ -MethodName GetOwnerSid).Sid -eq $sid
             }
-            $pattern -and $_.CommandLine -and $_.CommandLine -match $pattern -and
+            $previous -and $_.CommandLine -and $_.CommandLine -match '-EncodedCommand ([A-Za-z0-9+/=]+)$' -and
+            (Get-PreviousActionId $Matches[1]) -eq $previous -and
                 (Invoke-CimMethod -InputObject $_ -MethodName GetOwnerSid -ErrorAction SilentlyContinue).Sid -eq $sid
         })
     }
@@ -114,18 +153,14 @@ if ($existing -or $saved) {
     if (Test-Path -LiteralPath $retry) { Remove-Item -LiteralPath $retry }
 }
 } finally { foreach ($target in $handles.Values) { $target.Dispose() } }
-if (-not $encoded) {
+if ($mode -eq 'remove') {
     if ($existing) { Unregister-ScheduledTask -TaskName $name -Confirm:$false }
     return
 }
-$shell = Join-Path $PSHOME 'powershell.exe'
-$conhost = Join-Path $env:windir 'System32\conhost.exe'
-$action = New-ScheduledTaskAction -Execute $conhost -Argument "--headless `"$shell`" -NoProfile -NonInteractive -EncodedCommand $encoded"
-$trigger = New-ScheduledTaskTrigger -AtLogOn -User $sid
-# A console that exits at sign-in leaves the task completed, which RestartCount
-# never retries. Repeating the trigger starts it again; IgnoreNew skips a running one.
-$trigger.Repetition = (New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Minutes 5)).Repetition
+$action = New-RunnerAction $port
 $principal = New-ScheduledTaskPrincipal -UserId $sid -LogonType Interactive -RunLevel Limited
 $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable
 Register-ScheduledTask -TaskName $name -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null
+$stop = Join-Path $root ('runner\stopped-' + $port)
+if (Test-Path -LiteralPath $stop) { Remove-Item -LiteralPath $stop }
 Start-ScheduledTask -TaskName $name

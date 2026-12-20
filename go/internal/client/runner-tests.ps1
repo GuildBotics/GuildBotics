@@ -1,5 +1,7 @@
-# Execute the real installer and decoded supervisor without registering tasks.
+# Execute the real installer and migration without registering tasks.
 $ErrorActionPreference = 'Stop'
+Import-Module Microsoft.PowerShell.Management, Microsoft.PowerShell.Utility
+$PSModuleAutoLoadingPreference = 'None'
 $env:LOCALAPPDATA = Split-Path -Parent $env:RUNNER_TEST_INSTALLER
 $global:sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 $global:registered = $null
@@ -7,12 +9,12 @@ $global:killed = @()
 $global:processes = @()
 $global:spawned = $false
 $global:stops = 0
-function Assert($condition) { if (-not $condition) { throw 'runner contract failed' } }
+function Assert($condition) { if (-not $condition) { throw $MyInvocation.Line } }
 function New-TestProcess($id, $parent, $command, $created, $owner) {
     [pscustomobject]@{ ProcessId=$id; ParentProcessId=$parent; CommandLine=$command; CreationDate=$created; Owner=$owner }
 }
 function Get-ScheduledTask {
-    param($TaskName, $ErrorAction)
+    param($TaskName, $TaskPath, $ErrorAction)
     $global:existing
 }
 function Get-CimInstance {
@@ -43,8 +45,10 @@ function Unregister-ScheduledTask {
     $global:existing = $null
     Assert ($global:killed -contains 12)
 }
+function Disable-ScheduledTask { param($TaskName) $global:disabled=$TaskName }
 function Stop-ScheduledTask {
     param($TaskName)
+    Assert ($TaskName -eq $registration.TaskName)
     $global:stops++
     # A directly started legacy PowerShell disappears here. Its runner survives.
     $global:processes = @($global:processes | Where-Object { $_.ProcessId -ne 10 -and (-not $global:vanish -or $_.ProcessId -ne 12) })
@@ -80,10 +84,10 @@ function Get-Process {
     $target | Add-Member -MemberType ScriptMethod -Name Dispose -Value { }
     $target
 }
-function New-ScheduledTaskAction { param($Execute, $Argument) [pscustomobject]$PSBoundParameters }
+function New-ScheduledTaskAction { param($Execute, $Argument) [pscustomobject]$PSBoundParameters | Add-Member -PassThru Arguments $Argument | Add-Member -PassThru Id $null }
 function New-ScheduledTaskTrigger {
     param([switch]$AtLogOn, $User, [switch]$Once, $At, $RepetitionInterval)
-    [pscustomobject]$PSBoundParameters | Add-Member -PassThru Repetition ([pscustomobject]@{ Interval=$RepetitionInterval })
+    [pscustomobject]$PSBoundParameters | Add-Member -PassThru Delay $null | Add-Member -PassThru Repetition ([pscustomobject]@{ Interval=$RepetitionInterval })
 }
 function New-ScheduledTaskPrincipal { param($UserId, $LogonType, $RunLevel) [pscustomobject]$PSBoundParameters }
 function New-ScheduledTaskSettingsSet {
@@ -101,14 +105,15 @@ $global:existing = $null
 & $env:RUNNER_TEST_INSTALLER
 $registration = $global:registered
 Assert ($registration.TaskName -eq ('guildbotics-runner-' + $global:sid + '-7878'))
-Assert ($registration.Action.Execute.EndsWith('conhost.exe'))
-Assert ($registration.Action.Argument.StartsWith('--headless '))
+Assert ($registration.Action.Execute -eq $env:RUNNER_TEST_STUB)
+Assert ($registration.Action.Argument -eq ('7878 "' + $env:RUNNER_TEST_ROOT + '"'))
+Assert ($registration.Trigger.Delay -eq 'PT10S')
 Assert ($registration.Principal.RunLevel -eq 'Limited')
 Assert ($registration.Principal.LogonType -eq 'Interactive')
 Assert ($registration.Trigger.User -eq $global:sid)
 # A console that exits at sign-in leaves the task "completed", which
 # RestartCount never retries; the repeat starts it again (IgnoreNew).
-Assert ($registration.Trigger.AtLogOn -and $registration.Trigger.Repetition.Interval.TotalMinutes -eq 5)
+Assert ($registration.Trigger.AtLogOn -and $registration.Trigger.Repetition.Interval.TotalMinutes -eq 1)
 Assert ($registration.Settings.StartWhenAvailable)
 Assert ($registration.Settings.MultipleInstances -eq 'IgnoreNew')
 Assert ($registration.Settings.ExecutionTimeLimit.TotalSeconds -eq 0)
@@ -120,7 +125,7 @@ foreach ($mode in @('direct', 'console', 'middle-exits', 'exits-before-kill', 'r
     $global:race = $mode -eq 'exits-before-kill'
     $global:reuse = $mode -eq 'reused-parent'
     $global:unseen = $mode -eq 'unseen-parent'
-    $arguments = if ($legacy) { '-NoProfile -NonInteractive -EncodedCommand Zml4dHVyZQ==' } else { $registration.Action.Argument }
+    $arguments = if ($legacy) { '-NoProfile -NonInteractive -EncodedCommand Zml4dHVyZQ==' } else { '--headless powershell.exe -EncodedCommand Zml4dHVyZQ==' }
     $global:existing = [pscustomobject]@{ Actions=@([pscustomobject]@{ Arguments=$arguments }) }
     $earlier = (Get-Date).AddMinutes(-1)
     $global:processes = @(
@@ -143,10 +148,10 @@ foreach ($mode in @('direct', 'console', 'middle-exits', 'exits-before-kill', 'r
 # Failure to pin an owned process must abort before stopping the working task.
 $global:unseen = $false; $global:reuse = $false; $global:vanish = $false; $global:race = $false
 $global:denied = $true
-$global:existing = [pscustomobject]@{ Actions=@([pscustomobject]@{ Arguments=$registration.Action.Argument }) }
+$global:existing = [pscustomobject]@{ Actions=@([pscustomobject]@{ Arguments=$arguments }) }
 $earlier = (Get-Date).AddMinutes(-1)
 $global:processes = @(
-    (New-TestProcess 10 1 ('console ' + $registration.Action.Argument) $earlier $global:sid),
+    (New-TestProcess 10 1 ('console ' + $arguments) $earlier $global:sid),
     (New-TestProcess 12 10 'runner' $earlier $global:sid),
     (New-TestProcess 16 10 'job' $earlier $global:sid),
     (New-TestProcess 15 10 'another child' $earlier $global:sid))
@@ -160,14 +165,14 @@ Assert ($null -ne $global:existing)
 $global:killed = @()
 $global:registered = $null
 $refused = $false
-try { & $env:RUNNER_TEST_REMOVER } catch { $refused = $true }
+try { & $env:RUNNER_TEST_REMOVE } catch { $refused = $true }
 Assert $refused
 Assert ($global:stops -eq $before)
 Assert ($null -ne $global:existing)
 $global:denied = $false
 $task = $global:existing
 $tree = $global:processes
-& $env:RUNNER_TEST_REMOVER
+& $env:RUNNER_TEST_REMOVE
 Assert ($global:stops -eq ($before + 1))
 Assert ($global:killed -contains 12)
 Assert ($null -eq $global:existing -and $null -eq $global:registered)
@@ -180,7 +185,7 @@ $global:spawned = $false
 $global:processes += New-TestProcess 17 10 'future' (Get-Date).AddMinutes(1) $global:sid
 $global:killDenied = $true
 $refused = $false
-try { & $env:RUNNER_TEST_REMOVER } catch { $refused = $true }
+try { & $env:RUNNER_TEST_REMOVE } catch { $refused = $true }
 Assert $refused
 Assert ($global:stops -eq ($before + 2))
 Assert ($null -ne $global:existing)
@@ -190,7 +195,7 @@ $global:killDenied = $false
 ($global:processes | Where-Object ProcessId -eq 15).Owner = 'other-sid'
 $global:processes = @($global:processes | Where-Object ProcessId -ne 16)
 $global:processes += New-TestProcess 16 1 'reused' (Get-Date).AddSeconds(-1) $global:sid
-& $env:RUNNER_TEST_REMOVER
+& $env:RUNNER_TEST_REMOVE
 Assert ($global:killed -contains 12)
 Assert ($global:killed -notcontains 17)
 Assert ($global:killed -notcontains 16 -and $global:killed -notcontains 15)
@@ -203,17 +208,60 @@ $global:killed = @()
 & $env:RUNNER_TEST_INSTALLER
 Assert ($global:killed.Count -eq 0)
 
-$encoded = [regex]::Match($registration.Action.Argument, '-EncodedCommand (\S+)$').Groups[1].Value
-$loop = [Text.Encoding]::Unicode.GetString([Convert]::FromBase64String($encoded))
-$global:iterations = 0
-function Start-Sleep {
-    param($Seconds)
-    Assert ($Seconds -eq 15)
-    $global:iterations++
-    # First exit is 0, second is 19, third is a spawn error. All retry.
-    if ($global:iterations -eq 2) { Remove-Item -LiteralPath $env:RUNNER_TEST_STUB }
-    if ($global:iterations -eq 3) { throw 'end-loop' }
+# In-place migration must not restart an active worker or enroll a missing role.
+$global:changes = 0
+function Set-ScheduledTask {
+    param($TaskName, $Action, $Trigger, $TaskPath)
+    Assert ($TaskName -eq $registration.TaskName)
+    Assert ($Action.Execute -eq $env:RUNNER_TEST_STUB)
+    Assert ($Action.Arguments -eq $registration.Action.Argument)
+    Assert ($Trigger.Delay -eq 'PT10S')
+    Assert ($Trigger.Repetition.Interval.TotalMinutes -eq 1)
+    if ($global:failRefresh) { throw 'injected task failure' }
+    $global:changes++
+    $global:existing.Actions = @($Action)
+    $global:existing.Triggers = @([pscustomobject]@{ Delay='PT10S'; Repetition=[pscustomobject]@{ Interval='PT1M' } })
 }
-try { & ([scriptblock]::Create($loop)); throw 'supervisor ended' }
-catch { Assert ($_.Exception.Message -eq 'end-loop') }
-Assert ($global:iterations -eq 3)
+$before = $global:stops
+$global:existing = $null
+& $env:RUNNER_TEST_REFRESH
+Assert ($global:changes -eq 0)
+$old = "`$env:GUILDBOTICS_SERVER_PORT='7878'; `$env:GUILDBOTICS_HOME='" + $env:RUNNER_TEST_ROOT.Replace("'", "''") + "';"
+$oldAction = '--headless powershell.exe -EncodedCommand ' + [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($old))
+$global:existing = [pscustomobject]@{ TaskName=$registration.TaskName; Actions=@([pscustomobject]@{ Arguments=$oldAction }); Triggers=@() }
+$global:failRefresh=$true
+try { & $env:RUNNER_TEST_REFRESH; throw 'lost failure' }
+catch { Assert ($_.Exception.Message -eq 'injected task failure') }
+Assert ($global:existing.Actions[0].Arguments -ceq $oldAction)
+$global:failRefresh=$false
+& $env:RUNNER_TEST_REFRESH
+& $env:RUNNER_TEST_REFRESH
+Assert ($global:changes -eq 1)
+Assert ($global:stops -eq $before)
+
+function Unregister-ScheduledTask { param($TaskName,[switch]$Confirm) Assert ($global:disabled -eq $TaskName); $global:existing=$null }
+$global:processes = @(
+    (New-TestProcess 10 1 ('console ' + $oldAction) $earlier $global:sid),
+    (New-TestProcess 12 10 'runner' $earlier $global:sid))
+$global:killed = @()
+$global:spawned = $true
+& $env:RUNNER_TEST_REMOVE
+Assert ($global:killed -contains 12)
+Assert ($global:stops -eq ($before + 1))
+Assert ($null -eq $global:existing)
+
+# Direct actions have no legacy process fingerprint. Rejoin and leave both
+# stop the task, and only leave disables and unregisters it.
+foreach ($operation in @($env:RUNNER_TEST_INSTALLER, $env:RUNNER_TEST_REMOVE)) {
+    $global:existing = [pscustomobject]@{ TaskName=$registration.TaskName; Actions=@($registration.Action) }
+    $global:disabled = $null
+    $global:registered = $null
+    $before = $global:stops
+    & $operation
+    Assert ($global:stops -eq ($before + 1))
+    if ($operation -eq $env:RUNNER_TEST_REMOVE) {
+        Assert ($null -eq $global:existing -and $null -eq $global:registered)
+    } else {
+        Assert ($null -eq $global:disabled -and $null -ne $global:registered)
+    }
+}

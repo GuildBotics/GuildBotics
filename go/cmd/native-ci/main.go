@@ -221,7 +221,7 @@ func listArgs(target string) []string {
 	case "darwin":
 		return []string{"list", "-json", "./go/...", "."}
 	case "windows":
-		return []string{"list", "-deps", "-json", "./go/cmd/guildbotics-client"}
+		return []string{"list", "-deps", "-json", "./go/cmd/guildbotics-client", "./go/cmd/runner-supervisor"}
 	default:
 		panic(target)
 	}

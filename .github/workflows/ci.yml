@@ -35,7 +35,7 @@ jobs:
           forward=false
           while IFS= read -r path; do
             case "$path" in
-              .github/workflows/ci.yml | go/* | *.go | go.mod | go.sum | guildbotics/templates/* | skills/guildbotics/SKILL.md | hub-update.json | records/golden/* | scripts/go-build.sh) go=true ;;
+              .github/workflows/ci.yml | go/* | *.go | go.mod | go.sum | guildbotics/templates/* | skills/guildbotics/SKILL.md | hub-update.json | records/golden/* | scripts/go-build.sh | scripts/hub-forward.ps1) go=true ;;
             esac
             case "$path" in
               .github/workflows/ci.yml | scripts/hub-forward.ps1 | tests/scripts/test_hub_forward_windows.py) forward=true ;;
@@ -97,5 +97,7 @@ jobs:
           export USERPROFILE="$(cygpath -w "$scratch/home")" GUILDBOTICS_HOME="$(cygpath -w "$scratch/home/.guildbotics")" CODEX_HOME="$(cygpath -w "$scratch/home/.codex")"
           ./guildbotics.exe version
           ./guildbotics.exe --help
+          ./guildbotics.exe install --skip-cleanup
+          test -f "$scratch/home/.guildbotics/bin/guildbotics-runner.exe"
           ./guildbotics.exe install
           test -f "$scratch/home/.agents/skills/guildbotics/SKILL.md"

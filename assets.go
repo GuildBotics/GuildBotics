@@ -13,6 +13,6 @@ import "embed"
 //go:embed go/internal/member/baseline-policy.txt
 //go:embed guildbotics/templates/environment/cli_provision.json
 //go:embed hub-update.json
-//go:embed go/internal/client/runner-loop.ps1 go/internal/client/runner-service.ps1
+//go:embed go/internal/client/runner-service.ps1 scripts/hub-forward.ps1
 //go:embed go/internal/base/language_aliases.json
 var Assets embed.FS

@@ -1,4 +1,4 @@
-"""Run Windows PowerShell 5.1 with ScheduledTask cmdlets replaced by doubles."""
+"""Run PowerShell with ScheduledTask cmdlets replaced by doubles."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ LISTENING_PORT = 12345
 PROFILE = "profile space ' 東京"
 LOCAL_APP_DATA = "local space 東京"
 RESTART_SECONDS = 60
-REPEAT_MINUTES = 5
+REPEAT_MINUTES = 1
 ITERATIONS = 2
 pytestmark = [
     pytest.mark.windows,
@@ -23,13 +23,15 @@ pytestmark = [
 SCRIPT = Path(__file__).resolve().parents[2] / "scripts/hub-forward.ps1"
 HARNESS = r"""
 $ErrorActionPreference = 'Stop'
+Import-Module Microsoft.PowerShell.Management, Microsoft.PowerShell.Utility
+$PSModuleAutoLoadingPreference = 'None'
 $global:HFexists = $false
 $global:HFcalls = @()
 function Get-ScheduledTask {
-    param($TaskName, $ErrorAction)
+    param($TaskName, $TaskPath, $ErrorAction)
     if ($global:HFexists) {
-        $action = [pscustomobject]@{ Arguments=$global:HFregistration.Action.Argument }
-        [pscustomobject]@{ TaskName=$TaskName; State='Running'; Actions=@($action) }
+        $action = [pscustomobject]@{ Arguments=$global:HFregistration.Action.Argument; Execute=$global:HFregistration.Action.Execute; Id=$global:HFregistration.Action.Id }
+        [pscustomobject]@{ TaskName=$TaskName; State='Running'; Actions=@($action); Triggers=@($global:HFregistration.Trigger) }
     }
 }
 function New-HFProcess($id, $parent, $command, $created) {
@@ -80,11 +82,11 @@ function Unregister-ScheduledTask {
 }
 function New-ScheduledTaskAction {
     param($Execute, $Argument)
-    [pscustomobject]$PSBoundParameters
+    [pscustomobject]$PSBoundParameters | Add-Member -PassThru Arguments $Argument | Add-Member -PassThru Id $null
 }
 function New-ScheduledTaskTrigger {
     param([switch]$AtLogOn, $User, [switch]$Once, $At, $RepetitionInterval)
-    [pscustomobject]$PSBoundParameters | Add-Member -PassThru Repetition ([pscustomobject]@{Interval=$RepetitionInterval})
+    [pscustomobject]$PSBoundParameters | Add-Member -PassThru Delay $null | Add-Member -PassThru Repetition ([pscustomobject]@{Interval=$RepetitionInterval})
 }
 function New-ScheduledTaskPrincipal { param($UserId, $LogonType, $RunLevel) [pscustomobject]$PSBoundParameters }
 function New-ScheduledTaskSettingsSet {
@@ -97,6 +99,14 @@ function Register-ScheduledTask {
     $global:HFregistration = [pscustomobject]$PSBoundParameters
     $global:HFexists = $true; $global:HFcalls += 'register'
     Reset-HFProcesses
+}
+function Set-ScheduledTask {
+    param($TaskName, $TaskPath, $Action, $Trigger)
+    if ($TaskName -ne $global:HFregistration.TaskName) { throw 'wrong task' }
+    $global:HFregistration.Action = $Action
+    $Trigger.Repetition.Interval = "PT1M"
+    $global:HFregistration.Trigger = $Trigger
+    $global:HFcalls += 'refresh'
 }
 function Start-ScheduledTask { param($TaskName) $global:HFcalls += 'start' }
 function Get-ScheduledTaskInfo { param($TaskName) $global:HFcalls += 'status'; [pscustomobject]@{LastTaskResult=0} }
@@ -142,15 +152,18 @@ public class Client {
 }
 function Get-Command { param($Name, $CommandType) [pscustomobject]@{Source=$env:HF_SSH} }
 function Start-Sleep {
-    param($Seconds)
-    if ($Seconds -ne 15) { throw 'wrong restart interval' }
+    param($Milliseconds)
+    $base = [Math]::Min(60000.0, 1000 * [Math]::Pow(2, $global:HFiterations))
+    if ($Milliseconds -lt $base * 0.8 -or $Milliseconds -gt [Math]::Min(60000.0, $base * 1.2)) {
+        throw "wrong restart interval: $Milliseconds"
+    }
     $global:HFiterations++
     if ($global:HFiterations -eq 2) { throw 'end-loop' }
 }
 """
 
 
-def run_powershell(tmp_path, body):
+def run_powershell(tmp_path, body, *, shell="powershell.exe"):
     harness = tmp_path / "harness.ps1"
     harness.write_text(HARNESS + body, encoding="utf-8-sig")
     stub = tmp_path / "ssh space ' 東京.ps1"
@@ -173,7 +186,7 @@ if ($args.Count -gt 0 -and $args[-1] -eq 'leave') { exit 255 }
     )
     result = subprocess.run(
         [
-            "powershell.exe",
+            shell,
             "-NoProfile",
             "-NonInteractive",
             "-ExecutionPolicy",
@@ -197,6 +210,68 @@ if ($args.Count -gt 0 -and $args[-1] -eq 'leave') { exit 255 }
     )
     assert result.returncode == 0, result.stderr.decode(errors="replace")
     return json.loads((tmp_path / "result.json").read_text(encoding="utf-8-sig"))
+
+
+def test_refresh_from_pwsh_keeps_windows_powershell(tmp_path):
+    run_powershell(
+        tmp_path,
+        r"""
+& $env:HF_SCRIPT -Action join -Hub hub -Port 12345 | Out-Null
+$global:HFregistration | ConvertTo-Json -Depth 10 | Set-Content -Encoding UTF8 (Join-Path $PSScriptRoot 'result.json')
+""",
+    )
+    result = run_powershell(
+        tmp_path,
+        r"""
+$global:HFexists = $true
+$global:HFregistration = Get-Content (Join-Path $PSScriptRoot 'result.json') -Raw | ConvertFrom-Json
+$global:HFregistration.Trigger.Delay = $null
+& $env:HF_SCRIPT -Action refresh
+@{calls=$global:HFcalls; args=$global:HFregistration.Action.Argument} |
+    ConvertTo-Json | Set-Content -Encoding UTF8 (Join-Path $PSScriptRoot 'result.json')
+""",
+        shell="pwsh.exe",
+    )
+    assert result["calls"] == ["refresh"]
+    shell = Path(result["args"].split('"')[1])
+    system = Path(os.environ["SYSTEMROOT"]) / "System32"
+    assert shell == system / r"WindowsPowerShell\v1.0\powershell.exe"
+    assert shell.is_file()
+
+
+def test_refresh_only_replaces_an_existing_definition(tmp_path):
+    result = run_powershell(
+        tmp_path,
+        r"""
+& $env:HF_SCRIPT -Action refresh
+if ($global:HFcalls) { throw 'unexpected role' }
+& $env:HF_SCRIPT -Action join -Hub hub -Port 12345 | Out-Null
+$expected = Get-Loop
+$old = $expected.Replace('$delay = 1000', '$delay = 15000')
+$global:HFregistration.Action.Argument = '-EncodedCommand ' + [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($old))
+Reset-HFProcesses
+$originalProfile = $env:USERPROFILE
+$env:USERPROFILE = Join-Path $originalProfile 'unrelated'
+New-Item -ItemType Directory (Join-Path $env:USERPROFILE '.hub-forward') -Force | Out-Null
+Copy-Item (Join-Path $originalProfile '.hub-forward/connection.json') (Join-Path $env:USERPROFILE '.hub-forward')
+try { & $env:HF_SCRIPT -Action refresh; throw 'accepted a different profile' }
+catch [IO.InvalidDataException] { }
+$env:USERPROFILE = $originalProfile
+$global:HFregistration.Trigger.Delay = $null
+$global:HFcalls = @()
+& $env:HF_SCRIPT -Action refresh
+& $env:HF_SCRIPT -Action refresh
+$updated = @{calls=$global:HFcalls; same=((Get-Loop) -ceq $expected); trigger=$global:HFregistration.Trigger}
+& $env:HF_SCRIPT -Action leave
+if ($global:HFcalls -notcontains 'kill 103') { throw 'orphaned SSH' }
+$updated |
+    ConvertTo-Json -Depth 10 | Set-Content -Encoding UTF8 (Join-Path $PSScriptRoot 'result.json')
+""",
+    )
+    assert result["calls"] == ["refresh"]
+    assert result["same"]
+    assert result["trigger"]["Delay"] == "PT10S"
+    assert not (tmp_path / "ssh.jsonl").exists()
 
 
 def test_install_update_status_remove_and_retry(tmp_path):
@@ -232,6 +307,7 @@ $freshStatus = & $env:HF_SCRIPT -Action status
     assert argument.startswith('--headless "')
     assert 'powershell.exe" -NoProfile -NonInteractive -EncodedCommand ' in argument
     assert "-File" not in argument
+    assert initial["Trigger"]["Delay"] == "PT10S"
     assert initial["Trigger"]["AtLogOn"]["IsPresent"]
     # A console that exits at sign-in leaves the task "completed", which
     # RestartCount never retries; the repeat starts it again (IgnoreNew).
@@ -441,3 +517,30 @@ try { & $env:HF_SCRIPT -Action join -Hub studio } catch { $message = $_.Exceptio
     )
     assert "Approval expired or refused" in result["message"]
     assert not result["registered"]
+
+
+def test_retry_bounds_reset_and_failed_spawn(tmp_path):
+    result = run_powershell(
+        tmp_path,
+        r"""
+& $env:HF_SCRIPT -Action join -Hub hub -Port 12345 | Out-Null
+$global:waits = @()
+function Get-Random {
+    param($Minimum, $Maximum)
+    if ($global:waits.Count -eq 7) { return $Minimum }
+    return $Maximum - 1
+}
+function Start-Sleep {
+    param($Milliseconds)
+    $global:waits += $Milliseconds
+    if ($global:waits.Count -eq 10) { throw 'end-loop' }
+}
+# Trigger spawn failures without sleeping or touching a real SSH process.
+Remove-Item -LiteralPath $env:HF_SSH
+$source = (Get-Loop).Replace('[Diagnostics.Stopwatch]::StartNew()',
+    '([pscustomobject]@{Elapsed=[TimeSpan]::FromSeconds(60 * [int]($global:waits.Count -eq 8))} | Add-Member -PassThru ScriptMethod Stop {})')
+try { . ([scriptblock]::Create($source)) } catch { if ($_.Exception.Message -ne 'end-loop') { throw } }
+$global:waits | ConvertTo-Json | Set-Content -Encoding UTF8 (Join-Path $PSScriptRoot 'result.json')
+""",
+    )
+    assert result == [1200, 2400, 4800, 9600, 19200, 38400, 60000, 48000, 1200, 2400]

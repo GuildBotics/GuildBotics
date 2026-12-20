@@ -85,6 +85,12 @@ func Install(ctx context.Context, m Machine, stdin io.Reader, cleanup bool) erro
 		return err
 	}
 	if runtime.GOOS == "windows" {
+		// Automatic updates skip desktop cleanup but still refresh installed tasks.
+		if len(supervisorImage) != 0 {
+			if err := windowsTasks(ctx, m, root, 0, "refresh"); err != nil {
+				return err
+			}
+		}
 		if err := windowsPath(ctx, m, bin); err != nil {
 			return err
 		}
