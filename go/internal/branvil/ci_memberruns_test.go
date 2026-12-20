@@ -316,3 +316,34 @@ func TestQueuedJobUsesAnotherMachineDuringDiskPause(t *testing.T) {
 		t.Fatalf("peer claim: %v %v", answer, err)
 	}
 }
+
+func TestHubDiskSampleControlsCIAlternatives(t *testing.T) {
+	a, _ := ciServiceApp(t)
+	runnerMembers(t, a, HubRunnerName)
+	if err := a.ci.settings.SetCIEnabled(HubRunnerName, true); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	low := &ci.Disk{Total: 256 << 30, Used: 204 << 30, Available: 52 << 30, MeasuredAt: now.Add(-time.Second)}
+	high := &ci.Disk{Total: 512 << 30, Used: 432 << 30, Available: 80 << 30, MeasuredAt: now}
+	for _, tc := range []struct {
+		member, runner, want *ci.Disk
+		paused               bool
+	}{
+		{low, high, low, true}, {high, high, high, false}, {high, low, low, true},
+	} {
+		a.SetHubRunner(HubRunner{MemberDisk: func() *ci.Disk { return tc.member }})
+		report := testReport()
+		report.Machine = &ci.Machine{LogicalCPUs: 8, TotalMemoryMiB: 16384, Disk: tc.runner}
+		a.ReportRunner(HubRunnerName, "", report)
+		view := must[*RunnerDiagnostics](t)(a.RunnerDiagnostics(nil))
+		row := view.Runners[0]
+		if row.DiskPaused != tc.paused || row.Machine.Disk == nil || *row.Machine.Disk != *tc.want {
+			t.Fatalf("member %v, CI %v: got %+v, paused %v", tc.member, tc.runner, row.Machine.Disk, row.DiskPaused)
+		}
+		alternatives := must[[]ClaimRunner](t)(read(a.Store, func(r *store.Reader) ([]ClaimRunner, error) { return a.onlineAlternatives(r, "peer") }))
+		if (len(alternatives) == 0) != tc.paused {
+			t.Fatalf("paused %v, alternatives %v", tc.paused, alternatives)
+		}
+	}
+}

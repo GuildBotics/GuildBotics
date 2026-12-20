@@ -161,7 +161,18 @@ describe("machine status", () => {
       "POST /api/v1/admin/ci/runners/hub-runner/capacity": json(200, capacity(2, 4)),
       "POST /api/v1/admin/ci/runners/runner-windows/capacity": json(200, capacity(18, 16)),
       "PUT /api/v1/admin/ci/runners/hub-runner/member-runs": () => {
-        current = [{ ...hub, member_runs_enabled: false }, remote];
+        current = [
+          { ...hub, member_runs_enabled: false },
+          {
+            ...remote,
+            disk_paused: true,
+            member_runs_enabled: false,
+            machine: {
+              ...remote.machine!,
+              disk: { ...remote.machine!.disk!, used: 1996 * 2 ** 30, available: 52 * 2 ** 30 },
+            },
+          },
+        ];
         return json(200, ci(current));
       },
       ["GET " + prefix + "/team"]: json(200, {
@@ -256,6 +267,14 @@ describe("machine status", () => {
     await userEvent.click(within(linux).getByRole("switch", { name: "Member runs on Linux 2" }));
     // Aiko's run placed there still finishes.
     await within(linux).findByText("Draining · 1 / 1");
+    const cells = within(windows).getAllByRole("cell");
+    const ciCell = within(cells[2]);
+    ciCell.getByText("Low disk space, new runs paused");
+    ciCell.getByText("3 / 3 running");
+    ciCell.getByRole("link", { name: "acme/demo test dce0600" });
+    ciCell.getByText("2 more");
+    within(cells[3]).getByText("Off · up to 1");
+    expect(within(cells[3]).queryByText("Low disk space, new runs paused")).toBeNull();
     expect(requests.find((r) => r.method === "PUT")?.body).toEqual({ enabled: false });
   });
 });

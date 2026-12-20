@@ -12,7 +12,6 @@ import (
 	"guildbotics/go/internal/branvil/cifile"
 	"guildbotics/go/internal/branvil/store"
 	"guildbotics/go/internal/runner/ci"
-	"guildbotics/go/internal/runner/host"
 )
 
 // The CI service's runners: their presence (on the monotonic clock), their
@@ -706,6 +705,17 @@ func validDisk(d *ci.Disk, now time.Time) bool {
 	return d != nil && d.Total > 0 && d.Used <= d.Total && d.Available <= d.Total-d.Used && now.Sub(d.MeasuredAt) <= ramReportMaxAge && d.MeasuredAt.Sub(now) <= ramReportMaxAge
 }
 
+// The Hub runs member VMs and CI in separate homes. Keep the more
+// constrained sample together with its own size and timestamp.
+func (h HubRunner) disk(reported *ci.Disk, now time.Time) *ci.Disk {
+	if h.MemberDisk != nil {
+		if d := h.MemberDisk(); validDisk(d, now) && (!validDisk(reported, now) || d.Available < reported.Available) {
+			return d
+		}
+	}
+	return reported
+}
+
 // A missing sample neither starts a pause nor proves recovery.
 func diskPaused(previous bool, m *ci.Machine, now time.Time) bool {
 	if m == nil || !validDisk(m.Disk, now) {
@@ -725,11 +735,9 @@ func (a *App) ReportRunner(name, displayName string, report ci.RunnerReport) (ti
 	seen, lastSeenAt, key := time.Now(), now(), fold(name)
 	previous := s.runners[key]
 	if key == HubRunnerName && report.Machine != nil {
-		if d := host.SampleDisk(s.hub.MemberHome); d != nil && (!validDisk(report.Machine.Disk, seen) || d.Available < report.Machine.Disk.Available) {
-			m := *report.Machine
-			m.Disk = d
-			report.Machine = &m
-		}
+		m := *report.Machine
+		m.Disk = s.hub.disk(m.Disk, seen)
+		report.Machine = &m
 	}
 	log := s.log
 	// Account for a timeout that happened between sweeps before replacing

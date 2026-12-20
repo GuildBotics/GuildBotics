@@ -255,9 +255,7 @@ func (a *App) memberRunCapacity(r *store.Reader, pollingHub bool) (*MemberRunCap
 		if seen := reports[HubRunnerName].report.Machine; seen != nil {
 			m.Disk = seen.Disk
 		}
-		if d := runnerhost.SampleDisk(a.hubRunner().MemberHome); d != nil && (m.Disk == nil || d.Available < m.Disk.Available) {
-			m.Disk = d
-		}
+		m.Disk = a.hubRunner().disk(m.Disk, time.Now())
 		a.ci.mu.Lock()
 		a.ci.hubPaused = diskPaused(a.ci.hubPaused, m, time.Now())
 		capacity.HubDiskPaused = a.ci.hubPaused

@@ -970,6 +970,7 @@ func TestWorkLeavesABusyReadyRunnerAfterTwoMinutesAndAQuietOneAfterTen(t *testin
 func TestDiskPausePlacement(t *testing.T) {
 	h := opened(t)
 	limits := defaultLimits()
+	limits.MaxMemberRuns = 1
 	r := report(limits)
 	c := capacity(limits, true, remoteRunner{"other", r, ci.Usage{}})
 	c.HubDiskPaused = true
@@ -983,9 +984,14 @@ func TestDiskPausePlacement(t *testing.T) {
 	if a, ok := received(wait); !ok || a.Placement.Runner() != "other" {
 		t.Fatalf("placement: %+v", a)
 	}
+	// With the remote slot occupied, overflow must not go to the paused Hub.
+	wait = h.Enqueue(work("second", "second"))
+	h.FillLocalCapacity(c)
+	if _, ok := received(wait); ok {
+		t.Fatal("overflow must wait while the Hub is paused")
+	}
 	c.Remote[0].DiskPaused = true
 	c.Remote[0].Ready = nil
-	wait = h.Enqueue(work("second", "second"))
 	h.FillLocalCapacity(c)
 	a, ok := received(wait)
 	refusal, isDisk := errors.AsType[diskRefusal](a.Err)

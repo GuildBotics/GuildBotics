@@ -592,30 +592,52 @@ func TestManualCommandWaitsForAnEnabledConnectedRunner(t *testing.T) {
 
 func TestManualDiskRefusalAndRecovery(t *testing.T) {
 	t.Parallel()
-	f, s, _ := memberRunFixture(t, nil)
-	remoteRunners(t, s)
-	runner := enrollStandIn(t, s, "fixture-runner")
-	for _, free := range []uint64{52, 64, 80} {
-		runner.claimWithDisk(&ci.Disk{Total: 256 << 30, Available: free << 30, MeasuredAt: time.Now()})
-		id := receiptID()
-		response := f.Call(t, "POST", runPath, map[string]any{"command": "repository/issue_inspect", "person": member, "request_id": id})
-		if response.Status != http.StatusOK {
-			t.Fatalf("request: %d", response.Status)
-		}
-		if free == 80 {
-			relay, _, _ := runner.connect(runner.claimMemberRun())
-			runner.finish(relay)
-			if answer := awaitReceipt(t, f, id); answer["status"] != float64(http.StatusOK) {
-				t.Fatalf("recovery: %v", answer)
+	for _, name := range []string{memberruns.HubRunner, "fixture-runner"} {
+		t.Run(name, func(t *testing.T) {
+			f, s, _ := memberRunFixture(t, nil)
+			var runner standIn
+			remote := name != memberruns.HubRunner
+			if remote {
+				remoteRunners(t, s)
+				runner = enrollStandIn(t, s, name)
+			} else {
+				settings := s.Service.App.CISettings()
+				limits := settings.Limits()
+				limits.MemberCPUs, limits.MemberMemoryMiB = 1, 64
+				if err := settings.SetLimits(name, limits); err != nil {
+					t.Fatal(err)
+				}
 			}
-			continue
-		}
-		result := fmt.Sprint(awaitReceipt(t, f, id))
-		for _, part := range []string{"fixture-runner", fmt.Sprintf("%d.00 GiB", free), "64 GiB", "80 GiB"} {
-			if !strings.Contains(result, part) {
-				t.Fatalf("expected %s in %s", part, result)
+			for _, free := range []uint64{52, 64, 80} {
+				disk := &ci.Disk{Total: 256 << 30, Available: free << 30, MeasuredAt: time.Now()}
+				if remote {
+					runner.claimWithDisk(disk)
+				} else {
+					s.Service.App.SetHubRunner(branvil.HubRunner{MemberDisk: func() *ci.Disk { return disk }})
+				}
+				id := receiptID()
+				response := f.Call(t, "POST", runPath, map[string]any{"command": "repository/issue_inspect", "person": member, "request_id": id})
+				if response.Status != http.StatusOK {
+					t.Fatalf("request: %d", response.Status)
+				}
+				if free == 80 {
+					if remote {
+						relay, _, _ := runner.connect(runner.claimMemberRun())
+						runner.finish(relay)
+					}
+					if answer := awaitReceipt(t, f, id); answer["status"] != float64(http.StatusOK) {
+						t.Fatalf("recovery: %v", answer)
+					}
+					continue
+				}
+				result := fmt.Sprint(awaitReceipt(t, f, id))
+				for _, part := range []string{name, fmt.Sprintf("%d.00 GiB", free), "64 GiB", "80 GiB"} {
+					if !strings.Contains(result, part) {
+						t.Fatalf("expected %s in %s", part, result)
+					}
+				}
 			}
-		}
+		})
 	}
 }
 

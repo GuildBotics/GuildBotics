@@ -65,7 +65,7 @@ type HubRunner struct {
 	Env []string
 	// DataDir is the Hub's default runner root. Execute isolates its SDK from the Hub's.
 	DataDir    string
-	MemberHome string
+	MemberDisk func() *ci.Disk
 	Execute    func(context.Context, RunnerOperation) (RunnerResult, error)
 }
 

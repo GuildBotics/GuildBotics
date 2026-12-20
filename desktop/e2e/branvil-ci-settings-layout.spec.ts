@@ -206,7 +206,9 @@ async function machineFixtures(page: Page, status = false) {
     "offline-runner": "Offline runner with a long display name for build and verification jobs",
     "old-runner": "Old build machine",
   };
+  const baseName = status ? "disk-status-base" : "studio-runner";
   if (status) {
+    await addRunner(page, baseName, "");
     await page.route("**/api/v1/members*", (route) =>
       route.fulfill({
         json: {
@@ -229,7 +231,9 @@ async function machineFixtures(page: Page, status = false) {
   await page.route("**/api/v1/admin/ci", async (route) => {
     const response = await route.fetch();
     const settings = await response.json();
-    const [base] = settings.runner.runners;
+    const base = settings.runner.runners.find(
+      (runner: { name: string }) => runner.name === baseName,
+    );
     await route.fulfill({
       response,
       json: {
