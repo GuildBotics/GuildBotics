@@ -3,8 +3,6 @@ package client
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
-	"encoding/binary"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -14,7 +12,6 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
-	"unicode/utf16"
 	"unicode/utf8"
 
 	"guildbotics/go/internal/base"
@@ -418,16 +415,6 @@ func stored(systemd bool, credentials string, keychain func() (string, bool, err
 
 // literal is text as a PowerShell single-quoted string.
 func literal(text string) string { return "'" + strings.ReplaceAll(text, "'", "''") + "'" }
-
-// encodeCommand is script as powershell -EncodedCommand takes it: base64
-// of UTF-16LE.
-func encodeCommand(script string) string {
-	var data []byte
-	for _, unit := range utf16.Encode([]rune(script)) {
-		data = binary.LittleEndian.AppendUint16(data, unit)
-	}
-	return base64.StdEncoding.EncodeToString(data)
-}
 
 func serviceScript(supervisor string, port int, root, mode string) string {
 	return fmt.Sprintf("& {\n%s\n} %s %s %d %s\n", asset("go/internal/client/runner-service.ps1"), literal(supervisor), literal(root), port, mode)
