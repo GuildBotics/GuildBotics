@@ -470,6 +470,25 @@ describe("TicketTimelinePage", () => {
     expect(requests()).toHaveLength(before);
   });
 
+  it("keeps the displayed day together until the next response arrives", async () => {
+    renderWithProviders(<TicketTimelinePage />, { router: "memory" });
+    const row = await screen.findByRole("link", { name: "#446 Other work" });
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    responses[route] = async () => {
+      await pending;
+      return json(200, { ...TIMELINE, tickets: [] });
+    };
+    fireEvent.click(screen.getByRole("button", { name: "前の期間" }));
+    expect(row).toBeInTheDocument();
+    expect(screen.getByLabelText("日付")).toHaveValue("2026-07-01");
+    finish();
+    await screen.findByDisplayValue("2026-06-30");
+    expect(row).not.toBeInTheDocument();
+  });
+
   it("refreshes the day that is still going on", async () => {
     vi.setSystemTime(new Date(2026, 6, 1, 15));
     renderWithProviders(<TicketTimelinePage />, { router: "memory" });

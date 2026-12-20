@@ -166,3 +166,36 @@ export async function expectBelowHeading(
     )
     .toBe("visible");
 }
+
+// Fit the closed list, so opening the row introduces a vertical scrollbar.
+export async function expectStableExpansion(button: Locator, landmarks: Locator) {
+  const page = button.page();
+  const viewport = page.viewportSize()!;
+  const workspace = page.locator(".workspace");
+  const card = workspace.locator(".mantine-Card-root").first();
+  const height = await card.evaluate((node) => Math.ceil(node.getBoundingClientRect().bottom) + 25);
+  await page.setViewportSize({ ...viewport, height });
+  const overflow = () => workspace.evaluate((node) => node.scrollHeight - node.clientHeight);
+  const positions = () =>
+    card
+      .or(button)
+      .or(landmarks)
+      .evaluateAll((nodes) =>
+        nodes.map((node) => {
+          const { x, y, width } = node.getBoundingClientRect();
+          return [x, y, width];
+        }),
+      );
+  expect(await overflow()).toBe(0);
+  const closed = await positions();
+  await button.click();
+  expect(await overflow()).toBeGreaterThan(0);
+  expect(await positions()).toEqual(closed);
+  await workspace.evaluate((node) => {
+    node.scrollTop = node.scrollHeight;
+  });
+  await button.press("Enter");
+  expect(await overflow()).toBe(0);
+  expect(await positions()).toEqual(closed);
+  await page.setViewportSize(viewport);
+}

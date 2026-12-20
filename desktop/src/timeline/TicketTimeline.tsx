@@ -106,14 +106,22 @@ export function TicketTimelinePage() {
   };
   const timeline = useQuery({
     queryKey: ["ticket-timeline", paramsForTimeline],
-    queryFn: () => getTicketTimeline(paramsForTimeline),
+    queryFn: async () => ({
+      data: await getTicketTimeline(paramsForTimeline),
+      range,
+      focused,
+      now: Date.now(),
+    }),
+    // Keep the date, scale and expanded rows together while changing days.
+    placeholderData: (previous) => (!focused && !previous?.focused ? previous : undefined),
     // A past span no longer changes; only one that reaches now keeps up.
     refetchInterval: () => (range.end.getTime() > Date.now() ? 30000 : false),
   });
   const locale = i18n.resolvedLanguage === "ja" ? "ja-JP" : "en-US";
-  const span = { start: range.start.getTime(), end: range.end.getTime() };
-  const ticket = focused ? timeline.data?.tickets.find((item) => item.url === focus) : undefined;
-  const work = ticket && workSpan(ticket, timeline.dataUpdatedAt);
+  const { data, range: shown = range, now = 0 } = timeline.data ?? {};
+  const span = { start: shown.start.getTime(), end: shown.end.getTime() };
+  const ticket = focused ? data?.tickets.find((item) => item.url === focus) : undefined;
+  const work = ticket && workSpan(ticket, now);
   return (
     <Stack className="timeline-page" gap="lg">
       <Header
@@ -139,23 +147,23 @@ export function TicketTimelinePage() {
           ) : (
             <div className="timeline-header">
               <DateNav
-                label={day.toLocaleDateString(locale, {
+                label={shown.start.toLocaleDateString(locale, {
                   year: "numeric",
                   month: "short",
                   day: "numeric",
                   weekday: "short",
                 })}
-                value={day}
+                value={shown.start}
                 onShift={(direction) => setDay((current) => addDays(current, direction))}
                 onSelect={(next) => setDay(startOfLocalDay(next))}
               />
-              {timeline.data?.summary ? (
+              {data?.summary ? (
                 <dl className="timeline-summary">
                   {(
                     [
-                      ["moved", timeline.data.tickets.length],
-                      ["closed", timeline.data.summary.closed_tickets],
-                      ["merged", timeline.data.summary.merged_pulls],
+                      ["moved", data.tickets.length],
+                      ["closed", data.summary.closed_tickets],
+                      ["merged", data.summary.merged_pulls],
                     ] as const
                   ).map(([key, count]) => (
                     <div key={key}>
@@ -173,15 +181,15 @@ export function TicketTimelinePage() {
           )
         }
       />
-      <Card p="lg">
+      <Card p="lg" aria-busy={timeline.isPlaceholderData}>
         {timeline.error ? (
           <ErrorMessage error={timeline.error} />
-        ) : timeline.data ? (
+        ) : data ? (
           <TimelineChart
-            key={`${range.start.toISOString()}/${focus ?? ""}`}
-            data={timeline.data}
+            key={`${shown.start.toISOString()}/${focus ?? ""}`}
+            data={data}
             day={span}
-            now={timeline.dataUpdatedAt}
+            now={now}
             focus={focused ? focus : null}
           />
         ) : (

@@ -1,4 +1,5 @@
 import {
+  expectStableExpansion,
   layoutProblems,
   expectBelowHeading,
   expectDisclosure,
@@ -430,7 +431,10 @@ test("chooses the landing page using the viewed workspace's configuration", asyn
   ).toBeVisible();
 });
 
-const touchTest = test.extend({ hasTouch: true });
+const touchTest = test.extend({
+  hasTouch: true,
+  launchOptions: { ignoreDefaultArgs: ["--hide-scrollbars"] },
+});
 touchTest("shows concurrent member work and opens details", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const base = "/workspaces/acme/repos/demo";
@@ -946,7 +950,11 @@ touchTest("shows concurrent member work and opens details", async ({ page }) => 
   // Mira's content is shorter than the reserved height, so the reserve would show.
   const miraIdentity = mira.getByRole("button", { name: "Mira Chen" });
   const miraDetails = page.locator(`[id="${await miraIdentity.getAttribute("aria-controls")}"]`);
+  const control = sam.locator(".member-status-control").first();
+  const pauseLeft = left(await control.boundingBox());
+  await expectStableExpansion(miraIdentity, alex.getByRole("cell").or(mira.getByRole("cell")));
   await miraIdentity.press("Enter");
+  expect(left(await control.boundingBox())).toBe(pauseLeft);
   const contentBottom = await mira
     .getByRole("cell")
     .or(mira.getByRole("rowheader"))
