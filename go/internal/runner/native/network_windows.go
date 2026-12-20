@@ -5,6 +5,7 @@ package native
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -13,9 +14,9 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unsafe"
 
 	"github.com/Microsoft/hcsshim/hcn"
-	"github.com/google/uuid"
 	"golang.org/x/sys/windows"
 
 	"guildbotics/go/internal/base"
@@ -29,43 +30,95 @@ const networkName = "GuildBotics-WindowsCI"
 // server is assigned per endpoint and need not round-trip on the NAT.
 type privateNAT struct{ ID, DNS, Subnet string }
 
-// Inventory only reads the registration. The actual switch, filters and
-// data path are checked on demand before a networked job runs.
-func (w *windowsHost) CheckNetwork() error {
-	_, err := w.network()
-	return err
+func (systemAPI) networks(id string) ([]hcn.HostComputeNetwork, error) {
+	query := hcn.HostComputeQuery{SchemaVersion: hcn.SchemaVersion{Major: 2}, Flags: hcn.HostComputeQueryFlagsDetailed}
+	if id != "" {
+		query.Filter = fmt.Sprintf(`{"ID":"%s"}`, id)
+	}
+	return hcn.ListNetworksQuery(query)
 }
 
-func (w *windowsHost) network() (*hcn.HostComputeNetwork, error) {
-	data, err := os.ReadFile(filepath.Join(w.home, "network.json"))
+// hcsshim's Create always passes GUID_NULL. Reusing the registered ID
+// keeps the switch and WFP keys stable even across an interrupted repair.
+func (systemAPI) create(id string, settings hcn.HostComputeNetwork) (bool, error) {
+	raw, err := json.Marshal(settings)
+	if err != nil {
+		return false, err
+	}
+	data, err := windows.UTF16PtrFromString(string(raw))
+	if err != nil {
+		return false, err
+	}
+	dll := windows.NewLazySystemDLL("computenetwork.dll")
+	create := dll.NewProc("HcnCreateNetwork")
+	closeNetwork := dll.NewProc("HcnCloseNetwork")
+	key := guid(id)
+	var handle windows.Handle
+	var result *uint16
+	hr, _, _ := create.Call(uintptr(unsafe.Pointer(&key)), uintptr(unsafe.Pointer(data)), uintptr(unsafe.Pointer(&handle)), uintptr(unsafe.Pointer(&result)))
+	var detail string
+	if result != nil {
+		detail = windows.UTF16PtrToString(result)
+		windows.CoTaskMemFree(unsafe.Pointer(result))
+	}
+	if uint32(hr) != 0 || handle == 0 {
+		return false, fmt.Errorf("HcnCreateNetwork: %#x %.512s", uint32(hr), detail)
+	}
+	if hr, _, _ := closeNetwork.Call(uintptr(handle)); uint32(hr) != 0 {
+		return true, fmt.Errorf("HcnCloseNetwork: %#x", uint32(hr))
+	}
+	return true, nil
+}
+
+func (systemAPI) remove(id string) error {
+	return (&hcn.HostComputeNetwork{Id: id}).Delete()
+}
+
+type networkSurvey struct {
+	Names    []string
+	Switches []string
+	Prefixes []string
+}
+
+func (systemAPI) survey(ctx context.Context, home string) (networkSurvey, error) {
+	const query = `$switches = @(Get-VMSwitch)
+$nats = @(Get-NetNat)
+$routes = @(Get-NetRoute -AddressFamily IPv4 -IncludeAllCompartments | Where-Object DestinationPrefix -ne '0.0.0.0/0')
+[pscustomobject]@{
+    Names = @(($switches + $nats) | Select-Object -ExpandProperty Name)
+    Switches = @($switches | ForEach-Object { $_.Id.ToString() })
+    Prefixes = @($nats | Select-Object -ExpandProperty InternalIPInterfaceAddressPrefix) + @($routes | Select-Object -ExpandProperty DestinationPrefix)
+} | ConvertTo-Json -Compress`
+	var state networkSurvey
+	data, err := switchCommand(ctx, home, query)
+	if err == nil {
+		err = base.DecodeJSON(data, &state)
+	}
+	return state, err
+}
+
+func switchCommand(ctx context.Context, home, script string) ([]byte, error) {
+	system, err := windows.GetSystemDirectory()
 	if err != nil {
 		return nil, err
 	}
-	var registration privateNAT
-	if err := base.DecodeJSON(data, &registration); err != nil {
-		return nil, err
-	}
-	return registration.resolve(w.language)
-}
-
-func (s privateNAT) resolve(language string) (*hcn.HostComputeNetwork, error) {
-	id, err := uuid.Parse(s.ID)
-	if err != nil || id == uuid.Nil {
-		return nil, windows.ERROR_INVALID_DATA
-	}
-	nets, err := hcn.ListNetworksQuery(hcn.HostComputeQuery{SchemaVersion: hcn.SchemaVersion{Major: 2}, Flags: hcn.HostComputeQueryFlagsDetailed, Filter: fmt.Sprintf(`{"ID":"%s"}`, id.String())})
+	psdir := filepath.Join(system, "WindowsPowerShell", "v1.0")
+	const init = `[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
+$ErrorActionPreference='Stop'
+Import-Module ($PSHOME+'\Modules\Hyper-V\2.0.0.0\Hyper-V.psd1')
+`
+	check, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	env, err := switchEnvironment(system, psdir, home)
 	if err != nil {
 		return nil, err
 	}
-	if len(nets) != 1 {
-		return nil, windows.ERROR_NOT_FOUND
+	args := ps(init + script)
+	data, err := base.Command(check, filepath.Join(psdir, "powershell.exe"), args[1:], env, home).CombinedOutput()
+	if err != nil {
+		return nil, fmt.Errorf("%w: %.512s", err, data)
 	}
-	n := nets[0]
-	if n.Flags&isolateVSwitch == 0 || n.Type != hcn.NAT || n.Name != networkName || !strings.EqualFold(id.String(), n.Id) || !strings.EqualFold(n.Health.Extra.SwitchGuid, n.Id) || len(n.Ipams) != 1 || len(n.Ipams[0].Subnets) != 1 || n.Ipams[0].Subnets[0].IpAddressPrefix != s.Subnet {
-		return nil, fmt.Errorf("%s (HCN %s, switch %q, IPAM %d)", base.T(language, "cli.server.runner_windows_network"), n.Id, n.Health.Extra.SwitchGuid, len(n.Ipams))
-	}
-	n.Dns = hcn.Dns{ServerList: []string{s.DNS}}
-	return &n, nil
+	return data, nil
 }
 
 func switchEnvironment(system, psdir, home string) ([]string, error) {
@@ -81,45 +134,25 @@ func switchEnvironment(system, psdir, home string) ([]string, error) {
 
 // Interrogate the running switch, not just its saved extension policy.
 // Use only inbox modules, a fixed script and a validated GUID.
-func (w *windowsHost) guard(ctx context.Context, n *hcn.HostComputeNetwork, enable bool) error {
-	system, err := windows.GetSystemDirectory()
-	if err != nil {
-		return err
-	}
-	psdir := filepath.Join(system, "WindowsPowerShell", "v1.0")
-	const query = `[Console]::OutputEncoding=[Text.Encoding]::UTF8
-$ErrorActionPreference='Stop'
-Import-Module ($PSHOME+'\Modules\Hyper-V\2.0.0.0\Hyper-V.psd1')
-$s=Get-VMSwitch -Id '%s'
+func (systemAPI) guard(ctx context.Context, home, id string, policy switchPolicy) error {
+	const query = `$s=Get-VMSwitch -Id '%s'
 $id=[guid]'e7c3b2f0-f3c5-48df-af2b-10fed6d72e7a'
 $wfp=@($s | Get-VMSwitchExtension | Where-Object { [guid]$_.Id -eq $id })
 if ($wfp.Count -ne 1) { $s | Get-VMSwitchExtension | Select-Object Id,Enabled; exit 1 }
 if(%s -and -not $wfp[0].Enabled){ $wfp[0] | Enable-VMSwitchExtension }
 $enabled=@($s | Get-VMSwitchExtension | Where-Object { [guid]$_.Id -eq $id -and $_.Enabled })
 if ($enabled.Count -ne 1) { $wfp | Select-Object Id,Enabled; exit 1 }`
-	check, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
-	env, err := switchEnvironment(system, psdir, w.home)
-	if err != nil {
+	if _, err := switchCommand(ctx, home, fmt.Sprintf(query, id, fmt.Sprintf("$%t", policy.enableExtension))); err != nil {
 		return err
-	}
-	args := ps(fmt.Sprintf(query, n.Id, fmt.Sprintf("$%t", enable)))
-	if data, err := base.Command(check, filepath.Join(psdir, "powershell.exe"), args[1:], env, w.home).CombinedOutput(); err != nil {
-		err = fmt.Errorf("%w: %.512s", err, data)
-		return fmt.Errorf("%s: %w", base.T(w.language, "cli.server.runner_windows_network"), err)
 	}
 	blocked, err := blockedDestinations()
 	if err != nil {
 		return err
 	}
-	if err := guardSwitch(n.Id, blocked, enable); err != nil {
-		return err
-	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-
-	return nil
+	return guardSwitch(id, blocked, policy.rollbackFilters)
 }
 
 func (w *windowsHost) endpoint(ctx context.Context, name string) (*hcn.HostComputeEndpoint, error) {
@@ -127,7 +160,10 @@ func (w *windowsHost) endpoint(ctx context.Context, name string) (*hcn.HostCompu
 	if err != nil {
 		return nil, err
 	}
-	if err := w.guard(ctx, n, false); err != nil {
+	if err := w.isolate(ctx, n.Id, switchPolicy{}); err != nil {
+		return nil, w.blockNetwork(ctx, err)
+	}
+	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	ep, err := n.CreateEndpoint(&hcn.HostComputeEndpoint{Name: name, SchemaVersion: hcn.SchemaVersion{Major: 2}, Dns: n.Dns})
@@ -143,87 +179,6 @@ func (w *windowsHost) endpoint(ctx context.Context, name string) (*hcn.HostCompu
 		return nil, errors.Join(windows.ERROR_INVALID_DATA, ep.Delete())
 	}
 	return ep, nil
-}
-
-// PrepareNetwork creates a persistent, private NAT only on an explicit
-// installation request. Never edit a network that already exists.
-func PrepareNetwork(ctx context.Context, home, language, subnet, dns string) error {
-	return prepareNetwork(ctx, home, language, subnet, dns, hcn.None)
-}
-func prepareNetwork(ctx context.Context, home, language, subnet, dns string, flags hcn.NetworkFlags) error {
-	w := &windowsHost{home: home, language: language}
-	path := filepath.Join(home, "network.json")
-	if subnet == "" && dns == "" {
-		return nil
-	}
-	problem := errors.New(base.T(language, "cli.server.runner_windows_network"))
-	prefix, err := netip.ParsePrefix(subnet)
-	if err != nil || !prefix.Addr().Is4() || !prefix.Addr().IsPrivate() || prefix != prefix.Masked() || prefix.Bits() != 24 {
-		return fmt.Errorf("%w: subnet %s", problem, subnet)
-	}
-	resolver, err := netip.ParseAddr(dns)
-	if err != nil || !resolver.Is4() || !resolver.IsGlobalUnicast() || resolver.IsPrivate() {
-		return problem
-	}
-	if _, err := os.Lstat(path); err == nil {
-		return os.ErrExist
-	} else if !os.IsNotExist(err) {
-		return err
-	}
-	existing, err := hcn.ListNetworks()
-	if err != nil {
-		return err
-	}
-	for _, n := range existing {
-		if strings.EqualFold(n.Name, networkName) {
-			return fmt.Errorf("%w: %s", problem, networkName)
-		}
-		for _, ipam := range n.Ipams {
-			for _, s := range ipam.Subnets {
-				p, err := netip.ParsePrefix(s.IpAddressPrefix)
-				if err != nil || prefix.Overlaps(p) {
-					return fmt.Errorf("%w: HCN %s / %s", problem, prefix, p)
-				}
-			}
-		}
-	}
-	routes, err := localRoutes()
-	if err != nil {
-		return err
-	}
-	for _, route := range routes {
-		if prefix.Overlaps(route) {
-			return fmt.Errorf("%w: %s / %s", problem, prefix, route)
-		}
-	}
-	settings := hcn.HostComputeNetwork{
-		Name: networkName, Type: hcn.NAT, Flags: flags | isolateVSwitch, SchemaVersion: hcn.SchemaVersion{Major: 2},
-		Dns:   hcn.Dns{ServerList: []string{resolver.String()}},
-		Ipams: []hcn.Ipam{{Type: "Static", Subnets: []hcn.Subnet{{IpAddressPrefix: subnet, Routes: []hcn.Route{{NextHop: prefix.Addr().Next().String(), DestinationPrefix: "0.0.0.0/0"}}}}}},
-	}
-	created, err := settings.Create()
-	if err != nil {
-		return err
-	}
-	registration := privateNAT{created.Id, dns, subnet}
-	n, err := registration.resolve(language)
-	if err == nil {
-		if data, marshalErr := base.EncodeJSON(registration); marshalErr != nil {
-			err = marshalErr
-		} else {
-			err = base.AtomicWrite(path, data)
-			if err == nil {
-				err = w.guard(ctx, n, true)
-				if err != nil {
-					err = errors.Join(err, os.Remove(path))
-				}
-			}
-		}
-	}
-	if err != nil {
-		return errors.Join(err, created.Delete())
-	}
-	return nil
 }
 
 // Before any checkout or user command, test the actual data path. The

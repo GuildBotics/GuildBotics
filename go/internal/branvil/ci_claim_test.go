@@ -610,3 +610,31 @@ func TestInventoryFiltersClaimsAndMissingImagesExpire(t *testing.T) {
 		return nil
 	})
 }
+
+func TestWindowsQueueSeparatesNetworkPoliciesForTheSameImage(t *testing.T) {
+	t.Parallel()
+	ciStore(t, func(w *store.Writer) error {
+		for _, name := range []string{"online", "offline"} {
+			r := reg(name, name, "test")
+			r.Network = name == "online"
+			r.Pipeline.Jobs[0].OS = ci.Windows
+			if _, err := Register(w, r, 10, ciT0); err != nil {
+				return err
+			}
+		}
+		runner := claimRunner("windows", 8192)
+		runner.Images[0].OS = ci.Windows
+		for _, name := range []string{"offline", "online"} {
+			runner.Name = name
+			runner.Images[0].PublicNetwork = name == "online"
+			got, _, err := claimFor(w, runner, 60, ciT0)
+			if err != nil {
+				return err
+			}
+			if got == nil || got.Attempt.Network != runner.Images[0].PublicNetwork || got.Attempt.SHA != name {
+				return fmt.Errorf("%s runner claimed %+v", name, got)
+			}
+		}
+		return nil
+	})
+}

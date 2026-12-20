@@ -104,9 +104,12 @@ func TestRunnerReportsEachAvailableOS(t *testing.T) {
 	})
 	api := NewAPI("http://hub.test", "fixture", basetest.ServeInMemory(t, mux).Transport)
 	runner := NewRunner(api, dir, "")
-	for _, tc := range []struct{ linux, win bool }{{true, true}, {false, true}, {true, false}, {false, false}} {
+	for _, tc := range []struct{ linux, win, network bool }{{true, true, false}, {false, true, false}, {false, true, true}, {true, false, false}, {false, false, false}} {
 		linux.Ready.Store(tc.linux)
-		runtime.network = errors.New("test NAT unavailable")
+		runtime.network = nil
+		if !tc.network {
+			runtime.network = errors.New("test NAT unavailable")
+		}
 		runtime.check = nil
 		if !tc.win {
 			runtime.check = errors.New("HCS unavailable")
@@ -118,11 +121,14 @@ func TestRunnerReportsEachAvailableOS(t *testing.T) {
 		have := map[string]bool{}
 		for _, im := range report.Images {
 			have[im.OS] = true
+			if im.PublicNetwork != (im.OS == ci.Windows && tc.network) {
+				t.Fatalf("network readiness: %+v: %+v", tc, im)
+			}
 		}
 		if report.CanRun() != (tc.linux || tc.win) || report.MaxJobs != 3 || have[""] != tc.linux || have[ci.Windows] != tc.win {
 			t.Fatalf("%+v: %+v", tc, report)
 		}
-		if tc.win && (report.ExecutorDetail == nil || !strings.Contains(*report.ExecutorDetail, "test NAT unavailable")) {
+		if tc.win && !tc.network && (report.ExecutorDetail == nil || !strings.Contains(*report.ExecutorDetail, "test NAT unavailable")) {
 			t.Fatal(report)
 		}
 		if !tc.win && (report.ExecutorDetail == nil || !strings.Contains(*report.ExecutorDetail, "HCS unavailable")) {

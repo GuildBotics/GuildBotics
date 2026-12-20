@@ -14,6 +14,8 @@ type Image struct {
 	OS           string `json:"os,omitzero"`
 	Architecture string `json:"architecture"`
 	Digest       string `json:"digest"`
+	// PublicNetwork is advertised only by Windows hosts with verified isolation.
+	PublicNetwork bool `json:"public_network,omitzero"`
 }
 
 // Architecture is this machine's CPU architecture as images name it.
