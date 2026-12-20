@@ -35,6 +35,7 @@ func (b *Basis) UnmarshalText(text []byte) error {
 // AttemptResources are the observations from the three intervals of one
 // execution.
 type AttemptResources struct {
+	Spaces             *Workspaces    `json:"spaces,omitzero"`
 	Restore            PhaseResources `json:"restore"`
 	Commands           PhaseResources `json:"commands"`
 	Save               PhaseResources `json:"save"`
@@ -152,4 +153,16 @@ func (p *ReleasePoints) Finish() []string {
 		p.endLine()
 	}
 	return p.found
+}
+
+// Workspaces holds only filesystems actually measured by the job VM.
+type Workspaces struct {
+	Tmp  *SpaceUsage `json:"tmp,omitzero"`
+	Work *SpaceUsage `json:"work,omitzero"`
+	RAM  *SpaceUsage `json:"ram,omitzero"`
+}
+
+type SpaceUsage struct {
+	Peak  uint64 `json:"peak"`
+	Limit uint64 `json:"limit"`
 }

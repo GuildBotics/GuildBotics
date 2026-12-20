@@ -241,3 +241,17 @@ func flushScript() string {
 		"[ -f exit ] || kill -USR1 \"$(cat pid)\" || [ -f finished ]\n" +
 		"while [ ! -f finished ]; do sleep 0.2; done\n"
 }
+
+// All upper directories share one tmpfs, even for multiple overlay paths.
+func (r *ramWorkspace) usage() *ci.SpaceUsage {
+	file, err := workspace.OpenReturned(filepath.Join(r.returned, "usage"), 42)
+	if err != nil || file == nil {
+		return nil
+	}
+	defer file.Close()
+	var usage ci.SpaceUsage
+	if _, err := fmt.Fscan(file, &usage.Peak, &usage.Limit); err != nil || usage.Limit == 0 || usage.Peak > usage.Limit {
+		return nil
+	}
+	return &usage
+}

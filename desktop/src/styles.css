@@ -4401,3 +4401,33 @@ pre {
     border-color: var(--color-danger);
   }
 }
+
+.space-list {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr) minmax(0, 1fr);
+  overflow-wrap: anywhere;
+}
+.space-list > [role="row"] {
+  grid-column: 1/-1;
+  grid-template-columns: subgrid;
+}
+
+.space-days {
+  max-height: 4lh;
+  overflow-y: auto;
+}
+.space-days a {
+  display: flex;
+  align-items: center;
+  gap: var(--mantine-spacing-xxs);
+  font-variant-numeric: tabular-nums;
+}
+.space-bar {
+  background: var(--color-bg-panel-subtle);
+  flex: 1;
+  height: 0.5rem;
+}
+.space-bar > span {
+  background: currentColor;
+  display: block;
+  height: 100%;
+}

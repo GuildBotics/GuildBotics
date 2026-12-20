@@ -794,9 +794,33 @@ describe("pages", () => {
           log_bytes: 0,
           truncated: false,
         }),
+        "GET /api/v1/repos/acme/demo/ci-spaces": ({ search }) => {
+          const latest = {
+            id: "att_passed",
+            runner: "linux",
+            at: "2026-12-01T00:00:00Z",
+            peak: 90,
+            limit: 100,
+            percent: 90,
+            level: "warning",
+          };
+          return json(
+            200,
+            search === "?attempt=att_passed"
+              ? [
+                  {
+                    area: "RAM",
+                    latest,
+                    previous: { ...latest, id: "older", percent: 83, peak: 83 },
+                  },
+                ]
+              : [],
+          );
+        },
         "GET /api/v1/repos/acme/demo/jobs/att_passed": json(200, {
           ...job,
           id: "att_passed",
+          finished_at: "2026-12-01T00:00:00Z",
           attempt: 2,
           status: "completed",
           conclusion: "success",
@@ -862,6 +886,11 @@ describe("pages", () => {
       const passed = within(await screen.findByRole("dialog", { name: /test/ }));
       const label = await passed.findByText(change);
       expect(passed.getByText(/3000 MiB/)).toBeInTheDocument();
+      await userEvent.setup().click(await passed.findByText(/\+7 /));
+      expect(passed.getByRole("link", { name: /83 B/ })).toHaveAttribute(
+        "href",
+        "/workspaces/acme/repos/demo/jobs/older",
+      );
       expect(passed.getByText(/6100 MiB/)).toBeInTheDocument();
       const command = within(passed.getByRole("row", { name: /Commands|コマンド/ }));
       expect(command.getByText("4.0 GiB")).toHaveAttribute(

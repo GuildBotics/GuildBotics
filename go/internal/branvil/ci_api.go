@@ -53,6 +53,7 @@ type AttemptView struct {
 	RunnerClaim     *RunnerClaim                `json:"runner_claim"`
 	PeakMemoryMiB   *uint64                     `json:"peak_memory_mib"`
 	Resources       *ci.AttemptResources        `json:"resources"`
+	Spaces          *ci.Workspaces              `json:"spaces,omitzero"`
 	ReusedFrom      *ReusedFrom                 `json:"reused_from"`
 	Status          string                      `json:"status"`
 	Conclusion      *string                     `json:"conclusion"`
@@ -111,7 +112,7 @@ func (a *App) attemptView(x *Attempt) (*AttemptView, error) {
 		RetryDecision: x.RetryDecision, RetryWait: a.retryWait(x), RunnerDeferrals: x.RunnerDeferrals,
 		RunnerRecovery: s.recovery, URL: a.jobURL(x.RepoPath, x.ID), Repository: x.RepoPath, Job: x.Job.Name,
 		Attempt: x.Number, Runner: x.Runner, SHA: x.SHA, ImageDigest: x.ImageDigest, Allocation: x.Allocation,
-		RunnerClaim: x.RunnerClaim, PeakMemoryMiB: x.PeakMemoryMiB, Resources: x.Resources,
+		RunnerClaim: x.RunnerClaim, PeakMemoryMiB: x.PeakMemoryMiB, Resources: x.Resources, Spaces: x.Spaces,
 		ReusedFrom: a.reusedFrom(x, &s.source), Status: x.Status, Conclusion: x.Conclusion, Details: s.details,
 		CIDisabledRunners: x.CIDisabledRunners, AwaitedRunners: a.awaitedRunners(x, a.ci.reports()), CancelRequested: x.CancelRequested, CreatedAt: x.CreatedAt,
 		StartedAt: x.StartedAt, FinishedAt: x.FinishedAt, ArtifactNames: names, LogBytes: a.LogSize(x.ID)}, nil
@@ -1000,6 +1001,7 @@ func (a *App) FinishAttempt(ctx context.Context, c *caller, id string, input Fin
 			return err
 		}
 		a.ci.attemptEnded()
+		a.spaceHistoryIndex.record(finished)
 		a.Events.Publish("check", finished.RepoPath, finished.SHA)
 		return nil
 	})
@@ -1014,6 +1016,9 @@ func (a *App) FinishAttempt(ctx context.Context, c *caller, id string, input Fin
 func (a *App) ciRoutes() []Route {
 	member := loopbackauth.MemberSession
 	return []Route{
+		{"GET", "/repos/{repo}/ci-spaces", member, ok(func(r *request) ([]spaceRow, error) {
+			return a.spaceHistory(r.caller, r.path("repo"), r.get("attempt"))
+		})},
 		{"GET", "/repos/{repo}/test-failures", member, ok(func(r *request) ([]TestFailureView, error) {
 			name := ""
 			if n := r.get("name"); n != nil {

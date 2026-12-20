@@ -11,6 +11,7 @@ export type Route =
   | { name: "test_failures"; repo: string }
   | { name: "job"; repo: string; attemptId: string }
   | { name: "repo"; repo: string }
+  | { name: "ci"; workspace: string; repo: string | null }
   | { name: "releases"; workspace: string; repo: string | null }
   | { name: "not_found"; pathname: string };
 
@@ -41,6 +42,7 @@ export function parseRoute(pathname: string): Route {
     return { name: "settings", section: kind ?? null };
   if (segs.length === 3 && page === "task-flow") return { name: "workspace", workspace };
   if (segs.length === 3 && page === "pulls") return { name: "pulls", workspace };
+  if (segs.length === 3 && page === "ci") return { name: "ci", workspace, repo: null };
   if (segs.length === 3 && page === "releases") return { name: "releases", workspace, repo: null };
   if (page !== "repos" || !name) return { name: "not_found", pathname };
   const path = `${workspace}/${name}`;
@@ -48,6 +50,7 @@ export function parseRoute(pathname: string): Route {
   if (segs.length === 5 && kind === "settings")
     return { name: "settings", section: null, repo: path };
   if (segs.length === 5 && kind === "test-failures") return { name: "test_failures", repo: path };
+  if (segs.length === 5 && kind === "ci") return { name: "ci", workspace, repo: path };
   if (segs.length === 5 && kind === "releases") return { name: "releases", workspace, repo: path };
   if (segs.length !== 6 || !id) return { name: "not_found", pathname };
   switch (kind) {
@@ -87,7 +90,8 @@ export const href = {
     "/settings/repositories" +
     (section ? `/${encodeURIComponent(section)}` : ""),
   repoSettings: (repo: string) => `${repositoryPath(repo)}/settings`,
-  /** A workspace's releases page, showing `repo` or the workspace selection. */
+  ci: (workspace: string, repo?: string) =>
+    repo ? `${repositoryPath(repo)}/ci` : `${workspacePath(workspace)}/ci`,
   releases: (workspace: string, repo?: string) =>
     repo ? `${repositoryPath(repo)}/releases` : `${workspacePath(workspace)}/releases`,
   workspace: (workspace: string) => `${workspacePath(workspace)}/task-flow`,

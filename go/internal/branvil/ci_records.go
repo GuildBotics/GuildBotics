@@ -372,6 +372,7 @@ type Attempt struct {
 	RunnerClaim   *RunnerClaim         `json:"runner_claim"`
 	PeakMemoryMiB *uint64              `json:"peak_memory_mib"`
 	Resources     *ci.AttemptResources `json:"resources"`
+	Spaces        *ci.Workspaces       `json:"spaces,omitzero"`
 	// ReusedFrom is the actual execution whose result this attempt reused,
 	// reported at finish.
 	ReusedFrom *string `json:"reused_from"`

@@ -784,3 +784,23 @@ export interface VerificationCommit extends CommitVerification {
   author_member?: string | null;
   authored_at: string;
 }
+
+export type SpaceLevel = "normal" | "caution" | "warning";
+export interface SpacePoint {
+  id: string;
+  at: string;
+  runner: string | null;
+  peak: number;
+  limit: number;
+  percent: number;
+  level: SpaceLevel;
+}
+export interface SpaceRow {
+  job: string;
+  area: string;
+  state: SpaceLevel;
+  latest: SpacePoint;
+  previous: SpacePoint | null;
+  alert: SpacePoint | null;
+  daily: Record<string, SpacePoint>;
+}

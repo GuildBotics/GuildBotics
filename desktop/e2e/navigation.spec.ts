@@ -69,17 +69,32 @@ test("uses one sidebar and session when changing screens and workspaces", async 
   await expect(page).toHaveURL(base);
   const tabs = page.getByRole("navigation", { name: "Repositories" });
   const releases = tabs.getByRole("link", { name: "Releases" });
-  await expect(releases).toHaveAttribute("href", base + "/releases");
-  const opened = page.context().waitForEvent("page");
-  await releases.click({ modifiers: ["ControlOrMeta"] });
-  const other = await opened;
-  await expect(other).toHaveURL(base + "/releases");
-  await expect(other.getByRole("link", { name: "Releases", exact: true })).toHaveAttribute(
-    "aria-current",
-    "page",
-  );
-  await other.close();
+  const ci = tabs.getByRole("link", { name: /CI status/ });
+  await expect(ci).toHaveAttribute("href", base + "/ci");
+  await ci.click();
+  await page.reload();
+  await expect(ci).toHaveAttribute("aria-current", "page");
+  await expect(page.getByText("No workspace measurements yet.")).toBeVisible();
+  await page.goBack();
   await expect(page).toHaveURL(base);
+  await expect(releases).toHaveAttribute("href", base + "/releases");
+  for (const [link, path, name] of [
+    [ci, "/ci", /CI status/],
+    [releases, "/releases", "Releases"],
+  ] as const) {
+    const opened = page.context().waitForEvent("page");
+    await link.click({ modifiers: ["ControlOrMeta"] });
+    const other = await opened;
+    await expect(other).toHaveURL(base + path);
+    const otherTabs = other.getByRole("navigation", { name: "Repositories" });
+    await expect(otherTabs.getByRole("link", { name, exact: true })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+    if (link === ci) await expect(other.getByText("No workspace measurements yet.")).toBeVisible();
+    await other.close();
+    await expect(page).toHaveURL(base);
+  }
   await releases.click();
   await expect(page).toHaveURL(base + "/releases");
   await page.reload();

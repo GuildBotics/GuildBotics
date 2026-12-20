@@ -138,7 +138,7 @@ export function predicatesFor(event: ChangeEvent, client: QueryClient): Predicat
           if (!isRepo(q, path)) return false;
           const k = keyOf(q);
           const sha = (q.state.data as { sha?: string } | undefined)?.sha;
-          if (k[2] === "test-failures") return true;
+          if (k[2] === "spaces" || k[2] === "test-failures") return true;
           // A job's attempts are known by the sha of the job they were read for.
           if (k[2] === "job" && k[4] === "attempts")
             return (

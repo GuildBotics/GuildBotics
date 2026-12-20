@@ -268,7 +268,22 @@ def main(mib, paths, artifacts, uid, keep_cache, command):
         ["unshare", "--pid", "--fork", "--kill-child", "--mount-proc", *drop, *shell],
         start_new_session=True,
     )
+    upper = next(iter(layers.values()))
+    peak = -1
+
+    def sample():
+        nonlocal peak
+        with contextlib.suppress(OSError):
+            fs = os.statvfs(upper)
+            used = (fs.f_blocks - fs.f_bfree) * fs.f_frsize
+            if used > peak:
+                part = RETURN / "usage.part"
+                part.write_text(f"{used} {fs.f_blocks * fs.f_frsize}", encoding="ascii")
+                part.rename(RETURN / "usage")
+                peak = used
+
     while not stop:
+        sample()
         try:
             process.wait(timeout=0.2)
             break
@@ -283,6 +298,7 @@ def main(mib, paths, artifacts, uid, keep_cache, command):
                 os.waitpid(-1, 0)
             except ChildProcessError:
                 break
+    sample()
     code = process.returncode
     code = code if code >= 0 else 128 - code
     if not stop:
