@@ -196,6 +196,10 @@ func (s *session) load(path string) error {
 	s.person = person
 	roots := config.CommandRoots{Config: path, Templates: filepath.Join(base.PythonPackage(), "templates")}
 	for _, m := range team.Members {
+		// Human owners do not run patrols but remain reachable by name.
+		if !m.IsActive && m.PersonType == "agent" && m.PersonID != person.PersonID {
+			continue
+		}
 		metadata, err := config.GuestMember(roots, s.service.IdentityRoot, m.PersonID)
 		if err != nil {
 			return err
