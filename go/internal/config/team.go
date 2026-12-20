@@ -213,6 +213,17 @@ func LoadTeam(config, identityRoot string) (Team, error) {
 	return team, nil
 }
 
+// AgentNames includes inactive authors so their past comments keep their display names.
+func (t Team) AgentNames() map[string]string {
+	names := map[string]string{}
+	for _, m := range t.Members {
+		if m.PersonType == "agent" {
+			names[m.PersonID] = m.Name
+		}
+	}
+	return names
+}
+
 // DefaultPersonID is the member a run that names none runs as: the
 // configured default, else the first active member that is not a human, by
 // ID; "" when there is none.

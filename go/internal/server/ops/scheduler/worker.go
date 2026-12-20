@@ -93,12 +93,7 @@ func makeMembers(opts Options, now time.Time, only string) ([]*member, error) {
 			return nil, err
 		}
 	}
-	roster := make(map[string]string)
-	for _, p := range team.Members {
-		if p.IsActive && p.PersonType == "agent" {
-			roster[p.PersonID] = p.Name
-		}
-	}
+	roster := team.AgentNames()
 	var members []*member
 	for _, p := range team.Members {
 		if p.PersonType != "agent" || only != "" && p.PersonID != only || only == "" && !p.IsActive {

@@ -244,6 +244,9 @@ func (s *session) assignee(id *string) (*string, error) {
 	if id == nil {
 		return nil, nil
 	}
+	if err := s.checkAgentActive(*id); err != nil {
+		return nil, err
+	}
 	for _, person := range s.people {
 		if textAt(person, "person_id") == *id {
 			if textAt(person, "person_type") == "agent" {

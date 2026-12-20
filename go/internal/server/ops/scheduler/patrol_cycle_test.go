@@ -486,3 +486,36 @@ func TestPatrolWaitsForPullWithMultipleAssignedTickets(t *testing.T) {
 		t.Fatal(f.calls)
 	}
 }
+
+func TestPatrolKeepsInactiveAuthors(t *testing.T) {
+	w := branviltest.NewWorld(t, nil)
+	f := newPatrolFixture(t, w)
+	opts := f.run.opts
+	opts.Host = w.Service.App
+	s := opts.Setting
+	if err := opts.Host.RegisterExecutionRoot(s.Workspace, branviltest.WS); err != nil {
+		t.Fatal(err)
+	}
+	for path, body := range map[string]string{
+		filepath.Join(s.Workspace, ".guildbotics/config/team/project.yml"):                   "language: en\nservices: {ticket_service: {name: branvil}}\n",
+		filepath.Join(s.IdentityRoot, ".guildbotics/config/team/members/rowan/identity.yml"): "person_id: rowan\nname: Rowan Release\nperson_type: agent\n",
+		filepath.Join(s.Workspace, ".guildbotics/config/team/members/rowan/member.yml"):      "is_active: false\n",
+	} {
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ticket := f.ticket("Review")
+	w.Want(201, "POST", w.RepoPath()+"/tickets/"+ticket.S("key")+"/comments", w.Rowan, map[string]any{"body": "Earlier review"})
+	members, err := makeMembers(opts, f.now, "")
+	if err != nil || len(members) != 1 || members[0].person != patrolPerson {
+		t.Fatalf("patrol: %v %v", members, err)
+	}
+	tasks, err := members[0].tickets.TicketCandidates(t.Context(), branvil.NewRunHistory(nil))
+	if err != nil || len(tasks) != 1 || len(tasks[0].Comments) != 1 || tasks[0].Comments[0].Author != "Rowan Release" {
+		t.Fatalf("tasks: %+v %v", tasks, err)
+	}
+}

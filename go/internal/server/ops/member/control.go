@@ -403,6 +403,9 @@ func (s *session) waiting(record observability.RunRecord, status observability.C
 		if status != observability.Asking && status != observability.Blocked {
 			return nil, capability.Refusal("capabilities.task_runs.waiting_status")
 		}
+		if err := s.checkAgentActive(id); err != nil {
+			return nil, err
+		}
 		var found map[string]any
 		for _, person := range s.people {
 			if id != s.person.PersonID && textAt(person, "person_id") == id {
@@ -414,9 +417,8 @@ func (s *session) waiting(record observability.RunRecord, status observability.C
 			return nil, capability.Refusal("capabilities.task_runs.waiting_member", "person", id)
 		}
 		received := textAt(found, "person_type") == "human"
-		active, explicit := found["is_active"].(bool)
 		routines, _ := found["routine_commands"].([]any)
-		if !received && (!explicit || active) && slices.Contains(routines, any("workflows/ticket_driven_workflow")) {
+		if !received && slices.Contains(routines, any("workflows/ticket_driven_workflow")) {
 			for _, item := range record.ProviderEvidence {
 				kind, payload := evidence(item)
 				if url := textAt(objectAt(payload, "target"), "url"); url != "" && commentEvidence(kind) {

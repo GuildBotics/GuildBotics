@@ -338,6 +338,12 @@ func TestChatForwardsOnlyHumanEventsAndCanStillChangeFreeTicket(t *testing.T) {
 	}
 	url := other.Target.URL
 	e.s.Boundary.Claim("another", execution.Item(e.s.Workspace, "ben", "ticket", url))
+	prefs := e.s.Workspace + "/.guildbotics/config/team/members/ben/member.yml"
+	memberFile(t, prefs, "is_active: false\n")
+	if r := forward(url); r.ExitCode != 1 || !strings.Contains(r.Stderr, base.T("en", "cli.member.inactive_agent", "person", "ben")) {
+		t.Fatal(r)
+	}
+	memberFile(t, prefs, "is_active: true\n")
 	if result := e.operation(inv, "", "ticket", "update", "--url", url, "--title", "ignored"); result.ExitCode == 0 {
 		t.Fatal(result)
 	}

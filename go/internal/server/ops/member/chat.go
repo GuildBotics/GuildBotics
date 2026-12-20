@@ -31,8 +31,8 @@ func (s *session) chatFactory(name string) *integrations.Factory {
 }
 
 func (s *session) chatService() (integrations.ChatService, string, error) {
-	if !s.person.IsActive {
-		return nil, "", base.ErrServiceUnavailable
+	if err := s.checkAgentActive(s.person.PersonID); err != nil {
+		return nil, "", err
 	}
 	name := strings.ToLower(textAt(s.serviceConfig("chat_service"), "name"))
 	chat, err := s.chatFactory(name).ChatService()

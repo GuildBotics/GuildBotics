@@ -72,6 +72,17 @@ func TestInstructFromMember(t *testing.T) {
 		t.Fatal(got)
 	}
 	url := f.ticket("change").S("url")
+	// The scheduler still knows this worker after it is disabled in the workspace.
+	prefs := filepath.Join(s.Workspace, ".guildbotics/config/team/members", patrolPerson, "member.yml")
+	if err := os.WriteFile(prefs, []byte("is_active: false\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if res := issue(url); res.ExitCode != 1 || !strings.Contains(res.Stderr, base.T("en", "cli.member.inactive_agent", "person", patrolPerson)) {
+		t.Fatal(res)
+	}
+	if err := os.WriteFile(prefs, []byte("is_active: true\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	// A worker still selecting other work must not be reported as a busy turn.
 	if res := issue(url); res.ExitCode != 0 || !strings.Contains(res.Stdout, "patrol_busy") {
 		t.Fatal(res)
