@@ -26,21 +26,15 @@ import pytest
 ROOT = Path(__file__).parents[2]
 
 HELPER = """\
-import json, os, shlex, signal, sys, time
-from pathlib import Path
+import json, os, signal, sys, time
 
-tool, *args = sys.argv[1:]
+args = sys.argv[1:]
 env = os.environ
-CODE_HOST_LISTENED = Path(env["DEV_TEST_EVENTS"] + ".branvil")
-
-
-def option(name):
-    return args[args.index(name) + 1] if name in args else None
+CODE_HOST_LISTENED = env["DEV_TEST_EVENTS"] + ".branvil"
 
 
 def record(**extra):
     event = {
-        "tool": tool,
         "args": args,
         "pid": os.getpid(),
         "binary": env.get("DEV_TEST_BINARY", ""),
@@ -58,70 +52,58 @@ def record(**extra):
                 "GUILDBOTICS_RUNNER_URL",
             )
         },
-        "branvil_listened": CODE_HOST_LISTENED.exists(),
+        "branvil_listened": os.path.exists(CODE_HOST_LISTENED),
         **extra,
     }
     with open(env["DEV_TEST_EVENTS"], "a", encoding="utf-8") as out:
         out.write(json.dumps(event) + "\\n")
 
 
-if tool == "npm":
-    record()
-    if args[-1] == "ci":
-        marker = Path("node_modules/.package-lock.json")
-        marker.parent.mkdir(parents=True, exist_ok=True)
-        marker.write_text("installed", encoding="utf-8")
-elif tool == "go-build":
-    record(cwd=os.getcwd())
-    made = Path(option("-o"))
-    made.parent.mkdir(parents=True, exist_ok=True)
-    made.write_text(
-        '#!/bin/sh\\nexport DEV_TEST_BINARY="$0"\\nexec '
-        + shlex.join([sys.executable, sys.argv[0], "guildbotics"]) + ' "$@"\\n',
-        encoding="utf-8",
-    )
-    made.chmod(0o755)
-    sys.exit(int(env.get("DEV_TEST_BUILD_EXIT", "0")))
-elif tool == "guildbotics":
-    record()
-    if args[:2] == ["server", "start"]:
-        if "DEV_TEST_SERVER_FAILS" in env:
-            sys.exit(int(env["DEV_TEST_SERVER_FAILS"]))
+record()
+if args[:2] == ["server", "start"]:
+    if "DEV_TEST_SERVER_FAILS" in env:
+        sys.exit(int(env["DEV_TEST_SERVER_FAILS"]))
 
-        # Every signal delivered, one byte each: Python runs a handler once
-        # for signals that arrive before it does.
-        wakeup, woken = os.pipe()
-        os.set_blocking(wakeup, False)
-        os.set_blocking(woken, False)
-        signal.set_wakeup_fd(woken)
-        for stop in (signal.SIGINT, signal.SIGTERM):
-            signal.signal(stop, lambda *_: None)
-        port = env["GUILDBOTICS_SERVER_PORT"]
-        print(f"\\nGUILDBOTICS_APP_API_PORT={port}", flush=True)
-        CODE_HOST_LISTENED.unlink(missing_ok=True)
-        branvil_at = time.monotonic() + float(env.get("DEV_TEST_BRANVIL_DELAY", "0"))
-        release = Path(env["DEV_TEST_RELEASE"])
-        stopped = None
-        while not release.exists():
-            if not CODE_HOST_LISTENED.exists() and time.monotonic() >= branvil_at:
-                CODE_HOST_LISTENED.touch()
-                print("INFO gb_server: Code host ready on the shared listener", file=sys.stderr, flush=True)
-            try:
-                for signum in os.read(wakeup, 64):
-                    record(signal=signal.Signals(signum).name)
-                    print(f"stopping on {signal.Signals(signum).name}", file=sys.stderr, flush=True)
-                    stopped = stopped or time.monotonic()
-            except BlockingIOError:
-                pass
-            # Long enough for a second signal, had the launcher sent one.
-            if stopped and time.monotonic() - stopped > 0.5:
-                break
-            time.sleep(0.01)
-        sys.exit(int(env.get("DEV_TEST_SERVER_EXIT", "0")))
-    elif args == ["open"]:
-        time.sleep(float(env.get("DEV_TEST_OPEN_SLEEP", "0")))
-        sys.exit(int(env.get("DEV_TEST_BROWSER_EXIT", "0")))
+    # Every signal delivered, one byte each: Python runs a handler once
+    # for signals that arrive before it does.
+    wakeup, woken = os.pipe()
+    os.set_blocking(wakeup, False)
+    os.set_blocking(woken, False)
+    signal.set_wakeup_fd(woken)
+    for stop in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(stop, lambda *_: None)
+    port = env["GUILDBOTICS_SERVER_PORT"]
+    print(f"\\nGUILDBOTICS_APP_API_PORT={port}", flush=True)
+    if os.path.exists(CODE_HOST_LISTENED):
+        os.unlink(CODE_HOST_LISTENED)
+    branvil_at = time.monotonic() + float(env.get("DEV_TEST_BRANVIL_DELAY", "0"))
+    release = env["DEV_TEST_RELEASE"]
+    stopped = None
+    while not os.path.exists(release):
+        if not os.path.exists(CODE_HOST_LISTENED) and time.monotonic() >= branvil_at:
+            open(CODE_HOST_LISTENED, "w").close()
+            print("INFO gb_server: Code host ready on the shared listener", file=sys.stderr, flush=True)
+        try:
+            for signum in os.read(wakeup, 64):
+                record(signal=signal.Signals(signum).name)
+                print(f"stopping on {signal.Signals(signum).name}", file=sys.stderr, flush=True)
+                stopped = stopped or time.monotonic()
+        except BlockingIOError:
+            pass
+        # Long enough for a second signal, had the launcher sent one.
+        if stopped and time.monotonic() - stopped > 0.5:
+            break
+        time.sleep(0.01)
+    sys.exit(int(env.get("DEV_TEST_SERVER_EXIT", "0")))
+elif args == ["open"]:
+    time.sleep(float(env.get("DEV_TEST_OPEN_SLEEP", "0")))
+    sys.exit(int(env.get("DEV_TEST_BROWSER_EXIT", "0")))
 """
+
+
+def executable(path: Path, script: str) -> None:
+    path.write_text("#!/bin/sh\nset -eu\n" + script, encoding="utf-8")
+    path.chmod(0o755)
 
 
 class Launcher:
@@ -135,26 +117,49 @@ class Launcher:
         lock = self.repo / "package-lock.json"
         lock.write_text("{}", encoding="utf-8")
         os.utime(lock, (1000, 1000))
+        self.marker = self.repo / "node_modules/.package-lock.json"
+        self.marker.parent.mkdir()
+        self.marker.touch()
         self.script = self.repo / "scripts/dev.sh"
         self.binary = self.repo / "target/go/guildbotics"
         self.home = root / "home"
         self.data = root / "data with spaces"
         tools = root / "tools"
         tools.mkdir()
+        # Only the server and browser need Python. Keep the build steps
+        # cheap when many launchers start together on a cold CI worker.
+        executable(tools / "go", "exit 0")
+        executable(
+            tools / "npm",
+            """\
+printf '%s\\t' "$@" >> "$DEV_TEST_NPM"
+echo >> "$DEV_TEST_NPM"
+echo "npm $1" >&2
+if [ "$1" = ci ]; then : > node_modules/.package-lock.json; fi
+""",
+        )
         helper = root / "helper.py"
         helper.write_text(HELPER, encoding="utf-8")
-        for tool, path in [
-            ("npm", tools / "npm"),
-            ("go", tools / "go"),
-            ("go-build", self.repo / "scripts/go-build.sh"),
-        ]:
-            path.write_text(
-                "#!/bin/sh\nexec "
-                + shlex.join([sys.executable, str(helper), tool])
-                + ' "$@"\n',
-                encoding="utf-8",
-            )
-            path.chmod(0o755)
+        binary = root / "guildbotics"
+        executable(
+            binary,
+            'echo "starting $1" >&2\nexport DEV_TEST_BINARY="$0"\nexec '
+            + shlex.join([sys.executable, "-IS", str(helper)])
+            + ' "$@"\n',
+        )
+        self.binary.parent.mkdir(parents=True)
+        executable(
+            self.repo / "scripts/go-build.sh",
+            f"""\
+printf '%s\\n' "$PWD" "$@" >> "$DEV_TEST_BUILD"
+echo "go-build" >&2
+[ "$2" = -o ]
+ln -sf {shlex.quote(str(binary))} "$3"
+exit "${{DEV_TEST_BUILD_EXIT:-0}}"
+""",
+        )
+        self.npm = root / "npm.log"
+        self.build = root / "build.log"
         self.log = root / "events.jsonl"
         env = {
             key: value
@@ -165,6 +170,8 @@ class Launcher:
             **env,
             "HOME": str(self.home),
             "PATH": str(tools) + os.pathsep + os.environ["PATH"],
+            "DEV_TEST_NPM": str(self.npm),
+            "DEV_TEST_BUILD": str(self.build),
             "DEV_TEST_EVENTS": str(self.log),
             "GUILDBOTICS_RUNNER_TOKEN": "test-unrelated-credential",
             "GUILDBOTICS_RUNNER_URL": "http://example.invalid/unrelated",
@@ -174,25 +181,24 @@ class Launcher:
         self.runs = 0
         self.procs: list[subprocess.Popen[bytes]] = []
 
-    def events(self, tool: str | None = None) -> list[dict[str, Any]]:
+    def events(self) -> list[dict[str, Any]]:
         if not self.log.exists():
             return []
-        events = [
+        return [
             json.loads(line)
             for line in self.log.read_text(encoding="utf-8").splitlines(keepends=True)
             if line.endswith("\n")
         ]
-        return [event for event in events if tool is None or event["tool"] == tool]
 
     def calls(self, *prefix: str) -> list[dict[str, Any]]:
         return [
             e
-            for e in self.events("guildbotics")
+            for e in self.events()
             if e["args"][: len(prefix)] == list(prefix) and "signal" not in e
         ]
 
     def signals(self) -> list[str]:
-        return [e["signal"] for e in self.events("guildbotics") if "signal" in e]
+        return [e["signal"] for e in self.events() if "signal" in e]
 
     def server(self) -> dict[str, Any]:
         return self.calls("server", "start")[0]
@@ -214,7 +220,11 @@ class Launcher:
     ) -> tuple[subprocess.Popen[bytes], Path, Path]:
         """Starts the launcher and waits until it serves."""
         run = self.spawn(*args, **extra_env)
-        wait_until(lambda: "Press Ctrl-C to stop." in run[1].read_text("utf-8"), run[0])
+        wait_until(
+            lambda: "Press Ctrl-C to stop." in run[1].read_text("utf-8"),
+            run[0],
+            output=run[1],
+        )
         return run
 
     def spawn(
@@ -259,7 +269,10 @@ class Launcher:
 
 
 def wait_until(
-    predicate: Callable[[], bool], proc: subprocess.Popen[bytes] | None = None
+    predicate: Callable[[], bool],
+    proc: subprocess.Popen[bytes] | None = None,
+    *,
+    output: Path | None = None,
 ) -> None:
     deadline = time.monotonic() + 10
     while time.monotonic() < deadline:
@@ -268,7 +281,8 @@ def wait_until(
         if proc is not None:
             assert proc.poll() is None, "The launcher exited before the expected event"
         time.sleep(0.02)
-    pytest.fail("The launcher did not reach the expected event")
+    detail = output.read_text("utf-8") if output else ""
+    pytest.fail(f"The launcher did not reach the expected event\n{detail}")
 
 
 @pytest.fixture
@@ -283,14 +297,13 @@ def test_the_launcher_runs_the_hub_build_of_the_server_from_the_checkout(
 ) -> None:
     launcher.finish(launcher.start("--no-open"))
 
-    [build] = launcher.events("go-build")
-    assert build["args"] == [
+    assert launcher.build.read_text("utf-8").splitlines() == [
+        str(launcher.repo),
         "--embed-runtime",
         "-o",
         str(launcher.binary),
         "./go/cmd/guildbotics",
     ]
-    assert build["cwd"] == str(launcher.repo)
     assert launcher.server()["binary"] == str(launcher.binary)
 
 
@@ -315,7 +328,7 @@ def test_a_failed_build_ends_the_launcher_with_its_status(launcher: Launcher) ->
     result = launcher.run("--no-open", DEV_TEST_BUILD_EXIT="101")
 
     assert result.returncode == 101
-    assert launcher.events("guildbotics") == []
+    assert launcher.events() == []
 
 
 @pytest.mark.parametrize(
@@ -329,12 +342,10 @@ def test_a_failed_build_ends_the_launcher_with_its_status(launcher: Launcher) ->
 def test_dependency_installation_tracks_the_workspace_lockfile(
     launcher: Launcher, state: str, installs: bool
 ) -> None:
-    modules = launcher.repo / "node_modules"
-    modules.mkdir()
-    if state in ("current", "changed-lock"):
-        marker = modules / ".package-lock.json"
-        marker.write_text("installed", encoding="utf-8")
-        os.utime(marker, (2000, 2000))
+    if state == "missing-marker":
+        launcher.marker.unlink()
+    else:
+        os.utime(launcher.marker, (2000, 2000))
     if state == "changed-lock":
         lock = launcher.repo / "package-lock.json"
         lock.write_text('{"updated": true}', encoding="utf-8")
@@ -342,11 +353,10 @@ def test_dependency_installation_tracks_the_workspace_lockfile(
 
     launcher.finish(launcher.start("--no-open"))
 
-    assert [call["args"] for call in launcher.events("npm")] == (
+    calls = launcher.npm.read_text("utf-8").splitlines()
+    assert [line.removesuffix("\t").split("\t") for line in calls] == (
         [["ci"]] if installs else []
-    ) + [
-        ["run", "build", "--workspace", "desktop"],
-    ]
+    ) + [["run", "build", "--workspace", "desktop"]]
 
 
 def test_the_server_runs_on_data_and_a_port_of_its_own(launcher: Launcher) -> None:
