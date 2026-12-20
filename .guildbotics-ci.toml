@@ -200,7 +200,12 @@ $env:CGO_ENABLED = "1"
 $env:GOMODCACHE = "$PWD\.ci\go\mod"
 $env:GOCACHE = "$PWD\.ci\go\build"
 $env:GOFLAGS = "-modcacherw"
-go run ./go/cmd/native-ci
+# The Hub shows the log tail. Repeat failures after the full go test stream.
+go run ./go/cmd/native-ci | Tee-Object -Variable nativeOutput
+if ($LASTEXITCODE) {
+    $nativeOutput | Select-String -SimpleMatch '"Action":"fail"', '"Action":"build-', '"OutputType":"error' -Context 4,0
+    exit $LASTEXITCODE
+}
 ''', '''
 # client-windows owns the release artifact. Exercise a separate local build.
 bash --noprofile --norc scripts/test-windows-client.sh
