@@ -196,13 +196,16 @@ func (m *Microsandbox) runJob(ctx context.Context, job *JobRun, disk diskMount, 
 		m.started.ids[job.AttemptID] = true
 		m.started.Unlock()
 	}
+	var spaces spaceMeter
+	spaces.observe(diskSample(ctx, machine), job.WorkQuotaMiB, true)
 	meter := host.StartCommandMeter()
 	type sampled struct {
+		disks      string
 		process    host.Process
 		collecting bool
 	}
 	sample := func() sampled {
-		return sampled{hostProcess(machine), ram != nil && ram.exitCode() != nil}
+		return sampled{diskSample(ctx, machine), hostProcess(machine), ram != nil && ram.exitCode() != nil}
 	}
 	outcome := sampling.Observe(func() Outcome {
 		return settleCommands(ctx,
@@ -216,8 +219,18 @@ func (m *Microsandbox) runJob(ctx context.Context, job *JobRun, disk diskMount, 
 				return err == nil && code == 0
 			},
 			deadline.C, ram, len(job.Job.Artifacts) > 0, log)
-	}, sample, func(s sampled) { meter.Sample(s.process, s.collecting) })
+	}, sample, func(s sampled) {
+		spaces.observe(s.disks, job.WorkQuotaMiB, false)
+		meter.Sample(s.process, s.collecting)
+	})
 	last := sample()
+	spaces.observe(last.disks, job.WorkQuotaMiB, false)
+	if ram != nil {
+		spaces.spaces.RAM = ram.usage()
+	}
+	if spaces.spaces != (ci.Workspaces{}) {
+		job.Resources.Spaces = &spaces.spaces
+	}
 	meter.Sample(last.process, last.collecting)
 	if kib := meter.Finish(&job.Resources); kib != nil {
 		job.PeakMemoryMiB = sampling.MaxKnown(job.PeakMemoryMiB, new(divCeil(*kib, 1024)))

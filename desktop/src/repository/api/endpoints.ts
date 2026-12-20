@@ -9,6 +9,7 @@ import {
 } from "../../api/client";
 import type { RunnerSelection } from "./types";
 import type {
+  SpaceRow,
   Releases,
   VerificationCommit,
   AccountCredential,
@@ -304,6 +305,8 @@ export const pulls = {
 const jobPath = (repo: string, id: string) => `/repos/${enc(repo)}/jobs/${enc(id)}`;
 
 export const jobs = {
+  spaces: (repo: string, attempt?: string) =>
+    get<SpaceRow[]>(`/repos/${enc(repo)}/ci-spaces`, attempt ? { attempt } : {}),
   testFailures: (repo: string, name: string) =>
     get<TestFailure[]>(`/repos/${enc(repo)}/test-failures`, { name }),
   get: (repo: string, id: string) => get<Job>(jobPath(repo, id)),

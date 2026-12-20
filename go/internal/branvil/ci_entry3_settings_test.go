@@ -764,3 +764,45 @@ func TestCapacitySwitches(t *testing.T) {
 		t.Fatal(memory)
 	}
 }
+
+func TestSpaceHistoryTracksActualRunsAcrossRetries(t *testing.T) {
+	t.Parallel()
+	w := branviltest.NewWorld(t, nil)
+	worker := branviltest.NewRunner(w, "worker")
+	queuePipeline(w, "setup")
+	path := w.RepoPath() + "/ci-spaces"
+	var id, first string
+	for i, peak := range []int{180, 160, -1, 150, 140, 190} {
+		if id != "" {
+			w.Want(200, "POST", w.RepoPath()+"/jobs/"+id+"/retry", w.Rowan, map[string]any{})
+		}
+		c := worker.NextClaim()
+		id = c.S("attempt_id")
+		if i == 0 {
+			first = id
+		}
+		spaces := &ci.Workspaces{Tmp: &ci.SpaceUsage{Peak: 85, Limit: 100}}
+		if peak >= 0 {
+			spaces.Work = &ci.SpaceUsage{Peak: uint64(peak), Limit: 200}
+		}
+		status, result := worker.Post(c, "finish", map[string]any{"lease": c.S("lease"), "conclusion": "success", "image_digest": branviltest.RunnerDigest, "resources": ci.AttemptResources{Spaces: spaces}})
+		if status != 200 {
+			t.Fatal(status, result)
+		}
+		rows := w.OK(path, w.Rowan).Items()
+		if len(rows) != 2 || rows[0].S("state") != "caution" || rows[1].N("latest", "limit") != 200 {
+			t.Fatal(rows)
+		}
+		if i == 4 {
+			if rows[1].S("state") != "normal" {
+				t.Fatal(rows)
+			}
+		} else if rows[1].S("state") != "warning" || i < 4 && rows[1].S("alert", "id") != first || i == 5 && rows[1].S("alert", "id") != id {
+			t.Fatal(i, rows)
+		}
+	}
+	w.Restart()
+	if rows := w.OK(path+"?attempt="+id, w.Rowan).Items(); len(rows) != 2 || rows[1].N("previous", "peak") != 140 || rows[1].N("latest", "percent") != 95 {
+		t.Fatal(rows)
+	}
+}

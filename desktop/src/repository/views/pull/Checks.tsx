@@ -1,3 +1,4 @@
+import { AttemptSpaces } from "../SpacesView";
 import { ActivityIndicator } from "../../../ui/ActivityIndicator";
 // The checks of a pull request's head or of a commit: rows on the page, and one
 // check's details, actions, and log in a drawer.
@@ -1077,6 +1078,7 @@ function JobDetails({
         )}
         <RunnerClaimDetails job={j} />
         <JobResources job={j} />
+        {j.finished_at && <AttemptSpaces repo={repo} id={j.id} />}
         <dt>{t("ci.started")}</dt>
         <dd>{j.started_at ? <Time value={j.started_at} /> : "—"}</dd>
         <dt>{t("ci.finished")}</dt>

@@ -255,6 +255,9 @@ func ramWorkspaceInMicroVMs(ctx context.Context, c *vmtest.Checks, home, dir str
 			c.Expect(strings.Contains(text, "ext4 loop-mount probe failed"), "%s: %s", k.name, text)
 		}
 		if seed || k.name == "success" {
+			spaces := run.Resources.Spaces
+			c.Expect(spaces != nil && spaces.Tmp != nil && spaces.Tmp.Limit == 64<<20 && spaces.Work != nil && spaces.Work.Limit == 64<<20, "%s: missing workspace limits: %+v", k.name, spaces)
+			c.Expect(spaces != nil && ((seed && spaces.RAM == nil) || (!seed && spaces.RAM != nil && spaces.RAM.Limit == 64<<20 && spaces.RAM.Peak > 0)), "%s: RAM usage: %+v", k.name, spaces)
 			identity := ""
 			for line := range strings.SplitSeq(text, "\n") {
 				if rest, ok := strings.CutPrefix(line, "fixture identity "); ok {

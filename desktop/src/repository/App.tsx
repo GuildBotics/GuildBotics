@@ -26,6 +26,7 @@ import { CommitView } from "./views/CommitView";
 import { JobView } from "./views/JobView";
 import { PullsView } from "./views/PullsView";
 import { PullView } from "./views/PullView";
+import { SpacesView, useSpaceCounts } from "./views/SpacesView";
 import { ReleasesView } from "./views/ReleasesView";
 import { RelationsView } from "./views/RelationsView";
 import { TestFailuresView } from "./views/TestFailuresView";
@@ -52,13 +53,14 @@ export function RepositoryPage({
       );
     case "repo":
     case "pulls":
+    case "ci":
     case "releases": {
       const workspace = route.name === "repo" ? route.repo.split("/")[0]! : route.workspace;
       return (
         <RepositoryLists
           workspace={workspace}
           repo={route.name === "pulls" ? null : route.repo}
-          releases={route.name === "releases"}
+          tab={route.name}
         />
       );
     }
@@ -123,18 +125,19 @@ function Home({ current }: { current: CurrentWorkspace }) {
 function RepositoryLists({
   workspace,
   repo,
-  releases,
+  tab,
 }: {
   workspace: string;
   repo: string | null;
-  releases: boolean;
+  tab: "repo" | "pulls" | "ci" | "releases";
 }) {
   const t = useT();
   const navigate = useNavigate();
   const { query, repos } = useWorkspaceRepos(workspace);
   const paths = repos.map((r) => r.path);
   const key = "branvil.repository." + workspace;
-  const target = (path: string) => (releases ? href.releases(workspace, path) : href.repo(path));
+  const target = (path: string) =>
+    tab === "ci" || tab === "releases" ? href[tab](workspace, path) : href.repo(path);
   useEffect(() => {
     if (repo && repos.some((r) => r.path === repo)) writeStored(key, repo);
   }, [key, repo, repos]);
@@ -171,7 +174,9 @@ function RepositoryLists({
           <Tabs value={target(repo)}>
             <RepositoryTabs workspace={workspace} repo={repo} />
           </Tabs>
-          {releases ? (
+          {tab === "ci" ? (
+            <SpacesView key={repo} repo={repo} />
+          ) : tab === "releases" ? (
             <ReleasesView key={repo} repo={repo} />
           ) : (
             <PullsView key={repo} repo={repo} />
@@ -193,11 +198,13 @@ function RepositoryLists({
 // These tabs navigate to separate URLs, so keep native links and their keyboard behavior.
 function RepositoryTabs({ workspace, repo }: { workspace: string; repo: string }) {
   const t = useT();
+  const counts = useSpaceCounts(repo);
   const { getStyles, variant, value } = useTabsContext();
   return (
     <nav {...getStyles("list", { variant })} aria-label={t("nav.repositories")}>
       {[
         { to: href.repo(repo), label: t("nav.pulls") },
+        { to: href.ci(workspace, repo), label: t("nav.ci") + counts },
         { to: href.releases(workspace, repo), label: t("nav.releases") },
       ].map(({ to, label }) => (
         <UnstyledButton

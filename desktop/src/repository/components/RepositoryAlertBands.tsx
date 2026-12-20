@@ -3,7 +3,8 @@ import { AlertBand } from "../../ui/AlertBand";
 import { useWorkspacePath } from "../../ui/workspaceLinks";
 import { useState } from "react";
 import { useT } from "../i18n";
-import { useDiagnostics, useRunnerLabel } from "../query/hooks";
+import { useQueries } from "@tanstack/react-query";
+import { useRepos, spaceQuery, useDiagnostics, useRunnerLabel } from "../query/hooks";
 import { Link } from "../router/Router";
 import { href } from "../router/routes";
 
@@ -12,6 +13,8 @@ interface Warning {
   title: string;
   detail: string;
   repository?: string;
+  ci?: string;
+  alerts?: string[];
 }
 
 export function RepositoryAlertBands({ hubOperating }: { hubOperating: boolean }) {
@@ -22,6 +25,22 @@ export function RepositoryAlertBands({ hubOperating }: { hubOperating: boolean }
   const [dismissed, setDismissed] = useState<Set<string>>(() => new Set());
   const d = diagnostics.data;
   const warnings: Warning[] = [];
+  const repos = useRepos().data?.items.filter((r) => !r.archived) ?? [];
+  const spaces = useQueries({ queries: repos.map((r) => spaceQuery(r.path)) });
+  spaces.forEach(({ data }, i) => {
+    const active = data?.filter((r) => r.state === "warning");
+    if (!active?.length) return;
+    const repo = repos[i]!.path;
+    const alerts = active.map((r) => JSON.stringify([repo, r.job, r.area, r.alert?.id]));
+    if (alerts.every((id) => dismissed.has(id))) return;
+    warnings.push({
+      id: "ci:" + repo,
+      alerts,
+      title: t("space.banner", { repo, count: active.length }),
+      detail: t("space.info"),
+      ci: href.ci(repo.split("/")[0]!, repo),
+    });
+  });
   const runner = d?.runner;
   const showRunner =
     runner &&
@@ -61,10 +80,11 @@ export function RepositoryAlertBands({ hubOperating }: { hubOperating: boolean }
           key={w.id}
           tone="warning"
           title={w.title}
-          onClose={() => setDismissed(new Set([...dismissed, w.id]))}
+          onClose={() => setDismissed(new Set([...dismissed, ...(w.alerts ?? [w.id])]))}
         >
           <Stack gap="xs" align="flex-start">
             <Text size="sm">{w.detail}</Text>
+            {w.ci && <Link to={w.ci}>{t("nav.ci")}</Link>}
             {w.repository && (
               <Button
                 component={Link}

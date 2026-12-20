@@ -1582,11 +1582,13 @@ func Finish(w *store.Writer, id, lease, conclusion string, details *string, info
 		a.PeakMemoryMiB = info.PeakMemoryMiB
 	}
 	a.Resources = nil
+	a.Spaces = nil
 	if info.Resources != nil && info.ReusedFrom == nil {
 		res := *info.Resources
 		if peak := res.GuestPeakMemoryMiB; peak != nil && (*peak == 0 || a.Allocation == nil || *peak > a.Allocation.VMMemoryMiB) {
 			res.GuestPeakMemoryMiB = nil
 		}
+		a.Spaces, res.Spaces = res.Spaces, nil
 		a.Resources = &res
 	}
 	a.CacheKey = info.CacheKey

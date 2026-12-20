@@ -371,3 +371,61 @@ describe("releases page", () => {
     ).toBeInTheDocument();
   });
 });
+
+it("opens the warned repository and links the active warning and latest measurement separately", async () => {
+  const user = userEvent.setup();
+  const alert = {
+    id: "att_high",
+    runner: "linux",
+    at: "2026-12-01T00:00:00Z",
+    peak: 90,
+    limit: 100,
+    percent: 90,
+    level: "warning",
+  };
+  const latest = {
+    ...alert,
+    id: "att_low",
+    percent: 75,
+    peak: 150,
+    limit: 200,
+    runner: "mac",
+    level: "normal",
+  };
+  fakeApi({
+    ...shell,
+    "GET /api/v1/repos/acme/web/pulls": page([]),
+    "GET /api/v1/repos/acme/web/ci-spaces": json(200, []),
+    "GET /api/v1/repos/acme/demo/ci-spaces": json(200, [
+      {
+        job: "build",
+        area: "/tmp",
+        latest,
+        alert,
+        state: "warning",
+        daily: { "2026-12-01": alert },
+      },
+    ]),
+  });
+  renderApp("/workspaces/acme/repos/web");
+  await user.click(
+    within(await screen.findByRole("region", { name: "Warnings" })).getByRole("link", {
+      name: "CI status",
+    }),
+  );
+  expect(window.location.pathname).toBe("/workspaces/acme/repos/demo/ci");
+  const table = within(await screen.findByRole("table", { name: "CI workspaces" }));
+  expect(table.getByRole("link", { name: /150 B/ })).toHaveAttribute(
+    "href",
+    "/workspaces/acme/repos/demo/jobs/att_low",
+  );
+  expect(table.getByRole("link", { name: /12-01/ })).toHaveAttribute(
+    "href",
+    "/workspaces/acme/repos/demo/jobs/att_high",
+  );
+  expect(table.getByText(/linux/)).toBeVisible();
+  expect(screen.getByRole("link", { name: /Caution: 0 · Warning: 1/ })).toHaveAttribute(
+    "aria-current",
+    "page",
+  );
+});

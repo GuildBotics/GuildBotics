@@ -68,6 +68,14 @@ test("uses one sidebar and session when changing screens and workspaces", async 
   await expect(page).toHaveURL(base);
   const tabs = page.getByRole("navigation", { name: "Repositories" });
   const releases = tabs.getByRole("link", { name: "Releases" });
+  const ci = tabs.getByRole("link", { name: /CI status/ });
+  await expect(ci).toHaveAttribute("href", base + "/ci");
+  await ci.click();
+  await page.reload();
+  await expect(ci).toHaveAttribute("aria-current", "page");
+  await expect(page.getByText("No workspace measurements yet.")).toBeVisible();
+  await page.goBack();
+  await expect(page).toHaveURL(base);
   await expect(releases).toHaveAttribute("href", base + "/releases");
   const opened = page.context().waitForEvent("page");
   await releases.click({ modifiers: ["ControlOrMeta"] });
