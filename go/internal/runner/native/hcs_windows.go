@@ -70,10 +70,12 @@ func (w *windowsHost) layers(digest string) ([]hcs.Layer, string, error) {
 		return nil, "", bad
 	}
 	dir := filepath.Join(w.home, imageVM(digest))
-	return registeredLayers(dir, bad)
+	return registeredLayers(dir, bad, hcs.NameToGuid)
 }
 
-func registeredLayers(dir string, bad error) ([]hcs.Layer, string, error) {
+type layerGUID func(string) (hcs.GUID, error)
+
+func registeredLayers(dir string, bad error, resolve layerGUID) ([]hcs.Layer, string, error) {
 	data, err := os.ReadFile(filepath.Join(dir, "layers.json"))
 	if err != nil {
 		return nil, "", err
@@ -82,9 +84,9 @@ func registeredLayers(dir string, bad error) ([]hcs.Layer, string, error) {
 	if err := base.DecodeJSON(data, &ids); err != nil {
 		return nil, "", err
 	}
-	return importedLayers(dir, ids, bad)
+	return importedLayers(dir, ids, bad, resolve)
 }
-func importedLayers(dir string, ids []string, bad error) ([]hcs.Layer, string, error) {
+func importedLayers(dir string, ids []string, bad error, resolve layerGUID) ([]hcs.Layer, string, error) {
 	var layers []hcs.Layer
 	var utility string
 	for _, id := range ids {
@@ -99,7 +101,7 @@ func importedLayers(dir string, ids []string, bad error) ([]hcs.Layer, string, e
 		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 			return nil, "", bad
 		}
-		guid, err := hcs.NameToGuid(id)
+		guid, err := resolve(id)
 		if err != nil {
 			return nil, "", err
 		}

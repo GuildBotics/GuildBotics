@@ -63,7 +63,7 @@ func deviceHost(t *testing.T) offlineTestHost {
 		}
 	})
 	ids := strings.Split(os.Getenv("GUILDBOTICS_TEST_LAYER_IDS"), ",")
-	layers, utility, err := importedLayers(filepath.Join(root, "layers"), ids, windows.ERROR_INVALID_DATA)
+	layers, utility, err := importedLayers(filepath.Join(root, "layers"), ids, windows.ERROR_INVALID_DATA, hcs.NameToGuid)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+
+	hcs "github.com/Microsoft/hcsshim"
 )
 
 func TestWindowsImageRegistersOnlyVerifiedLayers(t *testing.T) {
@@ -69,7 +71,17 @@ func TestWindowsImageRegistersOnlyVerifiedLayers(t *testing.T) {
 		}
 		return os.Remove(dir)
 	}
-	register := func() error { return registerImage(t.Context(), home, "ci/windows:dev", digest, source, load, discard) }
+	resolve := func(name string) (hcs.GUID, error) {
+		for i, path := range imported {
+			if filepath.Base(path) == name {
+				return hcs.GUID{byte(i + 1)}, nil
+			}
+		}
+		return hcs.GUID{}, os.ErrNotExist
+	}
+	register := func() error {
+		return registerImage(t.Context(), home, "ci/windows:dev", digest, source, load, discard, resolve)
+	}
 	damaged := slices.Clone(upper)
 	damaged[len(damaged)-1] ^= 1
 	if err := os.WriteFile(path, damaged, 0600); err != nil {
@@ -104,8 +116,12 @@ func TestWindowsImageRegistersOnlyVerifiedLayers(t *testing.T) {
 	if err != nil || images["ci/windows:dev"] != digest || len(imported) != 2 {
 		t.Fatal(images, err)
 	}
-	layers, _, err := registeredLayers(filepath.Join(home, imageVM(digest)), os.ErrInvalid)
-	if err != nil || len(layers) != 2 || layers[0].Path != imported[1] || layers[1].Path != imported[0] {
+	layers, _, err := registeredLayers(dir, os.ErrInvalid, resolve)
+	firstID, secondID := hcs.GUID{1}, hcs.GUID{2}
+	if err != nil || !slices.Equal(layers, []hcs.Layer{
+		{ID: secondID.ToString(), Path: imported[1]},
+		{ID: firstID.ToString(), Path: imported[0]},
+	}) {
 		t.Fatal(layers, err)
 	}
 }
