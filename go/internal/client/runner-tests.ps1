@@ -48,6 +48,7 @@ function Unregister-ScheduledTask {
 function Disable-ScheduledTask { param($TaskName) $global:disabled=$TaskName }
 function Stop-ScheduledTask {
     param($TaskName)
+    Assert ($TaskName -eq $registration.TaskName)
     $global:stops++
     # A directly started legacy PowerShell disappears here. Its runner survives.
     $global:processes = @($global:processes | Where-Object { $_.ProcessId -ne 10 -and (-not $global:vanish -or $_.ProcessId -ne 12) })
@@ -248,3 +249,19 @@ $global:spawned = $true
 Assert ($global:killed -contains 12)
 Assert ($global:stops -eq ($before + 1))
 Assert ($null -eq $global:existing)
+
+# Direct actions have no legacy process fingerprint. Rejoin and leave both
+# stop the task, and only leave disables and unregisters it.
+foreach ($operation in @($env:RUNNER_TEST_INSTALLER, $env:RUNNER_TEST_REMOVE)) {
+    $global:existing = [pscustomobject]@{ TaskName=$registration.TaskName; Actions=@($registration.Action) }
+    $global:disabled = $null
+    $global:registered = $null
+    $before = $global:stops
+    & $operation
+    Assert ($global:stops -eq ($before + 1))
+    if ($operation -eq $env:RUNNER_TEST_REMOVE) {
+        Assert ($null -eq $global:existing -and $null -eq $global:registered)
+    } else {
+        Assert ($null -eq $global:disabled -and $null -ne $global:registered)
+    }
+}
