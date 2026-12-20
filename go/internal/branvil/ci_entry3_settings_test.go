@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/branvil"
@@ -271,6 +272,26 @@ func TestDisabledRunnerKeepsItsLeaseAndFailsNewPRAttemptsUntilEnabled(t *testing
 	}
 	if status, v := runner.Finish(retry, "success"); status != http.StatusOK {
 		t.Errorf("finish: %d %v", status, v)
+	}
+}
+
+func TestRunnerDiskUsesHubReceiptTime(t *testing.T) {
+	t.Parallel()
+	w := branviltest.NewWorld(t, nil)
+	runner := branviltest.NewRunner(w, "remote")
+	report := branviltest.RunnerReport()
+	report.Machine = &ci.Machine{LogicalCPUs: 8, TotalMemoryMiB: 8192}
+	for _, skew := range []time.Duration{-20 * time.Second, 20 * time.Second} {
+		for _, free := range []uint64{52, 64, 80} {
+			measured := time.Now().UTC().Add(skew)
+			report.Machine.Disk = &ci.Disk{Total: 256 << 30, Available: free << 30, MeasuredAt: measured}
+			runner.ClaimWith(report)
+			row := branviltest.RunnerRow(t, w.CISettings(), "remote")
+			disk := row.At("machine", "disk")
+			if disk.N("available") != float64(free<<30) || disk.S("measured_at") != measured.Format(time.RFC3339Nano) || row.B("disk_paused") != (free < 80) {
+				t.Fatalf("skew=%v free=%d: %v", skew, free, row)
+			}
+		}
 	}
 }
 

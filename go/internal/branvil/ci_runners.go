@@ -28,7 +28,7 @@ func (s *ciService) reports() map[string]runnerSeen {
 	out := make(map[string]runnerSeen, len(s.runners))
 	for k, v := range s.runners {
 		copy := *v
-		if m := copy.report.Machine; m != nil && m.Disk != nil && (time.Since(v.seen) > ramReportMaxAge || !validDisk(m.Disk, time.Now())) {
+		if m := copy.report.Machine; m != nil && m.Disk != nil && (time.Since(v.seen) > ramReportMaxAge || !validDisk(m.Disk)) {
 			machine := *m
 			machine.Disk = nil
 			copy.report.Machine = &machine
@@ -701,15 +701,16 @@ func (a *App) retryWait(at *Attempt) *RetryWait {
 	return nil
 }
 
-func validDisk(d *ci.Disk, now time.Time) bool {
-	return d != nil && d.Total > 0 && d.Used <= d.Total && d.Available <= d.Total-d.Used && now.Sub(d.MeasuredAt) <= ramReportMaxAge && d.MeasuredAt.Sub(now) <= ramReportMaxAge
+// Freshness depends on Hub receipt time in reports, not the runner clock.
+func validDisk(d *ci.Disk) bool {
+	return d != nil && d.Total > 0 && d.Used <= d.Total && d.Available <= d.Total-d.Used
 }
 
 // The Hub runs member VMs and CI in separate homes. Keep the more
 // constrained sample together with its own size and timestamp.
-func (h HubRunner) disk(reported *ci.Disk, now time.Time) *ci.Disk {
+func (h HubRunner) disk(reported *ci.Disk) *ci.Disk {
 	if h.MemberDisk != nil {
-		if d := h.MemberDisk(); validDisk(d, now) && (!validDisk(reported, now) || d.Available < reported.Available) {
+		if d := h.MemberDisk(); validDisk(d) && (!validDisk(reported) || d.Available < reported.Available) {
 			return d
 		}
 	}
@@ -717,8 +718,8 @@ func (h HubRunner) disk(reported *ci.Disk, now time.Time) *ci.Disk {
 }
 
 // A missing sample neither starts a pause nor proves recovery.
-func diskPaused(previous bool, m *ci.Machine, now time.Time) bool {
-	if m == nil || !validDisk(m.Disk, now) {
+func diskPaused(previous bool, m *ci.Machine) bool {
+	if m == nil || !validDisk(m.Disk) {
 		return previous
 	}
 	return m.Disk.Available < 64<<30 || previous && m.Disk.Available < 80<<30
@@ -736,7 +737,7 @@ func (a *App) ReportRunner(name, displayName string, report ci.RunnerReport) (ti
 	previous := s.runners[key]
 	if key == HubRunnerName && report.Machine != nil {
 		m := *report.Machine
-		m.Disk = s.hub.disk(m.Disk, seen)
+		m.Disk = s.hub.disk(m.Disk)
 		report.Machine = &m
 	}
 	log := s.log
@@ -763,7 +764,7 @@ func (a *App) ReportRunner(name, displayName string, report ci.RunnerReport) (ti
 	if key == HubRunnerName {
 		paused = s.hubPaused
 	}
-	paused = diskPaused(paused, report.Machine, seen)
+	paused = diskPaused(paused, report.Machine)
 	if key == HubRunnerName {
 		s.hubPaused = paused
 	}

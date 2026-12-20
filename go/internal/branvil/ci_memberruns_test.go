@@ -206,10 +206,14 @@ func TestCIAndMemberRunsHaveIndependentSlotsWhenTheHubOrARemoteRunnerPolls(t *te
 				}
 				// A low disk report blocks both kinds of work, even after a failed
 				// sample or a partial recovery. The queued jobs survive.
+				skew := 20 * time.Second
+				if membersFirst {
+					skew = -skew
+				}
 				host.waiting = 1
 				for _, free := range []uint64{64<<30 - 1, 0, 64 << 30, 80<<30 - 1} {
 					machine := *report.Machine
-					machine.Disk = &ci.Disk{Total: 256 << 30, Available: free, MeasuredAt: time.Now()}
+					machine.Disk = &ci.Disk{Total: 256 << 30, Available: free, MeasuredAt: time.Now().Add(skew)}
 					if free == 0 {
 						machine.Disk = nil
 					}
@@ -225,7 +229,7 @@ func TestCIAndMemberRunsHaveIndependentSlotsWhenTheHubOrARemoteRunnerPolls(t *te
 				}
 				host.waiting = 0
 				recovered := *report.Machine
-				recovered.Disk = &ci.Disk{Total: 256 << 30, Available: 80 << 30, MeasuredAt: time.Now()}
+				recovered.Disk = &ci.Disk{Total: 256 << 30, Available: 80 << 30, MeasuredAt: time.Now().Add(skew)}
 				report.Machine = &recovered
 				claimCI := func() {
 					t.Helper()
@@ -267,12 +271,17 @@ func TestCIAndMemberRunsHaveIndependentSlotsWhenTheHubOrARemoteRunnerPolls(t *te
 func TestDiskAdmissionBoundaries(t *testing.T) {
 	now := time.Now()
 	for _, prior := range []bool{false, true} {
+		for _, disk := range []*ci.Disk{nil, {}, {Total: 1, Used: 2}, {Total: 100 << 30, Used: 30 << 30, Available: 80 << 30}} {
+			if diskPaused(prior, &ci.Machine{Disk: disk}) != prior {
+				t.Fatalf("prior=%v invalid disk=%v", prior, disk)
+			}
+		}
 		for _, boundary := range []int64{64, 80, 96, 128} {
 			for _, delta := range []int64{-1, 0, 1} {
 				free := uint64((boundary << 30) + delta)
 				m := &ci.Machine{Disk: &ci.Disk{Total: 256 << 30, Available: free, MeasuredAt: now}}
 				want := free < 64<<30 || prior && free < 80<<30
-				if diskPaused(prior, m, now) != want || diskPaused(prior, nil, now) != prior || diskPaused(prior, m, now.Add(16*time.Second)) != prior {
+				if diskPaused(prior, m) != want {
 					t.Fatalf("prior=%v free=%d", prior, free)
 				}
 			}
@@ -295,7 +304,7 @@ func TestQueuedJobUsesAnotherMachineDuringDiskPause(t *testing.T) {
 	report := testReport()
 	report.Architecture = "amd64"
 	report.Images = []ci.Image{heldImage()}
-	report.Machine = &ci.Machine{LogicalCPUs: 16, TotalMemoryMiB: 32768, AvailableMemoryMiB: 32768, Disk: &ci.Disk{Total: 256 << 30, Available: 63 << 30, MeasuredAt: time.Now()}}
+	report.Machine = &ci.Machine{LogicalCPUs: 16, TotalMemoryMiB: 32768, AvailableMemoryMiB: 32768, Disk: &ci.Disk{Total: 256 << 30, Available: 63 << 30, MeasuredAt: time.Now().Add(20 * time.Second)}}
 	a.ReportRunner(HubRunnerName, "", report)
 	peer := *report.Machine
 	peer.Disk = &ci.Disk{Total: 256 << 30, Available: 64 << 30, MeasuredAt: time.Now()}
