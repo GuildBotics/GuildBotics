@@ -90,7 +90,6 @@ export const ja: Record<MessageKey, string> = {
   "release.fromVerification": "{{sha}} 以降のリリースに含まれます",
   "release.afterNextVerification": "次の確認のあとのリリースに含まれます",
   "verification.more": "続きを読む",
-  "release.title": "リリース",
   "release.noRepositories": "ワークスペース {{workspace}} にはまだリポジトリがありません。",
   "release.rule": "自動のリリース",
   "release.schedule":
@@ -689,6 +688,7 @@ export const ja: Record<MessageKey, string> = {
   "commit.parents": "親コミット",
 
   "nav.releases": "リリース",
+  "nav.repositories": "リポジトリ",
   "nav.pulls": "プルリクエスト",
   "nav.relations": "タスクフロー",
   "relations.title": "タスクフロー",
@@ -814,7 +814,6 @@ export const ja: Record<MessageKey, string> = {
   "ci.tail": "末尾 {{size}} KiB",
   "ci.noArtifacts": "なし",
   "pulls.title": "プルリクエスト",
-  "pulls.ofWorkspace": "{{workspace}} のすべてのリポジトリ",
   "pulls.filters": "PR の絞り込み",
   "pulls.filterPlaceholder": "タイトル・!番号で絞り込み",
   "pulls.repository": "リポジトリ",

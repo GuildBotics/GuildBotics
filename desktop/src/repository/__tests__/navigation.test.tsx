@@ -78,8 +78,8 @@ describe("workspace navigation", () => {
       "pull requests",
       "/workspaces/acme/pulls",
       "/workspaces/beta/pulls",
-      "Pull requests",
-      "Pull requests",
+      "Repositories",
+      "Repositories",
     ],
     [
       "settings",
@@ -105,30 +105,30 @@ describe("workspace navigation", () => {
     [
       "repository",
       "/workspaces/acme/repos/demo",
-      "/workspaces/beta/task-flow",
-      "Task flow",
-      "Pull requests",
+      "/workspaces/beta/pulls",
+      "Repositories",
+      "Repositories",
     ],
     [
       "pull request",
       "/workspaces/acme/repos/demo/pulls/1",
       "/workspaces/beta/task-flow",
       "Task flow",
-      "Pull requests",
+      "Repositories",
     ],
     [
       "commit",
       "/workspaces/acme/repos/demo/commits/abc123",
       "/workspaces/beta/task-flow",
       "Task flow",
-      "Pull requests",
+      "Repositories",
     ],
     [
       "job",
       "/workspaces/acme/repos/demo/jobs/att_1",
       "/workspaces/beta/task-flow",
       "Task flow",
-      "Pull requests",
+      "Repositories",
     ],
   ])(
     "shows the current location and switches from %s to the expected page",
@@ -154,7 +154,7 @@ describe("workspace navigation", () => {
     },
   );
 
-  it("links to the task flow, timeline, pull requests, releases, and settings", async () => {
+  it("links to the task flow, timeline, repositories, and settings", async () => {
     setup();
     renderApp("/workspaces/acme/task-flow");
     const nav = await screen.findByRole("navigation", { name: "Main" });
@@ -167,9 +167,9 @@ describe("workspace navigation", () => {
       "href",
       "/workspaces/acme/timeline",
     );
-    expect(within(nav).getByRole("link", { name: "Releases" })).toHaveAttribute(
+    expect(within(nav).getByRole("link", { name: "Repositories" })).toHaveAttribute(
       "href",
-      "/workspaces/acme/releases",
+      "/workspaces/acme/pulls",
     );
     expect(
       within(nav)
@@ -180,8 +180,7 @@ describe("workspace navigation", () => {
       "Machine status",
       "Task flow",
       "Timeline",
-      "Pull requests",
-      "Releases",
+      "Repositories",
       "Service",
       "Edit Command",
       "Diagnostics",
@@ -314,7 +313,7 @@ describe("shared navigation", () => {
       "href",
       "/workspaces/acme/setup",
     );
-    await userEvent.click(within(nav).getByRole("link", { name: "Pull requests" }));
+    await userEvent.click(within(nav).getByRole("link", { name: "Repositories" }));
     expect(screen.getByRole("navigation", { name: "Main" })).toBe(nav);
     expect(window.location.pathname).toBe("/workspaces/acme/pulls");
   });
@@ -372,9 +371,9 @@ describe("collapsible sidebar", () => {
     expect(screen.getByRole("button", { name: "Expand the menu", expanded: false })).toBeVisible();
     expect(screen.queryByRole("combobox", { name: "Workspace" })).not.toBeInTheDocument();
     const nav = screen.getByRole("navigation", { name: "Main" });
-    const link = within(nav).getByRole("link", { name: "Pull requests" });
+    const link = within(nav).getByRole("link", { name: "Repositories" });
     await user.hover(link);
-    expect(await screen.findByRole("tooltip", { name: "Pull requests" })).toBeVisible();
+    expect(await screen.findByRole("tooltip", { name: "Repositories" })).toBeVisible();
 
     expect(screen.getByRole("button", { name: "Workspace: acme" })).toHaveTextContent("AC");
     await pickFromMenu(user, "Workspace: acme", "beta");
@@ -407,8 +406,8 @@ describe("collapsible sidebar", () => {
       expect(await screen.findByRole("combobox", { name: "Workspace" })).toHaveValue("acme");
       expect(page()).toHaveAttribute("inert");
       const nav = screen.getByRole("navigation", { name: "Main" });
-      await user.click(within(nav).getByRole("link", { name: "Releases" }));
-      await waitFor(() => expect(window.location.pathname).toBe("/workspaces/acme/releases"));
+      await user.click(within(nav).getByRole("link", { name: "Repositories" }));
+      await waitFor(() => expect(window.location.pathname).toBe("/workspaces/acme/pulls"));
       expect(expand()).toBeVisible();
       expect(screen.queryByRole("combobox", { name: "Workspace" })).not.toBeInTheDocument();
       expect(page()).not.toHaveAttribute("inert");

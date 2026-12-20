@@ -1,10 +1,12 @@
 // Dispatch repository routes inside the shared application shell.
 
-import { Button, Card, Code, Stack, Text } from "@mantine/core";
-import { useState } from "react";
-import { Navigate } from "react-router";
+import { Button, Card, Code, Group, Select, Stack, Text } from "@mantine/core";
+import { useEffect, useState } from "react";
+import { Navigate, useNavigate } from "react-router";
 import { Header } from "../ui/Header";
-import { Loading } from "./components/common";
+import { readStored, writeStored } from "../ui/storage";
+import { useWorkspaceRepos } from "./query/hooks";
+import { ErrorMessage, Loading } from "./components/common";
 import { NewWorkspaceModal } from "./components/NewWorkspace";
 import { useT } from "./i18n";
 import { Link } from "./router/Router";
@@ -31,8 +33,6 @@ export function RepositoryPage({
   switch (route.name) {
     case "home":
       return <Home current={current} />;
-    case "pulls":
-      return <PullsView key={route.workspace} workspace={route.workspace} repo={null} />;
     case "workspace":
       return (
         <TicketDrawer key={route.workspace}>
@@ -40,15 +40,17 @@ export function RepositoryPage({
         </TicketDrawer>
       );
     case "repo":
+    case "pulls":
+    case "releases": {
+      const workspace = route.name === "repo" ? route.repo.split("/")[0]! : route.workspace;
       return (
-        <PullsView
-          key={route.repo}
-          workspace={route.repo.split("/")[0] as string}
-          repo={route.repo}
+        <RepositoryLists
+          workspace={workspace}
+          repo={route.name === "pulls" ? null : route.repo}
+          releases={route.name === "releases"}
         />
       );
-    case "releases":
-      return <ReleasesView key={route.workspace} workspace={route.workspace} repo={route.repo} />;
+    }
     case "ticket":
       return (
         <TicketView key={`${route.repo}#${route.key}`} repo={route.repo} ticketKey={route.key} />
@@ -103,6 +105,89 @@ function Home({ current }: { current: CurrentWorkspace }) {
         {t("workspace.new")}
       </Button>
       <NewWorkspaceModal opened={creating} onClose={() => setCreating(false)} />
+    </Stack>
+  );
+}
+
+function RepositoryLists({
+  workspace,
+  repo,
+  releases,
+}: {
+  workspace: string;
+  repo: string | null;
+  releases: boolean;
+}) {
+  const t = useT();
+  const navigate = useNavigate();
+  const { query, repos } = useWorkspaceRepos(workspace);
+  const paths = repos.map((r) => r.path);
+  const key = "branvil.repository." + workspace;
+  const target = (path: string) => (releases ? href.releases(workspace, path) : href.repo(path));
+  useEffect(() => {
+    if (repo && repos.some((r) => r.path === repo)) writeStored(key, repo);
+  }, [key, repo, repos]);
+  if (!repo && paths.length) {
+    const last = readStored(key);
+    return <Navigate replace to={target(last && paths.includes(last) ? last : paths[0]!)} />;
+  }
+  // Archived repositories remain addressable through their own URLs.
+  if (repo && !paths.includes(repo)) paths.unshift(repo);
+  return (
+    <Stack gap="lg">
+      <Group gap="sm">
+        <Header title={t("nav.repositories")} />
+        {repo &&
+          (paths.length === 1 ? (
+            <Text c="dimmed" style={{ overflowWrap: "anywhere" }}>
+              {repo}
+            </Text>
+          ) : (
+            <Select
+              aria-label={t("pulls.repository")}
+              w={220}
+              maw="100%"
+              value={repo}
+              allowDeselect={false}
+              data={paths}
+              onChange={(path) => path && navigate(target(path))}
+            />
+          ))}
+      </Group>
+      {query.error && <ErrorMessage error={query.error} />}
+      {repo ? (
+        <>
+          <Group component="nav" aria-label={t("nav.repositories")} gap="xxs">
+            <Link
+              className="nav-item"
+              aria-current={!releases ? "page" : undefined}
+              to={href.repo(repo)}
+            >
+              {t("nav.pulls")}
+            </Link>
+            <Link
+              className="nav-item"
+              aria-current={releases ? "page" : undefined}
+              to={href.releases(workspace, repo)}
+            >
+              {t("nav.releases")}
+            </Link>
+          </Group>
+          {releases ? (
+            <ReleasesView key={repo} repo={repo} />
+          ) : (
+            <PullsView key={repo} repo={repo} />
+          )}
+        </>
+      ) : query.isPending ? (
+        <Loading />
+      ) : (
+        !query.error && (
+          <Card p="lg">
+            <div className="empty-row">{t("release.noRepositories", { workspace })}</div>
+          </Card>
+        )
+      )}
     </Stack>
   );
 }

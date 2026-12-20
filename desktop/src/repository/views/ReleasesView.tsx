@@ -13,7 +13,6 @@ import {
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Info, Tag } from "lucide-react";
 import { useState, type ReactNode } from "react";
-import { useNavigate } from "react-router";
 import * as api from "../api/endpoints";
 import type { ReleasePoint, Releases, VerificationCommit } from "../api/types";
 import {
@@ -25,65 +24,16 @@ import {
   StateBadge,
   Time,
 } from "../components/common";
-import { RepositorySelect } from "../components/RepositorySelect";
 import { Header } from "../../ui/Header";
 import { InfoCallout } from "../../ui/formParts";
 import { useT, type Translate } from "../i18n";
-import { useSession, useWorkspaceRepos } from "../query/hooks";
+import { useSession } from "../query/hooks";
 import { keys } from "../query/keys";
 import { Link } from "../router/Router";
 import { href } from "../router/routes";
 import { releaseTiming, VERIFICATION_SHA_LENGTH, verificationTone } from "./verification";
 
-/**
- * The releases of a workspace's repository, chosen at the top of the page
- * (its first repository until one is chosen): when they are made
- * automatically, the verified commits of the default branch the owner can
- * release, and the releases made so far.
- */
-export function ReleasesView({ workspace, repo }: { workspace: string; repo: string | null }) {
-  const t = useT();
-  const navigate = useNavigate();
-  const { query: repos, repos: active } = useWorkspaceRepos(workspace);
-  const paths = active.map((r) => r.path);
-  const shown = repo ?? paths[0] ?? null;
-  return (
-    <Stack gap="lg">
-      <Header title={t("release.title")} />
-      {!shown && (
-        <Card p="lg">
-          {repos.error ? (
-            <ErrorMessage error={repos.error} />
-          ) : repos.isPending ? (
-            <Loading />
-          ) : (
-            <div className="list">
-              <div className="empty-row">{t("release.noRepositories", { workspace })}</div>
-            </div>
-          )}
-        </Card>
-      )}
-      {shown && (
-        <RepositoryReleases
-          key={shown}
-          repo={shown}
-          filter={
-            <>
-              <RepositorySelect
-                selected={shown}
-                paths={paths}
-                onChange={(path) => navigate(href.releases(workspace, path))}
-              />
-              {repos.error && <ErrorMessage error={repos.error} />}
-            </>
-          }
-        />
-      )}
-    </Stack>
-  );
-}
-
-function RepositoryReleases({ repo, filter }: { repo: string; filter: ReactNode }) {
+export function ReleasesView({ repo }: { repo: string }) {
   const owner = useSession().data?.me.kind === "owner";
   const releases = useQuery({
     queryKey: keys.releases(repo),
@@ -95,7 +45,6 @@ function RepositoryReleases({ repo, filter }: { repo: string; filter: ReactNode 
     <>
       <Card p="lg">
         <Stack gap="sm">
-          {filter}
           {releases.error && <ErrorMessage error={releases.error} />}
           {releases.isPending && <Loading />}
           {data && <ReleaseRule repo={repo} owner={owner} data={data} />}

@@ -34,12 +34,12 @@ describe("change events", () => {
   });
 
   it.each(["pull", "check", "repo", "upstream"] as const)(
-    "refreshes merged PR pages for a %s event in any listed repository",
+    "refreshes PR pages for a %s event in their repository",
     (kind) => {
       const lists = new QueryClient();
-      const shown = keys.pullList(["acme/demo", "acme/web"], "closed");
+      const shown = keys.pullList("acme/web", "closed");
       lists.setQueryData(shown, {});
-      lists.setQueryData(keys.pullList(["beta/demo"], "all"), {});
+      lists.setQueryData(keys.pullList("beta/demo", "all"), {});
       expect(stale(lists, { kind, path: "ACME/WEB", id: "1" })).toEqual([k(shown)]);
     },
   );

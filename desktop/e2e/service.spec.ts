@@ -301,7 +301,7 @@ async function captureScreens(
         ["service", serviceUrl, "Service"],
         ["members", membersUrl, "Member status"],
         ["settings-reference", "/setup?section=members&tab=patrol", "Settings"],
-        ["pulls-reference", "/workspaces/acme/pulls", "Pull requests"],
+        ["pulls-reference", "/workspaces/acme/pulls", "Repositories"],
       ]) {
         if (screen === "members") {
           for (const [url, response] of meterRoutes) await page.route(url, response);

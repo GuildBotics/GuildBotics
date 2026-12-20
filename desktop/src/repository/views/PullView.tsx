@@ -118,13 +118,12 @@ export function PullView({
     : undefined;
   const state = pr.merged ? "merged" : pr.state;
   const upstreamPull = pr.upstream;
-  const workspace = repo.split("/")[0] as string;
   const fileItems = files.data?.items;
 
   return (
     <Stack gap="lg">
       <Header
-        back={<Link to={href.pulls(workspace)}>{t("nav.pulls")}</Link>}
+        back={<Link to={href.repo(repo)}>{t("nav.pulls")}</Link>}
         title={
           <EditableTitle
             prefix={pr.label}

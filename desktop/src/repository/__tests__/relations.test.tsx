@@ -1877,7 +1877,7 @@ it("keeps the selection when Escape closes the menu opened over the task flow on
     expect(selected()).toBe(true);
     await user.click(screen.getByRole("button", { name: "Expand the menu" }));
     within(screen.getByRole("navigation", { name: "Main" }))
-      .getByRole("link", { name: "Releases" })
+      .getByRole("link", { name: "Repositories" })
       .focus();
     await user.keyboard("{Escape}");
     expect(screen.getByRole("button", { name: "Expand the menu" })).toHaveFocus();

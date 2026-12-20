@@ -94,7 +94,7 @@ describe("pull request pagination", () => {
     },
   );
 
-  it("merges repository pages by server readiness and reorders on a CI event", async () => {
+  it("shows server readiness order and reorders on a CI event", async () => {
     const ready = { ...row("acme/demo", 1, 1), merge_order: [0, 0, 0] };
     const review = { ...row("acme/demo", 2, 3), merge_order: [6, 0, 0] };
     const gating = { ...row("acme/web", 3, 2), merge_order: [2, 0, 0] };
@@ -106,9 +106,9 @@ describe("pull request pagination", () => {
       "GET /api/v1/repos/acme/web/pulls": page([gating]),
     });
     const { client } = renderApp("/workspaces/acme/pulls");
-    await waitFor(() => expect(rows()).toHaveLength(3));
+    await waitFor(() => expect(rows()).toHaveLength(2));
     expect(rows().map((r) => r.getAttribute("aria-label"))).toEqual(
-      [ready, gating, review].map((p) => `${p.repository} ${p.label} ${p.title}`),
+      [ready, review].map((p) => `${p.repository} ${p.label} ${p.title}`),
     );
     demo = [
       { ...review, merge_order: [0, 0, 0] },
@@ -117,7 +117,7 @@ describe("pull request pagination", () => {
     act(() => applyChange({ kind: "check", path: "acme/demo", id: "new-result" }, client));
     await waitFor(() =>
       expect(rows().map((r) => r.getAttribute("aria-label"))).toEqual(
-        [review, gating, ready].map((p) => `${p.repository} ${p.label} ${p.title}`),
+        [review, ready].map((p) => `${p.repository} ${p.label} ${p.title}`),
       ),
     );
   });
@@ -180,12 +180,10 @@ describe("pull request pagination", () => {
   });
 
   it.each([false, true])(
-    "loads older PRs in global order (workspace: %s), resets state and refetches on events",
+    "loads older PRs in server order (workspace: %s), resets state and refetches on events",
     async (workspace) => {
       const demo = Array.from({ length: 61 }, (_, i) => row("acme/demo", 61 - i, 61 - i));
       const other = row("acme/web", 1, 10);
-      // This buffered row must wait for newer rows on demo's unread page.
-      other.updated_at = "2026-10-20T00:00:10.500Z";
       const fake = fakeApi({
         ...shell,
         "GET /api/v1/repos": page([repository("acme/demo"), repository("acme/web")]),
@@ -218,10 +216,9 @@ describe("pull request pagination", () => {
       await user.click(screen.getByRole("button", { name: "Load more pull requests" }));
       await waitFor(() => expect(rows()).toHaveLength(60));
       await user.click(screen.getByRole("button", { name: "Load more pull requests" }));
-      await waitFor(() => expect(rows()).toHaveLength(workspace ? 62 : 61));
-      const expected = workspace ? [...demo.slice(0, 51), other, ...demo.slice(51)] : demo;
+      await waitFor(() => expect(rows()).toHaveLength(61));
       expect(rows().map((r) => r.getAttribute("aria-label"))).toEqual(
-        expected.map((p) => `${p.repository} ${p.label} ${p.title}`),
+        demo.map((p) => `${p.repository} ${p.label} ${p.title}`),
       );
       expect(
         screen.queryByRole("button", { name: "Load more pull requests" }),
@@ -231,14 +228,12 @@ describe("pull request pagination", () => {
           .calls("GET", "/api/v1/repos/acme/demo/pulls")
           .map((r) => new URLSearchParams(r.search).get("cursor")),
       ).toEqual([null, null, "30", "60"]);
-      if (!workspace) expect(fake.calls("GET", "/api/v1/repos/acme/web/pulls")).toHaveLength(0);
+      expect(fake.calls("GET", "/api/v1/repos/acme/web/pulls")).toHaveLength(0);
 
-      // Refetch starts at the first page and rebuilds buffered tails, rather than
-      // retaining rows from before the PR's update.
       demo[0] = { ...demo[0]!, title: "Changed after loading" };
       act(() => applyChange({ kind: "pull", path: "acme/demo", id: "61" }, client));
       await screen.findByText("Changed after loading");
-      expect(rows()).toHaveLength(workspace ? 62 : 61);
+      expect(rows()).toHaveLength(61);
       await choose(user, "State", "State: Any");
       await waitFor(() => expect(rows()).toHaveLength(30));
       const all = fake

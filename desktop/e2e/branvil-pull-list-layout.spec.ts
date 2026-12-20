@@ -206,7 +206,7 @@ for (const locale of ["en-US", "ja-JP"]) {
           const reviewer = rows.nth(1).getByRole("img", {name: /^Example Reviewer \(review-bot-0\)/});
           await reviewer.tap();
           await expect(page.getByRole("tooltip", { name: /^Example Reviewer/ }).first()).toBeVisible();
-          await expect(page).toHaveURL(/\/workspaces\/acme\/pulls/);
+          await expect(page).toHaveURL(/\/workspaces\/acme\/repos\/demo$/);
           await page.keyboard.press("Tab");
         }
         const current = rows.nth(2);

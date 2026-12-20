@@ -276,7 +276,10 @@ describe("pages", () => {
     const fake = fakeApi({
       ...SHELL,
       "GET /api/v1/repos": page([repo("acme/demo")]),
-      [`GET ${base}`]: page(pulls),
+      [`GET ${base}`]: (req) =>
+        req.search.includes("cursor=")
+          ? page(pulls.slice(30))
+          : json(200, { items: pulls.slice(0, 30), next_cursor: "older" }),
       ...Object.fromEntries(
         pulls.map(({ number }) => [
           `GET ${base}/${number}/checks`,
@@ -301,7 +304,7 @@ describe("pages", () => {
     expect(await ciCell(1).findByText("no checks")).toBeInTheDocument();
   });
 
-  it("lists the pull requests of the workspace's repositories, newest first, and narrows them to one repository", async () => {
+  it("only requests the selected repository and switches via its URL", async () => {
     const older = pull({ updated_at: "2026-10-13T10:00:00.000Z" });
     const newer = pull({
       url: `${window.location.origin}/workspaces/acme/repos/web/pulls/1`,
@@ -349,27 +352,25 @@ describe("pages", () => {
     });
     const user = userEvent.setup();
     renderApp("/workspaces/acme/pulls");
-    const table = await screen.findByRole("table", { name: "Pull requests" });
-    await waitFor(() => expect(within(table).getAllByRole("row")).toHaveLength(3));
-    const rows = within(table).getAllByRole("row").slice(1);
-    expect(rows.map((r) => r.getAttribute("aria-label"))).toEqual([
-      "acme/web !1 Draft work",
-      "acme/demo !3 Fix login",
-    ]);
-    expect(rows[1]).toHaveAttribute("href", "/workspaces/acme/repos/demo/pulls/3");
+    expect(await screen.findByRole("row", { name: "acme/demo !3 Fix login" })).toHaveAttribute(
+      "href",
+      "/workspaces/acme/repos/demo/pulls/3",
+    );
+    expect(fake.calls("GET", "/api/v1/repos/acme/web/pulls")).toHaveLength(0);
+    await choose(user, "Repository", "acme/web");
+    const draft = await screen.findByRole("row", { name: "acme/web !1 Draft work" });
+    expect(window.location.pathname).toBe("/workspaces/acme/repos/web");
+    const table = screen.getByRole("table", { name: "Pull requests" });
+    expect(within(table).getAllByRole("row")).toHaveLength(2);
     expect(
-      (await within(rows[0] as HTMLElement).findByText("Draft")).closest(".unmet-requirements"),
+      (await within(draft).findByText("Draft")).closest(".unmet-requirements"),
     ).toHaveAttribute("title", "The pull request is a draft.");
     expect(
-      within(rows[0] as HTMLElement)
-        .getByText("Requirements unmet")
-        .closest(".mantine-Badge-root"),
+      within(draft).getByText("Requirements unmet").closest(".mantine-Badge-root"),
     ).toHaveAttribute("title", "The pull request is a draft.");
     expect(within(table).getByRole("columnheader", { name: "Reviewers" })).toBeInTheDocument();
-    for (const row of rows) {
-      expect(within(row).getByRole("img", { name: "owner · Requested" })).toBeInTheDocument();
-      expect(within(row).queryByRole("button")).not.toBeInTheDocument();
-    }
+    expect(within(draft).getByRole("img", { name: "owner · Requested" })).toBeInTheDocument();
+    expect(within(draft).queryByRole("button")).not.toBeInTheDocument();
     // Another workspace's repository is not read, nor an archived one.
     expect(fake.calls("GET", "/api/v1/repos/beta/x/pulls")).toHaveLength(0);
     expect(fake.calls("GET", "/api/v1/repos/acme/old/pulls")).toHaveLength(0);
@@ -409,8 +410,11 @@ describe("pages", () => {
       "GET /api/v1/repos": page([repo("acme/demo")]),
       "GET /api/v1/repos/acme/demo/pulls": page([]),
     });
+    localStorage.setItem("branvil.repository.acme", "acme/removed");
     renderApp("/workspaces/acme/pulls");
     expect(await screen.findByText("No open pull requests.")).toBeInTheDocument();
+    expect(window.location.pathname).toBe("/workspaces/acme/repos/demo");
+    expect(screen.queryByRole("combobox", { name: "Repository" })).not.toBeInTheDocument();
   });
 
   it("shows a commit's message, author, and parents", async () => {
@@ -996,7 +1000,7 @@ describe("pages", () => {
     const user = userEvent.setup();
     await user.click(status);
     expect(await screen.findByRole("tooltip")).toHaveTextContent("review-bot · Approved");
-    expect(window.location.pathname).toBe("/workspaces/acme/pulls");
+    expect(window.location.pathname).toBe("/workspaces/acme/repos/demo");
     await user.click(within(row).getByText("Fix login"));
     expect(window.location.pathname).toBe("/workspaces/acme/repos/demo/pulls/3");
   });

@@ -87,7 +87,7 @@ export const href = {
     "/settings/repositories" +
     (section ? `/${encodeURIComponent(section)}` : ""),
   repoSettings: (repo: string) => `${repositoryPath(repo)}/settings`,
-  /** A workspace's releases page, showing `repo` or its first repository. */
+  /** A workspace's releases page, showing `repo` or the workspace selection. */
   releases: (workspace: string, repo?: string) =>
     repo ? `${repositoryPath(repo)}/releases` : `${workspacePath(workspace)}/releases`,
   workspace: (workspace: string) => `${workspacePath(workspace)}/task-flow`,
