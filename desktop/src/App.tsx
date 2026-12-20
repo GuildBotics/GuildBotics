@@ -57,6 +57,7 @@ import {
   RotateCcw,
   Search,
   Server,
+  ArrowLeft,
   Settings,
   Sparkles,
   Square,
@@ -254,12 +255,16 @@ export function App() {
     settings: labels["/setup"],
     not_found: repositoryT("notFound.title"),
   }[route.name];
+  const settings = page === "/setup" || Boolean(repositorySettings);
+  const [menu, setMenu] = useState<HTMLDivElement | null>(null);
   usePageTitle(
-    page === "/overview"
-      ? labels["/service"]
-      : Object.hasOwn(labels, page) && page.startsWith("/")
-        ? labels[page as keyof typeof labels]
-        : repositoryLabel,
+    settings
+      ? undefined
+      : page === "/overview"
+        ? labels["/service"]
+        : Object.hasOwn(labels, page) && page.startsWith("/")
+          ? labels[page as keyof typeof labels]
+          : repositoryLabel,
   );
   // A selected folder without a Hub workspace is configured on the local setup route.
   const localSetup =
@@ -316,92 +321,109 @@ export function App() {
     }
     requestNavigation(() => navigate(destination));
   };
+  const [previous, setPrevious] = useState({ workspace, url: "" });
+  const url = pathname + search + hash;
+  if (!settings && page !== "/" && !workspaceRedirect && previous.url !== url)
+    setPrevious({ workspace, url });
+  const back = (previous.workspace === visibleWorkspace && previous.url) || scope + "/service";
   return (
     <AppShell
       collapseLabel={repositoryT("nav.collapse")}
       expandLabel={repositoryT("nav.expand")}
       sidebar={
-        <WorkspaceSelect
-          current={{ ...current, name: visibleWorkspace }}
-          available={hosted}
-          onWorkspaceChange={switchWorkspace}
-          hubVersion={hub.data?.current}
-        >
-          <nav className="nav" aria-label={repositoryT("nav.main")}>
-            {configured || visibleWorkspace ? (
-              <GuardedNavLink
-                to={scope + "/members"}
-                icon={<Users size={18} />}
-                label={labels["/members"]}
-              />
-            ) : null}
-            {visibleWorkspace && hosted && (
-              <>
+        <>
+          {settings && (
+            <GuardedNavLink
+              to={back}
+              icon={<ArrowLeft size={18} />}
+              label={t("setup.status.back")}
+            />
+          )}
+          <WorkspaceSelect
+            current={{ ...current, name: visibleWorkspace }}
+            available={hosted}
+            onWorkspaceChange={switchWorkspace}
+            hubVersion={hub.data?.current}
+          >
+            {settings ? (
+              <div className="settings-menu" ref={setMenu} />
+            ) : (
+              <nav className="nav" aria-label={repositoryT("nav.main")}>
+                {configured || visibleWorkspace ? (
+                  <GuardedNavLink
+                    to={scope + "/members"}
+                    icon={<Users size={18} />}
+                    label={labels["/members"]}
+                  />
+                ) : null}
+                {visibleWorkspace && hosted && (
+                  <>
+                    <GuardedNavLink
+                      to={scope + "/machines"}
+                      icon={<Server size={18} />}
+                      label={labels["/machines"]}
+                    />
+                    <GuardedNavLink
+                      to={href.workspace(visibleWorkspace)}
+                      active={route.name === "ticket"}
+                      icon={<Workflow size={18} />}
+                      label={labels.relations}
+                    />
+                    <GuardedNavLink
+                      to={scope + "/timeline"}
+                      icon={<ChartGantt size={18} />}
+                      label={labels["/timeline"]}
+                    />
+                    <GuardedNavLink
+                      to={href.pulls(visibleWorkspace)}
+                      active={[
+                        "repo",
+                        "pull",
+                        "commit",
+                        "job",
+                        "test_failures",
+                        "ci",
+                        "releases",
+                      ].includes(route.name)}
+                      icon={<BookMarked size={18} />}
+                      label={repositoryT("nav.repositories")}
+                    />
+                  </>
+                )}
                 <GuardedNavLink
-                  to={scope + "/machines"}
-                  icon={<Server size={18} />}
-                  label={labels["/machines"]}
+                  to={scope + "/service"}
+                  icon={<Activity size={18} />}
+                  label={labels["/service"]}
+                >
+                  <NavStatusIndicator
+                    label={t(`app.navStatus.service.${serviceNavState}`)}
+                    state={serviceNavState}
+                  />
+                </GuardedNavLink>
+                <GuardedNavLink
+                  to={scope + "/commands"}
+                  icon={<Terminal size={18} />}
+                  label={labels["/commands"]}
+                >
+                  <NavStatusIndicator
+                    label={t(`app.navStatus.commands.${commandNavState}`)}
+                    state={commandNavState}
+                  />
+                </GuardedNavLink>
+                <GuardedNavLink
+                  to={scope + "/diagnostics"}
+                  icon={<ListChecks size={18} />}
+                  label={labels["/diagnostics"]}
                 />
                 <GuardedNavLink
-                  to={href.workspace(visibleWorkspace)}
-                  active={route.name === "ticket"}
-                  icon={<Workflow size={18} />}
-                  label={labels.relations}
+                  to={scope + "/setup"}
+                  icon={<Settings size={18} />}
+                  label={labels["/setup"]}
                 />
-                <GuardedNavLink
-                  to={scope + "/timeline"}
-                  icon={<ChartGantt size={18} />}
-                  label={labels["/timeline"]}
-                />
-                <GuardedNavLink
-                  to={href.pulls(visibleWorkspace)}
-                  active={[
-                    "repo",
-                    "pull",
-                    "commit",
-                    "job",
-                    "test_failures",
-                    "ci",
-                    "releases",
-                  ].includes(route.name)}
-                  icon={<BookMarked size={18} />}
-                  label={repositoryT("nav.repositories")}
-                />
-              </>
+              </nav>
             )}
-            <GuardedNavLink
-              to={scope + "/service"}
-              icon={<Activity size={18} />}
-              label={labels["/service"]}
-            >
-              <NavStatusIndicator
-                label={t(`app.navStatus.service.${serviceNavState}`)}
-                state={serviceNavState}
-              />
-            </GuardedNavLink>
-            <GuardedNavLink
-              to={scope + "/commands"}
-              icon={<Terminal size={18} />}
-              label={labels["/commands"]}
-            >
-              <NavStatusIndicator
-                label={t(`app.navStatus.commands.${commandNavState}`)}
-                state={commandNavState}
-              />
-            </GuardedNavLink>
-            <GuardedNavLink
-              to={scope + "/diagnostics"}
-              icon={<ListChecks size={18} />}
-              label={labels["/diagnostics"]}
-            />
-            <GuardedNavLink
-              to={scope + "/setup"}
-              active={route.name === "settings" || page === "/setup"}
-              icon={<Settings size={18} />}
-              label={labels["/setup"]}
-            />
-          </nav>
-        </WorkspaceSelect>
+          </WorkspaceSelect>
+        </>
       }
     >
       {config.data?.workspace_problem ? (
@@ -426,8 +448,9 @@ export function App() {
       {configured && !waitingForWorkspace ? <SystemAlertBand key={visibleWorkspace} /> : null}
       {waitingForWorkspace ? null : workspaceRedirect ? (
         <Navigate replace to={workspaceRedirect + search + hash} />
-      ) : page === "/setup" || repositorySettings ? (
+      ) : settings ? (
         <SetupPage
+          menu={menu}
           workspace={visibleWorkspace}
           repositoriesAvailable={hosted}
           repositorySettings={repositorySettings}

@@ -154,10 +154,51 @@ test("uses one sidebar and session when changing screens and workspaces", async 
   await page.goto("/setup?section=verification");
   await expect(page).toHaveURL(/\/workspaces\/navigation-test\/setup\?section=verification$/);
   await expect(workspace).toHaveValue("navigation-test");
-  await expect(nav.getByRole("link", { name: "Settings" })).toHaveAttribute("aria-current", "page");
+  await expect(sidebar.getByRole("link", { name: "Verification" })).toHaveAttribute(
+    "aria-current",
+    "page",
+  );
   await workspace.click();
   await page.getByRole("option", { name: "acme", exact: true }).click();
   await expect(page).toHaveURL(/\/workspaces\/acme\/setup\?section=verification$/);
+});
+
+test("shares the settings sidebar and saves with the narrow menu closed", async ({ page }) => {
+  await page.setViewportSize({ width: 1060, height: 800 });
+  await page.goto("/workspaces/acme/diagnostics?tab=memory");
+  const sidebar = page.getByRole("complementary");
+  const selected = sidebar.locator('[aria-current="page"]');
+  await expect(selected).toHaveText("Diagnostics");
+  const appearance = () =>
+    selected.evaluate((el) => {
+      const style = getComputedStyle(el);
+      return [style.backgroundColor, style.boxShadow, el.closest("aside")?.clientWidth];
+    });
+  const normal = await appearance();
+  await sidebar.getByRole("link", { name: "Settings" }).click();
+  await expect(selected).toHaveText("Workspace");
+  expect(await appearance()).toEqual(normal);
+  const description = page.getByLabel("Project description");
+  await expect(description).toBeVisible();
+  expect((await description.boundingBox())!.width).toBeGreaterThan(650);
+  await page.setViewportSize({ width: 900, height: 800 });
+  const expand = sidebar.getByRole("button", { name: "Expand the menu" });
+  for (const name of ["Integrations", "Workspace"]) {
+    await expand.click();
+    await sidebar.getByRole("link", { name, exact: true }).click();
+    await expect(expand).toBeVisible();
+    await expect(selected).toHaveText(name);
+  }
+  await description.fill("Narrow workspace");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+  await expand.click();
+  await sidebar.getByRole("link", { name: "Back" }).click();
+  await expect(page).toHaveURL("/workspaces/acme/diagnostics?tab=memory");
+  await expect(expand).toBeVisible();
+  await page.goto("/workspaces/acme/setup");
+  await sidebar.getByRole("link", { name: "Back" }).click();
+  await expect(page).toHaveURL("/workspaces/acme/service");
 });
 
 test("opens the repository list and editor in the same settings layout", async ({ page }) => {
@@ -320,7 +361,7 @@ test("scrolls AI settings links below the fixed save heading", async ({ page }) 
   }
 
   // Leave enough scroll range with Advanced settings closed.
-  await page.setViewportSize({ width: 1024, height: 450 });
+  await page.setViewportSize({ width: 1024, height: 330 });
   // Observe the programmatic jump at its destination, after any smooth scrolling.
   await page.addInitScript(() => {
     const scrollIntoView = Element.prototype.scrollIntoView;
@@ -408,7 +449,7 @@ test("opens each member screen directly and manages CI images with the agent env
   await expect(images.getByRole("button", { name: "Add image" })).toBeVisible();
 
   await section("Notifications").click();
-  await expect(page.getByRole("heading", { name: "Notifications" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Notifications", level: 3 })).toBeVisible();
   await expect(page.getByText("Webhook URL", { exact: true })).toBeVisible();
 });
 
@@ -1188,19 +1229,9 @@ test("keeps warning feedback, page recovery, and entry guidance readable", async
   await page.goto("/workspaces/acme/setup?section=project");
   const settingsNav = page.getByRole("navigation", { name: "Settings sections" });
   const selectedSection = settingsNav.getByRole("link", { name: "Workspace", exact: true });
-  const mainNav = page.getByRole("navigation", { name: "Main", exact: true });
-  const selectedPage = mainNav.getByRole("link", { name: "Settings" });
-  await expect(selectedPage).toHaveAttribute("aria-current", "page");
+  await expect(page.getByRole("navigation", { name: "Main" })).toHaveCount(0);
   await expect(selectedSection).toHaveAttribute("aria-current", "page");
-  const sectionAppearance = await selectedSection.evaluate((element) => {
-    const { backgroundColor, boxShadow } = getComputedStyle(element);
-    return { backgroundColor, boxShadow };
-  });
-  await expect(selectedPage).toHaveCSS("background-color", sectionAppearance.backgroundColor);
-  await expect(selectedPage).toHaveCSS("box-shadow", sectionAppearance.boxShadow);
-  await expect(selectedPage).toHaveCSS("font-weight", "400");
   await expect(selectedSection).toHaveCSS("font-weight", "400");
-  await expect(selectedPage).toHaveCSS("font-size", "16px");
   await expect(selectedSection).toHaveCSS("font-size", "16px");
   if (directory) await capture(page, "shell-settings");
 

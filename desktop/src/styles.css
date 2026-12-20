@@ -167,6 +167,20 @@ body {
   position: relative;
 }
 
+.sidebar:not(.compact) > .nav-item {
+  position: absolute;
+  top: 4px;
+  left: 12px;
+}
+
+.settings-menu .nav-item-label {
+  white-space: normal;
+}
+
+.settings-menu .nav-item > svg {
+  flex-shrink: 0;
+}
+
 .sidebar-toggle {
   position: absolute;
   right: 12px;
@@ -299,23 +313,6 @@ body {
 }
 
 /* Setup navigation */
-.setup-layout {
-  align-items: start;
-  display: grid;
-  gap: 18px;
-  grid-template-columns: 270px minmax(0, 1fr);
-}
-
-.setup-nav {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.setup-nav-item > svg {
-  margin-inline: 2px;
-}
-
 .setting-row {
   align-items: center;
   display: flex;
@@ -355,17 +352,6 @@ body {
   gap: var(--mantine-spacing-xxs);
   padding-inline-end: var(--mantine-spacing-xs);
   border-radius: var(--mantine-radius-sm);
-}
-
-@media (901px <= width <= 1120px) {
-  .setup-layout.setup-layout-members {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .setup-layout-members .setup-nav {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
 }
 
 @media (max-width: 900px) {
@@ -484,13 +470,6 @@ body {
 
 .setting-editor-header h4 {
   overflow-wrap: anywhere;
-}
-
-@media (min-width: 901px) {
-  .setup-layout-environment .setup-nav {
-    position: sticky;
-    top: 0;
-  }
 }
 
 .agent-environment-settings {
@@ -702,11 +681,6 @@ body {
 
 .nav-item:hover {
   background: var(--color-bg-hover);
-}
-
-.nav-item.setup-nav-item {
-  min-height: 44px;
-  padding-inline: 10px;
 }
 
 .nav-item[aria-current="page"] {
@@ -3033,10 +3007,6 @@ pre {
   }
 
   @media (max-width: 900px) {
-    .setup-layout {
-      grid-template-columns: 1fr;
-    }
-
     .commands-layout,
     .grid {
       grid-template-columns: 1fr;
@@ -4256,7 +4226,6 @@ pre {
   }
 
   @media (max-width: 900px) {
-    .setup-layout,
     .detail {
       grid-template-columns: 1fr;
     }

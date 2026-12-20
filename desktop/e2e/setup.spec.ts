@@ -21,7 +21,7 @@ for (const width of [1440, 1024]) {
       });
     });
     await page.goto("/");
-    await expect(page.locator(".setup-nav-item .mantine-ThemeIcon-root").first()).toBeVisible();
+    await expect(page.locator(".nav-item .mantine-ThemeIcon-root").first()).toBeVisible();
     await captureRepositoryScreen(page, "setup-warnings", width);
   });
 }
@@ -83,7 +83,7 @@ test("follows the first setup, saves the workspace, and opens Service", async ({
     await page.getByRole("button", { name: "Create initial settings" }).click();
     await expect(page.getByText("Initial settings created")).toBeVisible();
     await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible();
-    await page.getByRole("link", { name: "Service", exact: true }).click();
+    await page.getByRole("link", { name: "Back", exact: true }).click();
     await expect(page).toHaveURL(/\/service$/);
     await expect(page.getByRole("heading", { name: "Service", exact: true })).toBeVisible();
     expect(readProject()).toMatchObject({
@@ -190,8 +190,6 @@ test("follows the first setup, saves the workspace, and opens Service", async ({
   // the backend serves for the provider. jsdom can only prove the editor state
   // changed; that a number survives client -> FastAPI -> YAML as a number needs
   // this real stack. Branch coverage stays in the unit / component tests.
-  await page.getByRole("link", { name: "Settings", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible();
   await page.getByRole("link", { name: "LLM / AI CLI tools", exact: true }).click();
   await page.getByRole("button", { name: "Advanced settings", exact: true }).click();
 

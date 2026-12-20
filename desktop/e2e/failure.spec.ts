@@ -36,7 +36,9 @@ test("warns on a lost event stream and refreshes the screen after the server res
   const unreachable = page.getByRole("dialog", { name: "Cannot reach GuildBotics" });
   await expect(unreachable).toBeVisible({ timeout: 45_000 });
   // What was on the screen stays under the notice.
-  await expect(page.getByRole("navigation", { name: "Main", exact: true })).toBeAttached();
+  await expect(
+    page.getByRole("navigation", { name: "Settings sections", exact: true }),
+  ).toBeAttached();
 
   // The service must also remain recoverable when selection encounters a
   // corrupt device registry; this exercises real startup and its HTTP contract.
@@ -52,12 +54,14 @@ test("warns on a lost event stream and refreshes the screen after the server res
   await stream;
   await expect(streamWarning).toBeHidden();
   await expect(unreachable).toHaveCount(0, { timeout: 60_000 });
-  await expect(page.getByRole("navigation", { name: "Main", exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("navigation", { name: "Settings sections", exact: true }),
+  ).toBeVisible();
   const registryWarning = page
     .getByRole("alert")
     .filter({ hasText: "Could not read the workspace registry." });
   await expect(registryWarning).toBeVisible();
-  await expect(page.getByRole("link", { name: "Settings" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Back" })).toBeVisible();
 
   const preparing = await ownerApi(ctx, "/hub-status", {
     method: "POST",
@@ -78,7 +82,9 @@ test("warns on a lost event stream and refreshes the screen after the server res
   expect((await recovered.json()).input_store_problem).toBe("");
   await expect(registryWarning).toHaveCount(0);
   await page.reload();
-  await expect(page.getByRole("navigation", { name: "Main", exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("navigation", { name: "Settings sections", exact: true }),
+  ).toBeVisible();
   // The shell appears before the browser has read the recovered device configuration.
   await expect(page.getByRole("textbox", { name: "Workspace", exact: true })).toHaveValue(/\S/);
   await expect(registryWarning).toHaveCount(0);

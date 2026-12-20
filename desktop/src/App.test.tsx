@@ -119,7 +119,7 @@ describe("App", () => {
     });
     window.location.hash = "#/setup";
     renderApp();
-    expect(await screen.findByRole("link", { name: t()("app.nav.setup") })).toBeVisible();
+    expect(await screen.findByRole("link", { name: t()("setup.status.back") })).toBeVisible();
     await waitFor(() => expect(screen.queryByRole("combobox", { name: "Workspace" })).toBeNull());
     expect(screen.queryByRole("link", { name: "Task flow" })).not.toBeInTheDocument();
   });
@@ -181,12 +181,12 @@ describe("App", () => {
     ["/service", "Service"],
     ["/commands", "Edit Command"],
     ["/diagnostics", "Diagnostics"],
-    ["/setup", "Settings"],
+    ["/setup", "Workspace"],
     ["/workspaces/acme/task-flow", "Task flow"],
     ["/workspaces/acme/repos/demo/pulls/42", "Pull requests"],
     ["/workspaces/acme/repos/demo/tickets/42", "Task flow"],
     ["/workspaces/acme/releases", "Releases"],
-    ["/workspaces/acme/repos/demo/settings", "Settings"],
+    ["/workspaces/acme/repos/demo/settings", "Repositories"],
     ["/workspaces/acme/missing", "Page not found"],
   ])("sets the browser title for %s", async (path, title) => {
     window.location.hash = `#${path}`;
