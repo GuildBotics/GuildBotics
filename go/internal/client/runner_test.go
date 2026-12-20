@@ -1,14 +1,11 @@
 package client
 
 import (
-	"encoding/base64"
-	"encoding/binary"
 	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-	"unicode/utf16"
 
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/runner"
@@ -146,63 +143,5 @@ func TestTheLinuxServiceReadsSystemdCredentialsAndNeverTheKeychain(t *testing.T)
 	}
 	if token, found, err := stored(false, credentials, func() (string, bool, error) { return "bvt_keychain", true, nil }); err != nil || !found || token != "bvt_keychain" {
 		t.Fatal(token, found, err)
-	}
-}
-
-func TestServiceIsPerUserPersistentAndHasNoTokenArgument(t *testing.T) {
-	script := serviceScript("C:/O'Brien/guildbotics.exe", 7878, "C:/RunnerHome")
-	for _, required := range []string{
-		"-AtLogOn", "Interactive", "Limited", "-RestartCount 999", "-MultipleInstances IgnoreNew", "-ExecutionTimeLimit",
-		"-EncodedCommand", "Start-ScheduledTask", "--headless", "-StartWhenAvailable",
-	} {
-		if !strings.Contains(script, required) {
-			t.Error(required)
-		}
-	}
-	if strings.Contains(script, "--token") || strings.Contains(script, "GUILDBOTICS_RUNNER_TOKEN") {
-		t.Error("the script carries a credential")
-	}
-	var encoded string
-	for line := range strings.Lines(script) {
-		if rest, ok := strings.CutPrefix(strings.TrimRight(line, "\r\n"), "$encoded = '"); ok {
-			encoded = strings.TrimRight(rest, "'")
-			break
-		}
-	}
-	data, err := base64.StdEncoding.DecodeString(encoded)
-	if err != nil || len(data)%2 != 0 {
-		t.Fatal(err)
-	}
-	words := make([]uint16, len(data)/2)
-	for i := range words {
-		words[i] = binary.LittleEndian.Uint16(data[2*i:])
-	}
-	supervisor := string(utf16.Decode(words))
-	for _, required := range []string{
-		"while ($true)", "& $runner runner", "Start-Sleep -Seconds 15", "catch { }", "C:/O''Brien/guildbotics.exe",
-		"GUILDBOTICS_SERVER_PORT='7878'", "GUILDBOTICS_HOME='C:/RunnerHome'",
-	} {
-		if !strings.Contains(supervisor, required) {
-			t.Error(required)
-		}
-	}
-	if strings.Contains(supervisor, "exit $LASTEXITCODE") {
-		t.Error("the supervisor exits")
-	}
-	before := func(earlier, later string) {
-		i, j := strings.Index(script, earlier), strings.Index(script, later)
-		if i < 0 || j < 0 || i >= j {
-			t.Errorf("%q is not before %q", earlier, later)
-		}
-	}
-	before("$observed = @(Get-CimInstance", "Stop-ScheduledTask")
-	before("$null = Get-RunnerProcess $process", "Stop-ScheduledTask")
-	for _, required := range []string{"-MethodName GetOwnerSid", "$live.CreationDate -eq $process.CreationDate", "$handles[$key] = $target"} {
-		if !strings.Contains(script, required) {
-			t.Error(required)
-		}
-	}
-	if literal("a'b") != "'a''b'" {
-		t.Error(literal("a'b"))
 	}
 }

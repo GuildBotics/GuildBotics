@@ -126,6 +126,7 @@ paths = [
   "scripts/go-build.sh", ".guildbotics-ci.toml",
   "go/**", "go.mod", "go.sum", "assets.go",
   # assets.go embeds them.
+  "scripts/hub-forward.ps1",
   "skills/guildbotics/SKILL.md", "guildbotics/templates/locales/**",
   "guildbotics/templates/member/**", "guildbotics/templates/environment/cli_provision.json",
   "hub-update.json",
@@ -151,8 +152,8 @@ GOOS=linux CC=x86_64-linux-gnu-gcc "$staticcheck" ./go/... .
 # Windows builds only the client, so only its packages are checked there.
 export GOOS=windows CC=x86_64-w64-mingw32-gcc
 client="$(go list -deps -f '{{with .Module}}{{if eq .Path "guildbotics"}}{{$.ImportPath}}{{end}}{{end}}' ./go/cmd/guildbotics-client)"
-go vet $client
-"$staticcheck" $client
+go vet $client ./go/cmd/runner-supervisor
+"$staticcheck" $client ./go/cmd/runner-supervisor
 ''']
 timeout_secs = 900
 # Exact cache hits are never rewritten. Include the SDK pin in the key,
@@ -168,6 +169,7 @@ paths = [
   "scripts/go-build.sh", "pyproject.toml", "uv.lock",
   "scripts/hub-server.sh", "tests/fixtures/hub-tools.sh",
   # assets.go embeds them.
+  "scripts/hub-forward.ps1",
   "skills/guildbotics/SKILL.md", "guildbotics/templates/locales/**",
   "guildbotics/templates/member/**", "guildbotics/templates/environment/cli_provision.json",
   "hub-update.json",
@@ -246,6 +248,7 @@ required = true
 paths = [
   "go/**", "go.mod", "go.sum", "assets.go", "scripts/go-build.sh", ".guildbotics-ci.toml",
   # assets.go embeds them.
+  "scripts/hub-forward.ps1",
   "skills/guildbotics/SKILL.md", "guildbotics/templates/locales/**",
   "guildbotics/templates/member/**", "guildbotics/templates/environment/cli_provision.json",
   "hub-update.json",
@@ -274,6 +277,7 @@ post_merge = true
 paths = [
   "go/**", "go.mod", "go.sum", "assets.go", "scripts/go-build.sh", ".guildbotics-ci.toml",
   # assets.go embeds them.
+  "scripts/hub-forward.ps1",
   "skills/guildbotics/SKILL.md", "guildbotics/templates/locales/**",
   "guildbotics/templates/member/**", "guildbotics/templates/environment/cli_provision.json",
   "hub-update.json",
@@ -305,6 +309,7 @@ required = true
 paths = [
   "go/**", "go.mod", "go.sum", "assets.go", "scripts/go-build.sh", ".guildbotics-ci.toml",
   # assets.go embeds them.
+  "scripts/hub-forward.ps1",
   "skills/guildbotics/SKILL.md", "guildbotics/templates/locales/**",
   "guildbotics/templates/member/**", "guildbotics/templates/environment/cli_provision.json",
   "hub-update.json",

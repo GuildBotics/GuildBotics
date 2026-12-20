@@ -1,55 +1,71 @@
 package client
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"testing"
+	"time"
 )
 
-// The real installer, remover and decoded supervisor run against stubbed task and
-// process cmdlets (runner-tests.ps1), registering no task.
+// PowerShell executes both entry points against task and process doubles.
 func TestWindowsTaskReplacementAndSupervisorExecute(t *testing.T) {
 	temp := t.TempDir()
-	stub := filepath.Join(temp, "runner ' 東京.ps1")
-	log := filepath.Join(temp, "calls.txt")
-	if err := os.WriteFile(stub, []byte("[IO.File]::AppendAllText($env:RUNNER_TEST_LOG, ($args[0] + ':' + $env:GUILDBOTICS_SERVER_PORT + ':' + $env:GUILDBOTICS_HOME + [Environment]::NewLine), [Text.UTF8Encoding]::new($false))\nWrite-Error 'fixture stderr' -ErrorAction Continue\nif ((Get-Content -LiteralPath $env:RUNNER_TEST_LOG).Count -eq 1) { exit 0 }; exit 19\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
 	root := filepath.Join(temp, "home ' 東京")
-	installer := filepath.Join(temp, "install.ps1")
-	if err := os.WriteFile(installer, []byte(serviceScript(stub, 7878, root)), 0o600); err != nil {
+	stub := filepath.Join(root, "bin", "guildbotics-runner.exe")
+	stop := filepath.Join(root, "runner", "stopped-7878")
+	if err := os.MkdirAll(filepath.Dir(stop), 0700); err != nil {
 		t.Fatal(err)
 	}
-	remover := filepath.Join(temp, "remove.ps1")
-	if err := os.WriteFile(remover, []byte(runnerTaskScript(7878, "")), 0o600); err != nil {
+	if err := os.WriteFile(stop, nil, 0600); err != nil {
 		t.Fatal(err)
 	}
-	harness, err := os.ReadFile("runner-tests.ps1")
-	if err != nil {
-		t.Fatal(err)
+	script := func(mode string) string {
+		path := filepath.Join(temp, mode+".ps1")
+		if err := os.WriteFile(path, []byte("\uFEFF"+serviceScript(stub, 7878, root, mode)), 0600); err != nil {
+			t.Fatal(err)
+		}
+		return path
 	}
-	harnessPath := filepath.Join(temp, "harness.ps1")
-	if err := os.WriteFile(harnessPath, harness, 0o600); err != nil {
-		t.Fatal(err)
+	cmd := exec.Command("powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", "runner-tests.ps1")
+	cmd.Env = append(os.Environ(), "RUNNER_TEST_INSTALLER="+script("join"), "RUNNER_TEST_REFRESH="+script("refresh"), "RUNNER_TEST_REMOVE="+script("remove"), "RUNNER_TEST_STUB="+stub, "RUNNER_TEST_ROOT="+root)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
 	}
-	cmd := exec.Command("powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", harnessPath)
-	cmd.Env = append(os.Environ(), "RUNNER_TEST_INSTALLER="+installer, "RUNNER_TEST_REMOVER="+remover, "RUNNER_TEST_STUB="+stub, "RUNNER_TEST_LOG="+log)
-	if output, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("%v\n%s", err, output)
+	if _, err := os.Stat(stop); !os.IsNotExist(err) {
+		t.Fatal("re-enrollment kept stop marker", err)
 	}
-	calls, err := os.ReadFile(log)
-	if err != nil {
-		t.Fatal(err)
+}
+
+func TestWindowsSupervisorStopsUntilReenrollment(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "home ' 東京")
+	for _, dir := range []string{"bin", "runner"} {
+		if err := os.MkdirAll(filepath.Join(root, dir), 0700); err != nil {
+			t.Fatal(err)
+		}
 	}
-	lines := strings.Split(strings.TrimRight(string(calls), "\r\n"), "\n")
-	if len(lines) != 2 {
-		t.Fatalf("%q", calls)
+	exe := filepath.Join(root, "bin", "guildbotics-runner.exe")
+	build := func(dest, path string, flags ...string) {
+		args := append([]string{"build", "-o", dest}, flags...)
+		cmd := exec.Command("go", append(args, path)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%v %s", err, out)
+		}
 	}
-	for _, line := range lines {
-		if strings.TrimRight(line, "\r") != "runner:7878:"+root {
-			t.Errorf("%q", line)
+	build(exe, "../../cmd/runner-supervisor", "-ldflags", "-H windowsgui")
+	build(filepath.Join(root, "bin", "guildbotics.exe"), "testdata/worker.go")
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	for i := 0; i < 2; i++ {
+		cmd := exec.CommandContext(ctx, exe, "23456", root)
+		cmd.Env = append(os.Environ(), "USERPROFILE="+root)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%v %s", err, out)
+		}
+		calls, err := os.ReadFile(filepath.Join(root, "calls"))
+		if err != nil || string(calls) != "xxx" {
+			t.Fatalf("%q %v", calls, err)
 		}
 	}
 }

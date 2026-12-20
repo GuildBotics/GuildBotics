@@ -17,7 +17,6 @@ import (
 	"unicode/utf16"
 	"unicode/utf8"
 
-	"guildbotics"
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/environment"
 	"guildbotics/go/internal/protocol"
@@ -126,18 +125,14 @@ func join(ctx context.Context, m Machine, kvm func() error, token string) error 
 	} else if target.os == "darwin" {
 		return launchAgent(ctx, m, machineRoot, port, runnerService, "runner", token, language)
 	} else {
+		if len(supervisorImage) == 0 {
+			return serviceError(language)
+		}
 		if err := m.Keychain(runnerService, account(port)).Set(token); err != nil {
 			return err
 		}
-		shell, err := m.LookPath("powershell.exe")
-		if err != nil {
-			return serviceError(language)
-		}
-		script := encodeCommand(serviceScript(m.Executable, port, machineRoot))
-		cmd := base.Command(ctx, shell, []string{"-NoProfile", "-NonInteractive", "-EncodedCommand", script}, env, filepath.Dir(shell))
-		cmd.Stdout, cmd.Stderr = m.Stdout, m.Stderr
-		if cmd.Run() != nil {
-			return serviceError(language)
+		if err := windowsTasks(ctx, m, machineRoot, port, "join"); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -434,26 +429,49 @@ func encodeCommand(script string) string {
 	return base64.StdEncoding.EncodeToString(data)
 }
 
-func runnerAsset(name string) string {
-	data, err := guildbotics.Assets.ReadFile("go/internal/client/" + name)
+func serviceScript(supervisor string, port int, root, mode string) string {
+	return fmt.Sprintf("& {\n%s\n} %s %s %d %s\n", asset("go/internal/client/runner-service.ps1"), literal(supervisor), literal(root), port, mode)
+}
+
+// Refresh changes definitions only. Join and leave own the lifecycle of the
+// running instance and the per-port stop decision.
+func windowsTasks(ctx context.Context, m Machine, root string, port int, mode string) error {
+	lang := language(ctx, m.Env.Lookup)
+	shell, err := m.LookPath("powershell.exe")
 	if err != nil {
-		panic(err) // embedded
+		return err
 	}
-	return string(data)
-}
-
-// serviceScript registers the runner's scheduled task, which supervises
-// the runner. No credentials enter the task or the child's command line.
-func serviceScript(executable string, port int, machineRoot string) string {
-	supervisor := fmt.Sprintf("$env:GUILDBOTICS_SERVER_PORT='%d'; $env:GUILDBOTICS_HOME=%s;\n$runner=%s\n%s",
-		port, literal(machineRoot), literal(executable), runnerAsset("runner-loop.ps1"))
-	return runnerTaskScript(port, encodeCommand(supervisor))
-}
-
-// An empty supervisor removes the task after its process tree has stopped.
-func runnerTaskScript(port int, encoded string) string {
-	return strings.NewReplacer("$port = 0", "$port = "+strconv.Itoa(port),
-		"$encoded = ''", "$encoded = '"+encoded+"'").Replace(runnerAsset("runner-service.ps1"))
+	exe := filepath.Join(root, "bin", "guildbotics-runner.exe")
+	if mode != "remove" {
+		if err := cleanupOld(exe); err != nil {
+			return err
+		}
+		data, found, err := base.ReadIfPresent(exe)
+		if err != nil {
+			return err
+		}
+		if !found {
+			if err := base.AtomicWriteMode(exe, supervisorImage, 0755); err != nil {
+				return err
+			}
+		} else if !bytes.Equal(data, supervisorImage) {
+			if err := replaceExecutable(exe, supervisorImage); err != nil {
+				return err
+			}
+		}
+	}
+	script := "$ErrorActionPreference='Stop'\n" + serviceScript(exe, port, root, mode)
+	if mode == "refresh" {
+		script += "& {\n" + string(asset("scripts/hub-forward.ps1")) + "\n} -Action refresh\n"
+	}
+	// Both embedded scripts together exceed the Windows command-line limit.
+	cmd := base.Command(ctx, shell, []string{"-NoProfile", "-NonInteractive", "-Command", "[Console]::InputEncoding=[Text.UTF8Encoding]::new($false); & ([scriptblock]::Create([Console]::In.ReadToEnd()))"}, childEnv(m.Env.Lookup), filepath.Dir(shell))
+	cmd.Stdin = strings.NewReader(script)
+	cmd.Stdout, cmd.Stderr = m.Stdout, m.Stderr
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("%s: %w", base.T(lang, "cli.server.windows_task_failed"), err)
+	}
+	return nil
 }
 
 func enrollRunner(ctx context.Context, m Machine, token string) error {
@@ -486,13 +504,11 @@ func removeRunner(ctx context.Context, m Machine, port int) error {
 		}
 		return err
 	case "windows":
-		shell, err := m.LookPath("powershell.exe")
+		root, err := machineRoot(m.Env)
 		if err != nil {
 			return err
 		}
-		script := runnerTaskScript(port, "")
-		cmd := base.Command(ctx, shell, []string{"-NoProfile", "-NonInteractive", "-EncodedCommand", encodeCommand(script)}, childEnv(m.Env.Lookup), filepath.Dir(shell))
-		return errors.Join(cmd.Run(), m.Keychain(runnerService, account(port)).Delete())
+		return errors.Join(windowsTasks(ctx, m, root, port, "remove"), m.Keychain(runnerService, account(port)).Delete())
 	}
 	return nil
 }
