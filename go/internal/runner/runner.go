@@ -245,6 +245,15 @@ func (r *Runner) claim(ctx context.Context, e executor.Executor, accept bool, ma
 			images = inventory.Images
 		}
 	}
+	if both, ok := e.(executors); ok {
+		own := both.native.Inventory()
+		images = append(images, own.Images...)
+		health.Ready = health.Ready || len(own.Images) > 0
+		if health.Detail != "" && own.Detail != "" {
+			health.Detail += "; "
+		}
+		health.Detail += own.Detail
+	}
 	if sync := r.currentSyncDetail(); health.Ready && sync != "" {
 		if health.Detail != "" {
 			sync += "; " + health.Detail

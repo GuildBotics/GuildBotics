@@ -249,13 +249,14 @@ func TestVerifiedSHARejectsNonBooleanValues(t *testing.T) {
 func TestAJobNamesTheOSItRunsOn(t *testing.T) {
 	t.Parallel()
 	const job = "[[jobs]]\nname='test'\nimage='app'\ncommands=['true']\n"
-	for text, want := range map[string]string{"": "", "os = 'linux'": "", "os = 'macos'": ci.MacOS} {
+	for text, want := range map[string]string{"": "", "os = 'linux'": "", "os = 'macos'": ci.MacOS, "os = 'windows'": "windows"} {
 		if got := accepted(t, job+text)[0].OS; got != want {
 			t.Errorf("%s: %q", text, got)
 		}
 	}
 	for text, want := range map[string]string{
-		"os = 'plan9'":                 "Job test: os must be linux or macos.",
+		"os = 'windows'\nram_workspace = { paths = ['out'], max_mib = 128 }": "Job test: tmpfs_mib and ram_workspace are only for os linux.",
+		"os = 'plan9'":                 "Job test: os must be linux, macos or windows.",
 		"os = 'macos'\ntmpfs_mib = 64": "Job test: tmpfs_mib and ram_workspace are only for os linux.",
 	} {
 		if why := refused(t, job+text); why != want {

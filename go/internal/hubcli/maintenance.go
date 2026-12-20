@@ -68,6 +68,8 @@ func (e cliEntry) server(ctx context.Context, action string, args serverArgument
 		}
 		err = owner.Post(ctx, "/hub-status", body, nil)
 		return e.outcome(err)
+	case "windows-release-key":
+		err = e.windowsReleaseKey()
 	case "hub-clients":
 		err = e.hubClients(ctx, args.HubClients.Checkout, args.HubClients.SHA)
 	case "hub-releases":
@@ -145,6 +147,28 @@ func (e cliEntry) hubReleases(ctx context.Context, repo, checkout, since string)
 		return err
 	}
 	return printJSON(e.stdout, releases, false)
+}
+
+func (e cliEntry) windowsReleaseKey() error {
+	data, err := base.DataDir(os.LookupEnv)
+	if err != nil {
+		return err
+	}
+	identity, err := base.IdentityRoot(os.LookupEnv)
+	if err != nil {
+		return err
+	}
+	lock, err := base.HoldLock(filepath.Join(data, "windows-release.lock"), base.SharedWriteTimeout)
+	if err != nil {
+		return err
+	}
+	defer lock.Release()
+	key, err := clientrelease.PublicKey(branvilvault.New(identity, filepath.Dir(data), e.keys(filepath.Dir(data), e.language)))
+	if err != nil {
+		return fmt.Errorf("%s: %w", base.T(e.language, "cli.server.runner_windows_key"), err)
+	}
+	_, err = fmt.Fprintf(e.stdout, "%x\n", []byte(key))
+	return err
 }
 
 func (e cliEntry) hubNotify(ctx context.Context) error {

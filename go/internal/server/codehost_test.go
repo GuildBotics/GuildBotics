@@ -1,7 +1,9 @@
 package server
 
 import (
+	"crypto/ed25519"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json/v2"
 	"errors"
 	"maps"
@@ -49,6 +51,38 @@ func TestTheRunnerHostServesTheHubsClientRelease(t *testing.T) {
 	}
 	if w := serve(true); w.Code != http.StatusOK || w.Body.String() != "windows" {
 		t.Errorf("binary: %d %s", w.Code, w.Body)
+	}
+}
+
+func TestAuthenticatedWindowsRelease(t *testing.T) {
+	data := t.TempDir()
+	target := protocol.ClientTargets[0]
+	host := branvilOwner{data: data, vault: &branvil.MemoryVault{}}
+	if err := clientrelease.Publish(data, base.BuildVersion(), [...][]byte{[]byte("windows"), nil, nil}); err != nil {
+		t.Fatal(err)
+	}
+	nonce := strings.Repeat("ab", 32)
+	request := func() *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest("GET", "/api/v1/runner/clients/"+target.Triple+"?nonce="+nonce, nil)
+		host.RunnerClient(w, r, target.Triple, false)
+		return w
+	}
+	if request().Code == 200 {
+		t.Fatal("missing key")
+	}
+	key, err := clientrelease.PublicKey(host.vault)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := request()
+	var manifest map[string]string
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &manifest) != nil {
+		t.Fatal(w.Code)
+	}
+	sig, err := hex.DecodeString(manifest["signature"])
+	if err != nil || !ed25519.Verify(key, protocol.ClientProof(nonce, base.BuildVersion(), target.Triple, protocol.ClientDigest([]byte("windows"))), sig) {
+		t.Fatal("invalid proof")
 	}
 }
 

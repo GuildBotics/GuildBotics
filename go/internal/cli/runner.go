@@ -37,23 +37,41 @@ func (a RunnerArgs) Options(path string, env base.LookupEnv) runner.Options {
 	return options
 }
 
+// HCS stages upper layers in the process temporary directory. Only the
+// windows-image command changes TMP, after the client validates the ACL.
+func windowsImportTemp(dir string) (string, error) {
+	if err := os.Setenv("TMP", dir); err != nil {
+		return "", err
+	}
+	return os.TempDir(), nil
+}
+
 // runRunner runs `guildbotics runner`: join enrolls this machine, the rest
 // run against the forwarded Hub once this build is the Hub's.
 func runRunner(ctx context.Context, args []string, model RunnerArgs, command string, env client.Environment, stdout, stderr io.Writer) int {
 	options := model.Options(command, env.Lookup)
 	m := machine(env, stdout, stderr)
-	var prepare func(executable string) (string, error)
-	if options.Command.Kind == runner.Serve {
-		prepare = func(executable string) (string, error) {
-			server, token, err := client.RunnerUpdateServer(ctx, options, m)
-			if err != nil {
-				return "", err
-			}
-			return client.PrepareRunnerUpdate(ctx, env, executable, server, token, stderr)
-		}
+	if command == "runner windows-image" {
+		image := model.WindowsImage
+		return outcome(stderr, client.RegisterWindowsImage(ctx, m, image.Reference, image.Digest, image.Source, windowsImportTemp))
 	}
-	if code, resumed := update(ctx, args, nil, env, stdout, stderr, prepare); resumed {
-		return code
+	if command == "runner windows-setup" {
+		return outcome(stderr, client.InstallWindowsRunner(ctx, m, model.WindowsSetup.SHA256, model.WindowsSetup.ReleaseKey, model.WindowsSetup.Subnet, model.WindowsSetup.DNS))
+	}
+	if options.Command.Kind == runner.Serve || !client.ProtectedRunner() {
+		var prepare func(executable string) (string, error)
+		if options.Command.Kind == runner.Serve {
+			prepare = func(executable string) (string, error) {
+				server, token, err := client.RunnerUpdateServer(ctx, options, m)
+				if err != nil {
+					return "", err
+				}
+				return client.PrepareRunnerUpdate(ctx, env, executable, server, token, stderr)
+			}
+		}
+		if code, resumed := update(ctx, args, nil, env, stdout, stderr, prepare); resumed {
+			return code
+		}
 	}
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()

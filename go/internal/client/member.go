@@ -25,10 +25,11 @@ import (
 // Environment is the member CLI's process environment supplied at entry.
 // Git is the caller's Git, which current-workspace commands run.
 type Environment struct {
-	Lookup   base.LookupEnv
-	Entries  []string
-	Cwd, Git string
-	codesign string
+	Lookup     base.LookupEnv
+	Entries    []string
+	Cwd, Git   string
+	codesign   string
+	releaseKey []byte
 }
 
 func (env Environment) get(name string) string {

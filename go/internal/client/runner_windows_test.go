@@ -32,7 +32,7 @@ func TestWindowsTaskReplacementAndSupervisorExecute(t *testing.T) {
 		return path
 	}
 	cmd := exec.Command("powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", "runner-tests.ps1")
-	cmd.Env = append(os.Environ(), "RUNNER_TEST_INSTALLER="+script("join"), "RUNNER_TEST_REFRESH="+script("refresh"), "RUNNER_TEST_REMOVE="+script("remove"), "RUNNER_TEST_STUB="+stub, "RUNNER_TEST_ROOT="+root)
+	cmd.Env = append(os.Environ(), "RUNNER_TEST_INSTALLER="+script("join"), "RUNNER_TEST_PROTECTED="+script("protected"), "RUNNER_TEST_PREFLIGHT="+script("preflight"), "RUNNER_TEST_REFRESH="+script("refresh"), "RUNNER_TEST_REMOVE="+script("remove"), "RUNNER_TEST_STUB="+stub, "RUNNER_TEST_ROOT="+root)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}

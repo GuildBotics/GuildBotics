@@ -19,6 +19,7 @@ function Get-ScheduledTask {
 }
 function Get-CimInstance {
     param($ClassName, $Filter)
+    if ($Filter -eq "Name = 'guildbotics-runner.exe'") { return $global:processes }
     if ($Filter) {
         $id = [int]($Filter -replace 'ProcessId = ', '')
         $global:processes | Where-Object ProcessId -eq $id
@@ -117,6 +118,25 @@ Assert ($registration.Trigger.AtLogOn -and $registration.Trigger.Repetition.Inte
 Assert ($registration.Settings.StartWhenAvailable)
 Assert ($registration.Settings.MultipleInstances -eq 'IgnoreNew')
 Assert ($registration.Settings.ExecutionTimeLimit.TotalSeconds -eq 0)
+
+# Elevation is a separate opt-in, only after an operator disabled the task.
+$global:existing = [pscustomobject]@{ State='Running'; Actions=@($registration.Action) }
+$refused = $false
+try { & $env:RUNNER_TEST_PREFLIGHT } catch { $refused = $true }
+Assert $refused
+$global:existing.State = 'Disabled'
+$global:processes = @([pscustomobject]@{ ExecutablePath=$registration.Action.Execute; CommandLine=('"'+$registration.Action.Execute+'" '+$registration.Action.Arguments) })
+$refused = $false
+try { & $env:RUNNER_TEST_PREFLIGHT } catch { $refused = $true }
+Assert $refused
+$global:processes = @()
+$global:spawned = $false
+& $env:RUNNER_TEST_PREFLIGHT
+& $env:RUNNER_TEST_PROTECTED
+Assert ($global:registered.Principal.RunLevel -eq 'Highest' -and $global:registered.Principal.LogonType -eq 'Interactive')
+Assert ($global:registered.Action.Execute -eq $env:RUNNER_TEST_STUB -and $global:stops -eq 0)
+$global:existing = $null
+$global:registered = $registration
 
 # Replace both previously published direct-PowerShell and headless actions.
 foreach ($mode in @('direct', 'console', 'middle-exits', 'exits-before-kill', 'reused-parent', 'unseen-parent')) {

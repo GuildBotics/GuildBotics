@@ -58,6 +58,9 @@ func SameReference(a, b string) bool {
 // MacOS is the OS of the jobs and images that run in macOS VMs.
 const MacOS = "macos"
 
+// Windows jobs use Hyper-V isolated Windows containers.
+const Windows = "windows"
+
 // Supports is whether the image can run the Linux jobs that name reference.
 func (i Image) Supports(reference string) bool { return i.Runs(&JobDef{Image: reference}) }
 

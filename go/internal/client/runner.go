@@ -20,6 +20,7 @@ import (
 	"guildbotics/go/internal/runner"
 	"guildbotics/go/internal/runner/ci"
 	"guildbotics/go/internal/runner/executor"
+	"guildbotics/go/internal/runner/native"
 	"guildbotics/go/internal/vm"
 )
 
@@ -299,6 +300,18 @@ func ServeRunner(ctx context.Context, o runner.Options, m Machine) (int, error) 
 	code, err := runner.Configured(ctx, o, "http://127.0.0.1:"+strconv.Itoa(port), root,
 		func(ctx context.Context, s *runner.Settings) error {
 			root := s.RunnerHome
+			if ProtectedRunner() && o.Command.Kind == runner.Serve {
+				s.Ready = func() error {
+					exe, err := os.Executable()
+					if err != nil {
+						return err
+					}
+					if err = os.Remove(exe + ".previous"); os.IsNotExist(err) {
+						return nil
+					}
+					return err
+				}
+			}
 			var opened *vm.Runtime
 			if needsRuntime && joinable {
 				// Stopped, the runner shows as offline instead of serving without
@@ -307,10 +320,16 @@ func ServeRunner(ctx context.Context, o runner.Options, m Machine) (int, error) 
 					return err
 				}
 				files, err := target.prepareRuntime(ctx, filepath.Join(root, "runtime"), language, m.Transport)
-				if err != nil {
-					return err
+				if err == nil {
+					opened, err = vm.OpenBuilder(ctx, s.MsbHome, files, m.Env.Lookup)
 				}
-				if opened, err = vm.OpenBuilder(ctx, s.MsbHome, files, m.Env.Lookup); err != nil {
+				if err != nil {
+					if o.Command.Kind != runner.Pull {
+						if local := native.Host(root, s.UserHome, language, s.Log); local != nil && (o.Command.Kind == runner.Doctor || len(local.Inventory().Images) > 0) {
+							s.RuntimeError = err
+							return nil
+						}
+					}
 					if failure, ok := errors.AsType[*vm.Failure](err); ok {
 						return errors.New(failure.Text(language))
 					}
@@ -429,7 +448,7 @@ func windowsTasks(ctx context.Context, m Machine, root string, port int, mode st
 		return err
 	}
 	exe := filepath.Join(root, "bin", "guildbotics-runner.exe")
-	if mode != "remove" {
+	if mode != "remove" && mode != "preflight" && mode != "protected" {
 		if err := cleanupOld(exe); err != nil {
 			return err
 		}

@@ -41,7 +41,18 @@ type RunnerArgs struct {
 	Pull *struct {
 		Image string `arg:""`
 	} `cmd:""`
-	Doctor *struct{} `cmd:""`
+	Doctor       *struct{} `cmd:""`
+	WindowsImage *struct {
+		Reference string `arg:""`
+		Digest    string `arg:""`
+		Source    string `arg:"" optional:""`
+	} `cmd:"" hidden:""`
+	WindowsSetup *struct {
+		SHA256     string `arg:""`
+		ReleaseKey string `arg:""`
+		Subnet     string
+		DNS        string `name:"dns"`
+	} `cmd:"" hidden:""`
 }
 
 // RunClient runs the command line of the client build.

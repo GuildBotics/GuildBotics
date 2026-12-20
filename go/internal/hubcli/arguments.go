@@ -60,9 +60,10 @@ type serverArguments struct {
 		Repo, Checkout string
 		Since          string `required:""`
 	} `cmd:"" hidden:""`
-	HubNotify     *struct{} `cmd:"" hidden:""`
-	HubMigration  *struct{} `cmd:"" hidden:""`
-	HubAutoUpdate *struct {
+	WindowsReleaseKey *struct{} `cmd:"" hidden:""`
+	HubNotify         *struct{} `cmd:"" hidden:""`
+	HubMigration      *struct{} `cmd:"" hidden:""`
+	HubAutoUpdate     *struct {
 		Checkout string `required:""`
 		Once     bool
 	} `cmd:"" hidden:""`

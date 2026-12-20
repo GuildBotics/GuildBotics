@@ -434,7 +434,9 @@ func validate(path string, ctx *kong.Context, args []string) *usageProblem {
 				return &usageProblem{"the argument '" + label(path, name, true) + "' cannot be used multiple times", ""}
 			}
 			seen[name] = fmt.Sprint(ctx.FlagValue(step.Flag))
-			flags = append(flags, name)
+			if path != "runner windows-setup" || (name != "--subnet" && name != "--dns") {
+				flags = append(flags, name)
+			}
 		case step.Positional != nil:
 			positionals = append(positionals, "<"+strings.ToUpper(strings.ReplaceAll(step.Positional.Name, "-", "_"))+">")
 		}

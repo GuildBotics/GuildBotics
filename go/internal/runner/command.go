@@ -94,6 +94,8 @@ type Settings struct {
 	// runner keeps.
 	MemberSnapshots string
 	RuntimeFiles    fs.FS
+	RuntimeError    error
+	Ready           func() error
 	Git             string
 	UserHome        string
 	Language        string
@@ -125,7 +127,11 @@ func newSettings(o Options, url string, config ci.RunnerConfig) (*Settings, erro
 // microsandbox is the executor that labels its microVMs with runner, over
 // the runtime of this process (nil when it could not be opened).
 func (s *Settings) microsandbox(ctx context.Context, runner string) (*executor.Microsandbox, *vm.Runtime) {
-	runtime, err := vm.Open(ctx, s.MsbHome, s.RuntimeFiles)
+	var runtime *vm.Runtime
+	err := s.RuntimeError
+	if err == nil {
+		runtime, err = vm.Open(ctx, s.MsbHome, s.RuntimeFiles)
+	}
 	if err != nil {
 		s.Log.Warn("installing the runtime failed: " + err.Error())
 	}
@@ -241,17 +247,21 @@ func CheckExecutor(ctx context.Context, s *Settings, stdout io.Writer) (int, err
 	}
 	_, err := fmt.Fprintf(stdout, "runtime: SDK (msb %s)\nMSB_HOME: %s\nwork directory: %s\nexecutor: %s\n",
 		vm.Version(), ms.Home(), s.WorkDir, state)
-	if tart := native.Host(s.RunnerHome, s.UserHome, s.Language, s.Log); err == nil && tart != nil {
-		// The runner serves without it.
-		inventory := tart.Inventory()
+	if local := native.Host(s.RunnerHome, s.UserHome, s.Language, s.Log); err == nil && local != nil {
+		name, dir, _ := local.Location()
+		inventory := local.Inventory()
+		health.Ready = health.Ready || len(inventory.Images) > 0
 		state := "unavailable (" + inventory.Detail + ")"
-		if inventory.Detail == "" {
+		if len(inventory.Images) > 0 {
 			state = "ready"
 			for _, image := range inventory.Images {
 				state += "; " + image.Reference + " " + image.Digest
 			}
+			if inventory.Detail != "" {
+				state += "; " + inventory.Detail
+			}
 		}
-		_, err = fmt.Fprintf(stdout, "macOS VM directory: %s\nmacOS VM: %s\n", tart.Home, state)
+		_, err = fmt.Fprintf(stdout, "%s directory: %s\n%s: %s\n", name, dir, name, state)
 	}
 	if err != nil || !health.Ready {
 		return 1, err
@@ -294,11 +304,17 @@ func ServeClaims(ctx context.Context, s *Settings) error {
 	runner.SyncImages = func(ctx context.Context) error { return api.SyncImages(ctx, ms) }
 	runner.diskRoots = []string{s.MsbHome, s.WorkDir}
 	current := executor.Executor(ms)
-	if tart := native.Host(s.RunnerHome, s.UserHome, s.Language, s.Log); tart != nil {
-		runner.diskRoots = append(runner.diskRoots, tart.TartHome())
-		current = WithNative(ms, tart)
+	if local := native.Host(s.RunnerHome, s.UserHome, s.Language, s.Log); local != nil {
+		_, _, storage := local.Location()
+		runner.diskRoots = append(runner.diskRoots, storage)
+		current = WithNative(ms, local)
 	}
-	err = runner.Serve(ctx, current)
+	if s.Ready != nil {
+		err = s.Ready()
+	}
+	if err == nil {
+		err = runner.Serve(ctx, current)
+	}
 	if runtime != nil {
 		runtime.Drain(context.WithoutCancel(ctx))
 	}
