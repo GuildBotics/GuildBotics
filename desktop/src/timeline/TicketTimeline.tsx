@@ -1,6 +1,6 @@
 // The ticket timeline: each ticket that moved on a day as a Gantt chart, its
 // waits left as the blank between bars and spelled out when selected.
-import { Card, Stack, Text, Tooltip } from "@mantine/core";
+import { Card, Center, Stack, Text, Tooltip } from "@mantine/core";
 import { useElementSize } from "@mantine/hooks";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronDown, ChevronLeft, ChevronRight } from "lucide-react";
@@ -182,6 +182,11 @@ export function TicketTimelinePage() {
         }
       />
       <Card p="lg" aria-busy={timeline.isPlaceholderData}>
+        {timeline.isPlaceholderData && (
+          <Center pos="absolute" top={0} left={0} right={0}>
+            <Loading />
+          </Center>
+        )}
         {timeline.error ? (
           <ErrorMessage error={timeline.error} />
         ) : data ? (

@@ -13,6 +13,18 @@ const route = "GET " + endpoint;
 let responses: Parameters<typeof fakeApi>[0];
 let api: ReturnType<typeof fakeApi>;
 
+function holdTimeline(result = TIMELINE) {
+  let finish!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  responses[route] = async () => {
+    await pending;
+    return json(200, result);
+  };
+  return finish;
+}
+
 function requests() {
   return api.calls("GET", endpoint);
 }
@@ -398,7 +410,11 @@ describe("TicketTimelinePage", () => {
   it("focuses on a ticket over the span of its work, open down to its jobs, and goes back", async () => {
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     renderWithProviders(<TicketTimelinePage />, { router: "memory" });
-    await user.click(await screen.findByRole("link", { name: "#445 Timeline" }));
+    const ticket = await screen.findByRole("link", { name: "#445 Timeline" });
+    const finish = holdTimeline();
+    await user.click(ticket);
+    expect(screen.queryByTestId(`track-${HUB}/tickets/445`)).not.toBeInTheDocument();
+    finish();
     // From its start (6/30 17:00) until now (7/1 20:00), with room on each side.
     const asked = Object.fromEntries(new URLSearchParams(requests().at(-1)?.search));
     expect(new URLSearchParams(requests()[0].search).has("ticket")).toBe(false);
@@ -470,22 +486,29 @@ describe("TicketTimelinePage", () => {
     expect(requests()).toHaveLength(before);
   });
 
+  it("clears the focused chart while loading an uncached day", async () => {
+    const search = new URLSearchParams({ ticket: `${HUB}/tickets/445`, start: at(9), end: at(10) });
+    renderWithProviders(<TicketTimelinePage />, { router: "memory", initialPath: `/?${search}` });
+    const track = `track-${HUB}/tickets/445`;
+    await screen.findByTestId(track);
+    const finish = holdTimeline();
+    fireEvent.click(screen.getByRole("link", { name: "1 日全体へ戻る" }));
+    expect(screen.queryByTestId(track)).not.toBeInTheDocument();
+    finish();
+    await screen.findByRole("link", { name: "#446 Other work" });
+  });
+
   it("keeps the displayed day together until the next response arrives", async () => {
     renderWithProviders(<TicketTimelinePage />, { router: "memory" });
     const row = await screen.findByRole("link", { name: "#446 Other work" });
-    let finish!: () => void;
-    const pending = new Promise<void>((resolve) => {
-      finish = resolve;
-    });
-    responses[route] = async () => {
-      await pending;
-      return json(200, { ...TIMELINE, tickets: [] });
-    };
+    const finish = holdTimeline({ ...TIMELINE, tickets: [] });
     fireEvent.click(screen.getByRole("button", { name: "前の期間" }));
     expect(row).toBeInTheDocument();
+    expect(screen.getByText("読み込み中…")).toBeVisible();
     expect(screen.getByLabelText("日付")).toHaveValue("2026-07-01");
     finish();
     await screen.findByDisplayValue("2026-06-30");
+    expect(screen.queryByText("読み込み中…")).not.toBeInTheDocument();
     expect(row).not.toBeInTheDocument();
   });
 
