@@ -1,4 +1,4 @@
-// Command native-ci runs the checks that need a GitHub runner's host OS.
+// Command native-ci runs the checks that need the runner's host OS.
 package main
 
 import (

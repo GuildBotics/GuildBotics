@@ -39,7 +39,7 @@ func ImportWindowsImage(ctx context.Context, home, ref, digest, source string) e
 	}, func(path string) error {
 		driver.HomeDir = filepath.Dir(path)
 		return hcs.DestroyLayer(driver, filepath.Base(path))
-	})
+	}, hcs.NameToGuid)
 }
 
 type imageSource struct {
@@ -111,7 +111,7 @@ func (s imageSource) layer(ctx context.Context, home string, d v1.Descriptor, im
 	return importLayer(r)
 }
 
-func registerImage(ctx context.Context, home, ref, digest, source string, importLayer func(string, []string, io.Reader) error, destroy func(string) error) (err error) {
+func registerImage(ctx context.Context, home, ref, digest, source string, importLayer func(string, []string, io.Reader) error, destroy func(string) error, resolve layerGUID) (err error) {
 	bad := windows.ERROR_INVALID_DATA
 	if !ci.ValidDigest(digest) || !ci.ValidImage(ref) || !ci.SameReference(ref, ref) {
 		return bad
@@ -147,7 +147,7 @@ func registerImage(ctx context.Context, home, ref, digest, source string, import
 			return bad
 		}
 		if _, err := os.Lstat(filepath.Join(dir, "layers.json")); err == nil {
-			if _, _, err = registeredLayers(dir, bad); err != nil {
+			if _, _, err = registeredLayers(dir, bad, resolve); err != nil {
 				return err
 			}
 			return save(index, images)
@@ -229,7 +229,7 @@ func registerImage(ctx context.Context, home, ref, digest, source string, import
 		ids = append(ids, id)
 	}
 	slices.Reverse(ids)
-	if _, _, err = importedLayers(dir, ids, bad); err != nil {
+	if _, _, err = importedLayers(dir, ids, bad, resolve); err != nil {
 		return err
 	}
 	if err = save(filepath.Join(dir, "layers.json"), ids); err != nil {
