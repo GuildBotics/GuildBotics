@@ -475,7 +475,11 @@ func windowsTasks(ctx context.Context, m Machine, root string, port int, mode st
 	cmd.Stdin = strings.NewReader(script)
 	cmd.Stdout, cmd.Stderr = m.Stdout, m.Stderr
 	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("%s: %w", base.T(lang, "cli.server.windows_task_failed"), err)
+		message := base.T(lang, "cli.server.windows_task_failed")
+		if mode == "protected" || mode == "preflight" {
+			message = base.T(lang, "cli.server.windows_protected_task_failed")
+		}
+		return fmt.Errorf("%s: %w", message, err)
 	}
 	return nil
 }
