@@ -771,8 +771,8 @@ func TestSpaceHistoryTracksActualRunsAcrossRetries(t *testing.T) {
 	worker := branviltest.NewRunner(w, "worker")
 	queuePipeline(w, "setup")
 	path := w.RepoPath() + "/ci-spaces"
-	var id, first string
-	for i, peak := range []int{180, 160, -1, 150, 140, 190} {
+	var id, first, latest string
+	for i, peak := range []int{180, 185, 160, -1, 150, 140, 190} {
 		if id != "" {
 			w.Want(200, "POST", w.RepoPath()+"/jobs/"+id+"/retry", w.Rowan, map[string]any{})
 		}
@@ -783,6 +783,7 @@ func TestSpaceHistoryTracksActualRunsAcrossRetries(t *testing.T) {
 		}
 		spaces := &ci.Workspaces{Tmp: &ci.SpaceUsage{Peak: 85, Limit: 100}}
 		if peak >= 0 {
+			latest = id
 			spaces.Work = &ci.SpaceUsage{Peak: uint64(peak), Limit: 200}
 		}
 		status, result := worker.Post(c, "finish", map[string]any{"lease": c.S("lease"), "conclusion": "success", "image_digest": branviltest.RunnerDigest, "resources": ci.AttemptResources{Spaces: spaces}})
@@ -793,12 +794,25 @@ func TestSpaceHistoryTracksActualRunsAcrossRetries(t *testing.T) {
 		if len(rows) != 2 || rows[0].S("state") != "caution" || rows[1].N("latest", "limit") != 200 {
 			t.Fatal(rows)
 		}
-		if i == 4 {
-			if rows[1].S("state") != "normal" {
-				t.Fatal(rows)
+		if rows[0].S("alert", "id") != first {
+			t.Fatal("caution changed source", i, rows)
+		}
+		work := rows[1]
+		if work.S("latest", "id") != latest {
+			t.Fatal(i, work)
+		}
+		if peak == 140 {
+			if work.S("state") != "normal" || !work.Null("alert") {
+				t.Fatal(i, work)
 			}
-		} else if rows[1].S("state") != "warning" || i < 4 && rows[1].S("alert", "id") != first || i == 5 && rows[1].S("alert", "id") != id {
-			t.Fatal(i, rows)
+			continue
+		}
+		source := first
+		if peak == 190 {
+			source = id
+		}
+		if work.S("state") != "warning" || work.S("alert", "id") != source {
+			t.Fatal(i, work)
 		}
 	}
 	w.Restart()
