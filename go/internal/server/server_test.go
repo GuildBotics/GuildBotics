@@ -40,18 +40,19 @@ func TestMain(m *testing.M) {
 	})
 }
 
-// freePort is a loopback port nothing listens on.
-func freePort(t *testing.T) int {
+func options(t *testing.T) Options {
 	t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer listener.Close()
-	return listener.Addr().(*net.TCPAddr).Port
+	t.Cleanup(func() { _ = listener.Close() })
+	opts := optionsForPort(t, listener.Addr().(*net.TCPAddr).Port)
+	opts.listener = listener
+	return opts
 }
 
-func options(t *testing.T, port int) Options {
+func optionsForPort(t *testing.T, port int) Options {
 	// macOS reaches the temporary directory through /var, which host paths spell /private/var.
 	root, err := base.NormalizePath(t.TempDir(), "")
 	if err != nil {
@@ -100,7 +101,7 @@ func TestTheNoticeIsTheOnlyLineStdoutCarries(t *testing.T) {
 
 func TestStartHoldsTheLockBindsThenKeepsTheOwnerTokenBeforeTheNotice(t *testing.T) {
 	t.Parallel()
-	opts := options(t, freePort(t))
+	opts := options(t)
 	credentials := protocol.CredentialsDir(opts.Data, opts.Port)
 	var announced []int
 	opts.Announce = func(port int) error {
@@ -120,9 +121,8 @@ func TestStartHoldsTheLockBindsThenKeepsTheOwnerTokenBeforeTheNotice(t *testing.
 	if !slices.Equal(announced, []int{opts.Port}) {
 		t.Errorf("announced %v", announced)
 	}
-	// Another server on the machine, even on a free port, stops before
-	// its port and the records.
-	second := options(t, freePort(t))
+	// The lock must reject a second server even with its own listener.
+	second := options(t)
 	second.Data, second.Announce = opts.Data, func(int) error { t.Error("a second server announced"); return nil }
 	if _, err := Start(second); err == nil || err.Error() != base.T("en", "runtime.service_lock.already_running") {
 		t.Errorf("a second server: %v", err)
@@ -142,7 +142,15 @@ func TestStartHoldsTheLockBindsThenKeepsTheOwnerTokenBeforeTheNotice(t *testing.
 // request does: net/http does not answer it by itself.
 func TestAnAsteriskRequestPassesTheGuardLikeAnyOther(t *testing.T) {
 	t.Parallel()
-	s, err := Start(options(t, freePort(t)))
+	// A connection queued before Start must survive until Serve. Closing
+	// the listener and binding the same port again loses this connection.
+	opts := options(t)
+	conn, err := net.Dial("tcp", "127.0.0.1:"+strconv.Itoa(opts.Port))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	s, err := Start(opts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -154,11 +162,6 @@ func TestAnAsteriskRequestPassesTheGuardLikeAnyOther(t *testing.T) {
 		}
 	}()
 	defer func() { s.Stop(true); <-served }()
-	conn, err := net.Dial("tcp", strings.TrimPrefix(s.BaseURL(), "http://"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer conn.Close()
 	if _, err := io.WriteString(conn, "OPTIONS * HTTP/1.1\r\nHost: evil.example\r\nConnection: close\r\n\r\n"); err != nil {
 		t.Fatal(err)
 	}
@@ -184,7 +187,7 @@ func TestAPortInUseLeavesTheRecordsAndTheLockAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer occupied.Close()
-	opts := options(t, occupied.Addr().(*net.TCPAddr).Port)
+	opts := optionsForPort(t, occupied.Addr().(*net.TCPAddr).Port)
 	opts.Announce = func(int) error { t.Error("announced"); return nil }
 	if _, err := Start(opts); err == nil {
 		t.Fatal("started on a port in use")
@@ -199,7 +202,7 @@ func TestAPortInUseLeavesTheRecordsAndTheLockAlone(t *testing.T) {
 
 func TestUnreadableCredentialRecordsStopTheStartNamingTheFile(t *testing.T) {
 	t.Parallel()
-	opts := options(t, freePort(t))
+	opts := options(t)
 	opts.Language = "ja"
 	path := filepath.Join(protocol.CredentialsDir(opts.Data, opts.Port), "auth.json")
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
@@ -235,7 +238,7 @@ func TestServerKeepsItsLockThroughDrainAndReleasesItAfterForcedWorkCancels(t *te
 	for _, method := range []string{"api-force", "interrupt-then-cancel", "immediate-cancel"} {
 		t.Run(method, func(t *testing.T) {
 			t.Parallel()
-			opts := options(t, freePort(t))
+			opts := options(t)
 			entered, settled := make(chan struct{}), make(chan struct{})
 			// The microVMs are drained once the work has ended.
 			drained := make(chan bool, 1)
@@ -364,7 +367,7 @@ func get(t *testing.T, s *Server, path string) int {
 func TestEmbeddedRoutesAreUnavailableUntilPreparationFinishes(t *testing.T) {
 	t.Parallel()
 	for _, fails := range []bool{true, false} {
-		opts := options(t, freePort(t))
+		opts := options(t)
 		prepared := make(chan struct{})
 		host := &embedded{}
 		opts.CodeHost = &CodeHost{Prepare: func(ctx context.Context, _ *auth.Auth, _ string, _ *MemberRuns, _ Roster) (Embedded, error) {
@@ -436,7 +439,7 @@ func TestEmbeddedRoutesAreUnavailableUntilPreparationFinishes(t *testing.T) {
 func TestTheServerOpensTheWorkspaceNamedOrLastSelected(t *testing.T) {
 	t.Parallel()
 	for _, named := range []string{"root", "config", "active"} {
-		opts := options(t, freePort(t))
+		opts := options(t)
 		workspace := filepath.Join(t.TempDir(), "acme")
 		config := filepath.Join(workspace, ".guildbotics", "config")
 		if err := os.MkdirAll(config, 0o755); err != nil {
@@ -478,7 +481,7 @@ func TestTheServerOpensTheWorkspaceNamedOrLastSelected(t *testing.T) {
 
 func TestTheRestoredWorkspaceStaysAvailableWhenRecoveryCannotWrite(t *testing.T) {
 	t.Parallel()
-	opts := options(t, freePort(t))
+	opts := options(t)
 	opts.WorkspaceRoot = filepath.Join(filepath.Dir(opts.Data), "saved")
 	opts.Commands = &commands.Runner{Home: filepath.Dir(opts.Data)}
 	other := filepath.Join(filepath.Dir(opts.Data), "other")

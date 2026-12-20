@@ -14,7 +14,7 @@ import (
 // read again each time it asks, never to inactive agents or humans.
 func TestTheCodeHostRosterIsTheSelectedWorkspacesActiveAgentsReadEachTime(t *testing.T) {
 	t.Parallel()
-	opts := options(t, freePort(t))
+	opts := options(t)
 	opts.WorkspaceRoot = filepath.Join(t.TempDir(), "acme")
 	write := func(path, text string) {
 		t.Helper()

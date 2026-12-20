@@ -19,7 +19,7 @@ import (
 // longer has go.
 func TestAStartingHubCollectsItsLeftoversOnceTheCodeHostIsAttached(t *testing.T) {
 	t.Parallel()
-	opts := options(t, freePort(t))
+	opts := options(t)
 	if err := os.MkdirAll(opts.Data, 0o700); err != nil {
 		t.Fatal(err)
 	}
