@@ -77,7 +77,7 @@ elif tool == "go-build":
     made.parent.mkdir(parents=True, exist_ok=True)
     made.write_text(
         '#!/bin/sh\\nexport DEV_TEST_BINARY="$0"\\nexec '
-        + shlex.join([sys.executable, sys.argv[0], "guildbotics"]) + ' "$@"\\n',
+        + shlex.join([sys.executable, "-IS", sys.argv[0], "guildbotics"]) + ' "$@"\\n',
         encoding="utf-8",
     )
     made.chmod(0o755)
@@ -135,12 +135,16 @@ class Launcher:
         lock = self.repo / "package-lock.json"
         lock.write_text("{}", encoding="utf-8")
         os.utime(lock, (1000, 1000))
+        self.marker = self.repo / "node_modules/.package-lock.json"
+        self.marker.parent.mkdir()
+        self.marker.touch()
         self.script = self.repo / "scripts/dev.sh"
         self.binary = self.repo / "target/go/guildbotics"
         self.home = root / "home"
         self.data = root / "data with spaces"
         tools = root / "tools"
         tools.mkdir()
+        # The tools need only the standard library, even in the project venv.
         helper = root / "helper.py"
         helper.write_text(HELPER, encoding="utf-8")
         for tool, path in [
@@ -150,7 +154,7 @@ class Launcher:
         ]:
             path.write_text(
                 "#!/bin/sh\nexec "
-                + shlex.join([sys.executable, str(helper), tool])
+                + shlex.join([sys.executable, "-IS", str(helper), tool])
                 + ' "$@"\n',
                 encoding="utf-8",
             )
@@ -329,12 +333,10 @@ def test_a_failed_build_ends_the_launcher_with_its_status(launcher: Launcher) ->
 def test_dependency_installation_tracks_the_workspace_lockfile(
     launcher: Launcher, state: str, installs: bool
 ) -> None:
-    modules = launcher.repo / "node_modules"
-    modules.mkdir()
-    if state in ("current", "changed-lock"):
-        marker = modules / ".package-lock.json"
-        marker.write_text("installed", encoding="utf-8")
-        os.utime(marker, (2000, 2000))
+    if state == "missing-marker":
+        launcher.marker.unlink()
+    else:
+        os.utime(launcher.marker, (2000, 2000))
     if state == "changed-lock":
         lock = launcher.repo / "package-lock.json"
         lock.write_text('{"updated": true}', encoding="utf-8")
