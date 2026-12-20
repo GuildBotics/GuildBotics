@@ -32,7 +32,6 @@ const BLOCKERS = [
     "held",
     "base_checks_failed",
     "publish_requirements",
-    "required_removal",
     "host_failed",
     "already_in_base",
     "checking",

@@ -336,10 +336,6 @@ type NewReview struct {
 	Verdict string `json:"verdict"`
 	Body    string `json:"body,omitzero"`
 	Commit  string `json:"commit"`
-	// Base is the base the reviewer saw: an owner's approval accepts the
-	// required checks the head removes against that base, and none without
-	// it.
-	Base *string `json:"base"`
 }
 
 // ReviewSubmitted is a submitted review.
@@ -371,24 +367,6 @@ func (a *App) reviewPull(ctx context.Context, c *caller, repoPath string, number
 	if err := a.requireHead(ctx, repo, p, input.Commit); err != nil {
 		return nil, err
 	}
-	// A gone base shows as "": nothing to accept then.
-	accepted := []string{}
-	if base := deref(input.Base); base != "" && input.Verdict == "approve" && c.isOwner() {
-		known := isSHA(base)
-		if known {
-			if known, err = a.git.commitExists(ctx, a.Layout.RepoDir(repo.Path), base); err != nil {
-				return nil, err
-			}
-		}
-		if !known {
-			return nil, errInvalid("%s is not a commit of %s.", base, repo.Path)
-		}
-		required, err := a.PullRequiredOf(ctx, repo, input.Commit, base)
-		if err != nil {
-			return nil, err
-		}
-		accepted = append(accepted, required.Removed...)
-	}
 	x, err := write(a.Store, func(w *store.Writer) (*Review, error) {
 		p, err := changeablePull(w, repo, number)
 		if err != nil {
@@ -399,7 +377,7 @@ func (a *App) reviewPull(ctx context.Context, c *caller, repoPath string, number
 			return nil, err
 		}
 		x := &Review{ID: newID("rev"), Seq: seq, Author: c.name(), Verdict: input.Verdict, Body: input.Body,
-			Commit: input.Commit, SubmittedAt: now(), AcceptedRemovals: accepted, Reactions: []Reaction{}}
+			Commit: input.Commit, SubmittedAt: now(), AcceptedRemovals: []string{}, Reactions: []Reaction{}}
 		key := reviewKey(p.Repo, p.Number, seq)
 		if err := putIndexed(w, store.Reviews, key, nil, x, entryIndex(x.ID, "review", pullTarget(p).owner(), key)); err != nil {
 			return nil, err

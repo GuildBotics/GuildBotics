@@ -92,12 +92,11 @@ func (w ciWorld) retry(id, token string, body any) (int, branviltest.J) {
 	return status, branviltest.J{V: v}
 }
 
-// review reviews pull request n at commit onto its current base as token
+// review reviews pull request n at commit as token
 // and returns the status (201, or 400 for a refused verdict).
 func (w ciWorld) review(n uint64, token, verdict, commit string) int {
 	w.T.Helper()
-	base := w.OK(w.PullPath(n), token).S("base_sha")
-	status, v := w.Post(w.PullPath(n)+"/reviews", token, map[string]any{"verdict": verdict, "commit": commit, "base": base})
+	status, v := w.Post(w.PullPath(n)+"/reviews", token, map[string]any{"verdict": verdict, "commit": commit})
 	if status != http.StatusCreated && status != http.StatusBadRequest {
 		w.T.Fatalf("%s: %d %v", verdict, status, v)
 	}

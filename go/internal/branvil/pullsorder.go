@@ -66,7 +66,7 @@ func readinessOrder(next string, blockers []string, required HeadChecks, ci uint
 	case has("conflict", "host_failed", "already_in_base", "publish_requirements", "public_text_missing",
 		"public_text_hub_links") || required == HeadChecksFailed:
 		stage = 5
-	case has("approvals", "required_removal"):
+	case has("approvals"):
 		stage = 4
 	case has("head_checks"):
 		stage = 3

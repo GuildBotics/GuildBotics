@@ -288,12 +288,6 @@ describe("independent landing", () => {
         jobs: [],
         files: [],
       },
-      {
-        code: "required_removal",
-        message: "Server removal",
-        jobs: ["branvil-web"],
-        files: [],
-      },
       { code: "unanswered", message: "Server unanswered", jobs: [], files: [] },
       { code: "conflict", message: "Server conflict", jobs: [], files: ["README.md"] },
       { code: "host_failed", message: "Server host", jobs: ["build"], files: [] },
@@ -311,7 +305,6 @@ describe("independent landing", () => {
     ];
     const expected = [
       "承認：0 / 1",
-      words["landing.requiredRemoval"].replace("{{name}}", "branvil-web"),
       words["landing.unanswered"],
       words["landing.detail.conflict"].replace("{{files}}", "README.md"),
       words["landing.detail.host_failed"].replace("{{jobs}}", "build"),
