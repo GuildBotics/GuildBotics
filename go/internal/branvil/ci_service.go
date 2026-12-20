@@ -292,7 +292,7 @@ func (a *App) checkOf(at *Attempt, result *Source) CICheck {
 	return CICheck{PathSkip: clonePtr(at.PathSkip), Name: at.Job.Name, Status: at.Status,
 		Conclusion: clonePtr(at.Conclusion), AttemptID: ptr(at.ID), Attempt: ptr(at.Number), Runner: clonePtr(at.Runner),
 		RetryDecision: clonePtr(at.RetryDecision), RetryWait: a.retryWait(at), DetailsURL: ptr(a.jobURL(at.RepoPath, at.ID)),
-		Details: at.DisplayDetails(), CIDisabledRunners: at.CIDisabledRunners, AwaitedRunners: a.awaitedRunners(at, a.ci.reports()), ArtifactNames: names,
+		Details: at.DisplayDetails(), CIDisabledRunners: at.CIDisabledRunners, AwaitedRunners: a.awaitedRunners(at, nil), ArtifactNames: names,
 		ReusedFrom: a.reusedFrom(at, result), StartedAt: clonePtr(at.StartedAt), FinishedAt: clonePtr(at.FinishedAt)}
 }
 
@@ -320,16 +320,30 @@ func (a *App) Estimate(ctx context.Context, repo *Repo, sha string, checks []CIC
 // the queue's priority, reuse candidates, and admission sequence before
 // runner selection.
 func (a *App) OrderChecks(checks []CICheck) error {
-	positions, err := read(a.Store, func(r *store.Reader) (map[string]int, error) {
-		jobs, err := ScheduledJobs(r, false)
-		positions := map[string]int{}
-		for i, j := range jobs {
-			positions[j.Attempt.ID] = i
+	var positions map[string]int
+	queued := 0
+	wanted := map[string]bool{}
+	for i := range checks {
+		if checks[i].Status == "queued" {
+			queued++
+			if id := checks[i].AttemptID; id != nil {
+				wanted[*id] = true
+			}
 		}
-		return positions, err
-	})
-	if err != nil {
-		return err
+	}
+	// Queue positions only break ties between waiting checks.
+	if queued > 1 && len(wanted) > 0 {
+		err := a.Store.Read(func(r *store.Reader) error {
+			jobs, err := scheduledJobs(r, false, wanted)
+			positions = make(map[string]int, len(jobs))
+			for i, j := range jobs {
+				positions[j.Attempt.ID] = i
+			}
+			return err
+		})
+		if err != nil {
+			return err
+		}
 	}
 	slices.SortStableFunc(checks, func(x, y CICheck) int {
 		return compareCheckOrder(checkOrder(&x, positions), checkOrder(&y, positions))
@@ -408,8 +422,7 @@ func (a *App) headChecksBeforeVerification(ctx context.Context, repo *Repo, sha 
 func (a *App) HeadChecks(ctx context.Context, repo *Repo, sha string) (CIChecks, error) {
 	type state struct {
 		run           *Run
-		latest        []Attempt
-		sources       map[string]Source
+		report        CIChecks
 		priority      *Priority
 		recoveries    map[string]*RunnerRecovery
 		queuedDetails map[string]*string
@@ -417,31 +430,35 @@ func (a *App) HeadChecks(ctx context.Context, repo *Repo, sha string) (CIChecks,
 	// Attempts of a job the pipeline no longer has, or had with another
 	// definition, are history, not checks.
 	s, err := read(a.Store, func(r *store.Reader) (*state, error) {
-		s := &state{sources: map[string]Source{}, recoveries: map[string]*RunnerRecovery{}, queuedDetails: map[string]*string{}}
+		s := &state{recoveries: map[string]*RunnerRecovery{}, queuedDetails: map[string]*string{}}
 		run, err := GetRun(r, repo.ID, sha)
 		if err != nil || run == nil {
 			return s, err
 		}
 		s.run = run
+		var latest []Attempt
+		sources := map[string]Source{}
 		if run.Pipeline.State == PipelineJobs {
-			if s.latest, err = CurrentAttempts(r, repo.ID, sha, run.Pipeline.Jobs); err != nil {
+			if latest, err = CurrentAttempts(r, repo.ID, sha, run.Pipeline.Jobs); err != nil {
 				return nil, err
 			}
 		}
 		var history []Attempt
-		if slices.ContainsFunc(s.latest, func(x Attempt) bool { return x.Number > 1 && x.concluded("success") }) {
+		if slices.ContainsFunc(latest, func(x Attempt) bool { return x.Number > 1 && x.concluded("success") }) {
 			if history, err = AttemptsOf(r, repo.ID, sha); err != nil {
 				return nil, err
 			}
 		}
 		schedule := newSnapshot(nil)
-		for i := range s.latest {
-			x := &s.latest[i]
+		key := [2]string{repo.ID, sha}
+		schedule.runs[key] = run
+		for i := range latest {
+			x := &latest[i]
 			source, err := sourceOf(r, x)
 			if err != nil {
 				return nil, err
 			}
-			s.sources[x.ID] = source
+			sources[x.ID] = source
 			if x.Status == "queued" {
 				p, err := schedule.classOf(r, x)
 				if err != nil {
@@ -453,8 +470,15 @@ func (a *App) HeadChecks(ctx context.Context, repo *Repo, sha string) (CIChecks,
 				s.recoveries[x.ID] = recovery
 			}
 		}
-		p, err := RunClass(r, run)
-		s.priority = &p
+		// Only placeholders need the priority of the run itself.
+		s.report = a.runChecks(run, latest, sources)
+		if slices.ContainsFunc(s.report.Checks, func(c CICheck) bool { return c.Status == "queued" && !c.Recorded() }) {
+			p, ok := schedule.classes[key]
+			if !ok {
+				p, err = RunClass(r, run)
+			}
+			s.priority = &p
+		}
 		return s, err
 	})
 	if err != nil {
@@ -466,13 +490,13 @@ func (a *App) HeadChecks(ctx context.Context, repo *Repo, sha string) (CIChecks,
 		expected := err != nil || pipeline.State != PipelineAbsent
 		return CIChecks{Checks: []CICheck{}, ChecksExpected: expected}, nil
 	}
-	report := a.runChecks(s.run, s.latest, s.sources)
+	report := s.report
 	for i := range report.Checks {
 		if id := report.Checks[i].AttemptID; id != nil {
 			report.Checks[i].RunnerRecovery = s.recoveries[*id]
 		}
 	}
-	if slices.ContainsFunc(report.Checks, func(c CICheck) bool { return c.Status == "queued" && !c.Recorded() }) {
+	if s.priority != nil {
 		order := a.AdmissionOrder(ctx, repo, sha, &s.run.Pipeline)
 		position := func(c CICheck) int {
 			if i := slices.Index(order, c.Name); i >= 0 {

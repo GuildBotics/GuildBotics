@@ -84,16 +84,16 @@ func reuseSources(r *store.Reader, a *Attempt, table store.Table, prefix []byte)
 	return candidates, nil
 }
 
-func reuseOf(r *store.Reader, a *Attempt, cache map[reuseSourceKey][]Attempt) (*ci.Reuse, error) {
+func (s *snapshot) reuseOf(r *store.Reader, a *Attempt, cache map[reuseSourceKey][]Attempt) (*ci.Reuse, error) {
 	basis := reuseBasis(a)
 	table := store.IxCIInputs
 	var prefix []byte
 	if basis == ci.BasisPaths {
 		prefix = store.Key{}.S(a.Repo).S(a.Job.Name).S(*a.Inputs)
 	} else {
-		run, err := GetRun(r, a.Repo, a.SHA)
-		if err != nil || run == nil || run.Tree == nil {
-			return nil, err
+		run := s.runs[[2]string{a.Repo, a.SHA}]
+		if run == nil || run.Tree == nil {
+			return nil, nil
 		}
 		table, prefix = store.IxCITree, store.Key{}.S(a.Repo).S(*run.Tree)
 	}

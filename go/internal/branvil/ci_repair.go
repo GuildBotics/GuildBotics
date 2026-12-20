@@ -90,13 +90,20 @@ func repairLinked(p *Pull, ticket *Ticket) bool {
 }
 
 func repairIsRun(r *store.Reader, run *Run) (bool, error) {
-	pulls, err := store.PrefixAll[Pull](r, store.Pulls, idKey(run.Repo))
-	if err != nil {
-		return false, err
-	}
-	for i := range pulls {
-		if slices.Contains(run.Branches, pulls[i].Head) {
-			ok, err := repairIsPull(r, &pulls[i])
+	for _, branch := range run.Branches {
+		numbers, err := openPullsOf(r, run.Repo, branch)
+		if err != nil {
+			return false, err
+		}
+		for _, number := range numbers {
+			p, err := getRecord[Pull](r, store.Pulls, itemKey(run.Repo, number))
+			if err != nil {
+				return false, err
+			}
+			if p == nil {
+				return false, errInternal("open pull index points to a missing pull request")
+			}
+			ok, err := repairIsPull(r, p)
 			if err != nil || ok {
 				return ok, err
 			}
@@ -240,17 +247,17 @@ func (a *App) repairEvidence(ctx context.Context, repo *Repo, p *repairPending, 
 	} else {
 		fmt.Fprintf(&body, "Verification of %s failed again at %.7s.\n\n", repairText(branch), p.SHA)
 	}
-	pulls, err := read(a.Store, func(r *store.Reader) ([]Pull, error) { return store.PrefixAll[Pull](r, store.Pulls, idKey(repo.ID)) })
-	if err != nil {
-		return repairEvidence{}, err
-	}
 	var included []uint64
 	changed := false
 	dir := a.Layout.RepoDir(repo.Path)
 	if old != nil {
+		pulls, err := read(a.Store, func(r *store.Reader) ([]Pull, error) { return pullsLinking(r, idOf(old)) })
+		if err != nil {
+			return repairEvidence{}, err
+		}
 		for i := range pulls {
 			pull := &pulls[i]
-			if !pull.Merged || pull.MergeSHA == nil || !repairLinked(pull, old) {
+			if pull.Repo != repo.ID || !pull.Merged || pull.MergeSHA == nil {
 				continue
 			}
 			inside, err := a.git.ancestor(ctx, dir, *pull.MergeSHA, p.SHA)
@@ -344,17 +351,16 @@ func (a *App) repairEvidence(ctx context.Context, repo *Repo, p *repairPending, 
 	}
 	var matched []Pull
 	for position, sha := range shas {
-		var pull *Pull
-		for i := range pulls {
-			p := &pulls[i]
-			if p.Merged && deref(p.MergeSHA) == sha && (branch == repo.DefaultBranch || p.Base == branch) {
-				pull = p
-				break
-			}
+		pulls, err := read(a.Store, func(r *store.Reader) ([]Pull, error) {
+			return a.mergedPulls(r, repo, sha, deref(p.Branch))
+		})
+		if err != nil {
+			return repairEvidence{}, err
 		}
 		where, author := "Not from a pull request of this server", ""
 		var attempts []Attempt
-		if pull != nil {
+		if len(pulls) > 0 {
+			pull := &pulls[0]
 			matched = append(matched, *pull)
 			where, author = fmt.Sprintf("[!%d: %s](%s/pulls/%d)", pull.Number, repairText(pull.Title), root, pull.Number), pull.Author
 			attempts, err = read(a.Store, func(r *store.Reader) ([]Attempt, error) {
@@ -491,7 +497,7 @@ func (a *App) sweepRepair(ctx context.Context, repo *Repo, p *repairPending) err
 		at := now()
 		switch {
 		case t == nil:
-			name, reason, err := repairAssignee(r, currentRepo, active, evidence.pulls)
+			name, reason, err := a.repairAssignee(r, currentRepo, active, evidence.pulls)
 			if err != nil {
 				return 0, err
 			}
@@ -596,7 +602,7 @@ func (a *App) sweepRepairNotices(ctx context.Context) error {
 	return nil
 }
 
-func repairAssignee(r *store.Reader, repo *Repo, active []string, pulls []Pull) (string, string, error) {
+func (a *App) repairAssignee(r *store.Reader, repo *Repo, active []string, pulls []Pull) (string, string, error) {
 	why := "no commit after the last verified commit is from a pull request of this server"
 	if len(pulls) > 0 {
 		first := pulls[0]
@@ -611,7 +617,7 @@ func repairAssignee(r *store.Reader, repo *Repo, active []string, pulls []Pull) 
 		}
 		why = fmt.Sprintf("the first pull request after the last verified commit (!%d) is not by an active agent", first.Number)
 	}
-	responder, err := responderFor(r, repo, active)
+	responder, err := a.responderFor(r, repo, active)
 	if err != nil {
 		return "", "", err
 	}

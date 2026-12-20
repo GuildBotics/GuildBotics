@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"strconv"
 	"strings"
 
 	"guildbotics/go/internal/branvil/store"
@@ -20,16 +19,12 @@ import (
 
 // openPullsOfRepo are the open pull requests of repo.
 func openPullsOfRepo(r *store.Reader, repo *Repo) ([]Pull, error) {
-	raws, err := r.PrefixRaw(store.IxOpenPulls, idKey(repo.ID), nil, store.NoLimit)
+	numbers, err := openPullNumbers(r, idKey(repo.ID))
 	if err != nil {
 		return nil, err
 	}
-	out := make([]Pull, 0, len(raws))
-	for _, raw := range raws {
-		number, err := strconv.ParseUint(string(raw.Value), 10, 64)
-		if err != nil {
-			return nil, errInternal(err)
-		}
+	out := make([]Pull, 0, len(numbers))
+	for _, number := range numbers {
 		p, err := loadPull(r, repo, number)
 		if err != nil {
 			return nil, err

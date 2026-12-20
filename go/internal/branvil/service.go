@@ -80,6 +80,9 @@ func prepare(cfg *Config, vault Vault, baseURL, gitPath string, s *store.Store) 
 		return nil, err
 	}
 	app := NewApp(cfg, baseURL, s, vault, gitPath)
+	if err := s.Read(app.merges.load); err != nil {
+		return nil, err
+	}
 	ctx, stop := context.WithCancel(context.Background())
 	defer func() {
 		if err != nil {

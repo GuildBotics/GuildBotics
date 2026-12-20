@@ -649,6 +649,9 @@ func (a *App) awaitedRunners(at *Attempt, reports map[string]runnerSeen) []strin
 	if at.Status != "queued" || at.Job.OS == "" || !canFailWithoutRunner(at) {
 		return nil
 	}
+	if reports == nil {
+		reports = a.ci.reports()
+	}
 	a.ci.mu.Lock()
 	known := maps.Clone(a.ci.native)
 	a.ci.mu.Unlock()

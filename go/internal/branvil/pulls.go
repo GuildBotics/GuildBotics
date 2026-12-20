@@ -490,12 +490,6 @@ func (a *App) listPulls(ctx context.Context, c *caller, repoPath string, q PullQ
 	if err != nil {
 		return Page[PullView]{}, err
 	}
-	pulls, err := read(a.Store, func(r *store.Reader) ([]Pull, error) {
-		return store.PrefixAll[Pull](r, store.Pulls, store.Key{}.S(repo.ID))
-	})
-	if err != nil {
-		return Page[PullView]{}, err
-	}
 	active := *q.State == "open" && q.PostMerge != nil
 	var tips map[string]string
 	if active || readiness {
@@ -503,21 +497,45 @@ func (a *App) listPulls(ctx context.Context, c *caller, repoPath string, q PullQ
 			return Page[PullView]{}, err
 		}
 	}
-	var items []positioned[*Pull]
-	statuses := map[uint64]*string{}
-	orders := map[uint64]*[3]uint64{}
+	pulls, err := read(a.Store, func(r *store.Reader) ([]Pull, error) {
+		if *q.State != "open" {
+			return store.PrefixAll[Pull](r, store.Pulls, idKey(repo.ID))
+		}
+		open, err := openPullsOfRepo(r, repo)
+		if err != nil || !active {
+			return open, err
+		}
+		for branch, sha := range tips {
+			if q.Base != nil && *q.Base != branch {
+				continue
+			}
+			merged, err := a.mergedPulls(r, repo, sha, branch)
+			if err != nil {
+				return nil, err
+			}
+			open = append(open, merged...)
+		}
+		return open, nil
+	})
+	if err != nil {
+		return Page[PullView]{}, err
+	}
+	type row struct {
+		pull   *Pull
+		view   *PullView
+		status *string
+		order  *[3]uint64
+	}
+	var items []positioned[row]
 	for i := range pulls {
 		p := &pulls[i]
 		merged := active && p.Merged
 		if *q.State != "all" && p.State != *q.State && !merged || q.Head != nil && p.Head != *q.Head || q.Base != nil && p.Base != *q.Base {
 			continue
 		}
+		item := row{pull: p}
 		var pos []byte
 		if merged {
-			// Only the merge at the receiving branch's tip is verified now.
-			if p.MergeSHA == nil || tips[p.Base] != *p.MergeSHA {
-				continue
-			}
 			checks, err := a.postMergeChecks(ctx, repo, p, tips)
 			if err != nil {
 				return Page[PullView]{}, err
@@ -525,17 +543,24 @@ func (a *App) listPulls(ctx context.Context, c *caller, repoPath string, q PullQ
 			if checks == nil || checks.Status == nil || *checks.Status == "passing" {
 				continue
 			}
-			statuses[p.Number] = checks.Status
+			item.status = checks.Status
 		}
 		if active {
 			pos = append(pos, map[bool]byte{true: 0, false: 1}[merged])
 		}
 		if readiness {
-			order, err := a.readinessRank(ctx, repo, p, tips)
+			// Reuse the landing decision that placed this row on the page.
+			if p.State == "open" {
+				item.view, err = a.pullView(ctx, repo, p, tips)
+				if err != nil {
+					return Page[PullView]{}, err
+				}
+			}
+			order, err := readinessRank(p, item.view)
 			if err != nil {
 				return Page[PullView]{}, err
 			}
-			orders[p.Number] = &order
+			item.order = &order
 			pos = append(pos, store.Key{}.U(order[0]).U(order[1]).U(order[2])...)
 		}
 		// The most recently updated first, then the highest number.
@@ -543,33 +568,26 @@ func (a *App) listPulls(ctx context.Context, c *caller, repoPath string, q PullQ
 		for j := range updated {
 			updated[j] = ^updated[j]
 		}
-		items = append(items, positioned[*Pull]{append(pos, updated...), p})
+		items = append(items, positioned[row]{append(pos, updated...), item})
 	}
-	slices.SortFunc(items, func(x, y positioned[*Pull]) int { return bytes.Compare(x.pos, y.pos) })
-	out, err := a.pullPage(ctx, repo, slicePage(page, items))
-	for i := range out.Items {
-		out.Items[i].PostMergeStatus = statuses[out.Items[i].Number]
-		out.Items[i].MergeOrder = orders[out.Items[i].Number]
-	}
-	return out, err
-}
-
-// pullPage is the views of a page of repo's pull requests.
-func (a *App) pullPage(ctx context.Context, repo *Repo, page Page[*Pull]) (Page[PullView], error) {
-	out := Page[PullView]{Items: make([]PullView, len(page.Items)), NextCursor: page.NextCursor}
-	if len(page.Items) == 0 {
-		return out, nil
-	}
-	tips, err := a.tips(ctx, repo)
-	if err != nil {
-		return Page[PullView]{}, err
-	}
-	for i, p := range page.Items {
-		view, err := a.pullView(ctx, repo, p, tips)
-		if err != nil {
+	slices.SortFunc(items, func(x, y positioned[row]) int { return bytes.Compare(x.pos, y.pos) })
+	selected := slicePage(page, items)
+	out := Page[PullView]{Items: make([]PullView, len(selected.Items)), NextCursor: selected.NextCursor}
+	if len(selected.Items) > 0 && tips == nil {
+		if tips, err = a.tips(ctx, repo); err != nil {
 			return Page[PullView]{}, err
 		}
-		out.Items[i] = *view
+	}
+	for i, item := range selected.Items {
+		if item.view == nil {
+			item.view, err = a.pullView(ctx, repo, item.pull, tips)
+			if err != nil {
+				return Page[PullView]{}, err
+			}
+		}
+		item.view.PostMergeStatus = item.status
+		item.view.MergeOrder = item.order
+		out.Items[i] = *item.view
 	}
 	return out, nil
 }

@@ -230,7 +230,8 @@ func TestANewCollectionMergeRetiresThePreviousMergeStatus(t *testing.T) {
 	if s := w.Checks(second).S("post_merge_checks", "status"); s != "pending" {
 		t.Errorf("status: %s", s)
 	}
-	list := w.OK(w.RepoPath()+"/pulls?state=open&post_merge=active&sort=readiness", w.Owner)
+	url := w.RepoPath() + "/pulls?state=open&post_merge=active&sort=readiness"
+	list := w.OK(url, w.Owner)
 	if number(list.At("items", 0)) != second {
 		t.Errorf("%v", list)
 	}
@@ -238,6 +239,10 @@ func TestANewCollectionMergeRetiresThePreviousMergeStatus(t *testing.T) {
 		if number(p) == first {
 			t.Errorf("%d listed: %v", first, list)
 		}
+	}
+	w.Restart()
+	if got := w.OK(url, w.Owner); number(got.At("items", 0)) != second {
+		t.Errorf("after restart: %v", got)
 	}
 }
 

@@ -79,19 +79,20 @@ func (a *App) sweepRepoLanding(ctx context.Context, repo *Repo, notify *bool) er
 	}); err != nil && ctx.Err() == nil {
 		slog.Warn("CI release", "repository", repo.Path, "error", err)
 	}
-	pulls, err := read(a.Store, func(r *store.Reader) ([]Pull, error) {
-		return store.PrefixAll[Pull](r, store.Pulls, idKey(repo.ID))
+	numbers, err := read(a.Store, func(r *store.Reader) ([]uint64, error) {
+		return openPullNumbers(r, idKey(repo.ID))
 	})
 	if err != nil {
 		return err
 	}
-	for _, p := range pulls {
-		if p.State != "open" || p.Draft || ctx.Err() != nil {
-			continue
+	// Preserve landing order regardless of the head names in the index.
+	slices.Sort(numbers)
+	for _, number := range numbers {
+		if ctx.Err() != nil {
+			break
 		}
-		err := a.sweepPullLanding(ctx, repo.ID, p.Number, notify)
-		if err != nil {
-			slog.Warn("landing pull request", "repository", repo.Path, "number", p.Number, "error", err)
+		if err := a.sweepPullLanding(ctx, repo.ID, number, notify); err != nil {
+			slog.Warn("landing pull request", "repository", repo.Path, "number", number, "error", err)
 		}
 	}
 	return nil

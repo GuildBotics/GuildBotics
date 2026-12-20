@@ -4,10 +4,92 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"fmt"
+	"slices"
 	"strings"
+	"sync"
 
 	"guildbotics/go/internal/branvil/store"
 )
+
+// Merges are immutable. Index all pull numbers for each commit (including
+// multiple fast-forwards) and the latest merge per author for repair duty.
+// Load once at startup and add committed merges before publishing events.
+type mergeIndex struct {
+	mu      sync.RWMutex
+	numbers map[[2]string][]uint64
+	latest  map[[2]string]mergePosition
+}
+
+type mergePosition struct {
+	at     string
+	number uint64
+}
+
+func (p mergePosition) after(other mergePosition) bool {
+	return p.at > other.at || p.at == other.at && p.number > other.number
+}
+
+func (m *mergeIndex) load(r *store.Reader) error {
+	m.numbers = map[[2]string][]uint64{}
+	m.latest = map[[2]string]mergePosition{}
+	return r.CheckRows(store.Pulls, func(_, raw []byte) error {
+		var p struct {
+			Repo     string  `json:"repo"`
+			Number   uint64  `json:"number"`
+			Author   string  `json:"author"`
+			Merged   bool    `json:"merged"`
+			MergeSHA *string `json:"merge_sha"`
+			MergedAt *string `json:"merged_at"`
+		}
+		if err := store.Decode(raw, &p); err != nil {
+			return err
+		}
+		if p.Merged {
+			m.add(p.Repo, p.Number, p.Author, p.MergeSHA, p.MergedAt)
+		}
+		return nil
+	})
+}
+
+func (m *mergeIndex) record(p *Pull) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.add(p.Repo, p.Number, p.Author, p.MergeSHA, p.MergedAt)
+}
+
+func (m *mergeIndex) add(repo string, number uint64, author string, sha, at *string) {
+	if sha != nil {
+		key := [2]string{repo, *sha}
+		numbers := m.numbers[key]
+		if i, ok := slices.BinarySearch(numbers, number); !ok {
+			m.numbers[key] = slices.Insert(numbers, i, number)
+		}
+	}
+	if at != nil {
+		key := [2]string{repo, fold(author)}
+		pos := mergePosition{*at, number}
+		if pos.after(m.latest[key]) {
+			m.latest[key] = pos
+		}
+	}
+}
+
+func (a *App) mergedPulls(r *store.Reader, repo *Repo, sha, branch string) ([]Pull, error) {
+	a.merges.mu.RLock()
+	numbers := slices.Clone(a.merges.numbers[[2]string{repo.ID, sha}])
+	a.merges.mu.RUnlock()
+	var pulls []Pull
+	for _, number := range numbers {
+		p, err := loadPull(r, repo, number)
+		if err != nil {
+			return nil, err
+		}
+		if p.Merged && deref(p.MergeSHA) == sha && (branch == "" || branch == p.Base) {
+			pulls = append(pulls, *p)
+		}
+	}
+	return pulls, nil
+}
 
 type mergeInput struct {
 	Head string `json:"expected_head"`
@@ -279,6 +361,7 @@ func (a *App) finishMerge(ctx context.Context, repo *Repo, entry journalEntry) (
 	if err != nil {
 		return nil, err
 	}
+	a.merges.record(p)
 	if err := a.retireMergedHead(ctx, repo, p); err != nil {
 		return nil, err
 	}

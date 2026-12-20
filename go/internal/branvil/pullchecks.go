@@ -58,6 +58,10 @@ func (a *App) getPullChecks(ctx context.Context, c *caller, path string, number 
 	if err != nil {
 		return nil, err
 	}
+	return a.checksForPull(ctx, repo, pull)
+}
+
+func (a *App) checksForPull(ctx context.Context, repo *Repo, pull *Pull) (*pullChecks, error) {
 	tips, err := a.tips(ctx, repo)
 	if err != nil {
 		return nil, err
@@ -82,13 +86,6 @@ func (a *App) getPullChecks(ctx context.Context, c *caller, path string, number 
 			view.Conflicts = &files
 		}
 	}
-	judgedBase := view.Base
-	if pull.Merged {
-		judgedBase = ""
-		if pull.MergedBase != nil {
-			judgedBase = *pull.MergedBase
-		}
-	}
 	if view.Base != "" {
 		base, err := a.HeadChecks(ctx, repo, view.Base)
 		if err != nil {
@@ -108,13 +105,17 @@ func (a *App) getPullChecks(ctx context.Context, c *caller, path string, number 
 	if pull.Merged {
 		view.MergeChecks = pull.MergeChecks
 		view.PostMergeChecks, err = a.postMergeChecks(ctx, repo, pull, tips)
+		if post := view.PostMergeChecks; err == nil && post != nil {
+			a.Estimate(ctx, repo, post.SHA, post.Checks)
+			err = a.OrderChecks(post.Checks)
+		}
 		return view, err
 	}
-	head, err := a.displayChecks(ctx, repo, pull, view.Head, judgedBase)
+	evaluated, err := a.pullHeadCheckDetails(ctx, repo, pull, view.Head, view.Base)
 	if err != nil {
 		return nil, err
 	}
-	evaluated, err := a.pullHeadCheckDetails(ctx, repo, pull, view.Head, judgedBase)
+	head, err := displayChecks(pull, view.Head, evaluated.report)
 	if err != nil {
 		return nil, err
 	}
@@ -123,22 +124,8 @@ func (a *App) getPullChecks(ctx context.Context, c *caller, path string, number 
 	return view, a.OrderChecks(view.Checks)
 }
 
-// displayChecks are the checks a pull request shows and orders its CI cell
-// by: its CI's and, of the head it pushed, its host's.
-func (a *App) displayChecks(ctx context.Context, repo *Repo, p *Pull, head, base string) (CIChecks, error) {
-	required, err := a.PullRequiredOf(ctx, repo, head, base)
-	if err != nil {
-		return CIChecks{}, err
-	}
-	checks := CIChecks{Checks: []CICheck{}, ChecksExpected: len(required.Names) > 0}
-	if head != "" {
-		if checks, err = a.HeadChecks(ctx, repo, head); err != nil {
-			return CIChecks{}, err
-		}
-		if err := a.Require(ctx, repo, head, &checks, &required); err != nil {
-			return CIChecks{}, err
-		}
-	}
+// displayChecks adds host checks only after evaluating the local required checks.
+func displayChecks(p *Pull, head string, checks CIChecks) (CIChecks, error) {
 	host, err := publishedChecks(p, head)
 	checks.Checks = append(checks.Checks, host...)
 	return checks, err
@@ -182,10 +169,6 @@ func (a *App) postMergeChecks(ctx context.Context, repo *Repo, p *Pull, tips map
 	}
 	report, err := a.HeadChecks(ctx, repo, sha)
 	if err != nil {
-		return nil, err
-	}
-	a.Estimate(ctx, repo, sha, report.Checks)
-	if err := a.OrderChecks(report.Checks); err != nil {
 		return nil, err
 	}
 	var status *string

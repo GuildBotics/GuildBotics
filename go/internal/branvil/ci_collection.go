@@ -101,20 +101,19 @@ func (a *App) baseFailure(ctx context.Context, repo *Repo, branch, sha, main str
 
 func (a *App) advanceCollections(ctx context.Context, repo *Repo) error {
 	branches, err := read(a.Store, func(r *store.Reader) ([]string, error) {
-		pulls, err := store.PrefixAll[Pull](r, store.Pulls, idKey(repo.ID))
+		pulls, err := openPullsOfRepo(r, repo)
 		if err != nil {
 			return nil, err
 		}
 		var branches []string
 		for i := range pulls {
-			if p := &pulls[i]; p.State == "open" {
-				ok, err := collecting(r, repo, p)
-				if err != nil {
-					return nil, err
-				}
-				if ok {
-					branches = append(branches, p.Head)
-				}
+			p := &pulls[i]
+			ok, err := collecting(r, repo, p)
+			if err != nil {
+				return nil, err
+			}
+			if ok {
+				branches = append(branches, p.Head)
 			}
 		}
 		return branches, nil

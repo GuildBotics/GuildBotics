@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"fmt"
 	"slices"
 	"strings"
 
 	"guildbotics/go/internal/base"
+	"guildbotics/go/internal/branvil/store"
 )
 
 type Remark struct {
@@ -61,31 +63,30 @@ func (a *Agent) Readiness(ctx context.Context, url string, logs bool, tail int) 
 }
 
 func (a *Agent) readiness(ctx context.Context, c *caller, path string, n uint64, logs bool, tail int) (*Readiness, error) {
-	report, err := a.app.getPullChecks(ctx, c, path, n)
+	repo, p, err := a.app.visiblePull(c, path, n)
+	if err != nil {
+		return nil, agentError(err, "pulls_checks")
+	}
+	report, err := a.app.checksForPull(ctx, repo, p)
 	if err != nil {
 		return nil, agentError(err, "pulls_checks")
 	}
 	result := &Readiness{pullChecks: report}
 	if logs {
-		repo, err := a.app.visible(c, path)
-		if err != nil {
-			return nil, err
-		}
 		failed, err := a.failedLogs(ctx, c, repo, report.Checks, tail)
 		if err != nil {
 			return nil, err
 		}
 		result.FailedLogs = &failed
 	}
-	activity, err := a.app.pullActivity(ctx, c, path, n)
+	url := a.app.pullURL(repo.Path, n)
+	activity, err := read(a.app.Store, func(r *store.Reader) (*Activity, error) {
+		return activityOf(r, p, report.Head, url)
+	})
 	if err != nil {
 		return nil, agentError(err, "pulls_activity")
 	}
-	p, err := a.app.getPull(ctx, c, path, n)
-	if err != nil {
-		return nil, agentError(err, "pulls_get")
-	}
-	result.Target = pullTargetOf(p)
+	result.Target = WorkTarget{Kind: "pull_request", URL: url, Title: p.Title, Label: fmt.Sprintf("!%d", n)}
 	result.Feedback = feedbackOf(p.Author, activity)
 	if err := fitAgentLogTails(result); err != nil {
 		return nil, err

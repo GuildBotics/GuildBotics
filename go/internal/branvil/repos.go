@@ -37,7 +37,7 @@ type RepoView struct {
 }
 
 func (a *App) repoView(r *store.Reader, repo *Repo) (RepoView, error) {
-	responder, err := responderFor(r, repo, nil)
+	responder, err := a.responderFor(r, repo, nil)
 	return RepoView{
 		Path: repo.Path, DefaultBranch: repo.DefaultBranch, CloneURL: a.BaseURL + "/git/" + repo.Path + ".git",
 		URL: a.BaseURL + "/" + repo.Path, ProtectedBranches: repo.Protected(), RequiredApprovals: repo.RequiredApprovals,

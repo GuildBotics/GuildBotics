@@ -41,6 +41,7 @@ type landingView struct {
 	checks        HeadChecks
 	// requiredChecks are the required checks that decided checks.
 	requiredChecks []CICheck
+	report         CIChecks
 }
 
 type heldView struct {
@@ -171,13 +172,13 @@ func (a *App) evaluateLanding(ctx context.Context, repo *Repo, p *Pull, tips map
 	// Kept even when a branch is gone, as the queue reads it: a gone base
 	// requires the unmet `pipeline` check.
 	v.RequiredJobs = required.Names
-	evaluated := evaluatedChecks{state: HeadChecksRunning, jobs: required.Names, names: required.Names}
+	evaluated := evaluatedChecks{state: HeadChecksRunning, jobs: required.Names, names: required.Names, report: CIChecks{ChecksExpected: len(required.Names) > 0}}
 	if head != "" {
 		if evaluated, err = a.evaluateHeadChecks(ctx, repo, p, head, &required); err != nil {
 			return nil, err
 		}
 	}
-	v.checks, v.requiredChecks = evaluated.state, evaluated.checks
+	v.checks, v.requiredChecks, v.report = evaluated.state, evaluated.checks, evaluated.report
 	if passed := head != "" && evaluated.state == HeadChecksPassed; passed {
 		v.condition(true, "head_checks", "Required head checks succeeded.").Jobs = evaluated.jobs
 	} else {
@@ -247,6 +248,7 @@ type evaluatedChecks struct {
 	jobs   []string
 	names  []string
 	checks []CICheck
+	report CIChecks
 }
 
 func (a *App) pullHeadCheckDetails(ctx context.Context, repo *Repo, p *Pull, head, base string) (evaluatedChecks, error) {
@@ -258,7 +260,7 @@ func (a *App) pullHeadCheckDetails(ctx context.Context, repo *Repo, p *Pull, hea
 }
 
 func (a *App) evaluateHeadChecks(ctx context.Context, repo *Repo, p *Pull, head string, required *PullRequired) (evaluatedChecks, error) {
-	checks := CIChecks{Checks: []CICheck{}}
+	checks := CIChecks{Checks: []CICheck{}, ChecksExpected: len(required.Names) > 0}
 	if head != "" {
 		var err error
 		if checks, err = a.HeadChecks(ctx, repo, head); err != nil {
@@ -319,7 +321,7 @@ func (a *App) evaluateChecks(ctx context.Context, repo *Repo, p *Pull, head stri
 			kept = append(kept, c)
 		}
 	}
-	return evaluatedChecks{state, missingHeadChecks(names, checks.Checks, repair), names, kept}, nil
+	return evaluatedChecks{state, missingHeadChecks(names, checks.Checks, repair), names, kept, checks}, nil
 }
 
 // byPaths is whether c's result came from its paths: skipped by them or
