@@ -48,12 +48,19 @@ func TestMismatchStopsWithoutClaiming(t *testing.T) {
 	client := basetest.ServeInMemory(t, mux)
 	temp := t.TempDir()
 	runner := NewRunner(NewAPI("http://hub.test", "fixture", client.Transport), filepath.Join(temp, "work"), "")
+	runner.diskRoots = []string{filepath.Join(temp, "missing"), temp}
 	ms := executor.NewMicrosandbox(executor.Options{Home: filepath.Join(temp, "msb"), Runner: "fixture"})
 	if err := runner.Serve(context.Background(), ms); !errors.Is(err, ErrVersionChanged) {
 		t.Fatalf("serving ended with %v", err)
 	}
 	select {
 	case report := <-reports:
+		if report.Machine != nil {
+			disk := report.Machine.Disk
+			if disk == nil || disk.MeasuredAt.IsZero() || disk.Total == 0 || disk.Available > disk.Total || disk.Used > disk.Total-disk.Available {
+				t.Fatalf("idle disk sample: %+v", disk)
+			}
+		}
 		if report.Version != base.BuildVersion() || report.MaxJobs != 2 || report.Accept {
 			t.Errorf("report %+v", report)
 		}

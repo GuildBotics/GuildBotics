@@ -477,3 +477,53 @@ it("keeps a dismissed CI warning hidden until a new warning starts", async () =>
     else expect(warning()).toBeNull();
   }
 });
+
+it("clears disk warnings on recovery and links both notices to the affected machine", async () => {
+  const status = (available: number, paused = false) =>
+    json(200, {
+      runner: {
+        state: "ready",
+        runners: [
+          {
+            name: "bench",
+            disk_paused: paused,
+            disk_wait: paused ? ["acme/demo"] : [],
+            machine: { disk: { available } },
+          },
+        ],
+      },
+    });
+  const g = 2 ** 30;
+  let current = status(64 * g - 1, true);
+  fakeApi({
+    ...shell,
+    "GET /api/v1/repos/acme/web/ci-spaces": json(200, []),
+    "GET /api/v1/repos/acme/demo/ci-spaces": json(200, []),
+    "GET /-/guildbotics/api/machines": json(200, {
+      hub: { runner: "bench", name: "bench" },
+      machines: [],
+    }),
+    "GET /api/v1/admin/diagnostics": () => current,
+  });
+  const { client } = renderApp("/workspaces/acme/repos/demo/ci");
+  const refresh = (free: number) => {
+    current = status(free);
+    return client.invalidateQueries({ queryKey: ["diagnostics"] });
+  };
+  const warnings = () => screen.queryByRole("region", { name: "Warnings" });
+  await screen.findByText("CI waiting for disk space");
+  const links = await screen.findAllByRole("link", { name: "bench" });
+  expect(links).toHaveLength(2);
+  for (const link of links)
+    expect(link).toHaveAttribute("href", "/workspaces/acme/machines#runner-bench");
+  within(warnings()!).getByText(/resume at 80 GiB/);
+  await refresh(80 * g);
+  await screen.findByText(/80 GiB free .*warning below 96 GiB/);
+  expect(screen.queryByText("CI waiting for disk space")).toBeNull();
+  await refresh(96 * g);
+  await waitFor(() => expect(warnings()).toBeNull());
+  await refresh(96 * g - 1);
+  await screen.findByText(/95.9 GiB free/);
+  await userEvent.setup().click(screen.getByRole("link", { name: "bench" }));
+  expect(window.location.hash).toBe("#runner-bench");
+});

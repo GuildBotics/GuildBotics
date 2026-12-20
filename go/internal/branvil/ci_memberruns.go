@@ -17,7 +17,8 @@ import (
 // MemberRunCapacity is what the machines that take member runs offer now:
 // the Hub's own machine and the enrolled runners on other machines.
 type MemberRunCapacity struct {
-	HubEnabled bool
+	HubDiskPaused bool
+	HubEnabled    bool
 	// HubMachine is the Hub's machine, nil when it takes no member runs or
 	// its capacity is unknown.
 	HubMachine *ci.Machine
@@ -31,6 +32,8 @@ type MemberRunCapacity struct {
 // RemoteMemberCapacity is a runner on another machine that takes member
 // runs.
 type RemoteMemberCapacity struct {
+	DiskPaused bool
+	Disk       *ci.Disk
 	Online     bool
 	Name       string
 	Allocation ci.Usage
@@ -211,12 +214,14 @@ func (a *App) memberRunCapacity(r *store.Reader, pollingHub bool) (*MemberRunCap
 		remote := RemoteMemberCapacity{Name: member.Name, Allocation: runner.Limits.MemberAllocation()}
 		if seen, ok := reports[fold(runner.Runner)]; ok && seen.online(absent) {
 			remote.Online = seen.online(lease)
+			remote.DiskPaused = seen.diskPaused
 			if machine := seen.report.Machine; machine != nil {
+				remote.Disk = machine.Disk
 				total := ci.Capacity(machine, runner.Limits)
 				remote.Total = &total
 			}
 			report := &seen.report
-			if remote.Online && report.Accept && report.CanRun() && report.Machine != nil &&
+			if !seen.diskPaused && remote.Online && report.Accept && report.CanRun() && report.Machine != nil &&
 				report.MemberRuns != nil && len(report.MemberRuns.Snapshots) > 0 {
 				remote.Ready = &RemoteMemberReady{Report: *report, Limits: runner.Limits, CI: usage[fold(member.Name)]}
 			}
@@ -242,6 +247,21 @@ func (a *App) memberRunCapacity(r *store.Reader, pollingHub bool) (*MemberRunCap
 		} else if hubSeen != nil {
 			capacity.HubMachine = hubSeen.report.Machine
 		}
+	}
+	capacity.HubDiskPaused = reports[HubRunnerName].diskPaused
+	if m := capacity.HubMachine; !pollingHub && m != nil {
+		// The supervised runner normally samples both homes. Before its first
+		// poll, and between polls, also check the local member runtime.
+		if seen := reports[HubRunnerName].report.Machine; seen != nil {
+			m.Disk = seen.Disk
+		}
+		if d := runnerhost.SampleDisk(a.hubRunner().MemberHome); d != nil && (m.Disk == nil || d.Available < m.Disk.Available) {
+			m.Disk = d
+		}
+		a.ci.mu.Lock()
+		a.ci.hubPaused = diskPaused(a.ci.hubPaused, m, time.Now())
+		capacity.HubDiskPaused = a.ci.hubPaused
+		a.ci.mu.Unlock()
 	}
 	capacity.CI = usage[HubRunnerName]
 	return capacity, nil

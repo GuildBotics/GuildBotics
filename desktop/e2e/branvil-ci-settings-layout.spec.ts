@@ -15,8 +15,8 @@ async function addRunner(page: Page, name: string, displayName: string) {
 
 async function capture(page: Page, kind: string) {
   const destination = process.env.GUILDBOTICS_SCREENSHOT_DIR;
-  if (!destination) return;
-  mkdirSync(destination, { recursive: true });
+  if (!destination && kind !== "machine-status") return;
+  if (destination) mkdirSync(destination, { recursive: true });
   for (const width of [1440, 1024]) {
     await page.setViewportSize({ width, height: 1000 });
     for (const scheme of ["light", "dark"] as const) {
@@ -29,6 +29,13 @@ async function capture(page: Page, kind: string) {
           .poll(() => workspace.evaluate((node) => node.scrollWidth - node.clientWidth))
           .toBe(0);
       }
+      if (kind === "machine-status") {
+        const meters = page.locator(".machine-status-meter");
+        expect(
+          await meters.evaluateAll((nodes) => nodes.every((n) => n.scrollWidth <= n.clientWidth)),
+        ).toBe(true);
+      }
+      if (!destination) continue;
       await page.screenshot({
         path: resolve(destination, `${kind}-${width}-${scheme}.png`),
         fullPage: true,
@@ -42,7 +49,8 @@ async function capture(page: Page, kind: string) {
             .filter({ visible: true }),
         ],
         style:
-          ".shell { height: auto; overflow: visible; } .workspace { overflow: visible; } [aria-label='Warnings'], [aria-label='System health alerts'] { display: none; }",
+          ".shell { height: auto; overflow: visible; } .workspace { overflow: visible; } [aria-label='System health alerts'] { display: none; }" +
+          (kind === "machine-status" ? "" : "[aria-label='Warnings'] {display:none;}"),
       });
     }
   }
@@ -122,10 +130,7 @@ test("saves one machine's settings together, under its row", async ({ page }) =>
   await expect(saved.getByRole("textbox", { name: "CPUs per job", exact: true })).toHaveValue("3");
 });
 
-test("captures the machine settings and the screens its parts moved to", async ({ page }) => {
-  const phase = process.env.GUILDBOTICS_SCREENSHOT_PHASE;
-  test.skip(!process.env.GUILDBOTICS_SCREENSHOT_DIR || !phase, "Comparison capture only");
-
+async function machineFixtures(page: Page, status = false) {
   await page.route("**/-/guildbotics/api/health", async (route) => {
     const response = await route.fetch();
     await route.fulfill({
@@ -146,10 +151,20 @@ test("captures the machine settings and the screens its parts moved to", async (
     version_matches: true,
     machine: { logical_cpus: 16, total_memory_mib: 32768, available_memory_mib: 24576 },
   };
+  const disk = (total: number, free: number) => ({
+    ...online.machine,
+    disk: {
+      total: total * 2 ** 30,
+      available: free * 2 ** 30,
+      used: (total - free) * 2 ** 30,
+      measured_at: online.last_seen_at,
+    },
+  });
   const runners = [
     {
       name: "hub-runner",
       ...online,
+      machine: disk(256, 88),
       resource_wait: {
         attempt_id: "att_waiting",
         repo: "acme/demo",
@@ -158,18 +173,59 @@ test("captures the machine settings and the screens its parts moved to", async (
         memory_shortfall_mib: 2048,
       },
     },
-    { name: "studio-runner", ...online, member_run_preparation: { state: "preparing" } },
-    { name: "workshop-runner", ...online, ci_state: "draining", version_matches: false },
-    { name: "offline-runner", ...online, connection: "offline", member_runs_enabled: false },
+    {
+      name: "studio-runner",
+      ...online,
+      machine: disk(2048, 150),
+      running: ["build", "test", "lint"].map((job) => ({
+        job,
+        id: job,
+        sha: "123456789",
+        repo: "acme/demo",
+      })),
+      member_run_preparation: { state: "preparing" },
+    },
+    {
+      name: "workshop-runner",
+      ...online,
+      machine: disk(512, 52),
+      disk_paused: true,
+      ci_state: "draining",
+      version_matches: false,
+    },
+    {
+      name: "offline-runner",
+      ...online,
+      machine: disk(512, 112),
+      connection: "offline",
+      member_runs_enabled: false,
+    },
     { name: "old-runner", connection: "never_seen" },
   ];
   const names: Record<string, string> = {
     "offline-runner": "Offline runner with a long display name for build and verification jobs",
     "old-runner": "Old build machine",
   };
-  for (const { name } of runners) {
-    if (name !== "hub-runner") await addRunner(page, name, names[name] ?? "");
-  }
+  if (status) {
+    await page.route("**/api/v1/members*", (route) =>
+      route.fulfill({
+        json: {
+          items: runners.map(({ name }) => ({
+            name,
+            kind: "runner",
+            display_name: names[name] ?? "",
+          })),
+          next_cursor: null,
+        },
+      }),
+    );
+    await page.route("**/api/v1/admin/diagnostics", (route) =>
+      route.fulfill({ json: { runner: { state: "ready", runners } } }),
+    );
+  } else
+    for (const { name } of runners) {
+      if (name !== "hub-runner") await addRunner(page, name, names[name] ?? "");
+    }
   await page.route("**/api/v1/admin/ci", async (route) => {
     const response = await route.fetch();
     const settings = await response.json();
@@ -182,7 +238,11 @@ test("captures the machine settings and the screens its parts moved to", async (
         runner: {
           ...settings.runner,
           state: "ready",
-          runners: runners.map((runner) => ({ ...base, ...runner })),
+          runners: runners.map((runner) => ({
+            ...base,
+            ...runner,
+            limits: runner.name === "studio-runner" ? { ...base.limits, max_jobs: 4 } : base.limits,
+          })),
         },
       },
     });
@@ -247,6 +307,37 @@ test("captures the machine settings and the screens its parts moved to", async (
       },
     }),
   );
+  return {
+    view,
+    few,
+    machine,
+    setMachines: (value: typeof view) => {
+      machines = value;
+    },
+  };
+}
+
+test("shows disk pressure alongside running work on narrow and wide machines pages", async ({
+  page,
+}) => {
+  await machineFixtures(page, true);
+  await page.goto("/workspaces/acme/machines");
+  await expect(page.getByRole("link", { name: /rust-test$/ })).toBeVisible();
+  await expect(page.getByText("Low disk space, new runs paused")).toHaveCount(1);
+  await expect(page.getByText("Caution", { exact: true })).toBeVisible();
+  await capture(page, "machine-status");
+  await page
+    .getByRole("region", { name: "Warnings" })
+    .getByRole("link", { name: "Workshop" })
+    .click();
+  await expect(page.locator("#runner-workshop-runner[data-target]")).toBeInViewport();
+});
+
+test("captures the machine settings and the screens its parts moved to", async ({ page }) => {
+  const phase = process.env.GUILDBOTICS_SCREENSHOT_PHASE;
+  test.skip(!process.env.GUILDBOTICS_SCREENSHOT_DIR || !phase, "Comparison capture only");
+
+  const { view, few, machine, setMachines } = await machineFixtures(page);
   await page.goto("/settings/repositories/machines");
   const list = page.getByRole("list", { name: "Machines" });
   await expect(list.getByRole("listitem")).toHaveCount(7);
@@ -279,16 +370,16 @@ test("captures the machine settings and the screens its parts moved to", async (
   await expect(page.getByRole("button", { name: "Use recommended 3" })).toBeDisabled();
   expect(await position()).toBe(before);
 
-  machines = {
+  setMachines({
     ...view,
     machines: Array.from({ length: 20 }, (_, index) =>
       machine(`n${index}`, `Machine ${index + 1}`, index % 2 ? ["owner"] : ["member"]),
     ),
-  };
+  });
   await page.goto("/settings/repositories/machines");
   await expect(list.getByRole("listitem")).toHaveCount(25);
   await capture(page, "machines-many");
-  machines = few;
+  setMachines(few);
 
   await page.route("**/-/guildbotics/api/intelligences/agent-environment", async (route) => {
     const response = await route.fetch();
@@ -307,10 +398,6 @@ test("captures the machine settings and the screens its parts moved to", async (
   await expect(page.getByText("The Hub cannot use msb.")).toBeVisible();
   await expect(page.getByRole("rowheader", { name: "Base image" })).toBeVisible();
   await capture(page, `environment-${phase}`);
-
-  await page.goto("/workspaces/acme/machines");
-  await expect(page.getByRole("link", { name: /rust-test$/ })).toBeVisible();
-  await capture(page, "machine-status");
 
   await page.goto("/workspaces/acme/setup?section=project");
   await expect(page.getByRole("list", { name: "Registered workspaces" })).toBeVisible();

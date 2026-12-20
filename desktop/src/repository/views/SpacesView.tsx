@@ -1,3 +1,4 @@
+import { DiskWait } from "../components/DiskWarnings";
 import { Card, Stack, Text } from "@mantine/core";
 import { useQuery } from "@tanstack/react-query";
 import { formatBinarySize } from "../../ui/binarySize";
@@ -50,6 +51,7 @@ export function SpacesView({ repo }: { repo: string }) {
   return (
     <Card p="lg">
       <Stack gap="sm">
+        <DiskWait repo={repo} />
         <Text size="sm">{t("space.info")}</Text>
         {!data.length ? (
           <div className="empty-row">{t("space.empty")}</div>

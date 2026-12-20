@@ -584,7 +584,8 @@ func (a *App) Claim(ctx context.Context, c *caller, report ci.RunnerReport) (any
 	if err := a.keepNativeImages(runner, &report); err != nil {
 		return nil, err
 	}
-	reportedAt := a.ReportRunner(runner, c.member.DisplayName, report)
+	reportedAt, paused := a.ReportRunner(runner, c.member.DisplayName, report)
+	accept = accept && !paused
 	work, hubPlaced, err := a.memberRunWork(ctx, runner, &report, accept)
 	if err != nil || hubPlaced {
 		return nil, err

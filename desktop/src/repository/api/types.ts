@@ -573,6 +573,7 @@ type RunnerVersionMismatch = { name: string; version: string };
 /** What `/admin/diagnostics` says that the warnings use; the rest is for people reading the API. */
 export interface Diagnostics {
   runner?: {
+    runners?: CiRunner[];
     state: "ready" | "no_runner" | "executor_unavailable" | "stopping" | string;
     detail: string;
     version_mismatch?: RunnerVersionMismatch | null;
@@ -606,7 +607,16 @@ export interface CiSettings {
   operation: ImageOperation | null;
 }
 
+export interface DiskSample {
+  total: number;
+  used: number;
+  available: number;
+  measured_at: string;
+}
+
 export interface CiRunner {
+  disk_paused?: boolean;
+  disk_wait?: string[];
   name: string;
   ci_state: "enabled" | "draining" | "disabled";
   member_runs_enabled: boolean;
@@ -636,6 +646,7 @@ export interface CiRunner {
   executor_detail: string | null;
   architecture: string | null;
   machine: {
+    disk?: DiskSample;
     logical_cpus: number;
     total_memory_mib: number;
     available_memory_mib: number;

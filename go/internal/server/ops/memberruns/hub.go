@@ -399,15 +399,17 @@ func (h *Hub) Reserve(ctx context.Context, source CapacitySource, work *Work) (P
 func (h *Hub) FillLocalCapacity(capacity *branvil.MemberRunCapacity) bool {
 	var places []placeTotal
 	if capacity.HubEnabled {
+		var disk *ci.Disk
 		var total *ci.Usage
 		if machine := capacity.HubMachine; machine != nil {
+			disk = machine.Disk
 			usage := ci.Capacity(machine, capacity.Limits)
 			total = &usage
 		}
-		places = append(places, placeTotal{true, HubRunner, total, capacity.Limits.MemberAllocation()})
+		places = append(places, placeTotal{true, HubRunner, total, capacity.Limits.MemberAllocation(), capacity.HubDiskPaused, disk})
 	}
 	for _, runner := range capacity.Remote {
-		places = append(places, placeTotal{runner.Online, runner.Name, runner.Total, runner.Allocation})
+		places = append(places, placeTotal{runner.Online, runner.Name, runner.Total, runner.Allocation, runner.DiskPaused, runner.Disk})
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -903,7 +905,7 @@ func (h *Hub) idleRepositories(runner string, inventory *ci.MemberInventory) map
 // runner polls; the Hub can take overflow in the same pass. h.mu is held.
 func (h *Hub) nextAssignment(requesting string, hub *ci.Machine, capacity *branvil.MemberRunCapacity) (int, string, bool) {
 	var candidates []*candidate
-	if hub != nil {
+	if hub != nil && !capacity.HubDiskPaused {
 		members := h.usage(HubRunner)
 		candidates = append(candidates, &candidate{name: HubRunner, machine: hub, limits: capacity.Limits,
 			usage:            members.Plus(ci.Usage{MemoryMiB: capacity.CI.MemoryMiB}),
@@ -986,11 +988,28 @@ func (h *Hub) nextAssignment(requesting string, hub *ci.Machine, capacity *branv
 	return 0, "", false
 }
 
+type diskRefusal []placeTotal
+
+func (d diskRefusal) Error() string { return d.Render("en") }
+func (d diskRefusal) Render(lang string) string {
+	var lines []string
+	for _, p := range d {
+		free := base.T(lang, "cli.server.disk_unknown")
+		if p.disk != nil {
+			free = strconv.FormatFloat(float64(p.disk.Available)/(1<<30), 'f', 2, 64) + " GiB"
+		}
+		lines = append(lines, base.T(lang, "cli.server.disk_paused", "name", p.name, "free", free))
+	}
+	return strings.Join(lines, "\n")
+}
+
 type placeTotal struct {
 	online     bool
 	name       string
 	total      *ci.Usage
 	allocation ci.Usage
+	paused     bool
+	disk       *ci.Disk
 }
 
 // rejectUnplaceable refuses the waiting work that fits no eligible
@@ -999,6 +1018,7 @@ type placeTotal struct {
 // Hub-only work counts only the Hub. h.mu is held.
 func (h *Hub) rejectUnplaceable(places []placeTotal) {
 	h.waiting = slices.DeleteFunc(h.waiting, func(w *waiter) bool {
+		var paused diskRefusal
 		var limits []MachineLimit
 		checkout := w.work.checkout
 		remote := checkout != nil && (checkout.Snapshot.name != "" || checkout.Snapshot.image != nil)
@@ -1012,17 +1032,26 @@ func (h *Hub) rejectUnplaceable(places []placeTotal) {
 				limits = append(limits, MachineLimit{place.name, *place.total, place.allocation})
 				continue
 			}
-			if report == nil {
-				return false
+			if place.paused {
+				paused = append(paused, place)
+				continue
 			}
 			if place.online {
-				report("")
+				if report != nil {
+					report("")
+				}
 				return false
 			}
 			offline = true
 		}
+		if len(paused) > 0 {
+			w.reply <- Admission{Err: paused}
+			return true
+		}
 		if offline {
-			report("runner_offline")
+			if report != nil {
+				report("runner_offline")
+			}
 			return false
 		}
 		if len(limits) == 0 && report != nil {

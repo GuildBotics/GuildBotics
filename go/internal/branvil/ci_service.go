@@ -64,13 +64,15 @@ type HubRunner struct {
 	// adds the runner's token and drops any failpoint.
 	Env []string
 	// DataDir is the Hub's default runner root. Execute isolates its SDK from the Hub's.
-	DataDir string
-	Execute func(context.Context, RunnerOperation) (RunnerResult, error)
+	DataDir    string
+	MemberHome string
+	Execute    func(context.Context, RunnerOperation) (RunnerResult, error)
 }
 
 // runnerSeen is what the service last heard from a runner, kept in memory:
 // a restarted service learns it again from the runner's next request.
 type runnerSeen struct {
+	diskPaused        bool
 	name, displayName string
 	lastSeenAt        string
 	report            ci.RunnerReport
@@ -97,10 +99,11 @@ func (s *runnerSeen) markAbsent(log *slog.Logger, absent time.Duration) {
 
 // ciService is the CI's state beside the App.
 type ciService struct {
-	config   ci.Config
-	settings *cifile.Control
-	hub      HubRunner
-	log      *slog.Logger
+	config    ci.Config
+	settings  *cifile.Control
+	hub       HubRunner
+	hubPaused bool
+	log       *slog.Logger
 	// started is on the monotonic clock.
 	started time.Time
 
