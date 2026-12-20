@@ -115,17 +115,6 @@ def windows_header(info):
     return info
 
 
-def write_layer(layer, tools_dir):
-    with tarfile.open(layer, "w", dereference=True) as tar:
-        # HCS needs both roots, even without registry changes. Tool ACLs
-        # belong only to the added subtree, never to the container root.
-        for name in ("Files", "Hives"):
-            directory = tarfile.TarInfo(name)
-            directory.type = tarfile.DIRTYPE
-            tar.addfile(directory)
-        tar.add(tools_dir, "Files/gb", filter=windows_header)
-
-
 def build(layout):
     blobs = layout / "blobs/sha256"
     blobs.mkdir(parents=True, exist_ok=True)
@@ -150,31 +139,36 @@ def build(layout):
     base = fetch(f"{MCR}/manifests/sha256:{BASE}", blobs / BASE, BASE)
     manifest = json.loads(base.read_bytes())
     for layer in manifest["layers"]:
-        blob(layer)
+        update = blob(layer)
         layer["mediaType"] = OCI + "layer.v1.tar+gzip"
     config = json.loads(blob(manifest["config"]).read_bytes())
 
     with tempfile.TemporaryDirectory(dir=layout) as tmp:
         work = Path(tmp)
         tools(work / "gb", layout.parent)
-        layer = work / "tools.tar"
-        write_layer(layer, work / "gb")
-        config["rootfs"]["diff_ids"].append("sha256:" + digest(layer))
-        config["history"].append({"created_by": "scripts/windows-ci-image.py"})
-        compressed = work / "tools.gz"
+        # Keep the two Server Core layers. Append tools to a private copy of
+        # the update tar, preserving its Windows ACLs, hives and UtilityVM.
+        layer = work / "update.tar"
+        with gzip.open(update, "rb") as src, layer.open("xb") as out:
+            shutil.copyfileobj(src, out)
+        with tarfile.open(layer, "a", dereference=True) as tar:
+            tar.add(work / "gb", "Files/gb", filter=windows_header)
+        config["rootfs"]["diff_ids"][-1] = "sha256:" + digest(layer)
+        config["history"][-1]["created_by"] = (
+            "Server Core update + scripts/windows-ci-image.py"
+        )
+        compressed = work / "update.gz"
         with (
             layer.open("rb") as src,
             gzip.GzipFile(compressed, "wb", compresslevel=1, mtime=0) as out,
         ):
             shutil.copyfileobj(src, out)
         sha = digest(compressed)
-        manifest["layers"].append(
-            {
-                "mediaType": OCI + "layer.v1.tar+gzip",
-                "digest": "sha256:" + sha,
-                "size": compressed.stat().st_size,
-            }
-        )
+        manifest["layers"][-1] = {
+            "mediaType": OCI + "layer.v1.tar+gzip",
+            "digest": "sha256:" + sha,
+            "size": compressed.stat().st_size,
+        }
         compressed.replace(blobs / sha)
 
     manifest["config"] = put(config, "config.v1+json")
