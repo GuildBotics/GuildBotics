@@ -122,6 +122,10 @@ func (e cliEntry) hubData(ctx context.Context, action string, cmd hubDataArgumen
 		if err != nil {
 			return err
 		}
+		git, err := exec.LookPath("git")
+		if err != nil {
+			return err
+		}
 		if err := branvil.UpgradeRunnerLimits(codeHost, migration.member.CPUs, migration.member.MemoryMiB); err != nil {
 			return err
 		}
@@ -132,7 +136,7 @@ func (e cliEntry) hubData(ctx context.Context, action string, cmd hubDataArgumen
 		if err := migration.discardIndexes(); err != nil {
 			return err
 		}
-		if err := branvil.Upgrade(codeHost, e.stdout); err != nil {
+		if err := branvil.Upgrade(codeHost, git, e.stdout); err != nil {
 			return err
 		}
 		if err := branvil.BindExecutionRoots(codeHost, migration.roots); err != nil {

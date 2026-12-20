@@ -392,7 +392,7 @@ func RestoreWithLimits(ctx context.Context, from, dataDir, gitPath string, out i
 		return nil, err
 	}
 	if m.SchemaVersion == store.RedbSchemaVersion {
-		_, config, err := upgradeRedb(layout, true, out)
+		_, config, err := upgradeRedb(layout, nil, out)
 		if err == nil {
 			err = config.write()
 		}

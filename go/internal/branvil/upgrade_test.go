@@ -155,7 +155,7 @@ func TestAnUpgradedStoreServesOnlyAfterACheck(t *testing.T) {
 		t.Fatalf("check: %v", err)
 	}
 	var out strings.Builder
-	if err := branvil.Upgrade(data, &out); err != nil || !strings.Contains(out.String(), "upgraded") {
+	if err := branvil.Upgrade(data, branviltest.GitPath(t), &out); err != nil || !strings.Contains(out.String(), "upgraded") {
 		t.Fatalf("upgrade: %v, %s", err, out.String())
 	}
 	// The configuration loses only the setting of the Rust store.
@@ -171,7 +171,7 @@ func TestAnUpgradedStoreServesOnlyAfterACheck(t *testing.T) {
 		t.Errorf("the Rust store's place: %q %v", got, err)
 	}
 	out.Reset()
-	if err := branvil.Upgrade(data, &out); err != nil || !strings.Contains(out.String(), "already has schema version") {
+	if err := branvil.Upgrade(data, branviltest.GitPath(t), &out); err != nil || !strings.Contains(out.String(), "already has schema version") {
 		t.Fatalf("second upgrade: %v, %s", err, out.String())
 	}
 	refuses(unchecked)
@@ -204,7 +204,7 @@ func TestAnUpgradedStoreServesOnlyAfterACheck(t *testing.T) {
 		t.Fatalf("check: %v, %s", err, out.String())
 	}
 	checked := tables(t, layout.DB())
-	if err := branvil.Upgrade(data, io.Discard); err != nil {
+	if err := branvil.Upgrade(data, branviltest.GitPath(t), io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	if !reflect.DeepEqual(tables(t, layout.DB()), checked) {
@@ -229,7 +229,7 @@ func TestAFailedUpgradeLeavesTheRustStoreInUse(t *testing.T) {
 	if err := os.WriteFile(layout.ConfigFile(), []byte("[storage\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := branvil.Upgrade(data, io.Discard); err == nil || !strings.Contains(err.Error(), "the server still reads it with the Rust build") {
+	if err := branvil.Upgrade(data, branviltest.GitPath(t), io.Discard); err == nil || !strings.Contains(err.Error(), "the server still reads it with the Rust build") {
 		t.Fatalf("upgrade: %v", err)
 	}
 	if got, err := os.ReadFile(layout.Redb()); err != nil || string(got) != string(fixtureFile(t, "backup/branvil.redb")) {
@@ -246,7 +246,7 @@ func TestAFailedUpgradeLeavesTheRustStoreInUse(t *testing.T) {
 	if err := os.WriteFile(layout.ConfigFile(), settings, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := branvil.Upgrade(data, io.Discard); err != nil {
+	if err := branvil.Upgrade(data, branviltest.GitPath(t), io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	if err := branvil.Check(data, io.Discard); err != nil {
@@ -259,7 +259,7 @@ func TestAFailedUpgradeLeavesTheRustStoreInUse(t *testing.T) {
 	if err := os.Rename(layout.DB(), layout.DB()+".away"); err != nil {
 		t.Fatal(err)
 	}
-	for what, err := range map[string]error{"upgrade": branvil.Upgrade(data, io.Discard), "start": startError(t, data)} {
+	for what, err := range map[string]error{"upgrade": branvil.Upgrade(data, branviltest.GitPath(t), io.Discard), "start": startError(t, data)} {
 		if err == nil || !strings.Contains(err.Error(), "is missing") {
 			t.Errorf("%s without branvil.db: %v", what, err)
 		}
@@ -382,7 +382,7 @@ func TestUpgradeReleaseSchedules(t *testing.T) {
 	if err = os.Rename(dir, dir+".away"); err != nil {
 		t.Fatal(err)
 	}
-	if err = branvil.Upgrade(w.Data, io.Discard); err == nil {
+	if err = branvil.Upgrade(w.Data, branviltest.GitPath(t), io.Discard); err == nil {
 		t.Fatal("missing repository accepted")
 	}
 	old, err := store.Open59(branvil.Layout(w.Data).DB())
@@ -394,7 +394,7 @@ func TestUpgradeReleaseSchedules(t *testing.T) {
 		t.Fatal(err)
 	}
 	var report strings.Builder
-	if err = branvil.Upgrade(w.Data, &report); err != nil {
+	if err = branvil.Upgrade(w.Data, branviltest.GitPath(t), &report); err != nil {
 		t.Fatal(err)
 	}
 	for name := range broken {
@@ -426,7 +426,7 @@ func TestUpgradeReleaseSchedules(t *testing.T) {
 		}
 		s.Want(200, "PATCH", path, w.Owner, map[string]any{"revision": s.OK(path, w.Owner).N("revision"), "release_plan": releasePlanInput("09:45", "UTC")})
 		s.Stop()
-		if err := branvil.Upgrade(data, io.Discard); err != nil {
+		if err := branvil.Upgrade(data, branviltest.GitPath(t), io.Discard); err != nil {
 			t.Fatal(err)
 		}
 		s = branviltest.Start(t, data, &branvil.MemoryVault{})

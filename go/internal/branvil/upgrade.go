@@ -8,7 +8,6 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"os/exec"
 	"strings"
 	"time"
 
@@ -66,8 +65,9 @@ func movedStoreMissing(l Layout) error {
 
 // Upgrade moves the Rust build's store of dataDir into this build's, and
 // leaves the configuration this build reads. It writes what it did to out.
-func Upgrade(dataDir string, out io.Writer) error {
+func Upgrade(dataDir, gitPath string, out io.Writer) error {
 	layout := Layout(dataDir)
+	git := newGit(layout, gitPath, 1, time.Minute)
 	isRedb, err := store.IsRedb(layout.Redb())
 	if err != nil {
 		return err
@@ -91,7 +91,7 @@ func Upgrade(dataDir string, out io.Writer) error {
 		if err != nil {
 			return err
 		}
-		changed, err := upgradeSchedules(layout.DB(), newGit(layout, "", 1, time.Minute), out)
+		changed, err := upgradeSchedules(layout.DB(), git, out)
 		if err != nil {
 			return err
 		}
@@ -102,7 +102,7 @@ func Upgrade(dataDir string, out io.Writer) error {
 		fmt.Fprintf(out, "%s already has schema version %d\n", layout.DB(), store.SchemaVersion)
 		return nil
 	}
-	report, config, err := upgradeRedb(layout, false, out)
+	report, config, err := upgradeRedb(layout, git, out)
 	if err != nil {
 		return fmt.Errorf("upgrading %s failed, and the server still reads it with the Rust build: %w", layout.Redb(), err)
 	}
@@ -117,7 +117,7 @@ func Upgrade(dataDir string, out io.Writer) error {
 // upgradeRedb moves the store and reports what it did. Until it replaces
 // `branvil.redb`, the Rust store and its configuration stay the ones in use;
 // the caller writes the returned configuration once the store has moved.
-func upgradeRedb(layout Layout, restoring bool, out io.Writer) (string, configEdit, error) {
+func upgradeRedb(layout Layout, git *Git, out io.Writer) (string, configEdit, error) {
 	config, err := upgradedConfig(layout)
 	if err != nil {
 		return "", config, err
@@ -130,8 +130,9 @@ func upgradeRedb(layout Layout, restoring bool, out io.Writer) (string, configEd
 	if err != nil {
 		return "", config, err
 	}
-	if !restoring {
-		if _, err := upgradeSchedules(partial, newGit(layout, "", 1, time.Minute), out); err != nil {
+	// During restore, schedules must wait for the repository bundles.
+	if git != nil {
+		if _, err := upgradeSchedules(partial, git, out); err != nil {
 			return "", config, err
 		}
 	}
@@ -214,13 +215,6 @@ func legacyRelease(text string) (*parsedPipeline, string) {
 func upgradeSchedules(path string, g *Git, out io.Writer) (bool, error) {
 	ctx := context.Background()
 	return store.Upgrade59(path, func(w *store.Writer) error {
-		if g.program == "" {
-			program, err := exec.LookPath("git")
-			if err != nil {
-				return err
-			}
-			g.program = program
-		}
 		repos, err := store.PrefixAll[Repo](&w.Reader, store.Repos, nil)
 		if err != nil {
 			return err
