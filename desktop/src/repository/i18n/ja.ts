@@ -193,7 +193,10 @@ export const ja: Record<MessageKey, string> = {
   "ticket.interactiveHelp": "ON の間はメンバーが自動で着手・返答しません。",
   "ticket.interactiveInherited":
     "{{ticket}} で対話中のため、このチケットもメンバーは自動で着手・返答しません。",
-  "ticket.noLabelsDefined": "リポジトリにラベルの定義がありません。",
+  "ticket.newLabel": "＋ 新規ラベル",
+  "ticket.labelTooLong": "ラベル名は64バイト以内で入力してください。",
+  "ticket.labelName": "ラベル名",
+  "ticket.createLabel": "作成して選択",
   "ticket.assignee": "担当者",
   "ticket.upstreamIssue": "{{host}} の Issue",
   "ticket.upstreamIssueUrl": "Issue の URL",

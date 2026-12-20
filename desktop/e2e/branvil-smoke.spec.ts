@@ -1,4 +1,4 @@
-// Three real-wire journeys against the disposable service owned by start-stack.mjs.
+// Real-wire journeys against the disposable service owned by start-stack.mjs.
 
 import { expect, request, test, type Page } from "@playwright/test";
 import { enter, entryEnv } from "./branvil-enter";
@@ -123,4 +123,37 @@ test("shows a change made elsewhere without a reload (event stream)", async ({ p
   await expect(target).toHaveAttribute("data-target", "true");
   await tab.close();
   await api.dispose();
+});
+
+test("defines labels with the ticket and keeps both selections after reload", async ({ page }) => {
+  await openTaskFlow(page);
+  await page.getByRole("button", { name: /^(Add ticket|チケットを追加)$/ }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("textbox", { name: /^(Title|タイトル)$/ }).fill("検索結果を整理");
+  const add = page.getByRole("button", { name: /New label|新規ラベル/ });
+  const input = page.getByRole("textbox", { name: /Label name|ラベル名/ });
+  await add.click();
+  await expect(input).toBeFocused();
+  await input.press("Escape");
+  await expect(input).toBeHidden();
+  await add.click();
+  await input.fill("UI");
+  await input.press("Enter");
+  const first = page.getByRole("checkbox", { name: "UI", exact: true });
+  await expect(first).toBeChecked();
+  const saved = page.waitForResponse(
+    (r) => r.request().method() === "POST" && r.url().endsWith("/tickets"),
+  );
+  await dialog.getByRole("button", { name: /^(Create ticket|チケットを作成)$/ }).click();
+  const ticket = (await (await saved).json()) as { url: string };
+  await page.goto(new URL(ticket.url).pathname);
+  await expect(first).toBeChecked();
+  await add.click();
+  await input.fill("検索");
+  await input.press("Enter");
+  const second = page.getByRole("checkbox", { name: "検索", exact: true });
+  await expect(second).toBeChecked();
+  await page.reload();
+  await expect(first).toBeChecked();
+  await expect(second).toBeChecked();
 });

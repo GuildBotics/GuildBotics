@@ -157,6 +157,7 @@ export const repos = {
 export interface TicketPatch {
   title?: string;
   body?: string;
+  define_labels?: string[];
   add_labels?: string[];
   remove_labels?: string[];
   interactive?: boolean;
@@ -176,7 +177,13 @@ export const tickets = {
   /** The ticket goes last in `lane` of its workspace's board (`new` without one). */
   create: (
     repo: string,
-    body: { title: string; body: string; labels: string[]; lane?: CreateLane },
+    body: {
+      title: string;
+      body: string;
+      labels: string[];
+      define_labels?: string[];
+      lane?: CreateLane;
+    },
   ) => create<Ticket>(`/repos/${enc(repo)}/tickets`, body),
   get: (repo: string, key: string) => get<Ticket>(ticketPath(repo, key)),
   delete: (repo: string, key: string) => request<void>("DELETE", ticketPath(repo, key)),

@@ -192,7 +192,10 @@ export const en = {
   "ticket.interactiveHelp": "While on, members do not start or reply to this ticket automatically.",
   "ticket.interactiveInherited":
     "{{ticket}} is interactive, so members do not start or reply to this ticket automatically either.",
-  "ticket.noLabelsDefined": "The repository defines no labels.",
+  "ticket.newLabel": "+ New label",
+  "ticket.labelTooLong": "Use at most 64 bytes for the label name.",
+  "ticket.labelName": "Label name",
+  "ticket.createLabel": "Create and select",
   "ticket.assignee": "Assignee",
   "ticket.upstreamIssue": "{{host}} issue",
   "ticket.upstreamIssueUrl": "Issue URL",

@@ -742,3 +742,21 @@ func TestTicketStateAndDoneLaneMoveTogether(t *testing.T) {
 		t.Errorf("started_at: %v", v.At("ticket", "started_at"))
 	}
 }
+
+func TestDefineTicketLabels(t *testing.T) {
+	w := branviltest.NewWorld(t, nil)
+	path := ticketsPath(w)
+	input := map[string]any{"title": "Search", "labels": []string{"UI"}, "define_labels": []string{"UI"}}
+	w.Want(403, "POST", path, w.Mira, input)
+	w.Want(201, "POST", path, w.Owner, input)
+	change := map[string]any{"add_labels": []string{"UI", "search"}, "define_labels": []string{"UI", "search"}}
+	w.Want(403, "PATCH", path+"/1", w.Mira, change)
+	w.Want(200, "PATCH", path+"/1", w.Owner, change)
+	got := w.OK(path+"/1", w.Mira)
+	if !reflect.DeepEqual(got.At("labels").V, []any{"UI", "search"}) {
+		t.Fatal(got)
+	}
+	w.Want(201, "POST", path, w.Mira, map[string]any{"title": "Reuse", "labels": []string{"UI", "search"}})
+	w.Want(400, "PATCH", path+"/1", w.Owner, map[string]any{"add_labels": []string{"temp", "unknown"}, "define_labels": []string{"temp"}})
+	w.Want(400, "POST", path, w.Mira, map[string]any{"title": "Rollback", "labels": []string{"temp"}})
+}
