@@ -30,21 +30,19 @@ for (const width of [1440, 1024]) {
       alert: i === 0 ? latest : null,
       daily: daily(6 * i),
     }));
-    await page.context().route("**/ci-spaces", (route) => route.fulfill({ json: rows }));
+    await page.route("**/acme%2Fdemo/ci-spaces", (route) => route.fulfill({ json: rows }));
     await page.goto("/workspaces/acme/repos/demo");
-    await captureRepositoryScreen(page, "pulls", width);
     const tabs = page.getByRole("navigation", { name: "リポジトリ" });
     const ci = tabs.getByRole("link", { name: /CI 状況/ });
-    const opened = page.context().waitForEvent("page");
-    await ci.click({ modifiers: ["ControlOrMeta"] });
-    const other = await opened;
-    await expect(other).toHaveURL("/workspaces/acme/repos/demo/ci");
-    await expect(other.getByRole("table", { name: "CI 作業領域" })).toBeVisible();
-    await other.close();
+    await expect(page.getByText("acme/demo の CI 作業領域に警告が 1 件あります")).toBeVisible();
+    await expect(ci).toContainText("注意 1・警告 1");
+    await captureRepositoryScreen(page, "pulls", width);
     await ci.click();
     const table = page.getByRole("table", { name: "CI 作業領域" });
     await expect(table.getByRole("row")).toHaveCount(4);
     expect(await table.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await page.reload();
+    await expect(table.getByRole("row")).toHaveCount(4);
     await captureRepositoryScreen(page, "ci", width);
     await expect(table.getByRole("link", { name: /92 MiB/ })).toHaveAttribute(
       "href",
