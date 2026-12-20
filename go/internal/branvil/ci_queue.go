@@ -52,12 +52,18 @@ func saturatingAdd(a, b uint64) uint64 {
 
 // openPullsOf are the open pull requests of repo whose head is branch.
 func openPullsOf(r *store.Reader, repo, branch string) ([]uint64, error) {
-	raws, err := r.PrefixRaw(store.IxOpenPulls, store.Key{}.S(repo).S(branch), nil, store.NoLimit)
+	return openPullNumbers(r, store.Key{}.S(repo).S(branch))
+}
+
+func openPullNumbers(r *store.Reader, prefix store.Key) ([]uint64, error) {
+	raws, err := r.PrefixRaw(store.IxOpenPulls, prefix, nil, store.NoLimit)
 	var pulls []uint64
 	for _, raw := range raws {
-		if n, err := strconv.ParseUint(string(raw.Value), 10, 64); err == nil {
-			pulls = append(pulls, n)
+		n, err := strconv.ParseUint(string(raw.Value), 10, 64)
+		if err != nil {
+			return nil, errInternal(err)
 		}
+		pulls = append(pulls, n)
 	}
 	return pulls, err
 }
@@ -102,21 +108,16 @@ func cacheHead(r *store.Reader, run *Run) (bool, error) {
 		if tip != run.SHA {
 			continue
 		}
-		raws, err := r.PrefixRaw(store.IxOpenPulls, store.Key{}.S(run.Repo).S(branch), nil, store.NoLimit)
+		numbers, err := openPullsOf(r, run.Repo, branch)
 		if err != nil {
 			return false, err
 		}
-		for _, raw := range raws {
-			number, err := strconv.ParseUint(string(raw.Value), 10, 64)
-			if err != nil {
-				return false, errInternal(err)
-			}
-			var pull Pull
-			found, err := r.Get(store.Pulls, itemKey(run.Repo, number), &pull)
+		for _, number := range numbers {
+			pull, err := loadPull(r, &repo, number)
 			if err != nil {
 				return false, err
 			}
-			if found && repo.IsProtected(pull.Base) {
+			if repo.IsProtected(pull.Base) {
 				return true, nil
 			}
 		}
@@ -844,14 +845,22 @@ type QueuedJob struct {
 // inventory, without changing any attempt or lease: just the best class
 // (firstOnly) or every class.
 func ScheduledJobs(r *store.Reader, firstOnly bool) ([]QueuedJob, error) {
+	return scheduledJobs(r, firstOnly, nil)
+}
+
+func scheduledJobs(r *store.Reader, firstOnly bool, wanted map[string]bool) ([]QueuedJob, error) {
 	snapshot := newSnapshot(nil)
 	best := ClassLast
 	raws, err := r.PrefixRaw(store.IxCIPending, nil, nil, store.NoLimit)
 	if err != nil {
 		return nil, err
 	}
+	repairs := map[[2]string]bool{}
 	var candidates []QueuedJob
 	for _, raw := range raws {
+		if wanted != nil && !wanted[string(raw.Value)] {
+			continue
+		}
 		a, err := pendingAttempt(r, raw.Value)
 		if err != nil {
 			return nil, err
@@ -868,7 +877,8 @@ func ScheduledJobs(r *store.Reader, firstOnly bool) ([]QueuedJob, error) {
 			candidates = candidates[:0]
 		}
 		// A protected branch may have come to want this commit since admission.
-		run, err := GetRun(r, a.Repo, a.SHA)
+		key := [2]string{a.Repo, a.SHA}
+		run, err := snapshot.run(r, key)
 		if err != nil {
 			return nil, err
 		}
@@ -880,16 +890,21 @@ func ScheduledJobs(r *store.Reader, firstOnly bool) ([]QueuedJob, error) {
 				return nil, err
 			}
 		}
-		repair := false
-		if run != nil {
-			if repair, err = repairIsRun(r, run); err != nil {
-				return nil, err
-			}
-		}
 		a.Inputs = nil
-		if run != nil && !repair {
+		if run != nil {
 			if digest, ok := run.Inputs[a.Job.Name]; ok {
-				a.Inputs = &digest
+				// Only path-based reuse needs the repair decision.
+				repair, known := repairs[key]
+				if !known {
+					repair, err = repairIsRun(r, run)
+					if err != nil {
+						return nil, err
+					}
+					repairs[key] = repair
+				}
+				if !repair {
+					a.Inputs = &digest
+				}
 			}
 		}
 		candidates = append(candidates, QueuedJob{Attempt: *a, class: p.Class})
@@ -898,7 +913,7 @@ func ScheduledJobs(r *store.Reader, firstOnly bool) ([]QueuedJob, error) {
 	for i := range candidates {
 		c := &candidates[i]
 		if c.Attempt.AllowReuse && c.Attempt.Purpose == PurposeCheck {
-			if c.Reuse, err = reuseOf(r, &c.Attempt, sources); err != nil {
+			if c.Reuse, err = snapshot.reuseOf(r, &c.Attempt, sources); err != nil {
 				return nil, err
 			}
 		}
@@ -1051,11 +1066,11 @@ type ClaimQueue struct {
 
 // ReadClaimQueue reads the queue.
 func ReadClaimQueue(r *store.Reader) (*ClaimQueue, error) {
-	running, err := active(r)
-	if err != nil {
-		return nil, err
-	}
 	ordered, err := ScheduledJobs(r, false)
+	if err != nil || len(ordered) == 0 {
+		return &ClaimQueue{}, err
+	}
+	running, err := active(r)
 	return &ClaimQueue{running, ordered}, err
 }
 

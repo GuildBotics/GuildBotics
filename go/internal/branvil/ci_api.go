@@ -114,7 +114,7 @@ func (a *App) attemptView(x *Attempt) (*AttemptView, error) {
 		Attempt: x.Number, Runner: x.Runner, SHA: x.SHA, ImageDigest: x.ImageDigest, Allocation: x.Allocation,
 		RunnerClaim: x.RunnerClaim, PeakMemoryMiB: x.PeakMemoryMiB, Resources: x.Resources, Spaces: x.Spaces,
 		ReusedFrom: a.reusedFrom(x, &s.source), Status: x.Status, Conclusion: x.Conclusion, Details: s.details,
-		CIDisabledRunners: x.CIDisabledRunners, AwaitedRunners: a.awaitedRunners(x, a.ci.reports()), CancelRequested: x.CancelRequested, CreatedAt: x.CreatedAt,
+		CIDisabledRunners: x.CIDisabledRunners, AwaitedRunners: a.awaitedRunners(x, nil), CancelRequested: x.CancelRequested, CreatedAt: x.CreatedAt,
 		StartedAt: x.StartedAt, FinishedAt: x.FinishedAt, ArtifactNames: names, LogBytes: a.LogSize(x.ID)}, nil
 }
 

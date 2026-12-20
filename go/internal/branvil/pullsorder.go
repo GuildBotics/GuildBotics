@@ -1,7 +1,6 @@
 package branvil
 
 import (
-	"context"
 	"slices"
 )
 
@@ -82,21 +81,12 @@ func readinessOrder(next string, blockers []string, required HeadChecks, ci uint
 
 // readinessRank is p's readiness order: an open pull request's place by
 // what is left before it lands.
-func (a *App) readinessRank(ctx context.Context, repo *Repo, p *Pull, tips map[string]string) ([3]uint64, error) {
-	if p.State != "open" {
+func readinessRank(p *Pull, view *PullView) ([3]uint64, error) {
+	if view == nil || view.Landing == nil {
 		return [3]uint64{7, 0, 0}, nil
 	}
-	view, err := a.pullView(ctx, repo, p, tips)
-	if err != nil || view.Landing == nil {
-		return [3]uint64{7, 0, 0}, err
-	}
 	landing := view.Landing
-	head, base := headOf(p, tips), baseOf(p, tips)
-	checks, err := a.displayChecks(ctx, repo, p, head, base)
-	if err != nil {
-		return [3]uint64{}, err
-	}
-	required, err := a.PullRequiredOf(ctx, repo, head, base)
+	checks, err := displayChecks(p, view.HeadSHA, landing.report)
 	if err != nil {
 		return [3]uint64{}, err
 	}
@@ -104,7 +94,7 @@ func (a *App) readinessRank(ctx context.Context, repo *Repo, p *Pull, tips map[s
 	for i, b := range landing.Blockers {
 		codes[i] = b.Code
 	}
-	return readinessOrder(landing.Next, codes, headChecksOf(required.Names, checks.Checks), ciRank(&checks)), nil
+	return readinessOrder(landing.Next, codes, headChecksOf(landing.RequiredJobs, checks.Checks), ciRank(&checks)), nil
 }
 
 // ciRank is how a pull request's checks stand in its readiness order: a

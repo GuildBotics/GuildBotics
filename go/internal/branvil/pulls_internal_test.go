@@ -139,6 +139,7 @@ func TestEqualUpdateTimesPageByDescendingNumberWithoutLosingTies(t *testing.T) {
 	for n := range uint64(35) {
 		p := *pull
 		p.Number, p.UpdatedAt = n+1, "2026-10-20T00:00:00.000Z"
+		p.Head = fmt.Sprintf("feature-%d", p.Number)
 		pulls = append(pulls, &p)
 	}
 	putPulls(t, a, pulls...)

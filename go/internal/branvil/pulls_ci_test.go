@@ -9,7 +9,9 @@ import (
 	"strings"
 	"testing"
 
+	"guildbotics/go/internal/branvil"
 	"guildbotics/go/internal/branvil/branviltest"
+	"guildbotics/go/internal/branvil/store"
 )
 
 // Pull requests whose order, patrol and conflicts read their checks.
@@ -332,4 +334,101 @@ func TestReadinessPlacesAnswerOnlyWorkBeforeMissingApprovals(t *testing.T) {
 		}
 		return slices.Equal(stages, []float64{0, 0, 2, 4})
 	})
+}
+
+func TestQueuedChecksDoNotReadUnrelatedClosedPulls(t *testing.T) {
+	t.Parallel()
+	w := branviltest.NewWorld(t, nil)
+	requireApprovals(w, 1)
+	w.PushChange("past", "notes", "past")
+	past := number(w.OpenPull("past", []any{}))
+	w.Want(200, "POST", w.PullPath(past)+"/close", w.Mira, nil)
+	w.PushChange("feature", ".guildbotics-ci.toml", branviltest.Pipeline("z", "a")+"paths=['notes']\n")
+	n := number(w.OpenPull("feature", []any{}))
+
+	// An unreadable historical record exposes a full scan without a timing threshold.
+	w.Stop()
+	branviltest.EditRecords(t, branvil.Layout(w.Data).DB(), store.Pulls, func(p map[string]any) {
+		if p["state"] == "closed" {
+			delete(p, "title")
+		}
+	})
+	w.Restart()
+	if status, _ := w.Get(w.PullPath(past), w.Owner); status != http.StatusInternalServerError {
+		t.Fatalf("reading the damaged pull returned %d", status)
+	}
+	runner := branviltest.NewRunner(w, "builder")
+	report := branviltest.RunnerReport()
+	report.Images[0].Reference = "other"
+	if runner.ClaimWith(report) != nil {
+		t.Fatal("runner claimed a job without its image")
+	}
+	if got := checkNames(w.Checks(n)); !slices.Equal(got, []string{"z", "a"}) {
+		t.Fatalf("queued checks: %v", got)
+	}
+	if rows := w.OK(w.RepoPath()+"/pulls?state=open&sort=readiness&post_merge=active", w.Owner).Items("items"); len(rows) != 1 || number(rows[0]) != n {
+		t.Fatalf("open pulls: %v", rows)
+	}
+	w.OK(w.RepoPath(), w.Owner)
+	if got := runner.NextClaim().At("job").S("name"); got != "z" {
+		t.Fatalf("first claimed job: %s", got)
+	}
+}
+
+// BenchmarkPullList isolates runner polling, the initial page and per-row checks.
+func BenchmarkPullList(b *testing.B) {
+	for _, closed := range []int{0, 100} {
+		for _, jobs := range []int{1, 6} {
+			b.Run(fmt.Sprintf("closed=%d/jobs=%d", closed, jobs), func(b *testing.B) {
+				w := branviltest.NewWorld(b, nil)
+				requireApprovals(w, 1)
+				w.PushChange("past", "past", "past")
+				for range closed {
+					n := number(w.OpenPull("past", []any{}))
+					w.Want(200, "POST", w.PullPath(n)+"/close", w.Mira, nil)
+				}
+				// Drop the backlog of landing events from building the history.
+				w.Restart()
+				var pulls []uint64
+				pipeline := branviltest.Pipeline([]string{"a", "b", "c", "d", "e", "f"}[:jobs]...)
+				for _, branch := range []string{"one", "two"} {
+					w.Git("checkout", "-q", "main")
+					w.PushChange(branch, ".guildbotics-ci.toml", pipeline+"paths=['.guildbotics-ci.toml']\n# "+branch)
+					pulls = append(pulls, number(w.OpenPull(branch, []any{})))
+				}
+				url := w.RepoPath() + "/pulls?state=open&sort=readiness&post_merge=active&limit=30"
+				if len(w.OK(url, w.Owner).Items("items")) != len(pulls) {
+					b.Fatal("unexpected open pull count")
+				}
+				for _, n := range pulls {
+					checks := w.Checks(n).Items("checks")
+					if len(checks) != jobs || slices.ContainsFunc(checks, func(c branviltest.J) bool { return c.S("status") != "queued" }) {
+						b.Fatalf("unexpected checks: %v", checks)
+					}
+				}
+				runner := branviltest.NewRunner(w, "builder")
+				report := branviltest.RunnerReport()
+				report.Images[0].Reference = "other"
+				b.Run("claim", func(b *testing.B) {
+					for b.Loop() {
+						if runner.ClaimWith(report) != nil {
+							b.Fatal("unexpected claim")
+						}
+					}
+				})
+				b.Run("page", func(b *testing.B) {
+					for b.Loop() {
+						w.OK(url, w.Owner)
+					}
+				})
+				b.Run("checks", func(b *testing.B) {
+					for b.Loop() {
+						for _, n := range pulls {
+							w.Checks(n)
+						}
+					}
+				})
+			})
+		}
+	}
 }

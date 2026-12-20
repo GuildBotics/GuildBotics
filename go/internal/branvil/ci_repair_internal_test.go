@@ -253,6 +253,10 @@ func (f *repairFixture) merged(i int, author string, head *string) {
 			Tickets: []TicketLink{}, Labels: []string{}, ReviewedBy: []string{}, CreatedAt: ciT0, UpdatedAt: ciT0,
 			MergedAt: ptr(ciT0), MergeSHA: &f.commits[i], MergedHead: head, Revision: 1})
 	})
+	// The fixture writes historical records directly, as on startup.
+	if err := f.a.Store.Read(f.a.merges.load); err != nil {
+		f.t.Fatal(err)
+	}
 }
 
 // sweep queues the failure and sweeps it, giving the open repair.

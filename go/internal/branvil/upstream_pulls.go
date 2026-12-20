@@ -657,6 +657,7 @@ func (a *App) acceptUpstreamMerge(ctx context.Context, repo *Repo, p *Pull, x *p
 	if err != nil {
 		return err
 	}
+	a.merges.record(merged)
 	a.Events.Publish("pull", repo.Path, strconv.FormatUint(p.Number, 10))
 	for _, l := range merged.Tickets {
 		if l.Closes && l.Local != nil {
@@ -921,14 +922,11 @@ func (a *App) upstreamRegistrationDue(started string) (string, error) {
 			if repo.Archived || repo.Upstream == nil {
 				continue
 			}
-			pulls, err := store.PrefixAll[Pull](r, store.Pulls, idKey(repo.ID))
+			pulls, err := openPullsOfRepo(r, &repo)
 			if err != nil {
 				return "", err
 			}
 			for _, p := range pulls {
-				if p.Merged || p.State != "open" {
-					continue
-				}
 				x, err := publication(&p)
 				if err != nil {
 					return "", err

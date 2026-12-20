@@ -71,6 +71,7 @@ diagnostic	go/internal/branvil/hub.go HubRequireVerified hubJSON x1
 diagnostic	go/internal/branvil/hub.go hubJSON Decode x1
 diagnostic	go/internal/branvil/maintenance.go decodeRows Decode x1
 propagated	go/internal/branvil/members.go App.listMembers Decode x1
+diagnostic	go/internal/branvil/merge.go mergeIndex.load Decode x1
 component	go/internal/branvil/model.go ItemID.UnmarshalJSONFrom Unmarshal x2
 component	go/internal/branvil/model.go ItemID.UnmarshalJSONFrom UnmarshalDecode x1
 propagated	go/internal/branvil/pullsview.go App.listPullComments Decode x1

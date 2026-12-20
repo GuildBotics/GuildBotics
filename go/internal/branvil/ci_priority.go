@@ -3,7 +3,6 @@ package branvil
 import (
 	"fmt"
 	"slices"
-	"strconv"
 
 	"guildbotics/go/internal/branvil/store"
 )
@@ -35,21 +34,26 @@ func priorityWhy(class Class, reason string) Priority { return Priority{class, &
 // snapshot memoizes the classes of one read or admission decision, never
 // persistent state.
 type snapshot struct {
-	runs    map[[2]string]Priority
+	runs    map[[2]string]*Run
+	classes map[[2]string]Priority
 	retryID *string
 }
 
 // newSnapshot classifies as if the attempt retryID (when not nil) were
 // queued again.
 func newSnapshot(retryID *string) *snapshot {
-	return &snapshot{runs: map[[2]string]Priority{}, retryID: retryID}
+	return &snapshot{runs: map[[2]string]*Run{}, classes: map[[2]string]Priority{}, retryID: retryID}
 }
 
-// classifier memoizes pull request classes while classifying one run (which
-// can have several branches).
-type classifier struct {
-	pulls   map[string]Priority
-	retryID *string
+func (s *snapshot) run(r *store.Reader, key [2]string) (*Run, error) {
+	if run, ok := s.runs[key]; ok {
+		return run, nil
+	}
+	run, err := GetRun(r, key[0], key[1])
+	if err == nil {
+		s.runs[key] = run
+	}
+	return run, err
 }
 
 // ClassOf is the class of a queued attempt.
@@ -69,24 +73,24 @@ func (s *snapshot) classOf(r *store.Reader, a *Attempt) (Priority, error) {
 		}
 	}
 	key := [2]string{a.Repo, a.SHA}
-	if p, ok := s.runs[key]; ok {
+	if p, ok := s.classes[key]; ok {
 		return p, nil
 	}
-	run, err := GetRun(r, a.Repo, a.SHA)
+	run, err := s.run(r, key)
 	if err != nil {
 		return Priority{}, err
 	}
 	p := priorityWhy(ClassLast, "no CI run")
 	if run != nil {
-		if p, err = (&classifier{pulls: map[string]Priority{}, retryID: s.retryID}).classifyRun(r, run); err != nil {
+		if p, err = classifyRun(r, run, s.retryID); err != nil {
 			return Priority{}, err
 		}
 	}
-	s.runs[key] = p
+	s.classes[key] = p
 	return p, nil
 }
 
-func (c *classifier) classifyRun(r *store.Reader, run *Run) (Priority, error) {
+func classifyRun(r *store.Reader, run *Run, retryID *string) (Priority, error) {
 	var repo Repo
 	found, err := r.Get(store.Repos, idKey(run.Repo), &repo)
 	if err != nil || !found {
@@ -94,7 +98,7 @@ func (c *classifier) classifyRun(r *store.Reader, run *Run) (Priority, error) {
 	}
 	var best *Priority
 	for _, branch := range run.Branches {
-		p, err := c.branch(r, &repo, run, branch)
+		p, err := branchClass(r, &repo, run, branch, retryID)
 		if err != nil {
 			return Priority{}, err
 		}
@@ -108,7 +112,7 @@ func (c *classifier) classifyRun(r *store.Reader, run *Run) (Priority, error) {
 	return *best, nil
 }
 
-func (c *classifier) branch(r *store.Reader, repo *Repo, run *Run, branch string) (Priority, error) {
+func branchClass(r *store.Reader, repo *Repo, run *Run, branch string, retryID *string) (Priority, error) {
 	if branch == repo.DefaultBranch {
 		verified, err := verifiedSHA(r, repo.ID)
 		if err != nil {
@@ -121,39 +125,25 @@ func (c *classifier) branch(r *store.Reader, repo *Repo, run *Run, branch string
 	if repo.IsProtected(branch) {
 		return Priority{Class: ClassProtected}, nil
 	}
-	raws, err := r.PrefixRaw(store.IxOpenPulls, store.Key{}.S(repo.ID).S(branch), nil, store.NoLimit)
+	numbers, err := openPullsOf(r, repo.ID, branch)
 	if err != nil {
 		return Priority{}, err
 	}
 	var best *Priority
-	for _, raw := range raws {
-		number, err := strconv.ParseUint(string(raw.Value), 10, 64)
-		if err != nil {
-			return Priority{}, errInternal("invalid open pull index")
-		}
-		var p Pull
-		found, err := r.Get(store.Pulls, itemKey(repo.ID, number), &p)
+	for _, number := range numbers {
+		p, err := loadPull(r, repo, number)
 		if err != nil {
 			return Priority{}, err
 		}
-		if !found {
-			continue
-		}
-		key := fmt.Sprintf("%s\x00%d\x00%s", repo.ID, number, run.SHA)
-		priority, ok := c.pulls[key]
-		if !ok {
-			if p.Draft {
-				priority = priorityWhy(ClassLast, "draft pull request")
-			} else {
-				failed, err := failedCheck(r, repo, run, &p, c.retryID)
-				if err != nil {
-					return Priority{}, err
-				}
-				if priority, err = pullClass(r, repo, run, &p, failed); err != nil {
-					return Priority{}, err
-				}
+		priority := priorityWhy(ClassLast, "draft pull request")
+		if !p.Draft {
+			failed, err := failedCheck(r, repo, run, p, retryID)
+			if err != nil {
+				return Priority{}, err
 			}
-			c.pulls[key] = priority
+			if priority, err = pullClass(r, repo, run, p, failed); err != nil {
+				return Priority{}, err
+			}
 		}
 		if best == nil || priority.Class < best.Class {
 			best = &priority
@@ -241,7 +231,7 @@ func pullClass(r *store.Reader, repo *Repo, run *Run, p *Pull, failed *string) (
 
 // RunClass classifies a run, also before it has been persisted.
 func RunClass(r *store.Reader, run *Run) (Priority, error) {
-	return (&classifier{pulls: map[string]Priority{}}).classifyRun(r, run)
+	return classifyRun(r, run, nil)
 }
 
 // Details are existing with the class's deferral explained, for a job

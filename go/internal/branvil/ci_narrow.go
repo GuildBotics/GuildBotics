@@ -396,16 +396,14 @@ func (a *App) attachNarrowingHint(w *store.Writer, repo *Repo, t *Ticket, n *nar
 			return 0, errInternal("narrowing conclusion has no boundary")
 		}
 		parent, sha := n.Boundary[0], n.Boundary[1]
-		pulls, err := store.PrefixAll[Pull](&w.Reader, store.Pulls, idKey(repo.ID))
+		pulls, err := a.mergedPulls(&w.Reader, repo, sha, "")
 		if err != nil {
 			return 0, err
 		}
 		origin := "not from a pull request of this server"
-		for _, p := range pulls {
-			if p.Merged && deref(p.MergeSHA) == sha {
-				origin = fmt.Sprintf("[!%d](%s/pulls/%d) by %s", p.Number, repositoryPage(repo.Path), p.Number, repairText(p.Author))
-				break
-			}
+		if len(pulls) > 0 {
+			p := &pulls[0]
+			origin = fmt.Sprintf("[!%d](%s/pulls/%d) by %s", p.Number, repositoryPage(repo.Path), p.Number, repairText(p.Author))
 		}
 		body = fmt.Sprintf("Hint: %s passes at %.7s and fails at %.7s, the first commit where it fails (%s). It only helps to find the cause; the assignment stays.", job, parent, sha, origin)
 	case "outside":

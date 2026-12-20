@@ -30,6 +30,7 @@ type App struct {
 	// ci is the CI service's state.
 	ci                *ciService
 	spaceHistoryIndex spaceIndex
+	merges            mergeIndex
 	// cursorKey signs collection cursors; made per process, so a restart
 	// ends the cursors handed out before (invalid_cursor).
 	cursorKey []byte
