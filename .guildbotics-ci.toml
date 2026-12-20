@@ -195,7 +195,7 @@ paths = [
 ]
 image = "guildbotics/windows-ci:dev"
 commands = ['''
-$env:Path = "C:\gb\go\bin;C:\gb\mingw64\bin;C:\gb\git\bin;C:\gb\git\usr\bin;$env:Path"
+$env:Path = "C:\gb\go\bin;C:\gb\mingw64\bin;C:\gb\git\ucrt64\bin;C:\gb\git\usr\bin;$env:Path"
 $env:CGO_ENABLED = "1"
 $env:GOMODCACHE = "$PWD\.ci\go\mod"
 $env:GOCACHE = "$PWD\.ci\go\build"

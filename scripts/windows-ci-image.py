@@ -60,7 +60,8 @@ def tools(root, cache):
     for src, dest, names in (
         (go, "go", "bin lib pkg src go.env VERSION LICENSE PATENTS"),
         (mingw, "mingw64", "bin include lib x86_64-w64-mingw32"),
-        (git, "git", "bin libexec/git-core share/git-core"),
+        # MSYS maps /bin to /usr/bin. Keep Git and its helpers outside both.
+        (git, "git/ucrt64", "bin libexec/git-core share/git-core"),
         (git.parent, "git", "usr/bin LICENSE.txt"),
         (
             Path(sys.base_prefix),
@@ -81,6 +82,7 @@ def tools(root, cache):
             else:
                 shutil.copyfile(source, target)
 
+    (root / "git/tmp").mkdir()
     subprocess.run(
         [
             "uv",
