@@ -308,6 +308,18 @@ describe("shared navigation", () => {
     expect(await screen.findByRole("link", { name: "Diagnostics", current: "page" })).toBeVisible();
   });
 
+  it("returns to Service in the workspace selected while in settings", async () => {
+    setup(false, true);
+    const user = userEvent.setup();
+    renderApp("/workspaces/acme/diagnostics?tab=memory");
+    await user.click(await screen.findByRole("link", { name: "Settings" }));
+    await choose(user, "Workspace", "beta");
+    await waitFor(() => expect(window.location.pathname).toBe("/workspaces/beta/setup"));
+    await user.click(screen.getByRole("link", { name: "Back" }));
+    expect(window.location.pathname + window.location.search).toBe("/workspaces/beta/service");
+    expect(await screen.findByRole("link", { name: "Service", current: "page" })).toBeVisible();
+  });
+
   it("keeps the settings section and drops the previous workspace's member editor state", async () => {
     setup();
     renderApp("/workspaces/acme/setup?section=members&tab=patrol&person_id=alice");
