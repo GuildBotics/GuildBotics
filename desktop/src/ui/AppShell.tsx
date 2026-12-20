@@ -36,10 +36,10 @@ export function AppShell({
   const narrow = useMediaQuery(NARROW, false, { getInitialValueInEffect: false });
   const [stored, store] = useStored(STORED);
   const [overlay, setOverlay] = useState(false);
-  const { pathname } = useLocation();
-  const [shownPath, setShownPath] = useState(pathname);
-  if (shownPath !== pathname || (overlay && !narrow)) {
-    setShownPath(pathname);
+  const { key } = useLocation();
+  const [shownKey, setShownKey] = useState(key);
+  if (shownKey !== key || (overlay && !narrow)) {
+    setShownKey(key);
     setOverlay(false);
   }
   const open = narrow ? overlay : stored !== "collapsed";

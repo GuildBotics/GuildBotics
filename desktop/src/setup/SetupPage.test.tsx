@@ -271,7 +271,7 @@ describe("SetupPage", () => {
     const user = userEvent.setup();
     renderSetupPage("/setup");
 
-    expect(await screen.findByRole("heading", { name: "Settings" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Workspace", level: 2 })).toBeInTheDocument();
 
     answerOnce(
       paths.config,
@@ -353,7 +353,7 @@ describe("SetupPage", () => {
     const user = userEvent.setup();
     renderSetupPage("/setup");
 
-    expect(await screen.findByRole("heading", { name: "Settings" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Workspace", level: 2 })).toBeInTheDocument();
     // The configured workspace has a stored OpenAI key.
     await waitFor(() => expect(requests(paths.project)).not.toHaveLength(0));
 
@@ -417,7 +417,7 @@ describe("SetupPage", () => {
     const user = userEvent.setup();
     renderSetupPage("/setup");
 
-    expect(await screen.findByRole("heading", { name: "Settings" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Workspace", level: 2 })).toBeInTheDocument();
     await user.click(screen.getByRole("link", { name: "LLM / AI CLI tools" }));
 
     expect(await screen.findByText(t("setup.intelligence.defaultProvider"))).toBeInTheDocument();
@@ -482,7 +482,7 @@ describe("SetupPage", () => {
         workspace_dir: "/configured-workspace",
       }),
     );
-    expect(await screen.findByRole("heading", { name: "Settings" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Workspace", level: 2 })).toBeInTheDocument();
     expect(screen.getByLabelText("Workspace")).toHaveValue("/configured-workspace");
   });
 
@@ -501,7 +501,7 @@ describe("SetupPage", () => {
     );
     renderSetupPage("/setup");
 
-    expect(await screen.findByRole("heading", { name: "Settings" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Workspace", level: 2 })).toBeInTheDocument();
 
     await openWorkspace(user, "/busy-workspace");
 
@@ -562,13 +562,13 @@ describe("SetupPage", () => {
       { router: "memory", initialPath: "/setup?section=integrations" },
     );
     expect(
-      await screen.findByRole("heading", { name: t("setup.integrations.title") }),
+      await screen.findByRole("heading", { level: 2, name: t("setup.integrations.title") }),
     ).toBeInTheDocument();
 
     await user.click(screen.getByRole("link", { name: "open project from outside" }));
 
     expect(
-      await screen.findByRole("heading", { name: t("setup.project.title") }),
+      await screen.findByRole("heading", { level: 2, name: t("setup.nav.project") }),
     ).toBeInTheDocument();
   });
 

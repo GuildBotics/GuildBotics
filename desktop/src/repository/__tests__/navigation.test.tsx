@@ -10,9 +10,13 @@ import { card } from "./fixtures";
 const page = (items: unknown[]) => json(200, { items, next_cursor: null });
 const workspace = (name: string) => ({ name, lanes: ["new"] });
 
-function setup(empty = false) {
+function setup(empty = false, configured = false) {
   const routes: Parameters<typeof fakeApi>[0] = {
     "GET /api/v1/session": json(200, SESSION),
+    "GET /-/guildbotics/api/config/status": json(200, {
+      project_file_exists: configured,
+      branvil_available: true,
+    }),
     "GET /api/v1/workspaces": page(empty ? [] : [workspace("acme"), workspace("beta")]),
     "GET /api/v1/admin/diagnostics": json(200, {}),
     "GET /api/v1/members": page([]),
@@ -85,15 +89,15 @@ describe("workspace navigation", () => {
       "settings",
       "/settings/repositories/notifications",
       "/workspaces/beta/settings/repositories/notifications",
-      "Settings",
-      "Settings",
+      "Notifications",
+      "Notifications",
     ],
     [
       "repository settings",
       "/workspaces/acme/repos/demo/settings",
       "/workspaces/beta/settings/repositories",
-      "Settings",
-      "Settings",
+      "Repositories",
+      "Repositories",
     ],
     [
       "ticket",
@@ -137,7 +141,9 @@ describe("workspace navigation", () => {
       // Global settings use the remembered workspace.
       window.localStorage.setItem("branvil.workspace", "acme");
       renderApp(from);
-      const before = await screen.findByRole("navigation", { name: "Main" });
+      const name = from.includes("/settings") ? "Settings sections" : "Main";
+      const before = await screen.findByRole("navigation", { name });
+      if (current) await within(before).findByRole("link", { name: current, current: "page" });
       expect(
         within(before)
           .queryAllByRole("link", { current: "page" })
@@ -145,11 +151,10 @@ describe("workspace navigation", () => {
       ).toEqual(current ? [current] : []);
       await choose(userEvent.setup(), "Workspace", "beta");
       await waitFor(() => expect(window.location.pathname).toBe(to));
-      const nav = screen.getByRole("navigation", { name: "Main" });
-      expect(within(nav).getByRole("link", { name: active })).toHaveAttribute(
-        "aria-current",
-        "page",
-      );
+      const nav = screen.getByRole("navigation", { name });
+      expect(
+        await within(nav).findByRole("link", { name: active, current: "page" }),
+      ).toHaveAttribute("aria-current", "page");
       expect(window.localStorage.getItem("branvil.workspace")).toBe("beta");
     },
   );
@@ -245,8 +250,7 @@ describe("shared navigation", () => {
     await waitFor(() => expect(fake.calls("GET", "/api/v1/workspaces")).toHaveLength(1));
     expect(window.location.pathname + window.location.search + window.location.hash).toBe(entry);
     expect(fake.calls("GET", "/-/guildbotics/api/team")).toHaveLength(0);
-    const main = screen.getByRole("navigation", { name: "Main" });
-    expect(within(main).getByRole("link", { name: "Settings" })).toHaveAttribute("href", "/setup");
+    const main = screen.getByRole("complementary");
     expect(within(main).queryByRole("link", { name: "Task flow" })).not.toBeInTheDocument();
     release(page([workspace("acme"), workspace("beta")]));
     await waitFor(() =>
@@ -255,8 +259,8 @@ describe("shared navigation", () => {
       ),
     );
     if (entry.startsWith("/setup") || entry.startsWith("/settings/")) {
-      const nav = screen.getByRole("navigation", { name: "Main" });
-      await within(nav).findByRole("link", { name: "Settings", current: "page" });
+      await screen.findByRole("navigation", { name: "Settings sections" });
+      expect(screen.queryByRole("navigation", { name: "Main" })).toBeNull();
       expect(await screen.findByRole("combobox", { name: "Workspace" })).toHaveValue("beta");
       await waitFor(() => expect(fake.calls("GET", "/-/guildbotics/api/team")).toHaveLength(1));
       expect(
@@ -286,6 +290,22 @@ describe("shared navigation", () => {
     expect(window.localStorage.getItem("branvil.workspace")).toBe("beta");
     await userEvent.click(retry);
     await waitFor(() => expect(window.location.pathname).toBe("/workspaces/beta/setup"));
+  });
+
+  it("returns from multiple settings sections to the original diagnostics tab", async () => {
+    setup(false, true);
+    const path = "/workspaces/acme/diagnostics?tab=memory";
+    renderApp(path);
+    await userEvent.click(await screen.findByRole("link", { name: "Settings" }));
+    const sidebar = within(await screen.findByRole("complementary"));
+    for (const name of ["Integrations", "Workspace"]) {
+      await userEvent.click(await sidebar.findByRole("link", { name }));
+      expect(sidebar.getAllByRole("link", { current: "page" })).toHaveLength(1);
+      expect(screen.getByRole("heading", { level: 2, name })).toBeVisible();
+    }
+    await userEvent.click(sidebar.getByRole("link", { name: "Back" }));
+    expect(window.location.pathname + window.location.search).toBe(path);
+    expect(await screen.findByRole("link", { name: "Diagnostics", current: "page" })).toBeVisible();
   });
 
   it("keeps the settings section and drops the previous workspace's member editor state", async () => {

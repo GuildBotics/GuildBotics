@@ -1111,7 +1111,7 @@ describe("pages", () => {
       }),
     });
     renderApp("/settings/repositories/notifications");
-    await screen.findByRole("heading", { name: "Notifications" });
+    await screen.findByRole("heading", { name: "Notifications", level: 3 });
     expect(screen.queryByRole("region", { name: "Warnings" })).not.toBeInTheDocument();
   });
   it("says nothing while the page is connected, and warns once the connection has been lost for a while", async () => {
@@ -1133,7 +1133,7 @@ describe("pages", () => {
       }),
     });
     renderApp("/settings/repositories/notifications");
-    await screen.findByRole("heading", { name: "Notifications" });
+    await screen.findByRole("heading", { name: "Notifications", level: 3 });
     const stream = FakeEventSource.last as FakeEventSource;
     stream.open();
     expect(screen.queryByRole("status")).not.toBeInTheDocument();

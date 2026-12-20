@@ -433,7 +433,9 @@ for (const width of [1440, 1024]) {
           await main.getByRole("button", { name: "Edit acme/demo", exact: true }).click();
         }
         if (screen === "settings-notifications") {
-          await expect(main.getByRole("heading", { name: "Notifications" })).toBeVisible();
+          await expect(
+            main.getByRole("heading", { name: "Notifications", level: 3 }),
+          ).toBeVisible();
           await expect(main.getByRole("button", { name: "Remove", exact: true })).toBeVisible();
         }
         expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);

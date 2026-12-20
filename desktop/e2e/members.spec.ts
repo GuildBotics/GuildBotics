@@ -33,7 +33,7 @@ test("adds a second member through the UI and persists it to the backend", async
   // The Members section of the configured Settings screen (deep link, mirroring
   // SetupPage.test.tsx `?section=members`).
   await page.goto("/setup?section=members");
-  await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Members", level: 2 })).toBeVisible();
 
   // The seeded member is already listed. Scope rows to the list: both the
   // default-executor select and the add-form preview repeat member labels.

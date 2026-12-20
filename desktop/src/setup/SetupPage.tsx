@@ -1,3 +1,6 @@
+import { createPortal } from "react-dom";
+import { usePageTitle } from "../usePageTitle";
+import { useSidebarCompact } from "../ui/AppShell";
 import { SettingToggle } from "../repository/views/settings/SettingToggle";
 import { href as repositoryHref, type Route } from "../repository/router/routes";
 import { useT } from "../repository/i18n";
@@ -306,10 +309,12 @@ function SlotNameInput({ label, value, readOnly, onRename, flex }: SlotNameInput
 }
 
 export function SetupPage({
+  menu,
   workspace = null,
   repositoriesAvailable = false,
   repositorySettings,
 }: {
+  menu?: HTMLElement | null;
   workspace?: string | null;
   repositoriesAvailable?: boolean;
   repositorySettings?: Extract<Route, { name: "settings" }>;
@@ -701,12 +706,26 @@ export function SetupPage({
     }
   };
 
+  const items = useSetupSections({
+    active: repositorySettings ? null : activeSection,
+    sections: coreSections,
+    initialStatus: hasExistingProject ? undefined : initialProgress,
+    repositoriesAvailable: showRepositorySettings,
+    repositorySection: repositorySettings && !repository.pending ? repository.current : undefined,
+    owner: repository.owner,
+    workspace,
+  });
+  const title =
+    hasExistingProject || repositorySettings
+      ? (items.find((item) => item.selected)?.label ?? t("setup.configuredTitle"))
+      : t("setup.title");
+  usePageTitle(title);
+  const sections = <SetupSectionNav items={items} />;
   return (
     <Stack gap="lg">
+      {menu === undefined ? sections : menu && createPortal(sections, menu)}
       <Header
-        title={
-          hasExistingProject || repositorySettings ? t("setup.configuredTitle") : t("setup.title")
-        }
+        title={title}
         description={
           !hasExistingProject && !repositorySettings ? t("setup.saveMode.manual") : undefined
         }
@@ -729,134 +748,118 @@ export function SetupPage({
         />
       )}
 
-      <div
-        className={`setup-layout${!repositorySettings && activeSection === "environment" ? " setup-layout-environment" : ""}${!repositorySettings && activeSection === "members" ? " setup-layout-members" : ""}`}
-      >
-        <SetupSectionNav
-          active={repositorySettings ? null : activeSection}
-          sections={coreSections}
-          initialStatus={hasExistingProject ? undefined : initialProgress}
-          repositoriesAvailable={showRepositorySettings}
-          repositorySection={
-            repositorySettings && !repository.pending ? repository.current : undefined
-          }
-          owner={repository.owner}
-          workspace={workspace}
-        />
-        {repositorySettings ? (
-          <RepositorySettingsPanel settings={repository} repo={repositorySettings.repo} />
-        ) : (
-          <Stack gap="md">
-            {activeSection === "project" ? (
-              <ProjectSection
-                form={form}
-                feedback={feedback}
-                persisted={canSaveProject && !workspaceSwitching}
-                saving={saveMutation.isPending}
-                onSave={saveNow}
-                onWorkspaceChange={changeWorkspace}
-                workspaceSwitching={workspaceSwitching}
-                workspaceSwitchError={workspaceSwitchError && !pendingWorkspaceSwitch}
-              />
-            ) : null}
-            {activeSection === "intelligence" ? (
-              <IntelligenceSection
-                form={form}
-                openAdvanced={openAdvanced}
-                feedback={feedback}
-                persisted={canSaveProject && !workspaceSwitching}
-                saving={saveMutation.isPending}
-                onSave={saveNow}
-                tools={cliTools}
+      {repositorySettings ? (
+        <RepositorySettingsPanel settings={repository} repo={repositorySettings.repo} />
+      ) : (
+        <Stack gap="md">
+          {activeSection === "project" ? (
+            <ProjectSection
+              form={form}
+              feedback={feedback}
+              persisted={canSaveProject && !workspaceSwitching}
+              saving={saveMutation.isPending}
+              onSave={saveNow}
+              onWorkspaceChange={changeWorkspace}
+              workspaceSwitching={workspaceSwitching}
+              workspaceSwitchError={workspaceSwitchError && !pendingWorkspaceSwitch}
+            />
+          ) : null}
+          {activeSection === "intelligence" ? (
+            <IntelligenceSection
+              form={form}
+              openAdvanced={openAdvanced}
+              feedback={feedback}
+              persisted={canSaveProject && !workspaceSwitching}
+              saving={saveMutation.isPending}
+              onSave={saveNow}
+              tools={cliTools}
+              focusElement={focusElement}
+              storedProviderKeys={storedProviderKeys}
+              providers={llmProviders.data ?? []}
+            />
+          ) : null}
+          {activeSection === "environment" &&
+            (hasExistingProject ? (
+              <AgentEnvironmentSection
                 focusElement={focusElement}
-                storedProviderKeys={storedProviderKeys}
-                providers={llmProviders.data ?? []}
+                status={environmentStatus.data}
+                workspace={workspace}
+                manageImages={repository.owner}
               />
-            ) : null}
-            {activeSection === "environment" &&
-              (hasExistingProject ? (
-                <AgentEnvironmentSection
-                  focusElement={focusElement}
-                  status={environmentStatus.data}
-                  workspace={workspace}
-                  manageImages={repository.owner}
-                />
-              ) : (
-                <Card p="lg">
-                  <EnvironmentImages workspace={workspace} manageImages={repository.owner} />
-                </Card>
-              ))}
-            {activeSection === "integrations" ? (
-              <IntegrationsSection
-                form={form}
-                feedback={feedback}
-                persisted={canSaveProject && !workspaceSwitching}
-                saving={saveMutation.isPending}
-                onSave={saveNow}
-              />
-            ) : null}
-            {activeSection === "verification" ? (
-              <VerificationSection
-                config={config.data}
-                projectConfig={projectConfig.data}
-                activeMemberCount={activeMemberCount}
-              />
-            ) : null}
-            {activeSection === "members" ? (
-              <MembersSection
-                key={membersGeneration}
-                activeMemberCount={activeMemberCount}
-                members={teamSummary?.members ?? []}
-                teamPending={team.isPending}
-                defaultPersonId={teamSummary?.default_person_id ?? ""}
-                config={config.data}
-                // What a member's save works with is the saved project, not
-                // integrations still being edited.
-                services={projectConfig.data?.services ?? {}}
-                cliTools={cliTools}
-                llmProviderAvailability={llmProviderAvailability}
-                providers={llmProviders.data ?? []}
-                initialTab={focusMemberTab}
-                initialMemberId={focusMemberId}
-                initialSlot={focusSlot}
-                codeHost={repository.owner}
-              />
-            ) : null}
-            {!hasExistingProject && (
-              <Stack gap="xxs" align="flex-end">
-                <Group justify="flex-end">
-                  <Button variant="default" disabled={!canGoBack} onClick={goBackSection}>
-                    {t("setup.status.back")}
+            ) : (
+              <Card p="lg">
+                <EnvironmentImages workspace={workspace} manageImages={repository.owner} />
+              </Card>
+            ))}
+          {activeSection === "integrations" ? (
+            <IntegrationsSection
+              form={form}
+              feedback={feedback}
+              persisted={canSaveProject && !workspaceSwitching}
+              saving={saveMutation.isPending}
+              onSave={saveNow}
+            />
+          ) : null}
+          {activeSection === "verification" ? (
+            <VerificationSection
+              config={config.data}
+              projectConfig={projectConfig.data}
+              activeMemberCount={activeMemberCount}
+            />
+          ) : null}
+          {activeSection === "members" ? (
+            <MembersSection
+              key={membersGeneration}
+              activeMemberCount={activeMemberCount}
+              members={teamSummary?.members ?? []}
+              teamPending={team.isPending}
+              defaultPersonId={teamSummary?.default_person_id ?? ""}
+              config={config.data}
+              // What a member's save works with is the saved project, not
+              // integrations still being edited.
+              services={projectConfig.data?.services ?? {}}
+              cliTools={cliTools}
+              llmProviderAvailability={llmProviderAvailability}
+              providers={llmProviders.data ?? []}
+              initialTab={focusMemberTab}
+              initialMemberId={focusMemberId}
+              initialSlot={focusSlot}
+              codeHost={repository.owner}
+            />
+          ) : null}
+          {!hasExistingProject && (
+            <Stack gap="xxs" align="flex-end">
+              <Group justify="flex-end">
+                <Button variant="default" disabled={!canGoBack} onClick={goBackSection}>
+                  {t("setup.status.back")}
+                </Button>
+                {initialProgress.ready ? (
+                  <Button
+                    variant="filled"
+                    leftSection={<Save size={16} />}
+                    loading={saveMutation.isPending}
+                    disabled={workspaceSwitching}
+                    onClick={() => void saveNow()}
+                  >
+                    {t("setup.saveInitial")}
                   </Button>
-                  {initialProgress.ready ? (
-                    <Button
-                      variant="filled"
-                      leftSection={<Save size={16} />}
-                      loading={saveMutation.isPending}
-                      disabled={workspaceSwitching}
-                      onClick={() => void saveNow()}
-                    >
-                      {t("setup.saveInitial")}
-                    </Button>
-                  ) : (
-                    <Button
-                      variant="default"
-                      disabled={!canGoNext || !currentSectionReady}
-                      onClick={goNextSection}
-                    >
-                      {t("setup.status.next")}
-                    </Button>
-                  )}
-                </Group>
-                {feedback && feedback.key !== "setup.save.saved" && (
-                  <SaveResult feedback={feedback} />
+                ) : (
+                  <Button
+                    variant="default"
+                    disabled={!canGoNext || !currentSectionReady}
+                    onClick={goNextSection}
+                  >
+                    {t("setup.status.next")}
+                  </Button>
                 )}
-              </Stack>
-            )}
-          </Stack>
-        )}
-      </div>
-
+              </Group>
+              {feedback && feedback.key !== "setup.save.saved" && (
+                <SaveResult feedback={feedback} />
+              )}
+            </Stack>
+          )}
+        </Stack>
+      )}
       <Modal
         centered
         opened={Boolean(pendingWorkspaceSwitch)}
@@ -940,7 +943,7 @@ function isWorkspaceSwitchBlocked(error: unknown): boolean {
  * sections exist is decided in one place rather than drawn here and filtered
  * where the section is rendered.
  */
-function SetupSectionNav({
+function useSetupSections({
   active,
   sections,
   initialStatus,
@@ -990,33 +993,33 @@ function SetupSectionNav({
     repo("notifications", repoT("settings.notifications"), Bell),
     core("verification", ClipboardCheck),
   ];
+  return items.filter((item) => item.visible);
+}
+
+function SetupSectionNav({ items }: { items: ReturnType<typeof useSetupSections> }) {
+  const compact = useSidebarCompact();
+  const repoT = useT();
+  const { t } = useTranslation();
   return (
-    <Card
-      component="nav"
-      aria-label={repoT("settings.sections")}
-      withBorder
-      radius="md"
-      p="xs"
-      className="setup-nav"
-    >
-      {items
-        .filter((item) => item.visible)
-        .map(({ label, to, selected, ready, icon: Icon }) => (
-          <Link
-            key={to}
-            className="nav-item setup-nav-item"
-            aria-current={selected ? "page" : undefined}
-            to={to}
-          >
+    <nav className="nav" aria-label={repoT("settings.sections")}>
+      {!compact && (
+        <Text component="h2" fw={600}>
+          {t("setup.configuredTitle")}
+        </Text>
+      )}
+      {items.map(({ label, to, selected, ready, icon: Icon }) => (
+        <Tooltip key={to} label={label} position="right" disabled={!compact}>
+          <Link className="nav-item" aria-current={selected ? "page" : undefined} to={to}>
             {ready === undefined ? (
               <Icon size={18} aria-hidden="true" />
             ) : (
               <StatusIcon ok={ready} />
             )}
-            <span>{label}</span>
+            <span className="nav-item-label">{label}</span>
           </Link>
-        ))}
-    </Card>
+        </Tooltip>
+      ))}
+    </nav>
   );
 }
 
