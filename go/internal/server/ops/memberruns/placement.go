@@ -81,6 +81,9 @@ func (p *Placer) Place(ctx context.Context, run commands.Placing) (*commands.Pla
 		return nil, &commands.PlacementFailure{Code: "member_runners_disabled", ErrorType: "CommandError",
 			Say: commands.Said("cli.server.member_runners_disabled"), Deferred: true}
 	case err != nil:
+		if refusal, ok := errors.AsType[diskRefusal](err); ok {
+			return nil, &commands.PlacementFailure{Code: "member_disk_paused", ErrorType: "CommandError", Say: refusal.Render, Deferred: true}
+		}
 		if refusal, ok := errors.AsType[*CapacityRefusal](err); ok {
 			return nil, &commands.PlacementFailure{Code: commands.RunnerCapacity, ErrorType: "CommandError", Say: refusal.Render}
 		}

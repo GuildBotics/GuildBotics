@@ -292,8 +292,10 @@ func ServeClaims(ctx context.Context, s *Settings) error {
 	s.Log.Info(fmt.Sprintf("runner %s serving %s (work directory %s)", name, s.URL, s.WorkDir))
 	ms, runtime := s.microsandbox(ctx, name)
 	runner.SyncImages = func(ctx context.Context) error { return api.SyncImages(ctx, ms) }
+	runner.diskRoots = []string{s.MsbHome, s.WorkDir}
 	current := executor.Executor(ms)
 	if tart := native.Host(s.RunnerHome, s.UserHome, s.Language, s.Log); tart != nil {
+		runner.diskRoots = append(runner.diskRoots, tart.TartHome())
 		current = WithNative(ms, tart)
 	}
 	err = runner.Serve(ctx, current)

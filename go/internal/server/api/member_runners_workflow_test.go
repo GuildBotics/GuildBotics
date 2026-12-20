@@ -6,6 +6,7 @@ import (
 	"compress/gzip"
 	"context"
 	"encoding/json/v2"
+	"fmt"
 	"net"
 	"net/http"
 	"net/url"
@@ -142,13 +143,15 @@ func enrollStandIn(t *testing.T, s *branviltest.Server, name string) standIn {
 }
 
 // claim claims work as a ready runner holding the default member snapshot.
-func (r standIn) claim() map[string]any {
+func (r standIn) claim() map[string]any { return r.claimWithDisk(nil) }
+func (r standIn) claimWithDisk(disk *ci.Disk) map[string]any {
 	r.t.Helper()
 	recipe := must(environment.LoadRecipe(filepath.Join(must(filepath.Abs("../../../../guildbotics")), "templates")))
 	report := ci.RunnerReport{Version: base.BuildVersion(), MaxJobs: 1, Architecture: environment.DeviceArchitecture(),
 		Executor: "fixture", ExecutorState: ci.ExecutorReady, Images: []ci.Image{}, Accept: true,
 		Machine:    &ci.Machine{LogicalCPUs: 8, TotalMemoryMiB: 16384, AvailableMemoryMiB: 16384},
 		MemberRuns: &ci.MemberInventory{Snapshots: []string{recipe.Name("")}, Checkouts: []string{}, Preparation: &ci.PreparationState{State: ci.PreparationReady}}}
+	report.Machine.Disk = disk
 	data := must(json.Marshal(report))
 	request := must(http.NewRequest("POST", r.base+"/claim", bytes.NewReader(data)))
 	request.Header.Set("Authorization", "Bearer "+r.token)
@@ -256,6 +259,10 @@ func TestARunNoRunnerCanTakeEndsWithTheCodeThatSaysWhy(t *testing.T) {
 				}
 			}
 		}, observability.Deferred, "member_runners_disabled"},
+		{func(t *testing.T, s *branviltest.Server) {
+			remoteRunners(t, s)
+			enrollStandIn(t, s, "fixture-runner").claimWithDisk(&ci.Disk{Total: 256 << 30, Available: 52 << 30, MeasuredAt: time.Now()})
+		}, observability.Deferred, "member_disk_paused"},
 		// The Hub keeps all of its memory in reserve.
 		{func(t *testing.T, s *branviltest.Server) {
 			limits := s.Service.App.CISettings().Limits()
@@ -580,6 +587,57 @@ func TestManualCommandWaitsForAnEnabledConnectedRunner(t *testing.T) {
 	runner.finish(relay)
 	if answer := awaitReceipt(t, f, id); answer["status"] != float64(http.StatusOK) {
 		t.Fatalf("receipt %v", answer)
+	}
+}
+
+func TestManualDiskRefusalAndRecovery(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{memberruns.HubRunner, "fixture-runner"} {
+		t.Run(name, func(t *testing.T) {
+			f, s, _ := memberRunFixture(t, nil)
+			var runner standIn
+			remote := name != memberruns.HubRunner
+			if remote {
+				remoteRunners(t, s)
+				runner = enrollStandIn(t, s, name)
+			} else {
+				settings := s.Service.App.CISettings()
+				limits := settings.Limits()
+				limits.MemberCPUs, limits.MemberMemoryMiB = 1, 64
+				if err := settings.SetLimits(name, limits); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, free := range []uint64{52, 64, 80} {
+				disk := &ci.Disk{Total: 256 << 30, Available: free << 30, MeasuredAt: time.Now()}
+				if remote {
+					runner.claimWithDisk(disk)
+				} else {
+					s.Service.App.SetHubRunner(branvil.HubRunner{MemberDisk: func() *ci.Disk { return disk }})
+				}
+				id := receiptID()
+				response := f.Call(t, "POST", runPath, map[string]any{"command": "repository/issue_inspect", "person": member, "request_id": id})
+				if response.Status != http.StatusOK {
+					t.Fatalf("request: %d", response.Status)
+				}
+				if free == 80 {
+					if remote {
+						relay, _, _ := runner.connect(runner.claimMemberRun())
+						runner.finish(relay)
+					}
+					if answer := awaitReceipt(t, f, id); answer["status"] != float64(http.StatusOK) {
+						t.Fatalf("recovery: %v", answer)
+					}
+					continue
+				}
+				result := fmt.Sprint(awaitReceipt(t, f, id))
+				for _, part := range []string{name, fmt.Sprintf("%d.00 GiB", free), "64 GiB", "80 GiB"} {
+					if !strings.Contains(result, part) {
+						t.Fatalf("expected %s in %s", part, result)
+					}
+				}
+			}
+		})
 	}
 }
 

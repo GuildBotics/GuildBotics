@@ -122,8 +122,17 @@ func (r *RunnerReport) CanRun() bool {
 	return r.MatchesHubVersion() && r.ExecutorState == ExecutorReady
 }
 
+// Disk measures the filesystem holding the VM volumes. Available excludes reserved blocks.
+type Disk struct {
+	Total      uint64    `json:"total"`
+	Used       uint64    `json:"used"`
+	Available  uint64    `json:"available"`
+	MeasuredAt time.Time `json:"measured_at"`
+}
+
 // Machine is the capacity of the runner's machine.
 type Machine struct {
+	Disk               *Disk         `json:"disk,omitzero"`
 	LogicalCPUs        uint32        `json:"logical_cpus"`
 	TotalMemoryMiB     uint64        `json:"total_memory_mib"`
 	AvailableMemoryMiB uint64        `json:"available_memory_mib"`

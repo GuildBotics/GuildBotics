@@ -27,6 +27,7 @@ import (
 	"guildbotics/go/internal/environment/host"
 	"guildbotics/go/internal/protocol"
 	"guildbotics/go/internal/runner/ci"
+	runnerhost "guildbotics/go/internal/runner/host"
 	"guildbotics/go/internal/server"
 	"guildbotics/go/internal/server/branvilvault"
 	"guildbotics/go/internal/server/ops/commands"
@@ -219,7 +220,8 @@ func ServerOptions(language string) (server.Options, error) {
 		return server.Options{}, err
 	}
 	hubRunner := &branvil.HubRunner{
-		Program: program, Env: os.Environ(), DataDir: filepath.Join(filepath.Dir(data), "runner"),
+		MemberDisk: func() *ci.Disk { return runnerhost.SampleDisk(runtime.home) },
+		Program:    program, Env: os.Environ(), DataDir: filepath.Join(filepath.Dir(data), "runner"),
 		Execute: func(ctx context.Context, op branvil.RunnerOperation) (branvil.RunnerResult, error) {
 			if err := client.ProtectRunnerStorage(filepath.Dir(op.Home), filepath.Dir(data), language, "msb-home"); err != nil {
 				return branvil.RunnerResult{}, err

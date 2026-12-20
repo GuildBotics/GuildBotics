@@ -966,3 +966,39 @@ func TestWorkLeavesABusyReadyRunnerAfterTwoMinutesAndAQuietOneAfterTen(t *testin
 		}
 	})
 }
+
+func TestDiskPausePlacement(t *testing.T) {
+	h := opened(t)
+	limits := defaultLimits()
+	limits.MaxMemberRuns = 1
+	r := report(limits)
+	c := capacity(limits, true, remoteRunner{"other", r, ci.Usage{}})
+	c.HubDiskPaused = true
+	c.HubMachine.Disk = &ci.Disk{Available: 52 << 30}
+	c.Remote[0].Online = true
+	wait := h.Enqueue(work("first", "first"))
+	h.FillLocalCapacity(c)
+	if result := h.RemoteClaim("other", &r, c); result == nil || result.Work != ci.WorkMember {
+		t.Fatalf("alternate: %+v", result)
+	}
+	if a, ok := received(wait); !ok || a.Placement.Runner() != "other" {
+		t.Fatalf("placement: %+v", a)
+	}
+	// With the remote slot occupied, overflow must not go to the paused Hub.
+	wait = h.Enqueue(work("second", "second"))
+	h.FillLocalCapacity(c)
+	if _, ok := received(wait); ok {
+		t.Fatal("overflow must wait while the Hub is paused")
+	}
+	c.Remote[0].DiskPaused = true
+	c.Remote[0].Ready = nil
+	h.FillLocalCapacity(c)
+	a, ok := received(wait)
+	refusal, isDisk := errors.AsType[diskRefusal](a.Err)
+	if !ok || !isDisk || !strings.Contains(refusal.Render("en"), "52.00 GiB") || !strings.Contains(refusal.Render("en"), "other") {
+		t.Fatalf("refusal: %+v", a)
+	}
+	if h.Usage("other").Slots != 1 {
+		t.Fatal("running work lost")
+	}
+}

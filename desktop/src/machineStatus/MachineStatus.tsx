@@ -1,6 +1,7 @@
 import { ActionIcon, Card, Group, Stack, Switch, Text } from "@mantine/core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Settings } from "lucide-react";
+import { diskTone, freeGiB } from "../repository/components/DiskWarnings";
+import { Settings, TriangleAlert } from "lucide-react";
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { getMemberStatus, getTeam, memberAvatarUrl, type RuntimeActiveWork } from "../api/client";
@@ -12,7 +13,7 @@ import { resourceShortfallText } from "../repository/i18n/resourceShortfall";
 import { machineRows, useMachines, type MachineRow as Row } from "../repository/machines";
 import { useRunnerLabel, useWorkspaceRepos } from "../repository/query/hooks";
 import { keys } from "../repository/query/keys";
-import { Link, ServiceLink } from "../repository/router/Router";
+import { Link, ServiceLink, useFragmentTarget } from "../repository/router/Router";
 import { href } from "../repository/router/routes";
 import { targetLabel } from "../memberStatus/MemberStatus";
 import { ActivityIndicator } from "../ui/ActivityIndicator";
@@ -115,8 +116,10 @@ function MachineRow({
 }) {
   const repoT = useT();
   const { runner } = row;
+  const id = "runner-" + (runner?.name ?? row.key);
+  const target = useFragmentTarget<HTMLDivElement>(id);
   return (
-    <div className="list-row machine-status-cols machine-status-row" role="row">
+    <div id={id} {...target} className="list-row machine-status-cols machine-status-row" role="row">
       <div role="cell" className="machine-status-lines">
         <Group gap={4} wrap="nowrap">
           {/* The machine's settings change the whole row, so they open from its start. */}
@@ -239,6 +242,8 @@ function Spec({ runner }: { runner: CiRunner }) {
       </Text>
     );
   const totals = capacity.data;
+  const disk = machine.disk;
+  const tone = disk && diskTone(disk);
   return (
     <>
       <Text size="sm" truncate>
@@ -274,16 +279,53 @@ function Spec({ runner }: { runner: CiRunner }) {
           </>
         )
       )}
+      {disk ? (
+        <Meter
+          label={repoT("machineStatus.disk", {
+            percent: Math.round((disk.used / disk.total) * 100),
+          })}
+          value={disk.used}
+          limit={disk.total}
+          warning={!!tone}
+        >
+          <Text span size="xs" c={tone ? "var(--color-" + tone + "-text)" : undefined}>
+            {repoT("machineStatus.diskFree", { free: freeGiB(disk) })}
+          </Text>
+          {tone && (
+            <StateBadge tone={tone}>
+              {repoT(tone === "danger" ? "machineStatus.warning" : "machineStatus.caution")}
+            </StateBadge>
+          )}
+        </Meter>
+      ) : (
+        <Text size="xs" c="dimmed">
+          {repoT("machineStatus.unknown")}
+        </Text>
+      )}
     </>
   );
 }
 
-function Meter({ label, value, limit }: { label: string; value: number; limit: number }) {
+function Meter({
+  label,
+  value,
+  limit,
+  warning,
+  children,
+}: {
+  label: string;
+  value: number;
+  limit: number;
+  warning?: boolean;
+  children?: ReactNode;
+}) {
   const repoT = useT();
   const over = value > limit;
   const percent = limit > 0 ? Math.min(100, Math.round((value / limit) * 100)) : 100;
   return (
-    <span className={`machine-status-meter${over ? " member-status-usage-warning" : ""}`}>
+    <span
+      className={`machine-status-meter${over || warning ? " member-status-usage-warning" : ""}`}
+    >
       <span
         className="member-status-usage-bar"
         role="meter"
@@ -297,6 +339,7 @@ function Meter({ label, value, limit }: { label: string; value: number; limit: n
       <Text span size="xs">
         {label}
       </Text>
+      {children}
       {over && <StateBadge tone="warning">{repoT("machineStatus.over")}</StateBadge>}
     </span>
   );
@@ -360,7 +403,8 @@ function CiCell({ runner, name, onlyRepo }: { runner: CiRunner; name: string; on
   const toggle = useRunnerSwitch(runner.name, "ci");
   const { running, resource_wait: wait } = runner;
   // The job waiting for room takes one of the lines.
-  const shown = wait ? SHOWN - 1 : SHOWN;
+  const paused = runner.disk_paused && runner.ci_state === "enabled";
+  const shown = wait || (paused && running.length > SHOWN) ? SHOWN - 1 : SHOWN;
   // A stopped kind still shows its saved limit, to read before turning it back on.
   const max = runner.limits.max_jobs;
   const state =
@@ -400,7 +444,9 @@ function CiCell({ runner, name, onlyRepo }: { runner: CiRunner; name: string; on
         </span>
       ))}
       <More count={running.length - shown} />
-      {wait ? (
+      {paused ? (
+        <DiskPause />
+      ) : wait ? (
         <span className="list-line-group" title={resourceShortfallText(repoT, name, wait)}>
           <StateBadge tone="warning">{repoT("machineStatus.jobWaits")}</StateBadge>
           <Link className="list-line" to={href.job(wait.repo, wait.attempt_id)}>
@@ -430,6 +476,8 @@ function MemberRunsCell({
   const repoT = useT();
   const { t: appT, i18n } = useTranslation();
   const toggle = useRunnerSwitch(runner.name, "members");
+  const shown =
+    runner.disk_paused && runner.member_runs_enabled && works.length > SHOWN ? SHOWN - 1 : SHOWN;
   const enabled = runner.member_runs_enabled;
   // Turning member runs off takes no new ones; the placed ones still finish.
   const max = runner.limits.max_member_runs;
@@ -459,7 +507,7 @@ function MemberRunsCell({
           memory: gib(runner.limits.member_memory_mib, i18n.language),
         })}
       </Text>
-      {works.slice(0, SHOWN).map((work) => {
+      {works.slice(0, shown).map((work) => {
         const label = targetLabel(work.target, work.command, appT, onlyRepo);
         const url = work.target && work.target.kind !== "chat" ? work.target.url : null;
         return (
@@ -485,9 +533,23 @@ function MemberRunsCell({
           </span>
         );
       })}
-      <More count={works.length - SHOWN} />
-      {enabled && works.length === 0 && <Idle runner={runner} />}
+      <More count={works.length - shown} />
+      {enabled && runner.disk_paused ? (
+        <DiskPause />
+      ) : (
+        enabled && works.length === 0 && <Idle runner={runner} />
+      )}
     </>
+  );
+}
+
+function DiskPause() {
+  const repoT = useT();
+  return (
+    <Group gap={4} wrap="nowrap" c="var(--color-danger-text)">
+      <TriangleAlert size={14} aria-hidden="true" />
+      <Text size="xs">{repoT("machineStatus.diskPaused")}</Text>
+    </Group>
   );
 }
 

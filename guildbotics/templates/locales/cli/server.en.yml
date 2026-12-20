@@ -28,6 +28,8 @@ en:
   runner_join_required: "Run join with the runner role first."
   runner_version_changed: "The Hub version changed. Restarting the runner after draining its attempts."
   command_line_unreadable: "The command line names no command, has an unclosed quote, or ends with a backslash."
+  disk_unknown: "unknown"
+  disk_paused: "Free disk space on %{name} is %{free}. New runs pause below 64 GiB and resume at 80 GiB."
   member_runners_disabled: "Member runs are disabled on every eligible machine. Enable them under Settings → Machines."
   member_runner_capacity: "A member run exceeds the memory limit on every eligible machine. Review Settings → Machines.\n\n%{limits}"
   member_runner_capacity_limit: "- %{name} (%{required} MiB configured, %{memory} MiB available after reserve)"

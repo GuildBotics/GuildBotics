@@ -27,7 +27,13 @@ func (s *ciService) reports() map[string]runnerSeen {
 	defer s.mu.Unlock()
 	out := make(map[string]runnerSeen, len(s.runners))
 	for k, v := range s.runners {
-		out[k] = *v
+		copy := *v
+		if m := copy.report.Machine; m != nil && m.Disk != nil && (time.Since(v.seen) > ramReportMaxAge || !validDisk(m.Disk, time.Now())) {
+			machine := *m
+			machine.Disk = nil
+			copy.report.Machine = &machine
+		}
+		out[k] = copy
 	}
 	return out
 }
@@ -520,7 +526,7 @@ func (a *App) onlineAlternatives(r *store.Reader, runner string) ([]ClaimRunner,
 	var out []ClaimRunner
 	for _, seen := range reported {
 		limits, _ := a.ci.settings.RunnerLimits(seen.name)
-		if fold(seen.name) == own || !seen.online(a.ci.absent()) || !seen.report.Accept || !a.ci.settings.CIEnabled(seen.name) {
+		if seen.diskPaused || fold(seen.name) == own || !seen.online(a.ci.absent()) || !seen.report.Accept || !a.ci.settings.CIEnabled(seen.name) {
 			continue
 		}
 		out = append(out, ClaimRunner{Name: seen.name, Images: seen.report.Images, Limits: limits,
@@ -695,9 +701,32 @@ func (a *App) retryWait(at *Attempt) *RetryWait {
 	return nil
 }
 
+func validDisk(d *ci.Disk, now time.Time) bool {
+	return d != nil && d.Total > 0 && d.Used <= d.Total && d.Available <= d.Total-d.Used && now.Sub(d.MeasuredAt) <= ramReportMaxAge && d.MeasuredAt.Sub(now) <= ramReportMaxAge
+}
+
+// The Hub runs member VMs and CI in separate homes. Keep the more
+// constrained sample together with its own size and timestamp.
+func (h HubRunner) disk(reported *ci.Disk, now time.Time) *ci.Disk {
+	if h.MemberDisk != nil {
+		if d := h.MemberDisk(); validDisk(d, now) && (!validDisk(reported, now) || d.Available < reported.Available) {
+			return d
+		}
+	}
+	return reported
+}
+
+// A missing sample neither starts a pause nor proves recovery.
+func diskPaused(previous bool, m *ci.Machine, now time.Time) bool {
+	if m == nil || !validDisk(m.Disk, now) {
+		return previous
+	}
+	return m.Disk.Available < 64<<30 || previous && m.Disk.Available < 80<<30
+}
+
 // ReportRunner records report of runner name (shown as displayName) and
-// returns when it was seen.
-func (a *App) ReportRunner(name, displayName string, report ci.RunnerReport) time.Time {
+// returns when it was seen and whether disk space blocks new work.
+func (a *App) ReportRunner(name, displayName string, report ci.RunnerReport) (time.Time, bool) {
 	if strings.TrimSpace(displayName) == "" {
 		displayName = name
 	}
@@ -705,6 +734,11 @@ func (a *App) ReportRunner(name, displayName string, report ci.RunnerReport) tim
 	s.mu.Lock()
 	seen, lastSeenAt, key := time.Now(), now(), fold(name)
 	previous := s.runners[key]
+	if key == HubRunnerName && report.Machine != nil {
+		m := *report.Machine
+		m.Disk = s.hub.disk(m.Disk, seen)
+		report.Machine = &m
+	}
 	log := s.log
 	// Account for a timeout that happened between sweeps before replacing
 	// the report.
@@ -725,12 +759,20 @@ func (a *App) ReportRunner(name, displayName string, report ci.RunnerReport) tim
 	if previous != nil && !previous.disconnected && previous.report.Version == report.Version {
 		connected = previous.connected
 	}
-	s.runners[key] = &runnerSeen{name: name, displayName: displayName, lastSeenAt: lastSeenAt, report: report, seen: seen, connected: connected}
+	paused := previous != nil && previous.diskPaused
+	if key == HubRunnerName {
+		paused = s.hubPaused
+	}
+	paused = diskPaused(paused, report.Machine, seen)
+	if key == HubRunnerName {
+		s.hubPaused = paused
+	}
+	s.runners[key] = &runnerSeen{diskPaused: paused, name: name, displayName: displayName, lastSeenAt: lastSeenAt, report: report, seen: seen, connected: connected}
 	s.mu.Unlock()
 	if capabilityChanged && s.hasDisabledReport() {
 		s.notifySweep()
 	}
-	return seen
+	return seen, paused
 }
 
 type capability struct {
@@ -785,6 +827,8 @@ type RunnerQueueSummary struct {
 
 // RunnerRow is one runner member as the diagnostics show it.
 type RunnerRow struct {
+	DiskPaused           bool                 `json:"disk_paused,omitzero"`
+	DiskWait             []string             `json:"disk_wait,omitempty"`
 	Name                 string               `json:"name"`
 	CIState              string               `json:"ci_state"`
 	MemberRunsEnabled    bool                 `json:"member_runs_enabled"`
@@ -815,11 +859,54 @@ func (a *App) CIDiagnostics() any {
 	return view
 }
 
+// diskWaits attributes a queued job to disk only when every otherwise
+// eligible online runner for its image and allocation is paused.
+func (a *App) diskWaits(r *store.Reader, reports map[string]runnerSeen) (map[string][]string, error) {
+	runners, err := a.capableReports(r, sortedReports(reports))
+	if err != nil {
+		return nil, err
+	}
+	jobs, err := ScheduledJobs(r, false)
+	if err != nil {
+		return nil, err
+	}
+	waits := map[string][]string{}
+jobsLoop:
+	for _, job := range jobs {
+		at := &job.Attempt
+		var paused []string
+		for _, v := range runners {
+			if !v.report.Accept || !v.online(a.ci.absent()) || !a.ci.settings.CIEnabled(v.name) {
+				continue
+			}
+			limits, _ := a.ci.settings.RunnerLimits(v.name)
+			fits, err := FitsRunner(r, at, v.name, v.report.Images, limits, v.report.Machine)
+			if err != nil {
+				return nil, err
+			}
+			if !fits {
+				continue
+			}
+			if !v.diskPaused {
+				continue jobsLoop
+			}
+			paused = append(paused, fold(v.name))
+		}
+		for _, name := range paused {
+			if !slices.Contains(waits[name], at.RepoPath) {
+				waits[name] = append(waits[name], at.RepoPath)
+			}
+		}
+	}
+	return waits, nil
+}
+
 // RunnerDiagnostics are the runners and the queue; with requiredImages, each
 // runner says which of them it lacks.
 func (a *App) RunnerDiagnostics(requiredImages []string) (*RunnerDiagnostics, error) {
 	reports := a.ci.reports()
 	type state struct {
+		diskWait                    map[string][]string
 		members                     []Member
 		running                     map[string][]RunningJob
 		queued, inProgress, waiting int
@@ -847,6 +934,14 @@ func (a *App) RunnerDiagnostics(requiredImages []string) (*RunnerDiagnostics, er
 			return nil, err
 		}
 		s.queued, s.inProgress, s.waiting, err = Counts(r)
+		if err == nil && s.queued > 0 {
+			for _, v := range reports {
+				if v.diskPaused {
+					s.diskWait, err = a.diskWaits(r, reports)
+					break
+				}
+			}
+		}
 		return s, err
 	})
 	if err != nil {
@@ -906,6 +1001,8 @@ func (a *App) RunnerDiagnostics(requiredImages []string) (*RunnerDiagnostics, er
 			row.CIState = "draining"
 		}
 		if ok {
+			row.DiskPaused = seen.diskPaused
+			row.DiskWait = s.diskWait[key]
 			row.Connection = "offline"
 			if seen.online(absent) {
 				row.Connection = "online"

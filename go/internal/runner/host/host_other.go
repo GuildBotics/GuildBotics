@@ -2,6 +2,10 @@
 
 package host
 
+import "guildbotics/go/internal/runner/ci"
+
+func sampleDisk(string) *ci.Disk { return nil }
+
 func memoryMiB() (memory, bool) { return memory{}, false }
 
 func logicalCPUs() (uint64, bool) { return 0, false }

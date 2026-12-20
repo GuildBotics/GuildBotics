@@ -16,6 +16,20 @@ type memory struct {
 	commit           *uint64
 }
 
+// SampleDisk returns the most constrained VM filesystem.
+func SampleDisk(homes ...string) *ci.Disk {
+	var disk *ci.Disk
+	for _, home := range homes {
+		if home == "" {
+			continue
+		}
+		if d := sampleDisk(home); d != nil && (disk == nil || d.Available < disk.Available) {
+			disk = d
+		}
+	}
+	return disk
+}
+
 // SampleMachine is the machine's logical CPUs and memory, or nil when they
 // cannot be read. startedAttempts, called only when the host reports commit
 // memory, lists the attempts whose microVMs that sample already includes;

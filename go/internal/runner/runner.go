@@ -45,8 +45,9 @@ const DefaultIdleWait = 2 * time.Second
 
 // Runner claims attempts from the Hub and runs them with an executor.
 type Runner struct {
-	API     *API
-	WorkDir string
+	diskRoots []string
+	API       *API
+	WorkDir   string
 	// IdleWait is the delay between successful polls when no work was
 	// claimed.
 	IdleWait time.Duration
@@ -263,6 +264,9 @@ func (r *Runner) claim(ctx context.Context, e executor.Executor, accept bool, ma
 	}
 	if machine := e.Machine(); machine != nil {
 		sample := *machine
+		if len(r.diskRoots) > 0 {
+			sample.Disk = host.SampleDisk(r.diskRoots...)
+		}
 		if !accept {
 			sample.Commit = nil
 		}

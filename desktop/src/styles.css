@@ -1990,8 +1990,22 @@ pre {
     grid-template-columns: subgrid;
   }
 
+  .disk-warning-band {
+    color: var(--color-danger-text);
+    background: var(--color-warning-bg);
+    border: 1px solid var(--color-warning-border);
+    border-radius: var(--mantine-radius-sm);
+    padding: var(--mantine-spacing-xs);
+    overflow-wrap: anywhere;
+  }
+  .disk-warning-band svg {
+    vertical-align: middle;
+  }
+  .disk-warning-band a {
+    color: inherit;
+  }
   .machine-status-list {
-    grid-template-columns: minmax(132px, 0.9fr) minmax(210px, 1.2fr) minmax(136px, 1fr) minmax(
+    grid-template-columns: minmax(132px, 0.9fr) minmax(238px, 1.32fr) minmax(136px, 1fr) minmax(
         136px,
         1fr
       );
@@ -2015,6 +2029,9 @@ pre {
     min-height: 137px;
   }
 
+  .machine-status-row[data-target] {
+    background: var(--color-warning-bg);
+  }
   .machine-status-row > div {
     min-width: 0;
   }
@@ -2040,7 +2057,7 @@ pre {
   /* A bar, its figures and the over badge, in one line. */
   .machine-status-meter {
     display: grid;
-    grid-template-columns: 40px max-content max-content;
+    grid-template-columns: 40px repeat(3, max-content);
     align-items: center;
     column-gap: 6px;
     justify-content: start;

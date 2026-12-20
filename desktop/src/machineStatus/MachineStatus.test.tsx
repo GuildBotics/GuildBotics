@@ -1,6 +1,7 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
+import { diskTone } from "../repository/components/DiskWarnings";
 import type { CiRunner } from "../repository/api/types";
 import { fakeApi, json } from "../test/http";
 import { renderWithProviders } from "../test/render";
@@ -65,6 +66,26 @@ const capacity = (cpus: number, cpuLimit: number) => ({
 });
 
 describe("machine status", () => {
+  it("uses available bytes before rounding at each warning boundary", () => {
+    const g = 2 ** 30;
+    for (const [boundary, below, above] of [
+      [96, "danger", "warning"],
+      [128, "warning", undefined],
+    ] as const) {
+      for (const delta of [-1, 0, 1]) {
+        const available = boundary * g + delta;
+        expect(
+          diskTone({
+            total: 256 * g,
+            available,
+            used: 256 * g - available,
+            measured_at: "2026-12-18T05:00:00Z",
+          }),
+        ).toBe(delta < 0 ? below : above);
+      }
+    }
+  });
+
   it("shows each machine's roles, spec, running work and switches the runner's member runs", async () => {
     const hub = runner("hub-runner", {
       ci_state: "disabled",
@@ -76,12 +97,24 @@ describe("machine status", () => {
         memory_shortfall_mib: 2048,
       },
     });
+    hub.machine!.disk = {
+      total: 256 * 2 ** 30,
+      used: 168 * 2 ** 30,
+      available: 88 * 2 ** 30,
+      measured_at: hub.last_seen_at!,
+    };
     const remote = runner("runner-windows", {
       version: "older-build",
       version_matches: false,
       machine: { logical_cpus: 16, total_memory_mib: 65536, available_memory_mib: 38211 },
       running: [job("att_1", "test"), job("att_2", "desktop-quality"), job("att_3", "go-test")],
     });
+    remote.machine!.disk = {
+      total: 2048 * 2 ** 30,
+      used: 1898 * 2 ** 30,
+      available: 150 * 2 ** 30,
+      measured_at: remote.last_seen_at!,
+    };
     let current = [hub, remote];
     const { requests } = fakeApi({
       ["GET " + prefix + "/machines"]: json(200, {
@@ -128,7 +161,18 @@ describe("machine status", () => {
       "POST /api/v1/admin/ci/runners/hub-runner/capacity": json(200, capacity(2, 4)),
       "POST /api/v1/admin/ci/runners/runner-windows/capacity": json(200, capacity(18, 16)),
       "PUT /api/v1/admin/ci/runners/hub-runner/member-runs": () => {
-        current = [{ ...hub, member_runs_enabled: false }, remote];
+        current = [
+          { ...hub, member_runs_enabled: false },
+          {
+            ...remote,
+            disk_paused: true,
+            member_runs_enabled: false,
+            machine: {
+              ...remote.machine!,
+              disk: { ...remote.machine!.disk!, used: 1996 * 2 ** 30, available: 52 * 2 ** 30 },
+            },
+          },
+        ];
         return json(200, ci(current));
       },
       ["GET " + prefix + "/team"]: json(200, {
@@ -173,6 +217,20 @@ describe("machine status", () => {
     // The Hub's machine goes by its runner's display name.
     await within(linux).findByText("Linux 2");
     within(linux).getByText("Hub");
+    expect(
+      within(linux)
+        .getByRole("meter", { name: "Disk 66%" })
+        .parentElement!.classList.contains("member-status-usage-warning"),
+    ).toBe(true);
+    within(linux).getByText("88 GiB free");
+    within(linux).getByText("Warning");
+    expect(
+      within(windows)
+        .getByRole("meter", { name: "Disk 93%" })
+        .parentElement!.classList.contains("member-status-usage-warning"),
+    ).toBe(false);
+    within(windows).getByText("150 GiB free");
+    expect(within(windows).queryByText(/Warning|Caution/)).toBeNull();
     await within(linux).findByText("CPU 2 / 4");
     within(linux).getByText("Off · up to 3");
     within(linux).getByRole("img", { name: /Aiko/ });
@@ -209,6 +267,14 @@ describe("machine status", () => {
     await userEvent.click(within(linux).getByRole("switch", { name: "Member runs on Linux 2" }));
     // Aiko's run placed there still finishes.
     await within(linux).findByText("Draining · 1 / 1");
+    const cells = within(windows).getAllByRole("cell");
+    const ciCell = within(cells[2]);
+    ciCell.getByText("Low disk space, new runs paused");
+    ciCell.getByText("3 / 3 running");
+    ciCell.getByRole("link", { name: "acme/demo test dce0600" });
+    ciCell.getByText("2 more");
+    within(cells[3]).getByText("Off · up to 1");
+    expect(within(cells[3]).queryByText("Low disk space, new runs paused")).toBeNull();
     expect(requests.find((r) => r.method === "PUT")?.body).toEqual({ enabled: false });
   });
 });

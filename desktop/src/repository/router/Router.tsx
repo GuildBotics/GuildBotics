@@ -27,9 +27,9 @@ function reveal(element: HTMLElement) {
 }
 
 /** Scroll when an asynchronously loaded post appears, or its fragment is visited again. */
-export function useFragmentTarget(id: string) {
+export function useFragmentTarget<T extends HTMLElement = HTMLElement>(id: string) {
   const { key, hash } = useLocation();
-  const ref = useRef<HTMLElement>(null);
+  const ref = useRef<T>(null);
   const active = fragmentId(hash) === id;
   useEffect(() => {
     const element = ref.current;

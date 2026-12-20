@@ -1,3 +1,4 @@
+import { DiskWarnings, diskTone } from "./DiskWarnings";
 import { Button, Stack, Text } from "@mantine/core";
 import { AlertBand } from "../../ui/AlertBand";
 import { useWorkspacePath } from "../../ui/workspaceLinks";
@@ -72,9 +73,13 @@ export function RepositoryAlertBands({ hubOperating }: { hubOperating: boolean }
     });
   }
   const shown = warnings.filter((w) => !dismissed.has(w.id));
-  if (shown.length === 0) return null;
+  const disks = (runner?.runners ?? []).filter(
+    (r) => r.disk_paused || (r.machine?.disk && diskTone(r.machine.disk) === "danger"),
+  );
+  if (shown.length === 0 && disks.length === 0) return null;
   return (
     <Stack gap="xs" role="region" aria-label={t("alert.region")}>
+      <DiskWarnings runners={disks} />
       {shown.map((w) => (
         <AlertBand
           key={w.id}
