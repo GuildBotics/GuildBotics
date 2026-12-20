@@ -11,9 +11,62 @@ function Get-PreviousActionId($encoded) {
 function New-RunnerAction($number) {
     New-ScheduledTaskAction -Execute $supervisor -Argument ($number.ToString() + ' "' + $root + '"')
 }
-$trigger = New-ScheduledTaskTrigger -AtLogOn -User $sid
-$trigger.Delay = 'PT10S'
-$trigger.Repetition = (New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Minutes 1)).Repetition
+# Register disabled with an explicit descriptor in the same scheduler call.
+# A later ACL change alone would leave the old owner a window to edit the task.
+function Register-ProtectedRunner {
+    $service = New-Object -ComObject 'Schedule.Service'
+    $service.Connect()
+    $folder = $service.GetFolder('\')
+    $definition = $service.NewTask(0)
+    $definition.Principal.UserId = $sid
+    $definition.Principal.LogonType = 3 # Interactive token
+    $definition.Principal.RunLevel = 1 # Highest
+    $action = $definition.Actions.Create(0) # Exec
+    $action.Path = $supervisor
+    $action.Arguments = $port.ToString() + ' "' + $root + '"'
+    $logon = $definition.Triggers.Create(9) # Logon
+    $logon.UserId = $sid
+    $logon.Delay = 'PT10S'
+    $logon.Repetition.Interval = 'PT1M'
+    $settings = $definition.Settings
+    $settings.Enabled = $false
+    $settings.ExecutionTimeLimit = 'PT0S'
+    $settings.RestartInterval = 'PT1M'
+    $settings.RestartCount = 999
+    $settings.MultipleInstances = 2 # IgnoreNew
+    $settings.DisallowStartIfOnBatteries = $false
+    $settings.StopIfGoingOnBatteries = $false
+    $settings.StartWhenAvailable = $true
+
+    $sddl = "O:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FR;;;$sid)"
+    # Lock the disabled legacy task before updating it. An update can retain
+    # the previous descriptor. Never let an update turn into a create or vice versa.
+    $operation = 2 # Create
+    if ($existing) {
+        $old = $folder.GetTask($name)
+        if ($old.Enabled) { throw [InvalidOperationException]::new() }
+        $old.SetSecurityDescriptor($sddl, 16) # Do not add a principal ACE.
+        if ($old.GetSecurityDescriptor(5) -cne $sddl) { throw [UnauthorizedAccessException]::new() }
+        $operation = 4 # Update
+    }
+    $flags = $operation -bor 8 -bor 16 # Disable, do not add a principal ACE.
+    $folder.RegisterTaskDefinition($name, $definition, $flags, $sid, $null, 3, $sddl) | Out-Null
+    $task = $folder.GetTask($name)
+    if ($task.Enabled) {
+        $task.Enabled = $false
+        throw [InvalidOperationException]::new()
+    }
+    if ($task.GetSecurityDescriptor(5) -cne $sddl) { # Owner and DACL
+        throw [UnauthorizedAccessException]::new()
+    }
+    return $task
+}
+$protected = $mode -in @('protected', 'preflight')
+if (-not $protected) {
+    $trigger = New-ScheduledTaskTrigger -AtLogOn -User $sid
+    $trigger.Delay = 'PT10S'
+    $trigger.Repetition = (New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Minutes 1)).Repetition
+}
 if ($mode -eq 'refresh') {
     # Keep the active instance, disabled state and principal. Never create a
     # role or point another installation's task at this copy of the client.
@@ -63,22 +116,25 @@ function Get-RunnerProcess($process) {
     finally { if (-not $handles.ContainsKey($key)) { $target.Dispose() } }
 }
 try {
-$existing = Get-ScheduledTask -TaskPath '\' -TaskName $name -ErrorAction SilentlyContinue
-$protected = $mode -eq 'protected' -or $mode -eq 'preflight'
 if ($protected) {
+    # A failed query must not be mistaken for first-time installation.
+    $existing = Get-ScheduledTask -TaskPath '\' | Where-Object TaskName -eq $name
     # Never drain user-controlled PIDs or adopt the old task's arguments with elevation.
-    if (-not $existing -or $existing.State -ne 'Disabled' -or $existing.Actions.Count -ne 1 -or
-        [IO.Path]::GetFileName($existing.Actions[0].Execute) -ne 'guildbotics-runner.exe') {
+    if ($existing -and ($existing.State -ne 'Disabled' -or $existing.Actions.Count -ne 1 -or
+        [IO.Path]::GetFileName($existing.Actions[0].Execute) -ne 'guildbotics-runner.exe')) {
         throw [InvalidOperationException]::new()
     }
     # Disabling a trigger does not terminate an already running instance.
     $pattern = '^("[^"]+"|\S+)\s+' + $port + '\s+'
     foreach ($process in (Get-CimInstance Win32_Process -Filter "Name = 'guildbotics-runner.exe'")) {
-        if ($process.ExecutablePath -eq $existing.Actions[0].Execute -and $process.CommandLine -match $pattern) {
+        if (($process.ExecutablePath -eq $supervisor -or ($existing -and $process.ExecutablePath -eq $existing.Actions[0].Execute)) -and
+            $process.CommandLine -match $pattern) {
             throw [InvalidOperationException]::new()
         }
     }
     if ($mode -eq 'preflight') { return }
+} else {
+    $existing = Get-ScheduledTask -TaskPath '\' -TaskName $name -ErrorAction SilentlyContinue
 }
 $saved = @()
 if (-not $protected -and (Test-Path -LiteralPath $retry)) { $saved = [IO.File]::ReadAllLines($retry) }
@@ -173,11 +229,20 @@ if ($mode -eq 'remove') {
     if ($existing) { Unregister-ScheduledTask -TaskName $name -Confirm:$false }
     return
 }
-$action = New-RunnerAction $port
-$level = if ($protected) { 'Highest' } else { 'Limited' }
-$principal = New-ScheduledTaskPrincipal -UserId $sid -LogonType Interactive -RunLevel $level
-$settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable
-Register-ScheduledTask -TaskName $name -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null
+if ($protected) {
+    $task = Register-ProtectedRunner
+} else {
+    $action = New-RunnerAction $port
+    $principal = New-ScheduledTaskPrincipal -UserId $sid -LogonType Interactive -RunLevel Limited
+    $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable
+    Register-ScheduledTask -TaskName $name -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null
+}
 $stop = Join-Path $root ('runner\stopped-' + $port)
 if (Test-Path -LiteralPath $stop) { Remove-Item -LiteralPath $stop }
-Start-ScheduledTask -TaskName $name
+try {
+    if ($protected) { $task.Enabled = $true }
+    Start-ScheduledTask -TaskName $name
+} catch {
+    if ($protected) { $task.Enabled = $false }
+    throw
+}

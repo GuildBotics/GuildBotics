@@ -22,6 +22,7 @@ ja:
   signing_team: "Team ID のある署名用 ID が必要です。更新時は参加時と同じ Team ID を使ってください。"
   update_hash_mismatch: "クライアントの sha256 が一致しません。"
   update_skills_failed: "クライアントの導入に失敗しました。コマンドを実行する前に guildbotics install を再試行してください。"
+  windows_protected_task_failed: "Windows CI のタスクを設定できませんでした。ランナーのタスクを無効にして停止し、管理者権限で所有者とアクセス許可を確認してから、hub-operations の手順で windows-setup を再実行してください。"
   windows_task_failed: "Windows のタスクの設定に失敗しました"
   runner_service_failed: "ランナーの常駐登録に失敗しました。hub-forward.sh join を再実行してください。"
   machine_joined: "このマシンが次の役割で参加しました: %{roles}"

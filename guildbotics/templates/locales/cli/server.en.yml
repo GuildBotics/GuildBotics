@@ -22,6 +22,7 @@ en:
   signing_team: "The signing identity must have a Team ID. Updates require the same Team ID used at enrollment."
   update_hash_mismatch: "Client sha256 mismatch."
   update_skills_failed: "Client installation failed. Retry guildbotics install before running the command."
+  windows_protected_task_failed: "Could not configure the Windows CI task. Disable and stop the runner task, check its owner and permissions as an administrator, then retry windows-setup following hub-operations."
   windows_task_failed: "Could not configure the Windows scheduled tasks"
   runner_service_failed: "Runner service registration failed. Run hub-forward.sh join again."
   machine_joined: "This machine joined with the roles: %{roles}."

@@ -100,12 +100,23 @@ function Register-ScheduledTask {
     param($TaskName, $Action, $Trigger, $Principal, $Settings, [switch]$Force)
     $global:registered = [pscustomobject]$PSBoundParameters
 }
-function Start-ScheduledTask { param($TaskName) Assert ($TaskName -eq $global:registered.TaskName) }
+function Start-ScheduledTask {
+    param($TaskName)
+    Assert ($TaskName -eq $registrationName)
+    if ($global:protecting) {
+        Assert ($global:checked -and $global:task.Enabled)
+        Assert ($global:task.Sddl -ceq $expected)
+        if ($global:fault -eq 'start') { throw 'start denied' }
+    }
+    $global:starts++
+}
+$registrationName = 'guildbotics-runner-' + $global:sid + '-7878'
+$global:starts = 0
 
 $global:existing = $null
 & $env:RUNNER_TEST_INSTALLER
 $registration = $global:registered
-Assert ($registration.TaskName -eq ('guildbotics-runner-' + $global:sid + '-7878'))
+Assert ($registration.TaskName -eq $registrationName)
 Assert ($registration.Action.Execute -eq $env:RUNNER_TEST_STUB)
 Assert ($registration.Action.Argument -eq ('7878 "' + $env:RUNNER_TEST_ROOT + '"'))
 Assert ($registration.Trigger.Delay -eq 'PT10S')
@@ -120,7 +131,7 @@ Assert ($registration.Settings.MultipleInstances -eq 'IgnoreNew')
 Assert ($registration.Settings.ExecutionTimeLimit.TotalSeconds -eq 0)
 
 # Elevation is a separate opt-in, only after an operator disabled the task.
-$global:existing = [pscustomobject]@{ State='Running'; Actions=@($registration.Action) }
+$global:existing = [pscustomobject]@{ TaskName=$registrationName; State='Running'; Actions=@($registration.Action) }
 $refused = $false
 try { & $env:RUNNER_TEST_PREFLIGHT } catch { $refused = $true }
 Assert $refused
@@ -131,10 +142,101 @@ try { & $env:RUNNER_TEST_PREFLIGHT } catch { $refused = $true }
 Assert $refused
 $global:processes = @()
 $global:spawned = $false
-& $env:RUNNER_TEST_PREFLIGHT
-& $env:RUNNER_TEST_PROTECTED
-Assert ($global:registered.Principal.RunLevel -eq 'Highest' -and $global:registered.Principal.LogonType -eq 'Interactive')
-Assert ($global:registered.Action.Execute -eq $env:RUNNER_TEST_STUB -and $global:stops -eq 0)
+
+# Only the protected installer uses the Task Scheduler COM interface.
+$global:protecting = $true
+$expected = "O:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FR;;;$global:sid)"
+$legacyAcl = "O:$($global:sid)D:P(A;;FA;;;$global:sid)"
+function New-TestTask($acl) {
+    $task = [pscustomobject]@{Enabled=$false; Sddl=$acl}
+    $task | Add-Member ScriptMethod SetSecurityDescriptor {
+        param($descriptor, $flags)
+        Assert (-not $this.Enabled -and $flags -eq 16)
+        if ($global:fault -eq 'write') { throw 'access denied' }
+        $this.Sddl = $descriptor
+        if ($global:fault -eq 'owner') { $this.Sddl = $descriptor.Replace('O:BA', "O:$global:sid") }
+    }
+    $task | Add-Member ScriptMethod GetSecurityDescriptor {
+        param($sections)
+        Assert (-not $this.Enabled -and $sections -eq 5)
+        $global:checked = $true
+        if ($global:fault -eq 'read') { throw 'access denied' }
+        $this.Sddl
+    }
+    $task
+}
+function New-Object {
+    param($ComObject)
+    Assert ($ComObject -eq 'Schedule.Service')
+    $service = [pscustomobject]@{}
+    $service | Add-Member ScriptMethod Connect { }
+    $service | Add-Member ScriptMethod GetFolder { param($path) Assert ($path -eq '\'); $this }
+    $service | Add-Member ScriptMethod NewTask {
+        $actions = [pscustomobject]@{}
+        $actions | Add-Member ScriptMethod Create {
+            param($kind)
+            Assert ($kind -eq 0)
+            $global:action = [pscustomobject]@{Path=''; Arguments=''}
+            $global:action
+        }
+        $triggers = [pscustomobject]@{}
+        $triggers | Add-Member ScriptMethod Create {
+            param($kind)
+            Assert ($kind -eq 9)
+            $global:logon = [pscustomobject]@{UserId=''; Delay=''; Repetition=[pscustomobject]@{Interval=''}}
+            $global:logon
+        }
+        [pscustomobject]@{
+            Principal=[pscustomobject]@{UserId='';LogonType=0;RunLevel=0}
+            Settings=[pscustomobject]@{Enabled=$true;ExecutionTimeLimit='';RestartInterval='';RestartCount=0;MultipleInstances=0
+                DisallowStartIfOnBatteries=$true;StopIfGoingOnBatteries=$true;StartWhenAvailable=$false}
+            Actions=$actions; Triggers=$triggers
+        }
+    }
+    $service | Add-Member ScriptMethod RegisterTaskDefinition {
+        param($name, $definition, $flags, $user, $password, $logonType, $acl)
+        Assert ($name -eq $registrationName -and $user -eq $global:sid -and -not $password -and $logonType -eq 3)
+        Assert ($definition.Principal.RunLevel -eq 1 -and $definition.Principal.UserId -eq $user)
+        Assert ($global:action.Path -eq $env:RUNNER_TEST_STUB -and $global:action.Arguments -eq $registration.Action.Argument)
+        Assert ($global:logon.UserId -eq $user -and $global:logon.Delay -eq 'PT10S' -and $global:logon.Repetition.Interval -eq 'PT1M')
+        Assert ($definition.Settings.MultipleInstances -eq 2 -and $definition.Settings.StartWhenAvailable)
+        Assert ($definition.Settings.RestartCount -eq 999 -and $definition.Settings.RestartInterval -eq 'PT1M')
+        Assert (-not $definition.Settings.Enabled -and ($flags -band 24) -eq 24 -and $acl -ceq $expected)
+        Assert (($flags -band 6) -eq $(if ($global:existing) { 4 } else { 2 }))
+        if ($global:existing) {
+            Assert ($global:task.Sddl -ceq $expected -and $global:checked)
+        } else {
+            $global:task = New-TestTask $acl
+        }
+        $global:checked = $false
+        $global:task.Enabled = $global:fault -eq 'enabled'
+        if ($global:fault -eq 'grant') { $global:task.Sddl += '(A;;FA;;;BU)' }
+        $global:task
+    }
+    $service | Add-Member ScriptMethod GetTask { param($name) Assert ($name -eq $registrationName); $global:task }
+    $service
+}
+foreach ($prior in @('Limited','Highest','missing')) {
+    $global:task = if ($prior -ne 'missing') { New-TestTask $legacyAcl }
+    $global:existing = if ($prior -ne 'missing') {
+        [pscustomobject]@{TaskName=$registrationName;State='Disabled';Actions=@($registration.Action)
+            Principal=[pscustomobject]@{RunLevel=$prior}}
+    }
+    $before = $global:starts
+    $global:checked = $false
+    & $env:RUNNER_TEST_PREFLIGHT
+    & $env:RUNNER_TEST_PROTECTED
+    Assert ($global:starts -eq ($before + 1) -and $global:stops -eq 0)
+}
+foreach ($global:fault in @('write','read','owner','grant','enabled','start')) {
+    $global:existing = [pscustomobject]@{TaskName=$registrationName;State='Disabled';Actions=@($registration.Action)}
+    $global:task = New-TestTask $legacyAcl
+    $before = $global:starts
+    $refused = $false
+    try { & $env:RUNNER_TEST_PROTECTED } catch { $refused = $true }
+    Assert ($refused -and $global:starts -eq $before -and $null -ne $global:task -and -not $global:task.Enabled)
+}
+$global:protecting = $false
 $global:existing = $null
 $global:registered = $registration
 
