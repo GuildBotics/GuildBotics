@@ -544,11 +544,11 @@ function MemberRunsCell({
 }
 
 function DiskPause() {
-  const t = useT();
+  const repoT = useT();
   return (
     <Group gap={4} wrap="nowrap" c="var(--color-danger-text)">
       <TriangleAlert size={14} aria-hidden="true" />
-      <Text size="xs">{t("machineStatus.diskPaused")}</Text>
+      <Text size="xs">{repoT("machineStatus.diskPaused")}</Text>
     </Group>
   );
 }
