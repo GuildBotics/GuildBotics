@@ -21,13 +21,21 @@ export const resources = {
           "If judgment fails, the response agent decides. No other judgment engine is selected automatically.",
       },
       app: {
+        groups: {
+          status: "Status",
+          development: "Development",
+          operations: "Operations",
+          basic: "Basics",
+          agents: "Agents",
+          environment: "Runtime",
+        },
         nav: {
-          members: "Member status",
-          machines: "Machine status",
+          members: "Members",
+          machines: "Machines",
           timeline: "Timeline",
-          service: "Service",
-          commands: "Edit Command",
-          diagnostics: "Diagnostics",
+          service: "Automation",
+          commands: "Commands",
+          diagnostics: "Logs",
           setup: "Settings",
         },
         navStatus: {
@@ -36,11 +44,6 @@ export const resources = {
             running: "Service is running",
             stopping: "Service is stopping",
             stopped: "Service is stopped",
-          },
-          commands: {
-            running: "Command is running",
-            stopping: "Command is stopping",
-            stopped: "No command is running",
           },
         },
         language: {
@@ -223,7 +226,7 @@ export const resources = {
         },
       },
       memberStatus: {
-        title: "Member status",
+        title: "Members",
         member: "Member",
         running: "Running now",
         stop: "Pause",
@@ -309,7 +312,8 @@ export const resources = {
         },
       },
       diagnostics: {
-        title: "Diagnostics",
+        title: "Logs",
+        settings: "Log settings",
         saved: "Settings saved",
         units: {
           milliseconds: "{{value}}ms",
@@ -344,8 +348,7 @@ export const resources = {
         },
         tabs: {
           executions: "Executions",
-          memory: "Memory",
-          settings: "Settings",
+          memory: "Note activity",
         },
         logLevels: {
           trace: "Trace",
@@ -357,14 +360,16 @@ export const resources = {
           critical: "Critical",
         },
         runtimeDebug: {
-          title: "Runtime debug",
+          enabled: "Debug enabled",
+          title: "Runtime debug (this machine)",
           status: "Log level: {{logLevel}} · Agno debugging: {{agnoDebug}}",
           on: "On",
           off: "Off",
         },
         transcripts: {
           title: "Session transcripts",
-          description: "Control transcript detail and retention, and review storage usage.",
+          description:
+            "Control transcript detail and retention for this workspace, and review storage usage.",
           save: "Save transcript settings",
           detail: "Detail",
           standard: "Standard (recommended)",
@@ -377,7 +382,7 @@ export const resources = {
           sessionsTotal: "All sessions",
           indexSize: "Execution index",
           indexUsage: "{{current}} (rebuild threshold: {{threshold}})",
-          memorySize: "Memory audit",
+          memorySize: "Note activity",
           memoryUsage: "{{current}} / {{maximum}}",
         },
         executions: {
@@ -590,7 +595,7 @@ export const resources = {
           },
         },
         memory: {
-          history: "Memory activity",
+          history: "Note activity",
           entry: "Memory event",
           description: "Review memory activity and inspect the affected documents.",
           person: "Person",
@@ -1354,7 +1359,7 @@ export const resources = {
         forceStop: "Force stop",
       },
       commands: {
-        title: "Edit Command",
+        title: "Commands",
         newFile: "New command",
         deleteFile: "Delete",
         deleteConfirmTitle: "Delete this command?",
@@ -1529,13 +1534,21 @@ export const resources = {
           "判定に失敗した場合は、対応エージェントに判断を委ねます。別の判断エンジンへ自動で切り替えません。",
       },
       app: {
+        groups: {
+          status: "稼働状況",
+          development: "開発",
+          operations: "運用",
+          basic: "基本設定",
+          agents: "エージェント",
+          environment: "実行環境",
+        },
         nav: {
-          members: "メンバー状況",
-          machines: "マシン状況",
+          members: "メンバー",
+          machines: "マシン",
           timeline: "タイムライン",
-          service: "サービス実行",
-          commands: "コマンド編集",
-          diagnostics: "診断",
+          service: "自動実行",
+          commands: "コマンド",
+          diagnostics: "ログ",
           setup: "設定",
         },
         navStatus: {
@@ -1544,11 +1557,6 @@ export const resources = {
             running: "サービス実行中",
             stopping: "サービス停止中",
             stopped: "サービス停止状態",
-          },
-          commands: {
-            running: "コマンド実行中",
-            stopping: "コマンド停止中",
-            stopped: "コマンド停止状態",
           },
         },
         language: {
@@ -1730,7 +1738,7 @@ export const resources = {
         },
       },
       memberStatus: {
-        title: "メンバー状況",
+        title: "メンバー",
         member: "メンバー",
         running: "いま実行中",
         stop: "一時停止",
@@ -2347,7 +2355,8 @@ export const resources = {
         },
       },
       diagnostics: {
-        title: "診断",
+        title: "ログ",
+        settings: "ログ設定",
         saved: "設定を保存しました",
         units: {
           milliseconds: "{{value}} ミリ秒",
@@ -2382,8 +2391,7 @@ export const resources = {
         },
         tabs: {
           executions: "実行履歴",
-          memory: "メモリ",
-          settings: "設定",
+          memory: "メモの操作履歴",
         },
         logLevels: {
           trace: "トレース",
@@ -2395,14 +2403,16 @@ export const resources = {
           critical: "重大",
         },
         runtimeDebug: {
-          title: "ランタイムデバッグ",
+          enabled: "デバッグ有効",
+          title: "ランタイムデバッグ（この端末）",
           status: "ログレベル {{logLevel}}・Agno のデバッグ {{agnoDebug}}",
           on: "有効",
           off: "無効",
         },
         transcripts: {
           title: "セッショントランスクリプト",
-          description: "記録の詳細度・保持日数と、保存領域の使用量を管理します。",
+          description:
+            "ワークスペース共通の記録の詳細度・保持日数と、保存領域の使用量を管理します。",
           save: "記録設定を保存",
           detail: "詳細度",
           standard: "標準（推奨）",
@@ -2415,7 +2425,7 @@ export const resources = {
           sessionsTotal: "全セッション",
           indexSize: "実行インデックス",
           indexUsage: "{{current}}（再構成基準: {{threshold}}）",
-          memorySize: "メモリ監査",
+          memorySize: "メモの操作履歴",
           memoryUsage: "{{current}} / {{maximum}}",
         },
         executions: {
@@ -2425,7 +2435,7 @@ export const resources = {
           ticket: "チケット",
           pullRequest: "プルリクエスト",
           description:
-            "実行単位（手動コマンド / 巡回サイクル / チャット受信 / 診断）を選ぶと、入出力・イベント・ログ・メモリ操作を1つのタイムラインで追えます。",
+            "実行単位（手動コマンド / 巡回サイクル / チャット受信 / 診断）を選ぶと、入出力・イベント・ログ・メモ操作を1つのタイムラインで追えます。",
           person: "メンバー",
           allPeople: "すべてのメンバー",
           effortLevels: {
@@ -2524,7 +2534,7 @@ export const resources = {
             all: "すべて",
             error: "エラー",
             ai: "AI",
-            memory: "メモリ",
+            memory: "メモ",
             event: "イベント",
             log: "ログ",
           },
@@ -2629,24 +2639,24 @@ export const resources = {
           },
         },
         memory: {
-          history: "メモリの操作履歴",
-          entry: "メモリ操作",
-          description: "メモリの操作履歴から、対象文書の詳細を確認できます。",
+          history: "メモの操作履歴",
+          entry: "メモ操作",
+          description: "メモの操作履歴から、対象文書の詳細を確認できます。",
           person: "メンバー",
           allPeople: "すべてのメンバー",
           action: "操作",
           allActions: "すべての操作",
-          search: "メモリ操作を検索",
+          search: "メモ操作を検索",
           searchPlaceholder: "タイトル / 要約 / 文書 ID / パス…",
-          searchClear: "メモリ操作の検索をクリア",
+          searchClear: "メモ操作の検索をクリア",
           displayedValue: "最新 {{count}} 件（上限 {{limit}} 件）",
-          empty: "メモリ操作はまだ記録されていません。",
+          empty: "メモ操作はまだ記録されていません。",
           bodyPreview: "現在の本文のプレビュー",
           rawSource: "元データ",
           sourceChannel: "チャットチャンネル",
           sourceThread: "チャットスレッド",
           repeatedSource: "{{reference}}（{{number}}）",
-          scopes: { personal: "個人", team: "チーム", memory: "メモリ" },
+          scopes: { personal: "個人", team: "チーム", memory: "メモ" },
           kinds: { note: "ノート", policy: "方針" },
           actions: {
             record: "記録",
@@ -2866,7 +2876,7 @@ export const resources = {
         forceStop: "強制停止",
       },
       commands: {
-        title: "コマンド編集",
+        title: "コマンド",
         newFile: "新規作成",
         deleteFile: "削除",
         deleteConfirmTitle: "このコマンドを削除しますか?",

@@ -210,7 +210,7 @@ describe("machine status", () => {
     });
     renderWithProviders(<MachineStatusPage workspace="acme" />, { router: "memory" });
 
-    const table = await screen.findByRole("table", { name: "Machine status" });
+    const table = await screen.findByRole("table", { name: "Machines" });
     await waitFor(() => expect(within(table).getAllByRole("row")).toHaveLength(6));
     const [, linux, windows, laptop, restored, newBox] = within(table).getAllByRole("row");
 

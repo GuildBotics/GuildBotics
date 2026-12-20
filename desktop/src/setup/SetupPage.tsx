@@ -1,6 +1,6 @@
 import { createPortal } from "react-dom";
 import { usePageTitle } from "../usePageTitle";
-import { useSidebarCompact } from "../ui/AppShell";
+import { GuardedNavLink } from "../GuardedNavLink";
 import { SettingToggle } from "../repository/views/settings/SettingToggle";
 import { href as repositoryHref, type Route } from "../repository/router/routes";
 import { useT } from "../repository/i18n";
@@ -74,6 +74,8 @@ import {
   Check,
   CheckCircle2,
   CircleAlert,
+  Terminal,
+  ListChecks,
   ClipboardCheck,
   Copy,
   Cpu,
@@ -943,6 +945,32 @@ function isWorkspaceSwitchBlocked(error: unknown): boolean {
  * sections exist is decided in one place rather than drawn here and filtered
  * where the section is rendered.
  */
+export function SettingsNav({
+  active,
+  workspace,
+  hosted,
+  configured,
+}: {
+  active: "commands" | "logs";
+  workspace: string | null;
+  hosted: boolean;
+  configured: boolean;
+}) {
+  const repositoriesAvailable = hosted && Boolean(workspace);
+  const { owner } = useRepositorySettings(null, workspace, repositoriesAvailable);
+  const items = useSetupSections({
+    active,
+    workspace,
+    repositoriesAvailable,
+    owner,
+    sections:
+      configured || (repositoriesAvailable && owner)
+        ? CORE_SETUP_SECTIONS_CONFIGURED
+        : CORE_SETUP_SECTIONS_INITIAL,
+  });
+  return <SetupSectionNav items={items} />;
+}
+
 function useSetupSections({
   active,
   sections,
@@ -952,7 +980,7 @@ function useSetupSections({
   owner,
   workspace,
 }: {
-  active: CoreSection | null;
+  active: CoreSection | "commands" | "logs" | null;
   sections: readonly CoreSection[];
   initialStatus?: SetupStatus;
   repositoriesAvailable: boolean;
@@ -982,42 +1010,71 @@ function useSetupSections({
     ready: undefined,
     icon,
   });
-  const items = [
-    core("project", Folder),
-    repo("repositories", repoT("settings.repositories"), FolderGit2),
-    core("intelligence", BrainCircuit),
-    core("environment", Cpu),
-    core("integrations", Plug),
-    core("members", Users),
-    repo("machines", repoT("machines.title"), Network),
-    repo("notifications", repoT("settings.notifications"), Bell),
-    core("verification", ClipboardCheck),
-  ];
-  return items.filter((item) => item.visible);
+  const extra = (section: "commands" | "logs", label: string, icon: typeof Folder) => ({
+    label,
+    icon,
+    visible: true,
+    ready: undefined,
+    selected: active === section,
+    to: scope + (section === "commands" ? "/commands" : "/setup?section=logs"),
+  });
+  const groups = [
+    [
+      t("app.groups.basic"),
+      [
+        core("project", Folder),
+        repo("repositories", repoT("settings.repositories"), FolderGit2),
+        core("integrations", Plug),
+      ],
+    ],
+    [
+      t("app.groups.agents"),
+      [core("members", Users), extra("commands", t("app.nav.commands"), Terminal)],
+    ],
+    [
+      t("app.groups.environment"),
+      [
+        repo("machines", repoT("machines.title"), Network),
+        core("intelligence", BrainCircuit),
+        core("environment", Cpu),
+      ],
+    ],
+    [
+      t("app.groups.operations"),
+      [
+        repo("notifications", repoT("settings.notifications"), Bell),
+        extra("logs", t("app.nav.diagnostics"), ListChecks),
+        core("verification", ClipboardCheck),
+      ],
+    ],
+  ] as const;
+  return groups.flatMap(([group, items]) =>
+    items
+      .filter((item) => item.visible)
+      .map((item, index) => ({ ...item, heading: index === 0 ? group : null })),
+  );
 }
 
 function SetupSectionNav({ items }: { items: ReturnType<typeof useSetupSections> }) {
-  const compact = useSidebarCompact();
   const repoT = useT();
-  const { t } = useTranslation();
   return (
     <nav className="nav" aria-label={repoT("settings.sections")}>
-      {!compact && (
-        <Text component="h2" fw={600}>
-          {t("setup.configuredTitle")}
-        </Text>
-      )}
-      {items.map(({ label, to, selected, ready, icon: Icon }) => (
-        <Tooltip key={to} label={label} position="right" disabled={!compact}>
-          <Link className="nav-item" aria-current={selected ? "page" : undefined} to={to}>
-            {ready === undefined ? (
-              <Icon size={18} aria-hidden="true" />
-            ) : (
-              <StatusIcon ok={ready} />
-            )}
-            <span className="nav-item-label">{label}</span>
-          </Link>
-        </Tooltip>
+      {items.map(({ heading, label, to, selected, ready, icon: Icon }) => (
+        <Fragment key={to}>
+          {heading && <Heading order={5}>{heading}</Heading>}
+          <GuardedNavLink
+            to={to}
+            active={selected}
+            label={label}
+            icon={
+              ready === undefined ? (
+                <Icon size={18} aria-hidden="true" />
+              ) : (
+                <StatusIcon ok={ready} />
+              )
+            }
+          />
+        </Fragment>
       ))}
     </nav>
   );

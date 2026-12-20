@@ -114,7 +114,7 @@ beforeEach(() => {
   http = fakeApi(routes);
 });
 
-describe("Diagnostics settings tab", () => {
+describe("Log settings", () => {
   it("updates retention and displays storage usage", async () => {
     const user = userEvent.setup();
     routes[transcripts] = json(
@@ -126,7 +126,7 @@ describe("Diagnostics settings tab", () => {
       }),
     );
     renderApp();
-    await openTab(user, t("diagnostics.tabs.settings"));
+    await user.click(await screen.findByRole("link", { name: t("diagnostics.settings") }));
 
     expect(await screen.findByText("2.0 KiB")).toBeInTheDocument();
     expect(screen.getByText("512 B (rebuild threshold: 8.0 MiB)")).toBeInTheDocument();
@@ -151,7 +151,7 @@ describe("Diagnostics settings tab", () => {
   it("explains the selected transcript detail level", async () => {
     const user = userEvent.setup();
     renderApp();
-    await openTab(user, t("diagnostics.tabs.settings"));
+    await user.click(await screen.findByRole("link", { name: t("diagnostics.settings") }));
 
     expect(
       await screen.findByText(t("diagnostics.transcripts.standardDescription")),
@@ -174,11 +174,14 @@ describe("Diagnostics settings tab", () => {
   it("uses the display language for the memory tab and debug state", async () => {
     const user = userEvent.setup();
     await i18n.changeLanguage("ja");
-    const { unmount } = renderApp("/diagnostics?tab=settings");
+    const { unmount } = renderApp("/diagnostics?tab=memory");
     try {
-      expect(await screen.findByRole("tab", { name: "メモリ" })).toBeVisible();
+      await user.click(await screen.findByRole("link", { name: "ログ設定" }));
       expect(await screen.findByText("ログレベル 情報・Agno のデバッグ 無効")).toBeVisible();
-      await user.click(screen.getByRole("tab", { name: "メモリ" }));
+      await user.click(screen.getByRole("link", { name: "戻る" }));
+      expect(
+        await screen.findByRole("tab", { name: "メモの操作履歴", selected: true }),
+      ).toBeVisible();
       expect(await screen.findByRole("button", { name: /記録.*個人.*Retry note/ })).toBeVisible();
     } finally {
       unmount();
@@ -189,7 +192,7 @@ describe("Diagnostics settings tab", () => {
   it("updates runtime debug", async () => {
     const user = userEvent.setup();
     renderApp();
-    await openTab(user, t("diagnostics.tabs.settings"));
+    await user.click(await screen.findByRole("link", { name: t("diagnostics.settings") }));
 
     const setting = await screen.findByRole("switch", {
       name: t("diagnostics.runtimeDebug.title"),
@@ -213,6 +216,9 @@ describe("Diagnostics settings tab", () => {
         }),
       ),
     ).toBeVisible();
+    await user.click(screen.getByRole("link", { name: t("setup.status.back") }));
+    expect(await screen.findByText(t("diagnostics.runtimeDebug.enabled"))).toBeVisible();
+    expect(screen.getAllByRole("tab")).toHaveLength(2);
   });
 });
 

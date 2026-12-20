@@ -62,7 +62,7 @@ test("lists the machines and runners and opens a runner's settings from its row"
   await page.goto("/workspaces/acme/machines");
   await addRunner(page, "machine-status-runner", "Bench");
   await page.reload();
-  const table = page.getByRole("table", { name: "Machine status" });
+  const table = page.getByRole("table", { name: "Machines" });
   await expect(
     table
       .getByRole("row")

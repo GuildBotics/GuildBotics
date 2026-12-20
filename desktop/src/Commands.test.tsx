@@ -1265,8 +1265,8 @@ describe("Command editor screen", () => {
   });
 
   it("defines both English and Japanese labels for the editor", () => {
-    expect(i18n.getFixedT("en")("commands.title")).toBe("Edit Command");
-    expect(i18n.getFixedT("ja")("commands.title")).toBe("コマンド編集");
+    expect(i18n.getFixedT("en")("commands.title")).toBe("Commands");
+    expect(i18n.getFixedT("ja")("commands.title")).toBe("コマンド");
     expect(i18n.getFixedT("ja")("commands.shadow.member")).not.toBe("commands.shadow.member");
   });
 });

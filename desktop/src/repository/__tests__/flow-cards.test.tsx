@@ -375,7 +375,7 @@ describe("task flow cards", () => {
       }),
     );
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-    expect(screen.getByRole("heading", { name: "Task flow" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Ticket management" })).toBeInTheDocument();
   });
 
   it("mounts a card's assignee menu only once asked for, and assigns from it", async () => {

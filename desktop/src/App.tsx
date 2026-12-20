@@ -16,7 +16,8 @@ import {
 } from "./repository/components/common";
 import { Header, Heading } from "./ui/Header";
 import { InfoCallout } from "./ui/formParts";
-import { AppShell, useSidebarCompact } from "./ui/AppShell";
+import { GuardedNavLink } from "./GuardedNavLink";
+import { AppShell } from "./ui/AppShell";
 import {
   ActionIcon,
   Box,
@@ -35,6 +36,7 @@ import {
   Tabs,
   Text,
   TextInput,
+  Divider,
   Tooltip,
 } from "@mantine/core";
 import {
@@ -61,7 +63,6 @@ import {
   Settings,
   Sparkles,
   Square,
-  Terminal,
   TriangleAlert,
   Workflow,
   XCircle,
@@ -143,7 +144,7 @@ import { WorkspaceNavLink } from "./ui/workspaceLinks";
 import { ChangeStreamLost } from "./repository/query/events";
 import { useRunnerLabel } from "./repository/query/hooks";
 import { ServerMachineBadge, useServerMachineLabel } from "./serverMachine";
-import { SetupPage } from "./setup/SetupPage";
+import { SetupPage, SettingsNav } from "./setup/SetupPage";
 import {
   tracePresentationLabel,
   tracePresentationMessage,
@@ -163,8 +164,8 @@ const WORKSPACE_PAGES = new Set([
   "/diagnostics",
   "/setup",
 ]);
-type DiagnosticsTab = "executions" | "memory" | "settings";
-const DIAGNOSTICS_TABS = new Set<DiagnosticsTab>(["executions", "memory", "settings"]);
+type DiagnosticsTab = "executions" | "memory";
+const DIAGNOSTICS_TABS = new Set<DiagnosticsTab>(["executions", "memory"]);
 type NavRuntimeState = ActivityState | "stopped";
 
 type MemoryEventFocus = {
@@ -244,8 +245,8 @@ export function App() {
     home: repositoryT("nav.home"),
     workspace: labels.relations,
     ticket: labels.relations,
-    pulls: labels.pulls,
-    repo: labels.pulls,
+    pulls: repositoryT("nav.repositories"),
+    repo: repositoryT("nav.repositories"),
     pull: labels.pulls,
     commit: labels.pulls,
     job: labels.pulls,
@@ -255,16 +256,20 @@ export function App() {
     settings: labels["/setup"],
     not_found: repositoryT("notFound.title"),
   }[route.name];
-  const settings = page === "/setup" || Boolean(repositorySettings);
+  const logSettings = page === "/setup" && new URLSearchParams(search).get("section") === "logs";
+  const setup = !logSettings && (page === "/setup" || Boolean(repositorySettings));
+  const settings = setup || logSettings || page === "/commands";
   const [menu, setMenu] = useState<HTMLDivElement | null>(null);
   usePageTitle(
-    settings
-      ? undefined
-      : page === "/overview"
-        ? labels["/service"]
-        : Object.hasOwn(labels, page) && page.startsWith("/")
-          ? labels[page as keyof typeof labels]
-          : repositoryLabel,
+    logSettings
+      ? labels["/diagnostics"]
+      : setup
+        ? undefined
+        : page === "/overview"
+          ? labels["/service"]
+          : Object.hasOwn(labels, page) && page.startsWith("/")
+            ? labels[page as keyof typeof labels]
+            : repositoryLabel,
   );
   // A selected folder without a Hub workspace is configured on the local setup route.
   const localSetup =
@@ -296,7 +301,6 @@ export function App() {
     refetchInterval: 5000,
   });
   const serviceNavState = serviceRuntimeNavState(runtimeStatus.data);
-  const commandNavState = commandRuntimeNavState(runtimeStatus.data);
   let workspaceRedirect: string | undefined;
   if (selectsWorkspace && visibleWorkspace) {
     if (repositorySettings)
@@ -325,7 +329,8 @@ export function App() {
   const url = pathname + search + hash;
   if (!settings && page !== "/" && !workspaceRedirect && previous.url !== url)
     setPrevious({ workspace, url });
-  const back = (previous.workspace === visibleWorkspace && previous.url) || scope + "/service";
+  const back =
+    (previous.workspace === (visibleWorkspace ?? undefined) && previous.url) || scope + "/service";
   return (
     <AppShell
       collapseLabel={repositoryT("nav.collapse")}
@@ -346,15 +351,27 @@ export function App() {
             hubVersion={hub.data?.current}
           >
             {settings ? (
-              <div className="settings-menu" ref={setMenu} />
+              <div className="settings-menu" ref={setMenu}>
+                {!setup && (
+                  <SettingsNav
+                    active={logSettings ? "logs" : "commands"}
+                    workspace={visibleWorkspace}
+                    hosted={hosted}
+                    configured={configured}
+                  />
+                )}
+              </div>
             ) : (
               <nav className="nav" aria-label={repositoryT("nav.main")}>
                 {configured || visibleWorkspace ? (
-                  <GuardedNavLink
-                    to={scope + "/members"}
-                    icon={<Users size={18} />}
-                    label={labels["/members"]}
-                  />
+                  <>
+                    <Heading order={5}>{t("app.groups.status")}</Heading>
+                    <GuardedNavLink
+                      to={scope + "/members"}
+                      icon={<Users size={18} />}
+                      label={labels["/members"]}
+                    />
+                  </>
                 ) : null}
                 {visibleWorkspace && hosted && (
                   <>
@@ -363,6 +380,7 @@ export function App() {
                       icon={<Server size={18} />}
                       label={labels["/machines"]}
                     />
+                    <Heading order={5}>{t("app.groups.development")}</Heading>
                     <GuardedNavLink
                       to={href.workspace(visibleWorkspace)}
                       active={route.name === "ticket"}
@@ -390,6 +408,7 @@ export function App() {
                     />
                   </>
                 )}
+                <Heading order={5}>{t("app.groups.operations")}</Heading>
                 <GuardedNavLink
                   to={scope + "/service"}
                   icon={<Activity size={18} />}
@@ -400,21 +419,13 @@ export function App() {
                     state={serviceNavState}
                   />
                 </GuardedNavLink>
-                <GuardedNavLink
-                  to={scope + "/commands"}
-                  icon={<Terminal size={18} />}
-                  label={labels["/commands"]}
-                >
-                  <NavStatusIndicator
-                    label={t(`app.navStatus.commands.${commandNavState}`)}
-                    state={commandNavState}
-                  />
-                </GuardedNavLink>
+
                 <GuardedNavLink
                   to={scope + "/diagnostics"}
                   icon={<ListChecks size={18} />}
                   label={labels["/diagnostics"]}
                 />
+                <Divider my="sm" />
                 <GuardedNavLink
                   to={scope + "/setup"}
                   icon={<Settings size={18} />}
@@ -448,7 +459,17 @@ export function App() {
       {configured && !waitingForWorkspace ? <SystemAlertBand key={visibleWorkspace} /> : null}
       {waitingForWorkspace ? null : workspaceRedirect ? (
         <Navigate replace to={workspaceRedirect + search + hash} />
-      ) : settings ? (
+      ) : logSettings ? (
+        <Stack gap="lg">
+          <Header title={labels["/diagnostics"]} />
+          <Card p="lg">
+            <RuntimeDebugSettings />
+          </Card>
+          <Card p="lg">
+            <TranscriptSettingsPanel />
+          </Card>
+        </Stack>
+      ) : setup ? (
         <SetupPage
           menu={menu}
           workspace={visibleWorkspace}
@@ -494,7 +515,7 @@ function desktopRoutes(configured: boolean, loading: boolean, scope: string, not
       <Route path="service" element={<ServicePage />} />
       <Route path="overview" element={<Navigate replace to={scope + "/service"} />} />
       <Route path="commands" element={<CommandsPage />} />
-      <Route path="diagnostics" element={<DiagnosticsPage />} />
+      <Route path="diagnostics" element={<DiagnosticsPage scope={scope} />} />
       <Route path="*" element={notFound} />
     </>
   );
@@ -710,53 +731,6 @@ export function systemAlertSetupTarget(alert: SystemAlert): string {
   return `/setup?${search.toString()}`;
 }
 
-// A NavLink that routes through the app-wide navigation guard so a page with
-// unsaved changes (e.g. the command editor) can confirm before the sidebar
-// discards its buffer.
-function GuardedNavLink({
-  to,
-  active,
-  icon,
-  label,
-  children,
-}: {
-  to: string;
-  active?: boolean;
-  icon: ReactNode;
-  label: string;
-  children?: ReactNode;
-}) {
-  const navigate = useNavigate();
-  const { pathname } = useLocation();
-  const compact = useSidebarCompact();
-  const isActive = active || pathname === to;
-  return (
-    <Tooltip label={label} position="right" disabled={!compact}>
-      <Link
-        to={to}
-        aria-current={isActive ? "page" : undefined}
-        className="nav-item"
-        onClick={(event) => {
-          if (
-            event.button !== 0 ||
-            event.metaKey ||
-            event.ctrlKey ||
-            event.shiftKey ||
-            event.altKey
-          )
-            return;
-          event.preventDefault();
-          requestNavigation(() => navigate(to));
-        }}
-      >
-        {icon}
-        <span className="nav-item-label">{label}</span>
-        {children}
-      </Link>
-    </Tooltip>
-  );
-}
-
 function NavStatusIndicator({ state, label }: { state: NavRuntimeState; label: string }) {
   const { t } = useTranslation();
   if (state === "stopped") {
@@ -788,14 +762,6 @@ function serviceRuntimeNavState(status: RuntimeStatus | undefined): NavRuntimeSt
     return "running";
   }
   return "stopped";
-}
-
-function commandRuntimeNavState(status: RuntimeStatus | undefined): NavRuntimeState {
-  const manualWorkRunning = (status?.active_works ?? []).some((work) => work.source === "manual");
-  if (!manualWorkRunning) {
-    return "stopped";
-  }
-  return status && runtimeUnitsStopping(status) ? "stopping" : "running";
 }
 
 function runtimeUnitsStopping(status: RuntimeStatus) {
@@ -1201,9 +1167,11 @@ function ServicePage() {
   );
 }
 
-function DiagnosticsPage() {
+function DiagnosticsPage({ scope }: { scope: string }) {
   const { t } = useTranslation();
   const [searchParams, setSearchParams] = useSearchParams();
+  const debug = useRuntimeDebug();
+
   const activeTab = diagnosticsTabFromSearch(searchParams.get("tab"));
   const memoryFocus = memoryFocusFromSearch(searchParams);
   const team = useQuery({ queryKey: ["team"], queryFn: getTeam, retry: false });
@@ -1226,22 +1194,30 @@ function DiagnosticsPage() {
     <Stack className="diagnostics-page" gap="lg">
       <Header
         title={t("diagnostics.title")}
+        grow
+        badge={
+          debug.data?.enabled && <StateBadge>{t("diagnostics.runtimeDebug.enabled")}</StateBadge>
+        }
         action={
-          <AskAssistantButton
-            onClick={() => {
-              const next = new URLSearchParams(searchParams);
-              next.set("tab", "executions");
-              next.set("assist", "global");
-              setSearchParams(next);
-            }}
-          />
+          <Group gap="sm">
+            <Button variant="default" component={Link} to={scope + "/setup?section=logs"}>
+              {t("diagnostics.settings")}
+            </Button>
+            <AskAssistantButton
+              onClick={() => {
+                const next = new URLSearchParams(searchParams);
+                next.set("tab", "executions");
+                next.set("assist", "global");
+                setSearchParams(next);
+              }}
+            />
+          </Group>
         }
       />
       <Tabs className="diagnostics-tabs" value={activeTab} onChange={changeDiagnosticsTab}>
         <Tabs.List>
           <Tabs.Tab value="executions">{t("diagnostics.tabs.executions")}</Tabs.Tab>
           <Tabs.Tab value="memory">{t("diagnostics.tabs.memory")}</Tabs.Tab>
-          <Tabs.Tab value="settings">{t("diagnostics.tabs.settings")}</Tabs.Tab>
         </Tabs.List>
         <Tabs.Panel value="executions" pt="md">
           <TraceExplorer members={team.data?.members ?? []} />
@@ -1252,14 +1228,6 @@ function DiagnosticsPage() {
             members={team.data?.members ?? []}
             focus={memoryFocus}
           />
-        </Tabs.Panel>
-        <Tabs.Panel value="settings" pt="md">
-          <Card p="lg">
-            <Stack gap="lg">
-              <RuntimeDebugSettings />
-              <TranscriptSettingsPanel />
-            </Stack>
-          </Card>
         </Tabs.Panel>
       </Tabs>
     </Stack>
@@ -3159,14 +3127,18 @@ function ServiceSwitchSetting({
   );
 }
 
-function RuntimeDebugSettings() {
-  const { t } = useTranslation();
-  const queryClient = useQueryClient();
-  const runtimeDebug = useQuery({
+function useRuntimeDebug() {
+  return useQuery({
     queryKey: ["runtime-debug"],
     queryFn: getRuntimeDebug,
     refetchInterval: 5000,
   });
+}
+
+function RuntimeDebugSettings() {
+  const { t } = useTranslation();
+  const queryClient = useQueryClient();
+  const runtimeDebug = useRuntimeDebug();
   const runtimeDebugMutation = useMutation({
     mutationFn: (enabled: boolean) => updateRuntimeDebug({ enabled }),
     onSuccess: (data) => {
@@ -3190,7 +3162,7 @@ function RuntimeDebugSettings() {
   return (
     <section>
       <Header
-        order={4}
+        order={3}
         grow
         title={t("diagnostics.runtimeDebug.title")}
         description={describeStatus}
@@ -3235,7 +3207,7 @@ function TranscriptSettingsPanel() {
   return (
     <Stack component="section" gap="sm">
       <Header
-        order={4}
+        order={3}
         grow
         title={t("diagnostics.transcripts.title")}
         description={t("diagnostics.transcripts.description")}

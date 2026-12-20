@@ -34,7 +34,7 @@ function setup(empty = false, configured = false) {
 async function expectStart(name: string) {
   await waitFor(() => expect(window.location.pathname).toBe(`/workspaces/${name}/task-flow`));
   const nav = await screen.findByRole("navigation", { name: "Main" });
-  await within(nav).findByRole("link", { name: "Task flow", current: "page" });
+  await within(nav).findByRole("link", { name: "Ticket management", current: "page" });
 }
 
 describe("workspace navigation", () => {
@@ -75,8 +75,8 @@ describe("workspace navigation", () => {
       "task flow",
       "/workspaces/acme/task-flow",
       "/workspaces/beta/task-flow",
-      "Task flow",
-      "Task flow",
+      "Ticket management",
+      "Ticket management",
     ],
     [
       "pull requests",
@@ -103,8 +103,8 @@ describe("workspace navigation", () => {
       "ticket",
       "/workspaces/acme/repos/demo/tickets/1",
       "/workspaces/beta/task-flow",
-      "Task flow",
-      "Task flow",
+      "Ticket management",
+      "Ticket management",
     ],
     [
       "repository",
@@ -117,21 +117,21 @@ describe("workspace navigation", () => {
       "pull request",
       "/workspaces/acme/repos/demo/pulls/1",
       "/workspaces/beta/task-flow",
-      "Task flow",
+      "Ticket management",
       "Repositories",
     ],
     [
       "commit",
       "/workspaces/acme/repos/demo/commits/abc123",
       "/workspaces/beta/task-flow",
-      "Task flow",
+      "Ticket management",
       "Repositories",
     ],
     [
       "job",
       "/workspaces/acme/repos/demo/jobs/att_1",
       "/workspaces/beta/task-flow",
-      "Task flow",
+      "Ticket management",
       "Repositories",
     ],
   ])(
@@ -163,7 +163,7 @@ describe("workspace navigation", () => {
     setup();
     renderApp("/workspaces/acme/task-flow");
     const nav = await screen.findByRole("navigation", { name: "Main" });
-    const flow = within(nav).getByRole("link", { name: "Task flow" });
+    const flow = within(nav).getByRole("link", { name: "Ticket management" });
     expect(flow).toHaveAttribute("href", "/workspaces/acme/task-flow");
     expect(flow).toHaveAttribute("aria-current", "page");
     expect(await screen.findByText("No tickets to show.")).toBeInTheDocument();
@@ -181,14 +181,13 @@ describe("workspace navigation", () => {
         .getAllByRole("link")
         .map((link) => link.textContent.trim()),
     ).toEqual([
-      "Member status",
-      "Machine status",
-      "Task flow",
+      "Members",
+      "Machines",
+      "Ticket management",
       "Timeline",
       "Repositories",
-      "Service",
-      "Edit Command",
-      "Diagnostics",
+      "Automation",
+      "Logs",
       "Settings",
     ]);
   });
@@ -251,7 +250,7 @@ describe("shared navigation", () => {
     expect(window.location.pathname + window.location.search + window.location.hash).toBe(entry);
     expect(fake.calls("GET", "/-/guildbotics/api/team")).toHaveLength(0);
     const main = screen.getByRole("complementary");
-    expect(within(main).queryByRole("link", { name: "Task flow" })).not.toBeInTheDocument();
+    expect(within(main).queryByRole("link", { name: "Ticket management" })).not.toBeInTheDocument();
     release(page([workspace("acme"), workspace("beta")]));
     await waitFor(() =>
       expect(window.location.pathname + window.location.search + window.location.hash).toBe(
@@ -305,7 +304,7 @@ describe("shared navigation", () => {
     }
     await userEvent.click(sidebar.getByRole("link", { name: "Back" }));
     expect(window.location.pathname + window.location.search).toBe(path);
-    expect(await screen.findByRole("link", { name: "Diagnostics", current: "page" })).toBeVisible();
+    expect(await screen.findByRole("link", { name: "Logs", current: "page" })).toBeVisible();
   });
 
   it("returns to Service in the workspace selected while in settings", async () => {
@@ -317,7 +316,7 @@ describe("shared navigation", () => {
     await waitFor(() => expect(window.location.pathname).toBe("/workspaces/beta/setup"));
     await user.click(screen.getByRole("link", { name: "Back" }));
     expect(window.location.pathname + window.location.search).toBe("/workspaces/beta/service");
-    expect(await screen.findByRole("link", { name: "Service", current: "page" })).toBeVisible();
+    expect(await screen.findByRole("link", { name: "Automation", current: "page" })).toBeVisible();
   });
 
   it("keeps the settings section and drops the previous workspace's member editor state", async () => {
@@ -337,9 +336,9 @@ describe("shared navigation", () => {
     renderApp("/workspaces/acme/repos/demo/tickets/1");
     expect(await screen.findByRole("combobox", { name: "Workspace" })).toHaveValue("acme");
     const nav = screen.getByRole("navigation", { name: "Main" });
-    expect(within(nav).getByRole("link", { name: "Edit Command" })).toHaveAttribute(
+    expect(within(nav).getByRole("link", { name: "Logs" })).toHaveAttribute(
       "href",
-      "/workspaces/acme/commands",
+      "/workspaces/acme/diagnostics",
     );
     expect(within(nav).getByRole("link", { name: "Settings" })).toHaveAttribute(
       "href",
@@ -457,7 +456,7 @@ describe("collapsible sidebar", () => {
 
       // Escape in the menu closes it and returns to the button that opens it.
       within(screen.getByRole("navigation", { name: "Main" }))
-        .getByRole("link", { name: "Task flow" })
+        .getByRole("link", { name: "Ticket management" })
         .focus();
       await user.keyboard("{Escape}");
       expect(expand()).toHaveFocus();

@@ -82,10 +82,12 @@ test("follows the first setup, saves the workspace, and opens Service", async ({
   await test.step("5. Create the initial settings and open Service", async () => {
     await page.getByRole("button", { name: "Create initial settings" }).click();
     await expect(page.getByText("Initial settings created")).toBeVisible();
-    await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible();
+    await expect(
+      page.getByRole("navigation", { name: "Settings sections" }).locator('[aria-current="page"]'),
+    ).toBeVisible();
     await page.getByRole("link", { name: "Back", exact: true }).click();
     await expect(page).toHaveURL(/\/service$/);
-    await expect(page.getByRole("heading", { name: "Service", exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Automation", exact: true })).toBeVisible();
     expect(readProject()).toMatchObject({
       language: "en",
       description: "E2E automation workspace",
@@ -317,7 +319,9 @@ test("one entry opens both screens and the machine settings API", async ({ page,
   await page.goto(link.url);
   await expect(page).toHaveURL(/\/(?:members|setup)$/);
   await page.goto("/workspaces/shared-session/task-flow");
-  await expect(page.getByRole("heading", { name: /^(Task flow|タスクフロー)$/ })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: /^(Ticket management|チケット管理)$/ }),
+  ).toBeVisible();
   expect((await page.request.get("/-/guildbotics/api/machines")).status()).toBe(200);
   await page.goto("/");
   expect((await page.request.get("/-/guildbotics/api/session")).status()).toBe(200);

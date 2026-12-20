@@ -26,7 +26,9 @@ test.afterEach(({ page }) => {
 
 async function openTaskFlow(page: Page) {
   await enter(page, `/workspaces/${env.workspace}/task-flow`);
-  await expect(page.getByRole("heading", { name: /^(Task flow|タスクフロー)$/ })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: /^(Ticket management|チケット管理)$/ }),
+  ).toBeVisible();
 }
 
 test("enters through the host session and keeps it across reloads", async ({ page, context }) => {

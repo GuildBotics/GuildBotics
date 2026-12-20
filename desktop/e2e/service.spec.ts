@@ -51,7 +51,7 @@ test.beforeEach(async ({ page }) => {
   // screen only renders the Stop button while running, so this no-ops when the
   // runtime is already stopped.
   await page.goto("/service");
-  await expect(page.getByRole("heading", { name: "Service", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Automation", exact: true })).toBeVisible();
   await ensureStopped(page);
 });
 
@@ -175,7 +175,7 @@ test("keeps paired service cards and their settings actions aligned", async ({ p
 
 test("starts the events target, reaches running via real events, then stops", async ({ page }) => {
   await page.goto("/service");
-  await expect(page.getByRole("heading", { name: "Service", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Automation", exact: true })).toBeVisible();
 
   const patrolPanel = panel(page, "Patrol commands");
   const eventsPanel = panel(page, "Event triggers");
@@ -218,7 +218,7 @@ test("starts the events target, reaches running via real events, then stops", as
   await expect(workerPanel.getByText("Starts allowed", { exact: true })).toHaveCount(0);
 
   const serviceUrl = page.url();
-  await page.getByRole("link", { name: "Member status" }).click();
+  await page.getByRole("link", { name: "Members" }).click();
   const memberStatusUrl = page.url();
   const member = page.getByRole("row").filter({
     has: page.getByRole("rowheader", { name: "Local Agent" }),
@@ -298,16 +298,18 @@ async function captureScreens(
       await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
       await expect(page.locator("html")).toHaveAttribute("data-mantine-color-scheme", colorScheme);
       for (const [screen, route, heading] of [
-        ["service", serviceUrl, "Service"],
-        ["members", membersUrl, "Member status"],
-        ["settings-reference", "/setup?section=members&tab=patrol", "Settings"],
+        ["service", serviceUrl, "Automation"],
+        ["members", membersUrl, "Members"],
+        ["settings-reference", "/setup?section=members&tab=patrol", "Members"],
         ["pulls-reference", "/workspaces/acme/pulls", "Repositories"],
       ]) {
         if (screen === "members") {
           for (const [url, response] of meterRoutes) await page.route(url, response);
         }
         await page.goto(route);
-        await expect(page.getByRole("heading", { name: heading, exact: true })).toBeVisible();
+        await expect(
+          page.getByRole("heading", { name: heading, exact: true, level: 2 }),
+        ).toBeVisible();
         if (screen === "service") {
           await expect(
             panel(page, "Member workers").getByRole("textbox", {

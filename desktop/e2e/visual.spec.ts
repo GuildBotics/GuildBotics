@@ -387,7 +387,7 @@ for (const width of [1440, 1024]) {
           await expect(main.getByRole("table").getByRole("alert")).toBeVisible();
         }
         if (phase === "after" && screen === "members") {
-          const currentWork = main.getByRole("table", { name: "Member status" });
+          const currentWork = main.getByRole("table", { name: "Members" });
           await expect(currentWork.getByText("Stopping", { exact: true })).toBeInViewport();
           await expect(currentWork.getByText("Waiting for capacity")).toBeInViewport({ ratio: 1 });
           for (const name of [
