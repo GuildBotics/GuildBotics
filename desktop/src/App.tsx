@@ -50,7 +50,7 @@ import {
   ChartGantt,
   CheckCircle2,
   Copy,
-  GitPullRequest,
+  BookMarked,
   ListChecks,
   Users,
   Play,
@@ -60,7 +60,6 @@ import {
   Settings,
   Sparkles,
   Square,
-  Tag,
   Terminal,
   TriangleAlert,
   Workflow,
@@ -303,7 +302,8 @@ export function App() {
   const switchWorkspace = (name: string) => {
     const prefix = workspacePath(name);
     let destination = href.workspace(name);
-    if (route.name === "pulls") destination = href.pulls(name);
+    if (route.name === "releases") destination = href.releases(name);
+    else if (route.name === "pulls" || route.name === "repo") destination = href.pulls(name);
     else if (route.name === "settings")
       destination = href.settings(route.repo ? undefined : (route.section ?? undefined), name);
     else if (WORKSPACE_PAGES.has(page)) {
@@ -354,15 +354,11 @@ export function App() {
                 />
                 <GuardedNavLink
                   to={href.pulls(visibleWorkspace)}
-                  active={["repo", "pull", "commit", "job", "test_failures"].includes(route.name)}
-                  icon={<GitPullRequest size={18} />}
-                  label={labels.pulls}
-                />
-                <GuardedNavLink
-                  to={href.releases(visibleWorkspace)}
-                  active={route.name === "releases"}
-                  icon={<Tag size={18} />}
-                  label={labels.releases}
+                  active={["repo", "pull", "commit", "job", "test_failures", "releases"].includes(
+                    route.name,
+                  )}
+                  icon={<BookMarked size={18} />}
+                  label={repositoryT("nav.repositories")}
                 />
               </>
             )}

@@ -110,8 +110,8 @@ for (const locale of ["en-US", "ja-JP"]) {
     const japanese = locale === "ja-JP";
     test.use({ locale, hasTouch: true, colorScheme: japanese ? "light" : "dark" });
     const headers = japanese
-      ? ["リポジトリ", "PR", "タイトル", "状態", "CI", "作成者", "レビュアー", "更新"]
-      : ["Repository", "PR", "Title", "State", "CI", "Author", "Reviewers", "Updated"];
+      ? ["PR", "タイトル", "状態", "CI", "作成者", "レビュアー", "更新"]
+      : ["PR", "Title", "State", "CI", "Author", "Reviewers", "Updated"];
     // Each unmet condition by name; approvals are named with their count.
     const details = japanese
       ? ["ドラフト", "衝突", "必須チェック", "承認：0 / 1"]
@@ -159,24 +159,24 @@ for (const locale of ["en-US", "ja-JP"]) {
         });
         const table = page.getByRole("table");
         await expect(table.getByRole("row")).toHaveCount(STATES.length + 1);
-        const stateLabel = headers[3];
+        const stateLabel = headers[2];
         await page.getByRole("combobox", { name: stateLabel, exact: true }).click();
         await page
           .getByRole("option", { name: `${stateLabel}: ${japanese ? "すべて" : "Any"}`, exact: true })
           .click();
         await expect(table.getByRole("row")).toHaveCount(pulls.length + 1);
         await expect(table.getByRole("columnheader")).toHaveText(headers);
-        await expect(table.locator('[role="cell"]:nth-child(5) .mantine-Badge-root')).toHaveCount(
+        await expect(table.locator('[role="cell"]:nth-child(4) .mantine-Badge-root')).toHaveCount(
           5,
         );
         const rows = table.locator("a[role=row]");
-        await expect(rows.nth(4).getByRole("cell").nth(3)).toHaveText(
+        await expect(rows.nth(4).getByRole("cell").nth(2)).toHaveText(
           japanese ? "mainへマージ中" : "Merging into main",
         );
-        await expect(rows.nth(5).getByRole("cell").nth(3)).toHaveText(
+        await expect(rows.nth(5).getByRole("cell").nth(2)).toHaveText(
           japanese ? "マージ済み" : "Merged",
         );
-        await expect(rows.nth(6).getByRole("cell").nth(3)).toHaveText(
+        await expect(rows.nth(6).getByRole("cell").nth(2)).toHaveText(
           japanese ? "クローズ" : "Closed",
         );
         if (japanese && (width === 1440 || width === 1024)) {
@@ -206,7 +206,7 @@ for (const locale of ["en-US", "ja-JP"]) {
           const reviewer = rows.nth(1).getByRole("img", {name: /^Example Reviewer \(review-bot-0\)/});
           await reviewer.tap();
           await expect(page.getByRole("tooltip", { name: /^Example Reviewer/ }).first()).toBeVisible();
-          await expect(page).toHaveURL(/\/workspaces\/acme\/pulls/);
+          await expect(page).toHaveURL(/\/workspaces\/acme\/repos\/demo$/);
           await page.keyboard.press("Tab");
         }
         const current = rows.nth(2);
@@ -237,16 +237,18 @@ for (const locale of ["en-US", "ja-JP"]) {
             if (Math.abs(row.getBoundingClientRect().height - height) > 0.5)
               issues.push("unequal row height");
             const cells = [...row.querySelectorAll<HTMLElement>(':scope > [role="cell"]')];
+            if (cells.length !== header.length) issues.push("row and header column counts differ");
+            const [, title, state, ci, authorCell, reviewerCell, updated] = cells;
             cells.forEach((cell, i) => {
               if (Math.abs(cell.getBoundingClientRect().x - header[i]) > 1) issues.push(`column ${i} is misaligned`);
             });
-            const summary = cells[3].querySelector<HTMLElement>(".unmet-requirements");
-            const badge = cells[3].querySelector<HTMLElement>(".mantine-Badge-root")!;
+            const summary = state.querySelector<HTMLElement>(".unmet-requirements");
+            const badge = state.querySelector<HTMLElement>(".mantine-Badge-root")!;
             const badgeBox = badge.getBoundingClientRect();
             const statusCenter = summary
               ? (badgeBox.top + summary.getBoundingClientRect().bottom) / 2
               : midpoint(badgeBox);
-            if (Math.abs(statusCenter - midpoint(cells[2].getBoundingClientRect())) > 1)
+            if (Math.abs(statusCenter - midpoint(title.getBoundingClientRect())) > 1)
               issues.push("status content is not vertically centered");
             if (summary) {
               const style = getComputedStyle(summary);
@@ -254,28 +256,28 @@ for (const locale of ["en-US", "ja-JP"]) {
                 issues.push("requirements can wrap");
               if (style.fontSize !== getComputedStyle(badge).fontSize)
                 issues.push("requirements do not match the status badge font size");
-              if (style.color !== getComputedStyle(cells[7]).color)
+              if (style.color !== getComputedStyle(updated).color)
                 issues.push("requirements do not use the list's dimmed text color");
               if (summary.getBoundingClientRect().bottom > row.getBoundingClientRect().bottom)
                 issues.push("requirements overflow their row");
               if (
                 summary.getBoundingClientRect().right >
-                cells[3].getBoundingClientRect().right + 1
+                state.getBoundingClientRect().right + 1
               )
                 issues.push("requirements overflow their column");
             }
-            for (const cell of [cells[3], cells[4]]) {
+            for (const cell of [state, ci]) {
               for (const label of cell.querySelectorAll<HTMLElement>(".mantine-Badge-label")) {
                 if (label.scrollWidth > label.clientWidth + 1) issues.push(`clipped badge: ${label.textContent}`);
               }
             }
-            const reviewer = cells[6].getBoundingClientRect();
-            for (const part of cells[6].querySelectorAll(".review-mark-anchor, .review-mark")) {
+            const reviewer = reviewerCell.getBoundingClientRect();
+            for (const part of reviewerCell.querySelectorAll(".review-mark-anchor, .review-mark")) {
               const box = part.getBoundingClientRect();
               if (box.left < reviewer.left - 1 || box.right > reviewer.right + 1 || box.top < reviewer.top - 1 || box.bottom > reviewer.bottom + 1) issues.push("clipped reviewer");
             }
-            const author = cells[5].getBoundingClientRect();
-            for (const part of cells[5].children) {
+            const author = authorCell.getBoundingClientRect();
+            for (const part of authorCell.children) {
               if (part.getBoundingClientRect().right > author.right + 1) issues.push("overflowing author");
             }
           }
@@ -290,8 +292,8 @@ for (const locale of ["en-US", "ja-JP"]) {
             count > 4 ? 3 : count,
           );
         }
-        await expect(rows.nth(3).getByRole("cell").nth(6)).toContainText("+9");
-        const longTitle = rows.first().getByRole("cell").nth(2);
+        await expect(rows.nth(3).getByRole("cell").nth(5)).toContainText("+9");
+        const longTitle = rows.first().getByRole("cell").nth(1);
         const longSummary = rows.nth(2).locator(".unmet-requirements");
         for (const text of [longTitle, longSummary]) {
           expect(

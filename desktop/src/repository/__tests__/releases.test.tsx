@@ -174,10 +174,12 @@ describe("releases page", () => {
     },
   );
 
-  it("is reached from the sidebar and shows the chosen repository from the top", async () => {
+  it("keeps the repository across tabs and remembers it on sidebar entry", async () => {
     const user = userEvent.setup();
     fakeApi({
       ...shell,
+      "GET /api/v1/repos/acme/demo/pulls": page([]),
+      "GET /api/v1/repos/acme/web/pulls": page([]),
       "GET /api/v1/repos/acme/demo/releases": json(200, releases()),
       "GET /api/v1/repos/acme/web/releases": json(
         200,
@@ -185,17 +187,17 @@ describe("releases page", () => {
       ),
       "GET /api/v1/repos/acme/web/verification/commits": page([]),
     });
-    renderApp("/workspaces/acme/pulls");
+    window.localStorage.setItem("branvil.repository.acme", "acme/web");
+    renderApp("/workspaces/acme/repos/demo");
     await user.click(await screen.findByRole("link", { name: "Releases" }));
-    expect(window.location.pathname).toBe("/workspaces/acme/releases");
+    expect(window.location.pathname).toBe("/workspaces/acme/repos/demo/releases");
     expect(
       await screen.findByText(
         /Released every day at 12:00, every hour at minute 30 \(Asia\/Tokyo\)/,
       ),
     ).toBeInTheDocument();
     const picker = screen.getByRole("combobox", { name: "Repository" });
-    const ruleCard = picker.closest(".mantine-Card-root")!;
-    expect(ruleCard).toContainElement(screen.getByText(/Released every day/));
+
     expect(picker).toHaveValue("acme/demo");
     await choose(user, "Repository", "acme/web");
     expect(window.location.pathname).toBe("/workspaces/acme/repos/web/releases");
@@ -203,6 +205,12 @@ describe("releases page", () => {
     expect(screen.getByRole("combobox", { name: "Repository" })).toHaveValue("acme/web");
     expect(screen.getByText("No verified commits yet.")).toHaveClass("empty-row");
     expect(screen.getByText("Nothing has been released yet.")).toHaveClass("empty-row");
+    expect(screen.getByRole("link", { name: "Pull requests" })).toHaveAttribute(
+      "href",
+      "/workspaces/acme/repos/web",
+    );
+    await user.click(screen.getByRole("link", { name: "Repositories" }));
+    await waitFor(() => expect(window.location.pathname).toBe("/workspaces/acme/repos/web"));
   });
 
   it("marks release points and lets only the oldest one be released first", async () => {

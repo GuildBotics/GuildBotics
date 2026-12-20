@@ -14,7 +14,7 @@ export const keys = {
 
   repo: (repo: string) => ["repo", repo] as const,
   repoPulls: (repo: string, state: string) => ["repo", repo, "pull-list", state] as const,
-  pullList: (paths: string[], state: string) => ["pull-lists", paths, state] as const,
+  pullList: (repo: string, state: string) => ["pull-lists", repo, state] as const,
   verificationCommits: (repo: string) => ["repo", repo, "verification", "commits"] as const,
   releases: (repo: string) => ["repo", repo, "releases"] as const,
   commit: (repo: string, sha: string) => ["repo", repo, "commit", sha] as const,

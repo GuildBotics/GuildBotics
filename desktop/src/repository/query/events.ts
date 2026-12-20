@@ -35,7 +35,7 @@ function boardCardsWhere(test: (cards: Card[]) => boolean): Predicate {
 
 const isRepo = (q: Query, repo: string) => keyOf(q)[0] === "repo" && samePath(keyOf(q)[1], repo);
 const isPullList = (q: Query, repo: string) =>
-  keyOf(q)[0] === "pull-lists" && (keyOf(q)[1] as string[]).some((p) => samePath(p, repo));
+  keyOf(q)[0] === "pull-lists" && samePath(keyOf(q)[1], repo);
 
 /** A changed priority or reusable result can reorder another commit's queued checks. */
 const isCheckList = (q: Query) =>

@@ -10,6 +10,38 @@ import { join } from "node:path";
 import { expect, type Locator } from "@playwright/test";
 import { ownerApi, readStackContext, test } from "./stack-context";
 
+test("repository links use the same tab indicators as member settings", async ({ page }) => {
+  const tabBar = (list: Locator) =>
+    list.evaluate((element) => [
+      getComputedStyle(element).display,
+      getComputedStyle(element, "::before").borderBottom,
+    ]);
+  const indicator = (item: Locator) =>
+    item.evaluate((element) => {
+      const style = getComputedStyle(element);
+      return [style.borderBottomWidth, style.borderBottomStyle, style.borderBottomColor];
+    });
+
+  await page.goto("/setup?section=members&person_id=local-agent&tab=basic");
+  const memberTabs = page.getByRole("tablist").first();
+  const bar = await tabBar(memberTabs);
+  const selected = await indicator(memberTabs.getByRole("tab", { selected: true }));
+  const idle = await indicator(memberTabs.getByRole("tab", { selected: false }).first());
+  expect(selected).not.toEqual(idle);
+
+  await page.goto("/workspaces/acme/repos/demo");
+  const tabs = page.getByRole("navigation", { name: "Repositories" });
+  const pulls = tabs.getByRole("link", { name: "Pull requests" });
+  const releases = tabs.getByRole("link", { name: "Releases" });
+  expect(await tabBar(tabs)).toEqual(bar);
+  expect(await indicator(pulls)).toEqual(selected);
+  expect(await indicator(releases)).toEqual(idle);
+  await releases.click();
+  await expect(releases).toHaveAttribute("aria-current", "page");
+  expect(await indicator(releases)).toEqual(selected);
+  expect(await indicator(pulls)).toEqual(idle);
+});
+
 test("uses one sidebar and session when changing screens and workspaces", async ({
   page,
 }, testInfo) => {
@@ -24,14 +56,42 @@ test("uses one sidebar and session when changing screens and workspaces", async 
     "Machine status",
     "Task flow",
     "Timeline",
-    "Pull requests",
-    "Releases",
+    "Repositories",
     "Service",
     "Edit Command",
     "Diagnostics",
     "Settings",
   ]);
 
+  await nav.getByRole("link", { name: "Repositories" }).click();
+  const base = "/workspaces/acme/repos/demo";
+  await expect(page).toHaveURL(base);
+  const tabs = page.getByRole("navigation", { name: "Repositories" });
+  const releases = tabs.getByRole("link", { name: "Releases" });
+  await expect(releases).toHaveAttribute("href", base + "/releases");
+  const opened = page.context().waitForEvent("page");
+  await releases.click({ modifiers: ["ControlOrMeta"] });
+  const other = await opened;
+  await expect(other).toHaveURL(base + "/releases");
+  await expect(other.getByRole("link", { name: "Releases", exact: true })).toHaveAttribute(
+    "aria-current",
+    "page",
+  );
+  await other.close();
+  await expect(page).toHaveURL(base);
+  await releases.click();
+  await expect(page).toHaveURL(base + "/releases");
+  await page.reload();
+  await expect(releases).toHaveAttribute("aria-current", "page");
+  await page.goBack();
+  await expect(page).toHaveURL(base);
+  await expect(tabs.getByRole("link", { name: "Pull requests" })).toHaveAttribute(
+    "aria-current",
+    "page",
+  );
+  await page.goForward();
+  await expect(page).toHaveURL(base + "/releases");
+  await expect(releases).toHaveAttribute("aria-current", "page");
   await language.click();
   await page.getByRole("option", { name: "日本語" }).click();
   await sidebar.getByRole("link", { name: "コマンド編集" }).click();
@@ -52,11 +112,8 @@ test("uses one sidebar and session when changing screens and workspaces", async 
   await dialog.getByRole("button", { name: "Create" }).click();
   await expect(page).toHaveURL(/\/workspaces\/navigation-test\/task-flow$/);
   await expect(workspace).toHaveValue("navigation-test");
-  await nav.getByRole("link", { name: "Pull requests" }).click();
+  await nav.getByRole("link", { name: "Repositories" }).click();
   await expect(page).toHaveURL(/\/workspaces\/navigation-test\/pulls$/);
-  // A workspace without repositories says so on its releases page.
-  await nav.getByRole("link", { name: "Releases" }).click();
-  await expect(page).toHaveURL(/\/workspaces\/navigation-test\/releases$/);
   await expect(
     page.getByText("The workspace navigation-test has no repositories yet."),
   ).toBeVisible();

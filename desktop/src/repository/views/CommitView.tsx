@@ -28,11 +28,10 @@ export function CommitView({
   const commit = useCommit(repo, sha);
   const [job, setJob] = useState<CheckTarget | null>(openJob ? { attemptId: openJob } : null);
   const [subject, ...rest] = (commit.data?.message ?? "").split("\n");
-  const workspace = repo.split("/")[0] as string;
   return (
     <Stack gap="lg">
       <Header
-        back={<Link to={href.pulls(workspace)}>{t("nav.pulls")}</Link>}
+        back={<Link to={href.repo(repo)}>{t("nav.pulls")}</Link>}
         title={commit.data ? subject || t("commit.title") : t("commit.title")}
         meta={
           <>

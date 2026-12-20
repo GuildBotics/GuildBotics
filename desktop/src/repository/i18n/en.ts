@@ -88,7 +88,6 @@ export const en = {
   "release.fromVerification": "Included in releases from {{sha}} onward",
   "release.afterNextVerification": "Included in releases after the next verification",
   "verification.more": "Load more commits",
-  "release.title": "Releases",
   "release.noRepositories": "The workspace {{workspace}} has no repositories yet.",
   "release.rule": "Automatic releases",
   "release.schedule":
@@ -687,6 +686,7 @@ export const en = {
   "commit.parents": "Parents",
 
   "nav.releases": "Releases",
+  "nav.repositories": "Repositories",
   "nav.pulls": "Pull requests",
   "nav.relations": "Task flow",
   "relations.title": "Task flow",
@@ -812,7 +812,6 @@ export const en = {
   "ci.tail": "Last {{size}} KiB",
   "ci.noArtifacts": "None",
   "pulls.title": "Pull requests",
-  "pulls.ofWorkspace": "Every repository of {{workspace}}",
   "pulls.filters": "Filter pull requests",
   "pulls.filterPlaceholder": "Filter by title or !number",
   "pulls.repository": "Repository",
