@@ -79,7 +79,7 @@ func loadReleaseZone(name string) (*time.Location, error) {
 
 func parseReleaseRule(table tomlTable) (releaseRule, string) {
 	rule := defaultReleaseRule()
-	prefix, zone, schedule := table.string("tag_prefix"), table.string("time_zone"), table.strings("schedule")
+	prefix := table.string("tag_prefix")
 	if *table.err != nil {
 		return rule, ""
 	}
@@ -89,6 +89,20 @@ func parseReleaseRule(table tomlTable) (releaseRule, string) {
 	if len(rule.prefix) > 32 || !validTagText(rule.prefix) || !strings.ContainsRune("/-.", rune(rule.prefix[len(rule.prefix)-1])) {
 		return rule, fmt.Sprintf("[release] tag_prefix '%s' is not a tag name prefix ([A-Za-z0-9_./-], at most 32, ending with '/', '-' or '.').", rule.prefix)
 	}
+	return rule, ""
+}
+
+type ReleasePlan struct {
+	Schedule []string `json:"schedule"`
+	TimeZone string   `json:"time_zone"`
+}
+
+func (plan *ReleasePlan) rule() (releaseRule, string) {
+	rule := defaultReleaseRule()
+	if plan == nil {
+		return rule, ""
+	}
+	schedule := plan.Schedule
 	if len(schedule) > 24 {
 		return rule, "[release] schedule takes at most 24 times."
 	}
@@ -104,10 +118,10 @@ func parseReleaseRule(table tomlTable) (releaseRule, string) {
 			rule.schedule = append(rule.schedule, slot)
 		}
 	}
-	if zone != nil {
-		loc, err := loadReleaseZone(*zone)
+	if zone := plan.TimeZone; zone != "" {
+		loc, err := loadReleaseZone(zone)
 		if err != nil {
-			return rule, fmt.Sprintf("[release] time_zone '%s' is not an IANA time zone name.", *zone)
+			return rule, fmt.Sprintf("[release] time_zone '%s' is not an IANA time zone name.", zone)
 		}
 		rule.zone = loc
 	}
@@ -183,6 +197,14 @@ func releasesOf(r *store.Reader, repo string) (*releaseState, error) {
 	return s, err
 }
 
+func (s *releaseState) reset(rule releaseRule, at time.Time) {
+	s.Schedule, s.LastSlot = nil, nil
+	if !s.Paused && len(rule.schedule) > 0 {
+		prev, _ := releaseSlots(rule, at)
+		s.Schedule, s.LastSlot = ptr(rule.scheduleKey()), ptr(formatTime(prev))
+	}
+}
+
 type releaseMain struct {
 	tip     string
 	history []string
@@ -191,14 +213,19 @@ type releaseMain struct {
 }
 
 func (a *App) releaseRuleAt(ctx context.Context, repo *Repo, tip string) (releaseRule, *string, error) {
+	rule, why := repo.ReleasePlan.rule()
+	if why != "" {
+		return rule, nil, errInternal(why)
+	}
 	if tip == "" {
-		return defaultReleaseRule(), nil, nil
+		return rule, nil, nil
 	}
 	file, err := readPipelineFile(ctx, a.git, a.Layout.RepoDir(repo.Path), tip)
 	if err != nil || file.parsed == nil {
-		return defaultReleaseRule(), file.invalid, err
+		return rule, file.invalid, err
 	}
-	return file.parsed.release, nil, nil
+	rule.prefix = file.parsed.release.prefix
+	return rule, nil, nil
 }
 
 func (a *App) releaseMain(ctx context.Context, repo *Repo) (*releaseMain, error) {
@@ -438,11 +465,14 @@ func (a *App) releases(ctx context.Context, c *caller, path string, since *strin
 	}
 	var view *releaseView
 	err = a.Locked(ctx, repo.ID, func(ctx context.Context) error {
-		if input != nil {
-			repo, err = read(a.Store, func(r *store.Reader) (*Repo, error) { return writableByID(r, repo.ID) })
-			if err != nil {
-				return err
+		repo, err = read(a.Store, func(r *store.Reader) (*Repo, error) {
+			if input != nil {
+				return writableByID(r, repo.ID)
 			}
+			return repoByID(r, repo.ID)
+		})
+		if err != nil {
+			return err
 		}
 		m, err := a.releaseMain(ctx, repo)
 		if err != nil {
@@ -453,15 +483,12 @@ func (a *App) releases(ctx context.Context, c *caller, path string, since *strin
 			return err
 		}
 		at := time.Now()
-		prev, next := releaseSlots(rule, at)
+		_, next := releaseSlots(rule, at)
 		if input != nil && input.Paused != nil {
 			if m.state.Paused != *input.Paused {
 				m.state.Paused = *input.Paused
 				// Resume at the next scheduled time, even if no patrol ran while paused.
-				m.state.Schedule, m.state.LastSlot = nil, nil
-				if !m.state.Paused && !prev.IsZero() {
-					m.state.Schedule, m.state.LastSlot = ptr(rule.scheduleKey()), ptr(formatTime(prev))
-				}
+				m.state.reset(rule, at)
 				if err := a.putRelease(repo, m.state); err != nil {
 					return err
 				}

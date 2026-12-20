@@ -59,6 +59,7 @@ export interface Repository {
   /** The approvals a merge or a publish needs; 0 needs none. */
   required_approvals: number;
   /** Its pull requests land by themselves (merged, or published to the upstream) once they can. */
+  release_plan?: { schedule: string[]; time_zone: string };
   auto_land: boolean;
   hold_while_failing: boolean;
   /** The heads a member reviews before its automatic re-review stops (1–20). */

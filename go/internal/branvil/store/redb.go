@@ -349,7 +349,7 @@ func FromRedb(redb, path string) (dropped []string, err error) {
 				return fmt.Errorf("table %s: %d entries copied of %d", name, counts[name], n)
 			}
 		}
-		if err := w.Put(Meta, versionKey(), uint64(SchemaVersion)); err != nil {
+		if err := w.Put(Meta, versionKey(), uint64(59)); err != nil {
 			return err
 		}
 		return w.Put(Meta, uncheckedKey(), true)

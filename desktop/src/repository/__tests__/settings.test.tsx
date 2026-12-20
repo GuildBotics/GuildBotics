@@ -455,6 +455,52 @@ describe("settings", () => {
     },
   );
 
+  it("saves release times and zone together and reopens the saved plan", async () => {
+    const release_plan = { schedule: ["09:00", "*:30"], time_zone: "Asia/Tokyo" };
+    let current = REPO;
+    const fake = fakeApi({
+      ...SHELL,
+      "GET /api/v1/repos": () => page([current]),
+      "GET /api/v1/members": page([]),
+      "PATCH /api/v1/repos/acme/demo": () => {
+        current = { ...REPO, revision: 5, ...{ release_plan } };
+        return json(200, current);
+      },
+    });
+    const user = userEvent.setup();
+    renderApp("/settings/repositories");
+    await user.click(await screen.findByRole("button", { name: "Edit acme/demo" }));
+    await user.click(screen.getByRole("tab", { name: "CI" }));
+    await user.click(screen.getByRole("switch", { name: "Automatic releases" }));
+    const save = screen.getByRole("button", { name: "Save" });
+    expect(save).toBeDisabled();
+    const times = screen.getByLabelText("Release times");
+    for (const invalid of ["9:00", "09:00,", Array(25).fill("*:30").join(",")]) {
+      await fill(user, times, invalid);
+      expect(times).toBeInvalid();
+      expect(save).toBeDisabled();
+      await user.clear(times);
+    }
+    await fill(user, times, "09:00, *:30");
+    expect(times).toBeValid();
+    const zone = screen.getByLabelText("Release time zone");
+    await user.clear(zone);
+    await fill(user, zone, "Asia/Tokyo");
+    await user.click(save);
+    await waitFor(() =>
+      expect(fake.calls("PATCH", "/api/v1/repos/acme/demo")[0]?.body).toMatchObject({
+        revision: 4,
+        release_plan,
+      }),
+    );
+    await screen.findByText("Saved.");
+    const toggle = screen.getByRole("button", { name: "Edit acme/demo" });
+    await user.click(toggle);
+    await user.click(toggle);
+    await user.click(screen.getByRole("tab", { name: "CI" }));
+    expect(screen.getByLabelText("Release times")).toHaveValue("09:00, *:30");
+    expect(screen.getByLabelText("Release time zone")).toHaveValue("Asia/Tokyo");
+  });
   it("sets the notification webhook, shows only its host, and removes it", async () => {
     const secret = "https://hooks.example.test/services/T0/hook-71c2";
     const set = {

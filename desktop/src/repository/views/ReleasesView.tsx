@@ -96,6 +96,11 @@ function ReleaseRule({ repo, owner, data }: { repo: string; owner: boolean; data
           )
         }
       />
+      {owner && (
+        <Text size="sm">
+          <Link to={href.repoSettings(repo)}>{t("release.edit")}</Link>
+        </Text>
+      )}
       {pause.error && <ErrorMessage error={pause.error} />}
       {data.paused && (
         <Text size="sm" fw={600}>
@@ -120,7 +125,7 @@ function ReleaseRule({ repo, owner, data }: { repo: string; owner: boolean; data
         </>
       ) : (
         <Text size="sm" c="dimmed">
-          {t("release.manualOnly")}
+          {t("release.manualOnly", { zone: data.time_zone })}
         </Text>
       )}
       <Text size="sm" c="dimmed">

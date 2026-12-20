@@ -2,6 +2,7 @@ package branvil
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -24,7 +25,7 @@ import (
 // redbMoved replaces the Rust build's store once its data is in
 // `branvil.db`. It is not empty, since the Rust build would make a new
 // store of an empty file.
-const redbMoved = "This Branvil store was moved to branvil.db (schema version 59) by `guildbotics server hub-data upgrade`.\n" +
+const redbMoved = "This Branvil store was moved to branvil.db (schema version 60) by `guildbotics server hub-data upgrade`.\n" +
 	"The Rust build of GuildBotics cannot read it; the database as it was is the branvil-schema-58-*.redb next to it.\n"
 
 // Redb is the Rust build's store, or redbMoved once it is upgraded.
@@ -64,8 +65,9 @@ func movedStoreMissing(l Layout) error {
 
 // Upgrade moves the Rust build's store of dataDir into this build's, and
 // leaves the configuration this build reads. It writes what it did to out.
-func Upgrade(dataDir string, out io.Writer) error {
+func Upgrade(dataDir, gitPath string, out io.Writer) error {
 	layout := Layout(dataDir)
+	git := newGit(layout, gitPath, 1, time.Minute)
 	isRedb, err := store.IsRedb(layout.Redb())
 	if err != nil {
 		return err
@@ -89,10 +91,18 @@ func Upgrade(dataDir string, out io.Writer) error {
 		if err != nil {
 			return err
 		}
+		changed, err := upgradeSchedules(layout.DB(), git, out)
+		if err != nil {
+			return err
+		}
+		if changed {
+			fmt.Fprintf(out, "upgraded %s from schema version 59 to %d\n%s\n", layout.DB(), store.SchemaVersion, checkStep(layout))
+			return nil
+		}
 		fmt.Fprintf(out, "%s already has schema version %d\n", layout.DB(), store.SchemaVersion)
 		return nil
 	}
-	report, config, err := upgradeRedb(layout)
+	report, config, err := upgradeRedb(layout, git, out)
 	if err != nil {
 		return fmt.Errorf("upgrading %s failed, and the server still reads it with the Rust build: %w", layout.Redb(), err)
 	}
@@ -107,7 +117,7 @@ func Upgrade(dataDir string, out io.Writer) error {
 // upgradeRedb moves the store and reports what it did. Until it replaces
 // `branvil.redb`, the Rust store and its configuration stay the ones in use;
 // the caller writes the returned configuration once the store has moved.
-func upgradeRedb(layout Layout) (string, configEdit, error) {
+func upgradeRedb(layout Layout, git *Git, out io.Writer) (string, configEdit, error) {
 	config, err := upgradedConfig(layout)
 	if err != nil {
 		return "", config, err
@@ -119,6 +129,12 @@ func upgradeRedb(layout Layout) (string, configEdit, error) {
 	dropped, err := store.FromRedb(layout.Redb(), partial)
 	if err != nil {
 		return "", config, err
+	}
+	// During restore, schedules must wait for the repository bundles.
+	if git != nil {
+		if _, err := upgradeSchedules(partial, git, out); err != nil {
+			return "", config, err
+		}
 	}
 	if err := os.Rename(partial, layout.DB()); err != nil {
 		return "", config, err
@@ -176,4 +192,74 @@ func (c configEdit) write() error {
 // it until `guildbotics server hub-data check` passes.
 func checkStep(layout Layout) string {
 	return fmt.Sprintf("`guildbotics server hub-data check` has to pass before the server opens %s", layout.DB())
+}
+
+// Only import schedules that could run under the previous pipeline schema.
+func legacyRelease(text string) (*parsedPipeline, string) {
+	return parsePipelineWithRelease(text, func(table tomlTable) (releaseRule, string) {
+		prefix, why := parseReleaseRule(table)
+		if why != "" {
+			return prefix, why
+		}
+		zone := table.string("time_zone")
+		if zone != nil && *zone == "" {
+			return prefix, "[release] time_zone cannot be empty."
+		}
+		plan := ReleasePlan{Schedule: table.strings("schedule"), TimeZone: deref(zone)}
+		rule, why := plan.rule()
+		rule.prefix = prefix.prefix
+		return rule, why
+	})
+}
+
+func upgradeSchedules(path string, g *Git, out io.Writer) (bool, error) {
+	ctx := context.Background()
+	return store.Upgrade59(path, func(w *store.Writer) error {
+		repos, err := store.PrefixAll[Repo](&w.Reader, store.Repos, nil)
+		if err != nil {
+			return err
+		}
+		for _, repo := range repos {
+			dir := g.layout.RepoDir(repo.Path)
+			tips, err := g.branchTips(ctx, dir)
+			if err != nil {
+				return fmt.Errorf("%s: %w", repo.Path, err)
+			}
+			tip := tips[repo.DefaultBranch]
+			if tip == "" {
+				continue
+			}
+			file, err := readPipelineWith(ctx, g, dir, tip, legacyRelease)
+			if err != nil {
+				return err
+			}
+			if file.invalid != nil {
+				fmt.Fprintf(out, "%s: invalid %s, no automatic release schedule imported\n", repo.Path, PipelinePath)
+				continue
+			}
+			if file.absent {
+				continue
+			}
+			rule := file.parsed.release
+			if len(rule.schedule) == 0 && rule.zone == time.UTC {
+				continue
+			}
+			repo.ReleasePlan = &ReleasePlan{rule.schedule, rule.zone.String()}
+			if err := w.Put(store.Repos, idKey(repo.ID), &repo); err != nil {
+				return err
+			}
+			state, err := releasesOf(&w.Reader, repo.ID)
+			if err != nil {
+				return err
+			}
+			// A matching cursor may still have a release due after downtime.
+			if !state.Paused && len(rule.schedule) > 0 && deref(state.Schedule) != rule.scheduleKey() {
+				state.reset(rule, time.Now())
+				if err := w.Put(store.CIReleases, idKey(repo.ID), state); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	})
 }

@@ -201,7 +201,7 @@ describe("releases page", () => {
     expect(picker).toHaveValue("acme/demo");
     await choose(user, "Repository", "acme/web");
     expect(window.location.pathname).toBe("/workspaces/acme/repos/web/releases");
-    expect(await screen.findByText(/Releases are made only from this page/)).toBeInTheDocument();
+    expect(await screen.findByText(/Manual releases only/)).toBeInTheDocument();
     expect(screen.getByRole("combobox", { name: "Repository" })).toHaveValue("acme/web");
     expect(screen.getByText("No verified commits yet.")).toHaveClass("empty-row");
     expect(screen.getByText("Nothing has been released yet.")).toHaveClass("empty-row");

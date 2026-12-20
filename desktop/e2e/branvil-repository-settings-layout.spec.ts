@@ -170,3 +170,21 @@ test("saves repository settings from different tabs and keeps Save in view", asy
   await editor.getByRole("tab", { name: "Labels", exact: true }).click();
   await expect(editor.getByText("layout", { exact: true })).toBeVisible();
 });
+
+test("uses the saved repository schedule on the releases page", async ({ page }) => {
+  const releases = "/workspaces/acme/repos/demo/releases";
+  await page.goto(releases);
+  await page.getByRole("link", { name: "Edit release schedule" }).click();
+  await page.getByRole("switch", { name: "Automatic releases" }).click();
+  const times = page.getByLabel("Release times");
+  await times.fill("09:00,");
+  await expect(times).toHaveAttribute("aria-invalid", "true");
+  await expect(page.getByText(/Use 09:00 or/)).toBeVisible();
+  await times.fill("09:00, *:30");
+  await page.getByLabel("Release time zone").fill("Asia/Tokyo");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByText("Saved.", { exact: true })).toBeVisible();
+  await page.goto(releases);
+  await expect(page.getByText(/every day at 09:00, every hour at minute 30 .Asia\/Tokyo/)).toBeVisible();
+  await expect(page.getByText(/Next automatic release/)).toBeVisible();
+});

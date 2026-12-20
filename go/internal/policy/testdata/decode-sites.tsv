@@ -39,7 +39,7 @@ diagnostic	go/internal/branvil/ci_capacity.go App.runnerCapacity Decode x1
 fallback	go/internal/branvil/ci_narrow.go App.attachNarrowingHint Unmarshal x1
 component	go/internal/branvil/ci_narrow.go narrowPending.UnmarshalJSONFrom Unmarshal x2
 component	go/internal/branvil/ci_narrow.go narrowPending.UnmarshalJSONFrom UnmarshalDecode x1
-propagated	go/internal/branvil/ci_pipeline.go parsePipeline Unmarshal x1
+propagated	go/internal/branvil/ci_pipeline.go parsePipelineWithRelease Unmarshal x1
 component	go/internal/branvil/ci_records.go PipelineState.UnmarshalJSONFrom Decode x3
 component	go/internal/branvil/ci_records.go PipelineState.UnmarshalJSONFrom ReadValue x1
 component	go/internal/branvil/ci_records.go ResourceDeferral.UnmarshalJSONFrom Decode x1

@@ -73,7 +73,7 @@ func TestHubDataRestoresAnActualRustBackupAndMigratesOnlyCopiedRoots(t *testing.
 		return string(out)
 	}
 	out := runCLI("restore", "--from", archive, "--data-dir", target)
-	if !strings.Contains(out, "upgraded the backup from schema version 58 to 59") {
+	if !strings.Contains(out, "upgraded the backup from schema version 58 to 60") {
 		t.Fatalf("missing the Branvil conversion: %s", out)
 	}
 	runCLI("check", "--data-dir", target)
@@ -324,5 +324,35 @@ func TestUpgradeRunnerLimitsFromArchivedWorkspaces(t *testing.T) {
 	remote := settings.RunnerLimits["remote"].Limits
 	if remote.MaxMemberRuns != 2 || remote.MaxJobs != 2 || remote.MemberCPUs != 5 || remote.MemberMemoryMiB != 7168 {
 		t.Fatalf("%+v", remote)
+	}
+}
+
+func TestHubDataUpgradeWithoutGit(t *testing.T) {
+	t.Parallel()
+	env := cliTestEnv(t).With("PATH", t.TempDir(), "LANGUAGE", "en")
+	root := filepath.Join(env.Home, "archive")
+	if err := writeBackupManifest(root, []string{filepath.Join(env.Home, "identity")}); err != nil {
+		t.Fatal(err)
+	}
+	connection := filepath.Join(root, "0", ".guildbotics/config/connections/branvil.yml")
+	writeFixture(t, connection, "service: branvil\n", 0o600)
+	upgrade := func() ([]byte, error) {
+		return basetest.Command(t, "guildbotics", env, "server", "hub-data", "upgrade", "--data-dir", root).CombinedOutput()
+	}
+	layout := branvil.Layout(filepath.Join(root, backupCodeHost))
+	for _, path := range []string{layout.DB(), layout.Redb()} {
+		writeFixture(t, path, "fixture", 0o600)
+		if out, err := upgrade(); err == nil || !bytes.Contains(out, []byte("git")) {
+			t.Fatalf("%s: %v %s", path, err, out)
+		}
+		if _, err := os.Stat(connection); err != nil {
+			t.Fatal("identity changed before Git lookup", err)
+		}
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if out, err := upgrade(); err != nil {
+		t.Fatalf("%v %s", err, out)
 	}
 }

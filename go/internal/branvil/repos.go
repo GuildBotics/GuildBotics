@@ -6,6 +6,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 
 	"guildbotics/go/internal/base"
@@ -17,18 +18,19 @@ import (
 
 // RepoView is a repository as the API shows it.
 type RepoView struct {
-	Path              string    `json:"path"`
-	DefaultBranch     string    `json:"default_branch"`
-	CloneURL          string    `json:"clone_url"`
-	URL               string    `json:"url"`
-	ProtectedBranches []string  `json:"protected_branches"`
-	RequiredApprovals uint64    `json:"required_approvals"`
-	AutoLand          bool      `json:"auto_land"`
-	HoldWhileFailing  bool      `json:"hold_while_failing"`
-	ReviewRounds      uint32    `json:"review_rounds"`
-	CINetwork         bool      `json:"ci_network"`
-	Responder         Responder `json:"responder"`
-	Labels            []string  `json:"labels"`
+	Path              string       `json:"path"`
+	DefaultBranch     string       `json:"default_branch"`
+	CloneURL          string       `json:"clone_url"`
+	URL               string       `json:"url"`
+	ProtectedBranches []string     `json:"protected_branches"`
+	RequiredApprovals uint64       `json:"required_approvals"`
+	ReleasePlan       *ReleasePlan `json:"release_plan,omitempty"`
+	AutoLand          bool         `json:"auto_land"`
+	HoldWhileFailing  bool         `json:"hold_while_failing"`
+	ReviewRounds      uint32       `json:"review_rounds"`
+	CINetwork         bool         `json:"ci_network"`
+	Responder         Responder    `json:"responder"`
+	Labels            []string     `json:"labels"`
 	// Upstream is the upstream it follows and publishes to, with what the
 	// last poll found.
 	Upstream *upstreamView `json:"upstream"`
@@ -41,7 +43,7 @@ func (a *App) repoView(r *store.Reader, repo *Repo) (RepoView, error) {
 	return RepoView{
 		Path: repo.Path, DefaultBranch: repo.DefaultBranch, CloneURL: a.BaseURL + "/git/" + repo.Path + ".git",
 		URL: a.BaseURL + "/" + repo.Path, ProtectedBranches: repo.Protected(), RequiredApprovals: repo.RequiredApprovals,
-		AutoLand: repo.AutoLand, HoldWhileFailing: repo.HoldWhileFailing, ReviewRounds: repo.ReviewRounds,
+		ReleasePlan: repo.ReleasePlan, AutoLand: repo.AutoLand, HoldWhileFailing: repo.HoldWhileFailing, ReviewRounds: repo.ReviewRounds,
 		Upstream: a.upstreamView(repo), CINetwork: repo.CINetwork, Responder: responder, Labels: repo.Labels, Archived: repo.Archived, Revision: repo.Revision,
 	}, err
 }
@@ -186,6 +188,7 @@ type RepoPatch struct {
 	Revision          uint64             `json:"revision"`
 	DefaultBranch     *string            `json:"default_branch"`
 	RequiredApprovals *uint64            `json:"required_approvals"`
+	ReleasePlan       *ReleasePlan       `json:"release_plan,omitempty"`
 	AutoLand          *bool              `json:"auto_land"`
 	HoldWhileFailing  *bool              `json:"hold_while_failing"`
 	ReviewRounds      *uint32            `json:"review_rounds"`
@@ -295,6 +298,24 @@ func (a *App) updateRecord(id string, patch RepoPatch) (*Repo, error) {
 		set(&r.RequiredApprovals, patch.RequiredApprovals)
 		set(&r.HoldWhileFailing, patch.HoldWhileFailing)
 		set(&r.ReviewRounds, patch.ReviewRounds)
+		if plan := patch.ReleasePlan; plan != nil {
+			rule, why := plan.rule()
+			if why != "" {
+				return nil, errInvalid("%s", why)
+			}
+			old, _ := r.ReleasePlan.rule()
+			if old.scheduleKey() != rule.scheduleKey() {
+				r.ReleasePlan = &ReleasePlan{rule.schedule, rule.zone.String()}
+				state, err := releasesOf(&w.Reader, id)
+				if err != nil {
+					return nil, err
+				}
+				state.reset(rule, time.Now())
+				if err = w.Put(store.CIReleases, idKey(id), state); err != nil {
+					return nil, err
+				}
+			}
+		}
 		set(&r.AutoLand, patch.AutoLand)
 		set(&r.ProtectedBranches, patch.ProtectedBranches)
 		set(&r.CINetwork, patch.CINetwork)

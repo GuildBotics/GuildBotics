@@ -118,7 +118,7 @@ func TestAReleasePointARunnerReportsHoldsBackNewerCommits(t *testing.T) {
 		t.Fatalf("released points remained: %v", made)
 	}
 	release(409, "release_tag_exists", newer, &name)
-	broken := w.PushChange("broken-rule", ciPipelineFile, "[release]\nschedule=['noon']\n")
+	broken := w.PushChange("broken-rule", ciPipelineFile, "[release]\ntag_prefix='invalid'\n")
 	repo := w.OK(w.RepoPath(), w.Owner)
 	w.Want(200, "PATCH", w.RepoPath(), w.Owner, map[string]any{"revision": repo.N("revision"), "default_branch": "broken-rule"})
 	name = "next"
@@ -661,10 +661,28 @@ func TestRepairCreationNotifiesOnceAndRecoverySendsNothing(t *testing.T) {
 	}
 }
 
+func releasePlanInput(slot, zone string) map[string]any {
+	return map[string]any{"schedule": []string{slot}, "time_zone": zone}
+}
+
 func TestOwnerPausesOnlyAutomaticReleases(t *testing.T) {
 	t.Parallel()
 	w := bt.NewWorld(t, nil)
 	path := w.RepoPath() + "/releases"
+	rev := w.OK(w.RepoPath(), w.Owner).N("revision")
+	patch := map[string]any{"revision": rev, "release_plan": releasePlanInput("12:00", "Asia/Tokyo")}
+	w.Want(403, "PATCH", w.RepoPath(), w.Rowan, patch)
+	w.Want(200, "PATCH", w.RepoPath(), w.Owner, patch)
+	patch["release_plan"] = releasePlanInput("*:45", "UTC")
+	w.Want(409, "PATCH", w.RepoPath(), w.Owner, patch)
+	patch["revision"] = rev + 1
+	for _, plan := range []any{releasePlanInput("24:00", "UTC"), releasePlanInput("*:00", "Mars/Base")} {
+		patch["release_plan"] = plan
+		w.Want(400, "PATCH", w.RepoPath(), w.Owner, patch)
+	}
+	if v := w.OK(path, w.Owner); v.S("time_zone") != "Asia/Tokyo" || v.S("next_at") == "" {
+		t.Fatal(v)
+	}
 	runner := bt.NewRunner(w, "schedule-runner")
 	pipeline := "[release]\nschedule=['12:00']\ntime_zone='Asia/Tokyo'\n" + bt.Pipeline("test")
 	head := w.Land("schedule", []bt.File{{Path: ciPipelineFile, Content: pipeline}}, nil)
@@ -689,6 +707,9 @@ func TestReleaseViewKeepsOlderPrefixesAndFiltersTheFirstParentHistory(t *testing
 	t.Parallel()
 	w := bt.NewWorld(t, nil)
 	path := w.RepoPath() + "/releases"
+	rev := w.OK(w.RepoPath(), w.Owner).N("revision")
+	patch := map[string]any{"revision": rev, "release_plan": releasePlanInput("12:00", "Asia/Tokyo")}
+	w.Want(200, "PATCH", w.RepoPath(), w.Owner, patch)
 	base := w.Git("rev-parse", "main")
 	awaitVerification(w, base, "passed")
 	w.Want(200, "POST", path, w.Owner, map[string]any{"sha": base, "name": "first"})

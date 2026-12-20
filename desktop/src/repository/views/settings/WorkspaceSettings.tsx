@@ -198,6 +198,11 @@ function NewRepoModal({
 
 const seed = (repo: Repository) => ({
   basic: { default_branch: repo.default_branch, protected_branches: repo.protected_branches },
+  plan: {
+    enabled: !!repo.release_plan?.schedule.length,
+    times: repo.release_plan?.schedule.join(", ") ?? "",
+    zone: repo.release_plan?.time_zone ?? "UTC",
+  },
   ci: {
     required_approvals: repo.required_approvals as string | number,
     auto_land: repo.auto_land,
@@ -231,9 +236,11 @@ function EditableRepo({ repo, tab }: { repo: Repository; tab: "basic" | "ci" }) 
   const [form, setForm] = useState(() => seed(repo));
   const saved = seed(baseline);
   const upstreamRepository = form.upstream.repository.trim();
+  const planDirty = JSON.stringify(form.plan) !== JSON.stringify(saved.plan);
+  const times = form.plan.enabled ? form.plan.times.split(",").map((slot) => slot.trim()) : [];
   const dirty = {
     basic: JSON.stringify(form.basic) !== JSON.stringify(saved.basic),
-    ci: JSON.stringify(form.ci) !== JSON.stringify(saved.ci),
+    ci: planDirty || JSON.stringify(form.ci) !== JSON.stringify(saved.ci),
     labels: JSON.stringify(form.labels) !== JSON.stringify(saved.labels),
     upstream:
       (baseline.upstream !== null || upstreamRepository !== "") &&
@@ -255,6 +262,9 @@ function EditableRepo({ repo, tab }: { repo: Repository; tab: "basic" | "ci" }) 
           ...(dirty.basic && { ...form.basic, default_branch: form.basic.default_branch.trim() }),
           ...(dirty.ci && {
             ...form.ci,
+            ...(planDirty && {
+              release_plan: { schedule: times, time_zone: form.plan.zone.trim() },
+            }),
             required_approvals: Number(form.ci.required_approvals),
             review_rounds: Number(form.ci.review_rounds),
           }),
@@ -277,6 +287,7 @@ function EditableRepo({ repo, tab }: { repo: Repository; tab: "basic" | "ci" }) 
     },
     onSettled: () => {
       refreshSettings();
+      void client.invalidateQueries({ queryKey: keys.releases(repo.path) });
       void client.invalidateQueries({ queryKey: keys.ci() });
     },
   });
@@ -292,7 +303,14 @@ function EditableRepo({ repo, tab }: { repo: Repository; tab: "basic" | "ci" }) 
     PROVIDERS.find((provider) => provider.name === form.upstream.provider)?.label ??
     form.upstream.provider;
   const pending = save.isPending || remove.isPending;
+  const timesError =
+    times.length > 24
+      ? t("release.tooManyTimes")
+      : times.some((slot) => !/^(?:[01]\d|2[0-3]|\*):[0-5]\d$/.test(slot))
+        ? t("release.invalidTime")
+        : null;
   const canSave =
+    !timesError &&
     !pending &&
     !stale &&
     (repoDirty || dirty.upstream) &&
@@ -483,6 +501,34 @@ function EditableRepo({ repo, tab }: { repo: Repository; tab: "basic" | "ci" }) 
                   allowNegative={false}
                   allowDecimal={false}
                 />
+                <Stack gap="xs">
+                  <Switch
+                    label={t("release.rule")}
+                    checked={form.plan.enabled}
+                    onChange={(e) =>
+                      edit({ plan: { ...form.plan, enabled: e.currentTarget.checked } })
+                    }
+                  />
+                  {form.plan.enabled && (
+                    <TextInput
+                      label={t("release.times")}
+                      error={timesError}
+                      description={t("release.timesHelp")}
+                      placeholder="09:00, 18:30, *:45"
+                      value={form.plan.times}
+                      onChange={(e) =>
+                        edit({ plan: { ...form.plan, times: e.currentTarget.value } })
+                      }
+                    />
+                  )}
+                  <TextInput
+                    label={t("release.zone")}
+                    description={t("release.zoneHelp")}
+                    placeholder="UTC"
+                    value={form.plan.zone}
+                    onChange={(e) => edit({ plan: { ...form.plan, zone: e.currentTarget.value } })}
+                  />
+                </Stack>
                 <Switch
                   label={t("settings.autoLand")}
                   description={
