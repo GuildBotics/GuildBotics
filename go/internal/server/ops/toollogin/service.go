@@ -2,6 +2,7 @@ package toollogin
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json/v2"
 	"errors"
 	"io/fs"
@@ -11,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"guildbotics/go/internal/base"
@@ -30,6 +32,41 @@ type Service struct {
 	Log           *slog.Logger
 	// Prepare finds the ready snapshot and device resources for a login.
 	Prepare func(context.Context, string) (vm.Boot, Private, error)
+
+	loansMu sync.Mutex
+	loans   map[string]*activeLoans
+}
+
+// Overlapping turns share the identity of the last refreshed login, even
+// when one opens the vault after another has already saved the rotation.
+type activeLoans struct {
+	count int // protected by Service.loansMu
+	mu    sync.Mutex
+	fresh [sha256.Size]byte
+}
+
+func (s *Service) join(t Tool) *activeLoans {
+	s.loansMu.Lock()
+	defer s.loansMu.Unlock()
+	if s.loans == nil {
+		s.loans = make(map[string]*activeLoans)
+	}
+	if s.loans[t.Name] == nil {
+		s.loans[t.Name] = &activeLoans{}
+	}
+	group := s.loans[t.Name]
+	group.count++
+	return group
+}
+
+func (s *Service) leave(t Tool) {
+	s.loansMu.Lock()
+	defer s.loansMu.Unlock()
+	group := s.loans[t.Name]
+	group.count--
+	if group.count == 0 {
+		delete(s.loans, t.Name)
+	}
 }
 
 func (s *Service) device() config.DeviceKey {
@@ -316,7 +353,7 @@ func recentlyValid(expiry, now time.Time) bool {
 	return expiry.IsZero() || !expiry.Before(now.Add(5*time.Minute))
 }
 
-func (s *Service) refresh(ctx context.Context, workspace string, t Tool, stale string) (config.CredentialFiles, error) {
+func (s *Service) refresh(ctx context.Context, workspace string, t Tool, stale string, group *activeLoans) (config.CredentialFiles, error) {
 	// A disconnected provider request cannot interrupt capture or sealing.
 	ctx = context.WithoutCancel(ctx)
 	file, label := s.vault(t)
@@ -351,7 +388,15 @@ func (s *Service) refresh(ctx context.Context, workspace string, t Tool, stale s
 		eraseFiles(result.Files)
 		return nil, errLogin
 	}
-	if err != nil || s.seal(t, result.Files) != nil {
+	if err == nil {
+		group.mu.Lock()
+		err = s.seal(t, result.Files)
+		if err == nil {
+			group.fresh = sha256.Sum256(result.Files[t.Provision.Auth])
+		}
+		group.mu.Unlock()
+	}
+	if err != nil {
 		eraseFiles(result.Files)
 		_ = s.Outcome(t, true)
 		return nil, errLogin

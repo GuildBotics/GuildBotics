@@ -129,6 +129,14 @@ func TestEveryToolLendsOnlyItselfAndRewritesMountedFilesInPlace(t *testing.T) {
 
 func TestParallelLoansSpendOneRefreshAndARejectedFreshLoginIsSticky(t *testing.T) {
 	t.Parallel()
+	for _, order := range []string{"parallel", "requester first", "requester last"} {
+		t.Run(order, func(t *testing.T) {
+			testRejectedFreshLogin(t, order)
+		})
+	}
+}
+
+func testRejectedFreshLogin(t *testing.T, order string) {
 	tool, _ := Find("claude")
 	service := syntheticService(t.TempDir())
 	stale := accountFiles(tool, "expired-synthetic", time.Now().Add(-time.Minute))
@@ -162,14 +170,23 @@ func TestParallelLoansSpendOneRefreshAndARejectedFreshLoginIsSticky(t *testing.T
 		t.Fatal(err)
 	}
 	t.Cleanup(second.Close)
+	loans := []*Loan{first, second}
+	if order == "requester last" {
+		loans = []*Loan{second, first}
+	}
 	begins := make(chan error, 2)
-	for _, loan := range []*Loan{first, second} {
-		go func() {
+	for _, loan := range loans {
+		begin := func() {
 			_, err := loan.Begin(t.Context(), "workspace", "ja")
 			begins <- err
-		}()
+		}
+		if order == "parallel" {
+			go begin()
+		} else {
+			begin()
+		}
 	}
-	for range 2 {
+	for range loans {
 		if err := <-begins; err != nil {
 			t.Fatal(err)
 		}
@@ -177,24 +194,39 @@ func TestParallelLoansSpendOneRefreshAndARejectedFreshLoginIsSticky(t *testing.T
 	if rotations.Load() != 1 {
 		t.Fatalf("%d processes spent the refresh token", rotations.Load())
 	}
-	doc, err := os.ReadFile(filepath.Join(first.root, tool.Provision.Auth))
-	if err != nil {
+	reject := func() int {
+		t.Helper()
+		doc, err := os.ReadFile(filepath.Join(first.root, tool.Provision.Auth))
+		if err != nil {
+			t.Fatal(err)
+		}
+		standIn, err := credentialDocument(doc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req, _ := http.NewRequestWithContext(t.Context(), "POST", fmt.Sprintf("http://127.0.0.1:%d/v1/messages", first.Port()), strings.NewReader("{}"))
+		auth, _ := field(standIn, tool.Provision.Broker.Access).(string)
+		req.Header.Set("Authorization", "Bearer "+auth)
+		reply, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		reply.Body.Close()
+		return reply.StatusCode
+	}
+	status := reject()
+	refused := first.End() != ""
+	failed := service.Status(tool).AuthenticationFailed
+	if status != 401 || !refused || !failed || rotations.Load() != 1 {
+		t.Fatalf("status=%d refused=%t authenticationFailed=%t rotations=%d", status, refused, failed, rotations.Load())
+	}
+	second.End()
+	// A later, independent turn can still refresh on its first rejection.
+	if _, err := first.Begin(t.Context(), "workspace", "ja"); err != nil {
 		t.Fatal(err)
 	}
-	standIn, err := credentialDocument(doc)
-	if err != nil {
-		t.Fatal(err)
-	}
-	req, _ := http.NewRequestWithContext(t.Context(), "POST", fmt.Sprintf("http://127.0.0.1:%d/v1/messages", first.Port()), strings.NewReader("{}"))
-	auth, _ := field(standIn, tool.Provision.Broker.Access).(string)
-	req.Header.Set("Authorization", "Bearer "+auth)
-	reply, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	reply.Body.Close()
-	if reply.StatusCode != 401 || first.End() == "" || !service.Status(tool).AuthenticationFailed || rotations.Load() != 1 {
-		t.Fatalf("rejected fresh login was not retained: %d", reply.StatusCode)
+	if status := reject(); status != 401 || rotations.Load() != 2 {
+		t.Fatalf("independent turn: status=%d rotations=%d", status, rotations.Load())
 	}
 }
 
