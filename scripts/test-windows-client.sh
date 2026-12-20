@@ -21,9 +21,11 @@ for dir in guildbotics skills; do
 done
 mkdir -p "$scratch/home/.codex"
 export USERPROFILE="$(cygpath -w "$scratch/home")" GUILDBOTICS_HOME="$(cygpath -w "$scratch/home/.guildbotics")" CODEX_HOME="$(cygpath -w "$scratch/home/.codex")"
+export HOME="$scratch/home" GIT_CONFIG_GLOBAL="$(cygpath -w "$scratch/home/.gitconfig")"
 ./guildbotics.exe version
 ./guildbotics.exe --help
 ./guildbotics.exe install --skip-cleanup
 test -f "$scratch/home/.guildbotics/bin/guildbotics-runner.exe"
+test -f "$scratch/home/.gitconfig"
 ./guildbotics.exe install
 test -f "$scratch/home/.agents/skills/guildbotics/SKILL.md"
