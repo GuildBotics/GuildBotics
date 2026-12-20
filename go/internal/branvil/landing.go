@@ -184,14 +184,6 @@ func (a *App) evaluateLanding(ctx context.Context, repo *Repo, p *Pull, tips map
 		v.condition(false, "head_checks", fmt.Sprintf("Required head checks have not succeeded: %s.",
 			strings.Join(evaluated.names, ", "))).Jobs = evaluated.jobs
 	}
-	unaccepted, err := a.unacceptedRemovals(p, head, required.Removed)
-	if err != nil {
-		return nil, err
-	}
-	if len(unaccepted) > 0 {
-		v.condition(false, "required_removal", fmt.Sprintf("Removing required checks needs the owner's approval of %s: %s.",
-			head, strings.Join(unaccepted, ", "))).Jobs = unaccepted
-	}
 	reason := v.condition(approvals >= repo.RequiredApprovals, "approvals",
 		fmt.Sprintf("Approvals of %s: %d / %d required.", head, approvals, repo.RequiredApprovals))
 	reason.Count, reason.Required = &approvals, &repo.RequiredApprovals
@@ -368,48 +360,4 @@ func headChecksOf(names []string, checks []CICheck) HeadChecks {
 		}
 	}
 	return state
-}
-
-// unacceptedRemovals are the removals no owner accepted by approving
-// exactly this head. Only such an approval lets a pull request remove a
-// check its base requires, and only the checks it was removing then: the
-// base can make it remove more later.
-func (a *App) unacceptedRemovals(p *Pull, head string, removed []string) ([]string, error) {
-	if len(removed) == 0 {
-		return nil, nil
-	}
-	return read(a.Store, func(r *store.Reader) ([]string, error) {
-		reviews, err := reviewsOf(r, p)
-		if err != nil {
-			return nil, err
-		}
-		var accepted []string
-		for _, state := range reviewStates(p, reviews, head) {
-			if !state.approves() {
-				continue
-			}
-			var m Member
-			found, err := r.Get(store.Members, memberKey(state.Member), &m)
-			if err != nil {
-				return nil, err
-			}
-			if !found || m.Kind != MemberOwner {
-				continue
-			}
-			for i := len(reviews) - 1; i >= 0; i-- {
-				x := reviews[i]
-				if fold(x.Author) == fold(state.Member) && x.Verdict == "approve" && x.Commit == head {
-					accepted = append(accepted, x.AcceptedRemovals...)
-					break
-				}
-			}
-		}
-		var out []string
-		for _, name := range removed {
-			if !slices.Contains(accepted, name) {
-				out = append(out, name)
-			}
-		}
-		return out, nil
-	})
 }

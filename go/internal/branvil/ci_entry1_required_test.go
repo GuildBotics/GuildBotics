@@ -92,10 +92,8 @@ func TestRequiredCIIsNeverShownAsSuccessOrNoChecks(t *testing.T) {
 	t.Parallel()
 	w := newCIWorld(t)
 	runner := branviltest.NewRunner(w.World, "runner1")
-	// A base whose pipeline cannot be read: what it requires is unknown, so a
-	// valid head needs the owner's approval to replace it.
-	broken := w.PushChange("broken", ".guildbotics-ci.toml", "not toml")
-	head := w.PushChange("feature", ".guildbotics-ci.toml", branviltest.Pipeline("test"))
+	w.PushChange("broken", ".guildbotics-ci.toml", "not toml")
+	w.PushChange("feature", ".guildbotics-ci.toml", branviltest.Pipeline("test"))
 	p := w.openPullOnto("feature", "broken", "Onto a broken base")
 	n := number(p)
 	unknownBase := func(v branviltest.J) {
@@ -109,15 +107,6 @@ func TestRequiredCIIsNeverShownAsSuccessOrNoChecks(t *testing.T) {
 	if v := w.Checks(n); v.At("checks_expected").V != true {
 		t.Errorf("%v", v)
 	}
-	removal := w.Blocker(n, "required_removal")
-	if removal == nil {
-		t.Fatal("no required_removal")
-	}
-	ciEqual(t, removal.At("jobs"), []string{"pipeline@" + broken[:12]}, "removed jobs")
-	status, v := w.merge(n, head, p.S("base_sha"))
-	if status != http.StatusConflict || v.S("error", "code") != "not_mergeable" {
-		t.Errorf("%d %v", status, v)
-	}
 	// A base branch that is gone is just as unknown.
 	w.pushRef(":refs/heads/broken")
 	unknownBase(w.Checks(n))
@@ -129,7 +118,7 @@ func TestRequiredCIIsNeverShownAsSuccessOrNoChecks(t *testing.T) {
 
 	// A pending, failed, or cancelled required check is never success.
 	w.SyncMain()
-	head = w.PushChange("feature2", "g.txt", "1\n")
+	head := w.PushChange("feature2", "g.txt", "1\n")
 	p2 := w.OpenPull("feature2", []any{})
 	n2 := number(p2)
 	merge2 := func() int {
@@ -207,7 +196,7 @@ func TestRequiredCIIsNeverShownAsSuccessOrNoChecks(t *testing.T) {
 		}
 	}
 	codes := w.blockerCodes(n3)
-	if !slices.Contains(codes, "head_checks") || slices.Contains(codes, "required_removal") {
+	if !slices.Contains(codes, "head_checks") {
 		t.Errorf("%v", codes)
 	}
 	// The placeholder is the pull request's answer, not part of the commit.
@@ -229,16 +218,18 @@ func TestRequiredCIIsNeverShownAsSuccessOrNoChecks(t *testing.T) {
 		!strings.Contains(c.S("details"), ".guildbotics-ci.toml") {
 		t.Errorf("%v", c)
 	}
-	status, v = w.merge(number(none), headNone, none.S("base_sha"))
+	status, v := w.merge(number(none), headNone, none.S("base_sha"))
 	refusedFor(t, status, v, "head_checks")
 
-	// A head that drops the required check from its own pipeline runs what is
-	// left, and lands only once an owner approves exactly that head.
+	// Renaming a job still needs the configured number of approvals.
+	repo := w.OK(w.RepoPath(), w.Owner)
+	w.Want(200, "PATCH", w.RepoPath(), w.Owner, map[string]any{"revision": repo.At("revision").V, "required_approvals": 1})
 	w.SyncMain()
-	w.writeWork(".guildbotics-ci.toml", branviltest.Pipeline("lint"))
+	w.writeWork(".guildbotics-ci.toml", branviltest.RequiredPipeline("lint"))
 	head4 := w.PushChange("feature4", "i.txt", "1\n")
 	p4 := w.OpenPull("feature4", []any{})
 	n4 := number(p4)
+	ciEqual(t, w.Checks(n4).At("required_names"), []string{}, "required_names")
 	c = claimed(t, runner)
 	if c.S("sha") != head4 || c.S("job", "name") != "lint" {
 		t.Fatalf("%v", c)
@@ -248,51 +239,22 @@ func TestRequiredCIIsNeverShownAsSuccessOrNoChecks(t *testing.T) {
 	if branviltest.Check(t, v4, "lint").S("conclusion") != "success" || slices.Contains(checkNames(v4), "test") {
 		t.Errorf("a job the head removed is not one of its checks: %v", v4)
 	}
-	merge4 := func(head string) (int, branviltest.J) { return w.merge(n4, head, p4.S("base_sha")) }
-	removal = w.Blocker(n4, "required_removal")
-	if removal == nil {
-		t.Fatal("no required_removal")
+	if !w.hasBlocker(n4, "approvals") {
+		t.Fatal("missing approvals blocker")
 	}
-	ciEqual(t, removal.At("jobs"), []string{"test"}, "removed jobs")
-	status, v = merge4(head4)
-	if v.S("error", "code") != "not_mergeable" {
-		t.Errorf("%v", v)
-	}
-	refusedFor(t, status, v, "required_removal")
-	// Another member's approval does not lift it; the owner's of this head does.
+	status, v = w.merge(n4, head4, p4.S("base_sha"))
+	refusedFor(t, status, v, "approvals")
 	if s := w.review(n4, w.Rowan, "approve", head4); s != http.StatusCreated {
 		t.Errorf("rowan's review: %d", s)
 	}
-	if !w.hasBlocker(n4, "required_removal") {
-		t.Error("another member's approval lifted the removal")
+	if blockers := w.blockerCodes(n4); len(blockers) != 0 {
+		t.Fatalf("unexpected blockers: %v", blockers)
 	}
-	if s := w.review(n4, w.Owner, "approve", head4); s != http.StatusCreated {
-		t.Errorf("the owner's review: %d", s)
-	}
-	if w.hasBlocker(n4, "required_removal") {
-		t.Error("the owner's approval did not lift the removal")
-	}
-	// A new head needs its own approval.
-	moved := w.PushChange("feature4", "j.txt", "2\n")
-	if !w.hasBlocker(n4, "required_removal") {
-		t.Error("an approval carried over to a new head")
-	}
-	c = runner.NextClaim()
-	if c.S("sha") != moved {
-		t.Fatalf("%v", c)
-	}
-	finishOK(t, runner, c, "success")
-	if s := w.review(n4, w.Owner, "approve", moved); s != http.StatusCreated {
-		t.Errorf("the owner's review: %d", s)
-	}
-	status, v = merge4(moved)
+	status, v = w.merge(n4, head4, p4.S("base_sha"))
 	wantStatus(t, status, 200, v, "merge")
 }
 
-// An invalid file cannot reach a base, and one that got there (two clean
-// merges can define a job twice) is repaired by a valid head the owner
-// approves.
-func TestAnInvalidBaseIsRepairedOnlyByAValidHeadTheOwnerApproves(t *testing.T) {
+func TestAnInvalidBaseRequiresTheRepairedPipelineToPass(t *testing.T) {
 	t.Parallel()
 	w := newCIWorld(t)
 	runner := branviltest.NewRunner(w.World, "repair-runner")
@@ -307,40 +269,19 @@ func TestAnInvalidBaseIsRepairedOnlyByAValidHeadTheOwnerApproves(t *testing.T) {
 	repair := number(w.Want(http.StatusCreated, "POST", w.RepoPath()+"/pulls", w.Mira,
 		map[string]any{"head": "repair", "base": "invalid", "title": "Repair", "body": "body"}).At("pull"))
 	ciEqual(t, w.Checks(repair).At("required_names"), []string{"test"}, "required_names")
+	if !w.hasBlocker(repair, "head_checks") {
+		t.Fatal("missing head_checks blocker")
+	}
+	status, v = w.merge(repair, head, invalid)
+	refusedFor(t, status, v, "head_checks")
 	runner.Drain("success")
-	if s := w.review(repair, w.Rowan, "approve", head); s != http.StatusCreated {
-		t.Errorf("rowan's review: %d", s)
+	if blockers := w.blockerCodes(repair); len(blockers) != 0 {
+		t.Fatalf("unexpected blockers: %v", blockers)
 	}
-	removedPipeline := func(sha string) {
-		t.Helper()
-		removal := w.Blocker(repair, "required_removal")
-		if removal == nil {
-			t.Fatal("no required_removal")
-		}
-		ciEqual(t, removal.At("jobs"), []string{"pipeline@" + sha[:12]}, "removed jobs")
-	}
-	removedPipeline(invalid)
-	if s := w.review(repair, w.Owner, "approve", head); s != http.StatusCreated {
-		t.Errorf("the owner's review: %d", s)
-	}
-	if w.hasBlocker(repair, "required_removal") {
-		t.Error("the owner's approval did not lift the removal")
-	}
-	// The approval covers that invalid file, not the next one.
-	moved := w.PushChange("invalid", "moved.txt", "1\n")
-	removedPipeline(moved)
-	if s := w.review(repair, w.Owner, "approve", head); s != http.StatusCreated {
-		t.Errorf("the owner's review: %d", s)
-	}
-	if w.hasBlocker(repair, "required_removal") {
-		t.Error("the owner's approval did not lift the removal")
-	}
-	status, v = w.merge(repair, head, moved)
+	status, v = w.merge(repair, head, invalid)
 	wantStatus(t, status, 200, v, "merge")
 }
 
-// An approval covers what the head itself removed: a required job the base
-// gained afterwards stays required until the head merges the base.
 func TestAnApprovedHeadAnswersForARequiredJobTheBaseGainsLater(t *testing.T) {
 	t.Parallel()
 	w := newCIWorld(t)
@@ -357,9 +298,6 @@ func TestAnApprovedHeadAnswersForARequiredJobTheBaseGainsLater(t *testing.T) {
 	ciEqual(t, w.Checks(n).At("required_names"), []string{"test", "lint"}, "required_names")
 	if lint := branviltest.Check(t, w.Checks(n), "lint"); lint.S("conclusion") != "failure" {
 		t.Errorf("%v", lint)
-	}
-	if w.hasBlocker(n, "required_removal") {
-		t.Error("required_removal")
 	}
 	checks := w.Blocker(n, "head_checks")
 	if checks == nil {

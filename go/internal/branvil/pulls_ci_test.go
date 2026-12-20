@@ -32,8 +32,7 @@ func requireApprovals(w *branviltest.World, n int) {
 // approve approves pull request at's head as token.
 func approve(w *branviltest.World, at, token, head string) {
 	w.T.Helper()
-	base := w.OK(at, token).S("base_sha")
-	w.Want(http.StatusCreated, "POST", at+"/reviews", token, map[string]any{"verdict": "approve", "commit": head, "base": base})
+	w.Want(http.StatusCreated, "POST", at+"/reviews", token, map[string]any{"verdict": "approve", "commit": head})
 }
 
 func TestReadinessOrderIsAppliedBeforePaginationAndBoundToTheCursor(t *testing.T) {

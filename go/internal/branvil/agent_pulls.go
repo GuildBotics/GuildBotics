@@ -60,7 +60,6 @@ func (a *Agent) CommentPull(ctx context.Context, url, body string, status *base.
 
 func (a *Agent) Review(ctx context.Context, url string, input NewReview) (Written[*ReviewSubmitted], error) {
 	input.Body = strings.TrimRightFunc(input.Body, unicode.IsSpace)
-	input.Base = nil
 	return agentPullRemark(ctx, a, url, "pulls_review", func(c *caller, repo string, n uint64) (*ReviewSubmitted, error) {
 		return a.app.reviewPull(ctx, c, repo, n, input)
 	})

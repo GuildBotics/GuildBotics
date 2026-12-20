@@ -138,8 +138,6 @@ function useBlockerDetails(pull: PullRequest, load = true, checksRepo = pull.rep
           : [];
       case "base_checks_failed":
         return [b.jobs.join(", ")];
-      case "required_removal":
-        return b.jobs.map((name) => t("landing.requiredRemoval", { name }));
       case "approvals":
         return [t("merge.approvals", { count: b.count!, required: b.required! })];
       case "unanswered":
@@ -323,7 +321,6 @@ export function LandingJourney({
       case "draft":
         return readyAction;
       case "approvals":
-      case "required_removal":
         return reviewLink;
       case "unanswered":
         return unanswered;

@@ -407,9 +407,7 @@ type Review struct {
 	Body        string `json:"body"`
 	Commit      string `json:"commit"`
 	SubmittedAt string `json:"submitted_at"`
-	// AcceptedRemovals are the required checks this head removed when an
-	// owner approved it: the approval accepts those and no others the base
-	// may require later.
+	// The stored review schema requires this array. New reviews leave it empty.
 	AcceptedRemovals []string   `json:"accepted_removals"`
 	Reactions        []Reaction `json:"reactions"`
 }

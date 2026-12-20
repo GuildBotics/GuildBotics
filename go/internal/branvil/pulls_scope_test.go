@@ -114,12 +114,11 @@ func wantReviewerStates(w *branviltest.World, pull string, states []any, approva
 	}
 }
 
-// submitReview submits a review of commit on the base pull shows now and
+// submitReview submits a review of commit and
 // returns its status, 201 or 400.
 func submitReview(w *branviltest.World, pull, token, verdict, commit string) int {
 	w.T.Helper()
-	base := w.OK(pull, token).At("base_sha").V
-	status, v := w.Post(pull+"/reviews", token, map[string]any{"verdict": verdict, "commit": commit, "base": base})
+	status, v := w.Post(pull+"/reviews", token, map[string]any{"verdict": verdict, "commit": commit})
 	if status != 201 && status != 400 {
 		w.T.Errorf("%s: %d %v", verdict, status, v)
 	}

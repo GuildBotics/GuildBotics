@@ -45,13 +45,10 @@ const ramReportMaxAge = 15 * time.Second
 const HubRunnerName = cifile.AutoRunner
 
 // PullRequired is what a pull request from a head into a base must pass.
-// The base decides, so a head cannot exempt itself.
 type PullRequired struct {
 	// Names are required of this head. A pipeline that cannot be judged
 	// requires the `pipeline` check, which no job can satisfy.
 	Names []string
-	// Removed are required by the base and no longer after merging this head.
-	Removed []string
 	// pipelineProblem is why the `pipeline` check fails for this pair, when
 	// the head's own run cannot say.
 	pipelineProblem *string
@@ -540,11 +537,10 @@ func (a *App) PullRequiredOf(ctx context.Context, repo *Repo, head, base string)
 // judgeRequired: the base decides what is required, and the merge result
 // decides what a head removes: a job the merge would keep stays required of
 // the head even if the head has not merged it yet. A head whose pipeline is
-// missing or invalid removes nothing. An invalid base can be repaired only
-// by a head whose merge leaves a valid pipeline, with the owner's approval,
-// since the base can no longer say what it requires.
+// missing or invalid removes nothing. Repairs of an invalid base must pass
+// the required jobs of the merged pipeline.
 func (a *App) judgeRequired(ctx context.Context, repo *Repo, head, base string) (PullRequired, error) {
-	unknown := PullRequired{Names: []string{"pipeline"}, Removed: []string{}, pipelineProblem: ptr(fmt.Sprintf(
+	unknown := PullRequired{Names: []string{"pipeline"}, pipelineProblem: ptr(fmt.Sprintf(
 		"The required checks of the base are unknown: its %s is invalid or the branch is gone.", PipelinePath))}
 	if base == "" {
 		return unknown, nil
@@ -569,30 +565,27 @@ func (a *App) judgeRequired(ctx context.Context, repo *Repo, head, base string) 
 	mergedJobs := merged != nil && !merged.Absent && !merged.Invalid
 	if atBase.Invalid {
 		if headJobs && mergedJobs {
-			// Named with the base: an approval covers this invalid file only.
-			return PullRequired{Names: append([]string{}, merged.Jobs...), Removed: []string{"pipeline@" + base[:min(len(base), 12)]}}, nil
+			return PullRequired{Names: append([]string{}, merged.Jobs...)}, nil
 		}
 		return unknown, nil
 	}
 	wanted := append([]string{}, atBase.Jobs...)
 	switch {
 	case headJobs && mergedJobs:
-		required := PullRequired{Names: []string{}, Removed: []string{}}
+		required := PullRequired{Names: []string{}}
 		for _, name := range wanted {
 			if slices.Contains(merged.Jobs, name) {
 				required.Names = append(required.Names, name)
-			} else {
-				required.Removed = append(required.Removed, name)
 			}
 		}
 		return required, nil
 	case atHead.Invalid:
-		return PullRequired{Names: append(wanted, "pipeline"), Removed: []string{}}, nil
+		return PullRequired{Names: append(wanted, "pipeline")}, nil
 	case merged != nil && merged.Invalid:
-		return PullRequired{Names: append(wanted, "pipeline"), Removed: []string{},
+		return PullRequired{Names: append(wanted, "pipeline"),
 			pipelineProblem: ptr(fmt.Sprintf("Merging this head would leave an invalid %s.", PipelinePath))}, nil
 	}
-	return PullRequired{Names: wanted, Removed: []string{}}, nil
+	return PullRequired{Names: wanted}, nil
 }
 
 // requiredAfterMerge is what the result of merging head into base requires;
