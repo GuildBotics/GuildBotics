@@ -257,6 +257,7 @@ body {
 }
 
 .workspace {
+  scrollbar-gutter: stable;
   --workspace-top-padding: 42px;
   --workspace-bottom-padding: 24px;
   background: var(--color-bg-base);
@@ -1970,9 +1971,9 @@ pre {
     transform: translate(-50%, -50%);
   }
 
-  /* At 1024px the list is 672px wide: the minimums and the three 16px gaps fill it exactly. */
+  /* Leave room for a scrollbar at 1024px, including the three 16px gaps. */
   .member-status-list {
-    grid-template-columns: minmax(216px, 0.9fr) minmax(154px, 1.4fr) minmax(154px, 1.2fr) minmax(
+    grid-template-columns: minmax(216px, 0.9fr) minmax(144px, 1.4fr) minmax(144px, 1.2fr) minmax(
         100px,
         0.7fr
       );

@@ -1,3 +1,4 @@
+import { expectStableExpansion } from "./layout";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { expect } from "@playwright/test";
@@ -6,7 +7,11 @@ import type { TicketTimelineResponse } from "../src/api/client";
 import type { Card } from "../src/repository/api/types";
 import { test } from "./stack-context";
 
-test.use({ timezoneId: "UTC", colorScheme: "light" });
+test.use({
+  launchOptions: { ignoreDefaultArgs: ["--hide-scrollbars"] },
+  timezoneId: "UTC",
+  colorScheme: "light",
+});
 
 for (const width of [1440, 1024]) {
   test(`shows a GitHub rerun with the selected wait below the ticket at ${width}px`, async ({
@@ -351,6 +356,24 @@ for (const width of [1440, 1024]) {
     }
     expect(await chart.evaluate((element) => element.scrollWidth)).toBe(
       await chart.evaluate((element) => element.clientWidth),
+    );
+    // Leave the first ticket's stacked checks open while toggling another ticket.
+    await page.clock.install({ time: new Date(at("12:00")) });
+    const second = structuredClone(timeline.tickets[0]);
+    second.url = repo + "/tickets/2";
+    second.label = "#2";
+    second.pulls[0].url = repo + "/pulls/2";
+    timeline.tickets.push(second);
+    await page.goto("/workspaces/acme/timeline");
+    await ticketRow.locator(".timeline-toggle").click();
+    await page.getByTestId(`track-${pull}`).locator("..").locator(".timeline-toggle").click();
+    await expect(success).toBeVisible();
+    await expectStableExpansion(
+      page.locator(".timeline-row-ticket .timeline-toggle").last(),
+      page
+        .locator(".timeline-time-tick")
+        .or(ticketRow.locator(".timeline-bar"))
+        .or(host.locator(".timeline-bar")),
     );
   });
 }
