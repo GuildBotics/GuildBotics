@@ -1,7 +1,9 @@
 """Check the Windows jobs against Git's path matching on a disposable tree."""
 
 import os
+import runpy
 import subprocess
+import tarfile
 import tomllib
 from pathlib import Path
 
@@ -51,3 +53,17 @@ def test_windows_job_selection(tmp_path, monkeypatch):
         "go-windows": shared | go,
         "hub-forward-windows": shared | forward,
     }
+
+
+def test_tool_layer_includes_registry_directory_without_registry_changes(tmp_path):
+    script = runpy.run_path(str(ROOT / "scripts/windows-ci-image.py"))
+    files = tmp_path / "Files"
+    tools = files / "gb"
+    tools.mkdir(parents=True)
+    (tools / "example.exe").write_bytes(b"client")
+    layer = tmp_path / "tools.tar"
+    script["write_layer"](layer, files)
+    with tarfile.open(layer) as archive:
+        assert archive.getmember("Hives").isdir()
+        assert archive.getmember("Files").isdir()
+        assert archive.extractfile("Files/gb/example.exe").read() == b"client"

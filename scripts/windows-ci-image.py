@@ -115,6 +115,15 @@ def windows_header(info):
     return info
 
 
+def write_layer(layer, files):
+    with tarfile.open(layer, "w", dereference=True) as tar:
+        tar.add(files, "Files", filter=windows_header)
+        # HCS requires this directory even when no registry keys change.
+        hives = tarfile.TarInfo("Hives")
+        hives.type = tarfile.DIRTYPE
+        tar.addfile(windows_header(hives))
+
+
 def build(layout):
     blobs = layout / "blobs/sha256"
     blobs.mkdir(parents=True, exist_ok=True)
@@ -147,8 +156,7 @@ def build(layout):
         work = Path(tmp)
         tools(work / "Files/gb", layout.parent)
         layer = work / "tools.tar"
-        with tarfile.open(layer, "w", dereference=True) as tar:
-            tar.add(work / "Files", "Files", filter=windows_header)
+        write_layer(layer, work / "Files")
         config["rootfs"]["diff_ids"].append("sha256:" + digest(layer))
         config["history"].append({"created_by": "scripts/windows-ci-image.py"})
         compressed = work / "tools.gz"
