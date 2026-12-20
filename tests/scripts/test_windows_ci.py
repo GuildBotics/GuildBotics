@@ -57,13 +57,20 @@ def test_windows_job_selection(tmp_path, monkeypatch):
 
 def test_tool_layer_includes_registry_directory_without_registry_changes(tmp_path):
     script = runpy.run_path(str(ROOT / "scripts/windows-ci-image.py"))
-    files = tmp_path / "Files"
-    tools = files / "gb"
-    tools.mkdir(parents=True)
+    tools = tmp_path / "gb"
+    tools.mkdir()
     (tools / "example.exe").write_bytes(b"client")
     layer = tmp_path / "tools.tar"
-    script["write_layer"](layer, files)
+    script["write_layer"](layer, tools)
     with tarfile.open(layer) as archive:
         assert archive.getmember("Hives").isdir()
         assert archive.getmember("Files").isdir()
+        assert archive.getmember("Files/gb").isdir()
+        for member in archive:
+            if member.name in ("Files", "Hives"):
+                assert member.isdir()
+                assert "MSWINDOWS.sd" not in member.pax_headers
+            else:
+                assert member.name == "Files/gb" or member.name.startswith("Files/gb/")
+                assert "(A;;FRFX;;;WD)" in member.pax_headers["MSWINDOWS.sd"]
         assert archive.extractfile("Files/gb/example.exe").read() == b"client"

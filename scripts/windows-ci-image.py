@@ -115,13 +115,15 @@ def windows_header(info):
     return info
 
 
-def write_layer(layer, files):
+def write_layer(layer, tools_dir):
     with tarfile.open(layer, "w", dereference=True) as tar:
-        tar.add(files, "Files", filter=windows_header)
-        # HCS requires this directory even when no registry keys change.
-        hives = tarfile.TarInfo("Hives")
-        hives.type = tarfile.DIRTYPE
-        tar.addfile(windows_header(hives))
+        # HCS needs both roots, even without registry changes. Tool ACLs
+        # belong only to the added subtree, never to the container root.
+        for name in ("Files", "Hives"):
+            directory = tarfile.TarInfo(name)
+            directory.type = tarfile.DIRTYPE
+            tar.addfile(directory)
+        tar.add(tools_dir, "Files/gb", filter=windows_header)
 
 
 def build(layout):
@@ -154,9 +156,9 @@ def build(layout):
 
     with tempfile.TemporaryDirectory(dir=layout) as tmp:
         work = Path(tmp)
-        tools(work / "Files/gb", layout.parent)
+        tools(work / "gb", layout.parent)
         layer = work / "tools.tar"
-        write_layer(layer, work / "Files")
+        write_layer(layer, work / "gb")
         config["rootfs"]["diff_ids"].append("sha256:" + digest(layer))
         config["history"].append({"created_by": "scripts/windows-ci-image.py"})
         compressed = work / "tools.gz"
