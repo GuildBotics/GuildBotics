@@ -100,7 +100,8 @@ type Repo struct {
 	// addition to these.
 	ProtectedBranches []string `json:"protected_branches"`
 	// RequiredApprovals is the approvals a merge or a publish needs.
-	RequiredApprovals uint64 `json:"required_approvals"`
+	RequiredApprovals uint64       `json:"required_approvals"`
+	ReleasePlan       *ReleasePlan `json:"release_plan,omitempty"`
 	// AutoLand lands its pull requests by themselves once they can.
 	AutoLand         bool `json:"auto_land"`
 	HoldWhileFailing bool `json:"hold_while_failing"`

@@ -73,7 +73,7 @@ func TestHubDataRestoresAnActualRustBackupAndMigratesOnlyCopiedRoots(t *testing.
 		return string(out)
 	}
 	out := runCLI("restore", "--from", archive, "--data-dir", target)
-	if !strings.Contains(out, "upgraded the backup from schema version 58 to 59") {
+	if !strings.Contains(out, "upgraded the backup from schema version 58 to 60") {
 		t.Fatalf("missing the Branvil conversion: %s", out)
 	}
 	runCLI("check", "--data-dir", target)

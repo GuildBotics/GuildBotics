@@ -2,13 +2,17 @@ package branvil
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"os"
+	"os/exec"
 	"strings"
 	"time"
+
+	"github.com/pelletier/go-toml/v2"
 
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/branvil/cifile"
@@ -24,7 +28,7 @@ import (
 // redbMoved replaces the Rust build's store once its data is in
 // `branvil.db`. It is not empty, since the Rust build would make a new
 // store of an empty file.
-const redbMoved = "This Branvil store was moved to branvil.db (schema version 59) by `guildbotics server hub-data upgrade`.\n" +
+const redbMoved = "This Branvil store was moved to branvil.db (schema version 60) by `guildbotics server hub-data upgrade`.\n" +
 	"The Rust build of GuildBotics cannot read it; the database as it was is the branvil-schema-58-*.redb next to it.\n"
 
 // Redb is the Rust build's store, or redbMoved once it is upgraded.
@@ -89,10 +93,18 @@ func Upgrade(dataDir string, out io.Writer) error {
 		if err != nil {
 			return err
 		}
+		changed, err := upgradeSchedules(layout.DB(), newGit(layout, "", 1, time.Minute))
+		if err != nil {
+			return err
+		}
+		if changed {
+			fmt.Fprintf(out, "upgraded %s from schema version 59 to %d\n%s\n", layout.DB(), store.SchemaVersion, checkStep(layout))
+			return nil
+		}
 		fmt.Fprintf(out, "%s already has schema version %d\n", layout.DB(), store.SchemaVersion)
 		return nil
 	}
-	report, config, err := upgradeRedb(layout)
+	report, config, err := upgradeRedb(layout, false)
 	if err != nil {
 		return fmt.Errorf("upgrading %s failed, and the server still reads it with the Rust build: %w", layout.Redb(), err)
 	}
@@ -107,7 +119,7 @@ func Upgrade(dataDir string, out io.Writer) error {
 // upgradeRedb moves the store and reports what it did. Until it replaces
 // `branvil.redb`, the Rust store and its configuration stay the ones in use;
 // the caller writes the returned configuration once the store has moved.
-func upgradeRedb(layout Layout) (string, configEdit, error) {
+func upgradeRedb(layout Layout, restoring bool) (string, configEdit, error) {
 	config, err := upgradedConfig(layout)
 	if err != nil {
 		return "", config, err
@@ -119,6 +131,11 @@ func upgradeRedb(layout Layout) (string, configEdit, error) {
 	dropped, err := store.FromRedb(layout.Redb(), partial)
 	if err != nil {
 		return "", config, err
+	}
+	if !restoring {
+		if _, err := upgradeSchedules(partial, newGit(layout, "", 1, time.Minute)); err != nil {
+			return "", config, err
+		}
 	}
 	if err := os.Rename(partial, layout.DB()); err != nil {
 		return "", config, err
@@ -176,4 +193,81 @@ func (c configEdit) write() error {
 // it until `guildbotics server hub-data check` passes.
 func checkStep(layout Layout) string {
 	return fmt.Sprintf("`guildbotics server hub-data check` has to pass before the server opens %s", layout.DB())
+}
+
+// Read only the old release keys. Unrelated job errors do not erase a plan.
+func legacyRelease(text string) (*parsedPipeline, string) {
+	var root map[string]any
+	if err := toml.Unmarshal([]byte(text), &root); err != nil {
+		return nil, err.Error()
+	}
+	file := tomlTable{values: root, err: new(error)}
+	table := file.table("release")
+	plan := ReleasePlan{Schedule: table.strings("schedule"), TimeZone: deref(table.string("time_zone"))}
+	if *table.err != nil {
+		return nil, (*table.err).Error()
+	}
+	rule, why := plan.rule()
+	return &parsedPipeline{release: rule}, why
+}
+
+func upgradeSchedules(path string, g *Git) (bool, error) {
+	ctx := context.Background()
+	return store.Upgrade59(path, func(w *store.Writer) error {
+		if g.program == "" {
+			program, err := exec.LookPath("git")
+			if err != nil {
+				return err
+			}
+			g.program = program
+		}
+		repos, err := store.PrefixAll[Repo](&w.Reader, store.Repos, nil)
+		if err != nil {
+			return err
+		}
+		for _, repo := range repos {
+			dir := g.layout.RepoDir(repo.Path)
+			tips, err := g.branchTips(ctx, dir)
+			if err != nil {
+				return fmt.Errorf("%s: %w", repo.Path, err)
+			}
+			tip := tips[repo.DefaultBranch]
+			if tip == "" {
+				continue
+			}
+			file, err := readPipelineWith(ctx, g, dir, tip, legacyRelease)
+			if err != nil {
+				return err
+			}
+			if file.invalid != nil {
+				return fmt.Errorf("%s: %s", repo.Path, *file.invalid)
+			}
+			if file.absent {
+				continue
+			}
+			rule := file.parsed.release
+			if len(rule.schedule) == 0 && rule.zone == time.UTC {
+				continue
+			}
+			repo.ReleasePlan = &ReleasePlan{rule.schedule, rule.zone.String()}
+			if err := w.Put(store.Repos, idKey(repo.ID), &repo); err != nil {
+				return err
+			}
+			state, err := releasesOf(&w.Reader, repo.ID)
+			if err != nil {
+				return err
+			}
+			if !state.Paused && len(rule.schedule) > 0 {
+				previous := state.LastSlot
+				state.reset(rule, time.Now())
+				if deref(previous) > deref(state.LastSlot) {
+					state.LastSlot = previous
+				}
+				if err := w.Put(store.CIReleases, idKey(repo.ID), state); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	})
 }

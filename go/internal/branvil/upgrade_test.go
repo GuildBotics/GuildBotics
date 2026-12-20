@@ -1,6 +1,7 @@
 package branvil_test
 
 import (
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"io"
@@ -268,14 +269,14 @@ func TestAFailedUpgradeLeavesTheRustStoreInUse(t *testing.T) {
 func TestRestoringABackupOfTheRustBuildKeepsEveryRecord(t *testing.T) {
 	t.Parallel()
 	data, out := restoreSchema58(t)
-	if !strings.Contains(out, "upgraded the backup from schema version 58 to 59") {
+	if !strings.Contains(out, "upgraded the backup from schema version 58 to 60") {
 		t.Errorf("restore: %s", out)
 	}
 	// Every record is as the Rust build wrote it, and the restore's check
 	// passed.
 	var want map[string][][2]string
 	fixtureJSON(t, "tables.json", &want)
-	want["meta"] = [][2]string{{hex.EncodeToString(store.Key{}.S("schema_version")), hex.EncodeToString([]byte("59"))}}
+	want["meta"] = [][2]string{{hex.EncodeToString(store.Key{}.S("schema_version")), hex.EncodeToString([]byte("60"))}}
 	got := tables(t, branvil.Layout(data).DB())
 	for name, entries := range want {
 		if !reflect.DeepEqual(got[name], entries) {
@@ -306,4 +307,117 @@ func TestRestoringABackupOfTheRustBuildKeepsEveryRecord(t *testing.T) {
 			}
 		}
 	})
+}
+
+// Schema 59 used the same buckets, without a release plan in the repository.
+func markSchema59(t *testing.T, data string) {
+	t.Helper()
+	db, err := store.OpenExisting(branvil.Layout(data).DB(), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := db.Write(func(w *store.Writer) error { return w.Put(store.Meta, store.Key{}.S("schema_version"), uint64(59)) }); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestUpgradeReleaseSchedules(t *testing.T) {
+	t.Parallel()
+	w := branviltest.NewWorld(t, nil)
+	path := w.RepoPath()
+	w.PushChange("old", branvil.PipelinePath, "[release]\nschedule=['08:00','*:35']\ntime_zone='Asia/Tokyo'\n"+branviltest.Pipeline("test"))
+	w.Want(200, "PATCH", path, w.Owner, map[string]any{"revision": w.OK(path, w.Owner).N("revision"), "default_branch": "old"})
+	w.Want(200, "POST", path+"/releases", w.Owner, map[string]any{"paused": true})
+	w.Want(201, "POST", "/repos", w.Owner, map[string]any{"path": "acme/manual", "default_branch": "main"})
+	w.PushTo("acme/manual", "main")
+	backup := filepath.Join(w.Dir, "backup")
+	w.Want(200, "POST", "/admin/backup", w.Owner, map[string]any{"to": backup})
+	w.Stop()
+	markSchema59(t, w.Data)
+	markSchema59(t, backup)
+	manifest := filepath.Join(backup, "manifest.json")
+	raw, err := os.ReadFile(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m map[string]any
+	if err = json.Unmarshal(raw, &m); err != nil {
+		t.Fatal(err)
+	}
+	m["schema_version"] = 59
+	db := branvil.Layout(backup).DB()
+	content, err := os.ReadFile(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range m["files"].([]any) {
+		f := item.(map[string]any)
+		if f["path"] == filepath.Base(db) {
+			sum := sha256.Sum256(content)
+			f["sha256"] = hex.EncodeToString(sum[:])
+			f["bytes"] = len(content)
+		}
+	}
+	raw, err = json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(manifest, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	dir := branvil.Layout(w.Data).RepoDir(branviltest.Repo)
+	if err = os.Rename(dir, dir+".away"); err != nil {
+		t.Fatal(err)
+	}
+	if err = branvil.Upgrade(w.Data, io.Discard); err == nil {
+		t.Fatal("missing repository accepted")
+	}
+	old, err := store.Open59(branvil.Layout(w.Data).DB())
+	if err != nil {
+		t.Fatal(err)
+	}
+	old.Close()
+	if err = os.Rename(dir+".away", dir); err != nil {
+		t.Fatal(err)
+	}
+	if err = branvil.Upgrade(w.Data, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if err = branvil.Check(w.Data, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	verify := func(data string) {
+		t.Helper()
+		if _, err := store.Open59(branvil.Layout(data).DB()); err == nil {
+			t.Fatal("old reader accepted upgraded database")
+		}
+		s := branviltest.Start(t, data, &branvil.MemoryVault{})
+		got := s.OK(path+"/releases", w.Owner)
+		if !got.B("paused") || got.S("schedule", 0) != "08:00" || got.S("schedule", 1) != "*:35" || got.S("time_zone") != "Asia/Tokyo" {
+			t.Fatal(got)
+		}
+		if manual := s.OK("/repos/"+branviltest.Encode("acme/manual")+"/releases", w.Owner); len(manual.Items("schedule")) != 0 || !manual.Null("next_at") {
+			t.Fatal(manual)
+		}
+		s.Want(200, "PATCH", path, w.Owner, map[string]any{"revision": s.OK(path, w.Owner).N("revision"), "release_plan": releasePlanInput("09:45", "UTC")})
+		s.Stop()
+		if err := branvil.Upgrade(data, io.Discard); err != nil {
+			t.Fatal(err)
+		}
+		s = branviltest.Start(t, data, &branvil.MemoryVault{})
+		defer s.Stop()
+		if got := s.OK(path+"/releases", w.Owner); !got.B("paused") || got.S("schedule", 0) != "09:45" {
+			t.Fatal(got)
+		}
+	}
+	verify(w.Data)
+	if err = os.RemoveAll(w.Data); err != nil {
+		t.Fatal(err)
+	}
+	restored := filepath.Join(w.Dir, "restored")
+	if _, err = branvil.Restore(t.Context(), backup, restored, branviltest.GitPath(t), io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	verify(restored)
 }

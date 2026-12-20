@@ -109,6 +109,10 @@ func ReadPostMerge(ctx context.Context, g *Git, dir, sha string) (map[string]boo
 }
 
 func readPipelineFile(ctx context.Context, g *Git, dir, sha string) (pipelineFile, error) {
+	return readPipelineWith(ctx, g, dir, sha, parsePipeline)
+}
+
+func readPipelineWith(ctx context.Context, g *Git, dir, sha string, parse func(string) (*parsedPipeline, string)) (pipelineFile, error) {
 	failed := func(what, stderr string) error {
 		return errInternal(fmt.Sprintf("%s %s of %s: %s", what, PipelinePath, sha, strings.TrimSpace(stderr)))
 	}
@@ -144,7 +148,7 @@ func readPipelineFile(ctx context.Context, g *Git, dir, sha string) (pipelineFil
 	if !utf8.Valid(out.Stdout) {
 		return invalid(PipelinePath + " is not UTF-8.")
 	}
-	parsed, why := parsePipeline(string(out.Stdout))
+	parsed, why := parse(string(out.Stdout))
 	if why != "" {
 		return invalid(why)
 	}

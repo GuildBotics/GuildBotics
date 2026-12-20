@@ -16,14 +16,14 @@ import (
 func TestReleaseSectionDefaultsAndValidation(t *testing.T) {
 	t.Parallel()
 	job := "[[jobs]]\nname='test'\nimage='alpine'\ncommands=['true']\n"
-	for _, text := range []string{job, "[release]\n" + job} {
+	for _, text := range []string{job, "[release]\nschedule=['noon']\ntime_zone='Mars/Base'\n" + job, "[release]\n" + job} {
 		p, why := parsePipeline(text)
 		if why != "" || p.release.prefix != "release/" || p.release.zone != time.UTC || len(p.release.schedule) != 0 {
 			t.Fatalf("default rule: %v %s", p, why)
 		}
 	}
-	p, why := parsePipeline("[release]\ntag_prefix='v-'\nschedule=['12:00','*:05','12:00','00:00','23:59']\ntime_zone='Asia/Tokyo'\n" + job)
-	if why != "" || p.release.prefix != "v-" || p.release.zone.String() != "Asia/Tokyo" ||
+	p, why := legacyRelease("[release]\ntag_prefix='v-'\nschedule=['12:00','*:05','12:00','00:00','23:59']\ntime_zone='Asia/Tokyo'\n" + job)
+	if why != "" || p.release.zone.String() != "Asia/Tokyo" ||
 		!slices.Equal(p.release.schedule, []string{"12:00", "*:05", "00:00", "23:59"}) {
 		t.Fatalf("configured rule: %v %s", p, why)
 	}
@@ -37,7 +37,11 @@ func TestReleaseSectionDefaultsAndValidation(t *testing.T) {
 		{"time_zone='Mars/Base'", "time_zone"}, {"time_zone='asia/tokyo'", "time_zone"},
 		{"time_zone='Factory'", "time_zone"}, {"every='day'", "every"},
 	} {
-		if _, why := parsePipeline("[release]\n" + c[0] + "\n" + job); !strings.Contains(why, c[1]) {
+		parse := legacyRelease
+		if strings.HasPrefix(c[0], "tag_prefix") || c[1] == "every" {
+			parse = parsePipeline
+		}
+		if _, why := parse("[release]\n" + c[0] + "\n" + job); !strings.Contains(why, c[1]) {
 			t.Errorf("%s: %s, want %q", c[0], why, c[1])
 		}
 	}
@@ -94,6 +98,7 @@ func TestReleaseSlotsFollowTheRuleZoneDayAndHour(t *testing.T) {
 func TestReleaseScheduleWaitsForNextSlotAndReleasesPointsBeforeNewest(t *testing.T) {
 	t.Parallel()
 	a, repo := ciServiceApp(t)
+	repo.ReleasePlan = &ReleasePlan{[]string{"12:00"}, "Asia/Tokyo"}
 	storedBare(t, a, repo, true)
 	work := newWorkTree(t, a, "main")
 	pipeline := "[release]\ntag_prefix='release/'\nschedule=['12:00']\ntime_zone='Asia/Tokyo'\n" +
@@ -190,56 +195,72 @@ func TestNarrowingSearchBoundariesAndUnusableProbes(t *testing.T) {
 	}
 }
 
-func TestReleaseScheduleChangeAndRestorationWaitForTheNextTime(t *testing.T) {
+func TestReleaseScheduleMigrationAndEditWaitForNextSlot(t *testing.T) {
 	t.Parallel()
 	a, repo := ciServiceApp(t)
-	storedBare(t, a, repo, true)
-	work := newWorkTree(t, a, "main")
-	ctx := t.Context()
-	dir := a.Layout.RepoDir(repo.Path)
-	job := "[[jobs]]\nname='test'\nimage='alpine'\ncommands=['true']\n"
-	commit := func(pipeline, title string) {
-		t.Helper()
-		work.write(PipelinePath, pipeline)
-		sha := work.commit(title)
-		work.push(repo, sha+":refs/heads/main")
-		must[string](t)(a.git.runOK(ctx, dir, "update-ref", "refs/branvil/verified/"+sha, sha, zeroSHA))
-	}
-	advance := func(day, hour, minute, count int) *releaseState {
-		t.Helper()
-		at := time.Date(2026, 11, day, hour, minute, 0, 0, time.UTC)
-		if err := a.advanceRelease(ctx, repo, at); err != nil {
-			t.Fatal(err)
-		}
-		state := must[*releaseState](t)(read(a.Store, func(r *store.Reader) (*releaseState, error) { return releasesOf(r, repo.ID) }))
-		if len(state.Released) != count {
-			t.Fatalf("%s has %d releases, want %d", at, len(state.Released), count)
-		}
-		return state
-	}
-	noon := "[release]\nschedule=['12:00']\ntime_zone='Asia/Tokyo'\n"
-	ten := "[release]\nschedule=['10:00']\ntime_zone='Asia/Tokyo'\n"
-	commit(noon+job, "noon")
-	if got := deref(advance(26, 3, 30, 0).LastSlot); got != "2026-11-26T03:00:00.000Z" {
-		t.Fatalf("first observed time = %s", got)
-	}
-	commit(ten+job, "ten")
-	advance(27, 2, 0, 0)
-	advance(28, 1, 0, 1)
-	commit(job, "remove")
-	if got := advance(28, 2, 0, 1).LastSlot; got != nil {
-		t.Fatalf("state retained last slot: %v", got)
-	}
-	commit(ten+job+"# back\n", "restore")
-	advance(29, 2, 0, 1)
-	advance(30, 1, 0, 2)
-	commit(ten+job+"# pause\n", "pause")
-	state := advance(30, 2, 0, 2)
-	state.Paused = true
-	if err := a.putRelease(repo, state); err != nil {
+	if err := a.Layout.Create(); err != nil {
 		t.Fatal(err)
 	}
-	advance(31, 1, 0, 2) // December 1
+	db := a.Layout.DB()
+	a.Store = must[*store.Store](t)(store.Open(db, 1))
+	storedBare(t, a, repo, false)
+	ctx := t.Context()
+	work := newWorkTree(t, a, "main")
+	dir := a.Layout.RepoDir(repo.Path)
+	job := "[[jobs]]\nname='test'\nimage='alpine'\ncommands=['true']\n"
+	commit := func(header string) string {
+		work.write(PipelinePath, header+job)
+		sha := work.commit("pipeline")
+		work.push(repo, sha+":refs/heads/main")
+		must[string](t)(a.git.runOK(ctx, dir, "update-ref", "refs/branvil/verified/"+sha, sha, zeroSHA))
+		return sha
+	}
+	first := commit("[release]\nschedule=['*:30']\ntime_zone='America/New_York'\n")
+	if err := a.Store.Write(func(w *store.Writer) error { return w.Put(store.Meta, store.Key{}.S("schema_version"), uint64(59)) }); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	synctest.Test(t, func(t *testing.T) {
+		time.Sleep(40 * time.Minute)
+		if !must[bool](t)(upgradeSchedules(db, a.git)) {
+			t.Fatal("not upgraded")
+		}
+		a.Store = must[*store.Store](t)(store.Open(db, 1))
+		defer a.Store.Close()
+		repo = must[*Repo](t)(read(a.Store, func(r *store.Reader) (*Repo, error) { return repoByID(r, repo.ID) }))
+		patrol := func(want map[string]string) {
+			t.Helper()
+			if err := a.advanceRelease(ctx, repo, time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			m := must[*releaseMain](t)(a.releaseMain(ctx, repo))
+			if !maps.Equal(m.state.Released, want) {
+				t.Fatalf("%v: %v, want %v", time.Now(), m.state.Released, want)
+			}
+			for tag, sha := range want {
+				if m.refs["refs/tags/"+tag] != sha {
+					t.Fatalf("%s did not tag %s", tag, sha)
+				}
+			}
+		}
+		patrol(nil)
+		time.Sleep(50 * time.Minute)
+		tags := map[string]string{"release/1999-12-31-1": first}
+		patrol(tags)
+		second := commit("")
+		repo = must[*Repo](t)(a.updateRecord(repo.ID, RepoPatch{Revision: repo.Revision, ReleasePlan: &ReleasePlan{[]string{"01:25", "01:35"}, "UTC"}}))
+		patrol(tags)
+		time.Sleep(5 * time.Minute)
+		tags["release/2000-01-01-1"] = second
+		patrol(tags)
+		patrol(tags)
+		repo = must[*Repo](t)(a.updateRecord(repo.ID, RepoPatch{Revision: repo.Revision, ReleasePlan: &ReleasePlan{}}))
+		commit("[release]\nschedule=['*:00']\n")
+		time.Sleep(2 * time.Hour)
+		patrol(tags)
+	})
 }
 
 func TestReleaseScheduleAfterResume(t *testing.T) {
@@ -270,6 +291,7 @@ func TestReleaseScheduleAfterResume(t *testing.T) {
 				}
 				patrol(0)
 				pause(true)
+				repo = must[*Repo](t)(a.updateRecord(repo.ID, RepoPatch{Revision: repo.Revision, ReleasePlan: &ReleasePlan{[]string{"*:00"}, "UTC"}}))
 				// No patrol observes the two scheduled times missed while paused.
 				time.Sleep(150 * time.Minute)
 				pause(false)
@@ -286,6 +308,7 @@ func TestReleaseScheduleAfterResume(t *testing.T) {
 func TestReleaseScheduleResumesAfterRecordingATagThatCouldNotBeWritten(t *testing.T) {
 	t.Parallel()
 	a, repo := ciServiceApp(t)
+	repo.ReleasePlan = &ReleasePlan{[]string{"12:00"}, "Asia/Tokyo"}
 	storedBare(t, a, repo, false)
 	work := newWorkTree(t, a, "main")
 	pipeline := "[release]\nschedule=['12:00']\ntime_zone='Asia/Tokyo'\n" +

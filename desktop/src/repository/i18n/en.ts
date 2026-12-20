@@ -111,8 +111,14 @@ export const en = {
   "release.resume": "Resume automatic releases",
   "release.paused": "Automatic releases are paused. Manual releases are still available.",
   "release.nextAt": "Next automatic release",
-  "release.manualOnly":
-    "Releases are made only from this page. Write release times in the [release] section of .guildbotics-ci.toml to release automatically.",
+  "release.manualOnly": "Manual releases only ({{zone}}).",
+  "release.edit": "Edit release schedule",
+  "release.times": "Release times",
+  "release.timesHelp":
+    "Separate up to 24 times with commas. Use 09:00 for daily or *:30 for hourly.",
+  "release.zone": "Release time zone",
+  "release.zoneHelp":
+    "IANA name for schedules and tag dates, including manual releases. Defaults to UTC.",
   "release.problem":
     "The release rule cannot be read, so no automatic release is made: {{problem}}",
   "release.prefix": "Release tags start with {{prefix}}; they cannot be pushed.",

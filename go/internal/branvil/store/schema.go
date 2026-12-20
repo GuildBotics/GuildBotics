@@ -4,4 +4,4 @@ package store
 // of any other version is refused instead of being misread. The Hub's
 // automatic update reads this line of each commit, so it stays one line in
 // this form.
-const SchemaVersion = 59
+const SchemaVersion = 60

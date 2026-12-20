@@ -113,8 +113,13 @@ export const ja: Record<MessageKey, string> = {
   "release.resume": "自動リリースの再開",
   "release.paused": "自動リリースを一時停止中です。手動でのリリースは引き続き可能です。",
   "release.nextAt": "次の自動のリリース",
-  "release.manualOnly":
-    "リリースはこの画面からだけ行います。.guildbotics-ci.toml の [release] に時刻を書くと、決まった時刻に自動でリリースします。",
+  "release.manualOnly": "手動のみ（{{zone}}）",
+  "release.edit": "リリースの予定を変更",
+  "release.times": "リリース時刻",
+  "release.timesHelp": "毎日なら 09:00、毎時なら *:30 のように、最大 24 件をカンマで区切ります。",
+  "release.zone": "リリースのタイムゾーン",
+  "release.zoneHelp":
+    "予定と手動を含むタグの日付に使う IANA 名（例 Asia/Tokyo）。省略時は UTC です。",
   "release.problem": "リリースのルールを読めないため、自動のリリースは行いません：{{problem}}",
   "release.prefix": "リリースタグの名前は {{prefix}} で始まります。push では付けられません。",
   "release.candidates": "確認済みのコミット",

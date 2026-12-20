@@ -273,16 +273,19 @@ type Store struct {
 // Open opens (or creates) the database at path, creates the missing tables,
 // and checks the schema version.
 func Open(path string, readConcurrency int) (*Store, error) {
-	return open(path, readConcurrency, true)
+	return open(path, readConcurrency, true, SchemaVersion)
 }
 
 // OpenExisting opens a store for offline validation without repairing its
 // metadata or creating any missing tables before the checks can see them.
 func OpenExisting(path string, readConcurrency int) (*Store, error) {
-	return open(path, readConcurrency, false)
+	return open(path, readConcurrency, false, SchemaVersion)
 }
 
-func open(path string, readConcurrency int, create bool) (*Store, error) {
+// Open59 opens only a schema 59 database for offline bundle restoration.
+func Open59(path string) (*Store, error) { return open(path, 1, false, 59) }
+
+func open(path string, readConcurrency int, create bool, expected uint64) (*Store, error) {
 	db, err := bbolt.Open(path, 0o600, &bbolt.Options{Timeout: openTimeout})
 	if errors.Is(err, bolterrors.ErrTimeout) {
 		return nil, fmt.Errorf("%s is already open by another GuildBotics process (stop the server first)", path)
@@ -308,9 +311,9 @@ func open(path string, readConcurrency int, create bool) (*Store, error) {
 			return w.Put(Meta, versionKey(), uint64(SchemaVersion))
 		case !found:
 			return fmt.Errorf("%s key %x: schema version is missing", Meta, versionKey())
-		case version != SchemaVersion:
+		case version != expected:
 			return fmt.Errorf("%s has schema version %d; this build reads only version %d (start from a new data directory)",
-				path, version, SchemaVersion)
+				path, version, expected)
 		}
 		return nil
 	}
@@ -544,4 +547,36 @@ func (r *Reader) Counts() (map[string]uint64, error) {
 		return nil
 	})
 	return counts, err
+}
+
+// Upgrade59 commits the conversion and version marker together.
+func Upgrade59(path string, convert func(*Writer) error) (bool, error) {
+	db, err := bbolt.Open(path, 0600, &bbolt.Options{Timeout: openTimeout})
+	if err != nil {
+		return false, err
+	}
+	defer db.Close()
+	changed := false
+	err = db.Update(func(tx *bbolt.Tx) error {
+		w := &Writer{Reader{tx}}
+		var version uint64
+		if _, err := w.Get(Meta, versionKey(), &version); err != nil {
+			return err
+		}
+		if version == SchemaVersion {
+			return nil
+		}
+		if version != 59 {
+			return fmt.Errorf("cannot upgrade schema version %d", version)
+		}
+		if err := convert(w); err != nil {
+			return err
+		}
+		if err := w.Put(Meta, uncheckedKey(), true); err != nil {
+			return err
+		}
+		changed = true
+		return w.Put(Meta, versionKey(), uint64(SchemaVersion))
+	})
+	return changed, err
 }

@@ -96,6 +96,7 @@ export interface RepoPatch {
   revision: number;
   default_branch?: string;
   required_approvals?: number;
+  release_plan?: { schedule: string[]; time_zone: string };
   auto_land?: boolean;
   hold_while_failing?: boolean;
   review_rounds?: number;

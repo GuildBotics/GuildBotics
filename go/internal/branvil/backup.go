@@ -361,7 +361,7 @@ func RestoreWithLimits(ctx context.Context, from, dataDir, gitPath string, out i
 	if err := json.Unmarshal(text, &m); err != nil {
 		return nil, base.RecordDecodeError("", filepath.Join(from, backupManifestName), err)
 	}
-	if m.Format != 1 || m.Service != "branvil" || m.SchemaVersion != store.SchemaVersion && m.SchemaVersion != store.RedbSchemaVersion {
+	if m.Format != 1 || m.Service != "branvil" || m.SchemaVersion != store.SchemaVersion && m.SchemaVersion != 59 && m.SchemaVersion != store.RedbSchemaVersion {
 		return nil, fmt.Errorf("unsupported Branvil backup format or schema (%d, %d)", m.Format, m.SchemaVersion)
 	}
 	dest, err := base.HostDirectory(dataDir, true)
@@ -392,7 +392,7 @@ func RestoreWithLimits(ctx context.Context, from, dataDir, gitPath string, out i
 		return nil, err
 	}
 	if m.SchemaVersion == store.RedbSchemaVersion {
-		_, config, err := upgradeRedb(layout)
+		_, config, err := upgradeRedb(layout, true)
 		if err == nil {
 			err = config.write()
 		}
@@ -402,8 +402,13 @@ func RestoreWithLimits(ctx context.Context, from, dataDir, gitPath string, out i
 		fmt.Fprintf(out, "upgraded the backup from schema version %d to %d\n", store.RedbSchemaVersion, store.SchemaVersion)
 	}
 	git := newGit(layout, gitPath, 1, time.Hour)
-	if err := restoreRepos(ctx, git, m.Repositories, bundles, out); err != nil {
+	if err := restoreRepos(ctx, git, m.Repositories, bundles, m.SchemaVersion != store.SchemaVersion, out); err != nil {
 		return nil, err
+	}
+	if m.SchemaVersion != store.SchemaVersion {
+		if _, err := upgradeSchedules(layout.DB(), git); err != nil {
+			return nil, err
+		}
 	}
 	if err := Check(stage, out); err != nil {
 		return nil, err
@@ -491,8 +496,14 @@ func restoreFile(root *os.Root, entry backupFile, dst string, link bool) error {
 	return nil
 }
 
-func restoreRepos(ctx context.Context, git *Git, repos []backupRepo, bundles map[string]string, out io.Writer) error {
-	s, err := store.Open(git.layout.DB(), 1)
+func restoreRepos(ctx context.Context, git *Git, repos []backupRepo, bundles map[string]string, legacy bool, out io.Writer) error {
+	var s *store.Store
+	var err error
+	if legacy {
+		s, err = store.Open59(git.layout.DB())
+	} else {
+		s, err = store.OpenExisting(git.layout.DB(), 1)
+	}
 	if err != nil {
 		return err
 	}
