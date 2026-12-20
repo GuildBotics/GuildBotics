@@ -12,8 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/pelletier/go-toml/v2"
-
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/branvil/cifile"
 	"guildbotics/go/internal/branvil/store"
@@ -93,7 +91,7 @@ func Upgrade(dataDir string, out io.Writer) error {
 		if err != nil {
 			return err
 		}
-		changed, err := upgradeSchedules(layout.DB(), newGit(layout, "", 1, time.Minute))
+		changed, err := upgradeSchedules(layout.DB(), newGit(layout, "", 1, time.Minute), out)
 		if err != nil {
 			return err
 		}
@@ -104,7 +102,7 @@ func Upgrade(dataDir string, out io.Writer) error {
 		fmt.Fprintf(out, "%s already has schema version %d\n", layout.DB(), store.SchemaVersion)
 		return nil
 	}
-	report, config, err := upgradeRedb(layout, false)
+	report, config, err := upgradeRedb(layout, false, out)
 	if err != nil {
 		return fmt.Errorf("upgrading %s failed, and the server still reads it with the Rust build: %w", layout.Redb(), err)
 	}
@@ -119,7 +117,7 @@ func Upgrade(dataDir string, out io.Writer) error {
 // upgradeRedb moves the store and reports what it did. Until it replaces
 // `branvil.redb`, the Rust store and its configuration stay the ones in use;
 // the caller writes the returned configuration once the store has moved.
-func upgradeRedb(layout Layout, restoring bool) (string, configEdit, error) {
+func upgradeRedb(layout Layout, restoring bool, out io.Writer) (string, configEdit, error) {
 	config, err := upgradedConfig(layout)
 	if err != nil {
 		return "", config, err
@@ -133,7 +131,7 @@ func upgradeRedb(layout Layout, restoring bool) (string, configEdit, error) {
 		return "", config, err
 	}
 	if !restoring {
-		if _, err := upgradeSchedules(partial, newGit(layout, "", 1, time.Minute)); err != nil {
+		if _, err := upgradeSchedules(partial, newGit(layout, "", 1, time.Minute), out); err != nil {
 			return "", config, err
 		}
 	}
@@ -195,23 +193,25 @@ func checkStep(layout Layout) string {
 	return fmt.Sprintf("`guildbotics server hub-data check` has to pass before the server opens %s", layout.DB())
 }
 
-// Read only the old release keys. Unrelated job errors do not erase a plan.
+// Only import schedules that could run under the previous pipeline schema.
 func legacyRelease(text string) (*parsedPipeline, string) {
-	var root map[string]any
-	if err := toml.Unmarshal([]byte(text), &root); err != nil {
-		return nil, err.Error()
-	}
-	file := tomlTable{values: root, err: new(error)}
-	table := file.table("release")
-	plan := ReleasePlan{Schedule: table.strings("schedule"), TimeZone: deref(table.string("time_zone"))}
-	if *table.err != nil {
-		return nil, (*table.err).Error()
-	}
-	rule, why := plan.rule()
-	return &parsedPipeline{release: rule}, why
+	return parsePipelineWithRelease(text, func(table tomlTable) (releaseRule, string) {
+		prefix, why := parseReleaseRule(table)
+		if why != "" {
+			return prefix, why
+		}
+		zone := table.string("time_zone")
+		if zone != nil && *zone == "" {
+			return prefix, "[release] time_zone cannot be empty."
+		}
+		plan := ReleasePlan{Schedule: table.strings("schedule"), TimeZone: deref(zone)}
+		rule, why := plan.rule()
+		rule.prefix = prefix.prefix
+		return rule, why
+	})
 }
 
-func upgradeSchedules(path string, g *Git) (bool, error) {
+func upgradeSchedules(path string, g *Git, out io.Writer) (bool, error) {
 	ctx := context.Background()
 	return store.Upgrade59(path, func(w *store.Writer) error {
 		if g.program == "" {
@@ -240,7 +240,8 @@ func upgradeSchedules(path string, g *Git) (bool, error) {
 				return err
 			}
 			if file.invalid != nil {
-				return fmt.Errorf("%s: %s", repo.Path, *file.invalid)
+				fmt.Fprintf(out, "%s: invalid %s, no automatic release schedule imported\n", repo.Path, PipelinePath)
+				continue
 			}
 			if file.absent {
 				continue
@@ -257,12 +258,9 @@ func upgradeSchedules(path string, g *Git) (bool, error) {
 			if err != nil {
 				return err
 			}
-			if !state.Paused && len(rule.schedule) > 0 {
-				previous := state.LastSlot
+			// A matching cursor may still have a release due after downtime.
+			if !state.Paused && len(rule.schedule) > 0 && deref(state.Schedule) != rule.scheduleKey() {
 				state.reset(rule, time.Now())
-				if deref(previous) > deref(state.LastSlot) {
-					state.LastSlot = previous
-				}
 				if err := w.Put(store.CIReleases, idKey(repo.ID), state); err != nil {
 					return err
 				}

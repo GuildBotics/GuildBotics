@@ -113,6 +113,8 @@ export const en = {
   "release.nextAt": "Next automatic release",
   "release.manualOnly": "Manual releases only ({{zone}}).",
   "release.edit": "Edit release schedule",
+  "release.tooManyTimes": "Enter at most 24 times.",
+  "release.invalidTime": "Use 09:00 or *:30 format and remove any empty entries.",
   "release.times": "Release times",
   "release.timesHelp":
     "Separate up to 24 times with commas. Use 09:00 for daily or *:30 for hourly.",

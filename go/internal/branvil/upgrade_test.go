@@ -331,6 +331,18 @@ func TestUpgradeReleaseSchedules(t *testing.T) {
 	w.Want(200, "POST", path+"/releases", w.Owner, map[string]any{"paused": true})
 	w.Want(201, "POST", "/repos", w.Owner, map[string]any{"path": "acme/manual", "default_branch": "main"})
 	w.PushTo("acme/manual", "main")
+	broken := map[string]string{
+		"badtime":   "[release]\nschedule=['noon']\n" + branviltest.Pipeline("test"),
+		"syntax":    "[release",
+		"badjob":    "[release]\nschedule=['08:00']\n[[jobs]]\nname='bad'\n",
+		"emptyzone": "[release]\ntime_zone=''\nschedule=['*:30']\n" + branviltest.Pipeline("test"),
+	}
+	for name, content := range broken {
+		repo := "acme/" + name
+		w.Want(201, "POST", "/repos", w.Owner, map[string]any{"path": repo, "default_branch": "main"})
+		w.PushChange(name, branvil.PipelinePath, content)
+		w.PushTo(repo, name+":main")
+	}
 	backup := filepath.Join(w.Dir, "backup")
 	w.Want(200, "POST", "/admin/backup", w.Owner, map[string]any{"to": backup})
 	w.Stop()
@@ -381,8 +393,14 @@ func TestUpgradeReleaseSchedules(t *testing.T) {
 	if err = os.Rename(dir+".away", dir); err != nil {
 		t.Fatal(err)
 	}
-	if err = branvil.Upgrade(w.Data, io.Discard); err != nil {
+	var report strings.Builder
+	if err = branvil.Upgrade(w.Data, &report); err != nil {
 		t.Fatal(err)
+	}
+	for name := range broken {
+		if !strings.Contains(report.String(), "acme/"+name) {
+			t.Fatal(report.String())
+		}
 	}
 	if err = branvil.Check(w.Data, io.Discard); err != nil {
 		t.Fatal(err)
@@ -393,6 +411,12 @@ func TestUpgradeReleaseSchedules(t *testing.T) {
 			t.Fatal("old reader accepted upgraded database")
 		}
 		s := branviltest.Start(t, data, &branvil.MemoryVault{})
+		for name := range broken {
+			v := s.OK("/repos/"+branviltest.Encode("acme/"+name)+"/releases", w.Owner)
+			if len(v.Items("schedule")) != 0 || !v.Null("next_at") {
+				t.Fatal(v)
+			}
+		}
 		got := s.OK(path+"/releases", w.Owner)
 		if !got.B("paused") || got.S("schedule", 0) != "08:00" || got.S("schedule", 1) != "*:35" || got.S("time_zone") != "Asia/Tokyo" {
 			t.Fatal(got)

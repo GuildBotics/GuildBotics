@@ -115,6 +115,8 @@ export const ja: Record<MessageKey, string> = {
   "release.nextAt": "次の自動のリリース",
   "release.manualOnly": "手動のみ（{{zone}}）",
   "release.edit": "リリースの予定を変更",
+  "release.tooManyTimes": "時刻は 24 件以内にしてください。",
+  "release.invalidTime": "時刻を 09:00 または *:30 の形式で入力し、空の項目を取り除いてください。",
   "release.times": "リリース時刻",
   "release.timesHelp": "毎日なら 09:00、毎時なら *:30 のように、最大 24 件をカンマで区切ります。",
   "release.zone": "リリースのタイムゾーン",

@@ -176,7 +176,11 @@ test("uses the saved repository schedule on the releases page", async ({ page })
   await page.goto(releases);
   await page.getByRole("link", { name: "Edit release schedule" }).click();
   await page.getByRole("switch", { name: "Automatic releases" }).click();
-  await page.getByLabel("Release times").fill("09:00, *:30");
+  const times = page.getByLabel("Release times");
+  await times.fill("09:00,");
+  await expect(times).toHaveAttribute("aria-invalid", "true");
+  await expect(page.getByText(/Use 09:00 or/)).toBeVisible();
+  await times.fill("09:00, *:30");
   await page.getByLabel("Release time zone").fill("Asia/Tokyo");
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect(page.getByText("Saved.", { exact: true })).toBeVisible();

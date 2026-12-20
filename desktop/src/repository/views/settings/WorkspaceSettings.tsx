@@ -303,9 +303,14 @@ function EditableRepo({ repo, tab }: { repo: Repository; tab: "basic" | "ci" }) 
     PROVIDERS.find((provider) => provider.name === form.upstream.provider)?.label ??
     form.upstream.provider;
   const pending = save.isPending || remove.isPending;
+  const timesError =
+    times.length > 24
+      ? t("release.tooManyTimes")
+      : times.some((slot) => !/^(?:[01]\d|2[0-3]|\*):[0-5]\d$/.test(slot))
+        ? t("release.invalidTime")
+        : null;
   const canSave =
-    times.length <= 24 &&
-    times.every((slot) => /^(?:[01]\d|2[0-3]|\*):[0-5]\d$/.test(slot)) &&
+    !timesError &&
     !pending &&
     !stale &&
     (repoDirty || dirty.upstream) &&
@@ -507,6 +512,7 @@ function EditableRepo({ repo, tab }: { repo: Repository; tab: "basic" | "ci" }) 
                   {form.plan.enabled && (
                     <TextInput
                       label={t("release.times")}
+                      error={timesError}
                       description={t("release.timesHelp")}
                       placeholder="09:00, 18:30, *:45"
                       value={form.plan.times}

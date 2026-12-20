@@ -158,6 +158,10 @@ func readPipelineWith(ctx context.Context, g *Git, dir, sha string, parse func(s
 // parsePipeline parses and validates a pipeline; the message is shown on
 // the failing `pipeline` check.
 func parsePipeline(text string) (*parsedPipeline, string) {
+	return parsePipelineWithRelease(text, parseReleaseRule)
+}
+
+func parsePipelineWithRelease(text string, parseRelease func(tomlTable) (releaseRule, string)) (*parsedPipeline, string) {
 	var root map[string]any
 	if err := toml.Unmarshal([]byte(text), &root); err != nil {
 		return nil, fmt.Sprintf("%s is not valid: %v", PipelinePath, err)
@@ -168,7 +172,7 @@ func parsePipeline(text string) (*parsedPipeline, string) {
 	release := file.table("release")
 	file.only("version", "jobs", "release")
 	release.only("tag_prefix", "schedule", "time_zone")
-	rule, releaseProblem := parseReleaseRule(release)
+	rule, releaseProblem := parseRelease(release)
 	var schemas []jobSchema
 	for _, t := range jobTables {
 		schemas = append(schemas, readJobSchema(t))

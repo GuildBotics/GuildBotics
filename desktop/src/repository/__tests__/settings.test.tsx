@@ -474,7 +474,15 @@ describe("settings", () => {
     await user.click(screen.getByRole("switch", { name: "Automatic releases" }));
     const save = screen.getByRole("button", { name: "Save" });
     expect(save).toBeDisabled();
-    await fill(user, screen.getByLabelText("Release times"), "09:00, *:30");
+    const times = screen.getByLabelText("Release times");
+    for (const invalid of ["9:00", "09:00,", Array(25).fill("*:30").join(",")]) {
+      await fill(user, times, invalid);
+      expect(times).toBeInvalid();
+      expect(save).toBeDisabled();
+      await user.clear(times);
+    }
+    await fill(user, times, "09:00, *:30");
+    expect(times).toBeValid();
     const zone = screen.getByLabelText("Release time zone");
     await user.clear(zone);
     await fill(user, zone, "Asia/Tokyo");

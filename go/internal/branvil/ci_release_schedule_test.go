@@ -1,6 +1,7 @@
 package branvil
 
 import (
+	"io"
 	"maps"
 	"os"
 	"path/filepath"
@@ -197,6 +198,12 @@ func TestNarrowingSearchBoundariesAndUnusableProbes(t *testing.T) {
 
 func TestReleaseScheduleMigrationAndEditWaitForNextSlot(t *testing.T) {
 	t.Parallel()
+	for _, previous := range []string{"", "*:30 America/New_York", "*:15 America/New_York"} {
+		t.Run("previous="+previous, func(t *testing.T) { testScheduleMigration(t, previous) })
+	}
+}
+
+func testScheduleMigration(t *testing.T, previous string) {
 	a, repo := ciServiceApp(t)
 	if err := a.Layout.Create(); err != nil {
 		t.Fatal(err)
@@ -216,6 +223,11 @@ func TestReleaseScheduleMigrationAndEditWaitForNextSlot(t *testing.T) {
 		return sha
 	}
 	first := commit("[release]\nschedule=['*:30']\ntime_zone='America/New_York'\n")
+	if previous != "" {
+		if err := a.putRelease(repo, &releaseState{Schedule: &previous, LastSlot: ptr("1999-12-31T22:30:00.000Z")}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if err := a.Store.Write(func(w *store.Writer) error { return w.Put(store.Meta, store.Key{}.S("schema_version"), uint64(59)) }); err != nil {
 		t.Fatal(err)
 	}
@@ -224,7 +236,7 @@ func TestReleaseScheduleMigrationAndEditWaitForNextSlot(t *testing.T) {
 	}
 	synctest.Test(t, func(t *testing.T) {
 		time.Sleep(40 * time.Minute)
-		if !must[bool](t)(upgradeSchedules(db, a.git)) {
+		if !must[bool](t)(upgradeSchedules(db, a.git, io.Discard)) {
 			t.Fatal("not upgraded")
 		}
 		a.Store = must[*store.Store](t)(store.Open(db, 1))
@@ -245,9 +257,18 @@ func TestReleaseScheduleMigrationAndEditWaitForNextSlot(t *testing.T) {
 				}
 			}
 		}
-		patrol(nil)
-		time.Sleep(50 * time.Minute)
 		tags := map[string]string{"release/1999-12-31-1": first}
+		if previous == "*:30 America/New_York" {
+			state := must[*releaseMain](t)(a.releaseMain(ctx, repo)).state
+			if deref(state.LastSlot) != "1999-12-31T22:30:00.000Z" {
+				t.Fatalf("migration advanced last slot: %s", deref(state.LastSlot))
+			}
+			patrol(tags)
+			patrol(tags)
+		} else {
+			patrol(nil)
+		}
+		time.Sleep(50 * time.Minute)
 		patrol(tags)
 		second := commit("")
 		repo = must[*Repo](t)(a.updateRecord(repo.ID, RepoPatch{Revision: repo.Revision, ReleasePlan: &ReleasePlan{[]string{"01:25", "01:35"}, "UTC"}}))
