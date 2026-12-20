@@ -42,6 +42,8 @@ en:
   runner_data_migration: "Remove [ci.executor] work_dir and [ci.microsandbox] home from config.toml. To choose a storage location, set [runner] data_dir to an absolute path."
   runner_storage_unprotected: "Other accounts can replace %{path}, so the runner cannot keep its sandboxes and caches under it. Make it owned by you or root and remove write access for group and others (for example `chmod go-w %{path}`). If this stopped a join, run hub-forward.sh join again; a joined runner retries by itself."
   runner_storage_failed: "The runner cannot prepare its storage at %{path}: %{reason}. Make sure you can write there and own it, and that group and others cannot write to it. If this stopped a join, run hub-forward.sh join again; a joined runner retries by itself."
+  runner_windows_key: "Verify the Hub's Windows release key and the signed update manifest."
+  runner_windows_offline: "Only offline Windows jobs are available until a dedicated network is configured."
   runner_windows_setup: "Register the protected Windows CI runner as described in hub-operations."
   runner_windows_network: "Check the dedicated Windows CI NAT and its WFP switch extension."
   runner_windows_error: "Windows CI is unavailable. %{reason}"

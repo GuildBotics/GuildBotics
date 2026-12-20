@@ -70,6 +70,10 @@ func (w *windowsHost) layers(digest string) ([]hcs.Layer, string, error) {
 		return nil, "", bad
 	}
 	dir := filepath.Join(w.home, imageVM(digest))
+	return registeredLayers(dir, bad)
+}
+
+func registeredLayers(dir string, bad error) ([]hcs.Layer, string, error) {
 	data, err := os.ReadFile(filepath.Join(dir, "layers.json"))
 	if err != nil {
 		return nil, "", err

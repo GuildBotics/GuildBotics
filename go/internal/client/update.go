@@ -3,6 +3,8 @@ package client
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
+	"encoding/hex"
 	"encoding/json/v2"
 	"errors"
 	"io"
@@ -31,6 +33,9 @@ const binaryTimeout = 120 * time.Second
 // Hub runs another version, or "" when this build goes on. The CLI's
 // consent credential reads the Hub's version.
 func PrepareUpdate(ctx context.Context, env Environment, executable string, stderr io.Writer) (string, error) {
+	if ProtectedRunner() {
+		return "", nil
+	}
 	return prepareWith(ctx, env, executable, stderr, func(data, language string) (*OwnerClient, error) {
 		owner, _, err := cliServer(ctx, data, language, env)
 		return owner, err
@@ -41,6 +46,16 @@ func PrepareUpdate(ctx context.Context, env Environment, executable string, stde
 // the runner API of server with its own token, so its machine needs no CLI
 // consent credential while nobody is logged in.
 func PrepareRunnerUpdate(ctx context.Context, env Environment, executable, server string, token func() (string, error), stderr io.Writer) (string, error) {
+	if ProtectedRunner() {
+		key, err := os.ReadFile(filepath.Join(filepath.Dir(executable), "release.pub"))
+		if err != nil {
+			return "", err
+		}
+		if len(key) != ed25519.PublicKeySize {
+			return "", errors.New(base.T(language(ctx, env.Lookup), "cli.server.runner_windows_key"))
+		}
+		env.releaseKey = key
+	}
 	return prepareWith(ctx, env, executable, stderr, func(_, language string) (*OwnerClient, error) {
 		token, err := token()
 		if err != nil {
@@ -109,7 +124,7 @@ func prepareAt(ctx context.Context, owner *OwnerClient, executable, ownVersion, 
 		return "", err
 	}
 	version, ok := health["version"].(string)
-	if !ok {
+	if !ok || version == "" {
 		return "", errors.New(base.T(language, "cli.server.update_invalid_version"))
 	}
 	if version == ownVersion {
@@ -144,12 +159,17 @@ func downloadUpdate(ctx context.Context, owner *OwnerClient, executable, version
 	}
 	defer lock.Release()
 	// Another caller may already have installed this version while we waited.
-	if installedVersion(ctx, executable, env.Entries) == version {
+	if env.releaseKey == nil && installedVersion(ctx, executable, env.Entries) == version {
 		return executable, nil
 	}
 	path := "/clients/" + target
 	var manifest map[string]any
-	if err := fetch(ctx, owner, path, requestTimeout, func(body io.Reader) error {
+	manifestPath, nonce := path, ""
+	if env.releaseKey != nil {
+		nonce = hex.EncodeToString(randBytes())
+		manifestPath += "?nonce=" + nonce
+	}
+	if err := fetch(ctx, owner, manifestPath, requestTimeout, func(body io.Reader) error {
 		return json.UnmarshalRead(io.LimitReader(body, 1<<20), &manifest)
 	}); err != nil {
 		return "", err
@@ -161,15 +181,36 @@ func downloadUpdate(ctx context.Context, owner *OwnerClient, executable, version
 	if !ok {
 		return "", errors.New(base.T(language, "cli.server.update_missing_hash"))
 	}
+	if env.releaseKey != nil {
+		signed, _ := manifest["signature"].(string)
+		signature, err := hex.DecodeString(signed)
+		if err != nil || len(env.releaseKey) != ed25519.PublicKeySize || !ed25519.Verify(env.releaseKey, protocol.ClientProof(nonce, version, target, hash), signature) {
+			return "", errors.New(base.T(language, "cli.server.runner_windows_key"))
+		}
+	}
 	var binary []byte
 	if err := fetch(ctx, owner, path+"/binary", binaryTimeout, func(body io.Reader) (err error) {
-		binary, err = io.ReadAll(body)
+		binary, err = io.ReadAll(io.LimitReader(body, (128<<20)+1))
 		return err
 	}); err != nil {
 		return "", err
 	}
-	if protocol.ClientDigest(binary) != hash {
+	if len(binary) > 128<<20 || protocol.ClientDigest(binary) != hash {
 		return "", errors.New(base.T(language, "cli.server.update_hash_mismatch"))
+	}
+	if env.releaseKey != nil {
+		// The supervisor atomically promotes this candidate after the worker
+		// has exited. Never run the normal installer from the privileged task.
+		candidate := executable + ".next.exe"
+		if err := base.AtomicWriteMode(candidate, binary, 0755); err != nil {
+			return "", err
+		}
+		probe, cancel := context.WithTimeout(ctx, requestTimeout)
+		defer cancel()
+		if installedVersion(probe, candidate, env.Entries) != version {
+			return "", errors.Join(errors.New(base.T(language, "cli.server.update_invalid_version")), os.Remove(candidate))
+		}
+		return candidate, nil
 	}
 	if mac {
 		err = env.writeMacCLI(ctx, executable, binary, "", language)

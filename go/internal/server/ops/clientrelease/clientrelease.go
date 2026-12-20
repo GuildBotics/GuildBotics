@@ -7,6 +7,8 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"crypto/ed25519"
+	"encoding/hex"
 	"encoding/json/v2"
 	"errors"
 	"io"
@@ -154,7 +156,7 @@ func Load(data, version string, target protocol.ClientTarget) ([]byte, error) {
 // runner's token both reach it: its manifest, or with binary the
 // executable. Without a published release it answers 503 with the remedy
 // in language.
-func Serve(w http.ResponseWriter, data, triple string, binary bool, language string) {
+func Serve(w http.ResponseWriter, data, triple string, binary bool, language, nonce string, vault Vault) {
 	version := base.BuildVersion()
 	var target protocol.ClientTarget
 	var content []byte
@@ -170,7 +172,22 @@ func Serve(w http.ResponseWriter, data, triple string, binary bool, language str
 		return
 	}
 	if !binary {
-		reply(w, http.StatusOK, map[string]string{"version": version, "target": target.Triple, "sha256": protocol.ClientDigest(content)})
+		hash := protocol.ClientDigest(content)
+		manifest := map[string]string{"version": version, "target": target.Triple, "sha256": hash}
+		if nonce != "" && vault != nil {
+			if n, err := hex.DecodeString(nonce); err != nil || len(n) != 32 || target != protocol.ClientTargets[0] {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			key, err := readKey(vault, false)
+			if err != nil {
+				reply(w, http.StatusServiceUnavailable, map[string]string{"message": base.T(language, "cli.server.runner_windows_key")})
+				return
+			}
+			defer clear(key)
+			manifest["signature"] = hex.EncodeToString(ed25519.Sign(key, protocol.ClientProof(nonce, version, target.Triple, hash)))
+		}
+		reply(w, http.StatusOK, manifest)
 		return
 	}
 	w.Header().Set("Content-Type", "application/octet-stream")

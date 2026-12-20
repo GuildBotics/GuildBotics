@@ -88,7 +88,17 @@ func main() {
 		}
 		cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NO_WINDOW, HideWindow: true}
 		err := cmd.Run()
-		if exit, ok := errors.AsType[*exec.ExitError](err); ok && exit.ExitCode() == 77 {
+		exit, exited := errors.AsType[*exec.ExitError](err)
+		if workerEnv != nil {
+			again, err := finishUpdate(exe, exited && exit.ExitCode() == 78)
+			if err != nil {
+				os.Exit(1)
+			}
+			if again {
+				continue
+			}
+		}
+		if exited && exit.ExitCode() == 77 {
 			if err := os.WriteFile(stopped, nil, 0600); err != nil {
 				os.Exit(1)
 			}
@@ -107,4 +117,30 @@ func retry(delay, uptime time.Duration, draw func(time.Duration) time.Duration) 
 	}
 	spread := delay / 5
 	return min(time.Minute, delay-spread+draw(2*spread+1)), min(time.Minute, delay*2)
+}
+
+// Keep a link to the previous worker until the new one has authenticated,
+// opened its runtime and acquired the runner lock. An early exit restores
+// the old image. Only the protected task calls this after its child exits.
+func finishUpdate(exe string, staged bool) (bool, error) {
+	previous := exe + ".previous"
+	if info, err := os.Stat(previous); err == nil {
+		current, err := os.Stat(exe)
+		if err == nil && os.SameFile(info, current) {
+			return false, os.Remove(previous)
+		}
+		return false, os.Rename(previous, exe)
+	} else if !os.IsNotExist(err) {
+		return false, err
+	}
+	if !staged {
+		return false, nil
+	}
+	if err := os.Link(exe, previous); err != nil {
+		return false, err
+	}
+	if err := os.Rename(exe+".next.exe", exe); err != nil {
+		return false, errors.Join(err, os.Remove(previous))
+	}
+	return true, nil
 }

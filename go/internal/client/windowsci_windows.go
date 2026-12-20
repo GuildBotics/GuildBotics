@@ -4,7 +4,10 @@ package client
 
 import (
 	"context"
+	"crypto/ed25519"
+	"encoding/hex"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -30,7 +33,7 @@ func ProtectedRunner() bool {
 
 // InstallWindowsRunner is invoked from an administrator-staged, verified
 // release. The trusted hash comes from the Hub over an independent channel.
-func InstallWindowsRunner(ctx context.Context, m Machine, digest, subnet, dns string) error {
+func InstallWindowsRunner(ctx context.Context, m Machine, digest, pin, subnet, dns string) error {
 	language := language(ctx, m.Env.Lookup)
 	root, err := native.ProtectedRoot()
 	if err != nil {
@@ -54,6 +57,10 @@ func InstallWindowsRunner(ctx context.Context, m Machine, digest, subnet, dns st
 	}
 	if !strings.EqualFold(protocol.ClientDigest(data), digest) {
 		return errors.New(base.T(language, "cli.server.update_hash_mismatch"))
+	}
+	publicKey, err := hex.DecodeString(pin)
+	if err != nil || len(publicKey) != ed25519.PublicKeySize {
+		return errors.New(base.T(language, "cli.server.runner_windows_key"))
 	}
 	port, err := protocol.ParsePort(m.Env.get(protocol.PortEnv), language)
 	if err != nil {
@@ -92,21 +99,27 @@ func InstallWindowsRunner(ctx context.Context, m Machine, digest, subnet, dns st
 	if err := windowsTasks(ctx, m, root, port, "preflight"); err != nil {
 		return err
 	}
+	// A manual verified setup supersedes any pending automatic update.
+	for _, suffix := range []string{".previous", ".next.exe"} {
+		if err := os.Remove(filepath.Join(root, "bin", "guildbotics.exe"+suffix)); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+	}
 	if err := native.PrepareNetwork(ctx, filepath.Join(root, "runner", "native"), language, subnet, dns); err != nil {
 		return err
 	}
-	return installPair(filepath.Join(root, "bin"), data, supervisorImage, func() error {
+	return installProtected(filepath.Join(root, "bin"), data, supervisorImage, publicKey, func() error {
 		return windowsTasks(ctx, m, root, port, "protected")
 	})
 }
 
-// Roll back both files on a partial update. The task must be stopped and
+// Roll back the binaries and trust anchor on a partial update. The task must be stopped and
 // disabled before installation; the existing CLI and tunnel are independent.
-func installPair(bin string, worker, supervisor []byte, register func() error) (err error) {
+func installProtected(bin string, worker, supervisor, key []byte, register func() error) (err error) {
 	for _, item := range []struct {
 		name string
 		data []byte
-	}{{"guildbotics.exe", worker}, {"guildbotics-runner.exe", supervisor}} {
+	}{{"guildbotics.exe", worker}, {"guildbotics-runner.exe", supervisor}, {"release.pub", key}} {
 		path := filepath.Join(bin, item.name)
 		old, readErr := os.ReadFile(path)
 		if readErr != nil && !os.IsNotExist(readErr) {
@@ -177,4 +190,39 @@ func adminOnly(sd *windows.SECURITY_DESCRIPTOR) bool {
 		}
 	}
 	return inherited
+}
+
+// RegisterWindowsImage is only available from the installed, protected copy.
+func RegisterWindowsImage(ctx context.Context, m Machine, ref, digest, source string) error {
+	lang := language(ctx, m.Env.Lookup)
+	root, err := native.ProtectedRoot()
+	if err != nil {
+		return err
+	}
+	if !ProtectedRunner() || !windows.GetCurrentProcessToken().IsElevated() {
+		return errors.New(base.T(lang, "cli.server.runner_windows_setup"))
+	}
+	home := filepath.Join(root, "runner", "native")
+	temp := filepath.Join(root, "temp")
+	for _, p := range []string{root, filepath.Join(root, "bin"), temp, filepath.Dir(home), home} {
+		if err := checkAdminDirectory(p); err != nil {
+			return err
+		}
+	}
+	lock, err := base.HoldLock(filepath.Join(root, "setup.lock"), base.SharedWriteTimeout)
+	if err != nil {
+		return err
+	}
+	defer lock.Release()
+	// HCS stages upper layers using the process temporary directory.
+	if err := os.Setenv("TMP", temp); err != nil {
+		return err
+	}
+	if !strings.EqualFold(filepath.Clean(os.TempDir()), temp) {
+		return windows.ERROR_ACCESS_DENIED
+	}
+	if err := native.ImportWindowsImage(ctx, home, ref, digest, source); err != nil {
+		return fmt.Errorf("%s: %w", base.T(lang, "cli.server.runner_windows_image", "image", ref, "path", home), withoutURL(err))
+	}
+	return nil
 }

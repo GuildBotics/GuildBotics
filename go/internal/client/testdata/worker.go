@@ -11,6 +11,10 @@ import (
 )
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "version" {
+		fmt.Println("new")
+		return
+	}
 	root := os.Getenv("USERPROFILE")
 	if os.Getenv("GUILDBOTICS_SERVER_PORT") == "23457" {
 		if os.Args[1] == "runner" {

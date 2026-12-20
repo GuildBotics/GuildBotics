@@ -42,6 +42,8 @@ ja:
   runner_data_migration: "config.toml から [ci.executor] work_dir と [ci.microsandbox] home を削除してください。保存先を変更する場合は [runner] data_dir に絶対パスを指定してください。"
   runner_storage_unprotected: "%{path} はほかのアカウントから書き換えられるため、ランナーはサンドボックスとキャッシュをその下に置けません。所有者をあなたか root にし、グループとほかのユーザーの書き込みを外してください（例: `chmod go-w %{path}`）。参加の途中で止まった場合は、hub-forward.sh join をもう一度実行してください。参加済みのランナーは自分で再試行します。"
   runner_storage_failed: "ランナーの保存先 %{path} を用意できません: %{reason}。その場所に書き込めること、所有者があなたで、グループとほかのユーザーが書き込めないことを確かめてください。参加の途中で止まった場合は、hub-forward.sh join をもう一度実行してください。参加済みのランナーは自分で再試行します。"
+  runner_windows_key: "Hub の Windows 配布用公開鍵と更新マニフェストの署名を確認してください。"
+  runner_windows_offline: "専用ネットワークの設定までは通信を使わない Windows ジョブだけ実行できます。"
   runner_windows_setup: "hub-operations の手順で保護された Windows CI ランナーを登録してください。"
   runner_windows_network: "Windows CI 専用 NAT と仮想スイッチの WFP 拡張機能を確認してください。"
   runner_windows_error: "Windows CI を実行できません。%{reason}"

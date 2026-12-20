@@ -95,6 +95,7 @@ type Settings struct {
 	MemberSnapshots string
 	RuntimeFiles    fs.FS
 	RuntimeError    error
+	Ready           func() error
 	Git             string
 	UserHome        string
 	Language        string
@@ -308,7 +309,12 @@ func ServeClaims(ctx context.Context, s *Settings) error {
 		runner.diskRoots = append(runner.diskRoots, storage)
 		current = WithNative(ms, local)
 	}
-	err = runner.Serve(ctx, current)
+	if s.Ready != nil {
+		err = s.Ready()
+	}
+	if err == nil {
+		err = runner.Serve(ctx, current)
+	}
 	if runtime != nil {
 		runtime.Drain(context.WithoutCancel(ctx))
 	}

@@ -28,7 +28,7 @@ func Branvil(data, git string, vault branvil.Vault, hub *branvil.HubRunner, read
 			if err != nil {
 				return nil, err
 			}
-			owner := branvilOwner{credentials, hubData}
+			owner := branvilOwner{credentials, hubData, vault}
 			if runs != nil {
 				service.SetHost(memberruns.BranvilHost{Host: owner, Hub: runs.Hub, Machine: runs.Machine})
 			} else {
@@ -67,12 +67,13 @@ func (b branvilEmbedded) Close()                          { _ = b.service.Close(
 // branvilOwner is the Hub as Branvil's host: its owner, and the client
 // release under its records data.
 type branvilOwner struct {
-	auth *auth.Auth
-	data string
+	auth  *auth.Auth
+	data  string
+	vault branvil.Vault
 }
 
 func (b branvilOwner) RunnerClient(w http.ResponseWriter, r *http.Request, target string, binary bool) {
-	api.ClientRelease(w, r, b.data, target, binary)
+	api.ClientRelease(w, r, b.data, target, binary, b.vault)
 }
 
 func (b branvilOwner) OwnerToken(token string) bool {

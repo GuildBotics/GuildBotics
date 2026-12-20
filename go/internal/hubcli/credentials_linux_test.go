@@ -92,7 +92,7 @@ func TestLinuxHubCredentials(t *testing.T) {
 	if err := store.Set(legacyAdminToken, "obsolete"); err != nil {
 		t.Fatal(err)
 	}
-	for _, args := range [][]string{{"server", "hub-notify"}, {"server", "hub-data", "upgrade"}, {"secrets", "--identities", "list"}} {
+	for _, args := range [][]string{{"server", "hub-notify"}, {"server", "windows-release-key"}, {"server", "hub-data", "upgrade"}, {"secrets", "--identities", "list"}} {
 		if out, err := basetest.Command(t, "guildbotics", env.With("CREDENTIALS_DIRECTORY", dir, "PATH", root+"/empty"), args...).CombinedOutput(); err != nil {
 			t.Fatalf("%v: %s", args, out)
 		}

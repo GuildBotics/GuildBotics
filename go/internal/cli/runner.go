@@ -42,10 +42,14 @@ func (a RunnerArgs) Options(path string, env base.LookupEnv) runner.Options {
 func runRunner(ctx context.Context, args []string, model RunnerArgs, command string, env client.Environment, stdout, stderr io.Writer) int {
 	options := model.Options(command, env.Lookup)
 	m := machine(env, stdout, stderr)
-	if command == "runner windows-setup" {
-		return outcome(stderr, client.InstallWindowsRunner(ctx, m, model.WindowsSetup.SHA256, model.WindowsSetup.Subnet, model.WindowsSetup.DNS))
+	if command == "runner windows-image" {
+		image := model.WindowsImage
+		return outcome(stderr, client.RegisterWindowsImage(ctx, m, image.Reference, image.Digest, image.Source))
 	}
-	if !client.ProtectedRunner() {
+	if command == "runner windows-setup" {
+		return outcome(stderr, client.InstallWindowsRunner(ctx, m, model.WindowsSetup.SHA256, model.WindowsSetup.ReleaseKey, model.WindowsSetup.Subnet, model.WindowsSetup.DNS))
+	}
+	if options.Command.Kind == runner.Serve || !client.ProtectedRunner() {
 		var prepare func(executable string) (string, error)
 		if options.Command.Kind == runner.Serve {
 			prepare = func(executable string) (string, error) {

@@ -71,7 +71,9 @@ func (h *HyperV) Inventory() executor.Inventory {
 		inv.Images = append(inv.Images, ci.Image{Reference: ref, OS: ci.Windows, Architecture: ci.Architecture(), Digest: digest})
 	}
 	if len(inv.Images) > 0 {
-		if err := h.Runtime.CheckNetwork(); err != nil {
+		if err := h.Runtime.CheckNetwork(); errors.Is(err, os.ErrNotExist) {
+			issues = append(issues, h.message("offline"))
+		} else if err != nil {
 			issues = append(issues, h.message("network")+" "+err.Error())
 		}
 	}

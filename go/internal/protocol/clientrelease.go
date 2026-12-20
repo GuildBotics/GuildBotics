@@ -23,3 +23,8 @@ func ClientDigest(binary []byte) string {
 	sum := sha256.Sum256(binary)
 	return hex.EncodeToString(sum[:])
 }
+
+// ClientProof binds one update request to the Hub's current release.
+func ClientProof(nonce, version, target, digest string) []byte {
+	return []byte("guildbotics.runner.release.v1\x00" + nonce + "\x00" + version + "\x00" + target + "\x00" + digest)
+}

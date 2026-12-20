@@ -121,6 +121,10 @@ func update(ctx context.Context, args []string, input *string, env client.Enviro
 	if updated == "" {
 		return 0, false
 	}
+	if client.ProtectedRunner() {
+		// Tell the supervising process to promote the verified worker.
+		return 78, true
+	}
 	var output bytes.Buffer
 	install := exec.CommandContext(ctx, updated, "install", "--skip-cleanup")
 	install.Stdout, install.Stderr = &output, &output
