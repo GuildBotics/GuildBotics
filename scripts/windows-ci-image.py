@@ -90,7 +90,7 @@ def tools(root, cache):
             "--only-binary",
             ":all:",
             "--python",
-            sys.executable,
+            Path(sys.executable).resolve(),
             "--target",
             root / "python/Lib/site-packages",
             "pytest==9.0.3",
