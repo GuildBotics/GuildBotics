@@ -1,6 +1,17 @@
 // Dispatch repository routes inside the shared application shell.
 
-import { Button, Card, Code, Group, Select, Stack, Text } from "@mantine/core";
+import {
+  Button,
+  Card,
+  Code,
+  Group,
+  Select,
+  Stack,
+  Tabs,
+  Text,
+  UnstyledButton,
+  useTabsContext,
+} from "@mantine/core";
 import { useEffect, useState } from "react";
 import { Navigate, useNavigate } from "react-router";
 import { Header } from "../ui/Header";
@@ -157,22 +168,9 @@ function RepositoryLists({
       {query.error && <ErrorMessage error={query.error} />}
       {repo ? (
         <>
-          <Group component="nav" aria-label={t("nav.repositories")} gap="xxs">
-            <Link
-              className="nav-item"
-              aria-current={!releases ? "page" : undefined}
-              to={href.repo(repo)}
-            >
-              {t("nav.pulls")}
-            </Link>
-            <Link
-              className="nav-item"
-              aria-current={releases ? "page" : undefined}
-              to={href.releases(workspace, repo)}
-            >
-              {t("nav.releases")}
-            </Link>
-          </Group>
+          <Tabs value={target(repo)}>
+            <RepositoryTabs workspace={workspace} repo={repo} />
+          </Tabs>
           {releases ? (
             <ReleasesView key={repo} repo={repo} />
           ) : (
@@ -189,5 +187,30 @@ function RepositoryLists({
         )
       )}
     </Stack>
+  );
+}
+
+// These tabs navigate to separate URLs, so keep native links and their keyboard behavior.
+function RepositoryTabs({ workspace, repo }: { workspace: string; repo: string }) {
+  const t = useT();
+  const { getStyles, variant, value } = useTabsContext();
+  return (
+    <nav {...getStyles("list", { variant })} aria-label={t("nav.repositories")}>
+      {[
+        { to: href.repo(repo), label: t("nav.pulls") },
+        { to: href.releases(workspace, repo), label: t("nav.releases") },
+      ].map(({ to, label }) => (
+        <UnstyledButton
+          key={to}
+          component={Link}
+          to={to}
+          {...getStyles("tab", { variant })}
+          mod={{ active: value === to }}
+          aria-current={value === to ? "page" : undefined}
+        >
+          {label}
+        </UnstyledButton>
+      ))}
+    </nav>
   );
 }

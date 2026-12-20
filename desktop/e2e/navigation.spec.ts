@@ -10,6 +10,38 @@ import { join } from "node:path";
 import { expect, type Locator } from "@playwright/test";
 import { ownerApi, readStackContext, test } from "./stack-context";
 
+test("repository links use the same tab indicators as member settings", async ({ page }) => {
+  const tabBar = (list: Locator) =>
+    list.evaluate((element) => [
+      getComputedStyle(element).display,
+      getComputedStyle(element, "::before").borderBottom,
+    ]);
+  const indicator = (item: Locator) =>
+    item.evaluate((element) => {
+      const style = getComputedStyle(element);
+      return [style.borderBottomWidth, style.borderBottomStyle, style.borderBottomColor];
+    });
+
+  await page.goto("/setup?section=members&person_id=local-agent&tab=basic");
+  const memberTabs = page.getByRole("tablist").first();
+  const bar = await tabBar(memberTabs);
+  const selected = await indicator(memberTabs.getByRole("tab", { selected: true }));
+  const idle = await indicator(memberTabs.getByRole("tab", { selected: false }).first());
+  expect(selected).not.toEqual(idle);
+
+  await page.goto("/workspaces/acme/repos/demo");
+  const tabs = page.getByRole("navigation", { name: "Repositories" });
+  const pulls = tabs.getByRole("link", { name: "Pull requests" });
+  const releases = tabs.getByRole("link", { name: "Releases" });
+  expect(await tabBar(tabs)).toEqual(bar);
+  expect(await indicator(pulls)).toEqual(selected);
+  expect(await indicator(releases)).toEqual(idle);
+  await releases.click();
+  await expect(releases).toHaveAttribute("aria-current", "page");
+  expect(await indicator(releases)).toEqual(selected);
+  expect(await indicator(pulls)).toEqual(idle);
+});
+
 test("uses one sidebar and session when changing screens and workspaces", async ({
   page,
 }, testInfo) => {
