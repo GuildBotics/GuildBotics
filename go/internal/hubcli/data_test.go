@@ -326,3 +326,33 @@ func TestUpgradeRunnerLimitsFromArchivedWorkspaces(t *testing.T) {
 		t.Fatalf("%+v", remote)
 	}
 }
+
+func TestHubDataUpgradeWithoutGit(t *testing.T) {
+	t.Parallel()
+	env := cliTestEnv(t).With("PATH", t.TempDir(), "LANGUAGE", "en")
+	root := filepath.Join(env.Home, "archive")
+	if err := writeBackupManifest(root, []string{filepath.Join(env.Home, "identity")}); err != nil {
+		t.Fatal(err)
+	}
+	connection := filepath.Join(root, "0", ".guildbotics/config/connections/branvil.yml")
+	writeFixture(t, connection, "service: branvil\n", 0o600)
+	upgrade := func() ([]byte, error) {
+		return basetest.Command(t, "guildbotics", env, "server", "hub-data", "upgrade", "--data-dir", root).CombinedOutput()
+	}
+	layout := branvil.Layout(filepath.Join(root, backupCodeHost))
+	for _, path := range []string{layout.DB(), layout.Redb()} {
+		writeFixture(t, path, "fixture", 0o600)
+		if out, err := upgrade(); err == nil || !bytes.Contains(out, []byte("git")) {
+			t.Fatalf("%s: %v %s", path, err, out)
+		}
+		if _, err := os.Stat(connection); err != nil {
+			t.Fatal("identity changed before Git lookup", err)
+		}
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if out, err := upgrade(); err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+}

@@ -124,7 +124,13 @@ func (e cliEntry) hubData(ctx context.Context, action string, cmd hubDataArgumen
 		}
 		git, err := exec.LookPath("git")
 		if err != nil {
-			return err
+			// An identity-only upgrade has no repository data to read.
+			layout := branvil.Layout(codeHost)
+			for _, path := range []string{layout.DB(), layout.Redb()} {
+				if _, statErr := os.Lstat(path); !errors.Is(statErr, fs.ErrNotExist) {
+					return err
+				}
+			}
 		}
 		if err := branvil.UpgradeRunnerLimits(codeHost, migration.member.CPUs, migration.member.MemoryMiB); err != nil {
 			return err
