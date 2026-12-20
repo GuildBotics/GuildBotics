@@ -289,10 +289,14 @@ describe("pages", () => {
     });
     renderApp("/workspaces/acme/pulls");
     const table = await screen.findByRole("table", { name: "Pull requests" });
+    const headers = within(table).getAllByRole("columnheader");
+    expect(headers.map((header) => header.textContent)).not.toContain("Repository");
+    const ciIndex = headers.indexOf(within(table).getByRole("columnheader", { name: "CI" }));
     const ciCell = (number: number) =>
       within(
-        within(table).getByRole("row", { name: `acme/demo !${number} Fix login` })
-          .children[4] as HTMLElement,
+        within(table).getByRole("row", { name: `acme/demo !${number} Fix login` }).children[
+          ciIndex
+        ] as HTMLElement,
       );
     expect(ciCell(1).getByText("Loading…")).toBeInTheDocument();
     expect(await ciCell(2).findByText("no checks")).toBeInTheDocument();

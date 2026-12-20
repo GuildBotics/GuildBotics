@@ -3985,7 +3985,7 @@ pre {
 
   .pull-list {
     grid-template-columns:
-      minmax(90px, 120px) max-content minmax(160px, 1fr)
+      max-content minmax(160px, 1fr)
       max-content max-content 110px 124px max-content;
     column-gap: 10px;
     min-width: 0;

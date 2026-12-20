@@ -95,7 +95,6 @@ export function PullsView({ repo }: { repo: string }) {
       ) : (
         <div className="list pull-list" role="table" aria-label={t("pulls.title")}>
           <div className="list-header pull-cols" role="row">
-            <span role="columnheader">{t("pulls.repository")}</span>
             <span role="columnheader">{t("pulls.number")}</span>
             <span role="columnheader">{t("ticket.title")}</span>
             <span role="columnheader">{t("pulls.state")}</span>
@@ -123,9 +122,6 @@ export function PullsView({ repo }: { repo: string }) {
                   role="row"
                   aria-label={`${p.repository} ${p.label} ${p.title}`}
                 >
-                  <Text span size="sm" c="dimmed" role="cell" truncate title={p.repository}>
-                    {p.repository.split("/")[1]}
-                  </Text>
                   <span className="mono" role="cell">
                     {p.label}
                   </span>
