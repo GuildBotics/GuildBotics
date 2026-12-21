@@ -205,6 +205,39 @@ test("sends a troubleshooting question through the real backend and reports the 
   expect(readFileSync(ctx.cliStubLog, "utf-8")).toBe("");
 });
 
+async function expectSelectionBackground(page: Page, row: Locator, selected: boolean) {
+  await page.mouse.move(0, 0);
+  const background = expect(row);
+  if (selected) await background.not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  else await background.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+}
+
+async function checkHistorySelection(page: Page, row: Locator, detail: Locator) {
+  const select = row.getByRole("button");
+  const reset = page.locator(".diagnostics-list:visible").getByRole("button").first();
+  for (const position of ["center", "right", "icon", "title", "keyboard"]) {
+    await expect(select).toHaveAttribute("aria-pressed", "false");
+    await expect(detail).toBeHidden();
+    await expectSelectionBackground(page, row, false);
+    if (position === "keyboard") await select.press("Enter");
+    else if (position === "title") await select.click();
+    else {
+      await row.scrollIntoViewIfNeeded();
+      const bounds = (await row.boundingBox())!;
+      const icon = (await row.locator(".person-avatar").boundingBox())!;
+      const x =
+        position === "icon"
+          ? icon.x + icon.width / 2
+          : bounds.x + (position === "right" ? bounds.width - 16 : bounds.width / 2);
+      await page.mouse.click(x, icon.y + icon.height / 2);
+    }
+    await expect(select, position).toHaveAttribute("aria-pressed", "true");
+    await expect(detail).toBeVisible();
+    await expectSelectionBackground(page, row, true);
+    await reset.click();
+  }
+}
+
 test("keeps executions and their records readable at both widths", async ({ page }) => {
   // Earlier journeys leave system alerts whose bands push the card out of view once they load.
   await page.route("**/api/system-alerts", (route) => route.fulfill({ json: { alerts: [] } }));
@@ -295,11 +328,25 @@ test("keeps executions and their records readable at both widths", async ({ page
   const card = page.locator(".diagnostics-list .diagnostics-item").filter({ has: selectExecution });
   await expect(card.getByText("Hub", { exact: true })).toBeInViewport();
   await expect(card.getByRole("img", { name: "Local Agent (local-agent)" })).toBeVisible();
+  const link = card.getByRole("link", { name: "#42", exact: true });
+  const url = "https://example.test/issues/42";
+  await page.context().route(url, (route) => route.fulfill({ body: "Ticket" }));
+  const opened = page.waitForEvent("popup");
+  await link.click();
+  const popup = await opened;
+  await expect(popup).toHaveURL(url);
+  await popup.close();
   const detail = page.waitForResponse((response) =>
     response.url().endsWith(`/diagnostics/traces/${traceId}`),
   );
-  await selectExecution.click();
+  await expect(selectExecution).toHaveAttribute("aria-pressed", "false");
+  await checkHistorySelection(
+    page,
+    card,
+    page.locator(".exec-summary").getByText("Hub", { exact: true }),
+  );
   expect((await detail).ok()).toBe(true);
+  await selectExecution.click();
   const selectedUrl = page.url();
   await page.getByRole("link", { name: "Log settings" }).click();
   await expect(page.getByRole("link", { name: "Logs", exact: true })).toHaveAttribute(
@@ -427,6 +474,11 @@ test("keeps executions and their records readable at both widths", async ({ page
   }
   await page.mouse.move(0, 0);
   await captureDiagnostics(page, "memory");
+  await checkHistorySelection(
+    page,
+    page.locator(".diagnostics-item").filter({ hasText: /Deployment review 1:/ }),
+    page.getByRole("heading", { name: /Deployment review 1:/ }),
+  );
   if (screenshotDirectory) {
     await page.getByRole("link", { name: "Log settings" }).click();
     await expect(page.getByRole("combobox", { name: "Detail", exact: true })).toBeVisible();
@@ -541,6 +593,12 @@ test("checks empty, populated and unreadable note lists", async ({ page }) => {
   await page.goto("/notes?q=affected");
   await expect(page.locator(".note-row")).toHaveCount(18);
   await captureDiagnostics(page, "many-notes");
+  const notes = page.locator(".note-row");
+  await expectSelectionBackground(page, notes.first(), true);
+  await notes.nth(1).click();
+  await expect(notes.nth(1)).toHaveAttribute("aria-pressed", "true");
+  await expectSelectionBackground(page, notes.first(), false);
+  await expectSelectionBackground(page, notes.nth(1), true);
   writeFileSync(join(team, "example-1", "meta.yml"), "[");
   await page.reload();
   await expect(page.getByText(/1 note excluded/)).toBeVisible();
