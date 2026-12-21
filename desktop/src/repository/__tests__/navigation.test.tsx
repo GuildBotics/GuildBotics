@@ -22,7 +22,7 @@ function setup(empty = false, configured = false) {
     "GET /api/v1/members": page([]),
     "GET /api/v1/repos": page([]),
     "GET /api/v1/repos/acme/demo/tickets/1": json(200, card("1", "new")),
-    "POST /api/v1/workspaces": json(201, workspace("gamma")),
+    "POST /-/guildbotics/api/workspace/storage": json(200, { workspace_name: "gamma" }),
   };
   for (const name of ["acme", "beta", "gamma"]) {
     routes[`GET /api/v1/workspaces/${name}`] = json(200, workspace(name));
@@ -61,7 +61,9 @@ describe("workspace navigation", () => {
         const dialog = await screen.findByRole("dialog", { name: "New workspace" });
         await user.type(within(dialog).getByRole("textbox", { name: "Name" }), "gamma");
         await user.click(within(dialog).getByRole("button", { name: "Create" }));
-        await waitFor(() => expect(fake.calls("POST", "/api/v1/workspaces")).toHaveLength(1));
+        await waitFor(() =>
+          expect(fake.calls("POST", "/-/guildbotics/api/workspace/storage")).toHaveLength(1),
+        );
       }
       const target = entry.startsWith("create") ? "gamma" : "beta";
       await expectStart(target);

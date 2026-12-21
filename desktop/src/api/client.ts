@@ -1739,6 +1739,7 @@ export function loginCliAgent(
   onDone: (saved: boolean, error?: string) => void,
 ): { send: (code: string) => void; close: () => void } {
   const scheme = window.location.protocol === "https:" ? "wss:" : "ws:";
+  const workspace = workspaceFromPath(window.location.pathname);
   const socket = new WebSocket(
     `${scheme}//${window.location.host}${API_PREFIX}/intelligences/cli-agents/${encodeURIComponent(tool)}/login`,
   );
@@ -1746,7 +1747,7 @@ export function loginCliAgent(
   const decoder = new TextDecoder();
   let finished = false;
   socket.onopen = () => {
-    if (!finished) socket.send(JSON.stringify({ csrf: getCsrfToken() }));
+    if (!finished) socket.send(JSON.stringify({ csrf: getCsrfToken(), workspace }));
   };
   socket.onmessage = (event) => {
     if (finished) return;

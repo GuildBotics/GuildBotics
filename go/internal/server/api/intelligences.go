@@ -40,7 +40,10 @@ func (a *API) intelligenceHome() string {
 }
 
 func (a *API) projectIntelligence(w http.ResponseWriter, r *http.Request) (setup.IntelligenceConfig, string, bool) {
-	root := a.Selected().Workspace
+	root, resolved := a.requestedWorkspace(w, r)
+	if !resolved {
+		return setup.IntelligenceConfig{}, "", false
+	}
 	if root == "" {
 		fail(w, r, http.StatusBadRequest, "project_not_found", nil)
 		return setup.IntelligenceConfig{}, "", false
@@ -156,7 +159,11 @@ func (a *API) validateIntelligenceInput(update *setup.IntelligenceUpdate, lang s
 
 func (a *API) providers(w http.ResponseWriter, r *http.Request) {
 	roots := []string{filepath.Join(a.intelligenceTemplates(), "intelligences", "models")}
-	if root := a.Selected().Workspace; root != "" {
+	root, resolved := a.requestedWorkspace(w, r)
+	if !resolved {
+		return
+	}
+	if root != "" {
 		roots = append([]string{filepath.Join(root, ".guildbotics", "config", "intelligences", "models")}, roots...)
 	}
 	providers, err := setup.Providers(roots...)

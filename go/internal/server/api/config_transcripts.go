@@ -67,7 +67,10 @@ func (a *API) transcriptSettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	root := a.Selected().Workspace
+	root, resolved := a.requestedWorkspace(w, r)
+	if !resolved {
+		return
+	}
 	if root == "" {
 		key := "workspace_not_configured.plain"
 		if put {

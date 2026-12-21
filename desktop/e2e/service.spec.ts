@@ -359,3 +359,61 @@ async function captureScreens(
     }
   }
 }
+
+for (const language of ["ja", "en"]) {
+  for (const scheme of ["light", "dark"] as const) {
+    test(`workspace settings with a long location in ${language} and ${scheme}`, async ({
+      page,
+    }) => {
+      const dir = process.env.GUILDBOTICS_SCREENSHOT_DIR;
+      test.skip(!dir, "Set the screenshot output directory");
+      await page.emulateMedia({ colorScheme: scheme, reducedMotion: "reduce" });
+      await page.route("**/api/v1/admin/language", (route) =>
+        route.fulfill({ json: { language } }),
+      );
+      await page.route("**/-/guildbotics/api/workspace/storage", (route) =>
+        route.fulfill({
+          status: 409,
+          json: {
+            code: "unsafe_host_path",
+            message:
+              language === "ja" ? "移動先は既に使用中です。" : "The destination is already in use.",
+          },
+        }),
+      );
+      await page.goto("/setup?section=project");
+      const advanced = page.getByText(language === "ja" ? "詳細設定" : "Advanced settings", {
+        exact: true,
+      });
+      await advanced.click();
+      const target = page.getByLabel(
+        language === "ja" ? "Hub 上のデータの保存先" : "Data location on the Hub",
+      );
+      await target.fill("/example/" + "long-folder-".repeat(20));
+      const change = language === "ja" ? "変更" : "Change";
+      for (const width of [1024, 1440]) {
+        await page.setViewportSize({ width, height: 1000 });
+        await expect(page.locator("html")).toHaveAttribute("data-mantine-color-scheme", scheme);
+        const capture = async (state: string) => {
+          expect(
+            await page.locator(".workspace").evaluate((el) => el.scrollWidth <= el.clientWidth),
+          ).toBe(true);
+          await page.screenshot({
+            path: resolve(dir!, `${language}-${scheme}-${width}-${state}.png`),
+            animations: "disabled",
+            mask: [page.locator(".secret,.mantine-PasswordInput-input")],
+          });
+        };
+        await capture("settings");
+        await page.getByRole("button", { name: change, exact: true }).click();
+        const dialog = page.getByRole("dialog");
+        await dialog.getByRole("button", { name: change, exact: true }).click();
+        await expect(dialog.getByRole("alert")).toBeVisible();
+        expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+        await capture("error");
+        await page.keyboard.press("Escape");
+        await expect(dialog).toHaveCount(0);
+      }
+    });
+  }
+}

@@ -86,6 +86,6 @@ test("warns on a lost event stream and refreshes the screen after the server res
     page.getByRole("navigation", { name: "Settings sections", exact: true }),
   ).toBeVisible();
   // The shell appears before the browser has read the recovered device configuration.
-  await expect(page.getByRole("textbox", { name: "Workspace", exact: true })).toHaveValue(/\S/);
+  await expect(page.getByLabel("Project description")).toBeVisible();
   await expect(registryWarning).toHaveCount(0);
 });

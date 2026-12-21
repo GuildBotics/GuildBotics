@@ -169,3 +169,52 @@ func (a *App) ShowIdentity(account, name string, avatar []byte) error {
 // SetupError translates a refused embedded owner operation the same way as
 // the agent API.
 func SetupError(err error, operation string) error { return agentError(err, operation) }
+
+// ChangeExecutionRoot compares the assignment inside the same transaction as
+// the update. A namespace can only be removed while it has no repositories.
+func (a *App) ChangeExecutionRoot(name, from, to string, remove bool) error {
+	return a.Store.Write(func(w *store.Writer) error {
+		ws, err := workspaceByName(&w.Reader, name)
+		if err != nil {
+			return err
+		}
+		root := ""
+		if ws.ExecutionRoot != nil {
+			root = *ws.ExecutionRoot
+		}
+		if root != from {
+			return errConflict("Workspace %s changed.", name)
+		}
+		if remove {
+			repos, err := store.PrefixAll[Repo](&w.Reader, store.Repos, nil)
+			if err != nil {
+				return err
+			}
+			for _, repo := range repos {
+				if repo.Workspace == ws.ID {
+					return errConflict("Workspace %s contains repositories.", name)
+				}
+			}
+			if _, err = w.Del(store.Workspaces, idKey(ws.ID)); err != nil {
+				return err
+			}
+			return reindex(w, workspaceIndex(ws), nil)
+		}
+		ws.ExecutionRoot = nil
+		if err = w.Put(store.Workspaces, idKey(ws.ID), ws); err != nil {
+			return err
+		}
+		return registerExecutionRoot(w, to, name, true)
+	})
+}
+
+// CreateWithRoot creates the namespace and assignment together.
+func (a *App) CreateWithRoot(name, root string) error {
+	return a.Store.Write(func(w *store.Writer) error {
+		if _, taken, err := pathID(&w.Reader, "workspace", name); err != nil || taken {
+			return cmpErr(err, errConflict("Workspace %s already exists.", name))
+		}
+		_, err := InsertWorkspace(w, name, &root)
+		return err
+	})
+}

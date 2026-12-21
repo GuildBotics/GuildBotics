@@ -75,7 +75,10 @@ func (a *API) revisionsReply(w http.ResponseWriter, r *http.Request, revisions c
 }
 
 func (a *API) selectedSetup(w http.ResponseWriter, r *http.Request, project bool) (setup.Setup, string, bool) {
-	root := a.Selected().Workspace
+	root, resolved := a.requestedWorkspace(w, r)
+	if !resolved {
+		return setup.Setup{}, "", false
+	}
 	missing := "None"
 	if root != "" {
 		missing = filepath.Join(configDir(root), setup.ProjectFile)
@@ -130,6 +133,16 @@ func (a *API) initProject(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		refuse(w, r, &commands.Refusal{Status: 400, Code: "invalid_workspace_location", Reason: environment.Spoken(err, language(r))})
 		return
+	}
+	if r.Header.Get(workspaceHeader) != "" {
+		assigned, ok := a.requestedWorkspace(w, r)
+		if !ok {
+			return
+		}
+		if assigned != "" && assigned != root {
+			fail(w, r, 409, "command_workspace_changing", nil)
+			return
+		}
 	}
 	service, err := a.setupAt(root)
 	if err == nil {
@@ -390,7 +403,10 @@ func (a *API) avatarReply(w http.ResponseWriter, r *http.Request, timestamp int6
 }
 
 func (a *API) serviceSettings(w http.ResponseWriter, r *http.Request) {
-	root := a.Selected().Workspace
+	root, resolved := a.requestedWorkspace(w, r)
+	if !resolved {
+		return
+	}
 	if root == "" {
 		fail(w, r, 400, "config_not_found", nil)
 		return

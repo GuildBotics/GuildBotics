@@ -89,11 +89,6 @@ func (a *API) registryProblem(err error, lang string) string {
 }
 
 func (a *API) workspaces(w http.ResponseWriter, r *http.Request) {
-	if app := a.memberApp(); app != nil {
-		roots, err := app.ExecutionRoots()
-		a.setupReply(w, r, roots, err)
-		return
-	}
 	roots, err := workspace.Registered(a.data)
 	if err != nil {
 		refuse(w, r, &commands.Refusal{Status: 400, Code: "unsafe_host_path", Reason: a.registryProblem(err, language(r))})
@@ -122,6 +117,14 @@ func (a *API) forgetWorkspace(w http.ResponseWriter, r *http.Request) {
 		refuse(w, r, &commands.Refusal{Status: 400, Code: "unsafe_host_path", Key: "safe_paths.active_workspace"})
 		return
 	}
+	if _, found, err := base.ReadHostFileIfPresent(a.moveJournal()); err != nil || found {
+		fail(w, r, 503, "config_busy", nil)
+		return
+	}
+	if _, err := workspace.Registered(a.data); err != nil {
+		refuse(w, r, &commands.Refusal{Status: 400, Code: "unsafe_host_path", Reason: a.registryProblem(err, language(r))})
+		return
+	}
 	if app := a.memberApp(); app != nil {
 		if err := app.ForgetExecutionRoot(named); err != nil {
 			a.setupError(w, r, err)
@@ -147,6 +150,16 @@ func (a *API) switchWorkspace(w http.ResponseWriter, r *http.Request) {
 	if !a.switching.TryLock() {
 		refuse(w, r, a.activeSwitchRefusal(true))
 		return
+	}
+	if r.Header.Get(workspaceHeader) != "" {
+		root, ok := a.requestedWorkspace(w, r)
+		if !ok || root == "" || root != *req.Directory {
+			a.switching.Unlock()
+			if ok {
+				fail(w, r, 409, "command_workspace_changing", nil)
+			}
+			return
+		}
 	}
 	result := make(chan switchResult, 1)
 	if !a.Work.Go(func(context.Context) {

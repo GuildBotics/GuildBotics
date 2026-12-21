@@ -171,7 +171,11 @@ func (a *API) slackVerify(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &req) {
 		return
 	}
-	service, rows, probe, ok := a.checkedSlackSetup(w, r, a.Selected().Workspace)
+	root, resolved := a.requestedWorkspace(w, r)
+	if !resolved {
+		return
+	}
+	service, rows, probe, ok := a.checkedSlackSetup(w, r, root)
 	if !ok {
 		return
 	}
@@ -304,7 +308,10 @@ func (a *API) slackAvatar(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, 404, "avatar_provider_unknown", nil)
 		return
 	}
-	root := a.Selected().Workspace
+	root, resolved := a.requestedWorkspace(w, r)
+	if !resolved {
+		return
+	}
 	service, rows, probe, ok := a.checkedSlackSetup(w, r, root)
 	if !ok {
 		return

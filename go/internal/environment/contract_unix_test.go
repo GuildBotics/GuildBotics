@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"guildbotics/go/internal/workspace"
 )
 
 func symlinkAt(t *testing.T, target, link string) {
@@ -54,10 +56,27 @@ func TestProtectedRootsIncludeCredentialAliasesAndRegisteredWorkspaces(t *testin
 	target := filepath.Join(root, "destination")
 	mkdirs(t, home, target, other)
 	symlinkAt(t, target, filepath.Join(home, ".ssh"))
-	denied := protectedDirectories(home, filepath.Join(root, "workspace"), []string{other})
+	data := t.TempDir()
+	if err := workspace.Register(data, other); err != nil {
+		t.Fatal(err)
+	}
+	deniedRoots := func() []string {
+		registered, err := workspace.Registered(data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return protectedDirectories(home, filepath.Join(root, "workspace"), registered)
+	}
+	denied := deniedRoots()
 	for _, path := range []string{home, target, other} {
 		if _, err := ValidateMountSource(path, denied); !refused(err) {
 			t.Errorf("unprotected %s: %v", path, err)
 		}
+	}
+	if _, err := workspace.Unregister(data, other); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ValidateMountSource(other, deniedRoots()); err != nil {
+		t.Fatal(err)
 	}
 }

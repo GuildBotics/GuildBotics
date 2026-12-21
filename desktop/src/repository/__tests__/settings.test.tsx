@@ -178,7 +178,7 @@ describe("settings", () => {
     const fake = fakeApi({
       ...SHELL,
       "GET /api/v1/repos": page([]),
-      "POST /api/v1/workspaces": json(201, { name: "beta", lanes: [] }),
+      "POST /-/guildbotics/api/workspace/storage": json(200, { workspace_name: "beta" }),
       "GET /api/v1/workspaces/beta": json(200, { name: "beta", lanes: ["new"] }),
       "GET /api/v1/workspaces/beta/board/cards": page([]),
     });
@@ -188,8 +188,13 @@ describe("settings", () => {
     const dialog = await screen.findByRole("dialog", { name: "New workspace" });
     await fill(user, within(dialog).getByRole("textbox", { name: "Name" }), "beta");
     await user.click(within(dialog).getByRole("button", { name: "Create" }));
-    await waitFor(() => expect(fake.calls("POST", "/api/v1/workspaces")).toHaveLength(1));
-    expect(fake.calls("POST", "/api/v1/workspaces")[0]?.body).toEqual({ name: "beta" });
+    await waitFor(() =>
+      expect(fake.calls("POST", "/-/guildbotics/api/workspace/storage")).toHaveLength(1),
+    );
+    expect(fake.calls("POST", "/-/guildbotics/api/workspace/storage")[0]?.body).toEqual({
+      name: "beta",
+      action: "create",
+    });
     await waitFor(() => expect(window.location.pathname).toBe("/workspaces/beta/task-flow"));
   });
 

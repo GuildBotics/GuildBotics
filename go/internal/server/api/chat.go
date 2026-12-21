@@ -28,7 +28,11 @@ func (a *API) resetChatReceive(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, http.StatusConflict, "command_workspace_changing", nil)
 		return
 	}
-	workspace := a.Selected().Workspace
+	workspace, valid := a.requestedWorkspace(w, r)
+	if !valid {
+		release()
+		return
+	}
 	if workspace == "" {
 		release()
 		fail(w, r, http.StatusBadRequest, "config_not_found", nil)

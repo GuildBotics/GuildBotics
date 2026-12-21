@@ -89,6 +89,10 @@ describe("registered workspaces", () => {
     const user = userEvent.setup();
     let workspaces = ["/work/one", "/work/two"];
     const api = fakeApi({
+      [`GET ${workspaceRoute}/details`]: json(200, {
+        "/work/one": { name: "", available: false },
+        "/work/two": { name: "Beta", available: true },
+      }),
       [`GET ${workspaceRoute}`]: () => json(200, workspaces),
       [`DELETE ${workspaceRoute}`]: ({ body }) => {
         const { workspace_dir } = body as { workspace_dir: string };
@@ -97,6 +101,7 @@ describe("registered workspaces", () => {
       },
     });
     renderWithProviders(<RegisteredWorkspaces disabled={false} />);
+    expect(await screen.findByText(/Not linked.*Inaccessible/)).toBeVisible();
     await user.click(
       await screen.findByRole("button", {
         name: t("setup.registeredWorkspaces.removePath", { path: "/work/one" }),

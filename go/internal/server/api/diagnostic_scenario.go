@@ -43,7 +43,11 @@ func (a *API) diagnosticScenario(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer release()
-	root, lang, person := a.Selected().Workspace, language(r), query.Get("person_id")
+	root, valid := a.requestedWorkspace(w, r)
+	if !valid {
+		return
+	}
+	lang, person := language(r), query.Get("person_id")
 	checks, active, providers := []setup.ProviderCheck{}, []string{}, []string{}
 	var trace observability.Trace
 	var payload map[string]any
@@ -188,7 +192,7 @@ func (a *API) branvilDiagnostic(root, lang string) setup.ProviderCheck {
 	return row
 }
 
-func (a *API) diagnosticProbe(r *http.Request, command, person string, trace observability.Trace) (wire.CommandReplyJson, string, bool) {
+func (a *API) diagnosticProbe(r *http.Request, root, command, person string, trace observability.Trace) (wire.CommandReplyJson, string, bool) {
 	lang := language(r)
 	if a.commands == nil {
 		return wire.CommandReplyJson{}, base.T(lang, "app_api.errors.internal_error"), false
@@ -202,7 +206,9 @@ func (a *API) diagnosticProbe(r *http.Request, command, person string, trace obs
 		return wire.CommandReplyJson{}, err.Error(), false
 	}
 	defer os.RemoveAll(dir)
-	result, refused := a.commands.Diagnostic(r.Context(), a.commandSetting(), protocol.RunRequest{
+	setting := a.commandSetting()
+	setting.Workspace = root
+	result, refused := a.commands.Diagnostic(r.Context(), setting, protocol.RunRequest{
 		Command: command, Person: &person,
 		Message: "This is a read-only diagnostics check. Reply with exactly OK. Do not create, modify, delete, or inspect unrelated files.",
 	}, lang, dir, trace)
@@ -227,7 +233,7 @@ func (a *API) llmDiagnostic(r *http.Request, root, person string, trace observab
 		row.Credential = true
 		return row
 	}
-	result, message, ok := a.diagnosticProbe(r, "diagnostics/llm", person, trace)
+	result, message, ok := a.diagnosticProbe(r, root, "diagnostics/llm", person, trace)
 	if ok {
 		return diagnosticCheck(lang, "llm", "llm_live_call", "ok", person, ctx)
 	}
@@ -275,7 +281,7 @@ func (a *API) cliDiagnostic(r *http.Request, root, projectLang, person string, t
 	}
 	var tool string
 	_ = base.DecodeJSON(definition.Definition["adapter"], &tool)
-	outcome, message, ok := a.diagnosticProbe(r, name, person, trace)
+	outcome, message, ok := a.diagnosticProbe(r, root, name, person, trace)
 	var row setup.ProviderCheck
 	switch {
 	case ok:

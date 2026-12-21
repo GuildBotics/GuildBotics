@@ -52,6 +52,16 @@ func (a *API) schedulerStart(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, http.StatusConflict, "command_workspace_changing", nil)
 		return
 	}
+	root, valid := a.requestedWorkspace(w, r)
+	if !valid {
+		release()
+		return
+	}
+	if root != a.Selected().Workspace {
+		release()
+		fail(w, r, 409, "command_workspace_changing", nil)
+		return
+	}
 	result := make(chan error, 1)
 	if !a.Work.Go(func(ctx context.Context) {
 		err := func() error {

@@ -1,4 +1,4 @@
-package hubcli
+package relocation
 
 import (
 	"database/sql"
@@ -16,13 +16,13 @@ import (
 
 // microsandbox v0.7.14 stores absolute extent names and keys its snapshot
 // index by path. SDK Reindex adds a second row and retains the original.
-type runtimeMove struct {
+type RuntimeMove struct {
 	files        map[string]string
 	databases    []*sql.DB
 	transactions []*sql.Tx
 }
 
-func (p *runtimeMove) close() {
+func (p *RuntimeMove) Close() {
 	for _, tx := range p.transactions {
 		_ = tx.Rollback()
 	}
@@ -31,7 +31,7 @@ func (p *runtimeMove) close() {
 	}
 }
 
-func (p *runtimeMove) apply() error {
+func (p *RuntimeMove) Apply() error {
 	for path, text := range p.files {
 		if err := base.AtomicWrite(path, []byte(text)); err != nil {
 			return err
@@ -45,7 +45,7 @@ func (p *runtimeMove) apply() error {
 	return nil
 }
 
-func (p *runtimeMove) prepare(home, old string, moves map[string]string, worker bool, invalid error) error {
+func (p *RuntimeMove) Prepare(home, old string, moves map[string]string, worker bool, invalid error) error {
 	home, err := base.HostDirectory(home, true)
 	if err != nil {
 		return err
@@ -53,10 +53,10 @@ func (p *runtimeMove) prepare(home, old string, moves map[string]string, worker 
 	if err := p.disks(home, invalid); err != nil {
 		return err
 	}
-	return p.snapshots(home, old, moves, worker, invalid)
+	return p.Snapshots(home, old, moves, worker, invalid)
 }
 
-func (p *runtimeMove) disks(home string, invalid error) error {
+func (p *RuntimeMove) disks(home string, invalid error) error {
 	dir, err := base.HostDirectory(filepath.Join(home, "cache", "vmdk"), true)
 	if err != nil {
 		return err
@@ -119,7 +119,7 @@ func (p *runtimeMove) disks(home string, invalid error) error {
 	return nil
 }
 
-func (p *runtimeMove) snapshots(home, old string, moves map[string]string, worker bool, invalid error) error {
+func (p *RuntimeMove) Snapshots(home, old string, moves map[string]string, worker bool, invalid error) error {
 	parent, err := base.HostDirectory(filepath.Join(home, "db"), true)
 	if err != nil {
 		return err
@@ -223,4 +223,16 @@ func moveSnapshots(tx *sql.Tx, translate func(string) string, invalid error) err
 		}
 	}
 	return nil
+}
+func withinPath(path, root string) bool {
+	path, err := filepath.Abs(path)
+	if err != nil {
+		return false
+	}
+	root, err = filepath.Abs(root)
+	if err != nil {
+		return false
+	}
+	rel, err := filepath.Rel(root, path)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }

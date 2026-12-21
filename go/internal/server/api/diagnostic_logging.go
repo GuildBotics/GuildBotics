@@ -152,8 +152,12 @@ func (a *API) setDiagnosticLevel(settings config.DebugSettings) {
 }
 
 func (a *API) runtimeDebug(w http.ResponseWriter, r *http.Request) {
+	root, valid := a.requestedWorkspace(w, r)
+	if !valid {
+		return
+	}
 	if r.Method == http.MethodGet {
-		reply(w, 200, a.debugSettings(a.Selected().Workspace))
+		reply(w, 200, a.debugSettings(root))
 		return
 	}
 	var request struct {
@@ -172,7 +176,6 @@ func (a *API) runtimeDebug(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer release()
-	root := a.Selected().Workspace
 	if root == "" {
 		refuse(w, r, &commands.Refusal{Status: 409, Code: "workspace_not_configured", Key: "app_api.errors.workspace_not_configured.plain"})
 		return
@@ -189,7 +192,9 @@ func (a *API) runtimeDebug(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	settings := a.debugSettings(root)
-	a.setDiagnosticLevel(settings)
+	if root == a.Selected().Workspace {
+		a.setDiagnosticLevel(settings)
+	}
 	reply(w, 200, settings)
 }
 

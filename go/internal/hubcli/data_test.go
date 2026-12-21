@@ -18,6 +18,7 @@ import (
 	"guildbotics/go/internal/branvil/store"
 	transfer "guildbotics/go/internal/protocol/backup"
 	"guildbotics/go/internal/runner/ci"
+	"guildbotics/go/internal/workspace"
 )
 
 func TestHubDataRestoresAnActualRustBackupAndMigratesOnlyCopiedRoots(t *testing.T) {
@@ -354,5 +355,30 @@ func TestHubDataUpgradeWithoutGit(t *testing.T) {
 	}
 	if out, err := upgrade(); err != nil {
 		t.Fatalf("%v %s", err, out)
+	}
+}
+
+func TestHubDataCheckUsesRegistryWithoutExecutionAssignment(t *testing.T) {
+	t.Parallel()
+	env := cliTestEnv(t).With("LANGUAGE", "en", base.IdentityRootEnv, t.TempDir())
+	root := realTempDir(t)
+	data := filepath.Join(root, "data")
+	env = env.With(base.HomeEnv, root)
+	orphan := realTempDir(t)
+	writeFixture(t, filepath.Join(orphan, ".guildbotics", "config", "orphan.json"), "{@", 0600)
+	if err := workspace.Register(data, orphan); err != nil {
+		t.Fatal(err)
+	}
+	check := func() ([]byte, error) {
+		return basetest.Command(t, "guildbotics", env, "server", "hub-data", "check").CombinedOutput()
+	}
+	if out, err := check(); err == nil || !bytes.Contains(out, []byte("orphan.json")) {
+		t.Fatalf("registered: %v %s", err, out)
+	}
+	if _, err := workspace.Unregister(data, orphan); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := check(); err != nil {
+		t.Fatalf("removed: %v %s", err, out)
 	}
 }

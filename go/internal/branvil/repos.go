@@ -174,6 +174,13 @@ func (a *App) createLocked(ctx context.Context, requested, branch string, labels
 		RequiredApprovals: 1, ReviewRounds: 3, Labels: append([]string{}, labels...), Revision: 1, CreatedAt: now(),
 	}
 	err = a.Store.Write(func(w *store.Writer) error {
+		current, err := workspaceByName(&w.Reader, ws)
+		if err != nil {
+			return err
+		}
+		if current.ID != repo.Workspace {
+			return errConflict("Workspace %s changed.", ws)
+		}
 		return putIndexed(w, store.Repos, idKey(repo.ID), nil, repo, repoIndex(repo))
 	})
 	if err != nil {

@@ -2,7 +2,7 @@ import { focusManager } from "@tanstack/react-query";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { App } from "./App";
 import type { RuntimeStatus, ServiceSettings } from "./api/client";
@@ -1104,4 +1104,33 @@ it("does not fetch ticket counts on other pages while the service is running", a
   renderApp("/diagnostics");
   await screen.findByRole("status", { name: t("app.navStatus.service.running") });
   expect(requests(ticketLoad)).toHaveLength(0);
+});
+
+it("keeps the running workspace when stopping it from another workspace is cancelled", async () => {
+  const user = userEvent.setup();
+  const previous = window.location.href;
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+  try {
+    window.history.replaceState(null, "", "/workspaces/beta/service");
+    routes[config] = ({ headers }) =>
+      json(
+        200,
+        new Headers(headers).has("X-GuildBotics-Workspace")
+          ? { ...configStatus(), workspace: "/beta", workspace_name: "beta" }
+          : { ...configStatus(), workspace: "/alpha", workspace_name: "alpha" },
+      );
+    routes[scheduler] = json(
+      200,
+      runtimeStatus({ scheduler: runtimeUnit({ state: "running", running: true }) }),
+    );
+    renderApp("/workspaces/beta/service");
+    await screen.findByText(t("setup.storage.active", { name: "alpha" }));
+    await user.click(screen.getByRole("button", { name: t("overview.stop") }));
+    expect(confirm).toHaveBeenCalledWith(t("setup.storage.stop", { name: "alpha" }));
+    expect(requests(stop)).toHaveLength(0);
+    expect(requests("POST /-/guildbotics/api/workspace")).toHaveLength(0);
+  } finally {
+    confirm.mockRestore();
+    window.history.replaceState(null, "", previous);
+  }
 });

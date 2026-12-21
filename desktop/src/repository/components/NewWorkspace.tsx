@@ -3,7 +3,7 @@ import { Button, Group, Modal, Stack, TextInput } from "@mantine/core";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { requestNavigation } from "../../navigationGuard";
-import * as api from "../api/endpoints";
+import { request } from "../../api/client";
 import { useT } from "../i18n";
 import { keys } from "../query/keys";
 import { href } from "../router/routes";
@@ -16,11 +16,15 @@ export function NewWorkspaceModal({ opened, onClose }: { opened: boolean; onClos
   const client = useQueryClient();
   const [name, setName] = useState("");
   const create = useMutation({
-    mutationFn: () => api.workspaces.create(name.trim()),
+    mutationFn: () =>
+      request<{ workspace_name: string }>("/workspace/storage", {
+        method: "POST",
+        body: { name: name.trim(), action: "create" },
+      }),
     onSuccess: (w) => {
       setName("");
       onClose();
-      requestNavigation(() => navigate(href.workspace(w.name)));
+      requestNavigation(() => navigate(href.workspace(w.workspace_name)));
     },
     onSettled: () => void client.invalidateQueries({ queryKey: keys.workspaces() }),
   });

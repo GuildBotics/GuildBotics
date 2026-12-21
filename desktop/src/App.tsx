@@ -96,6 +96,8 @@ import { TroubleshootingDrawer } from "./diagnostics/TroubleshootingDrawer";
 import { requestNavigation } from "./navigationGuard";
 import {
   getConfigStatus,
+  getSelectedWorkspaceStatus,
+  setWorkspace,
   getGlobalRecords,
   getMemoryEvents,
   getRuntimeDebug,
@@ -878,10 +880,40 @@ function ServicePage() {
   });
   const hasProjectConfig = Boolean(config.data?.project_file_exists);
 
+  const selected = useQuery({
+    queryKey: ["selected-workspace-config"],
+    queryFn: getSelectedWorkspaceStatus,
+    refetchInterval: 5000,
+  });
   const startMutation = useMutation({
-    mutationFn: () => startScheduler(),
+    mutationFn: async () => {
+      const active = await getSelectedWorkspaceStatus();
+      const target = config.data;
+      if (target?.workspace && active.workspace !== target.workspace) {
+        if (
+          !window.confirm(
+            t("setup.storage.switch", {
+              from: active.workspace_name || active.workspace || "—",
+              to: target.workspace_name || target.workspace,
+            }),
+          )
+        )
+          return;
+        await setWorkspace({ workspace_dir: target.workspace });
+        void selected.refetch();
+      }
+      return startScheduler();
+    },
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["scheduler"] }),
   });
+  const confirmStop = () => {
+    const running = selected.data;
+    if (!running) return false;
+    return (
+      running.workspace === config.data?.workspace ||
+      window.confirm(t("setup.storage.stop", { name: running.workspace_name || running.workspace }))
+    );
+  };
   const stopMutation = useMutation({
     mutationFn: () => stopScheduler(),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["scheduler"] }),
@@ -933,6 +965,13 @@ function ServicePage() {
       <Stack gap="xs">
         <Header
           title={t("app.nav.service")}
+          description={
+            selected.data?.workspace
+              ? t("setup.storage.active", {
+                  name: selected.data.workspace_name || selected.data.workspace,
+                })
+              : undefined
+          }
           action={
             showStopAction ? (
               <Group gap="xs" justify="flex-end">
@@ -944,7 +983,7 @@ function ServicePage() {
                   onClick={() => {
                     if (!startMutation.isPending) startMutation.reset();
                     if (!forceStopMutation.isPending) forceStopMutation.reset();
-                    stopMutation.mutate();
+                    if (confirmStop()) stopMutation.mutate();
                   }}
                 >
                   {t("overview.stop")}
@@ -958,7 +997,7 @@ function ServicePage() {
                     onClick={() => {
                       if (!startMutation.isPending) startMutation.reset();
                       if (!stopMutation.isPending) stopMutation.reset();
-                      forceStopMutation.mutate();
+                      if (confirmStop()) forceStopMutation.mutate();
                     }}
                   >
                     {t("overview.forceStop")}
