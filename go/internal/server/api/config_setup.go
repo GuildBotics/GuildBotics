@@ -135,7 +135,7 @@ func (a *API) initProject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Header.Get(workspaceHeader) != "" {
-		assigned, ok := a.requestedWorkspace(w, r)
+		assigned, ok := a.resolveWorkspace(w, r, true)
 		if !ok {
 			return
 		}

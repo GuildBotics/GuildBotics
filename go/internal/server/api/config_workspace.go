@@ -31,6 +31,10 @@ func sameDirectory(a, b string) bool {
 }
 
 func (a *API) requestedWorkspace(w http.ResponseWriter, r *http.Request) (string, bool) {
+	return a.resolveWorkspace(w, r, false)
+}
+
+func (a *API) resolveWorkspace(w http.ResponseWriter, r *http.Request, allowNew bool) (string, bool) {
 	if len(r.Header.Values(workspaceHeader)) == 0 {
 		return a.Selected().Workspace, true
 	}
@@ -45,6 +49,11 @@ func (a *API) requestedWorkspace(w http.ResponseWriter, r *http.Request) (string
 		return "", false
 	}
 	root, err := app.ExecutionRoot(name)
+	// Only config/init can create a named workspace via RegisterExecutionRoot.
+	var missing *branvil.AppError
+	if allowNew && errors.As(err, &missing) && missing.Status == http.StatusNotFound {
+		return "", true
+	}
 	if err != nil {
 		a.setupError(w, r, err)
 	}

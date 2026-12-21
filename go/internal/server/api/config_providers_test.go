@@ -474,6 +474,24 @@ func TestSlackDiagnosticsUseStoredCredentialsAndTolerateLockedVault(t *testing.T
 	}
 }
 
+func TestInitCreatesNamedWorkspaceWithoutRebindingIt(t *testing.T) {
+	t.Parallel()
+	f := newSetupFixture(t, servertest.Options{CodeHost: true})
+	host := branviltest.Start(t, filepath.Join(t.TempDir(), "branvil"), &branvil.MemoryVault{})
+	f.API.AttachCodeHost(schedulerBranvil{host.Service})
+	header := []string{"X-GuildBotics-Workspace", "acme"}
+	initAt := func(dir string, status int) {
+		t.Helper()
+		f.request(t, "POST", "/config/init", map[string]any{"config_dir": dir, "language": "en"}, status, header...)
+	}
+	initAt(f.config(), 200)
+	initAt(filepath.Join(f.Root, "other", ".guildbotics", "config"), 409)
+	got := f.request(t, "GET", "/config/project", nil, 200, header...).JSON(t)
+	if got["config_dir"] != f.config() {
+		t.Fatalf("project directory changed to %v", got["config_dir"])
+	}
+}
+
 func TestWorkspaceStorage(t *testing.T) {
 	t.Parallel()
 	f := newSetupFixture(t, servertest.Options{CodeHost: true})
