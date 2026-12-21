@@ -276,7 +276,7 @@ function RelationEditor({
   );
   const lookup = named ? direct : cards;
   const busy =
-    !choice && !!text && ((named && input !== settled) || lookup.isFetching || lookup.isPending);
+    !choice && !!text && ((named && (input !== settled || direct.isFetching)) || lookup.isPending);
   const target = choice ?? (named && !busy && direct.isSuccess ? direct.data : null);
   const matches = searching
     ? cards.data?.items.filter(

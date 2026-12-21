@@ -914,8 +914,39 @@ describe("ticket view", () => {
     );
   });
 
+  it("keeps title matches selectable while the board refreshes", async () => {
+    const cards = "/api/v1/workspaces/acme/board/cards";
+    const page = json(200, { items: [card("2", "new")], next_cursor: null });
+    let finish!: () => void;
+    fakeApi(
+      ticketRoutes({
+        [`GET ${TICKET}`]: json(200, card("1", "new")),
+        [`GET ${cards}`]: [
+          page,
+          () =>
+            new Promise((resolve) => {
+              finish = () => resolve(page);
+            }),
+        ],
+      }),
+    );
+    const user = userEvent.setup();
+    const { client } = renderApp("/workspaces/acme/repos/demo/tickets/1");
+    const group = within(await screen.findByRole("group", { name: "Blocked by" }));
+    await user.click(group.getByRole("button", { name: "Add to Blocked by" }));
+    await fill(user, group.getByRole("textbox"), "Title");
+    const match = await group.findByRole("button", { name: /#2 Title of 2/ });
+    const refresh = client.invalidateQueries({ queryKey: ["board"] });
+    await waitFor(() => expect(finish).toBeDefined());
+    await user.click(match);
+    expect(group.getByRole("link")).toHaveTextContent("#2 Title of 2");
+    finish();
+    await act(() => refresh);
+  });
+
   it("discards late previews and distinguishes missing tickets from read failures", async () => {
     let answer!: (value: ReturnType<typeof json>) => void;
+    let missing!: () => void;
     const fake = fakeApi(
       ticketRoutes({
         [`GET ${TICKET}`]: json(200, card("1", "new")),
@@ -923,13 +954,18 @@ describe("ticket view", () => {
           new Promise((resolve) => {
             answer = resolve;
           }),
-        "GET /api/v1/repos/acme/demo/tickets/3": json(200, card("3", "new")),
-        "GET /api/v1/repos/acme/demo/tickets/4": apiError(404, "not_found", "Missing"),
+        "GET /api/v1/repos/acme/demo/tickets/3": [
+          json(200, card("3", "new")),
+          () =>
+            new Promise((resolve) => {
+              missing = () => resolve(apiError(404, "not_found", "Missing"));
+            }),
+        ],
         "GET /api/v1/repos/acme/demo/tickets/5": apiError(503, "unavailable", "Read failed"),
       }),
     );
     const user = userEvent.setup();
-    renderApp("/workspaces/acme/repos/demo/tickets/1");
+    const { client } = renderApp("/workspaces/acme/repos/demo/tickets/1");
     const group = within(await screen.findByRole("group", { name: "Parent ticket" }));
     await user.click(group.getByRole("button", { name: "Add to Parent ticket" }));
     const input = group.getByRole("textbox");
@@ -943,11 +979,16 @@ describe("ticket view", () => {
     await group.findByRole("link", { name: "#3 Title of 3" });
     await act(async () => answer(json(200, card("2", "new"))));
     expect(group.getByRole("link")).toHaveTextContent("#3 Title of 3");
-    change("4");
+    const refresh = client.invalidateQueries({ queryKey: ["repo", "acme/demo", "ticket", "3"] });
+    await waitFor(() => expect(group.getByRole("button", { name: "Add" })).toBeDisabled());
+    missing();
+    await act(() => refresh);
+    await group.findByText("Ticket not found.");
+    change("2");
+    await group.findByRole("link", { name: "#2 Title of 2" });
+    change("5");
     expect(group.queryByRole("link")).toBeNull();
     expect(group.getByRole("button", { name: "Add" })).toBeDisabled();
-    await group.findByText("Ticket not found.");
-    change("5");
     await group.findByText("Read failed");
     await user.click(group.getByRole("button", { name: "Cancel" }));
     expect(fake.calls("PATCH", TICKET)).toHaveLength(0);
