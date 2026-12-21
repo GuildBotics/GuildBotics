@@ -3,12 +3,20 @@ package backup
 import (
 	"archive/tar"
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
+	"testing/synctest"
+	"time"
 )
 
 func TestReceiveGenerations(t *testing.T) {
+	// Publish every generation at the same clock tick.
+	synctest.Test(t, receiveGenerations)
+}
+
+func receiveGenerations(t *testing.T) {
 	src, root := t.TempDir(), t.TempDir()
 	if err := os.Mkdir(filepath.Join(src, "code-host"), 0700); err != nil {
 		t.Fatal(err)
@@ -62,6 +70,7 @@ func TestReceiveGenerations(t *testing.T) {
 	if err := Receive(bytes.NewReader(buf.Bytes()[:buf.Len()-1]), root, "light", 2); err == nil {
 		t.Fatal("truncated")
 	}
+	list(2)
 	for _, name := range []string{"../outside", "/absolute", "link"} {
 		var bad bytes.Buffer
 		w := tar.NewWriter(&bad)
@@ -81,8 +90,26 @@ func TestReceiveGenerations(t *testing.T) {
 		list(2)
 	}
 	copyOne()
-	list(2)
+	kept := list(2)
 	if _, err := os.Stat(first); !os.IsNotExist(err) {
 		t.Fatal(err)
+	}
+	// Advance the fake clock to a name occupied by a file, not a generation.
+	time.Sleep(time.Second)
+	target := filepath.Join(dir, time.Now().UTC().Format(layout))
+	if err := os.WriteFile(target, []byte("occupied"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	err := Receive(bytes.NewReader(buf.Bytes()), root, "light", 1)
+	if !errors.Is(err, os.ErrExist) {
+		t.Fatalf("publish error: %v", err)
+	}
+	if b, err := os.ReadFile(target); err != nil || string(b) != "occupied" {
+		t.Fatal("destination replaced", err)
+	}
+	for i, e := range list(3)[:2] {
+		if e.Name() != kept[i].Name() || !e.IsDir() {
+			t.Fatal("generation lost", e)
+		}
 	}
 }

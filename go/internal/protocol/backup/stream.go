@@ -136,8 +136,10 @@ func Receive(r io.Reader, root, kind string, keep int) error {
 		return err
 	}
 	var generations []string
+	var latest time.Time
 	for _, e := range entries {
-		if _, err := time.Parse(layout, e.Name()); err == nil && e.IsDir() {
+		if stamp, err := time.Parse(layout, e.Name()); err == nil && e.IsDir() {
+			latest = stamp
 			generations = append(generations, filepath.Join(dir, e.Name()))
 		}
 	}
@@ -192,7 +194,22 @@ func Receive(r io.Reader, root, kind string, keep int) error {
 			return errInvalidStream
 		}
 	}
-	final := filepath.Join(dir, time.Now().UTC().Format(layout))
+	// ReadDir sorts the fixed-width UTC names. Keep their order even when
+	// the wall clock repeats a tick or moves backwards.
+	stamp := time.Now().UTC()
+	if !stamp.After(latest) {
+		stamp = latest.Add(time.Nanosecond)
+		if stamp.Year() > 9999 {
+			return &os.PathError{Op: "rename", Path: dir, Err: fs.ErrExist}
+		}
+	}
+	final := filepath.Join(dir, stamp.Format(layout))
+	// On Windows renaming a directory can replace an existing regular file.
+	if _, err := os.Lstat(final); err == nil {
+		return &os.LinkError{Op: "rename", Old: stage, New: final, Err: fs.ErrExist}
+	} else if !os.IsNotExist(err) {
+		return err
+	}
 	if err = os.Rename(stage, final); err != nil {
 		return err
 	}
