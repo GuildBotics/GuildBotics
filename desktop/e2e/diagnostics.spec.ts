@@ -1,4 +1,4 @@
-import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, rmdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { expect, type Locator, type Page } from "@playwright/test";
@@ -489,6 +489,16 @@ test("organizes stored notes and returns through the activity log", async ({ pag
   await button("Archive").click();
   await expect(title).toHaveCount(0);
   await button("Archived").click();
+  await expect(button("Restore")).toBeVisible();
+  const destination = join(root, "team", "release");
+  mkdirSync(destination);
+  await page.reload();
+  await expect(title).toBeVisible();
+  await expect(page.getByText(/Cannot restore this note/)).toBeVisible();
+  await expect(button("Restore")).toHaveCount(0);
+  await captureDiagnostics(page, "conflict");
+  rmdirSync(destination);
+  await page.reload();
   await button("Restore").click();
   await captureDiagnostics(page, "restore");
   await button("Restore").click();
@@ -505,7 +515,6 @@ test("organizes stored notes and returns through the activity log", async ({ pag
 });
 
 test("checks empty, populated and unreadable note lists", async ({ page }) => {
-  test.skip(!screenshotDirectory, "Visual checks");
   const ctx = readStackContext("diagnostics");
   const team = join(ctx.workspaceDir, ".guildbotics", "state", "documents", "team");
   await page.goto("/notes?q=no-matching-result");
@@ -534,6 +543,10 @@ test("checks empty, populated and unreadable note lists", async ({ page }) => {
   await captureDiagnostics(page, "many-notes");
   writeFileSync(join(team, "example-1", "meta.yml"), "[");
   await page.reload();
-  await expect(page.getByText(/An internal error prevented/)).toBeVisible();
+  await expect(page.getByText(/1 note excluded/)).toBeVisible();
+  await expect(page.getByText("Invalid metadata: 1")).toBeVisible();
+  await expect(page.locator(".note-row")).toHaveCount(17);
+  await page.locator(".note-row").last().click();
+  await expect(page.getByText("Compare the reports.")).toBeVisible();
   await captureDiagnostics(page, "error-notes");
 });

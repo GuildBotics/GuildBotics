@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"path/filepath"
 	"time"
+	"unicode/utf8"
 
 	"go.yaml.in/yaml/v3"
 
@@ -15,12 +16,13 @@ import (
 )
 
 type Note struct {
-	ID       string         `json:"id"`
-	Owner    string         `json:"owner"`
-	Archived bool           `json:"archived"`
-	Revision string         `json:"revision"`
-	Meta     map[string]any `json:"meta"`
-	Body     string         `json:"body"`
+	ID              string         `json:"id"`
+	Owner           string         `json:"owner"`
+	Archived        bool           `json:"archived"`
+	Revision        string         `json:"revision"`
+	Meta            map[string]any `json:"meta"`
+	RestoreConflict bool           `json:"restore_conflict,omitempty"`
+	Body            string         `json:"body"`
 }
 
 func noteFile(dir *base.Dir, name string) ([]byte, error) {
@@ -47,11 +49,8 @@ func (m Memory) note(path, owner string, archived bool) (Note, error) {
 		return Note{}, err
 	}
 	v, err := m.DecodeMetadata(string(raw))
-	if err != nil {
-		return Note{}, err
-	}
 	meta, ok := v.(map[string]any)
-	if !ok || meta == nil {
+	if err != nil || !ok || meta == nil {
 		return Note{}, Refusal("cli.member.memory_metadata")
 	}
 	body, err := noteFile(dir, "body.md")
@@ -62,14 +61,56 @@ func (m Memory) note(path, owner string, archived bool) (Note, error) {
 	fmt.Fprintf(digest, "%s\x00%d\x00", path, len(raw))
 	digest.Write(raw)
 	digest.Write(body)
-	return Note{filepath.Base(path), owner, archived, fmt.Sprintf("%x", digest.Sum(nil)), meta, string(body)}, nil
+	return Note{ID: filepath.Base(path), Owner: owner, Archived: archived, Revision: fmt.Sprintf("%x", digest.Sum(nil)), Meta: meta, Body: string(body)}, nil
+}
+
+type NoteList struct {
+	Notes    []Note         `json:"notes"`
+	Warnings map[string]int `json:"warnings,omitempty"`
+}
+
+func noteFailure(err error) string {
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return "missing"
+	case errors.Is(err, fs.ErrPermission):
+		return "permission"
+	}
+	if e, ok := errors.AsType[*Error](err); ok {
+		switch e.Key {
+		case "cli.member.memory_metadata":
+			return "metadata"
+		case "cli.member.memory_too_large":
+			return "oversized"
+		}
+	}
+	return "unreadable"
+}
+
+// Only expose fields used by the notes view, never policy parameters.
+func visibleMetadata(meta map[string]any) (map[string]any, bool) {
+	visible := map[string]any{}
+	for _, field := range []string{"title", "summary", "created_at", "updated_at", "created_by", "updated_by", "kind"} {
+		if v := meta[field]; v != nil {
+			if _, ok := v.(string); !ok {
+				return nil, false
+			}
+			visible[field] = v
+		}
+	}
+	for _, field := range []string{"keywords", "source", "pinned"} {
+		if v, ok := meta[field]; ok {
+			visible[field] = v
+		}
+	}
+	return visible, true
 }
 
 // Notes reads stored documents without recording a member lookup.
-func (m Memory) Notes() ([]Note, error) {
+func (m Memory) Notes() (NoteList, error) {
 	people, err := memoryEntries(filepath.Join(m.Root, "personal"))
 	if err != nil {
-		return nil, err
+		return NoteList{}, err
 	}
 	owners := []string{""}
 	for _, p := range people {
@@ -77,41 +118,49 @@ func (m Memory) Notes() ([]Note, error) {
 			owners = append(owners, p.Name())
 		}
 	}
-	notes := []Note{}
+	list := NoteList{Notes: []Note{}, Warnings: map[string]int{}}
 	for _, owner := range owners {
 		folder := m.folder("team")
 		if owner != "" {
 			folder = filepath.Join(m.Root, "personal", owner)
 		}
+		occupied := map[string]bool{}
 		for _, archived := range []bool{false, true} {
 			if archived {
 				folder = filepath.Join(folder, "archived")
 			}
 			entries, err := memoryEntries(folder)
 			if err != nil {
-				return nil, err
+				return NoteList{}, err
 			}
 			for _, entry := range entries {
+				if !archived {
+					occupied[entry.Name()] = true
+				}
 				if !entry.IsDir() || entry.Name() == "archived" {
 					continue
 				}
 				n, err := m.note(filepath.Join(folder, entry.Name()), owner, archived)
 				if err != nil {
-					return nil, err
+					list.Warnings[noteFailure(err)]++
+					continue
 				}
-				// Keep policy parameters out of the list response.
-				visible := map[string]any{}
-				for _, field := range []string{"title", "summary", "keywords", "source", "created_at", "updated_at", "created_by", "updated_by", "pinned", "kind"} {
-					if v, ok := n.Meta[field]; ok {
-						visible[field] = v
-					}
+				n.RestoreConflict = archived && occupied[n.ID]
+				if !utf8.ValidString(n.Body) || !utf8.ValidString(n.ID) || !utf8.ValidString(owner) {
+					list.Warnings["unreadable"]++
+					continue
+				}
+				visible, ok := visibleMetadata(n.Meta)
+				if !ok {
+					list.Warnings["metadata"]++
+					continue
 				}
 				n.Meta = visible
-				notes = append(notes, n)
+				list.Notes = append(list.Notes, n)
 			}
 		}
 	}
-	return notes, nil
+	return list, nil
 }
 
 type NoteChange struct {

@@ -24,6 +24,7 @@ import {
   StateBadge,
   Time,
 } from "./repository/components/common";
+import { AlertBand } from "./ui/AlertBand";
 import { Header } from "./ui/Header";
 import { MarkdownView } from "./ui/MarkdownView";
 
@@ -31,6 +32,7 @@ type Note = {
   id: string;
   owner: string;
   archived: boolean;
+  restore_conflict?: boolean;
   revision: string;
   body: string;
   meta: {
@@ -72,11 +74,14 @@ export function Notes({ scope }: { scope: string }) {
   };
   const query = useQuery({
     queryKey: ["notes", scope],
-    queryFn: () => request<{ notes: Note[] }>("/notes"),
+    queryFn: () => request<{ notes: Note[]; warnings?: Record<string, number> }>("/notes"),
     retry: false,
   });
   const team = useQuery({ queryKey: ["team"], queryFn: getTeam });
   const all = query.data?.notes ?? [];
+  const warnings = Object.entries(query.data?.warnings ?? {});
+  const excluded = warnings.reduce((total, [, count]) => total + count, 0);
+  const failed = excluded > 0 && !all.length;
   const ownerName = (id: string) => team.data?.members.find((m) => m.person_id === id)?.name || id;
   const label = (id: string) =>
     id ? t("notes.personal", { name: ownerName(id) }) : t("notes.team");
@@ -119,7 +124,7 @@ export function Notes({ scope }: { scope: string }) {
     <Stack className="diagnostics-page">
       <Header
         title={t("notes.title")}
-        badge={<StateBadge>{rows.length}</StateBadge>}
+        badge={!query.error && !failed && <StateBadge>{rows.length}</StateBadge>}
         action={
           <Button
             variant="default"
@@ -170,11 +175,21 @@ export function Notes({ scope }: { scope: string }) {
               />
             )}
           </Group>
+          {!query.error && excluded > 0 && (
+            <AlertBand
+              tone={failed ? "danger" : "warning"}
+              title={t(failed ? "notes.failed" : "notes.excluded", { count: excluded })}
+            >
+              {warnings
+                .map(([reason, count]) => t("notes.reasons." + reason, { count }))
+                .join(" · ")}
+            </AlertBand>
+          )}
           {query.error ? (
             <ErrorMessage error={query.error} />
           ) : query.isPending ? (
             <Loading />
-          ) : !current ? (
+          ) : failed ? null : !current ? (
             <Text>{t("notes.empty")}</Text>
           ) : (
             <div className="diagnostics-grid notes-grid">
@@ -310,7 +325,9 @@ function NoteDetail({
         </Text>
         <Time value={stamp(note)} />
       </Group>
+      {note.restore_conflict && <AlertBand tone="warning" title={t("notes.conflict")} />}
       {!policy &&
+        !note.restore_conflict &&
         (confirm ? (
           <Card withBorder>
             <Stack gap="xs">
