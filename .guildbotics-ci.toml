@@ -12,13 +12,10 @@
 # A PR repairing an invalid base must pass all required jobs in the merge result.
 #
 # Releases are tags Branvil makes on verified commits of main; the Hub's
-# automatic update follows them. At each time below,
-# Branvil releases every commit schema-raise marked as a release point, oldest
-# first, then the newest verified commit, so the Hub upgrades its storage one
-# step at a time.
-[release]
-schedule = ["08:00", "12:00", "18:00"]
-time_zone = "Asia/Tokyo"
+# automatic update follows them. On the schedule in the repository settings,
+# Branvil releases each commit marked as a release point by schema-raise,
+# oldest first, then the newest verified commit, so the Hub upgrades its
+# storage one step at a time.
 
 [[jobs]]
 name = "test"
