@@ -198,7 +198,7 @@ func (m *Microsandbox) Run(ctx context.Context, job *JobRun, log chan<- []byte) 
 		outcome = Outcome{Kind: Cancelled}
 	case prepared != nil:
 		imageLock.Release()
-		outcome = beforeCommands(fmt.Errorf("Preparing /work failed: %w", prepared))
+		outcome = beforeCommands(fmt.Errorf("preparing /work failed: %w", prepared))
 	default:
 		say(log, "/work prepared in "+millis(m.now, preparing)+" ms")
 		if config := job.Job.RAMWorkspace; config != nil && fromCache {
