@@ -11,7 +11,7 @@ import {
 } from "@mantine/core";
 import { useClipboard } from "@mantine/hooks";
 import { useMutation, useQueries, useQueryClient } from "@tanstack/react-query";
-import { Check, ChevronDown, CircleX, Copy, Trash2, TriangleAlert } from "lucide-react";
+import { Check, ChevronDown, CircleX, Copy, TriangleAlert } from "lucide-react";
 import { useEffect, useId, useRef, useState, type ReactElement, type ReactNode } from "react";
 import { isApiError } from "../../../api/client";
 import * as api from "../../api/endpoints";
@@ -27,7 +27,6 @@ import {
 import { CheckSlot, PeopleItems, type Person as PersonChoice } from "../../components/PeoplePicker";
 import { type Translate, useT } from "../../i18n";
 import { checkOptions, useMemberKinds } from "../../query/hooks";
-import { useDeleteTicket } from "../ticket/useDeleteTicket";
 import { href, routeOfUrl } from "../../router/routes";
 import { relationRefusal } from "../ticket/Relations";
 import { TicketLink } from "../ticket/TicketLink";
@@ -348,33 +347,6 @@ export function InteractiveItem({ card }: { card: Card }) {
       {toggle.isError && (
         <Menu.Label>
           <ErrorMessage error={toggle.error} />
-        </Menu.Label>
-      )}
-    </>
-  );
-}
-
-/** Last action of either card menu. Keep a refusal visible until it is closed. */
-export function DeleteCardItem({ card }: { card: Card }) {
-  const t = useT();
-  const remove = useDeleteTicket(card);
-  if (!remove.allowed) return null;
-  return (
-    <>
-      {remove.dialog}
-      <Menu.Divider />
-      <Menu.Item
-        color="danger"
-        leftSection={<Trash2 size={14} />}
-        closeMenuOnClick={false}
-        disabled={remove.pending}
-        onClick={remove.confirm}
-      >
-        {t("ticket.delete")}
-      </Menu.Item>
-      {remove.error && (
-        <Menu.Label>
-          <ErrorMessage error={remove.error} />
         </Menu.Label>
       )}
     </>
