@@ -112,6 +112,17 @@ test("uses one sidebar and session when changing screens and workspaces", async 
   await language.click();
   await page.getByRole("option", { name: "日本語" }).click();
   await sidebar.getByRole("link", { name: "設定" }).click();
+  const environment = sidebar.getByRole("link", { name: "エージェント実行環境" });
+  await environment.click();
+  await expect(environment).toHaveAttribute("aria-current", "page");
+  const label = environment.getByText("エージェント実行環境");
+  expect(
+    await label.evaluate((el) => {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      return range.getClientRects().length === 1 && el.scrollWidth <= el.clientWidth;
+    }),
+  ).toBe(true);
   await sidebar.getByRole("link", { name: "コマンド" }).click();
   await expect(page).toHaveURL(/\/workspaces\/acme\/commands$/);
   await expect(page).toHaveTitle("コマンド");
