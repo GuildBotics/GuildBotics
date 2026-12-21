@@ -188,8 +188,12 @@ export function useCiChange<Value>(change: (value: Value) => Promise<CiSettings>
   });
 }
 
-export const useTicket = (repo: string, key: string) =>
-  useQuery({ queryKey: keys.ticket(repo, key), queryFn: () => api.tickets.get(repo, key) });
+export const useTicket = (repo: string, key: string, enabled = true) =>
+  useQuery({
+    queryKey: keys.ticket(repo, key),
+    queryFn: () => api.tickets.get(repo, key),
+    enabled,
+  });
 
 export const useTicketComments = (repo: string, key: string) =>
   useQuery({

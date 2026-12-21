@@ -241,8 +241,8 @@ export const en = {
   "ticket.addRelationSubmit": "Add",
   "ticket.removeRelation": "Remove {{ticket}} from {{relation}}",
   "ticket.relationInput": "Ticket to add to {{relation}}",
-  "ticket.relationPlaceholder": "#12, repository#12, or its URL",
-  "ticket.relationInvalid": "Name a ticket as #12, repository#12, or its URL.",
+  "ticket.relationPlaceholder": "Title, #12, repository#12, or URL",
+  "ticket.relationMissing": "Ticket not found.",
   "ticket.childrenOpen": "It can be closed as completed once every child ticket is closed.",
   "ticket.blocked": "It can be moved to In progress once every ticket it is blocked by is closed.",
 
