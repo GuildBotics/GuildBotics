@@ -255,7 +255,7 @@ func (s *Server) Serve() (*Held, error) {
 	upkept.Go(func() { s.api.MaintainDiagnostics(upkeep) })
 	upkept.Go(func() {
 		if s.opts.Environment != nil {
-			s.opts.Environment.Upkeep(upkeep, func() string { return s.api.Selected().Workspace })
+			s.opts.Environment.Upkeep(upkeep, s.api.Admit, func() string { return s.api.Selected().Workspace })
 		}
 	})
 	cancelled := make(chan struct{})
@@ -404,6 +404,9 @@ func (s *Server) prepare() (<-chan prepared, func()) {
 		}
 		if err == nil {
 			s.api.AttachCodeHost(embedded)
+			if problem := s.api.RecoverStorage(); problem != nil {
+				s.api.Logger().Error("cannot recover workspace move", "error", problem)
+			}
 			s.api.Logger().Info("Code host ready on the shared listener")
 		}
 		result <- prepared{embedded, err}

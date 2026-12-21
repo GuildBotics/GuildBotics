@@ -9,6 +9,7 @@ import (
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/branvil"
 	"guildbotics/go/internal/config"
+	moveset "guildbotics/go/internal/environment/relocation"
 	"guildbotics/go/internal/server/branvilvault"
 	"guildbotics/go/internal/workspace"
 )
@@ -67,13 +68,13 @@ func (e cliEntry) relocate(data, host string, args relocation) error {
 	machine := filepath.Dir(data)
 	home := filepath.Join(data, "msb")
 	worker := filepath.Join(cfg.Runner.Root(filepath.Join(machine, "runner")), "msb-home")
-	var plan runtimeMove
-	defer plan.close()
-	if err := plan.prepare(home, filepath.Join(from, "data", "msb"), moves, false, invalid); err != nil {
+	var plan moveset.RuntimeMove
+	defer plan.Close()
+	if err := plan.Prepare(home, filepath.Join(from, "data", "msb"), moves, false, invalid); err != nil {
 		return err
 	}
 	if worker != home {
-		if err := plan.prepare(worker, filepath.Join(from, "runner", "msb-home"), moves, true, invalid); err != nil {
+		if err := plan.Prepare(worker, filepath.Join(from, "runner", "msb-home"), moves, true, invalid); err != nil {
 			return err
 		}
 	}
@@ -90,5 +91,5 @@ func (e cliEntry) relocate(data, host string, args relocation) error {
 	if err := selectRoots(); err != nil {
 		return err
 	}
-	return plan.apply()
+	return plan.Apply()
 }

@@ -13,7 +13,10 @@ import (
 )
 
 func (a *API) notes(w http.ResponseWriter, r *http.Request) {
-	root := a.Selected().Workspace
+	root, ok := a.requestedWorkspace(w, r)
+	if !ok {
+		return
+	}
 	if root == "" {
 		fail(w, r, 409, "config_not_found", nil)
 		return

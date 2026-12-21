@@ -60,7 +60,11 @@ func configuredProvider(project map[string]any, name string, services ...string)
 }
 
 func (a *API) verify(w http.ResponseWriter, r *http.Request) {
-	root, lang := a.Selected().Workspace, language(r)
+	root, resolved := a.requestedWorkspace(w, r)
+	if !resolved {
+		return
+	}
+	lang := language(r)
 	status := a.status(root, lang)
 	project, _ := status["project_file"].(string)
 	var checks []verification

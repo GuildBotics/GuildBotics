@@ -15,7 +15,11 @@ import (
 )
 
 func (a *API) commandSetting() commands.Setting {
-	return commands.Setting{Data: a.data, IdentityRoot: a.identityRoot, Workspace: a.Selected().Workspace,
+	return a.commandSettingAt(a.Selected().Workspace)
+}
+
+func (a *API) commandSettingAt(root string) commands.Setting {
+	return commands.Setting{Data: a.data, IdentityRoot: a.identityRoot, Workspace: root,
 		InstanceID: a.instanceID, MachineName: a.machineName, Log: a.log, Recorder: a.recorder, Now: a.now,
 		Announce: a.announceRun}
 }
@@ -50,6 +54,16 @@ func (a *API) schedulerStart(w http.ResponseWriter, r *http.Request) {
 	release, ok := a.Admit()
 	if !ok {
 		fail(w, r, http.StatusConflict, "command_workspace_changing", nil)
+		return
+	}
+	root, valid := a.requestedWorkspace(w, r)
+	if !valid {
+		release()
+		return
+	}
+	if root != a.Selected().Workspace {
+		release()
+		fail(w, r, 409, "command_workspace_changing", nil)
 		return
 	}
 	result := make(chan error, 1)

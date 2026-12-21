@@ -122,6 +122,7 @@ type API struct {
 	selection              atomic.Pointer[Selected]
 	codeHostHandler        atomic.Pointer[http.Handler]
 	switching              sync.RWMutex
+	storageAccess          sync.RWMutex
 	// manual is the place of the one manual run that writes.
 	manual commands.Slot
 	// receipts are the runs clients asked for under IDs of their own.

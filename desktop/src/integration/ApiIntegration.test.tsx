@@ -468,7 +468,7 @@ describe("Setup integration (real client + mock server)", () => {
     renderSetup(server, "/setup");
 
     await screen.findByRole("heading", { name: "First setup" });
-    await waitFor(() => expect(screen.getByLabelText("Workspace")).toHaveValue("/workspace"));
+    expect(screen.queryByLabelText("Workspace")).not.toBeInTheDocument();
 
     await fill(user, screen.getByLabelText("Project description"), "Demo project");
     await user.click(screen.getByRole("link", { name: t("setup.nav.integrations") }));
@@ -525,9 +525,7 @@ describe("Setup integration (real client + mock server)", () => {
       provider_api_keys: { openai: "sk-test" },
     });
 
-    // Opening the new workspace fires a real POST /workspace.
-    await waitFor(() => expect(server.requestsFor("POST", "/workspace")).toHaveLength(1));
-    expect(server.lastBody("POST", "/workspace")).toEqual({ workspace_dir: "/workspace" });
+    expect(server.requestsFor("POST", "/workspace")).toHaveLength(0);
     expect(await screen.findByText(t("setup.initialCreated.title"))).toBeInTheDocument();
     expect(screen.getByText(/\/workspace\/\.guildbotics\/config/)).toBeInTheDocument();
   });

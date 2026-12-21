@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   getRegisteredWorkspaces,
+  request,
   getSelectedWorkspaceStatus,
   unregisterWorkspace,
 } from "../api/client";
@@ -25,11 +26,19 @@ export function RegisteredWorkspaces({ disabled }: { disabled: boolean }) {
     queryFn: getRegisteredWorkspaces,
     retry: false,
   });
+  const details = useQuery({
+    queryKey: ["registered-details"],
+    queryFn: () =>
+      request<Record<string, { name: string; available: boolean }>>("/device/workspaces/details"),
+    retry: false,
+  });
   const remove = useMutation({
     mutationFn: unregisterWorkspace,
     onSuccess: (paths) => {
       client.setQueryData(["registered-workspaces"], paths);
       setRemoving(null);
+      void client.invalidateQueries({ queryKey: ["config"] });
+      void client.invalidateQueries({ queryKey: ["registered-details"] });
       void client.invalidateQueries({ queryKey: ["agent-environment-status"] });
     },
   });
@@ -63,6 +72,12 @@ export function RegisteredWorkspaces({ disabled }: { disabled: boolean }) {
                       {path}
                     </Text>
                   </Tooltip>
+                  {details.data?.[path] && (
+                    <Text size="xs">
+                      {details.data[path].name || t("setup.storage.unlinked")}
+                      {!details.data[path].available && " · " + t("setup.storage.missing")}
+                    </Text>
+                  )}
                   {active && <StateBadge>{t("setup.registeredWorkspaces.active")}</StateBadge>}
                   <Button
                     size="compact-xs"

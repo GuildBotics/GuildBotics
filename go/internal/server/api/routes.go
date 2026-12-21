@@ -68,6 +68,8 @@ func (a *API) routes() []route {
 		{Route: loopbackauth.Route{Method: "POST", Path: "/config/members/{name}/avatar/{provider}", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.slackAvatar)}},
 		{Route: loopbackauth.Route{Method: "GET", Path: "/config/status", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.configStatus)}},
 		{Route: loopbackauth.Route{Method: "POST", Path: "/config/init", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.initProject)}},
+		{Route: loopbackauth.Route{Method: "POST", Path: "/workspace/storage", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.storage)}, stopping: true},
+		{Route: loopbackauth.Route{Method: "GET", Path: "/device/workspaces/details", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.registrationDetails)}, stopping: true},
 		{Route: loopbackauth.Route{Method: "POST", Path: "/workspace", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.switchWorkspace)}, stopping: true},
 		{Route: loopbackauth.Route{Method: "GET", Path: "/device/workspaces", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.workspaces)}},
 		{Route: loopbackauth.Route{Method: "DELETE", Path: "/device/workspaces", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.forgetWorkspace)}},
@@ -245,6 +247,15 @@ func (a *API) admit(r route) func(loopbackauth.Route, http.Handler) http.Handler
 				limit = defaultBodyLimit
 			}
 			req.Body = http.MaxBytesReader(w, req.Body, limit)
+			if lr.Path == "/device/workspaces" && lr.Method == "DELETE" {
+				a.storageAccess.Lock()
+				defer a.storageAccess.Unlock()
+			} else if strings.HasPrefix(lr.Path, "/config/") || strings.HasPrefix(lr.Path, "/intelligences/") || lr.Path == "/device/workspaces" || lr.Path == "/team" || lr.Path == "/service/settings" || lr.Path == "/transcripts/settings" ||
+				lr.Path == "/notes" || strings.HasPrefix(lr.Path, "/commands/files") || lr.Path == "/commands/author/apply" ||
+				lr.Path == "/commands/options" || lr.Path == "/commands/routine-options" {
+				a.storageAccess.RLock()
+				defer a.storageAccess.RUnlock()
+			}
 			next.ServeHTTP(w, req)
 		}))
 	}

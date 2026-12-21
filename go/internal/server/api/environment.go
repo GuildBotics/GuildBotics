@@ -13,7 +13,10 @@ import (
 // environmentStatus answers the selected workspace's preflight
 // (GET /intelligences/agent-environment).
 func (a *API) environmentStatus(w http.ResponseWriter, r *http.Request) {
-	workspace := a.Selected().Workspace
+	workspace, resolved := a.requestedWorkspace(w, r)
+	if !resolved {
+		return
+	}
 	if workspace == "" {
 		fail(w, r, http.StatusBadRequest, "config_not_found", nil)
 		return
@@ -32,7 +35,10 @@ func (a *API) environmentStatus(w http.ResponseWriter, r *http.Request) {
 // environmentImages answers the images the runtime holds for the picker
 // (GET /intelligences/agent-environment/images).
 func (a *API) environmentImages(w http.ResponseWriter, r *http.Request) {
-	reply(w, http.StatusOK, a.environment.Images(r.Context(), a.Selected().Workspace, language(r)))
+	root, ok := a.requestedWorkspace(w, r)
+	if ok {
+		reply(w, http.StatusOK, a.environment.Images(r.Context(), root, language(r)))
+	}
 }
 
 // buildEnvironment starts building the selected workspace's snapshot as the
@@ -45,18 +51,28 @@ func (a *API) buildEnvironment(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &input) {
 		return
 	}
-	workspace := a.Selected().Workspace
+	workspace, resolved := a.requestedWorkspace(w, r)
+	if !resolved {
+		return
+	}
 	if workspace == "" {
 		fail(w, r, http.StatusBadRequest, "config_not_found", nil)
 		return
 	}
 	lang := language(r)
+	release, ok := a.Admit()
+	if !ok {
+		fail(w, r, 409, "command_workspace_changing", nil)
+		return
+	}
 	a.environment.BeginBuild(workspace)
 	if !a.Work.Go(func(ctx context.Context) {
+		defer release()
 		a.environment.RunBuild(ctx, workspace, lang, func(ctx context.Context, onLine func(string)) error {
 			return a.environment.Build(ctx, workspace, input.Force, lang, onLine)
 		})
 	}) {
+		release()
 		fail(w, r, http.StatusServiceUnavailable, "server_stopping", nil)
 		return
 	}

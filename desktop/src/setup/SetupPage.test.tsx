@@ -40,6 +40,29 @@ import { SetupPage } from "./SetupPage";
 mockSetupPageApi();
 
 describe("SetupPage", () => {
+  it("does not display another project in the workspace in the URL", async () => {
+    const previous = window.location.href;
+    window.history.replaceState(null, "", "/workspaces/other/setup");
+    try {
+      routes[paths.config] = json(
+        200,
+        configStatus({
+          project_file_exists: true,
+          workspace: "/other",
+          config_dir: "/other/.guildbotics/config",
+        }),
+      );
+      renderSetupPage("/workspaces/other/setup", false, true, "other");
+      await waitFor(() => expect(requests(paths.project)).toHaveLength(1));
+      expect(new Headers(requests(paths.project)[0].headers).get("X-GuildBotics-Workspace")).toBe(
+        "other",
+      );
+      expect(requests(paths.selectWorkspace)).toHaveLength(0);
+      expect(await screen.findByLabelText("Project description")).not.toHaveValue("Demo project");
+    } finally {
+      window.history.replaceState(null, "", previous);
+    }
+  });
   it("opens the requested member and provider account tab from a deep link", async () => {
     routes[paths.project] = json(200, projectConfig({ services: CODE_HOST_AND_SLACK }));
     renderSetupPage("/setup?section=members&person_id=alice&tab=slack");
@@ -263,77 +286,8 @@ describe("SetupPage", () => {
 
     await user.click(screen.getByRole("link", { name: "Workspace" }));
 
-    expect(await screen.findByLabelText("Workspace")).toBeInTheDocument();
+    expect(await screen.findByLabelText("Project description")).toBeInTheDocument();
     expect(screen.queryByText("Alice", { exact: true })).not.toBeInTheDocument();
-  });
-
-  it("switches from settings mode to first setup mode when the selected workspace is unconfigured", async () => {
-    const user = userEvent.setup();
-    renderSetupPage("/setup");
-
-    expect(await screen.findByRole("heading", { name: "Workspace", level: 2 })).toBeInTheDocument();
-
-    answerOnce(
-      paths.config,
-      json(
-        200,
-        configStatus({
-          cwd: "/empty-workspace",
-          workspace: "/empty-workspace",
-          config_dir: "/empty-workspace/.guildbotics/config",
-          project_file_exists: false,
-        }),
-      ),
-    );
-    answerOnce(paths.team, refusal(new Error("project config missing")));
-
-    await openWorkspace(user, "/empty-workspace");
-
-    await waitFor(() =>
-      expect(writes(paths.selectWorkspace)).toContainEqual({ workspace_dir: "/empty-workspace" }),
-    );
-    expect(await screen.findByRole("heading", { name: "First setup" })).toBeInTheDocument();
-    expect(screen.getByText("Input progress: 1 of 4 sections completed")).toBeInTheDocument();
-    expect(screen.getByLabelText("Workspace")).toHaveValue("/empty-workspace");
-  });
-
-  it("takes a typed server path in the browser only once it is entered", async () => {
-    const user = userEvent.setup();
-    renderSetupPage("/setup");
-    const field = await screen.findByLabelText("Workspace");
-    await waitFor(() => expect(field).toHaveValue("/workspace"));
-
-    expect(
-      screen.getByText(t("app.serverMachine.pathHint", { machine: "studio" }), { exact: false }),
-    ).toBeInTheDocument();
-    await user.clear(field);
-    await user.type(field, "/srv/demo");
-    // A partial path is never opened as a workspace.
-    expect(requests(paths.selectWorkspace)).toHaveLength(0);
-
-    await user.keyboard("{Enter}");
-
-    await waitFor(() =>
-      expect(writes(paths.selectWorkspace)).toContainEqual({ workspace_dir: "/srv/demo" }),
-    );
-    expect(requests(paths.selectWorkspace)).toHaveLength(1);
-  });
-
-  it("lists the registered workspaces under the folder", async () => {
-    renderSetupPage("/setup");
-    const list = await screen.findByRole("list", { name: t("setup.registeredWorkspaces.title") });
-    const rows = within(list).getAllByRole("listitem");
-    expect(rows).toHaveLength(2);
-    expect(within(rows[0]).getByText(t("setup.registeredWorkspaces.active"))).toBeVisible();
-    expect(
-      within(rows[1]).getByRole("button", {
-        name: t("setup.registeredWorkspaces.removePath", { path: "/other-workspace" }),
-      }),
-    ).toBeEnabled();
-    expect(
-      screen.getByLabelText("Workspace").compareDocumentPosition(list) &
-        Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
   });
 
   it("names the Hub's machine beside its environment", async () => {
@@ -347,38 +301,6 @@ describe("SetupPage", () => {
     expect(badge.parentElement).toContainElement(
       screen.getByRole("heading", { name: t("setup.agentEnvironment.scope.hub") }),
     );
-  });
-
-  it("drops the previous workspace API key status after switching to an unconfigured workspace", async () => {
-    const user = userEvent.setup();
-    renderSetupPage("/setup");
-
-    expect(await screen.findByRole("heading", { name: "Workspace", level: 2 })).toBeInTheDocument();
-    // The configured workspace has a stored OpenAI key.
-    await waitFor(() => expect(requests(paths.project)).not.toHaveLength(0));
-
-    routes[paths.config] = json(
-      200,
-      configStatus({
-        cwd: "/empty-workspace",
-        workspace: "/empty-workspace",
-        config_dir: "/empty-workspace/.guildbotics/config",
-        project_file_exists: false,
-      }),
-    );
-    routes[paths.team] = refusal(new Error("project config missing"));
-
-    await openWorkspace(user, "/empty-workspace");
-
-    expect(await screen.findByRole("heading", { name: "First setup" })).toBeInTheDocument();
-    await user.click(screen.getByRole("link", { name: "LLM / AI CLI tools" }));
-    expect(await screen.findByText(t("setup.intelligence.defaultProvider"))).toBeInTheDocument();
-
-    // The new workspace stores no key yet, so no provider may claim otherwise
-    // and the section explains what is still missing.
-    expect(screen.queryByText(t("setup.intelligence.apiKeyConfigured"))).not.toBeInTheDocument();
-    expect(screen.getByText(t("setup.intelligence.apiKeyRequiredTitle"))).toBeInTheDocument();
-    expect(screen.getByText("Input progress: 1 of 4 sections completed")).toBeInTheDocument();
   });
 
   it("completes the LLM section in first setup once the selected provider key is typed", async () => {
@@ -426,94 +348,6 @@ describe("SetupPage", () => {
     expect(screen.queryByText(t("setup.intelligence.apiKeyRequiredTitle"))).not.toBeInTheDocument();
   });
 
-  it("switches from first setup mode to settings mode when the selected workspace is configured", async () => {
-    const user = userEvent.setup();
-    answerOnce(
-      paths.config,
-      json(
-        200,
-        configStatus({
-          cwd: "/empty-workspace",
-          workspace: "/empty-workspace",
-          config_dir: "/empty-workspace/.guildbotics/config",
-          project_file_exists: false,
-        }),
-      ),
-    );
-    renderSetupPage("/setup");
-
-    expect(await screen.findByRole("heading", { name: "First setup" })).toBeInTheDocument();
-
-    answerOnce(
-      paths.config,
-      json(
-        200,
-        configStatus({
-          cwd: "/configured-workspace",
-          workspace: "/configured-workspace",
-          config_dir: "/configured-workspace/.guildbotics/config",
-          project_file_exists: true,
-        }),
-      ),
-    );
-    answerOnce(
-      paths.project,
-      json(
-        200,
-        projectConfig({
-          config_dir: "/configured-workspace/.guildbotics/config",
-          description: "Configured workspace",
-        }),
-      ),
-    );
-    answerOnce(
-      paths.team,
-      json(200, {
-        project: { language_code: "en" },
-        default_person_id: "",
-        members: [{ person_id: "bob", name: "Bob", is_active: true }],
-      }),
-    );
-
-    await openWorkspace(user, "/configured-workspace");
-
-    await waitFor(() =>
-      expect(writes(paths.selectWorkspace)).toContainEqual({
-        workspace_dir: "/configured-workspace",
-      }),
-    );
-    expect(await screen.findByRole("heading", { name: "Workspace", level: 2 })).toBeInTheDocument();
-    expect(screen.getByLabelText("Workspace")).toHaveValue("/configured-workspace");
-  });
-
-  it("offers force stop when workspace switching is blocked by active work", async () => {
-    const user = userEvent.setup();
-    answerOnce(
-      paths.selectWorkspace,
-      refusal(
-        new ApiRequestError({
-          code: "workspace_switch_blocked_by_active_work",
-          message: "Service or command work is still running.",
-          context: {},
-        }),
-      ),
-      json(200, configStatus()),
-    );
-    renderSetupPage("/setup");
-
-    expect(await screen.findByRole("heading", { name: "Workspace", level: 2 })).toBeInTheDocument();
-
-    await openWorkspace(user, "/busy-workspace");
-
-    expect(await screen.findByText(t("setup.workspaceSwitchBlocked.body"))).toBeInTheDocument();
-
-    await user.click(screen.getByRole("button", { name: t("setup.workspaceSwitchBlocked.force") }));
-
-    await waitFor(() => expect(writes(paths.stop)).toContainEqual({ force: true }));
-    await waitFor(() => expect(requests(paths.selectWorkspace)).toHaveLength(2));
-    expect(writes(paths.selectWorkspace).at(-1)).toEqual({ workspace_dir: "/busy-workspace" });
-  });
-
   it("renders the first-setup required progress and project section fields", async () => {
     routes[paths.config] = json(200, configStatus({ project_file_exists: false }));
     routes[paths.team] = refusal(
@@ -525,7 +359,7 @@ describe("SetupPage", () => {
     expect(screen.getByText("Input progress: 1 of 4 sections completed")).toBeInTheDocument();
     expect(screen.getByText(t("setup.saveMode.manual"))).toBeInTheDocument();
 
-    await waitFor(() => expect(screen.getByLabelText("Workspace")).toHaveValue("/workspace"));
+    expect(screen.queryByLabelText("Workspace")).not.toBeInTheDocument();
     // In first-setup mode the existing project config is not loaded, so the
     // description starts empty.
     expect(screen.getByLabelText("Project description")).toHaveValue("");
@@ -699,7 +533,7 @@ describe("SetupPage", () => {
     renderSetupPage("/setup");
 
     await screen.findByRole("heading", { name: "First setup" });
-    await waitFor(() => expect(screen.getByLabelText("Workspace")).toHaveValue("/workspace"));
+    expect(screen.queryByLabelText("Workspace")).not.toBeInTheDocument();
 
     // The Next button stays disabled until the current section is complete, so
     // fill in the required project description.
@@ -711,7 +545,7 @@ describe("SetupPage", () => {
     expect(await screen.findByText(t("setup.intelligence.defaultProvider"))).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: t("setup.status.back") }));
-    expect(await screen.findByLabelText("Workspace")).toBeInTheDocument();
+    expect(await screen.findByLabelText("Project description")).toBeInTheDocument();
   });
 
   it("saves an existing project through updateProjectConfig when asked to", async () => {
@@ -774,7 +608,7 @@ describe("SetupPage", () => {
     );
     await queryClient.refetchQueries({ queryKey: ["project-config"] });
 
-    await waitFor(() => expect(description).toHaveValue("Demo project"));
+    await waitFor(() => expect(description).toHaveValue(""));
     // Until the status agrees, the screen shows one workspace and holds the
     // other's snapshot: nothing typed meanwhile can be saved.
     expect(screen.queryByRole("button", { name: t("setup.save.action") })).not.toBeInTheDocument();
@@ -1034,16 +868,6 @@ describe("SetupPage", () => {
   });
 });
 
-/** Open `path` as the workspace, the way the user takes a typed server path. */
-async function openWorkspace(user: ReturnType<typeof userEvent.setup>, path: string) {
-  const field = screen.getByLabelText("Workspace");
-  // The open workspace arrives with the config; replacing it before then
-  // would type after it.
-  await waitFor(() => expect(field).not.toHaveValue(""));
-  await user.clear(field);
-  await user.type(field, `${path}{Enter}`);
-}
-
 function scenarioResponse(
   overrides: Partial<ScenarioDiagnosticsResponse> = {},
 ): ScenarioDiagnosticsResponse {
@@ -1066,3 +890,25 @@ function diagnosticCheck(overrides: Partial<DiagnosticCheck> = {}): DiagnosticCh
     ...overrides,
   };
 }
+
+it("requires a separate confirmation to move data and keeps a refused path editable", async () => {
+  const user = userEvent.setup();
+  const path = "POST /-/guildbotics/api/workspace/storage";
+  routes[path] = json(409, { code: "unsafe_host_path", message: "Destination already in use" });
+  renderSetupPage("/workspaces/demo/setup", false, true, "demo");
+  await user.click(await screen.findByText("Advanced settings"));
+  const field = screen.getByLabelText("Data location on the Hub");
+  await user.clear(field);
+  await user.type(field, "/new{Enter}");
+  await user.tab();
+  expect(requests(path)).toHaveLength(0);
+  await user.click(screen.getByRole("button", { name: "Change" }));
+  const dialog = await screen.findByRole("dialog");
+  expect(dialog).toHaveTextContent("/workspace");
+  expect(dialog).toHaveTextContent("/new");
+  expect(requests(path)).toHaveLength(0);
+  await user.click(within(dialog).getByRole("button", { name: "Change" }));
+  expect(await within(dialog).findByText("Destination already in use")).toBeVisible();
+  expect(writes(path)).toEqual([{ name: "demo", action: "move", from: "/workspace", to: "/new" }]);
+  expect(requests(paths.selectWorkspace)).toHaveLength(0);
+});

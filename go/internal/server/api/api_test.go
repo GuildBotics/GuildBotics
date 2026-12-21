@@ -254,9 +254,9 @@ func TestRegisteredRoutesAreFrozenEndpoints(t *testing.T) {
 			route.Path == "/diagnostics/traces/{id}/files" || route.Path == "/diagnostics/traces/{id}/file" {
 			continue
 		}
-		if route.Method == "GET" && (route.Path == "/member/redaction-keys" || route.Path == "/service/member-ticket-load" || route.Path == "/commands/runs/{id}" ||
+		if route.Method == "GET" && (route.Path == "/device/workspaces/details" || route.Path == "/member/redaction-keys" || route.Path == "/service/member-ticket-load" || route.Path == "/commands/runs/{id}" ||
 			route.Path == "/clients/{target}" || route.Path == "/clients/{target}/binary") ||
-			route.Method == "POST" && (route.Path == "/git-credentials" || route.Path == "/commands/runs/{id}/cancel" || strings.HasPrefix(route.Path, "/config/providers/")) {
+			route.Method == "POST" && (route.Path == "/workspace/storage" || route.Path == "/git-credentials" || route.Path == "/commands/runs/{id}/cancel" || strings.HasPrefix(route.Path, "/config/providers/")) {
 			continue
 		}
 		found := slices.ContainsFunc(frozen, func(e [2]string) bool {

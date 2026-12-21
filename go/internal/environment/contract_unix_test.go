@@ -60,4 +60,7 @@ func TestProtectedRootsIncludeCredentialAliasesAndRegisteredWorkspaces(t *testin
 			t.Errorf("unprotected %s: %v", path, err)
 		}
 	}
+	if _, err := ValidateMountSource(other, protectedDirectories(home, filepath.Join(root, "workspace"), nil)); err != nil {
+		t.Fatal(err)
+	}
 }

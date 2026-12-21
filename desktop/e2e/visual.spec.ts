@@ -709,9 +709,7 @@ for (const width of [1440, 1024]) {
       await capture("reference");
 
       await page.goto("/setup?section=project");
-      await expect(page.getByRole("textbox", { name: "Workspace", exact: true })).toHaveValue(
-        locations[0]!,
-      );
+      await expect(page.getByLabel("Project description")).toBeVisible();
       await page.getByRole("button", { name: "Save", exact: true }).click();
       await expect(page.getByRole("alert").filter({ hasText: "Save failed" })).toBeVisible();
       await capture("workspace");
@@ -735,11 +733,23 @@ for (const width of [1440, 1024]) {
       }
 
       await page.goto("/setup?section=project");
+      const manage = async () => {
+        await expect(page).toHaveURL(/\/workspaces\/[^/]+\/setup/);
+        await expect(page.getByLabel("Project description")).toHaveValue(
+          "E2E configured workspace",
+        );
+        await page.locator("#workspace-switch").click();
+        await page
+          .getByRole("option", { name: "Manage workspaces and recover registrations" })
+          .click();
+      };
+      await manage();
       await expect(page.getByText(locations[1]!, { exact: true })).toBeVisible();
       if (phase === "after" && width === 1024) {
         for (const state of ["empty", "many", "failed"] as const) {
           registry = state;
           await page.reload();
+          await manage();
           const label =
             state === "empty"
               ? "No workspaces are registered."

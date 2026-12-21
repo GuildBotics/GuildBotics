@@ -277,9 +277,14 @@ func (s *Service) RunBuild(ctx context.Context, workspace, language string, buil
 // Upkeep keeps the selected workspace's snapshot built until ctx is done;
 // each pass keeps up the workspace selected then, and what keeps it from
 // being built is told once, until it changes.
-func (s *Service) Upkeep(ctx context.Context, selected func() string) {
+func (s *Service) Upkeep(ctx context.Context, admit func() (func(), bool), selected func() string) {
 	last, lastProblem := "", ""
 	env.Upkeep(ctx, func(ctx context.Context) {
+		release, ok := admit()
+		if !ok {
+			return
+		}
+		defer release()
 		workspace := selected()
 		if workspace == "" {
 			return

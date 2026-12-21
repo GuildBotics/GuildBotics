@@ -1,11 +1,13 @@
 package api_test
 
 import (
+	"database/sql"
 	"encoding/base64"
 	"encoding/json/v2"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -18,9 +20,11 @@ import (
 	"guildbotics/go/internal/branvil"
 	"guildbotics/go/internal/branvil/branviltest"
 	"guildbotics/go/internal/config"
+	"guildbotics/go/internal/environment"
 	"guildbotics/go/internal/server/api"
 	"guildbotics/go/internal/server/servertest"
 	"guildbotics/go/internal/setup"
+	"guildbotics/go/internal/workspace"
 )
 
 func TestConfigProviderListingAndSlackManifest(t *testing.T) {
@@ -289,6 +293,9 @@ func TestConfigEmbeddedBranvilWorkspacesAndMemberProfiles(t *testing.T) {
 	if got := f.request(t, "GET", "/config/status", nil, 200, "X-GuildBotics-Workspace", "other").JSON(t); got["workspace"] != other || got["workspace_name"] != "other" {
 		t.Fatalf("requested workspace %v", got)
 	}
+	if got := f.request(t, "GET", "/config/project", nil, 200, "X-GuildBotics-Workspace", "other").JSON(t); got["config_dir"] != filepath.Join(other, ".guildbotics", "config") {
+		t.Fatalf("other project read from %v", got["config_dir"])
+	}
 	if f.result(t, "GET", "/health", nil, 200)["workspace"] != f.Workspace() {
 		t.Fatal("view switched active workspace")
 	}
@@ -466,5 +473,233 @@ func TestSlackDiagnosticsUseStoredCredentialsAndTolerateLockedVault(t *testing.T
 	member, err = service.DiagnosticMember(person)
 	if err != nil || len(member.Secrets) != 0 || member.ID != person.ID {
 		t.Fatal("diagnostics did not tolerate the locked keychain")
+	}
+}
+
+func TestInitCreatesNamedWorkspaceWithoutRebindingIt(t *testing.T) {
+	t.Parallel()
+	f := newSetupFixture(t, servertest.Options{CodeHost: true})
+	host := branviltest.Start(t, filepath.Join(t.TempDir(), "branvil"), &branvil.MemoryVault{})
+	f.API.AttachCodeHost(schedulerBranvil{host.Service})
+	header := []string{"X-GuildBotics-Workspace", "acme"}
+	initAt := func(dir string, status int) {
+		t.Helper()
+		f.request(t, "POST", "/config/init", map[string]any{"config_dir": dir, "language": "en"}, status, header...)
+	}
+	initAt(f.config(), 200)
+	initAt(filepath.Join(f.Root, "other", ".guildbotics", "config"), 409)
+	got := f.request(t, "GET", "/config/project", nil, 200, header...).JSON(t)
+	if got["config_dir"] != f.config() {
+		t.Fatalf("project directory changed to %v", got["config_dir"])
+	}
+}
+
+func TestWorkspaceStorage(t *testing.T) {
+	t.Parallel()
+	f := newSetupFixture(t, servertest.Options{CodeHost: true})
+	host := branviltest.Start(t, filepath.Join(t.TempDir(), "branvil"), &branvil.MemoryVault{})
+	f.API.AttachCodeHost(schedulerBranvil{host.Service})
+	const storage = "/workspace/storage"
+	change := func(action, from, to string, status int) map[string]any {
+		return f.result(t, "POST", storage, map[string]any{"name": "example", "action": action, "from": from, "to": to}, status)
+	}
+	root := change("create", "", "", 200)["workspace"].(string)
+	header := []string{"X-GuildBotics-Workspace", "example"}
+	f.request(t, "POST", "/config/init", map[string]any{"config_dir": filepath.Join(root, ".guildbotics", "config"), "language": "en", "description": "Original", "provider_api_keys": map[string]string{"openai": "synthetic"}}, 200, header...)
+	read := func() map[string]any { return f.request(t, "GET", "/config/project", nil, 200, header...).JSON(t) }
+	f.request(t, "PUT", "/config/project", map[string]any{"config_dir": read()["config_dir"], "language": "ja", "description": "Edited", "expected_revisions": read()["revisions"]}, 200, header...)
+	marker := filepath.Join(root, "keep")
+	if err := os.WriteFile(marker, []byte("keep"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	target := t.TempDir()
+	conflict := filepath.Join(target, ".guildbotics")
+	if err := os.Mkdir(conflict, 0700); err != nil {
+		t.Fatal(err)
+	}
+	change("move", root, target, 409)
+	if read()["description"] != "Edited" {
+		t.Fatal("lost source")
+	}
+	if err := os.Remove(conflict); err != nil {
+		t.Fatal(err)
+	}
+	// Refuse a link in the managed configuration after starting the copy.
+	link := filepath.Join(root, ".guildbotics", "config", "outside")
+	if err := os.Symlink(marker, link); err == nil {
+		change("move", root, target, 409)
+		paths := must(workspace.Registered(f.Data()))
+		if !slices.Contains(paths, root) || slices.Contains(paths, target) || must(host.Service.App.ExecutionRoot("example")) != root {
+			t.Fatal("failed copy changed workspace or protection")
+		}
+		if err := os.Remove(link); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Lstat(conflict); !os.IsNotExist(err) {
+			t.Fatal("incomplete copy remains")
+		}
+	}
+	// An incomplete snapshot must leave the registration and index intact.
+	dbDir := filepath.Join(f.Data(), "msb", "db")
+	if err := os.MkdirAll(dbDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	db := must(sql.Open("sqlite3", filepath.Join(dbDir, "msb.db")))
+	defer db.Close()
+	must(db.Exec("CREATE TABLE snapshot_index (artifact_path TEXT PRIMARY KEY, group_path TEXT, digest TEXT)"))
+	group := environment.SnapshotsDir(root)
+	if err := os.MkdirAll(group, 0700); err != nil {
+		t.Fatal(err)
+	}
+	artifact := filepath.Join(group, "abc")
+	must(db.Exec("INSERT INTO snapshot_index VALUES (?, ?, 'digest')", artifact, group))
+	checkIndex := func(dir string) {
+		t.Helper()
+		var path, parent string
+		if err := db.QueryRow("SELECT artifact_path, group_path FROM snapshot_index").Scan(&path, &parent); err != nil {
+			t.Fatal(err)
+		}
+		if parent != environment.SnapshotsDir(dir) || path != filepath.Join(parent, "abc") {
+			t.Fatal(path, parent)
+		}
+	}
+	change("move", root, target, 409)
+	checkIndex(root)
+	registered := must(workspace.Registered(f.Data()))
+	if !slices.Contains(registered, root) || slices.Contains(registered, target) || must(host.Service.App.ExecutionRoot("example")) != root {
+		t.Fatal("snapshot failure changed workspace or protection")
+	}
+	if err := os.Mkdir(artifact, 0700); err != nil {
+		t.Fatal(err)
+	}
+	// A terminated copy leaves both registrations and an incomplete target.
+	if err := workspace.Register(f.Data(), target); err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{root, target} {
+		hidden := filepath.Join(dir, ".guildbotics")
+		if err := os.MkdirAll(hidden, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(hidden, ".move-example"), nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	journal := must(json.Marshal(map[string]any{"Name": "example", "From": root, "To": target, "Marker": ".move-example", "Selected": false}))
+	if err := os.WriteFile(filepath.Join(f.Data(), "workspace-move.json"), journal, 0600); err != nil {
+		t.Fatal(err)
+	}
+	change("move", root, target, 200)
+	checkIndex(target)
+	if got := read(); got["description"] != "Edited" || got["provider_api_keys"].(map[string]any)["openai"] != true || got["config_dir"] != filepath.Join(target, ".guildbotics", "config") {
+		t.Fatal("project did not follow move")
+	}
+	fileBytes(t, marker)
+	f.request(t, "DELETE", "/device/workspaces", map[string]any{"workspace_dir": f.Workspace()}, 400, header...)
+	gone := filepath.Join(f.Root, "gone")
+	if err := workspace.Register(f.Data(), gone); err != nil {
+		t.Fatal(err)
+	}
+	list := f.request(t, "GET", "/device/workspaces", nil, 200, header...)
+	var paths []string
+	if err := json.Unmarshal(list.Body, &paths); err != nil || !slices.Contains(paths, gone) {
+		t.Fatal("orphan not listed")
+	}
+	details := f.result(t, "GET", "/device/workspaces/details", nil, 200)
+	if details[gone].(map[string]any)["available"] != false || details[target].(map[string]any)["name"] != "example" || details[root] != nil {
+		t.Fatal("registration mismatch")
+	}
+	f.request(t, "DELETE", "/device/workspaces", map[string]any{"workspace_dir": gone}, 200, header...)
+	change("delete", target, "", 200)
+	fileBytes(t, filepath.Join(target, ".guildbotics", "config", "team", "project.yml"))
+	if roots := must(workspace.Registered(f.Data())); slices.Contains(roots, target) || slices.Contains(roots, gone) {
+		t.Fatal("still registered")
+	}
+	if f.result(t, "GET", "/health", nil, 200)["workspace"] != f.Workspace() {
+		t.Fatal("execution changed")
+	}
+}
+
+func TestEditingOtherWorkspaceKeepsRunningService(t *testing.T) {
+	t.Parallel()
+	fixture, id := runFixture(t, nil)
+	f := setupFixture{fixture}
+	host := branviltest.Start(t, filepath.Join(t.TempDir(), "branvil"), &branvil.MemoryVault{})
+	f.API.AttachCodeHost(schedulerBranvil{host.Service})
+	if err := host.Service.App.RegisterExecutionRoot(f.Workspace(), "alpha"); err != nil {
+		t.Fatal(err)
+	}
+	replaceFixtureFile(t, filepath.Join(f.Workspace(), ".guildbotics", "local", "service.yml"), "scheduled: true\nroutine: false\nevent_queue: false\n")
+	const storage = "/workspace/storage"
+	root := f.result(t, "POST", storage, map[string]any{"name": "beta", "action": "create"}, 200)["workspace"].(string)
+	header := []string{"X-GuildBotics-Workspace", "beta"}
+	dir := filepath.Join(root, ".guildbotics", "config")
+	f.request(t, "POST", "/config/init", map[string]any{"language": "en", "config_dir": dir}, 200, header...)
+	original := fileBytes(t, filepath.Join(f.config(), "team", "project.yml"))
+	f.RunService(t)
+	read := func() map[string]any { return f.request(t, "GET", "/config/project", nil, 200, header...).JSON(t) }
+	f.request(t, "PUT", "/config/project", map[string]any{"language": "ja", "config_dir": dir, "description": "Only beta", "expected_revisions": read()["revisions"]}, 200, header...)
+	if read()["description"] != "Only beta" || string(original) != string(fileBytes(t, filepath.Join(f.config(), "team", "project.yml"))) {
+		t.Fatal("cross-workspace save")
+	}
+	f.request(t, "POST", "/commands/files", map[string]any{"command": "probe", "format": "markdown"}, 200, header...)
+	f.request(t, "POST", "/commands/author/apply", map[string]any{"changes": []any{change("create", "helper", "shell", "helper.sh", "echo ok")}}, 200, header...)
+	for _, name := range []string{"probe.md", "helper.sh"} {
+		fileBytes(t, filepath.Join(dir, "commands", name))
+		if _, err := os.Stat(filepath.Join(f.config(), "commands", name)); !os.IsNotExist(err) {
+			t.Fatal("command leaked to alpha")
+		}
+		f.request(t, "GET", "/commands/files/"+fileID(name), nil, 200, header...)
+	}
+	helper := "/commands/files/" + fileID("helper.sh")
+	path := filepath.Join(dir, "commands", "helper.sh")
+	f.request(t, "PUT", helper, map[string]any{"content": "echo edited", "expected_revision": revisionOf(t, path)}, 200, header...)
+	f.request(t, "DELETE", helper+"?expected_revision="+revisionOf(t, path), nil, 200, header...)
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatal("beta helper still exists")
+	}
+	f.request(t, "POST", "/commands/run", map[string]any{"command": "probe", "person": "alex"}, 409, header...)
+	f.request(t, "POST", "/commands/run", map[string]any{"command": "probe", "request_id": receiptID()}, 409, header...)
+	f.request(t, "POST", "/commands/author", authoring("create"), 409, header...)
+	doc := filepath.Join(root, ".guildbotics", "state", "documents", "personal", "alex", "doc")
+	replaceFixtureFile(t, filepath.Join(doc, "meta.yml"), "title: Beta\ncreated_by: alex\npinned: false\n")
+	replaceFixtureFile(t, filepath.Join(doc, "body.md"), "Only beta")
+	note := diagnosticRow(t, f.request(t, "GET", "/notes", nil, 200, header...).JSON(t)["notes"], "id", "doc")
+	f.request(t, "POST", "/notes", map[string]any{"action": "archive", "id": "doc", "owner": note["owner"], "revision": note["revision"]}, 200, header...)
+	remove := map[string]any{"name": "beta", "action": "delete", "from": root}
+	f.request(t, "POST", storage, remove, 409)
+	f.request(t, "POST", "/workspace", map[string]any{"workspace_dir": root}, 409, header...)
+	if health := f.result(t, "GET", "/health", nil, 200); health["workspace_id"] != id || health["workspace"] != f.Workspace() {
+		t.Fatal("active workspace changed")
+	}
+	if f.result(t, "GET", "/scheduler/status", nil, 200)["has_active_work"] != true {
+		t.Fatal("service stopped")
+	}
+	stopScheduler(t, fixture, true)
+	host.Want(201, "POST", "/repos", branviltest.OwnerToken, map[string]any{"path": "beta/demo"})
+	f.request(t, "POST", storage, remove, 400)
+	if read()["description"] != "Only beta" {
+		t.Fatal("deletion detached a nonempty workspace")
+	}
+}
+
+func TestMovingSelectedWorkspacePersistsExecutionTarget(t *testing.T) {
+	t.Parallel()
+	fixture, id := runFixture(t, nil)
+	f := setupFixture{fixture}
+	host := branviltest.Start(t, filepath.Join(t.TempDir(), "branvil"), &branvil.MemoryVault{})
+	f.API.AttachCodeHost(schedulerBranvil{host.Service})
+	root, target := f.Workspace(), t.TempDir()
+	if err := host.Service.App.RegisterExecutionRoot(root, "alpha"); err != nil {
+		t.Fatal(err)
+	}
+	if err := workspace.WriteActive(f.Data(), root); err != nil {
+		t.Fatal(err)
+	}
+	move := map[string]any{"name": "alpha", "action": "move", "from": root, "to": target}
+	f.request(t, "POST", "/workspace/storage", move, 200)
+	health := f.result(t, "GET", "/health", nil, 200)
+	if health["workspace_id"] != id || health["workspace"] != target || must(workspace.ReadActive(f.Data())) != target || must(host.Service.App.ExecutionRoot("alpha")) != target {
+		t.Fatal("moved workspace identity or persisted selection changed")
 	}
 }

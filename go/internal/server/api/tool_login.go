@@ -18,11 +18,6 @@ import (
 // browserLogin begins a private login only after the browser proves it has
 // the session CSRF token in its first message.
 func (a *API) browserLogin(w http.ResponseWriter, r *http.Request) {
-	workspace := a.Selected().Workspace
-	if workspace == "" {
-		fail(w, r, http.StatusBadRequest, "config_not_found", nil)
-		return
-	}
 	tool, supported := toollogin.Find(r.PathValue("agent"))
 	csrf, session := a.auth.SessionCSRF(r.Header)
 	if !supported || a.toolLogin == nil || !session || r.Header.Get("Origin") == "" {
@@ -41,7 +36,8 @@ func (a *API) browserLogin(w http.ResponseWriter, r *http.Request) {
 	kind, data, err := socket.Read(first)
 	cancel()
 	var start struct {
-		CSRF string `json:"csrf"`
+		CSRF      string `json:"csrf"`
+		Workspace string `json:"workspace,omitzero"`
 	}
 	if err != nil || kind != websocket.MessageText || json.Unmarshal(data, &start) != nil ||
 		subtle.ConstantTimeCompare([]byte(start.CSRF), []byte(csrf)) != 1 || a.Shutdown.Stopping() {
@@ -55,7 +51,11 @@ func (a *API) browserLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer release()
-	if a.Selected().Workspace != workspace {
+	if start.Workspace != "" {
+		r.Header.Set(workspaceHeader, start.Workspace)
+	}
+	workspace, valid := a.requestedWorkspace(w, r)
+	if !valid || workspace == "" {
 		return
 	}
 	ctx, cancel := context.WithCancel(r.Context())
@@ -164,7 +164,10 @@ func (p *usageProbe) snapshot(tool string, refreshing bool) map[string]any {
 }
 
 func (a *API) toolUsage(w http.ResponseWriter, r *http.Request) {
-	workspace := a.Selected().Workspace
+	workspace, valid := a.requestedWorkspace(w, r)
+	if !valid {
+		return
+	}
 	if workspace == "" {
 		fail(w, r, http.StatusBadRequest, "config_not_found", nil)
 		return

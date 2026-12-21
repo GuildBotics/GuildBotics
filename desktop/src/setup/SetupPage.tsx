@@ -33,7 +33,7 @@ import { cliToolStatusKey, cliToolStatusTone } from "../cliAgent";
 import { DecisionSettings } from "./DecisionSettings";
 import { MASKED_SECRET_PLACEHOLDER } from "./secretInput";
 import { InfoCallout, RequiredLabel } from "../ui/formParts";
-import { ServerMachineBadge, useServerMachineLabel, useServerPathHint } from "../serverMachine";
+import { ServerMachineBadge, useServerMachineLabel } from "../serverMachine";
 import {
   FileButton,
   ActionIcon,
@@ -99,7 +99,7 @@ import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState } fr
 import { z } from "zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { Link, useNavigate, useSearchParams } from "react-router";
+import { Link, useSearchParams } from "react-router";
 
 import {
   type CommandOption,
@@ -139,8 +139,6 @@ import {
   getTeam,
   initConfig,
   runScenarioDiagnostics,
-  setWorkspace,
-  stopScheduler,
   updateDefaultPerson,
   updateMemberConfig,
   updateIntelligenceConfig,
@@ -162,7 +160,7 @@ import { CliAgentLastTurnDetails } from "./CliAgentLastTurnDetails";
 import { InferenceFailureNotice, useInferenceFailures } from "./InferenceFailureNotice";
 import { PROVIDER_UIS, useServiceProviders } from "./providers";
 import type { MemberContext } from "./providers/types";
-import { RegisteredWorkspaces } from "./RegisteredWorkspaces";
+import { Storage, InitializeStorage } from "./Storage";
 import { isBusyConfigSave, isStaleConfigSave } from "./configRevisions";
 import { EffortSettingsField, ToolSettingsField } from "./EffortSettingsField";
 import { AgentEnvironmentCard, agentToolLoginId, cliToolSettingId } from "./AgentEnvironmentCard";
@@ -323,7 +321,6 @@ export function SetupPage({
 } = {}) {
   const { t, i18n } = useTranslation();
   const [searchParams, setSearchParams] = useSearchParams();
-  const navigate = useNavigate();
   const queryClient = useQueryClient();
   const config = useQuery({ queryKey: ["config"], queryFn: getConfigStatus });
   // A member form is composed in the workspace open when it was: each time the
@@ -364,12 +361,16 @@ export function SetupPage({
     workspace,
     showRepositorySettings,
   );
-  const projectConfig = useQuery({
+  const projectQuery = useQuery({
     queryKey: ["project-config"],
     queryFn: getProjectConfig,
     enabled: hasExistingProject,
     retry: false,
   });
+  const projectConfig = {
+    ...projectQuery,
+    data: projectQuery.data?.config_dir === config.data?.config_dir ? projectQuery.data : undefined,
+  };
   const saveMutation = useMutation({
     mutationFn: async (values: ProjectFormValues) => {
       if (hasExistingProject) {
@@ -460,11 +461,6 @@ export function SetupPage({
   const focusElement = searchParams.get("focus")?.trim() || undefined;
   const openAdvanced = searchParams.get("advanced") === "intelligence";
   const [saveFeedback, setSaveFeedback] = useState<SaveFeedback & { section: CoreSection }>();
-  const [workspaceSwitchError, setWorkspaceSwitchError] = useState(false);
-  const [workspaceSwitching, setWorkspaceSwitching] = useState(false);
-  const [pendingWorkspaceSwitch, setPendingWorkspaceSwitch] = useState("");
-  const [forceWorkspaceSwitching, setForceWorkspaceSwitching] = useState(false);
-  const workspaceSwitchId = useRef(0);
   // A saved project whose content is loaded: only then is there something
   // to compare a save against, and something to save into.
   // The project is saved only while the workspace the screen shows is the one
@@ -472,7 +468,7 @@ export function SetupPage({
   // shown as one workspace's and written into the other.
   const canSaveProject =
     hasExistingProject &&
-    projectConfig.isSuccess &&
+    projectConfig.data !== undefined &&
     projectConfig.data.config_dir === config.data?.config_dir;
   // Keys already stored in the workspace secret store. Only a saved project has
   // them; during first setup the snapshot belongs to no workspace yet (and may
@@ -566,11 +562,6 @@ export function SetupPage({
     try {
       const written = await saveMutation.mutateAsync(form.values);
       if (creatingInitialSetup) {
-        const selected = await setWorkspace({ workspace_dir: form.values.workspaceDir });
-        if (selected.workspace_name) {
-          const scope = workspacePath(selected.workspace_name);
-          void navigate(`${scope}/setup?section=${activeSection}`, { replace: true });
-        }
         await Promise.all([
           queryClient.refetchQueries({ queryKey: ["config"] }),
           queryClient.refetchQueries({ queryKey: ["team"] }),
@@ -615,98 +606,6 @@ export function SetupPage({
     }
     return revisionsWritten;
   };
-  const applyWorkspaceSwitch = async (path: string, switchId: number) => {
-    const selected = await setWorkspace({ workspace_dir: path });
-    if (workspaceSwitchId.current !== switchId) {
-      return;
-    }
-    // Drop the previous workspace's snapshots outright: `setQueryData(key,
-    // undefined)` bails out instead of clearing, and a query disabled by the
-    // new workspace state is never refetched, so stale data would survive and
-    // be shown as if it belonged to the workspace just opened.
-    await Promise.all([
-      queryClient.cancelQueries({ queryKey: ["config"] }),
-      queryClient.cancelQueries({ queryKey: ["selected-workspace-config"] }),
-    ]);
-    if (workspaceSwitchId.current !== switchId) return;
-    if (workspace || selected.workspace_name) {
-      const scope = selected.workspace_name ? workspacePath(selected.workspace_name) : "";
-      void navigate(`${scope}/setup?section=${activeSection}`, { replace: true });
-    }
-    queryClient.setQueryData(["selected-workspace-config"], selected);
-    queryClient.removeQueries({ queryKey: ["team"] });
-    queryClient.removeQueries({ queryKey: ["project-config"] });
-    queryClient.setQueryData(["config"], selected);
-    queryClient.invalidateQueries({ queryKey: ["intelligence-config"] });
-    queryClient.invalidateQueries({ queryKey: ["command-options"] });
-    queryClient.invalidateQueries({ queryKey: ["scheduler"] });
-    await Promise.all([
-      queryClient.refetchQueries({ queryKey: ["config"] }),
-      queryClient.refetchQueries({ queryKey: ["team"] }),
-    ]);
-    await queryClient.refetchQueries({ queryKey: ["project-config"] });
-    void queryClient.invalidateQueries({ queryKey: ["registered-workspaces"] });
-    setSaveFeedback(undefined);
-  };
-  const startWorkspaceSwitch = (workspace: string) => {
-    const switchId = workspaceSwitchId.current + 1;
-    workspaceSwitchId.current = switchId;
-    setWorkspaceSwitching(true);
-    setWorkspaceSwitchError(false);
-    void applyWorkspaceSwitch(workspace, switchId)
-      .catch((error: unknown) => {
-        if (workspaceSwitchId.current === switchId) {
-          if (isWorkspaceSwitchBlocked(error)) {
-            setPendingWorkspaceSwitch(workspace);
-          } else {
-            setWorkspaceSwitchError(true);
-            form.setFieldValue("workspaceDir", config.data?.workspace ?? "");
-          }
-        }
-      })
-      .finally(() => {
-        if (workspaceSwitchId.current === switchId) {
-          setWorkspaceSwitching(false);
-        }
-      });
-  };
-  const changeWorkspace = (value: string) => {
-    form.setFieldValue("workspaceDir", value);
-    const workspace = value.trim();
-    if (workspace) startWorkspaceSwitch(workspace);
-  };
-  const dismissPendingWorkspaceSwitch = () => {
-    setPendingWorkspaceSwitch("");
-    const currentWorkspace = config.data?.workspace ?? "";
-    if (currentWorkspace) {
-      form.setFieldValue("workspaceDir", currentWorkspace);
-    }
-  };
-  const forcePendingWorkspaceSwitch = async () => {
-    const workspace = pendingWorkspaceSwitch;
-    if (!workspace) {
-      return;
-    }
-    const switchId = workspaceSwitchId.current + 1;
-    workspaceSwitchId.current = switchId;
-    setForceWorkspaceSwitching(true);
-    setWorkspaceSwitching(true);
-    setWorkspaceSwitchError(false);
-    try {
-      await stopScheduler({ force: true });
-      await applyWorkspaceSwitch(workspace, switchId);
-      setPendingWorkspaceSwitch("");
-    } catch {
-      if (workspaceSwitchId.current === switchId) {
-        setWorkspaceSwitchError(true);
-      }
-    } finally {
-      if (workspaceSwitchId.current === switchId) {
-        setWorkspaceSwitching(false);
-      }
-      setForceWorkspaceSwitching(false);
-    }
-  };
 
   const items = useSetupSections({
     active: repositorySettings ? null : activeSection,
@@ -750,7 +649,9 @@ export function SetupPage({
         />
       )}
 
-      {repositorySettings ? (
+      {workspace && config.isSuccess && config.data.workspace === null && !repositorySettings ? (
+        <InitializeStorage name={workspace} />
+      ) : repositorySettings ? (
         <RepositorySettingsPanel settings={repository} repo={repositorySettings.repo} />
       ) : (
         <Stack gap="md">
@@ -758,12 +659,10 @@ export function SetupPage({
             <ProjectSection
               form={form}
               feedback={feedback}
-              persisted={canSaveProject && !workspaceSwitching}
+              persisted={canSaveProject}
               saving={saveMutation.isPending}
               onSave={saveNow}
-              onWorkspaceChange={changeWorkspace}
-              workspaceSwitching={workspaceSwitching}
-              workspaceSwitchError={workspaceSwitchError && !pendingWorkspaceSwitch}
+              name={workspace}
             />
           ) : null}
           {activeSection === "intelligence" ? (
@@ -771,7 +670,7 @@ export function SetupPage({
               form={form}
               openAdvanced={openAdvanced}
               feedback={feedback}
-              persisted={canSaveProject && !workspaceSwitching}
+              persisted={canSaveProject}
               saving={saveMutation.isPending}
               onSave={saveNow}
               tools={cliTools}
@@ -797,7 +696,7 @@ export function SetupPage({
             <IntegrationsSection
               form={form}
               feedback={feedback}
-              persisted={canSaveProject && !workspaceSwitching}
+              persisted={canSaveProject}
               saving={saveMutation.isPending}
               onSave={saveNow}
             />
@@ -840,7 +739,6 @@ export function SetupPage({
                     variant="filled"
                     leftSection={<Save size={16} />}
                     loading={saveMutation.isPending}
-                    disabled={workspaceSwitching}
                     onClick={() => void saveNow()}
                   >
                     {t("setup.saveInitial")}
@@ -862,29 +760,6 @@ export function SetupPage({
           )}
         </Stack>
       )}
-      <Modal
-        centered
-        opened={Boolean(pendingWorkspaceSwitch)}
-        onClose={dismissPendingWorkspaceSwitch}
-        title={t("setup.workspaceSwitchBlocked.title")}
-      >
-        <Stack gap="md">
-          <Text size="sm">{t("setup.workspaceSwitchBlocked.body")}</Text>
-          {workspaceSwitchError && <Refusal>{t("setup.workspaceSwitchError")}</Refusal>}
-          <Group justify="flex-end">
-            <Button variant="default" onClick={dismissPendingWorkspaceSwitch}>
-              {t("setup.workspaceSwitchBlocked.ok")}
-            </Button>
-            <Button
-              color="danger"
-              loading={forceWorkspaceSwitching}
-              onClick={() => void forcePendingWorkspaceSwitch()}
-            >
-              {t("setup.workspaceSwitchBlocked.force")}
-            </Button>
-          </Group>
-        </Stack>
-      </Modal>
     </Stack>
   );
 }
@@ -928,12 +803,6 @@ function SetupStatusBanner({
         <Progress value={(status.done / status.total) * 100} w={220} />
       </Group>
     </Card>
-  );
-}
-
-function isWorkspaceSwitchBlocked(error: unknown): boolean {
-  return (
-    error instanceof ApiRequestError && error.code === "workspace_switch_blocked_by_active_work"
   );
 }
 
@@ -1096,34 +965,18 @@ function ProjectSection({
   persisted,
   saving,
   onSave,
-  onWorkspaceChange,
-  workspaceSwitching,
-  workspaceSwitchError,
+  name,
 }: {
   form: ProjectForm;
   feedback?: SaveFeedback;
   persisted: boolean;
   saving: boolean;
   onSave: () => Promise<ConfigRevisions | null>;
-  onWorkspaceChange: (value: string) => void;
-  workspaceSwitching: boolean;
-  workspaceSwitchError: boolean;
+  name?: string | null;
 }) {
   const { t } = useTranslation();
   return (
     <>
-      <Card p="lg">
-        <Stack gap="sm">
-          <WorkspacePicker
-            value={form.values.workspaceDir}
-            onChange={onWorkspaceChange}
-            disabled={workspaceSwitching}
-          />
-          {workspaceSwitching && <Loading />}
-          {workspaceSwitchError && <Refusal>{t("setup.workspaceSwitchError")}</Refusal>}
-          <RegisteredWorkspaces disabled={workspaceSwitching} />
-        </Stack>
-      </Card>
       <Card withBorder radius="md" p="lg">
         <PanelHeader
           title={t("setup.project.title")}
@@ -1154,6 +1007,9 @@ function ProjectSection({
           />
         </Stack>
       </Card>
+      {name && form.values.workspaceDir && (
+        <Storage key={form.values.workspaceDir} name={name} from={form.values.workspaceDir} />
+      )}
     </>
   );
 }
@@ -5267,55 +5123,6 @@ type SectionSave = {
   saving: boolean;
   onSave: () => void;
 };
-
-/**
- * The workspace folder, a path on the server machine. Typing does not switch:
- * the path is taken on Enter or when the field is left, so no partial path
- * is ever opened as a workspace.
- */
-function WorkspacePicker({
-  value,
-  onChange,
-  disabled,
-}: {
-  value: string;
-  onChange: (value: string) => void;
-  disabled: boolean;
-}) {
-  const { t } = useTranslation();
-  const serverPathHint = useServerPathHint();
-  const [draft, setDraft] = useState(value);
-  // A workspace taken elsewhere (a copy, a dismissed switch) replaces the draft.
-  const [shown, setShown] = useState(value);
-  if (shown !== value) {
-    setShown(value);
-    setDraft(value);
-  }
-  const take = (next: string) => {
-    setDraft(next);
-    if (next.trim() !== value.trim()) {
-      onChange(next);
-    }
-  };
-  return (
-    <TextInput
-      label={<RequiredLabel text={t("setup.project.workspace")} />}
-      aria-label={t("setup.project.workspace")}
-      aria-required
-      leftSection={<Folder size={16} />}
-      value={draft}
-      onChange={(event) => setDraft(event.currentTarget.value)}
-      onBlur={(event) => take(event.currentTarget.value)}
-      onKeyDown={(event) => {
-        if (event.key === "Enter") {
-          take(event.currentTarget.value);
-        }
-      }}
-      description={`${serverPathHint} ${t("setup.project.workspaceDescription")}`}
-      disabled={disabled}
-    />
-  );
-}
 
 function LabeledSegmentedControl({
   label,

@@ -3,7 +3,10 @@ package environment
 import (
 	"context"
 	"log/slog"
+	"slices"
 	"testing"
+
+	"guildbotics/go/internal/workspace"
 )
 
 func TestServerShutdownCancelsBuildWorkWithoutPublishingAFailure(t *testing.T) {
@@ -27,4 +30,25 @@ func TestServerShutdownCancelsBuildWorkWithoutPublishingAFailure(t *testing.T) {
 	if lines := s.outputs.Lines(workspace); len(lines) != 0 {
 		t.Errorf("output %v", lines)
 	}
+}
+
+func TestHostTracksRegisteredWorkspaces(t *testing.T) {
+	t.Parallel()
+	s := &Service{Data: t.TempDir()}
+	other := t.TempDir()
+	check := func(want bool) {
+		t.Helper()
+		host, err := s.host()
+		if err != nil || slices.Contains(host.Registered, other) != want {
+			t.Fatalf("registered %v, want presence %t: %v", host.Registered, want, err)
+		}
+	}
+	if err := workspace.Register(s.Data, other); err != nil {
+		t.Fatal(err)
+	}
+	check(true)
+	if _, err := workspace.Unregister(s.Data, other); err != nil {
+		t.Fatal(err)
+	}
+	check(false)
 }

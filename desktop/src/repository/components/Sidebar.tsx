@@ -1,3 +1,4 @@
+import { ManageStorage } from "../../setup/Storage";
 import { notifications } from "@mantine/notifications";
 import { useMutation } from "@tanstack/react-query";
 import {
@@ -99,6 +100,7 @@ export function WorkspaceSelect({
   const t = useT();
   const { t: appT, i18n } = useTranslation();
   const [creating, setCreating] = useState(false);
+  const [manage, setManage] = useState(false);
   const { name, names, query } = current;
   const options = [...(names ?? [])];
   if (name && !options.includes(name)) options.unshift(name);
@@ -106,6 +108,7 @@ export function WorkspaceSelect({
   const language = normalizeLanguage(i18n.resolvedLanguage ?? i18n.language) ?? "en";
   const chooseWorkspace = (next: string | null) => {
     if (next === NEW_WORKSPACE) setCreating(true);
+    else if (next === "\u0000manage") setManage(true);
     else if (next && next !== name) onWorkspaceChange(next);
   };
   const save = useMutation({
@@ -142,6 +145,9 @@ export function WorkspaceSelect({
               <>
                 <Menu.Divider />
                 <Menu.Item onClick={() => setCreating(true)}>{t("workspace.newMenu")}</Menu.Item>
+                <Menu.Item onClick={() => setManage(true)}>
+                  {appT("setup.storage.manage")}
+                </Menu.Item>
               </>
             )
           }
@@ -160,7 +166,13 @@ export function WorkspaceSelect({
             placeholder={query.isPending ? t("common.loading") : undefined}
             data={[
               ...options,
-              { group: " ", items: [{ value: NEW_WORKSPACE, label: t("workspace.newMenu") }] },
+              {
+                group: " ",
+                items: [
+                  { value: NEW_WORKSPACE, label: t("workspace.newMenu") },
+                  { value: "\u0000manage", label: appT("setup.storage.manage") },
+                ],
+              },
             ]}
             onChange={chooseWorkspace}
             allowDeselect={false}
@@ -209,6 +221,7 @@ export function WorkspaceSelect({
         )}
         {hubVersion && <SidebarHubVersion version={hubVersion} compact={compact} />}
       </Stack>
+      {manage && <ManageStorage name={name ?? ""} close={() => setManage(false)} />}
       <NewWorkspaceModal opened={creating} onClose={() => setCreating(false)} />
     </>
   );
