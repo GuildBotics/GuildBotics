@@ -412,8 +412,16 @@ test("keeps executions and their records readable at both widths", async ({ page
   const sources = page.getByRole("group", { name: "Source", exact: true });
   await expectSources(sources);
   await expect(page.getByText("Raw source", { exact: true })).toBeHidden();
+  const actionStyle = (action: Locator) =>
+    action.evaluate((element) => {
+      const { height, top } = element.getBoundingClientRect();
+      return { height, top, fontSize: getComputedStyle(element).fontSize };
+    });
   for (const width of widths) {
     await page.setViewportSize({ width, height: 1000 });
+    expect(await actionStyle(page.getByRole("link", { name: "Log settings" }))).toEqual(
+      await actionStyle(page.getByRole("button", { name: "Ask AI", exact: true })),
+    );
     await sources.getByRole("link", { name: "acme/demo #42", exact: true }).click({ trial: true });
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
   }

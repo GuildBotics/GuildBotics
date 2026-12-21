@@ -1200,7 +1200,12 @@ function DiagnosticsPage({ scope }: { scope: string }) {
         }
         action={
           <Group gap="sm">
-            <Button variant="default" component={Link} to={scope + "/setup?section=logs"}>
+            <Button
+              size="compact-xs"
+              variant="default"
+              component={Link}
+              to={scope + "/setup?section=logs"}
+            >
               {t("diagnostics.settings")}
             </Button>
             <AskAssistantButton

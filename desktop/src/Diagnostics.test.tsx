@@ -359,7 +359,7 @@ describe("Diagnostics memory tab", () => {
       });
     });
 
-    await fill(user, screen.getByLabelText(t("diagnostics.memory.search")), "retry");
+    await fill(user, screen.getByRole("textbox", { name: "Search note events" }), "retry");
     await user.keyboard("{Enter}");
 
     await waitFor(() => {
@@ -370,7 +370,7 @@ describe("Diagnostics memory tab", () => {
       });
     });
 
-    await user.click(screen.getByRole("button", { name: t("diagnostics.memory.searchClear") }));
+    await user.click(screen.getByRole("button", { name: "Clear note event search" }));
 
     await waitFor(() => {
       const calls = searches(memoryEvents);
@@ -852,9 +852,7 @@ describe("Diagnostics executions tab", () => {
     expect(
       screen.getByRole("radio", { name: t("diagnostics.executions.recordFilters.ai") }),
     ).toBeInTheDocument();
-    expect(
-      screen.getByRole("radio", { name: t("diagnostics.executions.recordFilters.memory") }),
-    ).toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: "Note" })).toBeInTheDocument();
 
     await user.click(screen.getByText(t("diagnostics.executions.recordFilters.log")));
 
@@ -1233,9 +1231,7 @@ describe("Diagnostics executions tab", () => {
     expect(
       screen.queryByRole("radio", { name: t("diagnostics.executions.recordFilters.ai") }),
     ).not.toBeInTheDocument();
-    expect(
-      screen.queryByRole("radio", { name: t("diagnostics.executions.recordFilters.memory") }),
-    ).not.toBeInTheDocument();
+    expect(screen.queryByRole("radio", { name: "Note" })).not.toBeInTheDocument();
 
     // The Global entry belongs only to the "all" source filter: narrowing to a
     // specific source hides it, and the selection it held goes with it.
