@@ -423,21 +423,35 @@ func TestOwnerNotes(t *testing.T) {
 		}
 		return row
 	}
-	change := func(n map[string]any, action string, status int) {
-		f.request(t, "POST", "/notes", map[string]any{"owner": n["owner"], "id": n["id"], "revision": n["revision"], "action": action}, status)
+	change := func(n map[string]any, action string, status int) map[string]any {
+		return f.result(t, "POST", "/notes", map[string]any{"owner": n["owner"], "id": n["id"], "revision": n["revision"], "action": action}, status)
+	}
+	stale := func(n map[string]any, actions ...string) {
+		t.Helper()
+		for _, action := range actions {
+			got := change(n, action, 409)
+			if got["code"] != "note_conflict" || got["message"] != base.T("en", "cli.member.memory_stale") {
+				t.Fatalf("%s: %v", action, got)
+			}
+		}
 	}
 	first := read()
 	change(first, "archive", 200)
+	stale(first, "pin", "unpin", "archive", "promote")
 	if read()["archived"] != true {
 		t.Fatal("not archived")
 	}
-	change(read(), "restore", 200)
+	personalArchive := read()
+	change(personalArchive, "restore", 200)
+	stale(personalArchive, "restore")
 	if n := read(); n["owner"] != "alex" || diagnosticFields(t, n["meta"])["pinned"] != false {
 		t.Fatal(n)
 	}
 	change(read(), "pin", 200)
-	change(first, "promote", 409)
-	change(read(), "promote", 200)
+	stale(first, "promote")
+	personal := read()
+	change(personal, "promote", 200)
+	stale(personal, "unpin")
 	change(read(), "archive", 200)
 	archived := read()
 	seed("team/doc")

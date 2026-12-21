@@ -220,6 +220,7 @@ export function Notes({ scope }: { scope: string }) {
                 scope={scope}
 
                 audience={label(current.owner)}
+                ownerDisplayName={ownerName(current.owner)}
                 onChange={(action) => {
                   if (action === "restore" || action === "promote")
                     setParams(
@@ -247,12 +248,14 @@ function NoteDetail({
   scope,
 
   audience,
+  ownerDisplayName,
   onChange,
 }: {
   note: Note;
   scope: string;
 
   audience: string;
+  ownerDisplayName: string;
   onChange: (action: string) => void;
 }) {
   const { t } = useTranslation();
@@ -269,7 +272,7 @@ function NoteDetail({
     },
   });
   const policy = meta.kind === "policy";
-  const recipients = confirm === "promote" ? t("notes.everyone") : owner || t("notes.everyone");
+  const recipients = !owner || confirm === "promote" ? t("notes.everyone") : ownerDisplayName;
   const action = (name: string) => (
     <Button
       variant="default"

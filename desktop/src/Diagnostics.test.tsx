@@ -1786,6 +1786,7 @@ it("finds late body matches, filters pinned notes and confirms sharing only afte
   expect(await screen.findByText("needle", { selector: "mark" })).toBeVisible();
   await user.clear(input);
   await user.type(input, "#42");
+  expect(screen.getByText(t("notes.delivered", { recipients: "Alice" }))).toBeVisible();
   const share = () => screen.getByRole("button", { name: "Share with team" });
   await user.click(share());
   await user.click(screen.getByRole("button", { name: "Cancel" }));
@@ -1801,56 +1802,71 @@ it("finds late body matches, filters pinned notes and confirms sharing only afte
   });
 });
 
-it("restores an unpinned personal note, selects it and opens its activity", async () => {
-  const user = userEvent.setup();
-  const post = "POST /-/guildbotics/api/notes";
-  const note = {
-    id: "runbook",
-    owner: "alice",
-    archived: true,
-    revision: "before",
-    body: "### Rollback",
-    meta: {
-      title: "Runbook",
-      kind: "note",
-      pinned: false,
-      created_at: "2026-11-10T09:00:00Z",
-      created_by: "alice",
-    },
-  };
-  const policy = {
-    ...note,
-    id: "rules",
-    owner: "",
-    archived: false,
-    revision: "rules",
-    meta: { ...note.meta, kind: "policy", title: "Guidelines", created_at: "2026-12-10T09:00:00Z" },
-  };
-  routes["GET /-/guildbotics/api/notes"] = () => json(200, { notes: [policy, note] });
-  routes[post] = () => {
-    note.archived = false;
-    note.revision = "after";
-    return json(200, {});
-  };
-  renderApp("/notes");
-  const click = async (name: string) => user.click(await screen.findByRole("button", { name }));
-  await screen.findByRole("heading", { name: "Guidelines" });
-  expect(screen.queryByRole("button", { name: "Archive" })).toBeNull();
-  await click("Archived");
-  await click("Restore");
-  expect(screen.getByText(t("notes.notPinned"))).toBeVisible();
-  await click("Cancel");
-  expect(requests(post)).toHaveLength(0);
-  await click("Restore");
-  await click("Restore");
-  await screen.findByRole("button", { name: "Pin" });
-  expect(screen.getByRole("heading", { name: "Runbook" })).toBeVisible();
-  expect(requests(post)[0].body).toEqual({
-    action: "restore",
-    id: "runbook",
-    owner: "alice",
-    revision: "before",
-  });
-  await user.click(screen.getByRole("link", { name: "Activity" }));
-  await waitFor(() => expect(searches(memoryEvents).at(-1)?.doc_id).toBe("runbook"));
-});
+it.each([true, false])(
+  "restores a personal note (pinned %s), selects it and opens its activity",
+  async (pinned) => {
+    const user = userEvent.setup();
+    const post = "POST /-/guildbotics/api/notes";
+    const note = {
+      id: "runbook",
+      owner: "alice",
+      archived: true,
+      revision: "before",
+      body: "### Rollback",
+      meta: {
+        title: "Runbook",
+        kind: "note",
+        pinned,
+        created_at: "2026-11-10T09:00:00Z",
+        created_by: "alice",
+      },
+    };
+    const policy = {
+      ...note,
+      id: "rules",
+      owner: "",
+      archived: false,
+      revision: "rules",
+      meta: {
+        ...note.meta,
+        kind: "policy",
+        title: "Guidelines",
+        created_at: "2026-12-10T09:00:00Z",
+      },
+    };
+    routes["GET /-/guildbotics/api/notes"] = () => json(200, { notes: [policy, note] });
+    routes[post] = () => {
+      note.archived = false;
+      note.revision = "after";
+      return json(200, {});
+    };
+    renderApp("/notes");
+    const click = async (name: string) => user.click(await screen.findByRole("button", { name }));
+    await screen.findByRole("heading", { name: "Guidelines" });
+    expect(screen.queryByRole("button", { name: "Archive" })).toBeNull();
+    await click("Archived");
+    await click("Restore");
+    expect(
+      screen.getByText(
+        pinned ? t("notes.delivered", { recipients: "Alice" }) : t("notes.notPinned"),
+      ),
+    ).toBeVisible();
+    await click("Cancel");
+    expect(requests(post)).toHaveLength(0);
+    await click("Restore");
+    await click("Restore");
+    await screen.findByRole("button", { name: pinned ? "Unpin" : "Pin" });
+    expect(
+      screen.getByText(t(pinned ? "notes.delivered" : "notes.delivery", { recipients: "Alice" })),
+    ).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Runbook" })).toBeVisible();
+    expect(requests(post)[0].body).toEqual({
+      action: "restore",
+      id: "runbook",
+      owner: "alice",
+      revision: "before",
+    });
+    await user.click(screen.getByRole("link", { name: "Activity" }));
+    await waitFor(() => expect(searches(memoryEvents).at(-1)?.doc_id).toBe("runbook"));
+  },
+);

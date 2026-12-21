@@ -2,8 +2,10 @@ package member
 
 import (
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"path/filepath"
 	"time"
 
@@ -141,6 +143,9 @@ func (m Memory) ChangeNote(c NoteChange) error {
 	var fields []string
 	err := m.Writes.Transaction(func(w *base.Writer) error {
 		n, err := m.note(path, c.Owner, restore)
+		if errors.Is(err, fs.ErrNotExist) {
+			return Refusal("cli.member.memory_stale")
+		}
 		if err != nil {
 			return err
 		}
