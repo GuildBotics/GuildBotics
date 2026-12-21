@@ -637,6 +637,8 @@ func (r *Runner) steps(ctx, job context.Context, e executor.Executor, c *Claim, 
 		conclusion, details = "timed_out", fmt.Sprintf("The job ran longer than %d s and was stopped.", timeoutSecs)
 	case executor.Cancelled:
 		conclusion, details = "cancelled", "Stopped on request."
+	case executor.CommitDeferred:
+		conclusion, details = ci.CommitDeferred, outcome.Reason
 	case executor.StartupFailure:
 		conclusion, details = "startup_failure", outcome.Reason
 	}

@@ -410,7 +410,7 @@ func TestConcurrentBootsResampleCommit(t *testing.T) {
 		if err := <-done; err != nil {
 			t.Fatal(err)
 		}
-		if err := <-done; err == nil || len(started) != 1 {
+		if err := <-done; err == nil || beforeCommands(err).Kind != CommitDeferred || len(started) != 1 {
 			t.Fatal("second boot ignored depleted commit")
 		}
 	})

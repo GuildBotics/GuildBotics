@@ -668,3 +668,78 @@ func TestWindowsQueueSeparatesNetworkPoliciesForTheSameImage(t *testing.T) {
 		return nil
 	})
 }
+
+func TestCommitDeferralReturnsBranchCheckToQueue(t *testing.T) {
+	t.Parallel()
+	ciStore(t, func(w *store.Writer) error {
+		requireTest(t, w)
+		registerClaimed(t, w, reg("sha", "feature", "test"))
+		runner := claimRunner("one", 8192)
+		runner.Machine.Commit = &ci.CommitMemory{AvailableMiB: 12000, StartedAttempts: []string{}}
+		first := claimedJob(t, w, runner)
+		stopped, err := finish(w, first, "commit_deferred", ci.ResultInfo{}, ciT0)
+		if err != nil {
+			return err
+		}
+		if stopped.Conclusion == nil || *stopped.Conclusion != "cancelled" {
+			return fmt.Errorf("unexpected conclusion: %v", stopped.Conclusion)
+		}
+		runner.Machine.Commit.AvailableMiB = 8192
+		if c, wait, err := claimFor(w, runner, 60, ciT0); err != nil || c != nil || wait == nil || wait.CommitShortfallMiB == 0 {
+			return fmt.Errorf("expected commit wait: %+v %v", wait, err)
+		}
+		other, _, err := claimFor(w, claimRunner("two", 8192), 60, ciT0)
+		if err != nil || other == nil {
+			return fmt.Errorf("no alternate claim: %v", err)
+		}
+		a := other.Attempt
+		if a.Seq != first.Attempt.Seq || a.ID == first.Attempt.ID || a.AutoRetry != nil || a.CacheScope != first.Attempt.CacheScope || a.Allocation == nil {
+			return fmt.Errorf("lost queue position or allocation: %s", a.ID)
+		}
+		_, err = finish(w, other, "success", ci.ResultInfo{}, ciT0)
+		return err
+	})
+}
+
+func TestCommitDeferralPreservesProtectedRetry(t *testing.T) {
+	t.Parallel()
+	ciStore(t, func(w *store.Writer) error {
+		requireTest(t, w)
+		registerClaimed(t, w, reg("sha", "main", "test"))
+		failed := claimRunner("failed", 8192)
+		other := claimRunner("other", 8192)
+		first := claimedJob(t, w, failed)
+		if _, err := finish(w, first, "startup_failure", ci.ResultInfo{}, ciT0); err != nil {
+			return err
+		}
+		retry := claimedJob(t, w, other)
+		if _, err := finish(w, retry, ci.CommitDeferred, ci.ResultInfo{}, ciT0); err != nil {
+			return err
+		}
+		if c, _, err := claimFor(w, failed, 60, ciT0); err != nil || c != nil {
+			return fmt.Errorf("lost preference: %v", err)
+		}
+		claimedJob(t, w, other)
+		if _, err := InterruptRunning(w, nil, "stopped", ciT0); err != nil {
+			return err
+		}
+		resumed := claimedJob(t, w, other)
+		if _, err := finish(w, resumed, ci.CommitDeferred, ci.ResultInfo{}, ciT0); err != nil {
+			return err
+		}
+		next := claimedJob(t, w, other)
+		if !next.Attempt.AfterInterrupt || next.Attempt.AutoRetry == nil || next.Attempt.AutoRetry.Number != 1 {
+			return fmt.Errorf("changed retry budget")
+		}
+		if _, err := Cancel(w, next.Attempt.ID, "owner", ciT0); err != nil {
+			return err
+		}
+		if _, err := finish(w, next, ci.CommitDeferred, ci.ResultInfo{}, ciT0); err != nil {
+			return err
+		}
+		if c, _, err := claimFor(w, other, 60, ciT0); err != nil || c != nil {
+			return fmt.Errorf("cancelled work returned: %v", err)
+		}
+		return nil
+	})
+}

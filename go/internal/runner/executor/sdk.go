@@ -190,7 +190,7 @@ func (m *Microsandbox) runJob(ctx context.Context, job *JobRun, disk diskMount, 
 			return Outcome{Kind: Cancelled}
 		}
 		recordBootLogs(log, err)
-		return FailedToStart(err.Error())
+		return beforeCommands(err)
 	}
 	deadline := time.NewTimer(time.Duration(job.TimeoutSecs)*time.Second - time.Since(started))
 	defer deadline.Stop()

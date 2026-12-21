@@ -488,3 +488,25 @@ func TestTheRunnerLoopReportsResultsCancellationAndAnUnavailableExecutor(t *test
 		t.Error("something was left")
 	}
 }
+
+type commitShortRunner struct{ *executortest.Fake }
+
+func (commitShortRunner) Run(context.Context, *executor.JobRun, chan<- []byte) executor.Outcome {
+	return executor.Outcome{Kind: executor.CommitDeferred, Reason: "commit exhausted before boot"}
+}
+
+func TestRunnerReturnsPRCheckOnCommitPressure(t *testing.T) {
+	t.Parallel()
+	w := newRunnerWorld(t, "[[jobs]]\nname = \"build\"\nimage = \"alpine\"\ncommands = [\"echo done\"]\n", 60, nil)
+	fake := executortest.NewFake()
+	if !w.once(commitShortRunner{fake}) {
+		t.Fatal("no initial claim")
+	}
+	pending := w.check("build")
+	if pending.S("status") != "queued" || !w.once(fake) {
+		t.Fatalf("not queued for recovery: %v", pending)
+	}
+	if got := w.check("build"); got.S("conclusion") != "success" || len(fake.Ran()) != 1 {
+		t.Fatalf("after recovery: %v", got)
+	}
+}

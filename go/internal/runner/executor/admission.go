@@ -2,12 +2,22 @@ package executor
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
 	"guildbotics/go/internal/runner/ci"
 	"guildbotics/go/internal/vm"
 )
+
+var errCommit = errors.New("insufficient commit before VM boot")
+
+func beforeCommands(err error) Outcome {
+	if errors.Is(err, errCommit) {
+		return Outcome{Kind: CommitDeferred, Reason: err.Error()}
+	}
+	return FailedToStart(err.Error())
+}
 
 func memorySnapshot(machine *ci.Machine) string {
 	physical, commit := "unknown", "unknown"
@@ -54,7 +64,7 @@ func (m *Microsandbox) startVM(ctx context.Context, job *JobRun, spec vm.Job, st
 			case <-ctx.Done():
 				return nil, ctx.Err()
 			case <-deadline.C:
-				return nil, fmt.Errorf("insufficient commit before VM boot: commit_required_mib=%d %s", need, memorySnapshot(before))
+				return nil, fmt.Errorf("%w: commit_required_mib=%d %s", errCommit, need, memorySnapshot(before))
 			case <-time.After(time.Second):
 			}
 		}

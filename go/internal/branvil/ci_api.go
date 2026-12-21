@@ -975,7 +975,7 @@ func (a *App) FinishAttempt(ctx context.Context, c *caller, id string, input Fin
 	var finished *Attempt
 	err := a.Finish(ctx, func(context.Context) error {
 		var failed *[]string
-		if input.ReusedFrom == nil && input.Conclusion != "deferred" {
+		if input.ReusedFrom == nil && input.Conclusion != "deferred" && input.Conclusion != ci.CommitDeferred {
 			x, err := a.leased(id, input.Lease)
 			if err != nil {
 				return err
