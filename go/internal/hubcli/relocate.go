@@ -9,7 +9,7 @@ import (
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/branvil"
 	"guildbotics/go/internal/config"
-	moveset "guildbotics/go/internal/relocation"
+	moveset "guildbotics/go/internal/environment/relocation"
 	"guildbotics/go/internal/server/branvilvault"
 	"guildbotics/go/internal/workspace"
 )

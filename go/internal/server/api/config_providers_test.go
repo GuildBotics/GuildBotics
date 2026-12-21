@@ -1,6 +1,7 @@
 package api_test
 
 import (
+	"database/sql"
 	"encoding/base64"
 	"encoding/json/v2"
 	"net/http"
@@ -19,6 +20,7 @@ import (
 	"guildbotics/go/internal/branvil"
 	"guildbotics/go/internal/branvil/branviltest"
 	"guildbotics/go/internal/config"
+	"guildbotics/go/internal/environment"
 	"guildbotics/go/internal/server/api"
 	"guildbotics/go/internal/server/servertest"
 	"guildbotics/go/internal/setup"
@@ -537,6 +539,39 @@ func TestWorkspaceStorage(t *testing.T) {
 			t.Fatal("incomplete copy remains")
 		}
 	}
+	// An incomplete snapshot must leave the registration and index intact.
+	dbDir := filepath.Join(f.Data(), "msb", "db")
+	if err := os.MkdirAll(dbDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	db := must(sql.Open("sqlite3", filepath.Join(dbDir, "msb.db")))
+	defer db.Close()
+	must(db.Exec("CREATE TABLE snapshot_index (artifact_path TEXT PRIMARY KEY, group_path TEXT, digest TEXT)"))
+	group := environment.SnapshotsDir(root)
+	if err := os.MkdirAll(group, 0700); err != nil {
+		t.Fatal(err)
+	}
+	artifact := filepath.Join(group, "abc")
+	must(db.Exec("INSERT INTO snapshot_index VALUES (?, ?, 'digest')", artifact, group))
+	checkIndex := func(dir string) {
+		t.Helper()
+		var path, parent string
+		if err := db.QueryRow("SELECT artifact_path, group_path FROM snapshot_index").Scan(&path, &parent); err != nil {
+			t.Fatal(err)
+		}
+		if parent != environment.SnapshotsDir(dir) || path != filepath.Join(parent, "abc") {
+			t.Fatal(path, parent)
+		}
+	}
+	change("move", root, target, 409)
+	checkIndex(root)
+	registered := must(workspace.Registered(f.Data()))
+	if !slices.Contains(registered, root) || slices.Contains(registered, target) || must(host.Service.App.ExecutionRoot("example")) != root {
+		t.Fatal("snapshot failure changed workspace or protection")
+	}
+	if err := os.Mkdir(artifact, 0700); err != nil {
+		t.Fatal(err)
+	}
 	// A terminated copy leaves both registrations and an incomplete target.
 	if err := workspace.Register(f.Data(), target); err != nil {
 		t.Fatal(err)
@@ -555,6 +590,7 @@ func TestWorkspaceStorage(t *testing.T) {
 		t.Fatal(err)
 	}
 	change("move", root, target, 200)
+	checkIndex(target)
 	if got := read(); got["description"] != "Edited" || got["provider_api_keys"].(map[string]any)["openai"] != true || got["config_dir"] != filepath.Join(target, ".guildbotics", "config") {
 		t.Fatal("project did not follow move")
 	}
@@ -606,6 +642,30 @@ func TestEditingOtherWorkspaceKeepsRunningService(t *testing.T) {
 	if read()["description"] != "Only beta" || string(original) != string(fileBytes(t, filepath.Join(f.config(), "team", "project.yml"))) {
 		t.Fatal("cross-workspace save")
 	}
+	f.request(t, "POST", "/commands/files", map[string]any{"command": "probe", "format": "markdown"}, 200, header...)
+	f.request(t, "POST", "/commands/author/apply", map[string]any{"changes": []any{change("create", "helper", "shell", "helper.sh", "echo ok")}}, 200, header...)
+	for _, name := range []string{"probe.md", "helper.sh"} {
+		fileBytes(t, filepath.Join(dir, "commands", name))
+		if _, err := os.Stat(filepath.Join(f.config(), "commands", name)); !os.IsNotExist(err) {
+			t.Fatal("command leaked to alpha")
+		}
+		f.request(t, "GET", "/commands/files/"+fileID(name), nil, 200, header...)
+	}
+	helper := "/commands/files/" + fileID("helper.sh")
+	path := filepath.Join(dir, "commands", "helper.sh")
+	f.request(t, "PUT", helper, map[string]any{"content": "echo edited", "expected_revision": revisionOf(t, path)}, 200, header...)
+	f.request(t, "DELETE", helper+"?expected_revision="+revisionOf(t, path), nil, 200, header...)
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatal("beta helper still exists")
+	}
+	f.request(t, "POST", "/commands/run", map[string]any{"command": "probe", "person": "alex"}, 409, header...)
+	f.request(t, "POST", "/commands/run", map[string]any{"command": "probe", "request_id": receiptID()}, 409, header...)
+	f.request(t, "POST", "/commands/author", authoring("create"), 409, header...)
+	doc := filepath.Join(root, ".guildbotics", "state", "documents", "personal", "alex", "doc")
+	replaceFixtureFile(t, filepath.Join(doc, "meta.yml"), "title: Beta\ncreated_by: alex\npinned: false\n")
+	replaceFixtureFile(t, filepath.Join(doc, "body.md"), "Only beta")
+	note := diagnosticRow(t, f.request(t, "GET", "/notes", nil, 200, header...).JSON(t)["notes"], "id", "doc")
+	f.request(t, "POST", "/notes", map[string]any{"action": "archive", "id": "doc", "owner": note["owner"], "revision": note["revision"]}, 200, header...)
 	remove := map[string]any{"name": "beta", "action": "delete", "from": root}
 	f.request(t, "POST", storage, remove, 409)
 	f.request(t, "POST", "/workspace", map[string]any{"workspace_dir": root}, 409, header...)

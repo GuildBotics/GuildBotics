@@ -13,7 +13,7 @@ import (
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/branvil"
 	"guildbotics/go/internal/environment"
-	"guildbotics/go/internal/relocation"
+	"guildbotics/go/internal/environment/relocation"
 	"guildbotics/go/internal/server/ops/commands"
 	"guildbotics/go/internal/workspace"
 )
@@ -242,15 +242,16 @@ func (a *API) moveStorage(app *branvil.App, name, from, to string) error {
 	}
 	var plan relocation.RuntimeMove
 	defer plan.Close()
-	if err = m.snapshots(a.data, from, &plan); err != nil {
-		return err
-	}
 
 	err = base.NewSharedWrites(a.identityRoot, from).Transaction(func(_ *base.Writer) error {
 		for _, part := range managedParts {
 			if err := copyStorage(source, dest, part); err != nil {
 				return err
 			}
+		}
+		// The index validates each destination directory before rewriting it.
+		if err := m.snapshots(a.data, to, &plan); err != nil {
+			return err
 		}
 		if err := app.ChangeExecutionRoot(name, from, to, false); err != nil {
 			return err

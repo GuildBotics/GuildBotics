@@ -16,9 +16,10 @@ import (
 
 // asked carries the request, CLI consent (empty for the owner) and language.
 type asked struct {
-	request  protocol.RunRequest
-	consent  string
-	language string
+	request   protocol.RunRequest
+	workspace *string
+	consent   string
+	language  string
 }
 
 // runCommand runs a command and answers its output once it ends, or, asked
@@ -30,6 +31,19 @@ func (a *API) runCommand(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	run := asked{request: request, language: language(r)}
+	if len(r.Header.Values(workspaceHeader)) != 0 {
+		root, ok := a.requestedWorkspace(w, r)
+		if !ok {
+			return
+		}
+		// Reject before reading or reserving a receipt. The worker checks
+		// again under Admit in case selection changed while it was queued.
+		if root != a.Selected().Workspace {
+			fail(w, r, http.StatusConflict, "command_workspace_changing", nil)
+			return
+		}
+		run.workspace = &root
+	}
 	if a.auth.Authenticate(r.Method, r.Header, false) != 0 {
 		run.consent = a.auth.ConsentID(r.Header)
 	}
@@ -70,6 +84,10 @@ func (a *API) runOnce(run asked) commands.Answer {
 	request, lang := run.request, run.language
 	release, ok := a.Admit()
 	if !ok {
+		return refusalAnswer(lang, &commands.Refusal{Status: http.StatusConflict, Code: "command_workspace_changing"})
+	}
+	if run.workspace != nil && *run.workspace != a.Selected().Workspace {
+		release()
 		return refusalAnswer(lang, &commands.Refusal{Status: http.StatusConflict, Code: "command_workspace_changing"})
 	}
 	var place *commands.Place

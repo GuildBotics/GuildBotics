@@ -225,12 +225,7 @@ func moveSnapshots(tx *sql.Tx, translate func(string) string, invalid error) err
 	return nil
 }
 func withinPath(path, root string) bool {
-	path, err := filepath.Abs(path)
-	if err != nil {
-		return false
-	}
-	root, err = filepath.Abs(root)
-	if err != nil {
+	if !filepath.IsAbs(path) || !filepath.IsAbs(root) {
 		return false
 	}
 	rel, err := filepath.Rel(root, path)

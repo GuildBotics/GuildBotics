@@ -250,7 +250,9 @@ func (a *API) admit(r route) func(loopbackauth.Route, http.Handler) http.Handler
 			if lr.Path == "/device/workspaces" && lr.Method == "DELETE" {
 				a.storageAccess.Lock()
 				defer a.storageAccess.Unlock()
-			} else if strings.HasPrefix(lr.Path, "/config/") || strings.HasPrefix(lr.Path, "/intelligences/") || lr.Path == "/device/workspaces" || lr.Path == "/team" || lr.Path == "/service/settings" || lr.Path == "/transcripts/settings" {
+			} else if strings.HasPrefix(lr.Path, "/config/") || strings.HasPrefix(lr.Path, "/intelligences/") || lr.Path == "/device/workspaces" || lr.Path == "/team" || lr.Path == "/service/settings" || lr.Path == "/transcripts/settings" ||
+				lr.Path == "/notes" || strings.HasPrefix(lr.Path, "/commands/files") || lr.Path == "/commands/author/apply" ||
+				lr.Path == "/commands/options" || lr.Path == "/commands/routine-options" {
 				a.storageAccess.RLock()
 				defer a.storageAccess.RUnlock()
 			}

@@ -21,7 +21,7 @@ import (
 // ticketWorkflow is the command a routine runs when the screen picks none.
 const ticketWorkflow = "workflows/ticket_driven_workflow"
 
-// commandWorkspace is the selected workspace's directory, its commands and
+// commandWorkspace is the requested workspace's directory, its commands and
 // its team.
 type commandWorkspace struct {
 	dir   string
@@ -29,11 +29,18 @@ type commandWorkspace struct {
 	team  config.Team
 }
 
-// commandWorkspace is the selected workspace to read, or false once it
+// commandWorkspace is the requested workspace to read, or false once it
 // answered why there is none: none is selected, it has no project, or its
 // team cannot be read.
 func (a *API) commandWorkspace(w http.ResponseWriter, r *http.Request) (commandWorkspace, bool) {
-	dir := a.Selected().Workspace
+	dir, ok := a.requestedWorkspace(w, r)
+	if !ok {
+		return commandWorkspace{}, false
+	}
+	return a.loadCommandWorkspace(w, r, dir)
+}
+
+func (a *API) loadCommandWorkspace(w http.ResponseWriter, r *http.Request, dir string) (commandWorkspace, bool) {
 	if dir == "" {
 		fail(w, r, http.StatusBadRequest, "config_not_found", map[string]any{"path": ""})
 		return commandWorkspace{}, false
@@ -115,7 +122,7 @@ func (a *API) listOptions(w http.ResponseWriter, r *http.Request, routine bool) 
 		refuse(w, r, commands.Defect(a.log, err, "OSError"))
 		return
 	}
-	facts := a.commands.Facts(r.Context(), a.commandSetting(), catalogLanguage(r, c.team.Language))
+	facts := a.commands.Facts(r.Context(), a.commandSettingAt(c.dir), catalogLanguage(r, c.team.Language))
 	options := []commandOption{}
 	var eligible []string
 	for _, l := range listed {
@@ -173,7 +180,7 @@ func (a *API) executionStatus(w http.ResponseWriter, r *http.Request) {
 		commandFileNotFound(w, r, id)
 		return
 	}
-	blocked, requirements, err := a.commands.Evaluate(r.Context(), a.commandSetting(), c.roots, c.team, path, query.Get("expected_revision"),
+	blocked, requirements, err := a.commands.Evaluate(r.Context(), a.commandSettingAt(c.dir), c.roots, c.team, path, query.Get("expected_revision"),
 		c.roots.SharedCommand(path, c.team.Language), person, catalogLanguage(r, c.team.Language))
 	if err != nil {
 		refuse(w, r, commands.Defect(a.log, err, "OSError"))

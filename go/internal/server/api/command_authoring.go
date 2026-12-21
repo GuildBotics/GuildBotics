@@ -83,6 +83,11 @@ func (a *API) authorCommand(w http.ResponseWriter, r *http.Request) {
 		release()
 		return
 	}
+	if c.dir != a.Selected().Workspace {
+		release()
+		fail(w, r, http.StatusConflict, "command_workspace_changing", nil)
+		return
+	}
 	available, err := availableCommands(c.roots, c.team.Language)
 	if err != nil {
 		release()

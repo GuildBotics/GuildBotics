@@ -15,7 +15,11 @@ import (
 )
 
 func (a *API) commandSetting() commands.Setting {
-	return commands.Setting{Data: a.data, IdentityRoot: a.identityRoot, Workspace: a.Selected().Workspace,
+	return a.commandSettingAt(a.Selected().Workspace)
+}
+
+func (a *API) commandSettingAt(root string) commands.Setting {
+	return commands.Setting{Data: a.data, IdentityRoot: a.identityRoot, Workspace: root,
 		InstanceID: a.instanceID, MachineName: a.machineName, Log: a.log, Recorder: a.recorder, Now: a.now,
 		Announce: a.announceRun}
 }

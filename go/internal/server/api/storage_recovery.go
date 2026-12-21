@@ -12,7 +12,7 @@ import (
 
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/environment"
-	"guildbotics/go/internal/relocation"
+	"guildbotics/go/internal/environment/relocation"
 	"guildbotics/go/internal/workspace"
 )
 

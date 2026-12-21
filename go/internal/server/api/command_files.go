@@ -117,15 +117,19 @@ func (a *API) applyCommandChanges(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// writeCommands runs change on the selected workspace's shared commands
+// writeCommands runs change on the requested workspace's shared commands
 // under its shared write lock, in the project's language.
 func (a *API) writeCommands(w http.ResponseWriter, r *http.Request, change func(config.CommandRoots, *base.Writer, string) (map[string]any, error)) {
-	if a.Selected().Workspace == "" {
+	dir, resolved := a.requestedWorkspace(w, r)
+	if !resolved {
+		return
+	}
+	if dir == "" {
 		refuse(w, r, &commands.Refusal{Status: http.StatusConflict, Code: "workspace_not_configured",
 			Key: "app_api.errors.workspace_not_configured.commands"})
 		return
 	}
-	c, ok := a.commandWorkspace(w, r)
+	c, ok := a.loadCommandWorkspace(w, r, dir)
 	if !ok {
 		return
 	}
