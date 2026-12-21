@@ -1256,3 +1256,67 @@ test("keeps warning feedback, page recovery, and entry guidance readable", async
     await entry.close();
   }
 });
+
+for (const language of ["ja", "en"]) {
+  for (const scheme of ["light", "dark"] as const) {
+    test(`workspace actions stay visible in ${language} and ${scheme}`, async ({ page }) => {
+      await page.emulateMedia({ colorScheme: scheme, reducedMotion: "reduce" });
+      await page.route("**/api/v1/admin/language", (r) => r.fulfill({ json: { language } }));
+      let count = 3;
+      await page.route("**/api/v1/workspaces*", (r) =>
+        r.fulfill({
+          json: {
+            items: Array.from({ length: count }, (_, i) => ({
+              name:
+                i === 0
+                  ? "acme"
+                  : i === 1
+                    ? "workspace-742d123456789123456789123456789"
+                    : "sandbox-" + i,
+              lanes: [],
+            })),
+          },
+        }),
+      );
+      for (const width of [1024, 1440]) {
+        count = width === 1024 ? 3 : 40;
+        await page.setViewportSize({ width, height: 720 });
+        await page.goto("/workspaces/acme/task-flow");
+        await expect(page.locator("html")).toHaveAttribute("data-mantine-color-scheme", scheme);
+        for (const compact of [false, true]) {
+          const trigger = compact
+            ? page.getByRole("button", { name: /^(Workspace|ワークスペース): acme/ })
+            : page.locator("#workspace-switch");
+          await trigger.click();
+          const role = compact ? "menuitem" : "option";
+          const create = page.getByRole(role, { name: /新規作成|New workspace/ });
+          const manage = page.getByRole(role, { name: /ワークスペースの管理|Manage workspaces/ });
+          const names = page.locator(".workspace-options").first();
+          await expect(names.getByRole(role)).toHaveCount(count);
+          for (const action of [create, manage]) await expect(action).toBeInViewport({ ratio: 1 });
+          const top = (await manage.boundingBox())!.y;
+          await names.evaluate((el) => {
+            el.scrollTop = el.scrollHeight;
+          });
+          if (count > 3) expect(await names.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+          for (const action of [create, manage]) await expect(action).toBeInViewport({ ratio: 1 });
+          expect((await manage.boundingBox())!.y).toBeCloseTo(top, 0);
+          if (compact) await manage.click();
+          else {
+            await page.keyboard.press("ArrowUp");
+            await page.keyboard.press("Enter");
+          }
+          await expect(page.getByRole("dialog").getByRole("listitem")).toHaveCount(count);
+          await page.keyboard.press("Escape");
+          await expect(page.getByRole("dialog")).toHaveCount(0);
+          await trigger.click();
+          await create.click();
+          await expect(page.getByRole("dialog").getByRole("textbox").first()).toBeVisible();
+          await page.keyboard.press("Escape");
+          await expect(page.getByRole("dialog")).toHaveCount(0);
+          await page.locator(".sidebar-toggle").click();
+        }
+      }
+    });
+  }
+}

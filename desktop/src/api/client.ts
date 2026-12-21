@@ -1483,7 +1483,7 @@ export async function importAvatarFromProvider(
 /** A JSON request to an API path (relative to `/-/guildbotics/api`). */
 export async function request<T>(
   path: string,
-  options: { method?: string; body?: unknown; workspace?: "selected" } = {},
+  options: { method?: string; body?: unknown; workspace?: "selected" | { name: string } } = {},
 ): Promise<T> {
   const response = await send(
     path,
@@ -1540,9 +1540,14 @@ async function send(
   path: string,
   outgoing: Outgoing,
   prefix = API_PREFIX,
-  scope: "route" | "selected" = "route",
+  scope: "route" | "selected" | { name: string } = "route",
 ): Promise<Response> {
-  const workspace = scope === "route" ? workspaceFromPath(window.location.pathname) : undefined;
+  const workspace =
+    typeof scope === "object"
+      ? scope.name
+      : scope === "route"
+        ? workspaceFromPath(window.location.pathname)
+        : undefined;
   try {
     return await attempt(prefix, path, outgoing, workspace);
   } catch (error) {

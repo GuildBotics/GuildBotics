@@ -68,16 +68,18 @@ function RailMenu({
           </ActionIcon>
         </Menu.Target>
       </Tooltip>
-      <Menu.Dropdown>
-        {items.map((item) => (
-          <Menu.Item
-            key={item.value}
-            onClick={() => onChoose(item.value)}
-            rightSection={item.value === current ? <Check size={14} aria-hidden /> : null}
-          >
-            {item.label}
-          </Menu.Item>
-        ))}
+      <Menu.Dropdown maw="min(360px, 90vw)">
+        <div className="workspace-options">
+          {items.map((item) => (
+            <Menu.Item
+              key={item.value}
+              onClick={() => onChoose(item.value)}
+              rightSection={item.value === current ? <Check size={14} aria-hidden /> : null}
+            >
+              {item.label}
+            </Menu.Item>
+          ))}
+        </div>
         {extra}
       </Menu.Dropdown>
     </Menu>
@@ -160,12 +162,14 @@ export function WorkspaceSelect({
           </Text>
           <Select
             id="workspace-switch"
-            classNames={{ input: "sidebar-input" }}
+            withScrollArea={false}
+            comboboxProps={{ width: 300, position: "bottom-start" }}
+            classNames={{ input: "sidebar-input", group: "workspace-options" }}
             value={name}
             disabled={query.isPending || query.isError}
             placeholder={query.isPending ? t("common.loading") : undefined}
             data={[
-              ...options,
+              { group: "", items: options },
               {
                 group: " ",
                 items: [
@@ -221,7 +225,16 @@ export function WorkspaceSelect({
         )}
         {hubVersion && <SidebarHubVersion version={hubVersion} compact={compact} />}
       </Stack>
-      {manage && <ManageStorage name={name ?? ""} close={() => setManage(false)} />}
+      {manage && (
+        <ManageStorage
+          names={options}
+          create={() => {
+            setManage(false);
+            setCreating(true);
+          }}
+          close={() => setManage(false)}
+        />
+      )}
       <NewWorkspaceModal opened={creating} onClose={() => setCreating(false)} />
     </>
   );

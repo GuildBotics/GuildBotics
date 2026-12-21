@@ -1,3 +1,4 @@
+import { RegisteredWorkspaces } from "../../../setup/RegisteredWorkspaces";
 import {
   Button,
   Card,
@@ -334,6 +335,7 @@ export function MachineEditor({
           </form>
         )}
         {machine && <BackupStatus machine={machine} />}
+        {row.hub && <RegisteredWorkspaces disabled={pending} />}
         {machine && <Disconnect id={machine.id} name={row.name} />}
       </Stack>
     </Card>

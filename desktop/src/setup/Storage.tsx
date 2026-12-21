@@ -1,10 +1,20 @@
-import { Button, Card, Group, Modal, Stack, Text, TextInput } from "@mantine/core";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import {
+  ActionIcon,
+  Menu,
+  Button,
+  Card,
+  Group,
+  Modal,
+  Stack,
+  Text,
+  TextInput,
+} from "@mantine/core";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { request, type ConfigStatus } from "../api/client";
-import { ErrorMessage } from "../repository/components/common";
-import { RegisteredWorkspaces } from "./RegisteredWorkspaces";
+import { getSelectedWorkspaceStatus, request, type ConfigStatus } from "../api/client";
+import { ErrorMessage, StateBadge } from "../repository/components/common";
+import { Ellipsis } from "lucide-react";
 
 export function InitializeStorage({ name }: { name: string }) {
   const { t } = useTranslation();
@@ -29,7 +39,7 @@ export function InitializeStorage({ name }: { name: string }) {
 
 export function Storage({ name, from }: { name: string; from: string }) {
   const { t } = useTranslation();
-  const [to, setTo] = useState(from);
+  const [to, setTo] = useState<string | null>(null);
   const [confirm, setConfirm] = useState(false);
   const move = useMutation({
     mutationFn: () =>
@@ -41,28 +51,46 @@ export function Storage({ name, from }: { name: string; from: string }) {
       <details>
         <summary>{t("setup.storage.advanced")}</summary>
         <Stack mt="md">
-          <TextInput
-            label={t("setup.storage.location")}
-            description={
-              <Text component="span" size="xs" style={{ overflowWrap: "anywhere" }}>
+          <Group wrap="nowrap">
+            <Stack gap={4} style={{ flex: 1, minWidth: 0 }}>
+              <Text size="sm" fw={500}>
+                {t("setup.storage.location")}
+              </Text>
+              <Text size="sm" style={{ overflowWrap: "anywhere" }}>
                 {from}
               </Text>
-            }
-            value={to}
-            onChange={(e) => setTo(e.currentTarget.value)}
-          />
-          <Group justify="flex-end">
-            <Button
-              variant="default"
-              disabled={!to.trim() || to === from}
-              onClick={() => {
-                move.reset();
-                setConfirm(true);
-              }}
-            >
-              {t("setup.storage.change")}
-            </Button>
+            </Stack>
+            {to === null && (
+              <Button variant="default" onClick={() => setTo(from)}>
+                {t("setup.storage.change")}
+              </Button>
+            )}
           </Group>
+          {to !== null && (
+            <>
+              <TextInput
+                autoFocus
+                label={t("setup.storage.destination")}
+                value={to}
+                onChange={(e) => setTo(e.currentTarget.value)}
+              />
+              <Group justify="flex-end">
+                <Button variant="default" onClick={() => setTo(null)}>
+                  {t("setup.registeredWorkspaces.cancel")}
+                </Button>
+                <Button
+                  variant="default"
+                  disabled={!to.trim() || to === from}
+                  onClick={() => {
+                    move.reset();
+                    setConfirm(true);
+                  }}
+                >
+                  {t("setup.storage.submit")}
+                </Button>
+              </Group>
+            </>
+          )}
         </Stack>
       </details>
       <Modal
@@ -80,7 +108,7 @@ export function Storage({ name, from }: { name: string; from: string }) {
               {t("setup.registeredWorkspaces.cancel")}
             </Button>
             <Button loading={move.isPending} onClick={() => move.mutate()}>
-              {t("setup.storage.change")}
+              {t("setup.storage.submit")}
             </Button>
           </Group>
         </Stack>
@@ -89,11 +117,23 @@ export function Storage({ name, from }: { name: string; from: string }) {
   );
 }
 
-export function ManageStorage({ name, close }: { name: string; close: () => void }) {
+export function ManageStorage({
+  names,
+  create,
+  close,
+}: {
+  names: string[];
+  create: () => void;
+  close: () => void;
+}) {
   const { t } = useTranslation();
+  const selected = useQuery({
+    queryKey: ["selected-workspace-config"],
+    queryFn: getSelectedWorkspaceStatus,
+  });
   const remove = useMutation({
-    mutationFn: async () => {
-      const status = await request<ConfigStatus>("/config/status");
+    mutationFn: async (name: string) => {
+      const status = await request<ConfigStatus>("/config/status", { workspace: { name } });
       if (status.workspace_name && status.workspace_name !== name)
         throw new Error(t("setup.workspaceSwitchError"));
       if (
@@ -107,6 +147,7 @@ export function ManageStorage({ name, close }: { name: string; close: () => void
         return;
       await request("/workspace/storage", {
         method: "POST",
+        workspace: { name },
         body: { action: "delete", name, from: status.workspace ?? "" },
       });
       window.location.assign("/");
@@ -115,18 +156,39 @@ export function ManageStorage({ name, close }: { name: string; close: () => void
   return (
     <Modal opened size="lg" onClose={close} title={t("setup.storage.manage")}>
       <Stack>
-        {name && (
-          <Button
-            color="danger"
-            variant="default"
-            loading={remove.isPending}
-            onClick={() => remove.mutate()}
-          >
-            {t("setup.storage.delete", { name })}
-          </Button>
-        )}
+        {selected.error && <ErrorMessage error={selected.error} retry={selected.refetch} />}
+        <div className="list" role="list">
+          {names.map((name) => (
+            <Group className="list-row" display="flex" role="listitem" key={name} wrap="nowrap">
+              <Text size="sm" style={{ flex: 1, overflowWrap: "anywhere" }}>
+                {name}
+              </Text>
+              {selected.data?.workspace_name === name && (
+                <StateBadge>{t("setup.registeredWorkspaces.active")}</StateBadge>
+              )}
+              <Menu position="bottom-end">
+                <Menu.Target>
+                  <ActionIcon
+                    variant="subtle"
+                    aria-label={t("setup.storage.actions", { name })}
+                    disabled={remove.isPending}
+                  >
+                    <Ellipsis size={16} />
+                  </ActionIcon>
+                </Menu.Target>
+                <Menu.Dropdown>
+                  <Menu.Item color="danger" onClick={() => remove.mutate(name)}>
+                    {t("setup.storage.delete", { name })}
+                  </Menu.Item>
+                </Menu.Dropdown>
+              </Menu>
+            </Group>
+          ))}
+        </div>
         {remove.error && <ErrorMessage error={remove.error} />}
-        <RegisteredWorkspaces disabled={remove.isPending} />
+        <Button variant="default" style={{ alignSelf: "flex-start" }} onClick={create}>
+          {t("setup.storage.create")}
+        </Button>
       </Stack>
     </Modal>
   );

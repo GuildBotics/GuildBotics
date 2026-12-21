@@ -595,6 +595,13 @@ func TestWorkspaceStorage(t *testing.T) {
 		t.Fatal("project did not follow move")
 	}
 	fileBytes(t, marker)
+	identity := filepath.Join(f.Root, "identity")
+	if err := workspace.Register(f.Data(), f.Workspace()); err != nil {
+		t.Fatal(err)
+	}
+	if err := workspace.Register(f.Data(), identity); err != nil {
+		t.Fatal(err)
+	}
 	f.request(t, "DELETE", "/device/workspaces", map[string]any{"workspace_dir": f.Workspace()}, 400, header...)
 	gone := filepath.Join(f.Root, "gone")
 	if err := workspace.Register(f.Data(), gone); err != nil {
@@ -605,15 +612,33 @@ func TestWorkspaceStorage(t *testing.T) {
 	if err := json.Unmarshal(list.Body, &paths); err != nil || !slices.Contains(paths, gone) {
 		t.Fatal("orphan not listed")
 	}
+	f.request(t, "DELETE", "/device/workspaces", map[string]any{"workspace_dir": identity}, 400, header...)
+	cli := filepath.Join(t.TempDir(), "identity")
+	if err := os.Mkdir(cli, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := workspace.Register(f.Data(), cli); err != nil {
+		t.Fatal(err)
+	}
 	details := f.result(t, "GET", "/device/workspaces/details", nil, 200)
+	if info := details[cli].(map[string]any); info["protected"] != "" || info["available"] != true || info["name"] != "" {
+		t.Fatal("unrelated directory classified as system storage")
+	}
+	f.request(t, "DELETE", "/device/workspaces", map[string]any{"workspace_dir": cli}, 200, header...)
+	if _, err := os.Stat(cli); err != nil {
+		t.Fatal(err)
+	}
+	if details[identity].(map[string]any)["protected"] != "identity" || details[f.Workspace()].(map[string]any)["protected"] != "active" {
+		t.Fatal("missing protection")
+	}
 	if details[gone].(map[string]any)["available"] != false || details[target].(map[string]any)["name"] != "example" || details[root] != nil {
 		t.Fatal("registration mismatch")
 	}
 	f.request(t, "DELETE", "/device/workspaces", map[string]any{"workspace_dir": gone}, 200, header...)
 	change("delete", target, "", 200)
 	fileBytes(t, filepath.Join(target, ".guildbotics", "config", "team", "project.yml"))
-	if roots := must(workspace.Registered(f.Data())); slices.Contains(roots, target) || slices.Contains(roots, gone) {
-		t.Fatal("still registered")
+	if roots := must(workspace.Registered(f.Data())); slices.Contains(roots, target) || slices.Contains(roots, gone) || slices.Contains(roots, cli) || !slices.Contains(roots, identity) || !slices.Contains(roots, f.Workspace()) {
+		t.Fatal("unexpected registry after removal")
 	}
 	if f.result(t, "GET", "/health", nil, 200)["workspace"] != f.Workspace() {
 		t.Fatal("execution changed")

@@ -18,6 +18,32 @@ import (
 	"guildbotics/go/internal/workspace"
 )
 
+func (a *API) registrationProtection(path string) string {
+	if path == "" {
+		return ""
+	}
+	if path == a.identityRoot || sameDirectory(path, a.identityRoot) {
+		return "identity"
+	}
+	if current := a.Selected().Workspace; path == current || sameDirectory(path, current) {
+		return "active"
+	}
+	return ""
+}
+
+func (a *API) refuseProtected(w http.ResponseWriter, r *http.Request, path string) bool {
+	reason := a.registrationProtection(path)
+	if reason == "" {
+		return false
+	}
+	key := "safe_paths.active_workspace"
+	if reason == "identity" {
+		key = "safe_paths.identity"
+	}
+	refuse(w, r, &commands.Refusal{Status: 400, Code: "unsafe_host_path", Key: key})
+	return true
+}
+
 func (a *API) registrationDetails(w http.ResponseWriter, r *http.Request) {
 	roots, err := workspace.Registered(a.data)
 	if err != nil {
@@ -38,7 +64,7 @@ func (a *API) registrationDetails(w http.ResponseWriter, r *http.Request) {
 		if e == nil {
 			dir.Close()
 		}
-		rows[path] = map[string]any{"name": name, "available": e == nil}
+		rows[path] = map[string]any{"name": name, "available": e == nil, "protected": a.registrationProtection(path)}
 	}
 	reply(w, 200, rows)
 }
@@ -135,8 +161,7 @@ func (a *API) storage(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	case "delete":
-		if root != "" && (root == a.Selected().Workspace || sameDirectory(root, a.Selected().Workspace)) {
-			refuse(w, r, &commands.Refusal{Status: 400, Code: "unsafe_host_path", Key: "safe_paths.active_workspace"})
+		if a.refuseProtected(w, r, root) {
 			return
 		}
 		if _, err = workspace.Registered(a.data); err == nil {

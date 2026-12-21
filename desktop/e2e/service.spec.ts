@@ -386,11 +386,12 @@ for (const language of ["ja", "en"]) {
         exact: true,
       });
       await advanced.click();
-      const target = page.getByLabel(
-        language === "ja" ? "Hub 上のデータの保存先" : "Data location on the Hub",
-      );
+      await page
+        .getByRole("button", { name: language === "ja" ? "変更" : "Change", exact: true })
+        .click();
+      const target = page.getByLabel(language === "ja" ? "データの移動先" : "Data destination");
       await target.fill("/example/" + "long-folder-".repeat(20));
-      const change = language === "ja" ? "変更" : "Change";
+      const change = language === "ja" ? "移動" : "Move";
       for (const width of [1024, 1440]) {
         await page.setViewportSize({ width, height: 1000 });
         await expect(page.locator("html")).toHaveAttribute("data-mantine-color-scheme", scheme);
