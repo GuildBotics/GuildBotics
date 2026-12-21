@@ -320,7 +320,8 @@ body {
   min-height: 36px;
 }
 
-/* Align the editor with the row label, including its avatar. */
+/* Align editors and identities without a toggle with the row avatar. */
+.identity-setting-row,
 :is(.machine-setting-row, .account-setting-row) + .mantine-Card-root {
   margin-inline-start: calc(22px + 10px);
 }

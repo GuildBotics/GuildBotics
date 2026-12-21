@@ -51,6 +51,8 @@ test("adds a second member through the UI and persists it to the backend", async
   }
   await page.getByLabel("Member ID").fill("local-agent-2");
   await page.getByLabel("Display name").fill("Second Agent");
+  await page.mouse.click(5, 5);
+  await expect(dialog.getByLabel("Display name")).toHaveValue("Second Agent");
   await page.getByRole("combobox", { name: "Roles", exact: true }).click();
   await page.getByRole("option", { name: "product" }).click();
 
@@ -138,6 +140,7 @@ test("adds a second member through the UI and persists it to the backend", async
   const outside = page.getByRole("list", { name: "Members outside this workspace" });
   const removed = outside.getByRole("listitem").filter({ hasText: "Second Agent" });
   await removed.getByRole("button", { name: "Add to this workspace" }).click();
+  await page.mouse.click(5, 5);
   await expect(dialog.getByLabel("Member ID")).toHaveValue("local-agent-2");
   await expect(dialog.getByLabel("Member ID")).toBeDisabled();
   await dialog.getByRole("combobox", { name: "Roles", exact: true }).click();

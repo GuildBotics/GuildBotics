@@ -485,6 +485,7 @@ describe("Setup integration (real client + mock server)", () => {
     await fill(user, await screen.findByLabelText("OpenAI API key"), "sk-test");
 
     await user.click(screen.getByRole("link", { name: "Members" }));
+    await user.click(await screen.findByRole("button", { name: t("setup.members.newButton") }));
     await fill(user, await screen.findByLabelText("Member ID"), "alice");
     await fill(user, screen.getByLabelText("Display name"), "Alice");
     await fill(user, screen.getByLabelText("Roles"), "product");

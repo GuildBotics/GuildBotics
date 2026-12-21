@@ -4625,6 +4625,7 @@ function MembersSection({
             opened
             centered
             size="min(960px, 95vw)"
+            closeOnClickOutside={false}
             onClose={closeAdd}
             title={t("setup.members.addTitle")}
             closeButtonProps={{ "aria-label": repoT("common.close"), disabled: memberFormBusy }}
@@ -4653,11 +4654,19 @@ function MembersSection({
               }}
             >
               {unmatched.map((identity) => (
-                <div role="listitem" key={identity.person_id} className="setting-row">
-                  <MemberAvatar name={identity.name} size={26} decorative />
-                  <Text className="setting-row-name setting-row-summary" size="sm">
-                    {identity.name || identity.person_id}
-                  </Text>
+                <div
+                  role="listitem"
+                  key={identity.person_id}
+                  className="setting-row identity-setting-row"
+                >
+                  <Person
+                    name={identity.person_id}
+                    displayName={identity.name}
+                    avatarUrl={null}
+                    kind={identity.person_type === "agent" ? "agent" : undefined}
+                    size={26}
+                    className="setting-row-name"
+                  />
                   {joinAction(identity.person_id)}
                 </div>
               ))}
