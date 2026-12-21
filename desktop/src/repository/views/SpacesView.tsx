@@ -29,11 +29,19 @@ function Level({ level }: { level: SpaceLevel }) {
   );
 }
 
-function Reading({ repo, p }: { repo: string; p: SpacePoint }) {
+function Reading({
+  repo,
+  p,
+  onOpen,
+}: {
+  repo: string;
+  p: SpacePoint;
+  onOpen?: (id: string) => void;
+}) {
   const runner = useRunnerLabel();
   return (
     <div>
-      <Link to={href.job(repo, p.id)}>
+      <Link to={href.job(repo, p.id)} go={onOpen && (() => onOpen(p.id))}>
         {formatBinarySize(p.peak)} / {formatBinarySize(p.limit)} · {p.percent.toFixed(2)}%
       </Link>
       <Text size="xs" c="dimmed" component="div">
@@ -43,7 +51,7 @@ function Reading({ repo, p }: { repo: string; p: SpacePoint }) {
   );
 }
 
-export function SpacesView({ repo }: { repo: string }) {
+export function SpacesView({ repo, onOpen }: { repo: string; onOpen: (id: string) => void }) {
   const t = useT();
   const { data, error } = useQuery(spaceQuery(repo));
   if (error) return <ErrorMessage error={error} />;
@@ -71,11 +79,11 @@ export function SpacesView({ repo }: { repo: string }) {
                   </div>
                 </div>
                 <div role="cell">
-                  <Reading repo={repo} p={r.latest} />
+                  <Reading repo={repo} p={r.latest} onOpen={onOpen} />
                   {r.alert && r.alert.id !== r.latest.id && (
                     <>
                       <Text size="xs">{t("space.trigger")}</Text>
-                      <Reading repo={repo} p={r.alert} />
+                      <Reading repo={repo} p={r.alert} onOpen={onOpen} />
                     </>
                   )}
                 </div>
@@ -84,7 +92,7 @@ export function SpacesView({ repo }: { repo: string }) {
                     .sort(([a], [b]) => b.localeCompare(a))
                     .map(([date, p]) => (
                       <div key={date}>
-                        <Link to={href.job(repo, p.id)} title={date}>
+                        <Link to={href.job(repo, p.id)} title={date} go={() => onOpen(p.id)}>
                           <span className="space-bar" aria-hidden>
                             <span style={{ width: Math.min(100, p.percent) + "%" }} />
                           </span>

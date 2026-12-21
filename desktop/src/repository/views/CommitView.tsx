@@ -31,7 +31,7 @@ export function CommitView({
   return (
     <Stack gap="lg">
       <Header
-        back={<Link to={href.repo(repo)}>{t("nav.pulls")}</Link>}
+        back={<Link to={href.repo(repo)}>{t("nav.repositories")}</Link>}
         title={commit.data ? subject || t("commit.title") : t("commit.title")}
         meta={
           <>

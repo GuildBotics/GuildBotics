@@ -25,6 +25,7 @@ import { href, type Route } from "./router/routes";
 import { CommitView } from "./views/CommitView";
 import { JobView } from "./views/JobView";
 import { PullsView } from "./views/PullsView";
+import { CheckDrawer, type CheckTarget } from "./views/pull/Checks";
 import { PullView } from "./views/PullView";
 import { SpacesView, useSpaceCounts } from "./views/SpacesView";
 import { ReleasesView } from "./views/ReleasesView";
@@ -175,7 +176,7 @@ function RepositoryLists({
             <RepositoryTabs workspace={workspace} repo={repo} />
           </Tabs>
           {tab === "ci" ? (
-            <SpacesView key={repo} repo={repo} />
+            <CiView key={repo} repo={repo} />
           ) : tab === "releases" ? (
             <ReleasesView key={repo} repo={repo} />
           ) : (
@@ -219,5 +220,15 @@ function RepositoryTabs({ workspace, repo }: { workspace: string; repo: string }
         </UnstyledButton>
       ))}
     </nav>
+  );
+}
+
+function CiView({ repo }: { repo: string }) {
+  const [job, setJob] = useState<CheckTarget | null>(null);
+  return (
+    <>
+      <SpacesView repo={repo} onOpen={(attemptId) => setJob({ attemptId })} />
+      <CheckDrawer repo={repo} check={job} onClose={() => setJob(null)} />
+    </>
   );
 }
