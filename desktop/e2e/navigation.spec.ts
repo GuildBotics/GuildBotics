@@ -52,15 +52,15 @@ test("uses one sidebar and session when changing screens and workspaces", async 
   const workspace = sidebar.getByRole("combobox", { name: "Workspace" });
   const language = sidebar.getByRole("combobox", { name: "Display language" });
   await expect(workspace).toHaveValue("acme");
+  await expect(nav.getByRole("heading")).toHaveText(["Status", "Development", "Operations"]);
   await expect(nav.getByRole("link")).toHaveText([
-    "Member status",
-    "Machine status",
-    "Task flow",
+    "Members",
+    "Machines",
+    "Ticket management",
     "Timeline",
     "Repositories",
-    "Service",
-    "Edit Command",
-    "Diagnostics",
+    "Automation",
+    "Logs",
     "Settings",
   ]);
 
@@ -110,14 +110,16 @@ test("uses one sidebar and session when changing screens and workspaces", async 
   await expect(releases).toHaveAttribute("aria-current", "page");
   await language.click();
   await page.getByRole("option", { name: "日本語" }).click();
-  await sidebar.getByRole("link", { name: "コマンド編集" }).click();
+  await sidebar.getByRole("link", { name: "設定" }).click();
+  await sidebar.getByRole("link", { name: "コマンド" }).click();
   await expect(page).toHaveURL(/\/workspaces\/acme\/commands$/);
-  await expect(page).toHaveTitle("コマンド編集");
+  await expect(page).toHaveTitle("コマンド");
   await expect(sidebar.getByRole("combobox", { name: "表示言語" })).toHaveValue("日本語");
   await expect(page.locator("html")).toHaveAttribute("lang", "ja");
-  await sidebar.getByRole("link", { name: "メンバー状況" }).click();
-  await expect(page.getByRole("heading", { name: "メンバー状況" })).toBeVisible();
-  await expect(page).toHaveTitle("メンバー状況");
+  await sidebar.getByRole("link", { name: "戻る" }).click();
+  await sidebar.getByRole("link", { name: "メンバー" }).click();
+  await expect(page.getByRole("heading", { name: "メンバー", level: 2 })).toBeVisible();
+  await expect(page).toHaveTitle("メンバー");
   await sidebar.getByRole("combobox", { name: "表示言語" }).click();
   await page.getByRole("option", { name: "English" }).click();
 
@@ -140,10 +142,12 @@ test("uses one sidebar and session when changing screens and workspaces", async 
     "/workspaces/navigation-test/setup",
   );
 
+  await nav.getByRole("link", { name: "Settings" }).click();
+  await page.getByRole("link", { name: "Commands", exact: true }).click();
+  await expect(page).toHaveURL(/\/workspaces\/navigation-test\/commands$/);
   const request = page.waitForRequest(
     (req) => new URL(req.url()).pathname === "/-/guildbotics/api/config/status",
   );
-  await nav.getByRole("link", { name: "Edit Command" }).click();
   // The same workspace may already be cached after the deep link; force a reload.
   await page.reload();
   expect((await request).headers()["x-guildbotics-workspace"]).toBe("navigation-test");
@@ -168,7 +172,7 @@ test("shares the settings sidebar and saves with the narrow menu closed", async 
   await page.goto("/workspaces/acme/diagnostics?tab=memory");
   const sidebar = page.getByRole("complementary");
   const selected = sidebar.locator('[aria-current="page"]');
-  await expect(selected).toHaveText("Diagnostics");
+  await expect(selected).toHaveText("Logs");
   const appearance = () =>
     selected.evaluate((el) => {
       const style = getComputedStyle(el);
@@ -207,15 +211,18 @@ test("opens the repository list and editor in the same settings layout", async (
   const project = menu.getByRole("link", { name: "Workspace", exact: true });
   const repos = menu.getByRole("link", { name: "Repositories" });
   await expect(project).toHaveAttribute("aria-current", "page");
+  await expect(menu.getByRole("heading")).toHaveText(["Basics", "Agents", "Runtime", "Operations"]);
   await expect(menu.getByRole("link")).toHaveText([
     "Workspace",
     "Repositories",
-    "LLM / AI CLI tools",
-    "Agent execution environment",
     "Integrations",
     "Members",
+    "Commands",
     "Machines",
+    "LLM / AI CLI tools",
+    "Agent execution environment",
     "Notifications",
+    "Logs",
     "Verification",
   ]);
   const originalMenu = await menu.elementHandle();
@@ -480,7 +487,7 @@ test("chooses the landing page using the viewed workspace's configuration", asyn
   );
   await page.goto("/");
   await expect(page).toHaveURL(/\/workspaces\/acme\/members$/);
-  await expect(page).toHaveTitle("Member status");
+  await expect(page).toHaveTitle("Members");
   expect((await status).ok()).toBe(true);
   await expect(
     page.getByRole("table").getByRole("rowheader", { name: /Local Agent/ }),
@@ -779,7 +786,7 @@ touchTest("shows concurrent member work and opens details", async ({ page }) => 
     route.fulfill({ json: { head_sha: change.head_sha, checks: [] } }),
   );
   await page.goto("/workspaces/acme/members");
-  const table = page.getByRole("table", { name: "Member status" });
+  const table = page.getByRole("table", { name: "Members" });
   const alex = table
     .getByRole("row")
     .filter({ has: page.getByRole("rowheader", { name: "Alex Rivera" }) });

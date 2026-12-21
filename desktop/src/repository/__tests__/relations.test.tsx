@@ -93,10 +93,13 @@ describe("relations", () => {
     const user = userEvent.setup();
     const fake = fakeApi(routes());
     renderApp("/workspaces/acme/service");
-    await user.click(await screen.findByRole("link", { name: "Task flow" }));
+    await user.click(await screen.findByRole("link", { name: "Ticket management" }));
     await screen.findByRole("article", { name: /^acme\/demo#1 / });
     expect(window.location.pathname).toBe("/workspaces/acme/task-flow");
-    expect(screen.getByRole("link", { name: "Task flow" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("link", { name: "Ticket management" })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
 
     // #2 and #3 are inside the collapsed #1; #4's dependency of #2 is drawn to #1, dotted.
     expect(screen.queryByRole("article", { name: /^acme\/demo#2 / })).not.toBeInTheDocument();

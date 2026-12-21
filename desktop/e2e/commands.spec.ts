@@ -35,7 +35,7 @@ test("creates, edits and saves a shared command, and says why it cannot run here
   );
   await page.goto("/workspaces/acme/commands");
   await stream;
-  await expect(page.getByRole("heading", { name: "Edit Command" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Commands" })).toBeVisible();
 
   // The assistant is a drawer, as on the diagnostics screen: the editor owns
   // the full width until it is asked for, and closing it hands the width back.
@@ -62,6 +62,11 @@ test("creates, edits and saves a shared command, and says why it cannot run here
   await page.keyboard.type(SOURCE);
 
   await expect(page.getByText("Unsaved changes")).toBeVisible();
+  await page.getByRole("link", { name: "Logs", exact: true }).click();
+  const guard = page.getByRole("dialog", { name: "Unsaved changes" });
+  await guard.getByRole("button", { name: "Cancel" }).click();
+  await expect(guard).toBeHidden();
+  await expect(editor).toContainText("E2E marker body");
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect(page.getByText("Saved", { exact: true })).toBeVisible();
 
@@ -272,7 +277,7 @@ for (const width of [1440, 1024]) {
       }
 
       await openScreen("diagnostics?tab=executions");
-      await expect(page.getByRole("heading", { name: "Diagnostics", exact: true })).toBeVisible();
+      await expect(page.getByRole("heading", { name: "Logs", exact: true })).toBeVisible();
       await page.waitForLoadState("networkidle");
       await capture("diagnostics");
 

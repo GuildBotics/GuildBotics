@@ -114,7 +114,7 @@ describe("Service Runtime screen", () => {
       expect(Boolean(dot)).toBe(running || transitioning);
       expect(dot?.hasAttribute("data-transition") ?? false).toBe(transitioning);
 
-      const sidebar = screen.getByRole("link", { name: /^Service/ });
+      const sidebar = screen.getByRole("link", { name: /^Automation/ });
       expect(Boolean(sidebar.querySelector(".activity-dot"))).toBe(running || transitioning);
       if (transitioning) {
         expect(within(sidebar).getByText(t(`overview.runtimeStates.${state}`))).toBeVisible();
@@ -210,12 +210,10 @@ describe("Service Runtime screen", () => {
     expect(
       screen.queryByRole("status", { name: t("app.navStatus.service.running") }),
     ).not.toBeInTheDocument();
-    expect(
-      screen.queryByRole("status", { name: t("app.navStatus.commands.running") }),
-    ).not.toBeInTheDocument();
+    expect(screen.queryByRole("status", { name: "Command is running" })).not.toBeInTheDocument();
   });
 
-  it("shows solid sidebar indicators for running service and manual command", async () => {
+  it("shows only the automation indicator during a concurrent manual run", async () => {
     routes[scheduler] = json(
       200,
       runtimeStatus({
@@ -234,17 +232,22 @@ describe("Service Runtime screen", () => {
     renderApp("/service");
     await screen.findByRole("heading", { name: t("app.nav.service") });
 
-    for (const name of [t("app.navStatus.service.running"), t("app.navStatus.commands.running")]) {
-      const indicator = await screen.findByRole("status", { name });
-      expect(within(indicator).queryByRole("img")).not.toBeInTheDocument();
-      const dot = indicator.querySelector(".activity-dot:not([data-transition])");
-      expect(dot).toBeVisible();
-      expect(dot).toHaveAttribute("aria-hidden", "true");
-      expect(dot).toHaveAttribute("title", name);
-    }
+    const name = t("app.navStatus.service.running");
+
+    const indicator = await screen.findByRole("status", { name });
+    expect(within(indicator).queryByRole("img")).not.toBeInTheDocument();
+    const dot = indicator.querySelector(".activity-dot:not([data-transition])");
+    expect(dot).toBeVisible();
+    expect(dot).toHaveAttribute("aria-hidden", "true");
+    expect(dot).toHaveAttribute("title", name);
+    const sidebar = within(screen.getByRole("complementary"));
+    expect(sidebar.getAllByRole("status")).toEqual([indicator]);
+    await userEvent.click(sidebar.getByRole("link", { name: t("app.nav.setup") }));
+    await sidebar.findByRole("link", { name: t("app.nav.commands") });
+    expect(sidebar.queryByRole("status")).toBeNull();
   });
 
-  it("shows the stopping label next to both sidebar indicators", async () => {
+  it("shows only the automation stopping label", async () => {
     routes[scheduler] = json(
       200,
       runtimeStatus({
@@ -263,15 +266,18 @@ describe("Service Runtime screen", () => {
     renderApp("/service");
     await screen.findByRole("heading", { name: t("app.nav.service") });
 
-    for (const kind of ["service", "commands"]) {
-      const indicator = await screen.findByRole("status", {
-        name: t(`app.navStatus.${kind}.stopping`),
-      });
-      const transition = indicator.querySelector(".activity-indicator");
-      expect(transition).toHaveAttribute("aria-hidden", "true");
-      expect(transition).toHaveTextContent(t("overview.runtimeStates.stopping"));
-      expect(indicator.querySelector(".activity-dot[data-transition]")).toBeVisible();
-    }
+    const indicator = await screen.findByRole("status", {
+      name: t("app.navStatus.service.stopping"),
+    });
+    const transition = indicator.querySelector(".activity-indicator");
+    expect(transition).toHaveAttribute("aria-hidden", "true");
+    expect(transition).toHaveTextContent(t("overview.runtimeStates.stopping"));
+    expect(indicator.querySelector(".activity-dot[data-transition]")).toBeVisible();
+    const sidebar = within(screen.getByRole("complementary"));
+    expect(sidebar.getAllByRole("status")).toEqual([indicator]);
+    await userEvent.click(sidebar.getByRole("link", { name: t("app.nav.setup") }));
+    await sidebar.findByRole("link", { name: t("app.nav.commands") });
+    expect(sidebar.queryByRole("status")).toBeNull();
   });
 
   it("retries a refused CSRF value once and starts with the settings that were saved", async () => {
@@ -1095,7 +1101,7 @@ it("does not fetch ticket counts on other pages while the service is running", a
       scheduler: runtimeUnit({ state: "running", running: true }),
     }),
   );
-  renderApp("/commands");
+  renderApp("/diagnostics");
   await screen.findByRole("status", { name: t("app.navStatus.service.running") });
   expect(requests(ticketLoad)).toHaveLength(0);
 });

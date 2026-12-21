@@ -4,6 +4,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { beforeEach, describe, expect, it } from "vitest";
+import { renderWithProviders } from "./test/render";
 import { fill } from "./test/fill";
 
 import type {
@@ -683,6 +684,27 @@ describe("Command editor screen", () => {
     expect(screen.queryByText(t("commands.conflictTitle"))).not.toBeInTheDocument();
   });
 
+  it("protects unsaved edits when leaving through settings or Back", async () => {
+    const { App } = await import("./App");
+    const user = userEvent.setup();
+    renderWithProviders(<App />, { router: "memory", initialPath: "/commands" });
+    const editor = await findEditor();
+    await appendToEditor(user, editor, "X");
+
+    for (const name of [t("app.nav.diagnostics"), t("setup.status.back")]) {
+      const sidebar = within(screen.getByRole("complementary"));
+      await user.click(sidebar.getByRole("link", { name }));
+      const dialog = await screen.findByRole("dialog", { name: t("commands.unsavedTitle") });
+      await user.click(within(dialog).getByRole("button", { name: t("commands.unsavedCancel") }));
+      await waitFor(() => expect(dialog).not.toBeInTheDocument());
+      expect(
+        sidebar.getByRole("link", { name: t("app.nav.commands"), current: "page" }),
+      ).toBeVisible();
+      expect(editorText(editorBox())).toBe(detail().content + "X");
+      expect(requests(update)).toHaveLength(0);
+    }
+  });
+
   it("guards a command switch when there are unsaved changes", async () => {
     routes[listFiles] = json(200, {
       files: [summary(), summary({ id: "other-id", command: "other", label: "Other" })],
@@ -1265,8 +1287,8 @@ describe("Command editor screen", () => {
   });
 
   it("defines both English and Japanese labels for the editor", () => {
-    expect(i18n.getFixedT("en")("commands.title")).toBe("Edit Command");
-    expect(i18n.getFixedT("ja")("commands.title")).toBe("コマンド編集");
+    expect(i18n.getFixedT("en")("commands.title")).toBe("Commands");
+    expect(i18n.getFixedT("ja")("commands.title")).toBe("コマンド");
     expect(i18n.getFixedT("ja")("commands.shadow.member")).not.toBe("commands.shadow.member");
   });
 });

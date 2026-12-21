@@ -115,9 +115,9 @@ test("renders readiness badges and reports the missing-key LLM check from scenar
   await expect(page.getByText("Settings validated")).toHaveCount(0);
 
   await page.goto("/diagnostics");
-  await expect(page.getByRole("heading", { name: "Diagnostics" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Logs" })).toBeVisible();
 
-  await page.getByRole("tab", { name: "Settings" }).click();
+  await page.getByRole("link", { name: "Log settings" }).click();
   await expect(page.getByText("Session transcripts", { exact: true })).toBeVisible();
   await expect(page.getByRole("combobox", { name: "Detail", exact: true })).toHaveValue(
     "Standard (recommended)",
@@ -126,7 +126,7 @@ test("renders readiness badges and reports the missing-key LLM check from scenar
   await expect(page.getByText("0 B / 8.0 MiB", { exact: true })).toBeVisible();
   await expect(page.getByRole("textbox", { name: "Retention days" })).toHaveValue("30");
 
-  await page.getByRole("tab", { name: "Executions" }).click();
+  await page.getByRole("link", { name: "Back" }).click();
   await expect(page.getByText("Global / system", { exact: true }).first()).toBeVisible();
   await expect(page.getByText("Service events & unscoped logs")).toBeVisible();
 });
@@ -300,6 +300,16 @@ test("keeps executions and their records readable at both widths", async ({ page
   );
   await selectExecution.click();
   expect((await detail).ok()).toBe(true);
+  const selectedUrl = page.url();
+  await page.getByRole("link", { name: "Log settings" }).click();
+  await expect(page.getByRole("link", { name: "Logs", exact: true })).toHaveAttribute(
+    "aria-current",
+    "page",
+  );
+  await expect(page.getByRole("textbox", { name: "Retention days" })).toBeVisible();
+  await page.getByRole("link", { name: "Back" }).click();
+  await expect(page).toHaveURL(selectedUrl);
+  await expect(selectExecution).toHaveAttribute("aria-pressed", "true");
   const summary = page.locator(".exec-summary");
   await expect(summary.getByText("Hub", { exact: true })).toBeInViewport();
   await expect(summary.getByText("Local Agent", { exact: true })).toBeVisible();
@@ -402,15 +412,23 @@ test("keeps executions and their records readable at both widths", async ({ page
   const sources = page.getByRole("group", { name: "Source", exact: true });
   await expectSources(sources);
   await expect(page.getByText("Raw source", { exact: true })).toBeHidden();
+  const actionStyle = (action: Locator) =>
+    action.evaluate((element) => {
+      const { height, top } = element.getBoundingClientRect();
+      return { height, top, fontSize: getComputedStyle(element).fontSize };
+    });
   for (const width of widths) {
     await page.setViewportSize({ width, height: 1000 });
+    expect(await actionStyle(page.getByRole("link", { name: "Log settings" }))).toEqual(
+      await actionStyle(page.getByRole("button", { name: "Ask AI", exact: true })),
+    );
     await sources.getByRole("link", { name: "acme/demo #42", exact: true }).click({ trial: true });
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
   }
   await page.mouse.move(0, 0);
   await captureDiagnostics(page, "memory");
   if (screenshotDirectory) {
-    await page.getByRole("tab", { name: "Settings" }).click();
+    await page.getByRole("link", { name: "Log settings" }).click();
     await expect(page.getByRole("combobox", { name: "Detail", exact: true })).toBeVisible();
     await captureDiagnostics(page, "settings");
     const retention = page.getByRole("textbox", { name: "Retention days" });

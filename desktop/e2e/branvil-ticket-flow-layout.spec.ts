@@ -703,7 +703,7 @@ for (const width of [1440, 1024]) {
     await fitsViewport();
     await screenshot(page, "ticket-title-edit", width);
     await page.getByRole("button", { name: "キャンセル", exact: true }).click();
-    await page.locator(".page-crumb").getByRole("link", { name: "タスクフロー" }).click();
+    await page.locator(".page-crumb").getByRole("link", { name: "チケット管理" }).click();
 
     await expect(page).toHaveURL(flowPage);
     const card = page.getByRole("article", { name: /^acme\/demo#1 / });

@@ -50,7 +50,7 @@ test("runs a command in the isolated environment and streams its result", async 
   );
   await page.goto("/workspaces/acme/commands");
   expect((await stream).headers()["content-type"]).toContain("text/event-stream");
-  await expect(page.getByRole("heading", { name: "Edit Command" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Commands" })).toBeVisible();
 
   await page.getByRole("button", { name: "New command" }).first().click();
   await page.getByText("Create myself", { exact: true }).click();

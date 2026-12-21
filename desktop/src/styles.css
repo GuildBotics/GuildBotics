@@ -660,6 +660,18 @@ body {
   text-align: right;
 }
 
+.nav > h5 {
+  margin: var(--mantine-spacing-sm) var(--mantine-spacing-sm) 0;
+  color: var(--color-text-subtle);
+  font-size: var(--mantine-font-size-sm);
+  font-weight: 600;
+}
+.nav > h5:first-child {
+  margin-top: 0;
+}
+.sidebar.compact .nav > h5 {
+  display: none;
+}
 .nav {
   display: flex;
   flex-direction: column;

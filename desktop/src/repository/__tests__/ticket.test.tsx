@@ -256,7 +256,7 @@ describe("ticket view", () => {
     expect(screen.getByRole("heading", { level: 2 })).toHaveTextContent("#1 Title of 1");
     expect(
       within(document.querySelector(".page-crumb") as HTMLElement).getByRole("link", {
-        name: "Task flow",
+        name: "Ticket management",
       }),
     ).toHaveAttribute("href", "/workspaces/acme/task-flow");
     expect(screen.queryByRole("button", { name: "Copy the ticket's URL" })).not.toBeInTheDocument();
@@ -710,7 +710,7 @@ describe("ticket view", () => {
     const settings = await screen.findByRole("region", { name: "Ticket settings" });
     expect(
       screen
-        .getAllByRole("link", { name: "Task flow" })
+        .getAllByRole("link", { name: "Ticket management" })
         .some((link) => link.getAttribute("href") === "/workspaces/acme/task-flow"),
     ).toBe(true);
     expect(

@@ -121,7 +121,7 @@ describe("App", () => {
     renderApp();
     expect(await screen.findByRole("link", { name: t()("setup.status.back") })).toBeVisible();
     await waitFor(() => expect(screen.queryByRole("combobox", { name: "Workspace" })).toBeNull());
-    expect(screen.queryByRole("link", { name: "Task flow" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Ticket management" })).not.toBeInTheDocument();
   });
 
   it("renders the shared workspace and input-store refusal once", async () => {
@@ -176,15 +176,16 @@ describe("App", () => {
     expect(screen.getByRole("link", { name: /Settings/ })).toBeInTheDocument();
   });
   it.each([
-    ["/members", "Member status"],
+    ["/members", "Members"],
     ["/timeline", "Timeline"],
-    ["/service", "Service"],
-    ["/commands", "Edit Command"],
-    ["/diagnostics", "Diagnostics"],
+    ["/service", "Automation"],
+    ["/commands", "Commands"],
+    ["/diagnostics", "Logs"],
     ["/setup", "Workspace"],
-    ["/workspaces/acme/task-flow", "Task flow"],
+    ["/workspaces/acme/task-flow", "Ticket management"],
+    ["/workspaces/acme/repos/demo", "Repositories"],
     ["/workspaces/acme/repos/demo/pulls/42", "Pull requests"],
-    ["/workspaces/acme/repos/demo/tickets/42", "Task flow"],
+    ["/workspaces/acme/repos/demo/tickets/42", "Ticket management"],
     ["/workspaces/acme/releases", "Releases"],
     ["/workspaces/acme/repos/demo/settings", "Repositories"],
     ["/workspaces/acme/missing", "Page not found"],
@@ -205,7 +206,7 @@ describe("App", () => {
     window.location.hash = "#/service";
     renderApp();
 
-    await screen.findByRole("heading", { name: "Service" });
+    await screen.findByRole("heading", { name: "Automation" });
     expect(screen.queryByRole("link", { name: /Activity/ })).not.toBeInTheDocument();
   });
 

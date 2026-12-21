@@ -723,8 +723,8 @@ export const ja: Record<MessageKey, string> = {
   "nav.releases": "リリース",
   "nav.repositories": "リポジトリ",
   "nav.pulls": "プルリクエスト",
-  "nav.relations": "タスクフロー",
-  "relations.title": "タスクフロー",
+  "nav.relations": "チケット管理",
+  "relations.title": "チケット管理",
   "relations.fresh": "新規チケット（{{count}} 件）",
   "relations.empty": "表示するチケットはありません。",
   "relations.openChildren": "子チケットを開く",
@@ -868,10 +868,10 @@ export const ja: Record<MessageKey, string> = {
   "settings.archived": "アーカイブ済み",
   "settings.archive": "アーカイブ",
   "settings.archiveHelp":
-    "読み取り専用にし、チケットの作成やリポジトリの変更の選択肢と、ボード・タスクフロー・プルリクエストの一覧から外します。チケット・プルリクエスト・画像の URL はそのまま開けます。",
+    "読み取り専用にし、チケットの作成やリポジトリの変更の選択肢と、ボード・チケット管理・プルリクエストの一覧から外します。チケット・プルリクエスト・画像の URL はそのまま開けます。",
   "settings.archiveConfirm": "{{repository}} をアーカイブしますか？",
   "settings.archivedHelp":
-    "アーカイブ済みです。読み取り専用で、チケットの作成やリポジトリの変更の選択肢と、ボード・タスクフロー・プルリクエストの一覧に出ません。設定を変えるには、アーカイブを解除してください。",
+    "アーカイブ済みです。読み取り専用で、チケットの作成やリポジトリの変更の選択肢と、ボード・チケット管理・プルリクエストの一覧に出ません。設定を変えるには、アーカイブを解除してください。",
   "settings.unarchive": "アーカイブを解除",
   "settings.repoName": "名前",
   "settings.tagsHelp": "入力して Enter で追加します。",
