@@ -151,7 +151,6 @@ export const ja: Record<MessageKey, string> = {
   "markdown.ticket": "チケット",
   "markdown.pull": "プルリクエスト",
   "common.loading": "読み込み中…",
-  "common.refreshing": "更新中…",
   "common.save": "保存",
   "common.cancel": "キャンセル",
   "common.editNamed": "{{name}} を編集",

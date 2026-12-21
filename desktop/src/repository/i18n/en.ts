@@ -151,7 +151,6 @@ export const en = {
   "markdown.ticket": "Ticket",
   "markdown.pull": "Pull request",
   "common.loading": "Loading…",
-  "common.refreshing": "Refreshing…",
   "common.save": "Save",
   "common.cancel": "Cancel",
   "common.editNamed": "Edit {{name}}",
