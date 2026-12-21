@@ -505,7 +505,6 @@ test("organizes stored notes and returns through the activity log", async ({ pag
 });
 
 test("checks empty, populated and unreadable note lists", async ({ page }) => {
-  test.skip(!screenshotDirectory, "Visual checks");
   const ctx = readStackContext("diagnostics");
   const team = join(ctx.workspaceDir, ".guildbotics", "state", "documents", "team");
   await page.goto("/notes?q=no-matching-result");
@@ -534,6 +533,10 @@ test("checks empty, populated and unreadable note lists", async ({ page }) => {
   await captureDiagnostics(page, "many-notes");
   writeFileSync(join(team, "example-1", "meta.yml"), "[");
   await page.reload();
-  await expect(page.getByText(/An internal error prevented/)).toBeVisible();
+  await expect(page.getByText(/1 note excluded/)).toBeVisible();
+  await expect(page.getByText("Invalid metadata: 1")).toBeVisible();
+  await expect(page.locator(".note-row")).toHaveCount(17);
+  await page.locator(".note-row").last().click();
+  await expect(page.getByText("Compare the reports.")).toBeVisible();
   await captureDiagnostics(page, "error-notes");
 });

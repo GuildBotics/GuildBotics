@@ -454,7 +454,12 @@ func TestOwnerNotes(t *testing.T) {
 	stale(personal, "unpin")
 	change(read(), "archive", 200)
 	archived := read()
-	seed("team/doc")
+	if err := os.Mkdir(filepath.Join(root, "team/doc"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if n := read(); n["restore_conflict"] != true || n["archived"] != true {
+		t.Fatal(n)
+	}
 	change(archived, "restore", 409)
 	if err := os.RemoveAll(filepath.Join(root, "team", "doc")); err != nil {
 		t.Fatal(err)
@@ -471,5 +476,26 @@ func TestOwnerNotes(t *testing.T) {
 	replaceFixtureFile(t, filepath.Join(root, "team/doc/meta.yml"), "kind: policy\n")
 	change(diagnosticRow(t, f.result(t, "GET", "/notes", nil, 200)["notes"], "id", "doc"), "archive", 409)
 	replaceFixtureFile(t, filepath.Join(root, "team/doc/meta.yml"), "[")
+	result := f.result(t, "GET", "/notes", nil, 200)
+	if len(diagnosticRows(t, result["notes"])) != 0 || !reflect.DeepEqual(result["warnings"], map[string]any{"metadata": float64(1)}) {
+		t.Fatal(result)
+	}
+	seed("team/good")
+	seed("team/bad-title")
+	replaceFixtureFile(t, filepath.Join(root, "team/bad-title/meta.yml"), "title: {invalid: value}")
+	seed("team/bad-text")
+	replaceFixtureFile(t, filepath.Join(root, "team/bad-text/body.md"), "\xff")
+	seed("personal/alex/archived/good")
+	for _, dir := range []string{"team/archived/bad", "personal/alex/bad", "personal/alex/archived/bad"} {
+		replaceFixtureFile(t, filepath.Join(root, dir, "meta.yml"), "title: hidden")
+	}
+	result = f.result(t, "GET", "/notes", nil, 200)
+	if len(diagnosticRows(t, result["notes"])) != 2 || !reflect.DeepEqual(result["warnings"], map[string]any{"metadata": float64(2), "missing": float64(3), "unreadable": float64(1)}) {
+		t.Fatal(result)
+	}
+	if diagnosticRow(t, result["notes"], "owner", "alex")["restore_conflict"] == true {
+		t.Fatal("another owner's note cannot block restore")
+	}
+	replaceFixtureFile(t, filepath.Join(root, "personal/blair/archived"), "invalid folder")
 	f.request(t, "GET", "/notes", nil, 500)
 }

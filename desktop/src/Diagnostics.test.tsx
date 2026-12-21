@@ -1745,6 +1745,13 @@ describe("Diagnostics troubleshooting assistant", () => {
   });
 });
 
+it("distinguishes unreadable notes from an empty search", async () => {
+  routes["GET /-/guildbotics/api/notes"] = json(200, { notes: [], warnings: { metadata: 2 } });
+  renderApp("/notes");
+  expect(await screen.findByText(/No notes could be read/)).toBeVisible();
+  expect(screen.queryByText(t("notes.empty"))).toBeNull();
+});
+
 it("finds late body matches, filters pinned notes and confirms sharing only after review", async () => {
   const user = userEvent.setup();
   const post = "POST /-/guildbotics/api/notes";
@@ -1765,8 +1772,10 @@ it("finds late body matches, filters pinned notes and confirms sharing only afte
     },
   };
   routes["GET /-/guildbotics/api/notes"] = json(200, {
+    warnings: { missing: 2, permission: 1 },
     notes: [
       note,
+      { ...note, archived: true, restore_conflict: true, body: "Archived text" },
       {
         ...note,
         id: "m",
@@ -1781,6 +1790,8 @@ it("finds late body matches, filters pinned notes and confirms sharing only afte
   renderApp("/notes");
   await user.click(await screen.findByRole("checkbox", { name: "Pinned only" }));
   expect(screen.queryByText("Other")).toBeNull();
+  expect(await screen.findByText(/3 notes excluded/)).toBeVisible();
+  expect(screen.getByText(/Missing required file: 2/)).toHaveTextContent("Permission denied: 1");
   const input = screen.getByRole("textbox", { name: t("notes.search") });
   await user.type(input, "needle");
   expect(await screen.findByText("needle", { selector: "mark" })).toBeVisible();
@@ -1800,6 +1811,10 @@ it("finds late body matches, filters pinned notes and confirms sharing only afte
     revision: "v1",
     action: "promote",
   });
+  await user.click(screen.getByRole("button", { name: "Archived" }));
+  expect(await screen.findByText("Archived text")).toBeVisible();
+  expect(screen.getByText(t("notes.conflict"))).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Restore" })).toBeNull();
 });
 
 it.each([true, false])(

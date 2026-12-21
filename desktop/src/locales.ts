@@ -5,6 +5,17 @@ export const resources = {
     desktop: {
       notes: {
         title: "Notes",
+        excluded_one: "1 note excluded from the list and search",
+        excluded_other: "{{count}} notes excluded from the list and search",
+        failed: "No notes could be read ({{count}})",
+        reasons: {
+          missing: "Missing required file: {{count}}",
+          permission: "Permission denied: {{count}}",
+          metadata: "Invalid metadata: {{count}}",
+          oversized: "File too large: {{count}}",
+          unreadable: "Other read errors: {{count}}",
+        },
+        conflict: "Cannot restore this note because its destination is occupied.",
         personal: "Personal · {{name}}",
         team: "Team",
         active: "Back to notes",
@@ -1556,6 +1567,17 @@ export const resources = {
     desktop: {
       notes: {
         title: "メモ",
+        excluded_one: "読み取れなかったメモ {{count}} 件を一覧と検索から除外しました",
+        excluded_other: "読み取れなかったメモ {{count}} 件を一覧と検索から除外しました",
+        failed: "メモ {{count}} 件すべてを読み取れませんでした",
+        reasons: {
+          missing: "必須ファイルの欠落 {{count}} 件",
+          permission: "読み取り権限の不足 {{count}} 件",
+          metadata: "メタデータの不備 {{count}} 件",
+          oversized: "ファイルのサイズ超過 {{count}} 件",
+          unreadable: "その他の読み取りエラー {{count}} 件",
+        },
+        conflict: "復元先に同じ ID が存在するため、このメモは復元できません。",
         personal: "{{name}}・個人",
         team: "チーム共有",
         active: "メモ一覧に戻る",

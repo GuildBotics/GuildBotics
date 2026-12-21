@@ -897,7 +897,8 @@ func TestMemberReadsOwnerNoteChanges(t *testing.T) {
 	id := result["doc_id"].(string)
 	store := capability.Memory{Root: filepath.Join(s.Workspace, ".guildbotics/state/documents"), Person: "owner", Device: "test", Now: s.Now, Writes: base.NewSharedWrites(s.IdentityRoot, s.Workspace), DecodeMetadata: config.ParseYAML}
 	for _, action := range []string{"pin", "promote", "archive", "restore", "unpin"} {
-		notes, err := store.Notes()
+		list, err := store.Notes()
+		notes := list.Notes
 		if err != nil || len(notes) != 1 {
 			t.Fatalf("%v %v", notes, err)
 		}

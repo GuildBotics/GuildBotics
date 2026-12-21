@@ -25,10 +25,10 @@ func (a *API) notes(w http.ResponseWriter, r *http.Request) {
 	}
 	var err error
 	if r.Method == "GET" {
-		var notes []member.Note
+		var notes member.NoteList
 		notes, err = m.Notes()
 		if err == nil {
-			reply(w, 200, map[string]any{"notes": notes})
+			reply(w, 200, notes)
 			return
 		}
 	} else {
