@@ -3629,20 +3629,7 @@ function MembersSection({
     </Alert>
   );
   const memberEditor = (
-    <Card
-      withBorder={mode === "edit"}
-      p={mode === "edit" ? "md" : 0}
-      mt={mode === "edit" ? "xs" : 0}
-      mb={mode === "edit" ? "sm" : 0}
-      className="member-editor"
-      style={
-        mode === "add"
-          ? { overflowY: "auto", flex: 1 }
-          : memberHeadingHeight
-            ? { "--intelligence-heading-height": `${memberHeadingHeight}px` }
-            : undefined
-      }
-    >
+    <Box className={mode === "add" ? "member-add-scroll" : undefined}>
       <Stack gap="md">
         <Stack
           ref={memberHeadingRef}
@@ -4274,7 +4261,7 @@ function MembersSection({
           </>
         )}
       </Stack>
-    </Card>
+    </Box>
   );
 
   const closeAdd = () => {
@@ -4466,7 +4453,22 @@ function MembersSection({
                       )}
                     </div>
                   </div>
-                  {opened && memberEditor}
+                  {opened && (
+                    <Card
+                      withBorder
+                      p="md"
+                      mt="xs"
+                      mb="sm"
+                      className="member-editor"
+                      style={
+                        memberHeadingHeight
+                          ? { "--intelligence-heading-height": `${memberHeadingHeight}px` }
+                          : undefined
+                      }
+                    >
+                      {memberEditor}
+                    </Card>
+                  )}
                 </div>
               );
             })}
@@ -4481,20 +4483,24 @@ function MembersSection({
             opened
             centered
             size="min(960px, 95vw)"
+            padding={0}
+            classNames={{ content: "member-add-modal" }}
             closeOnClickOutside={false}
             onClose={closeAdd}
             title={t("setup.members.addTitle")}
             closeButtonProps={{ "aria-label": repoT("common.close"), disabled: memberFormBusy }}
           >
-            <Stack gap="sm" h="min(760px, 72dvh)">
+            <Stack gap={0} h="100%">
               {memberEditor}
-              {saveAlert}
-              <Group justify="flex-end">
-                <Button variant="default" size="xs" disabled={memberFormBusy} onClick={closeAdd}>
-                  {t("setup.members.cancelButton")}
-                </Button>
-                {saveButton}
-              </Group>
+              <Stack gap="sm" className="member-add-footer" py="lg">
+                {saveAlert}
+                <Group justify="flex-end">
+                  <Button variant="default" size="xs" disabled={memberFormBusy} onClick={closeAdd}>
+                    {t("setup.members.cancelButton")}
+                  </Button>
+                  {saveButton}
+                </Group>
+              </Stack>
             </Stack>
           </Modal>
         )}

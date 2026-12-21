@@ -374,6 +374,40 @@ body {
   overflow: visible;
 }
 
+.member-add-modal.mantine-Modal-content {
+  --member-inset: calc(2 * var(--mantine-spacing-lg));
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.member-add-modal .mantine-Modal-header {
+  padding: calc(2 * var(--mantine-spacing-sm)) var(--member-inset);
+}
+
+.member-add-modal .mantine-Modal-body {
+  container-type: inline-size;
+  min-height: 0;
+  height: min(760px, 72dvh);
+}
+
+.member-add-scroll {
+  overflow-y: auto;
+  flex: 1;
+}
+
+/* Measure against the modal body so the scrollbar stays inside the right inset. */
+.member-add-scroll > .mantine-Stack-root {
+  margin-inline-start: var(--member-inset);
+  width: calc(100cqw - 2 * var(--member-inset));
+  padding-bottom: var(--mantine-spacing-md);
+}
+
+.member-add-footer {
+  padding-inline: var(--member-inset);
+  border-top: 1px solid var(--color-border);
+}
+
 .member-fields {
   border: 0;
   margin: 0;

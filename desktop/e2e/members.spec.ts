@@ -45,7 +45,22 @@ test("adds a second member through the UI and persists it to the backend", async
   await page.getByRole("button", { name: "Add new member" }).click();
   const dialog = page.getByRole("dialog", { name: "Add member" });
   await expect(dialog.getByLabel("Member ID")).toBeInViewport();
-  await dialog.getByLabel("Relationship with other members").scrollIntoViewIfNeeded();
+  const checkAlignment = async () => {
+    const bounds = (await dialog.boundingBox())!;
+    const title = (await dialog.getByRole("heading").boundingBox())!;
+    const field = (await dialog.getByLabel("Member ID").boundingBox())!;
+    const add = (await dialog.getByRole("button", { name: "Add member" }).boundingBox())!;
+    expect(title.x).toBeCloseTo(bounds.x + 40, 0);
+    expect(field.x).toBeCloseTo(title.x, 0);
+    expect(field.x + field.width).toBeCloseTo(bounds.x + bounds.width - 40, 0);
+    expect(add.x + add.width).toBeCloseTo(field.x + field.width, 0);
+  };
+  await checkAlignment();
+  const lastField = dialog.getByLabel("Relationship with other members");
+  await lastField.scrollIntoViewIfNeeded();
+  await expect(lastField).toBeInViewport({ ratio: 1 });
+  await expect(dialog.getByLabel("Member ID")).not.toBeInViewport();
+  await expect(dialog.getByRole("button", { name: "Close" })).toBeInViewport();
   for (const name of ["Cancel", "Add member"]) {
     await expect(dialog.getByRole("button", { name })).toBeInViewport();
   }
@@ -143,6 +158,7 @@ test("adds a second member through the UI and persists it to the backend", async
   await page.mouse.click(5, 5);
   await expect(dialog.getByLabel("Member ID")).toHaveValue("local-agent-2");
   await expect(dialog.getByLabel("Member ID")).toBeDisabled();
+  await checkAlignment();
   await dialog.getByRole("combobox", { name: "Roles", exact: true }).click();
   await page.getByRole("option", { name: "product" }).click();
   await dialog.getByRole("button", { name: "Add member" }).click();
