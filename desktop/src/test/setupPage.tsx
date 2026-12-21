@@ -489,6 +489,11 @@ export function memberConfigDetail(overrides: Partial<MemberConfig> = {}): Membe
   };
 }
 
+export async function openNewMember(user = userEvent.setup()) {
+  await user.click(await screen.findByRole("button", { name: t("setup.members.newButton") }));
+  return screen.findByRole("dialog", { name: t("setup.members.addTitle") });
+}
+
 // Fill the required Basic-tab fields so the member form can be submitted.
 export async function fillRequiredMemberBasics(
   user: ReturnType<typeof userEvent.setup>,

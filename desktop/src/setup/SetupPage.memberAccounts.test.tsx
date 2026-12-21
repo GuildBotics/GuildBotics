@@ -13,6 +13,7 @@ import {
   configWriteResponse,
   defaultTeam,
   fillRequiredMemberBasics,
+  openNewMember,
   http,
   lastMemberAddRequest,
   memberConfigDetail,
@@ -245,7 +246,8 @@ describe("MembersSection", () => {
       Promise.resolve(new Promise(() => {})).then((body) => json(200, body));
     renderSetupPage("/setup?section=members", false, true, "demo");
     await waitFor(() => expect(http.calls("GET", "/api/v1/members")).toHaveLength(1));
-    await screen.findByRole("tab", { name: "Review and authentication" });
+    await openNewMember();
+    await userEvent.setup().click(screen.getByRole("button", { name: "Cancel" }));
     expect(
       screen.queryByRole("list", { name: "Members outside this workspace" }),
     ).not.toBeInTheDocument();
@@ -273,6 +275,7 @@ describe("MembersSection", () => {
       members: [],
     });
     renderSetupPage("/setup?section=members");
+    await openNewMember();
 
     await fillRequiredMemberBasics(user, { personId: "bot", personName: "Bot" });
     await fill(user, screen.getByLabelText(t("setup.members.gitEmail")), " bot@example.com ");
@@ -315,6 +318,7 @@ describe("MembersSection", () => {
       members: [],
     });
     renderSetupPage("/setup?section=members");
+    await openNewMember();
 
     expect(await screen.findByRole("tab", { name: "Slack" })).toBeInTheDocument();
     expect(screen.queryByRole("tab", { name: "GitHub" })).not.toBeInTheDocument();
@@ -332,6 +336,7 @@ describe("MembersSection", () => {
       members: [],
     });
     renderSetupPage("/setup?section=members");
+    await openNewMember();
 
     expect(
       await screen.findByRole("tab", { name: t("setup.members.tabs.basic") }),
@@ -355,11 +360,13 @@ describe("MembersSection", () => {
 
     // Chosen but not saved: a member's save would not reach Slack yet.
     await user.click(screen.getByRole("link", { name: t("setup.nav.members") }));
+    await openNewMember(user);
     expect(
       await screen.findByRole("tab", { name: t("setup.members.tabs.basic") }),
     ).toBeInTheDocument();
     expect(screen.queryByRole("tab", { name: "Slack" })).not.toBeInTheDocument();
 
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
     // Stand in for the project file the save changes.
     routes[paths.saveProject] = async (req) => {
       const request = req.body as ProjectConfigUpdateRequest;
@@ -371,6 +378,7 @@ describe("MembersSection", () => {
     await saveSection(user);
     await waitFor(() => expect(requests(paths.saveProject)).toHaveLength(1));
     await user.click(screen.getByRole("link", { name: t("setup.nav.members") }));
+    await openNewMember(user);
     expect(await screen.findByRole("tab", { name: "Slack" })).toBeInTheDocument();
   });
 
@@ -386,6 +394,7 @@ describe("MembersSection", () => {
       members: [],
     });
     renderSetupPage("/setup?section=members");
+    await openNewMember();
 
     await user.click(await screen.findByRole("tab", { name: t("setup.integrations.chat") }));
 
@@ -432,6 +441,7 @@ describe("MembersSection", () => {
       members: [],
     });
     renderSetupPage("/setup?section=members");
+    await openNewMember();
     await fillRequiredMemberBasics(user, { personId: "bot", personName: "Bot" });
     const add = screen.getByRole("button", { name: t("setup.members.addButton") });
     await waitFor(() => expect(add).toBeEnabled());
@@ -510,6 +520,7 @@ describe("MembersSection", () => {
       members: [],
     });
     renderSetupPage("/setup?section=members");
+    await openNewMember();
 
     expect(
       await screen.findByRole("button", {
@@ -526,6 +537,7 @@ describe("MembersSection", () => {
       members: [],
     });
     renderSetupPage("/setup?section=members&tab=slack");
+    await openNewMember();
 
     expect(
       await screen.findByRole("button", {
@@ -574,6 +586,7 @@ describe("MembersSection", () => {
       members: [],
     });
     renderSetupPage("/setup?section=members");
+    await openNewMember();
     await fillRequiredMemberBasics(user);
     await user.click(await screen.findByRole("tab", { name: "Slack" }));
     const label = t("setup.members.slackAppRegistration.appName");
@@ -643,6 +656,7 @@ describe("MembersSection", () => {
       members: [],
     });
     renderSetupPage("/setup?section=members&tab=slack");
+    await openNewMember();
 
     await fill(user, await screen.findByLabelText(t("setup.members.slackBotToken")), "xoxb-1");
     await fill(user, screen.getByLabelText(t("setup.members.slackAppToken")), "xapp-1");
@@ -741,6 +755,7 @@ describe("MembersSection", () => {
       members: [],
     });
     renderSetupPage("/setup?section=members");
+    await openNewMember();
 
     await screen.findByLabelText("Member ID");
     await selectBasicMemberType(user, "Human");
@@ -793,6 +808,7 @@ describe("MembersSection", () => {
       members: [],
     });
     renderSetupPage("/setup?section=members");
+    await openNewMember();
 
     await screen.findByLabelText("Member ID");
     await user.click(await screen.findByRole("tab", { name: "Slack" }));

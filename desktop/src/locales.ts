@@ -1038,10 +1038,7 @@ export const resources = {
             "A member keeps its ID: other workspaces on {{machine}} know the member by it.",
           scopeHint:
             "The name, character, avatar, and service accounts are the member's own, the same in every workspace. Roles, patrol, chat, and AI settings are for this workspace only.",
-          joinLabel: "Add an existing member",
-          joinHint:
-            "A member another workspace already has: its name, character, and accounts come along.",
-          joinPlaceholder: "Choose a member",
+          joinLabel: "Add to this workspace",
           removeButton: "Remove from this workspace",
           removeConfirmTitle: "Remove the member from this workspace?",
           removeConfirmBody:
@@ -2243,10 +2240,7 @@ export const resources = {
             "メンバー ID は変更できません。{{machine}} のほかのワークスペースが、この ID でメンバーを指しているためです。",
           scopeHint:
             "名前・人格・アイコン・各サービスのアカウントは、すべてのワークスペースで共通です。役割・巡回・チャット・AI 設定は、このワークスペースだけの設定です。",
-          joinLabel: "既存のメンバーを追加",
-          joinHint:
-            "ほかのワークスペースにいるメンバーを追加します。名前・人格・アカウントはそのまま引き継がれます。",
-          joinPlaceholder: "メンバーを選択",
+          joinLabel: "このワークスペースに追加",
           removeButton: "このワークスペースから外す",
           removeConfirmTitle: "このワークスペースから外しますか？",
           removeConfirmBody:
