@@ -131,7 +131,26 @@ func (w *windowsHost) Check(digest string) error {
 	return err
 }
 
+type attemptSystem interface {
+	containers(hcs.ComputeSystemQuery) ([]hcs.ContainerProperties, error)
+	endpointByName(string) (*hcn.HostComputeEndpoint, error)
+	deleteEndpoint(*hcn.HostComputeEndpoint) error
+	destroyLayer(hcs.DriverInfo, string) error
+}
+
+func (systemAPI) containers(q hcs.ComputeSystemQuery) ([]hcs.ContainerProperties, error) {
+	return hcs.GetContainers(q)
+}
+func (systemAPI) endpointByName(name string) (*hcn.HostComputeEndpoint, error) {
+	return hcn.GetEndpointByName(name)
+}
+func (systemAPI) deleteEndpoint(ep *hcn.HostComputeEndpoint) error { return ep.Delete() }
+func (systemAPI) destroyLayer(driver hcs.DriverInfo, name string) error {
+	return hcs.DestroyLayer(driver, name)
+}
+
 type containerGuest struct {
+	api      attemptSystem
 	system   hcs.Container
 	driver   hcs.DriverInfo
 	name     string
@@ -150,7 +169,7 @@ func (w *windowsHost) Start(ctx context.Context, spec ContainerSpec) (guest Gues
 	return w.start(ctx, spec, layers, utility)
 }
 func (w *windowsHost) start(ctx context.Context, spec ContainerSpec, layers []hcs.Layer, utility string) (guest Guest, err error) {
-	g := &containerGuest{name: attemptPrefix + uuid.NewString(), driver: w.driver()}
+	g := &containerGuest{api: w.windowsSystem, name: attemptPrefix + uuid.NewString(), driver: w.driver()}
 	if err = os.MkdirAll(g.driver.HomeDir, 0700); err != nil {
 		return nil, err
 	}
@@ -217,14 +236,14 @@ func (g *containerGuest) Close() error {
 		}
 	}
 	if g.endpoint != nil {
-		if err := g.endpoint.Delete(); err != nil && !hcn.IsNotFoundError(err) {
+		if err := g.api.deleteEndpoint(g.endpoint); err != nil && !hcn.IsNotFoundError(err) {
 			return err
 		}
 	}
 	if _, err := os.Stat(filepath.Join(g.driver.HomeDir, g.name)); os.IsNotExist(err) {
 		return nil
 	}
-	return hcs.DestroyLayer(g.driver, g.name)
+	return g.api.destroyLayer(g.driver, g.name)
 }
 
 // Sweep runs under the runner lock. Never terminate an active container,
@@ -256,11 +275,11 @@ func (w *windowsHost) Sweep(ctx context.Context) {
 		if !ok || !entry.IsDir() || len(id) != 36 || uuid.Validate(id) != nil {
 			continue
 		}
-		live, err := hcs.GetContainers(hcs.ComputeSystemQuery{IDs: []string{name}})
+		live, err := w.containers(hcs.ComputeSystemQuery{IDs: []string{name}})
 		if err != nil || len(live) != 0 {
 			continue
 		}
-		ep, err := hcn.GetEndpointByName(name)
+		ep, err := w.endpointByName(name)
 		if err != nil && !hcn.IsNotFoundError(err) {
 			w.log.Warn(err.Error())
 			continue
@@ -271,7 +290,7 @@ func (w *windowsHost) Sweep(ctx context.Context) {
 				continue
 			}
 		}
-		g := containerGuest{driver: driver, name: name, endpoint: ep}
+		g := containerGuest{api: w.windowsSystem, driver: driver, name: name, endpoint: ep}
 		if err := g.Close(); err != nil {
 			w.log.Warn(err.Error())
 		}

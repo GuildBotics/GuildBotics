@@ -18,6 +18,7 @@ import (
 )
 
 type testNetwork struct {
+	attemptSystem
 	existing                                            []hcn.HostComputeNetwork
 	state                                               networkSurvey
 	denied, queryErr, inspectErr, guardErr, createErr   error
@@ -98,11 +99,16 @@ func TestWindowsSetupKeepsRegistrationUntilRollbackSucceeds(t *testing.T) {
 	}
 }
 
-func TestWindowsNetworkAtRunnerStartup(t *testing.T) {
-	t.Parallel()
+func registeredTestNAT() (privateNAT, hcn.HostComputeNetwork) {
 	reg := privateNAT{uuid.NewSHA1(uuid.NameSpaceDNS, []byte("dedicated.example")).String(), "1.1.1.1", "10.82.43.0/24"}
 	nat := hcn.HostComputeNetwork{Name: networkName, Type: hcn.NAT, Id: reg.ID, Flags: isolateVSwitch, Ipams: []hcn.Ipam{{Subnets: []hcn.Subnet{{IpAddressPrefix: reg.Subnet}}}}}
 	nat.Health.Extra.SwitchGuid = reg.ID
+	return reg, nat
+}
+
+func TestWindowsNetworkAtRunnerStartup(t *testing.T) {
+	t.Parallel()
+	reg, nat := registeredTestNAT()
 	foreign := nat
 	foreign.Id = uuid.NewSHA1(uuid.NameSpaceDNS, []byte("foreign.example")).String()
 	foreign.Health.Extra.SwitchGuid = foreign.Id
