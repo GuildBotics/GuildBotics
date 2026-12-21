@@ -2652,14 +2652,12 @@ pre {
     border-block-start: 1px solid var(--color-border-subtle);
   }
 
-  .list-row.diagnostics-item:where(button):hover,
-  .list-row.diagnostics-execution-row:has(.diagnostics-execution-select:hover),
+  .list-row.diagnostics-item:has(.diagnostics-select:hover),
   .list-row.exec-timeline-cols:hover {
     background-color: var(--color-bg-hover);
   }
 
-  .list-row.diagnostics-item[aria-pressed="true"],
-  .list-row.diagnostics-execution-row:has(.diagnostics-execution-select[aria-pressed="true"]) {
+  .list-row.diagnostics-item:has(.diagnostics-select[aria-pressed="true"]) {
     background-color: var(--color-brand-bg-subtle);
   }
 
@@ -2667,14 +2665,11 @@ pre {
     block-size: 6.25rem;
     gap: 1px;
     grid-template-rows: 20px 20px 18px 22px;
-  }
-
-  .diagnostics-execution-row {
     isolation: isolate;
     position: relative;
   }
 
-  .diagnostics-execution-select {
+  .diagnostics-select {
     background: transparent;
     border: 0;
     color: inherit;
@@ -2684,20 +2679,21 @@ pre {
     text-align: start;
   }
 
-  .diagnostics-execution-select::before {
+  .diagnostics-select::before {
+    z-index: 1;
     content: "";
     inset: 0;
     position: absolute;
   }
 
-  .diagnostics-execution-select:focus-visible::before {
+  .diagnostics-select:focus-visible::before {
     outline: 2px solid var(--color-brand);
     outline-offset: -2px;
   }
 
   .diagnostics-execution-badges a.reference-badge {
     position: relative;
-    z-index: 1;
+    z-index: 2;
   }
 
   .diagnostics-execution-badges,

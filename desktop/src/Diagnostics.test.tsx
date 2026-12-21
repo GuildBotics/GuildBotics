@@ -298,6 +298,22 @@ describe("Diagnostics memory tab", () => {
     },
   );
 
+  it("distinguishes an empty activity list from a read failure", async () => {
+    const user = userEvent.setup();
+    routes[memoryEvents] = json(200, { events: [] });
+    renderApp("/diagnostics?tab=memory");
+    const empty = t("diagnostics.memory.empty");
+    expect(await screen.findByText(empty)).toBeVisible();
+    routes[memoryEvents] = failure("Activity unavailable");
+    await user.type(
+      screen.getByRole("textbox", { name: t("diagnostics.memory.search") }),
+      "retry{Enter}",
+    );
+    expect(await screen.findByText("Activity unavailable")).toBeVisible();
+    expect(screen.queryByText(empty)).not.toBeInTheDocument();
+    expect(searches(memoryEvents).at(-1)?.q).toBe("retry");
+  });
+
   it("lists memory events and applies visible filters", async () => {
     const user = userEvent.setup();
     renderApp();
@@ -312,12 +328,12 @@ describe("Diagnostics memory tab", () => {
     expect(screen.getByText("Retry after refreshing the token.")).toBeInTheDocument();
 
     const row = screen.getByRole("button", { name: /Retry note/ });
-    expect(within(row).getByRole("img", { name: "Alice (alice)" })).toBeVisible();
-    expect(within(row).queryByText("alice")).not.toBeInTheDocument();
+    expect(within(row.parentElement!).getByRole("img", { name: "Alice (alice)" })).toBeVisible();
+    expect(within(row.parentElement!).queryByText("alice")).not.toBeInTheDocument();
     expect(row).toHaveAttribute("aria-pressed", "true");
-    expect(within(row).getByText("Record").closest(".mantine-Badge-root")).toHaveStyle(
-      "--badge-color: neutral",
-    );
+    expect(
+      within(row.parentElement!).getByText("Record").closest(".mantine-Badge-root"),
+    ).toHaveStyle("--badge-color: neutral");
 
     const developer = screen.getByText(t("diagnostics.executions.developer.title"));
     for (const id of ["doc-1", "trace-1", "run-1", "task-1"]) {
@@ -403,6 +419,9 @@ describe("Diagnostics memory tab", () => {
     const rows = screen.getAllByRole("button", { name: /UTC newer|Offset older/ });
     expect(rows[0]).toHaveTextContent("UTC newer");
     expect(rows[1]).toHaveTextContent("Offset older");
+    await user.click(rows[1]);
+    expect(rows[1]).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("heading", { name: /Offset older/ })).toBeVisible();
   });
 
   it("opens a focused memory event from diagnostics query parameters", async () => {
@@ -891,7 +910,7 @@ describe("Diagnostics executions tab", () => {
     await user.keyboard("{Escape}");
     await openTab(user, t("diagnostics.tabs.memory"));
     const note = await screen.findByRole("button", { name: /Archived note/ });
-    expect(within(note).getByRole("img", { name: formerMember })).toBeVisible();
+    expect(within(note.parentElement!).getByRole("img", { name: formerMember })).toBeVisible();
     expect(
       within(screen.getByRole("tabpanel", { name: t("diagnostics.tabs.memory") })).getAllByText(
         formerMember,
