@@ -120,7 +120,7 @@ func (m *Microsandbox) helper(ctx context.Context, job *JobRun, what string, quo
 	spec.MaxDuration = helperSecs * time.Second
 	spec.Mounts = append([]vm.JobMount{{Guest: IOMount, Kind: vm.MountBind, Source: job.IO, MiB: uint32(quotaMiB)}},
 		disks.mounts()...)
-	machine, err := r.StartJob(ctx, spec)
+	machine, err := m.startVM(ctx, job, spec, r.StartJob, log)
 	if err != nil {
 		if ctx.Err() != nil {
 			return errStopped
@@ -159,7 +159,7 @@ func (m *Microsandbox) helper(ctx context.Context, job *JobRun, what string, quo
 // workspace ram if set. lock is released once the microVM holds its image.
 func (m *Microsandbox) runJob(ctx context.Context, job *JobRun, disk diskMount, ram *ramWorkspace, lock *ImageLock, log chan<- []byte) Outcome {
 	defer lock.Release()
-	started := time.Now()
+	var started time.Time
 	r, err := m.backend()
 	if err != nil {
 		return FailedToStart(err.Error())
@@ -181,13 +181,16 @@ func (m *Microsandbox) runJob(ctx context.Context, job *JobRun, disk diskMount, 
 	// Public destinations only; the host and private networks stay blocked.
 	spec.PublicNetwork = job.Network
 	spec.Booted = lock.Release
-	machine, err := r.StartJob(ctx, spec)
+	machine, err := m.startVM(ctx, job, spec, func(ctx context.Context, spec vm.Job) (*vm.Machine, error) {
+		started = time.Now()
+		return r.StartJob(ctx, spec)
+	}, log)
 	if err != nil {
 		if ctx.Err() != nil {
 			return Outcome{Kind: Cancelled}
 		}
 		recordBootLogs(log, err)
-		return FailedToStart(err.Error())
+		return beforeCommands(err)
 	}
 	deadline := time.NewTimer(time.Duration(job.TimeoutSecs)*time.Second - time.Since(started))
 	defer deadline.Stop()

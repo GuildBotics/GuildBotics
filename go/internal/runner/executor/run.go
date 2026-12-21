@@ -156,7 +156,7 @@ func (m *Microsandbox) Run(ctx context.Context, job *JobRun, log chan<- []byte) 
 	case prepared == nil && os.Remove(filepath.Join(job.IO, cacheDropped)) == nil:
 		say(log, "the cache entry was not kept (its file system could not grow to /work, a member of the checkout is at or below a symbolic link of the entry, or the checkout did not unpack over it); the job runs without it")
 		dropped = true
-	case prepared != nil && prepared != errStopped && restored != nil:
+	case prepared != nil && prepared != errStopped && !errors.Is(prepared, errCommit) && restored != nil:
 		say(log, "preparing /work from the cache entry failed ("+prepared.Error()+"); the job runs without it")
 		dropped = true
 	}
@@ -198,7 +198,7 @@ func (m *Microsandbox) Run(ctx context.Context, job *JobRun, log chan<- []byte) 
 		outcome = Outcome{Kind: Cancelled}
 	case prepared != nil:
 		imageLock.Release()
-		outcome = FailedToStart("Preparing /work failed: " + prepared.Error())
+		outcome = beforeCommands(fmt.Errorf("preparing /work failed: %w", prepared))
 	default:
 		say(log, "/work prepared in "+millis(m.now, preparing)+" ms")
 		if config := job.Job.RAMWorkspace; config != nil && fromCache {

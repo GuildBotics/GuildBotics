@@ -1028,10 +1028,11 @@ func (c *ClaimRunner) budget(running []Attempt) *budget {
 		free := commit.AvailableMiB
 		for _, a := range mine {
 			if !slices.Contains(commit.StartedAttempts, a.ID) && a.Allocation != nil {
-				free = saturatingSub(free, a.Allocation.VMMemoryMiB)
+				free = saturatingSub(free, ci.PendingCommitMiB(a.Allocation.VMMemoryMiB))
 			}
 		}
 		b.commit = ptr(saturatingSub(free, c.MemberUsage.MemoryMiB))
+		b.commitReserve = c.Limits.MemoryReserveMiB(c.Machine.TotalMemoryMiB)
 	}
 	return b
 }
@@ -1040,9 +1041,14 @@ func (c *ClaimRunner) budget(running []Attempt) *budget {
 // free) when it reported its machine, and commit memory when the machine
 // accounts for it.
 type budget struct {
-	physical    bool
-	total, free resources
-	commit      *uint64
+	physical      bool
+	total, free   resources
+	commit        *uint64
+	commitReserve uint64
+}
+
+func (b *budget) requiredCommit(vm uint64) uint64 {
+	return saturatingAdd(ci.PendingCommitMiB(vm), b.commitReserve)
 }
 
 func (b *budget) shortfall(allocation Allocation, reserve resources) (resources, uint64) {
@@ -1052,7 +1058,7 @@ func (b *budget) shortfall(allocation Allocation, reserve resources) (resources,
 	}
 	var commit uint64
 	if b.commit != nil {
-		commit = saturatingSub(allocation.VMMemoryMiB, *b.commit)
+		commit = saturatingSub(b.requiredCommit(allocation.VMMemoryMiB), *b.commit)
 	}
 	return physical, commit
 }
@@ -1291,7 +1297,7 @@ func (s *claimScan) choices(r *store.Reader, runner *ClaimRunner) ([]claimChoice
 				choice.budget = &ClaimBudget{MemoryReserveMiB: runner.Limits.MemoryReserveMiB(runner.Machine.TotalMemoryMiB),
 					RemainingCPUs: remaining.cpus, RemainingMemoryMiB: remaining.memory}
 				if b.commit != nil {
-					choice.budget.RemainingCommitMiB = ptr(saturatingSub(*b.commit, est.allocation.VMMemoryMiB))
+					choice.budget.RemainingCommitMiB = ptr(saturatingSub(*b.commit, b.requiredCommit(est.allocation.VMMemoryMiB)))
 				}
 			}
 			choices = append(choices, choice)
@@ -1563,7 +1569,7 @@ func RecordReportResults(w *store.Writer, a *Attempt, points []string, failedTes
 // cancellation that was requested wins over the reported conclusion.
 func Finish(w *store.Writer, id, lease, conclusion string, details *string, info ci.ResultInfo, now string) (*Attempt, error) {
 	r := &w.Reader
-	if !slices.Contains(Conclusions, conclusion) && conclusion != "deferred" {
+	if !slices.Contains(Conclusions, conclusion) && conclusion != "deferred" && conclusion != ci.CommitDeferred {
 		return nil, errInvalid("conclusion must be one of %s.", strings.Join(Conclusions, ", "))
 	}
 	if info.ImageDigest != nil && !ci.ValidDigest(*info.ImageDigest) {
@@ -1583,6 +1589,9 @@ func Finish(w *store.Writer, id, lease, conclusion string, details *string, info
 		a.Status = "queued"
 		a.LeaseHash, a.LeaseExpiresAt, a.Runner, a.RunnerClaim, a.StartedAt = nil, nil, nil, nil, nil
 		return &a, putAttempt(w, old, &a)
+	}
+	if conclusion == ci.CommitDeferred && (a.Allocation == nil || info.ReusedFrom != nil || len(a.Artifacts) != 0) {
+		return nil, errInvalid("Only a pending execution can defer for commit memory.")
 	}
 	if key := info.CacheKey; key != nil && (len(*key) != 64 || !allHex(*key) || a.Job.Cache == nil) {
 		return nil, errInvalid("cache_key must be a SHA-256 key of a job with a cache.")
@@ -1623,6 +1632,7 @@ func Finish(w *store.Writer, id, lease, conclusion string, details *string, info
 		}
 		return &a, putAttempt(w, nil, rerun)
 	}
+	var next *Attempt
 	if a.CancelRequested {
 		why := "Cancelled."
 		if a.Details != nil {
@@ -1632,11 +1642,22 @@ func Finish(w *store.Writer, id, lease, conclusion string, details *string, info
 			why += fmt.Sprintf(" (the runner reported %s: %s)", conclusion, *details)
 		}
 		conclude(&a, "cancelled", &why, now)
+	} else if conclusion == ci.CommitDeferred {
+		// Keep the original log on its own attempt. Re-admit the replacement
+		// against a fresh report without spending a failure or interruption retry.
+		conclude(&a, "cancelled", details, now)
+		if !a.Superseded {
+			next, err = requeued(w, old, now)
+			if err != nil {
+				return nil, err
+			}
+			next.AfterInterrupt, next.WaitForRunner = old.AfterInterrupt, old.WaitForRunner
+			next.RetryDecision = old.RetryDecision
+		}
 	} else {
 		conclude(&a, conclusion, details, now)
 		a.ReusedFrom = info.ReusedFrom
 	}
-	var next *Attempt
 	if a.Failed() {
 		if next, err = prepareAutoRetry(w, &a, retryNormal, now); err != nil {
 			return nil, err

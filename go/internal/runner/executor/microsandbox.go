@@ -59,6 +59,8 @@ type Options struct {
 
 // Microsandbox runs each job in a microVM of its own.
 type Microsandbox struct {
+	boot         chan struct{}
+	sample       func(func() []string) *ci.Machine
 	home         string
 	runtime      *vm.Runtime
 	runtimeError error
@@ -93,6 +95,7 @@ var _ Executor = (*Microsandbox)(nil)
 // NewMicrosandbox is the executor of o.
 func NewMicrosandbox(o Options) *Microsandbox {
 	m := &Microsandbox{
+		boot: make(chan struct{}, 1), sample: host.SampleMachine,
 		home: o.Home, runtime: o.Runtime, runtimeError: o.RuntimeError, snapshots: o.Snapshots,
 		runner: o.Runner, git: o.Git, gitEnv: o.GitEnv, images: o.Images, log: o.Log, now: o.Now,
 	}
@@ -332,9 +335,9 @@ func (m *Microsandbox) problem(ctx context.Context) string {
 // Machine is the machine's capacity, with the attempts whose microVMs it
 // already includes where the host reports commit memory.
 func (m *Microsandbox) Machine() *ci.Machine {
-	return host.SampleMachine(func() []string {
-		m.started.Lock()
-		defer m.started.Unlock()
+	m.started.Lock()
+	defer m.started.Unlock()
+	return m.sample(func() []string {
 		return slices.Sorted(maps.Keys(m.started.ids))
 	})
 }

@@ -8,6 +8,10 @@ import (
 	"guildbotics/go/internal/base"
 )
 
+// CommitDeferred returns a claimed execution before any job command ran.
+// It is a finish request, never a stored conclusion.
+const CommitDeferred = "commit_deferred"
+
 // Reuse is a successful execution the runner may reuse after checking its
 // image.
 type Reuse struct {

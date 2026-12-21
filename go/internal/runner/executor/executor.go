@@ -60,6 +60,8 @@ const (
 	Cancelled
 	// StartupFailure is the commands never started; Reason tells why.
 	StartupFailure
+	// CommitDeferred returns work before the commands start.
+	CommitDeferred
 )
 
 // Outcome is how a job ended.

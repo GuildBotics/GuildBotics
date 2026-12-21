@@ -346,7 +346,7 @@ func TestWindowsCommitAdmissionReservesTheFullVMUntilItStarts(t *testing.T) {
 	ciStore(t, func(w *store.Writer) error {
 		requireTest(t, w)
 		limits := ciLimits()
-		limits.MaxJobs, limits.MaxMemoryMiB, limits.MemoryReservePercent = 2, 8192, 0
+		limits.MaxJobs, limits.MaxMemoryMiB, limits.MemoryReservePercent = 2, 8192, 10
 		claimAt := func(now string, commit, available uint64, started ...string) (*Claimed, *ResourceWait) {
 			t.Helper()
 			machine := &ci.Machine{LogicalCPUs: 16, TotalMemoryMiB: 32768, AvailableMemoryMiB: available,
@@ -361,34 +361,64 @@ func TestWindowsCommitAdmissionReservesTheFullVMUntilItStarts(t *testing.T) {
 			return must[*Attempt](t)(GetAttempt(&w.Reader, id)).RunnerDeferrals["windows"]
 		}
 		registerClaimed(t, w, reg("sha", "main", "first", "second"))
-		unclaimed, wait := claimAt(ciT0, 8191, 24576)
+		unclaimed, wait := claimAt(ciT0, 11596, 24576)
 		if unclaimed != nil || wait == nil || wait.CPUShortfall != 0 || wait.MemoryShortfallMiB != 0 || wait.CommitShortfallMiB != 1 {
-			t.Fatalf("%v %+v", unclaimed, wait)
+			return fmt.Errorf("%v %+v", unclaimed, wait)
 		}
-		first, _ := claimAt(ciT2, 12288, 24576)
-		if unclaimed, wait = claimAt(ciT2, 12288, 24576); unclaimed != nil || wait.CommitShortfallMiB != 4096 {
-			t.Fatalf("%v %+v", unclaimed, wait)
+		// The host keeps 3277 MiB once and each pending VM needs 8192 + 128 MiB.
+		first, _ := claimAt(ciT0, 16989, 24576)
+		if first == nil {
+			return fmt.Errorf("first claim refused")
 		}
-		_, same := claimAt(Later(ciT2, 2), 12288, 24000)
+		if c, reason := claimAt(ciT0, 16989, 22320); c != nil || reason == nil || reason.MemoryShortfallMiB != 0 || reason.CommitShortfallMiB != 2928 {
+			return fmt.Errorf("second claimed=%v wait=%+v", c != nil, reason)
+		}
+		if unclaimed, wait = claimAt(ciT2, 15821, 24576); unclaimed != nil || wait.CommitShortfallMiB != 4096 {
+			return fmt.Errorf("%v %+v", unclaimed, wait)
+		}
+		_, same := claimAt(Later(ciT2, 2), 15821, 24000)
 		deferral := deferralOf(same.AttemptID)
 		if deferral.At != ciT2 || deferral.Machine.AvailableMemoryMiB != 24576 || same.CommitShortfallMiB != 4096 {
 			t.Errorf("deferral %+v, wait %+v", deferral, same)
 		}
-		_, early := claimAt(Later(ciT2, 59), 13312, 23500)
+		_, early := claimAt(Later(ciT2, 59), 16845, 23500)
 		if early.CommitShortfallMiB != 3072 || !sameJSON(deferralOf(early.AttemptID), deferral) {
 			t.Errorf("early %+v", early)
 		}
 		updatedAt := Later(ciT2, 60)
-		if _, changed := claimAt(updatedAt, 13312, 23500); changed.CommitShortfallMiB != 3072 {
+		if _, changed := claimAt(updatedAt, 16845, 23500); changed.CommitShortfallMiB != 3072 {
 			t.Errorf("changed %+v", changed)
 		}
-		second, _ := claimAt(Later(ciT2, 62), 8192, 24576, first.Attempt.ID)
+		second, _ := claimAt(Later(ciT2, 62), 11597, 24576, first.Attempt.ID)
 		if second == nil || second.Attempt.Job.Name == first.Attempt.Job.Name {
-			t.Fatalf("second %v", second)
+			return fmt.Errorf("second %v", second)
 		}
 		deferral = second.Attempt.RunnerDeferrals["windows"]
 		if deferral.At != updatedAt || deferral.CommitShortfallMiB != 3072 || deferral.Machine.AvailableMemoryMiB != 23500 {
 			t.Errorf("second's deferral %+v", deferral)
+		}
+		return nil
+	})
+}
+
+func TestCommitReleasedWhenAttemptEnds(t *testing.T) {
+	t.Parallel()
+	ciStore(t, func(w *store.Writer) error {
+		requireTest(t, w)
+		registerClaimed(t, w, reg("sha", "main", "first", "second"))
+		runner := claimRunner("windows", 8192)
+		runner.Limits.MaxJobs = 2
+		runner.Limits.MemoryReservePercent = 0
+		runner.MemberUsage = ci.Usage{Slots: 1, MemoryMiB: 512}
+		runner.Machine.Commit = &ci.CommitMemory{AvailableMiB: 8831, StartedAttempts: []string{}}
+		if c, wait, err := claimFor(w, runner, 300, ciT0); err != nil || c != nil || wait == nil || wait.CommitShortfallMiB != 1 {
+			return fmt.Errorf("member reservation: %+v %v", wait, err)
+		}
+		runner.Machine.Commit.AvailableMiB++
+		first := claimedJob(t, w, runner)
+		must[*Attempt](t)(finish(w, first, "success", ci.ResultInfo{}, ciT0))
+		if second, _, err := claimFor(w, runner, 300, ciT2); err != nil || second == nil {
+			return fmt.Errorf("reservation retained: %v", err)
 		}
 		return nil
 	})
@@ -634,6 +664,81 @@ func TestWindowsQueueSeparatesNetworkPoliciesForTheSameImage(t *testing.T) {
 			if got == nil || got.Attempt.Network != runner.Images[0].PublicNetwork || got.Attempt.SHA != name {
 				return fmt.Errorf("%s runner claimed %+v", name, got)
 			}
+		}
+		return nil
+	})
+}
+
+func TestCommitDeferralReturnsBranchCheckToQueue(t *testing.T) {
+	t.Parallel()
+	ciStore(t, func(w *store.Writer) error {
+		requireTest(t, w)
+		registerClaimed(t, w, reg("sha", "feature", "test"))
+		runner := claimRunner("one", 8192)
+		runner.Machine.Commit = &ci.CommitMemory{AvailableMiB: 12000, StartedAttempts: []string{}}
+		first := claimedJob(t, w, runner)
+		stopped, err := finish(w, first, "commit_deferred", ci.ResultInfo{}, ciT0)
+		if err != nil {
+			return err
+		}
+		if stopped.Conclusion == nil || *stopped.Conclusion != "cancelled" {
+			return fmt.Errorf("unexpected conclusion: %v", stopped.Conclusion)
+		}
+		runner.Machine.Commit.AvailableMiB = 8192
+		if c, wait, err := claimFor(w, runner, 60, ciT0); err != nil || c != nil || wait == nil || wait.CommitShortfallMiB == 0 {
+			return fmt.Errorf("expected commit wait: %+v %v", wait, err)
+		}
+		other, _, err := claimFor(w, claimRunner("two", 8192), 60, ciT0)
+		if err != nil || other == nil {
+			return fmt.Errorf("no alternate claim: %v", err)
+		}
+		a := other.Attempt
+		if a.Seq != first.Attempt.Seq || a.ID == first.Attempt.ID || a.AutoRetry != nil || a.CacheScope != first.Attempt.CacheScope || a.Allocation == nil {
+			return fmt.Errorf("lost queue position or allocation: %s", a.ID)
+		}
+		_, err = finish(w, other, "success", ci.ResultInfo{}, ciT0)
+		return err
+	})
+}
+
+func TestCommitDeferralPreservesProtectedRetry(t *testing.T) {
+	t.Parallel()
+	ciStore(t, func(w *store.Writer) error {
+		requireTest(t, w)
+		registerClaimed(t, w, reg("sha", "main", "test"))
+		failed := claimRunner("failed", 8192)
+		other := claimRunner("other", 8192)
+		first := claimedJob(t, w, failed)
+		if _, err := finish(w, first, "startup_failure", ci.ResultInfo{}, ciT0); err != nil {
+			return err
+		}
+		retry := claimedJob(t, w, other)
+		if _, err := finish(w, retry, ci.CommitDeferred, ci.ResultInfo{}, ciT0); err != nil {
+			return err
+		}
+		if c, _, err := claimFor(w, failed, 60, ciT0); err != nil || c != nil {
+			return fmt.Errorf("lost preference: %v", err)
+		}
+		claimedJob(t, w, other)
+		if _, err := InterruptRunning(w, nil, "stopped", ciT0); err != nil {
+			return err
+		}
+		resumed := claimedJob(t, w, other)
+		if _, err := finish(w, resumed, ci.CommitDeferred, ci.ResultInfo{}, ciT0); err != nil {
+			return err
+		}
+		next := claimedJob(t, w, other)
+		if !next.Attempt.AfterInterrupt || next.Attempt.AutoRetry == nil || next.Attempt.AutoRetry.Number != 1 {
+			return fmt.Errorf("changed retry budget")
+		}
+		if _, err := Cancel(w, next.Attempt.ID, "owner", ciT0); err != nil {
+			return err
+		}
+		if _, err := finish(w, next, ci.CommitDeferred, ci.ResultInfo{}, ciT0); err != nil {
+			return err
+		}
+		if c, _, err := claimFor(w, other, 60, ciT0); err != nil || c != nil {
+			return fmt.Errorf("cancelled work returned: %v", err)
 		}
 		return nil
 	})
