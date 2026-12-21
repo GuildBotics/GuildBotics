@@ -1775,7 +1775,7 @@ it("finds late body matches, filters pinned notes and confirms sharing only afte
     warnings: { missing: 2, permission: 1 },
     notes: [
       note,
-      { ...note, archived: true, restore_conflict: true, body: "Archived text" },
+      { ...note, archived: true, restore_conflict: true, revision: "v3", body: "Archived text" },
       {
         ...note,
         id: "m",

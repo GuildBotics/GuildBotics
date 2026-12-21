@@ -1,4 +1,4 @@
-import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, rmdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { expect, type Locator, type Page } from "@playwright/test";
@@ -489,6 +489,16 @@ test("organizes stored notes and returns through the activity log", async ({ pag
   await button("Archive").click();
   await expect(title).toHaveCount(0);
   await button("Archived").click();
+  await expect(button("Restore")).toBeVisible();
+  const destination = join(root, "team", "release");
+  mkdirSync(destination);
+  await page.reload();
+  await expect(title).toBeVisible();
+  await expect(page.getByText(/Cannot restore this note/)).toBeVisible();
+  await expect(button("Restore")).toHaveCount(0);
+  await captureDiagnostics(page, "conflict");
+  rmdirSync(destination);
+  await page.reload();
   await button("Restore").click();
   await captureDiagnostics(page, "restore");
   await button("Restore").click();
