@@ -205,12 +205,20 @@ test("sends a troubleshooting question through the real backend and reports the 
   expect(readFileSync(ctx.cliStubLog, "utf-8")).toBe("");
 });
 
+async function expectSelectionBackground(page: Page, row: Locator, selected: boolean) {
+  await page.mouse.move(0, 0);
+  const background = expect(row);
+  if (selected) await background.not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  else await background.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+}
+
 async function checkHistorySelection(page: Page, row: Locator, detail: Locator) {
   const select = row.getByRole("button");
   const reset = page.locator(".diagnostics-list:visible").getByRole("button").first();
   for (const position of ["center", "right", "icon", "title", "keyboard"]) {
     await expect(select).toHaveAttribute("aria-pressed", "false");
     await expect(detail).toBeHidden();
+    await expectSelectionBackground(page, row, false);
     if (position === "keyboard") await select.press("Enter");
     else if (position === "title") await select.click();
     else {
@@ -225,6 +233,7 @@ async function checkHistorySelection(page: Page, row: Locator, detail: Locator) 
     }
     await expect(select, position).toHaveAttribute("aria-pressed", "true");
     await expect(detail).toBeVisible();
+    await expectSelectionBackground(page, row, true);
     await reset.click();
   }
 }
@@ -584,6 +593,12 @@ test("checks empty, populated and unreadable note lists", async ({ page }) => {
   await page.goto("/notes?q=affected");
   await expect(page.locator(".note-row")).toHaveCount(18);
   await captureDiagnostics(page, "many-notes");
+  const notes = page.locator(".note-row");
+  await expectSelectionBackground(page, notes.first(), true);
+  await notes.nth(1).click();
+  await expect(notes.nth(1)).toHaveAttribute("aria-pressed", "true");
+  await expectSelectionBackground(page, notes.first(), false);
+  await expectSelectionBackground(page, notes.nth(1), true);
   writeFileSync(join(team, "example-1", "meta.yml"), "[");
   await page.reload();
   await expect(page.getByText(/1 note excluded/)).toBeVisible();

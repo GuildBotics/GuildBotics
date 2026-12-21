@@ -2657,6 +2657,7 @@ pre {
     background-color: var(--color-bg-hover);
   }
 
+  .list-row.diagnostics-item[aria-pressed="true"],
   .list-row.diagnostics-item:has(.diagnostics-select[aria-pressed="true"]) {
     background-color: var(--color-brand-bg-subtle);
   }
