@@ -27,6 +27,7 @@ type switchPolicy struct {
 // The runner holds its lock throughout startup. Inventory and diagnostics
 // must never create networks, edit registrations or enable extensions.
 type windowsSystem interface {
+	attemptSystem
 	authorized(home, language string) error
 	networks(id string) ([]hcn.HostComputeNetwork, error)
 	survey(ctx context.Context, home string) (networkSurvey, error)
