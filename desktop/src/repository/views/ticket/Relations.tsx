@@ -1,12 +1,14 @@
 import { ActionIcon, Anchor, Button, Card, Group, Stack, Text, TextInput } from "@mantine/core";
+import { useDebouncedValue } from "@mantine/hooks";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Plus, X } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { isApiError } from "../../../api/client";
 import * as api from "../../api/endpoints";
 import type { Ticket, TicketRef } from "../../api/types";
-import { ErrorMessage, Refusal, StateBadge } from "../../components/common";
+import { ErrorMessage, Loading, Refusal, StateBadge } from "../../components/common";
 import { type Translate, useT } from "../../i18n";
+import { useCards, useTicket } from "../../query/hooks";
 import { keys } from "../../query/keys";
 import { href, routeOfUrl } from "../../router/routes";
 import { Header } from "../../../ui/Header";
@@ -169,24 +171,19 @@ function RelationList({
   error: ReactNode;
 }) {
   const t = useT();
-  const [adding, setAdding] = useState<string | null>(null);
-  const [invalid, setInvalid] = useState(false);
-  const close = () => {
-    setAdding(null);
-    setInvalid(false);
-  };
+  const [adding, setAdding] = useState(false);
   return (
     <Stack gap={4} role="group" aria-label={label}>
       <Group gap={6} justify="space-between" wrap="nowrap">
         <Text size="sm" fw={500}>
           {label}
         </Text>
-        {onAdd && adding === null && (
+        {onAdd && !adding && (
           <ActionIcon
             color="neutral"
             size="sm"
             aria-label={t("ticket.addRelation", { relation: label })}
-            onClick={() => setAdding("")}
+            onClick={() => setAdding(true)}
           >
             <Plus size={14} />
           </ActionIcon>
@@ -197,26 +194,14 @@ function RelationList({
           {note}
         </Text>
       )}
-      {refs.length === 0 && adding === null && (
+      {refs.length === 0 && !adding && (
         <Text size="sm" c="dimmed">
           {t("ticket.noRelation")}
         </Text>
       )}
       {refs.map((r) => (
         <Group key={r.url} gap="xxs" wrap="nowrap">
-          <Anchor
-            component={TicketLink}
-            repo={r.repository}
-            ticketKey={r.key}
-            size="sm"
-            truncate
-            flex={1}
-            miw={0}
-            title={`${labelOf(r, ticket)} ${r.title}`}
-          >
-            {labelOf(r, ticket)} {r.title}
-          </Anchor>
-          <StateBadge>{t(r.state === "open" ? "ticket.open" : "ticket.closed")}</StateBadge>
+          <RelationLink r={r} ticket={ticket} />
           <ActionIcon
             color="neutral"
             size="sm"
@@ -228,36 +213,151 @@ function RelationList({
           </ActionIcon>
         </Group>
       ))}
-      {adding !== null && onAdd && (
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            const named = ticketNamed(adding, ticket);
-            setInvalid(!named);
-            if (named) void onAdd(named).then(close, () => undefined);
-          }}
-        >
-          <Stack gap={6}>
-            <TextInput
-              aria-label={t("ticket.relationInput", { relation: label })}
-              value={adding}
-              onChange={(e) => setAdding(e.currentTarget.value)}
-              placeholder={t("ticket.relationPlaceholder")}
-              autoFocus
-            />
-            {invalid && <Refusal>{t("ticket.relationInvalid")}</Refusal>}
-            <Group gap={6} justify="flex-end">
-              <Button size="xs" variant="default" onClick={close}>
-                {t("common.cancel")}
-              </Button>
-              <Button variant="filled" size="xs" type="submit" disabled={pending}>
-                {t("ticket.addRelationSubmit")}
-              </Button>
-            </Group>
-          </Stack>
-        </form>
+      {adding && onAdd && (
+        <RelationEditor
+          ticket={ticket}
+          label={label}
+          pending={pending}
+          onAdd={onAdd}
+          close={() => setAdding(false)}
+        />
       )}
       {error}
+    </Stack>
+  );
+}
+
+function RelationLink({ r, ticket }: { r: TicketRef; ticket: Ticket }) {
+  const t = useT();
+  return (
+    <>
+      <Anchor
+        component={TicketLink}
+        repo={r.repository}
+        ticketKey={r.key}
+        size="sm"
+        truncate
+        flex={1}
+        miw={0}
+        title={`${labelOf(r, ticket)} ${r.title}`}
+      >
+        {labelOf(r, ticket)} {r.title}
+      </Anchor>
+      <StateBadge>{t(r.state === "open" ? "ticket.open" : "ticket.closed")}</StateBadge>
+    </>
+  );
+}
+
+function RelationEditor({
+  ticket,
+  label,
+  pending,
+  onAdd,
+  close,
+}: {
+  ticket: Ticket;
+  label: string;
+  pending: boolean;
+  onAdd: (named: Named) => Promise<unknown>;
+  close: () => void;
+}) {
+  const t = useT();
+  const [input, setInput] = useState("");
+  const [choice, setChoice] = useState<TicketRef | null>(null);
+  const [settled] = useDebouncedValue(input, 250);
+  const text = input.trim();
+  const named = ticketNamed(text, ticket);
+  const searching = !!text && !named && !choice;
+  const cards = useCards(ticket.repository.split("/")[0] as string, "all", searching);
+  const direct = useTicket(
+    named?.repo ?? "",
+    named?.key ?? "",
+    !!named && input === settled && !choice,
+  );
+  const lookup = named ? direct : cards;
+  const busy =
+    !choice && !!text && ((named && input !== settled) || lookup.isFetching || lookup.isPending);
+  const target = choice ?? (named && !busy && direct.isSuccess ? direct.data : null);
+  const matches = searching
+    ? cards.data?.items.filter(
+        (c) => c.url !== ticket.url && c.title.toLowerCase().includes(text.toLowerCase()),
+      )
+    : undefined;
+
+  return (
+    <Stack gap={6}>
+      <TextInput
+        aria-label={t("ticket.relationInput", { relation: label })}
+        value={input}
+        disabled={pending}
+        onChange={(e) => {
+          setChoice(null);
+          setInput(e.currentTarget.value);
+        }}
+        placeholder={t("ticket.relationPlaceholder")}
+        autoFocus
+      />
+      {target ? (
+        <Group gap="xxs" wrap="nowrap">
+          <RelationLink r={target} ticket={ticket} />
+        </Group>
+      ) : busy ? (
+        <Loading />
+      ) : text && lookup.isError ? (
+        named && isApiError(lookup.error, undefined, 404) ? (
+          <Refusal>{t("ticket.relationMissing")}</Refusal>
+        ) : (
+          <ErrorMessage error={lookup.error} retry={() => void lookup.refetch()} />
+        )
+      ) : (
+        matches &&
+        (matches.length ? (
+          <Stack gap={4} mah={200} style={{ overflowY: "auto" }}>
+            {matches.map((c) => (
+              <Button
+                key={c.url}
+                style={{ flexShrink: 0 }}
+                styles={{ section: { flexShrink: 0 } }}
+                variant="default"
+                size="xs"
+                justify="space-between"
+                title={c.title}
+                rightSection={
+                  <StateBadge>{t(c.state === "open" ? "ticket.open" : "ticket.closed")}</StateBadge>
+                }
+                onClick={() => setChoice(c)}
+              >
+                <Text span size="sm" truncate>
+                  {labelOf(c, ticket)} {c.title}
+                </Text>
+              </Button>
+            ))}
+          </Stack>
+        ) : (
+          <Text size="sm" c="dimmed">
+            {t("pull.noTicketChoices")}
+          </Text>
+        ))
+      )}
+      <Group gap={6} justify="flex-end">
+        <Button size="xs" variant="default" disabled={pending} onClick={close}>
+          {t("common.cancel")}
+        </Button>
+        <Button
+          variant="filled"
+          size="xs"
+          disabled={!target || pending}
+          onClick={() => {
+            if (target)
+              void onAdd({ repo: target.repository, key: target.key, url: target.url }).then(
+                close,
+                () => undefined,
+              );
+          }}
+        >
+          {t("ticket.addRelationSubmit")}
+        </Button>
+      </Group>
     </Stack>
   );
 }

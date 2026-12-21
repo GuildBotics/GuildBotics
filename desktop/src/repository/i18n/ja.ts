@@ -241,8 +241,8 @@ export const ja: Record<MessageKey, string> = {
   "ticket.addRelationSubmit": "追加",
   "ticket.removeRelation": "{{relation}}から {{ticket}} を外す",
   "ticket.relationInput": "{{relation}}に追加するチケット",
-  "ticket.relationPlaceholder": "#12、リポジトリ#12、または URL",
-  "ticket.relationInvalid": "チケットは #12、リポジトリ#12、または URL で指定してください。",
+  "ticket.relationPlaceholder": "タイトル、#12、リポジトリ#12、URL",
+  "ticket.relationMissing": "指定したチケットが見つかりません。",
   "ticket.childrenOpen": "子チケットがすべてクローズされるまで、完了としてクローズできません。",
   "ticket.blocked": "依存先がすべてクローズされるまで、作業中に移動できません。",
 

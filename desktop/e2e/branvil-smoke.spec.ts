@@ -159,3 +159,30 @@ test("defines labels with the ticket and keeps both selections after reload", as
   await expect(first).toBeChecked();
   await expect(second).toBeChecked();
 });
+
+test("adds a blocker by title and keeps it after reload", async ({ page }) => {
+  await openTaskFlow(page);
+  const api = page.request;
+  const { csrf } = await (await api.get("/api/v1/session")).json();
+  const create = async (title: string) => {
+    const response = await api.post("/api/v1/repos/acme%2Fdemo/tickets", {
+      headers: { "X-GuildBotics-CSRF": csrf },
+      data: { title, body: "", labels: [], lane: "new" },
+    });
+    expect(response.status()).toBe(201);
+    return response.json();
+  };
+  const blocker = await create("検索欄を作る");
+  const ticket = await create("候補を表示する");
+  await page.goto(new URL(ticket.url).pathname);
+  const group = page.getByRole("group", { name: /^(Blocked by|依存先)$/ });
+  await group.getByRole("button", { name: /Add to Blocked by|依存先を追加/ }).click();
+  await group.getByRole("textbox").fill("検索欄");
+  await group.getByRole("button", { name: /検索欄を作る/ }).click();
+  const link = group.getByRole("link", { name: /検索欄を作る/ });
+  await expect(link).toHaveAttribute("href", new URL(blocker.url).pathname);
+  await group.getByRole("button", { name: /^(Add|追加)$/ }).click();
+  await expect(group.getByRole("textbox")).toBeHidden();
+  await page.reload();
+  await expect(link).toBeVisible();
+});
