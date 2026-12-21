@@ -98,6 +98,8 @@ en:
   memory_kind: "Memory kind must be note or policy."
   memory_metadata: "Memory metadata is invalid."
   memory_missing: "Memory document not found."
+  memory_stale: "The note changed. Reload and review it."
+  memory_restore_exists: "A note with this ID already exists at the destination."
   memory_policy_approval: "Policy memory changes require --policy-approved."
   memory_policy_autonomous: "Policy memory cannot be changed during autonomous workflow runs."
   memory_promote_policy: "Policy memory cannot be promoted."

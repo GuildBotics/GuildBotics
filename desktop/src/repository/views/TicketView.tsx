@@ -1,3 +1,4 @@
+import { RelatedNotes } from "../../RelatedNotes";
 import { TicketLabels } from "./ticket/TicketLabels";
 import { PullStateBadge } from "./pull/PullStateBadge";
 import { useNavigate } from "react-router";
@@ -187,6 +188,7 @@ export function TicketView({
         }
         meta={
           <>
+            <RelatedNotes url={tk.url} />
             {tk.repair && <StateBadge tone="warning">{t("ticket.repair")}</StateBadge>}
             <StateBadge>{t(tk.state === "open" ? "ticket.open" : "ticket.closed")}</StateBadge>
             {tk.state_reason && (

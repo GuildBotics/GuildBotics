@@ -4429,3 +4429,14 @@ pre {
   display: block;
   height: 100%;
 }
+
+.notes-grid .list-row.note-row {
+  block-size: auto;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto;
+  padding: var(--mantine-spacing-sm);
+  gap: var(--mantine-spacing-xxs);
+}
+.notes-grid .diagnostics-detail {
+  overflow-wrap: anywhere;
+}

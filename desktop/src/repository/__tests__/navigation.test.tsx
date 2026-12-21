@@ -159,7 +159,7 @@ describe("workspace navigation", () => {
     },
   );
 
-  it("links to the task flow, timeline, repositories, and settings", async () => {
+  it("links to the task flow, timeline, repositories, notes, and settings", async () => {
     setup();
     renderApp("/workspaces/acme/task-flow");
     const nav = await screen.findByRole("navigation", { name: "Main" });
@@ -176,6 +176,10 @@ describe("workspace navigation", () => {
       "href",
       "/workspaces/acme/pulls",
     );
+    expect(within(nav).getByRole("link", { name: "Notes" })).toHaveAttribute(
+      "href",
+      "/workspaces/acme/notes",
+    );
     expect(
       within(nav)
         .getAllByRole("link")
@@ -186,6 +190,7 @@ describe("workspace navigation", () => {
       "Ticket management",
       "Timeline",
       "Repositories",
+      "Notes",
       "Automation",
       "Logs",
       "Settings",

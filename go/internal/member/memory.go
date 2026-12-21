@@ -364,24 +364,9 @@ func (m Memory) Move(id, scope string, promote, approved bool) (map[string]any, 
 			action, doc.scope, fields = "promote", "team", []string{"scope"}
 			target, conflict = filepath.Join(m.folder("team"), doc.id), "cli.member.memory_team_exists"
 		}
-		if err := w.Check(target); err != nil {
+		if err := moveDocument(w, &doc, target, conflict); err != nil {
 			return err
 		}
-		if err := w.Check(doc.path); err != nil {
-			return err
-		}
-		if _, err := os.Lstat(target); err == nil {
-			return Refusal(conflict)
-		} else if !errors.Is(err, fs.ErrNotExist) {
-			return err
-		}
-		if err := os.MkdirAll(filepath.Dir(target), 0755); err != nil {
-			return err
-		}
-		if err := os.Rename(doc.path, target); err != nil {
-			return err
-		}
-		doc.path = target
 		if promote {
 			return m.touch(w, doc.id)
 		}
@@ -598,4 +583,26 @@ func (m Memory) Context() (map[string]any, error) {
 		}
 	}
 	return map[string]any{"digest": digest, "pinned": pinned}, nil
+}
+
+func moveDocument(w *base.Writer, doc *document, target, conflict string) error {
+	if err := w.Check(target); err != nil {
+		return err
+	}
+	if err := w.Check(doc.path); err != nil {
+		return err
+	}
+	if _, err := os.Lstat(target); err == nil {
+		return Refusal(conflict)
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(target), 0755); err != nil {
+		return err
+	}
+	if err := os.Rename(doc.path, target); err != nil {
+		return err
+	}
+	doc.path = target
+	return nil
 }

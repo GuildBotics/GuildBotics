@@ -36,6 +36,8 @@ func TestTheMainPageAnswersItsOwnPaths(t *testing.T) {
 		"/workspaces/acme/repos/demo/tickets/1",
 		"/workspaces/acme/repos/demo/pulls/2",
 		"/workspaces/acme/commands",
+		"/notes",
+		"/workspaces/acme/notes",
 		"/enter",
 	} {
 		response := f.Do(t, f.Request(t, "GET", path, nil))

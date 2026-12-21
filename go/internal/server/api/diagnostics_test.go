@@ -395,3 +395,81 @@ func TestTeamFailureKeepsSecurityHeadersAndJSONAcrossPreflights(t *testing.T) {
 		}
 	}
 }
+
+func TestOwnerNotes(t *testing.T) {
+	f := newSetupFixture(t, servertest.Options{})
+	root := filepath.Join(f.Workspace(), ".guildbotics", "state", "documents")
+	body := strings.Repeat("あ", 810) + "end"
+	seed := func(dir string) {
+		replaceFixtureFile(t, filepath.Join(root, dir, "meta.yml"), "title: Release\ncreated_by: alex\nsource: [{url: /tickets/42}]\npinned: false\n")
+		replaceFixtureFile(t, filepath.Join(root, dir, "body.md"), body)
+	}
+	seed("personal/alex/doc")
+	for _, method := range []string{"GET", "POST"} {
+		r := f.Do(t, f.Request(t, method, "/-/guildbotics/api/notes", nil))
+		if r.Status != 401 {
+			t.Fatalf("unauthorized %s: %d", method, r.Status)
+		}
+	}
+	read := func() map[string]any {
+		rows := diagnosticRows(t, f.result(t, "GET", "/notes", nil, 200)["notes"])
+		if len(rows) != 1 {
+			t.Fatal(rows)
+		}
+		row := diagnosticFields(t, rows[0])
+		meta := diagnosticFields(t, row["meta"])
+		if row["body"] != body || row["id"] != "doc" || meta["created_by"] != "alex" || diagnosticFields(t, diagnosticRows(t, meta["source"])[0])["url"] != "/tickets/42" {
+			t.Fatal(row)
+		}
+		return row
+	}
+	change := func(n map[string]any, action string, status int) map[string]any {
+		return f.result(t, "POST", "/notes", map[string]any{"owner": n["owner"], "id": n["id"], "revision": n["revision"], "action": action}, status)
+	}
+	stale := func(n map[string]any, actions ...string) {
+		t.Helper()
+		for _, action := range actions {
+			got := change(n, action, 409)
+			if got["code"] != "note_conflict" || got["message"] != base.T("en", "cli.member.memory_stale") {
+				t.Fatalf("%s: %v", action, got)
+			}
+		}
+	}
+	first := read()
+	change(first, "archive", 200)
+	stale(first, "pin", "unpin", "archive", "promote")
+	if read()["archived"] != true {
+		t.Fatal("not archived")
+	}
+	personalArchive := read()
+	change(personalArchive, "restore", 200)
+	stale(personalArchive, "restore")
+	if n := read(); n["owner"] != "alex" || diagnosticFields(t, n["meta"])["pinned"] != false {
+		t.Fatal(n)
+	}
+	change(read(), "pin", 200)
+	stale(first, "promote")
+	personal := read()
+	change(personal, "promote", 200)
+	stale(personal, "unpin")
+	change(read(), "archive", 200)
+	archived := read()
+	seed("team/doc")
+	change(archived, "restore", 409)
+	if err := os.RemoveAll(filepath.Join(root, "team", "doc")); err != nil {
+		t.Fatal(err)
+	}
+	change(read(), "restore", 200)
+	if n := read(); n["owner"] != "" || n["archived"] != false || diagnosticFields(t, n["meta"])["pinned"] != true {
+		t.Fatal(n)
+	}
+	events := f.result(t, "GET", "/diagnostics/memory-events?person_id=owner&doc_id=doc", nil, 200)
+	if events["event_count"] != float64(6) {
+		t.Fatal(events)
+	}
+	change(read(), "unpin", 200)
+	replaceFixtureFile(t, filepath.Join(root, "team/doc/meta.yml"), "kind: policy\n")
+	change(diagnosticRow(t, f.result(t, "GET", "/notes", nil, 200)["notes"], "id", "doc"), "archive", 409)
+	replaceFixtureFile(t, filepath.Join(root, "team/doc/meta.yml"), "[")
+	f.request(t, "GET", "/notes", nil, 500)
+}
