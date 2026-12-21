@@ -249,7 +249,7 @@ func TestRegisteredRoutesAreFrozenEndpoints(t *testing.T) {
 	routes, _ := f.API.Routes()
 	for _, route := range routes {
 		// These endpoints were added after the golden was captured.
-		if route.Path == "/backup" || strings.HasPrefix(route.Path, "/machines") || strings.HasPrefix(route.Path, "/hub-status") || route.Path == "/ticket-timeline" ||
+		if route.Path == "/backup" || strings.HasPrefix(route.Path, "/machines") || strings.HasPrefix(route.Path, "/hub-status") || route.Path == "/ticket-timeline" || route.Path == "/notes" ||
 			route.Path == "/diagnostics/decisions" || route.Path == "/diagnostics/decisions/export" ||
 			route.Path == "/diagnostics/traces/{id}/files" || route.Path == "/diagnostics/traces/{id}/file" {
 			continue

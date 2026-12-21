@@ -1,3 +1,4 @@
+import { RelatedNotes } from "../../RelatedNotes";
 import { PullStateBadge } from "./pull/PullStateBadge";
 import { useNavigate } from "react-router";
 import { ActionIcon, Anchor, Button, Group, Menu, Stack, Text } from "@mantine/core";
@@ -141,6 +142,7 @@ export function PullView({
         }
         meta={
           <>
+            <RelatedNotes url={pr.url} />
             <PullStateBadge state={state} />
             {!isOpen && pr.review_states.length > 0 && <ReviewersCell pull={pr} />}
             {pr.draft && <StateBadge tone="warning">{t("pull.draft")}</StateBadge>}

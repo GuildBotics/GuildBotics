@@ -26,6 +26,7 @@ var mainPaths = []string{
 	"/commands",
 	"/service",
 	"/diagnostics",
+	"/notes",
 	"/enter",
 }
 

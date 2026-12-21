@@ -98,6 +98,8 @@ ja:
   memory_kind: "memory の kind は note または policy を指定してください。"
   memory_metadata: "memory のメタデータが不正です。"
   memory_missing: "memory の文書が見つかりません。"
+  memory_stale: "メモが更新されました。再読み込みして内容を確認してください。"
+  memory_restore_exists: "復元先に同じ ID のメモがあります。"
   memory_policy_approval: "policy memory の変更には --policy-approved が必要です。"
   memory_policy_autonomous: "自律 workflow の実行中は policy memory を変更できません。"
   memory_promote_policy: "policy memory は昇格できません。"

@@ -1,3 +1,4 @@
+import { Notes, MemorySourceReferences } from "./Notes";
 import i18n, { loadOwnerLanguage, setAppLanguage } from "./i18n";
 import { useHubStatus, HubStatusBand, HubUpdateNotice } from "./HubStatus";
 import { RunFiles } from "./commands/RunFiles";
@@ -53,6 +54,7 @@ import {
   CheckCircle2,
   Copy,
   BookMarked,
+  NotebookText,
   ListChecks,
   Users,
   Play,
@@ -138,7 +140,7 @@ import { RepositoryPage } from "./repository/App";
 import { RepositoryAlertBands } from "./repository/components/RepositoryAlertBands";
 import { AlertBand } from "./ui/AlertBand";
 import { WorkspaceSelect } from "./repository/components/Sidebar";
-import { href, parseRoute, routeOfUrl } from "./repository/router/routes";
+import { href, parseRoute } from "./repository/router/routes";
 import { useCurrentWorkspace } from "./repository/workspace";
 import { WorkspaceNavLink } from "./ui/workspaceLinks";
 import { ChangeStreamLost } from "./repository/query/events";
@@ -159,6 +161,7 @@ const WORKSPACE_PAGES = new Set([
   "/members",
   "/machines",
   "/timeline",
+  "/notes",
   "/service",
   "/commands",
   "/diagnostics",
@@ -233,6 +236,7 @@ export function App() {
     "/members": t("app.nav.members"),
     "/machines": t("app.nav.machines"),
     "/timeline": t("app.nav.timeline"),
+    "/notes": t("notes.title"),
     "/service": t("app.nav.service"),
     "/commands": t("app.nav.commands"),
     "/diagnostics": t("app.nav.diagnostics"),
@@ -406,6 +410,11 @@ export function App() {
                       icon={<BookMarked size={18} />}
                       label={repositoryT("nav.repositories")}
                     />
+                    <GuardedNavLink
+                      to={scope + "/notes"}
+                      icon={<NotebookText size={18} />}
+                      label={labels["/notes"]}
+                    />
                   </>
                 )}
                 <Heading order={5}>{t("app.groups.operations")}</Heading>
@@ -512,6 +521,7 @@ function desktopRoutes(configured: boolean, loading: boolean, scope: string, not
       />
       <Route path="machines" element={<MachineStatusPage workspace={workspaceFromPath(scope)} />} />
       <Route path="timeline" element={<TicketTimelinePage />} />
+      <Route path="notes" element={<Notes scope={scope} />} />
       <Route path="service" element={<ServicePage />} />
       <Route path="overview" element={<Navigate replace to={scope + "/service"} />} />
       <Route path="commands" element={<CommandsPage />} />
@@ -1546,12 +1556,21 @@ function MemoryEventsPanel({
           aria-label={t("diagnostics.memory.action")}
           data={[
             { value: MEMORY_FILTER_ALL, label: t("diagnostics.memory.allActions") },
-            ...["record", "recall", "get", "touch", "update", "archive", "promote"].map(
-              (action) => ({
-                value: action,
-                label: memoryActionLabel(t, action),
-              }),
-            ),
+            ...[
+              "record",
+              "recall",
+              "get",
+              "touch",
+              "update",
+              "archive",
+              "promote",
+              "pin",
+              "unpin",
+              "restore",
+            ].map((action) => ({
+              value: action,
+              label: memoryActionLabel(t, action),
+            })),
           ]}
           value={filters.action}
           onChange={changeAction}
@@ -1685,6 +1704,9 @@ function MemoryEventDetail({
           </Stack>
         }
       />
+      {event.doc_id && (
+        <Link to={"../notes?doc=" + encodeURIComponent(event.doc_id)}>{t("notes.current")}</Link>
+      )}
       {event.body_preview ? (
         <div className="memory-preview">
           <Heading order={5}>{t("diagnostics.memory.bodyPreview")}</Heading>
@@ -1715,61 +1737,6 @@ function MemoryEventDetail({
       ) : null}
     </Stack>
   );
-}
-
-function MemorySourceReferences({ source }: { source: unknown }) {
-  const { t } = useTranslation();
-  if (!Array.isArray(source)) return null;
-  const references = new Map<string, string>();
-  const uses = new Map<string, number>();
-  for (const entry of source) {
-    if (!entry || typeof entry !== "object") continue;
-    const { url, type } = entry as Record<string, unknown>;
-    if (typeof url !== "string" || !url.trim() || references.has(url)) continue;
-    const reference = memorySourceLabel(t, url, type);
-    const number = (uses.get(reference) ?? 0) + 1;
-    uses.set(reference, number);
-    references.set(
-      url,
-      number > 1 ? t("diagnostics.memory.repeatedSource", { reference, number }) : reference,
-    );
-  }
-  if (references.size === 0) return null;
-
-  const label = t("diagnostics.memory.fields.source");
-  return (
-    <Group gap="xxs" role="group" aria-label={label}>
-      <Text span c="dimmed" size="xs">
-        {label}
-      </Text>
-      {Array.from(references, ([url, reference]) => (
-        <ReferenceBadge key={url} url={url} reference={reference} />
-      ))}
-    </Group>
-  );
-}
-
-function memorySourceLabel(t: TFunction, url: string, type: unknown): string {
-  const route = routeOfUrl(url);
-  if (route?.name === "ticket") return `${route.repo} #${route.key}`;
-  if (route?.name === "pull") return `${route.repo} !${route.number}`;
-  if (type === "channel") return t("diagnostics.memory.sourceChannel");
-  if (type === "thread") return t("diagnostics.memory.sourceThread");
-
-  const pull = type === "pr" || type === "pull_request";
-  if (!pull && type !== "ticket" && type !== "issue") {
-    return t("diagnostics.memory.fields.source");
-  }
-
-  const kind = t(pull ? "diagnostics.executions.pullRequest" : "diagnostics.executions.ticket");
-  // URLs may include comment fragments or query parameters. Keep the full
-  // destination in the link and show only the repository and item path.
-  try {
-    const target = new URL(url);
-    return target.host ? `${kind} ${target.host}${target.pathname}` : kind;
-  } catch {
-    return kind;
-  }
 }
 
 /** The single right-edge panel of the executions view. */

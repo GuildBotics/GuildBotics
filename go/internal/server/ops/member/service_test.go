@@ -890,3 +890,33 @@ func TestInactiveAssignee(t *testing.T) {
 		t.Fatalf("assignment: %#v", result)
 	}
 }
+
+func TestMemberReadsOwnerNoteChanges(t *testing.T) {
+	s := memberFixture(t, false)
+	result := responseObject(t, ownerMember(t, s, "Read carefully", "memory", "record", "--scope", "personal", "--title", "Instructions"))
+	id := result["doc_id"].(string)
+	store := capability.Memory{Root: filepath.Join(s.Workspace, ".guildbotics/state/documents"), Person: "owner", Device: "test", Now: s.Now, Writes: base.NewSharedWrites(s.IdentityRoot, s.Workspace), DecodeMetadata: config.ParseYAML}
+	for _, action := range []string{"pin", "promote", "archive", "restore", "unpin"} {
+		notes, err := store.Notes()
+		if err != nil || len(notes) != 1 {
+			t.Fatalf("%v %v", notes, err)
+		}
+		if err := store.ChangeNote(capability.NoteChange{ID: id, Owner: notes[0].Owner, Revision: notes[0].Revision, Action: action}); err != nil {
+			t.Fatal(err)
+		}
+		recall := responseObject(t, ownerMember(t, s, "", "memory", "recall", "--query", "carefully"))
+		if (len(recall["results"].([]any)) == 1) != (action != "archive") {
+			t.Fatalf("%s: %v", action, recall)
+		}
+		ctx := responseObject(t, ownerMember(t, s, "", "context"))
+		found := false
+		for _, row := range objectAt(ctx, "memory")["pinned"].([]any) {
+			if asObject(row)["doc_id"] == id && asObject(row)["body"] == "Read carefully" {
+				found = true
+			}
+		}
+		if found != (action != "archive" && action != "unpin") {
+			t.Fatalf("%s: pinned %t", action, found)
+		}
+	}
+}

@@ -59,6 +59,7 @@ test("uses one sidebar and session when changing screens and workspaces", async 
     "Ticket management",
     "Timeline",
     "Repositories",
+    "Notes",
     "Automation",
     "Logs",
     "Settings",

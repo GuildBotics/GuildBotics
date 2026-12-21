@@ -1744,3 +1744,113 @@ describe("Diagnostics troubleshooting assistant", () => {
     );
   });
 });
+
+it("finds late body matches, filters pinned notes and confirms sharing only after review", async () => {
+  const user = userEvent.setup();
+  const post = "POST /-/guildbotics/api/notes";
+  const note = {
+    id: "n",
+    owner: "alice",
+    archived: false,
+    revision: "v1",
+    body: "x".repeat(850) + " needle",
+    meta: {
+      title: "Release",
+      summary: "Check build",
+      pinned: true,
+      kind: "note",
+      created_by: "alice",
+      created_at: "2026-12-01T09:00:00Z",
+      source: [{ url: "/tickets/42" }],
+    },
+  };
+  routes["GET /-/guildbotics/api/notes"] = json(200, {
+    notes: [
+      note,
+      {
+        ...note,
+        id: "m",
+        revision: "v2",
+        owner: "",
+        body: "other",
+        meta: { ...note.meta, title: "Other", pinned: false },
+      },
+    ],
+  });
+  routes[post] = json(409, { code: "note_conflict", message: "Destination occupied", context: {} });
+  renderApp("/notes");
+  await user.click(await screen.findByRole("checkbox", { name: "Pinned only" }));
+  expect(screen.queryByText("Other")).toBeNull();
+  const input = screen.getByRole("textbox", { name: t("notes.search") });
+  await user.type(input, "needle");
+  expect(await screen.findByText("needle", { selector: "mark" })).toBeVisible();
+  await user.clear(input);
+  await user.type(input, "#42");
+  const share = () => screen.getByRole("button", { name: "Share with team" });
+  await user.click(share());
+  await user.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(requests(post)).toHaveLength(0);
+  await user.click(share());
+  await user.click(share());
+  expect(await screen.findByText("Destination occupied")).toBeVisible();
+  expect(requests(post)[0].body).toEqual({
+    id: "n",
+    owner: "alice",
+    revision: "v1",
+    action: "promote",
+  });
+});
+
+it("restores an unpinned personal note, selects it and opens its activity", async () => {
+  const user = userEvent.setup();
+  const post = "POST /-/guildbotics/api/notes";
+  const note = {
+    id: "runbook",
+    owner: "alice",
+    archived: true,
+    revision: "before",
+    body: "### Rollback",
+    meta: {
+      title: "Runbook",
+      kind: "note",
+      pinned: false,
+      created_at: "2026-11-10T09:00:00Z",
+      created_by: "alice",
+    },
+  };
+  const policy = {
+    ...note,
+    id: "rules",
+    owner: "",
+    archived: false,
+    revision: "rules",
+    meta: { ...note.meta, kind: "policy", title: "Guidelines", created_at: "2026-12-10T09:00:00Z" },
+  };
+  routes["GET /-/guildbotics/api/notes"] = () => json(200, { notes: [policy, note] });
+  routes[post] = () => {
+    note.archived = false;
+    note.revision = "after";
+    return json(200, {});
+  };
+  renderApp("/notes");
+  const click = async (name: string) => user.click(await screen.findByRole("button", { name }));
+  await screen.findByRole("heading", { name: "Guidelines" });
+  expect(screen.queryByRole("button", { name: "Archive" })).toBeNull();
+  await click("Archived");
+  await click("Restore");
+  expect(screen.getByText(t("notes.notPinned"))).toBeVisible();
+  await click("Cancel");
+  expect(requests(post)).toHaveLength(0);
+  await click("Restore");
+  await click("Restore");
+  await screen.findByRole("button", { name: "Pin" });
+  expect(screen.getByRole("heading", { name: "Runbook" })).toBeVisible();
+  expect(requests(post)[0].body).toEqual({
+    action: "restore",
+    id: "runbook",
+    owner: "alice",
+    revision: "before",
+  });
+  await user.click(screen.getByRole("link", { name: "Activity" }));
+  await waitFor(() => expect(searches(memoryEvents).at(-1)?.doc_id).toBe("runbook"));
+});

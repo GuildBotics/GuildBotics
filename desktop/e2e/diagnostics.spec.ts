@@ -448,3 +448,92 @@ test("keeps executions and their records readable at both widths", async ({ page
     }
   }
 });
+
+test("organizes stored notes and returns through the activity log", async ({ page }) => {
+  const ctx = readStackContext("diagnostics");
+  const root = join(ctx.workspaceDir, ".guildbotics", "state", "documents");
+  const dir = join(root, "personal", ctx.memberId, "release");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(
+    join(dir, "meta.yml"),
+    JSON.stringify({
+      title: "Deployment checklist",
+      summary: "Verify the release report before publishing.",
+      created_by: ctx.memberId,
+      updated_by: ctx.memberId,
+      created_at: "2026-11-01T09:00:00Z",
+      updated_at: "2026-11-03T09:00:00Z",
+      kind: "note",
+      source: [{ type: "ticket", url: "/workspaces/acme/repos/demo/tickets/42" }],
+    }),
+  );
+  writeFileSync(
+    join(dir, "body.md"),
+    "### Verify the build\n\nCompare the report with the previous deployment.\n\n- Review failed checks\n- Record the build number",
+  );
+  await page.goto("/notes");
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  const title = page.getByRole("heading", { name: "Deployment checklist" });
+  await expect(title).toBeVisible();
+  await button("Pin").click();
+  await expect(button("Unpin")).toBeVisible();
+  await captureDiagnostics(page, "notes");
+  await button("Share with team").click();
+  await button("Cancel").click();
+  await button("Share with team").click();
+  await button("Share with team").click();
+  await expect(
+    page.locator(".diagnostics-detail").getByText("Team", { exact: true }),
+  ).toBeVisible();
+  await button("Archive").click();
+  await button("Archive").click();
+  await expect(title).toHaveCount(0);
+  await button("Archived").click();
+  await button("Restore").click();
+  await captureDiagnostics(page, "restore");
+  await button("Restore").click();
+  await expect(button("Unpin")).toBeVisible();
+  await page.reload();
+  await expect(title).toBeVisible();
+  await page.getByRole("link", { name: "Activity", exact: true }).click();
+  await expect(page).toHaveURL(/doc_id=release/);
+  await page.getByRole("link", { name: "Open current note" }).click();
+  await expect(title).toBeVisible();
+  await page.goBack();
+  await page.goBack();
+  await expect(button("Unpin")).toBeVisible();
+});
+
+test("checks empty, populated and unreadable note lists", async ({ page }) => {
+  test.skip(!screenshotDirectory, "Visual checks");
+  const ctx = readStackContext("diagnostics");
+  const team = join(ctx.workspaceDir, ".guildbotics", "state", "documents", "team");
+  await page.goto("/notes?q=no-matching-result");
+  await expect(page.getByText("No matching notes")).toBeVisible();
+  await captureDiagnostics(page, "empty-notes");
+  for (let i = 1; i <= 18; i++) {
+    const dir = join(team, "example-" + i);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(
+      join(dir, "meta.yml"),
+      JSON.stringify({
+        title:
+          "Review " + i + " – compare the release report with the latest successful deployment",
+        summary: "Review each affected package and check the previous build before publishing.",
+        updated_at: "2026-10-01T12:00:00Z",
+        created_at: "2026-10-01T10:00:00Z",
+        updated_by: ctx.memberId,
+        created_by: ctx.memberId,
+        pinned: i % 2 === 0,
+      }),
+    );
+    writeFileSync(join(dir, "body.md"), "Compare the reports.");
+  }
+  await page.goto("/notes?q=affected");
+  await expect(page.locator(".note-row")).toHaveCount(18);
+  await captureDiagnostics(page, "many-notes");
+  writeFileSync(join(team, "example-1", "meta.yml"), "[");
+  await page.reload();
+  await expect(page.getByText(/An internal error prevented/)).toBeVisible();
+  await captureDiagnostics(page, "error-notes");
+});
