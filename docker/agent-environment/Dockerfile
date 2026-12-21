@@ -43,7 +43,7 @@ ARG GO_SHA256_AMD64=174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88f
 ARG LYCHEE_VERSION=0.24.2
 # Keep in step with `@playwright/test` in package-lock.json; a newer
 # lock file makes `npm run e2e:install` fetch the matching browser at run time.
-ARG PLAYWRIGHT_VERSION=1.62.1
+ARG PLAYWRIGHT_VERSION=1.66.1
 
 ENV DEBIAN_FRONTEND=noninteractive
 

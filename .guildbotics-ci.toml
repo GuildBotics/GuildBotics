@@ -102,6 +102,8 @@ export npm_config_cache=/work/.ci/npm
 export GOMODCACHE=/work/.ci/go/mod GOCACHE=/work/.ci/go/build GOFLAGS=-modcacherw
 npm ci
 cd desktop
+# Fetch the locked Playwright's Chromium when the runner's image has another version.
+npm run e2e:install
 PLAYWRIGHT_HTML_OPEN=never npm run e2e -- --reporter=line,html
 ''']
 timeout_secs = 1800
