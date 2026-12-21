@@ -393,6 +393,25 @@ it("opens the warned repository and links the active warning and latest measurem
     level: "normal",
   };
   fakeApi({
+    ...Object.fromEntries(
+      ["att_low", "att_high", "att_day"].flatMap((id, i) => {
+        const path = `GET /api/v1/repos/acme/demo/jobs/${id}`;
+        const job = {
+          id,
+          job: "build",
+          attempt: i + 1,
+          sha: POINT,
+          status: "completed",
+          conclusion: "success",
+          artifact_names: [],
+        };
+        return [
+          [path, json(200, job)],
+          [path + "/attempts", json(200, [job])],
+          [path + "/log", json(200, { log: id, log_bytes: id.length, truncated: false })],
+        ];
+      }),
+    ),
     ...shell,
     "GET /api/v1/repos/acme/web/pulls": page([]),
     "GET /api/v1/repos/acme/web/ci-spaces": json(200, []),
@@ -403,7 +422,7 @@ it("opens the warned repository and links the active warning and latest measurem
         latest,
         alert,
         state: "warning",
-        daily: { "2026-12-01": alert },
+        daily: { "2026-12-02": { ...latest, id: "att_day" }, "2026-12-01": alert },
       },
     ]),
   });
@@ -415,14 +434,20 @@ it("opens the warned repository and links the active warning and latest measurem
   );
   expect(window.location.pathname).toBe("/workspaces/acme/repos/demo/ci");
   const table = within(await screen.findByRole("table", { name: "CI workspaces" }));
-  expect(table.getByRole("link", { name: /150 B/ })).toHaveAttribute(
-    "href",
-    "/workspaces/acme/repos/demo/jobs/att_low",
-  );
-  expect(table.getByRole("link", { name: /12-01/ })).toHaveAttribute(
-    "href",
-    "/workspaces/acme/repos/demo/jobs/att_high",
-  );
+  for (const [name, id] of [
+    [/150 B/, "att_low"],
+    [/90 B/, "att_high"],
+    [/12-02/, "att_day"],
+  ] as const) {
+    const link = table.getByRole("link", { name });
+    expect(link).toHaveAttribute("href", `/workspaces/acme/repos/demo/jobs/${id}`);
+    await user.click(link);
+    expect(window.location.pathname).toBe("/workspaces/acme/repos/demo/ci");
+    const dialog = within(await screen.findByRole("dialog"));
+    expect(await dialog.findByText(id)).toBeVisible();
+    await user.click(dialog.getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  }
   expect(table.getByText(/linux/)).toBeVisible();
   expect(screen.getByRole("link", { name: /Caution: 0 · Warning: 1/ })).toHaveAttribute(
     "aria-current",

@@ -2470,6 +2470,11 @@ describe("pull request review", () => {
     await waitFor(() =>
       expect(window.location.pathname).toBe("/workspaces/acme/repos/demo/pulls/3"),
     );
+    expect(
+      within(document.querySelector(".page-crumb") as HTMLElement).getByRole("link", {
+        name: "Repositories",
+      }),
+    ).toHaveAttribute("href", "/workspaces/acme/repos/demo");
   });
 
   it.each(["en", "ja"] as const)(

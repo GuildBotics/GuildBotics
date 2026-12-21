@@ -442,6 +442,11 @@ describe("pages", () => {
     renderApp(`/workspaces/acme/repos/demo/commits/${sha}`);
     expect(await screen.findByRole("heading", { name: "Fix login" })).toBeInTheDocument();
     expect(screen.getByText("Handle an empty token.")).toBeInTheDocument();
+    expect(
+      within(document.querySelector(".page-crumb") as HTMLElement).getByRole("link", {
+        name: "Repositories",
+      }),
+    ).toHaveAttribute("href", "/workspaces/acme/repos/demo");
     expect(screen.getByText("Aiko <aiko@example.com>")).toBeInTheDocument();
     expect(screen.getByTitle(parent).closest("a")).toHaveAttribute(
       "href",

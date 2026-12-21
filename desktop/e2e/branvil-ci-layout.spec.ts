@@ -19,7 +19,12 @@ for (const width of [1440, 1024]) {
       Object.fromEntries(
         Array.from({ length: 20 }, (_, i) => [
           `2026-12-${String(i + 1).padStart(2, "0")}`,
-          { ...latest, percent: 54 + i * 2 - offset, peak: (54 + i * 2 - offset) * 2 ** 20 },
+          {
+            ...latest,
+            id: `att_${i + 1}`,
+            percent: 54 + i * 2 - offset,
+            peak: (54 + i * 2 - offset) * 2 ** 20,
+          },
         ]),
       );
     const rows = ["/tmp", "/work", "RAM"].map((area, i) => ({
@@ -48,5 +53,79 @@ for (const width of [1440, 1024]) {
       "href",
       "/workspaces/acme/repos/demo/jobs/att_build",
     );
+
+    const sha = "a".repeat(40);
+    const context = page.context();
+    await context.route("**/acme%2Fdemo/jobs/**", (route) => {
+      const [id, part] = new URL(route.request().url()).pathname.split("/jobs/")[1]!.split("/");
+      const job = {
+        id,
+        job: "build",
+        sha,
+        attempt: Number(id!.split("_")[1]),
+        status: "completed",
+        conclusion: "success",
+        artifact_names: [],
+      };
+      return route.fulfill({
+        json:
+          part === "log"
+            ? { log: id, log_bytes: id.length, truncated: false }
+            : part === "attempts"
+              ? [job]
+              : job,
+      });
+    });
+    await context.route(`**/acme%2Fdemo/commits/${sha}`, (route) =>
+      route.fulfill({
+        json: { sha, message: "Build demo", author: "Demo", authored_at: latest.at, parents: [] },
+      }),
+    );
+    await context.route(`**/acme%2Fdemo/commits/${sha}/checks`, (route) =>
+      route.fulfill({ json: { sha, checks: [], checks_expected: false } }),
+    );
+    const url = page.url();
+    await page.setViewportSize({ width, height: 480 });
+    const workspace = page.locator(".workspace");
+    const days = table.getByRole("row").last().getByRole("cell").last();
+    const first = days.getByTitle("2026-12-01");
+    await first.scrollIntoViewIfNeeded();
+    const scroll = () => days.evaluate((el) => el.scrollTop);
+    const top = await scroll();
+    const listTop = await workspace.evaluate((el) => el.scrollTop);
+    expect(listTop).toBeGreaterThan(0);
+    expect(top).toBeGreaterThan(0);
+    const dialog = page.getByRole("dialog");
+    for (const day of [1, 2]) {
+      const link = days.getByTitle(`2026-12-0${day}`);
+      if (day === 1) await link.click();
+      else await link.press("Enter");
+      await expect(dialog.getByText(`att_${day}`, { exact: true })).toBeVisible();
+      await expect(page).toHaveURL(url);
+      await page.keyboard.press("Escape");
+      await expect(dialog).toBeHidden();
+      await expect(page).toHaveURL(url);
+      await expect(ci).toHaveAttribute("aria-current", "page");
+      expect(await scroll()).toBe(top);
+      expect(await workspace.evaluate((el) => el.scrollTop)).toBe(listTop);
+    }
+    const opened = context.waitForEvent("page");
+    await first.click({ modifiers: ["ControlOrMeta"] });
+    const other = await opened;
+    await other.setViewportSize({ width, height: 900 });
+    await expect(other).toHaveURL("/workspaces/acme/repos/demo/jobs/att_1");
+    await expect(other.getByText("Build demo", { exact: true })).toBeVisible();
+    await expect(other.getByRole("dialog").getByText("att_1", { exact: true })).toBeVisible();
+    await captureRepositoryScreen(other, "commit-job", width);
+    await other.keyboard.press("Escape");
+    await expect(other).toHaveURL(`/workspaces/acme/repos/demo/commits/${sha}`);
+    await other.close();
+    if (process.env.GUILDBOTICS_SCREENSHOT_DIR) {
+      await page.setViewportSize({ width, height: 900 });
+      await first.click();
+      await expect(dialog.getByText("att_1", { exact: true })).toBeVisible();
+      await captureRepositoryScreen(page, "ci-job", width);
+    }
+    await expect(page).toHaveURL(url);
   });
 }
