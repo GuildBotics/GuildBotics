@@ -54,6 +54,15 @@ test("adds a second member through the UI and persists it to the backend", async
     expect(field.x).toBeCloseTo(title.x, 0);
     expect(field.x + field.width).toBeCloseTo(bounds.x + bounds.width - 40, 0);
     expect(add.x + add.width).toBeCloseTo(field.x + field.width, 0);
+    const footer = dialog.locator(".member-add-footer");
+    for (const colorScheme of ["dark", "light"] as const) {
+      await page.emulateMedia({ colorScheme });
+      await expect(page.locator("html")).toHaveAttribute("data-mantine-color-scheme", colorScheme);
+      const background = await dialog.evaluate((node) => getComputedStyle(node).backgroundColor);
+      await expect(footer).toHaveCSS("border-top-width", "1px");
+      await expect(footer).not.toHaveCSS("border-top-color", background);
+      await expect(footer).not.toHaveCSS("border-top-color", "rgba(0, 0, 0, 0)");
+    }
   };
   await checkAlignment();
   const lastField = dialog.getByLabel("Relationship with other members");
