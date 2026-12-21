@@ -3155,6 +3155,8 @@ function MembersSection({
         return;
       }
       memberDiagnosticsMutation.reset();
+      setSaveError(null);
+      setAvatarError(null);
       clearForm();
       setMemberRead(readOf(snapshot));
       fillFormFromMember(snapshot);
@@ -3604,26 +3606,54 @@ function MembersSection({
   const environmentReasons = editingPersonId
     ? memberEnvironmentReasons(environmentStatus.data, editingPersonId)
     : [];
+  const saveButton = (
+    <Button
+      size="xs"
+      variant="filled"
+      loading={savingMember}
+      disabled={!canSubmit || memberChanged || memberLoading || memberFormBusy}
+      aria-describedby={
+        [
+          ...(memberChanged ? [changedSaveHintId] : []),
+          ...(validationGroups.length > 0 ? [validationSummaryId] : []),
+        ].join(" ") || undefined
+      }
+      onClick={() => void handleSaveMember()}
+    >
+      {t(formMode === "edit" ? "setup.members.saveButton" : "setup.members.addButton")}
+    </Button>
+  );
+  const saveAlert = saveError && (
+    <Alert color="danger" title={saveError.title}>
+      {saveError.detail}
+    </Alert>
+  );
   const memberEditor = (
     <Card
-      withBorder
-      p="md"
-      mt="xs"
-      mb="sm"
+      withBorder={mode === "edit"}
+      p={mode === "edit" ? "md" : 0}
+      mt={mode === "edit" ? "xs" : 0}
+      mb={mode === "edit" ? "sm" : 0}
       className="member-editor"
       style={
-        memberHeadingHeight
-          ? { "--intelligence-heading-height": `${memberHeadingHeight}px` }
-          : undefined
+        mode === "add"
+          ? { overflowY: "auto", flex: 1 }
+          : memberHeadingHeight
+            ? { "--intelligence-heading-height": `${memberHeadingHeight}px` }
+            : undefined
       }
     >
       <Stack gap="md">
-        <Stack ref={memberHeadingRef} className="setting-editor-header" gap="xs">
-          <Header
-            order={4}
-            grow
-            lead={
-              formMode === "edit" && (
+        <Stack
+          ref={memberHeadingRef}
+          className={mode === "edit" ? "setting-editor-header" : undefined}
+          gap="xs"
+        >
+          {mode === "edit" && (
+            <Header
+              order={4}
+              grow
+              lead={
                 <MemberAvatar
                   name={editedMember?.name ?? ""}
                   kind={editedMember?.person_type === "agent" ? "agent" : undefined}
@@ -3633,33 +3663,13 @@ function MembersSection({
                   size={32}
                   decorative
                 />
-              )
-            }
-            title={formMode === "edit" ? memberLabel : t("setup.members.addTitle")}
-            action={
-              <Button
-                size="xs"
-                variant="filled"
-                loading={savingMember}
-                disabled={!canSubmit || memberChanged || memberLoading || memberFormBusy}
-                aria-describedby={
-                  [
-                    ...(memberChanged ? [changedSaveHintId] : []),
-                    ...(validationGroups.length > 0 ? [validationSummaryId] : []),
-                  ].join(" ") || undefined
-                }
-                onClick={() => void handleSaveMember()}
-              >
-                {t(formMode === "edit" ? "setup.members.saveButton" : "setup.members.addButton")}
-              </Button>
-            }
-          />
-          {advancedLoadFailed && <Refusal>{t("setup.intelligence.loadAdvancedError")}</Refusal>}
-          {saveError && (
-            <Alert color="danger" title={saveError.title}>
-              {saveError.detail}
-            </Alert>
+              }
+              title={memberLabel}
+              action={saveButton}
+            />
           )}
+          {advancedLoadFailed && <Refusal>{t("setup.intelligence.loadAdvancedError")}</Refusal>}
+          {mode === "edit" && saveAlert}
           <div className="member-validation">
             {validationGroups.length > 0 && (
               <Alert
@@ -3710,24 +3720,6 @@ function MembersSection({
                 </Box>
               </Stack>
             )}
-            {formMode === "add" && joinableIdentities.length > 0 ? (
-              <Select
-                label={t("setup.members.joinLabel")}
-                description={t("setup.members.joinHint")}
-                placeholder={t("setup.members.joinPlaceholder")}
-                data={joinableIdentities.map((identity) => ({
-                  value: identity.person_id,
-                  label: identity.name || t("setup.members.unnamed"),
-                }))}
-                renderOption={renderMemberOption}
-                value={joiningPersonId}
-                disabled={memberFormBusy}
-                onChange={(value) => (value ? joinMemberMutation.mutate(value) : startAddMode())}
-                error={joinMemberMutation.error ? t("setup.members.loadError") : undefined}
-                clearable
-                maw={360}
-              />
-            ) : null}
             {formMode === "edit" && memberChanged ? (
               <Alert color="warning" title={t("setup.members.changedTitle")}>
                 <Stack gap="xs">
@@ -4285,6 +4277,39 @@ function MembersSection({
     </Card>
   );
 
+  const closeAdd = () => {
+    if (memberFormBusy) return;
+    resetMemberOperations();
+    setJoiningPersonId(null);
+    setMemberRead(null);
+    clearForm();
+    setMode("idle");
+  };
+  const joinAction = (id: string) => (
+    <Stack gap="xxs" align="end">
+      <Button
+        size="xs"
+        variant="default"
+        disabled={memberFormBusy || !config?.config_dir}
+        onClick={() => joinMemberMutation.mutate(id)}
+      >
+        {t("setup.members.joinLabel")}
+      </Button>
+      {joinMemberMutation.variables === id &&
+        (joinMemberMutation.isError || joinMemberMutation.data === null) && (
+          <Text size="sm" role="alert" c="var(--color-danger-text)">
+            {t("setup.members.loadError")}
+          </Text>
+        )}
+    </Stack>
+  );
+  const joinByHost = new Map<(typeof otherHostMembers)[number], string>();
+  const unmatched = joinableIdentities.filter((identity) => {
+    const host = hostMemberOf(identity);
+    if (!host || teamHostMembers.has(host) || joinByHost.has(host)) return true;
+    joinByHost.set(host, identity.person_id);
+    return false;
+  });
   return (
     <Card withBorder radius="md" p="lg" className="members-settings">
       <Modal
@@ -4345,7 +4370,7 @@ function MembersSection({
         grow
         title={t("setup.members.title")}
         description={t("setup.members.subtitle")}
-        action={displayedMembers.length > 0 ? newMemberButton : undefined}
+        action={newMemberButton}
       />
       <Stack mt="md">
         {!hasActiveMember && (
@@ -4451,12 +4476,57 @@ function MembersSection({
             {t("setup.members.empty")}
           </Text>
         )}
-        {formMode === "add" && (mode === "add" || displayedMembers.length === 0) && memberEditor}
+        {mode === "add" && (
+          <Modal
+            opened
+            centered
+            size="min(960px, 95vw)"
+            closeOnClickOutside={false}
+            onClose={closeAdd}
+            title={t("setup.members.addTitle")}
+            closeButtonProps={{ "aria-label": repoT("common.close"), disabled: memberFormBusy }}
+          >
+            <Stack gap="sm" h="min(760px, 72dvh)">
+              {memberEditor}
+              {saveAlert}
+              <Group justify="flex-end">
+                <Button variant="default" size="xs" disabled={memberFormBusy} onClick={closeAdd}>
+                  {t("setup.members.cancelButton")}
+                </Button>
+                {saveButton}
+              </Group>
+            </Stack>
+          </Modal>
+        )}
         {hostMembers.isError ? <ErrorMessage error={hostMembers.error} /> : null}
-        {!teamPending && otherHostMembers.length > 0 ? (
+        {!teamPending && (otherHostMembers.length > 0 || unmatched.length > 0) ? (
           <>
             <Divider />
-            <OtherAccounts members={otherHostMembers} />
+            <OtherAccounts
+              members={otherHostMembers}
+              action={(host) => {
+                const id = joinByHost.get(host);
+                return id && joinAction(id);
+              }}
+            >
+              {unmatched.map((identity) => (
+                <div
+                  role="listitem"
+                  key={identity.person_id}
+                  className="setting-row identity-setting-row"
+                >
+                  <Person
+                    name={identity.person_id}
+                    displayName={identity.name}
+                    avatarUrl={null}
+                    kind={identity.person_type === "agent" ? "agent" : undefined}
+                    size={26}
+                    className="setting-row-name"
+                  />
+                  {joinAction(identity.person_id)}
+                </div>
+              ))}
+            </OtherAccounts>
           </>
         ) : null}
       </Stack>

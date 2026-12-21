@@ -22,6 +22,7 @@ import {
   defaultTeam,
   environmentStatus,
   fillRequiredMemberBasics,
+  openNewMember,
   lastMemberAddRequest,
   memberConfigDetail,
   mockMemberProject,
@@ -293,6 +294,7 @@ describe("MembersSection", () => {
         });
       }
       const { queryClient } = renderSetupPage(url);
+      if (members) await openNewMember();
       const name = await screen.findByLabelText(t("setup.members.personName"));
       if (!members) {
         await waitFor(() => expect(name).toHaveValue("Alice"));
@@ -328,6 +330,7 @@ describe("MembersSection", () => {
         expect(screen.queryByDisplayValue("Typed for this workspace")).not.toBeInTheDocument(),
       );
       // The member the page names is read again, in the workspace open now.
+      if (members) await openNewMember();
       const rebuilt = await screen.findByLabelText(t("setup.members.personName"));
       await waitFor(() =>
         expect(rebuilt).toHaveValue(members ? "" : "Alice in the other workspace"),
@@ -410,23 +413,20 @@ describe("MembersSection", () => {
     expect(screen.getByDisplayValue("Alice there")).toBeInTheDocument();
   });
 
-  it("shows the add form when there are no members", async () => {
+  it("opens the add dialog on request even when there are no members", async () => {
     routes[paths.team] = json(200, {
       project: { language_code: "en" },
       default_person_id: "",
       members: [],
     });
     renderSetupPage("/setup?section=members");
+    await openNewMember();
 
     expect(await screen.findByText(t("setup.members.requiredTitle"))).toBeInTheDocument();
     expect(await screen.findByLabelText("Member ID")).toBeInTheDocument();
     // The form header ("Add member") and the submit button share the same text;
     // assert on the submit button explicitly.
     expect(screen.getByRole("button", { name: t("setup.members.addButton") })).toBeInTheDocument();
-    // With no members configured there is no "Add new member" toggle button.
-    expect(
-      screen.queryByRole("button", { name: t("setup.members.newButton") }),
-    ).not.toBeInTheDocument();
     // The avatar controls are visible but disabled until the member is saved.
     expect(screen.getByRole("button", { name: "Upload File" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Import from Slack" })).toBeDisabled();
@@ -578,6 +578,7 @@ describe("MembersSection", () => {
       members: [],
     });
     renderSetupPage("/setup?section=members");
+    await openNewMember();
 
     await fillRequiredMemberBasics(user, { personId: "bob", personName: "Bob" });
     await user.click(screen.getByRole("button", { name: t("setup.members.addButton") }));
@@ -614,6 +615,7 @@ describe("MembersSection", () => {
         members: [],
       });
       renderSetupPage("/setup?section=members");
+      await openNewMember();
 
       await fillRequiredMemberBasics(user, { personId: "bot", personName: "Bot" });
       await user.click(screen.getByRole("button", { name: t("setup.members.addButton") }));
@@ -634,6 +636,7 @@ describe("MembersSection", () => {
       members: [],
     });
     renderSetupPage("/setup?section=members");
+    await openNewMember();
 
     await fillRequiredMemberBasics(user, { personId: "bot", personName: "Bot" });
     await user.click(screen.getByRole("button", { name: t("setup.members.addButton") }));
@@ -650,6 +653,7 @@ describe("MembersSection", () => {
       members: [],
     });
     renderSetupPage("/setup?section=members");
+    await openNewMember();
 
     await fillRequiredMemberBasics(user, { personId: "bob", personName: "Bob" });
     await user.click(screen.getByRole("button", { name: t("setup.members.addButton") }));
@@ -674,6 +678,7 @@ describe("MembersSection", () => {
       default_command: "workflows/ticket_driven_workflow",
     });
     renderSetupPage("/setup?section=members&tab=patrol");
+    await openNewMember();
 
     expect(
       (await screen.findAllByText("Routine Ticket Workflow (workflows/ticket_driven_workflow)"))
@@ -713,6 +718,54 @@ describe("MembersSection", () => {
     expect(screen.getByLabelText("Member ID")).toBeDisabled();
   });
 
+  it("keeps a rejected add in the dialog for correction and retry", async () => {
+    const user = userEvent.setup();
+    answerOnce(paths.addMember, refusal(new Error("rejected")));
+    renderSetupPage("/setup?section=members");
+    const dialog = await openNewMember(user);
+    await fillRequiredMemberBasics(user);
+    const submit = within(dialog).getByRole("button", { name: t("setup.members.addButton") });
+    await user.click(submit);
+    expect(await within(dialog).findByText(t("setup.members.addError"))).toBeVisible();
+    const name = within(dialog).getByLabelText("Display name");
+    expect(name).toHaveValue("Bob");
+    await user.type(name, " Smith");
+    await user.click(submit);
+    await waitFor(() => expect(dialog).not.toBeInTheDocument());
+    expect(writes<MemberSetupRequest>(paths.addMember).map((body) => body.person_name)).toEqual([
+      "Bob",
+      "Bob Smith",
+    ]);
+  });
+
+  it("reports a failed read on the row and discards both kinds of draft", async () => {
+    const user = userEvent.setup();
+    routes[paths.identities] = json(200, [{ person_id: "bob", name: "Bob", participating: false }]);
+    routes[paths.member] = refusal(new Error("failed"));
+    renderSetupPage("/setup?section=members");
+    const join = await screen.findByRole("button", { name: t("setup.members.joinLabel") });
+    await user.click(join);
+    expect(
+      await within(join.closest<HTMLElement>("[role=listitem]")!).findByText(
+        t("setup.members.loadError"),
+      ),
+    ).toBeVisible();
+    routes[paths.member] = json(200, memberConfigDetail({ person_id: "bob", person_name: "Bob" }));
+    await user.click(join);
+    expect(await screen.findByLabelText("Display name")).toHaveValue("Bob");
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    const open = () =>
+      user.click(screen.getByRole("button", { name: t("setup.members.newButton") }));
+    await open();
+    expect(screen.getByLabelText("Member ID")).toBeEnabled();
+    await user.type(screen.getByLabelText("Display name"), "Draft");
+    await user.click(screen.getByRole("button", { name: "Close" }));
+    await open();
+    expect(screen.getByLabelText("Display name")).toHaveValue("");
+    expect(requests(paths.addMember)).toHaveLength(0);
+    expect(requests(paths.saveMember)).toHaveLength(0);
+  });
+
   it("adds a member another workspace has, as its identity was read", async () => {
     const user = userEvent.setup();
     routes[paths.identities] = json(200, [{ person_id: "bob", name: "Bob", participating: false }]);
@@ -726,9 +779,9 @@ describe("MembersSection", () => {
     );
     renderSetupPage("/setup?section=members");
 
-    await user.click(await screen.findByRole("button", { name: t("setup.members.newButton") }));
-    await user.click(await screen.findByRole("combobox", { name: t("setup.members.joinLabel") }));
-    await user.click(await screen.findByRole("option", { name: /^Bob/ }));
+    const join = await screen.findByRole("button", { name: t("setup.members.joinLabel") });
+    await user.click(join);
+    expect(requests(paths.addMember)).toHaveLength(0);
     await waitFor(() => expect(screen.getByLabelText("Display name")).toHaveValue("Bob"));
     expect(screen.getByLabelText("Member ID")).toBeDisabled();
     await user.click(screen.getByRole("button", { name: t("setup.members.addButton") }));
@@ -802,6 +855,7 @@ describe("MembersSection", () => {
     });
     renderSetupPage("/setup?section=members");
 
+    await user.click(await screen.findByRole("button", { name: t("setup.members.newButton") }));
     await fillRequiredMemberBasics(user, { personId: "carol", personName: "Carol" });
     await user.click(screen.getByRole("button", { name: t("setup.members.addButton") }));
 
@@ -849,6 +903,7 @@ describe("MembersSection", () => {
       members: [],
     });
     renderSetupPage("/setup?section=members");
+    await openNewMember();
 
     await fillRequiredMemberBasics(user, { personId: "bob", personName: "Bob" });
     await selectBasicMemberType(user, "Human");
@@ -884,6 +939,7 @@ describe("MembersSection", () => {
       members: [],
     });
     renderSetupPage("/setup?section=members");
+    await openNewMember();
 
     // The archetype field's label embeds a "Set default value" action button, so
     // target the input by its preset placeholder instead of the label text.
@@ -906,6 +962,7 @@ describe("MembersSection", () => {
       members: [],
     });
     renderSetupPage("/setup?section=members");
+    await openNewMember();
 
     expect(await screen.findByText(t("setup.members.rolesLoadError"))).toBeInTheDocument();
   });

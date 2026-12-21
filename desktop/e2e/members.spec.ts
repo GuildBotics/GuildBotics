@@ -42,11 +42,17 @@ test("adds a second member through the UI and persists it to the backend", async
 
   await expect(memberRow("Local Agent")).toBeVisible({ timeout: 30_000 });
 
-  // With a member already configured the add form is collapsed behind the
-  // "Add new member" toggle; reveal it, then fill the required Basic fields.
   await page.getByRole("button", { name: "Add new member" }).click();
+  const dialog = page.getByRole("dialog", { name: "Add member" });
+  await expect(dialog.getByLabel("Member ID")).toBeInViewport();
+  await dialog.getByLabel("Relationship with other members").scrollIntoViewIfNeeded();
+  for (const name of ["Cancel", "Add member"]) {
+    await expect(dialog.getByRole("button", { name })).toBeInViewport();
+  }
   await page.getByLabel("Member ID").fill("local-agent-2");
   await page.getByLabel("Display name").fill("Second Agent");
+  await page.mouse.click(5, 5);
+  await expect(dialog.getByLabel("Display name")).toHaveValue("Second Agent");
   await page.getByRole("combobox", { name: "Roles", exact: true }).click();
   await page.getByRole("option", { name: "product" }).click();
 
@@ -68,6 +74,7 @@ test("adds a second member through the UI and persists it to the backend", async
   await expect(memberRow("Second Agent")).toHaveCount(0);
   releaseSave();
   expect((await saved).status()).toBe(200);
+  await expect(dialog).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Add new member" })).toBeVisible();
 
   // The reloaded list (driven by the real /team response) now shows BOTH members.
@@ -125,6 +132,23 @@ test("adds a second member through the UI and persists it to the backend", async
   expect(await page.evaluate(() => document.querySelector("main")!.scrollWidth)).toBe(
     await page.locator("main").evaluate((element) => element.clientWidth),
   );
+
+  await second.getByRole("button", { name: "Edit Second Agent" }).click();
+  const remove = "Remove from this workspace";
+  await second.getByRole("button", { name: remove }).click();
+  await page.getByRole("dialog").getByRole("button", { name: remove }).click();
+  const outside = page.getByRole("list", { name: "Members outside this workspace" });
+  const removed = outside.getByRole("listitem").filter({ hasText: "Second Agent" });
+  await removed.getByRole("button", { name: "Add to this workspace" }).click();
+  await page.mouse.click(5, 5);
+  await expect(dialog.getByLabel("Member ID")).toHaveValue("local-agent-2");
+  await expect(dialog.getByLabel("Member ID")).toBeDisabled();
+  await dialog.getByRole("combobox", { name: "Roles", exact: true }).click();
+  await page.getByRole("option", { name: "product" }).click();
+  await dialog.getByRole("button", { name: "Add member" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(second).toHaveCount(1);
+  await expect(removed).toHaveCount(0);
 });
 
 test("aligns the account editor with the avatar outside the team", async ({ page }) => {

@@ -166,7 +166,15 @@ export function AccountBadges({ member }: { member?: Member }) {
 }
 
 /** The code host's members the workspace's team does not have. */
-export function OtherAccounts({ members }: { members: Member[] }) {
+export function OtherAccounts({
+  members,
+  action,
+  children,
+}: {
+  members: Member[];
+  action: (member: Member) => React.ReactNode;
+  children: React.ReactNode;
+}) {
   const t = useT();
   const [editing, setEditing] = useState<string | null>(null);
   return (
@@ -191,6 +199,7 @@ export function OtherAccounts({ members }: { members: Member[] }) {
               />
               <AccountBadges member={m} />
               <StateBadge>{t(`member.kind.${m.kind}`)}</StateBadge>
+              {action(m)}
             </div>
             {editing === m.name && (
               <Card p="md" mt="sm" mb="sm" withBorder>
@@ -199,6 +208,7 @@ export function OtherAccounts({ members }: { members: Member[] }) {
             )}
           </div>
         ))}
+        {children}
       </Stack>
     </div>
   );

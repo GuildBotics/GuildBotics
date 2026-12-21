@@ -661,6 +661,7 @@ export type MemberConfig = {
 export type IdentitySummary = {
   person_id: string;
   name: string;
+  person_type: string;
   /** Whether the selected workspace has the member. */
   participating: boolean;
 };

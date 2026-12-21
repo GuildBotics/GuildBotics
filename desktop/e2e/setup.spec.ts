@@ -66,6 +66,7 @@ test("follows the first setup, saves the workspace, and opens Service", async ({
 
   await test.step("4. Add an active member", async () => {
     await page.getByRole("link", { name: "Members", exact: true }).click();
+    await page.getByRole("button", { name: "Add new member" }).click();
     await page.getByLabel("Member ID").fill("local-agent");
     await page.getByLabel("Display name").fill("Local Agent");
     await page.getByRole("combobox", { name: "Roles", exact: true }).click();
