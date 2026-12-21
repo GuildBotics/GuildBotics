@@ -775,7 +775,7 @@ export const ja: Record<MessageKey, string> = {
   "workspace.label": "ワークスペース",
   "workspace.current": "ワークスペース: {{name}}",
   "workspace.new": "新しいワークスペース",
-  "workspace.newMenu": "＋ 新しいワークスペース…",
+  "workspace.newMenu": "＋ 新規作成",
   "workspace.name": "名前",
   "workspace.nameHelp": "リポジトリのパスの前半になります（acme/demo の acme）。",
   "workspace.create": "作成",

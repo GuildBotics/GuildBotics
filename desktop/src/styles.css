@@ -4438,3 +4438,13 @@ pre {
 .notes-grid .diagnostics-detail {
   overflow-wrap: anywhere;
 }
+
+.workspace-options {
+  overflow-wrap: anywhere;
+}
+
+.workspace-options:not(:last-child) {
+  max-height: min(36vh, 320px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}

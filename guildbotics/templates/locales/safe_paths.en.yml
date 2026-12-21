@@ -7,3 +7,4 @@ en:
   registry: "Cannot read the workspace registry %{path}: %{reason}. Repair this file before selecting a workspace or running commands."
   missing: "Host directory does not exist: %{path}."
   protected: "Cannot share %{path}: it overlaps protected directory %{protected}. Choose another directory."
+  identity: "The Hub member directory cannot be unregistered."

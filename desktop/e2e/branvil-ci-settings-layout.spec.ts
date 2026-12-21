@@ -404,7 +404,7 @@ test("captures the machine settings and the screens its parts moved to", async (
   await capture(page, `environment-${phase}`);
 
   await page.goto("/workspaces/acme/setup?section=project");
-  await expect(page.getByRole("list", { name: "Registered workspaces" })).toBeVisible();
+  await expect(page.getByText("Advanced settings", { exact: true })).toBeVisible();
   await capture(page, "workspace");
 
   await page.goto("/workspaces/acme/repos/demo/settings");

@@ -617,6 +617,14 @@ for (const width of [1440, 1024]) {
       });
       let registry: "normal" | "empty" | "many" | "failed" = "normal";
       const locations = ["/examples/workspace", "/examples/design"];
+      await page.route("**/-/guildbotics/api/device/workspaces/details", (route) =>
+        route.fulfill({
+          json: {
+            "/examples/workspace": { name: "acme", available: true, protected: "active" },
+            "/examples/design": { name: "design", available: true, protected: "" },
+          },
+        }),
+      );
       await page.route("**/-/guildbotics/api/device/workspaces", (route) =>
         registry === "failed"
           ? route.fulfill({
@@ -698,6 +706,7 @@ for (const width of [1440, 1024]) {
           style:
             '.shell { height: auto; overflow: visible; } .workspace { overflow: visible; } [aria-label="System health alerts"], [aria-label="Warnings"] { display: none !important; }',
           mask: [
+            page.locator(".machine-setting-name, .machine-setting-list .setting-editor-header"),
             page.locator(".secret, .mantine-PasswordInput-input"),
             page.getByLabel(/Private key|秘密鍵/),
             page.getByText(/\/(?:tmp|home|Users|Volumes|private|root)\//),
@@ -732,16 +741,15 @@ for (const width of [1440, 1024]) {
         await session.detach();
       }
 
-      await page.goto("/setup?section=project");
+      await page.goto("/settings/repositories/machines");
       const manage = async () => {
-        await expect(page).toHaveURL(/\/workspaces\/[^/]+\/setup/);
-        await expect(page.getByLabel("Project description")).toHaveValue(
-          "E2E configured workspace",
-        );
-        await page.locator("#workspace-switch").click();
         await page
-          .getByRole("option", { name: "Manage workspaces and recover registrations" })
+          .locator(".machine-setting-row")
+          .filter({ hasText: "Hub" })
+          .first()
+          .getByRole("button")
           .click();
+        await page.getByText("Advanced settings", { exact: true }).click();
       };
       await manage();
       await expect(page.getByText(locations[1]!, { exact: true })).toBeVisible();
@@ -752,15 +760,15 @@ for (const width of [1440, 1024]) {
           await manage();
           const label =
             state === "empty"
-              ? "No workspaces are registered."
+              ? "No data locations are registered."
               : state === "many"
                 ? locations[1]!
                 : "The registry could not be read.";
-          await expect(page.getByRole("region", { name: "Registered workspaces" })).toContainText(
+          await expect(page.getByRole("region", { name: "Managed data locations" })).toContainText(
             label,
           );
           if (state === "many") {
-            const registry = page.getByRole("list", { name: "Registered workspaces" });
+            const registry = page.getByRole("list", { name: "Managed data locations" });
             const row = registry.getByRole("listitem").last();
             const action = row.getByRole("button", { name: /^Remove registration for / });
             const listBounds = (await registry.boundingBox())!;

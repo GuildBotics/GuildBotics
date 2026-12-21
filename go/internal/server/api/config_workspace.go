@@ -122,8 +122,7 @@ func (a *API) forgetWorkspace(w http.ResponseWriter, r *http.Request) {
 	}
 	a.switching.RLock()
 	defer a.switching.RUnlock()
-	if current := a.Selected().Workspace; named == current || sameDirectory(named, current) {
-		refuse(w, r, &commands.Refusal{Status: 400, Code: "unsafe_host_path", Key: "safe_paths.active_workspace"})
+	if a.refuseProtected(w, r, named) {
 		return
 	}
 	if _, found, err := base.ReadHostFileIfPresent(a.moveJournal()); err != nil || found {

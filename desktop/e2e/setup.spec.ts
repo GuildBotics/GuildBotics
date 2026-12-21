@@ -266,11 +266,15 @@ test("follows the first setup, saves the workspace, and opens Service", async ({
       const alternateName = alternate.split(/[\\/]/).at(-1)!;
       await page.goto(`/workspaces/${encodeURIComponent(alternateName)}/setup?section=project`);
       await expect(page.getByLabel("Project description")).toHaveValue("Alternate test workspace");
-      await page.locator("#workspace-switch").click();
+      await page.getByRole("link", { name: "Machines", exact: true }).click();
       await page
-        .getByRole("option", { name: "Manage workspaces and recover registrations" })
+        .locator(".machine-setting-row")
+        .filter({ hasText: "Hub" })
+        .first()
+        .getByRole("button")
         .click();
-      const list = page.getByRole("list", { name: "Registered workspaces" });
+      await page.getByText("Advanced settings", { exact: true }).click();
+      const list = page.getByRole("list", { name: "Managed data locations" });
       const alternateRow = list.getByRole("listitem").filter({ hasText: alternate });
       await expect(
         list.getByRole("button", { exact: true, name: `Remove registration for ${original}` }),
@@ -334,9 +338,12 @@ test("creates a named workspace, moves its data and deletes only the registratio
   const settings = "/workspaces/" + name + "/setup?section=project";
   await page.goto(settings);
   await page.getByText("Advanced settings", { exact: true }).click();
-  const field = page.getByLabel("Data location on the Hub");
-  await expect(field).toHaveValue(/.+/);
-  const source = await field.inputValue();
+  const source = await page
+    .getByText("Data location on the Hub")
+    .locator("..")
+    .locator("p")
+    .last()
+    .innerText();
   const init = await ownerApi(ctx, "/config/init", {
     method: "POST",
     headers: { "X-GuildBotics-Workspace": name },
@@ -351,21 +358,23 @@ test("creates a named workspace, moves its data and deletes only the registratio
   await expect(page.getByLabel("Project description")).toHaveValue("Example for relocation");
   await page.getByText("Advanced settings", { exact: true }).click();
   const destination = join(realpathSync.native(ctx.homeDir), "storage-example");
-  await field.fill(destination);
-  const change = page.getByRole("button", { name: "Change", exact: true });
+  await page.getByRole("button", { name: "Change", exact: true }).click();
+  await page.getByLabel("Data destination").fill(destination);
+  const change = page.getByRole("button", { name: "Move", exact: true });
   await change.click();
   const moving = page.waitForResponse((response) => response.url().endsWith("/workspace/storage"));
-  await page.getByRole("dialog").getByRole("button", { name: "Change" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Move" }).click();
   expect((await moving).status()).toBe(200);
   await expect(page.getByText(destination, { exact: true })).toBeAttached();
   await expect(page.getByLabel("Project description")).toHaveValue("Example for relocation");
   await page.locator("#workspace-switch").click();
-  await page.getByRole("option", { name: "Manage workspaces and recover registrations" }).click();
+  await page.getByRole("option", { name: "Manage workspaces" }).click();
   page.once("dialog", async (dialog) => {
     expect(dialog.message()).toContain(destination);
     await dialog.accept();
   });
-  await page.getByRole("button", { name: "Delete " + name }).click();
+  await page.getByRole("button", { name: "Actions for " + name }).click();
+  await page.getByRole("menuitem", { name: "Delete " + name }).click();
   await expect(page).not.toHaveURL(/storage-example/);
   expect(
     readFileSync(join(destination, ".guildbotics", "config", "team", "project.yml"), "utf8"),
