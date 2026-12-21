@@ -336,3 +336,82 @@ func TestAMicroVMsMetricsAreItsHostUsage(t *testing.T) {
 		t.Errorf("phase %+v, peak %v", phase, peak)
 	}
 }
+
+func TestCommitRecheckedAtBoot(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := NewMicrosandbox(Options{})
+		job := &JobRun{MemoryMiB: 8192, RAMLimits: &ci.JobLimits{MemoryReservePercent: 10}}
+		log := make(chan []byte, 8)
+		var boots int
+		start := func(context.Context, vm.Job) (*vm.Machine, error) {
+			boots++
+			return nil, io.ErrUnexpectedEOF
+		}
+		since := time.Now()
+		m.sample = func(func() []string) *ci.Machine {
+			if boots != 0 {
+				return nil
+			}
+			available := uint64(10319)
+			if time.Since(since) >= time.Second {
+				available++
+			}
+			return &ci.Machine{TotalMemoryMiB: 20000, AvailableMemoryMiB: 18000, Commit: &ci.CommitMemory{AvailableMiB: available}}
+		}
+		_, err := m.startVM(t.Context(), job, vm.Job{}, start, log)
+		if time.Since(since) != time.Second || err != io.ErrUnexpectedEOF || boots != 1 {
+			t.Fatalf("boots=%d err=%v", boots, err)
+		}
+		<-log
+		if got := string(<-log); !strings.Contains(got, "physical_available_mib=18000 commit_available_mib=10320") || !strings.Contains(got, "physical_available_mib=unknown commit_available_mib=unknown") {
+			t.Fatal(got)
+		}
+		// A failed boot releases the gate, and a host without commit data
+		// retains the original behavior.
+		boots = 0
+		_, _ = m.startVM(t.Context(), job, vm.Job{}, start, log)
+		_, _ = m.startVM(t.Context(), job, vm.Job{}, start, log)
+		if boots != 2 {
+			t.Fatalf("boots=%d", boots)
+		}
+	})
+}
+
+func TestConcurrentBootsResampleCommit(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := NewMicrosandbox(Options{})
+		var spent bool
+		m.sample = func(func() []string) *ci.Machine {
+			free := uint64(8320)
+			if spent {
+				free = 0
+			}
+			return &ci.Machine{TotalMemoryMiB: 20000, AvailableMemoryMiB: 18000, Commit: &ci.CommitMemory{AvailableMiB: free}}
+		}
+		job := &JobRun{MemoryMiB: 8192}
+		log := make(chan []byte, 4)
+		started := make(chan struct{}, 2)
+		release := make(chan struct{})
+		start := func(context.Context, vm.Job) (*vm.Machine, error) {
+			started <- struct{}{}
+			<-release
+			spent = true
+			return &vm.Machine{}, nil
+		}
+		done := make(chan error, 2)
+		for range 2 {
+			go func() { _, err := m.startVM(t.Context(), job, vm.Job{}, start, log); done <- err }()
+		}
+		synctest.Wait()
+		if len(started) != 1 {
+			t.Fatal("shared a commit sample")
+		}
+		close(release)
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+		if err := <-done; err == nil || len(started) != 1 {
+			t.Fatal("second boot ignored depleted commit")
+		}
+	})
+}

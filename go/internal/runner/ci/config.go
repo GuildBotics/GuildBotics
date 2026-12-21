@@ -323,3 +323,10 @@ func decodeTOML(table map[string]any, v any) error {
 func tomlKey(key []string) string {
 	return strings.Join(append([]string{"ci"}, key...), ".")
 }
+
+// PendingCommitMiB budgets the VM and its runtime until both appear in
+// the host sample. Round the observed ~75 MiB extra per 8 GiB VM up to
+// 1/64 of guest memory. The host reserve covers drift between samples.
+func PendingCommitMiB(vm uint64) uint64 {
+	return saturatingAdd(vm, vm/64+min(vm%64, 1))
+}

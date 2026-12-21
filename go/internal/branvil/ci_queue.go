@@ -1028,10 +1028,11 @@ func (c *ClaimRunner) budget(running []Attempt) *budget {
 		free := commit.AvailableMiB
 		for _, a := range mine {
 			if !slices.Contains(commit.StartedAttempts, a.ID) && a.Allocation != nil {
-				free = saturatingSub(free, a.Allocation.VMMemoryMiB)
+				free = saturatingSub(free, ci.PendingCommitMiB(a.Allocation.VMMemoryMiB))
 			}
 		}
 		b.commit = ptr(saturatingSub(free, c.MemberUsage.MemoryMiB))
+		b.commitReserve = c.Limits.MemoryReserveMiB(c.Machine.TotalMemoryMiB)
 	}
 	return b
 }
@@ -1040,9 +1041,14 @@ func (c *ClaimRunner) budget(running []Attempt) *budget {
 // free) when it reported its machine, and commit memory when the machine
 // accounts for it.
 type budget struct {
-	physical    bool
-	total, free resources
-	commit      *uint64
+	physical      bool
+	total, free   resources
+	commit        *uint64
+	commitReserve uint64
+}
+
+func (b *budget) requiredCommit(vm uint64) uint64 {
+	return saturatingAdd(ci.PendingCommitMiB(vm), b.commitReserve)
 }
 
 func (b *budget) shortfall(allocation Allocation, reserve resources) (resources, uint64) {
@@ -1052,7 +1058,7 @@ func (b *budget) shortfall(allocation Allocation, reserve resources) (resources,
 	}
 	var commit uint64
 	if b.commit != nil {
-		commit = saturatingSub(allocation.VMMemoryMiB, *b.commit)
+		commit = saturatingSub(b.requiredCommit(allocation.VMMemoryMiB), *b.commit)
 	}
 	return physical, commit
 }
@@ -1291,7 +1297,7 @@ func (s *claimScan) choices(r *store.Reader, runner *ClaimRunner) ([]claimChoice
 				choice.budget = &ClaimBudget{MemoryReserveMiB: runner.Limits.MemoryReserveMiB(runner.Machine.TotalMemoryMiB),
 					RemainingCPUs: remaining.cpus, RemainingMemoryMiB: remaining.memory}
 				if b.commit != nil {
-					choice.budget.RemainingCommitMiB = ptr(saturatingSub(*b.commit, est.allocation.VMMemoryMiB))
+					choice.budget.RemainingCommitMiB = ptr(saturatingSub(*b.commit, b.requiredCommit(est.allocation.VMMemoryMiB)))
 				}
 			}
 			choices = append(choices, choice)
