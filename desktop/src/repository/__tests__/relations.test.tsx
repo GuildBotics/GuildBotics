@@ -935,6 +935,33 @@ describe("relations", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("keeps the filters stable while a ticket arrives", async () => {
+    const path = "/api/v1/workspaces/acme/board/cards";
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    let initial = true;
+    const fake = fakeApi(
+      routes(undefined, {
+        [`GET ${path}`]: async () => {
+          if (!initial) await held;
+          return json(200, {
+            items: initial ? CARDS : [...CARDS, card("6", "ready")],
+            next_cursor: null,
+          });
+        },
+      }),
+    );
+    const { client } = renderApp("/workspaces/acme/task-flow");
+    const first = await screen.findByRole("article", { name: /^acme\/demo#1 / });
+    initial = false;
+    act(() => applyChange({ kind: "ticket", path: "acme/demo", id: "6" }, client));
+    await waitFor(() => expect(fake.calls("GET", path)).toHaveLength(2));
+    expect(first).toBeVisible();
+    expect(screen.getByRole("search")).not.toHaveTextContent("Refreshing…");
+    release();
+    expect(await screen.findByRole("article", { name: /^acme\/demo#6 / })).toBeVisible();
+  });
+
   it("shows a failure to read the closed tickets it needs, offers to retry, and relates nothing until they are read", async () => {
     const user = userEvent.setup();
     // #8's parent #7 is closed: the closed tickets are needed, and their first reads fail.
@@ -955,14 +982,13 @@ describe("relations", () => {
     // Meanwhile the open tickets are shown (#8 without its parent, so without relations), and nothing can be dragged.
     await screen.findByRole("article", { name: /^acme\/demo#8 / });
     expect(draggable("8")).toHaveAttribute("draggable", "false");
-    // After the query's own retries, the failure is shown with a retry, and nothing is still "refreshing".
+    // After the query's own retries, the failure is shown with a retry.
     const closedReads = () =>
       fake
         .calls("GET", "/api/v1/workspaces/acme/board/cards")
         .filter((r) => r.search.includes("state=all"));
     expect(await screen.findByRole("alert")).toHaveTextContent("The board could not be read.");
     expect(closedReads()).toHaveLength(3);
-    expect(screen.queryByText("Refreshing…")).not.toBeInTheDocument();
     expect(draggable("8")).toHaveAttribute("draggable", "false");
 
     failing = false;

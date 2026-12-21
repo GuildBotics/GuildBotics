@@ -463,7 +463,6 @@ export function RelationsView({ workspace }: { workspace: string }) {
           onFilter={onFilter}
           includeClosed={includeClosed}
           onIncludeClosed={(include) => showClosed(String(include))}
-          status={required.isFetching && shown && t("common.refreshing")}
         />
         {repos.isError && <ErrorMessage error={repos.error} />}
         {required.isError && (

@@ -1,6 +1,6 @@
-import { Checkbox, MultiSelect, Pill, Select, Text, TextInput } from "@mantine/core";
+import { Checkbox, MultiSelect, Pill, Select, TextInput } from "@mantine/core";
 import { Search } from "lucide-react";
-import { useMemo, type ReactNode } from "react";
+import { useMemo } from "react";
 import { LANES, type Card } from "../../api/types";
 import type { Person } from "../../components/PeoplePicker";
 import { Person as PersonLabel, usePersonLabel } from "../../components/common";
@@ -15,7 +15,7 @@ const NOBODY = "-";
  * The filters over a workspace's cards (its board, the relations of its
  * tickets): text, assignees, lane, label, repository (when the workspace has
  * more than one), how tickets are handled, and whether closed tickets are
- * shown; `status` follows them.
+ * shown.
  */
 export function CardFilters({
   cards,
@@ -25,7 +25,6 @@ export function CardFilters({
   onFilter,
   includeClosed,
   onIncludeClosed,
-  status,
 }: {
   cards: Card[];
   people: Person[];
@@ -35,7 +34,6 @@ export function CardFilters({
   onFilter: (filter: CardFilter) => void;
   includeClosed: boolean;
   onIncludeClosed: (include: boolean) => void;
-  status: ReactNode;
 }) {
   const t = useT();
   const personLabel = usePersonLabel();
@@ -170,9 +168,6 @@ export function CardFilters({
         disabled={filter.lane === "done"}
         onChange={(e) => onIncludeClosed(e.currentTarget.checked)}
       />
-      <Text size="xs" c="dimmed" aria-live="polite" role="status" className="board-status">
-        {status}
-      </Text>
     </form>
   );
 }
