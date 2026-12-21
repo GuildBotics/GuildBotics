@@ -9,7 +9,6 @@ import {
   CardView,
   ChildrenToggle,
   CopyUrlItem,
-  DeleteCardItem,
   InteractiveItem,
   LaneButton,
   LazyMenu,
@@ -171,7 +170,6 @@ export const RelationCard = memo(function RelationCard({
           <Menu.Divider />
           <InteractiveItem card={card} />
           <CopyUrlItem url={card.url} />
-          <DeleteCardItem card={card} />
         </LazyMenu>
       </div>
     </CardView>

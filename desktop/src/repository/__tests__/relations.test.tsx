@@ -207,7 +207,6 @@ describe("relations", () => {
       "Add next ticket",
       "Interactive",
       "Copy URL",
-      "Delete",
     ]);
     const write = vi.spyOn(navigator.clipboard, "writeText");
     // Freeze the clock while checking the exact delay from a successful copy.
