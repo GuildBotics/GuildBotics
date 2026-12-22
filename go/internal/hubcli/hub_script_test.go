@@ -979,14 +979,16 @@ func TestHubScriptRecordsExternalStorageAndClearsScratchBeforeUnlock(t *testing.
 	scratch := filepath.Join(held, "update-files")
 	requireHubText(t, h.read("calls"), "tar|-xf|"+filepath.Join(scratch, "source.tar")+"|-C|")
 	for _, step := range []string{"restore", "upgrade"} {
+		build := "new"
 		suffix := "|--data-dir|" + filepath.Join(scratch, "rehearsal")
 		if step == "restore" {
+			build = "old"
 			suffix += "|--link-ci-artifacts"
 		}
 		actions := h.read("actions")
 		found := false
 		for line := range strings.Lines(actions) {
-			found = found || strings.HasPrefix(line, "new|server|hub-data|"+step+"|") &&
+			found = found || strings.HasPrefix(line, build+"|server|hub-data|"+step+"|") &&
 				strings.HasSuffix(strings.TrimSpace(line), suffix)
 		}
 		if !found {

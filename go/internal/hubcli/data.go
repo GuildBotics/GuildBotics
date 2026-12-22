@@ -41,7 +41,7 @@ type dataRoots struct {
 	Files, Locations []string
 }
 
-func (e cliEntry) hubData(ctx context.Context, action string, cmd hubDataArguments) error {
+func (e cliEntry) hubData(ctx context.Context, action string, cmd hubDataArguments) (result error) {
 	data, err := base.DataDir(os.LookupEnv)
 	if err != nil {
 		return err
@@ -112,6 +112,13 @@ func (e cliEntry) hubData(ctx context.Context, action string, cmd hubDataArgumen
 	}
 	if err != nil {
 		return err
+	}
+	if action == "upgrade" && len(upgradePath) > 0 {
+		var files upgradeFiles
+		defer func() { result = errors.Join(result, files.finish(result != nil)) }()
+		if err := files.upgrade(roots, codeHost); err != nil {
+			return err
+		}
 	}
 	localEdits, err := checkRecords(e.language, roots.Files, action == "upgrade")
 	if err != nil {

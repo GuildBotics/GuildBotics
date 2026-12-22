@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""Keep each verified build reachable by a single schema upgrade and mark
-format changes as release points."""
+"""Verify retained Hub conversions and mark release points."""
 
 import os
 import re
@@ -11,6 +10,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 STORE = "go/internal/branvil/store/schema.go"
 UPGRADE = "go/internal/branvil/upgrade.go"
+SHARED = "go/internal/base/files.go"
+PATH = "go/internal/hubcli/upgrade_path.go"
+RUNS = "hub-required-runs"
 LOCAL = "go/internal/base/local_schema.go"
 LOCAL_UPGRADE = "go/internal/hubcli/local_migration.go"
 
@@ -36,6 +38,9 @@ def main() -> int:
         return 0
     sha = git("rev-parse", "--verify", "--end-of-options", f"{verified}^{{commit}}")
     verified = sha.stdout.decode().strip()
+    if (ROOT / SHARED).exists() or at(verified, PATH) is not None:
+        check_path(verified)
+    check_runs(verified)
     if not check_step(
         "Branvil storage format", STORE, "SchemaVersion", UPGRADE, verified
     ):
@@ -53,6 +58,48 @@ def main() -> int:
     ):
         return 1
     return 0
+
+
+def check_runs(verified: str) -> None:
+    previous = at(verified, RUNS) or b""
+    current = (ROOT / RUNS).read_bytes() if (ROOT / RUNS).exists() else b""
+    if current == previous:
+        return
+    reason = current[len(previous) :].decode()
+    if (
+        not current.startswith(previous)
+        or not reason.endswith("\n")
+        or len(reason.splitlines()) != 1
+        or not reason.strip()
+    ):
+        raise ValueError(f"Append one required startup reason to {RUNS}")
+    print(f"::release-point::required-run {reason.strip()}")
+
+
+def check_path(verified: str) -> None:
+    source = (ROOT / PATH).read_bytes()
+    pattern = rb'^\t\{"(branvil|shared|local)", ([0-9]+), ([A-Za-z_]\w*)\},$'
+    steps = re.findall(pattern, source, re.M)
+    old = re.findall(pattern, at(verified, PATH) or b"", re.M)
+    if steps[: len(old)] != old or any(fn == b"nil" for _, _, fn in steps):
+        raise ValueError("Keep the verified upgrade path in release order")
+    for key, path, name, baseline in [
+        (b"branvil", STORE, "SchemaVersion", 60),
+        (b"shared", SHARED, "SharedRecordSchemaVersion", 6),
+        (b"local", LOCAL, "LocalRecordSchemaVersion", 6),
+    ]:
+        target = version((ROOT / path).read_bytes(), name, path)
+        actual = [int(v) for kind, v, _ in steps if kind == key]
+        if target < baseline or actual != list(range(baseline + 1, target + 1)):
+            raise ValueError(
+                f"Incomplete {key.decode()} upgrade path from {baseline} to {target}"
+            )
+        if path == SHARED:
+            before = version(at(verified, path) or b"", name, path)
+            if target not in (before, before + 1):
+                raise ValueError("Raise the shared version one step at a time")
+            if target != before:
+                print(f"::release-point::Shared record format {before} → {target}")
 
 
 def at(commit: str, path: str) -> bytes | None:
@@ -84,7 +131,12 @@ def check_step(
         reason = "the checkout must keep the verified version or raise it by one"
     elif after == before and changed:
         reason = f"{Path(upgrade).name} changed without raising the verified version"
-    elif after != before and initial is not None and not changed:
+    elif (
+        after != before
+        and initial is not None
+        and not changed
+        and not (ROOT / PATH).exists()
+    ):
         reason = f"{Path(upgrade).name} must convert the previous local version"
     if reason:
         print(
@@ -96,7 +148,6 @@ def check_step(
         return False
     print(f"schema-raise passed: verified version {before}, checkout version {after}.")
     if after != before:
-        # The Hub upgrades one step at a time: this commit is released by itself.
         print(f"::release-point::{label} {before} → {after}")
     return True
 

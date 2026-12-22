@@ -129,7 +129,7 @@ it.each([
       kind: "failed",
       sha: "c".repeat(40),
       stage: stageCode,
-      reason: "The new build did not start.",
+      reason: stageCode === "requirements" ? "shared 7 → 8" : "The new build did not start.",
       next: "Run recover.",
     } as const;
     render(
@@ -146,6 +146,7 @@ it.each([
         i18n.t(`hub.recovery.${stageCode}`, { defaultValue: i18n.t("hub.recovery.default") }),
       ),
     ).toBeVisible();
+    if (stageCode === "requirements") expect(screen.getByText(/共有記録.*7 → 8/)).toBeVisible();
     expect(screen.queryByText(update.reason)).not.toBeInTheDocument();
     expect(screen.queryByText(update.next, { exact: false })).not.toBeInTheDocument();
     expect(screen.getByText(update.sha.slice(0, 10))).toHaveClass("sha");

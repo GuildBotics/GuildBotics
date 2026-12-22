@@ -141,14 +141,14 @@ func TestHubManualUpdateConfirmationUsesSessionAndMatchesSteps(t *testing.T) {
 	if result := call(sha, csrf); result.Status != 200 {
 		t.Fatalf("%d %s", result.Status, result.Body)
 	}
-	if data := string(fileBytes(t, filepath.Join(dir, "auto-update-confirmed.json"))); data != `[{"version":8,"ticket":"https://example.test/task"}]` {
-		t.Fatal(data)
-	}
-	write(next, "8")
-	if got := read(); got["confirmed"] != true || got["sha"] != next {
+	if got := read(); got["confirmed"] != true {
 		t.Fatal(got)
 	}
-	write(next, "9")
+	write(next, "8")
+	if got := read(); got["confirmed"] != false || got["sha"] != next {
+		t.Fatal(got)
+	}
+	write(sha, "9")
 	if got := read(); got["confirmed"] != false {
 		t.Fatal(got)
 	}

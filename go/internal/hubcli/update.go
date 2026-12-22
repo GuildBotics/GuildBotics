@@ -443,8 +443,8 @@ func (h *hubUpdater) restoreService(ctx context.Context) error {
 	return os.Remove(path)
 }
 
-func schemaVersion(source string) (uint64, error) {
-	const prefix = "const SchemaVersion = "
+func schemaVersion(source, name string) (uint64, error) {
+	prefix := "const " + name + " = "
 	var version uint64
 	found := false
 	for line := range strings.SplitSeq(source, "\n") {
@@ -464,14 +464,6 @@ func schemaVersion(source string) (uint64, error) {
 		return 0, errors.New("Storage schema version missing")
 	}
 	return version, nil
-}
-
-func (h *hubUpdater) schema(ctx context.Context, sha string) (uint64, error) {
-	text, err := h.git(ctx, "show", sha+":"+schemaSource)
-	if err != nil {
-		return 0, err
-	}
-	return schemaVersion(text)
 }
 
 func (h *hubUpdater) declarationAt(ctx context.Context, sha string) (migrationDeclaration, error) {

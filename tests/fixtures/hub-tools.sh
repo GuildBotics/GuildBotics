@@ -180,9 +180,15 @@ case "$name" in
                         [ "$8" = --link-ci-artifacts ] && [ -z "${GUILDBOTICS_HUB_LINK_CI_ARTIFACTS:-}" ] || exit 1
                         [ -f "$5/manifest.json" ] || exit 1
                         mkdir "$7"
+                        if [ -f "$FAKE_ROOT/steps" ]; then cp -R "$FAKE_ROOT/live/." "$7/"; fi
                         touch "$7/manifest.json" "$7/rehearsed"
                         ;;
                     upgrade|check)
+                        if [ "$3" = upgrade ] && [ -f "$FAKE_ROOT/steps" ]; then
+                            dir=${5:-$FAKE_ROOT/live}
+                            dir=$(cd "$dir" && pwd -P)
+                            GB_TEST_ROLE=upgrade-fixture exec "$GUILDBOTICS_TEST_BINARY" server hub-data upgrade --data-dir "$dir" 2>>"$FAKE_ROOT/actions"
+                        fi
                         if [ "$#" -gt 3 ]; then
                             # A restored backup: the rehearsal.
                             [ -f "$5/rehearsed" ] || exit 1
