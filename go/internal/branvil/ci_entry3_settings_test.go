@@ -811,7 +811,14 @@ func TestSpaceHistoryTracksActualRunsAcrossRetries(t *testing.T) {
 		if status != 200 {
 			t.Fatal(status, result)
 		}
-		rows := w.OK(path, w.Rowan).Items()
+		jobs := w.OK(path, w.Rowan).Items()
+		if len(jobs) != 1 || jobs[0].N("runs") != float64(i+1) || jobs[0].Null("median") {
+			t.Fatal(jobs)
+		}
+		rows := jobs[0].At("areas").Items()
+		if rows[0].S("area") == "/work" {
+			rows[0], rows[1] = rows[1], rows[0]
+		}
 		if len(rows) != 2 || rows[0].S("state") != "caution" || rows[1].N("latest", "limit") != 200 {
 			t.Fatal(rows)
 		}
@@ -838,6 +845,79 @@ func TestSpaceHistoryTracksActualRunsAcrossRetries(t *testing.T) {
 	}
 	w.Restart()
 	if rows := w.OK(path+"?attempt="+id, w.Rowan).Items(); len(rows) != 2 || rows[1].N("previous", "peak") != 140 || rows[1].N("latest", "percent") != 95 {
+		t.Fatal(rows)
+	}
+}
+
+func TestSpaceHistoryWindowAndExecutionMetrics(t *testing.T) {
+	t.Parallel()
+	w := branviltest.NewWorld(t, nil)
+	runner := branviltest.NewRunner(w, "worker")
+	queuePipeline(w, "setup")
+	c := runner.NextClaim()
+	status, result := runner.Post(c, "finish", map[string]any{"lease": c.S("lease"), "conclusion": "success", "image_digest": branviltest.RunnerDigest})
+	if status != 200 {
+		t.Fatal(result)
+	}
+	id := c.S("attempt_id")
+	today := time.Now().UTC().Truncate(24 * time.Hour)
+	err := w.Service.Store.Write(func(tx *store.Writer) error {
+		original, err := branvil.GetAttempt(&tx.Reader, id)
+		if err != nil {
+			return err
+		}
+		for i, kind := range []string{"success", "success", "failure", "timed_out", "startup_failure", "skipped", "cancelled", "success", "startup_failure", "success", "success"} {
+			a := *original
+			a.ID = fmt.Sprintf("%s-%d", id, i)
+			if i == 0 {
+				a.ID = id
+			}
+			a.Seq = uint64(i + 1)
+			a.Conclusion = &kind
+			end := today.AddDate(0, 0, -29).Add(time.Duration(i) * time.Minute)
+			if i >= 9 {
+				end = end.AddDate(0, 0, -2)
+				a.Job.Name = "inactive"
+				a.Spaces = &ci.Workspaces{Work: &ci.SpaceUsage{Peak: uint64(i * 9), Limit: 100}}
+				a.LogsPruned = true
+			}
+			a.StartedAt = new(end.Add(-time.Duration(10+i*2) * time.Second).Format(time.RFC3339))
+			a.FinishedAt = new(end.Format(time.RFC3339))
+			if i == 7 {
+				a.ReusedFrom = &id
+			}
+			if i == 8 {
+				a.Runner = nil
+				a.StartedAt = nil
+			}
+			if i == 2 || i == 3 {
+				a.Allocation = &branvil.Allocation{VMMemoryMiB: uint64(i * 100)}
+				a.Resources = &ci.AttemptResources{GuestPeakMemoryMiB: new(uint64(150))}
+			}
+			if err := tx.Put(store.CIAttempts, branvil.AttemptKey(a.ID), &a); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.Restart()
+	path := w.RepoPath() + "/ci-spaces"
+	jobs := w.OK(path, w.Rowan).Items()
+	if len(jobs) != 1 {
+		t.Fatal(jobs)
+	}
+	j := jobs[0]
+	if j.N("runs") != 5 || j.N("failed") != 3 || j.N("timeout") != 1 || j.N("startup") != 1 || j.S("recent", 0, "kind") != "startup_failure" || j.S("recent", 2, "kind") != "failure" {
+		t.Fatal(j)
+	}
+	if j.N("median") != 11 || j.N("longest", "value") != 12 || j.N("memory", "value") != 75 || !j.Null("space") || j.N("times", 0) != 11 || j.N("failures", 0) != 3 || !j.Null("times", 1) {
+		t.Fatal(j)
+	}
+	rows := w.OK(path+"?attempt="+id+"-10", w.Rowan).Items()
+	if len(rows) != 1 || rows[0].N("latest", "peak") != 90 || rows[0].N("previous", "peak") != 81 {
 		t.Fatal(rows)
 	}
 }

@@ -1,3 +1,4 @@
+import { useLocation } from "react-router";
 import { DiskWarnings, diskTone } from "./DiskWarnings";
 import { Button, Stack, Text } from "@mantine/core";
 import { AlertBand } from "../../ui/AlertBand";
@@ -21,6 +22,7 @@ interface Warning {
 export function RepositoryAlertBands({ hubOperating }: { hubOperating: boolean }) {
   const t = useT();
   const scope = useWorkspacePath();
+  const { pathname } = useLocation();
   const diagnostics = useDiagnostics();
   const label = useRunnerLabel();
   const [dismissed, setDismissed] = useState<Set<string>>(() => new Set());
@@ -28,11 +30,16 @@ export function RepositoryAlertBands({ hubOperating }: { hubOperating: boolean }
   const warnings: Warning[] = [];
   const repos = useRepos().data?.items.filter((r) => !r.archived) ?? [];
   const spaces = useQueries({ queries: repos.map((r) => spaceQuery(r.path)) });
-  spaces.forEach(({ data }, i) => {
-    const active = data?.filter((r) => r.state === "warning");
-    if (!active?.length) return;
+  spaces.forEach(({ data, error }, i) => {
+    const active = data?.filter((r) => r.areas[0]?.state === "warning");
+    if (error || !active?.length) return;
     const repo = repos[i]!.path;
-    const alerts = active.map((r) => JSON.stringify([repo, r.job, r.area, r.alert?.id]));
+    if (pathname === href.ci(repo.split("/")[0]!, repo)) return;
+    const alerts = active.flatMap((j) =>
+      j.areas
+        .filter((r) => r.state === "warning")
+        .map((r) => JSON.stringify([repo, j.job, r.area, r.alert?.id])),
+    );
     if (alerts.every((id) => dismissed.has(id))) return;
     warnings.push({
       id: "ci:" + repo,

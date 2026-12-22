@@ -205,7 +205,15 @@ function RepositoryTabs({ workspace, repo }: { workspace: string; repo: string }
     <nav {...getStyles("list", { variant })} aria-label={t("nav.repositories")}>
       {[
         { to: href.repo(repo), label: t("nav.pulls") },
-        { to: href.ci(workspace, repo), label: t("nav.ci") + counts },
+        {
+          to: href.ci(workspace, repo),
+          label: (
+            <>
+              {t("nav.ci")}
+              {counts}
+            </>
+          ),
+        },
         { to: href.releases(workspace, repo), label: t("nav.releases") },
       ].map(({ to, label }) => (
         <UnstyledButton

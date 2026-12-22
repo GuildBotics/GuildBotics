@@ -35,7 +35,15 @@ import type {
   RunnerRecovery,
   RunnerSelection,
 } from "../../api/types";
-import { ErrorMessage, Loading, Sha, StateBadge, Time, type Tone } from "../../components/common";
+import {
+  useDuration,
+  ErrorMessage,
+  Loading,
+  Sha,
+  StateBadge,
+  Time,
+  type Tone,
+} from "../../components/common";
 import { useT } from "../../i18n";
 import { resourceShortfallText } from "../../i18n/resourceShortfall";
 import {
@@ -134,17 +142,6 @@ function PathSkipReason({
       ))}
     </Stack>
   );
-}
-
-/** Whole seconds in minutes and seconds ("3m 12s"). */
-function useDuration() {
-  const t = useT();
-  return (secs: number) => {
-    const s = Math.max(0, Math.floor(secs));
-    return s < 60
-      ? t("ci.seconds", { seconds: s })
-      : t("ci.minutesSeconds", { minutes: Math.floor(s / 60), seconds: s % 60 });
-  };
 }
 
 /** How long a job ran, or has run so far (counting each second from when it

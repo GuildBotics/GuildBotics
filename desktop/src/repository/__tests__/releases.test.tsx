@@ -418,11 +418,32 @@ it("opens the warned repository and links the active warning and latest measurem
     "GET /api/v1/repos/acme/demo/ci-spaces": json(200, [
       {
         job: "build",
-        area: "/tmp",
-        latest,
-        alert,
-        state: "warning",
-        daily: { "2026-12-02": { ...latest, id: "att_day" }, "2026-12-01": alert },
+        areas: [
+          { area: "/tmp", latest, alert, state: "warning" },
+          { area: "RAM", latest, alert, state: "caution" },
+        ],
+        since: "2026-12-01",
+        runs: 5,
+        failed: 1,
+        startup: 1,
+        timeout: 0,
+        median: 13,
+        longest: { id: "att_day", value: 23 },
+        memory: null,
+        space: null,
+        recent: [{ id: "att_high", kind: "startup_failure", at: alert.at }],
+        times: [13],
+        failures: [1],
+        memories: [null],
+        spaces: [90],
+      },
+      {
+        job: "alpha",
+        areas: [],
+        runs: 3,
+        failed: 0,
+        median: null,
+        memory: { peak: 50, limit: 100, value: 50, id: "att_mem" },
       },
     ]),
   });
@@ -434,12 +455,44 @@ it("opens the warned repository and links the active warning and latest measurem
   );
   expect(window.location.pathname).toBe("/workspaces/acme/repos/demo/ci");
   const table = within(await screen.findByRole("table", { name: "CI workspaces" }));
+  expect(screen.queryByRole("region", { name: "Warnings" })).toBeNull();
+  const names = () =>
+    table
+      .getAllByRole("button")
+      .slice(5)
+      .map((b) => b.textContent);
+  expect(screen.queryByRole("img", { name: /Jobs with workspace cautions/ })).toBeNull();
+  expect(table.getByRole("columnheader", { name: "Workspace" })).toHaveAttribute(
+    "aria-sort",
+    "descending",
+  );
+  expect(table.getAllByText("Not measured")).toHaveLength(3);
+  expect(names()).toEqual(["build", "alpha"]);
+  for (const [label, first, last] of [
+    ["Job", "alpha", "build"],
+    ["Duration", "build", "build"],
+    ["Failure rate", "build", "alpha"],
+    ["Memory", "alpha", "alpha"],
+    ["Workspace", "build", "build"],
+  ] as const) {
+    const button = table.getByRole("button", { name: label });
+    await user.click(button);
+    expect(names()[0]).toBe(first);
+    await user.click(button);
+    expect(names()[0]).toBe(last);
+  }
+  const expand = table.getByRole("button", { name: "build" });
+  await user.click(expand);
+  expect(table.getByText(/Startup failures 1/)).toBeVisible();
+  await user.click(expand);
+  expect(table.queryByText("Daily trends")).toBeNull();
+  await user.click(expand);
   for (const [name, id] of [
     [/150 B/, "att_low"],
     [/90 B/, "att_high"],
-    [/12-02/, "att_day"],
+    [/Longest/, "att_day"],
   ] as const) {
-    const link = table.getByRole("link", { name });
+    const link = table.getAllByRole("link", { name })[0]!;
     expect(link).toHaveAttribute("href", `/workspaces/acme/repos/demo/jobs/${id}`);
     await user.click(link);
     expect(window.location.pathname).toBe("/workspaces/acme/repos/demo/ci");
@@ -448,8 +501,8 @@ it("opens the warned repository and links the active warning and latest measurem
     await user.click(dialog.getByRole("button", { name: "Close" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   }
-  expect(table.getByText(/linux/)).toBeVisible();
-  expect(screen.getByRole("link", { name: /Caution: 0 · Warning: 1/ })).toHaveAttribute(
+  expect(table.getAllByText(/linux/)[0]).toBeVisible();
+  expect(screen.getByRole("link", { name: /Jobs with workspace warnings: 1/ })).toHaveAttribute(
     "aria-current",
     "page",
   );
@@ -473,11 +526,7 @@ it("keeps a dismissed CI warning hidden until a new warning starts", async () =>
     json(200, [
       {
         job: "build",
-        area: "/work",
-        latest,
-        alert,
-        state: alert ? "warning" : "normal",
-        daily: {},
+        areas: [{ area: "/work", latest, alert, state: alert ? "warning" : "normal" }],
       },
     ]);
   fakeApi({
@@ -490,15 +539,16 @@ it("keeps a dismissed CI warning hidden until a new warning starts", async () =>
       row(again, again),
     ],
   });
-  const { client } = renderApp("/workspaces/acme/repos/demo/ci");
+  const { client } = renderApp("/workspaces/acme/repos/web");
   const warning = () => screen.queryByRole("region", { name: "Warnings" });
   const banner = await screen.findByRole("region", { name: "Warnings" });
   await user.click(within(banner).getByRole("button", { name: "Close" }));
   expect(warning()).toBeNull();
   for (const point of [next, cleared, again]) {
     await client.invalidateQueries({ queryKey: ["repo", "acme/demo", "spaces"] });
-    await screen.findByRole("link", { name: new RegExp(point.peak + " B") });
-    if (point === again) expect(warning()).toBeVisible();
+
+    if (point === again)
+      expect(await screen.findByRole("region", { name: "Warnings" })).toBeVisible();
     else expect(warning()).toBeNull();
   }
 });

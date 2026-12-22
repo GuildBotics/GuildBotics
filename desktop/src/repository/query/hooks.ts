@@ -285,8 +285,8 @@ export const useJobLog = (repo: string, id: string, tail: number, enabled = true
     enabled,
   });
 
-export const spaceQuery = (repo: string, attempt?: string) =>
+export const spaceQuery = (repo: string) =>
   queryOptions({
-    queryKey: ["repo", repo, "spaces", attempt],
-    queryFn: () => api.jobs.spaces(repo, attempt),
+    queryKey: ["repo", repo, "spaces"],
+    queryFn: () => api.jobs.spaces(repo),
   });
