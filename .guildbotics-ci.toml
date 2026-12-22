@@ -228,14 +228,17 @@ python -m pytest --confcutdir=tests/scripts tests/scripts/test_hub_forward_windo
 ''']
 timeout_secs = 1800
 
-# What needs the macOS SDK and cgo. scripts/macos-ci-image.sh builds the image.
+# What needs the macOS SDK and cgo, with the build of the macOS client.
+# scripts/macos-ci-image.sh builds the image.
 [[jobs]]
 name = "go-macos"
 required = true
 os = "macos"
 paths = [
   "go/**", "**/*.go", "go.mod", "go.sum", ".guildbotics-ci.toml",
+  "scripts/go-build.sh", "scripts/build-client.sh",
   # assets.go embeds them.
+  "scripts/hub-forward.ps1",
   "skills/guildbotics/SKILL.md", "guildbotics/templates/**", "hub-update.json",
 ]
 image = "guildbotics/macos-ci:dev"
@@ -246,6 +249,16 @@ export GOMODCACHE="$PWD/.ci/go/mod" GOCACHE="$PWD/.ci/go/build" GOFLAGS=-modcach
 go run ./go/cmd/native-ci
 # The client with the Keychain adapter it is distributed with.
 GOFLAGS="-modcacherw -tags=client_keychain -ldflags=-linkmode=internal" go test -count=1 ./go/cmd/guildbotics-client
+''', '''
+set -eu
+export PATH="/usr/local/bin:$PATH"
+export GOMODCACHE="$PWD/.ci/go/mod" GOCACHE="$PWD/.ci/go/build" GOFLAGS=-modcacherw
+scripts/build-client.sh macos target/client/macos
+archs="$(lipo -archs target/client/macos)"
+version="$(target/client/macos version)"
+echo "macOS client: $archs $version"
+test "$archs" = arm64
+test "$version" = "0.1.0+$(git rev-parse HEAD)"
 ''']
 timeout_secs = 1800
 cache = { paths = [".ci/go"], key_files = ["go.sum"] }
@@ -284,7 +297,8 @@ commands = ["npm_config_cache=/work/.ci/npm npx --yes jscpd@5.0.14 --config jscp
 timeout_secs = 300
 cache = { paths = [".ci/npm"], key_files = ["jscpd.go.json"] }
 
-# The client, built for each system as the Hub builds it for its machines.
+# The Windows and Linux clients, built as the Hub builds them for its machines.
+# go-macos builds the macOS one.
 # go-test's go/internal/policy checks that the build leaves out Branvil, the
 # Hub and the embedded microVM runtime.
 [[jobs]]
@@ -321,25 +335,6 @@ image = "guildbotics/agent-environment:dev"
 commands = ['''
 export GOMODCACHE=/work/.ci/go/mod GOCACHE=/work/.ci/go/build GOFLAGS=-modcacherw
 scripts/build-client.sh linux target/client/linux
-''']
-timeout_secs = 900
-cache = { paths = [".ci/go"], key_files = ["go.sum"] }
-
-[[jobs]]
-name = "client-macos"
-required = true
-paths = [
-  "go/**", "go.mod", "go.sum", "assets.go", "scripts/go-build.sh", "scripts/build-client.sh", ".guildbotics-ci.toml",
-  # assets.go embeds them.
-  "scripts/hub-forward.ps1",
-  "skills/guildbotics/SKILL.md", "guildbotics/templates/locales/**",
-  "guildbotics/templates/member/**", "guildbotics/templates/environment/cli_provision.json",
-  "hub-update.json",
-]
-image = "guildbotics/agent-environment:dev"
-commands = ['''
-export GOMODCACHE=/work/.ci/go/mod GOCACHE=/work/.ci/go/build GOFLAGS=-modcacherw ZIG_HOME=/work/.ci/go/zig
-scripts/build-client.sh macos target/client/macos
 ''']
 timeout_secs = 900
 cache = { paths = [".ci/go"], key_files = ["go.sum"] }
