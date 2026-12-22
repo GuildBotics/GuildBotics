@@ -51,7 +51,7 @@ func checkPush(repo *Repo, member *Member, updates []refChange, existing map[str
 			}
 		case strings.HasPrefix(u.Ref, "refs/tags/"):
 			tag := strings.TrimPrefix(u.Ref, "refs/tags/")
-			if strings.HasPrefix(tag, releasePrefix) || released[tag] != "" {
+			if strings.HasPrefix(tag, "stable/") || strings.HasPrefix(tag, releasePrefix) || released[tag] != "" {
 				return errForbidden("%s is a release tag: releases are made on the repository's Releases page.", u.Ref)
 			}
 			if !creating && !owner {

@@ -3,10 +3,13 @@ package branvil
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
+	"reflect"
 	"strings"
 	"time"
 
@@ -43,12 +46,12 @@ func githubMissing(err error) bool {
 }
 
 // Reconcile the tag without ever moving an existing ref.
-func (g *githubHost) previewTag(ctx context.Context, who upstreamUser, repo, tag, sha string) error {
+func (g *githubHost) previewTag(ctx context.Context, who upstreamUser, repo, tag, sha string, create bool) error {
 	root := "/repos/" + repo + "/git/"
 	ref := "tags/" + tag
 	var got struct{ Object struct{ SHA, Type string } }
 	err := g.send(ctx, http.MethodGet, who, root+"ref/"+githubEscape(ref, true), nil, &got)
-	if githubMissing(err) {
+	if create && githubMissing(err) {
 		err = g.send(ctx, http.MethodPost, who, root+"refs", map[string]string{"ref": "refs/" + ref, "sha": sha}, &got)
 	}
 	if err != nil {
@@ -82,12 +85,12 @@ func (g *githubHost) previewDraft(ctx context.Context, who upstreamUser, repo, t
 		}
 	}
 	if release.ID == 0 {
-		input := map[string]any{"tag_name": tag, "draft": true, "prerelease": true, "body": body, "name": tag}
+		input := map[string]any{"tag_name": tag, "draft": true, "prerelease": strings.HasPrefix(tag, "preview/"), "body": body, "name": tag}
 		if err := g.send(ctx, http.MethodPost, who, path, input, &release); err != nil {
 			return release, err
 		}
 	}
-	if release.ID <= 0 || release.Tag != tag || !release.Prerelease || release.Body != body {
+	if release.ID <= 0 || release.Tag != tag || release.Prerelease != strings.HasPrefix(tag, "preview/") || release.Body != body {
 		return release, errPreviewConflict
 	}
 	return release, nil
@@ -147,7 +150,7 @@ func (r githubRelease) missing(assets []previewAsset) ([]previewAsset, error) {
 }
 
 func (g *githubHost) publishPreview(ctx context.Context, who upstreamUser, repo, tag, sha, body string, assets []previewAsset, stage func(string) error) error {
-	if err := g.previewTag(ctx, who, repo, tag, sha); err != nil {
+	if err := g.previewTag(ctx, who, repo, tag, sha, true); err != nil {
 		return err
 	}
 	if err := stage("assets"); err != nil {
@@ -189,7 +192,7 @@ func (g *githubHost) publishPreview(ctx context.Context, who upstreamUser, repo,
 		if err := g.send(ctx, http.MethodGet, who, path, nil, &checked); err != nil {
 			return err
 		}
-		if checked.ID != draft.ID || checked.Tag != tag || !checked.Prerelease || checked.Body != body {
+		if checked.ID != draft.ID || checked.Tag != tag || checked.Prerelease != strings.HasPrefix(tag, "preview/") || checked.Body != body {
 			return errPreviewConflict
 		}
 		left, err := checked.missing(assets)
@@ -207,16 +210,100 @@ func (g *githubHost) publishPreview(ctx context.Context, who upstreamUser, repo,
 	if err := stage("publish"); err != nil {
 		return err
 	}
-	if err := g.previewTag(ctx, who, repo, tag, sha); err != nil {
+	if err := g.previewTag(ctx, who, repo, tag, sha, true); err != nil {
 		return err
 	}
 	var published githubRelease
-	if err := g.send(ctx, http.MethodPatch, who, path, map[string]bool{"draft": false, "prerelease": true}, &published); err != nil {
+	change := map[string]any{"draft": false, "prerelease": draft.Prerelease}
+	if !draft.Prerelease {
+		change["make_latest"] = "true"
+	}
+	if err := g.send(ctx, http.MethodPatch, who, path, change, &published); err != nil {
 		return err
 	}
-	if published.ID != draft.ID || published.Tag != tag || published.Draft || !published.Prerelease || published.Body != body {
+	if published.ID != draft.ID || published.Tag != tag || published.Draft || published.Prerelease != strings.HasPrefix(tag, "preview/") || published.Body != body {
 		return errPreviewConflict
 	}
 	_, err = published.missing(assets)
 	return err
+}
+
+// Check GitHub's digests before enqueueing. On publication also hash the
+// downloaded bytes before creating any remote ref.
+func (g *githubHost) previewFiles(ctx context.Context, who upstreamUser, repo string, manifest *previewManifest, download bool) ([]previewAsset, error) {
+	if err := g.previewTag(ctx, who, repo, manifest.Tag, manifest.SHA, false); err != nil {
+		return nil, err
+	}
+	root := "/repos/" + repo + "/releases/"
+	var release githubRelease
+	if err := g.send(ctx, http.MethodGet, who, root+"tags/"+githubEscape(manifest.Tag, false), nil, &release); err != nil {
+		return nil, err
+	}
+	if release.Draft || !release.Prerelease || release.Tag != manifest.Tag || len(release.Assets) != len(protocol.ClientTargets)+1 {
+		return nil, errPreviewConflict
+	}
+	items := map[string]githubReleaseAsset{}
+	for _, item := range release.Assets {
+		if item.ID <= 0 || item.State != "uploaded" || items[item.Name].ID != 0 {
+			return nil, errPreviewConflict
+		}
+		items[item.Name] = item
+	}
+	readAsset := func(item githubReleaseAsset, limit int64) ([]byte, error) {
+		if item.ID == 0 {
+			return nil, errPreviewConflict
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, g.api+root+fmt.Sprintf("assets/%d", item.ID), nil)
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Authorization", "Bearer "+who.token)
+		req.Header.Set("Accept", "application/octet-stream")
+		client := *g.http
+		client.Timeout = 2*time.Minute + time.Duration(limit/(128<<10))*time.Second
+		resp, err := client.Do(req)
+		if err != nil {
+			return nil, &githubError{0, "GitHub download interrupted"}
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			return nil, githubFailure(resp, who.token)
+		}
+		raw, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+		if err != nil {
+			return nil, &githubError{0, "GitHub download interrupted"}
+		}
+		if len(raw) == 0 || int64(len(raw)) > limit || item.Digest != "sha256:"+protocol.ClientDigest(raw) {
+			return nil, errPreviewConflict
+		}
+		return raw, nil
+	}
+	raw, err := readAsset(items["manifest.json"], 8<<20)
+	if err != nil {
+		return nil, err
+	}
+	var source previewManifest
+	if json.Unmarshal(raw, &source) != nil || len(source.Clients) != len(protocol.ClientTargets) {
+		return nil, errInvalidManifest
+	}
+	manifest.Clients = source.Clients
+	if !reflect.DeepEqual(*manifest, source) {
+		return nil, errInvalidManifest
+	}
+	var assets []previewAsset
+	for i, target := range protocol.ClientTargets {
+		client := source.Clients[i]
+		item := items[client.Name]
+		if client.Target != target.Triple || client.Name != clientAssetName(target.Artifact, target.Binary) || len(client.SHA256) != 64 || item.Digest != "sha256:"+client.SHA256 {
+			return nil, errPreviewConflict
+		}
+		if download {
+			data, err := readAsset(item, 128<<20)
+			if err != nil {
+				return nil, err
+			}
+			assets = append(assets, previewAsset{client.Name, data})
+		}
+	}
+	return assets, nil
 }

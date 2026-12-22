@@ -53,6 +53,12 @@ for (const width of [1440, 1024]) {
       const path = decodeURIComponent(new URL(route.request().url()).pathname);
       if (path.endsWith(`/repos/${repo}/releases`)) {
         if (route.request().method() === "POST") {
+          if (route.request().postDataJSON().promote) {
+            return route.fulfill({ json: { promotion: {
+              name: "stable/2026-11-26-1", previous: "stable/2026-11-24-1",
+              changes: [commits[0].title, commits[1].title], manual: [],
+            } } });
+          }
           if (archived) {
             return route.fulfill({ status: 409, json: { error: { code: "repo_archived", message: "Archived" } } });
           }
@@ -242,6 +248,8 @@ for (const width of [1440, 1024]) {
     historyData = releases.releases.map((row, index) => ({
       ...row,
       name: `preview/2026-11-25-${index + 1}`,
+      promotable: index === 1,
+      running: index === 1,
       publication: index
         ? { status: "published", stage: "publish", url: "https://github.com/example/demo/releases" }
         : { status: "stopped", stage: "assets", reason: "conflict" },
@@ -260,6 +268,14 @@ for (const width of [1440, 1024]) {
     ).toBe(true);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
     await captureRepositoryScreen(page, "preview", width);
+
+    await history.getByRole("button", { name: "正式版にする" }).click();
+    const publish = page.getByRole("button", { name: "正式版として公開する" });
+    await expect(publish).toBeEnabled();
+    await publish.click({ trial: true });
+    await expect(page.getByRole("dialog").locator("ol")).toHaveCSS("list-style-position", "inside");
+    await captureRepositoryScreen(page, "promotion", width);
+    await page.keyboard.press("Escape");
 
     if (process.env.GUILDBOTICS_SCREENSHOT_DIR) {
       await page.goto("/workspaces/acme/repos/demo");

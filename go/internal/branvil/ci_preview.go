@@ -64,10 +64,7 @@ func (a *App) previewClients(repo *Repo, manifest *previewManifest) ([]previewAs
 		if err != nil {
 			return nil, errUnavailableClient
 		}
-		name := target.Artifact
-		if strings.HasSuffix(target.Binary, ".exe") {
-			name += ".exe"
-		}
+		name := clientAssetName(target.Artifact, target.Binary)
 		assets = append(assets, previewAsset{name, data})
 		manifest.Clients = append(manifest.Clients, previewClient{name, protocol.ClientDigest(data), target.Triple})
 	}
@@ -78,19 +75,27 @@ func (a *App) previewNotes(ctx context.Context, repo *Repo, manifest previewMani
 	var body strings.Builder
 	body.WriteString("## 更新の前に必要な手作業\n\n")
 	dir := a.Layout.RepoDir(repo.Path)
-	var installed previewStep
+	var installed uint64
 	if previous != "" {
-		raw, err := a.git.runOK(ctx, dir, "show", previous+":hub-update.json")
+		// A local release can predate the update declaration. Only a
+		// successful tree lookup may establish that the file was absent.
+		entry, err := a.git.runOK(ctx, dir, "ls-tree", "--name-only", previous, "--", "hub-update.json")
 		if err != nil {
 			return "", err
 		}
-		if json.Unmarshal([]byte(raw), &installed) != nil {
-			return "", errInvalidManifest
+		if entry != "" {
+			raw, err := a.git.runOK(ctx, dir, "show", previous+":hub-update.json")
+			if err != nil {
+				return "", err
+			}
+			if installed, err = manualVersion(raw); err != nil {
+				return "", errInvalidManifest
+			}
 		}
 	}
 	needed := false
 	for _, step := range manifest.Manual {
-		if step.Version <= installed.Version {
+		if step.Version <= installed {
 			continue
 		}
 		needed = true
@@ -100,19 +105,23 @@ func (a *App) previewNotes(ctx context.Context, repo *Repo, manifest previewMani
 		body.WriteString("ありません\n")
 	}
 	body.WriteString("\n## 前回のリリースからの変更\n\n")
-	revision := manifest.SHA
-	if previous != "" {
-		revision = previous + ".." + revision
-	}
-	titles, err := a.git.runOK(ctx, dir, "log", "--first-parent", "--format=%s", revision, "--")
-	if err != nil {
-		return "", err
-	}
-	for _, title := range lines(titles) {
-		if containsHubLink(title, a.BaseURL) {
-			return "", errPreviewConflict
+	if previous == "" && manifest.Kind == "stable" {
+		body.WriteString("最初の正式版です\n")
+	} else {
+		revision := manifest.SHA
+		if previous != "" {
+			revision = previous + ".." + revision
 		}
-		fmt.Fprintf(&body, "- %s\n", title)
+		titles, err := a.git.runOK(ctx, dir, "log", "--first-parent", "--format=%s", revision, "--")
+		if err != nil {
+			return "", err
+		}
+		for _, title := range lines(titles) {
+			if containsHubLink(title, a.BaseURL) {
+				return "", errPreviewConflict
+			}
+			fmt.Fprintf(&body, "- %s\n", title)
+		}
 	}
 	body.WriteString("\n## 配布物\n\n")
 	for _, client := range manifest.Clients {
@@ -148,6 +157,13 @@ func (a *App) previewUser(ctx context.Context, repo *Repo) (upstreamUser, error)
 	return upstreamUser{token: token.Token}, nil
 }
 
+func (e *githubError) publicationReason() string {
+	if e.status == 0 || e.status >= 500 || e.status == 408 || e.status == 429 {
+		return "network"
+	}
+	return "permission"
+}
+
 func (p *previewPublication) fail(err error, at time.Time) {
 	p.Status, p.Reason, p.NextAt = "stopped", "manifest", ""
 	var remote *githubError
@@ -157,10 +173,9 @@ func (p *previewPublication) fail(err error, at time.Time) {
 	case errors.Is(err, errUnavailableClient):
 		p.Reason = "artifact"
 	case errors.As(err, &remote):
-		if remote.status == 0 || remote.status >= 500 || slices.Contains([]int{408, 429}, remote.status) {
-			p.Status, p.Reason, p.NextAt = "waiting", "network", formatTime(at.Add(time.Minute))
-		} else {
-			p.Reason = "permission"
+		p.Reason = remote.publicationReason()
+		if p.Reason == "network" {
+			p.Status, p.NextAt = "waiting", formatTime(at.Add(time.Minute))
 		}
 	}
 }
@@ -188,7 +203,14 @@ func (a *App) advancePreview(service context.Context, id string, at time.Time, b
 		for _, sha := range slices.Backward(m.history) {
 			for _, tag := range tags[sha] {
 				p := m.state.Publications[tag]
-				if p == nil || p.Destination != repo.Upstream.Repository || p.Status == "published" {
+				if p == nil {
+					previous = sha
+					continue
+				}
+				if !m.atDestination(repo, tag) {
+					continue
+				}
+				if p.Status == "published" {
 					previous = sha
 					continue
 				}
@@ -225,7 +247,26 @@ func (a *App) advancePreview(service context.Context, id string, at time.Time, b
 						return err
 					}
 					manifest.SHA, manifest.Tag, manifest.Kind = sha, tag, "preview"
-					assets, err := a.previewClients(repo, &manifest)
+					who, err := a.previewUser(service, repo)
+					if err != nil {
+						return err
+					}
+					var assets []previewAsset
+					if strings.HasPrefix(tag, "stable/") {
+						previous = m.state.Released[m.latestStable(repo, tag)]
+						manifest.Tag = ""
+						for _, source := range tags[sha] {
+							if strings.HasPrefix(source, "preview/") {
+								manifest.Tag = source
+								break
+							}
+						}
+						assets, err = a.upstream.github.previewFiles(service, who, p.Destination, &manifest, true)
+						manifest.Tag, manifest.Kind = tag, "stable"
+						assets = append(assets, previewAsset{"manifest.json", mustJSON(manifest)})
+					} else {
+						assets, err = a.previewClients(repo, &manifest)
+					}
 					if err != nil {
 						return err
 					}
@@ -234,10 +275,6 @@ func (a *App) advancePreview(service context.Context, id string, at time.Time, b
 						return err
 					}
 					if err := stage("tag"); err != nil {
-						return err
-					}
-					who, err := a.previewUser(service, repo)
-					if err != nil {
 						return err
 					}
 					return a.upstream.github.publishPreview(service, who, p.Destination, tag, sha, notes, assets, stage)
@@ -256,4 +293,11 @@ func (a *App) advancePreview(service context.Context, id string, at time.Time, b
 		}
 		return nil
 	})
+}
+
+func clientAssetName(name, binary string) string {
+	if strings.HasSuffix(binary, ".exe") {
+		return name + ".exe"
+	}
+	return name
 }

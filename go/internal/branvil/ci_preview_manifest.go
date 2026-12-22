@@ -2,17 +2,32 @@ package branvil
 
 import (
 	"context"
-	"encoding/json"
+	"encoding/json/jsontext"
 	"errors"
 	"fmt"
 	"slices"
 	"strconv"
 	"strings"
+
+	"guildbotics/go/internal/base"
 )
 
 const previewBaseline = "go/internal/hubcli/upgrade_path.go"
 
 var errInvalidManifest = errors.New("invalid preview update history")
+
+// Missing versions default to zero. Explicit null is not a version.
+func manualVersion(raw string) (uint64, error) {
+	var fields map[string]jsontext.Value
+	if base.DecodeJSON([]byte(raw), &fields) != nil || fields == nil {
+		return 0, errInvalidManifest
+	}
+	var version uint64
+	if value, ok := fields["manual_update_version"]; ok && base.DecodeJSON(value, &version) != nil {
+		return 0, errInvalidManifest
+	}
+	return version, nil
+}
 
 // A verification can cover several merges. Map each declaration to the
 // earliest actual release containing it, once per release, oldest first.
@@ -96,19 +111,20 @@ func (a *App) previewHistory(ctx context.Context, repo *Repo, m *releaseMain, sh
 		if err != nil {
 			return result, err
 		}
-		var step previewStep
-		if json.Unmarshal([]byte(raw), &step) != nil || step.Version < version {
+		next, err := manualVersion(raw)
+		if err != nil || next < version {
 			return result, errInvalidManifest
 		}
-		if step.Version == version {
+		if next == version {
 			continue
 		}
-		version = step.Version
+		version = next
 		path := fmt.Sprintf("hub-updates/%d.md", version)
 		doc, err := git("show", sha+":"+path)
 		if err != nil || strings.TrimSpace(doc) == "" || containsHubLink(doc, a.BaseURL) {
 			return result, errInvalidManifest
 		}
+		step := previewStep{Version: version}
 		step.Instructions = a.upstream.github.web + "/" + repo.Upstream.Repository + "/blob/" + sha + "/" + path
 		result.Manual = append(result.Manual, step)
 	}

@@ -3,8 +3,6 @@ package hubcli
 import (
 	"context"
 	"fmt"
-	"regexp"
-	"strconv"
 	"strings"
 
 	"guildbotics/go/internal/base"
@@ -20,26 +18,6 @@ var formats = [...]struct{ key, path, name string }{
 }
 
 type versions [len(formats)]uint64
-
-// Read the same ordered registrations checked by check-schema-raise.py.
-// Never execute code from a candidate to determine its eligibility.
-var conversion = regexp.MustCompile(`(?m)^\t\{"(branvil|shared|local)", ([0-9]+), ([A-Za-z_]\w*)\},$`)
-
-func missingConversion(path string, from, to versions) string {
-	for _, step := range conversion.FindAllStringSubmatch(path, -1) {
-		for i, f := range formats {
-			if step[1] == f.key && step[3] != "nil" && from[i] < to[i] && step[2] == strconv.FormatUint(from[i]+1, 10) {
-				from[i]++
-			}
-		}
-	}
-	for i, f := range formats {
-		if from[i] != to[i] {
-			return fmt.Sprintf("%s %d → %d", f.key, from[i], min(from[i]+1, to[i]))
-		}
-	}
-	return ""
-}
 
 func (h *hubUpdater) versions(ctx context.Context, sha string) (versions, error) {
 	var v versions
@@ -129,7 +107,7 @@ func (h *hubUpdater) candidate(ctx context.Context, running string, releases []b
 		if err != nil {
 			return nil, "", err
 		}
-		if gap := missingConversion(path, from, to); gap != "" {
+		if gap := base.MissingConversion(path, from, to); gap != "" {
 			missing = gap
 			continue
 		}

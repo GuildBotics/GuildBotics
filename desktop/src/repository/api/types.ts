@@ -770,7 +770,18 @@ export interface Publication {
   next_at?: string;
   url?: string;
 }
+export interface Promotion {
+  name: string;
+  previous: string;
+  changes: string[];
+  manual: { manual_update_version: number; instructions: string }[];
+  reason?:
+    "unavailable" | "required" | "manifest" | "files" | "conversion" | "permission" | "network";
+  required?: string;
+}
 export interface Release {
+  running?: boolean;
+  promotable?: boolean;
   publication?: Publication;
   name: string;
   sha: string;
@@ -780,6 +791,7 @@ export interface Release {
   authored_at: string;
 }
 export interface Releases {
+  pending_stable?: string;
   publish_previews?: boolean;
   tag_prefix: string;
   /** `HH:MM` every day, `*:MM` every hour. */
