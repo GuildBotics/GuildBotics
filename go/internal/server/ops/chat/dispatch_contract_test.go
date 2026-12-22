@@ -271,6 +271,32 @@ func TestAFailedHeadWakesOnceForAFollowerAndItsFinalFailureReleasesOnlyIt(t *tes
 	}
 }
 
+func TestOnlyTheStrictThreadStarterGetsAnUnmentionedReply(t *testing.T) {
+	for _, tc := range []struct{ person, policy, want string }{
+		{"aiko", "strict", "C1:M3"},
+		{"yuki", "strict", ""},
+		{"aiko", "muted", ""},
+	} {
+		t.Run(tc.person+" "+tc.policy, func(t *testing.T) {
+			r := newRoom(t)
+			root := line("M1", "M1", "report", 1)
+			root["author"] = "local-aiko"
+			comment := line("M2", "M1", "thanks", 2)
+			comment["author"] = "local-yuki"
+			r.say(root, comment, line("M3", "M1", "what changed?", 3))
+			r.receive(tc.person, tc.policy, "M1", "M3")
+			d, _ := r.member(tc.person)
+			next(t, d, dispatchNow, tc.want)
+			if tc.want == "" {
+				cursor, _, err := r.store.ReadQueue("local", tc.person, "C1")
+				if err != nil || !slices.Equal(processed(cursor), []string{"C1:M3"}) {
+					t.Fatalf("settled %v: %v", cursor, err)
+				}
+			}
+		})
+	}
+}
+
 // Only input the member's participation answers gets a run; the rest is
 // settled. A run deferred before it starts spends no attempt.
 func TestParticipationDecidesWhichInputGetsARunAndADeferredRunKeepsItsBudget(t *testing.T) {

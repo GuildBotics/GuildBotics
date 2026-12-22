@@ -1116,7 +1116,7 @@ export const resources = {
             social:
               "For casual channels. Allows the agent to briefly join even when it is not mentioned.",
             strict:
-              "For work channels. Responds when mentioned or when following up in a thread where it was already invited.",
+              "For work channels. Considers replying when mentioned or in threads this member started or was mentioned in.",
             muted:
               "For announcement or high-signal channels. Responds only to direct mentions and otherwise stays out of normal conversation.",
           },
@@ -2340,7 +2340,7 @@ export const resources = {
             social:
               "雑談チャンネル向け。メンションされていない会話にも、エージェントが自然に一言だけ入る余地を作ります。",
             strict:
-              "業務チャンネル向け。メンションされたとき、または一度呼ばれたスレッドの続きだけ対応し、不要な割り込みを避けます。",
+              "業務チャンネル向け。メンションされたときに必要に応じて返信します。自分が始めたスレッドや一度メンションされたスレッドでは、メンションのない返信も対象です。",
             muted:
               "通知や重要連絡チャンネル向け。明示的にメンションされたときだけ対応し、通常の会話には参加しません。",
           },
