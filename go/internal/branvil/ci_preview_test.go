@@ -102,7 +102,7 @@ func TestPreviewManifestUsesFirstContainingRelease(t *testing.T) {
 	a, owner, repo, _ := pullFixture(t)
 	ctx := t.Context()
 	work := newWorkTree(t, a, "main")
-	work.write("file", "before")
+	work.write("hub-update.json", `{"manual_update_version":null}`)
 	before := work.commit("before baseline")
 	work.write(previewBaseline, "package hubcli")
 	work.write("go/internal/branvil/store/schema.go", "const SchemaVersion = 60")
@@ -198,7 +198,14 @@ func TestPreviewManifestUsesFirstContainingRelease(t *testing.T) {
 	if plan := check(); plan.Required != "" || plan.Reason != "permission" {
 		t.Fatal(plan)
 	}
-	manifest.SHA = latest
+	manifest.SHA, manifest.Kind = latest, "preview"
+	if _, err := a.previewNotes(ctx, repo, manifest, before); err != errInvalidManifest {
+		t.Fatalf("broken declaration: %v", err)
+	}
+	initial := must[string](t)(a.previewNotes(ctx, repo, manifest, ""))
+	if !strings.Contains(initial, "before baseline") || !strings.Contains(initial, "22.md") || !strings.Contains(initial, "23.md") {
+		t.Fatal(initial)
+	}
 	notes := must[string](t)(a.previewNotes(ctx, repo, manifest, second))
 	if strings.Contains(notes, "22.md") || !strings.Contains(notes, "23.md") || !strings.Contains(notes, "latest") || strings.Contains(notes, "another required release") {
 		t.Fatal(notes)

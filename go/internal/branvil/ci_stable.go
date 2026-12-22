@@ -177,14 +177,12 @@ func (p *promotion) check(ctx context.Context, a *App, repo *Repo, m *releaseMai
 		}
 		var remote *githubError
 		if errors.As(err, &remote) && !githubMissing(err) {
-			p.Reason = "network"
-			if remote.status == 401 || remote.status == 403 {
-				p.Reason = "permission"
-			}
+			p.Reason = remote.publicationReason()
 		}
 		return
 	}
 	p.Reason = "manifest"
+	manifest.Kind = "stable"
 	if _, err = a.previewNotes(ctx, repo, manifest, previous); err != nil {
 		return
 	}

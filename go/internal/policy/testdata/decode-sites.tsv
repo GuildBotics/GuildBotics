@@ -40,9 +40,8 @@ fallback	go/internal/branvil/ci_narrow.go App.attachNarrowingHint Unmarshal x1
 component	go/internal/branvil/ci_narrow.go narrowPending.UnmarshalJSONFrom Unmarshal x2
 component	go/internal/branvil/ci_narrow.go narrowPending.UnmarshalJSONFrom UnmarshalDecode x1
 propagated	go/internal/branvil/ci_pipeline.go parsePipelineWithRelease Unmarshal x1
-input	go/internal/branvil/ci_preview.go App.previewNotes Unmarshal x1
 protected	go/internal/branvil/ci_preview.go App.previewUser Unmarshal x1
-input	go/internal/branvil/ci_preview_manifest.go App.previewHistory Unmarshal x1
+input	go/internal/branvil/ci_preview_manifest.go manualVersion DecodeJSON x2
 component	go/internal/branvil/ci_records.go PipelineState.UnmarshalJSONFrom Decode x3
 component	go/internal/branvil/ci_records.go PipelineState.UnmarshalJSONFrom ReadValue x1
 component	go/internal/branvil/ci_records.go ResourceDeferral.UnmarshalJSONFrom Decode x1

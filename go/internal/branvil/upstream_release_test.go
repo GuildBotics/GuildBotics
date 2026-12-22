@@ -34,6 +34,9 @@ func testPreviewPublication(t *testing.T, mode string) {
 	ctx := t.Context()
 	work := newWorkTree(t, a, "main")
 	work.write("file", "before GitHub publication")
+	if mode == "scheduled" {
+		work.write("hub-update.json", `{"manual_update_version":22}`)
+	}
 	legacy := work.commit("local release")
 	work.push(repo, legacy+":refs/heads/main")
 	must[string](t)(a.git.runOK(ctx, a.Layout.RepoDir(repo.Path), "update-ref", "refs/branvil/verified/"+legacy, legacy, zeroSHA))
@@ -213,8 +216,8 @@ func testPreviewPublication(t *testing.T, mode string) {
 			t.Fatalf("step %d: %+v", i, view.Releases[0].Publication)
 		}
 	}
-	if !strings.Contains(rows[0].Body, "preview changes") || !strings.Contains(rows[0].Body, "22.md") {
-		t.Fatal(rows[0].Body)
+	if !strings.Contains(rows[0].Body, "preview changes") || strings.Contains(rows[0].Body, "local release") || strings.Contains(rows[0].Body, "22.md") != (mode == "manual") {
+		t.Error(rows[0].Body)
 	}
 	var assets []previewAsset
 	for name, data := range remote {
@@ -269,10 +272,10 @@ func testPreviewPublication(t *testing.T, mode string) {
 		check := func() *promotion {
 			return must[*releaseView](t)(a.releases(ctx, owner, repo.Path, nil, input)).Promotion
 		}
-		for _, status := range []int{-1, 401, 403, 429, 503} {
+		for _, status := range []int{-1, 401, 403, 404, 408, 422, 429, 503} {
 			tokenStatus = status
 			want := "network"
-			if status == 401 || status == 403 {
+			if status == 401 || status == 403 || status == 404 || status == 422 {
 				want = "permission"
 			}
 			if why := check().Reason; why != want {
@@ -323,6 +326,9 @@ func testPreviewPublication(t *testing.T, mode string) {
 		}
 		if must[*releaseView](t)(a.releases(ctx, owner, repo.Path, nil, nil)).PendingStable != "" {
 			t.Fatal("published stable still pending")
+		}
+		if !strings.Contains(rows[0].Body, "最初の正式版です") || strings.Contains(rows[0].Body, "preview changes") || strings.Contains(rows[0].Body, "local release") || !strings.Contains(rows[0].Body, "22.md") {
+			t.Error(rows[0].Body)
 		}
 		if tags != 2 || drafts != 2 || uploads != 8 || publishes != 2 || ref != sha || rows[0].Prerelease || !source.Prerelease {
 			t.Fatal(tags, drafts, uploads, publishes)
