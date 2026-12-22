@@ -924,7 +924,6 @@ export const ja: Record<MessageKey, string> = {
   "settings.responderHelp":
     "main の確認が落ちたとき、修復チケットの担当が PR の作者で決まらない場合に付ける。自動では、在籍中の AI メンバー（agent）の PR のうち最後にマージされたものの作者か、person_id 順の先頭を選ぶ。指定したメンバーが作業できない場合も自動で担当を決める。",
   "settings.ciNetwork": "ジョブのネットワーク",
-  "settings.ciNetworkAllowed": "ネットワークを許可",
   "settings.ciNetworkHelp":
     "このリポジトリの CI ジョブにネットワークの利用を許可します。届くのは公開された宛先だけで、Hub やプライベートネットワークには届きません。ホスト名による絞り込みはありません。",
   "ci.runnerVersionMismatch": "{{name}} の版（{{version}}）は Hub と異なります。",
