@@ -42,7 +42,7 @@ type previewManifest struct {
 	Manual   []previewStep `json:"manual_updates"`
 }
 
-var unavailableClient = errors.New("unavailable client artifact")
+var errUnavailableClient = errors.New("unavailable client artifact")
 
 func (a *App) previewClients(repo *Repo, manifest *previewManifest) ([]previewAsset, error) {
 	var assets []previewAsset
@@ -54,15 +54,15 @@ func (a *App) previewClients(repo *Repo, manifest *previewManifest) ([]previewAs
 			return nil, err
 		}
 		if attempt == nil || !attempt.concluded("success") || attempt.SHA != manifest.SHA || attempt.Job.Name != target.Artifact {
-			return nil, unavailableClient
+			return nil, errUnavailableClient
 		}
 		raw, err := os.ReadFile(a.ArtifactPath(attempt.ID, target.Artifact))
 		if err != nil {
-			return nil, unavailableClient
+			return nil, errUnavailableClient
 		}
 		data, err := clientartifact.Unpack(target, raw, manifest.SHA)
 		if err != nil {
-			return nil, unavailableClient
+			return nil, errUnavailableClient
 		}
 		name := target.Artifact
 		if strings.HasSuffix(target.Binary, ".exe") {
@@ -85,7 +85,7 @@ func (a *App) previewNotes(ctx context.Context, repo *Repo, manifest previewMani
 			return "", err
 		}
 		if json.Unmarshal([]byte(raw), &installed) != nil {
-			return "", invalidManifest
+			return "", errInvalidManifest
 		}
 	}
 	needed := false
@@ -110,7 +110,7 @@ func (a *App) previewNotes(ctx context.Context, repo *Repo, manifest previewMani
 	}
 	for _, title := range lines(titles) {
 		if containsHubLink(title, a.BaseURL) {
-			return "", previewConflict
+			return "", errPreviewConflict
 		}
 		fmt.Fprintf(&body, "- %s\n", title)
 	}
@@ -152,9 +152,9 @@ func (p *previewPublication) fail(err error, at time.Time) {
 	p.Status, p.Reason, p.NextAt = "stopped", "manifest", ""
 	var remote *githubError
 	switch {
-	case errors.Is(err, previewConflict):
+	case errors.Is(err, errPreviewConflict):
 		p.Reason = "conflict"
-	case errors.Is(err, unavailableClient):
+	case errors.Is(err, errUnavailableClient):
 		p.Reason = "artifact"
 	case errors.As(err, &remote):
 		if remote.status == 0 || remote.status >= 500 || slices.Contains([]int{408, 429}, remote.status) {

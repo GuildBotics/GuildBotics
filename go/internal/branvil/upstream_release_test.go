@@ -189,12 +189,12 @@ func testPreviewPublication(t *testing.T, mode string) {
 		}
 	}
 	ref = "2222222222222222222222222222222222222222"
-	if !errors.Is(run(), previewConflict) {
+	if !errors.Is(run(), errPreviewConflict) {
 		t.Fatal("different tag accepted")
 	}
 	ref = sha
 	rows[0].Assets[0].Digest = "sha256:other"
-	if !errors.Is(run(), previewConflict) {
+	if !errors.Is(run(), errPreviewConflict) {
 		t.Fatal("different asset accepted")
 	}
 	if tags != 1 || drafts != 1 || uploads != 4 || publishes != 1 {

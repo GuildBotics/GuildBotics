@@ -124,7 +124,7 @@ export const en = {
   "preview.now": "Retry now",
   "preview.permission": "Check the App installation and Contents write access.",
   "preview.artifact": "Rebuild missing or invalid client artifacts in CI.",
-  "preview.manifest": "Check update instructions and migration history.",
+  "preview.manifest": "Check the update instructions and storage format history.",
   "preview.network": "GitHub request failed.",
   "preview.conflict": "Different content already exists. Check the tag and assets on GitHub.",
   "release.pause": "Pause automatic releases",

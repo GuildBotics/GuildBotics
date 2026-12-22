@@ -32,7 +32,7 @@ type githubRelease struct {
 	Assets     []githubReleaseAsset
 }
 
-var previewConflict = errors.New("GitHub release content conflict")
+var errPreviewConflict = errors.New("GitHub release content conflict")
 
 func githubMissing(err error) bool {
 	var e *githubError
@@ -52,7 +52,7 @@ func (g *githubHost) previewTag(ctx context.Context, who upstreamUser, repo, tag
 		return err
 	}
 	if got.Object.SHA != sha || got.Object.Type != "commit" {
-		return previewConflict
+		return errPreviewConflict
 	}
 	return nil
 }
@@ -69,7 +69,7 @@ func (g *githubHost) previewDraft(ctx context.Context, who upstreamUser, repo, t
 		for _, item := range rows {
 			if item.Tag == tag {
 				if release.ID != 0 || item.ID <= 0 {
-					return release, previewConflict
+					return release, errPreviewConflict
 				}
 				release = item
 			}
@@ -85,7 +85,7 @@ func (g *githubHost) previewDraft(ctx context.Context, who upstreamUser, repo, t
 		}
 	}
 	if release.ID <= 0 || release.Tag != tag || !release.Prerelease || release.Body != body {
-		return release, previewConflict
+		return release, errPreviewConflict
 	}
 	return release, nil
 }
@@ -117,7 +117,7 @@ func (r githubRelease) missing(assets []previewAsset) ([]previewAsset, error) {
 	existing := map[string]string{}
 	for _, item := range r.Assets {
 		if item.State != "uploaded" || item.Digest == "" || existing[item.Name] != "" {
-			return nil, previewConflict
+			return nil, errPreviewConflict
 		}
 		existing[item.Name] = item.Digest
 	}
@@ -129,12 +129,12 @@ func (r githubRelease) missing(assets []previewAsset) ([]previewAsset, error) {
 			continue
 		}
 		if digest != "sha256:"+protocol.ClientDigest(asset.Data) {
-			return nil, previewConflict
+			return nil, errPreviewConflict
 		}
 		delete(existing, asset.Name)
 	}
 	if len(existing) > 0 || (!r.Draft && len(missing) > 0) {
-		return nil, previewConflict
+		return nil, errPreviewConflict
 	}
 	return missing, nil
 }
@@ -166,7 +166,7 @@ func (g *githubHost) publishPreview(ctx context.Context, who upstreamUser, repo,
 			return err
 		}
 		if checked.ID != draft.ID || checked.Tag != tag || !checked.Prerelease || checked.Body != body {
-			return previewConflict
+			return errPreviewConflict
 		}
 		left, err := checked.missing(assets)
 		if err != nil {
@@ -191,7 +191,7 @@ func (g *githubHost) publishPreview(ctx context.Context, who upstreamUser, repo,
 		return err
 	}
 	if published.ID != draft.ID || published.Tag != tag || published.Draft || !published.Prerelease || published.Body != body {
-		return previewConflict
+		return errPreviewConflict
 	}
 	_, err = published.missing(assets)
 	return err

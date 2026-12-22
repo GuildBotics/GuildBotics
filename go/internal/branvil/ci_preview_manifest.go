@@ -12,7 +12,7 @@ import (
 
 const previewBaseline = "go/internal/hubcli/upgrade_path.go"
 
-var invalidManifest = errors.New("invalid preview update history")
+var errInvalidManifest = errors.New("invalid preview update history")
 
 // A verification can cover several merges. Map each declaration to the
 // earliest actual release containing it, once per release, oldest first.
@@ -26,7 +26,7 @@ func (a *App) previewHistory(ctx context.Context, repo *Repo, m *releaseMain, sh
 	}
 	base = strings.TrimSpace(base)
 	if !oid(base) {
-		return result, invalidManifest
+		return result, errInvalidManifest
 	}
 	result.Required = []string{}
 	result.Manual = []previewStep{}
@@ -38,7 +38,7 @@ func (a *App) previewHistory(ctx context.Context, repo *Repo, m *releaseMain, sh
 	tags := m.tags()
 	start, end := slices.Index(m.history, base), slices.Index(m.history, sha)
 	if end < 0 || start < end || len(tags[sha]) == 0 {
-		return result, invalidManifest
+		return result, errInvalidManifest
 	}
 	pending := false
 	for _, commit := range slices.Backward(m.history[end : start+1]) {
@@ -56,7 +56,7 @@ func (a *App) previewHistory(ctx context.Context, repo *Repo, m *releaseMain, sh
 		}
 	}
 	if pending || len(declarations) > 0 {
-		return result, invalidManifest
+		return result, errInvalidManifest
 	}
 	for _, f := range []struct {
 		path, name string
@@ -75,13 +75,13 @@ func (a *App) previewHistory(ctx context.Context, repo *Repo, m *releaseMain, sh
 			if raw, ok := strings.CutPrefix(line, "const "+f.name+" = "); ok {
 				to, err := strconv.ParseUint(strings.TrimSpace(raw), 10, 64)
 				if err != nil || to < f.from || f.dest.From != 0 {
-					return result, invalidManifest
+					return result, errInvalidManifest
 				}
 				*f.dest = previewFormat{f.from, to}
 			}
 		}
 		if f.dest.From == 0 {
-			return result, invalidManifest
+			return result, errInvalidManifest
 		}
 	}
 	updates, err := git("log", "--first-parent", "--reverse", "--format=%H", base+".."+sha, "--", "hub-update.json")
@@ -98,7 +98,7 @@ func (a *App) previewHistory(ctx context.Context, repo *Repo, m *releaseMain, sh
 		}
 		var step previewStep
 		if json.Unmarshal([]byte(raw), &step) != nil || step.Version < version {
-			return result, invalidManifest
+			return result, errInvalidManifest
 		}
 		if step.Version == version {
 			continue
@@ -107,7 +107,7 @@ func (a *App) previewHistory(ctx context.Context, repo *Repo, m *releaseMain, sh
 		path := fmt.Sprintf("hub-updates/%d.md", version)
 		doc, err := git("show", sha+":"+path)
 		if err != nil || strings.TrimSpace(doc) == "" || containsHubLink(doc, a.BaseURL) {
-			return result, invalidManifest
+			return result, errInvalidManifest
 		}
 		step.Instructions = a.upstream.github.web + "/" + repo.Upstream.Repository + "/blob/" + sha + "/" + path
 		result.Manual = append(result.Manual, step)

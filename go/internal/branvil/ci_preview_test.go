@@ -67,9 +67,9 @@ func TestPreviewQueuesOnlyNewVerifiedReleasesAndRetries(t *testing.T) {
 				if attempts == 1 {
 					return previewManifest{}, &githubError{503, "temporary"}
 				}
-				return previewManifest{}, previewConflict
+				return previewManifest{}, errPreviewConflict
 			}
-			return previewManifest{}, unavailableClient
+			return previewManifest{}, errUnavailableClient
 		}); err != nil {
 			t.Fatal(err)
 		}
