@@ -248,7 +248,16 @@ for (const width of [1440, 1024]) {
     }));
     await page.reload();
     await expect(history.getByRole("columnheader", { name: "GitHub" })).toBeVisible();
-    await expect(history.getByRole("link", { name: "公開済み" })).toBeVisible();
+    const published = history.getByRole("link", { name: "公開済み" });
+    await published.click({ trial: true });
+    await expect(history.locator(".release-sha")).toHaveText(
+      historyData.map((row) => row.sha.slice(0, 10)),
+    );
+    expect(
+      await history.locator(".release-sha").evaluateAll((cells) =>
+        cells.every((cell) => cell.scrollWidth <= cell.clientWidth),
+      ),
+    ).toBe(true);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
     await captureRepositoryScreen(page, "preview", width);
 

@@ -244,11 +244,13 @@ func (a *App) updateRepo(ctx context.Context, c *caller, path string, patch Repo
 	// HEAD follows the default branch: under the lock, to its end.
 	var updated *Repo
 	err = a.Finish(ctx, func(ctx context.Context) (err error) {
-		release, err := a.upstream.previews.lock(ctx, repo.ID)
-		if err != nil {
-			return err
+		if patch.PublishPreviews != nil || patch.PreviewApp != nil || patch.Archived != nil {
+			release, err := a.upstream.previews.lock(ctx, repo.ID)
+			if err != nil {
+				return err
+			}
+			defer release()
 		}
-		defer release()
 		unlock, err := a.upstream.settings.lock(ctx, repo.ID)
 		if err != nil {
 			return err

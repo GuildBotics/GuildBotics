@@ -857,7 +857,7 @@ a.reference-badge:hover .mantine-Badge-label {
 
 .release-preview {
   grid-template-columns:
-    94px minmax(82px, 1fr) minmax(166px, 196px)
+    104px minmax(82px, 1fr) minmax(166px, 196px)
     max-content max-content minmax(148px, 1fr);
   overflow-x: auto;
 }
@@ -916,6 +916,7 @@ a.reference-badge:hover .mantine-Badge-label {
 }
 
 .release-cols button,
+.release-cols a[target="_blank"],
 .release-cols .person-description,
 .release-tag-label {
   position: relative;

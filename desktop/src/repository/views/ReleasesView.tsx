@@ -11,7 +11,7 @@ import {
   Tooltip,
 } from "@mantine/core";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Info, Tag } from "lucide-react";
+import { ExternalLink, Info, Tag } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import * as api from "../api/endpoints";
 import type { Publication, ReleasePoint, Releases, VerificationCommit } from "../api/types";
@@ -439,9 +439,15 @@ function PreviewStatus({ repo, tag, value }: { repo: string; tag: string; value?
   if (!value) return <>—</>;
   if (value.status === "published")
     return (
-      <a href={value.url} target="_blank" rel="noreferrer">
+      <Group
+        renderRoot={(props) => <a {...props} href={value.url} target="_blank" rel="noreferrer" />}
+        gap="xxs"
+        wrap="nowrap"
+        w="fit-content"
+      >
         <StateBadge tone="success">{t("preview.published")}</StateBadge>
-      </a>
+        <ExternalLink size={14} aria-hidden />
+      </Group>
     );
   return (
     <Stack gap="xxs" align="flex-start">
