@@ -452,8 +452,8 @@ type releaseInput struct {
 }
 
 type releaseSummary struct {
-	Running     bool                `json:"running,omitempty"`
-	Promotable  bool                `json:"promotable,omitempty"`
+	Running     bool                `json:"running,omitzero"`
+	Promotable  bool                `json:"promotable,omitzero"`
 	Publication *previewPublication `json:"publication,omitempty"`
 	Name        string              `json:"name"`
 	verificationCommitInfo
