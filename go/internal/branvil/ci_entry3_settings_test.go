@@ -921,3 +921,58 @@ func TestSpaceHistoryWindowAndExecutionMetrics(t *testing.T) {
 		t.Fatal(rows)
 	}
 }
+
+func TestSpaceHistoryCountsCancelledMeasurementsOnlyForSpaces(t *testing.T) {
+	t.Parallel()
+	w := branviltest.NewWorld(t, nil)
+	worker := branviltest.NewRunner(w, "worker")
+	queuePipeline(w, "setup")
+	path := w.RepoPath() + "/ci-spaces"
+	var id, trigger string
+	for i, peak := range []uint64{95, 50, 50, 50, 95} {
+		if id != "" {
+			w.Want(200, "POST", w.RepoPath()+"/jobs/"+id+"/retry", w.Rowan, map[string]any{})
+		}
+		c := worker.NextClaim()
+		id = c.S("attempt_id")
+		kind := "cancelled"
+		if i == 1 {
+			kind = "success"
+		}
+		if peak == 95 {
+			trigger = id
+		}
+		spaces := &ci.Workspaces{Work: &ci.SpaceUsage{Peak: peak, Limit: 100}}
+		status, result := worker.Post(c, "finish", map[string]any{"lease": c.S("lease"), "conclusion": kind, "image_digest": branviltest.RunnerDigest, "resources": ci.AttemptResources{Spaces: spaces}})
+		if status != 200 {
+			t.Fatal(status, result)
+		}
+		jobs := w.OK(path, w.Rowan).Items()
+		if i == 0 {
+			if len(jobs) != 0 {
+				t.Fatal(jobs)
+			}
+			continue
+		}
+		if len(jobs) != 1 || jobs[0].N("runs") != 1 || jobs[0].N("failed") != 0 || jobs[0].N("space", "value") != 95 {
+			t.Fatal(jobs)
+		}
+		detail := w.OK(path+"?attempt="+id, w.Rowan).At(0)
+		for _, row := range []branviltest.J{jobs[0].At("areas", 0), detail} {
+			if row.S("latest", "id") != id {
+				t.Fatal(row)
+			}
+			if i == 3 {
+				if row.S("state") != "normal" || !row.Null("alert") {
+					t.Fatal(row)
+				}
+			} else if row.S("state") != "warning" || row.S("alert", "id") != trigger {
+				t.Fatal(row)
+			}
+		}
+	}
+	w.Restart()
+	if row := w.OK(path, w.Rowan).At(0, "areas", 0); row.S("alert", "id") != trigger {
+		t.Fatal(row)
+	}
+}

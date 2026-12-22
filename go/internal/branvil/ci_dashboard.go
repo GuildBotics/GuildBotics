@@ -87,7 +87,7 @@ func maximum(day **float64, overall **jobPeak, id string, peak, limit uint64) {
 	}
 }
 
-func (j *jobSamples) add(x *spaceAttempt, d int) {
+func (j *jobSamples) addExecution(x *spaceAttempt, d int) {
 	j.Runs++
 	if j.Failures[d] == nil {
 		j.Failures[d] = new(int)
@@ -114,7 +114,6 @@ func (j *jobSamples) add(x *spaceAttempt, d int) {
 	if x.Resources.Peak != nil && x.Allocation.Memory > 0 {
 		maximum(&j.Memories[d], &j.Memory, x.ID, *x.Resources.Peak, x.Allocation.Memory)
 	}
-	addSpaces(j.areas, x, func(p *spacePoint) { maximum(&j.Spaces[d], &j.Space, x.ID, p.Peak, p.Limit) })
 }
 
 func summarizeJobs(xs []*spaceAttempt, since time.Time) []jobSummary {
@@ -124,9 +123,6 @@ func summarizeJobs(xs []*spaceAttempt, since time.Time) []jobSummary {
 		days[since.AddDate(0, 0, i).Format(time.DateOnly)] = i
 	}
 	for _, x := range xs {
-		if !x.executed() {
-			continue
-		}
 		d, ok := days[(*x.Finished)[:10]]
 		if !ok {
 			continue
@@ -138,10 +134,17 @@ func summarizeJobs(xs []*spaceAttempt, since time.Time) []jobSummary {
 			j.Since = since.Format(time.DateOnly)
 			jobs[j.Job] = j
 		}
-		j.add(x, d)
+		// Workspace alerts follow every measurement, even from a cancelled run.
+		addSpaces(j.areas, x, func(p *spacePoint) { maximum(&j.Spaces[d], &j.Space, x.ID, p.Peak, p.Limit) })
+		if x.executed() {
+			j.addExecution(x, d)
+		}
 	}
 	out := []jobSummary{}
 	for _, j := range jobs {
+		if j.Runs == 0 {
+			continue
+		}
 		j.Median = median(j.durations)
 		for d, secs := range j.days {
 			j.Times[d] = median(secs)

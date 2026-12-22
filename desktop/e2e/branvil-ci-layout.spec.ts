@@ -98,8 +98,9 @@ for (const width of [1440, 1024]) {
     const workspace = page.locator(".workspace");
     const peak = (id: number) => table.locator('a[href$="/att_' + id + '"]');
     const first = peak(1);
-    await first.scrollIntoViewIfNeeded();
+    await first.evaluate((el) => el.scrollIntoView({ block: "center" }));
     const listTop = await workspace.evaluate((el) => el.scrollTop);
+    expect(listTop).toBeGreaterThan(0);
     const dialog = page.getByRole("dialog");
     for (const day of [1, 2]) {
       const link = peak(day);
@@ -115,7 +116,7 @@ for (const width of [1440, 1024]) {
       expect(await workspace.evaluate((el) => el.scrollTop)).toBe(listTop);
     }
     const opened = context.waitForEvent("page");
-    await first.click({ button: "middle" });
+    await first.click({ modifiers: ["ControlOrMeta"] });
     const other = await opened;
     await other.setViewportSize({ width, height: 900 });
     await expect(other).toHaveURL("/workspaces/acme/repos/demo/jobs/att_1");

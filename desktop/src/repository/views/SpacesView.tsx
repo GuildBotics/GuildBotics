@@ -53,7 +53,13 @@ export function useSpaceCounts(repo: string) {
     const count = data.filter((j) => j.areas[0]?.state === level).length;
     const description = t(`space.${level}Count`, { count });
     return count ? (
-      <span key={level} role="img" aria-label={description} title={description}>
+      <span
+        style={{ marginInlineStart: "var(--mantine-spacing-xxs)" }}
+        key={level}
+        role="img"
+        aria-label={description}
+        title={description}
+      >
         <StateBadge tone={level === "warning" ? "danger" : "warning"}>
           {t(`space.${level}`)} {count}
         </StateBadge>
