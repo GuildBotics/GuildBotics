@@ -184,6 +184,11 @@ func TestHubUpdatePreferencesPinTheDisplayedRelease(t *testing.T) {
 	if status()["update"] != nil {
 		t.Fatal("unexpected banner while paused")
 	}
+	replaceFixtureFile(t, filepath.Join(dir, base.HubUpdateStateFile), `{"update_failure":{"kind":"failed","stage":"update","sha":"`+sha+`","reason":"interrupted","next":"recover"}}`)
+	if status()["update"] == nil {
+		t.Fatal("lost failure while paused")
+	}
+	replaceFixtureFile(t, filepath.Join(dir, base.HubUpdateStateFile), `{"check":{"channel":"stable","state":"available","sha":"`+sha+`"},"status":{"kind":"manual","sha":"`+sha+`","release":"stable/new","steps":[]}}`)
 	p.Until = strings.Repeat("b", 40)
 	save(409)
 	p.Until = sha

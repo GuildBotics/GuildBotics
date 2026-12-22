@@ -20,6 +20,7 @@ import (
 )
 
 const publicHub = "https://github.com/GuildBotics/GuildBotics"
+const preparedClients = "GUILDBOTICS_HUB_PREPARED_CLIENTS"
 const hubTag = "GUILDBOTICS_HUB_RELEASE"
 
 var publicTag = regexp.MustCompile(`^(stable|preview)/[a-zA-Z0-9_-][a-zA-Z0-9._-]*$`)
@@ -56,7 +57,10 @@ func download(ctx context.Context, tag, name string, limit int64) ([]byte, error
 		return nil, fmt.Errorf("release download HTTP %d", res.StatusCode)
 	}
 	raw, err := io.ReadAll(io.LimitReader(res.Body, limit+1))
-	if err != nil || len(raw) == 0 || int64(len(raw)) > limit {
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) == 0 || int64(len(raw)) > limit {
 		return nil, errInvalidRelease
 	}
 	return raw, nil
@@ -72,12 +76,19 @@ func manifestFor(ctx context.Context, tag, sha string) (publicManifest, error) {
 		return m, err
 	}
 	if err := json.Unmarshal(raw, &m); err != nil {
-		return m, base.ResponseDecodeError("", "manifest.json", err)
+		return m, errors.Join(errInvalidRelease, base.ResponseDecodeError("", "manifest.json", err))
 	}
 	if m.SHA != sha || m.Tag != tag || !strings.HasPrefix(tag, m.Kind+"/") || len(m.History) == 0 || m.History[len(m.History)-1] != sha || len(m.Clients) != len(protocol.ClientTargets) {
 		return m, errInvalidRelease
 	}
 	return m, nil
+}
+
+func checkFailure(err error) string {
+	if errors.Is(err, errInvalidRelease) {
+		return "invalid"
+	}
+	return "offline"
 }
 
 func publicClients(ctx context.Context, data, tag, sha string) error {
@@ -141,7 +152,7 @@ func (h *hubUpdater) publicHistory(ctx context.Context, running string, p base.H
 	h.state.Check = check
 	defer func() {
 		if err != nil {
-			check.State = "offline"
+			check.State = checkFailure(err)
 		}
 		h.persist()
 	}()
@@ -170,9 +181,7 @@ func (h *hubUpdater) publicHistory(ctx context.Context, running string, p base.H
 		if root := h.settings[base.HomeEnv]; root != nil {
 			version, _ := clientrelease.Version(running)
 			if !clientrelease.Ready(filepath.Join(*root, "data"), version) {
-				h.settings[hubTag] = &installed
-				var ready any
-				if err := h.cli(ctx, &ready, "server", "hub-clients", "--checkout", h.checkout, "--sha", running); err != nil {
+				if err := publicClients(ctx, filepath.Join(*root, "data"), installed, running); err != nil {
 					return history, err
 				}
 			}
@@ -229,25 +238,22 @@ func (h *hubUpdater) publicHistory(ctx context.Context, running string, p base.H
 	if start < 1 {
 		return history, errInvalidRelease
 	}
-	required := map[string]bool{}
+	h.required = map[string]bool{}
 	for _, sha := range latest.Required {
 		i := slices.Index(chain, sha)
 		if i < 0 || !slices.Contains(latest.History, sha) {
 			return history, errInvalidRelease
 		}
 		if i < start {
-			required[sha] = true
+			h.required[sha] = true
 		}
 	}
 	for _, sha := range chain[:start] {
-		if required[sha] && tags[sha] == "" {
+		if h.required[sha] && tags[sha] == "" {
 			return history, errInvalidRelease
 		}
 		if tag := tags[sha]; tag != "" && slices.Contains(latest.History, sha) {
 			history.Releases = append(history.Releases, branvil.HubRelease{Name: tag, SHA: sha})
-			if required[sha] && !(h.state.Attempt == sha && h.state.Result == "failed") {
-				history.Releases = history.Releases[len(history.Releases)-1:]
-			}
 		}
 	}
 	return history, nil

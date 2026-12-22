@@ -202,7 +202,16 @@ func (e cliEntry) hubClients(ctx context.Context, checkout, sha string) error {
 		if err != nil {
 			return err
 		}
-		if err = publicClients(ctx, data, tag, sha); err != nil {
+		// The updater verified this set against the manifest before the
+		// merge. Recheck every local binary without a second network trip.
+		if os.Getenv(preparedClients) == sha && validCommit(sha) {
+			version, _ := clientrelease.Version(sha)
+			for _, target := range protocol.ClientTargets {
+				if _, err := clientrelease.Load(data, version, target); err != nil {
+					return err
+				}
+			}
+		} else if err = publicClients(ctx, data, tag, sha); err != nil {
 			return err
 		}
 		return printJSON(e.stdout, map[string]bool{"ready": true}, false)

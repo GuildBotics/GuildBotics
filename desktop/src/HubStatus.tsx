@@ -27,7 +27,7 @@ export interface HubStatus {
   preferences?: Preferences;
   clients_ready?: boolean;
   check?: {
-    state: "available" | "offline" | "empty" | "current";
+    state: "available" | "invalid" | "offline" | "empty" | "current";
     sha: string;
     tag: string;
     checked: string;

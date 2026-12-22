@@ -14,6 +14,11 @@ import (
 )
 
 func TestPublicHubUpdates(t *testing.T) {
+	for _, scenario := range []string{"normal", "failed", "interrupted", "offline", "invalid", "network", "manual", "retry"} {
+		t.Run(scenario, func(t *testing.T) { publicScenario(t, scenario) })
+	}
+}
+func publicScenario(t *testing.T, scenario string) {
 	h := newScriptHub(t)
 	h.remote()
 	h.env = h.env.With("GB_TEST_RELEASES", h.root)
@@ -49,10 +54,15 @@ func TestPublicHubUpdates(t *testing.T) {
 		t.Fatalf("initial preferences %+v %v", p, err)
 	}
 	h.git("remote", "set-url", "origin", filepath.Join(h.root, "origin.git"))
-	writeFixture(t, filepath.Join(h.repo, "hub-required-runs"), "first start\n", 0600)
+	if scenario != "interrupted" {
+		writeFixture(t, filepath.Join(h.repo, "hub-required-runs"), "first start\n", 0600)
+	}
 	first := h.commit("first", 10)
 	required = []string{first}
 	publish("stable/first", first)
+	if scenario == "interrupted" {
+		publish("stable/successor", h.commit("successor", 10))
+	}
 	for _, v := range []string{"1", "2"} {
 		writeFixture(t, filepath.Join(h.repo, "hub-update.json"), `{"manual_update_version":`+v+`,"instructions":"https://github.com/GuildBotics/GuildBotics/blob/main/hub-updates/`+v+`.md"}`, 0600)
 		writeFixture(t, filepath.Join(h.repo, "hub-updates", v+".md"), "instruction "+v, 0600)
@@ -73,6 +83,65 @@ func TestPublicHubUpdates(t *testing.T) {
 		h.operation("auto-once", true)
 		h.current(want)
 	}
+	switch scenario {
+	case "network":
+		h.git("config", "url."+filepath.Join(h.root, "absent.git")+".insteadOf", publicHub+".git")
+		h.git("config", "--unset", "url."+filepath.Join(h.root, "origin.git")+".insteadOf")
+		poll("old")
+		if state := h.updateState(); state.Check.State != "offline" || state.Status != nil || len(state.Notified) > 0 {
+			t.Fatal("transient outage reported as terminal")
+		}
+		return
+	case "offline", "invalid":
+		h.remove("GuildBotics/GuildBotics/releases/download/stable/latest/manifest.json")
+		if scenario == "invalid" {
+			h.write("GuildBotics/GuildBotics/releases/download/stable/latest/manifest.json", "{}")
+		}
+		poll("old")
+		state := h.updateState()
+		if state.Check.State != scenario || state.Status != nil || len(state.Notified) > 0 {
+			t.Fatalf("check %+v status %+v", state.Check, state.Status)
+		}
+		return
+	case "interrupted":
+		writeFixture(t, filepath.Join(h.state, "auto-update.json"), `{"attempt":"`+first+`","result":"updating"}`, 0600)
+		prefs.Paused = false
+		poll("successor")
+		return
+	case "failed", "retry":
+		prefs.Until = first
+		if scenario == "retry" {
+			prefs.Until = latest
+		}
+		h.write("fail-build", "")
+		poll("old")
+		h.remove("fail-build")
+		if scenario == "retry" {
+			h.operation("update", true)
+			h.current("first")
+			for range 2 {
+				h.operation("auto-once", true)
+			}
+			if state := h.updateState(); state.Status != nil {
+				t.Fatal("completed request resumed after manual retry")
+			}
+			return
+		}
+		h.operation("auto-once", true)
+		if c := h.updateState().Check; c.SHA != latest {
+			t.Fatalf("still pinned: %+v", c)
+		}
+		prefs.Until = latest
+		poll("old")
+		if status := h.updateState().Status; status == nil || status.Manual == nil {
+			t.Fatal("second request ignored")
+		}
+		if err := h.updateState().Status.Manual.Confirm(h.state); err != nil {
+			t.Fatal(err)
+		}
+		poll("latest")
+		return
+	}
 	poll("old")
 	if c := h.updateState().Check; c == nil || c.SHA != latest {
 		t.Fatalf("check %+v", c)
@@ -84,7 +153,7 @@ func TestPublicHubUpdates(t *testing.T) {
 	asset := "GuildBotics/GuildBotics/releases/download/stable/first/" + protocol.ClientTargets[1].Artifact
 	h.write(asset, "corrupt")
 	poll("old")
-	if h.git("rev-parse", "HEAD") != old {
+	if h.updateState().Check.State != "invalid" || h.git("rev-parse", "HEAD") != old {
 		t.Fatal("advanced with a bad client")
 	}
 	h.write(asset, first)
@@ -116,6 +185,10 @@ func TestPublicHubUpdates(t *testing.T) {
 	h.git("push", "origin", "--tags")
 	prefs.Channel = "stable"
 	poll("next")
+	if scenario == "manual" {
+		h.operation("install", false)
+		h.operation("update", true)
+	}
 	if !strings.Contains(readHubFixture(t, filepath.Join(h.activeSource(), "hub-build.json")), "preview/next") {
 		t.Fatal("promotion changed installed tag")
 	}

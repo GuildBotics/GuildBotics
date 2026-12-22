@@ -75,6 +75,10 @@ func (h *hubUpdater) requiredStart(ctx context.Context, running, target string) 
 	return strings.Join(reasons, " / "), nil
 }
 
+func (h *hubUpdater) unsuccessful(sha string) bool {
+	return h.state.Attempt == sha && (h.state.Result == "failed" || h.state.Result == "updating")
+}
+
 func (h *hubUpdater) candidate(ctx context.Context, running string, releases []branvil.HubRelease) (*branvil.HubRelease, string, error) {
 	from, err := h.versions(ctx, running)
 	if err != nil {
@@ -83,11 +87,20 @@ func (h *hubUpdater) candidate(ctx context.Context, running string, releases []b
 	// Newest first. Never retry the failed build or move the checkout
 	// backwards. Its first successor inherits any outstanding required start.
 	for i, r := range releases {
-		if r.SHA == h.state.Attempt && (h.state.Result == "failed" || h.state.Result == "updating") {
+		if h.unsuccessful(r.SHA) {
 			if i == 0 {
 				return &releases[0], "", nil
 			}
+			// A manifest can require a start even without a source declaration.
+			skippedReleases := releases[i:]
 			releases = releases[:i]
+			for _, skipped := range skippedReleases {
+				if h.required[skipped.SHA] {
+					releases = releases[i-1 : i]
+					break
+				}
+			}
+
 			break
 		}
 	}
@@ -97,7 +110,7 @@ func (h *hubUpdater) candidate(ctx context.Context, running string, releases []b
 		if err != nil {
 			return nil, "", err
 		}
-		if reason != "" {
+		if reason != "" || h.required[releases[i].SHA] {
 			releases = releases[i:]
 			break
 		}

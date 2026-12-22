@@ -215,7 +215,7 @@ case "$name" in
                 esac
                 ;;
             server:hub-clients)
-                if [ -n "${GB_TEST_RELEASES:-}" ] && [ -n "${GUILDBOTICS_HUB_RELEASE:-}" ]; then exec "$GUILDBOTICS_TEST_BINARY" "$@"; fi
+                if [ -n "${GB_TEST_RELEASES:-}" ]; then exec "$GUILDBOTICS_TEST_BINARY" "$@"; fi
                 [ ! -f "$FAKE_ROOT/missing-clients" ] || exit 1
                 printf '{"ready":true}\n'
                 ;;

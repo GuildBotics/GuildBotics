@@ -126,6 +126,7 @@ func (a *API) confirmHubUpdate(w http.ResponseWriter, r *http.Request) {
 func (a *API) hubStatus(w http.ResponseWriter, _ *http.Request) {
 	var current, target map[string]any
 	var operation, update any
+	var manual bool
 	var build struct {
 		SHA     *string `json:"sha"`
 		Subject *string `json:"subject"`
@@ -172,6 +173,7 @@ func (a *API) hubStatus(w http.ResponseWriter, _ *http.Request) {
 			if state.Manual == nil {
 				update = state
 			} else {
+				manual = true
 				confirmed, _ := state.Manual.Confirmed(a.hubUpdateDir)
 				update = struct {
 					Kind string `json:"kind"`
@@ -187,7 +189,7 @@ func (a *API) hubStatus(w http.ResponseWriter, _ *http.Request) {
 			if build.SHA != nil && prefs.Until == *build.SHA {
 				prefs.Until = ""
 			}
-			if prefs.Paused && prefs.Until == "" {
+			if manual && prefs.Paused && prefs.Until == "" {
 				result["update"] = nil
 			}
 			result["preferences"] = prefs

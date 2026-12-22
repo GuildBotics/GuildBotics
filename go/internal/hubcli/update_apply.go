@@ -59,6 +59,7 @@ func (h *hubUpdater) inspect(ctx context.Context, sha, stage *string) error {
 		return err
 	}
 	var history branvil.HubReleaseList
+	h.settings[preparedClients] = nil
 	delete(h.settings, hubTag)
 	if prefs.Channel == "" {
 		history, err = h.localHistory(ctx, head, running, stage)
@@ -120,7 +121,7 @@ func (h *hubUpdater) inspect(ctx context.Context, sha, stage *string) error {
 		return nil
 	}
 	*sha = candidate.SHA
-	if h.state.Attempt == *sha && (h.state.Result == "failed" || h.state.Result == "updating") {
+	if h.unsuccessful(*sha) {
 		return h.skipUpdate(ctx, interrupted)
 	}
 	dirty, err := h.git(ctx, "status", "--porcelain")
@@ -137,11 +138,16 @@ func (h *hubUpdater) inspect(ctx context.Context, sha, stage *string) error {
 	}
 	*stage = "clients"
 	if prefs.Channel != "" {
-		h.settings[hubTag] = &candidate.Name
-	}
-	var prepared any
-	if err := h.cli(ctx, &prepared, "server", "hub-clients", "--checkout", h.checkout, "--sha", *sha); err != nil {
-		return err
+		if err := publicClients(ctx, filepath.Join(*h.settings[base.HomeEnv], "data"), candidate.Name, *sha); err != nil {
+			h.state.Check.State = checkFailure(err)
+			h.persist()
+			return err
+		}
+	} else {
+		var prepared any
+		if err := h.cli(ctx, &prepared, "server", "hub-clients", "--checkout", h.checkout, "--sha", *sha); err != nil {
+			return err
+		}
 	}
 	h.clearBlocker(*stage)
 	*stage = "image"
@@ -178,7 +184,14 @@ func (h *hubUpdater) inspect(ctx context.Context, sha, stage *string) error {
 	if err != nil || current != prefs {
 		return err
 	}
-	return h.apply(ctx, *sha, workspace.Root, marker, reason, stage)
+	if prefs.Channel != "" {
+		h.settings[hubTag] = &candidate.Name
+		h.settings[preparedClients] = sha
+		if err := base.AtomicWriteMode(filepath.Join(h.dir, "release-tags", *sha), []byte(candidate.Name), 0600); err != nil {
+			return err
+		}
+	}
+	return h.apply(ctx, *sha, workspace.Root, marker, reason, prefs.Request, stage)
 }
 
 // A successful check can reveal an earlier activation failure again.
@@ -230,7 +243,7 @@ func (h *hubUpdater) lastFailure() (string, error) {
 	return strings.TrimSpace(string(text)), err
 }
 
-func (h *hubUpdater) apply(ctx context.Context, sha, workspace, marker, reason string, stage *string) error {
+func (h *hubUpdater) apply(ctx context.Context, sha, workspace, marker, reason, request string, stage *string) error {
 	previousFailure, err := h.lastFailure()
 	if err != nil {
 		return err
@@ -243,6 +256,7 @@ func (h *hubUpdater) apply(ctx context.Context, sha, workspace, marker, reason s
 		subject = base.T(h.language, "cli.server.required_run", "reason", reason, "subject", subject)
 	}
 	intent := h.state
+	intent.Request = request
 	intent.Attempt, intent.Result, intent.Status, intent.Failure = sha, "updating", nil, nil
 	intent.Cleanup = &updateCleanup{SHA: sha, Workspace: workspace}
 	if err := h.setState(intent); err != nil {

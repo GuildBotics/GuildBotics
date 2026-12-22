@@ -210,6 +210,7 @@ it("changes channel, pauses indefinitely, then requests only the displayed relea
 it.each([
   ["current", "Up to date"],
   ["empty", "No stable release yet"],
+  ["invalid", "The release does not match its manifest. The Hub will keep this version."],
   ["offline", "Cannot reach GitHub. You can keep using this version."],
   ["manual", "Waiting for manual work"],
 ])("displays the %s check", async (state, label) => {

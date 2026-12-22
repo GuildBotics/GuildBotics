@@ -13,7 +13,7 @@ fixture	go/cmd/native-ci/main.go selectTests Decode x1
 fallback	go/internal/base/hubupdate.go HubManualUpdate.Confirmed DecodeJSON x1
 component	go/internal/base/hubupdate.go HubUpdateStatus.UnmarshalJSON DecodeJSON x2
 component	go/internal/base/hubupdate.go HubUpdateStatus.UnmarshalJSON Unmarshal x1
-propagated	go/internal/base/hubupdate.go ReadHubPreferences Unmarshal x1
+propagated	go/internal/base/hubupdate.go ReadHubPreferences Unmarshal x2
 propagated	go/internal/base/hubupdate.go ReadHubUpdateStatus DecodeJSON x1
 fallback	go/internal/base/i18n.go localeFile Unmarshal x1
 component	go/internal/base/json.go DecodeJSON ParseJSON x1

@@ -355,6 +355,7 @@ built_from() {
 }
 team_of() { codesign -dv "$1" 2>&1 | sed -n 's/^TeamIdentifier=//p'; }
 
+verified_install=
 build_head() {
     if [ "$os" = Darwin ]; then
         stage="checking the signing identity"
@@ -365,6 +366,14 @@ build_head() {
     fi
     stage=build
     revision=$(git -C "$repo" rev-parse --verify HEAD)
+    # A manual retry must use the release selected before the build started.
+    record=$hub/release-tags/$revision
+    if [ -z "${verified_install:-}" ] && [ -f "$record" ]; then
+        GUILDBOTICS_HUB_RELEASE=$(cat "$record")
+        export GUILDBOTICS_HUB_RELEASE
+    elif [ -z "${verified_install:-}" ] && [ -f "$hub/hub-channel.json" ] && [ "$action" = update ]; then
+        fail "No verified release for this checkout. Select an update on the Hub."
+    fi
     source=$sources/$revision
     candidate=$source/guildbotics-bin
     # A killed operation can leave its scratch files behind.
@@ -615,6 +624,7 @@ case "$action" in
                     export GUILDBOTICS_HUB_RELEASE
                     tag_ref=refs/tags/$GUILDBOTICS_HUB_RELEASE
                     [ "$(git -C "$repo" rev-parse HEAD)" = "$(git -C "$repo" ls-remote --refs https://github.com/GuildBotics/GuildBotics.git "$tag_ref" | cut -f1)" ] || fail "Release tag mismatch."
+                    verified_install=1
                 fi ;;
         esac
         build_head
@@ -623,6 +633,11 @@ case "$action" in
         fi
         if [ -n "${GUILDBOTICS_HUB_RELEASE:-}" ]; then
             "$candidate" server hub-clients --checkout "$repo" --sha "$revision"
+            if [ -n "$verified_install" ]; then
+                mkdir -p "$hub/release-tags"
+                printf '%s' "$GUILDBOTICS_HUB_RELEASE" >"$lock/tag"
+                mv "$lock/tag" "$record"
+            fi
             if [ ! -e "$hub/hub-channel.json" ]; then
                 printf '%s\n' '{"channel":"stable","paused":false,"until":""}' >"$lock/channel"
                 mv "$lock/channel" "$hub/hub-channel.json"
@@ -662,7 +677,7 @@ case "$action" in
         # Fetch releases explicitly: the commit may already have been fetched
         # on a previous poll, before its release tag was published.
         stage="fetching release tags"
-        if [ -z "${GUILDBOTICS_HUB_RELEASE:-}" ] && git -C "$repo" remote get-url origin >/dev/null 2>&1; then
+        if [ ! -f "$hub/hub-channel.json" ] && [ -z "${GUILDBOTICS_HUB_RELEASE:-}" ] && git -C "$repo" remote get-url origin >/dev/null 2>&1; then
             git -C "$repo" fetch --no-tags origin \
                 'refs/tags/release/*:refs/tags/release/*' \
                 'refs/tags/preview/*:refs/tags/preview/*' \

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
+	"time"
 )
 
 const (
@@ -133,6 +134,7 @@ type HubPreferences struct {
 	Channel string `json:"channel"`
 	Paused  bool   `json:"paused"`
 	Until   string `json:"until"`
+	Request string `json:"request,omitzero"`
 }
 
 type HubCheck struct {
@@ -148,10 +150,30 @@ func ReadHubPreferences(dir string) (p HubPreferences, err error) {
 	if err == nil && found {
 		err = json.Unmarshal(raw, &p)
 	}
+	// Only the API writes preferences. Match a terminal failure to the
+	// request that started it, even when it failed at an intermediate build.
+	if err == nil && p.Until != "" {
+		var state struct {
+			Finished string `json:"finished_request"`
+			Result   string `json:"result"`
+			Attempt  string `json:"attempt"`
+		}
+		raw, found, err = ReadIfPresent(filepath.Join(dir, HubUpdateStateFile))
+		if err == nil && found {
+			err = json.Unmarshal(raw, &state)
+			if err == nil && (p.Request != "" && state.Finished == p.Request || state.Result == "failed" && state.Attempt == p.Until) {
+				p.Until = ""
+			}
+		}
+	}
 	return
 }
 
 func (p HubPreferences) Save(dir string) error {
+	p.Request = ""
+	if p.Until != "" {
+		p.Request = time.Now().UTC().Format(time.RFC3339Nano)
+	}
 	raw, err := json.Marshal(p)
 	if err != nil {
 		return err

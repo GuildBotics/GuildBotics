@@ -29,6 +29,8 @@ const schemaSource = "go/internal/branvil/store/schema.go"
 var agentSettings = []string{"GUILDBOTICS_HOME", "GUILDBOTICS_CODE_HOST_DATA_DIR", "GUILDBOTICS_SERVER_PORT", "GUILDBOTICS_IDENTITY_ROOT"}
 
 type updateState struct {
+	Finished string                `json:"finished_request,omitzero"`
+	Request  string                `json:"request,omitzero"`
 	Check    *base.HubCheck        `json:"check,omitzero"`
 	Attempt  string                `json:"attempt,omitzero"`
 	Result   string                `json:"result,omitzero"`
@@ -52,6 +54,7 @@ type episode struct {
 }
 
 type hubUpdater struct {
+	required map[string]bool
 	cliEntry
 	checkout, instance, dir, current string
 	wait                             time.Duration
@@ -355,6 +358,7 @@ func (h *hubUpdater) fail(ctx context.Context, sha, stage, reason, next, key str
 		SHA: sha, Stage: display, Reason: reason, Next: next,
 	}}
 	if stage == "update" {
+		state.Finished = state.Request
 		state.Failure, state.Status = failure, nil
 	} else {
 		state.Status = failure
@@ -584,7 +588,7 @@ func (h *hubUpdater) tick(ctx context.Context) {
 		// The running build keeps serving, so a preflight failure is
 		// reported only once it outlasts transient refusals.
 		delay := time.Duration(0)
-		if stage == "preflight" {
+		if stage == "preflight" || ((stage == "releases" || stage == "clients") && h.state.Check != nil) {
 			delay = h.wait
 		}
 		h.blocker(ctx, sha, stage, err.Error(), "inspect the auto-update log and correct the cause", "", delay)
@@ -605,6 +609,7 @@ func (h *hubUpdater) blockedFile(ctx context.Context, sha, stage, pathname, reas
 }
 
 func (h *hubUpdater) reportInterrupted(ctx context.Context, sha string) {
+	h.state.Result = "failed"
 	h.fail(ctx, sha, "update", "Previous automatic attempt ended without an outcome",
 		"inspect the Hub log; run "+h.script()+" recover if needed, or update manually", "")
 }
