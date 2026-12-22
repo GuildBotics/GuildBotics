@@ -144,16 +144,26 @@ func TestPreviewManifestUsesFirstContainingRelease(t *testing.T) {
 	// Simulate publication records at successive points in the same history.
 	m.state.Publications = map[string]*previewPublication{}
 	publish := func(tag, sha string) {
+		for _, old := range m.tags()[sha] {
+			if strings.HasPrefix(old, "release/") {
+				delete(m.state.Released, old)
+			}
+		}
 		m.state.Released[tag] = sha
 		m.refs["refs/tags/"+tag] = sha
 		m.state.Publications[tag] = &previewPublication{Destination: repo.Upstream.Repository, Status: "published"}
 	}
 	repo.PublishPreviews = true
+	legacy := promotion{}
+	legacy.check(ctx, a, repo, m, "preview/2", format)
+	if legacy.Reason != "conversion" {
+		t.Errorf("legacy tag blocked first release: %+v", legacy)
+	}
 	publish("preview/1", first)
 	publish("preview/2", second)
 	publish("preview/3", latest)
 	check := func() promotion {
-		plan := promotion{Previous: m.latestStable("")}
+		plan := promotion{Previous: m.latestStable(repo, "")}
 		plan.check(ctx, a, repo, m, "preview/3", latest)
 		return plan
 	}
@@ -161,9 +171,21 @@ func TestPreviewManifestUsesFirstContainingRelease(t *testing.T) {
 		t.Fatal(plan)
 	}
 	publish("stable/1", first)
+	m.state.Publications["stable/1"].Destination = "org/old"
+	m.state.Publications["preview/1"].Destination = "org/old"
+	if plan := check(); plan.Previous != "" || plan.Required != "preview/2" || !m.eligible(repo, "preview/3", plan.Previous) {
+		t.Errorf("wrong destination: %+v", plan)
+	}
+	publish("preview/1", first)
+	publish("stable/1", first)
 	if plan := check(); plan.Required != "preview/2" || len(plan.Manual) != 1 || plan.Manual[0].Version != 23 || len(plan.Changes) != 3 {
 		t.Fatal(plan)
 	}
+	m.state.Publications["preview/2"].Destination = "org/old"
+	if plan := check(); plan.Reason != "unavailable" || plan.Required != "preview/2" {
+		t.Fatal(plan)
+	}
+	publish("preview/2", second)
 	if m.eligible(repo, "preview/1", "stable/1") {
 		t.Fatal("accepted same version")
 	}

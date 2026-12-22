@@ -775,7 +775,8 @@ export interface Promotion {
   previous: string;
   changes: string[];
   manual: { manual_update_version: number; instructions: string }[];
-  reason?: "required" | "manifest" | "files" | "conversion" | "permission" | "network";
+  reason?:
+    "unavailable" | "required" | "manifest" | "files" | "conversion" | "permission" | "network";
   required?: string;
 }
 export interface Release {
@@ -790,6 +791,7 @@ export interface Release {
   authored_at: string;
 }
 export interface Releases {
+  pending_stable?: string;
   publish_previews?: boolean;
   tag_prefix: string;
   /** `HH:MM` every day, `*:MM` every hour. */

@@ -505,6 +505,9 @@ function HistoryCard({ repo, data }: { repo: string; data: Releases }) {
     <Card id="release-history" p="lg" component="section" aria-label={t("release.history")}>
       <Stack gap="sm">
         <Header order={4} grow title={t("release.history")} />
+        {owner && data.pending_stable && (
+          <Text size="sm">{t("stable.pending", { tag: data.pending_stable })}</Text>
+        )}
         <ReleaseList github={data.publish_previews} label={t("release.history")}>
           {data.releases.length === 0 && (
             <ListMessage columns={data.publish_previews ? 6 : 5}>{t("release.none")}</ListMessage>
@@ -524,16 +527,18 @@ function HistoryCard({ repo, data }: { repo: string; data: Releases }) {
                 at={release.authored_at}
                 tags={[release.name]}
                 labels={
-                  data.publish_previews && release.publication ? (
+                  data.publish_previews && (release.publication || release.running) ? (
                     <Stack gap="xxs" align="flex-start">
                       {release.running && (
                         <StateBadge tone="success">{t("stable.running")}</StateBadge>
                       )}
                       {editions.map((r) => (
                         <div key={r.name}>
-                          <Text size="xs">
-                            {t(r.name.startsWith("stable/") ? "stable.stable" : "stable.preview")}
-                          </Text>
+                          {r.publication && (
+                            <Text size="xs">
+                              {t(r.name.startsWith("stable/") ? "stable.stable" : "stable.preview")}
+                            </Text>
+                          )}
                           <ReleaseTags names={[r.name]} />
                         </div>
                       ))}
@@ -702,7 +707,12 @@ function PromotionModal({
                 : t("stable.first")}
             </Text>
             {plan.changes.length > 0 && (
-              <Text component="ol" size="sm" my={0}>
+              <Text
+                component="ol"
+                size="sm"
+                my={0}
+                style={{ listStylePosition: "inside", overflowWrap: "anywhere" }}
+              >
                 {plan.changes.map((change, i) => (
                   <li key={i}>{change}</li>
                 ))}

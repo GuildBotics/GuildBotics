@@ -273,6 +273,7 @@ for (const width of [1440, 1024]) {
     const publish = page.getByRole("button", { name: "正式版として公開する" });
     await expect(publish).toBeEnabled();
     await publish.click({ trial: true });
+    await expect(page.getByRole("dialog").locator("ol")).toHaveCSS("list-style-position", "inside");
     await captureRepositoryScreen(page, "promotion", width);
     await page.keyboard.press("Escape");
 

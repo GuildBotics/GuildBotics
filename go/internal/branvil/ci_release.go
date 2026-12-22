@@ -460,6 +460,7 @@ type releaseSummary struct {
 }
 
 type releaseView struct {
+	PendingStable   string           `json:"pending_stable,omitzero"`
 	Promotion       *promotion       `json:"promotion,omitempty"`
 	PublishPreviews bool             `json:"publish_previews,omitzero"`
 	Paused          bool             `json:"paused"`
@@ -587,7 +588,10 @@ func (a *App) releases(ctx context.Context, c *caller, path string, since *strin
 			bySHA[info.SHA] = info
 		}
 		_, running, _ := strings.Cut(base.BuildVersion(), "+")
-		latest := m.latestStable("")
+		latest := m.latestStable(repo, "")
+		if latest != "" && m.state.Publications[latest].Status != "published" {
+			view.PendingStable = latest
+		}
 		for _, sha := range shas {
 			info, ok := bySHA[sha]
 			if !ok {

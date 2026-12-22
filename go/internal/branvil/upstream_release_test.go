@@ -33,6 +33,11 @@ func testPreviewPublication(t *testing.T, mode string) {
 	a, owner, repo, _ := pullFixture(t)
 	ctx := t.Context()
 	work := newWorkTree(t, a, "main")
+	work.write("file", "before GitHub publication")
+	legacy := work.commit("local release")
+	work.push(repo, legacy+":refs/heads/main")
+	must[string](t)(a.git.runOK(ctx, a.Layout.RepoDir(repo.Path), "update-ref", "refs/branvil/verified/"+legacy, legacy, zeroSHA))
+	must[*releaseView](t)(a.releases(ctx, owner, repo.Path, nil, &releaseInput{SHA: legacy}))
 	work.write(previewBaseline, "package hubcli")
 	work.write("go/internal/branvil/store/schema.go", "const SchemaVersion = 60")
 	work.write("go/internal/base/files.go", "const SharedRecordSchemaVersion = 6")
@@ -68,8 +73,16 @@ func testPreviewPublication(t *testing.T, mode string) {
 	var tags, drafts, uploads, publishes int
 	starter := ""
 	attempts := 0
+	tokenStatus := 0
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /app/installations/7/access_tokens", func(w http.ResponseWriter, r *http.Request) {
+		if tokenStatus == -1 {
+			panic(http.ErrAbortHandler)
+		}
+		if tokenStatus != 0 {
+			w.WriteHeader(tokenStatus)
+			return
+		}
 		var scope struct {
 			Repositories []string
 			Permissions  map[string]string
@@ -196,7 +209,7 @@ func testPreviewPublication(t *testing.T, mode string) {
 			t.Fatal(err)
 		}
 		view := must[*releaseView](t)(a.releases(ctx, owner, repo.Path, nil, nil))
-		if len(view.Releases) != 1 || view.Releases[0].Publication.Status != status {
+		if len(view.Releases) != 2 || view.Releases[0].Publication.Status != status {
 			t.Fatalf("step %d: %+v", i, view.Releases[0].Publication)
 		}
 	}
@@ -256,6 +269,17 @@ func testPreviewPublication(t *testing.T, mode string) {
 		check := func() *promotion {
 			return must[*releaseView](t)(a.releases(ctx, owner, repo.Path, nil, input)).Promotion
 		}
+		for _, status := range []int{-1, 401, 403, 429, 503} {
+			tokenStatus = status
+			want := "network"
+			if status == 401 || status == 403 {
+				want = "permission"
+			}
+			if why := check().Reason; why != want {
+				t.Errorf("token HTTP %d: %s", status, why)
+			}
+		}
+		tokenStatus = 0
 		plan := check()
 		if plan.Reason != "files" {
 			t.Fatalf("bad digest: %+v", plan)
@@ -276,14 +300,29 @@ func testPreviewPublication(t *testing.T, mode string) {
 			t.Fatal("duplicate accepted")
 		}
 		tag, ref, rows, remote = plan.Name, "", nil, map[string][]byte{}
+		name := manifest.Clients[0].Name
+		original := files[name]
+		files[name] = []byte("changed binary")
+		if err := a.advancePreview(ctx, repo.ID, at, a.previewHistory); err != nil {
+			t.Fatal(err)
+		}
+		stopped := must[*releaseView](t)(a.releases(ctx, owner, repo.Path, nil, nil))
+		if tags != 1 || drafts != 1 || uploads != 4 || stopped.Releases[0].Publication.Status != "stopped" || stopped.PendingStable != tag {
+			t.Fatal("published changed bytes")
+		}
+		files[name] = original
+		must[*releaseView](t)(a.releases(ctx, owner, repo.Path, nil, &releaseInput{Retry: tag}))
 		for i, status := range []string{"waiting", "published", "published"} {
 			if err := a.advancePreview(ctx, repo.ID, at.Add(time.Duration(i)*2*time.Minute), a.previewHistory); err != nil {
 				t.Fatal(err)
 			}
 			view := must[*releaseView](t)(a.releases(ctx, owner, repo.Path, nil, nil))
-			if len(view.Releases) != 2 || view.Releases[0].Publication.Status != status {
+			if len(view.Releases) != 3 || view.Releases[0].Publication.Status != status {
 				t.Fatalf("step %d: %+v", i, view.Releases[0].Publication)
 			}
+		}
+		if must[*releaseView](t)(a.releases(ctx, owner, repo.Path, nil, nil)).PendingStable != "" {
+			t.Fatal("published stable still pending")
 		}
 		if tags != 2 || drafts != 2 || uploads != 8 || publishes != 2 || ref != sha || rows[0].Prerelease || !source.Prerelease {
 			t.Fatal(tags, drafts, uploads, publishes)

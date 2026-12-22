@@ -20,11 +20,19 @@ type promotion struct {
 	Required string        `json:"required,omitempty"`
 }
 
-func (m *releaseMain) latestStable(except string) string {
+func (m *releaseMain) atDestination(repo *Repo, tag string) bool {
+	p := m.state.Publications[tag]
+	return repo.PublishPreviews && repo.Upstream != nil && p != nil && p.Destination == repo.Upstream.Repository
+}
+
+func (m *releaseMain) latestStable(repo *Repo, except string) string {
+	if !repo.PublishPreviews {
+		return ""
+	}
 	tags := m.tags()
 	for _, sha := range m.history {
 		for _, tag := range tags[sha] {
-			if tag != except && strings.HasPrefix(tag, "stable/") && m.state.Publications[tag] != nil {
+			if tag != except && strings.HasPrefix(tag, "stable/") && m.atDestination(repo, tag) {
 				return tag
 			}
 		}
@@ -35,7 +43,7 @@ func (m *releaseMain) latestStable(except string) string {
 func (m *releaseMain) eligible(repo *Repo, tag, latest string) bool {
 	p := m.state.Publications[tag]
 	sha := m.state.Released[tag]
-	if !repo.PublishPreviews || repo.Upstream == nil || !strings.HasPrefix(tag, "preview/") || p == nil || p.Status != "published" || p.Destination != repo.Upstream.Repository || m.refs["refs/tags/"+tag] != sha || !m.verified(sha) {
+	if !m.atDestination(repo, tag) || !strings.HasPrefix(tag, "preview/") || p.Status != "published" || m.refs["refs/tags/"+tag] != sha || !m.verified(sha) {
 		return false
 	}
 	index := slices.Index(m.history, sha)
@@ -43,7 +51,7 @@ func (m *releaseMain) eligible(repo *Repo, tag, latest string) bool {
 		return index >= 0
 	}
 	last := m.state.Publications[latest]
-	return last.Status == "published" && last.Destination == p.Destination && index < slices.Index(m.history, m.state.Released[latest])
+	return last.Status == "published" && index < slices.Index(m.history, m.state.Released[latest])
 }
 
 func (a *App) promote(ctx context.Context, c *caller, path string, input *releaseInput) (*releaseView, error) {
@@ -64,7 +72,7 @@ func (a *App) promote(ctx context.Context, c *caller, path string, input *releas
 	if err != nil {
 		return nil, err
 	}
-	latest := m.latestStable("")
+	latest := m.latestStable(repo, "")
 	if !m.eligible(repo, input.Promote, latest) {
 		return nil, errConflictCode("promotion_blocked", "The preview cannot be promoted.")
 	}
@@ -91,7 +99,7 @@ func (a *App) promote(ctx context.Context, c *caller, path string, input *releas
 		if err != nil {
 			return err
 		}
-		if current.Revision != repo.Revision || fresh.latestStable("") != latest || !fresh.eligible(current, input.Promote, latest) || fresh.state.Released[input.Promote] != sha {
+		if current.Revision != repo.Revision || fresh.latestStable(current, "") != latest || !fresh.eligible(current, input.Promote, latest) || fresh.state.Released[input.Promote] != sha {
 			return errConflictCode("promotion_blocked", "Release history changed.")
 		}
 		return a.releaseCommit(ctx, current, fresh, plan.Name, sha)
@@ -138,13 +146,18 @@ func (p *promotion) check(ctx context.Context, a *App, repo *Repo, m *releaseMai
 			continue
 		}
 		for _, name := range tags[required] {
-			if strings.HasPrefix(name, "preview/") {
+			if strings.HasPrefix(name, "preview/") && m.atDestination(repo, name) {
 				p.Reason = "required"
 				p.Required = name
 				return
 			}
 		}
-		return
+		// A first installation has no earlier stable state to migrate.
+		if previous != "" {
+			p.Reason = "unavailable"
+			p.Required = tags[required][0]
+			return
+		}
 	}
 	path, err := a.git.runOK(ctx, dir, "show", sha+":"+previewBaseline)
 	if err != nil || base.MissingConversion(path, from, [3]uint64{manifest.Branvil.To, manifest.Shared.To, manifest.Local.To}) != "" {
@@ -153,12 +166,12 @@ func (p *promotion) check(ctx context.Context, a *App, repo *Repo, m *releaseMai
 	}
 	manifest.Tag, manifest.SHA, manifest.Kind = tag, sha, "preview"
 	who, err := a.previewUser(ctx, repo)
-	if err != nil {
-		p.Reason = "permission"
-		return
-	}
-	if _, err = a.upstream.github.previewFiles(ctx, who, repo.Upstream.Repository, &manifest, false); err != nil {
+	p.Reason = "permission"
+	if err == nil {
 		p.Reason = "files"
+		_, err = a.upstream.github.previewFiles(ctx, who, repo.Upstream.Repository, &manifest, false)
+	}
+	if err != nil {
 		if errors.Is(err, errInvalidManifest) {
 			p.Reason = "manifest"
 		}
@@ -171,6 +184,7 @@ func (p *promotion) check(ctx context.Context, a *App, repo *Repo, m *releaseMai
 		}
 		return
 	}
+	p.Reason = "manifest"
 	if _, err = a.previewNotes(ctx, repo, manifest, previous); err != nil {
 		return
 	}

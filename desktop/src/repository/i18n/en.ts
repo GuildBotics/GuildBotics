@@ -121,6 +121,8 @@ export const en = {
   "stable.conversion": "The upgrade path is incomplete.",
   "stable.files": "GitHub assets are missing or do not match the manifest.",
   "stable.manifest": "Check the update instructions and version history.",
+  "stable.pending": "Finish publishing {{tag}} before promoting another preview.",
+  "stable.unavailable": "Required release {{tag}} is unavailable at this destination.",
   "stable.network": "Could not check the files on GitHub. Try again.",
   "release.error.promotion_blocked": "Cannot promote this preview. Recheck the release history.",
   "stable.permission": "Check GitHub App permissions.",

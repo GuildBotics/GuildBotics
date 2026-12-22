@@ -123,6 +123,8 @@ export const ja: Record<MessageKey, string> = {
   "stable.conversion": "更新の経路がつながりません。",
   "stable.files": "GitHub の配布物がないか、目録と一致しません。",
   "stable.manifest": "更新手順と保存形式の履歴を確認してください。",
+  "stable.pending": "次の正式版を作るには、先に {{tag}} の公開を完了してください。",
+  "stable.unavailable": "稼働が必要な {{tag}} がこの公開先にないため、更新できません。",
   "stable.network": "GitHub の配布物を確認できません。再度お試しください。",
   "release.error.promotion_blocked": "この版は正式版にできません。リリース履歴を確認してください。",
   "stable.permission": "GitHub App の権限を確認してください。",

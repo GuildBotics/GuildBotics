@@ -770,3 +770,17 @@ it.each([
   expect(modal.getByRole("button", { name: "Publish stable release" })).toBeDisabled();
   expect(fake.calls("POST", path)).toHaveLength(1);
 });
+
+it("marks a running local release and explains a pending stable publication", async () => {
+  const view = promotionView();
+  view.releases = [{ ...releases().releases[0], name: "release/9", running: true }];
+  fakeApi({
+    ...shell,
+    "GET /api/v1/repos/acme/demo/releases": json(200, { ...view, pending_stable: "stable/2" }),
+  });
+  renderApp("/workspaces/acme/repos/demo/releases");
+  const mark = await screen.findByText("Running");
+  expect(mark.closest('[role="row"]')).toHaveTextContent("release/9");
+  expect(screen.getByText(/Finish publishing stable\/2/)).toBeVisible();
+  expect(screen.queryByText("Preview")).toBeNull();
+});

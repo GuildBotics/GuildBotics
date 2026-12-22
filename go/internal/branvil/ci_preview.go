@@ -185,7 +185,10 @@ func (a *App) advancePreview(service context.Context, id string, at time.Time, b
 		for _, sha := range slices.Backward(m.history) {
 			for _, tag := range tags[sha] {
 				p := m.state.Publications[tag]
-				if p == nil || p.Destination != repo.Upstream.Repository || p.Status == "published" {
+				if !m.atDestination(repo, tag) {
+					continue
+				}
+				if p.Status == "published" {
 					previous = sha
 					continue
 				}
@@ -228,7 +231,7 @@ func (a *App) advancePreview(service context.Context, id string, at time.Time, b
 					}
 					var assets []previewAsset
 					if strings.HasPrefix(tag, "stable/") {
-						previous = m.state.Released[m.latestStable(tag)]
+						previous = m.state.Released[m.latestStable(repo, tag)]
 						manifest.Tag = ""
 						for _, source := range tags[sha] {
 							if strings.HasPrefix(source, "preview/") {
