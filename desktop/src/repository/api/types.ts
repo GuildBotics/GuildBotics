@@ -814,5 +814,28 @@ export interface SpaceRow {
   latest: SpacePoint;
   previous: SpacePoint | null;
   alert: SpacePoint | null;
-  daily: Record<string, SpacePoint>;
+}
+export interface JobPeak {
+  id: string;
+  value: number;
+  peak: number;
+  limit: number;
+}
+export interface JobSummary {
+  job: string;
+  since: string;
+  runs: number;
+  failed: number;
+  startup: number;
+  timeout: number;
+  recent: { id: string; at: string; kind: "failure" | "startup_failure" | "timed_out" }[];
+  median: number | null;
+  longest: JobPeak | null;
+  memory: JobPeak | null;
+  space: JobPeak | null;
+  areas: SpaceRow[];
+  times: (number | null)[];
+  failures: (number | null)[];
+  memories: (number | null)[];
+  spaces: (number | null)[];
 }

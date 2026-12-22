@@ -15,41 +15,50 @@ for (const width of [1440, 1024]) {
       percent: 92,
       level: "warning",
     };
-    const daily = (offset: number) =>
-      Object.fromEntries(
-        Array.from({ length: 20 }, (_, i) => [
-          `2026-12-${String(i + 1).padStart(2, "0")}`,
-          {
-            ...latest,
-            id: `att_${i + 1}`,
-            percent: 54 + i * 2 - offset,
-            peak: (54 + i * 2 - offset) * 2 ** 20,
-          },
-        ]),
-      );
-    const rows = ["/tmp", "/work", "RAM"].map((area, i) => ({
-      area,
-      job: "build",
-      latest: { ...latest, peak: (92 - 6 * i) * 2 ** 20, percent: 92 - 6 * i },
-      state: ["warning", "caution", "normal"][i],
-      alert: i === 0 ? latest : null,
-      daily: daily(6 * i),
-    }));
+    const series = Array.from({ length: 30 }, (_, i) => i + 50);
+    const rows = [
+      {
+        job: "build",
+        since: "2026-12-01",
+        areas: [
+          { area: "/work", latest, alert: latest, state: "warning" },
+          { area: "RAM", latest, state: "caution" },
+        ],
+        runs: 30,
+        failed: 2,
+        median: 63,
+        startup: 0,
+        timeout: 0,
+        longest: { id: "att_1", value: 79 },
+        memory: { id: "att_2", value: 79, peak: 79, limit: 100 },
+        space: { id: "att_build", value: 92 },
+        times: series,
+        failures: series.map((i) => Number(i > 77)),
+        memories: series,
+        spaces: series,
+        recent: [{ id: "att_3", at: latest.at, kind: "failure" }],
+      },
+    ];
     await page.route("**/acme%2Fdemo/ci-spaces", (route) => route.fulfill({ json: rows }));
     await page.goto("/workspaces/acme/repos/demo");
     const tabs = page.getByRole("navigation", { name: "リポジトリ" });
     const ci = tabs.getByRole("link", { name: /CI 状況/ });
-    await expect(page.getByText("acme/demo の CI 作業領域に警告が 1 件あります")).toBeVisible();
-    await expect(ci).toContainText("注意 1・警告 1");
+    await expect(page.getByText("acme/demo で作業領域が警告のジョブが 1 件あります")).toBeVisible();
+    await expect(ci).toContainText("警告 1");
     await captureRepositoryScreen(page, "pulls", width);
     await ci.click();
     const table = page.getByRole("table", { name: "CI 作業領域" });
-    await expect(table.getByRole("row")).toHaveCount(4);
+    await expect(table.getByRole("row")).toHaveCount(2);
     expect(await table.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
     await page.reload();
-    await expect(table.getByRole("row")).toHaveCount(4);
+    await expect(table.getByRole("row")).toHaveCount(2);
+    await table.getByRole("button", { name: "build" }).click();
+    await expect(table.getByText("日別の推移")).toBeVisible();
+    await expect(page.getByText("acme/demo で作業領域が警告のジョブが 1 件あります")).toHaveCount(
+      0,
+    );
     await captureRepositoryScreen(page, "ci", width);
-    await expect(table.getByRole("link", { name: /92 MiB/ })).toHaveAttribute(
+    await expect(table.getByRole("link", { name: /92 MiB/ }).first()).toHaveAttribute(
       "href",
       "/workspaces/acme/repos/demo/jobs/att_build",
     );
@@ -87,17 +96,14 @@ for (const width of [1440, 1024]) {
     const url = page.url();
     await page.setViewportSize({ width, height: 480 });
     const workspace = page.locator(".workspace");
-    const days = table.getByRole("row").last().getByRole("cell").last();
-    const first = days.getByTitle("2026-12-01");
-    await first.scrollIntoViewIfNeeded();
-    const scroll = () => days.evaluate((el) => el.scrollTop);
-    const top = await scroll();
+    const peak = (id: number) => table.locator('a[href$="/att_' + id + '"]');
+    const first = peak(1);
+    await first.evaluate((el) => el.scrollIntoView({ block: "center" }));
     const listTop = await workspace.evaluate((el) => el.scrollTop);
     expect(listTop).toBeGreaterThan(0);
-    expect(top).toBeGreaterThan(0);
     const dialog = page.getByRole("dialog");
     for (const day of [1, 2]) {
-      const link = days.getByTitle(`2026-12-0${day}`);
+      const link = peak(day);
       if (day === 1) await link.click();
       else await link.press("Enter");
       await expect(dialog.getByText(`att_${day}`, { exact: true })).toBeVisible();
@@ -106,7 +112,7 @@ for (const width of [1440, 1024]) {
       await expect(dialog).toBeHidden();
       await expect(page).toHaveURL(url);
       await expect(ci).toHaveAttribute("aria-current", "page");
-      expect(await scroll()).toBe(top);
+
       expect(await workspace.evaluate((el) => el.scrollTop)).toBe(listTop);
     }
     const opened = context.waitForEvent("page");

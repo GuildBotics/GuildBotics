@@ -1017,7 +1017,7 @@ func (a *App) FinishAttempt(ctx context.Context, c *caller, id string, input Fin
 func (a *App) ciRoutes() []Route {
 	member := loopbackauth.MemberSession
 	return []Route{
-		{"GET", "/repos/{repo}/ci-spaces", member, ok(func(r *request) ([]spaceRow, error) {
+		{"GET", "/repos/{repo}/ci-spaces", member, ok(func(r *request) (any, error) {
 			return a.spaceHistory(r.caller, r.path("repo"), r.get("attempt"))
 		})},
 		{"GET", "/repos/{repo}/test-failures", member, ok(func(r *request) ([]TestFailureView, error) {

@@ -71,11 +71,12 @@ test("uses one sidebar and session when changing screens and workspaces", async 
   const tabs = page.getByRole("navigation", { name: "Repositories" });
   const releases = tabs.getByRole("link", { name: "Releases" });
   const ci = tabs.getByRole("link", { name: /CI status/ });
+  const emptyCI = "No jobs ran in the last 30 days.";
   await expect(ci).toHaveAttribute("href", base + "/ci");
   await ci.click();
   await page.reload();
   await expect(ci).toHaveAttribute("aria-current", "page");
-  await expect(page.getByText("No workspace measurements yet.")).toBeVisible();
+  await expect(page.getByText(emptyCI)).toBeVisible();
   await page.goBack();
   await expect(page).toHaveURL(base);
   await expect(releases).toHaveAttribute("href", base + "/releases");
@@ -92,7 +93,7 @@ test("uses one sidebar and session when changing screens and workspaces", async 
       "aria-current",
       "page",
     );
-    if (link === ci) await expect(other.getByText("No workspace measurements yet.")).toBeVisible();
+    if (link === ci) await expect(other.getByText(emptyCI)).toBeVisible();
     await other.close();
     await expect(page).toHaveURL(base);
   }

@@ -3,7 +3,7 @@ package branvil
 import "testing"
 
 func TestSpaceThresholdsRecoverIndependently(t *testing.T) {
-	r := spaceRow{Daily: map[string]*spacePoint{}}
+	var r spaceRow
 	var points []*spacePoint
 	for i, v := range []struct {
 		peak         uint64
@@ -24,7 +24,7 @@ func TestSpaceThresholdsRecoverIndependently(t *testing.T) {
 	} {
 		p := &spacePoint{Peak: v.peak, Limit: 100000, At: "2026-12-01"}
 		points = append(points, p)
-		r.add(p, "2026-11-30")
+		r.add(p)
 		var source *spacePoint
 		if v.source >= 0 {
 			source = points[v.source]
@@ -32,8 +32,5 @@ func TestSpaceThresholdsRecoverIndependently(t *testing.T) {
 		if r.Latest.Level != v.level || r.State != v.state || r.Alert != source {
 			t.Fatalf("step %d: latest %s, state %s, alert %+v", i, r.Latest.Level, r.State, r.Alert)
 		}
-	}
-	if r.Daily["2026-12-01"].Peak != 95000 {
-		t.Fatal(r.Daily)
 	}
 }
