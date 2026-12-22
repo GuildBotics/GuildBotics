@@ -51,7 +51,7 @@ commands = ['''
 set -eu
 export UV_CACHE_DIR=/work/.ci/uv UV_LOCKED=1
 uv sync --only-group repo-policy
-uv run --no-sync python -m pytest --noconftest -m repo_policy tests/test_retired_names.py tests/test_npm_workspace.py tests/guildbotics/test_layer_boundaries.py tests/guildbotics/test_no_compat_code.py tests/scripts/test_check_schema_raise.py::test_repository_itself tests/test_go_module.py
+uv run --no-sync python -m pytest --noconftest -m repo_policy tests/test_hub_instructions.py tests/test_retired_names.py tests/test_npm_workspace.py tests/guildbotics/test_layer_boundaries.py tests/guildbotics/test_no_compat_code.py tests/scripts/test_check_schema_raise.py::test_repository_itself tests/test_go_module.py
 ''']
 timeout_secs = 300
 cache = { paths = [".ci/uv"], key_files = ["uv.lock"] }

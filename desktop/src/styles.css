@@ -855,6 +855,13 @@ a.reference-badge:hover .mantine-Badge-label {
   grid-template-columns: 104px minmax(0, 1fr) minmax(0, 196px) max-content max-content;
 }
 
+.release-preview {
+  grid-template-columns:
+    104px minmax(82px, 1fr) minmax(166px, 196px)
+    max-content max-content minmax(148px, 1fr);
+  overflow-x: auto;
+}
+
 .test-failure-list {
   grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) max-content max-content;
 }
@@ -909,6 +916,7 @@ a.reference-badge:hover .mantine-Badge-label {
 }
 
 .release-cols button,
+.release-cols a[target="_blank"],
 .release-cols .person-description,
 .release-tag-label {
   position: relative;

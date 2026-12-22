@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"guildbotics/go/internal/clientartifact"
 	"guildbotics/go/internal/protocol"
 )
 
@@ -42,22 +43,22 @@ func TestArchiveVerificationRejectsWrongTargetCommitAndChecksum(t *testing.T) {
 	t.Parallel()
 	for _, target := range protocol.ClientTargets {
 		archive := fixtureArchive(t, target, "fixture", []byte("client"), protocol.ClientDigest([]byte("client")))
-		if binary, err := unpack(target, archive, "fixture"); err != nil || string(binary) != "client" {
+		if binary, err := clientartifact.Unpack(target, archive, "fixture"); err != nil || string(binary) != "client" {
 			t.Errorf("%s: %q %v", target.Triple, binary, err)
 		}
-		if _, err := unpack(target, archive, "other"); err == nil {
+		if _, err := clientartifact.Unpack(target, archive, "other"); err == nil {
 			t.Errorf("%s: another commit's artifact was accepted", target.Triple)
 		}
 		corrupt := fixtureArchive(t, target, "fixture", []byte("tampered"), protocol.ClientDigest([]byte("client")))
-		if _, err := unpack(target, corrupt, "fixture"); err == nil {
+		if _, err := clientartifact.Unpack(target, corrupt, "fixture"); err == nil {
 			t.Errorf("%s: a binary of another checksum was accepted", target.Triple)
 		}
-		if _, err := unpack(target, []byte("not a zip"), "fixture"); err == nil {
+		if _, err := clientartifact.Unpack(target, []byte("not a zip"), "fixture"); err == nil {
 			t.Errorf("%s: not a zip was accepted", target.Triple)
 		}
 	}
 	archive := fixtureArchive(t, linux, "fixture", []byte("client"), protocol.ClientDigest([]byte("client")))
-	if _, err := unpack(windows, archive, "fixture"); err == nil {
+	if _, err := clientartifact.Unpack(windows, archive, "fixture"); err == nil {
 		t.Error("the Linux artifact was accepted for Windows")
 	}
 }

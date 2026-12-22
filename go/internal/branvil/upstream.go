@@ -20,11 +20,11 @@ import (
 )
 
 type upstreamSync struct {
-	github                           *githubHost
-	accounts, settings, pulls, polls keyedLocks
-	wake                             chan struct{}
-	mu                               sync.Mutex
-	following                        map[string]followingView
+	github                                     *githubHost
+	accounts, settings, pulls, polls, previews keyedLocks
+	wake                                       chan struct{}
+	mu                                         sync.Mutex
+	following                                  map[string]followingView
 }
 
 type followingView struct {
@@ -280,6 +280,11 @@ func (a *App) setUpstream(ctx context.Context, c *caller, path string, input *up
 	}
 	id := repo.ID
 	err = a.Finish(ctx, func(ctx context.Context) error {
+		release, err := a.upstream.previews.lock(ctx, id)
+		if err != nil {
+			return err
+		}
+		defer release()
 		unlock, err := a.upstream.settings.lock(ctx, id)
 		if err != nil {
 			return err
@@ -297,6 +302,11 @@ func (a *App) setUpstream(ctx context.Context, c *caller, path string, input *up
 		}
 		var setting *Upstream
 		keep := func() error {
+			if repo.RetiredPreviewKey != "" {
+				if err := a.removeRetiredPreviewKey(id, repo.RetiredPreviewKey); err != nil {
+					return err
+				}
+			}
 			repo, err = write(a.Store, func(w *store.Writer) (*Repo, error) {
 				current, err := repoByID(&w.Reader, id)
 				if err != nil {
@@ -308,10 +318,23 @@ func (a *App) setUpstream(ctx context.Context, c *caller, path string, input *up
 				if equalPtr(current.Upstream, setting) {
 					return current, nil
 				}
+				if current.Upstream != nil && (setting == nil || setting.Repository != current.Upstream.Repository) {
+					if current.PreviewCredential != "" && a.secrets.Vault == nil {
+						return nil, errUnavailable("GitHub credential vault unavailable.")
+					}
+					current.RetiredPreviewKey = current.PreviewCredential
+					current.PublishPreviews = false
+					current.PreviewCredential = ""
+				}
 				current.Upstream = setting
 				current.Revision++
 				return current, w.Put(store.Repos, idKey(id), current)
 			})
+			if err == nil && repo.RetiredPreviewKey != "" {
+				if cleanup := a.removeRetiredPreviewKey(id, repo.RetiredPreviewKey); cleanup != nil {
+					slog.Warn("preview credential cleanup pending", "repo", id)
+				}
+			}
 			return err
 		}
 		if input != nil {
@@ -771,4 +794,23 @@ func (a *App) describeUpstream(repos []Repo) upstreamDiagnostics {
 	default:
 		return upstreamDiagnostics{State: "problems", Repositories: &count, Problems: &problems}
 	}
+}
+
+// Keep the vault name until deletion succeeds, including across restarts.
+// The caller holds the preview lock for this repository.
+func (a *App) removeRetiredPreviewKey(id, key string) error {
+	if a.secrets.Vault == nil {
+		return errUnavailable("GitHub credential vault unavailable.")
+	}
+	if err := a.secrets.Vault.Delete(key); err != nil {
+		return err
+	}
+	return a.Store.Write(func(w *store.Writer) error {
+		current, err := repoByID(&w.Reader, id)
+		if err != nil || current.RetiredPreviewKey != key {
+			return err
+		}
+		current.RetiredPreviewKey = ""
+		return w.Put(store.Repos, idKey(id), current)
+	})
 }

@@ -13,9 +13,10 @@ import (
 
 const landingInterval = time.Minute
 
-func (a *App) runLanding(ctx context.Context, events *Subscription) {
+func (a *App) runLanding(ctx context.Context, events *Subscription, previews bool) {
 	defer events.Cancel()
-	a.sweepLanding(ctx, "")
+	sweep := func(path string) { a.sweepLanding(ctx, path, previews) }
+	sweep("")
 	nextSweep := time.Now().Add(landingInterval)
 	for ctx.Err() == nil {
 		wait, cancel := context.WithDeadline(ctx, nextSweep)
@@ -25,17 +26,17 @@ func (a *App) runLanding(ctx context.Context, events *Subscription) {
 			return
 		}
 		if !ok || !time.Now().Before(nextSweep) {
-			a.sweepLanding(ctx, "")
+			sweep("")
 			nextSweep = time.Now().Add(landingInterval)
 		} else if notice.Reset {
-			a.sweepLanding(ctx, "")
-		} else if slices.Contains([]string{"repo", "pull", "check", "verification", "upstream"}, notice.Change.Kind) {
-			a.sweepLanding(ctx, notice.Change.Path)
+			sweep("")
+		} else if notice.Change.Kind == "repo" || previews && notice.Change.Kind == "release" || !previews && slices.Contains([]string{"pull", "check", "verification", "upstream"}, notice.Change.Kind) {
+			sweep(notice.Change.Path)
 		}
 	}
 }
 
-func (a *App) sweepLanding(ctx context.Context, path string) {
+func (a *App) sweepLanding(ctx context.Context, path string, previews bool) {
 	repos, err := read(a.Store, func(r *store.Reader) ([]Repo, error) {
 		if path == "" {
 			return store.PrefixAll[Repo](r, store.Repos, nil)
@@ -48,6 +49,27 @@ func (a *App) sweepLanding(ctx context.Context, path string) {
 	})
 	if err != nil {
 		slog.Warn("landing repositories", "error", err)
+		return
+	}
+	if previews {
+		for _, repo := range repos {
+			if repo.RetiredPreviewKey != "" {
+				unlock, err := a.upstream.previews.lock(ctx, repo.ID)
+				if err != nil {
+					return
+				}
+				err = a.removeRetiredPreviewKey(repo.ID, repo.RetiredPreviewKey)
+				unlock()
+				if err != nil {
+					slog.Warn("preview credential cleanup pending", "repo", repo.ID)
+				}
+			}
+			if repo.PublishPreviews && !repo.Archived && ctx.Err() == nil {
+				if err := a.advancePreview(ctx, repo.ID, time.Now(), a.previewHistory); err != nil && ctx.Err() == nil {
+					slog.Warn("preview publication", "repository", repo.Path, "error", err)
+				}
+			}
+		}
 		return
 	}
 	notify := true

@@ -11,10 +11,10 @@ import {
   Tooltip,
 } from "@mantine/core";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Info, Tag } from "lucide-react";
+import { ExternalLink, Info, Tag } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import * as api from "../api/endpoints";
-import type { ReleasePoint, Releases, VerificationCommit } from "../api/types";
+import type { Publication, ReleasePoint, Releases, VerificationCommit } from "../api/types";
 import {
   ErrorMessage,
   Loading,
@@ -34,6 +34,7 @@ import { href } from "../router/routes";
 import { releaseTiming, VERIFICATION_SHA_LENGTH, verificationTone } from "./verification";
 
 export function ReleasesView({ repo }: { repo: string }) {
+  const t = useT();
   const owner = useSession().data?.me.kind === "owner";
   const releases = useQuery({
     queryKey: keys.releases(repo),
@@ -43,6 +44,11 @@ export function ReleasesView({ repo }: { repo: string }) {
   const data = releases.data;
   return (
     <>
+      {data?.publish_previews && data.releases.some((r) => r.publication?.status === "stopped") && (
+        <Refusal>
+          <a href="#release-history">{t("preview.banner")}</a>
+        </Refusal>
+      )}
       <Card p="lg">
         <Stack gap="sm">
           {releases.error && <ErrorMessage error={releases.error} />}
@@ -145,16 +151,18 @@ const tagsByCommit = (data: Releases) => {
 function ReleaseList({
   label,
   candidates = false,
+  github = false,
   children,
 }: {
   label: string;
   candidates?: boolean;
+  github?: boolean;
   children: ReactNode;
 }) {
   const t = useT();
   return (
     <div
-      className={`list release-list ${candidates ? "release-candidates" : "release-history"}`}
+      className={`list release-list ${candidates ? "release-candidates" : github ? "release-history release-preview" : "release-history"}`}
       role="table"
       aria-label={label}
       tabIndex={candidates ? 0 : undefined}
@@ -166,6 +174,7 @@ function ReleaseList({
         <span role="columnheader">{t("release.tags")}</span>
         <span role="columnheader">{t("ticket.author")}</span>
         <span role="columnheader">{t("commit.authoredAt")}</span>
+        {github && <span role="columnheader">GitHub</span>}
         {candidates && <span role="columnheader">{t("release.actions")}</span>}
       </div>
       {children}
@@ -260,6 +269,7 @@ function ReleaseRow({
   at,
   tags,
   candidate,
+  github,
 }: {
   repo: string;
   sha: string;
@@ -268,6 +278,7 @@ function ReleaseRow({
   authorMember?: string | null;
   at: string;
   tags: string[];
+  github?: ReactNode;
   candidate?: { status: ReactNode; action: ReactNode };
 }) {
   return (
@@ -292,6 +303,7 @@ function ReleaseRow({
       <Text span size="xs" c="dimmed" className="list-line" role="cell">
         <Time value={at} />
       </Text>
+      {github && <div role="cell">{github}</div>}
       {candidate && <div role="cell">{candidate.action}</div>}
     </div>
   );
@@ -414,14 +426,71 @@ function CandidatesCard({
   );
 }
 
+function PreviewStatus({ repo, tag, value }: { repo: string; tag: string; value?: Publication }) {
+  const t = useT();
+  const owner = useSession().data?.me.kind === "owner";
+  const client = useQueryClient();
+  const retry = useMutation({
+    mutationFn: () => api.repos.retryPreview(repo, tag),
+    onSuccess: (view) => {
+      client.setQueryData(keys.releases(repo), view);
+    },
+  });
+  if (!value) return <>—</>;
+  if (value.status === "published")
+    return (
+      <Group
+        renderRoot={(props) => <a {...props} href={value.url} target="_blank" rel="noreferrer" />}
+        gap="xxs"
+        wrap="nowrap"
+        w="fit-content"
+      >
+        <StateBadge tone="success">{t("preview.published")}</StateBadge>
+        <ExternalLink size={14} aria-hidden />
+      </Group>
+    );
+  return (
+    <Stack gap="xxs" align="flex-start">
+      <Group gap="xxs">
+        <StateBadge
+          tone={
+            value.status === "stopped" ? "danger" : value.status === "waiting" ? "warning" : "info"
+          }
+        >
+          {t(`preview.${value.status}`)}
+        </StateBadge>
+        <Text size="xs">{t(`preview.${value.stage}`)}</Text>
+      </Group>
+      {value.reason && <Text size="xs">{t(`preview.${value.reason}`)}</Text>}
+      {value.next_at && (
+        <Text size="xs">
+          {t("preview.nextRetry")} <Time value={value.next_at} />
+        </Text>
+      )}
+      {owner && value.status !== "running" && (
+        <Button
+          size="compact-xs"
+          variant="default"
+          loading={retry.isPending}
+          onClick={() => retry.mutate()}
+        >
+          {t(value.status === "waiting" ? "preview.now" : "preview.retry")}
+        </Button>
+      )}
+      {retry.error && <ErrorMessage error={retry.error} />}
+    </Stack>
+  );
+}
 function HistoryCard({ repo, data }: { repo: string; data: Releases }) {
   const t = useT();
   return (
-    <Card p="lg" component="section" aria-label={t("release.history")}>
+    <Card id="release-history" p="lg" component="section" aria-label={t("release.history")}>
       <Stack gap="sm">
         <Header order={4} grow title={t("release.history")} />
-        <ReleaseList label={t("release.history")}>
-          {data.releases.length === 0 && <ListMessage columns={5}>{t("release.none")}</ListMessage>}
+        <ReleaseList github={data.publish_previews} label={t("release.history")}>
+          {data.releases.length === 0 && (
+            <ListMessage columns={data.publish_previews ? 6 : 5}>{t("release.none")}</ListMessage>
+          )}
           {data.releases.map((release) => (
             <ReleaseRow
               key={release.name}
@@ -432,6 +501,11 @@ function HistoryCard({ repo, data }: { repo: string; data: Releases }) {
               authorMember={release.author_member}
               at={release.authored_at}
               tags={[release.name]}
+              github={
+                data.publish_previews && (
+                  <PreviewStatus repo={repo} tag={release.name} value={release.publication} />
+                )
+              }
             />
           ))}
         </ReleaseList>
@@ -482,6 +556,7 @@ function ReleaseModal({
           value={name}
           onChange={(e) => setName(e.currentTarget.value)}
         />
+        {data.publish_previews && <Text size="sm">{t("preview.confirm")}</Text>}
         {release.error && <ErrorMessage error={release.error} />}
         <Group justify="flex-end" gap="xs">
           <Button variant="default" onClick={onClose}>

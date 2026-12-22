@@ -121,6 +121,10 @@ test("captures the repository editor and upstream failure", async ({ page }) => 
     .click();
   await capture(page, "repository-basics");
   await page.getByRole("tab", { name: "CI", exact: true }).click();
+  await capture(page, "repository-ci");
+  await page.getByRole("switch", { name: /^Publish releases to GitHub/ }).click();
+  await capture(page, "repository-preview");
+  await page.getByRole("switch", { name: /^Publish releases to GitHub/ }).click();
   await page.getByRole("switch", { name: /^Land automatically/ }).click();
   await page.getByRole("tab", { name: "Upstream" }).click();
   await expect(

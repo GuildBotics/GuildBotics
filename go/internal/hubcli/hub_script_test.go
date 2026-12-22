@@ -1105,31 +1105,35 @@ func TestHubScriptCopyUsesSeparateLaunchAgentAndStorage(t *testing.T) {
 }
 
 func TestHubScriptStopsTheOldBuildUsingTheMaintenanceEnvironment(t *testing.T) {
-	h := newScriptHub(t)
-	h.operation("install", true)
-	initial := readHubFixture(t, filepath.Join(h.activeSource(), "hub-build.json"))
-	var initialBuild map[string]any
-	if err := json.Unmarshal([]byte(initial), &initialBuild); err != nil || initialBuild["tag"] != nil {
-		t.Fatalf("untagged build metadata: %s, %v", initial, err)
-	}
-	h.operation("restart", true)
-	h.remote()
-	sha := h.publishCandidate("new")
-	const tag = "release/2026-11-27-1"
-	h.git("tag", "-a", tag, "-m", "Published release", sha)
-	h.git("push", "origin", tag)
-	h.git("tag", "-d", tag)
-	h.write("fail-hub-phase", "")
-	h.operation("auto-once", true)
-	h.current("new")
-	if h.read("stop-reasons") != "restart\nupdate\n" || h.read("stop-interrupts") != "unset\n1\n" {
-		t.Fatal("old build did not receive the maintenance reason and update-only interrupt")
-	}
-	requireHubText(t, h.read("actions"), "old|server|stop\n", "server|hub-phase|--phase|preparing|--commit|", "|--subject|")
-	raw := readHubFixture(t, filepath.Join(h.activeSource(), "hub-build.json"))
-	var build map[string]any
-	if err := json.Unmarshal([]byte(raw), &build); err != nil || build["sha"] != sha || build["subject"] != "new" || build["tag"] != tag {
-		t.Fatalf("release metadata: %s, %v", raw, err)
+	for _, prefix := range []string{"release", "preview", "stable"} {
+		t.Run(prefix, func(t *testing.T) {
+			h := newScriptHub(t)
+			h.operation("install", true)
+			initial := readHubFixture(t, filepath.Join(h.activeSource(), "hub-build.json"))
+			var initialBuild map[string]any
+			if err := json.Unmarshal([]byte(initial), &initialBuild); err != nil || initialBuild["tag"] != nil {
+				t.Fatalf("untagged build metadata: %s, %v", initial, err)
+			}
+			h.operation("restart", true)
+			h.remote()
+			sha := h.publishCandidate("new")
+			tag := prefix + "/2026-11-27-1"
+			h.git("tag", "-a", tag, "-m", "Published release", sha)
+			h.git("push", "origin", tag)
+			h.git("tag", "-d", tag)
+			h.write("fail-hub-phase", "")
+			h.operation("auto-once", true)
+			h.current("new")
+			if h.read("stop-reasons") != "restart\nupdate\n" || h.read("stop-interrupts") != "unset\n1\n" {
+				t.Fatal("old build did not receive the maintenance reason and update-only interrupt")
+			}
+			requireHubText(t, h.read("actions"), "old|server|stop\n", "server|hub-phase|--phase|preparing|--commit|", "|--subject|")
+			raw := readHubFixture(t, filepath.Join(h.activeSource(), "hub-build.json"))
+			var build map[string]any
+			if err := json.Unmarshal([]byte(raw), &build); err != nil || build["sha"] != sha || build["subject"] != "new" || build["tag"] != tag {
+				t.Fatalf("release metadata: %s, %v", raw, err)
+			}
+		})
 	}
 }
 

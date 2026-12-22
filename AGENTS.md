@@ -37,7 +37,7 @@
 
 ## Hub の手作業が必要な更新
 
-オーナーの手作業が要る変更では、ルートの `hub-update.json` の `manual_update_version` を直前より上げ、`instructions` にそのチケットの HTTP(S) URL を書く。チケットの本文には人が行う作業を書き、更新用の Git コマンドや `update` は含めない。外部サービスを変更する手順には、旧版に戻す場合の復旧方法と確認方法も書く。番号は下げない。Hub の運用は hub-operations スキルに従う。
+オーナーの手作業が要る変更では、ルートの `hub-update.json` の `manual_update_version` を直前より上げ、同じ PR に `hub-updates/<版番号>.md` を追加する。`instructions` にはその文書の GitHub URL（`https://github.com/GuildBotics/GuildBotics/blob/main/hub-updates/<版番号>.md`）を書く。文書には外部の利用者が手元で行える手順を記し、内部 URL や更新用の Git コマンドや `update` は含めない。外部サービスを変更する手順には、旧版に戻す場合の復旧方法と確認方法も書く。公開済みの版の文書は削除せず、番号は下げない。Hub の運用は hub-operations スキルに従う。
 
 ## 確認とテスト
 

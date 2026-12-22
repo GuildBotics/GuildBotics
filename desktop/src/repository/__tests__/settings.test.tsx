@@ -1055,3 +1055,43 @@ it("retries unavailable reviewers when refreshing an open member editor", async 
   await userEvent.click(await within(row).findByRole("button", { name: /^Reviewers of Ken/ }));
   expect(await screen.findByRole("menuitem", { name: /^owner/i })).toBeVisible();
 });
+
+it("requires a dedicated app before enabling GitHub releases", async () => {
+  const upstream = {
+    provider: "github",
+    host: "GitHub",
+    repository: "octo/demo",
+    url: "",
+    reader: { member: "alex", chosen: false },
+    following: {},
+  };
+  const repo = { ...REPO, upstream };
+  const fake = fakeApi({
+    ...SHELL,
+    "GET /api/v1/repos": page([repo]),
+    "GET /api/v1/members": page([]),
+    "PATCH /api/v1/repos/acme/demo": json(200, {
+      ...repo,
+      revision: 5,
+      publish_previews: true,
+      preview_registered: true,
+    }),
+  });
+  const user = userEvent.setup();
+  renderApp("/settings/repositories");
+  await user.click(await screen.findByRole("button", { name: "Edit acme/demo" }));
+  await user.click(screen.getByRole("tab", { name: "CI" }));
+  await user.click(screen.getByRole("switch", { name: /^Publish releases to GitHub/ }));
+  const save = screen.getByRole("button", { name: "Save" });
+  expect(save).toBeDisabled();
+  await fill(user, screen.getByLabelText("App ID"), "101");
+  await fill(user, screen.getByLabelText("Installation ID"), "42");
+  const file = new File(["fixture"], "app.pem");
+  await user.upload(document.querySelector<HTMLInputElement>('input[accept=".pem"]')!, file);
+  await user.click(save);
+  expect(await screen.findByText("Private key registered")).toBeVisible();
+  expect(fake.calls("PATCH", "/api/v1/repos/acme/demo")[0]?.body).toMatchObject({
+    publish_previews: true,
+    preview_app: { app_id: "101", installation_id: "42", private_key: "fixture" },
+  });
+});
