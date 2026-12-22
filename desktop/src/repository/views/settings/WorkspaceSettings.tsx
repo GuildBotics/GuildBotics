@@ -569,7 +569,12 @@ function EditableRepo({ repo, tab }: { repo: Repository; tab: "basic" | "ci" }) 
                     <>
                       <Text size="sm">GitHub · {baseline.upstream.repository}</Text>
                       {baseline.preview_registered && (
-                        <Text size="sm">{t("preview.registered")}</Text>
+                        <>
+                          <Text size="sm">{t("preview.registered")}</Text>
+                          <Text size="xs" c="dimmed">
+                            {t("preview.replace")}
+                          </Text>
+                        </>
                       )}
                       <Group grow gap="sm">
                         {(["app_id", "installation_id"] as const).map((key) => (

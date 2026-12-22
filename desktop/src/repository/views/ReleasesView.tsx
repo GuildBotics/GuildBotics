@@ -440,16 +440,27 @@ function PreviewStatus({ repo, tag, value }: { repo: string; tag: string; value?
   if (value.status === "published")
     return (
       <a href={value.url} target="_blank" rel="noreferrer">
-        {t("preview.published")}
+        <StateBadge tone="success">{t("preview.published")}</StateBadge>
       </a>
     );
   return (
-    <Stack gap="xxs">
-      <Text size="sm">
-        {t(`preview.${value.status}`)} · {t(`preview.${value.stage}`)}
-      </Text>
+    <Stack gap="xxs" align="flex-start">
+      <Group gap="xxs">
+        <StateBadge
+          tone={
+            value.status === "stopped" ? "danger" : value.status === "waiting" ? "warning" : "info"
+          }
+        >
+          {t(`preview.${value.status}`)}
+        </StateBadge>
+        <Text size="xs">{t(`preview.${value.stage}`)}</Text>
+      </Group>
       {value.reason && <Text size="xs">{t(`preview.${value.reason}`)}</Text>}
-      {value.next_at && <Time value={value.next_at} />}
+      {value.next_at && (
+        <Text size="xs">
+          {t("preview.nextRetry")} <Time value={value.next_at} />
+        </Text>
+      )}
       {owner && value.status !== "running" && (
         <Button
           size="compact-xs"

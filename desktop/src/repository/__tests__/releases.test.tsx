@@ -650,7 +650,8 @@ it("shows preview progress and retries only failed publications", async () => {
     "href",
     view.releases[1].publication?.url,
   );
-  expect(screen.getByText("In progress · Assets")).toBeVisible();
+  expect(screen.getByText("In progress")).toBeVisible();
+  expect(screen.getByText(/Next retry/)).toBeVisible();
   expect(screen.getByRole("button", { name: "Retry now" })).toBeEnabled();
   await user.click(screen.getByRole("button", { name: "Retry" }));
   await waitFor(() => expect(screen.queryByText(/GitHub publication stopped/)).toBeNull());

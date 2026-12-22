@@ -91,6 +91,7 @@ type Workspace struct {
 // Repo is a repository.
 type Repo struct {
 	PublishPreviews   bool   `json:"publish_previews,omitempty"`
+	RetiredPreviewKey string `json:"retired_preview_key,omitempty"`
 	PreviewCredential string `json:"preview_credential,omitempty"`
 	ID                string `json:"id"`
 	// Path is `<workspace name>/<name>`.

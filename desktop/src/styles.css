@@ -857,7 +857,7 @@ a.reference-badge:hover .mantine-Badge-label {
 
 .release-preview {
   grid-template-columns:
-    104px minmax(110px, 1fr) minmax(100px, 170px)
+    94px minmax(82px, 1fr) minmax(166px, 196px)
     max-content max-content minmax(148px, 1fr);
   overflow-x: auto;
 }

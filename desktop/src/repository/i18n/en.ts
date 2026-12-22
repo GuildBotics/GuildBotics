@@ -110,6 +110,8 @@ export const en = {
   "preview.enable": "Publish releases to GitHub",
   "preview.help": "New releases use preview/ tags. Register the dedicated GitHub App.",
   "preview.upstream": "Set a GitHub repository on the Upstream tab first.",
+  "preview.nextRetry": "Next retry",
+  "preview.replace": "Complete the fields below only to replace the registered App credentials.",
   "preview.registered": "Private key registered",
   "preview.confirm": "This will be published as a GitHub pre-release.",
   "preview.banner": "GitHub publication stopped. Check release history.",

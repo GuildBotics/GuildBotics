@@ -113,6 +113,8 @@ export const ja: Record<MessageKey, string> = {
   "preview.help":
     "以後の新しいタグは preview/ で始まります。公開専用の GitHub App を登録してください。",
   "preview.upstream": "「上流」タブで GitHub リポジトリを設定すると使えます。",
+  "preview.nextRetry": "次の試行日時",
+  "preview.replace": "公開用 App を差し替えるときだけ、以下の欄を入力してください。",
   "preview.registered": "秘密鍵は登録済み",
   "preview.confirm": "GitHub に Pre-release として公開されます。",
   "preview.banner": "GitHub への公開が停止しました。「これまでのリリース」を確認してください。",

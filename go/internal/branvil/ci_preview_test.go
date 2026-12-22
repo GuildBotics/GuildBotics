@@ -84,7 +84,7 @@ func TestPreviewQueuesOnlyNewVerifiedReleasesAndRetries(t *testing.T) {
 	if view.Releases[1].Publication.Status != "waiting" || view.Releases[0].Publication.Status != "stopped" {
 		t.Fatal(view.Releases)
 	}
-	run(at.Add(time.Minute))
+	run(at.Add(2 * time.Minute))
 	if attempts != 3 {
 		t.Fatal(attempts)
 	}

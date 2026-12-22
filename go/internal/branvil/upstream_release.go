@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"guildbotics/go/internal/protocol"
 )
@@ -18,6 +19,8 @@ type previewAsset struct {
 }
 
 type githubReleaseAsset struct {
+	ID     int64
+	Size   int64
 	Name   string
 	Digest string
 	State  string
@@ -102,7 +105,10 @@ func (g *githubHost) uploadPreview(ctx context.Context, who upstreamUser, path s
 	}
 	req.Header.Set("Authorization", "Bearer "+who.token)
 	req.Header.Set("Content-Type", "application/octet-stream")
-	resp, err := g.http.Do(req)
+	// Allow two minutes for setup and at least one second per 128 KiB.
+	client := *g.http
+	client.Timeout = 2*time.Minute + time.Duration(len(asset.Data)/(128<<10))*time.Second
+	resp, err := client.Do(req)
 	if err != nil {
 		return &githubError{0, "GitHub upload interrupted"}
 	}
@@ -114,24 +120,25 @@ func (g *githubHost) uploadPreview(ctx context.Context, who upstreamUser, path s
 }
 
 func (r githubRelease) missing(assets []previewAsset) ([]previewAsset, error) {
-	existing := map[string]string{}
+	existing := map[string]githubReleaseAsset{}
 	for _, item := range r.Assets {
-		if item.State != "uploaded" || item.Digest == "" || existing[item.Name] != "" {
+		if _, ok := existing[item.Name]; ok {
 			return nil, errPreviewConflict
 		}
-		existing[item.Name] = item.Digest
+		existing[item.Name] = item
 	}
 	var missing []previewAsset
 	for _, asset := range assets {
-		digest, ok := existing[asset.Name]
-		if !ok {
+		item, ok := existing[asset.Name]
+		delete(existing, asset.Name)
+		switch {
+		case !ok:
 			missing = append(missing, asset)
-			continue
-		}
-		if digest != "sha256:"+protocol.ClientDigest(asset.Data) {
+		case r.Draft && item.State == "starter" && item.Size == 0 && item.ID > 0 && item.Digest == "":
+			missing = append(missing, asset)
+		case item.State != "uploaded" || item.Digest != "sha256:"+protocol.ClientDigest(asset.Data):
 			return nil, errPreviewConflict
 		}
-		delete(existing, asset.Name)
 	}
 	if len(existing) > 0 || (!r.Draft && len(missing) > 0) {
 		return nil, errPreviewConflict
@@ -154,6 +161,23 @@ func (g *githubHost) publishPreview(ctx context.Context, who upstreamUser, repo,
 	missing, err := draft.missing(assets)
 	if err != nil {
 		return err
+	}
+	// Validate the entire draft before removing any incomplete uploads.
+	for _, item := range draft.Assets {
+		if item.State != "starter" {
+			continue
+		}
+		resp, err := g.request(ctx, http.MethodDelete, who, fmt.Sprintf("/repos/%s/releases/assets/%d", repo, item.ID), "", nil)
+		if err != nil {
+			return err
+		}
+		if resp.StatusCode != http.StatusNoContent {
+			err = githubFailure(resp, who.token)
+		}
+		resp.Body.Close()
+		if err != nil {
+			return err
+		}
 	}
 	for _, asset := range missing {
 		if err := g.uploadPreview(ctx, who, path, asset); err != nil {

@@ -167,9 +167,10 @@ func (p *previewPublication) fail(err error, at time.Time) {
 
 // Serialize publication with changes of destination and App, but never
 // hold the repository lock during a network request.
-func (a *App) advancePreview(ctx context.Context, id string, at time.Time, build func(context.Context, *Repo, *releaseMain, string) (previewManifest, error)) error {
-	return a.Finish(ctx, func(ctx context.Context) error {
-		unlock, err := a.upstream.settings.lock(ctx, id)
+func (a *App) advancePreview(service context.Context, id string, at time.Time, build func(context.Context, *Repo, *releaseMain, string) (previewManifest, error)) error {
+	started := time.Now()
+	return a.Finish(service, func(ctx context.Context) error {
+		unlock, err := a.upstream.previews.lock(service, id)
 		if err != nil {
 			return err
 		}
@@ -235,14 +236,17 @@ func (a *App) advancePreview(ctx context.Context, id string, at time.Time, build
 					if err := stage("tag"); err != nil {
 						return err
 					}
-					who, err := a.previewUser(ctx, repo)
+					who, err := a.previewUser(service, repo)
 					if err != nil {
 						return err
 					}
-					return a.upstream.github.publishPreview(ctx, who, p.Destination, tag, sha, notes, assets, stage)
+					return a.upstream.github.publishPreview(service, who, p.Destination, tag, sha, notes, assets, stage)
 				}
 				if err := run(); err != nil {
-					p.fail(err, at)
+					if service.Err() != nil {
+						return service.Err()
+					}
+					p.fail(err, at.Add(time.Since(started)))
 				} else {
 					p.Status = "published"
 					p.URL = a.upstream.github.web + "/" + p.Destination + "/releases/tag/" + githubEscape(tag, true)

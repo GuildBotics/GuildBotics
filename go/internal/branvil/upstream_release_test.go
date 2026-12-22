@@ -3,6 +3,7 @@ package branvil
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
@@ -14,6 +15,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"guildbotics/go/internal/base/basetest"
@@ -63,6 +65,8 @@ func testPreviewPublication(t *testing.T, mode string) {
 	var ref string
 	var rows []githubRelease
 	var tags, drafts, uploads, publishes int
+	starter := ""
+	attempts := 0
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /app/installations/7/access_tokens", func(w http.ResponseWriter, r *http.Request) {
 		var scope struct {
@@ -91,7 +95,20 @@ func testPreviewPublication(t *testing.T, mode string) {
 		ref = in.SHA
 		json.NewEncoder(w).Encode(map[string]any{"object": map[string]string{"sha": ref, "type": "commit"}})
 	})
-	mux.HandleFunc("GET /repos/org/project/releases", func(w http.ResponseWriter, r *http.Request) { json.NewEncoder(w).Encode(rows) })
+	mux.HandleFunc("GET /repos/org/project/releases", func(w http.ResponseWriter, r *http.Request) {
+		if starter != "" {
+			json.NewEncoder(w).Encode([]map[string]any{{"id": 7, "tag_name": tag, "draft": true, "prerelease": true, "body": rows[0].Body, "assets": []map[string]any{{"id": 91, "name": starter, "state": "starter", "size": 0}}}})
+			return
+		}
+		json.NewEncoder(w).Encode(rows)
+	})
+	mux.HandleFunc("DELETE /repos/org/project/releases/assets/91", func(w http.ResponseWriter, r *http.Request) {
+		if starter == "" || !rows[0].Draft {
+			t.Error("unexpected delete")
+		}
+		starter = ""
+		w.WriteHeader(204)
+	})
 	mux.HandleFunc("POST /repos/org/project/releases", func(w http.ResponseWriter, r *http.Request) {
 		drafts++
 		var item githubRelease
@@ -104,11 +121,17 @@ func testPreviewPublication(t *testing.T, mode string) {
 		json.NewEncoder(w).Encode(item)
 	})
 	mux.HandleFunc("POST /repos/org/project/releases/7/assets", func(w http.ResponseWriter, r *http.Request) {
+		if mode == "scheduled" && uploads == 0 && starter == "" && attempts == 0 {
+			attempts++
+			starter = r.URL.Query().Get("name")
+			w.WriteHeader(502)
+			return
+		}
 		uploads++
 		data, _ := io.ReadAll(r.Body)
 		remote[r.URL.Query().Get("name")] = data
-		rows[0].Assets = append(rows[0].Assets, githubReleaseAsset{r.URL.Query().Get("name"), "sha256:" + protocol.ClientDigest(data), "uploaded"})
-		if uploads == 1 {
+		rows[0].Assets = append(rows[0].Assets, githubReleaseAsset{Name: r.URL.Query().Get("name"), Digest: "sha256:" + protocol.ClientDigest(data), State: "uploaded"})
+		if uploads == 1 && mode == "manual" {
 			w.WriteHeader(503)
 			return
 		}
@@ -158,7 +181,7 @@ func testPreviewPublication(t *testing.T, mode string) {
 		}
 	}
 	for i, status := range []string{"waiting", "published", "published"} {
-		if err := a.advancePreview(ctx, repo.ID, at.Add(time.Duration(i)*time.Minute), a.previewHistory); err != nil {
+		if err := a.advancePreview(ctx, repo.ID, at.Add(time.Duration(i)*2*time.Minute), a.previewHistory); err != nil {
 			t.Fatal(err)
 		}
 		view := must[*releaseView](t)(a.releases(ctx, owner, repo.Path, nil, nil))
@@ -200,4 +223,47 @@ func testPreviewPublication(t *testing.T, mode string) {
 	if tags != 1 || drafts != 1 || uploads != 4 || publishes != 1 {
 		t.Fatal(tags, drafts, uploads, publishes)
 	}
+
+	credential := repo.PreviewCredential
+	vault := a.secrets.Vault
+	if mode == "scheduled" {
+		a.secrets.Vault = failingPreviewDelete{vault}
+	}
+	must[RepoView](t)(a.setUpstream(ctx, owner, repo.Path, nil, nil))
+	if mode == "scheduled" {
+		a.secrets.Vault = vault
+		a.sweepLanding(ctx, repo.Path, true)
+	}
+	if _, found, err := a.secrets.Vault.Get(credential); err != nil || found {
+		t.Error("credential not removed")
+	}
 }
+
+func TestPreviewUploadTimeout(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		g := newGitHub(GitHubConfig{APIURL: "http://github.test"})
+		g.http.Transport = basetest.ServeInMemory(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			io.Copy(io.Discard, r.Body)
+			select {
+			case <-time.After(90 * time.Second):
+			case <-r.Context().Done():
+				return
+			}
+			w.WriteHeader(201)
+		})).Transport
+		asset := previewAsset{"client", make([]byte, 1<<20)}
+		if err := g.uploadPreview(t.Context(), upstreamUser{}, "/test", asset); err != nil {
+			t.Error(err)
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		time.AfterFunc(time.Second, cancel)
+		start := time.Now()
+		if err := g.uploadPreview(ctx, upstreamUser{}, "/test", asset); err == nil || time.Since(start) > 2*time.Second {
+			t.Error("cancellation ignored")
+		}
+	})
+}
+
+type failingPreviewDelete struct{ Vault }
+
+func (failingPreviewDelete) Delete(string) error { return os.ErrPermission }
