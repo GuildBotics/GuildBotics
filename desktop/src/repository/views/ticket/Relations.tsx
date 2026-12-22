@@ -1,4 +1,16 @@
-import { ActionIcon, Anchor, Button, Card, Group, Stack, Text, TextInput } from "@mantine/core";
+import {
+  ActionIcon,
+  Anchor,
+  Button,
+  Card,
+  Group,
+  Stack,
+  Text,
+  TextInput,
+  Combobox,
+  Tooltip,
+  useCombobox,
+} from "@mantine/core";
 import { useDebouncedValue } from "@mantine/hooks";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Plus, X } from "lucide-react";
@@ -227,22 +239,47 @@ function RelationList({
   );
 }
 
-function RelationLink({ r, ticket }: { r: TicketRef; ticket: Ticket }) {
+const tooltipProps = {
+  multiline: true,
+  w: 280,
+  style: { overflowWrap: "anywhere" },
+  events: { hover: true, focus: true, touch: false },
+} as const;
+
+function RelationLink({
+  r,
+  ticket,
+  preview = false,
+}: {
+  r: TicketRef;
+  ticket: Ticket;
+  preview?: boolean;
+}) {
   const t = useT();
+  const title = `${labelOf(r, ticket)} ${r.title}`;
+  const link = (
+    <Anchor
+      component={TicketLink}
+      repo={r.repository}
+      ticketKey={r.key}
+      size="sm"
+      truncate={!preview}
+      flex={1}
+      miw={0}
+      style={{ overflowWrap: "anywhere" }}
+    >
+      {title}
+    </Anchor>
+  );
   return (
     <>
-      <Anchor
-        component={TicketLink}
-        repo={r.repository}
-        ticketKey={r.key}
-        size="sm"
-        truncate
-        flex={1}
-        miw={0}
-        title={`${labelOf(r, ticket)} ${r.title}`}
-      >
-        {labelOf(r, ticket)} {r.title}
-      </Anchor>
+      {preview ? (
+        link
+      ) : (
+        <Tooltip {...tooltipProps} label={title}>
+          {link}
+        </Tooltip>
+      )}
       <StateBadge>{t(r.state === "open" ? "ticket.open" : "ticket.closed")}</StateBadge>
     </>
   );
@@ -284,22 +321,77 @@ function RelationEditor({
       )
     : undefined;
 
+  const combobox = useCombobox({
+    onDropdownClose: () => combobox.resetSelectedOption(),
+  });
+  const inputLabel = t("ticket.relationInput", { relation: label });
+
   return (
     <Stack gap={6}>
-      <TextInput
-        aria-label={t("ticket.relationInput", { relation: label })}
-        value={input}
-        disabled={pending}
-        onChange={(e) => {
-          setChoice(null);
-          setInput(e.currentTarget.value);
+      <Combobox
+        store={combobox}
+        width="min(480px, 95vw)"
+        position="bottom-end"
+        onOptionSubmit={(url) => {
+          setChoice(matches?.find((c) => c.url === url) ?? null);
+          combobox.closeDropdown();
         }}
-        placeholder={t("ticket.relationPlaceholder")}
-        autoFocus
-      />
+      >
+        <Combobox.Target withExpandedAttribute>
+          <TextInput
+            aria-label={inputLabel}
+            value={input}
+            disabled={pending}
+            onChange={(e) => {
+              setChoice(null);
+              setInput(e.currentTarget.value);
+              combobox.resetSelectedOption();
+              combobox.openDropdown();
+            }}
+            onClick={() => combobox.openDropdown()}
+            onFocus={() => combobox.openDropdown()}
+            onBlur={() => combobox.closeDropdown()}
+            placeholder={t("ticket.relationPlaceholder")}
+            autoFocus
+          />
+        </Combobox.Target>
+        {!!matches?.length && !lookup.isError && (
+          <Combobox.Dropdown>
+            <Combobox.Options
+              aria-label={inputLabel}
+              mah="min(300px, 40vh)"
+              style={{ overflowY: "auto" }}
+            >
+              {matches.map((c) => {
+                const title = `${labelOf(c, ticket)} ${c.title}`;
+                return (
+                  <Tooltip key={c.url} {...tooltipProps} label={title}>
+                    <Combobox.Option value={c.url}>
+                      <Group gap="xxs" wrap="nowrap">
+                        <Text
+                          size="sm"
+                          flex={1}
+                          miw={0}
+                          lineClamp={2}
+                          lh={1.5}
+                          h="3em"
+                          style={{ overflowWrap: "anywhere" }}
+                        >
+                          {title}
+                        </Text>
+                        {c.state === "closed" && <StateBadge>{t("ticket.closed")}</StateBadge>}
+                      </Group>
+                    </Combobox.Option>
+                  </Tooltip>
+                );
+              })}
+            </Combobox.Options>
+          </Combobox.Dropdown>
+        )}
+      </Combobox>
       {target ? (
         <Group gap="xxs" wrap="nowrap">
-          <RelationLink r={target} ticket={ticket} />
+          <RelationLink r={target} ticket={ticket} preview />
         </Group>
       ) : busy ? (
         <Loading />
@@ -310,34 +402,11 @@ function RelationEditor({
           <ErrorMessage error={lookup.error} retry={() => void lookup.refetch()} />
         )
       ) : (
-        matches &&
-        (matches.length ? (
-          <Stack gap={4} mah={200} style={{ overflowY: "auto" }}>
-            {matches.map((c) => (
-              <Button
-                key={c.url}
-                style={{ flexShrink: 0 }}
-                styles={{ section: { flexShrink: 0 } }}
-                variant="default"
-                size="xs"
-                justify="space-between"
-                title={c.title}
-                rightSection={
-                  <StateBadge>{t(c.state === "open" ? "ticket.open" : "ticket.closed")}</StateBadge>
-                }
-                onClick={() => setChoice(c)}
-              >
-                <Text span size="sm" truncate>
-                  {labelOf(c, ticket)} {c.title}
-                </Text>
-              </Button>
-            ))}
-          </Stack>
-        ) : (
+        matches?.length === 0 && (
           <Text size="sm" c="dimmed">
             {t("pull.noTicketChoices")}
           </Text>
-        ))
+        )
       )}
       <Group gap={6} justify="flex-end">
         <Button size="xs" variant="default" disabled={pending} onClick={close}>

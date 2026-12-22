@@ -897,13 +897,13 @@ describe("ticket view", () => {
     renderApp("/workspaces/acme/repos/demo/tickets/1");
     const group = within(await screen.findByRole("group", { name: "Blocked by" }));
     await user.click(group.getByRole("button", { name: "Add to Blocked by" }));
-    await fill(user, group.getByRole("textbox"), "tle of");
+    await fill(user, group.getByRole("combobox"), "tle of");
     await user.keyboard("{Enter}");
-    const candidate = await group.findByRole("button", { name: /acme.web#2 Title of 2/ });
+    const candidate = await screen.findByRole("option", { name: /acme.web#2 Title of 2/ });
     expect(candidate).toHaveTextContent("Closed");
-    expect(group.getByRole("button", { name: /^#2 Title/ })).toHaveTextContent("Open");
+    expect(screen.getByRole("option", { name: /^#2 Title/ })).not.toHaveTextContent("Open");
     expect(fake.calls("GET", cards)[0]?.search).toContain("state=all");
-    await user.click(candidate);
+    await user.keyboard("{ArrowDown}{ArrowDown}{ArrowUp}{ArrowDown}{Enter}");
     expect(group.getByRole("link")).toHaveAttribute("href", new URL(other.url).pathname);
     expect(fake.calls("PATCH", TICKET)).toHaveLength(0);
     await user.click(group.getByRole("button", { name: "Add" }));
@@ -934,8 +934,8 @@ describe("ticket view", () => {
     const { client } = renderApp("/workspaces/acme/repos/demo/tickets/1");
     const group = within(await screen.findByRole("group", { name: "Blocked by" }));
     await user.click(group.getByRole("button", { name: "Add to Blocked by" }));
-    await fill(user, group.getByRole("textbox"), "Title");
-    const match = await group.findByRole("button", { name: /#2 Title of 2/ });
+    await fill(user, group.getByRole("combobox"), "Title");
+    const match = await screen.findByRole("option", { name: /#2 Title of 2/ });
     const refresh = client.invalidateQueries({ queryKey: ["board"] });
     await waitFor(() => expect(finish).toBeDefined());
     await user.click(match);
@@ -968,7 +968,7 @@ describe("ticket view", () => {
     const { client } = renderApp("/workspaces/acme/repos/demo/tickets/1");
     const group = within(await screen.findByRole("group", { name: "Parent ticket" }));
     await user.click(group.getByRole("button", { name: "Add to Parent ticket" }));
-    const input = group.getByRole("textbox");
+    const input = group.getByRole("combobox");
     const change = (value: string) => fireEvent.change(input, { target: { value } });
     change("2");
     await waitFor(() => expect(answer).toBeDefined());
