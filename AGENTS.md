@@ -32,9 +32,12 @@
 - Branvilのstoreは `go/internal/branvil/store/schema.go` の `SchemaVersion` を上げ、`go/internal/branvil/upgrade.go` に直前の1版からの変換を置く。
 - 変換が必要な旧形式は通常の読み取りで扱わない。変換は退避の写しだけでも実行でき、失敗時に本物へ切り替えず、旧ビルドの検査で止まることをテストする。
 
+- 各形式の変換は `go/internal/hubcli/upgrade_path.go` にリリース順で登録し、基準版（Branvil 60・共有 6・ローカル 6）以降の登録と変換を残す。入力の版が違う記録は読み飛ばし、変更は `stagedFile` が返す写しに行う。
+- 途中で Hub を起動する必要があるときだけ、保存形式の変更の有無にかかわらず、ルートの `hub-required-runs` に理由を1行追記する。最初にその宣言を含むリリースで起動し、失敗したら次のリリースが引き継ぐ。
+
 ## Hub の手作業が必要な更新
 
-オーナーの手作業が要る変更では、ルートの `hub-update.json` の `manual_update_version` を直前より上げ、`instructions` にそのチケットの HTTP(S) URL を書く。チケットの本文には人が行う作業を書き、更新用の Git コマンドや `update` は含めない。番号は下げない。Hub の運用は hub-operations スキルに従う。
+オーナーの手作業が要る変更では、ルートの `hub-update.json` の `manual_update_version` を直前より上げ、`instructions` にそのチケットの HTTP(S) URL を書く。チケットの本文には人が行う作業を書き、更新用の Git コマンドや `update` は含めない。外部サービスを変更する手順には、旧版に戻す場合の復旧方法と確認方法も書く。番号は下げない。Hub の運用は hub-operations スキルに従う。
 
 ## 確認とテスト
 

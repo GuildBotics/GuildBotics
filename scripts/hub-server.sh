@@ -91,6 +91,7 @@ builds=$hub/builds
 current=$builds/current
 # During an update, the copy that ran before it: what a rollback restores.
 pending=$builds/update-from
+journal=$builds/update-files.list
 signing=$hub/signing-identity
 # Source trees, Go's caches, backups and the rehearsal: large, and rewritten
 # by every update. GUILDBOTICS_HUB_STORAGE moves them; what launchd runs stays.
@@ -404,6 +405,14 @@ build_head() {
     mv -f "$candidate.new" "$candidate"
     "$candidate" server hub-build-info --checkout "$repo" --to "$source"
 }
+# BSD date lacks subsecond precision.
+now_ms() {
+    stamp=$(date +%s%3N 2>/dev/null || true)
+    case "$stamp" in
+        ""|*[!0-9]*) printf '%s000\n' "$(date +%s)" ;;
+        *) printf '%s\n' "$stamp" ;;
+    esac
+}
 backup_and_rehearse() {
     stage=backup
     mkdir -p "$backups"
@@ -424,7 +433,7 @@ backup_and_rehearse() {
 
     stage=rehearsal
     rehearsal=$scratch/rehearsal
-    "$candidate" server hub-data restore --from "$backup" --data-dir "$rehearsal" --link-ci-artifacts
+    "$current" server hub-data restore --from "$backup" --data-dir "$rehearsal" --link-ci-artifacts
     "$candidate" server hub-data upgrade --data-dir "$rehearsal"
 }
 
@@ -499,8 +508,36 @@ remove_unused_builds() {
     fi
     "$candidate" server hub-prune "$@" "$sources" || :
 }
+upgrade_live() {
+    GUILDBOTICS_HUB_UPGRADE_JOURNAL="$journal" "$1" server hub-data upgrade
+}
+# Each pair names a private staging directory and the original sibling.
+finish_files() {
+    list=$journal
+    if [ "$1" = commit ]; then
+        list=$journal.committed
+        if [ -f "$journal" ]; then mv "$journal" "$list" || return; fi
+    fi
+    [ -f "$list" ] || return 0
+    while IFS= read -r dir; do
+        IFS= read -r name || return 1
+        case "$dir" in /*/.hub-upgrade-*) ;; *) return 1 ;; esac
+        case "$name" in ""|.|..|*/*) return 1 ;; esac
+        if [ -f "$dir/old.tmp" ]; then
+            if [ "$1" = rollback ] && ! [ "$dir/old.tmp" -ef "${dir%/*}/$name" ]; then
+                mv -f "$dir/old.tmp" "${dir%/*}/$name" || return
+            else
+                rm -f "$dir/old.tmp" || return
+            fi
+        fi
+        rm -f "$dir/new.tmp" || return
+        if [ -d "$dir" ]; then rmdir "$dir" || return; fi
+    done <"$list"
+    if [ "$1" = rollback ]; then rm -f "$list"; fi
+}
 complete_activation() {
-    rm -f "$pending" "$builds/update-to" || return
+    finish_files commit || return
+    rm -f "$pending" "$builds/update-to" "$journal.committed" || return
     # Activation is committed: cleanup must not block asset installation or
     # turn a successful update into a failure in the automatic update loop.
     activation_install_status=0
@@ -514,6 +551,7 @@ rollback() {
     # The start failed before its authenticated readiness was observed.
     unload || return
     assert_stopped "$pending" || return
+    finish_files rollback || return
     point_current "$pending" || return
     # The previous build may refuse the upgraded schema. Leave the data in
     # place and stay stopped for the operator to decide how to restore it.
@@ -593,6 +631,8 @@ case "$action" in
         printf 'Installed %s. Its output goes to %s.\n' "$label" "$log"
         ;;
     update)
+        rm -f "$journal.committed"
+        preparation_start=$(now_ms)
         stage="checking the running server"
         agent_ready ||
             fail "Start the installed $service before updating. Run: $self restart"
@@ -624,13 +664,16 @@ case "$action" in
         cp "$current" "$lock/update-from"
         backup_and_rehearse
         stage="stopping the previous build"
+        stop_start=$(now_ms)
+        printf "Hub preparation: %s ms\n" "$((stop_start - preparation_start))"
         stop_agent "$hub/service-before" update 1
         assert_stopped "$current"
         cp "$candidate" "$builds/update-to"
         mv -f "$lock/update-from" "$pending"
         stage="activating the new build"
-        if "$candidate" server hub-data upgrade &&
+        if upgrade_live "$candidate" &&
             point_current "$candidate" && start_agent; then
+            printf "Hub downtime: %s ms\n" "$(($(now_ms) - stop_start))"
             complete_activation
             printf 'Hub updated to %s.\n' "$revision"
         else
@@ -649,6 +692,13 @@ case "$action" in
         [ -f "$pending" ] || fail "There is no interrupted update to recover."
         if agent_ready; then
             complete_activation
+        elif [ -f "$journal.committed" ]; then
+            unload
+            assert_stopped "$current"
+            start_agent
+            complete_activation
+        elif [ -f "$journal" ]; then
+            rollback
         else
             unload
             assert_stopped "$current"
@@ -657,7 +707,7 @@ case "$action" in
             # its conversion.
             if [ -x "$builds/update-to" ] &&
                 "$builds/update-to" server hub-data check &&
-                "$builds/update-to" server hub-data upgrade &&
+                upgrade_live "$builds/update-to" &&
                 point_current "$builds/update-to" && start_agent; then
                 complete_activation
             else

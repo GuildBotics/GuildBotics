@@ -82,6 +82,7 @@ func newScriptHub(t *testing.T) scriptHub {
 	writeFixture(t, filepath.Join(home, ".microsandbox", "bin", "msb"), "msb\n", 0o700)
 	writeFixture(t, filepath.Join(home, ".microsandbox", "lib", "libkrunfw.5.dylib"), "libkrunfw\n", 0o600)
 	h.git("init", "-q", "-b", "main")
+	h.formats(6, 6, "")
 	h.commit("old", 10)
 	return h
 }
@@ -105,6 +106,14 @@ func (h scriptHub) git(args ...string) string {
 		h.t.Fatalf("git %v: %v\n%s", args, err, result)
 	}
 	return strings.TrimSpace(string(result))
+}
+
+func (h scriptHub) formats(shared, local int, steps string) {
+	for i, v := range []int{shared, local} {
+		f := formats[i+1]
+		writeFixture(h.t, filepath.Join(h.repo, f.path), fmt.Sprintf("const %s = %d\n", f.name, v), 0o600)
+	}
+	writeFixture(h.t, filepath.Join(h.repo, upgradeSource), "var upgradePath = []upgradeStep{\n"+steps+"}\n", 0o600)
 }
 
 func (h scriptHub) commit(name string, schema int) string {
@@ -196,12 +205,12 @@ func TestHubAutoUpdateUsesTheDeclaredGoSchema(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	version, err := schemaVersion(string(source))
+	version, err := schemaVersion(string(source), "SchemaVersion")
 	if err != nil || version != store.SchemaVersion {
 		t.Fatalf("read schema %d, want %d: %v", version, store.SchemaVersion, err)
 	}
 	for _, invalid := range []string{"", "const SchemaVersion = 10\nconst SchemaVersion = 11\n", "const SchemaVersion = 010+1\n"} {
-		if _, err := schemaVersion(invalid); err == nil {
+		if _, err := schemaVersion(invalid, "SchemaVersion"); err == nil {
 			t.Errorf("accepted %q", invalid)
 		}
 	}
@@ -237,6 +246,9 @@ func TestHubScriptAutoUpdateSelectsTheLatestCompatibleRelease(t *testing.T) {
 			h := newScriptHub(t)
 			h.operation("install", true)
 			h.remote()
+			if row.first == 11 {
+				h.formats(6, 6, "\t{\"branvil\", 11, convert},\n")
+			}
 			first := h.commit("first", row.first)
 			latest := h.commit("latest", row.latest)
 			h.commit("unreleased", row.latest)
@@ -250,13 +262,15 @@ func TestHubScriptAutoUpdateSelectsTheLatestCompatibleRelease(t *testing.T) {
 			h.current(row.want)
 			switch row.want {
 			case "first":
-				h.releases(latest)
 				h.operation("auto-once", true)
-				h.current("latest")
+				h.current("first")
 			case "old":
 				h.operation("auto-once", true)
+				if strings.Contains(h.read("actions"), "|server|stop") {
+					t.Fatal("stopped for an incomplete conversion path")
+				}
 				notice := h.read("notifications")
-				if strings.Count(notice, ": migration:") != 1 || !strings.Contains(notice, "No release raises the storage format by one step") {
+				if strings.Count(notice, ": migration:") != 1 || !strings.Contains(notice, "branvil 10 → 11") {
 					t.Fatalf("notifications %s", notice)
 				}
 			}
@@ -284,11 +298,13 @@ func TestHubScriptUpdateWaitsForManualStepsAndClientArtifacts(t *testing.T) {
 		pending.Manual.Steps[0].Ticket != "https://example.com/ticket/1" || pending.Manual.Steps[1].Ticket != "https://example.com/ticket/2" {
 		t.Fatalf("manual update %#v", pending)
 	}
-	confirmed, err := json.Marshal(pending.Manual.Steps)
+	confirmed, err := json.Marshal(pending.Manual)
 	if err != nil {
 		t.Fatal(err)
 	}
-	partial, err := json.Marshal(pending.Manual.Steps[:1])
+	subset := *pending.Manual
+	subset.Steps = subset.Steps[:1]
+	partial, err := json.Marshal(subset)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -567,7 +583,7 @@ func TestHubScriptRehearsesBeforeStopAndKeepsRunningOnFailure(t *testing.T) {
 			}
 			h.operation("update", !failed)
 			log := h.read("actions")
-			restore := strings.Index(log, "new|server|hub-data|restore")
+			restore := strings.Index(log, "old|server|hub-data|restore")
 			check := strings.Index(log, "new|server|hub-data|upgrade")
 			stop := strings.Index(log, "old|server|stop")
 			if restore < 0 || check < restore {
@@ -607,5 +623,133 @@ func TestReleaseCheckAfterSuccessfulUpdate(t *testing.T) {
 	h.operation("auto-once", true)
 	if state := h.updateState(); state.Status != nil || len(state.Blockers) != 0 {
 		t.Fatalf("after recovery: %+v", state)
+	}
+}
+
+func TestHubRequiredStart(t *testing.T) {
+	for _, change := range []bool{false, true} {
+		t.Run(strconv.FormatBool(change), func(t *testing.T) {
+			h := newScriptHub(t)
+			h.operation("install", true)
+			h.remote()
+			v := 10
+			if change {
+				v++
+				h.formats(6, 6, "\t{\"branvil\", 11, convert},\n")
+			}
+			writeFixture(t, filepath.Join(h.repo, "hub-required-runs"), "Refresh indexes\n", 0o600)
+			writeFixture(t, filepath.Join(h.repo, ".gitattributes"), ".build-commit export-subst\nhub-required-runs -diff\n", 0o600)
+			h.commit("declare", v)
+			writeFixture(t, filepath.Join(h.repo, "hub-required-runs"), "Refresh indexes\nUpdate clients\n", 0o600)
+			h.commit("second", v)
+			required := h.commit("required", v)
+			latest := h.commit("latest", v)
+			h.git("push", "origin", "main")
+			h.git("reset", "--hard", "HEAD~4")
+
+			h.releases(latest, required)
+			h.operation("auto-once", true)
+			h.current("required")
+			requireHubText(t, h.read("actions"), "Refresh indexes", "Update clients")
+			h.releases(latest)
+			h.operation("auto-once", true)
+			h.current("latest")
+		})
+	}
+}
+
+func TestHubRequiredStartRetry(t *testing.T) {
+	h := newScriptHub(t)
+	h.operation("install", true)
+	h.remote()
+	writeFixture(t, filepath.Join(h.repo, "hub-required-runs"), "Refresh indexes\n", 0o600)
+	broken := h.commit("broken", 10)
+	fixed := h.commit("fixed", 10)
+	latest := h.commit("latest", 10)
+	h.git("push", "origin", "main")
+	h.git("reset", "--hard", "HEAD~3")
+	h.write("fail-start", "broken")
+	h.releases(broken)
+	h.operation("auto-once", true)
+	h.current("old")
+	requireHubText(t, h.read("notifications"), "next release")
+	h.releases(latest, fixed, broken)
+	h.operation("auto-once", true)
+	h.current("fixed")
+	requireHubText(t, h.read("actions"), "Refresh indexes")
+	h.releases(latest)
+	h.operation("auto-once", true)
+	h.current("latest")
+}
+
+func TestHubUpgradePath(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		count int
+		fail  bool
+	}{{"single", 1, false}, {"multiple", 2, false}, {"rollback", 2, true}, {"startup", 2, true}, {"interrupt", 2, true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newScriptHub(t)
+			h.operation("install", true)
+			h.remote()
+			h.write("steps", strconv.Itoa(tc.count))
+			if tc.name == "interrupt" {
+				h.write("interrupt", "")
+			} else if tc.name == "startup" {
+				h.write("fail-start", "new")
+			} else if tc.fail {
+				h.write("fail-middle", "")
+			}
+			live := filepath.Join(h.root, "live")
+			h.write("live/0/.guildbotics/config/fixture.txt", "unchanged")
+			if err := writeBackupManifest(live, []string{filepath.Join(h.root, "identity")}); err != nil {
+				t.Fatal(err)
+			}
+			payload := strings.Repeat("x", 1<<20)
+			var steps string
+			versions := []int{10, 6, 6}
+			var releases []string
+			for i := 0; i < tc.count; i++ {
+				for j, f := range formats {
+					if i == 0 {
+						h.write("live/0/"+f.key, "0"+payload)
+					}
+					versions[j]++
+					steps += fmt.Sprintf("\t{%q, %d, convert},\n", f.key, versions[j])
+					h.formats(versions[1], versions[2], steps)
+					sha := h.commit("new", versions[0])
+					releases = append([]string{sha}, releases...)
+				}
+			}
+			h.git("push", "origin", "main")
+			h.git("reset", "--hard", fmt.Sprintf("HEAD~%d", len(releases)))
+			if tc.name == "multiple" {
+				releases = releases[:1]
+			}
+			h.releases(releases...)
+			out := h.operation("auto-once", true)
+			if tc.fail {
+				h.current("old")
+				requireHubText(t, h.read("holder"), "42")
+			} else {
+				h.current("new")
+				t.Log(out)
+			}
+			if strings.Count(h.read("actions"), "|server|stop\n") != 1 || strings.Count(h.read("actions"), "|server|hub-build-info|") != 1 || h.git("rev-parse", "HEAD") != releases[0] {
+				t.Fatal(h.read("actions"))
+			}
+			if dirs, err := filepath.Glob(filepath.Join(live, "0", ".hub-upgrade-*")); err != nil || len(dirs) > 0 {
+				t.Fatalf("staging directories: %v %v", dirs, err)
+			}
+			for _, f := range formats {
+				want := tc.count
+				if tc.fail {
+					want = 0
+				}
+				if h.read("live/0/"+f.key) != strconv.Itoa(want)+payload {
+					t.Fatal(f.key, "data mismatch")
+				}
+			}
+		})
 	}
 }

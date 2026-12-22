@@ -101,13 +101,13 @@ func (h *hubUpdater) inspect(ctx context.Context, sha, stage *string) error {
 		return h.skipUpdate(ctx, interrupted)
 	}
 	*stage = "migration"
-	candidate, err := h.candidate(ctx, running, releases)
+	candidate, reason, err := h.candidate(ctx, running, releases)
 	if err != nil {
 		return err
 	}
 	if candidate == nil {
-		h.blocker(ctx, head, *stage, "No release raises the storage format by one step",
-			"wait for a compatible release or update manually", "", 0)
+		h.blocker(ctx, head, *stage, reason,
+			base.T(h.language, "cli.server.wait_upgrade"), "", 0)
 		return nil
 	}
 	*sha = candidate.SHA
@@ -161,7 +161,7 @@ func (h *hubUpdater) inspect(ctx context.Context, sha, stage *string) error {
 		return errors.New("Workspace is unavailable")
 	}
 	h.clearBlocker(*stage)
-	return h.apply(ctx, *sha, workspace.Root, marker, stage)
+	return h.apply(ctx, *sha, workspace.Root, marker, reason, stage)
 }
 
 // A successful check can reveal an earlier activation failure again.
@@ -175,27 +175,6 @@ func (h *hubUpdater) skipUpdate(ctx context.Context, interrupted string) error {
 		return h.setState(state)
 	}
 	return nil
-}
-
-func (h *hubUpdater) candidate(ctx context.Context, running string, releases []branvil.HubRelease) (*branvil.HubRelease, error) {
-	version, err := h.schema(ctx, running)
-	if err != nil {
-		return nil, err
-	}
-	var candidate *branvil.HubRelease
-	for _, release := range releases {
-		versionAtRelease, err := h.schema(ctx, release.SHA)
-		if err != nil {
-			return nil, err
-		}
-		if candidate == nil && (versionAtRelease <= version || versionAtRelease-version == 1) {
-			if release.Name == "" {
-				return nil, errors.New("Invalid release name")
-			}
-			candidate = &release
-		}
-	}
-	return candidate, nil
 }
 
 func (h *hubUpdater) confirmRequirements(ctx context.Context, running string, release branvil.HubRelease) (bool, error) {
@@ -234,7 +213,7 @@ func (h *hubUpdater) lastFailure() (string, error) {
 	return strings.TrimSpace(string(text)), err
 }
 
-func (h *hubUpdater) apply(ctx context.Context, sha, workspace, marker string, stage *string) error {
+func (h *hubUpdater) apply(ctx context.Context, sha, workspace, marker, reason string, stage *string) error {
 	previousFailure, err := h.lastFailure()
 	if err != nil {
 		return err
@@ -242,6 +221,9 @@ func (h *hubUpdater) apply(ctx context.Context, sha, workspace, marker string, s
 	subject, err := h.git(ctx, "show", "-s", "--format=%s", sha)
 	if err != nil {
 		return err
+	}
+	if reason != "" {
+		subject = base.T(h.language, "cli.server.required_run", "reason", reason, "subject", subject)
 	}
 	intent := h.state
 	intent.Attempt, intent.Result, intent.Status, intent.Failure = sha, "updating", nil, nil
@@ -278,8 +260,7 @@ func (h *hubUpdater) apply(ctx context.Context, sha, workspace, marker string, s
 		if _, err := os.Stat(marker); err == nil {
 			failure += " Interrupted update remains; recovery required."
 		}
-		h.fail(ctx, sha, *stage, failure, "inspect the Hub log; run "+h.script()+
-			" recover if needed; a newer release is required for automatic retry", "")
+		h.fail(ctx, sha, *stage, failure, base.T(h.language, "cli.server.update_retry", "command", h.script()+" recover"), "")
 	}
 	if err := h.save(h.state); err != nil {
 		return err

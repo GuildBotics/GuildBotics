@@ -182,3 +182,42 @@ def test_ci_schema_job() -> None:
     assert "cache" not in job
     assert job["commands"] == [f"python3 {SCRIPT}"]
     assert "verified_sha" not in jobs["test"]
+
+
+def test_retained_conversions_and_required_start(repo: Path) -> None:
+    store(repo, 61)
+    for name in ("Shared", "Local"):
+        path = (
+            repo
+            / "go/internal/base"
+            / ("files.go" if name == "Shared" else "local_schema.go")
+        )
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(f"const {name}RecordSchemaVersion = 7\n")
+    path = repo / "go/internal/hubcli/upgrade_path.go"
+    path.parent.mkdir()
+    (path.parent / "local_migration.go").touch()
+    steps = [
+        '\t{"branvil", 61, migrateStore},',
+        '\t{"shared", 7, migrateShared},',
+        '\t{"local", 7, migrateLocal},',
+    ]
+    path.write_text("\n".join(steps))
+    verified = commit(repo)
+    (repo / "hub-required-runs").write_text("Refresh indexes\nRefresh clients\n")
+    result = run(repo, verified)
+    assert result.returncode == 0, result.stderr
+    assert "::release-point::required-run Refresh indexes" in result.stdout
+    assert "::release-point::required-run Refresh clients" in result.stdout
+    for step in steps:
+        path.write_text("\n".join(s for s in steps if s != step))
+        assert run(repo, verified).returncode == 1
+
+
+def test_required_starts_reject_rewrites_and_invalid_lines(repo: Path) -> None:
+    runs = repo / "hub-required-runs"
+    runs.write_text("Start once\n")
+    verified = commit(repo)
+    for text in ("", "Changed\n", "Start once\n\n", "Start once\nBad\0reason\n"):
+        runs.write_text(text)
+        assert run(repo, verified).returncode == 1

@@ -21,7 +21,7 @@ export type HubUpdate =
       steps: { version: number; ticket: string }[];
       confirmed: boolean;
     }
-  | { kind: "failed"; sha: string; stage: string };
+  | { kind: "failed"; sha: string; stage: string; reason?: string };
 export interface HubStatus {
   current: (HubVersion & { tag: string | null }) | null;
   target: HubVersion | null;
@@ -120,10 +120,14 @@ export function HubUpdateNotice({ update }: { update: HubUpdate }) {
         </AlertBand>
       );
     }
+    const gap =
+      update.stage === "requirements" &&
+      /^(branvil|shared|local) (\d+ → \d+)$/.exec(update.reason ?? "");
     const stage = t(`hub.stage.${update.stage}`, { defaultValue: t("hub.stage.unknown") });
     return (
       <AlertBand tone="danger" title={t("hub.failed")}>
         <Text size="sm">{t("hub.failureStage", { stage })}</Text>
+        {gap && <Text size="sm">{t(`hub.gap.${gap[1]}`, { versions: gap[2] })}</Text>}
         <Text size="sm">
           {t(`hub.recovery.${update.stage}`, { defaultValue: t("hub.recovery.default") })}
         </Text>

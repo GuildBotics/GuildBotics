@@ -94,18 +94,18 @@ func ReadHubUpdateStatus(directory string) (*HubUpdateStatus, error) {
 	return state.Failure, nil
 }
 
-// Confirmed matches the recorded steps even if a newer release requires the same steps.
+// Confirmed binds the complete ordered instructions to the target build.
 func (m HubManualUpdate) Confirmed(directory string) (bool, error) {
 	data, found, err := ReadIfPresent(filepath.Join(directory, hubUpdateConfirmationFile))
 	if !found || err != nil {
 		return false, err
 	}
-	var steps []HubManualStep
-	return DecodeJSON(data, &steps) == nil && steps != nil && slices.Equal(m.Steps, steps), nil
+	var saved HubManualUpdate
+	return DecodeJSON(data, &saved) == nil && saved.SHA == m.SHA && slices.Equal(m.Steps, saved.Steps), nil
 }
 
 func (m HubManualUpdate) Confirm(directory string) error {
-	data, err := json.Marshal(m.Steps)
+	data, err := json.Marshal(m)
 	if err != nil {
 		return err
 	}
