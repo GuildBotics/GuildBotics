@@ -105,6 +105,7 @@ function JoinGuide({ view: { host, port, fingerprint } }: { view: MachinesView }
     <Card p="md" withBorder component="section" aria-label={t("machines.add")}>
       <Stack gap="sm">
         <Text size="sm">{t("machines.clients")}</Text>
+        <Text size="sm">{t("machines.check")}</Text>
         {hub.isPending ? (
           <Loading />
         ) : hub.isError ? (
@@ -119,7 +120,6 @@ function JoinGuide({ view: { host, port, fingerprint } }: { view: MachinesView }
             />
           ))
         )}
-        <Text size="sm">{t("machines.check")}</Text>
         <div>
           <Text size="xs" c="dimmed">
             {t("machines.fingerprint")}
