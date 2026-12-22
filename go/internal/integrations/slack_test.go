@@ -45,7 +45,7 @@ func TestWebRequestsAndMetadata(t *testing.T) {
 	t.Parallel()
 	double := slacktest.New(t)
 	double.Reply("conversations.history", 200, ok(map[string]any{
-		"messages":          []any{map[string]any{"ts": "2.000001", "thread_ts": "1.0", "user": "U1", "text": "<@U2> <@U2|name>"}},
+		"messages":          []any{map[string]any{"ts": "1.0", "latest_reply": "2.000001"}, map[string]any{"ts": "2.000001", "thread_ts": "1.0", "user": "U1", "text": "<@U2> <@U2|name>"}},
 		"response_metadata": map[string]any{"next_cursor": "next"}}))
 	double.Reply("conversations.replies", 200, ok(map[string]any{"messages": []any{}}))
 	double.Reply("chat.postMessage", 200, ok(map[string]any{"ts": "3.000001"}))
@@ -54,8 +54,8 @@ func TestWebRequestsAndMetadata(t *testing.T) {
 
 	page, err := chat.ListChannelEvents(t.Context(), "C1", integrations.ChannelEventsQuery{Cursor: "first",
 		Since: time.Unix(1, 1000), Until: time.Unix(9, 0), Limit: 10})
-	if err != nil || page.Cursor != "next" || !slices.Equal(page.Events[0].Mentions, []string{"U2"}) ||
-		!page.Events[0].IsThreadReply {
+	if err != nil || page.Cursor != "next" || len(page.Events) != 2 || !page.Events[0].LatestReply.Equal(time.Unix(2, 1000)) || !slices.Equal(page.Events[1].Mentions, []string{"U2"}) ||
+		!page.Events[1].IsThreadReply {
 		t.Fatalf("history %+v, %v", page, err)
 	}
 	if _, err := chat.ListThreadEvents(t.Context(), "C1", "1.0", "page2", 2); err != nil {

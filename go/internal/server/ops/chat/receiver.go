@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"path/filepath"
@@ -14,12 +15,14 @@ import (
 
 const (
 	startupBackfillWindow = time.Hour
+	threadLookback        = 24 * time.Hour
 	backfillInterval      = 5 * time.Minute
 	backfillOverlap       = time.Minute
 	backfillLimit         = 100
 )
 
 type receiver struct {
+	startedAt       time.Time
 	store           Store
 	service, person string
 	chat            integrations.ChatService
@@ -44,26 +47,27 @@ func (r receiver) backfill(ctx context.Context, policy subscription, now time.Ti
 		return err
 	}
 	previous, _ := time.Parse(time.RFC3339Nano, recordText(cursor, "watermark"))
-	since := now.Add(-startupBackfillWindow)
+	// Keep the initial window fixed across failed startup reads.
+	since := cmp.Or(r.startedAt, now).Add(-startupBackfillWindow)
 	if !previous.IsZero() {
 		since = previous.Add(-backfillOverlap)
 	}
 	if cutoff.After(since) {
 		since = cutoff
 	}
-	query := integrations.ChannelEventsQuery{Since: since, Limit: backfillLimit}
+	query := integrations.ChannelEventsQuery{Since: since.Add(-threadLookback), Limit: backfillLimit}
 	seen := map[string]bool{}
-	watermark := previous
+	latest := map[string]time.Time{}
 	for {
 		page, err := r.chat.ListChannelEvents(ctx, policy.ID, query)
 		if err != nil {
 			return err
 		}
 		for _, event := range page.Events {
-			if event.OccurredAt.After(watermark) {
-				watermark = event.OccurredAt
+			if !event.IsThreadReply {
+				latest[event.ThreadID] = event.LatestReply
 			}
-			if event.OccurredAt.After(cutoff) {
+			if !event.OccurredAt.Before(since) && event.OccurredAt.After(cutoff) {
 				if err := r.store.receive(r.service, r.person, event, policy.Participation); err != nil {
 					return err
 				}
@@ -78,26 +82,28 @@ func (r receiver) backfill(ctx context.Context, policy subscription, now time.Ti
 		seen[page.Cursor] = true
 		query.Cursor = page.Cursor
 	}
-	if watermark.After(previous) {
-		if err := r.store.Writes.Transaction(func(w *base.Writer) error {
-			record, err := readRecord(cursorPath)
-			if err != nil {
-				return err
-			}
-			stored, _ := time.Parse(time.RFC3339Nano, recordText(record, "watermark"))
-			if !watermark.After(stored) {
-				return nil
-			}
-			record["watermark"] = base.FormatRFC3339(watermark.UTC())
-			return writeRecord(w, cursorPath, record)
-		}); err != nil {
+	if err := r.backfillThreads(ctx, root, policy, since, cutoff, latest); err != nil {
+		return err
+	}
+	// Advance only after every read succeeds, including on quiet channels.
+	if !now.After(previous) {
+		return nil
+	}
+	return r.store.Writes.Transaction(func(w *base.Writer) error {
+		record, err := readRecord(cursorPath)
+		if err != nil {
 			return err
 		}
-	}
-	return r.backfillThreads(ctx, root, policy, cutoff)
+		stored, _ := time.Parse(time.RFC3339Nano, recordText(record, "watermark"))
+		if !now.After(stored) {
+			return nil
+		}
+		record["watermark"] = base.FormatRFC3339(now.UTC())
+		return writeRecord(w, cursorPath, record)
+	})
 }
 
-func (r receiver) backfillThreads(ctx context.Context, root string, policy subscription, cutoff time.Time) error {
+func (r receiver) backfillThreads(ctx context.Context, root string, policy subscription, since, cutoff time.Time, latest map[string]time.Time) error {
 	channel, err := segment(policy.ID)
 	if err != nil {
 		return err
@@ -106,6 +112,7 @@ func (r receiver) backfillThreads(ctx context.Context, root string, policy subsc
 	if err != nil {
 		return err
 	}
+	threads := map[string]time.Time{}
 	for _, file := range files {
 		if !file.Type().IsRegular() || filepath.Ext(file.Name()) != ".json" {
 			continue
@@ -115,17 +122,31 @@ func (r receiver) backfillThreads(ctx context.Context, root string, policy subsc
 		if err != nil {
 			return err
 		}
-		if recordText(state, "backfill_disabled_reason") != "" {
-			continue
-		}
 		if original := recordText(state, "thread_id"); original != "" {
 			thread = original
 		}
-		var since time.Time
+		if recordText(state, "backfill_disabled_reason") != "" {
+			delete(latest, thread)
+			continue
+		}
+		start := since
 		if len(cached) != 0 {
 			at, _ := time.Parse(time.RFC3339Nano, recordText(cached[len(cached)-1], "occurred_at"))
-			since = at.Add(-backfillOverlap)
+			if overlap := at.Add(-backfillOverlap); overlap.After(start) {
+				start = overlap
+			}
 		}
+		threads[thread] = start
+	}
+	// Tracked threads outside channel history still need a direct read.
+	for thread, at := range latest {
+		if at.Before(since) || !at.After(cutoff) {
+			delete(threads, thread)
+		} else if _, tracked := threads[thread]; !tracked {
+			threads[thread] = since
+		}
+	}
+	for thread, start := range threads {
 		seen := map[string]bool{}
 		for cursor := ""; ; {
 			page, err := r.chat.ListThreadEvents(ctx, policy.ID, thread, cursor, backfillLimit)
@@ -142,7 +163,7 @@ func (r receiver) backfillThreads(ctx context.Context, root string, policy subsc
 				return err
 			}
 			for _, event := range page.Events {
-				if !event.OccurredAt.Before(since) && event.OccurredAt.After(cutoff) {
+				if event.IsThreadReply && !event.OccurredAt.Before(start) && event.OccurredAt.After(cutoff) {
 					if err := r.store.receive(r.service, r.person, event, policy.Participation); err != nil {
 						return err
 					}
@@ -180,7 +201,7 @@ func (c *Connections) Receive(ctx context.Context, store Store, service, person 
 	if err != nil {
 		return err
 	}
-	r := receiver{store: store, service: service, person: person, chat: client}
+	r := receiver{startedAt: now(), store: store, service: service, person: person, chat: client}
 	wake := make(chan struct{}, 1)
 	listener, err := c.subscribe(ctx, factory, func() {
 		select {

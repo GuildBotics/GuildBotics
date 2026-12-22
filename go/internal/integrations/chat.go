@@ -69,6 +69,7 @@ type ChatEvent struct {
 	ChatMessage
 	EventID       string
 	IsThreadReply bool
+	LatestReply   time.Time
 	Status        *base.WorkflowStatus
 }
 
