@@ -646,7 +646,7 @@ func TestGitHubAutolandNotifiesOnlyOnceForReadyHead(t *testing.T) {
 	t.Parallel()
 	for lang, want := range map[string]string{
 		"en": "PR feature (acme/demo !1) is ready to merge on GitHub.",
-		"ja": "「PR feature」（acme/demo !1）は着地の関門を通りました。GitHub でマージしてください。",
+		"ja": "「PR feature」（acme/demo !1）はマージできる状態になりました。GitHub でマージしてください。",
 	} {
 		t.Run(lang, func(t *testing.T) {
 			w, gh := githubWorld(t)
