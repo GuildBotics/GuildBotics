@@ -162,3 +162,48 @@ func TestHubManualUpdateConfirmationUsesSessionAndMatchesSteps(t *testing.T) {
 		t.Fatalf("%d %s", result.Status, result.Body)
 	}
 }
+
+func TestHubUpdatePreferencesPinTheDisplayedRelease(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "guildbotics", "Hub")
+	f := newSetupFixture(t, servertest.Options{HubExecutable: filepath.Join(dir, "builds", "current")})
+	path := "/hub-status/preferences"
+	p := base.HubPreferences{Channel: "stable", Paused: true}
+	cookie, csrf := sessionOf(t, f.Fixture)
+	save := func(want int) {
+		t.Helper()
+		got := f.Do(t, f.Request(t, "POST", api.Prefix+path, p, "Cookie", cookie, loopbackauth.CSRFHeader, csrf))
+		if got.Status != want {
+			t.Fatalf("%d %s", got.Status, got.Body)
+		}
+	}
+	f.request(t, "POST", path, p, 401)
+	save(200)
+	sha := strings.Repeat("a", 40)
+	replaceFixtureFile(t, filepath.Join(dir, base.HubUpdateStateFile), `{"check":{"channel":"stable","state":"available","sha":"`+sha+`"},"status":{"kind":"manual","sha":"`+sha+`","release":"stable/new","steps":[]}}`)
+	status := func() map[string]any { return f.result(t, "GET", "/hub-status", nil, 200) }
+	if status()["update"] != nil {
+		t.Fatal("unexpected banner while paused")
+	}
+	replaceFixtureFile(t, filepath.Join(dir, base.HubUpdateStateFile), `{"update_failure":{"kind":"failed","stage":"update","sha":"`+sha+`","reason":"interrupted","next":"recover"}}`)
+	if status()["update"] == nil {
+		t.Fatal("lost failure while paused")
+	}
+	replaceFixtureFile(t, filepath.Join(dir, base.HubUpdateStateFile), `{"check":{"channel":"stable","state":"available","sha":"`+sha+`"},"status":{"kind":"manual","sha":"`+sha+`","release":"stable/new","steps":[]}}`)
+	p.Until = strings.Repeat("b", 40)
+	save(409)
+	p.Until = sha
+	save(200)
+	if status()["update"] == nil || diagnosticFields(t, status()["preferences"])["until"] != sha {
+		t.Fatal(status())
+	}
+
+	request := diagnosticFields(t, status()["preferences"])["request"].(string)
+	replaceFixtureFile(t, filepath.Join(dir, base.HubUpdateStateFile), `{"check":{"channel":"stable","state":"available","sha":"`+sha+`"},"attempt":"`+sha+`","result":"failed","finished_request":"`+request+`"}`)
+	if diagnosticFields(t, status()["preferences"])["until"] != "" {
+		t.Fatal("failed request still active")
+	}
+	save(200)
+	if diagnosticFields(t, status()["preferences"])["until"] != sha {
+		t.Fatal("new request suppressed")
+	}
+}

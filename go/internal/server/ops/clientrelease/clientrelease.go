@@ -95,15 +95,21 @@ func isFile(path string) bool {
 	return err == nil && info.Mode().IsRegular()
 }
 
-// Load is target's binary of version's release, verified; an error unless
-// the release is ready and complete.
-func Load(data, version string, target protocol.ClientTarget) ([]byte, error) {
+// Ready reports whether the complete set has been published.
+func Ready(data, version string) bool {
 	dir := directory(data, version)
 	published := isFile(filepath.Join(dir, "ready"))
 	for _, t := range protocol.ClientTargets {
 		published = published && isFile(filepath.Join(dir, t.Triple, t.Binary)) && isFile(filepath.Join(dir, t.Triple, "sha256"))
 	}
-	if !published {
+	return published
+}
+
+// Load is target's binary of version's release, verified; an error unless
+// the release is ready and complete.
+func Load(data, version string, target protocol.ClientTarget) ([]byte, error) {
+	dir := directory(data, version)
+	if !Ready(data, version) {
 		return nil, errors.New("client release not published")
 	}
 	binary, err := os.ReadFile(filepath.Join(dir, target.Triple, target.Binary))

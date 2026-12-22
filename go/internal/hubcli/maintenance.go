@@ -197,6 +197,28 @@ func (e cliEntry) hubNotify(ctx context.Context) error {
 }
 
 func (e cliEntry) hubClients(ctx context.Context, checkout, sha string) error {
+	if tag := os.Getenv(hubTag); tag != "" {
+		data, err := base.DataDir(os.LookupEnv)
+		if err != nil {
+			return err
+		}
+		version, err := clientrelease.Version(sha)
+		if err != nil {
+			return err
+		}
+		// An older updater may have verified fewer platforms. Reuse its
+		// binaries only if the candidate's complete set is present.
+		if os.Getenv(preparedClients) == sha && clientrelease.Ready(data, version) {
+			for _, target := range protocol.ClientTargets {
+				if _, err := clientrelease.Load(data, version, target); err != nil {
+					return err
+				}
+			}
+		} else if err = publicClients(ctx, data, tag, sha); err != nil {
+			return err
+		}
+		return printJSON(e.stdout, map[string]bool{"ready": true}, false)
+	}
 	origin, err := gitOutput(ctx, checkout, "remote", "get-url", "origin")
 	if err != nil {
 		return errors.New("could not read origin")
@@ -284,7 +306,12 @@ func buildInfo(ctx context.Context, checkout, target string) error {
 		return err
 	}
 	var tag, remote *string
-	if first, _, _ := strings.Cut(tags, "\n"); first != "" {
+	if chosen := os.Getenv(hubTag); chosen != "" {
+		if !publicTag.MatchString(chosen) {
+			return errInvalidRelease
+		}
+		tag = &chosen
+	} else if first, _, _ := strings.Cut(tags, "\n"); first != "" {
 		tag = &first
 	}
 	remotes, err := git("remote")

@@ -215,6 +215,7 @@ case "$name" in
                 esac
                 ;;
             server:hub-clients)
+                if [ -n "${GB_TEST_RELEASES:-}" ]; then exec "$GUILDBOTICS_TEST_BINARY" "$@"; fi
                 [ ! -f "$FAKE_ROOT/missing-clients" ] || exit 1
                 printf '{"ready":true}\n'
                 ;;
@@ -232,7 +233,9 @@ case "$name" in
                 ;;
             # The loop and the build removal under test are the real ones.
             server:hub-auto-update|server:hub-prune) exec "$GUILDBOTICS_TEST_BINARY" "$@" ;;
-            server:hub-migration) printf '{"manual_update_version":0,"instructions":null}\n' ;;
+            server:hub-migration)
+                if [ -n "${GB_TEST_RELEASES:-}" ]; then cat "$(sed -n 's/^# source: //p' "$0")/hub-update.json"; exit; fi
+                printf '{"manual_update_version":0,"instructions":null}\n' ;;
             server:hub-notify)
                 if [ -f "$FAKE_ROOT/fail-intent-save" ]; then
                     rmdir "$HOME/Library/Application Support/GuildBotics/Hub/auto-update.json.new" 2>/dev/null || :

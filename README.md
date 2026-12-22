@@ -21,18 +21,18 @@ To send chat instructions to a member while work is in progress, we recommend at
 
 ## Getting Started
 
-On the Hub:
+Copy the `stable/` tag from the [latest stable release](https://github.com/GuildBotics/GuildBotics/releases/latest). If none exists yet, wait for the first stable release. Use a dedicated clone and replace `stable/...` below with that tag. On macOS, obtain an Apple Development certificate and run `export GUILDBOTICS_HUB_SIGNING_IDENTITY='certificate name'` first. On Linux, give the user service access to an unlocked Secret Service keyring.
 
 ```sh
-git clone https://github.com/GuildBotics/GuildBotics.git
+git clone --branch stable/... https://github.com/GuildBotics/GuildBotics.git
 cd GuildBotics
-npm ci && npm run build --workspace desktop
-scripts/go-build.sh --embed-runtime -o target/go/guildbotics ./go/cmd/guildbotics
-target/go/guildbotics install
-"$HOME/.guildbotics/bin/guildbotics" server start
+export GUILDBOTICS_CODE_HOST_DATA_DIR="$HOME/.guildbotics/data/code-host"
+scripts/hub-server.sh install
+scripts/hub-server.sh auto-install
+"$HOME/.guildbotics/bin/guildbotics" open
 ```
 
-In another terminal, run `"$HOME/.guildbotics/bin/guildbotics" open`. The browser opens the screens (`http://127.0.0.1:7878`) with a link that expires after 60 seconds. On Linux, make sure the user service can access an unlocked Secret Service keyring. On macOS, allow Keychain access for `GuildBotics` with **Always Allow**.
+Installation enables lingering on Linux so the service starts at boot. On macOS, choose Always Allow for Keychain access. If downloads fail during installation, retry from the install command once connectivity returns.
 
 In **First setup**:
 
@@ -42,7 +42,11 @@ In **First setup**:
 4. **Members**: add at least one member.
 5. Click **Create initial settings**, then **Settings → Verification → Validate settings**. Run the `translate` command in **Edit Command** to see the LLM answer.
 
-To run the Hub as a user service and update it automatically, ask an AI CLI in the clone (below) to set up `scripts/hub-server.sh install` and `auto-install`. Use a separate clone for automatic updates. On Linux, installation enables lingering so the service starts at boot. Only macOS needs an Apple Development signing identity.
+### Hub updates
+
+The service checks for stable releases about every five minutes and updates automatically. Owners can opt into previews under **Settings → Machines → the Hub row → Hub updates**. Returning to stable never downgrades the Hub. Existing installations keep their source until you choose.
+
+Turn off **Update automatically** to check availability only until you turn it back on. Fixes also stop. **Update now** advances through any required starts to the displayed release only. When the banner requests manual work, open **View instructions** for each step, follow them in order and confirm once. The steps are available offline.
 
 ## Use It from Another Machine
 

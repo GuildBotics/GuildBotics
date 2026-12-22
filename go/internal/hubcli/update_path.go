@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/branvil"
 )
 
@@ -75,21 +76,38 @@ func (h *hubUpdater) requiredStart(ctx context.Context, running, target string) 
 	return strings.Join(reasons, " / "), nil
 }
 
+// Releases are newest first. Only a fresh one-shot request for the
+// failed build itself can retry it. Never move the checkout backwards.
+func (h *hubUpdater) eligibleReleases(releases []branvil.HubRelease, prefs base.HubPreferences) []branvil.HubRelease {
+	if h.state.Result != "failed" && h.state.Result != "updating" {
+		return releases
+	}
+	for i, r := range releases {
+		if r.SHA != h.state.Attempt {
+			continue
+		}
+		if prefs.Paused && prefs.Until == r.SHA && prefs.Request != "" && prefs.Request != h.state.Request {
+			return releases[i : i+1]
+		}
+		if i == 0 {
+			return nil
+		}
+		// The first successor inherits a mandatory start, even when
+		// only the manifest declares it.
+		for _, skipped := range releases[i:] {
+			if h.required[skipped.SHA] {
+				return releases[i-1 : i]
+			}
+		}
+		return releases[:i]
+	}
+	return releases
+}
+
 func (h *hubUpdater) candidate(ctx context.Context, running string, releases []branvil.HubRelease) (*branvil.HubRelease, string, error) {
 	from, err := h.versions(ctx, running)
 	if err != nil {
 		return nil, "", err
-	}
-	// Newest first. Never retry the failed build or move the checkout
-	// backwards. Its first successor inherits any outstanding required start.
-	for i, r := range releases {
-		if r.SHA == h.state.Attempt && (h.state.Result == "failed" || h.state.Result == "updating") {
-			if i == 0 {
-				return &releases[0], "", nil
-			}
-			releases = releases[:i]
-			break
-		}
 	}
 	var reason, missing string
 	for i := len(releases) - 1; i >= 0; i-- {
@@ -97,7 +115,7 @@ func (h *hubUpdater) candidate(ctx context.Context, running string, releases []b
 		if err != nil {
 			return nil, "", err
 		}
-		if reason != "" {
+		if reason != "" || h.required[releases[i].SHA] {
 			releases = releases[i:]
 			break
 		}

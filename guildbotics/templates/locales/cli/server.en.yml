@@ -15,7 +15,7 @@ en:
   connected: "This machine's CLI is connected to the GuildBotics server."
   invalid_token: "The server returned an invalid application token."
   invalid_link: "The GuildBotics server returned an invalid entry link."
-  update_unavailable: "The Hub has no client release for this build yet. Wait for the Windows and Linux client CI jobs, then run scripts/hub-server.sh update on the Hub."
+  update_unavailable: "Clients for this build are unavailable. Ask the owner to check Add machine in Settings."
   update_installed: "Installed client %{version}; resuming the command."
   update_failed: "Client update failed: %{reason}\nNo command was run. Check the Hub client release and retry, or install the client from the Hub."
   update_invalid_version: "The Hub health response has no version. Check the Hub installation."

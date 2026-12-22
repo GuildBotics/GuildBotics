@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
+	"time"
 )
 
 const (
@@ -13,8 +14,9 @@ const (
 )
 
 type HubManualStep struct {
-	Version uint64 `json:"version"`
-	Ticket  string `json:"ticket"`
+	Document string `json:"document,omitzero"`
+	Version  uint64 `json:"version"`
+	Ticket   string `json:"ticket"`
 }
 
 type HubManualUpdate struct {
@@ -126,4 +128,53 @@ func (s HubUpdateStatus) MarshalJSON() ([]byte, error) {
 		}{s.Kind, *s.Failure})
 	}
 	return nil, fmt.Errorf("missing Hub update status data")
+}
+
+type HubPreferences struct {
+	Channel string `json:"channel"`
+	Paused  bool   `json:"paused"`
+	Until   string `json:"until"`
+	Request string `json:"request,omitzero"`
+}
+
+type HubCheck struct {
+	Channel string `json:"channel"`
+	Checked string `json:"checked"`
+	State   string `json:"state"`
+	Tag     string `json:"tag"`
+	SHA     string `json:"sha"`
+}
+
+func ReadHubPreferences(dir string) (p HubPreferences, err error) {
+	raw, found, err := ReadIfPresent(filepath.Join(dir, "hub-channel.json"))
+	if err == nil && found {
+		err = json.Unmarshal(raw, &p)
+	}
+	// Only the API writes preferences. Match a terminal failure to the
+	// request that started it, even when it failed at an intermediate build.
+	if err == nil && p.Until != "" && p.Request != "" {
+		var state struct {
+			Finished string `json:"finished_request"`
+		}
+		raw, found, err = ReadIfPresent(filepath.Join(dir, HubUpdateStateFile))
+		if err == nil && found {
+			err = json.Unmarshal(raw, &state)
+			if err == nil && state.Finished == p.Request {
+				p.Until = ""
+			}
+		}
+	}
+	return
+}
+
+func (p HubPreferences) Save(dir string) error {
+	p.Request = ""
+	if p.Until != "" {
+		p.Request = time.Now().UTC().Format(time.RFC3339Nano)
+	}
+	raw, err := json.Marshal(p)
+	if err != nil {
+		return err
+	}
+	return AtomicWriteMode(filepath.Join(dir, "hub-channel.json"), raw, 0600)
 }

@@ -45,31 +45,41 @@ func (h *hubUpdater) inspect(ctx context.Context, sha, stage *string) error {
 	if _, err := os.Stat(operation); !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	if _, err := h.git(ctx, "fetch", "origin", "main"); err != nil {
-		return err
-	}
 	head, err := h.git(ctx, "rev-parse", "--verify", "HEAD^{commit}")
 	if err != nil {
 		return err
 	}
-	*stage = "releases"
-	var history branvil.HubReleaseList
-	if err := h.cli(ctx, &history, "server", "hub-releases", "--checkout", h.checkout, "--since", head); err != nil {
-		return err
-	}
-	h.clearBlocker(*stage)
-	*stage = "preflight"
 	source, err := h.activeSource(ctx)
 	if err != nil {
 		return err
 	}
 	running := filepath.Base(source)
+	prefs, err := base.ReadHubPreferences(h.dir)
+	if err != nil {
+		return err
+	}
+	var history branvil.HubReleaseList
+	h.settings[preparedClients] = nil
+	delete(h.settings, hubTag)
+	if prefs.Channel == "" {
+		history, err = h.localHistory(ctx, head, running, stage)
+		if err != nil {
+			return err
+		}
+	}
+	*stage = "preflight"
 	if !validCommit(running) {
 		return errors.New("Invalid running build source")
 	}
-	var prepared any
-	_ = h.cli(ctx, &prepared, "server", "hub-clients", "--checkout", h.checkout, "--sha", running)
-	h.clearBlocker(*stage)
+	if prefs.Channel != "" {
+		*stage = "releases"
+		history, err = h.publicHistory(ctx, running, prefs)
+		if err != nil {
+			return err
+		}
+	}
+	h.clearBlocker("releases")
+	h.clearBlocker("preflight")
 	*stage = "checkout"
 	if !history.SinceOnMain {
 		h.blocker(ctx, head, *stage, "Checkout cannot fast-forward to the release",
@@ -97,6 +107,7 @@ func (h *hubUpdater) inspect(ctx context.Context, sha, stage *string) error {
 		}
 		releases = append(releases, release)
 	}
+	releases = h.eligibleReleases(releases, prefs)
 	if len(releases) == 0 {
 		return h.skipUpdate(ctx, interrupted)
 	}
@@ -111,9 +122,6 @@ func (h *hubUpdater) inspect(ctx context.Context, sha, stage *string) error {
 		return nil
 	}
 	*sha = candidate.SHA
-	if h.state.Attempt == *sha && (h.state.Result == "failed" || h.state.Result == "updating") {
-		return h.skipUpdate(ctx, interrupted)
-	}
 	dirty, err := h.git(ctx, "status", "--porcelain")
 	if err != nil {
 		return err
@@ -127,8 +135,17 @@ func (h *hubUpdater) inspect(ctx context.Context, sha, stage *string) error {
 		return err
 	}
 	*stage = "clients"
-	if err := h.cli(ctx, &prepared, "server", "hub-clients", "--checkout", h.checkout, "--sha", *sha); err != nil {
-		return err
+	if prefs.Channel != "" {
+		if err := publicClients(ctx, filepath.Join(*h.settings[base.HomeEnv], "data"), candidate.Name, *sha); err != nil {
+			h.state.Check.State = checkFailure(err)
+			h.persist()
+			return err
+		}
+	} else {
+		var prepared any
+		if err := h.cli(ctx, &prepared, "server", "hub-clients", "--checkout", h.checkout, "--sha", *sha); err != nil {
+			return err
+		}
 	}
 	h.clearBlocker(*stage)
 	*stage = "image"
@@ -161,7 +178,18 @@ func (h *hubUpdater) inspect(ctx context.Context, sha, stage *string) error {
 		return errors.New("Workspace is unavailable")
 	}
 	h.clearBlocker(*stage)
-	return h.apply(ctx, *sha, workspace.Root, marker, reason, stage)
+	current, err := base.ReadHubPreferences(h.dir)
+	if err != nil || current != prefs {
+		return err
+	}
+	if prefs.Channel != "" {
+		h.settings[hubTag] = &candidate.Name
+		h.settings[preparedClients] = sha
+		if err := base.AtomicWriteMode(filepath.Join(h.dir, "release-tags", *sha), []byte(candidate.Name), 0600); err != nil {
+			return err
+		}
+	}
+	return h.apply(ctx, *sha, workspace.Root, marker, reason, prefs.Request, stage)
 }
 
 // A successful check can reveal an earlier activation failure again.
@@ -213,7 +241,7 @@ func (h *hubUpdater) lastFailure() (string, error) {
 	return strings.TrimSpace(string(text)), err
 }
 
-func (h *hubUpdater) apply(ctx context.Context, sha, workspace, marker, reason string, stage *string) error {
+func (h *hubUpdater) apply(ctx context.Context, sha, workspace, marker, reason, request string, stage *string) error {
 	previousFailure, err := h.lastFailure()
 	if err != nil {
 		return err
@@ -226,6 +254,7 @@ func (h *hubUpdater) apply(ctx context.Context, sha, workspace, marker, reason s
 		subject = base.T(h.language, "cli.server.required_run", "reason", reason, "subject", subject)
 	}
 	intent := h.state
+	intent.Request = request
 	intent.Attempt, intent.Result, intent.Status, intent.Failure = sha, "updating", nil, nil
 	intent.Cleanup = &updateCleanup{SHA: sha, Workspace: workspace}
 	if err := h.setState(intent); err != nil {

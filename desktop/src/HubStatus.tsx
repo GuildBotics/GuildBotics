@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { Anchor, Button, List, Stack, Text } from "@mantine/core";
+import { Anchor, Button, NativeSelect, Switch, List, Stack, Text } from "@mantine/core";
 import { Fragment, useState, type ReactNode } from "react";
 import { AlertBand } from "./ui/AlertBand";
 import { request } from "./api/client";
@@ -18,11 +18,20 @@ export type HubUpdate =
       kind: "manual";
       sha: string;
       release: string;
-      steps: { version: number; ticket: string }[];
+      steps: { version: number; ticket: string; document?: string }[];
       confirmed: boolean;
     }
   | { kind: "failed"; sha: string; stage: string; reason?: string };
+type Preferences = { channel: string; paused: boolean; until: string };
 export interface HubStatus {
+  preferences?: Preferences;
+  clients_ready?: boolean;
+  check?: {
+    state: "available" | "invalid" | "offline" | "empty" | "current";
+    sha: string;
+    tag: string;
+    checked: string;
+  } | null;
   current: (HubVersion & { tag: string | null }) | null;
   target: HubVersion | null;
   update?: HubUpdate | null;
@@ -141,7 +150,18 @@ export function HubUpdateNotice({ update }: { update: HubUpdate }) {
         <List size="sm">
           {update.steps.map((step) => (
             <List.Item key={step.version}>
-              <ManualStepLink {...step} />
+              {step.document ? (
+                <details>
+                  <summary>
+                    {t("hub.guide")} · {step.version}
+                  </summary>
+                  <Text size="sm" style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
+                    {step.document}
+                  </Text>
+                </details>
+              ) : (
+                <ManualStepLink {...step} />
+              )}
             </List.Item>
           ))}
         </List>
@@ -192,5 +212,104 @@ function LocalStepLink({
     <Anchor component={ServiceLink} url={url}>
       #{ticketKey} {ticket.data?.title ?? fallback}
     </Anchor>
+  );
+}
+
+export function JoinAvailability() {
+  const { data } = useHubStatus();
+  const { t } = useTranslation();
+  return data?.clients_ready === false ? (
+    <Notice>
+      {t(data.preferences?.channel && !data.preferences.paused ? "hub.joinWait" : "hub.joinSetup")}
+    </Notice>
+  ) : null;
+}
+
+export function HubUpdates() {
+  const { t } = useTranslation();
+  const client = useQueryClient();
+  const { data } = useHubStatus();
+  const save = useMutation({
+    mutationFn: (body: Preferences) => request("/hub-status/preferences", { method: "POST", body }),
+    onSettled: () => client.invalidateQueries({ queryKey: ["hub-status"] }),
+  });
+  const prefs = data?.preferences;
+  if (!prefs) return null;
+  const { current, check, update } = data;
+  const tag = current?.tag;
+  const preview = tag?.startsWith("preview/");
+  const disabled = save.isPending || Boolean(data.operation);
+  return (
+    <Stack gap="xs" align="flex-start">
+      <Text fw={600} size="sm">
+        {t("hub.updates")}
+      </Text>
+      {tag && (
+        <Text size="sm">
+          {t("hub.running")}{" "}
+          {preview || tag.startsWith("stable/") ? (
+            <Anchor
+              href={`https://github.com/GuildBotics/GuildBotics/releases/tag/${tag}`}
+              target="_blank"
+              rel="noreferrer"
+            >
+              {tag} ({t(preview ? "hub.preview" : "hub.stable")})
+            </Anchor>
+          ) : (
+            tag
+          )}
+        </Text>
+      )}
+      <NativeSelect
+        size="sm"
+        label={t("hub.channel")}
+        disabled={disabled}
+        value={prefs.channel}
+        onChange={(e) => save.mutate({ ...prefs, channel: e.currentTarget.value, until: "" })}
+      >
+        {!prefs.channel && (
+          <option value="" disabled>
+            {t("hub.unselected")}
+          </option>
+        )}
+        <option value="stable">{t("hub.stable")}</option>
+        <option value="preview">{t("hub.early")}</option>
+      </NativeSelect>
+      {preview && prefs.channel === "stable" && <Text size="sm">{t("hub.catchUp")}</Text>}
+      {prefs.channel && (
+        <>
+          <Switch
+            label={t("hub.automatic")}
+            disabled={save.isPending || (Boolean(data.operation) && prefs.paused)}
+            checked={!prefs.paused}
+            onChange={() => save.mutate({ ...prefs, paused: !prefs.paused, until: "" })}
+          />
+          {prefs.paused && <Text size="sm">{t("hub.paused")}</Text>}
+          <Text size="sm">
+            {update?.kind === "manual"
+              ? t("hub.waiting")
+              : check
+                ? t(`hub.${check.state}`, { tag: check.tag })
+                : t("hub.pending")}
+          </Text>
+          {check && (
+            <Text size="xs" c="dimmed">
+              {t("hub.checked", { date: new Date(check.checked).toLocaleString() })}
+            </Text>
+          )}
+          {prefs.paused && check?.state === "available" && (
+            <Button
+              size="xs"
+              variant="default"
+              disabled={disabled || Boolean(prefs.until)}
+              onClick={() => save.mutate({ ...prefs, until: check.sha })}
+            >
+              {t("hub.once")}
+            </Button>
+          )}
+        </>
+      )}
+      {save.error && <ErrorMessage error={save.error} />}
+    </Stack>
   );
 }

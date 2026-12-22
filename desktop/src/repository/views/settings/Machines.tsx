@@ -1,3 +1,4 @@
+import { JoinAvailability } from "../../../HubStatus";
 import { SettingToggle } from "./SettingToggle";
 import { Box, Button, Card, Checkbox, Code, Group, Stack, Text } from "@mantine/core";
 import { Plus } from "lucide-react";
@@ -96,6 +97,7 @@ function JoinGuide({ view: { host, port, fingerprint } }: { view: MachinesView }
   return (
     <Card p="md" withBorder component="section" aria-label={t("machines.add")}>
       <Stack gap="sm">
+        <JoinAvailability />
         <Text size="sm">{t("machines.check")}</Text>
         {Object.entries(commands).map(([system, command]) => (
           <div key={system}>
