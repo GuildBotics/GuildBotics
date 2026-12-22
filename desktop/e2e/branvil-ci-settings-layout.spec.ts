@@ -130,7 +130,7 @@ test("saves one machine's settings together, under its row", async ({ page }) =>
   await expect(saved.getByRole("textbox", { name: "CPUs per job", exact: true })).toHaveValue("3");
 });
 
-async function machineFixtures(page: Page, status = false) {
+async function machineFixtures(page: Page, statusBase?: string) {
   await page.route("**/-/guildbotics/api/health", async (route) => {
     const response = await route.fetch();
     await route.fulfill({
@@ -206,8 +206,8 @@ async function machineFixtures(page: Page, status = false) {
     "offline-runner": "Offline runner with a long display name for build and verification jobs",
     "old-runner": "Old build machine",
   };
-  const baseName = status ? "disk-status-base" : "studio-runner";
-  if (status) {
+  const baseName = statusBase ?? "studio-runner";
+  if (statusBase) {
     await addRunner(page, baseName, "");
     await page.route("**/api/v1/members*", (route) =>
       route.fulfill({
@@ -324,7 +324,7 @@ async function machineFixtures(page: Page, status = false) {
 test("shows disk pressure alongside running work on narrow and wide machines pages", async ({
   page,
 }) => {
-  await machineFixtures(page, true);
+  await machineFixtures(page, "disk-status-base");
   await page.goto("/workspaces/acme/machines");
   await expect(page.getByRole("link", { name: /rust-test$/ })).toBeVisible();
   await expect(page.getByText("Low disk space, new runs paused")).toHaveCount(1);
@@ -425,4 +425,43 @@ test("captures the machine settings and the screens its parts moved to", async (
   await page.goto("/workspaces/acme/repos/demo/settings");
   await expect(page.getByRole("tab", { name: "CI", exact: true, selected: true })).toBeVisible();
   await capture(page, "repositories-reference");
+});
+
+test.describe("Japanese machine status", () => {
+  test.use({ locale: "ja-JP" });
+
+  test("keeps headers on one line and shows both environment sizes in full", async ({ page }) => {
+    await machineFixtures(page, "size-status-base");
+    await page.goto("/workspaces/acme/machines");
+    const hub = page.getByRole("row").filter({ hasText: "Test Hub" });
+    const sizes = hub.getByText(/^1 環境あたり .*CPU .*GiB$/);
+    await expect(sizes).toHaveCount(2);
+    const list = page.locator(".machine-status-list");
+    for (const width of [1024, 1440]) {
+      await page.setViewportSize({ width, height: 1000 });
+      expect(await list.evaluate((node) => node.scrollWidth - node.clientWidth)).toBe(0);
+      const heights = await list
+        .locator(".machine-status-row")
+        .evaluateAll((rows) => rows.map((row) => row.offsetHeight));
+      expect(new Set(heights).size).toBe(1);
+      for (const name of ["CI 実行環境", "エージェント実行環境"]) {
+        const header = page.getByRole("columnheader", { name });
+        expect(
+          await header.evaluate(
+            (node) =>
+              node.scrollWidth <= node.clientWidth &&
+              node.scrollHeight <= Math.ceil(parseFloat(getComputedStyle(node).lineHeight)),
+          ),
+        ).toBe(true);
+      }
+      expect(
+        await sizes.evaluateAll((nodes) =>
+          nodes.every(
+            (node) =>
+              node.scrollWidth <= node.clientWidth && node.scrollHeight <= node.clientHeight,
+          ),
+        ),
+      ).toBe(true);
+    }
+  });
 });

@@ -2034,16 +2034,19 @@ pre {
     color: inherit;
   }
   .machine-status-list {
-    grid-template-columns: minmax(132px, 0.9fr) minmax(238px, 1.32fr) minmax(136px, 1fr) minmax(
-        136px,
+    grid-template-columns: minmax(114px, 0.9fr) minmax(248px, 1.32fr) minmax(132px, 1fr) minmax(
+        138px,
         1fr
       );
-    column-gap: 12px;
+    grid-template-rows: auto;
+    grid-auto-rows: 1fr;
+    column-gap: 8px;
     min-width: 0;
     overflow-x: auto;
   }
 
   .machine-status-cols {
+    column-gap: normal;
     grid-column: 1 / -1;
     grid-template-columns: subgrid;
   }
@@ -2052,7 +2055,7 @@ pre {
     grid-column: 1 / -1;
   }
 
-  /* Each row fits five lines: a kind's switch, size, two running items and the rest. */
+  /* Reserve five lines and let all rows grow together when the size wraps. */
   .machine-status-row {
     align-items: start;
     min-height: 137px;

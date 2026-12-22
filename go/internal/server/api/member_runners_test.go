@@ -30,7 +30,7 @@ func TestManualCommandsCanUseARemoteRunnerAndReportsDisabledInBothLanguages(t *t
 		f.API.AttachCodeHost(schedulerBranvil{code.Service})
 		for language, text := range map[string]string{
 			"en": "Member runs are disabled on every eligible machine.",
-			"ja": "この実行を担当できるすべてのマシンでメンバーの run が停止中です。",
+			"ja": "この実行を担当できるすべてのマシンでエージェント実行環境が停止中です。",
 		} {
 			for _, command := range []string{scheduler.TicketCommand, probe} {
 				response := f.Call(t, "POST", runPath, map[string]any{"command": command, "preflight": true, "person": member},

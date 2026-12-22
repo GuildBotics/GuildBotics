@@ -427,7 +427,7 @@ function CiCell({ runner, name, onlyRepo }: { runner: CiRunner; name: string; on
         }
       />
       {toggle.error && <ErrorMessage error={toggle.error} />}
-      <Text size="xs" c="dimmed" truncate>
+      <Text size="xs" c="dimmed">
         {repoT("machineStatus.size", {
           cpus: runner.limits.max_cpus,
           memory: gib(runner.limits.max_memory_mib, i18n.language),
@@ -501,7 +501,7 @@ function MemberRunsCell({
         }
       />
       {toggle.error && <ErrorMessage error={toggle.error} />}
-      <Text size="xs" c="dimmed" truncate>
+      <Text size="xs" c="dimmed">
         {repoT("machineStatus.size", {
           cpus: runner.limits.member_cpus,
           memory: gib(runner.limits.member_memory_mib, i18n.language),
