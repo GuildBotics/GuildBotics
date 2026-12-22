@@ -83,10 +83,10 @@ import {
   Folder,
   FolderGit2,
   KeyRound,
-  Network,
   Plug,
   Plus,
   Save,
+  Server,
   Trash2,
   TriangleAlert,
   Users,
@@ -903,7 +903,7 @@ function useSetupSections({
     [
       t("app.groups.environment"),
       [
-        repo("machines", repoT("machines.title"), Network),
+        repo("machines", repoT("machines.title"), Server),
         core("intelligence", BrainCircuit),
         core("environment", Cpu),
       ],

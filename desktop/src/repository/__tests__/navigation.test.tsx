@@ -298,6 +298,18 @@ describe("shared navigation", () => {
     await waitFor(() => expect(window.location.pathname).toBe("/workspaces/beta/setup"));
   });
 
+  it("shows the same Machines icon in the main and settings sidebars", async () => {
+    setup(false, true);
+    renderApp("/workspaces/acme/task-flow");
+    const main = within(await screen.findByRole("navigation", { name: "Main" }));
+    const icon = main.getByRole("link", { name: "Machines" }).querySelector("svg");
+    expect(icon).toBeVisible();
+    await userEvent.click(main.getByRole("link", { name: "Settings" }));
+    const settings = within(await screen.findByRole("navigation", { name: "Settings sections" }));
+    const machines = await settings.findByRole("link", { name: "Machines" });
+    expect(machines.querySelector("svg")?.innerHTML).toBe(icon?.innerHTML);
+  });
+
   it("returns from multiple settings sections to the original diagnostics tab", async () => {
     setup(false, true);
     const path = "/workspaces/acme/diagnostics?tab=memory";
