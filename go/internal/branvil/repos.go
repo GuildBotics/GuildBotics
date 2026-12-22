@@ -18,8 +18,8 @@ import (
 
 // RepoView is a repository as the API shows it.
 type RepoView struct {
-	PublishPreviews   bool         `json:"publish_previews,omitempty"`
-	PreviewRegistered bool         `json:"preview_registered,omitempty"`
+	PublishPreviews   bool         `json:"publish_previews,omitzero"`
+	PreviewRegistered bool         `json:"preview_registered,omitzero"`
 	Path              string       `json:"path"`
 	DefaultBranch     string       `json:"default_branch"`
 	CloneURL          string       `json:"clone_url"`

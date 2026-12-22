@@ -456,7 +456,7 @@ type releaseSummary struct {
 }
 
 type releaseView struct {
-	PublishPreviews bool             `json:"publish_previews,omitempty"`
+	PublishPreviews bool             `json:"publish_previews,omitzero"`
 	Paused          bool             `json:"paused"`
 	TagPrefix       string           `json:"tag_prefix"`
 	Schedule        []string         `json:"schedule"`
