@@ -923,7 +923,6 @@ export const en = {
   "settings.responderHelp":
     "Assigned when main verification fails and the repair ticket cannot be assigned to a PR author. Automatic uses the active author of the most recently merged agent PR, then the first active person_id. An unavailable selected agent falls back to automatic assignment.",
   "settings.ciNetwork": "Network for jobs",
-  "settings.ciNetworkAllowed": "Network allowed",
   "settings.ciNetworkHelp":
     "Lets this repository's CI jobs use the network. They reach public destinations only, never the Hub or private networks, and destinations are not filtered by host name.",
   "ci.runnerVersionMismatch": "{{name}} reported version {{version}}, which differs from the Hub.",

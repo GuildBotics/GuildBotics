@@ -84,6 +84,8 @@ test("captures the repository editor and upstream failure", async ({ page }) => 
           },
           ...["integration-tests", "preview", "release-automation"].map((name) => ({
             ...demo,
+            ci_network: true,
+            archived: name === "preview",
             path: `acme/${name}`,
           })),
         ],
@@ -110,6 +112,8 @@ test("captures the repository editor and upstream failure", async ({ page }) => 
     });
   });
   await page.goto(settings);
+  await expect(page.getByText("acme/preview", { exact: true })).toBeVisible();
+  await capture(page, "repository-list");
   await page
     .getByRole("listitem")
     .filter({ hasText: "acme/demo" })

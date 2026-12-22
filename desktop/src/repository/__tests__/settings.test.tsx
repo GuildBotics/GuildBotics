@@ -237,7 +237,7 @@ describe("settings", () => {
   });
 
   it("archives a repository once confirmed, keeps it listed as archived, and unarchives it", async () => {
-    let current = { ...REPO, archived: false };
+    let current = { ...REPO, archived: false, ci_network: true };
     const fake = fakeApi({
       ...SHELL,
       "GET /api/v1/repos": () => page([current]),
@@ -266,6 +266,7 @@ describe("settings", () => {
     // The row stays, marked; its editor offers only to unarchive.
     const row = (await screen.findByText("Archived")).closest('[role="listitem"]') as HTMLElement;
     expect(within(row).getByText("acme/demo")).toBeInTheDocument();
+    expect(within(row).queryByText("Network allowed")).not.toBeInTheDocument();
     expect(within(row).queryByRole("tab")).not.toBeInTheDocument();
     expect(within(row).getByText(en["settings.archivedHelp"])).toBeInTheDocument();
     await user.click(within(row).getByRole("button", { name: "Unarchive" }));
@@ -289,7 +290,6 @@ describe("settings", () => {
     const user = userEvent.setup();
     renderApp("/settings/repositories");
     await user.click(await screen.findByRole("button", { name: "Edit acme/demo" }));
-    expect(screen.queryByText("Network allowed")).not.toBeInTheDocument();
     expect(screen.getByText("http://127.0.0.1:7878/git/acme/demo.git")).toBeInTheDocument();
     // Approvals live on the CI tab, with the network for jobs.
     const basics = screen.getByRole("tabpanel", { name: "Basics" });
@@ -335,8 +335,13 @@ describe("settings", () => {
       responder: null,
       labels: ["bug", "ui"],
     });
-    // The list marks the repository whose jobs may use the network.
-    expect(await screen.findByText("Network allowed")).toBeInTheDocument();
+    await screen.findByText("Saved.");
+    const toggle = screen.getByRole("button", { name: "Edit acme/demo" });
+    await user.click(toggle);
+    expect(screen.queryByText("Network allowed")).not.toBeInTheDocument();
+    await user.click(toggle);
+    await user.click(screen.getByRole("tab", { name: "CI" }));
+    expect(screen.getByRole("switch", { name: /^Network for jobs/ })).toBeChecked();
   });
 
   it.each([
