@@ -167,22 +167,44 @@ test("adds a blocker by title and keeps it after reload", async ({ page }) => {
   const create = async (title: string) => {
     const response = await api.post("/api/v1/repos/acme%2Fdemo/tickets", {
       headers: { "X-GuildBotics-CSRF": csrf },
-      data: { title, body: "", labels: [], lane: "new" },
+      data: { title, body: "", labels: [], lane: "ready" },
     });
     expect(response.status()).toBe(201);
     return response.json();
   };
-  const blocker = await create("検索欄を作る");
+  for (let i = 1; i <= 6; i++) await create(`検索欄の候補 ${i}`);
+  const blocker = await create("検索欄を作る（入力中の条件を保持して、候補が多数ある場合もすべての結果を順に確認できるようにする）");
   const ticket = await create("候補を表示する");
-  await page.goto(new URL(ticket.url).pathname);
   const group = page.getByRole("group", { name: /^(Blocked by|依存先)$/ });
-  await group.getByRole("button", { name: /Add to Blocked by|依存先を追加/ }).click();
-  await group.getByRole("textbox").fill("検索欄");
-  await group.getByRole("button", { name: /検索欄を作る/ }).click();
+  const input = group.getByRole("combobox");
+  const option = page.getByRole("option", { name: /検索欄を作る/ });
   const link = group.getByRole("link", { name: /検索欄を作る/ });
+  for (const width of [1440, 1024]) {
+    await page.setViewportSize({ width, height: 900 });
+    for (const drawer of [true, false]) {
+      if (drawer) {
+        await page.goto(`/workspaces/${env.workspace}/task-flow`);
+        await page.getByRole("link", { name: ticket.title }).click();
+      } else {
+        await page.goto(new URL(ticket.url).pathname);
+      }
+      await group.getByRole("button", { name: /Add to Blocked by|依存先を追加/ }).click();
+      await input.fill("検索欄");
+      const list = page.getByRole("listbox");
+      await expect(list).toBeInViewport({ ratio: 1 });
+      await expect.poll(async () => (await list.boundingBox())?.width).toBeGreaterThan(440);
+      await option.hover();
+      await expect(page.getByRole("tooltip", { name: blocker.title })).toContainText(blocker.title);
+      await option.click();
+      await expect(link).toContainText(blocker.title);
+      await expect.poll(() => link.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    }
+  }
   await expect(link).toHaveAttribute("href", new URL(blocker.url).pathname);
   await group.getByRole("button", { name: /^(Add|追加)$/ }).click();
-  await expect(group.getByRole("textbox")).toBeHidden();
+  await expect(input).toBeHidden();
   await page.reload();
   await expect(link).toBeVisible();
+  await link.focus();
+  await expect(page.getByRole("tooltip", { name: blocker.title })).toContainText(blocker.title);
 });
