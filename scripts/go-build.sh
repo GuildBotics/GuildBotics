@@ -89,6 +89,8 @@ else
     source_arg="'$source_arg'"
 fi
 cd "$root"
+# On its own: the build would go on without the version of a failed $(...).
+version="$(version)"
 if [[ "$package" == ./go/cmd/guildbotics-client && "$(go env GOOS)" == windows ]]; then
     # Distribute one CLI. Only its scheduled-task entry point uses the GUI
     # subsystem, so interactive commands retain normal console semantics.
@@ -102,5 +104,5 @@ if [[ "$package" == ./go/cmd/guildbotics-client && "$(go env GOOS)" == windows ]
     tags+=(-tags embed_supervisor -overlay "$temp/overlay.json")
 fi
 go build -buildvcs=false ${tags[@]+"${tags[@]}"} \
-    -ldflags "-s -w${linkmode} -X $base.buildVersion=$(version) -X $source_arg" \
+    -ldflags "-s -w${linkmode} -X $base.buildVersion=$version -X $source_arg" \
     -o "$output" "$@" "$package"

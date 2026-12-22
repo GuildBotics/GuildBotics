@@ -29,10 +29,15 @@ import (
 const clientBuildTimeout = 30 * time.Minute
 
 // clientImage is what the clients are built in: Go at the version of go.mod
-// and the C compilers scripts/build-client.sh takes from PATH.
+// and the C compilers scripts/build-client.sh takes from PATH. They come from
+// one day of the Debian archive, no older than the Go image: the digest of its
+// signed index fixes every package's version and digest.
 var clientImage = environment.Recipe{
 	Image: "golang:1.27.5-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e",
-	Steps: []environment.Step{{Label: "compilers", Script: `apt-get update
+	Steps: []environment.Step{{Label: "compilers", Script: `rm -rf /etc/apt/sources.list.d
+echo "deb https://snapshot.debian.org/archive/debian/20261219T203502Z bookworm main" > /etc/apt/sources.list
+apt-get update
+echo "77737fa4b34f2693e982cc9ee35736816c35a7778fc2d326cc1bbf5b301fe1aa  $(echo /var/lib/apt/lists/*_InRelease)" | sha256sum -c -
 apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64
 if [ "$(uname -m)" != x86_64 ]; then
     apt-get install -y --no-install-recommends gcc-x86-64-linux-gnu libc6-dev-amd64-cross
@@ -41,7 +46,9 @@ rm -rf /var/lib/apt/lists/*`}},
 }
 
 // hubClients publishes this build's clients for systems and for those the
-// build of commit previous published, building the ones that are missing.
+// build of commit previous published, building the ones that are missing. With
+// previous, it withdraws the others: an interrupted update to this build may
+// have published one the owner has turned off since.
 func (e cliEntry) hubClients(ctx context.Context, systems []string, previous string) error {
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -63,15 +70,24 @@ func (e cliEntry) hubClients(ctx context.Context, systems []string, previous str
 	}
 	defer lock.Release()
 	version := base.BuildVersion()
-	missing := slices.DeleteFunc(slices.Clone(protocol.ClientTargets[:]), func(t protocol.ClientTarget) bool {
-		wanted := slices.Contains(systems, t.System) || before != "" && clientrelease.Published(data, before, t)
-		return !wanted || clientrelease.Published(data, version, t)
-	})
+	var missing []protocol.ClientTarget
+	for _, target := range protocol.ClientTargets {
+		wanted := slices.Contains(systems, target.System) || before != "" && clientrelease.Published(data, before, target)
+		published := clientrelease.Published(data, version, target)
+		if wanted && !published {
+			missing = append(missing, target)
+		} else if !wanted && published && before != "" {
+			if err := clientrelease.Withdraw(data, version, target); err != nil {
+				return err
+			}
+		}
+	}
 	if len(missing) == 0 {
 		return nil
 	}
-	out, err := os.MkdirTemp(data, ".clients-")
-	if err != nil {
+	// The lock keeps it to one build; a killed one leaves it to the next.
+	out := filepath.Join(data, ".clients")
+	if err := errors.Join(os.RemoveAll(out), os.Mkdir(out, 0o700)); err != nil {
 		return err
 	}
 	defer os.RemoveAll(out)

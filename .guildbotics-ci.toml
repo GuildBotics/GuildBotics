@@ -164,7 +164,7 @@ required = true
 paths = [
   "go/**", "go.mod", "go.sum", "assets.go", "records/golden/**", "wire/**",
   "guildbotics/templates/intelligences/agent_environment.yml",
-  "scripts/go-build.sh", "pyproject.toml", "uv.lock",
+  "scripts/go-build.sh", "scripts/build-client.sh", "pyproject.toml", "uv.lock",
   "scripts/hub-server.sh", "tests/fixtures/hub-tools.sh",
   # assets.go embeds them.
   "scripts/hub-forward.ps1",

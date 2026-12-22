@@ -10,7 +10,9 @@ set -euo pipefail
 root="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 [[ $# -eq 2 ]] || { sed -n '4s/^# //p' "${BASH_SOURCE[0]}" >&2; exit 2; }
 
-zig() {
+# Sets zig to the verified compiler. Not for $(...): Bash turns errexit off in
+# it, and a failed download or checksum would go on to the build.
+fetch_zig() {
     local arch wheel sha256
     arch="$(uname -m)"
     case "$arch" in
@@ -32,7 +34,7 @@ zig() {
         rm "$home/zig.whl"
         chmod +x "$home/ziglang/zig"
     fi
-    printf '%s\n' "$home/ziglang/zig"
+    zig="$home/ziglang/zig"
 }
 
 export CGO_ENABLED=1
@@ -43,8 +45,8 @@ case "$1" in
         if [[ "$(uname -m)" != x86_64 ]]; then export CC=x86_64-linux-gnu-gcc; fi ;;
     macos)
         if [[ "$(uname -s)" != Darwin ]]; then
-            CC="$(zig) cc -target aarch64-macos"
-            export CC
+            fetch_zig
+            export CC="$zig cc -target aarch64-macos"
         fi
         export GOOS=darwin GOARCH=arm64 ;;
     *) echo "build-client.sh: unknown system: $1" >&2; exit 2 ;;

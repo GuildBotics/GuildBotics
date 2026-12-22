@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -74,6 +75,54 @@ func TestHubBuildsOnlyTheClientsOtherMachinesUse(t *testing.T) {
 		t.Fatalf("macos: %s %v", out, err)
 	}
 	published("windows", "linux")
+	// An update that failed after building Windows, which is off by its retry.
+	if out, err := run("--previous", previous); err != nil || out != "" {
+		t.Fatalf("retry: %q %v", out, err)
+	}
+	published("linux")
+}
+
+// Neither a failed download nor another file's digest reaches the build.
+func TestClientBuildStopsWithoutThePinnedCompiler(t *testing.T) {
+	t.Parallel()
+	script, err := os.ReadFile("../../../scripts/build-client.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, download := range map[string]string{
+		"download": "exit 22",
+		"digest":   `cd "$ROOT" && mkdir ziglang && echo fake > ziglang/zig && python3 -m zipfile -c "$5" ziglang`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			for path, content := range map[string]string{
+				"scripts/build-client.sh": string(script),
+				"scripts/go-build.sh":     "#!/bin/sh\ntouch \"$ROOT/built\"\n",
+				"bin/uname":               "#!/bin/sh\n[ \"$1\" = -s ] && echo Linux || echo x86_64\n",
+				"bin/curl":                "#!/bin/sh\ntouch \"$ROOT/asked\"\n" + download + "\n",
+			} {
+				// Written by a child: a process another test forks could hold a
+				// descriptor of this one, and running the file would fail.
+				write := exec.Command("sh", "-c", `mkdir -p "$(dirname "$0")" && cat > "$0" && chmod 700 "$0"`, filepath.Join(root, path))
+				write.Stdin = strings.NewReader(content)
+				if out, err := write.CombinedOutput(); err != nil {
+					t.Fatalf("%v: %s", err, out)
+				}
+			}
+			cmd := exec.CommandContext(t.Context(), filepath.Join(root, "scripts", "build-client.sh"), "macos", filepath.Join(root, "client"))
+			cmd.Env = []string{"ROOT=" + root, "HOME=" + root, "ZIG_HOME=" + filepath.Join(root, "zig"),
+				"PATH=" + filepath.Join(root, "bin") + string(filepath.ListSeparator) + os.Getenv("PATH")}
+			out, err := cmd.CombinedOutput()
+			if _, asked := os.Stat(filepath.Join(root, "asked")); err == nil || asked != nil {
+				t.Fatalf("exit %v, download %v: %s", err, asked, out)
+			}
+			unpacked, _ := filepath.Glob(filepath.Join(root, "zig", "*", "ziglang"))
+			if _, err := os.Stat(filepath.Join(root, "built")); err == nil || len(unpacked) != 0 {
+				t.Fatalf("went on to the build: %v %s", unpacked, out)
+			}
+		})
+	}
 }
 
 // The server builds in a process of its own, whose failure it shows.
