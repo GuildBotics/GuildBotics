@@ -97,6 +97,8 @@ export interface RepoPatch {
   revision: number;
   default_branch?: string;
   required_approvals?: number;
+  publish_previews?: boolean;
+  preview_app?: { app_id: string; installation_id: string; private_key: string };
   release_plan?: { schedule: string[]; time_zone: string };
   auto_land?: boolean;
   hold_while_failing?: boolean;
@@ -136,6 +138,8 @@ export const repos = {
       limit: 30,
     }),
   releases: (repo: string) => get<Releases>(`/repos/${enc(repo)}/releases`),
+  retryPreview: (repo: string, tag: string) =>
+    request<Releases>("POST", `/repos/${enc(repo)}/releases`, { body: { retry: tag } }),
   setReleasePaused: (repo: string, paused: boolean) =>
     request<Releases>("POST", `/repos/${enc(repo)}/releases`, { body: { paused } }),
   /** `name` follows the release tag prefix; absent takes the default name. */

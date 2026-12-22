@@ -1,0 +1,116 @@
+package branvil
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+)
+
+const previewBaseline = "go/internal/hubcli/upgrade_path.go"
+
+var invalidManifest = errors.New("invalid preview update history")
+
+// A verification can cover several merges. Map each declaration to the
+// earliest actual release containing it, once per release, oldest first.
+func (a *App) previewHistory(ctx context.Context, repo *Repo, m *releaseMain, sha string) (previewManifest, error) {
+	dir := a.Layout.RepoDir(repo.Path)
+	git := func(args ...string) (string, error) { return a.git.runOK(ctx, dir, args...) }
+	var result previewManifest
+	base, err := git("log", "--first-parent", "--diff-filter=A", "--format=%H", "-1", sha, "--", previewBaseline)
+	if err != nil {
+		return result, err
+	}
+	base = strings.TrimSpace(base)
+	if !oid(base) {
+		return result, invalidManifest
+	}
+	result.Required = []string{}
+	result.Manual = []previewStep{}
+	changes, err := git("log", "--first-parent", "--format=%H", base+".."+sha, "--", "hub-required-runs")
+	if err != nil {
+		return result, err
+	}
+	declarations := strings.Fields(changes)
+	tags := m.tags()
+	start, end := slices.Index(m.history, base), slices.Index(m.history, sha)
+	if end < 0 || start < end || len(tags[sha]) == 0 {
+		return result, invalidManifest
+	}
+	pending := false
+	for _, commit := range slices.Backward(m.history[end : start+1]) {
+		if len(declarations) > 0 && declarations[len(declarations)-1] == commit {
+			pending = true
+			declarations = declarations[:len(declarations)-1]
+		}
+		if len(tags[commit]) == 0 {
+			continue
+		}
+		result.Releases = append(result.Releases, commit)
+		if pending {
+			result.Required = append(result.Required, commit)
+			pending = false
+		}
+	}
+	if pending || len(declarations) > 0 {
+		return result, invalidManifest
+	}
+	for _, f := range []struct {
+		path, name string
+		from       uint64
+		dest       *previewFormat
+	}{
+		{"go/internal/branvil/store/schema.go", "SchemaVersion", 60, &result.Branvil},
+		{"go/internal/base/files.go", "SharedRecordSchemaVersion", 6, &result.Shared},
+		{"go/internal/base/local_schema.go", "LocalRecordSchemaVersion", 6, &result.Local},
+	} {
+		source, err := git("show", sha+":"+f.path)
+		if err != nil {
+			return result, err
+		}
+		for line := range strings.SplitSeq(source, "\n") {
+			if raw, ok := strings.CutPrefix(line, "const "+f.name+" = "); ok {
+				to, err := strconv.ParseUint(strings.TrimSpace(raw), 10, 64)
+				if err != nil || to < f.from || f.dest.From != 0 {
+					return result, invalidManifest
+				}
+				*f.dest = previewFormat{f.from, to}
+			}
+		}
+		if f.dest.From == 0 {
+			return result, invalidManifest
+		}
+	}
+	updates, err := git("log", "--first-parent", "--reverse", "--format=%H", base+".."+sha, "--", "hub-update.json")
+	if err != nil {
+		return result, err
+	}
+	// The baseline can predate the first externally accessible instructions.
+	// Read the versioned documents from the release tree, never a Hub URL.
+	var version uint64
+	for _, commit := range append([]string{base}, strings.Fields(updates)...) {
+		raw, err := git("show", commit+":hub-update.json")
+		if err != nil {
+			return result, err
+		}
+		var step previewStep
+		if json.Unmarshal([]byte(raw), &step) != nil || step.Version < version {
+			return result, invalidManifest
+		}
+		if step.Version == version {
+			continue
+		}
+		version = step.Version
+		path := fmt.Sprintf("hub-updates/%d.md", version)
+		doc, err := git("show", sha+":"+path)
+		if err != nil || strings.TrimSpace(doc) == "" || containsHubLink(doc, a.BaseURL) {
+			return result, invalidManifest
+		}
+		step.Instructions = a.upstream.github.web + "/" + repo.Upstream.Repository + "/blob/" + sha + "/" + path
+		result.Manual = append(result.Manual, step)
+	}
+	return result, nil
+}

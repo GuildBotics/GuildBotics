@@ -100,7 +100,7 @@ source = "vcs"
 # Hub deployment tags are independent of Python package versions.
 describe_command = [
   "git", "describe", "--dirty", "--tags", "--long", "--abbrev=40",
-  "--match", "*[0-9]*", "--exclude", "release/*",
+  "--match", "*[0-9]*", "--exclude", "release/*", "--exclude", "preview/*", "--exclude", "stable/*",
 ]
 
 [tool.hatch.build.hooks.vcs]

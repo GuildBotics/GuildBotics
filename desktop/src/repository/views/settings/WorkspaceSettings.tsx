@@ -1,5 +1,6 @@
 import { SettingToggle } from "./SettingToggle";
 import {
+  FileInput,
   Box,
   Button,
   Card,
@@ -195,6 +196,12 @@ function NewRepoModal({
 
 const seed = (repo: Repository) => ({
   basic: { default_branch: repo.default_branch, protected_branches: repo.protected_branches },
+  preview: {
+    enabled: !!repo.publish_previews,
+    app_id: "",
+    installation_id: "",
+    file: null as File | null,
+  },
   plan: {
     enabled: !!repo.release_plan?.schedule.length,
     times: repo.release_plan?.schedule.join(", ") ?? "",
@@ -233,11 +240,23 @@ function EditableRepo({ repo, tab }: { repo: Repository; tab: "basic" | "ci" }) 
   const [form, setForm] = useState(() => seed(repo));
   const saved = seed(baseline);
   const upstreamRepository = form.upstream.repository.trim();
+  const preview = form.preview;
+  const replacing = !!(preview.file || preview.app_id || preview.installation_id);
+  const previewDirty = preview.enabled !== saved.preview.enabled || (preview.enabled && replacing);
+  const previewValid =
+    !preview.enabled ||
+    (!!baseline.upstream &&
+      !dirtyDestination() &&
+      ((baseline.preview_registered && !replacing) ||
+        !!(preview.file && preview.app_id.trim() && preview.installation_id.trim())));
+  function dirtyDestination() {
+    return upstreamRepository !== baseline.upstream?.repository;
+  }
   const planDirty = JSON.stringify(form.plan) !== JSON.stringify(saved.plan);
   const times = form.plan.enabled ? form.plan.times.split(",").map((slot) => slot.trim()) : [];
   const dirty = {
     basic: JSON.stringify(form.basic) !== JSON.stringify(saved.basic),
-    ci: planDirty || JSON.stringify(form.ci) !== JSON.stringify(saved.ci),
+    ci: previewDirty || planDirty || JSON.stringify(form.ci) !== JSON.stringify(saved.ci),
     labels: JSON.stringify(form.labels) !== JSON.stringify(saved.labels),
     upstream:
       (baseline.upstream !== null || upstreamRepository !== "") &&
@@ -259,6 +278,15 @@ function EditableRepo({ repo, tab }: { repo: Repository; tab: "basic" | "ci" }) 
           ...(dirty.basic && { ...form.basic, default_branch: form.basic.default_branch.trim() }),
           ...(dirty.ci && {
             ...form.ci,
+            ...(previewDirty && { publish_previews: preview.enabled }),
+            ...(preview.enabled &&
+              preview.file && {
+                preview_app: {
+                  app_id: preview.app_id.trim(),
+                  installation_id: preview.installation_id.trim(),
+                  private_key: await preview.file.text(),
+                },
+              }),
             ...(planDirty && {
               release_plan: { schedule: times, time_zone: form.plan.zone.trim() },
             }),
@@ -307,6 +335,7 @@ function EditableRepo({ repo, tab }: { repo: Repository; tab: "basic" | "ci" }) 
         ? t("release.invalidTime")
         : null;
   const canSave =
+    previewValid &&
     !timesError &&
     !pending &&
     !stale &&
@@ -525,6 +554,43 @@ function EditableRepo({ repo, tab }: { repo: Repository; tab: "basic" | "ci" }) 
                     value={form.plan.zone}
                     onChange={(e) => edit({ plan: { ...form.plan, zone: e.currentTarget.value } })}
                   />
+                </Stack>
+                <Stack gap="xs">
+                  <Switch
+                    label={t("preview.enable")}
+                    description={t(baseline.upstream ? "preview.help" : "preview.upstream")}
+                    disabled={!baseline.upstream}
+                    checked={preview.enabled}
+                    onChange={(e) =>
+                      edit({ preview: { ...preview, enabled: e.currentTarget.checked } })
+                    }
+                  />
+                  {preview.enabled && baseline.upstream && (
+                    <>
+                      <Text size="sm">GitHub · {baseline.upstream.repository}</Text>
+                      {baseline.preview_registered && (
+                        <Text size="sm">{t("preview.registered")}</Text>
+                      )}
+                      <Group grow gap="sm">
+                        {(["app_id", "installation_id"] as const).map((key) => (
+                          <TextInput
+                            key={key}
+                            label={t(key === "app_id" ? "account.appId" : "account.installationId")}
+                            value={preview[key]}
+                            onChange={(e) =>
+                              edit({ preview: { ...preview, [key]: e.currentTarget.value } })
+                            }
+                          />
+                        ))}
+                      </Group>
+                      <FileInput
+                        label={t("account.privateKey")}
+                        accept=".pem"
+                        value={preview.file}
+                        onChange={(file) => edit({ preview: { ...preview, file } })}
+                      />
+                    </>
+                  )}
                 </Stack>
                 <Switch
                   label={t("settings.autoLand")}

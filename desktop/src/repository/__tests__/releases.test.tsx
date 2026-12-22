@@ -602,3 +602,57 @@ it("clears disk warnings on recovery and links both notices to the affected mach
   await userEvent.setup().click(screen.getByRole("link", { name: "bench" }));
   expect(window.location.hash).toBe("#runner-bench");
 });
+
+it("shows preview progress and retries only failed publications", async () => {
+  const user = userEvent.setup();
+  const path = "/api/v1/repos/acme/demo/releases";
+  const base = releases().releases[0];
+  const view = releases({
+    publish_previews: true,
+    tag_prefix: "preview/",
+    releases: [
+      base,
+      {
+        ...base,
+        name: "preview/1",
+        publication: {
+          status: "published",
+          stage: "publish",
+          url: "https://github.com/org/project/releases/tag/preview/1",
+        },
+      },
+      { ...base, name: "preview/2", publication: { status: "running", stage: "assets" } },
+      {
+        ...base,
+        name: "preview/3",
+        publication: {
+          status: "waiting",
+          stage: "tag",
+          reason: "network",
+          next_at: "2026-12-22T01:00:00Z",
+        },
+      },
+      {
+        ...base,
+        name: "preview/4",
+        publication: { status: "stopped", stage: "assets", reason: "conflict" },
+      },
+    ],
+  });
+  const fake = fakeApi({
+    ...shell,
+    [`GET ${path}`]: json(200, view),
+    [`POST ${path}`]: json(200, { ...view, releases: view.releases.slice(0, -1) }),
+  });
+  renderApp("/workspaces/acme/repos/demo/releases");
+  expect(await screen.findByRole("link", { name: /GitHub publication stopped/ })).toBeVisible();
+  expect(screen.getByRole("link", { name: "Published" })).toHaveAttribute(
+    "href",
+    view.releases[1].publication?.url,
+  );
+  expect(screen.getByText("In progress · Assets")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Retry now" })).toBeEnabled();
+  await user.click(screen.getByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(screen.queryByText(/GitHub publication stopped/)).toBeNull());
+  expect(fake.calls("POST", path)[0].body).toEqual({ retry: "preview/4" });
+});

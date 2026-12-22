@@ -18,6 +18,8 @@ import (
 
 // RepoView is a repository as the API shows it.
 type RepoView struct {
+	PublishPreviews   bool         `json:"publish_previews,omitempty"`
+	PreviewRegistered bool         `json:"preview_registered,omitempty"`
 	Path              string       `json:"path"`
 	DefaultBranch     string       `json:"default_branch"`
 	CloneURL          string       `json:"clone_url"`
@@ -41,6 +43,7 @@ type RepoView struct {
 func (a *App) repoView(r *store.Reader, repo *Repo) (RepoView, error) {
 	responder, err := a.responderFor(r, repo, nil)
 	return RepoView{
+		PublishPreviews: repo.PublishPreviews, PreviewRegistered: repo.PreviewCredential != "",
 		Path: repo.Path, DefaultBranch: repo.DefaultBranch, CloneURL: a.BaseURL + "/git/" + repo.Path + ".git",
 		URL: a.BaseURL + "/" + repo.Path, ProtectedBranches: repo.Protected(), RequiredApprovals: repo.RequiredApprovals,
 		ReleasePlan: repo.ReleasePlan, AutoLand: repo.AutoLand, HoldWhileFailing: repo.HoldWhileFailing, ReviewRounds: repo.ReviewRounds,
@@ -192,6 +195,9 @@ func (a *App) createLocked(ctx context.Context, requested, branch string, labels
 
 // RepoPatch changes a repository's settings at its revision.
 type RepoPatch struct {
+	PublishPreviews   *bool           `json:"publish_previews,omitempty"`
+	PreviewApp        *githubIdentity `json:"preview_app,omitempty"`
+	previewKey        string
 	Revision          uint64             `json:"revision"`
 	DefaultBranch     *string            `json:"default_branch"`
 	RequiredApprovals *uint64            `json:"required_approvals"`
@@ -244,8 +250,37 @@ func (a *App) updateRepo(ctx context.Context, c *caller, path string, patch Repo
 		}
 		defer unlock()
 		defer a.LockRepo(ctx, repo.ID)()
+		if patch.PreviewApp != nil {
+			if patch.PublishPreviews == nil || !*patch.PublishPreviews || repo.Upstream == nil {
+				return errInvalid("Enable GitHub releases for a repository with an upstream.")
+			}
+			if err := checkRepoRevision(repo, &patch.Revision); err != nil {
+				return err
+			}
+			if err := (upstreamCredential{App: patch.PreviewApp}).validate(); err != nil {
+				return err
+			}
+			if _, err := githubJWT(patch.PreviewApp, time.Now()); err != nil {
+				return errInvalid("Invalid GitHub App identity.")
+			}
+			if a.secrets.Vault == nil {
+				return errUnavailable("GitHub credential vault unavailable.")
+			}
+			patch.previewKey = a.secrets.name("preview", repo.ID, newID("credential"))
+			if err := a.secrets.Vault.Set(patch.previewKey, string(mustJSON(patch.PreviewApp))); err != nil {
+				return err
+			}
+		}
 		if updated, err = a.updateRecord(repo.ID, patch); err != nil {
+			if patch.previewKey != "" {
+				err = errors.Join(err, a.secrets.Vault.Delete(patch.previewKey))
+			}
 			return err
+		}
+		if patch.previewKey != "" && repo.PreviewCredential != "" {
+			if err := a.secrets.Vault.Delete(repo.PreviewCredential); err != nil {
+				return err
+			}
 		}
 		if updated.DefaultBranch != repo.DefaultBranch {
 			return a.git.setHead(ctx, a.Layout.RepoDir(updated.Path), updated.DefaultBranch)
@@ -322,6 +357,13 @@ func (a *App) updateRecord(id string, patch RepoPatch) (*Repo, error) {
 					return nil, err
 				}
 			}
+		}
+		if patch.previewKey != "" {
+			r.PreviewCredential = patch.previewKey
+		}
+		set(&r.PublishPreviews, patch.PublishPreviews)
+		if r.PublishPreviews && (r.Upstream == nil || r.Upstream.Provider != "github" || r.PreviewCredential == "") {
+			return nil, errInvalid("GitHub releases require an upstream and a dedicated GitHub App.")
 		}
 		set(&r.AutoLand, patch.AutoLand)
 		set(&r.ProtectedBranches, patch.ProtectedBranches)

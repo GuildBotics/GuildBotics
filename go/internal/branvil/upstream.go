@@ -308,6 +308,10 @@ func (a *App) setUpstream(ctx context.Context, c *caller, path string, input *up
 				if equalPtr(current.Upstream, setting) {
 					return current, nil
 				}
+				if current.Upstream != nil && (setting == nil || setting.Repository != current.Upstream.Repository) {
+					current.PublishPreviews = false
+					current.PreviewCredential = ""
+				}
 				current.Upstream = setting
 				current.Revision++
 				return current, w.Put(store.Repos, idKey(id), current)

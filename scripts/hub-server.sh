@@ -646,7 +646,10 @@ case "$action" in
         # on a previous poll, before its release tag was published.
         stage="fetching release tags"
         if git -C "$repo" remote get-url origin >/dev/null 2>&1; then
-            git -C "$repo" fetch --no-tags origin 'refs/tags/release/*:refs/tags/release/*'
+            git -C "$repo" fetch --no-tags origin \
+                'refs/tags/release/*:refs/tags/release/*' \
+                'refs/tags/preview/*:refs/tags/preview/*' \
+                'refs/tags/stable/*:refs/tags/stable/*'
         fi
         build_head
         previous=$(built_from "$current")

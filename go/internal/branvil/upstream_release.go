@@ -1,0 +1,198 @@
+package branvil
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"strings"
+
+	"guildbotics/go/internal/protocol"
+)
+
+type previewAsset struct {
+	Name string
+	Data []byte
+}
+
+type githubReleaseAsset struct {
+	Name   string
+	Digest string
+	State  string
+}
+
+type githubRelease struct {
+	ID         int64
+	Tag        string `json:"tag_name"`
+	Draft      bool
+	Prerelease bool
+	Body       string
+	Assets     []githubReleaseAsset
+}
+
+var previewConflict = errors.New("GitHub release content conflict")
+
+func githubMissing(err error) bool {
+	var e *githubError
+	return errors.As(err, &e) && e.status == 404
+}
+
+// Reconcile the tag without ever moving an existing ref.
+func (g *githubHost) previewTag(ctx context.Context, who upstreamUser, repo, tag, sha string) error {
+	root := "/repos/" + repo + "/git/"
+	ref := "tags/" + tag
+	var got struct{ Object struct{ SHA, Type string } }
+	err := g.send(ctx, http.MethodGet, who, root+"ref/"+githubEscape(ref, true), nil, &got)
+	if githubMissing(err) {
+		err = g.send(ctx, http.MethodPost, who, root+"refs", map[string]string{"ref": "refs/" + ref, "sha": sha}, &got)
+	}
+	if err != nil {
+		return err
+	}
+	if got.Object.SHA != sha || got.Object.Type != "commit" {
+		return previewConflict
+	}
+	return nil
+}
+
+// Drafts are not returned by the published-release-by-tag endpoint.
+func (g *githubHost) previewDraft(ctx context.Context, who upstreamUser, repo, tag, body string) (githubRelease, error) {
+	path := "/repos/" + repo + "/releases"
+	var release githubRelease
+	for page := 1; ; page++ {
+		var rows []githubRelease
+		if err := g.send(ctx, http.MethodGet, who, fmt.Sprintf("%s?per_page=100&page=%d", path, page), nil, &rows); err != nil {
+			return release, err
+		}
+		for _, item := range rows {
+			if item.Tag == tag {
+				if release.ID != 0 || item.ID <= 0 {
+					return release, previewConflict
+				}
+				release = item
+			}
+		}
+		if len(rows) < 100 {
+			break
+		}
+	}
+	if release.ID == 0 {
+		input := map[string]any{"tag_name": tag, "draft": true, "prerelease": true, "body": body, "name": tag}
+		if err := g.send(ctx, http.MethodPost, who, path, input, &release); err != nil {
+			return release, err
+		}
+	}
+	if release.ID <= 0 || release.Tag != tag || !release.Prerelease || release.Body != body {
+		return release, previewConflict
+	}
+	return release, nil
+}
+
+func (g *githubHost) uploadPreview(ctx context.Context, who upstreamUser, path string, asset previewAsset) error {
+	// Do not send the installation credential to a URL from release metadata.
+	host := strings.TrimSuffix(g.api, "/")
+	if host == "https://api.github.com" {
+		host = "https://uploads.github.com"
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, host+path+"/assets?name="+url.QueryEscape(asset.Name), bytes.NewReader(asset.Data))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+who.token)
+	req.Header.Set("Content-Type", "application/octet-stream")
+	resp, err := g.http.Do(req)
+	if err != nil {
+		return &githubError{0, "GitHub upload interrupted"}
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode/100 != 2 {
+		return githubFailure(resp, who.token)
+	}
+	return nil
+}
+
+func (r githubRelease) missing(assets []previewAsset) ([]previewAsset, error) {
+	existing := map[string]string{}
+	for _, item := range r.Assets {
+		if item.State != "uploaded" || item.Digest == "" || existing[item.Name] != "" {
+			return nil, previewConflict
+		}
+		existing[item.Name] = item.Digest
+	}
+	var missing []previewAsset
+	for _, asset := range assets {
+		digest, ok := existing[asset.Name]
+		if !ok {
+			missing = append(missing, asset)
+			continue
+		}
+		if digest != "sha256:"+protocol.ClientDigest(asset.Data) {
+			return nil, previewConflict
+		}
+		delete(existing, asset.Name)
+	}
+	if len(existing) > 0 || (!r.Draft && len(missing) > 0) {
+		return nil, previewConflict
+	}
+	return missing, nil
+}
+
+func (g *githubHost) publishPreview(ctx context.Context, who upstreamUser, repo, tag, sha, body string, assets []previewAsset, stage func(string) error) error {
+	if err := g.previewTag(ctx, who, repo, tag, sha); err != nil {
+		return err
+	}
+	if err := stage("assets"); err != nil {
+		return err
+	}
+	draft, err := g.previewDraft(ctx, who, repo, tag, body)
+	if err != nil {
+		return err
+	}
+	path := fmt.Sprintf("/repos/%s/releases/%d", repo, draft.ID)
+	missing, err := draft.missing(assets)
+	if err != nil {
+		return err
+	}
+	for _, asset := range missing {
+		if err := g.uploadPreview(ctx, who, path, asset); err != nil {
+			return err
+		}
+	}
+	if len(missing) > 0 {
+		var checked githubRelease
+		if err := g.send(ctx, http.MethodGet, who, path, nil, &checked); err != nil {
+			return err
+		}
+		if checked.ID != draft.ID || checked.Tag != tag || !checked.Prerelease || checked.Body != body {
+			return previewConflict
+		}
+		left, err := checked.missing(assets)
+		if err != nil {
+			return err
+		}
+		if len(left) > 0 {
+			return &githubError{0, "GitHub assets not yet visible"}
+		}
+		draft = checked
+	}
+	if !draft.Draft {
+		return nil
+	}
+	if err := stage("publish"); err != nil {
+		return err
+	}
+	if err := g.previewTag(ctx, who, repo, tag, sha); err != nil {
+		return err
+	}
+	var published githubRelease
+	if err := g.send(ctx, http.MethodPatch, who, path, map[string]bool{"draft": false, "prerelease": true}, &published); err != nil {
+		return err
+	}
+	if published.ID != draft.ID || published.Tag != tag || published.Draft || !published.Prerelease || published.Body != body {
+		return previewConflict
+	}
+	_, err = published.missing(assets)
+	return err
+}

@@ -179,11 +179,20 @@ func releaseSlots(rule releaseRule, at time.Time) (time.Time, time.Time) {
 	return prev, next
 }
 
+type previewPublication struct {
+	Status      string `json:"status"`
+	Stage       string `json:"stage"`
+	Reason      string `json:"reason,omitempty"`
+	NextAt      string `json:"next_at,omitempty"`
+	URL         string `json:"url,omitempty"`
+	Destination string `json:"destination"`
+}
 type releaseState struct {
-	Paused   bool              `json:"paused,omitempty"`
-	LastSlot *string           `json:"last_slot"`
-	Schedule *string           `json:"schedule"`
-	Released map[string]string `json:"released"`
+	Publications map[string]*previewPublication `json:"publications,omitempty"`
+	Paused       bool                           `json:"paused,omitempty"`
+	LastSlot     *string                        `json:"last_slot"`
+	Schedule     *string                        `json:"schedule"`
+	Released     map[string]string              `json:"released"`
 }
 
 func releasesOf(r *store.Reader, repo string) (*releaseState, error) {
@@ -214,6 +223,9 @@ type releaseMain struct {
 
 func (a *App) releaseRuleAt(ctx context.Context, repo *Repo, tip string) (releaseRule, *string, error) {
 	rule, why := repo.ReleasePlan.rule()
+	if repo.PublishPreviews {
+		rule.prefix = "preview/"
+	}
 	if why != "" {
 		return rule, nil, errInternal(why)
 	}
@@ -224,7 +236,9 @@ func (a *App) releaseRuleAt(ctx context.Context, repo *Repo, tip string) (releas
 	if err != nil || file.parsed == nil {
 		return rule, file.invalid, err
 	}
-	rule.prefix = file.parsed.release.prefix
+	if !repo.PublishPreviews {
+		rule.prefix = file.parsed.release.prefix
+	}
 	return rule, nil, nil
 }
 
@@ -317,6 +331,15 @@ func (a *App) releaseCommit(ctx context.Context, repo *Repo, m *releaseMain, nam
 	}
 	// A record written before its tag reserves the name after a crash.
 	m.state.Released[name] = sha
+	if repo.PublishPreviews {
+		if !m.verified(sha) || repo.Upstream == nil {
+			return errConflict("Missing verification or upstream.")
+		}
+		if m.state.Publications == nil {
+			m.state.Publications = make(map[string]*previewPublication)
+		}
+		m.state.Publications[name] = &previewPublication{Status: "running", Stage: "tag", Destination: repo.Upstream.Repository}
+	}
 	if err := a.putRelease(repo, m.state); err != nil {
 		return err
 	}
@@ -420,27 +443,30 @@ func (a *App) releaseLatestAndNewer(repo *Repo) ([]string, error) {
 }
 
 type releaseInput struct {
+	Retry  string  `json:"retry,omitempty"`
 	Paused *bool   `json:"paused"`
 	SHA    string  `json:"sha,omitzero"`
 	Name   *string `json:"name"`
 }
 
 type releaseSummary struct {
-	Name string `json:"name"`
+	Publication *previewPublication `json:"publication,omitempty"`
+	Name        string              `json:"name"`
 	verificationCommitInfo
 }
 
 type releaseView struct {
-	Paused      bool             `json:"paused"`
-	TagPrefix   string           `json:"tag_prefix"`
-	Schedule    []string         `json:"schedule"`
-	TimeZone    string           `json:"time_zone"`
-	NextAt      *string          `json:"next_at"`
-	Problem     *string          `json:"problem"`
-	NextName    string           `json:"next_name"`
-	Points      []releasePoint   `json:"points"`
-	Releases    []releaseSummary `json:"releases"`
-	SinceOnMain *bool            `json:"since_on_main"`
+	PublishPreviews bool             `json:"publish_previews,omitempty"`
+	Paused          bool             `json:"paused"`
+	TagPrefix       string           `json:"tag_prefix"`
+	Schedule        []string         `json:"schedule"`
+	TimeZone        string           `json:"time_zone"`
+	NextAt          *string          `json:"next_at"`
+	Problem         *string          `json:"problem"`
+	NextName        string           `json:"next_name"`
+	Points          []releasePoint   `json:"points"`
+	Releases        []releaseSummary `json:"releases"`
+	SinceOnMain     *bool            `json:"since_on_main"`
 }
 
 func (a *App) releases(ctx context.Context, c *caller, path string, since *string, input *releaseInput) (*releaseView, error) {
@@ -451,8 +477,8 @@ func (a *App) releases(ctx context.Context, c *caller, path string, since *strin
 		if err := c.requireOwner(); err != nil {
 			return nil, err
 		}
-		if input.Paused != nil {
-			if input.SHA != "" || input.Name != nil {
+		if input.Paused != nil || input.Retry != "" {
+			if input.SHA != "" || input.Name != nil || (input.Paused != nil && input.Retry != "") {
 				return nil, errInvalid("Specify paused separately from sha and name.")
 			}
 		} else if !oid(input.SHA) {
@@ -484,7 +510,17 @@ func (a *App) releases(ctx context.Context, c *caller, path string, since *strin
 		}
 		at := time.Now()
 		_, next := releaseSlots(rule, at)
-		if input != nil && input.Paused != nil {
+		if input != nil && input.Retry != "" {
+			job := m.state.Publications[input.Retry]
+			if !repo.PublishPreviews || job == nil || (job.Status != "stopped" && job.Status != "waiting") || repo.Upstream == nil || job.Destination != repo.Upstream.Repository {
+				return errConflict("This release is not waiting for publication.")
+			}
+			job.Status, job.Stage, job.NextAt, job.Reason = "running", "tag", "", ""
+			if err := a.putRelease(repo, m.state); err != nil {
+				return err
+			}
+			a.Events.Publish("release", repo.Path, "")
+		} else if input != nil && input.Paused != nil {
 			if m.state.Paused != *input.Paused {
 				m.state.Paused = *input.Paused
 				// Resume at the next scheduled time, even if no patrol ran while paused.
@@ -503,7 +539,7 @@ func (a *App) releases(ctx context.Context, c *caller, path string, since *strin
 		if err != nil {
 			return err
 		}
-		view = &releaseView{Paused: m.state.Paused, TagPrefix: rule.prefix, Schedule: rule.schedule, TimeZone: rule.zone.String(),
+		view = &releaseView{PublishPreviews: repo.PublishPreviews, Paused: m.state.Paused, TagPrefix: rule.prefix, Schedule: rule.schedule, TimeZone: rule.zone.String(),
 			Problem: problem, NextName: m.nextName(rule, at), Points: points, Releases: []releaseSummary{}}
 		if !view.Paused && !next.IsZero() && problem == nil {
 			view.NextAt = ptr(formatTime(next))
@@ -545,7 +581,7 @@ func (a *App) releases(ctx context.Context, c *caller, path string, since *strin
 				return errInternal("Release commit is missing.")
 			}
 			for _, name := range tags[sha] {
-				view.Releases = append(view.Releases, releaseSummary{name, info})
+				view.Releases = append(view.Releases, releaseSummary{m.state.Publications[name], name, info})
 			}
 		}
 		return nil

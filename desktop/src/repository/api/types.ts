@@ -59,6 +59,8 @@ export interface Repository {
   /** The approvals a merge or a publish needs; 0 needs none. */
   required_approvals: number;
   /** Its pull requests land by themselves (merged, or published to the upstream) once they can. */
+  publish_previews?: boolean;
+  preview_registered?: boolean;
   release_plan?: { schedule: string[]; time_zone: string };
   auto_land: boolean;
   hold_while_failing: boolean;
@@ -761,7 +763,15 @@ export interface ReleasePoint {
   sha: string;
   notes: ReleaseNote[];
 }
+export interface Publication {
+  status: "running" | "published" | "waiting" | "stopped";
+  stage: "tag" | "assets" | "publish";
+  reason?: "conflict" | "permission" | "artifact" | "network" | "manifest";
+  next_at?: string;
+  url?: string;
+}
 export interface Release {
+  publication?: Publication;
   name: string;
   sha: string;
   title: string;
@@ -770,6 +780,7 @@ export interface Release {
   authored_at: string;
 }
 export interface Releases {
+  publish_previews?: boolean;
   tag_prefix: string;
   /** `HH:MM` every day, `*:MM` every hour. */
   schedule: string[];

@@ -1,0 +1,203 @@
+package branvil
+
+import (
+	"archive/zip"
+	"bytes"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
+	"encoding/json"
+	"encoding/pem"
+	"errors"
+	"io"
+	"net/http"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"guildbotics/go/internal/base/basetest"
+	"guildbotics/go/internal/branvil/store"
+	"guildbotics/go/internal/protocol"
+)
+
+func TestPreviewRecoversAfterLostUploadResponse(t *testing.T) {
+	for _, mode := range []string{"manual", "scheduled"} {
+		t.Run(mode, func(t *testing.T) { testPreviewPublication(t, mode) })
+	}
+}
+func testPreviewPublication(t *testing.T, mode string) {
+	a, owner, repo, _ := pullFixture(t)
+	ctx := t.Context()
+	work := newWorkTree(t, a, "main")
+	work.write(previewBaseline, "package hubcli")
+	work.write("go/internal/branvil/store/schema.go", "const SchemaVersion = 60")
+	work.write("go/internal/base/files.go", "const SharedRecordSchemaVersion = 6")
+	work.write("go/internal/base/local_schema.go", "const LocalRecordSchemaVersion = 6")
+	work.write("hub-update.json", `{"manual_update_version":22}`)
+	work.write("hub-updates/22.md", "Enable the new permission.")
+	sha := work.commit("preview changes")
+	work.push(repo, sha+":refs/heads/main")
+	must[string](t)(a.git.runOK(ctx, a.Layout.RepoDir(repo.Path), "update-ref", "refs/branvil/verified/"+sha, sha, zeroSHA))
+	repo.Upstream = &Upstream{Provider: "github", Repository: "org/project"}
+	repo.ReleasePlan = &ReleasePlan{[]string{"12:00"}, "UTC"}
+	if err := a.Store.Write(func(w *store.Writer) error { return w.Put(store.Repos, idKey(repo.ID), repo) }); err != nil {
+		t.Fatal(err)
+	}
+	key := must[*rsa.PrivateKey](t)(rsa.GenerateKey(rand.Reader, 2048))
+	app := &githubIdentity{AppID: "42", InstallationID: "7", PrivateKey: string(pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)}))}
+	must[RepoView](t)(a.updateRepo(ctx, owner, repo.Path, RepoPatch{Revision: repo.Revision, PublishPreviews: ptr(true), PreviewApp: app}))
+	repo = must[*Repo](t)(a.visible(owner, repo.Path))
+	at := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
+	const tag = "preview/2026-12-22-1"
+	if mode == "manual" {
+		must[*releaseView](t)(a.releases(ctx, owner, repo.Path, nil, &releaseInput{SHA: sha, Name: ptr("2026-12-22-1")}))
+	} else {
+		for _, when := range []time.Time{at.Add(-time.Minute), at} {
+			if err := a.advanceRelease(ctx, repo, when); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	remote := map[string][]byte{}
+	var ref string
+	var rows []githubRelease
+	var tags, drafts, uploads, publishes int
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /app/installations/7/access_tokens", func(w http.ResponseWriter, r *http.Request) {
+		var scope struct {
+			Repositories []string
+			Permissions  map[string]string
+		}
+		if err := json.NewDecoder(r.Body).Decode(&scope); err != nil || len(scope.Repositories) != 1 || scope.Repositories[0] != "project" || len(scope.Permissions) != 1 || scope.Permissions["contents"] != "write" {
+			t.Error("invalid scope")
+		}
+		json.NewEncoder(w).Encode(installationToken{Token: "fixture", Expires: time.Now().Add(time.Hour)})
+	})
+	mux.HandleFunc("GET /repos/org/project/git/ref/tags/"+tag, func(w http.ResponseWriter, r *http.Request) {
+		if ref == "" {
+			w.WriteHeader(404)
+			return
+		}
+		json.NewEncoder(w).Encode(map[string]any{"object": map[string]string{"sha": ref, "type": "commit"}})
+	})
+	mux.HandleFunc("POST /repos/org/project/git/refs", func(w http.ResponseWriter, r *http.Request) {
+		tags++
+		var in struct{ Ref, SHA string }
+		json.NewDecoder(r.Body).Decode(&in)
+		if in.Ref != "refs/tags/"+tag || in.SHA != sha {
+			t.Error(in)
+		}
+		ref = in.SHA
+		json.NewEncoder(w).Encode(map[string]any{"object": map[string]string{"sha": ref, "type": "commit"}})
+	})
+	mux.HandleFunc("GET /repos/org/project/releases", func(w http.ResponseWriter, r *http.Request) { json.NewEncoder(w).Encode(rows) })
+	mux.HandleFunc("POST /repos/org/project/releases", func(w http.ResponseWriter, r *http.Request) {
+		drafts++
+		var item githubRelease
+		json.NewDecoder(r.Body).Decode(&item)
+		if !item.Draft || !item.Prerelease || item.Tag != tag {
+			t.Error(item)
+		}
+		item.ID = 7
+		rows = append(rows, item)
+		json.NewEncoder(w).Encode(item)
+	})
+	mux.HandleFunc("POST /repos/org/project/releases/7/assets", func(w http.ResponseWriter, r *http.Request) {
+		uploads++
+		data, _ := io.ReadAll(r.Body)
+		remote[r.URL.Query().Get("name")] = data
+		rows[0].Assets = append(rows[0].Assets, githubReleaseAsset{r.URL.Query().Get("name"), "sha256:" + protocol.ClientDigest(data), "uploaded"})
+		if uploads == 1 {
+			w.WriteHeader(503)
+			return
+		}
+		w.WriteHeader(201)
+	})
+	mux.HandleFunc("GET /repos/org/project/releases/7", func(w http.ResponseWriter, r *http.Request) { json.NewEncoder(w).Encode(rows[0]) })
+	mux.HandleFunc("PATCH /repos/org/project/releases/7", func(w http.ResponseWriter, r *http.Request) {
+		publishes++
+		if len(rows[0].Assets) != 4 {
+			t.Error("incomplete release")
+		}
+		var change map[string]bool
+		json.NewDecoder(r.Body).Decode(&change)
+		rows[0].Draft = change["draft"]
+		rows[0].Prerelease = change["prerelease"]
+		json.NewEncoder(w).Encode(rows[0])
+	})
+	g := newGitHub(GitHubConfig{APIURL: "http://github.test"})
+	g.http = basetest.ServeInMemory(t, mux)
+	a.upstream.github = g
+	for _, target := range protocol.ClientTargets {
+		name := target.Artifact
+		attempt := &Attempt{ID: newID("att"), Repo: repo.ID, SHA: sha, Purpose: PurposeCheck, Status: "completed", Conclusion: ptr("success"), Artifacts: []ArtifactMeta{{Name: name}}}
+		attempt.Job.Name = name
+		if err := a.Store.Write(func(w *store.Writer) error { return putAttempt(w, nil, attempt) }); err != nil {
+			t.Fatal(err)
+		}
+		var raw bytes.Buffer
+		z := zip.NewWriter(&raw)
+		for path, content := range map[string]string{target.Binary: name, "commit": sha, "sha256": protocol.ClientDigest([]byte(name))} {
+			file, err := z.Create("client-release/" + path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := io.WriteString(file, content); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := z.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(a.ArtifactDir(attempt.ID), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(a.ArtifactPath(attempt.ID, name), raw.Bytes(), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i, status := range []string{"waiting", "published", "published"} {
+		if err := a.advancePreview(ctx, repo.ID, at.Add(time.Duration(i)*time.Minute), a.previewHistory); err != nil {
+			t.Fatal(err)
+		}
+		view := must[*releaseView](t)(a.releases(ctx, owner, repo.Path, nil, nil))
+		if len(view.Releases) != 1 || view.Releases[0].Publication.Status != status {
+			t.Fatalf("step %d: %+v", i, view.Releases[0].Publication)
+		}
+	}
+	if !strings.Contains(rows[0].Body, "preview changes") || !strings.Contains(rows[0].Body, "22.md") {
+		t.Fatal(rows[0].Body)
+	}
+	var assets []previewAsset
+	for name, data := range remote {
+		assets = append(assets, previewAsset{name, data})
+	}
+	run := func() error {
+		return g.publishPreview(ctx, upstreamUser{}, "org/project", tag, sha, rows[0].Body, assets, func(string) error { return nil })
+	}
+	if err := os.RemoveAll(a.Layout.CIArtifacts()); err != nil {
+		t.Fatal(err)
+	}
+	var manifest previewManifest
+	if err := json.Unmarshal(remote["manifest.json"], &manifest); err != nil || len(manifest.Clients) != 3 || manifest.SHA != sha {
+		t.Fatalf("manifest: %+v %v", manifest, err)
+	}
+	for _, client := range manifest.Clients {
+		if data := remote[client.Name]; len(data) == 0 || protocol.ClientDigest(data) != client.SHA256 {
+			t.Fatal(client.Name)
+		}
+	}
+	ref = "2222222222222222222222222222222222222222"
+	if !errors.Is(run(), previewConflict) {
+		t.Fatal("different tag accepted")
+	}
+	ref = sha
+	rows[0].Assets[0].Digest = "sha256:other"
+	if !errors.Is(run(), previewConflict) {
+		t.Fatal("different asset accepted")
+	}
+	if tags != 1 || drafts != 1 || uploads != 4 || publishes != 1 {
+		t.Fatal(tags, drafts, uploads, publishes)
+	}
+}

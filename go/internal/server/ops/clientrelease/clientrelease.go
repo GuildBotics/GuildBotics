@@ -4,20 +4,19 @@
 package clientrelease
 
 import (
-	"archive/zip"
-	"bytes"
 	"context"
 	"crypto/ed25519"
 	"encoding/hex"
 	"encoding/json/v2"
 	"errors"
-	"io"
+
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"guildbotics/go/internal/base"
+	"guildbotics/go/internal/clientartifact"
 	"guildbotics/go/internal/protocol"
 )
 
@@ -37,40 +36,6 @@ func verify(binary []byte, expected string) error {
 		return errors.New("client sha256 mismatch")
 	}
 	return nil
-}
-
-// entry reads at most limit bytes of the archive's entry name.
-func entry(archive *zip.Reader, name string, limit int64) ([]byte, error) {
-	file, err := archive.Open(name)
-	if err != nil {
-		return nil, err
-	}
-	defer file.Close()
-	return io.ReadAll(io.LimitReader(file, limit))
-}
-
-// unpack reads only the exact entries of the distribution contract.
-func unpack(target protocol.ClientTarget, archive []byte, commit string) ([]byte, error) {
-	reader, err := zip.NewReader(bytes.NewReader(archive), int64(len(archive)))
-	if err != nil {
-		return nil, err
-	}
-	built, err := entry(reader, "client-release/commit", 41)
-	if err != nil {
-		return nil, err
-	}
-	if strings.TrimSpace(string(built)) != commit {
-		return nil, errors.New("client artifact belongs to another commit")
-	}
-	binary, err := entry(reader, "client-release/"+target.Binary, 128<<20)
-	if err != nil {
-		return nil, err
-	}
-	hash, err := entry(reader, "client-release/sha256", 65)
-	if err != nil {
-		return nil, err
-	}
-	return binary, verify(binary, strings.TrimSpace(string(hash)))
 }
 
 func directory(data, version string) string { return filepath.Join(data, "clients", version) }
@@ -98,7 +63,7 @@ func Prepare(ctx context.Context, data, commit string, fetch func(ctx context.Co
 		if err != nil {
 			return err
 		}
-		if binaries[i], err = unpack(target, archive, commit); err != nil {
+		if binaries[i], err = clientartifact.Unpack(target, archive, commit); err != nil {
 			return err
 		}
 	}

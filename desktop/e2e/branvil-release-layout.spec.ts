@@ -47,6 +47,7 @@ for (const width of [1440, 1024]) {
     let candidatesData = commits;
     let paused = false;
     let archived = false;
+    let preview = false;
     let historyData = releases.releases;
     await page.route("**/api/v1/**", async (route) => {
       const path = decodeURIComponent(new URL(route.request().url()).pathname);
@@ -58,7 +59,7 @@ for (const width of [1440, 1024]) {
           paused = route.request().postDataJSON().paused;
         }
         return route.fulfill({
-          json: { ...releases, paused, next_at: paused ? null : releases.next_at, releases: historyData },
+          json: { ...releases, publish_previews: preview, tag_prefix: preview ? "preview/" : releases.tag_prefix, paused, next_at: paused ? null : releases.next_at, releases: historyData },
         });
       }
       if (path.endsWith(`/repos/${repo}/verification/commits`)) {
@@ -235,6 +236,21 @@ for (const width of [1440, 1024]) {
     expect(await history.evaluate((list) => list.scrollWidth - list.clientWidth)).toBe(0);
     await expect(candidates.getByText("bbbbbbbb で失敗")).toHaveCount(30);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+
+    preview = true;
+    candidatesData = commits;
+    historyData = releases.releases.map((row, index) => ({
+      ...row,
+      name: `preview/2026-11-25-${index + 1}`,
+      publication: index
+        ? { status: "published", stage: "publish", url: "https://github.com/example/demo/releases" }
+        : { status: "stopped", stage: "assets", reason: "conflict" },
+    }));
+    await page.reload();
+    await expect(history.getByRole("columnheader", { name: "GitHub" })).toBeVisible();
+    await expect(history.getByRole("link", { name: "公開済み" })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+    await captureRepositoryScreen(page, "preview", width);
 
     if (process.env.GUILDBOTICS_SCREENSHOT_DIR) {
       await page.goto("/workspaces/acme/repos/demo");

@@ -29,7 +29,7 @@ func (a *App) runLanding(ctx context.Context, events *Subscription) {
 			nextSweep = time.Now().Add(landingInterval)
 		} else if notice.Reset {
 			a.sweepLanding(ctx, "")
-		} else if slices.Contains([]string{"repo", "pull", "check", "verification", "upstream"}, notice.Change.Kind) {
+		} else if slices.Contains([]string{"repo", "pull", "check", "verification", "upstream", "release"}, notice.Change.Kind) {
 			a.sweepLanding(ctx, notice.Change.Path)
 		}
 	}
@@ -78,6 +78,11 @@ func (a *App) sweepRepoLanding(ctx context.Context, repo *Repo, notify *bool) er
 		return a.advanceRelease(ctx, current, time.Now())
 	}); err != nil && ctx.Err() == nil {
 		slog.Warn("CI release", "repository", repo.Path, "error", err)
+	}
+	if repo.PublishPreviews {
+		if err := a.advancePreview(ctx, repo.ID, time.Now(), a.previewHistory); err != nil {
+			return err
+		}
 	}
 	numbers, err := read(a.Store, func(r *store.Reader) ([]uint64, error) {
 		return openPullNumbers(r, idKey(repo.ID))

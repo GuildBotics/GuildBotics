@@ -279,7 +279,7 @@ func buildInfo(ctx context.Context, checkout, target string) error {
 	if err != nil {
 		return err
 	}
-	tags, err := git("tag", "--list", "--points-at", sha, "--sort=-version:refname", "release/*")
+	tags, err := git("tag", "--list", "--points-at", sha, "--sort=-version:refname", "release/*", "preview/*", "stable/*")
 	if err != nil {
 		return err
 	}
