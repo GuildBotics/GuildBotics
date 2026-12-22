@@ -65,15 +65,17 @@ def check_runs(verified: str) -> None:
     current = (ROOT / RUNS).read_bytes() if (ROOT / RUNS).exists() else b""
     if current == previous:
         return
-    reason = current[len(previous) :].decode()
+    reasons = current[len(previous) :].decode().splitlines()
     if (
         not current.startswith(previous)
-        or not reason.endswith("\n")
-        or len(reason.splitlines()) != 1
-        or not reason.strip()
+        or not current.endswith(b"\n")
+        or not reasons
+        or b"\0" in current
+        or any(not reason.strip() for reason in reasons)
     ):
-        raise ValueError(f"Append one required startup reason to {RUNS}")
-    print(f"::release-point::required-run {reason.strip()}")
+        raise ValueError(f"Only append nonempty startup reasons to {RUNS}")
+    for reason in reasons:
+        print(f"::release-point::required-run {reason.strip()}")
 
 
 def check_path(verified: str) -> None:

@@ -204,10 +204,20 @@ def test_retained_conversions_and_required_start(repo: Path) -> None:
     ]
     path.write_text("\n".join(steps))
     verified = commit(repo)
-    (repo / "hub-required-runs").write_text("Refresh indexes\n")
+    (repo / "hub-required-runs").write_text("Refresh indexes\nRefresh clients\n")
     result = run(repo, verified)
     assert result.returncode == 0, result.stderr
     assert "::release-point::required-run Refresh indexes" in result.stdout
+    assert "::release-point::required-run Refresh clients" in result.stdout
     for step in steps:
         path.write_text("\n".join(s for s in steps if s != step))
+        assert run(repo, verified).returncode == 1
+
+
+def test_required_starts_reject_rewrites_and_invalid_lines(repo: Path) -> None:
+    runs = repo / "hub-required-runs"
+    runs.write_text("Start once\n")
+    verified = commit(repo)
+    for text in ("", "Changed\n", "Start once\n\n", "Start once\nBad\0reason\n"):
+        runs.write_text(text)
         assert run(repo, verified).returncode == 1

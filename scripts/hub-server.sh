@@ -508,27 +508,36 @@ remove_unused_builds() {
     fi
     "$candidate" server hub-prune "$@" "$sources" || :
 }
+upgrade_live() {
+    GUILDBOTICS_HUB_UPGRADE_JOURNAL="$journal" "$1" server hub-data upgrade
+}
 # Each pair names a private staging directory and the original sibling.
 finish_files() {
-    [ -f "$journal" ] || return 0
+    list=$journal
+    if [ "$1" = commit ]; then
+        list=$journal.committed
+        if [ -f "$journal" ]; then mv "$journal" "$list" || return; fi
+    fi
+    [ -f "$list" ] || return 0
     while IFS= read -r dir; do
         IFS= read -r name || return 1
         case "$dir" in /*/.hub-upgrade-*) ;; *) return 1 ;; esac
         case "$name" in ""|.|..|*/*) return 1 ;; esac
         if [ -f "$dir/old.tmp" ]; then
-            if [ "$1" = rollback ]; then
+            if [ "$1" = rollback ] && ! [ "$dir/old.tmp" -ef "${dir%/*}/$name" ]; then
                 mv -f "$dir/old.tmp" "${dir%/*}/$name" || return
             else
                 rm -f "$dir/old.tmp" || return
             fi
         fi
+        rm -f "$dir/new.tmp" || return
         if [ -d "$dir" ]; then rmdir "$dir" || return; fi
-    done <"$journal"
-    rm -f "$journal"
+    done <"$list"
+    if [ "$1" = rollback ]; then rm -f "$list"; fi
 }
 complete_activation() {
     finish_files commit || return
-    rm -f "$pending" "$builds/update-to" || return
+    rm -f "$pending" "$builds/update-to" "$journal.committed" || return
     # Activation is committed: cleanup must not block asset installation or
     # turn a successful update into a failure in the automatic update loop.
     activation_install_status=0
@@ -622,6 +631,7 @@ case "$action" in
         printf 'Installed %s. Its output goes to %s.\n' "$label" "$log"
         ;;
     update)
+        rm -f "$journal.committed"
         preparation_start=$(now_ms)
         stage="checking the running server"
         agent_ready ||
@@ -661,7 +671,7 @@ case "$action" in
         cp "$candidate" "$builds/update-to"
         mv -f "$lock/update-from" "$pending"
         stage="activating the new build"
-        if GUILDBOTICS_HUB_UPGRADE_JOURNAL="$journal" "$candidate" server hub-data upgrade &&
+        if upgrade_live "$candidate" &&
             point_current "$candidate" && start_agent; then
             printf "Hub downtime: %s ms\n" "$(($(now_ms) - stop_start))"
             complete_activation
@@ -682,6 +692,13 @@ case "$action" in
         [ -f "$pending" ] || fail "There is no interrupted update to recover."
         if agent_ready; then
             complete_activation
+        elif [ -f "$journal.committed" ]; then
+            unload
+            assert_stopped "$current"
+            start_agent
+            complete_activation
+        elif [ -f "$journal" ]; then
+            rollback
         else
             unload
             assert_stopped "$current"
@@ -690,7 +707,7 @@ case "$action" in
             # its conversion.
             if [ -x "$builds/update-to" ] &&
                 "$builds/update-to" server hub-data check &&
-                "$builds/update-to" server hub-data upgrade &&
+                upgrade_live "$builds/update-to" &&
                 point_current "$builds/update-to" && start_agent; then
                 complete_activation
             else

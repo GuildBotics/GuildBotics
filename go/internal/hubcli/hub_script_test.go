@@ -1471,3 +1471,36 @@ func TestHubLinuxRollback(t *testing.T) {
 	h.operation("recover", true)
 	h.current("new")
 }
+
+func TestHubScriptRecoversInterruptedFileExchange(t *testing.T) {
+	for _, committed := range []bool{false, true} {
+		t.Run(fmt.Sprint(committed), func(t *testing.T) {
+			h := newScriptHub(t)
+			h.operation("install", true)
+			old := readHubFixture(t, h.buildFile("current"))
+			h.commit("new", 10)
+			h.operation("update", true)
+			writeFixture(t, h.buildFile("update-from"), old, 0o700)
+			for _, name := range []string{"holder", "job-pid", "loaded"} {
+				h.remove(name)
+			}
+			dir := filepath.Join(h.root, ".hub-upgrade-example")
+			h.write("record", "new")
+			h.write(".hub-upgrade-example/old.tmp", "old")
+			list := "update-files.list"
+			want := "old"
+			if committed {
+				list += ".committed"
+				want = "new"
+			}
+			writeFixture(t, h.buildFile(list), dir+"\nrecord\n", 0o600)
+			h.operation("recover", true)
+			h.current(want)
+			if got := h.read("record"); got != want {
+				t.Fatalf("record=%s want %s", got, want)
+			}
+			requireHubFile(t, dir, false)
+			requireHubFile(t, h.buildFile(list), false)
+		})
+	}
+}

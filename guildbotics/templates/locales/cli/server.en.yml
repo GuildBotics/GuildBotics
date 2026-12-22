@@ -1,7 +1,7 @@
 en:
   wait_upgrade: "Wait for a release with the required upgrade path."
   required_run: "%{subject} — This version must run first. %{reason}"
-  required_pending: "Waiting for a required release. %{reason}"
+  update_retry: "Check the Hub log and run %{command} if needed. The next release will retry the update and take over any required start."
   decision_unreadable: "Cannot read decision record %{id}. Check the file and its permissions."
   unreachable: "Check the Hub and forwarding status. On new machines run hub-forward.sh join --hub <Hub> or hub-forward.ps1 join -Hub <Hub>."
   role_missing: "This machine has neither the owner nor the member role, so it holds no credential for the Hub. Member commands (guildbotics member) need the member role; guildbotics run and Git access need the member or owner role. Run hub-forward.sh join --hub <Hub> or hub-forward.ps1 join -Hub <Hub> and have the request approved with the role you need (--member or --owner)."

@@ -184,6 +184,9 @@ case "$name" in
                         touch "$7/manifest.json" "$7/rehearsed"
                         ;;
                     upgrade|check)
+                        if [ "$3" = upgrade ] && [ "$#" = 3 ] && [ "${0##*/}" = update-to ]; then
+                            [ -n "${GUILDBOTICS_HUB_UPGRADE_JOURNAL:-}" ] || exit 1
+                        fi
                         if [ "$3" = upgrade ] && [ -f "$FAKE_ROOT/steps" ]; then
                             dir=${5:-$FAKE_ROOT/live}
                             dir=$(cd "$dir" && pwd -P)

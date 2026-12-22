@@ -84,7 +84,21 @@ func (files *upgradeFiles) upgrade(roots dataRoots, host string) error {
 			return fmt.Errorf("%s %d: %w", step.format, step.version, err)
 		}
 	}
-	for _, f := range *files {
+	// Hand ownership to the service script before the first replacement.
+	// Its rollback also handles a killed upgrade with only some files installed.
+	pending := *files
+	if journal := os.Getenv("GUILDBOTICS_HUB_UPGRADE_JOURNAL"); journal != "" && len(*files) > 0 {
+		var entries strings.Builder
+		for _, f := range *files {
+			fmt.Fprintln(&entries, f.dir)
+			fmt.Fprintln(&entries, filepath.Base(f.path))
+		}
+		if err := base.AtomicWriteMode(journal, []byte(entries.String()), 0600); err != nil {
+			return err
+		}
+		*files = nil
+	}
+	for _, f := range pending {
 		if err := os.Link(f.path, filepath.Join(f.dir, "old.tmp")); err != nil {
 			return err
 		}
@@ -98,19 +112,6 @@ func (files *upgradeFiles) upgrade(roots dataRoots, host string) error {
 
 func (files upgradeFiles) finish(rollback bool) error {
 	var result error
-	// The service script releases the originals only after authenticated
-	// readiness, or puts them back before restarting the previous executable.
-	if journal := os.Getenv("GUILDBOTICS_HUB_UPGRADE_JOURNAL"); !rollback && len(files) > 0 && journal != "" {
-		var entries strings.Builder
-		for _, f := range files {
-			fmt.Fprintln(&entries, f.dir)
-			fmt.Fprintln(&entries, filepath.Base(f.path))
-		}
-		if result = base.AtomicWriteMode(journal, []byte(entries.String()), 0600); result == nil {
-			return nil
-		}
-		rollback = true
-	}
 	for _, f := range files {
 		if rollback && f.installed {
 			if err := os.Rename(filepath.Join(f.dir, "old.tmp"), f.path); err != nil {

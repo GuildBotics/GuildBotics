@@ -7,7 +7,6 @@ import (
 	"strconv"
 	"strings"
 
-	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/branvil"
 )
 
@@ -56,38 +55,54 @@ func (h *hubUpdater) versions(ctx context.Context, sha string) (versions, error)
 	return v, nil
 }
 
-// Releases are newest first. The first required start caps this poll even
-// if the corresponding tag has not yet been published.
+// Verification can batch several declarations into a later release.
+// Compare released snapshots, keeping all reasons since the running build.
+func (h *hubUpdater) requiredStart(ctx context.Context, running, target string) (string, error) {
+	diff, err := h.git(ctx, "diff", "--no-color", "--no-ext-diff", "--text", "--no-textconv", "--unified=0", running, target, "--", "hub-required-runs")
+	if err != nil {
+		return "", err
+	}
+	var reasons []string
+	inHunk := false
+	for line := range strings.SplitSeq(diff, "\n") {
+		if strings.HasPrefix(line, "@@ ") {
+			inHunk = true
+		}
+		if inHunk && strings.HasPrefix(line, "+") {
+			reasons = append(reasons, strings.TrimSpace(line[1:]))
+		}
+	}
+	return strings.Join(reasons, " / "), nil
+}
+
 func (h *hubUpdater) candidate(ctx context.Context, running string, releases []branvil.HubRelease) (*branvil.HubRelease, string, error) {
 	from, err := h.versions(ctx, running)
 	if err != nil {
 		return nil, "", err
 	}
-	log, err := h.git(ctx, "log", "--first-parent", "--reverse", "--format=%H", running+".."+releases[0].SHA, "--", "hub-required-runs")
-	if err != nil {
-		return nil, "", err
+	// Newest first. Never retry the failed build or move the checkout
+	// backwards. Its first successor inherits any outstanding required start.
+	for i, r := range releases {
+		if r.SHA == h.state.Attempt && (h.state.Result == "failed" || h.state.Result == "updating") {
+			if i == 0 {
+				return &releases[0], "", nil
+			}
+			releases = releases[:i]
+			break
+		}
 	}
-	var boundary, reason, missing string
-	if commits := strings.Fields(log); len(commits) > 0 {
-		boundary = commits[0]
-		declarations, err := h.git(ctx, "show", boundary+":hub-required-runs")
+	var reason, missing string
+	for i := len(releases) - 1; i >= 0; i-- {
+		reason, err = h.requiredStart(ctx, running, releases[i].SHA)
 		if err != nil {
 			return nil, "", err
 		}
-		lines := strings.Split(declarations, "\n")
-		reason = lines[len(lines)-1]
-		missing = base.T(h.language, "cli.server.required_pending", "reason", reason)
-	}
-	for _, release := range releases {
-		if boundary != "" && release.SHA != boundary {
-			before, err := h.includes(ctx, boundary, release.SHA)
-			if err != nil {
-				return nil, "", err
-			}
-			if !before {
-				continue
-			}
+		if reason != "" {
+			releases = releases[i:]
+			break
 		}
+	}
+	for i, release := range releases {
 		to, err := h.versions(ctx, release.SHA)
 		if err != nil {
 			return nil, "", err
@@ -103,7 +118,7 @@ func (h *hubUpdater) candidate(ctx context.Context, running string, releases []b
 		if release.Name == "" {
 			return nil, "", fmt.Errorf("invalid release name")
 		}
-		if release.SHA != boundary {
+		if i != 0 {
 			reason = ""
 		}
 		return &release, reason, nil

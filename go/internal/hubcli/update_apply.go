@@ -260,8 +260,7 @@ func (h *hubUpdater) apply(ctx context.Context, sha, workspace, marker, reason s
 		if _, err := os.Stat(marker); err == nil {
 			failure += " Interrupted update remains; recovery required."
 		}
-		h.fail(ctx, sha, *stage, failure, "inspect the Hub log; run "+h.script()+
-			" recover if needed; a newer release is required for automatic retry", "")
+		h.fail(ctx, sha, *stage, failure, base.T(h.language, "cli.server.update_retry", "command", h.script()+" recover"), "")
 	}
 	if err := h.save(h.state); err != nil {
 		return err

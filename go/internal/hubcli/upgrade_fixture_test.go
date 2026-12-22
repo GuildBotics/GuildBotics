@@ -35,5 +35,19 @@ func fixtureUpgrade() int {
 			}})
 		}
 	}
+	// End the candidate process between replacements, without running finish.
+	if _, err := os.Stat(filepath.Join(root, "interrupt")); err == nil && os.Getenv("GUILDBOTICS_HUB_UPGRADE_JOURNAL") != "" {
+		live := filepath.Join(root, "live")
+		var files upgradeFiles
+		upgradePath = append(upgradePath, upgradeStep{"fixture", 1, func(roots dataRoots, host string, stage func(string) (string, error)) error {
+			path, err := stage(filepath.Join(roots.Files[0], "shared"))
+			if err != nil {
+				return err
+			}
+			return os.Remove(path)
+		}})
+		_ = files.upgrade(dataRoots{Files: []string{filepath.Join(live, "0")}}, filepath.Join(live, "code-host"))
+		return 1
+	}
 	return Run(os.Args[1:], os.Stdout, os.Stderr)
 }

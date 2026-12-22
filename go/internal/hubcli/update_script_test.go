@@ -638,17 +638,19 @@ func TestHubRequiredStart(t *testing.T) {
 				h.formats(6, 6, "\t{\"branvil\", 11, convert},\n")
 			}
 			writeFixture(t, filepath.Join(h.repo, "hub-required-runs"), "Refresh indexes\n", 0o600)
+			writeFixture(t, filepath.Join(h.repo, ".gitattributes"), ".build-commit export-subst\nhub-required-runs -diff\n", 0o600)
+			h.commit("declare", v)
+			writeFixture(t, filepath.Join(h.repo, "hub-required-runs"), "Refresh indexes\nUpdate clients\n", 0o600)
+			h.commit("second", v)
 			required := h.commit("required", v)
 			latest := h.commit("latest", v)
 			h.git("push", "origin", "main")
-			h.git("reset", "--hard", "HEAD~2")
-			h.releases(latest)
-			h.operation("auto-once", true)
-			h.current("old")
+			h.git("reset", "--hard", "HEAD~4")
+
 			h.releases(latest, required)
 			h.operation("auto-once", true)
 			h.current("required")
-			requireHubText(t, h.read("actions"), "Refresh indexes")
+			requireHubText(t, h.read("actions"), "Refresh indexes", "Update clients")
 			h.releases(latest)
 			h.operation("auto-once", true)
 			h.current("latest")
@@ -656,18 +658,44 @@ func TestHubRequiredStart(t *testing.T) {
 	}
 }
 
+func TestHubRequiredStartRetry(t *testing.T) {
+	h := newScriptHub(t)
+	h.operation("install", true)
+	h.remote()
+	writeFixture(t, filepath.Join(h.repo, "hub-required-runs"), "Refresh indexes\n", 0o600)
+	broken := h.commit("broken", 10)
+	fixed := h.commit("fixed", 10)
+	latest := h.commit("latest", 10)
+	h.git("push", "origin", "main")
+	h.git("reset", "--hard", "HEAD~3")
+	h.write("fail-start", "broken")
+	h.releases(broken)
+	h.operation("auto-once", true)
+	h.current("old")
+	requireHubText(t, h.read("notifications"), "next release")
+	h.releases(latest, fixed, broken)
+	h.operation("auto-once", true)
+	h.current("fixed")
+	requireHubText(t, h.read("actions"), "Refresh indexes")
+	h.releases(latest)
+	h.operation("auto-once", true)
+	h.current("latest")
+}
+
 func TestHubUpgradePath(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
 		count int
 		fail  bool
-	}{{"single", 1, false}, {"multiple", 2, false}, {"rollback", 2, true}, {"startup", 2, true}} {
+	}{{"single", 1, false}, {"multiple", 2, false}, {"rollback", 2, true}, {"startup", 2, true}, {"interrupt", 2, true}} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newScriptHub(t)
 			h.operation("install", true)
 			h.remote()
 			h.write("steps", strconv.Itoa(tc.count))
-			if tc.name == "startup" {
+			if tc.name == "interrupt" {
+				h.write("interrupt", "")
+			} else if tc.name == "startup" {
 				h.write("fail-start", "new")
 			} else if tc.fail {
 				h.write("fail-middle", "")
@@ -709,6 +737,9 @@ func TestHubUpgradePath(t *testing.T) {
 			}
 			if strings.Count(h.read("actions"), "|server|stop\n") != 1 || strings.Count(h.read("actions"), "|server|hub-build-info|") != 1 || h.git("rev-parse", "HEAD") != releases[0] {
 				t.Fatal(h.read("actions"))
+			}
+			if dirs, err := filepath.Glob(filepath.Join(live, "0", ".hub-upgrade-*")); err != nil || len(dirs) > 0 {
+				t.Fatalf("staging directories: %v %v", dirs, err)
 			}
 			for _, f := range formats {
 				want := tc.count
