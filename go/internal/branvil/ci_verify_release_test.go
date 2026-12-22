@@ -722,7 +722,7 @@ func TestReleaseViewKeepsOlderPrefixesAndFiltersTheFirstParentHistory(t *testing
 	awaitVerification(w, head, "passed")
 	result := w.Want(200, "POST", path, w.Owner, map[string]any{"sha": head, "name": "second"})
 	releases := result.Items("releases")
-	if len(releases) != 2 || releases[0].S("name") != "v-second" || releases[1].S("name") != "release/first" ||
+	if len(releases) != 2 || releases[0].B("has_other_commits") || releases[0].S("name") != "v-second" || releases[1].S("name") != "release/first" ||
 		result.S("time_zone") != "Asia/Tokyo" || result.S("next_at") == "" {
 		t.Fatalf("releases under changed prefix: %v", result)
 	}
@@ -912,4 +912,48 @@ func TestRestartPreservesTheRunningMainBatchAndRequeuesItsLease(t *testing.T) {
 	}
 	finishAs(runner, t, next, "success")
 	awaitVerification(w, head, "passed")
+}
+
+func TestReleaseCommitRanges(t *testing.T) {
+	t.Parallel()
+	w := bt.NewWorld(t, nil)
+	path := w.RepoPath() + "/verification/commits?range="
+	base := w.Git("rev-parse", "main")
+	land := func(name string) string {
+		sha := w.Land(name, []bt.File{{Path: "file", Content: name}}, nil)
+		awaitVerification(w, sha, "passed")
+		return sha
+	}
+	release := func(sha string) {
+		view := w.Want(200, "POST", w.RepoPath()+"/releases", w.Owner, map[string]any{"sha": sha})
+		if !view.Items("releases")[0].B("has_other_commits") {
+			t.Fatal(view)
+		}
+	}
+	first := land("first")
+	release(first)
+	if rows := w.OK(path+first, w.Mira).Items("items"); len(rows) != 1 || rows[0].S("sha") != base {
+		t.Fatal(rows)
+	}
+	middle := land("middle")
+	last := land("last")
+	head := land("head")
+	page := w.OK(path+"unreleased&limit=1", w.Mira)
+	cursor := page.S("next_cursor")
+	if page.Items("items")[0].S("sha") != head || cursor == "" {
+		t.Fatal(page)
+	}
+	w.Want(400, "GET", path+first+"&cursor="+cursor, w.Mira, nil)
+	release(head)
+	if rows := w.OK(path+"unreleased", w.Mira).Items("items"); len(rows) != 0 {
+		t.Fatal(rows)
+	}
+	page = w.OK(path+head+"&limit=1", w.Mira)
+	if page.Items("items")[0].S("sha") != last {
+		t.Fatal(page)
+	}
+	page = w.OK(path+head+"&cursor="+page.S("next_cursor"), w.Mira)
+	if rows := page.Items("items"); len(rows) != 1 || rows[0].S("sha") != middle {
+		t.Fatal(page)
+	}
 }

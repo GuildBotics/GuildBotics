@@ -11,7 +11,7 @@ import {
   Tooltip,
 } from "@mantine/core";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ExternalLink, Info, Tag } from "lucide-react";
+import { ChevronDown, ChevronRight, ExternalLink, Info, Tag } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import * as api from "../api/endpoints";
 import type {
@@ -147,13 +147,6 @@ function ReleaseRule({ repo, owner, data }: { repo: string; owner: boolean; data
   );
 }
 
-/** Release tag names by commit. */
-const tagsByCommit = (data: Releases) => {
-  const tags = new Map<string, string[]>();
-  for (const r of data.releases) tags.set(r.sha, [...(tags.get(r.sha) ?? []), r.name]);
-  return tags;
-};
-
 function ReleaseList({
   label,
   candidates = false,
@@ -171,13 +164,14 @@ function ReleaseList({
       className={`list release-list ${candidates ? "release-candidates" : github ? "release-history release-preview" : "release-history"}`}
       role="table"
       aria-label={label}
-      tabIndex={candidates ? 0 : undefined}
+      tabIndex={candidates || github ? 0 : undefined}
     >
       <div className="list-header release-cols" role="row">
+        {!candidates && <span role="columnheader" />}
         <span role="columnheader">{t("release.sha")}</span>
         <span role="columnheader">{t("ticket.title")}</span>
         {candidates && <span role="columnheader">{t("pulls.state")}</span>}
-        <span role="columnheader">{t("release.tags")}</span>
+        {!candidates && <span role="columnheader">{t("release.tags")}</span>}
         <span role="columnheader">{t("ticket.author")}</span>
         <span role="columnheader">{t("commit.authoredAt")}</span>
         {github && <span role="columnheader">GitHub</span>}
@@ -225,44 +219,70 @@ function PointMark({ repo, point }: { repo: string; point: ReleasePoint }) {
   );
 }
 
-function ReleaseTags({ names }: { names: string[] }) {
-  const t = useT();
-  const [first, ...rest] = names;
-  if (!first) return null;
-  if (rest.length === 0)
-    return (
-      <Tooltip
-        label={first}
-        events={{ hover: true, focus: true, touch: true }}
-        multiline
-        maw={360}
-        styles={{ tooltip: { overflowWrap: "anywhere" } }}
-      >
-        <span className="release-tag-label" tabIndex={0}>
-          <StateBadge>{first}</StateBadge>
-        </span>
-      </Tooltip>
-    );
+function ReleaseTag({ name }: { name: string }) {
   return (
-    <Group gap="xxs" wrap="nowrap" className="release-tags">
-      <StateBadge>{first}</StateBadge>
-      <Popover position="bottom-start" returnFocus>
-        <Popover.Target>
-          <Button size="compact-xs" variant="default" aria-label={t("release.tags")}>
-            {t("release.moreTags", { count: rest.length })}
-          </Button>
-        </Popover.Target>
-        <Popover.Dropdown maw={360}>
-          <Stack gap="xs">
-            {names.map((name) => (
-              <Text key={name} size="sm" style={{ overflowWrap: "anywhere" }}>
-                {name}
-              </Text>
-            ))}
-          </Stack>
-        </Popover.Dropdown>
-      </Popover>
-    </Group>
+    <Tooltip
+      label={name}
+      events={{ hover: true, focus: true, touch: true }}
+      multiline
+      maw={360}
+      styles={{ tooltip: { overflowWrap: "anywhere" } }}
+    >
+      <span className="release-tag-label" tabIndex={0}>
+        <StateBadge>{name}</StateBadge>
+      </span>
+    </Tooltip>
+  );
+}
+
+function useCommits(repo: string, range: string) {
+  return useInfiniteQuery({
+    queryKey: [...keys.verificationCommits(repo), range],
+    initialPageParam: null as string | null,
+    queryFn: ({ pageParam }) => api.repos.verificationCommits(repo, range, pageParam),
+    getNextPageParam: (page) => page.next_cursor,
+  });
+}
+
+function OtherCommits({ repo, sha }: { repo: string; sha: string }) {
+  const t = useT();
+  const query = useCommits(repo, sha);
+  return (
+    <Stack gap="xs" className="release-others">
+      {query.isPending && <Loading />}
+      {query.data?.pages
+        .flatMap((page) => page.items)
+        .map((commit) => (
+          <div key={commit.sha} className="release-other">
+            <Sha repo={repo} value={commit.sha} label={commit.title} />
+            <span className="list-line" title={commit.title}>
+              {commit.title}
+            </span>
+            <span>
+              {commit.author && (
+                <CommitAuthor
+                  author={commit.author}
+                  author_member={commit.author_member}
+                  iconOnly
+                />
+              )}
+            </span>
+            <Text size="xs" c="dimmed">
+              <Time value={commit.authored_at} />
+            </Text>
+          </div>
+        ))}
+      {query.error && <ErrorMessage error={query.error} />}
+      {query.hasNextPage && (
+        <Button
+          variant="default"
+          loading={query.isFetchingNextPage}
+          onClick={() => void query.fetchNextPage()}
+        >
+          {t("verification.more")}
+        </Button>
+      )}
+    </Stack>
   );
 }
 
@@ -273,7 +293,7 @@ function ReleaseRow({
   author,
   authorMember,
   at,
-  tags,
+  release,
   labels,
   candidate,
   github,
@@ -284,34 +304,60 @@ function ReleaseRow({
   author: string;
   authorMember?: string | null;
   at: string;
-  tags: string[];
+  release?: Release;
   labels?: ReactNode;
   github?: ReactNode;
   candidate?: { status: ReactNode; action: ReactNode };
 }) {
+  const t = useT();
+  const [open, setOpen] = useState(false);
+  const Chevron = open ? ChevronDown : ChevronRight;
   return (
-    <div className="list-row release-cols" role="row">
-      <span className="release-sha" role="cell">
-        <Sha repo={repo} value={sha} label={title} />
-      </span>
-      <span className="list-line" role="cell" title={title}>
-        {title}
-      </span>
-      {candidate && (
-        <Group gap="xxs" wrap="nowrap" role="cell">
-          {candidate.status}
+    <>
+      <div className="list-row release-cols" role="row">
+        {release && (
+          <div role="cell">
+            {release.has_other_commits && (
+              <ActionIcon
+                size="sm"
+                aria-label={t("release.others", { tag: release.name })}
+                aria-expanded={open}
+                onClick={() => setOpen(!open)}
+              >
+                <Chevron size={14} />
+              </ActionIcon>
+            )}
+          </div>
+        )}
+        <span className="release-sha" role="cell">
+          <Sha repo={repo} value={sha} label={title} />
+        </span>
+        <span className="list-line" role="cell" title={title}>
+          {title}
+        </span>
+        {candidate && (
+          <Group gap="xxs" wrap="nowrap" role="cell">
+            {candidate.status}
+          </Group>
+        )}
+        {release && <div role="cell">{labels ?? <ReleaseTag name={release.name} />}</div>}
+        <Group gap={6} wrap="nowrap" role="cell">
+          {author && <CommitAuthor author={author} author_member={authorMember} iconOnly />}
         </Group>
+        <Text span size="xs" c="dimmed" className="list-line" role="cell">
+          <Time value={at} />
+        </Text>
+        {github && <div role="cell">{github}</div>}
+        {candidate && <div role="cell">{candidate.action}</div>}
+      </div>
+      {open && release?.has_other_commits && (
+        <div role="row">
+          <div role="cell" aria-colspan={github ? 7 : 6}>
+            <OtherCommits repo={repo} sha={sha} />
+          </div>
+        </div>
       )}
-      <div role="cell">{labels ?? <ReleaseTags names={tags} />}</div>
-      <Group gap={6} wrap="nowrap" role="cell">
-        {author && <CommitAuthor author={author} author_member={authorMember} iconOnly />}
-      </Group>
-      <Text span size="xs" c="dimmed" className="list-line" role="cell">
-        <Time value={at} />
-      </Text>
-      {github && <div role="cell">{github}</div>}
-      {candidate && <div role="cell">{candidate.action}</div>}
-    </div>
+    </>
   );
 }
 
@@ -327,18 +373,10 @@ function CandidatesCard({
   onRelease: (commit: VerificationCommit) => void;
 }) {
   const t = useT();
-  const query = useInfiniteQuery({
-    queryKey: keys.verificationCommits(repo),
-    initialPageParam: null as string | null,
-    queryFn: ({ pageParam }) => api.repos.verificationCommits(repo, pageParam),
-    getNextPageParam: (page) => page.next_cursor,
-  });
-  const tags = tagsByCommit(data);
+  const query = useCommits(repo, "unreleased");
   const points = new Map(data.points.map((point) => [point.sha, point]));
-  // Commits are newest first: those before the latest release are newer than
-  // it, and those before the oldest unreleased release point wait for it.
   const oldestPoint = data.points.at(-1)?.sha;
-  let released = false;
+
   let waiting = oldestPoint !== undefined;
   const commits = query.data?.pages.flatMap((page) => page.items);
   return (
@@ -350,26 +388,27 @@ function CandidatesCard({
         )}
         <ReleaseList label={t("release.candidates")} candidates>
           {query.isPending && (
-            <ListMessage columns={7}>
+            <ListMessage columns={6}>
               <Loading />
             </ListMessage>
           )}
           {query.error && !commits && (
-            <ListMessage columns={7}>
+            <ListMessage columns={6}>
               <ErrorMessage error={query.error} />
             </ListMessage>
           )}
-          {commits?.length === 0 && <ListMessage columns={7}>{t("release.noCommits")}</ListMessage>}
+          {commits?.length === 0 && (
+            <ListMessage columns={6}>
+              {t(data.releases.length ? "release.allReleased" : "release.noCommits")}
+            </ListMessage>
+          )}
           {commits?.map((commit) => {
-            const names = tags.get(commit.sha) ?? [];
-            const newer = !released && names.length === 0;
-            released ||= names.length > 0;
             const point = points.get(commit.sha);
             const blocked = waiting && commit.sha !== oldestPoint;
             if (commit.sha === oldestPoint) waiting = false;
             const covered = commit.covered_by;
             const mark = covered?.mark ?? commit.mark;
-            const timing = newer && releaseTiming(t, commit);
+            const timing = releaseTiming(t, commit);
             return (
               <ReleaseRow
                 key={commit.sha}
@@ -379,7 +418,6 @@ function CandidatesCard({
                 author={commit.author}
                 authorMember={commit.author_member}
                 at={commit.authored_at}
-                tags={names}
                 candidate={{
                   status: (
                     <>
@@ -396,7 +434,7 @@ function CandidatesCard({
                     </>
                   ),
                   action:
-                    owner && newer && commit.mark === "verified" ? (
+                    owner && commit.mark === "verified" ? (
                       <Button
                         size="xs"
                         variant="default"
@@ -501,6 +539,20 @@ function HistoryCard({ repo, data }: { repo: string; data: Releases }) {
       .filter((r) => r.name.startsWith("preview/") && stable.has(r.sha))
       .map((r) => r.sha),
   );
+  const [extra, showMore] = useState(0);
+  const rows = data.releases
+    .filter((r) => !paired.has(r.sha) || r !== stable.get(r.sha))
+    .map((release) => {
+      const pair = release.name.startsWith("preview/") ? stable.get(release.sha) : undefined;
+      return { release, pair, editions: pair ? [pair, release] : [release] };
+    });
+  const important = rows.findLastIndex(({ editions }) =>
+    editions.some(
+      (r) =>
+        r.running || r.publication?.status === "waiting" || r.publication?.status === "stopped",
+    ),
+  );
+  const limit = Math.max(10, important + 1) + extra;
   return (
     <Card id="release-history" p="lg" component="section" aria-label={t("release.history")}>
       <Stack gap="sm">
@@ -510,12 +562,9 @@ function HistoryCard({ repo, data }: { repo: string; data: Releases }) {
         )}
         <ReleaseList github={data.publish_previews} label={t("release.history")}>
           {data.releases.length === 0 && (
-            <ListMessage columns={data.publish_previews ? 6 : 5}>{t("release.none")}</ListMessage>
+            <ListMessage columns={data.publish_previews ? 7 : 6}>{t("release.none")}</ListMessage>
           )}
-          {data.releases.map((release) => {
-            if (paired.has(release.sha) && release === stable.get(release.sha)) return null;
-            const pair = release.name.startsWith("preview/") ? stable.get(release.sha) : undefined;
-            const editions = pair ? [pair, release] : [release];
+          {rows.slice(0, limit).map(({ release, pair, editions }) => {
             return (
               <ReleaseRow
                 key={release.name}
@@ -525,11 +574,11 @@ function HistoryCard({ repo, data }: { repo: string; data: Releases }) {
                 author={release.author}
                 authorMember={release.author_member}
                 at={release.authored_at}
-                tags={[release.name]}
+                release={release}
                 labels={
                   data.publish_previews && (release.publication || release.running) ? (
                     <Stack gap="xxs" align="flex-start">
-                      {release.running && (
+                      {editions.some((r) => r.running) && (
                         <StateBadge tone="success">{t("stable.running")}</StateBadge>
                       )}
                       {editions.map((r) => (
@@ -539,7 +588,7 @@ function HistoryCard({ repo, data }: { repo: string; data: Releases }) {
                               {t(r.name.startsWith("stable/") ? "stable.stable" : "stable.preview")}
                             </Text>
                           )}
-                          <ReleaseTags names={[r.name]} />
+                          <ReleaseTag name={r.name} />
                         </div>
                       ))}
                     </Stack>
@@ -577,6 +626,11 @@ function HistoryCard({ repo, data }: { repo: string; data: Releases }) {
             );
           })}
         </ReleaseList>
+        {rows.length > limit && (
+          <Button variant="default" onClick={() => showMore(extra + 30)}>
+            {t("release.more")}
+          </Button>
+        )}
         {target && (
           <PromotionModal
             key={target.name}
@@ -611,6 +665,7 @@ function ReleaseModal({
       api.repos.release(repo, commit.sha, name.trim() === suggested ? undefined : name.trim()),
     onSuccess: (view) => {
       client.setQueryData(keys.releases(repo), view);
+      void client.invalidateQueries({ queryKey: keys.verificationCommits(repo) });
       onClose();
     },
   });
@@ -689,7 +744,7 @@ function PromotionModal({
     <Modal opened onClose={close} title={t("stable.promote")} size="lg">
       <Stack gap="sm">
         <Group gap="xs">
-          <ReleaseTags names={[release.name]} />
+          <ReleaseTag name={release.name} />
           <Sha repo={repo} value={release.sha} />
           <Time value={release.authored_at} />
           {release.running && <StateBadge tone="success">{t("stable.running")}</StateBadge>}

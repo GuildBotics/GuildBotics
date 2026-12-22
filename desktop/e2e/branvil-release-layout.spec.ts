@@ -1,4 +1,5 @@
 import { expect } from "@playwright/test";
+import { expectDisclosure } from "./layout";
 import { captureRepositoryScreen } from "./repository-screenshot";
 import { test } from "./stack-context";
 
@@ -18,7 +19,7 @@ const commits = [
   { sha: "a".repeat(40), title: "確認結果の表示を改善する", mark: "verified" },
 ].map((commit) => ({ ...commit, author, authored_at: authoredAt }));
 const covered = commits[3];
-const oldCommit = commits[4];
+const oldCommit = commits.pop()!;
 const releases = {
   tag_prefix: "release/",
   schedule: ["12:00"],
@@ -34,7 +35,7 @@ const releases = {
     },
   ],
   releases: [
-    { ...oldCommit, name: "release/2026-11-25-1" },
+    { ...oldCommit, has_other_commits: true, name: "release/2026-11-25-1" },
     { ...oldCommit, name: "release/2026-11-24-1" },
   ],
 };
@@ -54,21 +55,45 @@ for (const width of [1440, 1024]) {
       if (path.endsWith(`/repos/${repo}/releases`)) {
         if (route.request().method() === "POST") {
           if (route.request().postDataJSON().promote) {
-            return route.fulfill({ json: { promotion: {
-              name: "stable/2026-11-26-1", previous: "stable/2026-11-24-1",
-              changes: [commits[0].title, commits[1].title], manual: [],
-            } } });
+            return route.fulfill({
+              json: {
+                promotion: {
+                  name: "stable/2026-11-26-1",
+                  previous: "stable/2026-11-24-1",
+                  changes: [commits[0].title, commits[1].title],
+                  manual: [],
+                },
+              },
+            });
           }
           if (archived) {
-            return route.fulfill({ status: 409, json: { error: { code: "repo_archived", message: "Archived" } } });
+            return route.fulfill({
+              status: 409,
+              json: { error: { code: "repo_archived", message: "Archived" } },
+            });
           }
           paused = route.request().postDataJSON().paused;
         }
         return route.fulfill({
-          json: { ...releases, publish_previews: preview, tag_prefix: preview ? "preview/" : releases.tag_prefix, paused, next_at: paused ? null : releases.next_at, releases: historyData },
+          json: {
+            ...releases,
+            publish_previews: preview,
+            tag_prefix: preview ? "preview/" : releases.tag_prefix,
+            paused,
+            next_at: paused ? null : releases.next_at,
+            releases: historyData,
+          },
         });
       }
       if (path.endsWith(`/repos/${repo}/verification/commits`)) {
+        if (new URL(route.request().url()).searchParams.get("range") === oldCommit.sha) {
+          return route.fulfill({
+            json: {
+              items: [{ ...covered, sha: "f".repeat(40), title: "公開に必要な情報を追加する" }],
+              next_cursor: null,
+            },
+          });
+        }
         return route.fulfill({
           json: {
             items: candidatesData,
@@ -121,7 +146,7 @@ for (const width of [1440, 1024]) {
       return route.fallback();
     });
     await page.goto("/workspaces/acme/repos/demo/releases");
-    const candidates = page.getByRole("table", { name: "確認済みのコミット" });
+    const candidates = page.getByRole("table", { name: "未リリースのコミット" });
     await expect(candidates.getByRole("row")).toHaveCount(commits.length + 1);
     const history = page.getByRole("table", { name: "これまでのリリース" });
     await expect(history.getByRole("row")).toHaveCount(3);
@@ -137,8 +162,9 @@ for (const width of [1440, 1024]) {
     await pause.tap();
     await expect(page.getByText(/アーカイブしたリポジトリは変更できません/)).toBeVisible();
     await expect(pause).toBeEnabled();
-    await expect(candidates.getByRole("columnheader")).toHaveCount(7);
-    await expect(history.getByRole("columnheader")).toHaveCount(5);
+    await captureRepositoryScreen(page, "failure", width);
+    await expect(candidates.getByRole("columnheader")).toHaveCount(6);
+    await expect(history.getByRole("columnheader")).toHaveCount(6);
     await expect(history.getByRole("button", { name: "タグ" })).toHaveCount(0);
     expect(await history.evaluate((list) => list.scrollWidth)).toBe(
       await history.evaluate((list) => list.clientWidth),
@@ -229,6 +255,7 @@ for (const width of [1440, 1024]) {
     await page.goto("/workspaces/acme/repos/demo/releases");
     await expect(candidates.locator(".empty-row")).toBeVisible();
     await expect(history.locator(".empty-row")).toBeVisible();
+    await captureRepositoryScreen(page, "empty", width);
     candidatesData = Array.from({ length: 30 }, (_, index) => ({
       ...covered,
       sha: (index + 1).toString(16).padStart(40, "0"),
@@ -238,7 +265,10 @@ for (const width of [1440, 1024]) {
       name: `release/2026-11-25-${index + 1}`,
     }));
     await page.reload();
+    await expect(history.locator(".list-row")).toHaveCount(10);
+    await page.locator("#release-history").getByRole("button", { name: "続きを読む" }).click();
     await expect(history.locator(".list-row")).toHaveCount(30);
+    await captureRepositoryScreen(page, "many", width);
     expect(await history.evaluate((list) => list.scrollWidth - list.clientWidth)).toBe(0);
     await expect(candidates.getByText("bbbbbbbb で失敗")).toHaveCount(30);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
@@ -256,18 +286,43 @@ for (const width of [1440, 1024]) {
     }));
     await page.reload();
     await expect(history.getByRole("columnheader", { name: "GitHub" })).toBeVisible();
+    for (const name of ["リリースする", "正式版にする", "再試行"]) {
+      const button = page.getByRole("button", { name, exact: true }).last();
+      await expect(button).toBeEnabled();
+      expect(
+        await button.evaluate((element) => {
+          const table = element.closest('[role="table"]')!;
+          const box = element.getBoundingClientRect();
+          const bounds = table.getBoundingClientRect();
+          return (
+            table.scrollLeft === 0 &&
+            box.left >= bounds.left &&
+            box.right <= bounds.right &&
+            box.right <= window.innerWidth
+          );
+        }),
+      ).toBe(true);
+      await button.click({ trial: true });
+    }
     const published = history.getByRole("link", { name: "公開済み" });
     await published.click({ trial: true });
     await expect(history.locator(".release-sha")).toHaveText(
       historyData.map((row) => row.sha.slice(0, 10)),
     );
     expect(
-      await history.locator(".release-sha").evaluateAll((cells) =>
-        cells.every((cell) => cell.scrollWidth <= cell.clientWidth),
-      ),
+      await history
+        .locator(".release-sha")
+        .evaluateAll((cells) => cells.every((cell) => cell.scrollWidth <= cell.clientWidth)),
     ).toBe(true);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+    const toggle = history.getByRole("button", { name: /含まれるほかのコミット/ });
+    const panel = history.locator(".release-others");
+    await expectDisclosure(toggle, panel, false);
+    await toggle.click();
+    await expectDisclosure(toggle, panel, true);
+    await expect(history.getByText("公開に必要な情報を追加する")).toBeVisible();
     await captureRepositoryScreen(page, "preview", width);
+    await toggle.click();
 
     await history.getByRole("button", { name: "正式版にする" }).click();
     const publish = page.getByRole("button", { name: "正式版として公開する" });

@@ -853,18 +853,19 @@ a.reference-badge:hover .mantine-Badge-label {
 }
 
 .release-candidates {
-  grid-template-columns: 104px minmax(170px, 1fr) 205px 196px 110px 146px 128px;
+  grid-template-columns: 104px minmax(170px, 1fr) 205px max-content 146px 152px;
   overflow-x: auto;
 }
 
 .release-history {
-  grid-template-columns: 104px minmax(0, 1fr) minmax(0, 196px) max-content max-content;
+  grid-template-columns: 38px 104px minmax(0, 1fr) minmax(0, 196px) max-content max-content;
 }
 
 .release-preview {
+  container-type: inline-size;
   grid-template-columns:
-    104px minmax(82px, 1fr) minmax(166px, 196px)
-    max-content max-content minmax(148px, 1fr);
+    38px 104px minmax(82px, 1fr) minmax(166px, 196px)
+    max-content max-content 180px;
   overflow-x: auto;
 }
 
@@ -934,12 +935,45 @@ a.reference-badge:hover .mantine-Badge-label {
   max-inline-size: 100%;
 }
 
-:is(.release-tag-label, .release-tags) .mantine-Badge-root {
+.release-tag-label .mantine-Badge-root {
   min-width: 0;
 }
 
-.release-tags > :not(.mantine-Badge-root) {
-  flex-shrink: 0;
+:is(.release-candidates, .release-preview) > .release-cols > :last-child {
+  position: sticky;
+  right: 0;
+  z-index: 2;
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  margin: -8px -12px -8px 0;
+  padding: 8px 12px;
+  background: var(--color-bg-panel);
+  border-left: 1px solid var(--color-border-subtle);
+}
+
+:is(.release-candidates, .release-preview) > .list-header > :last-child {
+  background: var(--color-bg-panel-subtle);
+}
+
+.release-preview .release-others {
+  max-width: calc(100cqi - 56px);
+}
+
+.release-others {
+  margin: 0 12px 8px 44px;
+  background: var(--color-bg-panel);
+  border: 1px solid var(--color-border-subtle);
+  padding: 10px;
+  border-radius: 6px;
+}
+
+.release-other {
+  display: grid;
+  grid-template-columns: 104px minmax(0, 1fr) 36px max-content;
+  align-items: center;
+  gap: 10px;
+  font-size: var(--mantine-font-size-sm);
 }
 
 .empty-row {
