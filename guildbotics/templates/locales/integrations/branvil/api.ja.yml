@@ -1,6 +1,6 @@
 ja:
   invalid_language: "en または ja を選んでください。"
-  merge_ready: "「%{title}」（%{repo} !%{number}）は着地の関門を通りました。GitHub でマージしてください。"
+  merge_ready: "「%{title}」（%{repo} !%{number}）はマージできる状態になりました。GitHub でマージしてください。"
   authentication: "コードホストがメンバーを受け付けませんでした。"
   not_found: "GuildBotics にその項目がありません: %{message}"
   unsupported: "GuildBotics はこの操作を提供していません: %{message}"
