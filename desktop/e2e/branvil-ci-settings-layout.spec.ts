@@ -352,7 +352,11 @@ test("captures the machine settings and the screens its parts moved to", async (
           sha: "b".repeat(40),
           checked: "2026-01-01T00:00:00Z",
         },
-        clients_ready: false,
+        clients: [
+          { system: "windows", state: "ready" },
+          { system: "linux", state: "building" },
+          { system: "macos", state: "failed", reason: "ld: missing header" },
+        ],
       },
     }),
   );

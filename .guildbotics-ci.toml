@@ -207,7 +207,7 @@ if ($LASTEXITCODE) {
     exit $LASTEXITCODE
 }
 ''', '''
-# client-windows owns the release artifact. Exercise a separate local build.
+# Exercise a local build of the client.
 bash --noprofile --norc scripts/test-windows-client.sh
 ''']
 timeout_secs = 1800
@@ -284,14 +284,14 @@ commands = ["npm_config_cache=/work/.ci/npm npx --yes jscpd@5.0.14 --config jscp
 timeout_secs = 300
 cache = { paths = [".ci/npm"], key_files = ["jscpd.go.json"] }
 
-# The client, built for each system the Hub distributes it to.
+# The client, built for each system as the Hub builds it for its machines.
 # go-test's go/internal/policy checks that the build leaves out Branvil, the
 # Hub and the embedded microVM runtime.
 [[jobs]]
 name = "client-windows"
 required = true
 paths = [
-  "go/**", "go.mod", "go.sum", "assets.go", "scripts/go-build.sh", ".guildbotics-ci.toml",
+  "go/**", "go.mod", "go.sum", "assets.go", "scripts/go-build.sh", "scripts/build-client.sh", ".guildbotics-ci.toml",
   # assets.go embeds them.
   "scripts/hub-forward.ps1",
   "skills/guildbotics/SKILL.md", "guildbotics/templates/locales/**",
@@ -300,19 +300,9 @@ paths = [
 ]
 image = "guildbotics/agent-environment:dev"
 commands = ['''
-set -eu
 export GOMODCACHE=/work/.ci/go/mod GOCACHE=/work/.ci/go/build GOFLAGS=-modcacherw
-GOOS=windows GOARCH=amd64 CGO_ENABLED=1 CC=x86_64-w64-mingw32-gcc scripts/go-build.sh -o target/client/guildbotics.exe ./go/cmd/guildbotics-client
-size=$(wc -c < target/client/guildbotics.exe)
-# 1 MiB below the 64 MiB artifact limits, for the metadata and the zip.
-echo "Windows client size: $size bytes (limit: 66060288)"
-test "$size" -le 66060288
-mkdir -p client-release
-cp target/client/guildbotics.exe client-release/guildbotics.exe
-sha256sum client-release/guildbotics.exe | cut -d ' ' -f 1 > client-release/sha256
-git rev-parse HEAD > client-release/commit
+scripts/build-client.sh windows target/client/windows
 ''']
-artifacts = [{ name = "client-windows", paths = ["client-release/guildbotics.exe", "client-release/sha256", "client-release/commit"] }]
 timeout_secs = 900
 cache = { paths = [".ci/go"], key_files = ["go.sum"] }
 
@@ -320,7 +310,7 @@ cache = { paths = [".ci/go"], key_files = ["go.sum"] }
 name = "client-linux"
 post_merge = true
 paths = [
-  "go/**", "go.mod", "go.sum", "assets.go", "scripts/go-build.sh", ".guildbotics-ci.toml",
+  "go/**", "go.mod", "go.sum", "assets.go", "scripts/go-build.sh", "scripts/build-client.sh", ".guildbotics-ci.toml",
   # assets.go embeds them.
   "scripts/hub-forward.ps1",
   "skills/guildbotics/SKILL.md", "guildbotics/templates/locales/**",
@@ -329,22 +319,9 @@ paths = [
 ]
 image = "guildbotics/agent-environment:dev"
 commands = ['''
-set -eu
 export GOMODCACHE=/work/.ci/go/mod GOCACHE=/work/.ci/go/build GOFLAGS=-modcacherw
-if [ "$(uname -m)" != x86_64 ]; then
-    export CC=x86_64-linux-gnu-gcc
-fi
-GOOS=linux GOARCH=amd64 CGO_ENABLED=1 scripts/go-build.sh -o target/client/guildbotics ./go/cmd/guildbotics-client
-size=$(wc -c < target/client/guildbotics)
-# 1 MiB below the 64 MiB artifact limits, for the metadata and the zip.
-echo "Linux client size: $size bytes (limit: 66060288)"
-test "$size" -le 66060288
-mkdir -p client-release
-cp target/client/guildbotics client-release/guildbotics
-sha256sum client-release/guildbotics | cut -d ' ' -f 1 > client-release/sha256
-git rev-parse HEAD > client-release/commit
+scripts/build-client.sh linux target/client/linux
 ''']
-artifacts = [{ name = "client-linux", paths = ["client-release/guildbotics", "client-release/sha256", "client-release/commit"] }]
 timeout_secs = 900
 cache = { paths = [".ci/go"], key_files = ["go.sum"] }
 
@@ -352,7 +329,7 @@ cache = { paths = [".ci/go"], key_files = ["go.sum"] }
 name = "client-macos"
 required = true
 paths = [
-  "go/**", "go.mod", "go.sum", "assets.go", "scripts/go-build.sh", ".guildbotics-ci.toml",
+  "go/**", "go.mod", "go.sum", "assets.go", "scripts/go-build.sh", "scripts/build-client.sh", ".guildbotics-ci.toml",
   # assets.go embeds them.
   "scripts/hub-forward.ps1",
   "skills/guildbotics/SKILL.md", "guildbotics/templates/locales/**",
@@ -361,20 +338,8 @@ paths = [
 ]
 image = "guildbotics/agent-environment:dev"
 commands = ['''
-set -eu
-export GOMODCACHE=/work/.ci/go/mod GOCACHE=/work/.ci/go/build GOFLAGS=-modcacherw
-# Zig supplies Darwin headers for the microsandbox C bridge.
-uv pip install --target /work/.ci/zig ziglang==0.14.1
-GOOS=darwin GOARCH=arm64 CGO_ENABLED=1 CC="/work/.ci/zig/ziglang/zig cc -target aarch64-macos" scripts/go-build.sh -o target/client/guildbotics ./go/cmd/guildbotics-client
-size=$(wc -c < target/client/guildbotics)
-# 1 MiB below the 64 MiB artifact limits, for the metadata and the zip.
-echo "macOS client size: $size bytes (limit: 66060288)"
-test "$size" -le 66060288
-mkdir -p client-release
-cp target/client/guildbotics client-release/guildbotics
-sha256sum client-release/guildbotics | cut -d ' ' -f 1 > client-release/sha256
-git rev-parse HEAD > client-release/commit
+export GOMODCACHE=/work/.ci/go/mod GOCACHE=/work/.ci/go/build GOFLAGS=-modcacherw ZIG_HOME=/work/.ci/go/zig
+scripts/build-client.sh macos target/client/macos
 ''']
-artifacts = [{ name = "client-macos", paths = ["client-release/guildbotics", "client-release/sha256", "client-release/commit"] }]
 timeout_secs = 900
 cache = { paths = [".ci/go"], key_files = ["go.sum"] }

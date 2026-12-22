@@ -1,22 +1,19 @@
-// Package clientrelease implements the clients a Hub publishes
-// under <data>/clients/<version>/ from CI artifacts, only once verified, and
-// serves to the clients and runners that update themselves to its version.
+// Package clientrelease implements the clients a Hub builds and publishes
+// under <data>/clients/<version>/, and serves to the clients and runners that
+// update themselves to its version.
 package clientrelease
 
 import (
-	"context"
 	"crypto/ed25519"
 	"encoding/hex"
 	"encoding/json/v2"
 	"errors"
-
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"guildbotics/go/internal/base"
-	"guildbotics/go/internal/clientartifact"
 	"guildbotics/go/internal/protocol"
 )
 
@@ -40,54 +37,22 @@ func verify(binary []byte, expected string) error {
 
 func directory(data, version string) string { return filepath.Join(data, "clients", version) }
 
-// Prepare publishes the clients built from commit, fetching each target's
-// CI artifact by name, unless they are published already. Nothing is
-// published until every target is verified.
-func Prepare(ctx context.Context, data, commit string, fetch func(ctx context.Context, artifact string) ([]byte, error)) error {
-	version, err := Version(commit)
-	if err != nil {
+// Publish writes binary as target's client of version. Its digest, which
+// marks it published, is written last.
+func Publish(data, version string, target protocol.ClientTarget, binary []byte) error {
+	path := filepath.Join(directory(data, version), target.Triple)
+	if err := os.MkdirAll(path, 0o755); err != nil {
 		return err
 	}
-	complete := true
-	for _, target := range protocol.ClientTargets {
-		if _, err := Load(data, version, target); err != nil {
-			complete = false
-		}
+	if err := base.AtomicWrite(filepath.Join(path, target.Binary), binary); err != nil {
+		return err
 	}
-	if complete {
-		return nil
-	}
-	var binaries [len(protocol.ClientTargets)][]byte
-	for i, target := range protocol.ClientTargets {
-		archive, err := fetch(ctx, target.Artifact)
-		if err != nil {
-			return err
-		}
-		if binaries[i], err = clientartifact.Unpack(target, archive, commit); err != nil {
-			return err
-		}
-	}
-	return Publish(data, version, binaries)
+	return base.AtomicWrite(filepath.Join(path, "sha256"), []byte(protocol.ClientDigest(binary)))
 }
 
-// Publish writes the binaries of protocol.ClientTargets, in their order, as
-// version's release. The readiness marker is written last, also when it
-// replaces a Windows-only release of an older Hub.
-func Publish(data, version string, binaries [len(protocol.ClientTargets)][]byte) error {
-	dir := directory(data, version)
-	for i, target := range protocol.ClientTargets {
-		path := filepath.Join(dir, target.Triple)
-		if err := os.MkdirAll(path, 0o755); err != nil {
-			return err
-		}
-		if err := base.AtomicWrite(filepath.Join(path, "sha256"), []byte(protocol.ClientDigest(binaries[i]))); err != nil {
-			return err
-		}
-		if err := base.AtomicWrite(filepath.Join(path, target.Binary), binaries[i]); err != nil {
-			return err
-		}
-	}
-	return base.AtomicWrite(filepath.Join(dir, "ready"), nil)
+// Withdraw removes target's client of version, if it is published.
+func Withdraw(data, version string, target protocol.ClientTarget) error {
+	return os.RemoveAll(filepath.Join(directory(data, version), target.Triple))
 }
 
 func isFile(path string) bool {
@@ -95,28 +60,20 @@ func isFile(path string) bool {
 	return err == nil && info.Mode().IsRegular()
 }
 
-// Ready reports whether the complete set has been published.
-func Ready(data, version string) bool {
-	dir := directory(data, version)
-	published := isFile(filepath.Join(dir, "ready"))
-	for _, t := range protocol.ClientTargets {
-		published = published && isFile(filepath.Join(dir, t.Triple, t.Binary)) && isFile(filepath.Join(dir, t.Triple, "sha256"))
-	}
-	return published
+// Published reports whether target's client of version is published.
+func Published(data, version string, target protocol.ClientTarget) bool {
+	dir := filepath.Join(directory(data, version), target.Triple)
+	return isFile(filepath.Join(dir, target.Binary)) && isFile(filepath.Join(dir, "sha256"))
 }
 
-// Load is target's binary of version's release, verified; an error unless
-// the release is ready and complete.
+// Load is target's binary of version, verified.
 func Load(data, version string, target protocol.ClientTarget) ([]byte, error) {
-	dir := directory(data, version)
-	if !Ready(data, version) {
-		return nil, errors.New("client release not published")
-	}
-	binary, err := os.ReadFile(filepath.Join(dir, target.Triple, target.Binary))
+	dir := filepath.Join(directory(data, version), target.Triple)
+	binary, err := os.ReadFile(filepath.Join(dir, target.Binary))
 	if err != nil {
 		return nil, err
 	}
-	hash, err := os.ReadFile(filepath.Join(dir, target.Triple, "sha256"))
+	hash, err := os.ReadFile(filepath.Join(dir, "sha256"))
 	if err != nil {
 		return nil, err
 	}

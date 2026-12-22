@@ -1,8 +1,6 @@
 package branvil
 
 import (
-	"archive/zip"
-	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/rsa"
@@ -152,7 +150,7 @@ func testPreviewPublication(t *testing.T, mode string) {
 		data, _ := io.ReadAll(r.Body)
 		remote[r.URL.Query().Get("name")] = data
 		rows[0].Assets = append(rows[0].Assets, githubReleaseAsset{ID: int64(uploads), Name: r.URL.Query().Get("name"), Digest: "sha256:" + protocol.ClientDigest(data), State: "uploaded"})
-		if uploads%4 == 1 && mode == "manual" {
+		if mode == "manual" {
 			w.WriteHeader(503)
 			return
 		}
@@ -161,7 +159,7 @@ func testPreviewPublication(t *testing.T, mode string) {
 	mux.HandleFunc("GET /repos/org/project/releases/7", func(w http.ResponseWriter, r *http.Request) { json.NewEncoder(w).Encode(rows[0]) })
 	mux.HandleFunc("PATCH /repos/org/project/releases/7", func(w http.ResponseWriter, r *http.Request) {
 		publishes++
-		if len(rows[0].Assets) != 4 {
+		if len(rows[0].Assets) != 1 {
 			t.Error("incomplete release")
 		}
 		var change struct {
@@ -179,34 +177,6 @@ func testPreviewPublication(t *testing.T, mode string) {
 	g := newGitHub(GitHubConfig{APIURL: "http://github.test"})
 	g.http = basetest.ServeInMemory(t, mux)
 	a.upstream.github = g
-	for _, target := range protocol.ClientTargets {
-		name := target.Artifact
-		attempt := &Attempt{ID: newID("att"), Repo: repo.ID, SHA: sha, Purpose: PurposeCheck, Status: "completed", Conclusion: ptr("success"), Artifacts: []ArtifactMeta{{Name: name}}}
-		attempt.Job.Name = name
-		if err := a.Store.Write(func(w *store.Writer) error { return putAttempt(w, nil, attempt) }); err != nil {
-			t.Fatal(err)
-		}
-		var raw bytes.Buffer
-		z := zip.NewWriter(&raw)
-		for path, content := range map[string]string{target.Binary: name, "commit": sha, "sha256": protocol.ClientDigest([]byte(name))} {
-			file, err := z.Create("client-release/" + path)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if _, err := io.WriteString(file, content); err != nil {
-				t.Fatal(err)
-			}
-		}
-		if err := z.Close(); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.MkdirAll(a.ArtifactDir(attempt.ID), 0700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(a.ArtifactPath(attempt.ID, name), raw.Bytes(), 0600); err != nil {
-			t.Fatal(err)
-		}
-	}
 	for i, status := range []string{"waiting", "published", "published"} {
 		if err := a.advancePreview(ctx, repo.ID, at.Add(time.Duration(i)*2*time.Minute), a.previewHistory); err != nil {
 			t.Fatal(err)
@@ -226,17 +196,9 @@ func testPreviewPublication(t *testing.T, mode string) {
 	run := func() error {
 		return g.publishPreview(ctx, upstreamUser{}, "org/project", tag, sha, rows[0].Body, assets, func(string) error { return nil })
 	}
-	if err := os.RemoveAll(a.Layout.CIArtifacts()); err != nil {
-		t.Fatal(err)
-	}
 	var manifest previewManifest
-	if err := json.Unmarshal(remote["manifest.json"], &manifest); err != nil || len(manifest.Clients) != 3 || manifest.SHA != sha {
+	if err := json.Unmarshal(remote["manifest.json"], &manifest); err != nil || manifest.SHA != sha {
 		t.Fatalf("manifest: %+v %v", manifest, err)
-	}
-	for _, client := range manifest.Clients {
-		if data := remote[client.Name]; len(data) == 0 || protocol.ClientDigest(data) != client.SHA256 {
-			t.Fatal(client.Name)
-		}
 	}
 	ref = "2222222222222222222222222222222222222222"
 	if !errors.Is(run(), errPreviewConflict) {
@@ -248,7 +210,7 @@ func testPreviewPublication(t *testing.T, mode string) {
 	if !errors.Is(run(), errPreviewConflict) {
 		t.Fatal("different asset accepted")
 	}
-	if tags != 1 || drafts != 1 || uploads != 4 || publishes != 1 {
+	if tags != 1 || drafts != 1 || uploads != 1 || publishes != 1 {
 		t.Fatal(tags, drafts, uploads, publishes)
 	}
 
@@ -303,17 +265,16 @@ func testPreviewPublication(t *testing.T, mode string) {
 			t.Fatal("duplicate accepted")
 		}
 		tag, ref, rows, remote = plan.Name, "", nil, map[string][]byte{}
-		name := manifest.Clients[0].Name
-		original := files[name]
-		files[name] = []byte("changed binary")
+		original := files["manifest.json"]
+		files["manifest.json"] = []byte("{}")
 		if err := a.advancePreview(ctx, repo.ID, at, a.previewHistory); err != nil {
 			t.Fatal(err)
 		}
 		stopped := must[*releaseView](t)(a.releases(ctx, owner, repo.Path, nil, nil))
-		if tags != 1 || drafts != 1 || uploads != 4 || stopped.Releases[0].Publication.Status != "stopped" || stopped.PendingStable != tag {
+		if tags != 1 || drafts != 1 || uploads != 1 || stopped.Releases[0].Publication.Status != "stopped" || stopped.PendingStable != tag {
 			t.Fatal("published changed bytes")
 		}
-		files[name] = original
+		files["manifest.json"] = original
 		must[*releaseView](t)(a.releases(ctx, owner, repo.Path, nil, &releaseInput{Retry: tag}))
 		for i, status := range []string{"waiting", "published", "published"} {
 			if err := a.advancePreview(ctx, repo.ID, at.Add(time.Duration(i)*2*time.Minute), a.previewHistory); err != nil {
@@ -330,16 +291,11 @@ func testPreviewPublication(t *testing.T, mode string) {
 		if !strings.Contains(rows[0].Body, "最初の正式版です") || strings.Contains(rows[0].Body, "preview changes") || strings.Contains(rows[0].Body, "local release") || !strings.Contains(rows[0].Body, "22.md") {
 			t.Error(rows[0].Body)
 		}
-		if tags != 2 || drafts != 2 || uploads != 8 || publishes != 2 || ref != sha || rows[0].Prerelease || !source.Prerelease {
+		if tags != 2 || drafts != 2 || uploads != 2 || publishes != 2 || ref != sha || rows[0].Prerelease || !source.Prerelease {
 			t.Fatal(tags, drafts, uploads, publishes)
 		}
 		if err := json.Unmarshal(remote["manifest.json"], &manifest); err != nil || manifest.Kind != "stable" || manifest.Tag != tag || manifest.SHA != sha {
 			t.Fatal(manifest)
-		}
-		for _, client := range manifest.Clients {
-			if !bytes.Equal(remote[client.Name], files[client.Name]) {
-				t.Fatal(client.Name)
-			}
 		}
 	}
 	credential := repo.PreviewCredential
@@ -369,7 +325,7 @@ func TestPreviewUploadTimeout(t *testing.T) {
 			}
 			w.WriteHeader(201)
 		})).Transport
-		asset := previewAsset{"client", make([]byte, 1<<20)}
+		asset := previewAsset{"manifest.json", make([]byte, 1<<20)}
 		if err := g.uploadPreview(t.Context(), upstreamUser{}, "/test", asset); err != nil {
 			t.Error(err)
 		}

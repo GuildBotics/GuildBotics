@@ -15,7 +15,7 @@ GuildBotics はリポジトリ・PR・CI・チケットを持つコードホス�
 
 - Hub（GuildBotics とメンバーが動くマシン）: KVM と systemd のユーザーサービスが使える Linux、または Apple Silicon の Mac。どちらも Git、`go.mod` の版以上の Go（`scripts/hub-server.sh` のビルドに使います）、Node.js 24 と npm。
 - OpenAI・Anthropic・Google Gemini のいずれかの API キーと、Codex・Claude Code・Grok Build のいずれかのアカウント。
-- 他のマシン（Windows・Linux・macOS）に必要なのは OpenSSH クライアントだけです。Hub が Linux なら OpenSSH サーバー、macOS ならリモートログインを有効にします。
+- 他のマシン（Windows・Linux・macOS）に必要なのは OpenSSH クライアントだけです。そのマシンに入れるクライアントは、オーナーが選んだ OS の分だけ Hub が隔離環境で作ります（初回は専用のイメージを取得するので数分かかり、約 5 GB の空きを使います）。Hub が Linux なら OpenSSH サーバー、macOS ならリモートログインを有効にします。
 
 作業中のメンバーにチャットで指示を届けるには、「エージェント実行環境」の同時実行数を、全マシンの**合計で 2 以上**にすることをおすすめします。進行中の作業とチャットへの対応がそれぞれ 1 枠を使うためです。Hub でもエージェント実行環境が有効なら、合計に含めます。該当するマシンが 1 台なら、CPU とメモリに余裕があることを確認し、**設定 → マシン**でそのマシンの行を開き、「エージェント実行環境」の「同時実行数」を 2 以上にします。CI ジョブの枠は「CI 実行環境」の「同時実行数」で別に設定します。メモリは共有するので、同時に動かす CI ジョブの分も空けておきます。
 
@@ -32,7 +32,7 @@ scripts/hub-server.sh auto-install
 "$HOME/.guildbotics/bin/guildbotics" open
 ```
 
-Linux では導入時に lingering が有効になり、起動時にサービスが立ち上がります。macOS ではキーチェーンのアクセスを「常に許可」にします。導入中に配布物を取得できなければ、通信の復旧後に install から再試行します。
+Linux では導入時に lingering が有効になり、起動時にサービスが立ち上がります。macOS ではキーチェーンのアクセスを「常に許可」にします。導入中に通信が切れたら、復旧後に install から再試行します。
 
 **はじめに**の画面で:
 
@@ -57,7 +57,7 @@ Linux では導入時に lingering が有効になり、起動時にサービス
 | ランナー | 隔離環境（エージェントと CI）を動かせる | Windows・Linux（x86_64）または macOS（Apple Silicon）の実行用マシン |
 | バックアップ | Hub のデータの退避を受け取って写せる | Hub の写しを置くマシン |
 
-1. Hub で管理者が一度だけ `sudo sh scripts/hub-server.sh forward-setup` を実行し、`sudo sh scripts/hub-server.sh forward-status` で確認します。オーナーが Hub を再起動し、**設定 → マシン**の「マシンを追加」でホスト鍵の指紋と参加コマンドを確認します。
+1. Hub で管理者が一度だけ `sudo sh scripts/hub-server.sh forward-setup` を実行し、`sudo sh scripts/hub-server.sh forward-status` で確認します。オーナーが Hub を再起動し、**設定 → マシン**の「マシンを追加」で、つなぐマシンの OS をオンにします。クライアントができると参加コマンドが出るので、ホスト鍵の指紋と合わせて確認します。
 2. 接続する側で同じリリースのスクリプトを使い、`sh scripts/hub-forward.sh join --hub HOST`（Windows は `powershell -File scripts/hub-forward.ps1 -Action join -Hub HOST`）を実行します。SSH の指紋が一致することを確かめてから許可します。転送専用の鍵が作られます。
 3. 両方に表示されたマシン名と承認コードを照合し、用途に合わせて役割を選び、承認します。
    - GuildBotics の画面を見ながら対話で開発するマシンには、**オーナーとメンバー**を付けます。同じ OS アカウントで動く対話モードのエージェントも、オーナーとして Hub を操作できます。

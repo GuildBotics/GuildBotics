@@ -71,7 +71,7 @@ func (e cliEntry) server(ctx context.Context, action string, args serverArgument
 	case "windows-release-key":
 		err = e.windowsReleaseKey()
 	case "hub-clients":
-		err = e.hubClients(ctx, args.HubClients.Checkout, args.HubClients.SHA)
+		err = e.hubClients(ctx, args.HubClients.System, args.HubClients.Previous)
 	case "hub-releases":
 		err = e.operation(e.hubReleases(ctx, args.HubReleases.Repo, args.HubReleases.Checkout, args.HubReleases.Since))
 	case "hub-notify":
@@ -194,52 +194,6 @@ func (e cliEntry) hubNotify(ctx context.Context) error {
 		return err
 	}
 	return printJSON(e.stdout, map[string]bool{"sent": sent}, false)
-}
-
-func (e cliEntry) hubClients(ctx context.Context, checkout, sha string) error {
-	if tag := os.Getenv(hubTag); tag != "" {
-		data, err := base.DataDir(os.LookupEnv)
-		if err != nil {
-			return err
-		}
-		version, err := clientrelease.Version(sha)
-		if err != nil {
-			return err
-		}
-		// An older updater may have verified fewer platforms. Reuse its
-		// binaries only if the candidate's complete set is present.
-		if os.Getenv(preparedClients) == sha && clientrelease.Ready(data, version) {
-			for _, target := range protocol.ClientTargets {
-				if _, err := clientrelease.Load(data, version, target); err != nil {
-					return err
-				}
-			}
-		} else if err = publicClients(ctx, data, tag, sha); err != nil {
-			return err
-		}
-		return printJSON(e.stdout, map[string]bool{"ready": true}, false)
-	}
-	origin, err := gitOutput(ctx, checkout, "remote", "get-url", "origin")
-	if err != nil {
-		return errors.New("could not read origin")
-	}
-	data, err := base.DataDir(os.LookupEnv)
-	if err != nil {
-		return err
-	}
-	hub, token, err := e.localOwner(ctx, data)
-	if err != nil {
-		return err
-	}
-	if err := branvil.HubRequireVerified(ctx, hub, token, origin, sha); err != nil {
-		return err
-	}
-	if err := clientrelease.Prepare(ctx, data, sha, func(ctx context.Context, artifact string) ([]byte, error) {
-		return branvil.HubArtifact(ctx, hub, token, origin, sha, artifact)
-	}); err != nil {
-		return err
-	}
-	return printJSON(e.stdout, map[string]bool{"ready": true}, false)
 }
 
 type migrationDeclaration struct {

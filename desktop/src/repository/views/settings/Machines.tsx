@@ -1,6 +1,9 @@
-import { JoinAvailability } from "../../../HubStatus";
+import { useHubStatus, type HubClient } from "../../../HubStatus";
+import { request } from "../../../api/client";
+import { ActivityIndicator } from "../../../ui/ActivityIndicator";
 import { SettingToggle } from "./SettingToggle";
-import { Box, Button, Card, Checkbox, Code, Group, Stack, Text } from "@mantine/core";
+import { Box, Button, Card, Checkbox, Code, Group, Stack, Switch, Text } from "@mantine/core";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Plus } from "lucide-react";
 import { useState } from "react";
 import { useSearchParams } from "react-router";
@@ -8,6 +11,7 @@ import { Header } from "../../../ui/Header";
 import type { CiRunner } from "../../api/types";
 import {
   CopyButton,
+  DiagnosticOutput,
   ErrorMessage,
   Loading,
   StateBadge,
@@ -90,26 +94,32 @@ export function Machines() {
 /** How a new machine joins; its request then shows under this, to compare the codes. */
 function JoinGuide({ view: { host, port, fingerprint } }: { view: MachinesView }) {
   const t = useT();
+  const hub = useHubStatus();
+  const unix = `sh scripts/hub-forward.sh join --hub ${host} --port ${port}`;
   const commands = {
-    "macOS / Linux": `sh scripts/hub-forward.sh join --hub ${host} --port ${port}`,
-    Windows: `powershell -File scripts/hub-forward.ps1 -Action join -Hub ${host} -Port ${port}`,
+    windows: `powershell -File scripts/hub-forward.ps1 -Action join -Hub ${host} -Port ${port}`,
+    linux: unix,
+    macos: unix,
   };
   return (
     <Card p="md" withBorder component="section" aria-label={t("machines.add")}>
       <Stack gap="sm">
-        <JoinAvailability />
+        <Text size="sm">{t("machines.clients")}</Text>
+        {hub.isPending ? (
+          <Loading />
+        ) : hub.isError ? (
+          <ErrorMessage error={hub.error} retry={hub.refetch} />
+        ) : (
+          hub.data.clients?.map((client) => (
+            <JoinClient
+              key={client.system}
+              client={client}
+              command={commands[client.system]}
+              disabled={Boolean(hub.data.operation)}
+            />
+          ))
+        )}
         <Text size="sm">{t("machines.check")}</Text>
-        {Object.entries(commands).map(([system, command]) => (
-          <div key={system}>
-            <Text size="xs" c="dimmed">
-              {system}
-            </Text>
-            <Group gap="xs" wrap="nowrap">
-              <Code style={{ overflowWrap: "anywhere" }}>{command}</Code>
-              <CopyButton value={command} />
-            </Group>
-          </div>
-        ))}
         <div>
           <Text size="xs" c="dimmed">
             {t("machines.fingerprint")}
@@ -118,6 +128,64 @@ function JoinGuide({ view: { host, port, fingerprint } }: { view: MachinesView }
         </div>
       </Stack>
     </Card>
+  );
+}
+
+const SYSTEMS = { windows: "Windows", linux: "Linux", macos: "macOS" };
+
+/** Whether the Hub builds a system's client, and the command that joins with it once built. */
+function JoinClient({
+  client: { system, state, reason },
+  command,
+  disabled,
+}: {
+  client: HubClient;
+  command: string;
+  disabled: boolean;
+}) {
+  const t = useT();
+  const queries = useQueryClient();
+  const change = useMutation({
+    mutationFn: (wanted: boolean) =>
+      request("/hub-status/clients", { method: "POST", body: { system, wanted } }),
+    onSettled: () => queries.invalidateQueries({ queryKey: ["hub-status"] }),
+  });
+  const busy = disabled || change.isPending || state === "building";
+  return (
+    <Stack gap="xxs" align="flex-start">
+      <Group gap="sm">
+        <Switch
+          label={SYSTEMS[system]}
+          checked={state !== "none"}
+          disabled={busy}
+          onChange={(e) => change.mutate(e.currentTarget.checked)}
+        />
+        {state === "building" && (
+          <ActivityIndicator state="starting" label={t("machines.clientBuilding")} />
+        )}
+      </Group>
+      {state === "ready" && (
+        <Group gap="xs" wrap="nowrap">
+          <Code style={{ overflowWrap: "anywhere" }}>{command}</Code>
+          <CopyButton value={command} />
+        </Group>
+      )}
+      {state === "failed" && (
+        <>
+          <ErrorMessage message={t("machines.clientFailed")} />
+          <DiagnosticOutput detail={reason ?? null} />
+          <Button
+            size="compact-xs"
+            variant="default"
+            disabled={busy}
+            onClick={() => change.mutate(true)}
+          >
+            {t("machines.clientRetry")}
+          </Button>
+        </>
+      )}
+      {change.isError && <ErrorMessage error={change.error} />}
+    </Stack>
   );
 }
 

@@ -25,7 +25,11 @@ func TestMain(m *testing.M) {
 		"relocation-runtime": func() int { return vmtest.Checked(relocationRuntime) },
 		"upgrade-fixture":    fixtureUpgrade,
 		"guildbotics":        func() int { return Run(os.Args[1:], os.Stdout, os.Stderr) },
-		"client":             func() int { return cli.RunClient(os.Args[1:], os.Stdin, os.Stdout, os.Stderr) },
+		"client-build": func() int {
+			buildClient = fixtureClientBuild
+			return Run(os.Args[1:], os.Stdout, os.Stderr)
+		},
+		"client": func() int { return cli.RunClient(os.Args[1:], os.Stdin, os.Stdout, os.Stderr) },
 	})
 }
 

@@ -169,7 +169,7 @@ func (p *promotion) check(ctx context.Context, a *App, repo *Repo, m *releaseMai
 	p.Reason = "permission"
 	if err == nil {
 		p.Reason = "files"
-		_, err = a.upstream.github.previewFiles(ctx, who, repo.Upstream.Repository, &manifest, false)
+		err = a.upstream.github.previewPublished(ctx, who, repo.Upstream.Repository, manifest)
 	}
 	if err != nil {
 		if errors.Is(err, errInvalidManifest) {

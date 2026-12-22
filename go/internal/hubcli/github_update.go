@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -15,30 +14,20 @@ import (
 
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/branvil"
-	"guildbotics/go/internal/protocol"
-	"guildbotics/go/internal/server/ops/clientrelease"
 )
 
 const publicHub = "https://github.com/GuildBotics/GuildBotics"
-const preparedClients = "GUILDBOTICS_HUB_PREPARED_CLIENTS"
 const hubTag = "GUILDBOTICS_HUB_RELEASE"
 
 var publicTag = regexp.MustCompile(`^(stable|preview)/[a-zA-Z0-9_-][a-zA-Z0-9._-]*$`)
 var errInvalidRelease = errors.New("invalid public Hub release")
 
 type publicManifest struct {
-	Tag      string         `json:"tag"`
-	Kind     string         `json:"kind"`
-	SHA      string         `json:"sha"`
-	History  []string       `json:"release_commits"`
-	Required []string       `json:"required_commits"`
-	Clients  []publicClient `json:"clients"`
-}
-
-type publicClient struct {
-	Name   string `json:"name"`
-	Target string `json:"target"`
-	Digest string `json:"sha256"`
+	Tag      string   `json:"tag"`
+	Kind     string   `json:"kind"`
+	SHA      string   `json:"sha"`
+	History  []string `json:"release_commits"`
+	Required []string `json:"required_commits"`
 }
 
 func download(ctx context.Context, tag, name string, limit int64) ([]byte, error) {
@@ -81,28 +70,6 @@ func manifestFor(ctx context.Context, tag, sha string) (publicManifest, error) {
 	if m.SHA != sha || m.Tag != tag || !strings.HasPrefix(tag, m.Kind+"/") || len(m.History) == 0 || m.History[len(m.History)-1] != sha {
 		return m, errInvalidRelease
 	}
-	// Match the clients this Hub distributes, independent of order or
-	// additional platforms in newer releases.
-	var required [len(protocol.ClientTargets)]publicClient
-	for i, t := range protocol.ClientTargets {
-		name := t.Artifact
-		if strings.HasSuffix(t.Binary, ".exe") {
-			name += ".exe"
-		}
-		for _, c := range m.Clients {
-			if c.Target != t.Triple {
-				continue
-			}
-			if c.Name != name || required[i].Target != "" {
-				return m, errInvalidRelease
-			}
-			required[i] = c
-		}
-		if required[i].Target == "" {
-			return m, errInvalidRelease
-		}
-	}
-	m.Clients = required[:]
 	return m, nil
 }
 
@@ -113,40 +80,7 @@ func checkFailure(err error) string {
 	return "offline"
 }
 
-func publicClients(ctx context.Context, data, tag, sha string) error {
-	m, err := manifestFor(ctx, tag, sha)
-	if err != nil {
-		return err
-	}
-	version, err := clientrelease.Version(sha)
-	if err != nil {
-		return err
-	}
-	var binaries [len(protocol.ClientTargets)][]byte
-	changed := false
-	for i, t := range protocol.ClientTargets {
-		name := m.Clients[i].Name
-		digest := m.Clients[i].Digest
-		binary, err := clientrelease.Load(data, version, t)
-		if err != nil || protocol.ClientDigest(binary) != digest {
-			changed = true
-			binary, err = download(ctx, tag, name, 256<<20)
-			if err != nil {
-				return err
-			}
-			if protocol.ClientDigest(binary) != digest {
-				return errInvalidRelease
-			}
-		}
-		binaries[i] = binary
-	}
-	if !changed {
-		return nil
-	}
-	return clientrelease.Publish(data, version, binaries)
-}
-
-func (h *hubUpdater) localHistory(ctx context.Context, head, running string, stage *string) (branvil.HubReleaseList, error) {
+func (h *hubUpdater) localHistory(ctx context.Context, head string, stage *string) (branvil.HubReleaseList, error) {
 	var history branvil.HubReleaseList
 	if _, err := h.git(ctx, "fetch", "origin", "main"); err != nil {
 		return history, err
@@ -155,8 +89,6 @@ func (h *hubUpdater) localHistory(ctx context.Context, head, running string, sta
 	if err := h.cli(ctx, &history, "server", "hub-releases", "--checkout", h.checkout, "--since", head); err != nil {
 		return history, err
 	}
-	var prepared any
-	_ = h.cli(ctx, &prepared, "server", "hub-clients", "--checkout", h.checkout, "--sha", running)
 	return history, nil
 }
 
@@ -176,30 +108,16 @@ func (h *hubUpdater) publicHistory(ctx context.Context, running string, p base.H
 		return history, err
 	}
 	tags := map[string]string{}
-	var installed string
 	for line := range strings.Lines(refs) {
 		sha, ref, _ := strings.Cut(strings.TrimSpace(line), "\trefs/tags/")
 		if !publicTag.MatchString(ref) || !validCommit(sha) {
 			continue
-		}
-		if sha == running {
-			installed = ref
 		}
 		if p.Channel == "stable" && !strings.HasPrefix(ref, "stable/") {
 			continue
 		}
 		if tags[sha] == "" || strings.HasPrefix(ref, "stable/") {
 			tags[sha] = ref
-		}
-	}
-	if installed != "" && !p.Paused {
-		if root := h.settings[base.HomeEnv]; root != nil {
-			version, _ := clientrelease.Version(running)
-			if !clientrelease.Ready(filepath.Join(*root, "data"), version) {
-				if err := publicClients(ctx, filepath.Join(*root, "data"), installed, running); err != nil {
-					return history, err
-				}
-			}
 		}
 	}
 	if len(tags) == 0 {

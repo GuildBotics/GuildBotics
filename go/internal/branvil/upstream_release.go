@@ -228,82 +228,51 @@ func (g *githubHost) publishPreview(ctx context.Context, who upstreamUser, repo,
 	return err
 }
 
-// Check GitHub's digests before enqueueing. On publication also hash the
-// downloaded bytes before creating any remote ref.
-func (g *githubHost) previewFiles(ctx context.Context, who upstreamUser, repo string, manifest *previewManifest, download bool) ([]previewAsset, error) {
+// previewPublished requires the published preview of manifest to hold it, and
+// nothing else.
+func (g *githubHost) previewPublished(ctx context.Context, who upstreamUser, repo string, manifest previewManifest) error {
 	if err := g.previewTag(ctx, who, repo, manifest.Tag, manifest.SHA, false); err != nil {
-		return nil, err
+		return err
 	}
 	root := "/repos/" + repo + "/releases/"
 	var release githubRelease
 	if err := g.send(ctx, http.MethodGet, who, root+"tags/"+githubEscape(manifest.Tag, false), nil, &release); err != nil {
-		return nil, err
+		return err
 	}
-	if release.Draft || !release.Prerelease || release.Tag != manifest.Tag || len(release.Assets) != len(protocol.ClientTargets)+1 {
-		return nil, errPreviewConflict
+	if release.Draft || !release.Prerelease || release.Tag != manifest.Tag || len(release.Assets) != 1 {
+		return errPreviewConflict
 	}
-	items := map[string]githubReleaseAsset{}
-	for _, item := range release.Assets {
-		if item.ID <= 0 || item.State != "uploaded" || items[item.Name].ID != 0 {
-			return nil, errPreviewConflict
-		}
-		items[item.Name] = item
+	item := release.Assets[0]
+	if item.ID <= 0 || item.State != "uploaded" || item.Name != "manifest.json" {
+		return errPreviewConflict
 	}
-	readAsset := func(item githubReleaseAsset, limit int64) ([]byte, error) {
-		if item.ID == 0 {
-			return nil, errPreviewConflict
-		}
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, g.api+root+fmt.Sprintf("assets/%d", item.ID), nil)
-		if err != nil {
-			return nil, err
-		}
-		req.Header.Set("Authorization", "Bearer "+who.token)
-		req.Header.Set("Accept", "application/octet-stream")
-		client := *g.http
-		client.Timeout = 2*time.Minute + time.Duration(limit/(128<<10))*time.Second
-		resp, err := client.Do(req)
-		if err != nil {
-			return nil, &githubError{0, "GitHub download interrupted"}
-		}
-		defer resp.Body.Close()
-		if resp.StatusCode != http.StatusOK {
-			return nil, githubFailure(resp, who.token)
-		}
-		raw, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
-		if err != nil {
-			return nil, &githubError{0, "GitHub download interrupted"}
-		}
-		if len(raw) == 0 || int64(len(raw)) > limit || item.Digest != "sha256:"+protocol.ClientDigest(raw) {
-			return nil, errPreviewConflict
-		}
-		return raw, nil
-	}
-	raw, err := readAsset(items["manifest.json"], 8<<20)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, g.api+root+fmt.Sprintf("assets/%d", item.ID), nil)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	var source previewManifest
-	if json.Unmarshal(raw, &source) != nil || len(source.Clients) != len(protocol.ClientTargets) {
-		return nil, errInvalidManifest
+	req.Header.Set("Authorization", "Bearer "+who.token)
+	req.Header.Set("Accept", "application/octet-stream")
+	client := *g.http
+	client.Timeout = 2 * time.Minute
+	resp, err := client.Do(req)
+	if err != nil {
+		return &githubError{0, "GitHub download interrupted"}
 	}
-	manifest.Clients = source.Clients
-	if !reflect.DeepEqual(*manifest, source) {
-		return nil, errInvalidManifest
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return githubFailure(resp, who.token)
 	}
-	var assets []previewAsset
-	for i, target := range protocol.ClientTargets {
-		client := source.Clients[i]
-		item := items[client.Name]
-		if client.Target != target.Triple || client.Name != clientAssetName(target.Artifact, target.Binary) || len(client.SHA256) != 64 || item.Digest != "sha256:"+client.SHA256 {
-			return nil, errPreviewConflict
-		}
-		if download {
-			data, err := readAsset(item, 128<<20)
-			if err != nil {
-				return nil, err
-			}
-			assets = append(assets, previewAsset{client.Name, data})
-		}
+	const limit = 8 << 20
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	if err != nil {
+		return &githubError{0, "GitHub download interrupted"}
 	}
-	return assets, nil
+	if len(raw) == 0 || len(raw) > limit || item.Digest != "sha256:"+protocol.ClientDigest(raw) {
+		return errPreviewConflict
+	}
+	var published previewManifest
+	if json.Unmarshal(raw, &published) != nil || !reflect.DeepEqual(manifest, published) {
+		return errInvalidManifest
+	}
+	return nil
 }

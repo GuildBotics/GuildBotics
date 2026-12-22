@@ -238,6 +238,7 @@ func ServerOptions(language string) (server.Options, error) {
 		Backup: func(ctx context.Context, to string, light bool) error {
 			return (cliEntry{language: language}).backup(ctx, data, to, light, !light)
 		},
+		BuildClient:      func(ctx context.Context, system string) error { return runHubClients(ctx, program, system) },
 		ChatAttemptLimit: chatAttemptLimit,
 		Data:             data, IdentityRoot: identity, Port: port, Language: language,
 		Keychain:      hubKey(filepath.Dir(data), language),

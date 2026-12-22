@@ -22,10 +22,16 @@ export type HubUpdate =
       confirmed: boolean;
     }
   | { kind: "failed"; sha: string; stage: string; reason?: string };
+/** The client the Hub builds for another machine's system. */
+export interface HubClient {
+  system: "windows" | "linux" | "macos";
+  state: "none" | "building" | "failed" | "ready";
+  reason?: string;
+}
 type Preferences = { channel: string; paused: boolean; until: string };
 export interface HubStatus {
   preferences?: Preferences;
-  clients_ready?: boolean;
+  clients?: HubClient[];
   check?: {
     state: "available" | "invalid" | "offline" | "empty" | "current";
     sha: string;
@@ -213,16 +219,6 @@ function LocalStepLink({
       #{ticketKey} {ticket.data?.title ?? fallback}
     </Anchor>
   );
-}
-
-export function JoinAvailability() {
-  const { data } = useHubStatus();
-  const { t } = useTranslation();
-  return data?.clients_ready === false ? (
-    <Notice>
-      {t(data.preferences?.channel && !data.preferences.paused ? "hub.joinWait" : "hub.joinSetup")}
-    </Notice>
-  ) : null;
 }
 
 export function HubUpdates() {

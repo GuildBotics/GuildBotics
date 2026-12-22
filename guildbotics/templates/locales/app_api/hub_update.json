@@ -20,9 +20,7 @@
     "hub.waiting": "Waiting for manual work",
     "hub.checked": "Last checked {{date}}",
     "hub.pending": "Waiting for the first check",
-    "hub.guide": "View instructions",
-    "hub.joinWait": "The Hub is preparing the clients for this version. Wait for the next check and try again.",
-    "hub.joinSetup": "Clients for this build are missing. Ask the owner to set up Hub updates before joining."
+    "hub.guide": "View instructions"
   },
   "ja": {
     "hub.checkFailed": "Hub の更新情報を確認できませんでした",
@@ -45,8 +43,6 @@
     "hub.waiting": "手作業を待っています",
     "hub.checked": "最後の確認 {{date}}",
     "hub.pending": "初回の確認を待っています",
-    "hub.guide": "手順を見る",
-    "hub.joinWait": "この版のクライアントを準備しています。次の更新確認を待ってから、もう一度お試しください。",
-    "hub.joinSetup": "この版のクライアントがありません。参加する前にオーナーに Hub の更新設定を依頼してください。"
+    "hub.guide": "手順を見る"
   }
 }

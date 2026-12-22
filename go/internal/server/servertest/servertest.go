@@ -85,6 +85,7 @@ type Options struct {
 	Backup func(context.Context, string, bool) error
 	// NoWorkspace selects no workspace.
 	NoWorkspace bool
+	BuildClient func(ctx context.Context, system string) error
 	// HubExecutable identifies the fixture's running build.
 	HubExecutable string
 	// UI is the build of the screens, "" for none.
@@ -178,7 +179,7 @@ func New(t *testing.T, opts Options) *Fixture {
 		}
 	}
 	f.API = api.New(api.Options{
-		Backup:     opts.Backup,
+		Backup: opts.Backup, BuildClient: opts.BuildClient,
 		MemberRuns: f.MemberRuns,
 		Auth:       f.Auth, Data: data, IdentityRoot: filepath.Join(root, "identity"), MachineName: MachineName, UI: opts.UI,
 		InstanceID: "instance", HubExecutable: opts.HubExecutable, Keychain: f.Keys, Workspace: workspace,
