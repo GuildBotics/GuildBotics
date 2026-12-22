@@ -302,6 +302,12 @@ func page(channel string, payload map[string]any) (ChatEventPage, error) {
 			return ChatEventPage{}, err
 		}
 		if ok {
+			if ts := text(raw, "latest_reply"); ts != "" {
+				event.LatestReply, err = slackTime(ts)
+				if err != nil {
+					return ChatEventPage{}, err
+				}
+			}
 			events = append(events, event)
 		}
 	}

@@ -65,3 +65,60 @@ func TestBackfillUsesTimeWindowsAndDisablesMissingThread(t *testing.T) {
 		t.Fatalf("missing thread %v: %v", state, err)
 	}
 }
+
+func TestBackfillUntrackedReplies(t *testing.T) {
+	for _, reset := range []bool{false, true} {
+		t.Run(fmt.Sprintf("reset=%t", reset), func(t *testing.T) {
+			room := newRoom(t)
+			_, chat := room.member("alice")
+			root := line("root", "root", "report", 1)
+			root["author"] = "alice"
+			room.say(root, line("old", "root", "@alice old", 9), line("new", "root", "@alice new", 11))
+			if reset {
+				if _, err := room.store.ResetReceive("local", []string{"alice"}, "2026-11-05T00:00:10Z"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			r := receiver{store: room.store, chat: chat, service: "local", person: "alice"}
+			now := time.Date(2026, 11, 5, 1, 0, 10, 0, time.UTC)
+			if reset {
+				now = now.Add(-time.Minute)
+			}
+			if err := r.backfill(t.Context(), subscription{ID: "C1"}, now); err != nil {
+				t.Fatal(err)
+			}
+			check := func() {
+				_, rows := room.queue("alice")
+				if len(rows) != 1 || recordText(rows[0], "message_id") != "new" {
+					t.Fatalf("queued %v", rows)
+				}
+			}
+			check()
+			room.receive("alice", "", "root", "new")
+			check()
+		})
+	}
+}
+
+func TestBackfillRetriesUntrackedReplyAfterThreadReadFails(t *testing.T) {
+	room := newRoom(t)
+	_, chat := room.member("alice")
+	r := receiver{store: room.store, chat: chat, service: "local", person: "alice"}
+	now := time.Date(2026, 11, 5, 1, 0, 5, 0, time.UTC)
+	r.startedAt = now
+	read := func(at time.Time) error { return r.backfill(t.Context(), subscription{ID: "C1"}, at) }
+	room.say(line("root", "root", "report", 1))
+	room.add(line("reply", "root", "@alice check", 10), line("later", "later", "later", 50))
+	chat.Fail("thread", "root", os.ErrPermission)
+	if err := read(now); err != os.ErrPermission {
+		t.Fatalf("thread read: %v", err)
+	}
+	chat.Fail("thread", "root", nil)
+	if err := read(now.Add(10 * time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	_, rows := room.queue("alice")
+	if !slices.ContainsFunc(rows, func(row map[string]any) bool { return recordText(row, "message_id") == "reply" }) {
+		t.Fatalf("retry queued %v", rows)
+	}
+}

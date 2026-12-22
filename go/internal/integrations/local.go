@@ -266,12 +266,22 @@ func (l *localChat) ParseMessageURL(link string) (ChatMessageRef, error) {
 func (l *localChat) MentionedUserIDs(text string) []string { return localMentions(text) }
 
 func (l *localChat) ListChannelEvents(_ context.Context, c string, query ChannelEventsQuery) (ChatEventPage, error) {
+	latest := map[string]time.Time{}
 	events, err := l.events(c, func(e ChatEvent) bool {
-		return !e.IsThreadReply && (query.Since.IsZero() || !e.OccurredAt.Before(query.Since)) &&
+		if e.IsThreadReply {
+			if e.OccurredAt.After(latest[e.ThreadID]) {
+				latest[e.ThreadID] = e.OccurredAt
+			}
+			return false
+		}
+		return (query.Since.IsZero() || !e.OccurredAt.Before(query.Since)) &&
 			(query.Until.IsZero() || !e.OccurredAt.After(query.Until))
 	})
 	if err != nil {
 		return ChatEventPage{}, err
+	}
+	for i, e := range events {
+		events[i].LatestReply = latest[e.ThreadID]
 	}
 	return localPage(events, query.Cursor, query.Limit)
 }
