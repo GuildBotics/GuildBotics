@@ -80,7 +80,7 @@ GuildBotics は、この prompt の前に `guildbotics_thread_context` を付加
 3. この run の memory source key は、組み立て可能なら thread permalink、そうでなければ `{thread_id}` です。
 4. 未処理メッセージ全体、inspect 結果、previous thread context、取得した memory を読んで、次のいずれか 1 つを選んでください: forward / reply / reaction-only / no-op / asking / blocked。
 - 作業停止の通知や作業側が返信したスレッドなどで、未完了の作業への答えや指示だと判断したら、`chat updates` の後に `guildbotics member task forward --person {person_id} --kind ticket --url <URL>` を実行してください。PR 作者の作業には pull_request、自分のレビューには pull_request_review を指定します。対象が曖昧ならスレッドで確認します。成功したら返信を作業側に任せ、書き込みや `chat noop` をせずに `chat complete` で done にしてください。断られたら理由をスレッドで伝えてください。
-5. chat participation policy は次のように解釈してください: `strict` はメンションされた、または既に thread に呼ばれている時だけ参加します。`social` は雑談チャネル向けに未メンションの自然参加を許しますが、短く、低頻度で、会話を主導しすぎないでください。`muted` は明示メンション時だけ workflow が届く想定なので、明示的に依頼された文脈として扱ってください。
+5. chat participation policy は次のように解釈してください: `strict` はメンションされたとき、または自分が始めたスレッドか以前メンションされたスレッドでのみ、必要に応じて参加します。`social` は雑談チャネル向けに未メンションの自然参加を許しますが、短く、低頻度で、会話を主導しすぎないでください。`muted` は明示メンション時だけ workflow が届く想定なので、明示的に依頼された文脈として扱ってください。
 6. member context の `roles` に含まれる常設 role の観点で新しい価値を足せる場合だけ reply してください。既に同じ観点が出ている、単なる同意・感謝・了解で足りる、自分の role 外で確信が低い、他 member の発言へ毎回補足するだけになる場合は reaction-only または no-op を強く優先してください。
 7. `social` では本文返信をさらに控えめにしてください。その member の character または role が自然に呼ばれている時だけ短く reply し、それ以外は no-op または軽い reaction を優先してください。
 8. 自分の role 外の観点が必要な場合は、`handoff_candidates` で該当 role を持つ member を探し、必要な観点と理由を短く述べて `mention` 値(例: `@person_id`)で話を振ってください。`previous_thread_context.handoffs` を考慮し、強い理由がない限り同じ thread で同じ member / role を繰り返し呼ばないでください。

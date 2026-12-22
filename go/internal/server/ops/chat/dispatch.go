@@ -234,6 +234,7 @@ func (d Dispatcher) prepare(ctx context.Context, channel, thread string, first m
 		return nil, err
 	}
 	mentioned := false
+	startedThread := false
 	for _, row := range cached {
 		mentions, _ := row["mentions"].([]any)
 		mentioned = mentioned || slices.Contains(mentions, any(self.UserID))
@@ -260,6 +261,9 @@ func (d Dispatcher) prepare(ctx context.Context, channel, thread string, first m
 			}
 			fetched = append(fetched, row)
 			mentioned = mentioned || slices.Contains(event.Mentions, self.UserID)
+			if !event.IsThreadReply && event.AuthorID == self.UserID {
+				startedThread = true
+			}
 			if position(row) >= position(first) && event.Status == nil {
 				byID[event.EventID] = row
 			} else {
@@ -297,7 +301,7 @@ func (d Dispatcher) prepare(ctx context.Context, channel, thread string, first m
 		target = recordText(row, "message_id")
 		mentions, _ := row["mentions"].([]any)
 		addressed := slices.Contains(mentions, any(self.UserID))
-		respond = respond || addressed || policy != "muted" && len(mentions) == 0 && (policy == "social" || mentioned)
+		respond = respond || addressed || policy != "muted" && len(mentions) == 0 && (policy == "social" || mentioned || startedThread)
 	}
 	if !respond {
 		return nil, d.Store.settle(d.Service, d.Person, channel, ids, nil)
