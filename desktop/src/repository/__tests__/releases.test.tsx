@@ -657,3 +657,116 @@ it("shows preview progress and retries only failed publications", async () => {
   await waitFor(() => expect(screen.queryByText(/GitHub publication stopped/)).toBeNull());
   expect(fake.calls("POST", path)[0].body).toEqual({ retry: "preview/4" });
 });
+
+const promotionView = () => {
+  const preview = {
+    ...releases().releases[0],
+    name: "preview/1",
+    publication: {
+      status: "published" as const,
+      stage: "publish" as const,
+      url: "https://github.com/example/demo/releases",
+    },
+    promotable: true,
+  };
+  return releases({
+    publish_previews: true,
+    tag_prefix: "preview/",
+    releases: [
+      { ...preview, name: "preview/3", sha: NEWEST, running: true },
+      { ...preview, name: "preview/2", sha: POINT },
+      { ...preview, name: "stable/1", promotable: false },
+      { ...preview, promotable: false },
+      { ...preview, name: "preview/0", sha: OLDEST_POINT, promotable: false },
+    ],
+  });
+};
+it("groups the two editions and opens the required preview before publishing", async () => {
+  const path = "/api/v1/repos/acme/demo/releases";
+  const user = userEvent.setup();
+  const view = promotionView();
+  const plan = {
+    name: "stable/2",
+    previous: "stable/1",
+    changes: ["Add export", "Fix import"],
+    manual: [
+      {
+        manual_update_version: 23,
+        instructions: "https://github.com/example/demo/blob/main/23.md",
+      },
+    ],
+  };
+  let reply = json(200, { promotion: { ...plan, reason: "required", required: "preview/2" } });
+  const fake = fakeApi({
+    ...shell,
+    [`GET ${path}`]: json(200, view),
+    [`POST ${path}`]: () => reply,
+  });
+  renderApp("/workspaces/acme/repos/demo/releases");
+  const buttons = await screen.findAllByRole("button", { name: "Promote to stable" });
+  expect(buttons).toHaveLength(2);
+  expect(buttons[0].closest('[role="row"]')).toHaveTextContent("Running");
+  const row = screen
+    .getAllByText("stable/1")
+    .find((el) => el.closest("#release-history"))!
+    .closest('[role="row"]');
+  expect(row).toHaveTextContent("preview/1");
+  expect(row).toHaveTextContent("Stable");
+  expect(row).toHaveTextContent("Preview");
+  await user.click(buttons[0]);
+  const dialog = within(await screen.findByRole("dialog"));
+  expect(await dialog.findByText("Promote preview/2 first.")).toBeVisible();
+  expect(dialog.getByRole("button", { name: "Publish stable release" })).toBeDisabled();
+  expect(dialog.getByText("Running")).toBeVisible();
+  reply = json(200, { promotion: plan });
+  await user.click(dialog.getByRole("button", { name: "preview/2" }));
+  expect(await screen.findByText("Changes since stable/1 (2)")).toBeVisible();
+  expect(screen.getByText("Add export")).toBeVisible();
+  expect(screen.getByRole("link", { name: "Step 23" })).toHaveAttribute(
+    "href",
+    plan.manual[0].instructions,
+  );
+  reply = json(200, view);
+  await user.click(screen.getByRole("button", { name: "Publish stable release" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(fake.calls("POST", path).map((c) => c.body)).toEqual([
+    { promote: "preview/3" },
+    { promote: "preview/2" },
+    { promote: "preview/2", confirm: "stable/2" },
+  ]);
+});
+it("hides promotion from agents", async () => {
+  fakeApi({
+    ...shell,
+    "GET /api/v1/session": json(200, { ...SESSION, me: { ...SESSION.me, kind: "agent" } }),
+    "GET /api/v1/repos/acme/demo/releases": json(200, promotionView()),
+  });
+  renderApp("/workspaces/acme/repos/demo/releases");
+  expect(await screen.findByText("Running")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Promote to stable" })).toBeNull();
+});
+
+it.each([
+  ["files", "GitHub assets"],
+  ["conversion", "upgrade path"],
+  ["manifest", "update instructions"],
+])("prevents the first publication when validation fails for %s", async (reason, warning) => {
+  const user = userEvent.setup();
+  const path = "/api/v1/repos/acme/demo/releases";
+  const view = promotionView();
+  const fake = fakeApi({
+    ...shell,
+    [`GET ${path}`]: json(200, { ...view, releases: view.releases.slice(0, 1) }),
+    [`POST ${path}`]: json(200, {
+      promotion: { name: "stable/1", previous: "", changes: [], manual: [], reason },
+    }),
+  });
+  renderApp("/workspaces/acme/repos/demo/releases");
+  await user.click(await screen.findByRole("button", { name: "Promote to stable" }));
+  const modal = within(await screen.findByRole("dialog"));
+  expect(await modal.findByText("First stable release")).toBeVisible();
+  expect(modal.getByText("None")).toBeVisible();
+  expect(modal.getByText(new RegExp(warning))).toBeVisible();
+  expect(modal.getByRole("button", { name: "Publish stable release" })).toBeDisabled();
+  expect(fake.calls("POST", path)).toHaveLength(1);
+});

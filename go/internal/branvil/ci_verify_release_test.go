@@ -67,9 +67,11 @@ func TestOnlyTheOwnerReleasesAndReleaseTagsAreNeverPushed(t *testing.T) {
 	}
 	owner := w.FixtureToken("alice", "push")
 	for _, user := range [][2]string{{"alice", owner}, {"rowan", w.FixtureToken("rowan", "push")}} {
-		out, err := bt.GitHTTP(t, w.Work, user[0], user[1], "push", "-q", remote, "HEAD:refs/tags/release/by-hand")
-		if err == nil || !strings.Contains(out, "is a release tag") {
-			t.Fatalf("%s pushed a reserved tag: %s (%v)", user[0], out, err)
+		for _, prefix := range []string{"release/", "stable/"} {
+			out, err := bt.GitHTTP(t, w.Work, user[0], user[1], "push", "-q", remote, "HEAD:refs/tags/"+prefix+"by-hand")
+			if err == nil || !strings.Contains(out, "is a release tag") {
+				t.Fatalf("%s pushed a reserved tag: %s (%v)", user[0], out, err)
+			}
 		}
 	}
 	if out, err := bt.GitHTTP(t, w.Work, "rowan", w.FixtureToken("rowan", "push"), "push", "-q", remote, "HEAD:refs/tags/v1"); err != nil {

@@ -98,6 +98,7 @@ export function errorText(error: unknown, t: Translate): string {
       return t(`ci.error.${code}`);
     }
     if (
+      code === "promotion_blocked" ||
       code === "release_point_first" ||
       code === "release_not_newer" ||
       code === "release_not_verified" ||

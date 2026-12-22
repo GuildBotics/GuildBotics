@@ -13,6 +13,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -51,7 +52,7 @@ func testPreviewPublication(t *testing.T, mode string) {
 	must[RepoView](t)(a.updateRepo(ctx, owner, repo.Path, RepoPatch{Revision: repo.Revision, PublishPreviews: ptr(true), PreviewApp: app}))
 	repo = must[*Repo](t)(a.visible(owner, repo.Path))
 	at := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
-	const tag = "preview/2026-12-22-1"
+	tag := "preview/2026-12-22-1"
 	if mode == "manual" {
 		must[*releaseView](t)(a.releases(ctx, owner, repo.Path, nil, &releaseInput{SHA: sha, Name: ptr("2026-12-22-1")}))
 	} else {
@@ -78,7 +79,11 @@ func testPreviewPublication(t *testing.T, mode string) {
 		}
 		json.NewEncoder(w).Encode(installationToken{Token: "fixture", Expires: time.Now().Add(time.Hour)})
 	})
-	mux.HandleFunc("GET /repos/org/project/git/ref/tags/"+tag, func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /repos/org/project/git/ref/tags/{tag...}", func(w http.ResponseWriter, r *http.Request) {
+		if r.PathValue("tag") != tag && strings.HasPrefix(r.PathValue("tag"), "preview/") {
+			json.NewEncoder(w).Encode(map[string]any{"object": map[string]string{"sha": sha, "type": "commit"}})
+			return
+		}
 		if ref == "" {
 			w.WriteHeader(404)
 			return
@@ -113,7 +118,7 @@ func testPreviewPublication(t *testing.T, mode string) {
 		drafts++
 		var item githubRelease
 		json.NewDecoder(r.Body).Decode(&item)
-		if !item.Draft || !item.Prerelease || item.Tag != tag {
+		if !item.Draft || item.Prerelease != strings.HasPrefix(tag, "preview/") || item.Tag != tag {
 			t.Error(item)
 		}
 		item.ID = 7
@@ -130,8 +135,8 @@ func testPreviewPublication(t *testing.T, mode string) {
 		uploads++
 		data, _ := io.ReadAll(r.Body)
 		remote[r.URL.Query().Get("name")] = data
-		rows[0].Assets = append(rows[0].Assets, githubReleaseAsset{Name: r.URL.Query().Get("name"), Digest: "sha256:" + protocol.ClientDigest(data), State: "uploaded"})
-		if uploads == 1 && mode == "manual" {
+		rows[0].Assets = append(rows[0].Assets, githubReleaseAsset{ID: int64(uploads), Name: r.URL.Query().Get("name"), Digest: "sha256:" + protocol.ClientDigest(data), State: "uploaded"})
+		if uploads%4 == 1 && mode == "manual" {
 			w.WriteHeader(503)
 			return
 		}
@@ -143,10 +148,16 @@ func testPreviewPublication(t *testing.T, mode string) {
 		if len(rows[0].Assets) != 4 {
 			t.Error("incomplete release")
 		}
-		var change map[string]bool
+		var change struct {
+			Draft, Prerelease bool
+			Latest            string `json:"make_latest"`
+		}
 		json.NewDecoder(r.Body).Decode(&change)
-		rows[0].Draft = change["draft"]
-		rows[0].Prerelease = change["prerelease"]
+		rows[0].Draft = change.Draft
+		rows[0].Prerelease = change.Prerelease
+		if strings.HasPrefix(tag, "stable/") && (change.Prerelease || change.Latest != "true") {
+			t.Error("expected latest release")
+		}
 		json.NewEncoder(w).Encode(rows[0])
 	})
 	g := newGitHub(GitHubConfig{APIURL: "http://github.test"})
@@ -216,6 +227,7 @@ func testPreviewPublication(t *testing.T, mode string) {
 		t.Fatal("different tag accepted")
 	}
 	ref = sha
+	digest := rows[0].Assets[0].Digest
 	rows[0].Assets[0].Digest = "sha256:other"
 	if !errors.Is(run(), errPreviewConflict) {
 		t.Fatal("different asset accepted")
@@ -224,6 +236,67 @@ func testPreviewPublication(t *testing.T, mode string) {
 		t.Fatal(tags, drafts, uploads, publishes)
 	}
 
+	if mode == "manual" {
+		source := rows[0]
+		files := remote
+		mux.HandleFunc("GET /repos/org/project/releases/tags/{tag...}", func(w http.ResponseWriter, r *http.Request) {
+			if r.PathValue("tag") != source.Tag {
+				t.Error(r.URL.Path)
+			}
+			json.NewEncoder(w).Encode(source)
+		})
+		mux.HandleFunc("GET /repos/org/project/releases/assets/{id}", func(w http.ResponseWriter, r *http.Request) {
+			id, _ := strconv.Atoi(r.PathValue("id"))
+			w.Write(files[source.Assets[id-1].Name])
+		})
+		input := &releaseInput{Promote: tag}
+		if _, err := a.releases(ctx, &caller{member: &Member{}}, repo.Path, nil, input); err == nil {
+			t.Fatal("non-owner accepted")
+		}
+		check := func() *promotion {
+			return must[*releaseView](t)(a.releases(ctx, owner, repo.Path, nil, input)).Promotion
+		}
+		plan := check()
+		if plan.Reason != "files" {
+			t.Fatalf("bad digest: %+v", plan)
+		}
+		input.Confirm = plan.Name
+		if _, err := a.releases(ctx, owner, repo.Path, nil, input); err == nil {
+			t.Fatal("invalid files accepted")
+		}
+		input.Confirm = ""
+		source.Assets[0].Digest = digest
+		plan = check()
+		if plan.Reason != "" || len(plan.Manual) != 1 {
+			t.Fatalf("plan: %+v", plan)
+		}
+		input.Confirm = plan.Name
+		must[*releaseView](t)(a.releases(ctx, owner, repo.Path, nil, input))
+		if _, err := a.releases(ctx, owner, repo.Path, nil, input); err == nil {
+			t.Fatal("duplicate accepted")
+		}
+		tag, ref, rows, remote = plan.Name, "", nil, map[string][]byte{}
+		for i, status := range []string{"waiting", "published", "published"} {
+			if err := a.advancePreview(ctx, repo.ID, at.Add(time.Duration(i)*2*time.Minute), a.previewHistory); err != nil {
+				t.Fatal(err)
+			}
+			view := must[*releaseView](t)(a.releases(ctx, owner, repo.Path, nil, nil))
+			if len(view.Releases) != 2 || view.Releases[0].Publication.Status != status {
+				t.Fatalf("step %d: %+v", i, view.Releases[0].Publication)
+			}
+		}
+		if tags != 2 || drafts != 2 || uploads != 8 || publishes != 2 || ref != sha || rows[0].Prerelease || !source.Prerelease {
+			t.Fatal(tags, drafts, uploads, publishes)
+		}
+		if err := json.Unmarshal(remote["manifest.json"], &manifest); err != nil || manifest.Kind != "stable" || manifest.Tag != tag || manifest.SHA != sha {
+			t.Fatal(manifest)
+		}
+		for _, client := range manifest.Clients {
+			if !bytes.Equal(remote[client.Name], files[client.Name]) {
+				t.Fatal(client.Name)
+			}
+		}
+	}
 	credential := repo.PreviewCredential
 	vault := a.secrets.Vault
 	if mode == "scheduled" {

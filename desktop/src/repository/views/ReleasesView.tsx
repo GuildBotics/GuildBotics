@@ -14,7 +14,13 @@ import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tansta
 import { ExternalLink, Info, Tag } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import * as api from "../api/endpoints";
-import type { Publication, ReleasePoint, Releases, VerificationCommit } from "../api/types";
+import type {
+  Release,
+  Publication,
+  ReleasePoint,
+  Releases,
+  VerificationCommit,
+} from "../api/types";
 import {
   ErrorMessage,
   Loading,
@@ -268,6 +274,7 @@ function ReleaseRow({
   authorMember,
   at,
   tags,
+  labels,
   candidate,
   github,
 }: {
@@ -278,6 +285,7 @@ function ReleaseRow({
   authorMember?: string | null;
   at: string;
   tags: string[];
+  labels?: ReactNode;
   github?: ReactNode;
   candidate?: { status: ReactNode; action: ReactNode };
 }) {
@@ -294,9 +302,7 @@ function ReleaseRow({
           {candidate.status}
         </Group>
       )}
-      <div role="cell">
-        <ReleaseTags names={tags} />
-      </div>
+      <div role="cell">{labels ?? <ReleaseTags names={tags} />}</div>
       <Group gap={6} wrap="nowrap" role="cell">
         {author && <CommitAuthor author={author} author_member={authorMember} iconOnly />}
       </Group>
@@ -483,6 +489,18 @@ function PreviewStatus({ repo, tag, value }: { repo: string; tag: string; value?
 }
 function HistoryCard({ repo, data }: { repo: string; data: Releases }) {
   const t = useT();
+  const owner = useSession().data?.me.kind === "owner";
+  const [target, select] = useState<Release | null>(null);
+  const stable = new Map(
+    data.releases
+      .filter((r) => data.publish_previews && r.publication && r.name.startsWith("stable/"))
+      .map((r) => [r.sha, r]),
+  );
+  const paired = new Set(
+    data.releases
+      .filter((r) => r.name.startsWith("preview/") && stable.has(r.sha))
+      .map((r) => r.sha),
+  );
   return (
     <Card id="release-history" p="lg" component="section" aria-label={t("release.history")}>
       <Stack gap="sm">
@@ -491,24 +509,78 @@ function HistoryCard({ repo, data }: { repo: string; data: Releases }) {
           {data.releases.length === 0 && (
             <ListMessage columns={data.publish_previews ? 6 : 5}>{t("release.none")}</ListMessage>
           )}
-          {data.releases.map((release) => (
-            <ReleaseRow
-              key={release.name}
-              repo={repo}
-              sha={release.sha}
-              title={release.title}
-              author={release.author}
-              authorMember={release.author_member}
-              at={release.authored_at}
-              tags={[release.name]}
-              github={
-                data.publish_previews && (
-                  <PreviewStatus repo={repo} tag={release.name} value={release.publication} />
-                )
-              }
-            />
-          ))}
+          {data.releases.map((release) => {
+            if (paired.has(release.sha) && release === stable.get(release.sha)) return null;
+            const pair = release.name.startsWith("preview/") ? stable.get(release.sha) : undefined;
+            const editions = pair ? [pair, release] : [release];
+            return (
+              <ReleaseRow
+                key={release.name}
+                repo={repo}
+                sha={release.sha}
+                title={release.title}
+                author={release.author}
+                authorMember={release.author_member}
+                at={release.authored_at}
+                tags={[release.name]}
+                labels={
+                  data.publish_previews && release.publication ? (
+                    <Stack gap="xxs" align="flex-start">
+                      {release.running && (
+                        <StateBadge tone="success">{t("stable.running")}</StateBadge>
+                      )}
+                      {editions.map((r) => (
+                        <div key={r.name}>
+                          <Text size="xs">
+                            {t(r.name.startsWith("stable/") ? "stable.stable" : "stable.preview")}
+                          </Text>
+                          <ReleaseTags names={[r.name]} />
+                        </div>
+                      ))}
+                    </Stack>
+                  ) : undefined
+                }
+                github={
+                  data.publish_previews && (
+                    <Stack gap="xs" align="flex-start">
+                      {editions.map((r) => (
+                        <div key={r.name}>
+                          {pair && (
+                            <Text size="xs">
+                              {t(r === pair ? "stable.stable" : "stable.preview")}
+                            </Text>
+                          )}
+                          <PreviewStatus repo={repo} tag={r.name} value={r.publication} />
+                        </div>
+                      ))}
+                      {owner &&
+                        release.promotable &&
+                        release.publication?.status === "published" &&
+                        !pair && (
+                          <Button
+                            size="compact-xs"
+                            variant="default"
+                            onClick={() => select(release)}
+                          >
+                            {t("stable.promote")}
+                          </Button>
+                        )}
+                    </Stack>
+                  )
+                }
+              />
+            );
+          })}
         </ReleaseList>
+        {target && (
+          <PromotionModal
+            key={target.name}
+            repo={repo}
+            release={target}
+            releases={data.releases}
+            select={select}
+          />
+        )}
       </Stack>
     </Card>
   );
@@ -570,6 +642,110 @@ function ReleaseModal({
             onClick={() => release.mutate()}
           >
             {t("release.release")}
+          </Button>
+        </Group>
+      </Stack>
+    </Modal>
+  );
+}
+
+function PromotionModal({
+  repo,
+  release,
+  releases,
+  select,
+}: {
+  repo: string;
+  release: Release;
+  releases: Release[];
+  select: (value: Release | null) => void;
+}) {
+  const t = useT();
+  const client = useQueryClient();
+  const close = () => select(null);
+  const check = useQuery({
+    queryKey: ["promotion", repo, release.name],
+    queryFn: () => api.repos.promotion(repo, release.name),
+    retry: false,
+    gcTime: 0,
+    refetchOnWindowFocus: false,
+  });
+  const plan = check.data?.promotion;
+  const required = releases.find((r) => r.name === plan?.required && r.promotable);
+  const publish = useMutation({
+    mutationFn: (name: string) => api.repos.promote(repo, release.name, name),
+    onSuccess: (view) => {
+      client.setQueryData(keys.releases(repo), view);
+      close();
+    },
+    onError: () => void check.refetch(),
+  });
+  return (
+    <Modal opened onClose={close} title={t("stable.promote")} size="lg">
+      <Stack gap="sm">
+        <Group gap="xs">
+          <ReleaseTags names={[release.name]} />
+          <Sha repo={repo} value={release.sha} />
+          <Time value={release.authored_at} />
+          {release.running && <StateBadge tone="success">{t("stable.running")}</StateBadge>}
+        </Group>
+        {check.isPending && <Loading />}
+        {check.error && <ErrorMessage error={check.error} />}
+        {plan && (
+          <>
+            <Text size="sm" fw={600}>
+              {t("stable.stable")} · {plan.name}
+            </Text>
+            <Text size="sm" fw={600}>
+              {plan.previous
+                ? t("stable.changes", { tag: plan.previous, count: plan.changes.length })
+                : t("stable.first")}
+            </Text>
+            {plan.changes.length > 0 && (
+              <Text component="ol" size="sm" my={0}>
+                {plan.changes.map((change, i) => (
+                  <li key={i}>{change}</li>
+                ))}
+              </Text>
+            )}
+            <Text size="sm" fw={600}>
+              {t("stable.manual")}
+            </Text>
+            {plan.manual.length === 0 ? (
+              <Text size="sm">{t("stable.none")}</Text>
+            ) : (
+              plan.manual.map((step) => (
+                <a
+                  key={step.manual_update_version}
+                  href={step.instructions}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  {t("stable.step", { version: step.manual_update_version })}
+                </a>
+              ))
+            )}
+            {plan.reason && (
+              <Refusal>{t(`stable.${plan.reason}`, { tag: plan.required ?? "" })}</Refusal>
+            )}
+            {required && (
+              <Button variant="default" onClick={() => select(required)}>
+                {required.name}
+              </Button>
+            )}
+          </>
+        )}
+        {publish.error && !plan?.reason && <ErrorMessage error={publish.error} />}
+        <Group justify="flex-end" gap="xs">
+          <Button variant="default" onClick={close}>
+            {t("common.cancel")}
+          </Button>
+          <Button
+            loading={publish.isPending}
+            disabled={!plan || !!plan.reason || check.isFetching || check.isError}
+            onClick={() => plan && publish.mutate(plan.name)}
+          >
+            {t("stable.publish")}
           </Button>
         </Group>
       </Stack>

@@ -64,10 +64,7 @@ func (a *App) previewClients(repo *Repo, manifest *previewManifest) ([]previewAs
 		if err != nil {
 			return nil, errUnavailableClient
 		}
-		name := target.Artifact
-		if strings.HasSuffix(target.Binary, ".exe") {
-			name += ".exe"
-		}
+		name := clientAssetName(target.Artifact, target.Binary)
 		assets = append(assets, previewAsset{name, data})
 		manifest.Clients = append(manifest.Clients, previewClient{name, protocol.ClientDigest(data), target.Triple})
 	}
@@ -225,7 +222,26 @@ func (a *App) advancePreview(service context.Context, id string, at time.Time, b
 						return err
 					}
 					manifest.SHA, manifest.Tag, manifest.Kind = sha, tag, "preview"
-					assets, err := a.previewClients(repo, &manifest)
+					who, err := a.previewUser(service, repo)
+					if err != nil {
+						return err
+					}
+					var assets []previewAsset
+					if strings.HasPrefix(tag, "stable/") {
+						previous = m.state.Released[m.latestStable(tag)]
+						manifest.Tag = ""
+						for _, source := range tags[sha] {
+							if strings.HasPrefix(source, "preview/") {
+								manifest.Tag = source
+								break
+							}
+						}
+						assets, err = a.upstream.github.previewFiles(service, who, p.Destination, &manifest, true)
+						manifest.Tag, manifest.Kind = tag, "stable"
+						assets = append(assets, previewAsset{"manifest.json", mustJSON(manifest)})
+					} else {
+						assets, err = a.previewClients(repo, &manifest)
+					}
 					if err != nil {
 						return err
 					}
@@ -234,10 +250,6 @@ func (a *App) advancePreview(service context.Context, id string, at time.Time, b
 						return err
 					}
 					if err := stage("tag"); err != nil {
-						return err
-					}
-					who, err := a.previewUser(service, repo)
-					if err != nil {
 						return err
 					}
 					return a.upstream.github.publishPreview(service, who, p.Destination, tag, sha, notes, assets, stage)
@@ -256,4 +268,11 @@ func (a *App) advancePreview(service context.Context, id string, at time.Time, b
 		}
 		return nil
 	})
+}
+
+func clientAssetName(name, binary string) string {
+	if strings.HasSuffix(binary, ".exe") {
+		return name + ".exe"
+	}
+	return name
 }

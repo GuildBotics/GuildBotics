@@ -770,7 +770,17 @@ export interface Publication {
   next_at?: string;
   url?: string;
 }
+export interface Promotion {
+  name: string;
+  previous: string;
+  changes: string[];
+  manual: { manual_update_version: number; instructions: string }[];
+  reason?: "required" | "manifest" | "files" | "conversion" | "permission" | "network";
+  required?: string;
+}
 export interface Release {
+  running?: boolean;
+  promotable?: boolean;
   publication?: Publication;
   name: string;
   sha: string;

@@ -48,6 +48,9 @@ func TestPreviewQueuesOnlyNewVerifiedReleasesAndRetries(t *testing.T) {
 	if view.Releases[0].Name != "preview/manual" || view.Releases[0].Publication.Status != "running" {
 		t.Fatal(view.Releases)
 	}
+	if _, err := a.releases(ctx, owner, repo.Path, nil, &releaseInput{Promote: "preview/manual", Confirm: "stable/1"}); err == nil {
+		t.Fatal("promoted unpublished preview")
+	}
 	mark(scheduled)
 	at := time.Date(2026, 12, 22, 11, 59, 0, 0, time.UTC)
 	for _, when := range []time.Time{at, at.Add(time.Minute)} {
@@ -138,6 +141,41 @@ func TestPreviewManifestUsesFirstContainingRelease(t *testing.T) {
 		t.Fatalf("%+v", manifest)
 	}
 
+	// Simulate publication records at successive points in the same history.
+	m.state.Publications = map[string]*previewPublication{}
+	publish := func(tag, sha string) {
+		m.state.Released[tag] = sha
+		m.refs["refs/tags/"+tag] = sha
+		m.state.Publications[tag] = &previewPublication{Destination: repo.Upstream.Repository, Status: "published"}
+	}
+	repo.PublishPreviews = true
+	publish("preview/1", first)
+	publish("preview/2", second)
+	publish("preview/3", latest)
+	check := func() promotion {
+		plan := promotion{Previous: m.latestStable("")}
+		plan.check(ctx, a, repo, m, "preview/3", latest)
+		return plan
+	}
+	if plan := check(); plan.Required != "preview/1" {
+		t.Fatal(plan)
+	}
+	publish("stable/1", first)
+	if plan := check(); plan.Required != "preview/2" || len(plan.Manual) != 1 || plan.Manual[0].Version != 23 || len(plan.Changes) != 3 {
+		t.Fatal(plan)
+	}
+	if m.eligible(repo, "preview/1", "stable/1") {
+		t.Fatal("accepted same version")
+	}
+	plan := promotion{Previous: "stable/1"}
+	plan.check(ctx, a, repo, m, "preview/2", second)
+	if plan.Reason != "conversion" {
+		t.Fatal(plan)
+	}
+	publish("stable/2", second)
+	if plan := check(); plan.Required != "" || plan.Reason != "permission" {
+		t.Fatal(plan)
+	}
 	manifest.SHA = latest
 	notes := must[string](t)(a.previewNotes(ctx, repo, manifest, second))
 	if strings.Contains(notes, "22.md") || !strings.Contains(notes, "23.md") || !strings.Contains(notes, "latest") || strings.Contains(notes, "another required release") {

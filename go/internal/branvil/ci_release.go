@@ -443,19 +443,24 @@ func (a *App) releaseLatestAndNewer(repo *Repo) ([]string, error) {
 }
 
 type releaseInput struct {
-	Retry  string  `json:"retry,omitempty"`
-	Paused *bool   `json:"paused"`
-	SHA    string  `json:"sha,omitzero"`
-	Name   *string `json:"name"`
+	Promote string  `json:"promote,omitempty"`
+	Confirm string  `json:"confirm,omitempty"`
+	Retry   string  `json:"retry,omitempty"`
+	Paused  *bool   `json:"paused"`
+	SHA     string  `json:"sha,omitzero"`
+	Name    *string `json:"name"`
 }
 
 type releaseSummary struct {
+	Running     bool                `json:"running,omitempty"`
+	Promotable  bool                `json:"promotable,omitempty"`
 	Publication *previewPublication `json:"publication,omitempty"`
 	Name        string              `json:"name"`
 	verificationCommitInfo
 }
 
 type releaseView struct {
+	Promotion       *promotion       `json:"promotion,omitempty"`
 	PublishPreviews bool             `json:"publish_previews,omitzero"`
 	Paused          bool             `json:"paused"`
 	TagPrefix       string           `json:"tag_prefix"`
@@ -476,6 +481,12 @@ func (a *App) releases(ctx context.Context, c *caller, path string, since *strin
 	if input != nil {
 		if err := c.requireOwner(); err != nil {
 			return nil, err
+		}
+		if input.Promote != "" || input.Confirm != "" {
+			if input.Promote == "" || input.SHA != "" || input.Paused != nil || input.Name != nil || input.Retry != "" {
+				return nil, errInvalid("Specify a preview separately.")
+			}
+			return a.promote(ctx, c, path, input)
 		}
 		if input.Paused != nil || input.Retry != "" {
 			if input.SHA != "" || input.Name != nil || (input.Paused != nil && input.Retry != "") {
@@ -575,13 +586,23 @@ func (a *App) releases(ctx context.Context, c *caller, path string, since *strin
 			}
 			bySHA[info.SHA] = info
 		}
+		_, running, _ := strings.Cut(base.BuildVersion(), "+")
+		latest := m.latestStable("")
 		for _, sha := range shas {
 			info, ok := bySHA[sha]
 			if !ok {
 				return errInternal("Release commit is missing.")
 			}
 			for _, name := range tags[sha] {
-				view.Releases = append(view.Releases, releaseSummary{m.state.Publications[name], name, info})
+				if since != nil && strings.HasPrefix(name, "stable/") && len(tags[sha]) > 1 {
+					continue
+				}
+				row := releaseSummary{Publication: m.state.Publications[name], Name: name, verificationCommitInfo: info}
+				if repo.PublishPreviews {
+					row.Running = sha == running
+					row.Promotable = m.eligible(repo, name, latest)
+				}
+				view.Releases = append(view.Releases, row)
 			}
 		}
 		return nil

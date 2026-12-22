@@ -12,6 +12,7 @@ import type {
   JobSummary,
   SpaceRow,
   Releases,
+  Promotion,
   VerificationCommit,
   AccountCredential,
   Activity,
@@ -138,6 +139,12 @@ export const repos = {
       limit: 30,
     }),
   releases: (repo: string) => get<Releases>(`/repos/${enc(repo)}/releases`),
+  promotion: (repo: string, promote: string) =>
+    request<{ promotion: Promotion }>("POST", `/repos/${enc(repo)}/releases`, {
+      body: { promote },
+    }),
+  promote: (repo: string, promote: string, confirm: string) =>
+    request<Releases>("POST", `/repos/${enc(repo)}/releases`, { body: { promote, confirm } }),
   retryPreview: (repo: string, tag: string) =>
     request<Releases>("POST", `/repos/${enc(repo)}/releases`, { body: { retry: tag } }),
   setReleasePaused: (repo: string, paused: boolean) =>
