@@ -45,31 +45,40 @@ func (h *hubUpdater) inspect(ctx context.Context, sha, stage *string) error {
 	if _, err := os.Stat(operation); !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	if _, err := h.git(ctx, "fetch", "origin", "main"); err != nil {
-		return err
-	}
 	head, err := h.git(ctx, "rev-parse", "--verify", "HEAD^{commit}")
 	if err != nil {
 		return err
 	}
-	*stage = "releases"
-	var history branvil.HubReleaseList
-	if err := h.cli(ctx, &history, "server", "hub-releases", "--checkout", h.checkout, "--since", head); err != nil {
-		return err
-	}
-	h.clearBlocker(*stage)
-	*stage = "preflight"
 	source, err := h.activeSource(ctx)
 	if err != nil {
 		return err
 	}
 	running := filepath.Base(source)
+	prefs, err := base.ReadHubPreferences(h.dir)
+	if err != nil {
+		return err
+	}
+	var history branvil.HubReleaseList
+	delete(h.settings, hubTag)
+	if prefs.Channel == "" {
+		history, err = h.localHistory(ctx, head, running, stage)
+		if err != nil {
+			return err
+		}
+	}
+	*stage = "preflight"
 	if !validCommit(running) {
 		return errors.New("Invalid running build source")
 	}
-	var prepared any
-	_ = h.cli(ctx, &prepared, "server", "hub-clients", "--checkout", h.checkout, "--sha", running)
-	h.clearBlocker(*stage)
+	if prefs.Channel != "" {
+		*stage = "releases"
+		history, err = h.publicHistory(ctx, running, prefs)
+		if err != nil {
+			return err
+		}
+	}
+	h.clearBlocker("releases")
+	h.clearBlocker("preflight")
 	*stage = "checkout"
 	if !history.SinceOnMain {
 		h.blocker(ctx, head, *stage, "Checkout cannot fast-forward to the release",
@@ -127,6 +136,10 @@ func (h *hubUpdater) inspect(ctx context.Context, sha, stage *string) error {
 		return err
 	}
 	*stage = "clients"
+	if prefs.Channel != "" {
+		h.settings[hubTag] = &candidate.Name
+	}
+	var prepared any
 	if err := h.cli(ctx, &prepared, "server", "hub-clients", "--checkout", h.checkout, "--sha", *sha); err != nil {
 		return err
 	}
@@ -161,6 +174,10 @@ func (h *hubUpdater) inspect(ctx context.Context, sha, stage *string) error {
 		return errors.New("Workspace is unavailable")
 	}
 	h.clearBlocker(*stage)
+	current, err := base.ReadHubPreferences(h.dir)
+	if err != nil || current != prefs {
+		return err
+	}
 	return h.apply(ctx, *sha, workspace.Root, marker, reason, stage)
 }
 

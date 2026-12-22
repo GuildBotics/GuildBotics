@@ -29,6 +29,7 @@ const schemaSource = "go/internal/branvil/store/schema.go"
 var agentSettings = []string{"GUILDBOTICS_HOME", "GUILDBOTICS_CODE_HOST_DATA_DIR", "GUILDBOTICS_SERVER_PORT", "GUILDBOTICS_IDENTITY_ROOT"}
 
 type updateState struct {
+	Check    *base.HubCheck        `json:"check,omitzero"`
 	Attempt  string                `json:"attempt,omitzero"`
 	Result   string                `json:"result,omitzero"`
 	Status   *base.HubUpdateStatus `json:"status,omitzero"`
@@ -159,6 +160,7 @@ func (e cliEntry) hubAutoUpdate(ctx context.Context, checkout string, once bool)
 		}
 	}
 	for {
+		before, _ := base.ReadHubPreferences(dir)
 		updater.tick(ctx)
 		if once {
 			return nil
@@ -167,12 +169,21 @@ func (e cliEntry) hubAutoUpdate(ctx context.Context, checkout string, once bool)
 		if err == nil && filepath.Base(source) != filepath.Base(base.SourceRoot()) {
 			return nil
 		}
-		timer := time.NewTimer(interval)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return ctx.Err()
-		case <-timer.C:
+		// Notice owner requests promptly without polling GitHub more often.
+		deadline := time.Now().Add(interval)
+		for {
+			remaining := time.Until(deadline)
+			if remaining <= 0 {
+				break
+			}
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(min(remaining, 2*time.Second)):
+			}
+			if current, err := base.ReadHubPreferences(dir); err == nil && current != before {
+				break
+			}
 		}
 	}
 }
@@ -500,7 +511,14 @@ func (h *hubUpdater) manualUpdate(ctx context.Context, running string, installed
 			return nil, err
 		}
 		if declaration.Version > installed {
-			manual.Steps = append(manual.Steps, base.HubManualStep{Version: declaration.Version, Ticket: *declaration.Ticket})
+			step := base.HubManualStep{Version: declaration.Version, Ticket: *declaration.Ticket}
+			if h.state.Check != nil || strings.Contains(step.Ticket, "/hub-updates/") {
+				step.Document, err = h.git(ctx, "show", fmt.Sprintf("%s:hub-updates/%d.md", release.SHA, step.Version))
+				if err != nil || step.Document == "" {
+					return nil, errInvalidRelease
+				}
+			}
+			manual.Steps = append(manual.Steps, step)
 			installed = declaration.Version
 		}
 	}
@@ -558,6 +576,11 @@ func (h *hubUpdater) tick(ctx context.Context) {
 		h.deliver(ctx, key, message)
 	}
 	if err := h.inspect(ctx, &sha, &stage); err != nil {
+		// The check records connectivity separately. Keep downloaded
+		// instructions readable and confirmable during an outage.
+		if stage == "releases" && h.state.Check != nil && h.state.Status != nil && h.state.Status.Manual != nil {
+			return
+		}
 		// The running build keeps serving, so a preflight failure is
 		// reported only once it outlasts transient refusals.
 		delay := time.Duration(0)

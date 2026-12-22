@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/hex"
+	"encoding/json/v2"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"guildbotics/go/internal/base"
+	"guildbotics/go/internal/server/ops/clientrelease"
 )
 
 type hubPhase struct {
@@ -180,6 +182,24 @@ func (a *API) hubStatus(w http.ResponseWriter, _ *http.Request) {
 		}
 	}
 	result := map[string]any{"current": nil, "target": nil, "operation": operation, "update": update}
+	if a.hubUpdateDir != "" {
+		if prefs, err := base.ReadHubPreferences(a.hubUpdateDir); err == nil {
+			if build.SHA != nil && prefs.Until == *build.SHA {
+				prefs.Until = ""
+			}
+			if prefs.Paused && prefs.Until == "" {
+				result["update"] = nil
+			}
+			result["preferences"] = prefs
+			if check := hubCheck(a.hubUpdateDir); check != nil && check.Channel == prefs.Channel {
+				if build.SHA != nil && check.SHA == *build.SHA {
+					check.State = "current"
+				}
+				result["check"] = check
+			}
+			result["clients_ready"] = clientrelease.Ready(a.data, base.BuildVersion())
+		}
+	}
 	if current != nil {
 		result["current"] = current
 	}
@@ -187,4 +207,51 @@ func (a *API) hubStatus(w http.ResponseWriter, _ *http.Request) {
 		result["target"] = target
 	}
 	reply(w, 200, result)
+}
+
+func hubCheck(dir string) *base.HubCheck {
+	raw, err := os.ReadFile(filepath.Join(dir, base.HubUpdateStateFile))
+	var state struct {
+		Check *base.HubCheck `json:"check"`
+	}
+	if err != nil || json.Unmarshal(raw, &state) != nil {
+		return nil
+	}
+	return state.Check
+}
+
+func (a *API) setHubPreferences(w http.ResponseWriter, r *http.Request) {
+	var p base.HubPreferences
+	if !decode(w, r, &p) {
+		return
+	}
+	a.hubMu.Lock()
+	defer a.hubMu.Unlock()
+	if a.hubUpdateDir == "" {
+		fail(w, r, 409, "hub_update_changed", nil)
+		return
+	}
+	if p.Channel != "stable" && p.Channel != "preview" {
+		fail(w, r, 422, "validation_error", nil)
+		return
+	}
+	old, err := base.ReadHubPreferences(a.hubUpdateDir)
+	// A pause during preparation takes effect after the active switch.
+	if err != nil || ((a.hubPhase != nil || a.Shutdown.Stopping()) && (!p.Paused || old.Channel != p.Channel || p.Until != "")) {
+		fail(w, r, 409, "hub_update_changed", nil)
+		return
+	}
+	if p.Until != "" {
+		check := hubCheck(a.hubUpdateDir)
+		if check == nil || check.Channel != p.Channel || check.State != "available" || !p.Paused || !old.Paused || old.Channel != p.Channel || check.SHA != p.Until {
+			fail(w, r, 409, "hub_update_changed", nil)
+			return
+		}
+	}
+	if err := p.Save(a.hubUpdateDir); err != nil {
+		fail(w, r, 500, "hub_update_confirmation_failed", nil)
+		return
+	}
+	a.announceHubStatus()
+	reply(w, 200, map[string]any{})
 }

@@ -21,18 +21,18 @@ GuildBotics はリポジトリ・PR・CI・チケットを持つコードホス�
 
 ## はじめる
 
-Hub で次を実行します。
+[正式版のページ](https://github.com/GuildBotics/GuildBotics/releases/latest)から `stable/` で始まるタグ名をコピーします。まだ正式版がない場合は公開をお待ちください。自動更新専用の clone を用意し、下の `stable/...` をコピーしたタグ名に置き換えます。macOS では Apple Development 証明書を用意し、先に `export GUILDBOTICS_HUB_SIGNING_IDENTITY='証明書の名前'` を実行します。Linux ではユーザーサービスがロック解除済みの Secret Service キーリングを利用できるようにします。
 
 ```sh
-git clone https://github.com/GuildBotics/GuildBotics.git
+git clone --branch stable/... https://github.com/GuildBotics/GuildBotics.git
 cd GuildBotics
-npm ci && npm run build --workspace desktop
-scripts/go-build.sh --embed-runtime -o target/go/guildbotics ./go/cmd/guildbotics
-target/go/guildbotics install
-"$HOME/.guildbotics/bin/guildbotics" server start
+export GUILDBOTICS_CODE_HOST_DATA_DIR="$HOME/.guildbotics/data/code-host"
+scripts/hub-server.sh install
+scripts/hub-server.sh auto-install
+"$HOME/.guildbotics/bin/guildbotics" open
 ```
 
-別のターミナルで `"$HOME/.guildbotics/bin/guildbotics" open` を実行すると、60秒で切れるリンクでブラウザに画面（`http://127.0.0.1:7878`）が開きます。Linux ではユーザーサービスからロック解除済みの Secret Service のキーリングを利用できるようにします。macOS では初回起動時にキーチェーンの `GuildBotics` へのアクセスを**常に許可**にします。
+Linux では導入時に lingering が有効になり、起動時にサービスが立ち上がります。macOS ではキーチェーンのアクセスを「常に許可」にします。導入中に配布物を取得できなければ、通信の復旧後に install から再試行します。
 
 **はじめに**の画面で:
 
@@ -42,7 +42,11 @@ target/go/guildbotics install
 4. **メンバー**: メンバーを1人以上追加します。
 5. **初期設定を作成**を押し、**設定 → 検証 → 設定を検証**を実行します。**コマンド編集**で `translate` を実行すると、LLM の答えを確かめられます。
 
-Hub を常駐させて自動で更新させる場合は、下の方法で clone の AI CLI に `scripts/hub-server.sh install` と `auto-install` の準備を頼みます。自動更新専用の clone を用意します。Linux では導入時に lingering が有効になり、OS の起動時にサービスが立ち上がります。macOS では Apple Development の署名用の証明書も必要です。
+### Hub の更新
+
+既定では約 5 分ごとに正式版を確認して自動更新します。オーナーは **設定 → マシン → Hub の行 → Hub の更新** でプレビュー版も追えます。正式版に戻しても版は下がりません。既存の Hub は選ぶまで元の取得先を使います。
+
+「自動で更新する」をオフにすると、オンに戻すまで新着の確認だけが続きます。修正も届かないため、必要に応じて「今すぐ更新」で表示中の版まで進めます。途中で起動が必須の版ではいったん区切ります。上部の帯に手作業が出たら「手順を見る」で古い順にすべて実施し、完了ボタンを一度押します。手順はオフラインでも読めます。
 
 ## 他のマシンから使う
 

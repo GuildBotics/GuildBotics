@@ -13,8 +13,9 @@ const (
 )
 
 type HubManualStep struct {
-	Version uint64 `json:"version"`
-	Ticket  string `json:"ticket"`
+	Document string `json:"document,omitzero"`
+	Version  uint64 `json:"version"`
+	Ticket   string `json:"ticket"`
 }
 
 type HubManualUpdate struct {
@@ -126,4 +127,34 @@ func (s HubUpdateStatus) MarshalJSON() ([]byte, error) {
 		}{s.Kind, *s.Failure})
 	}
 	return nil, fmt.Errorf("missing Hub update status data")
+}
+
+type HubPreferences struct {
+	Channel string `json:"channel"`
+	Paused  bool   `json:"paused"`
+	Until   string `json:"until"`
+}
+
+type HubCheck struct {
+	Channel string `json:"channel"`
+	Checked string `json:"checked"`
+	State   string `json:"state"`
+	Tag     string `json:"tag"`
+	SHA     string `json:"sha"`
+}
+
+func ReadHubPreferences(dir string) (p HubPreferences, err error) {
+	raw, found, err := ReadIfPresent(filepath.Join(dir, "hub-channel.json"))
+	if err == nil && found {
+		err = json.Unmarshal(raw, &p)
+	}
+	return
+}
+
+func (p HubPreferences) Save(dir string) error {
+	raw, err := json.Marshal(p)
+	if err != nil {
+		return err
+	}
+	return AtomicWriteMode(filepath.Join(dir, "hub-channel.json"), raw, 0600)
 }

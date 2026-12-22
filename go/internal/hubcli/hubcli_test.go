@@ -2,6 +2,7 @@ package hubcli
 
 import (
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -17,6 +18,9 @@ import (
 )
 
 func TestMain(m *testing.M) {
+	if root := os.Getenv("GB_TEST_RELEASES"); root != "" {
+		http.DefaultTransport = http.NewFileTransportFS(os.DirFS(root))
+	}
 	basetest.Main(m, map[string]func() int{
 		"relocation-runtime": func() int { return vmtest.Checked(relocationRuntime) },
 		"upgrade-fixture":    fixtureUpgrade,

@@ -1,3 +1,4 @@
+import { HubUpdates } from "../../../HubStatus";
 import { RegisteredWorkspaces } from "../../../setup/RegisteredWorkspaces";
 import {
   Button,
@@ -335,6 +336,7 @@ export function MachineEditor({
           </form>
         )}
         {machine && <BackupStatus machine={machine} />}
+        {row.hub && <HubUpdates />}
         {row.hub && <RegisteredWorkspaces disabled={pending} />}
         {machine && <Disconnect id={machine.id} name={row.name} />}
       </Stack>

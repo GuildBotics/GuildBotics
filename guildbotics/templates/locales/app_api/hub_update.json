@@ -1,10 +1,50 @@
 {
   "en": {
     "hub.checkFailed": "Could not check for Hub updates",
-    "hub.checkRetry": "The Hub will retry at the next scheduled check. If this continues, check the Hub logs."
+    "hub.checkRetry": "The Hub will retry at the next scheduled check. If this continues, check the Hub logs.",
+    "hub.updates": "Hub updates",
+    "hub.channel": "Follow",
+    "hub.unselected": "Not selected (keep current source)",
+    "hub.stable": "Stable",
+    "hub.preview": "Preview",
+    "hub.early": "Preview (try changes early)",
+    "hub.catchUp": "The Hub will wait until stable catches up. It will keep the running version.",
+    "hub.automatic": "Update automatically",
+    "hub.paused": "Automatic updates are paused. Bug and security fixes will wait until you turn updates back on or update now.",
+    "hub.once": "Update now",
+    "hub.available": "Update available ({{tag}})",
+    "hub.empty": "No stable release yet",
+    "hub.offline": "Cannot reach GitHub. You can keep using this version.",
+    "hub.current": "Up to date",
+    "hub.waiting": "Waiting for manual work",
+    "hub.checked": "Last checked {{date}}",
+    "hub.pending": "Waiting for the first check",
+    "hub.guide": "View instructions",
+    "hub.joinWait": "The Hub is preparing the clients for this version. Wait for the next check and try again.",
+    "hub.joinSetup": "Clients for this build are missing. Ask the owner to set up Hub updates before joining."
   },
   "ja": {
     "hub.checkFailed": "Hub の更新情報を確認できませんでした",
-    "hub.checkRetry": "次回の定期確認で再試行します。繰り返し失敗する場合は Hub のログを確認してください。"
+    "hub.checkRetry": "次回の定期確認で再試行します。繰り返し失敗する場合は Hub のログを確認してください。",
+    "hub.updates": "Hub の更新",
+    "hub.channel": "追う版",
+    "hub.unselected": "まだ選んでいません（今の取得元のまま）",
+    "hub.stable": "正式版",
+    "hub.preview": "プレビュー版",
+    "hub.early": "プレビュー版（新しい変更を早く試す人向け）",
+    "hub.catchUp": "正式版が追いつくまで、稼働中の版をそのまま使います。",
+    "hub.automatic": "自動で更新する",
+    "hub.paused": "自動更新は停止中です。オンに戻すか今すぐ更新するまで、不具合やセキュリティの修正も適用されません。",
+    "hub.once": "今すぐ更新",
+    "hub.available": "新しい版があります（{{tag}}）",
+    "hub.empty": "まだ正式版がありません",
+    "hub.offline": "GitHub に接続できません。今の版はそのまま使えます。",
+    "hub.current": "最新です",
+    "hub.waiting": "手作業を待っています",
+    "hub.checked": "最後の確認 {{date}}",
+    "hub.pending": "初回の確認を待っています",
+    "hub.guide": "手順を見る",
+    "hub.joinWait": "この版のクライアントを準備しています。次の更新確認を待ってから、もう一度お試しください。",
+    "hub.joinSetup": "この版のクライアントがありません。参加する前にオーナーに Hub の更新設定を依頼してください。"
   }
 }

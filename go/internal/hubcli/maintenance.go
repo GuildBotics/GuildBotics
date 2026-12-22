@@ -197,6 +197,16 @@ func (e cliEntry) hubNotify(ctx context.Context) error {
 }
 
 func (e cliEntry) hubClients(ctx context.Context, checkout, sha string) error {
+	if tag := os.Getenv(hubTag); tag != "" {
+		data, err := base.DataDir(os.LookupEnv)
+		if err != nil {
+			return err
+		}
+		if err = publicClients(ctx, data, tag, sha); err != nil {
+			return err
+		}
+		return printJSON(e.stdout, map[string]bool{"ready": true}, false)
+	}
 	origin, err := gitOutput(ctx, checkout, "remote", "get-url", "origin")
 	if err != nil {
 		return errors.New("could not read origin")
@@ -284,7 +294,12 @@ func buildInfo(ctx context.Context, checkout, target string) error {
 		return err
 	}
 	var tag, remote *string
-	if first, _, _ := strings.Cut(tags, "\n"); first != "" {
+	if chosen := os.Getenv(hubTag); chosen != "" {
+		if !publicTag.MatchString(chosen) {
+			return errInvalidRelease
+		}
+		tag = &chosen
+	} else if first, _, _ := strings.Cut(tags, "\n"); first != "" {
 		tag = &first
 	}
 	remotes, err := git("remote")

@@ -341,6 +341,21 @@ test("captures the machine settings and the screens its parts moved to", async (
   const phase = process.env.GUILDBOTICS_SCREENSHOT_PHASE;
   test.skip(!process.env.GUILDBOTICS_SCREENSHOT_DIR || !phase, "Comparison capture only");
 
+  await page.route("**/-/guildbotics/api/hub-status", (route) =>
+    route.fulfill({
+      json: {
+        current: { tag: "preview/example", sha: "a".repeat(40), subject: "Example", url: null },
+        preferences: { channel: "stable", paused: true, until: "" },
+        check: {
+          state: "available",
+          tag: "stable/example",
+          sha: "b".repeat(40),
+          checked: "2026-01-01T00:00:00Z",
+        },
+        clients_ready: false,
+      },
+    }),
+  );
   const { view, few, machine, setMachines } = await machineFixtures(page);
   await page.goto("/settings/repositories/machines");
   const list = page.getByRole("list", { name: "Machines" });
