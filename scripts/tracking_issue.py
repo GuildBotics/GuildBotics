@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
 """Reconcile a single GitHub tracking issue with a recomputed list of items.
 
-Both dependency digests report a list that is rebuilt from scratch on every run,
-so they need the same three transitions: open the issue when the list is not
-empty, refresh it while the list stays not empty, and close it once the list
-empties.
+A digest reports a list that is rebuilt from scratch on every run, so it needs
+three transitions: open the issue when the list is not empty, refresh it while
+the list stays not empty, and close it once the list empties.
 
 The issue is found by a marker in its body rather than by a label, because
 label creation is a human decision in this repository. The marker also carries

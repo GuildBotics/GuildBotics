@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
 """Report dependencies that have a newer release into a single tracking issue.
 
-The Dependabot alert digest only covers dependencies with a known vulnerability.
-This script covers the rest: packages that are merely behind, across the two
-lockfiles in this repository. It deliberately reports instead of opening update
-PRs, for the same reason Dependabot security updates are disabled — a bare
-version bump without the accompanying test and behaviour fixes is not a
-reviewable change.
+Dependencies with a known vulnerability are raised to a fixed release by the
+scheduled dependency update (.agents/skills/update-dependencies), which reads
+the open Dependabot alerts on every run. That update touches only the AI CLI
+tools, Node.js and the alerted packages, so this script covers the rest:
+packages that are merely behind, across the two lockfiles in this repository.
+It deliberately reports instead of opening update PRs, because a bare version
+bump without the accompanying test and behaviour fixes is not a reviewable
+change.
 
-Issue lifecycle and marker handling live in tracking_issue.py, which this script
-shares with the Dependabot alert digest.
+Issue lifecycle and marker handling live in tracking_issue.py.
 """
 
 from __future__ import annotations
@@ -108,9 +109,8 @@ def render_body(items: Sequence[Outdated], generated_at: datetime) -> str:
     )
 
     lines = [
-        "更新可能な依存の一覧です。脆弱性を伴うものは Dependabot アラートの issue で",
-        "別途追跡しています。ここでは更新 PR は作らず、対応するかどうかの判断材料だけを",
-        "並べます。",
+        "更新可能な依存の一覧です。脆弱性を伴うものは、依存の定期更新が修正版まで",
+        "上げます。ここでは更新 PR は作らず、対応するかどうかの判断材料だけを並べます。",
         "",
         f"**更新可能 {len(items)} 件** — {counts}",
     ]
