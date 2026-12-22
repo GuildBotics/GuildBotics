@@ -202,10 +202,13 @@ func (e cliEntry) hubClients(ctx context.Context, checkout, sha string) error {
 		if err != nil {
 			return err
 		}
-		// The updater verified this set against the manifest before the
-		// merge. Recheck every local binary without a second network trip.
-		if os.Getenv(preparedClients) == sha && validCommit(sha) {
-			version, _ := clientrelease.Version(sha)
+		version, err := clientrelease.Version(sha)
+		if err != nil {
+			return err
+		}
+		// An older updater may have verified fewer platforms. Reuse its
+		// binaries only if the candidate's complete set is present.
+		if os.Getenv(preparedClients) == sha && clientrelease.Ready(data, version) {
 			for _, target := range protocol.ClientTargets {
 				if _, err := clientrelease.Load(data, version, target); err != nil {
 					return err

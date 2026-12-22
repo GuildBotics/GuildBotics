@@ -78,9 +78,31 @@ func manifestFor(ctx context.Context, tag, sha string) (publicManifest, error) {
 	if err := json.Unmarshal(raw, &m); err != nil {
 		return m, errors.Join(errInvalidRelease, base.ResponseDecodeError("", "manifest.json", err))
 	}
-	if m.SHA != sha || m.Tag != tag || !strings.HasPrefix(tag, m.Kind+"/") || len(m.History) == 0 || m.History[len(m.History)-1] != sha || len(m.Clients) != len(protocol.ClientTargets) {
+	if m.SHA != sha || m.Tag != tag || !strings.HasPrefix(tag, m.Kind+"/") || len(m.History) == 0 || m.History[len(m.History)-1] != sha {
 		return m, errInvalidRelease
 	}
+	// Match the clients this Hub distributes, independent of order or
+	// additional platforms in newer releases.
+	var required [len(protocol.ClientTargets)]publicClient
+	for i, t := range protocol.ClientTargets {
+		name := t.Artifact
+		if strings.HasSuffix(t.Binary, ".exe") {
+			name += ".exe"
+		}
+		for _, c := range m.Clients {
+			if c.Target != t.Triple {
+				continue
+			}
+			if c.Name != name || required[i].Target != "" {
+				return m, errInvalidRelease
+			}
+			required[i] = c
+		}
+		if required[i].Target == "" {
+			return m, errInvalidRelease
+		}
+	}
+	m.Clients = required[:]
 	return m, nil
 }
 
@@ -103,15 +125,8 @@ func publicClients(ctx context.Context, data, tag, sha string) error {
 	var binaries [len(protocol.ClientTargets)][]byte
 	changed := false
 	for i, t := range protocol.ClientTargets {
-		name := t.Artifact
-		if strings.HasSuffix(t.Binary, ".exe") {
-			name += ".exe"
-		}
-		index := slices.IndexFunc(m.Clients, func(c publicClient) bool { return c.Target == t.Triple && c.Name == name })
-		if index < 0 {
-			return errInvalidRelease
-		}
-		digest := m.Clients[index].Digest
+		name := m.Clients[i].Name
+		digest := m.Clients[i].Digest
 		binary, err := clientrelease.Load(data, version, t)
 		if err != nil || protocol.ClientDigest(binary) != digest {
 			changed = true

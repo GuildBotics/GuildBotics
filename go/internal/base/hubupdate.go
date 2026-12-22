@@ -152,16 +152,14 @@ func ReadHubPreferences(dir string) (p HubPreferences, err error) {
 	}
 	// Only the API writes preferences. Match a terminal failure to the
 	// request that started it, even when it failed at an intermediate build.
-	if err == nil && p.Until != "" {
+	if err == nil && p.Until != "" && p.Request != "" {
 		var state struct {
 			Finished string `json:"finished_request"`
-			Result   string `json:"result"`
-			Attempt  string `json:"attempt"`
 		}
 		raw, found, err = ReadIfPresent(filepath.Join(dir, HubUpdateStateFile))
 		if err == nil && found {
 			err = json.Unmarshal(raw, &state)
-			if err == nil && (p.Request != "" && state.Finished == p.Request || state.Result == "failed" && state.Attempt == p.Until) {
+			if err == nil && state.Finished == p.Request {
 				p.Until = ""
 			}
 		}

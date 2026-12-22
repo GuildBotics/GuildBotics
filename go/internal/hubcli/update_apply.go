@@ -107,6 +107,7 @@ func (h *hubUpdater) inspect(ctx context.Context, sha, stage *string) error {
 		}
 		releases = append(releases, release)
 	}
+	releases = h.eligibleReleases(releases, prefs)
 	if len(releases) == 0 {
 		return h.skipUpdate(ctx, interrupted)
 	}
@@ -121,9 +122,6 @@ func (h *hubUpdater) inspect(ctx context.Context, sha, stage *string) error {
 		return nil
 	}
 	*sha = candidate.SHA
-	if h.unsuccessful(*sha) {
-		return h.skipUpdate(ctx, interrupted)
-	}
 	dirty, err := h.git(ctx, "status", "--porcelain")
 	if err != nil {
 		return err

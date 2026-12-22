@@ -196,4 +196,14 @@ func TestHubUpdatePreferencesPinTheDisplayedRelease(t *testing.T) {
 	if status()["update"] == nil || diagnosticFields(t, status()["preferences"])["until"] != sha {
 		t.Fatal(status())
 	}
+
+	request := diagnosticFields(t, status()["preferences"])["request"].(string)
+	replaceFixtureFile(t, filepath.Join(dir, base.HubUpdateStateFile), `{"check":{"channel":"stable","state":"available","sha":"`+sha+`"},"attempt":"`+sha+`","result":"failed","finished_request":"`+request+`"}`)
+	if diagnosticFields(t, status()["preferences"])["until"] != "" {
+		t.Fatal("failed request still active")
+	}
+	save(200)
+	if diagnosticFields(t, status()["preferences"])["until"] != sha {
+		t.Fatal("new request suppressed")
+	}
 }
