@@ -946,14 +946,11 @@ a.reference-badge:hover .mantine-Badge-label {
   align-self: stretch;
   display: flex;
   align-items: center;
-  margin: -8px -12px -8px 0;
-  padding: 8px 12px;
-  background: var(--color-bg-panel);
-  border-left: 1px solid var(--color-border-subtle);
-}
-
-:is(.release-candidates, .release-preview) > .list-header > :last-child {
+  /* Leave a pixel for row rules when sticky layers round fractional positions. */
+  margin: -7px -12px -7px 0;
+  padding: 7px 12px;
   background: var(--color-bg-panel-subtle);
+  border-left: 1px solid var(--color-border-subtle);
 }
 
 .release-preview .release-others {

@@ -286,6 +286,24 @@ for (const width of [1440, 1024]) {
     }));
     await page.reload();
     await expect(history.getByRole("columnheader", { name: "GitHub" })).toBeVisible();
+    for (const scheme of ["dark", "light"] as const) {
+      await page.emulateMedia({ colorScheme: scheme });
+      await expect(page.locator("html")).toHaveAttribute("data-mantine-color-scheme", scheme);
+      for (const table of [candidates, history]) {
+        const cells = await table.evaluate((list) => {
+          const header = list.querySelector(".list-header")!;
+          const last = header.lastElementChild!;
+          return {
+            sameBackground:
+              getComputedStyle(list.querySelector(".list-row > :last-child")!).backgroundColor ===
+              getComputedStyle(list.closest("section")!).backgroundColor,
+            clearBorder:
+              last.getBoundingClientRect().bottom <= header.getBoundingClientRect().bottom - 2,
+          };
+        });
+        expect.soft(cells).toEqual({ sameBackground: true, clearBorder: true });
+      }
+    }
     for (const name of ["リリースする", "正式版にする", "再試行"]) {
       const button = page.getByRole("button", { name, exact: true }).last();
       await expect(button).toBeEnabled();

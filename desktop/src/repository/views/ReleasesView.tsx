@@ -65,7 +65,7 @@ export function ReleasesView({ repo }: { repo: string }) {
       {data && (
         <>
           <CandidatesCard repo={repo} data={data} owner={owner} onRelease={setTarget} />
-          <HistoryCard repo={repo} data={data} />
+          <HistoryCard key={repo} repo={repo} data={data} />
           {target && (
             <ReleaseModal repo={repo} data={data} commit={target} onClose={() => setTarget(null)} />
           )}
@@ -539,20 +539,30 @@ function HistoryCard({ repo, data }: { repo: string; data: Releases }) {
       .filter((r) => r.name.startsWith("preview/") && stable.has(r.sha))
       .map((r) => r.sha),
   );
-  const [extra, showMore] = useState(0);
+  // Keep the oldest visible tag in view through retries and new releases.
+  const [visible, setVisible] = useState({ count: 10, oldest: "" });
   const rows = data.releases
     .filter((r) => !paired.has(r.sha) || r !== stable.get(r.sha))
     .map((release) => {
       const pair = release.name.startsWith("preview/") ? stable.get(release.sha) : undefined;
       return { release, pair, editions: pair ? [pair, release] : [release] };
     });
-  const important = rows.findLastIndex(({ editions }) =>
+  const boundary = rows.findLastIndex(({ editions }) =>
     editions.some(
       (r) =>
-        r.running || r.publication?.status === "waiting" || r.publication?.status === "stopped",
+        r.name === visible.oldest ||
+        r.running ||
+        r.publication?.status === "waiting" ||
+        r.publication?.status === "stopped",
     ),
   );
-  const limit = Math.max(10, important + 1) + extra;
+  const through = (count: number) => ({
+    count,
+    oldest: rows[Math.min(count, rows.length) - 1]?.release.name ?? "",
+  });
+  const limit = Math.max(visible.count, boundary + 1);
+  const next = through(limit);
+  if (limit !== visible.count || next.oldest !== visible.oldest) setVisible(next);
   return (
     <Card id="release-history" p="lg" component="section" aria-label={t("release.history")}>
       <Stack gap="sm">
@@ -627,7 +637,10 @@ function HistoryCard({ repo, data }: { repo: string; data: Releases }) {
           })}
         </ReleaseList>
         {rows.length > limit && (
-          <Button variant="default" onClick={() => showMore(extra + 30)}>
+          <Button
+            variant="default"
+            onClick={() => setVisible(through(Math.min(limit + 30, rows.length)))}
+          >
             {t("release.more")}
           </Button>
         )}

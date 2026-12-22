@@ -340,6 +340,38 @@ describe("releases page", () => {
     expect(screen.queryByText("Included")).toBeNull();
   });
 
+  it.each([
+    ["stopped", "Retry"],
+    ["waiting", "Retry now"],
+  ] as const)("keeps the %s row visible after retry", async (status, action) => {
+    const user = userEvent.setup();
+    const path = "/api/v1/repos/acme/demo/releases";
+    const view = (state: typeof status | "running") =>
+      releases({
+        publish_previews: true,
+        releases: Array.from({ length: 16 }, (_, i) => ({
+          ...releases().releases[0],
+          sha: i.toString(16).padStart(40, "0"),
+          name: "preview/" + i,
+          publication: { status: i === 14 ? state : "published", stage: "assets" },
+        })),
+      });
+    const result = view("running");
+    if (status === "waiting") {
+      result.releases.unshift({ ...result.releases[0], name: "preview/new", sha: NEWEST });
+    }
+    fakeApi({
+      ...shell,
+      [`GET ${path}`]: json(200, view(status)),
+      [`POST ${path}`]: json(200, result),
+    });
+    renderApp("/workspaces/acme/repos/demo/releases");
+    await user.click(await screen.findByRole("button", { name: action }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: action })).toBeNull());
+    expect(screen.getByText("preview/14").closest('[role="row"]')).toHaveTextContent("In progress");
+    expect(screen.queryByText("preview/15")).toBeNull();
+  });
+
   it("loads more commits into the same list", async () => {
     const user = userEvent.setup();
     fakeApi({
