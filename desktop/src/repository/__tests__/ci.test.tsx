@@ -143,8 +143,23 @@ const RUNNING = {
 };
 
 describe("CI settings", () => {
-  it("shows how to join next to Add machine", async () => {
-    fakeApi({ ...SHELL, "GET /api/v1/admin/ci": json(200, CI) });
+  it("builds the client for the system the owner turns on, then shows how to join", async () => {
+    const hub = "/-/guildbotics/api/hub-status";
+    let windows: Record<string, unknown> = { system: "windows", state: "none" };
+    const asked: unknown[] = [];
+    fakeApi({
+      ...SHELL,
+      "GET /api/v1/admin/ci": json(200, CI),
+      [`GET ${hub}`]: () => json(200, { clients: [windows, { system: "macos", state: "ready" }] }),
+      [`POST ${hub}/clients`]: ({ body }) => {
+        asked.push(body);
+        windows =
+          asked.length === 1
+            ? { system: "windows", state: "failed", reason: "no network" }
+            : { system: "windows", state: "ready" };
+        return json(200, {});
+      },
+    });
     renderApp("/settings/repositories/machines");
     const user = userEvent.setup();
     const add = await screen.findByRole("button", { name: "Add machine" });
@@ -153,8 +168,20 @@ describe("CI settings", () => {
     await user.click(add);
     const guide = within(screen.getByRole("region", { name: "Add machine" }));
     expect(guide.getByText("SHA256:example")).toBeInTheDocument();
-    guide.getByText("sh scripts/hub-forward.sh join --hub studio --port 7878");
-    guide.getByText("powershell -File scripts/hub-forward.ps1 -Action join -Hub studio -Port 7878");
+    await guide.findByText("sh scripts/hub-forward.sh join --hub studio --port 7878");
+    expect(guide.getByRole("switch", { name: "macOS" })).toBeChecked();
+    expect(guide.queryByText(/hub-forward.ps1/)).not.toBeInTheDocument();
+    await user.click(guide.getByRole("switch", { name: "Windows" }));
+    expect(await guide.findByText("Could not build the client.")).toBeVisible();
+    guide.getByText("no network");
+    await user.click(guide.getByRole("button", { name: "Build again" }));
+    await guide.findByText(
+      "powershell -File scripts/hub-forward.ps1 -Action join -Hub studio -Port 7878",
+    );
+    expect(asked).toEqual([
+      { system: "windows", wanted: true },
+      { system: "windows", wanted: true },
+    ]);
     await user.click(add);
     expect(screen.queryByText(/hub-forward/)).not.toBeInTheDocument();
   });

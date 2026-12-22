@@ -111,7 +111,7 @@ func (r *Runtime) BuildSnapshot(ctx context.Context, b Build) (string, error) {
 		return "", failure("build_failed", err)
 	}
 	path, err := runRecipe(b.Steps, b.Output, func(script string) (int, error) {
-		return m.runStep(ctx, b, script)
+		return m.RunScript(ctx, script, b.Home, b.Output)
 	}, func() error {
 		return m.sandbox.StopWithTimeout(ctx, stopTimeout)
 	}, func() (string, error) {
@@ -323,11 +323,11 @@ func builtName(b Build, manifest string, images []listedImage,
 	return b.Name(held), nil
 }
 
-// runStep runs script in m as b's steps run, giving b.Output what it
-// prints, and returns its exit code.
-func (m *Machine) runStep(ctx context.Context, b Build, script string) (int, error) {
+// RunScript runs script in m as a build's steps run, in home, giving output
+// what it prints, and returns its exit code.
+func (m *Machine) RunScript(ctx context.Context, script, home string, output func(text string)) (int, error) {
 	handle, err := m.sandbox.ExecStream(ctx, "sh", []string{"-ec", script},
-		msb.WithExecEnv(map[string]string{"HOME": b.Home, "DEBIAN_FRONTEND": "noninteractive"}))
+		msb.WithExecEnv(map[string]string{"HOME": home, "DEBIAN_FRONTEND": "noninteractive"}))
 	if err != nil {
 		return 0, err
 	}
@@ -339,7 +339,7 @@ func (m *Machine) runStep(ctx context.Context, b Build, script string) (int, err
 		}
 		switch event.Kind {
 		case msb.ExecEventStdout, msb.ExecEventStderr:
-			b.Output(base.UTF8Lossy(event.Data))
+			output(base.UTF8Lossy(event.Data))
 		case msb.ExecEventExited:
 			return event.ExitCode, nil
 		case msb.ExecEventFailed:

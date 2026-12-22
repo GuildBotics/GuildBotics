@@ -276,7 +276,7 @@
       "-h"
     ],
     "code": 0,
-    "stdout": "Usage: guildbotics server hub-clients --checkout <CHECKOUT> --sha <SHA>\n\nOptions:\n      --checkout <CHECKOUT>  \n      --sha <SHA>            \n  -h, --help                 Print help\n",
+    "stdout": "Usage: guildbotics server hub-clients [OPTIONS]\n\nOptions:\n      --system <SYSTEM>      [possible values: windows, linux, macos]\n      --previous <PREVIOUS>  \n  -h, --help                 Print help\n",
     "stderr": ""
   },
   {
@@ -775,12 +775,12 @@
     "args": [
       "server",
       "hub-clients",
-      "--checkout",
-      "."
+      "--system",
+      "other"
     ],
     "code": 2,
     "stdout": "",
-    "stderr": "error: the following required arguments were not provided:\n  --sha <SHA>\n\nUsage: guildbotics server hub-clients --checkout <CHECKOUT> --sha <SHA>\n\nFor more information, try '--help'.\n"
+    "stderr": "error: invalid value 'other' for '--system <SYSTEM>'\n  [possible values: windows, linux, macos]\n\nFor more information, try '--help'.\n"
   },
   {
     "args": [

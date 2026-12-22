@@ -40,7 +40,7 @@ func TestTheRunnerHostServesTheHubsClientRelease(t *testing.T) {
 		unavailable["message"] != base.T("ja", "cli.server.update_unavailable") {
 		t.Fatalf("unpublished: %d %s", w.Code, w.Body)
 	}
-	if err := clientrelease.Publish(data, base.BuildVersion(), [...][]byte{[]byte("windows"), []byte("linux"), []byte("macos")}); err != nil {
+	if err := clientrelease.Publish(data, base.BuildVersion(), windows, []byte("windows")); err != nil {
 		t.Fatal(err)
 	}
 	// The manifest the Hub's own /clients answers.
@@ -58,7 +58,7 @@ func TestAuthenticatedWindowsRelease(t *testing.T) {
 	data := t.TempDir()
 	target := protocol.ClientTargets[0]
 	host := branvilOwner{data: data, vault: &branvil.MemoryVault{}}
-	if err := clientrelease.Publish(data, base.BuildVersion(), [...][]byte{[]byte("windows"), nil, nil}); err != nil {
+	if err := clientrelease.Publish(data, base.BuildVersion(), target, []byte("windows")); err != nil {
 		t.Fatal(err)
 	}
 	nonce := strings.Repeat("ab", 32)

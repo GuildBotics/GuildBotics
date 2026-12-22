@@ -60,6 +60,7 @@ func (a *API) routes() []route {
 		{Route: loopbackauth.Route{Method: "GET", Path: "/hub-status", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.hubStatus)}},
 		{Route: loopbackauth.Route{Method: "POST", Path: "/hub-status", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.setHubStatus)}},
 		{Route: loopbackauth.Route{Method: "POST", Path: "/hub-status/preferences", Auth: loopbackauth.Session, Handler: http.HandlerFunc(a.setHubPreferences)}},
+		{Route: loopbackauth.Route{Method: "POST", Path: "/hub-status/clients", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.setClient)}, stopping: true},
 		{Route: loopbackauth.Route{Method: "POST", Path: "/hub-status/confirm", Auth: loopbackauth.Session, Handler: http.HandlerFunc(a.confirmHubUpdate)}},
 		{Route: loopbackauth.Route{Method: "GET", Path: "/config/providers", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.setupProviders)}},
 		{Route: loopbackauth.Route{Method: "POST", Path: "/config/providers/branvil/workspaces", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.branvilSetup)}},

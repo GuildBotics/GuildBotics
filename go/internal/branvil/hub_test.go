@@ -52,12 +52,6 @@ func TestHubReadsOnlyItsLocalServerAndOmitsRemoteErrorBodies(t *testing.T) {
 			_, _ = w.Write([]byte(`{"since_on_main":"fixture-private-value"}`))
 		case strings.HasSuffix(r.URL.Path, "/releases"):
 			fmt.Fprintf(w, `{"releases":[{"name":"v1","sha":%q}],"since_on_main":true}`, one)
-		case strings.HasSuffix(r.URL.Path, "/verification/commits") && r.URL.Query().Get("cursor") == "":
-			fmt.Fprintf(w, `{"items":[{"sha":%q,"mark":"failed"}],"next_cursor":"next page"}`, two)
-		case strings.HasSuffix(r.URL.Path, "/verification/commits") && r.URL.Query().Get("cursor") == "next page":
-			fmt.Fprintf(w, `{"items":[{"sha":%q,"mark":"verified"}],"next_cursor":null}`, one)
-		case strings.HasSuffix(r.URL.Path, "/artifacts/fail"):
-			http.Error(w, "fixture-error-body", http.StatusServiceUnavailable)
 		default:
 			w.WriteHeader(404)
 		}
@@ -72,16 +66,6 @@ func TestHubReadsOnlyItsLocalServerAndOmitsRemoteErrorBodies(t *testing.T) {
 		!strings.Contains(err.Error(), "/releases") || !strings.Contains(err.Error(), "bool") ||
 		strings.Contains(err.Error(), "fixture-private-value") {
 		t.Errorf("invalid releases response: %v", err)
-	}
-	if err := branvil.HubRequireVerified(t.Context(), s.URL, credential, origin, one); err != nil {
-		t.Error(err)
-	}
-	if err := branvil.HubRequireVerified(t.Context(), s.URL, credential, origin, two); err == nil {
-		t.Error("accepted failed verification")
-	}
-	if _, err := branvil.HubArtifact(t.Context(), s.URL, credential, origin, one, "fail"); err == nil ||
-		strings.Contains(err.Error(), "fixture-error-body") || strings.Contains(err.Error(), credential) {
-		t.Errorf("unsafe artifact error: %v", err)
 	}
 }
 

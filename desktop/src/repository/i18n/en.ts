@@ -7,6 +7,11 @@ export const en = {
   "machines.help":
     "The Hub and the machines connected to it. Open a row to change what runs on that machine.",
   "machines.add": "Add machine",
+  "machines.clients":
+    "Turn on the operating system of the machine to connect. This Hub then builds the client for it, and builds it again on every Hub update. Keep it on while you use machines with that system.",
+  "machines.clientBuilding": "Building the client (takes a few minutes)",
+  "machines.clientFailed": "Could not build the client.",
+  "machines.clientRetry": "Build again",
   "machines.check":
     "Run the command for the new machine on it. Its request then appears under “Pending approval”. Check that the host fingerprint and the approval code match.",
   "machines.fingerprint": "Hub host key fingerprint",
@@ -144,7 +149,6 @@ export const en = {
   "preview.retry": "Retry",
   "preview.now": "Retry now",
   "preview.permission": "Check the App installation and Contents write access.",
-  "preview.artifact": "Rebuild missing or invalid client artifacts in CI.",
   "preview.manifest": "Check the update instructions and storage format history.",
   "preview.network": "GitHub request failed.",
   "preview.conflict": "Different content already exists. Check the tag and assets on GitHub.",

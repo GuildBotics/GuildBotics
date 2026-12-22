@@ -73,7 +73,7 @@ func TestPreviewQueuesOnlyNewVerifiedReleasesAndRetries(t *testing.T) {
 				}
 				return previewManifest{}, errPreviewConflict
 			}
-			return previewManifest{}, errUnavailableClient
+			return previewManifest{}, errInvalidManifest
 		}); err != nil {
 			t.Fatal(err)
 		}

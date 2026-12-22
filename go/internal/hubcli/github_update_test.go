@@ -10,11 +10,10 @@ import (
 	"testing"
 
 	"guildbotics/go/internal/base"
-	"guildbotics/go/internal/protocol"
 )
 
 func TestPublicHubUpdates(t *testing.T) {
-	for _, scenario := range []string{"normal", "repeat", "extra", "missing", "failed", "interrupted", "offline", "invalid", "network", "manual", "retry"} {
+	for _, scenario := range []string{"normal", "repeat", "failed", "interrupted", "offline", "invalid", "network", "manual", "retry"} {
 		t.Run(scenario, func(t *testing.T) { publicScenario(t, scenario) })
 	}
 }
@@ -32,20 +31,6 @@ func publicScenario(t *testing.T, scenario string) {
 		h.git("tag", tag, sha)
 		m := publicManifest{Tag: tag, Kind: strings.Split(tag, "/")[0], SHA: sha, History: history, Required: required}
 		path := "GuildBotics/GuildBotics/releases/download/" + tag + "/"
-		for _, target := range protocol.ClientTargets {
-			name := target.Artifact
-			if strings.HasSuffix(target.Binary, ".exe") {
-				name += ".exe"
-			}
-			h.write(path+name, sha)
-			m.Clients = append(m.Clients, publicClient{name, target.Triple, protocol.ClientDigest([]byte(sha))})
-		}
-		if tag == "stable/first" && (scenario == "extra" || scenario == "missing") {
-			m.Clients = append(m.Clients, publicClient{"future", "future", protocol.ClientDigest([]byte(sha))})
-			if scenario == "missing" {
-				m.Clients = m.Clients[1:]
-			}
-		}
 		raw, err := json.Marshal(m)
 		if err != nil {
 			t.Fatal(err)
@@ -76,45 +61,29 @@ func publicScenario(t *testing.T, scenario string) {
 		h.current(want)
 	}
 	switch scenario {
-	case "repeat", "extra", "missing":
+	case "repeat":
 		h.git("push", "origin", "main", "--tags")
 		h.git("reset", "--hard", old)
 		prefs.Until = first
-		if scenario == "missing" {
-			poll("old")
-			if h.updateState().Check.State != "invalid" {
-				t.Fatal("missing target accepted")
-			}
-			return
+		h.write("fail-build", "")
+		poll("old")
+		h.remove("fail-build")
+		h.operation("auto-once", true)
+		h.current("old")
+		if state := h.updateState(); state.Result != "failed" || state.Check.SHA != first || state.Check.State != "available" {
+			t.Fatal("expected failed release to remain available")
 		}
-		if scenario == "extra" {
-			// An older updater prepared a set that lacks a newly required platform.
-			env := h.env.With(hubTag, "stable/first", preparedClients, first)
-			if out, err := h.run(env, h.buildFile("current"), "server", "hub-clients", "--checkout", h.repo, "--sha", first); err != nil {
-				t.Fatalf("incomplete prepared set: %v %s", err, out)
-			}
+		// The owner can retry without enabling automatic updates. If
+		// this attempt also fails, it must consume only that request.
+		previous := h.updateState().Finished
+		h.write("fail-build", "")
+		poll("old")
+		if state := h.updateState(); state.Finished == previous || state.Finished != state.Request {
+			t.Fatal("retry was not consumed independently")
 		}
-		if scenario == "repeat" {
-			h.write("fail-build", "")
-			poll("old")
-			h.remove("fail-build")
-			h.operation("auto-once", true)
-			h.current("old")
-			if state := h.updateState(); state.Result != "failed" || state.Check.SHA != first || state.Check.State != "available" {
-				t.Fatal("expected failed release to remain available")
-			}
-			// The owner can retry without enabling automatic updates. If
-			// this attempt also fails, it must consume only that request.
-			previous := h.updateState().Finished
-			h.write("fail-build", "")
-			poll("old")
-			if state := h.updateState(); state.Finished == previous || state.Finished != state.Request {
-				t.Fatal("retry was not consumed independently")
-			}
-			h.remove("fail-build")
-			h.operation("auto-once", true)
-			h.current("old")
-		}
+		h.remove("fail-build")
+		h.operation("auto-once", true)
+		h.current("old")
 		poll("first")
 		return
 	}
@@ -199,13 +168,6 @@ func publicScenario(t *testing.T, scenario string) {
 		t.Fatal("paused Hub fetched source")
 	}
 	prefs.Until = latest
-	asset := "GuildBotics/GuildBotics/releases/download/stable/first/" + protocol.ClientTargets[1].Artifact
-	h.write(asset, "corrupt")
-	poll("old")
-	if h.updateState().Check.State != "invalid" || h.git("rev-parse", "HEAD") != old {
-		t.Fatal("advanced with a bad client")
-	}
-	h.write(asset, first)
 	poll("first")
 	poll("first")
 	status := h.updateState().Status

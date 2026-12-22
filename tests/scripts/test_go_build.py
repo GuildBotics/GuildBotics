@@ -111,11 +111,15 @@ def test_an_archive_without_git_takes_its_build_commit(
     assert build(archive, "--version").stdout == f"0.1.0+{commit}\n"
 
     (archive / ".build-commit").write_text("not a commit\n")
-    result = build(archive, "--version")
-    assert (result.returncode, result.stderr) == (
-        1,
-        "go-build.sh: not a commit: notacommit\n",
-    )
+    path = f"{fake_go(tmp_path)}:/usr/bin:/bin"
+    args = tmp_path / "args"
+    for command in (["--version"], ["-o", "out", "./go/cmd/guildbotics"]):
+        result = build(archive, *command, PATH=path, GO_ARGS=str(args))
+        assert (result.returncode, result.stderr) == (
+            1,
+            "go-build.sh: not a commit: notacommit\n",
+        )
+    assert not args.exists()
 
 
 def fake_go(tmp_path: Path) -> Path:

@@ -5,70 +5,32 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"slices"
 	"strings"
 	"time"
 
 	"guildbotics/go/internal/branvil/store"
-	"guildbotics/go/internal/clientartifact"
-	"guildbotics/go/internal/protocol"
 )
 
 type previewFormat struct {
 	From uint64 `json:"from"`
 	To   uint64 `json:"to"`
 }
-type previewClient struct {
-	Name   string `json:"name"`
-	SHA256 string `json:"sha256"`
-	Target string `json:"target"`
-}
 type previewStep struct {
 	Version      uint64 `json:"manual_update_version"`
 	Instructions string `json:"instructions"`
 }
 type previewManifest struct {
-	Tag     string          `json:"tag"`
-	Kind    string          `json:"kind"`
-	SHA     string          `json:"sha"`
-	Clients []previewClient `json:"clients"`
-	Branvil previewFormat   `json:"branvil"`
-	Shared  previewFormat   `json:"shared"`
-	Local   previewFormat   `json:"local"`
+	Tag     string        `json:"tag"`
+	Kind    string        `json:"kind"`
+	SHA     string        `json:"sha"`
+	Branvil previewFormat `json:"branvil"`
+	Shared  previewFormat `json:"shared"`
+	Local   previewFormat `json:"local"`
 	// A Hub that failed a required start must try its first successor.
 	Releases []string      `json:"release_commits"`
 	Required []string      `json:"required_commits"`
 	Manual   []previewStep `json:"manual_updates"`
-}
-
-var errUnavailableClient = errors.New("unavailable client artifact")
-
-func (a *App) previewClients(repo *Repo, manifest *previewManifest) ([]previewAsset, error) {
-	var assets []previewAsset
-	for _, target := range protocol.ClientTargets {
-		attempt, err := read(a.Store, func(r *store.Reader) (*Attempt, error) {
-			return artifactAttempt(r, repo.ID, manifest.SHA, target.Artifact)
-		})
-		if err != nil {
-			return nil, err
-		}
-		if attempt == nil || !attempt.concluded("success") || attempt.SHA != manifest.SHA || attempt.Job.Name != target.Artifact {
-			return nil, errUnavailableClient
-		}
-		raw, err := os.ReadFile(a.ArtifactPath(attempt.ID, target.Artifact))
-		if err != nil {
-			return nil, errUnavailableClient
-		}
-		data, err := clientartifact.Unpack(target, raw, manifest.SHA)
-		if err != nil {
-			return nil, errUnavailableClient
-		}
-		name := clientAssetName(target.Artifact, target.Binary)
-		assets = append(assets, previewAsset{name, data})
-		manifest.Clients = append(manifest.Clients, previewClient{name, protocol.ClientDigest(data), target.Triple})
-	}
-	return append(assets, previewAsset{"manifest.json", mustJSON(manifest)}), nil
 }
 
 func (a *App) previewNotes(ctx context.Context, repo *Repo, manifest previewManifest, previous string) (string, error) {
@@ -123,11 +85,6 @@ func (a *App) previewNotes(ctx context.Context, repo *Repo, manifest previewMani
 			fmt.Fprintf(&body, "- %s\n", title)
 		}
 	}
-	body.WriteString("\n## 配布物\n\n")
-	for _, client := range manifest.Clients {
-		fmt.Fprintf(&body, "- `%s` (%s)\n", client.Name, client.Target)
-	}
-	body.WriteString("- `manifest.json`\n")
 	return body.String(), nil
 }
 
@@ -170,8 +127,6 @@ func (p *previewPublication) fail(err error, at time.Time) {
 	switch {
 	case errors.Is(err, errPreviewConflict):
 		p.Reason = "conflict"
-	case errors.Is(err, errUnavailableClient):
-		p.Reason = "artifact"
 	case errors.As(err, &remote):
 		p.Reason = remote.publicationReason()
 		if p.Reason == "network" {
@@ -251,25 +206,22 @@ func (a *App) advancePreview(service context.Context, id string, at time.Time, b
 					if err != nil {
 						return err
 					}
-					var assets []previewAsset
 					if strings.HasPrefix(tag, "stable/") {
 						previous = m.state.Released[m.latestStable(repo, tag)]
-						manifest.Tag = ""
-						for _, source := range tags[sha] {
-							if strings.HasPrefix(source, "preview/") {
-								manifest.Tag = source
+						source := manifest
+						source.Tag = ""
+						for _, name := range tags[sha] {
+							if strings.HasPrefix(name, "preview/") {
+								source.Tag = name
 								break
 							}
 						}
-						assets, err = a.upstream.github.previewFiles(service, who, p.Destination, &manifest, true)
-						manifest.Tag, manifest.Kind = tag, "stable"
-						assets = append(assets, previewAsset{"manifest.json", mustJSON(manifest)})
-					} else {
-						assets, err = a.previewClients(repo, &manifest)
+						if err := a.upstream.github.previewPublished(service, who, p.Destination, source); err != nil {
+							return err
+						}
+						manifest.Kind = "stable"
 					}
-					if err != nil {
-						return err
-					}
+					assets := []previewAsset{{"manifest.json", mustJSON(manifest)}}
 					notes, err := a.previewNotes(ctx, repo, manifest, previous)
 					if err != nil {
 						return err
@@ -293,11 +245,4 @@ func (a *App) advancePreview(service context.Context, id string, at time.Time, b
 		}
 		return nil
 	})
-}
-
-func clientAssetName(name, binary string) string {
-	if strings.HasSuffix(binary, ".exe") {
-		return name + ".exe"
-	}
-	return name
 }

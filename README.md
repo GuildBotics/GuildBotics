@@ -13,9 +13,9 @@ GuildBotics includes a code host with repositories, pull requests, CI and ticket
 
 ## What You Need
 
-- The Hub, where GuildBotics and the members run: Linux with KVM access and systemd user services, or an Apple Silicon Mac. Both need Git, Go at the version in `go.mod` or later (`scripts/hub-server.sh` builds with it), and Node.js 24 with npm.
+- The Hub, where GuildBotics and the members run: Linux with KVM access and systemd user services, or an Apple Silicon Mac with macOS 14 or later. Both need Git, Node.js 24 with npm, and what `scripts/hub-server.sh` builds with: Go at the version in `go.mod` or later and a C compiler (gcc on Linux, the Xcode Command Line Tools on a Mac).
 - An API key for OpenAI, Anthropic or Google Gemini, and an account for Codex, Claude Code or Grok Build.
-- Other machines (Windows, Linux or macOS) need only an OpenSSH client. Enable the OpenSSH server on Linux or Remote Login on macOS on the Hub.
+- Other machines (Windows, Linux or macOS) need only an OpenSSH client; a Mac has the same hardware and macOS requirements as the Hub. The Hub builds the client they install, only for the operating systems the owner picks. Building in the isolated environment of a dedicated image takes a few minutes to download the first time and uses about 5 GB of disk. A Hub on a Mac builds the macOS client without it. Enable the OpenSSH server on Linux or Remote Login on macOS on the Hub.
 
 To send chat instructions to a member while work is in progress, we recommend at least **two slots in total** across machines that accept member runs, including the Hub if it accepts them. The work and the chat each use one slot. If you have only one such machine, open it under **Settings → Machines** and set **Member runs → Parallel runs** to at least 2, provided it has enough CPU and memory. CI jobs have their own slots (**CI → Parallel jobs**) but use the same memory, so leave enough memory for the jobs that run at the same time.
 
@@ -57,7 +57,7 @@ Turn off **Update automatically** to check availability only until you turn it b
 | Runner | Run isolated environments for member runs and CI | A Windows or Linux x86_64 worker or an Apple Silicon Mac |
 | Backup | Receive and copy Hub backups | A backup destination |
 
-1. On the Hub, an administrator runs `sudo sh scripts/hub-server.sh forward-setup` once, checks `sudo sh scripts/hub-server.sh forward-status`, then the owner restarts the Hub. Press **Add machine** in **Settings → Machines** to see the join command and the host key fingerprint.
+1. On the Hub, an administrator runs `sudo sh scripts/hub-server.sh forward-setup` once, checks `sudo sh scripts/hub-server.sh forward-status`, then the owner restarts the Hub. Press **Add machine** in **Settings → Machines** and turn on the operating system of the machine to connect. The join command appears once its client is built, next to the host key fingerprint.
 2. On the other machine, use the scripts from the same release. Run `sh scripts/hub-forward.sh join --hub HOST` or on Windows `powershell -File scripts/hub-forward.ps1 -Action join -Hub HOST`. Compare the SSH fingerprint before accepting. The script uses a dedicated key.
 3. Compare the machine name and approval code on both screens. Choose roles based on how you use the machine, then approve it.
    - To develop with an interactive agent while using the GuildBotics screens, select **Owner and Member**. Interactive agents running under the same OS account as you can also operate the Hub as the owner.

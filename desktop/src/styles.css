@@ -312,6 +312,12 @@ body {
   border-radius: 6px !important;
 }
 
+/* A switch that cannot be changed now still shows that it is on. */
+.mantine-Switch-input:checked:disabled + .mantine-Switch-track {
+  --switch-bg: var(--switch-color);
+  opacity: 0.5;
+}
+
 /* Setup navigation */
 .setting-row {
   align-items: center;

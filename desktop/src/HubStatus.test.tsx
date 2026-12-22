@@ -3,13 +3,7 @@ import { describe, expect, it } from "vitest";
 import { TestMantineProvider } from "./test/TestMantineProvider";
 import i18n from "./i18n";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import {
-  HubStatusBand,
-  HubUpdateNotice,
-  HubUpdates,
-  JoinAvailability,
-  type HubStatus,
-} from "./HubStatus";
+import { HubStatusBand, HubUpdateNotice, HubUpdates, type HubStatus } from "./HubStatus";
 import { fakeApi, json } from "./test/http";
 import { MemoryRouter } from "react-router";
 const status: HubStatus = {
@@ -171,7 +165,6 @@ it("changes channel, pauses indefinitely, then requests only the displayed relea
       json(200, {
         current: { tag: "preview/start" },
         preferences,
-        clients_ready: false,
         check: { state: "available", tag: "stable/new", sha, checked: "2026-01-01T00:00:00Z" },
       }),
     ["POST " + path + "/preferences"]: ({ body }) => {
@@ -183,12 +176,10 @@ it("changes channel, pauses indefinitely, then requests only the displayed relea
     <QueryClientProvider client={client}>
       <TestMantineProvider>
         <HubUpdates />
-        <JoinAvailability />
       </TestMantineProvider>
     </QueryClientProvider>,
   );
-  expect(await screen.findByText(/preparing the clients/)).toBeVisible();
-  expect(screen.getByRole("link")).toHaveAttribute(
+  expect(await screen.findByRole("link")).toHaveAttribute(
     "href",
     "https://github.com/GuildBotics/GuildBotics/releases/tag/preview/start",
   );
@@ -196,7 +187,6 @@ it("changes channel, pauses indefinitely, then requests only the displayed relea
   expect(await screen.findByText(/until stable catches up/)).toBeVisible();
   fireEvent.click(screen.getByLabelText("Update automatically"));
   expect(await screen.findByText(/security fixes/)).toBeVisible();
-  expect(screen.getByText(/Ask the owner/)).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "Update now" }));
   await screen.findByText(/Update available/);
   expect(api.calls("POST", path + "/preferences").map((r) => r.body)).toEqual([

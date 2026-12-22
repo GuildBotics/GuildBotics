@@ -632,7 +632,6 @@ case "$action" in
             fail "A different build is installed. Run: $self update"
         fi
         if [ -n "${GUILDBOTICS_HUB_RELEASE:-}" ]; then
-            "$candidate" server hub-clients --checkout "$repo" --sha "$revision"
             if [ -n "$verified_install" ]; then
                 mkdir -p "$hub/release-tags"
                 printf '%s' "$GUILDBOTICS_HUB_RELEASE" >"$lock/tag"
@@ -685,16 +684,15 @@ case "$action" in
         fi
         build_head
         previous=$(built_from "$current")
-        # The candidate knows which distribution targets its version needs.
-        stage="preparing client releases"
-        "$candidate" server hub-clients --checkout "$repo" --sha "$revision" ||
-            fail "Client distribution is unavailable. Retry the update after client CI finishes."
         if [ "$candidate" = "$previous" ]; then
             printf 'The Hub already uses %s.\n' "$revision"
             install_assets
             exit 0
         fi
         remove_unused_builds
+        # Before the switch: machines that joined update to this version after it.
+        stage="building the clients for other machines"
+        "$candidate" server hub-clients --previous "$(basename "${previous%/*}")"
         # Copy while the server still runs; current stays until the switch.
         cp "$current" "$lock/update-from"
         backup_and_rehearse

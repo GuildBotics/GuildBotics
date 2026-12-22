@@ -45,6 +45,8 @@ type Options struct {
 	InstanceID string
 	// HubExecutable is the path of the running Hub binary.
 	HubExecutable string
+	// BuildClient builds and publishes this build's client for a system.
+	BuildClient func(ctx context.Context, system string) error
 	// Keychain holds the machine's key to its secret stores.
 	Keychain config.Keychain
 	// Workspace is the workspace selected at the start, or "".
@@ -113,6 +115,8 @@ type API struct {
 	hubMu                  sync.Mutex
 	hubPhase               *hubPhase
 	hubUpdateDir           string
+	clientBuilds           map[string]clientState
+	buildClient            func(ctx context.Context, system string) error
 	usageMu                sync.Mutex
 	usage                  map[string]*usageProbe
 	probeSlots             chan struct{}
@@ -162,6 +166,8 @@ func New(opts Options) *API {
 		now:                opts.Now,
 		Shutdown:           newShutdown(),
 		Work:               newWork(),
+		clientBuilds:       map[string]clientState{},
+		buildClient:        opts.BuildClient,
 	}
 	if opts.HubExecutable == "" {
 		opts.HubExecutable, _ = os.Executable()

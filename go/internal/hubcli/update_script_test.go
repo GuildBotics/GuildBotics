@@ -278,7 +278,7 @@ func TestHubScriptAutoUpdateSelectsTheLatestCompatibleRelease(t *testing.T) {
 	}
 }
 
-func TestHubScriptUpdateWaitsForManualStepsAndClientArtifacts(t *testing.T) {
+func TestHubScriptUpdateWaitsForManualStepsAndBuildsClients(t *testing.T) {
 	h := newScriptHub(t)
 	h.operation("install", true)
 	h.remote()
@@ -317,20 +317,18 @@ func TestHubScriptUpdateWaitsForManualStepsAndClientArtifacts(t *testing.T) {
 		t.Fatal("a partial confirmation unexpectedly changed the checkout or repeated the notice")
 	}
 	writeFixture(t, confirmation, string(confirmed), 0o600)
-	h.write("missing-clients", "")
-	h.operation("auto-once", true)
-	h.current("old")
-	h.remove("missing-clients")
 	h.operation("auto-once", true)
 	h.current("new")
+	// An update builds the clients the running version has, before it stops
+	// the server; without them it does not switch.
+	requireHubText(t, h.read("calls"), "|server|hub-clients|--previous|"+running+"\n")
 	h.releases()
 	h.operation("auto-once", true)
-	requireHubText(t, h.read("calls"), "|server|hub-clients|--checkout|")
 	h.commit("newer", 10)
-	h.write("missing-clients", "")
-	requireHubText(t, h.operation("update", false), "Client distribution is unavailable")
+	h.write("fail-clients", "")
+	requireHubText(t, h.operation("update", false), "failed during building the clients for other machines")
 	h.current("new")
-	h.remove("missing-clients")
+	h.remove("fail-clients")
 	h.operation("update", true)
 	h.current("newer")
 }

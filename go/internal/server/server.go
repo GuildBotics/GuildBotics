@@ -33,7 +33,9 @@ const embeddedCloseTimeout = 5 * time.Second
 
 // Options are what a server starts from, as its entry reads them.
 type Options struct {
-	Backup        func(context.Context, string, bool) error
+	Backup func(context.Context, string, bool) error
+	// BuildClient builds and publishes this build's client for a system.
+	BuildClient   func(ctx context.Context, system string) error
 	DiagnosticLog string
 	// StartServices starts the service even if its workspace disables auto-start.
 	StartServices bool
@@ -183,6 +185,7 @@ func start(opts Options, lock *base.FileLock) (*Server, error) {
 	}
 	options := api.Options{
 		Backup:           opts.Backup,
+		BuildClient:      opts.BuildClient,
 		Auth:             credentials,
 		Data:             opts.Data,
 		IdentityRoot:     opts.IdentityRoot,

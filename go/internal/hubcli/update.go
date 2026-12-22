@@ -588,7 +588,7 @@ func (h *hubUpdater) tick(ctx context.Context) {
 		// The running build keeps serving, so a preflight failure is
 		// reported only once it outlasts transient refusals.
 		delay := time.Duration(0)
-		if stage == "preflight" || ((stage == "releases" || stage == "clients") && h.state.Check != nil) {
+		if stage == "preflight" || (stage == "releases" && h.state.Check != nil) {
 			delay = h.wait
 		}
 		h.blocker(ctx, sha, stage, err.Error(), "inspect the auto-update log and correct the cause", "", delay)

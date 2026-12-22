@@ -49,8 +49,8 @@ type serverArguments struct {
 		Phase, Commit, Subject *string
 	} `cmd:"" hidden:""`
 	HubClients *struct {
-		Checkout string `required:""`
-		SHA      string `name:"sha" required:""`
+		System   []string `enum:"windows,linux,macos" sep:"none"`
+		Previous string
 	} `cmd:"" hidden:""`
 	HubData *hubDataArguments `cmd:""`
 	GitHook *struct {

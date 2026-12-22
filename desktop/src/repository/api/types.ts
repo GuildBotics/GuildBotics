@@ -766,7 +766,7 @@ export interface ReleasePoint {
 export interface Publication {
   status: "running" | "published" | "waiting" | "stopped";
   stage: "tag" | "assets" | "publish";
-  reason?: "conflict" | "permission" | "artifact" | "network" | "manifest";
+  reason?: "conflict" | "permission" | "network" | "manifest";
   next_at?: string;
   url?: string;
 }

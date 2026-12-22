@@ -8,6 +8,11 @@ export const ja: Record<MessageKey, string> = {
   "machines.title": "マシン",
   "machines.help": "Hub と、Hub につないだマシンです。行を開くと、そのマシンの設定を変えられます。",
   "machines.add": "マシンを追加",
+  "machines.clients":
+    "つなぐマシンの OS をオンにすると、その OS 用のクライアントをこの Hub が作り、Hub を更新するたびに作り直します。その OS のマシンを使っている間は、オンのままにしてください。",
+  "machines.clientBuilding": "クライアントを作っています（数分かかります）",
+  "machines.clientFailed": "クライアントを作れませんでした。",
+  "machines.clientRetry": "もう一度作る",
   "machines.check":
     "新しいマシンで、その OS のコマンドを実行してください。申請が「承認待ち」に出ます。ホスト鍵の指紋と承認コードが同じことを確かめてください。",
   "machines.fingerprint": "Hub のホスト鍵の指紋",
@@ -147,7 +152,6 @@ export const ja: Record<MessageKey, string> = {
   "preview.retry": "再試行",
   "preview.now": "今すぐ再試行",
   "preview.permission": "App のインストール先と Contents の書き込み権限を確認してください。",
-  "preview.artifact": "配布物がないか検証に失敗しました。CI で再作成してください。",
   "preview.manifest": "更新手順と保存形式の履歴を確認してください。",
   "preview.network": "GitHub との通信に失敗しました。",
   "preview.conflict": "同名で内容が違います。GitHub のタグと配布物を確認してください。",

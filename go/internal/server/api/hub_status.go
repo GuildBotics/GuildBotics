@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"guildbotics/go/internal/base"
-	"guildbotics/go/internal/server/ops/clientrelease"
 )
 
 type hubPhase struct {
@@ -183,7 +182,7 @@ func (a *API) hubStatus(w http.ResponseWriter, _ *http.Request) {
 			}
 		}
 	}
-	result := map[string]any{"current": nil, "target": nil, "operation": operation, "update": update}
+	result := map[string]any{"current": nil, "target": nil, "operation": operation, "update": update, "clients": a.clients()}
 	if a.hubUpdateDir != "" {
 		if prefs, err := base.ReadHubPreferences(a.hubUpdateDir); err == nil {
 			if build.SHA != nil && prefs.Until == *build.SHA {
@@ -199,7 +198,6 @@ func (a *API) hubStatus(w http.ResponseWriter, _ *http.Request) {
 				}
 				result["check"] = check
 			}
-			result["clients_ready"] = clientrelease.Ready(a.data, base.BuildVersion())
 		}
 	}
 	if current != nil {

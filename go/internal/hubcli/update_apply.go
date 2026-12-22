@@ -59,10 +59,9 @@ func (h *hubUpdater) inspect(ctx context.Context, sha, stage *string) error {
 		return err
 	}
 	var history branvil.HubReleaseList
-	h.settings[preparedClients] = nil
 	delete(h.settings, hubTag)
 	if prefs.Channel == "" {
-		history, err = h.localHistory(ctx, head, running, stage)
+		history, err = h.localHistory(ctx, head, stage)
 		if err != nil {
 			return err
 		}
@@ -134,20 +133,6 @@ func (h *hubUpdater) inspect(ctx context.Context, sha, stage *string) error {
 	if err != nil || !confirmed {
 		return err
 	}
-	*stage = "clients"
-	if prefs.Channel != "" {
-		if err := publicClients(ctx, filepath.Join(*h.settings[base.HomeEnv], "data"), candidate.Name, *sha); err != nil {
-			h.state.Check.State = checkFailure(err)
-			h.persist()
-			return err
-		}
-	} else {
-		var prepared any
-		if err := h.cli(ctx, &prepared, "server", "hub-clients", "--checkout", h.checkout, "--sha", *sha); err != nil {
-			return err
-		}
-	}
-	h.clearBlocker(*stage)
 	*stage = "image"
 	var environment updaterEnvironment
 	if err := h.cli(ctx, &environment, "environment", "status", "--format", "json"); err != nil {
@@ -184,7 +169,6 @@ func (h *hubUpdater) inspect(ctx context.Context, sha, stage *string) error {
 	}
 	if prefs.Channel != "" {
 		h.settings[hubTag] = &candidate.Name
-		h.settings[preparedClients] = sha
 		if err := base.AtomicWriteMode(filepath.Join(h.dir, "release-tags", *sha), []byte(candidate.Name), 0600); err != nil {
 			return err
 		}
