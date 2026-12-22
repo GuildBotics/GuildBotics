@@ -1,4 +1,4 @@
-"""Exercise both digest CLIs with disposable gh, uv and npm commands."""
+"""Exercise the outdated dependency digest CLI with disposable gh, uv and npm commands."""
 
 import json
 import subprocess
@@ -9,25 +9,12 @@ import pytest
 
 SCRIPTS = Path(__file__).resolve().parents[2] / "scripts"
 REPO = "example/project"
-ALERT = "<!-- dependabot-alert-digest"
 OUTDATED = "<!-- outdated-dependency-digest"
+UNRELATED = "<!-- another-digest"
 
 
-def alert(number, name, severity, patched=None):
-    return {
-        "number": number,
-        "dependency": {"package": {"name": name, "ecosystem": "pip"}},
-        "security_vulnerability": {
-            "severity": severity,
-            "vulnerable_version_range": "< 2",
-            "first_patched_version": {"identifier": patched} if patched else None,
-        },
-        "security_advisory": {
-            "ghsa_id": f"GHSA-{number}",
-            "summary": f"Advisory {name}",
-        },
-        "html_url": f"https://example.invalid/alerts/{number}",
-    }
+UV_CURRENT = "example v1\n└── agno v2\n"
+UV_OUTDATED = "example v1\n└── agno v1 (latest: v2)\n"
 
 
 def issue(prefix, ids):
@@ -62,9 +49,10 @@ sys.exit(status)
     monkeypatch.setenv("PATH", str(tmp_path))
     monkeypatch.setenv("GITHUB_REPOSITORY", REPO)
 
-    def run(script, *args, alerts=(), issues=(), responses=None):
+    def run(*args, outdated=False, issues=(), responses=None):
         replies = {
-            "gh api --paginate": (json.dumps(alerts), "", 0),
+            "uv": (UV_OUTDATED if outdated else UV_CURRENT, "", 0),
+            "npm": ("{}", "", 0),
             "gh issue list": (json.dumps(issues), "", 0),
             "gh issue create": ("https://example.invalid/issues/9\n", "", 0),
             "gh issue edit": ("", "", 0),
@@ -74,7 +62,13 @@ sys.exit(status)
         }
         (tmp_path / "replies").write_text(json.dumps(replies), encoding="utf-8")
         result = subprocess.run(
-            [sys.executable, str(SCRIPTS / script), *args],
+            [
+                sys.executable,
+                str(SCRIPTS / "outdated_dependency_digest.py"),
+                "--repo-root",
+                str(tmp_path),
+                *args,
+            ],
             cwd=tmp_path,
             stdin=subprocess.DEVNULL,
             capture_output=True,
@@ -88,38 +82,23 @@ sys.exit(status)
     return run
 
 
-def test_alert_cli_creates_a_sorted_report(digest):
-    result, calls = digest(
-        "dependabot_alert_digest.py",
-        alerts=[alert(2, "older", "low"), alert(3, "urgent", "high", "2")],
-        issues=[issue(OUTDATED, "npm:unrelated")],
-    )
+def test_outdated_cli_creates_a_report_beside_unrelated_issues(digest):
+    result, calls = digest(outdated=True, issues=[issue(UNRELATED, "pip:agno")])
 
     assert result.returncode == 0, result.stderr
-    api, listing, create = calls
-    assert api[1] == [
-        "api",
-        "--paginate",
-        f"/repos/{REPO}/dependabot/alerts?state=open&per_page=100",
-    ]
+    _, _, listing, create = calls
     assert listing[1][:4] == ["issue", "list", "--repo", REPO]
     assert create[1][:4] == ["issue", "create", "--repo", REPO]
-    body = create[2]
-    assert body.startswith(f"{ALERT} ids=3,2 -->\n")
-    assert "| high | `pip` / `urgent` | `< 2` | `2` |" in body
-    assert "| low | `pip` / `older` | `< 2` | — |" in body
-    assert "**未解決 2 件** — critical 0 / high 1 / medium 0 / low 1" in body
-    assert "Advisory urgent" in body and "Advisory older" in body
+    assert create[1][4:6] == ["--title", "更新可能な依存の一覧"]
+    assert create[2].startswith(f"{OUTDATED} ids=pip:agno -->\n")
+    assert "| `agno` | `1` | `2` |" in create[2]
 
 
-def test_outdated_cli_refreshes_and_comments_only_on_new_items(digest, tmp_path):
+def test_outdated_cli_refreshes_and_comments_only_on_new_items(digest):
     result, calls = digest(
-        "outdated_dependency_digest.py",
-        "--repo-root",
-        str(tmp_path),
-        issues=[issue(OUTDATED, "pip:agno"), issue(ALERT, "3")],
+        issues=[issue(OUTDATED, "pip:agno"), issue(UNRELATED, "npm:react")],
         responses={
-            "uv": ("example v1\n└── agno v1 (latest: v2)\n", "", 0),
+            "uv": (UV_OUTDATED, "", 0),
             "npm": (
                 json.dumps({"react": [{"current": "18", "latest": "19"}] * 2}),
                 "",
@@ -143,14 +122,14 @@ def test_outdated_cli_refreshes_and_comments_only_on_new_items(digest, tmp_path)
 
 
 @pytest.mark.parametrize(
-    ("args", "alerts", "issues", "writes"),
+    ("args", "outdated", "issues", "writes"),
     [
-        ((), [], [], []),
-        ((), [], [issue(ALERT, "3")], ["close"]),
-        ((), [alert(3, "known", "low")], [issue(ALERT, "3")], ["edit"]),
-        (("--dry-run",), [], [issue(ALERT, "3")], []),
-        (("--dry-run",), [alert(3, "known", "low")], [], []),
-        (("--dry-run",), [alert(3, "known", "low")], [issue(ALERT, "3")], []),
+        ((), False, [], []),
+        ((), False, [issue(OUTDATED, "pip:agno")], ["close"]),
+        ((), True, [issue(OUTDATED, "pip:agno")], ["edit"]),
+        (("--dry-run",), False, [issue(OUTDATED, "pip:agno")], []),
+        (("--dry-run",), True, [], []),
+        (("--dry-run",), True, [issue(OUTDATED, "npm:react")], []),
     ],
     ids=[
         "empty",
@@ -161,52 +140,48 @@ def test_outdated_cli_refreshes_and_comments_only_on_new_items(digest, tmp_path)
         "preview-edit",
     ],
 )
-def test_alert_cli_issue_lifecycle(digest, args, alerts, issues, writes):
-    result, calls = digest(
-        "dependabot_alert_digest.py", *args, alerts=alerts, issues=issues
-    )
+def test_outdated_cli_issue_lifecycle(digest, args, outdated, issues, writes):
+    result, calls = digest(*args, outdated=outdated, issues=issues)
 
     assert result.returncode == 0, result.stderr
-    assert [argv[0] for _, argv, _ in calls[:2]] == ["api", "issue"]
-    assert [argv[1] for _, argv, _ in calls[2:]] == writes
+    assert [call[0] for call in calls[:2]] == ["uv", "npm"]
+    assert calls[2][1][:2] == ["issue", "list"]
+    assert [argv[1] for _, argv, _ in calls[3:]] == writes
     if writes == ["close"]:
-        assert calls[2][1][2:7] == ["7", "--repo", REPO, "--reason", "completed"]
-
-
-def test_alert_cli_reports_a_failed_read_before_any_issue_operation(digest):
-    result, calls = digest(
-        "dependabot_alert_digest.py",
-        responses={"gh api --paginate": ("", "HTTP 403: Resource not accessible\n", 1)},
-    )
-
-    assert result.returncode != 0
-    assert "HTTP 403: Resource not accessible" in result.stderr
-    assert [args[0] for _, args, _ in calls] == ["api"]
-
-
-def test_alert_cli_comments_with_the_new_advisory(digest):
-    result, calls = digest(
-        "dependabot_alert_digest.py",
-        alerts=[alert(2, "known", "low"), alert(3, "new", "high")],
-        issues=[issue(ALERT, "2")],
-    )
-
-    assert result.returncode == 0, result.stderr
-    _, _, edit, comment = calls
-    assert edit[1][:3] == ["issue", "edit", "7"]
-    assert comment[1][:3] == ["issue", "comment", "7"]
-    assert "`new` — [GHSA-3](https://example.invalid/alerts/3)" in comment[2]
-    assert "`known`" not in comment[2]
+        assert calls[3][1][2:7] == ["7", "--repo", REPO, "--reason", "completed"]
+        assert calls[3][1][7:] == [
+            "--comment",
+            "更新可能な依存が無くなったため、この issue をクローズします。",
+        ]
+    if "--dry-run" in args and outdated:
+        assert f"{OUTDATED} ids=pip:agno -->" in result.stdout
 
 
 @pytest.mark.parametrize(
-    "script", ["dependabot_alert_digest.py", "outdated_dependency_digest.py"]
+    ("responses", "reads"),
+    [
+        ({"uv": ("", "error: lock is stale\n", 2)}, ["uv"]),
+        (
+            {"gh issue list": ("", "HTTP 403: Resource not accessible\n", 1)},
+            ["uv", "npm", "gh"],
+        ),
+    ],
+    ids=["dependency-read", "issue-read"],
 )
-def test_digest_requires_a_target_before_accessing_external_tools(
-    digest, monkeypatch, script
+def test_outdated_cli_stops_at_a_failed_read_before_any_issue_write(
+    digest, responses, reads
 ):
+    result, calls = digest(outdated=True, responses=responses)
+
+    assert result.returncode != 0
+    assert [call[0] for call in calls] == reads
+    if reads[-1] == "gh":
+        assert "HTTP 403: Resource not accessible" in result.stderr
+
+
+def test_digest_requires_a_target_before_accessing_external_tools(digest, monkeypatch):
     monkeypatch.delenv("GITHUB_REPOSITORY")
-    result, calls = digest(script)
+    result, calls = digest()
 
     assert result.returncode == 2
     assert "--repo is required" in result.stderr
