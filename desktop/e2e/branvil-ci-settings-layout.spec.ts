@@ -436,8 +436,14 @@ test.describe("Japanese machine status", () => {
     const hub = page.getByRole("row").filter({ hasText: "Test Hub" });
     const sizes = hub.getByText(/^1 環境あたり .*CPU .*GiB$/);
     await expect(sizes).toHaveCount(2);
+    const list = page.locator(".machine-status-list");
     for (const width of [1024, 1440]) {
       await page.setViewportSize({ width, height: 1000 });
+      expect(await list.evaluate((node) => node.scrollWidth - node.clientWidth)).toBe(0);
+      const heights = await list
+        .locator(".machine-status-row")
+        .evaluateAll((rows) => rows.map((row) => row.offsetHeight));
+      expect(new Set(heights).size).toBe(1);
       for (const name of ["CI 実行環境", "エージェント実行環境"]) {
         const header = page.getByRole("columnheader", { name });
         expect(
