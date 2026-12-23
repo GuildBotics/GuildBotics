@@ -488,7 +488,7 @@ func (a *App) routes() []Route {
 			if err != nil {
 				return Page[verificationCommit]{}, err
 			}
-			return a.verificationCommits(r.ctx(), r.caller, r.path("repo"), page)
+			return a.verificationCommits(r.ctx(), r.caller, r.path("repo"), page, r.query["range"])
 		})},
 		{"GET", "/repos/{repo}/releases", member, ok(func(r *request) (*releaseView, error) {
 			return a.releases(r.ctx(), r.caller, r.path("repo"), r.get("since"), nil)

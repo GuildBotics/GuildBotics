@@ -780,6 +780,7 @@ export interface Promotion {
   required?: string;
 }
 export interface Release {
+  has_other_commits?: boolean;
   running?: boolean;
   promotable?: boolean;
   publication?: Publication;

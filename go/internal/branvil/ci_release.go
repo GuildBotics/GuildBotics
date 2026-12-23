@@ -272,13 +272,16 @@ func (m *releaseMain) tags() map[string][]string {
 }
 
 func (m *releaseMain) unreleased() []string {
-	tags := m.tags()
-	for i, sha := range m.history {
+	return beforeRelease(m.history, m.tags())
+}
+
+func beforeRelease(history []string, tags map[string][]string) []string {
+	for i, sha := range history {
 		if len(tags[sha]) > 0 {
-			return m.history[:i]
+			return history[:i]
 		}
 	}
-	return m.history
+	return history
 }
 
 func (m *releaseMain) verified(sha string) bool { return m.refs["refs/branvil/verified/"+sha] == sha }
@@ -452,10 +455,11 @@ type releaseInput struct {
 }
 
 type releaseSummary struct {
-	Running     bool                `json:"running,omitzero"`
-	Promotable  bool                `json:"promotable,omitzero"`
-	Publication *previewPublication `json:"publication,omitempty"`
-	Name        string              `json:"name"`
+	HasOtherCommits bool                `json:"has_other_commits,omitzero"`
+	Running         bool                `json:"running,omitzero"`
+	Promotable      bool                `json:"promotable,omitzero"`
+	Publication     *previewPublication `json:"publication,omitempty"`
+	Name            string              `json:"name"`
 	verificationCommitInfo
 }
 
@@ -565,7 +569,14 @@ func (a *App) releases(ctx context.Context, c *caller, path string, since *strin
 			}
 		}
 		tags := m.tags()
-		shas := slices.DeleteFunc(slices.Clone(history), func(sha string) bool { return len(tags[sha]) == 0 })
+		var shas []string
+		hasOthers := map[string]bool{}
+		for i, sha := range history {
+			if len(tags[sha]) > 0 {
+				shas = append(shas, sha)
+				hasOthers[sha] = i+1 < len(m.history) && len(tags[m.history[i+1]]) == 0
+			}
+		}
 		if len(shas) == 0 {
 			return nil
 		}
@@ -601,7 +612,7 @@ func (a *App) releases(ctx context.Context, c *caller, path string, since *strin
 				if since != nil && strings.HasPrefix(name, "stable/") && len(tags[sha]) > 1 {
 					continue
 				}
-				row := releaseSummary{Publication: m.state.Publications[name], Name: name, verificationCommitInfo: info}
+				row := releaseSummary{HasOtherCommits: hasOthers[sha], Publication: m.state.Publications[name], Name: name, verificationCommitInfo: info}
 				if repo.PublishPreviews {
 					row.Running = sha == running
 					row.Promotable = m.eligible(repo, name, latest)

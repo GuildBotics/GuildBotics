@@ -1,4 +1,4 @@
-"""Check the Windows jobs against Git's path matching on a disposable tree."""
+"""Check the Windows and macOS jobs against Git's path matching on a disposable tree."""
 
 import gzip
 import hashlib
@@ -14,7 +14,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def test_windows_job_selection(tmp_path, monkeypatch):
+def test_native_job_selection(tmp_path, monkeypatch):
     monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
     subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
@@ -37,7 +37,10 @@ def test_windows_job_selection(tmp_path, monkeypatch):
         "scripts/test-windows-client.sh",
     }
     forward = {"tests/scripts/test_hub_forward_windows.py"}
-    for name in shared | go | forward | {"README.md"}:
+    macos = {".guildbotics-ci.toml", "scripts/hub-forward.ps1"} | go
+    macos -= {"records/golden/data/input", "scripts/test-windows-client.sh"}
+    macos |= {"scripts/build-client.sh"}
+    for name in shared | go | forward | macos | {"README.md"}:
         path = tmp_path / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.touch()
@@ -47,7 +50,7 @@ def test_windows_job_selection(tmp_path, monkeypatch):
     )
     selected = {}
     for job in pipeline["jobs"]:
-        if job.get("os") == "windows" and job.get("required"):
+        if job.get("os") and job.get("required"):
             globs = [":(glob)" + path for path in job["paths"]]
             files = subprocess.check_output(
                 ["git", "ls-files", "--others", "--", *globs], cwd=tmp_path, text=True
@@ -56,6 +59,7 @@ def test_windows_job_selection(tmp_path, monkeypatch):
     assert selected == {
         "go-windows": shared | go,
         "hub-forward-windows": shared | forward,
+        "go-macos": macos,
     }
 
 

@@ -3,6 +3,7 @@ package branvil
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -204,7 +205,7 @@ func (h *verificationHistory) nearest(r *store.Reader, repo *Repo, candidates []
 	return nil, nil
 }
 
-func (a *App) verificationCommits(ctx context.Context, c *caller, path string, page *pageReq) (Page[verificationCommit], error) {
+func (a *App) verificationCommits(ctx context.Context, c *caller, path string, page *pageReq, scope string) (Page[verificationCommit], error) {
 	out := Page[verificationCommit]{Items: []verificationCommit{}}
 	repo, err := a.visible(c, path)
 	if err != nil {
@@ -222,7 +223,40 @@ func (a *App) verificationCommits(ctx context.Context, c *caller, path string, p
 		dir := a.Layout.RepoDir(repo.Path)
 		start := h.tip
 		var candidates []string
-		if after != "" {
+		count := page.limit + 1
+		if scope != "" {
+			m, err := a.releaseMain(ctx, repo)
+			if err != nil {
+				return err
+			}
+			var commits []string
+			if scope == "unreleased" {
+				commits = m.unreleased()
+			} else {
+				tags := m.tags()
+				i := slices.Index(m.history, scope)
+				if i < 0 || len(tags[scope]) == 0 {
+					return errInvalid("Expected a release commit SHA.")
+				}
+				commits = beforeRelease(m.history[i+1:], tags)
+				candidates = []string{scope}
+			}
+			if after != "" {
+				i := slices.Index(commits, after)
+				if i < 0 {
+					return errInvalidCursor()
+				}
+				newer := slices.Clone(commits[:i+1])
+				slices.Reverse(newer)
+				candidates = append(newer, candidates...)
+				commits = commits[i+1:]
+			}
+			if len(commits) == 0 {
+				return nil
+			}
+			start = commits[0]
+			count = min(count, len(commits))
+		} else if after != "" {
 			info, err := a.git.commitInfo(ctx, dir, after)
 			if err != nil || info == nil || len(info.Parents) == 0 {
 				return err
@@ -236,7 +270,7 @@ func (a *App) verificationCommits(ctx context.Context, c *caller, path string, p
 				candidates = append([]string{after}, newer...)
 			}
 		}
-		text, err := a.git.runOK(ctx, dir, "log", fmt.Sprintf("--max-count=%d", page.limit+1),
+		text, err := a.git.runOK(ctx, dir, "log", fmt.Sprintf("--max-count=%d", count),
 			"--first-parent", "--format=%H%x00%s%x00%an%x00%ae%x00%aI", start, "--")
 		if err != nil {
 			return err
