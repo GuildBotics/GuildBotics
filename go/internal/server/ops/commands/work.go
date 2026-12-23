@@ -14,11 +14,13 @@ import (
 	"guildbotics/go/internal/environment"
 	"guildbotics/go/internal/observability"
 	"guildbotics/go/internal/protocol"
+	"guildbotics/go/internal/server/ops/execution"
 	"guildbotics/go/internal/wire"
 )
 
 // Work describes an autonomous run at the same boundary as a manual command.
 type Work struct {
+	AdditionalKey execution.WorkKey
 	// InputAccepted is called once the guest can accept further instructions.
 	InputAccepted                func()
 	Source, Kind, Subject, RunID string

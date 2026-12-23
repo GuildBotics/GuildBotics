@@ -113,6 +113,7 @@ type Started struct {
 	record        observability.RunRecord
 	repair        bool
 	after         func(context.Context, *Started, *Refusal) *Refusal
+	additionalKey execution.WorkKey
 	before        func(context.Context) error
 	mask          observability.Redactor
 	maskComplete  bool
@@ -297,7 +298,7 @@ func (r *Runner) start(s Setting, request protocol.RunRequest, language string, 
 	}
 
 	return &Started{
-		runner: r, setting: s, language: language, roots: roots, repair: work.Repair, before: work.Before, inputAccepted: work.InputAccepted, after: work.After, preparation: preparation, interrupted: work.Interrupted,
+		runner: r, setting: s, language: language, roots: roots, repair: work.Repair, before: work.Before, additionalKey: work.AdditionalKey, inputAccepted: work.InputAccepted, after: work.After, preparation: preparation, interrupted: work.Interrupted,
 		label: label, failedStatus: work.FailedStatus, failedCode: work.FailedCode, result: work.Result,
 		defaultCwd: work.Cwd == "", inputs: inputs, place: work.Place,
 		record: observability.RunRecord{SchemaVersion: base.SharedRecordSchemaVersion, RunID: traceID, WorkKind: work.Kind,
@@ -335,7 +336,7 @@ func (s *Started) Run(ctx context.Context) (Ran, *Refusal) {
 	err := boundary.Run(ctx, execution.Admission{
 		Resources: s.resources, Usage: &s.usage,
 		Workspace: s.setting.Workspace, Identity: s.setting.IdentityRoot, Command: c.Name, Record: s.record,
-		Redactor: s.mask, Key: workKey(c),
+		Redactor: s.mask, Key: workKey(c), AdditionalKey: s.additionalKey,
 		Now: s.setting.now, Log: s.setting.Log,
 	}, func(ctx context.Context) observability.RunState {
 		if s.place != nil {

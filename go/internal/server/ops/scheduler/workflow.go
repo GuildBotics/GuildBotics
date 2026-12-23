@@ -23,14 +23,15 @@ import (
 
 type ticketWork struct {
 	kind, target, subject, pullURL string
+	authorKey                      execution.WorkKey
 }
 
-func (m *member) ticketWork(ctx context.Context, task *branvil.Task) ticketWork {
+func (m *member) ticketWork(ctx context.Context, workspace string, task *branvil.Task) ticketWork {
 	kind, target, subject := "ticket", "ticket", task.URL
 	pullURL := ""
 	if task.PullRequestURL != nil {
 		kind, target, pullURL = "pull_request_review", "pull_request", *task.PullRequestURL
-		if task.TriggerReason == "pull_request_feedback" {
+		if task.TriggerReason == "pull_request_feedback" || task.Resumes != nil {
 			pr, err := m.code.PullView(ctx, pullURL)
 			if err != nil || pr == nil {
 				return ticketWork{}
@@ -43,10 +44,14 @@ func (m *member) ticketWork(ctx context.Context, task *branvil.Task) ticketWork 
 	} else if task.TriggerReason == "issue_mention" && (task.Assignee == nil || *task.Assignee != m.person) {
 		kind = "ticket_mention"
 	}
+	var authorKey execution.WorkKey
 	if awaited := task.Resumes; awaited != nil {
+		if kind != awaited.WorkKind || subject != awaited.WorkIdentity {
+			authorKey = execution.Item(workspace, m.person, kind, subject)
+		}
 		kind, subject = awaited.WorkKind, awaited.WorkIdentity
 	}
-	return ticketWork{kind, target, subject, pullURL}
+	return ticketWork{kind, target, subject, pullURL, authorKey}
 }
 
 func (m *member) runTicket(ctx context.Context, r *running, selection *selectedTask, source string, at time.Time, request protocol.RunRequest) (commands.Ran, *commands.Refusal) {
@@ -198,7 +203,8 @@ func (m *member) runTicket(ctx context.Context, r *running, selection *selectedT
 		return refusal
 	}
 	work := commands.Work{
-		Source: source, Kind: kind, Subject: subject, Identity: slot, Invocation: invocation, Repair: task.Repair, Before: before, After: after, InputAccepted: func() { settle(true) },
+		AdditionalKey: selected.authorKey,
+		Source:        source, Kind: kind, Subject: subject, Identity: slot, Invocation: invocation, Repair: task.Repair, Before: before, After: after, InputAccepted: func() { settle(true) },
 		Attributes: map[string]string{"target.kind": target, "target.url": task.URL, "target.label": task.Label, "target.title": task.Title,
 			"target.provider": task.Provider, "service_run_id": r.id},
 	}

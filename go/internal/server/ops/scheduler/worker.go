@@ -473,6 +473,7 @@ func (m *member) nextTask(ctx context.Context, r *running, source string) (*sele
 	})
 	mentions := runhistory.Mentions(m.person, records)
 	all = slices.DeleteFunc(all, func(t branvil.Task) bool { return m.attempted[t.URL] || mentions.Processed(&t) })
+candidates:
 	for i, candidate := range all {
 		fresh, err := store.MemberRecords(m.person)
 		var task *branvil.Task
@@ -494,19 +495,24 @@ func (m *member) nextTask(ctx context.Context, r *running, source string) (*sele
 		if task == nil || runhistory.Mentions(m.person, fresh).Processed(task) {
 			continue
 		}
-		work := m.ticketWork(ctx, task)
+		work := m.ticketWork(ctx, r.opts.Setting.Workspace, task)
 		if work.kind == "" {
 			continue
 		}
 		if r.opts.Runner != nil && r.opts.Runner.Boundary != nil {
 			b := r.opts.Runner.Boundary
 			key := execution.Item(r.opts.Setting.Workspace, m.person, work.kind, work.subject)
-			paused, err := b.Instructions.Paused(key)
-			if err != nil {
-				return nil, false, err
-			}
-			if paused || source != "manual" && b.HasWork(key) {
-				continue
+			for _, item := range [...]execution.WorkKey{key, work.authorKey} {
+				if item == (execution.WorkKey{}) {
+					continue
+				}
+				paused, err := b.Instructions.Paused(item)
+				if err != nil {
+					return nil, false, err
+				}
+				if paused || source != "manual" && b.HasWork(item) {
+					continue candidates
+				}
 			}
 		}
 		if task.TriggerReason == "pull_request_review_limit" {
