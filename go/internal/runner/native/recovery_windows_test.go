@@ -10,7 +10,10 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
+	hcs "github.com/Microsoft/hcsshim"
 	"github.com/Microsoft/hcsshim/hcn"
 	"github.com/google/uuid"
 
@@ -18,6 +21,8 @@ import (
 )
 
 type testNetwork struct {
+	probeErr                              error
+	attached, started, probed, terminated int
 	attemptSystem
 	existing                                            []hcn.HostComputeNetwork
 	state                                               networkSurvey
@@ -198,6 +203,120 @@ func TestWindowsNetworkAtRunnerStartup(t *testing.T) {
 					(api.created > 0 && !slices.Equal(api.existing[0].Dns.ServerList, []string{reg.DNS})) {
 					t.Fatalf("restart: %+v %+v", inv, api)
 				}
+			}
+		})
+	}
+}
+
+func (*testNetwork) scratch(hcs.DriverInfo, string, []string) error { return nil }
+func (a *testNetwork) attach(n *hcn.HostComputeNetwork, ep *hcn.HostComputeEndpoint) (*hcn.HostComputeEndpoint, error) {
+	a.attached++
+	ep.Id, ep.HostComputeNetwork = "endpoint", n.Id
+	ep.IpConfigurations = []hcn.IpConfig{{IpAddress: "10.82.43.2"}}
+	return ep, nil
+}
+
+type testContainer struct {
+	hcs.Container
+	api *testNetwork
+}
+
+func (a *testNetwork) container(string, *hcs.ContainerConfig) (hcs.Container, error) {
+	return testContainer{api: a}, nil
+}
+func (c testContainer) Start() error                  { c.api.started++; return nil }
+func (c testContainer) Terminate() error              { c.api.terminated++; return nil }
+func (testContainer) WaitTimeout(time.Duration) error { return nil }
+func (testContainer) Close() error                    { return nil }
+func (a *testNetwork) verifyGateway(ctx context.Context, g *containerGuest) error {
+	a.probed++
+	return a.probeErr
+}
+
+func TestWindowsNetworkCheckDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		err := runNetworkCheck(t.Context(), func(ctx context.Context) error {
+			<-ctx.Done()
+			return errors.New("exit status 1")
+		})
+		if !errors.Is(err, context.DeadlineExceeded) || time.Since(start) != 15*time.Second {
+			t.Fatalf("check after %v: %v", time.Since(start), err)
+		}
+	})
+}
+
+func TestWindowsIsolationBeforeJob(t *testing.T) {
+	for _, stage := range []string{"startup", "recreate", "switch", "gateway", "disabled", "reply"} {
+		t.Run(stage, func(t *testing.T) {
+			reg, nat := registeredTestNAT()
+			attempts := &testAttempts{}
+			api := &testNetwork{attemptSystem: attempts, existing: []hcn.HostComputeNetwork{nat}}
+			w := &windowsHost{home: t.TempDir(), language: "en", windowsSystem: api}
+			data, err := base.EncodeJSON(reg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(w.home, "network.json"), data, 0600); err != nil {
+				t.Fatal(err)
+			}
+			ctx := t.Context()
+			if stage == "recreate" {
+				api.existing = nil
+			}
+			if stage == "startup" || stage == "recreate" {
+				api.guardErr = context.DeadlineExceeded
+			}
+			w.Sweep(ctx)
+			start := func() (Guest, error) { return w.start(ctx, ContainerSpec{Network: true}, nil, "") }
+			switch stage {
+			case "startup", "recreate":
+				api.guardErr = nil
+			case "switch":
+				api.guardErr = context.DeadlineExceeded
+			case "gateway":
+				api.probeErr = context.DeadlineExceeded
+			case "disabled":
+				api.disabled = true
+			case "reply":
+				api.probeErr = os.ErrPermission
+			}
+			if stage != "startup" && stage != "recreate" {
+				g, err := start()
+				if g != nil || err == nil {
+					t.Fatalf("unsafe guest returned: %v, %v", g, err)
+				}
+				want := 0
+				if stage == "gateway" || stage == "reply" {
+					want = 1
+				}
+				if api.attached != want || api.started != want || api.terminated != want || len(attempts.deleted) != want {
+					t.Fatalf("failed job: %+v, deleted %v", api, attempts.deleted)
+				}
+				api.guardErr, api.probeErr, api.disabled = nil, nil, false
+				if stage == "disabled" || stage == "reply" {
+					if w.CheckNetwork() == nil {
+						t.Fatal("isolation failure forgotten")
+					}
+					return
+				}
+				if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "timed out") {
+					t.Fatal(err)
+				}
+			}
+			if err := w.CheckNetwork(); err != nil {
+				t.Fatal(err)
+			}
+			checks, probes := api.checked, api.probed
+			g, err := start()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if api.checked <= checks || api.probed != probes+1 {
+				t.Fatal("job skipped isolation checks")
+			}
+			if err := g.Close(); err != nil {
+				t.Fatal(err)
 			}
 		})
 	}

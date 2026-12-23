@@ -97,6 +97,18 @@ $routes = @(Get-NetRoute -AddressFamily IPv4 -IncludeAllCompartments | Where-Obj
 	return state, err
 }
 
+// Killing PowerShell can surface as an ordinary exit code on both the host
+// and the guest. Preserve the deadline that caused the termination.
+func runNetworkCheck(ctx context.Context, run func(context.Context) error) error {
+	check, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	err := run(check)
+	if check.Err() != nil {
+		return check.Err()
+	}
+	return err
+}
+
 func switchCommand(ctx context.Context, home, script string) ([]byte, error) {
 	system, err := windows.GetSystemDirectory()
 	if err != nil {
@@ -107,14 +119,17 @@ func switchCommand(ctx context.Context, home, script string) ([]byte, error) {
 $ErrorActionPreference='Stop'
 Import-Module ($PSHOME+'\Modules\Hyper-V\2.0.0.0\Hyper-V.psd1')
 `
-	check, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
 	env, err := switchEnvironment(system, psdir, home)
 	if err != nil {
 		return nil, err
 	}
 	args := ps(init + script)
-	data, err := base.Command(check, filepath.Join(psdir, "powershell.exe"), args[1:], env, home).CombinedOutput()
+	var data []byte
+	err = runNetworkCheck(ctx, func(check context.Context) error {
+		var e error
+		data, e = base.Command(check, filepath.Join(psdir, "powershell.exe"), args[1:], env, home).CombinedOutput()
+		return e
+	})
 	if err != nil {
 		return nil, fmt.Errorf("%w: %.512s", err, data)
 	}
@@ -155,7 +170,14 @@ if ($enabled.Count -ne 1) { $wfp | Select-Object Id,Enabled; exit 1 }`
 	return guardSwitch(id, blocked, policy.rollbackFilters)
 }
 
+func (systemAPI) attach(n *hcn.HostComputeNetwork, ep *hcn.HostComputeEndpoint) (*hcn.HostComputeEndpoint, error) {
+	return n.CreateEndpoint(ep)
+}
+
 func (w *windowsHost) endpoint(ctx context.Context, name string) (*hcn.HostComputeEndpoint, error) {
+	if err := w.resumeNetwork(ctx); err != nil {
+		return nil, err
+	}
 	n, err := w.network()
 	if err != nil {
 		return nil, err
@@ -166,7 +188,7 @@ func (w *windowsHost) endpoint(ctx context.Context, name string) (*hcn.HostCompu
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	ep, err := n.CreateEndpoint(&hcn.HostComputeEndpoint{Name: name, SchemaVersion: hcn.SchemaVersion{Major: 2}, Dns: n.Dns})
+	ep, err := w.attach(n, &hcn.HostComputeEndpoint{Name: name, SchemaVersion: hcn.SchemaVersion{Major: 2}, Dns: n.Dns})
 	if err != nil {
 		return nil, err
 	}
@@ -184,7 +206,7 @@ func (w *windowsHost) endpoint(ctx context.Context, name string) (*hcn.HostCompu
 // Before any checkout or user command, test the actual data path. The
 // fixed guest probe must receive a packet from the dedicated gateway,
 // attempt five replies and exit successfully. Any reply is a failure.
-func (g *containerGuest) verifyGateway(ctx context.Context) error {
+func (systemAPI) verifyGateway(ctx context.Context, g *containerGuest) error {
 	if len(g.endpoint.IpConfigurations) != 1 {
 		return windows.ERROR_INVALID_DATA
 	}
@@ -198,7 +220,7 @@ func (g *containerGuest) verifyGateway(ctx context.Context) error {
 		return err
 	}
 	defer conn.Close()
-	probe, stop := context.WithTimeout(ctx, 15*time.Second)
+	probe, stop := context.WithCancel(ctx)
 	defer stop()
 	local := conn.LocalAddr().(*net.UDPAddr)
 	done := make(chan error, 1)
@@ -208,12 +230,19 @@ func (g *containerGuest) verifyGateway(ctx context.Context) error {
 $u=[Net.Sockets.UdpClient]::new(47632)
 $u.Client.ReceiveTimeout=10000
 $peer=[Net.IPEndPoint]::new([Net.IPAddress]::Any,0)
-$data=$u.Receive([ref]$peer)
+try { $data=$u.Receive([ref]$peer) }
+catch [Net.Sockets.SocketException] {
+    if ($_.Exception.SocketErrorCode -ne [Net.Sockets.SocketError]::TimedOut) { throw }
+    'timeout'
+    exit 0
+}
 if ($peer.Address.ToString() -ne '%s' -or $peer.Port -ne %d){exit 2}
 for($i=0;$i -lt 5;$i++){[void]$u.Send($data,$data.Length,$peer)}
 $u.Close()
 'echoed'`, gw.String(), local.Port))
-		done <- runTool(probe, g, args, nil, &stdout, &stderr)
+		done <- runNetworkCheck(probe, func(check context.Context) error {
+			return runTool(check, g, args, nil, &stdout, &stderr)
+		})
 	}()
 	peer := netip.AddrPortFrom(addr, 47632)
 	var buf [16]byte
@@ -224,10 +253,14 @@ $u.Close()
 			if err != nil {
 				return fmt.Errorf("UDP: %w %.256s", err, stderr.Bytes())
 			}
-			if strings.TrimSpace(stdout.String()) != "echoed" {
+			switch strings.TrimSpace(stdout.String()) {
+			case "timeout":
+				return context.DeadlineExceeded
+			case "echoed":
+				return nil
+			default:
 				return windows.ERROR_INVALID_DATA
 			}
-			return nil
 		default:
 		}
 		if _, err := conn.WriteToUDPAddrPort([]byte("probe"), peer); err != nil {

@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -28,6 +29,7 @@ const attemptPrefix = "gbci-"
 type windowsHost struct {
 	windowsSystem
 	networkErr     atomic.Pointer[error]
+	recoveryMu     sync.Mutex
 	home, language string
 	log            *slog.Logger
 }
@@ -149,6 +151,13 @@ func (systemAPI) destroyLayer(driver hcs.DriverInfo, name string) error {
 	return hcs.DestroyLayer(driver, name)
 }
 
+func (systemAPI) scratch(driver hcs.DriverInfo, name string, parents []string) error {
+	return hcs.CreateScratchLayer(driver, name, "", parents)
+}
+func (systemAPI) container(name string, cfg *hcs.ContainerConfig) (hcs.Container, error) {
+	return hcs.CreateContainer(name, cfg)
+}
+
 type containerGuest struct {
 	api      attemptSystem
 	system   hcs.Container
@@ -185,7 +194,7 @@ func (w *windowsHost) start(ctx context.Context, spec ContainerSpec, layers []hc
 			err = errors.Join(err, g.Close())
 		}
 	}()
-	if err = hcs.CreateScratchLayer(g.driver, g.name, "", parents); err != nil {
+	if err = w.scratch(g.driver, g.name, parents); err != nil {
 		return nil, err
 	}
 	cfg := hcs.ContainerConfig{
@@ -204,14 +213,14 @@ func (w *windowsHost) start(ctx context.Context, spec ContainerSpec, layers []hc
 	if err = ctx.Err(); err != nil {
 		return nil, err
 	}
-	if g.system, err = hcs.CreateContainer(g.name, &cfg); err != nil {
+	if g.system, err = w.container(g.name, &cfg); err != nil {
 		return nil, err
 	}
 	if err = g.system.Start(); err != nil {
 		return nil, err
 	}
 	if spec.Network {
-		if err = g.verifyGateway(ctx); err != nil {
+		if err = w.verifyGateway(ctx, g); err != nil {
 			return nil, w.blockNetwork(ctx, w.problem("isolation", err))
 		}
 	}
@@ -252,10 +261,8 @@ func (w *windowsHost) Sweep(ctx context.Context) {
 	if w.authorized(w.home, w.language) != nil {
 		return
 	}
-	if err := w.recoverNetwork(ctx); err != nil {
-		w.networkErr.Store(&err)
-	} else {
-		w.networkErr.Store(nil)
+	if err := w.recoverNetwork(ctx); errors.Is(err, context.DeadlineExceeded) && w.log != nil {
+		w.log.Warn(err.Error())
 	}
 	driver := w.driver()
 	entries, err := os.ReadDir(driver.HomeDir)
