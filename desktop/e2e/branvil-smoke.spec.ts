@@ -93,6 +93,8 @@ test("creates a ticket, moves it from the new tickets panel, and persists the mo
 });
 
 test("persists a card dropped in the space between two Ready cards", async ({ page }) => {
+  // Keep the drag source and the gap in view together.
+  await page.setViewportSize({ width: 1440, height: 1200 });
   await openTaskFlow(page);
   for (const title of ["Gap third", "Gap second", "Gap first"]) {
     await addTicket(page);
@@ -105,11 +107,12 @@ test("persists a card dropped in the space between two Ready cards", async ({ pa
   }
   const cards = page.getByRole("article", { name: /Gap / });
   await expect(cards).toHaveText([/Gap first/, /Gap second/, /Gap third/]);
+  // Hover can scroll the figure, so measure the gap afterwards.
+  await cards.nth(2).hover({ position: { x: 40, y: 8 } });
   const first = (await cards.nth(0).boundingBox())!;
   const second = (await cards.nth(1).boundingBox())!;
   const x = first.x + 40;
   const y = (first.y + first.height + second.y) / 2;
-  await cards.nth(2).hover({ position: { x: 40, y: 8 } });
   await page.mouse.down();
   await page.mouse.move(x, y, { steps: 12 });
   await page.mouse.move(x + 1, y);
