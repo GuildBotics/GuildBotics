@@ -90,7 +90,7 @@ func NewApp(cfg *Config, baseURL string, s *store.Store, vault Vault, gitPath st
 		closing:           make(chan struct{}),
 		tokenTouched:      map[string]time.Time{},
 		ci:                newCIService(cfg),
-		spaceHistoryIndex: spaceIndex{ready: make(chan struct{}), repos: map[string][]*spaceAttempt{}},
+		spaceHistoryIndex: spaceIndex{recent: recentSuccesses{}, ready: make(chan struct{}), repos: map[string][]*spaceAttempt{}},
 	}
 }
 

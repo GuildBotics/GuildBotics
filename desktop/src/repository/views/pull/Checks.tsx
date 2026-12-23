@@ -145,40 +145,70 @@ function PathSkipReason({
   );
 }
 
-/** How long a job ran, or has run so far (counting each second from when it
- * is shown, so it is shown only once the job started), and while it runs what
- * its estimate leaves: the time remaining, or once that is past, the time the
- * job took before. */
-export function RunTime({
+function RunTime({
   startedAt,
   finishedAt,
   expectedSecs,
+  detailId,
 }: {
-  startedAt: string;
+  startedAt?: string | null;
   finishedAt?: string | null;
   expectedSecs?: number;
+  detailId?: string;
 }) {
   const t = useT();
   const duration = useDuration();
-  const running = !finishedAt;
+  const running = !!startedAt && !finishedAt;
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     if (!running) return;
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, [running]);
-  const secs = ((finishedAt ? Date.parse(finishedAt) : now) - Date.parse(startedAt)) / 1000;
-  const estimate =
-    running && expectedSecs !== undefined
-      ? expectedSecs > secs
-        ? t("ci.remaining", { time: duration(expectedSecs - secs) })
-        : t("ci.lastTime", { time: duration(expectedSecs) })
-      : null;
+  const secs = startedAt
+    ? Math.max(
+        0,
+        Math.floor(((finishedAt ? Date.parse(finishedAt) : now) - Date.parse(startedAt)) / 1000),
+      )
+    : null;
+  const elapsed = secs === null ? null : duration(secs);
+  if (!detailId)
+    return (
+      <Text span size="sm" c="dimmed">
+        {elapsed}
+      </Text>
+    );
+  const left = running && expectedSecs !== undefined && secs !== null ? expectedSecs - secs : null;
+  const remaining =
+    left === null
+      ? null
+      : left <= 0
+        ? t("ci.overEstimate")
+        : left < 60
+          ? t("ci.underMinute")
+          : t("ci.aboutMinutes", { minutes: Math.round(left / 60) });
   return (
-    <Text span size="sm" c="dimmed">
-      {duration(secs)}
-      {estimate && ` · ${estimate}`}
-    </Text>
+    <>
+      <Text span className="check-time" id={`${detailId}-time`} size="sm" c="dimmed">
+        {elapsed && <span className="visually-hidden">{t("ci.elapsed")} </span>}
+        {elapsed}
+      </Text>
+      <Text
+        span
+        className="check-time"
+        id={`${detailId}-remaining`}
+        size="sm"
+        c="dimmed"
+        title={
+          remaining && expectedSecs !== undefined
+            ? t("ci.estimate", { time: duration(expectedSecs) })
+            : undefined
+        }
+      >
+        {remaining && <span className="visually-hidden">{t("ci.remaining")} </span>}
+        {remaining}
+      </Text>
+    </>
   );
 }
 
@@ -534,7 +564,8 @@ function CheckList({
               <ul className="list check-list">
                 <li className="list-header check-cols" aria-hidden="true">
                   <span>{t("pull.checks")}</span>
-                  <span>{t("ci.duration")}</span>
+                  <span className="check-time">{t("ci.elapsed")}</span>
+                  <span className="check-time">{t("ci.remaining")}</span>
                   <span>{t("ci.statusLabel")}</span>
                 </li>
                 {!data?.checks.length ? (
@@ -613,7 +644,7 @@ function CheckRow({
       className="list-row check-cols"
       onClick={() => onOpen(check)}
       aria-label={t("ci.open", { name: check.name })}
-      aria-describedby={`${detailId}-meta ${detailId}-time ${detailId}-status`}
+      aria-describedby={`${detailId}-meta ${detailId}-time ${detailId}-remaining ${detailId}-status`}
     >
       <span className="check-name">
         <span className="list-line" title={check.name}>
@@ -640,15 +671,13 @@ function CheckRow({
           )}
         </span>
       </span>
-      <span id={`${detailId}-time`}>
-        {check.started_at && (
-          <RunTime
-            startedAt={check.started_at}
-            finishedAt={check.finished_at}
-            expectedSecs={check.expected_secs}
-          />
-        )}
-      </span>
+      <RunTime
+        key={check.started_at}
+        detailId={detailId}
+        startedAt={check.started_at}
+        finishedAt={check.finished_at}
+        expectedSecs={check.status === "in_progress" ? check.expected_secs : undefined}
+      />
       <span id={`${detailId}-status`}>
         <CheckStatusBadge
           status={check.status}

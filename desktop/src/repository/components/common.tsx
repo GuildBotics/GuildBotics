@@ -726,6 +726,9 @@ export function useDuration() {
     const s = Math.max(0, Math.floor(secs));
     return s < 60
       ? t("ci.seconds", { seconds: s })
-      : t("ci.minutesSeconds", { minutes: Math.floor(s / 60), seconds: s % 60 });
+      : t("ci.minutesSeconds", {
+          minutes: Math.floor(s / 60),
+          seconds: String(s % 60).padStart(2, "0"),
+        });
   };
 }

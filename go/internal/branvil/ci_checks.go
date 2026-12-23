@@ -37,9 +37,8 @@ type CICheck struct {
 	// StartedAt and FinishedAt are when its attempt started and finished.
 	StartedAt  *string `json:"started_at,omitzero"`
 	FinishedAt *string `json:"finished_at,omitzero"`
-	// ExpectedSecs is, for a running attempt, how long the job took where
-	// it last succeeded.
-	ExpectedSecs *uint64 `json:"expected_secs,omitzero"`
+	// ExpectedSecs is the median duration of up to 20 recent successes.
+	ExpectedSecs *float64 `json:"expected_secs,omitzero"`
 }
 
 // ReusedFrom is where a reused result was actually executed (including its

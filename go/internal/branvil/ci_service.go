@@ -296,24 +296,30 @@ func (a *App) checkOf(at *Attempt, result *Source) CICheck {
 		ReusedFrom: a.reusedFrom(at, result), StartedAt: clonePtr(at.StartedAt), FinishedAt: clonePtr(at.FinishedAt)}
 }
 
-// Estimate fills ExpectedSecs of the running attempts among checks of sha:
-// how long the same job last took where it succeeded on the commit or the
-// nearest of its first-parent ancestors (EstimateDepth commits in all).
-// Without one (or when Git cannot say), the checks have none.
-func (a *App) Estimate(ctx context.Context, repo *Repo, sha string, checks []CICheck) {
-	running := func(c *CICheck) bool { return c.Recorded() && c.Status == "in_progress" }
-	if !slices.ContainsFunc(checks, func(c CICheck) bool { return running(&c) }) {
-		return
-	}
-	if history := a.JobHistory(ctx, repo, sha); history != nil {
-		for i := range checks {
-			if running(&checks[i]) {
-				if took, ok := history.Took[checks[i].Name]; ok {
-					checks[i].ExpectedSecs = ptr(took)
-				}
+// Add estimates from actual successes across branches before ordering the list.
+func (a *App) prepareChecks(repo string, checks []CICheck) error {
+	idx := &a.spaceHistoryIndex
+	for i := range checks {
+		c := &checks[i]
+		if c.Attempt == nil || c.Status != "in_progress" {
+			continue
+		}
+		<-idx.ready
+		if idx.err != nil {
+			return idx.err
+		}
+		idx.mu.Lock()
+		xs := slices.Clone(idx.recent[jobKey{repo, c.Name}])
+		idx.mu.Unlock()
+		durations := make([]uint64, 0, len(xs))
+		for _, x := range xs {
+			if secs := DurationSecs(&Attempt{StartedAt: x.Started, FinishedAt: x.Finished}); secs != nil {
+				durations = append(durations, *secs)
 			}
 		}
+		c.ExpectedSecs = median(durations)
 	}
+	return a.OrderChecks(checks)
 }
 
 // OrderChecks: started checks follow execution time; queued checks follow

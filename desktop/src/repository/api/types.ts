@@ -437,7 +437,7 @@ export interface Check {
   reused_from?: ReusedFrom;
   started_at?: string;
   finished_at?: string;
-  /** For an unfinished check: how long the job took where it last succeeded before. */
+  /** For a running check, the median duration of up to 20 recent successful runs. */
   expected_secs?: number;
 }
 

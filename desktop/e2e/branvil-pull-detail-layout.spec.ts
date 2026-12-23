@@ -252,7 +252,7 @@ async function fixture(
 }
 
 const aligned = (rows: HTMLElement[]) => {
-  const cells = rows.map((row) => row.children[2].getBoundingClientRect().left);
+  const cells = rows.map((row) => row.children[3].getBoundingClientRect().left);
   const heights = rows.map((row) => row.getBoundingClientRect().height);
   return (
     cells.every((left) => Math.abs(left - cells[0]) < 1) && heights.every((h) => h === heights[0])
@@ -578,3 +578,55 @@ for (const colorScheme of ["light", "dark"] as const) {
     }
   });
 }
+
+test("check timing columns stay in place across status and digit changes", async ({
+  page,
+  baseURL,
+}) => {
+  await page.setViewportSize({ width: 1024, height: 900 });
+  await fixture(page, baseURL!);
+  await page.clock.setFixedTime(new Date(at));
+  const running = (secs: number) => ({
+    status: "in_progress",
+    started_at: new Date(Date.parse(at) - secs * 1000).toISOString(),
+    expected_secs: 120,
+  });
+  let check: unknown;
+  await page.route("**/pulls/3/checks", (route) =>
+    route.fulfill({
+      json: {
+        head_sha: head,
+        base_sha: base,
+        checks_expected: true,
+        checks: [check],
+      },
+    }),
+  );
+  const row = page.locator(".check-list button").first();
+  let initial: number[] | undefined;
+  for (const state of [
+    { status: "queued" },
+    running(9),
+    running(65),
+    running(125),
+    { ...running(3605), status: "completed", conclusion: "timed_out", finished_at: at },
+  ]) {
+    check = { name: "build", attempt_id: "build", attempt: 1, ...state };
+    await page.goto(pagePath + "/pulls/3");
+    await expect(row).toBeVisible();
+    const positions = await row.evaluate((el) =>
+      Array.from(el.children)
+        .slice(1, 4)
+        .map((cell) => cell.getBoundingClientRect().left),
+    );
+    initial ??= positions;
+    expect(positions).toEqual(initial);
+    expect(
+      await row.evaluate((el) =>
+        Array.from(el.children)
+          .slice(1, 4)
+          .every((cell) => cell.scrollWidth <= cell.clientWidth),
+      ),
+    ).toBe(true);
+  }
+});

@@ -11,11 +11,8 @@ import (
 	"guildbotics/go/internal/runner/ci"
 )
 
-// Shared first-parent history for estimates and admission order.
-
-// EstimateDepth is how many first-parent commits, the commit itself first,
-// the estimate of a job's duration looks at.
-const EstimateDepth = 20
+// Admission looks at first-parent commits starting with the commit itself.
+const admissionDepth = 20
 
 // JobHistory is what a commit's first-parent ancestry says of its jobs.
 type JobHistory struct {
@@ -37,7 +34,7 @@ type previousRun struct {
 func (a *App) JobHistory(ctx context.Context, repo *Repo, sha string) *JobHistory {
 	a.ci.historyReads.Add(1)
 	out, err := a.git.runOK(ctx, a.Layout.RepoDir(repo.Path), "rev-list", "--first-parent",
-		fmt.Sprintf("--max-count=%d", EstimateDepth+1), sha)
+		fmt.Sprintf("--max-count=%d", admissionDepth+1), sha)
 	if err != nil {
 		slog.Warn(fmt.Sprintf("CI: cannot list the ancestors of %s for job history: %v", sha, err))
 		return nil
@@ -59,7 +56,7 @@ func (a *App) JobHistory(ctx context.Context, repo *Repo, sha string) *JobHistor
 					h.previous = &previousRun{run.CacheScope == "protected", attempts}
 				}
 			}
-			if i >= EstimateDepth {
+			if i >= admissionDepth {
 				continue
 			}
 			attempts, err := AttemptsOf(r, repo.ID, commit)
