@@ -668,27 +668,48 @@ func TestPatrolRateLimitKeepsResetEvidenceWithoutFailingItsWorker(t *testing.T) 
 
 func TestPatrolStartsReviewAndFeedbackWhileTicketsAreAtLimit(t *testing.T) {
 	t.Parallel()
-	started := make(chan wire.CommandFactsJson, 4)
+	started := make(chan wire.CommandFactsJson)
 	release := make(chan struct{})
-	var once sync.Once
-	unblock := func() { once.Do(func() { close(release) }) }
+	unblock := sync.OnceFunc(func() { close(release) })
+	var feedbackTicket, feedbackPull, reviewHead string
 	f, _ := runFixture(t, func(ctx context.Context, entry environment.Entry) (wire.CommandReplyJson, error) {
+		request, err := envtest.Request(entry)
+		if err != nil || request.Name != patrol {
+			return wire.CommandReplyJson{}, err
+		}
 		facts, err := envtest.Facts(entry)
 		if err != nil {
 			return wire.CommandReplyJson{}, err
 		}
-		started <- facts
+		// Once the limit is released, more runs can start without a reader.
 		select {
+		case started <- facts:
+			select {
+			case <-ctx.Done():
+				return wire.CommandReplyJson{}, ctx.Err()
+			case <-release:
+			}
 		case <-ctx.Done():
 			return wire.CommandReplyJson{}, ctx.Err()
 		case <-release:
-			return wire.CommandReplyJson{}, hostMember(ctx, entry, "Done.", "task", "complete", "--status", "done")
 		}
+		switch {
+		case facts.WorkKind == "pull_request_review":
+			err = hostMember(ctx, entry, "Reviewed.", "pr", "review", "--url", facts.WorkIdentity, "--event", "approve", "--head", reviewHead)
+		case facts.WorkIdentity == feedbackTicket:
+			err = hostMember(ctx, entry, "Clarified.", "pr", "comment", "--url", feedbackPull)
+		default:
+			err = hostMember(ctx, entry, "Checked.", "ticket", "comment", "--url", facts.WorkIdentity)
+		}
+		if err != nil {
+			return wire.CommandReplyJson{}, err
+		}
+		return wire.CommandReplyJson{}, hostMember(ctx, entry, "Done.", "task", "complete", "--status", "done")
 	})
 	t.Cleanup(unblock)
 	w := pullPatrolFixture(t, f)
 	path := w.RepoPath() + "/tickets"
-	feedbackTicket := w.Want(201, "POST", path, w.Owner,
+	feedbackTicket = w.Want(201, "POST", path, w.Owner,
 		map[string]any{"title": "Feedback work", "assignee": member, "lane": "in_progress"}).S("url")
 	longTicket := readyFixtureTicket(t, w.Server, path, "Long work")
 	author := w.Service.Agent(branviltest.WS, member, "Fixture Member", nil)
@@ -696,8 +717,8 @@ func TestPatrolStartsReviewAndFeedbackWhileTicketsAreAtLimit(t *testing.T) {
 	defer author.Close()
 	defer reviewer.Close()
 	w.PushChange("authored", "README.md", "member's changes")
-	feedbackPull := must(author.CreatePull(t.Context(), branviltest.Repo,
-		branvil.NewPull{Head: "authored", Title: "Authored PR", Tickets: []branvil.LinkInput{{URL: feedbackTicket}}})).View.URL
+	feedbackPull = must(author.CreatePull(t.Context(), branviltest.Repo,
+		branvil.NewPull{Head: "authored", Title: "Authored PR", Tickets: []branvil.LinkInput{{URL: feedbackTicket, Closes: true}}})).View.URL
 	setRoutine(t, f, patrol, 3)
 	f.RunService(t)
 	next := func() wire.CommandFactsJson {
@@ -716,7 +737,7 @@ func TestPatrolStartsReviewAndFeedbackWhileTicketsAreAtLimit(t *testing.T) {
 
 	newTicket := readyFixtureTicket(t, w.Server, path, "Must remain ready")
 	w.Want(200, "PUT", "/members/mira/reviewers/"+member, w.Owner, map[string]any{})
-	w.PushChange("needs-review", "other.txt", "independent changes")
+	reviewHead = w.PushChange("needs-review", "other.txt", "independent changes")
 	reviewPull := must(reviewer.CreatePull(t.Context(), branviltest.Repo,
 		branvil.NewPull{Head: "needs-review", Title: "Awaiting review"})).View.URL
 	must(reviewer.CommentPull(t.Context(), feedbackPull, "Please clarify this change.", nil))
@@ -737,7 +758,9 @@ func TestPatrolStartsReviewAndFeedbackWhileTicketsAreAtLimit(t *testing.T) {
 	}
 	unblock()
 	for _, run := range current {
-		finished(t, f, run.(map[string]any)["id"].(string))
+		if record := finished(t, f, run.(map[string]any)["id"].(string)); record.Status != observability.Succeeded {
+			t.Errorf("patrol run failed: %+v", record)
+		}
 	}
 	stopScheduler(t, f, false)
 }
