@@ -133,8 +133,9 @@ export const repos = {
     }),
 
   commit: (repo: string, sha: string) => get<Commit>(`/repos/${enc(repo)}/commits/${enc(sha)}`),
-  verificationCommits: (repo: string, cursor?: string | null) =>
+  verificationCommits: (repo: string, range: string, cursor?: string | null) =>
     get<Page<VerificationCommit>>(`/repos/${enc(repo)}/verification/commits`, {
+      range,
       cursor,
       limit: 30,
     }),

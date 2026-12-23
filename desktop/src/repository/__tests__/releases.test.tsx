@@ -57,12 +57,11 @@ const shell = {
     commit(NEWEST, "Newest"),
     commit(POINT, "Point"),
     commit(OLDEST_POINT, "Oldest point"),
-    commit(RELEASED, "Old"),
   ]),
 };
 /** The release button of the verified commit titled `title`, if it has one. */
 const releaseButton = (title: string) => {
-  const list = screen.getByRole("table", { name: /Verified commits|確認済みのコミット/ });
+  const list = screen.getByRole("table", { name: /Unreleased commits|未リリースのコミット/ });
   const row = within(list).getByText(title).closest('[role="row"]')! as HTMLElement;
   return within(row).queryByRole("button", { name: /^(Release|リリースする)$/ });
 };
@@ -109,12 +108,10 @@ describe("releases page", () => {
             mark: null,
             covered_by: { sha: NEWEST, mark },
           },
-          commit(RELEASED, "Old"),
-          { ...commit("9".repeat(40), "Already included"), mark: "failed" },
         ]),
       });
       renderApp("/workspaces/acme/repos/demo/releases", "ja");
-      const table = within(await screen.findByRole("table", { name: "確認済みのコミット" }));
+      const table = within(await screen.findByRole("table", { name: "未リリースのコミット" }));
       const row = (title: string) =>
         within(table.getByText(title).closest<HTMLElement>('[role="row"]')!);
       await table.findByText("Covered");
@@ -137,7 +134,6 @@ describe("releases page", () => {
       } else {
         expect(releaseButton("Direct")).toBeEnabled();
       }
-      expect(row("Already included").getAllByRole("cell").at(-1)).toBeEmptyDOMElement();
     },
   );
 
@@ -203,7 +199,7 @@ describe("releases page", () => {
     expect(window.location.pathname).toBe("/workspaces/acme/repos/web/releases");
     expect(await screen.findByText(/Manual releases only/)).toBeInTheDocument();
     expect(screen.getByRole("combobox", { name: "Repository" })).toHaveValue("acme/web");
-    expect(screen.getByText("No verified commits yet.")).toHaveClass("empty-row");
+    expect(screen.getByText("No commits on the default branch.")).toHaveClass("empty-row");
     expect(screen.getByText("Nothing has been released yet.")).toHaveClass("empty-row");
     expect(screen.getByRole("link", { name: "Pull requests" })).toHaveAttribute(
       "href",
@@ -219,7 +215,7 @@ describe("releases page", () => {
     renderApp("/workspaces/acme/repos/demo/releases", "ja");
     await screen.findByText("Oldest point");
     expect(screen.getByText(/それより新しいコミットはリリースできません/)).toBeInTheDocument();
-    const list = screen.getByRole("table", { name: "確認済みのコミット" });
+    const list = screen.getByRole("table", { name: "未リリースのコミット" });
     const marks = within(list).getAllByText("単独リリース");
     expect(marks).toHaveLength(2);
     expect(marks[0]).not.toHaveAttribute("href");
@@ -235,10 +231,10 @@ describe("releases page", () => {
     expect(releaseButton("Oldest point")).toBeEnabled();
     expect(releaseButton("Point")).toBeDisabled();
     expect(releaseButton("Newest")).toBeDisabled();
-    expect(releaseButton("Old")).toBeNull();
+    expect(within(list).queryByText("Old")).not.toBeInTheDocument();
   });
 
-  it("shows the same tags and author avatars in both lists and keeps full tags available", async () => {
+  it("shows tags only in history and keeps full tags and author avatars available", async () => {
     const user = userEvent.setup();
     const data = releases({ points: [] });
     const tag = data.releases[0]!;
@@ -260,9 +256,10 @@ describe("releases page", () => {
       ]),
     });
     renderApp("/workspaces/acme/repos/demo/releases");
-    const candidates = within(await screen.findByRole("table", { name: "Verified commits" }));
+    const candidates = within(await screen.findByRole("table", { name: "Unreleased commits" }));
     const history = within(screen.getByRole("table", { name: "Releases so far" }));
     expect(history.getAllByRole("columnheader").map((column) => column.textContent)).toEqual([
+      "",
       "SHA",
       "Title",
       "Tags",
@@ -272,15 +269,11 @@ describe("releases page", () => {
     const historyRows = history.getAllByRole("row").slice(1);
     expect(historyRows).toHaveLength(3);
     for (const row of historyRows) {
-      expect(within(row).getAllByRole("cell")).toHaveLength(5);
+      expect(within(row).getAllByRole("cell")).toHaveLength(6);
       expect(within(row).queryByRole("button", { name: "Tags" })).not.toBeInTheDocument();
     }
-    const candidatesTag = await candidates.findByText(tag.name);
-    const historyTag = history.getByText(tag.name);
-    expect(candidatesTag.closest(".mantine-Badge-root")?.getAttribute("style")).toEqual(
-      historyTag.closest(".mantine-Badge-root")?.getAttribute("style"),
-    );
-    expect(candidates.getByText("+1")).toBeVisible();
+    expect(candidates.queryByRole("columnheader", { name: "Tags" })).not.toBeInTheDocument();
+    expect(history.getByText(tag.name)).toBeVisible();
     const authorLabel = "Release Agent (release-agent)";
     const rowOf = (title: HTMLElement) => title.closest<HTMLElement>('[role="row"]')!;
     const mappedCandidate = within(rowOf(candidates.getByText("Old")));
@@ -308,8 +301,75 @@ describe("releases page", () => {
       "href",
       `/workspaces/acme/repos/demo/commits/${RELEASED}`,
     );
-    await user.click(mappedCandidate.getByRole("button", { name: "Tags" }));
-    expect(await within(screen.getByRole("dialog")).findByText(secondTag)).toBeVisible();
+  });
+
+  it("keeps important releases visible and pages their other commits separately", async () => {
+    const user = userEvent.setup();
+    const rows = Array.from({ length: 44 }, (_, i) => ({
+      ...releases().releases[0],
+      sha: i.toString(16).padStart(40, "a"),
+      name: "release/" + i,
+      running: i === 11,
+      has_other_commits: i === 0,
+    }));
+    fakeApi({
+      ...shell,
+      "GET /api/v1/repos/acme/demo/releases": json(200, releases({ points: [], releases: rows })),
+      "GET /api/v1/repos/acme/demo/verification/commits": ({ search }) => {
+        const params = new URLSearchParams(search);
+        if (params.get("range") === "unreleased") return page([]);
+        if (params.get("range") !== rows[0].sha) throw Error(search);
+        return params.get("cursor") === "more"
+          ? page([commit(POINT, "Earlier")])
+          : json(200, { items: [commit(NEWEST, "Included")], next_cursor: "more" });
+      },
+    });
+    renderApp("/workspaces/acme/repos/demo/releases");
+    expect(await screen.findByText("All commits have been released.")).toBeVisible();
+    expect(screen.getByText("release/11")).toBeVisible();
+    expect(screen.queryByText("release/12")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Load more releases" }));
+    expect(screen.getByText("release/41")).toBeVisible();
+    expect(screen.queryByText("release/42")).toBeNull();
+    const toggle = screen.getByRole("button", { name: /Other commits/ });
+    await user.click(toggle);
+    expect(await screen.findByText("Included")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Load more commits" }));
+    expect(await screen.findByText("Earlier")).toBeVisible();
+    await user.click(toggle);
+    expect(screen.queryByText("Included")).toBeNull();
+  });
+
+  it.each([
+    ["stopped", "Retry"],
+    ["waiting", "Retry now"],
+  ] as const)("keeps the %s row visible after retry", async (status, action) => {
+    const user = userEvent.setup();
+    const path = "/api/v1/repos/acme/demo/releases";
+    const view = (state: typeof status | "running") =>
+      releases({
+        publish_previews: true,
+        releases: Array.from({ length: 16 }, (_, i) => ({
+          ...releases().releases[0],
+          sha: i.toString(16).padStart(40, "0"),
+          name: "preview/" + i,
+          publication: { status: i === 14 ? state : "published", stage: "assets" },
+        })),
+      });
+    const result = view("running");
+    if (status === "waiting") {
+      result.releases.unshift({ ...result.releases[0], name: "preview/new", sha: NEWEST });
+    }
+    fakeApi({
+      ...shell,
+      [`GET ${path}`]: json(200, view(status)),
+      [`POST ${path}`]: json(200, result),
+    });
+    renderApp("/workspaces/acme/repos/demo/releases");
+    await user.click(await screen.findByRole("button", { name: action }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: action })).toBeNull());
+    expect(screen.getByText("preview/14").closest('[role="row"]')).toHaveTextContent("In progress");
+    expect(screen.queryByText("preview/15")).toBeNull();
   });
 
   it("loads more commits into the same list", async () => {
@@ -323,7 +383,7 @@ describe("releases page", () => {
           : json(200, { items: [commit(NEWEST, "Newest")], next_cursor: "next" }),
     });
     renderApp("/workspaces/acme/repos/demo/releases");
-    const list = within(await screen.findByRole("table", { name: "Verified commits" }));
+    const list = within(await screen.findByRole("table", { name: "Unreleased commits" }));
     await user.click(await screen.findByRole("button", { name: "Load more commits" }));
     expect(await list.findByText("Old")).toBeInTheDocument();
     expect(list.getByText("Newest")).toBeInTheDocument();
@@ -743,6 +803,8 @@ it("hides promotion from agents", async () => {
   });
   renderApp("/workspaces/acme/repos/demo/releases");
   expect(await screen.findByText("Running")).toBeVisible();
+  await screen.findByText("Newest");
+  expect(releaseButton("Newest")).toBeNull();
   expect(screen.queryByRole("button", { name: "Promote to stable" })).toBeNull();
 });
 
