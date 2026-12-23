@@ -262,6 +262,9 @@ func (b *Boundary) NextInstruction(id string, done <-chan struct{}) ([]Instructi
 	if q.changed == nil {
 		q.changed = make(chan struct{})
 	}
+	if q.stopping(id) {
+		return nil, q.changed
+	}
 	deferred := make(map[WorkKey]bool)
 	for n, i := range q.pending {
 		select {
@@ -319,7 +322,7 @@ func (q *Instructions) eligible(key WorkKey, i Instruction, run string) bool {
 	if c.Action == "pause" {
 		return run != "" && c.Key() == i.Key()
 	}
-	return i.Action != "pause" && (run == "" || run != c.stoppingRun)
+	return i.Action != "pause"
 }
 
 func (q *Instructions) Paused(key WorkKey) (bool, error) {
@@ -332,8 +335,18 @@ func (q *Instructions) PausedFor(key WorkKey, run string) (bool, error) {
 	if err := q.load(key[1]); err != nil {
 		return false, err
 	}
-	c := q.control[key]
-	return c.Action == "pause" || run != "" && c.stoppingRun == run, nil
+	return q.control[key].Action == "pause" || run != "" && q.stopping(run), nil
+}
+
+// A pause delivered through any claim stops the entire turn. A quick resume
+// applies to the next run and does not revoke the delivered stop.
+func (q *Instructions) stopping(run string) bool {
+	for _, c := range q.control {
+		if c.stoppingRun == run {
+			return true
+		}
+	}
+	return false
 }
 
 func (q *Instructions) Stops(root, person string) ([]Instruction, error) {
