@@ -54,7 +54,11 @@ for (const width of [1440, 1024]) {
     expect(await table.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
     await page.reload();
     await expect(table.getByRole("row")).toHaveCount(2);
-    await table.getByRole("button", { name: "build" }).click();
+    await table.getByText("build", { exact: true }).click();
+    await expect(table.getByRole("button", { name: "build" })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
     await expect(table.getByText("日別の推移")).toBeVisible();
     await expect(page.getByText("acme/demo で作業領域が警告のジョブが 1 件あります")).toHaveCount(
       0,

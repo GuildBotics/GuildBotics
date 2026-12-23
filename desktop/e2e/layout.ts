@@ -4,6 +4,11 @@ import { expect, type Locator } from "@playwright/test";
 export async function expectDisclosure(button: Locator, panel: Locator, open: boolean) {
   await expect(button).toHaveAttribute("aria-expanded", String(open));
   await expect(panel).toBeVisible({ visible: open });
+  const frame = button.locator(".disclosure-mark");
+  await expect(frame).toHaveCSS("width", "22px");
+  await expect(frame).toHaveCSS("height", "22px");
+  await expect(frame.locator("svg")).toHaveCSS("width", "14px");
+  await expect(frame.locator("svg")).toHaveCSS("height", "14px");
   const mark = button.locator("svg :is(path,polyline)");
   await expect(mark).toBeVisible();
   await expect

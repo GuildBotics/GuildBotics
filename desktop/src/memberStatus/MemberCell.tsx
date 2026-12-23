@@ -1,6 +1,7 @@
-import { ActionIcon, Group, Stack, Table, Text, Tooltip } from "@mantine/core";
+import { DisclosureRow, DisclosureButton } from "../ui/Disclosure";
+import { Group, Stack, Table, Text, Tooltip } from "@mantine/core";
 import type { TFunction } from "i18next";
-import { ChevronDown, ChevronRight } from "lucide-react";
+
 import { useId, useState, type CSSProperties, type ReactNode } from "react";
 import { Trans, useTranslation } from "react-i18next";
 import {
@@ -61,23 +62,19 @@ export function MemberCell({
 
   return (
     <>
-      <div
+      <DisclosureRow
         className={`list-row member-status-cols member-status-row${expanded ? " member-status-open" : ""}`}
         role="row"
       >
         <div role="rowheader" aria-label={name}>
           <Group gap="xs" wrap="nowrap" align="flex-start">
-            {/* Only the mark opens the details: the row's other cells hold their own links. */}
-            <ActionIcon
-              size="sm"
+            <DisclosureButton
               mt={5}
-              aria-label={name}
-              aria-expanded={expanded}
-              aria-controls={detailsId}
-              onClick={() => setExpanded(!expanded)}
-            >
-              {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-            </ActionIcon>
+              label={name}
+              open={expanded}
+              controls={detailsId}
+              onToggle={() => setExpanded(!expanded)}
+            />
             <MemberAvatar
               name={name}
               kind="agent"
@@ -118,7 +115,7 @@ export function MemberCell({
           </div>
         </div>
         {children}
-      </div>
+      </DisclosureRow>
       {/* The row above stays as it was; the details are added right under it, in a frame. */}
       <div
         className="member-status-details member-status-open"

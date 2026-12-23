@@ -985,7 +985,7 @@ touchTest("shows concurrent member work and opens details", async ({ page }) => 
             await session.detach();
           }
         }
-        await identity.press("Enter");
+        await capacity.click();
         await expect(details.getByRole("heading", { name: "Usage limit resets" })).toBeVisible();
         await expectDisclosure(identity, details, true);
         await expectLayout(page.locator(".workspace"));
@@ -1059,7 +1059,7 @@ touchTest("shows concurrent member work and opens details", async ({ page }) => 
   }
   await page.emulateMedia({ colorScheme: null });
   await miraIdentity.press("Enter");
-  await step.press("Enter");
+  await step.click();
   await expect(page).toHaveURL(/\/diagnostics\?tab=executions&trace_id=active-run$/);
   await page.getByRole("button", { name: /Command output.*Synthetic diff output/ }).press("Enter");
   await expect(page.locator(".exec-record-message")).toContainText("End of synthetic diff");

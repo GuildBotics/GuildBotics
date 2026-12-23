@@ -353,19 +353,6 @@ export function InteractiveItem({ card }: { card: Card }) {
   );
 }
 
-/** Opens or closes a card's children (or the frame of new tickets'). */
-export function ChildrenToggle({ open, onToggle }: { open: boolean; onToggle: () => void }) {
-  const t = useT();
-  const label = t(open ? "relations.closeChildren" : "relations.openChildren");
-  return (
-    <Tooltip label={label}>
-      <ActionIcon size="sm" fz={12} aria-label={label} aria-expanded={open} onClick={onToggle}>
-        {open ? "▼" : "▶"}
-      </ActionIcon>
-    </Tooltip>
-  );
-}
-
 /**
  * One card: its key, state, title, labels, pull requests, and its assignee,
  * pressed to change. `lead` comes before the key (the toggle of a parent's

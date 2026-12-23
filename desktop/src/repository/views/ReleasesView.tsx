@@ -1,3 +1,4 @@
+import { DisclosureButton } from "../../ui/Disclosure";
 import {
   ActionIcon,
   Button,
@@ -11,7 +12,7 @@ import {
   Tooltip,
 } from "@mantine/core";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ChevronDown, ChevronRight, ExternalLink, Info, Tag } from "lucide-react";
+import { ExternalLink, Info, Tag } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import * as api from "../api/endpoints";
 import type {
@@ -311,21 +312,18 @@ function ReleaseRow({
 }) {
   const t = useT();
   const [open, setOpen] = useState(false);
-  const Chevron = open ? ChevronDown : ChevronRight;
+
   return (
     <>
       <div className="list-row release-cols" role="row">
         {release && (
           <div role="cell">
             {release.has_other_commits && (
-              <ActionIcon
-                size="sm"
-                aria-label={t("release.others", { tag: release.name })}
-                aria-expanded={open}
-                onClick={() => setOpen(!open)}
-              >
-                <Chevron size={14} />
-              </ActionIcon>
+              <DisclosureButton
+                label={t("release.others", { tag: release.name })}
+                open={open}
+                onToggle={() => setOpen(!open)}
+              />
             )}
           </div>
         )}

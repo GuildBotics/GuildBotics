@@ -312,6 +312,10 @@ describe("settings", () => {
       screen.getByText(/public destinations only, never the Hub or private networks/),
     ).toBeInTheDocument();
     await user.click(network);
+    await user.click(screen.getByRole("button", { name: "Edit acme/demo" }));
+    const discard = await screen.findByRole("dialog", { name: "Discard changes" });
+    await user.click(within(discard).getByRole("button", { name: "Cancel" }));
+    expect(network).toBeChecked();
     const approvals = screen.getByRole("textbox", { name: "Required approvals" });
     expect(approvals).toHaveValue("1");
     expect(
@@ -640,6 +644,10 @@ describe("settings", () => {
     ) as HTMLElement;
     await user.click(within(row).getByRole("button", { name: "Edit Aiko" }));
     await fill(user, within(row).getByLabelText("GitHub token"), "gh-secret");
+    await user.click(within(row).getByRole("button", { name: "Edit Aiko" }));
+    const discard = await screen.findByRole("dialog", { name: "Discard changes" });
+    await user.click(within(discard).getByRole("button", { name: "Cancel" }));
+    expect(within(row).getByLabelText("GitHub token")).toHaveValue("gh-secret");
     await user.click(within(row).getByRole("button", { name: "Save account" }));
     await waitFor(() =>
       expect(fake.calls("PUT", "/api/v1/members/aiko/accounts/github")).toHaveLength(1),

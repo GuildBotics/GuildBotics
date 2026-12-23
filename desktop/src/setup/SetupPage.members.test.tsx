@@ -93,6 +93,22 @@ describe("MembersSection", () => {
       }
     }
 
+    it("prevents new edits while the joining member loads", async () => {
+      const user = userEvent.setup();
+      routes[paths.identities] = json(200, [
+        { person_id: "bob", name: "Bob", participating: false },
+      ]);
+      await editAlice(user);
+      const read = pending<MemberConfig>();
+      answerOnce(paths.member, () => read.promise.then((body) => json(200, body)));
+      const name = screen.getByLabelText("Display name");
+      await user.click(screen.getByRole("button", { name: t("setup.members.joinLabel") }));
+      await waitFor(() => expect(name.closest("[inert]")).not.toBeNull());
+      read.settle(memberConfigDetail({ person_id: "bob", person_name: "Bob" }));
+      await screen.findByRole("dialog", { name: t("setup.members.addTitle") });
+      expect(name).not.toBeInTheDocument();
+    });
+
     it("keeps the form on its member until the save answers", async () => {
       const user = userEvent.setup();
       const save = pending<ReturnType<typeof configWriteResponse>>();
@@ -689,6 +705,108 @@ describe("MembersSection", () => {
     ).toBeChecked();
   });
 
+  it("keeps a nested Slack registration draft until it is reverted", async () => {
+    const user = userEvent.setup();
+    routes[paths.member] = json(200, memberConfigDetail());
+    renderSetupPage("/setup?section=members");
+    const edit = await screen.findByRole("button", { name: /^Edit / });
+    await user.click(edit);
+    await user.click(await screen.findByRole("tab", { name: "Slack" }));
+    const app = await screen.findByLabelText(t("setup.members.slackAppRegistration.appName"));
+    await fill(user, app, "-custom");
+    await user.click(screen.getByRole("button", { name: t("setup.members.newButton") }));
+    const dialog = await screen.findByRole("dialog", { name: "Discard changes" });
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(app).toHaveValue("alice-custom");
+    await user.clear(app);
+    await fill(user, app, "alice");
+    await user.click(edit);
+    expect(app).not.toBeInTheDocument();
+  });
+
+  it("drops the previous account validation only after a successful join read", async () => {
+    const user = userEvent.setup();
+    routes["GET /api/v1/session"] = json(200, { me: { kind: "owner" } });
+    routes["GET /api/v1/members"] = json(200, {
+      items: [{ name: "alice", kind: "agent", accounts: [], reviewers: [] }],
+      next_cursor: null,
+    });
+    routes[paths.identities] = json(200, [{ person_id: "bob", name: "Bob", participating: false }]);
+    routes[paths.member] = json(200, memberConfigDetail());
+    renderSetupPage("/setup?section=members", false, true, "acme");
+    await user.click(await screen.findByRole("button", { name: /^Edit / }));
+    await user.click(await screen.findByRole("tab", { name: "Review and authentication" }));
+    await user.click(await screen.findByRole("radio", { name: "GitHub App" }));
+    const app = screen.getByLabelText("App ID");
+    await fill(user, app, "123");
+    const join = async () => {
+      await user.click(screen.getByRole("button", { name: t("setup.members.joinLabel") }));
+      const dialog = await screen.findByRole("dialog", { name: "Discard changes" });
+      await user.click(within(dialog).getByRole("button", { name: "Discard changes" }));
+    };
+    routes[paths.member] = refusal(new Error("failed"));
+    await join();
+    await screen.findByText(t("setup.members.loadError"));
+    expect(app).toHaveValue("123");
+    routes[paths.member] = json(200, memberConfigDetail({ person_id: "bob", person_name: "Bob" }));
+    await join();
+    const add = await screen.findByRole("dialog", { name: t("setup.members.addTitle") });
+    expect(within(add).getByRole("button", { name: t("setup.members.addButton") })).toBeEnabled();
+  });
+
+  it.each(["newButton", "joinLabel"] as const)(
+    "guards unsaved member edits before %s",
+    async (action) => {
+      const user = userEvent.setup();
+      routes[paths.identities] = json(200, [
+        { person_id: "bob", name: "Bob", participating: false },
+      ]);
+      routes[paths.member] = json(200, memberConfigDetail({ person_name: "Alice" }));
+      renderSetupPage("/setup?section=members");
+      await user.click(await screen.findByRole("button", { name: /^Edit / }));
+      const name = await screen.findByLabelText("Display name");
+      await fill(user, name, " Cooper");
+      const reads = requests(paths.member).length;
+      routes[paths.member] = json(
+        200,
+        memberConfigDetail({ person_id: "bob", person_name: "Bob" }),
+      );
+      const button = await screen.findByRole("button", { name: t(`setup.members.${action}`) });
+      await user.click(button);
+      const dialog = () => screen.findByRole("dialog", { name: "Discard changes" });
+      await user.click(within(await dialog()).getByRole("button", { name: "Cancel" }));
+      expect(name).toHaveValue("Alice Cooper");
+      expect(requests(paths.member)).toHaveLength(reads);
+
+      await user.click(button);
+      await user.click(within(await dialog()).getByRole("button", { name: "Discard changes" }));
+      const add = await screen.findByRole("dialog", { name: t("setup.members.addTitle") });
+      expect(within(add).getByLabelText("Display name")).toHaveValue(
+        action === "joinLabel" ? "Bob" : "",
+      );
+      expect(name).not.toBeInTheDocument();
+    },
+  );
+
+  it("preserves unsaved input when closing a member is canceled", async () => {
+    const user = userEvent.setup();
+    routes[paths.member] = json(200, memberConfigDetail({ person_name: "Alice" }));
+    renderSetupPage("/setup?section=members");
+    const edit = await screen.findByRole("button", { name: /^Edit / });
+    await user.click(edit);
+    const name = await screen.findByLabelText("Display name");
+    await fill(user, name, " Cooper");
+    await user.click(edit);
+    expect(name).toBeInTheDocument();
+    const dialog = await screen.findByRole("dialog", { name: "Discard changes" });
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(name).toHaveValue("Alice Cooper");
+    await user.clear(name);
+    await user.type(name, "Alice");
+    await user.click(edit);
+    expect(name).not.toBeInTheDocument();
+  });
+
   it("edits a persisted member and submits an update payload", async () => {
     const user = userEvent.setup();
     routes[paths.member] = json(200, memberConfigDetail({ person_name: "Alice" }));
@@ -764,6 +882,46 @@ describe("MembersSection", () => {
     expect(screen.getByLabelText("Display name")).toHaveValue("");
     expect(requests(paths.addMember)).toHaveLength(0);
     expect(requests(paths.saveMember)).toHaveLength(0);
+  });
+
+  it.each([
+    ["remove", "new"],
+    ["remove", "join"],
+    ["remove", "edit"],
+    ["join", "new"],
+    ["join", "edit"],
+    ["delete", "new"],
+  ] as const)("continues without a discard prompt after %s then %s", async (first, next) => {
+    const user = userEvent.setup();
+    const team = defaultTeam();
+    team.members.push({ ...team.members[0]!, person_id: "carol", name: "Carol" });
+    routes[paths.team] = json(200, team);
+    routes[paths.identities] = json(200, [{ person_id: "bob", name: "Bob", participating: false }]);
+    routes[paths.member] = async (req) => {
+      const id = req.path.split("/").at(-1)!;
+      return json(200, memberConfigDetail({ person_id: id, person_name: id }));
+    };
+    renderSetupPage("/setup?section=members");
+    const click = async (name: string) => user.click(await screen.findByRole("button", { name }));
+    if (first === "join") {
+      await click(t("setup.members.joinLabel"));
+      await click(t("setup.members.addButton"));
+    } else {
+      await click("Edit Alice");
+      const name = t(`setup.members.${first}Button`);
+      await click(name);
+      await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name }));
+    }
+    await waitFor(() => expect(screen.queryByLabelText("Display name")).not.toBeInTheDocument());
+    await click(
+      next === "edit"
+        ? "Edit Carol"
+        : t(next === "join" ? "setup.members.joinLabel" : "setup.members.newButton"),
+    );
+    expect(screen.queryByRole("dialog", { name: "Discard changes" })).not.toBeInTheDocument();
+    expect(await screen.findByLabelText("Display name")).toHaveValue(
+      next === "edit" ? "carol" : next === "join" ? "bob" : "",
+    );
   });
 
   it("adds a member another workspace has, as its identity was read", async () => {

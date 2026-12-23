@@ -1,3 +1,4 @@
+import { Disclosure } from "../../ui/Disclosure";
 import { useTranslation } from "react-i18next";
 // Small shared presentational components, built from Mantine as GuildBotics
 // Desktop's are.
@@ -128,10 +129,13 @@ export function DiagnosticOutput({ detail }: { detail: string | null }) {
   const t = useT();
   if (!detail) return null;
   return (
-    <Text component="details" size="xs" c="dimmed" style={{ overflowWrap: "anywhere" }}>
-      <summary>{t("ci.settings.diagnosticOutput")}</summary>
+    <Disclosure
+      className="disclosure-muted"
+      style={{ overflowWrap: "anywhere" }}
+      heading={t("ci.settings.diagnosticOutput")}
+    >
       <code>{detail}</code>
-    </Text>
+    </Disclosure>
   );
 }
 

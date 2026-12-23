@@ -1,7 +1,12 @@
+import { DisclosurePanel } from "../ui/Disclosure";
 import { createPortal } from "react-dom";
 import { usePageTitle } from "../usePageTitle";
 import { GuardedNavLink } from "../GuardedNavLink";
-import { SettingToggle } from "../repository/views/settings/SettingToggle";
+import {
+  GuardedSettingsList,
+  SettingsRow,
+  useSettingsGuard,
+} from "../repository/views/settings/SettingsList";
 import { href as repositoryHref, type Route } from "../repository/router/routes";
 import { useT } from "../repository/i18n";
 import {
@@ -37,7 +42,6 @@ import { ServerMachineBadge, useServerMachineLabel } from "../serverMachine";
 import {
   FileButton,
   ActionIcon,
-  Accordion,
   Alert,
   Anchor,
   Badge,
@@ -1236,31 +1240,24 @@ function IntelligenceSection({
         </Card>
 
         {persisted ? (
-          <Accordion
-            variant="contained"
-            // Remounted when an alert link asks to open it, so it opens again
-            // even if the user had closed it since the last link.
+          <DisclosurePanel
+            heading={t("setup.intelligence.advanced")}
             key={openAdvanced ? "open" : "closed"}
-            defaultValue={openAdvanced ? "advanced-intelligence" : null}
+            initiallyOpen={openAdvanced}
           >
-            <Accordion.Item value="advanced-intelligence">
-              <Accordion.Control>{t("setup.intelligence.advanced")}</Accordion.Control>
-              <Accordion.Panel>
-                <IntelligenceEditor
-                  enabled={persisted}
-                  openAdvanced={openAdvanced}
-                  onRegisterSave={(save) => {
-                    saveAdvanced.current = save;
-                  }}
-                  tools={tools}
-                  providers={providers}
-                  teamLlmApiType={form.values.llmApiType}
-                  teamCliAgent={form.values.cliAgent}
-                  onLoadFailed={setAdvancedLoadFailed}
-                />
-              </Accordion.Panel>
-            </Accordion.Item>
-          </Accordion>
+            <IntelligenceEditor
+              enabled={persisted}
+              openAdvanced={openAdvanced}
+              onRegisterSave={(save) => {
+                saveAdvanced.current = save;
+              }}
+              tools={tools}
+              providers={providers}
+              teamLlmApiType={form.values.llmApiType}
+              teamCliAgent={form.values.cliAgent}
+              onLoadFailed={setAdvancedLoadFailed}
+            />
+          </DisclosurePanel>
         ) : null}
       </Stack>
     </Card>
@@ -2634,25 +2631,20 @@ function IntelligenceEditor({
           />
         </Stack>
       </Card>
-      <Accordion
+      <DisclosurePanel
+        heading={t("setup.intelligence.advanced")}
         key={draft.inherited ? "inherited" : "overridden"}
-        variant="contained"
-        defaultValue={openAdvancedPanel || draft.inherited ? "advanced-intelligence" : null}
+        initiallyOpen={openAdvancedPanel || draft.inherited}
       >
-        <Accordion.Item value="advanced-intelligence">
-          <Accordion.Control>{t("setup.intelligence.advanced")}</Accordion.Control>
-          <Accordion.Panel>
-            <Stack gap="lg">
-              {!draft.inherited && (
-                <Text size="xs" c="dimmed">
-                  {t("setup.intelligence.memberOverrideDescription")}
-                </Text>
-              )}
-              {advancedBody}
-            </Stack>
-          </Accordion.Panel>
-        </Accordion.Item>
-      </Accordion>
+        <Stack gap="lg">
+          {!draft.inherited && (
+            <Text size="xs" c="dimmed">
+              {t("setup.intelligence.memberOverrideDescription")}
+            </Text>
+          )}
+          {advancedBody}
+        </Stack>
+      </DisclosurePanel>
     </Stack>
   );
 }
@@ -2949,7 +2941,12 @@ function MembersSection({
     showTab("basic");
   }
 
+  // What the member form was composed against, sent back with the save so an
+  // edit that arrived from elsewhere meanwhile is not replaced unseen.
+  const [memberRead, setMemberRead] = useState<MemberRead | null>(null);
   const clearForm = ({ withDefaults = false }: { withDefaults?: boolean } = {}) => {
+    setMemberRead(null);
+    hostDraft.reset();
     setPersonId("");
     setPersonName("");
     setGitEmail("");
@@ -3030,9 +3027,6 @@ function MembersSection({
     setIsActive(nextPersonType === "human" ? false : member.is_active);
   };
 
-  // What the member form was composed against, sent back with the save so an
-  // edit that arrived from elsewhere meanwhile is not replaced unseen.
-  const [memberRead, setMemberRead] = useState<MemberRead | null>(null);
   // A member read composes the form only when the server answered it in the
   // workspace this screen shows, as the project's snapshot does. One answered
   // in another is dropped, and the screen reads again which one is open.
@@ -3489,6 +3483,48 @@ function MembersSection({
     return request;
   };
 
+  // Compare the inputs, including invalid schedules that the save payload omits.
+  // Background reads leave memberRead alone until a reload or a successful save.
+  const inputs = {
+    personType,
+    personName,
+    gitEmail,
+    roles,
+    accounts,
+    speakingStyle,
+    relationships,
+    characterArchetype,
+    characterTraits,
+    characterInterests,
+    characterJoinWhenText,
+    characterAvoidWhenText,
+    characterContributionText,
+    chatChannelDrafts,
+    chatChannelInput,
+    routineOverrideEnabled,
+    routineCommands,
+    scheduledCommands,
+    isActive,
+  };
+  const [baseline, setBaseline] = useState<{ read: MemberRead; inputs: typeof inputs } | null>(
+    null,
+  );
+  if (memberRead !== (baseline?.read ?? null)) {
+    setBaseline(memberRead && { read: memberRead, inputs });
+  }
+  function hasMemberChanges() {
+    const advanced = memberIntelligenceSaveRef.current;
+    return Boolean(
+      baseline &&
+      (hostDraft.dirty ||
+        advanced?.save ||
+        advanced?.valid === false ||
+        JSON.stringify(inputs) !== JSON.stringify(baseline.inputs)),
+    );
+  }
+
+  const memberGuard = useSettingsGuard(hasMemberChanges);
+
   const handleSaveMember = async () => {
     if (!canSubmit || memberChanged || memberLoading || memberFormBusy) return;
 
@@ -3545,7 +3581,6 @@ function MembersSection({
     memberConfigMutation.reset();
     deleteMemberMutation.reset();
     joinMemberMutation.reset();
-    hostDraft.reset();
     setAvatarError(null);
     setSaveError(null);
   };
@@ -3555,14 +3590,12 @@ function MembersSection({
     setMode("add");
     setEditingPersonId(null);
     setJoiningPersonId(null);
-    setMemberRead(null);
     clearForm({ withDefaults: true });
   };
 
   const startEditMode = (memberId: string) => {
     resetMemberOperations();
     setJoiningPersonId(null);
-    setMemberRead(null);
     clearForm();
     if (memberId === editingPersonId) {
       setEditingPersonId(null);
@@ -3597,7 +3630,7 @@ function MembersSection({
       variant="default"
       leftSection={<Plus size={14} />}
       disabled={memberFormBusy}
-      onClick={startAddMode}
+      onClick={() => memberGuard.guard(startAddMode)}
     >
       {t("setup.members.newButton")}
     </Button>
@@ -4268,7 +4301,6 @@ function MembersSection({
     if (memberFormBusy) return;
     resetMemberOperations();
     setJoiningPersonId(null);
-    setMemberRead(null);
     clearForm();
     setMode("idle");
   };
@@ -4278,7 +4310,7 @@ function MembersSection({
         size="xs"
         variant="default"
         disabled={memberFormBusy || !config?.config_dir}
-        onClick={() => joinMemberMutation.mutate(id)}
+        onClick={() => memberGuard.guard(() => joinMemberMutation.mutate(id))}
       >
         {t("setup.members.joinLabel")}
       </Button>
@@ -4387,7 +4419,11 @@ function MembersSection({
           </Stack>
         ) : null}
         {displayedMembers.length > 0 ? (
-          <Stack gap="xxs" role="list" aria-label={t("setup.members.title")}>
+          <GuardedSettingsList
+            protection={memberGuard}
+            gap="xxs"
+            aria-label={t("setup.members.title")}
+          >
             {displayedMembers.map((member) => {
               const opened = member.person_id === editingPersonId;
               const agent = member.person_type !== "human";
@@ -4396,13 +4432,14 @@ function MembersSection({
                 memberEnvironmentReasons(environmentStatus.data, member.person_id).length > 0;
               return (
                 <div key={member.person_id} role="listitem">
-                  <div className="setting-row member-setting-row" data-open={opened || undefined}>
-                    <SettingToggle
-                      name={member.name || member.person_id}
-                      open={opened}
-                      disabled={memberFormBusy}
-                      onToggle={() => startEditMode(member.person_id)}
-                    />
+                  <SettingsRow
+                    className="setting-row member-setting-row"
+                    data-open={opened || undefined}
+                    name={member.name || member.person_id}
+                    open={opened}
+                    disabled={memberFormBusy}
+                    onToggle={() => startEditMode(member.person_id)}
+                  >
                     <Person
                       name={member.person_id}
                       displayName={member.name || t("setup.members.unnamed")}
@@ -4452,7 +4489,7 @@ function MembersSection({
                         </StateBadge>
                       )}
                     </div>
-                  </div>
+                  </SettingsRow>
                   {opened && (
                     <Card
                       withBorder
@@ -4460,6 +4497,7 @@ function MembersSection({
                       mt="xs"
                       mb="sm"
                       className="member-editor"
+                      inert={joinMemberMutation.isPending}
                       style={
                         memberHeadingHeight
                           ? { "--intelligence-heading-height": `${memberHeadingHeight}px` }
@@ -4472,7 +4510,7 @@ function MembersSection({
                 </div>
               );
             })}
-          </Stack>
+          </GuardedSettingsList>
         ) : (
           <Text size="sm" c="dimmed">
             {t("setup.members.empty")}

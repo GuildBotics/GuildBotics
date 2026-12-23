@@ -1,3 +1,4 @@
+import { useUnsavedChanges } from "./SettingsList";
 import { HubUpdates } from "../../../HubStatus";
 import { RegisteredWorkspaces } from "../../../setup/RegisteredWorkspaces";
 import {
@@ -206,7 +207,9 @@ export function MachineEditor({
   };
   const valid =
     (limits?.valid ?? true) && inRange(newSchedule.Minutes, 1, 1440) && newSchedule.Daily !== "";
-  const canSave = valid && Object.values(changed).some(Boolean);
+  const dirty = Object.values(changed).some(Boolean);
+  useUnsavedChanges(dirty);
+  const canSave = valid && dirty;
 
   const save = useMutation({
     mutationFn: async () => {

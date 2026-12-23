@@ -140,7 +140,7 @@ test("adds a second member through the UI and persists it to the backend", async
   expect(defaultExecutor!.y).toBeLessThan(firstRow!.y);
 
   const edit = first.getByRole("button", { name: "Edit Local Agent", exact: true });
-  await edit.click();
+  await first.locator(".setting-row").click({ position: { x: 2, y: 10 } });
   await expect(edit).toHaveAttribute("aria-expanded", "true");
   await expect(first.getByRole("tab", { name: "Basic" })).toBeVisible();
   await expect(second.getByRole("tab", { name: "Basic" })).toHaveCount(0);
@@ -157,7 +157,15 @@ test("adds a second member through the UI and persists it to the backend", async
     await page.locator("main").evaluate((element) => element.clientWidth),
   );
 
-  await second.getByRole("button", { name: "Edit Second Agent" }).click();
+  const name = first.getByLabel("Display name");
+  await name.fill("Edited Agent");
+  const switchRow = second.locator(".setting-row");
+  await switchRow.click({ position: { x: 2, y: 10 } });
+  const discard = page.getByRole("dialog", { name: "Discard changes" });
+  await discard.getByRole("button", { name: "Cancel" }).click();
+  await expect(name).toHaveValue("Edited Agent");
+  await switchRow.click({ position: { x: 2, y: 10 } });
+  await discard.getByRole("button", { name: "Discard changes" }).click();
   const remove = "Remove from this workspace";
   await second.getByRole("button", { name: remove }).click();
   await page.getByRole("dialog").getByRole("button", { name: remove }).click();

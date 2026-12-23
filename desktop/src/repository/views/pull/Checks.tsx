@@ -1,3 +1,4 @@
+import { Disclosure } from "../../../ui/Disclosure";
 import { AttemptSpaces } from "../SpacesView";
 import { ActivityIndicator } from "../../../ui/ActivityIndicator";
 // The checks of a pull request's head or of a commit: rows on the page, and one
@@ -374,10 +375,13 @@ export function ChecksCard({
         </Button>
       )}
       {baseFailure && (
-        <details>
-          <Text component="summary" size="sm">
-            {t("pull.baseFailure", { base: baseFailure.branch })}
-          </Text>
+        <Disclosure
+          heading={
+            <Text span size="sm">
+              {t("pull.baseFailure", { base: baseFailure.branch })}
+            </Text>
+          }
+        >
           <Stack gap="xxs" align="flex-start" mt="xxs">
             <BaseFailureDetails repo={repo} failure={baseFailure} />
             {baseFailure.repair && (
@@ -391,7 +395,7 @@ export function ChecksCard({
               </Button>
             )}
           </Stack>
-        </details>
+        </Disclosure>
       )}
       {pull.state === "open" && !pull.merged && behind > 0 && (
         <Text size="sm" c="dimmed" mb="xs">

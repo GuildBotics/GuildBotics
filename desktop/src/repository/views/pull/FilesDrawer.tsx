@@ -1,5 +1,6 @@
+import { Disclosure } from "../../../ui/Disclosure";
 import { Drawer, Group, Text } from "@mantine/core";
-import { ChevronRight } from "lucide-react";
+
 import { useEffect, useRef, useState } from "react";
 import { MAX_FILES } from "../../api/endpoints";
 import type { FileChange } from "../../api/types";
@@ -56,29 +57,24 @@ function FileRow({ file, focused }: { file: FileChange; focused: boolean }) {
       ? `${file.previous_path} → ${file.path}`
       : file.path;
   return (
-    <details
+    <Disclosure
       className="file"
       ref={ref}
       open={open}
       onToggle={(e) => setOpen((e.currentTarget as HTMLDetailsElement).open)}
+      heading={
+        <>
+          <StateBadge>{t(`files.status.${file.status}`)}</StateBadge>
+          <code>{name}</code>
+          <Group gap={6} ml="auto">
+            <span className="add">+{file.additions}</span>
+            <span className="del">−{file.deletions}</span>
+          </Group>
+        </>
+      }
     >
-      <summary>
-        <ChevronRight
-          size={14}
-          style={{
-            transform: open ? "rotate(90deg)" : undefined,
-            color: "var(--color-text-muted)",
-          }}
-        />
-        <StateBadge>{t(`files.status.${file.status}`)}</StateBadge>
-        <code>{name}</code>
-        <Group gap={6} ml="auto">
-          <span className="add">+{file.additions}</span>
-          <span className="del">−{file.deletions}</span>
-        </Group>
-      </summary>
       {open && <Patch file={file} />}
-    </details>
+    </Disclosure>
   );
 }
 

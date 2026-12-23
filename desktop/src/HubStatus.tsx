@@ -1,3 +1,4 @@
+import { Disclosure } from "./ui/Disclosure";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Anchor, Button, NativeSelect, Switch, List, Stack, Text } from "@mantine/core";
@@ -157,14 +158,17 @@ export function HubUpdateNotice({ update }: { update: HubUpdate }) {
           {update.steps.map((step) => (
             <List.Item key={step.version}>
               {step.document ? (
-                <details>
-                  <summary>
-                    {t("hub.guide")} · {step.version}
-                  </summary>
+                <Disclosure
+                  heading={
+                    <>
+                      {t("hub.guide")} · {step.version}
+                    </>
+                  }
+                >
                   <Text size="sm" style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
                     {step.document}
                   </Text>
-                </details>
+                </Disclosure>
               ) : (
                 <ManualStepLink {...step} />
               )}

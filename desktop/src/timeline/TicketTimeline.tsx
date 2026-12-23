@@ -1,9 +1,10 @@
+import { DisclosureRow, DisclosureButton } from "../ui/Disclosure";
 // The ticket timeline: each ticket that moved on a day as a Gantt chart, its
 // waits left as the blank between bars and spelled out when selected.
 import { Card, Center, Stack, Text, Tooltip } from "@mantine/core";
 import { useElementSize } from "@mantine/hooks";
 import { useQuery } from "@tanstack/react-query";
-import { ChevronDown, ChevronLeft, ChevronRight } from "lucide-react";
+import { ChevronLeft } from "lucide-react";
 import {
   Fragment,
   useMemo,
@@ -565,7 +566,7 @@ function TimelineChart({
       <div className="timeline-chart">
         <div className="timeline-row timeline-row-head">
           <div className="timeline-label">
-            <span className="timeline-toggle-space" />
+            <span className="disclosure-space" />
             <span className="timeline-assignee" />
             {t("timeline.ticketColumn")}
           </div>
@@ -599,21 +600,20 @@ function TimelineChart({
               <div
                 className={row.depth === 0 ? "timeline-row timeline-row-ticket" : "timeline-row"}
               >
-                <div className="timeline-label" style={{ paddingLeft: 8 + row.depth * 16 }}>
+                <DisclosureRow
+                  className="timeline-label"
+                  style={{ paddingLeft: 8 + row.depth * 16 }}
+                >
                   {row.toggle ? (
-                    <button
-                      type="button"
-                      className="timeline-toggle"
-                      aria-expanded={row.toggle.open}
-                      aria-label={t(row.toggle.open ? "timeline.collapse" : "timeline.expand", {
+                    <DisclosureButton
+                      open={row.toggle.open}
+                      label={t(row.toggle.open ? "timeline.collapse" : "timeline.expand", {
                         name: row.toggle.name,
                       })}
-                      onClick={row.toggle.onToggle}
-                    >
-                      {row.toggle.open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-                    </button>
+                      onToggle={row.toggle.onToggle}
+                    />
                   ) : (
-                    <span className="timeline-toggle-space" />
+                    <span className="disclosure-space" />
                   )}
                   {row.depth === 0 && (
                     <span className="timeline-assignee">
@@ -633,7 +633,7 @@ function TimelineChart({
                   {row.interactive && (
                     <StateBadge tone="info">{repoT("board.interactive")}</StateBadge>
                   )}
-                </div>
+                </DisclosureRow>
                 <div
                   className="timeline-track"
                   style={row.stack ? { minHeight: 12 + 24 * lanes.length } : undefined}

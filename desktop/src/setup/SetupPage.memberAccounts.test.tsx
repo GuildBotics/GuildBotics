@@ -628,8 +628,13 @@ describe("MembersSection", () => {
     await fill(user, appNameField(), "custom-app");
 
     await user.click(bobEdit);
-    await screen.findByRole("tab", { name: t("setup.members.tabs.basic") });
+    const dialog = () => screen.findByRole("dialog", { name: "Discard changes" });
+    await user.click(within(await dialog()).getByRole("button", { name: "Cancel" }));
+    expect(appNameField()).toHaveValue("custom-app");
 
+    await user.click(bobEdit);
+    await user.click(within(await dialog()).getByRole("button", { name: "Discard changes" }));
+    await screen.findByRole("tab", { name: t("setup.members.tabs.basic") });
     expect(appNameField()).toHaveValue("bob");
   });
 

@@ -1,3 +1,4 @@
+import { DisclosureButton } from "../../../ui/Disclosure";
 import { ActionIcon, Menu } from "@mantine/core";
 import { ArrowRight, CornerDownRight, CornerLeftUp, Ellipsis, Hourglass } from "lucide-react";
 import { memo, type PointerEvent } from "react";
@@ -5,14 +6,7 @@ import { ticketRef, type Card, type Lane } from "../../api/types";
 import type { Person } from "../../components/PeoplePicker";
 import { StateBadge } from "../../components/common";
 import { useT } from "../../i18n";
-import {
-  CardView,
-  ChildrenToggle,
-  CopyUrlItem,
-  InteractiveItem,
-  LaneButton,
-  LazyMenu,
-} from "../board/CardView";
+import { CardView, CopyUrlItem, InteractiveItem, LaneButton, LazyMenu } from "../board/CardView";
 
 /** A ticket made from a card's menu: its parent, a child of it, or the next one, which waits for it. */
 export type Addition = "parent" | "child" | "next";
@@ -128,7 +122,12 @@ export const RelationCard = memo(function RelationCard({
       }
       lead={
         open === undefined ? undefined : (
-          <ChildrenToggle open={open} onToggle={() => onToggle(ref, !open)} />
+          <DisclosureButton
+            tooltip
+            label={t(open ? "relations.closeChildren" : "relations.openChildren", { name: ref })}
+            open={open}
+            onToggle={() => onToggle(ref, !open)}
+          />
         )
       }
     >
