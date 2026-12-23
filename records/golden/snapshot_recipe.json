@@ -25,7 +25,7 @@
     },
     {
       "label": "npm",
-      "script": "npm install -g @openai/codex@0.179.0 @anthropic-ai/claude-code@2.1.354\nnpm cache clean --force"
+      "script": "npm install -g @openai/codex@0.180.0 @anthropic-ai/claude-code@2.1.356\nnpm cache clean --force"
     },
     {
       "label": "grok",
@@ -39,15 +39,15 @@
   "names": [
     {
       "held": null,
-      "expected": "guildbotics-141fcfcdf1139c1c"
+      "expected": "guildbotics-6ba53ad3318b9219"
     },
     {
       "held": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-      "expected": "guildbotics-d642b66a187b1b52"
+      "expected": "guildbotics-09247acb9972b609"
     },
     {
       "held": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-      "expected": "guildbotics-f8cc31a7b26b4cee"
+      "expected": "guildbotics-6c10503c273656a9"
     }
   ]
 }
