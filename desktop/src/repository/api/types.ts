@@ -133,8 +133,9 @@ export interface Comment {
   reactions: ReactionEntry[];
 }
 
-/** An image attached to a repository's tickets; `url` is the same-origin path a ticket's Markdown shows it by. */
+/** A file attached to a repository’s tickets. */
 export interface Attachment {
+  media_type: string;
   url: string;
 }
 

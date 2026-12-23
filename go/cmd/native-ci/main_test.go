@@ -62,6 +62,7 @@ func TestNativePlans(t *testing.T) {
 			}
 			for _, test := range []string{
 				"client.TestCallerPathAcceptsMissingDestinationsButRejectsAFileAsParent",
+				"client.TestTicketAttachmentRoundTrip",
 				"client.TestAClaimedRunRunsTheOfferedPlanAndReturnsItsFiles",
 				"workspace.TestTheWorkspaceFilesAreWrittenAsTheFixtureHasThem",
 				"environment.TestAPrivateRunCwdMountsOnlyItsOwnDirectory",

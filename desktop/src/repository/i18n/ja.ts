@@ -304,9 +304,9 @@ export const ja: Record<MessageKey, string> = {
   "comment.body": "コメント本文",
   "comment.confirmDelete": "このコメントを削除しますか？ 元に戻すことはできません。",
 
-  "attach.invalid": "PNG・JPEG・GIF・WebP の画像だけを添付できます。",
-  "attach.tooLarge": "10 MiB までの画像を添付できます。",
-  "attach.repoFixed": "画像の添付後は変更できません",
+  "attach.invalid": "ファイル名は制御文字を含めず、255 バイト以内にしてください。",
+  "attach.tooLarge": "添付ファイルは 1 つ 10 MiB までです。",
+  "attach.repoFixed": "ファイルの添付後は変更できません",
 
   "reaction.group": "リアクション",
   "reaction.add": "リアクションを付ける",

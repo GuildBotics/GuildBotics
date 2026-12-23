@@ -22,9 +22,7 @@ export function MarkdownField({
   return (
     <Field
       {...props}
-      upload={
-        attachTo ? async (file) => (await tickets.attach(attachTo, file, file.name)).url : undefined
-      }
+      upload={attachTo ? async (file) => tickets.attach(attachTo, file, file.name) : undefined}
       renderError={(error) => {
         const refusal = isApiError(error) ? REFUSALS[error.code] : undefined;
         return refusal ? <Refusal>{t(refusal)}</Refusal> : <ErrorMessage error={error} />;

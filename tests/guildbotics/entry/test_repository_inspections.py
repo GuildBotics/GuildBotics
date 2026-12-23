@@ -80,7 +80,13 @@ async def test_an_issue_joins_every_page_and_keeps_one_candidate_per_url(guest, 
             ],
             "ticket_attachments": [
                 page({"id": "a1"}, continuation="attachments-2"),
-                page({"id": "a2"}),
+                page(
+                    {
+                        "id": "a2",
+                        "name": "notes.csv",
+                        "media_type": "application/octet-stream",
+                    }
+                ),
             ],
             "ticket_pull_requests": [
                 page(linked, other, continuation="prs-2"),
@@ -94,7 +100,10 @@ async def test_an_issue_joins_every_page_and_keeps_one_candidate_per_url(guest, 
     result = json.loads(reply.text_output)
     assert result["author"] == "yuki-service"
     assert result["comments"] == [{"id": "1"}, {"id": "2"}]
-    assert result["attachments"] == [{"id": "a1"}, {"id": "a2"}]
+    assert result["attachments"] == [
+        {"id": "a1"},
+        {"id": "a2", "name": "notes.csv", "media_type": "application/octet-stream"},
+    ]
     assert result["labels"] == ["bug"]
     assert result["assignee"]["name"] == "aiko"
     assert result["linked_pull_request_candidates"] == [

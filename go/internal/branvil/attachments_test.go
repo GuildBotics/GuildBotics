@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"mime"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -94,9 +96,15 @@ func TestImagesAreKeptByTheirBytesAndServedAsTheyWereRead(t *testing.T) {
 		t.Errorf("uploaded: %v", a)
 	}
 	got := sendRaw(t, w.Server, "GET", a.S("url"), w.Rowan, nil, nil)
-	if got.status != 200 || got.header.Get("Content-Type") != "image/png" ||
+	if got.status != 200 || got.header.Get("Content-Disposition") != "" || got.header.Get("Content-Type") != "image/png" ||
 		!strings.Contains(got.header.Get("Cache-Control"), "immutable") || !bytes.Equal(got.body, image) {
 		t.Errorf("served: %d %v (%d bytes)", got.status, got.header, len(got.body))
+	}
+
+	ascii := upload(t, w.Server, w.Mira, "report%25202026.csv", "text/csv", []byte("a,b"))
+	file := sendRaw(t, w.Server, "GET", ascii.json().S("url"), w.Rowan, nil, nil)
+	if got := file.header.Get("Content-Disposition"); got != "attachment; filename*=utf-8''report%25202026.csv" {
+		t.Errorf("download name: %q", got)
 	}
 
 	// Each kind by its own signature; nothing else, SVG included.
@@ -110,9 +118,18 @@ func TestImagesAreKeptByTheirBytesAndServedAsTheyWereRead(t *testing.T) {
 			t.Errorf("%s: %d %v", c.kind, r.status, r.json())
 		}
 	}
-	for _, b := range []string{`<svg xmlns="http://www.w3.org/2000/svg"/>`, "plain text", ""} {
-		r := upload(t, w.Server, w.Mira, "x.png", "image/png", []byte(b))
-		branviltest.WantError(t, r.status, r.json().V, 400, "invalid", "upload of "+b)
+	for _, b := range []string{"<html><script>alert(1)</script>", `<svg xmlns="http://www.w3.org/2000/svg"/>`, "plain text", ""} {
+		const name = "資料 1.png"
+		r := upload(t, w.Server, w.Mira, url.QueryEscape(name), "image/png", []byte(b))
+		if r.status != 201 || r.json().S("media_type") != "application/octet-stream" {
+			t.Fatalf("upload: %d %v", r.status, r.json())
+		}
+		file := sendRaw(t, w.Server, "GET", r.json().S("url"), w.Rowan, nil, nil)
+		disposition, params, err := mime.ParseMediaType(file.header.Get("Content-Disposition"))
+		if file.status != 200 || file.header.Get("Content-Type") != "application/octet-stream" ||
+			err != nil || disposition != "attachment" || params["filename"] != name || string(file.body) != b {
+			t.Errorf("download: %d %v %q", file.status, file.header, file.body)
+		}
 	}
 	r = upload(t, w.Server, w.Mira, "big.png", "image/png", pngOf(10<<20+1))
 	branviltest.WantError(t, r.status, r.json().V, 413, "too_large", "an image over the limit")

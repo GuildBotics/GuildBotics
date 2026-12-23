@@ -283,7 +283,7 @@ type Comment struct {
 	Reactions []Reaction      `json:"reactions"`
 }
 
-// Attachment is an image attached to a repository's tickets. Its bytes are
+// Attachment is a file attached to a repository's tickets. Its bytes are
 // the file `<data>/attachments/<id>`; ticket bodies and comments refer to it
 // by its id.
 type Attachment struct {

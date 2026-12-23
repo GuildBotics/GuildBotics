@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"maps"
 	"net/http"
+	"net/url"
 	"os"
 	"regexp"
 	"slices"
@@ -263,9 +264,9 @@ func none(f func(r *request) error) func(*request, http.ResponseWriter) {
 }
 
 // immutable answers bytes that never change at their address.
-func immutable(f func(r *request) (string, []byte, error)) func(*request, http.ResponseWriter) {
+func immutable(f func(r *request, h http.Header) (string, []byte, error)) func(*request, http.ResponseWriter) {
 	return func(r *request, w http.ResponseWriter) {
-		kind, data, err := f(r)
+		kind, data, err := f(r, w.Header())
 		if err != nil {
 			writeError(w, err)
 			return
@@ -378,7 +379,7 @@ func (a *App) routes() []Route {
 			}
 			return a.updateMember(r.caller, r.path("name"), patch)
 		})},
-		{"GET", "/members/{name}/avatar", member, immutable(func(r *request) (string, []byte, error) {
+		{"GET", "/members/{name}/avatar", member, immutable(func(r *request, h http.Header) (string, []byte, error) {
 			return a.avatar(r.path("name"))
 		})},
 		{"PUT", "/members/{name}/avatar", member, ok(func(r *request) (MemberView, error) {
@@ -656,14 +657,24 @@ func (a *App) routes() []Route {
 			return a.deleteTicket(r.caller, r.path("repo"), r.path("number"))
 		})},
 		{"POST", "/repos/{repo}/attachments", member, created(func(r *request) (*AttachmentView, error) {
-			image, err := bytesUpTo(r, maxAttachmentBytes, "The image is too large.")
+			data, err := bytesUpTo(r, maxAttachmentBytes, "A file may be at most 10 MiB.")
 			if err != nil {
 				return nil, err
 			}
-			return a.uploadAttachment(r.caller, r.path("repo"), r.get("name"), image)
+			return a.uploadAttachment(r.caller, r.path("repo"), r.get("name"), data)
 		})},
-		{"GET", "/repos/{repo}/attachments/{id}", member, immutable(func(r *request) (string, []byte, error) {
-			return a.attachment(r.caller, r.path("repo"), r.path("id"))
+		{"GET", "/repos/{repo}/attachments/{id}", member, immutable(func(r *request, h http.Header) (string, []byte, error) {
+			at, data, err := a.attachment(r.caller, r.path("repo"), r.path("id"))
+			if err != nil {
+				return "", nil, err
+			}
+			if at.MediaType == "application/octet-stream" {
+				// Browsers may decode literal percent escapes in a plain filename.
+				name := strings.ReplaceAll(url.QueryEscape(at.Name), "+", "%20")
+				h.Set("Content-Disposition", "attachment; filename*=utf-8''"+name)
+				h.Set("X-Content-Type-Options", "nosniff")
+			}
+			return at.MediaType, data, nil
 		})},
 		{"GET", "/repos/{repo}/tickets/{number}/pulls", member, ok(func(r *request) (Page[LinkedPull], error) {
 			page, err := r.paged("ticket-pulls", fold(r.path("repo")), r.path("number"))

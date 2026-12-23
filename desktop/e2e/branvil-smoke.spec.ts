@@ -1,5 +1,6 @@
 // Real-wire journeys against the disposable service owned by start-stack.mjs.
 
+import { readFile } from "node:fs/promises";
 import { expect, request, test, type Page } from "@playwright/test";
 import { enter, entryEnv } from "./branvil-enter";
 
@@ -57,6 +58,32 @@ async function addTicket(page: Page) {
   await page.getByRole("complementary", { name: /New tickets|新規チケット/ })
     .getByRole("button", { name: /^(Add ticket|チケットを追加)$/ }).click();
 }
+
+test("downloads a ticket attachment with its original name and bytes", async ({ page }) => {
+  await openTaskFlow(page);
+  await addTicket(page);
+  const dialog = page.getByRole("dialog");
+  const names = ["確認 1.png", "__init__%202026.csv", "[a](b).txt"];
+  const buffer = Buffer.from("<html><body>not an image</body></html>");
+  await dialog.getByRole("textbox", { name: /^(Title|タイトル)$/ }).fill("Download attachment");
+  const choosing = page.waitForEvent("filechooser");
+  await dialog.getByRole("button", { name: /^(Attach files|ファイルを添付)$/ }).click();
+  await (await choosing).setFiles(names.map((name) => ({ name, mimeType: "image/png", buffer })));
+  await expect(dialog.getByRole("textbox", { name: /^(Description|本文)$/ })).toHaveValue(/^\[確認 1\.png\]\(\/api\//);
+  const created = page.waitForResponse((res) =>
+    res.request().method() === "POST" && res.url().endsWith("/tickets"),
+  );
+  await dialog.getByRole("button", { name: /^(Create ticket|チケットを作成)$/ }).click();
+  const ticket = await (await created).json();
+  await page.goto(new URL(ticket.url).pathname);
+  for (const name of names) {
+    const downloading = page.waitForEvent("download");
+    await page.getByRole("link", { name, exact: true }).click();
+    const download = await downloading;
+    expect(download.suggestedFilename()).toBe(name);
+    expect(await readFile(await download.path())).toEqual(buffer);
+  }
+});
 
 test("creates a ticket, moves it from the new tickets panel, and persists the move across reloads", async ({
   page,

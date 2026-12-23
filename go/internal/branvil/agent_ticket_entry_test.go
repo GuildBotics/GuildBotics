@@ -286,13 +286,13 @@ func TestAgentTicketAttachmentsAreLimitedAndTiedToTheirTicket(t *testing.T) {
 	t.Parallel()
 	_, a, _ := agentFixture(t)
 	ctx := t.Context()
-	data := pngOf(24)
-	at := agentResult[*branvil.AttachmentView](t)(a.UploadAttachment(ctx, agentRepo, stringPtr("notes.png"), data))
+	data := []byte("a,b\n1,2\n")
+	at := agentResult[*branvil.AttachmentView](t)(a.UploadAttachment(ctx, agentRepo, stringPtr("一覧 1.csv"), data))
 	create := agentResult[branvil.Written[*branvil.TicketView]](t)
-	one := create(a.CreateTicket(ctx, agentRepo, branvil.NewTicket{Title: "One", Body: "![notes](" + at.URL + ")"})).View
+	one := create(a.CreateTicket(ctx, agentRepo, branvil.NewTicket{Title: "One", Body: "[notes](" + at.URL + ")"})).View
 	two := create(a.CreateTicket(ctx, agentRepo, branvil.NewTicket{Title: "Two"})).View
 	dl := agentResult[branvil.Download[branvil.AgentAttachment]](t)(a.Attachment(ctx, one.URL, at.ID, len(data)))
-	if !slices.Equal(dl.Content, data) || dl.Metadata.Name != "notes.png" || !reflect.DeepEqual(dl.Metadata.ReferencedBy, []string{"body"}) {
+	if !slices.Equal(dl.Content, data) || dl.Metadata.Name != "一覧 1.csv" || !reflect.DeepEqual(dl.Metadata.ReferencedBy, []string{"body"}) {
 		t.Fatalf("download %+v", dl)
 	}
 	_, err := a.Attachment(ctx, one.URL, at.ID, len(data)-1)
