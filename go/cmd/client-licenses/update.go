@@ -134,7 +134,11 @@ func (u *updater) review(c *licenses.Component) {
 			c.Texts = p.Texts
 		}
 		if slices.Equal(p.Texts, c.Texts) {
-			c.License, c.Note = p.License, p.Note
+			c.License = p.License
+			if p.Version == c.Version {
+				// What was found in one version need not hold for the next.
+				c.Note = p.Note
+			}
 			return
 		}
 	}

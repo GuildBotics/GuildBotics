@@ -37,26 +37,24 @@ var terms = map[string]string{
 	"bzip2-1.0.6":                                   "julian",
 }
 
+// Some components have only the notice that refers to the Apache license. The
+// text it refers to has this, and is shown once for all.
+const apacheText = "terms and conditions for use reproduction and distribution"
+
 // words are text in lower case without its symbols and line breaks.
 func words(text []byte) string {
 	return " " + strings.TrimSpace(symbols.ReplaceAllString(strings.ToLower(string(text)), " ")) + " "
 }
 
-// missingTerms are the parts of a license expression no text in shown, the
-// words of a component's texts, has. Of alternatives, one is enough. All
-// expressions are alternatives joined by AND.
+// missingTerms are the licenses of an expression whose terms shown, the words of
+// a component's texts, does not have. Of a choice, the expression keeps what
+// was chosen: the notices say that the terms of all it names are met.
 func missingTerms(expression, shown string) []string {
-	var missing []string
-	for part := range strings.SplitSeq(expression, " AND ") {
-		part = strings.Trim(part, "()")
-		if !slices.ContainsFunc(strings.Split(part, " OR "), func(id string) bool {
-			phrase, known := terms[id]
-			return known && strings.Contains(shown, phrase)
-		}) {
-			missing = append(missing, part)
-		}
-	}
-	return missing
+	ids := strings.NewReplacer("(", "", ")", "", " OR ", " AND ").Replace(expression)
+	return slices.DeleteFunc(strings.Split(ids, " AND "), func(id string) bool {
+		phrase, known := terms[id]
+		return known && strings.Contains(shown, phrase)
+	})
 }
 
 // invalid are the mistakes in the inventory that would hide a component.

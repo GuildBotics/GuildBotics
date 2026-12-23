@@ -134,6 +134,7 @@ func check(built contents, binary []byte, inventory licenses.Inventory, files fs
 	unlisted := maps.Clone(built.modules)
 	crates, marks := map[string]bool{}, map[string]bool{}
 	texts := map[string]string{} // the words of each, by name
+	apache := false
 	for _, c := range inventory.In(built.system) {
 		title, evidence := c.Name+" "+c.Version, "kept by hand: "+c.Note
 		switch c.Kind {
@@ -178,9 +179,13 @@ func check(built contents, binary []byte, inventory licenses.Inventory, files fs
 			shown.WriteString(texts[name])
 		}
 		if missing := missingTerms(c.License, shown.String()); len(missing) != 0 {
-			problem("%s: no text has the terms of %s", title, strings.Join(missing, ", "))
+			problem("%s: no text has the terms of %s: add the text, or set license to the one chosen", title, strings.Join(missing, ", "))
 		}
+		apache = apache || strings.Contains(c.License, "Apache-2.0")
 		fmt.Fprintf(stdout, "%s %s\t%s\t%s\t%s\n", c.Kind, title, c.License, evidence, strings.Join(c.Texts, " "))
+	}
+	if apache && !slices.ContainsFunc(slices.Collect(maps.Values(texts)), func(text string) bool { return strings.Contains(text, apacheText) }) {
+		problem("no text is the Apache license that others refer to")
 	}
 	for _, path := range slices.Sorted(maps.Keys(unlisted)) {
 		problem("the client has the unlisted Go module %s %s", path, unlisted[path])

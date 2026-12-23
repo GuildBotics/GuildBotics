@@ -384,11 +384,14 @@ git diff --stat -- go/internal/licenses
 
 It keeps the reviewed license of a component whose declared license and texts
 are unchanged, and leaves `license` blank where a review is needed. Go modules
-declare no license, so any changed text needs one. For each blank entry, read
+declare no license, so any changed text needs one. For each blank entry, and
+each whose terms `check` does not find, read
 its texts and set `license` to the SPDX expression the client is distributed
 under. The expression must be a key of `licenses`, whose value says why its
 conditions are met, and `check` looks for the terms of each part in the texts of
-the component: `go/cmd/client-licenses/terms.go` has a phrase of each. Add a key only after confirming that redistribution in the
+the component: `go/cmd/client-licenses/terms.go` has a phrase of each. If the
+package offers a choice but has the text of one license only, set `license` to
+that one; `declared` keeps the choice. Add a key only after confirming that redistribution in the
 client is permitted, that the notice text is enough to meet the conditions, and
 whether source must be offered. If this cannot be established, do not
 distribute the component: leave the alert or the update open and report it.
@@ -411,9 +414,16 @@ The texts must be those of the package of the listed version, not of another
 version or of the default branch: `ring` changed its license files between
 releases. A package can also lack a notice that only the root of its repository
 has, such as `THIRD-PARTY` of `msb_krun`: compare the two, and keep such a text
-in the entry. `cargo vendor` downloads from `index.crates.io` and `static.crates.io`. Where
-they cannot be reached, leave the SDK on its version and report it. Then
-review the `other` components by hand, as nothing generates them: the Rust
+in the entry.
+
+`cargo vendor` downloads from `index.crates.io` and `static.crates.io`. Where
+they cannot be reached, compare with a copy of the package whose recorded
+checksum is that of `Cargo.lock`, such as the bundles in the releases of
+`gentoo-crate-dist` on GitHub. Set `license` to `""`, which fails the
+check, until the texts of the listed version were seen. If there is no such copy
+either, leave the SDK on its version and report it.
+
+Then review the `other` components by hand, as nothing generates them: the Rust
 standard library of the compiler that built the library, the C runtimes, and
 the data embedded in GuildBotics. `marks` are the compiler versions found in
 the client.

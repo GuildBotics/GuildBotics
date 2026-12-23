@@ -1387,14 +1387,14 @@
       "version": "0.9.1",
       "declared": "MIT",
       "license": "MIT",
-      "source": "https://github.com/crossterm-rs/crossterm-winapi/tree/993b7e155087d8b347458d84f0f24839580b9a3e",
+      "source": "https://crates.io/crates/crossterm_winapi/0.9.1",
       "systems": [
         "windows"
       ],
       "texts": [
         "3fea97e00df9.txt"
       ],
-      "note": "No commit names this version. The license file is the same in every commit from 2019 on, also after the release of the package"
+      "note": "The license files and Cargo.toml were compared with the package of this version, with the checksum of microsandbox’s Cargo.lock, in the bundle of crates Gentoo publishes for pixi 0.87.0"
     },
     {
       "kind": "crate",
@@ -1831,7 +1831,7 @@
       "version": "7.0.0",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/soc/dirs-rs/tree/00511bdc252f491a72ac89f6d6a2463406266fb2",
+      "source": "https://codeberg.org/dirs/dirs-rs/src/commit/793c8a97bea55669a806499839abd7b1d844279f",
       "systems": [
         "linux",
         "macos",
@@ -1841,7 +1841,7 @@
         "6a2e0ade09a7.txt",
         "d3174ad63e72.txt"
       ],
-      "note": "The commit is of version 6.0.0, the last its repository has. The declared license is that of the package of this version; the texts have not been compared with the package"
+      "note": "The license files and Cargo.toml were compared with the package of this version, with the checksum of microsandbox’s Cargo.lock, in the bundle of crates Gentoo publishes for pixi 0.87.0"
     },
     {
       "kind": "crate",
@@ -2019,17 +2019,17 @@
       "name": "enum_dispatch",
       "version": "0.3.13",
       "declared": "MIT OR Apache-2.0",
-      "license": "MIT OR Apache-2.0",
-      "source": "https://crates.io/crates/enum_dispatch/0.3.13",
+      "license": "MIT",
+      "source": "https://gitlab.com/antonok/enum_dispatch/-/tree/c20b482de9bcfd320ff5d0ad6a69e8c379094d9f",
       "systems": [
         "linux",
         "macos",
         "windows"
       ],
       "texts": [
-        "62c7a1e35f56.txt"
+        "1e5d3ddaf5cb.txt"
       ],
-      "note": "No license file was found in its source: the text is that of the Apache-2.0 the package declares"
+      "note": "The package offers a choice, but has the text of MIT only. The license files and Cargo.toml were compared with the package of this version, with the checksum of microsandbox’s Cargo.lock, in the bundle of crates Gentoo publishes for pixi 0.87.0"
     },
     {
       "kind": "crate",
@@ -3072,7 +3072,7 @@
       "name": "ident_case",
       "version": "1.0.1",
       "declared": "MIT OR Apache-2.0",
-      "license": "MIT OR Apache-2.0",
+      "license": "MIT",
       "source": "https://github.com/TedDriggs/ident_case/tree/bf0d863e3006b40a0d923a81d7b2dd2db1136c2c",
       "systems": [
         "linux",
@@ -3081,7 +3081,8 @@
       ],
       "texts": [
         "508a77d2e7b5.txt"
-      ]
+      ],
+      "note": "The package offers a choice, but has the text of MIT only"
     },
     {
       "kind": "crate",
@@ -7052,7 +7053,7 @@
       "kind": "crate",
       "name": "unicode-normalization",
       "version": "0.1.25",
-      "declared": "(MIT OR Apache-2.0) AND Unicode-3.0",
+      "declared": "MIT OR Apache-2.0",
       "license": "(MIT OR Apache-2.0) AND Unicode-3.0",
       "source": "https://github.com/unicode-rs/unicode-normalization/tree/277de760b369271af9d842dcdcc55bfbaad9b3ff",
       "systems": [

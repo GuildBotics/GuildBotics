@@ -144,6 +144,9 @@ func TestABuiltClientIsCheckedAgainstItsNotices(t *testing.T) {
 		c = at("option-ext")
 		want(version(c) + ": no text has the terms of MPL-2.0")
 		c.Texts = kong.Texts
+		c = at("enum_dispatch")
+		want(version(c) + ": no text has the terms of Apache-2.0")
+		c.License = c.Declared
 		c = at("msb_krun")
 		want(version(c) + ": no text has the terms of Apache-2.0, BSD-3-Clause")
 		c.Texts = kong.Texts
@@ -168,6 +171,14 @@ func TestABuiltClientIsCheckedAgainstItsNotices(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("no problem has %q:\n%v", want, err)
 		}
+	}
+
+	// Only the notices that refer to the Apache license are left.
+	err = checkCopy(inventoryCopy(t, func(i *licenses.Inventory) {
+		i.Components = slices.DeleteFunc(i.Components, func(c licenses.Component) bool { return c.Name != "md5" })
+	}))
+	if err == nil || !strings.Contains(err.Error(), "no text is the Apache license") {
+		t.Error(err)
 	}
 
 	// Damaged texts: a client built with them contains them too.
@@ -252,6 +263,7 @@ func TestUpdateKeepsTheReviewOfUnchangedComponentsOnly(t *testing.T) {
 	// another text.
 	dir := inventoryCopy(t, func(i *licenses.Inventory) {
 		component(t, i, kong).Version = "v1.0.0"
+		component(t, i, kong).Note = "Found in v1.0.0"
 		component(t, i, yaml).Texts = component(t, i, kong).Texts
 	})
 	if err := run([]string{"update"}, dir, io.Discard); err != nil {
@@ -386,7 +398,7 @@ func TestEveryAcceptedLicenseHasItsTerms(t *testing.T) {
 			t.Errorf("%s: no terms for %q", license, missing)
 		}
 	}
-	if missing := missingTerms("(MIT OR Apache-2.0) AND AFL-2.1", words([]byte(terms["Apache-2.0"]))); !slices.Equal(missing, []string{"AFL-2.1"}) {
+	if missing := missingTerms("(MIT OR Apache-2.0) AND AFL-2.1", words([]byte(terms["Apache-2.0"]))); !slices.Equal(missing, []string{"MIT", "AFL-2.1"}) {
 		t.Errorf("%q", missing)
 	}
 }
