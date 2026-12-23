@@ -1,7 +1,10 @@
 // The relations figure: the levels of cards and frames laid out by CSS, the
 // lines between them drawn over it in SVG, and the drags that relate and order tickets.
 
-import { FilePlus } from "lucide-react";
+import { ActionIcon, Button, Text } from "@mantine/core";
+import { ListEnd, Plus } from "lucide-react";
+import { TicketLink } from "../ticket/TicketLink";
+import { PanelHeader } from "./PanelHeader";
 import {
   useCallback,
   useEffect,
@@ -18,8 +21,7 @@ import {
 import { ticketRef, type Card, type Lane } from "../../api/types";
 import type { Person } from "../../components/PeoplePicker";
 import { useT } from "../../i18n";
-import { ChildrenToggle } from "../board/CardView";
-import { linkEdit, parentEdit, unlinkEdit, type Edit } from "./edits";
+import { insertReady, linkEdit, parentEdit, unlinkEdit, type Edit } from "./edits";
 import { hasRelations, type Graph, type GraphEdge, type Level } from "./graph";
 import { RelationCard, type Addition, type PickupTag } from "./RelationCard";
 
@@ -29,7 +31,7 @@ const REFUSAL_MS = 4000;
 /** The drop target meaning "the figure's background": out of every parent. */
 const BACKGROUND = "\u0000background";
 
-/** The anchor of the frame of new tickets, a drop target as a card's. */
+/** A drop back into the new tickets panel. */
 const FRESH = "\u0000fresh";
 
 /** Where in its lane a card is put: just before or after another ticket. */
@@ -67,8 +69,7 @@ interface Props {
   /** A ticket to bring into view once the figure shows it (a new one); `onRevealed` is called then. */
   reveal: string | null;
   onRevealed: () => void;
-  freshOpen: boolean;
-  onFreshOpen: (open: boolean) => void;
+  freshPanel: { onClose: () => void; onAdd?: () => void } | null;
   /** The cards' places in their assignees' pickup orders (the owner's only). */
   tags: ReadonlyMap<string, PickupTag> | null;
   onTag: (ref: string, assignee: string) => void;
@@ -101,8 +102,7 @@ export function Figure({
   onAdd,
   reveal,
   onRevealed,
-  freshOpen,
-  onFreshOpen,
+  freshPanel,
   tags,
   onTag,
   highlight,
@@ -125,11 +125,8 @@ export function Figure({
     const drawn = new Set<string>();
     const walk = (l: Level) => {
       for (const n of l.flat()) {
-        if ("fresh" in n) for (const c of freshOpen ? n.fresh : []) drawn.add(ticketRef(c));
-        else {
-          drawn.add(n.ref);
-          if (n.inner) walk(n.inner);
-        }
+        drawn.add(n.ref);
+        if (n.inner) walk(n.inner);
       }
     };
     walk(graph.level);
@@ -142,19 +139,12 @@ export function Figure({
       }
       return at ?? null;
     };
-  }, [graph, freshOpen, byRef]);
+  }, [graph, byRef]);
   const lit = highlight ? standIn(highlight) : null;
   const feedbackRef = useRef<HTMLDivElement>(null);
   const feedbackCard = feedback?.card ?? null;
-  const feedbackAnchor =
-    feedbackCard &&
-    (standIn(feedbackCard) ??
-      (!freshOpen &&
-      graph.level[0]?.some(
-        (n) => "fresh" in n && n.fresh.some((c) => ticketRef(c) === feedbackCard),
-      )
-        ? FRESH
-        : null));
+  const feedbackAnchor = feedbackCard && standIn(feedbackCard);
+  const panelFeedback = freshPanel && graph.fresh.some((c) => ticketRef(c) === feedbackCard);
   useEffect(() => {
     if (feedbackAnchor)
       feedbackRef.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
@@ -182,26 +172,23 @@ export function Figure({
     el?.scrollIntoView({ block: "center", inline: "center", behavior: "smooth" });
   }, [point, standIn]);
 
-  // A ticket asked for is scrolled to once the figure shows it, and its card glows for a moment;
-  // the frame of new tickets is opened when it is among them.
+  const freshRef = useRef<HTMLElement>(null);
   useEffect(() => {
-    const inFresh = graph.level[0]?.some(
-      (n) => "fresh" in n && n.fresh.some((c) => ticketRef(c) === reveal),
-    );
-    if (reveal && !freshOpen && inFresh) return onFreshOpen(true);
-    const el =
-      reveal &&
-      [...(contentRef.current?.querySelectorAll("[data-ticket]") ?? [])].find(
-        (e) => e.getAttribute("data-ticket") === reveal,
-      );
+    if (!reveal) return;
+    const el = [
+      ...(contentRef.current?.querySelectorAll("[data-ticket]") ?? []),
+      ...(freshRef.current?.querySelectorAll("[data-ticket]") ?? []),
+    ].find((e) => e.getAttribute("data-ticket") === reveal);
     if (!el) return;
     el.scrollIntoView({ block: "center", inline: "center", behavior: "smooth" });
-    el.querySelector(":scope > .rel-card > .card")?.animate?.(
-      [{ boxShadow: "0 0 0 4px var(--color-brand)" }, { boxShadow: "0 0 0 4px transparent" }],
+    const card = el.querySelector(":scope > .rel-card > .card");
+    const ring = card ? "0 0 0 4px" : "inset 0 0 0 3px";
+    (card ?? el).animate?.(
+      [{ boxShadow: ring + " var(--color-brand)" }, { boxShadow: ring + " transparent" }],
       { duration: 2000, easing: "ease-out" },
     );
     onRevealed();
-  }, [reveal, graph, freshOpen, onRevealed, onFreshOpen]);
+  }, [reveal, graph, onRevealed]);
 
   // A gap the card could not go into stays marked for a while after the drag.
   useEffect(() => {
@@ -229,7 +216,6 @@ export function Figure({
     )
       return;
     const card = el.closest(".rel-card")?.closest("[data-ticket]")?.getAttribute("data-ticket");
-    if (card === FRESH) return;
     onSelect(card && card !== selected ? card : null);
   };
 
@@ -321,26 +307,24 @@ export function Figure({
     observer.observe(content);
     for (const el of content.querySelectorAll("[data-ticket]")) observer.observe(el);
     return () => observer.disconnect();
-  }, [graph, freshOpen]);
+  }, [graph]);
 
-  // Near the top or bottom of a sibling, a drop puts the card into that gap:
-  // the board's order is the order the figure shows, so only a gap next to a
-  // ticket of its own lane takes it. Elsewhere a drop target is a card or
-  // frame (`data-ticket`) or, inside the figure, its background. A drop is
-  // offered only where it changes something. Only a ticket without relations
-  // is new: a new one dropped on the background (out of the frame of new
-  // tickets) is ready, and one without relations dropped onto the frame new.
+  // A panel row enters Ready at any level. Cards already in the figure reorder among siblings.
   const aimFor = (dragged: Card, e: DragEvent): Aim | null => {
-    const el = e.target instanceof Element ? e.target.closest("[data-ticket]") : null;
     const from = draggedRef.current;
+    if (e.currentTarget === freshRef.current)
+      return from && !hasRelations(dragged) && dragged.lane !== "new"
+        ? { ref: FRESH, drop: { lane: "new" } }
+        : null;
     const refOf = (n: Element | null) => n?.getAttribute("data-ticket") ?? "";
-    if (
-      el &&
-      from &&
-      el !== from &&
-      el.parentElement === from.parentElement &&
-      refOf(el) !== FRESH
-    ) {
+    const target = e.target instanceof Element ? e.target : null;
+    // In the space between cards use the upper edge of the next card.
+    const gap =
+      !from && target?.matches(".rel-column")
+        ? [...target.children].find((n) => n.getBoundingClientRect().top > e.clientY)
+        : null;
+    const el = gap || target?.closest("[data-ticket]");
+    if (el && (!from || (el !== from && el.parentElement === from.parentElement))) {
       const box = el.getBoundingClientRect();
       const band =
         (el.querySelector(":scope > .rel-card") ?? el).getBoundingClientRect().height / 4;
@@ -349,17 +333,20 @@ export function Figure({
       if (side) {
         const [above, below] =
           side === "before" ? [el.previousElementSibling, el] : [el, el.nextElementSibling];
-        if (above === from || below === from) return null;
-        const inLane = (n: Element | null) => byRef.get(refOf(n))?.lane === dragged.lane;
-        const drop = inLane(below)
+        if (from && (above === from || below === from)) return null;
+        const lane = from ? dragged.lane : "ready";
+        const inLane = (n: Element | null) => byRef.get(refOf(n))?.lane === lane;
+        const at = inLane(below)
           ? { before: refOf(below) }
           : inLane(above)
             ? { after: refOf(above) }
             : null;
+        if (at) {
+          const parent = byRef.get(refOf(el.parentElement?.closest("[data-ticket]") ?? null));
+          return { ref: refOf(el), side, drop: from ? at : insertReady(dragged, parent, at) };
+        }
         const lanes = [above, below].flatMap((n) => byRef.get(refOf(n))?.lane ?? []);
-        return drop
-          ? { ref: refOf(el), side, drop }
-          : { ref: refOf(el), side, drop, refused: [...new Set(lanes)] };
+        return { ref: refOf(el), side, drop: null, refused: [...new Set(lanes)] };
       }
     }
     const ref = el
@@ -368,10 +355,6 @@ export function Figure({
         ? BACKGROUND
         : null;
     if (ref === null) return null;
-    if (ref === FRESH)
-      return !hasRelations(dragged) && dragged.lane !== "new"
-        ? { ref, drop: { lane: "new" } }
-        : null;
     const over = ref === BACKGROUND ? null : byRef.get(ref);
     if (over === undefined) return null;
     const drop =
@@ -389,7 +372,9 @@ export function Figure({
       }
       e.dataTransfer.setData("text/plain", ticketRef(card));
       e.dataTransfer.effectAllowed = "move";
-      draggedRef.current = e.currentTarget.closest("[data-ticket]");
+      draggedRef.current = freshRef.current?.contains(e.currentTarget)
+        ? null
+        : e.currentTarget.closest("[data-ticket]");
       setDragging(card);
     },
     onDragEnd: () => {
@@ -477,84 +462,117 @@ export function Figure({
       </div>
     );
   };
-  // The new tickets without relations: a frame as an open parent's, its header saying what it holds.
-  const freshFrame = (fresh: Card[]) => {
-    const label = t("relations.fresh", { count: fresh.length });
-    return (
-      <div
-        key={FRESH}
-        className={anchorClass(freshOpen ? "rel-frame" : "rel-node", FRESH)}
-        data-ticket={FRESH}
-        role="group"
-        aria-label={label}
-      >
-        <div className="rel-card">
-          <div className="card fresh">
-            <div className="card-row">
-              <ChildrenToggle open={freshOpen} onToggle={() => onFreshOpen(!freshOpen)} />
-              <FilePlus size={16} aria-hidden />
-              <span className="title">{label}</span>
-            </div>
-          </div>
-        </div>
-        {resultAt(FRESH)}
-        {freshOpen &&
-          level([
-            fresh.map((card) => ({ card, ref: ticketRef(card), hasChildren: false, inner: null })),
-          ])}
-      </div>
-    );
-  };
   const level = (l: Level) => (
     <div className="rel-level">
       {l.map((column, i) => (
         <div className="rel-column" key={i}>
-          {column.map((n) =>
-            "fresh" in n
-              ? freshFrame(n.fresh)
-              : anchor(n.card, n.inner, n.hasChildren ? n.inner !== null : undefined),
-          )}
+          {column.map((n) => anchor(n.card, n.inner, n.hasChildren ? n.inner !== null : undefined))}
         </div>
       ))}
     </div>
   );
 
   return (
-    <div className="relations-scroll" ref={scrollRef} onPointerDown={letGo} onWheel={letGo}>
-      {feedback && !feedbackAnchor && (
-        <div className="rel-feedback rel-feedback-sticky">{feedback.content}</div>
-      )}
-      <div
-        ref={contentRef}
-        className={`relations-content${dragging ? " relating" : ""}`}
-        onDragOver={onDragOver}
-        onDrop={onDrop}
-        onPointerDownCapture={() => {
-          linkedRef.current = false;
-        }}
-        onClick={onClick}
-      >
+    <>
+      <div className="relations-scroll" ref={scrollRef} onPointerDown={letGo} onWheel={letGo}>
+        {feedback && !panelFeedback && !feedbackAnchor && (
+          <div className="rel-feedback rel-feedback-sticky">{feedback.content}</div>
+        )}
         <div
-          ref={canvasRef}
-          className={`relations-canvas${target?.ref === BACKGROUND ? " drop-target" : ""}`}
+          ref={contentRef}
+          className={`relations-content${dragging ? " relating" : ""}`}
+          onDragOver={onDragOver}
+          onDrop={onDrop}
+          onPointerDownCapture={() => {
+            linkedRef.current = false;
+          }}
+          onClick={onClick}
         >
-          {graph.level.length === 0 ? (
-            <p className="relations-empty">{t("relations.empty")}</p>
-          ) : (
-            level(graph.level)
-          )}
+          <div
+            ref={canvasRef}
+            className={`relations-canvas${target?.ref === BACKGROUND ? " drop-target" : ""}`}
+          >
+            {graph.level.length === 0 ? (
+              <p className="relations-empty">{t("relations.empty")}</p>
+            ) : (
+              level(graph.level)
+            )}
+          </div>
+          <Lines edges={graph.edges} editable={editable} onEdit={onEdit} />
+          <LinkDraft
+            contentRef={contentRef}
+            startRef={startLinkRef}
+            linkingRef={linkingRef}
+            byRef={byRef}
+            editable={editable}
+            onEdit={onEdit}
+          />
         </div>
-        <Lines edges={graph.edges} editable={editable} onEdit={onEdit} />
-        <LinkDraft
-          contentRef={contentRef}
-          startRef={startLinkRef}
-          linkingRef={linkingRef}
-          byRef={byRef}
-          editable={editable}
-          onEdit={onEdit}
-        />
       </div>
-    </div>
+      {freshPanel && (
+        <aside
+          ref={freshRef}
+          className={anchorClass("pickup-panel", FRESH)}
+          aria-label={t("relations.fresh", { count: graph.fresh.length })}
+          onDragOver={onDragOver}
+          onDrop={onDrop}
+        >
+          <PanelHeader
+            title={t("relations.fresh", { count: graph.fresh.length })}
+            close={t("relations.closeFresh")}
+            onClose={freshPanel.onClose}
+          />
+          <Button
+            variant="default"
+            leftSection={<Plus size={16} />}
+            disabled={!freshPanel.onAdd}
+            onClick={freshPanel.onAdd}
+          >
+            {t("board.add")}
+          </Button>
+          {graph.fresh.length === 0 ? (
+            <Text size="sm" c="dimmed" className="empty-row">
+              {t("relations.noFresh")}
+            </Text>
+          ) : (
+            <ul className="list pickup-list">
+              {graph.fresh.map((card) => (
+                <li
+                  key={ticketRef(card)}
+                  data-ticket={ticketRef(card)}
+                  className="list-row pickup-row fresh-row"
+                  {...dragProps(card)}
+                >
+                  <TicketLink
+                    draggable={false}
+                    repo={card.repository}
+                    ticketKey={card.key}
+                    title={card.title}
+                  >
+                    <Text component="div" size="sm" truncate>
+                      {card.title}
+                    </Text>
+                    <Text component="div" size="xs" c="dimmed" truncate>
+                      {ticketRef(card)} {card.labels.join(" · ")}
+                    </Text>
+                  </TicketLink>
+                  <ActionIcon
+                    color="neutral"
+                    title={t("relations.endReady")}
+                    aria-label={t("relations.endReady")}
+                    disabled={!editable}
+                    onClick={() => onLane(card, "ready")}
+                  >
+                    <ListEnd size={16} />
+                  </ActionIcon>
+                </li>
+              ))}
+            </ul>
+          )}
+          {panelFeedback && feedback?.content}
+        </aside>
+      )}
+    </>
   );
 }
 

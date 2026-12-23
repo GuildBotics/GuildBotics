@@ -232,6 +232,19 @@ describe("pickup order", () => {
     expect(panel()).not.toBeInTheDocument();
   });
 
+  it("keeps only one side panel open", async () => {
+    const user = userEvent.setup();
+    await shown();
+    const toggle = screen.getByRole("button", { name: /^New \d/ });
+    await user.click(toggle);
+    await user.click(tagOf("4") as HTMLElement);
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(panel()).toBeVisible();
+    await user.click(toggle);
+    expect(panel()).toBeNull();
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+  });
+
   it("switches to another agent's order", async () => {
     const user = userEvent.setup();
     await opened(user);

@@ -63,6 +63,14 @@ function routes(
   };
 }
 
+const freshPanel = () => screen.getByRole("complementary", { name: /^New tickets/ });
+const freshRow = (key: string) =>
+  within(freshPanel())
+    .getByRole("link", { name: new RegExp("Title of " + key) })
+    .closest("li")!;
+const toggleFresh = async (user: ReturnType<typeof userEvent.setup>) =>
+  user.click(await screen.findByRole("button", { name: /^New \d/ }));
+
 const article = (key: string) =>
   screen.getByRole("article", { name: new RegExp(`^acme/demo#${key} `) });
 const anchor = (key: string) => article(key).closest("[data-ticket]") as HTMLElement;
@@ -116,7 +124,7 @@ describe("relations", () => {
 
     // #5 has no relation but is not new: a card of its own in the figure. #1 and #4 are related, so not among the new tickets.
     expect(article("5")).toBeInTheDocument();
-    expect(screen.queryByRole("group", { name: /New tickets/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "New 0" })).toBeInTheDocument();
   });
 
   it("opens a ticket in a drawer over the figure, at the figure's URL", async () => {
@@ -401,7 +409,7 @@ describe("relations", () => {
     expect(article("5")).not.toHaveClass("parent");
   });
 
-  it("counts relations to tickets it does not show: such a ticket is not in the frame of new tickets, nor can it be dropped there", async () => {
+  it("counts relations to tickets it does not show: such a ticket is not in the new tickets panel, nor can it be dropped there", async () => {
     const user = userEvent.setup();
     // #8 (new) waits for the closed #9 and #7 (ready) has the closed child #6, neither shown; #5 has no relation.
     const open = [
@@ -411,13 +419,10 @@ describe("relations", () => {
     ];
     fakeApi(routes({ open }));
     renderApp("/workspaces/acme/task-flow");
-    const frame = await screen.findByRole("group", { name: "New tickets (1)" });
-    await user.click(within(frame).getByRole("button", { name: "Open child tickets" }));
-    expect(
-      within(frame)
-        .getAllByRole("article")
-        .map((a) => a.getAttribute("aria-label")?.split(" ")[0]),
-    ).toEqual(["acme/demo#5"]);
+    await screen.findByRole("button", { name: "New 1" });
+    await toggleFresh(user);
+    const frame = freshPanel();
+    expect(freshRow("5")).toBeInTheDocument();
     expect(frame).not.toContainElement(article("8"));
     fireEvent.dragStart(draggable("7"), { dataTransfer: dataTransfer() });
     fireEvent.dragOver(frame);
@@ -756,26 +761,21 @@ describe("relations", () => {
     },
   );
 
-  it("automatically opens and filters new tickets, permits folding, and restores their previous state", async () => {
+  it("filters the panel without changing the chosen visibility even with no matches", async () => {
     const user = userEvent.setup();
     fakeApi(routes({ open: [...CARDS, card("6", "new"), card("7", "new")] }));
     await shown();
     const input = screen.getByRole("textbox", { name: "Text" });
+    await fill(user, input, "none");
+    expect(screen.getByRole("button", { name: "New 0", expanded: false })).toBeInTheDocument();
+    await toggleFresh(user);
+    expect(within(freshPanel()).getByText("No new tickets.")).toBeVisible();
+    await user.clear(input);
     await fill(user, input, "Title of 6");
-    const frame = screen.getByRole("group", { name: "New tickets (1)" });
-    expect(within(frame).getByRole("article")).toBe(article("6"));
-    await user.click(within(frame).getByRole("button", { name: "Close child tickets" }));
-    expect(screen.queryByRole("article")).not.toBeInTheDocument();
-    // A new filter opens the frame again.
+    expect(freshRow("6")).toBeVisible();
+    expect(within(freshPanel()).getAllByRole("link")).toHaveLength(1);
     await user.clear(input);
-    await fill(user, input, "Title of 7");
-    expect(article("7")).toBeInTheDocument();
-    await user.clear(input);
-    expect(
-      within(screen.getByRole("group", { name: "New tickets (2)" })).getByRole("button", {
-        expanded: false,
-      }),
-    ).toBeInTheDocument();
+    expect(freshRow("7")).toBeVisible();
   });
 
   it("reveals descendants for assignee and label filters, with all filters combined", async () => {
@@ -1402,7 +1402,7 @@ describe("relations: the selected ticket", () => {
 });
 
 describe("relations: order and new tickets", () => {
-  // #6 and #8 are new and not related, so in the frame of new tickets; #7 (ready) is not related either.
+  // #6 and #8 are new and not related, so in the new tickets panel; #7 (ready) is not related either.
   const OTHERS: Card[] = [...CARDS, card("6", "new"), card("8", "new"), card("7", "ready")];
   const REPO = {
     path: "acme/demo",
@@ -1434,51 +1434,36 @@ describe("relations: order and new tickets", () => {
   const dragAt = (type: "dragover" | "drop", el: HTMLElement, clientY: number) =>
     fireEvent(el, new MouseEvent(type, { bubbles: true, cancelable: true, clientY }));
 
-  const freshFrame = () => screen.getByRole("group", { name: /^New tickets/ });
-
-  /** Opens the frame of new tickets, showing #6 and #8. */
   async function others(user: ReturnType<typeof userEvent.setup>) {
     await shown();
-    await user.click(within(freshFrame()).getByRole("button", { name: "Open child tickets" }));
+    await toggleFresh(user);
   }
 
-  it("keeps the new tickets without relations in a frame laid out as a new ticket, the others on their own", async () => {
+  it("counts unrelated new tickets while closed and shows them only in the panel", async () => {
     const user = userEvent.setup();
     fakeApi(withRepo());
     await shown();
-    const frame = freshFrame();
-    expect(frame).toHaveAccessibleName("New tickets (2)");
-    // Where a new ticket goes in its column: after the ready ones, before the done ones, in the board's order.
-    const column = [...(frame.parentElement?.children ?? [])].map((e) =>
-      e.getAttribute("data-ticket")?.replace("acme/demo#", ""),
-    );
-    expect(column).toEqual(["7", "4", "\u0000fresh", "5"]);
-    // A parent's header, in a colour of its own; closed at first.
-    expect(frame.querySelector(":scope > .rel-card > .card")).toHaveClass("fresh");
-    expect(within(frame).queryByRole("article")).not.toBeInTheDocument();
-
-    await others(user);
-    expect(frame).toHaveClass("rel-frame");
+    expect(screen.getByRole("button", { name: "New 2", expanded: false })).toBeVisible();
+    await toggleFresh(user);
     expect(
-      within(frame)
-        .getAllByRole("article")
-        .map((a) => a.getAttribute("aria-label")?.split(" ")[0]),
-    ).toEqual(["acme/demo#6", "acme/demo#8"]);
-    expect(within(frame).getByRole("button", { name: "Close child tickets" })).toHaveAttribute(
-      "aria-expanded",
-      "true",
-    );
+      within(freshPanel())
+        .getAllByRole("link")
+        .map((link) => link.textContent),
+    ).toEqual([expect.stringContaining("#6"), expect.stringContaining("#8")]);
+    expect(screen.queryByRole("article", { name: /#(6|8) / })).toBeNull();
+    await user.click(within(freshPanel()).getByRole("button", { name: "Close new tickets" }));
+    expect(screen.getByRole("button", { name: "New 2", expanded: false })).toBeVisible();
   });
 
-  it("makes a new ticket dragged out of its frame onto the background ready, and offers no drop on the frame itself", async () => {
+  it("makes a new ticket dragged from the panel onto the background ready, and offers no drop on the panel itself", async () => {
     const user = userEvent.setup();
     const fake = fakeApi(
       withRepo({ "PUT /api/v1/repos/acme/demo/tickets/6/board": json(200, {}) }),
     );
     await others(user);
-    fireEvent.dragStart(draggable("6"), { dataTransfer: dataTransfer() });
-    fireEvent.dragOver(freshFrame());
-    expect(freshFrame()).not.toHaveClass("drop-target");
+    fireEvent.dragStart(freshRow("6"), { dataTransfer: dataTransfer() });
+    fireEvent.dragOver(freshPanel());
+    expect(freshPanel()).not.toHaveClass("drop-target");
     const background = document.querySelector(".relations-canvas") as HTMLElement;
     fireEvent.dragOver(background);
     expect(background).toHaveClass("drop-target");
@@ -1490,25 +1475,25 @@ describe("relations: order and new tickets", () => {
     );
   });
 
-  it("makes a ticket without relations dropped onto the frame new, but takes no ticket with relations", async () => {
+  it("makes a ticket without relations dropped onto the panel new, but takes no ticket with relations", async () => {
     const user = userEvent.setup();
     const fake = fakeApi(
       withRepo({ "PUT /api/v1/repos/acme/demo/tickets/7/board": json(200, {}) }),
     );
-    await shown();
+    await others(user);
     await openParent(user);
     // #4 (new) and #2 (ready) are related.
     for (const key of ["4", "2"]) {
       fireEvent.dragStart(draggable(key), { dataTransfer: dataTransfer() });
-      fireEvent.dragOver(freshFrame());
-      expect(freshFrame()).not.toHaveClass("drop-target");
+      fireEvent.dragOver(freshPanel());
+      expect(freshPanel()).not.toHaveClass("drop-target");
       fireEvent.dragEnd(draggable(key));
     }
 
     fireEvent.dragStart(draggable("7"), { dataTransfer: dataTransfer() });
-    fireEvent.dragOver(freshFrame());
-    expect(freshFrame()).toHaveClass("drop-target");
-    fireEvent.drop(freshFrame());
+    fireEvent.dragOver(freshPanel());
+    expect(freshPanel()).toHaveClass("drop-target");
+    fireEvent.drop(freshPanel());
     await waitFor(() =>
       expect(
         fake.calls("PUT", "/api/v1/repos/acme/demo/tickets/7/board").map((r) => r.body),
@@ -1516,26 +1501,47 @@ describe("relations: order and new tickets", () => {
     );
   });
 
-  it("puts a card dropped near the edge of another of its lane beside it, on the board", async () => {
+  it.each([
+    { key: "7", y: 10, mark: "insert-before", at: { before: "acme/demo#7" }, parent: null },
+    { key: "2", y: 90, mark: "insert-after", at: { before: "acme/demo#3" }, parent: "1" },
+    { key: "7", y: 50, mark: "drop-target", at: {}, parent: "7" },
+  ])("drops a panel row on #$key at $mark", async ({ key, y, mark, at, parent }) => {
     const user = userEvent.setup();
+    const path = "/api/v1/repos/acme/demo/tickets/6";
     const fake = fakeApi(
-      withRepo({ "PUT /api/v1/repos/acme/demo/tickets/8/board": json(200, {}) }),
+      withRepo({
+        ["PUT " + path + "/board"]: json(200, {}),
+        ["PATCH " + path]: json(200, {}),
+      }),
     );
     await others(user);
-    layOut("6", "8");
-    fireEvent.dragStart(draggable("8"), { dataTransfer: dataTransfer() });
-    // The middle makes a child; the top quarter puts it above.
-    dragAt("dragover", article("6"), 50);
-    expect(anchor("6")).toHaveClass("drop-target");
-    dragAt("dragover", article("6"), 10);
-    expect(anchor("6")).toHaveClass("insert-before");
-    expect(anchor("6")).not.toHaveClass("refused");
-    dragAt("drop", article("6"), 10);
+    if (key === "2") await openParent(user);
+    layOut(key);
+    fireEvent.dragStart(freshRow("6"), { dataTransfer: dataTransfer() });
+    dragAt("dragover", article(key), y);
+    expect(anchor(key)).toHaveClass(mark);
+    dragAt("drop", article(key), y);
     await waitFor(() =>
-      expect(fake.calls("PUT", "/api/v1/repos/acme/demo/tickets/8/board")[0]?.body).toEqual({
-        lane: "new",
-        before: "acme/demo#6",
-      }),
+      expect(fake.calls("PUT", path + "/board").map((r) => r.body)).toEqual([
+        { lane: "ready", ...at },
+      ]),
+    );
+    expect(fake.calls("PATCH", path).map((r) => r.body)).toEqual(
+      parent ? [{ parent: url(parent) }] : [],
+    );
+  });
+
+  it("reorders siblings within their lane", async () => {
+    const user = userEvent.setup();
+    const path = "/api/v1/repos/acme/demo/tickets/3/board";
+    const fake = fakeApi(withRepo({ ["PUT " + path]: json(200, {}) }));
+    await shown();
+    await openParent(user);
+    layOut("2", "3");
+    fireEvent.dragStart(draggable("3"), { dataTransfer: dataTransfer() });
+    dragAt("drop", article("2"), 10);
+    await waitFor(() =>
+      expect(fake.calls("PUT", path)[0]?.body).toEqual({ lane: "ready", before: "acme/demo#2" }),
     );
   });
 
@@ -1543,53 +1549,48 @@ describe("relations: order and new tickets", () => {
     const user = userEvent.setup();
     const fake = fakeApi(withRepo());
     await others(user);
-    layOut("6", "8");
-    // #7 is ready; #6 and #8 new, so is the gap between them.
-    const ready = draggable("7");
-    // Siblings only: move #7 into the frame of new tickets for the test.
-    anchor("6").parentElement?.append(anchor("7"));
+    layOut("4");
+    const ready = freshRow("6");
     fireEvent.dragStart(ready, { dataTransfer: dataTransfer() });
-    const over = dragAt("dragover", article("8"), 10);
+    const over = dragAt("dragover", article("4"), 90);
     expect(over).toBe(true); // not prevented: no drop here
-    expect(anchor("8")).toHaveClass("insert-before", "refused");
-    expect(within(anchor("8")).getByRole("status")).toHaveTextContent(
-      "Only New tickets can go here",
+    expect(anchor("4")).toHaveClass("insert-after", "refused");
+    expect(within(anchor("4")).getByRole("status")).toHaveTextContent(
+      "Only New or Done tickets can go here",
     );
     fireEvent.dragEnd(ready);
-    expect(within(anchor("8")).getByRole("status")).toHaveTextContent(
-      "Only New tickets can go here",
+    expect(within(anchor("4")).getByRole("status")).toHaveTextContent(
+      "Only New or Done tickets can go here",
     );
     expect(fake.requests.some((r) => r.method === "PUT")).toBe(false);
   });
 
-  it("adds a ticket from the header and opens the frame of new tickets, where it is", async () => {
+  it("opens on an empty board and stays open after the first creation", async () => {
     const user = userEvent.setup();
     let created = false;
     const fake = fakeApi(
       withRepo({
         "GET /api/v1/workspaces/acme/board/cards": () =>
-          json(200, { items: created ? [...OTHERS, card("9", "new")] : OTHERS, next_cursor: null }),
+          json(200, { items: created ? [card("9", "new")] : [], next_cursor: null }),
         "POST /api/v1/repos/acme/demo/tickets": () => {
           created = true;
           return json(201, card("9", "new"));
         },
       }),
     );
-    await shown();
-    await user.click(screen.getByRole("button", { name: "Add ticket" }));
+    renderApp("/workspaces/acme/task-flow");
+    await user.click(await screen.findByRole("button", { name: "Add ticket" }));
     const dialog = await screen.findByRole("dialog");
     await fill(user, within(dialog).getByRole("textbox", { name: "Title" }), "A new one");
     await user.click(within(dialog).getByRole("button", { name: "Create ticket" }));
-    await waitFor(() => expect(freshFrame()).toHaveClass("rel-frame"));
+    await screen.findByRole("button", { name: "New 1", expanded: true });
     expect(fake.calls("POST", "/api/v1/repos/acme/demo/tickets")[0]?.body).toEqual({
       title: "A new one",
       body: "",
       labels: [],
       lane: "new",
     });
-    expect(
-      within(freshFrame()).getByRole("article", { name: /^acme\/demo#9 / }),
-    ).toBeInTheDocument();
+    expect(freshRow("9")).toBeInTheDocument();
   });
 
   // The shared creation callback reveals a top-level or related ticket.
@@ -1664,15 +1665,18 @@ describe("relations: order and new tickets", () => {
       await choose(user, "Label", "bug");
       await fill(user, screen.getByRole("textbox", { name: "Text" }), `Title of ${on}`);
       if (item === "Add ticket") {
-        // A temporary fold must not prevent revealing a new card in the same frame.
-        await user.click(within(freshFrame()).getByRole("button", { name: "Close child tickets" }));
+        await toggleFresh(user);
         await user.click(screen.getByRole("button", { name: item }));
       } else await pickFromMenu(user, `Actions of acme/demo#${on}`, item, article(on));
       const dialog = await screen.findByRole("dialog");
       await fill(user, within(dialog).getByRole("textbox", { name: "Title" }), "Different title");
       await user.click(within(dialog).getByRole("button", { name: "Create ticket" }));
 
-      expect(await screen.findByRole("article", { name: /^acme\/demo#9 / })).toBeInTheDocument();
+      expect(
+        await screen.findByRole(item === "Add ticket" ? "link" : "article", {
+          name: /acme\/demo#9/,
+        }),
+      ).toBeInTheDocument();
       expect(screen.getByRole("textbox", { name: "Text" })).toHaveValue("");
       expect(screen.getByRole("combobox", { name: "Assignee" })).toHaveAttribute(
         "placeholder",

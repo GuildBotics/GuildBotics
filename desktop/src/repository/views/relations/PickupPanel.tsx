@@ -1,8 +1,8 @@
 // The pickup order beside the task flow: an agent's ready tickets in the order
 // it takes them up, reordered by dragging a row or with the keyboard.
 
-import { ActionIcon, NativeSelect, Text } from "@mantine/core";
-import { X } from "lucide-react";
+import { NativeSelect, Text } from "@mantine/core";
+import { PanelHeader } from "./PanelHeader";
 import {
   Fragment,
   useEffect,
@@ -12,7 +12,6 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from "react";
-import { Header } from "../../../ui/Header";
 import { StateBadge, usePersonLabel } from "../../components/common";
 import { ticketRef, type Card } from "../../api/types";
 import { type Translate, useT } from "../../i18n";
@@ -200,21 +199,7 @@ export function PickupPanel({
 
   return (
     <aside className="pickup-panel" aria-label={t("pickup.title")}>
-      <Header
-        order={4}
-        title={t("pickup.title")}
-        action={
-          <ActionIcon
-            color="neutral"
-            size="sm"
-            aria-label={t("pickup.close")}
-            title={t("pickup.close")}
-            onClick={onClose}
-          >
-            <X size={16} />
-          </ActionIcon>
-        }
-      />
+      <PanelHeader title={t("pickup.title")} close={t("pickup.close")} onClose={onClose} />
       <NativeSelect
         className="pickup-assignee"
         label={t("pickup.assignee")}

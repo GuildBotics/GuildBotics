@@ -41,18 +41,10 @@ const graph = (specs: Record<string, Spec>, open: string[] = [], includeClosed =
 
 const short = (ref: string) => ref.replace("acme/demo#", "");
 
-/** Columns separated by `|`, an open parent's level in brackets, the frame of new tickets in braces. */
+/** Columns separated by `|`, an open parent's level in brackets. */
 const layout = (level: Level): string =>
   level
-    .map((col) =>
-      col
-        .map((n) =>
-          "fresh" in n
-            ? `{${n.fresh.map((c) => c.key).join(" ")}}`
-            : short(n.ref) + (n.inner ? `[${layout(n.inner)}]` : ""),
-        )
-        .join(" "),
-    )
+    .map((col) => col.map((n) => short(n.ref) + (n.inner ? `[${layout(n.inner)}]` : "")).join(" "))
     .join(" | ");
 
 /** The node of a ticket at a column and row. */
@@ -257,7 +249,7 @@ describe("relations graph", () => {
       A: {},
       E: {},
     });
-    expect(layout(g.level)).toBe("D A {E} | B | C");
+    expect(layout(g.level)).toBe("D A | B | C");
     expect(lines(g)).toEqual(["A>C", "B>C", "D>C", "A>B"]);
     const solid = g.edges[0]!;
     expect([solid.blocker?.key, solid.blocked?.key]).toEqual(["A", "C"]);
@@ -286,7 +278,7 @@ describe("relations graph", () => {
     expect(layout(g.level)).toBe("E B F A C D | Z");
   });
 
-  it("gathers the new tickets with no relation into one frame, counting relations to tickets not shown or not loaded", () => {
+  it("separates the new tickets with no relation, counting relations to tickets not shown or not loaded", () => {
     // B waits for Z and A is a child of Y, neither loaded; D is the parent of a hidden closed child E,
     // F waits for it; only C and G have no relation.
     const g = graph({
@@ -298,14 +290,13 @@ describe("relations graph", () => {
       F: { blockedBy: ["E"] },
       G: {},
     });
-    expect(layout(g.level)).toBe("B A {C G} D F");
+    expect(layout(g.level)).toBe("B A D F");
+    expect(g.fresh.map((c) => c.key)).toEqual(["C", "G"]);
     expect(g.edges).toEqual([]);
-    expect(at(g.level, 0, 3)).toMatchObject({ hasChildren: false });
+    expect(at(g.level, 0, 2)).toMatchObject({ hasChildren: false });
   });
 
-  it("lays out the other tickets with no relation, and the frame where its first ticket would be, by lane", () => {
-    // R, N, M and its child K are related; the others are not. On the board N comes before
-    // the new ones without relations, and M between them: the frame is where A would be.
+  it("keeps board order in the panel and lane order in the figure", () => {
     const lanes: Record<string, Card["lane"]> = {
       A: "new",
       N: "new",
@@ -329,7 +320,8 @@ describe("relations graph", () => {
       R: {},
     }).map((c) => ({ ...c, lane: lanes[c.key]! }));
     const g = buildGraph(cards, { includeClosed: false, open: new Set() });
-    expect(layout(g.level)).toBe("E B R {A C} M D | N");
+    expect(layout(g.level)).toBe("E B R M D | N");
+    expect(g.fresh.map((c) => c.key)).toEqual(["A", "C"]);
     // A ticket without children has nothing to open.
     expect(at(g.level, 0, 0)).toMatchObject({ hasChildren: false, inner: null });
   });

@@ -50,12 +50,20 @@ test("enters through the host session and keeps it across reloads", async ({ pag
   ).toBeVisible();
 });
 
-test("creates a ticket, moves it with its menu, and persists the move across reloads", async ({
+async function addTicket(page: Page) {
+  const toggle = page.getByRole("button", { name: /^(New|新規) \d+$/ });
+  await expect(toggle).toBeEnabled();
+  if ((await toggle.getAttribute("aria-expanded")) === "false") await toggle.click();
+  await page.getByRole("complementary", { name: /New tickets|新規チケット/ })
+    .getByRole("button", { name: /^(Add ticket|チケットを追加)$/ }).click();
+}
+
+test("creates a ticket, moves it from the new tickets panel, and persists the move across reloads", async ({
   page,
 }) => {
   await openTaskFlow(page);
   const title = `E2E ticket ${Date.now()}`;
-  await page.getByRole("button", { name: /^(Add ticket|チケットを追加)$/ }).click();
+  await addTicket(page);
   const dialog = page.getByRole("dialog");
   await dialog.getByRole("combobox", { name: /^(Lane|レーン)$/ }).click();
   const newOption = page.getByRole("option", { name: /^(New|新規)$/ });
@@ -65,8 +73,9 @@ test("creates a ticket, moves it with its menu, and persists the move across rel
   await dialog.getByRole("textbox", { name: /^(Title|タイトル)$/ }).fill(title);
   await dialog.getByRole("button", { name: /^(Create ticket|チケットを作成)$/ }).click();
   const card = page.getByRole("article", { name: new RegExp(title) });
-  const newLane = card.getByRole("button", { name: /^(Lane of .*: New |.* のレーン: 新規 )/ });
-  await expect(newLane).toBeVisible();
+  const row = page.getByRole("listitem").filter({ hasText: title });
+  await expect(row).toBeInViewport({ ratio: 0.9 });
+  await expect(card).toHaveCount(0);
 
   // One representative write journey; drag and assignment branches live in component tests.
   const saved = page.waitForResponse(
@@ -74,8 +83,7 @@ test("creates a ticket, moves it with its menu, and persists the move across rel
       response.request().method() === "PUT" &&
       /^\/api\/v1\/repos\/[^/]+\/tickets\/[^/]+\/board$/.test(new URL(response.url()).pathname),
   );
-  await newLane.click();
-  await page.getByRole("menuitem", { name: /^(Ready|着手可)$/ }).click();
+  await row.getByRole("button", { name: /Move to end of Ready|着手可の最後へ/ }).click();
   expect((await saved).ok()).toBe(true);
   const ready = card.getByRole("button", { name: /^(Lane of .*: Ready |.* のレーン: 着手可 )/ });
   await expect(ready).toBeVisible();
@@ -129,7 +137,7 @@ test("shows a change made elsewhere without a reload (event stream)", async ({ p
 
 test("defines labels with the ticket and keeps both selections after reload", async ({ page }) => {
   await openTaskFlow(page);
-  await page.getByRole("button", { name: /^(Add ticket|チケットを追加)$/ }).click();
+  await addTicket(page);
   const dialog = page.getByRole("dialog");
   await dialog.getByRole("textbox", { name: /^(Title|タイトル)$/ }).fill("検索結果を整理");
   const add = page.getByRole("button", { name: /New label|新規ラベル/ });

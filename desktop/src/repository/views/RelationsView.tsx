@@ -1,5 +1,5 @@
 import { Button, Card as Surface, Group, Text } from "@mantine/core";
-import { Plus } from "lucide-react";
+import { FilePlus } from "lucide-react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router";
@@ -100,11 +100,9 @@ function openParents(stored: string | null): Set<string> {
   }
 }
 
-/** The cards a figure shows: those of its levels, the open frames' and the new tickets' too. */
+/** The cards a figure shows: those of its levels, including open frames. */
 function cardsOf(level: Level): Card[] {
-  return level
-    .flat()
-    .flatMap((n) => ("fresh" in n ? n.fresh : [n.card, ...(n.inner ? cardsOf(n.inner) : [])]));
+  return level.flat().flatMap((n) => [n.card, ...(n.inner ? cardsOf(n.inner) : [])]);
 }
 
 /** A workspace's tickets as a figure of their dependencies and parents. */
@@ -127,19 +125,15 @@ export function RelationsView({ workspace }: { workspace: string }) {
   // While filtering or selecting, frames open by themselves (around matches, the selected ticket and
   // its relations), and opening or closing one by hand lasts until the filter or the selection changes:
   // neither changes what is kept in the browser.
-  const [expansion, setExpansion] = useState<{
-    parents: Map<string, boolean>;
-    fresh?: boolean;
-  }>({ parents: new Map() });
+  const [expansion, setExpansion] = useState(new Map<string, boolean>());
   const onFilter = (next: CardFilter) => {
     setFilter(next);
-    setExpansion({ parents: new Map() });
+    setExpansion(new Map());
   };
   const [notice, setNotice] = useState<LocatedNotice | null>(null);
   /** The new ticket being made: unrelated, or related to a card. */
   const [adding, setAdding] = useState<{ to?: Card; as?: Addition } | null>(null);
   const [reveal, setReveal] = useState<string | null>(null);
-  const [freshOpen, setFreshOpen] = useState(false);
   const { query: repos, repos: wsRepos, repo, chooseRepo } = useTicketRepos(workspace);
   /** The ticket selected in the figure: it and the tickets directly related to it are shown, closed or not. */
   const [selected, setSelected] = useState<string | null>(null);
@@ -149,7 +143,7 @@ export function RelationsView({ workspace }: { workspace: string }) {
     (ref: string | null) => {
       if (ref === selected) return;
       setSelected(ref);
-      setExpansion((prev) => ({ ...prev, parents: new Map() }));
+      setExpansion(new Map());
     },
     [selected],
   );
@@ -204,9 +198,9 @@ export function RelationsView({ workspace }: { workspace: string }) {
         related,
         open,
         filter,
-        openOverrides: expansion.parents,
+        openOverrides: expansion,
       }),
-    [cards, includeClosed, related, open, filter, expansion.parents],
+    [cards, includeClosed, related, open, filter, expansion],
   );
   const lanes = useMemo(() => boardQuery.data?.lanes ?? [], [boardQuery.data]);
   const { members, people } = usePeople();
@@ -224,7 +218,10 @@ export function RelationsView({ workspace }: { workspace: string }) {
     );
     return (name: string) => agents.has(name.toLowerCase());
   }, [members.data]);
-  const [panel, setPanel] = useState<Panel | null>(null);
+  // Decide once, from the unfiltered open tickets, after the first successful read.
+  const [side, setPanel] = useState<Panel | "fresh" | null>();
+  if (side === undefined && openCards.data) setPanel(openItems.length ? null : "fresh");
+  const panel = side === "fresh" ? null : side;
   /** A row being moved, shown before it is written (and until the cards are read again after). */
   const [preview, setPreview] = useState<{ assignee: string; order: string[] } | null>(null);
   const pointedAt = panel?.current ?? null;
@@ -249,7 +246,7 @@ export function RelationsView({ workspace }: { workspace: string }) {
     return tagged;
   }, [orders, personLabel, pointedAt, t]);
   // Every change of what the panel shows ends a move shown before it is written: its rows are gone.
-  const showPanel = useCallback((next: Panel | null | ((prev: Panel | null) => Panel | null)) => {
+  const showPanel = useCallback((next: Panel | "fresh" | null) => {
     setPanel(next);
     setHighlight(null);
     setPreview(null);
@@ -257,13 +254,13 @@ export function RelationsView({ workspace }: { workspace: string }) {
   const closePanel = useCallback(() => showPanel(null), [showPanel]);
   const onTag = useCallback(
     (ref: string, assignee: string) =>
-      showPanel((prev) => (prev?.current === ref ? null : { assignee, current: ref })),
-    [showPanel],
+      showPanel(pointedAt === ref ? null : { assignee, current: ref }),
+    [showPanel, pointedAt],
   );
   useEffect(() => {
-    if (!panel && !selected) return;
+    if (!side && !selected) return;
     // Not an Escape that belongs elsewhere: a field typed in, an open dropdown, a drawer or modal.
-    // It closes the pickup order panel first, then lets the selected ticket go.
+    // It closes the side panel first, then lets the selected ticket go.
     const onKey = (e: KeyboardEvent) => {
       if (
         e.key !== "Escape" ||
@@ -273,12 +270,12 @@ export function RelationsView({ workspace }: { workspace: string }) {
         document.querySelector('[role="dialog"]')
       )
         return;
-      if (panel) closePanel();
+      if (side) closePanel();
       else select(null);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [panel, selected, closePanel, select]);
+  }, [side, selected, closePanel, select]);
 
   // The figure changes once the service has the change: a refusal leaves it as it was.
   const relate = useMutation({
@@ -369,6 +366,7 @@ export function RelationsView({ workspace }: { workspace: string }) {
     const made = ticketRef(ticket);
     const to = adding?.to;
     if (!to) {
+      if (ticket.lane === "new") showPanel("fresh");
       setReveal(made);
       return;
     }
@@ -398,10 +396,7 @@ export function RelationsView({ workspace }: { workspace: string }) {
   const onToggle = useCallback(
     (ref: string, show: boolean) => {
       if (temporary) {
-        setExpansion((prev) => ({
-          ...prev,
-          parents: new Map(prev.parents).set(ref, show),
-        }));
+        setExpansion((prev) => new Map(prev).set(ref, show));
         return;
       }
       const next = new Set(open);
@@ -411,14 +406,6 @@ export function RelationsView({ workspace }: { workspace: string }) {
     },
     [temporary, open, keepOpened],
   );
-  const onFreshOpen = useCallback(
-    (show: boolean) => {
-      if (filtering) setExpansion((prev) => ({ ...prev, fresh: show }));
-      else setFreshOpen(show);
-    },
-    [filtering],
-  );
-
   if (boardQuery.isPending) return <Loading />;
   if (boardQuery.isError) return <ErrorMessage error={boardQuery.error} />;
 
@@ -446,11 +433,12 @@ export function RelationsView({ workspace }: { workspace: string }) {
         action={
           <Button
             variant="default"
-            leftSection={<Plus size={16} />}
-            disabled={!repo}
-            onClick={() => setAdding({})}
+            leftSection={<FilePlus size={16} />}
+            aria-expanded={side === "fresh"}
+            disabled={!shown}
+            onClick={() => showPanel(side === "fresh" ? null : "fresh")}
           >
-            {t("board.add")}
+            {t("relations.newCount", { count: graph.fresh.length })}
           </Button>
         }
       />
@@ -497,8 +485,11 @@ export function RelationsView({ workspace }: { workspace: string }) {
               onAdd={onAdd}
               reveal={revealing}
               onRevealed={onRevealed}
-              freshOpen={filtering ? (expansion.fresh ?? true) : freshOpen}
-              onFreshOpen={onFreshOpen}
+              freshPanel={
+                side === "fresh"
+                  ? { onClose: closePanel, onAdd: repo ? () => setAdding({}) : undefined }
+                  : null
+              }
               tags={tags}
               onTag={onTag}
               highlight={highlight}

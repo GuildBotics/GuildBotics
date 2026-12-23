@@ -16,7 +16,7 @@ export interface Edit {
 /**
  * The moves that make the new tickets among `tickets` ready, as they are being
  * related or dropped on the background: only a ticket without relations is new
- * (the figure's frame of new tickets). A closed one moved would be reopened.
+ * (in the new tickets panel). A closed one moved would be reopened.
  */
 export const readied = (tickets: Ticket[]): Change[] =>
   tickets
@@ -44,6 +44,19 @@ export function parentEdit(dragged: Card, target: Card | null): Edit | null {
   if (ticketRef(target) === child || (parent && ticketRef(target) === ticketRef(parent)))
     return null;
   return edit(dragged, { parent: target.url }, [dragged, target]);
+}
+
+/** A panel row enters Ready at the chosen gap, inside its enclosing parent if any. */
+export function insertReady(
+  card: Card,
+  parent: Card | undefined,
+  at: { before: string } | { after: string },
+): Edit {
+  const ticket = { repo: card.repository, key: card.key };
+  const changes: Change[] = [];
+  if (parent) changes.push({ ...ticket, patch: { parent: parent.url } });
+  changes.push({ ...ticket, lane: "ready", at });
+  return { changes };
 }
 
 /** The update for drawing a line from `blocker` to `blocked`; null when it changes nothing. */
