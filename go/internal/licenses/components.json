@@ -1,7 +1,7 @@
 {
   "licenses": {
     "(Apache-2.0 OR MIT) AND BSD-3-Clause": "The copyright notices and license texts are reproduced here. Where the package offers a choice, the terms of each are met this way.",
-    "(MIT OR Apache-2.0) AND AFL-2.1": "The copyright notices and license texts are reproduced here. The bundled library is not modified, and its source code is at https://gitlab.freedesktop.org/dbus/dbus",
+    "(MIT OR Apache-2.0) AND AFL-2.1": "The copyright notices and license texts are reproduced here. The bundled library is not modified, and its source code is at https://gitlab.freedesktop.org/dbus/dbus. For the assent section 9 of AFL-2.1 asks a reasonable effort for, joining a machine says that using the client and its updates accepts the licenses, where to read them, and how to remove the client. An update names them again, and so does the README.",
     "(MIT OR Apache-2.0) AND Unicode-3.0": "The copyright notices and license texts are reproduced here. Where the package offers a choice, the terms of each are met this way.",
     "(MIT OR Apache-2.0) AND bzip2-1.0.6": "The copyright notices and license texts are reproduced here.",
     "0BSD OR MIT OR Apache-2.0": "The copyright notices and license texts are reproduced here. Where the package offers a choice, the terms of each are met this way.",
@@ -381,6 +381,7 @@
         "windows"
       ],
       "texts": [
+        "38959e06d4e4.txt",
         "b50b376e7d24.txt"
       ]
     },
@@ -497,7 +498,7 @@
       "version": "2.0.1",
       "declared": "MIT",
       "license": "MIT",
-      "source": "https://github.com/bincode-org/bincode/tree/f9b93a49b0146ef3cfea07ba4887c57c1d01cedf/third_party/rust/chromium_crates_io/vendor/bincode-v2",
+      "source": "https://github.com/chromium/chromium/tree/f9b93a49b0146ef3cfea07ba4887c57c1d01cedf/third_party/rust/chromium_crates_io/vendor/bincode-v2",
       "systems": [
         "linux",
         "macos",
@@ -513,7 +514,7 @@
       "version": "2.0.1",
       "declared": "MIT",
       "license": "MIT",
-      "source": "https://github.com/bincode-org/bincode/tree/f9b93a49b0146ef3cfea07ba4887c57c1d01cedf/third_party/rust/chromium_crates_io/vendor/bincode_derive-v2",
+      "source": "https://github.com/chromium/chromium/tree/f9b93a49b0146ef3cfea07ba4887c57c1d01cedf/third_party/rust/chromium_crates_io/vendor/bincode_derive-v2",
       "systems": [
         "linux",
         "macos",
@@ -758,6 +759,7 @@
       "texts": [
         "23f18e03dc49.txt",
         "3b26cd02b9d9.txt",
+        "6b1691fdee3b.txt",
         "a60eea817514.txt",
         "a8799c2a07da.txt"
       ]
@@ -1138,7 +1140,8 @@
       ],
       "texts": [
         "62065228e42c.txt",
-        "a60eea817514.txt"
+        "a60eea817514.txt",
+        "ec82b96487e9.txt"
       ]
     },
     {
@@ -1153,7 +1156,8 @@
       ],
       "texts": [
         "62065228e42c.txt",
-        "a60eea817514.txt"
+        "a60eea817514.txt",
+        "ec82b96487e9.txt"
       ]
     },
     {
@@ -1383,13 +1387,14 @@
       "version": "0.9.1",
       "declared": "MIT",
       "license": "MIT",
-      "source": "https://github.com/TimonPost/crossterm/tree/2773c354d3c4ea06aad24108df35c5f38e228658",
+      "source": "https://github.com/crossterm-rs/crossterm-winapi/tree/993b7e155087d8b347458d84f0f24839580b9a3e",
       "systems": [
         "windows"
       ],
       "texts": [
         "3fea97e00df9.txt"
-      ]
+      ],
+      "note": "No commit names this version. The license file is the same in every commit from 2019 on, also after the release of the package"
     },
     {
       "kind": "crate",
@@ -1626,7 +1631,7 @@
       "version": "4.1.0",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/brotskydotcom/dbus-secret-service/tree/1f563f5d468304e298e4d85b20a31ea27c45fe05",
+      "source": "https://github.com/open-source-cooperative/dbus-secret-service/tree/cb2a4a0654f6977bf15f13ee78be3a09d3d3ed26",
       "systems": [
         "linux"
       ],
@@ -1682,8 +1687,8 @@
         "windows"
       ],
       "texts": [
-        "4bad1e0d9060.txt",
-        "71430174df61.txt"
+        "231c837c45eb.txt",
+        "b818cfcff748.txt"
       ]
     },
     {
@@ -1835,7 +1840,8 @@
       "texts": [
         "6a2e0ade09a7.txt",
         "d3174ad63e72.txt"
-      ]
+      ],
+      "note": "The commit is of version 6.0.0, the last its repository has. The declared license is that of the package of this version; the texts have not been compared with the package"
     },
     {
       "kind": "crate",
@@ -2023,7 +2029,7 @@
       "texts": [
         "62c7a1e35f56.txt"
       ],
-      "note": "The package has no license file or notice: the text is that of its declared Apache-2.0"
+      "note": "No license file was found in its source: the text is that of the Apache-2.0 the package declares"
     },
     {
       "kind": "crate",
@@ -2405,7 +2411,7 @@
       "version": "0.14.7",
       "declared": "MIT",
       "license": "MIT",
-      "source": "https://github.com/fizyk20/generic-array/tree/02af3fea451ef810dd3bee78aa73ad46453b88a6",
+      "source": "https://github.com/fizyk20/generic-array/tree/1397d2bb40c406901b7827161b73b34b056cbe3a",
       "systems": [
         "linux",
         "macos",
@@ -2713,6 +2719,7 @@
         "windows"
       ],
       "texts": [
+        "02445953ec4a.txt",
         "62fb8a3a9621.txt",
         "dc470946f0a1.txt"
       ]
@@ -3018,7 +3025,7 @@
       "version": "2.1.2",
       "declared": "Unicode-3.0",
       "license": "Unicode-3.0",
-      "source": "https://github.com/unicode-org/icu4x/tree/5599c16eb9e0c2d157f35c02cdc887d38b8cdd64/components/properties",
+      "source": "https://github.com/unicode-org/icu4x/tree/3fa7ff0553a3e1e31e27b7346c055de111dcbdad/components/properties",
       "systems": [
         "linux",
         "macos",
@@ -3034,7 +3041,7 @@
       "version": "2.1.2",
       "declared": "Unicode-3.0",
       "license": "Unicode-3.0",
-      "source": "https://github.com/unicode-org/icu4x/tree/5599c16eb9e0c2d157f35c02cdc887d38b8cdd64/provider/data/properties",
+      "source": "https://github.com/unicode-org/icu4x/tree/9aef9ef39d82a7edb07237d2796d23148ba826d7/provider/data/properties",
       "systems": [
         "linux",
         "macos",
@@ -3089,8 +3096,8 @@
         "windows"
       ],
       "texts": [
-        "4201a739d991.txt",
-        "71430174df61.txt"
+        "a60eea817514.txt",
+        "b38f11f60967.txt"
       ]
     },
     {
@@ -3399,13 +3406,14 @@
       "name": "kvm-ioctls",
       "version": "0.24.0",
       "declared": "Apache-2.0 OR MIT",
-      "license": "Apache-2.0 OR MIT",
+      "license": "(Apache-2.0 OR MIT) AND BSD-3-Clause",
       "source": "https://github.com/rust-vmm/kvm/tree/bd3260e132706a07e1422be5a0b02e49736329bb/kvm-ioctls",
       "systems": [
         "linux"
       ],
       "texts": [
         "23f18e03dc49.txt",
+        "a6d3ebd1c2f3.txt",
         "c71d239df917.txt"
       ]
     },
@@ -3489,7 +3497,8 @@
         "windows"
       ],
       "texts": [
-        "3823dda7cf04.txt"
+        "3823dda7cf04.txt",
+        "ab6eec6caf0f.txt"
       ]
     },
     {
@@ -3505,7 +3514,7 @@
         "windows"
       ],
       "texts": [
-        "7a8afa057800.txt"
+        "f59ba65550f2.txt"
       ],
       "note": "Builds in SQLite 3.46.0, which is in the public domain"
     },
@@ -3773,6 +3782,7 @@
       "texts": [
         "0a54e647fe54.txt",
         "4108245a1f2d.txt",
+        "5579a7cb05e2.txt",
         "799e9ca9d179.txt",
         "a6cba85bc92e.txt"
       ]
@@ -3833,7 +3843,7 @@
       "version": "0.1.7",
       "declared": "MIT",
       "license": "MIT",
-      "source": "https://github.com/superradcompany/imago/tree/37f9beeb51f609b8fe9e2a8c2cb7374bbaaf7d24",
+      "source": "https://github.com/superradcompany/imago/tree/cba9c0cbae5654c4db43a7f35804c6d827005db4",
       "systems": [
         "linux",
         "macos",
@@ -3865,7 +3875,7 @@
       "name": "msb_krun",
       "version": "0.1.45",
       "declared": "Apache-2.0",
-      "license": "Apache-2.0",
+      "license": "Apache-2.0 AND BSD-3-Clause",
       "source": "https://github.com/superradcompany/libkrun/tree/344cb2488c0475e644ed21152344a408973d4369/src/krun",
       "systems": [
         "linux",
@@ -3873,6 +3883,7 @@
         "windows"
       ],
       "texts": [
+        "27d2a3f846e1.txt",
         "c71d239df917.txt"
       ]
     },
@@ -3889,6 +3900,7 @@
         "windows"
       ],
       "texts": [
+        "27d2a3f846e1.txt",
         "c71d239df917.txt"
       ]
     },
@@ -3905,6 +3917,7 @@
         "windows"
       ],
       "texts": [
+        "27d2a3f846e1.txt",
         "c71d239df917.txt"
       ]
     },
@@ -3919,6 +3932,7 @@
         "linux"
       ],
       "texts": [
+        "27d2a3f846e1.txt",
         "c71d239df917.txt"
       ]
     },
@@ -3935,6 +3949,7 @@
         "windows"
       ],
       "texts": [
+        "27d2a3f846e1.txt",
         "c71d239df917.txt"
       ]
     },
@@ -3943,12 +3958,13 @@
       "name": "msb_krun_hvf",
       "version": "0.1.45",
       "declared": "Apache-2.0",
-      "license": "Apache-2.0",
+      "license": "Apache-2.0 AND BSD-3-Clause",
       "source": "https://github.com/superradcompany/libkrun/tree/344cb2488c0475e644ed21152344a408973d4369/src/hvf",
       "systems": [
         "macos"
       ],
       "texts": [
+        "27d2a3f846e1.txt",
         "c71d239df917.txt"
       ]
     },
@@ -3965,6 +3981,7 @@
         "windows"
       ],
       "texts": [
+        "27d2a3f846e1.txt",
         "c71d239df917.txt"
       ]
     },
@@ -3973,7 +3990,7 @@
       "name": "msb_krun_polly",
       "version": "0.1.45",
       "declared": "Apache-2.0",
-      "license": "Apache-2.0",
+      "license": "Apache-2.0 AND BSD-3-Clause",
       "source": "https://github.com/superradcompany/libkrun/tree/344cb2488c0475e644ed21152344a408973d4369/src/polly",
       "systems": [
         "linux",
@@ -3981,6 +3998,7 @@
         "windows"
       ],
       "texts": [
+        "27d2a3f846e1.txt",
         "c71d239df917.txt"
       ]
     },
@@ -3989,7 +4007,7 @@
       "name": "msb_krun_smbios",
       "version": "0.1.45",
       "declared": "Apache-2.0",
-      "license": "Apache-2.0",
+      "license": "Apache-2.0 AND BSD-3-Clause",
       "source": "https://github.com/superradcompany/libkrun/tree/344cb2488c0475e644ed21152344a408973d4369/src/smbios",
       "systems": [
         "linux",
@@ -3997,6 +4015,7 @@
         "windows"
       ],
       "texts": [
+        "27d2a3f846e1.txt",
         "c71d239df917.txt"
       ]
     },
@@ -4013,6 +4032,7 @@
         "windows"
       ],
       "texts": [
+        "27d2a3f846e1.txt",
         "c71d239df917.txt"
       ]
     },
@@ -4029,6 +4049,7 @@
         "windows"
       ],
       "texts": [
+        "27d2a3f846e1.txt",
         "c71d239df917.txt"
       ]
     },
@@ -4336,6 +4357,7 @@
         "windows"
       ],
       "texts": [
+        "1c47ea01c989.txt",
         "90c9a2570c64.txt",
         "c71d239df917.txt"
       ]
@@ -4619,8 +4641,8 @@
         "windows"
       ],
       "texts": [
-        "4201a739d991.txt",
-        "71430174df61.txt"
+        "a60eea817514.txt",
+        "b38f11f60967.txt"
       ]
     },
     {
@@ -4697,7 +4719,7 @@
       "version": "0.5.0",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/KennethGomez/pluralizer/tree/81b94493d4cff1ad3af2b2d0600b718e2ec73178",
+      "source": "https://github.com/KennethGomez/pluralizer/tree/7bd5918564e9f71384cba4eecbfcad7c5b3e0ff5",
       "systems": [
         "linux",
         "macos",
@@ -5006,7 +5028,7 @@
       "version": "0.9.5",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/rust-random/rand/tree/0bdbcedf3fb4ff60c251fa618252c2e154200739",
+      "source": "https://github.com/rust-random/rand_core/tree/a34dab266970cd0986ecbefe6b5b7afa619234f4",
       "systems": [
         "linux",
         "macos",
@@ -5161,14 +5183,17 @@
       "version": "0.17.14",
       "declared": "Apache-2.0 AND ISC",
       "license": "Apache-2.0 AND ISC",
-      "source": "https://github.com/briansmith/ring/tree/2fe4f13d6e5139b946982759e9fe29644f0b67ef",
+      "source": "https://github.com/briansmith/ring/tree/2723abbca9e83347d82b056d5b239c6604f786df",
       "systems": [
         "linux",
         "macos",
         "windows"
       ],
       "texts": [
+        "6ee2ed6c7771.txt",
         "9eacbcb81be6.txt",
+        "a60eea817514.txt",
+        "b3d734001a94.txt",
         "f025ccfb7dfb.txt",
         "fc9308ca616a.txt"
       ]
@@ -5335,6 +5360,7 @@
         "windows"
       ],
       "texts": [
+        "2775d45acac7.txt",
         "709e3175b421.txt",
         "7cfafc877ecc.txt",
         "a60eea817514.txt"
@@ -5447,7 +5473,7 @@
       "version": "5.6.2",
       "declared": "Apache-2.0",
       "license": "Apache-2.0",
-      "source": "https://crates.io/crates/saa/5.6.2",
+      "source": "https://github.com/wvwwvwwv/synchronous-and-asynchronous/tree/4aa8d7b4e0fcb2479354009eead084c020e37264",
       "systems": [
         "linux",
         "macos",
@@ -5498,7 +5524,7 @@
       "version": "3.8.8",
       "declared": "Apache-2.0",
       "license": "Apache-2.0",
-      "source": "https://crates.io/crates/scc/3.8.8",
+      "source": "https://github.com/wvwwvwwv/scalable-concurrent-containers/tree/9c492bab13e71862c346a906a545b8acce0a5a77",
       "systems": [
         "linux",
         "macos",
@@ -5548,7 +5574,7 @@
       "version": "4.8.11",
       "declared": "Apache-2.0",
       "license": "Apache-2.0",
-      "source": "https://crates.io/crates/sdd/4.8.11",
+      "source": "https://github.com/wvwwvwwv/scalable-delayed-dealloc/tree/31dd2d86184598447297436e1bc7f1319bc81b1a",
       "systems": [
         "linux",
         "macos",
@@ -5755,8 +5781,8 @@
         "macos"
       ],
       "texts": [
-        "4201a739d991.txt",
-        "71430174df61.txt"
+        "91e934255ba3.txt",
+        "a60eea817514.txt"
       ]
     },
     {
@@ -6620,8 +6646,8 @@
         "windows"
       ],
       "texts": [
-        "4bad1e0d9060.txt",
-        "71430174df61.txt"
+        "2537228d9a1b.txt",
+        "a6cba85bc92e.txt"
       ]
     },
     {
@@ -6637,8 +6663,8 @@
         "windows"
       ],
       "texts": [
-        "4bad1e0d9060.txt",
-        "71430174df61.txt"
+        "2537228d9a1b.txt",
+        "a6cba85bc92e.txt"
       ]
     },
     {
@@ -7413,7 +7439,7 @@
       "version": "0.62.2",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/microsoft/windows-rs/tree/a57cc321bfdbac6bb98c488ba49f399da8fcb98a/crates/libs/windows",
+      "source": "https://github.com/microsoft/windows-rs/tree/d468916ac27a36fb8a12bafc1bf5c0ec2fe92238/crates/libs/windows",
       "systems": [
         "windows"
       ],
@@ -7428,7 +7454,7 @@
       "version": "0.3.2",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/microsoft/windows-rs/tree/a57cc321bfdbac6bb98c488ba49f399da8fcb98a/crates/libs/collections",
+      "source": "https://github.com/microsoft/windows-rs/tree/d468916ac27a36fb8a12bafc1bf5c0ec2fe92238/crates/libs/collections",
       "systems": [
         "windows"
       ],
@@ -7443,7 +7469,7 @@
       "version": "0.62.2",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/microsoft/windows-rs/tree/a57cc321bfdbac6bb98c488ba49f399da8fcb98a/crates/libs/core",
+      "source": "https://github.com/microsoft/windows-rs/tree/d468916ac27a36fb8a12bafc1bf5c0ec2fe92238/crates/libs/core",
       "systems": [
         "windows"
       ],
@@ -7458,7 +7484,7 @@
       "version": "0.3.2",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/microsoft/windows-rs/tree/a57cc321bfdbac6bb98c488ba49f399da8fcb98a/crates/libs/future",
+      "source": "https://github.com/microsoft/windows-rs/tree/d468916ac27a36fb8a12bafc1bf5c0ec2fe92238/crates/libs/future",
       "systems": [
         "windows"
       ],
@@ -7473,7 +7499,7 @@
       "version": "0.60.2",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/microsoft/windows-rs/tree/a57cc321bfdbac6bb98c488ba49f399da8fcb98a/crates/libs/implement",
+      "source": "https://github.com/microsoft/windows-rs/tree/d468916ac27a36fb8a12bafc1bf5c0ec2fe92238/crates/libs/implement",
       "systems": [
         "windows"
       ],
@@ -7488,7 +7514,7 @@
       "version": "0.59.3",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/microsoft/windows-rs/tree/a57cc321bfdbac6bb98c488ba49f399da8fcb98a/crates/libs/interface",
+      "source": "https://github.com/microsoft/windows-rs/tree/d468916ac27a36fb8a12bafc1bf5c0ec2fe92238/crates/libs/interface",
       "systems": [
         "windows"
       ],
@@ -7503,7 +7529,7 @@
       "version": "0.2.1",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/microsoft/windows-rs/tree/a57cc321bfdbac6bb98c488ba49f399da8fcb98a/crates/libs/link",
+      "source": "https://github.com/microsoft/windows-rs/tree/d468916ac27a36fb8a12bafc1bf5c0ec2fe92238/crates/libs/link",
       "systems": [
         "windows"
       ],
@@ -7518,7 +7544,7 @@
       "version": "0.3.1",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/microsoft/windows-rs/tree/a57cc321bfdbac6bb98c488ba49f399da8fcb98a/crates/libs/numerics",
+      "source": "https://github.com/microsoft/windows-rs/tree/d468916ac27a36fb8a12bafc1bf5c0ec2fe92238/crates/libs/numerics",
       "systems": [
         "windows"
       ],
@@ -7533,7 +7559,7 @@
       "version": "0.6.1",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/microsoft/windows-rs/tree/a57cc321bfdbac6bb98c488ba49f399da8fcb98a/crates/libs/registry",
+      "source": "https://github.com/microsoft/windows-rs/tree/d468916ac27a36fb8a12bafc1bf5c0ec2fe92238/crates/libs/registry",
       "systems": [
         "windows"
       ],
@@ -7548,7 +7574,7 @@
       "version": "0.4.1",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/microsoft/windows-rs/tree/a57cc321bfdbac6bb98c488ba49f399da8fcb98a/crates/libs/result",
+      "source": "https://github.com/microsoft/windows-rs/tree/d468916ac27a36fb8a12bafc1bf5c0ec2fe92238/crates/libs/result",
       "systems": [
         "windows"
       ],
@@ -7563,7 +7589,7 @@
       "version": "0.5.1",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/microsoft/windows-rs/tree/a57cc321bfdbac6bb98c488ba49f399da8fcb98a/crates/libs/strings",
+      "source": "https://github.com/microsoft/windows-rs/tree/d468916ac27a36fb8a12bafc1bf5c0ec2fe92238/crates/libs/strings",
       "systems": [
         "windows"
       ],
@@ -7593,7 +7619,7 @@
       "version": "0.60.2",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/microsoft/windows-rs/tree/2670070e0a7d31ff6309d61890fcbc9a5799e456/crates/libs/sys",
+      "source": "https://github.com/microsoft/windows-rs/tree/3d19e0068cc80b7076f3aa945a9e0a46da0bfa62/crates/libs/sys",
       "systems": [
         "windows"
       ],
@@ -7608,7 +7634,7 @@
       "version": "0.61.2",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/microsoft/windows-rs/tree/a57cc321bfdbac6bb98c488ba49f399da8fcb98a/crates/libs/sys",
+      "source": "https://github.com/microsoft/windows-rs/tree/d468916ac27a36fb8a12bafc1bf5c0ec2fe92238/crates/libs/sys",
       "systems": [
         "windows"
       ],
@@ -7653,7 +7679,7 @@
       "version": "0.2.1",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/microsoft/windows-rs/tree/a57cc321bfdbac6bb98c488ba49f399da8fcb98a/crates/libs/threading",
+      "source": "https://github.com/microsoft/windows-rs/tree/d468916ac27a36fb8a12bafc1bf5c0ec2fe92238/crates/libs/threading",
       "systems": [
         "windows"
       ],
@@ -8622,6 +8648,9 @@
       "texts": [
         "441b16c01ba3.txt"
       ],
+      "marks": [
+        "/lib64/ld-linux-x86-64.so.2"
+      ],
       "note": "crt1.o, crti.o, crtn.o and libc_nonshared.a, by the linker map. The library itself is the system’s"
     },
     {
@@ -8703,6 +8732,9 @@
       "texts": [
         "6d9584e2d10c.txt"
       ],
+      "marks": [
+        "Mingw-w64 runtime failure"
+      ],
       "note": "Startup code, libmingw32, libmingwex and the import libraries, by the linker map"
     },
     {
@@ -8767,26 +8799,30 @@
     }
   ],
   "native_sdk": "v0.7.14",
+  "resolved_crates": "bdebcfeddd98",
   "assets": {
-    "github.com/superradcompany/microsandbox/sdk/go/internal/bundle/": "The microsandbox library: the crates and the Rust standard library",
+    "github.com/superradcompany/microsandbox/sdk/go/internal/bundle/": "github.com/superradcompany/microsandbox/sdk/go",
     "go/internal/base/language_aliases.json": "langcodes and language_data",
     "go/internal/base/time_zones.txt": "IANA Time Zone Database",
-    "go/internal/cli/clap_help.json": "Written for GuildBotics",
-    "go/internal/client/runner-": "Written for GuildBotics",
-    "go/internal/licenses/": "The notices",
-    "go/internal/member/baseline-policy.txt": "Written for GuildBotics",
-    "go/internal/runner/executor/ram_workspace.py": "Written for GuildBotics",
+    "go/internal/cli/clap_help.json": "GuildBotics",
+    "go/internal/client/runner-": "GuildBotics",
+    "go/internal/licenses/": "GuildBotics",
+    "go/internal/member/baseline-policy.txt": "GuildBotics",
+    "go/internal/runner/executor/ram_workspace.py": "GuildBotics",
     "google.golang.org/protobuf/internal/editiondefaults/": "google.golang.org/protobuf",
-    "guildbotics/templates/": "Written for GuildBotics",
-    "hub-update.json": "Written for GuildBotics",
-    "scripts/hub-forward.ps1": "Written for GuildBotics",
-    "skills/guildbotics/": "Written for GuildBotics"
+    "guildbotics/templates/environment/cli_provision.json": "GuildBotics",
+    "guildbotics/templates/locales/": "GuildBotics",
+    "guildbotics/templates/member/": "GuildBotics",
+    "hub-update.json": "GuildBotics",
+    "scripts/hub-forward.ps1": "GuildBotics",
+    "skills/guildbotics/": "GuildBotics"
   },
   "omitted": {
     "Go/src/crypto/internal/boring/LICENSE": "BoringCrypto is linked only with GOEXPERIMENT=boringcrypto",
     "aws-lc-sys/aws-lc/third_party/jitterentropy/jitterentropy-library/LICENSE.gplv2": "The GPL-2.0 alternative to the BSD license the library is used under",
     "github.com/opencontainers/go-digest/LICENSE.docs": "For the documentation, which is not in the client",
     "libsqlite3-sys/sqlcipher/LICENSE": "SQLCipher is a build option microsandbox does not use",
+    "security-framework/THIRD_PARTY": "For Apple's documentation in the comments of the source, which are not in the client",
     "zstd-sys/zstd/COPYING": "The GPL-2.0 alternative to the BSD license Zstandard is used under"
   },
   "excluded": {

@@ -104,4 +104,4 @@ Points an agent may miss:
 
 ## License
 
-See [LICENSE](LICENSE). The client for other machines includes third-party software. After joining, or after an update, run `guildbotics licenses` on that machine to read the copyright notices and license texts for the client installed there. It works offline; `guildbotics licenses > licenses.txt` saves them to a file.
+See [LICENSE](LICENSE). The client for other machines includes third-party software. After joining, or after an update, run `guildbotics licenses` on that machine to read the copyright notices and license texts for the client installed there. It works offline; `guildbotics licenses > licenses.txt` saves them to a file. By using the client you accept those licenses.

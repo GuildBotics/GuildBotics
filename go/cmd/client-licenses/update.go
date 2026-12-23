@@ -3,8 +3,6 @@ package main
 import (
 	"bytes"
 	"cmp"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
@@ -24,7 +22,7 @@ import (
 )
 
 var (
-	licenseFile = regexp.MustCompile(`(?i)^(un)?(licen[cs]e|copying|copyright|notice|patents)|[-.](licen[cs]e|copying)(\.(txt|md))?$`)
+	licenseFile = regexp.MustCompile(`(?i)^(un)?(licen[cs]e|copying|copyright|notice|patents|third[-_]party)|[-.](licen[cs]e|copying)(\.(txt|md))?$`)
 	// Tests and tools of a bundled library are not built into the crate.
 	notBuilt  = regexp.MustCompile(`^(tests?|testdata|vectors|googletest|wycheproof.*|examples|benches|fuzz|cmake|build|contrib|programs)$`)
 	comment   = regexp.MustCompile(`(?m)(?:^[ \t]*//.*\n)+|(?s:/\*.*?\*/)`)
@@ -39,11 +37,20 @@ type updater struct {
 	dir      string
 	texts    map[string][]byte
 	bundling map[string]bool // the crates with software of others in them
+	// blocks are the comments with a notice in each Go or C file: most files
+	// are in the clients of all systems.
+	blocks map[string][][]byte
+}
+
+func newUpdater(inventory licenses.Inventory, dir string) *updater {
+	u := updater{old: inventory, new: inventory, dir: dir, texts: map[string][]byte{}, bundling: map[string]bool{},
+		blocks: map[string][][]byte{}}
+	u.new.Components = nil
+	return &u
 }
 
 func update(inventory licenses.Inventory, dir, source string) error {
-	u := updater{old: inventory, new: inventory, dir: dir, texts: map[string][]byte{}, bundling: map[string]bool{}}
-	u.new.Components = nil
+	u := newUpdater(inventory, dir)
 	if err := u.modules(); err != nil {
 		return err
 	}
@@ -96,8 +103,7 @@ func (u *updater) collect(c licenses.Component, texts map[string][]byte) map[str
 			lines[i] = strings.TrimRight(lines[i], " \t\f")
 		}
 		text = []byte(strings.Trim(strings.Join(lines, "\n"), "\n") + "\n")
-		sum := sha256.Sum256(text)
-		name := hex.EncodeToString(sum[:6]) + ".txt"
+		name := licenses.TextName(text)
 		names[name], u.texts[name] = true, text
 	}
 	return names
@@ -179,7 +185,7 @@ func (u *updater) modules() error {
 			}
 		}
 		for name, c := range components {
-			notices, err := sourceNotices(sources[name], texts[name])
+			notices, err := u.sourceNotices(sources[name], texts[name])
 			if err != nil {
 				return err
 			}
@@ -216,31 +222,37 @@ func licenseFiles(root, dir string, texts map[string][]byte) error {
 
 // sourceNotices are the notices that only comments in the source files have:
 // those naming a copyright holder the license files do not, or carrying terms.
-func sourceNotices(files []string, texts map[string][]byte) ([]byte, error) {
-	normal := func(text []byte) string {
-		return symbols.ReplaceAllString(strings.ToLower(string(text)), " ")
-	}
+func (u *updater) sourceNotices(files []string, texts map[string][]byte) ([]byte, error) {
 	known := " the go authors all rights reserved "
 	for _, text := range texts {
-		known += normal(text)
+		known += words(text)
 	}
 	slices.Sort(files)
 	var blocks [][]byte
 	seen := map[string]bool{}
 	for _, file := range files {
-		source, err := os.ReadFile(file)
-		if err != nil {
-			return nil, err
+		found, done := u.blocks[file]
+		if !done {
+			source, err := os.ReadFile(file)
+			if err != nil {
+				return nil, err
+			}
+			for _, block := range comment.FindAll(source, -1) {
+				if notice.Match(block) {
+					found = append(found, block)
+				}
+			}
+			u.blocks[file] = found
 		}
-		for _, block := range comment.FindAll(source, -1) {
-			if !notice.Match(block) || seen[normal(block)] {
+		for _, block := range found {
+			if seen[words(block)] {
 				continue
 			}
-			seen[normal(block)] = true
+			seen[words(block)] = true
 			unknown := bytes.Contains(bytes.ToLower(block), []byte("permission is hereby granted")) ||
 				bytes.Contains(bytes.ToLower(block), []byte("redistributions of source"))
 			for _, line := range copyright.FindAll(block, -1) {
-				holder := strings.TrimSpace(normal(line))
+				holder := strings.TrimSpace(words(line))
 				unknown = unknown || !strings.Contains(holder, "the go authors") && !strings.Contains(known, holder)
 			}
 			if unknown {
@@ -283,6 +295,7 @@ func (u *updater) crates(source string) error {
 			}
 		}
 	}
+	u.new.ResolvedCrates = resolved(u.new.Components)
 	return nil
 }
 
@@ -353,7 +366,7 @@ func (u *updater) write() error {
 		u.review(c)
 		for _, name := range c.Texts {
 			if u.texts[name] == nil {
-				text, err := os.ReadFile(filepath.Join(u.dir, "texts", name))
+				text, err := licenses.ReadText(os.DirFS(u.dir), name)
 				if err != nil {
 					return err
 				}
@@ -364,7 +377,7 @@ func (u *updater) write() error {
 	slices.SortFunc(u.new.Components, func(a, b licenses.Component) int {
 		return cmp.Or(cmp.Compare(a.Kind, b.Kind), cmp.Compare(a.Name, b.Name), cmp.Compare(a.Version, b.Version))
 	})
-	data, err := json.Marshal(u.new, jsontext.WithIndent("  "), json.Deterministic(true))
+	data, err := encode(u.new)
 	if err != nil {
 		return err
 	}
@@ -372,7 +385,7 @@ func (u *updater) write() error {
 	if err != nil {
 		return err
 	}
-	errs := []error{os.WriteFile(filepath.Join(u.dir, "components.json"), append(data, '\n'), 0o644)}
+	errs := []error{os.WriteFile(filepath.Join(u.dir, "components.json"), data, 0o644)}
 	for _, name := range names {
 		if u.texts[name] == nil {
 			errs = append(errs, os.Remove(filepath.Join(u.dir, "texts", name)))
@@ -382,4 +395,10 @@ func (u *updater) write() error {
 		errs = append(errs, os.WriteFile(filepath.Join(u.dir, "texts", name), text, 0o644))
 	}
 	return errors.Join(errs...)
+}
+
+// encode is inventory as components.json.
+func encode(inventory licenses.Inventory) ([]byte, error) {
+	data, err := json.Marshal(inventory, jsontext.WithIndent("  "), json.Deterministic(true))
+	return append(data, '\n'), err
 }

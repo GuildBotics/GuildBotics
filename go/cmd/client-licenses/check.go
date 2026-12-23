@@ -24,18 +24,41 @@ var (
 	listStart = []byte("\x30\x77\xaf\x0c\x92\x74\x08\x02\x41\xe1\xc1\x07\xe6\xd6\x18\xe6path\t")
 	listEnd   = []byte("\xf9\x32\x43\x31\x86\x18\x20\x72\x00\x82\x42\x10\x41\x16\xd8\xf2")
 	// Rust panic messages name the source files of the crates they are in.
-	// Each expression starts with fixed text: others take seconds to search.
-	crateSources = []*regexp.Regexp{
-		regexp.MustCompile(`index\.crates\.io-[0-9a-f]+` + crateDir),
-		regexp.MustCompile(`/rust/deps` + crateDir),
+	crateSources = []mark{
+		{"index.crates.io-", regexp.MustCompile(`^[0-9a-f]+` + crateDir)},
+		{"/rust/deps", regexp.MustCompile(`^` + crateDir)},
 	}
-	// The compilers whose runtime libraries are linked in.
-	compilers = []*regexp.Regexp{
-		regexp.MustCompile(`rustc[/\\][0-9a-f]{40}`),
-		regexp.MustCompile(`GCC: \([^)]*\) [0-9]+`),
+	// The compilers and C libraries that leave code of theirs in a program.
+	runtimes = []mark{
+		{"rustc", regexp.MustCompile(`^[/\\][0-9a-f]{40}`)},
+		{"GCC: (", regexp.MustCompile(`^[^)]*\) [0-9]+`)},
+		{"/lib64/ld-linux-x86-64", regexp.MustCompile(`^\.so\.2`)},
+		{"Mingw-w64 runtime", regexp.MustCompile(`^ failure`)},
 	}
 	vendor = regexp.MustCompile(` \([^)]*\)`)
 )
+
+// mark is text a binary has: fixed text, which a large file is searched for in
+// far less time than for an expression, and what follows it.
+type mark struct {
+	text string
+	rest *regexp.Regexp
+}
+
+// find returns the matches of rest, with its groups, after each text.
+func (m mark) find(binary []byte) [][]string {
+	var found [][]string
+	for after := range bytes.SplitSeq(binary, []byte(m.text)) {
+		if match := m.rest.FindSubmatch(after[:min(len(after), 256)]); match != nil {
+			groups := make([]string, len(match))
+			for i, group := range match {
+				groups[i] = string(group)
+			}
+			found = append(found, groups)
+		}
+	}
+	return found
+}
 
 // contents is what a built client tells of its parts.
 type contents struct {
@@ -45,7 +68,9 @@ type contents struct {
 	marks   map[string]bool
 }
 
-func read(binary []byte) (contents, error) {
+// read reads binary, a client. The inventory in it names the marks of every
+// system, so it is left out.
+func read(binary []byte, files fs.FS) (contents, error) {
 	info, err := buildinfo.Read(bytes.NewReader(binary))
 	if err != nil {
 		return contents{}, err
@@ -69,24 +94,27 @@ func read(binary []byte) (contents, error) {
 			c.modules[module.Path] = module.Version
 		}
 	}
+	inventory, err := fs.ReadFile(files, "components.json")
+	if err != nil {
+		return c, err
+	}
+	before, after, _ := bytes.Cut(binary, inventory)
+	binary = slices.Concat(before, after)
 	for _, source := range crateSources {
-		for _, crate := range source.FindAllSubmatch(binary, -1) {
-			c.crates[string(crate[1])] = true
+		for _, crate := range source.find(binary) {
+			c.crates[crate[1]] = true
 		}
 	}
-	for _, compiler := range compilers {
-		for _, mark := range compiler.FindAll(binary, -1) {
-			c.marks[strings.ReplaceAll(vendor.ReplaceAllString(string(mark), ""), `\`, "/")] = true
+	for _, runtime := range runtimes {
+		for _, found := range runtime.find(binary) {
+			c.marks[strings.ReplaceAll(vendor.ReplaceAllString(runtime.text+found[0], ""), `\`, "/")] = true
 		}
 	}
 	return c, nil
 }
 
-func check(binary []byte, inventory licenses.Inventory, files fs.FS, stdout io.Writer) error {
-	built, err := read(binary)
-	if err != nil {
-		return err
-	}
+// check compares the client built, whose file is binary, with the inventory.
+func check(built contents, binary []byte, inventory licenses.Inventory, files fs.FS, stdout io.Writer) error {
 	list, err := packages(built.system)
 	if err != nil {
 		return err
@@ -95,11 +123,17 @@ func check(binary []byte, inventory licenses.Inventory, files fs.FS, stdout io.W
 	if err != nil {
 		return err
 	}
-	var problems []error
+	problems := invalid(inventory)
 	problem := func(format string, args ...any) { problems = append(problems, fmt.Errorf(format, args...)) }
 
+	if data, err := fs.ReadFile(files, "components.json"); err != nil {
+		return err
+	} else if !bytes.Contains(binary, data) {
+		problem("the client has another inventory: build it again")
+	}
 	unlisted := maps.Clone(built.modules)
 	crates, marks := map[string]bool{}, map[string]bool{}
+	texts := map[string]string{} // the words of each, by name
 	for _, c := range inventory.In(built.system) {
 		title, evidence := c.Name+" "+c.Version, "kept by hand: "+c.Note
 		switch c.Kind {
@@ -124,19 +158,27 @@ func check(binary []byte, inventory licenses.Inventory, files fs.FS, stdout io.W
 				evidence = "found " + mark
 			}
 		}
-		if inventory.Licenses[c.License] == "" {
+		if strings.TrimSpace(inventory.Licenses[c.License]) == "" {
 			problem("%s has no reviewed license: %q (the package declares %q)", title, c.License, c.Declared)
 		}
 		if len(c.Texts) == 0 {
 			problem("%s has no license text", title)
 		}
+		var shown strings.Builder
 		for _, name := range c.Texts {
-			text, err := fs.ReadFile(files, "texts/"+name)
-			if err != nil {
-				problem("%s: %w", title, err)
-			} else if !bytes.Contains(binary, text) {
-				problem("%s: the client does not contain texts/%s", title, name)
+			if _, done := texts[name]; !done {
+				text, err := licenses.ReadText(files, name)
+				if err != nil {
+					problem("%s: %w", title, err)
+				} else if !bytes.Contains(binary, text) {
+					problem("%s: the client does not contain texts/%s", title, name)
+				}
+				texts[name] = words(text)
 			}
+			shown.WriteString(texts[name])
+		}
+		if missing := missingTerms(c.License, shown.String()); len(missing) != 0 {
+			problem("%s: no text has the terms of %s", title, strings.Join(missing, ", "))
 		}
 		fmt.Fprintf(stdout, "%s %s\t%s\t%s\t%s\n", c.Kind, title, c.License, evidence, strings.Join(c.Texts, " "))
 	}
@@ -150,7 +192,7 @@ func check(binary []byte, inventory licenses.Inventory, files fs.FS, stdout io.W
 	}
 	for _, mark := range slices.Sorted(maps.Keys(built.marks)) {
 		if !marks[mark] {
-			problem("the client has the runtime of an unlisted compiler: %s", mark)
+			problem("the client has code of an unlisted compiler or C library: %s", mark)
 		}
 	}
 	if version := built.modules[sdk]; version != inventory.NativeSDK {
@@ -164,8 +206,8 @@ func check(binary []byte, inventory licenses.Inventory, files fs.FS, stdout io.W
 					origin = text
 				}
 			}
-			if origin == "" {
-				problem("the embedded file %s has no listed origin", path)
+			if !slices.ContainsFunc(inventory.In(built.system), func(c licenses.Component) bool { return c.Name == origin }) {
+				problem("the embedded file %s is of no listed component: %q", path, origin)
 			}
 			fmt.Fprintf(stdout, "asset %s\t%s\n", path, origin)
 		}

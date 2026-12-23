@@ -387,10 +387,12 @@ are unchanged, and leaves `license` blank where a review is needed. Go modules
 declare no license, so any changed text needs one. For each blank entry, read
 its texts and set `license` to the SPDX expression the client is distributed
 under. The expression must be a key of `licenses`, whose value says why its
-conditions are met. Add a key only after confirming that redistribution in the
+conditions are met, and `check` looks for the terms of each part in the texts of
+the component: `go/cmd/client-licenses/terms.go` has a phrase of each. Add a key only after confirming that redistribution in the
 client is permitted, that the notice text is enough to meet the conditions, and
 whether source must be offered. If this cannot be established, do not
 distribute the component: leave the alert or the update open and report it.
+A text is kept under the hash of its content, so do not edit one in place.
 `omitted` names the files left out of the notices, such as the text of an
 alternative license that was not chosen, each with its reason.
 
@@ -405,7 +407,11 @@ cd -
 go run ./go/cmd/client-licenses update <source>
 ```
 
-`cargo vendor` downloads from `index.crates.io` and `static.crates.io`. Where
+The texts must be those of the package of the listed version, not of another
+version or of the default branch: `ring` changed its license files between
+releases. A package can also lack a notice that only the root of its repository
+has, such as `THIRD-PARTY` of `msb_krun`: compare the two, and keep such a text
+in the entry. `cargo vendor` downloads from `index.crates.io` and `static.crates.io`. Where
 they cannot be reached, leave the SDK on its version and report it. Then
 review the `other` components by hand, as nothing generates them: the Rust
 standard library of the compiler that built the library, the C runtimes, and

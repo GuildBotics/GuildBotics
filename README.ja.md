@@ -104,4 +104,4 @@ Mac で外付けディスクを使う場合は、`security find-identity -v -p c
 
 ## ライセンス
 
-[LICENSE](LICENSE) を参照してください。他のマシンに入れるクライアントには、第三者のソフトウェアが含まれます。参加後や更新後に、そのマシンで `guildbotics licenses` を実行すると、入っているクライアントの著作権表示とライセンス文を読めます。オフラインでも使えます。ファイルに残すときは `guildbotics licenses > licenses.txt` を実行します。
+[LICENSE](LICENSE) を参照してください。他のマシンに入れるクライアントには、第三者のソフトウェアが含まれます。参加後や更新後に、そのマシンで `guildbotics licenses` を実行すると、入っているクライアントの著作権表示とライセンス文を読めます。オフラインでも使えます。ファイルに残すときは `guildbotics licenses > licenses.txt` を実行します。クライアントを使うと、これらのライセンスに同意したことになります。

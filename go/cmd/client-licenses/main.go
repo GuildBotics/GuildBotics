@@ -31,8 +31,10 @@ const inventoryDir = "go/internal/licenses"
 
 const sdk = "github.com/superradcompany/microsandbox/sdk/go"
 
+type target struct{ system, goos, goarch, tags, rust string }
+
 // targets are the client builds scripts/build-client.sh makes.
-var targets = []struct{ system, goos, goarch, tags, rust string }{
+var targets = []target{
 	{"linux", "linux", "amd64", "", "x86_64-unknown-linux-gnu"},
 	{"macos", "darwin", "arm64", "client_keychain", "aarch64-apple-darwin"},
 	{"windows", "windows", "amd64", "embed_supervisor", "x86_64-pc-windows-msvc"},
@@ -56,7 +58,11 @@ func run(args []string, dir string, stdout io.Writer) error {
 		if err != nil {
 			return err
 		}
-		return check(binary, inventory, os.DirFS(dir), stdout)
+		built, err := read(binary, os.DirFS(dir))
+		if err != nil {
+			return err
+		}
+		return check(built, binary, inventory, os.DirFS(dir), stdout)
 	case len(args) == 1 && args[0] == "update":
 		return update(inventory, dir, "")
 	case len(args) == 2 && args[0] == "update":
