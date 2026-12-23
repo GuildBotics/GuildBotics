@@ -36,10 +36,12 @@ type jobSummary struct {
 	Space   *jobPeak     `json:"space"`
 	Areas   []*spaceRow  `json:"areas"`
 	// Each series starts on Since. Null distinguishes missing data from zero.
-	Times    [30]*float64 `json:"times"`
-	Failures [30]*int     `json:"failures"`
-	Memories [30]*float64 `json:"memories"`
-	Spaces   [30]*float64 `json:"spaces"`
+	Times        [30]*float64 `json:"times"`
+	FailureRates [30]*float64 `json:"failure_rates"`
+	RecentRate   *float64     `json:"recent_rate"`
+	PreviousRate *float64     `json:"previous_rate"`
+	Memories     [30]*float64 `json:"memories"`
+	Spaces       [30]*float64 `json:"spaces"`
 }
 
 type jobSamples struct {
@@ -47,6 +49,23 @@ type jobSamples struct {
 	areas     map[string]*spaceRow
 	durations []uint64
 	days      [30][]uint64
+	counts    [30]executionCounts
+}
+
+type executionCounts struct {
+	runs, failed int
+}
+
+func failureRate(days []executionCounts) *float64 {
+	var runs, failed int
+	for _, day := range days {
+		runs += day.runs
+		failed += day.failed
+	}
+	if runs == 0 {
+		return nil
+	}
+	return ptr(math.Round(10000*float64(failed)/float64(runs)) / 100)
 }
 
 func median(xs []uint64) *float64 {
@@ -89,9 +108,7 @@ func maximum(day **float64, overall **jobPeak, id string, peak, limit uint64) {
 
 func (j *jobSamples) addExecution(x *spaceAttempt, d int) {
 	j.Runs++
-	if j.Failures[d] == nil {
-		j.Failures[d] = new(int)
-	}
+	j.counts[d].runs++
 	if x.Conclusion == "success" {
 		if secs := DurationSecs(&Attempt{StartedAt: x.Started, FinishedAt: x.Finished}); secs != nil {
 			j.durations = append(j.durations, *secs)
@@ -102,7 +119,7 @@ func (j *jobSamples) addExecution(x *spaceAttempt, d int) {
 		}
 	} else {
 		j.Failed++
-		*j.Failures[d]++
+		j.counts[d].failed++
 		switch x.Conclusion {
 		case "startup_failure":
 			j.Startup++
@@ -148,12 +165,15 @@ func summarizeJobs(xs []*spaceAttempt, since time.Time) []jobSummary {
 		j.Median = median(j.durations)
 		for d, secs := range j.days {
 			j.Times[d] = median(secs)
+			j.FailureRates[d] = failureRate(j.counts[d : d+1])
 			for _, v := range []*float64{j.Memories[d], j.Spaces[d]} {
 				if v != nil {
 					*v = math.Round(*v*100) / 100
 				}
 			}
 		}
+		j.PreviousRate = failureRate(j.counts[24:27])
+		j.RecentRate = failureRate(j.counts[27:])
 		slices.Reverse(j.Recent)
 		j.Recent = j.Recent[:min(3, len(j.Recent))]
 		for _, r := range j.areas {

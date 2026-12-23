@@ -493,12 +493,16 @@ it("opens the warned repository and links the active warning and latest measurem
         space: null,
         recent: [{ id: "att_high", kind: "startup_failure", at: alert.at }],
         times: [13],
-        failures: [1],
+        failure_rates: [...Array(29).fill(null), 25],
+        previous_rate: 0,
+        recent_rate: 25,
         memories: [null],
         spaces: [90],
       },
       {
         job: "alpha",
+        previous_rate: null,
+        recent_rate: 0,
         areas: [],
         runs: 3,
         failed: 0,
@@ -541,8 +545,10 @@ it("opens the warned repository and links the active warning and latest measurem
     await user.click(button);
     expect(names()[0]).toBe(last);
   }
+  expect(table.getByRole("img", { name: /Failure rate up.*0%.*25%/ })).toBeVisible();
   const expand = table.getByRole("button", { name: "build" });
   await user.click(expand);
+  expect(table.getByRole("img", { name: "2026-12-30 · 25%" })).toBeVisible();
   expect(table.getByText(/Startup failures 1/)).toBeVisible();
   await user.click(expand);
   expect(table.queryByText("Daily trends")).toBeNull();

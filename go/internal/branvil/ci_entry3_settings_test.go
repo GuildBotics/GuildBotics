@@ -875,6 +875,9 @@ func TestSpaceHistoryWindowAndExecutionMetrics(t *testing.T) {
 			a.Seq = uint64(i + 1)
 			a.Conclusion = &kind
 			end := today.AddDate(0, 0, -29).Add(time.Duration(i) * time.Minute)
+			if i < 9 {
+				end = end.AddDate(0, 0, []int{0, 24, 24, 27, 29, 29, 29, 29, 29}[i])
+			}
 			if i >= 9 {
 				end = end.AddDate(0, 0, -2)
 				a.Job.Name = "inactive"
@@ -913,7 +916,10 @@ func TestSpaceHistoryWindowAndExecutionMetrics(t *testing.T) {
 	if j.N("runs") != 5 || j.N("failed") != 3 || j.N("timeout") != 1 || j.N("startup") != 1 || j.S("recent", 0, "kind") != "startup_failure" || j.S("recent", 2, "kind") != "failure" {
 		t.Fatal(j)
 	}
-	if j.N("median") != 11 || j.N("longest", "value") != 12 || j.N("memory", "value") != 75 || !j.Null("space") || j.N("times", 0) != 11 || j.N("failures", 0) != 3 || !j.Null("times", 1) {
+	if j.N("median") != 11 || j.N("longest", "value") != 12 || j.N("memory", "value") != 75 || !j.Null("space") || j.N("times", 0) != 10 || !j.Null("times", 1) {
+		t.Fatal(j)
+	}
+	if j.N("failure_rates", 0) != 0 || !j.Null("failure_rates", 1) || j.N("failure_rates", 24) != 50 || j.N("recent_rate") != 100 || j.N("previous_rate") != 50 {
 		t.Fatal(j)
 	}
 	rows := w.OK(path+"?attempt="+id+"-10", w.Rowan).Items()

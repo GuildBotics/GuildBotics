@@ -1,5 +1,13 @@
 import { useState } from "react";
-import { ArrowUpDown, ArrowDown, ArrowUp, ChevronDown, ChevronRight } from "lucide-react";
+import {
+  TrendingUp,
+  TrendingDown,
+  ArrowUpDown,
+  ArrowDown,
+  ArrowUp,
+  ChevronDown,
+  ChevronRight,
+} from "lucide-react";
 import type { JobSummary, JobPeak } from "../api/types";
 import { jobs } from "../api/endpoints";
 
@@ -134,7 +142,7 @@ function Trends({ j, repo, onOpen }: Props & { j: JobSummary }) {
     <div>
       <strong>{t("space.daily")}</strong>
       {series(t("space.time"), j.times, duration, j.longest)}
-      {series(t("space.failed"), j.failures, String)}
+      {series(t("space.rate"), j.failure_rates, percent)}
       {series(t("space.memory"), j.memories, percent, j.memory)}
       {series(t("space.area"), j.spaces, percent, j.space)}
       <div className="ci-series">
@@ -195,6 +203,22 @@ function JobDetails({ j, ...props }: Props & { j: JobSummary }) {
     </div>
   );
 }
+function RateTrend({ previous_rate, recent_rate }: JobSummary) {
+  const t = useT();
+  if (previous_rate == null || recent_rate == null || previous_rate === recent_rate) return null;
+  const rising = recent_rate > previous_rate;
+  const Icon = rising ? TrendingUp : TrendingDown;
+  const label = t(rising ? "space.rising" : "space.falling", {
+    previous: percent(previous_rate),
+    recent: percent(recent_rate),
+  });
+  return (
+    <span role="img" aria-label={label} title={label} style={{ position: "relative" }}>
+      <Icon size={14} aria-hidden style={{ verticalAlign: "middle" }} />
+    </span>
+  );
+}
+
 function JobRow({ j, ...props }: Props & { j: JobSummary }) {
   const t = useT();
   const duration = useDuration();
@@ -220,7 +244,7 @@ function JobRow({ j, ...props }: Props & { j: JobSummary }) {
           )}
         </div>
         <div role="cell">
-          {percent((j.failed * 100) / j.runs)}
+          <RateTrend {...j} /> {percent((j.failed * 100) / j.runs)}
           <Text size="xs" c="dimmed">
             {j.failed} / {j.runs}
           </Text>
