@@ -489,12 +489,45 @@ body {
   }
 }
 
-.accordion-chevron {
-  transform: rotate(-90deg);
+.disclosure-mark,
+.disclosure-space {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 22px;
+  height: 22px;
 }
 
-.accordion-chevron[data-rotate] {
-  transform: rotate(0deg);
+button[aria-expanded="true"] .disclosure-mark,
+details[open] > .disclosure-heading > .disclosure-mark {
+  transform: rotate(90deg);
+}
+
+.disclosure-heading {
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+  list-style: none;
+}
+
+.disclosure-heading::-webkit-details-marker {
+  display: none;
+}
+
+.disclosure-muted {
+  color: var(--color-text-muted);
+  font-size: var(--mantine-font-size-xs);
+}
+
+.disclosure-row:has(.disclosure-button:enabled) {
+  cursor: pointer;
+}
+
+.disclosure-row:has(.disclosure-button:enabled):hover,
+.member-status-row:hover + .member-status-details,
+.ci-summary:hover + .ci-expanded,
+details > .disclosure-heading:hover {
+  background: var(--color-bg-hover);
 }
 
 .intelligence-settings-heading,
@@ -2463,29 +2496,6 @@ pre {
     text-decoration: underline;
   }
 
-  .timeline-toggle,
-  .timeline-toggle-space {
-    flex-shrink: 0;
-    height: 20px;
-    width: 20px;
-  }
-
-  .timeline-toggle {
-    align-items: center;
-    background: transparent;
-    border: 0;
-    border-radius: 4px;
-    color: var(--color-text-subtle);
-    cursor: pointer;
-    display: inline-flex;
-    justify-content: center;
-    padding: 0;
-  }
-
-  .timeline-toggle:hover {
-    background: var(--color-bg-hover);
-  }
-
   .timeline-track {
     min-width: 0;
     position: relative;
@@ -3264,10 +3274,6 @@ pre {
     gap: 10px;
     list-style: none;
     padding: 8px 12px;
-  }
-
-  .thread > summary::-webkit-details-marker {
-    display: none;
   }
 
   /* A commit is one line between the posts, so a reader sees what was pushed after a review. */
@@ -4190,10 +4196,6 @@ pre {
     padding: 8px 12px;
   }
 
-  .file > summary::-webkit-details-marker {
-    display: none;
-  }
-
   .add {
     color: var(--color-success-text);
   }
@@ -4522,7 +4524,7 @@ pre {
 .space-list :is([role="cell"], [role="columnheader"]):not(:first-child) {
   text-align: right;
 }
-.space-list button {
+.space-list button:not(.disclosure-button) {
   display: inline-flex;
   align-items: center;
   gap: var(--mantine-spacing-xxs);
@@ -4534,16 +4536,10 @@ pre {
 .space-list svg {
   flex: none;
 }
-.ci-summary {
-  position: relative;
-}
-.ci-summary button::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-}
-.ci-summary:has(button:hover) {
-  background: var(--color-bg-hover);
+.ci-job {
+  display: flex;
+  align-items: center;
+  gap: var(--mantine-spacing-xxs);
 }
 .ci-summary[data-open="true"],
 .ci-expanded {

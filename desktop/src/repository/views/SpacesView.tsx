@@ -1,13 +1,7 @@
+import { DisclosureRow, DisclosureButton } from "../../ui/Disclosure";
+import { Disclosure } from "../../ui/Disclosure";
 import { useState } from "react";
-import {
-  TrendingUp,
-  TrendingDown,
-  ArrowUpDown,
-  ArrowDown,
-  ArrowUp,
-  ChevronDown,
-  ChevronRight,
-} from "lucide-react";
+import { TrendingUp, TrendingDown, ArrowUpDown, ArrowDown, ArrowUp } from "lucide-react";
 import type { JobSummary, JobPeak } from "../api/types";
 import { jobs } from "../api/endpoints";
 
@@ -229,15 +223,13 @@ function JobRow({ j, ...props }: Props & { j: JobSummary }) {
   const [open, setOpen] = useState(false);
   const unknown = t("space.unknown");
   const area = j.areas[0];
-  const Chevron = open ? ChevronDown : ChevronRight;
+
   return (
     <>
-      <div role="row" className="list-row ci-summary" data-open={open}>
-        <div role="cell">
-          <UnstyledButton aria-expanded={open} onClick={() => setOpen(!open)}>
-            <Chevron size={14} aria-hidden />
-            {j.job}
-          </UnstyledButton>
+      <DisclosureRow role="row" className="list-row ci-summary" data-open={open}>
+        <div role="cell" className="ci-job">
+          <DisclosureButton label={j.job} open={open} onToggle={() => setOpen(!open)} />
+          {j.job}
         </div>
         <div role="cell">
           {j.median == null ? unknown : duration(j.median)}
@@ -278,7 +270,7 @@ function JobRow({ j, ...props }: Props & { j: JobSummary }) {
             unknown
           )}
         </div>
-      </div>
+      </DisclosureRow>
       {open && (
         <div role="row" className="ci-expanded">
           <div role="cell" aria-colspan={5}>
@@ -369,17 +361,16 @@ export function AttemptSpaces({ repo, id }: { repo: string; id: string }) {
                     <Level level={row.latest.level} />
                     <Reading repo={repo} p={row.latest} />
                     {row.previous && (
-                      <details>
-                        <summary>
-                          {t("space.previous", {
-                            delta: (row.latest.percent - row.previous.percent).toLocaleString(
-                              undefined,
-                              { signDisplay: "always", maximumFractionDigits: 2 },
-                            ),
-                          })}
-                        </summary>
+                      <Disclosure
+                        heading={t("space.previous", {
+                          delta: (row.latest.percent - row.previous.percent).toLocaleString(
+                            undefined,
+                            { signDisplay: "always", maximumFractionDigits: 2 },
+                          ),
+                        })}
+                      >
                         <Reading repo={repo} p={row.previous} />
-                      </details>
+                      </Disclosure>
                     )}
                   </>
                 ) : (

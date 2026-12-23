@@ -1,4 +1,4 @@
-import { SettingToggle } from "./SettingToggle";
+import { SettingsList, SettingsRow, useUnsavedChanges } from "./SettingsList";
 import {
   FileInput,
   Box,
@@ -77,21 +77,21 @@ export function WorkspaceSettings({
       ) : items.length === 0 ? (
         <div className="empty-row">{t("settings.noRepos")}</div>
       ) : (
-        <Stack gap={6} role="list" aria-label={t("settings.repositories")}>
+        <SettingsList gap={6} aria-label={t("settings.repositories")}>
           {items.map((r) => (
             <div key={r.path} role="listitem">
-              <div className="setting-row repository-setting-row">
-                <SettingToggle
-                  name={r.path}
-                  open={editing === r.path}
-                  onToggle={() => setEditing(editing === r.path ? null : r.path)}
-                />
+              <SettingsRow
+                className="setting-row repository-setting-row"
+                name={r.path}
+                open={editing === r.path}
+                onToggle={() => setEditing(editing === r.path ? null : r.path)}
+              >
                 <FolderGit2 size={18} color="var(--color-text-subtle)" />
                 <Text size="sm" className="setting-row-name setting-row-summary" title={r.path}>
                   {r.path}
                 </Text>
                 {r.archived && <StateBadge>{t("settings.archived")}</StateBadge>}
-              </div>
+              </SettingsRow>
               {editing === r.path && (
                 // Remounted on (un)archiving, so the form starts from the new revision.
                 <RepoEditor
@@ -102,7 +102,7 @@ export function WorkspaceSettings({
               )}
             </div>
           ))}
-        </Stack>
+        </SettingsList>
       )}
       <NewRepoModal workspace={workspace} opened={adding} onClose={() => setAdding(false)} />
     </Card>
@@ -263,6 +263,7 @@ function EditableRepo({ repo, tab }: { repo: Repository; tab: "basic" | "ci" }) 
       JSON.stringify(form.upstream) !== JSON.stringify(saved.upstream),
   };
   const repoDirty = dirty.basic || dirty.ci || dirty.labels;
+  useUnsavedChanges(repoDirty || dirty.upstream || replacing);
   const shown = repo.revision >= baseline.revision ? repo : baseline;
   const stale = shown.revision !== baseline.revision;
   function refreshSettings() {

@@ -534,7 +534,7 @@ it("opens the warned repository and links the active warning and latest measurem
     table
       .getAllByRole("button")
       .slice(5)
-      .map((b) => b.textContent);
+      .map((b) => b.getAttribute("aria-label"));
   expect(screen.queryByRole("img", { name: /Jobs with workspace cautions/ })).toBeNull();
   expect(table.getByRole("columnheader", { name: "Workspace" })).toHaveAttribute(
     "aria-sort",
@@ -563,7 +563,8 @@ it("opens the warned repository and links the active warning and latest measurem
     table.getByRole("img", { name: /Failure rate down.*preceding 2 days 25%.*last 2 days 0%/ }),
   ).toBeVisible();
   const expand = table.getByRole("button", { name: "build" });
-  await user.click(expand);
+  await user.click(table.getByText("build"));
+  expect(expand).toHaveAttribute("aria-expanded", "true");
   expect(table.getByRole("img", { name: "2026-12-30 · 25%" })).toBeVisible();
   expect(table.getByText("Max 50%")).toBeVisible();
   expect(table.getByText(/Startup failures 1/)).toBeVisible();

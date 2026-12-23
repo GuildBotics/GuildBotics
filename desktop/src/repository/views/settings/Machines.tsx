@@ -1,7 +1,7 @@
 import { useHubStatus, type HubClient } from "../../../HubStatus";
 import { request } from "../../../api/client";
 import { ActivityIndicator } from "../../../ui/ActivityIndicator";
-import { SettingToggle } from "./SettingToggle";
+import { SettingsList, SettingsRow } from "./SettingsList";
 import { Box, Button, Card, Checkbox, Code, Group, Stack, Switch, Text } from "@mantine/core";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Plus } from "lucide-react";
@@ -249,7 +249,7 @@ function MachineList({ view }: { view: MachinesView }) {
   if (ci.isPending) return <Loading />;
   if (ci.isError) return <ErrorMessage error={ci.error} retry={ci.refetch} />;
   return (
-    <Stack gap="sm" role="list" aria-label={t("machines.title")} className="machine-setting-list">
+    <SettingsList gap="sm" aria-label={t("machines.title")} className="machine-setting-list">
       {machineRows(view, ci.data.runner.runners, label).map((row) => (
         <MachineItem
           key={row.key}
@@ -261,7 +261,7 @@ function MachineList({ view }: { view: MachinesView }) {
           onSaving={setSaving}
         />
       ))}
-    </Stack>
+    </SettingsList>
   );
 }
 
@@ -284,8 +284,13 @@ function MachineItem({
   const { runner } = row;
   return (
     <div role="listitem">
-      <div className="machine-setting-row">
-        <SettingToggle name={row.name} open={open} disabled={disabled} onToggle={onToggle} />
+      <SettingsRow
+        className="machine-setting-row"
+        name={row.name}
+        open={open}
+        disabled={disabled}
+        onToggle={onToggle}
+      >
         <Text size="sm" truncate className="machine-setting-name" title={row.name}>
           {row.name}
         </Text>
@@ -298,7 +303,7 @@ function MachineItem({
             : row.roles.map((role) => t(`machines.${role}`)).join(" / ")}
         </Text>
         <Box className="machine-setting-work">{runner && <Work runner={runner} />}</Box>
-      </div>
+      </SettingsRow>
       {open && <MachineEditor row={row} schedule={schedule} onSaving={onSaving} />}
     </div>
   );

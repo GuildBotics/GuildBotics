@@ -365,15 +365,23 @@ for (const width of [1440, 1024]) {
     second.pulls[0].url = repo + "/pulls/2";
     timeline.tickets.push(second);
     await page.goto("/workspaces/acme/timeline");
-    await ticketRow.locator(".timeline-toggle").click();
-    await page.getByTestId(`track-${pull}`).locator("..").locator(".timeline-toggle").click();
+    await ticketRow.getByText("Interactive", { exact: true }).click();
+    const toggle = ticketRow.getByRole("button", { expanded: true });
+    await expect(toggle).toBeVisible();
+    await page
+      .getByTestId(`track-${pull}`)
+      .locator("..")
+      .locator(".timeline-label button[aria-expanded]")
+      .click();
     await expect(success).toBeVisible();
     await expectStableExpansion(
-      page.locator(".timeline-row-ticket .timeline-toggle").last(),
+      page.locator(".timeline-row-ticket .timeline-label button[aria-expanded]").last(),
       page
         .locator(".timeline-time-tick")
         .or(ticketRow.locator(".timeline-bar"))
         .or(host.locator(".timeline-bar")),
     );
+    await ticketRow.getByRole("link").click();
+    await expect(page).toHaveURL(/\?ticket=/);
   });
 }

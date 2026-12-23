@@ -347,9 +347,21 @@ describe("TicketTimelinePage", () => {
     renderWithProviders(<TicketTimelinePage />, { router: "memory" });
     const openTicket = await screen.findByRole("button", { name: "#445 Timeline を開く" });
     expect(screen.queryByText("Draw the timeline")).not.toBeInTheDocument();
-    await user.click(openTicket);
+    await user.click(openTicket.parentElement!);
     expect(openTicket).toHaveAttribute("aria-expanded", "true");
-    await user.click(screen.getByRole("button", { name: "!7 Draw the timeline を開く" }));
+    openTicket.focus();
+    await user.keyboard(" ");
+    expect(openTicket).toHaveAttribute("aria-expanded", "false");
+    await user.keyboard("{Enter}");
+    expect(openTicket).toHaveAttribute("aria-expanded", "true");
+    const pull = screen.getByRole("button", { name: "!7 Draw the timeline を開く" });
+    const link = screen.getByRole("link", { name: "!7 Draw the timeline" });
+    expect(link).toHaveAttribute("href", `${HUB}/pulls/7`);
+    // Stop browser navigation only after the row has received the click.
+    document.addEventListener("click", (event) => event.preventDefault(), { once: true });
+    await user.click(link);
+    expect(pull).toHaveAttribute("aria-expanded", "false");
+    await user.click(pull);
     for (const row of ["ワークフロー", "レビュー", "CI"])
       expect(screen.getByText(row, { selector: ".timeline-label-text" })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "!7 CI を開く" }));

@@ -1,3 +1,4 @@
+import { Disclosure } from "./ui/Disclosure";
 import { HistoryPanel, HistoryRow } from "./ui/HistoryPanel";
 import { Notes, MemorySourceReferences } from "./Notes";
 import i18n, { loadOwnerLanguage, setAppLanguage } from "./i18n";
@@ -1310,10 +1311,12 @@ function AskAssistantButton({ onClick, label }: { onClick: () => void; label?: s
 function DeveloperDetails({ children }: { children: ReactNode }) {
   const { t } = useTranslation();
   return (
-    <details className="exec-record-disclosure">
-      <summary>{t("diagnostics.executions.developer.title")}</summary>
+    <Disclosure
+      className="exec-record-disclosure"
+      heading={t("diagnostics.executions.developer.title")}
+    >
       {children}
-    </details>
+    </Disclosure>
   );
 }
 
@@ -1719,10 +1722,12 @@ function MemoryEventDetail({
             ))}
           </dl>
           {event.source.length > 0 ? (
-            <details className="exec-record-disclosure">
-              <summary>{t("diagnostics.memory.rawSource")}</summary>
+            <Disclosure
+              className="exec-record-disclosure"
+              heading={t("diagnostics.memory.rawSource")}
+            >
               <pre className="command-output">{JSON.stringify(event.source, null, 2)}</pre>
-            </details>
+            </Disclosure>
           ) : null}
         </DeveloperDetails>
       ) : null}
@@ -2529,16 +2534,20 @@ function TraceRecordDetail({
               ))}
             </dl>
             {hasAttributes ? (
-              <details className="exec-record-disclosure">
-                <summary>{t("diagnostics.executions.rawAttributes")}</summary>
+              <Disclosure
+                className="exec-record-disclosure"
+                heading={t("diagnostics.executions.rawAttributes")}
+              >
                 <pre className="command-output">{JSON.stringify(attributes, null, 2)}</pre>
-              </details>
+              </Disclosure>
             ) : null}
             {hasPayload ? (
-              <details className="exec-record-disclosure">
-                <summary>{t("diagnostics.executions.payload")}</summary>
+              <Disclosure
+                className="exec-record-disclosure"
+                heading={t("diagnostics.executions.payload")}
+              >
                 <pre className="command-output">{JSON.stringify(payload, null, 2)}</pre>
-              </details>
+              </Disclosure>
             ) : null}
           </Stack>
         </DeveloperDetails>
@@ -3387,12 +3396,11 @@ export function CommandRunDetails({
                 </Text>
               )}
               {failed ? (
-                <details className="exec-record-raw">
-                  <summary>{t("commands.runFailureDetails")}</summary>
+                <Disclosure className="exec-record-raw" heading={t("commands.runFailureDetails")}>
                   <pre className="command-output">
                     {commandFailureDetail(failure ?? { trace_id: summary.trace_id })}
                   </pre>
-                </details>
+                </Disclosure>
               ) : null}
             </Stack>
           </Tabs.Panel>

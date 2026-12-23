@@ -296,6 +296,7 @@ describe("member status", () => {
         .map(({ search }) => Object.fromEntries(new URLSearchParams(search))),
     ).toContainEqual({ state: "open", lane: "in_progress", comments: "none", limit: "100" });
     await userEvent.click(within(running).getByRole("button", { name: "Pause" }));
+    expect(member).toHaveAttribute("aria-expanded", "true");
     const dialog = await screen.findByRole("dialog");
     expect(api.calls("POST", prefix + "/members/runs/t1/stop")).toHaveLength(0);
     await userEvent.click(within(dialog).getByRole("button", { name: "Pause" }));
@@ -387,7 +388,7 @@ describe("member status", () => {
     await userEvent.tab();
     expect(row.getByRole("meter")).toHaveFocus();
     expect(await screen.findByRole("tooltip")).toHaveTextContent(/^1w Fable · Used 100%/);
-    await userEvent.click(row.getByRole("button", { name: "Sample" }));
+    await userEvent.click(row.getByText(/^Rate limited/));
     const details = within(screen.getAllByRole("row")[1]);
     expect(details.getAllByRole("meter").map((meter) => meter.getAttribute("aria-label"))).toEqual([
       "5h 20%",

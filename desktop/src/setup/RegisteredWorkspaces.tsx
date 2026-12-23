@@ -1,3 +1,4 @@
+import { Disclosure } from "../ui/Disclosure";
 import { Box, Button, Group, Modal, Stack, Text } from "@mantine/core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
@@ -38,8 +39,10 @@ export function RegisteredWorkspaces({ disabled }: { disabled: boolean }) {
   });
   const title = t("setup.registeredWorkspaces.title");
   return (
-    <details onToggle={(e) => setOpen(e.currentTarget.open)}>
-      <summary>{t("setup.storage.advanced")}</summary>
+    <Disclosure
+      onToggle={(e) => setOpen(e.currentTarget.open)}
+      heading={t("setup.storage.advanced")}
+    >
       <section aria-label={title}>
         <Header order={4} title={title} description={t("setup.registeredWorkspaces.body")} />
         {details.isError && <ErrorMessage error={details.error} retry={details.refetch} />}
@@ -123,6 +126,6 @@ export function RegisteredWorkspaces({ disabled }: { disabled: boolean }) {
           </Stack>
         </Modal>
       </section>
-    </details>
+    </Disclosure>
   );
 }

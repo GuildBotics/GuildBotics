@@ -885,6 +885,10 @@ describe("CI settings", () => {
     expect(field).toHaveValue("Mac mini");
     await user.clear(field);
     await user.type(field, "  Studio ");
+    await user.click(within(list).getByRole("button", { name: "Edit Gaming PC" }));
+    const discard = await screen.findByRole("dialog", { name: "Discard changes" });
+    await user.click(within(discard).getByRole("button", { name: "Cancel" }));
+    expect(field).toHaveValue("  Studio ");
     await user.click(screen.getByRole("button", { name: "Save" }));
     expect(fake.calls("PATCH", `/api/v1/members/${HUB_RUNNER.name}`)[0]?.body).toEqual({
       display_name: "Studio",

@@ -442,7 +442,7 @@ for (const width of [1440, 1024]) {
         const capture = (name: string) =>
           page.screenshot({
             path: `${directory}/${name}-${width}-${scheme}.png`,
-            fullPage: true,
+            fullPage: name !== "member-discard",
             animations: "disabled",
             caret: "hide",
             style:
@@ -455,8 +455,17 @@ for (const width of [1440, 1024]) {
               page.getByText(/\/(?:tmp|home|Users|Volumes|private|root)\//),
             ],
           });
+        if (phase === "after" && screen === "settings-members") {
+          await main.locator(".member-setting-row").first().hover();
+        }
         await capture(screen);
         if (phase === "after" && screen === "settings-members") {
+          const row = main.locator(".member-setting-row").first();
+          await row.click();
+          await main.getByLabel("Display name", { exact: true }).fill("Updated Agent");
+          await row.click();
+          await expect(page.getByRole("dialog", { name: "Discard changes" })).toBeVisible();
+          await capture("member-discard");
           await page.goto(`${route}&capture=empty`);
           await page.waitForLoadState("networkidle");
           await expect(main.getByText("No members in this workspace.")).toBeVisible();

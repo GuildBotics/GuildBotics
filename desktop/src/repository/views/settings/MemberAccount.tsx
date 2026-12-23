@@ -1,4 +1,4 @@
-import { SettingToggle } from "./SettingToggle";
+import { SettingsList, SettingsRow, useUnsavedChanges } from "./SettingsList";
 import {
   Button,
   Card,
@@ -54,6 +54,13 @@ export function useMemberAccountDraft(member?: Member) {
   ];
 
   return {
+    dirty:
+      Object.keys(reviewerChanges).length > 0 ||
+      Object.values(accountForms).some(
+        (form) =>
+          form === null ||
+          Boolean(form.token || form.app_id || form.installation_id || form.private_key),
+      ),
     reviewers,
     toggleReviewer(name: string, on: boolean) {
       setReviewerChanges((changes) => {
@@ -180,15 +187,15 @@ export function OtherAccounts({
   return (
     <div>
       <Header order={4} title={t("member.others")} description={t("member.othersHelp")} />
-      <Stack gap={6} role="list" aria-label={t("member.others")}>
+      <SettingsList gap={6} aria-label={t("member.others")}>
         {members.map((m) => (
           <div key={m.name} role="listitem">
-            <div className="setting-row account-setting-row">
-              <SettingToggle
-                name={m.display_name || m.name}
-                open={editing === m.name}
-                onToggle={() => setEditing(editing === m.name ? null : m.name)}
-              />
+            <SettingsRow
+              className="setting-row account-setting-row"
+              name={m.display_name || m.name}
+              open={editing === m.name}
+              onToggle={() => setEditing(editing === m.name ? null : m.name)}
+            >
               <Person
                 name={m.name}
                 displayName={m.display_name}
@@ -200,7 +207,7 @@ export function OtherAccounts({
               <AccountBadges member={m} />
               <StateBadge>{t(`member.kind.${m.kind}`)}</StateBadge>
               {action(m)}
-            </div>
+            </SettingsRow>
             {editing === m.name && (
               <Card p="md" mt="sm" mb="sm" withBorder>
                 <StandaloneMemberAccount member={m} />
@@ -209,7 +216,7 @@ export function OtherAccounts({
           </div>
         ))}
         {children}
-      </Stack>
+      </SettingsList>
     </div>
   );
 }
@@ -217,6 +224,7 @@ export function OtherAccounts({
 function StandaloneMemberAccount({ member }: { member: Member }) {
   const t = useT();
   const draft = useMemberAccountDraft(member);
+  useUnsavedChanges(draft.dirty);
   const save = useMutation({ mutationFn: draft.save });
   return (
     <Stack>
@@ -484,6 +492,7 @@ function Tokens({ name }: { name: string }) {
   const client = useQueryClient();
   const tokens = useMemberTokens(name);
   const [label, setLabel] = useState("");
+  useUnsavedChanges(Boolean(label));
   // The issued token lives only in this component's state and is shown once.
   const [issued, setIssued] = useState<IssuedToken | null>(null);
   const settle = () => void client.invalidateQueries({ queryKey: keys.memberTokens(name) });

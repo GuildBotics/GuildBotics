@@ -68,29 +68,48 @@ const layout = {
     "shared-disclosure": {
       meta: {
         type: "problem",
-        messages: { override: "Use the shared Accordion chevron and rotation." },
+        messages: { override: "Use the shared components in ui/Disclosure." },
       },
       create(context) {
-        const accordions = new Set();
+        const accordions = new Set(["Accordion"]);
+        const icons = new Map();
+        const report = (node) => context.report({ node, messageId: "override" });
+        function icon(node) {
+          const name = node.type === "JSXElement" ? node.openingElement.name.name : node.name;
+          return icons.get(name) ?? name;
+        }
+        function triangle(node) {
+          const value = node.type === "TemplateElement" ? node.value.cooked : node.value;
+          if (typeof value === "string" && /[▶▷▸▹►▻▼▽▾▿▲△▴◀◁◂]/u.test(value)) report(node);
+        }
         return {
           ImportSpecifier(node) {
             if (node.parent.source.value === "@mantine/core" && node.imported.name === "Accordion")
               accordions.add(node.local.name);
+            if (node.parent.source.value === "lucide-react")
+              icons.set(node.local.name, node.imported.name);
           },
           JSXOpeningElement(node) {
-            const name = node.name;
-            const root =
-              name.type === "JSXMemberExpression" && name.property.name === "Control"
-                ? name.object
-                : name;
-            if (!accordions.has(root.name)) return;
+            let name = node.name;
+            while (name.type === "JSXMemberExpression") {
+              if (name.property.name === "Accordion") return report(node);
+              name = name.object;
+            }
+            if (accordions.has(name.name) || ["details", "summary"].includes(name.name))
+              report(node);
             for (const attr of node.attributes) {
-              if (
-                ["chevron", "chevronPosition", "disableChevronRotation"].includes(attr.name?.name)
-              )
-                context.report({ node: attr, messageId: "override" });
+              if (attr.name?.name !== "component") continue;
+              const value = attr.value?.expression ?? attr.value;
+              if (["details", "summary"].includes(value?.value)) report(attr);
             }
           },
+          ConditionalExpression(node) {
+            const pair = [icon(node.consequent), icon(node.alternate)];
+            if (pair.includes("ChevronRight") && pair.includes("ChevronDown")) report(node);
+          },
+          Literal: triangle,
+          JSXText: triangle,
+          TemplateElement: triangle,
         };
       },
     },
@@ -234,7 +253,8 @@ export default tseslint.config(
     },
   },
   {
-    files: ["src/**/*.tsx"],
+    files: ["src/**/*.{ts,tsx}"],
+    ignores: ["src/ui/Disclosure.tsx"],
     plugins: { layout },
     rules: { "layout/shared-disclosure": "error" },
   },

@@ -1,3 +1,4 @@
+import { Disclosure } from "../ui/Disclosure";
 import {
   ActionIcon,
   Menu,
@@ -48,8 +49,7 @@ export function Storage({ name, from }: { name: string; from: string }) {
   });
   return (
     <Card p="lg">
-      <details>
-        <summary>{t("setup.storage.advanced")}</summary>
+      <Disclosure heading={t("setup.storage.advanced")}>
         <Stack mt="md">
           <Group wrap="nowrap">
             <Stack gap={4} style={{ flex: 1, minWidth: 0 }}>
@@ -92,7 +92,7 @@ export function Storage({ name, from }: { name: string; from: string }) {
             </>
           )}
         </Stack>
-      </details>
+      </Disclosure>
       <Modal
         opened={confirm}
         onClose={() => !move.isPending && setConfirm(false)}

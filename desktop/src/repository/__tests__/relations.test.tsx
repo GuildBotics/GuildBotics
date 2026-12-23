@@ -162,11 +162,10 @@ describe("relations", () => {
     const user = userEvent.setup();
     fakeApi(routes());
     await shown();
-    const toggle = within(article("1")).getByRole("button", { name: "Open child tickets" });
+    const toggle = within(article("1")).getByRole("button", { name: /^Open child tickets/ });
     // An icon-only action: borderless, unlike the card's text controls.
     expect(toggle).toHaveClass("mantine-ActionIcon-root");
     expect(toggle).toHaveAttribute("aria-expanded", "false");
-    expect(toggle).toHaveTextContent(/^▶$/);
     // First in the card, before the key. A parent does not count its children on the card.
     expect(toggle.parentElement?.firstElementChild).toBe(toggle);
     expect(toggle.nextElementSibling).toHaveTextContent(/^demo#1$/);
@@ -181,8 +180,7 @@ describe("relations", () => {
     expect(await screen.findByRole("article", { name: /^acme\/demo#2 / })).toBeInTheDocument();
     // The same button, still focused: opening does not rebuild the card.
     expect(toggle).toHaveAttribute("aria-expanded", "true");
-    expect(toggle).toHaveTextContent(/^▼$/);
-    expect(toggle).toHaveAccessibleName("Close child tickets");
+    expect(toggle).toHaveAccessibleName("Close child tickets · acme/demo#1");
     expect(toggle).toHaveFocus();
     expect(article("1")).toHaveClass("parent");
     // The frame is #1's anchor; the line from #4 now reaches #2 itself, solid.
@@ -404,7 +402,7 @@ describe("relations", () => {
     await screen.findByText("Title of 7");
     expect(article("7")).toHaveClass("parent");
     expect(
-      within(article("7")).queryByRole("button", { name: "Open child tickets" }),
+      within(article("7")).queryByRole("button", { name: /^Open child tickets/ }),
     ).not.toBeInTheDocument();
     expect(article("5")).not.toHaveClass("parent");
   });
@@ -718,9 +716,9 @@ describe("relations", () => {
     expect(article("2")).toHaveClass("dim");
     expect(article("3")).toHaveClass("dim");
 
-    await user.click(within(article("1")).getByRole("button", { name: "Close child tickets" }));
+    await user.click(within(article("1")).getByRole("button", { name: /^Close child tickets/ }));
     expect(screen.getAllByRole("article")).toEqual([article("1")]);
-    await user.click(within(article("1")).getByRole("button", { name: "Open child tickets" }));
+    await user.click(within(article("1")).getByRole("button", { name: /^Open child tickets/ }));
     expect(article("2")).toHaveClass("dim");
     await user.clear(input);
     expect(within(article("1")).getByRole("button", { expanded: false })).toBeInTheDocument();
@@ -748,9 +746,9 @@ describe("relations", () => {
       expect(article("2")).toHaveClass("dim");
       expect(article("6")).not.toHaveClass("dim");
       expect(anchor("6").parentElement?.closest("[data-ticket]")).toBe(anchor("2"));
-      await user.click(within(article("2")).getByRole("button", { name: "Close child tickets" }));
+      await user.click(within(article("2")).getByRole("button", { name: /^Close child tickets/ }));
       expect(screen.queryByRole("article", { name: /^acme\/demo#6 / })).not.toBeInTheDocument();
-      await user.click(within(article("2")).getByRole("button", { name: "Open child tickets" }));
+      await user.click(within(article("2")).getByRole("button", { name: /^Open child tickets/ }));
       expect(article("6")).toBeInTheDocument();
       expect(window.localStorage.getItem("branvil.relations.open.acme")).toBe(saved);
       await user.clear(input);
@@ -1121,7 +1119,7 @@ describe("relations: the selected ticket", () => {
     expect(isSelected("2")).toBe(true);
     expect(anchor("1")).toContainElement(article("2"));
     // A frame closed by hand stays closed during the selection; nothing is kept in the browser.
-    await user.click(within(article("1")).getByRole("button", { name: "Close child tickets" }));
+    await user.click(within(article("1")).getByRole("button", { name: /^Close child tickets/ }));
     expect(screen.queryByRole("article", { name: /^acme\/demo#2 / })).not.toBeInTheDocument();
     expect(window.localStorage.getItem("branvil.relations.open.acme")).toBeNull();
   });
@@ -1133,7 +1131,7 @@ describe("relations: the selected ticket", () => {
     // Filtering opens #1 around the match #2; closed by hand, it stays closed on a click on the background.
     await user.type(screen.getByRole("textbox", { name: "Text" }), "Title of 2");
     await screen.findByRole("article", { name: /^acme\/demo#2 / });
-    await user.click(within(article("1")).getByRole("button", { name: "Close child tickets" }));
+    await user.click(within(article("1")).getByRole("button", { name: /^Close child tickets/ }));
     await user.click(background());
     expect(screen.queryByRole("article", { name: /^acme\/demo#2 / })).not.toBeInTheDocument();
     await user.clear(screen.getByRole("textbox", { name: "Text" }));
@@ -1141,7 +1139,7 @@ describe("relations: the selected ticket", () => {
     // #1 kept open; closed by hand while #4 (which #2 waits for) is selected, it is open again once let go.
     await openParent(user);
     await user.click(article("4"));
-    await user.click(within(article("1")).getByRole("button", { name: "Close child tickets" }));
+    await user.click(within(article("1")).getByRole("button", { name: /^Close child tickets/ }));
     expect(screen.queryByRole("article", { name: /^acme\/demo#2 / })).not.toBeInTheDocument();
     await user.click(background());
     expect(await screen.findByRole("article", { name: /^acme\/demo#2 / })).toBeInTheDocument();

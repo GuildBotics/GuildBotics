@@ -1,3 +1,4 @@
+import { Disclosure } from "../ui/Disclosure";
 import { WorkspaceLink } from "../ui/workspaceLinks";
 import {
   Anchor,
@@ -152,10 +153,12 @@ export function AgentEnvironmentCard({ focusElement }: { focusElement?: string }
                       </>
                     )}
                     {data.runtime.home && (
-                      <Text component="details" size="xs" c="dimmed">
-                        <summary>{t("setup.intelligence.environment.runtimeHome")}</summary>
+                      <Disclosure
+                        className="disclosure-muted"
+                        heading={t("setup.intelligence.environment.runtimeHome")}
+                      >
                         <Code>{data.runtime.home}</Code>
-                      </Text>
+                      </Disclosure>
                     )}
                   </Stack>
                 </Table.Td>
@@ -222,24 +225,27 @@ export function AgentEnvironmentCard({ focusElement }: { focusElement?: string }
                       <ErrorMessage message={t("setup.intelligence.environment.buildError")} />
                     )}
                     {data.snapshot.name && (
-                      <Text component="details" size="xs" c="dimmed">
-                        <summary>{t("setup.intelligence.environment.snapshotName")}</summary>
+                      <Disclosure
+                        className="disclosure-muted"
+                        heading={t("setup.intelligence.environment.snapshotName")}
+                      >
                         <Code>{data.snapshot.name}</Code>
-                      </Text>
+                      </Disclosure>
                     )}
                     {buildDiagnostics.length > 0 && (
-                      <Text key={data.snapshot.state} component="details" size="xs" c="dimmed">
-                        <summary>
-                          {t(
-                            failureDetail
-                              ? "setup.intelligence.environment.buildFailureDetails"
-                              : "setup.intelligence.environment.buildOutput",
-                          )}
-                        </summary>
+                      <Disclosure
+                        key={data.snapshot.state}
+                        className="disclosure-muted"
+                        heading={t(
+                          failureDetail
+                            ? "setup.intelligence.environment.buildFailureDetails"
+                            : "setup.intelligence.environment.buildOutput",
+                        )}
+                      >
                         <ScrollArea.Autosize mah={160} type="auto">
                           <Code block>{buildDiagnostics.join("\n")}</Code>
                         </ScrollArea.Autosize>
-                      </Text>
+                      </Disclosure>
                     )}
                   </Stack>
                 </Table.Td>

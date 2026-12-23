@@ -1,10 +1,11 @@
+import { Disclosure } from "../../../ui/Disclosure";
 // A pull request's conversation: comments, reviews, line threads, and commits
 // in one frame, in the order they were posted (a commit when it was committed),
 // with one box for a comment or a verdict and one line for a commit.
 
 import { Button, Card, Group, Text } from "@mantine/core";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { ChevronRight, GitCommitHorizontal, MessageSquare } from "lucide-react";
+import { GitCommitHorizontal, MessageSquare } from "lucide-react";
 import { useState } from "react";
 import { Header } from "../../../ui/Header";
 import { isApiError } from "../../../api/client";
@@ -153,50 +154,45 @@ function ThreadView({
   });
   const first = thread.comments[0];
   return (
-    <details
+    <Disclosure
       className="thread"
       open={open}
       onToggle={(e) => setOpen((e.currentTarget as HTMLDetailsElement).open)}
+      heading={
+        <>
+          <MessageSquare size={14} color="var(--color-text-muted)" />
+          <Button
+            variant="default"
+            size="compact-xs"
+            component="button"
+            type="button"
+            maw="100%"
+            disabled={!onOpenFile}
+            title={onOpenFile ? t("thread.openFile") : t("pull.noMergeBase")}
+            onClick={(e) => {
+              e.preventDefault();
+              onOpenFile?.(thread.path);
+            }}
+          >
+            <code className="list-line">
+              {thread.path}:{thread.line}
+            </code>
+          </Button>
+          <StateBadge tone="neutral">
+            {thread.side === "LEFT" ? t("thread.left") : t("thread.right")}
+          </StateBadge>
+          {!open && first && (
+            <Text span size="sm" c="dimmed" lineClamp={1} style={{ flex: 1, minWidth: 0 }}>
+              <Person name={first.author} size={20} /> {first.body}
+            </Text>
+          )}
+          <Group gap={6} ml="auto">
+            {thread.outdated && <StateBadge>{t("thread.outdated")}</StateBadge>}
+            {thread.resolved && <StateBadge>{t("thread.resolved")}</StateBadge>}
+          </Group>
+        </>
+      }
     >
-      <summary>
-        <ChevronRight
-          size={14}
-          style={{
-            transform: open ? "rotate(90deg)" : undefined,
-            color: "var(--color-text-muted)",
-          }}
-        />
-        <MessageSquare size={14} color="var(--color-text-muted)" />
-        <Button
-          variant="default"
-          size="compact-xs"
-          component="button"
-          type="button"
-          maw="100%"
-          disabled={!onOpenFile}
-          title={onOpenFile ? t("thread.openFile") : t("pull.noMergeBase")}
-          onClick={(e) => {
-            e.preventDefault();
-            onOpenFile?.(thread.path);
-          }}
-        >
-          <code className="list-line">
-            {thread.path}:{thread.line}
-          </code>
-        </Button>
-        <StateBadge tone="neutral">
-          {thread.side === "LEFT" ? t("thread.left") : t("thread.right")}
-        </StateBadge>
-        {!open && first && (
-          <Text span size="sm" c="dimmed" lineClamp={1} style={{ flex: 1, minWidth: 0 }}>
-            <Person name={first.author} size={20} /> {first.body}
-          </Text>
-        )}
-        <Group gap={6} ml="auto">
-          {thread.outdated && <StateBadge>{t("thread.outdated")}</StateBadge>}
-          {thread.resolved && <StateBadge>{t("thread.resolved")}</StateBadge>}
-        </Group>
-      </summary>
       {/* Keep replies mounted so a fragment can reveal a collapsed thread. */}
       <div className="thread-body">
         {thread.comments.map((c) => (
@@ -229,7 +225,7 @@ function ThreadView({
           <ErrorMessage error={resolve.error ?? react.error} />
         )}
       </div>
-    </details>
+    </Disclosure>
   );
 }
 

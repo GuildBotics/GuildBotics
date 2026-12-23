@@ -689,6 +689,25 @@ describe("MembersSection", () => {
     ).toBeChecked();
   });
 
+  it("preserves unsaved input when closing a member is canceled", async () => {
+    const user = userEvent.setup();
+    routes[paths.member] = json(200, memberConfigDetail({ person_name: "Alice" }));
+    renderSetupPage("/setup?section=members");
+    const edit = await screen.findByRole("button", { name: /^Edit / });
+    await user.click(edit);
+    const name = await screen.findByLabelText("Display name");
+    await user.type(name, " Cooper");
+    await user.click(edit);
+    expect(name).toBeInTheDocument();
+    const dialog = await screen.findByRole("dialog", { name: "Discard changes" });
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(name).toHaveValue("Alice Cooper");
+    await user.clear(name);
+    await user.type(name, "Alice");
+    await user.click(edit);
+    expect(name).not.toBeInTheDocument();
+  });
+
   it("edits a persisted member and submits an update payload", async () => {
     const user = userEvent.setup();
     routes[paths.member] = json(200, memberConfigDetail({ person_name: "Alice" }));
