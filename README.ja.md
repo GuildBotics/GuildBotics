@@ -15,7 +15,7 @@ GuildBotics はリポジトリ・PR・CI・チケットを持つコードホス�
 
 - Hub（GuildBotics とメンバーが動くマシン）: KVM と systemd のユーザーサービスが使える Linux、または macOS 14 以降の Apple Silicon の Mac。どちらも Git、Node.js 24 と npm、`scripts/hub-server.sh` のビルドに使う `go.mod` の版以上の Go と C コンパイラ（Linux は gcc、Mac は Xcode の Command Line Tools）。
 - OpenAI・Anthropic・Google Gemini のいずれかの API キーと、Codex・Claude Code・Grok Build のいずれかのアカウント。
-- 他のマシン（Windows・Linux・macOS）に必要なのは OpenSSH クライアントだけです。Mac の機種と macOS の版の条件は Hub と同じです。そのマシンに入れるクライアントは、オーナーが選んだ OS の分だけ Hub が作ります。専用のイメージの隔離環境で作るときは、初回の取得に数分かかり、約 5 GB の空きを使います。Hub が Mac なら、macOS 用は隔離環境を使わずに作ります。Hub が Linux なら OpenSSH サーバー、macOS ならリモートログインを有効にします。
+- 他のマシン（Windows・Linux・macOS）に必要なのは OpenSSH クライアントだけです。Windows では「オプション機能」で Windows 標準の OpenSSH クライアントを有効にしてください。Mac の機種と macOS の版の条件は Hub と同じです。そのマシンに入れるクライアントは、オーナーが選んだ OS の分だけ Hub が作ります。専用のイメージの隔離環境で作るときは、初回の取得に数分かかり、約 5 GB の空きを使います。Hub が Mac なら、macOS 用は隔離環境を使わずに作ります。Hub が Linux なら OpenSSH サーバー、macOS ならリモートログインを有効にします。
 
 作業中のメンバーにチャットで指示を届けるには、「エージェント実行環境」の同時実行数を、全マシンの**合計で 2 以上**にすることをおすすめします。進行中の作業とチャットへの対応がそれぞれ 1 枠を使うためです。Hub でもエージェント実行環境が有効なら、合計に含めます。該当するマシンが 1 台なら、CPU とメモリに余裕があることを確認し、**設定 → マシン**でそのマシンの行を開き、「エージェント実行環境」の「同時実行数」を 2 以上にします。CI ジョブの枠は「CI 実行環境」の「同時実行数」で別に設定します。メモリは共有するので、同時に動かす CI ジョブの分も空けておきます。
 

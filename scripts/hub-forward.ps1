@@ -75,6 +75,11 @@ if ($Action -in 'leave', 'refresh') {
 } elseif ($saved -and ($Hub -ne $saved.Hub -or $Port -ne $saved.Port)) {
     throw 'Run leave before switching Hubs.'
 }
+function Get-OpenSSHApplication($name) {
+    # Git Bash can put a second OpenSSH installation on PATH.
+    $path = Join-Path ([Environment]::SystemDirectory) "OpenSSH\$name"
+    return (Get-Command $path -CommandType Application).Source
+}
 if ($Action -ne 'leave') {
     # The installer may run under pwsh, whose PSHOME has no powershell.exe.
     $shell = Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
@@ -86,7 +91,7 @@ if ($Hub -or $Action -eq 'join') {
     }
     $env:GUILDBOTICS_SERVER_PORT = $Port
     $dest = "gbf$Port@$Hub"
-    $ssh = (Get-Command ssh.exe -CommandType Application).Source
+    if ($Action -ne 'leave') { $ssh = Get-OpenSSHApplication 'ssh.exe' }
     $common = @('-F', 'none', '-T', '-i', $key, '-o', 'IdentitiesOnly=yes', '-o', 'IdentityAgent=none',
         '-o', 'GlobalKnownHostsFile=none', '-o', 'HostKeyAlgorithms=ssh-ed25519', '-o', 'ConnectTimeout=10')
     $pinned = $common + @('-o', ('UserKnownHostsFile=\"' + $known + '\"'), '-o', 'StrictHostKeyChecking=yes', '-o', 'BatchMode=yes')
@@ -94,7 +99,7 @@ if ($Hub -or $Action -eq 'join') {
 if ($Action -eq 'join') {
     New-Item -ItemType Directory -Path $stateDir -Force | Out-Null
     if (-not (Test-Path -LiteralPath $key)) {
-        & ssh-keygen.exe -q -t ed25519 -N '""' -f $key
+        & (Get-OpenSSHApplication 'ssh-keygen.exe') -q -t ed25519 -N '""' -f $key
         if ($LASTEXITCODE) { throw 'Cannot create a forwarding key.' }
     }
     @{Hub=$Hub; Port=$Port} | ConvertTo-Json | Set-Content -LiteralPath $config -Encoding UTF8
@@ -118,7 +123,7 @@ if ($Action -ne 'leave') {
         '-o', 'ServerAliveCountMax=3', '-L', "127.0.0.1:${Port}:127.0.0.1:${Port}", '--', $dest)
 } elseif ($saved) {
     try {
-        & $ssh @pinned -- $dest leave
+        & (Get-OpenSSHApplication 'ssh.exe') @pinned -- $dest leave
         if ($LASTEXITCODE) { Write-Warning 'Check that the Hub disconnected this machine.' }
     } catch { Write-Warning 'Check that the Hub disconnected this machine.' }
 }
