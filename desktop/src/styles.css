@@ -3355,7 +3355,7 @@ pre {
   }
 
   .board-search {
-    flex: 1 1 10rem;
+    flex: 1 1 9.5rem;
   }
 
   .board-select {
@@ -3380,8 +3380,12 @@ pre {
     white-space: normal;
   }
 
+  .board-progress {
+    flex-basis: 9.75rem;
+  }
+
   .board-mode {
-    flex-basis: 10rem;
+    flex-basis: 9.25rem;
   }
 
   .board-option {

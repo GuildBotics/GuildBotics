@@ -359,7 +359,7 @@ describe("ticket view", () => {
     );
     const user = userEvent.setup();
     renderApp("/workspaces/acme/repos/demo/tickets/1");
-    const select = await screen.findByRole("combobox", { name: "Lane" });
+    const select = await screen.findByRole("combobox", { name: "Progress" });
     expect(select).toHaveValue("New");
 
     await user.click(select);
@@ -367,9 +367,9 @@ describe("ticket view", () => {
     expect(options.map((o) => o.textContent)).toEqual(["New", "Ready", "In progress", "Done"]);
     await user.click(screen.getByRole("option", { name: "Ready" }));
     await waitFor(() =>
-      expect(screen.getByRole("combobox", { name: "Lane" })).toHaveValue("Ready"),
+      expect(screen.getByRole("combobox", { name: "Progress" })).toHaveValue("Ready"),
     );
-    await choose(user, "Lane", "Done");
+    await choose(user, "Progress", "Done");
     await waitFor(() => expect(fake.calls("PUT", `${TICKET}/board`)).toHaveLength(2));
     expect(fake.calls("PUT", `${TICKET}/board`).map((c) => c.body)).toEqual([
       { lane: "ready" },
@@ -524,7 +524,7 @@ describe("ticket view", () => {
         }),
       );
       renderApp("/workspaces/acme/repos/demo/tickets/1");
-      await screen.findByRole("combobox", { name: "Lane" });
+      await screen.findByRole("combobox", { name: "Progress" });
       expect(screen.queryByRole("combobox", { name: "Repository" })).not.toBeInTheDocument();
     });
 
@@ -539,7 +539,7 @@ describe("ticket view", () => {
         }),
       );
       renderApp("/workspaces/acme/repos/demo/tickets/1");
-      await screen.findByRole("combobox", { name: "Lane" });
+      await screen.findByRole("combobox", { name: "Progress" });
       expect(screen.queryByRole("combobox", { name: "Repository" })).not.toBeInTheDocument();
     });
   });

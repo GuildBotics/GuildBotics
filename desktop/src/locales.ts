@@ -334,7 +334,7 @@ export const resources = {
       service: {
         inProgressTicketLimit: "In-progress ticket limit per member",
         inProgressTicketLimitDescription:
-          "Counts assigned, open tickets in the in-progress lane, excluding interactive tickets and their descendants. Patrol and scheduled runs pause new ready-lane work at the limit.",
+          "Counts assigned, open tickets that are In progress, excluding interactive tickets and their descendants. Patrol and scheduled runs pause new Ready work at the limit.",
         ticketLoad: "{{count}} / {{limit}} in progress",
         ticketStartDeferred: "Starts paused",
         ticketStartAvailable: "Starts allowed",
@@ -2465,7 +2465,7 @@ export const resources = {
       service: {
         inProgressTicketLimit: "メンバーごとの作業中チケットの上限",
         inProgressTicketLimitDescription:
-          "担当している作業中レーンのオープンなチケットを数えます。対話チケットとその子孫は対象外です。上限に達すると、巡回・定期実行で着手可チケットの新規着手を見送ります。",
+          "担当している「作業中」のオープンなチケットを数えます。対話チケットとその子孫は対象外です。上限に達すると、巡回・定期実行で「着手可」のチケットの新規着手を見送ります。",
         ticketLoad: "作業中 {{count}} / {{limit}} 件",
         ticketStartDeferred: "新規着手を停止中",
         ticketStartAvailable: "新規着手可能",

@@ -110,7 +110,7 @@ describe("pickup order", () => {
       "Number 1 in Aiko's pickup order — click to open the pickup order",
     );
     // Joined to the card's lane: the number is its place among that lane's tickets.
-    const lane = within(article("1")).getByRole("button", { name: /^Lane of acme\/demo#1/ });
+    const lane = within(article("1")).getByRole("button", { name: /^Progress of acme\/demo#1/ });
     expect(lane.nextElementSibling).toBe(tagOf("1"));
     expect(lane.parentElement).toHaveClass("lane-pickup");
     // Waiting for #4, still open, #3 keeps its place: when it starts is the system's.
@@ -126,7 +126,7 @@ describe("pickup order", () => {
     expect(tagOf("6")).toHaveTextContent(/^5!$/);
     expect(tagOf("6")).toHaveClass("stuck");
     expect(tagOf("6")).toHaveAccessibleName(
-      "Number 5 in Aiko's pickup order. Will not start as things are: acme/demo#9 is in New — click to open the pickup order",
+      "Number 5 in Aiko's pickup order. Will not start as things are: acme/demo#9 is still New — click to open the pickup order",
     );
     expect(tagOf("8")).toHaveTextContent(/^1$/);
     // Neither unassigned, new, nor in progress tickets are numbered.
@@ -213,13 +213,13 @@ describe("pickup order", () => {
     // A row: its number, the ticket, why it will not start (if so), and its parent; nothing of work in progress.
     expect(rowOf("3")).toHaveTextContent("Waiting: until acme/demo#4 closes (Aiko · Ready)");
     expect(rowOf("6")).toHaveTextContent(
-      "5acme/demo#6 Title of 6Won't start: acme/demo#9 is in New",
+      "5acme/demo#6 Title of 6Won't start: acme/demo#9 is still New",
     );
     expect(rowOf("2")).toHaveTextContent("Parent: acme/demo#7");
     expect(aside).not.toHaveTextContent(/pull request|reply/i);
     // The figure stays usable beside it.
     expect(
-      within(article("1")).getByRole("button", { name: /^Lane of acme\/demo#1/ }),
+      within(article("1")).getByRole("button", { name: /^Progress of acme\/demo#1/ }),
     ).toBeEnabled();
 
     await user.click(tagOf("4") as HTMLElement);

@@ -114,7 +114,7 @@ export function CardFilters({
       />
       <Select
         aria-label={t("board.filterStatus")}
-        className="board-select"
+        className="board-select board-progress"
         value={filter.lane || ANY}
         onChange={(v) => onFilter({ ...filter, lane: LANES.find((lane) => lane === v) ?? "" })}
         allowDeselect={false}
