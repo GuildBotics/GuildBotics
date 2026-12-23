@@ -11,13 +11,25 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"testing"
 
 	hcs "github.com/Microsoft/hcsshim"
 )
 
 func TestWindowsImageRegistersOnlyVerifiedLayers(t *testing.T) {
-	source, home := t.TempDir(), t.TempDir()
+	source, data, protected := t.TempDir(), t.TempDir(), t.TempDir()
+	home := filepath.Join(data, "native")
+	configDir := filepath.Join(protected, "runner")
+	for _, dir := range []string{home, configDir} {
+		if err := os.Mkdir(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	configFile := filepath.Join(configDir, "config.toml")
+	if err := os.WriteFile(configFile, []byte("[runner]\ndata_dir = "+strconv.Quote(data)+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	blobs := filepath.Join(source, "blobs", "sha256")
 	if err := os.MkdirAll(blobs, 0700); err != nil {
 		t.Fatal(err)
@@ -123,5 +135,22 @@ func TestWindowsImageRegistersOnlyVerifiedLayers(t *testing.T) {
 		{ID: firstID.ToString(), Path: imported[0]},
 	}) {
 		t.Fatal(layers, err)
+	}
+
+	// Exercise inventory through the installed worker with HCS calls stubbed.
+	previousIdentity, previousGUID, previousList := windowsIdentity, layerIDToGUID, listContainers
+	t.Cleanup(func() { windowsIdentity, layerIDToGUID, listContainers = previousIdentity, previousGUID, previousList })
+	windowsIdentity = func() (string, bool, bool, error) { return protected, true, true, nil }
+	layerIDToGUID = resolve
+	listContainers = func(hcs.ComputeSystemQuery) ([]hcs.ContainerProperties, error) { return nil, nil }
+	host := Host(data, "", "en", nil)
+	if inv := host.Inventory(); len(inv.Images) != 1 || inv.Images[0].Digest != digest {
+		t.Fatal(inv)
+	}
+	if err := os.Remove(configFile); err != nil {
+		t.Fatal(err)
+	}
+	if inv := host.Inventory(); len(inv.Images) != 0 {
+		t.Fatal("accepted old registration", inv)
 	}
 }

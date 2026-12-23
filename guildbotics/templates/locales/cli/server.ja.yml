@@ -50,6 +50,7 @@ ja:
   runner_storage_failed: "ランナーの保存先 %{path} を用意できません: %{reason}。その場所に書き込めること、所有者があなたで、グループとほかのユーザーが書き込めないことを確かめてください。参加の途中で止まった場合は、hub-forward.sh join をもう一度実行してください。参加済みのランナーは自分で再試行します。"
   runner_windows_key: "Hub の Windows 配布用公開鍵と更新マニフェストの署名を確認してください。"
   runner_windows_offline: "専用ネットワークの設定までは通信を使わない Windows ジョブだけ実行できます。"
+  runner_windows_storage: "%{path} を保護できません。[runner] data_dir に管理者と SYSTEM だけが変更できるフォルダーを用意し、親からの置き換えとリンクを避けてください。"
   runner_windows_setup: "hub-operations の手順で保護された Windows CI ランナーを登録してください。"
   runner_windows_registration: "ネットワーク登録が不正です。network.json を確認し、保護されたセットアップをやり直してください。"
   runner_windows_query: "ネットワーク照会に失敗しました。HNS・Hyper-V と権限を確認し、ランナーを再起動してください。"

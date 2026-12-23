@@ -292,6 +292,14 @@ func ServeRunner(ctx context.Context, o runner.Options, m Machine) (int, error) 
 	if err != nil {
 		return 1, err
 	}
+	protected, err := protectedMachineRoot(language)
+	if err != nil {
+		return 1, err
+	}
+	if protected != "" {
+		machineRoot = protected
+		o.Config, o.DataDir, o.WorkDir = "", "", ""
+	}
 	root := filepath.Join(machineRoot, "runner")
 	o.RunnerHome, o.Git, o.UserHome, o.Language, o.Transport = root, m.Env.Git, base.UserHome(m.Env.Lookup), language, m.Transport
 	o.Stdout, o.Stderr = m.Stdout, m.Stderr
@@ -300,7 +308,12 @@ func ServeRunner(ctx context.Context, o runner.Options, m Machine) (int, error) 
 	code, err := runner.Configured(ctx, o, "http://127.0.0.1:"+strconv.Itoa(port), root,
 		func(ctx context.Context, s *runner.Settings) error {
 			root := s.RunnerHome
-			if ProtectedRunner() && o.Command.Kind == runner.Serve {
+			if protected != "" {
+				if err := secureWindowsStorage(root, language); err != nil {
+					return err
+				}
+			}
+			if protected != "" && o.Command.Kind == runner.Serve {
 				s.Ready = func() error {
 					exe, err := os.Executable()
 					if err != nil {

@@ -63,7 +63,7 @@ func TestWindowsRunnerRequiresInheritedAdministratorProtection(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if adminOnly(sd) != tc.ok {
+		if safeACL(sd, false) != tc.ok {
 			t.Errorf("descriptor %s", tc.security)
 		}
 	}
