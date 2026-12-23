@@ -1139,7 +1139,7 @@ describe("naming a related ticket", () => {
   });
 });
 
-describe("attaching images", () => {
+describe("attaching files", () => {
   const ATTACH = "/api/v1/repos/acme/demo/attachments";
   const image = (name: string, type = "image/png") =>
     new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], name, { type });
@@ -1151,14 +1151,14 @@ describe("attaching images", () => {
     return json(201, {
       id: `atc_${name}`,
       name,
-      media_type: "image/png",
+      media_type: name === "c.csv" || name === "b.png" ? "application/octet-stream" : "image/png",
       size: 4,
       url: url(name),
       created_at: at,
     });
   };
 
-  it("puts a pasted, a dropped, and a chosen image where the cursor is, and comments only once each is stored", async () => {
+  it("puts a pasted, a dropped, and a chosen file where the cursor is, and comments only once each is stored", async () => {
     let answer!: (value: ReturnType<typeof json>) => void;
     const fake = fakeApi(
       ticketRoutes({
@@ -1194,7 +1194,7 @@ describe("attaching images", () => {
     fireEvent.paste(field, { clipboardData: { files: [shot], types: ["Files"] } });
     expect(field.value).toMatch(/^Look: !\[Uploading shot\.png…\]\(#upload-\d+\) done$/);
     expect(field.selectionStart).toBe(field.value.length - " done".length);
-    expect(screen.getByRole("status")).toHaveTextContent("Uploading images…");
+    expect(screen.getByRole("status")).toHaveTextContent("Uploading files…");
     expect(screen.getByRole("button", { name: "Comment" })).toBeDisabled();
     // Typing goes on meanwhile.
     await user.type(field, "!");
@@ -1208,14 +1208,14 @@ describe("attaching images", () => {
     expect(sent?.headers["Content-Type"]).toBe("image/png");
     expect(sent?.headers["Idempotency-Key"]).toBeUndefined();
 
-    // Dropped images go in at the cursor in their order, one per line.
+    // Dropped files go in at the cursor in their order, one per line.
     field.setSelectionRange(0, 0);
     fireEvent.drop(field, {
       dataTransfer: { files: [image("a.png"), image("b.png")], types: ["Files"] },
     });
     await waitFor(() =>
       expect(field).toHaveValue(
-        `![a.png](${url("a.png")})\n![b.png](${url("b.png")})Look: ![shot.png](${url("shot.png")}) done!`,
+        `![a.png](${url("a.png")})\n[b.png](${url("b.png")})Look: ![shot.png](${url("shot.png")}) done!`,
       ),
     );
 
@@ -1224,15 +1224,10 @@ describe("attaching images", () => {
     field.setSelectionRange(end, end);
     await user.upload(
       container.querySelector("input[type=file]") as HTMLInputElement,
-      image("c.png"),
+      new File(["a,b"], "c.csv", { type: "text/csv" }),
     );
-    await waitFor(() =>
-      expect(field.value.endsWith(`)![c.png](${url("c.png")}) done!`)).toBe(true),
-    );
-    expect(container.querySelector("input[type=file]")).toHaveAttribute(
-      "accept",
-      "image/png,image/jpeg,image/gif,image/webp",
-    );
+    await waitFor(() => expect(field.value.endsWith(`)[c.csv](${url("c.csv")}) done!`)).toBe(true));
+    expect(container.querySelector("input[type=file]")).not.toHaveAttribute("accept");
 
     const posted = field.value;
     await user.click(screen.getByRole("button", { name: "Comment" }));
@@ -1247,7 +1242,7 @@ describe("attaching images", () => {
     fakeApi(
       ticketRoutes({
         [`GET ${TICKET}`]: json(200, card("1", "new")),
-        [`POST ${ATTACH}`]: [held, held, apiError(400, "invalid", "Not an image."), stored],
+        [`POST ${ATTACH}`]: [held, held, apiError(400, "invalid", "Invalid name."), stored],
       }),
     );
     const user = userEvent.setup();
@@ -1263,7 +1258,7 @@ describe("attaching images", () => {
     field.setSelectionRange(field.value.length, field.value.length);
     await waitFor(() => expect(answers).toHaveLength(2));
     await act(async () => answers.forEach((answer) => answer()));
-    expect(field).toHaveValue(`![a.png](${url("a.png")})\n![b.png](${url("b.png")})Text`);
+    expect(field).toHaveValue(`![a.png](${url("a.png")})\n[b.png](${url("b.png")})Text`);
     expect(field.selectionStart).toBe(field.value.length);
 
     const before = field.value;
@@ -1275,7 +1270,7 @@ describe("attaching images", () => {
   });
 
   it.each(["en", "ja"] as const)(
-    "says why an image was not attached and leaves the text as it was (%s)",
+    "says why a file was not attached and leaves the text as it was (%s)",
     async (language) => {
       const words = dictionaries[language];
       const comment = {
@@ -1292,7 +1287,7 @@ describe("attaching images", () => {
           [`GET ${TICKET}`]: json(200, card("1", "new")),
           [`GET ${TICKET}/comments`]: json(200, { items: [comment], next_cursor: null }),
           [`POST ${ATTACH}`]: [
-            apiError(400, "invalid", "Not an image."),
+            apiError(400, "invalid", "Invalid name."),
             apiError(413, "too_large", "Too large."),
             apiError(500, "internal", "Disk full."),
           ],

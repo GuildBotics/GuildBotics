@@ -14,16 +14,16 @@ import (
 	"guildbotics/go/internal/branvil/store"
 )
 
-// Images attached to a repository's tickets. The bytes are files in
+// Files attached to a repository's tickets. The bytes are files in
 // `<data>/attachments/`, the records are in Attachments, and the bodies and
 // comments of the repository's tickets refer to them by id
 // (IxAttachmentRefs). An attachment belongs to the repository, not to a
 // ticket, so it can be uploaded before its ticket exists; one no ticket
 // refers to is deleted attachmentGrace after its upload. The tickets of
 // every repository of its workspace may refer to it: a ticket moved to
-// another repository keeps its images where they are.
+// another repository keeps its files where they are.
 
-// maxAttachmentBytes is the largest image a ticket may have attached.
+// maxAttachmentBytes is the largest file a ticket may have attached.
 const maxAttachmentBytes = 10 << 20
 
 // attachmentGrace is how long an attachment no ticket refers to is kept
@@ -38,7 +38,7 @@ type AttachmentView struct {
 	Name      string `json:"name"`
 	MediaType string `json:"media_type"`
 	Size      uint64 `json:"size"`
-	// URL is the same-origin path of the image, which a body refers to it by.
+	// URL is the same-origin path of the file, which a body refers to it by.
 	URL       string `json:"url"`
 	CreatedAt string `json:"created_at"`
 }
@@ -72,7 +72,7 @@ func neighbours(r *store.Reader, repo *Repo) ([]Repo, error) {
 	return all, err
 }
 
-// uploadAttachment keeps an image for the repository's tickets, by any
+// uploadAttachment keeps a file for the repository's tickets, by any
 // member who sees it.
 func (a *App) uploadAttachment(c *caller, repoPath string, name *string, data []byte) (*AttachmentView, error) {
 	repo, err := a.visible(c, repoPath)
@@ -80,15 +80,16 @@ func (a *App) uploadAttachment(c *caller, repoPath string, name *string, data []
 		return nil, err
 	}
 	if len(data) > maxAttachmentBytes {
-		return nil, errTooLarge("An image may be at most %d MiB.", maxAttachmentBytes>>20)
+		return nil, errTooLarge("A file may be at most %d MiB.", maxAttachmentBytes>>20)
 	}
 	mediaType := imageType(data)
-	if mediaType == "" {
-		return nil, errInvalid("An image must be a PNG, JPEG, GIF, or WebP image.")
-	}
 	n := "image"
+	if mediaType == "" {
+		mediaType = "application/octet-stream"
+		n = "file"
+	}
 	if name != nil && strings.TrimSpace(*name) != "" {
-		n = strings.TrimSpace(*name)
+		n = *name
 	}
 	if len(n) > maxAttachmentName || strings.ContainsFunc(n, unicode.IsControl) {
 		return nil, errInvalid("name must be at most %d bytes without control characters.", maxAttachmentName)
@@ -131,10 +132,10 @@ func writeSynced(path string, data []byte) error {
 
 // attachment is an attachment's bytes and media type, for any member who
 // sees its repository.
-func (a *App) attachment(c *caller, repoPath, id string) (string, []byte, error) {
+func (a *App) attachment(c *caller, repoPath, id string) (*Attachment, []byte, error) {
 	repo, err := a.visible(c, repoPath)
 	if err != nil {
-		return "", nil, err
+		return nil, nil, err
 	}
 	notFound := errNotFound("Attachment %s was not found in %s.", id, repo.Path)
 	at, err := read(a.Store, func(r *store.Reader) (*Attachment, error) {
@@ -146,16 +147,16 @@ func (a *App) attachment(c *caller, repoPath, id string) (string, []byte, error)
 		return &at, nil
 	})
 	if err != nil {
-		return "", nil, err
+		return nil, nil, err
 	}
 	data, err := os.ReadFile(a.attachmentFile(at.ID))
 	switch {
 	case errors.Is(err, os.ErrNotExist):
-		return "", nil, notFound
+		return nil, nil, notFound
 	case err != nil:
-		return "", nil, errInternal(err)
+		return nil, nil, errInternal(err)
 	}
-	return at.MediaType, data, nil
+	return at, data, nil
 }
 
 // ticketAttachments are the attachments of the repository the ticket's body

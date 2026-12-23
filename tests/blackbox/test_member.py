@@ -5,6 +5,8 @@ import shlex
 import subprocess
 from pathlib import Path
 
+import pytest
+
 from tests.blackbox.harness import PERSON, REPOSITORY, TRACKER
 
 
@@ -131,14 +133,23 @@ def test_member_markdown_output_and_usage_exit_code(stack):
     assert "--limit" in result.stderr
 
 
-def test_ticket_attachment_transfers_the_callers_file(stack, tmp_path):
-    image = b"\x89PNG\r\n\x1a\nraw\0\xff"
-    source = tmp_path / "画面 [1].png"
-    source.write_bytes(image)
+@pytest.mark.parametrize(
+    ("name", "content", "prefix"),
+    [
+        ("画面 [1].png", b"\x89PNG\r\n\x1a\nraw\0\xff", r"![画面 \[1\].png]"),
+        ("集計 1.ps1", b"Write-Output 'sample'\r\n", "[集計 1.ps1]"),
+    ],
+)
+def test_ticket_attachment_transfers_the_callers_file(
+    stack, tmp_path, name, content, prefix
+):
+    source = tmp_path / name
+    source.write_bytes(content)
     attachment = stack.member(
         "ticket", "attachment", "upload", "--repo", REPOSITORY, "--file", str(source)
     )
     assert attachment["name"] == source.name
+    assert attachment["markdown"] == f"{prefix}({attachment['url']})"
     created = stack.member(
         "ticket",
         "create",
@@ -163,4 +174,4 @@ def test_ticket_attachment_transfers_the_callers_file(stack, tmp_path):
     )
     (saved,) = downloaded["files"]
     assert Path(saved) == destination / source.name
-    assert Path(saved).read_bytes() == image
+    assert Path(saved).read_bytes() == content

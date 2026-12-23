@@ -216,10 +216,10 @@ export const tickets = {
       body: { target_id: targetId, reaction },
     }),
   pulls: (repo: string, key: string) => getAll<PullSummary>(`${ticketPath(repo, key)}/pulls`),
-  /** Uploads an image for a ticket's body or comments to show by its `url`. */
-  attach: (repo: string, image: Blob, name: string) =>
+  /** Uploads a file for a ticket body or comment. */
+  attach: (repo: string, file: Blob, name: string) =>
     request<Attachment>("POST", `/repos/${enc(repo)}/attachments`, {
-      body: image,
+      body: file,
       query: { name },
     }),
   assign: (repo: string, key: string, name: string) =>

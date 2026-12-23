@@ -128,22 +128,25 @@ func (s *session) repository(request protocol.MemberRequest, incoming io.Reader)
 			if incoming == nil {
 				return answer{}, capability.Refusal("cli.member.attachment_upload_read")
 			}
-			image, err := io.ReadAll(io.LimitReader(incoming, protocol.MaxMemberAttachment+1))
+			data, err := io.ReadAll(io.LimitReader(incoming, protocol.MaxMemberAttachment+1))
 			if err != nil {
 				return answer{}, capability.Refusal("cli.member.attachment_upload_read")
 			}
-			if len(image) > protocol.MaxMemberAttachment {
+			if len(data) > protocol.MaxMemberAttachment {
 				return answer{}, capability.Refusal("cli.member.attachment_upload_size")
 			}
 			var name *string
 			if value, ok := request.Data["attachment_name"].(string); ok {
 				name = &value
 			}
-			view, err := agent.UploadAttachment(s.ctx, p.Text("repo"), name, image)
+			view, err := agent.UploadAttachment(s.ctx, p.Text("repo"), name, data)
 			if err != nil {
 				return answer{}, err
 			}
-			markdown := "![" + strings.NewReplacer("\\", "\\\\", "[", "\\[", "]", "\\]").Replace(view.Name) + "](" + view.URL + ")"
+			markdown := "[" + strings.NewReplacer("\\", "\\\\", "[", "\\[", "]", "\\]").Replace(view.Name) + "](" + view.URL + ")"
+			if strings.HasPrefix(view.MediaType, "image/") {
+				markdown = "!" + markdown
+			}
 			result := answer{payload: struct {
 				*branvil.AttachmentView
 				Markdown string `json:"markdown"`

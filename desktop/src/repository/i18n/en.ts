@@ -303,9 +303,9 @@ export const en = {
   "comment.body": "Comment body",
   "comment.confirmDelete": "Delete this comment? This cannot be undone.",
 
-  "attach.invalid": "Only PNG, JPEG, GIF, and WebP images can be attached.",
-  "attach.tooLarge": "Images larger than 10 MiB cannot be attached.",
-  "attach.repoFixed": "Fixed once an image is attached",
+  "attach.invalid": "File names must be at most 255 bytes and contain no control characters.",
+  "attach.tooLarge": "Files larger than 10 MiB cannot be attached.",
+  "attach.repoFixed": "Fixed once a file is attached",
 
   "reaction.group": "Reactions",
   "reaction.add": "Add a reaction",

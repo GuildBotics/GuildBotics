@@ -1584,7 +1584,7 @@
         "spelling": "--file",
         "required": true,
         "path": "upload",
-        "help": "Local PNG, JPEG, GIF, or WebP image of at most 10 MiB. In a workflow, use a path in the isolated environment."
+        "help": "Local file of at most 10 MiB. In a workflow, use a path in the isolated environment."
       },
       {
         "spelling": "--format",
@@ -1593,12 +1593,12 @@
           "json",
           "markdown"
         ],
-        "help": "JSON includes the image URL and Markdown. Markdown prints only the snippet. Paste the snippet into the content of ticket create, ticket update, or ticket comment."
+        "help": "JSON includes the file URL and Markdown. Markdown prints only the snippet. Paste the snippet into the content of ticket create, ticket update, or ticket comment."
       }
     ],
     "read_only": false,
     "content_required": false,
-    "help": "Upload an image to the ticket repository and return Markdown for a ticket body or comment."
+    "help": "Upload a file to the ticket repository. Markdown embeds PNG, JPEG, GIF, and WebP images and links to other files for download."
   },
   "ticket reaction add": {
     "options": [

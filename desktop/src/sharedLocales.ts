@@ -9,9 +9,9 @@ const en = {
   "markdown.diagramFullSize": "Show full size",
   "markdown.diagramError": "Could not draw the diagram",
   "common.close": "Close",
-  "attach.choose": "Attach images",
+  "attach.choose": "Attach files",
   "attach.placeholder": "Uploading {{name}}…",
-  "attach.uploading": "Uploading images…",
+  "attach.uploading": "Uploading files…",
   "hub.running": "Running Hub",
   "hub.versionLabel": '{{sha}} ("{{subject}}")',
   "hub.preparingVersions":
@@ -66,9 +66,9 @@ const ja = {
   "markdown.diagramFullSize": "原寸で表示",
   "markdown.diagramError": "図を描画できませんでした",
   "common.close": "閉じる",
-  "attach.choose": "画像を添付",
+  "attach.choose": "ファイルを添付",
   "attach.placeholder": "{{name}} をアップロード中…",
-  "attach.uploading": "画像をアップロード中…",
+  "attach.uploading": "ファイルをアップロード中…",
   "hub.running": "稼働中の Hub",
   "hub.versionLabel": "{{sha}}（{{subject}}）",
   "hub.preparingVersions":

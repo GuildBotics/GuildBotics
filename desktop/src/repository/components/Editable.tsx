@@ -90,7 +90,7 @@ export function EditPencil({ label, onClick }: { label: string; onClick: () => v
   );
 }
 
-/** A body's Markdown field with Cancel and Save; `attachTo` (a repository) lets it attach images. */
+/** A body's Markdown field with Cancel and Save; `attachTo` (a repository) lets it attach files. */
 export function BodyEditor({
   value,
   onSave,

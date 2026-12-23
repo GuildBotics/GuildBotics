@@ -649,7 +649,7 @@ export function CommentView({
  * A Markdown textarea and its buttons; it clears itself when a submit
  * succeeds. `actions` are other buttons (resolve a thread) placed before the
  * submit, `trailing` ones (a review's verdicts) after it. `attachTo` (a
- * repository) lets it attach images.
+ * repository) lets it attach files.
  */
 export function ComposeForm({
   label,

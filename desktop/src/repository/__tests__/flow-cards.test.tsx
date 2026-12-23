@@ -642,7 +642,7 @@ describe("task flow cards", () => {
     await act(async () => answer());
     expect(body).toHaveValue(`See:![shot.png](${url})`);
     expect(repository).toBeDisabled();
-    expect(within(dialog).getByText("Fixed once an image is attached")).toBeInTheDocument();
+    expect(within(dialog).getByText("Fixed once a file is attached")).toBeInTheDocument();
     await user.click(within(dialog).getByRole("button", { name: "Create ticket" }));
     await waitFor(() =>
       expect(fake.calls("POST", "/api/v1/repos/acme/web/tickets")).toHaveLength(1),

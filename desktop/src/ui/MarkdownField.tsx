@@ -1,6 +1,6 @@
-// A Markdown textarea that attaches images when given an uploader: pasted,
+// A Markdown textarea that attaches files when given an uploader: pasted,
 // dropped on it, or chosen. Each goes in at the cursor as a placeholder line
-// while it uploads, so typing goes on, and becomes `![name](url)` once stored.
+// while it uploads, so typing goes on, and becomes an image or link once stored.
 
 import {
   Button,
@@ -11,7 +11,7 @@ import {
   Textarea,
   type TextareaProps,
 } from "@mantine/core";
-import { ImagePlus } from "lucide-react";
+import { Paperclip } from "lucide-react";
 import {
   useEffect,
   useLayoutEffect,
@@ -26,7 +26,7 @@ import { useTranslation } from "react-i18next";
 /** Numbers the placeholders, so two uploads of one name stay apart. */
 let uploads = 0;
 
-/** A file name as an image's alt text: without what would end the text or the line. */
+/** A file name as a Markdown label: without what would end the text or the line. */
 const altText = (name: string) => name.replace(/[[\]\\\r\n]/g, " ");
 
 export function MarkdownField({
@@ -39,7 +39,7 @@ export function MarkdownField({
 }: Omit<TextareaProps, "value" | "onChange"> & {
   value: string;
   onChange: (value: string) => void;
-  upload?: (file: File) => Promise<string>;
+  upload?: (file: File) => Promise<{ url: string; media_type: string }>;
   renderError?: (error: unknown) => ReactNode;
   /** Whether an upload is in flight; the form should not submit meanwhile. */
   onUploading?: (uploading: boolean) => void;
@@ -104,7 +104,11 @@ export function MarkdownField({
     for (const { file, placeholder } of queued) {
       void upload(file)
         .then(
-          (url) => settle(placeholder, `![${altText(file.name)}](${url})`),
+          ({ url, media_type }) =>
+            settle(
+              placeholder,
+              `${media_type.startsWith("image/") ? "!" : ""}[${altText(file.name)}](${url})`,
+            ),
           (err: unknown) => {
             settle(placeholder, "");
             setFailed(err);
@@ -147,7 +151,6 @@ export function MarkdownField({
       <Group gap="xs">
         <FileButton
           multiple
-          accept="image/png,image/jpeg,image/gif,image/webp"
           resetRef={resetChoice}
           onChange={(files) => {
             attach(files);
@@ -160,7 +163,7 @@ export function MarkdownField({
               size="compact-xs"
               variant="default"
               color="neutral"
-              leftSection={<ImagePlus size={14} />}
+              leftSection={<Paperclip size={14} />}
             >
               {t("attach.choose")}
             </Button>

@@ -1432,7 +1432,7 @@ describe("pull request review", () => {
     const field = await screen.findByRole("textbox", {
       name: "Write a comment or a review (Markdown)",
     });
-    expect(screen.queryByRole("button", { name: "Attach images" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Attach files" })).not.toBeInTheDocument();
     fireEvent.paste(field, {
       clipboardData: {
         files: [new File(["x"], "shot.png", { type: "image/png" })],
