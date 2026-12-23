@@ -119,7 +119,8 @@ function Get-Loop {
     $encoded = [regex]::Match($global:HFregistration.Action.Argument, '-EncodedCommand (\S+)$').Groups[1].Value
     [Text.Encoding]::Unicode.GetString([Convert]::FromBase64String($encoded))
 }
-function ssh-keygen.exe {
+function ssh-keygen.exe { throw 'Unexpected PATH lookup for ssh-keygen.exe' }
+function New-HFKey {
     New-Item -ItemType File -Path $args[-1] | Out-Null
     $global:LASTEXITCODE = 0
 }
@@ -150,7 +151,17 @@ public class Client {
     Copy-Item $env:HF_CLIENT $OutFile
 
 }
-function Get-Command { param($Name, $CommandType) [pscustomobject]@{Source=$env:HF_SSH} }
+function Get-Command {
+    param($Name, $CommandType)
+    $dir = Join-Path ([Environment]::SystemDirectory) 'OpenSSH'
+    if ($Name -eq (Join-Path $dir 'ssh-keygen.exe')) {
+        return [pscustomobject]@{Source='New-HFKey'}
+    }
+    # A bare lookup sees Git Bash first, then Windows OpenSSH.
+    if ($Name -eq 'ssh.exe') { [pscustomobject]@{Source=$git} }
+    elseif ($Name -ne (Join-Path $dir 'ssh.exe')) { throw $Name }
+    [pscustomobject]@{Source=$env:HF_SSH}
+}
 function Start-Sleep {
     param($Milliseconds)
     $base = [Math]::Min(60000.0, 1000 * [Math]::Pow(2, $global:HFiterations))
@@ -245,13 +256,6 @@ def test_join_and_refresh_with_two_ssh_clients(tmp_path):
         r"""
 $git = Join-Path $PSScriptRoot 'Git Bash\ssh.exe'
 New-Item -ItemType File -Path $git -Force | Out-Null
-function Get-Command {
-    param($Name, $CommandType)
-    # A bare lookup sees Git Bash first, then Windows OpenSSH.
-    if ($Name -eq 'ssh.exe') { [pscustomobject]@{Source=$git} }
-    elseif ($Name -ne (Join-Path ([Environment]::SystemDirectory) 'OpenSSH\ssh.exe')) { throw $Name }
-    [pscustomobject]@{Source=$env:HF_SSH}
-}
 & $env:HF_SCRIPT -Action join -Hub hub -Port 12345 | Out-Null
 $joined = Get-Loop
 # Keep the trigger and connection intact so only the broken path causes an update.
@@ -273,6 +277,22 @@ try { . ([scriptblock]::Create((Get-Loop))) } catch { if ($_.Exception.Message -
         len((tmp_path / "ssh.jsonl").read_text(encoding="utf-8-sig").splitlines())
         == ITERATIONS
     )
+
+
+def test_leave_without_windows_openssh_removes_local_installation(tmp_path):
+    result = run_powershell(
+        tmp_path,
+        r"""
+& $env:HF_SCRIPT -Action join -Hub hub -Port 12345 | Out-Null
+function Get-Command { throw 'OpenSSH unavailable' }
+& $env:HF_SCRIPT -Action leave
+@{registered=$global:HFexists} | ConvertTo-Json |
+    Set-Content -Encoding UTF8 (Join-Path $PSScriptRoot 'result.json')
+""",
+    )
+    assert not result["registered"]
+    assert not (tmp_path / PROFILE / ".hub-forward" / "identity").exists()
+    assert (tmp_path / "managed" / "left.txt").read_text().splitlines() == ["12345"]
 
 
 def test_refresh_only_replaces_an_existing_definition(tmp_path):
