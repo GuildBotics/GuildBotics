@@ -45,7 +45,11 @@ func TestAnArchiveHoldsOnlyPlainNamesOfFilesAndDirectories(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	for _, name := range []string{"", ".", "./a", "/a", "../a", "a/../b", `a\b`, "c:a"} {
+	invalid := []string{"", ".", "./a", "/a", "../a", "a/../b"}
+	if filepath.Separator == '\\' {
+		invalid = append(invalid, `a\b`, "c:a", "mutation26:28.log")
+	}
+	for _, name := range invalid {
 		if err := memberrun.Unpack(archive(t, file(name)), t.TempDir(), 1); err == nil {
 			t.Errorf("%q was unpacked", name)
 		}
