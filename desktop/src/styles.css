@@ -958,6 +958,9 @@ a.reference-badge:hover .mantine-Badge-label {
 }
 
 .release-others {
+  display: grid;
+  grid-template-columns: 104px minmax(0, 1fr) 36px max-content;
+  gap: var(--mantine-spacing-xs) 10px;
   margin: 0 12px 8px 44px;
   background: var(--color-bg-panel);
   border: 1px solid var(--color-border-subtle);
@@ -965,11 +968,14 @@ a.reference-badge:hover .mantine-Badge-label {
   border-radius: 6px;
 }
 
+.release-others > * {
+  grid-column: 1 / -1;
+}
+
 .release-other {
   display: grid;
-  grid-template-columns: 104px minmax(0, 1fr) 36px max-content;
+  grid-template-columns: subgrid;
   align-items: center;
-  gap: 10px;
   font-size: var(--mantine-font-size-sm);
 }
 
