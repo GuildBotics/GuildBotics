@@ -13,7 +13,7 @@ const pageOf = (items: unknown[]) => ({ items, next_cursor: null });
 
 async function fixture(
   page: Page,
-  { withFilters = false, dense = false, withContext = false, withLinks = false, fresh = 0 } = {},
+  { withFilters = false, dense = false, withContext = false, withLinks = false, fresh = 0, delayed = false } = {},
 ) {
   const origin = new URL(page.url()).origin;
   const ticket = {
@@ -137,6 +137,7 @@ async function fixture(
         },
       ]
     : ready;
+  if (delayed) second.blocked_by = [ready[2]];
   for (let i = 0; i < fresh; i++) {
     cards.push({
       ...ready[2],
@@ -295,6 +296,28 @@ async function screenshot(page: Page, name: string, width: number, ready?: () =>
     await page.emulateMedia({ colorScheme: "light" });
   }
 }
+
+test("drops above a dependency-shifted card at the end of Ready", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 1100 });
+  await fixture(page, { fresh: 1, delayed: true });
+  await page.goto(flowPage);
+  await page.getByRole("button", { name: "新規 1" }).click();
+  const row = page.getByRole("listitem").filter({ hasText: "検索結果を保存する" });
+  const column = page
+    .locator(".rel-column")
+    .filter({ has: page.getByRole("article", { name: /^acme\/demo#2 / }) });
+  await expect.poll(() => column.evaluate((el) =>
+    el.firstElementChild!.getBoundingClientRect().top - el.getBoundingClientRect().top,
+  )).toBeGreaterThan(80);
+  const placed = page.waitForRequest((req) => req.url().endsWith("/tickets/6/board"));
+  // The column accepts pointer events only once the drag has started.
+  const box = (await column.boundingBox())!;
+  await row.hover();
+  await page.mouse.down();
+  await page.mouse.move(box.x + 40, box.y + 20, { steps: 12 });
+  await page.mouse.up();
+  expect((await placed).postDataJSON()).toEqual({ lane: "ready" });
+});
 
 for (const width of [1440, 1024]) {
   test(`distinguishes text links from ticket references at ${width}px`, async ({ page }) => {

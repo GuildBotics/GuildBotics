@@ -43,8 +43,8 @@ interface Aim {
   side?: "before" | "after";
   /** What the drop does (a lane: the card moved to its end); null beside a card where it cannot go (only among tickets of its own lane). */
   drop: Edit | Place | { lane: Lane } | null;
-  /** Beside a card where it cannot go: the lanes of the tickets around that gap, the only ones that can go there. */
-  refused?: Lane[];
+  /** What can be placed here, or where a panel row can go. */
+  refused?: string;
 }
 
 /** What the figure is drawn with and reports back. */
@@ -84,6 +84,18 @@ interface Props {
 }
 
 const edgeKey = (e: GraphEdge) => `${e.from}>${e.to}`;
+
+// Dependencies can push a card far down its column. Only the normal row
+// spacing beside a card is a gap. Leave other space to the enclosing frame or canvas.
+function gapAnchor(column: Element, { clientX, clientY }: DragEvent) {
+  const spacing = parseFloat(getComputedStyle(column).rowGap);
+  return [...column.children].find((child) => {
+    const box = child.getBoundingClientRect();
+    if (clientX < box.left || clientX > box.right) return false;
+    const distance = Math.max(box.top - clientY, clientY - box.bottom);
+    return distance >= 0 && distance <= spacing;
+  });
+}
 
 export function Figure({
   graph,
@@ -318,13 +330,10 @@ export function Figure({
         : null;
     const refOf = (n: Element | null) => n?.getAttribute("data-ticket") ?? "";
     const target = e.target instanceof Element ? e.target : null;
-    // In the space between cards use the upper edge of the next card.
-    const gap =
-      !from && target?.matches(".rel-column")
-        ? [...target.children].find((n) => n.getBoundingClientRect().top > e.clientY)
-        : null;
-    const el = gap || target?.closest("[data-ticket]");
-    if (el && (!from || (el !== from && el.parentElement === from.parentElement))) {
+    const column = !from && target?.matches(".rel-column") ? target : null;
+    const gap = column && gapAnchor(column, e);
+    const el = gap ?? target?.closest("[data-ticket]");
+    if (el && (from ? el !== from && el.parentElement === from.parentElement : !column || gap)) {
       const box = el.getBoundingClientRect();
       const band =
         (el.querySelector(":scope > .rel-card") ?? el).getBoundingClientRect().height / 4;
@@ -346,7 +355,16 @@ export function Figure({
           return { ref: refOf(el), side, drop: from ? at : insertReady(dragged, parent, at) };
         }
         const lanes = [above, below].flatMap((n) => byRef.get(refOf(n))?.lane ?? []);
-        return { ref: refOf(el), side, drop: null, refused: [...new Set(lanes)] };
+        return {
+          ref: refOf(el),
+          side,
+          drop: null,
+          refused: from
+            ? t("relations.lanesOnly", {
+                lanes: [...new Set(lanes)].map((lane) => t(`lane.${lane}`)).join(t("relations.or")),
+              })
+            : t("relations.readyGap"),
+        };
       }
     }
     const ref = el
@@ -387,7 +405,7 @@ export function Figure({
     const aim = aimFor(dragging, e);
     if (aim?.drop) e.preventDefault();
     setTarget((prev) =>
-      prev?.ref === aim?.ref && prev?.side === aim?.side && !prev?.refused === !aim?.refused
+      prev?.ref === aim?.ref && prev?.side === aim?.side && prev?.refused === aim?.refused
         ? prev
         : aim,
     );
@@ -453,9 +471,7 @@ export function Figure({
         </div>
         {target?.ref === ref && target.refused && (
           <span className={`rel-refused ${target.side}`} role="status">
-            {t("relations.lanesOnly", {
-              lanes: target.refused.map((lane) => t(`lane.${lane}`)).join(t("relations.or")),
-            })}
+            {target.refused}
           </span>
         )}
         {inner && level(inner)}
@@ -493,7 +509,15 @@ export function Figure({
             className={`relations-canvas${target?.ref === BACKGROUND ? " drop-target" : ""}`}
           >
             {graph.level.length === 0 ? (
-              <p className="relations-empty">{t("relations.empty")}</p>
+              <p className="relations-empty">
+                {t(
+                  graph.fresh.length === 0
+                    ? "relations.empty"
+                    : freshPanel
+                      ? "relations.freshShown"
+                      : "relations.openFresh",
+                )}
+              </p>
             ) : (
               level(graph.level)
             )}

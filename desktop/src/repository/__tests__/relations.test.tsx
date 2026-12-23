@@ -1545,6 +1545,73 @@ describe("relations: order and new tickets", () => {
     );
   });
 
+  it("keeps distant column space as background and accepts only nearby gaps", async () => {
+    const user = userEvent.setup();
+    const path = "/api/v1/repos/acme/demo/tickets/6/board";
+    const fake = fakeApi(withRepo({ ["PUT " + path]: json(200, {}) }));
+    await others(user);
+    const column = anchor("7").parentElement!;
+    column.style.rowGap = "16px";
+    anchor("7").getBoundingClientRect = () => new DOMRect(0, 420, 260, 100);
+    fireEvent.dragStart(freshRow("6"), { dataTransfer: dataTransfer() });
+    dragAt("dragover", column, 410);
+    expect(anchor("7")).toHaveClass("insert-before");
+    dragAt("dragover", column, 530);
+    expect(anchor("7")).toHaveClass("insert-after");
+    dragAt("dragover", column, 50);
+    expect(column.closest(".relations-canvas")).toHaveClass("drop-target");
+    dragAt("drop", column, 50);
+    await waitFor(() => expect(fake.calls("PUT", path)[0]?.body).toEqual({ lane: "ready" }));
+  });
+
+  it.each([50, 528])("uses the enclosing parent outside a nested gap at %i", async (y) => {
+    const user = userEvent.setup();
+    const path = "/api/v1/repos/acme/demo/tickets/6";
+    const fake = fakeApi(
+      withRepo({
+        ["PATCH " + path]: json(200, {}),
+        ["PUT " + path + "/board"]: json(200, {}),
+        "PUT /api/v1/repos/acme/demo/tickets/1/board": json(200, {}),
+      }),
+    );
+    await others(user);
+    await openParent(user);
+    const column = anchor("2").parentElement!;
+    column.style.rowGap = "16px";
+    anchor("2").getBoundingClientRect = () => new DOMRect(0, 420, 260, 100);
+    anchor("3").getBoundingClientRect = () => new DOMRect(0, 536, 260, 100);
+    fireEvent.dragStart(freshRow("6"), { dataTransfer: dataTransfer() });
+    dragAt("drop", column, y);
+    await waitFor(() =>
+      expect(fake.calls("PUT", path + "/board")[0]?.body).toEqual(
+        y === 50 ? { lane: "ready" } : { lane: "ready", before: "acme/demo#3" },
+      ),
+    );
+    expect(fake.calls("PATCH", path)[0]?.body).toEqual({ parent: url("1") });
+  });
+
+  it("still names the allowed lanes when reordering a figure card", async () => {
+    fakeApi(withRepo());
+    await shown();
+    layOut("4");
+    fireEvent.dragStart(draggable("7"), { dataTransfer: dataTransfer() });
+    dragAt("dragover", article("4"), 90);
+    expect(within(anchor("4")).getByRole("status")).toHaveTextContent(
+      "Only New or Done tickets can go here",
+    );
+  });
+
+  it("points to the panel when only unrelated new tickets match", async () => {
+    const user = userEvent.setup();
+    fakeApi(routes({ open: [card("6", "new")] }));
+    renderApp("/workspaces/acme/task-flow");
+    await screen.findByRole("button", { name: "New 1", expanded: false });
+    expect(screen.getByText("Open New at the top right to see new tickets.")).toBeVisible();
+    await toggleFresh(user);
+    expect(freshRow("6")).toBeVisible();
+    expect(screen.getByText("New tickets are listed in the panel on the right.")).toBeVisible();
+  });
+
   it("refuses a gap among another lane's tickets, says which lanes go there, and keeps saying it after the drag", async () => {
     const user = userEvent.setup();
     const fake = fakeApi(withRepo());
@@ -1555,13 +1622,9 @@ describe("relations: order and new tickets", () => {
     const over = dragAt("dragover", article("4"), 90);
     expect(over).toBe(true); // not prevented: no drop here
     expect(anchor("4")).toHaveClass("insert-after", "refused");
-    expect(within(anchor("4")).getByRole("status")).toHaveTextContent(
-      "Only New or Done tickets can go here",
-    );
+    expect(within(anchor("4")).getByRole("status")).toHaveTextContent("Drop next to a Ready card");
     fireEvent.dragEnd(ready);
-    expect(within(anchor("4")).getByRole("status")).toHaveTextContent(
-      "Only New or Done tickets can go here",
-    );
+    expect(within(anchor("4")).getByRole("status")).toHaveTextContent("Drop next to a Ready card");
     expect(fake.requests.some((r) => r.method === "PUT")).toBe(false);
   });
 
