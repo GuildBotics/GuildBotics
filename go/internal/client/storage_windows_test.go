@@ -26,7 +26,7 @@ func (o *offlineWindows) RoundTrip(*http.Request) (*http.Response, error) {
 }
 
 func TestWindowsRunnerStorage(t *testing.T) {
-	for _, mode := range []string{"default", "other disk", "writable", "replaceable", "junction", "runtime", "ordinary"} {
+	for _, mode := range []string{"default", "other disk", "modify parent", "delete child at root", "writable", "replaceable", "junction", "runtime", "ordinary"} {
 		t.Run(mode, func(t *testing.T) {
 			root := filepath.Join(t.TempDir(), "WindowsCI")
 			config := filepath.Join(root, "runner")
@@ -51,7 +51,22 @@ func TestWindowsRunnerStorage(t *testing.T) {
 				windowsIdentity, directorySecurity, importImage = oldIdentity, oldSecurity, oldImport
 			})
 			windowsIdentity = func() (string, bool, bool, error) { return root, mode != "ordinary", true, nil }
-			bad := map[string]string{"writable": data, "replaceable": filepath.Dir(data), "junction": filepath.Dir(data), "runtime": filepath.Join(data, "runtime")}[mode]
+			volumeRoot := filepath.VolumeName(data) + `\`
+			bad := map[string]string{
+				"modify parent":        filepath.Dir(data),
+				"delete child at root": volumeRoot,
+				"writable":             data,
+				"replaceable":          filepath.Dir(data),
+				"junction":             filepath.Dir(data),
+				"runtime":              filepath.Join(data, "runtime"),
+			}[mode]
+			var modifyPath string
+			if mode == "other disk" || mode == "delete child at root" {
+				modifyPath = volumeRoot
+			}
+			if mode == "modify parent" {
+				modifyPath = bad
+			}
 			directoryAttributes = func(name *uint16) (uint32, error) {
 				if mode == "junction" && windows.UTF16PtrToString(name) == bad {
 					return windows.FILE_ATTRIBUTE_DIRECTORY | windows.FILE_ATTRIBUTE_REPARSE_POINT, nil
@@ -63,7 +78,13 @@ func TestWindowsRunnerStorage(t *testing.T) {
 					t.Fatal("ordinary runner checked administrator ACLs")
 				}
 				acl := "O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)"
-				if path == bad {
+				if path == modifyPath {
+					// Modify for Authenticated Users, plus inherit-only grants for descendants.
+					acl = "O:BAD:(A;;FA;;;BA)(A;OICIIO;GA;;;BA)(A;;FA;;;SY)(A;OICIIO;GA;;;SY)(A;;0x1301bf;;;AU)(A;OICIIO;SDGXGWGR;;;AU)(A;;0x1200a9;;;BU)(A;OICIIO;GXGR;;;BU)"
+					if mode == "delete child at root" {
+						acl += "(A;;0x40;;;AU)"
+					}
+				} else if path == bad {
 					if mode == "junction" {
 						t.Fatal("followed junction to read ACL")
 					}

@@ -43,7 +43,11 @@ func secureWindowsStorage(data, language string) error {
 	}
 	for i := len(ancestors) - 1; i >= 0; i-- {
 		dir := ancestors[i]
-		if err := checkDirectory(dir, true); err != nil {
+		mask := parentMask
+		if filepath.Dir(dir) == dir {
+			mask = volumeMask
+		}
+		if err := checkDirectory(dir, mask); err != nil {
 			return storageProblem(language, dir, err)
 		}
 	}
@@ -68,9 +72,18 @@ var (
 	}
 )
 
-func checkAdminDirectory(path string) error { return checkDirectory(path, false) }
+// A volume root cannot be renamed or removed. Modify on the volume
+// itself does not grant deletion of its protected children. A zero mask
+// selects the stricter administrator-only policy for managed directories.
+const (
+	fileDeleteChild                     = 0x40 // FILE_DELETE_CHILD
+	volumeMask      windows.ACCESS_MASK = windows.WRITE_DAC | windows.WRITE_OWNER | fileDeleteChild | windows.GENERIC_WRITE | windows.GENERIC_ALL
+	parentMask                          = volumeMask | windows.DELETE | windows.FILE_WRITE_ATTRIBUTES
+)
 
-func checkDirectory(path string, ancestor bool) error {
+func checkAdminDirectory(path string) error { return checkDirectory(path, 0) }
+
+func checkDirectory(path string, mask windows.ACCESS_MASK) error {
 	name, err := windows.UTF16PtrFromString(path)
 	if err != nil {
 		return err
@@ -86,7 +99,7 @@ func checkDirectory(path string, ancestor bool) error {
 	if err != nil {
 		return err
 	}
-	if !safeACL(sd, ancestor) {
+	if !safeACL(sd, mask) {
 		return &os.PathError{Op: "ACL", Path: path, Err: windows.ERROR_ACCESS_DENIED}
 	}
 	return nil
@@ -94,7 +107,8 @@ func checkDirectory(path string, ancestor bool) error {
 
 // A user who owns the directory could restore write access even without
 // an explicit grant in its current DACL.
-func safeACL(sd *windows.SECURITY_DESCRIPTOR, ancestor bool) bool {
+func safeACL(sd *windows.SECURITY_DESCRIPTOR, mask windows.ACCESS_MASK) bool {
+	ancestor := mask != 0
 	trusted := func(sid *windows.SID) bool {
 		return sid != nil && (sid.IsWellKnown(windows.WinBuiltinAdministratorsSid) || sid.IsWellKnown(windows.WinLocalSystemSid) ||
 			// Windows Modules Installer owns Program Files.
@@ -108,7 +122,7 @@ func safeACL(sd *windows.SECURITY_DESCRIPTOR, ancestor bool) bool {
 	if err != nil || acl == nil {
 		return false
 	}
-	const fileDeleteChild = 0x40 // FILE_DELETE_CHILD
+
 	const propagate = windows.OBJECT_INHERIT_ACE | windows.CONTAINER_INHERIT_ACE
 	inherited := false
 	for i := uint32(0); i < uint32(acl.AceCount); i++ {
@@ -120,7 +134,7 @@ func safeACL(sd *windows.SECURITY_DESCRIPTOR, ancestor bool) bool {
 		// An ancestor may allow reads and sibling creation, but no
 		// replacement of this component or deletion of its children.
 		if ancestor && (ace.Header.AceFlags&windows.INHERIT_ONLY_ACE != 0 ||
-			ace.Mask&(windows.DELETE|windows.WRITE_DAC|windows.WRITE_OWNER|fileDeleteChild|windows.FILE_WRITE_ATTRIBUTES|windows.GENERIC_WRITE|windows.GENERIC_ALL) == 0) {
+			ace.Mask&mask == 0) {
 			continue
 		}
 		if !trusted(sid) {
