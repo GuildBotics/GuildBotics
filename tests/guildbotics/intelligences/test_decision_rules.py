@@ -42,35 +42,26 @@ def answers(**overrides):
         ),
         ({"context_sufficient": "false"}, "strict", "agent"),
         ({"pending_request": "unknown"}, "strict", "agent"),
-        ({"role_contribution": "true"}, "strict", "agent"),
+        ({"useful_contribution": "true"}, "strict", "agent"),
         (
-            {"reaction": "support", "role_contribution": "true", "social_fit": "false"},
+            {
+                "reaction": "support",
+                "useful_contribution": "true",
+                "social_fit": "false",
+            },
             "social",
             "reaction-only",
         ),
-        ({"handoff_done": "true", "other_role_needed": "true"}, "strict", "no-op"),
-        ({"handoff_done": "false", "other_role_needed": "true"}, "strict", "agent"),
         (
             {
-                "handoff_done": "true",
-                "handoff_reopen": "true",
-                "other_role_needed": "true",
-            },
-            "strict",
-            "agent",
-        ),
-        (
-            {
-                "handoff_done": "unknown",
-                "handoff_reopen": "unknown",
                 "social_fit": "unknown",
             },
             "strict",
             "no-op",
         ),
         ({"reaction": "unknown"}, "strict", "agent"),
-        ({"ack_only": "true", "role_contribution": "unknown"}, "strict", "no-op"),
-        ({"role_contribution": "unknown"}, "strict", "agent"),
+        ({"ack_only": "true", "useful_contribution": "unknown"}, "strict", "no-op"),
+        ({"useful_contribution": "unknown"}, "strict", "agent"),
         ({"work_repo_decision": "unknown"}, "strict", "agent"),
         ({"work_files": "true", "work_repo_decision": "unknown"}, "strict", "agent"),
     ],
@@ -102,25 +93,15 @@ def test_adoption(changes, participation, route):
         ({"work_files": "unknown", "work_repo_research": "true"}, "work"),
         (
             {
-                "context_sufficient": "unknown",
-                "work_files": "unknown",
-                "other_role_needed": "true",
-            },
-            "handoff",
-        ),
-        (
-            {
                 "pending_request": "unknown",
-                "other_role_needed": "unknown",
-                "role_contribution": "true",
+                "useful_contribution": "true",
             },
             "reply",
         ),
         ({"context_sufficient": "unknown", "pending_request": "unknown"}, "context"),
         ({"pending_request": "unknown", "reaction": "ack"}, "request.unknown"),
         ({"work_files": "unknown"}, "work.unknown"),
-        ({"other_role_needed": "true", "handoff_done": "unknown"}, "handoff.unknown"),
-        ({"role_contribution": "unknown"}, "reply.unknown"),
+        ({"useful_contribution": "unknown"}, "reply.unknown"),
     ],
 )
 def test_definite_obligations_precede_uncertainty(changes, reason):
@@ -144,9 +125,7 @@ def test_invalid_evaluation_precedes_a_definite_request(failure):
 def test_unrelated_unknowns_do_not_prevent_safe_reaction():
     result = select(
         answers(
-            handoff_done="unknown",
-            handoff_reopen="unknown",
-            role_contribution="unknown",
+            useful_contribution="unknown",
             ack_only="true",
             repeated_supplement="unknown",
             social_fit="unknown",

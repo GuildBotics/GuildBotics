@@ -10,8 +10,8 @@ from guildbotics.intelligences.decisions.models import (
 )
 from guildbotics.runtime.port import SEMANTIC_REACTIONS, SemanticReaction
 
-QUESTION_VERSION = "chat-6"
-RULE_VERSION = "chat-5"
+QUESTION_VERSION = "chat-7"
+RULE_VERSION = "chat-6"
 ADOPTION_VERSION = "jev-noul-0.4-0.6-choice-top-3/structured-1"
 
 _GUIDANCE = (
@@ -29,13 +29,10 @@ _NOULS = {
         "work counts as pending. Only a subsequent answer by this member in the thread, "
         "cancellation or explicit resolution of that specific request clears it."
     ),
-    "role_contribution": "Can this member add useful information not already present, grounded in its standing roles? Do not count unsupported remarks outside its roles. If missing research or memory prevents judging whether a useful contribution exists, answer unknown rather than false.",
+    "useful_contribution": "Can this member add useful information not already present in the conversation? If missing research or memory prevents judging whether a useful contribution exists, answer unknown rather than false.",
     "ack_only": "Would agreement, thanks or acknowledgment suffice as this member's response to the unprocessed conversation, without a substantive answer or work?",
     "repeated_supplement": "Based on this member's recent participation, would this be another repetition of merely supplementing other members' remarks?",
-    "social_fit": "Is a substantive contribution from this member's character or standing role naturally expected in this context? Mere peripheral relevance does not suffice.",
-    "other_role_needed": "Across the entire unprocessed batch, is there any missing perspective that requires another role? Evaluate independently from the other handoff questions.",
-    "handoff_done": "Across the entire unprocessed batch and history, have ALL topics requiring another role already been handed to the appropriate role? A handoff for another topic, even to the same role, does not count.",
-    "handoff_reopen": "Across the entire unprocessed batch and history, is there a concrete new circumstance warranting another call for ANY previously handed-off topic? Evaluate independently of other answers.",
+    "social_fit": "Does the flow of the conversation naturally invite a substantive response from this member? Mere peripheral relevance does not suffice.",
     "work_files": "Does the remaining response require creating or changing local code, documents or configuration, or producing an artifact involving a commit or publication?",
     "work_repo_research": "Does the remaining response require investigation across a repository?",
     "work_repo_decision": "Does the remaining response require filing an issue or deciding a design/implementation policy that requires reading repository guidelines? Technical terminology alone is not sufficient.",
@@ -101,12 +98,8 @@ def select(
             ),
         )
 
-    handoff = conjunction(
-        truth["other_role_needed"],
-        disjunction(negate(truth["handoff_done"]), truth["handoff_reopen"]),
-    )
     reply = conjunction(
-        truth["role_contribution"],
+        truth["useful_contribution"],
         negate(truth["ack_only"]),
         negate(truth["repeated_supplement"]),
         truth["social_fit"] if participation == "social" else "true",
@@ -114,7 +107,6 @@ def select(
     reasons = (
         ("request", truth["pending_request"]),
         ("work", work),
-        ("handoff", handoff),
         ("reply", reply),
     )
     # A definite obligation explains the start even when another answer is unknown.

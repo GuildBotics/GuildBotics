@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -373,14 +372,13 @@ func TestEqualTimeThreadsGoInIDOrderAndHandledInputNeverReachesTheProvider(t *te
 }
 
 // A follow-up answers under the thread's participation, and its turn
-// carries the labels, the teammates it may hand off to, the thread's
+// carries participant labels, the thread's
 // recorded context and effort, and the message to react to: the latest
 // one not the member's own.
-func TestAFollowupCarriesItsLabelsHandoffCandidatesAndReactionTarget(t *testing.T) {
+func TestAFollowupCarriesItsLabelsAndReactionTarget(t *testing.T) {
 	people := []Person{
-		{ID: "aiko", Name: "Aiko", Account: "local-aiko", Roles: map[string]any{"architect": map[string]any{}}},
-		{ID: "yuki", Name: "Yuki", Account: "local-yuki", Roles: map[string]any{"design": map[string]any{"summary": "Design", "description": "UX"}}},
-		{ID: "roleless", Name: "Roleless", Account: "other", Roles: map[string]any{}},
+		{ID: "aiko", Account: "local-aiko"},
+		{ID: "yuki", Account: "local-yuki"},
 	}
 	for _, policy := range []string{"strict", "social", "muted"} {
 		for _, other := range []bool{false, true} {
@@ -422,14 +420,11 @@ func TestAFollowupCarriesItsLabelsHandoffCandidatesAndReactionTarget(t *testing.
 				labels := turn["participant_labels"].(map[string]any)
 				context := turn["thread_context"].([]any)
 				input := turn["unprocessed_messages"].([]any)
-				candidates := []any{map[string]any{"person_id": "yuki", "name": "Yuki", "mention": "@yuki",
-					"roles": map[string]any{"design": map[string]any{"summary": "Design", "description": "UX"}}}}
 				previous := turn["previous_thread_context"].(map[string]any)
 				if payloadText(t, batch, "message_id") != "M2" || payloadText(t, batch, "effort") != "high" ||
 					!strings.HasSuffix(payloadText(t, batch, "context_cursor"), "M3") ||
 					labels["local-aiko"] != "aiko" || labels["local-yuki"] != "yuki" ||
-					!reflect.DeepEqual(turn["handoff_candidates"], candidates) ||
-					!reflect.DeepEqual(previous["handoffs"], []any{map[string]any{"person_id": "yuki", "text": "prior request"}}) ||
+					turn["handoff_candidates"] != nil || previous["handoffs"] != nil ||
 					previous["thread_topic"] != "release" || previous["latest_focus"] != "review" ||
 					context[0].(map[string]any)["content"] != "@aiko prior" || input[1].(map[string]any)["content"] != "already finished" {
 					t.Fatalf("turn %v %s", turn, batch.Invocation.Payload)
@@ -468,16 +463,13 @@ func TestEachMemberDispatchesTheSameEventAndAThreadStaysOneWork(t *testing.T) {
 	}
 }
 
-// A completed reply records a handoff to each teammate it mentions, and
-// to no one outside the team, under the thread's topic and focus; the
-// member joins the thread, its effort stays, and the reply is cached.
-func TestACompletedReplyRecordsOnlyTeamHandoffsAndKeepsTheThreadState(t *testing.T) {
+func TestACompletedReplyKeepsTheThreadState(t *testing.T) {
 	r := newRoom(t)
 	r.say(line("M1", "M1", "@local-aiko work", 1))
 	r.receive("aiko", "strict", "M1", "M1")
 	d, _ := r.member("aiko",
-		Person{ID: "aiko", Name: "Aiko", Account: "local-aiko"},
-		Person{ID: "yuki", Name: "Yuki", Account: "local-yuki", Roles: map[string]any{"design": map[string]any{}}})
+		Person{ID: "aiko", Account: "local-aiko"},
+		Person{ID: "yuki", Account: "local-yuki"})
 	batch := next(t, d, dispatchNow, "C1:M1")
 	if err := r.store.saveThread("local", "aiko", "C1", "M1", nil, func(state map[string]any) {
 		state["thread_topic"], state["latest_focus"], state["effort"] = "release", "review", "high"
@@ -491,9 +483,7 @@ func TestACompletedReplyRecordsOnlyTeamHandoffsAndKeepsTheThreadState(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	handoffs := []any{map[string]any{"person_id": "yuki", "roles": []any{"design"}, "message_id": "response",
-		"text": "@local-yuki design review @outsider", "thread_topic": "release", "latest_focus": "review"}}
-	if !reflect.DeepEqual(state["handoffs"], handoffs) || state["effort"] != "high" ||
+	if state["handoffs"] != nil || state["effort"] != "high" ||
 		!slices.Contains(state["participants"].([]any), any("aiko")) || recordText(cached[len(cached)-1], "message_id") != "response" {
 		t.Fatalf("thread %v %v", state, cached)
 	}

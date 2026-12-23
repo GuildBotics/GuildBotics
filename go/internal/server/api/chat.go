@@ -102,7 +102,7 @@ func chatSubscribers(workspace, identities string) (string, []string, error) {
 		if !person.IsActive {
 			continue
 		}
-		metadata, err := config.GuestMember(config.CommandRoots{Config: root}, identities, person.PersonID)
+		metadata, err := team.MemberSettings(root, identities, person.PersonID)
 		if err != nil {
 			return "", nil, err
 		}
@@ -118,7 +118,6 @@ type serviceChat struct {
 	boundary     *execution.Boundary
 	setting      commands.Setting
 	keychain     config.Keychain
-	templates    string
 	heartbeat    *member.ReceiverHeartbeat
 	reception    sync.Map
 	connections  chat.Connections
@@ -130,7 +129,7 @@ func (a *API) serviceChat(setting commands.Setting) *serviceChat {
 	if a.commands == nil {
 		return nil
 	}
-	return &serviceChat{identities: &a.chatIdentities, boundary: a.commands.Boundary, attemptLimit: a.chatAttemptLimit, setting: setting, keychain: a.keychain, transport: a.chatTransport, templates: filepath.Join(a.commands.Package, "templates"), heartbeat: member.NewReceiverHeartbeat(setting.Workspace)}
+	return &serviceChat{identities: &a.chatIdentities, boundary: a.commands.Boundary, attemptLimit: a.chatAttemptLimit, setting: setting, keychain: a.keychain, transport: a.chatTransport, heartbeat: member.NewReceiverHeartbeat(setting.Workspace)}
 }
 
 func (s *serviceChat) member(person string) (string, map[string]any, *integrations.Factory, error) {
@@ -144,7 +143,11 @@ func (s *serviceChat) member(person string) (string, map[string]any, *integratio
 	if provider != "local" && provider != "slack" {
 		return "", nil, nil, nil
 	}
-	metadata, err := config.GuestMember(config.CommandRoots{Config: root, Templates: s.templates}, s.setting.IdentityRoot, person)
+	team, err := config.LoadTeam(root, s.setting.IdentityRoot)
+	if err != nil {
+		return "", nil, nil, err
+	}
+	metadata, err := team.MemberSettings(root, s.setting.IdentityRoot, person)
 	if err != nil || metadata["is_active"] != true || !chat.HasSubscriptions(metadata) {
 		return "", nil, nil, err
 	}
@@ -299,14 +302,13 @@ func (s *serviceChat) roster(ctx context.Context, factory *integrations.Factory)
 		if !person.IsActive && person.PersonType == "agent" {
 			continue
 		}
-		metadata, err := config.GuestMember(config.CommandRoots{Config: root, Templates: s.templates}, s.setting.IdentityRoot, person.PersonID)
+		metadata, err := team.MemberSettings(root, s.setting.IdentityRoot, person.PersonID)
 		if err != nil {
 			return nil, "", err
 		}
-		roles, _ := metadata["roles"].(map[string]any)
 		account := factory.ChatAccount(ctx, metadata, chat.HasSubscriptions(metadata))
 		if account != "" {
-			people = append(people, chat.Person{ID: person.PersonID, Name: person.Name, Account: account, Roles: roles})
+			people = append(people, chat.Person{ID: person.PersonID, Account: account})
 		}
 	}
 	return people, team.Language, nil

@@ -9,7 +9,6 @@ Read all unprocessed messages in order and decide one response to the current re
 
 Read the chat thread and act as the assigned GuildBotics member by choosing forwarding, a reply, reaction-only action, no-op, question, or blocked result.
 The workflow's one-shot preflight may have deferred uncertain or failed judgments to you. It does not establish that a substantive reply is required; make the final decision from the full conversation and current requests.
-The member's standing roles are defined by the `roles` field in the member context.
 
 <target>
 - GuildBotics execution mode: guildbotics_execution_mode=workflow
@@ -36,10 +35,6 @@ The member's standing roles are defined by the `roles` field in the member conte
 <participant_labels>
 {participant_labels}
 </participant_labels>
-
-<handoff_candidates>
-{handoff_candidates}
-</handoff_candidates>
 
 <previous_thread_context>
 {previous_thread_context}
@@ -81,9 +76,9 @@ A publication command rejects unchecked input, newly arrived messages, or unavai
 4. Read all unprocessed messages, inspect result, previous thread context, and retrieved memory, then choose exactly one outcome: forward / reply / reaction-only / no-op / asking / blocked.
 - For an answer or instruction to unfinished work, including in a stop notification thread or a thread where the work replied, run `chat updates` then `guildbotics member task forward --person {person_id} --kind ticket --url <URL>` before completing the chat run. Use pull_request for author work or pull_request_review for your review. Clarify ambiguous targets in the thread. On success, leave the reply to the work and finish with `chat complete` (done), skipping writes and `chat noop`. Explain a refusal in the thread.
 5. Interpret the chat participation policy as follows: `strict` means participate only when mentioned, when you started the thread, or when you were previously mentioned in it; `social` means unmentioned ambient participation is allowed for casual channels, but keep it brief, low-frequency, and non-dominating; `muted` means the workflow should only reach you on direct mentions, so treat the event as explicitly requested context.
-6. Reply only when the standing roles in member context `roles` can add new value. Strongly prefer reaction-only or no-op when the same perspective is already present, a simple acknowledgement is enough, your roles are not the right lens and confidence is low, or you would only be adding routine commentary to another member's response.
-7. Under `social`, be even more conservative with text replies: prefer no-op or one lightweight reaction unless the message naturally invites your character or role, and keep any reply short.
-8. When another role's perspective is needed, find a member in `handoff_candidates` with that role, then briefly state the missing perspective and mention them using their `mention` value (for example, `@person_id`). Consider `previous_thread_context.handoffs`; unless there is a strong reason, do not repeatedly summon the same member or role in the same thread.
+6. Address questions and requests directed to you. Otherwise, reply only if you can add useful information missing from the conversation. Prefer a reaction or no action for simple agreement, thanks, acknowledgment, or a minor supplement to another member's response.
+7. Under `social`, volunteer a brief reply only when the flow of the conversation naturally invites one.
+8. When asked to contact another member or when only they can answer a question, use their service-specific `mention` from the member context `roster` and briefly state the request.
 9. If a text reply is appropriate, run `guildbotics member chat reply --person {person_id} --channel-id {channel_id} --thread-id {thread_id} --content-file <file>` and pass the entire body through the temporary-file contract from the member capabilities. When asked for images, open each one and check that no secrets are visible, then attach them to the reply with one `--file <path>` per image.
 10. Use `guildbotics member chat post` only when a normal channel post is actually required. Normal incoming thread responses should be replies.
 11. If reaction-only is appropriate, run `guildbotics member chat reaction add --person {person_id} --channel-id {channel_id} --message-id {message_id} --reaction ack|agree|celebrate|support`.

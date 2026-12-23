@@ -33,7 +33,6 @@ async def judge_chat(context: Any, turn: Any) -> bool:
             for key in (
                 "unprocessed_messages",
                 "participant_labels",
-                "handoff_candidates",
                 "chat_participation",
                 "previous_thread_context",
                 "thread_context",
@@ -41,21 +40,7 @@ async def judge_chat(context: Any, turn: Any) -> bool:
             )
             if key in turn.prompt
         },
-        "member": {
-            "person_id": person,
-            "roles": {
-                role.id: {
-                    key: value
-                    for key, value in (
-                        ("summary", role.summary.strip()),
-                        ("description", role.description.strip()),
-                    )
-                    if value
-                }
-                for role in context.person.roles.values()
-            },
-            "profile": context.person.profile,
-        },
+        "member": {"person_id": person},
         "service": turn.subject.service,
         "channel_id": turn.subject.channel_id,
         "thread_id": turn.subject.thread_id,

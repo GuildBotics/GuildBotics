@@ -142,7 +142,7 @@ func TestChatReportsUnresolvedSubscriptionWhileRunning(t *testing.T) {
 	t.Fatal("unresolved subscription is absent from service state")
 }
 
-func TestChatReplyRecordsTeammateHandoff(t *testing.T) {
+func TestChatReplyMentionsTeammate(t *testing.T) {
 	t.Parallel()
 	result := make(chan error, 1)
 	f, _ := runFixture(t, func(ctx context.Context, e environment.Entry) (wire.CommandReplyJson, error) {
@@ -181,45 +181,18 @@ func TestChatReplyRecordsTeammateHandoff(t *testing.T) {
 	case <-time.After(12 * time.Second):
 		t.Fatal("chat workflow did not finish")
 	}
-	path := filepath.Join(f.Workspace(), ".guildbotics/state/chat_state/local", member, "threads/C1/M1.json")
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		raw, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var state struct {
-			Handoffs []struct {
-				Person  string `json:"person_id"`
-				Message string `json:"message_id"`
-				Text    string `json:"text"`
-			} `json:"handoffs"`
-		}
-		if err := json.Unmarshal(raw, &state); err != nil {
-			t.Fatal(err)
-		}
-		if len(state.Handoffs) > 0 {
-			handoff := state.Handoffs[0]
-			lines := strings.Split(strings.TrimSpace(string(must(os.ReadFile(channel)))), "\n")
-			var reply map[string]any
-			if len(lines) != 2 {
-				t.Fatal(lines)
-			}
-			if err := json.Unmarshal([]byte(lines[1]), &reply); err != nil {
-				t.Fatal(err)
-			}
-			const want = "@local-yuki can you help user_1 with the design? cc @away"
-			if reply["text"] != want {
-				t.Fatalf("reply text %q", reply["text"])
-			}
-			if len(state.Handoffs) != 1 || handoff.Person != "yuki" || handoff.Message != reply["message_id"] || handoff.Text != want {
-				t.Fatalf("handoff %+v", handoff)
-			}
-			return
-		}
-		time.Sleep(5 * time.Millisecond)
+	lines := strings.Split(strings.TrimSpace(string(must(os.ReadFile(channel)))), "\n")
+	var reply map[string]any
+	if len(lines) != 2 {
+		t.Fatal(lines)
 	}
-	t.Fatal("thread is missing a recorded handoff")
+	if err := json.Unmarshal([]byte(lines[1]), &reply); err != nil {
+		t.Fatal(err)
+	}
+	const want = "@local-yuki can you help user_1 with the design? cc @away"
+	if reply["text"] != want {
+		t.Fatalf("reply text %q", reply["text"])
+	}
 }
 
 func TestLocalChatRetainsLiveInputWhileSharedWritesAreBusy(t *testing.T) {
