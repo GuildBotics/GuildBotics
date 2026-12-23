@@ -86,7 +86,8 @@ if ($Hub -or $Action -eq 'join') {
     }
     $env:GUILDBOTICS_SERVER_PORT = $Port
     $dest = "gbf$Port@$Hub"
-    $ssh = (Get-Command ssh.exe -CommandType Application).Source
+    # Git Bash can put a second ssh.exe on PATH. Pin the task to Windows OpenSSH.
+    $ssh = (Get-Command (Join-Path ([Environment]::SystemDirectory) 'OpenSSH\ssh.exe') -CommandType Application).Source
     $common = @('-F', 'none', '-T', '-i', $key, '-o', 'IdentitiesOnly=yes', '-o', 'IdentityAgent=none',
         '-o', 'GlobalKnownHostsFile=none', '-o', 'HostKeyAlgorithms=ssh-ed25519', '-o', 'ConnectTimeout=10')
     $pinned = $common + @('-o', ('UserKnownHostsFile=\"' + $known + '\"'), '-o', 'StrictHostKeyChecking=yes', '-o', 'BatchMode=yes')

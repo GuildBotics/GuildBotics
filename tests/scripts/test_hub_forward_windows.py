@@ -239,6 +239,42 @@ $global:HFregistration.Trigger.Delay = $null
     assert shell.is_file()
 
 
+def test_join_and_refresh_with_two_ssh_clients(tmp_path):
+    result = run_powershell(
+        tmp_path,
+        r"""
+$git = Join-Path $PSScriptRoot 'Git Bash\ssh.exe'
+New-Item -ItemType File -Path $git -Force | Out-Null
+function Get-Command {
+    param($Name, $CommandType)
+    # A bare lookup sees Git Bash first, then Windows OpenSSH.
+    if ($Name -eq 'ssh.exe') { [pscustomobject]@{Source=$git} }
+    elseif ($Name -ne (Join-Path ([Environment]::SystemDirectory) 'OpenSSH\ssh.exe')) { throw $Name }
+    [pscustomobject]@{Source=$env:HF_SSH}
+}
+& $env:HF_SCRIPT -Action join -Hub hub -Port 12345 | Out-Null
+$joined = Get-Loop
+# Keep the trigger and connection intact so only the broken path causes an update.
+$global:HFregistration.Trigger.Repetition.Interval = 'PT1M'
+$broken = $joined.Replace($env:HF_SSH.Replace("'", "''"), "$git $env:HF_SSH".Replace("'", "''"))
+$action = $global:HFregistration.Action
+$action.Argument = $action.Argument -replace '\S+$', [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($broken))
+$global:HFcalls = @()
+& $env:HF_SCRIPT -Action refresh
+& $env:HF_SCRIPT -Action refresh
+$global:HFiterations = 0
+try { . ([scriptblock]::Create((Get-Loop))) } catch { if ($_.Exception.Message -ne 'end-loop') { throw } }
+@{calls=$global:HFcalls; restored=((Get-Loop) -ceq $joined)} | ConvertTo-Json |
+    Set-Content -Encoding UTF8 (Join-Path $PSScriptRoot 'result.json')
+""",
+    )
+    assert result == {"calls": ["refresh"], "restored": True}
+    assert (
+        len((tmp_path / "ssh.jsonl").read_text(encoding="utf-8-sig").splitlines())
+        == ITERATIONS
+    )
+
+
 def test_refresh_only_replaces_an_existing_definition(tmp_path):
     result = run_powershell(
         tmp_path,
