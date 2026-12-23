@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { ApiRequestError } from "../../../api/client";
+import { useUnsavedChanges } from "../../../repository/views/settings/SettingsList";
 import { openExternal } from "../../../openExternal";
 import { startSlackAppRegistration, type SlackAppRegistrationStatus } from "./api";
 
@@ -43,7 +44,9 @@ export function SlackAppRegistrationPanel({ defaultAppName, memberKey = "" }: Pr
   const [error, setError] = useState("");
   const [appliedMemberKey, setAppliedMemberKey] = useState(memberKey);
 
-  const appName = appNameOverride ?? defaultAppName.trim().slice(0, APP_NAME_MAX_LENGTH);
+  const initialName = defaultAppName.trim().slice(0, APP_NAME_MAX_LENGTH);
+  const appName = appNameOverride ?? initialName;
+  useUnsavedChanges(appName !== initialName);
   const appNameError = appName.trim().length > APP_NAME_MAX_LENGTH;
 
   // The form is reused for the next member, so nothing about the previous one

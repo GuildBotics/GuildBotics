@@ -27,10 +27,7 @@ export function useUnsavedChanges(dirty: boolean) {
   }, [changes, dirty]);
 }
 
-export function SettingsList({
-  isDirty,
-  ...props
-}: ComponentProps<typeof Stack> & { isDirty?: () => boolean }) {
+export function useSettingsGuard(isDirty?: () => boolean) {
   const [changes] = useState(() => new Set<symbol>());
   const { ask, dialog } = useConfirmation();
   const t = useT();
@@ -44,6 +41,18 @@ export function SettingsList({
       });
     } else change();
   }
+  return { changes, guard, dialog };
+}
+
+export function SettingsList(props: ComponentProps<typeof Stack>) {
+  const protection = useSettingsGuard();
+  return <GuardedSettingsList {...props} protection={protection} />;
+}
+
+export function GuardedSettingsList({
+  protection: { changes, guard, dialog },
+  ...props
+}: ComponentProps<typeof Stack> & { protection: ReturnType<typeof useSettingsGuard> }) {
   return (
     <Changes.Provider value={changes}>
       <Guard.Provider value={guard}>

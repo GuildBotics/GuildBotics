@@ -2,7 +2,11 @@ import { DisclosurePanel } from "../ui/Disclosure";
 import { createPortal } from "react-dom";
 import { usePageTitle } from "../usePageTitle";
 import { GuardedNavLink } from "../GuardedNavLink";
-import { SettingsList, SettingsRow } from "../repository/views/settings/SettingsList";
+import {
+  GuardedSettingsList,
+  SettingsRow,
+  useSettingsGuard,
+} from "../repository/views/settings/SettingsList";
 import { href as repositoryHref, type Route } from "../repository/router/routes";
 import { useT } from "../repository/i18n";
 import {
@@ -2938,6 +2942,7 @@ function MembersSection({
   }
 
   const clearForm = ({ withDefaults = false }: { withDefaults?: boolean } = {}) => {
+    hostDraft.reset();
     setPersonId("");
     setPersonName("");
     setGitEmail("");
@@ -3517,6 +3522,8 @@ function MembersSection({
     );
   }
 
+  const memberGuard = useSettingsGuard(hasMemberChanges);
+
   const handleSaveMember = async () => {
     if (!canSubmit || memberChanged || memberLoading || memberFormBusy) return;
 
@@ -3573,7 +3580,6 @@ function MembersSection({
     memberConfigMutation.reset();
     deleteMemberMutation.reset();
     joinMemberMutation.reset();
-    hostDraft.reset();
     setAvatarError(null);
     setSaveError(null);
   };
@@ -3625,7 +3631,7 @@ function MembersSection({
       variant="default"
       leftSection={<Plus size={14} />}
       disabled={memberFormBusy}
-      onClick={startAddMode}
+      onClick={() => memberGuard.guard(startAddMode)}
     >
       {t("setup.members.newButton")}
     </Button>
@@ -4306,7 +4312,7 @@ function MembersSection({
         size="xs"
         variant="default"
         disabled={memberFormBusy || !config?.config_dir}
-        onClick={() => joinMemberMutation.mutate(id)}
+        onClick={() => memberGuard.guard(() => joinMemberMutation.mutate(id))}
       >
         {t("setup.members.joinLabel")}
       </Button>
@@ -4415,7 +4421,11 @@ function MembersSection({
           </Stack>
         ) : null}
         {displayedMembers.length > 0 ? (
-          <SettingsList isDirty={hasMemberChanges} gap="xxs" aria-label={t("setup.members.title")}>
+          <GuardedSettingsList
+            protection={memberGuard}
+            gap="xxs"
+            aria-label={t("setup.members.title")}
+          >
             {displayedMembers.map((member) => {
               const opened = member.person_id === editingPersonId;
               const agent = member.person_type !== "human";
@@ -4489,6 +4499,7 @@ function MembersSection({
                       mt="xs"
                       mb="sm"
                       className="member-editor"
+                      inert={joinMemberMutation.isPending}
                       style={
                         memberHeadingHeight
                           ? { "--intelligence-heading-height": `${memberHeadingHeight}px` }
@@ -4501,7 +4512,7 @@ function MembersSection({
                 </div>
               );
             })}
-          </SettingsList>
+          </GuardedSettingsList>
         ) : (
           <Text size="sm" c="dimmed">
             {t("setup.members.empty")}
