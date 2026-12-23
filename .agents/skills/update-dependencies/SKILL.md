@@ -295,6 +295,11 @@ go vet ./go/... .
 go test -race -count=1 ./go/... .
 ```
 
+The client shows the notices of what it contains, from
+`go/internal/licenses`. When a Go module or Go itself changes, update them as
+[section 6](#6-update-the-clients-third-party-notices) says; `go test` and the
+client builds in CI fail otherwise.
+
 When `uv.lock` changed, also run `uv run --no-sync lint-imports` and the whole
 suite, `uv run --no-sync python -m pytest tests/ -n auto -m 'not real_device'`:
 a library is used throughout the code. When `package-lock.json`
@@ -364,3 +369,53 @@ open.
 Report the version comparison, the alerts resolved, awaiting, and left open, check
 results, held tools, and PR link. When nothing needs updating or attention, do
 not send a notification if the runner supports silent completion.
+
+## 6. Update the client's third-party notices
+
+`guildbotics licenses` prints the notices embedded from
+`go/internal/licenses`: `components.json` lists the parts of each system's
+client with their version, source, license and texts, and `texts/` holds the
+texts. After a change of a Go module or of Go, run:
+
+```sh
+go run ./go/cmd/client-licenses update
+git diff --stat -- go/internal/licenses
+```
+
+It keeps the reviewed license of a component whose declared license and texts
+are unchanged, and leaves `license` blank where a review is needed. Go modules
+declare no license, so any changed text needs one. For each blank entry, read
+its texts and set `license` to the SPDX expression the client is distributed
+under. The expression must be a key of `licenses`, whose value says why its
+conditions are met. Add a key only after confirming that redistribution in the
+client is permitted, that the notice text is enough to meet the conditions, and
+whether source must be offered. If this cannot be established, do not
+distribute the component: leave the alert or the update open and report it.
+`omitted` names the files left out of the notices, such as the text of an
+alternative license that was not chosen, each with its reason.
+
+The microsandbox SDK embeds a native library with Rust crates in it, which the
+Go modules do not show. A changed SDK version also needs its source:
+
+```sh
+git clone --depth 1 --branch v<v> https://github.com/superradcompany/microsandbox <source>
+cd <source>
+cargo vendor --locked --versioned-dirs vendor-crates >> .cargo/config.toml
+cd -
+go run ./go/cmd/client-licenses update <source>
+```
+
+`cargo vendor` downloads from `index.crates.io` and `static.crates.io`. Where
+they cannot be reached, leave the SDK on its version and report it. Then
+review the `other` components by hand, as nothing generates them: the Rust
+standard library of the compiler that built the library, the C runtimes, and
+the data embedded in GuildBotics. `marks` are the compiler versions found in
+the client.
+
+Build a client and compare it with the notices. CI does this for every system
+and keeps the report as the job's `licenses-<system>` artifact:
+
+```sh
+scripts/build-client.sh linux target/client/linux
+go run ./go/cmd/client-licenses check target/client/linux
+```

@@ -1,6 +1,11 @@
 package cli
 
-import "io"
+import (
+	"io"
+	"runtime"
+
+	"guildbotics/go/internal/licenses"
+)
 
 // Commands is the grammar shared by the Hub and client binaries.
 type Commands struct {
@@ -57,12 +62,18 @@ type RunnerArgs struct {
 
 // RunClient runs the command line of the client build.
 func RunClient(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	var shared Commands
-	command, code := Parse(&shared, args, stdout, stderr, false)
-	if command == "" {
-		return code
+	var model struct {
+		Commands `embed:""`
+		Licenses struct{} `cmd:""`
 	}
-	return RunShared(args, &shared, command, stdin, stdout, stderr, true)
+	command, code := Parse(&model, args, stdout, stderr, false)
+	switch command {
+	case "":
+		return code
+	case "licenses":
+		return outcome(stderr, licenses.Write(stdout, licenses.Files(), licenses.System(runtime.GOOS)))
+	}
+	return RunShared(args, &model.Commands, command, stdin, stdout, stderr, true)
 }
 
 type DiagnosticsArguments struct {

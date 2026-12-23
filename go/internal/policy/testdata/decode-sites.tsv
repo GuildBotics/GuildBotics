@@ -8,6 +8,8 @@
 # component: decoding implementation or embedded data.
 # fixture: test support and CI tooling.
 fixture	go/cmd/browser-test-server/main.go controls Unmarshal x1
+fixture	go/cmd/client-licenses/main.go packages Unmarshal x1
+fixture	go/cmd/client-licenses/update.go updater.crate Unmarshal x2
 fixture	go/cmd/native-ci/main.go main Decode x1
 fixture	go/cmd/native-ci/main.go selectTests Decode x1
 fallback	go/internal/base/hubupdate.go HubManualUpdate.Confirmed DecodeJSON x1
@@ -174,6 +176,7 @@ diagnostic	go/internal/integrations/slack.go slackAPI.postPayload ParseJSON x1
 fallback	go/internal/integrations/slack.go slackResponseFailure ParseJSON x1
 fallback	go/internal/integrations/slacklistener.go slackListener.receiveFrame ParseJSON x1
 fixture	go/internal/integrations/slacktest/slacktest.go Double.socket Unmarshal x1
+component	go/internal/licenses/licenses.go Load Unmarshal x1
 component	go/internal/member/command.go loadGrammar ParseJSON x1
 component	go/internal/member/command.go loadGrammar ReadValue x1
 component	go/internal/member/command.go loadGrammar Unmarshal x1
