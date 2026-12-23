@@ -859,7 +859,9 @@ export interface JobSummary {
   space: JobPeak | null;
   areas: SpaceRow[];
   times: (number | null)[];
-  failures: (number | null)[];
+  failure_rates: (number | null)[];
+  previous_rate: number | null;
+  recent_rate: number | null;
   memories: (number | null)[];
   spaces: (number | null)[];
 }
