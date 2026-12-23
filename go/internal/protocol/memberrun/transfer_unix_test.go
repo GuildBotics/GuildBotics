@@ -51,3 +51,24 @@ func TestTransfersOnlyRegularFilesAndKeepsTheArchiveWithinItsDirectory(t *testin
 		t.Fatal("an archive over its size budget was unpacked")
 	}
 }
+
+func TestTransferPreservesUnixArtifactNames(t *testing.T) {
+	for _, name := range []string{"mutation26:28.log", `a\b.log`} {
+		t.Run(name, func(t *testing.T) {
+			source, target := t.TempDir(), t.TempDir()
+			if err := os.WriteFile(filepath.Join(source, name), []byte("log"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			data, err := memberrun.Pack(source)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := memberrun.Unpack(data, target, 3); err != nil {
+				t.Fatal(err)
+			}
+			if got, err := os.ReadFile(filepath.Join(target, name)); err != nil || string(got) != "log" {
+				t.Fatalf("read %q: %q, %v", name, got, err)
+			}
+		})
+	}
+}

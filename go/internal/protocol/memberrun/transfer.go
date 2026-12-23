@@ -100,10 +100,10 @@ func packFile(archive *tar.Writer, dir *base.Dir, leaf, name string) error {
 }
 
 // archivePath is the name of an archive entry below the root; false unless
-// it is only plain components, without \ or :.
+// its components are plain names on the receiving OS.
 func archivePath(name string) (string, bool) {
-	if name == "" || strings.HasPrefix(name, "/") || strings.ContainsAny(name, `\:`) ||
-		name == "." || strings.HasPrefix(name, "./") {
+	if name == "" || strings.HasPrefix(name, "/") || name == "." || strings.HasPrefix(name, "./") ||
+		(filepath.Separator == '\\' && strings.ContainsAny(name, `\:`)) {
 		return "", false
 	}
 	var parts []string
