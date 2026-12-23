@@ -11,7 +11,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"unsafe"
 
 	"golang.org/x/sys/windows"
 
@@ -22,13 +21,30 @@ import (
 
 // A protected copy must never run the user's CLI installation or use an
 // unpinned executable from the forwarded server as a privileged update.
+var windowsIdentity = native.WindowsIdentity
+
 func ProtectedRunner() bool {
-	root, err := native.ProtectedRoot()
-	if err != nil {
-		return windows.GetCurrentProcessToken().IsElevated()
+	_, installed, elevated, err := windowsIdentity()
+	return installed || err != nil && elevated
+}
+
+func protectedMachineRoot(language string) (string, error) {
+	root, installed, elevated, err := windowsIdentity()
+	if err != nil && elevated {
+		return "", err
 	}
-	exe, err := os.Executable()
-	return err == nil && strings.EqualFold(exe, filepath.Join(root, "bin", "guildbotics.exe"))
+	if !installed {
+		return "", nil
+	}
+	if !elevated {
+		return "", errors.New(base.T(language, "cli.server.runner_windows_setup"))
+	}
+	for _, dir := range []string{root, filepath.Join(root, "bin"), filepath.Join(root, "runner")} {
+		if err := checkAdminDirectory(dir); err != nil {
+			return "", storageProblem(language, dir, err)
+		}
+	}
+	return root, nil
 }
 
 // InstallWindowsRunner is invoked from an administrator-staged, verified
@@ -82,7 +98,7 @@ func InstallWindowsRunner(ctx context.Context, m Machine, digest, pin, subnet, d
 	}
 	m.Env.Lookup = func(k string) (string, bool) { v, ok := env[k]; return v, ok }
 	m.LookPath = func(string) (string, error) { return filepath.Join(ps, "powershell.exe"), nil }
-	for _, path := range []string{"temp", "bin", "runner", "runner/native"} {
+	for _, path := range []string{"temp", "bin", "runner"} {
 		dir := filepath.Join(root, path)
 		if err := os.Mkdir(dir, 0700); err != nil && !os.IsExist(err) {
 			return err
@@ -96,6 +112,10 @@ func InstallWindowsRunner(ctx context.Context, m Machine, digest, pin, subnet, d
 		return err
 	}
 	defer lock.Release()
+	home, err := prepareWindowsStorage(root, language)
+	if err != nil {
+		return err
+	}
 	if err := windowsTasks(ctx, m, root, port, "preflight"); err != nil {
 		return err
 	}
@@ -105,7 +125,7 @@ func InstallWindowsRunner(ctx context.Context, m Machine, digest, pin, subnet, d
 			return err
 		}
 	}
-	if err := native.PrepareNetwork(ctx, filepath.Join(root, "runner", "native"), language, subnet, dns); err != nil {
+	if err := native.PrepareNetwork(ctx, home, language, subnet, dns); err != nil {
 		return err
 	}
 	return installProtected(filepath.Join(root, "bin"), data, supervisorImage, publicKey, func() error {
@@ -142,72 +162,25 @@ func installProtected(bin string, worker, supervisor, key []byte, register func(
 	return register()
 }
 
-// Reject user-owned or user-writable installation trees. An owner could
-// restore write access even without a grant in the current DACL.
-func checkAdminDirectory(path string) error {
-	info, err := os.Lstat(path)
-	if err != nil {
-		return err
-	}
-	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-		return windows.ERROR_ACCESS_DENIED
-	}
-	sd, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
-	if err != nil {
-		return err
-	}
-	if !adminOnly(sd) {
-		return &os.PathError{Op: "ACL", Path: path, Err: windows.ERROR_ACCESS_DENIED}
-	}
-	return nil
-}
-
-func adminOnly(sd *windows.SECURITY_DESCRIPTOR) bool {
-	trusted := func(sid *windows.SID) bool {
-		return sid != nil && (sid.IsWellKnown(windows.WinBuiltinAdministratorsSid) || sid.IsWellKnown(windows.WinLocalSystemSid))
-	}
-	owner, _, err := sd.Owner()
-	if err != nil || !trusted(owner) {
-		return false
-	}
-	acl, _, err := sd.DACL()
-	if err != nil || acl == nil {
-		return false
-	}
-	const propagate = windows.OBJECT_INHERIT_ACE | windows.CONTAINER_INHERIT_ACE
-	inherited := false
-	for i := uint32(0); i < uint32(acl.AceCount); i++ {
-		var ace *windows.ACCESS_ALLOWED_ACE
-		if windows.GetAce(acl, i, &ace) != nil || ace.Header.AceType != windows.ACCESS_ALLOWED_ACE_TYPE {
-			return false
-		}
-		sid := (*windows.SID)(unsafe.Pointer(&ace.SidStart))
-		if !trusted(sid) {
-			return false
-		}
-		if sid.IsWellKnown(windows.WinBuiltinAdministratorsSid) && ace.Header.AceFlags&propagate == propagate {
-			inherited = true
-		}
-	}
-	return inherited
-}
+var importImage = native.ImportWindowsImage
 
 // RegisterWindowsImage is only available from the installed, protected copy.
 func RegisterWindowsImage(ctx context.Context, m Machine, ref, digest, source string, useTemp func(string) (string, error)) error {
 	lang := language(ctx, m.Env.Lookup)
-	root, err := native.ProtectedRoot()
+	root, err := protectedMachineRoot(lang)
 	if err != nil {
 		return err
 	}
-	if !ProtectedRunner() || !windows.GetCurrentProcessToken().IsElevated() {
+	if root == "" {
 		return errors.New(base.T(lang, "cli.server.runner_windows_setup"))
 	}
-	home := filepath.Join(root, "runner", "native")
+	home, err := prepareWindowsStorage(root, lang)
+	if err != nil {
+		return err
+	}
 	temp := filepath.Join(root, "temp")
-	for _, p := range []string{root, filepath.Join(root, "bin"), temp, filepath.Dir(home), home} {
-		if err := checkAdminDirectory(p); err != nil {
-			return err
-		}
+	if err := checkAdminDirectory(temp); err != nil {
+		return err
 	}
 	lock, err := base.HoldLock(filepath.Join(root, "setup.lock"), base.SharedWriteTimeout)
 	if err != nil {
@@ -221,7 +194,7 @@ func RegisterWindowsImage(ctx context.Context, m Machine, ref, digest, source st
 	if !strings.EqualFold(filepath.Clean(actual), temp) {
 		return windows.ERROR_ACCESS_DENIED
 	}
-	if err := native.ImportWindowsImage(ctx, home, ref, digest, source); err != nil {
+	if err := importImage(ctx, home, ref, digest, source); err != nil {
 		return fmt.Errorf("%s: %w", base.T(lang, "cli.server.runner_windows_image", "image", ref, "path", home), withoutURL(err))
 	}
 	return nil

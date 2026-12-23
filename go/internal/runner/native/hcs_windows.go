@@ -35,8 +35,20 @@ type windowsHost struct {
 }
 
 func Host(root, _, language string, log *slog.Logger) Executor {
-	dir := filepath.Join(root, "native")
+	dir := WindowsHome(root)
 	return &HyperV{Home: dir, Language: language, Runtime: &windowsHost{home: dir, language: language, log: log, windowsSystem: systemAPI{}}}
+}
+
+func WindowsHome(data string) string { return filepath.Join(data, "native") }
+
+// WindowsDataDir reads the task's configuration even outside its environment.
+func WindowsDataDir(protected, language string) (string, error) {
+	dir := filepath.Join(protected, "runner")
+	config, err := ci.Load("", dir)
+	if err != nil {
+		return "", ci.RunnerError(err, language)
+	}
+	return config.Runner.Root(dir), nil
 }
 
 func ProtectedRoot() (string, error) {
@@ -47,18 +59,35 @@ func ProtectedRoot() (string, error) {
 	return filepath.Join(programs, "GuildBotics", "WindowsCI"), nil
 }
 
-func (systemAPI) authorized(home, language string) error {
-	protected, err := ProtectedRoot()
+func WindowsIdentity() (root string, installed, elevated bool, err error) {
+	elevated = windows.GetCurrentProcessToken().IsElevated()
+	root, err = ProtectedRoot()
 	if err != nil {
-		return err
+		return "", false, elevated, err
 	}
 	exe, err := os.Executable()
+	return root, strings.EqualFold(exe, filepath.Join(root, "bin", "guildbotics.exe")), elevated, err
+}
+
+var (
+	windowsIdentity = WindowsIdentity
+	layerIDToGUID   = hcs.NameToGuid
+	listContainers  = hcs.GetContainers
+)
+
+func (systemAPI) authorized(home, language string) error {
+	protected, installed, elevated, err := windowsIdentity()
 	if err != nil {
 		return err
 	}
-	if !windows.GetCurrentProcessToken().IsElevated() ||
-		!strings.EqualFold(home, filepath.Join(protected, "runner", "native")) ||
-		!strings.EqualFold(exe, filepath.Join(protected, "bin", "guildbotics.exe")) {
+	if !installed || !elevated {
+		return errors.New(base.T(language, "cli.server.runner_windows_setup"))
+	}
+	data, err := WindowsDataDir(protected, language)
+	if err != nil {
+		return err
+	}
+	if !strings.EqualFold(home, WindowsHome(data)) {
 		return errors.New(base.T(language, "cli.server.runner_windows_setup"))
 	}
 	return nil
@@ -75,7 +104,7 @@ func (w *windowsHost) layers(digest string) ([]hcs.Layer, string, error) {
 		return nil, "", bad
 	}
 	dir := filepath.Join(w.home, imageVM(digest))
-	return registeredLayers(dir, bad, hcs.NameToGuid)
+	return registeredLayers(dir, bad, layerIDToGUID)
 }
 
 type layerGUID func(string) (hcs.GUID, error)
@@ -129,7 +158,7 @@ func (w *windowsHost) Check(digest string) error {
 	if err != nil {
 		return err
 	}
-	_, err = hcs.GetContainers(hcs.ComputeSystemQuery{Owners: []string{owner}})
+	_, err = listContainers(hcs.ComputeSystemQuery{Owners: []string{owner}})
 	return err
 }
 

@@ -13,3 +13,6 @@ func InstallWindowsRunner(ctx context.Context, m Machine, _, _, _, _ string) err
 func RegisterWindowsImage(ctx context.Context, m Machine, _, _, _ string, _ func(string) (string, error)) error {
 	return serviceError(language(ctx, m.Env.Lookup))
 }
+
+func protectedMachineRoot(language string) (string, error) { return "", nil }
+func secureWindowsStorage(data, language string) error     { return nil }

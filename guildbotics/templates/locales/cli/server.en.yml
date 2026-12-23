@@ -50,6 +50,7 @@ en:
   runner_storage_failed: "The runner cannot prepare its storage at %{path}: %{reason}. Make sure you can write there and own it, and that group and others cannot write to it. If this stopped a join, run hub-forward.sh join again; a joined runner retries by itself."
   runner_windows_key: "Verify the Hub's Windows release key and the signed update manifest."
   runner_windows_offline: "Only offline Windows jobs are available until a dedicated network is configured."
+  runner_windows_storage: "Cannot secure %{path}. Set [runner] data_dir to a directory writable only by Administrators and SYSTEM. Remove links and prevent replacement through parent directories."
   runner_windows_setup: "Register the protected Windows CI runner as described in hub-operations."
   runner_windows_registration: "Invalid network registration. Check network.json and repeat protected setup."
   runner_windows_query: "Network query failed. Check HNS, Hyper-V and permissions, then restart the runner."
