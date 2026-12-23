@@ -102,11 +102,8 @@ type chatTurn struct {
 		RunID   string `json:"run_id"`
 		Payload struct {
 			Prompt struct {
-				Labels     map[string]string `json:"participant_labels"`
-				Candidates []struct {
-					Mention string `json:"mention"`
-				} `json:"handoff_candidates"`
-				EventIDs []string `json:"event_ids"`
+				Labels   map[string]string `json:"participant_labels"`
+				EventIDs []string          `json:"event_ids"`
 				Messages []struct {
 					Author  string `json:"author"`
 					Content string `json:"content"`
@@ -562,10 +559,10 @@ func TestASlackMentionOverSocketModeIsAckedAndGetsTheMembersReply(t *testing.T) 
 	configureSlack(t, f, slacktest.Base)
 	identity := filepath.Join(f.Root, "identity")
 	addAgent(t, f, "away", "Away", false)
-	replaceFixtureFile(t, configPath(f, "team/members/away/member.yml"), "is_active: false\nprofile: {roles: {reviewer: {summary: Reviews}}}\nmessage_channels: [{name: general, chat: {channel_id: C0GENERAL}}]\n")
+	replaceFixtureFile(t, configPath(f, "team/members/away/member.yml"), "is_active: false\nmessage_channels: [{name: general, chat: {channel_id: C0GENERAL}}]\n")
 	for _, id := range []string{"peer", "missing"} {
 		replaceFixtureFile(t, filepath.Join(identity, ".guildbotics/config/team/members", id, "identity.yml"), "person_id: "+id+"\nname: "+id+"\nperson_type: agent\n")
-		replaceFixtureFile(t, filepath.Join(f.Workspace(), ".guildbotics/config/team/members", id, "member.yml"), "is_active: true\nprofile: {roles: {reviewer: {summary: Reviews}}}\n")
+		replaceFixtureFile(t, filepath.Join(f.Workspace(), ".guildbotics/config/team/members", id, "member.yml"), "is_active: true\n")
 	}
 	secrets := must(config.NewSecretStore(base.NewSharedWrites(identity, f.Workspace()), config.IdentityScope, config.DeviceKey{MachineRoot: filepath.Dir(f.Data()), Keychain: f.Keys}))
 	if err := secrets.SetMany(map[string]string{config.PersonSecretName("away", "SLACK_BOT_TOKEN"): "xoxb-away", config.PersonSecretName("peer", "SLACK_BOT_TOKEN"): "xoxb-peer"}); err != nil {
@@ -587,7 +584,7 @@ func TestASlackMentionOverSocketModeIsAckedAndGetsTheMembersReply(t *testing.T) 
 		t.Fatalf("acks %v", acks)
 	}
 	prompt := replier.given()[0].Invocation.Payload.Prompt
-	if prompt.Labels["U0PEER"] != "peer" || prompt.Labels["U0OTHER"] != "agent_1" || len(prompt.Candidates) != 1 || prompt.Candidates[0].Mention != "@peer" || len(prompt.Messages) == 0 || prompt.Messages[0].Author != "peer" || prompt.Messages[0].Content != "@"+member+" from @peer" {
+	if prompt.Labels["U0PEER"] != "peer" || prompt.Labels["U0OTHER"] != "agent_1" || len(prompt.Messages) == 0 || prompt.Messages[0].Author != "peer" || prompt.Messages[0].Content != "@"+member+" from @peer" {
 		t.Errorf("prompt %+v", prompt)
 	}
 	if reply.Form.Get("channel") != "C0GENERAL" || reply.Form.Get("thread_ts") != ts || reply.Form.Get("text") != "<@U0PEER> On it. agent_1" {

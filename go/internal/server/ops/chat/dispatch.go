@@ -84,8 +84,7 @@ func (p preparation) Deferred(source string) bool {
 }
 
 type Person struct {
-	ID, Name, Account string
-	Roles             map[string]any
+	ID, Account string
 }
 
 type Batch struct {
@@ -307,12 +306,8 @@ func (d Dispatcher) prepare(ctx context.Context, channel, thread string, first m
 		return nil, d.Store.settle(d.Service, d.Person, channel, ids, nil)
 	}
 	labels := map[string]string{self.UserID: d.Person}
-	candidates := []map[string]any{}
 	for _, person := range d.People {
 		labels[person.Account] = person.ID
-		if person.ID != d.Person && len(person.Roles) > 0 {
-			candidates = append(candidates, map[string]any{"person_id": person.ID, "name": person.Name, "mention": "@" + person.ID, "roles": person.Roles})
-		}
 	}
 	labels[self.UserID] = d.Person
 	user, agent := 0, 0
@@ -361,12 +356,8 @@ func (d Dispatcher) prepare(ctx context.Context, channel, thread string, first m
 	identity := strings.Join([]string{d.Service, self.UserID, channel, thread}, ":")
 	runID := runOf(first)
 	attempt, limit := d.budget(first)
-	handoffs, _ := state["handoffs"].([]any)
-	if handoffs == nil {
-		handoffs = []any{}
-	}
-	prompt := map[string]any{"unprocessed_messages": input, "participant_labels": labels, "handoff_candidates": candidates, "chat_participation": policy,
-		"previous_thread_context": map[string]any{"thread_topic": recordText(state, "thread_topic"), "latest_focus": recordText(state, "latest_focus"), "handoffs": handoffs}, "thread_context": history, "thread_context_complete": true,
+	prompt := map[string]any{"unprocessed_messages": input, "participant_labels": labels, "chat_participation": policy,
+		"previous_thread_context": map[string]any{"thread_topic": recordText(state, "thread_topic"), "latest_focus": recordText(state, "latest_focus")}, "thread_context": history, "thread_context_complete": true,
 		"source_cursor": position(first), "source_snapshot": window, "event_ids": ids}
 	payload := wire.WorkflowInvocationPayload{}
 	for key, value := range map[string]any{"attempt": attempt + 1, "subject": subject, "message_id": target, "context_cursor": position(batch[len(batch)-1]), "effort": recordText(state, "effort"), "prompt": prompt} {
@@ -639,27 +630,6 @@ func (d Dispatcher) saveActions(batch *Batch, record *observability.RunRecord) e
 		participants, _ := state["participants"].([]any)
 		if !slices.Contains(participants, any(d.Person)) {
 			state["participants"] = append(participants, d.Person)
-		}
-		handoffs, _ := state["handoffs"].([]any)
-		for _, person := range d.People {
-			if person.ID == d.Person || !slices.Contains(mentions, person.Account) || messageID == "" {
-				continue
-			}
-			if slices.ContainsFunc(handoffs, func(raw any) bool {
-				handoff, _ := raw.(map[string]any)
-				return recordText(handoff, "person_id") == person.ID && recordText(handoff, "message_id") == messageID
-			}) {
-				continue
-			}
-			normalized := []rune(strings.Join(strings.Fields(text), " "))
-			if len(normalized) > 240 {
-				normalized = []rune(strings.TrimSpace(string(normalized[:239])) + "...")
-			}
-			handoffs = append(handoffs, map[string]any{"person_id": person.ID, "roles": slices.Sorted(maps.Keys(person.Roles)),
-				"message_id": messageID, "text": string(normalized), "thread_topic": recordText(state, "thread_topic"), "latest_focus": recordText(state, "latest_focus")})
-		}
-		if handoffs != nil {
-			state["handoffs"] = handoffs
 		}
 	})
 }

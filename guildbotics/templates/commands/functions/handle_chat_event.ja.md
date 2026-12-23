@@ -9,7 +9,6 @@ description: Incoming chat event の対応を AI CLIツールへ委譲します�
 
 未処理メッセージ全体を時系列で読み、途中の依頼・訂正・取消を反映した現時点の対応を1回で判断してください。異なる依頼を最後の発言だけで落とさないでください。セッションが再作成された場合も `previous_attempt_evidence` で実施済みの操作を確認し、残りの対応だけを行ってください。
 チャットの thread の文脈を理解し、割り当てられた GuildBotics member として転送・返信・reaction・no-op・質問・blocked を判断してください。
-その member に割り当てられた常設 role は、member context の `roles` を正とします。
 
 <target>
 - GuildBotics execution mode: guildbotics_execution_mode=workflow
@@ -36,10 +35,6 @@ description: Incoming chat event の対応を AI CLIツールへ委譲します�
 <participant_labels>
 {participant_labels}
 </participant_labels>
-
-<handoff_candidates>
-{handoff_candidates}
-</handoff_candidates>
 
 <previous_thread_context>
 {previous_thread_context}
@@ -81,9 +76,9 @@ GuildBotics は、この prompt の前に `guildbotics_thread_context` を付加
 4. 未処理メッセージ全体、inspect 結果、previous thread context、取得した memory を読んで、次のいずれか 1 つを選んでください: forward / reply / reaction-only / no-op / asking / blocked。
 - 作業停止の通知や作業側が返信したスレッドなどで、未完了の作業への答えや指示だと判断したら、`chat updates` の後に `guildbotics member task forward --person {person_id} --kind ticket --url <URL>` を実行してください。PR 作者の作業には pull_request、自分のレビューには pull_request_review を指定します。対象が曖昧ならスレッドで確認します。成功したら返信を作業側に任せ、書き込みや `chat noop` をせずに `chat complete` で done にしてください。断られたら理由をスレッドで伝えてください。
 5. chat participation policy は次のように解釈してください: `strict` はメンションされたとき、または自分が始めたスレッドか以前メンションされたスレッドでのみ、必要に応じて参加します。`social` は雑談チャネル向けに未メンションの自然参加を許しますが、短く、低頻度で、会話を主導しすぎないでください。`muted` は明示メンション時だけ workflow が届く想定なので、明示的に依頼された文脈として扱ってください。
-6. member context の `roles` に含まれる常設 role の観点で新しい価値を足せる場合だけ reply してください。既に同じ観点が出ている、単なる同意・感謝・了解で足りる、自分の role 外で確信が低い、他 member の発言へ毎回補足するだけになる場合は reaction-only または no-op を強く優先してください。
-7. `social` では本文返信をさらに控えめにしてください。その member の character または role が自然に呼ばれている時だけ短く reply し、それ以外は no-op または軽い reaction を優先してください。
-8. 自分の role 外の観点が必要な場合は、`handoff_candidates` で該当 role を持つ member を探し、必要な観点と理由を短く述べて `mention` 値(例: `@person_id`)で話を振ってください。`previous_thread_context.handoffs` を考慮し、強い理由がない限り同じ thread で同じ member / role を繰り返し呼ばないでください。
+6. 自分への質問や依頼には対応してください。それ以外は会話にまだない有用な情報を足せるときだけ返信してください。同意・感謝・了解だけ、または他のメンバーの発言への補足だけなら、リアクションか何もしないことを優先してください。
+7. `social` で自分から参加する場合は、会話の流れから発言が自然に期待されるときだけ短く返信してください。
+8. 他のメンバーに声をかけるよう依頼されたときや、相手にしか答えられない質問があるときは、member context の `roster` で該当サービスの `mention` を確認し、用件を添えてメンションしてください。
 9. 本文返信が自然なら `guildbotics member chat reply --person {person_id} --channel-id {channel_id} --thread-id {thread_id} --content-file <file>` を実行し、本文全体を member capabilities の一時ファイル契約に従って渡してください。 画像を求められたら、各画像を開いて秘密の値が写っていないことを確認し、画像ごとに `--file <path>` を付けて本文と一緒に返信してください。
 10. channel への通常投稿が必要な場合だけ `guildbotics member chat post` を使ってください。incoming thread への通常応答は原則 reply を使ってください。
 11. reaction-only が自然なら `guildbotics member chat reaction add --person {person_id} --channel-id {channel_id} --message-id {message_id} --reaction ack|agree|celebrate|support` を実行してください。

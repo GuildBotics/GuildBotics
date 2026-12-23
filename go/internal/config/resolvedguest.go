@@ -149,14 +149,8 @@ func effortOverlay(value any) (map[string]any, error) {
 	return result, nil
 }
 
-// GuestMember is the member person as the guest sees it: its identity with
-// its participation over it, and its roles with what the role files say of
-// them; no command runtime is loaded and no checkout read.
-func GuestMember(r CommandRoots, identityRoot, person string) (map[string]any, error) {
-	team, err := LoadTeam(r.Config, identityRoot)
-	if err != nil {
-		return nil, err
-	}
+// MemberSettings joins identity and participation without loading role definitions.
+func (team Team) MemberSettings(root, identityRoot, person string) (map[string]any, error) {
 	index := slices.IndexFunc(team.Members, func(m Member) bool { return m.PersonID == person })
 	if index < 0 {
 		return nil, said("Unknown guest member")
@@ -165,7 +159,7 @@ func GuestMember(r CommandRoots, identityRoot, person string) (map[string]any, e
 	if err != nil {
 		return nil, err
 	}
-	participation, err := readConfigValue(under(r.Config, "team/members/"+person+"/member.yml"))
+	participation, err := readConfigValue(under(root, "team/members/"+person+"/member.yml"))
 	if err != nil {
 		return nil, err
 	}
@@ -191,6 +185,22 @@ func GuestMember(r CommandRoots, identityRoot, person string) (map[string]any, e
 			return nil, said("Invalid profile")
 		}
 		maps.Copy(profile, added)
+	}
+	member["is_active"] = team.Members[index].IsActive
+	return member, nil
+}
+
+// GuestMember is the member person as the guest sees it: its identity with
+// its participation over it, and its roles with what the role files say of
+// them; no command runtime is loaded and no checkout read.
+func GuestMember(r CommandRoots, identityRoot, person string) (map[string]any, error) {
+	team, err := LoadTeam(r.Config, identityRoot)
+	if err != nil {
+		return nil, err
+	}
+	member, err := team.MemberSettings(r.Config, identityRoot, person)
+	if err != nil {
+		return nil, err
 	}
 	defaults := map[string]map[string]any{}
 	for _, name := range []string{"roles/default." + team.Language + ".yml", "roles/default.en.yml", "roles/default.yml"} {
@@ -246,7 +256,6 @@ func GuestMember(r CommandRoots, identityRoot, person string) (map[string]any, e
 		roles[name] = role
 	}
 	member["roles"] = roles
-	member["is_active"] = team.Members[index].IsActive
 	return member, nil
 }
 

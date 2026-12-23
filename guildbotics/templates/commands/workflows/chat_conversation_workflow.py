@@ -50,7 +50,6 @@ async def main(context: Any) -> None:
         unprocessed_messages=_json(prompt["unprocessed_messages"]),
         participant_labels=_json(prompt["participant_labels"]),
         previous_thread_context=_json(prompt["previous_thread_context"]),
-        handoff_candidates=_json(prompt["handoff_candidates"]),
         chat_participation=prompt["chat_participation"],
         language=getattr(context, "language_name", ""),
         member_workspace=str(member_workspace),

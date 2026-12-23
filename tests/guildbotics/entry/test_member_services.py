@@ -310,9 +310,8 @@ def chat_turn(**prompt: Any) -> WorkflowInvocation:
         prompt={
             "unprocessed_messages": [{"content": "hi", "author": "owner"}],
             "participant_labels": {"local-aiko": "aiko"},
-            "handoff_candidates": [],
             "chat_participation": "strict",
-            "previous_thread_context": {"thread_topic": "", "handoffs": []},
+            "previous_thread_context": {"thread_topic": ""},
             "thread_context": [],
             "thread_context_complete": True,
             "source_cursor": "2026-11-05T00:00:00.000000Z M1",
@@ -431,9 +430,14 @@ async def test_a_chat_event_needing_work_is_answered_by_the_agent_at_more_effort
         guest, host, tmp_path, jev, judgment(pending_request="true", work_files="true")
     )
     guest.member["roles"] = {
-        "architect": {"id": "architect", "summary": " Design ", "description": " "},
+        "architect": {
+            "id": "architect",
+            "summary": " private-role-summary ",
+            "description": " ",
+        },
         "writer": {"id": "writer", "summary": "", "description": " Docs "},
     }
+    guest.member["profile"] = {"character": "private-character"}
 
     reply = await guest.run(
         "workflows/chat_conversation_workflow",
@@ -452,10 +456,15 @@ async def test_a_chat_event_needing_work_is_answered_by_the_agent_at_more_effort
     state = stored[0]["input"]["state"]
     assert "unexpected" not in state and "source_snapshot" not in state
     assert (state["event_ids"], state["reaction_target"]) == (["E1"], "M1")
-    assert state["member"]["roles"] == {
-        "architect": {"summary": "Design"},
-        "writer": {"description": "Docs"},
-    }
+    assert state["member"] == {"person_id": "aiko"}
+    prompt = response["input"][0]["text"]
+    for excluded in (
+        "private-role-summary",
+        "private-character",
+        "handoff_candidates",
+        "handoffs",
+    ):
+        assert excluded not in prompt and excluded not in json.dumps(state)
     assert stored[-1]["selection"]["response_effort"] == "high"
     assert stored[-1]["adopt_response_effort"] is True
     (evaluated,) = [args for name, args in host.calls if name == "decision_evaluated"]
