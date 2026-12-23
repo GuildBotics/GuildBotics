@@ -26,8 +26,14 @@ import { useTranslation } from "react-i18next";
 /** Numbers the placeholders, so two uploads of one name stay apart. */
 let uploads = 0;
 
-/** A file name as a Markdown label: without what would end the text or the line. */
-const altText = (name: string) => name.replace(/[[\]\\\r\n]/g, " ");
+/** Keep the filename literal in both link labels and image descriptions. */
+const attachmentLabel = (name: string) =>
+  name
+    .replace(/[\r\n]/g, " ")
+    .replace(/[\\_*~`<&|]/g, "\\$&")
+    // Marked unescapes backslash-escaped brackets before parsing inline links.
+    .replaceAll("[", "&#91;")
+    .replaceAll("]", "&#93;");
 
 export function MarkdownField({
   value,
@@ -94,7 +100,7 @@ export function MarkdownField({
     setPending((n) => n + files.length);
     const queued = files.map((file) => ({
       file,
-      placeholder: `![${t("attach.placeholder", { name: altText(file.name) })}](#upload-${++uploads})`,
+      placeholder: `![${t("attach.placeholder", { name: attachmentLabel(file.name) })}](#upload-${++uploads})`,
     }));
     splice(
       field.current.selectionStart,
@@ -107,7 +113,7 @@ export function MarkdownField({
           ({ url, media_type }) =>
             settle(
               placeholder,
-              `${media_type.startsWith("image/") ? "!" : ""}[${altText(file.name)}](${url})`,
+              `${media_type.startsWith("image/") ? "!" : ""}[${attachmentLabel(file.name)}](${url})`,
             ),
           (err: unknown) => {
             settle(placeholder, "");

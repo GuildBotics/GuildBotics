@@ -245,22 +245,22 @@ func TestMemberReadOnlyGuestAndFilesStayWithinTheInvocation(t *testing.T) {
 		case <-t.Context().Done():
 		}
 	}()
-	result := s.Guest(t.Context(), []string{"ticket", "attachment", "upload", "--person", "alex", "--repo", "acme/demo", "--file", "image.png"}, "", inv, guest)
+	result := s.Guest(t.Context(), []string{"ticket", "attachment", "upload", "--person", "alex", "--repo", "acme/demo", "--file", "__init__.py"}, "", inv, guest)
 	file := memberObject(t, result.ExitCode, result.Stdout, result.Stderr)
-	if file["media_type"] != "application/octet-stream" || file["markdown"] != "[image.png]("+file["url"].(string)+")" {
+	if file["media_type"] != "application/octet-stream" || file["markdown"] != "[\\_\\_init\\_\\_.py]("+file["url"].(string)+")" {
 		t.Fatal(file)
 	}
 	url := responseObject(t, ownerMember(t, s, file["markdown"].(string), "ticket", "create", "--tracker", "acme/demo", "--title", "Attachment", "--human-approved"))["url"].(string)
 	download := s.Execute(t.Context(), protocol.MemberRequest{Arguments: []string{
 		"ticket", "attachment", "download", "--person", "ben", "--url", url, "--id", file["id"].(string), "--dest", t.TempDir(), "--format", "json",
 	}}, false, nil, nil)
-	if meta := responseObject(t, download.Result); meta["name"] != "image.png" || string(download.Payload) != "not a PNG" {
+	if meta := responseObject(t, download.Result); meta["name"] != "__init__.py" || string(download.Payload) != "not a PNG" {
 		t.Fatal(meta, download.Payload)
 	}
 	select {
 	case request := <-received:
 		mountedGuestCheck(t, "attachment_upload")(request.Argv)
-		if !slices.Contains(request.Argv, "image.png") || request.Cwd != "/workspace" || !bytes.Equal(request.Stdin, nil) {
+		if !slices.Contains(request.Argv, "__init__.py") || request.Cwd != "/workspace" || !bytes.Equal(request.Stdin, nil) {
 			t.Fatalf("%#v", request)
 		}
 	default:

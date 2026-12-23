@@ -101,6 +101,12 @@ func TestImagesAreKeptByTheirBytesAndServedAsTheyWereRead(t *testing.T) {
 		t.Errorf("served: %d %v (%d bytes)", got.status, got.header, len(got.body))
 	}
 
+	ascii := upload(t, w.Server, w.Mira, "report%25202026.csv", "text/csv", []byte("a,b"))
+	file := sendRaw(t, w.Server, "GET", ascii.json().S("url"), w.Rowan, nil, nil)
+	if got := file.header.Get("Content-Disposition"); got != "attachment; filename*=utf-8''report%25202026.csv" {
+		t.Errorf("download name: %q", got)
+	}
+
 	// Each kind by its own signature; nothing else, SVG included.
 	for _, c := range []struct{ bytes, kind string }{
 		{"\xff\xd8\xff\xe0rest", "image/jpeg"},

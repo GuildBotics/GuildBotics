@@ -11,8 +11,8 @@ import (
 	"io"
 	"log/slog"
 	"maps"
-	"mime"
 	"net/http"
+	"net/url"
 	"os"
 	"regexp"
 	"slices"
@@ -669,7 +669,9 @@ func (a *App) routes() []Route {
 				return "", nil, err
 			}
 			if at.MediaType == "application/octet-stream" {
-				h.Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": at.Name}))
+				// Browsers may decode literal percent escapes in a plain filename.
+				name := strings.ReplaceAll(url.QueryEscape(at.Name), "+", "%20")
+				h.Set("Content-Disposition", "attachment; filename*=utf-8''"+name)
 				h.Set("X-Content-Type-Options", "nosniff")
 			}
 			return at.MediaType, data, nil

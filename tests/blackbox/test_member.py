@@ -136,7 +136,7 @@ def test_member_markdown_output_and_usage_exit_code(stack):
 @pytest.mark.parametrize(
     ("name", "content", "prefix"),
     [
-        ("画面 [1].png", b"\x89PNG\r\n\x1a\nraw\0\xff", r"![画面 \[1\].png]"),
+        ("画面 [1].png", b"\x89PNG\r\n\x1a\nraw\0\xff", "![画面 &#91;1&#93;.png]"),
         ("集計 1.ps1", b"Write-Output 'sample'\r\n", "[集計 1.ps1]"),
     ],
 )

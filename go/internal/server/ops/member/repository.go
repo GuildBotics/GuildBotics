@@ -13,6 +13,12 @@ import (
 	"guildbotics/go/internal/server/ops/execution"
 )
 
+// Marked unescapes backslash-escaped brackets before parsing inline links.
+var attachmentLabelSyntax = strings.NewReplacer(
+	"[", "&#91;", "]", "&#93;", "\\", "\\\\", "_", "\\_", "*", "\\*",
+	"~", "\\~", "`", "\\`", "<", "\\<", "&", "\\&", "|", "\\|",
+)
+
 func (s *session) repository(request protocol.MemberRequest, incoming io.Reader) (answer, error) {
 	p := s.command
 	if p.Name == "task forward" || p.Name == "task pause" || p.Name == "task resume" {
@@ -143,7 +149,7 @@ func (s *session) repository(request protocol.MemberRequest, incoming io.Reader)
 			if err != nil {
 				return answer{}, err
 			}
-			markdown := "[" + strings.NewReplacer("\\", "\\\\", "[", "\\[", "]", "\\]").Replace(view.Name) + "](" + view.URL + ")"
+			markdown := "[" + attachmentLabelSyntax.Replace(view.Name) + "](" + view.URL + ")"
 			if strings.HasPrefix(view.MediaType, "image/") {
 				markdown = "!" + markdown
 			}

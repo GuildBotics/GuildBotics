@@ -63,12 +63,12 @@ test("downloads a ticket attachment with its original name and bytes", async ({ 
   await openTaskFlow(page);
   await addTicket(page);
   const dialog = page.getByRole("dialog");
-  const name = "確認 1.png";
+  const names = ["確認 1.png", "__init__%202026.csv", "[a](b).txt"];
   const buffer = Buffer.from("<html><body>not an image</body></html>");
   await dialog.getByRole("textbox", { name: /^(Title|タイトル)$/ }).fill("Download attachment");
   const choosing = page.waitForEvent("filechooser");
   await dialog.getByRole("button", { name: /^(Attach files|ファイルを添付)$/ }).click();
-  await (await choosing).setFiles({ name, mimeType: "image/png", buffer });
+  await (await choosing).setFiles(names.map((name) => ({ name, mimeType: "image/png", buffer })));
   await expect(dialog.getByRole("textbox", { name: /^(Description|本文)$/ })).toHaveValue(/^\[確認 1\.png\]\(\/api\//);
   const created = page.waitForResponse((res) =>
     res.request().method() === "POST" && res.url().endsWith("/tickets"),
@@ -76,11 +76,13 @@ test("downloads a ticket attachment with its original name and bytes", async ({ 
   await dialog.getByRole("button", { name: /^(Create ticket|チケットを作成)$/ }).click();
   const ticket = await (await created).json();
   await page.goto(new URL(ticket.url).pathname);
-  const downloading = page.waitForEvent("download");
-  await page.getByRole("link", { name }).click();
-  const download = await downloading;
-  expect(download.suggestedFilename()).toBe(name);
-  expect(await readFile(await download.path())).toEqual(buffer);
+  for (const name of names) {
+    const downloading = page.waitForEvent("download");
+    await page.getByRole("link", { name, exact: true }).click();
+    const download = await downloading;
+    expect(download.suggestedFilename()).toBe(name);
+    expect(await readFile(await download.path())).toEqual(buffer);
+  }
 });
 
 test("creates a ticket, moves it from the new tickets panel, and persists the move across reloads", async ({

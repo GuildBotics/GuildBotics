@@ -1151,7 +1151,8 @@ describe("attaching files", () => {
     return json(201, {
       id: `atc_${name}`,
       name,
-      media_type: name === "c.csv" || name === "b.png" ? "application/octet-stream" : "image/png",
+      media_type:
+        name === "__init__.py" || name === "b.png" ? "application/octet-stream" : "image/png",
       size: 4,
       url: url(name),
       created_at: at,
@@ -1224,9 +1225,13 @@ describe("attaching files", () => {
     field.setSelectionRange(end, end);
     await user.upload(
       container.querySelector("input[type=file]") as HTMLInputElement,
-      new File(["a,b"], "c.csv", { type: "text/csv" }),
+      new File(["pass"], "__init__.py"),
     );
-    await waitFor(() => expect(field.value.endsWith(`)[c.csv](${url("c.csv")}) done!`)).toBe(true));
+    await waitFor(() =>
+      expect(field.value.endsWith(`)[\\_\\_init\\_\\_.py](${url("__init__.py")}) done!`)).toBe(
+        true,
+      ),
+    );
     expect(container.querySelector("input[type=file]")).not.toHaveAttribute("accept");
 
     const posted = field.value;
@@ -1329,12 +1334,12 @@ describe("attaching files", () => {
     field.setSelectionRange(4, 4);
     const name = "a]b[c\\d\ne.png";
     fireEvent.drop(field, { dataTransfer: { files: [image(name)], types: ["Files"] } });
-    await waitFor(() => expect(field).toHaveValue(`Body![a b c d e.png](${url(name)})`));
+    await waitFor(() => expect(field).toHaveValue(`Body![a&#93;b&#91;c\\\\d e.png](${url(name)})`));
     expect(fake.calls("POST", ATTACH)[0]?.search).toBe(`?${new URLSearchParams({ name })}`);
     await user.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() =>
       expect(fake.calls("PATCH", TICKET)[0]?.body).toEqual({
-        body: `Body![a b c d e.png](${url(name)})`,
+        body: `Body![a&#93;b&#91;c\\\\d e.png](${url(name)})`,
         revision: 2,
       }),
     );
