@@ -248,7 +248,7 @@ function OtherCommits({ repo, sha }: { repo: string; sha: string }) {
   const t = useT();
   const query = useCommits(repo, sha);
   return (
-    <Stack gap="xs" className="release-others">
+    <div className="release-others">
       {query.isPending && <Loading />}
       {query.data?.pages
         .flatMap((page) => page.items)
@@ -282,7 +282,7 @@ function OtherCommits({ repo, sha }: { repo: string; sha: string }) {
           {t("verification.more")}
         </Button>
       )}
-    </Stack>
+    </div>
   );
 }
 

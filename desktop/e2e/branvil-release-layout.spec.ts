@@ -89,7 +89,10 @@ for (const width of [1440, 1024]) {
         if (new URL(route.request().url()).searchParams.get("range") === oldCommit.sha) {
           return route.fulfill({
             json: {
-              items: [{ ...covered, sha: "f".repeat(40), title: "公開に必要な情報を追加する" }],
+              items: [
+                { ...covered, sha: "f".repeat(40), title: "公開に必要な情報を追加する" },
+                { ...covered, authored_at: "2026-01-02T01:00:00Z" },
+              ],
               next_cursor: null,
             },
           });
@@ -340,6 +343,12 @@ for (const width of [1440, 1024]) {
     await expectDisclosure(toggle, panel, true);
     await expect(history.getByText("公開に必要な情報を追加する")).toBeVisible();
     await captureRepositoryScreen(page, "preview", width);
+    const rows = panel.locator(".release-other");
+    await expect(rows).toHaveCount(2);
+    const [first, second] = await rows.evaluateAll((elements) =>
+      elements.map((row) => Array.from(row.children, (cell) => cell.getBoundingClientRect().left)),
+    );
+    expect(second).toEqual(first);
     await toggle.click();
 
     await history.getByRole("button", { name: "正式版にする" }).click();
