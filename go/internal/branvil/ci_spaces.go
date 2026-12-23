@@ -3,11 +3,10 @@ package branvil
 import (
 	"cmp"
 	"encoding/json/v2"
+	"log/slog"
 	"slices"
 	"sync"
 	"time"
-
-	"github.com/oklog/ulid/v2"
 
 	"guildbotics/go/internal/branvil/store"
 	"guildbotics/go/internal/runner/ci"
@@ -107,8 +106,9 @@ func windowStart() time.Time { return time.Now().UTC().Truncate(24*time.Hour).Ad
 
 // Range copies the bytes. Release the read transaction before decoding each
 // page so a database remap or a runner write never waits for the full scan.
-func scanAttempts(db *store.Store, start store.Bound, closing <-chan struct{}, visit func(*spaceAttempt)) error {
+func scanAttempts(db *store.Store, closing <-chan struct{}, visit func(*spaceAttempt)) error {
 	const batch = 256
+	var start store.Bound
 	for {
 		select {
 		case <-closing:
@@ -137,27 +137,51 @@ func scanAttempts(db *store.Store, start store.Bound, closing <-chan struct{}, v
 	}
 }
 
+type jobKey struct{ repo, name string }
+
+// A job may take longer than the dashboard window to accumulate 20 successes.
+type recentSuccesses map[jobKey][]*spaceAttempt
+
+func (history recentSuccesses) add(x *spaceAttempt) {
+	const limit = 20
+	if x.Conclusion != "success" || !x.executed() {
+		return
+	}
+	key := jobKey{x.Repo, x.Job.Name}
+	xs := history[key]
+	i, found := slices.BinarySearchFunc(xs, x, byFinish)
+	if found || (len(xs) == limit && i == 0) {
+		return
+	}
+	xs = slices.Insert(xs, i, x)
+	if len(xs) > limit {
+		xs = slices.Delete(xs, 0, 1)
+	}
+	history[key] = xs
+}
+
 type spaceIndex struct {
-	mu    sync.Mutex
-	ready chan struct{}
-	err   error
-	repos map[string][]*spaceAttempt
+	mu     sync.Mutex
+	ready  chan struct{}
+	err    error
+	recent recentSuccesses
+	repos  map[string][]*spaceAttempt
 }
 
 func (idx *spaceIndex) prepare(db *store.Store, closing <-chan struct{}) {
 	defer close(idx.ready)
-	since := windowStart()
-	// Allow a day for attempts created before midnight and finished after it.
-	var floor ulid.ULID
-	_ = floor.SetTime(ulid.Timestamp(since.AddDate(0, 0, -1)))
-	cutoff := formatTime(since)
+	cutoff := formatTime(windowStart())
 	repos := map[string][]*spaceAttempt{}
-
-	idx.err = scanAttempts(db, store.Included(AttemptKey("att_"+floor.String())), closing, func(x *spaceAttempt) {
+	recent := recentSuccesses{}
+	idx.err = scanAttempts(db, closing, func(x *spaceAttempt) {
+		recent.add(x)
 		if *x.Finished >= cutoff {
 			repos[x.Repo] = append(repos[x.Repo], x)
 		}
 	})
+	if idx.err != nil {
+		slog.Warn("CI: job duration estimates unavailable", "error", idx.err)
+	}
 	for _, xs := range repos {
 		slices.SortFunc(xs, byFinish)
 	}
@@ -165,6 +189,7 @@ func (idx *spaceIndex) prepare(db *store.Store, closing <-chan struct{}) {
 	defer idx.mu.Unlock()
 	pending := idx.repos
 	idx.repos = repos
+	idx.recent = recent
 	for _, xs := range pending {
 		for _, x := range xs {
 			// The finish may already be in the scan. insert deduplicates
@@ -175,6 +200,7 @@ func (idx *spaceIndex) prepare(db *store.Store, closing <-chan struct{}) {
 }
 
 func (idx *spaceIndex) insert(x *spaceAttempt) {
+	idx.recent.add(x)
 	xs := idx.repos[x.Repo]
 	i, found := slices.BinarySearchFunc(xs, x, byFinish)
 	if !found {
@@ -255,7 +281,7 @@ func (a *App) attemptSpaces(repo, id string, xs []*spaceAttempt) ([]spaceRow, er
 	}
 	if needsHistory || *target.FinishedAt < formatTime(windowStart()) {
 		var history []*spaceAttempt
-		err = scanAttempts(a.Store, store.Bound{}, a.closing, func(x *spaceAttempt) {
+		err = scanAttempts(a.Store, a.closing, func(x *spaceAttempt) {
 			if x.Repo == repo && x.Job.Name == target.Job.Name && x.Spaces != nil && *x.Finished <= *target.FinishedAt {
 				history = append(history, x)
 			}

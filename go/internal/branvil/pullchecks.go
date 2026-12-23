@@ -106,8 +106,7 @@ func (a *App) checksForPull(ctx context.Context, repo *Repo, pull *Pull) (*pullC
 		view.MergeChecks = pull.MergeChecks
 		view.PostMergeChecks, err = a.postMergeChecks(ctx, repo, pull, tips)
 		if post := view.PostMergeChecks; err == nil && post != nil {
-			a.Estimate(ctx, repo, post.SHA, post.Checks)
-			err = a.OrderChecks(post.Checks)
+			err = a.prepareChecks(repo.ID, post.Checks)
 		}
 		return view, err
 	}
@@ -120,8 +119,7 @@ func (a *App) checksForPull(ctx context.Context, repo *Repo, pull *Pull) (*pullC
 		return nil, err
 	}
 	view.Checks, view.Required, view.RequiredNames, view.ChecksExpected = head.Checks, &evaluated.state, evaluated.names, head.ChecksExpected
-	a.Estimate(ctx, repo, view.Head, view.Checks)
-	return view, a.OrderChecks(view.Checks)
+	return view, a.prepareChecks(repo.ID, view.Checks)
 }
 
 // displayChecks adds host checks only after evaluating the local required checks.
@@ -201,13 +199,12 @@ func (a *App) commitChecks(ctx context.Context, c *caller, path, sha string) (*C
 		if err != nil {
 			return err
 		}
-		a.Estimate(ctx, repo, commit.SHA, checks.Checks)
 		verification, err := a.verificationForCommit(ctx, repo, commit.SHA)
 		if err != nil {
 			return err
 		}
 		view = &CommitChecksView{SHA: commit.SHA, Checks: checks, Verification: verification}
-		return a.OrderChecks(checks.Checks)
+		return a.prepareChecks(repo.ID, checks.Checks)
 	})
 	return view, err
 }

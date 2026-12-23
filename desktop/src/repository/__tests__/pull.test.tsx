@@ -1310,11 +1310,11 @@ describe("pull request review", () => {
   });
 
   it.each([
-    ["en", "3m 12s", "1m 5s · about 55s left", "1m 7s · about 53s left", "1m 0s · 30s last time"],
-    ["ja", "3分12秒", "1分5秒 · 残り約 55秒", "1分7秒 · 残り約 53秒", "1分0秒 · 前回 30秒"],
+    ["en", "3m 12s", "1m 05s", "1m 07s", "Over estimate", "About 1 min", "Under 1 min"],
+    ["ja", "3分12秒", "1分05秒", "1分07秒", "目安を超過", "約1分", "1分未満"],
   ] as const)(
     "says how long each check ran, and while one runs how long so far and what is left (%s)",
-    async (language, took, running, later, past) => {
+    async (language, took, running, later, past, minute, under) => {
       // The page's clock stands still but for the timers advanced below.
       vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
       vi.setSystemTime(new Date("2026-10-24T10:00:00Z"));
@@ -1354,7 +1354,7 @@ describe("pull request review", () => {
                 attempt_id: "att_2",
                 runner: "windows-runner",
                 started_at: ago(65),
-                expected_secs: 120,
+                expected_secs: 126,
                 ...unfinished,
               },
               {
@@ -1398,10 +1398,16 @@ describe("pull request review", () => {
       expect(
         within(region).getByRole("button", { name: words["ci.open"].replace("{{name}}", "test") }),
       ).toHaveTextContent(`${words["ci.runner"]}: Linux box`);
-      expect(
-        within(region).getByRole("button", { name: words["ci.open"].replace("{{name}}", "lint") }),
-      ).toHaveTextContent(`${words["ci.runner"]}: windows-runner`);
-      // Past its estimate, a running check says what the job took before.
+      const row = within(region).getByRole("button", {
+        name: words["ci.open"].replace("{{name}}", "lint"),
+      });
+      expect(row).toHaveTextContent(`${words["ci.runner"]}: windows-runner`);
+      expect(row).toHaveAccessibleDescription(expect.stringContaining(words["ci.elapsed"]));
+      expect(row).toHaveAccessibleDescription(expect.stringContaining(words["ci.remaining"]));
+      expect(within(row).getByText(minute)).toHaveAttribute(
+        "title",
+        expect.stringContaining(language === "ja" ? "2分06秒" : "2m 06s"),
+      );
       expect(within(region).getByText(past)).toBeInTheDocument();
       // A running check counts each second.
       const lint = within(region).getByText(running);
@@ -1409,6 +1415,11 @@ describe("pull request review", () => {
         vi.advanceTimersByTime(2000);
       });
       expect(lint).toHaveTextContent(later);
+      expect(within(row).getByText(under)).toBeInTheDocument();
+      act(() => {
+        vi.advanceTimersByTime(59000);
+      });
+      expect(within(row).getByText(past)).toBeInTheDocument();
       // A queued one has no time yet.
       const queued = within(region).getByRole("button", {
         name: words["ci.open"].replace("{{name}}", "fmt"),
