@@ -509,7 +509,7 @@ func (a *App) sweepRepair(ctx context.Context, repo *Repo, p *repairPending) err
 			if err != nil {
 				return 0, err
 			}
-			rank, err := rankFirst(r, repo.Workspace, "ready")
+			rank, err := rankIn(r, repo.Workspace, ItemID{repo.ID, n}, "ready", nil, nil)
 			if err != nil {
 				return 0, err
 			}
@@ -543,7 +543,7 @@ func (a *App) sweepRepair(ctx context.Context, repo *Repo, p *repairPending) err
 			t.UpdatedAt = at
 			if t.Lane == "new" {
 				t.Lane = "ready"
-				t.Rank, err = rankFirst(r, t.Workspace, "ready")
+				t.Rank, err = rankIn(r, t.Workspace, idOf(t), "ready", nil, nil)
 				if err != nil {
 					return 0, err
 				}

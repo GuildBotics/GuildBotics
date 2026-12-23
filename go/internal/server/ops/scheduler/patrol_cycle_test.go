@@ -175,9 +175,9 @@ func TestPatrolRunsTicketAtNextPollAfterPullRefreshFails(t *testing.T) {
 
 func TestPatrolConsumesFailedRefreshesAndRetriesUnavailableOnes(t *testing.T) {
 	f := newPatrolFixture(t, branviltest.NewWorld(t, nil))
+	second := f.ticket("Second ticket").S("url")
 	firstTicket := f.ticket("First ticket")
 	first := firstTicket.S("url")
-	second := f.ticket("Second ticket").S("url")
 	f.faults.Fail("refresh", base.ErrServiceUnavailable)
 	for range 2 {
 		f.cycle(t.Context(), deferred, false, "")
@@ -212,8 +212,8 @@ func TestPatrolCandidateFetchErrorsEndTheBatchAndKeepTheirClass(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			f := newPatrolFixture(t, branviltest.NewWorld(t, nil))
-			first := f.ticket("First ticket").S("url")
 			f.ticket("Second ticket")
+			first := f.ticket("First ticket").S("url")
 			f.faults.Fail("refresh", base.ErrServiceFailed)
 			f.cycle(t.Context(), failed, false, "")
 			f.faults.Clear()
@@ -243,8 +243,8 @@ func TestPatrolRunHistoryFailureDuringRefreshOnlyConsumesThatCandidate(t *testin
 	f := newPatrolFixture(t, branviltest.NewWorld(t, nil))
 	completed := f.ticket("Previous work").S("url")
 	f.cycle(t.Context(), succeeded, true, completed)
-	f.ticket("First candidate")
 	last := f.ticket("Remaining candidate").S("url")
+	f.ticket("First candidate")
 	records := f.records()
 	if len(records) != 1 {
 		t.Fatalf("previous work records = %v", records)
@@ -269,9 +269,9 @@ func TestPatrolRunHistoryFailureDuringRefreshOnlyConsumesThatCandidate(t *testin
 
 func TestPatrolCancellationLeavesTheCandidateAvailable(t *testing.T) {
 	f := newPatrolFixture(t, branviltest.NewWorld(t, nil))
+	second := f.ticket("Second ticket")
 	firstTicket := f.ticket("First ticket")
 	first := firstTicket.S("url")
-	second := f.ticket("Second ticket")
 	// Make a new comment eligible after the failed run without advancing a wall clock.
 	assigned, ok := base.ParseTimestamp(firstTicket.S("assignee", "assigned_at"))
 	if !ok {

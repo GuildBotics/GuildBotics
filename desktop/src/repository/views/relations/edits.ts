@@ -3,7 +3,7 @@
 import type { TicketPatch } from "../../api/endpoints";
 import { ticketRef, type Card, type Lane, type Ticket } from "../../api/types";
 
-/** A ticket's update, or its move in a lane of its board: just before or after a ticket of it (`at`), or to its end. */
+/** A ticket's update, or its move in a lane of its board: just before or after a ticket of it (`at`), or to its start. */
 export type Change = { repo: string; key: string } & (
   { patch: TicketPatch } | { lane: Lane; at?: { before: string } | { after: string } }
 );

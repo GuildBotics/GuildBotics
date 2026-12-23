@@ -365,7 +365,7 @@ type NewTicket struct {
 	Labels       []string `json:"labels,omitzero"`
 	DefineLabels []string `json:"define_labels,omitzero"`
 	// Lane is the open lane of its workspace's board the ticket goes to the
-	// end of: new, ready or in_progress.
+	// start of: new, ready or in_progress.
 	Lane        *string  `json:"lane"`
 	Interactive bool     `json:"interactive,omitzero"`
 	Assignee    *string  `json:"assignee"`
@@ -1380,7 +1380,7 @@ func laneCard(r *store.Reader, workspace, lane, card string, exclude ItemID) ([]
 	return cardKey(workspace, lane, t.Rank, repoID, number), nil
 }
 
-// neighbour is the card key and rank next to from (exclusive; the lane's end
+// neighbour is the card key and rank next to from (exclusive; the lane's start
 // when nil) in the given direction, skipping exclude. Reads at most two index
 // entries, whatever the lane holds.
 func neighbour(r *store.Reader, lanePrefix, from []byte, forward bool, exclude ItemID) ([]byte, string, error) {
@@ -1394,11 +1394,7 @@ func neighbour(r *store.Reader, lanePrefix, from []byte, forward bool, exclude I
 		}
 		entries, err = r.Range(store.IxCards, start, laneEnd, 2, false)
 	} else {
-		end := laneEnd
-		if from != nil {
-			end = store.Excluded(from)
-		}
-		entries, err = r.Range(store.IxCards, store.Included(lanePrefix), end, 2, true)
+		entries, err = r.Range(store.IxCards, store.Included(lanePrefix), store.Excluded(from), 2, true)
 	}
 	if err != nil {
 		return nil, "", err
@@ -1430,7 +1426,7 @@ func lanePrefix(board, lane string) store.Key {
 
 // rankIn is the rank of ticket own's card placed in lane of the board of
 // workspace board: before the card before, after the card after, or at the
-// lane's end. Only the neighbours of the new position are read, so the cost
+// lane's start. Only the neighbours of the new position are read, so the cost
 // does not grow with the lane (the done lane keeps every finished ticket).
 func rankIn(r *store.Reader, board string, own ItemID, lane string, before, after *string) (string, error) {
 	prefix := lanePrefix(board, lane)
@@ -1475,18 +1471,8 @@ func rankIn(r *store.Reader, board string, own ItemID, lane string, before, afte
 		}
 		return rankBetween(ra, rb), nil
 	}
-	_, last, err := neighbour(r, prefix, nil, false, own)
-	return rankBetween(last, ""), err
-}
-
-// rankFirst is the rank before the first card, reading only that card.
-func rankFirst(r *store.Reader, board, lane string) (string, error) {
-	first, err := r.PrefixRaw(store.IxCards, lanePrefix(board, lane), nil, 1)
-	if err != nil || len(first) == 0 {
-		return rankBetween("", ""), err
-	}
-	rank, err := cardRank(first[0].Key)
-	return rankBetween("", rank), err
+	_, first, err := neighbour(r, prefix, nil, true, own)
+	return rankBetween("", first), err
 }
 
 // place moves a ticket to a lane of its workspace's board (see rankIn). The

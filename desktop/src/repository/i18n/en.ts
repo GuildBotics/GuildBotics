@@ -792,7 +792,7 @@ export const en = {
   "relations.newCount": "New {{count}}",
   "relations.closeFresh": "Close new tickets",
   "relations.noFresh": "No new tickets.",
-  "relations.endReady": "Move to end of Ready",
+  "relations.topReady": "Move to top of Ready",
   "relations.readyGap": "Drop next to a Ready card",
   "relations.openFresh": "Open New at the top right to see new tickets.",
   "relations.freshShown": "New tickets are listed in the panel on the right.",

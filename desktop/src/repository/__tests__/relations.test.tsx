@@ -1529,15 +1529,34 @@ describe("relations: order and new tickets", () => {
     );
   });
 
+  it("moves a panel row to the top of Ready without a visible anchor", async () => {
+    const user = userEvent.setup();
+    const path = "/api/v1/repos/acme/demo/tickets/6/board";
+    const fake = fakeApi(routes({ open: [card("6", "new")] }, { ["PUT " + path]: json(200, {}) }));
+    renderApp("/workspaces/acme/task-flow");
+    await toggleFresh(user);
+    await user.click(screen.getByRole("button", { name: "Move to top of Ready" }));
+    await waitFor(() => expect(fake.calls("PUT", path)[0]?.body).toEqual({ lane: "ready" }));
+  });
+
   it("reorders siblings within their lane", async () => {
     const user = userEvent.setup();
     const path = "/api/v1/repos/acme/demo/tickets/3/board";
     const fake = fakeApi(withRepo({ ["PUT " + path]: json(200, {}) }));
     await shown();
     await openParent(user);
-    layOut("2", "3");
+    layOut("2");
+    const column = anchor("2").parentElement!;
+    column.style.rowGap = "16px";
+    anchor("2").getBoundingClientRect = () => new DOMRect(0, 116, 260, 100);
     fireEvent.dragStart(draggable("3"), { dataTransfer: dataTransfer() });
-    dragAt("drop", article("2"), 10);
+    dragAt("dragover", column, 224);
+    expect(anchor("2")).not.toHaveClass("insert-after");
+    dragAt("dragover", article("2"), 120);
+    expect(anchor("2")).toHaveClass("insert-before");
+    dragAt("dragover", column, 108);
+    expect(anchor("2")).toHaveClass("insert-before");
+    dragAt("drop", column, 108);
     await waitFor(() =>
       expect(fake.calls("PUT", path)[0]?.body).toEqual({ lane: "ready", before: "acme/demo#2" }),
     );
@@ -1592,8 +1611,12 @@ describe("relations: order and new tickets", () => {
     fakeApi(withRepo());
     await shown();
     layOut("4");
+    const column = anchor("4").parentElement!;
+    column.style.rowGap = "16px";
     fireEvent.dragStart(draggable("7"), { dataTransfer: dataTransfer() });
     dragAt("dragover", article("4"), 90);
+    dragAt("dragover", column, 108);
+    expect(anchor("4")).toHaveClass("insert-after", "refused");
     expect(within(anchor("4")).getByRole("status")).toHaveTextContent(
       "Only New or Done tickets can go here",
     );

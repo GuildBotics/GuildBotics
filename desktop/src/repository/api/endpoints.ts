@@ -189,7 +189,7 @@ export interface TicketPatch {
 const ticketPath = (repo: string, key: string) => `/repos/${enc(repo)}/tickets/${enc(key)}`;
 
 export const tickets = {
-  /** The ticket goes last in `lane` of its workspace's board (`new` without one). */
+  /** The ticket goes first in its lane on the workspace board. */
   create: (
     repo: string,
     body: {

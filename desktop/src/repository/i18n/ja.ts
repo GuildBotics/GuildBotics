@@ -792,7 +792,7 @@ export const ja: Record<MessageKey, string> = {
   "relations.newCount": "新規 {{count}}",
   "relations.closeFresh": "新規チケットを閉じる",
   "relations.noFresh": "新規チケットはありません。",
-  "relations.endReady": "着手可の最後へ",
+  "relations.topReady": "着手可の最初へ",
   "relations.readyGap": "着手可のカードに接するすき間に置けます",
   "relations.openFresh": "新規チケットは右上の「新規」から開けます。",
   "relations.freshShown": "新規チケットは右のパネルに表示しています。",

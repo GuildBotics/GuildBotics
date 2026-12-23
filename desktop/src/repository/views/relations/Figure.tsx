@@ -2,7 +2,7 @@
 // lines between them drawn over it in SVG, and the drags that relate and order tickets.
 
 import { ActionIcon, Button, Text } from "@mantine/core";
-import { ListEnd, Plus } from "lucide-react";
+import { ListStart, Plus } from "lucide-react";
 import { TicketLink } from "../ticket/TicketLink";
 import { PanelHeader } from "./PanelHeader";
 import {
@@ -41,7 +41,7 @@ type Place = { before: string } | { after: string };
 interface Aim {
   ref: string;
   side?: "before" | "after";
-  /** What the drop does (a lane: the card moved to its end); null beside a card where it cannot go (only among tickets of its own lane). */
+  /** What the drop does (a lane: the card moved to its start); null beside a card where it cannot go (only among tickets of its own lane). */
   drop: Edit | Place | { lane: Lane } | null;
   /** What can be placed here, or where a panel row can go. */
   refused?: string;
@@ -330,8 +330,8 @@ export function Figure({
         : null;
     const refOf = (n: Element | null) => n?.getAttribute("data-ticket") ?? "";
     const target = e.target instanceof Element ? e.target : null;
-    const column = !from && target?.matches(".rel-column") ? target : null;
-    const gap = column && gapAnchor(column, e);
+    const column = target?.matches(".rel-column") ? target : null;
+    const gap = column && (!from || column === from.parentElement) && gapAnchor(column, e);
     const el = gap ?? target?.closest("[data-ticket]");
     if (el && (from ? el !== from && el.parentElement === from.parentElement : !column || gap)) {
       const box = el.getBoundingClientRect();
@@ -582,12 +582,12 @@ export function Figure({
                   </TicketLink>
                   <ActionIcon
                     color="neutral"
-                    title={t("relations.endReady")}
-                    aria-label={t("relations.endReady")}
+                    title={t("relations.topReady")}
+                    aria-label={t("relations.topReady")}
                     disabled={!editable}
                     onClick={() => onLane(card, "ready")}
                   >
-                    <ListEnd size={16} />
+                    <ListStart size={16} />
                   </ActionIcon>
                 </li>
               ))}
