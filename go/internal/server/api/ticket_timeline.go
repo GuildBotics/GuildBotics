@@ -125,15 +125,15 @@ func optionalTime(stamp *string) time.Time {
 
 func (t *timeline) read(workspace string, focus *timelineItem) ([]any, any, error) {
 	order := []timelineItem{}
-	seen := map[timelineItem]bool{}
-	add := func(name timelineItem) {
-		if !seen[name] {
+	includeWithoutWork := map[timelineItem]bool{}
+	add := func(name timelineItem, unconditional bool) {
+		if _, exists := includeWithoutWork[name]; !exists {
 			order = append(order, name)
-			seen[name] = true
 		}
+		includeWithoutWork[name] = unconditional || includeWithoutWork[name]
 	}
 	if focus != nil {
-		add(*focus)
+		add(*focus, true)
 	}
 	work := []timelineSession{}
 	for _, raw := range t.sessions {
@@ -175,7 +175,7 @@ func (t *timeline) read(workspace string, focus *timelineItem) ([]any, any, erro
 		}
 		work = append(work, timelineSession{row, tickets, pulls, nil})
 		for _, name := range orderedTimelineItems(tickets) {
-			add(name)
+			add(name, false)
 		}
 	}
 	var summary any
@@ -200,12 +200,12 @@ func (t *timeline) read(workspace string, focus *timelineItem) ([]any, any, erro
 			return nil, nil, err
 		}
 		for _, name := range ciTickets {
-			add(name)
+			add(name, true)
 		}
 	}
 	rows := []any{}
 	for _, name := range order {
-		row, err := t.ticket(name, work)
+		row, err := t.ticket(name, work, includeWithoutWork[name])
 		if err != nil {
 			return nil, nil, err
 		}
@@ -296,7 +296,7 @@ func (t *timeline) ended(value *string) time.Time {
 	return t.now
 }
 
-func (t *timeline) ticket(name timelineItem, sessions []timelineSession) (map[string]any, error) {
+func (t *timeline) ticket(name timelineItem, sessions []timelineSession, include bool) (map[string]any, error) {
 	view, err := t.host.Ticket(name.repo, name.key)
 	if err != nil {
 		return nil, err
@@ -342,7 +342,8 @@ func (t *timeline) ticket(name timelineItem, sessions []timelineSession) (map[st
 					(p.view.ClosedAt == nil || !optionalTime(p.view.ClosedAt).Before(recordTime(part, "started_at")))
 			})
 		}
-		bars := t.bars(part, start)
+		bars, overlaps := t.bars(part, start)
+		include = include || overlaps
 		switch {
 		case index < 0:
 			work = append(work, bars...)
@@ -351,6 +352,9 @@ func (t *timeline) ticket(name timelineItem, sessions []timelineSession) (map[st
 		default:
 			pulls[index].reviews = append(pulls[index].reviews, bars...)
 		}
+	}
+	if !include {
+		return nil, nil
 	}
 	events := []map[string]any{}
 	event := func(kind, at, account, url string) map[string]any {
