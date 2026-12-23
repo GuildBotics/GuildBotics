@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	hcs "github.com/Microsoft/hcsshim"
 	"github.com/Microsoft/hcsshim/hcn"
 	"github.com/google/uuid"
 	"golang.org/x/sys/windows"
@@ -28,6 +29,10 @@ type switchPolicy struct {
 // must never create networks, edit registrations or enable extensions.
 type windowsSystem interface {
 	attemptSystem
+	scratch(hcs.DriverInfo, string, []string) error
+	attach(*hcn.HostComputeNetwork, *hcn.HostComputeEndpoint) (*hcn.HostComputeEndpoint, error)
+	container(string, *hcs.ContainerConfig) (hcs.Container, error)
+	verifyGateway(context.Context, *containerGuest) error
 	authorized(home, language string) error
 	networks(id string) ([]hcn.HostComputeNetwork, error)
 	survey(ctx context.Context, home string) (networkSurvey, error)
@@ -39,6 +44,9 @@ type windowsSystem interface {
 type systemAPI struct{}
 
 func (w *windowsHost) problem(kind string, err error) error {
+	if errors.Is(err, context.DeadlineExceeded) {
+		kind = "timeout"
+	}
 	return fmt.Errorf("%s: %w", base.T(w.language, "cli.server.runner_windows_"+kind), err)
 }
 
@@ -71,7 +79,7 @@ func (w *windowsHost) registration() (privateNAT, error) {
 
 // Stop offering networked work after a failed live isolation check.
 func (w *windowsHost) blockNetwork(ctx context.Context, err error) error {
-	if ctx.Err() == nil {
+	if ctx.Err() == nil && !errors.Is(err, context.DeadlineExceeded) {
 		w.networkErr.Store(&err)
 	}
 	return err
@@ -79,6 +87,10 @@ func (w *windowsHost) blockNetwork(ctx context.Context, err error) error {
 
 func (w *windowsHost) CheckNetwork() error {
 	_, err := w.network()
+	// A job can resume timed-out startup recovery. Inventory must stay read-only.
+	if errors.Is(err, context.DeadlineExceeded) {
+		return nil
+	}
 	return err
 }
 
@@ -113,12 +125,30 @@ func (s privateNAT) matches(n *hcn.HostComputeNetwork) bool {
 		len(n.Ipams) == 1 && len(n.Ipams[0].Subnets) == 1 && n.Ipams[0].Subnets[0].IpAddressPrefix == s.Subnet
 }
 
+// Only one job may finish interrupted startup recovery, including NAT recreation.
+func (w *windowsHost) resumeNetwork(ctx context.Context) error {
+	w.recoveryMu.Lock()
+	defer w.recoveryMu.Unlock()
+	if blocked := w.networkErr.Load(); blocked != nil && errors.Is(*blocked, context.DeadlineExceeded) {
+		return w.recoverNetwork(ctx)
+	}
+	return nil
+}
+
 func (w *windowsHost) recoverNetwork(ctx context.Context) error {
 	s, err := w.registration()
-	if err != nil {
+	if err == nil {
+		err = w.ensureNetwork(ctx, s, hcn.None, false)
+	}
+	if errors.Is(err, context.Canceled) {
 		return err
 	}
-	return w.ensureNetwork(ctx, s, hcn.None, false)
+	if err != nil {
+		w.networkErr.Store(&err)
+	} else {
+		w.networkErr.Store(nil)
+	}
+	return err
 }
 
 func (w *windowsHost) ensureNetwork(ctx context.Context, s privateNAT, flags hcn.NetworkFlags, install bool) error {
