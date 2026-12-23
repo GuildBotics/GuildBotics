@@ -3,6 +3,7 @@ package branvil
 import (
 	"cmp"
 	"encoding/json/v2"
+	"log/slog"
 	"slices"
 	"sync"
 	"time"
@@ -178,6 +179,9 @@ func (idx *spaceIndex) prepare(db *store.Store, closing <-chan struct{}) {
 			repos[x.Repo] = append(repos[x.Repo], x)
 		}
 	})
+	if idx.err != nil {
+		slog.Warn("CI: job duration estimates unavailable", "error", idx.err)
+	}
 	for _, xs := range repos {
 		slices.SortFunc(xs, byFinish)
 	}

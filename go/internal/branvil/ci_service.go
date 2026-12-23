@@ -306,7 +306,7 @@ func (a *App) prepareChecks(repo string, checks []CICheck) error {
 		}
 		<-idx.ready
 		if idx.err != nil {
-			return idx.err
+			break // Never estimate from a partial history. Still order the checks.
 		}
 		idx.mu.Lock()
 		xs := slices.Clone(idx.recent[jobKey{repo, c.Name}])

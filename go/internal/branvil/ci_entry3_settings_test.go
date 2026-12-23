@@ -1033,3 +1033,35 @@ func TestCheckEstimate(t *testing.T) {
 		t.Fatal(check)
 	}
 }
+
+func TestCheckEstimateUnavailableWhenHistoryIsUnreadable(t *testing.T) {
+	t.Parallel()
+	w := branviltest.NewWorld(t, nil)
+	if err := w.Service.Store.Write(func(tx *store.Writer) error {
+		return tx.Put(store.CIAttempts, branvil.AttemptKey("att_unreadable"), "invalid attempt")
+	}); err != nil {
+		t.Fatal(err)
+	}
+	w.Restart()
+	runner := branviltest.NewRunner(w, "worker")
+	head := w.PushChange("setup", ".guildbotics-ci.toml", macJob("mac", "", "true")+imagePipeline)
+	w.OpenPull("setup", []any{})
+	// A new success cannot make the incomplete history trustworthy.
+	c := runner.NextClaim()
+	if status, result := runner.Post(c, "finish", map[string]any{"lease": c.S("lease"), "conclusion": "success", "image_digest": branviltest.RunnerDigest}); status != 200 {
+		t.Fatal(result)
+	}
+	w.Want(200, "POST", w.RepoPath()+"/jobs/"+c.S("attempt_id")+"/retry", w.Rowan, map[string]any{})
+	id := runner.NextClaim().S("attempt_id")
+	w.Want(500, "GET", w.RepoPath()+"/ci-spaces", w.Rowan, nil)
+	for _, path := range []string{"/commits/" + head + "/checks", "/pulls/1/checks"} {
+		checks := w.OK(w.RepoPath()+path, w.Rowan).At("checks")
+		if checks.S(1, "name") != "mac" || checks.S(1, "status") != "queued" {
+			t.Fatal(checks)
+		}
+		check := checks.At(0)
+		if check.S("attempt_id") != id || check.S("status") != "in_progress" || !check.Null("expected_secs") {
+			t.Fatal(check)
+		}
+	}
+}
