@@ -108,9 +108,9 @@ function Trends({ j, repo, onOpen }: Props & { j: JobSummary }) {
     name: string,
     values: (number | null)[],
     format: (n: number) => string,
-    peak?: JobPeak | null,
+    peak: JobPeak | null | "dailyMax",
   ) {
-    const max = Math.max(1, ...values.map((v) => v ?? 0));
+    const max = Math.max(peak === "dailyMax" ? 0 : 1, ...values.map((v) => v ?? 0));
     return (
       <div className="ci-series">
         <span>{name}</span>
@@ -129,11 +129,15 @@ function Trends({ j, repo, onOpen }: Props & { j: JobSummary }) {
           })}
         </div>
         <span>
-          {peak && (
-            <Link to={href.job(repo, peak.id)} go={() => onOpen(peak.id)}>
-              {t(peak === j.longest ? "space.longest" : "space.max", { value: format(peak.value) })}
-            </Link>
-          )}
+          {peak === "dailyMax"
+            ? t("space.max", { value: format(max) })
+            : peak && (
+                <Link to={href.job(repo, peak.id)} go={() => onOpen(peak.id)}>
+                  {t(peak === j.longest ? "space.longest" : "space.max", {
+                    value: format(peak.value),
+                  })}
+                </Link>
+              )}
         </span>
       </div>
     );
@@ -142,7 +146,7 @@ function Trends({ j, repo, onOpen }: Props & { j: JobSummary }) {
     <div>
       <strong>{t("space.daily")}</strong>
       {series(t("space.time"), j.times, duration, j.longest)}
-      {series(t("space.rate"), j.failure_rates, percent)}
+      {series(t("space.rate"), j.failure_rates, percent, "dailyMax")}
       {series(t("space.memory"), j.memories, percent, j.memory)}
       {series(t("space.area"), j.spaces, percent, j.space)}
       <div className="ci-series">

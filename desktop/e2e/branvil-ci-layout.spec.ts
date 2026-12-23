@@ -35,7 +35,7 @@ for (const width of [1440, 1024]) {
         times: series,
         failure_rates: series.map((i) => (i > 77 ? 100 : 0)),
         previous_rate: 0,
-        recent_rate: 66.67,
+        recent_rate: 100,
         memories: series,
         spaces: series,
         recent: [{ id: "att_3", at: latest.at, kind: "failure" }],

@@ -172,8 +172,8 @@ func summarizeJobs(xs []*spaceAttempt, since time.Time) []jobSummary {
 				}
 			}
 		}
-		j.PreviousRate = failureRate(j.counts[24:27])
-		j.RecentRate = failureRate(j.counts[27:])
+		j.PreviousRate = failureRate(j.counts[26:28])
+		j.RecentRate = failureRate(j.counts[28:])
 		slices.Reverse(j.Recent)
 		j.Recent = j.Recent[:min(3, len(j.Recent))]
 		for _, r := range j.areas {

@@ -483,8 +483,8 @@ it("opens the warned repository and links the active warning and latest measurem
           { area: "RAM", latest, alert, state: "caution" },
         ],
         since: "2026-12-01",
-        runs: 5,
-        failed: 1,
+        runs: 7,
+        failed: 2,
         startup: 1,
         timeout: 0,
         median: 13,
@@ -493,19 +493,29 @@ it("opens the warned repository and links the active warning and latest measurem
         space: null,
         recent: [{ id: "att_high", kind: "startup_failure", at: alert.at }],
         times: [13],
-        failure_rates: [...Array(29).fill(null), 25],
+        failure_rates: [...Array(25).fill(null), 50, 0, null, null, 25],
         previous_rate: 0,
         recent_rate: 25,
         memories: [null],
         spaces: [90],
       },
       {
-        job: "alpha",
+        job: "beta",
         previous_rate: null,
+        recent_rate: 20,
+        areas: [],
+        runs: 5,
+        failed: 1,
+        median: null,
+        memory: null,
+      },
+      {
+        job: "alpha",
+        previous_rate: 25,
         recent_rate: 0,
         areas: [],
-        runs: 3,
-        failed: 0,
+        runs: 10,
+        failed: 1,
         median: null,
         memory: { peak: 50, limit: 100, value: 50, id: "att_mem" },
       },
@@ -530,8 +540,9 @@ it("opens the warned repository and links the active warning and latest measurem
     "aria-sort",
     "descending",
   );
-  expect(table.getAllByText("Not measured")).toHaveLength(3);
-  expect(names()).toEqual(["build", "alpha"]);
+  expect(table.getAllByText("Not measured")).toHaveLength(6);
+  expect(names()).toEqual(["build", "beta", "alpha"]);
+  expect(table.getAllByRole("img", { name: /Failure rate/ })).toHaveLength(2);
   for (const [label, first, last] of [
     ["Job", "alpha", "build"],
     ["Duration", "build", "build"],
@@ -545,10 +556,16 @@ it("opens the warned repository and links the active warning and latest measurem
     await user.click(button);
     expect(names()[0]).toBe(last);
   }
-  expect(table.getByRole("img", { name: /Failure rate up.*0%.*25%/ })).toBeVisible();
+  expect(
+    table.getByRole("img", { name: /Failure rate up.*preceding 2 days 0%.*last 2 days 25%/ }),
+  ).toBeVisible();
+  expect(
+    table.getByRole("img", { name: /Failure rate down.*preceding 2 days 25%.*last 2 days 0%/ }),
+  ).toBeVisible();
   const expand = table.getByRole("button", { name: "build" });
   await user.click(expand);
   expect(table.getByRole("img", { name: "2026-12-30 · 25%" })).toBeVisible();
+  expect(table.getByText("Max 50%")).toBeVisible();
   expect(table.getByText(/Startup failures 1/)).toBeVisible();
   await user.click(expand);
   expect(table.queryByText("Daily trends")).toBeNull();

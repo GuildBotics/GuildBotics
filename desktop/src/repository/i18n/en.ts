@@ -762,9 +762,9 @@ export const en = {
   "space.latest": "Latest by workspace",
   "space.daily": "Daily trends",
   "space.recent": "Recent failures",
-  "space.rising": "Failure rate up · preceding 3 days {{previous}} → last 3 days {{recent}} (UTC)",
+  "space.rising": "Failure rate up · preceding 2 days {{previous}} → last 2 days {{recent}} (UTC)",
   "space.falling":
-    "Failure rate down · preceding 3 days {{previous}} → last 3 days {{recent}} (UTC)",
+    "Failure rate down · preceding 2 days {{previous}} → last 2 days {{recent}} (UTC)",
   "space.breakdown": "Failures {{failure}} · Startup failures {{startup}} · Timeouts {{timeout}}",
   "space.max": "Max {{value}}",
   "space.longest": "Longest {{value}}",
