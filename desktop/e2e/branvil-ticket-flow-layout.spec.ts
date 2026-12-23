@@ -297,7 +297,7 @@ async function screenshot(page: Page, name: string, width: number, ready?: () =>
   }
 }
 
-test("drops above a dependency-shifted card at the end of Ready", async ({ page }) => {
+test("moves a panel row to the top of Ready in empty space above a dependency-shifted card", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1100 });
   await fixture(page, { fresh: 1, delayed: true });
   await page.goto(flowPage);

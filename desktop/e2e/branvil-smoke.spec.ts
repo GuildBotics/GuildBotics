@@ -110,13 +110,44 @@ test("creates a ticket, moves it from the new tickets panel, and persists the mo
       response.request().method() === "PUT" &&
       /^\/api\/v1\/repos\/[^/]+\/tickets\/[^/]+\/board$/.test(new URL(response.url()).pathname),
   );
-  await row.getByRole("button", { name: /Move to end of Ready|着手可の最後へ/ }).click();
+  await row.getByRole("button", { name: /Move to top of Ready|着手可の最初へ/ }).click();
   expect((await saved).ok()).toBe(true);
   const ready = card.getByRole("button", { name: /^(Lane of .*: Ready |.* のレーン: 着手可 )/ });
   await expect(ready).toBeVisible();
 
   await page.reload();
   await expect(ready).toBeVisible();
+});
+
+test("persists a card dropped in the space between two Ready cards", async ({ page }) => {
+  // Keep the drag source and the gap in view together.
+  await page.setViewportSize({ width: 1440, height: 1200 });
+  await openTaskFlow(page);
+  for (const title of ["Gap third", "Gap second", "Gap first"]) {
+    await addTicket(page);
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("combobox", { name: /^(Lane|レーン)$/ }).click();
+    await page.getByRole("option", { name: /^(Ready|着手可)$/ }).click();
+    await dialog.getByRole("textbox", { name: /^(Title|タイトル)$/ }).fill(title);
+    await dialog.getByRole("button", { name: /^(Create ticket|チケットを作成)$/ }).click();
+    await expect(page.getByRole("article", { name: new RegExp(title) })).toBeVisible();
+  }
+  const cards = page.getByRole("article", { name: /Gap / });
+  await expect(cards).toHaveText([/Gap first/, /Gap second/, /Gap third/]);
+  // Hover can scroll the figure, so measure the gap afterwards.
+  await cards.nth(2).hover({ position: { x: 40, y: 8 } });
+  const first = (await cards.nth(0).boundingBox())!;
+  const second = (await cards.nth(1).boundingBox())!;
+  const x = first.x + 40;
+  const y = (first.y + first.height + second.y) / 2;
+  await page.mouse.down();
+  await page.mouse.move(x, y, { steps: 12 });
+  await page.mouse.move(x + 1, y);
+  await page.mouse.up();
+  const order = [/Gap first/, /Gap third/, /Gap second/];
+  await expect(cards).toHaveText(order);
+  await page.reload();
+  await expect(cards).toHaveText(order);
 });
 
 test("shows a change made elsewhere without a reload (event stream)", async ({ page }) => {

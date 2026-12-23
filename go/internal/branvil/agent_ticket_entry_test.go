@@ -135,7 +135,7 @@ func TestAgentTrackerReadsPaginatesAndRespectsBoardPlacement(t *testing.T) {
 			Title: title, Lane: stringPtr("ready"),
 		})).View
 	}
-	one, two := create("First needle"), create("Second needle")
+	two, one := create("Second needle"), create("First needle")
 	create("An unrelated item")
 	agentResult[branvil.Written[*branvil.TicketView]](t)(a.UpdateTicket(ctx, two.URL, branvil.AgentTicketUpdate{Before: one.URL}))
 	read := agentResult[branvil.ReadPage](t)

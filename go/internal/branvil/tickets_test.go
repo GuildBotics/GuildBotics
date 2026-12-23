@@ -119,6 +119,9 @@ func TestCreationCommitsAssignmentModeRelationsAndLaneTogether(t *testing.T) {
 			if relation == "none" {
 				lane = "new"
 			}
+			if first := w.OK("/workspaces/acme/board/cards?lane="+lane, w.Mira).S("items", 0, "key"); first != ticket.S("key") {
+				t.Errorf("%s: first in %s: %s, want %s", what, lane, first, ticket.S("key"))
+			}
 			if ticket.S("lane") != lane || ticket.B("interactive") != interactive ||
 				ticket.S("assignee", "name") != "mira" ||
 				!same(ticket.At("assignee", "assigned_at"), ticket.At("created_at")) ||
@@ -412,7 +415,7 @@ func TestTicketLifecycleAndBoard(t *testing.T) {
 	t.Parallel()
 	w := branviltest.NewWorld(t, nil)
 	ticket := w.Ticket("Fix login")
-	// Created at the end of new unless another lane is given.
+	// Created at the start of new unless another lane is given.
 	if ticket.S("key") != "1" || ticket.S("url") != w.URL+"/workspaces/acme/repos/demo/tickets/1" ||
 		ticket.S("repository") != branviltest.Repo || ticket.S("lane") != "new" || ticket.S("state") != "open" {
 		t.Errorf("created: %v", ticket)
@@ -425,7 +428,7 @@ func TestTicketLifecycleAndBoard(t *testing.T) {
 		t.Errorf("the refusal does not list the labels: %v", v)
 	}
 
-	// Created at the end of another lane of the workspace's board.
+	// Created at the start of another lane of the workspace's board.
 	if second := w.Want(201, "POST", ticketsPath(w), w.Mira, map[string]any{"title": "Second", "lane": "ready"}); second.S("lane") != "ready" {
 		t.Errorf("second: %v", second)
 	}
@@ -560,7 +563,7 @@ func TestTicketsAreNumberedAndLabelledPerRepository(t *testing.T) {
 		w.Want(200, "PUT", path+"/board", w.Mira, map[string]any{"lane": "ready"})
 	}
 	w.Want(200, "PUT", ticketsPath(w)+"/2/board", w.Mira, map[string]any{"lane": "ready", "before": "acme/other#1"})
-	if got := cardRefs(w.OK("/workspaces/acme/board/cards?lane=ready", w.Mira)); !slices.Equal(got, []string{"acme/demo#1", "acme/demo#2", "acme/other#1"}) {
+	if got := cardRefs(w.OK("/workspaces/acme/board/cards?lane=ready", w.Mira)); !slices.Equal(got, []string{"acme/demo#2", "acme/other#1", "acme/demo#1"}) {
 		t.Errorf("ready: %v", got)
 	}
 }
@@ -654,12 +657,12 @@ func TestWorkspacesHoldRepositoriesAndOneBoardEach(t *testing.T) {
 		code          string
 	}{
 		{"acme/demo#3", "acme/demo#1", 404, "not_found"},
-		{"acme/demo#2", "acme/demo#3", 400, "invalid"},
+		{"acme/demo#3", "acme/demo#2", 400, "invalid"},
 	} {
 		status, v := w.Put(board, w.Mira, map[string]any{"lane": "ready", "before": c.before, "after": c.after})
 		branviltest.WantError(t, status, v, c.status, c.code, "invalid board anchors")
 	}
-	if got := cards("acme"); !slices.Equal(got, []string{"acme/demo#1", "acme/demo#2", "acme/demo#3"}) {
+	if got := cards("acme"); !slices.Equal(got, []string{"acme/demo#3", "acme/demo#2", "acme/demo#1"}) {
 		t.Errorf("acme: %v", got)
 	}
 }
@@ -717,8 +720,16 @@ func TestTicketStateAndDoneLaneMoveTogether(t *testing.T) {
 		}
 	}
 
+	w.Want(201, "POST", ticketsPath(w), w.Owner, map[string]any{"title": "Already ready", "lane": "ready"})
+	for _, lane := range []string{"new", "in_progress", "done"} {
+		put(one, w.Owner, lane)
+		put(one, w.Owner, "ready")
+		if first := w.OK("/workspaces/acme/board/cards?lane=ready", w.Owner).S("items", 0, "key"); first != "1" {
+			t.Errorf("from %s: first in ready: %s", lane, first)
+		}
+	}
+
 	// The owner's move into done closes as completed; into another lane reopens.
-	put(one, w.Owner, "ready")
 	state("the owner's move into done", put(one, w.Owner, "done"), "done", "closed", "completed")
 	state("the owner's move out of done", put(one, w.Owner, "in_progress"), "in_progress", "open", nil)
 

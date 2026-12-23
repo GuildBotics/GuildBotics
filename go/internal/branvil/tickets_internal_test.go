@@ -85,38 +85,18 @@ func (p *placements) want(lane string, numbers ...uint64) {
 	}
 }
 
-func TestFirstRankPrecedesExistingCardsWithoutReorderingThem(t *testing.T) {
-	t.Parallel()
-	p := newPlacements(t)
-	for n := range uint64(3) {
-		p.put(n+1, "ready", "", "")
-	}
-	err := p.store.Write(func(w *store.Writer) (err error) {
-		ticket := placedTicket(4)
-		ticket.Lane = "ready"
-		if ticket.Rank, err = rankFirst(&w.Reader, testBoard, "ready"); err != nil {
-			return err
-		}
-		return writeTicket(w, nil, ticket)
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	p.want("ready", 4, 1, 2, 3)
-}
-
 func TestPlacementReadsNeighboursOnlyAndKeepsTheOrder(t *testing.T) {
 	t.Parallel()
 	p := newPlacements(t)
 	for n := range uint64(5) {
-		p.put(n+1, "ready", "", "")
+		p.put(5-n, "ready", "", "")
 	}
 	p.want("ready", 1, 2, 3, 4, 5)
-	// Without neighbours a card goes last, also when it is already last.
-	p.put(5, "ready", "", "")
-	p.want("ready", 1, 2, 3, 4, 5)
+	// Without neighbours a card goes first, even if it is already first.
 	p.put(1, "ready", "", "")
-	p.want("ready", 2, 3, 4, 5, 1)
+	p.want("ready", 1, 2, 3, 4, 5)
+	p.put(2, "ready", "", "")
+	p.want("ready", 2, 1, 3, 4, 5)
 	// Before / after a card, skipping the moved card itself.
 	p.put(1, "ready", "acme/t#2", "")
 	p.want("ready", 1, 2, 3, 4, 5)
