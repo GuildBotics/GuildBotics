@@ -56,7 +56,7 @@ en:
   runner_windows_missing: "Dedicated NAT is missing. Restart the protected runner to restore it."
   runner_windows_conflict: "Network conflict. Check switch IDs, names and overlapping subnets before restarting the runner."
   runner_windows_create: "Could not create the dedicated NAT. Check HNS and restart the runner."
-  runner_windows_timeout: "Network isolation verification timed out. The next job will retry verification."
+  runner_windows_timeout: "Network isolation verification timed out."
   runner_windows_isolation: "Isolation verification failed. Check the WFP extension and filters, then restart the runner."
   runner_windows_network: "Check the dedicated Windows CI NAT and its WFP switch extension."
   runner_windows_error: "Windows CI is unavailable. %{reason}"
