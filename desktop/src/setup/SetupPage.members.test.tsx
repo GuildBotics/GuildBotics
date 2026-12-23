@@ -884,6 +884,46 @@ describe("MembersSection", () => {
     expect(requests(paths.saveMember)).toHaveLength(0);
   });
 
+  it.each([
+    ["remove", "new"],
+    ["remove", "join"],
+    ["remove", "edit"],
+    ["join", "new"],
+    ["join", "edit"],
+    ["delete", "new"],
+  ] as const)("continues without a discard prompt after %s then %s", async (first, next) => {
+    const user = userEvent.setup();
+    const team = defaultTeam();
+    team.members.push({ ...team.members[0]!, person_id: "carol", name: "Carol" });
+    routes[paths.team] = json(200, team);
+    routes[paths.identities] = json(200, [{ person_id: "bob", name: "Bob", participating: false }]);
+    routes[paths.member] = async (req) => {
+      const id = req.path.split("/").at(-1)!;
+      return json(200, memberConfigDetail({ person_id: id, person_name: id }));
+    };
+    renderSetupPage("/setup?section=members");
+    const click = async (name: string) => user.click(await screen.findByRole("button", { name }));
+    if (first === "join") {
+      await click(t("setup.members.joinLabel"));
+      await click(t("setup.members.addButton"));
+    } else {
+      await click("Edit Alice");
+      const name = t(`setup.members.${first}Button`);
+      await click(name);
+      await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name }));
+    }
+    await waitFor(() => expect(screen.queryByLabelText("Display name")).not.toBeInTheDocument());
+    await click(
+      next === "edit"
+        ? "Edit Carol"
+        : t(next === "join" ? "setup.members.joinLabel" : "setup.members.newButton"),
+    );
+    expect(screen.queryByRole("dialog", { name: "Discard changes" })).not.toBeInTheDocument();
+    expect(await screen.findByLabelText("Display name")).toHaveValue(
+      next === "edit" ? "carol" : next === "join" ? "bob" : "",
+    );
+  });
+
   it("adds a member another workspace has, as its identity was read", async () => {
     const user = userEvent.setup();
     routes[paths.identities] = json(200, [{ person_id: "bob", name: "Bob", participating: false }]);

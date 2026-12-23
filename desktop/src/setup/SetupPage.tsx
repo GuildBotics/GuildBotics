@@ -2941,7 +2941,11 @@ function MembersSection({
     showTab("basic");
   }
 
+  // What the member form was composed against, sent back with the save so an
+  // edit that arrived from elsewhere meanwhile is not replaced unseen.
+  const [memberRead, setMemberRead] = useState<MemberRead | null>(null);
   const clearForm = ({ withDefaults = false }: { withDefaults?: boolean } = {}) => {
+    setMemberRead(null);
     hostDraft.reset();
     setPersonId("");
     setPersonName("");
@@ -3023,9 +3027,6 @@ function MembersSection({
     setIsActive(nextPersonType === "human" ? false : member.is_active);
   };
 
-  // What the member form was composed against, sent back with the save so an
-  // edit that arrived from elsewhere meanwhile is not replaced unseen.
-  const [memberRead, setMemberRead] = useState<MemberRead | null>(null);
   // A member read composes the form only when the server answered it in the
   // workspace this screen shows, as the project's snapshot does. One answered
   // in another is dropped, and the screen reads again which one is open.
@@ -3589,14 +3590,12 @@ function MembersSection({
     setMode("add");
     setEditingPersonId(null);
     setJoiningPersonId(null);
-    setMemberRead(null);
     clearForm({ withDefaults: true });
   };
 
   const startEditMode = (memberId: string) => {
     resetMemberOperations();
     setJoiningPersonId(null);
-    setMemberRead(null);
     clearForm();
     if (memberId === editingPersonId) {
       setEditingPersonId(null);
@@ -4302,7 +4301,6 @@ function MembersSection({
     if (memberFormBusy) return;
     resetMemberOperations();
     setJoiningPersonId(null);
-    setMemberRead(null);
     clearForm();
     setMode("idle");
   };
