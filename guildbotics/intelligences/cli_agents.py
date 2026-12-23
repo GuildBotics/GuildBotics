@@ -325,7 +325,7 @@ CLI_AGENTS: tuple[CliAgentInfo, ...] = (
         # access token has expired whenever it first needs it; listing the
         # models needs it, and makes no turn.
         provision=CliAgentProvision(
-            package="@openai/codex@0.179.0",
+            package="@openai/codex@0.180.0",
             state_root=".codex",
             user_skills=".agents/skills",
             state_root_env="CODEX_HOME",
@@ -404,7 +404,7 @@ CLI_AGENTS: tuple[CliAgentInfo, ...] = (
         # ANTHROPIC_BASE_URL, while `/usage` and the refresh talk to the
         # account endpoints directly and so run where the login is.
         provision=CliAgentProvision(
-            package="@anthropic-ai/claude-code@2.1.354",
+            package="@anthropic-ai/claude-code@2.1.356",
             state_root=".claude",
             user_skills=".claude/skills",
             state_root_env="CLAUDE_CONFIG_DIR",
