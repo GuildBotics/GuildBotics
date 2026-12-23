@@ -5,7 +5,7 @@ import { hasFilter, matchesFilter, type CardFilter } from "../board/ordering";
 
 // Cards are identified by their ticketRef and arrive in board order (lane order, then rank).
 // The figure puts the lanes that matter most first and keeps the board's order
-// within a lane: inside a column, among children, and in the frame of new tickets.
+// within a lane: inside a column, among children, and in the new tickets panel.
 const PRIORITY: readonly Lane[] = ["in_progress", "ready", "new", "done"];
 
 export interface GraphNode {
@@ -17,13 +17,8 @@ export interface GraphNode {
   inner: Level | null;
 }
 
-/** The new tickets without relations, in one frame laid out where the first of them would be. */
-export interface NewFrame {
-  fresh: Card[];
-}
-
 /** Columns from left to right; each column in board order. */
-export type Level = (GraphNode | NewFrame)[][];
+export type Level = GraphNode[][];
 
 export interface GraphEdge {
   /** The ref of the shown node the line starts from (the blocker side). */
@@ -38,6 +33,7 @@ export interface GraphEdge {
 }
 
 export interface Graph {
+  fresh: Card[];
   level: Level;
   edges: GraphEdge[];
   /** The tickets the filter leaves in the figure, also those inside a closed parent. */
@@ -182,16 +178,19 @@ export function buildGraph(
     for (const card of members) {
       const ref = ticketRef(card);
       const kids = children.get(ref);
-      const item = isFresh(card)
-        ? card === fresh[0] && { fresh }
-        : { card, ref, hasChildren: !!kids, inner: kids && isOpen(ref) ? levelOf(kids) : null };
-      if (item) (level[columnOf(ref)] ??= []).push(item);
+      (level[columnOf(ref)] ??= []).push({
+        card,
+        ref,
+        hasChildren: !!kids,
+        inner: kids && isOpen(ref) ? levelOf(kids) : null,
+      });
     }
     return level;
   };
 
   return {
-    level: levelOf(shown.filter((c) => !parentOf(c))),
+    fresh,
+    level: levelOf(shown.filter((c) => !isFresh(c) && !parentOf(c))),
     edges: [...edges.values()],
     shown: new Set(byRef.keys()),
     faint: new Set(filtering ? [...byRef.keys()].filter((ref) => !matched.has(ref)) : []),

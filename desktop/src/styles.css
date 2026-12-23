@@ -3649,6 +3649,7 @@ pre {
     pointer-events: auto;
   }
 
+  .pickup-panel.drop-target,
   .relations-canvas.drop-target {
     outline: 2px dashed var(--color-brand);
     outline-offset: -4px;
@@ -3705,12 +3706,6 @@ pre {
 
   .card.parent {
     background: var(--color-brand-bg-subtle);
-  }
-
-  /* The new-ticket group also has its own icon and label. */
-  .card.fresh {
-    background: var(--color-info-bg);
-    cursor: default;
   }
 
   .rel-frame > .rel-card > .card {
@@ -3911,6 +3906,11 @@ pre {
   }
 
   /* ---- the pickup order beside the task flow ---- */ /* The figure narrows to make room: no card is covered, and it scrolls in its own area as before. */
+  /* When service warnings take up the window, scroll the workspace before the list collapses. */
+  .workspace-fill:has(.relations-board) {
+    min-height: 32rem;
+  }
+
   .relations-board {
     display: flex;
     flex: 1;
@@ -4017,6 +4017,10 @@ pre {
     width: min(320px, 49%);
   }
 
+  .pickup-panel > :not(.pickup-list) {
+    flex-shrink: 0;
+  }
+
   .pickup-list {
     display: flex;
     flex-direction: column;
@@ -4034,6 +4038,22 @@ pre {
     gap: 0 var(--mantine-spacing-xs);
     grid-template-columns: 3ch minmax(0, 1fr) auto;
     grid-template-rows: repeat(2, minmax(0, 1fr));
+  }
+
+  .fresh-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: 1fr;
+  }
+  .fresh-row > a {
+    color: inherit;
+    cursor: grab;
+    min-width: 0;
+    text-decoration: none;
+  }
+
+  .fresh-row > a:hover > :first-child,
+  .fresh-row > a:focus-visible > :first-child {
+    text-decoration: underline;
   }
 
   .pickup-row:focus-visible,

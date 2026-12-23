@@ -621,6 +621,7 @@ describe("task flow cards", () => {
     const user = userEvent.setup();
     renderApp("/workspaces/acme/task-flow");
     await screen.findByText("Title of 1");
+    await user.click(screen.getByRole("button", { name: /^New \d/ }));
     await user.click(screen.getByRole("button", { name: "Add ticket" }));
     const dialog = await screen.findByRole("dialog", { name: "New ticket (New)" });
     await user.type(within(dialog).getByRole("textbox", { name: "Title" }), "Broken button");
@@ -658,6 +659,7 @@ describe("task flow cards", () => {
     const user = userEvent.setup();
     renderApp("/workspaces/acme/task-flow");
     await screen.findByText("Title of 1");
+    await user.click(screen.getByRole("button", { name: /^New \d/ }));
     await user.click(screen.getByRole("button", { name: "Add ticket" }));
     const dialog = within(await screen.findByRole("dialog"));
     await user.type(dialog.getByRole("textbox", { name: "Title" }), "Search");
@@ -702,6 +704,7 @@ describe("task flow cards", () => {
     renderApp("/workspaces/acme/task-flow");
     await screen.findByText("Title of 1");
 
+    await user.click(screen.getByRole("button", { name: /^New \d/ }));
     await user.click(screen.getByRole("button", { name: "Add ticket" }));
     const dialog = await screen.findByRole("dialog", { name: "New ticket (New)" });
     await user.type(within(dialog).getByRole("textbox", { name: "Title" }), "Broken button");

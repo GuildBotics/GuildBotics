@@ -13,7 +13,7 @@ const pageOf = (items: unknown[]) => ({ items, next_cursor: null });
 
 async function fixture(
   page: Page,
-  { withFilters = false, dense = false, withContext = false, withLinks = false } = {},
+  { withFilters = false, dense = false, withContext = false, withLinks = false, fresh = 0, delayed = false } = {},
 ) {
   const origin = new URL(page.url()).origin;
   const ticket = {
@@ -137,6 +137,17 @@ async function fixture(
         },
       ]
     : ready;
+  if (delayed) second.blocked_by = [ready[2]];
+  for (let i = 0; i < fresh; i++) {
+    cards.push({
+      ...ready[2],
+      key: String(i + 6),
+      url: origin + repoPage + "/tickets/" + (i + 6),
+      lane: "new",
+      title: i ? title.repeat(3) : "検索結果を保存する",
+      labels: ["UI"],
+    });
+  }
   const repo = { path: repository, labels: ["UI"], upstream: null, default_branch: "main" };
   const reads = new Map<string, unknown>([
     ["/session", { me: { name: "demo-owner", kind: "owner" }, csrf: "fixture-only" }],
@@ -226,6 +237,11 @@ async function fixture(
       const showClosed =
         withContext && new URL(route.request().url()).searchParams.get("state") === "all";
       await route.fulfill({ json: pageOf(showClosed ? [...cards, closed] : cards) });
+    } else if (path.endsWith("/tickets/6/board")) {
+      await route.fulfill({
+        status: 409,
+        json: { error: { code: "conflict", message: "チケットが更新されました。" } },
+      });
     } else if (path.endsWith("/tickets/1/board")) {
       const { lane } = route.request().postDataJSON();
       const moved = { ...ready[0], lane };
@@ -280,6 +296,28 @@ async function screenshot(page: Page, name: string, width: number, ready?: () =>
     await page.emulateMedia({ colorScheme: "light" });
   }
 }
+
+test("drops above a dependency-shifted card at the end of Ready", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 1100 });
+  await fixture(page, { fresh: 1, delayed: true });
+  await page.goto(flowPage);
+  await page.getByRole("button", { name: "新規 1" }).click();
+  const row = page.getByRole("listitem").filter({ hasText: "検索結果を保存する" });
+  const column = page
+    .locator(".rel-column")
+    .filter({ has: page.getByRole("article", { name: /^acme\/demo#2 / }) });
+  await expect.poll(() => column.evaluate((el) =>
+    el.firstElementChild!.getBoundingClientRect().top - el.getBoundingClientRect().top,
+  )).toBeGreaterThan(80);
+  const placed = page.waitForRequest((req) => req.url().endsWith("/tickets/6/board"));
+  // The column accepts pointer events only once the drag has started.
+  const box = (await column.boundingBox())!;
+  await row.hover();
+  await page.mouse.down();
+  await page.mouse.move(box.x + 40, box.y + 20, { steps: 12 });
+  await page.mouse.up();
+  expect((await placed).postDataJSON()).toEqual({ lane: "ready" });
+});
 
 for (const width of [1440, 1024]) {
   test(`distinguishes text links from ticket references at ${width}px`, async ({ page }) => {
@@ -402,6 +440,29 @@ for (const width of [1440, 1024]) {
     await expect(closed.getByText("絞り込み対象外")).toHaveCount(0);
   });
 
+  test(`keeps the new tickets list beside the figure at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 1100 });
+    await fixture(page, { withFilters: true, fresh: 30 });
+    await page.goto(flowPage + "?assignee=demo-agent&assignee=sample-agent");
+    await page.getByRole("button", { name: "新規 30" }).click();
+    const panel = page.getByRole("complementary", { name: /新規チケット/ });
+    const rows = panel.getByRole("listitem");
+    await expect(rows).toHaveCount(30);
+    await screenshot(page, "many", width);
+    await rows.last().scrollIntoViewIfNeeded();
+    const add = panel.getByRole("button", { name: "チケットを追加" });
+    await expect(add).toBeInViewport();
+    expect(await add.evaluate((button) => button.scrollHeight <= button.clientHeight)).toBe(true);
+    await expect(page.getByRole("article").first()).toBeInViewport();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+    const card = page.getByRole("article").first();
+    const placed = page.waitForRequest((req) => req.url().endsWith("/tickets/6/board"));
+    await rows.first().dragTo(card, { targetPosition: { x: 20, y: 5 } });
+    expect((await placed).postDataJSON()).toEqual({ lane: "ready", before: "acme/demo#1" });
+    await expect(panel.getByRole("alert")).toBeVisible();
+    await screenshot(page, "failure", width);
+  });
+
   test(`captures the card filter menu and new-ticket form at ${width}px`, async ({ page }) => {
     test.skip(!process.env.GUILDBOTICS_SCREENSHOT_DIR, "Set the screenshot output directory");
     await page.setViewportSize({ width, height: 1100 });
@@ -413,11 +474,22 @@ for (const width of [1440, 1024]) {
     await screenshot(page, "flow-menu", width);
     await page.keyboard.press("Escape");
 
+    await page.getByRole("button", { name: "新規 0" }).click();
+    await screenshot(page, "empty", width);
     await page.getByRole("button", { name: "チケットを追加", exact: true }).click();
     const dialog = page.getByRole("dialog");
     await expect(dialog).toBeVisible();
     await dialog.getByText("UI", { exact: true }).click();
     await screenshot(page, "flow-new-ticket", width);
+  });
+
+  test(`captures a new ticket in the panel at ${width}px`, async ({ page }) => {
+    test.skip(!process.env.GUILDBOTICS_SCREENSHOT_DIR, "Set the screenshot output directory");
+    await page.setViewportSize({ width, height: 1100 });
+    await fixture(page, { withFilters: true, fresh: 1 });
+    await page.goto(flowPage + "?assignee=demo-agent&assignee=sample-agent");
+    await page.getByRole("button", { name: "新規 1" }).click();
+    await screenshot(page, "after", width);
   });
 
   test(`identifies selected assignees and filters by ticket mode at ${width}px`, async ({
