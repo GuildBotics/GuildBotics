@@ -493,3 +493,45 @@ func TestChatReservesPullBeforeDroppingTicketLinks(t *testing.T) {
 		t.Fatal(links, err)
 	}
 }
+
+func TestResumedCommandCompletesOnAuthorPause(t *testing.T) {
+	for _, kind := range []string{"pull_request", "ticket"} {
+		t.Run(kind, func(t *testing.T) {
+			e := newGitEntry(t)
+			chat := e.chat()
+			var url string
+			if kind == "ticket" {
+				url = e.assigned("linked")
+			} else {
+				url = e.pull("topic")
+			}
+			work := &host.Invocation{PersonID: "alex", WorkKind: "tools/update-dependencies", WorkIdentity: "original-run", RunID: "resumed"}
+			b := e.s.Boundary
+			key := execution.Item(e.s.Workspace, "alex", kind, url)
+			b.Claim(work.RunID, execution.Item(e.s.Workspace, "alex", work.WorkKind, work.WorkIdentity))
+			b.Claim(work.RunID, key)
+			memberFile(t, e.s.Workspace+"/.guildbotics/state/chat_state/local/alex/pending_events/general.json", `{"events":[
+ {"event_id":"original","message_id":"1","thread_id":"thread","occurred_at":"2026-05-01T00:00:01Z","author_id":"local-casey","text":"pause"},
+ {"event_id":"next","message_id":"2","thread_id":"thread","occurred_at":"2026-05-01T00:00:02Z","author_id":"local-casey","text":"resume"}]}`)
+			responseObject(t, e.operation(chat, "", "chat", "updates"))
+			control := func(action, event string) {
+				responseObject(t, e.operation(chat, "", "task", action, "--kind", kind, "--url", url, "--event-id", event))
+			}
+			control("pause", "original")
+			batch, _ := b.NextInstruction(work.RunID, nil)
+			if len(batch) != 1 || batch[0].Action != "pause" {
+				t.Fatal(batch)
+			}
+			b.Instructions.Finish(key, work.RunID, batch, true)
+			other := *work
+			other.RunID = "other"
+			if e.operation(&other, "no evidence", "task", "complete", "--status", "done").ExitCode == 0 {
+				t.Fatal("unrelated run bypassed completion checks")
+			}
+			if kind == "ticket" {
+				control("resume", "next")
+			}
+			responseObject(t, e.operation(work, "kept changes", "task", "complete", "--status", "done"))
+		})
+	}
+}

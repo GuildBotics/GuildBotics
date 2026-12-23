@@ -297,3 +297,35 @@ func forwardLocalChat(t *testing.T, service memberops.Service, url string) {
 		}
 	}
 }
+
+func TestAcceptedPauseSurvivesDeliveryRecordFailure(t *testing.T) {
+	root := t.TempDir()
+	b := new(execution.Boundary)
+	const run = "resumed"
+	primary := execution.Item(root, "mira", "command", "original")
+	b.Claim(run, primary)
+	pause := execution.Instruction{Owner: "mira", Kind: "pull_request", URL: "pull", Service: "local", Action: "pause", Event: "stop", Position: "1"}
+	b.Claim(run, pause.Work(root))
+	if err := b.Instructions.Enqueue(root, []execution.Instruction{pause}, func([]execution.Instruction) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	// No run record exists, so appending delivery evidence will fail.
+	s := &Started{runner: &Runner{Boundary: b}, setting: Setting{Workspace: root, IdentityRoot: t.TempDir(), Log: slog.New(slog.DiscardHandler)}}
+	turn := turns{started: s, workspace: root, command: environment.Command{RunID: run}}
+	msg, _, err := turn.queuedInstruction(&inbox{done: make(chan struct{})})
+	if err != nil || msg == nil {
+		t.Fatal(err)
+	}
+	msg.ack(true)
+	later := execution.Instruction{Owner: "mira", Kind: "command", URL: "original", Service: "local", Event: "later", Position: "2"}
+	if err := b.Instructions.Enqueue(root, []execution.Instruction{later}, func([]execution.Instruction) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if batch, _ := b.NextInstruction(run, nil); len(batch) != 0 {
+		t.Fatal("stopping run consumed input on another claim", batch)
+	}
+
+	if stopped, err := b.Instructions.PausedFor(primary, run); err != nil || !stopped {
+		t.Fatal(stopped, err)
+	}
+}

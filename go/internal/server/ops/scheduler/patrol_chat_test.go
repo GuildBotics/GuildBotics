@@ -214,6 +214,71 @@ func TestPatrolKeepsIneligibleInstructionsAndReportsWhy(t *testing.T) {
 	}
 }
 
+func (f *patrolFixture) awaitPull(head, url, kind, subject string, record observability.RunRecord) {
+	t := f.t
+	t.Helper()
+	s := f.run.opts.Setting
+	store := observability.OpenRunStore(s.Workspace)
+	writes := base.NewSharedWrites(s.IdentityRoot, s.Workspace)
+	prior := record.RunID
+	now := base.FormatRFC3339(f.now.Add(-time.Minute))
+	wait, err := base.NewWorkflowStatus(base.WorkflowStatusFields{Reason: base.ReasonAwaitingChecks, PersonID: patrolPerson, RunID: prior, Head: head, WorkKind: kind, WorkIdentity: subject})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writes.Transaction(func(writer *base.Writer) error {
+		record.MemberID, record.StartedAt, record.DeviceID = patrolPerson, now, "test"
+		record.ExecutionMode, record.Status = observability.Autonomous, observability.Running
+		_, err := store.Start(writer, record, observability.Redactor{})
+		if err != nil {
+			return err
+		}
+		_, err = store.RecordCompletion(writer, prior, observability.RunCompletion{MemberID: patrolPerson, Now: now, Summary: "opened PR", Result: observability.RunResult{SubjectType: record.WorkKind, SubjectID: record.WorkIdentity["thread_id"], Status: observability.AwaitingChecks}}, observability.Redactor{})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.run.appendEvidence(store, prior, "checks_awaited", map[string]any{"target": map[string]any{"url": url}, "meta": wait.Payload()}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCommandFeedbackReservesAuthorWork(t *testing.T) {
+	w := branviltest.NewWorld(t, nil)
+	f := newPatrolFixture(t, w)
+	head := w.PushChange("topic", "file", "change")
+	url := w.OpenPull("topic", nil).S("url")
+	b := new(execution.Boundary)
+	f.run.opts.Runner.Boundary = b
+	const command = "tools/update-dependencies"
+	const prior = "command-origin"
+	f.awaitPull(head, url, command, prior, observability.RunRecord{RunID: prior, WorkKind: command, WorkIdentity: observability.WorkIdentity{"run_id": prior}})
+	w.Want(201, "POST", w.RepoPath()+"/pulls/1/reviews", w.Rowan, map[string]any{"verdict": "approve", "commit": head, "body": "looks good"})
+	root := f.run.opts.Setting.Workspace
+	author := execution.Item(root, patrolPerson, "pull_request", url)
+	original := execution.Item(root, patrolPerson, command, prior)
+	f.guest = func(facts wire.CommandFactsJson) error {
+		if !b.Owns(facts.RunID, original) || !b.Owns(facts.RunID, author) {
+			t.Error("resumed command must own both work items")
+		}
+		if _, ok := b.Claim("interactive", author); ok {
+			t.Error("concurrent write admitted")
+		}
+		return nil
+	}
+	b.Claim("another", author)
+	f.member.cycle(t.Context(), f.run, false, f.now)
+	if len(f.calls) != 0 || len(f.records()) != 1 {
+		t.Fatal("started while author work was busy")
+	}
+	b.Release("another")
+	f.now = f.now.Add(time.Minute)
+	f.cycle(t.Context(), succeeded, true, prior)
+	if b.HasWork(author) || b.HasWork(original) {
+		t.Error("work still held after completion")
+	}
+}
+
 // Both a completed head and a new instruction can wake the same chat-created PR.
 func TestChatInstructionAndFinishedChecksResumeOnePull(t *testing.T) {
 	w := branviltest.NewWorld(t, nil)
@@ -227,25 +292,8 @@ func TestChatInstructionAndFinishedChecksResumeOnePull(t *testing.T) {
 	store := observability.OpenRunStore(s.Workspace)
 	writes := base.NewSharedWrites(s.IdentityRoot, s.Workspace)
 	const prior = "chat-origin"
-	now := base.FormatRFC3339(f.now.Add(-time.Minute))
-	wait, err := base.NewWorkflowStatus(base.WorkflowStatusFields{Reason: base.ReasonAwaitingChecks, PersonID: patrolPerson, RunID: prior, Head: head, WorkKind: "pull_request", WorkIdentity: url})
-	if err != nil {
-		t.Fatal(err)
-	}
+	f.awaitPull(head, url, "pull_request", url, observability.RunRecord{RunID: prior, WorkKind: "chat", WorkIdentity: observability.WorkIdentity{"service": "local", "channel_id": "C", "thread_id": "T"}})
 	input := execution.Instruction{Owner: patrolPerson, Receiver: patrolPerson, Kind: "pull_request", URL: url, Event: "next", Text: "adjust order", Thread: "T", Channel: "C", Service: "local"}
-	if err := writes.Transaction(func(writer *base.Writer) error {
-		_, err := store.Start(writer, observability.RunRecord{RunID: prior, WorkKind: "chat", WorkIdentity: observability.WorkIdentity{"service": "local", "channel_id": "C", "thread_id": "T"}, MemberID: patrolPerson, StartedAt: now, ExecutionMode: observability.Autonomous, Status: observability.Running, DeviceID: "test"}, observability.Redactor{})
-		if err != nil {
-			return err
-		}
-		_, err = store.RecordCompletion(writer, prior, observability.RunCompletion{MemberID: patrolPerson, Now: now, Summary: "opened PR", Result: observability.RunResult{SubjectType: "chat", SubjectID: "thread", Status: observability.AwaitingChecks}}, observability.Redactor{})
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if err := f.run.appendEvidence(store, prior, "checks_awaited", map[string]any{"target": map[string]any{"url": url}, "meta": wait.Payload()}); err != nil {
-		t.Fatal(err)
-	}
 	stop := input
 	stop.Action, stop.Event, stop.Position = "pause", "stop", "2020-01-01T00:00:00.000000Z 1"
 	input.Position = "2020-01-01T00:01:00.000000Z 2"

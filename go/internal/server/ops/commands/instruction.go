@@ -100,8 +100,8 @@ func (t *turns) queuedInstruction(box *inbox) (*instruction, <-chan struct{}, er
 			s := t.started.setting
 			if err := s.AppendEvidence(observability.OpenRunStore(t.workspace), t.command.RunID, "instruction_delivered", execution.InstructionEvidence(batch)); err != nil {
 				s.Log.Warn("cannot record instruction delivery", "error", err)
-				// A failed write cannot undo provider acceptance. Only chat retries.
-				delivered = batch[0].Ack != nil
+				// A failed write cannot undo provider acceptance. Only ordinary queued input retries.
+				delivered = batch[0].Ack != nil || batch[0].Action == "pause"
 			}
 		}
 		boundary.Instructions.Finish(key, t.command.RunID, batch, delivered)

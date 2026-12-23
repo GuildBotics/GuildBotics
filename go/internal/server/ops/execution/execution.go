@@ -194,12 +194,12 @@ type Admission struct {
 	Workspace, Identity, Command string
 	Record                       observability.RunRecord
 	Redactor                     observability.Redactor
-	Key                          WorkKey
+	Key, AdditionalKey           WorkKey
 	Now                          func() time.Time
 	Log                          *slog.Logger
 }
 
-// Run holds the work key through settlement, including after cancellation
+// Run holds the work keys through settlement, including after cancellation
 // or a panic. Only the journal write of a manual run is best effort.
 func (b *Boundary) Run(ctx context.Context, a Admission, run func(context.Context) observability.RunState) (err error) {
 	// Lock in the same order as NextInstruction. A pause after selection
@@ -217,7 +217,7 @@ func (b *Boundary) Run(ctx context.Context, a Admission, run func(context.Contex
 			q.mu.Unlock()
 			return err
 		}
-		if q.control[controlKey].Action == "pause" {
+		if q.control[controlKey].Action == "pause" || q.control[a.AdditionalKey].Action == "pause" {
 			q.mu.Unlock()
 			return ErrPaused
 		}
@@ -239,17 +239,22 @@ func (b *Boundary) Run(ctx context.Context, a Admission, run func(context.Contex
 	}
 	active := Active{ID: record.RunID, Source: record.Source, Person: record.MemberID,
 		Command: a.Redactor.Text(a.Command), Started: record.StartedAt, Target: target(record, a.Redactor)}
-	if id, busy := b.work[a.Key]; busy {
-		other := b.active[id]
-		b.mu.Unlock()
-		return &WorkBusy{Active: other}
+	keys := [...]WorkKey{a.Key, a.AdditionalKey}
+	for _, key := range keys {
+		if id, busy := b.work[key]; busy {
+			other := b.active[id]
+			b.mu.Unlock()
+			return &WorkBusy{Active: other}
+		}
 	}
 	if _, busy := b.active[record.RunID]; busy {
 		b.mu.Unlock()
 		return ErrDuplicate
 	}
-	if a.Key != (WorkKey{}) {
-		b.work[a.Key] = record.RunID
+	for _, key := range keys {
+		if key != (WorkKey{}) {
+			b.work[key] = record.RunID
+		}
 	}
 	b.active[record.RunID] = active
 	if b.force == nil {
