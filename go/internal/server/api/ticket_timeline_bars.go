@@ -43,12 +43,13 @@ func (t *timeline) conversationPart(session map[string]any, urls map[string]bool
 
 func timelineTime(at time.Time) string { return at.UTC().Format("2006-01-02T15:04:05.999999999-07:00") }
 
-func (t *timeline) bars(session map[string]any, start time.Time) []any {
+func (t *timeline) bars(session map[string]any, start time.Time) ([]any, bool) {
 	segments := diagnosticArray(session["segments"])
 	if segments == nil {
 		segments = []any{session}
 	}
 	bars := []any{}
+	overlaps := false
 	for i, raw := range segments {
 		part := jsonObject(raw)
 		last := i == len(segments)-1
@@ -61,8 +62,13 @@ func (t *timeline) bars(session map[string]any, start time.Time) []any {
 		if ended.IsZero() || ended.Before(start) {
 			continue
 		}
-		if at := recordTime(part, "started_at"); !at.IsZero() && at.Before(start) {
+		at := recordTime(part, "started_at")
+		if !at.IsZero() && at.Before(start) {
+			at = start
 			begin = timelineTime(start)
+		}
+		if !at.After(t.end) && !ended.Before(t.start) {
+			overlaps = true
 		}
 		outcome := part["status"]
 		if last {
@@ -75,7 +81,7 @@ func (t *timeline) bars(session map[string]any, start time.Time) []any {
 		}
 		bars = append(bars, bar)
 	}
-	return bars
+	return bars, overlaps
 }
 
 func (t *timeline) jobs(pull *branvil.TimelinePull, since time.Time) ([]any, error) {

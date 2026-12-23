@@ -37,7 +37,7 @@ func TestTicketTimelineCountsInteractiveWorkWithoutReads(t *testing.T) {
 	world.PushChange("feature", "work.txt", "changed\n")
 	pull := world.OpenPull("feature", []map[string]any{{"url": linked}})
 	day := must(time.Parse(time.RFC3339Nano, pull.S("created_at"))).UTC().Truncate(24 * time.Hour).Add(24 * time.Hour)
-	started := day.Add(time.Hour)
+	started := day.Add(24*time.Hour - 5*time.Minute)
 	now := started
 	f := newSetupFixture(t, servertest.Options{Now: func() time.Time { return now }})
 	f.init(t, map[string]any{"services": map[string]any{
@@ -62,16 +62,19 @@ func TestTicketTimelineCountsInteractiveWorkWithoutReads(t *testing.T) {
 			t.Fatalf("%v: %s", args, result.Stderr)
 		}
 	}
-	read := func() []any {
+	read := func(day time.Time, focus string) []any {
 		t.Helper()
-		query := url.Values{"start": {day.Format(time.RFC3339)}, "end": {day.Add(24 * time.Hour).Format(time.RFC3339)}}.Encode()
-		return diagnosticRows(t, f.result(t, "GET", "/ticket-timeline?"+query, nil, 200)["tickets"])
+		query := url.Values{"start": {day.Format(time.RFC3339)}, "end": {day.Add(24 * time.Hour).Format(time.RFC3339)}}
+		if focus != "" {
+			query.Set("ticket", focus)
+		}
+		return diagnosticRows(t, f.result(t, "GET", "/ticket-timeline?"+query.Encode(), nil, 200)["tickets"])
 	}
 
 	call("", "ticket", "read", "--resource", "tickets", "--subject", readOnly)
 	now = now.Add(time.Minute)
 	call("", "pr", "read", "--resource", "pull_requests", "--subject", pull.S("url"))
-	if rows := read(); len(rows) != 0 {
+	if rows := read(day, ""); len(rows) != 0 {
 		t.Errorf("tickets after read-only commands: %v", rows)
 	}
 	now = now.Add(time.Minute)
@@ -80,21 +83,34 @@ func TestTicketTimelineCountsInteractiveWorkWithoutReads(t *testing.T) {
 	now = now.Add(time.Minute)
 	call("", "ticket", "read", "--resource", "tickets", "--subject", worked)
 
-	rows := read()
+	rows := read(day, "")
 	if len(rows) != 1 {
 		t.Errorf("tickets after writing and rereading: %v", rows)
 	}
-	row := diagnosticRow(t, rows, "url", worked)
-	bars := diagnosticRows(t, row["work"])
-	if len(bars) != 1 {
-		t.Fatalf("interactive work bars: %v", bars)
+	tomorrow := day.Add(24 * time.Hour)
+	now = tomorrow.Add(time.Minute)
+	other := ticket("Next day")
+	call("Work after midnight", "ticket", "comment", "--url", other, "--content-stdin")
+	next := read(tomorrow, "")
+	if len(next) != 1 {
+		t.Errorf("tickets after midnight: %v", next)
 	}
-	bar := diagnosticFields(t, bars[0])
-	if bar["mode"] != "interactive" ||
-		!must(time.Parse(time.RFC3339Nano, bar["started_at"].(string))).Equal(started) ||
-		!must(time.Parse(time.RFC3339Nano, bar["ended_at"].(string))).Equal(lastWork) {
-		t.Errorf("work bar = %v, want interactive work from %v to %v", bar, started, lastWork)
+	checkBar := func(rows []any, target string, from, to time.Time) {
+		t.Helper()
+		bars := diagnosticRows(t, diagnosticRow(t, rows, "url", target)["work"])
+		if len(bars) != 1 {
+			t.Fatalf("interactive work bars: %v", bars)
+		}
+		bar := diagnosticFields(t, bars[0])
+		if bar["mode"] != "interactive" ||
+			!must(time.Parse(time.RFC3339Nano, bar["started_at"].(string))).Equal(from) ||
+			!must(time.Parse(time.RFC3339Nano, bar["ended_at"].(string))).Equal(to) {
+			t.Errorf("work bar = %v, want interactive work from %v to %v", bar, from, to)
+		}
 	}
+	checkBar(next, other, lastWork, now)
+	checkBar(read(day, ""), worked, started, lastWork)
+	checkBar(read(tomorrow, worked), worked, started, lastWork)
 	for _, kind := range []string{"target.recorded", "member.command.finished"} {
 		inspections := map[string]bool{}
 		for _, record := range diagnostics(t, f.Fixture, kind) {
