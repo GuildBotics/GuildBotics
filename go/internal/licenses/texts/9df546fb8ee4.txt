@@ -1,0 +1,9 @@
+The microsandbox library for Windows contains object code of the Microsoft C and C++
+runtime libraries, linked in by its build (Rust target feature crt-static).
+
+Copyright (c) Microsoft Corporation. All rights reserved.
+
+Microsoft licenses this code as Distributable Code of Visual Studio: it may be
+distributed in object code form as part of a program, and not on its own. You may not
+reverse engineer it, except where the law permits that, or remove its notices.
+The terms are at https://visualstudio.microsoft.com/license-terms/

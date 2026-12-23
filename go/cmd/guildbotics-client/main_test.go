@@ -60,7 +60,7 @@ func TestRelocatedClientInstallsEmbeddedSkillsAndHasOnlyClientCommands(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"member", "run", "git-credential", "open", "diagnostics", "install", "version"} {
+	for _, name := range []string{"member", "run", "git-credential", "open", "diagnostics", "install", "version", "licenses"} {
 		if !strings.Contains(help, name) {
 			t.Errorf("%s is missing from\n%s", name, help)
 		}
@@ -72,6 +72,9 @@ func TestRelocatedClientInstallsEmbeddedSkillsAndHasOnlyClientCommands(t *testin
 	}
 	if _, _, err := run("version"); err != nil {
 		t.Fatal(err)
+	}
+	if notices, stderr, err := run("licenses"); err != nil || !strings.Contains(notices, "\ngithub.com/superradcompany/microsandbox/sdk/go v") {
+		t.Fatalf("the notices are not shown: %v\n%s", err, stderr)
 	}
 	if runtime.GOOS == "windows" {
 		return

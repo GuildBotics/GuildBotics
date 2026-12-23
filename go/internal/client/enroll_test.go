@@ -74,6 +74,9 @@ func TestEnrollNamesTheApprovedRoles(t *testing.T) {
 	if last := lines[len(lines)-1]; last != base.T("en", "cli.server.machine_joined", "roles", "owner, member") {
 		t.Errorf("last line %q", last)
 	}
+	if !strings.Contains(output.String(), base.T("en", "cli.server.machine_licenses")+"\n") {
+		t.Errorf("the join does not name the licenses:\n%s", &output)
+	}
 	if len(opened) != 1 || opened[0] != link {
 		t.Errorf("opened %v", opened)
 	}

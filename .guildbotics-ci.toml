@@ -259,8 +259,10 @@ version="$(target/client/macos version)"
 echo "macOS client: $archs $version"
 test "$archs" = arm64
 test "$version" = "0.1.0+$(git rev-parse HEAD)"
+go run ./go/cmd/client-licenses check target/client/macos > target/client/licenses-macos.txt
 ''']
 timeout_secs = 1800
+artifacts = [{ name = "licenses-macos", paths = ["target/client/licenses-macos.txt"] }]
 cache = { paths = [".ci/go"], key_files = ["go.sum"] }
 
 [[jobs]]
@@ -297,8 +299,10 @@ commands = ["npm_config_cache=/work/.ci/npm npx --yes jscpd@5.0.14 --config jscp
 timeout_secs = 300
 cache = { paths = [".ci/npm"], key_files = ["jscpd.go.json"] }
 
-# The Windows and Linux clients, built as the Hub builds them for its machines.
-# go-macos builds the macOS one.
+# The Windows and Linux clients, built as the Hub builds them for its machines
+# and checked against the third-party notices in them; go-macos does the same
+# for the macOS one. A release is a commit all of these jobs passed on. The
+# artifact lists what each client contains.
 # go-test's go/internal/policy checks that the build leaves out Branvil, the
 # Hub and the embedded microVM runtime.
 [[jobs]]
@@ -314,10 +318,13 @@ paths = [
 ]
 image = "guildbotics/agent-environment:dev"
 commands = ['''
+set -eu
 export GOMODCACHE=/work/.ci/go/mod GOCACHE=/work/.ci/go/build GOFLAGS=-modcacherw
 scripts/build-client.sh windows target/client/windows
+go run ./go/cmd/client-licenses check target/client/windows > target/client/licenses-windows.txt
 ''']
 timeout_secs = 900
+artifacts = [{ name = "licenses-windows", paths = ["target/client/licenses-windows.txt"] }]
 cache = { paths = [".ci/go"], key_files = ["go.sum"] }
 
 [[jobs]]
@@ -333,8 +340,11 @@ paths = [
 ]
 image = "guildbotics/agent-environment:dev"
 commands = ['''
+set -eu
 export GOMODCACHE=/work/.ci/go/mod GOCACHE=/work/.ci/go/build GOFLAGS=-modcacherw
 scripts/build-client.sh linux target/client/linux
+go run ./go/cmd/client-licenses check target/client/linux > target/client/licenses-linux.txt
 ''']
 timeout_secs = 900
+artifacts = [{ name = "licenses-linux", paths = ["target/client/licenses-linux.txt"] }]
 cache = { paths = [".ci/go"], key_files = ["go.sum"] }

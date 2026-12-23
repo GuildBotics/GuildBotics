@@ -101,6 +101,11 @@ func Enroll(ctx context.Context, m Machine, stdin io.Reader) error {
 	} else if err := removeRunner(ctx, m, port); err != nil {
 		return err
 	}
+	// The license of libdbus asks for an effort to obtain the assent of those
+	// who receive it (see go/internal/licenses).
+	if _, err := fmt.Fprintln(m.Stdout, base.T(lang, "cli.server.machine_licenses")); err != nil {
+		return err
+	}
 	if _, err := fmt.Fprintln(m.Stdout, base.T(lang, "cli.server.machine_joined", "roles", strings.Join(answer.Roles, ", "))); err != nil {
 		return err
 	}
