@@ -102,7 +102,6 @@ AGENT_FACING_ROOTS = (
         )
     ),
     Path("guildbotics/templates/locales/commands/workflows"),
-    # Role descriptions reach the agent through ``member context``.
     REFERENCE_PATH,
     SKILL_PATH,
     *REVIEW_SKILL_PATHS,

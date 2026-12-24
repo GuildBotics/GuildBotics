@@ -246,8 +246,42 @@ func TestRestoreReceivedBackupStartsAHubElsewhere(t *testing.T) {
 			t.Fatalf("unexpected CI file in light backup %s: %v", path, err)
 		}
 	}
+	// A pre-v7 backup must remain reusable for both rehearsal and live restore.
+	const memberDir = ".guildbotics/config/team/members/mira"
+	const oldIdentity = "person_id: mira\nname: Mira\nperson_type: agent\nspeaking_style: calm\nprofile: {character: {traits: [kind]}}\nrelationships: peers\n"
+	const oldMember = "is_active: true\nprofile: {roles: {writer: {}}}\n"
+	writeFixture(t, join(multi, "0", memberDir, "identity.yml"), oldIdentity, 0600)
+	writeFixture(t, join(multi, "1", memberDir, "member.yml"), oldMember, 0600)
+	const marker = ".guildbotics/state/schema.json"
+	writeFixture(t, join(multi, "0", marker), `{"schema_version":6}`, 0600)
+	checkMember := func(identity, project string) {
+		t.Helper()
+		for path, want := range map[string]string{
+			join(multi, "0", marker):                    `{"schema_version":6}`,
+			join(multi, "0", memberDir, "identity.yml"): oldIdentity,
+			join(multi, "1", memberDir, "member.yml"):   oldMember,
+			join(identity, memberDir, "identity.yml"):   `{"name":"Mira","person_id":"mira","person_type":"agent","speaking_style":"calm"}`,
+			join(project, memberDir, "member.yml"):      `{"is_active":true}`,
+		} {
+			if data, err := os.ReadFile(path); err != nil || string(data) != want {
+				t.Fatalf("unexpected member settings at %s: %v", path, err)
+			}
+		}
+		raw, err := os.ReadFile(join(identity, marker))
+		must(err)
+		var version struct {
+			Schema int `json:"schema_version"`
+		}
+		must(json.Unmarshal(raw, &version))
+		if version.Schema <= 6 {
+			t.Fatal("old build would accept restored member records")
+		}
+	}
+	journal := join(tmp, "live-journal")
+	t.Setenv("GUILDBOTICS_HUB_UPGRADE_JOURNAL", journal)
 	manual := join(tmp, "manual")
 	run(src, 0, "server", "hub-data", "restore", "--from", multi, "--data-dir", manual)
+	checkMember(join(manual, "0"), join(manual, "1"))
 	if os.SameFile(stat(live), stat(zip(multi))) || os.SameFile(stat(zip(multi)), stat(zip(manual))) {
 		t.Fatal("manual backup or restore shared a ZIP")
 	}
@@ -298,6 +332,10 @@ func TestRestoreReceivedBackupStartsAHubElsewhere(t *testing.T) {
 	out := run(moved, 0, "server", "hub-data", "restore", "--from", multi,
 		"--from-code-host", src.host, "--workspace", src.project+"="+moved.project,
 		"--workspace", second+"="+join(moved.home, "second"))
+	checkMember(moved.identity, moved.project)
+	if _, err := os.Stat(journal); !os.IsNotExist(err) {
+		t.Fatal("restore used the live upgrade journal", err)
+	}
 	must(os.WriteFile(zip(multi), []byte("changed"), 0600))
 	if got, err := os.ReadFile(join(moved.host, artifact)); err != nil || string(got) != payload {
 		t.Fatal("live restore shares the archive", err)

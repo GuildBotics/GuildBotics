@@ -111,6 +111,9 @@ func TestTransferStoppedHub(t *testing.T) {
 	must(err)
 	export(1)
 	lock.Release()
+	const member = ".guildbotics/config/team/members/mira/member.yml"
+	const original = "is_active: true\nprofile: {roles: {writer: {}}}\n"
+	writeFixture(t, join(source, member), original, 0600)
 	export(0)
 	data = join(linux, "data")
 	lock, err = base.TryLock(join(data, protocol.LockFile))
@@ -144,6 +147,11 @@ func TestTransferStoppedHub(t *testing.T) {
 	run(linux, b, 0, "check")
 	root, err := workspace.ReadActive(data)
 	must(err)
+	for path, want := range map[string]string{join(source, member): original, join(root, member): `{"is_active":true}`} {
+		if data, err := os.ReadFile(path); err != nil || string(data) != want {
+			t.Fatalf("unexpected member settings at %s: %v", path, err)
+		}
+	}
 	if root != join(linux, "workspaces", "1") {
 		t.Fatal(root)
 	}

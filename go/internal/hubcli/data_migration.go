@@ -119,7 +119,7 @@ func (m workspaceMigration) apply() error {
 				if err := writer.WriteJSON(filepath.Join(root, ".guildbotics/config", config.AgentEnvironmentPath), declaration); err != nil {
 					return err
 				}
-				if err := writer.WriteJSON(filepath.Join(root, ".guildbotics/state/schema.json"), map[string]any{"schema_version": base.SharedRecordSchemaVersion}); err != nil {
+				if err := writeSharedSchema(writer, root); err != nil {
 					return err
 				}
 			}
@@ -223,6 +223,10 @@ func rewriteRun(record map[string]jsontext.Value) bool {
 	return changed
 }
 
+func writeSharedSchema(writer *base.Writer, root string) error {
+	return writer.WriteJSON(filepath.Join(root, ".guildbotics/state/schema.json"), map[string]any{"schema_version": base.SharedRecordSchemaVersion})
+}
+
 const legacyAdminToken = "BRANVIL_ADMIN_TOKEN"
 
 func upgradeIdentity(root string, device config.DeviceKey) error {
@@ -279,9 +283,6 @@ func upgradeIdentity(root string, device config.DeviceKey) error {
 		if err != nil {
 			return err
 		}
-		if len(keys) == 0 && len(edits) == 0 && len(entries) == 0 && !connectionFound {
-			return nil
-		}
 		if len(keys) != 0 {
 			store, err := config.NewSecretStore(writes, config.IdentityScope, device)
 			if err != nil {
@@ -291,8 +292,7 @@ func upgradeIdentity(root string, device config.DeviceKey) error {
 				return err
 			}
 		}
-		if err := writer.WriteJSON(filepath.Join(root, ".guildbotics", "state", "schema.json"),
-			map[string]any{"schema_version": base.SharedRecordSchemaVersion}); err != nil {
+		if err := writeSharedSchema(writer, root); err != nil {
 			return err
 		}
 		for path, fields := range edits {

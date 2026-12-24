@@ -48,7 +48,11 @@ func upgradeMemberSettings(roots dataRoots, _ string, stage func(string) (string
 			if err != nil {
 				return err
 			}
-			if err := os.WriteFile(copyPath, edit, 0600); err != nil {
+			info, err := os.Stat(copyPath)
+			if err != nil {
+				return err
+			}
+			if err := base.AtomicWriteMode(copyPath, edit, info.Mode().Perm()); err != nil {
 				return err
 			}
 		}

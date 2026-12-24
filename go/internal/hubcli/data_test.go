@@ -395,7 +395,7 @@ func TestHubDataUpgradesMemberSettingsOnBackup(t *testing.T) {
 	oldIdentity := "person_id: mira\nname: Mira\nperson_type: agent\nspeaking_style: concise\naccount_info: {git_email: mira@example.org}\nrelationships: peers\nprofile: {character: {traits: [kind]}, custom: keep}\n"
 	oldMember := "is_active: true\nprofile: {roles: {engineer: {}}}\nmessage_channels: [{name: room}]\nroutine_commands: [daily]\n"
 	writeFixture(t, identity, oldIdentity, 0600)
-	writeFixture(t, participation, oldMember, 0600)
+	writeFixture(t, participation, oldMember, 0400)
 	writeFixture(t, filepath.Join(workspace, "team/project.yml"), "name: Example\nlanguage: en\n", 0600)
 	roles := filepath.Join(workspace, "roles/default.yml")
 	writeFixture(t, roles, "[", 0600)
@@ -437,10 +437,28 @@ func TestHubDataUpgradesMemberSettingsOnBackup(t *testing.T) {
 			t.Fatalf("%s: %s %v", path, raw, err)
 		}
 	}
-	var schema struct {
-		Version int `json:"schema_version"`
+	if info, err := os.Stat(participation); err != nil || info.Mode().Perm() != 0400 {
+		t.Fatalf("changed member permissions: %v %v", info, err)
 	}
-	if raw, err := os.ReadFile(marker); err != nil || json.Unmarshal(raw, &schema) != nil || schema.Version <= 6 {
-		t.Fatalf("old build would accept %s", raw)
+	if err := os.Chmod(participation, 0600); err != nil {
+		t.Fatal(err)
 	}
+	checkVersion := func() {
+		t.Helper()
+		var schema struct {
+			Version int `json:"schema_version"`
+		}
+		if raw, err := os.ReadFile(marker); err != nil || json.Unmarshal(raw, &schema) != nil || schema.Version <= 6 {
+			t.Fatalf("old build would accept %s", raw)
+		}
+	}
+	checkVersion()
+	// A workspace can retain participation after identity removal.
+	if err := os.RemoveAll(filepath.Dir(identity)); err != nil {
+		t.Fatal(err)
+	}
+	writeFixture(t, marker, `{"schema_version":6}`, 0600)
+	writeFixture(t, participation, oldMember, 0600)
+	run("upgrade", true)
+	checkVersion()
 }
