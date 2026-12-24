@@ -222,6 +222,62 @@ func TestReturnedArchivesUnpackOnlyInsideTheirDirectory(t *testing.T) {
 	must(t, os.RemoveAll(into))
 }
 
+// A hard link takes nothing from outside, a name that Windows trims leaves
+// the parent alone, and one it reserves for a device is refused before the
+// device is opened; what is inside is still returned.
+func TestReturnedLinksAndNamesStayInsideTheirDirectory(t *testing.T) {
+	host := filepath.Join(t.TempDir(), "host")
+	into := filepath.Join(host, "work")
+	secret := filepath.Join(host, "secret")
+	must(t, os.MkdirAll(into, 0o777))
+	write(t, secret, "secret")
+	archive := packed(t, t.TempDir(), string(rawTar(
+		rawEntry{name: "out", kind: '5', mode: 0o755},
+		rawEntry{name: "out/a.txt", kind: '0', mode: 0o644, data: "a"},
+		rawEntry{name: "climbing", kind: '1', link: "../secret"},
+		rawEntry{name: "climbing-below", kind: '1', link: "out/../../secret"},
+		rawEntry{name: "absolute", kind: '1', link: filepath.ToSlash(secret)},
+		rawEntry{name: ".. ", kind: '5', mode: 0o755},
+		rawEntry{name: "NUL", kind: '0', mode: 0o644, data: "n"},
+		rawEntry{name: "out/b.txt", kind: '1', link: "./out/a.txt"},
+	)))
+	// Unpacking a directory makes it writable, so a read-only parent shows
+	// whether one reached it.
+	must(t, os.Chmod(host, 0o555))
+	t.Cleanup(func() { _ = os.Chmod(host, 0o755) })
+	before, err := os.Stat(host)
+	must(t, err)
+	notes, _, err := UnpackReturned(archive, 1<<20, into)
+	must(t, err)
+	after, err := os.Stat(host)
+	must(t, err)
+	if after.Mode() != before.Mode() {
+		t.Errorf("the parent's mode went from %v to %v", before.Mode(), after.Mode())
+	}
+	refused := func(n string) bool {
+		return strings.HasPrefix(n, "NUL: ") && strings.Contains(n, "path escapes")
+	}
+	if runtime.GOOS == "windows" && !anyNote(notes, refused) {
+		t.Errorf("a device was opened: %q", notes)
+	}
+	for _, name := range []string{"climbing", "climbing-below", "absolute"} {
+		if !anyNote(notes, func(n string) bool { return strings.HasPrefix(n, name+": ") }) {
+			t.Errorf("%q was not refused: %q", name, notes)
+		}
+		if exists(filepath.Join(into, name)) {
+			t.Errorf("%s links to a file outside", name)
+		}
+	}
+	if got := read(t, secret); got != "secret" {
+		t.Error(got)
+	}
+	for _, name := range []string{"a.txt", "b.txt"} {
+		if got := read(t, filepath.Join(into, "out", name)); got != "a" {
+			t.Errorf("%s: %q", name, got)
+		}
+	}
+}
+
 // The host takes the artifacts' archive a VM returned, and a disk image for
 // the cache, only as a regular file, without following a link to the
 // host's file or waiting for a FIFO's writer; the artifacts' archive also
