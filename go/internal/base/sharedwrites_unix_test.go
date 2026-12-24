@@ -96,6 +96,77 @@ func TestADanglingLinkToASharedFileKeepsTheLock(t *testing.T) {
 	}
 }
 
+func TestNoChangeReplacesOrRemovesANameOutsideThatLeadsInside(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	writes := sharedWritesAt(dir)
+	state, outside := filepath.Join(writes.Workspace, ".guildbotics", "state"), filepath.Join(dir, "outside")
+	writeTestFile(t, filepath.Join(state, "a.json"), "1")
+	writeTestFile(t, filepath.Join(state, "tree", "x"), "")
+	if err := os.Mkdir(outside, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	path, tree := filepath.Join(state, "external", "a.json"), filepath.Join(state, "external", "tree")
+	for link, target := range map[string]string{
+		filepath.Join(state, "external"): outside,
+		filepath.Join(outside, "a.json"): filepath.Join(state, "a.json"),
+		filepath.Join(outside, "tree"):   filepath.Join(state, "tree"),
+	} {
+		if err := os.Symlink(target, link); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, change := range everyChange(path, tree) {
+		if name == "AppendText" {
+			continue // it writes where the link leads
+		}
+		if err := writes.Transaction(change); err == nil {
+			t.Errorf("%s: changed a name outside", name)
+		}
+		for _, link := range []string{path, tree} {
+			if info, err := os.Lstat(link); err != nil || info.Mode()&fs.ModeSymlink == 0 {
+				t.Fatalf("%s: %s is no longer the link: %v", name, link, err)
+			}
+		}
+	}
+}
+
+func TestNoChangeIsMadeThroughAPathWhoseParentIsAmbiguous(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	writes := sharedWritesAt(dir)
+	state, outside := filepath.Join(writes.Workspace, ".guildbotics", "state"), filepath.Join(dir, "outside")
+	writeTestFile(t, filepath.Join(state, "a.json"), "1")
+	writeTestFile(t, filepath.Join(state, "tree", "x"), "")
+	if err := os.MkdirAll(filepath.Join(outside, "deep"), 0o777); err != nil {
+		t.Fatal(err)
+	}
+	// By spelling "link/.." is state; to the OS it is outside.
+	for link, target := range map[string]string{
+		filepath.Join(state, "link"):     filepath.Join(outside, "deep"),
+		filepath.Join(outside, "a.json"): filepath.Join(state, "a.json"),
+		filepath.Join(outside, "tree"):   filepath.Join(state, "tree"),
+	} {
+		if err := os.Symlink(target, link); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, change := range everyChange(state+"/link/../a.json", state+"/link/../tree") {
+		var problem *PathProblem
+		if err := writes.Transaction(change); !errors.As(err, &problem) || problem.Kind != PathInvalid {
+			t.Errorf("%s answered %v", name, err)
+		}
+		for _, link := range []string{"a.json", "tree"} {
+			if info, err := os.Lstat(filepath.Join(outside, link)); err != nil || info.Mode()&fs.ModeSymlink == 0 {
+				t.Fatalf("%s: the outside %s is no longer the link: %v", name, link, err)
+			}
+		}
+		if got := readText(t, filepath.Join(state, "a.json")); got != "1" {
+			t.Fatalf("%s: the file holds %q", name, got)
+		}
+	}
+}
+
 const unreadableRole = "unreadable-ancestor"
 
 func init() {

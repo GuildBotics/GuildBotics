@@ -327,6 +327,43 @@ func TestConfigInitValidatesLocationAndServicesAndCopiesTemplates(t *testing.T) 
 	}
 }
 
+// The member's directory is reached through a directory outside, so removing
+// it is refused: before the member's credentials go.
+func TestARefusedIdentityDeletionKeepsTheMembersCredentials(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("the links are Unix ones")
+	}
+	f := newSetupFixture(t, servertest.Options{})
+	f.init(t, map[string]any{"provider_api_keys": map[string]string{"openai": "synthetic-model-key"}})
+	form := agentSetup("alice")
+	form["accounts"] = map[string]any{"slack": map[string]string{"bot_token": "xoxb-synthetic"}}
+	f.add(t, form)
+	members, outside, stored := filepath.Join(f.config(), "team", "members"), filepath.Join(f.Root, "outside"), filepath.Join(f.config(), "stored")
+	if err := os.Mkdir(outside, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(filepath.Join(members, "alice"), stored); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(members); err != nil {
+		t.Fatal(err)
+	}
+	for link, target := range map[string]string{members: outside, filepath.Join(outside, "alice"): stored} {
+		if err := os.Symlink(target, link); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.request(t, "DELETE", "/identities/alice", nil, 500)
+	if target, err := os.Readlink(filepath.Join(outside, "alice")); err != nil || target != stored {
+		t.Errorf("the outside link is %q, %v", target, err)
+	}
+	account := f.result(t, "GET", "/config/members/alice", nil, 200)["accounts"].(map[string]any)["slack"].(map[string]any)
+	if account["has_bot_token"] != true {
+		t.Errorf("the credentials are gone: %v", account)
+	}
+}
+
 func TestConfigMemberFormsWriteSeparateFilesAndKeepUneditedIdentity(t *testing.T) {
 	t.Parallel()
 	f := newSetupFixture(t, servertest.Options{})
