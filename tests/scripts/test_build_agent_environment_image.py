@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import subprocess
@@ -11,7 +12,7 @@ import pytest
 
 
 @pytest.mark.parametrize("override", [False, True])
-def test_managed_cli_path_with_spaces_is_one_argument(tmp_path, override):
+def test_load_and_declare_archives_with_spaces_in_cli_path(tmp_path, override):
     home = tmp_path / "a user's home"
     binary = home / ".guildbotics/bin/guildbotics"
     binary.parent.mkdir(parents=True)
@@ -26,9 +27,25 @@ def test_managed_cli_path_with_spaces_is_one_argument(tmp_path, override):
     tools.mkdir()
     docker = tools / "docker"
     docker.write_text(
-        "#!/usr/bin/env python3\n"
-        "import sys\n"
-        "if sys.argv[1:3] == ['image','inspect']: print('sha256:'+'a'*64)\n",
+        """#!/usr/bin/env python3
+import hashlib, io, json, sys, tarfile
+from pathlib import Path
+
+if sys.argv[1:3] == ["image", "inspect"]:
+    print("sha256:" + "a" * 64)
+elif sys.argv[1] == "save":
+    path = Path(sys.argv[sys.argv.index("--output") + 1])
+    arch = path.stem.split("-")[-1]
+    config = json.dumps({"architecture": arch}).encode()
+    digest = hashlib.sha256(config).hexdigest()
+    name = f"blobs/sha256/{digest}" if arch == "amd64" else f"{digest}.json"
+    manifest = json.dumps([{"Config": name}]).encode()
+    with tarfile.open(path, "w") as archive:
+        for member, data in [(name, config), ("manifest.json", manifest)]:
+            info = tarfile.TarInfo(member)
+            info.size = len(data)
+            archive.addfile(info, io.BytesIO(data))
+""",
         encoding="utf-8",
     )
     docker.chmod(0o755)
@@ -59,18 +76,26 @@ def test_managed_cli_path_with_spaces_is_one_argument(tmp_path, override):
     )
     assert result.returncode == 0, result.stderr
     calls = [json.loads(line) for line in log.read_text().splitlines()]
-    assert [call[:3] for call in calls] == [
-        ["environment", "image", "load"],
-        ["environment", "image", "load"],
-        ["environment", "image", "declare"],
-    ]
-    for call, arch in zip(calls[:2], ["arm64", "amd64"], strict=True):
-        assert call[3] == "--ci"
-        assert call[4].endswith(f"archive files/local_agent_dev-{arch}.tar")
-    assert calls[2][3:] == [
+
+    def digest(arch):
+        config = json.dumps({"architecture": arch}).encode()
+        return f"{arch}=sha256:{hashlib.sha256(config).hexdigest()}"
+
+    assert calls[-1] == [
+        "environment",
+        "image",
+        "declare",
         "local/agent:dev",
         "--digest",
-        f"arm64=sha256:{'a' * 64}",
+        digest("arm64"),
         "--digest",
-        f"amd64=sha256:{'a' * 64}",
+        digest("amd64"),
+    ]
+    base = tmp_path / "archive files"
+    arm = str(base / "local_agent_dev-arm64.tar")
+    amd = str(base / "local_agent_dev-amd64.tar")
+    assert calls[:-1] == [
+        ["environment", "image", "load", "--ci", arm],
+        ["environment", "image", "load", arm],
+        ["environment", "image", "load", "--ci", amd],
     ]
