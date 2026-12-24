@@ -779,7 +779,7 @@ for (const width of [1440, 1024]) {
 
     await expect(page).toHaveURL(flowPage);
     const card = page.getByRole("article", { name: /^acme\/demo#1 / });
-    const lane = card.getByRole("button", { name: /^acme\/demo#1 のレーン/ });
+    const lane = card.getByRole("button", { name: /^acme\/demo#1 の進行状況/ });
     const graph = page.locator(".relations-board");
     await expect(graph.getByRole("search")).toBeVisible();
     const pull = card.getByRole("link", { name: /^!3 オープン/ });
@@ -845,5 +845,48 @@ for (const width of [1440, 1024]) {
     await page.keyboard.press("Enter");
     await expect(page).toHaveURL(repoPage + "/pulls/3");
     await expect(page.getByRole("heading", { name: "!3 検索結果の件数を表示する" })).toBeVisible();
+  });
+}
+
+for (const [locale, filters] of [
+  ["en-US", [
+    ["Progress", ["New", "Ready", "In progress", "Done", "Progress: Any"]],
+    ["Mode", ["Interactive only", "Non-interactive only", "Mode: Any"]],
+  ]],
+  ["ja-JP", [
+    ["進行状況", ["新規", "着手可", "作業中", "完了", "進行状況: すべて"]],
+    ["進め方", ["対話のみ", "対話以外", "進め方: すべて"]],
+  ]],
+] as const) {
+  test.describe(locale, () => {
+    test.use({ locale });
+    for (const dense of [false, true]) {
+      const count = dense ? 2 : 1;
+      test(`shows full filter values (repositories: ${count})`, async ({ page }) => {
+        await fixture(page, { withFilters: true, dense });
+        await page.goto(flowPage + "?assignee=demo-agent&assignee=sample-agent");
+        const toolbar = page.getByRole("search");
+        const fields = toolbar.locator("input[readonly]");
+        await expect(fields).toHaveCount(dense ? 4 : 3);
+        for (const width of [1440, 1024]) {
+          await page.setViewportSize({ width, height: 1100 });
+          for (const [name, options] of filters) {
+            const select = toolbar.getByRole("combobox", { name, exact: true });
+            for (const option of options) {
+              await select.click();
+              await page.getByRole("option", { name: option, exact: true }).click();
+              await expect(select).toHaveValue(option);
+              const clipped = await fields.evaluateAll((inputs) =>
+                inputs
+                  .filter((e) => e.scrollWidth > e.clientWidth)
+                  .map((e) => (e as HTMLInputElement).value),
+              );
+              expect.soft(clipped, `${width}px: ${option}`).toEqual([]);
+            }
+          }
+          await screenshot(page, `filters-${locale}-${count}`, width);
+        }
+      });
+    }
   });
 }

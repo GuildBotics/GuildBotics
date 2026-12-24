@@ -358,7 +358,7 @@ describe("task flow cards", () => {
     expect(within(drawer).queryByRole("textbox", { name: "Title" })).not.toBeInTheDocument();
     expect(screen.getByRole("dialog", { name: "Ticket" })).toBeInTheDocument();
     // So is Escape in an open dropdown: it closes only the dropdown.
-    await user.click(within(drawer).getByRole("combobox", { name: "Lane" }));
+    await user.click(within(drawer).getByRole("combobox", { name: "Progress" }));
     expect(await screen.findByRole("listbox")).toBeInTheDocument();
     await user.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByRole("listbox")).not.toBeInTheDocument());
@@ -520,7 +520,7 @@ describe("task flow cards", () => {
     const five = screen.getByRole("article", { name: "acme/demo#5 Title of 5" });
     expect(within(five).queryByText("Blocked")).not.toBeInTheDocument();
 
-    await pickFromMenu(user, "Lane of acme/demo#1: Ready — click to change", "In progress");
+    await pickFromMenu(user, "Progress of acme/demo#1: Ready — click to change", "In progress");
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Could not move acme/demo#1; it is back where it was. It can be moved to In progress once every ticket it is blocked by is closed.",
     );
@@ -578,7 +578,7 @@ describe("task flow cards", () => {
     await screen.findByText("Title of 2");
     const before = fake.calls("GET", "/api/v1/workspaces/acme/board/cards").length;
 
-    await pickFromMenu(user, "Lane of acme/web#2: Ready — click to change", "New");
+    await pickFromMenu(user, "Progress of acme/web#2: Ready — click to change", "New");
 
     expect(
       await screen.findByText(
@@ -708,7 +708,7 @@ describe("task flow cards", () => {
     await user.click(screen.getByRole("button", { name: "Add ticket" }));
     const dialog = await screen.findByRole("dialog", { name: "New ticket (New)" });
     await user.type(within(dialog).getByRole("textbox", { name: "Title" }), "Broken button");
-    await user.click(within(dialog).getByRole("combobox", { name: "Lane" }));
+    await user.click(within(dialog).getByRole("combobox", { name: "Progress" }));
     expect(screen.getAllByRole("option").map((option) => option.textContent?.trim())).toEqual([
       "New",
       "Ready",

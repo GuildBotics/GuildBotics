@@ -92,7 +92,7 @@ test("creates a ticket, moves it from the new tickets panel, and persists the mo
   const title = `E2E ticket ${Date.now()}`;
   await addTicket(page);
   const dialog = page.getByRole("dialog");
-  await dialog.getByRole("combobox", { name: /^(Lane|レーン)$/ }).click();
+  await dialog.getByRole("combobox", { name: /^(Progress|進行状況)$/ }).click();
   const newOption = page.getByRole("option", { name: /^(New|新規)$/ });
   await expect(newOption).toBeVisible();
   await expect(page.getByRole("option", { name: /^(Done|完了)$/ })).toHaveCount(0);
@@ -112,7 +112,7 @@ test("creates a ticket, moves it from the new tickets panel, and persists the mo
   );
   await row.getByRole("button", { name: /Move to top of Ready|着手可の最初へ/ }).click();
   expect((await saved).ok()).toBe(true);
-  const ready = card.getByRole("button", { name: /^(Lane of .*: Ready |.* のレーン: 着手可 )/ });
+  const ready = card.getByRole("button", { name: /^(Progress of .*: Ready |.* の進行状況: 着手可 )/ });
   await expect(ready).toBeVisible();
 
   await page.reload();
@@ -126,7 +126,7 @@ test("persists a card dropped in the space between two Ready cards", async ({ pa
   for (const title of ["Gap third", "Gap second", "Gap first"]) {
     await addTicket(page);
     const dialog = page.getByRole("dialog");
-    await dialog.getByRole("combobox", { name: /^(Lane|レーン)$/ }).click();
+    await dialog.getByRole("combobox", { name: /^(Progress|進行状況)$/ }).click();
     await page.getByRole("option", { name: /^(Ready|着手可)$/ }).click();
     await dialog.getByRole("textbox", { name: /^(Title|タイトル)$/ }).fill(title);
     await dialog.getByRole("button", { name: /^(Create ticket|チケットを作成)$/ }).click();

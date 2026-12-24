@@ -16,5 +16,4 @@ en:
   created_off_board: "%{url} was created, but its initial setup failed: %{message}"
   attachments_unsupported: "Files attached to a GitHub issue are not listed or downloaded: an image in an issue is only its URL in the text. Ask a human what it shows."
   interactive_unsupported: "Interactive tickets are not supported by GitHub."
-  lane_unsupported: "The board has no lane for %{lane}."
   agent_unsupported: "The board has no Agent option for %{person}, or the ticket is off the board."

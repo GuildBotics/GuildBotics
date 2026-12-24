@@ -16,5 +16,4 @@ ja:
   created_off_board: "%{url} は作成しましたが、初期設定を完了できませんでした: %{message}"
   attachments_unsupported: "GitHub の Issue に添付されたファイルは一覧も取得もできません。Issue の画像は本文中の URL としてだけ読めます。内容は人に確認してください。"
   interactive_unsupported: "GitHub は対話チケットに対応していません。"
-  lane_unsupported: "ボードには %{lane} に対応するレーンがありません。"
   agent_unsupported: "ボードに %{person} の Agent 選択肢がないか、ボード外のチケットです。"

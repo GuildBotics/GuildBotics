@@ -307,14 +307,16 @@ describe("relations", () => {
     const user = userEvent.setup();
     renderApp("/workspaces/acme/task-flow");
     await screen.findByRole("article", { name: /^acme\/demo#4 / });
-    const lane = () => within(article("4")).getByRole("button", { name: /^Lane of/ });
+    const lane = () => within(article("4")).getByRole("button", { name: /^Progress of/ });
     expect(lane()).not.toHaveClass("in-progress");
     await user.click(lane());
     await user.click(screen.getByRole("menuitem", { name: "In progress" }));
     // Settled: the figure shows the new lane, and its controls are usable again.
     await waitFor(() =>
       expect(
-        within(article("4")).getByRole("button", { name: /^Lane of acme\/demo#4: In progress/ }),
+        within(article("4")).getByRole("button", {
+          name: /^Progress of acme\/demo#4: In progress/,
+        }),
       ).toBeEnabled(),
     );
     expect(lane()).toHaveClass("in-progress");
@@ -349,7 +351,7 @@ describe("relations", () => {
     );
     const user = userEvent.setup();
     await shown();
-    await user.click(within(article("1")).getByRole("button", { name: /^Lane of/ }));
+    await user.click(within(article("1")).getByRole("button", { name: /^Progress of/ }));
     await user.click(screen.getByRole("menuitem", { name: "Ready" }));
     await waitFor(() =>
       expect(
@@ -643,7 +645,7 @@ describe("relations", () => {
     );
     await shown();
     const lane = within(article("4")).getByRole("button", {
-      name: "Lane of acme/demo#4: New — click to change",
+      name: "Progress of acme/demo#4: New — click to change",
     });
     expect(lane).toHaveClass("card-control");
     await pickFromMenu(
@@ -656,7 +658,12 @@ describe("relations", () => {
     expect(await within(anchor("4")).findByRole("alert")).toHaveTextContent(
       "Could not move acme/demo#4; it is back where it was. It can be moved to In progress once every ticket it is blocked by is closed.",
     );
-    await pickFromMenu(user, "Lane of acme/demo#4: New — click to change", "Ready", article("4"));
+    await pickFromMenu(
+      user,
+      "Progress of acme/demo#4: New — click to change",
+      "Ready",
+      article("4"),
+    );
     await waitFor(() =>
       expect(
         fake.calls("PUT", "/api/v1/repos/acme/demo/tickets/4/board").map((r) => r.body),
@@ -665,14 +672,14 @@ describe("relations", () => {
     // Once it is made, the refusal is gone and nothing takes its place.
     await waitFor(() =>
       expect(
-        within(article("4")).getByRole("button", { name: /^Lane of acme\/demo#4/ }),
+        within(article("4")).getByRole("button", { name: /^Progress of acme\/demo#4/ }),
       ).toBeEnabled(),
     );
     expect(within(anchor("4")).queryByRole("alert")).not.toBeInTheDocument();
     expect(within(anchor("4")).queryByRole("status")).not.toBeInTheDocument();
 
     // The lane it is in is no move.
-    await pickFromMenu(user, "Lane of acme/demo#4: New — click to change", "New", article("4"));
+    await pickFromMenu(user, "Progress of acme/demo#4: New — click to change", "New", article("4"));
     expect(fake.calls("PUT", "/api/v1/repos/acme/demo/tickets/4/board")).toHaveLength(2);
 
     await pickFromMenu(user, /^Assignee of acme\/demo#4: /, "Aiko", article("4"));
@@ -848,14 +855,14 @@ describe("relations", () => {
     const filters = screen.getByRole("search");
     expect(within(filters).getAllByRole("combobox")).toEqual([
       within(filters).getByRole("combobox", { name: "Assignee" }),
-      within(filters).getByRole("combobox", { name: "Status" }),
+      within(filters).getByRole("combobox", { name: "Progress" }),
       within(filters).getByRole("combobox", { name: "Label" }),
       within(filters).getByRole("combobox", { name: "Mode" }),
     ]);
-    await choose(user, "Status", "New");
+    await choose(user, "Progress", "New");
     expect(screen.getAllByRole("article")).toEqual([article("4"), article("1"), article("2")]);
     expect(article("2")).toHaveClass("dim");
-    await choose(user, "Status", "Ready");
+    await choose(user, "Progress", "Ready");
     expect(screen.getAllByRole("article")).toEqual([
       article("4"),
       article("1"),
@@ -865,22 +872,22 @@ describe("relations", () => {
     expect(article("1")).toHaveClass("dim");
     expect(article("4")).toHaveClass("dim");
 
-    await choose(user, "Status", "Done");
+    await choose(user, "Progress", "Done");
     await screen.findByRole("article", { name: /^acme\/demo#7 / });
     expect(screen.getAllByRole("article")).toEqual([article("5"), article("7")]);
     const includeClosed = screen.getByRole("checkbox", { name: "Include closed tickets" });
     expect(includeClosed).toBeChecked();
     expect(includeClosed).toBeDisabled();
 
-    await choose(user, "Status", "In progress");
+    await choose(user, "Progress", "In progress");
     expect(screen.getAllByRole("article")).toEqual([article("6")]);
     expect(includeClosed).not.toBeChecked();
     expect(includeClosed).toBeEnabled();
     await choose(user, "Label", "bug");
     expect(screen.getAllByRole("article")).toEqual([article("6")]);
-    await choose(user, "Status", "Ready");
+    await choose(user, "Progress", "Ready");
     expect(screen.queryByRole("article")).not.toBeInTheDocument();
-    await choose(user, "Status", "Status: Any");
+    await choose(user, "Progress", "Progress: Any");
     expect(screen.getAllByRole("article")).toEqual([article("6")]);
   });
 

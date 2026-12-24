@@ -308,7 +308,7 @@ describe("Service Runtime integration (real client + mock server)", () => {
       name: "In-progress ticket limit per member",
     });
     expect(input).toHaveAccessibleDescription(
-      /Counts assigned, open tickets in the in-progress lane.*Patrol and scheduled runs pause new ready-lane work at the limit/,
+      /Counts assigned, open tickets that are In progress.*Patrol and scheduled runs pause new Ready work at the limit/,
     );
     expect(input).toHaveValue("2");
     await user.clear(input);
