@@ -222,9 +222,9 @@ func TestReturnedArchivesUnpackOnlyInsideTheirDirectory(t *testing.T) {
 	must(t, os.RemoveAll(into))
 }
 
-// A hard link takes nothing from outside, and a name that Windows reads as
-// the parent (trailing spaces are dropped) or as a device changes nothing
-// there; what is inside is still returned.
+// A hard link takes nothing from outside, a name that Windows trims leaves
+// the parent alone, and one it reserves for a device is refused before the
+// device is opened; what is inside is still returned.
 func TestReturnedLinksAndNamesStayInsideTheirDirectory(t *testing.T) {
 	host := filepath.Join(t.TempDir(), "host")
 	into := filepath.Join(host, "work")
@@ -254,16 +254,16 @@ func TestReturnedLinksAndNamesStayInsideTheirDirectory(t *testing.T) {
 	if after.Mode() != before.Mode() {
 		t.Errorf("the parent's mode went from %v to %v", before.Mode(), after.Mode())
 	}
-	refused := []string{"climbing", "climbing-below", "absolute"}
-	if runtime.GOOS == "windows" {
-		refused = append(refused, ".. ", "NUL")
+	refused := func(n string) bool {
+		return strings.HasPrefix(n, "NUL: ") && strings.Contains(n, "path escapes")
 	}
-	for _, name := range refused {
+	if runtime.GOOS == "windows" && !anyNote(notes, refused) {
+		t.Errorf("a device was opened: %q", notes)
+	}
+	for _, name := range []string{"climbing", "climbing-below", "absolute"} {
 		if !anyNote(notes, func(n string) bool { return strings.HasPrefix(n, name+": ") }) {
 			t.Errorf("%q was not refused: %q", name, notes)
 		}
-	}
-	for _, name := range refused[:3] {
 		if exists(filepath.Join(into, name)) {
 			t.Errorf("%s links to a file outside", name)
 		}

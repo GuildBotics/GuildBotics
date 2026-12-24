@@ -83,6 +83,11 @@ func UnpackReturned(tarPath string, max uint64, into string) ([]string, uint64, 
 		return notes, written, err
 	}
 	defer file.Close()
+	root, err := os.OpenRoot(into)
+	if err != nil {
+		return notes, written, err
+	}
+	defer root.Close()
 	archive := tar.NewReader(bufio.NewReader(file))
 	for {
 		h, err := archive.Next()
@@ -101,7 +106,7 @@ func UnpackReturned(tarPath string, max uint64, into string) ([]string, uint64, 
 			notes = append(notes, name+" is not a file, a directory, or a hard link; skipped")
 			continue
 		}
-		inside, err := unpackIn(archive, h, into)
+		inside, err := unpackIn(archive, h, root)
 		switch {
 		case err != nil:
 			notes = append(notes, fmt.Sprintf("%s: %v; skipped", name, err))
@@ -142,9 +147,10 @@ func nameParts(name string) ([]string, bool) {
 }
 
 // unpackIn unpacks the directory, regular file or hard link h of archive
-// below into; false when its name climbs out. A name of nothing but a root
-// or . is into itself, which it leaves alone.
-func unpackIn(archive io.Reader, h *tar.Header, into string) (bool, error) {
+// into into, whose methods refuse what the OS would resolve outside it
+// (hard link sources too); false when its name climbs out. A name of
+// nothing but a root or . is into itself, which it leaves alone.
+func unpackIn(archive io.Reader, h *tar.Header, into *os.Root) (bool, error) {
 	parts, ok := nameParts(h.Name)
 	if !ok {
 		return false, nil
@@ -152,36 +158,29 @@ func unpackIn(archive io.Reader, h *tar.Header, into string) (bool, error) {
 	if len(parts) == 0 {
 		return true, nil
 	}
-	dst := filepath.Join(append([]string{into}, parts...)...)
-	if err := os.MkdirAll(filepath.Dir(dst), 0o777); err != nil {
+	dst := filepath.Join(parts...)
+	if err := into.MkdirAll(filepath.Dir(dst), 0o777); err != nil {
 		return true, err
 	}
 	switch h.Typeflag {
 	case tar.TypeDir:
-		if err := os.Mkdir(dst, 0o755); err != nil {
-			if info, statErr := os.Lstat(dst); statErr != nil || !info.IsDir() {
+		if err := into.Mkdir(dst, 0o755); err != nil {
+			if info, statErr := into.Lstat(dst); statErr != nil || !info.IsDir() {
 				return true, err
 			}
 		}
-		return true, os.Chmod(dst, 0o755)
+		return true, into.Chmod(dst, 0o755)
 	case tar.TypeLink:
 		if h.Linkname == "" {
 			return true, errors.New("hard link without a link name")
 		}
-		src := h.Linkname
-		if !filepath.IsAbs(src) {
-			src = filepath.Join(into, src)
-		}
-		if rel, err := filepath.Rel(into, src); err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-			return true, errors.New("trying to unpack outside of destination path")
-		}
-		return true, os.Link(src, dst)
+		return true, into.Link(h.Linkname, dst)
 	}
 	// A new file rather than one overwritten in place.
-	file, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
-	if info, statErr := os.Lstat(dst); errors.Is(err, fs.ErrExist) && statErr == nil && !info.IsDir() {
-		if err = os.Remove(dst); err == nil {
-			file, err = os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	file, err := into.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if info, statErr := into.Lstat(dst); errors.Is(err, fs.ErrExist) && statErr == nil && !info.IsDir() {
+		if err = into.Remove(dst); err == nil {
+			file, err = into.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 		}
 	}
 	if err != nil {
@@ -192,7 +191,7 @@ func unpackIn(archive io.Reader, h *tar.Header, into string) (bool, error) {
 		err = closed
 	}
 	if err == nil {
-		err = os.Chmod(dst, 0o644)
+		err = into.Chmod(dst, 0o644)
 	}
 	return true, err
 }
