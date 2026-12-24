@@ -232,8 +232,13 @@ func (w *Writer) Check(path string) error {
 	return w.checkTarget(filepath.Dir(path))
 }
 
-// checkTarget is Check of only where path leads, its last link followed.
+// checkTarget is Check of only where path leads, its last link followed. A
+// path has to be spelled plainly: ".." after a link names one directory to
+// the OS and another to filepath.Dir.
 func (w *Writer) checkTarget(path string) error {
+	if path != filepath.Clean(path) {
+		return &PathProblem{Kind: PathInvalid, Path: path}
+	}
 	if w.unlocked != nil {
 		for _, root := range []string{w.unlocked.Identity, w.unlocked.Workspace} {
 			if _, shared, err := SharedRelativePath(path, root); err != nil {

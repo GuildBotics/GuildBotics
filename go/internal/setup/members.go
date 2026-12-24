@@ -504,6 +504,15 @@ func (s Setup) DeleteIdentity(id string) (config.Revisions, error) {
 		if err != nil {
 			return err
 		}
+		if member != nil {
+			participation, err := view.Path(membersDir + "/" + id)
+			if err != nil {
+				return err
+			}
+			if err := w.Check(participation); err != nil {
+				return err
+			}
+		}
 		prefix, err := config.PersonSecretPrefix(s.Repository.IdentityRoot(), id)
 		if _, conflict := errors.AsType[*config.PrefixConflict](err); !conflict {
 			if err != nil {
