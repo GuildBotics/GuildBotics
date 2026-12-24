@@ -135,8 +135,10 @@ def test_yaml_dict_entry_without_recognized_key_invalid() -> None:
     # A dict child command that the runtime spec factory would reject (no
     # command/path/name and no inline key) must not save.
     with pytest.raises(CommandValidationError) as exc:
-        validate_command_source(".yaml", "commands:\n  - foo: bar\n")
+        validate_command_source(".yaml", "commands:\n  - to_pdf: doc.pdf\n")
     assert exc.value.code == "command_file_invalid_source"
+    assert "inline command key" in str(exc.value)
+    assert "to_pdf" not in str(exc.value)
 
 
 def test_yaml_dict_entry_with_command_or_inline_key_valid() -> None:

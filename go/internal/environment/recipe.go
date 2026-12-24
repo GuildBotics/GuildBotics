@@ -35,7 +35,6 @@ func LoadRecipe(templates string) (Recipe, error) {
 		PythonVersion string            `json:"python_version"`
 		Venv          string            `json:"venv"`
 		CodeRoot      string            `json:"code_root"`
-		PDFPackages   []string          `json:"pdf_packages"`
 	}
 	var provision []struct {
 		Name    string `json:"name"`
@@ -60,9 +59,8 @@ func LoadRecipe(templates string) (Recipe, error) {
 	// The home is in the recipe, so a snapshot names the home it was built with.
 	step("home", "install -d -m 0700 "+GuestHome)
 	step("uv", fmt.Sprintf("arch=\"$(uname -m)\"\ncurl -fsSL \"https://github.com/astral-sh/uv/releases/download/%s/uv-${arch}-unknown-linux-gnu.tar.gz\" | tar -xz -C /usr/local/bin --strip-components=1 \"uv-${arch}-unknown-linux-gnu/uv\" \"uv-${arch}-unknown-linux-gnu/uvx\"\nuv --version", pins.UVVersion))
-	step("pdf", "apt-get update\napt-get install -y --no-install-recommends "+base.ShellJoin(pins.PDFPackages...)+"\nrm -rf /var/lib/apt/lists/*")
 	venv, python := pins.Venv, pins.PythonVersion
-	step("python", fmt.Sprintf("export UV_PYTHON_INSTALL_DIR=/opt/uv/python\nuv venv --no-cache --python %[2]s %[1]s\ncat > %[1]s/requirements.txt <<'REQUIREMENTS'\n%[3]s\nREQUIREMENTS\nuv pip install --no-cache --python %[1]s -r %[1]s/requirements.txt\necho %[4]s > %[1]s/lib/python%[2]s/site-packages/guildbotics.pth\n%[1]s/bin/python -c 'import weasyprint'",
+	step("python", fmt.Sprintf("export UV_PYTHON_INSTALL_DIR=/opt/uv/python\nuv venv --no-cache --python %[2]s %[1]s\ncat > %[1]s/requirements.txt <<'REQUIREMENTS'\n%[3]s\nREQUIREMENTS\nuv pip install --no-cache --python %[1]s -r %[1]s/requirements.txt\necho %[4]s > %[1]s/lib/python%[2]s/site-packages/guildbotics.pth",
 		venv, python, strings.TrimRightFunc(string(requirements), unicode.IsSpace), pins.CodeRoot))
 	// The recipe's architecture order is part of the name.
 	node := "case \"$(uname -m)\" in\n"

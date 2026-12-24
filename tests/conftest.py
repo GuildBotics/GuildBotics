@@ -494,23 +494,6 @@ def symlinks(tmp_path) -> None:
     probe.unlink()
 
 
-@pytest.fixture
-def weasyprint_libraries() -> None:
-    """Skip where WeasyPrint's GTK libraries are not installed on the device.
-
-    They are native rather than Python, so the dependency resolver cannot
-    supply them: a bare Linux needs them installed separately.
-    A device without them gets the ``CommandError`` its own test covers, and
-    only a device with them can render anything.
-    """
-    import importlib
-
-    try:
-        importlib.import_module("weasyprint")
-    except (ImportError, OSError) as exc:
-        pytest.skip(f"WeasyPrint's native libraries are not available: {exc}")
-
-
 @contextlib.contextmanager
 def coverage_suspended():
     cov = None

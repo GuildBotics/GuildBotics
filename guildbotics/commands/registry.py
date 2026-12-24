@@ -26,7 +26,6 @@ def _ensure_registry() -> None:
     from guildbotics.commands.python_command import PythonCommand
     from guildbotics.commands.shell_script_command import ShellScriptCommand
     from guildbotics.commands.to_html_command import ToHtmlCommand
-    from guildbotics.commands.to_pdf_command import ToPdfCommand
     from guildbotics.commands.yaml_command import YamlCommand
 
     _COMMAND_TYPES = (
@@ -35,7 +34,6 @@ def _ensure_registry() -> None:
         ShellScriptCommand,
         PrintCommand,
         ToHtmlCommand,
-        ToPdfCommand,
         YamlCommand,
     )
     _COMMAND_REGISTRY = {

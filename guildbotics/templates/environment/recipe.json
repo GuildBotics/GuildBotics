@@ -12,13 +12,5 @@
   },
   "python_version": "3.15",
   "venv": "/opt/guildbotics/venv",
-  "code_root": "/opt/guildbotics/code",
-  "pdf_packages": [
-    "libpango-1.0-0",
-    "libpangoft2-1.0-0",
-    "libharfbuzz-subset0",
-    "fontconfig",
-    "fonts-dejavu-core",
-    "fonts-noto-cjk"
-  ]
+  "code_root": "/opt/guildbotics/code"
 }

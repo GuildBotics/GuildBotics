@@ -426,34 +426,6 @@ def main():
 	}
 }
 
-func TestRealDeviceToPDFDrawsJapanese(t *testing.T) {
-	d := newDevice(t)
-	output, _ := d.python(`
-from pathlib import Path
-from subprocess import check_output
-from types import SimpleNamespace
-
-from guildbotics.commands.models import CommandSpec
-from guildbotics.commands.to_pdf_command import ToPdfCommand
-
-COMMAND_METADATA = {"read_only": True}
-
-async def main():
-    assert check_output(["fc-list", ":lang=ja", "family"]).strip()
-    work = Path.cwd()
-    spec = CommandSpec(
-        name="inline_to_pdf", base_dir=work, command_class=ToPdfCommand, path=None,
-        params={}, args=[], stdin_override=None, cwd=work, config={},
-    )
-    context = SimpleNamespace(pipe='# 見出し\n\n日本語の本文 and Latin text.', shared_state={})
-    outcome = await ToPdfCommand(context, spec, work).run()
-    return outcome.result[:5].decode("ascii")
-`, "")
-	if output != "%PDF-" {
-		t.Fatalf("output %q", output)
-	}
-}
-
 func TestRealDeviceArtifactExtractionCannotWriteThroughAGuestLink(t *testing.T) {
 	d := newDevice(t)
 	outside := filepath.Join(d.dir, "outside")
