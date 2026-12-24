@@ -417,7 +417,7 @@ func (a *API) team(w http.ResponseWriter, r *http.Request) {
 		a.setupError(w, r, err)
 		return
 	}
-	answer, err := team.ScreenSummary(dir, a.identityRoot)
+	answer, err := team.ScreenSummary(dir)
 	if err == nil {
 		members, _ := answer["members"].([]any)
 		answer["members"] = append(members, missing...)

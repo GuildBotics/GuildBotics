@@ -17,10 +17,6 @@
     "human_member_reference": {
       "ok": "Human member config was loaded as a reference member, not an AI runtime subject."
     },
-    "human_member_roles": {
-      "ok": "Human member roles are configured.",
-      "error": "Human member roles are not configured."
-    },
     "llm_api_key": {
       "error": "%{env_key} is not configured; skipping live LLM call."
     },

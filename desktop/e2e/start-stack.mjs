@@ -368,7 +368,6 @@ async function seedWorkspace() {
     person_name: "Local Agent",
     is_active: true,
     git_email: "",
-    roles: ["architect"],
     speaking_style: "concise",
   });
   // The seeded `cli_agent` never runs on the host: a journey that does reach

@@ -164,6 +164,7 @@ diagnostic	go/internal/hubcli/github_update.go manifestFor Unmarshal x1
 propagated	go/internal/hubcli/local_migration.go upgradeCheckout Unmarshal x1
 diagnostic	go/internal/hubcli/maintenance.go parseMigration DecodeJSON x2
 diagnostic	go/internal/hubcli/maintenance.go parseMigration Unmarshal x1
+diagnostic	go/internal/hubcli/member_migration.go memberSettingsV7 ParseYAML x1
 propagated	go/internal/hubcli/runner.go executeRunner Unmarshal x1
 input	go/internal/hubcli/runner.go runnerExecutor UnmarshalRead x1
 protected	go/internal/hubcli/transfer.go cliEntry.importHub Unmarshal x2
@@ -248,7 +249,6 @@ input	go/internal/server/api/command_authoring.go authoringAnswer Unmarshal x1
 input	go/internal/server/api/command_authoring.go authoringResult Unmarshal x4
 input	go/internal/server/api/command_authoring.go validChange Unmarshal x1
 input	go/internal/server/api/command_files.go decodeFile DecodeJSON x1
-propagated	go/internal/server/api/config_setup.go API.roles ParseMapping x1
 fallback	go/internal/server/api/config_transcripts.go API.transcriptSettings ParseYAML x1
 input	go/internal/server/api/diagnostic_assistant.go API.troubleshoot DecodeJSON x1
 input	go/internal/server/api/diagnostic_assistant.go troubleshootingResult DecodeJSON x2
@@ -323,7 +323,6 @@ propagated	go/internal/setup/intelligences.go IntelligenceConfig.slots ParseMapp
 propagated	go/internal/setup/intelligences.go readTemplate ParseYAML x1
 fallback	go/internal/setup/members.go Setup.ReadMember Unmarshal x1
 input	go/internal/setup/members.go Setup.SaveMember Unmarshal x1
-propagated	go/internal/setup/members.go memberParticipation ParseMapping x1
 propagated	go/internal/setup/providers.go ProviderEnvKeys ParseYAML x1
 propagated	go/internal/vm/build.go Machine.builtName Unmarshal x1
 propagated	go/internal/vm/flat.go Runtime.materializeFlat Unmarshal x1

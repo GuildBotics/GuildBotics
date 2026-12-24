@@ -1,7 +1,7 @@
 ### Commands
 Run `guildbotics member <command> --help` for a command's options and exact behavior. Stage and branch with plain git yourself.
 
-- `guildbotics member context --person <person>` — role, profile, communication style, roster, memory and this reference; `guildbotics member help` reprints this reference.
+- `guildbotics member context --person <person>` — communication style, roster, memory and this reference; `guildbotics member help` reprints this reference.
 - `guildbotics member git show` — read paths on the code host's current default branch, with or without a checkout.
 - `guildbotics member git prepare` — clone or check out an isolated member workspace for a ticket branch `ticket/<key>`, a PR head, or a branch. Call it every run and use the returned `repo_path` and `branch`: an earlier path may now belong to other work. Member workspaces are worked on only inside a running GuildBotics command.
 - `guildbotics member git commit` / `git push` / `git publish` — commit what you staged, push, or both, as the member.

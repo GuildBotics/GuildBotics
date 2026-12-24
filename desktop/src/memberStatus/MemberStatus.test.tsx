@@ -102,7 +102,6 @@ describe("member status", () => {
         person_id: id,
         name: id,
         is_active: id !== "disabled",
-        roles: [],
         person_type: id === "human" ? "human" : "agent",
       })),
       default_person_id: "aiko",

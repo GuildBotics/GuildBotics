@@ -34,6 +34,10 @@ type recordKind struct {
 // recordKinds describes saved state. Config files can have user-chosen names
 // and use the shared config parsers. Durable state has a named reader.
 var recordKinds = []recordKind{
+	{patterns: []string{"config/team/members/*/identity.yml", "config/team/members/*/member.yml"}, read: func(_, file string, raw []byte) error {
+		_, err := memberSettingsV7(file, raw, false)
+		return err
+	}},
 	{patterns: []string{"local/member_git/*/checkouts/*.json", "local/member_git/*/runner-checkouts/*/*.json"},
 		read: readBytes(membergit.CheckCheckout), upgrade: upgradeCheckout},
 	{patterns: []string{"local/chat-receivers/*.json"}, read: func(_, file string, _ []byte) error {
@@ -130,6 +134,9 @@ func checkRecords(language string, roots []string, upgrading bool) ([]recordEdit
 }
 
 func checkRecord(root, file, relative string, upgrading bool) ([]byte, error) {
+	if strings.HasPrefix(relative, "config/roles/") {
+		return nil, nil
+	}
 	switch relative {
 	case "config/intelligences/cli_agent_filesystem_grants.yml", "local/cli_agent_filesystem_grants.yml":
 		// Older workspaces may retain the files after grants were removed.
@@ -222,6 +229,18 @@ func checkSharedSchema(raw jsontext.Value) error {
 	return nil
 }
 
+func checkConfigSchema(fields map[string]any) error {
+	version, found := fields["schema_version"]
+	if !found {
+		return nil
+	}
+	encoded, err := json.Marshal(version)
+	if err != nil {
+		return err
+	}
+	return checkSharedSchema(encoded)
+}
+
 func checkConfigRecord(raw []byte, ext string, object bool) error {
 	verify := func(line []byte) error {
 		if jsontext.Value(line).Kind() == '{' {
@@ -244,14 +263,9 @@ func checkConfigRecord(raw []byte, ext string, object bool) error {
 			return err
 		}
 		if fields, ok := doc.(map[string]any); ok {
-			if version, found := fields["schema_version"]; found {
-				encoded, err := json.Marshal(version)
-				if err != nil {
-					return err
-				}
-				return checkSharedSchema(encoded)
-			}
-		} else if object {
+			return checkConfigSchema(fields)
+		}
+		if object {
 			return errors.New("expected a record mapping")
 		}
 		return nil

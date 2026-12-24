@@ -52,7 +52,6 @@ export const paths = {
   project: "GET " + apiRoot + "/config/project",
   providers: "GET " + apiRoot + "/config/providers",
   avatar: "POST " + apiRoot + "/config/members/",
-  roles: "GET " + apiRoot + "/config/roles",
   team: "GET " + apiRoot + "/team",
   init: "POST " + apiRoot + "/config/init",
   diagnostics: "POST " + apiRoot + "/diagnostics/scenario",
@@ -106,7 +105,7 @@ export function defaultTeam() {
   return {
     project: { name: "Demo", language_code: "en", language_name: "English" },
     default_person_id: "",
-    members: [{ person_id: "alice", name: "Alice", is_active: true, roles: ["product"] }],
+    members: [{ person_id: "alice", name: "Alice", is_active: true }],
   };
 }
 
@@ -246,9 +245,6 @@ export function mockSetupPageApi() {
       [paths.project]: json(200, projectConfig({ description: "Demo project" })),
       [paths.providers]: json(200, PROVIDERS),
       [paths.avatar]: json(200, { avatar_timestamp: 2 }),
-      [paths.roles]: json(200, {
-        roles: [{ role_id: "product", summary: "Product", description: "" }],
-      }),
       [paths.team]: json(200, defaultTeam()),
       [paths.init]: json(200, configWriteResponse()),
       [paths.diagnostics]: json(200, {
@@ -413,10 +409,7 @@ function memberConfig(): MemberConfig {
     person_type: "agent",
     is_active: true,
     git_email: "",
-    roles: ["product"],
     speaking_style: "Professional",
-    relationships: "",
-    character: {},
     accounts: {},
     chat_channels: [],
     chat_channel_participation: {},
@@ -467,19 +460,7 @@ export function memberConfigDetail(overrides: Partial<MemberConfig> = {}): Membe
     person_type: "agent",
     is_active: true,
     git_email: "",
-    roles: ["product"],
     speaking_style: "Professional and concise",
-    relationships: "",
-    character: {
-      archetype: "manager",
-      traits: ["organized"],
-      interests: ["planning"],
-      conversation_preferences: {
-        join_when: ["When planning is needed"],
-        avoid_when: ["When chatting"],
-        contribution_style: ["Clarify next actions"],
-      },
-    },
     accounts: {},
     chat_channels: [],
     chat_channel_participation: {},
@@ -501,8 +482,6 @@ export async function fillRequiredMemberBasics(
 ) {
   await fill(user, await screen.findByLabelText("Member ID"), personId);
   await fill(user, screen.getByLabelText("Display name"), personName);
-  await fill(user, screen.getByLabelText("Roles"), "product");
-  await user.click(await screen.findByRole("option", { name: /^product\b/ }));
 }
 
 export function lastMemberAddRequest() {

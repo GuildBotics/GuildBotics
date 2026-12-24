@@ -78,7 +78,6 @@ func (a *API) routes() []route {
 		{Route: loopbackauth.Route{Method: "GET", Path: "/config/project", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.readProject)}},
 		{Route: loopbackauth.Route{Method: "PUT", Path: "/config/project", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.saveProject)}},
 		{Route: loopbackauth.Route{Method: "PUT", Path: "/config/project/default-person", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.defaultPerson)}},
-		{Route: loopbackauth.Route{Method: "GET", Path: "/config/roles", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.roles)}},
 		{Route: loopbackauth.Route{Method: "POST", Path: "/config/members", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.writeMember)}},
 		{Route: loopbackauth.Route{Method: "GET", Path: "/config/members/{name}", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.readMember)}},
 		{Route: loopbackauth.Route{Method: "PUT", Path: "/config/members/{name}", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.writeMember)}},

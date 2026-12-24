@@ -6,8 +6,7 @@
       {
         "person_id": "alice",
         "name": "Alice",
-        "person_type": "agent",
-        "roles": []
+        "person_type": "agent"
       }
     ],
     "lifecycles": [
@@ -57,8 +56,7 @@
       {
         "person_id": "alice",
         "name": "Alice",
-        "person_type": "agent",
-        "roles": []
+        "person_type": "agent"
       }
     ],
     "lifecycles": [
@@ -108,8 +106,7 @@
       {
         "person_id": "alice",
         "name": "Alice",
-        "person_type": "agent",
-        "roles": []
+        "person_type": "agent"
       }
     ],
     "lifecycles": [
@@ -159,8 +156,7 @@
       {
         "person_id": "alice",
         "name": "Alice",
-        "person_type": "agent",
-        "roles": []
+        "person_type": "agent"
       }
     ],
     "lifecycles": [
@@ -210,8 +206,7 @@
       {
         "person_id": "alice",
         "name": "Alice",
-        "person_type": "agent",
-        "roles": []
+        "person_type": "agent"
       }
     ],
     "lifecycles": [
@@ -261,8 +256,7 @@
       {
         "person_id": "alice",
         "name": "Alice",
-        "person_type": "agent",
-        "roles": []
+        "person_type": "agent"
       }
     ],
     "lifecycles": [
@@ -312,8 +306,7 @@
       {
         "person_id": "alice",
         "name": "Alice",
-        "person_type": "agent",
-        "roles": []
+        "person_type": "agent"
       }
     ],
     "lifecycles": [
@@ -363,8 +356,7 @@
       {
         "person_id": "alice",
         "name": "Alice",
-        "person_type": "agent",
-        "roles": []
+        "person_type": "agent"
       }
     ],
     "lifecycles": [
@@ -414,8 +406,7 @@
       {
         "person_id": "alice",
         "name": "Alice",
-        "person_type": "agent",
-        "roles": []
+        "person_type": "agent"
       }
     ],
     "lifecycles": [
@@ -465,8 +456,7 @@
       {
         "person_id": "alice",
         "name": "Alice",
-        "person_type": "agent",
-        "roles": []
+        "person_type": "agent"
       }
     ],
     "lifecycles": [
@@ -516,8 +506,7 @@
       {
         "person_id": "alice",
         "name": "Alice",
-        "person_type": "agent",
-        "roles": []
+        "person_type": "agent"
       }
     ],
     "lifecycles": [
@@ -577,8 +566,7 @@
       {
         "person_id": "alice",
         "name": "Alice",
-        "person_type": "agent",
-        "roles": []
+        "person_type": "agent"
       }
     ],
     "lifecycles": [
@@ -640,8 +628,7 @@
       {
         "person_id": "alice",
         "name": "Alice",
-        "person_type": "agent",
-        "roles": []
+        "person_type": "agent"
       }
     ],
     "lifecycles": [],
@@ -676,8 +663,7 @@
       {
         "person_id": "alice",
         "name": "Alice",
-        "person_type": "agent",
-        "roles": []
+        "person_type": "agent"
       }
     ],
     "lifecycles": [
@@ -705,8 +691,7 @@
       {
         "person_id": "alice",
         "name": "Alice",
-        "person_type": "agent",
-        "roles": []
+        "person_type": "agent"
       }
     ],
     "lifecycles": [
@@ -734,8 +719,7 @@
       {
         "person_id": "alice",
         "name": "Alice",
-        "person_type": "agent",
-        "roles": []
+        "person_type": "agent"
       }
     ],
     "lifecycles": [
@@ -763,8 +747,7 @@
       {
         "person_id": "alice",
         "name": "Alice",
-        "person_type": "agent",
-        "roles": []
+        "person_type": "agent"
       }
     ],
     "lifecycles": [
@@ -792,8 +775,7 @@
       {
         "person_id": "alice",
         "name": "Alice",
-        "person_type": "agent",
-        "roles": []
+        "person_type": "agent"
       }
     ],
     "lifecycles": [
@@ -821,8 +803,7 @@
       {
         "person_id": "alice",
         "name": "Alice",
-        "person_type": "agent",
-        "roles": []
+        "person_type": "agent"
       }
     ],
     "lifecycles": [
@@ -850,8 +831,7 @@
       {
         "person_id": "alice",
         "name": "Alice",
-        "person_type": "agent",
-        "roles": []
+        "person_type": "agent"
       }
     ],
     "lifecycles": [
@@ -879,8 +859,7 @@
       {
         "person_id": "alice",
         "name": "Alice",
-        "person_type": "agent",
-        "roles": []
+        "person_type": "agent"
       }
     ],
     "lifecycles": [
@@ -908,8 +887,7 @@
       {
         "person_id": "alice",
         "name": "Alice",
-        "person_type": "agent",
-        "roles": []
+        "person_type": "agent"
       }
     ],
     "lifecycles": [
@@ -959,8 +937,7 @@
       {
         "person_id": "alice",
         "name": "Alice",
-        "person_type": "agent",
-        "roles": []
+        "person_type": "agent"
       }
     ],
     "lifecycles": [
@@ -1010,8 +987,7 @@
       {
         "person_id": "alice",
         "name": "Alice",
-        "person_type": "agent",
-        "roles": []
+        "person_type": "agent"
       }
     ],
     "lifecycles": [
@@ -1066,8 +1042,7 @@
       {
         "person_id": "alice",
         "name": "Alice",
-        "person_type": "agent",
-        "roles": []
+        "person_type": "agent"
       }
     ],
     "lifecycles": [
@@ -1133,8 +1108,7 @@
       {
         "person_id": "alice",
         "name": "Alice",
-        "person_type": "agent",
-        "roles": []
+        "person_type": "agent"
       }
     ],
     "lifecycles": [
@@ -1202,8 +1176,7 @@
       {
         "person_id": "alice",
         "name": "Alice",
-        "person_type": "agent",
-        "roles": []
+        "person_type": "agent"
       }
     ],
     "lifecycles": [
@@ -1276,8 +1249,7 @@
       {
         "person_id": "alice",
         "name": "Alice",
-        "person_type": "agent",
-        "roles": []
+        "person_type": "agent"
       }
     ],
     "lifecycles": [
@@ -1332,8 +1304,7 @@
       {
         "person_id": "alice",
         "name": "Alice",
-        "person_type": "agent",
-        "roles": []
+        "person_type": "agent"
       }
     ],
     "lifecycles": [
@@ -1388,8 +1359,7 @@
       {
         "person_id": "alice",
         "name": "Alice",
-        "person_type": "agent",
-        "roles": []
+        "person_type": "agent"
       }
     ],
     "lifecycles": [
@@ -1445,8 +1415,7 @@
       {
         "person_id": "alice",
         "name": "Alice",
-        "person_type": "agent",
-        "roles": []
+        "person_type": "agent"
       }
     ],
     "lifecycles": [
@@ -1528,8 +1497,7 @@
       {
         "person_id": "alice",
         "name": "Alice",
-        "person_type": "agent",
-        "roles": []
+        "person_type": "agent"
       }
     ],
     "lifecycles": [
@@ -1603,8 +1571,7 @@
       {
         "person_id": "alice",
         "name": "Alice",
-        "person_type": "agent",
-        "roles": []
+        "person_type": "agent"
       }
     ],
     "lifecycles": [
@@ -1671,8 +1638,7 @@
       {
         "person_id": "alice",
         "name": "Alice",
-        "person_type": "agent",
-        "roles": []
+        "person_type": "agent"
       }
     ],
     "lifecycles": [
@@ -1742,8 +1708,7 @@
       {
         "person_id": "alice",
         "name": "Alice",
-        "person_type": "agent",
-        "roles": []
+        "person_type": "agent"
       }
     ],
     "lifecycles": [
@@ -1793,8 +1758,7 @@
       {
         "person_id": "alice",
         "name": "Alice",
-        "person_type": "agent",
-        "roles": []
+        "person_type": "agent"
       }
     ],
     "lifecycles": [
@@ -1871,8 +1835,7 @@
       {
         "person_id": "alice",
         "name": "Alice",
-        "person_type": "agent",
-        "roles": []
+        "person_type": "agent"
       }
     ],
     "lifecycles": [
@@ -1949,8 +1912,7 @@
       {
         "person_id": "alice",
         "name": "Alice",
-        "person_type": "agent",
-        "roles": []
+        "person_type": "agent"
       }
     ],
     "lifecycles": [
@@ -2052,8 +2014,7 @@
       {
         "person_id": "alice",
         "name": "Alice",
-        "person_type": "agent",
-        "roles": []
+        "person_type": "agent"
       }
     ],
     "lifecycles": [
@@ -2155,8 +2116,7 @@
       {
         "person_id": "alice",
         "name": "Alice",
-        "person_type": "agent",
-        "roles": []
+        "person_type": "agent"
       }
     ],
     "lifecycles": [
@@ -2233,8 +2193,7 @@
       {
         "person_id": "alice",
         "name": "Alice",
-        "person_type": "agent",
-        "roles": []
+        "person_type": "agent"
       }
     ],
     "lifecycles": [
@@ -2313,8 +2272,7 @@
       {
         "person_id": "alice",
         "name": "Alice",
-        "person_type": "agent",
-        "roles": []
+        "person_type": "agent"
       }
     ],
     "lifecycles": [
@@ -2358,8 +2316,7 @@
       {
         "person_id": "alice",
         "name": "Alice",
-        "person_type": "agent",
-        "roles": []
+        "person_type": "agent"
       }
     ],
     "lifecycles": [
@@ -2406,8 +2363,7 @@
       {
         "person_id": "alice",
         "name": "Alice",
-        "person_type": "agent",
-        "roles": []
+        "person_type": "agent"
       }
     ],
     "lifecycles": [
@@ -2463,8 +2419,7 @@
       {
         "person_id": "alice",
         "name": "Alice",
-        "person_type": "agent",
-        "roles": []
+        "person_type": "agent"
       }
     ],
     "lifecycles": [
@@ -2585,8 +2540,7 @@
       {
         "person_id": "alice",
         "name": "Alice",
-        "person_type": "agent",
-        "roles": []
+        "person_type": "agent"
       }
     ],
     "lifecycles": [
@@ -2662,8 +2616,7 @@
       {
         "person_id": "alice",
         "name": "Alice",
-        "person_type": "agent",
-        "roles": []
+        "person_type": "agent"
       }
     ],
     "lifecycles": [
@@ -2732,8 +2685,7 @@
       {
         "person_id": "alice",
         "name": "Alice",
-        "person_type": "agent",
-        "roles": []
+        "person_type": "agent"
       }
     ],
     "lifecycles": [
@@ -2797,8 +2749,7 @@
       {
         "person_id": "alice",
         "name": "Alice",
-        "person_type": "agent",
-        "roles": []
+        "person_type": "agent"
       }
     ],
     "lifecycles": [
@@ -2873,8 +2824,7 @@
       {
         "person_id": "alice",
         "name": "Alice",
-        "person_type": "agent",
-        "roles": []
+        "person_type": "agent"
       }
     ],
     "lifecycles": [
@@ -2947,8 +2897,7 @@
       {
         "person_id": "alice",
         "name": "Alice",
-        "person_type": "agent",
-        "roles": []
+        "person_type": "agent"
       }
     ],
     "lifecycles": [
@@ -3017,8 +2966,7 @@
       {
         "person_id": "alice",
         "name": "Alice",
-        "person_type": "agent",
-        "roles": []
+        "person_type": "agent"
       }
     ],
     "lifecycles": [
@@ -3091,8 +3039,7 @@
       {
         "person_id": "alice",
         "name": "Alice",
-        "person_type": "agent",
-        "roles": []
+        "person_type": "agent"
       }
     ],
     "lifecycles": [
@@ -3126,8 +3073,7 @@
       {
         "person_id": "alice",
         "name": "Alice",
-        "person_type": "agent",
-        "roles": []
+        "person_type": "agent"
       }
     ],
     "lifecycles": [
@@ -3171,8 +3117,7 @@
       {
         "person_id": "alice",
         "name": "Alice",
-        "person_type": "agent",
-        "roles": []
+        "person_type": "agent"
       }
     ],
     "lifecycles": [
@@ -3218,8 +3163,7 @@
       {
         "person_id": "alice",
         "name": "Alice",
-        "person_type": "agent",
-        "roles": []
+        "person_type": "agent"
       }
     ],
     "lifecycles": [

@@ -66,7 +66,7 @@ func (a *API) workspaceActivity(root, lang string, window activityWindow, now ti
 	if err != nil {
 		return activity{}, err
 	}
-	summary, err := team.ScreenSummary(configDir(root), a.identityRoot)
+	summary, err := team.ScreenSummary(configDir(root))
 	if err != nil {
 		return activity{}, err
 	}
@@ -82,7 +82,7 @@ func (a *API) workspaceActivity(root, lang string, window activityWindow, now ti
 	for _, raw := range diagnosticArray(summary["members"]) {
 		member := jsonObject(raw)
 		read.members = append(read.members, map[string]any{"person_id": member["person_id"], "name": member["name"],
-			"person_type": member["person_type"], "roles": member["roles"]})
+			"person_type": member["person_type"]})
 	}
 	lifecycles := make([]any, 0, len(runs)+len(conversations))
 	for _, run := range runs {

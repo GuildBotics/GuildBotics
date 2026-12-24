@@ -149,7 +149,7 @@ func effortOverlay(value any) (map[string]any, error) {
 	return result, nil
 }
 
-// MemberSettings joins identity and participation without loading role definitions.
+// MemberSettings joins identity and participation for a team member.
 func (team Team) MemberSettings(root, identityRoot, person string) (map[string]any, error) {
 	index := slices.IndexFunc(team.Members, func(m Member) bool { return m.PersonID == person })
 	if index < 0 {
@@ -171,113 +171,10 @@ func (team Team) MemberSettings(root, identityRoot, person string) (map[string]a
 	if !ok {
 		return nil, said("Participation must be an object")
 	}
-	for key, value := range joined {
-		if key != "profile" {
-			member[key] = value
-			continue
-		}
-		if _, found := member[key]; !found {
-			member[key] = map[string]any{}
-		}
-		profile, ok := member[key].(map[string]any)
-		added, isObject := value.(map[string]any)
-		if !ok || !isObject {
-			return nil, said("Invalid profile")
-		}
-		maps.Copy(profile, added)
-	}
+	maps.Copy(member, joined)
+	delete(member, "profile")
 	member["is_active"] = team.Members[index].IsActive
 	return member, nil
-}
-
-// GuestMember is the member person as the guest sees it: its identity with
-// its participation over it, and its roles with what the role files say of
-// them; no command runtime is loaded and no checkout read.
-func GuestMember(r CommandRoots, identityRoot, person string) (map[string]any, error) {
-	team, err := LoadTeam(r.Config, identityRoot)
-	if err != nil {
-		return nil, err
-	}
-	member, err := team.MemberSettings(r.Config, identityRoot, person)
-	if err != nil {
-		return nil, err
-	}
-	defaults := map[string]map[string]any{}
-	for _, name := range []string{"roles/default." + team.Language + ".yml", "roles/default.en.yml", "roles/default.yml"} {
-		found := ""
-		for _, root := range []string{r.Config, r.Templates} {
-			if path := under(root, name); isFile(path) {
-				found = path
-				break
-			}
-		}
-		if found != "" {
-			if err := addRoleDefaults(found, defaults); err != nil {
-				return nil, err
-			}
-			break
-		}
-	}
-	// Further roles come from the selected roles directory, not both roots.
-	directory := under(r.Config, "roles")
-	if !isDir(directory) {
-		directory = under(r.Templates, "roles")
-	}
-	if isDir(directory) {
-		entries, err := os.ReadDir(directory)
-		if err != nil {
-			return nil, err
-		}
-		for _, entry := range entries {
-			name := entry.Name()
-			if entry.Type().IsRegular() && !strings.HasPrefix(name, "default.") && strings.HasSuffix(name, "."+team.Language+".yml") {
-				if err := addRoleDefaults(filepath.Join(directory, name), defaults); err != nil {
-					return nil, err
-				}
-			}
-		}
-	}
-	roles := map[string]any{}
-	for name, value := range objectOf(objectOf(member["profile"])["roles"]) {
-		overlay := objectOf(value)
-		role := maps.Clone(defaults[name])
-		if role == nil {
-			role = map[string]any{}
-		}
-		role["id"] = name
-		for _, field := range []string{"summary", "description"} {
-			if text, _ := overlay[field].(string); text != "" {
-				role[field] = text
-			}
-			if _, set := role[field]; !set {
-				role[field] = ""
-			}
-		}
-		roles[name] = role
-	}
-	member["roles"] = roles
-	return member, nil
-}
-
-// addRoleDefaults adds the summaries and descriptions the roles file at path
-// gives.
-func addRoleDefaults(path string, roles map[string]map[string]any) error {
-	value, err := readConfigValue(path)
-	if err != nil {
-		return err
-	}
-	for name, role := range objectOf(objectOf(value)["roles"]) {
-		if roles[name] == nil {
-			roles[name] = map[string]any{}
-		}
-		fields := objectOf(role)
-		for _, field := range []string{"summary", "description"} {
-			if text, _ := fields[field].(string); text != "" {
-				roles[name][field] = text
-			}
-		}
-	}
-	return nil
 }
 
 // BrainTool is the AI CLI tool the brain slot runs for person: cli is
@@ -340,10 +237,7 @@ func ResolveGuest(r CommandRoots, workspace, identityRoot, person string) (wire.
 	if err != nil {
 		return wire.ResolvedGuestJson{}, err
 	}
-	if !slices.ContainsFunc(team.Members, func(m Member) bool { return m.PersonID == person }) {
-		return wire.ResolvedGuestJson{}, said("Unknown guest member")
-	}
-	member, err := GuestMember(r, identityRoot, person)
+	member, err := team.MemberSettings(r.Config, identityRoot, person)
 	if err != nil {
 		return wire.ResolvedGuestJson{}, err
 	}

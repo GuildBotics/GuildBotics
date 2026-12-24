@@ -12,7 +12,7 @@ import (
 
 // SharedRecordSchemaVersion is the generation of every shared record this
 // version writes.
-const SharedRecordSchemaVersion = 6
+const SharedRecordSchemaVersion = 7
 
 // SharedWriteTimeout is how long a writer of a workspace's shared files
 // waits for another one.

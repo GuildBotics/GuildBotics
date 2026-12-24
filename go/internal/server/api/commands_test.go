@@ -54,8 +54,8 @@ func runFixtureIn(t *testing.T, f *servertest.Fixture, pkg string) (*servertest.
 	recipe := must(environment.LoadRecipe(filepath.Join(pkg, "templates")))
 	files := map[string]string{
 		filepath.Join(dir, ".guildbotics", "config", "team", "project.yml"):                          "name: Fixture\nlanguage: ja-JP\n",
-		filepath.Join(dir, ".guildbotics", "config", "team", "members", member, "member.yml"):        "is_active: yes\nprofile:\n  focus: tests\n  roles:\n    fixture_role: {summary: Checks}\n",
-		filepath.Join(identity, ".guildbotics", "config", "team", "members", member, "identity.yml"): "person_id: " + member + "\nname: Fixture Member\nperson_type: agent\nprofile:\n  tone: calm\n",
+		filepath.Join(dir, ".guildbotics", "config", "team", "members", member, "member.yml"):        "is_active: yes\n",
+		filepath.Join(identity, ".guildbotics", "config", "team", "members", member, "identity.yml"): "person_id: " + member + "\nname: Fixture Member\nperson_type: agent\nspeaking_style: calm\n",
 	}
 	for path, text := range files {
 		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
@@ -157,9 +157,7 @@ func TestAnOwnerRunsACommandInItsOwnEnvironmentAndReadsItsOutput(t *testing.T) {
 		"language": resolved["language"], "member": resolved["member"], "commands": map[string]any{probe: commands[probe]},
 	}, json.Deterministic(true)))
 	want := `{"commands":{"functions/get_os_ui_language":"` + environment.CodeRoot + `/templates/commands/functions/get_os_ui_language.py"},` +
-		`"language":"ja","member":{"is_active":true,"name":"Fixture Member","person_id":"fixture-member","person_type":"agent",` +
-		`"profile":{"focus":"tests","roles":{"fixture_role":{"summary":"Checks"}},"tone":"calm"},` +
-		`"roles":{"fixture_role":{"description":"","id":"fixture_role","summary":"Checks"}}}}`
+		`"language":"ja","member":{"is_active":true,"name":"Fixture Member","person_id":"fixture-member","person_type":"agent","speaking_style":"calm"}}`
 	if string(got) != want {
 		t.Errorf("resolved %s", got)
 	}
@@ -197,7 +195,7 @@ func TestARunThatFailsAnswersHowItEnded(t *testing.T) {
 		// A file of the configuration the guest is told of is the person's
 		// to fix, named.
 		{"configuration", nil, http.StatusBadRequest,
-			`{"code":"command_error","context":{"trace_id":"ID"},"message":"CONFIG/roles/default.ja.yml: Invalid configuration YAML"}`, "CommandError"},
+			`{"code":"command_error","context":{"trace_id":"ID"},"message":"CONFIG/intelligences/brain_mapping.yml: Invalid configuration YAML"}`, "CommandError"},
 		{"cancelled", func(ctx context.Context) (wire.CommandReplyJson, error) {
 			<-ctx.Done()
 			return wire.CommandReplyJson{}, ctx.Err()
@@ -214,10 +212,10 @@ func TestARunThatFailsAnswersHowItEnded(t *testing.T) {
 			})
 			config := filepath.Join(f.Workspace(), ".guildbotics", "config")
 			if c.reply == nil {
-				if err := os.MkdirAll(filepath.Join(config, "roles"), 0o700); err != nil {
+				if err := os.MkdirAll(filepath.Join(config, "intelligences"), 0o700); err != nil {
 					t.Fatal(err)
 				}
-				if err := os.WriteFile(filepath.Join(config, "roles", "default.ja.yml"), []byte("["), 0o600); err != nil {
+				if err := os.WriteFile(filepath.Join(config, "intelligences", "brain_mapping.yml"), []byte("["), 0o600); err != nil {
 					t.Fatal(err)
 				}
 			}

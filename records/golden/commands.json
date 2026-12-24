@@ -270,12 +270,12 @@
    "id": "commands_and_team",
    "config": {
     "team/project.yml": "name: Golden\nlanguage: ja-JP\n",
-    "team/members/aira/member.yml": "is_active: true\nprofile:\n  roles: {}\n",
-    "team/members/owner/member.yml": "is_active: true\nprofile:\n  roles: {}\n",
+    "team/members/aira/member.yml": "is_active: true\n",
+    "team/members/owner/member.yml": "is_active: true\n",
     "team/members/kiren/member.yml": "is_active: false\n",
-    "team/members/ghost/member.yml": "is_active: true\nprofile:\n  roles: {}\n",
+    "team/members/ghost/member.yml": "is_active: true\n",
     "team/members/aaron/member.yml": "is_active: false\n",
-    "team/members/abe/member.yml": "is_active: true\nprofile:\n  roles: {}\n",
+    "team/members/abe/member.yml": "is_active: true\n",
     "commands/hello.md": "---\nread_only: true\n---\nHello\n",
     "commands/hello.ja.md": "こんにちは\n",
     "team/members/aira/commands/hello.py": "def main(context):\n    return 'aira'\n",
@@ -469,12 +469,12 @@
    "id": "a_configured_default",
    "config": {
     "team/project.yml": "name: Golden\nlanguage: en\ndefault_person_id: kiren\n",
-    "team/members/aira/member.yml": "is_active: true\nprofile:\n  roles: {}\n",
-    "team/members/owner/member.yml": "is_active: true\nprofile:\n  roles: {}\n",
+    "team/members/aira/member.yml": "is_active: true\n",
+    "team/members/owner/member.yml": "is_active: true\n",
     "team/members/kiren/member.yml": "is_active: false\n",
-    "team/members/ghost/member.yml": "is_active: true\nprofile:\n  roles: {}\n",
+    "team/members/ghost/member.yml": "is_active: true\n",
     "team/members/aaron/member.yml": "is_active: false\n",
-    "team/members/abe/member.yml": "is_active: true\nprofile:\n  roles: {}\n"
+    "team/members/abe/member.yml": "is_active: true\n"
    },
    "identity": {
     "team/members/aira/identity.yml": "person_id: aira\nname: Aira Vale\nperson_type: agent\n",
@@ -530,11 +530,11 @@
    "config": {
     "team/project.yml": "name: Golden\nlanguage: ja-JP\n",
     "team/members/aira/member.yml": "name: Aira\nis_active: true\n",
-    "team/members/owner/member.yml": "is_active: true\nprofile:\n  roles: {}\n",
+    "team/members/owner/member.yml": "is_active: true\n",
     "team/members/kiren/member.yml": "is_active: false\n",
-    "team/members/ghost/member.yml": "is_active: true\nprofile:\n  roles: {}\n",
+    "team/members/ghost/member.yml": "is_active: true\n",
     "team/members/aaron/member.yml": "is_active: false\n",
-    "team/members/abe/member.yml": "is_active: true\nprofile:\n  roles: {}\n"
+    "team/members/abe/member.yml": "is_active: true\n"
    },
    "identity": {
     "team/members/aira/identity.yml": "person_id: aira\nname: Aira Vale\nperson_type: agent\n",
@@ -554,12 +554,12 @@
    "id": "an_identity_of_another_member",
    "config": {
     "team/project.yml": "name: Golden\nlanguage: ja-JP\n",
-    "team/members/aira/member.yml": "is_active: true\nprofile:\n  roles: {}\n",
-    "team/members/owner/member.yml": "is_active: true\nprofile:\n  roles: {}\n",
+    "team/members/aira/member.yml": "is_active: true\n",
+    "team/members/owner/member.yml": "is_active: true\n",
     "team/members/kiren/member.yml": "is_active: false\n",
-    "team/members/ghost/member.yml": "is_active: true\nprofile:\n  roles: {}\n",
+    "team/members/ghost/member.yml": "is_active: true\n",
     "team/members/aaron/member.yml": "is_active: false\n",
-    "team/members/abe/member.yml": "is_active: true\nprofile:\n  roles: {}\n"
+    "team/members/abe/member.yml": "is_active: true\n"
    },
    "identity": {
     "team/members/aira/identity.yml": "person_id: aira\nname: Aira Vale\nperson_type: agent\n",
@@ -579,12 +579,12 @@
    "id": "a_language_of_no_text",
    "config": {
     "team/project.yml": "name: Golden\nlanguage:\n",
-    "team/members/aira/member.yml": "is_active: true\nprofile:\n  roles: {}\n",
-    "team/members/owner/member.yml": "is_active: true\nprofile:\n  roles: {}\n",
+    "team/members/aira/member.yml": "is_active: true\n",
+    "team/members/owner/member.yml": "is_active: true\n",
     "team/members/kiren/member.yml": "is_active: false\n",
-    "team/members/ghost/member.yml": "is_active: true\nprofile:\n  roles: {}\n",
+    "team/members/ghost/member.yml": "is_active: true\n",
     "team/members/aaron/member.yml": "is_active: false\n",
-    "team/members/abe/member.yml": "is_active: true\nprofile:\n  roles: {}\n",
+    "team/members/abe/member.yml": "is_active: true\n",
     "team/members/aira/commands/hello.py": "def main(context):\n    return 'aira'\n",
     "team/members/aira/commands/only_aira.sh": "echo aira\n",
     "team/members/lax/member.yml": "is_active: false\nis_active: \"yes\"\n"
@@ -608,12 +608,12 @@
    "id": "pyyaml_plain_scalars",
    "config": {
     "team/project.yml": "name: Golden\nlanguage: ja-JP\n",
-    "team/members/aira/member.yml": "is_active: ON\nprofile:\n  roles: {}\n",
-    "team/members/owner/member.yml": "is_active: true\nprofile:\n  roles: {}\n",
+    "team/members/aira/member.yml": "is_active: ON\n",
+    "team/members/owner/member.yml": "is_active: true\n",
     "team/members/kiren/member.yml": "is_active: off\n",
-    "team/members/ghost/member.yml": "is_active: true\nprofile:\n  roles: {}\n",
+    "team/members/ghost/member.yml": "is_active: true\n",
     "team/members/aaron/member.yml": "is_active: false\n",
-    "team/members/abe/member.yml": "is_active: true\nprofile:\n  roles: {}\n",
+    "team/members/abe/member.yml": "is_active: true\n",
     "commands/hello.md": "---\nread_only: true\n---\nHello\n",
     "commands/hello.ja.md": "こんにちは\n",
     "team/members/aira/commands/hello.py": "def main(context):\n    return 'aira'\n",

@@ -30,9 +30,7 @@ const MEMBERS = {
   "GET /-/guildbotics/api/team": json(200, {
     project: { name: "Demo", language_code: "en", language_name: "English" },
     default_person_id: "",
-    members: [
-      { person_id: "otota", name: "Otota", person_type: "human", is_active: false, roles: [] },
-    ],
+    members: [{ person_id: "otota", name: "Otota", person_type: "human", is_active: false }],
   }),
 };
 

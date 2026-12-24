@@ -16,6 +16,7 @@ import (
 	"guildbotics/go/internal/base/basetest"
 	"guildbotics/go/internal/branvil"
 	"guildbotics/go/internal/branvil/store"
+	"guildbotics/go/internal/config"
 	transfer "guildbotics/go/internal/protocol/backup"
 	"guildbotics/go/internal/runner/ci"
 	"guildbotics/go/internal/workspace"
@@ -380,5 +381,66 @@ func TestHubDataCheckUsesRegistryWithoutExecutionAssignment(t *testing.T) {
 	}
 	if out, err := check(); err != nil {
 		t.Fatalf("removed: %v %s", err, out)
+	}
+}
+
+func TestHubDataUpgradesMemberSettingsOnBackup(t *testing.T) {
+	t.Parallel()
+	env := cliTestEnv(t).With("LANGUAGE", "en")
+	root := filepath.Join(env.Home, "archive")
+	id := filepath.Join(root, "0")
+	workspace := filepath.Join(root, "1", ".guildbotics/config")
+	identity := filepath.Join(id, ".guildbotics/config/team/members/mira/identity.yml")
+	participation := filepath.Join(workspace, "team/members/mira/member.yml")
+	oldIdentity := "person_id: mira\nname: Mira\nperson_type: agent\nspeaking_style: concise\naccount_info: {git_email: mira@example.org}\nrelationships: peers\nprofile: {character: {traits: [kind]}, custom: keep}\n"
+	oldMember := "is_active: true\nprofile: {roles: {engineer: {}}}\nmessage_channels: [{name: room}]\nroutine_commands: [daily]\n"
+	writeFixture(t, identity, oldIdentity, 0600)
+	writeFixture(t, participation, oldMember, 0600)
+	writeFixture(t, filepath.Join(workspace, "team/project.yml"), "name: Example\nlanguage: en\n", 0600)
+	roles := filepath.Join(workspace, "roles/default.yml")
+	writeFixture(t, roles, "[", 0600)
+	marker := filepath.Join(id, ".guildbotics/state/schema.json")
+	writeFixture(t, marker, `{"schema_version":6}`, 0600)
+	if err := writeBackupManifest(root, []string{filepath.Join(env.Home, "identity"), filepath.Join(env.Home, "workspace")}); err != nil {
+		t.Fatal(err)
+	}
+	run := func(action string, success bool) {
+		t.Helper()
+		out, err := basetest.Command(t, "guildbotics", env, "server", "hub-data", action, "--data-dir", root).CombinedOutput()
+		if (err == nil) != success {
+			t.Fatalf("%s: %v %s", action, err, out)
+		}
+	}
+	run("check", false)
+	invalid := filepath.Join(workspace, "broken.yml")
+	writeFixture(t, invalid, "[", 0600)
+	run("upgrade", false)
+	for path, want := range map[string]string{identity: oldIdentity, participation: oldMember, marker: `{"schema_version":6}`} {
+		if raw, err := os.ReadFile(path); err != nil || string(raw) != want {
+			t.Fatalf("changed %s: %v", path, err)
+		}
+	}
+	if err := os.Remove(invalid); err != nil {
+		t.Fatal(err)
+	}
+	run("upgrade", true)
+	run("check", true)
+	team, err := config.LoadTeam(workspace, id)
+	if err != nil || len(team.Members) != 1 || team.Members[0].Name != "Mira" {
+		t.Fatal(team, err)
+	}
+	for path, want := range map[string]string{
+		identity:      `{"account_info":{"git_email":"mira@example.org"},"name":"Mira","person_id":"mira","person_type":"agent","profile":{"custom":"keep"},"speaking_style":"concise"}`,
+		participation: `{"is_active":true,"message_channels":[{"name":"room"}],"routine_commands":["daily"]}`,
+		roles:         "["} {
+		if raw, err := os.ReadFile(path); err != nil || string(raw) != want {
+			t.Fatalf("%s: %s %v", path, raw, err)
+		}
+	}
+	var schema struct {
+		Version int `json:"schema_version"`
+	}
+	if raw, err := os.ReadFile(marker); err != nil || json.Unmarshal(raw, &schema) != nil || schema.Version <= 6 {
+		t.Fatalf("old build would accept %s", raw)
 	}
 }

@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
-	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -24,7 +23,7 @@ import (
 // checked here; whatever reads the others checks them.
 
 var (
-	identityFields      = []string{"person_id", "name", "person_type", "account_info", "profile", "speaking_style", "relationships"}
+	identityFields      = []string{"person_id", "name", "person_type", "account_info", "profile", "speaking_style"}
 	participationFields = []string{"is_active", "profile", "message_channels", "routine_commands", "task_schedules"}
 )
 
@@ -262,44 +261,15 @@ func (t Team) Find(identifier string) (Member, bool) {
 
 // ScreenSummary is the team as the command executor picker shows it, read
 // from the same participation and identity files.
-func (t Team) ScreenSummary(config, identityRoot string) (map[string]any, error) {
+func (t Team) ScreenSummary(config string) (map[string]any, error) {
 	project, err := yamlMappingFile(filepath.Join(config, "team", "project.yml"))
 	if err != nil {
 		return nil, err
 	}
 	members := []any{}
 	for _, m := range t.Members {
-		identity, err := yamlMappingFile(filepath.Join(identityRoot, ".guildbotics", "config", "team", "members", m.PersonID, "identity.yml"))
-		if err != nil {
-			return nil, err
-		}
-		participation, err := yamlMappingFile(filepath.Join(config, "team", "members", m.PersonID, "member.yml"))
-		if err != nil {
-			return nil, err
-		}
-		roles := map[string]bool{}
-		for _, file := range []Mapping{identity, participation} {
-			profile, _ := file.Get("profile")
-			declared, _ := mappingOf(profile).Get("roles")
-			switch declared := declared.(type) {
-			case Mapping:
-				for _, name := range declared.Keys {
-					roles[name] = true
-				}
-			case []any:
-				for _, name := range declared {
-					if name, ok := name.(string); ok {
-						roles[name] = true
-					}
-				}
-			}
-		}
-		sorted := []any{}
-		for _, name := range slices.Sorted(maps.Keys(roles)) {
-			sorted = append(sorted, name)
-		}
 		members = append(members, map[string]any{"person_id": m.PersonID, "name": m.Name,
-			"person_type": m.PersonType, "is_active": m.IsActive, "roles": sorted})
+			"person_type": m.PersonType, "is_active": m.IsActive})
 	}
 	name, _ := project.Values["name"].(string)
 	languageName := t.Language

@@ -104,7 +104,7 @@ func newDevice(t *testing.T) *device {
 	}
 	members := filepath.Join(".guildbotics", "config", "team", "members", member)
 	d.put(filepath.Join(d.workspace, ".guildbotics", "config", "team", "project.yml"), "name: Run\nlanguage: ja-JP\n")
-	d.put(filepath.Join(d.workspace, members, "member.yml"), "is_active: true\nprofile:\n  roles: {}\n")
+	d.put(filepath.Join(d.workspace, members, "member.yml"), "is_active: true\n")
 	d.put(filepath.Join(d.machine, "identity", members, "identity.yml"), "person_id: "+member+"\nname: Mira Sato\nperson_type: agent\n")
 	for link, target := range map[string]string{
 		environment.SnapshotsDir(d.workspace):   environment.SnapshotsDir(verified),

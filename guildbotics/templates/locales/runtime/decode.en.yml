@@ -1,4 +1,5 @@
 en:
+  member_upgrade: "Member settings require hub-data upgrade."
   record: "Cannot decode record %{source}: %{reason}"
   record_yaml_mapping: "Cannot read record %{source}: expected a YAML mapping"
   response: "Cannot decode response (%{source}): %{reason}"

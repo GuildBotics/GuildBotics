@@ -86,7 +86,7 @@ func (a *API) diagnosticScenario(w http.ResponseWriter, r *http.Request) {
 			}
 			checks = append(checks, diagnosticCheck(lang, "members", code, "error", person, nil))
 		case members[0].PersonType == "human":
-			checks = append(checks, a.humanDiagnostics(root, lang, person, team)...)
+			checks = append(checks, diagnosticCheck(lang, "members", "human_member_reference", "ok", person, nil))
 		default:
 			if !members[0].IsActive {
 				checks = append(checks, diagnosticCheck(lang, "members", "member_inactive", "warning", person,
@@ -151,26 +151,6 @@ func (a *API) diagnosticMembers(root, lang string) (config.Team, error) {
 		return config.Team{}, errors.New(base.T(lang, "app_api.errors.config_not_found"))
 	}
 	return config.LoadTeam(configDir(root), a.identityRoot)
-}
-
-func (a *API) humanDiagnostics(root, lang, person string, team config.Team) []setup.ProviderCheck {
-	summary, _ := team.ScreenSummary(configDir(root), a.identityRoot)
-	var roles []any
-	for _, raw := range diagnosticArray(summary["members"]) {
-		member := jsonObject(raw)
-		if member["person_id"] == person {
-			roles = diagnosticArray(member["roles"])
-			break
-		}
-	}
-	ctx := map[string]any{}
-	if len(roles) != 0 {
-		ctx["roles"] = roles
-	}
-	return []setup.ProviderCheck{
-		diagnosticCheck(lang, "members", "human_member_reference", "ok", person, nil),
-		diagnosticCheck(lang, "members", "human_member_roles", checkStatus(len(roles) > 0), person, ctx),
-	}
 }
 
 func (a *API) branvilDiagnostic(root, lang string) setup.ProviderCheck {

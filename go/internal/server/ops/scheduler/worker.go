@@ -111,7 +111,7 @@ func makeMembers(opts Options, now time.Time, only string) ([]*member, error) {
 		}
 		if only == "" {
 			path := filepath.Join(root, "team", "members", p.PersonID, "member.yml")
-			metadata, err := config.GuestMember(config.CommandRoots{Config: root, Templates: filepath.Join(base.PythonPackage(), "templates")}, opts.Setting.IdentityRoot, p.PersonID)
+			metadata, err := team.MemberSettings(root, opts.Setting.IdentityRoot, p.PersonID)
 			if err == nil {
 				err = m.readSchedules(metadata, now)
 			}

@@ -15,7 +15,7 @@ The GuildBotics server must be running on the Hub; the member CLI delegates ever
 "$HOME/.guildbotics/bin/guildbotics" member context --person <person_id>
 ```
 
-Its output is the source of truth for the member's persona, roles, judgment criteria and `communication_style`, and its `capabilities` section is the reference for every member command and procedure (`member help` reprints it). Make no ticket, repository, git or chat write before reading it. If it reports no active workspace, ask the user to select one on the Hub's screens. A read-only credential check (`member context --person <person_id> --check-credentials --format json`) is allowed when the user asks for it.
+Its output is the source of truth for the member's `communication_style`, and its `capabilities` section is the reference for every member command and procedure (`member help` reprints it). Make no ticket, repository, git or chat write before reading it. If it reports no active workspace, ask the user to select one on the Hub's screens. A read-only credential check (`member context --person <person_id> --check-credentials --format json`) is allowed when the user asks for it.
 
 ## Active Member Session Rules
 

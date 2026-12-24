@@ -279,7 +279,7 @@ func upgradeIdentity(root string, device config.DeviceKey) error {
 		if err != nil {
 			return err
 		}
-		if len(keys) == 0 && len(edits) == 0 && !connectionFound {
+		if len(keys) == 0 && len(edits) == 0 && len(entries) == 0 && !connectionFound {
 			return nil
 		}
 		if len(keys) != 0 {

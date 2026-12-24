@@ -190,24 +190,7 @@ for (const width of [1440, 1024]) {
           });
           return;
         }
-        const response = await route.fetch();
-        const member = await response.json();
-        await route.fulfill({
-          response,
-          json: {
-            ...member,
-            character: {
-              archetype: "Planner",
-              traits: ["Organized"],
-              interests: ["Project planning"],
-              conversation_preferences: {
-                join_when: ["When a plan needs review"],
-                avoid_when: ["When the team has already decided"],
-                contribution_style: ["Clarify next actions"],
-              },
-            },
-          },
-        });
+        await route.continue();
       });
       const run = {
         trace_id: "sample-run",

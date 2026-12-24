@@ -606,7 +606,6 @@ describe("MembersSection", () => {
       person_name: "Bob",
       person_type: "agent",
       is_active: true,
-      roles: ["product"],
       config_dir: "/workspace/.guildbotics/config",
       git_email: "",
       chat_channels: [],
@@ -988,7 +987,6 @@ describe("MembersSection", () => {
       name: string;
       person_type: "agent";
       is_active: boolean;
-      roles: string[];
     }> = [];
     routes[paths.team] = async () => {
       return json(200, {
@@ -1006,7 +1004,6 @@ describe("MembersSection", () => {
           name: request.person_name,
           person_type: "agent",
           is_active: request.is_active,
-          roles: request.roles ?? [],
         },
       ];
       return json(200, configWriteResponse());
@@ -1076,8 +1073,6 @@ describe("MembersSection", () => {
       is_active: false,
       git_email: "bob@example.com",
       speaking_style: "",
-      relationships: "",
-      character: {},
       routine_commands: [],
       task_schedules: [],
       chat_channels: [],
@@ -1089,7 +1084,7 @@ describe("MembersSection", () => {
     });
   });
 
-  it("applies and clears the character preset on the Basic tab", async () => {
+  it("matches presets to the current speaking style on the Basic tab", async () => {
     const user = userEvent.setup();
     routes[paths.team] = json(200, {
       project: { language_code: "en" },
@@ -1099,30 +1094,15 @@ describe("MembersSection", () => {
     renderSetupPage("/setup?section=members");
     await openNewMember();
 
-    // The archetype field's label embeds a "Set default value" action button, so
-    // target the input by its preset placeholder instead of the label text.
-    const archetype = (await screen.findByPlaceholderText(
-      "rapid_prototyper_and_accelerator",
-    )) as HTMLInputElement;
-    // The default add form applies the "energetic" preset, so the archetype
-    // is pre-filled.
-    await waitFor(() => expect(archetype.value).toBe("rapid_prototyper_and_accelerator"));
-
-    await user.click(screen.getByRole("button", { name: t("setup.members.clearDefaults") }));
-    await waitFor(() => expect(archetype).toHaveValue(""));
-  });
-
-  it("surfaces a roles loading error", async () => {
-    routes[paths.roles] = refusal(new Error("roles down"));
-    routes[paths.team] = json(200, {
-      project: { language_code: "en" },
-      default_person_id: "",
-      members: [],
-    });
-    renderSetupPage("/setup?section=members");
-    await openNewMember();
-
-    expect(await screen.findByText(t("setup.members.rolesLoadError"))).toBeInTheDocument();
+    const style = screen.getByLabelText("Speaking style");
+    for (const preset of ["friendly", "professional", "energetic"] as const) {
+      const option = screen.getByLabelText(t(`setup.members.speakingStyleOptions.${preset}`));
+      await user.click(option);
+      expect(style).toHaveValue(t(`setup.members.speakingStyleDescriptions.${preset}`));
+      expect(option).toBeChecked();
+      await user.clear(style);
+      expect(option).not.toBeChecked();
+    }
   });
 
   it("runs member diagnostics from the diagnostics tab", async () => {
