@@ -1030,7 +1030,7 @@
           "ready",
           "in_progress"
         ],
-        "help": "Initial lane; defaults to ready with a parent or blockers, new otherwise."
+        "help": "Initial ticket progress. Defaults to ready with a parent or blockers, new otherwise."
       },
       {
         "spelling": "--parent",
@@ -1072,11 +1072,11 @@
       },
       {
         "spelling": "--before",
-        "help": "Place this ticket immediately before the given ticket in the same tracker and lane; requires --human-approved and an interactive session."
+        "help": "Place this ticket immediately before the given ticket in the same tracker with the same progress. Requires --human-approved and an interactive session."
       },
       {
         "spelling": "--after",
-        "help": "Place this ticket immediately after the given ticket in the same tracker and lane; requires --human-approved and an interactive session."
+        "help": "Place this ticket immediately after the given ticket in the same tracker with the same progress. Requires --human-approved and an interactive session."
       },
       {
         "spelling": "--content-file",
@@ -1167,7 +1167,7 @@
     ],
     "read_only": false,
     "content_required": false,
-    "help": "Change a ticket's body, title, labels, state, interactive mode, parent, or the tickets it is blocked by; empty content removes the body, and an empty `--parent` the parent. Changing interactive mode requires a human's request or approval for that ticket (--human-approved). Reads and updates return the ticket's own interactive setting and its interactive_ancestor; clearing the setting does not override an interactive ancestor. Report that inherited state to the requester. 対話指定の切り替えは、そのチケットについて人が依頼・承認した場合だけ --human-approved を付けて行う。継承元がある間は対話のままなので、その結果を伝える。 Use --before or --after to apply a human-approved order within the same tracker and lane, in interactive sessions only. With a human's approval (--human-approved), use --lane ready and optionally --assignee in one update. In a workflow or delegated run, this is allowed on other tickets. Moving to in_progress or assigning without --lane ready requires an interactive session. Updates return the ticket."
+    "help": "Change a ticket's body, title, labels, state, interactive mode, parent, or the tickets it is blocked by; empty content removes the body, and an empty `--parent` the parent. Changing interactive mode requires a human's request or approval for that ticket (--human-approved). Reads and updates return the ticket's own interactive setting and its interactive_ancestor; clearing the setting does not override an interactive ancestor. Report that inherited state to the requester. 対話指定の切り替えは、そのチケットについて人が依頼・承認した場合だけ --human-approved を付けて行う。継承元がある間は対話のままなので、その結果を伝える。 Use --before or --after to apply a human-approved order within the same tracker for tickets with the same progress, in interactive sessions only. With a human's approval (--human-approved), use --lane ready and optionally --assignee in one update. In a workflow or delegated run, this is allowed on other tickets. Moving to in_progress or assigning without --lane ready requires an interactive session. Updates return the ticket."
   },
   "pr create": {
     "options": [

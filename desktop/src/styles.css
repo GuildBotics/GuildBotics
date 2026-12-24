@@ -3355,11 +3355,11 @@ pre {
   }
 
   .board-search {
-    flex: 1 1 9.5rem;
+    flex: 1 1 10rem;
   }
 
   .board-select {
-    flex: 1 1 8.5rem;
+    flex: 1 1 11rem;
   }
 
   .board-search,
@@ -3378,14 +3378,6 @@ pre {
   .board-assignee-option .list-line {
     overflow-wrap: anywhere;
     white-space: normal;
-  }
-
-  .board-progress {
-    flex-basis: 9.75rem;
-  }
-
-  .board-mode {
-    flex-basis: 9.25rem;
   }
 
   .board-option {
