@@ -31,7 +31,9 @@ def test_load_and_declare_archives_with_spaces_in_cli_path(tmp_path, override):
 import hashlib, io, json, sys, tarfile
 from pathlib import Path
 
-if sys.argv[1:3] == ["image", "inspect"]:
+if sys.argv[1] == "build":
+    assert "--pull" in sys.argv and "--no-cache" in sys.argv
+elif sys.argv[1:3] == ["image", "inspect"]:
     print("sha256:" + "a" * 64)
 elif sys.argv[1] == "save":
     path = Path(sys.argv[sys.argv.index("--output") + 1])

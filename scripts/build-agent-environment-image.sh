@@ -66,7 +66,7 @@ for platform in ${platforms//,/ }; do
     arch="${platform#*/}"
     # The same reference for every platform: the archive's own tag is then
     # the declared reference, and the device that loads it needs no --tag.
-    "${builder}" build --platform "${platform}" --tag "${reference}" \
+    "${builder}" build --pull --no-cache --platform "${platform}" --tag "${reference}" \
         --file "${context}/Dockerfile" "${context}"
     archive="${archive_base}-${arch}.tar"
     "${builder}" save --output "${archive}" "${reference}"
