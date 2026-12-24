@@ -38,7 +38,7 @@ func TestASourceIsValidatedAsItsExtensionReadsIt(t *testing.T) {
 		{".md", "---\nread_only: maybe\n---\n", "Command 'read_only' must be true or false."},
 		{".md", "---\ninspects: [network]\n---\n", "Command 'inspects' must be a list of: diagnostics, config."},
 		{".md", "---\nrequires: llm\n---\n", "Command 'requires' must be a list of: llm, cli_agent, code_hosting_service, ticket_service, chat_service."},
-		{".yml", "commands:\n  - {unknown: 1}\n", "Command entry requires 'command', 'path', 'name' or an inline command key (e.g. 'prompt', 'python', 'script', 'print', 'to_html', 'to_pdf')."},
+		{".yml", "commands:\n  - to_pdf: doc.pdf\n", "Command entry requires 'command', 'path', 'name' or an inline command key (e.g. 'prompt', 'python', 'script', 'print', 'to_html')."},
 		{".yml", "commands:\n  - ''\n", "Command entry string cannot be empty."},
 		{".yml", "commands:\n  - \"a 'b\"\n", "Command entry could not be parsed: No closing quotation."},
 		{".yml", "commands:\n  - 1\n", "Command entry must be a mapping or string."},

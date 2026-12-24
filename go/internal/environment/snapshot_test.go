@@ -93,9 +93,9 @@ func TestRecipeMatchesTheFrozenPythonScriptsAndDigest(t *testing.T) {
 		return copied.Name("")
 	}
 	for what, change := range map[string]func(*Recipe){
-		"a dependency": func(r *Recipe) { r.Steps[3].Script += "\nchanged dependency" },
+		"a dependency": func(r *Recipe) { r.Steps[2].Script += "\nchanged dependency" },
 		"the image":    func(r *Recipe) { r.Image += "-new" },
-		"a CLI pin":    func(r *Recipe) { r.Steps[5].Script += "\nchanged CLI pin" },
+		"a CLI pin":    func(r *Recipe) { r.Steps[4].Script += "\nchanged CLI pin" },
 	} {
 		if changed(change) == recipe.Name("") {
 			t.Errorf("changing %s keeps the name", what)

@@ -266,7 +266,7 @@ def _validate_command_entry(entry: Any) -> None:
         raise CommandValidationError(
             "command_file_invalid_source",
             "Command entry requires 'command', 'path', 'name' or an inline command "
-            "key (e.g. 'prompt', 'python', 'script', 'print', 'to_html', 'to_pdf').",
+            "key (e.g. 'prompt', 'python', 'script', 'print', 'to_html').",
         )
     if isinstance(entry, str):
         try:

@@ -174,7 +174,7 @@ func (r CommandRoots) collectNeeds(path, language, person string, seen map[strin
 					brain, found := e.Get("brain")
 					r.brainNeeds(brain, found, person, needs)
 				}
-			case slices.ContainsFunc([]string{"python", "script", "to_html", "to_pdf"}, func(k string) bool { _, ok := e.Get(k); return ok }):
+			case slices.ContainsFunc([]string{"python", "script", "to_html"}, func(k string) bool { _, ok := e.Get(k); return ok }):
 			default:
 				if value, ok := e.Get("command"); ok && value != nil {
 					reference, referenced = pythonText(value), true
@@ -428,13 +428,13 @@ func checkDeclarations(metadata Mapping, withCommands bool) *InvalidSource {
 	if !withCommands {
 		return nil
 	}
-	inline := []string{"prompt", "python", "script", "print", "to_html", "to_pdf", "command", "path", "name"}
+	inline := []string{"prompt", "python", "script", "print", "to_html", "command", "path", "name"}
 	for _, entry := range commandEntries(metadata) {
 		switch e := entry.(type) {
 		case Mapping:
 			if !slices.ContainsFunc(inline, func(k string) bool { _, ok := e.Get(k); return ok }) {
 				return invalidSource("Command entry requires 'command', 'path', 'name' or an inline command key " +
-					"(e.g. 'prompt', 'python', 'script', 'print', 'to_html', 'to_pdf').")
+					"(e.g. 'prompt', 'python', 'script', 'print', 'to_html').")
 			}
 		case string:
 			if _, ok := commandWords(e); !ok {

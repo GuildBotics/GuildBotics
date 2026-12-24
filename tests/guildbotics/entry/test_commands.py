@@ -5,12 +5,9 @@ and input, and what reaches the member's brains."""
 from __future__ import annotations
 
 import asyncio
-import base64
-import builtins
 import json
 import sys
 import textwrap
-from pathlib import Path
 
 import pytest
 
@@ -466,50 +463,6 @@ async def test_a_converted_document_is_written_at_the_real_path_of_its_output(
         assert "<p>sample</p>" in written.read_text(encoding="utf-8")
 
 
-@pytest.mark.asyncio
-@pytest.mark.usefixtures("weasyprint_libraries")
-@pytest.mark.parametrize(
-    ("step", "source"),
-    [
-        ("to_pdf: out/doc.pdf", "# PDF Title"),
-        (
-            "to_pdf: {output: doc.pdf, css: custom.css}",
-            "<!DOCTYPE html><html><head><title>Doc</title></head>"
-            "<body><h1>Title</h1></body></html>",
-        ),
-    ],
-)
-async def test_to_pdf_writes_a_pdf_of_markdown_or_html(guest, step, source):
-    (guest.workspace / "custom.css").write_text(".markdown-body { color: blue; }")
-    _converting(guest, step)
-
-    reply = await guest.run("convert", pipe=source, wants_result=False)
-
-    assert reply.failure is None
-    assert Path(reply.text_output).read_bytes().startswith(b"%PDF")
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("error", [ModuleNotFoundError, OSError])
-async def test_to_pdf_without_weasyprint_says_what_it_needs(guest, monkeypatch, error):
-    """Packaged sidecars exclude WeasyPrint; the command says so."""
-    real_import = builtins.__import__
-
-    def fake_import(name, *args, **kwargs):
-        if name == "weasyprint":
-            raise error("weasyprint unavailable")
-        return real_import(name, *args, **kwargs)
-
-    monkeypatch.setattr(builtins, "__import__", fake_import)
-    _converting(guest, "to_pdf:")
-
-    reply = await guest.run("convert", pipe="# PDF")
-
-    assert reply.failure is not None
-    assert reply.failure.command
-    assert "WeasyPrint native dependencies" in reply.failure.message
-
-
 _ARGS = "---\nbrain: none\nargs:\n{}\n---\nHello ${{who}}\n"
 
 
@@ -630,16 +583,6 @@ async def test_a_conversion_it_cannot_make_says_why(guest, step, message):
 
     assert reply.failure is not None
     assert message in reply.failure.message
-
-
-@pytest.mark.asyncio
-@pytest.mark.usefixtures("weasyprint_libraries")
-async def test_a_pdf_without_an_output_file_is_its_text(guest):
-    _converting(guest, "to_pdf:")
-
-    reply = await guest.run("convert", pipe="<html><body>x</body></html>")
-
-    assert base64.b64decode(reply.text_output).startswith(b"%PDF")
 
 
 _MODELS = (
