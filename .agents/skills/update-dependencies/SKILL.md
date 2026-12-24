@@ -1,9 +1,9 @@
 ---
 name: update-dependencies
-description: Update GuildBotics' dependencies unattended - raise the pinned AI CLI tools and the Node.js they run on to the latest stable releases and resolve the repository's open dependency alerts - and create a PR, without real-device validation.
+description: Update AI CLI tools, Node.js, the default image and uv, resolve dependency alerts and open a PR without real-device validation.
 ---
 
-# Updating the dependencies: AI CLI tools, their Node.js, and dependency alerts
+# Updating the dependencies: AI CLI tools, snapshot pins, and dependency alerts
 
 Invoke with `$update-dependencies` or "依存を更新して" for both parts, or name
 one part ("AI CLIツールを更新して", "依存アラートを解消して") to do only that. Check the official releases and the open
@@ -28,10 +28,10 @@ real device.
 
 ## Scope
 
-- **By default, do both parts: raise every tool and Node.js to its latest
-  release, and resolve every open dependency alert.** Do only what the user
-  names when they name a part (some tools, Node.js, or the dependency
-  alerts). "Latest" is what the tool's own default install gives: the npm
+- **By default, do both parts: update every AI CLI tool, Node.js, the default
+  image and uv, and resolve every open dependency alert.** Do only what the user
+  names when they name a part (some tools, Node.js, the default image, uv, or
+  the dependency alerts). "Latest" is what the tool's own default install gives: the npm
   `latest` dist-tag, Grok Build's `stable` channel.
   Never a prerelease, alpha, or `next` tag. For Node.js it is the newest
   release of the pinned major; moving to another major is a human decision.
@@ -60,8 +60,8 @@ real device.
   `desktop/src`) beyond what
   [section 2](#2-update-what-depends-on-the-version) allows for a tool
   (`guildbotics/templates/environment/requirements.txt` is not a source but the lock's
-  export), and the base images (`image` in `guildbotics/templates/environment/recipe.json` and the
-  Dockerfile's `FROM`). The tools and their Node.js are installed inside the
+  export), workspace-declared images and the development Dockerfile's `FROM`.
+  The tools and their Node.js are installed inside the
   snapshot by npm or an install script. They are independent of the repository's
   dependency management and the base image. Libraries change through
   their manifests and locks.
@@ -79,12 +79,14 @@ PR then carries its changes (section 5). When it holds anything else, stop and
 report it (the member cannot force-push to replace it). Keep a checkout a running GuildBotics server runs from
 unchanged: those processes can rebuild snapshots from its pins after restart.
 
-| Tool | Latest | Pin in `cli_agents.py` |
+| Tool | Latest | Pin (`cli_agents.py` unless noted) |
 | --- | --- | --- |
 | Codex | `npm view @openai/codex dist-tags.latest` | `package="@openai/codex@<v>"` |
 | Claude Code | `npm view @anthropic-ai/claude-code dist-tags.latest` | `package="@anthropic-ai/claude-code@<v>"` |
 | Grok Build | `curl -fsSL https://x.ai/cli/stable` | `bash -s <v>` in `install` |
-| Node.js | the release index below | `node_version` and both `node_sha256` in `templates/environment/recipe.json` |
+| Node.js | the release index below | `node_version` and both `node_sha256` in `guildbotics/templates/environment/recipe.json` |
+| Default image | Official Node tags below | `image` in the same recipe |
+| uv | `info.version` from `https://pypi.org/pypi/uv/json` | `uv_version` in the same recipe |
 
 Node.js lists its releases newest first. Take the first one of the pinned
 major `<m>`, then the digests of its two Linux archives: `linux-x64`'s goes
@@ -96,10 +98,35 @@ curl -fsSL https://nodejs.org/dist/index.json \
 curl -fsSL "https://nodejs.org/dist/v<v>/SHASUMS256.txt" | grep -E 'node-v<v>-linux-(x64|arm64)\.tar\.gz$'
 ```
 
+Check the default image even if Node.js did not change. Use the adopted
+`node_version` to form `node:<node_version>-bookworm`. Look for the exact tag
+after `node:` in the comma-separated `Tags:` fields of
+`https://raw.githubusercontent.com/docker-library/official-images/master/library/node`.
+If absent or unverifiable, keep the image and report the missing tag or lookup
+failure. Only a human may change the Debian series.
+
+For uv, check the release notes from the current pin through the latest stable
+release at `https://github.com/astral-sh/uv/releases`. Compare breaking changes
+with the actual `uv venv` and `uv pip install` calls in
+`go/internal/environment/recipe.go`. If a change affects either call or the
+notes cannot be checked, keep `uv_version` and report why.
+
+Report any newer stable Go patch in the `go.mod` series, even when there is no
+PR. Compare numeric patch versions in `https://go.dev/dl/?mode=json` (or the
+`goX.Y.Z.linux-amd64` suffixes in `https://proxy.golang.org/golang.org/toolchain/@v/list`).
+Leave Go toolchain updates to a human who can coordinate `go.mod`,
+`go/internal/hubcli/clients.go` and the development image. If a module update
+would raise the Go version, leave that alert open and report it.
+
 Grok Build's installer (`https://x.ai/cli/install.sh`) reads the same
 `stable` pointer when no version is given.
 
 ## 2. Update what depends on the version
+
+Mirror recipe changes in `records/golden/snapshot_recipe.json`, including the
+image reference and uv download URL. Check the scripts, then update each
+`names[].expected` for its `held` value using the names reported by
+`TestRecipeMatchesTheFrozenPythonScriptsAndDigest` and rerun the test.
 
 After changing a pin in `CliAgentProvision`, regenerate the catalog that the
 Go recipe consumes and check it against the Python declarations:
@@ -121,8 +148,7 @@ git grep -nIiE '(codex|claude[- ]code|grok( build)?)[^0-9(=_]{0,24}[ @/]v?[0-9]+
 git grep -nIE '(^|[^0-9.])[0-9]+\.[0-9]+\.[0-9]+([^0-9.]|$)|_[0-9]+_[0-9]+_[0-9]+\.json' \
   -- guildbotics/intelligences/cli_agents.py guildbotics/guest \
      guildbotics/templates/environment go/internal/environment \
-     guildbotics/templates/intelligences/cli_agents tests/guildbotics/guest \
-     | grep -v 'node:'
+     guildbotics/templates/intelligences/cli_agents tests/guildbotics/guest
 ```
 
 The catalog contains generated copies of the pins. The `node:` lines name a
@@ -279,12 +305,12 @@ uv run --no-sync pylint guildbotics
 uv run --no-sync python -m pytest tests/guildbotics/intelligences -m 'not real_device'
 ```
 
-When a tool pin, Node.js pin, or `uv.lock` changes, check the Go snapshot
+When a tool pin, `recipe.json`, or `uv.lock` changes, check the Go snapshot
 recipe without building a real snapshot:
 
 ```bash
 go test -count=1 ./go/internal/environment/...
-uv run --no-sync python -m pytest tests/test_environment_requirements.py tests/scripts/test_environment_catalog.py
+uv run --no-sync python -m pytest tests/test_environment_requirements.py tests/scripts/test_script_catalogs.py
 ```
 
 When `go.sum` or a `go.mod` changes, run the workspace checks:
@@ -347,7 +373,7 @@ without a merge, say so in the body). If the default branch already has
 everything, finish with the reasons and no PR. If the code host is
 unavailable, keep the local changes and report the specific blocker.
 
-The body lists each tool's old, latest and adopted version with official
+The body lists old, latest and adopted versions for tools and snapshot pins with official
 sources; each alert resolved (number, package, `manifest_path`, and the old and new version of each locked version and requirement raised),
 awaiting this PR's merge or the code host's re-evaluation, or left open with
 its reason; the non-device checks
@@ -360,7 +386,7 @@ pending task or a condition for creating this PR. Do not call the new pins
 Immediately after the unverified statement, add: **For optional real-device
 verification during review, request `$verify-ai-cli-tools` on this PR.**
 
-After the merge, each device's snapshot turns `stale` when a pin, Node.js, or
+After the merge, each device's snapshot turns `stale` when a tool pin, `recipe.json`, or
 `requirements.txt` changed: a running service rebuilds it once it runs the new
 code, and `guildbotics environment build` rebuilds it by hand. The code host
 re-evaluates the alerts on the merged locks; the next run reads what is still

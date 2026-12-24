@@ -1,6 +1,6 @@
 {
-  "image": "node:24.22.1-bookworm",
-  "uv_version": "0.13.5",
+  "image": "node:24.24.0-bookworm",
+  "uv_version": "0.14.0",
   "node_version": "24.24.0",
   "node_sha256": {
     "x86_64": "dde10a3a9dc4b3a942ecd0aef322dd9ed3ad869eebe7988cfba8101efd6ea937",

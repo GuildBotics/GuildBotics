@@ -1,7 +1,7 @@
 {
   "source_commit": "fea9e05aaf8b4bca96e19d615b6811ea0eacb7d0",
   "inputs": "Frozen snapshot.build_steps with REQUIREMENTS set to main guest dependencies; frozen CLI pins and recipe constants unchanged. The home step names the microVM's own home, /opt/guildbotics/home, instead of the frozen host's \"$HOME\" (#107). The node, npm, grok steps and the names follow the current CLI and Node.js pins (update-dependencies). The PDF step and Python import check were removed in #889.",
-  "image": "node:24.22.1-bookworm",
+  "image": "node:24.24.0-bookworm",
   "steps": [
     {
       "label": "home",
@@ -9,7 +9,7 @@
     },
     {
       "label": "uv",
-      "script": "arch=\"$(uname -m)\"\ncurl -fsSL \"https://github.com/astral-sh/uv/releases/download/0.13.5/uv-${arch}-unknown-linux-gnu.tar.gz\" | tar -xz -C /usr/local/bin --strip-components=1 \"uv-${arch}-unknown-linux-gnu/uv\" \"uv-${arch}-unknown-linux-gnu/uvx\"\nuv --version"
+      "script": "arch=\"$(uname -m)\"\ncurl -fsSL \"https://github.com/astral-sh/uv/releases/download/0.14.0/uv-${arch}-unknown-linux-gnu.tar.gz\" | tar -xz -C /usr/local/bin --strip-components=1 \"uv-${arch}-unknown-linux-gnu/uv\" \"uv-${arch}-unknown-linux-gnu/uvx\"\nuv --version"
     },
     {
       "label": "python",
@@ -35,15 +35,15 @@
   "names": [
     {
       "held": null,
-      "expected": "guildbotics-2dc1d1a7acb78f06"
+      "expected": "guildbotics-b21bcfb126e9e4b3"
     },
     {
       "held": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-      "expected": "guildbotics-a0e49f0d435e5c2d"
+      "expected": "guildbotics-f11c2f2dc500b43e"
     },
     {
       "held": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-      "expected": "guildbotics-68e4496653b0614a"
+      "expected": "guildbotics-9a1ee86ffd1e47a8"
     }
   ]
 }

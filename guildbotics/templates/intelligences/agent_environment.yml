@@ -6,6 +6,9 @@
 # GuildBotics' pinned versions. A pin does not imply real-device verification;
 # that verification is optional and recorded separately on the update PR.
 #
+# GuildBotics updates the default image. If you declare an image for your
+# workspace, you are responsible for updating it.
+#
 # A workspace may instead start from an image it built itself, for another
 # toolchain (for example, a JDK). Build it FROM the default
 # image, or from one that gives the build the same: Node.js with npm, curl and
