@@ -69,8 +69,7 @@ test("follows the first setup, saves the workspace, and opens Service", async ({
     await page.getByRole("button", { name: "Add new member" }).click();
     await page.getByLabel("Member ID").fill("local-agent");
     await page.getByLabel("Display name").fill("Local Agent");
-    await page.getByRole("combobox", { name: "Roles", exact: true }).click();
-    await page.getByRole("option", { name: "product" }).click();
+    await expect(page.getByLabel("Speaking style")).not.toHaveValue("");
     await page.getByRole("button", { name: "Add member" }).click();
     const members = page.getByRole("list", { name: "Members", exact: true });
     await expect(members.getByText("Local Agent", { exact: true })).toBeVisible();
