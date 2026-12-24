@@ -14,7 +14,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
 	"time"
 
@@ -222,14 +221,9 @@ func TestUnreadableCredentialRecordsStopTheStartNamingTheFile(t *testing.T) {
 	if running, err := protocol.Running(opts.Data, "en"); running != nil || err != nil {
 		t.Errorf("the lock is held: %v, %v", running, err)
 	}
-	// An outbound connection can reuse this port without listening on it.
-	conn, err := net.DialTimeout("tcp", "127.0.0.1:"+strconv.Itoa(opts.Port), time.Second)
-	if err == nil {
-		_ = conn.Close()
-		t.Fatal("the port is still listening")
-	}
-	if !errors.Is(err, syscall.ECONNREFUSED) {
-		t.Errorf("expected connection refused: %v", err)
+	// Another listener may already have reused the port.
+	if err := opts.listener.Close(); !errors.Is(err, net.ErrClosed) {
+		t.Errorf("closing the listener again: got %v, want net.ErrClosed", err)
 	}
 }
 
