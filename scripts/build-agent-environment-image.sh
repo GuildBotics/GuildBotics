@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Build the agent environment base image for developing GuildBotics
 # (docker/agent-environment/Dockerfile) for every architecture the
-# workspace's devices run, load the one this device runs, and declare them
-# all in the workspace's shared environment declaration.
+# workspace's devices run. Load each archive for CI runners and the native
+# archive for the Hub, then declare all config digests in the workspace.
 #
 # Usage: scripts/build-agent-environment-image.sh [REFERENCE]
 #
@@ -12,12 +12,11 @@
 # platform in PLATFORMS (default: linux/arm64,linux/amd64; a Docker that
 # builds foreign platforms through emulation is enough), each saved as
 # <ARCHIVE_DIR>/<reference>-<arch>.tar (default ARCHIVE_DIR:
-# dist/agent-environment). The archive for this device's architecture is
-# loaded from `guildbotics environment image load --ci`. Every CPU archive
-# is saved by the Hub and distributed to runners of that CPU. The native
-# archive is loaded into the Hub's shared image store. The shared
-# environment declaration receives every architecture's digest so other
-# interactive devices can load the matching archive.
+# dist/agent-environment).
+# Python 3 reads manifest.json and hashes the referenced config in each
+# archive. With Docker's containerd store, the image ID can differ from
+# this config digest. Each archive goes to runners via `image load --ci`.
+# The Hub also needs a separate `image load` for its own architecture.
 # Devices of another architecture run with the image they last loaded, and
 # say so, until they load the new archive.
 #
@@ -69,13 +68,26 @@ for platform in ${platforms//,/ }; do
     # the declared reference, and the device that loads it needs no --tag.
     "${builder}" build --platform "${platform}" --tag "${reference}" \
         --file "${context}/Dockerfile" "${context}"
-    digest="$("${builder}" image inspect --format '{{.Id}}' "${reference}")"
     archive="${archive_base}-${arch}.tar"
     "${builder}" save --output "${archive}" "${reference}"
+    digest="$(python3 - "${archive}" <<'PYTHON'
+import hashlib
+import json
+import sys
+import tarfile
+
+with tarfile.open(sys.argv[1]) as archive:
+    manifest = json.load(archive.extractfile("manifest.json"))
+    config = archive.extractfile(manifest[0]["Config"]).read()
+    print("sha256:" + hashlib.sha256(config).hexdigest())
+PYTHON
+)"
     echo "saved ${archive} (${arch} ${digest})"
     cli image load --ci "${archive}"
     declare_args+=(--digest "${arch}=${digest}")
-    if [ "${arch}" != "${device_arch}" ]; then
+    if [ "${arch}" = "${device_arch}" ]; then
+        cli image load "${archive}"
+    else
         foreign_archives+=("${archive}")
     fi
 done
