@@ -221,9 +221,19 @@ type Writer struct {
 	unlocked *SharedWrites // set for a writer of non-shared files
 }
 
-// Check refuses a path the writer may not write: a shared one when it holds
-// no lock, and one outside the roots it holds otherwise.
+// Check refuses a path the writer may not replace or remove: a shared one
+// when it holds no lock, and one outside the roots it holds otherwise. Both
+// change the name itself, so its directory has to pass as well as where its
+// link leads.
 func (w *Writer) Check(path string) error {
+	if err := w.checkTarget(path); err != nil {
+		return err
+	}
+	return w.checkTarget(filepath.Dir(path))
+}
+
+// checkTarget is Check of only where path leads, its last link followed.
+func (w *Writer) checkTarget(path string) error {
 	if w.unlocked != nil {
 		for _, root := range []string{w.unlocked.Identity, w.unlocked.Workspace} {
 			if _, shared, err := SharedRelativePath(path, root); err != nil {
@@ -303,9 +313,10 @@ func (w *Writer) RemoveTree(path string) error {
 	return os.RemoveAll(path)
 }
 
-// AppendText appends text to path, creating it and its directories.
+// AppendText appends text to path, creating it and its directories. It
+// writes where a link at path leads.
 func (w *Writer) AppendText(path, text string) error {
-	if err := w.Check(path); err != nil {
+	if err := w.checkTarget(path); err != nil {
 		return err
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o777); err != nil {

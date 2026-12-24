@@ -259,6 +259,55 @@ func TestWritesToAFileThatIsNotTheEffectiveSharedCommandAre404(t *testing.T) {
 	}
 }
 
+// A file that leads back into the shared commands from a directory outside
+// them is not theirs to replace or remove: that acts on its own name.
+func TestWritesNeverReplaceOrRemoveAFileOutsideThroughADirectoryLink(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("the links are Unix ones")
+	}
+	c := newCommandsFixture(t, "en", nil)
+	greet := filepath.Join(c.commands(), "reports", "greet.md")
+	c.write(greet, "old\n")
+	outside := filepath.Join(c.Root, "outside")
+	if err := os.Mkdir(outside, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	kept := filepath.Join(outside, "kept.md")
+	for link, target := range map[string]string{
+		kept:                                    greet,
+		filepath.Join(c.commands(), "external"): outside,
+		filepath.Join(c.commands(), "alias"):    "reports",
+	} {
+		if err := os.Symlink(target, link); err != nil {
+			t.Fatal(err)
+		}
+	}
+	revision, id := revisionOf(t, greet), fileID("external/kept.md")
+	proposed := change("update", "external/kept", "markdown", "external/kept.md", translate)
+	proposed["file_id"], proposed["expected_revision"] = id, revision
+	for _, request := range []struct {
+		method, path string
+		body         any
+	}{
+		{"PUT", "/commands/files/" + id, map[string]any{"content": "new\n", "expected_revision": revision}},
+		{"POST", "/commands/author/apply", map[string]any{"changes": []any{proposed}}},
+		{"DELETE", "/commands/files/" + id + "?expected_revision=" + revision, nil},
+	} {
+		status, answer := c.call(request.method, request.path, request.body)
+		if target, err := os.Readlink(kept); status == http.StatusOK || err != nil || target != greet ||
+			len(namesIn(t, outside)) != 1 || string(must(os.ReadFile(greet))) != "old\n" {
+			t.Fatalf("%s %s: %d %v, the outside file is %q, %v", request.method, request.path, status, answer, target, err)
+		}
+	}
+	// A directory link that stays inside is written through.
+	status, answer := c.call("PUT", "/commands/files/"+fileID("alias/greet.md"),
+		map[string]any{"content": "new\n", "expected_revision": revision})
+	if status != http.StatusOK || string(must(os.ReadFile(greet))) != "new\n" {
+		t.Errorf("through the inside link: %d %v", status, answer)
+	}
+}
+
 func TestReservedMetadataFilesAreNeverSelected(t *testing.T) {
 	t.Parallel()
 	for _, reserved := range []struct{ language, file string }{
