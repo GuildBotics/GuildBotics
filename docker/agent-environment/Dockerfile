@@ -32,9 +32,9 @@
 # was built with, so nothing below lives under /root: interpreters and toolchains sit under /opt
 # and are reached through /usr/local/bin and the ENV settings, which the
 # environment passes to every process it starts.
-FROM node:24.22.1-bookworm
+FROM node:24.24.0-bookworm
 
-ARG UV_VERSION=0.13.5
+ARG UV_VERSION=0.14.0
 ARG PYTHON_VERSION=3.15
 # The `go` line of go.mod, and the release archives' published SHA-256.
 ARG GO_VERSION=1.27.5
@@ -47,7 +47,8 @@ ARG PLAYWRIGHT_VERSION=1.66.1
 
 ENV DEBIAN_FRONTEND=noninteractive
 
-RUN apt-get update \
+RUN apt-get update --error-on=any \
+    && apt-get upgrade -y \
     && apt-get install -y --no-install-recommends \
         build-essential \
         mingw-w64 \

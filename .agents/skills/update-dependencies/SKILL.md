@@ -1,6 +1,6 @@
 ---
 name: update-dependencies
-description: Update AI CLI tools, Node.js, the default image and uv, resolve dependency alerts and open a PR without real-device validation.
+description: Update AI CLI tools, Node.js, the default image, uv and development image pins, check Debian security updates, resolve dependency alerts and open a PR without real-device validation.
 ---
 
 # Updating the dependencies: AI CLI tools, snapshot pins, and dependency alerts
@@ -29,8 +29,9 @@ real device.
 ## Scope
 
 - **By default, do both parts: update every AI CLI tool, Node.js, the default
-  image and uv, and resolve every open dependency alert.** Do only what the user
-  names when they name a part (some tools, Node.js, the default image, uv, or
+  image, uv and development image pins, check the running environment for
+  security updates, and resolve every open dependency alert.** Do only what the user
+  names when they name a part (some tools, Node.js, the default image, uv, development image, or
   the dependency alerts). "Latest" is what the tool's own default install gives: the npm
   `latest` dist-tag, Grok Build's `stable` channel.
   Never a prerelease, alpha, or `next` tag. For Node.js it is the newest
@@ -60,7 +61,7 @@ real device.
   `desktop/src`) beyond what
   [section 2](#2-update-what-depends-on-the-version) allows for a tool
   (`guildbotics/templates/environment/requirements.txt` is not a source but the lock's
-  export), workspace-declared images and the development Dockerfile's `FROM`.
+  export), and workspace image declarations.
   The tools and their Node.js are installed inside the
   snapshot by npm or an install script. They are independent of the repository's
   dependency management and the base image. Libraries change through
@@ -111,6 +112,19 @@ with the actual `uv venv` and `uv pip install` calls in
 `go/internal/environment/recipe.go`. If a change affects either call or the
 notes cannot be checked, keep `uv_version` and report why.
 
+For the development image, include these changes to
+`docker/agent-environment/Dockerfile` in the same PR, even if only the
+Dockerfile is behind:
+
+- Match `FROM` and `UV_VERSION` to the adopted recipe's `image` and
+  `uv_version`. Check uv's release notes against the Dockerfile's Python
+  installation commands too.
+- Take `LYCHEE_VERSION` from the latest stable release at
+  `https://github.com/lycheeverse/lychee/releases/latest`, stripping
+  `lychee-v`. Check that the release provides both
+  `lychee-{x86_64,aarch64}-unknown-linux-musl.tar.gz` archives.
+  Keep the pin and report why if the release or assets cannot be verified.
+
 Report any newer stable Go patch in the `go.mod` series, even when there is no
 PR. Compare numeric patch versions in `https://go.dev/dl/?mode=json` (or the
 `goX.Y.Z.linux-amd64` suffixes in `https://proxy.golang.org/golang.org/toolchain/@v/list`).
@@ -120,6 +134,33 @@ would raise the Go version, leave that alert open and report it.
 
 Grok Build's installer (`https://x.ai/cli/install.sh`) reads the same
 `stable` pointer when no version is given.
+
+### Check the running development image
+
+Even when no pins changed, run this inside the member's isolated environment.
+Use fresh indexes for the simulation. Do not install packages in the running VM.
+
+```bash
+export LC_ALL=C
+dpkg --print-architecture
+apt-get update --error-on=any && apt-get -s upgrade
+```
+
+Confirm the refresh included `bookworm-security`. Read the complete simulation
+and count distinct package names (second field of `Inst` lines) whose **new**
+version lists `Debian-Security` or `bookworm-security` as a source. If either
+command fails, the security index is missing or the output is incomplete or
+unreadable, report the failed check and reason, never zero. Continue the other
+updates.
+
+Report the architecture, count and package names even without a PR. For a
+failed check, include the failure in the report even if nothing else changed.
+If security updates are pending or the Dockerfile changed, include the manual
+steps: after merging any changes, schedule a break in member work, run
+`scripts/build-agent-environment-image.sh` on the Hub to build, load and
+declare the images, load the matching archives on other devices, then repeat
+the check in a fresh environment to confirm zero pending security updates.
+Never rebuild or declare images during the unattended run.
 
 ## 2. Update what depends on the version
 
@@ -331,8 +372,10 @@ suite, `uv run --no-sync python -m pytest tests/ -n auto -m 'not real_device'`:
 a library is used throughout the code. When `package-lock.json`
 changed, run `npm ci` and `npm run quality --workspace desktop` at the root.
 Keep the locked `@playwright/test` version aligned with
-`PLAYWRIGHT_VERSION` in `docker/agent-environment/Dockerfile`; the VM uses
-that image's Chromium and cannot download a different version.
+`PLAYWRIGHT_VERSION` in `docker/agent-environment/Dockerfile`; this saves a
+download. After `npm ci`, the desktop E2E workflow runs
+`npm run e2e:install -- --only-shell` in `desktop/` to reuse a matching
+Chromium or fetch the version the lock requires.
 
 Do not enable real-device opt-ins. The marker expression excludes every
 real-device test. Add non-device regression tests for any adapter behavior
@@ -373,7 +416,7 @@ without a merge, say so in the body). If the default branch already has
 everything, finish with the reasons and no PR. If the code host is
 unavailable, keep the local changes and report the specific blocker.
 
-The body lists old, latest and adopted versions for tools and snapshot pins with official
+The body lists old, latest and adopted versions for tools, snapshot and Dockerfile pins with official
 sources; each alert resolved (number, package, `manifest_path`, and the old and new version of each locked version and requirement raised),
 awaiting this PR's merge or the code host's re-evaluation, or left open with
 its reason; the non-device checks
@@ -392,6 +435,7 @@ code, and `guildbotics environment build` rebuilds it by hand. The code host
 re-evaluates the alerts on the merged locks; the next run reads what is still
 open.
 
+Include the development image check and any rebuild steps in the report.
 Report the version comparison, the alerts resolved, awaiting, and left open, check
 results, held tools, and PR link. When nothing needs updating or attention, do
 not send a notification if the runner supports silent completion.
