@@ -7,7 +7,6 @@ import {
   t,
 } from "../test/setupPage";
 import {
-  buildCharacterPayload,
   buildScheduledCommandExpression,
   buildTaskSchedules,
   createProjectSchema,
@@ -16,7 +15,6 @@ import {
   getMemberFieldErrors,
   initialProjectValues,
   isValidCron,
-  parseCharacterFields,
   parseCommandExpression,
   parseCron,
   quoteCommandArg,
@@ -49,14 +47,7 @@ function baseMemberValues(overrides: Partial<MemberFormValues> = {}): MemberForm
     personName: "Alice",
     chatChannels: [],
     isChatChannel: (reference) => reference.trim() !== "",
-    roles: ["product"],
     speakingStyle: "Professional",
-    characterArchetype: "manager",
-    characterTraits: ["organized"],
-    characterInterests: ["planning"],
-    characterJoinWhenText: "When planning is needed",
-    characterAvoidWhenText: "When chatting",
-    characterContributionText: "Clarify next actions",
     existingPersonIds: [],
     originalPersonId: null,
     ...overrides,
@@ -212,22 +203,10 @@ describe("getMemberFieldErrors", () => {
       baseMemberValues({
         personType: "human",
         speakingStyle: "",
-        characterArchetype: "",
-        characterTraits: [],
-        characterInterests: [],
-        characterJoinWhenText: "",
-        characterAvoidWhenText: "",
-        characterContributionText: "",
       }),
       t,
     );
     expect(errors.speakingStyle).toBeUndefined();
-    expect(errors.characterArchetype).toBeUndefined();
-    expect(errors.characterTraits).toBeUndefined();
-    expect(errors.characterInterests).toBeUndefined();
-    expect(errors.characterJoinWhenText).toBeUndefined();
-    expect(errors.characterAvoidWhenText).toBeUndefined();
-    expect(errors.characterContributionText).toBeUndefined();
   });
 
   it("flags missing core member fields", () => {
@@ -236,33 +215,13 @@ describe("getMemberFieldErrors", () => {
         personType: "agent",
         personId: "",
         personName: "",
-        roles: [],
         speakingStyle: "",
-        characterArchetype: "",
-        characterTraits: [],
-        characterInterests: [],
-        characterJoinWhenText: "",
-        characterAvoidWhenText: "",
-        characterContributionText: "",
       }),
       t,
     );
     expect(errors.personId).toBe(t("setup.validation.memberIdRequired"));
     expect(errors.personName).toBe(t("setup.validation.memberNameRequired"));
-    expect(errors.roles).toBe(t("setup.validation.memberRolesRequired"));
     expect(errors.speakingStyle).toBe(t("setup.validation.memberSpeakingStyleRequired"));
-    expect(errors.characterArchetype).toBe(t("setup.validation.memberCharacterArchetypeRequired"));
-    expect(errors.characterTraits).toBe(t("setup.validation.memberCharacterTraitsRequired"));
-    expect(errors.characterInterests).toBe(t("setup.validation.memberCharacterInterestsRequired"));
-    expect(errors.characterJoinWhenText).toBe(
-      t("setup.validation.memberCharacterJoinWhenRequired"),
-    );
-    expect(errors.characterAvoidWhenText).toBe(
-      t("setup.validation.memberCharacterAvoidWhenRequired"),
-    );
-    expect(errors.characterContributionText).toBe(
-      t("setup.validation.memberCharacterContributionRequired"),
-    );
   });
 
   it("rejects invalid and duplicate member ids", () => {
@@ -303,61 +262,6 @@ describe("getMemberFieldErrors", () => {
       t,
     );
     expect(errors.chatChannels).toBeUndefined();
-  });
-});
-
-describe("character payload round trip", () => {
-  it("parses list fields and preserves extra character fields", () => {
-    const parsed = parseCharacterFields({
-      archetype: "manager",
-      traits: [" organized ", "", "strategic"],
-      interests: ["planning"],
-      conversation_preferences: {
-        join_when: ["When planning"],
-        avoid_when: ["When chatting"],
-        contribution_style: ["Clarify"],
-        custom_pref: "keep me",
-      },
-      extra_top_level: { nested: true },
-    });
-    expect(parsed.archetype).toBe("manager");
-    expect(parsed.traits).toEqual(["organized", "strategic"]);
-    expect(parsed.joinWhen).toEqual(["When planning"]);
-    expect(parsed.extras).toEqual({
-      extra_top_level: { nested: true },
-      conversation_preferences: { custom_pref: "keep me" },
-    });
-  });
-
-  it("handles a malformed character object gracefully", () => {
-    const parsed = parseCharacterFields({
-      traits: "not-a-list" as unknown as string[],
-      conversation_preferences: 42 as unknown as Record<string, unknown>,
-    });
-    expect(parsed.archetype).toBe("");
-    expect(parsed.traits).toEqual([]);
-    expect(parsed.joinWhen).toEqual([]);
-  });
-
-  it("rebuilds a payload that preserves extras and drops empty lists", () => {
-    const parsed = parseCharacterFields({
-      archetype: "manager",
-      traits: ["organized"],
-      interests: ["planning"],
-      conversation_preferences: {
-        join_when: ["When planning"],
-        custom_pref: "keep me",
-      },
-      extra_top_level: "x",
-    });
-    const payload = buildCharacterPayload({ ...parsed, avoidWhen: [], contributionStyle: [] });
-    expect(payload.archetype).toBe("manager");
-    expect(payload.traits).toEqual(["organized"]);
-    expect(payload.extra_top_level).toBe("x");
-    expect(payload.conversation_preferences).toEqual({
-      custom_pref: "keep me",
-      join_when: ["When planning"],
-    });
   });
 });
 

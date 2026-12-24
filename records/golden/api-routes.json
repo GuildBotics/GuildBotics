@@ -61,10 +61,6 @@
   ],
   [
     "get",
-    "/config/roles"
-  ],
-  [
-    "get",
     "/config/status"
   ],
   [

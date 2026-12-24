@@ -150,7 +150,6 @@ def _seed(workspace: Path, home: Path, provider) -> None:
         config / f"team/members/{PERSON}/member.yml",
         {
             "is_active": True,
-            "profile": {"roles": {}},
             "routine_commands": [],
             "task_schedules": [],
         },

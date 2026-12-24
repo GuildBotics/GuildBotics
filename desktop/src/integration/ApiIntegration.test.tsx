@@ -153,7 +153,7 @@ function llmProviders() {
 function team(overrides: Record<string, unknown> = {}) {
   return {
     project: { name: "Demo", language_code: "en", language_name: "English" },
-    members: [{ person_id: "alice", name: "Alice", is_active: true, roles: ["product"] }],
+    members: [{ person_id: "alice", name: "Alice", is_active: true }],
     default_person_id: "alice",
     ...overrides,
   };
@@ -334,7 +334,6 @@ describe("Service Runtime integration (real client + mock server)", () => {
             person_id: id,
             name: id,
             is_active: true,
-            roles: [],
             person_type: "agent",
           })),
         }),
@@ -447,9 +446,6 @@ describe("Setup integration (real client + mock server)", () => {
         members: [],
       })
       .json("GET", "/intelligences/model-providers", llmProviders())
-      .json("GET", "/config/roles", {
-        roles: [{ role_id: "product", summary: "Product", description: "" }],
-      })
       .on("POST", "/config/members", (request) => {
         const body = request.body as Record<string, unknown>;
         members = [
@@ -458,7 +454,6 @@ describe("Setup integration (real client + mock server)", () => {
             name: body.person_name,
             person_type: body.person_type,
             is_active: body.is_active,
-            roles: body.roles,
           },
         ];
         return { body: configWriteResponse() };
@@ -488,8 +483,6 @@ describe("Setup integration (real client + mock server)", () => {
     await user.click(await screen.findByRole("button", { name: t("setup.members.newButton") }));
     await fill(user, await screen.findByLabelText("Member ID"), "alice");
     await fill(user, screen.getByLabelText("Display name"), "Alice");
-    await fill(user, screen.getByLabelText("Roles"), "product");
-    await user.click(await screen.findByRole("option", { name: /^product\b/ }));
     await user.click(screen.getByRole("button", { name: "Add member" }));
 
     // The real POST /config/members request is built and sent by the client.
@@ -502,7 +495,6 @@ describe("Setup integration (real client + mock server)", () => {
       person_name: "Alice",
       person_type: "agent",
       is_active: true,
-      roles: ["product"],
       git_email: "",
       accounts: { slack: { bot_token: "", app_token: "" } },
       chat_channels: [],

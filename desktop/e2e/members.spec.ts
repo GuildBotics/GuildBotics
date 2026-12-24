@@ -65,10 +65,9 @@ test("adds a second member through the UI and persists it to the backend", async
     }
   };
   await checkAlignment();
-  const lastField = dialog.getByLabel("Relationship with other members");
+  const lastField = dialog.getByLabel("Speaking style");
   await lastField.scrollIntoViewIfNeeded();
   await expect(lastField).toBeInViewport({ ratio: 1 });
-  await expect(dialog.getByLabel("Member ID")).not.toBeInViewport();
   await expect(dialog.getByRole("button", { name: "Close" })).toBeInViewport();
   for (const name of ["Cancel", "Add member"]) {
     await expect(dialog.getByRole("button", { name })).toBeInViewport();
@@ -77,8 +76,8 @@ test("adds a second member through the UI and persists it to the backend", async
   await page.getByLabel("Display name").fill("Second Agent");
   await page.mouse.click(5, 5);
   await expect(dialog.getByLabel("Display name")).toHaveValue("Second Agent");
-  await page.getByRole("combobox", { name: "Roles", exact: true }).click();
-  await page.getByRole("option", { name: "product" }).click();
+  await dialog.getByText("Professional", { exact: true }).click();
+  const style = await lastField.inputValue();
 
   // Adding a member is one real `POST /config/members`, and the backend writes
   // the member's files before it answers. Wait for the wire to answer and
@@ -151,7 +150,7 @@ test("adds a second member through the UI and persists it to the backend", async
     first.locator(".member-setting-row .person-avatar"),
   );
 
-  await first.getByLabel("Relationship with other members").scrollIntoViewIfNeeded();
+  await first.getByLabel("Speaking style").scrollIntoViewIfNeeded();
   await expect(first.getByRole("button", { name: "Save changes", exact: true })).toBeInViewport();
   expect(await page.evaluate(() => document.querySelector("main")!.scrollWidth)).toBe(
     await page.locator("main").evaluate((element) => element.clientWidth),
@@ -176,8 +175,7 @@ test("adds a second member through the UI and persists it to the backend", async
   await expect(dialog.getByLabel("Member ID")).toHaveValue("local-agent-2");
   await expect(dialog.getByLabel("Member ID")).toBeDisabled();
   await checkAlignment();
-  await dialog.getByRole("combobox", { name: "Roles", exact: true }).click();
-  await page.getByRole("option", { name: "product" }).click();
+  await expect(dialog.getByLabel("Speaking style")).toHaveValue(style);
   await dialog.getByRole("button", { name: "Add member" }).click();
   await expect(dialog).toHaveCount(0);
   await expect(second).toHaveCount(1);

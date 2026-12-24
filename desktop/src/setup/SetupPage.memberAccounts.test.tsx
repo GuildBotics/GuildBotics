@@ -778,15 +778,6 @@ describe("MembersSection", () => {
       screen.queryByRole("button", { name: t("setup.members.diagnostics.run") }),
     ).not.toBeInTheDocument();
     expect(screen.queryByLabelText(t("setup.members.speakingStyle"))).not.toBeInTheDocument();
-    expect(screen.queryByLabelText(t("setup.members.characterTraits"))).not.toBeInTheDocument();
-    expect(screen.queryByLabelText(t("setup.members.characterInterests"))).not.toBeInTheDocument();
-    expect(screen.queryByLabelText(t("setup.members.characterArchetype"))).not.toBeInTheDocument();
-    expect(screen.queryByLabelText(t("setup.members.characterJoinWhen"))).not.toBeInTheDocument();
-    expect(screen.queryByLabelText(t("setup.members.characterAvoidWhen"))).not.toBeInTheDocument();
-    expect(
-      screen.queryByLabelText(t("setup.members.characterContributionStyle")),
-    ).not.toBeInTheDocument();
-    expect(screen.queryByLabelText(t("setup.members.relationships"))).not.toBeInTheDocument();
 
     const activeSwitch = screen.getByRole("switch", {
       name: new RegExp(t("setup.members.activeSwitch")),

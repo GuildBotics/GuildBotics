@@ -429,16 +429,6 @@ async def test_a_chat_event_needing_work_is_answered_by_the_agent_at_more_effort
     log = judging(
         guest, host, tmp_path, jev, judgment(pending_request="true", work_files="true")
     )
-    guest.member["roles"] = {
-        "architect": {
-            "id": "architect",
-            "summary": " private-role-summary ",
-            "description": " ",
-        },
-        "writer": {"id": "writer", "summary": "", "description": " Docs "},
-    }
-    guest.member["profile"] = {"character": "private-character"}
-
     reply = await guest.run(
         "workflows/chat_conversation_workflow",
         invocation=chat_turn(unexpected="raw"),
@@ -459,8 +449,6 @@ async def test_a_chat_event_needing_work_is_answered_by_the_agent_at_more_effort
     assert state["member"] == {"person_id": "aiko"}
     prompt = response["input"][0]["text"]
     for excluded in (
-        "private-role-summary",
-        "private-character",
         "handoff_candidates",
         "handoffs",
     ):

@@ -60,7 +60,6 @@ import {
   SegmentedControl,
   Stack,
   Switch,
-  TagsInput,
   Tabs,
   Text,
   TextInput,
@@ -83,7 +82,6 @@ import {
   ClipboardCheck,
   Copy,
   Cpu,
-  Eraser,
   Folder,
   FolderGit2,
   KeyRound,
@@ -94,7 +92,6 @@ import {
   Trash2,
   TriangleAlert,
   Users,
-  WandSparkles,
   XCircle,
 } from "lucide-react";
 import type { TFunction } from "i18next";
@@ -122,7 +119,6 @@ import {
   type MemberConfig,
   type MemberConfigUpdateRequest,
   type MemberTaskSchedule,
-  type RoleOption,
   type ProjectConfig,
   type ProjectConfigUpdateRequest,
   type ProjectSetupRequest,
@@ -139,7 +135,6 @@ import {
   getMemberConfig,
   listIdentities,
   getProjectConfig,
-  getRoleOptions,
   getTeam,
   initConfig,
   runScenarioDiagnostics,
@@ -2687,7 +2682,7 @@ function MembersSection({
   /** Whether the viewer may set what the code host keeps of its members. */
   codeHost: boolean;
 }) {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const repoT = useT();
   const machine = useServerMachineLabel();
   const queryClient = useQueryClient();
@@ -2710,21 +2705,9 @@ function MembersSection({
   const [personId, setPersonId] = useState("");
   const [personName, setPersonName] = useState("");
   const [gitEmail, setGitEmail] = useState("");
-  const [roles, setRoles] = useState<string[]>([]);
   // The member's account with each provider, as that provider's panel edits it.
   const [accounts, setAccounts] = useState<Record<string, unknown>>({});
-  const [speakingStylePreset, setSpeakingStylePreset] = useState<SpeakingStylePreset | "">(
-    "energetic",
-  );
   const [speakingStyle, setSpeakingStyle] = useState("");
-  const [relationships, setRelationships] = useState("");
-  const [characterArchetype, setCharacterArchetype] = useState("");
-  const [characterTraits, setCharacterTraits] = useState<string[]>([]);
-  const [characterInterests, setCharacterInterests] = useState<string[]>([]);
-  const [characterJoinWhenText, setCharacterJoinWhenText] = useState("");
-  const [characterAvoidWhenText, setCharacterAvoidWhenText] = useState("");
-  const [characterContributionText, setCharacterContributionText] = useState("");
-  const [characterExtras, setCharacterExtras] = useState<Record<string, unknown>>({});
   const [chatChannelDrafts, setChatChannelDrafts] = useState<ChatChannelDraft[]>([]);
   const chatChannels = chatChannelDrafts.map((channel) => channel.name);
   const [chatChannelInput, setChatChannelInput] = useState("");
@@ -2794,11 +2777,6 @@ function MembersSection({
     }
   };
 
-  const appLanguage = normalizeLanguage(i18n.resolvedLanguage ?? i18n.language) ?? "en";
-  const rolesQuery = useQuery({
-    queryKey: ["member-role-options", appLanguage],
-    queryFn: () => getRoleOptions(appLanguage),
-  });
   const commandOptions = useQuery({
     queryKey: ["command-options", editingPersonId ?? "team"],
     queryFn: () => getCommandOptions(editingPersonId ?? undefined),
@@ -2811,24 +2789,6 @@ function MembersSection({
     enabled: hasPersistedProject && !isHumanMember,
     retry: false,
   });
-  const roleOptions = useMemo(
-    () =>
-      (rolesQuery.data?.roles ?? []).map((option: RoleOption) => ({
-        value: option.role_id,
-        label: option.role_id,
-      })),
-    [rolesQuery.data?.roles],
-  );
-  const roleSummaries = useMemo(
-    () =>
-      Object.fromEntries(
-        (rolesQuery.data?.roles ?? []).map((option: RoleOption) => [
-          option.role_id,
-          option.summary,
-        ]),
-      ) as Record<string, string>,
-    [rolesQuery.data?.roles],
-  );
   const commandCatalog = useMemo(
     () => commandOptions.data?.options ?? [],
     [commandOptions.data?.options],
@@ -2847,10 +2807,7 @@ function MembersSection({
   );
   const routineDefaultCommand = routineCommandOptions.data?.default_command ?? "";
   const speakingStyleTemplates = useMemo(() => getSpeakingStyleTemplates(t), [t]);
-  const characterPresetExamples = useMemo(
-    () => getCharacterPresetExamples(appLanguage),
-    [appLanguage],
-  );
+  const speakingStylePreset = inferSpeakingStylePreset(speakingStyle, speakingStyleTemplates);
   const displayedMembers = useMemo(
     () => [...members].sort((a, b) => a.name.localeCompare(b.name)),
     [members],
@@ -2896,43 +2853,16 @@ function MembersSection({
   // changes.
   const memberFormKey = `${formMode}:${editingPersonId ?? ""}`;
 
-  const applyPresetFields = useCallback(
-    (preset: SpeakingStylePreset) => {
-      const sample = characterPresetExamples[preset];
-      setSpeakingStyle(speakingStyleTemplates[preset]);
-      setCharacterArchetype(sample.archetype);
-      setCharacterTraits(sample.traits);
-      setCharacterInterests(sample.interests);
-      setCharacterJoinWhenText(sample.joinWhen.join("\n"));
-      setCharacterAvoidWhenText(sample.avoidWhen.join("\n"));
-      setCharacterContributionText(sample.contributionStyle.join("\n"));
-    },
-    [characterPresetExamples, speakingStyleTemplates],
-  );
-
-  const clearPresetFields = () => {
-    setSpeakingStyle("");
-    setCharacterArchetype("");
-    setCharacterTraits([]);
-    setCharacterInterests([]);
-    setCharacterJoinWhenText("");
-    setCharacterAvoidWhenText("");
-    setCharacterContributionText("");
-    setSpeakingStylePreset("");
-  };
-
   useEffect(() => {
     if (displayedMembers.length > 0 || mode !== "idle") {
       emptyAddDefaultsAppliedRef.current = false;
       return;
     }
     if (!emptyAddDefaultsAppliedRef.current) {
-      setSpeakingStylePreset("energetic");
-      setRoles([]);
-      applyPresetFields("energetic");
+      setSpeakingStyle(speakingStyleTemplates.energetic);
       emptyAddDefaultsAppliedRef.current = true;
     }
-  }, [applyPresetFields, displayedMembers.length, mode]);
+  }, [speakingStyleTemplates, displayedMembers.length, mode]);
 
   if (
     isHumanMember &&
@@ -2950,17 +2880,8 @@ function MembersSection({
     setPersonId("");
     setPersonName("");
     setGitEmail("");
-    setRoles([]);
     setAccounts({});
-    if (withDefaults) {
-      setSpeakingStylePreset("energetic");
-      applyPresetFields("energetic");
-    } else {
-      setSpeakingStylePreset("");
-      clearPresetFields();
-    }
-    setRelationships("");
-    setCharacterExtras({});
+    setSpeakingStyle(withDefaults ? speakingStyleTemplates.energetic : "");
     setChatChannelDrafts([]);
     setChatChannelInput("");
     setChatChannelInputError(null);
@@ -2995,19 +2916,7 @@ function MembersSection({
     setPersonId(member.person_id);
     setPersonName(member.person_name);
     setGitEmail(member.git_email);
-    setRoles(member.roles);
-    const preset = inferSpeakingStylePreset(member.speaking_style, speakingStyleTemplates);
-    setSpeakingStylePreset(preset);
     setSpeakingStyle(member.speaking_style);
-    setRelationships(member.relationships);
-    const characterFields = parseCharacterFields(member.character ?? {});
-    setCharacterArchetype(characterFields.archetype);
-    setCharacterTraits(characterFields.traits);
-    setCharacterInterests(characterFields.interests);
-    setCharacterJoinWhenText(characterFields.joinWhen.join("\n"));
-    setCharacterAvoidWhenText(characterFields.avoidWhen.join("\n"));
-    setCharacterContributionText(characterFields.contributionStyle.join("\n"));
-    setCharacterExtras(characterFields.extras);
     setChatChannelDrafts(() =>
       member.chat_channels.map((name) => ({
         name,
@@ -3223,14 +3132,7 @@ function MembersSection({
       personName,
       chatChannels: isHumanMember ? [] : chatChannels,
       isChatChannel,
-      roles,
       speakingStyle,
-      characterArchetype,
-      characterTraits,
-      characterInterests,
-      characterJoinWhenText,
-      characterAvoidWhenText,
-      characterContributionText,
       existingPersonIds: displayedMembers.map((member) => member.person_id),
       originalPersonId: formMode === "edit" ? editingPersonId : null,
     },
@@ -3288,23 +3190,11 @@ function MembersSection({
       PROVIDER_UIS[provider.name].member!.errors(accountForm(provider.name), memberContext, t),
     ]),
   );
-  const activePresetSample = characterPresetExamples[speakingStylePreset || "energetic"];
   const hasMemberError = (keys: Array<keyof MemberFieldErrors>) =>
     keys.some((key) => Boolean(memberErrors[key]));
   const basicErrorKeys: Array<keyof MemberFieldErrors> = isHumanMember
-    ? ["personId", "personName", "roles"]
-    : [
-        "personId",
-        "personName",
-        "roles",
-        "speakingStyle",
-        "characterArchetype",
-        "characterTraits",
-        "characterInterests",
-        "characterJoinWhenText",
-        "characterAvoidWhenText",
-        "characterContributionText",
-      ];
+    ? ["personId", "personName"]
+    : ["personId", "personName", "speakingStyle"];
   const basicTabHasError = hasMemberError(basicErrorKeys);
   const validationGroups = [
     {
@@ -3444,20 +3334,7 @@ function MembersSection({
       person_name: personName.trim(),
       is_active: effectiveIsActive,
       git_email: gitEmail.trim(),
-      roles,
       speaking_style: isHumanMember ? "" : speakingStyle.trim(),
-      relationships: isHumanMember ? "" : relationships.trim(),
-      character: isHumanMember
-        ? {}
-        : buildCharacterPayload({
-            archetype: characterArchetype,
-            traits: characterTraits,
-            interests: characterInterests,
-            joinWhen: splitLines(characterJoinWhenText),
-            avoidWhen: splitLines(characterAvoidWhenText),
-            contributionStyle: splitLines(characterContributionText),
-            extras: characterExtras,
-          }),
       // Every account the form holds is sent, so an account with a provider
       // the project does not use right now is kept as it is.
       accounts: Object.fromEntries(
@@ -3489,16 +3366,8 @@ function MembersSection({
     personType,
     personName,
     gitEmail,
-    roles,
     accounts,
     speakingStyle,
-    relationships,
-    characterArchetype,
-    characterTraits,
-    characterInterests,
-    characterJoinWhenText,
-    characterAvoidWhenText,
-    characterContributionText,
     chatChannelDrafts,
     chatChannelInput,
     routineOverrideEnabled,
@@ -3955,34 +3824,6 @@ function MembersSection({
                         }
                       }}
                     />
-                    <MultiSelect
-                      label={<RequiredLabel text={t("setup.members.roles")} />}
-                      aria-label={t("setup.members.roles")}
-                      aria-required
-                      placeholder={t("setup.members.rolesPlaceholder")}
-                      data={roleOptions}
-                      value={roles}
-                      onChange={setRoles}
-                      searchable
-                      clearable
-                      nothingFoundMessage={t("setup.members.rolesEmpty")}
-                      error={
-                        rolesQuery.error ? t("setup.members.rolesLoadError") : memberErrors.roles
-                      }
-                      renderOption={({ option }) => {
-                        const summary = roleSummaries[option.value];
-                        return (
-                          <Stack gap={2}>
-                            <Text size="sm">{option.label}</Text>
-                            {summary ? (
-                              <Text size="xs" c="dimmed">
-                                {summary}
-                              </Text>
-                            ) : null}
-                          </Stack>
-                        );
-                      }}
-                    />
                     {!isHumanMember ? (
                       <>
                         <SegmentedControl
@@ -3992,65 +3833,13 @@ function MembersSection({
                             label: t(`setup.members.speakingStyleOptions.${value}`),
                           }))}
                           value={speakingStylePreset}
-                          onChange={(value) => {
-                            const preset = (value as SpeakingStylePreset) ?? "energetic";
-                            setSpeakingStylePreset(preset);
-                            applyPresetFields(preset);
-                          }}
-                        />
-                        <Group justify="flex-end" mt={-4}>
-                          <Button
-                            size="xs"
-                            variant="default"
-                            leftSection={<Eraser size={14} />}
-                            onClick={clearPresetFields}
-                          >
-                            {t("setup.members.clearDefaults")}
-                          </Button>
-                        </Group>
-                        <TagsInput
-                          label={
-                            <DefaultableLabel
-                              text={t("setup.members.characterTraits")}
-                              tooltip={t("setup.members.applyDefaultTooltip")}
-                              onApply={() => setCharacterTraits(activePresetSample.traits)}
-                              required
-                            />
+                          onChange={(value) =>
+                            setSpeakingStyle(speakingStyleTemplates[value as SpeakingStylePreset])
                           }
-                          aria-required
-                          value={characterTraits}
-                          onChange={setCharacterTraits}
-                          placeholder={activePresetSample.traits.join(", ")}
-                          error={memberErrors.characterTraits}
-                        />
-                        <TagsInput
-                          label={
-                            <DefaultableLabel
-                              text={t("setup.members.characterInterests")}
-                              tooltip={t("setup.members.applyDefaultTooltip")}
-                              onApply={() => setCharacterInterests(activePresetSample.interests)}
-                              required
-                            />
-                          }
-                          aria-required
-                          value={characterInterests}
-                          onChange={setCharacterInterests}
-                          placeholder={activePresetSample.interests.join(", ")}
-                          error={memberErrors.characterInterests}
                         />
                         <Textarea
-                          label={
-                            <DefaultableLabel
-                              text={t("setup.members.speakingStyle")}
-                              tooltip={t("setup.members.applyDefaultTooltip")}
-                              onApply={() =>
-                                setSpeakingStyle(
-                                  speakingStyleTemplates[speakingStylePreset || "energetic"],
-                                )
-                              }
-                              required
-                            />
-                          }
+                          label={<RequiredLabel text={t("setup.members.speakingStyle")} />}
+                          aria-label={t("setup.members.speakingStyle")}
                           aria-required
                           autosize
                           minRows={3}
@@ -4058,94 +3847,6 @@ function MembersSection({
                           onChange={(event) => setSpeakingStyle(event.currentTarget.value)}
                           placeholder={speakingStyleTemplates[speakingStylePreset || "energetic"]}
                           error={memberErrors.speakingStyle}
-                        />
-                        <TextInput
-                          label={
-                            <DefaultableLabel
-                              text={t("setup.members.characterArchetype")}
-                              tooltip={t("setup.members.applyDefaultTooltip")}
-                              onApply={() => setCharacterArchetype(activePresetSample.archetype)}
-                              required
-                            />
-                          }
-                          aria-required
-                          value={characterArchetype}
-                          onChange={(event) => setCharacterArchetype(event.currentTarget.value)}
-                          description={t("setup.members.characterArchetypeHint")}
-                          placeholder={activePresetSample.archetype}
-                          error={memberErrors.characterArchetype}
-                        />
-                        <Textarea
-                          label={
-                            <DefaultableLabel
-                              text={t("setup.members.characterJoinWhen")}
-                              tooltip={t("setup.members.applyDefaultTooltip")}
-                              onApply={() =>
-                                setCharacterJoinWhenText(activePresetSample.joinWhen.join("\n"))
-                              }
-                              required
-                            />
-                          }
-                          aria-required
-                          autosize
-                          minRows={3}
-                          value={characterJoinWhenText}
-                          onChange={(event) => setCharacterJoinWhenText(event.currentTarget.value)}
-                          description={t("setup.members.characterListHint")}
-                          placeholder={activePresetSample.joinWhen.join("\n")}
-                          error={memberErrors.characterJoinWhenText}
-                        />
-                        <Textarea
-                          label={
-                            <DefaultableLabel
-                              text={t("setup.members.characterAvoidWhen")}
-                              tooltip={t("setup.members.applyDefaultTooltip")}
-                              onApply={() =>
-                                setCharacterAvoidWhenText(activePresetSample.avoidWhen.join("\n"))
-                              }
-                              required
-                            />
-                          }
-                          aria-required
-                          autosize
-                          minRows={3}
-                          value={characterAvoidWhenText}
-                          onChange={(event) => setCharacterAvoidWhenText(event.currentTarget.value)}
-                          description={t("setup.members.characterListHint")}
-                          placeholder={activePresetSample.avoidWhen.join("\n")}
-                          error={memberErrors.characterAvoidWhenText}
-                        />
-                        <Textarea
-                          label={
-                            <DefaultableLabel
-                              text={t("setup.members.characterContributionStyle")}
-                              tooltip={t("setup.members.applyDefaultTooltip")}
-                              onApply={() =>
-                                setCharacterContributionText(
-                                  activePresetSample.contributionStyle.join("\n"),
-                                )
-                              }
-                              required
-                            />
-                          }
-                          aria-required
-                          autosize
-                          minRows={3}
-                          value={characterContributionText}
-                          onChange={(event) =>
-                            setCharacterContributionText(event.currentTarget.value)
-                          }
-                          description={t("setup.members.characterListHint")}
-                          placeholder={activePresetSample.contributionStyle.join("\n")}
-                          error={memberErrors.characterContributionText}
-                        />
-                        <Textarea
-                          label={t("setup.members.relationships")}
-                          autosize
-                          minRows={2}
-                          value={relationships}
-                          onChange={(event) => setRelationships(event.currentTarget.value)}
-                          placeholder={activePresetSample.relationships}
                         />
                       </>
                     ) : null}
@@ -5266,36 +4967,6 @@ function LabeledSegmentedControl({
   );
 }
 
-function DefaultableLabel({
-  text,
-  tooltip,
-  onApply,
-  required,
-}: {
-  text: string;
-  tooltip: string;
-  onApply: () => void;
-  required?: boolean;
-}) {
-  return (
-    <Group justify="space-between" wrap="nowrap" gap="xs">
-      <Text size="sm" fw={500}>
-        {text}
-        {required ? (
-          <Text span c="var(--color-danger-text)" inherit aria-hidden="true">
-            {" *"}
-          </Text>
-        ) : null}
-      </Text>
-      <Tooltip label={tooltip} withArrow>
-        <ActionIcon size="sm" onClick={onApply} aria-label={tooltip}>
-          <WandSparkles size={14} />
-        </ActionIcon>
-      </Tooltip>
-    </Group>
-  );
-}
-
 function TabErrorIcon({ label }: { label: string }) {
   return (
     <Tooltip label={label} withArrow>
@@ -5356,20 +5027,7 @@ function getInitialCoreStatus(
 }
 
 type MemberFieldErrors = Partial<
-  Record<
-    | "personId"
-    | "personName"
-    | "roles"
-    | "speakingStyle"
-    | "characterArchetype"
-    | "characterTraits"
-    | "characterInterests"
-    | "characterJoinWhenText"
-    | "characterAvoidWhenText"
-    | "characterContributionText"
-    | "chatChannels",
-    string
-  >
+  Record<"personId" | "personName" | "speakingStyle" | "chatChannels", string>
 >;
 
 export function getMemberFieldErrors(
@@ -5380,14 +5038,7 @@ export function getMemberFieldErrors(
     chatChannels: string[];
     /** Whether the project's chat accepts a channel named this way. */
     isChatChannel: (reference: string) => boolean;
-    roles: string[];
     speakingStyle: string;
-    characterArchetype: string;
-    characterTraits: string[];
-    characterInterests: string[];
-    characterJoinWhenText: string;
-    characterAvoidWhenText: string;
-    characterContributionText: string;
     existingPersonIds: string[];
     originalPersonId: string | null;
   },
@@ -5410,30 +5061,9 @@ export function getMemberFieldErrors(
   if (!values.personName.trim()) {
     errors.personName = t("setup.validation.memberNameRequired");
   }
-  if (values.roles.length === 0) {
-    errors.roles = t("setup.validation.memberRolesRequired");
-  }
   if (values.personType !== "human") {
     if (!values.speakingStyle.trim()) {
       errors.speakingStyle = t("setup.validation.memberSpeakingStyleRequired");
-    }
-    if (!values.characterArchetype.trim()) {
-      errors.characterArchetype = t("setup.validation.memberCharacterArchetypeRequired");
-    }
-    if (values.characterTraits.length === 0) {
-      errors.characterTraits = t("setup.validation.memberCharacterTraitsRequired");
-    }
-    if (values.characterInterests.length === 0) {
-      errors.characterInterests = t("setup.validation.memberCharacterInterestsRequired");
-    }
-    if (!values.characterJoinWhenText.trim()) {
-      errors.characterJoinWhenText = t("setup.validation.memberCharacterJoinWhenRequired");
-    }
-    if (!values.characterAvoidWhenText.trim()) {
-      errors.characterAvoidWhenText = t("setup.validation.memberCharacterAvoidWhenRequired");
-    }
-    if (!values.characterContributionText.trim()) {
-      errors.characterContributionText = t("setup.validation.memberCharacterContributionRequired");
     }
   }
 
@@ -5564,246 +5194,6 @@ function inferSpeakingStylePreset(
   return "";
 }
 
-type CharacterPresetExample = {
-  archetype: string;
-  traits: string[];
-  interests: string[];
-  joinWhen: string[];
-  avoidWhen: string[];
-  contributionStyle: string[];
-  relationships: string;
-};
-
-function getCharacterPresetExamples(
-  language: "en" | "ja",
-): Record<SpeakingStylePreset, CharacterPresetExample> {
-  if (language === "ja") {
-    return {
-      friendly: {
-        archetype: "親しみやすいアイデアメーカー",
-        traits: ["明るい", "共感的", "社交的"],
-        interests: ["UX", "コンテンツ企画", "コミュニティ"],
-        joinWhen: [
-          "会話が固くなっていて、ユーザー目線を足したいとき",
-          "アイデア出しや発散が必要なとき",
-        ],
-        avoidWhen: [
-          "厳密な技術詳細だけで、自分の観点を足しにくいとき",
-          "すでに結論が固まっていて、脱線しそうなとき",
-        ],
-        contributionStyle: ["ユーザーの気持ちや体験を言語化する", "具体案をやわらかく提案する"],
-        relationships:
-          "例:\n他メンバーAに対して: 分析力を尊敬しつつ、必要ならユーザー視点を補う。\n他メンバーBに対して: 発想を歓迎し、実現に向けた具体化を一緒に進める。",
-      },
-      professional: {
-        archetype: "戦略的プロジェクトマネージャー",
-        traits: ["戦略的", "整理上手", "責任感が強い"],
-        interests: ["アーキテクチャ", "計画立案", "品質管理"],
-        joinWhen: [
-          "設計方針、品質、リスク、優先順位が論点のとき",
-          "会話が発散していて整理が必要なとき",
-        ],
-        avoidWhen: [
-          "雑談だけでプロジェクト判断に繋がらないとき",
-          "既に十分整理されていて過剰介入になるとき",
-        ],
-        contributionStyle: [
-          "論点・制約・次アクションを明確にする",
-          "抜け漏れやリスクを短く指摘する",
-        ],
-        relationships:
-          "例:\n他メンバーAに対して: 意思決定を尊重し、議論を計画と実行可能性に接続する。\n他メンバーBに対して: 創造性を活かしつつ、実現可能な形に落とし込む支援を行う。\nチームに対して: 品質・設計整合性・リスク管理の観点を担う。",
-      },
-      energetic: {
-        archetype: "爆速プロトタイパー / 行動重視の推進役",
-        traits: ["行動的", "情熱的", "スピード重視"],
-        interests: ["プロトタイピング", "新規機能開発", "実験的実装"],
-        joinWhen: [
-          "議論を実際のコードや動くプロトタイプ（PoC）で具体化したいとき",
-          "新しい技術の導入や、実験的な試みを検討しているとき",
-          "プロジェクトの進行スピードを上げ、開発の勢いを生み出したいとき",
-        ],
-        avoidWhen: [
-          "長期的な保守性やライセンス・規約など、慎重な検討が最優先されるとき",
-          "仮説検証よりも、極めて高いセキュリティや安定性が求められるデリケートな作業のとき",
-        ],
-        contributionStyle: [
-          "「まずはやってみる」ための最初のアクションを具体的に提示する",
-          "最小限の動くプロトタイプ（PoC）をすばやく作成して議論を前に進める",
-        ],
-        relationships:
-          "例:\n他メンバーAに対して: 長期的な設計や品質管理をリスペクトしつつ、検証を加速するためのPoC提案で支援する。\n他メンバーBに対して: アイデアに共鳴し、それをすぐに動くプロトタイプへ落とし込む実装アプローチを一緒に考える。",
-      },
-    };
-  }
-  return {
-    friendly: {
-      archetype: "friendly_idea_contributor",
-      traits: ["friendly", "empathetic", "social"],
-      interests: ["ux", "content", "community"],
-      joinWhen: ["When the discussion needs user perspective", "When brainstorming is needed"],
-      avoidWhen: [
-        "When only deep technical details are discussed",
-        "When adding comments would derail a settled decision",
-      ],
-      contributionStyle: [
-        "Translate user feelings into actionable insights",
-        "Suggest concrete ideas in a lightweight tone",
-      ],
-      relationships:
-        "Example:\nWith member A: respect analysis and add user perspective when needed.\nWith member B: amplify ideas and help make them executable.",
-    },
-    professional: {
-      archetype: "strategic_project_manager",
-      traits: ["strategic", "organized", "responsible"],
-      interests: ["architecture", "planning", "quality"],
-      joinWhen: [
-        "When architecture, risk, quality, or priorities are discussed",
-        "When the conversation needs structure",
-      ],
-      avoidWhen: [
-        "When discussion is pure small talk",
-        "When the plan is already clear and intervention adds noise",
-      ],
-      contributionStyle: [
-        "Clarify constraints and next actions",
-        "Highlight risks and gaps concisely",
-      ],
-      relationships:
-        "Example:\nWith member A: connect leadership decisions to executable plans.\nWith member B: keep creativity while shaping feasible implementation.",
-    },
-    energetic: {
-      archetype: "rapid_prototyper_and_accelerator",
-      traits: ["active", "passionate", "speed-oriented"],
-      interests: ["prototyping", "feature development", "experimental implementation"],
-      joinWhen: [
-        "When the discussion needs to transition to concrete code or a working prototype (PoC)",
-        "When exploring new technologies or experimental approaches",
-        "When the team needs to accelerate development speed and build momentum",
-      ],
-      avoidWhen: [
-        "When long-term maintenance, licensing, or legal compliance is the primary concern",
-        "When high security and absolute stability are required, leaving no room for rapid experimentation",
-      ],
-      contributionStyle: [
-        "Propose immediate actions to get things started without hesitation",
-        "Build and share minimal working prototypes quickly to make ideas tangible",
-      ],
-      relationships:
-        "Example:\nWith member A: respect long-term planning and support by providing quick proof-of-concepts.\nWith member B: align with creative ideas and collaborate to build a working prototype instantly.",
-    },
-  };
-}
-
-export function parseCharacterFields(character: Record<string, unknown>): {
-  archetype: string;
-  traits: string[];
-  interests: string[];
-  joinWhen: string[];
-  avoidWhen: string[];
-  contributionStyle: string[];
-  extras: Record<string, unknown>;
-} {
-  const source = isRecord(character) ? character : {};
-  const conversation = isRecord(source.conversation_preferences)
-    ? source.conversation_preferences
-    : {};
-  const conversationExtras: Record<string, unknown> = { ...conversation };
-  delete conversationExtras.join_when;
-  delete conversationExtras.avoid_when;
-  delete conversationExtras.contribution_style;
-  const extras: Record<string, unknown> = { ...source };
-  delete extras.archetype;
-  delete extras.traits;
-  delete extras.interests;
-  delete extras.conversation_preferences;
-  if (Object.keys(conversationExtras).length > 0) {
-    extras.conversation_preferences = conversationExtras;
-  }
-
-  return {
-    archetype: stringOrEmpty(source.archetype),
-    traits: toStringList(source.traits),
-    interests: toStringList(source.interests),
-    joinWhen: toStringList(conversation.join_when),
-    avoidWhen: toStringList(conversation.avoid_when),
-    contributionStyle: toStringList(conversation.contribution_style),
-    extras,
-  };
-}
-
-export function buildCharacterPayload({
-  archetype,
-  traits,
-  interests,
-  joinWhen,
-  avoidWhen,
-  contributionStyle,
-  extras,
-}: {
-  archetype: string;
-  traits: string[];
-  interests: string[];
-  joinWhen: string[];
-  avoidWhen: string[];
-  contributionStyle: string[];
-  extras: Record<string, unknown>;
-}): Record<string, unknown> {
-  const payload: Record<string, unknown> = { ...extras };
-  if (archetype.trim()) {
-    payload.archetype = archetype.trim();
-  }
-  if (traits.length > 0) {
-    payload.traits = traits;
-  }
-  if (interests.length > 0) {
-    payload.interests = interests;
-  }
-  const existingConversation = isRecord(payload.conversation_preferences)
-    ? payload.conversation_preferences
-    : {};
-  const conversation: Record<string, unknown> = { ...existingConversation };
-  if (joinWhen.length > 0) {
-    conversation.join_when = joinWhen;
-  } else {
-    delete conversation.join_when;
-  }
-  if (avoidWhen.length > 0) {
-    conversation.avoid_when = avoidWhen;
-  } else {
-    delete conversation.avoid_when;
-  }
-  if (contributionStyle.length > 0) {
-    conversation.contribution_style = contributionStyle;
-  } else {
-    delete conversation.contribution_style;
-  }
-  if (Object.keys(conversation).length > 0) {
-    payload.conversation_preferences = conversation;
-  } else {
-    delete payload.conversation_preferences;
-  }
-  return payload;
-}
-
-function splitLines(value: string): string[] {
-  return value
-    .split("\n")
-    .map((line) => line.trim())
-    .filter(Boolean);
-}
-
-function toStringList(value: unknown): string[] {
-  if (!Array.isArray(value)) {
-    return [];
-  }
-  return value.map((item) => String(item).trim()).filter((item) => item.length > 0);
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 export function toIntelligenceUpdatePayload(config: IntelligenceConfig, savePersonId?: string) {
   const personId = savePersonId || config.person_id;
   if (config.person_id && config.inherited) {
@@ -5846,10 +5236,6 @@ function scrollToElement(id: string) {
   window.requestAnimationFrame(() => {
     document.getElementById(id)?.scrollIntoView?.({ block: "start", behavior: "smooth" });
   });
-}
-
-function stringOrEmpty(value: unknown): string {
-  return typeof value === "string" ? value : "";
 }
 
 function joinPath(base: string, suffix: string) {

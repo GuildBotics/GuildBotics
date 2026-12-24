@@ -53,7 +53,6 @@ func (a *API) ticketTimeline(w http.ResponseWriter, r *http.Request) {
 		attempts: map[string][]branvil.AttemptSummary{}, pulls: map[timelineItem]*branvil.TimelinePull{}}
 	for _, raw := range t.members {
 		member := jsonObject(raw)
-		delete(member, "roles")
 		id := jsonTextField(member, "person_id")
 		account := id
 		if member["person_type"] == "human" {

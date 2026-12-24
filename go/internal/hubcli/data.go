@@ -280,11 +280,12 @@ func (e cliEntry) restoreRecords(ctx context.Context, from string, roots dataRoo
 			return nil, err
 		}
 	}
-	localEdits, err := checkRecords(e.language, files, true)
+	copied := dataRoots{Files: files, Locations: roots.Locations}
+	localEdits, err := checkCopiedRecords(e.language, copied, true)
 	if err != nil {
 		return nil, err
 	}
-	migration, err := planWorkspaceMigration(dataRoots{Files: files, Locations: roots.Locations})
+	migration, err := planWorkspaceMigration(copied)
 	if err != nil {
 		return nil, err
 	}

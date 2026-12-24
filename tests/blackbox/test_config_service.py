@@ -54,7 +54,6 @@ def test_settings_round_trip_and_stale_write(server_stack, kind):
                 "person_type",
                 "is_active",
                 "git_email",
-                "roles",
             )
         }
         field, value = "speaking_style", "短く具体的に説明する。"

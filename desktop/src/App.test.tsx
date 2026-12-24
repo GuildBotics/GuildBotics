@@ -47,7 +47,7 @@ const verify = "POST /-/guildbotics/api/verify";
 const scenario = "POST /-/guildbotics/api/diagnostics/scenario";
 const teamResponse = {
   project: { name: "Demo", language_code: "en", language_name: "English" },
-  members: [{ person_id: "alice", name: "Alice", is_active: true, roles: ["developer"] }],
+  members: [{ person_id: "alice", name: "Alice", is_active: true }],
   default_person_id: "alice",
 };
 const diagnostics = { ok: true, active_members: ["alice"], checks: [], warnings: [], errors: [] };

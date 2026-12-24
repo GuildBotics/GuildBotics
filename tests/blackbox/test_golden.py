@@ -27,7 +27,6 @@ READS = (
     "config/project",
     "config/intelligences",
     "config/providers",
-    "config/roles",
     "intelligences/decisions/options",
     "intelligences/model-providers",
     "intelligences/inference-failures",

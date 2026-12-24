@@ -617,10 +617,7 @@ type MemberWriteRequestBase = {
   person_name: string;
   is_active: boolean;
   git_email: string;
-  roles?: string[];
   speaking_style?: string;
-  relationships?: string;
-  character?: Record<string, unknown>;
   /** The member's account with each provider, by the provider's name. */
   accounts?: Record<string, Record<string, unknown>>;
   chat_channels?: string[];
@@ -644,10 +641,7 @@ export type MemberConfig = {
   person_type: MemberPersonType | "";
   is_active: boolean;
   git_email: string;
-  roles: string[];
   speaking_style: string;
-  relationships: string;
-  character: Record<string, unknown>;
   /** The member's stored account with each provider, as its setup shows it. */
   accounts: Record<string, Record<string, unknown>>;
   chat_channels: string[];
@@ -677,15 +671,6 @@ export type RoutineCommandOptionsResponse = {
   options: CommandOption[];
   // Command to seed / pre-select for a new member. Empty when no candidate.
   default_command?: string;
-};
-
-export type RoleOption = {
-  role_id: string;
-  summary: string;
-};
-
-export type RoleOptionsResponse = {
-  roles: RoleOption[];
 };
 
 // Effort level -> provider-specific settings. Values are provider-shaped
@@ -962,10 +947,6 @@ export async function getSchedulerStatus(): Promise<RuntimeStatus> {
 
 export async function getMemberTicketLoad(): Promise<MemberTicketLoads> {
   return request("/service/member-ticket-load");
-}
-
-export async function getRoleOptions(language: "en" | "ja"): Promise<RoleOptionsResponse> {
-  return request(`/config/roles?language=${encodeURIComponent(language)}`);
 }
 
 export async function startScheduler(): Promise<RuntimeStatus> {

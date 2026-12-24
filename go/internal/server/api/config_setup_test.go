@@ -67,7 +67,7 @@ func (f setupFixture) init(t *testing.T, options map[string]any) map[string]any 
 }
 
 func agentSetup(id string) map[string]any {
-	return map[string]any{"person_id": id, "person_name": "Test", "person_type": "agent", "is_active": true, "roles": []string{"architect"}}
+	return map[string]any{"person_id": id, "person_name": "Test", "person_type": "agent", "is_active": true}
 }
 
 func (f setupFixture) add(t *testing.T, form map[string]any) map[string]any {
@@ -335,8 +335,6 @@ func TestConfigMemberFormsWriteSeparateFilesAndKeepUneditedIdentity(t *testing.T
 	otherMember := agentSetup("bob")
 	otherMember["accounts"] = map[string]any{"slack": map[string]string{"bot_token": "xoxb-bob"}}
 	f.add(t, otherMember)
-	form["character"] = map[string]any{"archetype": "calm"}
-	form["roles"] = []string{"reviewer", "architect:", "developer"}
 	form["chat_channels"] = []string{"  #general ", "C01234567"}
 	form["chat_channel_participation"] = map[string]string{" #general ": "SOCIAL", "C01234567": " muted "}
 	form["task_schedules"] = []any{map[string]any{"command": "  tidy  ", "schedules": []string{" 0 6 * * * ", " "}}}
@@ -372,7 +370,7 @@ func TestConfigMemberFormsWriteSeparateFilesAndKeepUneditedIdentity(t *testing.T
 		t.Fatalf("saved member view %v", view)
 	}
 	team := f.result(t, "GET", "/team", nil, 200)
-	if team["default_person_id"] != "alice" || !reflect.DeepEqual(team["members"].([]any)[0].(map[string]any)["roles"], []any{"architect", "developer", "reviewer"}) {
+	if team["default_person_id"] != "alice" || team["members"].([]any)[0].(map[string]any)["roles"] != nil {
 		t.Fatalf("team %v", team)
 	}
 	chosen := f.result(t, "PUT", "/config/project/default-person", map[string]any{"person_id": "alice"}, 200)
@@ -382,10 +380,10 @@ func TestConfigMemberFormsWriteSeparateFilesAndKeepUneditedIdentity(t *testing.T
 	form["config_dir"] = f.config()
 	form["expected_revisions"] = view["revisions"]
 	form["accounts"] = map[string]any{"slack": map[string]any{"bot_token": " ", "app_token": " "}}
-	form["person_name"], form["git_email"], form["character"] = "Alice B", "a@example.com", map[string]any{"archetype": "bold"}
+	form["person_name"], form["git_email"] = "Alice B", "a@example.com"
 	f.request(t, "PUT", "/config/members/alice", form, 200)
 	if got := configValue(t, identity); !reflect.DeepEqual(got["account_info"], map[string]any{"git_user": "Alice B", "git_email": "a@example.com"}) ||
-		!reflect.DeepEqual(got["profile"], map[string]any{"character": form["character"]}) {
+		got["profile"] != nil {
 		t.Fatalf("member update stored %v", got)
 	}
 	wantConfigCode(t, f.result(t, "PUT", "/config/members/alice", form, 409), "config_changed")
@@ -461,9 +459,8 @@ func TestConfigMemberIdentityAndParticipationRoundTripAndOmitClearedFields(t *te
 	const memberPath = "/config/members/alice"
 	person := agentSetup("alice")
 	person["config_dir"], person["person_name"], person["git_email"] = f.config(), "{Ann}", "a@example.com"
-	person["speaking_style"], person["relationships"] = "{calm}", "{peers}"
-	character := map[string]any{"archetype": "x", "nested": map[string]any{"traits": []any{"kind"}}}
-	person["character"], person["chat_channels"] = character, []string{"room"}
+	person["speaking_style"] = "{calm}"
+	person["chat_channels"] = []string{"room"}
 	person["routine_commands"] = []string{"workflows/x", " check --all ", " "}
 	person["task_schedules"] = []map[string]any{
 		{"command": " report --daily ", "schedules": []string{"0 9 * * 1", " 30 17 * * 5 ", ""}},
@@ -475,14 +472,14 @@ func TestConfigMemberIdentityAndParticipationRoundTripAndOmitClearedFields(t *te
 	savedIdentity := configValue(t, identity)
 	wantIdentity := map[string]any{
 		"account_info": map[string]any{"git_user": "{Ann}", "git_email": "a@example.com"},
-		"name":         "{Ann}", "person_id": "alice", "person_type": "agent", "profile": map[string]any{"character": character},
-		"relationships": "{peers}", "speaking_style": "{calm}",
+		"name":         "{Ann}", "person_id": "alice", "person_type": "agent",
+		"speaking_style": "{calm}",
 	}
 	if !reflect.DeepEqual(savedIdentity, wantIdentity) {
 		t.Fatalf("identity = %v, want %v", savedIdentity, wantIdentity)
 	}
 	savedMember := configValue(t, participation)
-	wantKeys := []string{"is_active", "message_channels", "profile", "routine_commands", "task_schedules"}
+	wantKeys := []string{"is_active", "message_channels", "routine_commands", "task_schedules"}
 	if got := slices.Sorted(maps.Keys(savedMember)); !slices.Equal(got, wantKeys) {
 		t.Fatalf("participation fields = %v, want %v", got, wantKeys)
 	}
@@ -495,7 +492,7 @@ func TestConfigMemberIdentityAndParticipationRoundTripAndOmitClearedFields(t *te
 		t.Fatal(savedMember)
 	}
 	got := f.result(t, "GET", memberPath, nil, 200)
-	for key, want := range map[string]any{"person_name": "{Ann}", "git_email": "a@example.com", "speaking_style": "{calm}", "relationships": "{peers}", "character": character,
+	for key, want := range map[string]any{"person_name": "{Ann}", "git_email": "a@example.com", "speaking_style": "{calm}",
 		"routine_commands": routine, "task_schedules": schedules,
 	} {
 		if !reflect.DeepEqual(got[key], want) {
@@ -504,7 +501,7 @@ func TestConfigMemberIdentityAndParticipationRoundTripAndOmitClearedFields(t *te
 	}
 	cleared := map[string]any{"config_dir": f.config(), "person_id": "alice", "person_name": "Ann", "person_type": "agent", "is_active": false, "expected_revisions": got["revisions"]}
 	f.request(t, "PUT", memberPath, cleared, 200)
-	if fields := slices.Sorted(maps.Keys(configValue(t, participation))); !slices.Equal(fields, []string{"is_active", "profile"}) {
+	if fields := slices.Sorted(maps.Keys(configValue(t, participation))); !slices.Equal(fields, []string{"is_active"}) {
 		t.Fatalf("cleared participation fields: %v", fields)
 	}
 	wantCleared := map[string]any{"account_info": map[string]any{"git_user": "Ann"}, "name": "Ann", "person_id": "alice", "person_type": "agent"}
@@ -552,8 +549,8 @@ func TestConfigMemberOrphansCanBeReadAndRemoved(t *testing.T) {
 	t.Parallel()
 	f := newSetupFixture(t, servertest.Options{})
 	f.init(t, nil)
-	replaceFixtureFile(t, filepath.Join(f.config(), "team", "members", "old name", "member.yml"), "is_active: true\nprofile: {roles: {reviewer: {}, architect: {}}}\n")
-	if got := f.result(t, "GET", "/config/members/old%20name", nil, 200); got["participating"] != true || !reflect.DeepEqual(got["roles"], []any{"reviewer", "architect"}) {
+	replaceFixtureFile(t, filepath.Join(f.config(), "team", "members", "old name", "member.yml"), "is_active: true\n")
+	if got := f.result(t, "GET", "/config/members/old%20name", nil, 200); got["participating"] != true || got["roles"] != nil {
 		t.Fatalf("old member %v", got)
 	}
 	replaceFixtureFile(t, filepath.Join(f.config(), "team", "members", "broken", "member.yml"), "is_active: [\n")
@@ -1096,7 +1093,7 @@ func TestConfigWorkspaceSwitchSeparatesWorkspaceKeys(t *testing.T) {
 	}
 }
 
-func TestConfigRolesAndRefusedWorkspaceLocationUseTheRequestLanguage(t *testing.T) {
+func TestConfigStatusWithoutWorkspace(t *testing.T) {
 	t.Parallel()
 	f := newSetupFixture(t, servertest.Options{NoWorkspace: true})
 	status := f.result(t, "GET", "/config/status", nil, 200)
@@ -1105,31 +1102,6 @@ func TestConfigRolesAndRefusedWorkspaceLocationUseTheRequestLanguage(t *testing.
 			t.Errorf("%s should be null: %v", key, status[key])
 		}
 	}
-	for _, code := range []string{"en", "ja"} {
-		answer := f.result(t, "GET", "/config/roles?language="+code, nil, 200)["roles"].([]any)
-		if len(answer) == 0 {
-			t.Fatal("no template roles")
-		}
-		if f.result(t, "GET", "/config/roles", nil, 200)["roles"] == nil {
-			t.Fatal("no default roles")
-		}
-		template := filepath.Join(must(filepath.Abs("../../../../guildbotics")), "templates", "roles", "default."+code+".yml")
-		document := must(config.ParseMapping(string(fileBytes(t, template))))
-		roles := document.Values["roles"].(config.Mapping)
-		var ids []string
-		for _, row := range answer {
-			ids = append(ids, row.(map[string]any)["role_id"].(string))
-		}
-		if !slices.Equal(ids, roles.Keys) {
-			t.Errorf("role order %v, want %v", ids, roles.Keys)
-		}
-		first := answer[0].(map[string]any)
-		expected := roles.Values[first["role_id"].(string)].(config.Mapping).Values
-		if first["summary"] != expected["summary"] || first["description"] != expected["description"] {
-			t.Fatalf("role template %s: %v", code, first)
-		}
-	}
-	wantConfigCode(t, f.result(t, "GET", "/config/roles?language=fr", nil, 422), "validation_error")
 }
 
 func TestConfigStaleMemberChecksIdentityAndParticipationBeforeWriting(t *testing.T) {

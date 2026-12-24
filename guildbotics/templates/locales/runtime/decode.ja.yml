@@ -1,4 +1,5 @@
 ja:
+  member_upgrade: "メンバー設定の変換には hub-data upgrade が必要です。"
   record: "記録 %{source} をデコードできません: %{reason}"
   record_yaml_mapping: "記録 %{source} を読み取れません: YAML マッピングが必要です"
   response: "応答（%{source}）をデコードできません: %{reason}"

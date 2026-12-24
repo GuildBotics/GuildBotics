@@ -4,7 +4,6 @@ from guildbotics.entities.team import (
     MessageChannel,
     Person,
     Project,
-    Role,
     Team,
 )
 
@@ -14,6 +13,5 @@ __all__ = [
     "MessageChannel",
     "Person",
     "Project",
-    "Role",
     "Team",
 ]

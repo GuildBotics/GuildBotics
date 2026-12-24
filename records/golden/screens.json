@@ -1,7 +1,7 @@
 {
   "config": {
     "team/project.yml": "name: Example\nlanguage: ja\n",
-    "team/members/aira/member.yml": "is_active: true\nprofile: {roles: {}}\n",
+    "team/members/aira/member.yml": "is_active: true\n",
     "commands/look.md": "---\nname: {en: Look, ja: 調べる}\ndescription: Inspect {target}\nread_only: true\nargs:\n  target: {default: example}\ninputs: {message: hidden}\n---\nInspect ${1}, {{ other }} and {target}\n",
     "commands/look.fr.md": "French\n",
     "commands/look.en.md": "---\nname: English\n---\nEnglish\n",
@@ -190,8 +190,7 @@
           "person_id": "aira",
           "name": "Aira",
           "person_type": "agent",
-          "is_active": true,
-          "roles": []
+          "is_active": true
         }
       ],
       "default_person_id": "aira",

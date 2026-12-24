@@ -54,9 +54,9 @@ func memberServer(t *testing.T, code bool) (Service, *branviltest.Server) {
 	for _, p := range []struct{ id, name, kind, account string }{
 		{"alex", "Alex", "agent", "slack_user_id: U123"}, {"ben", "Ben", "agent", ""}, {"casey", "Casey", "human", ""},
 	} {
-		memberFile(t, filepath.Join(s.Workspace, ".guildbotics/config/team/members", p.id, "member.yml"), "is_active: true\nprofile: {roles: {}}\n")
+		memberFile(t, filepath.Join(s.Workspace, ".guildbotics/config/team/members", p.id, "member.yml"), "is_active: true\n")
 		memberFile(t, filepath.Join(s.IdentityRoot, ".guildbotics/config/team/members", p.id, "identity.yml"),
-			"person_id: "+p.id+"\nname: "+p.name+"\nperson_type: "+p.kind+"\naccount_info: {"+p.account+"}\n")
+			"person_id: "+p.id+"\nname: "+p.name+"\nperson_type: "+p.kind+"\nspeaking_style: concise\naccount_info: {"+p.account+"}\n")
 	}
 	if code {
 		server = branviltest.Start(t, filepath.Join(root, "branvil"), &branvil.MemoryVault{})
@@ -110,7 +110,12 @@ func responseObject(t *testing.T, result protocol.MemberResult) map[string]any {
 func TestMemberContextNamesOnlyConfiguredServiceAccounts(t *testing.T) {
 	s := memberFixture(t, true)
 	got := responseObject(t, ownerMember(t, s, "", "context"))
-	if got["person_id"] != "alex" || got["name"] != "Alex" {
+	for _, key := range []string{"roles", "profile", "relationships"} {
+		if _, ok := got[key]; ok {
+			t.Fatal(key)
+		}
+	}
+	if objectAt(got, "communication_style")["voice_basis"] != "concise" || got["person_id"] != "alex" || got["name"] != "Alex" {
 		t.Fatal(got)
 	}
 	for _, raw := range got["roster"].([]any) {

@@ -155,7 +155,7 @@ func (e cliEntry) reseal(archive string, old, next config.DeviceKey) (dataRoots,
 	if err != nil {
 		return roots, err
 	}
-	if _, err = checkRecords(e.language, roots.Files, false); err != nil {
+	if _, err = checkCopiedRecords(e.language, roots, false); err != nil {
 		return roots, err
 	}
 	for i, root := range roots.Files {

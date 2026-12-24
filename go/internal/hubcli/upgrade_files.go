@@ -79,7 +79,34 @@ func (files *upgradeFiles) upgrade(roots dataRoots, host string) error {
 		}
 		defer lock.Release()
 	}
+	return files.apply(roots, host, os.Getenv("GUILDBOTICS_HUB_UPGRADE_JOURNAL"))
+}
+
+// Restore and transfer own private copies. Their callers discard the entire
+// staging tree on failure, so never enlist these files in the live journal.
+func checkCopiedRecords(language string, roots dataRoots, upgradeLocal bool) ([]recordEdit, error) {
+	var files upgradeFiles
+	err := files.apply(roots, "", "")
+	if err = errors.Join(err, files.finish(false)); err != nil {
+		return nil, err
+	}
+	edits, err := checkRecords(language, roots.Files, upgradeLocal)
+	if err != nil || len(files) == 0 {
+		return edits, err
+	}
+	identity := roots.Files[0]
+	err = base.NewSharedWrites(identity, "").Transaction(func(writer *base.Writer) error {
+		return writeSharedSchema(writer, identity)
+	})
+	return edits, err
+}
+
+func (files *upgradeFiles) apply(roots dataRoots, host, journal string) error {
 	for _, step := range upgradePath {
+		// Before code host restoration only shared records are available.
+		if host == "" && step.format != "shared" {
+			continue
+		}
 		if err := step.convert(roots, host, files.stagedFile); err != nil {
 			return fmt.Errorf("%s %d: %w", step.format, step.version, err)
 		}
@@ -87,7 +114,7 @@ func (files *upgradeFiles) upgrade(roots dataRoots, host string) error {
 	// Hand ownership to the service script before the first replacement.
 	// Its rollback also handles a killed upgrade with only some files installed.
 	pending := *files
-	if journal := os.Getenv("GUILDBOTICS_HUB_UPGRADE_JOURNAL"); journal != "" && len(*files) > 0 {
+	if journal != "" && len(*files) > 0 {
 		var entries strings.Builder
 		for _, f := range *files {
 			fmt.Fprintln(&entries, f.dir)
@@ -99,8 +126,10 @@ func (files *upgradeFiles) upgrade(roots dataRoots, host string) error {
 		*files = nil
 	}
 	for _, f := range pending {
-		if err := os.Link(f.path, filepath.Join(f.dir, "old.tmp")); err != nil {
-			return err
+		if host != "" {
+			if err := os.Link(f.path, filepath.Join(f.dir, "old.tmp")); err != nil {
+				return err
+			}
 		}
 		if err := os.Rename(filepath.Join(f.dir, "new.tmp"), f.path); err != nil {
 			return err

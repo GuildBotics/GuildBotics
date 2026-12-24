@@ -25,7 +25,7 @@ func TestCommandFilesMatchPython(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if summary, err := team.ScreenSummary(root, identity); err != nil || !reflect.DeepEqual(summary, expected["team"]) {
+	if summary, err := team.ScreenSummary(root); err != nil || !reflect.DeepEqual(summary, expected["team"]) {
 		t.Errorf("team: %v %v", summary, err)
 	}
 	if files, err := r.SharedFiles("ja"); err != nil || !reflect.DeepEqual(files, expected["files"]) {

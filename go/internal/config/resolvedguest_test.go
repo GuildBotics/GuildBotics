@@ -19,7 +19,7 @@ func guestFixture(t *testing.T) (CommandRoots, string) {
 	r := CommandRoots{Config: filepath.Join(dir, "workspace", ".guildbotics", "config"), Templates: filepath.Join(dir, "templates")}
 	identity := filepath.Join(dir, "identity")
 	put(t, r.Config, "team/project.yml", "language: fr\n")
-	put(t, r.Config, "team/members/tamo/member.yml", "is_active: true\nprofile:\n  roles:\n    engineer: {}\n")
+	put(t, r.Config, "team/members/tamo/member.yml", "is_active: true\n")
 	put(t, identity, ".guildbotics/config/team/members/tamo/identity.yml", "person_id: tamo\nname: Tamo\n")
 	return r, identity
 }
@@ -338,28 +338,12 @@ func TestWorkspaceMappingShadowsTemplatesAndInvalidSlotsAreDeferred(t *testing.T
 	}
 }
 
-func TestRolesUseLocalizedDefaultThenWorkspaceExtrasAndNonemptyOverrides(t *testing.T) {
+func TestGuestIgnoresWorkspaceRoleFiles(t *testing.T) {
 	t.Parallel()
 	r, identity := guestFixture(t)
-	put(t, r.Templates, "roles/default.en.yml", "roles: {engineer: {summary: English, description: Default}}\n")
-	put(t, r.Templates, "roles/extra.fr.yml", "roles: {engineer: {summary: Ignored template extra}}\n")
-	put(t, r.Config, "roles/default.yml", "roles: {engineer: {summary: Unlocalized}}\n")
-	put(t, r.Config, "roles/extra.fr.yml", "roles: {engineer: {summary: '', description: Workspace}}\n")
-	engineer := func() any { return at(resolved(t, r, identity), "member", "roles", "engineer") }
-	if got := engineer(); at(got, "summary") != "English" || at(got, "description") != "Workspace" || at(got, "id") != "engineer" {
-		t.Errorf("%v", got)
-	}
-	put(t, r.Config, "roles/default.fr.yml", "roles: {engineer: {summary: French, description: Localized}}\n")
-	if got := at(engineer(), "summary"); got != "French" {
-		t.Errorf("%v", got)
-	}
-	for _, path := range []string{filepath.Join(r.Config, "roles", "default.fr.yml"), filepath.Join(r.Templates, "roles", "default.en.yml")} {
-		if err := os.Remove(path); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if got := at(engineer(), "summary"); got != "Unlocalized" {
-		t.Errorf("%v", got)
+	put(t, r.Config, "roles/default.fr.yml", "[")
+	if got := at(resolved(t, r, identity), "member", "roles"); got != nil {
+		t.Fatal(got)
 	}
 }
 

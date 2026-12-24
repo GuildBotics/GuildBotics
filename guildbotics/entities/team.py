@@ -119,24 +119,6 @@ class MessageChannel(BaseModel):
     )
 
 
-class Role(BaseModel):
-    """
-    A class representing a role within the team.
-
-    Attributes:
-        id (str): The unique identifier for the role.
-        summary (str): A brief summary of the role.
-        description (str): A brief description of the role.
-    """
-
-    id: str = Field(..., description="The unique identifier for the role.")
-    summary: str = Field(..., description="A brief summary of the role.")
-    description: str = Field(..., description="A brief description of the role.")
-
-    def __str__(self):
-        return f"{self.id}. {self.summary} {self.description}"
-
-
 class Person(BaseModel):
     """
     A class representing a person of the team.
@@ -146,12 +128,9 @@ class Person(BaseModel):
         name (str): The name of the person.
         is_active (bool): Indicates if the person is currently active on the platform.
         person_type (str): The type of person (e.g., human, agent).
-        roles (dict[str, Role]): A dictionary mapping role IDs to Role objects.
         account_info (dict[str, str]): A dictionary containing account information for the person.
-        profile (dict): A dictionary containing the profile information for the person.
         task_schedules (list[TaskSchedule]): A list of routine tasks for the person.
-        relationships (str): A dictionary describing relationships with other members.
-        speaking_style (str): A dictionary describing speaking style per member.
+        speaking_style (str): The member's speaking style.
         message_channels (list[MessageChannel]): A list of message channels the person uses.
     """
 
@@ -167,28 +146,14 @@ class Person(BaseModel):
         default="",
         description="The type of person (e.g., human, agent).",
     )
-    roles: dict[str, Role] = Field(
-        default_factory=dict,
-        description="A dictionary mapping role IDs to Role objects.",
-    )
     account_info: dict[str, Any] = Field(
         default_factory=dict,
         description="A dictionary containing account information for the person.",
     )
-    profile: dict = Field(
-        default_factory=dict,
-        description="A dictionary containing the profile information for the person.",
-    )
     task_schedules: list[CommandSchedule] = Field(
         default_factory=list, description="A list of routine tasks for the person."
     )
-    relationships: str = Field(
-        default="",
-        description="A dictionary describing relationships with other members.",
-    )
-    speaking_style: str = Field(
-        default="", description="A dictionary describing speaking style per member."
-    )
+    speaking_style: str = Field(default="", description="The member's speaking style.")
     message_channels: list[MessageChannel] = Field(
         default_factory=list, description="A list of message channels the person uses."
     )

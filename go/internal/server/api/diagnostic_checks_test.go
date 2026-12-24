@@ -245,7 +245,7 @@ func TestDiagnosticScenarioTargetsMembersAndRunsReadOnlyProbes(t *testing.T) {
 	inactive := agentSetup("carol")
 	inactive["is_active"] = false
 	f.add(t, inactive)
-	f.add(t, map[string]any{"person_id": "human", "person_name": "Human", "person_type": "human", "is_active": false, "roles": []string{"architect"}})
+	f.add(t, map[string]any{"person_id": "human", "person_name": "Human", "person_type": "human", "is_active": false})
 	for path, data := range map[string]string{
 		"intelligences/model_mapping.yml":                      "default: models/openai/default.yml\n",
 		"intelligences/brain_mapping.yml":                      "agent: {kind: ai_cli, cli_agent: default}\ndefault: {kind: model, model: default}\n",
@@ -288,8 +288,7 @@ func TestDiagnosticScenarioTargetsMembersAndRunsReadOnlyProbes(t *testing.T) {
 	}
 	if human := scenario("?person_id=human"); !reflect.DeepEqual(human["active_members"], []any{"human"}) ||
 		diagnosticRow(t, human["checks"], "code", "human_member_reference")["status"] != "ok" ||
-		diagnosticRow(t, human["checks"], "code", "human_member_roles")["status"] != "ok" ||
-		len(diagnosticRows(t, human["checks"])) != 3 || human["ok"] != true || len(calls) != 2 {
+		len(diagnosticRows(t, human["checks"])) != 2 || human["ok"] != true || len(calls) != 2 {
 		t.Fatal(human)
 	}
 	if carol := scenario("?person_id=carol"); !reflect.DeepEqual(carol["active_members"], []any{"carol"}) ||

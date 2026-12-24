@@ -241,7 +241,7 @@ func TestTimelineAndDiagnosticsAgreeAtEveryExecutionStage(t *testing.T) {
 			}
 			lifecycle := map[string]any{"trace_id": "t-chat", "person_id": "alice", "source": "event_listener", "command": "chat",
 				"status": c.state, "started_at": "2026-07-01T10:00:00+00:00", "ended_at": "", "attributes": attr, "summary": "", "has_evidence": false}
-			members := []any{map[string]any{"person_id": "alice", "name": "Alice", "person_type": "agent", "roles": []any{}}}
+			members := []any{map[string]any{"person_id": "alice", "name": "Alice", "person_type": "agent"}}
 			sessions := observability.Sessions(members, []any{lifecycle}, facts, func(string) bool { return false }, func(key string, _ [][2]string) string { return key }, memoryActivityLink)
 			if len(sessions) != 1 || jsonObject(sessions[0])["status"] != c.want {
 				t.Fatal(sessions)

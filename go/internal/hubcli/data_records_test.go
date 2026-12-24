@@ -125,6 +125,8 @@ func TestHubDataChecksSavedRecordKinds(t *testing.T) {
 		{"local/chat-cache/local/member/threads/channel/thread.json", "null", "record object"},
 		{"local/run/interactive_trace_state.json", "{}", "interactive sessions object"},
 		{"local/secrets.json", "{}", "missing store_id"},
+		{"config/team/members/mira/identity.yml", "relationships: peers", "hub-data upgrade"},
+		{"config/team/members/mira/member.yml", "profile: {roles: {}}", "hub-data upgrade"},
 		{"config/secrets.yml", "{}", "must contain only keys"},
 		{"local/secrets.enc.json", "{}", "missing field `version`"},
 		{"local/debug.env", "\xff", "invalid UTF-8"},

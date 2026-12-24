@@ -209,50 +209,6 @@ func (a *API) defaultPerson(w http.ResponseWriter, r *http.Request) {
 	a.revisionsReply(w, r, revisions, err)
 }
 
-func (a *API) roles(w http.ResponseWriter, r *http.Request) {
-	lang := "ja"
-	if r.URL.Query().Has("language") {
-		lang = r.URL.Query().Get("language")
-	}
-	if lang != "ja" && lang != "en" {
-		invalid(w, r, "language must match ^(en|ja)$")
-		return
-	}
-	data, err := os.ReadFile(filepath.Join(a.intelligenceTemplates(), "roles", "default."+lang+".yml"))
-	if err != nil {
-		a.setupError(w, r, err)
-		return
-	}
-	document, err := config.ParseMapping(string(data))
-	if err != nil {
-		a.setupError(w, r, err)
-		return
-	}
-	var rows = []map[string]any{}
-	if value, found := document.Get("roles"); found {
-		if roles, ok := value.(config.Mapping); ok {
-			for _, key := range roles.Keys {
-				role, ok := roles.Values[key].(config.Mapping)
-				if ok {
-					rows = append(rows, map[string]any{"role_id": key, "summary": setupText(role.Values["summary"]), "description": setupText(role.Values["description"])})
-				}
-			}
-		}
-	}
-	reply(w, 200, map[string]any{"roles": rows})
-}
-
-func setupText(value any) string {
-	if s, ok := value.(string); ok {
-		return s
-	}
-	if value == nil {
-		return ""
-	}
-	text, _ := base.CompactJSON(value)
-	return text
-}
-
 func (a *API) writeMember(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		setup.MemberForm
