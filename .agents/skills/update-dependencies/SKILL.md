@@ -139,11 +139,13 @@ Grok Build's installer (`https://x.ai/cli/install.sh`) reads the same
 
 Even when no pins changed, run this inside the member's isolated environment.
 Use fresh indexes for the simulation. Do not install packages in the running VM.
+By default, `apt` follows DNS SRV records to a CDN host outside the workspace's
+allowlist, so turn them off. The check then needs only `deb.debian.org` allowed.
 
 ```bash
 export LC_ALL=C
 dpkg --print-architecture
-apt-get update --error-on=any && apt-get -s upgrade
+apt-get -o Acquire::EnableSrvRecords=false update --error-on=any && apt-get -s upgrade
 ```
 
 Confirm the refresh included `bookworm-security`. Read the complete simulation
