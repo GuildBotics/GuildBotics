@@ -404,7 +404,7 @@ CLI_AGENTS: tuple[CliAgentInfo, ...] = (
         # ANTHROPIC_BASE_URL, while `/usage` and the refresh talk to the
         # account endpoints directly and so run where the login is.
         provision=CliAgentProvision(
-            package="@anthropic-ai/claude-code@2.1.357",
+            package="@anthropic-ai/claude-code@2.1.358",
             state_root=".claude",
             user_skills=".claude/skills",
             state_root_env="CLAUDE_CONFIG_DIR",
