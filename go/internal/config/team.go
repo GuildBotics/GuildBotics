@@ -14,6 +14,8 @@ import (
 
 	"golang.org/x/text/cases"
 	"golang.org/x/text/language"
+
+	"guildbotics/go/internal/base"
 )
 
 // The team a command runs in, as far as running one needs it: the project's
@@ -366,7 +368,7 @@ func yamlMappingFile(config, name string) (Mapping, error) {
 	if _, err := (View{config}).Path(name); err != nil {
 		return Mapping{}, WrapFile(path, err)
 	}
-	data, err := os.ReadFile(path)
+	data, err := base.ReadRegular(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		if broken := CheckAbsent(path); broken != nil {
 			err = broken

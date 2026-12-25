@@ -279,10 +279,8 @@ func (e cliEntry) tool(ctx context.Context, tools *toollogin.Service, root, name
 		return errors.New("Unknown provisioned tool.")
 	}
 	language := "en"
-	if raw, err := os.ReadFile(filepath.Join(root, workspaceProject)); err == nil {
-		project, _ := config.ParseYAML(string(raw))
-		fields, _ := project.(map[string]any)
-		if named, ok := fields["language"].(string); ok {
+	if project, err := config.ReadProject(filepath.Join(root, ".guildbotics", "config")); err == nil {
+		if named, ok := project["language"].(string); ok {
 			language = base.Language(named)
 		}
 	}

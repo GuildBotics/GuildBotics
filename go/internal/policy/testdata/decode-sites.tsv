@@ -161,7 +161,6 @@ diagnostic	go/internal/hubcli/data_records.go checkConfigRecord Unmarshal x1
 diagnostic	go/internal/hubcli/data_records.go checkObject Unmarshal x1
 diagnostic	go/internal/hubcli/data_records.go checkSharedSchema Unmarshal x1
 fallback	go/internal/hubcli/environment.go cliEntry.environmentStatus Unmarshal x1
-fallback	go/internal/hubcli/environment.go cliEntry.tool ParseYAML x1
 diagnostic	go/internal/hubcli/github_update.go manifestFor Unmarshal x1
 propagated	go/internal/hubcli/local_migration.go upgradeCheckout Unmarshal x1
 diagnostic	go/internal/hubcli/maintenance.go parseMigration DecodeJSON x2
