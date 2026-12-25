@@ -46,7 +46,9 @@ type Readiness struct {
 	*pullChecks `json:",inline"`
 	Feedback    Feedback     `json:"feedback"`
 	FailedLogs  *[]FailedLog `json:"failed_logs,omitzero"`
-	Target      WorkTarget   `json:"-"`
+	// CodeScanning is GitHub's verdict on the CodeQL results of the head.
+	CodeScanning *codeScanning `json:"code_scanning,omitzero"`
+	Target       WorkTarget    `json:"-"`
 }
 
 // RequiredChecks returns the completion signal from the same report as landing.
@@ -72,6 +74,20 @@ func (a *Agent) readiness(ctx context.Context, c *caller, path string, n uint64,
 		return nil, agentError(err, "pulls_checks")
 	}
 	result := &Readiness{pullChecks: report}
+	if p.State == "open" {
+		if result.CodeScanning, err = codeScanningOf(repo, p, report.Head); err != nil {
+			return nil, agentError(err, "pulls_checks")
+		}
+	}
+	if logs && result.CodeScanning != nil && result.CodeScanning.State == scanBlocking {
+		x, err := publication(p)
+		if err == nil {
+			err = a.app.readScanPaths(ctx, repo, *x.Number, result.CodeScanning)
+		}
+		if err != nil {
+			return nil, agentError(err, "pulls_checks")
+		}
+	}
 	if logs {
 		failed, err := a.failedLogs(ctx, c, repo, report.Checks, tail)
 		if err != nil {

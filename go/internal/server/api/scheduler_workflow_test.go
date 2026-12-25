@@ -322,9 +322,9 @@ func TestSchedulerFailureSpeechUsesTheBoundRunAndFallsBackToNotice(t *testing.T)
 	}
 }
 
-func pullPatrolFixture(t *testing.T, f *servertest.Fixture) *branviltest.World {
+func pullPatrolFixture(t *testing.T, f *servertest.Fixture, configure func(string)) *branviltest.World {
 	t.Helper()
-	w := branviltest.NewWorld(t, nil)
+	w := branviltest.NewWorld(t, configure)
 	ws := f.Workspace()
 	if err := w.Service.Store.Write(func(writer *store.Writer) error {
 		workspaces, err := store.PrefixAll[branvil.Workspace](&writer.Reader, store.Workspaces, nil)
@@ -355,7 +355,7 @@ func TestSchedulerDraftsPullPastItsReviewLimitWithoutStartingGuest(t *testing.T)
 		guests.Add(1)
 		return wire.CommandReplyJson{}, nil
 	})
-	w := pullPatrolFixture(t, f)
+	w := pullPatrolFixture(t, f, nil)
 	calls := workStopHook(t, w.Server)
 	ws := f.Workspace()
 	setRoutine(t, f, patrol, 3)
@@ -392,6 +392,93 @@ func TestSchedulerDraftsPullPastItsReviewLimitWithoutStartingGuest(t *testing.T)
 		time.Sleep(2 * time.Millisecond)
 	}
 	t.Fatal("review limit did not draft the pull")
+}
+
+func TestSchedulerAsksOwnerOnceAboutCodeQLAndResumesAfterDismissal(t *testing.T) {
+	t.Parallel()
+	const question = "Alert 7 looks like a false positive. Dismiss it?"
+	var runs atomic.Int32
+	finished := make(chan string, 4)
+	guest := envtest.Guest(func(ctx context.Context, e environment.Entry) (wire.CommandReplyJson, error) {
+		facts, err := envtest.Facts(e)
+		if err != nil {
+			return wire.CommandReplyJson{}, err
+		}
+		body, status := question, "asking"
+		if runs.Add(1) > 1 {
+			body, status = "Dismissal confirmed.", "done"
+		}
+		if err = hostMember(ctx, e, body, "pr", "comment", "--url", facts.WorkIdentity); err == nil {
+			err = hostMember(ctx, e, "Checked.", "task", "complete", "--status", status)
+		}
+		if err == nil {
+			finished <- facts.WorkIdentity
+		}
+		return wire.CommandReplyJson{}, err
+	})
+	// A second run for the same pull needs a later minute than the first.
+	var elapsed atomic.Int64
+	pkg := must(filepath.Abs("../../../../guildbotics"))
+	f, _ := runFixtureIn(t, servertest.New(t, servertest.Options{Guest: guest, Package: pkg,
+		Now:           func() time.Time { return time.Now().Add(time.Duration(elapsed.Load())) },
+		SchedulerTick: func(time.Duration) <-chan time.Time { return time.Tick(20 * time.Millisecond) }}), pkg)
+	gh := branviltest.NewGitHub(t)
+	w := pullPatrolFixture(t, f, gh.Configure)
+	gh.Seed(w)
+	gh.Account("fixture-token", "mira-bot")
+	w.Want(200, "PUT", "/members/"+member+"/accounts/github", w.Owner, map[string]string{"token": "fixture-token"})
+	w.Want(200, "PUT", w.RepoPath()+"/upstream", w.Owner, map[string]any{"provider": "github", "repository": branviltest.GitHubRepo})
+	calls := workStopHook(t, w.Server)
+	setRoutine(t, f, patrol, 3)
+	gh.Checks("mergeable_state", "blocked")
+	gh.Checks("branch_rules", []any{map[string]any{"type": "code_scanning", "parameters": map[string]any{"code_scanning_tools": []any{
+		map[string]string{"tool": "CodeQL", "alerts_threshold": "none", "security_alerts_threshold": "all"}}}}})
+	gh.Checks("check_runs", []any{map[string]any{"id": 70, "name": "CodeQL", "status": "completed", "conclusion": "success",
+		"app": map[string]string{"slug": "github-advanced-security"}}})
+	gh.Checks("pull_alerts", []any{map[string]any{"number": 7, "rule": map[string]string{"id": "go/x", "severity": "error", "security_severity_level": "high"}}})
+	w.PushChange("fix", "README.md", "changed")
+	author := w.Service.Agent(branviltest.WS, member, "Fixture Member", nil)
+	defer author.Close()
+	pull := must(author.CreatePull(t.Context(), branviltest.Repo, branvil.NewPull{Head: "fix", Title: "Scanned",
+		PublicText: &branvil.PublicPullText{Title: "Scanned", Body: "Public"}})).View
+	w.Want(200, "POST", w.PullPath(pull.Number)+"/publish", w.Owner, map[string]string{"expected_head": pull.HeadSHA, "expected_base": pull.BaseSHA})
+	f.RunService(t)
+	refresh := func() { w.Want(200, "POST", w.RepoPath()+"/upstream/refresh", w.Owner, nil) }
+	worked := func() {
+		t.Helper()
+		select {
+		case url := <-finished:
+			if url != pull.URL {
+				t.Fatalf("worked on %s", url)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatal("the author's patrol did not start")
+		}
+	}
+	refresh()
+	worked()
+	wantStopComment(t, calls, pull.URL, question)
+	elapsed.Store(int64(2 * time.Minute))
+	refresh()
+	w.Want(201, "POST", w.PullPath(pull.Number)+"/comments", w.Rowan, map[string]any{"body": "Notice", "meta": map[string]string{"kind": "notice"}})
+	cycles := serviceState(t, f)["cycle_count"].(float64)
+	waitForScheduler(t, f, "patrol again", func(status map[string]any) bool { return status["cycle_count"].(float64) > cycles+5 })
+	if runs.Load() != 1 {
+		t.Fatal("the same findings started another run")
+	}
+	elapsed.Store(int64(4 * time.Minute))
+	gh.Checks("pull_alerts", nil)
+	refresh()
+	worked()
+	stopScheduler(t, f, false)
+	select {
+	case text := <-calls:
+		t.Fatalf("the owner was asked again: %q", text)
+	default:
+	}
+	if runs.Load() != 2 {
+		t.Fatalf("%d runs", runs.Load())
+	}
 }
 
 func waitForScheduler(t *testing.T, f *servertest.Fixture, what string, ready func(map[string]any) bool) {
@@ -707,7 +794,7 @@ func TestPatrolStartsReviewAndFeedbackWhileTicketsAreAtLimit(t *testing.T) {
 		return wire.CommandReplyJson{}, hostMember(ctx, entry, "Done.", "task", "complete", "--status", "done")
 	})
 	t.Cleanup(unblock)
-	w := pullPatrolFixture(t, f)
+	w := pullPatrolFixture(t, f, nil)
 	path := w.RepoPath() + "/tickets"
 	feedbackTicket = w.Want(201, "POST", path, w.Owner,
 		map[string]any{"title": "Feedback work", "assignee": member, "lane": "in_progress"}).S("url")
@@ -785,7 +872,7 @@ func TestFailedRepairDoesNotCountTowardSchedulerErrorLimit(t *testing.T) {
 		}
 		return wire.CommandReplyJson{}, hostMember(ctx, entry, "Done.", "task", "complete", "--status", "done")
 	})
-	w := pullPatrolFixture(t, f)
+	w := pullPatrolFixture(t, f, nil)
 	path := w.RepoPath() + "/tickets"
 	repair = readyFixtureTicket(t, w.Server, path, "Repair main")
 	head := w.Git("rev-parse", "main")

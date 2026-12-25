@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/branvil/store"
 )
 
@@ -169,17 +170,27 @@ func (a *App) sweepPullLanding(ctx context.Context, id string, number uint64, no
 			code = "conflict"
 			body = fmt.Sprintf("The head conflicts with the base.\n\nBase: %s (%s)\nHead: %s\n\n%s\n\nMerge %s into the head, resolve the conflicts, and push.",
 				p.Base, view.Base, view.Head, strings.Join(view.Conflicts, "\n"), p.Base)
-		} else if !slices.Contains(view.Told, "host_failed") {
-			for _, reason := range view.Blockers {
-				if reason.Code == "host_failed" {
-					code = reason.Code
-					body = fmt.Sprintf("Checks on GitHub failed.\n\nHead: `%s`\n\n%s\n\nPush a head that fixes them. If a failure was intermittent, the owner can re-run it on the host.", view.Head, strings.Join(reason.Jobs, "\n"))
-					break
-				}
-			}
+		} else if len(view.failedJobs) > 0 && !slices.Contains(view.Told, "host_failed") {
+			code = "host_failed"
+			body = fmt.Sprintf("Checks on GitHub failed.\n\nHead: `%s`\n\n%s\n\nPush a head that fixes them. If a failure was intermittent, the owner can re-run it on the host.", view.Head, strings.Join(view.failedJobs, "\n"))
 		}
 		if code != "" {
 			view.Told = append(view.Told, code)
+		} else {
+			scan, err := codeScanningOf(repo, p, view.Head)
+			if err != nil {
+				return err
+			}
+			if scan != nil {
+				if told, ok := scan.told(); ok && told != view.CodeScanningTold {
+					lang, err := a.Layout.ownerLanguage()
+					if err != nil {
+						return err
+					}
+					code, body = "code_scanning", scan.notice(base.Language(lang.Language))
+					view.CodeScanningTold = told
+				}
+			}
 		}
 		// The record keeps what the CI queue reads of the pair (the jobs
 		// the base requires of this head) as well as what was said.

@@ -22,6 +22,9 @@ type landingState struct {
 	Told         []string `json:"told"`
 	NotifiedAt   *string  `json:"notified_at"`
 	Error        *string  `json:"error"`
+	// CodeScanningTold is the CodeQL verdict the author was last told, which
+	// outlives the head: the next head's verdict is told against it.
+	CodeScanningTold string `json:"code_scanning_told,omitempty"`
 }
 
 type landingRecord struct {
@@ -37,8 +40,10 @@ type landingView struct {
 	HostURL       *string         `json:"host_url"`
 	NextDetail    *string         `json:"next_detail"`
 	errorUpstream *string
-	tree          string
-	checks        HeadChecks
+	// failedJobs are the host's failed jobs the author is told of.
+	failedJobs []string
+	tree       string
+	checks     HeadChecks
 	// requiredChecks are the required checks that decided checks.
 	requiredChecks []CICheck
 	report         CIChecks
@@ -81,6 +86,7 @@ func (a *App) evaluateLanding(ctx context.Context, repo *Repo, p *Pull, tips map
 	if err != nil {
 		return nil, err
 	}
+	v.CodeScanningTold = saved.CodeScanningTold
 	if found && saved.Head == head {
 		v.Told, v.NotifiedAt = saved.Told, saved.NotifiedAt
 		if saved.Base == baseSHA && (saved.ErrorUpstream == nil ||

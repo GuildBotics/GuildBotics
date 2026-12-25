@@ -33,6 +33,7 @@ type githubCheckRun struct {
 	CompletedAt *string `json:"completed_at"`
 	Output      struct{ Title *string }
 	Suite       struct{ ID uint64 } `json:"check_suite"`
+	App         struct{ Slug string }
 }
 
 func (r githubCheckRun) check() HostCheck {
@@ -55,15 +56,24 @@ type githubSuite struct {
 	Count  uint64 `json:"latest_check_runs_count"`
 }
 
+// githubPages reads every page of the list under key, or of the list that is
+// the whole answer when key is empty.
 func githubPages[T any](ctx context.Context, g *githubHost, who upstreamUser, path, key string) ([]T, error) {
 	var all []T
 	for page := 1; ; page++ {
-		var body map[string]json.RawMessage
-		if err := g.get(ctx, who, fmt.Sprintf("%sper_page=100&page=%d", path, page), &body); err != nil {
+		var list json.RawMessage
+		if err := g.get(ctx, who, fmt.Sprintf("%sper_page=100&page=%d", path, page), &list); err != nil {
 			return nil, err
 		}
+		if key != "" {
+			var body map[string]json.RawMessage
+			if err := githubDecode(list, &body); err != nil {
+				return nil, err
+			}
+			list = body[key]
+		}
 		var items []T
-		if err := githubDecode(body[key], &items); err != nil {
+		if err := githubDecode(list, &items); err != nil {
 			return nil, err
 		}
 		all = append(all, items...)
@@ -73,9 +83,11 @@ func githubPages[T any](ctx context.Context, g *githubHost, who upstreamUser, pa
 	}
 }
 
-func (a *App) readGitHubChecks(ctx context.Context, who upstreamUser, x *publishedPull) {
+// readGitHubChecks records the checks of the pushed head and returns the one
+// that reports its CodeQL results, if GitHub shows it.
+func (a *App) readGitHubChecks(ctx context.Context, who upstreamUser, x *publishedPull) (scan *githubCheckRun) {
 	if x.Pushed == nil {
-		return
+		return nil
 	}
 	g := a.upstream.github
 	head := *x.Pushed
@@ -92,17 +104,17 @@ func (a *App) readGitHubChecks(ctx context.Context, who upstreamUser, x *publish
 	workflows, err := githubPages[githubWorkflow](ctx, g, who, repoPath+"/actions/runs?head_sha="+githubEscape(head, false)+"&", "workflow_runs")
 	if err != nil {
 		failure(err)
-		return
+		return nil
 	}
 	suites, err := githubPages[githubSuite](ctx, g, who, at+"/check-suites?", "check_suites")
 	if err != nil {
 		failure(err)
-		return
+		return nil
 	}
 	runs, err := githubPages[githubCheckRun](ctx, g, who, at+"/check-runs?", "check_runs")
 	if err != nil {
 		failure(err)
-		return
+		return nil
 	}
 	history, err := githubPages[githubCheckRun](ctx, g, who, at+"/check-runs?filter=all&", "check_runs")
 	if err != nil {
@@ -115,6 +127,9 @@ func (a *App) readGitHubChecks(ctx context.Context, who upstreamUser, x *publish
 			continue
 		}
 		checks = append(checks, run.check())
+		if run.App.Slug == codeScanningApp && run.Name == codeQL {
+			scan = &run
+		}
 		present[run.Suite.ID] = true
 	}
 	settled := true
@@ -161,6 +176,7 @@ func (a *App) readGitHubChecks(ctx context.Context, who upstreamUser, x *publish
 			}
 		}
 	}
+	return scan
 }
 
 func (p *publishedPull) rememberCheck(head string, check HostCheck) {

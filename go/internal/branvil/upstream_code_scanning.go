@@ -1,0 +1,466 @@
+package branvil
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"net/url"
+	"slices"
+	"strconv"
+	"strings"
+
+	"guildbotics/go/internal/base"
+)
+
+const (
+	codeQL = "CodeQL"
+	// codeScanningApp owns the check that reports the results of an analysis,
+	// as opposed to the workflow jobs that run the analysis.
+	codeScanningApp = "github-advanced-security"
+
+	scanBlocking    = "blocking"
+	scanNotBlocking = "not_blocking"
+	scanPending     = "pending"
+	scanUnknown     = "unknown"
+
+	maxScanAlerts    = 20
+	maxScanPaths     = 3
+	maxScanPathSteps = 30
+)
+
+const codeScanningAccess = "Check that the reader's account can read the repository's code scanning alerts: a GitHub App or a fine-grained token needs Repository permissions → Code scanning alerts: Read-only (an App's added permission must be approved on the installation), a classic token the security_events (or repo) scope."
+
+// codeScanning is GitHub's verdict on the CodeQL results of one published
+// head. Only blocking carries alerts; unknown is a verdict GuildBotics could
+// not read, never the absence of findings.
+type codeScanning struct {
+	Head  string  `json:"head_sha"`
+	State string  `json:"state"`
+	Error *string `json:"error"`
+	// CheckID is the host check that reports the results, if there is one.
+	CheckID string `json:"check_id,omitzero"`
+	// Numbers are every blocking alert; Alerts describes the first of them.
+	Numbers []uint64            `json:"alert_numbers"`
+	Alerts  []codeScanningAlert `json:"alerts"`
+}
+
+type codeScanningAlert struct {
+	Number           uint64  `json:"number"`
+	URL              string  `json:"url"`
+	Rule             string  `json:"rule_id"`
+	Description      string  `json:"description"`
+	Severity         string  `json:"severity"`
+	SecuritySeverity *string `json:"security_severity"`
+	Path             string  `json:"path"`
+	StartLine        uint64  `json:"start_line"`
+	EndLine          uint64  `json:"end_line"`
+	Message          string  `json:"message"`
+	Ref              string  `json:"ref"`
+	Commit           string  `json:"commit_sha"`
+	Category         string  `json:"category"`
+	// BlockedBy is what makes the alert block: ruleset, required_check.
+	BlockedBy []string `json:"blocked_by"`
+	// Paths are the steps from a source to the alert, read on request. An
+	// alert without a data flow has none; PathsError tells an unread path.
+	Paths      *[]codeScanningPath `json:"paths,omitzero"`
+	PathsError *string             `json:"paths_error,omitzero"`
+}
+
+type codeScanningPath struct {
+	Steps     []codeScanningStep `json:"steps"`
+	Truncated bool               `json:"truncated"`
+}
+
+type codeScanningStep struct {
+	Path    string `json:"path"`
+	Line    uint64 `json:"line"`
+	Message string `json:"message"`
+}
+
+func (a codeScanningAlert) place() string { return fmt.Sprintf("%s:%d", a.Path, a.StartLine) }
+
+func (a codeScanningAlert) level() string {
+	if a.SecuritySeverity != nil {
+		return *a.SecuritySeverity
+	}
+	return a.Severity
+}
+
+type githubScanAlert struct {
+	Number uint64
+	URL    string `json:"html_url"`
+	Rule   struct {
+		ID, Description, Severity string
+		SecuritySeverity          *string `json:"security_severity_level"`
+	}
+	Instance struct {
+		Ref, Category string
+		Commit        string `json:"commit_sha"`
+		Message       struct{ Text string }
+		Location      struct {
+			Path      string
+			StartLine uint64 `json:"start_line"`
+			EndLine   uint64 `json:"end_line"`
+		}
+	} `json:"most_recent_instance"`
+}
+
+type githubScanThreshold struct {
+	Tool     string
+	Alerts   string `json:"alerts_threshold"`
+	Security string `json:"security_alerts_threshold"`
+}
+
+type githubBranchRule struct {
+	Type       string
+	Parameters struct {
+		Tools  []githubScanThreshold      `json:"code_scanning_tools"`
+		Checks []struct{ Context string } `json:"required_status_checks"`
+	}
+}
+
+// stops is whether the threshold blocks the alert. A level GuildBotics does
+// not know is an error: it must not pass for a finding below the threshold.
+func (t githubScanThreshold) stops(alert *githubScanAlert) (bool, error) {
+	threshold, level := t.Alerts, alert.Rule.Severity
+	thresholds := map[string]int{"none": 4, "errors": 3, "errors_and_warnings": 2, "all": 0}
+	levels := map[string]int{"error": 3, "warning": 2, "note": 1, "none": 0, "": 0}
+	if alert.Rule.SecuritySeverity != nil {
+		threshold, level = t.Security, *alert.Rule.SecuritySeverity
+		thresholds = map[string]int{"none": 5, "critical": 4, "high_or_higher": 3, "medium_or_higher": 2, "all": 0}
+		levels = map[string]int{"critical": 4, "high": 3, "medium": 2, "low": 1}
+	}
+	least, known := thresholds[threshold]
+	rank, ranked := levels[level]
+	if !known || !ranked {
+		return false, &githubError{0, "GitHub sent a code scanning threshold or severity GuildBotics cannot read."}
+	}
+	return rank >= least, nil
+}
+
+// readCodeScanning judges whether CodeQL results stop the merge of the pushed
+// head. check is the head's results check, nil when GitHub shows none.
+func (a *App) readCodeScanning(ctx context.Context, who upstreamUser, repo *Repo, x *publishedPull, host *githubPull, check *githubCheckRun) {
+	previous := x.CodeScanning
+	x.CodeScanning = nil
+	if x.State != "open" || x.Pushed == nil || host.Head.SHA != *x.Pushed || !x.matches(repo.Upstream) {
+		return
+	}
+	scan := &codeScanning{Head: *x.Pushed, State: scanPending, Numbers: []uint64{}, Alerts: []codeScanningAlert{}}
+	if check != nil {
+		scan.CheckID = strconv.FormatUint(check.ID, 10)
+	}
+	x.CodeScanning = scan
+	keep := func() {
+		if previous != nil && previous.Head == scan.Head {
+			x.CodeScanning = previous
+		}
+	}
+	switch host.MergeableState {
+	case "clean", "unstable", "has_hooks":
+		scan.State = scanNotBlocking
+		return
+	case "blocked":
+	default:
+		// GitHub is still computing, or names another obstacle first.
+		keep()
+		return
+	}
+	err := a.judgeCodeScanning(ctx, who, repo, x, scan, check)
+	if err == nil {
+		return
+	}
+	why := err.Error()
+	if e, ok := err.(*githubError); ok && slices.Contains([]int{401, 403, 404}, e.status) {
+		why += " " + codeScanningAccess
+	} else if ok && (e.status == 429 || e.status >= 500) {
+		// An outage says nothing about the findings; the next poll reads again.
+		scan.State, scan.Error = scanPending, &why
+		keep()
+		if x.Error == nil {
+			x.Error = &why
+		}
+		return
+	}
+	scan.State, scan.Error = scanUnknown, &why
+	scan.Numbers, scan.Alerts = []uint64{}, []codeScanningAlert{}
+	if x.Error == nil {
+		x.Error = &why
+	}
+}
+
+func (a *App) judgeCodeScanning(ctx context.Context, who upstreamUser, repo *Repo, x *publishedPull, scan *codeScanning, check *githubCheckRun) error {
+	g := a.upstream.github
+	root := "/repos/" + x.Repository
+	branch := githubEscape(repo.DefaultBranch, false)
+	rules, err := githubPages[githubBranchRule](ctx, g, who, root+"/rules/branches/"+branch+"?", "")
+	if err != nil {
+		return err
+	}
+	var protected struct {
+		Protection struct {
+			Required struct{ Contexts []string } `json:"required_status_checks"`
+		}
+	}
+	if err = g.get(ctx, who, root+"/branches/"+branch, &protected); err != nil {
+		return err
+	}
+	var thresholds []githubScanThreshold
+	required := slices.Contains(protected.Protection.Required.Contexts, codeQL)
+	for _, rule := range rules {
+		switch rule.Type {
+		case "code_scanning":
+			for _, tool := range rule.Parameters.Tools {
+				if tool.Tool == codeQL {
+					thresholds = append(thresholds, tool)
+				}
+			}
+		case "required_status_checks":
+			required = required || slices.ContainsFunc(rule.Parameters.Checks, func(c struct{ Context string }) bool { return c.Context == codeQL })
+		}
+	}
+	if len(thresholds) == 0 && !required {
+		scan.State = scanNotBlocking
+		return nil
+	}
+	if check == nil || check.Status != "completed" || !x.ChecksSettled {
+		return nil
+	}
+	failed := !check.check().succeeded()
+	if failed && deref(check.Conclusion) != "failure" {
+		return &githubError{0, fmt.Sprintf("The %s check ended as %s without a verdict.", codeQL, deref(check.Conclusion))}
+	}
+	alerts, err := g.scanAlerts(ctx, who, x.Repository, fmt.Sprintf("pr=%d", *x.Number))
+	if err != nil {
+		return err
+	}
+	// A finding the base already has is not the pull request's.
+	existing, err := g.scanAlerts(ctx, who, x.Repository, "ref="+githubEscape("refs/heads/"+repo.DefaultBranch, false))
+	if err != nil {
+		return err
+	}
+	known := map[uint64]bool{}
+	for _, alert := range existing {
+		known[alert.Number] = true
+	}
+	introduced := 0
+	for _, alert := range alerts {
+		if alert.Number == 0 {
+			return &githubError{0, "GitHub sent a code scanning alert GuildBotics cannot read."}
+		}
+		if known[alert.Number] {
+			continue
+		}
+		introduced++
+		var by []string
+		for _, threshold := range thresholds {
+			stops, err := threshold.stops(&alert)
+			if err != nil {
+				return err
+			}
+			if stops {
+				by = []string{"ruleset"}
+			}
+		}
+		if required && failed {
+			by = append(by, "required_check")
+		}
+		if by == nil {
+			continue
+		}
+		scan.Numbers = append(scan.Numbers, alert.Number)
+		if len(scan.Alerts) < maxScanAlerts {
+			scan.Alerts = append(scan.Alerts, alert.view(by, who.token))
+		}
+	}
+	if failed && introduced == 0 {
+		return &githubError{0, fmt.Sprintf("The %s check failed, but GitHub lists no alert this pull request introduces.", codeQL)}
+	}
+	slices.Sort(scan.Numbers)
+	scan.State = scanNotBlocking
+	if len(scan.Numbers) > 0 {
+		scan.State = scanBlocking
+	}
+	return nil
+}
+
+func (g *githubHost) scanAlerts(ctx context.Context, who upstreamUser, repository, scope string) ([]githubScanAlert, error) {
+	return githubPages[githubScanAlert](ctx, g, who,
+		"/repos/"+repository+"/code-scanning/alerts?tool_name="+codeQL+"&state=open&sort=created&direction=asc&"+scope+"&", "")
+}
+
+func (alert *githubScanAlert) view(by []string, token string) codeScanningAlert {
+	at := alert.Instance
+	return codeScanningAlert{Number: alert.Number, URL: alert.URL, Rule: alert.Rule.ID, Description: redactUpstream(alert.Rule.Description, token),
+		Severity: alert.Rule.Severity, SecuritySeverity: alert.Rule.SecuritySeverity, Path: at.Location.Path, StartLine: at.Location.StartLine,
+		EndLine: at.Location.EndLine, Message: redactUpstream(at.Message.Text, token), Ref: at.Ref, Commit: at.Commit, Category: at.Category, BlockedBy: by}
+}
+
+// codeScanningOf is the verdict on head, nil when GitHub gave none for it.
+func codeScanningOf(repo *Repo, p *Pull, head string) (*codeScanning, error) {
+	x, err := publication(p)
+	if err != nil || x == nil || !x.matches(repo.Upstream) || x.CodeScanning == nil || x.CodeScanning.Head != head {
+		return nil, err
+	}
+	return x.CodeScanning, nil
+}
+
+// told identifies what the author is told of a verdict: the blocking alerts
+// of a head, or "" when none block. ok is false while there is no verdict.
+func (s *codeScanning) told() (key string, ok bool) {
+	switch s.State {
+	case scanNotBlocking:
+		return "", true
+	case scanBlocking:
+		return s.Head + ":" + strings.Trim(fmt.Sprint(s.Numbers), "[]"), true
+	}
+	return "", false
+}
+
+func (s *codeScanning) notice(language string) string {
+	if s.State == scanNotBlocking {
+		return base.T(language, "integrations.branvil.api.code_scanning_cleared", "head", s.Head)
+	}
+	var rows []string
+	for _, alert := range s.Alerts {
+		rows = append(rows, fmt.Sprintf("- [#%d](%s) `%s` (%s) `%s`", alert.Number, alert.URL, alert.Rule, alert.level(), alert.place()))
+	}
+	return base.T(language, "integrations.branvil.api.code_scanning_blocking", "head", s.Head,
+		"count", strconv.Itoa(len(s.Numbers)), "alerts", strings.Join(rows, "\n"))
+}
+
+type githubAnalysis struct {
+	ID       uint64
+	Category string
+	Commit   string `json:"commit_sha"`
+}
+
+type githubSARIF struct {
+	Runs []struct {
+		Results []struct {
+			Properties struct {
+				Alert uint64 `json:"github/alertNumber"`
+			}
+			CodeFlows []struct {
+				ThreadFlows []struct {
+					Locations []struct {
+						Location struct {
+							Physical struct {
+								Artifact struct{ URI string }       `json:"artifactLocation"`
+								Region   struct{ StartLine uint64 } `json:"region"`
+							} `json:"physicalLocation"`
+							Message struct{ Text string }
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
+// readScanPaths completes the alerts of scan with their data flows. An alert
+// whose flow could not be read says why.
+func (a *App) readScanPaths(ctx context.Context, repo *Repo, number uint64, scan *codeScanning) error {
+	who, err := a.upstreamUser(ctx, repo.Upstream.Reader.Member)
+	reports := map[uint64]*githubSARIF{}
+	budget := MaxAgentPageBytes / 4
+	for i := range scan.Alerts {
+		alert := &scan.Alerts[i]
+		var paths []codeScanningPath
+		failure := err
+		if failure == nil {
+			paths, failure = a.upstream.github.scanPaths(ctx, who, repo.Upstream.Repository, number, alert, reports)
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if failure == nil {
+			size, err := agentJSONSize(paths)
+			if err != nil {
+				return err
+			}
+			if budget -= size; budget < 0 {
+				failure = &githubError{0, "The path is too long to include."}
+			}
+		}
+		if failure != nil {
+			alert.PathsError = ptr(upstreamErrorMessage(failure))
+			continue
+		}
+		alert.Paths = &paths
+	}
+	return nil
+}
+
+func (g *githubHost) scanPaths(ctx context.Context, who upstreamUser, repository string, number uint64, alert *codeScanningAlert, reports map[uint64]*githubSARIF) ([]codeScanningPath, error) {
+	unread := &githubError{0, "GitHub has no analysis of this pull request that reports the alert."}
+	if !strings.HasPrefix(alert.Ref, fmt.Sprintf("refs/pull/%d/", number)) {
+		return nil, unread
+	}
+	root := "/repos/" + repository + "/code-scanning/analyses"
+	analyses, err := githubPages[githubAnalysis](ctx, g, who, root+"?tool_name="+codeQL+"&ref="+githubEscape(alert.Ref, false)+"&", "")
+	if err != nil {
+		return nil, err
+	}
+	for _, analysis := range analyses {
+		if analysis.Commit != alert.Commit || analysis.Category != alert.Category {
+			continue
+		}
+		report := reports[analysis.ID]
+		if report == nil {
+			report = new(githubSARIF)
+			if err := g.sarif(ctx, who, fmt.Sprintf("%s/%d", root, analysis.ID), report); err != nil {
+				return nil, err
+			}
+			reports[analysis.ID] = report
+		}
+		for _, run := range report.Runs {
+			for _, result := range run.Results {
+				if result.Properties.Alert != alert.Number {
+					continue
+				}
+				paths := []codeScanningPath{}
+				for _, flow := range result.CodeFlows {
+					for _, thread := range flow.ThreadFlows {
+						if len(paths) == maxScanPaths {
+							return paths, nil
+						}
+						path := codeScanningPath{Steps: []codeScanningStep{}}
+						// The ends of a flow, its source and sink, matter most.
+						for i, at := range thread.Locations {
+							if n := len(thread.Locations); n > maxScanPathSteps && i >= maxScanPathSteps/2 && i < n-maxScanPathSteps/2 {
+								path.Truncated = true
+								continue
+							}
+							file := at.Location.Physical.Artifact.URI
+							if decoded, err := url.PathUnescape(file); err == nil {
+								file = decoded
+							}
+							path.Steps = append(path.Steps, codeScanningStep{Path: file,
+								Line: at.Location.Physical.Region.StartLine, Message: redactUpstream(at.Location.Message.Text, who.token)})
+						}
+						paths = append(paths, path)
+					}
+				}
+				return paths, nil
+			}
+		}
+	}
+	return nil, unread
+}
+
+func (g *githubHost) sarif(ctx context.Context, who upstreamUser, path string, out any) error {
+	resp, err := g.requestAs(ctx, http.MethodGet, who, path, "", "application/sarif+json", nil)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode/100 != 2 {
+		return githubFailure(resp, who.token)
+	}
+	body, err := githubBody(resp)
+	if err != nil {
+		return err
+	}
+	return githubDecode(body, out)
+}
