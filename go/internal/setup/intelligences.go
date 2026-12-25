@@ -498,6 +498,10 @@ func (c IntelligenceConfig) save(view config.View, writer *base.Writer, prefix s
 				}
 				continue
 			}
+			// The files a save keeps are told by their plain names.
+			if !fs.ValidPath(def.Path) {
+				return invalidSetting("Invalid definition path.")
+			}
 			name := prefix + "/" + def.Path
 			if _, err := view.Path(name); err != nil {
 				return err

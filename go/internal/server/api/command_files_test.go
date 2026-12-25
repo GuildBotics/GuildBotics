@@ -220,7 +220,8 @@ func TestWritesToAFileThatIsNotTheEffectiveSharedCommandAre404(t *testing.T) {
 	c.write(filepath.Join(c.commands(), "greet.md"), "md\n")
 	yaml := filepath.Join(c.commands(), "greet.yaml")
 	c.write(yaml, "commands: []\n")
-	relatives := []string{"greet.yaml", "missing.md", "../outside.md"}
+	c.write(filepath.Join(c.commands(), "reports", "daily.md"), "md\n")
+	relatives := []string{"greet.yaml", "missing.md", "../outside.md", "reports//daily.md"}
 	if runtime.GOOS != "windows" {
 		c.write(filepath.Join(c.Root, "outside.md"), "outside\n")
 		if err := os.Symlink(filepath.Join(c.Root, "outside.md"), filepath.Join(c.commands(), "escape.md")); err != nil {
@@ -254,7 +255,7 @@ func TestWritesToAFileThatIsNotTheEffectiveSharedCommandAre404(t *testing.T) {
 		t.Errorf("changed %q", text)
 	}
 	if listed := c.get("/commands/files"); !sameJSON(t, []any{listed["files"].([]any)[0].(map[string]any)["relative_path"]}, `["greet.md"]`) ||
-		len(listed["files"].([]any)) != 1 {
+		len(listed["files"].([]any)) != 2 {
 		t.Errorf("listed %v", listed)
 	}
 }
@@ -290,12 +291,13 @@ func TestWritesNeverReplaceOrRemoveAFileOutsideThroughADirectoryLink(t *testing.
 		method, path string
 		body         any
 	}{
+		{"GET", "/commands/files/" + id, nil},
 		{"PUT", "/commands/files/" + id, map[string]any{"content": "new\n", "expected_revision": revision}},
 		{"POST", "/commands/author/apply", map[string]any{"changes": []any{proposed}}},
 		{"DELETE", "/commands/files/" + id + "?expected_revision=" + revision, nil},
 	} {
 		status, answer := c.call(request.method, request.path, request.body)
-		if target, err := os.Readlink(kept); status == http.StatusOK || err != nil || target != greet ||
+		if target, err := os.Readlink(kept); status != http.StatusNotFound || err != nil || target != greet ||
 			len(namesIn(t, outside)) != 1 || string(must(os.ReadFile(greet))) != "old\n" {
 			t.Fatalf("%s %s: %d %v, the outside file is %q, %v", request.method, request.path, status, answer, target, err)
 		}
@@ -305,6 +307,50 @@ func TestWritesNeverReplaceOrRemoveAFileOutsideThroughADirectoryLink(t *testing.
 		map[string]any{"content": "new\n", "expected_revision": revision})
 	if status != http.StatusOK || string(must(os.ReadFile(greet))) != "new\n" {
 		t.Errorf("through the inside link: %d %v", status, answer)
+	}
+}
+
+// The shared commands are the configuration's: a link that puts them elsewhere,
+// even at the workspace's other records, makes nothing there theirs.
+func TestACommandsDirectoryLinkedOutsideTheConfigurationHoldsNoSharedFile(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("the links are Unix ones")
+	}
+	for _, elsewhere := range []string{"outside", "workspace/.guildbotics/state/notes"} {
+		c := newCommandsFixture(t, "en", nil)
+		place := filepath.Join(c.Root, elsewhere)
+		if strings.HasPrefix(elsewhere, "workspace/") {
+			place = filepath.Join(c.Workspace(), strings.TrimPrefix(elsewhere, "workspace/"))
+		}
+		kept := filepath.Join(place, "kept.md")
+		c.write(kept, "old\n")
+		if err := os.RemoveAll(c.commands()); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(place, c.commands()); err != nil {
+			t.Fatal(err)
+		}
+		if listed := c.get("/commands/files")["files"].([]any); len(listed) != 0 {
+			t.Errorf("%s: listed %v", elsewhere, listed)
+		}
+		revision, id := revisionOf(t, kept), fileID("kept.md")
+		for _, request := range []struct {
+			method, path string
+			body         any
+		}{
+			{"GET", "/commands/files/" + id, nil},
+			{"PUT", "/commands/files/" + id, map[string]any{"content": "new\n", "expected_revision": revision}},
+			{"DELETE", "/commands/files/" + id + "?expected_revision=" + revision, nil},
+			{"POST", "/commands/files", map[string]any{"command": "added", "format": "markdown"}},
+		} {
+			if status, answer := c.call(request.method, request.path, request.body); status != http.StatusNotFound {
+				t.Errorf("%s: %s %s: %d %v", elsewhere, request.method, request.path, status, answer)
+			}
+		}
+		if data, err := os.ReadFile(kept); err != nil || string(data) != "old\n" || len(namesIn(t, place)) != 1 {
+			t.Errorf("%s: %q, %v, among %v", elsewhere, data, err, namesIn(t, place))
+		}
 	}
 }
 

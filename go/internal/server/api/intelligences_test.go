@@ -112,6 +112,24 @@ func TestIntelligenceHTTPRefusesStaleContentAndMembership(t *testing.T) {
 	}
 }
 
+// Two spellings of one definition must not make a save remove the file it wrote.
+func TestIntelligenceSaveRefusesADefinitionPathThatIsNotPlain(t *testing.T) {
+	t.Parallel()
+	f := intelligenceFixture(t, false)
+	const own = "team/members/alice/intelligences/models/openai/custom.yml"
+	const before = "model_class: agno.models.openai.OpenAIChat\nparameters: {id: own}\n"
+	writeIntelligenceFixture(t, f, own, before)
+	writeIntelligenceFixture(t, f, "intelligences/models/openai/custom.yml", "parameters: {id: team}\n")
+	answer := saveIntelligence(t, f, map[string]any{"person_id": "alice", "models": []any{map[string]any{
+		"path": "models//openai/custom.yml", "provider": "openai",
+		"model_class": "agno.models.openai.OpenAIChat", "parameters": map[string]any{"id": "changed"},
+	}}}, 422)
+	data, err := os.ReadFile(filepath.Join(f.Workspace(), ".guildbotics", "config", filepath.FromSlash(own)))
+	if answer["code"] != "validation_error" || err != nil || string(data) != before {
+		t.Fatalf("%v; the member's definition: %q, %v", answer, data, err)
+	}
+}
+
 func TestDecisionCredentialStaysInWorkspaceAndNeverEchoes(t *testing.T) {
 	t.Parallel()
 	f := intelligenceFixture(t, false)

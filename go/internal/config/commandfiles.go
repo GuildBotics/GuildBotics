@@ -91,6 +91,15 @@ func pathWithin(path, root string) bool {
 
 func (r CommandRoots) shared() string { return under(r.Config, "commands") }
 
+// holds is whether path, spelled plainly, is a file the screens may read and
+// change: the shared commands are in the configuration, and hold both the
+// name, which a change replaces or removes, and what it leads to.
+func (r CommandRoots) holds(path string) bool {
+	root := r.shared()
+	return path == filepath.Clean(path) && withinRoot(root, r.Config) &&
+		withinRoot(filepath.Dir(path), root) && withinRoot(path, root)
+}
+
 // SharedFiles are the effective shared command files in language.
 func (r CommandRoots) SharedFiles(language string) (map[string]any, error) {
 	root := r.shared()
@@ -101,7 +110,7 @@ func (r CommandRoots) SharedFiles(language string) (map[string]any, error) {
 	files := []any{}
 	for _, name := range sortedKeys(names) {
 		path, err := r.Resolve(name, language, "")
-		if err != nil || !withinRoot(path, root) {
+		if err != nil || !r.holds(path) {
 			continue
 		}
 		summary, err := r.fileSummary(path, name, language)
@@ -127,9 +136,8 @@ func (r CommandRoots) SelectedFile(id, language string) (string, bool) {
 	if filepath.IsAbs(relative) || strings.HasPrefix(relative, "/") || !isCommandFile(relative) {
 		return "", false
 	}
-	root := r.shared()
-	path := under(root, relative)
-	if !isFile(path) || !withinRoot(path, root) {
+	path := under(r.shared(), relative)
+	if !isFile(path) || !r.holds(path) {
 		return "", false
 	}
 	name, ok := logicalName(relative, language)
