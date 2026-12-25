@@ -327,6 +327,43 @@ func TestConfigInitValidatesLocationAndServicesAndCopiesTemplates(t *testing.T) 
 	}
 }
 
+// The samples go only where there are no commands, those a link leads to
+// included.
+func TestSavingTheProjectKeepsCommandsReachedThroughLinks(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("the links are Unix ones")
+	}
+	for _, linked := range []string{"directory", "file"} {
+		f := newSetupFixture(t, servertest.Options{})
+		f.init(t, nil)
+		commands, stored := filepath.Join(f.config(), "commands"), filepath.Join(f.config(), "stored")
+		samples, err := filepath.Glob(filepath.Join(commands, "*.md"))
+		if err != nil || len(samples) == 0 {
+			t.Fatalf("the samples: %v, %v", samples, err)
+		}
+		name := filepath.Base(samples[0])
+		if err := os.RemoveAll(commands); err != nil {
+			t.Fatal(err)
+		}
+		replaceFixtureFile(t, filepath.Join(stored, name), "edited\n")
+		link, target := commands, stored
+		if linked == "file" {
+			if err := os.Mkdir(commands, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			link, target = filepath.Join(commands, name), filepath.Join(stored, name)
+		}
+		if err := os.Symlink(target, link); err != nil {
+			t.Fatal(err)
+		}
+		f.request(t, "PUT", "/config/project", map[string]any{"language": "en", "config_dir": f.config()}, 200)
+		if got := string(fileBytes(t, filepath.Join(commands, name))); got != "edited\n" {
+			t.Errorf("a linked %s: the command became %q", linked, got)
+		}
+	}
+}
+
 // The member's directory is reached through a directory outside, so removing
 // it is refused: before the member's credentials go.
 func TestARefusedIdentityDeletionKeepsTheMembersCredentials(t *testing.T) {

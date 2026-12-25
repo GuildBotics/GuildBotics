@@ -499,7 +499,8 @@ func (c IntelligenceConfig) save(view config.View, writer *base.Writer, prefix s
 				continue
 			}
 			name := prefix + "/" + def.Path
-			if _, err := view.Path(name); err != nil {
+			written, err := placeOf(view, name)
+			if err != nil {
 				return err
 			}
 			data, err := c.definitionUpdate(view, u.Person, def, section.cli)
@@ -507,7 +508,7 @@ func (c IntelligenceConfig) save(view config.View, writer *base.Writer, prefix s
 				return err
 			}
 			if data != nil {
-				kept[name] = true
+				kept[written] = true
 				files = append(files, fileUpdate{name, data, false})
 			}
 		}
@@ -519,7 +520,12 @@ func (c IntelligenceConfig) save(view config.View, writer *base.Writer, prefix s
 			}
 			for _, key := range slices.Sorted(maps.Keys(revisions)) {
 				name := strings.TrimPrefix(key, "config/")
-				if strings.HasSuffix(name, ".yml") && !kept[name] {
+				if !strings.HasSuffix(name, ".yml") {
+					continue
+				}
+				if held, err := placeOf(view, name); err != nil {
+					return err
+				} else if !kept[held] {
 					files = append(files, fileUpdate{name: name, remove: true})
 				}
 			}
@@ -558,6 +564,18 @@ func (c IntelligenceConfig) save(view config.View, writer *base.Writer, prefix s
 		}
 	}
 	return nil
+}
+
+// placeOf is the config file name where a write puts it or a removal takes it
+// from: its directory's links resolved, its own not. Two names of one file
+// have one place.
+func placeOf(view config.View, name string) (string, error) {
+	file, err := view.Path(name)
+	if err != nil {
+		return "", err
+	}
+	dir, err := base.ResolvedPath(filepath.Dir(file))
+	return filepath.Join(dir, filepath.Base(file)), err
 }
 
 func removeEmptyDirectories(root string) error {

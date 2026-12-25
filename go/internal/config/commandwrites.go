@@ -310,8 +310,8 @@ func (r CommandRoots) existing(id, language string) (string, error) {
 }
 
 // prospective is where a new shared command in format is written: inside the
-// shared commands, beside no file of the same name, and the file the name
-// will run.
+// shared commands of the configuration, beside no file of the same name, and
+// the file the name will run.
 func (r CommandRoots) prospective(command string, format CommandFormat, language string) (string, error) {
 	name, err := validCommandName(command)
 	if err != nil {
@@ -322,7 +322,8 @@ func (r CommandRoots) prospective(command string, format CommandFormat, language
 	target := under(root, relative)
 	resolvedTarget, targetErr := base.ResolvedPath(target)
 	resolvedRoot, rootErr := base.ResolvedPath(root)
-	if targetErr != nil || rootErr != nil || !pathWithin(resolvedTarget, resolvedRoot) {
+	inside, insideErr := r.sharedInside()
+	if targetErr != nil || rootErr != nil || insideErr != nil || !inside || !pathWithin(resolvedTarget, resolvedRoot) {
 		return "", refusedChange(404, "command_file_not_found", "command_file_not_found.escapes", "relative", relative)
 	}
 	for _, extension := range commandExtensions {

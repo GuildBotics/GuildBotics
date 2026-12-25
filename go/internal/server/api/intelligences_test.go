@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -109,6 +110,40 @@ func TestIntelligenceHTTPRefusesStaleContentAndMembership(t *testing.T) {
 				t.Fatalf("stale body: %v", changed)
 			}
 		})
+	}
+}
+
+// However a definition's path is written, a save keeps the file it wrote and
+// removes only the overrides it no longer has.
+func TestIntelligenceSaveKeepsTheDefinitionItWroteUnderAnotherSpelling(t *testing.T) {
+	t.Parallel()
+	for _, path := range []string{"models//openai/custom.yml", "models/alias/custom.yml"} {
+		f := intelligenceFixture(t, false)
+		const own = "team/members/alice/intelligences/models/openai/"
+		writeIntelligenceFixture(t, f, own+"custom.yml", "parameters: {id: own}\n")
+		writeIntelligenceFixture(t, f, own+"dropped.yml", "parameters: {id: dropped}\n")
+		writeIntelligenceFixture(t, f, "intelligences/models/openai/custom.yml", "parameters: {id: team}\n")
+		dir := filepath.Join(f.Workspace(), ".guildbotics", "config", filepath.FromSlash(own))
+		if strings.Contains(path, "alias") {
+			if runtime.GOOS == "windows" {
+				continue // the link is a Unix one
+			}
+			for _, models := range []string{filepath.Dir(dir), filepath.Join(f.Workspace(), ".guildbotics", "config", "intelligences", "models")} {
+				if err := os.Symlink("openai", filepath.Join(models, "alias")); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		saveIntelligence(t, f, map[string]any{"person_id": "alice", "models": []any{map[string]any{
+			"path": path, "provider": "openai",
+			"model_class": "agno.models.openai.OpenAIChat", "parameters": map[string]any{"id": "changed"},
+		}}}, 200)
+		if data, err := os.ReadFile(filepath.Join(dir, "custom.yml")); err != nil || !strings.Contains(string(data), "changed") {
+			t.Errorf("%s: the saved definition: %q, %v", path, data, err)
+		}
+		if _, err := os.Stat(filepath.Join(dir, "dropped.yml")); !os.IsNotExist(err) {
+			t.Errorf("%s: the dropped definition: %v", path, err)
+		}
 	}
 }
 

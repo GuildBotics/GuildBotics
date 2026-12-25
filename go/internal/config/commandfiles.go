@@ -91,17 +91,44 @@ func pathWithin(path, root string) bool {
 
 func (r CommandRoots) shared() string { return under(r.Config, "commands") }
 
+// sharedInside is whether the shared commands, which need not exist yet, are
+// in the configuration once links are resolved. The screens neither list nor
+// change them anywhere else.
+func (r CommandRoots) sharedInside() (bool, error) {
+	root, err := base.ResolvedPath(r.shared())
+	if err != nil {
+		return false, err
+	}
+	config, err := base.ResolvedPath(r.Config)
+	return err == nil && pathWithin(root, config), err
+}
+
+// holds is whether path, spelled plainly, is a file the screens may read and
+// change: the shared commands are in the configuration, and hold both the
+// name, which a change replaces or removes, and what it leads to.
+func (r CommandRoots) holds(path string) bool {
+	root := r.shared()
+	inside, err := r.sharedInside()
+	return err == nil && inside && path == filepath.Clean(path) &&
+		withinRoot(filepath.Dir(path), root) && withinRoot(path, root)
+}
+
 // SharedFiles are the effective shared command files in language.
 func (r CommandRoots) SharedFiles(language string) (map[string]any, error) {
+	files := []any{}
+	if inside, err := r.sharedInside(); err != nil {
+		return nil, err
+	} else if !inside {
+		return map[string]any{"files": files}, nil
+	}
 	root := r.shared()
 	names := map[string]bool{}
 	if err := collectCommandNames(root, root, language, names); err != nil {
 		return nil, err
 	}
-	files := []any{}
 	for _, name := range sortedKeys(names) {
 		path, err := r.Resolve(name, language, "")
-		if err != nil || !withinRoot(path, root) {
+		if err != nil || !r.holds(path) {
 			continue
 		}
 		summary, err := r.fileSummary(path, name, language)
@@ -127,9 +154,8 @@ func (r CommandRoots) SelectedFile(id, language string) (string, bool) {
 	if filepath.IsAbs(relative) || strings.HasPrefix(relative, "/") || !isCommandFile(relative) {
 		return "", false
 	}
-	root := r.shared()
-	path := under(root, relative)
-	if !isFile(path) || !withinRoot(path, root) {
+	path := under(r.shared(), relative)
+	if !r.holds(path) || !isFile(path) {
 		return "", false
 	}
 	name, ok := logicalName(relative, language)
@@ -253,7 +279,7 @@ func collectCommandNames(root, directory, language string, names map[string]bool
 			}
 			continue
 		}
-		if !isFile(path) || !isCommandFile(path) || !withinRoot(path, root) {
+		if !isCommandFile(path) || !withinRoot(path, root) || !isFile(path) {
 			continue
 		}
 		relative, err := relativeTo(path, root)

@@ -325,16 +325,9 @@ func (s Setup) SaveProject(form ProjectForm, expected config.Revisions, initiali
 
 func (s Setup) installSamples(view config.View, w *base.Writer, lang string) error {
 	const commands = "commands"
-	root, err := view.Path(commands)
-	if err != nil {
-		return err
-	}
-	anyFile := errors.New("there are commands already")
-	err = walkTemplates(root, func(_, _ string) error { return anyFile })
-	if errors.Is(err, anyFile) {
-		return nil
-	}
-	if err != nil {
+	// The files the samples would replace, those reached through links included.
+	held, err := view.Revisions(commands + "/")
+	if err != nil || held[commands+"/"] != config.BlobID(nil) {
 		return err
 	}
 	source := filepath.Join(s.Templates, "sample_commands", lang)
