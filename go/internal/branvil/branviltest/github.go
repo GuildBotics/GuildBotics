@@ -361,6 +361,9 @@ func (g *GitHub) serve(w http.ResponseWriter, r *http.Request) {
 			endpoint = "actions/runs"
 		}
 		if strings.HasSuffix(r.URL.Path, "/"+endpoint) {
+			if state := g.checks["mergeable_state_after_checks"]; state != nil {
+				g.pulls[repo][0]["mergeable_state"] = state
+			}
 			items := g.checks[r.URL.Path+"?"+r.URL.Query().Get("filter")]
 			if items == nil {
 				items = g.checks[key]
@@ -416,8 +419,23 @@ func (g *GitHub) codeScanning(endpoint string, r *http.Request) (string, any, bo
 	case strings.HasPrefix(endpoint, "rules/branches/"):
 		return list("branch_rules")
 	case strings.HasPrefix(endpoint, "branches/"):
+		if branch := g.checks["branch_protection"]; branch != nil {
+			return "branch", branch, true
+		}
 		contexts := g.checks["protected_contexts"]
-		return "branch", map[string]any{"protection": map[string]any{"required_status_checks": map[string]any{"contexts": contexts}}}, true
+		if contexts == nil {
+			contexts = []string{}
+		}
+		return "branch", map[string]any{"protected": true, "protection": map[string]any{"required_status_checks": map[string]any{"contexts": contexts}}}, true
+	case endpoint == "git/commits/merge":
+		// The analyzed test merge is of the current head unless merged_head
+		// names another.
+		head := g.checks["merged_head"]
+		if head == nil {
+			g.readPullHead(GitHubRepo, g.pulls[GitHubRepo][0])
+			head = g.pulls[GitHubRepo][0]["head"].(map[string]string)["sha"]
+		}
+		return "commit", map[string]any{"parents": []any{map[string]any{"sha": "base"}, map[string]any{"sha": head}}}, true
 	case endpoint == "code-scanning/alerts" && r.URL.Query().Get("pr") != "":
 		return list("pull_alerts")
 	case endpoint == "code-scanning/alerts":

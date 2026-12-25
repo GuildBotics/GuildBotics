@@ -79,7 +79,7 @@ func (a *Agent) readiness(ctx context.Context, c *caller, path string, n uint64,
 			return nil, agentError(err, "pulls_checks")
 		}
 	}
-	if logs && result.CodeScanning != nil && result.CodeScanning.State == scanBlocking {
+	if logs && result.CodeScanning != nil && len(result.CodeScanning.described()) > 0 {
 		x, err := publication(p)
 		if err == nil {
 			err = a.app.readScanPaths(ctx, repo, *x.Number, result.CodeScanning)

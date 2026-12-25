@@ -37,11 +37,15 @@ type codeScanning struct {
 	Head  string  `json:"head_sha"`
 	State string  `json:"state"`
 	Error *string `json:"error"`
-	// CheckID is the host check that reports the results, if there is one.
+	// CheckID is the host check that reports the results, if there is one. A
+	// check that ended without results, such as a cancelled one, is not.
 	CheckID string `json:"check_id,omitzero"`
 	// Numbers are every blocking alert; Alerts describes the first of them.
 	Numbers []uint64            `json:"alert_numbers"`
 	Alerts  []codeScanningAlert `json:"alerts"`
+	// Undetermined are alerts that may or may not be why a required check
+	// failed: GitHub does not say which alerts fail it.
+	Undetermined []codeScanningAlert `json:"undetermined,omitzero"`
 }
 
 type codeScanningAlert struct {
@@ -114,28 +118,127 @@ type githubScanThreshold struct {
 type githubBranchRule struct {
 	Type       string
 	Parameters struct {
-		Tools  []githubScanThreshold      `json:"code_scanning_tools"`
-		Checks []struct{ Context string } `json:"required_status_checks"`
+		Tools  *[]githubScanThreshold      `json:"code_scanning_tools"`
+		Checks *[]struct{ Context string } `json:"required_status_checks"`
 	}
+}
+
+// scanPolicy is what the default branch asks of CodeQL.
+type scanPolicy struct {
+	thresholds []githubScanThreshold
+	required   bool
+}
+
+// readScanPolicy tells a branch that asks nothing of CodeQL from one whose
+// rules GuildBotics cannot read, which is an error.
+func (g *githubHost) readScanPolicy(ctx context.Context, who upstreamUser, root, branch string) (*scanPolicy, error) {
+	rules, err := githubPages[githubBranchRule](ctx, g, who, root+"/rules/branches/"+branch+"?", "")
+	if err != nil {
+		return nil, err
+	}
+	var protected struct {
+		Protected  *bool
+		Protection struct {
+			Required struct{ Contexts *[]string } `json:"required_status_checks"`
+		}
+	}
+	if err = g.get(ctx, who, root+"/branches/"+branch, &protected); err != nil {
+		return nil, err
+	}
+	unread := &githubError{0, "GitHub sent branch rules GuildBotics cannot read."}
+	policy := &scanPolicy{}
+	if contexts := protected.Protection.Required.Contexts; contexts != nil {
+		policy.required = slices.Contains(*contexts, codeQL)
+	} else if protected.Protected == nil || *protected.Protected {
+		return nil, unread
+	}
+	for _, rule := range rules {
+		switch rule.Type {
+		case "":
+			return nil, unread
+		case "code_scanning":
+			if rule.Parameters.Tools == nil {
+				return nil, unread
+			}
+			for _, tool := range *rule.Parameters.Tools {
+				switch tool.Tool {
+				case "":
+					return nil, unread
+				case codeQL:
+					policy.thresholds = append(policy.thresholds, tool)
+				}
+			}
+		case "required_status_checks":
+			if rule.Parameters.Checks == nil {
+				return nil, unread
+			}
+			for _, check := range *rule.Parameters.Checks {
+				if check.Context == "" {
+					return nil, unread
+				}
+				policy.required = policy.required || check.Context == codeQL
+			}
+		}
+	}
+	return policy, nil
+}
+
+var errScanLevel = &githubError{0, "GitHub sent a code scanning threshold or severity GuildBotics cannot read."}
+
+// rank orders the severity of an alert. Security alerts have their own scale,
+// which does not compare with that of the others.
+func (alert *githubScanAlert) rank() (rank int, security bool, err error) {
+	level := alert.Rule.Severity
+	levels := map[string]int{"error": 3, "warning": 2, "note": 1, "none": 0}
+	if security = alert.Rule.SecuritySeverity != nil; security {
+		level = *alert.Rule.SecuritySeverity
+		levels = map[string]int{"critical": 4, "high": 3, "medium": 2, "low": 1}
+	}
+	rank, known := levels[level]
+	if !known {
+		return 0, security, errScanLevel
+	}
+	return rank, security, nil
 }
 
 // stops is whether the threshold blocks the alert. A level GuildBotics does
 // not know is an error: it must not pass for a finding below the threshold.
 func (t githubScanThreshold) stops(alert *githubScanAlert) (bool, error) {
-	threshold, level := t.Alerts, alert.Rule.Severity
+	rank, security, err := alert.rank()
+	if err != nil {
+		return false, err
+	}
+	threshold := t.Alerts
 	thresholds := map[string]int{"none": 4, "errors": 3, "errors_and_warnings": 2, "all": 0}
-	levels := map[string]int{"error": 3, "warning": 2, "note": 1, "none": 0, "": 0}
-	if alert.Rule.SecuritySeverity != nil {
-		threshold, level = t.Security, *alert.Rule.SecuritySeverity
+	if security {
+		threshold = t.Security
 		thresholds = map[string]int{"none": 5, "critical": 4, "high_or_higher": 3, "medium_or_higher": 2, "all": 0}
-		levels = map[string]int{"critical": 4, "high": 3, "medium": 2, "low": 1}
 	}
 	least, known := thresholds[threshold]
-	rank, ranked := levels[level]
-	if !known || !ranked {
-		return false, &githubError{0, "GitHub sent a code scanning threshold or severity GuildBotics cannot read."}
+	if !known {
+		return false, errScanLevel
 	}
 	return rank >= least, nil
+}
+
+// failsCheck returns the rank from which the alerts certainly failed the
+// results check. The repository setting that decides it is not readable, but
+// it is a minimum severity, so the most severe alerts are among the causes.
+// Alerts on both scales leave open which scale failed the check.
+func failsCheck(alerts []githubScanAlert) (least int, certain bool, err error) {
+	var scale bool
+	certain = len(alerts) > 0
+	for i := range alerts {
+		rank, security, err := alerts[i].rank()
+		if err != nil {
+			return 0, false, err
+		}
+		if i > 0 && security != scale {
+			certain = false
+		}
+		scale, least = security, max(least, rank)
+	}
+	return least, certain, nil
 }
 
 // readCodeScanning judges whether CodeQL results stop the merge of the pushed
@@ -147,26 +250,46 @@ func (a *App) readCodeScanning(ctx context.Context, who upstreamUser, repo *Repo
 		return
 	}
 	scan := &codeScanning{Head: *x.Pushed, State: scanPending, Numbers: []uint64{}, Alerts: []codeScanningAlert{}}
-	if check != nil {
-		scan.CheckID = strconv.FormatUint(check.ID, 10)
-	}
 	x.CodeScanning = scan
 	keep := func() {
 		if previous != nil && previous.Head == scan.Head {
 			x.CodeScanning = previous
 		}
 	}
-	switch host.MergeableState {
-	case "clean", "unstable", "has_hooks":
-		scan.State = scanNotBlocking
-		return
-	case "blocked":
-	default:
-		// GitHub is still computing, or names another obstacle first.
-		keep()
+	if check != nil && (check.Status != "completed" || slices.Contains([]string{"success", "neutral", "failure"}, deref(check.Conclusion))) {
+		scan.CheckID = strconv.FormatUint(check.ID, 10)
+	}
+	// Until the analysis of this head has ended, nothing about it is known,
+	// however GitHub describes the merge meanwhile.
+	if !x.ChecksSettled || check != nil && check.Status != "completed" || check == nil && x.ChecksRegisteredBy != nil {
 		return
 	}
-	err := a.judgeCodeScanning(ctx, who, repo, x, scan, check)
+	allowed := func(state string) bool { return slices.Contains([]string{"clean", "unstable", "has_hooks"}, state) }
+	state := host.MergeableState
+	var err error
+	if allowed(state) && scan.CheckID != "" && (previous == nil || previous.Head != scan.Head || previous.State != scanNotBlocking) {
+		// The merge state was read before the checks, so it may predate the
+		// end of the analysis. Only one read after it can clear the findings.
+		var again githubPull
+		if err = a.upstream.github.get(ctx, who, fmt.Sprintf("/repos/%s/pulls/%d", x.Repository, *x.Number), &again); err == nil && again.Head.SHA != scan.Head {
+			return
+		}
+		state = again.MergeableState
+	}
+	if err == nil {
+		switch {
+		case allowed(state):
+			scan.State = scanNotBlocking
+			return
+		case state == "blocked", state == "behind":
+			// An outdated head is named before the findings that also block it.
+			err = a.judgeCodeScanning(ctx, who, repo, x, scan, check)
+		default:
+			// GitHub is still computing, or names another obstacle first.
+			keep()
+			return
+		}
+	}
 	if err == nil {
 		return
 	}
@@ -192,44 +315,21 @@ func (a *App) readCodeScanning(ctx context.Context, who upstreamUser, repo *Repo
 func (a *App) judgeCodeScanning(ctx context.Context, who upstreamUser, repo *Repo, x *publishedPull, scan *codeScanning, check *githubCheckRun) error {
 	g := a.upstream.github
 	root := "/repos/" + x.Repository
-	branch := githubEscape(repo.DefaultBranch, false)
-	rules, err := githubPages[githubBranchRule](ctx, g, who, root+"/rules/branches/"+branch+"?", "")
+	policy, err := g.readScanPolicy(ctx, who, root, githubEscape(repo.DefaultBranch, false))
 	if err != nil {
 		return err
 	}
-	var protected struct {
-		Protection struct {
-			Required struct{ Contexts []string } `json:"required_status_checks"`
-		}
-	}
-	if err = g.get(ctx, who, root+"/branches/"+branch, &protected); err != nil {
-		return err
-	}
-	var thresholds []githubScanThreshold
-	required := slices.Contains(protected.Protection.Required.Contexts, codeQL)
-	for _, rule := range rules {
-		switch rule.Type {
-		case "code_scanning":
-			for _, tool := range rule.Parameters.Tools {
-				if tool.Tool == codeQL {
-					thresholds = append(thresholds, tool)
-				}
-			}
-		case "required_status_checks":
-			required = required || slices.ContainsFunc(rule.Parameters.Checks, func(c struct{ Context string }) bool { return c.Context == codeQL })
-		}
-	}
-	if len(thresholds) == 0 && !required {
+	if len(policy.thresholds) == 0 && !policy.required {
 		scan.State = scanNotBlocking
 		return nil
 	}
-	if check == nil || check.Status != "completed" || !x.ChecksSettled {
+	if check == nil {
 		return nil
 	}
-	failed := !check.check().succeeded()
-	if failed && deref(check.Conclusion) != "failure" {
+	if scan.CheckID == "" {
 		return &githubError{0, fmt.Sprintf("The %s check ended as %s without a verdict.", codeQL, deref(check.Conclusion))}
 	}
+	failed := deref(check.Conclusion) == "failure"
 	alerts, err := g.scanAlerts(ctx, who, x.Repository, fmt.Sprintf("pr=%d", *x.Number))
 	if err != nil {
 		return err
@@ -243,7 +343,9 @@ func (a *App) judgeCodeScanning(ctx context.Context, who upstreamUser, repo *Rep
 	for _, alert := range existing {
 		known[alert.Number] = true
 	}
-	introduced := 0
+	var introduced []githubScanAlert
+	var outdated []string
+	current := map[string]bool{}
 	for _, alert := range alerts {
 		if alert.Number == 0 {
 			return &githubError{0, "GitHub sent a code scanning alert GuildBotics cannot read."}
@@ -251,10 +353,30 @@ func (a *App) judgeCodeScanning(ctx context.Context, who upstreamUser, repo *Rep
 		if known[alert.Number] {
 			continue
 		}
-		introduced++
+		at := alert.Instance
+		if _, read := current[at.Commit]; !read {
+			if current[at.Commit], err = g.analyzes(ctx, who, root, at.Commit, scan.Head); err != nil {
+				return err
+			}
+		}
+		if !current[at.Commit] || !strings.HasPrefix(at.Ref, fmt.Sprintf("refs/pull/%d/", *x.Number)) {
+			outdated = append(outdated, fmt.Sprintf("#%d", alert.Number))
+			continue
+		}
+		introduced = append(introduced, alert)
+	}
+	if failed && len(introduced)+len(outdated) == 0 {
+		return &githubError{0, fmt.Sprintf("The %s check failed, but GitHub lists no alert this pull request introduces.", codeQL)}
+	}
+	least, certain, err := failsCheck(introduced)
+	if err != nil {
+		return err
+	}
+	for i := range introduced {
+		alert := &introduced[i]
 		var by []string
-		for _, threshold := range thresholds {
-			stops, err := threshold.stops(&alert)
+		for _, threshold := range policy.thresholds {
+			stops, err := threshold.stops(alert)
 			if err != nil {
 				return err
 			}
@@ -262,8 +384,19 @@ func (a *App) judgeCodeScanning(ctx context.Context, who upstreamUser, repo *Rep
 				by = []string{"ruleset"}
 			}
 		}
-		if required && failed {
-			by = append(by, "required_check")
+		if policy.required && failed {
+			rank, _, err := alert.rank()
+			if err != nil {
+				return err
+			}
+			if certain && len(outdated) == 0 && rank == least {
+				by = append(by, "required_check")
+			} else if by == nil {
+				if len(scan.Undetermined) < maxScanAlerts {
+					scan.Undetermined = append(scan.Undetermined, alert.view([]string{}, who.token))
+				}
+				continue
+			}
 		}
 		if by == nil {
 			continue
@@ -273,15 +406,35 @@ func (a *App) judgeCodeScanning(ctx context.Context, who upstreamUser, repo *Rep
 			scan.Alerts = append(scan.Alerts, alert.view(by, who.token))
 		}
 	}
-	if failed && introduced == 0 {
-		return &githubError{0, fmt.Sprintf("The %s check failed, but GitHub lists no alert this pull request introduces.", codeQL)}
-	}
 	slices.Sort(scan.Numbers)
-	scan.State = scanNotBlocking
-	if len(scan.Numbers) > 0 {
+	switch {
+	case len(scan.Numbers) > 0:
 		scan.State = scanBlocking
+	case len(scan.Undetermined) > 0, policy.required && failed:
+		return &githubError{0, fmt.Sprintf("The required %s check failed, but GitHub does not say which alerts failed it.", codeQL)}
+	case len(outdated) > 0:
+		// They say nothing about this head; the next poll reads again.
+		scan.Error = ptr(fmt.Sprintf("GitHub's alerts %s do not describe the current head yet.", strings.Join(outdated, ", ")))
+	default:
+		scan.State = scanNotBlocking
 	}
 	return nil
+}
+
+// analyzes is whether an analysis of commit is one of head: of head itself, or
+// of GitHub's test merge, whose second parent is the head it merges. The test
+// merge is not compared with the pull request's current one, which changes
+// with the base without a new analysis.
+func (g *githubHost) analyzes(ctx context.Context, who upstreamUser, root, commit, head string) (bool, error) {
+	if commit == "" || commit == head {
+		return commit != "", nil
+	}
+	var merge struct{ Parents []struct{ SHA string } }
+	err := g.get(ctx, who, root+"/git/commits/"+githubEscape(commit, false), &merge)
+	if e, ok := err.(*githubError); ok && e.status == 404 {
+		return false, nil
+	}
+	return err == nil && len(merge.Parents) == 2 && merge.Parents[1].SHA == head, err
 }
 
 func (g *githubHost) scanAlerts(ctx context.Context, who upstreamUser, repository, scope string) ([]githubScanAlert, error) {
@@ -306,11 +459,12 @@ func codeScanningOf(repo *Repo, p *Pull, head string) (*codeScanning, error) {
 }
 
 // told identifies what the author is told of a verdict: the blocking alerts
-// of a head, or "" when none block. ok is false while there is no verdict.
+// of a head, or "" when none block. ok is false while there is no verdict, and
+// for a head without results: it does not show that findings were resolved.
 func (s *codeScanning) told() (key string, ok bool) {
 	switch s.State {
 	case scanNotBlocking:
-		return "", true
+		return "", s.CheckID != ""
 	case scanBlocking:
 		return s.Head + ":" + strings.Trim(fmt.Sprint(s.Numbers), "[]"), true
 	}
@@ -358,14 +512,23 @@ type githubSARIF struct {
 	}
 }
 
+// described are the alerts of a verdict that carry details.
+func (s *codeScanning) described() (alerts []*codeScanningAlert) {
+	for _, list := range [][]codeScanningAlert{s.Alerts, s.Undetermined} {
+		for i := range list {
+			alerts = append(alerts, &list[i])
+		}
+	}
+	return alerts
+}
+
 // readScanPaths completes the alerts of scan with their data flows. An alert
 // whose flow could not be read says why.
 func (a *App) readScanPaths(ctx context.Context, repo *Repo, number uint64, scan *codeScanning) error {
 	who, err := a.upstreamUser(ctx, repo.Upstream.Reader.Member)
 	reports := map[uint64]*githubSARIF{}
 	budget := MaxAgentPageBytes / 4
-	for i := range scan.Alerts {
-		alert := &scan.Alerts[i]
+	for _, alert := range scan.described() {
 		var paths []codeScanningPath
 		failure := err
 		if failure == nil {

@@ -1,6 +1,8 @@
 package branvil_test
 
 import (
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -227,5 +229,257 @@ func TestCodeQLUnreadableVerdictIsNeverSuccess(t *testing.T) {
 		if p.Null("upstream", "error") == (test.state == "unknown" || test.status != nil) || p.S("landing", "next") == "owner_merge_host" {
 			t.Errorf("%s: %v", test.name, p)
 		}
+	}
+}
+
+func scanVerdict(t *testing.T, w *branviltest.World, path string, author *branvil.Agent) *branvil.Readiness {
+	t.Helper()
+	refreshGitHub(w)
+	r := agentResult[*branvil.Readiness](t)(author.Readiness(t.Context(), w.OK(path, w.Mira).S("url"), false, 100))
+	if r.CodeScanning == nil {
+		t.Fatal("no verdict")
+	}
+	return r
+}
+
+func codeQLNotices(w *branviltest.World, path string) (bodies []string) {
+	for _, c := range w.OK(path+"/comments", w.Mira).Items("items") {
+		if c.S("author") == "branvil" {
+			bodies = append(bodies, c.S("body"))
+		}
+	}
+	return bodies
+}
+
+// blockedByRuleset is a pull request whose author was told of alert 7.
+func blockedByRuleset(t *testing.T) (*branviltest.World, *branviltest.GitHub, string, *branvil.Agent) {
+	t.Helper()
+	w, gh, path, author := publishedToGitHub(t)
+	gh.Checks("branch_rules", codeQLRule("errors", "high_or_higher"))
+	gh.Checks("check_runs", codeQLCheck("completed", "neutral"))
+	gh.Checks("pull_alerts", []any{codeQLAlert(7, "error", "high", "a.go")})
+	if scan := scanVerdict(t, w, path, author).CodeScanning; scan.State != "blocking" {
+		t.Fatalf("%+v", scan)
+	}
+	waitForLanding(t, w, func() bool { return len(codeQLNotices(w, path)) == 1 })
+	return w, gh, path, author
+}
+
+func TestCodeQLAlertsOfAnotherHeadGiveNoVerdict(t *testing.T) {
+	t.Parallel()
+	w, gh, path, author := blockedByRuleset(t)
+	old := scanVerdict(t, w, path, author).Head
+	head := w.PushChange("feature", "feature.txt", "two\n")
+	at := func(ref, commit string) []any {
+		alert := codeQLAlert(7, "error", "high", "a.go")
+		instance := alert["most_recent_instance"].(map[string]any)
+		instance["ref"], instance["commit_sha"] = ref, commit
+		return []any{alert}
+	}
+	for _, test := range []struct {
+		name, ref, commit string
+		merged            any
+		want              string
+	}{
+		{"test merge of the old head", "refs/pull/1/merge", "merge", old, "pending"},
+		{"old head", "refs/pull/1/head", old, nil, "pending"},
+		{"unknown commit", "refs/pull/1/merge", "gone", nil, "pending"},
+		{"no commit", "refs/pull/1/merge", "", nil, "pending"},
+		{"another pull request", "refs/pull/11/merge", "merge", nil, "pending"},
+		{"current head", "refs/pull/1/head", head, nil, "blocking"},
+		{"test merge of the current head", "refs/pull/1/merge", "merge", nil, "blocking"},
+	} {
+		gh.Checks("merged_head", test.merged)
+		gh.Checks("pull_alerts", at(test.ref, test.commit))
+		r := scanVerdict(t, w, path, author)
+		if r.Head != head || r.CodeScanning.State != test.want || (len(r.CodeScanning.Alerts) > 0) != (test.want == "blocking") {
+			t.Errorf("%s: %+v", test.name, r.CodeScanning)
+		}
+		if test.want == "pending" && (r.CodeScanning.Error == nil || len(codeQLNotices(w, path)) != 1) {
+			t.Errorf("%s: %+v, %q", test.name, r.CodeScanning, codeQLNotices(w, path))
+		}
+	}
+}
+
+func TestCodeQLJudgesTheCurrentAlertsBesideAnOutdatedOne(t *testing.T) {
+	t.Parallel()
+	w, gh, path, author := publishedToGitHub(t)
+	old := codeQLAlert(8, "error", "critical", "old.go")
+	old["most_recent_instance"].(map[string]any)["commit_sha"] = "gone"
+	alerts := []any{old, codeQLAlert(9, "error", "high", "a.go")}
+	gh.Checks("pull_alerts", alerts)
+	gh.Checks("branch_rules", codeQLRule("errors", "high_or_higher"))
+	gh.Checks("check_runs", codeQLCheck("completed", "failure"))
+	for _, state := range []string{"blocked", "behind"} {
+		gh.SetPull("mergeable_state", state)
+		if scan := scanVerdict(t, w, path, author).CodeScanning; scan.State != "blocking" || fmt.Sprint(scan.Numbers) != "[9]" {
+			t.Fatalf("%s: %+v", state, scan)
+		}
+	}
+	// Which of the two failed the check is open, so neither is named; the
+	// failed check itself still calls the author.
+	gh.Checks("branch_rules", nil)
+	gh.Checks("protected_contexts", []string{"CodeQL"})
+	for _, listed := range [][]any{alerts, alerts[:1]} {
+		gh.Checks("pull_alerts", listed)
+		if scan := scanVerdict(t, w, path, author).CodeScanning; scan.State != "unknown" || len(scan.Numbers) != 0 || len(scan.Undetermined) != len(listed)-1 {
+			t.Fatalf("%+v", scan)
+		}
+	}
+	waitForLanding(t, w, func() bool {
+		return slices.ContainsFunc(codeQLNotices(w, path), func(body string) bool { return strings.HasPrefix(body, "Checks on GitHub failed") })
+	})
+}
+
+func TestCodeQLResultsCheckWaitsForTheOtherWorkflows(t *testing.T) {
+	t.Parallel()
+	w, gh, path, author := publishedToGitHub(t)
+	gh.Checks("protected_contexts", []string{"CodeQL"})
+	gh.Checks("pull_alerts", []any{codeQLAlert(7, "error", "high", "a.go")})
+	gh.Checks("check_runs", codeQLCheck("completed", "failure"))
+	gh.Checks("workflow_runs", []any{map[string]any{"id": 1, "name": "slow", "status": "in_progress"}})
+	if scan := scanVerdict(t, w, path, author).CodeScanning; scan.State != "pending" {
+		t.Fatalf("%+v", scan)
+	}
+	gh.Checks("workflow_runs", nil)
+	if scan := scanVerdict(t, w, path, author).CodeScanning; scan.State != "blocking" {
+		t.Fatalf("%+v", scan)
+	}
+	waitForLanding(t, w, func() bool { return len(codeQLNotices(w, path)) > 0 })
+	if told := codeQLNotices(w, path); len(told) != 1 || !strings.Contains(told[0], "#7") {
+		t.Fatalf("%q", told)
+	}
+}
+
+func TestCodeQLRequiredCheckNamesOnlyTheAlertsThatFailedIt(t *testing.T) {
+	t.Parallel()
+	w, gh, path, author := publishedToGitHub(t)
+	gh.Checks("check_runs", codeQLCheck("completed", "failure"))
+	high, medium := codeQLAlert(1, "error", "high", "a.go"), codeQLAlert(2, "error", "medium", "b.go")
+	note, warning := codeQLAlert(3, "note", "", "c.go"), codeQLAlert(4, "warning", "", "d.go")
+	rule := codeQLRule("errors", "high_or_higher")
+	for _, test := range []struct {
+		name                   string
+		rules, alerts          []any
+		state                  string
+		blocking, undetermined string
+	}{
+		{"both scales with a ruleset", rule, []any{high, note}, "blocking", "1:ruleset", "3"},
+		{"both scales", nil, []any{high, note}, "unknown", "", "1 3"},
+		{"security scale", nil, []any{high, medium}, "blocking", "1:required_check", "2"},
+		{"other scale", nil, []any{note, warning}, "blocking", "4:required_check", "3"},
+		{"both reasons", rule, []any{high, medium}, "blocking", "1:ruleset+required_check", "2"},
+	} {
+		gh.Checks("protected_contexts", []string{"CodeQL"})
+		gh.Checks("branch_rules", test.rules)
+		gh.Checks("pull_alerts", test.alerts)
+		scan := scanVerdict(t, w, path, author).CodeScanning
+		var blocking, undetermined []string
+		for _, a := range scan.Alerts {
+			blocking = append(blocking, fmt.Sprintf("%d:%s", a.Number, strings.Join(a.BlockedBy, "+")))
+		}
+		for _, a := range scan.Undetermined {
+			undetermined = append(undetermined, fmt.Sprint(a.Number))
+		}
+		if scan.State != test.state || strings.Join(blocking, " ") != test.blocking || strings.Join(undetermined, " ") != test.undetermined ||
+			len(scan.Numbers) != len(blocking) || (scan.Error != nil) != (test.state == "unknown") {
+			t.Errorf("%s: %+v", test.name, scan)
+		}
+	}
+}
+
+func TestCodeQLUnreadableRulesNeverClearABlock(t *testing.T) {
+	t.Parallel()
+	w, gh, path, author := blockedByRuleset(t)
+	rule := func(kind string, parameters any) []any {
+		return []any{map[string]any{"type": kind, "parameters": parameters}}
+	}
+	for _, test := range []struct {
+		name  string
+		rules []any
+	}{
+		{"no tools", rule("code_scanning", map[string]any{})},
+		{"no parameters", []any{map[string]any{"type": "code_scanning"}}},
+		{"unnamed tool", rule("code_scanning", map[string]any{"code_scanning_tools": []any{map[string]string{"alerts_threshold": "all"}}})},
+		{"no thresholds", rule("code_scanning", map[string]any{"code_scanning_tools": []any{map[string]string{"tool": "CodeQL"}}})},
+		{"no required checks", rule("required_status_checks", map[string]any{})},
+		{"unnamed required check", rule("required_status_checks", map[string]any{"required_status_checks": []any{map[string]any{}}})},
+		{"untyped rule", []any{map[string]any{}}},
+	} {
+		gh.Checks("branch_rules", test.rules)
+		if scan := scanVerdict(t, w, path, author).CodeScanning; scan.State != "unknown" || scan.Error == nil {
+			t.Errorf("%s: %+v", test.name, scan)
+		}
+	}
+	// The branch's own protection is one of the rules.
+	gh.Checks("branch_rules", nil)
+	gh.Checks("branch_protection", map[string]any{"protected": true})
+	if scan := scanVerdict(t, w, path, author).CodeScanning; scan.State != "unknown" {
+		t.Errorf("unreadable protection: %+v", scan)
+	}
+	if told := codeQLNotices(w, path); len(told) != 1 {
+		t.Fatalf("an unreadable rule cleared the block: %q", told)
+	}
+	gh.Checks("branch_protection", map[string]any{"protected": false})
+	if scan := scanVerdict(t, w, path, author).CodeScanning; scan.State != "not_blocking" {
+		t.Errorf("no rule: %+v", scan)
+	}
+	waitForLanding(t, w, func() bool { return len(codeQLNotices(w, path)) == 2 })
+}
+
+func TestCodeQLClearsABlockOnlyAfterTheNewAnalysis(t *testing.T) {
+	t.Parallel()
+	w, gh, path, author := blockedByRuleset(t)
+	w.PushChange("feature", "feature.txt", "two\n")
+	gh.Checks("pull_alerts", nil)
+	for _, test := range []struct {
+		name, merge string
+		rules       []any
+		checks      []any
+		state       string
+	}{
+		{"running, mergeable", "clean", codeQLRule("errors", "all"), codeQLCheck("in_progress", ""), "pending"},
+		{"running, unstable", "unstable", codeQLRule("errors", "all"), codeQLCheck("queued", ""), "pending"},
+		{"running, no rule", "blocked", nil, codeQLCheck("in_progress", ""), "pending"},
+		// GitHub allows the merge, but no analysis shows the findings are gone.
+		{"no verdict", "clean", codeQLRule("errors", "all"), codeQLCheck("completed", "cancelled"), "not_blocking"},
+	} {
+		gh.SetPull("mergeable_state", test.merge)
+		gh.Checks("branch_rules", test.rules)
+		gh.Checks("check_runs", test.checks)
+		if scan := scanVerdict(t, w, path, author).CodeScanning; scan.State != test.state {
+			t.Errorf("%s: %+v", test.name, scan)
+		}
+		for _, body := range codeQLNotices(w, path)[1:] {
+			if !strings.HasPrefix(body, "Checks on GitHub failed") {
+				t.Errorf("%s: %q", test.name, body)
+			}
+		}
+	}
+	before := len(codeQLNotices(w, path))
+	// The analysis ends between the reads of the merge state and the checks.
+	gh.Checks("branch_rules", codeQLRule("errors", "all"))
+	gh.Checks("pull_alerts", []any{codeQLAlert(7, "error", "high", "a.go")})
+	gh.Checks("check_runs", codeQLCheck("in_progress", ""))
+	scanVerdict(t, w, path, author)
+	gh.Checks("check_runs", codeQLCheck("completed", "neutral"))
+	gh.Checks("mergeable_state_after_checks", "blocked")
+	if scan := scanVerdict(t, w, path, author).CodeScanning; scan.State != "blocking" {
+		t.Fatalf("an earlier merge state cleared the findings: %+v", scan)
+	}
+	waitForLanding(t, w, func() bool { return len(codeQLNotices(w, path)) == before+1 })
+	before++
+	gh.Checks("mergeable_state_after_checks", nil)
+	gh.SetPull("mergeable_state", "clean")
+	gh.Checks("pull_alerts", nil)
+	gh.Checks("check_runs", codeQLCheck("completed", "success"))
+	for range 3 {
+		if scan := scanVerdict(t, w, path, author).CodeScanning; scan.State != "not_blocking" {
+			t.Fatalf("%+v", scan)
+		}
+	}
+	waitForLanding(t, w, func() bool { return len(codeQLNotices(w, path)) > before })
+	if told := codeQLNotices(w, path); len(told) != before+1 {
+		t.Fatalf("%q", told)
 	}
 }

@@ -435,7 +435,8 @@ func TestSchedulerAsksOwnerOnceAboutCodeQLAndResumesAfterDismissal(t *testing.T)
 		map[string]string{"tool": "CodeQL", "alerts_threshold": "none", "security_alerts_threshold": "all"}}}}})
 	gh.Checks("check_runs", []any{map[string]any{"id": 70, "name": "CodeQL", "status": "completed", "conclusion": "success",
 		"app": map[string]string{"slug": "github-advanced-security"}}})
-	gh.Checks("pull_alerts", []any{map[string]any{"number": 7, "rule": map[string]string{"id": "go/x", "severity": "error", "security_severity_level": "high"}}})
+	gh.Checks("pull_alerts", []any{map[string]any{"number": 7, "rule": map[string]string{"id": "go/x", "severity": "error", "security_severity_level": "high"},
+		"most_recent_instance": map[string]string{"ref": "refs/pull/1/merge", "commit_sha": "merge"}}})
 	w.PushChange("fix", "README.md", "changed")
 	author := w.Service.Agent(branviltest.WS, member, "Fixture Member", nil)
 	defer author.Close()
