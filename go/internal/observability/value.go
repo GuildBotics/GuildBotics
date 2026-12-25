@@ -291,12 +291,20 @@ func children(path string) ([]string, error) {
 
 // childrenInside is children for a recovery, which decides from what it
 // finds: a directory outside the workspace's .guildbotics fails as one that
-// cannot be listed does, and an entry a link leads outside to is left out.
+// cannot be listed does, naming it, and an entry a link leads outside to is
+// left out.
 func childrenInside(workspace, path string) ([]string, error) {
-	if err := base.CheckInside(workspace, path); err != nil {
-		return nil, err
+	err := base.CheckInside(workspace, path)
+	var paths []string
+	if err == nil {
+		paths, err = children(path)
 	}
-	paths, err := children(path)
+	if failed, ok := errors.AsType[*fs.PathError](err); ok {
+		return nil, &base.PathProblem{Kind: base.PathUnavailable, Path: path, Err: failed}
+	}
+	if err != nil {
+		return nil, &base.PathProblem{Kind: base.PathLink, Path: path, Err: err}
+	}
 	return slices.DeleteFunc(paths, func(path string) bool {
 		info, err := os.Lstat(path)
 		if err == nil && info.Mode()&fs.ModeSymlink != 0 {
@@ -306,7 +314,7 @@ func childrenInside(workspace, path string) ([]string, error) {
 			slog.Warn("recovery leaves out " + path + ": " + err.Error())
 		}
 		return err != nil
-	}), err
+	}), nil
 }
 
 // anyAsBase reads every Go any as base.ParseJSON does, keeping integers

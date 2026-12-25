@@ -214,13 +214,7 @@ func OpenHostDirectory(path string, create bool) (*Dir, error) {
 		return nil, unavailable(path, err)
 	}
 	for _, name := range components(path) {
-		if create {
-			if err := dir.Mkdir(name, 0o777); err != nil && !errors.Is(err, fs.ErrExist) {
-				_ = dir.Close()
-				return nil, unavailable(path, err)
-			}
-		}
-		next, err := dir.OpenDir(name)
+		next, err := dir.enter(name, create)
 		_ = dir.Close()
 		if err != nil {
 			return nil, unavailable(path, err)
@@ -228,6 +222,27 @@ func OpenHostDirectory(path string, create bool) (*Dir, error) {
 		dir = next
 	}
 	return dir, nil
+}
+
+// enter is OpenDir, with create making the directory first where it is
+// missing.
+func (d *Dir) enter(name string, create bool) (*Dir, error) {
+	if create {
+		if err := d.Mkdir(name, 0o777); err != nil && !errors.Is(err, fs.ErrExist) {
+			return nil, err
+		}
+	}
+	return d.OpenDir(name)
+}
+
+// problem is why name under d did not open, err being what opening it
+// answered.
+func (d *Dir) problem(name string, err error) *PathProblem {
+	path := filepath.Join(d.path, name)
+	if mode, e := d.Lstat(name); e == nil && mode&fs.ModeSymlink != 0 {
+		return &PathProblem{Kind: PathLink, Path: path, Err: err}
+	}
+	return unavailable(path, err)
 }
 
 // OpenRegular opens the regular file name under d for reading, refusing a
