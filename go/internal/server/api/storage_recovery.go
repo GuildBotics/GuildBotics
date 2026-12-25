@@ -123,7 +123,7 @@ func (a *API) RecoverStorage() error {
 	if err = json.Unmarshal(raw, &m); err != nil {
 		return err
 	}
-	if !strings.HasPrefix(m.Marker, ".move-") || filepath.Base(m.Marker) != m.Marker || !filepath.IsAbs(m.From) || !filepath.IsAbs(m.To) || nested(m.From, m.To) || nested(m.To, m.From) {
+	if !strings.HasPrefix(m.Marker, ".move-") || filepath.Base(m.Marker) != m.Marker || !filepath.IsAbs(m.From) || !filepath.IsAbs(m.To) || base.PathWithin(m.To, m.From) || base.PathWithin(m.From, m.To) {
 		return fs.ErrInvalid
 	}
 	roots, err := workspace.Registered(a.data)

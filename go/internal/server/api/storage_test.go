@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -133,15 +134,8 @@ func TestAWorkspaceKeptOnAnotherDiskIsRecordedThere(t *testing.T) {
 // The move still completes, and so does one stopped after its commit.
 func TestAMoveRemovesAnyCloneAndTouchesNoOtherWorkspace(t *testing.T) {
 	t.Parallel()
-	f := newSetupFixture(t, servertest.Options{CodeHost: true})
-	host := branviltest.Start(t, filepath.Join(t.TempDir(), "branvil"), &branvil.MemoryVault{})
-	f.API.AttachCodeHost(schedulerBranvil{host.Service})
-	create := func(name string) string {
-		root := f.result(t, "POST", "/workspace/storage", map[string]any{"name": name, "action": "create"}, 200)["workspace"].(string)
-		replaceFixtureFile(t, filepath.Join(root, ".guildbotics", "config", "team", "project.yml"), "name: "+name+"\n")
-		return root
-	}
-	root, other, target := create("example"), create("other"), t.TempDir()
+	f, root, other, move := storageFixture(t)
+	target := t.TempDir()
 	untouched := treeOf(t, other)
 	pkg := filepath.Join(root, ".guildbotics", "local", "clones", "alex", "mod", "pkg")
 	replaceFixtureFile(t, filepath.Join(pkg, "a.go"), "package a\n")
@@ -154,8 +148,7 @@ func TestAMoveRemovesAnyCloneAndTouchesNoOtherWorkspace(t *testing.T) {
 		odd += "\xff" // Not UTF-8, which io/fs refuses and macOS cannot store.
 	}
 	replaceFixtureFile(t, filepath.Join(filepath.Dir(pkg), odd, "b.go"), "package b\n")
-	move := map[string]any{"name": "example", "action": "move", "from": root, "to": target}
-	f.request(t, "POST", "/workspace/storage", move, 200)
+	move(target, 200)
 	fileBytes(t, filepath.Join(target, ".guildbotics", "local", "clones", "alex", "mod", "pkg", "a.go"))
 	fileBytes(t, filepath.Join(target, ".guildbotics", "local", "clones", "alex", "mod", odd, "b.go"))
 	if _, err := os.Lstat(filepath.Join(root, ".guildbotics")); !os.IsNotExist(err) {
@@ -183,4 +176,94 @@ func TestAMoveRemovesAnyCloneAndTouchesNoOtherWorkspace(t *testing.T) {
 	if left := namesIn(t, root); len(left) != 1 || left[0] != "keep" {
 		t.Errorf("the source still holds %v", left)
 	}
+}
+
+// storageFixture is a server with the workspaces example and other, and what
+// asks it to move example.
+func storageFixture(t *testing.T) (f setupFixture, from, other string, move func(to string, want int)) {
+	t.Helper()
+	f = newSetupFixture(t, servertest.Options{CodeHost: true})
+	host := branviltest.Start(t, filepath.Join(t.TempDir(), "branvil"), &branvil.MemoryVault{})
+	f.API.AttachCodeHost(schedulerBranvil{host.Service})
+	create := func(name string) string {
+		root := f.result(t, "POST", "/workspace/storage", map[string]any{"name": name, "action": "create"}, 200)["workspace"].(string)
+		replaceFixtureFile(t, filepath.Join(root, ".guildbotics", "config", "team", "project.yml"), "name: "+name+"\n")
+		return root
+	}
+	from, other = create("example"), create("other")
+	return f, from, other, func(to string, want int) {
+		t.Helper()
+		f.request(t, "POST", "/workspace/storage", map[string]any{"name": "example", "action": "move", "from": from, "to": to}, want)
+	}
+}
+
+// refusesMoves is that example stays as it is, with everything a move to one
+// of the places would overlap.
+func refusesMoves(t *testing.T, f setupFixture, move func(string, int), places ...string) {
+	t.Helper()
+	state := func() map[string]string {
+		tree := treeOf(t, filepath.Join(f.Root, "machine", "workspaces"))
+		maps.Copy(tree, treeOf(t, filepath.Join(f.Root, "identity")))
+		tree["registry"] = string(fileBytes(t, filepath.Join(f.Data(), "workspaces.json")))
+		tree["details"] = string(f.request(t, "GET", "/device/workspaces/details", nil, 200).Body)
+		return tree
+	}
+	before := state()
+	for _, to := range places {
+		move(to, 409)
+		if after := state(); !maps.Equal(before, after) {
+			t.Errorf("the refused move to %s left %q, was %q", to, after, before)
+		}
+		if _, err := os.Lstat(filepath.Join(f.Data(), "new")); !os.IsNotExist(err) {
+			t.Errorf("the refused move to %s touched the data directory: %v", to, err)
+		}
+	}
+}
+
+// Another spelling is the same directory on one volume, such as macOS' own,
+// and a separate one on another.
+func TestAMoveTellsAnOverlapFromASeparateDirectoryInAnotherSpelling(t *testing.T) {
+	t.Parallel()
+	f, from, other, move := storageFixture(t)
+	respelled := func(path string) string {
+		return filepath.Join(f.Root, strings.ToUpper(must(filepath.Rel(f.Root, path))))
+	}
+	if _, err := os.Stat(respelled(from)); err == nil {
+		refusesMoves(t, f, move,
+			respelled(from),
+			filepath.Dir(respelled(from)),
+			filepath.Join(respelled(from), "new", "place"),
+			filepath.Join(respelled(from), ".guildbotics", "local", "new"),
+			respelled(other),
+			filepath.Join(respelled(other), "new"),
+			filepath.Join(respelled(f.Data()), "new"),
+			filepath.Join(respelled(filepath.Join(f.Root, "identity")), "new"),
+		)
+	} else if runtime.GOOS != "linux" {
+		t.Fatal(err)
+	}
+	to := filepath.Join(filepath.Dir(respelled(from)), "SEPARATE", "new")
+	move(to, 200)
+	fileBytes(t, filepath.Join(to, ".guildbotics", "config", "team", "project.yml"))
+	if _, err := os.Lstat(filepath.Join(from, ".guildbotics")); !os.IsNotExist(err) {
+		t.Errorf("the source remains: %v", err)
+	}
+}
+
+// A registered workspace may have been put on another disk since, with a link
+// in its place.
+func TestAMoveRefusesTheDirectoryALinkedWorkspaceIsIn(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("the links are Unix ones")
+	}
+	f, _, other, move := storageFixture(t)
+	disk := filepath.Join(filepath.Dir(other), "disk")
+	if err := os.Rename(other, disk); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(disk, other); err != nil {
+		t.Fatal(err)
+	}
+	refusesMoves(t, f, move, disk, filepath.Join(disk, "new"))
 }
