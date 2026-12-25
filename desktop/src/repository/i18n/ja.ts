@@ -1093,7 +1093,8 @@ export const ja: Record<MessageKey, string> = {
   "ci.settings.pullReference": "イメージの参照",
   "ci.settings.load": "Hub のファイルから読み込む",
   "ci.settings.loadPath": "アーカイブの絶対パス",
-  "ci.settings.loadHelp": "Hub 上の docker save または OCI 形式のアーカイブ（.tar）です。",
+  "ci.settings.loadHelp":
+    "Hub 上の docker save または OCI 形式のアーカイブ（.tar）です。信頼できる提供元のものを、自分だけが書き込めるフォルダに置き、リンクを含まない実際のパスを指定してください。追加が終わるまでファイルを変更しないでください。",
   "ci.settings.addSubmit": "追加",
   "ci.settings.busy": "別のイメージ操作を実行中です。終わってからもう一度試してください。",
   "ci.settings.loaded": "追加したイメージ",

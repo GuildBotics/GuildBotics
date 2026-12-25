@@ -501,7 +501,10 @@ func TestImageOperationsTakeOnlyImageReferencesAndRegularFiles(t *testing.T) {
 		if err := os.Symlink(filepath.Join(dir, "image.tar"), filepath.Join(dir, "link.tar")); err != nil {
 			t.Fatal(err)
 		}
-		paths = append(paths, filepath.Join(dir, "link.tar"))
+		if err := os.Symlink(dir, filepath.Join(dir, "folder", "up")); err != nil {
+			t.Fatal(err)
+		}
+		paths = append(paths, filepath.Join(dir, "link.tar"), filepath.Join(dir, "folder", "up", "image.tar"))
 	}
 
 	digest := "alpine@sha256:5291449c3df73caf6ed85e649dec1b9e818b39a5d8c871e97afc13e9cd5e8fa8"

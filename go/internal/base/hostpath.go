@@ -217,10 +217,15 @@ func OpenHostDirectory(path string, create bool) (*Dir, error) {
 			}
 		}
 		next, err := dir.OpenDir(name)
-		_ = dir.Close()
 		if err != nil {
+			mode, _ := dir.Lstat(name)
+			_ = dir.Close()
+			if mode&fs.ModeSymlink != 0 {
+				return nil, &PathProblem{Kind: PathLink, Path: path}
+			}
 			return nil, unavailable(path, err)
 		}
+		_ = dir.Close()
 		dir = next
 	}
 	return dir, nil

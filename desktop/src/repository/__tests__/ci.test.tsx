@@ -458,7 +458,9 @@ describe("CI settings", () => {
     ).not.toBeInTheDocument();
     const path = within(dialog).getByRole("textbox", { name: "Absolute path of the archive" });
     expect(path).toHaveAttribute("placeholder", "/path/to/image.tar");
-    expect(path).toHaveAccessibleDescription("A docker save or OCI archive (.tar) on the Hub.");
+    expect(path).toHaveAccessibleDescription(
+      /^A docker save or OCI archive \(\.tar\) on the Hub\./,
+    );
     await user.type(path, " /Users/u/image.tar ");
     await user.click(within(dialog).getByRole("button", { name: "Add" }));
     await waitFor(() => expect(fake.calls("POST", "/api/v1/admin/ci/images/load")).toHaveLength(1));

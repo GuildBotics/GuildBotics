@@ -52,3 +52,6 @@ ja:
   public_text_missing: "上流があるリポジトリでプルリクエストを作成するには、公開用のタイトルと本文を指定してください。"
   public_title_invalid: "公開用のタイトルは1行で入力してください。"
   public_text_author: "公開用の文面を編集できるのは、プルリクエストの作者かオーナーです。"
+  ci_image_invalid: "Hub 上のアーカイブを、「..」を含まない絶対パスで指定してください。"
+  ci_image_link: "%{path} は途中か末尾にリンクを含みます。リンクを含まない、アーカイブの実際のパスを指定してください。"
+  ci_image_unreadable: "%{path} を読み取れません: %{reason}"

@@ -84,7 +84,7 @@ func TestHostFilesAreOpenedWithoutFollowingLinks(t *testing.T) {
 		{"real/missing", "", false, 0},
 		{"missing/f", "", false, 0},
 		{"real/file-link", "", false, PathLink},
-		{"dir-link/f", "", false, PathUnavailable},
+		{"dir-link/f", "", false, PathLink},
 		{"real/sub", "", false, PathUnavailable},
 	} {
 		data, present, err := ReadHostFileIfPresent(filepath.Join(root, c.path))

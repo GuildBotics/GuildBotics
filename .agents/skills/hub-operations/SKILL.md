@@ -154,6 +154,14 @@ On a Mac that uses an external disk, run `security find-identity -v -p codesigni
 
 On an Apple Silicon Mac, join from the desktop session. The runner uses the login Keychain and a per-user LaunchAgent. Check it with `launchctl print gui/$(id -u)/guildbotics-runner-7878` (adjust the port). Read the latest startup errors in `guildbotics-runner-7878.log` and `hub-forward.log` under `${GUILDBOTICS_HOME:-$HOME/.guildbotics}`. Each LaunchAgent replaces its log on startup. On an amd64 Hub, publish a Linux arm64 image for these runners with `guildbotics environment image load --ci IMAGE.tar` in the Branvil workspace.
 
+Before adding a CI image archive, with that command or with **Add image** in **Settings → Agent execution environment**, prepare the file as follows. The Hub opens the file once, copies it into its data directory, inspects the copy, and registers and loads only that copy. It refuses relative paths, anything but a regular file, and links anywhere in the path. The command resolves links first and prints the path it uses. Three things remain yours to ensure:
+
+- Nothing writes to the file during the import. The Hub cannot tell a file being rewritten from a finished one, so the copy can mix old and new content. Let `docker save` finish first, and keep the file unchanged until the image is shown as added.
+- Only you, or the account that runs the Hub, can write to the file and its folders. Anyone else who can may replace the image before the Hub opens it. Avoid shared and temporary folders such as `/tmp`. Use a folder of your own, for example `mkdir -m 700 ~/ci-images`, that the Hub's account can read.
+- You trust where the image came from. The inspection checks the archive's format, CPU and tags, not what the image contains, and CI jobs and agent environments run it. For an archive from elsewhere, compare its SHA-256 with the one its provider publishes before adding it.
+
+If an import is refused or fails, the images registered before stay as they were. Correct the file or path and add it again. If you suspect a bad copy was added, add a correct archive with the same tag and CPU to replace it.
+
 To also run CI jobs with `os = "macos"` on that Mac, each in a macOS VM of its own, prepare it as follows. It needs macOS 26 or later and about 100 GB of free space. `guildbotics runner doctor` shows what is still missing on its `macOS VM` line, and so does the runner's detail in **Settings → Machines**. Without this preparation the runner keeps running Linux jobs.
 
 1. Install the tools with `brew install openai/tools/tart openai/tools/softnet`.
