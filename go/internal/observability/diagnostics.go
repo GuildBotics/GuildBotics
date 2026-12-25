@@ -189,7 +189,7 @@ func (d Diagnostics) route(record map[string]any) error {
 			if err := finalCounts(record, path); err != nil {
 				return err
 			}
-			if err := appendRecords(path, record); err != nil {
+			if err := d.append(path, record); err != nil {
 				return err
 			}
 		}
@@ -207,7 +207,7 @@ func (d Diagnostics) route(record map[string]any) error {
 	if err := finalCounts(record, transcript); err != nil {
 		return err
 	}
-	if err := appendRecords(transcript, record); err != nil {
+	if err := d.append(transcript, record); err != nil {
 		return err
 	}
 	if belongsInIndex(record) {
@@ -233,7 +233,7 @@ func (d Diagnostics) StartSystemSession(serviceRunID string) error {
 		"attributes": map[string]any{"system_session_id": id, "service_run_id": serviceRunID, "session.path": path},
 		"payload":    map[string]any{"path": path},
 	}
-	if err := appendRecords(filepath.Join(d.sessions, id+".jsonl"), record); err != nil {
+	if err := d.append(filepath.Join(d.sessions, id+".jsonl"), record); err != nil {
 		return err
 	}
 	if err := d.writeIndex([]map[string]any{record}); err != nil {
@@ -267,7 +267,7 @@ func (d Diagnostics) FinishSystemSession() error {
 	if err := finalCounts(record, path); err != nil {
 		return err
 	}
-	if err := appendRecords(path, record); err != nil {
+	if err := d.append(path, record); err != nil {
 		return err
 	}
 	return d.writeIndex([]map[string]any{record})
@@ -280,6 +280,9 @@ func (d Diagnostics) PruneTranscripts(now time.Time, retention time.Duration) ([
 	active := ""
 	if id, ok := asString(get(d.system(), "attributes", "system_session_id")); ok {
 		active = filepath.Join(d.sessions, id+".jsonl")
+	}
+	if err := base.CheckInside(d.workspace, d.sessions); err != nil {
+		return nil, err
 	}
 	paths, err := children(d.sessions)
 	if err != nil {
@@ -305,8 +308,11 @@ func (d Diagnostics) writeIndex(records []map[string]any) error {
 	if len(records) == 0 {
 		return nil
 	}
+	if err := base.CheckInside(d.workspace, d.index); err != nil {
+		return err
+	}
 	if info, err := os.Stat(d.index); err != nil || info.Size() < indexMaxBytes {
-		return appendRecords(d.index, records...)
+		return d.append(d.index, records...)
 	}
 	kept, err := readRecords(d.index)
 	if err != nil {
@@ -432,7 +438,10 @@ func safeID(id string) string {
 	return sha256Hex([]byte(id))
 }
 
-func appendRecords(path string, records ...map[string]any) error {
+func (d Diagnostics) append(path string, records ...map[string]any) error {
+	if err := base.CheckInside(d.workspace, path); err != nil {
+		return err
+	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o777); err != nil {
 		return err
 	}

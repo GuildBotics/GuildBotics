@@ -1,0 +1,155 @@
+package api_test
+
+import (
+	"encoding/json/v2"
+	"io/fs"
+	"maps"
+	"os"
+	"path/filepath"
+	"runtime"
+	"testing"
+	"time"
+
+	"guildbotics/go/internal/branvil"
+	"guildbotics/go/internal/branvil/branviltest"
+	"guildbotics/go/internal/server/servertest"
+	"guildbotics/go/internal/workspace"
+)
+
+// treeOf is what each name under dir holds.
+func treeOf(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	tree := map[string]string{}
+	if err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		text := d.Type().String()
+		if d.Type().IsRegular() {
+			text += string(must(os.ReadFile(path)))
+		}
+		tree[must(filepath.Rel(dir, path))] = text
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return tree
+}
+
+// Opening a workspace prunes its old transcripts, appends to its diagnostics
+// and rebuilds its run index: never where a link in it leads outside.
+func TestOpeningAWorkspaceChangesNoFileItsLinksLeadTo(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("the links are Unix ones")
+	}
+	for _, linked := range []struct{ link, target, file string }{
+		{"run/sessions", "", "old.jsonl"},
+		{"run/diagnostics.jsonl", "notes.jsonl", "notes.jsonl"},
+		{"run", "", "system-alerts.json"},
+		{"cache", "", "task-runs/index.jsonl"},
+	} {
+		t.Run(linked.link, func(t *testing.T) {
+			t.Parallel()
+			f := newSetupFixture(t, servertest.Options{})
+			outside, opened := filepath.Join(f.Root, "outside"), filepath.Join(f.Root, "opened")
+			file, link := filepath.Join(outside, linked.file), filepath.Join(opened, ".guildbotics", "local", linked.link)
+			replaceFixtureFile(t, file, "someone's\n")
+			if err := os.Chtimes(file, time.Unix(0, 0), time.Unix(0, 0)); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(filepath.Join(outside, linked.target), link); err != nil {
+				t.Fatal(err)
+			}
+			before := treeOf(t, outside)
+			f.request(t, "POST", "/workspace", map[string]any{"workspace_dir": opened}, 200)
+			f.request(t, "GET", "/system-alerts", nil, 200)
+			after := treeOf(t, outside)
+			// The lock is opened through links, and never written to.
+			delete(after, "shared-write.lock")
+			if !maps.Equal(before, after) {
+				t.Errorf("outside was %q, is %q", before, after)
+			}
+		})
+	}
+}
+
+// The whole .guildbotics may be on another disk.
+func TestAWorkspaceKeptOnAnotherDiskIsRecordedThere(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("the links are Unix ones")
+	}
+	f := newSetupFixture(t, servertest.Options{})
+	disk, opened := filepath.Join(f.Root, "disk"), filepath.Join(f.Root, "opened")
+	old := filepath.Join(disk, "local", "run", "sessions", "old.jsonl")
+	replaceFixtureFile(t, old, "{}\n")
+	if err := os.Chtimes(old, time.Unix(0, 0), time.Unix(0, 0)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(opened, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(disk, filepath.Join(opened, ".guildbotics")); err != nil {
+		t.Fatal(err)
+	}
+	f.request(t, "POST", "/workspace", map[string]any{"workspace_dir": opened}, 200)
+	if names := namesIn(t, filepath.Dir(old)); len(names) != 1 || names[0] == "old.jsonl" {
+		t.Errorf("the transcripts are %v", names)
+	}
+	fileBytes(t, filepath.Join(disk, "local", "run", "diagnostics.jsonl"))
+	fileBytes(t, filepath.Join(disk, "local", "cache", "task-runs", "index.jsonl"))
+}
+
+// A clone may hold directories without write permission (Go's module cache).
+// The move still completes, and so does one stopped after its commit.
+func TestAMoveRemovesClonesWithReadOnlyDirectoriesAndTouchesNoOtherWorkspace(t *testing.T) {
+	t.Parallel()
+	f := newSetupFixture(t, servertest.Options{CodeHost: true})
+	host := branviltest.Start(t, filepath.Join(t.TempDir(), "branvil"), &branvil.MemoryVault{})
+	f.API.AttachCodeHost(schedulerBranvil{host.Service})
+	create := func(name string) string {
+		root := f.result(t, "POST", "/workspace/storage", map[string]any{"name": name, "action": "create"}, 200)["workspace"].(string)
+		replaceFixtureFile(t, filepath.Join(root, ".guildbotics", "config", "team", "project.yml"), "name: "+name+"\n")
+		return root
+	}
+	root, other, target := create("example"), create("other"), t.TempDir()
+	untouched := treeOf(t, other)
+	pkg := filepath.Join(root, ".guildbotics", "local", "clones", "alex", "mod", "pkg")
+	replaceFixtureFile(t, filepath.Join(pkg, "a.go"), "package a\n")
+	if err := os.Chmod(pkg, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(pkg, 0o755) })
+	move := map[string]any{"name": "example", "action": "move", "from": root, "to": target}
+	f.request(t, "POST", "/workspace/storage", move, 200)
+	fileBytes(t, filepath.Join(target, ".guildbotics", "local", "clones", "alex", "mod", "pkg", "a.go"))
+	if _, err := os.Lstat(filepath.Join(root, ".guildbotics")); !os.IsNotExist(err) {
+		t.Errorf("the source remains: %v", err)
+	}
+
+	// Stopped after the commit: the source is the copy to discard.
+	for _, dir := range []string{root, target} {
+		replaceFixtureFile(t, filepath.Join(dir, ".guildbotics", ".move-example"), "")
+	}
+	replaceFixtureFile(t, filepath.Join(root, ".guildbotics", "state", "old"), "")
+	replaceFixtureFile(t, filepath.Join(root, "keep"), "")
+	if err := workspace.Register(f.Data(), root); err != nil {
+		t.Fatal(err)
+	}
+	journal := must(json.Marshal(map[string]any{"Name": "example", "From": root, "To": target, "Marker": ".move-example", "Selected": false}))
+	replaceFixtureFile(t, filepath.Join(f.Data(), "workspace-move.json"), string(journal))
+	moved := treeOf(t, filepath.Join(target, ".guildbotics", "config"))
+	if err := f.API.RecoverStorage(); err != nil {
+		t.Fatal(err)
+	}
+	if !maps.Equal(moved, treeOf(t, filepath.Join(target, ".guildbotics", "config"))) || !maps.Equal(untouched, treeOf(t, other)) {
+		t.Error("the recovery changed a workspace it does not discard")
+	}
+	if left := namesIn(t, root); len(left) != 1 || left[0] != "keep" {
+		t.Errorf("the source still holds %v", left)
+	}
+}
