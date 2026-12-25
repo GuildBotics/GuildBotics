@@ -58,6 +58,10 @@ func (a *API) setupError(w http.ResponseWriter, r *http.Request, err error) {
 		refuse(w, r, &commands.Refusal{Status: 503, Code: "secret_store_unavailable", Params: []string{"reason", unavailable.Error()}})
 		return
 	}
+	if refused := pathRefusal(400, "unsafe_host_path", err); refused != nil {
+		refuse(w, r, refused)
+		return
+	}
 	a.log.Error("configuration request failed", "error", err)
 	fail(w, r, 500, "internal_error", map[string]any{"error_type": "RuntimeError"})
 }

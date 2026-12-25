@@ -1,8 +1,11 @@
 package api_test
 
 import (
+	"maps"
 	"net/http"
+	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -100,5 +103,50 @@ func TestDeviceIsValidatedBeforeItsSuffixOrLabelIsUsed(t *testing.T) {
 		if status := request(id, "Fixture"); status != http.StatusUnprocessableEntity {
 			t.Errorf("%q: %d", id, status)
 		}
+	}
+}
+
+// The device's lock is only a regular file under the machine's own data.
+func TestNoTokenIsIssuedWhereTheDevicesLockLeadsElsewhere(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("the links are Unix ones")
+	}
+	f := servertest.New(t, servertest.Options{CodeHost: true})
+	code := branviltest.Start(t, filepath.Join(f.Root, "branvil"), &branvil.MemoryVault{})
+	f.API.AttachCodeHost(embedded{code.Service.App})
+	body := map[string]any{"origin": code.URL, "device_id": "019691c2-8dc0-7654-8000-0000abc01234", "display_name": "Client"}
+	outside, locks := filepath.Join(f.Root, "outside"), filepath.Join(f.Data(), "run", "git-credentials")
+	replaceFixtureFile(t, filepath.Join(outside, "notes"), "someone's\n")
+	before := treeOf(t, outside)
+	lock := filepath.Join(locks, "abc01234.lock")
+	for _, c := range []struct {
+		place string
+		put   func() error
+	}{
+		{locks, func() error { return os.Symlink(outside, locks) }},
+		{lock, func() error { return os.Symlink(filepath.Join(outside, "notes"), lock) }},
+		{lock, func() error { return os.Symlink(filepath.Join(outside, "missing"), lock) }},
+		{lock, func() error { return os.Mkdir(lock, 0o755) }},
+	} {
+		if err := os.MkdirAll(filepath.Dir(c.place), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.put(); err != nil {
+			t.Fatal(err)
+		}
+		response := f.Call(t, "POST", api.Prefix+"/git-credentials", body)
+		if answer := response.JSON(t); response.Status != http.StatusServiceUnavailable || !strings.Contains(answer["message"].(string), c.place) {
+			t.Errorf("%s: %d %s", c.place, response.Status, response.Body)
+		}
+		if after := treeOf(t, outside); !maps.Equal(before, after) {
+			t.Fatalf("outside was %q, is %q", before, after)
+		}
+		if err := os.Remove(c.place); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if response := f.Call(t, "POST", api.Prefix+"/git-credentials", body); response.Status != http.StatusOK {
+		t.Errorf("without the links: %d %s", response.Status, response.Body)
 	}
 }

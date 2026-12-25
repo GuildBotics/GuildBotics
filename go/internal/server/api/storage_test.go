@@ -46,7 +46,6 @@ func TestOpeningAWorkspaceChangesNoFileItsLinksLeadTo(t *testing.T) {
 	for _, linked := range []struct{ link, target, file string }{
 		{"run/sessions", "", "old.jsonl"},
 		{"run/diagnostics.jsonl", "notes.jsonl", "notes.jsonl"},
-		{"run", "", "system-alerts.json"},
 		{"cache", "", "task-runs/index.jsonl"},
 	} {
 		t.Run(linked.link, func(t *testing.T) {
@@ -67,12 +66,48 @@ func TestOpeningAWorkspaceChangesNoFileItsLinksLeadTo(t *testing.T) {
 			before := treeOf(t, outside)
 			f.request(t, "POST", "/workspace", map[string]any{"workspace_dir": opened}, 200)
 			f.request(t, "GET", "/system-alerts", nil, 200)
-			after := treeOf(t, outside)
-			// The lock is opened through links, and never written to.
-			delete(after, "shared-write.lock")
-			if !maps.Equal(before, after) {
+			if after := treeOf(t, outside); !maps.Equal(before, after) {
 				t.Errorf("outside was %q, is %q", before, after)
 			}
+		})
+	}
+}
+
+// A workspace whose lock would be made or held elsewhere is not opened.
+func TestAWorkspaceIsNotOpenedWhereItsLockLeadsElsewhere(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("the links are Unix ones")
+	}
+	for _, linked := range []struct{ link, target string }{
+		{"", "missing"}, // a disk that is not mounted
+		{"local", ""},
+		{"local/run", ""},
+		{"local/run/shared-write.lock", "notes"},
+		{"local/run/shared-write.lock", "missing"},
+	} {
+		t.Run(linked.link+" to "+linked.target, func(t *testing.T) {
+			t.Parallel()
+			f := newSetupFixture(t, servertest.Options{})
+			outside, opened := filepath.Join(f.Root, "outside"), filepath.Join(f.Root, "opened")
+			replaceFixtureFile(t, filepath.Join(outside, "notes"), "someone's\n")
+			link := filepath.Join(opened, ".guildbotics", linked.link)
+			if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(filepath.Join(outside, linked.target), link); err != nil {
+				t.Fatal(err)
+			}
+			before := treeOf(t, outside)
+			wantConfigCode(t, f.result(t, "POST", "/workspace", map[string]any{"workspace_dir": opened}, 400), "unsafe_host_path")
+			if after := treeOf(t, outside); !maps.Equal(before, after) {
+				t.Errorf("outside was %q, is %q", before, after)
+			}
+			// The real directory in the link's place is what the refusal asks for.
+			if err := os.Remove(link); err != nil {
+				t.Fatal(err)
+			}
+			f.request(t, "POST", "/workspace", map[string]any{"workspace_dir": opened}, 200)
 		})
 	}
 }
