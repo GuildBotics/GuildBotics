@@ -8,6 +8,7 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
+	"log/slog"
 	"maps"
 	"os"
 	"path/filepath"
@@ -222,7 +223,10 @@ func (s RunStore) InterruptRunning(writer *base.Writer, events ActivityEvents) e
 	if len(running) == 0 {
 		return nil
 	}
-	latest := events.latestByTrace()
+	latest, err := events.latestByTrace()
+	if err != nil {
+		return err
+	}
 	for _, record := range running {
 		last, ok := parseRFC3339(record.StartedAt)
 		if !ok {
@@ -595,6 +599,13 @@ func (s RunStore) readable(q question, writer *base.Writer) ([]RunRecord, error)
 	}
 	var records []RunRecord
 	for _, id := range ids {
+		// A recovery ends the runs it reads, so it reads only the workspace's own.
+		if q.kind == runningQuestion {
+			if err := base.CheckInside(s.index.workspace, filepath.Join(s.root, id, "result.json")); err != nil {
+				slog.Warn("recovery leaves out task run " + id + ": " + err.Error())
+				continue
+			}
+		}
 		if record, ok := s.readableRecord(filepath.Join(s.root, id)); ok {
 			records = append(records, record)
 		}

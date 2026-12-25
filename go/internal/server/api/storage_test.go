@@ -2,6 +2,7 @@ package api_test
 
 import (
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"io/fs"
 	"maps"
@@ -14,6 +15,7 @@ import (
 
 	"guildbotics/go/internal/branvil"
 	"guildbotics/go/internal/branvil/branviltest"
+	"guildbotics/go/internal/observability"
 	"guildbotics/go/internal/server/servertest"
 	"guildbotics/go/internal/workspace"
 )
@@ -120,6 +122,155 @@ func TestAWorkspaceIsNotOpenedWhereItsLockLeadsElsewhere(t *testing.T) {
 	}
 }
 
+// recoveredWorkspace is a workspace not opened yet, whose run "own" was left
+// running from 09:00 and has a fact of 10:00. The place outside it is the
+// identity's, which the recovery's writer may change.
+func recoveredWorkspace(t *testing.T) (f setupFixture, state, outside string) {
+	t.Helper()
+	f = newSetupFixture(t, servertest.Options{})
+	state = filepath.Join(f.Root, "opened", ".guildbotics", "state")
+	replaceFixtureFile(t, filepath.Join(state, "task-runs", "own", "result.json"), leftRunning("own"))
+	replaceFixtureFile(t, filepath.Join(state, "events", "2026", "11", "own.json"), factOf("own", "10"))
+	outside = filepath.Join(filepath.Dir(f.identity()), "outside")
+	if err := os.MkdirAll(filepath.Dir(outside), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return f, state, outside
+}
+
+func leftRunning(id string) string {
+	return `{"run_id":"` + id + `","work_kind":"ticket","execution_mode":"autonomous","member_id":"member-of-` + id +
+		`","device_id":"device","started_at":"2026-11-01T09:00:00Z","status":"running"}`
+}
+
+func factOf(run, hour string) string {
+	return `{"local_trace_id":"` + run + `","occurred_at":"2026-11-01T` + hour + `:00:00Z"}`
+}
+
+// wantEndedAtItsFact is that the run of recoveredWorkspace was recovered.
+func wantEndedAtItsFact(t *testing.T, path string) {
+	t.Helper()
+	run := must(observability.ParseRunRecord(fileBytes(t, path)))
+	if run.Status != observability.Interrupted || run.FinishedAt == nil || *run.FinishedAt != "2026-11-01T10:00:00+00:00" {
+		t.Errorf("the workspace's own run is %s", fileBytes(t, path))
+	}
+}
+
+// Opening a workspace ends its own runs, at its own facts. What a link leads
+// outside to is neither, whether or not the run index names it.
+func TestOpeningAWorkspaceRecoversOnlyItsOwnRecords(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("the links are Unix ones")
+	}
+	for _, c := range []struct{ link, target string }{
+		{"task-runs/strange", "strange"},
+		{"task-runs/strange/result.json", "strange/result.json"},
+		{"events/2027", "2027"},
+		{"events/2026/12", "2027/01"},
+		{"events/2026/11/strange.json", "2027/01/strange.json"},
+	} {
+		for _, indexed := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s indexed=%t", c.link, indexed), func(t *testing.T) {
+				t.Parallel()
+				f, state, outside := recoveredWorkspace(t)
+				replaceFixtureFile(t, filepath.Join(outside, "strange", "result.json"), leftRunning("strange"))
+				replaceFixtureFile(t, filepath.Join(outside, "2027", "01", "strange.json"), factOf("own", "23"))
+				link := filepath.Join(state, c.link)
+				if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(filepath.Join(outside, c.target), link); err != nil {
+					t.Fatal(err)
+				}
+				index := filepath.Join(filepath.Dir(state), "local", "cache", "task-runs", "index.jsonl")
+				if indexed {
+					lines := `{"version":1}` + "\n"
+					for _, id := range []string{"own", "strange"} {
+						lines += `{"id":"` + id + `","keys":{"member":"` + id + `","identity":null,"started":"2026-11-01T09:00:00Z","finished":null,"running":true}}` + "\n"
+					}
+					replaceFixtureFile(t, index, lines)
+				}
+				before := treeOf(t, outside)
+				f.request(t, "POST", "/workspace", map[string]any{"workspace_dir": filepath.Join(f.Root, "opened")}, 200)
+				wantEndedAtItsFact(t, filepath.Join(state, "task-runs", "own", "result.json"))
+				if !maps.Equal(before, treeOf(t, outside)) {
+					t.Error("the recovery changed a file outside")
+				}
+				if !indexed && strings.Contains(string(fileBytes(t, index)), "strange") {
+					t.Error("the index holds an entry from outside")
+				}
+			})
+		}
+	}
+}
+
+// Records that cannot be listed are not an absence of runs left running, nor
+// of facts about them: the workspace is not opened, and nothing is ended.
+func TestAWorkspaceWhoseRecordsCannotBeListedIsNotOpened(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name, place string
+		damage      func(state, outside string) error
+	}{
+		{"runs outside", "task-runs", func(state, outside string) error {
+			// Even with no run left running there.
+			return errors.Join(linkAway(filepath.Join(state, "task-runs"), outside),
+				os.Remove(filepath.Join(outside, "own", "result.json")), os.Rename(filepath.Join(outside, "own"), filepath.Join(outside, "strange")))
+		}},
+		{"facts outside", "events", func(state, outside string) error { return linkAway(filepath.Join(state, "events"), outside) }},
+		{"runs not a directory", "task-runs", func(state, outside string) error {
+			return errors.Join(os.Rename(filepath.Join(state, "task-runs"), outside), os.WriteFile(filepath.Join(state, "task-runs"), nil, 0o644))
+		}},
+		{"unreadable month", "events/2026/11", func(state, _ string) error { return os.Chmod(filepath.Join(state, "events", "2026", "11"), 0) }},
+		// Its entries' names are listed, and nothing more is known of them.
+		{"unreadable year's entries", "events/2026", func(state, _ string) error { return os.Chmod(filepath.Join(state, "events", "2026"), 0o444) }},
+		{"unreadable runs' entries", "task-runs", func(state, _ string) error { return os.Chmod(filepath.Join(state, "task-runs"), 0o444) }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			if runtime.GOOS == "windows" {
+				t.Skip("the links and modes are Unix ones")
+			}
+			if strings.HasPrefix(c.name, "unreadable") && os.Geteuid() == 0 {
+				t.Skip("root reads any directory")
+			}
+			f, state, outside := recoveredWorkspace(t)
+			t.Cleanup(func() {
+				for _, dir := range []string{"task-runs", "events/2026", "events/2026/11"} {
+					_ = os.Chmod(filepath.Join(state, dir), 0o755)
+				}
+			})
+			selected := f.API.Selected().Workspace
+			if err := c.damage(state, outside); err != nil {
+				t.Fatal(err)
+			}
+			refused := f.result(t, "POST", "/workspace", map[string]any{"workspace_dir": filepath.Join(f.Root, "opened")}, 400)
+			wantConfigCode(t, refused, "unsafe_host_path")
+			if place := filepath.Join(state, c.place); !strings.Contains(refused["message"].(string), place) {
+				t.Errorf("the refusal does not name %s: %v", place, refused)
+			}
+			if c.name == "runs outside" {
+				// Not even listed to index them.
+				assertMissing(t, filepath.Join(filepath.Dir(state), "local", "cache", "task-runs", "index.jsonl"))
+			}
+			if now := f.API.Selected().Workspace; now != selected {
+				t.Errorf("selected %q", now)
+			}
+			for _, dir := range []string{filepath.Join(state, "task-runs"), outside} {
+				if data, err := os.ReadFile(filepath.Join(dir, "own", "result.json")); err == nil && string(data) != leftRunning("own") {
+					t.Errorf("the run was ended: %s", data)
+				}
+			}
+		})
+	}
+}
+
+// linkAway moves dir to outside and leaves a link to it.
+func linkAway(dir, outside string) error {
+	return errors.Join(os.Rename(dir, outside), os.Symlink(outside, dir))
+}
+
 // The service runs without the records it may not write.
 func TestTheServiceStartsWhereItsDiagnosticsLeadOutside(t *testing.T) {
 	t.Parallel()
@@ -153,6 +304,9 @@ func TestAWorkspaceKeptOnAnotherDiskIsRecordedThere(t *testing.T) {
 	f := newSetupFixture(t, servertest.Options{})
 	disk, opened := filepath.Join(f.Root, "disk"), filepath.Join(f.Root, "opened")
 	old := filepath.Join(disk, "local", "run", "sessions", "old.jsonl")
+	own := filepath.Join(disk, "state", "task-runs", "own", "result.json")
+	replaceFixtureFile(t, own, leftRunning("own"))
+	replaceFixtureFile(t, filepath.Join(disk, "state", "events", "2026", "11", "own.json"), factOf("own", "10"))
 	replaceFixtureFile(t, old, "{}\n")
 	if err := os.Chtimes(old, time.Unix(0, 0), time.Unix(0, 0)); err != nil {
 		t.Fatal(err)
@@ -167,6 +321,7 @@ func TestAWorkspaceKeptOnAnotherDiskIsRecordedThere(t *testing.T) {
 	if names := namesIn(t, filepath.Dir(old)); len(names) != 1 || names[0] == "old.jsonl" {
 		t.Errorf("the transcripts are %v", names)
 	}
+	wantEndedAtItsFact(t, own)
 	fileBytes(t, filepath.Join(disk, "local", "run", "diagnostics.jsonl"))
 	fileBytes(t, filepath.Join(disk, "local", "cache", "task-runs", "index.jsonl"))
 }

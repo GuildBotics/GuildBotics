@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"math"
 	"os"
 	"path/filepath"
@@ -286,6 +287,40 @@ func children(path string) ([]string, error) {
 		paths = append(paths, filepath.Join(path, entry.Name()))
 	}
 	return paths, nil
+}
+
+// childrenInside is children for a recovery, which decides from what it
+// finds: a directory outside the workspace's .guildbotics fails as one whose
+// entries cannot be inspected does, naming it, and an entry a link leads
+// outside to is left out.
+func childrenInside(workspace, path string) ([]string, error) {
+	var inside []string
+	err := base.CheckInside(workspace, path)
+	if err == nil {
+		var paths []string
+		paths, err = children(path)
+		for _, entry := range paths {
+			info, failed := os.Lstat(entry)
+			if failed != nil {
+				err = failed
+				break
+			}
+			if info.Mode()&fs.ModeSymlink != 0 {
+				if failed := base.CheckInside(workspace, entry); failed != nil {
+					slog.Warn("recovery leaves out " + entry + ": " + failed.Error())
+					continue
+				}
+			}
+			inside = append(inside, entry)
+		}
+	}
+	if failed, ok := errors.AsType[*fs.PathError](err); ok {
+		return nil, &base.PathProblem{Kind: base.PathUnavailable, Path: path, Err: failed}
+	}
+	if err != nil {
+		return nil, &base.PathProblem{Kind: base.PathLink, Path: path, Err: err}
+	}
+	return inside, nil
 }
 
 // anyAsBase reads every Go any as base.ParseJSON does, keeping integers
