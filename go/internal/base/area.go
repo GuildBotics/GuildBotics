@@ -263,7 +263,18 @@ func (a Area) ReadDir(path string) ([]os.DirEntry, error) {
 	return dir.ReadDir()
 }
 
-// Stat is what is at path.
+// Mode is the type and permissions of what is at path, told without opening
+// it.
+func (a Area) Mode(path string) (fs.FileMode, error) {
+	var mode fs.FileMode
+	err := a.in(path, false, func(dir *Dir, name string) (err error) {
+		mode, err = refuseLink(dir, name)
+		return err
+	})
+	return mode, err
+}
+
+// Stat is what is at path, which has to be readable.
 func (a Area) Stat(path string) (fs.FileInfo, error) {
 	var info fs.FileInfo
 	err := a.in(path, false, func(dir *Dir, name string) error {

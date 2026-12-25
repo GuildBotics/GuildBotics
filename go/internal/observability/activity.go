@@ -55,7 +55,7 @@ type ActivityEvents struct {
 // cannot be listed.
 func (a ActivityEvents) latestByTrace() (map[string]time.Time, error) {
 	latest := map[string]time.Time{}
-	years, err := children(a.area(), a.root)
+	years, err := recoverable(a.area(), a.root)
 	if err != nil {
 		return nil, err
 	}
@@ -63,7 +63,7 @@ func (a ActivityEvents) latestByTrace() (map[string]time.Time, error) {
 		if !isDir(a.area(), year) {
 			continue
 		}
-		months, err := children(a.area(), year)
+		months, err := recoverable(a.area(), year)
 		if err != nil {
 			return nil, err
 		}
@@ -71,7 +71,7 @@ func (a ActivityEvents) latestByTrace() (map[string]time.Time, error) {
 			if !isDir(a.area(), month) {
 				continue
 			}
-			paths, err := children(a.area(), month)
+			paths, err := recoverable(a.area(), month)
 			if err != nil {
 				return nil, err
 			}

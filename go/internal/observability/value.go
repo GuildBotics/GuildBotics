@@ -251,20 +251,12 @@ func hasExtension(path, ext string) bool {
 	return i > 0 && name != ".." && name[i+1:] == ext
 }
 
-// stat is what is at path in area, nil for nothing. A link is told to the
-// log, and is nothing a display or a recovery reads.
-func stat(area base.Area, path string) fs.FileInfo {
-	info, err := area.Stat(path)
-	if err != nil {
-		warnOfLink(err)
-		return nil
-	}
-	return info
-}
-
+// isDir is whether path is a directory in area. A link is told to the log, and
+// is nothing a display reads.
 func isDir(area base.Area, path string) bool {
-	info := stat(area, path)
-	return info != nil && info.IsDir()
+	mode, err := area.Mode(path)
+	warnOfLink(err)
+	return err == nil && mode.IsDir()
 }
 
 // warnOfLink tells the log where a link is that left something out.
@@ -301,6 +293,28 @@ func children(area base.Area, path string) ([]string, error) {
 		paths = append(paths, filepath.Join(path, entry.Name()))
 	}
 	return paths, err
+}
+
+// recoverable is children for the recovery: a link among them is left out, and
+// one of which nothing is known fails the listing.
+func recoverable(area base.Area, path string) ([]string, error) {
+	paths, err := children(area, path)
+	if err != nil {
+		return nil, err
+	}
+	var kept []string
+	for _, entry := range paths {
+		_, err := area.Mode(entry)
+		if base.IsManagedLink(err) {
+			warnOfLink(err)
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		kept = append(kept, entry)
+	}
+	return kept, nil
 }
 
 // anyAsBase reads every Go any as base.ParseJSON does, keeping integers

@@ -173,10 +173,13 @@ func (x runIndex) candidates(q question, writer *base.Writer) ([]string, error) 
 	// listed, as the full scan of Records did; the screens' reads skip them.
 	var dirs []string
 	var err error
-	if q.kind == betweenQuestion {
-		dirs = readableChildren(x.area(), x.records)
-	} else {
+	switch q.kind {
+	case workQuestion, memberQuestion:
 		dirs, err = children(x.area(), x.records)
+	case runningQuestion:
+		dirs, err = recoverable(x.area(), x.records)
+	default:
+		dirs = readableChildren(x.area(), x.records)
 	}
 	if err != nil {
 		return nil, err
