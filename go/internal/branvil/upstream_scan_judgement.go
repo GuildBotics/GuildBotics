@@ -6,11 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"path"
 	"slices"
 	"strings"
 	"unicode/utf8"
 
 	"guildbotics/go/internal/base"
+	"guildbotics/go/internal/branvil/cifile"
 	"guildbotics/go/internal/branvil/store"
 	"guildbotics/go/internal/runner/ci"
 )
@@ -250,8 +252,11 @@ func (s *scanRun) coverEntries(ctx context.Context, src *scanSource, evidence *s
 
 // basis is what the agreed judgements rest on, in the analyzed code.
 func (s *scanRun) basis(ctx context.Context, rec *scanRecord) (*scanBasis, error) {
-	b := &scanBasis{Rule: rec.Evidence.Rule, Sink: rec.Evidence.Sink, Watched: map[string]string{}, Places: []scanPlace{}, Followed: []scanPlace{},
+	b := &scanBasis{Flows: []string{}, Configuration: rec.Evidence.Configuration, Rule: rec.Evidence.Rule, Sink: rec.Evidence.Sink, Watched: map[string]string{}, Places: []scanPlace{}, Followed: []scanPlace{},
 		Head: rec.Head, Pull: rec.Pull, Analyses: rec.Evidence.Analyses, Judgements: rec.Judgements, Jobs: []string{}}
+	for _, flow := range rec.Evidence.Flows {
+		b.Flows = append(b.Flows, flow.ID)
+	}
 	places := map[scanPlace]bool{rec.Evidence.Sink: true}
 	followed, entries := map[scanPlace]bool{}, map[string]bool{}
 	src := s.scanSource(s.repo, rec.Evidence.Tree)
@@ -299,14 +304,73 @@ func (s *scanRun) basis(ctx context.Context, rec *scanRecord) (*scanBasis, error
 	return b, nil
 }
 
-// testedAt is whether the cited tests' jobs succeeded on the judged head. A
-// job that did not run there proves nothing.
-func (s *scanRun) testedAt(rec *scanRecord) (jobs []string, err error) {
-	names := map[string]bool{}
+// of are the results of the test in a report. pkg is the test's Go package. A
+// report names a Go test by its package, a Python test by its module and class,
+// and others by their file; the results of its subtests and parameters count.
+func (t ScanTest) of(report []cifile.Case, pkg string) (found []cifile.Case) {
+	module := strings.ReplaceAll(strings.TrimSuffix(t.Path, path.Ext(t.Path)), "/", ".")
+	for _, c := range report {
+		here, name := c.Class == t.Path || strings.HasSuffix(t.Path, "/"+c.Class) && c.Class != "", c.Name
+		switch path.Ext(t.Path) {
+		case ".go":
+			here = pkg != "" && c.Class == pkg
+			name, _, _ = strings.Cut(name, "/")
+		case ".py":
+			here = c.Class == module || strings.HasPrefix(c.Class, module+".")
+			name, _, _ = strings.Cut(name, "[")
+		default:
+			// Vitest joins the names of the suites around a test.
+			if i := strings.LastIndex(name, " > "); i >= 0 {
+				name = name[i+len(" > "):]
+			}
+		}
+		if here && name == t.Name {
+			found = append(found, c)
+		}
+	}
+	return found
+}
+
+// passed is whether the report of the attempt shows that the cited tests ran
+// and passed. That the job succeeded does not say that it ran them.
+func (s *scanRun) passed(ctx context.Context, src *scanSource, x *Attempt, tests map[ScanTest]bool) error {
+	result, err := read(s.Store, func(r *store.Reader) (*Attempt, error) { return ResultAttempt(r, x) })
+	if err != nil {
+		return err
+	}
+	report, ok := s.testCases(result)
+	if !ok {
+		return &scanProblem{fmt.Sprintf("The job %s has no JUnit report (junit of an artifact) that shows which tests it ran.", x.Job.Name)}
+	}
+	for test := range tests {
+		pkg := ""
+		if strings.HasSuffix(test.Path, ".go") {
+			if pkg, err = src.goPackage(ctx, path.Dir(test.Path)); err != nil {
+				return err
+			}
+		}
+		results := test.of(report, pkg)
+		if len(results) == 0 {
+			return &scanProblem{fmt.Sprintf("The job %s did not run %s on the head.", x.Job.Name, test.id())}
+		}
+		if slices.ContainsFunc(results, func(c cifile.Case) bool { return c.Failed || c.Skipped }) {
+			return &scanProblem{fmt.Sprintf("The job %s skipped or failed %s on the head, at least in part.", x.Job.Name, test.id())}
+		}
+	}
+	return nil
+}
+
+// testedAt are the attempts in which the cited tests passed on the judged
+// head. A job that did not run there proves nothing.
+func (s *scanRun) testedAt(ctx context.Context, rec *scanRecord) (jobs []string, err error) {
+	names := map[string]map[ScanTest]bool{}
 	for _, judgement := range rec.Judgements {
 		for _, check := range judgement.Opinion.Checks {
 			for _, test := range check.Tests {
-				names[test.Job] = true
+				if names[test.Job] == nil {
+					names[test.Job] = map[ScanTest]bool{}
+				}
+				names[test.Job][test] = true
 			}
 		}
 	}
@@ -315,11 +379,12 @@ func (s *scanRun) testedAt(rec *scanRecord) (jobs []string, err error) {
 		if err != nil || run == nil {
 			return nil, err
 		}
-		return CurrentAttempts(r, s.repo.ID, rec.Head, slices.DeleteFunc(run.Pipeline.JobList(), func(j ci.JobDef) bool { return !names[j.Name] }))
+		return CurrentAttempts(r, s.repo.ID, rec.Head, slices.DeleteFunc(run.Pipeline.JobList(), func(j ci.JobDef) bool { return names[j.Name] == nil }))
 	})
 	if err != nil {
 		return nil, err
 	}
+	src := s.scanSource(s.repo, rec.Head)
 	for _, name := range slices.Sorted(maps.Keys(names)) {
 		i := slices.IndexFunc(attempts, func(x Attempt) bool { return x.Job.Name == name })
 		switch {
@@ -328,6 +393,9 @@ func (s *scanRun) testedAt(rec *scanRecord) (jobs []string, err error) {
 		case attempts[i].PathSkip != nil:
 			return nil, &scanProblem{fmt.Sprintf("The job %s was skipped on the head.", name)}
 		case attempts[i].concluded("success"):
+			if err = s.passed(ctx, src, &attempts[i], names[name]); err != nil {
+				return nil, err
+			}
 			jobs = append(jobs, attempts[i].ID)
 		case attempts[i].Status != "completed":
 			return nil, &scanDelay{fmt.Sprintf("The job %s has not ended.", name)}

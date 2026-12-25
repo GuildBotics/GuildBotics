@@ -12,8 +12,8 @@ import (
 	"unicode/utf8"
 )
 
-// The failures of a JUnit report, read while the attempt's declared report
-// artifact is there. The service records them (`ci_test_failures`).
+// The cases of a JUnit report, read while the attempt's declared report
+// artifact is there. The service records the failures (`ci_test_failures`).
 
 const (
 	maxReportBytes       = 8 << 20
@@ -36,24 +36,35 @@ func ValidTestName(name string) bool {
 // attribute values the report's text is not used.
 var attributeSpaces = strings.NewReplacer("\r\n", " ", "\r", " ", "\n", " ", "\t", " ")
 
-// testCase is an open test case directly in a test suite.
-type testCase struct {
-	order  int
-	name   string
-	failed bool
+// Case is the result of a test: a case directly in a test suite.
+type Case struct {
+	Class, Name     string
+	Failed, Skipped bool
 }
 
-// FailedNames are the names of the test cases of a JUnit report that have a
-// failure or an error: the cases directly in a `testsuite`, of a report
-// whose root is `testsuite` or `testsuites`, the first 256 distinct names in
-// document order, sorted. The document is read as a whole and refused, as
+// FailedNames are the names of the cases that have a failure or an error: the
+// first 256 distinct ones, sorted.
+func FailedNames(cases []Case) []string {
+	var names []string
+	for _, c := range cases {
+		if c.Failed && ValidTestName(c.Name) && len(names) < maxFailuresPerReport && !slices.Contains(names, c.Name) {
+			names = append(names, c.Name)
+		}
+	}
+	slices.Sort(names)
+	return names
+}
+
+// Cases are the test cases of a JUnit report in document order: the cases
+// directly in a `testsuite`, of a report whose root is `testsuite` or
+// `testsuites`. The document is read as a whole and refused, as
 // the Rust service refused it, when it is not well-formed, has a DTD, or
 // has more than 250,000 nodes as roxmltree counts them (the document, its
 // elements, text, comments and processing instructions; not the XML
 // declaration nor whitespace outside the root). A leading byte order mark
 // is skipped, as roxmltree skips it. Unlike roxmltree, an undeclared
 // namespace prefix or a repeated attribute is not refused.
-func FailedNames(report string) ([]string, error) {
+func Cases(report string) ([]Case, error) {
 	report = strings.TrimPrefix(report, "\uFEFF")
 	decoder := xml.NewDecoder(strings.NewReader(attributeSpaces.Replace(report)))
 	// The declared encoding is not looked at: the report is UTF-8.
@@ -61,10 +72,10 @@ func FailedNames(report string) ([]string, error) {
 	// path holds the local names of the open elements, and cases the test
 	// case each of them is, if any.
 	var path []string
-	var cases []*testCase
-	var failed []testCase
+	var cases []*Case
+	var found []*Case
 	rootSeen, junit := false, false
-	for tokens, nodes := 0, 1; ; tokens++ {
+	for nodes := 1; ; {
 		token, err := decoder.Token()
 		if err == io.EOF && rootSeen {
 			break
@@ -89,42 +100,41 @@ func FailedNames(report string) ([]string, error) {
 			}
 		case xml.StartElement:
 			local := token.Name.Local
-			var current *testCase
+			var current *Case
 			switch {
 			case len(path) == 0 && rootSeen:
 				return nil, errors.New("the report has a second root element")
 			case len(path) == 0:
 				rootSeen, junit = true, local == "testsuite" || local == "testsuites"
 			case local == "testcase" && path[len(path)-1] == "testsuite":
-				current = &testCase{order: tokens}
+				current = &Case{}
+				found = append(found, current)
 				for _, attribute := range token.Attr {
-					if attribute.Name.Space == "" && attribute.Name.Local == "name" {
-						current.name = attribute.Value
+					switch {
+					case attribute.Name.Space != "":
+					case attribute.Name.Local == "name":
+						current.Name = attribute.Value
+					case attribute.Name.Local == "classname":
+						current.Class = attribute.Value
 					}
 				}
 			case (local == "failure" || local == "error") && cases[len(cases)-1] != nil:
-				cases[len(cases)-1].failed = true
+				cases[len(cases)-1].Failed = true
+			case local == "skipped" && cases[len(cases)-1] != nil:
+				cases[len(cases)-1].Skipped = true
 			}
 			path, cases = append(path, local), append(cases, current)
 		case xml.EndElement:
-			if current := cases[len(cases)-1]; current != nil && current.failed && ValidTestName(current.name) {
-				failed = append(failed, *current)
-			}
 			path, cases = path[:len(path)-1], cases[:len(cases)-1]
 		}
 	}
-	var names []string
-	if !junit {
-		return names, nil
-	}
-	slices.SortFunc(failed, func(a, b testCase) int { return a.order - b.order })
-	for _, c := range failed {
-		if len(names) < maxFailuresPerReport && !slices.Contains(names, c.name) {
-			names = append(names, c.name)
+	var results []Case
+	if junit {
+		for _, c := range found {
+			results = append(results, *c)
 		}
 	}
-	slices.Sort(names)
-	return names, nil
+	return results, nil
 }
 
 // countsAsNode is whether roxmltree makes a node of token, read outside
@@ -141,9 +151,9 @@ func countsAsNode(token xml.Token, outside bool) bool {
 	return true
 }
 
-// ReadReport is FailedNames of the report entry of the zip archive, an
+// ReadReport is Cases of the report entry of the zip archive, an
 // entry named exactly so: a regular file of at most 8 MiB of UTF-8.
-func ReadReport(archive, entry string) ([]string, error) {
+func ReadReport(archive, entry string) ([]Case, error) {
 	r, err := zip.OpenReader(archive)
 	if err != nil {
 		return nil, err
@@ -175,5 +185,5 @@ func ReadReport(archive, entry string) ([]string, error) {
 	if len(data) > maxReportBytes || !utf8.Valid(data) {
 		return nil, errors.New("the report is no UTF-8 text of at most 8 MiB")
 	}
-	return FailedNames(string(data))
+	return Cases(string(data))
 }

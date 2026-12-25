@@ -5,8 +5,8 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-	"path"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -20,32 +20,42 @@ const (
 	// scanFlowStep is what the limit of data flows is raised by when an
 	// analysis reached it.
 	scanFlowStep = 4
-	// defaultScanFlows is how many data flows CodeQL reports per alert unless
-	// it is told otherwise.
-	defaultScanFlows = 4
 )
 
 // scanDispatch is an analysis asked for with a higher limit of data flows.
 type scanDispatch struct {
 	MaxPaths int `json:"max_paths"`
-	// After is the newest analysis of the ref before it was asked for.
-	After uint64 `json:"after"`
+}
+
+// scanFlow is a whole data flow: the entry it starts at, and its steps from
+// source to sink as indexes into the evidence's. Its ID names the code of the
+// steps, not their line numbers.
+type scanFlow struct {
+	ID    string `json:"id"`
+	Entry string `json:"entry"`
+	Steps []int  `json:"steps"`
 }
 
 // scanEvidence is what the complete analyses of one commit and the code of
 // that commit say about an alert.
 type scanEvidence struct {
 	Head string `json:"head_sha"`
+	// Updated is the alert's last change when the evidence was gathered.
+	Updated string `json:"updated"`
 	// Reported is false when no analysis of the commit reports the alert.
-	Reported bool             `json:"reported"`
-	Rule     string           `json:"rule"`
-	Sink     scanPlace        `json:"sink"`
-	Line     uint64           `json:"line"`
-	Code     string           `json:"code"`
-	MaxPaths int              `json:"max_paths"`
-	Flows    int              `json:"flows"`
-	Entries  []ScanEntry      `json:"entries"`
-	Analyses []githubAnalysis `json:"analyses"`
+	Reported bool        `json:"reported"`
+	Rule     string      `json:"rule"`
+	Sink     scanPlace   `json:"sink"`
+	Line     uint64      `json:"line"`
+	Code     string      `json:"code"`
+	Entries  []ScanEntry `json:"entries"`
+	// Steps are the distinct steps of the data flows.
+	Steps    []codeScanningStep `json:"steps"`
+	Flows    []scanFlow         `json:"flows"`
+	Analyses []githubAnalysis   `json:"analyses"`
+	// Configuration identifies how the code was analyzed: the workflows, and
+	// the settings and versions of every analysis.
+	Configuration []string `json:"configuration"`
 	// Tree is the analyzed code: the commit's, or its merge into the base.
 	Tree string `json:"tree"`
 }
@@ -125,16 +135,15 @@ func (s *scanRun) gather(ctx context.Context, rec *scanRecord, pull uint64) (*sc
 		}
 		ref, branch = fmt.Sprintf("refs/pull/%d/merge", *x.Number), s.pulls[pull].Head
 	}
-	if err := s.sameAnalysis(ctx, rec.Head, pull != 0); err != nil {
+	workflows, err := s.workflows(ctx, rec.Head, pull != 0)
+	if err != nil {
 		return nil, err
 	}
-	var after uint64
-	limit := s.setting.MaxPaths
 	if rec.Dispatch != nil {
 		// A workflow is dispatched on a branch, not on a pull request's merge.
-		ref, after, limit = "refs/heads/"+branch, rec.Dispatch.After, rec.Dispatch.MaxPaths
+		ref = "refs/heads/" + branch
 	}
-	analyses, err := s.analyses(ctx, ref, rec.Head, after)
+	analyses, err := s.analyses(ctx, ref, rec.Head)
 	if err != nil {
 		return nil, err
 	}
@@ -142,21 +151,40 @@ func (s *scanRun) gather(ctx context.Context, rec *scanRecord, pull uint64) (*sc
 	if err != nil {
 		return nil, unready(err)
 	}
-	out := &scanEvidence{Head: rec.Head, Rule: alert.definition(), MaxPaths: limit, Entries: []ScanEntry{}, Analyses: analyses}
+	out := &scanEvidence{Head: rec.Head, Updated: alert.UpdatedAt, Rule: alert.definition(), Entries: []ScanEntry{},
+		Steps: []codeScanningStep{}, Flows: []scanFlow{}, Analyses: analyses, Configuration: []string{workflows}}
 	var results []sarifResult
-	truncated := false
+	// reached is the lowest limit that an analysis of the alert reached.
+	reached := 0
 	for _, analysis := range analyses {
 		var report githubSARIF
 		if err := s.upstream.github.sarif(ctx, s.reader, fmt.Sprintf("%s/code-scanning/analyses/%d", s.root(), analysis.ID), &report); err != nil {
 			return nil, unready(err)
 		}
-		if report.Runs == nil {
+		if len(report.Runs) == 0 {
 			return nil, &scanProblem{fmt.Sprintf("The report of analysis %d has no runs.", analysis.ID)}
 		}
-		most, reported := 0, 0
+		version := deref(analysis.Tool.Version)
+		if version == "" {
+			return nil, &scanProblem{fmt.Sprintf("Analysis %d does not tell the version of CodeQL.", analysis.ID)}
+		}
 		for _, run := range report.Runs {
+			if run.Results == nil {
+				return nil, &scanProblem{fmt.Sprintf("A run of analysis %d has no results, not even an empty list.", analysis.ID)}
+			}
+			// Only the run itself tells which limit it applied: another run of
+			// the workflow may have ended first.
+			limit, err := strconv.Atoi(run.Properties.MaxPaths)
+			if err != nil || limit < 1 {
+				return nil, &scanProblem{fmt.Sprintf("Analysis %d does not tell how many data flows per alert it reports at most (maxPaths).", analysis.ID)}
+			}
+			if rec.Dispatch != nil && limit < rec.Dispatch.MaxPaths {
+				return nil, &scanDelay{fmt.Sprintf("The newest analysis of %s reports %d data flows per alert at most, not the %d asked for.", analysis.Category, limit, rec.Dispatch.MaxPaths)}
+			}
+			for _, pack := range run.Tool.Extensions {
+				version += " " + pack.Name + "@" + pack.Version
+			}
 			for _, result := range run.Results {
-				most = max(most, len(result.CodeFlows))
 				if result.Properties.Alert != alert.Number {
 					continue
 				}
@@ -164,21 +192,20 @@ func (s *scanRun) gather(ctx context.Context, rec *scanRecord, pull uint64) (*sc
 					return nil, &scanProblem{fmt.Sprintf("Analysis %d reports the alert for the rule %s.", analysis.ID, result.RuleID)}
 				}
 				results = append(results, result)
-				out.Flows += len(result.CodeFlows)
-				reported = max(reported, len(result.CodeFlows))
-				truncated = truncated || len(result.CodeFlows) >= limit
+				if len(result.CodeFlows) >= limit && (reached == 0 || limit < reached) {
+					reached = limit
+				}
 			}
 		}
-		if reported == defaultScanFlows && most == reported && limit > reported {
-			return nil, &scanProblem{fmt.Sprintf("Analysis %d shows no more than CodeQL's default of %d data flows, so it may not have applied the limit of %d.", analysis.ID, reported, limit)}
-		}
+		out.Configuration = append(out.Configuration, fmt.Sprintf("%s: CodeQL %s, settings %.12s", analysis.Category, version, scanHash(analysis.Key+"\x00"+analysis.Environment)))
 	}
+	slices.Sort(out.Configuration)
 	if len(results) == 0 {
 		return out, nil
 	}
 	out.Reported = true
-	if truncated {
-		return nil, s.raiseLimit(ctx, rec, branch, limit)
+	if reached > 0 {
+		return nil, s.raiseLimit(ctx, rec, branch, reached)
 	}
 	if out.Tree, err = s.analyzedTree(ctx, analyses, rec.Head); err != nil {
 		return nil, err
@@ -186,35 +213,36 @@ func (s *scanRun) gather(ctx context.Context, rec *scanRecord, pull uint64) (*sc
 	return out, s.enter(ctx, out, results)
 }
 
-// sameAnalysis refuses a head that changes how it is analyzed, or whose
-// workflow does not take the limit: its results do not compare with the
+// workflows identifies the .github of head, which defines its analysis. A pull
+// request that changes it is refused: its results do not compare with the
 // configured ones.
-func (s *scanRun) sameAnalysis(ctx context.Context, head string, compare bool) error {
-	dir := s.Layout.RepoDir(s.repo.Path)
-	if compare {
-		out, err := s.git.run(ctx, dir, "diff", "--quiet", "--no-ext-diff", s.main, head, "--", ".github")
+func (s *scanRun) workflows(ctx context.Context, head string, compare bool) (string, error) {
+	tree := func(commit string) (string, error) {
+		out, err := s.git.run(ctx, s.Layout.RepoDir(s.repo.Path), "rev-parse", "--verify", "--quiet", commit+":.github")
 		if err != nil {
-			return err
-		}
-		if out.Status > 1 {
-			return errInternal("git diff: " + out.Stderr)
+			return "", err
 		}
 		if !out.ok() {
-			return &scanProblem{fmt.Sprintf("The head's .github differs from %s's, so its analysis is not the configured one.", s.repo.DefaultBranch)}
+			return "", &scanProblem{"The analyzed commit has no .github directory."}
+		}
+		return strings.TrimSpace(out.text()), nil
+	}
+	have, err := tree(head)
+	if err != nil {
+		return "", err
+	}
+	if compare {
+		if want, err := tree(s.main); err != nil {
+			return "", err
+		} else if have != want {
+			return "", &scanProblem{fmt.Sprintf("The head's .github differs from %s's, so its analysis is not the configured one.", s.repo.DefaultBranch)}
 		}
 	}
-	workflow, err := s.scanSource(s.repo, head).file(ctx, path.Join(".github/workflows", s.setting.Workflow))
-	if err != nil {
-		return err
-	}
-	if workflow == nil || !strings.Contains(workflow.text, "--max-paths") {
-		return &scanProblem{"The configured workflow does not set the number of data flows CodeQL reports."}
-	}
-	return nil
+	return ".github " + have[:12], nil
 }
 
 // analyses are the newest of each configuration for head on ref.
-func (s *scanRun) analyses(ctx context.Context, ref, head string, after uint64) ([]githubAnalysis, error) {
+func (s *scanRun) analyses(ctx context.Context, ref, head string) ([]githubAnalysis, error) {
 	g := s.upstream.github
 	all, err := githubPages[githubAnalysis](ctx, g, s.reader, s.root()+"/code-scanning/analyses?tool_name="+codeQL+"&ref="+githubEscape(ref, false)+"&", "")
 	if err != nil {
@@ -224,7 +252,7 @@ func (s *scanRun) analyses(ctx context.Context, ref, head string, after uint64) 
 	current := map[string]bool{}
 	found := []githubAnalysis{}
 	for _, analysis := range all {
-		if analysis.ID <= after || slices.ContainsFunc(found, func(x githubAnalysis) bool { return x.Category == analysis.Category }) {
+		if slices.ContainsFunc(found, func(x githubAnalysis) bool { return x.Category == analysis.Category }) {
 			continue
 		}
 		if _, read := current[analysis.Commit]; !read {
@@ -262,16 +290,8 @@ func (s *scanRun) raiseLimit(ctx context.Context, rec *scanRecord, branch string
 	if err != nil {
 		return unready(err)
 	}
-	g := s.upstream.github
-	analyses, err := githubPages[githubAnalysis](ctx, g, s.reader, s.root()+"/code-scanning/analyses?tool_name="+codeQL+"&ref="+githubEscape("refs/heads/"+branch, false)+"&", "")
-	if err != nil {
-		return unready(err)
-	}
 	next := scanDispatch{MaxPaths: min(limit*scanFlowStep, maxScanFlows)}
-	for _, analysis := range analyses {
-		next.After = max(next.After, analysis.ID)
-	}
-	resp, err := g.request(ctx, http.MethodPost, who, s.root()+"/actions/workflows/"+githubEscape(s.setting.Workflow, false)+"/dispatches", "",
+	resp, err := s.upstream.github.request(ctx, http.MethodPost, who, s.root()+"/actions/workflows/"+githubEscape(s.setting.Workflow, false)+"/dispatches", "",
 		map[string]any{"ref": branch, "inputs": map[string]string{"max_paths": fmt.Sprint(next.MaxPaths)}})
 	if err != nil {
 		return unready(err)
@@ -320,51 +340,72 @@ func (s *scanRun) analyzedTree(ctx context.Context, analyses []githubAnalysis, h
 // the references to the function of the operation, which data flows may omit.
 func (s *scanRun) enter(ctx context.Context, out *scanEvidence, results []sarifResult) error {
 	src := s.scanSource(s.repo, out.Tree)
-	at := func(step codeScanningStep) (scanPlace, string, error) {
+	at := func(kind string, step codeScanningStep) (ScanEntry, error) {
 		file, err := src.file(ctx, step.Path)
 		if err != nil {
-			return scanPlace{}, "", err
+			return ScanEntry{}, err
 		}
 		if file == nil || step.Line == 0 || step.Line > uint64(len(file.lines)) {
-			return scanPlace{}, "", &scanProblem{fmt.Sprintf("The analysis names %s:%d, which the analyzed commit lacks.", step.Path, step.Line)}
+			return ScanEntry{}, &scanProblem{fmt.Sprintf("The analysis names %s:%d, which the analyzed commit lacks.", step.Path, step.Line)}
 		}
-		return scanPlace{step.Path, file.symbolAt(step.Line)}, file.line(step.Line), nil
+		return newScanEntry(kind, step.Path, file, step.Line), nil
 	}
-	index := map[string]int{}
+	index, steps, flows := map[string]int{}, map[codeScanningStep]int{}, map[string]bool{}
+	// codes identify the code of the steps.
+	var codes []string
 	for _, result := range results {
 		if len(result.Locations) == 0 {
 			return &scanProblem{"The analysis reports the alert without a location."}
 		}
-		sink := result.Locations[0].step(s.reader.token)
-		place, code, err := at(sink)
+		sink, err := at("", result.Locations[0].step(s.reader.token))
 		if err != nil {
 			return err
 		}
-		if out.Line != 0 && place != out.Sink {
+		if out.Line != 0 && sink.Place != out.Sink {
 			return &scanProblem{"The analyses report the alert in different functions."}
 		}
-		out.Sink, out.Line, out.Code = place, sink.Line, strings.TrimSpace(code)
+		out.Sink, out.Line, out.Code = sink.Place, sink.Line, sink.Text
 		for _, flow := range result.CodeFlows {
 			for _, thread := range flow.ThreadFlows {
 				if len(thread.Locations) == 0 {
 					return &scanProblem{"The analysis reports an empty data flow."}
 				}
-				source := thread.Locations[0].Location.step(s.reader.token)
-				place, code, err := at(source)
+				entry, err := at(scanSourceEntry, thread.Locations[0].Location.step(s.reader.token))
 				if err != nil {
 					return err
 				}
-				entry := newScanEntry(scanSourceEntry, place, source.Line, code)
 				i, seen := index[entry.ID]
 				if !seen {
 					if i = len(out.Entries); i == maxScanEntries {
 						return errTooManyScanEntries
 					}
 					index[entry.ID] = i
-					entry.Steps = flowPath(thread.Locations, s.reader.token).Steps
 					out.Entries = append(out.Entries, entry)
 				}
 				out.Entries[i].Flows++
+				path, code := scanFlow{Entry: entry.ID}, ""
+				for _, location := range thread.Locations {
+					step := location.Location.step(s.reader.token)
+					n, seen := steps[step]
+					if !seen {
+						n = len(out.Steps)
+						steps[step], out.Steps = n, append(out.Steps, step)
+						// A step outside the repository, as in a library, has no
+						// code here: its line stands for it.
+						text := fmt.Sprintf("%s:%d", step.Path, step.Line)
+						if file, err := src.file(ctx, step.Path); err != nil {
+							return err
+						} else if file != nil {
+							text = scanPlace{step.Path, file.symbolAt(step.Line)}.String() + ":" + file.identify(step.Line)
+						}
+						codes = append(codes, text)
+					}
+					path.Steps = append(path.Steps, n)
+					code += codes[n] + "\x00"
+				}
+				if path.ID = scanHash(code)[:12]; !flows[path.ID] {
+					flows[path.ID], out.Flows = true, append(out.Flows, path)
+				}
 			}
 		}
 	}
@@ -373,6 +414,11 @@ func (s *scanRun) enter(ctx context.Context, out *scanEvidence, results []sarifR
 		return err
 	}
 	out.Entries = append(out.Entries, references...)
+	if size, err := agentJSONSize(out); err != nil {
+		return err
+	} else if size > MaxAgentPageBytes/2 {
+		return &scanProblem{"The data flows are too long to be shown to the members as a whole."}
+	}
 	return nil
 }
 

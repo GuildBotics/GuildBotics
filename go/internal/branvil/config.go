@@ -78,13 +78,11 @@ type CodeScanningConfig struct {
 	// Account is the member whose GitHub account changes the alerts.
 	Account string `toml:"account"`
 	// Workflow is the analysis' file name in .github/workflows. It takes the
-	// input max_paths when it is dispatched.
+	// input max_paths when it is dispatched, and reports the number of data
+	// flows per alert it applied as the property maxPaths of its SARIF runs.
 	Workflow string `toml:"workflow"`
 	// Categories are the analyses that have to report on every head.
 	Categories []string `toml:"categories"`
-	// MaxPaths is how many data flows per alert the workflow reports by
-	// default (CodeQL's --max-paths).
-	MaxPaths int `toml:"max_paths"`
 }
 
 // GitHubConfig is where GitHub is (changed only to point tests at a stand-in).
@@ -169,9 +167,9 @@ func ParseConfigText(text []byte) (ConfigFile, error) {
 		return file, err
 	}
 	for _, c := range file.Upstream.CodeScanning {
-		if !githubRepo.MatchString(c.Repository) || c.Account == "" || len(c.Categories) == 0 || c.MaxPaths < 1 || c.MaxPaths > maxScanFlows ||
+		if !githubRepo.MatchString(c.Repository) || c.Account == "" || len(c.Categories) == 0 ||
 			c.Workflow == "" || filepath.Base(c.Workflow) != c.Workflow {
-			return file, fmt.Errorf("[[upstream.code_scanning]] needs repository, account, workflow (a file name), categories and max_paths (1 to %d)", maxScanFlows)
+			return file, fmt.Errorf("[[upstream.code_scanning]] needs repository, account, workflow (a file name) and categories")
 		}
 	}
 	_, err := ci.ParseConfig(file.CI)

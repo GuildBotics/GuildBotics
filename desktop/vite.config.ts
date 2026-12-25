@@ -44,7 +44,8 @@ export default defineConfig({
     // environment exposes fewer CPUs, as in smaller development VMs.
     maxWorkers: Math.min(4, availableParallelism()),
     environment: "jsdom",
-    reporters: ["default", "./test-timing.ts"],
+    reporters: ["default", "./test-timing.ts", "junit"],
+    outputFile: { junit: "./test-results/junit.xml" },
     globals: true,
     unstubGlobals: true,
     restoreMocks: true,

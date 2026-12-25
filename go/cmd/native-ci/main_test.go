@@ -80,3 +80,39 @@ func TestNativePlans(t *testing.T) {
 		}
 	}
 }
+
+// The report tells tests that passed from those that were skipped or failed,
+// and the command fails with go test.
+func TestReportTellsTheResultOfEveryTest(t *testing.T) {
+	dir := t.TempDir()
+	for name, source := range map[string]string{
+		"go.mod": "module example.com/demo\n\ngo 1.24\n",
+		"demo_test.go": `package demo
+
+import "testing"
+
+func TestPasses(t *testing.T) {}
+func TestSkips(t *testing.T)  { t.Skip("not here") }
+func TestFails(t *testing.T)  { t.Run("part", func(t *testing.T) { t.Error("broken") }) }
+`,
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(source), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Chdir(dir)
+	if code := report("out/junit.xml", []string{"-count=1", "./..."}); code != 1 {
+		t.Errorf("exit code %d, want 1", code)
+	}
+	data, err := os.ReadFile("out/junit.xml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = `<testsuite><testcase classname="example.com/demo" name="TestPasses"></testcase>` +
+		`<testcase classname="example.com/demo" name="TestSkips"><skipped></skipped></testcase>` +
+		`<testcase classname="example.com/demo" name="TestFails"><failure></failure></testcase>` +
+		`<testcase classname="example.com/demo" name="TestFails/part"><failure></failure></testcase></testsuite>`
+	if string(data) != want {
+		t.Errorf("report %s", data)
+	}
+}

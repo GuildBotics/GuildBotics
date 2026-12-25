@@ -2,6 +2,7 @@ package branvil
 
 import (
 	"cmp"
+	"slices"
 
 	"guildbotics/go/internal/branvil/store"
 	"guildbotics/go/internal/runner/ci"
@@ -34,10 +35,16 @@ func reusedBasis(r *store.Reader, a, source *Attempt) (*ci.Basis, error) {
 	return ptr(ci.BasisPaths), err
 }
 
+// onlyReports is whether the artifacts are test reports alone, which like the
+// conclusion depend on nothing but the job's inputs.
+func onlyReports(artifacts []ci.ArtifactDef) bool {
+	return !slices.ContainsFunc(artifacts, func(d ci.ArtifactDef) bool { return d.JUnit == nil || len(d.Paths) != 1 })
+}
+
 func reusable(a, source *Attempt) bool {
 	return a.Purpose == PurposeCheck && a.AllowReuse && a.ID != source.ID &&
 		a.Repo == source.Repo && sameJob(&a.Job, &source.Job) &&
-		(len(a.Job.Artifacts) == 0 || a.SHA == source.SHA) && a.Network == source.Network &&
+		(a.SHA == source.SHA || onlyReports(a.Job.Artifacts)) && a.Network == source.Network &&
 		source.Status == "completed" && source.concluded("success") && source.ReusedFrom == nil &&
 		source.ImageDigest != nil && (a.Job.Cache == nil || source.CacheKey != nil) &&
 		(!a.Job.VerifiedSHA || sameJSON(a.VerifiedSHA, source.VerifiedSHA))

@@ -533,13 +533,29 @@ type githubAnalysis struct {
 	Category string `json:"category"`
 	Commit   string `json:"commit_sha"`
 	Error    string `json:"error,omitzero"`
-	Tool     struct {
+	// Key and Environment tell the workflow, the job and its matrix values.
+	Key         string `json:"analysis_key,omitzero"`
+	Environment string `json:"environment,omitzero"`
+	Tool        struct {
 		Version *string `json:"version,omitzero"`
 	} `json:"tool,omitzero"`
 }
 
 type githubSARIF struct {
-	Runs []struct{ Results []sarifResult }
+	Runs []struct {
+		Results []sarifResult
+		// Properties has the limit that the workflow states with
+		// --sarif-run-property=maxPaths=<n>.
+		Properties struct {
+			MaxPaths string `json:"maxPaths"`
+		}
+		Tool struct {
+			Extensions []struct {
+				Name    string
+				Version string `json:"semanticVersion"`
+			}
+		}
+	}
 }
 
 type sarifResult struct {

@@ -214,7 +214,7 @@ func (g *GitHub) setAlert(id, state, by, reason, comment string) map[string]any 
 
 // changeCodeScanning answers the changes of alerts and the dispatches. The
 // value alert_patch refuses a change with that status; lost_alert applies it
-// and loses the answer.
+// and loses the answer; after_alert are values that take effect with it.
 func (g *GitHub) changeCodeScanning(endpoint, login string, r *http.Request) (int, any) {
 	if name, ok := strings.CutPrefix(endpoint, "actions/workflows/"); ok {
 		var input struct {
@@ -237,6 +237,10 @@ func (g *GitHub) changeCodeScanning(endpoint, login string, r *http.Request) (in
 		return status, map[string]string{"message": "alert change refused"}
 	}
 	alert := g.setAlert(id, input["state"], login, input["dismissed_reason"], input["dismissed_comment"])
+	if after, ok := g.checks["after_alert"].(map[string]any); ok {
+		delete(g.checks, "after_alert")
+		maps.Copy(g.checks, after)
+	}
 	if g.checks["lost_alert"] != nil {
 		delete(g.checks, "lost_alert")
 		return 502, nil

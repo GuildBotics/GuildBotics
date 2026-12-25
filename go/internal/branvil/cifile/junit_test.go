@@ -12,6 +12,11 @@ import (
 	"testing"
 )
 
+func failedNames(report string) ([]string, error) {
+	cases, err := Cases(report)
+	return FailedNames(cases), err
+}
+
 func TestReadsOnlyFailingCasesAndPreservesTheJUnitName(t *testing.T) {
 	t.Parallel()
 	report := `<testsuites><testsuite name="nextest">
@@ -31,7 +36,7 @@ func TestReadsOnlyFailingCasesAndPreservesTheJUnitName(t *testing.T) {
 		{report, []string{"server::errored", "server::failed[1] & retries"}},
 		{`<testsuite><testcase name="単独"><failure/></testcase></testsuite>`, []string{"単独"}},
 	} {
-		if names, err := FailedNames(c.report); err != nil || !slices.Equal(names, c.names) {
+		if names, err := failedNames(c.report); err != nil || !slices.Equal(names, c.names) {
 			t.Errorf("FailedNames(%q) = %q, %v; want %q", c.report, names, err, c.names)
 		}
 	}
@@ -40,7 +45,7 @@ func TestReadsOnlyFailingCasesAndPreservesTheJUnitName(t *testing.T) {
 		`<!DOCTYPE testsuite [<!ENTITY x "expanded">]>
                             <testsuite><testcase name="&x;"><failure/></testcase></testsuite>`,
 	} {
-		if names, err := FailedNames(unreadable); err == nil {
+		if names, err := failedNames(unreadable); err == nil {
 			t.Errorf("FailedNames(%q) = %q, want an error", unreadable, names)
 		}
 	}
@@ -54,7 +59,7 @@ func TestCapsTheNumberOfDistinctFailedNamesPerReport(t *testing.T) {
 		fmt.Fprintf(&report, `<testcase name="case%d"><failure/></testcase>`, i)
 	}
 	report.WriteString("</testsuite>")
-	names, err := FailedNames(report.String())
+	names, err := failedNames(report.String())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,22 +73,22 @@ func TestCapsTheNumberOfDistinctFailedNamesPerReport(t *testing.T) {
 // of one name, the last is the report.
 func TestAReportIsReadAsTheRustServiceReadIt(t *testing.T) {
 	failing := `<testsuite><testcase name="a"><failure/></testcase></testsuite>`
-	if names, err := FailedNames("\uFEFF" + failing); err != nil || !slices.Equal(names, []string{"a"}) {
+	if names, err := failedNames("\uFEFF" + failing); err != nil || !slices.Equal(names, []string{"a"}) {
 		t.Errorf("with a byte order mark: %q, %v", names, err)
 	}
 	// The root, 130,000 empty cases and one failing case with its failure:
 	// 130,003 nodes, far more than 250,000 tokens with their ends.
 	many := "<testsuite>" + strings.Repeat(`<testcase name="c"/>`, 130_000) + `<testcase name="a"><failure/></testcase></testsuite>`
-	if names, err := FailedNames(many); err != nil || !slices.Equal(names, []string{"a"}) {
+	if names, err := failedNames(many); err != nil || !slices.Equal(names, []string{"a"}) {
 		t.Errorf("130,003 nodes: %q, %v", names, err)
 	}
 	// The document, the root and the cases make 250,000 nodes; the XML
 	// declaration and the whitespace outside the root are none.
 	limit := "<?xml version=\"1.0\"?>\n<testsuite>" + strings.Repeat("<testcase/>", 249_998) + "</testsuite>\n"
-	if _, err := FailedNames(limit); err != nil {
+	if _, err := Cases(limit); err != nil {
 		t.Errorf("250,000 nodes: %v", err)
 	}
-	if _, err := FailedNames("<testsuite>" + strings.Repeat("<testcase/>", 249_999) + "</testsuite>"); err == nil {
+	if _, err := Cases("<testsuite>" + strings.Repeat("<testcase/>", 249_999) + "</testsuite>"); err == nil {
 		t.Error("250,001 nodes were read")
 	}
 	archive := filepath.Join(t.TempDir(), "report.zip")
@@ -104,7 +109,7 @@ func TestAReportIsReadAsTheRustServiceReadIt(t *testing.T) {
 	if err := errors.Join(z.Close(), out.Close()); err != nil {
 		t.Fatal(err)
 	}
-	if names, err := ReadReport(archive, "report.xml"); err != nil || !slices.Equal(names, []string{"a"}) {
-		t.Errorf("of two entries: %q, %v", names, err)
+	if cases, err := ReadReport(archive, "report.xml"); err != nil || !slices.Equal(FailedNames(cases), []string{"a"}) {
+		t.Errorf("of two entries: %v, %v", cases, err)
 	}
 }

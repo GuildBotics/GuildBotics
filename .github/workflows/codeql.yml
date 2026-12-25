@@ -128,8 +128,11 @@ jobs:
         env:
           GOFLAGS: ${{ matrix.goflags }} # for autobuild, which runs here
           # CodeQL reports only 4 data flows by default without telling of more.
+          # The results state the limit, so that GuildBotics can tell which
+          # of several runs applied it.
           CODEQL_ACTION_EXTRA_OPTIONS: >-
-            {"database": {"interpret-results": ["--max-paths", ${{ toJSON(inputs.max_paths || '20') }}]}}
+            {"database": {"interpret-results": ["--max-paths", ${{ toJSON(inputs.max_paths || '20') }},
+            ${{ toJSON(format('--sarif-run-property=maxPaths={0}', inputs.max_paths || '20')) }}]}}
         with:
           category: /language:${{ matrix.category }}
           upload: ${{ vars.CODEQL_ADVANCED_SETUP == 'true' && 'always' || 'never' }}

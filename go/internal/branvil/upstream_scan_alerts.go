@@ -74,6 +74,12 @@ type scanRecord struct {
 	Landed bool `json:"landed"`
 	// Changed is what of the grounds changed before the alert was reopened.
 	Changed []string `json:"changed"`
+	// Distrusted is that the default branch itself lost the grounds, so that
+	// no pull request without the alert shows that they hold.
+	Distrusted bool `json:"distrusted"`
+	// Again is why the same head has to be judged anew, until the author has
+	// been told.
+	Again string `json:"again"`
 	// Gone are heads, by pull request, whose analysis no longer reports it.
 	Gone map[string]string `json:"gone"`
 	// CheckedTip and CheckedAt are the last comparisons on the default branch:
@@ -97,13 +103,15 @@ func (r *scanRecord) awaits() string {
 	switch {
 	case r.State == scanExternal || r.Problem != nil && r.AskedAt == nil:
 		return scanAwaitsPeople
+	case r.Intent != nil:
+		return scanAwaitsHost
 	case r.State == scanDismissed || r.Evidence != nil && !r.Evidence.Reported:
 		return scanAwaitsNothing
 	case r.AskedAt != nil:
 		return scanAwaitsOwner
 	case r.Evidence == nil:
 		return scanAwaitsAnalysis
-	case r.Intent != nil || n == 3:
+	case n == 3:
 		return scanAwaitsHost
 	case n == 0:
 		return scanAwaitsAuthor
@@ -125,7 +133,7 @@ func (r *scanRecord) attach(pull uint64, head string) {
 	}
 	r.Pull, r.Head, r.Since = pull, head, now()
 	r.Dispatch, r.Evidence, r.Problem, r.AskedAt = nil, nil, nil, nil
-	r.Judgements, r.Requested = []scanJudgement{}, ""
+	r.Judgements, r.Requested, r.Again = []scanJudgement{}, "", ""
 }
 
 func scanKey(repo string, alert uint64) store.Key {
@@ -338,7 +346,10 @@ func (s *scanRun) discover(ctx context.Context) error {
 
 func (s *scanRun) advance(ctx context.Context, rec *scanRecord) error {
 	if rec.Intent != nil {
-		return s.conclude(ctx, rec, false)
+		if err := s.conclude(ctx, rec, false); err != nil || rec.Intent == nil || rec.Intent.State != scanOpen {
+			return err
+		}
+		return s.change(ctx, rec, rec.Intent, func(err error) error { return err })
 	}
 	switch rec.State {
 	case scanExternal:
@@ -419,6 +430,11 @@ func (s *scanRun) advance(ctx context.Context, rec *scanRecord) error {
 			return s.ticket(rec)
 		}
 	}
+	if p != nil && rec.Again != "" && (rec.Problem != nil || rec.Evidence.Reported) {
+		why := strings.TrimSpace(rec.Again + "\n\n" + deref(rec.Problem))
+		rec.Again = ""
+		return s.tell(rec, p, "integrations.branvil.api.code_scanning_disputed", false, "why", repairText(why))
+	}
 	if p == nil || rec.Problem != nil || !rec.Evidence.Reported {
 		return nil
 	}
@@ -489,11 +505,16 @@ func (s *scanRun) restore(ctx context.Context, rec *scanRecord) (bool, error) {
 				return true, err
 			}
 		}
+		b := &rec.Bases[len(rec.Bases)-1]
+		if rec.Distrusted || len(b.outdated(rec.Evidence)) > 0 {
+			// The alert is settled where this lands, not before.
+			return true, nil
+		}
 		changed, err := s.broken(ctx, rec, s.main)
 		if err != nil || len(changed) > 0 {
 			return true, err
 		}
-		return true, s.dismiss(ctx, rec, &rec.Bases[len(rec.Bases)-1])
+		return true, s.dismiss(ctx, rec, b)
 	}
 	if rec.Pull == 0 && rec.Head != s.main {
 		// The next pass compares the newer tip.
@@ -502,7 +523,7 @@ func (s *scanRun) restore(ctx context.Context, rec *scanRecord) (bool, error) {
 	src := s.scanSource(s.repo, rec.Evidence.Tree)
 	for i := range rec.Bases {
 		b := &rec.Bases[i]
-		if b.Rule != rec.Evidence.Rule || len(b.unknown(rec.Evidence.Entries)) > 0 {
+		if len(b.outdated(rec.Evidence)) > 0 {
 			continue
 		}
 		if changed, err := b.broken(ctx, src); err != nil {
@@ -530,7 +551,7 @@ func (s *scanRun) settle(ctx context.Context, rec *scanRecord, p *Pull) error {
 	case last.Opinion.Verdict != scanFalsePositive:
 		return s.dispute(rec, p, fmt.Sprintf("%s (%s): %s", last.By, last.Opinion.Verdict, last.Opinion.Reason))
 	}
-	jobs, err := s.testedAt(rec)
+	jobs, err := s.testedAt(ctx, rec)
 	if err != nil {
 		return s.doubt(rec, p, err)
 	}
@@ -718,12 +739,28 @@ func (s *scanRun) dismiss(ctx context.Context, rec *scanRecord, b *scanBasis) er
 		}
 		var delay *scanDelay
 		if errors.As(err, &delay) {
+			since := rec.Since
+			if n := len(rec.Judgements); n > 0 {
+				since = rec.Judgements[n-1].At
+			}
+			if p != nil && rec.AskedAt == nil && elapsed(since, scanWait) {
+				return s.askOwner(rec, p, delay.why)
+			}
 			return nil
 		}
 		return err
 	}
 	if rec.AskedAt != nil {
 		return nil
+	}
+	// The same head may have been analyzed again since it was judged.
+	dispatch := rec.Dispatch
+	fresh, err := s.gather(ctx, rec, rec.Pull)
+	if raised := rec.Dispatch; raised != dispatch {
+		return s.restart(rec, raised, err.Error())
+	}
+	if err != nil {
+		return fail(err)
 	}
 	alert, err := s.alert(ctx, rec.Alert.Number)
 	if err != nil {
@@ -736,9 +773,22 @@ func (s *scanRun) dismiss(ctx context.Context, rec *scanRecord, b *scanBasis) er
 		rec.State = scanExternal
 		return s.saveScan(s.repo, rec)
 	}
-	if alert.definition() != b.Rule {
-		rec.attach(rec.Pull, rec.Head)
+	if alert.UpdatedAt != rec.Evidence.Updated {
+		// Someone may have dismissed it and opened it again meanwhile. Only
+		// the owner can tell the members to go on.
+		if p := s.pulls[rec.Pull]; p != nil && fresh.Reported {
+			rec.Evidence = fresh
+			return s.askOwner(rec, p, "The alert was changed on GitHub while it was judged.")
+		}
+		rec.State = scanExternal
 		return s.saveScan(s.repo, rec)
+	}
+	changed := b.outdated(fresh)
+	if rule := alert.definition(); rule != fresh.Rule {
+		changed = append(changed, rule)
+	}
+	if fresh.Reported != rec.Evidence.Reported || len(changed) > 0 {
+		return s.restart(rec, rec.Dispatch, "The analysis of the head changed since it was judged:\n"+scanList(changed))
 	}
 	if _, x, err := s.published(rec.Pull); err != nil {
 		return err
@@ -758,6 +808,14 @@ func (s *scanRun) dismiss(ctx context.Context, rec *scanRecord, b *scanBasis) er
 		Comment: fmt.Sprintf("GuildBotics verified this as a false positive at %.12s (record %d-%d).", b.Head, rec.Alert.Number, rec.Revision)}, fail)
 }
 
+// restart discards the evidence and the judgements of the same head. The author
+// is told once the new evidence is there.
+func (s *scanRun) restart(rec *scanRecord, dispatch *scanDispatch, why string) error {
+	rec.attach(rec.Pull, rec.Head)
+	rec.Dispatch, rec.Again = dispatch, why
+	return s.saveScan(s.repo, rec)
+}
+
 // elsewhere checks the other branches and pull requests that have the alert:
 // GitHub dismisses it for all of them.
 func (s *scanRun) elsewhere(ctx context.Context, rec *scanRecord, b *scanBasis) error {
@@ -768,7 +826,7 @@ func (s *scanRun) elsewhere(ctx context.Context, rec *scanRecord, b *scanBasis) 
 	accepted := &scanRecord{Bases: append(slices.Clone(rec.Bases), *b)}
 	seen := map[string]bool{}
 	for _, at := range instances {
-		if at.State != scanOpen || seen[at.Ref] {
+		if at.State == "fixed" || seen[at.Ref] {
 			continue
 		}
 		seen[at.Ref] = true
@@ -852,10 +910,13 @@ func (s *scanRun) change(ctx context.Context, rec *scanRecord, intent *scanInten
 	var answer githubScanAlert
 	err = s.upstream.github.send(ctx, http.MethodPatch, who, fmt.Sprintf("%s/code-scanning/alerts/%d", s.root(), rec.Alert.Number), input, &answer)
 	if e, ok := err.(*githubError); ok && e.status >= 400 && e.status < 500 {
-		// GitHub refused it; nothing changed.
-		rec.Intent = nil
-		if saved := s.saveScan(s.repo, rec); saved != nil {
-			return saved
+		// GitHub refused it; nothing changed. An alert that must not stay
+		// dismissed is asked for again on the next pass.
+		if intent.State == scanDismissed {
+			rec.Intent = nil
+			if saved := s.saveScan(s.repo, rec); saved != nil {
+				return saved
+			}
 		}
 		return fail(err)
 	}
@@ -868,8 +929,39 @@ func (s *scanRun) change(ctx context.Context, rec *scanRecord, intent *scanInten
 	return err
 }
 
+// overtaken lists what changed while GitHub dismissed the alert, for which it
+// has no conditional update: the rule, the head, or where else the alert is.
+// The head is the one to judge now.
+func (s *scanRun) overtaken(ctx context.Context, rec *scanRecord, alert *githubScanAlert, b *scanBasis) (head string, changed []string, err error) {
+	head = rec.Head
+	if rule := alert.definition(); rule != b.Rule {
+		changed = append(changed, rule)
+	}
+	if _, x, err := s.published(rec.Pull); err != nil {
+		return "", nil, err
+	} else if x != nil {
+		var host githubPull
+		if err = s.upstream.github.get(ctx, s.reader, fmt.Sprintf("%s/pulls/%d", s.root(), *x.Number), &host); err != nil {
+			return "", nil, err
+		}
+		if host.state() == "open" && host.Head.SHA != head {
+			head = host.Head.SHA
+			changed = append(changed, "head "+head)
+		}
+	}
+	if err = s.elsewhere(ctx, rec, b); err != nil {
+		var problem *scanProblem
+		if !errors.As(unready(err), &problem) {
+			return "", nil, err
+		}
+		changed = append(changed, problem.why)
+	}
+	return head, changed, nil
+}
+
 // conclude compares the intended change with what GitHub shows. Whatever
-// GuildBotics did not do itself is someone else's decision, and stays.
+// GuildBotics did not do itself is someone else's decision, and stays. The
+// intent stays until the change is known to have been made or overruled.
 func (s *scanRun) conclude(ctx context.Context, rec *scanRecord, accepted bool) error {
 	alert, err := s.alert(ctx, rec.Alert.Number)
 	if err != nil {
@@ -883,16 +975,28 @@ func (s *scanRun) conclude(ctx context.Context, rec *scanRecord, accepted bool) 
 	case intent.State == scanOpen && alert.State == scanOpen:
 		rec.State, rec.CheckedAt = scanOpen, ""
 	case intent.State == scanOpen && rec.ours(alert):
+		// It is asked for again on the next pass.
+		return nil
 	case intent.State == scanDismissed && alert.State == scanDismissed && alert.DismissedComment == intent.Comment && alert.DismissedReason == "false positive":
+		head, changed, err := s.overtaken(ctx, rec, alert, intent.Basis)
+		if err != nil {
+			return err
+		}
 		rec.State, rec.DismissedBy, rec.DismissedAt = scanDismissed, alert.DismissedBy.Login, alert.DismissedAt
 		if !slices.ContainsFunc(rec.Bases, func(b scanBasis) bool { return b.At == intent.Basis.At }) {
 			rec.Bases = append(rec.Bases, *intent.Basis)
 			rec.Bases = rec.Bases[max(0, len(rec.Bases)-maxScanBases):]
 		}
+		if len(changed) > 0 {
+			rec.attach(rec.Pull, head)
+			rec.Changed = changed
+			return s.change(ctx, rec, &scanIntent{State: scanOpen, Updated: alert.UpdatedAt}, func(err error) error { return err })
+		}
 		if rec.Pull == 0 {
 			resolved = rec.Ticket
 		}
 		rec.attach(rec.Pull, "")
+		rec.Distrusted = false
 		rec.Rounds, rec.Changed, rec.CheckedTip, rec.CheckedAt, rec.Ticket = 0, []string{}, "", now(), 0
 	case intent.State == scanDismissed && alert.State == scanOpen && alert.UpdatedAt == intent.Updated:
 		// GitHub never applied it; it is decided again from the start.
@@ -981,11 +1085,7 @@ func (s *scanRun) follow(ctx context.Context, rec *scanRecord) error {
 	}
 	var changed []string
 	for i := range rec.Bases {
-		changed = rec.Bases[i].unknown(evidence.Entries)
-		if rec.Bases[i].Rule != evidence.Rule {
-			changed = append(changed, evidence.Rule)
-		}
-		if len(changed) == 0 {
+		if changed = rec.Bases[i].outdated(evidence); len(changed) == 0 {
 			rec.CheckedAt = now()
 			return s.saveScan(s.repo, rec)
 		}
@@ -1012,6 +1112,7 @@ func (s *scanRun) land(rec *scanRecord) (open bool) {
 // distrust reopens an alert whose grounds the default branch no longer has.
 // When GitHub refuses it, a member has to know all the same.
 func (s *scanRun) distrust(ctx context.Context, rec *scanRecord, changed ...string) error {
+	rec.Distrusted = true
 	err := s.reopen(ctx, rec, 0, s.main, changed)
 	var problem *scanProblem
 	if err == nil || !errors.As(unready(err), &problem) || !rec.Landed {
@@ -1090,7 +1191,7 @@ func (a *App) recheckScans(ctx context.Context, repo *Repo, p *Pull, x *publishe
 		return nil
 	}
 	records, err := a.scansOf(repo)
-	if err != nil || !slices.ContainsFunc(records, func(rec *scanRecord) bool { return len(rec.Bases) > 0 }) {
+	if err != nil || !slices.ContainsFunc(records, func(rec *scanRecord) bool { return len(rec.Bases) > 0 || rec.Intent != nil }) {
 		return err
 	}
 	// Until the comparison is done, the head must not land.
@@ -1107,6 +1208,14 @@ func (a *App) recheckScans(ctx context.Context, repo *Repo, p *Pull, x *publishe
 	}
 	clear := true
 	for _, rec := range records {
+		if rec.Intent != nil && rec.Pull == p.Number {
+			// Whether the alert is dismissed, and may stay so, is not known yet.
+			clear = false
+			if rec.Intent.State == scanOpen && x.CodeScanning != nil && x.CodeScanning.Head == head {
+				x.CodeScanning.reevaluate(rec.Alert, rec.Changed)
+			}
+			continue
+		}
 		if len(rec.Bases) == 0 || rec.State == scanExternal || rec.Gone[strconv.FormatUint(p.Number, 10)] == head {
 			continue
 		}

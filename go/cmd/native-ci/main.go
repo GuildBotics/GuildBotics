@@ -1,9 +1,13 @@
-// Command native-ci runs the checks that need the runner's host OS.
+// Command native-ci runs the checks that need the runner's host OS and writes
+// the JUnit report of its tests to the file it is given. `native-ci report
+// <file> <arguments>` is `go test` with such a report.
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/json"
+	"encoding/xml"
 	"fmt"
 	"go/ast"
 	"go/build"
@@ -230,7 +234,120 @@ func listArgs(target string) []string {
 	}
 }
 
+type testEvent struct{ Action, Package, Test, Output string }
+
+// writeReport writes the results of the tests in events as JUnit. A test that
+// started but never ended, as when its process died, failed.
+func writeReport(file string, events []testEvent) error {
+	type mark struct{}
+	type testCase struct {
+		Class   string `xml:"classname,attr"`
+		Name    string `xml:"name,attr"`
+		Failure *mark  `xml:"failure"`
+		Skipped *mark  `xml:"skipped"`
+	}
+	type suite struct {
+		XMLName xml.Name    `xml:"testsuite"`
+		Cases   []*testCase `xml:"testcase"`
+	}
+	var report suite
+	cases := map[[2]string]*testCase{}
+	for _, event := range events {
+		if event.Test == "" {
+			continue
+		}
+		key := [2]string{event.Package, event.Test}
+		c := cases[key]
+		if c == nil {
+			c = &testCase{Class: event.Package, Name: event.Test, Failure: &mark{}}
+			cases[key], report.Cases = c, append(report.Cases, c)
+		}
+		switch event.Action {
+		case "pass":
+			c.Failure = nil
+		case "skip":
+			c.Failure, c.Skipped = nil, &mark{}
+		}
+	}
+	data, err := xml.Marshal(report)
+	if err != nil {
+		return err
+	}
+	if err = os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(file, data, 0o644)
+}
+
+// report runs go test with args, shows its output as it comes and writes the
+// report to file. It returns the exit code of go test.
+func report(file string, args []string) int {
+	cmd := exec.Command("go", append([]string{"test", "-json"}, args...)...)
+	cmd.Stderr = os.Stderr
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		log.Fatal(err)
+	}
+	if err = cmd.Start(); err != nil {
+		log.Fatal(err)
+	}
+	var events []testEvent
+	// go test without -v shows the output of a test only when it fails.
+	shown := map[[2]string]*strings.Builder{}
+	lines := bufio.NewScanner(out)
+	lines.Buffer(nil, 64<<20)
+	for lines.Scan() {
+		var event testEvent
+		if json.Unmarshal(lines.Bytes(), &event) != nil {
+			fmt.Println(lines.Text())
+			continue
+		}
+		key := [2]string{event.Package, event.Test}
+		if event.Test == "" {
+			fmt.Print(event.Output)
+		} else if event.Output != "" {
+			if shown[key] == nil {
+				shown[key] = &strings.Builder{}
+			}
+			shown[key].WriteString(event.Output)
+			event.Output = ""
+		}
+		switch event.Action {
+		case "fail":
+			if shown[key] != nil {
+				fmt.Print(shown[key])
+			}
+			fallthrough
+		case "pass", "skip":
+			delete(shown, key)
+		}
+		events = append(events, event)
+	}
+	if err = lines.Err(); err != nil {
+		log.Fatal(err)
+	}
+	// Tests that never ended.
+	for _, output := range shown {
+		fmt.Print(output)
+	}
+	failed := cmd.Wait()
+	if err = writeReport(file, events); err != nil {
+		log.Fatal(err)
+	}
+	if failed != nil {
+		log.Print("go test: ", failed)
+		return max(1, cmd.ProcessState.ExitCode())
+	}
+	return 0
+}
+
 func main() {
+	if len(os.Args) > 2 && os.Args[1] == "report" {
+		os.Exit(report(os.Args[2], os.Args[3:]))
+	}
+	if len(os.Args) != 2 {
+		log.Fatal("native-ci <report file> | native-ci report <report file> <go test arguments>")
+	}
 	if !build.Default.CgoEnabled {
 		log.Fatal("CGO_ENABLED=1")
 	}
@@ -246,11 +363,13 @@ func main() {
 	pattern := "^(" + strings.Join(p.names, "|") + ")$"
 	out := goCommand(append([]string{"test", "-json", "-vet=off", "-count=1", "-run", pattern}, p.packages...)...)
 	dec := json.NewDecoder(bytes.NewReader(out))
+	var events []testEvent
 	for dec.More() {
-		var event struct{ Action, Package, Test, Output string }
+		var event testEvent
 		if err := dec.Decode(&event); err != nil {
 			log.Fatal(err)
 		}
+		events = append(events, event)
 		fmt.Print(event.Output)
 		if event.Action == "pass" {
 			delete(p.pending, event.Package+"."+event.Test)
@@ -258,6 +377,9 @@ func main() {
 	}
 	if len(p.pending) > 0 {
 		log.Fatal("did not pass: ", p.pending)
+	}
+	if err := writeReport(os.Args[1], events); err != nil {
+		log.Fatal(err)
 	}
 	fmt.Printf("%d packages, %d native tests passed\n", len(p.packages), len(p.names))
 }

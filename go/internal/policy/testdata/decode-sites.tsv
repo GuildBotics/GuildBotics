@@ -11,6 +11,7 @@ fixture	go/cmd/browser-test-server/main.go controls Unmarshal x1
 fixture	go/cmd/client-licenses/main.go packages Unmarshal x1
 fixture	go/cmd/client-licenses/update.go updater.crate Unmarshal x2
 fixture	go/cmd/native-ci/main.go main Decode x1
+fixture	go/cmd/native-ci/main.go report Unmarshal x1
 fixture	go/cmd/native-ci/main.go selectTests Decode x1
 fallback	go/internal/base/hubupdate.go HubManualUpdate.Confirmed DecodeJSON x1
 component	go/internal/base/hubupdate.go HubUpdateStatus.UnmarshalJSON DecodeJSON x2

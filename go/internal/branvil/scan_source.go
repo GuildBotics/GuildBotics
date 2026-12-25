@@ -14,6 +14,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"golang.org/x/mod/modfile"
 )
 
 // maxScanFlows is the most data flows per alert an analysis is asked for.
@@ -40,9 +42,8 @@ type ScanEntry struct {
 	Place scanPlace `json:"place"`
 	Line  uint64    `json:"line"`
 	Text  string    `json:"text"`
-	// Flows is how many data flows start at a source; Steps are the first's.
-	Flows int                `json:"flows,omitempty"`
-	Steps []codeScanningStep `json:"steps,omitempty"`
+	// Flows is how many data flows start at a source.
+	Flows int `json:"flows,omitempty"`
 }
 
 const (
@@ -50,9 +51,9 @@ const (
 	scanReferenceEntry = "reference"
 )
 
-func newScanEntry(kind string, place scanPlace, line uint64, text string) ScanEntry {
-	text = strings.TrimSpace(text)
-	return ScanEntry{ID: kind + ":" + place.String() + ":" + scanHash(text)[:12], Kind: kind, Place: place, Line: line, Text: text}
+func newScanEntry(kind, name string, f *scanFile, line uint64) ScanEntry {
+	place := scanPlace{name, f.symbolAt(line)}
+	return ScanEntry{ID: kind + ":" + place.String() + ":" + scanHash(f.identify(line))[:12], Kind: kind, Place: place, Line: line, Text: strings.TrimSpace(f.line(line))}
 }
 
 func scanHash(text string) string {
@@ -79,6 +80,22 @@ type scanFile struct {
 
 func (a *App) scanSource(repo *Repo, sha string) *scanSource {
 	return &scanSource{git: a.git, dir: a.Layout.RepoDir(repo.Path), sha: sha, files: map[string]*scanFile{}}
+}
+
+// goPackage is the import path of the Go package in dir; "" outside a module.
+func (s *scanSource) goPackage(ctx context.Context, dir string) (string, error) {
+	for root := dir; ; root = path.Dir(root) {
+		mod, err := s.file(ctx, path.Join(root, "go.mod"))
+		if err != nil {
+			return "", err
+		}
+		if mod != nil {
+			return path.Join(modfile.ModulePath([]byte(mod.text)), strings.TrimPrefix(dir, root)), nil
+		}
+		if root == "." {
+			return "", nil
+		}
+	}
 }
 
 // file is the file at name, nil when the commit has none.
@@ -124,6 +141,21 @@ func (f *scanFile) line(n uint64) string {
 		return ""
 	}
 	return f.lines[n-1]
+}
+
+// identify names a line within its declaration by its text, and by a count
+// where the text repeats: one of two equal calls may be guarded, the other not.
+func (f *scanFile) identify(n uint64) string {
+	text, symbol, before := strings.TrimSpace(f.line(n)), f.symbolAt(n), 0
+	for i := uint64(1); i < n; i++ {
+		if strings.TrimSpace(f.line(i)) == text && f.symbolAt(i) == symbol {
+			before++
+		}
+	}
+	if before > 0 {
+		text += fmt.Sprintf("\x00%d", before)
+	}
+	return text
 }
 
 // declared names a top-level declaration, with the identifiers that name it.
@@ -245,7 +277,7 @@ func (s *scanSource) references(ctx context.Context, place scanPlace) ([]ScanEnt
 	seen := map[string]bool{}
 	for hit := range strings.Lines(out.text()) {
 		file, rest, _ := strings.Cut(strings.TrimPrefix(hit, s.sha+":"), "\x00")
-		number, text, ok := strings.Cut(rest, "\x00")
+		number, _, ok := strings.Cut(rest, "\x00")
 		line, err := strconv.ParseUint(number, 10, 64)
 		if !ok || err != nil {
 			return nil, errInternal("git grep: unreadable result")
@@ -257,7 +289,7 @@ func (s *scanSource) references(ctx context.Context, place scanPlace) ([]ScanEnt
 		if f == nil || f.tree != nil && !f.uses(name, line) {
 			continue
 		}
-		entry := newScanEntry(scanReferenceEntry, scanPlace{file, f.symbolAt(line)}, line, text)
+		entry := newScanEntry(scanReferenceEntry, file, f, line)
 		if seen[entry.ID] {
 			continue
 		}
@@ -301,6 +333,9 @@ type scanBasis struct {
 	// Followed are the functions whose references are all in Entries.
 	Followed []scanPlace `json:"followed"`
 	Entries  []string    `json:"entries"`
+	// Flows are the judged data flows, and Configuration how they were found.
+	Flows         []string `json:"flows"`
+	Configuration []string `json:"configuration"`
 	// The rest records why the alert was dismissed.
 	Head       string           `json:"head_sha"`
 	Pull       uint64           `json:"pull"`
@@ -335,6 +370,28 @@ func (b *scanBasis) broken(ctx context.Context, s *scanSource) ([]string, error)
 	}
 	slices.Sort(out)
 	return slices.Compact(out), nil
+}
+
+// outdated lists what a later analysis has that nobody judged: entries, data
+// flows, or another definition of the rule or of the analysis.
+func (b *scanBasis) outdated(e *scanEvidence) []string {
+	out := b.unknown(e.Entries)
+	for _, flow := range e.Flows {
+		if slices.Contains(b.Entries, flow.Entry) && !slices.Contains(b.Flows, flow.ID) {
+			out = append(out, flow.Entry+" (data flow "+flow.ID+")")
+		}
+	}
+	if b.Rule != e.Rule {
+		out = append(out, e.Rule)
+	}
+	for _, pair := range [][2][]string{{e.Configuration, b.Configuration}, {b.Configuration, e.Configuration}} {
+		for _, item := range pair[0] {
+			if !slices.Contains(pair[1], item) {
+				out = append(out, item)
+			}
+		}
+	}
+	return out
 }
 
 // unknown are the entries nobody judged.

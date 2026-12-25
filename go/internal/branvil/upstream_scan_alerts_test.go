@@ -1,12 +1,17 @@
 package branvil_test
 
 import (
+	"archive/zip"
+	"bytes"
 	"encoding/json"
 	"encoding/json/jsontext"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
+	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -37,11 +42,13 @@ func third(input string)  { open(input) }
 `
 	scanTestFile = `package demo
 
-func TestScope()    {}
-func TestLinks()    {}
-func TestSystem()   {}
-func TestIdentity() {}
-func TestFailure()  {}
+import "testing"
+
+func TestScope(t *testing.T)    {}
+func TestLinks(t *testing.T)    {}
+func TestSystem(t *testing.T)   {}
+func TestIdentity(t *testing.T) {}
+func TestFailure(t *testing.T)  {}
 `
 	scanMerge = "refs/pull/1/merge"
 )
@@ -57,6 +64,27 @@ type scanWorld struct {
 	path, url     string
 	author, rowan *branvil.Agent
 	analyses      int
+	// limit is the number of data flows per alert the analyses apply, and
+	// version their CodeQL.
+	limit   int
+	version string
+	edited  []any
+	// report is what the job test says of the tests it ran.
+	report string
+	// through is a line that every data flow passes on its way, if any.
+	through string
+}
+
+// scanReport is a JUnit report of the tests of open_test.go, without those
+// whose names are given and with the additional cases.
+func scanReport(without, more string) string {
+	report := "<testsuites><testsuite>"
+	for _, name := range []string{"TestScope", "TestLinks", "TestSystem", "TestIdentity", "TestFailure"} {
+		if name != without {
+			report += fmt.Sprintf(`<testcase classname="example.com/demo" name="%s"/>`, name)
+		}
+	}
+	return report + more + "</testsuite></testsuites>"
 }
 
 func newScanWorld(t *testing.T) *scanWorld {
@@ -69,24 +97,27 @@ func newScanWorld(t *testing.T) *scanWorld {
 		if err != nil {
 			t.Fatal(err)
 		}
-		text = append(text, "[[upstream.code_scanning]]\nrepository='octo/demo'\naccount='mira'\nworkflow='codeql.yml'\ncategories=['go','python']\nmax_paths=2\n"...)
+		text = append(text, "[[upstream.code_scanning]]\nrepository='octo/demo'\naccount='mira'\nworkflow='codeql.yml'\ncategories=['go','python']\n"...)
 		if err = os.WriteFile(file, text, 0o600); err != nil {
 			t.Fatal(err)
 		}
 	})
 	w.Land("base", []branviltest.File{{Path: ".github/workflows/codeql.yml", Content: "run: --max-paths\n"},
-		{Path: ".guildbotics-ci.toml", Content: branviltest.RequiredPipeline("test")}}, nil)
+		{Path: "go.mod", Content: "module example.com/demo\n"},
+		{Path: ".guildbotics-ci.toml", Content: strings.ReplaceAll(branviltest.RequiredPipeline("test", "lint"), "\ncommands =",
+			"\nartifacts = [{name = \"tests\", paths = [\"junit.xml\"], junit = \"junit.xml\"}]\ncommands =")}}, nil)
 	gh.Seed(w)
 	gh.Account(fixtureReader, "alice-gh")
 	gh.Account(fixtureWriter, "mira-bot")
 	configureUpstream(w)
 	setAuthorGitHubAccount(w)
-	s := &scanWorld{World: w, t: t, gh: gh, runner: branviltest.NewRunner(w, "runner"), path: landPath(w, 2)}
+	s := &scanWorld{World: w, t: t, gh: gh, runner: branviltest.NewRunner(w, "runner"), path: landPath(w, 2),
+		limit: 20, version: "2.27.7", report: scanReport("", "")}
 	w.Git("checkout", "-q", "-b", "feature")
 	w.PushChange("feature", "open.go", scanOpenFile)
 	w.PushChange("feature", "open_test.go", scanTestFile)
 	w.OpenPull("feature", []any{})
-	s.runner.Drain("success")
+	s.drain()
 	gh.Checks("mergeable_state", "blocked")
 	s.publish(s.path, "feature")
 	s.url = w.OK(s.path, w.Mira).S("url")
@@ -103,10 +134,34 @@ func newScanWorld(t *testing.T) *scanWorld {
 	return s
 }
 
+// drain lets every queued job succeed; test uploads its report.
+func (s *scanWorld) drain() {
+	s.t.Helper()
+	for c := s.runner.Claim(); c != nil; c = s.runner.Claim() {
+		if c.At("job").S("name") == "test" {
+			var archive bytes.Buffer
+			z := zip.NewWriter(&archive)
+			f, err := z.Create("junit.xml")
+			if err == nil {
+				_, err = f.Write([]byte(s.report))
+			}
+			if err = errors.Join(err, z.Close()); err != nil {
+				s.t.Fatal(err)
+			}
+			if status, body := s.runner.Raw("PUT", *c, "artifacts/tests", archive.Bytes()); status != 200 {
+				s.t.Fatalf("artifact: %d %s", status, body)
+			}
+		}
+		if status, v := s.runner.Finish(*c, "success"); status != 200 {
+			s.t.Fatalf("finish: %d %v", status, v)
+		}
+	}
+}
+
 func (s *scanWorld) push(branch, file, content string) string {
 	s.t.Helper()
 	head := s.PushChange(branch, file, content)
-	s.runner.Drain("success")
+	s.drain()
 	return head
 }
 
@@ -126,8 +181,13 @@ func (s *scanWorld) analyze(ref, commit, code string, sources ...string) {
 	}
 	flows := []any{}
 	for _, source := range sources {
-		flows = append(flows, map[string]any{"threadFlows": []any{map[string]any{"locations": []any{
-			map[string]any{"location": at(source)}, map[string]any{"location": at("os.ReadFile")}}}}})
+		steps := []any{}
+		for _, text := range []string{source, s.through, "os.ReadFile"} {
+			if text != "" {
+				steps = append(steps, map[string]any{"location": at(text)})
+			}
+		}
+		flows = append(flows, map[string]any{"threadFlows": []any{map[string]any{"locations": steps}}})
 	}
 	results := []any{}
 	if len(sources) > 0 {
@@ -137,11 +197,25 @@ func (s *scanWorld) analyze(ref, commit, code string, sources ...string) {
 	var analyses []any
 	for i, category := range []string{"go", "python"} {
 		s.analyses++
-		analyses = append(analyses, map[string]any{"id": s.analyses, "category": category, "commit_sha": commit})
+		analyses = append(analyses, map[string]any{"id": s.analyses, "category": category, "commit_sha": commit,
+			"analysis_key": "codeql.yml:analyze", "environment": "{}", "tool": map[string]string{"version": s.version}})
 		if i > 0 {
 			results = []any{}
 		}
-		s.gh.Checks(fmt.Sprintf("sarif/%d", s.analyses), map[string]any{"runs": []any{map[string]any{"results": results}}})
+		s.gh.Checks(fmt.Sprintf("sarif/%d", s.analyses), map[string]any{"runs": []any{map[string]any{"results": results,
+			"properties": map[string]string{"maxPaths": strconv.Itoa(s.limit)}}}})
+	}
+	s.edited = analyses
+	s.gh.Checks("analyses/"+ref, analyses)
+}
+
+// edit changes every analysis reported last, on ref.
+func (s *scanWorld) edit(ref string, change func(map[string]any)) {
+	var analyses []any
+	for _, analysis := range s.edited {
+		next := maps.Clone(analysis.(map[string]any))
+		change(next)
+		analyses = append(analyses, next)
 	}
 	s.gh.Checks("analyses/"+ref, analyses)
 }
@@ -273,9 +347,23 @@ func (s *scanWorld) merge() string {
 	return merged
 }
 
+// yesterday makes the last comparison with the default branch's analysis old.
+func (s *scanWorld) yesterday() {
+	s.t.Helper()
+	s.Server.Stop()
+	branviltest.EditRecords(s.t, branvil.Layout(s.Data).DB(), store.Landing, func(v map[string]any) {
+		if scan, ok := v["code_scanning"].(map[string]any); ok {
+			scan["checked_at"] = base.FormatUTC(time.Now().Add(-25*time.Hour), time.RFC3339)
+		}
+	})
+	s.Server = branviltest.Start(s.t, s.Data, s.Vault)
+	s.runner.URL = s.URL
+}
+
 func TestCodeQLFalsePositiveIsDismissedOnlyOnCompleteAgreedEvidence(t *testing.T) {
 	t.Parallel()
 	s := newScanWorld(t)
+	s.limit = 2
 	// The analysis shows as many data flows as it may, so the alert is not
 	// judged until one with a higher limit shows them all.
 	s.analyze(scanMerge, "merge-1", scanOpenFile, "func first", "func second")
@@ -284,9 +372,16 @@ func TestCodeQLFalsePositiveIsDismissedOnlyOnCompleteAgreedEvidence(t *testing.T
 		t.Fatal(got)
 	}
 	head := s.OK(s.path, s.Mira).S("head_sha")
+	// Another run of the workflow ended first, with the limit of before.
+	s.analyze("refs/heads/feature", head, scanOpenFile, "func first", "func second")
+	s.awaits("analysis")
+	if got := s.gh.Dispatches(); len(got) != 1 {
+		t.Fatalf("the analysis was asked for again: %q", got)
+	}
+	s.limit = 8
 	s.analyze("refs/heads/feature", head, scanOpenFile, "func first", "func second", "func third")
 	v := s.awaits("author")
-	if v.Evidence.Flows != 3 || len(v.Evidence.Entries) != 6 {
+	if len(v.Evidence.Flows) != 3 || len(v.Evidence.Steps) != 4 || len(v.Evidence.Entries) != 6 {
 		t.Fatalf("evidence %+v", v.Evidence)
 	}
 
@@ -350,7 +445,7 @@ func TestCodeQLDismissalIsWatchedAfterLanding(t *testing.T) {
 	s.Git("checkout", "-q", "-b", "weaker")
 	s.push("weaker", "open.go", weaker)
 	n := int(s.OpenPull("weaker", []any{}).N("number"))
-	s.runner.Drain("success")
+	s.drain()
 	s.gh.Checks("mergeable_state", "clean")
 	s.publish(landPath(s.World, n), "weaker")
 	refreshGitHub(s.World)
@@ -384,25 +479,206 @@ func TestCodeQLAnalysisOfTheDefaultBranchReopensAnUnjudgedSource(t *testing.T) {
 	s.agree()
 	s.awaits("nothing")
 	merged := s.merge()
-	yesterday := func() {
-		s.Server.Stop()
-		branviltest.EditRecords(t, branvil.Layout(s.Data).DB(), store.Landing, func(v map[string]any) {
-			if scan, ok := v["code_scanning"].(map[string]any); ok {
-				scan["checked_at"] = base.FormatUTC(time.Now().Add(-25*time.Hour), time.RFC3339)
-			}
-		})
-		s.Server = branviltest.Start(t, s.Data, s.Vault)
-		s.runner.URL = s.URL
-	}
 	s.analyze("refs/heads/main", merged, scanOpenFile, "func first")
-	yesterday()
+	s.yesterday()
 	refreshGitHub(s.World)
 	s.changes("7 dismissed")
 	// The code is the same, but CodeQL now finds another way in.
 	s.analyze("refs/heads/main", merged, scanOpenFile, "func second")
-	yesterday()
+	s.yesterday()
 	refreshGitHub(s.World)
 	s.changes("7 dismissed", "7 open")
+}
+
+// Whatever an analysis of the default branch does differently, the judgement
+// was not about it.
+func TestCodeQLAnotherAnalysisReopensTheAlert(t *testing.T) {
+	t.Parallel()
+	for name, change := range map[string]func(s *scanWorld, merged string){
+		"version": func(s *scanWorld, merged string) {
+			s.version = "2.28.0"
+			s.analyze("refs/heads/main", merged, scanOpenFile, "func first")
+		},
+		"configuration": func(s *scanWorld, merged string) {
+			s.analyze("refs/heads/main", merged, scanOpenFile, "func first")
+			s.edit("refs/heads/main", func(analysis map[string]any) { analysis["environment"] = `{"goflags":"-tags=extra"}` })
+		},
+		"workflow": func(s *scanWorld, _ string) {
+			s.Git("checkout", "-q", "main")
+			if err := os.WriteFile(filepath.Join(s.Work, ".github/workflows/codeql.yml"), []byte("run: --max-paths, without tests\n"), 0o600); err != nil {
+				s.t.Fatal(err)
+			}
+			s.Git("commit", "-qam", "workflow")
+			s.analyze("refs/heads/main", s.follow(), scanOpenFile, "func first")
+		},
+		"way through": func(s *scanWorld, merged string) {
+			s.through = "func third"
+			s.analyze("refs/heads/main", merged, scanOpenFile, "func first")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := newScanWorld(t)
+			s.analyze(scanMerge, "merge-1", scanOpenFile, "func first")
+			s.agree()
+			s.awaits("nothing")
+			merged := s.merge()
+			change(s, merged)
+			s.yesterday()
+			refreshGitHub(s.World)
+			s.changes("7 dismissed", "7 open")
+		})
+	}
+}
+
+// An alert that must not stay dismissed is opened as soon as GitHub allows it.
+func TestCodeQLReopeningIsRepeatedUntilGitHubTakesIt(t *testing.T) {
+	t.Parallel()
+	s := newScanWorld(t)
+	s.analyze(scanMerge, "merge-1", scanOpenFile, "func first")
+	s.gh.RepoGit("branch", "old", "main")
+	s.gh.Checks("after_alert", map[string]any{"alert_patch": 429, "instances": []any{map[string]string{"ref": "refs/heads/old", "state": "dismissed"}}})
+	s.agree()
+	s.awaits("host")
+	s.gh.SetPull("mergeable_state", "clean")
+	refreshGitHub(s.World)
+	if codes := landingCodes(s.OK(s.path, s.Mira).Items("landing", "blockers")); !slices.Contains(codes, "code_scanning") {
+		t.Fatalf("the head may land before the alert is open again: %v", codes)
+	}
+	s.gh.Checks("alert_patch", nil)
+	refreshGitHub(s.World)
+	refreshGitHub(s.World)
+	s.awaits("owner")
+	got := s.gh.AlertChanges()
+	if got[0] != "7 dismissed" || slices.Contains(got[1:], "7 dismissed") {
+		t.Fatalf("alert changes %q", got)
+	}
+}
+
+// A pull request that removes the alert does not show that it was false on the
+// default branch, whose analysis raised the doubt.
+func TestCodeQLFixOfAReopenedAlertDoesNotDismissIt(t *testing.T) {
+	t.Parallel()
+	s := newScanWorld(t)
+	s.analyze(scanMerge, "merge-1", scanOpenFile, "func first")
+	s.agree()
+	s.awaits("nothing")
+	merged := s.merge()
+	s.through = "func third"
+	s.analyze("refs/heads/main", merged, scanOpenFile, "func first")
+	s.yesterday()
+	refreshGitHub(s.World)
+	refreshGitHub(s.World)
+	s.changes("7 dismissed", "7 open")
+	ticket := s.OK(s.RepoPath()+"/tickets", s.Mira).Items("items")[0]
+	s.Git("checkout", "-q", "-b", "fix")
+	s.push("fix", "open.go", "package demo\n")
+	n := int(s.OpenPull("fix", []any{map[string]any{"url": ticket.S("url"), "closes": false}}).N("number"))
+	s.drain()
+	s.gh.Checks("mergeable_state", "clean")
+	s.publish(landPath(s.World, n), "fix")
+	s.analyze("refs/pull/2/merge", "merge-2", "package demo\n")
+	refreshGitHub(s.World)
+	refreshGitHub(s.World)
+	s.changes("7 dismissed", "7 open")
+}
+
+// Two equal lines of a function are two ways in: only one may be guarded.
+func TestCodeQLEqualCallsAreJudgedApart(t *testing.T) {
+	t.Parallel()
+	s := newScanWorld(t)
+	twice := scanOpenFile + "\nfunc twice(input string) {\n\tif allowed(input) {\n\t\topen(input)\n\t}\n\topen(input)\n}\n"
+	s.push("feature", "open.go", twice)
+	s.analyze(scanMerge, "merge-1", twice, "func first")
+	found := 0
+	for _, entry := range s.awaits("author").Evidence.Entries {
+		if entry.Text == "open(input)" {
+			found++
+		}
+	}
+	if found != 2 {
+		t.Fatalf("%d of 2 calls", found)
+	}
+}
+
+// What changed while the members judged the alert, or while GitHub took the
+// dismissal, is not covered by their judgement.
+func TestCodeQLJudgementDoesNotOutliveWhatItWasAbout(t *testing.T) {
+	t.Parallel()
+	for name, test := range map[string]struct {
+		before func(*scanWorld)
+		want   []string
+		awaits string
+		asked  int
+		// told is how often the author is told to judge again.
+		told int
+	}{
+		"another way in": {before: func(s *scanWorld) { s.analyze(scanMerge, "merge-1", scanOpenFile, "func second") }, awaits: "author", told: 1},
+		"the same analysis again": {before: func(s *scanWorld) { s.analyze(scanMerge, "merge-1", scanOpenFile, "func first") },
+			want: []string{"7 dismissed"}, awaits: "nothing"},
+		"opened again by someone": {before: func(s *scanWorld) {
+			s.gh.SetAlert(7, "dismissed", "alice-gh", "accepted")
+			s.gh.SetAlert(7, "open", "alice-gh", "")
+		}, awaits: "owner", asked: 1},
+		"another branch after the dismissal": {before: func(s *scanWorld) {
+			s.gh.RepoGit("branch", "old", "main")
+			s.gh.Checks("after_alert", map[string]any{"instances": []any{map[string]string{"ref": "refs/heads/old", "state": "dismissed"}}})
+		}, want: []string{"7 dismissed", "7 open"}, awaits: "owner", asked: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := newScanWorld(t)
+			s.analyze(scanMerge, "merge-1", scanOpenFile, "func first")
+			s.awaits("author")
+			o := s.opinion()
+			s.accept(s.author, o)
+			s.awaits("reviewer")
+			s.accept(s.rowan, o)
+			test.before(s)
+			s.accept(s.rowan, o)
+			refreshGitHub(s.World)
+			refreshGitHub(s.World)
+			s.awaits(test.awaits)
+			s.changes(test.want...)
+			if got := s.comments("@alice"); got != test.asked {
+				t.Fatalf("the owner was asked %d times, want %d", got, test.asked)
+			}
+			if got := s.comments("changed since it was judged"); got != test.told {
+				t.Fatalf("the author was told %d times, want %d", got, test.told)
+			}
+		})
+	}
+}
+
+// A job that succeeded proves only the tests its report says it ran.
+func TestCodeQLJudgementNeedsTheCitedTestsToHaveRun(t *testing.T) {
+	t.Parallel()
+	identity := `<testcase classname="example.com/demo%s" name="TestIdentity%s">%s</testcase>`
+	for name, test := range map[string]struct{ report, job, why string }{
+		"not run":            {scanReport("TestIdentity", ""), "test", "did not run"},
+		"of another package": {scanReport("TestIdentity", fmt.Sprintf(identity, "/other", "", "")), "test", "did not run"},
+		"skipped":            {scanReport("TestIdentity", fmt.Sprintf(identity, "", "", "<skipped/>")), "test", "skipped or failed"},
+		"skipped in part":    {scanReport("", fmt.Sprintf(identity, "", "/replaced", "<skipped/>")), "test", "skipped or failed"},
+		"another job":        {scanReport("", ""), "lint", "no JUnit report"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := newScanWorld(t)
+			s.report = test.report
+			s.push("feature", "note.txt", "new\n")
+			s.analyze(scanMerge, "merge-1", scanOpenFile, "func first")
+			s.awaits("author")
+			o := s.opinion()
+			o.Checks["identity"].Tests[0].Job = test.job
+			s.accept(s.author, o)
+			refreshGitHub(s.World)
+			if s.comments(test.why) != 1 {
+				t.Fatalf("the author was not told that the test %s", test.why)
+			}
+			s.awaits("author")
+			s.changes()
+		})
+	}
 }
 
 func TestCodeQLAlertIsLeftAloneWithoutProof(t *testing.T) {
@@ -447,17 +723,35 @@ func TestCodeQLAlertIsLeftAloneWithoutProof(t *testing.T) {
 	}
 }
 
-func TestCodeQLDataFlowsThatMayBeCutCallTheAuthorInstead(t *testing.T) {
+// A report that does not say what it covers calls the author instead: no run,
+// a run without results, no limit of data flows, or no version of CodeQL.
+func TestCodeQLAnalysisThatMayBeCutIsNotJudged(t *testing.T) {
 	t.Parallel()
-	s := newScanWorld(t)
-	flows := []string{"func first", "func first", "func first", "func first"}
-	s.analyze(scanMerge, "merge-1", scanOpenFile, flows...)
-	s.awaits("analysis")
-	// As many as CodeQL reports when it does not take the higher limit.
-	s.analyze("refs/heads/feature", s.OK(s.path, s.Mira).S("head_sha"), scanOpenFile, flows...)
-	s.awaits("people")
-	waitForLanding(t, s.World, func() bool { return s.comments("default of 4 data flows") == 1 })
-	s.changes()
+	limit := map[string]string{"maxPaths": "20"}
+	for name, test := range map[string]struct {
+		report any
+		why    string
+	}{
+		"no run":     {map[string]any{"runs": []any{}}, "has no runs"},
+		"no results": {map[string]any{"runs": []any{map[string]any{"properties": limit}}}, "has no results"},
+		"no limit":   {map[string]any{"runs": []any{map[string]any{"results": []any{}}}}, "maxPaths"},
+		"no version": {nil, "version of CodeQL"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := newScanWorld(t)
+			if test.report == nil {
+				s.version = ""
+			}
+			s.analyze(scanMerge, "merge-1", scanOpenFile, "func first")
+			if test.report != nil {
+				s.gh.Checks(fmt.Sprintf("sarif/%d", s.analyses), test.report)
+			}
+			s.awaits("people")
+			waitForLanding(t, s.World, func() bool { return s.comments(test.why) == 1 })
+			s.changes()
+		})
+	}
 }
 
 func TestCodeQLJudgementNeedsTheWholeCurrentAnalysis(t *testing.T) {
