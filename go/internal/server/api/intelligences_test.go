@@ -1,6 +1,8 @@
 package api_test
 
 import (
+	"io/fs"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -144,6 +146,98 @@ func TestIntelligenceSaveKeepsTheDefinitionItWroteUnderAnotherSpelling(t *testin
 		if _, err := os.Stat(filepath.Join(dir, "dropped.yml")); !os.IsNotExist(err) {
 			t.Errorf("%s: the dropped definition: %v", path, err)
 		}
+	}
+}
+
+// configTree is every file and link of the config, with what it holds.
+func configTree(t *testing.T, f *servertest.Fixture) map[string]string {
+	t.Helper()
+	root, tree := filepath.Join(f.Workspace(), ".guildbotics", "config"), map[string]string{}
+	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		held := "directory"
+		if entry.Type()&fs.ModeSymlink != 0 {
+			held, err = os.Readlink(path)
+		} else if !entry.IsDir() {
+			var data []byte
+			data, err = os.ReadFile(path)
+			held = string(data)
+		}
+		name, _ := filepath.Rel(root, path)
+		tree[filepath.ToSlash(name)] = held
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tree
+}
+
+// A member's save or return to the team's settings changes that member's
+// only: where a link makes them the team's or another member's too, it is
+// refused with nothing changed, unless all it does is remove the link.
+func TestMemberIntelligenceChangesLeaveTheTeamAndOtherMembersAlone(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the links are Unix ones")
+	}
+	t.Parallel()
+	const members = "team/members/"
+	const alice, bob = members + "alice/intelligences", members + "bob/intelligences"
+	for _, test := range []struct {
+		name, link, target string
+		save, inherit      int
+	}{
+		{"the team's settings", alice, "../../../intelligences", 400, 200},
+		{"the team's definitions", alice + "/models", "../../../../intelligences/models", 400, 200},
+		{"the team's file", alice + "/model_mapping.yml", "../../../../intelligences/model_mapping.yml", 200, 200},
+		{"another member", members + "alice", "bob", 400, 400},
+		{"another member's link", bob, "../alice/intelligences", 400, 400},
+		{"another member's file link", bob + "/model_mapping.yml", "../../alice/intelligences/model_mapping.yml", 400, 400},
+		{"the team's link", "intelligences/models", "../" + alice + "/models", 400, 400},
+		{"a directory of its own", members + "alice", "../alice", 200, 200},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			for operation, status := range map[string]int{"save": test.save, "inherit": test.inherit} {
+				f := intelligenceFixture(t, false)
+				link := filepath.Join(f.Workspace(), ".guildbotics", "config", filepath.FromSlash(test.link))
+				if err := os.MkdirAll(filepath.Dir(link), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				for _, scope := range []string{"intelligences", alice, bob, "team/alice/intelligences"} {
+					for _, file := range []string{"model_mapping.yml", "models/openai/custom.yml"} {
+						if name := scope + "/" + file; !strings.HasPrefix(name+"/", test.link+"/") {
+							writeIntelligenceFixture(t, f, name, "default: models/openai/custom.yml\n")
+						}
+					}
+				}
+				if err := os.Symlink(test.target, link); err != nil {
+					t.Fatal(err)
+				}
+				want := configTree(t, f)
+				form := map[string]any{"person_id": "alice", "inherit_team_defaults": true}
+				if operation == "save" {
+					// The team's own values, so that the member's files are to go.
+					form = map[string]any{"person_id": "alice", "models": []any{},
+						"model_mapping": map[string]string{"default": "models/openai/custom.yml"}}
+				}
+				answer := saveIntelligence(t, f, form, status)
+				if status == 200 {
+					own := alice
+					if test.link == members+"alice" {
+						own = "team/alice/intelligences"
+					}
+					maps.DeleteFunc(want, func(name, _ string) bool { return strings.HasPrefix(name+"/", own+"/") })
+				} else if answer["code"] != "intelligences_shared" {
+					t.Errorf("%s: %v", operation, answer)
+				}
+				if got := configTree(t, f); !reflect.DeepEqual(got, want) {
+					t.Errorf("%s left %v\nwant %v", operation, got, want)
+				}
+			}
+		})
 	}
 }
 

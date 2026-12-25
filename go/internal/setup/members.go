@@ -98,13 +98,21 @@ func directoryName(id string) error {
 	return nil
 }
 
-func memberDirs(view config.View, file string) ([]string, error) {
+func memberEntries(view config.View) ([]fs.DirEntry, error) {
 	directory, err := view.Path(membersDir)
 	if err != nil {
 		return nil, err
 	}
 	entries, err := os.ReadDir(directory)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	return entries, nil
+}
+
+func memberDirs(view config.View, file string) ([]string, error) {
+	entries, err := memberEntries(view)
+	if err != nil {
 		return nil, err
 	}
 	found := []string{}

@@ -423,6 +423,11 @@ func (c IntelligenceConfig) Save(u IntelligenceUpdate, expected config.Revisions
 		if err := validate(&u); err != nil {
 			return err
 		}
+		if u.Person != nil {
+			if err := refuseShared(view, *u.Person, u.Inherit); err != nil {
+				return err
+			}
+		}
 		dir, err := view.Path(prefix)
 		if err != nil {
 			return err
@@ -439,6 +444,52 @@ func (c IntelligenceConfig) Save(u IntelligenceUpdate, expected config.Revisions
 		return c.save(view, writer, prefix, &u, &changes)
 	}, func(view config.View) (config.Revisions, error) { return view.TreeRevisions(prefix) })
 	return changes, revisions, err
+}
+
+// refuseShared refuses to change a member's settings where links or mounts
+// make them the team's or another member's too. A save writes through the
+// links to directories; a return to the team's settings only removes links,
+// so it needs just the member's own directories to be the member's.
+func refuseShared(view config.View, person string, inherit bool) error {
+	changed := scope(&person)
+	if inherit {
+		changed = membersDir + "/" + person
+	}
+	own, err := view.Places(changed, !inherit)
+	if err != nil {
+		return err
+	}
+	check := func(other string, follow bool) error {
+		places, err := view.Places(other, follow)
+		if err != nil {
+			return err
+		}
+		for place := range places {
+			for dir, isDir := range own {
+				if isDir && (base.PathWithin(place, dir) || base.PathWithin(dir, place)) {
+					return &Refusal{Code: "intelligences_shared", Params: []string{"person_id", person, "path", "config/" + other}}
+				}
+			}
+		}
+		return nil
+	}
+	if err := check(IntelligenceRoot, true); err != nil {
+		return err
+	}
+	members, err := memberEntries(view)
+	if err != nil {
+		return err
+	}
+	for _, member := range members {
+		id := member.Name()
+		if id == person {
+			continue
+		}
+		if err := errors.Join(check(membersDir+"/"+id, false), check(scope(&id), true)); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 type fileUpdate struct {
