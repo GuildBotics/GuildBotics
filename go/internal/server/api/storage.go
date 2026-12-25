@@ -202,18 +202,20 @@ func (a *API) moveStorage(app *branvil.App, name, from, to string) error {
 	if err != nil {
 		return err
 	}
-	source := filepath.Join(from, ".guildbotics")
-	if base.PathWithin(a.data, source) || base.PathWithin(a.identityRoot, source) {
+	// A .guildbotics may itself be a link to another disk.
+	source, identity := filepath.Join(from, ".guildbotics"), filepath.Join(a.identityRoot, ".guildbotics")
+	if base.PathWithin(a.data, source) || base.PathWithin(identity, source) {
 		return fs.ErrInvalid
 	}
-	if !slices.Contains(roots, from) || sameDirectory(from, a.identityRoot) || base.PathWithin(to, from) || base.PathWithin(from, to) || base.PathWithin(to, a.data) || base.PathWithin(to, a.identityRoot) {
+	if !slices.Contains(roots, from) || sameDirectory(from, a.identityRoot) || base.PathWithin(to, from) || base.PathWithin(from, to) || base.PathWithin(to, a.data) || base.PathWithin(to, a.identityRoot) || base.PathWithin(to, identity) {
 		return fs.ErrInvalid
 	}
 	for _, root := range roots {
-		if base.PathWithin(root, source) {
+		kept := filepath.Join(root, ".guildbotics")
+		if root != from && base.PathWithin(kept, source) {
 			return fs.ErrInvalid
 		}
-		if base.PathWithin(to, root) || base.PathWithin(root, to) {
+		if base.PathWithin(to, root) || base.PathWithin(to, kept) || base.PathWithin(kept, to) {
 			return fs.ErrExist
 		}
 	}

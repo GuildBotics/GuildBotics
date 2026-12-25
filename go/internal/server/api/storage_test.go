@@ -210,6 +210,7 @@ func refusesMoves(t *testing.T, f setupFixture, move func(string, int), places .
 	}
 	before := state()
 	for _, to := range places {
+		t.Log(to)
 		move(to, 409)
 		if after := state(); !maps.Equal(before, after) {
 			t.Errorf("the refused move to %s left %q, was %q", to, after, before)
@@ -250,20 +251,52 @@ func TestAMoveTellsAnOverlapFromASeparateDirectoryInAnotherSpelling(t *testing.T
 	}
 }
 
-// A registered workspace may have been put on another disk since, with a link
-// in its place.
-func TestAMoveRefusesTheDirectoryALinkedWorkspaceIsIn(t *testing.T) {
+// What a move must not overlap may be on another disk, whole or only its
+// .guildbotics, with a link in its place.
+func TestAMoveRefusesOverlapsWithWhatALinkLeadsTo(t *testing.T) {
 	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("the links are Unix ones")
 	}
-	f, _, other, move := storageFixture(t)
+	f, from, other, move := storageFixture(t)
 	disk := filepath.Join(filepath.Dir(other), "disk")
-	if err := os.Rename(other, disk); err != nil {
+	kept := filepath.Join(disk, "kept")
+	if err := os.Mkdir(disk, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(disk, other); err != nil {
+	identity := filepath.Join(f.Root, "identity", ".guildbotics")
+	if err := os.MkdirAll(identity, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	refusesMoves(t, f, move, disk, filepath.Join(disk, "new"))
+	relink := func(link string) {
+		t.Helper()
+		if err := os.Rename(link, kept); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(kept, link); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, link := range []string{other, filepath.Join(other, ".guildbotics"), identity} {
+		relink(link)
+		places := []string{kept, filepath.Join(kept, "new")}
+		if link != identity {
+			places = append(places, disk)
+		}
+		refusesMoves(t, f, move, places...)
+		if err := os.Remove(link); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(kept, link); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// The move would remove what is kept in its source.
+	kept = filepath.Join(from, ".guildbotics", "local", "kept")
+	if err := os.MkdirAll(filepath.Dir(kept), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	relink(filepath.Join(other, ".guildbotics"))
+	refusesMoves(t, f, move, filepath.Join(disk, "new"))
 }
