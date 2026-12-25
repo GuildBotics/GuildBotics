@@ -82,6 +82,7 @@ TestAnUnreadableAncestorOrFileStopsBeforeWriting
 TestProtectedRootsIncludeCredentialAliasesAndRegisteredWorkspaces
 TestSnapshotOfAnotherDiskLayoutNeedsRebuilding
 TestASnapshotBootsOnlyOnItsOneRawLayer
+TestABackupRefusesTheDataDirectoryInAnotherSpelling
 `
 
 type pkg struct {

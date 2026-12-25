@@ -114,3 +114,33 @@ func TestHostFilesAreOpenedWithoutFollowingLinks(t *testing.T) {
 		t.Errorf("a directory was made through a link: %v", err)
 	}
 }
+
+// A link stands in for the other names a directory has on a
+// case-insensitive volume or through a mount.
+func TestAPathIsWithinADirectoryUnderAnyOfItsNames(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	root, alias := filepath.Join(dir, "root"), filepath.Join(dir, "alias")
+	if err := os.Mkdir(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(root, alias); err != nil {
+		t.Fatal(err)
+	}
+	missing := filepath.Join(dir, "missing")
+	for _, c := range []struct {
+		path, root string
+		want       bool
+	}{
+		{root, root, true},
+		{filepath.Join(root, "new", "backup"), root, true},
+		{filepath.Join(alias, "new", "backup"), root, true},
+		{filepath.Join(missing, "new"), missing, true},
+		{root + "-2", root, false},
+		{dir, root, false},
+	} {
+		if got := PathWithin(c.path, c.root); got != c.want {
+			t.Errorf("PathWithin(%q, %q) = %t", c.path, c.root, got)
+		}
+	}
+}
