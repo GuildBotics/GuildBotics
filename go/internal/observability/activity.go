@@ -48,16 +48,36 @@ func firstText(v any, names ...string) string {
 
 // ActivityEvents is a workspace's shared activity facts.
 type ActivityEvents struct {
-	root string
+	workspace string
+	root      string
 }
 
 // latestByTrace is each trace's latest fact. Recovery includes lifecycle
-// facts that the display reader omits.
-func (a ActivityEvents) latestByTrace() map[string]time.Time {
+// facts that the display reader omits, and fails where a directory of them
+// cannot be listed.
+func (a ActivityEvents) latestByTrace() (map[string]time.Time, error) {
 	latest := map[string]time.Time{}
-	for _, year := range readableChildren(a.root) {
-		for _, month := range readableChildren(year) {
-			for _, path := range readableChildren(month) {
+	years, err := childrenInside(a.workspace, a.root)
+	if err != nil {
+		return nil, err
+	}
+	for _, year := range years {
+		if !isDir(year) {
+			continue
+		}
+		months, err := childrenInside(a.workspace, year)
+		if err != nil {
+			return nil, err
+		}
+		for _, month := range months {
+			if !isDir(month) {
+				continue
+			}
+			paths, err := childrenInside(a.workspace, month)
+			if err != nil {
+				return nil, err
+			}
+			for _, path := range paths {
 				if !hasExtension(path, "json") {
 					continue
 				}
@@ -78,12 +98,12 @@ func (a ActivityEvents) latestByTrace() map[string]time.Time {
 			}
 		}
 	}
-	return latest
+	return latest, nil
 }
 
 // OpenActivityEvents is the workspace's activity facts.
 func OpenActivityEvents(workspace string) ActivityEvents {
-	return ActivityEvents{root: filepath.Join(workspace, ".guildbotics/state/events")}
+	return ActivityEvents{workspace: workspace, root: filepath.Join(workspace, ".guildbotics/state/events")}
 }
 
 // RecordOnce reconciles a domain event independently of its local

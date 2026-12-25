@@ -168,16 +168,20 @@ func (x runIndex) candidates(q question, writer *base.Writer) ([]string, error) 
 			j = journal{runs: map[string]*runKeys{}}
 		}
 	}
-	// Deciding on work fails when the records cannot be listed, as the full
-	// scan of Records did; the screens' reads skip them.
+	// Deciding on work, and recovering it, fails when the records cannot be
+	// listed, as the full scan of Records did; the screens' reads skip them.
 	var dirs []string
-	if q.kind == workQuestion || q.kind == memberQuestion {
-		var err error
-		if dirs, err = children(x.records); err != nil {
-			return nil, err
-		}
-	} else {
+	var err error
+	switch q.kind {
+	case workQuestion, memberQuestion:
+		dirs, err = children(x.records)
+	case runningQuestion:
+		dirs, err = childrenInside(x.workspace, x.records)
+	default:
 		dirs = readableChildren(x.records)
+	}
+	if err != nil {
+		return nil, err
 	}
 	var ids []string
 	for _, dir := range dirs {
@@ -233,7 +237,13 @@ func (x runIndex) rebuild(writer *base.Writer) (journal, error) {
 	if !ok {
 		runs = map[string]*runKeys{}
 		for _, dir := range readableChildren(x.records) {
-			data, present, err := base.ReadIfPresent(filepath.Join(dir, "result.json"))
+			path := filepath.Join(dir, "result.json")
+			if base.CheckInside(x.workspace, path) != nil {
+				// Not read here: the read that opens it judges it.
+				runs[filepath.Base(dir)] = nil
+				continue
+			}
+			data, present, err := base.ReadIfPresent(path)
 			if err == nil && !present {
 				continue
 			}
