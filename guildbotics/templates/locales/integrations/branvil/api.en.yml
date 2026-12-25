@@ -9,6 +9,14 @@ en:
     %{alerts}
 
     Follow "Handling CodeQL findings" in the member capabilities. `repository/pr_checks failed_logs=true` shows each finding's message and path.
+  code_scanning_undetermined: |-
+    The required CodeQL check failed on GitHub, which does not say which of these findings failed it (%{count}).
+
+    Head: `%{head}`
+
+    %{alerts}
+
+    Follow "Handling CodeQL findings" in the member capabilities and treat these as `undetermined`. `repository/pr_checks failed_logs=true` shows each finding's message and path.
   code_scanning_cleared: |-
     CodeQL findings no longer block the merge on GitHub.
 

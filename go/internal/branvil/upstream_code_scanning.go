@@ -330,6 +330,10 @@ func (a *App) judgeCodeScanning(ctx context.Context, who upstreamUser, repo *Rep
 		return &githubError{0, fmt.Sprintf("The %s check ended as %s without a verdict.", codeQL, deref(check.Conclusion))}
 	}
 	failed := deref(check.Conclusion) == "failure"
+	if len(policy.thresholds) == 0 && !failed {
+		scan.State = scanNotBlocking
+		return nil
+	}
 	alerts, err := g.scanAlerts(ctx, who, x.Repository, fmt.Sprintf("pr=%d", *x.Number))
 	if err != nil {
 		return err
@@ -372,6 +376,7 @@ func (a *App) judgeCodeScanning(ctx context.Context, who upstreamUser, repo *Rep
 	if err != nil {
 		return err
 	}
+	var undetermined []codeScanningAlert
 	for i := range introduced {
 		alert := &introduced[i]
 		var by []string
@@ -392,8 +397,8 @@ func (a *App) judgeCodeScanning(ctx context.Context, who upstreamUser, repo *Rep
 			if certain && len(outdated) == 0 && rank == least {
 				by = append(by, "required_check")
 			} else if by == nil {
-				if len(scan.Undetermined) < maxScanAlerts {
-					scan.Undetermined = append(scan.Undetermined, alert.view([]string{}, who.token))
+				if len(undetermined) < maxScanAlerts {
+					undetermined = append(undetermined, alert.view([]string{}, who.token))
 				}
 				continue
 			}
@@ -407,6 +412,7 @@ func (a *App) judgeCodeScanning(ctx context.Context, who upstreamUser, repo *Rep
 		}
 	}
 	slices.Sort(scan.Numbers)
+	scan.Undetermined = undetermined
 	switch {
 	case len(scan.Numbers) > 0:
 		scan.State = scanBlocking
@@ -458,9 +464,10 @@ func codeScanningOf(repo *Repo, p *Pull, head string) (*codeScanning, error) {
 	return x.CodeScanning, nil
 }
 
-// told identifies what the author is told of a verdict: the blocking alerts
-// of a head, or "" when none block. ok is false while there is no verdict, and
-// for a head without results: it does not show that findings were resolved.
+// told identifies what the author is told of a verdict: the blocking or the
+// undetermined alerts of a head, or "" when none block. ok is false while there
+// is no verdict to tell, and for a head without results: it does not show that
+// findings were resolved.
 func (s *codeScanning) told() (key string, ok bool) {
 	switch s.State {
 	case scanNotBlocking:
@@ -468,19 +475,30 @@ func (s *codeScanning) told() (key string, ok bool) {
 	case scanBlocking:
 		return s.Head + ":" + strings.Trim(fmt.Sprint(s.Numbers), "[]"), true
 	}
-	return "", false
+	if len(s.Undetermined) == 0 {
+		return "", false
+	}
+	key = s.Head + ":undetermined"
+	for _, alert := range s.Undetermined {
+		key += fmt.Sprintf(" %d", alert.Number)
+	}
+	return key, true
 }
 
 func (s *codeScanning) notice(language string) string {
 	if s.State == scanNotBlocking {
 		return base.T(language, "integrations.branvil.api.code_scanning_cleared", "head", s.Head)
 	}
+	key, alerts, count := "integrations.branvil.api.code_scanning_blocking", s.Alerts, len(s.Numbers)
+	if s.State != scanBlocking {
+		key, alerts, count = "integrations.branvil.api.code_scanning_undetermined", s.Undetermined, len(s.Undetermined)
+	}
 	var rows []string
-	for _, alert := range s.Alerts {
+	for _, alert := range alerts {
 		rows = append(rows, fmt.Sprintf("- [#%d](%s) `%s` (%s) `%s`", alert.Number, alert.URL, alert.Rule, alert.level(), alert.place()))
 	}
-	return base.T(language, "integrations.branvil.api.code_scanning_blocking", "head", s.Head,
-		"count", strconv.Itoa(len(s.Numbers)), "alerts", strings.Join(rows, "\n"))
+	return base.T(language, key, "head", s.Head,
+		"count", strconv.Itoa(count), "alerts", strings.Join(rows, "\n"))
 }
 
 type githubAnalysis struct {

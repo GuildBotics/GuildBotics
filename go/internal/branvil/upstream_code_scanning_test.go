@@ -2,7 +2,6 @@ package branvil_test
 
 import (
 	"fmt"
-	"slices"
 	"strings"
 	"testing"
 
@@ -316,8 +315,9 @@ func TestCodeQLJudgesTheCurrentAlertsBesideAnOutdatedOne(t *testing.T) {
 			t.Fatalf("%s: %+v", state, scan)
 		}
 	}
-	// Which of the two failed the check is open, so neither is named; the
-	// failed check itself still calls the author.
+	// Which of the two failed the check is open, so the author is told of the
+	// current one as undetermined, and not again of the failed check itself.
+	waitForLanding(t, w, func() bool { return len(codeQLNotices(w, path)) == 1 })
 	gh.Checks("branch_rules", nil)
 	gh.Checks("protected_contexts", []string{"CodeQL"})
 	for _, listed := range [][]any{alerts, alerts[:1]} {
@@ -325,10 +325,11 @@ func TestCodeQLJudgesTheCurrentAlertsBesideAnOutdatedOne(t *testing.T) {
 		if scan := scanVerdict(t, w, path, author).CodeScanning; scan.State != "unknown" || len(scan.Numbers) != 0 || len(scan.Undetermined) != len(listed)-1 {
 			t.Fatalf("%+v", scan)
 		}
+		waitForLanding(t, w, func() bool { return len(codeQLNotices(w, path)) >= 2 })
 	}
-	waitForLanding(t, w, func() bool {
-		return slices.ContainsFunc(codeQLNotices(w, path), func(body string) bool { return strings.HasPrefix(body, "Checks on GitHub failed") })
-	})
+	if told := codeQLNotices(w, path); len(told) != 2 || !strings.Contains(told[1], "#9") || strings.Contains(told[1], "#8") {
+		t.Fatalf("%q", told)
+	}
 }
 
 func TestCodeQLResultsCheckWaitsForTheOtherWorkflows(t *testing.T) {
@@ -481,5 +482,74 @@ func TestCodeQLClearsABlockOnlyAfterTheNewAnalysis(t *testing.T) {
 	waitForLanding(t, w, func() bool { return len(codeQLNotices(w, path)) > before })
 	if told := codeQLNotices(w, path); len(told) != before+1 {
 		t.Fatalf("%q", told)
+	}
+}
+
+func TestCodeQLFailureWithoutANamedCauseResumesTheAuthorOnce(t *testing.T) {
+	t.Parallel()
+	high, medium := codeQLAlert(1, "error", "high", "a.go"), codeQLAlert(2, "error", "medium", "b.go")
+	note := codeQLAlert(3, "note", "", "c.go")
+	for _, test := range []struct {
+		name, conclusion string
+		status           any
+		// Each list of alerts is a verdict the author is told of once.
+		alerts [][]any
+		told   string
+	}{
+		{"undetermined alerts", "failure", nil, [][]any{{high, medium, note}, {medium, note}}, "a.go:12"},
+		{"unreadable alerts", "failure", 403, [][]any{{high}}, "Checks on GitHub failed"},
+		{"unlisted alerts", "failure", nil, [][]any{nil}, "Checks on GitHub failed"},
+		{"no results", "timed_out", nil, [][]any{nil}, "Checks on GitHub failed"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			w, gh, path, author := publishedToGitHub(t)
+			url := w.OK(path, w.Mira).S("url")
+			told := 0
+			// verdict syncs repeatedly: one more notice calls the author once.
+			verdict := func(state string) string {
+				t.Helper()
+				told++
+				for range 3 {
+					if scan := scanVerdict(t, w, path, author).CodeScanning; scan.State != state {
+						t.Fatalf("%+v, want %s", scan, state)
+					}
+					waitForLanding(t, w, func() bool { return len(codeQLNotices(w, path)) >= told })
+				}
+				notices := codeQLNotices(w, path)
+				if len(notices) != told {
+					t.Fatalf("%d notices, want %d: %q", len(notices), told, notices)
+				}
+				if task := agentResult[*branvil.Task](t)(author.RefreshPullRequest(t.Context(), url, branvil.RunHistory{})); task == nil || task.TriggerReason != "pull_request_feedback" {
+					t.Fatalf("the author was not called: %+v", task)
+				}
+				w.Want(201, "POST", path+"/comments", w.Mira, map[string]string{"body": "Owner, please decide."})
+				return notices[told-1]
+			}
+			gh.Checks("protected_contexts", []string{"CodeQL"})
+			// Another check fails first, which does not hide the failure of CodeQL.
+			gh.Checks("check_runs", append(codeQLCheck("in_progress", ""), map[string]any{"id": 71, "name": "lint", "status": "completed", "conclusion": "failure"}))
+			if notice := verdict("pending"); strings.Contains(notice, "CodeQL") {
+				t.Fatal(notice)
+			}
+			gh.Checks("check_runs", codeQLCheck("completed", test.conclusion))
+			gh.Checks("pull_alerts_status", test.status)
+			for i, alerts := range test.alerts {
+				gh.Checks("pull_alerts", alerts)
+				if notice := verdict("unknown"); i == 0 && !strings.Contains(notice, test.told) {
+					t.Fatal(notice)
+				}
+			}
+			// The owner dismisses the alerts of the same head. The check follows
+			// later, and the merge still waits for an approval.
+			gh.Checks("pull_alerts", nil)
+			if scan := scanVerdict(t, w, path, author).CodeScanning; scan.State != "unknown" {
+				t.Fatalf("%+v", scan)
+			}
+			gh.Checks("check_runs", codeQLCheck("completed", "success"))
+			if notice := verdict("not_blocking"); strings.HasPrefix(notice, "Checks on GitHub failed") {
+				t.Fatal(notice)
+			}
+		})
 	}
 }

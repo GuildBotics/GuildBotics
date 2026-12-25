@@ -9,6 +9,14 @@ ja:
     %{alerts}
 
     member capabilities の「Handling CodeQL findings」に従ってください。指摘の内容と経路は `repository/pr_checks failed_logs=true` で読めます。
+  code_scanning_undetermined: |-
+    GitHub で必須の CodeQL チェックが失敗しました。次の指摘（%{count} 件）のうち、どれが原因かは GitHub の情報では特定できません。
+
+    Head: `%{head}`
+
+    %{alerts}
+
+    member capabilities の「Handling CodeQL findings」に従い、`undetermined` の指摘として扱ってください。指摘の内容と経路は `repository/pr_checks failed_logs=true` で読めます。
   code_scanning_cleared: |-
     CodeQL の指摘は GitHub でのマージを止めなくなりました。
 

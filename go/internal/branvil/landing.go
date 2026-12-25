@@ -22,8 +22,9 @@ type landingState struct {
 	Told         []string `json:"told"`
 	NotifiedAt   *string  `json:"notified_at"`
 	Error        *string  `json:"error"`
-	// CodeScanningTold is the CodeQL verdict the author was last told, which
-	// outlives the head: the next head's verdict is told against it.
+	// CodeScanningTold is the CodeQL verdict the author was last told, or
+	// the head alone when only the failure of its check was. It outlives the
+	// head: the next head's verdict is told against it.
 	CodeScanningTold string `json:"code_scanning_told,omitempty"`
 }
 
@@ -42,6 +43,8 @@ type landingView struct {
 	errorUpstream *string
 	// failedJobs are the host's failed jobs the author is told of.
 	failedJobs []string
+	// scanFailed is whether CodeQL is one of them and may block the merge.
+	scanFailed bool
 	tree       string
 	checks     HeadChecks
 	// requiredChecks are the required checks that decided checks.

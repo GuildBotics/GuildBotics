@@ -780,10 +780,11 @@ func (a *App) upstreamLanding(repo *Repo, p *Pull, v *landingView) error {
 				if !results || !blocking {
 					failed = append(failed, c.Name)
 				}
-				if !results || scan.State == scanUnknown {
+				if !results || scan.State == scanUnknown && len(scan.Undetermined) == 0 {
 					v.failedJobs = append(v.failedJobs, c.Name)
 				}
 			}
+			v.scanFailed = scan != nil && scan.State != scanNotBlocking && slices.Contains(v.failedJobs, codeQL)
 			if len(failed) > 0 {
 				v.condition(false, "host_failed", "The published head failed host checks.").Jobs = failed
 			}
