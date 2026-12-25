@@ -160,7 +160,16 @@ Before adding a CI image archive, with that command or with **Add image** in **S
 - Only you, or the account that runs the Hub, can write to the file and its folders. Anyone else who can may replace the image before the Hub opens it. Avoid shared and temporary folders such as `/tmp`. Use a folder of your own, for example `mkdir -m 700 ~/ci-images`, that the Hub's account can read.
 - You trust where the image came from. The inspection checks the archive's format, CPU and tags, not what the image contains, and CI jobs and agent environments run it. For an archive from elsewhere, compare its SHA-256 with the one its provider publishes before adding it.
 
-If an import is refused or fails, the images registered before stay as they were. Correct the file or path and add it again. If you suspect a bad copy was added, add a correct archive with the same tag and CPU to replace it.
+If the Hub refuses the path, or the copy or its inspection fails, the images registered before stay as they were. A failure to load is different: the Hub registers the copy before loading it into its own runner. The new version then stays registered, and the Hub deletes the previous archive unless another registered image still uses it. CI jobs of that CPU no longer run on the previous version, even where a runner still holds it, and each runner, the Hub's included, keeps trying to load the new one. So before replacing an image, keep the archive of the version in use.
+
+The command reports only that the load failed, so after any import that started but did not succeed, check what is registered:
+
+1. Wait until **Settings → Agent execution environment** no longer shows an image being added. Interrupting the command or closing the dialog does not stop the import.
+2. Read `ci/images/catalog.json` under the code host's data directory (`GUILDBOTICS_CODE_HOST_DATA_DIR`, by default `$GUILDBOTICS_HOME/data/code-host`). Each entry's `id` is the SHA-256 of its archive, so compare it with `sha256sum IMAGE.tar` (`shasum -a 256` on macOS). The **Images** list in the settings shows the Hub runner's cache, not what is registered.
+3. To use the new version, fix the cause and add its archive again, whether or not it is registered. If the archive itself is damaged, create it again first. Adding the same damaged file does not help.
+4. To return to the previous version when the new one is registered, add the previous archive again. It replaces the new version because the tag and CPU are the same. If that import fails too, repeat these steps.
+
+If you suspect a bad copy was added, replace it in the same way with a correct archive of the same tag and CPU.
 
 To also run CI jobs with `os = "macos"` on that Mac, each in a macOS VM of its own, prepare it as follows. It needs macOS 26 or later and about 100 GB of free space. `guildbotics runner doctor` shows what is still missing on its `macOS VM` line, and so does the runner's detail in **Settings → Machines**. Without this preparation the runner keeps running Linux jobs.
 

@@ -3,13 +3,16 @@ package branvil_test
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strconv"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -101,6 +104,43 @@ func TestOnlyAnInspectedCopyIsCatalogedAndLoaded(t *testing.T) {
 	}
 	if source, err := os.ReadFile(refused); err != nil || !bytes.Equal(source, content) {
 		t.Errorf("the source changed: %v", err)
+	}
+}
+
+// An inspected archive is registered before it is loaded, so a load that
+// fails leaves the new version registered in place of the old one, and
+// adding the old archive again brings the old one back.
+func TestAFailedLoadLeavesTheNewVersionRegistered(t *testing.T) {
+	t.Parallel()
+	w := branviltest.NewWorld(t, nil)
+	var fail atomic.Bool
+	w.Service.SetHubRunner(branvil.HubRunner{Execute: func(_ context.Context, op branvil.RunnerOperation) (branvil.RunnerResult, error) {
+		if op.Action == "load" && fail.Load() {
+			return branvil.RunnerResult{}, errors.New("load failed")
+		}
+		return branvil.RunnerResult{}, nil
+	}})
+	previous, next := branviltest.DockerArchive(t, ci.Architecture(), "1"), branviltest.DockerArchive(t, ci.Architecture(), "2")
+	for _, step := range []struct {
+		archive, state string
+	}{{previous, "succeeded"}, {next, "failed"}, {previous, "succeeded"}} {
+		fail.Store(step.state == "failed")
+		w.Want(http.StatusAccepted, "POST", "/admin/ci/images/load", w.Owner, map[string]any{"path": step.archive})
+		if operation := loadEnded(w); operation.S("state") != step.state {
+			t.Fatalf("operation %v, want %s", operation, step.state)
+		}
+		content, err := os.ReadFile(step.archive)
+		if err != nil {
+			t.Fatal(err)
+		}
+		id := fmt.Sprintf("%x", sha256.Sum256(content))
+		catalog, err := cifile.ListImages(w.Data)
+		if err != nil || len(catalog) != 1 || catalog[0].ID != id {
+			t.Fatalf("catalog %v, want only %s: %v", catalog, id, err)
+		}
+		if files := imageFiles(t, w.Data); len(files) != 2 || files[id+".tar"] != string(content) {
+			t.Errorf("%d image files, want the catalog and %s.tar", len(files), id)
+		}
 	}
 }
 
