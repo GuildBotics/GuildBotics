@@ -24,11 +24,28 @@ jobs:
       security-events: write
     strategy:
       fail-fast: false
-      # The first four categories are the default setup's, which keeps its alerts.
+      # The first four of "include" are the default setup's, which keeps its alerts.
       # Go sees one OS and one set of build tags at a time, so each distributed
       # build whose sources differ has a category of its own. "expect" names
       # sources that only such a build has.
       matrix:
+        # The Hub needs the macOS SDK. CodeQL cannot trace builds on macOS 27
+        # and later; autobuild also avoids tracing. Pull requests skip it, as
+        # they would wait for a macOS runner. "exclude" does not reach the
+        # entries of "include", so this one is the matrix's own combination.
+        category: [go/macos-hub]
+        language: [go]
+        build-mode: [autobuild]
+        os: [macos-26]
+        goflags: [-tags=embed_runtime]
+        expect:
+          - >-
+            go/internal/client/backup_darwin.go
+            go/internal/config/keychain/macos_darwin.go
+            go/internal/environment/host/runtime_embed.go
+            go/internal/runner/native/host_darwin_arm64.go
+        exclude:
+          - category: ${{ github.event_name == 'pull_request' && 'go/macos-hub' || 'none' }}
         include:
           - category: actions
             language: actions
@@ -66,18 +83,6 @@ jobs:
             expect: >-
               go/internal/client/backup_darwin.go
               go/internal/config/keychain/client_darwin.go
-              go/internal/runner/native/host_darwin_arm64.go
-          # The Hub needs the macOS SDK. CodeQL cannot trace builds on macOS 27
-          # and later; autobuild also avoids tracing.
-          - category: go/macos-hub
-            language: go
-            build-mode: autobuild
-            os: macos-26
-            goflags: -tags=embed_runtime
-            expect: >-
-              go/internal/client/backup_darwin.go
-              go/internal/config/keychain/macos_darwin.go
-              go/internal/environment/host/runtime_embed.go
               go/internal/runner/native/host_darwin_arm64.go
     env:
       # Pull requests would extract only the changed files, failing "expect".
