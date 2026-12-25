@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -298,6 +299,50 @@ func TestRunningBackupRestoresGitAndLinkedRecords(t *testing.T) {
 	}
 	if _, err := os.Stat(invalid); !os.IsNotExist(err) {
 		t.Errorf("failed restore created its destination: %v", err)
+	}
+}
+
+// The service serves attachments through a link to another disk. A backup
+// that left them out has to fail rather than report success.
+func TestABackupRefusesDataItWouldLeaveOut(t *testing.T) {
+	t.Parallel()
+	w := branviltest.NewWorld(t, nil)
+	attachments := branvil.Layout(w.Data).Attachments()
+	moved := filepath.Join(w.Dir, "moved")
+	if err := os.Rename(attachments, moved); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(moved, attachments); err != nil {
+		t.Fatal(err)
+	}
+	image := pngOf(32)
+	attachment := upload(t, w.Server, w.Mira, "fixture.png", "image/png", image)
+	if attachment.status != 201 {
+		t.Fatalf("attachment upload: %d", attachment.status)
+	}
+	if got := sendRaw(t, w.Server, http.MethodGet, attachment.json().S("url"), w.Mira, nil, nil); got.status != 200 || !bytes.Equal(got.body, image) {
+		t.Fatalf("attachment through the link: %d", got.status)
+	}
+	to := filepath.Join(w.Dir, "backup")
+	status, body := w.Post("/admin/backup", w.Owner, map[string]any{"to": to})
+	branviltest.WantError(t, status, body, http.StatusBadRequest, "invalid", "linked attachments")
+	if _, err := os.Stat(filepath.Join(to, "manifest.json")); !os.IsNotExist(err) {
+		t.Errorf("the refused backup has a manifest: %v", err)
+	}
+}
+
+// A macOS volume opens the data directory under another spelling, too.
+func TestABackupRefusesTheDataDirectoryInAnotherSpelling(t *testing.T) {
+	t.Parallel()
+	w := branviltest.NewWorld(t, nil)
+	alias := filepath.Join(filepath.Dir(w.Data), strings.ToUpper(filepath.Base(w.Data)))
+	if _, err := os.Stat(alias); runtime.GOOS == "linux" && os.IsNotExist(err) {
+		t.Skip("the file system tells the spellings apart")
+	}
+	status, body := w.Post("/admin/backup", w.Owner, map[string]any{"to": filepath.Join(alias, "attachments", "backup")})
+	branviltest.WantError(t, status, body, http.StatusBadRequest, "invalid", "a backup inside the data directory")
+	if _, err := os.Stat(filepath.Join(w.Data, "attachments", "backup")); !os.IsNotExist(err) {
+		t.Errorf("the refused backup touched the data directory: %v", err)
 	}
 }
 

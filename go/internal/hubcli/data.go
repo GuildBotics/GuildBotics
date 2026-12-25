@@ -703,8 +703,7 @@ func withinPath(path, root string) bool {
 	if err != nil {
 		return false
 	}
-	rel, err := filepath.Rel(root, path)
-	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+	return base.PathWithin(path, root)
 }
 
 func copyLocked(roots []string, destination string) error {

@@ -78,8 +78,7 @@ func (a *App) backup(ctx context.Context, c *caller, input backupInput) (*backup
 	if err != nil {
 		return nil, err
 	}
-	rel, err := filepath.Rel(data, dest)
-	if err != nil || filepath.IsLocal(rel) {
+	if base.PathWithin(dest, data) {
 		return nil, errInvalid("The backup directory must be outside the data directory.")
 	}
 	if err := emptyDirectory(dest); err != nil {
@@ -312,6 +311,9 @@ func copyBackupTree(src, dst, dir string, link bool) error {
 			if !errors.Is(err, fs.ErrNotExist) {
 				return err
 			}
+		default:
+			// Skipping it would report a backup that lacks what it leads to.
+			return errInvalid("The backup cannot copy %s: it is not a regular file or directory.", path)
 		}
 		return nil
 	})

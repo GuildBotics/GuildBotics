@@ -152,6 +152,26 @@ func HostDirectory(path string, missing bool) (string, error) {
 	return path, nil
 }
 
+// PathWithin is whether the plain absolute path is root or below it, by its
+// spelling or by the directory it opens: a case-insensitive volume or a
+// mount gives one directory several names. Either may not exist yet.
+func PathWithin(path, root string) bool {
+	rootInfo, rootErr := os.Stat(root)
+	for {
+		if path == root {
+			return true
+		}
+		if info, err := os.Stat(path); err == nil && rootErr == nil && os.SameFile(info, rootInfo) {
+			return true
+		}
+		parent := filepath.Dir(path)
+		if parent == path {
+			return false
+		}
+		path = parent
+	}
+}
+
 // Dir is an open directory, reached without following links, under which
 // names are opened without following a link at their last component either.
 type Dir struct {
