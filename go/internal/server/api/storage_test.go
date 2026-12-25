@@ -10,13 +10,17 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/branvil"
 	"guildbotics/go/internal/branvil/branviltest"
+	"guildbotics/go/internal/config"
 	"guildbotics/go/internal/observability"
+	"guildbotics/go/internal/server/api"
 	"guildbotics/go/internal/server/servertest"
 	"guildbotics/go/internal/workspace"
 )
@@ -720,4 +724,125 @@ func TestAMoveRefusesOverlapsWithWhatALinkLeadsTo(t *testing.T) {
 	}
 	relink(filepath.Join(other, ".guildbotics"))
 	refusesMoves(t, f, move, filepath.Join(disk, "new"))
+}
+
+// A workspace's secrets are its own: none are taken from where a link leads
+// outside, and a refused read is no empty store that saving would replace.
+func TestAWorkspacesSecretsAreReadOnlyFromItsOwnFiles(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("the links are Unix ones")
+	}
+	sealed, namespace, index := "local/secrets.enc.json", "local/secrets.json", "config/secrets.yml"
+	for _, linked := range []struct {
+		target string // where the links lead
+		names  []string
+		read   bool
+	}{
+		{"another workspace", []string{sealed, namespace}, false},
+		{"another workspace", []string{sealed, namespace, index}, false},
+		{"outside", []string{sealed}, false},
+		{"outside", []string{namespace}, false},
+		{"outside", []string{index}, false},
+		{"nowhere", []string{sealed, namespace, index}, false},
+		{"inside", []string{sealed, namespace, index}, true},
+		{"outside", []string{"."}, true}, // the settings kept on another disk
+	} {
+		t.Run(fmt.Sprint(linked), func(t *testing.T) {
+			t.Parallel()
+			f := newSetupFixture(t, servertest.Options{})
+			f.init(t, map[string]any{"provider_api_keys": map[string]string{"openai": "sk-synthetic-own"}})
+			another := filepath.Join(f.Root, "another")
+			store := must(config.NewSecretStore(base.NewSharedWrites(filepath.Join(f.Root, "identity"), another), config.WorkspaceScope,
+				config.DeviceKey{MachineRoot: filepath.Dir(f.Data()), Keychain: f.Keys}))
+			if err := store.Set("OPENAI_API_KEY", "sk-synthetic-another"); err != nil {
+				t.Fatal(err)
+			}
+			settings := filepath.Join(f.Workspace(), ".guildbotics")
+			for _, name := range linked.names {
+				link := filepath.Join(settings, name)
+				target := filepath.Join(f.Root, "outside-"+filepath.Base(link))
+				switch linked.target {
+				case "another workspace":
+					target = filepath.Join(another, ".guildbotics", name)
+				case "inside", "nowhere":
+					target = link + ".stored"
+				}
+				var err error
+				if linked.target == "outside" || linked.target == "inside" {
+					err = os.Rename(link, target)
+				} else {
+					err = os.Remove(link)
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(target, link); err != nil {
+					t.Fatal(err)
+				}
+			}
+			before := fixtureFiles(t, f.Workspace(), another)
+			update := map[string]any{"config_dir": f.config(), "language": "en", "description": "changed",
+				"provider_api_keys": map[string]string{"gemini": "sk-synthetic-new"}}
+			if linked.read {
+				view := f.result(t, "GET", "/config/project", nil, 200)
+				if view["provider_api_keys"].(map[string]any)["openai"] != true {
+					t.Error("the workspace's own key is missing")
+				}
+				f.request(t, "PUT", "/config/project", update, 200)
+				return
+			}
+			for _, response := range []servertest.Response{
+				f.request(t, "GET", "/config/project", nil, 503),
+				f.request(t, "PUT", "/config/project", update, 503),
+			} {
+				wantConfigCode(t, response.JSON(t), "secret_store_unavailable")
+				if strings.Contains(string(response.Body), "sk-synthetic") {
+					t.Error("the answer holds a secret")
+				}
+			}
+			if after := fixtureFiles(t, f.Workspace(), another); !maps.Equal(after, before) {
+				t.Error("a refused store changed a workspace's files")
+			}
+			names := 200
+			if slices.Contains(linked.names, index) {
+				names = 500
+			}
+			response := f.Do(t, f.Request(t, "GET", api.Prefix+"/member/redaction-keys", nil, "Authorization", "Bearer "+f.AppToken(t, "Laptop")))
+			if response.Status != names {
+				t.Errorf("the secret names: %d, want %d", response.Status, names)
+			}
+		})
+	}
+}
+
+// fixtureFiles are the durable files and links under roots, with what they
+// hold or lead to.
+func fixtureFiles(t *testing.T, roots ...string) map[string]string {
+	t.Helper()
+	files := map[string]string{}
+	for _, root := range roots {
+		err := filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if entry.IsDir() {
+				if entry.Name() == "run" {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			if entry.Type()&os.ModeSymlink != 0 {
+				files[path], err = os.Readlink(path)
+				return err
+			}
+			data, err := os.ReadFile(path)
+			files[path] = string(data)
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	return files
 }

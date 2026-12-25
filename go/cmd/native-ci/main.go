@@ -53,6 +53,7 @@ vm/exec vm/image vm/job vm/mount vm/network vm/sigchld_other wire/golden wire/wi
 const unsupported = `
 TestTheOSLinksAtTheTopAreSpelledAsWhatTheyName
 TestInstallOnlyDeletesListedDesktopCopiesAfterConfirmation
+TestInstallRefusesCleanupThroughRecordsLinkedElsewhere
 TestEnrollNamesTheApprovedRoles
 TestMacRunnerEnrollmentAndRemoval
 TestMacRunnerAcceptsMemberRun

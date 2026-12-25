@@ -119,6 +119,71 @@ func TestInstallOnlyDeletesListedDesktopCopiesAfterConfirmation(t *testing.T) {
 	}
 }
 
+// The keychain items and directories to delete are found through the records
+// of this machine's own copies, never those a link leads to.
+func TestInstallRefusesCleanupThroughRecordsLinkedElsewhere(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("install on Windows also changes the user's registry")
+	}
+	for _, name := range []string{"local", "local/secrets.json", "config/secrets.yml"} {
+		t.Run(name, func(t *testing.T) {
+			env := basetest.NewEnv(t)
+			home, err := filepath.EvalSymlinks(env.Home)
+			if err != nil {
+				t.Fatal(err)
+			}
+			machine := filepath.Join(home, ".guildbotics")
+			identity := filepath.Join(machine, "identity")
+			binary := filepath.Join(home, "relocated-guildbotics")
+			another := filepath.Join(home, "another", ".guildbotics")
+			files := map[string]string{binary: "installed executable"}
+			for _, records := range []string{another, filepath.Join(identity, ".guildbotics")} {
+				files[filepath.Join(records, "local", "secrets.json")] = `{"store_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}`
+				files[filepath.Join(records, "config", "secrets.yml")] = "keys: [EXAMPLE_TOKEN]\n"
+			}
+			for path, content := range files {
+				if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, []byte(content), 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			link := filepath.Join(identity, ".guildbotics", name)
+			if err := os.RemoveAll(link); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(filepath.Join(another, name), link); err != nil {
+				t.Fatal(err)
+			}
+			env = env.With("HOME", home, "GUILDBOTICS_HOME", machine, "GUILDBOTICS_IDENTITY_ROOT", identity,
+				"GIT_CONFIG_GLOBAL", filepath.Join(home, ".gitconfig"), "GIT_CONFIG_NOSYSTEM", "1", "LANGUAGE", "en")
+			var output bytes.Buffer
+			m := Machine{
+				Env: Environment{Entries: env.List(), Cwd: home, Lookup: func(name string) (string, bool) {
+					value, found := env.Vars[name]
+					return value, found
+				}},
+				Executable: binary, Stdout: &output, LookPath: exec.LookPath,
+				Keychain: func(service, account string) keychain.Item {
+					return cleanupKeychainItem{remove: func() error {
+						t.Errorf("deleted the keychain item %s/%s", service, account)
+						return nil
+					}}
+				},
+			}
+			if err := Install(t.Context(), m, strings.NewReader("DELETE\n"), true); err == nil {
+				t.Error("the cleanup was not refused")
+			}
+			for _, path := range []string{link, filepath.Join(another, "local", "secrets.json"), filepath.Join(another, "config", "secrets.yml")} {
+				if _, err := os.Lstat(path); err != nil {
+					t.Error(err)
+				}
+			}
+		})
+	}
+}
+
 func TestRetryFinishesAnInterruptedManagedSkillInstall(t *testing.T) {
 	directory := t.TempDir()
 	skill, sidecar := filepath.Join(directory, "SKILL.md"), filepath.Join(directory, skillMetadata)

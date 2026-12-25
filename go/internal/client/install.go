@@ -569,28 +569,20 @@ func (c *cleanup) directory(path string) error {
 	if info, err := os.Stat(filepath.Join(path, ".guildbotics")); err == nil && info.IsDir() {
 		records = filepath.Join(path, ".guildbotics")
 	}
-	local := filepath.Join(records, "local", "secrets.json")
-	if info, err := os.Stat(local); err == nil && info.Mode().IsRegular() {
-		data, err := os.ReadFile(local)
-		if err != nil {
-			return err
-		}
-		var stored map[string]any
-		if err := json.Unmarshal(data, &stored); err != nil {
-			return err
-		}
-		id, _ := stored["store_id"].(string)
+	id, found, err := config.ReadStoreID(filepath.Join(records, "local"))
+	if err != nil {
+		return err
+	}
+	if found {
 		if _, err := hex.DecodeString(id); err != nil || len(id) != 32 {
 			return c.invalid()
 		}
-		if info, err := os.Stat(filepath.Join(records, "config", "secrets.yml")); err == nil && info.Mode().IsRegular() {
-			names, err := config.ReadSecretIndex(filepath.Join(records, "config"))
-			if err != nil {
-				return err
-			}
-			for _, name := range names {
-				c.credentials = append(c.credentials, [2]string{"GuildBotics/" + id, name})
-			}
+		names, err := config.ReadSecretIndex(filepath.Join(records, "config"))
+		if err != nil {
+			return err
+		}
+		for _, name := range names {
+			c.credentials = append(c.credentials, [2]string{"GuildBotics/" + id, name})
 		}
 	}
 	c.directories = append(c.directories, path)
