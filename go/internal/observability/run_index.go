@@ -232,6 +232,11 @@ func (x runIndex) rebuild(writer *base.Writer) (journal, error) {
 	if err := writer.Check(x.records); err != nil {
 		return journal{}, err
 	}
+	// The writer may hold the identity's root too, whose files are no records
+	// of the workspace: not even their names belong in its journal.
+	if err := base.CheckInside(x.workspace, x.records); err != nil {
+		return journal{}, err
+	}
 	j, ok := x.read()
 	runs := j.runs
 	if !ok {
@@ -239,8 +244,7 @@ func (x runIndex) rebuild(writer *base.Writer) (journal, error) {
 		for _, dir := range readableChildren(x.records) {
 			path := filepath.Join(dir, "result.json")
 			if base.CheckInside(x.workspace, path) != nil {
-				// Not read here: the read that opens it judges it.
-				runs[filepath.Base(dir)] = nil
+				// Not indexed, so the read that opens it judges it.
 				continue
 			}
 			data, present, err := base.ReadIfPresent(path)

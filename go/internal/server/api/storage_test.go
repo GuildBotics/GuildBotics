@@ -117,14 +117,19 @@ func TestAWorkspaceIsNotOpenedWhereItsLockLeadsElsewhere(t *testing.T) {
 }
 
 // recoveredWorkspace is a workspace not opened yet, whose run "own" was left
-// running from 09:00 and has a fact of 10:00.
+// running from 09:00 and has a fact of 10:00. The place outside it is the
+// identity's, which the recovery's writer may change.
 func recoveredWorkspace(t *testing.T) (f setupFixture, state, outside string) {
 	t.Helper()
 	f = newSetupFixture(t, servertest.Options{})
 	state = filepath.Join(f.Root, "opened", ".guildbotics", "state")
 	replaceFixtureFile(t, filepath.Join(state, "task-runs", "own", "result.json"), leftRunning("own"))
 	replaceFixtureFile(t, filepath.Join(state, "events", "2026", "11", "own.json"), factOf("own", "10"))
-	return f, state, filepath.Join(f.Root, "outside")
+	outside = filepath.Join(filepath.Dir(f.identity()), "outside")
+	if err := os.MkdirAll(filepath.Dir(outside), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return f, state, outside
 }
 
 func leftRunning(id string) string {
@@ -186,8 +191,8 @@ func TestOpeningAWorkspaceRecoversOnlyItsOwnRecords(t *testing.T) {
 				if !maps.Equal(before, treeOf(t, outside)) {
 					t.Error("the recovery changed a file outside")
 				}
-				if strings.Contains(string(fileBytes(t, index)), "member-of-strange") {
-					t.Error("the index holds a record from outside")
+				if !indexed && strings.Contains(string(fileBytes(t, index)), "strange") {
+					t.Error("the index holds an entry from outside")
 				}
 			})
 		}
@@ -204,24 +209,32 @@ func TestAWorkspaceWhoseRecordsCannotBeListedIsNotOpened(t *testing.T) {
 	}{
 		{"runs outside", "task-runs", func(state, outside string) error {
 			// Even with no run left running there.
-			return errors.Join(linkAway(filepath.Join(state, "task-runs"), outside), os.RemoveAll(filepath.Join(outside, "own")))
+			return errors.Join(linkAway(filepath.Join(state, "task-runs"), outside),
+				os.Remove(filepath.Join(outside, "own", "result.json")), os.Rename(filepath.Join(outside, "own"), filepath.Join(outside, "strange")))
 		}},
 		{"facts outside", "events", func(state, outside string) error { return linkAway(filepath.Join(state, "events"), outside) }},
 		{"runs not a directory", "task-runs", func(state, outside string) error {
 			return errors.Join(os.Rename(filepath.Join(state, "task-runs"), outside), os.WriteFile(filepath.Join(state, "task-runs"), nil, 0o644))
 		}},
 		{"unreadable month", "events/2026/11", func(state, _ string) error { return os.Chmod(filepath.Join(state, "events", "2026", "11"), 0) }},
+		// Its entries' names are listed, and nothing more is known of them.
+		{"unreadable year's entries", "events/2026", func(state, _ string) error { return os.Chmod(filepath.Join(state, "events", "2026"), 0o444) }},
+		{"unreadable runs' entries", "task-runs", func(state, _ string) error { return os.Chmod(filepath.Join(state, "task-runs"), 0o444) }},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			if runtime.GOOS == "windows" {
 				t.Skip("the links and modes are Unix ones")
 			}
-			if c.name == "unreadable month" && os.Geteuid() == 0 {
+			if strings.HasPrefix(c.name, "unreadable") && os.Geteuid() == 0 {
 				t.Skip("root reads any directory")
 			}
 			f, state, outside := recoveredWorkspace(t)
-			t.Cleanup(func() { _ = os.Chmod(filepath.Join(state, "events", "2026", "11"), 0o755) })
+			t.Cleanup(func() {
+				for _, dir := range []string{"task-runs", "events/2026", "events/2026/11"} {
+					_ = os.Chmod(filepath.Join(state, dir), 0o755)
+				}
+			})
 			selected := f.API.Selected().Workspace
 			if err := c.damage(state, outside); err != nil {
 				t.Fatal(err)
@@ -230,6 +243,10 @@ func TestAWorkspaceWhoseRecordsCannotBeListedIsNotOpened(t *testing.T) {
 			wantConfigCode(t, refused, "unsafe_host_path")
 			if place := filepath.Join(state, c.place); !strings.Contains(refused["message"].(string), place) {
 				t.Errorf("the refusal does not name %s: %v", place, refused)
+			}
+			if c.name == "runs outside" {
+				// Not even listed to index them.
+				assertMissing(t, filepath.Join(filepath.Dir(state), "local", "cache", "task-runs", "index.jsonl"))
 			}
 			if now := f.API.Selected().Workspace; now != selected {
 				t.Errorf("selected %q", now)
