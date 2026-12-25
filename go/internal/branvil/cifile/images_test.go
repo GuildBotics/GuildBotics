@@ -61,9 +61,18 @@ func TestRegistryAliasesUseTheExecutorsReferenceParser(t *testing.T) {
 func TestArchitecturesAndReplacementAreIndependent(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
+	saveImage := func(architecture, version string) (ci.Archive, error) {
+		t.Helper()
+		source, err := os.Open(dockerArchive(t, architecture, version))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer source.Close()
+		return SaveImage(t.Context(), root, source)
+	}
 	save := func(architecture, version string) ci.Archive {
 		t.Helper()
-		archive, err := SaveImage(root, dockerArchive(t, architecture, version))
+		archive, err := saveImage(architecture, version)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -99,7 +108,7 @@ func TestArchitecturesAndReplacementAreIndependent(t *testing.T) {
 	if _, err := ImagePath(root, "../../outside"); err == nil {
 		t.Error("an id outside the store is accepted")
 	}
-	if _, err := SaveImage(root, dockerArchive(t, "ppc64", "1")); err == nil {
+	if _, err := saveImage("ppc64", "1"); err == nil {
 		t.Error("a ppc64 image is accepted")
 	}
 }

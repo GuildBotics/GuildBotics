@@ -51,3 +51,6 @@ en:
   public_text_missing: "Provide a public title and description when creating a pull request for a repository with an upstream."
   public_title_invalid: "The public title must be a single line."
   public_text_author: "Only the pull request author or owner can edit the public text."
+  ci_image_invalid: "Give the absolute path of the archive on the Hub, without \"..\"."
+  ci_image_link: "%{path} passes through a link. Give the archive's real path, with no link in it."
+  ci_image_unreadable: "%{path} cannot be read: %{reason}"
