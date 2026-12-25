@@ -69,9 +69,8 @@ func (r *Runner) Facts(ctx context.Context, s Setting, language string) *Facts {
 		}
 	}
 	configDir := filepath.Join(s.Workspace, ".guildbotics", "config")
-	if text, err := os.ReadFile(filepath.Join(configDir, "team", "project.yml")); err == nil {
-		project, _ := config.ParseYAML(string(text))
-		for kind, service := range mapping(mapping(project)["services"]) {
+	if project, err := config.ReadProject(configDir); err == nil {
+		for kind, service := range mapping(project["services"]) {
 			// A name that is there is a service, as str(name) reads it.
 			name, named := mapping(service)["name"]
 			f.services[kind] = named && name != ""

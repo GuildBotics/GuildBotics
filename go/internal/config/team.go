@@ -14,6 +14,8 @@ import (
 
 	"golang.org/x/text/cases"
 	"golang.org/x/text/language"
+
+	"guildbotics/go/internal/base"
 )
 
 // The team a command runs in, as far as running one needs it: the project's
@@ -126,12 +128,6 @@ func isFile(path string) bool {
 	return err == nil && info.Mode().IsRegular()
 }
 
-// isDir is whether path names a directory, through links.
-func isDir(path string) bool {
-	info, err := os.Stat(path)
-	return err == nil && info.IsDir()
-}
-
 // exists is whether path names anything, through links.
 func exists(path string) bool {
 	_, err := os.Stat(path)
@@ -142,10 +138,10 @@ func exists(path string) bool {
 // with its members' identities under identityRoot. A member whose identity
 // this machine does not have is left out, as the Python version leaves it
 // out; a member's file that is not its own is refused. A file that cannot be
-// read as it must be is a *FileError.
+// read as it must be, one behind a broken link included, is a *FileError.
 func LoadTeam(config, identityRoot string) (Team, error) {
 	projectPath := filepath.Join(config, "team", "project.yml")
-	project, err := yamlMappingFile(projectPath)
+	project, err := yamlMappingFile(config, projectFile)
 	if err != nil {
 		return Team{}, err
 	}
@@ -158,32 +154,53 @@ func LoadTeam(config, identityRoot string) (Team, error) {
 		return Team{}, err
 	}
 	team := Team{Language: LanguageCode(tag), configuredDefault: configured}
+	workspace := View{config}
 	members := filepath.Join(config, "team", "members")
+	info, err := workspace.stat("team/members")
+	if err != nil {
+		return Team{}, WrapFile(members, err)
+	}
+	if info == nil {
+		return team, nil
+	}
 	entries, err := os.ReadDir(members)
 	if err != nil {
-		entries = nil
+		return Team{}, WrapFile(members, err)
 	}
-	identities := filepath.Join(identityRoot, ".guildbotics", "config", "team", "members")
+	identities := filepath.Join(identityRoot, ".guildbotics", "config")
 	for _, entry := range entries {
 		name := entry.Name()
 		directory := filepath.Join(members, name)
-		participationPath := filepath.Join(directory, "member.yml")
-		if !isDir(directory) || !isFile(participationPath) {
+		info, err := workspace.stat("team/members/" + name)
+		if err != nil {
+			return Team{}, WrapFile(directory, err)
+		}
+		if info == nil || !info.IsDir() {
 			continue
 		}
-		identityPath := filepath.Join(identities, name, "identity.yml")
-		if !isFile(identityPath) {
+		participationPath := filepath.Join(directory, "member.yml")
+		if info, err = workspace.stat("team/members/" + name + "/member.yml"); err != nil {
+			return Team{}, WrapFile(participationPath, err)
+		}
+		if info == nil {
+			continue
+		}
+		identityPath := filepath.Join(identities, "team", "members", name, "identity.yml")
+		if info, err = (View{identities}).stat("team/members/" + name + "/identity.yml"); err != nil {
+			return Team{}, WrapFile(identityPath, err)
+		}
+		if info == nil {
 			slog.Warn(fmt.Sprintf("Member %s has no identity; it is left out of the team.", name))
 			continue
 		}
 		if !ValidPersonID(name) {
 			return Team{}, WrapFile(identityPath, fmt.Errorf("%s is not a member ID", name))
 		}
-		identity, err := memberFile(identityPath, identityFields)
+		identity, err := memberFile(identities, "team/members/"+name+"/identity.yml", identityFields)
 		if err != nil {
 			return Team{}, err
 		}
-		participation, err := memberFile(participationPath, participationFields)
+		participation, err := memberFile(config, "team/members/"+name+"/member.yml", participationFields)
 		if err != nil {
 			return Team{}, err
 		}
@@ -262,7 +279,7 @@ func (t Team) Find(identifier string) (Member, bool) {
 // ScreenSummary is the team as the command executor picker shows it, read
 // from the same participation and identity files.
 func (t Team) ScreenSummary(config string) (map[string]any, error) {
-	project, err := yamlMappingFile(filepath.Join(config, "team", "project.yml"))
+	project, err := yamlMappingFile(config, projectFile)
 	if err != nil {
 		return nil, err
 	}
@@ -333,9 +350,30 @@ func LanguageCode(tag string) string {
 	return "en"
 }
 
-// yamlMappingFile is the YAML mapping in path, its keys in document order.
-func yamlMappingFile(path string) (Mapping, error) {
-	data, err := os.ReadFile(path)
+// projectFile is the project's settings in a configuration directory.
+const projectFile = "team/project.yml"
+
+// ReadProject is the project of the configuration directory config, which has
+// to have one.
+func ReadProject(config string) (map[string]any, error) {
+	project, err := yamlMappingFile(config, projectFile)
+	return project.Plain(), err
+}
+
+// yamlMappingFile is the YAML mapping in the file name of the configuration
+// directory config, its keys in document order. A file that links lead to
+// outside config is refused.
+func yamlMappingFile(config, name string) (Mapping, error) {
+	path := filepath.Join(config, name)
+	if _, err := (View{config}).Path(name); err != nil {
+		return Mapping{}, WrapFile(path, err)
+	}
+	data, err := base.ReadRegular(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		if broken := CheckAbsent(path); broken != nil {
+			err = broken
+		}
+	}
 	if err != nil {
 		var pathErr *fs.PathError
 		if errors.As(err, &pathErr) {
@@ -355,8 +393,9 @@ func yamlMappingFile(path string) (Mapping, error) {
 }
 
 // memberFile is one of a member's two files, holding only the fields it is for.
-func memberFile(path string, fields []string) (Mapping, error) {
-	file, err := yamlMappingFile(path)
+func memberFile(config, name string, fields []string) (Mapping, error) {
+	path := filepath.Join(config, name)
+	file, err := yamlMappingFile(config, name)
 	if err != nil {
 		return Mapping{}, err
 	}

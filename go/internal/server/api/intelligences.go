@@ -3,10 +3,8 @@ package api
 import (
 	"encoding/json/v2"
 	"errors"
-	"io/fs"
 	"net/http"
 	"net/netip"
-	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -211,24 +209,11 @@ func (a *API) decisionCredential(w http.ResponseWriter, r *http.Request) {
 	reply(w, http.StatusOK, map[string]string{"state": "unverified"})
 }
 
-func yamlMapping(path string) (map[string]any, error) {
-	text, err := os.ReadFile(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	value, err := config.ParseYAML(string(text))
-	object, _ := value.(map[string]any)
-	return object, err
-}
-
 func (a *API) readDeclaration(root, templates, lang string) (map[string]any, error) {
 	name := config.AgentEnvironmentPath
-	row, err := yamlMapping(filepath.Join(root, ".guildbotics", "config", name))
+	row, err := config.ReadMapping(configDir(root), name)
 	if err == nil && len(row) == 0 {
-		row, err = yamlMapping(filepath.Join(templates, name))
+		row, err = config.ReadMapping(templates, name)
 	}
 	if err != nil {
 		return nil, declarationError(lang, "declaration.invalid", "error", err.Error())

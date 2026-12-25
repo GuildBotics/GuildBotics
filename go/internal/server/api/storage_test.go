@@ -8,6 +8,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"testing"
@@ -292,6 +293,229 @@ func TestTheServiceStartsWhereItsDiagnosticsLeadOutside(t *testing.T) {
 	stopScheduler(t, f, true)
 	if names := namesIn(t, outside); len(names) != 0 {
 		t.Errorf("outside holds %v", names)
+	}
+}
+
+// The team is the workspace's and the identity root's own: what a link in
+// either leads to outside is not taken for it, one inside is.
+func TestAnOpenedWorkspacesTeamIsReadOnlyFromItsOwnSettings(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("the links are Unix ones")
+	}
+	for _, linked := range []struct {
+		root, name string // what is moved and linked to
+		inside     bool   // kept in the same settings
+	}{
+		{"opened", "team", false},
+		{"opened", "team/project.yml", false},
+		{"opened", "team/members", false},
+		{"opened", "team/members/alice/member.yml", false},
+		{"identity", "team/members", false},
+		{"identity", "team/members/alice/identity.yml", false},
+		{"opened", "team", true},
+		{"opened", "team/members/alice/member.yml", true},
+		{"identity", "team/members/alice/identity.yml", true},
+	} {
+		t.Run(fmt.Sprint(linked), func(t *testing.T) {
+			t.Parallel()
+			f := newSetupFixture(t, servertest.Options{})
+			opened := filepath.Join(f.Root, "opened")
+			settings := filepath.Join(opened, ".guildbotics", "config")
+			replaceFixtureFile(t, filepath.Join(settings, "team", "project.yml"), "language: ja\n")
+			replaceFixtureFile(t, filepath.Join(settings, "team", "members", "alice", "member.yml"), "is_active: true\n")
+			replaceFixtureFile(t, filepath.Join(f.identity(), "team", "members", "alice", "identity.yml"), "person_id: alice\nname: Alice\nperson_type: agent\n")
+			if linked.root == "identity" {
+				settings = f.identity()
+			}
+			target := filepath.Join(f.Root, "outside")
+			if linked.inside {
+				target = filepath.Join(settings, "stored")
+			}
+			link := filepath.Join(settings, linked.name)
+			if err := os.Rename(link, target); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(target, link); err != nil {
+				t.Fatal(err)
+			}
+			f.request(t, "POST", "/workspace", map[string]any{"workspace_dir": opened}, 200)
+			answer := f.result(t, "POST", "/verify", nil, 200)
+			status, active := "error", []any{}
+			if linked.inside {
+				status, active = "ok", []any{"alice"}
+			}
+			if row := diagnosticRow(t, answer["checks"], "code", "team_load"); row["status"] != status {
+				t.Errorf("the team: %v", row)
+			}
+			if !reflect.DeepEqual(answer["active_members"], active) {
+				t.Errorf("the active members are %v", answer["active_members"])
+			}
+		})
+	}
+}
+
+// Members that cannot be listed are not a team without members.
+func TestMembersThatCannotBeListedAreNotAnEmptyTeam(t *testing.T) {
+	t.Parallel()
+	f := newSetupFixture(t, servertest.Options{})
+	opened := filepath.Join(f.Root, "opened")
+	team := filepath.Join(opened, ".guildbotics", "config", "team")
+	replaceFixtureFile(t, filepath.Join(team, "project.yml"), "language: en\n")
+	f.request(t, "POST", "/workspace", map[string]any{"workspace_dir": opened}, 200)
+	for _, want := range []string{"ok", "error"} { // without members, then with a file in their place
+		answer := f.result(t, "POST", "/verify", nil, 200)
+		if row := diagnosticRow(t, answer["checks"], "code", "team_load"); row["status"] != want {
+			t.Errorf("the team, want %s: %v", want, row)
+		}
+		replaceFixtureFile(t, filepath.Join(team, "members"), "")
+	}
+}
+
+// A member without a file is left out of the team. One whose file or
+// directory is a link that leads nowhere is not: the team cannot be read.
+func TestATeamWithABrokenLinkIsNotOneWithoutTheMember(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("the links are Unix ones")
+	}
+	for _, place := range []struct{ root, name string }{
+		{"opened", "team/members"},
+		{"opened", "team/members/alice"},
+		{"opened", "team/members/alice/member.yml"},
+		{"identity", "team/members"},
+		{"identity", "team/members/alice"},
+		{"identity", "team/members/alice/identity.yml"},
+	} {
+		for _, target := range []string{"", "nowhere", "itself"} {
+			t.Run(fmt.Sprint(place, target), func(t *testing.T) {
+				t.Parallel()
+				f := newSetupFixture(t, servertest.Options{})
+				opened := filepath.Join(f.Root, "opened")
+				settings := filepath.Join(opened, ".guildbotics", "config")
+				replaceFixtureFile(t, filepath.Join(settings, "team", "project.yml"), "language: ja\n")
+				replaceFixtureFile(t, filepath.Join(settings, "team", "members", "alice", "member.yml"), "is_active: true\n")
+				replaceFixtureFile(t, filepath.Join(f.identity(), "team", "members", "alice", "identity.yml"), "person_id: alice\nname: Alice\nperson_type: agent\n")
+				if place.root == "identity" {
+					settings = f.identity()
+				}
+				path, status := filepath.Join(settings, place.name), "ok"
+				if err := os.RemoveAll(path); err != nil {
+					t.Fatal(err)
+				}
+				if target != "" {
+					status = "error"
+					if target == "itself" {
+						target = filepath.Base(path)
+					}
+					if err := os.Symlink(target, path); err != nil {
+						t.Fatal(err)
+					}
+				}
+				f.request(t, "POST", "/workspace", map[string]any{"workspace_dir": opened}, 200)
+				answer := f.result(t, "POST", "/verify", nil, 200)
+				if row := diagnosticRow(t, answer["checks"], "code", "team_load"); row["status"] != status {
+					t.Errorf("the team, want %s: %v", status, row)
+				}
+				if !reflect.DeepEqual(answer["active_members"], []any{}) {
+					t.Errorf("the active members are %v", answer["active_members"])
+				}
+				if target == "nowhere" { // the screen that repairs it opens
+					f.request(t, "GET", "/team", nil, 200)
+				}
+			})
+		}
+	}
+}
+
+// Transcripts are removed for the age the workspace's own settings give, or
+// the default without any: never where they cannot be read.
+func TestOpeningAWorkspaceKeepsTranscriptsWhenTheirRetentionIsUnreadable(t *testing.T) {
+	t.Parallel()
+	for _, stored := range []struct {
+		name, text string
+		age        int // of the transcript, in days
+		kept       bool
+		settings   int // the status of reading the settings
+	}{
+		{"missing", "", 60, false, 200},
+		{"own", "retention_days: 90\n", 60, true, 200},
+		{"malformed", "retention_days: [\n", 60, true, 200},
+		{"directory", "", 60, true, 500},
+		{"outside", "retention_days: 1\n", 10, true, 500},
+		{"nowhere", "", 60, true, 500},
+	} {
+		t.Run(stored.name, func(t *testing.T) {
+			t.Parallel()
+			if (stored.name == "outside" || stored.name == "nowhere") && runtime.GOOS == "windows" {
+				t.Skip("the link is a Unix one")
+			}
+			f := newSetupFixture(t, servertest.Options{})
+			opened := filepath.Join(f.Root, "opened")
+			old := filepath.Join(opened, ".guildbotics", "local", "run", "sessions", "old.jsonl")
+			replaceFixtureFile(t, old, "{}\n")
+			changed := time.Now().AddDate(0, 0, -stored.age)
+			if err := os.Chtimes(old, changed, changed); err != nil {
+				t.Fatal(err)
+			}
+			file := filepath.Join(opened, ".guildbotics", "config", "transcripts.yml")
+			replaceFixtureFile(t, filepath.Join(filepath.Dir(file), "team", "project.yml"), "language: en\n")
+			var err error
+			switch stored.name {
+			case "missing":
+			case "directory":
+				err = os.Mkdir(file, 0o755)
+			case "outside":
+				outside := filepath.Join(f.Root, "outside.yml")
+				replaceFixtureFile(t, outside, stored.text)
+				err = os.Symlink(outside, file)
+			case "nowhere":
+				err = os.Symlink("nowhere.yml", file)
+			default:
+				replaceFixtureFile(t, file, stored.text)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.request(t, "POST", "/workspace", map[string]any{"workspace_dir": opened}, 200)
+			if _, err := os.Stat(old); (err == nil) != stored.kept {
+				t.Errorf("the transcript, kept %v: %v", stored.kept, err)
+			}
+			f.request(t, "GET", "/transcripts/settings", nil, stored.settings)
+			if stored.name == "nowhere" { // saving puts a file in the link's place
+				f.request(t, "PUT", "/transcripts/settings", map[string]any{"detail": "standard", "retention_days": 90}, 200)
+			}
+		})
+	}
+}
+
+// The debug flags are the workspace's own. Setting them puts a file in the
+// place of a link to another.
+func TestAnOpenedWorkspacesDebugFlagsAreNotReadFromOutside(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("the link is a Unix one")
+	}
+	f := newSetupFixture(t, servertest.Options{})
+	outside, opened := filepath.Join(f.Root, "outside.env"), filepath.Join(f.Root, "opened")
+	const text = "LOG_LEVEL=TRACE\nAGNO_DEBUG=true\n"
+	replaceFixtureFile(t, outside, text)
+	local := filepath.Join(opened, ".guildbotics", "local")
+	if err := os.MkdirAll(local, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(local, "debug.env")); err != nil {
+		t.Fatal(err)
+	}
+	f.request(t, "POST", "/workspace", map[string]any{"workspace_dir": opened}, 200)
+	if debug := f.result(t, "GET", "/runtime/debug", nil, 200); debug["log_level"] != "INFO" || debug["enabled"] != false {
+		t.Errorf("the flags are %v", debug)
+	}
+	if debug := f.result(t, "PUT", "/runtime/debug", map[string]any{"enabled": true}, 200); debug["log_level"] != "DEBUG" {
+		t.Errorf("the flags set are %v", debug)
+	}
+	if got := string(fileBytes(t, outside)); got != text {
+		t.Errorf("outside became %q", got)
 	}
 }
 

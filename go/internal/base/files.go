@@ -220,17 +220,30 @@ func atomicWrite(path string, data []byte, mode *fs.FileMode) error {
 	return nil
 }
 
-// ReadIfPresent reads path; false when there is no such file. The file is
-// opened as deletable, so a reader never stops a writer replacing it.
-func ReadIfPresent(path string) ([]byte, bool, error) {
+// ReadRegular reads the regular file at path, through links. Anything else is
+// refused, a FIFO without waiting for its writer. The file is opened as
+// deletable, so a reader never stops a writer replacing it.
+func ReadRegular(path string) ([]byte, error) {
 	file, err := OpenDeletable(path)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, &fs.PathError{Op: "read", Path: path, Err: errNotRegular}
+	}
+	return io.ReadAll(file)
+}
+
+// ReadIfPresent is ReadRegular; false when there is no such file.
+func ReadIfPresent(path string) ([]byte, bool, error) {
+	data, err := ReadRegular(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, false, nil
 	}
-	if err != nil {
-		return nil, false, err
-	}
-	defer file.Close()
-	data, err := io.ReadAll(file)
 	return data, err == nil, err
 }

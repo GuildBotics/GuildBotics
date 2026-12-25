@@ -388,7 +388,7 @@ func (a *API) team(w http.ResponseWriter, r *http.Request) {
 	}
 	team, err := config.LoadTeam(dir, a.identityRoot)
 	if err != nil {
-		if file, ok := errors.AsType[*config.FileError](err); ok && strings.Contains(file.Path, string(filepath.Separator)+"members"+string(filepath.Separator)) {
+		if file, ok := errors.AsType[*config.FileError](err); ok && strings.Contains(file.Path+string(filepath.Separator), string(filepath.Separator)+"members"+string(filepath.Separator)) {
 			project, readErr := service.Repository.ReadConfig(setup.ProjectFile)
 			if readErr != nil {
 				a.setupError(w, r, readErr)

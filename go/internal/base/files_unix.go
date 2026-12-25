@@ -50,7 +50,9 @@ func unlockFile(file *os.File, _ bool) error {
 }
 
 // OpenDeletable opens path to read: an open file never stops its removal.
-func OpenDeletable(path string) (*os.File, error) { return os.Open(path) }
+func OpenDeletable(path string) (*os.File, error) {
+	return os.OpenFile(path, os.O_RDONLY|readFlags, 0)
+}
 
 // Touch sets the open file's modification time to t.
 func Touch(file *os.File, t time.Time) error {

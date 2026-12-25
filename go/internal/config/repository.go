@@ -208,7 +208,45 @@ func (v View) Path(name string) (string, error) {
 	return joined, nil
 }
 
-// ReadConfig is the config file name; nil when there is none.
+// CheckAbsent is nil when there is nothing at path, which did not open, and
+// an error when a link on the way to it leads nowhere.
+func CheckAbsent(path string) error {
+	for {
+		_, err := os.Lstat(path)
+		if err == nil {
+			if _, err = os.Stat(path); errors.Is(err, fs.ErrNotExist) {
+				// Not fs.ErrNotExist, which callers take for no file.
+				return &fs.PathError{Op: "open", Path: path, Err: errors.New("the link leads nowhere")}
+			}
+			return err
+		}
+		if !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		parent := filepath.Dir(path)
+		if parent == path {
+			return nil
+		}
+		path = parent
+	}
+}
+
+// stat is what name is, through links checked as Path checks them; nil when
+// there is nothing.
+func (v View) stat(name string) (fs.FileInfo, error) {
+	path, err := v.Path(name)
+	if err != nil {
+		return nil, err
+	}
+	info, err := os.Stat(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, CheckAbsent(path)
+	}
+	return info, err
+}
+
+// ReadConfig is the config file name; nil when there is none, or only a link
+// that leads nowhere, which saving replaces.
 func (v View) ReadConfig(name string) (*Snapshot, error) {
 	path, err := v.Path(name)
 	if err != nil {
@@ -222,6 +260,19 @@ func (v View) ReadConfig(name string) (*Snapshot, error) {
 		return nil, &fs.PathError{Op: "read", Path: path, Err: errors.New("invalid utf-8 sequence")}
 	}
 	return &Snapshot{"config/" + name, path, BlobID(data), string(data)}, nil
+}
+
+// ReadMapping is the YAML mapping in the file name of the configuration
+// directory dir, checked as View.Path checks it; nil when there is no file or
+// it holds something else.
+func ReadMapping(dir, name string) (map[string]any, error) {
+	snapshot, err := View{dir}.ReadConfig(name)
+	if err != nil || snapshot == nil {
+		return nil, err
+	}
+	value, err := ParseYAML(snapshot.Content)
+	mapping, _ := value.(map[string]any)
+	return mapping, err
 }
 
 // walk visits the entries under the directory name, with what each leads to

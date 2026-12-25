@@ -35,8 +35,7 @@ func checkStatus(ok bool) string {
 
 func diagnosticDefault(root, templates, name, prefix string) string {
 	for _, dir := range []string{configDir(root), templates} {
-		path := filepath.Join(dir, "intelligences", name+"_mapping.yml")
-		mapping, err := yamlMapping(path)
+		mapping, err := config.ReadMapping(dir, "intelligences/"+name+"_mapping.yml")
 		if os.IsNotExist(err) {
 			continue
 		}
@@ -123,7 +122,7 @@ func (a *API) verify(w http.ResponseWriter, r *http.Request) {
 		} else {
 			said("cli_agent_mapping", "warning", "", nil)
 		}
-		checks = append(checks, a.verifyProviders(root, project, lang, active)...)
+		checks = append(checks, a.verifyProviders(root, lang, active)...)
 	}
 	all, warnings, failures := []any{}, []any{}, []any{}
 	for _, row := range checks {
@@ -154,8 +153,8 @@ func (a *API) verify(w http.ResponseWriter, r *http.Request) {
 	}{ok, status, active, all, warnings, failures})
 }
 
-func (a *API) verifyProviders(root, project, lang string, active []string) []verification {
-	doc, _ := yamlMapping(project)
+func (a *API) verifyProviders(root, lang string, active []string) []verification {
+	doc, _ := config.ReadProject(configDir(root))
 	slack := configuredProvider(doc, "slack", "chat_service")
 	if !slack && !configuredProvider(doc, "branvil", "code_hosting_service", "ticket_service") {
 		return nil

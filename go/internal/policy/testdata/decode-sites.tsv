@@ -130,6 +130,7 @@ diagnostic	go/internal/config/credentialvault.go Login.JSON ParseJSON x1
 diagnostic	go/internal/config/credentialvault.go UnsealCredentials ParseJSON x1
 protected	go/internal/config/keychain/hub.go HubCredential.GitTokens Unmarshal x1
 component	go/internal/config/pyliteral.go jsonNumberText ParseJSON x1
+propagated	go/internal/config/repository.go ReadMapping ParseYAML x1
 diagnostic	go/internal/config/repository.go Snapshot.Value ParseYAML x1
 propagated	go/internal/config/resolvedguest.go readConfigValue ParseYAML x1
 diagnostic	go/internal/config/secrets.go ReadSecretIndex ParseYAML x1
@@ -160,7 +161,6 @@ diagnostic	go/internal/hubcli/data_records.go checkConfigRecord Unmarshal x1
 diagnostic	go/internal/hubcli/data_records.go checkObject Unmarshal x1
 diagnostic	go/internal/hubcli/data_records.go checkSharedSchema Unmarshal x1
 fallback	go/internal/hubcli/environment.go cliEntry.environmentStatus Unmarshal x1
-fallback	go/internal/hubcli/environment.go cliEntry.tool ParseYAML x1
 diagnostic	go/internal/hubcli/github_update.go manifestFor Unmarshal x1
 propagated	go/internal/hubcli/local_migration.go upgradeCheckout Unmarshal x1
 diagnostic	go/internal/hubcli/maintenance.go parseMigration DecodeJSON x2
@@ -245,7 +245,6 @@ propagated	go/internal/runner/native/network_windows.go systemAPI.survey DecodeJ
 diagnostic	go/internal/runner/native/recovery_windows.go windowsHost.registration DecodeJSON x1
 diagnostic	go/internal/runner/native/tart.go readImages DecodeJSON x1
 fallback	go/internal/runner/workspace/cache.go entryOwner DecodeJSON x1
-propagated	go/internal/server/api/chat.go chatConfiguration ParseYAML x1
 input	go/internal/server/api/command_authoring.go authoringAnswer Unmarshal x1
 input	go/internal/server/api/command_authoring.go authoringResult Unmarshal x4
 input	go/internal/server/api/command_authoring.go validChange Unmarshal x1
@@ -262,7 +261,6 @@ fallback	go/internal/server/api/hub_status.go hubCheck Unmarshal x1
 input	go/internal/server/api/intelligences.go API.decisionCredential UnmarshalRead x1
 input	go/internal/server/api/intelligences.go declaration DecodeJSON x1
 input	go/internal/server/api/intelligences.go declaration ParseYAML x1
-propagated	go/internal/server/api/intelligences.go yamlMapping ParseYAML x1
 propagated	go/internal/server/api/storage_recovery.go API.RecoverStorage Unmarshal x1
 input	go/internal/server/api/tool_login.go API.browserLogin Unmarshal x1
 diagnostic	go/internal/server/ops/auth/auth.go BackupRegistrations DecodeJSON x1
@@ -273,7 +271,6 @@ propagated	go/internal/server/ops/chat/dispatch.go Dispatcher.notice DecodeJSON 
 propagated	go/internal/server/ops/chat/dispatch.go Dispatcher.prepare DecodeJSON x1
 propagated	go/internal/server/ops/chat/queue.go Store.receive DecodeJSON x1
 diagnostic	go/internal/server/ops/chat/state.go readRecord Unmarshal x1
-fallback	go/internal/server/ops/commands/catalog.go Runner.Facts ParseYAML x1
 diagnostic	go/internal/server/ops/commands/conversation.go readConversation Unmarshal x1
 input	go/internal/server/ops/commands/conversation.go turns.conversation Unmarshal x1
 input	go/internal/server/ops/commands/conversation.go turns.saveOnRunner Unmarshal x1
@@ -291,7 +288,6 @@ input	go/internal/server/ops/commands/recording.go turns.requiredIO Unmarshal x1
 fallback	go/internal/server/ops/commands/run.go Started.runTraced Unmarshal x1
 propagated	go/internal/server/ops/commands/run.go failedInEnvironment wire.Read x1
 fallback	go/internal/server/ops/commands/work.go Started.Speak Unmarshal x1
-propagated	go/internal/server/ops/environment/ciimage.go CIImagesOffered ParseYAML x1
 input	go/internal/server/ops/environment/declare.go declaration ParseYAML x1
 component	go/internal/server/ops/environment/members.go text Unmarshal x1
 propagated	go/internal/server/ops/execution/instructions.go ReadInstructions Unmarshal x1
@@ -299,7 +295,6 @@ fallback	go/internal/server/ops/member/control.go decodedPayload ParseJSON x1
 input	go/internal/server/ops/member/repository.go session.pullBodies Unmarshal x1
 input	go/internal/server/ops/member/repository.go session.repository ParseJSON x1
 input	go/internal/server/ops/member/service.go Service.Execute ParseJSON x1
-propagated	go/internal/server/ops/member/service.go readMapping ParseMapping x1
 propagated	go/internal/server/ops/member/updates.go readLocalRecord Unmarshal x1
 diagnostic	go/internal/server/ops/membergit/checkout.go readCheckout DecodeJSON x1
 input	go/internal/server/ops/membergit/workspace.go recorded DecodeJSON x1
@@ -314,7 +309,6 @@ fallback	go/internal/server/ops/scheduler/service.go Service.Start Unmarshal x1
 fallback	go/internal/server/ops/scheduler/service.go statusObject Unmarshal x1
 diagnostic	go/internal/server/ops/scheduler/settings.go ReadSettings Decode x2
 input	go/internal/server/ops/scheduler/settings.go UpdateSettings Unmarshal x2
-propagated	go/internal/server/ops/scheduler/worker.go makeMembers ParseYAML x1
 component	go/internal/server/ops/toollogin/catalog.go Catalog Unmarshal x1
 protected	go/internal/server/ops/toollogin/catalog.go credentialDocument Unmarshal x1
 protected	go/internal/server/ops/toollogin/catalog.go tokenClaims Unmarshal x1
