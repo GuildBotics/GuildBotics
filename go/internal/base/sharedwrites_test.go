@@ -29,7 +29,7 @@ func isBusy(err error) bool {
 // until the returned release.
 func holdRootLock(t *testing.T, root string) func() {
 	t.Helper()
-	lock, err := HoldLock(sharedWriteLock(root), 0)
+	lock, err := holdSharedWrite(root, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,7 +74,7 @@ func TestLocalAndUnselectedFilesDoNotWaitButSharedFilesDo(t *testing.T) {
 	if exists(path) {
 		t.Error("the shared file was written")
 	}
-	if exists(sharedWriteLock(writes.Workspace)) {
+	if exists(filepath.Join(writes.Workspace, ".guildbotics", sharedWriteLock)) {
 		t.Error("the workspace lock was tried before the identity lock was held")
 	}
 	writes.Workspace = ""

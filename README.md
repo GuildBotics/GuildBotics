@@ -42,6 +42,8 @@ In **First setup**:
 4. **Members**: add at least one member.
 5. Click **Create initial settings**, then **Settings → Verification → Validate settings**. Run the `translate` command in **Edit Command** to see the LLM answer.
 
+To keep the settings on another disk, make only `.guildbotics` itself a link. If `local`, `local/run`, or `local/run/shared-write.lock` below it is a link, GuildBotics refuses to open the workspace: replace the link with a real directory, or delete the linked lock file, and open it again. Let only the OS account that runs GuildBotics write to `.guildbotics` and `~/.guildbotics/data`, and do not open one folder from two Hubs, for example on a network drive. If a lock file is replaced while in use, or a drive does not share locks, simultaneous saves can overwrite each other. In that case stop the other writer and restore the settings from a backup.
+
 ### Hub updates
 
 The service checks for stable releases about every five minutes and updates automatically. Owners can opt into previews under **Settings → Machines → the Hub row → Hub updates**. Returning to stable never downgrades the Hub. Existing installations keep their source until you choose.
