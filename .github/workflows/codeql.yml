@@ -1,0 +1,150 @@
+# CodeQL's advanced setup. GitHub rejects its results while the default setup
+# is on, so they are uploaded only once the repository variable
+# CODEQL_ADVANCED_SETUP is "true". Until then the jobs still build and analyze.
+name: CodeQL
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  schedule:
+    - cron: "0 21 * * 0" # Mondays, 06:00 JST
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  analyze:
+    name: Analyze (${{ matrix.category }})
+    # Pushes to other branches are analyzed through their pull requests.
+    if: github.event_name != 'push' || github.ref_protected || github.ref_name == github.event.repository.default_branch
+    runs-on: ${{ matrix.os || 'ubuntu-latest' }}
+    permissions:
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      # The first four categories are the default setup's, which keeps its alerts.
+      # Go sees one OS and one set of build tags at a time, so each distributed
+      # build whose sources differ has a category of its own. "expect" names
+      # sources that only such a build has.
+      matrix:
+        include:
+          - category: actions
+            language: actions
+            build-mode: none
+          - category: python
+            language: python
+            build-mode: none
+          - category: javascript-typescript
+            language: javascript-typescript
+            build-mode: none
+          # Every package, for Linux.
+          - category: go
+            language: go
+            build-mode: autobuild
+          # The client and the runner-supervisor embedded in it, cross-compiled
+          # as the Hub does.
+          - category: go/windows-client
+            language: go
+            build-mode: manual
+            packages: gcc-mingw-w64-x86-64
+            client: windows
+            expect: >-
+              go/cmd/runner-supervisor/main_windows.go
+              go/internal/client/storage_windows.go
+              go/internal/client/supervisor_embed_windows.go
+              go/internal/config/keychain/credentialmanager_windows.go
+              go/internal/runner/native/hcs_windows.go
+              go/internal/runner/native/network_windows.go
+              go/internal/runner/native/wfp_windows.go
+          # Its client_keychain tag excludes the Hub's Keychain adapter.
+          - category: go/macos-client
+            language: go
+            build-mode: manual
+            client: macos
+            expect: >-
+              go/internal/client/backup_darwin.go
+              go/internal/config/keychain/client_darwin.go
+              go/internal/runner/native/host_darwin_arm64.go
+          # The Hub needs the macOS SDK. CodeQL cannot trace builds on macOS 27
+          # and later; autobuild also avoids tracing.
+          - category: go/macos-hub
+            language: go
+            build-mode: autobuild
+            os: macos-26
+            goflags: -tags=embed_runtime
+            expect: >-
+              go/internal/client/backup_darwin.go
+              go/internal/config/keychain/macos_darwin.go
+              go/internal/environment/host/runtime_embed.go
+              go/internal/runner/native/host_darwin_arm64.go
+    env:
+      GOFLAGS: ${{ matrix.goflags }}
+      # Pull requests would extract only the changed files, failing "expect".
+      CODEQL_OVERLAY_DATABASE_MODE: ${{ matrix.expect && 'none' || '' }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # Before CodeQL's init, which wraps the go command it finds.
+      - name: Setup Go
+        if: matrix.language == 'go'
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - name: Install the C compiler
+        if: matrix.packages
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ${{ matrix.packages }}
+
+      # go:embed needs a file there; its contents are not analyzed.
+      - name: Stand in for the embedded microVM runtime
+        if: matrix.goflags
+        run: |
+          mkdir -p go/internal/environment/host/runtime
+          touch go/internal/environment/host/runtime/msb
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@v4
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: ${{ matrix.build-mode }}
+
+      - name: Build the client
+        if: matrix.client
+        env:
+          ZIG_HOME: ${{ runner.temp }}/zig
+        run: scripts/build-client.sh ${{ matrix.client }} "$RUNNER_TEMP/client"
+
+      - name: Analyze
+        id: analyze
+        uses: github/codeql-action/analyze@v4
+        with:
+          category: /language:${{ matrix.category }}
+          upload: ${{ vars.CODEQL_ADVANCED_SETUP == 'true' && 'always' || 'never' }}
+
+      - name: Report that the results were not uploaded
+        if: vars.CODEQL_ADVANCED_SETUP != 'true'
+        run: echo "::notice::Results were not uploaded, as CODEQL_ADVANCED_SETUP is not true."
+
+      # A cgo source is archived as the file cgo generates, whose //line
+      # directives name it.
+      - name: Check that the sources of this build were extracted
+        if: matrix.expect
+        shell: bash
+        env:
+          DATABASE: ${{ fromJSON(steps.analyze.outputs.db-locations || '{}').go }}
+          EXPECT: ${{ matrix.expect }}
+        run: |
+          { unzip -Z1 "$DATABASE/src.zip"; unzip -p "$DATABASE/src.zip" | grep -a '^//line ' || true; } > "$RUNNER_TEMP/extracted"
+          missing=0
+          for file in $EXPECT; do
+            if ! grep -qF "${GITHUB_WORKSPACE#/}/$file" "$RUNNER_TEMP/extracted"; then
+              echo "::error::CodeQL did not extract $file"
+              missing=1
+            fi
+          done
+          exit "$missing"
