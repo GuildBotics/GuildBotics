@@ -182,7 +182,7 @@ func (s *Service) Start(ctx context.Context, opts Options) error {
 	_, serverSession := diagnostics.SystemTraceID()
 	if !serverSession {
 		if err := diagnostics.StartSystemSession(id); err != nil {
-			return err
+			opts.Setting.Log.Warn("cannot start system transcript", "error", err)
 		}
 	}
 	run := &running{id: id, settings: settings, opts: opts, lock: lock, done: make(chan struct{}),

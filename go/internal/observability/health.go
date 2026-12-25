@@ -259,7 +259,7 @@ func ListSystemAlerts(store Diagnostics, runtime any, conditions []map[string]an
 		delete(visible, dismiss)
 	}
 	saved := map[string]any{"version": uint64(3), "cursor": next, "alerts": this.values(), "dismissed": this.dismissedList()}
-	if !read || !equal(state, saved) {
+	if (!read || !equal(state, saved)) && base.CheckInside(store.workspace, path) == nil {
 		_ = base.AtomicWrite(path, []byte(compact(saved)))
 	}
 	alerts := make([]map[string]any, 0, len(visible))

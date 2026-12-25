@@ -190,8 +190,17 @@ func (x runIndex) candidates(q question, writer *base.Writer) ([]string, error) 
 	return ids, nil
 }
 
+// inside is whether the journal is the workspace's own. One a link leads
+// outside to is neither read nor changed, as if the cache could not hold it.
+func (x runIndex) inside() bool {
+	return base.CheckInside(x.workspace, x.journalPath()) == nil
+}
+
 // usable is whether the cache can hold a journal at all.
 func (x runIndex) usable() bool {
+	if !x.inside() {
+		return false
+	}
 	if os.MkdirAll(x.dir, 0o777) != nil {
 		return false
 	}
@@ -202,6 +211,9 @@ func (x runIndex) usable() bool {
 // read is the journal as it is, or false when it must be rebuilt: missing,
 // unreadable, damaged or of another version.
 func (x runIndex) read() (journal, bool) {
+	if !x.inside() {
+		return journal{}, false
+	}
 	data, err := os.ReadFile(x.journalPath())
 	if err != nil {
 		return journal{}, false
@@ -259,7 +271,7 @@ func (x runIndex) rebuild(writer *base.Writer) (journal, error) {
 // to be rebuilt from the records.
 func (x runIndex) save(id string, keys runKeys, write func() error) error {
 	path := x.journalPath()
-	if !isFile(path) {
+	if !isFile(path) || !x.inside() {
 		return write()
 	}
 	if err := appendLine(path, journalLine(id, nil), true); err != nil {
@@ -318,6 +330,9 @@ func (x runIndex) discard(writer *base.Writer) error {
 		return err
 	}
 	path := x.journalPath()
+	if !x.inside() {
+		return nil
+	}
 	if err := os.Remove(path); err != nil && isFile(path) {
 		return err
 	}

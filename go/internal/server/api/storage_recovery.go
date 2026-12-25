@@ -82,6 +82,7 @@ func (a *API) finishMove(m storageMove, committed bool) error {
 	}
 	defer dir.Close()
 	for _, part := range managedParts {
+		allowRemoval(dir, part)
 		if err = dir.RemoveAll(part); err != nil {
 			return err
 		}
@@ -96,6 +97,20 @@ func (a *API) finishMove(m storageMove, committed bool) error {
 	_ = os.Remove(m.marker(discard))
 	_ = os.Remove(filepath.Join(discard, ".guildbotics"))
 	return nil
+}
+
+// allowRemoval makes the directories of part writable where it can: a clone
+// may hold ones that are not, such as Go's module cache. Whether part can be
+// removed is for its removal to say.
+func allowRemoval(dir *os.Root, part string) {
+	_ = filepath.WalkDir(filepath.Join(dir.Name(), part), func(path string, d fs.DirEntry, err error) error {
+		if err == nil && d.IsDir() {
+			if rel, err := filepath.Rel(dir.Name(), path); err == nil {
+				_ = dir.Chmod(rel, 0700)
+			}
+		}
+		return nil
+	})
 }
 
 // RecoverStorage runs under the selection lock before services start.

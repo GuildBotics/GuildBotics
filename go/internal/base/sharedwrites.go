@@ -232,6 +232,12 @@ func (w *Writer) Check(path string) error {
 	return w.checkTarget(filepath.Dir(path))
 }
 
+// CheckInside is Writer.Check of a workspace's device-local file, which takes
+// no lock: path may be changed only inside the .guildbotics of root.
+func CheckInside(root, path string) error {
+	return (&Writer{roots: []string{root}}).Check(path)
+}
+
 // checkTarget is Check of only where path leads, its last link followed. A
 // path has to be spelled plainly: ".." after a link names one directory to
 // the OS and another to filepath.Dir.
