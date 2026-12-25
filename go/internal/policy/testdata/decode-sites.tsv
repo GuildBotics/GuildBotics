@@ -100,7 +100,6 @@ propagated	go/internal/client/backup.go configureBackup DecodeJSON x1
 propagated	go/internal/client/enroll.go Enroll UnmarshalRead x1
 diagnostic	go/internal/client/gitcredential.go OwnerClient.issueGitCredential UnmarshalRead x1
 diagnostic	go/internal/client/gitcredential.go codeHostOwner UnmarshalRead x1
-fallback	go/internal/client/install.go cleanup.directory Unmarshal x1
 component	go/internal/client/install.go installSkill Unmarshal x1
 component	go/internal/client/install.go installSkills Unmarshal x1
 propagated	go/internal/client/local.go OwnerClient.Post UnmarshalRead x1

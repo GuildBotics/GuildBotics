@@ -158,12 +158,26 @@ type sealed struct {
 	Ciphertext string `json:"ciphertext"`
 }
 
+// readSecretFile is the file name of dir; false when there is none. Links may
+// lead only inside dir, and one that leads nowhere is not a missing file.
+func readSecretFile(dir, name string) ([]byte, bool, error) {
+	path, err := View{dir}.Path(name)
+	if err != nil {
+		return nil, false, WrapFile(filepath.Join(dir, name), err)
+	}
+	raw, present, err := base.ReadIfPresent(path)
+	if err == nil && !present {
+		err = CheckAbsent(path)
+	}
+	return raw, present, err
+}
+
 // ReadSecretIndex reads the names of config's secrets.yml, as Python's YAML
 // and this version's JSON write it. A file that is there but invalid is an
 // error, never an empty index.
 func ReadSecretIndex(config string) ([]string, error) {
 	path := filepath.Join(config, "secrets.yml")
-	raw, present, err := base.ReadIfPresent(path)
+	raw, present, err := readSecretFile(config, "secrets.yml")
 	if err != nil || !present {
 		return []string{}, err
 	}
@@ -193,10 +207,11 @@ func ReadSecretIndex(config string) ([]string, error) {
 }
 
 // ReadStoreID reads the namespace of local's secrets.json without changing
-// it; false when there is no file.
+// it; false when there is no file. Links may lead only inside the
+// .guildbotics that holds local.
 func ReadStoreID(local string) (string, bool, error) {
 	path := filepath.Join(local, "secrets.json")
-	raw, present, err := base.ReadIfPresent(path)
+	raw, present, err := readSecretFile(filepath.Dir(local), filepath.Join(filepath.Base(local), "secrets.json"))
 	if err != nil || !present {
 		return "", false, err
 	}
@@ -251,8 +266,9 @@ func (s *SecretStore) loadRenaming(rename map[string]string, repair *bool) (stri
 	if err != nil {
 		return "", nil, err
 	}
-	path := filepath.Join(s.root, "local", "secrets.enc.json")
-	raw, present, err := base.ReadIfPresent(path)
+	sealedFile := filepath.Join("local", "secrets.enc.json")
+	path := filepath.Join(s.root, sealedFile)
+	raw, present, err := readSecretFile(s.root, sealedFile)
 	if err != nil {
 		return "", nil, err
 	}
