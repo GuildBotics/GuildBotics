@@ -447,7 +447,8 @@ func (c IntelligenceConfig) Save(u IntelligenceUpdate, expected config.Revisions
 }
 
 // refuseShared refuses to change a member's settings where links or mounts
-// make them the team's or another member's too. A save writes through the
+// make them the team's or another member's too, or others read theirs by way
+// of the member's, wherever that ends. A save writes through the
 // links to directories; a return to the team's settings only removes links,
 // so it needs just the member's own directories to be the member's.
 func refuseShared(view config.View, person string, inherit bool) error {
@@ -455,20 +456,24 @@ func refuseShared(view config.View, person string, inherit bool) error {
 	if inherit {
 		changed = membersDir + "/" + person
 	}
-	own, err := view.Places(changed, !inherit)
+	own, _, err := view.Places(changed, !inherit)
 	if err != nil {
 		return err
 	}
 	check := func(other string, follow bool) error {
-		places, err := view.Places(other, follow)
+		places, through, err := view.Places(other, follow)
 		if err != nil {
 			return err
 		}
-		for place := range places {
-			for dir, isDir := range own {
-				if isDir && (base.PathWithin(place, dir) || base.PathWithin(dir, place)) {
-					return &Refusal{Code: "intelligences_shared", Params: []string{"person_id", person, "path", "config/" + other}}
-				}
+		for dir, isDir := range own {
+			if !isDir {
+				continue
+			}
+			shared := func(place string) bool { return base.PathWithin(place, dir) || base.PathWithin(dir, place) }
+			passed := func(directory string) bool { return base.PathWithin(directory, dir) }
+			if slices.ContainsFunc(slices.Collect(maps.Keys(places)), shared) ||
+				slices.ContainsFunc(slices.Collect(maps.Keys(through)), passed) {
+				return &Refusal{Code: "intelligences_shared", Params: []string{"person_id", person, "path", "config/" + other}}
 			}
 		}
 		return nil

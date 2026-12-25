@@ -103,6 +103,47 @@ func resolveLinks(path string, links int) (string, error) {
 	return resolved, nil
 }
 
+// LookupDirectories are the directories a name is looked up in to reach
+// path, links resolved: where path's own links are, and those of each link
+// on the way. Reaching path depends on the entries there.
+func LookupDirectories(path string) ([]string, error) {
+	var directories []string
+	resolved, names, links := rootOf(path), components(path), 0
+	for len(names) > 0 {
+		name := names[0]
+		names = names[1:]
+		if name == "." {
+			continue
+		}
+		directories = append(directories, resolved)
+		if name == ".." {
+			resolved = parentOf(resolved)
+			continue
+		}
+		next := joinName(resolved, name)
+		info, err := os.Lstat(next)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return nil, err
+		}
+		if err != nil || info.Mode()&fs.ModeSymlink == 0 {
+			resolved = next
+			continue
+		}
+		if links++; links > 40 {
+			return nil, &fs.PathError{Op: "resolve", Path: path, Err: errTooManyLinks}
+		}
+		target, err := os.Readlink(next)
+		if err != nil {
+			return nil, err
+		}
+		if filepath.IsAbs(target) {
+			resolved = rootOf(target)
+		}
+		names = append(components(target), names...)
+	}
+	return directories, nil
+}
+
 // joinName appends name to dir as it is, unlike filepath.Join, which
 // would resolve a "..".
 func joinName(dir, name string) string {

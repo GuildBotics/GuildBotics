@@ -185,36 +185,60 @@ func TestMemberIntelligenceChangesLeaveTheTeamAndOtherMembersAlone(t *testing.T)
 	t.Parallel()
 	const members = "team/members/"
 	const alice, bob = members + "alice/intelligences", members + "bob/intelligences"
+	const mapping, custom = "/model_mapping.yml", "/models/openai/custom.yml"
+	const toTeam = "../../../../intelligences"
 	for _, test := range []struct {
-		name, link, target string
-		save, inherit      int
+		name          string
+		links         map[string]string
+		save, inherit int
 	}{
-		{"the team's settings", alice, "../../../intelligences", 400, 200},
-		{"the team's definitions", alice + "/models", "../../../../intelligences/models", 400, 200},
-		{"the team's file", alice + "/model_mapping.yml", "../../../../intelligences/model_mapping.yml", 200, 200},
-		{"another member", members + "alice", "bob", 400, 400},
-		{"another member's link", bob, "../alice/intelligences", 400, 400},
-		{"another member's file link", bob + "/model_mapping.yml", "../../alice/intelligences/model_mapping.yml", 400, 400},
-		{"the team's link", "intelligences/models", "../" + alice + "/models", 400, 400},
-		{"a directory of its own", members + "alice", "../alice", 200, 200},
+		{"the team's settings", map[string]string{alice: "../../../intelligences"}, 400, 200},
+		{"the team's definitions", map[string]string{alice + "/models": toTeam + "/models"}, 400, 200},
+		{"the team's file", map[string]string{alice + mapping: toTeam + mapping}, 200, 200},
+		{"another member", map[string]string{members + "alice": "bob"}, 400, 400},
+		{"another member's link", map[string]string{bob: "../alice/intelligences"}, 400, 400},
+		{"another member's file link", map[string]string{bob + mapping: "../../alice/intelligences" + mapping}, 400, 400},
+		{"the team's link", map[string]string{"intelligences/models": "../" + alice + "/models"}, 400, 400},
+		{"a directory of its own", map[string]string{members + "alice": "../alice"}, 200, 200},
+		// Others read their settings by way of the member's, wherever they end.
+		{"another member's link through a file link", map[string]string{
+			bob + mapping: "../../alice/intelligences" + mapping, alice + mapping: toTeam + mapping}, 400, 400},
+		{"another member's link through a directory link", map[string]string{
+			bob + mapping: "../../alice/intelligences" + mapping, alice: "../../../intelligences"}, 400, 400},
+		{"another member's link through a directory", map[string]string{
+			bob + mapping: "../../alice/intelligences/../../../../intelligences" + mapping}, 400, 400},
+		{"the team's link through a file link", map[string]string{
+			"intelligences" + custom: "../../../" + alice + custom, alice + custom: "../../../../bob/intelligences" + custom}, 400, 400},
+		{"another member's link past the member's", map[string]string{
+			bob + mapping: toTeam + mapping, alice + mapping: toTeam + mapping}, 200, 200},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 			for operation, status := range map[string]int{"save": test.save, "inherit": test.inherit} {
 				f := intelligenceFixture(t, false)
-				link := filepath.Join(f.Workspace(), ".guildbotics", "config", filepath.FromSlash(test.link))
-				if err := os.MkdirAll(filepath.Dir(link), 0o700); err != nil {
-					t.Fatal(err)
+				linked := func(name string) bool {
+					for link := range test.links {
+						if strings.HasPrefix(name+"/", link+"/") {
+							return true
+						}
+					}
+					return false
 				}
 				for _, scope := range []string{"intelligences", alice, bob, "team/alice/intelligences"} {
-					for _, file := range []string{"model_mapping.yml", "models/openai/custom.yml"} {
-						if name := scope + "/" + file; !strings.HasPrefix(name+"/", test.link+"/") {
+					for _, file := range []string{mapping, custom} {
+						if name := scope + file; !linked(name) {
 							writeIntelligenceFixture(t, f, name, "default: models/openai/custom.yml\n")
 						}
 					}
 				}
-				if err := os.Symlink(test.target, link); err != nil {
-					t.Fatal(err)
+				for name, target := range test.links {
+					link := filepath.Join(f.Workspace(), ".guildbotics", "config", filepath.FromSlash(name))
+					if err := os.MkdirAll(filepath.Dir(link), 0o700); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.Symlink(target, link); err != nil {
+						t.Fatal(err)
+					}
 				}
 				want := configTree(t, f)
 				form := map[string]any{"person_id": "alice", "inherit_team_defaults": true}
@@ -226,7 +250,7 @@ func TestMemberIntelligenceChangesLeaveTheTeamAndOtherMembersAlone(t *testing.T)
 				answer := saveIntelligence(t, f, form, status)
 				if status == 200 {
 					own := alice
-					if test.link == members+"alice" {
+					if linked(members + "alice") {
 						own = "team/alice/intelligences"
 					}
 					maps.DeleteFunc(want, func(name, _ string) bool { return strings.HasPrefix(name+"/", own+"/") })
@@ -239,6 +263,21 @@ func TestMemberIntelligenceChangesLeaveTheTeamAndOtherMembersAlone(t *testing.T)
 			}
 		})
 	}
+}
+
+// What else a member's directory holds does not stop another's change, not
+// even a name no config file has.
+func TestMemberIntelligenceChangesIgnoreUnrelatedFiles(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("only Linux keeps a name that is not UTF-8")
+	}
+	t.Parallel()
+	f := intelligenceFixture(t, false)
+	for _, member := range []string{"alice", "bob"} {
+		writeIntelligenceFixture(t, f, "team/members/"+member+"/\x83\x81.txt", "note")
+	}
+	saveIntelligence(t, f, map[string]any{"person_id": "alice", "model_mapping": map[string]string{"default": "models/openai/custom.yml"}}, 200)
+	saveIntelligence(t, f, map[string]any{"person_id": "alice", "inherit_team_defaults": true}, 200)
 }
 
 func TestDecisionCredentialStaysInWorkspaceAndNeverEchoes(t *testing.T) {
