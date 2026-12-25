@@ -80,7 +80,6 @@ jobs:
               go/internal/environment/host/runtime_embed.go
               go/internal/runner/native/host_darwin_arm64.go
     env:
-      GOFLAGS: ${{ matrix.goflags }}
       # Pull requests would extract only the changed files, failing "expect".
       CODEQL_OVERLAY_DATABASE_MODE: ${{ matrix.expect && 'none' || '' }}
     steps:
@@ -122,6 +121,8 @@ jobs:
       - name: Analyze
         id: analyze
         uses: github/codeql-action/analyze@v4
+        env:
+          GOFLAGS: ${{ matrix.goflags }} # for autobuild, which runs here
         with:
           category: /language:${{ matrix.category }}
           upload: ${{ vars.CODEQL_ADVANCED_SETUP == 'true' && 'always' || 'never' }}
