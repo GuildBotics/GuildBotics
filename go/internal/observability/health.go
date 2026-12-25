@@ -4,7 +4,6 @@ package observability
 // settings.
 
 import (
-	"os"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -146,7 +145,8 @@ func ListSystemAlerts(store Diagnostics, runtime any, conditions []map[string]an
 	// another version.
 	var state any
 	read := false
-	if data, err := os.ReadFile(path); err == nil {
+	if data, ok := readable(store.area(), path); ok {
+		var err error
 		state, err = base.ParseJSON(data)
 		read = err == nil
 	}
@@ -259,8 +259,8 @@ func ListSystemAlerts(store Diagnostics, runtime any, conditions []map[string]an
 		delete(visible, dismiss)
 	}
 	saved := map[string]any{"version": uint64(3), "cursor": next, "alerts": this.values(), "dismissed": this.dismissedList()}
-	if (!read || !equal(state, saved)) && base.CheckInside(store.workspace, path) == nil {
-		_ = base.AtomicWrite(path, []byte(compact(saved)))
+	if !read || !equal(state, saved) {
+		_ = store.area().Write(path, []byte(compact(saved)))
 	}
 	alerts := make([]map[string]any, 0, len(visible))
 	for _, key := range sortedNames(visible) {

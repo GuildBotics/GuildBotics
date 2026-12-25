@@ -15,13 +15,12 @@ import (
 	"guildbotics/go/internal/base/basetest"
 )
 
-func TestExistingSymlinkAncestorsDecideTheLockScope(t *testing.T) {
+func TestAResolvedPathFollowsTheLinksOfItsExistingAncestors(t *testing.T) {
 	t.Parallel()
 	dir, err := Canonicalize(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	writes := sharedWritesAt(dir)
 	symlink := func(target, name string) {
 		t.Helper()
 		if err := os.Symlink(target, filepath.Join(dir, name)); err != nil {
@@ -46,25 +45,10 @@ func TestExistingSymlinkAncestorsDecideTheLockScope(t *testing.T) {
 			t.Errorf("%s resolved to %q, %v", link, got, err)
 		}
 	}
-	config := filepath.Join(writes.Workspace, ".guildbotics", "config")
-	if err := os.MkdirAll(config, 0o777); err != nil {
-		t.Fatal(err)
-	}
-	symlink(config, "alias")
-	path := filepath.Join(dir, "alias", "new", "a")
-	for _, name := range []string{dir + "/alias/missing/../new/a", path} {
-		if relative, shared, err := SharedRelativePath(name, writes.Workspace); err != nil || !shared ||
-			relative != "config/new/a" {
-			t.Errorf("%s is shared as %q, %v, %v", name, relative, shared, err)
-		}
-	}
-	holdRootLock(t, writes.Workspace)
-	if err := writes.At(path, func(*Writer) error { return nil }); !isBusy(err) {
-		t.Errorf("a write through the alias answered %v", err)
-	}
 }
 
-func TestADanglingLinkToASharedFileKeepsTheLock(t *testing.T) {
+// A name outside for a shared file would be written without its lock.
+func TestAnAliasOfASharedFileIsNotWritten(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	writes := sharedWritesAt(dir)
@@ -72,27 +56,18 @@ func TestADanglingLinkToASharedFileKeepsTheLock(t *testing.T) {
 	if err := os.MkdirAll(state, 0o777); err != nil {
 		t.Fatal(err)
 	}
-	alias := filepath.Join(dir, "alias.jsonl")
-	if err := os.Symlink(filepath.Join(state, "new.jsonl"), alias); err != nil {
-		t.Fatal(err)
+	for name, target := range map[string]string{"alias": state, "alias.jsonl": filepath.Join(state, "new.jsonl")} {
+		if err := os.Symlink(target, filepath.Join(dir, name)); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if _, shared, err := SharedRelativePath(alias, writes.Workspace); err != nil || !shared {
-		t.Errorf("the alias is shared: %v, %v", shared, err)
-	}
-	appendRecord := func(w *Writer) error { return w.AppendText(alias, "{}\n") }
-	release := holdRootLock(t, writes.Identity)
-	if err := writes.At(alias, appendRecord); !isBusy(err) {
-		t.Errorf("the append answered %v", err)
-	}
-	if exists(filepath.Join(state, "new.jsonl")) {
-		t.Error("the file was written while waiting")
-	}
-	release()
-	if err := writes.At(alias, appendRecord); err != nil {
-		t.Fatal(err)
-	}
-	if got := readText(t, filepath.Join(state, "new.jsonl")); got != "{}\n" {
-		t.Errorf("the file holds %q", got)
+	for _, path := range []string{filepath.Join(dir, "alias", "new.jsonl"), filepath.Join(dir, "alias.jsonl")} {
+		if err := writes.At(path, func(w *Writer) error { return w.AppendText(path, "{}\n") }); err == nil {
+			t.Errorf("%s was written", path)
+		}
+		if exists(filepath.Join(state, "new.jsonl")) {
+			t.Fatalf("%s wrote the shared file", path)
+		}
 	}
 }
 
@@ -117,11 +92,8 @@ func TestNoChangeReplacesOrRemovesANameOutsideThatLeadsInside(t *testing.T) {
 		}
 	}
 	for name, change := range everyChange(path, tree) {
-		if name == "AppendText" {
-			continue // it writes where the link leads
-		}
-		if err := writes.Transaction(change); err == nil {
-			t.Errorf("%s: changed a name outside", name)
+		if err := writes.Transaction(change); !IsManagedLink(err) {
+			t.Errorf("%s: answered %v", name, err)
 		}
 		for _, link := range []string{path, tree} {
 			if info, err := os.Lstat(link); err != nil || info.Mode()&fs.ModeSymlink == 0 {

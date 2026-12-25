@@ -67,7 +67,10 @@ func (e cliEntry) workspace(_ context.Context, action string, options workspaceA
 		return nil
 	}
 	config := filepath.Join(root, ".guildbotics", "config")
-	info, err := os.Stat(config)
+	info, err := base.WorkspaceArea(root).Stat(config)
+	if base.IsManagedLink(err) {
+		return err
+	}
 	exists := err == nil && info.IsDir()
 	if format == "json" {
 		return printJSON(e.stdout, map[string]any{"configured": true, "state_file": state, "workspace": root,

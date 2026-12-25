@@ -5,8 +5,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json/jsontext"
-	"errors"
-	"io/fs"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -22,7 +21,8 @@ import (
 	"guildbotics/go/internal/base"
 )
 
-// The local chat keeps each channel as JSONL under <root>/chat. It does not
+// The local chat keeps each channel as JSONL under the workspace's
+// .guildbotics/local/services/chat. It does not
 // imitate any service: its actors are local-<person_id>, its message IDs
 // UUIDs, its links local://chat/<channel>/<message>.
 
@@ -31,11 +31,26 @@ import (
 var localWrites sync.Mutex
 
 type localChat struct {
+	area                 base.Area
 	root, actor, display string
 }
 
-func newLocalChat(root, actor, display string) *localChat {
-	return &localChat{filepath.Join(root, "chat"), actor, display}
+// localChatDir holds the channels of workspace.
+func localChatDir(workspace string) string {
+	return filepath.Join(workspace, ".guildbotics", "local", "services", "chat")
+}
+
+// localFailure is ErrServiceFailed, telling what to change where a link kept
+// a channel from being read or written.
+func localFailure(err error) error {
+	if base.IsManagedLink(err) {
+		return fmt.Errorf("%w: %w", base.ErrServiceFailed, err)
+	}
+	return base.ErrServiceFailed
+}
+
+func newLocalChat(workspace, actor, display string) *localChat {
+	return &localChat{base.WorkspaceArea(workspace), localChatDir(workspace), actor, display}
 }
 
 // channelPath is the file of channel c: names other than [A-Za-z0-9_.-]+,
@@ -154,11 +169,12 @@ func (l *localChat) messages(c string) ([]localMessage, error) {
 	if err != nil {
 		return nil, err
 	}
-	data, err := os.ReadFile(path)
-	if errors.Is(err, fs.ErrNotExist) {
+	data, present, err := l.area.ReadIfPresent(path)
+	if err != nil {
+		return nil, localFailure(err)
+	}
+	if !present {
 		return nil, nil
-	} else if err != nil {
-		return nil, base.ErrServiceFailed
 	}
 	found := map[string]*localMessage{}
 	for line := range bytes.SplitSeq(data, []byte("\n")) {
@@ -192,12 +208,9 @@ func (l *localChat) append(c string, record any) error {
 	if err != nil {
 		return base.ErrServiceFailed
 	}
-	if os.MkdirAll(l.root, 0o755) != nil {
-		return base.ErrServiceFailed
-	}
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	file, err := l.area.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
 	if err != nil {
-		return base.ErrServiceFailed
+		return localFailure(err)
 	}
 	_, err = file.Write(append(line, '\n'))
 	if closeErr := file.Close(); err != nil || closeErr != nil {
@@ -303,7 +316,9 @@ func (l *localChat) ResolveChannelID(_ context.Context, name string) (string, bo
 	if err != nil {
 		return "", false, nil
 	}
-	if _, err := os.Stat(path); err != nil {
+	if _, err := l.area.Stat(path); base.IsManagedLink(err) {
+		return "", false, localFailure(err)
+	} else if err != nil {
 		return "", false, nil
 	}
 	return name, true, nil
@@ -405,6 +420,7 @@ func (l *localChat) RenderParticipantText(text string, labels map[string]string)
 // localListener polls the channel files every 100 ms for the lines that
 // ended since it started. Reactions are not events.
 type localListener struct {
+	area     base.Area
 	root     string
 	activity func()
 
@@ -434,13 +450,13 @@ func (w *localWorker) alive() bool {
 // leaves it behind.
 const localStopGrace = 2 * time.Second
 
-func newLocalListener(root string, activity func()) *localListener {
-	return &localListener{root: filepath.Join(root, "chat"), activity: activity}
+func newLocalListener(workspace string, activity func()) *localListener {
+	return &localListener{area: base.WorkspaceArea(workspace), root: localChatDir(workspace), activity: activity}
 }
 
 // files are the channel files, in name order.
 func (l *localListener) files() []string {
-	entries, _ := os.ReadDir(l.root)
+	entries, _ := l.area.ReadDir(l.root)
 	var files []string
 	for _, entry := range entries {
 		if filepath.Ext(entry.Name()) == ".jsonl" {
@@ -469,7 +485,7 @@ func (l *localListener) Start(context.Context) error {
 	}
 	offsets := map[string]int{}
 	for _, path := range l.files() {
-		if info, err := os.Stat(path); err == nil {
+		if info, err := l.area.Stat(path); err == nil {
 			offsets[path] = int(info.Size())
 		}
 	}
@@ -493,7 +509,7 @@ func (l *localListener) poll(worker *localWorker, offsets map[string]int) {
 		}
 		var arrived []ChatEvent
 		for _, path := range l.files() {
-			data, err := os.ReadFile(path)
+			data, err := l.area.Read(path)
 			if err != nil {
 				continue
 			}

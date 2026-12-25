@@ -20,7 +20,7 @@ func upgradeMemberSettings(roots dataRoots, _ string, stage func(string) (string
 			name = "identity.yml"
 		}
 		dir := filepath.Join(root, ".guildbotics/config/team/members")
-		entries, err := os.ReadDir(dir)
+		entries, err := base.WorkspaceArea(root).ReadDir(dir)
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}

@@ -1,6 +1,7 @@
 package member
 
 import (
+	"encoding/json/v2"
 	"errors"
 	"path/filepath"
 	"sync"
@@ -13,6 +14,7 @@ import (
 // ReceiverHeartbeat records how current a chat receiver is, independently
 // of the shared pending queue and its processed cursor.
 type ReceiverHeartbeat struct {
+	area  base.Area
 	root  string
 	mu    sync.Mutex
 	saved map[string]beat
@@ -24,7 +26,7 @@ type beat struct {
 }
 
 func NewReceiverHeartbeat(workspace string) *ReceiverHeartbeat {
-	return &ReceiverHeartbeat{root: filepath.Join(workspace, ".guildbotics", "local", "chat-receivers"), saved: map[string]beat{}}
+	return &ReceiverHeartbeat{area: base.WorkspaceArea(workspace), root: filepath.Join(workspace, ".guildbotics", "local", "chat-receivers"), saved: map[string]beat{}}
 }
 
 func (h *ReceiverHeartbeat) path(service, person, channel string) string {
@@ -32,7 +34,11 @@ func (h *ReceiverHeartbeat) path(service, person, channel string) string {
 }
 
 func (h *ReceiverHeartbeat) State(service, person, channel string, when time.Time) string {
-	state, stamp, err := readHeartbeat(h.path(service, person, channel))
+	raw, _, err := h.area.ReadIfPresent(h.path(service, person, channel))
+	if err != nil {
+		return "unavailable"
+	}
+	state, stamp, err := readHeartbeat(raw)
 	age := float64(when.UnixMilli())/1000 - stamp
 	if err == nil && age >= 0 && age <= 15 && (state == "ready" || state == "catching_up") {
 		return state
@@ -41,14 +47,14 @@ func (h *ReceiverHeartbeat) State(service, person, channel string, when time.Tim
 }
 
 // CheckReceiverHeartbeat reads the saved state independently of its age.
-func CheckReceiverHeartbeat(path string) error {
-	_, _, err := readHeartbeat(path)
+func CheckReceiverHeartbeat(raw []byte) error {
+	_, _, err := readHeartbeat(raw)
 	return err
 }
 
-func readHeartbeat(path string) (string, float64, error) {
-	record, err := readLocalRecord(path)
-	if err != nil {
+func readHeartbeat(raw []byte) (string, float64, error) {
+	var record map[string]any
+	if err := json.Unmarshal(raw, &record); err != nil {
 		return "", 0, err
 	}
 	state, stateOK := record["state"].(string)
@@ -70,7 +76,7 @@ func (h *ReceiverHeartbeat) Save(service, person, channel, state string, wall, m
 	if err != nil {
 		return err
 	}
-	if err := base.AtomicWrite(path, []byte(record)); err != nil {
+	if err := h.area.Write(path, []byte(record)); err != nil {
 		return capability.Refusal("cli.member.chat_updates.unavailable")
 	}
 	h.saved[path] = beat{state, monotonic}

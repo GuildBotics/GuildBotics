@@ -1,10 +1,6 @@
 package member
 
 import (
-	"encoding/json/v2"
-	"errors"
-	"io/fs"
-	"os"
 	"slices"
 	"strings"
 	"time"
@@ -26,19 +22,6 @@ func chatSubjectID(subject *wire.ChatSubject) string {
 // heartbeat writer used by the Rust host.
 func receiverKey(service, person, channel string) string {
 	return membergit.Digest(service, person, channel)
-}
-
-func readLocalRecord(path string) (map[string]any, error) {
-	raw, err := os.ReadFile(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	var record map[string]any
-	err = json.Unmarshal(raw, &record)
-	return record, err
 }
 
 func (s *session) chatSnapshot() (observability.RunRecord, []any, error) {

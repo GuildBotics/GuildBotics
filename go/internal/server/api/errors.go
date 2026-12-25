@@ -2,7 +2,6 @@ package api
 
 import (
 	"encoding/json/v2"
-	"errors"
 	"io"
 	"net/http"
 
@@ -42,28 +41,6 @@ func fail(w http.ResponseWriter, r *http.Request, status int, code string, conte
 // else its key's sentence in the language the request asked for.
 func refuse(w http.ResponseWriter, r *http.Request, f *commands.Refusal) {
 	reply(w, f.Status, refusalBody(language(r), f))
-}
-
-// pathRefusal is the refusal of a host path that is not used, telling what
-// to change; nil when err is not about one.
-func pathRefusal(status int, code string, err error) *commands.Refusal {
-	problem, ok := errors.AsType[*base.PathProblem](err)
-	if !ok {
-		return nil
-	}
-	refused := &commands.Refusal{Status: status, Code: code, Params: []string{"path", problem.Path}}
-	switch problem.Kind {
-	case base.PathInvalid:
-		refused.Key = "safe_paths.invalid"
-	case base.PathLink:
-		refused.Key = "safe_paths.link"
-	case base.PathMissing:
-		refused.Key = "safe_paths.missing"
-	default:
-		refused.Key = "safe_paths.unavailable"
-		refused.Params = append(refused.Params, "reason", problem.Err.Error())
-	}
-	return refused
 }
 
 // refusalBody is what refuse answers, in language.

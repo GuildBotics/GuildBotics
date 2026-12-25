@@ -8,8 +8,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-
-	"guildbotics/go/internal/base"
 )
 
 // The command screens' reading of commands: the options a member may pick,
@@ -71,26 +69,24 @@ func (r CommandRoots) Options(language, person string, routine bool) ([]CommandO
 	}
 	names := map[string]bool{}
 	for _, directory := range directories {
-		if inside, err := r.inside(directory); err != nil {
-			return nil, err
-		} else if !inside {
-			continue
-		}
-		if err := collectCommandNames(directory, directory, language, names); err != nil {
+		if err := r.collectCommandNames(directory, language, names); err != nil {
 			return nil, err
 		}
 	}
 	var options []CommandOption
 	for _, name := range sortedKeys(names) {
 		path, err := r.Resolve(name, language, person)
-		if err != nil {
+		if notFound(err) {
 			continue
 		}
-		metadata := displayMetadata(path, language)
+		if err != nil {
+			return nil, err
+		}
+		metadata := r.displayMetadata(path, language)
 		if declared, _ := metadata.Get("routine"); routine && declared != true {
 			continue
 		}
-		arguments := screenArguments(path, metadata, name)
+		arguments := r.screenArguments(path, metadata, name)
 		inputs := inputsOf(metadata)
 		eligible := !routine || inputs["message"] != "required" && (inputs["defined_args"] == "hidden" ||
 			!slices.ContainsFunc(arguments, func(a any) bool { return a.(map[string]any)["required"] == true }))
@@ -143,14 +139,13 @@ func (r CommandRoots) Needs(path, language, person string) []Need {
 }
 
 func (r CommandRoots) collectNeeds(path, language, person string, seen map[string]bool, needs map[Need]bool) {
-	real, err := base.Canonicalize(path)
-	if err != nil || seen[real] {
+	if path = filepath.Clean(path); seen[path] {
 		return
 	}
-	seen[real] = true
+	seen[path] = true
 	// A declaration that cannot be read declares nothing, and a Markdown
 	// command's brain is then its default.
-	declared, err := CommandMetadata(path)
+	declared, err := r.Metadata(path)
 	if err != nil {
 		declared = emptyDeclaration()
 	}
@@ -239,7 +234,7 @@ func (r CommandRoots) reference(parent, name, language, person string) (string, 
 		}
 	}
 	for _, path := range append(candidates, beside) {
-		if r.readable(path) {
+		if found, err := r.isFile(path); err == nil && found {
 			return path, true
 		}
 	}

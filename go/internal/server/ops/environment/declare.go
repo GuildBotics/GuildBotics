@@ -2,7 +2,6 @@ package environment
 
 import (
 	"maps"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -60,16 +59,15 @@ func declaration(view config.View, templates string) (map[string]any, string, er
 	if err != nil {
 		return nil, "", err
 	}
-	var value any
 	file := filepath.Join(templates, filepath.FromSlash(path))
-	if snapshot != nil {
-		file, _ = view.Path(path)
-		value, err = snapshot.Value()
+	if snapshot == nil {
+		snapshot, err = config.ViewOf(templates).ReadConfig(path)
 	} else {
-		var data []byte
-		if data, err = os.ReadFile(file); err == nil {
-			value, err = config.ParseYAML(string(data))
-		}
+		file = snapshot.Path
+	}
+	var value any
+	if snapshot != nil {
+		value, err = snapshot.Value()
 	}
 	mapping, ok := value.(map[string]any)
 	if err != nil || !ok {

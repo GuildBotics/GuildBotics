@@ -53,8 +53,8 @@ func (a *API) gitCredentials(w http.ResponseWriter, r *http.Request) {
 	unavailable := &commands.Refusal{Status: http.StatusServiceUnavailable, Code: "git_credentials", Key: "app_api.errors.internal_error"}
 	// By the legacy label's suffix: devices whose suffixes collide never
 	// rotate at once either.
-	lock, err := base.HoldLockIn(a.data, filepath.Join("run", "git-credentials", request.DeviceID[len(request.DeviceID)-8:]+".lock"), time.Minute)
-	if refused := pathRefusal(http.StatusServiceUnavailable, "git_credentials", err); refused != nil {
+	lock, err := base.Area(a.data).HoldLock(filepath.Join(a.data, "run", "git-credentials", request.DeviceID[len(request.DeviceID)-8:]+".lock"), time.Minute)
+	if refused := commands.PathRefusal(http.StatusServiceUnavailable, "git_credentials", err); refused != nil {
 		refuse(w, r, refused)
 		return
 	}

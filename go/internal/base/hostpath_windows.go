@@ -84,7 +84,7 @@ func (d *Dir) Mkdir(name string, _ fs.FileMode) error {
 }
 
 // Lstat is the type and permissions of name under d, not following a
-// reparse point.
+// reparse point. Any that leads elsewhere, such as a junction, is a link.
 func (d *Dir) Lstat(name string) (fs.FileMode, error) {
 	path, err := d.child("lstat", name)
 	if err != nil {
@@ -94,7 +94,11 @@ func (d *Dir) Lstat(name string) (fs.FileMode, error) {
 	if err != nil {
 		return 0, err
 	}
-	return info.Mode(), nil
+	mode := info.Mode()
+	if mode&fs.ModeIrregular != 0 {
+		mode = mode&^fs.ModeIrregular | fs.ModeSymlink
+	}
+	return mode, nil
 }
 
 // OpenFile opens name under d as os.OpenFile does, refusing a reparse point.

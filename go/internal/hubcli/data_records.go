@@ -40,9 +40,7 @@ var recordKinds = []recordKind{
 	}},
 	{patterns: []string{"local/member_git/*/checkouts/*.json", "local/member_git/*/runner-checkouts/*/*.json"},
 		read: readBytes(membergit.CheckCheckout), upgrade: upgradeCheckout},
-	{patterns: []string{"local/chat-receivers/*.json"}, read: func(_, file string, _ []byte) error {
-		return member.CheckReceiverHeartbeat(file)
-	}},
+	{patterns: []string{"local/chat-receivers/*.json"}, read: readBytes(member.CheckReceiverHeartbeat)},
 	{patterns: []string{"local/agent-runtime/conversations/*/*/*.json"}, read: readBytes(commands.CheckConversation)},
 	{patterns: []string{"local/services/chat/*.jsonl"}, read: readBytes(integrations.CheckLocalChat)},
 	{patterns: []string{"local/secrets.enc.json"}, read: readBytes(config.CheckSealedSecrets)},

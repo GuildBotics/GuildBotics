@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -15,6 +16,18 @@ import (
 // The inventory classifies production decoders before they can acquire a
 // generic error or accidentally turn unreadable data into an empty result.
 func TestDecodeSitesAreClassified(t *testing.T) {
+	checkInventory(t, "decode-sites.tsv", callSites(t, func(string) bool { return true }, func(node ast.Node) string {
+		if call, ok := node.(*ast.CallExpr); ok {
+			return decoderName(call.Fun)
+		}
+		return ""
+	}), "diagnostic", "propagated", "fallback", "input", "component", "fixture", "protected")
+}
+
+// callSites counts what named names in the production Go files that covered
+// tells of, by "<file> <function> <name>".
+func callSites(t *testing.T, covered func(file string) bool, named func(ast.Node) string) map[string]int {
+	t.Helper()
 	root := repoRoot(t)
 	sites := make(map[string]int)
 	if err := filepath.WalkDir(filepath.Join(root, "go"), func(path string, entry fs.DirEntry, err error) error {
@@ -24,16 +37,20 @@ func TestDecodeSitesAreClassified(t *testing.T) {
 		if entry.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
 			return nil
 		}
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		rel = filepath.ToSlash(rel)
+		if !covered(rel) {
+			return nil
+		}
 		f, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.ParseComments|parser.SkipObjectResolution)
 		if err != nil {
 			return err
 		}
 		if ast.IsGenerated(f) {
 			return nil
-		}
-		rel, err := filepath.Rel(root, path)
-		if err != nil {
-			return err
 		}
 		for _, decl := range f.Decls {
 			name := "<package>"
@@ -50,13 +67,8 @@ func TestDecodeSitesAreClassified(t *testing.T) {
 				}
 			}
 			for node := range ast.Preorder(decl) {
-				call, ok := node.(*ast.CallExpr)
-				if !ok {
-					continue
-				}
-				if decoder := decoderName(call.Fun); decoder != "" {
-					site := filepath.ToSlash(rel) + " " + name + " " + decoder
-					sites[site]++
+				if found := named(node); found != "" {
+					sites[rel+" "+name+" "+found]++
 				}
 			}
 		}
@@ -64,7 +76,14 @@ func TestDecodeSitesAreClassified(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	data, err := os.ReadFile("testdata/decode-sites.tsv")
+	return sites
+}
+
+// checkInventory compares sites with the inventory file in testdata, whose
+// rows are "<category>\t<site> x<count>".
+func checkInventory(t *testing.T, file string, sites map[string]int, categories ...string) {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("testdata", file))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,9 +95,7 @@ func TestDecodeSitesAreClassified(t *testing.T) {
 		if !ok {
 			t.Fatalf("invalid inventory entry %q", line)
 		}
-		switch category {
-		case "diagnostic", "propagated", "fallback", "input", "component", "fixture", "protected":
-		default:
+		if !slices.Contains(categories, category) {
 			t.Errorf("unrecognized classification %q for %s", category, site)
 		}
 		key, _, ok := strings.Cut(site, " x")
@@ -88,7 +105,7 @@ func TestDecodeSitesAreClassified(t *testing.T) {
 		delete(sites, key)
 	}
 	for site, n := range sites {
-		t.Errorf("unclassified decoder: %s x%d", site, n)
+		t.Errorf("unclassified call: %s x%d", site, n)
 	}
 }
 

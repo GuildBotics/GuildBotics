@@ -10,7 +10,6 @@ package observability
 
 import (
 	"errors"
-	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -105,6 +104,9 @@ func (r *Recorder) Diagnostics(workspace string) Diagnostics {
 		index: filepath.Join(run, "diagnostics.jsonl"), sessions: filepath.Join(run, "sessions")}
 }
 
+// area holds the workspace's diagnostics.
+func (d Diagnostics) area() base.Area { return base.WorkspaceArea(d.workspace) }
+
 // lock holds the process's writing lock until the returned function runs.
 func (d Diagnostics) lock() func() {
 	d.recorder.writing.Lock()
@@ -133,7 +135,7 @@ func (d Diagnostics) Record(record map[string]any) {
 // terminal payload; nil when there is none.
 func (d Diagnostics) Event(traceID, eventType string) (map[string]any, error) {
 	defer d.lock()()
-	records, err := readRecords(filepath.Join(d.sessions, safeID(traceID)+".jsonl"))
+	records, err := d.readRecords(filepath.Join(d.sessions, safeID(traceID)+".jsonl"))
 	if err != nil {
 		return nil, err
 	}
@@ -151,7 +153,7 @@ func (d Diagnostics) RecordOnce(record map[string]any) (bool, error) {
 	defer d.lock()()
 	record = cloneObject(record)
 	path := filepath.Join(d.sessions, safeID(text(record, "trace_id"))+".jsonl")
-	existing, err := readRecords(path)
+	existing, err := d.readRecords(path)
 	if err != nil {
 		return false, err
 	}
@@ -161,7 +163,7 @@ func (d Diagnostics) RecordOnce(record map[string]any) (bool, error) {
 		}
 		// A prior append may have succeeded before its derivative index write failed.
 		if belongsInIndex(found) {
-			indexed, err := readRecords(d.index)
+			indexed, err := d.readRecords(d.index)
 			if err != nil {
 				return false, err
 			}
@@ -186,7 +188,7 @@ func (d Diagnostics) route(record map[string]any) error {
 		if session := d.system(); session != nil {
 			name := asText(get(session, "attributes", "system_session_id"))
 			path := filepath.Join(d.sessions, name+".jsonl")
-			if err := finalCounts(record, path); err != nil {
+			if err := d.finalCounts(record, path); err != nil {
 				return err
 			}
 			if err := d.append(path, record); err != nil {
@@ -201,10 +203,10 @@ func (d Diagnostics) route(record map[string]any) error {
 	name := safeID(traceID) + ".jsonl"
 	transcript := filepath.Join(d.sessions, name)
 	var indexed []map[string]any
-	if _, err := os.Stat(transcript); err != nil {
+	if _, err := d.area().Stat(transcript); err != nil {
 		indexed = append(indexed, pointer(record, "sessions/"+name))
 	}
-	if err := finalCounts(record, transcript); err != nil {
+	if err := d.finalCounts(record, transcript); err != nil {
 		return err
 	}
 	if err := d.append(transcript, record); err != nil {
@@ -264,7 +266,7 @@ func (d Diagnostics) FinishSystemSession() error {
 	record["timestamp"] = rfc3339Micros(time.Now().UTC(), true)
 	id := asText(get(record, "attributes", "system_session_id"))
 	path := filepath.Join(d.sessions, id+".jsonl")
-	if err := finalCounts(record, path); err != nil {
+	if err := d.finalCounts(record, path); err != nil {
 		return err
 	}
 	if err := d.append(path, record); err != nil {
@@ -281,10 +283,7 @@ func (d Diagnostics) PruneTranscripts(now time.Time, retention time.Duration) ([
 	if id, ok := asString(get(d.system(), "attributes", "system_session_id")); ok {
 		active = filepath.Join(d.sessions, id+".jsonl")
 	}
-	if err := base.CheckInside(d.workspace, d.sessions); err != nil {
-		return nil, err
-	}
-	paths, err := children(d.sessions)
+	paths, err := children(d.area(), d.sessions)
 	if err != nil {
 		return nil, err
 	}
@@ -293,8 +292,8 @@ func (d Diagnostics) PruneTranscripts(now time.Time, retention time.Duration) ([
 		if path == active || !hasExtension(path, "jsonl") {
 			continue
 		}
-		info, err := os.Stat(path)
-		if err == nil && now.Sub(info.ModTime()) > retention && os.Remove(path) == nil {
+		info, err := d.area().Stat(path)
+		if err == nil && now.Sub(info.ModTime()) > retention && d.area().Remove(path) == nil {
 			deleted = append(deleted, path)
 		}
 	}
@@ -308,13 +307,10 @@ func (d Diagnostics) writeIndex(records []map[string]any) error {
 	if len(records) == 0 {
 		return nil
 	}
-	if err := base.CheckInside(d.workspace, d.index); err != nil {
-		return err
-	}
-	if info, err := os.Stat(d.index); err != nil || info.Size() < indexMaxBytes {
+	if info, err := d.area().Stat(d.index); err != nil || info.Size() < indexMaxBytes {
 		return d.append(d.index, records...)
 	}
-	kept, err := readRecords(d.index)
+	kept, err := d.readRecords(d.index)
 	if err != nil {
 		return err
 	}
@@ -323,7 +319,7 @@ func (d Diagnostics) writeIndex(records []map[string]any) error {
 	for _, record := range kept[max(0, len(kept)-indexRetained):] {
 		b.WriteString(compact(record) + "\n")
 	}
-	return os.WriteFile(d.index, []byte(b.String()), 0o666)
+	return d.write(d.index, os.O_TRUNC, b.String())
 }
 
 func belongsInIndex(record map[string]any) bool {
@@ -331,11 +327,11 @@ func belongsInIndex(record map[string]any) bool {
 	return text(record, "kind") == "event" && (slices.Contains(indexEventTypes, kind) || strings.HasPrefix(kind, "system."))
 }
 
-func finalCounts(record map[string]any, transcript string) error {
+func (d Diagnostics) finalCounts(record map[string]any, transcript string) error {
 	if !slices.Contains(finishedBoundaries, text(record, "type")) {
 		return nil
 	}
-	existing, err := readRecords(transcript)
+	existing, err := d.readRecords(transcript)
 	if err != nil {
 		return err
 	}
@@ -439,35 +435,28 @@ func safeID(id string) string {
 }
 
 func (d Diagnostics) append(path string, records ...map[string]any) error {
-	if err := base.CheckInside(d.workspace, path); err != nil {
-		return err
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o777); err != nil {
-		return err
-	}
 	var b strings.Builder
 	for _, record := range records {
 		b.WriteString(compact(record) + "\n")
 	}
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o666)
+	return d.write(path, os.O_APPEND, b.String())
+}
+
+// write writes text to the file at path, opened with flag too.
+func (d Diagnostics) write(path string, flag int, text string) error {
+	file, err := d.area().OpenFile(path, os.O_CREATE|os.O_WRONLY|flag, 0o666)
 	if err != nil {
 		return err
 	}
-	_, err = file.WriteString(b.String())
-	if closed := file.Close(); err == nil {
-		err = closed
-	}
-	return err
+	_, err = file.WriteString(text)
+	return errors.Join(err, file.Close())
 }
 
 // readRecords is the records of a JSONL file, skipping lines that are not
 // JSON objects.
-func readRecords(path string) ([]map[string]any, error) {
-	data, err := os.ReadFile(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
+func (d Diagnostics) readRecords(path string) ([]map[string]any, error) {
+	data, present, err := d.area().ReadIfPresent(path)
+	if err != nil || !present {
 		return nil, err
 	}
 	var records []map[string]any

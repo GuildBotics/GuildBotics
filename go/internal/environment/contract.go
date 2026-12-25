@@ -126,7 +126,3 @@ func protectedDirectories(home, workspace string, registered []string) []string 
 	}
 	return denied
 }
-func exists(path string) bool {
-	_, err := os.Stat(path)
-	return err == nil
-}

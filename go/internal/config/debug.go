@@ -38,16 +38,6 @@ func (s DebugSettings) GuestLogLevel() string {
 	return "INFO"
 }
 
-// readInside is the device-local file at path, nil when there is none. Links
-// may lead only inside the .guildbotics of workspace.
-func readInside(workspace, path string) ([]byte, error) {
-	if err := base.CheckInside(workspace, path); err != nil {
-		return nil, err
-	}
-	data, _, err := base.ReadIfPresent(path)
-	return data, err
-}
-
 // ReadDebug reads LOG_LEVEL and AGNO_DEBUG from the workspace's
 // .guildbotics/local/debug.env (none when workspace is empty), each falling
 // back to inherited, the entry's environment, when the file sets no value or
@@ -56,7 +46,7 @@ func ReadDebug(workspace string, inherited func(key string) (string, bool)) Debu
 	var text string
 	if workspace != "" {
 		path := filepath.Join(workspace, ".guildbotics", "local", "debug.env")
-		data, err := readInside(workspace, path)
+		data, _, err := base.WorkspaceArea(workspace).ReadIfPresent(path)
 		if err != nil {
 			slog.Warn("The debug settings cannot be read; they are left out.", "path", path, "error", err)
 		} else if utf8.Valid(data) {

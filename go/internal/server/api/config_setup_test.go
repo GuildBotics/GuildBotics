@@ -329,7 +329,7 @@ func TestConfigInitValidatesLocationAndServicesAndCopiesTemplates(t *testing.T) 
 
 // The samples go only where there are no commands, those a link leads to
 // included.
-func TestSavingTheProjectKeepsCommandsReachedThroughLinks(t *testing.T) {
+func TestSavingTheProjectWritesNothingWhereCommandsAreLinks(t *testing.T) {
 	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("the links are Unix ones")
@@ -357,9 +357,14 @@ func TestSavingTheProjectKeepsCommandsReachedThroughLinks(t *testing.T) {
 		if err := os.Symlink(target, link); err != nil {
 			t.Fatal(err)
 		}
-		f.request(t, "PUT", "/config/project", map[string]any{"language": "en", "config_dir": f.config()}, 200)
-		if got := string(fileBytes(t, filepath.Join(commands, name))); got != "edited\n" {
-			t.Errorf("a linked %s: the command became %q", linked, got)
+		before := fixtureFiles(t, f.Workspace())
+		refused := f.result(t, "PUT", "/config/project", map[string]any{"language": "ja", "config_dir": f.config()}, 400)
+		wantConfigCode(t, refused, "unsafe_host_path")
+		if !strings.Contains(fmt.Sprint(refused["message"]), link) {
+			t.Errorf("a linked %s: %v", linked, refused)
+		}
+		if after := fixtureFiles(t, f.Workspace()); !maps.Equal(before, after) {
+			t.Errorf("a linked %s: %v became %v", linked, before, after)
 		}
 	}
 }
@@ -391,9 +396,12 @@ func TestARefusedIdentityDeletionKeepsTheMembersCredentials(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	f.request(t, "DELETE", "/identities/alice", nil, 500)
+	f.request(t, "DELETE", "/identities/alice", nil, 400)
 	if target, err := os.Readlink(filepath.Join(outside, "alice")); err != nil || target != stored {
 		t.Errorf("the outside link is %q, %v", target, err)
+	}
+	if err := errors.Join(os.Remove(members), os.Mkdir(members, 0o755), os.Rename(stored, filepath.Join(members, "alice"))); err != nil {
+		t.Fatal(err)
 	}
 	account := f.result(t, "GET", "/config/members/alice", nil, 200)["accounts"].(map[string]any)["slack"].(map[string]any)
 	if account["has_bot_token"] != true {

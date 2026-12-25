@@ -5,7 +5,7 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
-	"os"
+	"io/fs"
 	"path/filepath"
 	"strings"
 	"time"
@@ -34,17 +34,18 @@ func (t *turns) conversation(call string, args jsontext.Value) (any, *host.CallE
 	if !t.validConversation(key) {
 		return nil, t.recordError("host_conversation_scope")
 	}
-	dir := filepath.Join(t.workspace, ".guildbotics", "local", "agent-runtime", "conversations", t.command.PersonID, stringField(key, "adapter"))
+	area := base.WorkspaceArea(t.workspace)
+	dir := filepath.Join(conversationsDir(t.workspace, t.command.PersonID), stringField(key, "adapter"))
 	digest := digestConversation(key)
-	lock, err := base.HoldLock(filepath.Join(dir, digest+".lock"), base.SharedWriteTimeout)
+	lock, err := area.HoldLock(filepath.Join(dir, digest+".lock"), base.SharedWriteTimeout)
 	if err != nil {
-		return nil, t.recordError("host_conversation_unavailable")
+		return nil, t.storeError(err, "host_conversation_unavailable")
 	}
 	defer lock.Release()
 	path := filepath.Join(dir, digest+".json")
-	data, found, err := base.ReadIfPresent(path)
+	data, found, err := area.ReadIfPresent(path)
 	if err != nil {
-		return nil, t.recordError("host_conversation_unavailable")
+		return nil, t.storeError(err, "host_conversation_unavailable")
 	}
 	var previous map[string]any
 	if found {
@@ -92,8 +93,11 @@ func (t *turns) conversation(call string, args jsontext.Value) (any, *host.CallE
 	record["updated_at"] = base.FormatRFC3339(now)
 	record["version"] = conversationVersion
 	value, err := base.CompactJSON(record)
-	if err != nil || base.AtomicWriteMode(path, []byte(value), 0o600) != nil {
-		return nil, t.recordError("host_conversation_unavailable")
+	if err == nil {
+		err = area.WriteMode(path, []byte(value), 0o600)
+	}
+	if err != nil {
+		return nil, t.storeError(err, "host_conversation_unavailable")
 	}
 	delete(record, "version")
 	return record, nil
@@ -168,13 +172,18 @@ func (t *turns) saveOnRunner(ctx context.Context, args jsontext.Value) (any, *ho
 	return saved, nil
 }
 
+// conversationsDir holds the saved conversations of person, by adapter.
+func conversationsDir(workspace, person string) string {
+	return filepath.Join(workspace, ".guildbotics", "local", "agent-runtime", "conversations", person)
+}
+
 // ProviderSessionID is the provider session the conversation of person's
 // work (kind, identity) with adapter last saved in workspace; found is
 // false when it has none.
 func ProviderSessionID(workspace, person, adapter, kind, identity string) (id string, found bool, err error) {
 	key := map[string]any{"person_id": person, "adapter": adapter, "work_kind": kind, "work_identity": identity}
-	path := filepath.Join(workspace, ".guildbotics", "local", "agent-runtime", "conversations", person, adapter, digestConversation(key)+".json")
-	data, present, err := base.ReadIfPresent(path)
+	path := filepath.Join(conversationsDir(workspace, person), adapter, digestConversation(key)+".json")
+	data, present, err := base.WorkspaceArea(workspace).ReadIfPresent(path)
 	if err != nil || !present {
 		return "", false, err
 	}
@@ -212,9 +221,10 @@ func (s *Started) handoffConversation(destinations [][2]string) error {
 		return nil
 	}
 	c := s.command
-	root := filepath.Join(c.Workspace, ".guildbotics", "local", "agent-runtime", "conversations", c.PersonID)
-	adapters, err := os.ReadDir(root)
-	if errors.Is(err, os.ErrNotExist) {
+	area := base.WorkspaceArea(c.Workspace)
+	root := conversationsDir(c.Workspace, c.PersonID)
+	adapters, err := area.ReadDir(root)
+	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
 	if err != nil {
@@ -227,7 +237,7 @@ func (s *Started) handoffConversation(destinations [][2]string) error {
 		dir := filepath.Join(root, adapter.Name())
 		key := map[string]any{"person_id": c.PersonID, "adapter": adapter.Name(), "work_kind": c.WorkKind, "work_identity": c.WorkIdentity}
 		source := filepath.Join(dir, digestConversation(key)+".json")
-		data, found, err := base.ReadIfPresent(source)
+		data, found, err := area.ReadIfPresent(source)
 		if err != nil {
 			return err
 		}
@@ -248,11 +258,11 @@ func (s *Started) handoffConversation(destinations [][2]string) error {
 			if err != nil {
 				return err
 			}
-			if err = base.AtomicWriteMode(filepath.Join(dir, digestConversation(key)+".json"), raw, 0600); err != nil {
+			if err = area.WriteMode(filepath.Join(dir, digestConversation(key)+".json"), raw, 0600); err != nil {
 				return err
 			}
 		}
-		if err = os.Remove(source); err != nil {
+		if err = area.Remove(source); err != nil {
 			return err
 		}
 	}

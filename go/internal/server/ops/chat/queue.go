@@ -85,14 +85,14 @@ func (s Store) receive(service, person string, event integrations.ChatEvent, par
 		return errors.New("invalid chat event")
 	}
 	return s.Writes.Transaction(func(w *base.Writer) error {
-		cursor, err := readRecord(cursorPath)
+		cursor, err := s.readRecord(cursorPath)
 		if err != nil {
 			return err
 		}
 		if slices.Contains(processed(cursor), event.EventID) {
 			return nil
 		}
-		queue, err := readRecord(queuePath)
+		queue, err := s.readRecord(queuePath)
 		if err != nil {
 			return err
 		}
@@ -149,11 +149,11 @@ func (s Store) settle(service, person, channel string, ids []string, patch map[s
 		return err
 	}
 	return s.Writes.Transaction(func(w *base.Writer) error {
-		cursor, err := readRecord(cursorPath)
+		cursor, err := s.readRecord(cursorPath)
 		if err != nil {
 			return err
 		}
-		queue, err := readRecord(queuePath)
+		queue, err := s.readRecord(queuePath)
 		if err != nil {
 			return err
 		}

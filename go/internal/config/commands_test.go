@@ -89,7 +89,7 @@ func TestADeclarationReadsBooleansAsYAML11Does(t *testing.T) {
 	for text, readOnly := range map[string]bool{"on": true, "Yes": true, "OFF": false, "true": true} {
 		file := filepath.Join(dir, text+".md")
 		putFile(t, file, "---\nread_only: "+text+"\n---\n")
-		if got, err := CommandAccess(file); err != nil || got.ReadOnly != readOnly {
+		if got, err := (CommandRoots{Config: dir}).Access(file); err != nil || got.ReadOnly != readOnly {
 			t.Errorf("%s: %+v %v", text, got, err)
 		}
 	}
@@ -99,7 +99,7 @@ func TestADeclarationReadsBooleansAsYAML11Does(t *testing.T) {
 	} {
 		file := filepath.Join(dir, name)
 		putFile(t, file, source)
-		if _, err := CommandAccess(file); !errors.As(err, new(*CommandProblem)) {
+		if _, err := (CommandRoots{Config: dir}).Access(file); !errors.As(err, new(*CommandProblem)) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}

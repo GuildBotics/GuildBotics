@@ -26,6 +26,8 @@ const (
 	PathInvalid PathProblemKind = iota + 1
 	// PathLink has a component that is a link.
 	PathLink
+	// PathManagedLink is a link below an Area, whose files are never links.
+	PathManagedLink
 	// PathMissing does not exist, where it has to.
 	PathMissing
 	// PathUnavailable has a component that cannot be inspected, or is not a
@@ -40,17 +42,23 @@ type PathProblem struct {
 	Err  error // what made it unavailable
 }
 
-func (p *PathProblem) Error() string {
+// Text is what is wrong with the path, and for a managed file what to do
+// about it, in language.
+func (p *PathProblem) Text(language string) string {
 	switch p.Kind {
 	case PathInvalid:
 		return p.Path + " is not a valid path"
 	case PathLink:
 		return p.Path + " passes through a link"
+	case PathManagedLink:
+		return T(language, "safe_paths.managed_link", "path", p.Path)
 	case PathMissing:
 		return p.Path + " does not exist"
 	}
 	return p.Path + " cannot be inspected: " + p.Err.Error()
 }
+
+func (p *PathProblem) Error() string { return p.Text("") }
 
 func (p *PathProblem) Unwrap() error { return p.Err }
 
@@ -214,7 +222,7 @@ func OpenHostDirectory(path string, create bool) (*Dir, error) {
 		return nil, unavailable(path, err)
 	}
 	for _, name := range components(path) {
-		next, err := dir.enter(name, create)
+		next, err := dir.enter(name, create, 0o777)
 		if err != nil {
 			problem := dir.problem(name, err)
 			_ = dir.Close()
@@ -228,9 +236,9 @@ func OpenHostDirectory(path string, create bool) (*Dir, error) {
 
 // enter is OpenDir, with create making the directory first where it is
 // missing.
-func (d *Dir) enter(name string, create bool) (*Dir, error) {
+func (d *Dir) enter(name string, create bool, perm fs.FileMode) (*Dir, error) {
 	if create {
-		if err := d.Mkdir(name, 0o777); err != nil && !errors.Is(err, fs.ErrExist) {
+		if err := d.Mkdir(name, perm); err != nil && !errors.Is(err, fs.ErrExist) {
 			return nil, err
 		}
 	}

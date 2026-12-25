@@ -49,7 +49,7 @@ func fixturePath(t *testing.T, path string, roots [][2]string) string {
 // goldenAccess is what the command declares as the fixture spells it; nil
 // when refused.
 func goldenAccess(path string) any {
-	access, err := CommandAccess(path)
+	access, err := CommandRoots{Config: filepath.Dir(path)}.Access(path)
 	if err != nil {
 		return nil
 	}
@@ -62,7 +62,7 @@ func goldenAccess(path string) any {
 }
 
 func goldenMetadata(path string) any {
-	declared, err := CommandMetadata(path)
+	declared, err := CommandRoots{Config: filepath.Dir(path)}.Metadata(path)
 	if err != nil {
 		return nil
 	}

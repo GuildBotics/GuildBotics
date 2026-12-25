@@ -3,7 +3,6 @@ package observability
 import (
 	"errors"
 	"io/fs"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -52,7 +51,7 @@ func validEvaluation(id string) bool {
 }
 
 func (d Diagnostics) decision(id string) (any, error) {
-	data, err := os.ReadFile(filepath.Join(filepath.Dir(d.index), "required-io", id+".json"))
+	data, err := d.area().Read(filepath.Join(filepath.Dir(d.index), "required-io", id+".json"))
 	if err != nil {
 		return nil, err
 	}
@@ -62,7 +61,7 @@ func (d Diagnostics) decision(id string) (any, error) {
 // Decisions projects metadata only. The input and resolved configuration
 // snapshots have an extra suffix on the evaluation ID.
 func (d Diagnostics) Decisions(f DecisionFilter) (any, error) {
-	entries, err := os.ReadDir(filepath.Join(filepath.Dir(d.index), "required-io"))
+	entries, err := d.area().ReadDir(filepath.Join(filepath.Dir(d.index), "required-io"))
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, err
 	}

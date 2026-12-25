@@ -3,13 +3,14 @@ package scheduler
 import (
 	"context"
 	"os"
-	"path/filepath"
 	"time"
+
+	"guildbotics/go/internal/base"
 )
 
 func followAwake(ctx context.Context, workspace string, enabled bool, hold func() func()) {
-	path := filepath.Join(workspace, ".guildbotics", "local", "service.yml")
-	prior, _ := os.Stat(path)
+	area, path := base.WorkspaceArea(workspace), SettingsPath(workspace)
+	prior, _ := area.Stat(path)
 	var release func()
 	defer func() {
 		if release != nil {
@@ -30,7 +31,7 @@ func followAwake(ctx context.Context, workspace string, enabled bool, hold func(
 		case <-ctx.Done():
 			return
 		case <-tick.C:
-			info, _ := os.Stat(path)
+			info, _ := area.Stat(path)
 			if info == nil && prior == nil || info != nil && prior != nil && os.SameFile(info, prior) && info.ModTime().Equal(prior.ModTime()) && info.Size() == prior.Size() {
 				continue
 			}

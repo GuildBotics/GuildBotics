@@ -2,7 +2,6 @@ package api
 
 import (
 	"net/http"
-	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -14,9 +13,9 @@ import (
 
 const transcriptFile = "transcripts.yml"
 
-func transcriptSizes(dir string) (int64, int64) {
+func transcriptSizes(area base.Area, dir string) (int64, int64) {
 	var size, count int64
-	entries, _ := os.ReadDir(dir)
+	entries, _ := area.ReadDir(dir)
 	for _, entry := range entries {
 		if !strings.HasSuffix(entry.Name(), ".jsonl") {
 			continue
@@ -98,9 +97,6 @@ func (a *API) transcriptSettings(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	snapshot, err := service.Repository.ReadConfig(transcriptFile)
-	if err == nil && snapshot == nil {
-		err = config.CheckAbsent(filepath.Join(configDir(root), transcriptFile))
-	}
 	if err != nil {
 		a.setupError(w, r, err)
 		return
@@ -115,12 +111,13 @@ func (a *API) transcriptSettings(w http.ResponseWriter, r *http.Request) {
 	if d, ok := stored["detail"].(string); ok && strings.EqualFold(strings.TrimSpace(d), "full") {
 		detail = "full"
 	}
+	area := base.WorkspaceArea(root)
 	run := filepath.Join(root, ".guildbotics", "local", "run")
 	sessions := filepath.Join(run, "sessions")
-	total, _ := transcriptSizes(sessions)
-	memory, journals := transcriptSizes(filepath.Join(root, ".guildbotics", "state", "documents", "memory_events"))
+	total, _ := transcriptSizes(area, sessions)
+	memory, journals := transcriptSizes(area, filepath.Join(root, ".guildbotics", "state", "documents", "memory_events"))
 	var index int64
-	if info, err := os.Stat(filepath.Join(run, "diagnostics.jsonl")); err == nil {
+	if info, err := area.Stat(filepath.Join(run, "diagnostics.jsonl")); err == nil {
 		index = info.Size()
 	}
 	reply(w, 200, map[string]any{"detail": detail, "retention_days": transcriptRetention(stored["retention_days"]), "sessions_dir": sessions,

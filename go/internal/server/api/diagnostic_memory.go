@@ -3,7 +3,6 @@ package api
 import (
 	"io"
 	"net/http"
-	"os"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -40,6 +39,7 @@ func (a *API) diagnosticMemory(w http.ResponseWriter, r *http.Request) {
 	}
 	events := []any{}
 	if root := a.Selected().Workspace; root != "" {
+		area := base.WorkspaceArea(root)
 		documents := filepath.Join(root, ".guildbotics", "state", "documents")
 		since, until := memoryEventStamp(query.Get("since")), memoryEventStamp(query.Get("until"))
 		type entry struct {
@@ -47,12 +47,12 @@ func (a *API) diagnosticMemory(w http.ResponseWriter, r *http.Request) {
 			value map[string]any
 		}
 		matches := []entry{}
-		paths, _ := os.ReadDir(filepath.Join(documents, "memory_events"))
+		paths, _ := area.ReadDir(filepath.Join(documents, "memory_events"))
 		for _, path := range paths {
 			if filepath.Ext(path.Name()) != ".jsonl" || !path.Type().IsRegular() {
 				continue
 			}
-			data, err := os.ReadFile(filepath.Join(documents, "memory_events", path.Name()))
+			data, err := area.Read(filepath.Join(documents, "memory_events", path.Name()))
 			if err != nil || !utf8.Valid(data) {
 				continue
 			}

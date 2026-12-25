@@ -19,7 +19,7 @@ import (
 // localListener is the local listener of a member under root.
 func localListener(t *testing.T, root string, activity func()) integrations.EventListener {
 	t.Helper()
-	listener, err := integrations.NewFactory(integrations.Config{LocalRoot: root, PersonID: "alice",
+	listener, err := integrations.NewFactory(integrations.Config{Workspace: root, PersonID: "alice",
 		ChatProvider: "local"}, nil).EventListener(activity)
 	if err != nil {
 		t.Fatal(err)
@@ -29,7 +29,7 @@ func localListener(t *testing.T, root string, activity func()) integrations.Even
 
 func writeChannel(t *testing.T, root, channel string, lines ...string) string {
 	t.Helper()
-	path := filepath.Join(root, "chat", channel+".jsonl")
+	path := filepath.Join(root, ".guildbotics", "local", "services", "chat", channel+".jsonl")
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -72,7 +72,7 @@ func TestUnreadableChannelsBadCursorsAndPartialLines(t *testing.T) {
 		if _, err := chat.ListThreadEvents(t.Context(), "missing", "root", "", 30); !errors.Is(err, base.ErrServiceNotFound) {
 			t.Errorf("missing thread: %v", err)
 		}
-		if err := os.MkdirAll(filepath.Join(root, "chat", "unreadable.jsonl"), 0o755); err != nil {
+		if err := os.MkdirAll(filepath.Join(root, ".guildbotics", "local", "services", "chat", "unreadable.jsonl"), 0o755); err != nil {
 			t.Fatal(err)
 		}
 		_, threadErr := chat.ListThreadEvents(t.Context(), "unreadable", "root", "", 30)

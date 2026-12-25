@@ -31,7 +31,7 @@ func (e *SharedWriteBusyError) Code() string { return "config_busy" }
 var sharedWriteLock = filepath.Join("local", "run", "shared-write.lock")
 
 func holdSharedWrite(root string, timeout time.Duration) (*FileLock, error) {
-	lock, err := HoldLockIn(filepath.Join(root, ".guildbotics"), sharedWriteLock, timeout)
+	lock, err := WorkspaceArea(root).HoldLock(filepath.Join(root, ".guildbotics", sharedWriteLock), timeout)
 	if held, ok := errors.AsType[*LockTimeoutError](err); ok {
 		return nil, &SharedWriteBusyError{held.Path}
 	}
@@ -95,47 +95,6 @@ func resolveLinks(path string, links int) (string, error) {
 	return resolved, nil
 }
 
-// LookupDirectories are the directories a name is looked up in to reach
-// path, links resolved: where path's own links are, and those of each link
-// on the way. Reaching path depends on the entries there.
-func LookupDirectories(path string) ([]string, error) {
-	var directories []string
-	resolved, names, links := rootOf(path), components(path), 0
-	for len(names) > 0 {
-		name := names[0]
-		names = names[1:]
-		if name == "." {
-			continue
-		}
-		directories = append(directories, resolved)
-		if name == ".." {
-			resolved = parentOf(resolved)
-			continue
-		}
-		next := joinName(resolved, name)
-		info, err := os.Lstat(next)
-		if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return nil, err
-		}
-		if err != nil || info.Mode()&fs.ModeSymlink == 0 {
-			resolved = next
-			continue
-		}
-		if links++; links > 40 {
-			return nil, &fs.PathError{Op: "resolve", Path: path, Err: errTooManyLinks}
-		}
-		target, err := os.Readlink(next)
-		if err != nil {
-			return nil, err
-		}
-		if filepath.IsAbs(target) {
-			resolved = rootOf(target)
-		}
-		names = append(components(target), names...)
-	}
-	return directories, nil
-}
-
 // joinName appends name to dir as it is, unlike filepath.Join, which
 // would resolve a "..".
 func joinName(dir, name string) string {
@@ -164,33 +123,18 @@ func within(path, base string) bool {
 	return path == base || strings.HasPrefix(path, prefix)
 }
 
-// SharedRelativePath is path's name under root's .guildbotics when it is a
-// shared file there (under config or state); false for a device-local file,
-// a file elsewhere, and an empty root (no workspace selected).
-func SharedRelativePath(path, root string) (string, bool, error) {
-	if root == "" {
-		return "", false, nil
-	}
-	base, err := ResolvedPath(filepath.Join(root, ".guildbotics"))
-	if err != nil {
-		return "", false, err
-	}
-	resolved, err := ResolvedPath(path)
-	if err != nil || !within(resolved, base) {
-		return "", false, err
-	}
-	relative := strings.TrimLeftFunc(resolved[len(base):], isSeparator)
-	if !within(relative, "config") && !within(relative, "state") {
-		return "", false, nil
-	}
-	return relative, true, nil
+// sharedNames is whether names under a .guildbotics are of a shared file, one
+// under config or state, and not a device-local one.
+func sharedNames(names []string) bool {
+	return len(names) > 0 && (names[0] == "config" || names[0] == "state")
 }
 
 // IdentityLock holds the identity root's lock; only it acquires a
 // workspace's.
 type IdentityLock struct {
-	root string
-	lock *FileLock
+	root  string
+	roots []string // root, and as it was named
+	lock  *FileLock
 }
 
 // AcquireIdentityLock waits up to timeout for the identity root's lock.
@@ -203,14 +147,14 @@ func AcquireIdentityLock(root string, timeout time.Duration) (*IdentityLock, err
 	if err != nil {
 		return nil, err
 	}
-	return &IdentityLock{root: resolved, lock: lock}, nil
+	return &IdentityLock{root: resolved, roots: []string{resolved, root}, lock: lock}, nil
 }
 
 // Release drops the identity root's lock, after any workspace's.
 func (l *IdentityLock) Release() { l.lock.Release() }
 
 // Writer writes under the identity root's lock only.
-func (l *IdentityLock) Writer() *Writer { return &Writer{roots: []string{l.root}} }
+func (l *IdentityLock) Writer() *Writer { return &Writer{roots: l.roots} }
 
 // Workspace waits up to timeout for the workspace root's lock too. A
 // workspace whose root is the identity's reuses the held lock.
@@ -219,7 +163,7 @@ func (l *IdentityLock) Workspace(root string, timeout time.Duration) (*Workspace
 	if err != nil {
 		return nil, err
 	}
-	workspace := &WorkspaceLock{identity: l, root: resolved}
+	workspace := &WorkspaceLock{roots: append([]string{resolved, root}, l.roots...)}
 	if resolved != l.root {
 		if workspace.lock, err = holdSharedWrite(resolved, timeout); err != nil {
 			return nil, err
@@ -230,9 +174,8 @@ func (l *IdentityLock) Workspace(root string, timeout time.Duration) (*Workspace
 
 // WorkspaceLock holds a workspace root's lock beside its identity's.
 type WorkspaceLock struct {
-	identity *IdentityLock
-	root     string
-	lock     *FileLock
+	roots []string // the workspace's and the identity's, as resolved and as named
+	lock  *FileLock
 }
 
 // Release drops the workspace root's lock; the identity's stays held.
@@ -244,80 +187,75 @@ func (l *WorkspaceLock) Release() {
 
 // Writer writes under both locks.
 func (l *WorkspaceLock) Writer() *Writer {
-	return &Writer{roots: []string{l.identity.root, l.root}}
+	return &Writer{roots: l.roots}
 }
 
 // Writer is a write capability, lent for the time a lock is held. Helpers
-// within a larger operation reuse it.
+// within a larger operation reuse it. It changes files only through their
+// Area.
 type Writer struct {
 	roots    []string
-	unlocked *SharedWrites // set for a writer of non-shared files
+	unlocked bool // set for a writer of non-shared files
 }
 
 // Check refuses a path the writer may not replace or remove: a shared one
-// when it holds no lock, and one outside the roots it holds otherwise. Both
-// change the name itself, so its directory has to pass as well as where its
-// link leads.
+// when it holds no lock, one outside the roots it holds, and one a link is on
+// the way to or at.
 func (w *Writer) Check(path string) error {
-	if err := w.checkTarget(path); err != nil {
-		return err
-	}
-	return w.checkTarget(filepath.Dir(path))
-}
-
-// CheckInside is Writer.Check of a workspace's device-local file, which takes
-// no lock: path may be changed only inside the .guildbotics of root.
-func CheckInside(root, path string) error {
-	return (&Writer{roots: []string{root}}).Check(path)
-}
-
-// checkTarget is Check of only where path leads, its last link followed. A
-// path has to be spelled plainly: ".." after a link names one directory to
-// the OS and another to filepath.Dir.
-func (w *Writer) checkTarget(path string) error {
-	if path != filepath.Clean(path) {
-		return &PathProblem{Kind: PathInvalid, Path: path}
-	}
-	if w.unlocked != nil {
-		for _, root := range []string{w.unlocked.Identity, w.unlocked.Workspace} {
-			if _, shared, err := SharedRelativePath(path, root); err != nil {
-				return err
-			} else if shared {
-				return errors.New("a shared path requires a held lock")
-			}
-		}
-		return nil
-	}
-	resolved, err := ResolvedPath(path)
+	area, err := w.area(path)
 	if err != nil {
 		return err
 	}
-	for _, root := range w.roots {
-		base, err := ResolvedPath(filepath.Join(root, ".guildbotics"))
-		if err != nil {
-			return err
-		}
-		if within(resolved, base) {
-			return nil
+	if _, err = area.Stat(path); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	return err
+}
+
+// area is the area of path, which has to be the writer's and spelled plainly.
+func (w *Writer) area(path string) (Area, error) {
+	if path != filepath.Clean(path) {
+		return "", &PathProblem{Kind: PathInvalid, Path: path}
+	}
+	area, names, found, err := areaOf(path, areasOf(w.roots...)...)
+	switch {
+	case err != nil:
+		return "", err
+	case !found:
+		return "", errors.New("write lies outside the held roots")
+	case w.unlocked && sharedNames(names):
+		return "", errors.New("a shared path requires a held lock")
+	}
+	return area, nil
+}
+
+// areasOf are the areas of roots, leaving out an empty one.
+func areasOf(roots ...string) []Area {
+	var areas []Area
+	for _, root := range roots {
+		if root != "" {
+			areas = append(areas, WorkspaceArea(root))
 		}
 	}
-	return errors.New("write lies outside the held roots")
+	return areas
 }
 
 // WriteBytes replaces path with data.
 func (w *Writer) WriteBytes(path string, data []byte) error {
-	if err := w.Check(path); err != nil {
+	area, err := w.area(path)
+	if err != nil {
 		return err
 	}
-	return AtomicWrite(path, data)
+	return area.Write(path, data)
 }
 
 // WriteMode is WriteBytes, the file having the Unix mode.
 func (w *Writer) WriteMode(path string, data []byte, mode fs.FileMode) error {
-	if err := w.Check(path); err != nil {
+	area, err := w.area(path)
+	if err != nil {
 		return err
 	}
-	return AtomicWriteMode(path, data, mode)
+	return area.WriteMode(path, data, mode)
 }
 
 // WriteText replaces path with text.
@@ -334,39 +272,44 @@ func (w *Writer) WriteJSON(path string, value any) error {
 	return w.WriteText(path, text)
 }
 
-// Delete removes the file at path, if there is one.
+// Delete removes the file or empty directory at path, if there is one.
 func (w *Writer) Delete(path string) error {
-	if err := w.Check(path); err != nil {
+	area, err := w.area(path)
+	if err != nil {
 		return err
 	}
-	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err := area.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
 	return nil
 }
 
 // RemoveTree removes a dedicated directory without following the links in
-// it. The directory has to exist.
+// it. The directory has to exist, and not be a link.
 func (w *Writer) RemoveTree(path string) error {
-	if err := w.Check(path); err != nil {
+	area, err := w.area(path)
+	if err != nil {
 		return err
 	}
-	if _, err := os.Lstat(path); err != nil {
-		return err
-	}
-	return os.RemoveAll(path)
+	return area.RemoveAll(path)
 }
 
-// AppendText appends text to path, creating it and its directories. It
-// writes where a link at path leads.
+// Rename moves what is at from to to, both the writer's.
+func (w *Writer) Rename(from, to string) error {
+	area, err := w.area(to)
+	if err != nil {
+		return err
+	}
+	return area.Rename(from, to)
+}
+
+// AppendText appends text to path, creating it and its directories.
 func (w *Writer) AppendText(path, text string) error {
-	if err := w.checkTarget(path); err != nil {
+	area, err := w.area(path)
+	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o777); err != nil {
-		return err
-	}
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o666)
+	file, err := area.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o666)
 	if err != nil {
 		return err
 	}
@@ -378,10 +321,11 @@ func (w *Writer) AppendText(path, text string) error {
 // there is no file): nil removes the file, and the same text leaves it as
 // it is. It answers what apply did.
 func (w *Writer) UpdateText(path string, apply func(current *string) (*string, error)) (*string, error) {
-	if err := w.Check(path); err != nil {
+	area, err := w.area(path)
+	if err != nil {
 		return nil, err
 	}
-	data, present, err := ReadIfPresent(path)
+	data, present, err := area.ReadIfPresent(path)
 	if err != nil {
 		return nil, err
 	}
@@ -469,24 +413,22 @@ func (s *SharedWrites) Transaction(apply func(*Writer) error) error {
 	return apply(workspace.Writer())
 }
 
-// At runs apply under the locks path needs. A device-local or unselected
-// path takes none, but apply still gets a Writer, so its read and write
-// cannot straddle a lock.
+// At runs apply under the locks path needs. A device-local path takes none,
+// but apply still gets a Writer, so its read and write cannot straddle a lock.
 func (s *SharedWrites) At(path string, apply func(*Writer) error) error {
-	if _, shared, err := SharedRelativePath(path, s.Identity); err != nil {
+	area, names, found, err := areaOf(path, areasOf(s.Identity, s.Workspace)...)
+	switch {
+	case err != nil:
 		return err
-	} else if shared {
-		identity, err := AcquireIdentityLock(s.Identity, s.Timeout)
-		if err != nil {
-			return err
-		}
-		defer identity.Release()
-		return apply(identity.Writer())
-	}
-	if _, shared, err := SharedRelativePath(path, s.Workspace); err != nil {
-		return err
-	} else if shared {
+	case !found || !sharedNames(names):
+		return apply(&Writer{roots: []string{s.Identity, s.Workspace}, unlocked: true})
+	case area != WorkspaceArea(s.Identity):
 		return s.Transaction(apply)
 	}
-	return apply(&Writer{unlocked: s})
+	identity, err := AcquireIdentityLock(s.Identity, s.Timeout)
+	if err != nil {
+		return err
+	}
+	defer identity.Release()
+	return apply(identity.Writer())
 }

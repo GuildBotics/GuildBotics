@@ -32,7 +32,7 @@ ja:
   config_busy: "ほかの保存がこのワークスペースへ書き込み中のため、保存されませんでした。少し待ってから、もう一度実行してください。"
   config_changed: "この画面はより新しい変更より前に読み込まれていたため、保存されませんでした。画面を読み込み直してから、もう一度変更してください。"
   project_not_found: "プロジェクト設定が見つかりませんでした。"
-  intelligences_shared: "メンバー「%{person_id}」の AI 設定は、リンクなどで %{path} と同じ場所を共有しています。共有を解除してから、もう一度保存してください。設定は変更していません。"
+  intelligences_shared: "メンバー「%{person_id}」の AI 設定は、共有マウントなどで %{path} と同じ場所を共有しています。共有を解除してから、もう一度保存してください。設定は変更していません。"
   person_id_mismatch: "person_id はパスパラメータと一致している必要があります。"
   avatar_not_found: "アバターファイルが見つかりませんでした。"
   avatar_save_failed: "アバターを保存できませんでした。"
@@ -69,7 +69,6 @@ ja:
   command_run_cancel_forbidden: "この実行を取り消せるのは、実行を開始した CLI の認可または Hub のオーナーです。"
   command_file_not_found:
     unknown: "コマンドファイルが見つかりません: '%{file_id}'。"
-    escapes: "コマンドのパスが共有ルートの外を指しています: '%{relative}'。"
   command_file_changed:
     reloaded: "コマンドファイルが読み込み後に変更されています。"
     retargeted: "提案された更新は、選択中のコマンドを指していません。"

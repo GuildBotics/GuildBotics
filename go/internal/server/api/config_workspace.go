@@ -81,8 +81,7 @@ func (a *API) status(root, lang string) map[string]any {
 	}
 	dir := configDir(root)
 	file := filepath.Join(dir, setup.ProjectFile)
-	_, err := os.Stat(file)
-	result["workspace"], result["storage_dir"], result["config_dir"], result["project_file"], result["project_file_exists"] = root, root, dir, file, err == nil
+	result["workspace"], result["storage_dir"], result["config_dir"], result["project_file"], result["project_file_exists"] = root, root, dir, file, config.HasProject(dir)
 	result["workspace_state_dir"] = filepath.Join(root, ".guildbotics", "state")
 	result["workspace_local_dir"] = filepath.Join(root, ".guildbotics", "local")
 	if app := a.memberApp(); app != nil {
@@ -335,8 +334,8 @@ func (a *API) showCodeHostMember(root, id string) {
 		return
 	}
 	var data []byte
-	if path := setup.AvatarPath(a.identityRoot, id); err == nil && path != "" {
-		data, _, err = base.ReadHostFileIfPresent(path)
+	if err == nil {
+		data, _, err = setup.ReadAvatar(a.identityRoot, id)
 	}
 	if err == nil {
 		err = app.ShowIdentity(account, person.Name, data)
@@ -380,8 +379,7 @@ func (a *API) team(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	dir := configDir(root)
-	projectPath := filepath.Join(dir, setup.ProjectFile)
-	if _, err := os.Stat(projectPath); errors.Is(err, os.ErrNotExist) {
+	if !config.HasProject(dir) {
 		empty["members"] = rows
 		reply(w, 200, empty)
 		return
@@ -410,7 +408,7 @@ func (a *API) team(w http.ResponseWriter, r *http.Request) {
 			}
 			name, _ := form["name"].(string)
 			empty["project"] = map[string]any{"name": name, "language_code": lang, "language_name": label}
-			empty["members"], empty["problem"] = rows, err.Error()
+			empty["members"], empty["problem"] = rows, environment.Spoken(err, language(r))
 			reply(w, 200, empty)
 			return
 		}

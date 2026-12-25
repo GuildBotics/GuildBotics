@@ -25,7 +25,7 @@ func TestASharedListenerFansOutLiveInputAndKeepsStatusNoticesOut(t *testing.T) {
 	listening := map[string]Reception{}
 	var received sync.WaitGroup
 	for _, person := range []string{"aiko", "yuki"} {
-		factory := integrations.NewFactory(integrations.Config{ChatProvider: "local", PersonID: person, LocalRoot: r.local}, nil)
+		factory := integrations.NewFactory(integrations.Config{ChatProvider: "local", PersonID: person, Workspace: r.store.Writes.Workspace}, nil)
 		received.Go(func() {
 			err := connections.Receive(ctx, r.store, "local", person, metadata, factory, time.Now,
 				func(string, string) error { return nil },

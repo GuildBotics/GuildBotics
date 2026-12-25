@@ -37,11 +37,11 @@ func (s Store) thread(service, person, channel, thread string) (map[string]any, 
 	if err != nil {
 		return nil, nil, err
 	}
-	state, err := readRecord(path)
+	state, err := s.readRecord(path)
 	if err != nil {
 		return nil, nil, err
 	}
-	messages, err := readRecord(cache)
+	messages, err := s.readRecord(cache)
 	if err != nil {
 		return nil, nil, err
 	}

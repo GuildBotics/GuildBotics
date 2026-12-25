@@ -80,8 +80,8 @@ func checkCommon(schema uint64, id string) error {
 // readIdentity reads the record at path into r, false before it is
 // created; a record in another shape is refused rather than read as this
 // one.
-func readIdentity[R interface{ check() error }](path string, r R) (bool, error) {
-	text, found, err := base.ReadIfPresent(path)
+func readIdentity[R interface{ check() error }](read func(string) ([]byte, bool, error), path string, r R) (bool, error) {
+	text, found, err := read(path)
 	if err != nil || !found {
 		return false, err
 	}
@@ -103,7 +103,7 @@ func WorkspaceIdentityPath(workspace string) string {
 // read without changing the workspace.
 func ReadWorkspaceIdentity(workspace string) (WorkspaceIdentity, bool, error) {
 	identity := WorkspaceIdentity{SchemaVersion: base.SharedRecordSchemaVersion}
-	found, err := readIdentity(WorkspaceIdentityPath(workspace), &identity)
+	found, err := readIdentity(base.WorkspaceArea(workspace).ReadIfPresent, WorkspaceIdentityPath(workspace), &identity)
 	return identity, found, err
 }
 
@@ -114,7 +114,7 @@ func EnsureWorkspaceIdentity(identityRoot, workspace string, now time.Time) (Wor
 	path := WorkspaceIdentityPath(workspace)
 	identity := WorkspaceIdentity{SchemaVersion: base.SharedRecordSchemaVersion}
 	err := base.NewSharedWrites(identityRoot, workspace).At(path, func(w *base.Writer) error {
-		found, err := readIdentity(path, &identity)
+		found, err := readIdentity(base.WorkspaceArea(workspace).ReadIfPresent, path, &identity)
 		if err != nil || found {
 			return err
 		}
@@ -132,7 +132,7 @@ func EnsureWorkspaceIdentity(identityRoot, workspace string, now time.Time) (Wor
 func EnsureDeviceIdentity(data, name string, now time.Time) (DeviceIdentity, error) {
 	path := filepath.Join(data, "device.json")
 	identity := DeviceIdentity{SchemaVersion: base.SharedRecordSchemaVersion}
-	if found, err := readIdentity(path, &identity); err != nil || found {
+	if found, err := readIdentity(base.ReadIfPresent, path, &identity); err != nil || found {
 		return identity, err
 	}
 	lock, err := base.HoldLock(filepath.Join(data, "run", "device-identity.lock"), deviceLockTimeout)
@@ -140,7 +140,7 @@ func EnsureDeviceIdentity(data, name string, now time.Time) (DeviceIdentity, err
 		return identity, err
 	}
 	defer lock.Release()
-	if found, err := readIdentity(path, &identity); err != nil || found {
+	if found, err := readIdentity(base.ReadIfPresent, path, &identity); err != nil || found {
 		return identity, err
 	}
 	identity.DeviceID, identity.DisplayName, identity.OS = newUUID7(now), name, currentOS()

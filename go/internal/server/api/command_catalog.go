@@ -4,7 +4,6 @@ import (
 	"errors"
 	"io/fs"
 	"net/http"
-	"os"
 	"path/filepath"
 	"slices"
 
@@ -47,7 +46,7 @@ func (a *API) loadCommandWorkspace(w http.ResponseWriter, r *http.Request, dir s
 	}
 	configDir := filepath.Join(dir, ".guildbotics", "config")
 	project := filepath.Join(configDir, "team", "project.yml")
-	if info, err := os.Stat(project); err != nil || !info.Mode().IsRegular() {
+	if !config.HasProject(configDir) {
 		fail(w, r, http.StatusBadRequest, "config_not_found", map[string]any{"path": project})
 		return commandWorkspace{}, false
 	}
@@ -175,8 +174,12 @@ func (a *API) executionStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PathValue("id")
-	path, ok := c.roots.SelectedFile(id, c.team.Language)
-	if !ok {
+	path, err := c.roots.SelectedFile(id, c.team.Language)
+	if err != nil {
+		a.screenAnswer(w, r, nil, err)
+		return
+	}
+	if path == "" {
 		commandFileNotFound(w, r, id)
 		return
 	}
@@ -215,8 +218,12 @@ func (a *API) commandFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PathValue("id")
-	path, ok := c.roots.SelectedFile(id, c.team.Language)
-	if !ok {
+	path, err := c.roots.SelectedFile(id, c.team.Language)
+	if err != nil {
+		a.screenAnswer(w, r, nil, err)
+		return
+	}
+	if path == "" {
 		commandFileNotFound(w, r, id)
 		return
 	}
@@ -230,6 +237,8 @@ func (a *API) screenAnswer(w http.ResponseWriter, r *http.Request, value map[str
 	switch {
 	case err == nil:
 		reply(w, http.StatusOK, value)
+	case base.IsManagedLink(err):
+		refuse(w, r, commands.PathRefusal(http.StatusBadRequest, "unsafe_host_path", err))
 	case errors.Is(err, fs.ErrNotExist):
 		a.log.Error("cannot read screen data", "error", err)
 		path := ""

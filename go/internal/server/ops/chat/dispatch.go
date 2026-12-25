@@ -100,7 +100,7 @@ func (d Dispatcher) Next(ctx context.Context, now time.Time) (*Batch, error) {
 	if err != nil {
 		return nil, err
 	}
-	files, err := entries(filepath.Join(root, "pending_events"))
+	files, err := d.Store.entries(filepath.Join(root, "pending_events"))
 	if err != nil {
 		return nil, err
 	}

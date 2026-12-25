@@ -1,20 +1,16 @@
 package setup
 
 import (
-	"errors"
 	"fmt"
-	"io/fs"
 	"maps"
-	"os"
-	"path/filepath"
 	"strings"
-	"unicode/utf8"
 
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/config"
 )
 
 const ProjectFile = "team/project.yml"
+const commandsDir = "commands"
 
 var projectFiles = []string{ProjectFile, "intelligences/model_mapping.yml", "intelligences/cli_agent_mapping.yml"}
 
@@ -85,7 +81,11 @@ func (s Setup) ReadProject() (map[string]any, error) {
 		return nil, &SecretsUnavailable{err}
 	}
 	present := map[string]bool{}
-	for provider, key := range s.providerKeys(view) {
+	names, err := s.providerKeys(view)
+	if err != nil {
+		return nil, err
+	}
+	for provider, key := range names {
 		present[provider] = keys[key] != ""
 	}
 	lang := textAt(project, "language", "")
@@ -218,28 +218,13 @@ func trimmedValue(value any) any {
 	}
 }
 
-func (s Setup) providerKeys(view config.View) map[string]string {
-	keys := map[string]string{}
-	models, err := view.Path("intelligences/models")
+// providerKeys are ProviderEnvKeys of the workspace.
+func (s Setup) providerKeys(view config.View) (map[string]string, error) {
+	dir, err := view.Path(".")
 	if err != nil {
-		models = ""
+		return nil, err
 	}
-	for _, root := range []string{filepath.Join(s.Templates, "intelligences", "models"), models} {
-		dirs, _ := os.ReadDir(root)
-		for _, entry := range dirs {
-			name := entry.Name()
-			data, err := readTemplate(root, name+"/default.yml")
-			if err != nil || len(data) == 0 {
-				continue
-			}
-			if key := pythonTextAt(data, "api_key_env", ""); key != "" {
-				keys[name] = key
-			} else {
-				delete(keys, name)
-			}
-		}
-	}
-	return keys
+	return ProviderEnvKeys(s.Templates, dir)
 }
 
 func (s Setup) SaveProject(form ProjectForm, expected config.Revisions, initialize bool) (config.Revisions, error) {
@@ -249,6 +234,11 @@ func (s Setup) SaveProject(form ProjectForm, expected config.Revisions, initiali
 			return err
 		}
 		lang := strings.TrimSpace(*form.Language)
+		// The files the samples would replace.
+		commands, err := view.Files(commandsDir)
+		if err != nil {
+			return err
+		}
 		files := make([]map[string]any, len(projectFiles))
 		for i, path := range projectFiles {
 			snapshot, err := view.ReadConfig(path)
@@ -291,7 +281,11 @@ func (s Setup) SaveProject(form ProjectForm, expected config.Revisions, initiali
 			files[2]["default"] = "cli_agents/" + choice + "/default.yml"
 		}
 		keys := map[string]string{}
-		for provider, key := range s.providerKeys(view) {
+		names, err := s.providerKeys(view)
+		if err != nil {
+			return err
+		}
+		for provider, key := range names {
 			if value := strings.TrimSpace(form.Keys[provider]); value != "" {
 				keys[key] = value
 			}
@@ -304,7 +298,7 @@ func (s Setup) SaveProject(form ProjectForm, expected config.Revisions, initiali
 		}
 		if initialize {
 			const agents = "intelligences/cli_agents"
-			if err := copyTemplates(view, w, filepath.Join(s.Templates, agents), agents, func(rel string) bool {
+			if err := s.copyTemplates(view, w, agents, agents, func(rel string) bool {
 				return strings.Count(rel, "/") == 1 && strings.HasSuffix(rel, ".yml")
 			}); err != nil {
 				return err
@@ -319,64 +313,52 @@ func (s Setup) SaveProject(form ProjectForm, expected config.Revisions, initiali
 				return err
 			}
 		}
+		if len(commands) > 0 {
+			return nil
+		}
 		return s.installSamples(view, w, lang)
 	}, func(view config.View) (config.Revisions, error) { return view.Revisions(projectFiles...) })
 }
 
 func (s Setup) installSamples(view config.View, w *base.Writer, lang string) error {
-	const commands = "commands"
-	// The files the samples would replace, those reached through links included.
-	held, err := view.Revisions(commands + "/")
-	if err != nil || held[commands+"/"] != config.BlobID(nil) {
+	source := "sample_commands/" + lang
+	if samples, err := config.ViewOf(s.Templates).Files(source); err != nil {
+		return err
+	} else if len(samples) == 0 {
+		source = "sample_commands/en"
+	}
+	return s.copyTemplates(view, w, source, commandsDir, func(string) bool { return true })
+}
+
+func (s Setup) copyTemplates(view config.View, w *base.Writer, source, prefix string, include func(string) bool) error {
+	templates := config.ViewOf(s.Templates)
+	names, err := templates.Files(source)
+	if err != nil {
 		return err
 	}
-	source := filepath.Join(s.Templates, "sample_commands", lang)
-	if info, err := os.Stat(source); errors.Is(err, fs.ErrNotExist) || err == nil && !info.IsDir() {
-		source = filepath.Join(s.Templates, "sample_commands", "en")
-	}
-	return copyTemplates(view, w, source, commands, func(string) bool { return true })
-}
-
-func walkTemplates(root string, visit func(string, string) error) error {
-	return filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		if path == root && errors.Is(err, fs.ErrNotExist) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		if !d.Type().IsRegular() {
-			return nil
-		}
-		rel, err := filepath.Rel(root, path)
-		if err != nil {
-			return err
-		}
-		if !utf8.ValidString(rel) {
-			return errors.New("non UTF-8 template path")
-		}
-		return visit(path, filepath.ToSlash(rel))
-	})
-}
-
-func copyTemplates(view config.View, w *base.Writer, source, prefix string, include func(string) bool) error {
-	return walkTemplates(source, func(path, rel string) error {
+	for _, name := range names {
+		rel := strings.TrimPrefix(name, source+"/")
 		if !include(rel) {
-			return nil
+			continue
 		}
 		target, err := view.Path(prefix + "/" + rel)
 		if err != nil {
 			return err
 		}
-		data, err := os.ReadFile(path)
+		file, err := templates.ReadConfig(name)
 		if err != nil {
 			return err
 		}
 		if strings.HasSuffix(rel, ".sh") {
-			return w.WriteMode(target, data, 0o755)
+			err = w.WriteMode(target, []byte(file.Content), 0o755)
+		} else {
+			err = w.WriteBytes(target, []byte(file.Content))
 		}
-		return w.WriteBytes(target, data)
-	})
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s Setup) SetDefaultPerson(id string) (config.Revisions, error) {

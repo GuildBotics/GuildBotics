@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -185,10 +184,8 @@ func RunSecrets(s Secrets, command SecretsCommand) error {
 // memberPrefixes are the prefixes of the members' secret names, NAME_ for
 // each member with an identity.
 func memberPrefixes(identity string) ([]string, error) {
-	entries, err := os.ReadDir(filepath.Join(identity, ".guildbotics", "config", "team", "members"))
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
+	view := config.ViewOf(filepath.Join(identity, ".guildbotics", "config"))
+	entries, err := view.ReadDir("team/members")
 	if err != nil {
 		return nil, err
 	}
@@ -198,7 +195,11 @@ func memberPrefixes(identity string) ([]string, error) {
 		if !config.ValidPersonID(name) || !entry.IsDir() {
 			continue
 		}
-		if info, err := os.Stat(filepath.Join(identity, ".guildbotics", "config", "team", "members", name, "identity.yml")); err == nil && info.Mode().IsRegular() {
+		info, err := view.Stat("team/members/" + name + "/identity.yml")
+		if err != nil {
+			return nil, err
+		}
+		if info != nil && info.Mode().IsRegular() {
 			prefixes = append(prefixes, strings.ToUpper(strings.ReplaceAll(name, "-", "_"))+"_")
 		}
 	}

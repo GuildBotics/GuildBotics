@@ -108,7 +108,7 @@ func visibleMetadata(meta map[string]any) (map[string]any, bool) {
 
 // Notes reads stored documents without recording a member lookup.
 func (m Memory) Notes() (NoteList, error) {
-	people, err := memoryEntries(filepath.Join(m.Root, "personal"))
+	people, err := m.entries(filepath.Join(m.Root, "personal"))
 	if err != nil {
 		return NoteList{}, err
 	}
@@ -129,7 +129,7 @@ func (m Memory) Notes() (NoteList, error) {
 			if archived {
 				folder = filepath.Join(folder, "archived")
 			}
-			entries, err := memoryEntries(folder)
+			entries, err := m.entries(folder)
 			if err != nil {
 				return NoteList{}, err
 			}
@@ -219,14 +219,14 @@ func (m Memory) ChangeNote(c NoteChange) error {
 			}
 			return w.WriteText(filepath.Join(path, "meta.yml"), string(data))
 		case "restore":
-			return moveDocument(w, &doc, filepath.Join(folder, c.ID), "cli.member.memory_restore_exists")
+			return m.moveDocument(w, &doc, filepath.Join(folder, c.ID), "cli.member.memory_restore_exists")
 		case "archive":
-			return moveDocument(w, &doc, filepath.Join(folder, "archived", c.ID), "cli.member.memory_archive_exists")
+			return m.moveDocument(w, &doc, filepath.Join(folder, "archived", c.ID), "cli.member.memory_archive_exists")
 		case "promote":
 			if scope == "personal" {
 				fields = []string{"scope"}
 				doc.scope = "team"
-				return moveDocument(w, &doc, filepath.Join(m.folder("team"), c.ID), "cli.member.memory_team_exists")
+				return m.moveDocument(w, &doc, filepath.Join(m.folder("team"), c.ID), "cli.member.memory_team_exists")
 			}
 		}
 		return Refusal("cli.member.memory_id")

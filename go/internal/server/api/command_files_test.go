@@ -3,6 +3,7 @@ package api_test
 import (
 	"errors"
 	"io/fs"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -163,9 +164,15 @@ func TestCreateRefusesACommandThatExistsInAnyExtension(t *testing.T) {
 		t.Fatal(err)
 	}
 	status, answer := c.call("POST", "/commands/files", map[string]any{"command": "linked", "format": "markdown"})
-	if status != http.StatusConflict || !sameJSON(t, answer["context"], `{"relative_path":"linked.sh"}`) {
+	if !refusesLink(status, answer, filepath.Join(c.commands(), "linked.sh")) {
 		t.Errorf("a link: %d %v", status, answer)
 	}
+}
+
+// refusesLink is whether an answer tells which link to replace.
+func refusesLink(status int, answer map[string]any, link string) bool {
+	return status == http.StatusBadRequest && answer["code"] == "unsafe_host_path" &&
+		answer["message"] == base.T("en", "safe_paths.managed_link", "path", link)
 }
 
 func TestAnUpdateOrDeleteOfAStaleRevisionIs409AndKeepsTheFile(t *testing.T) {
@@ -222,13 +229,6 @@ func TestWritesToAFileThatIsNotTheEffectiveSharedCommandAre404(t *testing.T) {
 	c.write(yaml, "commands: []\n")
 	c.write(filepath.Join(c.commands(), "reports", "daily.md"), "md\n")
 	relatives := []string{"greet.yaml", "missing.md", "../outside.md", "reports//daily.md"}
-	if runtime.GOOS != "windows" {
-		c.write(filepath.Join(c.Root, "outside.md"), "outside\n")
-		if err := os.Symlink(filepath.Join(c.Root, "outside.md"), filepath.Join(c.commands(), "escape.md")); err != nil {
-			t.Fatal(err)
-		}
-		relatives = append(relatives, "escape.md")
-	}
 	for _, relative := range relatives {
 		file := fileID(relative)
 		current := ""
@@ -260,125 +260,54 @@ func TestWritesToAFileThatIsNotTheEffectiveSharedCommandAre404(t *testing.T) {
 	}
 }
 
-// A file that leads back into the shared commands from a directory outside
-// them is not theirs to replace or remove: that acts on its own name.
-func TestWritesNeverReplaceOrRemoveAFileOutsideThroughADirectoryLink(t *testing.T) {
+// A link among the shared commands is followed neither inside nor outside, and
+// not taken for a missing command: every request says which one to replace.
+func TestSharedCommandsAreNotReachedThroughLinks(t *testing.T) {
 	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("the links are Unix ones")
 	}
-	c := newCommandsFixture(t, "en", nil)
-	greet := filepath.Join(c.commands(), "reports", "greet.md")
-	c.write(greet, "old\n")
-	outside := filepath.Join(c.Root, "outside")
-	if err := os.Mkdir(outside, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	kept := filepath.Join(outside, "kept.md")
-	for link, target := range map[string]string{
-		kept:                                    greet,
-		filepath.Join(c.commands(), "external"): outside,
-		filepath.Join(c.commands(), "alias"):    "reports",
+	for _, linked := range []struct{ link, target, file string }{
+		{"commands", "outside", "kept.md"},
+		{"commands/alias", "outside", "alias/kept.md"},
+		{"commands/alias", "inside", "alias/kept.md"},
+		{"commands/alias.md", "inside/kept.md", "alias.md"},
+		{"commands/alias.md", "nowhere", "alias.md"},
 	} {
-		if err := os.Symlink(target, link); err != nil {
-			t.Fatal(err)
-		}
-	}
-	revision, id := revisionOf(t, greet), fileID("external/kept.md")
-	proposed := change("update", "external/kept", "markdown", "external/kept.md", translate)
-	proposed["file_id"], proposed["expected_revision"] = id, revision
-	for _, request := range []struct {
-		method, path string
-		body         any
-	}{
-		{"GET", "/commands/files/" + id, nil},
-		{"PUT", "/commands/files/" + id, map[string]any{"content": "new\n", "expected_revision": revision}},
-		{"POST", "/commands/author/apply", map[string]any{"changes": []any{proposed}}},
-		{"DELETE", "/commands/files/" + id + "?expected_revision=" + revision, nil},
-	} {
-		status, answer := c.call(request.method, request.path, request.body)
-		if target, err := os.Readlink(kept); status != http.StatusNotFound || err != nil || target != greet ||
-			len(namesIn(t, outside)) != 1 || string(must(os.ReadFile(greet))) != "old\n" {
-			t.Fatalf("%s %s: %d %v, the outside file is %q, %v", request.method, request.path, status, answer, target, err)
-		}
-	}
-	// A directory link that stays inside is written through.
-	status, answer := c.call("PUT", "/commands/files/"+fileID("alias/greet.md"),
-		map[string]any{"content": "new\n", "expected_revision": revision})
-	if status != http.StatusOK || string(must(os.ReadFile(greet))) != "new\n" {
-		t.Errorf("through the inside link: %d %v", status, answer)
-	}
-}
-
-// The shared commands are the configuration's: a link that puts them elsewhere,
-// even at the workspace's other records, makes nothing there theirs.
-func TestACommandsDirectoryLinkedOutsideTheConfigurationHoldsNoSharedFile(t *testing.T) {
-	t.Parallel()
-	if runtime.GOOS == "windows" {
-		t.Skip("the links are Unix ones")
-	}
-	for _, elsewhere := range []string{"outside", "workspace/.guildbotics/state/notes"} {
 		c := newCommandsFixture(t, "en", nil)
-		place := filepath.Join(c.Root, elsewhere)
-		if strings.HasPrefix(elsewhere, "workspace/") {
-			place = filepath.Join(c.Workspace(), strings.TrimPrefix(elsewhere, "workspace/"))
+		places := map[string]string{"outside": filepath.Join(c.Root, "outside"), "inside": filepath.Join(c.commands(), "real")}
+		for _, place := range places {
+			c.write(filepath.Join(place, "kept.md"), "old\n")
 		}
-		kept := filepath.Join(place, "kept.md")
-		c.write(kept, "old\n")
-		if err := os.RemoveAll(c.commands()); err != nil {
-			t.Fatal(err)
+		name, rest, _ := strings.Cut(linked.target, "/")
+		target := filepath.Join(c.Root, linked.target)
+		if place := places[name]; place != "" {
+			target = filepath.Join(place, rest)
 		}
-		if err := os.Symlink(place, c.commands()); err != nil {
-			t.Fatal(err)
-		}
-		if listed := c.get("/commands/files")["files"].([]any); len(listed) != 0 {
-			t.Errorf("%s: listed %v", elsewhere, listed)
-		}
-		revision, id := revisionOf(t, kept), fileID("kept.md")
+		link := filepath.Join(c.config(), linked.link)
+		c.link(target, link)
+		before := fixtureFiles(t, c.Root)
+		revision, id := config.CommandFileRevision([]byte("old\n")), fileID(linked.file)
+		command := strings.TrimSuffix(linked.file, ".md")
+		proposed := change("update", command, "markdown", linked.file, translate)
+		proposed["file_id"], proposed["expected_revision"] = id, revision
 		for _, request := range []struct {
 			method, path string
 			body         any
 		}{
+			{"GET", "/commands/files", nil},
 			{"GET", "/commands/files/" + id, nil},
 			{"PUT", "/commands/files/" + id, map[string]any{"content": "new\n", "expected_revision": revision}},
+			{"POST", "/commands/author/apply", map[string]any{"changes": []any{proposed}}},
 			{"DELETE", "/commands/files/" + id + "?expected_revision=" + revision, nil},
-			{"POST", "/commands/files", map[string]any{"command": "added", "format": "markdown"}},
+			{"POST", "/commands/files", map[string]any{"command": command, "format": "markdown"}},
 		} {
-			if status, answer := c.call(request.method, request.path, request.body); status != http.StatusNotFound {
-				t.Errorf("%s: %s %s: %d %v", elsewhere, request.method, request.path, status, answer)
+			if status, answer := c.call(request.method, request.path, request.body); !refusesLink(status, answer, link) {
+				t.Errorf("%s to %s: %s %s: %d %v", linked.link, linked.target, request.method, request.path, status, answer)
 			}
 		}
-		if data, err := os.ReadFile(kept); err != nil || string(data) != "old\n" || len(namesIn(t, place)) != 1 {
-			t.Errorf("%s: %q, %v, among %v", elsewhere, data, err, namesIn(t, place))
-		}
-	}
-}
-
-// A commands directory outside is not even listed, so what is wrong with it is
-// no error of the screen's; one inside that cannot be listed still is.
-func TestOnlyACommandsDirectoryInTheConfigurationIsListed(t *testing.T) {
-	t.Parallel()
-	if runtime.GOOS == "windows" {
-		t.Skip("the links are Unix ones")
-	}
-	c := newCommandsFixture(t, "en", nil)
-	for _, place := range []struct {
-		file   string
-		status int
-	}{
-		{filepath.Join(c.Root, "outside.md"), http.StatusOK},
-		{filepath.Join(filepath.Dir(c.commands()), "inside.md"), http.StatusInternalServerError},
-	} {
-		c.write(place.file, "no directory\n")
-		if err := os.RemoveAll(c.commands()); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Symlink(place.file, c.commands()); err != nil {
-			t.Fatal(err)
-		}
-		status, answer := c.call("GET", "/commands/files", nil)
-		if status != place.status || status == http.StatusOK && !sameJSON(t, answer, `{"files": []}`) {
-			t.Errorf("%s: %d %v", place.file, status, answer)
+		if after := fixtureFiles(t, c.Root); !maps.Equal(before, after) {
+			t.Errorf("%s to %s: %v became %v", linked.link, linked.target, before, after)
 		}
 	}
 }
@@ -501,36 +430,6 @@ func TestAuthoringApplyUpdatesTheCurrentCommandAndCreatesAHelper(t *testing.T) {
 	if !sameJSON(t, commands, `["helper","translate"]`) || string(must(os.ReadFile(filepath.Join(c.commands(), "helper.py")))) != helper ||
 		string(must(os.ReadFile(translatePath))) != translate {
 		t.Errorf("applied %v", applied)
-	}
-}
-
-func TestAuthoringApplyRefusesTwoChangesThatWriteOneFileThroughALink(t *testing.T) {
-	t.Parallel()
-	if runtime.GOOS == "windows" {
-		t.Skip("the link is a Unix one")
-	}
-	c := newCommandsFixture(t, "en", nil)
-	if err := os.MkdirAll(filepath.Join(c.commands(), "reports"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink("reports", filepath.Join(c.commands(), "alias")); err != nil {
-		t.Fatal(err)
-	}
-	// One file, or one command in two formats.
-	for format, relative := range map[string]string{"shell": "alias/weekly.sh", "markdown": "alias/weekly.md"} {
-		content := translate
-		if format == "shell" {
-			content = "echo b\n"
-		}
-		status, answer := c.call("POST", "/commands/author/apply", map[string]any{"changes": []any{
-			change("create", "reports/weekly", "shell", "reports/weekly.sh", "echo a\n"),
-			change("create", "alias/weekly", format, relative, content),
-		}})
-		if status != http.StatusConflict || answer["code"] != "command_file_exists" ||
-			answer["message"] != base.T("en", "app_api.errors.command_file_exists.duplicate", "command", "alias/weekly") ||
-			len(namesIn(t, filepath.Join(c.commands(), "reports"))) != 0 {
-			t.Errorf("%s: %d %v", format, status, answer)
-		}
 	}
 }
 

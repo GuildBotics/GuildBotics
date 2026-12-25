@@ -5,7 +5,6 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"net/http"
-	"os"
 	"path/filepath"
 	"unicode/utf8"
 
@@ -77,7 +76,7 @@ func (a *API) troubleshoot(w http.ResponseWriter, r *http.Request) {
 	path, err := roots.Resolve(command, team.Language, person)
 	var access wire.CommandAccess
 	if err == nil {
-		access, err = config.CommandAccess(path)
+		access, err = roots.Access(path)
 	}
 	if err != nil {
 		refuse(w, r, &commands.Refusal{Status: 502, Code: "troubleshooting_failed", Reason: err.Error()})
@@ -156,8 +155,8 @@ func troubleshootingResult(raw jsontext.Value) bool {
 
 func troubleshootingDirectories(root, identity string, scopes []wire.CommandAccessInspectsElem) map[string]string {
 	dirs := map[string]string{}
-	add := func(name, path string) {
-		if info, err := os.Stat(path); err == nil && info.IsDir() {
+	add := func(root, name, path string) {
+		if info, err := base.WorkspaceArea(root).Stat(path); err == nil && info.IsDir() {
 			if guest, err := environment.GuestPath(path); err == nil {
 				dirs[name] = guest
 			}
@@ -167,10 +166,10 @@ func troubleshootingDirectories(root, identity string, scopes []wire.CommandAcce
 		switch scope {
 		case wire.CommandAccessInspectsElemConfig:
 			dirs["templates"] = environment.CodeRoot + "/templates"
-			add("config", configDir(root))
-			add("identities", filepath.Join(configDir(identity), "team", "members"))
+			add(root, "config", configDir(root))
+			add(identity, "identities", filepath.Join(configDir(identity), "team", "members"))
 		case wire.CommandAccessInspectsElemDiagnostics:
-			add("diagnostics", filepath.Join(root, ".guildbotics", "local", "run"))
+			add(root, "diagnostics", filepath.Join(root, ".guildbotics", "local", "run"))
 		}
 	}
 	return dirs

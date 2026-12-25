@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"time"
 
+	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/config"
 	"guildbotics/go/internal/vm"
 )
@@ -85,6 +86,9 @@ func Spoken(err error, language string) string {
 	}
 	if failure, ok := errors.AsType[*vm.Failure](err); ok {
 		return failure.Text(language)
+	}
+	if problem, ok := errors.AsType[*base.PathProblem](err); ok {
+		return problem.Text(language)
 	}
 	return err.Error()
 }

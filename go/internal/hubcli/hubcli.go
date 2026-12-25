@@ -98,7 +98,7 @@ func (e cliEntry) outcome(err error) int {
 		if localized, ok := errors.AsType[*vm.Failure](err); ok {
 			err = errors.New(localized.Text(e.language))
 		}
-		fmt.Fprintln(e.stderr, "Error: "+ci.RunnerError(err, e.language).Error())
+		fmt.Fprintln(e.stderr, "Error: "+environment.Spoken(ci.RunnerError(err, e.language), e.language))
 		return 1
 	}
 	return 0

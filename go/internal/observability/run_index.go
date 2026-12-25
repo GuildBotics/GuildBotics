@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -172,13 +173,10 @@ func (x runIndex) candidates(q question, writer *base.Writer) ([]string, error) 
 	// listed, as the full scan of Records did; the screens' reads skip them.
 	var dirs []string
 	var err error
-	switch q.kind {
-	case workQuestion, memberQuestion:
-		dirs, err = children(x.records)
-	case runningQuestion:
-		dirs, err = childrenInside(x.workspace, x.records)
-	default:
-		dirs = readableChildren(x.records)
+	if q.kind == betweenQuestion {
+		dirs = readableChildren(x.area(), x.records)
+	} else {
+		dirs, err = children(x.area(), x.records)
 	}
 	if err != nil {
 		return nil, err
@@ -194,31 +192,22 @@ func (x runIndex) candidates(q question, writer *base.Writer) ([]string, error) 
 	return ids, nil
 }
 
-// inside is whether the journal is the workspace's own. One a link leads
-// outside to is neither read nor changed, as if the cache could not hold it.
-func (x runIndex) inside() bool {
-	return base.CheckInside(x.workspace, x.journalPath()) == nil
-}
+// area holds the records and the journal.
+func (x runIndex) area() base.Area { return base.WorkspaceArea(x.workspace) }
 
 // usable is whether the cache can hold a journal at all.
 func (x runIndex) usable() bool {
-	if !x.inside() {
+	if x.area().MkdirAll(x.dir, 0o777) != nil {
 		return false
 	}
-	if os.MkdirAll(x.dir, 0o777) != nil {
-		return false
-	}
-	info, err := os.Stat(x.journalPath())
-	return err != nil || !info.IsDir()
+	info, err := x.area().Stat(x.journalPath())
+	return errors.Is(err, fs.ErrNotExist) || err == nil && info.Mode().IsRegular()
 }
 
 // read is the journal as it is, or false when it must be rebuilt: missing,
 // unreadable, damaged or of another version.
 func (x runIndex) read() (journal, bool) {
-	if !x.inside() {
-		return journal{}, false
-	}
-	data, err := os.ReadFile(x.journalPath())
+	data, err := x.area().Read(x.journalPath())
 	if err != nil {
 		return journal{}, false
 	}
@@ -232,22 +221,12 @@ func (x runIndex) rebuild(writer *base.Writer) (journal, error) {
 	if err := writer.Check(x.records); err != nil {
 		return journal{}, err
 	}
-	// The writer may hold the identity's root too, whose files are no records
-	// of the workspace: not even their names belong in its journal.
-	if err := base.CheckInside(x.workspace, x.records); err != nil {
-		return journal{}, err
-	}
 	j, ok := x.read()
 	runs := j.runs
 	if !ok {
 		runs = map[string]*runKeys{}
-		for _, dir := range readableChildren(x.records) {
-			path := filepath.Join(dir, "result.json")
-			if base.CheckInside(x.workspace, path) != nil {
-				// Not indexed, so the read that opens it judges it.
-				continue
-			}
-			data, present, err := base.ReadIfPresent(path)
+		for _, dir := range readableChildren(x.area(), x.records) {
+			data, present, err := x.area().ReadIfPresent(filepath.Join(dir, "result.json"))
 			if err == nil && !present {
 				continue
 			}
@@ -273,7 +252,7 @@ func (x runIndex) rebuild(writer *base.Writer) (journal, error) {
 	for _, id := range ids {
 		text.WriteString(journalLine(id, runs[id]))
 	}
-	if err := base.AtomicWrite(x.journalPath(), []byte(text.String())); err != nil {
+	if err := x.area().Write(x.journalPath(), []byte(text.String())); err != nil {
 		return journal{}, err
 	}
 	return journal{runs: runs, lines: len(runs) + 1}, nil
@@ -285,13 +264,13 @@ func (x runIndex) rebuild(writer *base.Writer) (journal, error) {
 // to be rebuilt from the records.
 func (x runIndex) save(id string, keys runKeys, write func() error) error {
 	path := x.journalPath()
-	if !isFile(path) || !x.inside() {
+	if !x.area().IsFile(path) {
 		return write()
 	}
-	if err := appendLine(path, journalLine(id, nil), true); err != nil {
+	if err := x.appendLine(journalLine(id, nil), true); err != nil {
 		// An index that cannot learn of the save must not answer with the
 		// run's old keys: it is dropped, and rebuilt by a later read.
-		if err := forget(path, err); err != nil {
+		if err := x.forget(err); err != nil {
 			return err
 		}
 		return write()
@@ -301,14 +280,14 @@ func (x runIndex) save(id string, keys runKeys, write func() error) error {
 	}
 	// The record is saved: without this line its run stays a candidate of
 	// every question, which costs a read, not an answer.
-	if err := appendLine(path, journalLine(id, &keys), false); err != nil {
+	if err := x.appendLine(journalLine(id, &keys), false); err != nil {
 		slog.Warn(fmt.Sprintf("cannot index task run %s: %v", id, err))
 	}
 	return nil
 }
 
-func appendLine(path, line string, durable bool) error {
-	file, err := os.OpenFile(path, os.O_RDWR|os.O_APPEND, 0)
+func (x runIndex) appendLine(line string, durable bool) error {
+	file, err := x.area().OpenFile(x.journalPath(), os.O_RDWR|os.O_APPEND, 0)
 	if err != nil {
 		return err
 	}
@@ -343,21 +322,22 @@ func (x runIndex) discard(writer *base.Writer) error {
 	if err := writer.Check(x.records); err != nil {
 		return err
 	}
-	path := x.journalPath()
-	if !x.inside() {
-		return nil
-	}
-	if err := os.Remove(path); err != nil && isFile(path) {
+	return x.drop()
+}
+
+// drop removes the journal. It fails only when it leaves one that is read.
+func (x runIndex) drop() error {
+	if err := x.area().Remove(x.journalPath()); err != nil && x.area().IsFile(x.journalPath()) {
 		return err
 	}
 	return nil
 }
 
-// forget drops the journal at path that could not learn of a save. A save
+// forget drops the journal that could not learn of a save. A save
 // fails only when the journal can neither learn of it nor be dropped.
-func forget(path string, cause error) error {
+func (x runIndex) forget(cause error) error {
 	slog.Warn("cannot keep the index of the task runs: " + cause.Error())
-	if err := os.Remove(path); err != nil && isFile(path) {
+	if err := x.drop(); err != nil {
 		return fmt.Errorf("the index of the task runs is out of date: %w", err)
 	}
 	return nil

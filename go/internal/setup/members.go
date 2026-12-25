@@ -3,9 +3,7 @@ package setup
 import (
 	"encoding/json/v2"
 	"errors"
-	"io/fs"
 	"maps"
-	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -98,20 +96,8 @@ func directoryName(id string) error {
 	return nil
 }
 
-func memberEntries(view config.View) ([]fs.DirEntry, error) {
-	directory, err := view.Path(membersDir)
-	if err != nil {
-		return nil, err
-	}
-	entries, err := os.ReadDir(directory)
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return nil, err
-	}
-	return entries, nil
-}
-
 func memberDirs(view config.View, file string) ([]string, error) {
-	entries, err := memberEntries(view)
+	entries, err := view.ReadDir(membersDir)
 	if err != nil {
 		return nil, err
 	}
@@ -242,6 +228,10 @@ func (s Setup) ReadMember(id string) (map[string]any, error) {
 			}
 		}
 	}
+	_, avatar, err := avatarFile(s.Repository.IdentityView(), id)
+	if err != nil {
+		return nil, err
+	}
 	revisions := config.Revisions{participationPath: revisionOf(member)}
 	if config.ValidPersonID(id) {
 		revisions[identityPath] = revisionOf(identity)
@@ -252,7 +242,7 @@ func (s Setup) ReadMember(id string) (map[string]any, error) {
 		"speaking_style": textAt(profile, "speaking_style", ""),
 		"accounts":       map[string]any{"slack": map[string]any{"user_id": textAt(account, "slack_user_id", ""), "has_bot_token": credentials[SlackBotToken] != "", "has_app_token": credentials[SlackAppToken] != ""}},
 		"chat_channels":  channels, "chat_channel_participation": policies, "routine_commands": routine, "task_schedules": schedules,
-		"avatar_timestamp": avatarTimestamp(s.Repository.IdentityRoot(), id), "participating": member != nil, "revisions": revisions,
+		"avatar_timestamp": avatar, "participating": member != nil, "revisions": revisions,
 	}, nil
 }
 
@@ -549,27 +539,40 @@ func (s Setup) DeleteIdentity(id string) (config.Revisions, error) {
 	})
 }
 
-func AvatarPath(identityRoot, id string) string {
+// avatarFile is the picture of member id in the identity root's config, and
+// when it was saved; "" for none.
+func avatarFile(identities config.View, id string) (string, int64, error) {
 	if !config.ValidMemberDirectoryName(id) {
-		return ""
+		return "", 0, nil
 	}
-	dir := filepath.Join(identityRoot, ".guildbotics", "config", membersDir, id)
 	for _, suffix := range avatarSuffixes {
-		path := filepath.Join(dir, "avatar"+suffix)
-		if info, err := os.Lstat(path); err == nil && info.Mode().IsRegular() {
-			if _, err := base.HostDirectory(dir, false); err == nil {
-				return path
-			}
+		name := membersDir + "/" + id + "/avatar" + suffix
+		info, err := identities.Stat(name)
+		if err != nil {
+			return "", 0, err
+		}
+		if info != nil && info.Mode().IsRegular() {
+			return name, info.ModTime().Unix(), nil
 		}
 	}
-	return ""
+	return "", 0, nil
 }
 
-func avatarTimestamp(root, id string) int64 {
-	if info, err := os.Stat(AvatarPath(root, id)); err == nil {
-		return info.ModTime().Unix()
+// ReadAvatar is the picture of member id and its file's extension; nil for
+// none.
+func ReadAvatar(identityRoot, id string) ([]byte, string, error) {
+	area := base.WorkspaceArea(identityRoot)
+	identities := config.ViewOf(filepath.Join(string(area), "config"))
+	name, _, err := avatarFile(identities, id)
+	if err != nil || name == "" {
+		return nil, "", err
 	}
-	return 0
+	path, err := identities.Path(name)
+	if err != nil {
+		return nil, "", err
+	}
+	data, err := area.Read(path)
+	return data, filepath.Ext(name), err
 }
 
 func (s Setup) ChangeAvatar(id, filename string, data []byte) (int64, error) {
@@ -588,13 +591,14 @@ func (s Setup) ChangeAvatar(id, filename string, data []byte) (int64, error) {
 	}
 	var timestamp int64
 	_, err := s.Repository.Write(nil, []string{memberPath(id, "identity")}, func(_ config.View, w *base.Writer) error {
-		dir, err := s.Repository.IdentityView().Path(membersDir + "/" + id)
+		identities := s.Repository.IdentityView()
+		dir, err := identities.Path(membersDir + "/" + id)
 		if err != nil {
 			return err
 		}
 		target := filepath.Join(dir, "avatar"+suffix)
-		entries, err := os.ReadDir(dir)
-		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		entries, err := identities.ReadDir(membersDir + "/" + id)
+		if err != nil {
 			return err
 		}
 		if err := w.WriteBytes(target, data); err != nil {
@@ -608,8 +612,8 @@ func (s Setup) ChangeAvatar(id, filename string, data []byte) (int64, error) {
 				}
 			}
 		}
-		timestamp = avatarTimestamp(s.Repository.IdentityRoot(), id)
-		return nil
+		_, timestamp, err = avatarFile(identities, id)
+		return err
 	}, func(config.View) (config.Revisions, error) { return nil, nil })
 	return timestamp, err
 }

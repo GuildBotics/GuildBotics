@@ -3,7 +3,6 @@ package api
 import (
 	"net/http"
 	"net/url"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -47,7 +46,7 @@ func (a *API) activityWindow(w http.ResponseWriter, r *http.Request) (activityWi
 		return window, "", false
 	}
 	project := filepath.Join(configDir(root), "team", "project.yml")
-	if _, err := os.Stat(project); err != nil {
+	if !config.HasProject(configDir(root)) {
 		fail(w, r, 400, "config_not_found", map[string]any{"path": project})
 		return window, "", false
 	}

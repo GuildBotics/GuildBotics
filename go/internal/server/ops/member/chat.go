@@ -24,7 +24,7 @@ import (
 func (s *session) chatFactory(name string) *integrations.Factory {
 	settings := s.serviceConfig("chat_service")
 	return integrations.NewFactory(integrations.Config{
-		LocalRoot: filepath.Join(s.service.Workspace, ".guildbotics", "local", "services"),
+		Workspace: s.service.Workspace,
 		PersonID:  s.person.PersonID, DisplayName: s.person.Name, ChatProvider: name,
 		Identities: s.service.ChatIdentities, Transport: s.service.ChatTransport, SlackBaseURL: textAt(settings, "base_url"),
 	}, s.secrets)

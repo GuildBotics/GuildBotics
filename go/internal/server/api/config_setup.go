@@ -5,7 +5,6 @@ import (
 	"io"
 	"mime"
 	"net/http"
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -55,10 +54,10 @@ func (a *API) setupError(w http.ResponseWriter, r *http.Request, err error) {
 		return
 	}
 	if unavailable, ok := errors.AsType[*setup.SecretsUnavailable](err); ok {
-		refuse(w, r, &commands.Refusal{Status: 503, Code: "secret_store_unavailable", Params: []string{"reason", unavailable.Error()}})
+		refuse(w, r, &commands.Refusal{Status: 503, Code: "secret_store_unavailable", Params: []string{"reason", environment.Spoken(unavailable.Err, language(r))}})
 		return
 	}
-	if refused := pathRefusal(400, "unsafe_host_path", err); refused != nil {
+	if refused := commands.PathRefusal(400, "unsafe_host_path", err); refused != nil {
 		refuse(w, r, refused)
 		return
 	}
@@ -86,7 +85,7 @@ func (a *API) selectedSetup(w http.ResponseWriter, r *http.Request, project bool
 	missing := "None"
 	if root != "" {
 		missing = filepath.Join(configDir(root), setup.ProjectFile)
-		if info, err := os.Stat(missing); !project || err == nil && info.Mode().IsRegular() {
+		if !project || config.HasProject(configDir(root)) {
 			service, err := a.setupAt(root)
 			if err != nil {
 				a.setupError(w, r, err)
@@ -296,18 +295,19 @@ func (a *API) avatar(w http.ResponseWriter, r *http.Request) {
 		invalid(w, r, "person_id is not a member ID")
 		return
 	}
-	path := setup.AvatarPath(a.identityRoot, id)
-	if path != "" {
-		data, found, err := base.ReadHostFileIfPresent(path)
-		if err == nil && found {
-			w.Header().Set("Content-Type", mime.TypeByExtension(filepath.Ext(path)))
-			w.Header().Set("Cache-Control", "no-cache")
-			w.WriteHeader(200)
-			_, _ = w.Write(data)
-			return
-		}
+	data, extension, err := setup.ReadAvatar(a.identityRoot, id)
+	if err != nil {
+		a.setupError(w, r, err)
+		return
 	}
-	fail(w, r, 404, "avatar_not_found", nil)
+	if extension == "" {
+		fail(w, r, 404, "avatar_not_found", nil)
+		return
+	}
+	w.Header().Set("Content-Type", mime.TypeByExtension(extension))
+	w.Header().Set("Cache-Control", "no-cache")
+	w.WriteHeader(200)
+	_, _ = w.Write(data)
 }
 
 func (a *API) uploadAvatar(w http.ResponseWriter, r *http.Request) {

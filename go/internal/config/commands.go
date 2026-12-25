@@ -1,13 +1,16 @@
 package config
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"unicode/utf8"
 
+	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/wire"
 )
 
@@ -24,6 +27,32 @@ var commandExtensions = []string{".md", ".py", ".sh", ".yaml", ".yml"}
 // CommandRoots are where commands are looked for: the workspace's
 // configuration, then the templates bundled with GuildBotics.
 type CommandRoots struct{ Config, Templates string }
+
+// area is the directory whose files path, spelled under one of the roots, is
+// one of: the managed one that holds the configuration, or the templates.
+func (r CommandRoots) area(path string) base.Area {
+	if r.Templates != "" && pathWithin(path, filepath.Clean(r.Templates)) {
+		return base.Area(r.Templates)
+	}
+	return View{r.Config}.area()
+}
+
+// Read is the file at path, of one of the roots.
+func (r CommandRoots) Read(path string) ([]byte, error) {
+	path = filepath.Clean(path)
+	return r.area(path).Read(path)
+}
+
+// isFile is whether path, of one of the roots, is a regular file. One that
+// cannot be told, such as a link, is an error, not a missing file.
+func (r CommandRoots) isFile(path string) (bool, error) {
+	path = filepath.Clean(path)
+	info, err := r.area(path).Stat(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	return err == nil && info.Mode().IsRegular(), err
+}
 
 type problemKind int
 
@@ -61,16 +90,20 @@ func (p *CommandProblem) Error() string {
 }
 
 // Resolve is the file name runs for the member personID ("" for none) in a
-// project in language: the first existing command file of the candidates. One
-// that a link takes outside its root is passed over.
+// project in language: the first existing command file of the candidates. A
+// link among those before it is an error: passing it over would run another
+// file than the one put there.
 func (r CommandRoots) Resolve(name, language, personID string) (string, error) {
 	candidates, err := r.Candidates(name, language, personID)
 	if err != nil {
 		return "", err
 	}
 	for _, path := range candidates {
-		if isCommandFile(path) && r.readable(path) {
-			return path, nil
+		if !isCommandFile(path) {
+			continue
+		}
+		if found, err := r.isFile(path); err != nil || found {
+			return path, err
 		}
 	}
 	return "", &CommandProblem{problemNotFound, name}
@@ -219,10 +252,10 @@ func isCommandFile(path string) bool {
 	return has && slices.Contains(commandExtensions, "."+lower(extension)) && !reserved
 }
 
-// CommandAccess is what the command at path declares of the access of its
+// Access is what the command at path declares of the access of its
 // AI CLI turns.
-func CommandAccess(path string) (wire.CommandAccess, error) {
-	declared, err := CommandMetadata(path)
+func (r CommandRoots) Access(path string) (wire.CommandAccess, error) {
+	declared, err := r.Metadata(path)
 	if err != nil {
 		return wire.CommandAccess{}, err
 	}
@@ -265,17 +298,20 @@ func declaredAccess(declared Declaration) (wire.CommandAccess, error) {
 	return access, nil
 }
 
-// CommandMetadata is the metadata the command file holds: a Markdown file's
+// Metadata is the metadata the command file holds: a Markdown file's
 // frontmatter, a YAML file's mapping, a Python file's COMMAND_METADATA; empty
 // for any other. A field without a value is no field, as the Python version
 // reads it.
-func CommandMetadata(path string) (Declaration, error) {
+func (r CommandRoots) Metadata(path string) (Declaration, error) {
 	extension, _ := pathExtension(path)
 	if extension != "md" && extension != "yml" && extension != "yaml" && extension != "py" {
 		return emptyDeclaration(), nil
 	}
 	unreadable := &CommandProblem{problemUnreadableDeclaration, path}
-	data, err := os.ReadFile(path)
+	data, err := r.Read(path)
+	if base.IsManagedLink(err) {
+		return Declaration{}, err
+	}
 	if err != nil || !utf8.Valid(data) {
 		return Declaration{}, unreadable
 	}

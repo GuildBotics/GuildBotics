@@ -3,7 +3,6 @@ package config
 import (
 	"fmt"
 	"maps"
-	"os"
 	"slices"
 	"strings"
 	"unicode"
@@ -97,12 +96,15 @@ type BaseImage struct {
 // declaration is the selected declaration's mapping: the workspace's, or
 // else the templates'.
 func declaration(config, templates string, part DeclarationPart) (string, map[string]any, error) {
+	roots := CommandRoots{Config: config, Templates: templates}
 	path := under(config, AgentEnvironmentPath)
-	if !exists(path) {
+	if found, err := roots.isFile(path); err != nil {
+		return path, nil, err
+	} else if !found {
 		path = under(templates, AgentEnvironmentPath)
 	}
 	problem := &DeclarationProblem{Part: part, Path: path}
-	data, err := os.ReadFile(path)
+	data, err := roots.Read(path)
 	if err != nil || !utf8.Valid(data) {
 		return path, nil, problem
 	}

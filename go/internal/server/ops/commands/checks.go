@@ -12,8 +12,11 @@ import (
 // it may run.
 func (r *Runner) guard(s Setting, roots config.CommandRoots, team config.Team, request protocol.RunRequest, person, language string) *Refusal {
 	id := *request.ExpectedCommandFileID
-	selected, ok := roots.SelectedFile(id, team.Language)
-	if !ok {
+	selected, err := roots.SelectedFile(id, team.Language)
+	if err != nil {
+		return Defect(s.Log, err, "OSError")
+	}
+	if selected == "" {
 		return &Refusal{Status: 404, Code: "command_file_not_found", Key: "app_api.errors.command_file_not_found.unknown",
 			Params: []string{"file_id", id}}
 	}

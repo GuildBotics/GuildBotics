@@ -58,11 +58,13 @@ func TestLocalAndUnselectedFilesDoNotWaitButSharedFilesDo(t *testing.T) {
 	dir := t.TempDir()
 	writes := sharedWritesAt(dir)
 	holdRootLock(t, writes.Identity)
-	local := filepath.Join(dir, "elsewhere", "a")
-	for _, path := range []string{filepath.Join(writes.Workspace, ".guildbotics", "local", "a"), local} {
-		if err := writes.At(path, func(w *Writer) error { return w.WriteText(path, "local") }); err != nil {
-			t.Errorf("%s: %v", path, err)
-		}
+	local := filepath.Join(writes.Workspace, ".guildbotics", "local", "a")
+	if err := writes.At(local, func(w *Writer) error { return w.WriteText(local, "local") }); err != nil {
+		t.Error(err)
+	}
+	elsewhere := filepath.Join(dir, "elsewhere", "a")
+	if err := writes.At(elsewhere, func(w *Writer) error { return w.WriteText(elsewhere, "outside") }); err == nil || exists(elsewhere) {
+		t.Errorf("a file outside both roots was written: %v", err)
 	}
 	path := filepath.Join(writes.Workspace, ".guildbotics", "config", "a")
 	if err := writes.At(local, func(w *Writer) error { return w.WriteText(path, "bypass") }); err == nil {
@@ -76,10 +78,6 @@ func TestLocalAndUnselectedFilesDoNotWaitButSharedFilesDo(t *testing.T) {
 	}
 	if exists(filepath.Join(writes.Workspace, ".guildbotics", sharedWriteLock)) {
 		t.Error("the workspace lock was tried before the identity lock was held")
-	}
-	writes.Workspace = ""
-	if err := writes.At(path, func(w *Writer) error { return w.WriteText(path, "unselected") }); err != nil {
-		t.Errorf("an unselected workspace's file: %v", err)
 	}
 	identity := filepath.Join(writes.Identity, ".guildbotics", "config", "a")
 	if err := writes.At(identity, func(*Writer) error { return nil }); !isBusy(err) {
@@ -309,10 +307,6 @@ func TestASharedTargetUnderAMissingParentStaysLockedAndIsCreatedAfter(t *testing
 	t.Parallel()
 	writes := sharedWritesAt(t.TempDir())
 	path := filepath.Join(writes.Workspace, ".guildbotics", "state", "new", "thing.json")
-	if relative, shared, err := SharedRelativePath(path, writes.Workspace); err != nil || !shared ||
-		relative != filepath.Join("state", "new", "thing.json") {
-		t.Errorf("the shared name is %q, %v, %v", relative, shared, err)
-	}
 	writeJSON := func(w *Writer) error { return w.WriteJSON(path, 1) }
 	release := holdRootLock(t, writes.Identity)
 	if err := writes.At(path, writeJSON); !isBusy(err) {

@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -142,7 +141,7 @@ func (m workspaceMigration) apply() error {
 
 func migrateRunURLs(root string, writer *base.Writer) error {
 	dir := filepath.Join(root, ".guildbotics", "state", "task-runs")
-	entries, err := os.ReadDir(dir)
+	entries, err := base.WorkspaceArea(root).ReadDir(dir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
@@ -236,7 +235,7 @@ func upgradeIdentity(root string, device config.DeviceKey) error {
 	connection := filepath.Join(connections, "branvil.yml")
 	return writes.Transaction(func(writer *base.Writer) error {
 		members := filepath.Join(dir, "team", "members")
-		entries, err := os.ReadDir(members)
+		entries, err := base.WorkspaceArea(root).ReadDir(members)
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
@@ -304,7 +303,7 @@ func upgradeIdentity(root string, device config.DeviceKey) error {
 			if err := writer.Delete(connection); err != nil {
 				return err
 			}
-			left, err := os.ReadDir(connections)
+			left, err := base.WorkspaceArea(root).ReadDir(connections)
 			if err != nil {
 				return err
 			}

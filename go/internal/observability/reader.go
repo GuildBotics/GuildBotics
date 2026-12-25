@@ -79,7 +79,7 @@ func (d Diagnostics) ActivityTargets() []any {
 
 // TranscriptExists tells whether the trace has a transcript.
 func (d Diagnostics) TranscriptExists(id string) bool {
-	return isFile(filepath.Join(d.sessions, safeID(id)+".jsonl"))
+	return d.area().IsFile(filepath.Join(d.sessions, safeID(id)+".jsonl"))
 }
 
 func (d Diagnostics) runStore() RunStore {
@@ -95,7 +95,7 @@ func (d Diagnostics) completionSummaries() map[[2]string]string {
 }
 
 func (d Diagnostics) indexed() ([]any, error) {
-	records, err := readRecords(d.index)
+	records, err := d.readRecords(d.index)
 	if err != nil {
 		return nil, err
 	}
@@ -162,7 +162,7 @@ func (d Diagnostics) SearchTraces(search TraceSearch, trigger func(string) strin
 				if search.Query != nil {
 					query = strings.ToLower(*search.Query)
 				}
-				transcript, err := readRecords(filepath.Join(d.sessions, safeID(id)+".jsonl"))
+				transcript, err := d.readRecords(filepath.Join(d.sessions, safeID(id)+".jsonl"))
 				if err != nil {
 					return nil, err
 				}
@@ -250,7 +250,7 @@ func (d Diagnostics) LatestSystemRecords(limit int) (any, error) {
 	if !found {
 		return map[string]any{"trace_id": "", "records": []any{}}, nil
 	}
-	read, err := readRecords(filepath.Join(d.sessions, safeID(id)+".jsonl"))
+	read, err := d.readRecords(filepath.Join(d.sessions, safeID(id)+".jsonl"))
 	if err != nil {
 		return nil, err
 	}
@@ -295,7 +295,7 @@ func (d Diagnostics) TraceDetail(id string, trigger func(string) string) (any, e
 	if s, ok := summary.(map[string]any); ok {
 		addRunner(d.runStore(), s)
 	}
-	read, err := readRecords(path)
+	read, err := d.readRecords(path)
 	if err != nil {
 		return nil, err
 	}
@@ -303,7 +303,7 @@ func (d Diagnostics) TraceDetail(id string, trigger func(string) string) (any, e
 	sortByStamp(records)
 	records = collapse(records)
 	workspace := filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(d.index))))
-	paths, err := children(filepath.Join(workspace, ".guildbotics/state/documents/memory_events"))
+	paths, err := children(d.area(), filepath.Join(workspace, ".guildbotics/state/documents/memory_events"))
 	if err != nil {
 		return nil, err
 	}
@@ -312,7 +312,7 @@ func (d Diagnostics) TraceDetail(id string, trigger func(string) string) (any, e
 		if !hasExtension(path, "jsonl") {
 			continue
 		}
-		read, err := readRecords(path)
+		read, err := d.readRecords(path)
 		if err != nil {
 			return nil, err
 		}
@@ -332,7 +332,7 @@ func (d Diagnostics) TraceDetail(id string, trigger func(string) string) (any, e
 	for i, r := range records {
 		shown[i] = record(r)
 	}
-	return map[string]any{"trace_id": id, "summary": summary, "records": shown, "transcript_available": isFile(path)}, nil
+	return map[string]any{"trace_id": id, "summary": summary, "records": shown, "transcript_available": d.area().IsFile(path)}, nil
 }
 
 func addRunner(runs RunStore, summary map[string]any) {

@@ -187,7 +187,7 @@ func (a *API) runtimeDebug(w http.ResponseWriter, r *http.Request) {
 		level = "DEBUG"
 	}
 	path := filepath.Join(root, ".guildbotics", "local", "debug.env")
-	if err := base.AtomicWrite(path, []byte("LOG_LEVEL="+level+"\nAGNO_DEBUG="+strconv.FormatBool(*request.Enabled)+"\n")); err != nil {
+	if err := base.WorkspaceArea(root).Write(path, []byte("LOG_LEVEL="+level+"\nAGNO_DEBUG="+strconv.FormatBool(*request.Enabled)+"\n")); err != nil {
 		refuse(w, r, commands.Defect(a.log, err, "OSError"))
 		return
 	}
@@ -200,9 +200,6 @@ func (a *API) runtimeDebug(w http.ResponseWriter, r *http.Request) {
 
 func (a *API) pruneDiagnostics(root string) {
 	stored, err := config.ReadMapping(configDir(root), transcriptFile)
-	if err == nil && stored == nil {
-		err = config.CheckAbsent(filepath.Join(configDir(root), transcriptFile))
-	}
 	if err != nil {
 		// Transcripts kept for longer than the default must not go.
 		a.log.Warn("cannot read how long transcripts are kept; none are removed", "error", err)

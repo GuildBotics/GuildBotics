@@ -21,19 +21,30 @@ func (d *Dir) Remove(name string) error {
 	return nil
 }
 
-// Rename renames from to to, both names under d, replacing what to names.
-func (d *Dir) Rename(from, to string) error {
+// RemoveDir removes the empty directory name under d.
+func (d *Dir) RemoveDir(name string) error {
+	path, err := d.child("remove", name)
+	if err != nil {
+		return err
+	}
+	if err := unix.Unlinkat(int(d.file.Fd()), name, unix.AT_REMOVEDIR); err != nil {
+		return &fs.PathError{Op: "remove", Path: path, Err: err}
+	}
+	return nil
+}
+
+// renameTo renames from under d to to under target, replacing what to names.
+func (d *Dir) renameTo(from string, target *Dir, to string) error {
 	path, err := d.child("rename", from)
 	if err != nil {
 		return err
 	}
-	target, err := d.child("rename", to)
+	renamed, err := target.child("rename", to)
 	if err != nil {
 		return err
 	}
-	fd := int(d.file.Fd())
-	if err := unix.Renameat(fd, from, fd, to); err != nil {
-		return &os.LinkError{Op: "rename", Old: path, New: target, Err: err}
+	if err := unix.Renameat(int(d.file.Fd()), from, int(target.file.Fd()), to); err != nil {
+		return &os.LinkError{Op: "rename", Old: path, New: renamed, Err: err}
 	}
 	return nil
 }

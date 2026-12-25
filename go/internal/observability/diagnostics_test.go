@@ -217,7 +217,7 @@ func TestAFullIndexIsRewrittenInPlaceWithItsNewestRecords(t *testing.T) {
 	}
 
 	diagnostics.Record(dgEvent(t, "t", "event", "command.started"))
-	kept, err := readRecords(index)
+	kept, err := diagnostics.readRecords(index)
 	if err != nil {
 		t.Fatal(err)
 	}
