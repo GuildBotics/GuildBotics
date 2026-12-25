@@ -153,12 +153,16 @@ func HostDirectory(path string, missing bool) (string, error) {
 }
 
 // PathWithin is whether the plain absolute path is root or below it, by its
-// spelling or by the directory it opens: a case-insensitive volume or a
-// mount gives one directory several names. Either may not exist yet.
+// spelling or by the directory it opens: a case-insensitive volume, a mount
+// or a link gives one directory several names. Either may not exist yet.
 func PathWithin(path, root string) bool {
 	rootInfo, rootErr := os.Stat(root)
 	for {
 		if path == root {
+			return true
+		}
+		// What a link leads to has parents of its own.
+		if real, err := filepath.EvalSymlinks(path); err == nil && real != path && PathWithin(real, root) {
 			return true
 		}
 		if info, err := os.Stat(path); err == nil && rootErr == nil && os.SameFile(info, rootInfo) {
@@ -210,25 +214,37 @@ func OpenHostDirectory(path string, create bool) (*Dir, error) {
 		return nil, unavailable(path, err)
 	}
 	for _, name := range components(path) {
-		if create {
-			if err := dir.Mkdir(name, 0o777); err != nil && !errors.Is(err, fs.ErrExist) {
-				_ = dir.Close()
-				return nil, unavailable(path, err)
-			}
-		}
-		next, err := dir.OpenDir(name)
+		next, err := dir.enter(name, create)
 		if err != nil {
-			mode, _ := dir.Lstat(name)
+			problem := dir.problem(name, err)
 			_ = dir.Close()
-			if mode&fs.ModeSymlink != 0 {
-				return nil, &PathProblem{Kind: PathLink, Path: path}
-			}
-			return nil, unavailable(path, err)
+			return nil, problem
 		}
 		_ = dir.Close()
 		dir = next
 	}
 	return dir, nil
+}
+
+// enter is OpenDir, with create making the directory first where it is
+// missing.
+func (d *Dir) enter(name string, create bool) (*Dir, error) {
+	if create {
+		if err := d.Mkdir(name, 0o777); err != nil && !errors.Is(err, fs.ErrExist) {
+			return nil, err
+		}
+	}
+	return d.OpenDir(name)
+}
+
+// problem is why name under d did not open, err being what opening it
+// answered.
+func (d *Dir) problem(name string, err error) *PathProblem {
+	path := filepath.Join(d.path, name)
+	if mode, e := d.Lstat(name); e == nil && mode&fs.ModeSymlink != 0 {
+		return &PathProblem{Kind: PathLink, Path: path, Err: err}
+	}
+	return unavailable(path, err)
 }
 
 // OpenRegular opens the regular file name under d for reading, refusing a

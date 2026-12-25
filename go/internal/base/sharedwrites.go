@@ -26,24 +26,16 @@ func (e *SharedWriteBusyError) Status() int { return 503 }
 // Code is the API error code, whose sentence is app_api.errors.config_busy.
 func (e *SharedWriteBusyError) Code() string { return "config_busy" }
 
-// sharedWriteLock is a root's lock, beside its device-local files.
-func sharedWriteLock(root string) string {
-	return filepath.Join(root, ".guildbotics", "local", "run", "shared-write.lock")
-}
+// sharedWriteLock is a root's lock under its .guildbotics, beside its
+// device-local files.
+var sharedWriteLock = filepath.Join("local", "run", "shared-write.lock")
 
 func holdSharedWrite(root string, timeout time.Duration) (*FileLock, error) {
-	path := sharedWriteLock(root)
-	started := time.Now()
-	for {
-		lock, err := TryLock(path)
-		if err != nil || lock != nil {
-			return lock, err
-		}
-		if time.Since(started) >= timeout {
-			return nil, &SharedWriteBusyError{path}
-		}
-		time.Sleep(lockPoll)
+	lock, err := HoldLockIn(filepath.Join(root, ".guildbotics"), sharedWriteLock, timeout)
+	if held, ok := errors.AsType[*LockTimeoutError](err); ok {
+		return nil, &SharedWriteBusyError{held.Path}
 	}
+	return lock, err
 }
 
 // errTooManyLinks ends a resolution that keeps meeting links.

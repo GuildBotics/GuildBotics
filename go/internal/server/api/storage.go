@@ -197,28 +197,25 @@ func (a *API) storage(w http.ResponseWriter, r *http.Request) {
 	reply(w, 200, a.status(root, language(r)))
 }
 
-func nested(parent, path string) bool {
-	rel, err := filepath.Rel(parent, path)
-	return err == nil && filepath.IsLocal(rel)
-}
-
 func (a *API) moveStorage(app *branvil.App, name, from, to string) error {
 	roots, err := workspace.Registered(a.data)
 	if err != nil {
 		return err
 	}
-	source := filepath.Join(from, ".guildbotics")
-	if nested(source, a.data) || nested(source, a.identityRoot) {
+	// A .guildbotics may itself be a link to another disk.
+	source, identity := filepath.Join(from, ".guildbotics"), filepath.Join(a.identityRoot, ".guildbotics")
+	if base.PathWithin(a.data, source) || base.PathWithin(identity, source) {
 		return fs.ErrInvalid
 	}
-	if !slices.Contains(roots, from) || sameDirectory(from, a.identityRoot) || nested(from, to) || nested(to, from) || nested(a.data, to) || nested(a.identityRoot, to) {
+	if !slices.Contains(roots, from) || sameDirectory(from, a.identityRoot) || base.PathWithin(to, from) || base.PathWithin(from, to) || base.PathWithin(to, a.data) || base.PathWithin(to, a.identityRoot) || base.PathWithin(to, identity) {
 		return fs.ErrInvalid
 	}
 	for _, root := range roots {
-		if nested(source, root) {
+		kept := filepath.Join(root, ".guildbotics")
+		if root != from && base.PathWithin(kept, source) {
 			return fs.ErrInvalid
 		}
-		if nested(root, to) || nested(to, root) || sameDirectory(root, to) {
+		if base.PathWithin(to, root) || base.PathWithin(to, kept) || base.PathWithin(kept, to) {
 			return fs.ErrExist
 		}
 	}

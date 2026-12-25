@@ -120,8 +120,9 @@ func TestHostFilesAreOpenedWithoutFollowingLinks(t *testing.T) {
 func TestAPathIsWithinADirectoryUnderAnyOfItsNames(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	root, alias := filepath.Join(dir, "root"), filepath.Join(dir, "alias")
-	if err := os.Mkdir(root, 0o700); err != nil {
+	disk := filepath.Join(dir, "disk")
+	root, alias := filepath.Join(disk, "root"), filepath.Join(dir, "alias")
+	if err := os.MkdirAll(root, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Symlink(root, alias); err != nil {
@@ -136,7 +137,11 @@ func TestAPathIsWithinADirectoryUnderAnyOfItsNames(t *testing.T) {
 		{filepath.Join(root, "new", "backup"), root, true},
 		{filepath.Join(alias, "new", "backup"), root, true},
 		{filepath.Join(missing, "new"), missing, true},
+		{alias, disk, true},
+		{filepath.Join(alias, "new"), disk, true},
+		{alias, dir, true},
 		{root + "-2", root, false},
+		{disk, alias, false},
 		{dir, root, false},
 	} {
 		if got := PathWithin(c.path, c.root); got != c.want {

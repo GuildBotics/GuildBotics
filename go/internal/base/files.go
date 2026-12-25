@@ -65,6 +65,66 @@ func TryLock(path string) (*FileLock, error) {
 	return lock, err
 }
 
+// tryLockIn is TryLock of the file name under root, a directory that may
+// itself be reached through links, such as one kept on another disk. No link
+// below it is followed, and the file has to be a regular one: contenders
+// then lock the same file, and nothing is made outside root.
+func tryLockIn(root, name string) (*FileLock, error) {
+	dir, err := openLockRoot(root)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = dir.Close() }()
+	for _, parent := range components(filepath.Dir(name)) {
+		next, err := dir.enter(parent, true)
+		if err != nil {
+			return nil, dir.problem(parent, err)
+		}
+		_ = dir.Close()
+		dir = next
+	}
+	leaf := filepath.Base(name)
+	file, err := dir.OpenFile(leaf, os.O_RDWR|os.O_CREATE|readFlags, 0o600)
+	if err != nil {
+		return nil, dir.problem(leaf, err)
+	}
+	var lock *FileLock
+	info, err := file.Stat()
+	switch {
+	case err != nil:
+	case !info.Mode().IsRegular():
+		err = unavailable(file.Name(), errNotRegular)
+	default:
+		lock, err = TryLockFile(file)
+	}
+	if lock == nil {
+		_ = file.Close()
+	}
+	return lock, err
+}
+
+// openLockRoot opens root where its links lead. A missing one is made, but
+// not where a link leads: its disk may not be mounted.
+func openLockRoot(root string) (*Dir, error) {
+	real, err := Canonicalize(root)
+	if errors.Is(err, fs.ErrNotExist) {
+		dir, refused := OpenHostDirectory(root, true)
+		if problem, ok := errors.AsType[*PathProblem](refused); ok && problem.Kind == PathLink {
+			// The link is allowed; what it leads to is missing.
+			return nil, unavailable(root, err)
+		}
+		return dir, refused
+	}
+	if err != nil {
+		return nil, unavailable(root, err)
+	}
+	dir, err := openRoot(real)
+	if err != nil {
+		return nil, unavailable(root, err)
+	}
+	return dir, nil
+}
+
 // TryLockFile locks an open file without reopening any name; nil when
 // another holder has it, the file then staying the caller's.
 func TryLockFile(file *os.File) (*FileLock, error) {
@@ -87,9 +147,20 @@ func TryLockWholeFile(file *os.File, shared bool) (*FileLock, error) {
 
 // HoldLock waits up to timeout for the lock at path.
 func HoldLock(path string, timeout time.Duration) (*FileLock, error) {
+	return waitLock(path, timeout, func() (*FileLock, error) { return TryLock(path) })
+}
+
+// HoldLockIn waits up to timeout for the lock on the file name under root,
+// creating it and its directories. Only root itself may be reached through
+// links: a PathProblem is anything else in the way.
+func HoldLockIn(root, name string, timeout time.Duration) (*FileLock, error) {
+	return waitLock(filepath.Join(root, name), timeout, func() (*FileLock, error) { return tryLockIn(root, name) })
+}
+
+func waitLock(path string, timeout time.Duration, try func() (*FileLock, error)) (*FileLock, error) {
 	deadline := time.Now().Add(timeout)
 	for {
-		lock, err := TryLock(path)
+		lock, err := try()
 		if err != nil || lock != nil {
 			return lock, err
 		}
