@@ -5,6 +5,7 @@ package cifile
 
 import (
 	"archive/tar"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json/jsontext"
@@ -233,13 +234,18 @@ func InspectImages(path string) ([]ci.Image, error) {
 	return images, nil
 }
 
-// SaveImage adds the archive at source to the catalog, in place of the
+// SaveImage adds the archive source reads to the catalog, in place of the
 // images of the same references and CPU, and deletes the archives no image
 // of the catalog is in any more. It copies the archive before inspecting
-// it, so that the metadata describes exactly the bytes served.
-func SaveImage(root, source string) (ci.Archive, error) {
+// it, so that the metadata describes exactly the bytes served. ctx ends the
+// copy. The caller runs one SaveImage at a time.
+func SaveImage(ctx context.Context, root string, source io.Reader) (ci.Archive, error) {
 	dir := imageDirectory(root)
 	if err := os.MkdirAll(dir, 0o777); err != nil {
+		return ci.Archive{}, err
+	}
+	// What a process that ended during its copy left.
+	if err := removeImageFiles(dir, func(name string) bool { return strings.HasPrefix(name, ".tmp") }); err != nil {
 		return ci.Archive{}, err
 	}
 	tmp, err := os.CreateTemp(dir, ".tmp*")
@@ -253,7 +259,12 @@ func SaveImage(root, source string) (ci.Archive, error) {
 		}
 	}()
 	hash := sha256.New()
-	copied := copyFile(io.MultiWriter(tmp, hash), source)
+	_, copied := io.Copy(io.MultiWriter(tmp, hash), readerFunc(func(p []byte) (int, error) {
+		if err := ctx.Err(); err != nil {
+			return 0, err
+		}
+		return source.Read(p)
+	}))
 	if err := errors.Join(copied, tmp.Close()); err != nil {
 		return ci.Archive{}, err
 	}
@@ -290,22 +301,28 @@ func SaveImage(root, source string) (ci.Archive, error) {
 	if err := base.AtomicWrite(filepath.Join(dir, "catalog.json"), data); err != nil {
 		return ci.Archive{}, err
 	}
+	// An already-open stream keeps its file; a stale catalog reader retries
+	// on its next pass.
+	return archive, removeImageFiles(dir, func(name string) bool {
+		id, ok := strings.CutSuffix(name, ".tar")
+		return ok && id != "" && !slices.ContainsFunc(catalog, func(a ci.Archive) bool { return a.ID == id })
+	})
+}
+
+// removeImageFiles removes the files of dir whose name is unused.
+func removeImageFiles(dir string, unused func(name string) bool) error {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return ci.Archive{}, err
+		return err
 	}
 	for _, entry := range entries {
-		id, ok := strings.CutSuffix(entry.Name(), ".tar")
-		if !ok || id == "" || slices.ContainsFunc(catalog, func(a ci.Archive) bool { return a.ID == id }) {
-			continue
-		}
-		// An already-open stream keeps its file; a stale catalog reader
-		// retries on its next pass.
-		if err := os.Remove(filepath.Join(dir, entry.Name())); err != nil {
-			return ci.Archive{}, err
+		if unused(entry.Name()) {
+			if err := os.Remove(filepath.Join(dir, entry.Name())); err != nil {
+				return err
+			}
 		}
 	}
-	return archive, nil
+	return nil
 }
 
 // message is an error whose text is a sentence shown as it is.
@@ -313,12 +330,6 @@ type message string
 
 func (m message) Error() string { return string(m) }
 
-func copyFile(to io.Writer, path string) error {
-	file, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-	defer file.Close()
-	_, err = io.Copy(to, file)
-	return err
-}
+type readerFunc func([]byte) (int, error)
+
+func (f readerFunc) Read(p []byte) (int, error) { return f(p) }

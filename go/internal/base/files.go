@@ -108,7 +108,12 @@ func tryLockIn(root, name string) (*FileLock, error) {
 func openLockRoot(root string) (*Dir, error) {
 	real, err := Canonicalize(root)
 	if errors.Is(err, fs.ErrNotExist) {
-		return OpenHostDirectory(root, true)
+		dir, refused := OpenHostDirectory(root, true)
+		if problem, ok := errors.AsType[*PathProblem](refused); ok && problem.Kind == PathLink {
+			// The link is allowed; what it leads to is missing.
+			return nil, unavailable(root, err)
+		}
+		return dir, refused
 	}
 	if err != nil {
 		return nil, unavailable(root, err)

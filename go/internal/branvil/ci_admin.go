@@ -3,7 +3,6 @@ package branvil
 import (
 	"context"
 	"errors"
-	"io/fs"
 	"maps"
 	"net/http"
 	"os"
@@ -11,6 +10,7 @@ import (
 	"slices"
 	"strings"
 
+	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/branvil/cifile"
 	"guildbotics/go/internal/branvil/store"
 	"guildbotics/go/internal/loopbackauth"
@@ -214,37 +214,79 @@ func (a *App) pullCIImage(reference string) error {
 }
 
 // loadCIImage starts loading an archive on this machine into the automatic
-// runner, and answers the settings.
+// runner, and answers the settings. The load copies the file opened here,
+// whatever path names by then.
 func (a *App) loadCIImage(ctx context.Context, path string) (*CISettingsView, error) {
 	path = strings.TrimSpace(path)
-	if !filepath.IsAbs(path) {
-		return nil, errInvalid("Give the absolute path of the archive on the Hub.")
-	}
-	info, err := os.Lstat(path)
-	switch {
-	case err != nil:
-		var pathErr *fs.PathError
-		if errors.As(err, &pathErr) {
-			err = pathErr.Err
+	source, err := openArchive(path)
+	if err != nil {
+		lang, langErr := a.Layout.ownerLanguage()
+		if langErr != nil {
+			return nil, langErr
 		}
-		return nil, errInvalid("%s cannot be read: %v", path, err)
-	case !info.Mode().IsRegular():
-		return nil, errInvalid("%s is not a regular file.", path)
+		return nil, archiveRefusal(base.Language(lang.Language), path, err)
 	}
 	if err := a.ci.settings.Begin("load", path); err != nil {
+		_ = source.Close()
 		return nil, settingsError(err)
 	}
 	go func() {
-		a.ci.settings.End(a.storeArchive(context.Background(), string(a.Layout), path))
+		a.ci.settings.End(a.storeArchive(string(a.Layout), source))
 	}()
 	return a.ciSettingsView(ctx)
 }
 
-// storeArchive keeps the archive at path in the Hub's catalog for the
-// runners of its CPU, and loads it into the runner cache when it is this machine's CPU.
-func (a *App) storeArchive(ctx context.Context, root, path string) ([]cifile.Loaded, error) {
-	archive, err := cifile.SaveImage(root, path)
+// openArchive opens the regular file at path, an absolute name without a
+// link at any component.
+func openArchive(path string) (*os.File, error) {
+	path, err := base.NormalizePath(path, "")
 	if err != nil {
+		return nil, err
+	}
+	dir, err := base.OpenHostDirectory(filepath.Dir(path), false)
+	if err != nil {
+		return nil, err
+	}
+	defer dir.Close()
+	return dir.OpenRegular(filepath.Base(path))
+}
+
+// archiveRefusal says in language why the archive at path is not opened.
+func archiveRefusal(language, path string, err error) error {
+	key, reason := "integrations.branvil.api.ci_image_unreadable", err
+	if problem, ok := errors.AsType[*base.PathProblem](err); ok {
+		switch problem.Kind {
+		case base.PathInvalid:
+			key = "integrations.branvil.api.ci_image_invalid"
+		case base.PathLink:
+			key = "integrations.branvil.api.ci_image_link"
+		default:
+			reason = problem.Err
+		}
+	}
+	return errInvalid("%s", base.T(language, key, "path", path, "reason", reason.Error()))
+}
+
+// storeArchive keeps the archive source, which it closes, in the Hub's
+// catalog for the runners of its CPU, and loads it into the runner cache
+// when it is this machine's CPU. A closing service ends the copy and waits
+// for its cleanup.
+func (a *App) storeArchive(root string, source *os.File) ([]cifile.Loaded, error) {
+	defer source.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() {
+		select {
+		case <-a.closing:
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+	var archive ci.Archive
+	if err := a.Finish(ctx, func(context.Context) (err error) {
+		archive, err = cifile.SaveImage(ctx, root, source)
+		return err
+	}); err != nil {
 		return nil, err
 	}
 	if !slices.ContainsFunc(archive.Images, func(i ci.Image) bool { return i.Architecture != ci.Architecture() }) {
@@ -252,7 +294,7 @@ func (a *App) storeArchive(ctx context.Context, root, path string) ([]cifile.Loa
 		if err != nil {
 			return nil, err
 		}
-		result, err := a.runExecutor(ctx, RunnerOperation{Action: "load", Target: stored})
+		result, err := a.runExecutor(context.Background(), RunnerOperation{Action: "load", Target: stored})
 		return result.Loaded, err
 	}
 	loaded := make([]cifile.Loaded, len(archive.Images))

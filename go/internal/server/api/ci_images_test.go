@@ -2,6 +2,7 @@ package api_test
 
 import (
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -43,15 +44,30 @@ func TestCIImageRoutesActAsTheBranvilOwnerAndExplainRefusals(t *testing.T) {
 	} else if _, ok := body["images"].(map[string]any); !ok {
 		t.Errorf("state: %s", state.Body)
 	}
-	refused := f.Call(t, "POST", ciImagesPath, map[string]any{"path": "relative.tar"})
-	body := refused.JSON(t)
-	message, _ := body["message"].(string)
-	if refused.Status != http.StatusBadRequest || body["code"] != "branvil" ||
-		!strings.Contains(message, "absolute path") || strings.Contains(message, "%{") {
-		t.Errorf("refused: %d %s", refused.Status, refused.Body)
-	}
-
 	archive, architecture := branviltest.ForeignArchive(t)
+	links := t.TempDir()
+	for name, target := range map[string]string{"file.tar": archive, "folder": filepath.Dir(archive)} {
+		if err := os.Symlink(target, filepath.Join(links, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for path, reason := range map[string]string{
+		"relative.tar":                                         "absolute path",
+		filepath.Dir(archive):                                  "regular file",
+		filepath.Join(links, "file.tar"):                       "real path",
+		filepath.Join(links, "folder", filepath.Base(archive)): "real path",
+	} {
+		refused := f.Call(t, "POST", ciImagesPath, map[string]any{"path": path})
+		body := refused.JSON(t)
+		message, _ := body["message"].(string)
+		if refused.Status != http.StatusBadRequest || body["code"] != "branvil" ||
+			!strings.Contains(message, reason) || strings.Contains(message, "%{") {
+			t.Errorf("%s refused: %d %s", path, refused.Status, refused.Body)
+		}
+	}
+	if catalog, err := cifile.ListImages(data); err != nil || len(catalog) != 0 {
+		t.Errorf("catalog after refusals: %v %v", catalog, err)
+	}
 	load := f.Call(t, "POST", ciImagesPath, map[string]any{"path": archive})
 	if load.Status != http.StatusOK {
 		t.Fatalf("load: %d %s", load.Status, load.Body)

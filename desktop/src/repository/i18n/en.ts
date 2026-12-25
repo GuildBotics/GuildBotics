@@ -1089,7 +1089,8 @@ export const en = {
   "ci.settings.pullReference": "Image reference",
   "ci.settings.load": "Load from a file on the Hub",
   "ci.settings.loadPath": "Absolute path of the archive",
-  "ci.settings.loadHelp": "A docker save or OCI archive (.tar) on the Hub.",
+  "ci.settings.loadHelp":
+    "A docker save or OCI archive (.tar) on the Hub. Use an archive from a source you trust, in a folder only you can write to, and give its real path without links. Do not change the file until it has been added.",
   "ci.settings.addSubmit": "Add",
   "ci.settings.busy": "Another image operation is running. Try again when it has finished.",
   "ci.settings.loaded": "Added images",
