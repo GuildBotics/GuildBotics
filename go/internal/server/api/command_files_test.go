@@ -354,6 +354,35 @@ func TestACommandsDirectoryLinkedOutsideTheConfigurationHoldsNoSharedFile(t *tes
 	}
 }
 
+// A commands directory outside is not even listed, so what is wrong with it is
+// no error of the screen's; one inside that cannot be listed still is.
+func TestOnlyACommandsDirectoryInTheConfigurationIsListed(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("the links are Unix ones")
+	}
+	c := newCommandsFixture(t, "en", nil)
+	for _, place := range []struct {
+		file   string
+		status int
+	}{
+		{filepath.Join(c.Root, "outside.md"), http.StatusOK},
+		{filepath.Join(filepath.Dir(c.commands()), "inside.md"), http.StatusInternalServerError},
+	} {
+		c.write(place.file, "no directory\n")
+		if err := os.RemoveAll(c.commands()); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(place.file, c.commands()); err != nil {
+			t.Fatal(err)
+		}
+		status, answer := c.call("GET", "/commands/files", nil)
+		if status != place.status || status == http.StatusOK && !sameJSON(t, answer, `{"files": []}`) {
+			t.Errorf("%s: %d %v", place.file, status, answer)
+		}
+	}
+}
+
 func TestReservedMetadataFilesAreNeverSelected(t *testing.T) {
 	t.Parallel()
 	for _, reserved := range []struct{ language, file string }{
