@@ -263,6 +263,11 @@ func ResolveGuest(r CommandRoots, workspace, identityRoot, person string) (wire.
 	}
 	names := map[string]bool{}
 	for _, directory := range []string{under(r.Templates, "commands"), under(r.Config, "commands"), under(r.Config, "team/members/"+person+"/commands")} {
+		if inside, err := r.inside(directory); err != nil {
+			return wire.ResolvedGuestJson{}, err
+		} else if !inside {
+			continue
+		}
 		if err := guestInventory(directory, directory, team.Language, names); err != nil {
 			return wire.ResolvedGuestJson{}, err
 		}

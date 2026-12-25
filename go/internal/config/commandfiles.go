@@ -91,16 +91,29 @@ func pathWithin(path, root string) bool {
 
 func (r CommandRoots) shared() string { return under(r.Config, "commands") }
 
-// sharedInside is whether the shared commands, which need not exist yet, are
-// in the configuration once links are resolved. The screens neither list nor
-// change them anywhere else.
-func (r CommandRoots) sharedInside() (bool, error) {
-	root, err := base.ResolvedPath(r.shared())
+// inside is whether path, which need not exist yet, is still in the root it
+// is spelled under once links are resolved. Commands are neither listed, read
+// nor changed anywhere else.
+func (r CommandRoots) inside(path string) (bool, error) {
+	root := r.Config
+	if pathWithin(path, r.Templates) {
+		root = r.Templates
+	}
+	resolved, err := base.ResolvedPath(path)
 	if err != nil {
 		return false, err
 	}
-	config, err := base.ResolvedPath(r.Config)
-	return err == nil && pathWithin(root, config), err
+	root, err = base.ResolvedPath(root)
+	return err == nil && pathWithin(resolved, root), err
+}
+
+// readable is whether path names something in its root.
+func (r CommandRoots) readable(path string) bool {
+	if !exists(path) {
+		return false
+	}
+	inside, err := r.inside(path)
+	return err == nil && inside
 }
 
 // holds is whether path, spelled plainly, is a file the screens may read and
@@ -108,7 +121,7 @@ func (r CommandRoots) sharedInside() (bool, error) {
 // name, which a change replaces or removes, and what it leads to.
 func (r CommandRoots) holds(path string) bool {
 	root := r.shared()
-	inside, err := r.sharedInside()
+	inside, err := r.inside(root)
 	return err == nil && inside && path == filepath.Clean(path) &&
 		withinRoot(filepath.Dir(path), root) && withinRoot(path, root)
 }
@@ -116,7 +129,7 @@ func (r CommandRoots) holds(path string) bool {
 // SharedFiles are the effective shared command files in language.
 func (r CommandRoots) SharedFiles(language string) (map[string]any, error) {
 	files := []any{}
-	if inside, err := r.sharedInside(); err != nil {
+	if inside, err := r.inside(r.shared()); err != nil {
 		return nil, err
 	} else if !inside {
 		return map[string]any{"files": files}, nil
