@@ -153,12 +153,16 @@ func HostDirectory(path string, missing bool) (string, error) {
 }
 
 // PathWithin is whether the plain absolute path is root or below it, by its
-// spelling or by the directory it opens: a case-insensitive volume or a
-// mount gives one directory several names. Either may not exist yet.
+// spelling or by the directory it opens: a case-insensitive volume, a mount
+// or a link gives one directory several names. Either may not exist yet.
 func PathWithin(path, root string) bool {
 	rootInfo, rootErr := os.Stat(root)
 	for {
 		if path == root {
+			return true
+		}
+		// What a link leads to has parents of its own.
+		if real, err := filepath.EvalSymlinks(path); err == nil && real != path && PathWithin(real, root) {
 			return true
 		}
 		if info, err := os.Stat(path); err == nil && rootErr == nil && os.SameFile(info, rootInfo) {

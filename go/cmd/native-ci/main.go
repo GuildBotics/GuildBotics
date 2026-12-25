@@ -83,6 +83,7 @@ TestProtectedRootsIncludeCredentialAliasesAndRegisteredWorkspaces
 TestSnapshotOfAnotherDiskLayoutNeedsRebuilding
 TestASnapshotBootsOnlyOnItsOneRawLayer
 TestABackupRefusesTheDataDirectoryInAnotherSpelling
+TestAMoveTellsAnOverlapFromASeparateDirectoryInAnotherSpelling
 `
 
 type pkg struct {
