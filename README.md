@@ -44,6 +44,8 @@ In **First setup**:
 
 To keep the settings on another disk, make only `.guildbotics` itself a link. If `local`, `local/run`, or `local/run/shared-write.lock` below it is a link, GuildBotics refuses to open the workspace: replace the link with a real directory, or delete the linked lock file, and open it again. A link inside `config` must stay inside `config`, and a link at `local/debug.env` inside `.guildbotics`: GuildBotics does not read team, transcript, or debug settings that a link takes elsewhere. While it cannot read `config/transcripts.yml`, it removes no old transcripts, so replace the link with a real file to resume the cleanup. Let only the OS account that runs GuildBotics write to `.guildbotics` and `~/.guildbotics/data`, and do not open one folder from two Hubs, for example on a network drive. If a lock file is replaced while in use, or a drive does not share locks, simultaneous saves can overwrite each other. In that case stop the other writer and restore the settings from a backup.
 
+A command file or `commands` directory in `config` that a link takes outside `config` is neither offered nor run. GuildBotics uses the next command of the same name instead, such as the bundled one, and reports the command as not found when there is none. Put the real file in `config`.
+
 ### Hub updates
 
 The service checks for stable releases about every five minutes and updates automatically. Owners can opt into previews under **Settings → Machines → the Hub row → Hub updates**. Returning to stable never downgrades the Hub. Existing installations keep their source until you choose.

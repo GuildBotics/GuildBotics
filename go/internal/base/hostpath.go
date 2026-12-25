@@ -215,10 +215,12 @@ func OpenHostDirectory(path string, create bool) (*Dir, error) {
 	}
 	for _, name := range components(path) {
 		next, err := dir.enter(name, create)
-		_ = dir.Close()
 		if err != nil {
-			return nil, unavailable(path, err)
+			problem := dir.problem(name, err)
+			_ = dir.Close()
+			return nil, problem
 		}
+		_ = dir.Close()
 		dir = next
 	}
 	return dir, nil

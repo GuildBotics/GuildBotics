@@ -102,7 +102,13 @@ func TestAWorkspaceIsNotOpenedWhereItsLockLeadsElsewhere(t *testing.T) {
 				t.Fatal(err)
 			}
 			before := treeOf(t, outside)
-			wantConfigCode(t, f.result(t, "POST", "/workspace", map[string]any{"workspace_dir": opened}, 400), "unsafe_host_path")
+			refused := f.result(t, "POST", "/workspace", map[string]any{"workspace_dir": opened}, 400)
+			wantConfigCode(t, refused, "unsafe_host_path")
+			// Only .guildbotics itself may be a link, so that refusal is about
+			// what is missing.
+			if missing := strings.Contains(fmt.Sprint(refused), "no such file"); missing != (linked.link == "") {
+				t.Errorf("the refusal is %v", refused)
+			}
 			if after := treeOf(t, outside); !maps.Equal(before, after) {
 				t.Errorf("outside was %q, is %q", before, after)
 			}

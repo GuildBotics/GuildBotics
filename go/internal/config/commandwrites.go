@@ -322,7 +322,7 @@ func (r CommandRoots) prospective(command string, format CommandFormat, language
 	target := under(root, relative)
 	resolvedTarget, targetErr := base.ResolvedPath(target)
 	resolvedRoot, rootErr := base.ResolvedPath(root)
-	inside, insideErr := r.sharedInside()
+	inside, insideErr := r.inside(root)
 	if targetErr != nil || rootErr != nil || insideErr != nil || !inside || !pathWithin(resolvedTarget, resolvedRoot) {
 		return "", refusedChange(404, "command_file_not_found", "command_file_not_found.escapes", "relative", relative)
 	}
@@ -340,7 +340,7 @@ func (r CommandRoots) prospective(command string, format CommandFormat, language
 	runs := ""
 	if candidates, err := r.Candidates(name, language, ""); err == nil {
 		for _, path := range candidates {
-			if path == target || isFile(path) {
+			if path == target || isFile(path) && r.readable(path) {
 				runs = path
 				break
 			}

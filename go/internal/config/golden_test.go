@@ -18,7 +18,8 @@ import (
 // test_commands_golden.py checks; resolution and the team are the host's
 // alone.
 
-const templatesDir = "../../../guildbotics/templates"
+// templatesDir is absolute, as the host names its roots.
+var templatesDir, _ = filepath.Abs("../../../guildbotics/templates")
 
 func goldenRecord(t *testing.T, name string) map[string]any {
 	t.Helper()
