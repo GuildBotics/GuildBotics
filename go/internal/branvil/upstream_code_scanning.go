@@ -62,8 +62,15 @@ type codeScanningAlert struct {
 	Ref              string  `json:"ref"`
 	Commit           string  `json:"commit_sha"`
 	Category         string  `json:"category"`
-	// BlockedBy is what makes the alert block: ruleset, required_check.
+	// BlockedBy is what makes the alert block: ruleset, required_check, or
+	// reevaluation, when this pull request changed what its dismissal rests on.
 	BlockedBy []string `json:"blocked_by"`
+	// Changed is what the pull request changed of it.
+	Changed []string `json:"changed,omitzero"`
+	// Awaits is who the alert waits for where GuildBotics judges alerts, and
+	// Unready why it leaves this one to people.
+	Awaits  string  `json:"awaits,omitzero"`
+	Unready *string `json:"unready,omitzero"`
 	// Paths are the steps from a source to the alert, read on request. An
 	// alert without a data flow has none; PathsError tells an unread path.
 	Paths      *[]codeScanningPath `json:"paths,omitzero"`
@@ -83,6 +90,10 @@ type codeScanningStep struct {
 
 func (a codeScanningAlert) place() string { return fmt.Sprintf("%s:%d", a.Path, a.StartLine) }
 
+func (a codeScanningAlert) row() string {
+	return fmt.Sprintf("- [#%d](%s) `%s` (%s) `%s`", a.Number, a.URL, a.Rule, a.level(), a.place())
+}
+
 func (a codeScanningAlert) level() string {
 	if a.SecuritySeverity != nil {
 		return *a.SecuritySeverity
@@ -93,11 +104,18 @@ func (a codeScanningAlert) level() string {
 type githubScanAlert struct {
 	Number uint64
 	URL    string `json:"html_url"`
+	State  string
 	Rule   struct {
 		ID, Description, Severity string
+		Full                      string  `json:"full_description"`
 		SecuritySeverity          *string `json:"security_severity_level"`
 	}
-	Instance struct {
+	DismissedBy      struct{ Login string } `json:"dismissed_by"`
+	UpdatedAt        string                 `json:"updated_at"`
+	DismissedAt      string                 `json:"dismissed_at"`
+	DismissedReason  string                 `json:"dismissed_reason"`
+	DismissedComment string                 `json:"dismissed_comment"`
+	Instance         struct {
 		Ref, Category string
 		Commit        string `json:"commit_sha"`
 		Message       struct{ Text string }
@@ -495,39 +513,92 @@ func (s *codeScanning) notice(language string) string {
 	}
 	var rows []string
 	for _, alert := range alerts {
-		rows = append(rows, fmt.Sprintf("- [#%d](%s) `%s` (%s) `%s`", alert.Number, alert.URL, alert.Rule, alert.level(), alert.place()))
+		rows = append(rows, alert.row())
+		if len(alert.Changed) > 0 {
+			rows = append(rows, base.T(language, "integrations.branvil.api.code_scanning_reopened", "changed", scanList(alert.Changed)))
+		}
+		switch {
+		case alert.Unready != nil:
+			rows = append(rows, base.T(language, "integrations.branvil.api.code_scanning_unready", "why", *alert.Unready))
+		case alert.Awaits == scanAwaitsAuthor:
+			rows = append(rows, base.T(language, "integrations.branvil.api.code_scanning_judge"))
+		}
 	}
 	return base.T(language, key, "head", s.Head,
 		"count", strconv.Itoa(count), "alerts", strings.Join(rows, "\n"))
 }
 
 type githubAnalysis struct {
-	ID       uint64
-	Category string
+	ID       uint64 `json:"id"`
+	Category string `json:"category"`
 	Commit   string `json:"commit_sha"`
+	Error    string `json:"error,omitzero"`
+	// Key and Environment tell the workflow, the job and its matrix values.
+	Key         string `json:"analysis_key,omitzero"`
+	Environment string `json:"environment,omitzero"`
+	Tool        struct {
+		Version *string `json:"version,omitzero"`
+	} `json:"tool,omitzero"`
 }
 
 type githubSARIF struct {
 	Runs []struct {
-		Results []struct {
-			Properties struct {
-				Alert uint64 `json:"github/alertNumber"`
-			}
-			CodeFlows []struct {
-				ThreadFlows []struct {
-					Locations []struct {
-						Location struct {
-							Physical struct {
-								Artifact struct{ URI string }       `json:"artifactLocation"`
-								Region   struct{ StartLine uint64 } `json:"region"`
-							} `json:"physicalLocation"`
-							Message struct{ Text string }
-						}
-					}
-				}
+		Results []sarifResult
+		// Properties has the limit that the workflow states with
+		// --sarif-run-property=maxPaths=<n>.
+		Properties struct {
+			MaxPaths string `json:"maxPaths"`
+		}
+		Tool struct {
+			Extensions []struct {
+				Name    string
+				Version string `json:"semanticVersion"`
 			}
 		}
 	}
+}
+
+type sarifResult struct {
+	RuleID     string `json:"ruleId"`
+	Properties struct {
+		Alert uint64 `json:"github/alertNumber"`
+	}
+	Locations []sarifPhysical
+	CodeFlows []struct {
+		ThreadFlows []struct {
+			Locations []struct{ Location sarifPhysical }
+		}
+	}
+}
+
+type sarifPhysical struct {
+	Physical struct {
+		Artifact struct{ URI string }       `json:"artifactLocation"`
+		Region   struct{ StartLine uint64 } `json:"region"`
+	} `json:"physicalLocation"`
+	Message struct{ Text string }
+}
+
+func (at *sarifPhysical) step(token string) codeScanningStep {
+	file := at.Physical.Artifact.URI
+	if decoded, err := url.PathUnescape(file); err == nil {
+		file = decoded
+	}
+	return codeScanningStep{Path: file, Line: at.Physical.Region.StartLine, Message: redactUpstream(at.Message.Text, token)}
+}
+
+// flowPath shortens a data flow for reading. Its ends, the source and the
+// sink, matter most.
+func flowPath(locations []struct{ Location sarifPhysical }, token string) codeScanningPath {
+	path := codeScanningPath{Steps: []codeScanningStep{}}
+	for i := range locations {
+		if n := len(locations); n > maxScanPathSteps && i >= maxScanPathSteps/2 && i < n-maxScanPathSteps/2 {
+			path.Truncated = true
+			continue
+		}
+		path.Steps = append(path.Steps, locations[i].Location.step(token))
+	}
+	return path
 }
 
 // described are the alerts of a verdict that carry details.
@@ -606,21 +677,7 @@ func (g *githubHost) scanPaths(ctx context.Context, who upstreamUser, repository
 						if len(paths) == maxScanPaths {
 							return paths, nil
 						}
-						path := codeScanningPath{Steps: []codeScanningStep{}}
-						// The ends of a flow, its source and sink, matter most.
-						for i, at := range thread.Locations {
-							if n := len(thread.Locations); n > maxScanPathSteps && i >= maxScanPathSteps/2 && i < n-maxScanPathSteps/2 {
-								path.Truncated = true
-								continue
-							}
-							file := at.Location.Physical.Artifact.URI
-							if decoded, err := url.PathUnescape(file); err == nil {
-								file = decoded
-							}
-							path.Steps = append(path.Steps, codeScanningStep{Path: file,
-								Line: at.Location.Physical.Region.StartLine, Message: redactUpstream(at.Location.Message.Text, who.token)})
-						}
-						paths = append(paths, path)
+						paths = append(paths, flowPath(thread.Locations, who.token))
 					}
 				}
 				return paths, nil

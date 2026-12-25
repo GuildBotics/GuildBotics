@@ -191,7 +191,11 @@ func (a *App) sweepPullLanding(ctx context.Context, id string, number uint64, no
 				return err
 			}
 			if scan != nil {
-				if told, ok := scan.told(); ok && told != view.CodeScanningTold {
+				ready, err := a.scanStates(repo, number, scan)
+				if err != nil {
+					return err
+				}
+				if told, ok := scan.told(); ok && ready && told != view.CodeScanningTold {
 					lang, err := a.Layout.ownerLanguage()
 					if err != nil {
 						return err
@@ -204,7 +208,7 @@ func (a *App) sweepPullLanding(ctx context.Context, id string, number uint64, no
 		// The record keeps what the CI queue reads of the pair (the jobs
 		// the base requires of this head) as well as what was said.
 		return a.Store.Write(func(w *store.Writer) error {
-			record := landingRecord{view.landingState, view.errorUpstream}
+			record := landingRecord{landingState: view.landingState, ErrorUpstream: view.errorUpstream}
 			var saved landingRecord
 			found, err := w.Get(store.Landing, itemKey(id, number), &saved)
 			if err != nil {

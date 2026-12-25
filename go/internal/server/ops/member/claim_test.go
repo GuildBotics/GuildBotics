@@ -223,6 +223,11 @@ func TestReviewRepliesRemainIndependentOfAuthorWork(t *testing.T) {
 		}
 		responseObject(t, e.operation(inv, body, command...))
 	}
+	judgement := `{"verdict": "undecided", "reason": "No access to the code."}`
+	if r := e.operation(inv, judgement, "pr", "alert", "judge", "--url", url, "--alert", "7", "--head", head); r.ExitCode == 0 ||
+		!strings.Contains(r.Stderr, "does not judge CodeQL alerts") {
+		t.Fatal(r)
+	}
 }
 
 func TestCurrentGitClaimsBeforeTheLocalCommitAndReleasesOnExit(t *testing.T) {

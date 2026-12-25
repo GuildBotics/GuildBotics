@@ -341,8 +341,18 @@ func recordTestFailures(w *store.Writer, x *Attempt, names []string) error {
 }
 
 // readJUnit is the failing test names of the JUnit report x's job declares
-// (sorted, unique), nil when it declares none or it cannot be read (logged).
+// (sorted, unique), nil when there is none to read.
 func (a *App) readJUnit(x *Attempt) *[]string {
+	cases, ok := a.testCases(x)
+	if !ok {
+		return nil
+	}
+	return ptr(cifile.FailedNames(cases))
+}
+
+// testCases are the results in the JUnit report x's job declares; false when
+// it declares none or it cannot be read (logged).
+func (a *App) testCases(x *Attempt) ([]cifile.Case, bool) {
 	var artifact, report string
 	for _, def := range x.Job.Artifacts {
 		if def.JUnit != nil {
@@ -351,12 +361,12 @@ func (a *App) readJUnit(x *Attempt) *[]string {
 		}
 	}
 	if artifact == "" || x.ArtifactsPruned || !slices.ContainsFunc(x.Artifacts, func(m ArtifactMeta) bool { return m.Name == artifact }) {
-		return nil
+		return nil, false
 	}
-	names, err := cifile.ReadReport(a.ArtifactPath(x.ID, artifact), report)
+	cases, err := cifile.ReadReport(a.ArtifactPath(x.ID, artifact), report)
 	if err != nil {
 		slog.Warn("Could not read the declared JUnit report", "attempt", x.ID)
-		return nil
+		return nil, false
 	}
-	return &names
+	return cases, true
 }

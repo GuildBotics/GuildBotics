@@ -65,6 +65,24 @@ type UpstreamConfig struct {
 	// event within which the host may still register checks of the head.
 	ChecksRegistrationSecs uint64       `toml:"checks_registration_secs"`
 	GitHub                 GitHubConfig `toml:"github"`
+	// CodeScanning are the repositories whose CodeQL alerts GuildBotics may
+	// dismiss and reopen. There are none by default.
+	CodeScanning []CodeScanningConfig `toml:"code_scanning"`
+}
+
+// CodeScanningConfig lets GuildBotics dismiss the false positives of one
+// GitHub repository and reopen them when their grounds change.
+type CodeScanningConfig struct {
+	// Repository is `<owner>/<name>` on GitHub.
+	Repository string `toml:"repository"`
+	// Account is the member whose GitHub account changes the alerts.
+	Account string `toml:"account"`
+	// Workflow is the analysis' file name in .github/workflows. It takes the
+	// input max_paths when it is dispatched, and reports the number of data
+	// flows per alert it applied as the property maxPaths of its SARIF runs.
+	Workflow string `toml:"workflow"`
+	// Categories are the analyses that have to report on every head.
+	Categories []string `toml:"categories"`
 }
 
 // GitHubConfig is where GitHub is (changed only to point tests at a stand-in).
@@ -147,6 +165,12 @@ func ParseConfigText(text []byte) (ConfigFile, error) {
 	}
 	if err := file.Runner.Validate(); err != nil {
 		return file, err
+	}
+	for _, c := range file.Upstream.CodeScanning {
+		if !githubRepo.MatchString(c.Repository) || c.Account == "" || len(c.Categories) == 0 ||
+			c.Workflow == "" || filepath.Base(c.Workflow) != c.Workflow {
+			return file, fmt.Errorf("[[upstream.code_scanning]] needs repository, account, workflow (a file name) and categories")
+		}
 	}
 	_, err := ci.ParseConfig(file.CI)
 	return file, err

@@ -16,6 +16,7 @@
     "--add-keyword",
     "--add-label",
     "--after",
+    "--alert",
     "--assignee",
     "--base",
     "--before",

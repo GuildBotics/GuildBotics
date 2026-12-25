@@ -42,7 +42,7 @@ func wantReuse(t *testing.T, c *Claimed, source string, basis ci.Basis) {
 func TestReuseOffersOnlyKeptExecutionsOfTheSameJobAndInputs(t *testing.T) {
 	t.Parallel()
 	for _, name := range []string{"other_pull", "protected", "definition", "tmpfs", "ram_workspace", "network",
-		"pruned", "reused", "failure", "other_repo", "wrong_inputs", "artifact_identity", "retry"} {
+		"pruned", "reused", "failure", "other_repo", "wrong_inputs", "artifact_identity", "test_report", "retry"} {
 		t.Run(name, func(t *testing.T) {
 			ciStore(t, func(w *store.Writer) error {
 				first, next := reuseHead("h1", "feature", "d1"), reuseHead("h3", "feature", "d1")
@@ -71,6 +71,10 @@ func TestReuseOffersOnlyKeptExecutionsOfTheSameJobAndInputs(t *testing.T) {
 					artifacts := []ci.ArtifactDef{{Name: "client", Paths: []string{"client.exe"}}}
 					first.Pipeline.Jobs[0].Artifacts, next.Pipeline.Jobs[0].Artifacts = artifacts, artifacts
 				}
+				if name == "test_report" {
+					report := []ci.ArtifactDef{{Name: "tests", Paths: []string{"junit.xml"}, JUnit: ptr("junit.xml")}}
+					first.Pipeline.Jobs[0].Artifacts, next.Pipeline.Jobs[0].Artifacts = report, report
+				}
 				source := endReuse(t, w, offerReuse(t, w, first, ciT0), conclusion, nil, ciT0)
 				if name == "reused" {
 					c := offerReuse(t, w, reuseHead("h2", "other", "d1"), ciT1)
@@ -90,7 +94,7 @@ func TestReuseOffersOnlyKeptExecutionsOfTheSameJobAndInputs(t *testing.T) {
 					must[*Attempt](t)(retry(w, end.ID, 10, ciT2))
 					c = must[*Claimed](t)(claim(w, "r", 60, ciT2))
 				}
-				if name == "protected" || name == "other_pull" {
+				if name == "protected" || name == "other_pull" || name == "test_report" {
 					wantReuse(t, c, source.ID, ci.BasisPaths)
 					return nil
 				}

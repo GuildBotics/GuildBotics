@@ -19,7 +19,7 @@ import (
 var evidenceKinds = map[string]string{
 	"checks retry": "checks_retry", "ticket comment": "issue_comment", "ticket create": "issue_create", "ticket update": "issue_update",
 	"pr comment": "pr_comment", "pr create": "pr_create", "pr update": "pr_update", "pr review": "pr_review",
-	"pr review-comment": "pr_review_comment", "pr reply": "pr_reply", "ticket reaction add": "reaction_add", "pr reaction add": "reaction_add",
+	"pr review-comment": "pr_review_comment", "pr alert judge": "pr_alert_judge", "pr reply": "pr_reply", "ticket reaction add": "reaction_add", "pr reaction add": "reaction_add",
 	"chat post": "chat_post", "chat reply": "chat_reply", "chat reaction add": "chat_reaction", "chat noop": "chat_noop",
 	"git commit": "git_commit", "git push": "git_push", "git publish": "git_publish",
 }

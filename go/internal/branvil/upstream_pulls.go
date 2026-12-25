@@ -520,6 +520,9 @@ func (a *App) syncUpstreamPull(ctx context.Context, repo *Repo, number uint64) e
 		}
 		check := a.readGitHubChecks(ctx, reader, x)
 		a.readCodeScanning(ctx, reader, repo, x, &host, check)
+		if err = a.recheckScans(ctx, repo, p, x); err != nil {
+			return fail(err)
+		}
 	}
 	_, err = a.savePublication(repo, p.Number, x, open)
 	return err

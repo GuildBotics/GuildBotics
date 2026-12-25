@@ -1462,6 +1462,50 @@
     "content_required": true,
     "help": "Create a new inline review comment on a diff line of the head the member read; when the head has moved, read the new commits and comment again."
   },
+  "pr alert judge": {
+    "options": [
+      {
+        "spelling": "--person",
+        "required": true
+      },
+      {
+        "spelling": "--url",
+        "required": true,
+        "help": "Pull request URL."
+      },
+      {
+        "spelling": "--alert",
+        "required": true,
+        "integer": true,
+        "min": 1,
+        "help": "CodeQL alert number."
+      },
+      {
+        "spelling": "--head",
+        "required": true,
+        "help": "The head commit (head_sha) the member read; refused when the PR's head has moved since."
+      },
+      {
+        "spelling": "--content-file",
+        "path": "content"
+      },
+      {
+        "spelling": "--content-stdin",
+        "flag": true
+      },
+      {
+        "spelling": "--format",
+        "default": "json",
+        "choices": [
+          "json",
+          "markdown"
+        ]
+      }
+    ],
+    "read_only": false,
+    "content_required": true,
+    "help": "Submit your judgement of one CodeQL alert as a JSON object, on the head you read. `pr read --resource code_scanning_alert` shows what it has to answer; a refusal names what is missing and records nothing. Nobody but GuildBotics dismisses the alert, and only when the author's and the reviewer's judgements, the entries, the tests and the head's CI all support it."
+  },
   "pr reply": {
     "options": [
       {
@@ -1983,7 +2027,8 @@
           "pull_request_reviews",
           "pull_request_files",
           "pull_request_threads",
-          "pull_request_readiness"
+          "pull_request_readiness",
+          "code_scanning_alert"
         ],
         "help": "Resource to read; see member help for its conditions."
       },
@@ -2011,7 +2056,7 @@
         ]
       }
     ],
-    "help": "Read one bounded page of a PR's resource: pull_requests, pull_request_comments (conversation comments), pull_request_reviews, pull_request_files, pull_request_threads (each with all of its comments), or pull_request_readiness. Collections accept page_size (1-100). Readiness accepts failed_logs (boolean) and log_tail_bytes (1-65536, default 65536). Results contain the items and continuation; reuse identical conditions for the next page. HTTP methods, headers, and GraphQL are not accepted."
+    "help": "Read one bounded page of a PR's resource: pull_requests, pull_request_comments (conversation comments), pull_request_reviews, pull_request_files, pull_request_threads (each with all of its comments), pull_request_readiness, or code_scanning_alert (one CodeQL alert of the PR by the condition id: every entry into it, the required checks and the judgements you may see). Collections accept page_size (1-100). Readiness accepts failed_logs (boolean) and log_tail_bytes (1-65536, default 65536). Results contain the items and continuation; reuse identical conditions for the next page. HTTP methods, headers, and GraphQL are not accepted."
   },
   "repo-info read": {
     "read_only": true,

@@ -4,6 +4,8 @@
 # its own shell. Keep dependency caches here, rather than relying on HOME.
 # PR heads select jobs by paths; default-branch verification runs execute
 # every job. repo-policy and markdown-links always run, as their inputs span the repo.
+# An artifact's junit names the test results of the job. GuildBotics cites them
+# as evidence that a regression test ran.
 # post_merge = true keeps a job, such as the release builds, off PR heads: it
 # runs after merge. As with required, the base's file decides for its jobs.
 # The base sets required jobs with required = true. A PR can drop a requirement
@@ -37,8 +39,9 @@ uv run --no-sync ruff check guildbotics
 uv run --no-sync mypy guildbotics
 uv run --no-sync pylint guildbotics
 uv run --no-sync lint-imports
-uv run --no-sync python -m pytest tests/ --ignore=tests/blackbox --ignore=tests/integration -m "not repo_policy" -n auto --durations=30
+uv run --no-sync python -m pytest tests/ --ignore=tests/blackbox --ignore=tests/integration -m "not repo_policy" -n auto --durations=30 --junitxml=.ci/junit.xml
 ''']
+artifacts = [{ name = "test-report", paths = [".ci/junit.xml"], junit = ".ci/junit.xml" }]
 timeout_secs = 3600
 cache = { paths = [".ci/uv"], key_files = ["uv.lock"] }
 
@@ -84,7 +87,7 @@ commands = [
 ]
 timeout_secs = 1800
 cache = { paths = [".ci/npm"], key_files = ["package-lock.json"] }
-artifacts = [{ name = "web-tests", paths = ["desktop/test-results/timing.json"] }]
+artifacts = [{ name = "web-tests", paths = ["desktop/test-results/timing.json", "desktop/test-results/junit.xml"], junit = "desktop/test-results/junit.xml" }]
 
 [[jobs]]
 name = "desktop-e2e"
@@ -176,8 +179,9 @@ image = "guildbotics/agent-environment:dev"
 commands = ['''
 set -eu
 export GOMODCACHE=/work/.ci/go/mod GOCACHE=/work/.ci/go/build GOFLAGS=-modcacherw
-go test -race -count=1 ./go/... .
+go run ./go/cmd/native-ci report .ci/junit.xml -race -count=1 ./go/... .
 ''']
+artifacts = [{ name = "go-test-report", paths = [".ci/junit.xml"], junit = ".ci/junit.xml" }]
 timeout_secs = 1800
 cache = { paths = [".ci/go"], key_files = ["go.sum"] }
 
@@ -201,7 +205,7 @@ $env:GOMODCACHE = "$PWD\.ci\go\mod"
 $env:GOCACHE = "$PWD\.ci\go\build"
 $env:GOFLAGS = "-modcacherw"
 # The Hub shows the log tail. Repeat failures after the full go test stream.
-go run ./go/cmd/native-ci | Tee-Object -Variable nativeOutput
+go run ./go/cmd/native-ci .ci/junit.xml | Tee-Object -Variable nativeOutput
 if ($LASTEXITCODE) {
     $nativeOutput | Select-String -SimpleMatch '"Action":"fail"', '"Action":"build-', '"OutputType":"error' -Context 4,0
     exit $LASTEXITCODE
@@ -210,6 +214,7 @@ if ($LASTEXITCODE) {
 # Exercise a local build of the client.
 bash --noprofile --norc scripts/test-windows-client.sh
 ''']
+artifacts = [{ name = "go-windows-report", paths = [".ci/junit.xml"], junit = ".ci/junit.xml" }]
 timeout_secs = 1800
 cache = { paths = [".ci/go"], key_files = ["go.sum"] }
 
@@ -246,7 +251,7 @@ commands = ['''
 set -eu
 export PATH="/usr/local/bin:$PATH" CGO_ENABLED=1
 export GOMODCACHE="$PWD/.ci/go/mod" GOCACHE="$PWD/.ci/go/build" GOFLAGS=-modcacherw
-go run ./go/cmd/native-ci
+go run ./go/cmd/native-ci .ci/junit.xml
 # The client with the Keychain adapter it is distributed with.
 GOFLAGS="-modcacherw -tags=client_keychain -ldflags=-linkmode=internal" go test -count=1 ./go/cmd/guildbotics-client
 ''', '''
@@ -262,12 +267,15 @@ test "$version" = "0.1.0+$(git rev-parse HEAD)"
 go run ./go/cmd/client-licenses check target/client/macos > target/client/licenses-macos.txt
 ''']
 timeout_secs = 1800
-artifacts = [{ name = "licenses-macos", paths = ["target/client/licenses-macos.txt"] }]
+artifacts = [
+  { name = "licenses-macos", paths = ["target/client/licenses-macos.txt"] },
+  { name = "go-macos-report", paths = [".ci/junit.xml"], junit = ".ci/junit.xml" },
+]
 cache = { paths = [".ci/go"], key_files = ["go.sum"] }
 
 [[jobs]]
 name = "go-cli-blackbox"
-artifacts = [{ name = "test-results", paths = [".ci/blackbox-junit.xml"] }]
+artifacts = [{ name = "test-results", paths = [".ci/blackbox-junit.xml"], junit = ".ci/blackbox-junit.xml" }]
 required = true
 paths = [
   "go/**", "go.mod", "go.sum", "assets.go", "scripts/go-build.sh",

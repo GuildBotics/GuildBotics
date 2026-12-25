@@ -32,6 +32,7 @@ const (
 	CIAttempts           Resource = "ci_attempts"
 	CIJobLog             Resource = "ci_job_log"
 	DependencyAlerts     Resource = "dependency_alerts"
+	CodeScanningAlert    Resource = "code_scanning_alert"
 
 	MaxAgentPageBytes = 10 * 1024 * 1024 / 16
 	MaxAgentLogTail   = MaxAgentPageBytes / 10
@@ -57,7 +58,7 @@ func agentReadConditions(resource Resource, parameters jsontext.Value, cursor st
 	switch resource {
 	case TrackerTickets, DependencyAlerts:
 		c.state = "open"
-	case Tickets, PullRequests, PullRequestReadiness, CIJobLog:
+	case Tickets, PullRequests, PullRequestReadiness, CIJobLog, CodeScanningAlert:
 		detail = true
 	case CIAttempts, TicketComments, TicketAttachments, TicketPullRequests, PullRequestComments, PullRequestReviews, PullRequestFiles, PullRequestThreads:
 	default:
@@ -106,7 +107,7 @@ func agentReadConditions(resource Resource, parameters jsontext.Value, cursor st
 				case "lane":
 					c.lane, valid = s, resource == TrackerTickets && slices.Contains(lanes[:], s)
 				case "id":
-					c.id, valid = s, resource == DependencyAlerts
+					c.id, valid = s, resource == DependencyAlerts || resource == CodeScanningAlert && canonicalAgentNumber(s)
 				case "state":
 					c.state = s
 					valid = resource == TrackerTickets && slices.Contains([]string{"open", "closed", "all"}, s) ||
@@ -122,6 +123,9 @@ func agentReadConditions(resource Resource, parameters jsontext.Value, cursor st
 		return c, base.ErrServiceInvalidParameters
 	}
 	if c.id != "" && (len(values) != 1 || cursor != "") {
+		return c, base.ErrServiceInvalidParameters
+	}
+	if resource == CodeScanningAlert && c.id == "" {
 		return c, base.ErrServiceInvalidParameters
 	}
 	return c, nil
@@ -154,6 +158,8 @@ func (q readConditions) operation(resource Resource) string {
 		return "tickets_ticket_pulls"
 	case PullRequests:
 		return "pulls_get"
+	case CodeScanningAlert:
+		return "pulls_alert_get"
 	case PullRequestComments:
 		return "pulls_list_comments"
 	case PullRequestReviews:
@@ -304,6 +310,13 @@ func (a *Agent) Read(ctx context.Context, resource Resource, subject string, par
 					return ReadPage{}, err
 				}
 				return agentDetail(v, ptr(pullTargetOf(v)))
+			case CodeScanningAlert:
+				alert, _ := strconv.ParseUint(q.id, 10, 64)
+				v, err := a.app.scanAlertView(c, repo, n, alert)
+				if err != nil {
+					return ReadPage{}, err
+				}
+				return agentDetail(v, nil)
 			case PullRequestComments:
 				return readPageOf(a.app.listPullComments(c, repo, n, page))
 			case PullRequestReviews:

@@ -11,6 +11,7 @@ fixture	go/cmd/browser-test-server/main.go controls Unmarshal x1
 fixture	go/cmd/client-licenses/main.go packages Unmarshal x1
 fixture	go/cmd/client-licenses/update.go updater.crate Unmarshal x2
 fixture	go/cmd/native-ci/main.go main Decode x1
+fixture	go/cmd/native-ci/main.go report Unmarshal x1
 fixture	go/cmd/native-ci/main.go selectTests Decode x1
 fallback	go/internal/base/hubupdate.go HubManualUpdate.Confirmed DecodeJSON x1
 component	go/internal/base/hubupdate.go HubUpdateStatus.UnmarshalJSON DecodeJSON x2
@@ -32,6 +33,7 @@ fixture	go/internal/branvil/branviltest/ci.go Runner.call Unmarshal x1
 fixture	go/internal/branvil/branviltest/ci.go SetCIConfig Unmarshal x1
 fixture	go/internal/branvil/branviltest/ci_entry3.go Same Unmarshal x1
 fixture	go/internal/branvil/branviltest/github.go GitHub.Pull Unmarshal x1
+fixture	go/internal/branvil/branviltest/github.go GitHub.changeCodeScanning Decode x2
 fixture	go/internal/branvil/branviltest/github.go GitHub.serve Decode x2
 fixture	go/internal/branvil/branviltest/github.go GitHub.verifyJWT Unmarshal x1
 fixture	go/internal/branvil/branviltest/records.go EditRecords Decode x1

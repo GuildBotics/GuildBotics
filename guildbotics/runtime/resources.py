@@ -47,6 +47,7 @@ RESOURCE_SUBJECTS: dict[str, ReadSubject] = {
     "pull_request_files": "pull_request",
     "pull_request_threads": "pull_request",
     "pull_request_readiness": "pull_request",
+    "code_scanning_alert": "pull_request",
     "ci_attempts": "repository",
     "ci_job_log": "repository",
     "dependency_alerts": "repository",
