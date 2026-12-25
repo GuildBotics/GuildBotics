@@ -11,6 +11,7 @@ import (
 
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/config"
+	"guildbotics/go/internal/environment"
 	"guildbotics/go/internal/observability"
 	"guildbotics/go/internal/protocol"
 	"guildbotics/go/internal/setup"
@@ -204,9 +205,12 @@ func (a *API) diagnosticProbe(r *http.Request, root, command, person string, tra
 func (a *API) llmDiagnostic(r *http.Request, root, person string, trace observability.Trace) setup.ProviderCheck {
 	lang := language(r)
 	templates := a.intelligenceTemplates()
-	provider := diagnosticDefault(root, templates, "model", "models")
+	provider, key, err := configuredProviderKey(root, templates)
 	ctx := map[string]any{"provider": provider}
-	if key := setup.ProviderEnvKeys(templates, filepath.Join(configDir(root), "intelligences", "models"))[provider]; key != "" &&
+	if err != nil {
+		return failedDiagnostic(lang, "llm", "llm_api_key", person, environment.Spoken(err, lang), ctx)
+	}
+	if key != "" &&
 		(a.commands == nil || !a.commands.HasHostSecret(a.commandSetting(), key)) {
 		ctx["env_key"] = key
 		row := diagnosticCheck(lang, "llm", "llm_api_key", "error", person, ctx)
@@ -235,7 +239,7 @@ func (a *API) cliDiagnostic(r *http.Request, root, projectLang, person string, t
 	brain := "default"
 	if err == nil {
 		var meta config.Declaration
-		meta, err = config.CommandMetadata(path)
+		meta, err = roots.Metadata(path)
 		raw, _ := meta.Metadata.Get("brain")
 		if value, ok := raw.(string); ok {
 			brain = value
@@ -246,7 +250,7 @@ func (a *API) cliDiagnostic(r *http.Request, root, projectLang, person string, t
 		guest, err = config.ResolveGuest(roots, root, a.identityRoot, person)
 	}
 	if err != nil {
-		return failedDiagnostic(lang, "cli_agent", "cli_agent_brain", person, err.Error(), map[string]any{"error_type": "ValueError"})
+		return failedDiagnostic(lang, "cli_agent", "cli_agent_brain", person, environment.Spoken(err, lang), map[string]any{"error_type": "ValueError"})
 	}
 	definition := guest.Brains[brain]
 	if definition.Kind == wire.ResolvedBrainKindInvalid {

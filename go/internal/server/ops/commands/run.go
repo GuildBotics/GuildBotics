@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -151,9 +150,36 @@ func commandError(reason string, context map[string]any) *Refusal {
 	return &Refusal{Status: 400, Code: "command_error", Reason: reason, Context: context}
 }
 
+// PathRefusal is the refusal of a host path that is not used, telling what
+// to change; nil when err is not about one.
+func PathRefusal(status int, code string, err error) *Refusal {
+	problem, ok := errors.AsType[*base.PathProblem](err)
+	if !ok {
+		return nil
+	}
+	refused := &Refusal{Status: status, Code: code, Params: []string{"path", problem.Path}}
+	switch problem.Kind {
+	case base.PathInvalid:
+		refused.Key = "safe_paths.invalid"
+	case base.PathLink:
+		refused.Key = "safe_paths.link"
+	case base.PathManagedLink:
+		refused.Key = "safe_paths.managed_link"
+	case base.PathMissing:
+		refused.Key = "safe_paths.missing"
+	default:
+		refused.Key = "safe_paths.unavailable"
+		refused.Params = append(refused.Params, "reason", problem.Err.Error())
+	}
+	return refused
+}
+
 // Defect is a failure the caller is not told the words of: they are
 // logged, and the caller is told only its type.
 func Defect(log *slog.Logger, what error, errorType string) *Refusal {
+	if base.IsManagedLink(what) {
+		return PathRefusal(400, "unsafe_host_path", what)
+	}
 	log.Error("cannot run the command", "error", what.Error())
 	return &Refusal{Status: 500, Code: "internal_error", Key: "app_api.errors.unexpected_error",
 		Context: map[string]any{"error_type": errorType}}
@@ -190,7 +216,7 @@ func (r *Runner) start(s Setting, request protocol.RunRequest, language string, 
 	}
 	configDir := filepath.Join(s.Workspace, ".guildbotics", "config")
 	project := filepath.Join(configDir, "team", "project.yml")
-	if info, err := os.Stat(project); err != nil || !info.Mode().IsRegular() {
+	if !config.HasProject(configDir) {
 		return nil, &Refusal{Status: 400, Code: "config_not_found", Context: map[string]any{"path": project}}
 	}
 	team, refusal := LoadTeam(s.Log, configDir, s.IdentityRoot)
@@ -238,7 +264,7 @@ func (r *Runner) start(s Setting, request protocol.RunRequest, language string, 
 	var access wire.CommandAccess
 	var preparation *Refusal
 	if unresolved == nil {
-		access, err = config.CommandAccess(path)
+		access, err = roots.Access(path)
 		unresolved = err
 	}
 	if work.InvalidLine {
@@ -618,7 +644,7 @@ func (s *Started) run(ctx context.Context) (wire.CommandReplyJson, error) {
 	if err != nil {
 		return wire.CommandReplyJson{}, commandFailure{originalConfigError(copied, err)}
 	}
-	c.Access, err = config.CommandAccess(c.Path)
+	c.Access, err = roots.Access(c.Path)
 	if err != nil {
 		return wire.CommandReplyJson{}, commandFailure{originalConfigError(copied, err)}
 	}

@@ -439,7 +439,7 @@ func TestDiagnosticCommandsDeclareReadOnlyScopes(t *testing.T) {
 		{"diagnostics/cli_agent", nil},
 		{"assistants/troubleshoot", []string{"config", "diagnostics"}},
 	} {
-		access := must(config.CommandAccess(must(roots.Resolve(example.name, "en", "alice"))))
+		access := must(roots.Access(must(roots.Resolve(example.name, "en", "alice"))))
 		scopes := make([]string, 0, len(access.Inspects))
 		for _, scope := range access.Inspects {
 			scopes = append(scopes, string(scope))

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json/v2"
 	"errors"
+	"io/fs"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -11,7 +12,6 @@ import (
 	"slices"
 	"strings"
 	"unicode"
-	"unicode/utf8"
 
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/config"
@@ -94,30 +94,32 @@ const (
 // device's, for a declaration of "host"; it is called for none other.
 func ReadNetwork(configDir, templates string, readOnly bool, resolvers func() []string) (vm.Network, NetworkView, error) {
 	var view NetworkView
-	path := filepath.Join(configDir, config.AgentEnvironmentPath)
-	if !exists(path) {
-		path = filepath.Join(templates, config.AgentEnvironmentPath)
-	}
 	invalid := func(err error) (vm.Network, NetworkView, error) {
 		return vm.Network{}, view, &vm.Failure{Key: declarationKeys + "invalid", Cause: err}
 	}
 	refused := func(name string, params ...string) (vm.Network, NetworkView, error) {
 		return vm.Network{}, view, refusal(declarationKeys+name, params...)
 	}
-	data, err := os.ReadFile(path)
+	file, err := config.ViewOf(configDir).ReadConfig(config.AgentEnvironmentPath)
+	if base.IsManagedLink(err) {
+		return vm.Network{}, view, err
+	}
+	if err == nil && file == nil {
+		file, err = config.ViewOf(templates).ReadConfig(config.AgentEnvironmentPath)
+	}
+	if err == nil && file == nil {
+		err = fs.ErrNotExist
+	}
 	if err != nil {
 		return invalid(err)
 	}
-	if !utf8.Valid(data) {
-		return invalid(errors.New("stream did not contain valid UTF-8"))
-	}
-	value, err := config.ParseYAML(string(data))
+	value, err := config.ParseYAML(file.Content)
 	if err != nil {
 		return invalid(err)
 	}
 	declared, ok := value.(map[string]any)
 	if !ok {
-		return refused("not_a_mapping", "where", path)
+		return refused("not_a_mapping", "where", file.Path)
 	}
 	for key := range declared {
 		if !slices.Contains([]string{"image", "network", "dns"}, key) {
@@ -179,7 +181,7 @@ func ReadNetwork(configDir, templates string, readOnly bool, resolvers func() []
 	}
 	if len(nameservers) == 0 {
 		return vm.Network{}, view, &vm.Failure{
-			Key: "intelligences.agent_environment.at_path", Params: []string{"path", path},
+			Key: "intelligences.agent_environment.at_path", Params: []string{"path", file.Path},
 			Cause: refusal(declarationKeys+"no_nameservers", "host", hostResolvers),
 		}
 	}

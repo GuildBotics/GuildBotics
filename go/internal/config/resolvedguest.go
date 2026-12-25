@@ -4,7 +4,6 @@ import (
 	"errors"
 	"io/fs"
 	"maps"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -25,12 +24,12 @@ var guestModels = []string{"agno.models.openai.OpenAIChat", "agno.models.anthrop
 // cliAdapters are the adapters an AI CLI definition may name.
 var cliAdapters = []string{"codex", "claude", "grok"}
 
-// readConfigValue is the YAML value of the file at path.
-func readConfigValue(path string) (any, error) {
-	data, err := os.ReadFile(path)
+// configValue is the YAML value of the file at path.
+func (r CommandRoots) configValue(path string) (any, error) {
+	data, err := r.Read(path)
 	if err != nil {
 		var pathErr *fs.PathError
-		if errors.As(err, &pathErr) {
+		if errors.As(err, &pathErr) && !base.IsManagedLink(err) {
 			err = pathErr.Err
 		}
 		return nil, WrapFile(path, err)
@@ -47,11 +46,13 @@ func readConfigValue(path string) (any, error) {
 
 // optionalDictionary is the mapping in the file at path: empty when there is
 // no file or it holds no mapping, as the frozen host's _yaml_dict reads it.
-func optionalDictionary(path string) (map[string]any, error) {
-	if !isFile(path) {
+func (r CommandRoots) optionalDictionary(path string) (map[string]any, error) {
+	if found, err := r.isFile(path); err != nil {
+		return nil, WrapFile(path, err)
+	} else if !found {
 		return map[string]any{}, nil
 	}
-	value, err := readConfigValue(path)
+	value, err := r.configValue(path)
 	if err != nil {
 		return nil, err
 	}
@@ -82,28 +83,41 @@ func safeDefinitionPath(relative string) error {
 }
 
 // selectedDefinition is the file relative names for person: the member's
-// own, else the workspace's, else the templates'.
+// own, else the workspace's, else the templates'; "" for none.
 func selectedDefinition(r CommandRoots, person, relative string) (string, error) {
 	if err := safeDefinitionPath(relative); err != nil {
 		return "", err
 	}
 	for _, path := range []string{under(r.Config, "team/members/"+person+"/"+relative), under(r.Config, relative), under(r.Templates, relative)} {
-		if isFile(path) {
+		found, err := r.isFile(path)
+		if err != nil {
+			return "", WrapFile(path, err)
+		}
+		if found {
 			return path, nil
 		}
 	}
-	return "", said("Missing configuration " + relative)
+	return "", nil
+}
+
+// requiredDefinition is selectedDefinition's file, which there has to be.
+func requiredDefinition(r CommandRoots, person, relative string) (string, error) {
+	path, err := selectedDefinition(r, person, relative)
+	if err == nil && path == "" {
+		err = said("Missing configuration " + relative)
+	}
+	return path, err
 }
 
 func optionalDefinition(r CommandRoots, person, relative string) (map[string]any, error) {
-	if err := safeDefinitionPath(relative); err != nil {
-		return nil, err
-	}
 	path, err := selectedDefinition(r, person, relative)
 	if err != nil {
+		return nil, err
+	}
+	if path == "" {
 		return map[string]any{}, nil
 	}
-	return optionalDictionary(path)
+	return r.optionalDictionary(path)
 }
 
 // slotMapping is the slots of name's mapping for person: the workspace's
@@ -111,12 +125,14 @@ func optionalDefinition(r CommandRoots, person, relative string) (map[string]any
 func slotMapping(r CommandRoots, person, name string) (map[string]any, error) {
 	relative := "intelligences/" + name + "_mapping.yml"
 	team := under(r.Config, relative)
-	if !isFile(team) {
+	if found, err := r.isFile(team); err != nil {
+		return nil, WrapFile(team, err)
+	} else if !found {
 		team = under(r.Templates, relative)
 	}
 	result := map[string]any{}
 	for _, path := range []string{team, under(r.Config, "team/members/"+person+"/"+relative)} {
-		slots, err := optionalDictionary(path)
+		slots, err := r.optionalDictionary(path)
 		if err != nil {
 			return nil, err
 		}
@@ -256,17 +272,16 @@ func ResolveGuest(r CommandRoots, workspace, identityRoot, person string) (wire.
 	}
 	names := map[string]bool{}
 	for _, directory := range []string{under(r.Templates, "commands"), under(r.Config, "commands"), under(r.Config, "team/members/"+person+"/commands")} {
-		if inside, err := r.inside(directory); err != nil {
-			return wire.ResolvedGuestJson{}, err
-		} else if !inside {
-			continue
-		}
-		if err := guestInventory(directory, directory, team.Language, names); err != nil {
+		if err := r.guestInventory(directory, team.Language, names); err != nil {
 			return wire.ResolvedGuestJson{}, err
 		}
 	}
 	for name := range names {
-		if path, err := r.Resolve(name, team.Language, person); err == nil {
+		path, err := r.Resolve(name, team.Language, person)
+		if err != nil && !notFound(err) {
+			return wire.ResolvedGuestJson{}, err
+		}
+		if err == nil {
 			resolved.Commands[name] = path
 		}
 	}
@@ -343,11 +358,11 @@ func resolveBrain(r CommandRoots, person string, value any) (string, string, map
 		if !ok {
 			return "", "", nil, said("Unknown model slot")
 		}
-		path, err := selectedDefinition(r, person, "intelligences/"+relative)
+		path, err := requiredDefinition(r, person, "intelligences/"+relative)
 		if err != nil {
 			return "", "", nil, err
 		}
-		read, err := readConfigValue(path)
+		read, err := r.configValue(path)
 		if err != nil {
 			return "", "", nil, err
 		}
@@ -365,19 +380,17 @@ func resolveBrain(r CommandRoots, person string, value any) (string, string, map
 			relativeDefault := "intelligences/" + fallback
 			var inherited any
 			if !sameDefinitionPath(relative, fallback) {
-				if path, err := selectedDefinition(r, person, relativeDefault); err == nil {
-					dictionary, err := optionalDictionary(path)
-					if err != nil {
-						return "", "", nil, err
-					}
-					if effort := dictionary["effort"]; truthy(effort) {
-						inherited = effort
-					}
+				dictionary, err := optionalDefinition(r, person, relativeDefault)
+				if err != nil {
+					return "", "", nil, err
+				}
+				if effort := dictionary["effort"]; truthy(effort) {
+					inherited = effort
 				}
 			}
 			definition["effort"] = inherited
-			if packaged := under(r.Templates, relativeDefault); inherited == nil && isFile(packaged) {
-				dictionary, err := optionalDictionary(packaged)
+			if packaged := under(r.Templates, relativeDefault); inherited == nil {
+				dictionary, err := r.optionalDictionary(packaged)
 				if err != nil {
 					return "", "", nil, err
 				}
@@ -448,11 +461,11 @@ func resolveBrain(r CommandRoots, person string, value any) (string, string, map
 		}
 		return kind, slot, map[string]any{"adapter": parts[1], "parameters": objectOf(definition["parameters"]), "effort": effort}, nil
 	case "jev":
-		path, err := selectedDefinition(r, person, "intelligences/jev.yml")
+		path, err := requiredDefinition(r, person, "intelligences/jev.yml")
 		if err != nil {
 			return "", "", nil, err
 		}
-		settings, err := readConfigValue(path)
+		settings, err := r.configValue(path)
 		if err != nil {
 			return "", "", nil, err
 		}
@@ -472,49 +485,17 @@ func resolveBrain(r CommandRoots, person string, value any) (string, string, map
 	return "", "", nil, said("Unsupported brain kind")
 }
 
-// guestInventory adds every command name the files under directory, a
-// directory under root, run as in language, with and without their
-// extension. Links are not followed.
-func guestInventory(root, directory, language string, names map[string]bool) error {
-	if !exists(directory) {
-		return nil
-	}
-	entries, err := os.ReadDir(directory)
-	if err != nil {
-		return err
-	}
-	for _, entry := range entries {
-		path := filepath.Join(directory, entry.Name())
-		if entry.IsDir() {
-			if err := guestInventory(root, path, language, names); err != nil {
-				return err
-			}
-			continue
-		}
-		if !entry.Type().IsRegular() {
-			continue
-		}
-		extension, _ := pathExtension(path)
+// guestInventory adds every command name the files under directory run as in
+// language, with and without their extension.
+func (r CommandRoots) guestInventory(directory, language string, names map[string]bool) error {
+	return r.commandFiles(directory, func(relative string) {
+		extension, _ := pathExtension(relative)
 		if !slices.Contains(commandExtensions, "."+extension) {
-			continue
+			return
 		}
-		relative, err := relativeTo(path, root)
-		if err != nil {
-			return err
+		if name, ok := logicalName(relative, language); ok {
+			names[name] = true
+			names[name+"."+extension] = true
 		}
-		relative = relative[:len(relative)-len(extension)-1]
-		stem, _ := pathFileName(relative)
-		if strings.Contains(stem, ".metadata") {
-			continue
-		}
-		if dot := strings.LastIndexByte(stem, '.'); dot >= 0 {
-			if locale := stem[dot+1:]; locale != language && locale != "en" {
-				continue
-			}
-			relative = withFileName(relative, stem[:dot])
-		}
-		names[relative] = true
-		names[relative+"."+extension] = true
-	}
-	return nil
+	})
 }

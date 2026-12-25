@@ -143,7 +143,7 @@ func riIndexedWorkspace(t *testing.T) (string, RunStore) {
 		_, err := store.Start(w, riTaskRun(t, "new", "t/2", "2026-11-10T09:00:00Z"), Redactor{})
 		return err
 	})
-	if !isFile(riRunJournal(root)) {
+	if !base.WorkspaceArea(root).IsFile(riRunJournal(root)) {
 		t.Fatal("no index was written")
 	}
 	return root, store
@@ -379,7 +379,7 @@ func TestACacheThatCannotBeUsedLeavesTheSavesAndReadsWorking(t *testing.T) {
 		t.Fatal(err)
 	}
 	riWantIDs(t, riBetweenIDs(t, OpenRunStore(blocked), "2026-11-11"), "new")
-	if !isFile(riRunJournal(blocked)) {
+	if !base.WorkspaceArea(blocked).IsFile(riRunJournal(blocked)) {
 		t.Fatal("the index was not rebuilt")
 	}
 }

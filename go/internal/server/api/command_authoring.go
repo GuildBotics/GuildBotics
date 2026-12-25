@@ -205,8 +205,11 @@ func availableCommands(roots config.CommandRoots, language string) ([]any, error
 	available := []any{}
 	for _, file := range listed["files"].([]any) {
 		id, _ := file.(map[string]any)["id"].(string)
-		path, ok := roots.SelectedFile(id, language)
-		if !ok {
+		path, err := roots.SelectedFile(id, language)
+		if err != nil {
+			return nil, err
+		}
+		if path == "" {
 			continue
 		}
 		detail, err := roots.FileDetail(path, language)

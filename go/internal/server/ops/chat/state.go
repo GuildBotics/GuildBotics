@@ -16,6 +16,8 @@ type Store struct {
 	Writes *base.SharedWrites
 }
 
+func (s Store) area() base.Area { return base.WorkspaceArea(s.Writes.Workspace) }
+
 func segment(value string) (string, error) {
 	var result strings.Builder
 	invalid := false
@@ -58,21 +60,21 @@ func (s Store) ReadQueue(service, person, channel string) (map[string]any, map[s
 	if err != nil {
 		return nil, nil, err
 	}
-	cursor, err := readRecord(cursorPath)
+	cursor, err := s.readRecord(cursorPath)
 	if err != nil {
 		return nil, nil, err
 	}
-	queue, err := readRecord(queuePath)
+	queue, err := s.readRecord(queuePath)
 	return cursor, queue, err
 }
 
-func readRecord(path string) (map[string]any, error) {
-	data, err := os.ReadFile(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return map[string]any{}, nil
-	}
+func (s Store) readRecord(path string) (map[string]any, error) {
+	data, present, err := s.area().ReadIfPresent(path)
 	if err != nil {
 		return nil, err
+	}
+	if !present {
+		return map[string]any{}, nil
 	}
 	var record map[string]any
 	if err := json.Unmarshal(data, &record); err != nil {
@@ -89,8 +91,8 @@ func writeRecord(w *base.Writer, path string, record map[string]any) error {
 	return w.WriteJSON(path, record)
 }
 
-func entries(path string) ([]os.DirEntry, error) {
-	items, err := os.ReadDir(path)
+func (s Store) entries(path string) ([]os.DirEntry, error) {
+	items, err := s.area().ReadDir(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
@@ -115,7 +117,7 @@ func (s Store) ResetReceive(service string, persons []string, cutoff string) (in
 			}
 			channels := map[string]bool{}
 			for _, kind := range []string{"channels", "pending_events", "threads"} {
-				items, err := entries(filepath.Join(root, kind))
+				items, err := s.entries(filepath.Join(root, kind))
 				if err != nil {
 					return err
 				}
@@ -140,7 +142,7 @@ func (s Store) ResetReceive(service string, persons []string, cutoff string) (in
 				}
 				for _, parent := range []string{root, cache} {
 					dir := filepath.Join(parent, "threads", channel)
-					items, err := entries(dir)
+					items, err := s.entries(dir)
 					if err != nil {
 						return err
 					}
@@ -152,10 +154,7 @@ func (s Store) ResetReceive(service string, persons []string, cutoff string) (in
 						}
 					}
 					// A directory may contain unrelated files. Only recorded JSON was removed.
-					if err := w.Check(dir); err != nil {
-						return err
-					}
-					_ = os.Remove(dir)
+					_ = w.Delete(dir)
 				}
 				count++
 			}

@@ -213,7 +213,11 @@ func TestAbandonedRunsEndAtTheLatestFactOrEvidenceAcrossMonthsAndOffsets(t *test
 	if r := srRead(t, runs, "done"); r.Status != observability.Succeeded {
 		t.Fatal(r.Status)
 	}
+	// A file the OS leaves among the runs is no run.
+	srWriteFile(t, filepath.Join(root, ".guildbotics/state/task-runs/.DS_Store"), "stray")
 	before, err := runs.Records()
+	srMust(t, err)
+	_, err = runs.MemberRecords("alice")
 	srMust(t, err)
 	srTransaction(t, root, func(w *base.Writer) error { return runs.InterruptRunning(w, events) })
 	after, err := runs.Records()

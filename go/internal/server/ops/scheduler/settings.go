@@ -29,7 +29,7 @@ type Settings struct {
 func ReadSettings(workspace string) (Settings, error) {
 	settings := Settings{Scheduled: true, Routine: true, EventQueue: true, RoutineInterval: 3, ErrorLimit: 3, TicketLimit: 2}
 	path := SettingsPath(workspace)
-	data, exists, err := base.ReadIfPresent(path)
+	data, exists, err := base.WorkspaceArea(workspace).ReadIfPresent(path)
 	if err != nil || !exists {
 		return settings, err
 	}
@@ -69,7 +69,7 @@ func (s Settings) validate() error {
 
 // UpdateSettings merges changes while holding the device-local settings lock.
 func UpdateSettings(workspace string, patch []byte) (Settings, error) {
-	lock, err := base.HoldLock(filepath.Join(workspace, ".guildbotics", "local", "run", "service-settings.lock"), 30*time.Second)
+	lock, err := base.WorkspaceArea(workspace).HoldLock(filepath.Join(workspace, ".guildbotics", "local", "run", "service-settings.lock"), 30*time.Second)
 	if err != nil {
 		return Settings{}, err
 	}
@@ -105,7 +105,7 @@ func UpdateSettings(workspace string, patch []byte) (Settings, error) {
 	if err != nil {
 		return settings, err
 	}
-	return settings, base.AtomicWrite(SettingsPath(workspace), data)
+	return settings, base.WorkspaceArea(workspace).Write(SettingsPath(workspace), data)
 }
 
 type UnreadableSettings struct{ Err error }

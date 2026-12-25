@@ -33,7 +33,7 @@ func (r receiver) backfill(ctx context.Context, policy subscription, now time.Ti
 	if err != nil {
 		return err
 	}
-	floor, err := readRecord(filepath.Join(root, "receive_cutoff.json"))
+	floor, err := r.store.readRecord(filepath.Join(root, "receive_cutoff.json"))
 	if err != nil {
 		return err
 	}
@@ -42,7 +42,7 @@ func (r receiver) backfill(ctx context.Context, policy subscription, now time.Ti
 	if err != nil {
 		return err
 	}
-	cursor, err := readRecord(cursorPath)
+	cursor, err := r.store.readRecord(cursorPath)
 	if err != nil {
 		return err
 	}
@@ -90,7 +90,7 @@ func (r receiver) backfill(ctx context.Context, policy subscription, now time.Ti
 		return nil
 	}
 	return r.store.Writes.Transaction(func(w *base.Writer) error {
-		record, err := readRecord(cursorPath)
+		record, err := r.store.readRecord(cursorPath)
 		if err != nil {
 			return err
 		}
@@ -108,7 +108,7 @@ func (r receiver) backfillThreads(ctx context.Context, root string, policy subsc
 	if err != nil {
 		return err
 	}
-	files, err := entries(filepath.Join(root, "threads", channel))
+	files, err := r.store.entries(filepath.Join(root, "threads", channel))
 	if err != nil {
 		return err
 	}

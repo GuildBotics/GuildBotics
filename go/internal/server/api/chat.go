@@ -158,7 +158,7 @@ func (s *serviceChat) member(person string) (string, map[string]any, *integratio
 	slackURL, _ := settings["base_url"].(string)
 	display, _ := metadata["name"].(string)
 	factory := integrations.NewFactory(integrations.Config{PersonID: person, DisplayName: display, ChatProvider: provider,
-		LocalRoot: filepath.Join(s.setting.Workspace, ".guildbotics", "local", "services"), SlackBaseURL: slackURL, Identities: s.identities, Transport: s.transport}, secrets)
+		Workspace: s.setting.Workspace, SlackBaseURL: slackURL, Identities: s.identities, Transport: s.transport}, secrets)
 	return provider, metadata, factory, nil
 }
 

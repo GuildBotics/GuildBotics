@@ -33,9 +33,9 @@ func TestCommandFilesMatchPython(t *testing.T) {
 	}
 	for _, detail := range expected["details"].([]any) {
 		detail := detail.(map[string]any)
-		path, ok := r.SelectedFile(detail["id"].(string), "ja")
-		if !ok {
-			t.Errorf("%s: not selected", detail["command"])
+		path, err := r.SelectedFile(detail["id"].(string), "ja")
+		if err != nil || path == "" {
+			t.Errorf("%s: not selected: %v", detail["command"], err)
 			continue
 		}
 		if got, err := r.FileDetail(path, "ja"); err != nil || !reflect.DeepEqual(got, detail) {
@@ -45,7 +45,7 @@ func TestCommandFilesMatchPython(t *testing.T) {
 	for _, invalid := range []string{
 		"Li4vY29tbWFuZHMvbG9vay5qYS5tZA", "L2V0Yy9wYXNzd2Q", "aWdub3JlZC5tZXRhZGF0YS55bWw", "bG9vay5mci5tZA", "bG9vay5tZA", "???",
 	} {
-		if path, ok := r.SelectedFile(invalid, "ja"); ok {
+		if path, _ := r.SelectedFile(invalid, "ja"); path != "" {
 			t.Errorf("%s: %s", invalid, path)
 		}
 	}

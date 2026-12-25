@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io/fs"
 	"maps"
-	"os"
 	"path"
 	"path/filepath"
 	"reflect"
@@ -113,15 +112,7 @@ func readTemplate(root, name string) (map[string]any, error) {
 	if !fs.ValidPath(name) || strings.ContainsAny(name, "\\:") {
 		return nil, invalidSetting("Invalid definition path.")
 	}
-	data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(name)))
-	if errors.Is(err, fs.ErrNotExist) {
-		return map[string]any{}, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	value, err := config.ParseYAML(string(data))
-	return mappingValue(value), err
+	return readView(config.ViewOf(root), name)
 }
 
 func (c IntelligenceConfig) definition(view config.View, person *string, name string) (map[string]any, error) {
@@ -139,30 +130,25 @@ func (c IntelligenceConfig) definition(view config.View, person *string, name st
 }
 
 func (c IntelligenceConfig) slots(view config.View, person *string, name string) (config.Mapping, error) {
-	read := func(prefix string) (config.Mapping, error) {
+	read := func(view config.View, prefix string) (config.Mapping, error) {
 		file, err := view.ReadConfig(prefix + "/" + name)
 		if err != nil || file == nil {
 			return config.Mapping{}, err
 		}
 		return config.ParseMapping(file.Content)
 	}
-	data, err := read(IntelligenceRoot)
+	data, err := read(view, IntelligenceRoot)
 	if err != nil {
 		return config.Mapping{}, err
 	}
 	if len(data.Keys) == 0 {
-		text, err := os.ReadFile(filepath.Join(c.Templates, IntelligenceRoot, name))
-		if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return config.Mapping{}, err
-		}
-		data, err = config.ParseMapping(string(text))
-		if err != nil {
+		if data, err = read(config.ViewOf(c.Templates), IntelligenceRoot); err != nil {
 			return config.Mapping{}, err
 		}
 	}
 	slots := config.Mapping{Keys: data.Keys, Values: data.Plain()}
 	if person != nil {
-		override, err := read(scope(person))
+		override, err := read(view, scope(person))
 		if err != nil {
 			return config.Mapping{}, err
 		}
@@ -352,14 +338,13 @@ func (c IntelligenceConfig) read(view config.View, person *string, revisions con
 	if err != nil {
 		return nil, err
 	}
-	own, err := view.Path(scope(person))
+	own, err := view.Stat(scope(person))
 	if err != nil {
 		return nil, err
 	}
-	_, err = os.Stat(own)
 	answer := map[string]any{
 		"config_dir": filepath.Dir(root), "revisions": revisions, "person_id": person,
-		"inherited": person != nil && errors.Is(err, fs.ErrNotExist),
+		"inherited": person != nil && own == nil,
 	}
 	for _, section := range []struct{ file, mapping, inherited, definitions string }{
 		{modelMapping, "model_mapping", "inherited_model_slots", "models"},
@@ -433,10 +418,8 @@ func (c IntelligenceConfig) Save(u IntelligenceUpdate, expected config.Revisions
 			return err
 		}
 		if u.Person != nil && u.Inherit {
-			if _, err := os.Lstat(dir); !errors.Is(err, fs.ErrNotExist) {
-				if err := writer.RemoveTree(dir); err != nil {
-					return err
-				}
+			if err := writer.RemoveTree(dir); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return err
 			}
 			changes = append(changes, Change{dir, "delete"})
 			return nil
@@ -446,52 +429,39 @@ func (c IntelligenceConfig) Save(u IntelligenceUpdate, expected config.Revisions
 	return changes, revisions, err
 }
 
-// refuseShared refuses to change a member's settings where links or mounts
-// make them the team's or another member's too, or others read theirs by way
-// of the member's, wherever that ends. A save writes through the
-// links to directories; a return to the team's settings only removes links,
-// so it needs just the member's own directories to be the member's.
+// refuseShared refuses to change a member's settings where a mount makes them
+// the team's or another member's too, or a link of theirs may lead to them. A return to the team's settings removes
+// them, so it needs all of the member's directories to be the member's.
 func refuseShared(view config.View, person string, inherit bool) error {
 	changed := scope(&person)
 	if inherit {
 		changed = membersDir + "/" + person
 	}
-	own, _, err := view.Places(changed, !inherit)
+	own, err := view.Places(changed)
 	if err != nil {
 		return err
 	}
-	check := func(other string, follow bool) error {
-		places, through, err := view.Places(other, follow)
-		if err != nil {
-			return err
-		}
-		for dir, isDir := range own {
-			if !isDir {
-				continue
-			}
-			shared := func(place string) bool { return base.PathWithin(place, dir) || base.PathWithin(dir, place) }
-			passed := func(directory string) bool { return base.PathWithin(directory, dir) }
-			if slices.ContainsFunc(slices.Collect(maps.Keys(places)), shared) ||
-				slices.ContainsFunc(slices.Collect(maps.Keys(through)), passed) {
-				return &Refusal{Code: "intelligences_shared", Params: []string{"person_id", person, "path", "config/" + other}}
-			}
-		}
-		return nil
-	}
-	if err := check(IntelligenceRoot, true); err != nil {
-		return err
-	}
-	members, err := memberEntries(view)
+	others := []string{IntelligenceRoot}
+	members, err := view.ReadDir(membersDir)
 	if err != nil {
 		return err
 	}
 	for _, member := range members {
-		id := member.Name()
-		if id == person {
-			continue
+		if !member.Type().IsRegular() && member.Name() != person {
+			others = append(others, membersDir+"/"+member.Name())
 		}
-		if err := errors.Join(check(membersDir+"/"+id, false), check(scope(&id), true)); err != nil {
+	}
+	for _, other := range others {
+		places, err := view.Places(other)
+		if err != nil {
 			return err
+		}
+		for _, dir := range own {
+			if slices.ContainsFunc(places, func(place string) bool {
+				return base.PathWithin(place, dir) || base.PathWithin(dir, place)
+			}) {
+				return &Refusal{Code: "intelligences_shared", Params: []string{"person_id", person, "path", "config/" + other}}
+			}
 		}
 	}
 	return nil
@@ -555,7 +525,7 @@ func (c IntelligenceConfig) save(view config.View, writer *base.Writer, prefix s
 				continue
 			}
 			name := prefix + "/" + def.Path
-			written, err := placeOf(view, name)
+			written, err := view.Path(name)
 			if err != nil {
 				return err
 			}
@@ -579,7 +549,7 @@ func (c IntelligenceConfig) save(view config.View, writer *base.Writer, prefix s
 				if !strings.HasSuffix(name, ".yml") {
 					continue
 				}
-				if held, err := placeOf(view, name); err != nil {
+				if held, err := view.Path(name); err != nil {
 					return err
 				} else if !kept[held] {
 					files = append(files, fileUpdate{name: name, remove: true})
@@ -596,7 +566,9 @@ func (c IntelligenceConfig) save(view config.View, writer *base.Writer, prefix s
 			return err
 		}
 		if f.remove {
-			if _, err := os.Lstat(file); errors.Is(err, fs.ErrNotExist) {
+			if info, err := view.Stat(f.name); err != nil {
+				return err
+			} else if info == nil {
 				continue
 			}
 			if err := writer.Delete(file); err != nil {
@@ -611,53 +583,31 @@ func (c IntelligenceConfig) save(view config.View, writer *base.Writer, prefix s
 		}
 	}
 	if u.Person != nil {
-		root, err := view.Path(prefix)
-		if err != nil {
-			return err
-		}
-		if err := removeEmptyDirectories(root); err != nil {
-			return err
-		}
+		return removeEmptyDirectories(view, writer, prefix)
 	}
 	return nil
 }
 
-// placeOf is the config file name where a write puts it or a removal takes it
-// from: its directory's links resolved, its own not. Two names of one file
-// have one place.
-func placeOf(view config.View, name string) (string, error) {
-	file, err := view.Path(name)
-	if err != nil {
-		return "", err
-	}
-	dir, err := base.ResolvedPath(filepath.Dir(file))
-	return filepath.Join(dir, filepath.Base(file)), err
-}
-
-func removeEmptyDirectories(root string) error {
-	info, err := os.Lstat(root)
-	if errors.Is(err, fs.ErrNotExist) || err == nil && !info.IsDir() {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	items, err := os.ReadDir(root)
+func removeEmptyDirectories(view config.View, writer *base.Writer, dir string) error {
+	items, err := view.ReadDir(dir)
 	if err != nil {
 		return err
 	}
 	for _, item := range items {
 		if item.IsDir() {
-			if err := removeEmptyDirectories(filepath.Join(root, item.Name())); err != nil {
+			if err := removeEmptyDirectories(view, writer, dir+"/"+item.Name()); err != nil {
 				return err
 			}
 		}
 	}
-	items, err = os.ReadDir(root)
-	if err == nil && len(items) == 0 {
-		return os.Remove(root)
+	if items, err = view.ReadDir(dir); err != nil || len(items) > 0 {
+		return err
 	}
-	return err
+	path, err := view.Path(dir)
+	if err != nil {
+		return err
+	}
+	return writer.Delete(path)
 }
 
 func stringValues(values map[string]string) map[string]any {
@@ -789,33 +739,17 @@ func cleanMapping(data map[string]any) map[string]any {
 	return result
 }
 
-// Providers reads the model providers advertised by the workspace and the
-// packaged catalog, in display order.
-func Providers(roots ...string) ([]Provider, error) {
-	names := map[string]bool{}
-	for _, root := range roots {
-		dirs, err := os.ReadDir(root)
-		if errors.Is(err, fs.ErrNotExist) {
-			continue
-		}
-		if err != nil {
-			return nil, err
-		}
-		for _, dir := range dirs {
-			if info, err := os.Stat(filepath.Join(root, dir.Name(), "default.yml")); err == nil && info.Mode().IsRegular() {
-				names[dir.Name()] = true
-			}
-		}
+// Providers reads the model providers advertised by the workspace whose
+// configuration is configDir ("" for none) and the packaged catalog, in
+// display order.
+func Providers(templates, configDir string) ([]Provider, error) {
+	definitions, err := providerDefinitions(templates, configDir)
+	if err != nil {
+		return nil, err
 	}
 	result := []Provider{}
-	for _, name := range slices.Sorted(maps.Keys(names)) {
-		data := map[string]any{}
-		for _, root := range roots {
-			if read, err := readTemplate(root, name+"/default.yml"); err == nil && len(read) != 0 {
-				data = read
-				break
-			}
-		}
+	for _, name := range slices.Sorted(maps.Keys(definitions)) {
+		data := definitions[name]
 		effort, err := effortOverlay(data["effort"])
 		if err != nil {
 			return nil, err

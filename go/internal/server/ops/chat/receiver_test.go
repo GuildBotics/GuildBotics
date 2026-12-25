@@ -16,8 +16,7 @@ import (
 func TestBackfillUsesTimeWindowsAndDisablesMissingThread(t *testing.T) {
 	workspace := t.TempDir()
 	store := Store{Writes: base.NewSharedWrites(t.TempDir(), workspace)}
-	local := filepath.Join(workspace, "local")
-	file := filepath.Join(local, "chat", "C1.jsonl")
+	file := filepath.Join(workspace, ".guildbotics", "local", "services", "chat", "C1.jsonl")
 	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -32,7 +31,7 @@ func TestBackfillUsesTimeWindowsAndDisablesMissingThread(t *testing.T) {
 	if err := os.WriteFile(file, history, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	client, err := integrations.NewFactory(integrations.Config{ChatProvider: "local", PersonID: "alice", LocalRoot: local}, nil).ChatService()
+	client, err := integrations.NewFactory(integrations.Config{ChatProvider: "local", PersonID: "alice", Workspace: workspace}, nil).ChatService()
 	if err != nil {
 		t.Fatal(err)
 	}

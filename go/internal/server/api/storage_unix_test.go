@@ -79,7 +79,7 @@ func TestAnOpenedWorkspacesSettingsAreOnlyReadFromFiles(t *testing.T) {
 			f.request(t, "POST", "/workspace", map[string]any{"workspace_dir": opened}, 200)
 			switch name {
 			case "project":
-				f.request(t, "GET", "/team", nil, 500)
+				f.request(t, "GET", "/team", nil, 400)
 			case "participation", "identity":
 				answer := f.result(t, "POST", "/verify", nil, 200)
 				if row := diagnosticRow(t, answer["checks"], "code", "team_load"); row["status"] != "error" {
@@ -89,7 +89,7 @@ func TestAnOpenedWorkspacesSettingsAreOnlyReadFromFiles(t *testing.T) {
 				if _, err := os.Stat(old); err != nil {
 					t.Errorf("the transcript: %v", err)
 				}
-				f.request(t, "GET", "/transcripts/settings", nil, 500)
+				f.request(t, "GET", "/transcripts/settings", nil, 400)
 			case "debug":
 				if debug := f.result(t, "GET", "/runtime/debug", nil, 200); debug["log_level"] != "INFO" {
 					t.Errorf("the flags are %v", debug)

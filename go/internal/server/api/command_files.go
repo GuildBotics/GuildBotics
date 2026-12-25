@@ -147,6 +147,10 @@ func (a *API) writeCommands(w http.ResponseWriter, r *http.Request, change func(
 		fail(w, r, http.StatusServiceUnavailable, "config_busy", nil)
 		return
 	}
+	if base.IsManagedLink(err) {
+		refuse(w, r, commands.PathRefusal(http.StatusBadRequest, "unsafe_host_path", err))
+		return
+	}
 	if err != nil {
 		a.log.Error("cannot change the configuration", "error", err)
 		fail(w, r, http.StatusInternalServerError, "internal_error", map[string]any{"error_type": "RuntimeError"})

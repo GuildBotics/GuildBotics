@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -101,17 +100,22 @@ func PersonSecretName(personID, name string) string { return secretPrefixOf(pers
 // (a *PrefixConflict).
 func PersonSecretPrefix(identityRoot, personID string) (string, error) {
 	prefix := secretPrefixOf(personID)
-	entries, err := os.ReadDir(filepath.Join(identityRoot, ".guildbotics", "config", "team", "members"))
-	if errors.Is(err, fs.ErrNotExist) {
-		return prefix, nil
-	} else if err != nil {
+	identities := View{filepath.Join(identityRoot, ".guildbotics", "config")}
+	entries, err := identities.ReadDir("team/members")
+	if err != nil {
 		return "", err
 	}
 	var conflicting []string
 	for _, entry := range entries {
 		name := entry.Name()
-		if name != personID && ValidMemberDirectoryName(name) && secretPrefixOf(name) == prefix &&
-			isFile(filepath.Join(identityRoot, ".guildbotics", "config", "team", "members", name, "identity.yml")) {
+		if entry.Type().IsRegular() || name == personID || !ValidMemberDirectoryName(name) || secretPrefixOf(name) != prefix {
+			continue
+		}
+		identity, err := identities.Stat("team/members/" + name + "/identity.yml")
+		if err != nil {
+			return "", err
+		}
+		if identity != nil && identity.Mode().IsRegular() {
 			conflicting = append(conflicting, name)
 		}
 	}
@@ -122,23 +126,11 @@ func PersonSecretPrefix(identityRoot, personID string) (string, error) {
 	return "", &PrefixConflict{PersonID: personID, Conflicting: conflicting}
 }
 
-// isFile is whether path names a regular file, through links.
-func isFile(path string) bool {
-	info, err := os.Stat(path)
-	return err == nil && info.Mode().IsRegular()
-}
-
-// exists is whether path names anything, through links.
-func exists(path string) bool {
-	_, err := os.Stat(path)
-	return err == nil
-}
-
 // LoadTeam reads the team of the workspace whose configuration is config,
 // with its members' identities under identityRoot. A member whose identity
 // this machine does not have is left out, as the Python version leaves it
 // out; a member's file that is not its own is refused. A file that cannot be
-// read as it must be, one behind a broken link included, is a *FileError.
+// read as it must be, one behind a link included, is a *FileError.
 func LoadTeam(config, identityRoot string) (Team, error) {
 	projectPath := filepath.Join(config, "team", "project.yml")
 	project, err := yamlMappingFile(config, projectFile)
@@ -156,14 +148,7 @@ func LoadTeam(config, identityRoot string) (Team, error) {
 	team := Team{Language: LanguageCode(tag), configuredDefault: configured}
 	workspace := View{config}
 	members := filepath.Join(config, "team", "members")
-	info, err := workspace.stat("team/members")
-	if err != nil {
-		return Team{}, WrapFile(members, err)
-	}
-	if info == nil {
-		return team, nil
-	}
-	entries, err := os.ReadDir(members)
+	entries, err := workspace.ReadDir("team/members")
 	if err != nil {
 		return Team{}, WrapFile(members, err)
 	}
@@ -171,7 +156,7 @@ func LoadTeam(config, identityRoot string) (Team, error) {
 	for _, entry := range entries {
 		name := entry.Name()
 		directory := filepath.Join(members, name)
-		info, err := workspace.stat("team/members/" + name)
+		info, err := workspace.Stat("team/members/" + name)
 		if err != nil {
 			return Team{}, WrapFile(directory, err)
 		}
@@ -179,14 +164,14 @@ func LoadTeam(config, identityRoot string) (Team, error) {
 			continue
 		}
 		participationPath := filepath.Join(directory, "member.yml")
-		if info, err = workspace.stat("team/members/" + name + "/member.yml"); err != nil {
+		if info, err = workspace.Stat("team/members/" + name + "/member.yml"); err != nil {
 			return Team{}, WrapFile(participationPath, err)
 		}
 		if info == nil {
 			continue
 		}
 		identityPath := filepath.Join(identities, "team", "members", name, "identity.yml")
-		if info, err = (View{identities}).stat("team/members/" + name + "/identity.yml"); err != nil {
+		if info, err = (View{identities}).Stat("team/members/" + name + "/identity.yml"); err != nil {
 			return Team{}, WrapFile(identityPath, err)
 		}
 		if info == nil {
@@ -353,6 +338,13 @@ func LanguageCode(tag string) string {
 // projectFile is the project's settings in a configuration directory.
 const projectFile = "team/project.yml"
 
+// HasProject is whether the configuration directory config holds a project.
+// Whatever is in its place, such as a link, is one: reading it says why.
+func HasProject(config string) bool {
+	info, err := View{config}.Stat(projectFile)
+	return err != nil || info != nil
+}
+
 // ReadProject is the project of the configuration directory config, which has
 // to have one.
 func ReadProject(config string) (map[string]any, error) {
@@ -361,22 +353,16 @@ func ReadProject(config string) (map[string]any, error) {
 }
 
 // yamlMappingFile is the YAML mapping in the file name of the configuration
-// directory config, its keys in document order. A file that links lead to
-// outside config is refused.
+// directory config, its keys in document order.
 func yamlMappingFile(config, name string) (Mapping, error) {
-	path := filepath.Join(config, name)
-	if _, err := (View{config}).Path(name); err != nil {
-		return Mapping{}, WrapFile(path, err)
+	path, err := View{config}.Path(name)
+	if err != nil {
+		return Mapping{}, WrapFile(filepath.Join(config, name), err)
 	}
-	data, err := base.ReadRegular(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		if broken := CheckAbsent(path); broken != nil {
-			err = broken
-		}
-	}
+	data, err := View{config}.area().Read(path)
 	if err != nil {
 		var pathErr *fs.PathError
-		if errors.As(err, &pathErr) {
+		if errors.As(err, &pathErr) && !base.IsManagedLink(err) {
 			err = pathErr.Err
 		}
 		return Mapping{}, WrapFile(path, fmt.Errorf("cannot read configuration: %w", err))

@@ -22,7 +22,7 @@ func memoryFixture(t *testing.T) Memory {
 			return value, err
 		},
 		Root: filepath.Join(dir, ".guildbotics", "state", "documents"), Person: "alex", Device: "one",
-		Writes: base.NewSharedWrites(dir, ""), Now: func() time.Time { return time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC) },
+		Writes: base.NewSharedWrites(filepath.Join(dir, "identity"), dir), Now: func() time.Time { return time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC) },
 		Mask: observability.RedactorWithMinLength([]string{"z9k4"}, 4),
 	}
 }

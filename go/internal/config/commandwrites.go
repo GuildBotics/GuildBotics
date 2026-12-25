@@ -1,9 +1,10 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
-	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -172,10 +173,10 @@ func (r CommandRoots) UpdateFile(w *base.Writer, id, content, expected, language
 	if err := checkCommandContent(content); err != nil {
 		return nil, err
 	}
-	if err := currentRevision(path, expected, "command_file_changed.reloaded"); err != nil {
+	if err := r.currentRevision(path, expected, "command_file_changed.reloaded"); err != nil {
 		return nil, err
 	}
-	if err := w.WriteMode(path, []byte(content), commandMode(path)); err != nil {
+	if err := w.WriteMode(path, []byte(content), r.commandMode(path)); err != nil {
 		return nil, err
 	}
 	return r.FileDetail(path, language)
@@ -188,7 +189,7 @@ func (r CommandRoots) DeleteFile(w *base.Writer, id, expected, language string) 
 	if err != nil {
 		return nil, err
 	}
-	if err := currentRevision(path, expected, "command_file_changed.reloaded"); err != nil {
+	if err := r.currentRevision(path, expected, "command_file_changed.reloaded"); err != nil {
 		return nil, err
 	}
 	if err := w.Delete(path); err != nil {
@@ -241,22 +242,18 @@ func (r CommandRoots) ApplyChanges(w *base.Writer, changes []Change, language st
 			} else if relative != change.RelativePath {
 				return nil, refusedChange(409, "command_file_changed", "command_file_changed.retargeted")
 			}
-			if err := currentRevision(t.path, change.ExpectedRevision, "command_file_changed.proposal"); err != nil {
+			if err := r.currentRevision(t.path, change.ExpectedRevision, "command_file_changed.proposal"); err != nil {
 				return nil, err
 			}
-			t.mode = commandMode(t.path)
+			t.mode = r.commandMode(t.path)
 		} else {
 			if t.path, err = r.prospective(change.Command, change.Format, language); err != nil {
 				return nil, err
 			}
 			t.mode = newCommandMode(change.Format)
 		}
-		// The command it writes, through any link on the way: two names may
-		// reach one command, in one file or in two formats of it.
-		destination, err := base.ResolvedPath(t.path)
-		if err != nil {
-			return nil, err
-		}
+		// Two names may reach one command, in one file or in two formats of it.
+		destination := filepath.Clean(t.path)
 		if extension, has := pathExtension(destination); has {
 			destination = strings.TrimSuffix(destination, "."+extension)
 		}
@@ -275,7 +272,7 @@ func (r CommandRoots) ApplyChanges(w *base.Writer, changes []Change, language st
 	}
 	var written []before
 	for _, t := range targets {
-		data, err := os.ReadFile(t.path)
+		data, err := r.Read(t.path)
 		previous := before{path: t.path, data: data, mode: t.mode, existed: err == nil}
 		if err := w.WriteMode(t.path, []byte(t.content), t.mode); err != nil {
 			for i := len(written) - 1; i >= 0; i-- {
@@ -302,16 +299,18 @@ func (r CommandRoots) ApplyChanges(w *base.Writer, changes []Change, language st
 
 // existing is the effective shared file id names.
 func (r CommandRoots) existing(id, language string) (string, error) {
-	path, ok := r.SelectedFile(id, language)
-	if !ok {
+	path, err := r.SelectedFile(id, language)
+	if err != nil {
+		return "", err
+	}
+	if path == "" {
 		return "", refusedChange(404, "command_file_not_found", "command_file_not_found.unknown", "file_id", id)
 	}
 	return path, nil
 }
 
-// prospective is where a new shared command in format is written: inside the
-// shared commands of the configuration, beside no file of the same name, and
-// the file the name will run.
+// prospective is where a new shared command in format is written: beside no
+// file of the same name, and the file the name will run.
 func (r CommandRoots) prospective(command string, format CommandFormat, language string) (string, error) {
 	name, err := validCommandName(command)
 	if err != nil {
@@ -320,27 +319,27 @@ func (r CommandRoots) prospective(command string, format CommandFormat, language
 	relative := name + format.extension()
 	root := r.shared()
 	target := under(root, relative)
-	resolvedTarget, targetErr := base.ResolvedPath(target)
-	resolvedRoot, rootErr := base.ResolvedPath(root)
-	inside, insideErr := r.inside(root)
-	if targetErr != nil || rootErr != nil || insideErr != nil || !inside || !pathWithin(resolvedTarget, resolvedRoot) {
-		return "", refusedChange(404, "command_file_not_found", "command_file_not_found.escapes", "relative", relative)
-	}
 	for _, extension := range commandExtensions {
 		sibling := under(root, name+extension)
-		if _, err := os.Lstat(sibling); err == nil {
+		if _, err := r.area(sibling).Stat(sibling); err == nil {
 			found, err := relativeTo(sibling, root)
 			if err != nil {
 				found = sibling
 			}
 			return "", refusedChange(409, "command_file_exists", "command_file_exists.exists", "command", command).
 				with(map[string]any{"relative_path": strings.ReplaceAll(found, `\`, "/")})
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return "", err
 		}
 	}
 	runs := ""
 	if candidates, err := r.Candidates(name, language, ""); err == nil {
 		for _, path := range candidates {
-			if path == target || isFile(path) && r.readable(path) {
+			found, err := r.isFile(path)
+			if err != nil {
+				return "", err
+			}
+			if path == target || found {
 				runs = path
 				break
 			}
@@ -382,8 +381,8 @@ func checkCommandContent(content string) error {
 
 // currentRevision refuses a change to path unless it is still the revision
 // expected.
-func currentRevision(path, expected, key string) error {
-	data, err := os.ReadFile(path)
+func (r CommandRoots) currentRevision(path, expected, key string) error {
+	data, err := r.Read(path)
 	if err != nil {
 		return err
 	}
@@ -401,8 +400,8 @@ func newCommandMode(format CommandFormat) fs.FileMode {
 }
 
 // commandMode is the mode of the file at path, its special bits included.
-func commandMode(path string) fs.FileMode {
-	info, err := os.Stat(path)
+func (r CommandRoots) commandMode(path string) fs.FileMode {
+	info, err := r.area(path).Stat(path)
 	if err != nil {
 		return 0o644
 	}

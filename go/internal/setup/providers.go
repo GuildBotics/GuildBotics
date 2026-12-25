@@ -1,48 +1,54 @@
 package setup
 
 import (
-	"encoding/json/v2"
-	"os"
-	"path/filepath"
-
 	"guildbotics/go/internal/config"
 )
 
-// ProviderEnvKeys are the environment variables the model providers read
-// their API keys from, by provider: the templates' definitions, each
-// replaced by the workspace's under models. A definition that holds nothing
-// leaves the template's.
-func ProviderEnvKeys(templates, models string) map[string]string {
-	keys := map[string]string{}
-	for _, root := range []string{filepath.Join(templates, "intelligences", "models"), models} {
-		entries, err := os.ReadDir(root)
-		if err != nil {
+// providerDefinitions are the model providers' default definitions, by
+// provider: the templates', each replaced by the workspace's in configDir
+// ("" for none). A definition that holds nothing, or is not YAML, leaves the
+// template's.
+func providerDefinitions(templates, configDir string) (map[string]map[string]any, error) {
+	const models = IntelligenceRoot + "/models"
+	definitions := map[string]map[string]any{}
+	for _, dir := range []string{templates, configDir} {
+		if dir == "" {
 			continue
 		}
+		view := config.ViewOf(dir)
+		entries, err := view.ReadDir(models)
+		if err != nil {
+			return nil, err
+		}
 		for _, entry := range entries {
-			text, err := os.ReadFile(filepath.Join(root, entry.Name(), "default.yml"))
+			if entry.Type().IsRegular() {
+				continue
+			}
+			file, err := view.ReadConfig(models + "/" + entry.Name() + "/default.yml")
 			if err != nil {
+				return nil, err
+			}
+			if file == nil {
 				continue
 			}
-			value, err := config.ParseYAML(string(text))
-			definition, ok := value.(map[string]any)
-			if err != nil || !ok || len(definition) == 0 {
-				continue
-			}
-			delete(keys, entry.Name())
-			env := ""
-			switch v := definition["api_key_env"].(type) {
-			case nil:
-			case string:
-				env = v
-			default:
-				encoded, _ := json.Marshal(v)
-				env = string(encoded)
-			}
-			if env != "" {
-				keys[entry.Name()] = env
+			value, _ := file.Value()
+			if definition := mappingValue(value); len(definition) > 0 || definitions[entry.Name()] == nil {
+				definitions[entry.Name()] = definition
 			}
 		}
 	}
-	return keys
+	return definitions, nil
+}
+
+// ProviderEnvKeys are the environment variables the model providers read
+// their API keys from, by provider.
+func ProviderEnvKeys(templates, configDir string) (map[string]string, error) {
+	definitions, err := providerDefinitions(templates, configDir)
+	keys := map[string]string{}
+	for provider, definition := range definitions {
+		if key := textAt(definition, "api_key_env", ""); key != "" {
+			keys[provider] = key
+		}
+	}
+	return keys, err
 }

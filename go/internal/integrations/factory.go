@@ -19,8 +19,8 @@ import (
 // Config binds a factory to one roster member.
 type Config struct {
 	Identities *ChatIdentities
-	// LocalRoot holds the local provider's files.
-	LocalRoot   string
+	// Workspace holds the local provider's files.
+	Workspace   string
 	PersonID    string
 	DisplayName string
 	// ChatProvider is "local" or "slack".
@@ -120,7 +120,7 @@ func (f *Factory) ChatAccount(ctx context.Context, person map[string]any, subscr
 func (f *Factory) ChatService() (ChatService, error) {
 	switch f.config.ChatProvider {
 	case "local":
-		return newLocalChat(f.config.LocalRoot, "local-"+f.config.PersonID, f.config.DisplayName), nil
+		return newLocalChat(f.config.Workspace, "local-"+f.config.PersonID, f.config.DisplayName), nil
 	case "slack":
 		client, err := f.slackBot()
 		if err != nil {
@@ -156,7 +156,7 @@ func (f *Factory) slackBot() (*slackChat, error) {
 func (f *Factory) ListenerKey() (string, error) {
 	switch f.config.ChatProvider {
 	case "local":
-		return "local:" + f.config.LocalRoot, nil
+		return "local:" + f.config.Workspace, nil
 	case "slack":
 		token, err := f.requiredSecret("SLACK_APP_TOKEN")
 		if err != nil {
@@ -172,7 +172,7 @@ func (f *Factory) ListenerKey() (string, error) {
 func (f *Factory) EventListener(activity func()) (EventListener, error) {
 	switch f.config.ChatProvider {
 	case "local":
-		return newLocalListener(f.config.LocalRoot, activity), nil
+		return newLocalListener(f.config.Workspace, activity), nil
 	case "slack":
 		token, err := f.requiredSecret("SLACK_APP_TOKEN")
 		if err != nil {

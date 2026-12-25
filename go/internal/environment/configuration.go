@@ -27,9 +27,7 @@ type Configuration struct {
 // spells it, into the device's data, outside guest mounts. It copies under
 // the workspace's shared write lock, so no save is half made in it, and
 // reaches the configuration without following a link. Directories and files
-// are copied with their modes, and links as links: one naming a place in the
-// configuration by its absolute path is made relative, so that it names the
-// copy's, and one the OS cannot make fails the copy. A workspace without a
+// are copied with their modes, and a link fails the copy. A workspace without a
 // configuration gives an empty copy. It waits for the lock as long as a save
 // holds it, and answers a held lock with base.SharedWriteBusyError.
 func CopyConfiguration(host Host, workspace string) (*Configuration, error) {
@@ -96,10 +94,11 @@ func (c *Configuration) copySource() error {
 	return c.copyDirectory(c.source, c.root)
 }
 
-// copyDirectory copies each entry of from into to; what cannot be read is
-// named. What is neither a directory, a file nor a link is left out.
+// copyDirectory copies each entry of from into to; what cannot be read, and a
+// link, is named. What is neither a directory nor a file is left out.
 func (c *Configuration) copyDirectory(from, to string) error {
-	entries, err := os.ReadDir(from)
+	area := base.Area(filepath.Dir(c.source))
+	entries, err := area.ReadDir(from)
 	if err != nil {
 		return err
 	}
@@ -114,11 +113,11 @@ func (c *Configuration) copyDirectory(from, to string) error {
 				return err
 			}
 		case kind.IsRegular():
-			if err := copyFile(from, to); err != nil {
+			if err := copyFile(area, from, to); err != nil {
 				return err
 			}
-		case kind&os.ModeSymlink != 0:
-			if err := c.copyLink(from, to); err != nil {
+		default:
+			if _, err := area.Stat(from); base.IsManagedLink(err) {
 				return err
 			}
 		}
@@ -126,9 +125,9 @@ func (c *Configuration) copyDirectory(from, to string) error {
 	return nil
 }
 
-// copyFile copies the regular file from to to, with its permissions.
-func copyFile(from, to string) error {
-	in, err := os.Open(from)
+// copyFile copies the regular file from of area to to, with its permissions.
+func copyFile(area base.Area, from, to string) error {
+	in, err := area.Open(from)
 	if err != nil {
 		return err
 	}
@@ -149,44 +148,4 @@ func copyFile(from, to string) error {
 		err = closed
 	}
 	return err
-}
-
-func (c *Configuration) copyLink(from, to string) error {
-	target, err := os.Readlink(from)
-	if err != nil {
-		return err
-	}
-	if filepath.IsAbs(target) {
-		if spelled, err := base.NormalizePath(lexical(target), ""); err == nil {
-			if inside, ok := below(spelled, c.source); ok {
-				parent, _ := below(filepath.Dir(from), c.source)
-				parts := make([]string, len(parent), len(parent)+len(inside))
-				for i := range parts {
-					parts[i] = ".."
-				}
-				if target = filepath.Join(append(parts, inside...)...); target == "" {
-					target = "."
-				}
-			}
-		}
-	}
-	// A link the copy cannot hold fails the copy rather than leave the
-	// command it names out of it.
-	info, err := os.Stat(from)
-	return symlink(target, to, err == nil && info.IsDir())
-}
-
-// lexical is path with its "." and ".." taken by their spelling, as a link's
-// target names a place.
-func lexical(path string) string {
-	root, names := pathParts(path)
-	var plain []string
-	for _, name := range names {
-		if name == ".." {
-			plain = plain[:max(len(plain)-1, 0)]
-		} else {
-			plain = append(plain, name)
-		}
-	}
-	return spell(root, plain)
 }

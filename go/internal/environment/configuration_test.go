@@ -1,6 +1,7 @@
 package environment
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 )
@@ -25,4 +26,9 @@ func TestAWorkspaceWithoutAConfigurationGivesAnEmptyCopy(t *testing.T) {
 	if exists(copied.Path()) {
 		t.Error("an empty configuration was copied")
 	}
+}
+
+func exists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
 }

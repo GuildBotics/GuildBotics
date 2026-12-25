@@ -112,7 +112,7 @@ func TestAWorkspaceIsNotOpenedWhereItsLockLeadsElsewhere(t *testing.T) {
 			wantConfigCode(t, refused, "unsafe_host_path")
 			// Only .guildbotics itself may be a link, so that refusal is about
 			// what is missing.
-			if missing := strings.Contains(fmt.Sprint(refused), "no such file"); missing != (linked.link == "") {
+			if missing := strings.Contains(fmt.Sprint(refused), "the link leads nowhere"); missing != (linked.link == "") {
 				t.Errorf("the refusal is %v", refused)
 			}
 			if after := treeOf(t, outside); !maps.Equal(before, after) {
@@ -202,7 +202,7 @@ func TestOpeningAWorkspaceRecoversOnlyItsOwnRecords(t *testing.T) {
 				if !maps.Equal(before, treeOf(t, outside)) {
 					t.Error("the recovery changed a file outside")
 				}
-				if !indexed && strings.Contains(string(fileBytes(t, index)), "strange") {
+				if !indexed && strings.Contains(string(fileBytes(t, index)), "member-of-strange") {
 					t.Error("the index holds an entry from outside")
 				}
 			})
@@ -300,8 +300,8 @@ func TestTheServiceStartsWhereItsDiagnosticsLeadOutside(t *testing.T) {
 	}
 }
 
-// The team is the workspace's and the identity root's own: what a link in
-// either leads to outside is not taken for it, one inside is.
+// The team is the workspace's and the identity root's own: a link in either
+// is not followed, wherever it leads.
 func TestAnOpenedWorkspacesTeamIsReadOnlyFromItsOwnSettings(t *testing.T) {
 	t.Parallel()
 	if runtime.GOOS == "windows" {
@@ -309,7 +309,7 @@ func TestAnOpenedWorkspacesTeamIsReadOnlyFromItsOwnSettings(t *testing.T) {
 	}
 	for _, linked := range []struct {
 		root, name string // what is moved and linked to
-		inside     bool   // kept in the same settings
+		inside     bool   // the target is in the same settings
 	}{
 		{"opened", "team", false},
 		{"opened", "team/project.yml", false},
@@ -345,14 +345,10 @@ func TestAnOpenedWorkspacesTeamIsReadOnlyFromItsOwnSettings(t *testing.T) {
 			}
 			f.request(t, "POST", "/workspace", map[string]any{"workspace_dir": opened}, 200)
 			answer := f.result(t, "POST", "/verify", nil, 200)
-			status, active := "error", []any{}
-			if linked.inside {
-				status, active = "ok", []any{"alice"}
-			}
-			if row := diagnosticRow(t, answer["checks"], "code", "team_load"); row["status"] != status {
+			if row := diagnosticRow(t, answer["checks"], "code", "team_load"); row["status"] != "error" || !strings.Contains(fmt.Sprint(row["message"]), link) {
 				t.Errorf("the team: %v", row)
 			}
-			if !reflect.DeepEqual(answer["active_members"], active) {
+			if !reflect.DeepEqual(answer["active_members"], []any{}) {
 				t.Errorf("the active members are %v", answer["active_members"])
 			}
 		})
@@ -424,8 +420,11 @@ func TestATeamWithABrokenLinkIsNotOneWithoutTheMember(t *testing.T) {
 				if !reflect.DeepEqual(answer["active_members"], []any{}) {
 					t.Errorf("the active members are %v", answer["active_members"])
 				}
-				if target == "nowhere" { // the screen that repairs it opens
-					f.request(t, "GET", "/team", nil, 200)
+				if target == "nowhere" { // the screen tells which link to repair
+					response := f.Call(t, "GET", api.Prefix+"/team", nil)
+					if want := base.T("en", "safe_paths.managed_link", "path", path); !strings.Contains(string(response.Body), want) {
+						t.Errorf("the answer is %d %s", response.Status, response.Body)
+					}
 				}
 			})
 		}
@@ -445,9 +444,9 @@ func TestOpeningAWorkspaceKeepsTranscriptsWhenTheirRetentionIsUnreadable(t *test
 		{"missing", "", 60, false, 200},
 		{"own", "retention_days: 90\n", 60, true, 200},
 		{"malformed", "retention_days: [\n", 60, true, 200},
-		{"directory", "", 60, true, 500},
-		{"outside", "retention_days: 1\n", 10, true, 500},
-		{"nowhere", "", 60, true, 500},
+		{"directory", "", 60, true, 400},
+		{"outside", "retention_days: 1\n", 10, true, 400},
+		{"nowhere", "", 60, true, 400},
 	} {
 		t.Run(stored.name, func(t *testing.T) {
 			t.Parallel()
@@ -486,15 +485,15 @@ func TestOpeningAWorkspaceKeepsTranscriptsWhenTheirRetentionIsUnreadable(t *test
 				t.Errorf("the transcript, kept %v: %v", stored.kept, err)
 			}
 			f.request(t, "GET", "/transcripts/settings", nil, stored.settings)
-			if stored.name == "nowhere" { // saving puts a file in the link's place
-				f.request(t, "PUT", "/transcripts/settings", map[string]any{"detail": "standard", "retention_days": 90}, 200)
+			if stored.name == "nowhere" { // saving does not put a file in the link's place
+				f.request(t, "PUT", "/transcripts/settings", map[string]any{"detail": "standard", "retention_days": 90}, 400)
 			}
 		})
 	}
 }
 
-// The debug flags are the workspace's own. Setting them puts a file in the
-// place of a link to another.
+// The debug flags are the workspace's own: a link to another's file is
+// neither read nor replaced.
 func TestAnOpenedWorkspacesDebugFlagsAreNotReadFromOutside(t *testing.T) {
 	t.Parallel()
 	if runtime.GOOS == "windows" {
@@ -515,9 +514,7 @@ func TestAnOpenedWorkspacesDebugFlagsAreNotReadFromOutside(t *testing.T) {
 	if debug := f.result(t, "GET", "/runtime/debug", nil, 200); debug["log_level"] != "INFO" || debug["enabled"] != false {
 		t.Errorf("the flags are %v", debug)
 	}
-	if debug := f.result(t, "PUT", "/runtime/debug", map[string]any{"enabled": true}, 200); debug["log_level"] != "DEBUG" {
-		t.Errorf("the flags set are %v", debug)
-	}
+	wantConfigCode(t, f.result(t, "PUT", "/runtime/debug", map[string]any{"enabled": true}, 400), "unsafe_host_path")
 	if got := string(fileBytes(t, outside)); got != text {
 		t.Errorf("outside became %q", got)
 	}
@@ -726,8 +723,8 @@ func TestAMoveRefusesOverlapsWithWhatALinkLeadsTo(t *testing.T) {
 	refusesMoves(t, f, move, filepath.Join(disk, "new"))
 }
 
-// A workspace's secrets are its own: none are taken from where a link leads
-// outside, and a refused read is no empty store that saving would replace.
+// A workspace's secrets are its own: none are taken from where a link leads,
+// and a refused read is no empty store that saving would replace.
 func TestAWorkspacesSecretsAreReadOnlyFromItsOwnFiles(t *testing.T) {
 	t.Parallel()
 	if runtime.GOOS == "windows" {
@@ -745,7 +742,7 @@ func TestAWorkspacesSecretsAreReadOnlyFromItsOwnFiles(t *testing.T) {
 		{"outside", []string{namespace}, false},
 		{"outside", []string{index}, false},
 		{"nowhere", []string{sealed, namespace, index}, false},
-		{"inside", []string{sealed, namespace, index}, true},
+		{"inside", []string{sealed, namespace, index}, false},
 		{"outside", []string{"."}, true}, // the settings kept on another disk
 	} {
 		t.Run(fmt.Sprint(linked), func(t *testing.T) {

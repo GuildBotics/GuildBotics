@@ -28,15 +28,6 @@ func TestACopyKeepsWhatTheConfigurationHeldWhenItWasTaken(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	commands := filepath.Join(config, "commands")
-	symlinkAt(t, "reports", filepath.Join(commands, "alias"))
-	symlinkAt(t, filepath.Join(source, "commands", "reports"), filepath.Join(commands, "full"))
-	symlinkAt(t, "/elsewhere", filepath.Join(commands, "out"))
-	// As the OS hands the name out, not as the host spells it.
-	symlinkAt(t, reports, filepath.Join(commands, "spelled"))
-	symlinkAt(t, source, filepath.Join(config, "whole"))
-	symlinkAt(t, source+"/commands/../commands/reports", filepath.Join(commands, "climbing"))
-
 	copied, err := CopyConfiguration(deviceBeside(workspace), workspace)
 	if err != nil {
 		t.Fatal(err)
@@ -51,17 +42,6 @@ func TestACopyKeepsWhatTheConfigurationHeldWhenItWasTaken(t *testing.T) {
 	}
 	if info, err := os.Stat(weekly); err != nil || info.Mode().Perm() != 0o755 {
 		t.Error(info, err)
-	}
-	for _, link := range []string{"alias", "full", "spelled", "climbing", "../whole/commands/reports"} {
-		text, err := os.ReadFile(filepath.Join(copied.Path(), "commands", link, "weekly.sh"))
-		if err != nil || string(text) != "echo old\n" {
-			t.Error(link, string(text), err)
-		}
-	}
-	for link, want := range map[string]string{"commands/full": "../commands/reports", "commands/out": "/elsewhere", "whole": "."} {
-		if target, err := os.Readlink(filepath.Join(copied.Path(), link)); err != nil || target != want {
-			t.Error(link, target, err)
-		}
 	}
 	if copied.Source() != source {
 		t.Error(copied.Source())
@@ -93,6 +73,15 @@ func TestAConfigurationReachedThroughALinkOrUnreadableIsRefusedByName(t *testing
 	symlinkAt(t, elsewhere, filepath.Join(workspace, ".guildbotics"))
 	if copied, err := CopyConfiguration(deviceBeside(workspace), workspace); err == nil {
 		t.Error("a configuration behind a link was copied", copied.Path())
+	}
+
+	for _, target := range []string{"team", "/elsewhere", "gone"} {
+		workspace = t.TempDir()
+		put(t, workspace, ".guildbotics/config/team/project.yml", "x: 1\n")
+		symlinkAt(t, target, filepath.Join(workspace, ".guildbotics", "config", "linked"))
+		if copied, err := CopyConfiguration(deviceBeside(workspace), workspace); !base.IsManagedLink(err) {
+			t.Error("a configuration holding a link was copied", target, copied, err)
+		}
 	}
 
 	workspace = t.TempDir()

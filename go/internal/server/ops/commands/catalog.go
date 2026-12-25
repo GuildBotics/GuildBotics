@@ -5,7 +5,6 @@ import (
 	"errors"
 	"log/slog"
 	"maps"
-	"os"
 	"path/filepath"
 	"slices"
 	"unicode/utf8"
@@ -28,6 +27,9 @@ func LoadTeam(log *slog.Logger, configDir, identityRoot string) (config.Team, *R
 	team, err := config.LoadTeam(configDir, identityRoot)
 	if err == nil {
 		return team, nil
+	}
+	if base.IsManagedLink(err) {
+		return config.Team{}, PathRefusal(400, "member_config_invalid", err)
 	}
 	if file, ok := errors.AsType[*config.FileError](err); ok {
 		return config.Team{}, &Refusal{Status: 400, Code: "member_config_invalid", Reason: file.Error(), Context: map[string]any{"path": file.Path}}
@@ -52,8 +54,10 @@ type Facts struct {
 	tools map[string]string
 	// services are the names of the project's services, by kind.
 	services map[string]bool
-	// llm is whether a model provider's API key is set.
-	llm bool
+	// llm is whether a model provider's API key is set, and llmProblem why
+	// that cannot be told.
+	llm        bool
+	llmProblem string
 }
 
 // Facts reads what this device and the workspace of s provide, its
@@ -76,7 +80,8 @@ func (r *Runner) Facts(ctx context.Context, s Setting, language string) *Facts {
 			f.services[kind] = named && name != ""
 		}
 	}
-	keys := setup.ProviderEnvKeys(filepath.Join(r.PackageDir(), "templates"), filepath.Join(configDir, "intelligences", "models"))
+	keys, err := setup.ProviderEnvKeys(filepath.Join(r.PackageDir(), "templates"), configDir)
+	f.llmProblem = environment.Spoken(err, language)
 	for _, name := range slices.Sorted(maps.Values(keys)) {
 		if _, found, err := r.hostSecret(s, r.Keychain, name); err == nil && found {
 			f.llm = true
@@ -114,7 +119,7 @@ func (f *Facts) unmet(kind, tool string) (string, bool) {
 	case "code_hosting_service", "ticket_service", "chat_service":
 		return "", !f.services[kind]
 	case "llm":
-		return "", !f.llm
+		return f.llmProblem, !f.llm
 	}
 	return "", false
 }
@@ -158,7 +163,7 @@ type Blocked struct {
 // its copy of the configuration, which is what it then runs.
 func (r *Runner) Evaluate(ctx context.Context, s Setting, roots config.CommandRoots, team config.Team,
 	path, expected, command, person, language string) (*Blocked, []Requirement, error) {
-	data, err := os.ReadFile(path)
+	data, err := roots.Read(path)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -166,16 +171,13 @@ func (r *Runner) Evaluate(ctx context.Context, s Setting, roots config.CommandRo
 		return &Blocked{"command_file_changed", map[string]any{"current_revision": current}}, []Requirement{}, nil
 	}
 	runs, err := roots.Resolve(command, team.Language, person)
+	if base.IsManagedLink(err) {
+		return nil, nil, err
+	}
 	if err != nil {
 		runs = ""
 	}
-	same := false
-	if runs != "" {
-		resolved, err := base.Canonicalize(runs)
-		selected, err2 := base.Canonicalize(path)
-		same = err == nil && err2 == nil && resolved == selected
-	}
-	if !same {
+	if runs == "" || filepath.Clean(runs) != filepath.Clean(path) {
 		return &Blocked{"command_file_shadowed", map[string]any{"shadow_source": roots.ShadowSource(runs)}}, []Requirement{}, nil
 	}
 	invalid := config.InvalidUTF8()

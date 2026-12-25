@@ -58,7 +58,7 @@ func (s *session) gitWorkspace() (*membergit.Workspace, func()) {
 		email = s.person.PersonID + "@guildbotics.local"
 	}
 	w := &membergit.Workspace{
-		HostRoot: s.gitRoot(), Cwd: s.service.Workspace,
+		HostRoot: s.gitRoot(), Area: base.WorkspaceArea(s.service.Workspace), Cwd: s.service.Workspace,
 		Clones:    filepath.Join(s.service.Workspace, ".guildbotics", "local", "clones", s.person.PersonID),
 		Processes: s.service.processes, Code: code, Tickets: tickets, Guard: s.guard,
 		Name: name, Email: email, Language: s.language, Deadline: time.Now().Add(Timeout),

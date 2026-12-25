@@ -5,7 +5,6 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"maps"
-	"os"
 	"path"
 	"path/filepath"
 	"slices"
@@ -40,6 +39,8 @@ type Commit struct {
 type Workspace struct {
 	// Program is the host's Git; HostRoot its private root for the member.
 	Program, HostRoot string
+	// Area is the workspace's managed directory, which HostRoot is in.
+	Area base.Area
 	// Clones is the member's clone disk, which the command's microVM
 	// mounts; Cwd is where relative paths start.
 	Clones, Cwd string
@@ -131,7 +132,7 @@ func (w *Workspace) save(slot string, record checkout) error {
 	record.SchemaVersion = base.LocalRecordSchemaVersion
 	data, err := json.Marshal(record)
 	if err == nil {
-		err = base.AtomicWrite(w.recordPath(slot), data)
+		err = w.Area.Write(w.recordPath(slot), data)
 	}
 	if err != nil {
 		return failure("git_failed")
@@ -149,10 +150,10 @@ func (w *Workspace) readCheckout(path string, data []byte) (checkout, error) {
 
 func (w *Workspace) records() (map[string]checkout, error) {
 	root := w.checkoutRecords()
-	if err := os.MkdirAll(root, 0o700); err != nil {
+	if err := w.Area.MkdirAll(root, 0o700); err != nil {
 		return nil, failure("git_failed")
 	}
-	entries, err := os.ReadDir(root)
+	entries, err := w.Area.ReadDir(root)
 	if err != nil {
 		return nil, failure("git_failed")
 	}
@@ -166,7 +167,7 @@ func (w *Workspace) records() (map[string]checkout, error) {
 			return nil, err
 		}
 		path := filepath.Join(root, entry.Name())
-		data, err := os.ReadFile(path)
+		data, err := w.Area.Read(path)
 		if err != nil {
 			return nil, failure("git_failed")
 		}
@@ -275,7 +276,7 @@ func (w *Workspace) assignment(ctx context.Context, p string) (*checkout, error)
 		return nil, nil
 	}
 	recordPath := w.recordPath(path.Base(place))
-	data, found, err := base.ReadIfPresent(recordPath)
+	data, found, err := w.Area.ReadIfPresent(recordPath)
 	if err != nil {
 		return nil, failure("git_failed")
 	}

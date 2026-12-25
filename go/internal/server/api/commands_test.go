@@ -167,27 +167,17 @@ func TestAnOwnerRunsACommandInItsOwnEnvironmentAndReadsItsOutput(t *testing.T) {
 	}
 }
 
-// A run takes neither its command, its access nor what it may call from a
-// definition a link takes outside the configuration: the next one in the order
-// runs, and a command without another is not found.
-func TestARunReadsNoDefinitionOutsideTheConfiguration(t *testing.T) {
+// A definition that is a link, or a member's commands as a whole, runs neither
+// what it leads to nor the next one in the order: the run says which link to
+// replace.
+func TestARunReadsNoDefinitionThroughALink(t *testing.T) {
 	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("the links are Unix ones")
 	}
-	var given []environment.Entry
-	var commands map[string]any
-	f, _ := runFixture(t, func(_ context.Context, entry environment.Entry) (wire.CommandReplyJson, error) {
-		given = append(given, entry)
-		for _, mount := range entry.Boot.Mounts {
-			if mount.Guest == "/run/guildbotics/resolved" {
-				var resolved map[string]any
-				if err := json.Unmarshal(must(os.ReadFile(filepath.Join(mount.Host, "resolved.json"))), &resolved); err != nil {
-					t.Error(err)
-				}
-				commands, _ = resolved["commands"].(map[string]any)
-			}
-		}
+	ran := false
+	f, _ := runFixture(t, func(context.Context, environment.Entry) (wire.CommandReplyJson, error) {
+		ran = true
 		return wire.CommandReplyJson{TextOutput: "done"}, nil
 	})
 	configuration := filepath.Join(f.Workspace(), ".guildbotics", "config")
@@ -208,35 +198,22 @@ func TestARunReadsNoDefinitionOutsideTheConfiguration(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	shared := "/.guildbotics/config/commands/shared.md"
-	bundled := environment.CodeRoot + "/templates/commands/" + probe + ".py"
-	for command, path := range map[string]string{"shared": shared, probe: bundled} {
-		given = nil
+	refuses := func(command, link string) {
+		t.Helper()
 		response := f.Call(t, "POST", runPath, map[string]any{"command": command})
-		if response.Status != http.StatusOK || len(given) != 1 {
+		if response.Status != http.StatusBadRequest || response.JSON(t)["code"] != "command_error" || !strings.Contains(string(response.Body), link) {
 			t.Errorf("%s: %d %s", command, response.Status, response.Body)
-			continue
-		}
-		if request := must(envtest.Request(given[0])); !strings.HasSuffix(request.Path, path) {
-			t.Errorf("%s runs %s", command, request.Path)
-		}
-		if facts := must(envtest.Facts(given[0])); !facts.Access.ReadOnly {
-			t.Errorf("%s: %+v", command, facts.Access)
-		}
-		if at, _ := commands["shared"].(string); !strings.HasSuffix(at, shared) || commands[probe] != bundled {
-			t.Errorf("%s may call %v and %v", command, commands["shared"], commands[probe])
 		}
 	}
-	response := f.Call(t, "POST", runPath, map[string]any{"command": "only"})
-	if response.Status != http.StatusBadRequest || response.JSON(t)["code"] != "command_error" {
-		t.Errorf("only: %d %s", response.Status, response.Body)
+	for _, command := range []string{"shared", "only", probe} {
+		refuses(command, filepath.Join(own, filepath.FromSlash(command)))
 	}
-	// Commands that are outside as a whole are not even listed.
-	if err := errors.Join(os.RemoveAll(own), os.Symlink(filepath.Join(outside, "taken.md"), own)); err != nil {
+	if err := errors.Join(os.RemoveAll(own), os.Symlink(outside, own)); err != nil {
 		t.Fatal(err)
 	}
-	if response := f.Call(t, "POST", runPath, map[string]any{"command": probe}); response.Status != http.StatusOK {
-		t.Errorf("beside commands outside: %d %s", response.Status, response.Body)
+	refuses("shared", own)
+	if ran {
+		t.Error("a command ran beside a link")
 	}
 }
 

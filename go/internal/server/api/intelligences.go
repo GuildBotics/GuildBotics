@@ -156,15 +156,15 @@ func (a *API) validateIntelligenceInput(update *setup.IntelligenceUpdate, lang s
 }
 
 func (a *API) providers(w http.ResponseWriter, r *http.Request) {
-	roots := []string{filepath.Join(a.intelligenceTemplates(), "intelligences", "models")}
 	root, resolved := a.requestedWorkspace(w, r)
 	if !resolved {
 		return
 	}
+	dir := ""
 	if root != "" {
-		roots = append([]string{filepath.Join(root, ".guildbotics", "config", "intelligences", "models")}, roots...)
+		dir = configDir(root)
 	}
-	providers, err := setup.Providers(roots...)
+	providers, err := setup.Providers(a.intelligenceTemplates(), dir)
 	if err != nil {
 		a.intelligenceError(w, r, err)
 		return

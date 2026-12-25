@@ -8,9 +8,7 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
-	"log/slog"
 	"maps"
-	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -283,7 +281,7 @@ func (s RunStore) Read(runID string) (*RunRecord, error) {
 	if err != nil {
 		return nil, err
 	}
-	data, present, err := base.ReadIfPresent(path)
+	data, present, err := s.index.area().ReadIfPresent(path)
 	if err != nil || !present {
 		return nil, err
 	}
@@ -500,22 +498,30 @@ func (s RunStore) RecordCompletion(writer *base.Writer, id string, completion Ru
 	return s.save(writer, &before, record)
 }
 
+// saved is the record in dir, an entry of the task runs; false when it holds
+// none, as a file the OS left there does not.
+func (s RunStore) saved(dir string) ([]byte, bool, error) {
+	if mode, err := s.index.area().Mode(dir); err == nil && mode.IsRegular() {
+		return nil, false, nil
+	}
+	return s.index.area().ReadIfPresent(filepath.Join(dir, "result.json"))
+}
+
 // Records is every record, strictly, for workflow decisions: a malformed
 // record must never become an apparent absence of completed work.
 func (s RunStore) Records() ([]RunRecord, error) {
-	dirs, err := children(s.root)
+	dirs, err := children(s.index.area(), s.root)
 	if err != nil {
 		return nil, err
 	}
 	var records []RunRecord
 	for _, dir := range dirs {
-		path := filepath.Join(dir, "result.json")
-		if !isFile(path) {
-			continue
-		}
-		data, err := os.ReadFile(path)
+		data, present, err := s.saved(dir)
 		if err != nil {
 			return nil, err
+		}
+		if !present {
+			continue
 		}
 		record, err := ParseRunRecord(data)
 		if err != nil {
@@ -551,13 +557,12 @@ func (s RunStore) strict(q question, writer *base.Writer, keep func(RunRecord) b
 	}
 	var records []RunRecord
 	for _, id := range ids {
-		path := filepath.Join(s.root, id, "result.json")
-		if !isFile(path) {
-			continue
-		}
-		data, err := os.ReadFile(path)
+		data, present, err := s.saved(filepath.Join(s.root, id))
 		if err != nil {
 			return nil, err
+		}
+		if !present {
+			continue
 		}
 		record, err := ParseRunRecord(data)
 		if err != nil {
@@ -599,13 +604,6 @@ func (s RunStore) readable(q question, writer *base.Writer) ([]RunRecord, error)
 	}
 	var records []RunRecord
 	for _, id := range ids {
-		// A recovery ends the runs it reads, so it reads only the workspace's own.
-		if q.kind == runningQuestion {
-			if err := base.CheckInside(s.index.workspace, filepath.Join(s.root, id, "result.json")); err != nil {
-				slog.Warn("recovery leaves out task run " + id + ": " + err.Error())
-				continue
-			}
-		}
 		if record, ok := s.readableRecord(filepath.Join(s.root, id)); ok {
 			records = append(records, record)
 		}
@@ -614,12 +612,12 @@ func (s RunStore) readable(q question, writer *base.Writer) ([]RunRecord, error)
 }
 
 func (s RunStore) readableRecord(dir string) (RunRecord, bool) {
-	data, err := os.ReadFile(filepath.Join(dir, "result.json"))
-	if err != nil {
+	data, ok := readable(s.index.area(), filepath.Join(dir, "result.json"))
+	if !ok {
 		return RunRecord{}, false
 	}
 	record, err := ParseRunRecord(data)
-	ok := err == nil && checkedID(record.RunID) == nil && strings.TrimSpace(record.RunID) == record.RunID &&
+	ok = err == nil && checkedID(record.RunID) == nil && strings.TrimSpace(record.RunID) == record.RunID &&
 		filepath.Base(dir) == record.RunID
 	return record, ok
 }
@@ -629,7 +627,7 @@ func (s RunStore) readableRecord(dir string) (RunRecord, bool) {
 func (s RunStore) SummariesBySubject() (map[[2]string]string, error) {
 	type latest struct{ finished, summary string }
 	found := map[[2]string]latest{}
-	for _, dir := range readableChildren(s.root) {
+	for _, dir := range readableChildren(s.index.area(), s.root) {
 		record, ok := s.readableRecord(dir)
 		if !ok || record.FinishedAt == nil || record.Result == nil {
 			continue

@@ -16,7 +16,6 @@ import (
 	"io/fs"
 	"log/slog"
 	"math"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -252,75 +251,70 @@ func hasExtension(path, ext string) bool {
 	return i > 0 && name != ".." && name[i+1:] == ext
 }
 
-func isFile(path string) bool {
-	info, err := os.Stat(path)
-	return err == nil && info.Mode().IsRegular()
+// isDir is whether path is a directory in area. A link is told to the log, and
+// is nothing a display reads.
+func isDir(area base.Area, path string) bool {
+	mode, err := area.Mode(path)
+	warnOfLink(err)
+	return err == nil && mode.IsDir()
 }
 
-func isDir(path string) bool {
-	info, err := os.Stat(path)
-	return err == nil && info.IsDir()
+// warnOfLink tells the log where a link is that left something out.
+func warnOfLink(err error) {
+	if base.IsManagedLink(err) {
+		slog.Warn(err.Error())
+	}
+}
+
+// readable is the file at path in area for a display, which leaves out the
+// ones that cannot be read.
+func readable(area base.Area, path string) ([]byte, bool) {
+	data, err := area.Read(path)
+	warnOfLink(err)
+	return data, err == nil
 }
 
 // readableChildren lists a directory for display scans, which keep the
 // readable siblings when a directory or an entry fails.
-func readableChildren(path string) []string {
-	entries, _ := os.ReadDir(path)
-	paths := make([]string, 0, len(entries))
-	for _, entry := range entries {
-		paths = append(paths, filepath.Join(path, entry.Name()))
-	}
+func readableChildren(area base.Area, path string) []string {
+	paths, err := children(area, path)
+	warnOfLink(err)
 	return paths
 }
 
 // children lists a directory, none when it is missing.
-func children(path string) ([]string, error) {
-	entries, err := os.ReadDir(path)
+func children(area base.Area, path string) ([]string, error) {
+	entries, err := area.ReadDir(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
-	}
-	if err != nil {
-		return nil, err
 	}
 	paths := make([]string, 0, len(entries))
 	for _, entry := range entries {
 		paths = append(paths, filepath.Join(path, entry.Name()))
 	}
-	return paths, nil
+	return paths, err
 }
 
-// childrenInside is children for a recovery, which decides from what it
-// finds: a directory outside the workspace's .guildbotics fails as one whose
-// entries cannot be inspected does, naming it, and an entry a link leads
-// outside to is left out.
-func childrenInside(workspace, path string) ([]string, error) {
-	var inside []string
-	err := base.CheckInside(workspace, path)
-	if err == nil {
-		var paths []string
-		paths, err = children(path)
-		for _, entry := range paths {
-			info, failed := os.Lstat(entry)
-			if failed != nil {
-				err = failed
-				break
-			}
-			if info.Mode()&fs.ModeSymlink != 0 {
-				if failed := base.CheckInside(workspace, entry); failed != nil {
-					slog.Warn("recovery leaves out " + entry + ": " + failed.Error())
-					continue
-				}
-			}
-			inside = append(inside, entry)
-		}
-	}
-	if failed, ok := errors.AsType[*fs.PathError](err); ok {
-		return nil, &base.PathProblem{Kind: base.PathUnavailable, Path: path, Err: failed}
-	}
+// recoverable is children for the recovery: a link among them is left out, and
+// one of which nothing is known fails the listing.
+func recoverable(area base.Area, path string) ([]string, error) {
+	paths, err := children(area, path)
 	if err != nil {
-		return nil, &base.PathProblem{Kind: base.PathLink, Path: path, Err: err}
+		return nil, err
 	}
-	return inside, nil
+	var kept []string
+	for _, entry := range paths {
+		_, err := area.Mode(entry)
+		if base.IsManagedLink(err) {
+			warnOfLink(err)
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		kept = append(kept, entry)
+	}
+	return kept, nil
 }
 
 // anyAsBase reads every Go any as base.ParseJSON does, keeping integers

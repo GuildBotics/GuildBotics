@@ -550,7 +550,7 @@ func (h *Hub) collectMemberDisks(ctx context.Context, runtime membergit.Volumes,
 			keep[BuildCacheKey(workspace, person)] = true
 			legacy[person] = true
 		}
-		dirs, _ := os.ReadDir(filepath.Join(workspace, ".guildbotics", "local", "member_git"))
+		dirs, _ := base.WorkspaceArea(workspace).ReadDir(filepath.Join(workspace, ".guildbotics", "local", "member_git"))
 		for _, dir := range dirs {
 			if dir.IsDir() {
 				legacy[dir.Name()] = true

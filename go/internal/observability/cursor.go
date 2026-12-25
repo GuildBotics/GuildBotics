@@ -24,8 +24,9 @@ func (d Diagnostics) recordsAfter(cursor any) ([]any, map[string]any) {
 	empty := func() ([]any, map[string]any) {
 		return nil, map[string]any{"offset": uint64(0), "device": uint64(0), "inode": uint64(0), "anchor": ""}
 	}
-	file, err := os.Open(d.index)
+	file, err := d.area().Open(d.index)
 	if err != nil {
+		warnOfLink(err)
 		return empty()
 	}
 	defer file.Close()

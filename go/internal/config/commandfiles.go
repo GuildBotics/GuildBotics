@@ -4,8 +4,9 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"errors"
 	"fmt"
-	"os"
+	"io/fs"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -68,16 +69,6 @@ func withFileName(path, name string) string {
 	return parent + name
 }
 
-// withinRoot is whether path is under root once both are resolved.
-func withinRoot(path, root string) bool {
-	path, err := base.Canonicalize(path)
-	if err != nil {
-		return false
-	}
-	root, err = base.Canonicalize(root)
-	return err == nil && pathWithin(path, root)
-}
-
 // pathWithin is whether path is root or under it, by names.
 func pathWithin(path, root string) bool {
 	if path == root {
@@ -91,58 +82,32 @@ func pathWithin(path, root string) bool {
 
 func (r CommandRoots) shared() string { return under(r.Config, "commands") }
 
-// inside is whether path, which need not exist yet, is still in the root it
-// is spelled under once links are resolved. Commands are neither listed, read
-// nor changed anywhere else.
-func (r CommandRoots) inside(path string) (bool, error) {
-	root := r.Config
-	if pathWithin(path, r.Templates) {
-		root = r.Templates
-	}
-	resolved, err := base.ResolvedPath(path)
-	if err != nil {
-		return false, err
-	}
-	root, err = base.ResolvedPath(root)
-	return err == nil && pathWithin(resolved, root), err
-}
-
-// readable is whether path names something in its root.
-func (r CommandRoots) readable(path string) bool {
-	if !exists(path) {
-		return false
-	}
-	inside, err := r.inside(path)
-	return err == nil && inside
-}
-
-// holds is whether path, spelled plainly, is a file the screens may read and
-// change: the shared commands are in the configuration, and hold both the
-// name, which a change replaces or removes, and what it leads to.
+// holds is whether path, spelled plainly, is one of the shared commands' files,
+// which the screens may read and change.
 func (r CommandRoots) holds(path string) bool {
-	root := r.shared()
-	inside, err := r.inside(root)
-	return err == nil && inside && path == filepath.Clean(path) &&
-		withinRoot(filepath.Dir(path), root) && withinRoot(path, root)
+	return path == filepath.Clean(path) && path != r.shared() && pathWithin(path, r.shared())
+}
+
+// notFound is whether err says that a name runs no command.
+func notFound(err error) bool {
+	_, problem := errors.AsType[*CommandProblem](err)
+	return problem
 }
 
 // SharedFiles are the effective shared command files in language.
 func (r CommandRoots) SharedFiles(language string) (map[string]any, error) {
 	files := []any{}
-	if inside, err := r.inside(r.shared()); err != nil {
-		return nil, err
-	} else if !inside {
-		return map[string]any{"files": files}, nil
-	}
-	root := r.shared()
 	names := map[string]bool{}
-	if err := collectCommandNames(root, root, language, names); err != nil {
+	if err := r.collectCommandNames(r.shared(), language, names); err != nil {
 		return nil, err
 	}
 	for _, name := range sortedKeys(names) {
 		path, err := r.Resolve(name, language, "")
-		if err != nil || !r.holds(path) {
+		if notFound(err) || err == nil && !r.holds(path) {
 			continue
+		}
+		if err != nil {
+			return nil, err
 		}
 		summary, err := r.fileSummary(path, name, language)
 		if err != nil {
@@ -154,39 +119,29 @@ func (r CommandRoots) SharedFiles(language string) (map[string]any, error) {
 }
 
 // SelectedFile is the shared file id names, only while it is still the
-// effective shared command of its name.
-func (r CommandRoots) SelectedFile(id, language string) (string, bool) {
+// effective shared command of its name; "" for none.
+func (r CommandRoots) SelectedFile(id, language string) (string, error) {
 	if strings.ContainsAny(id, "\r\n") {
-		return "", false
+		return "", nil
 	}
 	data, err := fileIDEncoding.DecodeString(strings.TrimRight(id, "="))
 	if err != nil || !utf8.Valid(data) {
-		return "", false
+		return "", nil
 	}
 	relative := string(data)
 	if filepath.IsAbs(relative) || strings.HasPrefix(relative, "/") || !isCommandFile(relative) {
-		return "", false
+		return "", nil
 	}
 	path := under(r.shared(), relative)
-	if !r.holds(path) || !isFile(path) {
-		return "", false
-	}
 	name, ok := logicalName(relative, language)
-	if !ok {
-		return "", false
+	if !r.holds(path) || !ok {
+		return "", nil
 	}
 	resolved, err := r.Resolve(name, language, "")
-	if err != nil {
-		return "", false
+	if notFound(err) || err == nil && filepath.Clean(resolved) != path {
+		return "", nil
 	}
-	real, err := base.Canonicalize(resolved)
-	if err != nil {
-		return "", false
-	}
-	if selected, err := base.Canonicalize(path); err != nil || selected != real {
-		return "", false
-	}
-	return path, true
+	return path, err
 }
 
 // SharedCommand is the name the shared file path runs as, "" for none.
@@ -208,7 +163,7 @@ func relativeTo(path, root string) (string, error) {
 }
 
 func (r CommandRoots) fileSummary(path, name, language string) (map[string]any, error) {
-	metadata := displayMetadata(path, language)
+	metadata := r.displayMetadata(path, language)
 	relative, err := relativeTo(path, r.shared())
 	if err != nil {
 		return nil, err
@@ -249,23 +204,23 @@ func (r CommandRoots) FileDetail(path, language string) (map[string]any, error) 
 	if err != nil {
 		return nil, err
 	}
-	data, err := os.ReadFile(path)
+	data, err := r.Read(path)
 	if err != nil {
 		return nil, err
 	}
-	metadata := displayMetadata(path, language)
+	metadata := r.displayMetadata(path, language)
 	result["content"] = base.UTF8Lossy(data)
 	result["revision"] = CommandFileRevision(data)
-	result["arguments"] = screenArguments(path, metadata, name)
+	result["arguments"] = r.screenArguments(path, metadata, name)
 	result["inputs"] = inputsOf(metadata)
 	return result, nil
 }
 
 // screenArguments are the arguments a caller may give the command at path,
 // as the screens show them: none when its declaration is invalid.
-func screenArguments(path string, metadata Mapping, name string) []any {
+func (r CommandRoots) screenArguments(path string, metadata Mapping, name string) []any {
 	if extension, _ := pathExtension(path); extension == "py" {
-		data, _ := os.ReadFile(path)
+		data, _ := r.Read(path)
 		return pythonScreenArguments(base.UTF8Lossy(data))
 	}
 	if args, ok := commandArguments(metadata, name); ok {
@@ -274,43 +229,63 @@ func screenArguments(path string, metadata Mapping, name string) []any {
 	return []any{}
 }
 
-// collectCommandNames adds the names of the command files under directory,
-// a directory under root, in language. A link to a directory is not entered,
-// and a file outside root is not counted.
-func collectCommandNames(root, directory, language string, names map[string]bool) error {
-	entries, err := os.ReadDir(directory)
-	if os.IsNotExist(err) {
-		return nil
-	} else if err != nil {
-		return err
-	}
-	for _, entry := range entries {
-		path := filepath.Join(directory, entry.Name())
-		if entry.IsDir() {
-			if err := collectCommandNames(root, path, language, names); err != nil {
-				return err
-			}
-			continue
+// commandFiles visits the command files under root, a directory of one of the
+// roots, by their relative names. A link among them is an error: it may stand
+// for a command or for a directory of them.
+func (r CommandRoots) commandFiles(root string, visit func(relative string)) error {
+	var walk func(string) error
+	walk = func(directory string) error {
+		entries, err := r.area(directory).ReadDir(directory)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
 		}
-		if !isCommandFile(path) || !withinRoot(path, root) || !isFile(path) {
-			continue
-		}
-		relative, err := relativeTo(path, root)
 		if err != nil {
 			return err
 		}
+		for _, entry := range entries {
+			path := filepath.Join(directory, entry.Name())
+			if entry.IsDir() {
+				if err := walk(path); err != nil {
+					return err
+				}
+				continue
+			}
+			if entry.Type().IsRegular() && !isCommandFile(path) {
+				continue
+			}
+			found, err := r.isFile(path)
+			if err != nil {
+				return err
+			}
+			if !found || !isCommandFile(path) {
+				continue
+			}
+			relative, err := relativeTo(path, root)
+			if err != nil {
+				return err
+			}
+			visit(relative)
+		}
+		return nil
+	}
+	return walk(root)
+}
+
+// collectCommandNames adds the names of the command files under root in
+// language.
+func (r CommandRoots) collectCommandNames(root, language string, names map[string]bool) error {
+	return r.commandFiles(root, func(relative string) {
 		if name, ok := logicalName(relative, language); ok {
 			names[name] = true
 		}
-	}
-	return nil
+	})
 }
 
 // displayMetadata is the metadata the screens show of the command at path:
 // a Markdown command's body, a Python command's description, and name and
 // description in language.
-func displayMetadata(path, language string) Mapping {
-	declared, err := CommandMetadata(path)
+func (r CommandRoots) displayMetadata(path, language string) Mapping {
+	declared, err := r.Metadata(path)
 	if err != nil {
 		declared = emptyDeclaration()
 	}
@@ -319,7 +294,7 @@ func displayMetadata(path, language string) Mapping {
 		metadata.set(key, declared.Metadata.Values[key])
 	}
 	extension, _ := pathExtension(path)
-	if data, err := os.ReadFile(path); err == nil && utf8.Valid(data) {
+	if data, err := r.Read(path); err == nil && utf8.Valid(data) {
 		source := string(data)
 		if extension == "md" {
 			body := source

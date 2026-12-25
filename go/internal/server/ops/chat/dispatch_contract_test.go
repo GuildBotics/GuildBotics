@@ -28,7 +28,7 @@ type room struct {
 
 func newRoom(t *testing.T) *room {
 	workspace := t.TempDir()
-	return &room{t: t, local: filepath.Join(workspace, "local"), store: Store{Writes: base.NewSharedWrites(t.TempDir(), workspace)}}
+	return &room{t: t, local: filepath.Join(workspace, ".guildbotics", "local", "services"), store: Store{Writes: base.NewSharedWrites(t.TempDir(), workspace)}}
 }
 
 // line is a message of channel C1 the owner wrote at second of the test's
@@ -77,7 +77,7 @@ func (r *room) write(mode int, lines ...map[string]any) {
 // member is person's dispatcher, its chat behind faults the test can set.
 func (r *room) member(person string, people ...Person) (Dispatcher, *chattest.Faults) {
 	r.t.Helper()
-	client, err := integrations.NewFactory(integrations.Config{ChatProvider: "local", PersonID: person, LocalRoot: r.local}, nil).ChatService()
+	client, err := integrations.NewFactory(integrations.Config{ChatProvider: "local", PersonID: person, Workspace: r.store.Writes.Workspace}, nil).ChatService()
 	if err != nil {
 		r.t.Fatal(err)
 	}
@@ -365,7 +365,7 @@ func TestEqualTimeThreadsGoInIDOrderAndHandledInputNeverReachesTheProvider(t *te
 	calls := len(faults.Calls())
 	faults.Fail("identity", "", base.ErrServiceFailed)
 	next(t, d, dispatchNow, "")
-	cursor, err := readRecord(cursorPath)
+	cursor, err := r.store.readRecord(cursorPath)
 	if ids, _ := r.queue("aiko"); err != nil || len(ids) != 0 || !slices.Contains(processed(cursor), "C1:M1") || len(faults.Calls()) != calls {
 		t.Fatalf("handled input %v %v %v: %v", ids, cursor, faults.Calls()[calls:], err)
 	}

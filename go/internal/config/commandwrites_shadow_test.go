@@ -43,7 +43,7 @@ func TestACreateIsRefusedWhereATemplateWouldRunInsteadAndAllowedOverAPlainOne(t 
 		t.Errorf("localized written: %v", err)
 	}
 	created, err := r.CreateFile(w, "plain", FormatMarkdown, nil, "ja")
-	if err != nil || created["command"] != "plain" || !isFile(filepath.Join(r.Config, "commands", "plain.md")) {
+	if _, missing := os.Stat(filepath.Join(r.Config, "commands", "plain.md")); err != nil || missing != nil || created["command"] != "plain" {
 		t.Errorf("plain: %v %v", created, err)
 	}
 }

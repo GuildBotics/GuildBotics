@@ -63,8 +63,10 @@ func (m Memory) folder(scope string) string {
 	return filepath.Join(m.Root, "personal", m.Person)
 }
 
-func memoryEntries(root string) ([]os.DirEntry, error) {
-	entries, err := os.ReadDir(root)
+func (m Memory) area() base.Area { return base.WorkspaceArea(m.Writes.Workspace) }
+
+func (m Memory) entries(root string) ([]os.DirEntry, error) {
+	entries, err := m.area().ReadDir(root)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
@@ -81,7 +83,7 @@ func (m Memory) read(id, scope string) (document, error) {
 			continue
 		}
 		path := filepath.Join(m.folder(candidate), id)
-		raw, err := os.ReadFile(filepath.Join(path, "meta.yml"))
+		raw, err := m.area().Read(filepath.Join(path, "meta.yml"))
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
@@ -96,7 +98,7 @@ func (m Memory) read(id, scope string) (document, error) {
 		if !ok {
 			return document{}, Refusal("cli.member.memory_metadata")
 		}
-		body, err := os.ReadFile(filepath.Join(path, "body.md"))
+		body, err := m.area().Read(filepath.Join(path, "body.md"))
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return document{}, err
 		}
@@ -108,7 +110,7 @@ func (m Memory) read(id, scope string) (document, error) {
 func (m Memory) documents(scopes ...string) ([]document, error) {
 	var docs []document
 	for _, scope := range scopes {
-		entries, err := memoryEntries(m.folder(scope))
+		entries, err := m.entries(m.folder(scope))
 		if err != nil {
 			return nil, err
 		}
@@ -181,7 +183,7 @@ func (m Memory) Record(scope string, edit MemoryEdit, approved bool) (map[string
 		}
 		id := strings.ReplaceAll(uuid.NewString(), "-", "")[:12]
 		path := filepath.Join(m.folder(scope), id)
-		if _, err := os.Lstat(path); err == nil {
+		if _, err := m.area().Stat(path); err == nil {
 			return Refusal("cli.member.memory_archive_exists")
 		} else if !errors.Is(err, fs.ErrNotExist) {
 			return err
@@ -364,7 +366,7 @@ func (m Memory) Move(id, scope string, promote, approved bool) (map[string]any, 
 			action, doc.scope, fields = "promote", "team", []string{"scope"}
 			target, conflict = filepath.Join(m.folder("team"), doc.id), "cli.member.memory_team_exists"
 		}
-		if err := moveDocument(w, &doc, target, conflict); err != nil {
+		if err := m.moveDocument(w, &doc, target, conflict); err != nil {
 			return err
 		}
 		if promote {
@@ -436,7 +438,7 @@ func (m Memory) Recall(queries []string, metaOnly bool, limit int) (map[string]a
 func (m Memory) latest() (map[string]string, error) {
 	latest := map[string]string{}
 	root := filepath.Join(m.Root, "recency")
-	entries, err := memoryEntries(root)
+	entries, err := m.entries(root)
 	if err != nil {
 		return nil, err
 	}
@@ -444,7 +446,7 @@ func (m Memory) latest() (map[string]string, error) {
 		if filepath.Ext(entry.Name()) != ".json" {
 			continue
 		}
-		data, err := os.ReadFile(filepath.Join(root, entry.Name()))
+		data, err := m.area().Read(filepath.Join(root, entry.Name()))
 		if err != nil {
 			return nil, err
 		}
@@ -585,22 +587,13 @@ func (m Memory) Context() (map[string]any, error) {
 	return map[string]any{"digest": digest, "pinned": pinned}, nil
 }
 
-func moveDocument(w *base.Writer, doc *document, target, conflict string) error {
-	if err := w.Check(target); err != nil {
-		return err
-	}
-	if err := w.Check(doc.path); err != nil {
-		return err
-	}
-	if _, err := os.Lstat(target); err == nil {
+func (m Memory) moveDocument(w *base.Writer, doc *document, target, conflict string) error {
+	if _, err := m.area().Stat(target); err == nil {
 		return Refusal(conflict)
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(target), 0755); err != nil {
-		return err
-	}
-	if err := os.Rename(doc.path, target); err != nil {
+	if err := w.Rename(doc.path, target); err != nil {
 		return err
 	}
 	doc.path = target

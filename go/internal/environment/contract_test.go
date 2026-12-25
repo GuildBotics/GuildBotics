@@ -184,7 +184,10 @@ var credentialRoots = []string{
 
 func TestDefaultNetworkForGoModuleDownloads(t *testing.T) {
 	t.Parallel()
-	templates := filepath.Join("..", "..", "..", "guildbotics", "templates")
+	templates, err := filepath.Abs(filepath.Join("..", "..", "..", "guildbotics", "templates"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	configDir := t.TempDir()
 	for _, readOnly := range []bool{false, true} {
 		network, _, err := ReadNetwork(configDir, templates, readOnly, noResolvers(t))

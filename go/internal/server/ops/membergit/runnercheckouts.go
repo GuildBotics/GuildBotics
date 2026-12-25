@@ -6,10 +6,10 @@ import (
 	"errors"
 	"io/fs"
 	"log/slog"
-	"os"
 	"path/filepath"
 	"strings"
 
+	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/environment"
 )
 
@@ -24,19 +24,17 @@ type Volumes interface {
 }
 
 // runnerCheckoutGroups are the directories of runner checkout records of
-// every member of the workspace whose local data is local.
-func runnerCheckoutGroups(local string) []string {
+// every member of the workspace whose managed directory is area. A link among
+// them is left alone.
+func runnerCheckoutGroups(area base.Area) []string {
 	var groups []string
-	members, _ := os.ReadDir(filepath.Join(local, "member_git"))
+	members, _ := area.ReadDir(filepath.Join(string(area), "local", "member_git"))
 	for _, member := range members {
 		if !member.IsDir() {
 			continue
 		}
-		root := filepath.Join(local, "member_git", member.Name(), runnerCheckouts)
-		if info, err := os.Lstat(root); err != nil || !info.IsDir() {
-			continue
-		}
-		entries, _ := os.ReadDir(root)
+		root := filepath.Join(string(area), "local", "member_git", member.Name(), runnerCheckouts)
+		entries, _ := area.ReadDir(root)
 		for _, entry := range entries {
 			if entry.IsDir() {
 				groups = append(groups, filepath.Join(root, entry.Name()))
@@ -55,27 +53,28 @@ func checkoutHash(name string) bool {
 // runner checkouts keep does not name: they stay until their clones are
 // deleted (RemoveRetiredRunnerCheckouts).
 func StageRunnerCheckoutCollection(log *slog.Logger, workspace string, keep map[string]bool) {
-	for _, group := range runnerCheckoutGroups(filepath.Join(workspace, ".guildbotics", "local")) {
+	area := base.WorkspaceArea(workspace)
+	for _, group := range runnerCheckoutGroups(area) {
 		key := filepath.Base(group)
 		if !checkoutHash(key) || keep[key] {
 			continue
 		}
-		if err := retireRunnerCheckout(group, key); err != nil {
+		if err := retireRunnerCheckout(area, group, key); err != nil {
 			log.Warn("cannot retire member runner checkout", "error", err)
 		}
 	}
 }
 
-func retireRunnerCheckout(records, key string) error {
+func retireRunnerCheckout(area base.Area, records, key string) error {
 	retired := filepath.Join(filepath.Dir(records), retiredCheckout+key)
 	// Upkeep may be deleting the previous generation outside the placement
 	// lock.
-	if _, err := os.Lstat(retired); err == nil {
+	if _, err := area.Stat(retired); err == nil {
 		return nil
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	return os.Rename(records, retired)
+	return area.Rename(records, retired)
 }
 
 // RemoveRetiredRunnerCheckouts deletes the clones of the checkouts the Hub
@@ -87,7 +86,8 @@ func retireRunnerCheckout(records, key string) error {
 func RemoveRetiredRunnerCheckouts(ctx context.Context, log *slog.Logger, workspace, hub string, volumes Volumes) {
 	type retired struct{ key, records string }
 	var found []retired
-	for _, group := range runnerCheckoutGroups(filepath.Join(workspace, ".guildbotics", "local")) {
+	area := base.WorkspaceArea(workspace)
+	for _, group := range runnerCheckoutGroups(area) {
 		if key, ok := strings.CutPrefix(filepath.Base(group), retiredCheckout); ok && checkoutHash(key) {
 			found = append(found, retired{key, group})
 		}
@@ -102,7 +102,7 @@ func RemoveRetiredRunnerCheckouts(ctx context.Context, log *slog.Logger, workspa
 	}
 	for _, checkout := range found {
 		// A checkout placed again at the same slot owns the disk now.
-		_, err := os.Lstat(filepath.Join(filepath.Dir(checkout.records), checkout.key))
+		_, err := area.Stat(filepath.Join(filepath.Dir(checkout.records), checkout.key))
 		placedAgain := err == nil
 		var removed error
 		for _, slot := range slots {
@@ -111,7 +111,7 @@ func RemoveRetiredRunnerCheckouts(ctx context.Context, log *slog.Logger, workspa
 			}
 		}
 		if removed == nil {
-			removed = os.RemoveAll(checkout.records)
+			removed = area.RemoveAll(checkout.records)
 		}
 		if removed != nil {
 			log.Warn("cannot remove retired member runner checkout", "error", removed)

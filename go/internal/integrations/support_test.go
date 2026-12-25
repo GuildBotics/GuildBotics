@@ -47,7 +47,7 @@ func secretStore(t *testing.T, root string, keychain config.Keychain) *config.Se
 // localChat is the local chat of a member under root.
 func localChat(t *testing.T, root string) integrations.ChatService {
 	t.Helper()
-	chat, err := integrations.NewFactory(integrations.Config{LocalRoot: root, PersonID: "alice",
+	chat, err := integrations.NewFactory(integrations.Config{Workspace: root, PersonID: "alice",
 		DisplayName: "Alice", ChatProvider: "local"}, nil).ChatService()
 	if err != nil {
 		t.Fatal(err)

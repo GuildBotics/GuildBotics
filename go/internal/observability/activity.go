@@ -5,8 +5,6 @@ package observability
 import (
 	"errors"
 	"fmt"
-	"io/fs"
-	"os"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -57,23 +55,23 @@ type ActivityEvents struct {
 // cannot be listed.
 func (a ActivityEvents) latestByTrace() (map[string]time.Time, error) {
 	latest := map[string]time.Time{}
-	years, err := childrenInside(a.workspace, a.root)
+	years, err := recoverable(a.area(), a.root)
 	if err != nil {
 		return nil, err
 	}
 	for _, year := range years {
-		if !isDir(year) {
+		if !isDir(a.area(), year) {
 			continue
 		}
-		months, err := childrenInside(a.workspace, year)
+		months, err := recoverable(a.area(), year)
 		if err != nil {
 			return nil, err
 		}
 		for _, month := range months {
-			if !isDir(month) {
+			if !isDir(a.area(), month) {
 				continue
 			}
-			paths, err := childrenInside(a.workspace, month)
+			paths, err := recoverable(a.area(), month)
 			if err != nil {
 				return nil, err
 			}
@@ -81,8 +79,8 @@ func (a ActivityEvents) latestByTrace() (map[string]time.Time, error) {
 				if !hasExtension(path, "json") {
 					continue
 				}
-				data, err := os.ReadFile(path)
-				if err != nil {
+				data, ok := readable(a.area(), path)
+				if !ok {
 					continue
 				}
 				event, err := base.ParseJSON(data)
@@ -101,6 +99,8 @@ func (a ActivityEvents) latestByTrace() (map[string]time.Time, error) {
 	return latest, nil
 }
 
+func (a ActivityEvents) area() base.Area { return base.WorkspaceArea(a.workspace) }
+
 // OpenActivityEvents is the workspace's activity facts.
 func OpenActivityEvents(workspace string) ActivityEvents {
 	return ActivityEvents{workspace: workspace, root: filepath.Join(workspace, ".guildbotics/state/events")}
@@ -114,7 +114,7 @@ func (a ActivityEvents) RecordOnce(writer *base.Writer, record any, redactor Red
 	if err != nil {
 		return false, err
 	}
-	if existing, err := readEvent(path, event); err != nil || existing != nil {
+	if existing, err := a.readEvent(path, event); err != nil || existing != nil {
 		return false, err
 	}
 	return true, writer.WriteJSON(path, event)
@@ -127,7 +127,7 @@ func (a ActivityEvents) ExistingOnce(record any, redactor Redactor) (any, error)
 	if err != nil {
 		return nil, err
 	}
-	return readEvent(path, event)
+	return a.readEvent(path, event)
 }
 
 func (a ActivityEvents) onceRecord(record any, redactor Redactor) (string, map[string]any, error) {
@@ -226,27 +226,27 @@ func (a ActivityEvents) ListBetween(start, end time.Time) ([]any, error) {
 	before := func(y, m, y2, m2 int) bool { return y < y2 || y == y2 && m < m2 }
 	// Scan existing directories, never enumerate calendar months. Offset
 	// timestamps are compared as instants, including neighbouring months.
-	for _, year := range readableChildren(a.root) {
+	for _, year := range readableChildren(a.area(), a.root) {
 		yearNumber, err := strconv.ParseInt(filepath.Base(year), 10, 32)
-		if err != nil || !isDir(year) {
+		if err != nil || !isDir(a.area(), year) {
 			continue
 		}
-		for _, month := range readableChildren(year) {
+		for _, month := range readableChildren(a.area(), year) {
 			// Rust's unsigned parse takes one leading plus sign.
 			monthNumber, err := strconv.ParseUint(strings.TrimPrefix(filepath.Base(month), "+"), 10, 32)
-			if err != nil || !isDir(month) {
+			if err != nil || !isDir(a.area(), month) {
 				continue
 			}
 			y, m := int(yearNumber), int(monthNumber)
 			if before(y, m, first.Year(), int(first.Month())) || before(last.Year(), int(last.Month()), y, m) {
 				continue
 			}
-			for _, path := range readableChildren(month) {
+			for _, path := range readableChildren(a.area(), month) {
 				if !hasExtension(path, "json") {
 					continue
 				}
-				data, err := os.ReadFile(path)
-				if err != nil {
+				data, ok := readable(a.area(), path)
+				if !ok {
 					continue
 				}
 				v, err := base.ParseJSON(data)
@@ -269,12 +269,9 @@ func (a ActivityEvents) ListBetween(start, end time.Time) ([]any, error) {
 	return events, nil
 }
 
-func readEvent(path string, expected map[string]any) (any, error) {
-	data, err := os.ReadFile(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
+func (a ActivityEvents) readEvent(path string, expected map[string]any) (any, error) {
+	data, present, err := a.area().ReadIfPresent(path)
+	if err != nil || !present {
 		return nil, err
 	}
 	event, err := base.ParseJSON(data)

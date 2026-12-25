@@ -53,7 +53,7 @@ func TestQueueRejectsCorruptRecordAndResetRetainsCursor(t *testing.T) {
 		t.Fatalf("cursor %s: %v", value, err)
 	}
 	for _, member := range []string{"alice", "dave"} {
-		record, err := readRecord(filepath.Join(filepath.Dir(root), member, "receive_cutoff.json"))
+		record, err := s.readRecord(filepath.Join(filepath.Dir(root), member, "receive_cutoff.json"))
 		if err != nil || record["cutoff"] != "2026-12-11T00:00:00Z" {
 			t.Fatalf("cutoff for %s: %v %v", member, record, err)
 		}
@@ -117,7 +117,7 @@ func TestAdoptEffortPreservesThreadAndKeepsMessageBodiesLocal(t *testing.T) {
 	if err := s.saveThread("local", "alice", "C1", "T1", []map[string]any{message}, nil); err != nil {
 		t.Fatal(err)
 	}
-	state, err := readRecord(path)
+	state, err := s.readRecord(path)
 	if err != nil || state["effort"] != "high" || state["thread_topic"] != "preserve" ||
 		recordNumber(state["schema_version"]) != base.SharedRecordSchemaVersion || state["messages"] != nil {
 		t.Fatalf("shared thread: %v %v", state, err)

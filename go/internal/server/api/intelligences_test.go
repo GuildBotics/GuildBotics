@@ -1,8 +1,8 @@
 package api_test
 
 import (
+	"errors"
 	"io/fs"
-	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -119,33 +119,21 @@ func TestIntelligenceHTTPRefusesStaleContentAndMembership(t *testing.T) {
 // removes only the overrides it no longer has.
 func TestIntelligenceSaveKeepsTheDefinitionItWroteUnderAnotherSpelling(t *testing.T) {
 	t.Parallel()
-	for _, path := range []string{"models//openai/custom.yml", "models/alias/custom.yml"} {
-		f := intelligenceFixture(t, false)
-		const own = "team/members/alice/intelligences/models/openai/"
-		writeIntelligenceFixture(t, f, own+"custom.yml", "parameters: {id: own}\n")
-		writeIntelligenceFixture(t, f, own+"dropped.yml", "parameters: {id: dropped}\n")
-		writeIntelligenceFixture(t, f, "intelligences/models/openai/custom.yml", "parameters: {id: team}\n")
-		dir := filepath.Join(f.Workspace(), ".guildbotics", "config", filepath.FromSlash(own))
-		if strings.Contains(path, "alias") {
-			if runtime.GOOS == "windows" {
-				continue // the link is a Unix one
-			}
-			for _, models := range []string{filepath.Dir(dir), filepath.Join(f.Workspace(), ".guildbotics", "config", "intelligences", "models")} {
-				if err := os.Symlink("openai", filepath.Join(models, "alias")); err != nil {
-					t.Fatal(err)
-				}
-			}
-		}
-		saveIntelligence(t, f, map[string]any{"person_id": "alice", "models": []any{map[string]any{
-			"path": path, "provider": "openai",
-			"model_class": "agno.models.openai.OpenAIChat", "parameters": map[string]any{"id": "changed"},
-		}}}, 200)
-		if data, err := os.ReadFile(filepath.Join(dir, "custom.yml")); err != nil || !strings.Contains(string(data), "changed") {
-			t.Errorf("%s: the saved definition: %q, %v", path, data, err)
-		}
-		if _, err := os.Stat(filepath.Join(dir, "dropped.yml")); !os.IsNotExist(err) {
-			t.Errorf("%s: the dropped definition: %v", path, err)
-		}
+	f := intelligenceFixture(t, false)
+	const own = "team/members/alice/intelligences/models/openai/"
+	writeIntelligenceFixture(t, f, own+"custom.yml", "parameters: {id: own}\n")
+	writeIntelligenceFixture(t, f, own+"dropped.yml", "parameters: {id: dropped}\n")
+	writeIntelligenceFixture(t, f, "intelligences/models/openai/custom.yml", "parameters: {id: team}\n")
+	dir := filepath.Join(f.Workspace(), ".guildbotics", "config", filepath.FromSlash(own))
+	saveIntelligence(t, f, map[string]any{"person_id": "alice", "models": []any{map[string]any{
+		"path": "models//openai/custom.yml", "provider": "openai",
+		"model_class": "agno.models.openai.OpenAIChat", "parameters": map[string]any{"id": "changed"},
+	}}}, 200)
+	if data, err := os.ReadFile(filepath.Join(dir, "custom.yml")); err != nil || !strings.Contains(string(data), "changed") {
+		t.Errorf("the saved definition: %q, %v", data, err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "dropped.yml")); !os.IsNotExist(err) {
+		t.Errorf("the dropped definition: %v", err)
 	}
 }
 
@@ -176,8 +164,8 @@ func configTree(t *testing.T, f *servertest.Fixture) map[string]string {
 }
 
 // A member's save or return to the team's settings changes that member's
-// only: where a link makes them the team's or another member's too, it is
-// refused with nothing changed, unless all it does is remove the link.
+// only: where a link is among them, or another's may lead to them, it is
+// refused with nothing changed.
 func TestMemberIntelligenceChangesLeaveTheTeamAndOtherMembersAlone(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the links are Unix ones")
@@ -186,79 +174,39 @@ func TestMemberIntelligenceChangesLeaveTheTeamAndOtherMembersAlone(t *testing.T)
 	const members = "team/members/"
 	const alice, bob = members + "alice/intelligences", members + "bob/intelligences"
 	const mapping, custom = "/model_mapping.yml", "/models/openai/custom.yml"
-	const toTeam = "../../../../intelligences"
-	for _, test := range []struct {
-		name          string
-		links         map[string]string
-		save, inherit int
-	}{
-		{"the team's settings", map[string]string{alice: "../../../intelligences"}, 400, 200},
-		{"the team's definitions", map[string]string{alice + "/models": toTeam + "/models"}, 400, 200},
-		{"the team's file", map[string]string{alice + mapping: toTeam + mapping}, 200, 200},
-		{"another member", map[string]string{members + "alice": "bob"}, 400, 400},
-		{"another member's link", map[string]string{bob: "../alice/intelligences"}, 400, 400},
-		{"another member's file link", map[string]string{bob + mapping: "../../alice/intelligences" + mapping}, 400, 400},
-		{"the team's link", map[string]string{"intelligences/models": "../" + alice + "/models"}, 400, 400},
-		{"a directory of its own", map[string]string{members + "alice": "../alice"}, 200, 200},
-		// Others read their settings by way of the member's, wherever they end.
-		{"another member's link through a file link", map[string]string{
-			bob + mapping: "../../alice/intelligences" + mapping, alice + mapping: toTeam + mapping}, 400, 400},
-		{"another member's link through a directory link", map[string]string{
-			bob + mapping: "../../alice/intelligences" + mapping, alice: "../../../intelligences"}, 400, 400},
-		{"another member's link through a directory", map[string]string{
-			bob + mapping: "../../alice/intelligences/../../../../intelligences" + mapping}, 400, 400},
-		{"the team's link through a file link", map[string]string{
-			"intelligences" + custom: "../../../" + alice + custom, alice + custom: "../../../../bob/intelligences" + custom}, 400, 400},
-		{"another member's link past the member's", map[string]string{
-			bob + mapping: toTeam + mapping, alice + mapping: toTeam + mapping}, 200, 200},
+	for _, test := range []struct{ name, link, target string }{
+		{"the team's settings", alice, "../../../intelligences"},
+		{"the team's file", alice + mapping, "../../../../intelligences" + mapping},
+		{"another member", members + "alice", "bob"},
+		{"another member's link", bob, "../alice/intelligences"},
+		{"another member's file link", bob + mapping, "../../alice/intelligences" + mapping},
+		{"the team's link", "intelligences/models", "../" + alice + "/models"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
-			for operation, status := range map[string]int{"save": test.save, "inherit": test.inherit} {
+			for _, form := range []map[string]any{
+				{"person_id": "alice", "inherit_team_defaults": true},
+				// The team's own values, so that the member's files are to go.
+				{"person_id": "alice", "models": []any{}, "model_mapping": map[string]string{"default": "models/openai/custom.yml"}},
+			} {
 				f := intelligenceFixture(t, false)
-				linked := func(name string) bool {
-					for link := range test.links {
-						if strings.HasPrefix(name+"/", link+"/") {
-							return true
-						}
-					}
-					return false
-				}
-				for _, scope := range []string{"intelligences", alice, bob, "team/alice/intelligences"} {
+				for _, scope := range []string{"intelligences", alice, bob} {
 					for _, file := range []string{mapping, custom} {
-						if name := scope + file; !linked(name) {
+						if name := scope + file; !strings.HasPrefix(name+"/", test.link+"/") {
 							writeIntelligenceFixture(t, f, name, "default: models/openai/custom.yml\n")
 						}
 					}
 				}
-				for name, target := range test.links {
-					link := filepath.Join(f.Workspace(), ".guildbotics", "config", filepath.FromSlash(name))
-					if err := os.MkdirAll(filepath.Dir(link), 0o700); err != nil {
-						t.Fatal(err)
-					}
-					if err := os.Symlink(target, link); err != nil {
-						t.Fatal(err)
-					}
+				link := filepath.Join(f.Workspace(), ".guildbotics", "config", filepath.FromSlash(test.link))
+				if err := errors.Join(os.MkdirAll(filepath.Dir(link), 0o700), os.Symlink(test.target, link)); err != nil {
+					t.Fatal(err)
 				}
 				want := configTree(t, f)
-				form := map[string]any{"person_id": "alice", "inherit_team_defaults": true}
-				if operation == "save" {
-					// The team's own values, so that the member's files are to go.
-					form = map[string]any{"person_id": "alice", "models": []any{},
-						"model_mapping": map[string]string{"default": "models/openai/custom.yml"}}
-				}
-				answer := saveIntelligence(t, f, form, status)
-				if status == 200 {
-					own := alice
-					if linked(members + "alice") {
-						own = "team/alice/intelligences"
-					}
-					maps.DeleteFunc(want, func(name, _ string) bool { return strings.HasPrefix(name+"/", own+"/") })
-				} else if answer["code"] != "intelligences_shared" {
-					t.Errorf("%s: %v", operation, answer)
+				if answer := saveIntelligence(t, f, form, 400); !refusesLink(400, answer, link) {
+					t.Errorf("%v: %v", form, answer)
 				}
 				if got := configTree(t, f); !reflect.DeepEqual(got, want) {
-					t.Errorf("%s left %v\nwant %v", operation, got, want)
+					t.Errorf("%v: %v, want %v", form, got, want)
 				}
 			}
 		})

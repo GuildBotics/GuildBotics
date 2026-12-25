@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"guildbotics/go/internal/base"
+	"guildbotics/go/internal/environment"
 	"guildbotics/go/internal/environment/host"
 	"guildbotics/go/internal/observability"
 	"guildbotics/go/internal/server/ops/chat"
@@ -94,11 +95,12 @@ func (t *turns) requiredIO(args jsontext.Value) (any, *host.CallError) {
 			return err
 		}
 		dir := filepath.Join(t.workspace, ".guildbotics", "local", "run", "required-io")
-		if err := os.MkdirAll(dir, 0o700); err != nil {
+		area := base.WorkspaceArea(t.workspace)
+		if err := area.MkdirAll(dir, 0o700); err != nil {
 			return err
 		}
 		path := filepath.Join(dir, req.ID+".json")
-		f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		f, err := area.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 		if err != nil {
 			return err
 		}
@@ -108,7 +110,7 @@ func (t *turns) requiredIO(args jsontext.Value) (any, *host.CallError) {
 		}
 		err = errors.Join(err, f.Close())
 		if err != nil {
-			_ = os.Remove(path)
+			_ = area.Remove(path)
 		}
 		if err != nil {
 			return err
@@ -120,8 +122,8 @@ func (t *turns) requiredIO(args jsontext.Value) (any, *host.CallError) {
 		}
 		return nil
 	}
-	if do() != nil {
-		return nil, t.recordError("host_io_store_unavailable")
+	if err := do(); err != nil {
+		return nil, t.storeError(err, "host_io_store_unavailable")
 	}
 	return nil, nil
 }
@@ -147,6 +149,15 @@ func maskKeys(mask observability.Redactor, value any) any {
 
 func (t *turns) recordError(key string) *host.CallError {
 	return host.Refused(base.T(t.lang, "app_api.errors."+key))
+}
+
+// storeError is recordError, telling instead what to change where a link kept
+// the host from the record.
+func (t *turns) storeError(err error, key string) *host.CallError {
+	if base.IsManagedLink(err) {
+		return host.Refused(environment.Spoken(err, t.lang))
+	}
+	return t.recordError(key)
 }
 
 func (t *turns) record(args jsontext.Value) (any, *host.CallError) {

@@ -3,11 +3,11 @@ package api
 import (
 	"net/http"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/config"
+	"guildbotics/go/internal/environment"
 	"guildbotics/go/internal/observability"
 	"guildbotics/go/internal/server/ops/toollogin"
 	"guildbotics/go/internal/setup"
@@ -33,19 +33,34 @@ func checkStatus(ok bool) string {
 	return "error"
 }
 
-func diagnosticDefault(root, templates, name, prefix string) string {
+// diagnosticDefault is what the default slot of name's mapping names: the
+// workspace's, or else the templates'.
+func diagnosticDefault(root, templates, name, prefix string) (string, error) {
 	for _, dir := range []string{configDir(root), templates} {
 		mapping, err := config.ReadMapping(dir, "intelligences/"+name+"_mapping.yml")
+		if base.IsManagedLink(err) {
+			return "", err
+		}
 		if os.IsNotExist(err) {
 			continue
 		}
 		value := jsonTextField(mapping, "default")
 		if rest, valid := strings.CutPrefix(value, prefix+"/"); valid {
-			return strings.SplitN(rest, "/", 2)[0]
+			return strings.SplitN(rest, "/", 2)[0], nil
 		}
-		return ""
+		return "", nil
 	}
-	return ""
+	return "", nil
+}
+
+// configuredProviderKey is the workspace's default model provider and the
+// environment variable its API key is read from.
+func configuredProviderKey(root, templates string) (provider, key string, err error) {
+	if provider, err = diagnosticDefault(root, templates, "model", "models"); err != nil {
+		return "", "", err
+	}
+	keys, err := setup.ProviderEnvKeys(templates, configDir(root))
+	return provider, keys[provider], err
 }
 
 func configuredProvider(project map[string]any, name string, services ...string) bool {
@@ -78,11 +93,10 @@ func (a *API) verify(w http.ResponseWriter, r *http.Request) {
 	}
 	said("secret_store", checkStatus(secretOK), "", nil)
 	active := []string{}
-	info, statErr := os.Stat(project)
-	if statErr != nil || !info.Mode().IsRegular() {
+	if root == "" || !config.HasProject(configDir(root)) {
 		checks = append(checks, verification{"team_load", "error", base.T(lang, "app_api.errors.config_not_found"), "", map[string]any{"error_type": "AppApiError"}})
 	} else if team, err := config.LoadTeam(configDir(root), a.identityRoot); err != nil {
-		checks = append(checks, verification{"team_load", "error", err.Error(), "", map[string]any{"error_type": "ValueError"}})
+		checks = append(checks, verification{"team_load", "error", environment.Spoken(err, lang), "", map[string]any{"error_type": "ValueError"}})
 	} else {
 		said("team_load", "ok", "", nil)
 		for _, member := range team.Members {
@@ -92,9 +106,11 @@ func (a *API) verify(w http.ResponseWriter, r *http.Request) {
 		}
 		said("active_members", checkStatus(len(active) != 0), "", map[string]any{"active_members": active})
 		templates := a.intelligenceTemplates()
-		provider := diagnosticDefault(root, templates, "model", "models")
+		provider, key, err := configuredProviderKey(root, templates)
 		ctx := map[string]any{"provider": provider}
-		if key := setup.ProviderEnvKeys(templates, filepath.Join(configDir(root), "intelligences", "models"))[provider]; key != "" {
+		if err != nil {
+			checks = append(checks, verification{"llm_provider", "error", environment.Spoken(err, lang), "", ctx})
+		} else if key != "" {
 			present := a.commands != nil && a.commands.HasHostSecret(a.commandSetting(), key)
 			state := checkStatus(present)
 			checks = append(checks, verification{"llm_api_key", state, base.T(lang, "app_api.verify.key."+state, "key", key), key, ctx})
@@ -112,8 +128,10 @@ func (a *API) verify(w http.ResponseWriter, r *http.Request) {
 		} else {
 			said("agent_environment", "error", "", nil)
 		}
-		tool := diagnosticDefault(root, templates, "cli_agent", "cli_agents")
-		if info, ok := toollogin.Find(tool); ok && a.toolLogin != nil {
+		tool, err := diagnosticDefault(root, templates, "cli_agent", "cli_agents")
+		if err != nil {
+			checks = append(checks, verification{"cli_agent_mapping", "error", environment.Spoken(err, lang), "", nil})
+		} else if info, ok := toollogin.Find(tool); ok && a.toolLogin != nil {
 			if problem := a.toolLogin.Refusal(info, lang); problem == "" {
 				said("cli_agent_environment", "ok", tool, nil, "tool", tool)
 			} else {

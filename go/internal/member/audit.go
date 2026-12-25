@@ -4,7 +4,6 @@ import (
 	"errors"
 	"io/fs"
 	"maps"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -86,7 +85,7 @@ func writeAudit(writes *base.SharedWrites, path string, row map[string]any, limi
 		}
 	}
 	return writes.Transaction(func(w *base.Writer) error {
-		info, err := os.Stat(path)
+		info, err := base.WorkspaceArea(writes.Workspace).Stat(path)
 		if errors.Is(err, fs.ErrNotExist) || err == nil && info.Size()+int64(len(line))+1 <= int64(limit) {
 			return w.AppendText(path, line+"\n")
 		}

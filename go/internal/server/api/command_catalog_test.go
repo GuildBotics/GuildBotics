@@ -493,7 +493,7 @@ func TestALLMRequirementIsMetByAProvidersKey(t *testing.T) {
 	if met() != false {
 		t.Error("met without a key")
 	}
-	keys := setup.ProviderEnvKeys(filepath.Join(c.pkg, "templates"), filepath.Join(c.config(), "intelligences", "models"))
+	keys := must(setup.ProviderEnvKeys(filepath.Join(c.pkg, "templates"), c.config()))
 	key := keys[slices.Sorted(maps.Keys(keys))[0]]
 	device := config.DeviceKey{MachineRoot: filepath.Join(c.Root, "machine"), Keychain: c.Keys}
 	store := must(config.NewSecretStore(base.NewSharedWrites(filepath.Join(c.Root, "identity"), c.Workspace()), config.WorkspaceScope, device))
@@ -677,46 +677,26 @@ func (c *commandsFixture) link(target, link string) {
 	}
 }
 
-// A definition a link takes outside the configuration says nothing of a
-// command: the next one in the order does, and none is left without one.
-func TestAnOptionReadsNoDefinitionOutsideTheConfiguration(t *testing.T) {
+// A definition that is a link, or among commands that are, is not passed over
+// for the next one in the order: the screen says which link to replace.
+func TestTheOptionsAreNotReadThroughLinks(t *testing.T) {
 	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("the links are Unix ones")
 	}
-	c := newCommandsFixture(t, "ja", nil)
-	outside := filepath.Join(c.Root, "outside.md")
-	c.write(outside, "---\nname: Outside\ndescription: Outside\nroutine: true\nrequires: [chat_service]\n---\n${outside}\n")
-	own := filepath.Join(c.config(), "team", "members", "bot", "commands")
-	plain := func(name string) string { return "---\nname: " + name + "\nbrain: none\n---\n" }
-
-	c.link(outside, filepath.Join(own, "member.md"))
-	c.write(filepath.Join(c.commands(), "member.md"), plain("Shared"))
-	c.link(outside, filepath.Join(c.commands(), "language.ja.md"))
-	c.write(filepath.Join(c.commands(), "language.en.md"), plain("English"))
-	c.link(outside, filepath.Join(c.commands(), "workflows", "ticket_driven_workflow.md"))
-	c.link(outside, filepath.Join(c.commands(), "only.md"))
-	c.write(filepath.Join(c.commands(), "real", "inside.md"), plain("Inside"))
-	c.link(filepath.Join("real", "inside.md"), filepath.Join(c.commands(), "linked.md"))
-
-	listed := c.options("/commands/options?person=bot")
-	if names := optionNames(listed); !slices.Equal(names, []string{"language", "linked", "member", "real/inside"}) {
-		t.Errorf("listed %v", names)
-	}
-	for command, label := range map[string]string{"member": "Shared", "language": "English", "linked": "Inside"} {
-		if o := option(t, listed, command); o["label"] != label || o["description"] != "" || len(o["arguments"].([]any)) != 0 ||
-			!slices.Equal(kinds(o), []string{"environment"}) {
-			t.Errorf("%s: %v", command, o)
+	for _, name := range []string{
+		"team/members/bot/commands", "team/members/bot/commands/member.md", "commands/member.ja.md", "commands/workflows/ticket_driven_workflow.md",
+	} {
+		c := newCommandsFixture(t, "ja", nil)
+		outside := filepath.Join(c.Root, "outside.md")
+		c.write(outside, "---\nname: Outside\nrequires: [chat_service]\n---\n")
+		c.write(filepath.Join(c.commands(), "member.md"), "---\nname: Shared\nbrain: none\n---\n")
+		link := filepath.Join(c.config(), filepath.FromSlash(name))
+		c.link(outside, link)
+		status, answer := c.call("GET", "/commands/options?person=bot", nil)
+		if !refusesLink(status, answer, link) {
+			t.Errorf("%s: %d %v", name, status, answer)
 		}
-	}
-	ticket := option(t, c.options("/commands/routine-options?person=bot"), "workflows/ticket_driven_workflow")
-	if ticket["source"] != "template" || ticket["label"] != "チケット駆動ワークフロー" {
-		t.Errorf("ticket %v", ticket)
-	}
-	// Nor does it stand in the way of a new file of its name.
-	c.link(outside, filepath.Join(c.commands(), "new.ja.md"))
-	if status, answer := c.call("POST", "/commands/files", map[string]any{"command": "new", "format": "markdown"}); status != http.StatusOK {
-		t.Errorf("new: %d %v", status, answer)
 	}
 }
 
@@ -741,22 +721,5 @@ func TestAnOptionNeedsNothingOfASubcommandOutsideTheConfiguration(t *testing.T) 
 		if got := kinds(option(t, listed, command)); !slices.Equal(got, expected) {
 			t.Errorf("%s: %v", command, got)
 		}
-	}
-}
-
-// Commands directories a link takes outside are not even listed, so what is
-// wrong there is no error of the screen's.
-func TestTheOptionsListNoDirectoryOutsideTheConfiguration(t *testing.T) {
-	t.Parallel()
-	if runtime.GOOS == "windows" {
-		t.Skip("the links are Unix ones")
-	}
-	c := newCommandsFixture(t, "en", nil)
-	outside := filepath.Join(c.Root, "outside")
-	c.write(filepath.Join(outside, "taken.md"), "Outside.\n")
-	c.link(outside, c.commands())
-	c.link(filepath.Join(outside, "taken.md"), filepath.Join(c.config(), "team", "members", "bot", "commands"))
-	if options := c.options("/commands/options?person=bot"); len(options) != 0 {
-		t.Errorf("listed %v", options)
 	}
 }

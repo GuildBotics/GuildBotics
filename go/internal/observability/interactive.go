@@ -5,7 +5,6 @@ package observability
 import (
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -56,6 +55,8 @@ func IdleLimit(thread string) time.Duration {
 type InteractiveSessions struct {
 	root string
 }
+
+func (s InteractiveSessions) area() base.Area { return base.WorkspaceArea(s.root) }
 
 // SessionCommand is a member command that ended in a conversation.
 type SessionCommand struct {
@@ -112,7 +113,7 @@ func (s InteractiveSessions) StartOrTouch(writer *base.Writer, person, host, thr
 	if err := writer.Check(path); err != nil {
 		return InteractiveSession{}, err
 	}
-	data, _, err := base.ReadIfPresent(path)
+	data, _, err := s.area().ReadIfPresent(path)
 	if err != nil {
 		return InteractiveSession{}, err
 	}
@@ -149,7 +150,7 @@ func (s InteractiveSessions) Record(writer *base.Writer, session InteractiveSess
 	if err := writer.Check(path); err != nil {
 		return nil, err
 	}
-	data, present, err := base.ReadIfPresent(path)
+	data, present, err := s.area().ReadIfPresent(path)
 	if err != nil {
 		return nil, err
 	}
@@ -227,12 +228,12 @@ func (s InteractiveSessions) Record(writer *base.Writer, session InteractiveSess
 // ListBetween is the conversations that overlap the window.
 func (s InteractiveSessions) ListBetween(start, end time.Time) ([]any, error) {
 	var records []any
-	for _, path := range readableChildren(filepath.Join(s.root, ".guildbotics/state/sessions")) {
+	for _, path := range readableChildren(s.area(), filepath.Join(s.root, ".guildbotics/state/sessions")) {
 		if !hasExtension(path, "json") {
 			continue
 		}
-		data, err := os.ReadFile(path)
-		if err != nil {
+		data, ok := readable(s.area(), path)
+		if !ok {
 			continue
 		}
 		v, err := base.ParseJSON(data)

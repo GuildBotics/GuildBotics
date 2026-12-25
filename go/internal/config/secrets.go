@@ -158,16 +158,13 @@ type sealed struct {
 	Ciphertext string `json:"ciphertext"`
 }
 
-// readSecretFile is the file name of dir; false when there is none. Links may
-// lead only inside dir, and one that leads nowhere is not a missing file.
+// readSecretFile is the file name of the managed directory dir; false when
+// there is none.
 func readSecretFile(dir, name string) ([]byte, bool, error) {
-	path, err := View{dir}.Path(name)
+	path := filepath.Join(dir, name)
+	raw, present, err := base.Area(dir).ReadIfPresent(path)
 	if err != nil {
-		return nil, false, WrapFile(filepath.Join(dir, name), err)
-	}
-	raw, present, err := base.ReadIfPresent(path)
-	if err == nil && !present {
-		err = CheckAbsent(path)
+		err = WrapFile(path, err)
 	}
 	return raw, present, err
 }
@@ -177,7 +174,7 @@ func readSecretFile(dir, name string) ([]byte, bool, error) {
 // error, never an empty index.
 func ReadSecretIndex(config string) ([]string, error) {
 	path := filepath.Join(config, "secrets.yml")
-	raw, present, err := readSecretFile(config, "secrets.yml")
+	raw, present, err := readSecretFile(filepath.Dir(config), filepath.Join(filepath.Base(config), "secrets.yml"))
 	if err != nil || !present {
 		return []string{}, err
 	}
@@ -207,8 +204,7 @@ func ReadSecretIndex(config string) ([]string, error) {
 }
 
 // ReadStoreID reads the namespace of local's secrets.json without changing
-// it; false when there is no file. Links may lead only inside the
-// .guildbotics that holds local.
+// it; false when there is no file.
 func ReadStoreID(local string) (string, bool, error) {
 	path := filepath.Join(local, "secrets.json")
 	raw, present, err := readSecretFile(filepath.Dir(local), filepath.Join(filepath.Base(local), "secrets.json"))
