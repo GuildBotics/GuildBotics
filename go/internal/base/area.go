@@ -366,30 +366,11 @@ func (a Area) Remove(path string) error {
 // It has to exist.
 func (a Area) RemoveAll(path string) error {
 	return a.in(path, false, func(dir *Dir, name string) error {
-		mode, err := refuseLink(dir, name)
-		if err != nil {
+		if _, err := refuseLink(dir, name); err != nil {
 			return err
 		}
-		return dir.removeTree(name, mode.IsDir())
+		return dir.removeTree(name)
 	})
-}
-
-func (d *Dir) removeTree(name string, isDir bool) error {
-	if !isDir {
-		return d.Remove(name)
-	}
-	dir, err := d.OpenDir(name)
-	if err != nil {
-		return err
-	}
-	entries, err := dir.ReadDir()
-	for _, entry := range entries {
-		err = errors.Join(err, dir.removeTree(entry.Name(), entry.IsDir()))
-	}
-	if err = errors.Join(err, dir.Close()); err != nil {
-		return err
-	}
-	return d.RemoveDir(name)
 }
 
 // Rename moves what is at from to to, making to's directories.

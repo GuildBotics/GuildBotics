@@ -498,6 +498,15 @@ func (s RunStore) RecordCompletion(writer *base.Writer, id string, completion Ru
 	return s.save(writer, &before, record)
 }
 
+// saved is the record in dir, an entry of the task runs; false when it holds
+// none, as a file the OS left there does not.
+func (s RunStore) saved(dir string) ([]byte, bool, error) {
+	if mode, err := s.index.area().Mode(dir); err == nil && mode.IsRegular() {
+		return nil, false, nil
+	}
+	return s.index.area().ReadIfPresent(filepath.Join(dir, "result.json"))
+}
+
 // Records is every record, strictly, for workflow decisions: a malformed
 // record must never become an apparent absence of completed work.
 func (s RunStore) Records() ([]RunRecord, error) {
@@ -507,8 +516,7 @@ func (s RunStore) Records() ([]RunRecord, error) {
 	}
 	var records []RunRecord
 	for _, dir := range dirs {
-		path := filepath.Join(dir, "result.json")
-		data, present, err := s.index.area().ReadIfPresent(path)
+		data, present, err := s.saved(dir)
 		if err != nil {
 			return nil, err
 		}
@@ -549,8 +557,7 @@ func (s RunStore) strict(q question, writer *base.Writer, keep func(RunRecord) b
 	}
 	var records []RunRecord
 	for _, id := range ids {
-		path := filepath.Join(s.root, id, "result.json")
-		data, present, err := s.index.area().ReadIfPresent(path)
+		data, present, err := s.saved(filepath.Join(s.root, id))
 		if err != nil {
 			return nil, err
 		}

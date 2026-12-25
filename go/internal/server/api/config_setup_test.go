@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"guildbotics/go/internal/base"
+	"guildbotics/go/internal/base/basetest"
 	"guildbotics/go/internal/config"
 	"guildbotics/go/internal/server/api"
 	"guildbotics/go/internal/server/servertest"
@@ -426,11 +427,7 @@ func TestConfigMemberFormsWriteSeparateFilesAndKeepUneditedIdentity(t *testing.T
 	member := filepath.Join(f.config(), "team", "members", "alice", "member.yml")
 	outside := filepath.Join(f.Root, "not-a-member")
 	replaceFixtureFile(t, filepath.Join(outside, "keep"), "unrelated")
-	if runtime.GOOS != "windows" {
-		if err := os.Symlink(outside, filepath.Join(filepath.Dir(member), "linked")); err != nil {
-			t.Fatal(err)
-		}
-	}
+	basetest.Link(t, outside, filepath.Join(filepath.Dir(member), "linked"), true)
 	oldIdentity, oldMember := fileBytes(t, identity), fileBytes(t, member)
 	rev := added["revisions"].(map[string]any)
 	if rev["team/members/alice/identity.yml"] != config.BlobID(oldIdentity) || rev["team/members/alice/member.yml"] != config.BlobID(oldMember) {

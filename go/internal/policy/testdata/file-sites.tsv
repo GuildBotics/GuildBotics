@@ -22,6 +22,7 @@ component	go/internal/base/area.go Area.openRoot os.MkdirAll x1
 component	go/internal/base/area.go Area.openRoot os.Stat x1
 managed	go/internal/base/area.go WorkspaceArea path x1
 fixture	go/internal/base/basetest/env.go NewEnv filepath.EvalSymlinks x1
+fixture	go/internal/base/basetest/link.go Link os.Symlink x1
 component	go/internal/base/files.go TryLock os.MkdirAll x1
 component	go/internal/base/files.go TryLock os.OpenFile x1
 component	go/internal/base/files.go atomicWrite os.CreateTemp x1
@@ -34,6 +35,8 @@ component	go/internal/base/home.go <package> os.Open x1
 device	go/internal/base/home.go <package> path x1
 component	go/internal/base/home.go RemoveUnusedTree os.RemoveAll x1
 device	go/internal/base/home.go rootFrom path x1
+component	go/internal/base/hostdir_windows.go Dir.Remove os.Remove x1
+component	go/internal/base/hostdir_windows.go Dir.removeTree os.RemoveAll x1
 component	go/internal/base/hostpath.go HostDirectory os.Lstat x1
 component	go/internal/base/hostpath.go PathWithin filepath.EvalSymlinks x1
 component	go/internal/base/hostpath.go PathWithin os.Stat x2

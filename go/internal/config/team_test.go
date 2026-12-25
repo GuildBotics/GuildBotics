@@ -153,6 +153,11 @@ func TestPersonSecretPrefixRefusesASharedNamespace(t *testing.T) {
 		!slices.Equal(conflict.Conflicting, []string{"alice-bak"}) {
 		t.Errorf("%v", err)
 	}
+	// Nor does a file.
+	putFile(t, filepath.Join(root, ".guildbotics", "config", "team", "members", "bob-bak"), "stray")
+	if got, err := PersonSecretPrefix(root, "bob_bak"); err != nil || got != "BOB_BAK_" {
+		t.Errorf("%q %v", got, err)
+	}
 	// A repair name counts as well, so the collision appears for both.
 	storeIdentity(t, root, "Alice")
 	_, err = PersonSecretPrefix(root, "alice")

@@ -4,28 +4,14 @@ import (
 	"errors"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
 	"time"
-)
 
-// linkTo makes link lead to target: on Windows a directory's is a junction,
-// which takes no privilege.
-func linkTo(t *testing.T, target, link string, directory bool) {
-	t.Helper()
-	var err error
-	if directory && runtime.GOOS == "windows" {
-		err = exec.CommandContext(t.Context(), "cmd", "/c", "mklink", "/J", link, target).Run()
-	} else {
-		err = os.Symlink(target, link)
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-}
+	"guildbotics/go/internal/base/basetest"
+)
 
 // areaOperations are what an area does with the file at path, each failing as
 // a whole.
@@ -93,7 +79,7 @@ func TestAnAreaRefusesEveryLinkBelowIt(t *testing.T) {
 			if inside, ok := strings.CutPrefix(target, "<root>/"); ok {
 				target = filepath.Join(root, filepath.FromSlash(inside))
 			}
-			linkTo(t, target, filepath.Join(state, "link"), linked.directory)
+			basetest.Link(t, target, filepath.Join(state, "link"), linked.directory)
 			for operation, run := range areaOperations(area, filepath.Join(state, filepath.FromSlash(linked.path))) {
 				if err := run(); !IsManagedLink(err) || errors.Is(err, fs.ErrNotExist) {
 					t.Errorf("%s: %v", operation, err)
@@ -123,7 +109,7 @@ func TestAnAreaMayItselfBeALink(t *testing.T) {
 	if err := os.Mkdir(disk, 0o777); err != nil {
 		t.Fatal(err)
 	}
-	linkTo(t, disk, string(area), true)
+	basetest.Link(t, disk, string(area), true)
 	file := filepath.Join(string(area), "state", "file")
 	if _, found, err := area.ReadIfPresent(file); found || err != nil {
 		t.Errorf("a missing file: %v, %v", found, err)
@@ -142,5 +128,26 @@ func TestAnAreaMayItselfBeALink(t *testing.T) {
 	}
 	if err := area.Write(file, []byte("new")); err == nil || exists(disk) {
 		t.Errorf("written where the disk is gone: %v", err)
+	}
+}
+
+// An empty directory that cannot be read and a file that cannot be written are
+// removed with the directory, and what a link in it leads to is kept.
+func TestRemovingADirectoryTakesItsLinksAndProtectedEntries(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	area := WorkspaceArea(root)
+	removed := filepath.Join(string(area), "state", "removed")
+	writeTestFiles(t, root, "outside/file", "kept", ".guildbotics/state/removed/file", "gone")
+	directory := filepath.Join(removed, "directory")
+	if err := errors.Join(os.Mkdir(directory, 0o777), os.Chmod(directory, 0), os.Chmod(filepath.Join(removed, "file"), 0o444)); err != nil {
+		t.Fatal(err)
+	}
+	basetest.Link(t, filepath.Join(root, "outside"), filepath.Join(removed, "link"), true)
+	if err := area.RemoveAll(removed); err != nil || exists(removed) {
+		t.Errorf("the directory is left: %v", err)
+	}
+	if text := readText(t, filepath.Join(root, "outside", "file")); text != "kept" {
+		t.Errorf("the linked file became %q", text)
 	}
 }

@@ -1,32 +1,32 @@
 package base
 
 import (
-	"io/fs"
 	"os"
 
 	"golang.org/x/sys/windows"
 )
 
-// Remove removes the file name under d; a reparse point there is removed,
-// not followed. The held d cannot be replaced meanwhile.
-func (d *Dir) Remove(name string) error { return d.remove(name, windows.DeleteFile) }
-
-// RemoveDir removes the empty directory name under d.
-func (d *Dir) RemoveDir(name string) error { return d.remove(name, windows.RemoveDirectory) }
-
-func (d *Dir) remove(name string, remove func(*uint16) error) error {
+// Remove removes the file, the link or the empty directory name under d; a
+// junction there is removed, not followed. The held d cannot be replaced
+// meanwhile, so its path is as good as its handle.
+func (d *Dir) Remove(name string) error {
 	path, err := d.child("remove", name)
 	if err != nil {
 		return err
 	}
-	utf16, err := windows.UTF16PtrFromString(path)
-	if err == nil {
-		err = remove(utf16)
-	}
+	return os.Remove(path)
+}
+
+// RemoveDir removes the empty directory name under d.
+func (d *Dir) RemoveDir(name string) error { return d.Remove(name) }
+
+// removeTree removes name under d and what is in it, following no junction.
+func (d *Dir) removeTree(name string) error {
+	path, err := d.child("remove", name)
 	if err != nil {
-		return &fs.PathError{Op: "remove", Path: path, Err: err}
+		return err
 	}
-	return nil
+	return os.RemoveAll(path)
 }
 
 // renameTo renames from under d to to under target, replacing what to names.

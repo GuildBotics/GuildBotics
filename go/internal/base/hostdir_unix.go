@@ -3,6 +3,7 @@
 package base
 
 import (
+	"errors"
 	"io/fs"
 	"os"
 
@@ -31,6 +32,35 @@ func (d *Dir) RemoveDir(name string) error {
 		return &fs.PathError{Op: "remove", Path: path, Err: err}
 	}
 	return nil
+}
+
+// removeTree removes name under d and what is in it, following no link. What
+// another process removes meanwhile is removed.
+func (d *Dir) removeTree(name string) error {
+	mode, err := d.Lstat(name)
+	if err != nil {
+		return err
+	}
+	if !mode.IsDir() {
+		return d.Remove(name)
+	}
+	dir, err := d.OpenDir(name)
+	if err != nil {
+		if d.RemoveDir(name) == nil { // an empty one need not be readable
+			return nil
+		}
+		return err
+	}
+	entries, err := dir.ReadDir()
+	for _, entry := range entries {
+		if failed := dir.removeTree(entry.Name()); !errors.Is(failed, fs.ErrNotExist) {
+			err = errors.Join(err, failed)
+		}
+	}
+	if err = errors.Join(err, dir.Close()); err != nil {
+		return err
+	}
+	return d.RemoveDir(name)
 }
 
 // renameTo renames from under d to to under target, replacing what to names.

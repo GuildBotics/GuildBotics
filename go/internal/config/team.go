@@ -108,7 +108,7 @@ func PersonSecretPrefix(identityRoot, personID string) (string, error) {
 	var conflicting []string
 	for _, entry := range entries {
 		name := entry.Name()
-		if name == personID || !ValidMemberDirectoryName(name) || secretPrefixOf(name) != prefix {
+		if entry.Type().IsRegular() || name == personID || !ValidMemberDirectoryName(name) || secretPrefixOf(name) != prefix {
 			continue
 		}
 		identity, err := identities.Stat("team/members/" + name + "/identity.yml")
