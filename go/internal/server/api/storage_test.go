@@ -77,6 +77,30 @@ func TestOpeningAWorkspaceChangesNoFileItsLinksLeadTo(t *testing.T) {
 	}
 }
 
+// The service runs without the records it may not write.
+func TestTheServiceStartsWhereItsDiagnosticsLeadOutside(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("the links are Unix ones")
+	}
+	f, _ := runFixture(t, nil)
+	outside, run := filepath.Join(f.Root, "outside"), filepath.Join(f.Workspace(), ".guildbotics", "local", "run")
+	for _, dir := range []string{outside, run} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(outside, filepath.Join(run, "sessions")); err != nil {
+		t.Fatal(err)
+	}
+	f.RunService(t)
+	setupFixture{f}.request(t, "POST", "/scheduler/start", nil, 200)
+	stopScheduler(t, f, true)
+	if names := namesIn(t, outside); len(names) != 0 {
+		t.Errorf("outside holds %v", names)
+	}
+}
+
 // The whole .guildbotics may be on another disk.
 func TestAWorkspaceKeptOnAnotherDiskIsRecordedThere(t *testing.T) {
 	t.Parallel()
@@ -104,9 +128,10 @@ func TestAWorkspaceKeptOnAnotherDiskIsRecordedThere(t *testing.T) {
 	fileBytes(t, filepath.Join(disk, "local", "cache", "task-runs", "index.jsonl"))
 }
 
-// A clone may hold directories without write permission (Go's module cache).
+// A clone may hold directories without write permission (Go's module cache),
+// and names in any encoding.
 // The move still completes, and so does one stopped after its commit.
-func TestAMoveRemovesClonesWithReadOnlyDirectoriesAndTouchesNoOtherWorkspace(t *testing.T) {
+func TestAMoveRemovesAnyCloneAndTouchesNoOtherWorkspace(t *testing.T) {
 	t.Parallel()
 	f := newSetupFixture(t, servertest.Options{CodeHost: true})
 	host := branviltest.Start(t, filepath.Join(t.TempDir(), "branvil"), &branvil.MemoryVault{})
@@ -124,9 +149,15 @@ func TestAMoveRemovesClonesWithReadOnlyDirectoriesAndTouchesNoOtherWorkspace(t *
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chmod(pkg, 0o755) })
+	odd := "odd"
+	if runtime.GOOS == "linux" {
+		odd += "\xff" // Not UTF-8, which io/fs refuses and macOS cannot store.
+	}
+	replaceFixtureFile(t, filepath.Join(filepath.Dir(pkg), odd, "b.go"), "package b\n")
 	move := map[string]any{"name": "example", "action": "move", "from": root, "to": target}
 	f.request(t, "POST", "/workspace/storage", move, 200)
 	fileBytes(t, filepath.Join(target, ".guildbotics", "local", "clones", "alex", "mod", "pkg", "a.go"))
+	fileBytes(t, filepath.Join(target, ".guildbotics", "local", "clones", "alex", "mod", odd, "b.go"))
 	if _, err := os.Lstat(filepath.Join(root, ".guildbotics")); !os.IsNotExist(err) {
 		t.Errorf("the source remains: %v", err)
 	}

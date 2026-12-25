@@ -82,9 +82,7 @@ func (a *API) finishMove(m storageMove, committed bool) error {
 	}
 	defer dir.Close()
 	for _, part := range managedParts {
-		if err = allowRemoval(dir, part); err != nil {
-			return err
-		}
+		allowRemoval(dir, part)
 		if err = dir.RemoveAll(part); err != nil {
 			return err
 		}
@@ -101,17 +99,17 @@ func (a *API) finishMove(m storageMove, committed bool) error {
 	return nil
 }
 
-// allowRemoval makes the directories of part writable: a clone may hold ones
-// that are not, such as Go's module cache.
-func allowRemoval(dir *os.Root, part string) error {
-	return fs.WalkDir(dir.FS(), part, func(path string, d fs.DirEntry, err error) error {
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil
+// allowRemoval makes the directories of part writable where it can: a clone
+// may hold ones that are not, such as Go's module cache. Whether part can be
+// removed is for its removal to say.
+func allowRemoval(dir *os.Root, part string) {
+	_ = filepath.WalkDir(filepath.Join(dir.Name(), part), func(path string, d fs.DirEntry, err error) error {
+		if err == nil && d.IsDir() {
+			if rel, err := filepath.Rel(dir.Name(), path); err == nil {
+				_ = dir.Chmod(rel, 0700)
+			}
 		}
-		if err != nil || !d.IsDir() {
-			return err
-		}
-		return dir.Chmod(path, 0700)
+		return nil
 	})
 }
 
