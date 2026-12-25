@@ -109,6 +109,12 @@ func BackupOffline(ctx context.Context, source, dest, url, git string) error {
 
 func (a *App) writeBackup(ctx context.Context, input backupInput) (*backupManifest, error) {
 	dest := input.To
+	// A walk notices links only below the directory it starts at.
+	for _, dir := range backupDirs(input.WithoutCIFiles) {
+		if _, err := base.HostDirectory(a.Layout.path(dir), true); err != nil {
+			return nil, errInvalid("The backup cannot copy its source: %s", err)
+		}
+	}
 	m := &backupManifest{Format: 1, Service: "branvil", Version: base.BuildVersion(), SchemaVersion: store.SchemaVersion,
 		CreatedAt: now(), BaseURL: a.BaseURL, Repositories: []backupRepo{}, Accounts: []BackupAccount{},
 		Excluded: []string{"members' upstream credentials and the webhook URL", "hooks/ and git/", "Git reflogs and repository-local Git configuration"}}

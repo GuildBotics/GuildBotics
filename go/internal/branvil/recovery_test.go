@@ -302,33 +302,68 @@ func TestRunningBackupRestoresGitAndLinkedRecords(t *testing.T) {
 	}
 }
 
-// The service serves attachments through a link to another disk. A backup
-// that left them out has to fail rather than report success.
-func TestABackupRefusesDataItWouldLeaveOut(t *testing.T) {
+// The service reads and writes through a link in its data directory. A backup
+// neither leaves out what the link leads to nor copies files from outside.
+func TestABackupRefusesLinksInItsSource(t *testing.T) {
 	t.Parallel()
 	w := branviltest.NewWorld(t, nil)
-	attachments := branvil.Layout(w.Data).Attachments()
-	moved := filepath.Join(w.Dir, "moved")
-	if err := os.Rename(attachments, moved); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(moved, attachments); err != nil {
-		t.Fatal(err)
-	}
 	image := pngOf(32)
 	attachment := upload(t, w.Server, w.Mira, "fixture.png", "image/png", image)
 	if attachment.status != 201 {
 		t.Fatalf("attachment upload: %d", attachment.status)
 	}
-	if got := sendRaw(t, w.Server, http.MethodGet, attachment.json().S("url"), w.Mira, nil, nil); got.status != 200 || !bytes.Equal(got.body, image) {
-		t.Fatalf("attachment through the link: %d", got.status)
+	layout := branvil.Layout(w.Data)
+	unrelated := filepath.Join(layout.CILogs(), "unrelated")
+	for _, dir := range []string{layout.CILogs(), layout.CIArtifacts()} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
 	}
-	to := filepath.Join(w.Dir, "backup")
-	status, body := w.Post("/admin/backup", w.Owner, map[string]any{"to": to})
-	branviltest.WantError(t, status, body, http.StatusBadRequest, "invalid", "linked attachments")
-	if _, err := os.Stat(filepath.Join(to, "manifest.json")); !os.IsNotExist(err) {
-		t.Errorf("the refused backup has a manifest: %v", err)
+	if err := os.WriteFile(unrelated, []byte("unrelated"), 0o600); err != nil {
+		t.Fatal(err)
 	}
+	for _, c := range []struct {
+		name, linked string
+		written      bool // the link is found only while copying
+	}{
+		{"attachments", layout.Attachments(), false},
+		{"ci", filepath.Dir(layout.CILogs()), false},
+		{"logs", layout.CILogs(), false},
+		{"artifacts", layout.CIArtifacts(), false},
+		{"file", unrelated, true},
+	} {
+		moved := filepath.Join(w.Dir, "moved-"+c.name)
+		if err := os.Rename(c.linked, moved); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(moved, c.linked); err != nil {
+			t.Fatal(err)
+		}
+		if got := sendRaw(t, w.Server, http.MethodGet, attachment.json().S("url"), w.Mira, nil, nil); got.status != 200 || !bytes.Equal(got.body, image) {
+			t.Fatalf("%s: attachment: %d", c.name, got.status)
+		}
+		to := filepath.Join(w.Dir, "backup-"+c.name)
+		status, body := w.Post("/admin/backup", w.Owner, map[string]any{"to": to})
+		branviltest.WantError(t, status, body, http.StatusBadRequest, "invalid", "linked "+c.name)
+		if _, err := os.Stat(to); os.IsNotExist(err) == c.written {
+			t.Errorf("%s: the refused backup's directory: %v", c.name, err)
+		}
+		for _, name := range []string{"manifest.json", "ci/logs/unrelated"} {
+			if _, err := os.Stat(filepath.Join(to, name)); !os.IsNotExist(err) {
+				t.Errorf("%s: the refused backup has %s: %v", c.name, name, err)
+			}
+		}
+		if c.name == "ci" {
+			w.Want(200, "POST", "/admin/backup", w.Owner, map[string]any{"to": to, "without_ci_files": true})
+		}
+		if err := os.Remove(c.linked); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(moved, c.linked); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w.Want(200, "POST", "/admin/backup", w.Owner, map[string]any{"to": filepath.Join(w.Dir, "backup")})
 }
 
 // A macOS volume opens the data directory under another spelling, too.
