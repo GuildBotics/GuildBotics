@@ -33,6 +33,7 @@ en:
   config_busy: "Another save is still writing to this workspace, so nothing was saved. Try again in a moment."
   config_changed: "This screen was loaded before a more recent change, so nothing was saved. Reload it and make the change again."
   project_not_found: "Project config was not found."
+  intelligences_shared: "The AI settings of member \"%{person_id}\" share their location with %{path}, through a link for example. Separate them, then save again. No settings were changed."
   person_id_mismatch: "person_id must match the path parameter."
   avatar_not_found: "Avatar file not found."
   avatar_save_failed: "Failed to save avatar."

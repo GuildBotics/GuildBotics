@@ -224,45 +224,91 @@ func (v View) ReadConfig(name string) (*Snapshot, error) {
 	return &Snapshot{"config/" + name, path, BlobID(data), string(data)}, nil
 }
 
+// walk visits the entries under the directory name, with what each leads to
+// (nil for nothing), and enters those visit answers true for.
+func (v View) walk(name string, visit func(child string, entry fs.DirEntry, info fs.FileInfo) bool) error {
+	path, err := v.Path(name)
+	if err != nil {
+		return err
+	}
+	entries, err := os.ReadDir(path)
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		parts := slices.DeleteFunc(
+			strings.FieldsFunc(name+"/"+entry.Name(), isPathSeparator),
+			func(part string) bool { return part == "." },
+		)
+		child := strings.Join(parts, "/")
+		info, err := os.Stat(filepath.Join(path, entry.Name()))
+		if err != nil {
+			info = nil
+		}
+		if visit(child, entry, info) {
+			if err := v.walk(child, visit); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// Places are where dir and the directories under it really are, and with
+// follow also what the links there lead to; each with whether it is a
+// directory. A link the config is not read through leads nowhere. through
+// are the directories that reaching them looks names up in.
+func (v View) Places(dir string, follow bool) (places, through map[string]bool, err error) {
+	places, through = map[string]bool{}, map[string]bool{}
+	add := func(name string, isDir bool) bool {
+		path, err := v.Path(name)
+		if err != nil {
+			return false
+		}
+		directories, err := base.LookupDirectories(path)
+		if err != nil {
+			return false
+		}
+		for _, directory := range directories {
+			through[directory] = true
+		}
+		place, err := base.ResolvedPath(path)
+		if _, seen := places[place]; err != nil || seen {
+			return false
+		}
+		places[place] = isDir
+		return isDir
+	}
+	if !add(dir, true) {
+		return places, through, nil
+	}
+	return places, through, v.walk(dir, func(child string, entry fs.DirEntry, info fs.FileInfo) bool {
+		isDir := info != nil && info.IsDir()
+		linked := isDir || entry.Type()&fs.ModeSymlink != 0
+		return (entry.IsDir() || follow && linked) && add(child, isDir)
+	})
+}
+
 // treePaths are the files under dir, sorted by component. Directory links
 // are not entered, as Python's rglob does not; file links are members,
 // while reading them still checks where they lead.
 func (v View) treePaths(dir string) ([]string, error) {
 	var paths []string
-	var walk func(name string) error
-	walk = func(name string) error {
-		path, err := v.Path(name)
-		if err != nil {
-			return err
+	valid := true
+	if err := v.walk(dir, func(child string, entry fs.DirEntry, info fs.FileInfo) bool {
+		valid = valid && utf8.ValidString(child)
+		if !entry.IsDir() && info != nil && info.Mode().IsRegular() {
+			paths = append(paths, child)
 		}
-		entries, err := os.ReadDir(path)
-		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		for _, entry := range entries {
-			parts := slices.DeleteFunc(
-				strings.FieldsFunc(name+"/"+entry.Name(), isPathSeparator),
-				func(part string) bool { return part == "." },
-			)
-			child := strings.Join(parts, "/")
-			if !utf8.ValidString(child) {
-				return errors.New("non UTF-8 config path")
-			}
-			if entry.IsDir() {
-				if err := walk(child); err != nil {
-					return err
-				}
-			} else if info, err := os.Stat(filepath.Join(path, entry.Name())); err == nil && info.Mode().IsRegular() {
-				paths = append(paths, child)
-			}
-		}
-		return nil
-	}
-	if err := walk(dir); err != nil {
+		return entry.IsDir()
+	}); err != nil {
 		return nil, err
+	}
+	if !valid {
+		return nil, errors.New("non UTF-8 config path")
 	}
 	// pathlib compares components, not the slash-joined spelling.
 	slices.SortFunc(paths, func(a, b string) int {

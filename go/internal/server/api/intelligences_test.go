@@ -1,6 +1,8 @@
 package api_test
 
 import (
+	"io/fs"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -145,6 +147,137 @@ func TestIntelligenceSaveKeepsTheDefinitionItWroteUnderAnotherSpelling(t *testin
 			t.Errorf("%s: the dropped definition: %v", path, err)
 		}
 	}
+}
+
+// configTree is every file and link of the config, with what it holds.
+func configTree(t *testing.T, f *servertest.Fixture) map[string]string {
+	t.Helper()
+	root, tree := filepath.Join(f.Workspace(), ".guildbotics", "config"), map[string]string{}
+	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		held := "directory"
+		if entry.Type()&fs.ModeSymlink != 0 {
+			held, err = os.Readlink(path)
+		} else if !entry.IsDir() {
+			var data []byte
+			data, err = os.ReadFile(path)
+			held = string(data)
+		}
+		name, _ := filepath.Rel(root, path)
+		tree[filepath.ToSlash(name)] = held
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tree
+}
+
+// A member's save or return to the team's settings changes that member's
+// only: where a link makes them the team's or another member's too, it is
+// refused with nothing changed, unless all it does is remove the link.
+func TestMemberIntelligenceChangesLeaveTheTeamAndOtherMembersAlone(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the links are Unix ones")
+	}
+	t.Parallel()
+	const members = "team/members/"
+	const alice, bob = members + "alice/intelligences", members + "bob/intelligences"
+	const mapping, custom = "/model_mapping.yml", "/models/openai/custom.yml"
+	const toTeam = "../../../../intelligences"
+	for _, test := range []struct {
+		name          string
+		links         map[string]string
+		save, inherit int
+	}{
+		{"the team's settings", map[string]string{alice: "../../../intelligences"}, 400, 200},
+		{"the team's definitions", map[string]string{alice + "/models": toTeam + "/models"}, 400, 200},
+		{"the team's file", map[string]string{alice + mapping: toTeam + mapping}, 200, 200},
+		{"another member", map[string]string{members + "alice": "bob"}, 400, 400},
+		{"another member's link", map[string]string{bob: "../alice/intelligences"}, 400, 400},
+		{"another member's file link", map[string]string{bob + mapping: "../../alice/intelligences" + mapping}, 400, 400},
+		{"the team's link", map[string]string{"intelligences/models": "../" + alice + "/models"}, 400, 400},
+		{"a directory of its own", map[string]string{members + "alice": "../alice"}, 200, 200},
+		// Others read their settings by way of the member's, wherever they end.
+		{"another member's link through a file link", map[string]string{
+			bob + mapping: "../../alice/intelligences" + mapping, alice + mapping: toTeam + mapping}, 400, 400},
+		{"another member's link through a directory link", map[string]string{
+			bob + mapping: "../../alice/intelligences" + mapping, alice: "../../../intelligences"}, 400, 400},
+		{"another member's link through a directory", map[string]string{
+			bob + mapping: "../../alice/intelligences/../../../../intelligences" + mapping}, 400, 400},
+		{"the team's link through a file link", map[string]string{
+			"intelligences" + custom: "../../../" + alice + custom, alice + custom: "../../../../bob/intelligences" + custom}, 400, 400},
+		{"another member's link past the member's", map[string]string{
+			bob + mapping: toTeam + mapping, alice + mapping: toTeam + mapping}, 200, 200},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			for operation, status := range map[string]int{"save": test.save, "inherit": test.inherit} {
+				f := intelligenceFixture(t, false)
+				linked := func(name string) bool {
+					for link := range test.links {
+						if strings.HasPrefix(name+"/", link+"/") {
+							return true
+						}
+					}
+					return false
+				}
+				for _, scope := range []string{"intelligences", alice, bob, "team/alice/intelligences"} {
+					for _, file := range []string{mapping, custom} {
+						if name := scope + file; !linked(name) {
+							writeIntelligenceFixture(t, f, name, "default: models/openai/custom.yml\n")
+						}
+					}
+				}
+				for name, target := range test.links {
+					link := filepath.Join(f.Workspace(), ".guildbotics", "config", filepath.FromSlash(name))
+					if err := os.MkdirAll(filepath.Dir(link), 0o700); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.Symlink(target, link); err != nil {
+						t.Fatal(err)
+					}
+				}
+				want := configTree(t, f)
+				form := map[string]any{"person_id": "alice", "inherit_team_defaults": true}
+				if operation == "save" {
+					// The team's own values, so that the member's files are to go.
+					form = map[string]any{"person_id": "alice", "models": []any{},
+						"model_mapping": map[string]string{"default": "models/openai/custom.yml"}}
+				}
+				answer := saveIntelligence(t, f, form, status)
+				if status == 200 {
+					own := alice
+					if linked(members + "alice") {
+						own = "team/alice/intelligences"
+					}
+					maps.DeleteFunc(want, func(name, _ string) bool { return strings.HasPrefix(name+"/", own+"/") })
+				} else if answer["code"] != "intelligences_shared" {
+					t.Errorf("%s: %v", operation, answer)
+				}
+				if got := configTree(t, f); !reflect.DeepEqual(got, want) {
+					t.Errorf("%s left %v\nwant %v", operation, got, want)
+				}
+			}
+		})
+	}
+}
+
+// What else a member's directory holds does not stop another's change, not
+// even a name no config file has.
+func TestMemberIntelligenceChangesIgnoreUnrelatedFiles(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("only Linux keeps a name that is not UTF-8")
+	}
+	t.Parallel()
+	f := intelligenceFixture(t, false)
+	for _, member := range []string{"alice", "bob"} {
+		writeIntelligenceFixture(t, f, "team/members/"+member+"/\x83\x81.txt", "note")
+	}
+	saveIntelligence(t, f, map[string]any{"person_id": "alice", "model_mapping": map[string]string{"default": "models/openai/custom.yml"}}, 200)
+	saveIntelligence(t, f, map[string]any{"person_id": "alice", "inherit_team_defaults": true}, 200)
 }
 
 func TestDecisionCredentialStaysInWorkspaceAndNeverEchoes(t *testing.T) {
