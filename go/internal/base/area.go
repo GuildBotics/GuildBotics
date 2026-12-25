@@ -97,37 +97,42 @@ func IsManagedLink(err error) bool {
 }
 
 // openRoot opens the area where its links lead. A missing one is made with
-// create, but not where a link leads: its disk may not be mounted.
+// create, but not where a link leads: its disk may not be mounted. What is
+// missing is looked up and made in the directory opened above it.
 func (a Area) openRoot(create bool) (*Dir, error) {
-	root := string(a)
-	real, err := Canonicalize(root)
-	if errors.Is(err, fs.ErrNotExist) {
-		// A link on the way, such as the workspace's own, may be the one that
-		// leads nowhere.
-		for at := root; ; at = parentOf(at) {
-			if _, e := os.Lstat(at); e == nil {
-				if _, e = os.Stat(at); errors.Is(e, fs.ErrNotExist) {
-					return nil, unavailable(at, errLinkNowhere)
-				}
-				break
-			}
-			if at == parentOf(at) {
-				break
-			}
-		}
-		if !create {
-			return nil, &fs.PathError{Op: "open", Path: root, Err: fs.ErrNotExist}
-		}
-		if err = os.MkdirAll(root, 0o777); err == nil {
-			real, err = Canonicalize(root)
-		}
+	at := filepath.Clean(string(a))
+	var missing []string
+	real, err := Canonicalize(at)
+	for errors.Is(err, fs.ErrNotExist) && at != filepath.Dir(at) {
+		missing = append(missing, filepath.Base(at))
+		at = filepath.Dir(at)
+		real, err = Canonicalize(at)
+	}
+	var dir *Dir
+	if err == nil {
+		dir, err = openRoot(real)
 	}
 	if err != nil {
-		return nil, unavailable(root, err)
+		return nil, unavailable(string(a), err)
 	}
-	dir, err := openRoot(real)
-	if err != nil {
-		return nil, unavailable(root, err)
+	for _, name := range slices.Backward(missing) {
+		at = filepath.Join(at, name)
+		next, err := dir.enter(name, create, 0o777)
+		if err != nil {
+			switch mode, lstat := dir.Lstat(name); {
+			case lstat == nil && mode&fs.ModeSymlink != 0:
+				err = unavailable(at, errLinkNowhere)
+			case errors.Is(err, fs.ErrNotExist):
+				err = &fs.PathError{Op: "open", Path: string(a), Err: fs.ErrNotExist}
+			default:
+				err = unavailable(at, err)
+			}
+		}
+		_ = dir.Close()
+		if err != nil {
+			return nil, err
+		}
+		dir = next
 	}
 	return dir, nil
 }

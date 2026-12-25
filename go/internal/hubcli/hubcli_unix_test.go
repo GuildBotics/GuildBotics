@@ -259,3 +259,28 @@ func serveUntil(t *testing.T, signal syscall.Signal) {
 		t.Errorf("the lock is held: %v %v", running, err)
 	}
 }
+
+// Listing the identities' secrets stops where the identity root leads to a
+// disk that is not there, and does not make a directory in its place.
+func TestSecretsStopWhereTheIdentityRootLeadsNowhere(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	identity, disk := filepath.Join(root, "identity"), filepath.Join(root, "disk")
+	if err := os.Symlink(disk, identity); err != nil {
+		t.Fatal(err)
+	}
+	env := cliTestEnv(t).With(base.HomeEnv, root, base.IdentityRootEnv, identity, "LANGUAGE", "en")
+	list := func() ([]byte, error) {
+		return basetest.Command(t, "guildbotics", env, "secrets", "--identities", "list").CombinedOutput()
+	}
+	out, err := list()
+	if _, made := os.Lstat(disk); err == nil || !strings.Contains(string(out), identity) || !os.IsNotExist(made) {
+		t.Errorf("without the disk: %v, %v: %s", err, made, out)
+	}
+	if err := os.Mkdir(disk, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := list(); err != nil {
+		t.Errorf("with the disk: %v: %s", err, out)
+	}
+}

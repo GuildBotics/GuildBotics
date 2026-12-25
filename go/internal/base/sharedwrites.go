@@ -143,7 +143,7 @@ func AcquireIdentityLock(root string, timeout time.Duration) (*IdentityLock, err
 	if err != nil {
 		return nil, err
 	}
-	lock, err := holdSharedWrite(resolved, timeout)
+	lock, err := holdSharedWrite(root, timeout)
 	if err != nil {
 		return nil, err
 	}
@@ -165,7 +165,7 @@ func (l *IdentityLock) Workspace(root string, timeout time.Duration) (*Workspace
 	}
 	workspace := &WorkspaceLock{roots: append([]string{resolved, root}, l.roots...)}
 	if resolved != l.root {
-		if workspace.lock, err = holdSharedWrite(resolved, timeout); err != nil {
+		if workspace.lock, err = holdSharedWrite(root, timeout); err != nil {
 			return nil, err
 		}
 	}

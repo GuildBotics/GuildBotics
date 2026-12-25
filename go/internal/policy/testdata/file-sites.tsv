@@ -17,9 +17,6 @@
 # named: a file or directory the user or the caller names.
 # asset: files of the installed package.
 # fixture: test support.
-component	go/internal/base/area.go Area.openRoot os.Lstat x1
-component	go/internal/base/area.go Area.openRoot os.MkdirAll x1
-component	go/internal/base/area.go Area.openRoot os.Stat x1
 managed	go/internal/base/area.go WorkspaceArea path x1
 fixture	go/internal/base/basetest/env.go NewEnv filepath.EvalSymlinks x1
 fixture	go/internal/base/basetest/link.go Link os.Symlink x1

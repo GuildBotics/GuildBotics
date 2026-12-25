@@ -131,6 +131,86 @@ func TestAnAreaMayItselfBeALink(t *testing.T) {
 	}
 }
 
+// An area not made yet is missing, and made by the first write, also in a
+// workspace reached through a link; a link that leads nowhere above it is told
+// apart, and nothing is made where it leads.
+func TestAnAreaIsMadeBelowWhatExists(t *testing.T) {
+	t.Parallel()
+	for name, made := range map[string]struct {
+		workspace string // under the root, where link leads to disk
+		target    string // of the link
+		file      string // where the write lands; none when it is refused
+	}{
+		"a missing workspace":              {"new/workspace", "disk", "new/workspace/.guildbotics/state/file"},
+		"a linked workspace":               {"link", "disk", "disk/.guildbotics/state/file"},
+		"a workspace under a link":         {"link/new", "disk", "disk/new/.guildbotics/state/file"},
+		"a workspace linked nowhere":       {"link", "nowhere", ""},
+		"a workspace under a dangling one": {"link/new", "nowhere", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			if err := os.Mkdir(filepath.Join(root, "disk"), 0o777); err != nil {
+				t.Fatal(err)
+			}
+			basetest.Link(t, filepath.Join(root, made.target), filepath.Join(root, "link"), true)
+			area := WorkspaceArea(filepath.Join(root, filepath.FromSlash(made.workspace)))
+			file := filepath.Join(string(area), "state", "file")
+			_, _, read := area.ReadIfPresent(file)
+			written := area.Write(file, []byte("new"))
+			if made.file != "" {
+				if read != nil || written != nil {
+					t.Fatalf("read: %v, written: %v", read, written)
+				}
+				if text := readText(t, filepath.Join(root, filepath.FromSlash(made.file))); text != "new" {
+					t.Errorf("the file holds %q", text)
+				}
+				return
+			}
+			for _, err := range []error{read, written} {
+				problem, ok := errors.AsType[*PathProblem](err)
+				if !ok || problem.Path != filepath.Join(root, "link") || errors.Is(err, fs.ErrNotExist) {
+					t.Errorf("the link is told as %v", err)
+				}
+			}
+			if exists(filepath.Join(root, "nowhere")) {
+				t.Error("the link's target was made")
+			}
+		})
+	}
+}
+
+// A root that is a link has its shared lock where the link leads, and none
+// where it leads nowhere: the lock would make the directory the link misses,
+// and later writes would land there.
+func TestASharedLockIsNotMadeWhereItsRootLeadsNowhere(t *testing.T) {
+	t.Parallel()
+	for _, linked := range []string{"identity", "workspace"} {
+		t.Run(linked, func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			writes, disk := sharedWritesAt(root), filepath.Join(root, "disk")
+			basetest.Link(t, disk, filepath.Join(root, linked), true)
+			file := filepath.Join(root, linked, ".guildbotics", "state", "file")
+			write := func() error {
+				return writes.At(file, func(w *Writer) error { return w.WriteText(file, "new") })
+			}
+			if err := write(); err == nil || errors.Is(err, fs.ErrNotExist) || exists(disk) {
+				t.Errorf("without the disk: %v", err)
+			}
+			if err := os.Mkdir(disk, 0o777); err != nil {
+				t.Fatal(err)
+			}
+			if err := write(); err != nil {
+				t.Fatal(err)
+			}
+			if text := readText(t, filepath.Join(disk, ".guildbotics", "state", "file")); text != "new" {
+				t.Errorf("the file holds %q", text)
+			}
+		})
+	}
+}
+
 // An empty directory that cannot be read and a file that cannot be written are
 // removed with the directory, and what a link in it leads to is kept.
 func TestRemovingADirectoryTakesItsLinksAndProtectedEntries(t *testing.T) {
