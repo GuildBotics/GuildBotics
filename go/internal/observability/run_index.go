@@ -198,7 +198,10 @@ func (x runIndex) inside() bool {
 
 // usable is whether the cache can hold a journal at all.
 func (x runIndex) usable() bool {
-	if !x.inside() || os.MkdirAll(x.dir, 0o777) != nil {
+	if !x.inside() {
+		return false
+	}
+	if os.MkdirAll(x.dir, 0o777) != nil {
 		return false
 	}
 	info, err := os.Stat(x.journalPath())
