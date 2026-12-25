@@ -1,6 +1,28 @@
 ja:
   invalid_language: "en または ja を選んでください。"
   merge_ready: "「%{title}」（%{repo} !%{number}）はマージできる状態になりました。GitHub でマージしてください。"
+  code_scanning_blocking: |-
+    CodeQL の指摘が GitHub でのマージを止めています（%{count} 件）。
+
+    Head: `%{head}`
+
+    %{alerts}
+
+    member capabilities の「Handling CodeQL findings」に従ってください。指摘の内容と経路は `repository/pr_checks failed_logs=true` で読めます。
+  code_scanning_undetermined: |-
+    GitHub で必須の CodeQL チェックが失敗しました。次の指摘（%{count} 件）のうち、どれが原因かは GitHub の情報では特定できません。
+
+    Head: `%{head}`
+
+    %{alerts}
+
+    member capabilities の「Handling CodeQL findings」に従い、`undetermined` の指摘として扱ってください。指摘の内容と経路は `repository/pr_checks failed_logs=true` で読めます。
+  code_scanning_cleared: |-
+    CodeQL の指摘は GitHub でのマージを止めなくなりました。
+
+    Head: `%{head}`
+
+    残りのマージ条件を `repository/pr_checks` で確かめ、結果を報告してください。
   authentication: "コードホストがメンバーを受け付けませんでした。"
   not_found: "GuildBotics にその項目がありません: %{message}"
   unsupported: "GuildBotics はこの操作を提供していません: %{message}"

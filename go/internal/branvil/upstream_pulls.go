@@ -41,6 +41,7 @@ type publishedPull struct {
 	Error              *string                         `json:"error"`
 	Stopped            *string                         `json:"stopped"`
 	Auto               bool                            `json:"auto"`
+	CodeScanning       *codeScanning                   `json:"code_scanning,omitempty"`
 }
 
 func publication(p *Pull) (*publishedPull, error) {
@@ -517,7 +518,8 @@ func (a *App) syncUpstreamPull(ctx context.Context, repo *Repo, number uint64) e
 				return fail(err)
 			}
 		}
-		a.readGitHubChecks(ctx, reader, x)
+		check := a.readGitHubChecks(ctx, reader, x)
+		a.readCodeScanning(ctx, reader, repo, x, &host, check)
 	}
 	_, err = a.savePublication(repo, p.Number, x, open)
 	return err
@@ -757,12 +759,32 @@ func (a *App) upstreamLanding(repo *Repo, p *Pull, v *landingView) error {
 	if x != nil {
 		v.HostURL = x.URL
 		if deref(x.Pushed) == v.Head && x.MergeableHead == nil {
-			var failed []string
-			for _, c := range x.Checks {
-				if c.Status == "completed" && !c.succeeded() {
-					failed = append(failed, c.Name)
+			scan := x.CodeScanning
+			if scan != nil && scan.Head != v.Head {
+				scan = nil
+			}
+			blocking := scan != nil && scan.State == scanBlocking
+			if blocking {
+				reason := v.condition(false, "code_scanning", "CodeQL findings block the merge on the host.")
+				for _, alert := range scan.Alerts {
+					reason.Jobs = append(reason.Jobs, fmt.Sprintf("#%d %s %s", alert.Number, alert.Rule, alert.place()))
 				}
 			}
+			var failed []string
+			for _, c := range x.Checks {
+				if c.Status != "completed" || c.succeeded() {
+					continue
+				}
+				// The verdict on the findings, not their check, calls the author.
+				results := scan != nil && scan.CheckID == c.ID
+				if !results || !blocking {
+					failed = append(failed, c.Name)
+				}
+				if !results || scan.State == scanUnknown && len(scan.Undetermined) == 0 {
+					v.failedJobs = append(v.failedJobs, c.Name)
+				}
+			}
+			v.scanFailed = scan != nil && scan.State != scanNotBlocking && slices.Contains(v.failedJobs, codeQL)
 			if len(failed) > 0 {
 				v.condition(false, "host_failed", "The published head failed host checks.").Jobs = failed
 			}

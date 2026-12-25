@@ -67,7 +67,7 @@ diagnostic	go/internal/branvil/github.go githubHost.branchTip githubDecode x1
 diagnostic	go/internal/branvil/github.go githubHost.get githubDecode x2
 diagnostic	go/internal/branvil/github.go githubHost.send githubDecode x1
 diagnostic	go/internal/branvil/github_alerts.go githubHost.readAlerts githubDecode x1
-diagnostic	go/internal/branvil/github_checks.go githubPages githubDecode x1
+diagnostic	go/internal/branvil/github_checks.go githubPages githubDecode x2
 input	go/internal/branvil/hooks.go App.receiveHook Decode x1
 diagnostic	go/internal/branvil/hooks.go callHook Decode x1
 input	go/internal/branvil/http.go decodeBody DecodeJSON x1
@@ -89,6 +89,7 @@ propagated	go/internal/branvil/store/store.go Reader.Get Decode x1
 propagated	go/internal/branvil/tickets.go App.listComments Decode x1
 propagated	go/internal/branvil/tickets.go App.listTickets Decode x1
 diagnostic	go/internal/branvil/upstream.go App.upstreamUser Unmarshal x1
+diagnostic	go/internal/branvil/upstream_code_scanning.go githubHost.sarif githubDecode x1
 fallback	go/internal/branvil/upstream_pulls.go App.acceptUpstreamMerge Unmarshal x1
 diagnostic	go/internal/branvil/upstream_pulls.go publication Unmarshal x1
 input	go/internal/branvil/upstream_release.go githubHost.previewPublished Unmarshal x1

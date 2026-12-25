@@ -152,6 +152,10 @@ func redactUpstream(message, token string) string {
 }
 
 func (g *githubHost) request(ctx context.Context, method string, who upstreamUser, path, etag string, value any) (*http.Response, error) {
+	return g.requestAs(ctx, method, who, path, etag, "application/vnd.github+json", value)
+}
+
+func (g *githubHost) requestAs(ctx context.Context, method string, who upstreamUser, path, etag, accept string, value any) (*http.Response, error) {
 	var body io.Reader
 	if value != nil {
 		body = bytes.NewReader(mustJSON(value))
@@ -161,7 +165,7 @@ func (g *githubHost) request(ctx context.Context, method string, who upstreamUse
 		return nil, &githubError{0, "GitHub request is invalid."}
 	}
 	req.Header.Set("Authorization", "Bearer "+who.token)
-	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("Accept", accept)
 	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
 	req.Header.Set("User-Agent", "branvil/"+base.BuildVersion())
 	if value != nil {

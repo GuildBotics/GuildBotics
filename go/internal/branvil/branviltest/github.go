@@ -361,6 +361,9 @@ func (g *GitHub) serve(w http.ResponseWriter, r *http.Request) {
 			endpoint = "actions/runs"
 		}
 		if strings.HasSuffix(r.URL.Path, "/"+endpoint) {
+			if state := g.checks["mergeable_state_after_checks"]; state != nil {
+				g.pulls[repo][0]["mergeable_state"] = state
+			}
 			items := g.checks[r.URL.Path+"?"+r.URL.Query().Get("filter")]
 			if items == nil {
 				items = g.checks[key]
@@ -387,11 +390,62 @@ func (g *GitHub) serve(w http.ResponseWriter, r *http.Request) {
 		write(403, map[string]string{"message": "alerts disabled"})
 		return
 	}
+	if key, value, ok := g.codeScanning(endpoint, r); ok {
+		if status, refused := g.checks[key+"_status"].(int); refused {
+			write(status, map[string]string{"message": key + " refused"})
+			return
+		}
+		write(200, value)
+		return
+	}
 	if strings.HasSuffix(r.URL.Path, "/actions/jobs/8/logs") {
 		_, _ = w.Write([]byte("started\ncompleted\n"))
 		return
 	}
 	write(404, nil)
+}
+
+// codeScanning answers the reads of branch rules, alerts and analyses. The
+// value under the returned key is set with Checks, and key_status refuses it.
+func (g *GitHub) codeScanning(endpoint string, r *http.Request) (string, any, bool) {
+	list := func(key string) (string, any, bool) {
+		if items := g.checks[key]; items != nil {
+			return key, items, true
+		}
+		return key, []any{}, true
+	}
+	id, analysis := strings.CutPrefix(endpoint, "code-scanning/analyses/")
+	switch {
+	case strings.HasPrefix(endpoint, "rules/branches/"):
+		return list("branch_rules")
+	case strings.HasPrefix(endpoint, "branches/"):
+		if branch := g.checks["branch_protection"]; branch != nil {
+			return "branch", branch, true
+		}
+		contexts := g.checks["protected_contexts"]
+		if contexts == nil {
+			contexts = []string{}
+		}
+		return "branch", map[string]any{"protected": true, "protection": map[string]any{"required_status_checks": map[string]any{"contexts": contexts}}}, true
+	case endpoint == "git/commits/merge":
+		// The analyzed test merge is of the current head unless merged_head
+		// names another.
+		head := g.checks["merged_head"]
+		if head == nil {
+			g.readPullHead(GitHubRepo, g.pulls[GitHubRepo][0])
+			head = g.pulls[GitHubRepo][0]["head"].(map[string]string)["sha"]
+		}
+		return "commit", map[string]any{"parents": []any{map[string]any{"sha": "base"}, map[string]any{"sha": head}}}, true
+	case endpoint == "code-scanning/alerts" && r.URL.Query().Get("pr") != "":
+		return list("pull_alerts")
+	case endpoint == "code-scanning/alerts":
+		return list("base_alerts")
+	case endpoint == "code-scanning/analyses":
+		return list("analyses")
+	case analysis && r.Header.Get("Accept") == "application/sarif+json":
+		return "sarif", g.checks["sarif/"+id], true
+	}
+	return "", nil, false
 }
 
 func (g *GitHub) readPullHead(repo string, pull map[string]any) {
