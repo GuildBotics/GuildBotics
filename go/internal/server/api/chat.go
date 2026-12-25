@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -277,15 +276,10 @@ func (c chatRecorder) Failed(run string, attributes map[string]string, failure e
 }
 
 func chatConfiguration(root string) (map[string]any, error) {
-	raw, err := os.ReadFile(filepath.Join(root, "team", "project.yml"))
+	project, err := config.ReadProject(root)
 	if err != nil {
 		return nil, err
 	}
-	value, err := config.ParseYAML(string(raw))
-	if err != nil {
-		return nil, err
-	}
-	project, _ := value.(map[string]any)
 	services, _ := project["services"].(map[string]any)
 	chatConfig, _ := services["chat_service"].(map[string]any)
 	return chatConfig, nil

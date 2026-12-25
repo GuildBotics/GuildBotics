@@ -7,7 +7,6 @@ import (
 	"io"
 	"maps"
 	"net/http"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -85,7 +84,7 @@ func (s Service) Execute(ctx context.Context, request protocol.MemberRequest, pl
 		s.Now = time.Now
 	}
 	path := filepath.Join(s.Workspace, ".guildbotics", "config")
-	project, _ := readMapping(filepath.Join(path, "team", "project.yml"))
+	project, _ := config.ReadProject(path)
 	language := base.Language(textAt(project, "language"))
 	parsed, err := capability.Parse(request.Arguments)
 	if err != nil {
@@ -301,15 +300,6 @@ func renderError(err error, language string, mask observability.Redactor, plan b
 		return protocol.MemberResult{ExitCode: 1, Stderr: "Error: " + mask.Local(base.T(language, service.Key(), args...)).(string) + "\n"}
 	}
 	return protocol.MemberResult{ExitCode: 1, Stderr: base.T(language, "cli.member.execution_failed")}
-}
-
-func readMapping(path string) (map[string]any, error) {
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
-	}
-	value, err := config.ParseMapping(string(raw))
-	return value.Plain(), err
 }
 
 func textAt(m map[string]any, key string) string { value, _ := m[key].(string); return value }

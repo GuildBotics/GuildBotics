@@ -61,7 +61,7 @@ func (a *API) diagnosticScenario(w http.ResponseWriter, r *http.Request) {
 	if setupErr != nil {
 		checks = append(checks, failedDiagnostic(lang, "config", "config_load", "", setupErr.Error(), nil))
 	} else {
-		project, _ := yamlMapping(filepath.Join(configDir(root), "team", "project.yml"))
+		project, _ := config.ReadProject(configDir(root))
 		branvil := configuredProvider(project, "branvil", "code_hosting_service", "ticket_service")
 		slack := configuredProvider(project, "slack", "chat_service")
 		if branvil {

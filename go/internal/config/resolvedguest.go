@@ -155,23 +155,16 @@ func (team Team) MemberSettings(root, identityRoot, person string) (map[string]a
 	if index < 0 {
 		return nil, said("Unknown guest member")
 	}
-	identity, err := readConfigValue(filepath.Join(identityRoot, ".guildbotics", "config", "team", "members", person, "identity.yml"))
+	identity, err := yamlMappingFile(filepath.Join(identityRoot, ".guildbotics", "config"), "team/members/"+person+"/identity.yml")
 	if err != nil {
 		return nil, err
 	}
-	participation, err := readConfigValue(under(root, "team/members/"+person+"/member.yml"))
+	participation, err := yamlMappingFile(root, "team/members/"+person+"/member.yml")
 	if err != nil {
 		return nil, err
 	}
-	member, ok := identity.(map[string]any)
-	if !ok {
-		return nil, said("Member must be an object")
-	}
-	joined, ok := participation.(map[string]any)
-	if !ok {
-		return nil, said("Participation must be an object")
-	}
-	maps.Copy(member, joined)
+	member := identity.Plain()
+	maps.Copy(member, participation.Plain())
 	delete(member, "profile")
 	member["is_active"] = team.Members[index].IsActive
 	return member, nil
@@ -272,14 +265,14 @@ func ResolveGuest(r CommandRoots, workspace, identityRoot, person string) (wire.
 			resolved.Commands[name] = path
 		}
 	}
-	project, err := readConfigValue(under(r.Config, "team/project.yml"))
+	project, err := ReadProject(r.Config)
 	if err != nil {
 		return wire.ResolvedGuestJson{}, err
 	}
 	if resolved.Member, err = rawMembers[wire.ResolvedGuestJsonMember](member); err != nil {
 		return wire.ResolvedGuestJson{}, err
 	}
-	if resolved.Project, err = rawMembers[wire.ResolvedGuestJsonProject](objectOf(project)); err != nil {
+	if resolved.Project, err = rawMembers[wire.ResolvedGuestJsonProject](project); err != nil {
 		return wire.ResolvedGuestJson{}, err
 	}
 	return resolved, nil

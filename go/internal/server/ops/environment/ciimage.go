@@ -2,7 +2,6 @@ package environment
 
 import (
 	"errors"
-	"os"
 	"path/filepath"
 
 	"guildbotics/go/internal/config"
@@ -15,16 +14,11 @@ import (
 // CIImagesOffered is whether workspace's team hosts its code on the
 // embedded code host, the only one whose runners take CI images.
 func CIImagesOffered(workspace string) (bool, error) {
-	text, err := os.ReadFile(filepath.Join(workspace, ".guildbotics", "config", "team", "project.yml"))
+	project, err := config.ReadProject(filepath.Join(workspace, ".guildbotics", "config"))
 	if err != nil {
 		return false, err
 	}
-	project, err := config.ParseYAML(string(text))
-	if err != nil {
-		return false, err
-	}
-	root, _ := project.(map[string]any)
-	services, _ := root["services"].(map[string]any)
+	services, _ := project["services"].(map[string]any)
 	hosting, _ := services["code_hosting_service"].(map[string]any)
 	return hosting["name"] == "branvil", nil
 }

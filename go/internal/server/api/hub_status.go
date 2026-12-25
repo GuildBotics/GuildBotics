@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"guildbotics/go/internal/base"
+	"guildbotics/go/internal/config"
 )
 
 type hubPhase struct {
@@ -153,7 +154,7 @@ func (a *API) hubStatus(w http.ResponseWriter, _ *http.Request) {
 	}
 	root := a.Selected().Workspace
 	if current != nil && root != "" && app != nil && build.Remote != "" {
-		if project, err := yamlMapping(filepath.Join(configDir(root), "team", "project.yml")); err == nil {
+		if project, err := config.ReadProject(configDir(root)); err == nil {
 			service := jsonObject(jsonObject(project["services"])["code_hosting_service"])
 			if strings.EqualFold(jsonTextField(service, "name"), "branvil") {
 				agent := app.Agent("", "", "", nil)

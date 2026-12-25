@@ -224,6 +224,19 @@ func (v View) ReadConfig(name string) (*Snapshot, error) {
 	return &Snapshot{"config/" + name, path, BlobID(data), string(data)}, nil
 }
 
+// ReadMapping is the YAML mapping in the file name of the configuration
+// directory dir, checked as View.Path checks it; nil when there is no file or
+// it holds something else.
+func ReadMapping(dir, name string) (map[string]any, error) {
+	snapshot, err := View{dir}.ReadConfig(name)
+	if err != nil || snapshot == nil {
+		return nil, err
+	}
+	value, err := ParseYAML(snapshot.Content)
+	mapping, _ := value.(map[string]any)
+	return mapping, err
+}
+
 // treePaths are the files under dir, sorted by component. Directory links
 // are not entered, as Python's rglob does not; file links are members,
 // while reading them still checks where they lead.

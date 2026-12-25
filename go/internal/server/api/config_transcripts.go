@@ -79,25 +79,35 @@ func (a *API) transcriptSettings(w http.ResponseWriter, r *http.Request) {
 		refuse(w, r, &commands.Refusal{Status: 409, Code: "workspace_not_configured", Key: "app_api.errors." + key})
 		return
 	}
+	service, err := a.setupAt(root)
+	if err != nil {
+		a.setupError(w, r, err)
+		return
+	}
 	if put {
-		service, err := a.setupAt(root)
-		if err == nil {
-			_, err = service.Repository.Write(nil, nil, func(view config.View, w *base.Writer) error {
-				path, err := view.Path(transcriptFile)
-				if err != nil {
-					return err
-				}
-				return w.WriteJSON(path, form)
-			}, func(config.View) (config.Revisions, error) { return nil, nil })
-		}
+		_, err = service.Repository.Write(nil, nil, func(view config.View, w *base.Writer) error {
+			path, err := view.Path(transcriptFile)
+			if err != nil {
+				return err
+			}
+			return w.WriteJSON(path, form)
+		}, func(config.View) (config.Revisions, error) { return nil, nil })
 		if err != nil {
 			a.setupError(w, r, err)
 			return
 		}
 	}
-	raw, _ := os.ReadFile(filepath.Join(configDir(root), transcriptFile))
-	value, _ := config.ParseYAML(string(raw))
-	stored, _ := value.(map[string]any)
+	snapshot, err := service.Repository.ReadConfig(transcriptFile)
+	if err != nil {
+		a.setupError(w, r, err)
+		return
+	}
+	var stored map[string]any
+	if snapshot != nil {
+		// Saving replaces what is not YAML, so the screen has to open.
+		value, _ := config.ParseYAML(snapshot.Content)
+		stored, _ = value.(map[string]any)
+	}
 	detail := "standard"
 	if d, ok := stored["detail"].(string); ok && strings.EqualFold(strings.TrimSpace(d), "full") {
 		detail = "full"

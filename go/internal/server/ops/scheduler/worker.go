@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -72,16 +71,12 @@ func makeMembers(opts Options, now time.Time, only string) ([]*member, error) {
 	if err != nil {
 		return nil, err
 	}
-	projectBytes, err := os.ReadFile(filepath.Join(root, "team", "project.yml"))
-	if err != nil {
-		return nil, err
-	}
-	project, err := config.ParseYAML(string(projectBytes))
+	project, err := config.ReadProject(root)
 	if err != nil {
 		return nil, err
 	}
 	object := func(v any) map[string]any { val, _ := v.(map[string]any); return val }
-	services := object(object(project)["services"])
+	services := object(project["services"])
 	branvilConfigured := func(kind string) bool {
 		name, _ := object(services[kind])["name"].(string)
 		return strings.EqualFold(name, "branvil")

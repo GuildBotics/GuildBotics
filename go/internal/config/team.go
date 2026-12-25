@@ -145,7 +145,7 @@ func exists(path string) bool {
 // read as it must be is a *FileError.
 func LoadTeam(config, identityRoot string) (Team, error) {
 	projectPath := filepath.Join(config, "team", "project.yml")
-	project, err := yamlMappingFile(projectPath)
+	project, err := yamlMappingFile(config, projectFile)
 	if err != nil {
 		return Team{}, err
 	}
@@ -158,12 +158,15 @@ func LoadTeam(config, identityRoot string) (Team, error) {
 		return Team{}, err
 	}
 	team := Team{Language: LanguageCode(tag), configuredDefault: configured}
-	members := filepath.Join(config, "team", "members")
-	entries, err := os.ReadDir(members)
+	members, err := (View{config}).Path("team/members")
 	if err != nil {
-		entries = nil
+		return Team{}, WrapFile(filepath.Join(config, "team", "members"), err)
 	}
-	identities := filepath.Join(identityRoot, ".guildbotics", "config", "team", "members")
+	entries, err := os.ReadDir(members)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return Team{}, WrapFile(members, err)
+	}
+	identities := filepath.Join(identityRoot, ".guildbotics", "config")
 	for _, entry := range entries {
 		name := entry.Name()
 		directory := filepath.Join(members, name)
@@ -171,7 +174,7 @@ func LoadTeam(config, identityRoot string) (Team, error) {
 		if !isDir(directory) || !isFile(participationPath) {
 			continue
 		}
-		identityPath := filepath.Join(identities, name, "identity.yml")
+		identityPath := filepath.Join(identities, "team", "members", name, "identity.yml")
 		if !isFile(identityPath) {
 			slog.Warn(fmt.Sprintf("Member %s has no identity; it is left out of the team.", name))
 			continue
@@ -179,11 +182,11 @@ func LoadTeam(config, identityRoot string) (Team, error) {
 		if !ValidPersonID(name) {
 			return Team{}, WrapFile(identityPath, fmt.Errorf("%s is not a member ID", name))
 		}
-		identity, err := memberFile(identityPath, identityFields)
+		identity, err := memberFile(identities, "team/members/"+name+"/identity.yml", identityFields)
 		if err != nil {
 			return Team{}, err
 		}
-		participation, err := memberFile(participationPath, participationFields)
+		participation, err := memberFile(config, "team/members/"+name+"/member.yml", participationFields)
 		if err != nil {
 			return Team{}, err
 		}
@@ -262,7 +265,7 @@ func (t Team) Find(identifier string) (Member, bool) {
 // ScreenSummary is the team as the command executor picker shows it, read
 // from the same participation and identity files.
 func (t Team) ScreenSummary(config string) (map[string]any, error) {
-	project, err := yamlMappingFile(filepath.Join(config, "team", "project.yml"))
+	project, err := yamlMappingFile(config, projectFile)
 	if err != nil {
 		return nil, err
 	}
@@ -333,8 +336,24 @@ func LanguageCode(tag string) string {
 	return "en"
 }
 
-// yamlMappingFile is the YAML mapping in path, its keys in document order.
-func yamlMappingFile(path string) (Mapping, error) {
+// projectFile is the project's settings in a configuration directory.
+const projectFile = "team/project.yml"
+
+// ReadProject is the project of the configuration directory config, which has
+// to have one.
+func ReadProject(config string) (map[string]any, error) {
+	project, err := yamlMappingFile(config, projectFile)
+	return project.Plain(), err
+}
+
+// yamlMappingFile is the YAML mapping in the file name of the configuration
+// directory config, its keys in document order. A file that links lead to
+// outside config is refused.
+func yamlMappingFile(config, name string) (Mapping, error) {
+	path := filepath.Join(config, name)
+	if _, err := (View{config}).Path(name); err != nil {
+		return Mapping{}, WrapFile(path, err)
+	}
 	data, err := os.ReadFile(path)
 	if err != nil {
 		var pathErr *fs.PathError
@@ -355,8 +374,9 @@ func yamlMappingFile(path string) (Mapping, error) {
 }
 
 // memberFile is one of a member's two files, holding only the fields it is for.
-func memberFile(path string, fields []string) (Mapping, error) {
-	file, err := yamlMappingFile(path)
+func memberFile(config, name string, fields []string) (Mapping, error) {
+	path := filepath.Join(config, name)
+	file, err := yamlMappingFile(config, name)
 	if err != nil {
 		return Mapping{}, err
 	}
