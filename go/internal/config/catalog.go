@@ -71,6 +71,11 @@ func (r CommandRoots) Options(language, person string, routine bool) ([]CommandO
 	}
 	names := map[string]bool{}
 	for _, directory := range directories {
+		if inside, err := r.inside(directory); err != nil {
+			return nil, err
+		} else if !inside {
+			continue
+		}
 		if err := collectCommandNames(directory, directory, language, names); err != nil {
 			return nil, err
 		}
@@ -224,7 +229,7 @@ func (r CommandRoots) brainNeeds(brain any, named bool, person string, needs map
 }
 
 // reference is the file a subcommand reference beside parent names: a file
-// there, or a command by its name.
+// there, or a command by its name. The run refuses a file outside the roots.
 func (r CommandRoots) reference(parent, name, language, person string) (string, bool) {
 	beside := under(parent, name)
 	var candidates []string
@@ -234,7 +239,7 @@ func (r CommandRoots) reference(parent, name, language, person string) (string, 
 		}
 	}
 	for _, path := range append(candidates, beside) {
-		if exists(path) {
+		if r.readable(path) {
 			return path, true
 		}
 	}

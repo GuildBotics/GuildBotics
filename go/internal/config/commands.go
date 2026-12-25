@@ -61,14 +61,15 @@ func (p *CommandProblem) Error() string {
 }
 
 // Resolve is the file name runs for the member personID ("" for none) in a
-// project in language: the first existing command file of the candidates.
+// project in language: the first existing command file of the candidates. One
+// that a link takes outside its root is passed over.
 func (r CommandRoots) Resolve(name, language, personID string) (string, error) {
 	candidates, err := r.Candidates(name, language, personID)
 	if err != nil {
 		return "", err
 	}
 	for _, path := range candidates {
-		if exists(path) && isCommandFile(path) {
+		if isCommandFile(path) && r.readable(path) {
 			return path, nil
 		}
 	}
