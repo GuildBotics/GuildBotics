@@ -412,6 +412,14 @@ func (s *scanRun) advance(ctx context.Context, rec *scanRecord) error {
 		}
 	}
 	if rec.Evidence == nil && rec.Problem == nil {
+		// Whether earlier judgements still count depends on the head's tests, so
+		// nobody is asked before they ended.
+		for i := range rec.Bases {
+			_, err := s.testedAt(ctx, rec.Head, rec.Bases[i].Judgements)
+			if delay := (*scanDelay)(nil); errors.As(err, &delay) && !elapsed(rec.Since, scanWait) {
+				return nil
+			}
+		}
 		if ready, err := s.examine(ctx, rec, rec.Pull); err != nil || !ready {
 			return err
 		}
@@ -488,7 +496,8 @@ func (s *scanRun) broken(ctx context.Context, rec *scanRecord, tree string) (cha
 }
 
 // restore dismisses a reopened alert again when the grounds hold after all:
-// the change was taken back, or no longer has the alert.
+// the change was taken back, or no longer has the alert. Earlier judgements
+// need the same support as new ones; without it the alert is judged again.
 func (s *scanRun) restore(ctx context.Context, rec *scanRecord) (bool, error) {
 	if rec.Evidence == nil {
 		return false, nil
@@ -510,17 +519,30 @@ func (s *scanRun) restore(ctx context.Context, rec *scanRecord) (bool, error) {
 			// The alert is settled where this lands, not before.
 			return true, nil
 		}
-		changed, err := s.broken(ctx, rec, s.main)
-		if err != nil || len(changed) > 0 {
+		// The head does not have the alert: the default branch does.
+		jobs, err := s.supported(ctx, s.main, b)
+		if err != nil {
+			if _, ok := errors.AsType[*scanProblem](err); ok {
+				return true, nil
+			}
+			if _, ok := errors.AsType[*scanDelay](err); ok {
+				return true, nil
+			}
 			return true, err
 		}
+		b.Jobs = jobs
 		return true, s.dismiss(ctx, rec, b)
 	}
 	if rec.Pull == 0 && rec.Head != s.main {
 		// The next pass compares the newer tip.
 		return true, nil
 	}
+	if len(rec.Judgements) > 0 || rec.Rounds > 0 || rec.AskedAt != nil {
+		// The members judge it anew: earlier judgements no longer decide.
+		return false, nil
+	}
 	src := s.scanSource(s.repo, rec.Evidence.Tree)
+	var unsupported []string
 	for i := range rec.Bases {
 		b := &rec.Bases[i]
 		if len(b.outdated(rec.Evidence)) > 0 {
@@ -528,11 +550,38 @@ func (s *scanRun) restore(ctx context.Context, rec *scanRecord) (bool, error) {
 		}
 		if changed, err := b.broken(ctx, src); err != nil {
 			return true, err
-		} else if len(changed) == 0 {
+		} else if len(changed) > 0 {
+			continue
+		}
+		jobs, err := s.supported(ctx, rec.Head, b)
+		switch e := err.(type) {
+		case nil:
+			b.Jobs = jobs
 			return true, s.dismiss(ctx, rec, b)
+		case *scanDelay:
+			if !elapsed(rec.Since, scanWait) {
+				return true, nil
+			}
+			unsupported = appendNew(unsupported, e.why)
+		case *scanProblem:
+			unsupported = appendNew(unsupported, e.why)
+		default:
+			return true, err
 		}
 	}
-	return false, nil
+	if len(unsupported) == 0 {
+		return false, nil
+	}
+	// The code has the grounds again: only this keeps the alert open. It is
+	// told once for each head.
+	if unsupported = append(unsupported, "head "+rec.Head); slices.Equal(rec.Changed, unsupported) {
+		return false, nil
+	}
+	rec.Changed = unsupported
+	if p := s.pulls[rec.Pull]; p != nil {
+		return true, s.tell(rec, p, "integrations.branvil.api.code_scanning_disputed", false, "why", scanList(unsupported))
+	}
+	return false, s.saveScan(s.repo, rec)
 }
 
 // settle acts on the judgements given so far.
@@ -551,30 +600,19 @@ func (s *scanRun) settle(ctx context.Context, rec *scanRecord, p *Pull) error {
 	case last.Opinion.Verdict != scanFalsePositive:
 		return s.dispute(rec, p, fmt.Sprintf("%s (%s): %s", last.By, last.Opinion.Verdict, last.Opinion.Reason))
 	}
-	jobs, err := s.testedAt(ctx, rec)
-	if err != nil {
-		return s.doubt(rec, p, err)
-	}
 	if n < 3 {
+		if _, err := s.testedAt(ctx, rec.Head, rec.Judgements); err != nil {
+			return s.doubt(rec, p, err)
+		}
 		return s.requestReviewer(rec, p)
 	}
 	b, err := s.basis(ctx, rec)
 	if err != nil {
 		return err
 	}
-	b.At, b.Jobs = now(), jobs
-	// The base may have moved since the analysis.
-	tree, conflicts, err := s.git.mergeTree(ctx, s.Layout.RepoDir(s.repo.Path), s.main, rec.Head, false)
-	if err != nil {
-		return err
-	}
-	if tree == "" {
-		return s.dispute(rec, p, "The head conflicts with the base: "+strings.Join(conflicts, ", "))
-	}
-	if changed, err := b.broken(ctx, s.scanSource(s.repo, tree)); err != nil {
-		return err
-	} else if len(changed) > 0 {
-		return s.dispute(rec, p, "The base changed what was judged; merge it into the head: "+strings.Join(changed, ", "))
+	b.At = now()
+	if b.Jobs, err = s.supported(ctx, rec.Head, b); err != nil {
+		return s.doubt(rec, p, err)
 	}
 	return s.dismiss(ctx, rec, b)
 }

@@ -342,7 +342,8 @@ type scanBasis struct {
 	At         string           `json:"at"`
 	Analyses   []githubAnalysis `json:"analyses"`
 	Judgements []scanJudgement  `json:"judgements"`
-	Jobs       []string         `json:"jobs"`
+	// Jobs are the attempts that ran the cited tests for the last dismissal.
+	Jobs []string `json:"jobs"`
 }
 
 // broken lists what of the basis the commit no longer has as it was judged.

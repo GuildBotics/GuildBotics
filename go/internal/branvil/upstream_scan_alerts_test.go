@@ -97,7 +97,7 @@ func newScanWorld(t *testing.T) *scanWorld {
 		if err != nil {
 			t.Fatal(err)
 		}
-		text = append(text, "[[upstream.code_scanning]]\nrepository='octo/demo'\naccount='mira'\nworkflow='codeql.yml'\ncategories=['go','python']\n"...)
+		text = append(text, "[ci]\nqueue_max=2\n[[upstream.code_scanning]]\nrepository='octo/demo'\naccount='mira'\nworkflow='codeql.yml'\ncategories=['go','python']\n"...)
 		if err = os.WriteFile(file, text, 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -327,6 +327,7 @@ func (s *scanWorld) follow() string {
 	s.t.Helper()
 	s.gh.RepoGit("fetch", "-q", s.Work, "+refs/heads/main:refs/heads/main")
 	refreshGitHub(s.World)
+	s.drain()
 	return s.Git("rev-parse", "refs/heads/main")
 }
 
@@ -343,6 +344,7 @@ func (s *scanWorld) merge() string {
 	}
 	refreshGitHub(s.World)
 	refreshGitHub(s.World)
+	s.drain()
 	s.changes("7 dismissed")
 	return merged
 }
@@ -555,6 +557,77 @@ func TestCodeQLReopeningIsRepeatedUntilGitHubTakesIt(t *testing.T) {
 	}
 }
 
+// Earlier judgements dismiss the alert again only with what a first dismissal
+// needs: the cited tests passed on this head, and the base has the grounds.
+func TestCodeQLEarlierJudgementsAreProvenAgainOnTheHead(t *testing.T) {
+	t.Parallel()
+	baseMoved := func(s *scanWorld) {
+		// GitHub analyzed the head merged into the base of before.
+		s.Git("checkout", "-q", "main")
+		s.gh.Checks("merge_base", s.Git("rev-parse", "HEAD"))
+		if err := os.WriteFile(filepath.Join(s.Work, "caller.go"), []byte("package demo\n\nfunc fifth(input string) { open(input) }\n"), 0o600); err != nil {
+			s.t.Fatal(err)
+		}
+		s.Git("add", "caller.go")
+		s.Git("commit", "-qm", "caller")
+		s.follow()
+	}
+	for name, test := range map[string]struct {
+		before func(*scanWorld)
+		why    string
+		// verdict is what the author says before the base has the grounds again.
+		verdict string
+	}{
+		"test not run":          {before: func(s *scanWorld) { s.report = scanReport("TestIdentity", "") }, why: "did not run open_test.go#TestIdentity"},
+		"base moved, defect":    {baseMoved, "The base changed what was judged", "defect"},
+		"base moved, undecided": {baseMoved, "The base changed what was judged", "undecided"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := newScanWorld(t)
+			s.analyze(scanMerge, "merge-1", scanOpenFile, "func first")
+			s.agree()
+			s.awaits("nothing")
+			fourth := scanOpenFile + "\nfunc fourth(input string) { open(input) }\n"
+			s.push("feature", "open.go", fourth)
+			s.analyze(scanMerge, "merge-1", fourth, "func fourth")
+			refreshGitHub(s.World)
+			s.changes("7 dismissed", "7 open")
+
+			test.before(s)
+			s.Git("checkout", "-q", "feature")
+			s.push("feature", "note.txt", "new\n")
+			// The jobs of this head wait for those of another pull request.
+			s.Git("checkout", "-q", "-b", "busy", "main")
+			s.PushChange("busy", "busy.txt", "new\n")
+			s.OpenPull("busy", []any{})
+			s.Git("checkout", "-q", "feature")
+			s.PushChange("feature", "open.go", scanOpenFile)
+			s.analyze(scanMerge, "merge-1", scanOpenFile, "func first")
+			s.awaits("analysis")
+			waitForLanding(t, s.World, func() bool {
+				s.drain()
+				return !slices.Contains(landingCodes(s.OK(s.path, s.Mira).Items("landing", "blockers")), "head_checks")
+			})
+			s.awaits("author")
+			refreshGitHub(s.World)
+			if got := s.comments(test.why); got != 1 {
+				t.Fatalf("the author was told %d times why the alert stays open", got)
+			}
+			if test.verdict != "" {
+				// The new judgement of the head counts, not the earlier ones.
+				s.accept(s.author, branvil.ScanOpinion{Verdict: test.verdict, Reason: "Another name gets through."})
+				refreshGitHub(s.World)
+				s.Git("checkout", "-q", "main")
+				s.Git("revert", "--no-edit", "HEAD")
+				s.follow()
+				refreshGitHub(s.World)
+			}
+			s.changes("7 dismissed", "7 open")
+		})
+	}
+}
+
 // A pull request that removes the alert does not show that it was false on the
 // default branch, whose analysis raised the doubt.
 func TestCodeQLFixOfAReopenedAlertDoesNotDismissIt(t *testing.T) {
@@ -577,6 +650,37 @@ func TestCodeQLFixOfAReopenedAlertDoesNotDismissIt(t *testing.T) {
 	s.drain()
 	s.gh.Checks("mergeable_state", "clean")
 	s.publish(landPath(s.World, n), "fix")
+	s.analyze("refs/pull/2/merge", "merge-2", "package demo\n")
+	refreshGitHub(s.World)
+	refreshGitHub(s.World)
+	s.changes("7 dismissed", "7 open")
+}
+
+// A pull request that no longer has the alert leaves it to the default branch,
+// whose own jobs have to show that the cited tests passed.
+func TestCodeQLDefaultBranchProvesAnAlertThatAPullRequestLost(t *testing.T) {
+	t.Parallel()
+	s := newScanWorld(t)
+	s.analyze(scanMerge, "merge-1", scanOpenFile, "func first")
+	s.agree()
+	s.awaits("nothing")
+	s.merge()
+	s.report = scanReport("TestIdentity", "")
+	if err := os.WriteFile(filepath.Join(s.Work, "note.txt"), []byte("new\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s.Git("add", "note.txt")
+	s.Git("commit", "-qm", "note")
+	s.follow()
+	s.Git("checkout", "-q", "-b", "weaker")
+	s.push("weaker", "open.go", strings.Replace(scanOpenFile, `name == "notes"`, `name != ""`, 1))
+	n := int(s.OpenPull("weaker", []any{}).N("number"))
+	s.drain()
+	s.gh.Checks("mergeable_state", "clean")
+	s.publish(landPath(s.World, n), "weaker")
+	refreshGitHub(s.World)
+	s.changes("7 dismissed", "7 open")
+	s.push("weaker", "open.go", "package demo\n")
 	s.analyze("refs/pull/2/merge", "merge-2", "package demo\n")
 	refreshGitHub(s.World)
 	refreshGitHub(s.World)
@@ -724,10 +828,17 @@ func TestCodeQLAlertIsLeftAloneWithoutProof(t *testing.T) {
 }
 
 // A report that does not say what it covers calls the author instead: no run,
-// a run without results, no limit of data flows, or no version of CodeQL.
+// a run without results, no limit of data flows, no version of CodeQL, or an
+// alert without the data flows it was found by.
 func TestCodeQLAnalysisThatMayBeCutIsNotJudged(t *testing.T) {
 	t.Parallel()
 	limit := map[string]string{"maxPaths": "20"}
+	// flows is a report of the alert at its place, with these data flows.
+	flows := func(flows ...any) any {
+		at := map[string]any{"physicalLocation": map[string]any{"artifactLocation": map[string]string{"uri": "open.go"}, "region": map[string]int{"startLine": 11}}}
+		return map[string]any{"runs": []any{map[string]any{"properties": limit, "results": []any{map[string]any{"ruleId": "go/path-injection",
+			"properties": map[string]any{"github/alertNumber": 7}, "locations": []any{at}, "codeFlows": append([]any{}, flows...)}}}}}
+	}
 	for name, test := range map[string]struct {
 		report any
 		why    string
@@ -736,6 +847,8 @@ func TestCodeQLAnalysisThatMayBeCutIsNotJudged(t *testing.T) {
 		"no results": {map[string]any{"runs": []any{map[string]any{"properties": limit}}}, "has no results"},
 		"no limit":   {map[string]any{"runs": []any{map[string]any{"results": []any{}}}}, "maxPaths"},
 		"no version": {nil, "version of CodeQL"},
+		"no flow":    {flows(), "without a data flow"},
+		"empty flow": {flows(map[string]any{"threadFlows": []any{}}), "without a data flow"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

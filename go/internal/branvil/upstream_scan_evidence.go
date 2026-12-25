@@ -66,6 +66,8 @@ type scanProblem struct{ why string }
 
 func (e *scanProblem) Error() string { return e.why }
 
+var errNoScanFlow = &scanProblem{"The analysis reports the alert without a data flow, or with an empty one."}
+
 // scanDelay is what has not happened yet, such as an analysis still running.
 type scanDelay struct{ why string }
 
@@ -365,10 +367,18 @@ func (s *scanRun) enter(ctx context.Context, out *scanEvidence, results []sarifR
 			return &scanProblem{"The analyses report the alert in different functions."}
 		}
 		out.Sink, out.Line, out.Code = sink.Place, sink.Line, sink.Text
+		// Every rule with criteria finds its alerts by data flows. Without them
+		// the ways in are unknown, not absent.
+		if len(result.CodeFlows) == 0 {
+			return errNoScanFlow
+		}
 		for _, flow := range result.CodeFlows {
+			if len(flow.ThreadFlows) == 0 {
+				return errNoScanFlow
+			}
 			for _, thread := range flow.ThreadFlows {
 				if len(thread.Locations) == 0 {
-					return &scanProblem{"The analysis reports an empty data flow."}
+					return errNoScanFlow
 				}
 				entry, err := at(scanSourceEntry, thread.Locations[0].Location.step(s.reader.token))
 				if err != nil {

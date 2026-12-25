@@ -499,11 +499,15 @@ func (g *GitHub) codeScanning(endpoint string, r *http.Request) (string, any, bo
 	merge, merged := strings.CutPrefix(endpoint, "git/commits/merge-")
 	switch {
 	case merged:
-		// The test merge of a pull request into the current default branch.
+		// The test merge of a pull request into the current default branch,
+		// unless merge_base names an earlier commit of it.
 		n, _ := strconv.Atoi(merge)
 		pull := g.pulls[GitHubRepo][n-1]
 		g.readPullHead(GitHubRepo, pull)
 		base, _ := Git(g.t, g.dir, "--git-dir", filepath.Join(g.dir, GitHubRepo+".git"), "rev-parse", "refs/heads/main")
+		if earlier, ok := g.checks["merge_base"].(string); ok {
+			base = earlier
+		}
 		return "commit", map[string]any{"parents": []any{map[string]any{"sha": base}, pull["head"]}}, true
 	case single && strings.HasSuffix(alert, "/instances"):
 		return list("instances")

@@ -360,11 +360,34 @@ func (s *scanRun) passed(ctx context.Context, src *scanSource, x *Attempt, tests
 	return nil
 }
 
-// testedAt are the attempts in which the cited tests passed on the judged
+// supported checks what a dismissal needs besides the judgements, whether they
+// are new or were accepted before: the cited tests passed on head, and the code
+// it would land has the grounds. It returns the attempts that ran the tests.
+func (s *scanRun) supported(ctx context.Context, head string, b *scanBasis) ([]string, error) {
+	jobs, err := s.testedAt(ctx, head, b.Judgements)
+	if err != nil {
+		return nil, err
+	}
+	// The base may have moved since the analysis.
+	tree, conflicts, err := s.git.mergeTree(ctx, s.Layout.RepoDir(s.repo.Path), s.main, head, false)
+	if err != nil {
+		return nil, err
+	}
+	if tree == "" {
+		return nil, &scanProblem{"The head conflicts with the base: " + strings.Join(conflicts, ", ")}
+	}
+	changed, err := b.broken(ctx, s.scanSource(s.repo, tree))
+	if err == nil && len(changed) > 0 {
+		err = &scanProblem{"The base changed what was judged; merge it into the head: " + strings.Join(changed, ", ")}
+	}
+	return jobs, err
+}
+
+// testedAt are the attempts in which the tests that judgements cite passed on
 // head. A job that did not run there proves nothing.
-func (s *scanRun) testedAt(ctx context.Context, rec *scanRecord) (jobs []string, err error) {
+func (s *scanRun) testedAt(ctx context.Context, head string, judgements []scanJudgement) (jobs []string, err error) {
 	names := map[string]map[ScanTest]bool{}
-	for _, judgement := range rec.Judgements {
+	for _, judgement := range judgements {
 		for _, check := range judgement.Opinion.Checks {
 			for _, test := range check.Tests {
 				if names[test.Job] == nil {
@@ -374,20 +397,24 @@ func (s *scanRun) testedAt(ctx context.Context, rec *scanRecord) (jobs []string,
 			}
 		}
 	}
+	var defined []ci.JobDef
 	attempts, err := read(s.Store, func(r *store.Reader) ([]Attempt, error) {
-		run, err := GetRun(r, s.repo.ID, rec.Head)
+		run, err := GetRun(r, s.repo.ID, head)
 		if err != nil || run == nil {
 			return nil, err
 		}
-		return CurrentAttempts(r, s.repo.ID, rec.Head, slices.DeleteFunc(run.Pipeline.JobList(), func(j ci.JobDef) bool { return names[j.Name] == nil }))
+		defined = slices.DeleteFunc(run.Pipeline.JobList(), func(j ci.JobDef) bool { return names[j.Name] == nil })
+		return CurrentAttempts(r, s.repo.ID, head, defined)
 	})
 	if err != nil {
 		return nil, err
 	}
-	src := s.scanSource(s.repo, rec.Head)
+	src := s.scanSource(s.repo, head)
 	for _, name := range slices.Sorted(maps.Keys(names)) {
 		i := slices.IndexFunc(attempts, func(x Attempt) bool { return x.Job.Name == name })
 		switch {
+		case i < 0 && slices.ContainsFunc(defined, func(j ci.JobDef) bool { return j.Name == name }):
+			return nil, &scanDelay{fmt.Sprintf("The job %s waits for room in the queue.", name)}
 		case i < 0:
 			return nil, &scanProblem{fmt.Sprintf("The job %s has no result on the head.", name)}
 		case attempts[i].PathSkip != nil:
