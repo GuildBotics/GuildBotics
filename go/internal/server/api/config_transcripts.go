@@ -98,6 +98,9 @@ func (a *API) transcriptSettings(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	snapshot, err := service.Repository.ReadConfig(transcriptFile)
+	if err == nil && snapshot == nil {
+		err = config.CheckAbsent(filepath.Join(configDir(root), transcriptFile))
+	}
 	if err != nil {
 		a.setupError(w, r, err)
 		return

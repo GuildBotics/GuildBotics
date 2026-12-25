@@ -215,6 +215,62 @@ func TestMembersThatCannotBeListedAreNotAnEmptyTeam(t *testing.T) {
 	}
 }
 
+// A member without a file is left out of the team. One whose file or
+// directory is a link that leads nowhere is not: the team cannot be read.
+func TestATeamWithABrokenLinkIsNotOneWithoutTheMember(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("the links are Unix ones")
+	}
+	for _, place := range []struct{ root, name string }{
+		{"opened", "team/members"},
+		{"opened", "team/members/alice"},
+		{"opened", "team/members/alice/member.yml"},
+		{"identity", "team/members"},
+		{"identity", "team/members/alice"},
+		{"identity", "team/members/alice/identity.yml"},
+	} {
+		for _, target := range []string{"", "nowhere", "itself"} {
+			t.Run(fmt.Sprint(place, target), func(t *testing.T) {
+				t.Parallel()
+				f := newSetupFixture(t, servertest.Options{})
+				opened := filepath.Join(f.Root, "opened")
+				settings := filepath.Join(opened, ".guildbotics", "config")
+				replaceFixtureFile(t, filepath.Join(settings, "team", "project.yml"), "language: ja\n")
+				replaceFixtureFile(t, filepath.Join(settings, "team", "members", "alice", "member.yml"), "is_active: true\n")
+				replaceFixtureFile(t, filepath.Join(f.identity(), "team", "members", "alice", "identity.yml"), "person_id: alice\nname: Alice\nperson_type: agent\n")
+				if place.root == "identity" {
+					settings = f.identity()
+				}
+				path, status := filepath.Join(settings, place.name), "ok"
+				if err := os.RemoveAll(path); err != nil {
+					t.Fatal(err)
+				}
+				if target != "" {
+					status = "error"
+					if target == "itself" {
+						target = filepath.Base(path)
+					}
+					if err := os.Symlink(target, path); err != nil {
+						t.Fatal(err)
+					}
+				}
+				f.request(t, "POST", "/workspace", map[string]any{"workspace_dir": opened}, 200)
+				answer := f.result(t, "POST", "/verify", nil, 200)
+				if row := diagnosticRow(t, answer["checks"], "code", "team_load"); row["status"] != status {
+					t.Errorf("the team, want %s: %v", status, row)
+				}
+				if !reflect.DeepEqual(answer["active_members"], []any{}) {
+					t.Errorf("the active members are %v", answer["active_members"])
+				}
+				if target == "nowhere" { // the screen that repairs it opens
+					f.request(t, "GET", "/team", nil, 200)
+				}
+			})
+		}
+	}
+}
+
 // Transcripts are removed for the age the workspace's own settings give, or
 // the default without any: never where they cannot be read.
 func TestOpeningAWorkspaceKeepsTranscriptsWhenTheirRetentionIsUnreadable(t *testing.T) {
@@ -230,10 +286,11 @@ func TestOpeningAWorkspaceKeepsTranscriptsWhenTheirRetentionIsUnreadable(t *test
 		{"malformed", "retention_days: [\n", 60, true, 200},
 		{"directory", "", 60, true, 500},
 		{"outside", "retention_days: 1\n", 10, true, 500},
+		{"nowhere", "", 60, true, 500},
 	} {
 		t.Run(stored.name, func(t *testing.T) {
 			t.Parallel()
-			if stored.name == "outside" && runtime.GOOS == "windows" {
+			if (stored.name == "outside" || stored.name == "nowhere") && runtime.GOOS == "windows" {
 				t.Skip("the link is a Unix one")
 			}
 			f := newSetupFixture(t, servertest.Options{})
@@ -255,6 +312,8 @@ func TestOpeningAWorkspaceKeepsTranscriptsWhenTheirRetentionIsUnreadable(t *test
 				outside := filepath.Join(f.Root, "outside.yml")
 				replaceFixtureFile(t, outside, stored.text)
 				err = os.Symlink(outside, file)
+			case "nowhere":
+				err = os.Symlink("nowhere.yml", file)
 			default:
 				replaceFixtureFile(t, file, stored.text)
 			}
@@ -266,6 +325,9 @@ func TestOpeningAWorkspaceKeepsTranscriptsWhenTheirRetentionIsUnreadable(t *test
 				t.Errorf("the transcript, kept %v: %v", stored.kept, err)
 			}
 			f.request(t, "GET", "/transcripts/settings", nil, stored.settings)
+			if stored.name == "nowhere" { // saving puts a file in the link's place
+				f.request(t, "PUT", "/transcripts/settings", map[string]any{"detail": "standard", "retention_days": 90}, 200)
+			}
 		})
 	}
 }

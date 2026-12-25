@@ -200,6 +200,9 @@ func (a *API) runtimeDebug(w http.ResponseWriter, r *http.Request) {
 
 func (a *API) pruneDiagnostics(root string) {
 	stored, err := config.ReadMapping(configDir(root), transcriptFile)
+	if err == nil && stored == nil {
+		err = config.CheckAbsent(filepath.Join(configDir(root), transcriptFile))
+	}
 	if err != nil {
 		// Transcripts kept for longer than the default must not go.
 		a.log.Warn("cannot read how long transcripts are kept; none are removed", "error", err)

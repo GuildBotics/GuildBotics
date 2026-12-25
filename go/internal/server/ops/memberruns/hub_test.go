@@ -8,6 +8,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -463,10 +464,25 @@ func TestBuildCacheOwnersFollowWorkspaceRegistrationAndMemberParticipation(t *te
 
 	// A broken project file is an error, not a workspace without a team.
 	project := filepath.Join(first, ".guildbotics", "config", "team", "project.yml")
+	refused := func() {
+		t.Helper()
+		_, err := buildCaches(root, identity)
+		if file, ok := errors.AsType[*config.FileError](err); !ok || file.Path != project {
+			t.Fatalf("%v", err)
+		}
+	}
 	write(project, "[")
-	_, err = buildCaches(root, identity)
-	if file, ok := errors.AsType[*config.FileError](err); !ok || file.Path != project {
-		t.Fatalf("%v", err)
+	refused()
+	if runtime.GOOS == "windows" {
+		return // the link is a Unix one
+	}
+	if err := errors.Join(os.Remove(project), os.Symlink("nowhere.yml", project)); err != nil {
+		t.Fatal(err)
+	}
+	refused()
+	h.collectMemberDisks(t.Context(), disks, []string{first}, identity)
+	if !maps.Equal(disks.names, want) {
+		t.Fatalf("disks kept without the project: %v, want %v", disks.names, want)
 	}
 }
 

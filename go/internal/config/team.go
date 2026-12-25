@@ -126,12 +126,6 @@ func isFile(path string) bool {
 	return err == nil && info.Mode().IsRegular()
 }
 
-// isDir is whether path names a directory, through links.
-func isDir(path string) bool {
-	info, err := os.Stat(path)
-	return err == nil && info.IsDir()
-}
-
 // exists is whether path names anything, through links.
 func exists(path string) bool {
 	_, err := os.Stat(path)
@@ -142,7 +136,7 @@ func exists(path string) bool {
 // with its members' identities under identityRoot. A member whose identity
 // this machine does not have is left out, as the Python version leaves it
 // out; a member's file that is not its own is refused. A file that cannot be
-// read as it must be is a *FileError.
+// read as it must be, one behind a broken link included, is a *FileError.
 func LoadTeam(config, identityRoot string) (Team, error) {
 	projectPath := filepath.Join(config, "team", "project.yml")
 	project, err := yamlMappingFile(config, projectFile)
@@ -158,24 +152,42 @@ func LoadTeam(config, identityRoot string) (Team, error) {
 		return Team{}, err
 	}
 	team := Team{Language: LanguageCode(tag), configuredDefault: configured}
-	members, err := (View{config}).Path("team/members")
+	workspace := View{config}
+	members := filepath.Join(config, "team", "members")
+	info, err := workspace.stat("team/members")
 	if err != nil {
-		return Team{}, WrapFile(filepath.Join(config, "team", "members"), err)
+		return Team{}, WrapFile(members, err)
+	}
+	if info == nil {
+		return team, nil
 	}
 	entries, err := os.ReadDir(members)
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err != nil {
 		return Team{}, WrapFile(members, err)
 	}
 	identities := filepath.Join(identityRoot, ".guildbotics", "config")
 	for _, entry := range entries {
 		name := entry.Name()
 		directory := filepath.Join(members, name)
+		info, err := workspace.stat("team/members/" + name)
+		if err != nil {
+			return Team{}, WrapFile(directory, err)
+		}
+		if info == nil || !info.IsDir() {
+			continue
+		}
 		participationPath := filepath.Join(directory, "member.yml")
-		if !isDir(directory) || !isFile(participationPath) {
+		if info, err = workspace.stat("team/members/" + name + "/member.yml"); err != nil {
+			return Team{}, WrapFile(participationPath, err)
+		}
+		if info == nil {
 			continue
 		}
 		identityPath := filepath.Join(identities, "team", "members", name, "identity.yml")
-		if !isFile(identityPath) {
+		if info, err = (View{identities}).stat("team/members/" + name + "/identity.yml"); err != nil {
+			return Team{}, WrapFile(identityPath, err)
+		}
+		if info == nil {
 			slog.Warn(fmt.Sprintf("Member %s has no identity; it is left out of the team.", name))
 			continue
 		}
@@ -355,6 +367,11 @@ func yamlMappingFile(config, name string) (Mapping, error) {
 		return Mapping{}, WrapFile(path, err)
 	}
 	data, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		if broken := CheckAbsent(path); broken != nil {
+			err = broken
+		}
+	}
 	if err != nil {
 		var pathErr *fs.PathError
 		if errors.As(err, &pathErr) {
