@@ -7,11 +7,13 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/cgi"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -41,6 +43,9 @@ type GitHub struct {
 	refuseCreate                          bool
 	creates                               int
 	createReached, createRelease          chan struct{}
+	changes                               int
+	alertChanges                          []string
+	dispatches                            []string
 }
 
 func NewGitHub(t testing.TB) *GitHub {
@@ -170,6 +175,73 @@ func (g *GitHub) Checks(endpoint string, value any) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.checks[endpoint] = value
+}
+
+// AlertChanges are the changes of alerts received, and Dispatches the
+// workflows asked for, in order.
+func (g *GitHub) AlertChanges() []string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return slices.Clone(g.alertChanges)
+}
+
+func (g *GitHub) Dispatches() []string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return slices.Clone(g.dispatches)
+}
+
+// SetAlert changes an alert as a person on GitHub does.
+func (g *GitHub) SetAlert(number int, state, by, comment string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.setAlert(strconv.Itoa(number), state, by, "false positive", comment)
+}
+
+func (g *GitHub) setAlert(id, state, by, reason, comment string) map[string]any {
+	alert := maps.Clone(g.checks["alert/"+id].(map[string]any))
+	g.changes++
+	at := time.Date(2026, 1, 1, 0, 0, g.changes, 0, time.UTC).Format(time.RFC3339)
+	alert["state"], alert["updated_at"] = state, at
+	alert["dismissed_by"], alert["dismissed_at"], alert["dismissed_reason"], alert["dismissed_comment"] = nil, nil, nil, nil
+	if state == "dismissed" {
+		alert["dismissed_by"], alert["dismissed_at"] = map[string]string{"login": by}, at
+		alert["dismissed_reason"], alert["dismissed_comment"] = reason, comment
+	}
+	g.checks["alert/"+id] = alert
+	return alert
+}
+
+// changeCodeScanning answers the changes of alerts and the dispatches. The
+// value alert_patch refuses a change with that status; lost_alert applies it
+// and loses the answer.
+func (g *GitHub) changeCodeScanning(endpoint, login string, r *http.Request) (int, any) {
+	if name, ok := strings.CutPrefix(endpoint, "actions/workflows/"); ok {
+		var input struct {
+			Ref    string
+			Inputs map[string]string
+		}
+		if json.NewDecoder(r.Body).Decode(&input) != nil {
+			return 400, nil
+		}
+		g.dispatches = append(g.dispatches, fmt.Sprintf("%s %s %s", name, input.Ref, input.Inputs["max_paths"]))
+		return 204, nil
+	}
+	id, ok := strings.CutPrefix(endpoint, "code-scanning/alerts/")
+	var input map[string]string
+	if !ok || g.checks["alert/"+id] == nil || json.NewDecoder(r.Body).Decode(&input) != nil {
+		return 404, nil
+	}
+	g.alertChanges = append(g.alertChanges, id+" "+input["state"])
+	if status, refused := g.checks["alert_patch"].(int); refused {
+		return status, map[string]string{"message": "alert change refused"}
+	}
+	alert := g.setAlert(id, input["state"], login, input["dismissed_reason"], input["dismissed_comment"])
+	if g.checks["lost_alert"] != nil {
+		delete(g.checks, "lost_alert")
+		return 502, nil
+	}
+	return 200, alert
 }
 
 func (g *GitHub) verifyJWT(jwt string) bool {
@@ -390,6 +462,10 @@ func (g *GitHub) serve(w http.ResponseWriter, r *http.Request) {
 		write(403, map[string]string{"message": "alerts disabled"})
 		return
 	}
+	if r.Method != http.MethodGet {
+		write(g.changeCodeScanning(endpoint, login, r))
+		return
+	}
 	if key, value, ok := g.codeScanning(endpoint, r); ok {
 		if status, refused := g.checks[key+"_status"].(int); refused {
 			write(status, map[string]string{"message": key + " refused"})
@@ -415,7 +491,20 @@ func (g *GitHub) codeScanning(endpoint string, r *http.Request) (string, any, bo
 		return key, []any{}, true
 	}
 	id, analysis := strings.CutPrefix(endpoint, "code-scanning/analyses/")
+	alert, single := strings.CutPrefix(endpoint, "code-scanning/alerts/")
+	merge, merged := strings.CutPrefix(endpoint, "git/commits/merge-")
 	switch {
+	case merged:
+		// The test merge of a pull request into the current default branch.
+		n, _ := strconv.Atoi(merge)
+		pull := g.pulls[GitHubRepo][n-1]
+		g.readPullHead(GitHubRepo, pull)
+		base, _ := Git(g.t, g.dir, "--git-dir", filepath.Join(g.dir, GitHubRepo+".git"), "rev-parse", "refs/heads/main")
+		return "commit", map[string]any{"parents": []any{map[string]any{"sha": base}, pull["head"]}}, true
+	case single && strings.HasSuffix(alert, "/instances"):
+		return list("instances")
+	case single && g.checks["alert/"+alert] != nil:
+		return "alert", g.checks["alert/"+alert], true
 	case strings.HasPrefix(endpoint, "rules/branches/"):
 		return list("branch_rules")
 	case strings.HasPrefix(endpoint, "branches/"):
@@ -440,6 +529,8 @@ func (g *GitHub) codeScanning(endpoint string, r *http.Request) (string, any, bo
 		return list("pull_alerts")
 	case endpoint == "code-scanning/alerts":
 		return list("base_alerts")
+	case endpoint == "code-scanning/analyses" && g.checks["analyses/"+r.URL.Query().Get("ref")] != nil:
+		return list("analyses/" + r.URL.Query().Get("ref"))
 	case endpoint == "code-scanning/analyses":
 		return list("analyses")
 	case analysis && r.Header.Get("Accept") == "application/sarif+json":

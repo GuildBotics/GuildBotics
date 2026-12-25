@@ -10,6 +10,10 @@ on:
   schedule:
     - cron: "0 21 * * 0" # Mondays, 06:00 JST
   workflow_dispatch:
+    inputs:
+      max_paths:
+        description: Data flows to report per alert. GuildBotics raises it when an alert reaches it.
+        default: "20"
 
 permissions: {}
 
@@ -123,6 +127,9 @@ jobs:
         uses: github/codeql-action/analyze@v4
         env:
           GOFLAGS: ${{ matrix.goflags }} # for autobuild, which runs here
+          # CodeQL reports only 4 data flows by default without telling of more.
+          CODEQL_ACTION_EXTRA_OPTIONS: >-
+            {"database": {"interpret-results": ["--max-paths", ${{ toJSON(inputs.max_paths || '20') }}]}}
         with:
           category: /language:${{ matrix.category }}
           upload: ${{ vars.CODEQL_ADVANCED_SETUP == 'true' && 'always' || 'never' }}

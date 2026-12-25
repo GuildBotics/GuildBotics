@@ -78,6 +78,11 @@ func (a *Agent) readiness(ctx context.Context, c *caller, path string, n uint64,
 		if result.CodeScanning, err = codeScanningOf(repo, p, report.Head); err != nil {
 			return nil, agentError(err, "pulls_checks")
 		}
+		if result.CodeScanning != nil {
+			if _, err = a.app.scanStates(repo, n, result.CodeScanning); err != nil {
+				return nil, agentError(err, "pulls_checks")
+			}
+		}
 	}
 	if logs && result.CodeScanning != nil && len(result.CodeScanning.described()) > 0 {
 		x, err := publication(p)

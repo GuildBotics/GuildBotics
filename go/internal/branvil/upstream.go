@@ -567,6 +567,9 @@ func (a *App) pollUpstream(ctx context.Context, id string) (*Repo, bool, error) 
 		return repo, false, err
 	}
 	active, err := a.syncUpstreamPulls(ctx, repo)
+	if err == nil {
+		err = a.advanceScans(ctx, id)
+	}
 	return repo, active, err
 }
 

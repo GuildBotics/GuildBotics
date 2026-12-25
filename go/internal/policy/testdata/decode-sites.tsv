@@ -32,6 +32,7 @@ fixture	go/internal/branvil/branviltest/ci.go Runner.call Unmarshal x1
 fixture	go/internal/branvil/branviltest/ci.go SetCIConfig Unmarshal x1
 fixture	go/internal/branvil/branviltest/ci_entry3.go Same Unmarshal x1
 fixture	go/internal/branvil/branviltest/github.go GitHub.Pull Unmarshal x1
+fixture	go/internal/branvil/branviltest/github.go GitHub.changeCodeScanning Decode x2
 fixture	go/internal/branvil/branviltest/github.go GitHub.serve Decode x2
 fixture	go/internal/branvil/branviltest/github.go GitHub.verifyJWT Unmarshal x1
 fixture	go/internal/branvil/branviltest/records.go EditRecords Decode x1

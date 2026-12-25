@@ -145,7 +145,7 @@ func TestEveryContentAndPathOptionUsesItsDeclaredTransfer(t *testing.T) {
 	}
 	slices.Sort(required)
 	if !slices.Equal(required, []string{"chat complete", "chat noop", "chat post", "chat reply", "checks await", "git commit", "git publish",
-		"memory record", "pr comment", "pr create", "pr reply", "pr review", "pr review-comment", "task complete", "task instruct", "ticket comment", "ticket create"}) {
+		"memory record", "pr alert judge", "pr comment", "pr create", "pr reply", "pr review", "pr review-comment", "task complete", "task instruct", "ticket comment", "ticket create"}) {
 		t.Fatal(required)
 	}
 }

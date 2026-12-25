@@ -23,6 +23,61 @@ en:
     Head: `%{head}`
 
     Check the remaining merge conditions with `repository/pr_checks` and report the result.
+  code_scanning_reopened: |-
+    This pull request changed what the earlier dismissal of this alert rests on, so GuildBotics reopened it:
+    %{changed}
+  code_scanning_judge: "  Judge it with `guildbotics member pr alert judge`."
+  code_scanning_unready: "  It cannot be judged automatically: %{why}"
+  code_scanning_disputed: |-
+    The judgement of this CodeQL alert is not settled.
+
+    %{alert}
+
+    Head: `%{head}`
+
+    %{why}
+
+    Investigate it further, add the missing tests or the fix, and judge it again as "Handling CodeQL findings" in the member capabilities says.
+  code_scanning_owner: |-
+    @%{owner} The members could not settle this CodeQL alert. Please decide.
+
+    %{alert}
+
+    Head: `%{head}`
+
+    What is open: %{why}
+
+    Judgements so far:
+
+    %{judgements}
+
+    Dismiss the alert on GitHub if you accept the risk or find it to be a false positive, or say in a comment here what to change or to examine. Members go on after your comment. GuildBotics changes nothing about the alert until then.
+  code_scanning_ticket_title: "Re-evaluate CodeQL alert #%{number}: its dismissal no longer holds"
+  code_scanning_ticket_body: |-
+    GuildBotics reopened this alert, because what its dismissal as a false positive rests on changed on the default branch.
+
+    %{alert}
+
+    Commit: `%{head}`
+
+    ## What changed
+
+    %{changed}
+
+    %{problem}
+
+    ## To do
+
+    - Examine whether the changed code makes the alert a real defect.
+    - Open a pull request linked to this ticket that fixes it, or adds the regression tests that show it is safe. GuildBotics keeps it from landing until the alert is judged again there, as "Handling CodeQL findings" in the member capabilities describes.
+  code_scanning_restored: |-
+    The grounds of the earlier dismissal hold again on the default branch, so GuildBotics dismissed the alert again. Nothing is left to do here unless you know better.
+
+    %{alert}
+  code_scanning_off: "GuildBotics does not judge CodeQL alerts in this repository. Ask the owner about the alert."
+  code_scanning_untracked: "GuildBotics is not judging CodeQL alert #%{alert} on this pull request."
+  code_scanning_turn: "It is not your turn to judge this alert: it waits for %{awaits}."
+  code_scanning_incomplete: "The judgement was not recorded. It lacks: %{what}"
   authentication: "The code host did not accept the member."
   not_found: "GuildBotics has no such item: %{message}"
   unsupported: "GuildBotics does not offer this: %{message}"

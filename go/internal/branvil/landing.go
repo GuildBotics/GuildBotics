@@ -31,6 +31,9 @@ type landingState struct {
 type landingRecord struct {
 	landingState
 	ErrorUpstream *string `json:"error_upstream,omitempty"`
+	// Scan is what is known of a code scanning alert. Such a record has a key
+	// of its own (scanKey): it outlives the pull requests that wait on it.
+	Scan *scanRecord `json:"code_scanning,omitempty"`
 }
 
 type landingView struct {
