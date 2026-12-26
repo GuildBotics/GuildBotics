@@ -237,7 +237,15 @@ test("opens the repository list and editor in the same settings layout", async (
     "Notifications",
     "Logs",
     "Verification",
+    "Third-party licenses",
   ]);
+  const opened = page.waitForEvent("popup");
+  await menu.getByRole("link", { name: "Third-party licenses" }).click();
+  const notices = await opened;
+  await expect(notices.locator("body")).toContainText(
+    "The source is available under the Eclipse Public License 2.0",
+  );
+  await notices.close();
   const originalMenu = await menu.elementHandle();
   await repos.click();
   await expect(repos).toHaveAttribute("aria-current", "page");

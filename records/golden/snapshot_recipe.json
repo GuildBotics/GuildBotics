@@ -17,7 +17,7 @@
     },
     {
       "label": "node",
-      "script": "case \"$(uname -m)\" in\n  x86_64) platform=linux-x64 sha256=dde10a3a9dc4b3a942ecd0aef322dd9ed3ad869eebe7988cfba8101efd6ea937 ;;\n  aarch64) platform=linux-arm64 sha256=b6f6681e3560e4d61ffbcd6686e25640624276f4b6b28015647bbeee0fb9a5a8 ;;\n  *) echo \"unsupported architecture: $(uname -m)\" >&2; exit 1 ;;\nesac\ncurl -fsSL \"https://nodejs.org/dist/v24.24.0/node-v24.24.0-$platform.tar.gz\" -o /tmp/node.tar.gz\necho \"$sha256  /tmp/node.tar.gz\" | sha256sum -c -\nrm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack\ntar -xzf /tmp/node.tar.gz -C /usr/local --strip-components=1 --no-same-owner \"node-v24.24.0-$platform/bin\" \"node-v24.24.0-$platform/include\" \"node-v24.24.0-$platform/lib\" \"node-v24.24.0-$platform/share\"\nrm -f /tmp/node.tar.gz\nnode --version"
+      "script": "case \"$(uname -m)\" in\n  x86_64) platform=linux-x64 sha256=dde10a3a9dc4b3a942ecd0aef322dd9ed3ad869eebe7988cfba8101efd6ea937 ;;\n  aarch64) platform=linux-arm64 sha256=b6f6681e3560e4d61ffbcd6686e25640624276f4b6b28015647bbeee0fb9a5a8 ;;\n  *) echo \"unsupported architecture: $(uname -m)\" >&2; exit 1 ;;\nesac\ncurl -fsSL \"https://nodejs.org/dist/v24.24.0/node-v24.24.0-$platform.tar.gz\" -o /tmp/node.tar.gz\necho \"$sha256  /tmp/node.tar.gz\" | sha256sum -c -\nrm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack\ntar -xzf /tmp/node.tar.gz -C /usr/local --strip-components=1 --no-same-owner \"node-v24.24.0-$platform/LICENSE\" \"node-v24.24.0-$platform/bin\" \"node-v24.24.0-$platform/include\" \"node-v24.24.0-$platform/lib\" \"node-v24.24.0-$platform/share\"\nrm -f /tmp/node.tar.gz\nnode --version"
     },
     {
       "label": "npm",
@@ -35,15 +35,15 @@
   "names": [
     {
       "held": null,
-      "expected": "guildbotics-4e7a3bc65cdd4c7e"
+      "expected": "guildbotics-93a57cf13d634e1f"
     },
     {
       "held": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-      "expected": "guildbotics-1151a76cfe395c23"
+      "expected": "guildbotics-cdf41bb63ffdb7e8"
     },
     {
       "held": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-      "expected": "guildbotics-a5ecd453b062e034"
+      "expected": "guildbotics-ae939dc3e7203973"
     }
   ]
 }

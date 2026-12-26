@@ -69,7 +69,7 @@ func LoadRecipe(templates string) (Recipe, error) {
 	}
 	node += "  *) echo \"unsupported architecture: $(uname -m)\" >&2; exit 1 ;;\nesac\n"
 	archive := "node-v" + pins.NodeVersion + "-$platform"
-	node += fmt.Sprintf("curl -fsSL \"https://nodejs.org/dist/v%[1]s/%[2]s.tar.gz\" -o /tmp/node.tar.gz\necho \"$sha256  /tmp/node.tar.gz\" | sha256sum -c -\nrm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack\ntar -xzf /tmp/node.tar.gz -C /usr/local --strip-components=1 --no-same-owner \"%[2]s/bin\" \"%[2]s/include\" \"%[2]s/lib\" \"%[2]s/share\"\nrm -f /tmp/node.tar.gz\nnode --version",
+	node += fmt.Sprintf("curl -fsSL \"https://nodejs.org/dist/v%[1]s/%[2]s.tar.gz\" -o /tmp/node.tar.gz\necho \"$sha256  /tmp/node.tar.gz\" | sha256sum -c -\nrm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack\ntar -xzf /tmp/node.tar.gz -C /usr/local --strip-components=1 --no-same-owner \"%[2]s/LICENSE\" \"%[2]s/bin\" \"%[2]s/include\" \"%[2]s/lib\" \"%[2]s/share\"\nrm -f /tmp/node.tar.gz\nnode --version",
 		pins.NodeVersion, archive)
 	step("node", node)
 	var packages []string
