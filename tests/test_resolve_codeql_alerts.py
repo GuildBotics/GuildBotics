@@ -813,6 +813,43 @@ def test_a_failed_notice_is_given_once_by_the_next_run(
     assert "It is reachable." in comments[-1]["body"]
 
 
+def test_an_analysis_that_may_be_cut_is_not_judged(world: World) -> None:
+    world.alert(7)
+    world.analyze(7)
+    for report in world.reports.values():
+        report["runs"][0]["properties"]["maxPaths"] = "1"
+    world.run()
+    [ticket] = world.opened("yuki")
+    world.judge(ticket["url"], "yuki", {"alert": 7, "verdict": "false_positive"})
+    world.run()
+    assert world.opened("aiko") == []
+    assert "上限の 1 件" in world.comments[ticket["url"]][-1]["body"]
+
+
+def test_a_request_without_an_answer_goes_to_the_next_member(world: World) -> None:
+    world.settings["reviewers"] = ["yuki", "aiko", "mira"]
+    claim(world)
+    first = world.request("aiko", "独立")
+    world.run()
+    assert first["state"] == "open"
+    world.time += timedelta(hours=25)
+    world.run()
+    assert first["state"] == "closed"
+    assert world.request("mira", "独立")
+
+
+def test_judgements_outlive_a_commit_they_are_not_about(world: World) -> None:
+    claim(world)
+    ticket = world.request("aiko", "独立")
+    world.judge(ticket["url"], "aiko", opinion(world, ticket))
+    world.run()
+    world.commit({"other.go": "package app\n"})
+    world.analyze(7)
+    world.run()
+    assert world.request("yuki", "根拠")
+    assert world.opened("aiko") == []
+
+
 def test_only_the_asked_member_can_answer(world: World) -> None:
     claim(world)
     ticket = world.request("aiko", "独立")
