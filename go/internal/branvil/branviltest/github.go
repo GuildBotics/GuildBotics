@@ -178,7 +178,7 @@ func (g *GitHub) Checks(endpoint string, value any) {
 }
 
 // AlertChanges are the changes of alerts received, and Dispatches the
-// workflows asked for, in order.
+// workflows and retries asked for, in order.
 func (g *GitHub) AlertChanges() []string {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -226,6 +226,10 @@ func (g *GitHub) changeCodeScanning(endpoint, login string, r *http.Request) (in
 		}
 		g.dispatches = append(g.dispatches, fmt.Sprintf("%s %s %s", name, input.Ref, input.Inputs["max_paths"]))
 		return 204, nil
+	}
+	if name, ok := strings.CutPrefix(endpoint, "actions/"); ok {
+		g.dispatches = append(g.dispatches, name)
+		return 201, map[string]any{}
 	}
 	id, ok := strings.CutPrefix(endpoint, "code-scanning/alerts/")
 	var input map[string]string
@@ -535,8 +539,16 @@ func (g *GitHub) codeScanning(endpoint string, r *http.Request) (string, any, bo
 		return "commit", map[string]any{"parents": []any{map[string]any{"sha": "base"}, map[string]any{"sha": head}}}, true
 	case endpoint == "code-scanning/alerts" && r.URL.Query().Get("pr") != "":
 		return list("pull_alerts")
+	case endpoint == "code-scanning/alerts" && r.URL.Query().Get("state") != "open":
+		return list("base_alerts_" + r.URL.Query().Get("state"))
 	case endpoint == "code-scanning/alerts":
 		return list("base_alerts")
+	case strings.HasPrefix(endpoint, "actions/workflows/"):
+		_, items, _ := list("daily_runs")
+		return "daily_runs", map[string]any{"workflow_runs": items}, true
+	case strings.HasPrefix(endpoint, "actions/runs/"):
+		_, items, _ := list("daily_jobs")
+		return "daily_jobs", map[string]any{"jobs": items}, true
 	case endpoint == "code-scanning/analyses" && g.checks["analyses/"+r.URL.Query().Get("ref")] != nil:
 		return list("analyses/" + r.URL.Query().Get("ref"))
 	case endpoint == "code-scanning/analyses":

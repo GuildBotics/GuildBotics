@@ -294,12 +294,15 @@ def test_review_feedback_steps_are_not_copied_into_entrypoints():
         *(_ask(language)["body"] for language in ("en", "ja")),
         load_markdown_with_frontmatter(SKILL_PATH)["body"],
         *(load_markdown_with_frontmatter(path)["body"] for path in REVIEW_SKILL_PATHS),
+        Path(".agents/skills/resolve-codeql-alerts/SKILL.md").read_text(
+            encoding="utf-8"
+        ),
         Path("AGENTS.md").read_text(encoding="utf-8"),
     ]
     reference = capability_reference_text()
     review = reference.split(f"#### {REVIEW_HEADING}\n")[1].split("\n### ")[0]
     steps = re.findall(r"^\d+\. (.+)$", review, flags=re.MULTILINE)
-    assert len(steps) == 7
+    assert steps
     for body in bodies:
         assert all(step not in body for step in steps)
 

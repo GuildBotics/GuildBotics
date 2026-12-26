@@ -352,12 +352,12 @@ func (a *App) judgeCodeScanning(ctx context.Context, who upstreamUser, repo *Rep
 		scan.State = scanNotBlocking
 		return nil
 	}
-	alerts, err := g.scanAlerts(ctx, who, x.Repository, fmt.Sprintf("pr=%d", *x.Number))
+	alerts, err := g.scanAlerts(ctx, who, x.Repository, scanOpen, fmt.Sprintf("pr=%d", *x.Number))
 	if err != nil {
 		return err
 	}
 	// A finding the base already has is not the pull request's.
-	existing, err := g.scanAlerts(ctx, who, x.Repository, "ref="+githubEscape("refs/heads/"+repo.DefaultBranch, false))
+	existing, err := g.scanAlerts(ctx, who, x.Repository, scanOpen, "ref="+githubEscape("refs/heads/"+repo.DefaultBranch, false))
 	if err != nil {
 		return err
 	}
@@ -461,9 +461,9 @@ func (g *githubHost) analyzes(ctx context.Context, who upstreamUser, root, commi
 	return err == nil && len(merge.Parents) == 2 && merge.Parents[1].SHA == head, err
 }
 
-func (g *githubHost) scanAlerts(ctx context.Context, who upstreamUser, repository, scope string) ([]githubScanAlert, error) {
+func (g *githubHost) scanAlerts(ctx context.Context, who upstreamUser, repository, state, scope string) ([]githubScanAlert, error) {
 	return githubPages[githubScanAlert](ctx, g, who,
-		"/repos/"+repository+"/code-scanning/alerts?tool_name="+codeQL+"&state=open&sort=created&direction=asc&"+scope+"&", "")
+		"/repos/"+repository+"/code-scanning/alerts?tool_name="+codeQL+"&state="+state+"&sort=created&direction=asc&"+scope+"&", "")
 }
 
 func (alert *githubScanAlert) view(by []string, token string) codeScanningAlert {

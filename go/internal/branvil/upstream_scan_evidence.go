@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"fmt"
-	"net/http"
 	"slices"
 	"strconv"
 	"strings"
@@ -288,19 +287,13 @@ func (s *scanRun) raiseLimit(ctx context.Context, rec *scanRecord, branch string
 	if limit >= maxScanFlows {
 		return &scanProblem{fmt.Sprintf("The alert has %d data flows or more, so some may be missing.", limit)}
 	}
-	who, err := s.upstreamUser(ctx, s.setting.Account)
-	if err != nil {
-		return unready(err)
+	if s.setting.Daily {
+		// The daily analysis has the highest limit; someone started this one.
+		return &scanDelay{fmt.Sprintf("The alert reached the analysis' %d data flows; the next daily analysis reports more.", limit)}
 	}
 	next := scanDispatch{MaxPaths: min(limit*scanFlowStep, maxScanFlows)}
-	resp, err := s.upstream.github.request(ctx, http.MethodPost, who, s.root()+"/actions/workflows/"+githubEscape(s.setting.Workflow, false)+"/dispatches", "",
-		map[string]any{"ref": branch, "inputs": map[string]string{"max_paths": fmt.Sprint(next.MaxPaths)}})
-	if err != nil {
+	if err := s.dispatch(ctx, nil, branch, next.MaxPaths); err != nil {
 		return unready(err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode/100 != 2 {
-		return unready(githubFailure(resp, who.token))
 	}
 	rec.Dispatch, rec.Since = &next, now()
 	return &scanDelay{fmt.Sprintf("The alert reached %d data flows; an analysis with %d is running.", limit, next.MaxPaths)}

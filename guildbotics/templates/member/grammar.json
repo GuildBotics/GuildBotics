@@ -2072,7 +2072,10 @@
         "choices": [
           "ci_attempts",
           "ci_job_log",
-          "dependency_alerts"
+          "dependency_alerts",
+          "code_scanning_status",
+          "code_scanning_alerts",
+          "code_scanning_alert"
         ],
         "help": "Resource to read; see member help for its conditions."
       },
@@ -2100,7 +2103,80 @@
         ]
       }
     ],
-    "help": "Read ci_job_log by attempt URL with log_tail_bytes (1-65536), or page through ci_attempts by repository path with since (inclusive), until (exclusive) on RFC 3339 queue times, job, branch, sha (40 hex digits), conclusion and page_size (1-100, default 30). dependency_alerts accepts state (open by default, resolved, dismissed) and page_size (1-100, default 30). With an id condition, it returns that one alert and accepts no other condition or continuation. For formatted or JSON alerts, run repository/security_alerts in a ready command environment. Results contain the items and continuation; reuse identical conditions for the next page. HTTP methods, headers, and GraphQL are not accepted."
+    "help": "Read ci_job_log by attempt URL with log_tail_bytes (1-65536), or page through ci_attempts by repository path with since (inclusive), until (exclusive) on RFC 3339 queue times, job, branch, sha (40 hex digits), conclusion and page_size (1-100, default 30). dependency_alerts accepts state (open by default, resolved, dismissed) and page_size (1-100, default 30). With an id condition, it returns that one alert and accepts no other condition or continuation. For formatted or JSON alerts, run repository/security_alerts in a ready command environment. Results contain the items and continuation; reuse identical conditions for the next page. code_scanning_status shows the newest CodeQL analysis of the default branch: its commit, what became of every configuration, and the open alerts by severity. code_scanning_alerts pages through the alerts of the default branch, the most severe first, with state (open by default, dismissed, fixed) and page_size; pulls are the pull requests whose body links the alert. code_scanning_alert takes the condition id and shows what a judgement of that alert has to answer. HTTP methods, headers, and GraphQL are not accepted."
+  },
+  "repo-info analyze": {
+    "read_only": false,
+    "content_required": false,
+    "options": [
+      {
+        "spelling": "--person",
+        "required": true
+      },
+      {
+        "spelling": "--subject",
+        "required": true,
+        "help": "Repository path."
+      },
+      {
+        "spelling": "--commit",
+        "default": "",
+        "help": "Start a new analysis unless the newest one includes this commit of the default branch (40 hex digits)."
+      },
+      {
+        "spelling": "--format",
+        "default": "json",
+        "choices": [
+          "json",
+          "markdown"
+        ]
+      }
+    ],
+    "help": "Complete the CodeQL analysis of the default branch. `action` tells what happened: `started` (it was due or lacked --commit), `retried` (only the configurations without results), `running` (nothing was asked for again), `exhausted` (no retries left) or `none` (complete). The result describes the analysis before that action."
+  },
+  "repo-info alert judge": {
+    "options": [
+      {
+        "spelling": "--person",
+        "required": true
+      },
+      {
+        "spelling": "--subject",
+        "required": true,
+        "help": "Repository path."
+      },
+      {
+        "spelling": "--alert",
+        "required": true,
+        "integer": true,
+        "min": 1,
+        "help": "CodeQL alert number."
+      },
+      {
+        "spelling": "--head",
+        "required": true,
+        "help": "The analyzed commit (head_sha) the member read; refused when a newer analysis has replaced it."
+      },
+      {
+        "spelling": "--content-file",
+        "path": "content"
+      },
+      {
+        "spelling": "--content-stdin",
+        "flag": true
+      },
+      {
+        "spelling": "--format",
+        "default": "json",
+        "choices": [
+          "json",
+          "markdown"
+        ]
+      }
+    ],
+    "read_only": false,
+    "content_required": true,
+    "help": "Submit your judgement of one CodeQL alert of the default branch as a JSON object, where the repository is analyzed daily. `repo-info read --resource code_scanning_alert` shows what it has to answer; a refusal names what is missing and records nothing. GuildBotics then asks another member, and dismisses the alert itself when both judgements, the entries and the tests support it."
   },
   "checks retry": {
     "help": "Retry a CI job by its page URL.",

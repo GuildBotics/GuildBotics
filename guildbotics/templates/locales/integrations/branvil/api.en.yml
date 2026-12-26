@@ -74,6 +74,22 @@ en:
     The grounds of the earlier dismissal hold again on the default branch, so GuildBotics dismissed the alert again. Nothing is left to do here unless you know better.
 
     %{alert}
+  code_scanning_judge_ticket_title: "Judge CodeQL findings of the default branch"
+  code_scanning_judge_ticket_body: |-
+    GuildBotics calls members and the owner here about CodeQL findings of the default branch of `%{repo}` that may be false positives. One ticket serves all of them. GuildBotics closes it when none is left.
+
+    Each comment names one finding and whom it calls. Follow "Judging CodeQL findings of the default branch" in the member capabilities, and leave your grounds out of the comments: another member has to find their own first.
+  code_scanning_review: |-
+    @%{reviewer} Another member judged this CodeQL finding of the default branch. Please judge it independently.
+
+    %{alert}
+
+    Commit: `%{head}`
+
+    Read it with `guildbotics member repo-info read --resource code_scanning_alert --subject %{repo} --params '{"id":"%{number}"}'` and follow "Judging CodeQL findings of the default branch" in the member capabilities.
+  code_scanning_settled: "No CodeQL finding waits here any more. Closing."
+  code_scanning_absent: "The newest complete analysis of the default branch has no open CodeQL alert #%{alert} to judge."
+  code_scanning_moved: "A newer analysis has replaced the commit the member read. Read the alert again, then submit on its head_sha."
   code_scanning_off: "GuildBotics does not judge CodeQL alerts in this repository. Ask the owner about the alert."
   code_scanning_untracked: "GuildBotics is not judging CodeQL alert #%{alert} on this pull request."
   code_scanning_turn: "It is not your turn to judge this alert: it waits for %{awaits}."

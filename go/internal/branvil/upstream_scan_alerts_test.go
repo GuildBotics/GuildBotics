@@ -89,30 +89,8 @@ func scanReport(without, more string) string {
 
 func newScanWorld(t *testing.T) *scanWorld {
 	t.Helper()
-	gh := branviltest.NewGitHub(t)
-	w := branviltest.NewWorld(t, func(data string) {
-		gh.Configure(data)
-		file := branvil.Layout(data).ConfigFile()
-		text, err := os.ReadFile(file)
-		if err != nil {
-			t.Fatal(err)
-		}
-		text = append(text, "[ci]\nqueue_max=2\n[[upstream.code_scanning]]\nrepository='octo/demo'\naccount='mira'\nworkflow='codeql.yml'\ncategories=['go','python']\n"...)
-		if err = os.WriteFile(file, text, 0o600); err != nil {
-			t.Fatal(err)
-		}
-	})
-	w.Land("base", []branviltest.File{{Path: ".github/workflows/codeql.yml", Content: "run: --max-paths\n"},
-		{Path: "go.mod", Content: "module example.com/demo\n"},
-		{Path: ".guildbotics-ci.toml", Content: strings.ReplaceAll(branviltest.RequiredPipeline("test", "lint"), "\ncommands =",
-			"\nartifacts = [{name = \"tests\", paths = [\"junit.xml\"], junit = \"junit.xml\"}]\ncommands =")}}, nil)
-	gh.Seed(w)
-	gh.Account(fixtureReader, "alice-gh")
-	gh.Account(fixtureWriter, "mira-bot")
-	configureUpstream(w)
-	setAuthorGitHubAccount(w)
-	s := &scanWorld{World: w, t: t, gh: gh, runner: branviltest.NewRunner(w, "runner"), path: landPath(w, 2),
-		limit: 20, version: "2.27.7", report: scanReport("", "")}
+	s := newScanHost(t, "")
+	w, gh := s.World, s.gh
 	w.Git("checkout", "-q", "-b", "feature")
 	w.PushChange("feature", "open.go", scanOpenFile)
 	w.PushChange("feature", "open_test.go", scanTestFile)
@@ -121,16 +99,47 @@ func newScanWorld(t *testing.T) *scanWorld {
 	gh.Checks("mergeable_state", "blocked")
 	s.publish(s.path, "feature")
 	s.url = w.OK(s.path, w.Mira).S("url")
-	s.author = w.Service.Agent(branviltest.WS, "mira", "Mira", nil)
-	s.rowan = w.Service.Agent(branviltest.WS, "rowan", "Rowan", nil)
-	t.Cleanup(s.author.Close)
-	t.Cleanup(s.rowan.Close)
 	alert := codeQLAlert(7, "error", "high", "open.go")
 	alert["state"], alert["updated_at"] = "open", "2025-01-01T00:00:00Z"
 	gh.Checks("alert/7", alert)
 	gh.Checks("pull_alerts", []any{alert})
 	gh.Checks("branch_rules", codeQLRule("errors", "high_or_higher"))
 	gh.Checks("check_runs", codeQLCheck("completed", "failure"))
+	return s
+}
+
+// newScanHost is a repository that GuildBotics follows on GitHub and whose
+// alerts it may dismiss, with more settings and files of main.
+func newScanHost(t *testing.T, more string, files ...branviltest.File) *scanWorld {
+	t.Helper()
+	gh := branviltest.NewGitHub(t)
+	w := branviltest.NewWorld(t, func(data string) {
+		gh.Configure(data)
+		file := branvil.Layout(data).ConfigFile()
+		text, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		text = append(text, "[ci]\nqueue_max=2\n[[upstream.code_scanning]]\nrepository='octo/demo'\naccount='mira'\nworkflow='codeql.yml'\ncategories=['/language:go','/language:python']\n"+more...)
+		if err = os.WriteFile(file, text, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	})
+	w.Land("base", append(files, []branviltest.File{{Path: ".github/workflows/codeql.yml", Content: "run: --max-paths\n"},
+		{Path: "go.mod", Content: "module example.com/demo\n"},
+		{Path: ".guildbotics-ci.toml", Content: strings.ReplaceAll(branviltest.RequiredPipeline("test", "lint"), "\ncommands =",
+			"\nartifacts = [{name = \"tests\", paths = [\"junit.xml\"], junit = \"junit.xml\"}]\ncommands =")}}...), nil)
+	gh.Seed(w)
+	gh.Account(fixtureReader, "alice-gh")
+	gh.Account(fixtureWriter, "mira-bot")
+	configureUpstream(w)
+	setAuthorGitHubAccount(w)
+	s := &scanWorld{World: w, t: t, gh: gh, runner: branviltest.NewRunner(w, "runner"), path: landPath(w, 2),
+		limit: 20, version: "2.27.7", report: scanReport("", "")}
+	s.author = w.Service.Agent(branviltest.WS, "mira", "Mira", nil)
+	s.rowan = w.Service.Agent(branviltest.WS, "rowan", "Rowan", nil)
+	t.Cleanup(s.author.Close)
+	t.Cleanup(s.rowan.Close)
 	return s
 }
 
@@ -195,10 +204,10 @@ func (s *scanWorld) analyze(ref, commit, code string, sources ...string) {
 			"locations": []any{at("os.ReadFile")}, "codeFlows": flows})
 	}
 	var analyses []any
-	for i, category := range []string{"go", "python"} {
+	for i, category := range []string{"/language:go", "/language:python"} {
 		s.analyses++
 		analyses = append(analyses, map[string]any{"id": s.analyses, "category": category, "commit_sha": commit,
-			"analysis_key": "codeql.yml:analyze", "environment": "{}", "tool": map[string]string{"version": s.version}})
+			"created_at": base.FormatUTC(time.Now(), time.RFC3339Nano), "results_count": len(results), "analysis_key": "codeql.yml:analyze", "environment": "{}", "tool": map[string]string{"version": s.version}})
 		if i > 0 {
 			results = []any{}
 		}
@@ -247,12 +256,17 @@ func (s *scanWorld) awaits(want string) branvil.ScanAlertView {
 // opinion answers everything the evidence asks, as a false positive.
 func (s *scanWorld) opinion() branvil.ScanOpinion {
 	s.t.Helper()
+	return s.answer(s.view(s.author).Evidence.Entries)
+}
+
+func (s *scanWorld) answer(entries []branvil.ScanEntry) branvil.ScanOpinion {
+	s.t.Helper()
 	o := branvil.ScanOpinion{Verdict: "false_positive", Reason: "allowed() admits one name.", Entries: map[string]branvil.ScanEntryOpinion{},
 		Checks: map[string]branvil.ScanCheckOpinion{}, Counterexamples: map[string]branvil.ScanCounterexample{}}
 	if err := json.Unmarshal([]byte(`[{"path":"open.go","symbol":"allowed"}]`), &o.Protections); err != nil {
 		s.t.Fatal(err)
 	}
-	for _, entry := range s.view(s.author).Evidence.Entries {
+	for _, entry := range entries {
 		o.Entries[entry.ID] = branvil.ScanEntryOpinion{Disposition: "guarded", Reason: "open() checks it."}
 	}
 	tests := map[string]string{"scope": "TestScope", "links": "TestLinks", "identity": "TestIdentity", "os": "TestSystem", "failure": "TestFailure"}
@@ -871,7 +885,7 @@ func TestCodeQLJudgementNeedsTheWholeCurrentAnalysis(t *testing.T) {
 	t.Parallel()
 	s := newScanWorld(t)
 	s.analyze(scanMerge, "merge-1", scanOpenFile, "func first")
-	missing := []any{map[string]any{"id": 1, "category": "go", "commit_sha": "merge-1"}}
+	missing := []any{map[string]any{"id": 1, "category": "/language:go", "commit_sha": "merge-1"}}
 	s.gh.Checks("analyses/"+scanMerge, missing)
 	s.awaits("analysis")
 	s.analyze(scanMerge, "merge-1", scanOpenFile, "func first")
