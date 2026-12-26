@@ -1,5 +1,6 @@
 """Keep the CodeQL workflow's switch between per-change and daily analysis."""
 
+import json
 import re
 from pathlib import Path
 
@@ -95,3 +96,30 @@ def test_only_the_analyses_of_the_default_branch_wait_for_each_other() -> None:
     # A push analyzes nothing then, and must not displace a waiting analysis.
     assert name("push", daily="true", run="3") == "3"
     assert name("workflow_dispatch", daily="", run="4") == "4"
+
+
+def test_generated_limit_matches_the_cli_for_each_configuration() -> None:
+    steps = {step["id"]: step for step in JOB["steps"] if "id" in step}
+    analyze = steps["analyze"]
+    options = analyze["env"]["CODEQL_ACTION_EXTRA_OPTIONS"]
+    for limit in ("37", JOB["env"]["MAX_PATHS"]):
+        cli = json.loads(options.replace("${{ env.MAX_PATHS }}", limit))["database"][
+            "interpret-results"
+        ]
+        assert cli[cli.index("--max-paths") + 1] == limit
+        assert f"--sarif-run-property=maxPaths={limit}" in cli
+    assert steps["paths"]["env"]["CATEGORY"] == analyze["with"]["category"]
+    assert steps["paths"]["env"]["SARIF_ID"] == "${{ steps.analyze.outputs.sarif-id }}"
+    assert (
+        analyze["with"]["output"].replace("${{ runner.temp }}", "$RUNNER_TEMP")
+        in steps["paths"]["run"]
+    )
+
+
+def test_path_writer_uses_project_python() -> None:
+    [setup] = [
+        step
+        for step in JOB["steps"]
+        if step.get("uses", "").startswith("actions/setup-python@")
+    ]
+    assert setup["with"] == {"python-version-file": ".python-version"}

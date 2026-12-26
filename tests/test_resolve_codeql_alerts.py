@@ -4,6 +4,8 @@ the host: what it asks of GitHub, and what it says to members."""
 import importlib.util
 import json
 import re
+import subprocess
+import sys
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -1625,3 +1627,149 @@ def test_partial_path_replacement_does_not_hide_recovered_limits(world: World) -
     changed, recovered = world.comments[ticket["url"]]
     assert "maxPaths" in world.material(changed)["7"]["evidence"]["unready"]
     assert "maxPaths" not in world.material(recovered)["7"]["evidence"]["unready"]
+
+
+def record_paths(world: World, tmp_path: Path) -> None:
+    """Run the workflow writer before GitHub adds alert numbers."""
+    run = world.runs[-1]
+    run.update(
+        path=".github/workflows/codeql.yml",
+        head_branch="main",
+        repository={"full_name": "acme/app"},
+        head_repository={"full_name": "acme/app"},
+    )
+    job = next(j for j in world.jobs[run["id"]] if j["name"] == "Analyze (go)")
+    analysis = world.analyses[0]
+    analysis["sarif_id"] = "upload-1"
+    generated = json.loads(json.dumps(world.reports[analysis["id"]]))
+    for result in generated["runs"][0]["results"]:
+        del result["properties"]
+    (tmp_path / "go.sarif").write_text(json.dumps(generated))
+    output = tmp_path / "output"
+    subprocess.run(
+        [sys.executable, str(SKILL / "resolve-codeql-alerts.py"), str(tmp_path)],
+        env={
+            "GITHUB_OUTPUT": str(output),
+            "GITHUB_REPOSITORY": "acme/app",
+            "GITHUB_REF": "refs/heads/main",
+            "GITHUB_WORKFLOW_REF": "acme/app/.github/workflows/codeql.yml@refs/heads/main",
+            "MAX_PATHS": str(
+                generated["runs"][0].get("properties", {}).get("maxPaths", 1000)
+            ),
+            "GITHUB_SHA": run["head_sha"],
+            "GITHUB_RUN_ID": str(run["id"]),
+            "GITHUB_RUN_ATTEMPT": str(job["run_attempt"]),
+            "CATEGORY": analysis["category"],
+            "SARIF_ID": analysis["sarif_id"],
+        },
+        check=True,
+    )
+    value = output.read_text().strip().removeprefix("proof=")
+    assert "store.go" not in value and "injection" not in value
+    job["steps"] = [{"name": "CodeQL paths " + value, "conclusion": "success"}]
+
+
+def test_recover_generated_limit_once(world: World, tmp_path: Path) -> None:
+    world.alert(7)
+    number = world.analyze(7, python="failure")
+    record_paths(world, tmp_path)
+    world.runs[0]["path"] += "@refs/heads/main"
+    world.attempt(number, {"python"})
+    del world.reports[1]["runs"][0]["properties"]
+    job = world.jobs[number][0]
+    steps = job.pop("steps")
+    world.run()
+    [ticket] = world.opened("yuki")
+    assert "unready" in world.material(ticket)["7"]["evidence"]
+    job["steps"] = steps
+    world.run()
+    world.run()
+    [comment] = world.comments[ticket["url"]]
+    evidence = world.material(comment)["7"]["evidence"]
+    assert "unready" not in evidence
+    source = next(a for a in evidence["analyses"] if a["id"] == 1)
+    assert source["attempt"] == 1 and source["path_limits"] == [1000]
+    assert list(world.tickets.values()) == [ticket]
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "unknown",
+        "reached",
+        "changed",
+        "conflict",
+        "attempt",
+        "upload",
+        "workflow",
+        "other_ref",
+        "repository",
+        "duplicate",
+        "corrupt",
+        "expired",
+        "pull",
+    ],
+)
+def test_path_proof_fails_closed(world: World, tmp_path: Path, case: str) -> None:
+    world.alert(7)
+    number = world.analyze(7)
+    run = world.reports[1]["runs"][0]
+    if case == "unknown":
+        run.pop("properties")
+    elif case == "reached":
+        run["properties"]["maxPaths"] = 1
+    record_paths(world, tmp_path)
+    run.pop("properties", None)
+    workflow = world.runs[0]
+    job = world.jobs[number][0]
+    if case == "changed":
+        run["results"][0]["codeFlows"][0]["threadFlows"][0]["locations"].insert(
+            1, _step(10)
+        )
+    elif case == "conflict":
+        run["properties"] = {"maxPaths": 2000}
+    elif case == "attempt":
+        world.attempt(number, {"go"}, 7)
+        world.jobs[number][-1]["steps"] = job["steps"]
+        world.analyses[-1]["sarif_id"] = "upload-1"
+        world.reports[3] = world.reports[1]
+    elif case == "upload":
+        world.analyses[0]["sarif_id"] = "other"
+    elif case == "other_ref":
+        workflow["path"] += "@refs/heads/topic"
+    elif case == "workflow":
+        workflow["path"] = ".github/workflows/other.yml"
+    elif case == "repository":
+        workflow["head_repository"]["full_name"] = "fork/app"
+    elif case == "duplicate":
+        job["steps"] *= 2
+    elif case == "corrupt":
+        job["steps"][0]["name"] += "0"
+    elif case == "expired":
+        world.time += timedelta(days=15)
+    elif case == "pull":
+        workflow["event"] = "pull_request"
+    world.run()
+    [ticket] = world.opened("yuki")
+    evidence = world.material(ticket)["7"]["evidence"]
+    assert "unready" in evidence
+    if case not in {"expired", "pull"}:
+        assert evidence["flows"]
+    world.judge(ticket["url"], "yuki", {"alert": 7, "verdict": "false_positive"})
+    world.run()
+    assert not world.opened("aiko")
+    assert world.alerts[7]["state"] == "open"
+
+
+@pytest.mark.parametrize("tamper", [False, True])
+def test_recheck_upload_before_dismissal(
+    world: World, tmp_path: Path, tamper: bool
+) -> None:
+    claim(world)
+    agree(world)
+    record_paths(world, tmp_path)
+    del world.reports[1]["runs"][0]["properties"]
+    if tamper:
+        world.analyses[0]["sarif_id"] = "another-upload"
+    world.run()
+    assert world.alerts[7]["state"] == ("open" if tamper else "dismissed")
