@@ -45,8 +45,8 @@ func addAgent(t *testing.T, f *servertest.Fixture, person, name string, active b
 }
 
 // receiptID is an ID of a receipt the fixture's server issued now.
-func receiptID() string {
-	return fmt.Sprintf("instance.%d.%s", commands.ReceiptTime(), uuid.NewString())
+func receiptID(f *servertest.Fixture) string {
+	return fmt.Sprintf("instance.%d.%s", f.API.Receipts().Time(), uuid.NewString())
 }
 
 // pipeOf is the input the entry's command reads as piped.
@@ -148,7 +148,7 @@ func TestAReceiptRunsOnceAndKeepsItsResult(t *testing.T) {
 		!reflect.DeepEqual(declaration, map[string]any{"read_only": false, "person": member}) {
 		t.Errorf("preflight %d %s", preflight.Status, preflight.Body)
 	}
-	id := receiptID()
+	id := receiptID(f)
 	data := map[string]any{"command": "functions/probe", "person": member, "request_id": id, "expected_workspace": workspaceID}
 	if missing := f.Call(t, "GET", api.Prefix+"/commands/runs/"+id, nil); missing.Status != http.StatusNotFound || runs.Load() != 0 {
 		t.Fatalf("refused requests kept or ran: %d %s, %d runs", missing.Status, missing.Body, runs.Load())
@@ -178,7 +178,8 @@ func TestAReceiptRunsOnceAndKeepsItsResult(t *testing.T) {
 	if again := f.Call(t, "POST", runPath, data).JSON(t); !reflect.DeepEqual(again, result) || runs.Load() != 1 {
 		t.Errorf("again %v, %d runs", again, runs.Load())
 	}
-	for _, other := range []string{"unknown", "restarted." + strings.TrimPrefix(receiptID(), "instance."), "instance.1." + uuid.NewString()} {
+	for _, other := range []string{"unknown", "restarted." + strings.TrimPrefix(receiptID(f), "instance."), "instance.1." + uuid.NewString(),
+		fmt.Sprintf("instance.%d.%s", f.API.Receipts().Time()+uint64(time.Hour), uuid.NewString())} {
 		if response := f.Call(t, "POST", runPath, map[string]any{"command": "functions/probe", "request_id": other}); response.Status != http.StatusNotFound {
 			t.Errorf("%s: %d %s", other, response.Status, response.Body)
 		}
@@ -187,7 +188,7 @@ func TestAReceiptRunsOnceAndKeepsItsResult(t *testing.T) {
 		t.Errorf("an unknown result: %d", response.Status)
 	}
 	// A refusal once the ID is kept is the run's result.
-	wrong := receiptID()
+	wrong := receiptID(f)
 	if response := f.Call(t, "POST", runPath, map[string]any{"command": "functions/probe", "request_id": wrong, "expected_workspace": "different"}); response.Status != http.StatusOK {
 		t.Fatalf("wrong workspace: %d %s", response.Status, response.Body)
 	}
@@ -198,13 +199,54 @@ func TestAReceiptRunsOnceAndKeepsItsResult(t *testing.T) {
 	// A store holding only runs under way takes no other ID.
 	receipts := f.API.Receipts()
 	for range commands.ReceiptCapacity {
-		if ok, refusal := receipts.Admit(receiptID(), "instance"); !ok && refusal != nil && refusal.Code == "command_results_full" {
+		if ok, refusal := receipts.Admit(receiptID(f), "instance"); !ok && refusal != nil && refusal.Code == "command_results_full" {
 			break
 		}
 	}
-	if full := f.Call(t, "POST", runPath, map[string]any{"command": "functions/probe", "request_id": receiptID()}); full.Status != http.StatusTooManyRequests ||
+	if full := f.Call(t, "POST", runPath, map[string]any{"command": "functions/probe", "request_id": receiptID(f)}); full.Status != http.StatusTooManyRequests ||
 		full.JSON(t)["code"] != "command_results_full" || runs.Load() != 1 {
 		t.Errorf("full: %d %s", full.Status, full.Body)
+	}
+}
+
+// A client issues an ID from the time health names, and the server takes it
+// at once even when the system's clock went back since the server started.
+func TestAReceiptIssuedFromHealthIsTakenAfterTheSystemClockWentBack(t *testing.T) {
+	t.Parallel()
+	var ahead atomic.Int64
+	ahead.Store(int64(519364 * time.Microsecond))
+	var runs atomic.Int32
+	pkg := must(filepath.Abs("../../../../guildbotics"))
+	f, workspaceID := runFixtureIn(t, servertest.New(t, servertest.Options{
+		Package: pkg,
+		Now:     func() time.Time { return time.Now().Add(time.Duration(ahead.Load())) },
+		Guest: envtest.Guest(func(context.Context, environment.Entry) (wire.CommandReplyJson, error) {
+			runs.Add(1)
+			return wire.CommandReplyJson{TextOutput: "finished"}, nil
+		}),
+	}), pkg)
+	replaceFixtureFile(t, configPath(f, "commands/functions/probe.py"), "async def main(context):\n    return 'done'\n")
+	for n := range int32(2) {
+		var health struct {
+			Instance string `json:"service_instance_id"`
+			Time     uint64 `json:"command_time"`
+		}
+		if response := f.Call(t, "GET", api.Prefix+"/health", nil); json.Unmarshal(response.Body, &health) != nil {
+			t.Fatalf("health %d %s", response.Status, response.Body)
+		}
+		ahead.Store(0)
+		id := fmt.Sprintf("%s.%d.%s", health.Instance, health.Time, uuid.New())
+		data := map[string]any{"command": "functions/probe", "person": member, "request_id": id, "expected_workspace": workspaceID}
+		if response := f.Call(t, "POST", runPath, data); response.Status != http.StatusOK {
+			t.Fatalf("run %d: %d %s", n, response.Status, response.Body)
+		}
+		result := awaitReceipt(t, f, id)
+		if result["status"] != float64(http.StatusOK) || result["result"].(map[string]any)["output"] != "finished" {
+			t.Errorf("run %d: %v", n, result)
+		}
+		if again := f.Call(t, "POST", runPath, data).JSON(t); !reflect.DeepEqual(again, result) || runs.Load() != n+1 {
+			t.Errorf("run %d again: %v, %d runs", n, again, runs.Load())
+		}
 	}
 }
 
@@ -235,7 +277,7 @@ func TestCancellingAWritingRunReleasesItsSlotAndLeavesOtherWorkRunning(t *testin
 	replaceFixtureFile(t, configPath(f, "commands/write.md"), "---\nbrain: none\n---\n")
 	replaceFixtureFile(t, configPath(f, "commands/look.md"), "---\nbrain: none\nread_only: true\n---\n")
 	caller, other := "Bearer "+f.AppToken(t, "First"), "Bearer "+f.AppToken(t, "Second")
-	receipt := receiptID()
+	receipt := receiptID(f)
 	submitted := f.Do(t, f.Request(t, "POST", runPath, map[string]any{"command": "write", "message": "blocked", "person": member,
 		"request_id": receipt}, "Authorization", caller))
 	if submitted.Status != http.StatusOK {

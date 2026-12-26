@@ -182,6 +182,7 @@ func New(opts Options) *API {
 	if a.now == nil {
 		a.now = time.Now
 	}
+	a.receipts.Now = a.now
 	if a.toolLogin == nil && a.environment != nil {
 		a.toolLogin = a.environment.ToolLogin(a.keychain)
 	}

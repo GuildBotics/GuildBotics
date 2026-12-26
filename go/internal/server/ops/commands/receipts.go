@@ -28,6 +28,13 @@ const (
 // an ID that expired, belongs to another process or was evicted never
 // starts work again.
 type Receipts struct {
+	// Now is the system clock; Time reads it once and counts on from there.
+	Now     func() time.Time
+	clock   sync.Once
+	epoch   uint64
+	started time.Time
+	last    atomic.Uint64
+
 	mu      sync.Mutex
 	entries map[string]*receipt
 	// retired is the latest issue time evicted; an ID issued no later is
@@ -49,22 +56,16 @@ type Answer struct {
 	Body   jsontext.Value
 }
 
-var (
-	clockOnce  sync.Once
-	clockStart time.Time
-	lastTime   atomic.Uint64
-)
-
-// ReceiptTime is now in nanoseconds since the Unix epoch, as a receipt's
-// ID spells it: it keeps counting however the system clock is set, and no
+// Time is now in nanoseconds since the Unix epoch, as a receipt's ID
+// spells it: it keeps counting however the system clock is set, and no
 // two calls answer the same.
-func ReceiptTime() uint64 {
-	clockOnce.Do(func() { clockStart = time.Now() })
-	now := uint64(clockStart.UnixNano()) + uint64(time.Since(clockStart))
+func (r *Receipts) Time() uint64 {
+	r.clock.Do(func() { r.epoch, r.started = uint64(r.Now().UnixNano()), time.Now() })
+	now := r.epoch + uint64(time.Since(r.started))
 	for {
-		last := lastTime.Load()
+		last := r.last.Load()
 		next := max(now, last+1)
-		if lastTime.CompareAndSwap(last, next) {
+		if r.last.CompareAndSwap(last, next) {
 			return next
 		}
 	}
@@ -141,7 +142,7 @@ func (r *Receipts) admit(id, instance string, now uint64) *Refusal {
 func (r *Receipts) Admit(id, instance string) (bool, *Refusal) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	now := ReceiptTime()
+	now := r.Time()
 	r.prune(now)
 	if _, ok := r.entries[id]; ok {
 		return false, nil
@@ -159,7 +160,7 @@ func (r *Receipts) Finish(id string, answer Answer) {
 	if entry, ok := r.entries[id]; ok {
 		entry.result = &answer
 	}
-	r.prune(ReceiptTime())
+	r.prune(r.Time())
 }
 
 type waitKey struct{}
@@ -186,7 +187,7 @@ func WaitReporter(ctx context.Context) func(string) {
 func (r *Receipts) Read(id string) (map[string]any, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.prune(ReceiptTime())
+	r.prune(r.Time())
 	entry, ok := r.entries[id]
 	if !ok {
 		return nil, false

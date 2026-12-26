@@ -558,7 +558,7 @@ func TestManualCommandWaitsForAnEnabledConnectedRunner(t *testing.T) {
 	if err := s.Service.App.SetRunnerMemberRuns("hub-runner", false); err != nil {
 		t.Fatal(err)
 	}
-	id := receiptID()
+	id := receiptID(f)
 	response := f.Call(t, "POST", runPath, map[string]any{"command": "repository/issue_inspect", "person": member, "request_id": id})
 	if response.Status != http.StatusOK {
 		t.Fatalf("%d %s", response.Status, response.Body)
@@ -615,7 +615,7 @@ func TestManualDiskRefusalAndRecovery(t *testing.T) {
 				} else {
 					s.Service.App.SetHubRunner(branvil.HubRunner{MemberDisk: func() *ci.Disk { return disk }})
 				}
-				id := receiptID()
+				id := receiptID(f)
 				response := f.Call(t, "POST", runPath, map[string]any{"command": "repository/issue_inspect", "person": member, "request_id": id})
 				if response.Status != http.StatusOK {
 					t.Fatalf("request: %d", response.Status)
@@ -662,7 +662,7 @@ func TestRemoteManualCommandCompletesWithTheHubDisabled(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, cmd := range []string{"functions/manual", "repository/issue_inspect"} {
-		id := receiptID()
+		id := receiptID(f)
 		response := f.Call(t, "POST", runPath, map[string]any{"command": cmd, "input_ids": []string{selected}, "person": member, "request_id": id})
 		if response.Status != http.StatusOK {
 			t.Fatalf("%d %s", response.Status, response.Body)
@@ -985,7 +985,7 @@ func TestMemberRunResourcesInJournalAndTrace(t *testing.T) {
 			if err := settings.SetLimits(runnerName, limits); err != nil {
 				t.Fatal(err)
 			}
-			id := receiptID()
+			id := receiptID(f)
 			response := f.Call(t, "POST", runPath, map[string]any{"command": "repository/issue_inspect", "person": member, "request_id": id})
 			if response.Status != http.StatusOK {
 				t.Fatalf("%d %s", response.Status, response.Body)

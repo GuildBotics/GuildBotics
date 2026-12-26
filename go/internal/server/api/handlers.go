@@ -4,7 +4,6 @@ import (
 	"encoding/json/v2"
 	"net/http"
 	"strings"
-	"sync/atomic"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -38,29 +37,10 @@ func (a *API) health(w http.ResponseWriter, r *http.Request) {
 		"version":             base.BuildVersion(),
 		"workspace_id":        workspaceID,
 		"service_instance_id": a.instanceID,
-		"command_time":        commandTime(),
+		"command_time":        a.receipts.Time(),
 		"workspace":           opened,
 		"machine_name":        device.DisplayName,
 	})
-}
-
-var (
-	commandEpoch    = time.Now()
-	lastCommandTime atomic.Uint64
-)
-
-// commandTime is the nanoseconds since the Unix epoch on a clock that only
-// goes forward, even when the system's is adjusted: each answer is later
-// than the one before.
-func commandTime() uint64 {
-	now := uint64(commandEpoch.UnixNano()) + uint64(time.Since(commandEpoch))
-	for {
-		last := lastCommandTime.Load()
-		next := max(now, last+1)
-		if lastCommandTime.CompareAndSwap(last, next) {
-			return next
-		}
-	}
 }
 
 // shutdown asks the server to stop: it refuses new work at once, and

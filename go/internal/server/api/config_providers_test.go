@@ -684,7 +684,7 @@ func TestEditingOtherWorkspaceKeepsRunningService(t *testing.T) {
 		t.Fatal("beta helper still exists")
 	}
 	f.request(t, "POST", "/commands/run", map[string]any{"command": "probe", "person": "alex"}, 409, header...)
-	f.request(t, "POST", "/commands/run", map[string]any{"command": "probe", "request_id": receiptID()}, 409, header...)
+	f.request(t, "POST", "/commands/run", map[string]any{"command": "probe", "request_id": receiptID(f.Fixture)}, 409, header...)
 	f.request(t, "POST", "/commands/author", authoring("create"), 409, header...)
 	doc := filepath.Join(root, ".guildbotics", "state", "documents", "personal", "alex", "doc")
 	replaceFixtureFile(t, filepath.Join(doc, "meta.yml"), "title: Beta\ncreated_by: alex\npinned: false\n")
