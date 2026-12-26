@@ -482,6 +482,8 @@ class World:
             self.say(options["--url"], "robot", content)
         elif verb == "chat post":
             assert options["--channel-name"] == "dev"
+            # Slack links through the next whitespace, including an adjacent （1.
+            content = re.sub(r"https?://\S+", r"<\g<0>>", content)
             self.channel.append({"occurred_at": self.stamp(), "text": content})
         elif verb == "chat inspect channel":
             since, until = map(
@@ -616,6 +618,47 @@ def test_a_report_that_failed_is_posted_once(
     first, *others = world.posts[200:]
     assert "上限に達しました" in first
     assert ["未解消の指摘はありません" in post for post in others] == [True] * next_day
+
+
+def test_slack_links_only_the_run_and_keeps_each_attempt(world: World) -> None:
+    world.alert(7)
+    number = world.analyze(7)
+    world.lost.add("chat post")
+    world.run()
+    world.run()
+    [first] = world.posts
+    url = world.runs[0]["html_url"]
+    assert f"<{url}> (1 回目)" in first
+    assert "high 1 件" in first
+    [ticket] = world.opened("yuki")
+    assert f"<{ticket['url']}>" in first
+
+    for _ in range(10):
+        world.attempt(number, {"go"}, 7)
+    world.lost.add("chat post")
+    world.run()
+    world.run()
+    _, latest = world.posts
+    assert f"<{url}> (11 回目)" in latest
+
+
+@pytest.mark.parametrize("run, attempt", [(10, 1), (1, 11)])
+def test_another_report_does_not_hide_a_failed_post(
+    world: World, run: int, attempt: int
+) -> None:
+    world.analyze()
+    world.channel.append(
+        {
+            "occurred_at": world.stamp(),
+            "text": f"<https://github.com/acme/app/actions/runs/{run}> ({attempt} 回目)",
+        }
+    )
+    world.down.add("chat post")
+    world.run()
+    world.down.clear()
+    world.run()
+    _, sent = world.posts
+    assert f"<{world.runs[0]['html_url']}> (1 回目)" in sent
 
 
 def test_a_lost_answer_does_not_start_the_analysis_twice(world: World) -> None:
@@ -1513,3 +1556,72 @@ def test_large_investigation_can_be_reassembled(world: World) -> None:
     evidence = json.loads(b"".join(world.parts[n] for n in names))["7"]["evidence"]
     assert "maxPaths" in evidence["unready"]
     assert evidence["flows"] and evidence["steps"][0]["message"] == "経路" * 1800000
+
+
+@pytest.mark.parametrize(
+    ("initial", "limit", "later", "raised"),
+    [
+        (5, 5, 10, 10),
+        (201, 201, 250, 5000),
+        (201, None, 250, 5000),
+        (201, 201, 201, 5000),
+    ],
+)
+def test_new_paths_or_fewer_gaps_reach_a_partial_ticket_once(
+    world: World, initial: int, limit: int | None, later: int, raised: int
+) -> None:
+    calls = "".join(f'func Caller{i}() {{ read("x") }}\n' for i in range(later))
+    world.commit({"store/store.go": STORE + calls})
+    world.alert(7)
+
+    def analyze(count: int, bound: int | None) -> None:
+        world.commit({"note": world.stamp()})
+        world.analyze(7)
+        run = world.reports[len(world.analyses) - 1]["runs"][0]
+        run["properties"] = {"maxPaths": bound} if bound else {}
+        run["results"][0]["codeFlows"] = [
+            {"threadFlows": [{"locations": [_step(i), _step(8)]}]}
+            for i in range(13, 13 + count)
+        ]
+        world.run()
+
+    analyze(initial, limit)
+    [ticket] = world.opened("yuki")
+    analyze(initial, limit)
+    assert not world.comments.get(ticket["url"])
+    world.lost.add("ticket comment")
+    analyze(later, raised)
+    world.run()
+    analyze(later, raised)
+    analyze(initial, limit)
+    analyze(later, raised)
+    [comment] = world.comments[ticket["url"]]
+    evidence = world.material(comment)["7"]["evidence"]
+    assert len(evidence["flows"]) == later
+    assert "unready" in evidence
+    assert ("再解析" in evidence["unready"]) == (later == raised)
+    assert list(world.tickets.values()) == [ticket]
+
+
+def test_partial_path_replacement_does_not_hide_recovered_limits(world: World) -> None:
+    world.alert(7)
+    world.analyze(7)
+    run = next(r["runs"][0] for r in world.reports.values() if r["runs"][0]["results"])
+    result = run["results"][0]
+    run["results"].append(result | {"codeFlows": []})
+    run.pop("properties")
+    world.run()
+    [ticket] = world.opened("yuki")
+    locations = result["codeFlows"][0]["threadFlows"][0]["locations"]
+    locations[0] = _step(8)
+    world.run()
+    run["properties"] = {"maxPaths": 1000}
+    world.run()
+    run.pop("properties")
+    locations[0] = _step(12)
+    world.run()
+    locations[0] = _step(8)
+    world.run()
+    changed, recovered = world.comments[ticket["url"]]
+    assert "maxPaths" in world.material(changed)["7"]["evidence"]["unready"]
+    assert "maxPaths" not in world.material(recovered)["7"]["evidence"]["unready"]

@@ -48,7 +48,6 @@ MAX_TEXT, MAX_PLACES, MAX_EVIDENCE = 2000, 30, 500_000
 ROOM = 5_000_000
 ROUNDS = 3  # how often members try to agree before the owner is asked
 BASES = 5
-UNAVAILABLE, PARTIAL, COMPLETE = range(3)  # material already sent for a finding
 OVERDUE = timedelta(hours=25)
 REQUESTED = timedelta(minutes=10)  # until GitHub shows a run it was asked for
 WAIT = timedelta(hours=2)  # how long evidence may take to appear
@@ -113,6 +112,14 @@ CRITERIA = (
     )
     | {"unvalidated-dynamic-method-call": _asks("allowed", os=False)}
 )
+
+
+def incomplete(evidence: Json, gap: str, reason: str) -> None:
+    """Keep a stable comparison key separate from analysis IDs and prose."""
+    gaps = evidence.setdefault("gaps", [])
+    if gap not in gaps:
+        gaps.append(gap)
+    evidence["unready"] = evidence.get("unready", "") + reason
 
 
 class Problem(Exception):
@@ -759,12 +766,13 @@ class Upkeep:
                 *("--since", (at - REQUESTED).isoformat()),
                 *("--until", (at + REQUESTED).isoformat()),
             )
+            url = report["run"]
+            references = [f"{link} ({report['attempt']})" for link in (url, f"<{url}>")]
             return next(
                 (
                     message
                     for message in page["messages"]
-                    if report["run"] in message["text"]
-                    and report["attempt"] in message["text"]
+                    if any(ref in message["text"] for ref in references)
                 ),
                 None,
             )
@@ -1155,7 +1163,7 @@ class Upkeep:
                         message = f"{name} の解析 {analysis['id']}: {why}"
                         if investigation is None:
                             raise Problem(message)
-                        evidence["unready"] = evidence.get("unready", "") + message
+                        incomplete(evidence, f"limit:{name}", message)
                     results.append(result)
             settings = digest(
                 f"{analysis.get('analysis_key', '')}\x00{analysis.get('environment', '')}"
@@ -1206,7 +1214,7 @@ class Upkeep:
                 reason = "解析は、場所または経路のない指摘を報告しています。該当の SARIF を再確認してください。"
                 if not investigation:
                     raise Problem(reason)
-                evidence["unready"] = evidence.get("unready", "") + reason
+                incomplete(evidence, "missing_flow", reason)
                 if not result.get("locations"):
                     continue
                 threads = [thread for thread in threads if thread]
@@ -2231,40 +2239,49 @@ class Upkeep:
             reason = str(error)
             if not found.get("flows"):
                 reason += f" {head} の全構成の解析と SARIF を再確認してください。"
-            found["unready"] = found.get("unready", "") + reason
+            incomplete(found, "inspection", reason)
         return {"alert": alert, "evidence": found}
 
     def details(self, alerts: list[Json], pull: int, head: str) -> str:
         evidence = {str(a["number"]): self.material(a, pull, head) for a in alerts}
         if not pull:
-            self.state["materials"].update(self.levels(evidence))
+            self.state["materials"].update(
+                {n: self.coverage(item) for n, item in evidence.items()}
+            )
         return self.attach_file(f"codeql-findings-{pull}-{head[:12]}", evidence)
 
     @staticmethod
-    def levels(materials: Json) -> Json:
-        """Distinguish unavailable, investigation only, and complete evidence."""
-        return {
-            number: UNAVAILABLE
-            if not item["evidence"].get("flows")
-            else PARTIAL
-            if "unready" in item["evidence"]
-            else COMPLETE
-            for number, item in materials.items()
-        }
+    def coverage(item: Json, previous: Json | None = None) -> Json:
+        """Record new paths across samples, but compare gaps on like paths only."""
+        evidence = item["evidence"]
+        if not evidence.get("flows"):
+            return {}
+        if "unready" not in evidence:
+            return {"complete": True}
+        previous = previous or {}
+        known = set(previous.get("flows", []))
+        paths = {flow["id"] for flow in evidence["flows"]}
+        sample = digest(json.dumps(sorted(paths)))
+        samples = previous.get("samples", {})
+        gaps = sorted(evidence["gaps"])
+        if paths <= known and not set(gaps) < set(samples.get(sample, [])):
+            return {}
+        return {"flows": sorted(known | paths), "samples": samples | {sample: gaps}}
 
     def supplement(self, url: str, alerts: list[Json], head: str) -> None:
         # Keep the attachment and its recipients stable across a lost response.
-        levels = self.state["materials"]
+        sent = self.state["materials"]
         pending = self.state.setdefault("supplements", {})
         if url not in pending:
             if not head:
                 return
             materials = {str(a["number"]): self.material(a, 0, head) for a in alerts}
-            improved = {
-                n: materials[n]
-                for n, level in self.levels(materials).items()
-                if level > levels.get(n, UNAVAILABLE)
+            updates = {
+                n: coverage
+                for n, item in materials.items()
+                if (coverage := self.coverage(item, sent.get(n)))
             }
+            improved = {n: materials[n] for n in updates}
             if not improved:
                 if any(
                     not item["evidence"].get("flows") for item in materials.values()
@@ -2276,18 +2293,18 @@ class Upkeep:
             batch = digest(url + json.dumps(improved))[:12]
             link = self.attach_file(f"codeql-update-{head[:12]}-{batch}", improved)
             pending[url] = {
-                "levels": self.levels(improved),
+                "coverage": updates,
                 "body": f"`{head}` の調査資料を補いました。{link}\n\n`unready` がある場合は経路の完全性を確認できないため、自動判定できません。",
             }
         self.comment(f"materials:{url}", "ticket", url, pending[url]["body"])
-        levels.update(pending.pop(url)["levels"])
+        sent.update(pending.pop(url)["coverage"])
         self.save()
 
     def findings(self) -> list[Json]:
         """Give every open finding of the default branch to a member, one ticket
         for the new findings of a rule. What was merged and did not help comes
         back, in the end to the owner."""
-        levels = self.state.setdefault("materials", {})
+        sent = self.state.setdefault("materials", {})
         known = self.state["findings"]
         alerts = [
             view(alert)
@@ -2298,7 +2315,7 @@ class Upkeep:
         current = {str(alert["number"]) for alert in alerts}
         analyzed = self.analyzed()[0]
         for number in [number for number in known if number not in current]:
-            levels.pop(number, None)
+            sent.pop(number, None)
             url = known.pop(number)
             self.state["tried"].pop(number, None)
             if url not in known.values():
@@ -2329,7 +2346,7 @@ class Upkeep:
             why, person = rec.get("again") or "", self.assignee
             if number in known:
                 if self.ticket(known[number])["state"] == "open":
-                    if levels.get(number, UNAVAILABLE) < COMPLETE:
+                    if not sent.get(number, {}).get("complete"):
                         updates.setdefault(known[number], []).append(alert)
                     continue
                 merged = [
@@ -2461,7 +2478,7 @@ class Upkeep:
         lines = [f"CodeQL の解析（{self.name}）"]
         if run:
             lines.append(
-                f"{run['head_sha'][:12]} の解析: {run['html_url']}（{attempt_of(run)}）"
+                f"{run['head_sha'][:12]} の解析: {run['html_url']} ({attempt_of(run)})"
             )
         for item in status["missing"]:
             lines.append(
