@@ -83,6 +83,7 @@ it.each([
       usage_supported: false,
       usage_check: null,
       login_command: "guildbotics environment login codex",
+      terms: null,
       problem: "",
     };
     expect(cliToolStatusKey(tool)).toBe(key);

@@ -462,6 +462,7 @@ describe("SetupPage", () => {
             usage_supported: false,
             usage_check: null,
             login_command: "/Users/me/.guildbotics/bin/guildbotics environment login codex",
+            terms: null,
             problem: "",
           },
           {
@@ -475,6 +476,7 @@ describe("SetupPage", () => {
             usage_supported: false,
             usage_check: null,
             login_command: "/Users/me/.guildbotics/bin/guildbotics environment login grok",
+            terms: null,
             problem: "Grok Build is not provisioned in the agent environment yet.",
           },
         ],

@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"guildbotics/go/internal/base"
+	"guildbotics/go/internal/environment"
 	"guildbotics/go/internal/server/ops/commands"
 	env "guildbotics/go/internal/server/ops/environment"
 	"guildbotics/go/internal/server/ops/toollogin"
@@ -94,6 +95,7 @@ type environmentTool struct {
 	UsageSupported   bool                    `json:"usage_supported"`
 	UsageCheck       any                     `json:"usage_check"`
 	Members          []environmentToolMember `json:"members"`
+	Terms            *environment.Terms      `json:"terms"`
 }
 
 func (a *API) environmentTools(members []env.Member, lang string) []environmentTool {
@@ -108,6 +110,7 @@ func (a *API) environmentTools(members []env.Member, lang string) []environmentT
 			CredentialsSaved: status.Saved, Problem: a.toolLogin.DisplayProblem(tool, status, lang),
 			UsageSupported: tool.Name == "codex" || tool.Name == "claude" || tool.Name == "grok",
 			Members:        []environmentToolMember{}}
+		row.Terms, _ = tool.Terms(lang)
 		if status.Saved {
 			probe := a.probe(tool.Name)
 			probe.mu.Lock()

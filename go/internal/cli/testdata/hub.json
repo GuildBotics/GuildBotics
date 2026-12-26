@@ -104,7 +104,7 @@
       "-h"
     ],
     "code": 0,
-    "stdout": "Manage this device's isolated environment\n\nUsage: guildbotics environment [OPTIONS] <COMMAND>\n\nCommands:\n  status  Read the device's environment and refusal or warning\n  build   Build the declared environment on this device\n  prune   Remove obsolete snapshots and unreferenced image versions, retaining tags\n  remove  Remove device snapshots while preserving provider logins\n  login   Log in to a provider in its private environment\n  usage   Probe provider usage in its private environment\n  image   Manage local and CI base images\n  help    Print this message or the help of the given subcommand(s)\n\nOptions:\n      --workspace <WORKSPACE>  Select the workspace whose environment declaration to use\n  -h, --help                   Print help\n",
+    "stdout": "Manage this device's isolated environment\n\nUsage: guildbotics environment [OPTIONS] <COMMAND>\n\nCommands:\n  status  Read the device's environment and refusal or warning\n  build   Build the declared environment on this device\n  prune   Remove obsolete snapshots and unreferenced image versions, retaining tags\n  remove  Remove device snapshots while preserving provider logins\n  login   Log in to a provider in its private environment\n  usage   Probe provider usage in its private environment\n  terms   Show a tool's terms, charges and risks before you download or use it\n  image   Manage local and CI base images\n  help    Print this message or the help of the given subcommand(s)\n\nOptions:\n      --workspace <WORKSPACE>  Select the workspace whose environment declaration to use\n  -h, --help                   Print help\n",
     "stderr": ""
   },
   {
@@ -165,6 +165,16 @@
     ],
     "code": 0,
     "stdout": "Probe provider usage in its private environment\n\nUsage: guildbotics environment usage [OPTIONS] <TOOL>\n\nArguments:\n  <TOOL>  \n\nOptions:\n      --workspace <WORKSPACE>  Select the workspace whose environment declaration to use\n  -h, --help                   Print help\n",
+    "stderr": ""
+  },
+  {
+    "args": [
+      "environment",
+      "terms",
+      "-h"
+    ],
+    "code": 0,
+    "stdout": "Show a tool's terms, charges and risks before you download or use it\n\nUsage: guildbotics environment terms [OPTIONS] <TOOL>\n\nArguments:\n  <TOOL>  \n\nOptions:\n      --workspace <WORKSPACE>  Select the workspace whose environment declaration to use\n  -h, --help                   Print help\n",
     "stderr": ""
   },
   {

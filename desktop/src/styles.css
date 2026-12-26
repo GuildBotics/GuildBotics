@@ -1244,9 +1244,13 @@ pre {
     padding-inline-end: calc(2 * var(--mantine-spacing-sm) + var(--mantine-font-size-md));
   }
 
+  /* The cards of a row, their terms and their links each line up. */
   .option-card-with-link {
+    display: grid;
+    grid-row: span 3;
+    grid-template-rows: subgrid;
+    row-gap: var(--mantine-spacing-xxs);
     min-width: 0;
-    align-items: stretch;
   }
 
   .cli-agent-last-turn {

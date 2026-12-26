@@ -179,6 +179,14 @@ uv run --no-sync python scripts/generate-environment-catalog.py
 uv run --no-sync python scripts/generate-environment-catalog.py --check
 ```
 
+The terms shown before a tool is chosen are judged for one release, in
+`guildbotics/templates/locales/intelligences/cli_terms.json`. After raising a
+tool's pin, read the license in the new release and the pages in the tool's
+`sources`. If nothing a judgment rests on changed, set the tool's `version` and
+`checked`. If something changed or a page cannot be read, leave both as they are
+(GuildBotics then tells people the new release is unchecked) and report which
+judgment needs a human decision.
+
 Find every mention with these two searches. Together they cover the full
 version, the minor-only form (`Codex 0.153`), descriptions measured on a past
 version, and the documented baselines:

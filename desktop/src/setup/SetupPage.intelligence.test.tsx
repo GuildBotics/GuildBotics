@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -7,6 +7,8 @@ import {
   type IntelligenceConfigUpdateRequest,
   type ProjectConfigUpdateRequest,
 } from "../api/client";
+import i18n from "../i18n";
+import { cliTerms } from "../test/cliTerms";
 import { json } from "../test/http";
 import { fill } from "../test/fill";
 import {
@@ -39,6 +41,32 @@ async function openTeamIntelligenceAdvanced(user: ReturnType<typeof userEvent.se
   await screen.findByText(t("setup.intelligence.tabs.models"));
 }
 
+it("rewords the terms of the tools when the display language changes", async () => {
+  const [codex] = environmentStatus().tools;
+  routes[paths.environment] = ({ headers }) =>
+    json(
+      200,
+      environmentStatus({
+        tools: [
+          {
+            ...codex,
+            terms: cliTerms({
+              summary: headers["X-GuildBotics-Language"] === "ja" ? "ご自身の契約枠" : "Your plan",
+            }),
+          },
+        ],
+      }),
+    );
+  renderSetupPage("/setup?section=intelligence");
+  expect(await screen.findByText("Your plan")).toBeVisible();
+  await act(() => i18n.changeLanguage("ja"));
+  try {
+    expect(await screen.findByText("ご自身の契約枠")).toBeVisible();
+  } finally {
+    await act(() => i18n.changeLanguage("en"));
+  }
+});
+
 describe("IntelligenceEditor (team default)", () => {
   beforeEach(() => {
     routes[paths.intelligences] = json(200, teamIntelligenceConfig());
@@ -57,6 +85,7 @@ describe("IntelligenceEditor (team default)", () => {
             usage_supported: false,
             usage_check: null,
             login_command: "/Users/me/.guildbotics/bin/guildbotics environment login codex",
+            terms: null,
             problem: "",
           },
         ],

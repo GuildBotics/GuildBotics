@@ -163,6 +163,7 @@ import { Storage, InitializeStorage } from "./Storage";
 import { isBusyConfigSave, isStaleConfigSave } from "./configRevisions";
 import { EffortSettingsField, ToolSettingsField } from "./EffortSettingsField";
 import { AgentEnvironmentCard, agentToolLoginId, cliToolSettingId } from "./AgentEnvironmentCard";
+import { CliTerms } from "./CliTerms";
 import {
   AGENT_ENVIRONMENT_DECLARATION_ID,
   AgentEnvironmentDeclarationCard,
@@ -346,6 +347,13 @@ export function SetupPage({
     queryFn: getAgentEnvironmentStatus,
     retry: false,
   });
+  // The server words the terms of the tools in the display language.
+  useEffect(() => {
+    const reword = () =>
+      void queryClient.invalidateQueries({ queryKey: ["agent-environment-status"] });
+    i18n.on("languageChanged", reword);
+    return () => i18n.off("languageChanged", reword);
+  }, [i18n, queryClient]);
   const cliTools = useMemo(() => environmentStatus.data?.tools ?? [], [environmentStatus.data]);
   const llmProviders = useQuery({
     queryKey: ["llm-providers"],
@@ -1733,9 +1741,8 @@ function DefaultCliAgentCards({
   return (
     <div className="option-card-grid">
       {tools.map((tool) => (
-        <Stack
+        <div
           key={tool.name}
-          gap="xxs"
           className="option-card-with-link"
           id={linkToLogin && !personId ? cliToolSettingId(tool.name) : undefined}
         >
@@ -1757,8 +1764,9 @@ function DefaultCliAgentCards({
               ) : null
             }
           />
+          <CliTerms tool={tool} />
           {linkToLogin && <ToolLoginLink name={tool.name} label={tool.label} />}
-        </Stack>
+        </div>
       ))}
     </div>
   );

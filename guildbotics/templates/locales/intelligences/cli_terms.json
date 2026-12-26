@@ -1,0 +1,612 @@
+{
+  "position": {
+    "en": "GuildBotics is open source software that automates work in an environment you manage. It does not bundle the AI CLI tools, resell the providers' services, or receive fees or rewards when you install or use them. You choose which tools to use and what they run for. You or your organization contract with the provider and pay the charges or use up the plan. Choosing a tool in GuildBotics does not accept the provider's terms for you.",
+    "ja": "GuildBotics は、利用者が管理する環境で作業を自動化するオープンソースソフトウェアです。AI CLI ツール本体を同梱せず、提供元のサービスを再販せず、導入や利用に伴う手数料や報酬を受け取りません。どのツールを何に使うかは利用者が選びます。提供元との契約、料金や契約枠の負担は、利用者または所属組織が行います。GuildBotics でツールを選んでも、提供元の規約に同意したことにはなりません。"
+  },
+  "labels": {
+    "contract": { "en": "Contract and charges", "ja": "契約と料金" },
+    "credentials": { "en": "Login and where it is kept", "ja": "ログインと保存先" },
+    "data": { "en": "Data sent", "ja": "送信されるデータ" },
+    "risk": { "en": "Risks", "ja": "起こり得ること" },
+    "stop": { "en": "How to decline or stop", "ja": "見送り・停止の方法" },
+    "methods": { "en": "Ways to sign in", "ja": "ログインの方法" },
+    "supported": { "en": "Used by GuildBotics", "ja": "GuildBotics が使う方式" },
+    "unsupported": { "en": "Not available in GuildBotics", "ja": "GuildBotics では使えない方式" },
+    "routes": { "en": "Terms for each use", "ja": "使い方ごとの利用条件" },
+    "reason": { "en": "Why", "ja": "判断の理由" },
+    "open": { "en": "Still unclear", "ja": "はっきりしない点" },
+    "guildbotics": { "en": "On GuildBotics' side", "ja": "GuildBotics 側の対応" },
+    "user": { "en": "What you check or choose", "ja": "ご自身で確かめること・選ぶこと" },
+    "recheck": { "en": "Checked again when these change", "ja": "次のものが変わったら確認し直します" },
+    "unread": { "en": "could not be retrieved, so not checked", "ja": "取得できず未確認" },
+    "checked": { "en": "Checked on {date} with version {version}.", "ja": "{date} に、版 {version} で確認しました。" },
+    "changed": {
+      "en": "The version GuildBotics installs has changed since, and has not been checked against these terms.",
+      "ja": "GuildBotics が取得する版はその後変わっていて、その版では利用条件を確認していません。"
+    }
+  },
+  "statuses": {
+    "confirmed": { "en": "Permission confirmed", "ja": "許諾を確認済み" },
+    "conditional": { "en": "Permitted on conditions", "ja": "条件付き" },
+    "contract": { "en": "Depends on your contract and use", "ja": "契約と使い方による" },
+    "uncertain": { "en": "Published terms are unclear", "ja": "公開規約の解釈に不確実性" },
+    "prohibited": { "en": "Prohibited by the terms", "ja": "規約で禁止" }
+  },
+  "offers": {
+    "offered": { "en": "Offered", "ja": "提供" },
+    "choice": { "en": "Your choice", "ja": "ご自身で選択" },
+    "withheld": { "en": "Hold off for now", "ja": "見合わせ" }
+  },
+  "recheck": {
+    "version": { "en": "the version or its license", "ja": "版と許諾文" },
+    "source": { "en": "where and how it is downloaded", "ja": "取得先と取得方法" },
+    "terms": { "en": "the provider's terms and guides", "ja": "提供元の規約と案内" },
+    "pricing": { "en": "plans and charges", "ja": "プランと料金" },
+    "login": { "en": "how the login is kept and relayed", "ja": "ログインの保存と中継の方法" },
+    "trigger": { "en": "who or what can start a run", "ja": "実行を始められる人ときっかけ" }
+  },
+  "uses": {
+    "install": {
+      "name": { "en": "Download", "ja": "取得" },
+      "about": {
+        "en": "Building the environment downloads the tool from its provider onto that machine.",
+        "ja": "環境のビルドで、そのマシンに提供元からツールを取得します。"
+      },
+      "guildbotics": {
+        "en": "This version downloads all three tools whichever you select, and starts the build by itself when a workspace is opened and on machines that accept member runs. Downloading only the selected tools is not available yet.",
+        "ja": "現在の版は、選択に関係なく 3 つのツールをすべて取得します。ビルドは、ワークスペースを開いたときや、メンバーの実行を受け付けるマシンで自動的に始まります。選んだツールだけを取得する機能はまだありません。"
+      }
+    },
+    "login": {
+      "name": { "en": "Login kept by the Hub", "ja": "Hub へのログイン保存" },
+      "about": {
+        "en": "The Hub keeps your login encrypted, refreshes it and adds it to the requests of each run.",
+        "ja": "Hub がログインを暗号化して保存・更新し、実行のたびに提供元への通信に付けます。"
+      }
+    },
+    "own": {
+      "name": { "en": "Your own requests", "ja": "自分でその場で頼む" },
+      "about": {
+        "en": "You start a run yourself: a command, a ticket you hand over, or your own chat message.",
+        "ja": "コマンドの実行、チケットの依頼、自分のチャットなど、自分で実行を始めます。"
+      }
+    },
+    "scheduled": {
+      "name": { "en": "Your schedules and patrols", "ja": "自分で設定した予約・定期巡回" },
+      "about": {
+        "en": "Runs start at the times you set, while you are away.",
+        "ja": "自分で決めた時刻や間隔で、その場にいなくても実行が始まります。"
+      }
+    },
+    "read": {
+      "name": { "en": "Reading what others wrote, on your instruction", "ja": "他人の投稿を自分の指示で読む" },
+      "about": {
+        "en": "Example: you schedule a check of a public repository's pull requests every morning. You decide what is done, and the posts are only material.",
+        "ja": "例：公開リポジトリの PR を毎朝点検する予約。何をするかは自分が決め、投稿は読む材料にとどまります。"
+      },
+      "user": {
+        "en": "A post can contain text that tries to instruct the agent. Limit what the member may change and where it may connect.",
+        "ja": "投稿には、エージェントに指示しようとする文が混ざることがあります。メンバーが変更できる範囲と接続先を絞ってください。"
+      }
+    },
+    "others": {
+      "name": { "en": "Runs others can start by posting", "ja": "他人が投稿だけで実行できる" },
+      "about": {
+        "en": "Example: anyone can write in a Slack channel or on a ticket, and whatever they ask runs on your plan.",
+        "ja": "例：だれでも書ける Slack のチャンネルやチケットで、書かれた依頼がそのまま自分の契約枠で実行されます。"
+      },
+      "guildbotics": {
+        "en": "This version does not check whether the person who posted holds the contract, so it does not stop such a run.",
+        "ja": "現在の版は、投稿した人が契約者本人かどうかを確かめないため、この使い方を止めません。"
+      },
+      "user": {
+        "en": "Do not let members take requests in channels or repositories where other people can write. Your agreement does not lift this prohibition.",
+        "ja": "他人が書き込めるチャンネルやリポジトリで、メンバーに依頼を受けさせないでください。この禁止は、ご自身が了承しても解除できません。"
+      }
+    }
+  },
+  "tools": {
+    "codex": {
+      "provider": "OpenAI",
+      "version": "0.180.0",
+      "checked": "2026-12-26",
+      "login": "codex-chatgpt",
+      "summary": {
+        "en": "Uses your ChatGPT plan. Whether the Hub may relay your login is not settled by the published terms, so decide after reading the details.",
+        "ja": "ご自身の ChatGPT のプランを使います。Hub によるログインの中継は公開規約だけでは判断しきれないため、詳細を読んで選んでください。"
+      },
+      "facts": {
+        "contract": {
+          "en": "Runs count against the ChatGPT plan or workspace you log in with. After the plan's limit, credits you hold can be used on eligible plans, and a workspace may buy more. Check usage and credits in ChatGPT's settings, or with your workspace administrator. A successful login does not prove that a run is covered by the plan. The OpenAI API key you enter for the LLM is a separate contract and does not change what Codex uses.",
+          "ja": "ログインした ChatGPT のプランまたはワークスペースの枠を使います。対象のプランでは、上限に達したあと手持ちのクレジットが使われることがあり、ワークスペースでは追加購入もできます。利用量とクレジットは ChatGPT の設定か、ワークスペースの管理者に確認してください。ログインできたことは、プランの枠に収まることの証明にはなりません。LLM 用に登録する OpenAI の API キーは別の契約で、登録しても Codex の利用枠は変わりません。"
+        },
+        "credentials": {
+          "en": "You log in with OpenAI's device code. The Hub keeps the login encrypted. The environment a run works in gets only a stand-in value, and the Hub adds the real login when it relays to chatgpt.com. Moving the Hub to another machine also moves the login.",
+          "ja": "OpenAI のデバイスコードでログインします。ログインは Hub が暗号化して保存します。作業用の環境には代わりの値だけを渡し、chatgpt.com への中継時に Hub が本物のログインを付けます。Hub を別のマシンへ移すと、ログインも移ります。"
+        },
+        "data": {
+          "en": "Instructions, the conversation, and the files and command output Codex reads go to OpenAI. The relay also carries usage, account settings, plugins and the apps connected to your ChatGPT account.",
+          "ja": "指示と会話、Codex が読んだファイルやコマンドの出力が OpenAI に送られます。利用量、アカウントの設定、プラグイン、ChatGPT に接続済みのアプリの通信も中継します。"
+        },
+        "risk": {
+          "en": "Runs can use up the plan for your other work or spend credits. If OpenAI judges a use to be against its terms, it may limit or suspend the account.",
+          "ja": "ほかの作業に使うプランの枠やクレジットを消費することがあります。規約に反する使い方だと OpenAI が判断すると、アカウントが制限・停止されることがあります。"
+        },
+        "stop": {
+          "en": "To decline, do not log in, and select another tool. To stop, remove schedules and patrols, stop the service, and select another tool for every member. GuildBotics has no screen to delete a saved login, so check in your ChatGPT account settings how to end that login.",
+          "ja": "見送る場合は、ログインせずに別のツールを選びます。やめる場合は、予約と巡回を外してサービスを止め、全メンバーのツールを変更します。保存済みのログインを消す画面はないため、そのログインを無効にする方法は ChatGPT のアカウント設定で確認してください。"
+        }
+      },
+      "methods": [
+        {
+          "id": "chatgpt",
+          "supported": true,
+          "name": { "en": "ChatGPT login", "ja": "ChatGPT ログイン" },
+          "billing": { "en": "Your plan's allowance, then credits", "ja": "プランの枠。超えた分はクレジット" }
+        },
+        {
+          "id": "api-key",
+          "supported": false,
+          "name": { "en": "OpenAI API key", "ja": "OpenAI の API キー" },
+          "billing": { "en": "Pay as you go at API rates", "ja": "API の単価での従量課金" }
+        },
+        {
+          "id": "access-token",
+          "supported": false,
+          "name": { "en": "Codex access token (Business, Enterprise)", "ja": "Codex アクセストークン（Business・Enterprise）" },
+          "billing": { "en": "Your organization's workspace", "ja": "組織のワークスペース" }
+        }
+      ],
+      "sources": {
+        "package": { "label": "npm @openai/codex", "url": "https://www.npmjs.com/package/@openai/codex" },
+        "license": { "label": "Apache License 2.0 §§2, 4, 6", "url": "https://www.apache.org/licenses/LICENSE-2.0" },
+        "auth": { "label": "Codex: Authentication", "url": "https://learn.chatgpt.com/docs/auth" },
+        "pricing": { "label": "Codex: Pricing", "url": "https://learn.chatgpt.com/docs/pricing" },
+        "app-server": { "label": "Codex app-server: Auth endpoints", "url": "https://learn.chatgpt.com/docs/app-server#auth-endpoints" },
+        "gateway": { "label": "Codex: Handle credentials at the gateway", "url": "https://learn.chatgpt.com/docs/enterprise/connect-to-a-gateway#handle-credentials-at-the-gateway" },
+        "automation": { "label": "Codex: Authenticate in automation", "url": "https://learn.chatgpt.com/docs/non-interactive-mode#authenticate-in-automation" },
+        "ci": { "label": "Codex: CI/CD, When to use this", "url": "https://learn.chatgpt.com/docs/auth/ci-cd-auth" },
+        "terms": { "label": "OpenAI Terms of Use: Registration and access, Using our Services (2026-01-01)", "url": "https://openai.com/policies/terms-of-use/" },
+        "business": { "label": "OpenAI Services Agreement §3 (2026-01-01)", "url": "https://openai.com/policies/services-agreement/" },
+        "sharing": { "label": "OpenAI account sharing policy", "url": "https://help.openai.com/en/articles/10471989-openai-account-sharing-policy" },
+        "siwc": { "label": "Sign in with ChatGPT Terms §§1, 3.1 (2026-11-04)", "url": "https://openai.com/policies/sign-in-with-chatgpt-terms/" }
+      },
+      "recheck": ["version", "source", "terms", "pricing", "login", "trigger"],
+      "routes": {
+        "install": {
+          "id": "codex-dist",
+          "status": "confirmed",
+          "offer": "offered",
+          "reason": {
+            "en": "The npm package is licensed under Apache License 2.0, which permits downloading and running it on your own machine. Handing a built environment to someone else needs the license text and notices as well. The license does not cover the ChatGPT service.",
+            "ja": "npm の配布物は Apache License 2.0 で、自分のマシンに取得して実行することを認めています。構築済みの環境を他人に渡すときは、許諾文と表示も必要です。この許諾は ChatGPT のサービスの利用条件とは別です。"
+          },
+          "sources": ["package", "license"]
+        },
+        "login": {
+          "id": "codex-account",
+          "status": "uncertain",
+          "offer": "choice",
+          "reason": {
+            "en": "OpenAI says existing local or open source apps can keep using this sign-in, and describes a gateway that relays a user's own login. It does not allow it for commercial or hosted services.",
+            "ja": "OpenAI は、既存のローカルアプリやオープンソースアプリがこのログインを使い続けられることと、本人のログインを中継するゲートウェイの構成を案内しています。商用やホスティングのサービスでの利用は認めていません。"
+          },
+          "open": {
+            "en": "No page was found that permits or prohibits a relay that keeps the login itself, gives runs a stand-in, and also carries usage, settings, plugins and connected apps.",
+            "ja": "ログインを自ら保存し、作業用の環境に代わりの値を渡し、利用量・設定・プラグイン・接続済みアプリの通信まで中継する方式を、認める記載も禁じる記載も見つかっていません。"
+          },
+          "guildbotics": {
+            "en": "Keep the real login out of the environment a run works in, and review this again when OpenAI's guidance changes.",
+            "ja": "本物のログインを作業用の環境に渡さない構成を保ち、OpenAI の案内が変わったら判断し直します。"
+          },
+          "user": {
+            "en": "Use a Hub that only you manage and your own account. If you use a workspace, ask its administrator. If you would rather not take the risk, run the official CLI yourself in your terminal.",
+            "ja": "自分だけが管理する Hub と自分のアカウントで使ってください。ワークスペースの契約なら管理者に確認してください。避けたい場合は、自分の端末で公式の CLI を直接使えます。"
+          },
+          "sources": ["app-server", "gateway", "auth"]
+        },
+        "own": {
+          "id": "codex-account",
+          "status": "contract",
+          "offer": "choice",
+          "reason": {
+            "en": "You may use your own account on several devices. Running several AI members does not by itself make it shared between people.",
+            "ja": "本人が複数の端末で自分のアカウントを使うことは認められています。AI メンバーが複数いるだけでは、他人との共有にはなりません。"
+          },
+          "user": {
+            "en": "Check that your plan and your organization's rules cover the work. The point about the Hub relaying your login applies here too.",
+            "ja": "契約プランと所属組織の決まりで、その作業ができるか確かめてください。Hub によるログインの中継についての注意は、ここにも当てはまります。"
+          },
+          "sources": ["sharing", "terms", "business"]
+        },
+        "scheduled": {
+          "id": "codex-account",
+          "status": "uncertain",
+          "offer": "choice",
+          "reason": {
+            "en": "OpenAI provides unattended runs that reuse a saved login, and recommends an API key for most automation. Its procedure for keeping a login file in CI excludes public and open source repositories.",
+            "ja": "OpenAI は保存済みログインを使う無人実行を用意していますが、多くの自動処理には API キーを勧めています。CI でログインのファイルを使い続ける手順では、公開・オープンソースのリポジトリを対象外にしています。"
+          },
+          "open": {
+            "en": "GuildBotics does not hand the login file to each run, so it is unclear how far that CI restriction reaches patrols of public repositories and parallel runs.",
+            "ja": "GuildBotics はログインのファイルを実行ごとに配らないため、公開リポジトリの巡回や並列の実行に、この CI の制限がどこまで及ぶかがはっきりしません。"
+          },
+          "guildbotics": {
+            "en": "Let you see and stop every schedule and patrol, and do not switch to a paid contract without asking.",
+            "ja": "予約と巡回を確認して止められるようにし、断りなく別の有料契約に切り替えません。"
+          },
+          "user": {
+            "en": "Decide whether unattended runs may use your plan. To be cautious, leave public repositories out of them.",
+            "ja": "無人の実行に自分のプランを使ってよいか決めてください。慎重に使うなら、公開リポジトリを対象から外してください。"
+          },
+          "sources": ["automation", "ci", "terms"]
+        },
+        "read": {
+          "id": "codex-account",
+          "status": "uncertain",
+          "offer": "choice",
+          "reason": {
+            "en": "You choose the material and the work, so the account is still used for you. This differs from letting the author of a post use it.",
+            "ja": "読む対象と作業を自分が決めるため、アカウントは自分のために使われます。投稿した人に使わせることとは異なります。"
+          },
+          "open": {
+            "en": "OpenAI does not say where reading public posts on a schedule ends and a run started by another person begins.",
+            "ja": "公開の投稿を定期的に読む処理と、他人をきっかけにした実行の境目について、OpenAI の記載はありません。"
+          },
+          "guildbotics": {
+            "en": "Treat posts as material, not as permission to start other work.",
+            "ja": "投稿は読む材料として扱い、別の作業を始める許可とはみなしません。"
+          },
+          "sources": ["terms", "ci"]
+        },
+        "others": {
+          "id": "codex-plan",
+          "status": "prohibited",
+          "offer": "withheld",
+          "reason": {
+            "en": "OpenAI does not let you make your account available to someone else. The terms for apps that use Sign in with ChatGPT, which this login does not use, likewise do not let another person's activity send requests to your account.",
+            "ja": "OpenAI は、自分のアカウントを他人に使わせることを認めていません。Sign in with ChatGPT を使うアプリの規約（このログインは対象外）でも、他人の活動をきっかけに本人のアカウントへ要求を送ることは認められていません。"
+          },
+          "sources": ["terms", "business", "sharing", "siwc"]
+        }
+      }
+    },
+    "claude": {
+      "provider": "Anthropic",
+      "version": "2.1.358",
+      "checked": "2026-12-26",
+      "login": "claude-oauth",
+      "summary": {
+        "en": "Uses your Claude plan. Anthropic's terms do not let other products keep or relay a Claude.ai login, so do not log in through the Hub.",
+        "ja": "ご自身の Claude のプランを使います。Anthropic の規約は、ほかの製品が Claude.ai のログインを保存・中継することを認めていないため、Hub ではログインしないでください。"
+      },
+      "facts": {
+        "contract": {
+          "en": "Claude Code's own login can lead to two different bills: a Claude.ai plan, or pay as you go for a Claude Console organization. The Hub accepts only the Claude.ai plan. If usage credits are on, use beyond the plan's limit is charged separately. Turn them on or off and set a limit under Settings → Usage on claude.ai, or in your organization's settings for Team and Enterprise. Being logged in does not mean that a run is covered by the plan, and Anthropic's pages do not say whether unattended runs (claude -p) are. The Anthropic API key you enter for the LLM is a separate contract and does not change what Claude Code uses.",
+          "ja": "Claude Code の公式ログインには、Claude.ai の契約プランと、Claude Console の組織への従量課金という 2 つの請求先があります。Hub が受け付けるのは Claude.ai のプランだけです。追加利用（usage credits）が有効だと、プランの上限を超えた分は別に課金されます。有効・無効と上限額は、claude.ai の Settings → Usage、Team と Enterprise では組織の設定で管理します。ログイン済みでも、プランの枠に収まるとは限りません。無人実行（claude -p）がプランの枠に含まれるかも、公式ページには書かれていません。LLM 用に登録する Anthropic の API キーは別の契約で、登録しても Claude Code の請求先は変わりません。"
+        },
+        "credentials": {
+          "en": "You log in with Anthropic's own screens. The Hub then keeps the login encrypted and refreshes it. The environment a run works in gets only a stand-in value, and the Hub adds the real login when it relays to api.anthropic.com. Moving the Hub to another machine also moves the login. This is the part the terms prohibit.",
+          "ja": "Anthropic の公式の画面でログインします。そのログインを Hub が暗号化して保存・更新します。作業用の環境には代わりの値だけを渡し、api.anthropic.com への中継時に Hub が本物のログインを付けます。Hub を別のマシンへ移すと、ログインも移ります。規約が禁じているのは、この保存と中継です。"
+        },
+        "data": {
+          "en": "Instructions, the conversation, and the files and command output Claude Code reads go to Anthropic. How long they are kept and whether they are used for training depend on your plan and settings.",
+          "ja": "指示と会話、Claude Code が読んだファイルやコマンドの出力が Anthropic に送られます。保存期間と学習への利用は、契約プランと設定によって異なります。"
+        },
+        "risk": {
+          "en": "Anthropic may limit or suspend an account used against its terms. Runs can also use up the plan for your other work, or be charged as usage credits.",
+          "ja": "規約に反する使い方では、Anthropic がアカウントを制限・停止することがあります。ほかの作業に使うプランの枠を消費したり、追加利用として課金されたりすることもあります。"
+        },
+        "stop": {
+          "en": "To decline, do not log in, and select another tool. You can still run the official Claude Code yourself in your terminal and call a GuildBotics member from it. To stop, remove schedules and patrols, stop the service, and select another tool for every member. GuildBotics has no screen to delete a saved login, so check in your Claude account settings how to end that login.",
+          "ja": "見送る場合は、ログインせずに別のツールを選びます。その場合も、自分の端末で公式の Claude Code を直接使い、そこから GuildBotics のメンバーを呼べます。やめる場合は、予約と巡回を外してサービスを止め、全メンバーのツールを変更します。保存済みのログインを消す画面はないため、そのログインを無効にする方法は Claude のアカウント設定で確認してください。"
+        }
+      },
+      "methods": [
+        {
+          "id": "claude-ai",
+          "supported": true,
+          "name": { "en": "Claude.ai login", "ja": "Claude.ai ログイン" },
+          "billing": { "en": "Your plan, then usage credits if they are on", "ja": "契約プラン。追加利用が有効なら超えた分は別料金" }
+        },
+        {
+          "id": "console",
+          "supported": false,
+          "name": { "en": "Claude Console login", "ja": "Claude Console ログイン" },
+          "billing": { "en": "Pay as you go, billed to the Console organization", "ja": "Console の組織への従量課金" }
+        },
+        {
+          "id": "api-key",
+          "supported": false,
+          "name": { "en": "Anthropic API key", "ja": "Anthropic の API キー" },
+          "billing": { "en": "Pay as you go at API rates", "ja": "API の単価での従量課金" }
+        },
+        {
+          "id": "cloud",
+          "supported": false,
+          "name": { "en": "Amazon Bedrock, Google Cloud, Microsoft Foundry", "ja": "Amazon Bedrock・Google Cloud・Microsoft Foundry" },
+          "billing": { "en": "Pay as you go, billed by the cloud provider", "ja": "クラウド事業者への従量課金" }
+        }
+      ],
+      "sources": {
+        "package": { "label": "npm @anthropic-ai/claude-code", "url": "https://www.npmjs.com/package/@anthropic-ai/claude-code" },
+        "product": { "label": "Claude Code: Can customers offer Claude Code in their products?", "url": "https://code.claude.com/docs/en/legal-and-compliance" },
+        "credentials": { "label": "Claude Code: Authentication and credential use", "url": "https://code.claude.com/docs/en/legal-and-compliance" },
+        "auth": { "label": "Claude Code: Authentication", "url": "https://code.claude.com/docs/en/authentication" },
+        "costs": { "label": "Claude Code: Costs", "url": "https://code.claude.com/docs/en/costs" },
+        "headless": { "label": "Claude Code: Run Claude Code programmatically", "url": "https://code.claude.com/docs/en/headless" },
+        "data": { "label": "Claude Code: Data usage", "url": "https://code.claude.com/docs/en/data-usage" },
+        "consumer": { "label": "Anthropic Consumer Terms §§2, 3 (2025-10-08)", "url": "https://www.anthropic.com/legal/consumer-terms" },
+        "commercial": { "label": "Anthropic Commercial Terms A, D (2025-06-17)", "url": "https://www.anthropic.com/legal/commercial-terms" }
+      },
+      "recheck": ["version", "source", "terms", "pricing", "login", "trigger"],
+      "routes": {
+        "install": {
+          "id": "claude-distribution",
+          "status": "conditional",
+          "offer": "withheld",
+          "reason": {
+            "en": "A product may install and run Claude Code only under the Commercial Terms, with the binary unmodified, every built-in sign-in method left available, and each user signing in and paying directly.",
+            "ja": "製品が Claude Code を導入・実行するには、商用規約に従うこと、配布物を改変しないこと、内蔵のログイン方法をどれも制限しないこと、利用者がそれぞれログインして直接支払うことが条件です。"
+          },
+          "guildbotics": {
+            "en": "Not met yet: the Hub accepts only a Claude.ai login, and this version downloads all three tools whichever you select. The build also starts by itself when a workspace is opened and on machines that accept member runs.",
+            "ja": "まだ満たしていません。Hub が受け付けるのは Claude.ai のログインだけで、現在の版は選択に関係なく 3 つのツールをすべて取得します。ビルドは、ワークスペースを開いたときや、メンバーの実行を受け付けるマシンで自動的にも始まります。"
+          },
+          "sources": ["product", "commercial", "package"]
+        },
+        "login": {
+          "id": "claude-login",
+          "status": "prohibited",
+          "offer": "withheld",
+          "reason": {
+            "en": "Anthropic does not allow third parties to collect, store or relay Claude.ai credentials or session tokens, or to route requests through a user's plan. Encrypting the login on your own machine does not change this.",
+            "ja": "Anthropic は、第三者が Claude.ai の認証情報やセッショントークンを収集・保存・中継することと、利用者のプランを通して要求を送ることを認めていません。自分のマシンで暗号化していても変わりません。"
+          },
+          "guildbotics": {
+            "en": "Stop keeping and relaying the login, and let the official Claude Code sign in by itself on the machine that runs it. This is not available yet, and this version still accepts the login.",
+            "ja": "ログインの保存と中継をやめ、実行するマシンで公式の Claude Code に直接ログインする方式へ変えます。この方式はまだ使えず、現在の版は Hub でのログインを受け付けます。"
+          },
+          "user": {
+            "en": "Do not log in through the Hub. If you already have, stop using it as described under “How to decline or stop”.",
+            "ja": "Hub ではログインしないでください。ログイン済みの場合は、「見送り・停止の方法」に従って利用をやめてください。"
+          },
+          "sources": ["credentials", "auth"]
+        },
+        "own": {
+          "id": "claude-login",
+          "status": "uncertain",
+          "offer": "withheld",
+          "reason": {
+            "en": "You may sign in to the unmodified Claude Code and use it with your own plan. A run through GuildBotics goes through the login kept by the Hub, which is prohibited.",
+            "ja": "本人が未改変の Claude Code にログインし、自分のプランで使うことは認められています。GuildBotics を通した実行は、禁止されている Hub のログインを使います。"
+          },
+          "open": {
+            "en": "claude -p is an official feature, but no page says whether open source software from a third party may run it on a user's plan.",
+            "ja": "claude -p は公式の機能ですが、第三者のオープンソースソフトウェアが利用者のプランで実行してよいかについて、記載は見つかっていません。"
+          },
+          "guildbotics": {
+            "en": "Offer this again only after runs no longer use a login kept by the Hub.",
+            "ja": "Hub に保存したログインを使わない方式に変わるまで、提供を見合わせます。"
+          },
+          "user": {
+            "en": "Run the official Claude Code yourself in your terminal, or select another tool.",
+            "ja": "自分の端末で公式の Claude Code を直接使うか、別のツールを選んでください。"
+          },
+          "sources": ["credentials", "headless", "consumer"]
+        },
+        "scheduled": {
+          "id": "claude-login",
+          "status": "uncertain",
+          "offer": "withheld",
+          "reason": {
+            "en": "The Consumer Terms restrict automated access except with an API key or where Anthropic permits it. Claude Code has an official way to run unattended, but this route also uses the login kept by the Hub.",
+            "ja": "個人向け規約は、API キーを使う場合と Anthropic が認めた場合を除き、自動でのアクセスを制限しています。Claude Code には公式の無人実行がありますが、この使い方も Hub のログインを使います。"
+          },
+          "open": {
+            "en": "It is not stated whether schedules and patrols of third-party software count as permitted use of a plan.",
+            "ja": "第三者のソフトウェアによる予約や巡回が、プランで認められた使い方に当たるかは書かれていません。"
+          },
+          "guildbotics": {
+            "en": "Decide again after runs no longer use a login kept by the Hub.",
+            "ja": "Hub に保存したログインを使わない方式に変わってから、判断し直します。"
+          },
+          "user": {
+            "en": "Do not assign members that use Claude Code to schedules or patrols.",
+            "ja": "Claude Code を使うメンバーに、予約や巡回を割り当てないでください。"
+          },
+          "sources": ["consumer", "headless", "credentials"]
+        },
+        "read": {
+          "id": "claude-login",
+          "status": "uncertain",
+          "offer": "withheld",
+          "reason": {
+            "en": "You choose the material and the work, but the run still uses the login kept by the Hub.",
+            "ja": "読む対象と作業は自分が決めますが、実行には Hub のログインを使います。"
+          },
+          "open": {
+            "en": "No page was found about reading other people's posts on a schedule with a plan.",
+            "ja": "プランを使って他人の投稿を定期的に読むことについて、記載は見つかっていません。"
+          },
+          "guildbotics": {
+            "en": "Decide again after runs no longer use a login kept by the Hub.",
+            "ja": "Hub に保存したログインを使わない方式に変わってから、判断し直します。"
+          },
+          "sources": ["consumer", "credentials"]
+        },
+        "others": {
+          "id": "claude-login",
+          "status": "prohibited",
+          "offer": "withheld",
+          "reason": {
+            "en": "Anthropic does not let you share your login or make your account available to someone else.",
+            "ja": "Anthropic は、ログイン情報の共有や、自分のアカウントを他人に使わせることを認めていません。"
+          },
+          "sources": ["consumer", "credentials"]
+        }
+      }
+    },
+    "grok": {
+      "provider": "SpaceXSI (xAI)",
+      "version": "1.0.116",
+      "checked": "2026-12-26",
+      "login": "grok-oidc",
+      "summary": {
+        "en": "Uses your Grok account. The published terms do not settle whether the Hub may relay your login, so hold off until that is decided.",
+        "ja": "ご自身の Grok のアカウントを使います。Hub によるログインの中継は公開規約だけでは判断できず、結論が出るまで利用を見合わせてください。"
+      },
+      "facts": {
+        "contract": {
+          "en": "Runs count against the account you log in with. The provider's guide says that an account or an API key is needed, and that /usage in the CLI shows credit usage. The product page with plans could not be retrieved, so the plan you need and any charges beyond it are not checked. Check them with the provider before you log in. A successful login does not prove that a run is covered by a plan.",
+          "ja": "ログインしたアカウントの枠を使います。提供元の案内には、アカウントまたは API キーが必要なことと、CLI の /usage でクレジットの利用量が分かることが書かれています。プランを載せた製品ページは取得できなかったため、必要なプランと超過時の料金は未確認です。ログインの前に提供元で確かめてください。ログインできたことは、プランの枠に収まることの証明にはなりません。"
+        },
+        "credentials": {
+          "en": "You log in with the provider's device code. The Hub keeps the login encrypted and refreshes it. The environment a run works in gets only a stand-in value, and the Hub adds the real login when it relays to cli-chat-proxy.grok.com. Moving the Hub to another machine also moves the login.",
+          "ja": "提供元のデバイスコードでログインします。ログインは Hub が暗号化して保存・更新します。作業用の環境には代わりの値だけを渡し、cli-chat-proxy.grok.com への中継時に Hub が本物のログインを付けます。Hub を別のマシンへ移すと、ログインも移ります。"
+        },
+        "data": {
+          "en": "Instructions, the conversation, and the files and command output Grok Build reads go to the provider. The relay also carries account information and settings. It does not pass on the CLI's telemetry.",
+          "ja": "指示と会話、Grok Build が読んだファイルやコマンドの出力が提供元に送られます。アカウントの情報と設定の通信も中継します。CLI のテレメトリは中継しません。"
+        },
+        "risk": {
+          "en": "Runs can use up credits. If the provider judges automated use to be unauthorized, it may limit or suspend the account.",
+          "ja": "クレジットを消費することがあります。許可のない自動利用だと提供元が判断すると、アカウントが制限・停止されることがあります。"
+        },
+        "stop": {
+          "en": "To decline, do not log in, and select another tool. To stop, remove schedules and patrols, stop the service, and select another tool for every member. GuildBotics has no screen to delete a saved login, so check in the provider's account settings how to end that login.",
+          "ja": "見送る場合は、ログインせずに別のツールを選びます。やめる場合は、予約と巡回を外してサービスを止め、全メンバーのツールを変更します。保存済みのログインを消す画面はないため、そのログインを無効にする方法は提供元のアカウント設定で確認してください。"
+        }
+      },
+      "methods": [
+        {
+          "id": "account",
+          "supported": true,
+          "name": { "en": "Account login", "ja": "アカウントのログイン" },
+          "billing": { "en": "The account's plan or credits (details not checked)", "ja": "アカウントのプランまたはクレジット（詳細は未確認）" }
+        },
+        {
+          "id": "api-key",
+          "supported": false,
+          "name": { "en": "API key", "ja": "API キー" },
+          "billing": { "en": "The key's contract (details not checked)", "ja": "キーを発行した契約（詳細は未確認）" }
+        }
+      ],
+      "sources": {
+        "package": { "label": "npm @xai-official/grok", "url": "https://www.npmjs.com/package/@xai-official/grok" },
+        "installer": { "label": "Grok Build installer", "url": "https://x.ai/cli/install.sh" },
+        "license": { "label": "Apache License 2.0 §§2, 4, 6", "url": "https://www.apache.org/licenses/LICENSE-2.0" },
+        "product": { "label": "Grok Build", "url": "https://x.ai/build", "unread": true },
+        "overview": { "label": "Grok Build: Requirements", "url": "https://docs.grok.com/build/overview" },
+        "headless": { "label": "Grok Build: Headless mode, ACP", "url": "https://docs.grok.com/build/cli/headless-scripting" },
+        "enterprise": { "label": "Grok Build: Enterprise, Authentication", "url": "https://docs.grok.com/build/enterprise" },
+        "terms": { "label": "Terms of Service - Consumer §§2–4 (2026-10-27)", "url": "https://spacexsi.com/legal/terms-of-service" },
+        "business": { "label": "Terms of Service - Enterprise §§1–3 (2026-10-27)", "url": "https://spacexsi.com/legal/terms-of-service-enterprise" },
+        "use": { "label": "Acceptable Use Policy (2026-08-14)", "url": "https://spacexsi.com/legal/acceptable-use-policy" }
+      },
+      "recheck": ["version", "source", "terms", "pricing", "login", "trigger"],
+      "routes": {
+        "install": {
+          "id": "grok",
+          "status": "confirmed",
+          "offer": "offered",
+          "reason": {
+            "en": "The npm package of the same version declares Apache License 2.0, and the program from the installer GuildBotics uses is the same file. The license permits running it on your own machine. Handing a built environment to someone else needs the license text and third-party notices as well. The license does not cover the service.",
+            "ja": "同じ版の npm の配布物は Apache License 2.0 を宣言していて、GuildBotics が使うインストーラーの実行ファイルと一致します。この許諾は、自分のマシンでの実行を認めています。構築済みの環境を他人に渡すときは、許諾文と第三者の表示も必要です。この許諾はサービスの利用条件とは別です。"
+          },
+          "sources": ["installer", "package", "license"]
+        },
+        "login": {
+          "id": "grok",
+          "status": "uncertain",
+          "offer": "withheld",
+          "reason": {
+            "en": "The provider documents sign-in through an external program and by API key for organizations. The consumer terms do not let you share credentials.",
+            "ja": "提供元は、外部プログラムを使うログインと API キーを、組織向けに案内しています。個人向け規約は、認証情報の共有を認めていません。"
+          },
+          "open": {
+            "en": "No page was found that permits or prohibits software that keeps a personal login, refreshes it and relays it.",
+            "ja": "個人のログインを保存・更新・中継するソフトウェアを、認める記載も禁じる記載も見つかっていません。"
+          },
+          "guildbotics": {
+            "en": "Decide whether to offer this relay. Until then, hold off. This version still accepts the login.",
+            "ja": "この中継を提供するかを判断します。それまでは利用を見合わせてください。現在の版はログインを受け付けます。"
+          },
+          "user": {
+            "en": "Select another tool, or run the official Grok Build yourself in your terminal.",
+            "ja": "別のツールを選ぶか、自分の端末で公式の Grok Build を直接使ってください。"
+          },
+          "sources": ["enterprise", "terms", "overview", "product"]
+        },
+        "own": {
+          "id": "grok",
+          "status": "uncertain",
+          "offer": "withheld",
+          "reason": {
+            "en": "You may use Grok Build with your own account. A run through GuildBotics goes through the login kept by the Hub, which is not decided yet.",
+            "ja": "本人が自分のアカウントで Grok Build を使うことは認められています。GuildBotics を通した実行は、まだ判断できていない Hub のログインを使います。"
+          },
+          "open": {
+            "en": "The enterprise terms limit use to what was ordered and to permitted users. Whether that covers these runs depends on the contract.",
+            "ja": "法人向け規約は、利用を注文の範囲と許可された利用者に限っています。この実行が含まれるかは契約によります。"
+          },
+          "guildbotics": {
+            "en": "Decide this together with the login kept by the Hub.",
+            "ja": "Hub へのログイン保存と合わせて判断します。"
+          },
+          "sources": ["terms", "business"]
+        },
+        "scheduled": {
+          "id": "grok",
+          "status": "uncertain",
+          "offer": "withheld",
+          "reason": {
+            "en": "The provider documents unattended use in scripts and CI, while its use policy prohibits unauthorized automated access.",
+            "ja": "提供元はスクリプトや CI での無人の使い方を案内していますが、利用ポリシーは許可のない自動アクセスを禁じています。"
+          },
+          "open": {
+            "en": "It is not stated whether schedules and patrols with a personal login count as authorized.",
+            "ja": "個人のログインを使う予約や巡回が、許可された使い方に当たるかは書かれていません。"
+          },
+          "guildbotics": {
+            "en": "Decide this together with the login kept by the Hub.",
+            "ja": "Hub へのログイン保存と合わせて判断します。"
+          },
+          "user": {
+            "en": "Do not assign members that use Grok Build to schedules or patrols.",
+            "ja": "Grok Build を使うメンバーに、予約や巡回を割り当てないでください。"
+          },
+          "sources": ["headless", "use"]
+        },
+        "read": {
+          "id": "grok",
+          "status": "uncertain",
+          "offer": "withheld",
+          "reason": {
+            "en": "You choose the material and the work, but you also need the right to send the posts to the provider.",
+            "ja": "読む対象と作業は自分が決めますが、投稿を提供元に送る権利があることも必要です。"
+          },
+          "open": {
+            "en": "No page was found about reading other people's posts on a schedule with a personal login.",
+            "ja": "個人のログインで他人の投稿を定期的に読むことについて、記載は見つかっていません。"
+          },
+          "guildbotics": {
+            "en": "Decide this together with the login kept by the Hub.",
+            "ja": "Hub へのログイン保存と合わせて判断します。"
+          },
+          "sources": ["terms", "use"]
+        },
+        "others": {
+          "id": "grok",
+          "status": "prohibited",
+          "offer": "withheld",
+          "reason": {
+            "en": "The provider does not let you make your account available to anyone else.",
+            "ja": "提供元は、自分のアカウントを他人に使わせることを認めていません。"
+          },
+          "sources": ["terms", "business"]
+        }
+      }
+    }
+  }
+}

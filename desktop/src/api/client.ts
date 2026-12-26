@@ -790,6 +790,37 @@ export type EnvironmentImagesResponse = {
 };
 
 // One AI CLI tool of the catalog as this device can run it.
+export type CliTermsNote = { heading: string; text: string };
+
+export type CliTermsRoute = {
+  use: string;
+  id: string;
+  name: string;
+  about: string;
+  status: "confirmed" | "conditional" | "contract" | "uncertain" | "prohibited";
+  status_text: string;
+  offer: "offered" | "choice" | "withheld";
+  offer_text: string;
+  notes: CliTermsNote[];
+  // `unread` marks a page that could not be retrieved, so its content is unknown.
+  sources: Array<{ label: string; url: string; unread: boolean }>;
+};
+
+// The terms, charges and risks of an AI CLI tool, worded by the server.
+export type CliTerms = {
+  provider: string;
+  summary: string;
+  position: string;
+  checked: string;
+  facts: CliTermsNote[];
+  methods_heading: string;
+  methods: Array<{ id: string; name: string; billing: string; supported: boolean; state: string }>;
+  routes_heading: string;
+  routes: CliTermsRoute[];
+  recheck: CliTermsNote;
+  unread: string;
+};
+
 export type EnvironmentToolStatus = {
   members: Array<{ person_id: string; name: string; slot: string }>;
   name: string;
@@ -804,6 +835,7 @@ export type EnvironmentToolStatus = {
   problem: string;
   usage_supported: boolean;
   usage_check: CliAgentUsageCheck | null;
+  terms: CliTerms | null;
 };
 
 // The shared declaration of the agent environment: what every device builds.
