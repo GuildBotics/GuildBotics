@@ -184,10 +184,12 @@ result and the ticket for confirmation.
 - Let active work or CI finish. Respect a pause until the owner resumes the
   work. A delivery to the command's own ticket can bring an answer wait back
   to patrol. It does not resume paused work or change a review decision.
-- If the assignee changed, confirm the intended recipient with the owner.
-  An attachment prepared for the previous assignee stays pending. For a
-  changed set of findings, check that a fresh analysis covers the remaining
-  findings. Never forward an old mixed attachment yourself.
+- Check the current assignee and open findings on the ticket. If the ticket
+  is unassigned, ask the owner to assign it. After a reassignment the command
+  gathers fresh material for the new assignee. It also rebuilds mixed batches
+  when only some findings remain. If a path is still missing, check the
+  analysis and SARIF, then retry when the path is available. Do not forward
+  the former assignee's attachment or restore the former assignment.
 - Rerun the registered command as the same member after checking the above.
   It checks posted comments before retrying saved attachments, including
   those from earlier analyses. If the ticket still shows no comment, check

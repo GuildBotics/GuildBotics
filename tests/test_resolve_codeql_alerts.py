@@ -465,7 +465,10 @@ class World:
                 "revision": 1,
                 "body": content,
                 "state": "open",
-                "assignee": {"name": options["--assignee"]},
+                "assignee": {
+                    "name": options["--assignee"],
+                    "assigned_at": self.stamp(),
+                },
                 "created_at": self.stamp(),
             }
         elif verb == "ticket update":
@@ -1655,7 +1658,7 @@ def test_refused_delivery_does_not_block_other_findings(world: World) -> None:
         assert url in world.state["supplements"]
         assert "7" not in world.state["materials"]
         assert "codeql-update" not in world.posts[-1]
-    ticket["assignee"] = {"name": "yuki"}
+    ticket["assignee"] = None
     world.run()
     assert not world.comments.get(url)
     ticket["assignee"] = {"name": "robot"}
@@ -1722,3 +1725,107 @@ def test_delivery_to_a_subset_does_not_send_a_retired_finding(world: World) -> N
     [comment] = world.comments[ticket["url"]]
     assert list(world.material(comment)) == ["7"]
     assert "8" not in world.state["materials"]
+
+
+@pytest.mark.parametrize("pending", [False, True])
+def test_reassigned_ticket_receives_fresh_evidence_once(
+    world: World, pending: bool
+) -> None:
+    world.alert(7)
+    world.analyze(7)
+    world.reports[1]["runs"][0].pop("properties")
+    world.run()
+    [ticket] = world.opened("yuki")
+    if pending:
+        world.commit({"note": "old"})
+        world.analyze(7)
+        world.down.add("ticket comment")
+        world.run()
+    ticket["assignee"] = {"name": "aiko"}
+    world.commit({"note": "current"})
+    world.analyze(7)
+    world.run()
+    world.run()
+    [comment] = world.comments[ticket["url"]]
+    assert world.branches["main"] in comment["body"]
+    assert "unready" not in world.material(comment)["7"]["evidence"]
+
+
+def test_unsent_paths_of_a_mixed_batch_can_be_recovered(world: World) -> None:
+    world.commit(
+        {
+            "store/store.go": STORE
+            + "".join(f'func Caller{i}() {{ read("x") }}\n' for i in range(5))
+        }
+    )
+    world.alert(7)
+    world.alert(8)
+
+    def analyze(first: list[int], second: list[int]) -> None:
+        world.commit({"note": world.stamp()})
+        world.analyze(7, 8)
+        run = world.reports[len(world.analyses) - 1]["runs"][0]
+        run.pop("properties")
+        for result, lines in zip(run["results"], [first, second], strict=True):
+            result["codeFlows"] = [
+                {"threadFlows": [{"locations": [_step(i), _step(8)]}]} for i in lines
+            ]
+        world.run()
+
+    analyze([13], [13])
+    [ticket] = world.opened("yuki")
+    world.down.add("ticket comment")
+    analyze([14, 15], [14, 15])
+    world.down.add("ticket comment")
+    analyze([16], [14, 15])
+    world.alerts[8]["state"] = "fixed"
+    analyze([16], [14, 15])
+    analyze([14, 15], [14, 15])
+    world.run()
+    assert [
+        len(world.material(c)["7"]["evidence"]["flows"])
+        for c in world.comments[ticket["url"]]
+    ] == [1, 2]
+
+
+def test_recovered_partial_batch_is_retired_after_reassignment(world: World) -> None:
+    world.alert(7)
+    world.analyze(7)
+    run = world.reports[1]["runs"][0]
+    results = run.pop("results")
+    world.run()
+    [ticket] = world.opened("yuki")
+    run["results"] = results
+    run.pop("properties")
+    world.down.add("ticket comment")
+    world.run()
+    ticket["assignee"] = {"name": "aiko"}
+    world.run()
+    assert len(world.comments[ticket["url"]]) == 1
+    ticket["assignee"] = {"name": "yuki"}
+    world.run()
+    assert len(world.comments[ticket["url"]]) == 1
+
+
+def test_legacy_delivery_checks_assignment_time_before_reusing_material(
+    world: World,
+) -> None:
+    world.alert(7)
+    world.analyze(7)
+    world.run()
+    [ticket] = world.opened("yuki")
+    url = ticket["url"]
+    world.state["materials"].clear()
+    world.down.add("ticket comment")
+    world.run()
+    [batch] = world.state["supplements"][url]
+    world.state["pending"][f"materials:{url}"] = batch.pop("at")
+    del batch["recipient"]
+    world.state["supplements"][url] = batch
+    world.settings["assignee"] = "aiko"
+    ticket["assignee"] = {"name": "aiko", "assigned_at": world.stamp()}
+    world.commit({"note": "fresh"})
+    world.analyze(7)
+    world.run()
+    [comment] = world.comments[url]
+    assert world.branches["main"] in comment["body"]

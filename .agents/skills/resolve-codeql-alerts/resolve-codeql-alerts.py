@@ -2252,22 +2252,47 @@ class Upkeep:
         return self.attach_file(f"codeql-findings-{pull}-{head[:12]}", evidence)
 
     @staticmethod
-    def coverage(item: Json, previous: Json | None = None) -> Json:
-        """Record new paths across samples, but compare gaps on like paths only."""
+    def coverage(item: Json) -> Json:
+        """Describe only the paths included in this attachment."""
         evidence = item["evidence"]
         if not evidence.get("flows"):
             return {}
         if "unready" not in evidence:
             return {"complete": True}
-        previous = previous or {}
-        known = set(previous.get("flows", []))
-        paths = {flow["id"] for flow in evidence["flows"]}
-        sample = digest(json.dumps(sorted(paths)))
-        samples = previous.get("samples", {})
-        gaps = sorted(evidence["gaps"])
-        if paths <= known and not set(gaps) < set(samples.get(sample, [])):
-            return {}
-        return {"flows": sorted(known | paths), "samples": samples | {sample: gaps}}
+        paths = sorted({flow["id"] for flow in evidence["flows"]})
+        return {
+            "flows": paths,
+            "samples": {digest(json.dumps(paths)): sorted(evidence["gaps"])},
+        }
+
+    @staticmethod
+    def improves(update: Json, known: Json) -> bool:
+        """Compare gaps only between samples with the same paths."""
+        if known.get("complete"):
+            return False
+        return bool(
+            update.get("complete")
+            or set(update.get("flows", [])) - set(known.get("flows", []))
+            or any(
+                set(gaps) < set(known.get("samples", {}).get(sample, []))
+                for sample, gaps in update.get("samples", {}).items()
+            )
+        )
+
+    @staticmethod
+    def include_coverage(target: Json, additions: Json) -> None:
+        """Combine actual attachment contents within one delivery state."""
+        for n, update in additions.items():
+            old = target.get(n, {})
+            if old.get("complete"):
+                continue
+            if update.get("complete"):
+                target[n] = update
+            else:
+                target[n] = {
+                    "flows": sorted(set(old.get("flows", [])) | set(update["flows"])),
+                    "samples": old.get("samples", {}) | update["samples"],
+                }
 
     def new_material(
         self, url: str, alerts: list[Json], head: str, previous: Json
@@ -2280,7 +2305,7 @@ class Upkeep:
         updates = {
             n: coverage
             for n, item in materials.items()
-            if (coverage := self.coverage(item, previous.get(n)))
+            if self.improves(coverage := self.coverage(item), previous.get(n, {}))
         }
         improved = {n: materials[n] for n in updates}
         if not improved:
@@ -2305,14 +2330,26 @@ class Upkeep:
         batches = self.state.setdefault("supplements", {})
         # The first batch may already have a marker from a lost reply.
         queue = batches.get(url, [])
-        if isinstance(queue, dict):
-            queue = batches[url] = [queue]
         numbers = {str(a["number"]) for a in alerts}
-        expected = (
-            self.owner
-            if any(self.state["tried"].get(n, 0) > 1 for n in numbers)
-            else self.assignee
-        )
+        assignment = ticket.get("assignee") or {}
+        assignee = assignment.get("name", "")
+        if isinstance(queue, dict):
+            # A single legacy batch has no recipient. Only an assignment
+            # predating its marker can establish who held the ticket.
+            at = pending.pop(key, None)
+            since = assignment.get("assigned_at")
+            unchanged = at and since and _moment(since) <= _moment(at)
+            queue["recipient"] = assignee if unchanged else ""
+            queue["at"] = at or stamp()
+            queue = batches[url] = [queue]
+            self.save()
+
+        def eligible(batch: Json) -> bool:
+            return (
+                bool(assignee)
+                and same(assignee, batch["recipient"])
+                and batch["coverage"].keys() <= numbers
+            )
 
         def content(batch: Json) -> str:
             return f"{batch['body']}\n\n<!-- {self.marker(key, batch['at'])} -->"
@@ -2324,44 +2361,43 @@ class Upkeep:
             )
 
         def confirm(batch: Json) -> None:
-            sent.update({n: c for n, c in batch["coverage"].items() if n in numbers})
+            self.include_coverage(
+                sent, {n: c for n, c in batch["coverage"].items() if n in numbers}
+            )
             queue.remove(batch)
             self.save()
             self.notes.append(f"資料の配布を確認しました。{url}")
 
         # Reconcile before gathering. A reply may have been lost before the
         # latest analysis retired some of the findings on this ticket.
-        previous = sent.copy()
         for batch in queue.copy():
-            batch.setdefault("recipient", expected)
-            if "at" not in batch:
-                batch["at"] = pending.pop(key, None) or stamp()
-                self.save()
             if received(content(batch)):
                 confirm(batch)
-                previous.update(sent)
-            elif batch["coverage"].keys() <= numbers:
-                previous.update(batch["coverage"])
-            else:
-                # Never forward a mixed attachment to a subset.
-                self.notes.append(
-                    f"{url} 指摘の対象が変わったため、残る指摘の資料を再取得します。"
-                )
+
+        def needed(batch: Json) -> bool:
+            return any(
+                self.state["findings"].get(n) == url
+                and self.improves(update, sent.get(n, {}))
+                for n, update in batch["coverage"].items()
+            )
+
+        queue[:] = [batch for batch in queue if needed(batch)]
+        if not assignee:
+            self.notes.append(f"配布保留 {url} 担当者を確認し、再実行してください。")
+            return
+        previous = sent.copy()
+        for batch in queue:
+            if eligible(batch):
+                self.include_coverage(previous, batch["coverage"])
         if head and (addition := self.new_material(url, alerts, head, previous)):
-            queue.append(addition | {"recipient": expected, "at": stamp()})
+            queue.append(addition | {"recipient": assignee, "at": stamp()})
             batches[url] = queue
             self.save()
 
         for batch in queue.copy():
-            if not batch["coverage"].keys() <= numbers:
+            if not eligible(batch):
                 continue
             body = content(batch)
-            assignee = (ticket.get("assignee") or {}).get("name", "")
-            if not same(assignee, batch["recipient"]):
-                self.notes.append(
-                    f"配布保留 {url} 担当変更を確認してください。元の担当者向けの資料は送っていません。"
-                )
-                continue
             self.host.member(
                 "ticket",
                 "comment",
@@ -2377,19 +2413,13 @@ class Upkeep:
                 )
                 break
             confirm(batch)
-        # Retire stale attachments only after the remaining targets have
-        # complete replacements or have left this ticket.
-        queue[:] = [
-            batch
-            for batch in queue
-            if any(
-                self.state["findings"].get(n) == url
-                and not sent.get(n, {}).get("complete")
-                for n in batch["coverage"]
-            )
-        ]
+        queue[:] = [batch for batch in queue if needed(batch)]
         if not queue:
             batches.pop(url, None)
+        elif any(not eligible(batch) for batch in queue):
+            self.notes.append(
+                f"配布保留 {url} 担当または対象が変わった資料は転送せず、次の解析で再取得します。"
+            )
 
     def findings(self) -> list[Json]:
         """Give every open finding of the default branch to a member, one ticket
