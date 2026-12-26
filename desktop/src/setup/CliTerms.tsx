@@ -2,7 +2,12 @@ import { Anchor, Button, Group, List, Modal, Stack, Text, Title } from "@mantine
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import type { CliTermsNote, CliTermsRoute, EnvironmentToolStatus } from "../api/client";
+import type {
+  CliTermsNote,
+  CliTermsRoute,
+  CliTermsSource,
+  EnvironmentToolStatus,
+} from "../api/client";
 import { StateBadge, type Tone } from "../repository/components/common";
 
 const STATUS_TONES: Record<CliTermsRoute["status"], Tone> = {
@@ -13,13 +18,29 @@ const STATUS_TONES: Record<CliTermsRoute["status"], Tone> = {
   prohibited: "danger",
 };
 
-function Note({ note }: { note: CliTermsNote }) {
+function Sources({ sources, unread }: { sources: CliTermsSource[]; unread: string }) {
+  return (
+    <List size="xs">
+      {sources.map((source) => (
+        <List.Item key={source.label}>
+          <Anchor href={source.url} target="_blank" rel="noopener noreferrer" size="xs">
+            {source.label}
+          </Anchor>
+          {source.unread && ` (${unread})`}
+        </List.Item>
+      ))}
+    </List>
+  );
+}
+
+function Note({ note, unread }: { note: CliTermsNote; unread: string }) {
   return (
     <div>
       <Text size="sm" fw={600}>
         {note.heading}
       </Text>
       <Text size="sm">{note.text}</Text>
+      {note.sources && <Sources sources={note.sources} unread={unread} />}
     </div>
   );
 }
@@ -52,10 +73,12 @@ export function CliTerms({ tool }: { tool: EnvironmentToolStatus }) {
         closeButtonProps={{ "aria-label": t("setup.intelligence.environment.termsClose") }}
       >
         <Stack>
-          <Text size="sm">{terms.summary}</Text>
+          <Text size="sm">
+            {terms.provider}: {terms.summary}
+          </Text>
           <Text size="sm">{terms.position}</Text>
           {terms.facts.map((fact) => (
-            <Note key={fact.heading} note={fact} />
+            <Note key={fact.heading} note={fact} unread={terms.unread} />
           ))}
           <Title order={5}>{terms.methods_heading}</Title>
           <List size="sm" spacing="xs">
@@ -87,21 +110,12 @@ export function CliTerms({ tool }: { tool: EnvironmentToolStatus }) {
                 {route.about}
               </Text>
               {route.notes.map((note) => (
-                <Note key={note.heading} note={note} />
+                <Note key={note.heading} note={note} unread={terms.unread} />
               ))}
-              <List size="xs">
-                {route.sources.map((source) => (
-                  <List.Item key={source.label}>
-                    <Anchor href={source.url} target="_blank" rel="noopener noreferrer" size="xs">
-                      {source.label}
-                    </Anchor>
-                    {source.unread && ` (${terms.unread})`}
-                  </List.Item>
-                ))}
-              </List>
+              <Sources sources={route.sources} unread={terms.unread} />
             </Stack>
           ))}
-          <Note note={terms.recheck} />
+          <Note note={terms.recheck} unread={terms.unread} />
           <Text size="xs" c="dimmed">
             {terms.checked}
           </Text>

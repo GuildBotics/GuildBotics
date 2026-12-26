@@ -7,7 +7,14 @@ export function cliTerms(overrides: Partial<CliTerms> = {}): CliTerms {
     summary: "Uses your own plan.",
     position: "You contract with the provider.",
     checked: "Checked on 2026-12-26 with version 1.0.0.",
-    facts: [{ heading: "How to decline or stop", text: "Do not log in." }],
+    facts: [
+      {
+        heading: "Contract and charges",
+        text: "Your plan is used.",
+        sources: [{ label: "Prices", url: "https://example.com/prices", unread: false }],
+      },
+      { heading: "How to decline or stop", text: "Do not log in." },
+    ],
     methods_heading: "Ways to sign in",
     methods: [
       { id: "plan", name: "Plan login", billing: "Plan", supported: true, state: "Used" },

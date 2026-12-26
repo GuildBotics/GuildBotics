@@ -15,6 +15,9 @@ const termsFile = "guildbotics/templates/locales/intelligences/cli_terms.json"
 // order people meet them.
 var uses = []string{"install", "login", "own", "scheduled", "read", "others"}
 
+// facts is what is told of every tool, in order.
+var facts = []string{"contract", "credentials", "data", "risk", "stop"}
+
 // text is one sentence in each language of the screens.
 type text map[string]string
 
@@ -33,20 +36,25 @@ type termsRoute struct {
 	Sources []string `json:"sources"`
 }
 
+type termsFact struct {
+	Text    text     `json:"text"`
+	Sources []string `json:"sources"`
+}
+
 type toolTerms struct {
 	Provider string `json:"provider"`
-	// Version and Login are what was judged: the release, and the format in
-	// which the catalog says the login is kept.
-	Version string          `json:"version"`
-	Login   string          `json:"login"`
-	Checked string          `json:"checked"`
-	Summary text            `json:"summary"`
-	Facts   map[string]text `json:"facts"`
+	// Version is the release that was judged.
+	Version string               `json:"version"`
+	Checked string               `json:"checked"`
+	Summary text                 `json:"summary"`
+	Facts   map[string]termsFact `json:"facts"`
 	Methods []struct {
-		ID        string `json:"id"`
-		Supported bool   `json:"supported"`
-		Name      text   `json:"name"`
-		Billing   text   `json:"billing"`
+		ID string `json:"id"`
+		// Login is the format in which the catalog says the login is kept,
+		// for the one way to sign in that GuildBotics uses.
+		Login   string `json:"login"`
+		Name    text   `json:"name"`
+		Billing text   `json:"billing"`
 	} `json:"methods"`
 	Sources map[string]TermsSource `json:"sources"`
 	Recheck []string               `json:"recheck"`
@@ -77,10 +85,11 @@ type TermsSource struct {
 	Unread bool   `json:"unread"`
 }
 
-// TermsNote is a sentence under its heading.
+// TermsNote is a sentence under its heading, with the pages it rests on.
 type TermsNote struct {
-	Heading string `json:"heading"`
-	Text    string `json:"text"`
+	Heading string        `json:"heading"`
+	Text    string        `json:"text"`
+	Sources []TermsSource `json:"sources,omitempty"`
 }
 
 // TermsMethod is a way to sign in to the tool.
@@ -144,29 +153,39 @@ func ToolTerms(tool, pin, language string) (*Terms, error) {
 	if !found {
 		return nil, fmt.Errorf("%s has no terms in %s", tool, termsFile)
 	}
-	language = base.Language(language)
+	return ledger.words(judged, pin, base.Language(language)), nil
+}
+
+func (ledger termsLedger) words(judged toolTerms, pin, language string) *Terms {
 	label := func(name string) string { return ledger.Labels[name][language] }
+	pages := func(names []string) []TermsSource {
+		var sources []TermsSource
+		for _, name := range names {
+			sources = append(sources, judged.Sources[name])
+		}
+		return sources
+	}
 	terms := &Terms{Provider: judged.Provider, Summary: judged.Summary[language], Position: ledger.Position[language],
 		Checked:        strings.NewReplacer("{date}", judged.Checked, "{version}", judged.Version).Replace(label("checked")),
 		MethodsHeading: label("methods"), RoutesHeading: label("routes"), Unread: label("unread")}
 	if !pins(pin, judged.Version) {
 		terms.Checked += " " + label("changed")
 	}
-	for _, fact := range []string{"contract", "credentials", "data", "risk", "stop"} {
-		terms.Facts = append(terms.Facts, TermsNote{label(fact), judged.Facts[fact][language]})
+	for _, fact := range facts {
+		terms.Facts = append(terms.Facts, TermsNote{label(fact), judged.Facts[fact].Text[language], pages(judged.Facts[fact].Sources)})
 	}
 	for _, method := range judged.Methods {
 		state := "unsupported"
-		if method.Supported {
+		if method.Login != "" {
 			state = "supported"
 		}
-		terms.Methods = append(terms.Methods, TermsMethod{method.ID, method.Name[language], method.Billing[language], method.Supported, label(state)})
+		terms.Methods = append(terms.Methods, TermsMethod{method.ID, method.Name[language], method.Billing[language], method.Login != "", label(state)})
 	}
 	for _, name := range uses {
 		use, route := ledger.Uses[name], judged.Routes[name]
 		worded := TermsRoute{Use: name, ID: route.ID, Name: use.Name[language], About: use.About[language],
 			Status: route.Status, StatusText: ledger.Statuses[route.Status][language],
-			Offer: route.Offer, OfferText: ledger.Offers[route.Offer][language]}
+			Offer: route.Offer, OfferText: ledger.Offers[route.Offer][language], Sources: pages(route.Sources)}
 		for _, note := range []struct {
 			label       string
 			own, shared text
@@ -181,11 +200,8 @@ func ToolTerms(tool, pin, language string) (*Terms, error) {
 				said = note.shared
 			}
 			if said != nil {
-				worded.Notes = append(worded.Notes, TermsNote{label(note.label), said[language]})
+				worded.Notes = append(worded.Notes, TermsNote{label(note.label), said[language], nil})
 			}
-		}
-		for _, source := range route.Sources {
-			worded.Sources = append(worded.Sources, judged.Sources[source])
 		}
 		terms.Routes = append(terms.Routes, worded)
 	}
@@ -197,8 +213,8 @@ func ToolTerms(tool, pin, language string) (*Terms, error) {
 	if language == "ja" {
 		separator = "、"
 	}
-	terms.Recheck = TermsNote{label("recheck"), strings.Join(changes, separator)}
-	return terms, nil
+	terms.Recheck = TermsNote{label("recheck"), strings.Join(changes, separator), nil}
+	return terms
 }
 
 // pins is whether an npm package or install script names exactly version.
@@ -210,11 +226,21 @@ func pins(pin, version string) bool {
 func (t Terms) String() string {
 	var out strings.Builder
 	line := func(parts ...string) { out.WriteString(strings.Join(parts, "") + "\n") }
+	pages := func(indent string, sources []TermsSource) {
+		for _, source := range sources {
+			unread := ""
+			if source.Unread {
+				unread = " (" + t.Unread + ")"
+			}
+			line(indent, source.Label, unread, " ", source.URL)
+		}
+	}
 	line(t.Provider, ": ", t.Summary)
 	line(t.Position)
 	line(t.Checked)
 	for _, fact := range t.Facts {
 		line("\n", fact.Heading, "\n  ", fact.Text)
+		pages("  ", fact.Sources)
 	}
 	line("\n", t.MethodsHeading)
 	for _, method := range t.Methods {
@@ -227,13 +253,7 @@ func (t Terms) String() string {
 		for _, note := range route.Notes {
 			line("    ", note.Heading, ": ", note.Text)
 		}
-		for _, source := range route.Sources {
-			unread := ""
-			if source.Unread {
-				unread = " (" + t.Unread + ")"
-			}
-			line("    ", source.Label, unread, " ", source.URL)
-		}
+		pages("    ", route.Sources)
 	}
 	line("\n", t.Recheck.Heading, "\n  ", t.Recheck.Text)
 	return out.String()

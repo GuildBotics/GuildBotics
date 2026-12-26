@@ -110,49 +110,58 @@
       "provider": "OpenAI",
       "version": "0.180.0",
       "checked": "2026-12-26",
-      "login": "codex-chatgpt",
       "summary": {
         "en": "Uses your ChatGPT plan. Whether the Hub may relay your login is not settled by the published terms, so decide after reading the details.",
         "ja": "ご自身の ChatGPT のプランを使います。Hub によるログインの中継は公開規約だけでは判断しきれないため、詳細を読んで選んでください。"
       },
       "facts": {
         "contract": {
-          "en": "Runs count against the ChatGPT plan or workspace you log in with. After the plan's limit, credits you hold can be used on eligible plans, and a workspace may buy more. Check usage and credits in ChatGPT's settings, or with your workspace administrator. A successful login does not prove that a run is covered by the plan. The OpenAI API key you enter for the LLM is a separate contract and does not change what Codex uses.",
-          "ja": "ログインした ChatGPT のプランまたはワークスペースの枠を使います。対象のプランでは、上限に達したあと手持ちのクレジットが使われることがあり、ワークスペースでは追加購入もできます。利用量とクレジットは ChatGPT の設定か、ワークスペースの管理者に確認してください。ログインできたことは、プランの枠に収まることの証明にはなりません。LLM 用に登録する OpenAI の API キーは別の契約で、登録しても Codex の利用枠は変わりません。"
+          "text": {
+            "en": "Runs count against the ChatGPT plan or workspace you log in with. After the plan's limit, credits you hold can be used on eligible plans, and a workspace may buy more. Check usage and credits in ChatGPT's settings, or with your workspace administrator. A successful login does not prove that a run is covered by the plan. The OpenAI API key you enter for the LLM is a separate contract and does not change what Codex uses.",
+            "ja": "ログインした ChatGPT のプランまたはワークスペースの枠を使います。対象のプランでは、上限に達したあと手持ちのクレジットが使われることがあり、ワークスペースでは追加購入もできます。利用量とクレジットは ChatGPT の設定か、ワークスペースの管理者に確認してください。ログインできたことは、プランの枠に収まることの証明にはなりません。LLM 用に登録する OpenAI の API キーは別の契約で、登録しても Codex の利用枠は変わりません。"
+          },
+          "sources": ["pricing"]
         },
         "credentials": {
-          "en": "You log in with OpenAI's device code. The Hub keeps the login encrypted. The environment a run works in gets only a stand-in value, and the Hub adds the real login when it relays to chatgpt.com. Moving the Hub to another machine also moves the login.",
-          "ja": "OpenAI のデバイスコードでログインします。ログインは Hub が暗号化して保存します。作業用の環境には代わりの値だけを渡し、chatgpt.com への中継時に Hub が本物のログインを付けます。Hub を別のマシンへ移すと、ログインも移ります。"
+          "text": {
+            "en": "You log in with OpenAI's device code. The Hub keeps the login encrypted. The environment a run works in gets only a stand-in value, and the Hub adds the real login when it relays to chatgpt.com. Moving the Hub to another machine also moves the login.",
+            "ja": "OpenAI のデバイスコードでログインします。ログインは Hub が暗号化して保存します。作業用の環境には代わりの値だけを渡し、chatgpt.com への中継時に Hub が本物のログインを付けます。Hub を別のマシンへ移すと、ログインも移ります。"
+          }
         },
         "data": {
-          "en": "Instructions, the conversation, and the files and command output Codex reads go to OpenAI. The relay also carries usage, account settings, plugins and the apps connected to your ChatGPT account.",
-          "ja": "指示と会話、Codex が読んだファイルやコマンドの出力が OpenAI に送られます。利用量、アカウントの設定、プラグイン、ChatGPT に接続済みのアプリの通信も中継します。"
+          "text": {
+            "en": "Instructions, the conversation, and the files and command output Codex reads go to OpenAI. The relay also carries usage, account settings, plugins and the apps connected to your ChatGPT account.",
+            "ja": "指示と会話、Codex が読んだファイルやコマンドの出力が OpenAI に送られます。利用量、アカウントの設定、プラグイン、ChatGPT に接続済みのアプリの通信も中継します。"
+          }
         },
         "risk": {
-          "en": "Runs can use up the plan for your other work or spend credits. If OpenAI judges a use to be against its terms, it may limit or suspend the account.",
-          "ja": "ほかの作業に使うプランの枠やクレジットを消費することがあります。規約に反する使い方だと OpenAI が判断すると、アカウントが制限・停止されることがあります。"
+          "text": {
+            "en": "Runs can use up the plan for your other work or spend credits. If OpenAI judges a use to be against its terms, it may limit or suspend the account.",
+            "ja": "ほかの作業に使うプランの枠やクレジットを消費することがあります。規約に反する使い方だと OpenAI が判断すると、アカウントが制限・停止されることがあります。"
+          },
+          "sources": ["terms"]
         },
         "stop": {
-          "en": "To decline, do not log in, and select another tool. To stop, remove schedules and patrols, stop the service, and select another tool for every member. GuildBotics has no screen to delete a saved login, so check in your ChatGPT account settings how to end that login.",
-          "ja": "見送る場合は、ログインせずに別のツールを選びます。やめる場合は、予約と巡回を外してサービスを止め、全メンバーのツールを変更します。保存済みのログインを消す画面はないため、そのログインを無効にする方法は ChatGPT のアカウント設定で確認してください。"
+          "text": {
+            "en": "To decline, do not log in, and select another tool. To stop, remove schedules and patrols, stop the service, and select another tool for every member. GuildBotics has no screen to delete a saved login, so check in your ChatGPT account settings how to end that login.",
+            "ja": "見送る場合は、ログインせずに別のツールを選びます。やめる場合は、予約と巡回を外してサービスを止め、全メンバーのツールを変更します。保存済みのログインを消す画面はないため、そのログインを無効にする方法は ChatGPT のアカウント設定で確認してください。"
+          }
         }
       },
       "methods": [
         {
           "id": "chatgpt",
-          "supported": true,
+          "login": "codex-chatgpt",
           "name": { "en": "ChatGPT login", "ja": "ChatGPT ログイン" },
           "billing": { "en": "Your plan's allowance, then credits", "ja": "プランの枠。超えた分はクレジット" }
         },
         {
           "id": "api-key",
-          "supported": false,
           "name": { "en": "OpenAI API key", "ja": "OpenAI の API キー" },
           "billing": { "en": "Pay as you go at API rates", "ja": "API の単価での従量課金" }
         },
         {
           "id": "access-token",
-          "supported": false,
           "name": { "en": "Codex access token (Business, Enterprise)", "ja": "Codex アクセストークン（Business・Enterprise）" },
           "billing": { "en": "Your organization's workspace", "ja": "組織のワークスペース" }
         }
@@ -275,55 +284,64 @@
       "provider": "Anthropic",
       "version": "2.1.358",
       "checked": "2026-12-26",
-      "login": "claude-oauth",
       "summary": {
         "en": "Uses your Claude plan. Anthropic's terms do not let other products keep or relay a Claude.ai login, so do not log in through the Hub.",
         "ja": "ご自身の Claude のプランを使います。Anthropic の規約は、ほかの製品が Claude.ai のログインを保存・中継することを認めていないため、Hub ではログインしないでください。"
       },
       "facts": {
         "contract": {
-          "en": "Claude Code's own login can lead to two different bills: a Claude.ai plan, or pay as you go for a Claude Console organization. The Hub accepts only the Claude.ai plan. If usage credits are on, use beyond the plan's limit is charged separately. Turn them on or off and set a limit under Settings → Usage on claude.ai, or in your organization's settings for Team and Enterprise. Being logged in does not mean that a run is covered by the plan, and Anthropic's pages do not say whether unattended runs (claude -p) are. The Anthropic API key you enter for the LLM is a separate contract and does not change what Claude Code uses.",
-          "ja": "Claude Code の公式ログインには、Claude.ai の契約プランと、Claude Console の組織への従量課金という 2 つの請求先があります。Hub が受け付けるのは Claude.ai のプランだけです。追加利用（usage credits）が有効だと、プランの上限を超えた分は別に課金されます。有効・無効と上限額は、claude.ai の Settings → Usage、Team と Enterprise では組織の設定で管理します。ログイン済みでも、プランの枠に収まるとは限りません。無人実行（claude -p）がプランの枠に含まれるかも、公式ページには書かれていません。LLM 用に登録する Anthropic の API キーは別の契約で、登録しても Claude Code の請求先は変わりません。"
+          "text": {
+            "en": "Claude Code's own login can lead to two different bills: a Claude.ai plan, or pay as you go for a Claude Console organization. The Hub accepts only the Claude.ai plan. If usage credits are on, use beyond the plan's limit is charged separately. Turn them on or off and set a limit under Settings → Usage on claude.ai, or in your organization's settings for Team and Enterprise. Being logged in does not mean that a run is covered by the plan, and Anthropic's pages do not say whether unattended runs (claude -p) are. The Anthropic API key you enter for the LLM is a separate contract and does not change what Claude Code uses.",
+            "ja": "Claude Code の公式ログインには、Claude.ai の契約プランと、Claude Console の組織への従量課金という 2 つの請求先があります。Hub が受け付けるのは Claude.ai のプランだけです。追加利用（usage credits）が有効だと、プランの上限を超えた分は別に課金されます。有効・無効と上限額は、claude.ai の Settings → Usage、Team と Enterprise では組織の設定で管理します。ログイン済みでも、プランの枠に収まるとは限りません。無人実行（claude -p）がプランの枠に含まれるかも、公式ページには書かれていません。LLM 用に登録する Anthropic の API キーは別の契約で、登録しても Claude Code の請求先は変わりません。"
+          },
+          "sources": ["costs", "auth"]
         },
         "credentials": {
-          "en": "You log in with Anthropic's own screens. The Hub then keeps the login encrypted and refreshes it. The environment a run works in gets only a stand-in value, and the Hub adds the real login when it relays to api.anthropic.com. Moving the Hub to another machine also moves the login. This is the part the terms prohibit.",
-          "ja": "Anthropic の公式の画面でログインします。そのログインを Hub が暗号化して保存・更新します。作業用の環境には代わりの値だけを渡し、api.anthropic.com への中継時に Hub が本物のログインを付けます。Hub を別のマシンへ移すと、ログインも移ります。規約が禁じているのは、この保存と中継です。"
+          "text": {
+            "en": "You log in with Anthropic's own screens. The Hub then keeps the login encrypted and refreshes it. The environment a run works in gets only a stand-in value, and the Hub adds the real login when it relays to api.anthropic.com. Moving the Hub to another machine also moves the login. This is the part the terms prohibit.",
+            "ja": "Anthropic の公式の画面でログインします。そのログインを Hub が暗号化して保存・更新します。作業用の環境には代わりの値だけを渡し、api.anthropic.com への中継時に Hub が本物のログインを付けます。Hub を別のマシンへ移すと、ログインも移ります。規約が禁じているのは、この保存と中継です。"
+          }
         },
         "data": {
-          "en": "Instructions, the conversation, and the files and command output Claude Code reads go to Anthropic. How long they are kept and whether they are used for training depend on your plan and settings.",
-          "ja": "指示と会話、Claude Code が読んだファイルやコマンドの出力が Anthropic に送られます。保存期間と学習への利用は、契約プランと設定によって異なります。"
+          "text": {
+            "en": "Instructions, the conversation, and the files and command output Claude Code reads go to Anthropic. How long they are kept and whether they are used for training depend on your plan and settings.",
+            "ja": "指示と会話、Claude Code が読んだファイルやコマンドの出力が Anthropic に送られます。保存期間と学習への利用は、契約プランと設定によって異なります。"
+          },
+          "sources": ["data"]
         },
         "risk": {
-          "en": "Anthropic may limit or suspend an account used against its terms. Runs can also use up the plan for your other work, or be charged as usage credits.",
-          "ja": "規約に反する使い方では、Anthropic がアカウントを制限・停止することがあります。ほかの作業に使うプランの枠を消費したり、追加利用として課金されたりすることもあります。"
+          "text": {
+            "en": "Anthropic may limit or suspend an account used against its terms. Runs can also use up the plan for your other work, or be charged as usage credits.",
+            "ja": "規約に反する使い方では、Anthropic がアカウントを制限・停止することがあります。ほかの作業に使うプランの枠を消費したり、追加利用として課金されたりすることもあります。"
+          },
+          "sources": ["consumer"]
         },
         "stop": {
-          "en": "To decline, do not log in, and select another tool. You can still run the official Claude Code yourself in your terminal and call a GuildBotics member from it. To stop, remove schedules and patrols, stop the service, and select another tool for every member. GuildBotics has no screen to delete a saved login, so check in your Claude account settings how to end that login.",
-          "ja": "見送る場合は、ログインせずに別のツールを選びます。その場合も、自分の端末で公式の Claude Code を直接使い、そこから GuildBotics のメンバーを呼べます。やめる場合は、予約と巡回を外してサービスを止め、全メンバーのツールを変更します。保存済みのログインを消す画面はないため、そのログインを無効にする方法は Claude のアカウント設定で確認してください。"
+          "text": {
+            "en": "To decline, do not log in, and select another tool. You can still run the official Claude Code yourself in your terminal and call a GuildBotics member from it. To stop, remove schedules and patrols, stop the service, and select another tool for every member. GuildBotics has no screen to delete a saved login, so check in your Claude account settings how to end that login.",
+            "ja": "見送る場合は、ログインせずに別のツールを選びます。その場合も、自分の端末で公式の Claude Code を直接使い、そこから GuildBotics のメンバーを呼べます。やめる場合は、予約と巡回を外してサービスを止め、全メンバーのツールを変更します。保存済みのログインを消す画面はないため、そのログインを無効にする方法は Claude のアカウント設定で確認してください。"
+          }
         }
       },
       "methods": [
         {
           "id": "claude-ai",
-          "supported": true,
+          "login": "claude-oauth",
           "name": { "en": "Claude.ai login", "ja": "Claude.ai ログイン" },
           "billing": { "en": "Your plan, then usage credits if they are on", "ja": "契約プラン。追加利用が有効なら超えた分は別料金" }
         },
         {
           "id": "console",
-          "supported": false,
           "name": { "en": "Claude Console login", "ja": "Claude Console ログイン" },
           "billing": { "en": "Pay as you go, billed to the Console organization", "ja": "Console の組織への従量課金" }
         },
         {
           "id": "api-key",
-          "supported": false,
           "name": { "en": "Anthropic API key", "ja": "Anthropic の API キー" },
           "billing": { "en": "Pay as you go at API rates", "ja": "API の単価での従量課金" }
         },
         {
           "id": "cloud",
-          "supported": false,
           "name": { "en": "Amazon Bedrock, Google Cloud, Microsoft Foundry", "ja": "Amazon Bedrock・Google Cloud・Microsoft Foundry" },
           "billing": { "en": "Pay as you go, billed by the cloud provider", "ja": "クラウド事業者への従量課金" }
         }
@@ -451,43 +469,53 @@
       "provider": "SpaceXSI (xAI)",
       "version": "1.0.116",
       "checked": "2026-12-26",
-      "login": "grok-oidc",
       "summary": {
         "en": "Uses your Grok account. The published terms do not settle whether the Hub may relay your login, so hold off until that is decided.",
         "ja": "ご自身の Grok のアカウントを使います。Hub によるログインの中継は公開規約だけでは判断できず、結論が出るまで利用を見合わせてください。"
       },
       "facts": {
         "contract": {
-          "en": "Runs count against the account you log in with. The provider's guide says that an account or an API key is needed, and that /usage in the CLI shows credit usage. The product page with plans could not be retrieved, so the plan you need and any charges beyond it are not checked. Check them with the provider before you log in. A successful login does not prove that a run is covered by a plan.",
-          "ja": "ログインしたアカウントの枠を使います。提供元の案内には、アカウントまたは API キーが必要なことと、CLI の /usage でクレジットの利用量が分かることが書かれています。プランを載せた製品ページは取得できなかったため、必要なプランと超過時の料金は未確認です。ログインの前に提供元で確かめてください。ログインできたことは、プランの枠に収まることの証明にはなりません。"
+          "text": {
+            "en": "Runs count against the account you log in with. The provider's guide says that an account or an API key is needed, and that /usage in the CLI shows credit usage. The product page with plans could not be retrieved, so the plan you need and any charges beyond it are not checked. Check them with the provider before you log in. A successful login does not prove that a run is covered by a plan.",
+            "ja": "ログインしたアカウントの枠を使います。提供元の案内には、アカウントまたは API キーが必要なことと、CLI の /usage でクレジットの利用量が分かることが書かれています。プランを載せた製品ページは取得できなかったため、必要なプランと超過時の料金は未確認です。ログインの前に提供元で確かめてください。ログインできたことは、プランの枠に収まることの証明にはなりません。"
+          },
+          "sources": ["overview", "product"]
         },
         "credentials": {
-          "en": "You log in with the provider's device code. The Hub keeps the login encrypted and refreshes it. The environment a run works in gets only a stand-in value, and the Hub adds the real login when it relays to cli-chat-proxy.grok.com. Moving the Hub to another machine also moves the login.",
-          "ja": "提供元のデバイスコードでログインします。ログインは Hub が暗号化して保存・更新します。作業用の環境には代わりの値だけを渡し、cli-chat-proxy.grok.com への中継時に Hub が本物のログインを付けます。Hub を別のマシンへ移すと、ログインも移ります。"
+          "text": {
+            "en": "You log in with the provider's device code. The Hub keeps the login encrypted and refreshes it. The environment a run works in gets only a stand-in value, and the Hub adds the real login when it relays to cli-chat-proxy.grok.com. Moving the Hub to another machine also moves the login.",
+            "ja": "提供元のデバイスコードでログインします。ログインは Hub が暗号化して保存・更新します。作業用の環境には代わりの値だけを渡し、cli-chat-proxy.grok.com への中継時に Hub が本物のログインを付けます。Hub を別のマシンへ移すと、ログインも移ります。"
+          }
         },
         "data": {
-          "en": "Instructions, the conversation, and the files and command output Grok Build reads go to the provider. The relay also carries account information and settings. It does not pass on the CLI's telemetry.",
-          "ja": "指示と会話、Grok Build が読んだファイルやコマンドの出力が提供元に送られます。アカウントの情報と設定の通信も中継します。CLI のテレメトリは中継しません。"
+          "text": {
+            "en": "Instructions, the conversation, and the files and command output Grok Build reads go to the provider. The relay also carries account information and settings. It does not pass on the CLI's telemetry.",
+            "ja": "指示と会話、Grok Build が読んだファイルやコマンドの出力が提供元に送られます。アカウントの情報と設定の通信も中継します。CLI のテレメトリは中継しません。"
+          }
         },
         "risk": {
-          "en": "Runs can use up credits. If the provider judges automated use to be unauthorized, it may limit or suspend the account.",
-          "ja": "クレジットを消費することがあります。許可のない自動利用だと提供元が判断すると、アカウントが制限・停止されることがあります。"
+          "text": {
+            "en": "Runs can use up credits. If the provider judges automated use to be unauthorized, it may limit or suspend the account.",
+            "ja": "クレジットを消費することがあります。許可のない自動利用だと提供元が判断すると、アカウントが制限・停止されることがあります。"
+          },
+          "sources": ["terms", "use"]
         },
         "stop": {
-          "en": "To decline, do not log in, and select another tool. To stop, remove schedules and patrols, stop the service, and select another tool for every member. GuildBotics has no screen to delete a saved login, so check in the provider's account settings how to end that login.",
-          "ja": "見送る場合は、ログインせずに別のツールを選びます。やめる場合は、予約と巡回を外してサービスを止め、全メンバーのツールを変更します。保存済みのログインを消す画面はないため、そのログインを無効にする方法は提供元のアカウント設定で確認してください。"
+          "text": {
+            "en": "To decline, do not log in, and select another tool. To stop, remove schedules and patrols, stop the service, and select another tool for every member. GuildBotics has no screen to delete a saved login, so check in the provider's account settings how to end that login.",
+            "ja": "見送る場合は、ログインせずに別のツールを選びます。やめる場合は、予約と巡回を外してサービスを止め、全メンバーのツールを変更します。保存済みのログインを消す画面はないため、そのログインを無効にする方法は提供元のアカウント設定で確認してください。"
+          }
         }
       },
       "methods": [
         {
           "id": "account",
-          "supported": true,
+          "login": "grok-oidc",
           "name": { "en": "Account login", "ja": "アカウントのログイン" },
           "billing": { "en": "The account's plan or credits (details not checked)", "ja": "アカウントのプランまたはクレジット（詳細は未確認）" }
         },
         {
           "id": "api-key",
-          "supported": false,
           "name": { "en": "API key", "ja": "API キー" },
           "billing": { "en": "The key's contract (details not checked)", "ja": "キーを発行した契約（詳細は未確認）" }
         }

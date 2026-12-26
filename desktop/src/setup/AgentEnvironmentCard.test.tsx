@@ -254,6 +254,11 @@ describe("AgentEnvironmentCard", () => {
     const dialog = await screen.findByRole("dialog", { name });
     const login = within(dialog).getByRole("region", { name: "Login kept by the Hub" });
     expect(within(login).getByText("Prohibited by the terms")).toBeVisible();
+    expect(within(dialog).getByText("Provider: Uses your own plan.")).toBeVisible();
+    expect(within(dialog).getByRole("link", { name: "Prices" })).toHaveAttribute(
+      "href",
+      "https://example.com/prices",
+    );
     expect(within(login).getByText("Hold off for now")).toBeVisible();
     // A page nobody could read is told apart from one that was read.
     expect(within(login).getByText(/could not be retrieved, so not checked/)).toBeVisible();

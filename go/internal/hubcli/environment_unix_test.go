@@ -73,7 +73,8 @@ func TestTheTermsAreReadBeforeAToolIsInstalledOrDownloaded(t *testing.T) {
 		"en": "Login kept by the Hub [Prohibited by the terms / Hold off for now]",
 		"ja": "Hub へのログイン保存 [規約で禁止 / 見合わせ]",
 	} {
-		if out, errOut, err := run(language, "terms", "claude"); err != nil || !strings.Contains(out, said) {
+		if out, errOut, err := run(language, "terms", "claude"); err != nil || !strings.Contains(out, said) ||
+			!strings.Contains(out, "https://code.claude.com/docs/en/costs") || !strings.Contains(out, "https://code.claude.com/docs/en/data-usage") {
 			t.Errorf("%s: %v %s%s", language, err, out, errOut)
 		}
 	}

@@ -43,36 +43,32 @@ func storedTerms(t *testing.T) termsLedger {
 	return ledger
 }
 
-// termsProblems names what the ledger lacks or contradicts for the tools the
-// catalog installs.
+// blanks reports the path of every empty text and list in a worded value.
+func blanks(path string, value any, report func(string)) {
+	switch value := value.(type) {
+	case string:
+		if strings.TrimSpace(value) == "" {
+			report(path)
+		}
+	case []any:
+		if len(value) == 0 {
+			report(path)
+		}
+		for i, item := range value {
+			blanks(fmt.Sprint(path, ".", i), item, report)
+		}
+	case map[string]any:
+		for name, item := range value {
+			blanks(path+"."+name, item, report)
+		}
+	}
+}
+
+// termsProblems names what people would miss or read contradicted for the
+// tools the catalog installs.
 func termsProblems(ledger termsLedger, tools []pinnedTool) []string {
 	var problems []string
 	report := func(format string, args ...any) { problems = append(problems, fmt.Sprintf(format, args...)) }
-	worded := func(where string, said text) {
-		for _, language := range []string{"en", "ja"} {
-			if strings.TrimSpace(said[language]) == "" {
-				report("%s: no %s", where, language)
-			}
-		}
-	}
-	optional := func(where string, said text) {
-		if said != nil {
-			worded(where, said)
-		}
-	}
-	worded("position", ledger.Position)
-	for _, words := range []map[string]text{ledger.Labels, ledger.Statuses, ledger.Offers, ledger.Recheck} {
-		for name, said := range words {
-			worded(name, said)
-		}
-	}
-	for _, name := range uses {
-		use := ledger.Uses[name]
-		worded(name+" name", use.Name)
-		worded(name+" about", use.About)
-		optional(name+" guildbotics", use.GuildBotics)
-		optional(name+" user", use.User)
-	}
 	for name := range ledger.Tools {
 		if !slices.ContainsFunc(tools, func(tool pinnedTool) bool { return tool.Name == name }) {
 			report("%s: not in the catalog", name)
@@ -84,37 +80,64 @@ func termsProblems(ledger termsLedger, tools []pinnedTool) []string {
 			report("%s: no terms", tool.Name)
 			continue
 		}
-		if judged.Login != tool.Provision.Broker.Format {
-			report("%s: judged for the login %s", tool.Name, judged.Login)
+		for _, language := range []string{"en", "ja"} {
+			terms := ledger.words(judged, "@"+judged.Version, language)
+			data, err := json.Marshal(terms)
+			var worded any
+			if err == nil {
+				err = json.Unmarshal(data, &worded)
+			}
+			if err != nil {
+				report("%s %s: %v", tool.Name, language, err)
+			}
+			blanks("", worded, func(path string) { report("%s %s: blank %s", tool.Name, language, path) })
+			for name, source := range judged.Sources {
+				if !strings.Contains(terms.String(), source.Label+" ") || !strings.Contains(terms.String(), " "+source.URL+"\n") {
+					report("%s: source %s is not shown", tool.Name, name)
+				}
+			}
 		}
-		if judged.Provider == "" || judged.Version == "" || judged.Checked == "" || len(judged.Recheck) == 0 {
-			report("%s: no provider, version, date or recheck", tool.Name)
+		if len(judged.Facts) != len(facts) || len(judged.Routes) != len(uses) || len(ledger.Uses) != len(uses) {
+			report("%s: a fact, route or use that is not shown", tool.Name)
 		}
-		worded(tool.Name+" summary", judged.Summary)
-		for _, fact := range []string{"contract", "credentials", "data", "risk", "stop"} {
-			worded(tool.Name+" "+fact, judged.Facts[fact])
+		for _, fact := range []string{"contract", "risk"} {
+			if len(judged.Facts[fact].Sources) == 0 {
+				report("%s: %s without a source", tool.Name, fact)
+			}
 		}
+		for name, source := range judged.Sources {
+			if !strings.HasPrefix(source.URL, "https://") {
+				report("%s: source %s is not a link", tool.Name, name)
+			}
+		}
+		used := 0
 		for _, method := range judged.Methods {
-			worded(tool.Name+" "+method.ID, method.Name)
-			worded(tool.Name+" "+method.ID+" billing", method.Billing)
+			if method.Login == "" {
+				continue
+			} else if method.Login == tool.Provision.Broker.Format {
+				used++
+			} else {
+				report("%s: signs in with %s", tool.Name, method.Login)
+			}
+		}
+		if used != 1 {
+			report("%s: %d ways to sign in for %s", tool.Name, used, tool.Provision.Broker.Format)
+		}
+		if judged.Version == "" || judged.Checked == "" || len(judged.Recheck) == 0 {
+			report("%s: no version, date or recheck", tool.Name)
 		}
 		for _, change := range judged.Recheck {
-			if ledger.Recheck[change] == nil {
+			if ledger.Recheck[change]["en"] == "" || ledger.Recheck[change]["ja"] == "" {
 				report("%s: unknown recheck %s", tool.Name, change)
 			}
 		}
 		for _, name := range uses {
 			where := tool.Name + " " + name
-			route := judged.Routes[name]
-			if route.ID == "" || ledger.Statuses[route.Status] == nil || ledger.Offers[route.Offer] == nil || len(route.Sources) == 0 {
-				report("%s: no subject, status, offer or source", where)
-			}
-			worded(where+" reason", route.Reason)
-			optional(where+" open", route.Open)
-			optional(where+" guildbotics", route.GuildBotics)
-			optional(where+" user", route.User)
-			use := ledger.Uses[name]
+			route, use := judged.Routes[name], ledger.Uses[name]
 			ours, theirs := route.GuildBotics != nil || use.GuildBotics != nil, route.User != nil || use.User != nil
+			if route.Reason == nil {
+				report("%s: no reason", where)
+			}
 			switch route.Status {
 			case "conditional":
 				if !ours {
@@ -131,11 +154,6 @@ func termsProblems(ledger termsLedger, tools []pinnedTool) []string {
 			case "prohibited":
 				if route.Offer != "withheld" || !ours {
 					report("%s: prohibited but offered, or without GuildBotics' part", where)
-				}
-			}
-			for _, source := range route.Sources {
-				if page := judged.Sources[source]; page.Label == "" || !strings.HasPrefix(page.URL, "https://") {
-					report("%s: no source %s", where, source)
 				}
 			}
 		}
@@ -159,11 +177,11 @@ func TestTermsLeftBehindByAChangeAreFound(t *testing.T) {
 		{"added tool", "new: no terms", func(_ *termsLedger, tools []pinnedTool) []pinnedTool {
 			return append(tools, pinnedTool{Name: "new"})
 		}},
-		{"changed login", "codex: judged for the login codex-chatgpt", func(_ *termsLedger, tools []pinnedTool) []pinnedTool {
+		{"changed login", "codex: 0 ways to sign in for other", func(_ *termsLedger, tools []pinnedTool) []pinnedTool {
 			tools[slices.IndexFunc(tools, func(tool pinnedTool) bool { return tool.Name == "codex" })].Provision.Broker.Format = "other"
 			return tools
 		}},
-		{"one language", "claude login reason: no ja", func(ledger *termsLedger, tools []pinnedTool) []pinnedTool {
+		{"one language", "claude ja: blank .routes.1.notes.0.text", func(ledger *termsLedger, tools []pinnedTool) []pinnedTool {
 			delete(ledger.Tools["claude"].Routes["login"].Reason, "ja")
 			return tools
 		}},
@@ -173,7 +191,43 @@ func TestTermsLeftBehindByAChangeAreFound(t *testing.T) {
 			ledger.Tools["claude"].Routes["login"] = route
 			return tools
 		}},
-		{"lost evidence", "grok login: no source terms", func(ledger *termsLedger, tools []pinnedTool) []pinnedTool {
+		{"lost ways to sign in", "codex: 0 ways to sign in for codex-chatgpt", func(ledger *termsLedger, tools []pinnedTool) []pinnedTool {
+			tool := ledger.Tools["codex"]
+			tool.Methods = nil
+			ledger.Tools["codex"] = tool
+			return tools
+		}},
+		{"lost used way to sign in", "claude: 0 ways to sign in for claude-oauth", func(ledger *termsLedger, tools []pinnedTool) []pinnedTool {
+			tool := ledger.Tools["claude"]
+			tool.Methods = tool.Methods[1:]
+			ledger.Tools["claude"] = tool
+			return tools
+		}},
+		{"lost heading", "grok ja: blank .facts.3.heading", func(ledger *termsLedger, tools []pinnedTool) []pinnedTool {
+			delete(ledger.Labels, "risk")
+			return tools
+		}},
+		{"fact nobody shows", "codex: a fact, route or use that is not shown", func(ledger *termsLedger, tools []pinnedTool) []pinnedTool {
+			ledger.Tools["codex"].Facts["refund"] = ledger.Tools["codex"].Facts["contract"]
+			return tools
+		}},
+		{"risk without evidence", "grok: risk without a source", func(ledger *termsLedger, tools []pinnedTool) []pinnedTool {
+			ledger.Tools["grok"].Facts["risk"] = termsFact{Text: ledger.Tools["grok"].Facts["risk"].Text}
+			return tools
+		}},
+		{"evidence that is no link", "codex: source pricing is not a link", func(ledger *termsLedger, tools []pinnedTool) []pinnedTool {
+			page := ledger.Tools["codex"].Sources["pricing"]
+			page.URL = strings.TrimPrefix(page.URL, "https://")
+			ledger.Tools["codex"].Sources["pricing"] = page
+			return tools
+		}},
+		{"evidence nobody reaches", "claude: source costs is not shown", func(ledger *termsLedger, tools []pinnedTool) []pinnedTool {
+			fact := ledger.Tools["claude"].Facts["contract"]
+			fact.Sources = []string{"auth"}
+			ledger.Tools["claude"].Facts["contract"] = fact
+			return tools
+		}},
+		{"lost evidence", "grok en: blank .routes.1.sources.1.url", func(ledger *termsLedger, tools []pinnedTool) []pinnedTool {
 			delete(ledger.Tools["grok"].Sources, "terms")
 			return tools
 		}},

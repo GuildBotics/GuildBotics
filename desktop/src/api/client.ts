@@ -789,8 +789,10 @@ export type EnvironmentImagesResponse = {
   problem: string;
 };
 
-// One AI CLI tool of the catalog as this device can run it.
-export type CliTermsNote = { heading: string; text: string };
+// `unread` marks a page that could not be retrieved, so its content is unknown.
+export type CliTermsSource = { label: string; url: string; unread: boolean };
+
+export type CliTermsNote = { heading: string; text: string; sources?: CliTermsSource[] };
 
 export type CliTermsRoute = {
   use: string;
@@ -802,8 +804,7 @@ export type CliTermsRoute = {
   offer: "offered" | "choice" | "withheld";
   offer_text: string;
   notes: CliTermsNote[];
-  // `unread` marks a page that could not be retrieved, so its content is unknown.
-  sources: Array<{ label: string; url: string; unread: boolean }>;
+  sources: CliTermsSource[];
 };
 
 // The terms, charges and risks of an AI CLI tool, worded by the server.
@@ -821,6 +822,7 @@ export type CliTerms = {
   unread: string;
 };
 
+// One AI CLI tool of the catalog as this device can run it.
 export type EnvironmentToolStatus = {
   members: Array<{ person_id: string; name: string; slot: string }>;
   name: string;
