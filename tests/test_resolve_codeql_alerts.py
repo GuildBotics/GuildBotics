@@ -1322,3 +1322,97 @@ def test_go_declarations_are_told_apart() -> None:
     assert file.symbol_at(11) == "Store.Get"
     assert file.uses("read", 11)
     assert not file.uses("two", 16)
+
+
+@pytest.mark.parametrize("target", [False, True])
+def test_only_the_reporting_run_needs_a_path_limit(world: World, target: bool) -> None:
+    world.alert(7)
+    world.analyze(7)
+    for report in world.reports.values():
+        run = report["runs"][0]
+        if bool(run["results"]) == target:
+            del run["properties"]
+    world.run()
+    [ticket] = world.opened("yuki")
+    evidence = world.material(ticket)["7"]["evidence"]
+    assert evidence["entries"] and evidence["flows"] and evidence["steps"]
+    assert ("unready" in evidence) == target
+    if target:
+        world.judge(ticket["url"], "yuki", {"alert": 7, "verdict": "false_positive"})
+        world.run()
+        assert not world.opened("aiko")
+        assert "maxPaths" in world.comments[ticket["url"]][-1]["body"]
+        assert world.alerts[7]["state"] == "open"
+
+
+def test_missing_material_reaches_the_existing_ticket_once(world: World) -> None:
+    world.alert(7)
+    world.analyze(7)
+    run = next(r["runs"][0] for r in world.reports.values() if r["runs"][0]["results"])
+    results = run.pop("results")
+    world.run()
+    [ticket] = world.opened("yuki")
+    assert "unready" in world.material(ticket)["7"]["evidence"]
+    world.run()
+    run["results"] = results
+    world.lost.add("ticket comment")
+    world.run()
+    world.run()
+    world.run()
+    assert list(world.tickets.values()) == [ticket]
+    [comment] = world.comments[ticket["url"]]
+    assert world.material(comment)["7"]["evidence"]["flows"]
+    assert len(world.posts) == 1
+
+
+def test_old_ticket_gets_partial_then_complete_paths(world: World) -> None:
+    world.alert(7)
+    world.analyze(7)
+    for report in world.reports.values():
+        report["runs"][0].pop("properties")
+    world.run()
+    [ticket] = world.opened("yuki")
+    # An installation that did not record what it attached.
+    del world.state["materials"]
+    world.run()
+    world.run()
+    [partial] = world.comments[ticket["url"]]
+    evidence = world.material(partial)["7"]["evidence"]
+    assert evidence["flows"] and "/language:go" in evidence["unready"]
+    for report in world.reports.values():
+        report["runs"][0]["properties"] = {"maxPaths": 50}
+    world.run()
+    world.run()
+    _, complete = world.comments[ticket["url"]]
+    assert "unready" not in world.material(complete)["7"]["evidence"]
+    assert len(world.posts) == 1
+
+
+@pytest.mark.parametrize("missing", ["sha", "job", "result"])
+def test_unavailable_analysis_does_not_supply_paths(world: World, missing: str) -> None:
+    world.alert(7)
+    number = world.analyze(7)
+    if missing == "sha":
+        world.analyses[0]["commit_sha"] = world.commit({"note": "new"})
+    elif missing == "job":
+        world.runs[number - 1].update(status="in_progress", conclusion=None)
+    else:
+        for report in world.reports.values():
+            report["runs"][0]["results"] = []
+    world.run()
+    [ticket] = world.opened("yuki")
+    evidence = world.material(ticket)["7"]["evidence"]
+    assert "unready" in evidence and not evidence.get("flows")
+    assert world.alerts[7]["state"] == "open"
+
+
+@pytest.mark.parametrize("target", [False, True])
+def test_dismissal_checks_limits_again_after_review(world: World, target: bool) -> None:
+    claim(world)
+    agree(world)
+    for report in world.reports.values():
+        run = report["runs"][0]
+        if bool(run["results"]) == target:
+            del run["properties"]
+    world.run()
+    assert world.alerts[7]["state"] == ("open" if target else "dismissed")

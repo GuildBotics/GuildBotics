@@ -47,6 +47,7 @@ MAX_TEXT, MAX_PLACES, MAX_EVIDENCE = 2000, 30, 500_000
 ROOM = 5_000_000
 ROUNDS = 3  # how often members try to agree before the owner is asked
 BASES = 5
+UNAVAILABLE, PARTIAL, COMPLETE = range(3)  # material already sent for a finding
 OVERDUE = timedelta(hours=25)
 REQUESTED = timedelta(minutes=10)  # until GitHub shows a run it was asked for
 WAIT = timedelta(hours=2)  # how long evidence may take to appear
@@ -1064,7 +1065,9 @@ class Upkeep:
             raise Problem("GitHub のテスト用マージを手元で再現できません。")
         return tree
 
-    def gather(self, number: int, pull: int, head: str) -> Json:
+    def gather(
+        self, number: int, pull: int, head: str, *, investigation: bool = False
+    ) -> Json:
         """What the complete analyses of one commit and the code of that commit
         say about an alert. Nothing is judged from results that are missing or
         may be cut."""
@@ -1112,12 +1115,6 @@ class Upkeep:
             for run in runs:
                 if run.get("results") is None:
                     raise Problem(f"{name} の結果に、指摘の一覧がありません。")
-                # Only the run itself tells which limit it applied.
-                limit = str((run.get("properties") or {}).get("maxPaths", ""))
-                if not limit.isdecimal() or int(limit) < 1:
-                    raise Problem(
-                        f"{name} の結果に、報告する経路の上限（maxPaths）がありません。"
-                    )
                 for pack in run["tool"].get("extensions") or []:
                     version += f" {pack['name']}@{pack.get('semanticVersion', '')}"
                 for result in run["results"]:
@@ -1129,10 +1126,18 @@ class Upkeep:
                         raise Problem(
                             f"{name} は、この指摘を別のルールで報告しています。"
                         )
-                    if len(result.get("codeFlows") or []) >= int(limit):
-                        raise Problem(
-                            f"この指摘の経路は上限の {limit} 件に達しており、省かれた経路があるかもしれません。"
-                        )
+                    # A limit applies only to the paths of this run's results.
+                    limit = str((run.get("properties") or {}).get("maxPaths", ""))
+                    why = ""
+                    if not limit.isdecimal() or int(limit) < 1:
+                        why = "経路の上限（maxPaths）が不明です。上限を記録した SARIF を再取得してください。"
+                    elif len(result.get("codeFlows") or []) >= int(limit):
+                        why = f"経路が上限の {limit} 件に達しました。上限を増やして再解析してください。"
+                    if why:
+                        message = f"{name} の解析 {analysis['id']}: {why}"
+                        if not investigation:
+                            raise Problem(message)
+                        evidence["unready"] = evidence.get("unready", "") + message
                     results.append(result)
             settings = digest(
                 f"{analysis.get('analysis_key', '')}\x00{analysis.get('environment', '')}"
@@ -2184,21 +2189,72 @@ class Upkeep:
         url = re.compile(re.escape(alert["url"]) + r"(?!\d)")
         return [pull for pull in self.pulls.values() if url.search(pull["body"])]
 
+    def material(self, alert: Json, pull: int, head: str) -> Json:
+        """An open finding needs a matching result even when no paths are available."""
+        try:
+            found = self.gather(alert["number"], pull, head, investigation=True)
+            if not found["reported"]:
+                raise Problem("この指摘に対応する結果がありません。")
+        except (Delay, Problem) as error:
+            found = {
+                "unready": f"{error} {head} の全構成の解析と SARIF を再確認してください。"
+            }
+        return {"alert": alert, "evidence": found}
+
     def details(self, alerts: list[Json], pull: int, head: str) -> str:
-        """What the analysis says about the alerts, for who repairs them."""
-        evidence: Json = {}
-        for alert in alerts:
-            try:
-                found: Any = self.gather(alert["number"], pull, head)
-            except (Delay, Problem) as error:
-                found = {"unready": str(error)}
-            evidence[str(alert["number"])] = {"alert": alert, "evidence": found}
+        evidence = {str(a["number"]): self.material(a, pull, head) for a in alerts}
+        if not pull:
+            self.state["materials"].update(self.levels(evidence))
         return self.attach_file(f"codeql-findings-{pull}-{head[:12]}", evidence)
+
+    @staticmethod
+    def levels(materials: Json) -> Json:
+        """Distinguish unavailable, investigation only, and complete evidence."""
+        return {
+            number: UNAVAILABLE
+            if not item["evidence"].get("flows")
+            else PARTIAL
+            if "unready" in item["evidence"]
+            else COMPLETE
+            for number, item in materials.items()
+        }
+
+    def supplement(self, url: str, alerts: list[Json], head: str) -> None:
+        # Keep the attachment and its recipients stable across a lost response.
+        levels = self.state["materials"]
+        pending = self.state.setdefault("supplements", {})
+        if url not in pending:
+            if not head:
+                return
+            materials = {str(a["number"]): self.material(a, 0, head) for a in alerts}
+            improved = {
+                n: materials[n]
+                for n, level in self.levels(materials).items()
+                if level > levels.get(n, UNAVAILABLE)
+            }
+            if not improved:
+                if any(
+                    not item["evidence"].get("flows") for item in materials.values()
+                ):
+                    self.notes.append(
+                        f"{url} の調査資料が不足しています。{head} の解析結果と SARIF を再確認してください。"
+                    )
+                return
+            batch = digest(url + json.dumps(improved))[:12]
+            link = self.attach_file(f"codeql-update-{head[:12]}-{batch}", improved)
+            pending[url] = {
+                "levels": self.levels(improved),
+                "body": f"`{head}` の調査資料を補いました。{link}\n\n`unready` がある場合は経路の完全性を確認できないため、自動判定できません。",
+            }
+        self.comment(f"materials:{url}", "ticket", url, pending[url]["body"])
+        levels.update(pending.pop(url)["levels"])
+        self.save()
 
     def findings(self) -> list[Json]:
         """Give every open finding of the default branch to a member, one ticket
         for the new findings of a rule. What was merged and did not help comes
         back, in the end to the owner."""
+        levels = self.state.setdefault("materials", {})
         known = self.state["findings"]
         alerts = [
             view(alert)
@@ -2209,6 +2265,7 @@ class Upkeep:
         current = {str(alert["number"]) for alert in alerts}
         analyzed = self.analyzed()[0]
         for number in [number for number in known if number not in current]:
+            levels.pop(number, None)
             url = known.pop(number)
             self.state["tried"].pop(number, None)
             if url not in known.values():
@@ -2229,6 +2286,7 @@ class Upkeep:
                 if ticket["url"] not in known.values():
                     self.state["closing"].append(ticket["url"])
             del self.state["pending"][key]
+        updates: dict[str, list[Json]] = {}
         groups: dict[tuple[str, str], list[Json]] = {}
         for alert in alerts:
             number = str(alert["number"])
@@ -2238,6 +2296,8 @@ class Upkeep:
             why, person = rec.get("again") or "", self.assignee
             if number in known:
                 if self.ticket(known[number])["state"] == "open":
+                    if levels.get(number, UNAVAILABLE) < COMPLETE:
+                        updates.setdefault(known[number], []).append(alert)
                     continue
                 merged = [
                     pull
@@ -2257,6 +2317,12 @@ class Upkeep:
                     why += "\n\n修正を 2 回試しても残っているため、進め方を決めてください。"
             alert["why"] = why
             groups.setdefault((alert["rule_id"], person), []).append(alert)
+        for url in list(self.state.get("supplements", {})):
+            if url not in updates:
+                del self.state["supplements"][url]
+                self.state["pending"].pop(f"materials:{url}", None)
+        for url, batch in updates.items():
+            self.supplement(url, batch, analyzed)
         for (rule, person), found in groups.items():
             rows = [
                 row(alert) + (f"\n  {alert['why']}" if alert["why"] else "")
