@@ -1571,10 +1571,13 @@ func insertComment(w *store.Writer, target Target, author, body string, meta *js
 	return c, putIndexed(w, store.Comments, key, nil, c, commentIndex(c, key))
 }
 
+const deliveryMeta = `{"registered_delivery":true}`
+
 // NewComment is a comment to add.
 type NewComment struct {
-	Body string          `json:"body"`
-	Meta *jsontext.Value `json:"meta"`
+	deliveryRevision *uint64
+	Body             string          `json:"body"`
+	Meta             *jsontext.Value `json:"meta"`
 }
 
 // checkComment checks a new comment and gives its meta as it is kept.
@@ -1632,6 +1635,15 @@ func (a *App) addComment(c *caller, repoPath, key string, input NewComment) (*Co
 		repo, old, err := writableTicket(r, repo, key)
 		if err != nil {
 			return err
+		}
+		if revision := input.deliveryRevision; revision != nil {
+			if old.Revision != *revision || old.State != "open" || old.Assignee == nil {
+				return errConflict("Ticket %s changed before delivery.", key)
+			}
+			meta := jsontext.Value(deliveryMeta)
+			input.Meta = &meta
+		} else if input.Meta != nil && string(*input.Meta) == deliveryMeta {
+			return errInvalid("Reserved comment metadata.")
 		}
 		cm, err := insertComment(w, ticketTarget(old), c.name(), input.Body, input.Meta)
 		if err != nil {

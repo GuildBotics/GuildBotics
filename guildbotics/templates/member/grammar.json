@@ -965,6 +965,12 @@
         "help": "Ticket URL."
       },
       {
+        "spelling": "--delivery-revision",
+        "integer": true,
+        "min": 1,
+        "help": "Registered commands only. Deliver material to an open ticket at this revision. A delivery to your own waiting ticket is visible to patrol."
+      },
+      {
         "spelling": "--content-file",
         "path": "content"
       },

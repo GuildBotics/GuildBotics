@@ -1,8 +1,10 @@
 package member
 
 import (
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/branvil"
@@ -395,6 +397,12 @@ func TestOwnerControlsActiveWorkFromChat(t *testing.T) {
 		}
 	}
 	checkPausedUpdate(url)
+	pausedURL := e.assigned("idle")
+	responseObject(t, e.operation(inv, "", "task", "pause", "--kind", "ticket", "--url", pausedURL, "--event-id", "original"))
+	registered := &host.Invocation{PersonID: "alex", RunID: "delivery", WorkKind: "command", RegisteredFor: func(repo string) (bool, error) { return repo == gitRepo, nil }}
+	if result := e.operation(registered, "material", "ticket", "comment", "--url", pausedURL, "--delivery-revision", "1"); result.ExitCode == 0 || !strings.Contains(result.Stderr, pausedURL) {
+		t.Fatal(result)
+	}
 	if late, _ := b.NextInstruction("working", nil); len(late) != 0 {
 		t.Fatalf("stopping turn received %+v", late)
 	}
@@ -533,5 +541,65 @@ func TestResumedCommandCompletesOnAuthorPause(t *testing.T) {
 			}
 			responseObject(t, e.operation(work, "kept changes", "task", "complete", "--status", "done"))
 		})
+	}
+}
+
+func TestRegisteredDeliveryToWaitingAssignee(t *testing.T) {
+	e := newGitEntry(t)
+	e.s.Boundary = new(execution.Boundary)
+	person, lane := "alex", "in_progress"
+	ticket, err := e.agent().CreateTicket(t.Context(), gitRepo, branvil.NewTicket{Title: "pending", Assignee: &person, Lane: &lane})
+	if err != nil {
+		t.Fatal(err)
+	}
+	url := ticket.Target.URL
+	assigned, err := time.Parse(time.RFC3339Nano, ticket.View.Assignee.AssignedAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.s.Now = func() time.Time { return assigned }
+	work := &host.Invocation{PersonID: person, RunID: "waiting", WorkKind: "ticket", WorkIdentity: url}
+	responseObject(t, e.operation(work, "@casey please send material", "ticket", "comment", "--url", url))
+	responseObject(t, e.operation(work, "request", "task", "complete", "--status", "asking", "--waiting-for", "casey"))
+	records, err := observability.OpenRunStore(e.s.Workspace).MemberRecords(person)
+	if err != nil {
+		t.Fatal(err)
+	}
+	history := runhistory.Read(person, records)
+	if task, err := e.agent().RefreshTicket(t.Context(), url, history); err != nil || task != nil {
+		t.Fatal(task, err, history)
+	}
+	cmd := &host.Invocation{PersonID: person, RunID: "delivery", WorkKind: "command", WorkIdentity: "report"}
+	args := []string{"ticket", "comment", "--url", url}
+	if r := e.operation(cmd, "result", args...); r.ExitCode == 0 {
+		t.Fatal(r)
+	}
+	view, err := e.agent().TicketView(t.Context(), url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	args = append(args, "--delivery-revision", strconv.FormatUint(view.Revision, 10))
+	if r := e.operation(cmd, "result", args...); r.ExitCode == 0 {
+		t.Fatal(r)
+	}
+	cmd.RegisteredFor = func(repo string) (bool, error) { return repo == gitFork, nil }
+	if r := e.operation(cmd, "result", args...); r.ExitCode == 0 {
+		t.Fatal(r)
+	}
+	cmd.RegisteredFor = func(repo string) (bool, error) { return repo == gitRepo, nil }
+	key := execution.Item(e.s.Workspace, person, "ticket", url)
+	e.s.Boundary.Claim("active", key)
+	if r := e.operation(cmd, "result", args...); r.ExitCode == 0 {
+		t.Fatal(r)
+	}
+	e.s.Boundary.Release("active")
+	responseObject(t, e.operation(cmd, "result", args...))
+	args[len(args)-1] = strconv.FormatUint(view.Revision+1, 10)
+	if r := e.operation(cmd, "result", args...); r.ExitCode == 0 {
+		t.Fatal(r)
+	}
+	task, err := e.agent().RefreshTicket(t.Context(), url, history)
+	if err != nil || task == nil || task.TriggerReason != "issue_comment" || len(task.Comments) != 2 {
+		t.Fatal(task, err)
 	}
 }

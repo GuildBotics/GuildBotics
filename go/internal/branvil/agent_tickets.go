@@ -31,12 +31,22 @@ func agentTicketWrite[T any](ctx context.Context, a *Agent, url, operation strin
 }
 
 func (a *Agent) CommentTicket(ctx context.Context, url, body string, status *base.WorkflowStatus) (Written[*CommentView], error) {
+	return a.commentTicket(ctx, url, agentComment(body, status))
+}
+
+func (a *Agent) DeliverTicket(ctx context.Context, url, body string, revision uint64) (Written[*CommentView], error) {
+	input := agentComment(body, nil)
+	input.deliveryRevision = &revision
+	return a.commentTicket(ctx, url, input)
+}
+
+func (a *Agent) commentTicket(ctx context.Context, url string, input NewComment) (Written[*CommentView], error) {
 	return agentTicketWrite(ctx, a, url, "tickets_add_comment", func(c *caller, repo, key string) (Written[*CommentView], error) {
 		v, err := a.app.getTicket(c, repo, key)
 		if err != nil {
 			return Written[*CommentView]{}, agentError(err, "tickets_get_ticket")
 		}
-		comment, err := a.app.addComment(c, repo, key, agentComment(body, status))
+		comment, err := a.app.addComment(c, repo, key, input)
 		return Written[*CommentView]{View: comment, Target: ticketTargetOf(v)}, err
 	})
 }

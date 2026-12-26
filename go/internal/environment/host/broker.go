@@ -17,6 +17,8 @@ import (
 // Invocation is who and what a command's member requests act for. The host
 // decides it; the guest never chooses its person or workspace.
 type Invocation struct {
+	RegisteredFor func(string) (bool, error) `json:"-"`
+
 	ParticipantLabels map[string]string  `json:"-"`
 	ChatSubject       *wire.ChatSubject  `json:"chat_subject"`
 	Repair            bool               `json:"repair"`
