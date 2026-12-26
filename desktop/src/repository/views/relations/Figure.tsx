@@ -69,7 +69,7 @@ interface Props {
   /** A ticket to bring into view once the figure shows it (a new one); `onRevealed` is called then. */
   reveal: string | null;
   onRevealed: () => void;
-  freshPanel: { onClose: () => void; onAdd?: () => void } | null;
+  freshPanel: { marked: ReadonlySet<string>; onClose: () => void; onAdd?: () => void } | null;
   /** The cards' places in their assignees' pickup orders (the owner's only). */
   tags: ReadonlyMap<string, PickupTag> | null;
   onTag: (ref: string, assignee: string) => void;
@@ -567,6 +567,11 @@ export function Figure({
                   className="list-row pickup-row fresh-row"
                   {...dragProps(card)}
                 >
+                  {freshPanel.marked.has(ticketRef(card)) ? (
+                    <span className="unseen-dot" role="img" aria-label={t("relations.unseen")} />
+                  ) : (
+                    <span />
+                  )}
                   <TicketLink
                     draggable={false}
                     repo={card.repository}

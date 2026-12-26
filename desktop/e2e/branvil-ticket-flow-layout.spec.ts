@@ -297,6 +297,16 @@ async function screenshot(page: Page, name: string, width: number, ready?: () =>
   }
 }
 
+async function visionScreenshots(page: Page, name: string, width: number) {
+  if (width !== 1024 || !process.env.GUILDBOTICS_SCREENSHOT_DIR) return;
+  const cdp = await page.context().newCDPSession(page);
+  for (const type of ["protanopia", "deuteranopia", "tritanopia"] as const) {
+    await cdp.send("Emulation.setEmulatedVisionDeficiency", { type });
+    await screenshot(page, `${name}-${type}`, width);
+  }
+  await cdp.detach();
+}
+
 test("moves a panel row to the top of Ready in empty space above a dependency-shifted card", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1100 });
   await fixture(page, { fresh: 1, delayed: true });
@@ -421,14 +431,7 @@ for (const width of [1440, 1024]) {
       page.locator(".rel-lines g[data-from='acme/demo#4'][data-to='acme/demo#1']"),
     ).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
-    if (width === 1024 && process.env.GUILDBOTICS_SCREENSHOT_DIR) {
-      const cdp = await page.context().newCDPSession(page);
-      for (const type of ["protanopia", "deuteranopia", "tritanopia"] as const) {
-        await cdp.send("Emulation.setEmulatedVisionDeficiency", { type });
-        await screenshot(page, `flow-context-${type}`, width);
-      }
-      await cdp.detach();
-    }
+    await visionScreenshots(page, "flow-context", width);
 
     await page.keyboard.press("Escape");
     await expect(closed).toHaveCount(0);
@@ -488,8 +491,14 @@ for (const width of [1440, 1024]) {
     await page.setViewportSize({ width, height: 1100 });
     await fixture(page, { withFilters: true, fresh: 1 });
     await page.goto(flowPage + "?assignee=demo-agent&assignee=sample-agent");
-    await page.getByRole("button", { name: "新規 1" }).click();
+    const button = page.getByRole("button", { name: "新規 1" });
+    await expect(button).toHaveAccessibleDescription("未確認 1 件");
+    await screenshot(page, "button", width);
+    await visionScreenshots(page, "button", width);
+    await button.click();
+    await expect(page.getByRole("img", { name: "未確認" })).toBeVisible();
     await screenshot(page, "after", width);
+    await visionScreenshots(page, "unseen", width);
   });
 
   test(`identifies selected assignees and filters by ticket mode at ${width}px`, async ({
