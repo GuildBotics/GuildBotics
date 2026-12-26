@@ -377,7 +377,7 @@ func convertCodeScanning(db, config string) error {
 		for _, row := range rows {
 			var fields, upstream map[string]jsontext.Value
 			err := store.Decode(row.Value, &fields)
-			if err == nil && len(fields["upstream"]) > 0 {
+			if err == nil && fields["upstream"].Kind() != jsontext.KindNull {
 				err = store.Decode(fields["upstream"], &upstream)
 			}
 			if err != nil {

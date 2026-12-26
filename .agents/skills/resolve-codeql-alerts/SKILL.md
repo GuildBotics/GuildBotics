@@ -129,6 +129,8 @@ The owner decides on it; it needs no change of GuildBotics.
 
 1. Copy `resolve-codeql-alerts.py` from a commit of the default branch to
    `.guildbotics/config/commands/tools/resolve-codeql-alerts.py` of the workspace.
+   Remove any other definition of the same name, such as an earlier
+   `resolve-codeql-alerts.md`: it would run instead.
 2. Add this to the code host's `config.toml` on the Hub, with the SHA-256 of that
    copy. Any other version of the file has none of the operations.
 

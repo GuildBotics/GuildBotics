@@ -78,7 +78,7 @@ class World:
         self.tickets: dict[str, Json] = {}
         self.comments: dict[str, list[Json]] = {}
         self.files: dict[str, Json] = {}
-        self.posts: list[str] = []
+        self.channel: list[Json] = []
         self.writes: list[tuple[str, Json]] = []
         self.failing_tests: set[str] = set()
         #: Raised instead of an answer, after the operation was done.
@@ -87,6 +87,21 @@ class World:
         self.down: set[str] = set()
         self.before: dict[str, Callable[[], None]] = {}
         self.commit(FILES)
+
+    @property
+    def posts(self) -> list[str]:
+        return [message["text"] for message in self.channel]
+
+    def fail(self, operation: str, call: int = 1) -> None:
+        """Make one call of the operation from now on fail."""
+
+        def hook() -> None:
+            if call > 1:
+                self.fail(operation, call - 1)
+            else:
+                raise HostCallError("unavailable", "not reachable")
+
+        self.before[operation] = hook
 
     def now(self) -> datetime:
         self.time += timedelta(seconds=1)
@@ -462,7 +477,17 @@ class World:
             self.say(options["--url"], "robot", content)
         elif verb == "chat post":
             assert options["--channel-name"] == "dev"
-            self.posts.append(content)
+            self.channel.append({"occurred_at": self.stamp(), "text": content})
+        elif verb == "chat inspect channel":
+            since, until = map(
+                datetime.fromisoformat, (options["--since"], options["--until"])
+            )
+            found = [
+                message
+                for message in self.channel
+                if since <= datetime.fromisoformat(message["occurred_at"]) <= until
+            ]
+            answer = {"messages": found[: int(options["--limit"])]}
         else:
             answer = {"items": self.read(options), "continuation": None}
         if verb in self.lost:
@@ -559,12 +584,25 @@ def test_an_unreadable_analysis_does_not_stop_the_watch(world: World) -> None:
     dismissed(world)
     world.commit({"store/store.go": STORE.replace("clean(name))", "name)")})
 
-    def fail() -> None:
-        raise HostCallError("failed", "no account")
-
-    world.before["runs"] = fail
-    assert "no account" in world.run()
+    world.fail("runs")
+    assert "not reachable" in world.run()
     assert world.writes[-1][1]["state"] == "open"
+
+
+@pytest.mark.parametrize("failure", ["lost", "down"])
+def test_a_report_that_failed_is_posted_once(world: World, failure: str) -> None:
+    number = world.analyze(go="cancelled")
+    # More messages than one page has.
+    world.channel = [{"occurred_at": world.stamp(), "text": "-"} for _ in range(200)]
+    world.time += timedelta(hours=1)
+    for _ in range(3):
+        world.attempt(number, {"go"}, go="cancelled")
+    getattr(world, failure).add("chat post")
+    assert "上限に達しました" in world.run()
+    for _ in range(2):
+        world.run()
+    [post] = world.posts[200:]
+    assert "上限に達しました" in post
 
 
 def test_a_lost_answer_does_not_start_the_analysis_twice(world: World) -> None:
@@ -614,6 +652,92 @@ def test_a_finding_is_followed_until_a_repair_resolves_it(world: World) -> None:
     world.analyze()
     world.run()
     assert world.opened("boss") == []
+
+
+def test_a_ticket_with_a_lost_answer_keeps_its_findings(world: World) -> None:
+    world.alert(7)
+    world.analyze(7)
+    world.lost.add("ticket create")
+    world.run()
+    # Another finding of the same rule would be grouped with it.
+    world.alert(8)
+    world.analyze(7, 8)
+    world.run()
+    first, second = world.opened("yuki")
+    assert "code-scanning/7" in first["body"]
+    assert "code-scanning/7" not in second["body"]
+
+
+def merge_repair(world: World) -> None:
+    """The assignee closes the ticket with a merged repair."""
+    for ticket in world.tickets.values():
+        ticket["state"] = "closed"
+    world.commit({"note": "repair"})
+    world.pull(1, "yuki", "main", world.alerts[7]["html_url"])
+    world.pulls[1].update(
+        state="closed", merged=True, merged_sha=world.branches["main"]
+    )
+
+
+def test_a_repair_is_not_judged_without_its_own_analysis(world: World) -> None:
+    world.alert(7)
+    world.analyze(7)
+    world.run()
+    merge_repair(world)
+    # The earlier analysis is too old to count, and there is no other.
+    world.time += timedelta(days=15)
+    world.run()
+    assert world.opened("yuki") == []
+    world.analyze(7)
+    world.run()
+    assert "解消していません" in world.opened("yuki")[0]["body"]
+
+
+@pytest.mark.parametrize("failure", ["lost", "down"])
+def test_a_repair_that_did_not_help_is_handed_back_once(
+    world: World, failure: str
+) -> None:
+    world.alert(7)
+    world.analyze(7)
+    world.run()
+    merge_repair(world)
+    world.analyze(7)
+    getattr(world, failure).add("ticket create")
+    world.run()
+    world.run()
+    [ticket] = world.opened("yuki")
+    assert "解消していません" in ticket["body"]
+    # Closed without another repair, it does not come back.
+    ticket["state"] = "closed"
+    world.run()
+    assert world.opened("yuki") == []
+
+
+def test_a_lost_ticket_is_closed_when_nothing_needs_it(world: World) -> None:
+    world.alert(7)
+    world.analyze(7)
+    world.lost.add("ticket create")
+    world.run()
+    world.change(7, "fixed", "")
+    world.analyze()
+    world.run()
+    assert world.opened("yuki") == []
+
+
+def test_an_answer_of_the_owner_reaches_a_lost_ticket(world: World) -> None:
+    world.settings["reviewers"] = ["yuki"]
+    claim(world)
+    question = world.request("boss", "オーナー")
+    merge_repair(world)
+    question["state"] = "open"
+    world.analyze(7)
+    world.lost.add("ticket create")
+    world.run()
+    world.say(question["url"], "boss", "直してください。")
+    world.run()
+    world.run()
+    [ticket] = world.opened("yuki")
+    assert question["url"] in world.comments[ticket["url"]][-1]["body"]
 
 
 def test_a_pull_request_is_told_once_per_head_of_its_own_findings(
@@ -695,6 +819,24 @@ def agree(world: World) -> None:
         world.judge(ticket["url"], person, opinion(world, ticket))
         if title != "反例":
             world.run()
+
+
+def agree_on_pull(world: World) -> str:
+    """The same for an alert that only a pull request has. Return its head."""
+    world.settings["pull_requests"] = True
+    world.alert(7)
+    world.analyze()
+    head = world.commit({"store/new.go": "package store\n"}, branch="topic")
+    world.pull(1, "yuki", "topic")
+    for name in ("go", "python"):
+        world.deliver(name, "refs/pull/101/merge", head, 7)
+    world.run()
+    world.judge(
+        world.pulls[1]["url"], "yuki", {"alert": 7, "verdict": "false_positive"}
+    )
+    world.run()
+    agree(world)
+    return head
 
 
 def dismissed(world: World) -> None:
@@ -848,6 +990,40 @@ def test_judgements_outlive_a_commit_they_are_not_about(world: World) -> None:
     world.run()
     assert world.request("yuki", "根拠")
     assert world.opened("aiko") == []
+    # Nor does a result that could not be read count against them.
+    world.commit({"other.go": "package app\n\n"})
+    world.analyze(7)
+    world.fail("report")
+    world.run()
+    world.run()
+    assert world.request("yuki", "根拠")
+    assert world.opened("aiko") == []
+
+
+@pytest.mark.parametrize("failure", ["ticket create", "ticket update"])
+def test_an_incomplete_answer_is_asked_again_once(world: World, failure: str) -> None:
+    claim(world)
+    ticket = world.request("aiko", "独立")
+    world.judge(ticket["url"], "aiko", opinion(world, ticket) | {"checks": {}})
+    for _ in range(3):
+        world.down.add(failure)
+        world.run()
+    world.down.clear()
+    world.run()
+    assert "checks.scope" in world.request("aiko", "独立")["body"]
+    assert world.opened("boss") == []
+
+
+def test_a_request_about_changed_code_is_closed_later(world: World) -> None:
+    claim(world)
+    old = world.request("aiko", "独立")
+    world.commit({"store/store.go": STORE.replace("clean(name))", "name)")})
+    world.analyze(7)
+    world.down.add("ticket update")
+    world.run()
+    world.run()
+    assert old["state"] == "closed"
+    assert world.request("aiko", "独立")
 
 
 def test_only_the_asked_member_can_answer(world: World) -> None:
@@ -892,6 +1068,74 @@ def test_a_branch_without_the_grounds_holds_the_dismissal(world: World) -> None:
     assert "refs/heads/release" in world.request("boss", "オーナー")["body"]
 
 
+def whole_life(world: World, failing: int, *, done: bool) -> tuple[list, Json]:
+    """An alert from its finding to its repair, dismissed and opened again in
+    between. The numbered call that may change something fails, before or after
+    it is done. Return those calls, and what came of it all."""
+    calls: list[str] = []
+    reads = ("ticket read", "pr read", "chat inspect")
+
+    def call(name: str, **given: Any) -> Any:
+        operation = given.get("operation") or " ".join(given["arguments"][:2])
+        if operation in ("save", "change_alert") or (
+            name == "member" and operation not in reads
+        ):
+            calls.append(operation)
+            if len(calls) == failing:
+                if done:
+                    world.call(name, **given)
+                raise HostCallError("unavailable", "not reachable")
+        return world.call(name, **given)
+
+    def passes(count: int) -> None:
+        for _ in range(count):
+            upkeep.maintain(call, "robot")
+            for ticket in list(world.tickets.values()):
+                url, person = ticket["url"], ticket["assignee"]["name"]
+                if ticket["state"] != "open" or url in answered:
+                    continue
+                answered.add(url)
+                if "の判定" in ticket["title"]:
+                    world.judge(url, person, opinion(world, ticket))
+                elif not world.writes:
+                    world.judge(url, person, {"alert": 7, "verdict": "false_positive"})
+
+    answered: set[str] = set()
+    world.alert(7)
+    world.analyze(7)
+    passes(7)
+    world.commit({"store/store.go": STORE.replace("clean(name))", "name)")})
+    world.analyze(7)
+    passes(3)
+    world.change(7, "fixed", "")
+    world.analyze()
+    passes(3)
+    tickets = world.tickets.values()
+    said = [ticket["body"] for ticket in tickets]
+    said += [c["body"] for comments in world.comments.values() for c in comments]
+    return calls, {
+        "writes": [write[1]["state"] for write in world.writes],
+        "tickets": sorted((t["title"], t["state"]) for t in tickets),
+        "reopened": any("根拠が変わったため" in text for text in said),
+        "posts": len(world.posts),
+        "waiting": [world.state["pending"], world.state["closing"]],
+    }
+
+
+@pytest.mark.parametrize("done", [False, True])
+def test_no_single_failure_changes_what_comes_of_an_alert(
+    world: World, monkeypatch: pytest.MonkeyPatch, done: bool
+) -> None:
+    calls, expected = whole_life(world, 0, done=done)
+    assert expected["writes"] == ["dismissed", "open"]
+    assert {state for _, state in expected["tickets"]} == {"closed"}
+    assert expected["reopened"]
+    for failing, name in enumerate(calls, 1):
+        again = World()
+        monkeypatch.setattr(upkeep, "now", again.now)
+        assert whole_life(again, failing, done=done)[1] == expected, (failing, name)
+
+
 def test_a_decision_of_a_person_stays(world: World) -> None:
     claim(world)
     agree(world)
@@ -917,12 +1161,19 @@ def test_a_change_whose_answer_was_lost_is_not_repeated(world: World) -> None:
     assert world.writes[1][1]["state"] == "open"
 
 
-def test_a_code_change_during_the_dismissal_takes_it_back(world: World) -> None:
-    claim(world)
-    agree(world)
-    world.before["change_alert"] = lambda: world.alerts[7]["rule"].update(
-        full_description="Another rule"
-    )
+@pytest.mark.parametrize("unread", [0, 1, 2, 3])
+def test_a_code_change_during_the_dismissal_takes_it_back(
+    world: World, unread: int
+) -> None:
+    agree_on_pull(world)
+
+    def change() -> None:
+        world.alerts[7]["rule"].update(full_description="Another rule")
+        if unread:
+            world.fail("alert", unread)
+
+    world.before["change_alert"] = change
+    world.run()
     world.run()
     assert [write[1]["state"] for write in world.writes] == ["dismissed", "open"]
 
@@ -961,19 +1212,7 @@ def test_grounds_do_not_outlive_a_later_rejection(world: World) -> None:
 
 
 def test_a_merge_during_the_dismissal_keeps_it(world: World) -> None:
-    world.settings["pull_requests"] = True
-    world.alert(7)
-    world.analyze()
-    head = world.commit({"store/new.go": "package store\n"}, branch="topic")
-    world.pull(1, "yuki", "topic")
-    for name in ("go", "python"):
-        world.deliver(name, "refs/pull/101/merge", head, 7)
-    world.run()
-    world.judge(
-        world.pulls[1]["url"], "yuki", {"alert": 7, "verdict": "false_positive"}
-    )
-    world.run()
-    agree(world)
+    head = agree_on_pull(world)
 
     def merge() -> None:
         world.branches["main"] = head

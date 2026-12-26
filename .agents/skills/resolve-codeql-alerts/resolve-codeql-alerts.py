@@ -157,6 +157,10 @@ def described(place: Place) -> Json:
     return {"path": place[0]} | ({"symbol": place[1]} if place[1] else {})
 
 
+def attempt_of(run: Json) -> str:
+    return f"{run['run_attempt']} 回目"
+
+
 def bullets(items: Iterable[str]) -> str:
     return "\n".join(f"- {item}" for item in items)
 
@@ -562,7 +566,12 @@ TASKS = {
 
 
 class Upkeep:
-    """One pass over the findings of one repository."""
+    """One pass over the findings of one repository.
+
+    Any call may fail, or be done without an answer. So nothing outside is
+    changed but from the saved state: a step that fails goes back to that state,
+    and the next pass takes it again. Only `once` does what must not be repeated,
+    and what is to be said, asked or closed waits in the state until it is done."""
 
     def __init__(self, host: Host, repository: Json) -> None:
         self.host, self.name = host, repository["repository"]
@@ -578,9 +587,12 @@ class Upkeep:
         self.notes: list[str] = []
         saved = self.op("state")
         self.revision, self.state = saved["revision"], saved["value"]
+        self.saved = json.dumps(self.state)
         for key in ("alerts", "findings", "tried", "told", "pending", "handled"):
             self.state.setdefault(key, {})
+        self.state.setdefault("closing", [])
         self.adopt()
+        self.save()
         self.tips = self.op("branches")
         self.main = self.tips[self.branch]
         self.page = f"/{self.name}/security/code-scanning/"
@@ -600,9 +612,16 @@ class Upkeep:
         self._delivered: dict[int, list[Json]] = {}
 
     def save(self) -> None:
-        self.revision = self.op("save", revision=self.revision, value=self.state)[
-            "revision"
-        ]
+        state = json.dumps(self.state)
+        if state != self.saved:
+            self.revision = self.op("save", revision=self.revision, value=self.state)[
+                "revision"
+            ]
+            self.saved = state
+
+    def go_back(self) -> None:
+        """Forget the changes of a step that failed."""
+        self.state = json.loads(self.saved)
 
     def adopt(self) -> None:
         """Take over the records that GuildBotics kept while it judged alerts
@@ -677,14 +696,11 @@ class Upkeep:
     ) -> Any:
         """Do what must not be done twice. When an earlier run may have done it
         without learning so, what is there decides."""
-        started = key in self.state["pending"]
-        if not started:
+        done = find(self.marker(key)) if key in self.state["pending"] else None
+        if done is None:
             self.state["pending"][key] = stamp()
             self.save()
-        marker = self.marker(key)
-        done = find(marker) if started else None
-        if done is None:
-            done = act(marker)
+            done = act(self.marker(key))
         del self.state["pending"][key]
         return done
 
@@ -725,15 +741,54 @@ class Upkeep:
             ),
         )
 
+    def post(self, told: str, run: Json, text: str) -> None:
+        """Post the report of a run, which its address and attempt identify. A
+        lost one is in the channel around the time of the attempt."""
+        key, pending = f"report:{told}", self.state["pending"]
+        for old in [k for k in pending if k.startswith("report:") and k != key]:
+            del pending[old]
+        channel = ("--channel-name", self.channel)
+
+        def find(_: str) -> Json | None:
+            at = _moment(pending[key])
+            page = self.host.member(
+                *("chat", "inspect", "channel", *channel, "--limit", "200"),
+                *("--since", (at - REQUESTED).isoformat()),
+                *("--until", (at + REQUESTED).isoformat()),
+            )
+            return next(
+                (
+                    message
+                    for message in page["messages"]
+                    if run["html_url"] in message["text"]
+                    and attempt_of(run) in message["text"]
+                ),
+                None,
+            )
+
+        self.once(
+            key,
+            find,
+            lambda _: self.host.member("chat", "post", *channel, content=text),
+        )
+
     def ticket(self, url: str) -> Json:
         return self.host.pages("ticket", "tickets", url)[0]
 
-    def close(self, url: str) -> None:
-        if self.ticket(url)["state"] == "open":
-            self.host.member(
-                *("ticket", "update", "--url", url, "--state", "closed"),
-                *("--state-reason", "completed", "--human-approved"),
-            )
+    def close(self) -> None:
+        """Close the tickets that are done with. One whose creation had no answer
+        is known by its marker, if it is there at all."""
+        while self.state["closing"]:
+            url = self.state["closing"][0]
+            if url.startswith("upkeep-"):
+                url = (self.marked(url) or {}).get("url")
+            if url and self.ticket(url)["state"] == "open":
+                self.host.member(
+                    *("ticket", "update", "--url", url, "--state", "closed"),
+                    *("--state-reason", "completed", "--human-approved"),
+                )
+            self.state["closing"].pop(0)
+            self.save()
 
     def attach_file(self, name: str, value: Any) -> str:
         path = Path.cwd() / f"{name}.json"
@@ -779,8 +834,7 @@ class Upkeep:
             if self.alert(number)["state"] != "open":
                 rec["ask"] = ""
                 return
-            self.withdraw(rec, keep="owner")
-            self.send(rec, "owner", self.owner, rec["ask"])
+            self.send(rec, "owner", self.owner, rec["ask"], rec["rounds"])
 
     # The analysis of the default branch
 
@@ -1424,16 +1478,15 @@ class Upkeep:
         rec.update(pull=pull, head_sha=head, since=stamp(), evidence=None)
         rec.update(problem=None, judgements={})
 
-    def withdraw(self, rec: Json, keep: str = "") -> None:
-        """Close what was asked, a ticket whose number is not known included."""
+    def withdraw(self, rec: Json) -> None:
+        """Close what was asked, also when its ticket is not known yet."""
+        pending, closing = self.state["pending"], self.state["closing"]
         asked = f"request:{rec['alert']['number']}:"
-        for key in [k for k in self.state["pending"] if k.startswith(asked)]:
-            if key != asked + keep:
-                if ticket := self.marked(self.marker(key)):
-                    self.close(ticket["url"])
-                del self.state["pending"][key]
+        for key in [key for key in pending if key.startswith(asked)]:
+            closing.append(self.marker(key))
+            del pending[key]
         if rec["request"]:
-            self.close(rec["request"]["ticket"])
+            closing.append(rec["request"]["ticket"])
             rec["request"] = None
 
     def drop(self, rec: Json) -> None:
@@ -1491,7 +1544,7 @@ class Upkeep:
     def move(self, rec: Json, head: str) -> bool:
         """Go on to another commit. On the default branch, judgements given
         meanwhile stay when it has nothing that they are not about."""
-        kept = None
+        kept, before = None, dict(rec)
         if (
             not rec["pull"]
             and rec["evidence"]
@@ -1504,7 +1557,10 @@ class Upkeep:
                 kept = None
         self.attach(rec, rec["pull"], head)
         ready = self.examine(rec)
-        if kept:
+        if kept and not ready:
+            # Nothing is known yet that speaks against them.
+            rec.update(before)
+        elif kept:
             evidence = rec["evidence"]
             if (
                 evidence
@@ -1514,7 +1570,7 @@ class Upkeep:
             ):
                 rec["judgements"], rec["request"] = kept[1], kept[2]
             elif kept[2]:
-                self.close(kept[2]["ticket"])
+                self.state["closing"].append(kept[2]["ticket"])
         return ready
 
     def advance(self, rec: Json) -> None:
@@ -1639,7 +1695,7 @@ class Upkeep:
     def request(self, rec: Json, role: str) -> None:
         """Ask a member for a judgement on a ticket of its own, and take the
         answer. Without one for a day, the next member is asked."""
-        asked, note = rec["request"], ""
+        asked, note, rounds = rec["request"], "", rec["rounds"]
         if asked and asked["role"] == role:
             comments = self.host.pages("ticket", "ticket_comments", asked["ticket"])
             answers = opinions_in(comments, asked["account"], asked["since"])
@@ -1662,11 +1718,10 @@ class Upkeep:
                 return
             else:
                 note = "前回の依頼には、1 日以内に回答がありませんでした。"
-            rec["rounds"] += 1
-            if rec["rounds"] >= ROUNDS:
+            rounds += 1
+            if rounds >= ROUNDS:
                 self.ask_owner(rec, note)
                 return
-        self.withdraw(rec, keep=role)
         judged = rec["judgements"]
         if role == "author":
             person = rec["author"]
@@ -1677,10 +1732,11 @@ class Upkeep:
             if not able:
                 self.ask_owner(rec, "独立して判断できる別のメンバーがいません。")
                 return
-            person = able[rec["rounds"] % len(able)]
-        self.send(rec, role, person, note)
+            person = able[rounds % len(able)]
+        self.send(rec, role, person, note, rounds)
 
-    def send(self, rec: Json, role: str, person: str, note: str) -> None:
+    def send(self, rec: Json, role: str, person: str, note: str, rounds: int) -> None:
+        """Ask on a new ticket. What was asked before stays until that is there."""
         number = rec["alert"]["number"]
         parts = [row(rec["alert"]), rec["alert"]["message"]]
         if role == "owner":
@@ -1717,6 +1773,8 @@ class Upkeep:
             "\n\n".join(part for part in parts if part),
         )
         account = (ticket["assignee"] or {}).get("name", "")
+        self.withdraw(rec)
+        rec["rounds"] = rounds
         rec["request"] = {
             "role": role,
             "account": account,
@@ -1784,6 +1842,7 @@ class Upkeep:
                     try:
                         self.claim(claim["opinion"], account, number)
                     except Problem as problem:
+                        self.go_back()
                         self.comment(
                             f"claim:{url}:{claim['at']}",
                             group,
@@ -1793,6 +1852,7 @@ class Upkeep:
                     self.state["handled"][url] = claim["at"]
                     self.save()
             except Delay as delay:
+                self.go_back()
                 self.notes.append(f"{url}: {delay}")
 
     def claim(self, opinion: Json, account: str, pull: int) -> None:
@@ -1862,6 +1922,16 @@ class Upkeep:
             if rec["pull"] and not self.current(rec):
                 return
             self.elsewhere(rec, basis)
+        except Problem as problem:
+            self.ask_owner(rec, str(problem))
+            return
+        except Delay as delay:
+            judged = [judgement["at"] for judgement in rec["judgements"].values()]
+            if not elapsed(max([rec["since"], *judged]), WAIT):
+                raise
+            self.ask_owner(rec, str(delay))
+            return
+        try:
             self.change(
                 rec,
                 {
@@ -1874,10 +1944,6 @@ class Upkeep:
             )
         except Problem as problem:
             self.ask_owner(rec, str(problem))
-        except Delay as delay:
-            judged = [judgement["at"] for judgement in rec["judgements"].values()]
-            if not rec["intent"] and elapsed(max([rec["since"], *judged]), WAIT):
-                self.ask_owner(rec, str(delay))
 
     def current(self, rec: Json) -> bool:
         """Whether GitHub still has the judged head on the pull request."""
@@ -2140,19 +2206,27 @@ class Upkeep:
             )
         ]
         current = {str(alert["number"]) for alert in alerts}
-        head = self.analyzed()[0] or self.main
+        analyzed = self.analyzed()[0]
         for number in [number for number in known if number not in current]:
             url = known.pop(number)
             self.state["tried"].pop(number, None)
             if url not in known.values():
-                self.close(url)
+                self.state["closing"].append(url)
         # Tickets of which an earlier run did not learn, whatever it asked for.
         for key in [k for k in self.state["pending"] if k.startswith("finding:")]:
             if ticket := self.marked(self.marker(key)):
-                for number in set(key.split(":")[1].split("-")) & current:
-                    known.setdefault(number, ticket["url"])
-                    if number in self.state["alerts"]:
-                        self.state["alerts"][number]["again"] = ""
+                for part in key.split(":")[1].split("-"):
+                    number, tried = part.split(".")
+                    if number in current:
+                        known[number] = ticket["url"]
+                        self.state["tried"][number] = int(tried)
+                    # The ticket may be older than what waits to be said.
+                    rec = self.state["alerts"].get(number)
+                    if rec and rec["again"]:
+                        rec["say"].append(rec["again"])
+                        rec["again"] = ""
+                if ticket["url"] not in known.values():
+                    self.state["closing"].append(ticket["url"])
             del self.state["pending"][key]
         groups: dict[tuple[str, str], list[Json]] = {}
         for alert in alerts:
@@ -2168,12 +2242,13 @@ class Upkeep:
                     pull
                     for pull in self.linking(alert)
                     if pull["merged"]
-                    and self.op("contains", base=pull["merged_sha"], commit=head)
+                    and analyzed
+                    and self.op("contains", base=pull["merged_sha"], commit=analyzed)
                 ]
                 if len(merged) <= self.state["tried"].get(number, 0):
                     # Closed without a repair, or not analyzed since.
                     continue
-                self.state["tried"][number] = len(merged)
+                alert["tried"] = len(merged)
                 links = " ".join(pull["url"] for pull in merged)
                 why = f"マージ済みの修正では解消していません: {links}"
                 if len(merged) > 1:
@@ -2192,27 +2267,34 @@ class Upkeep:
                 for pull in self.linking(alert)
                 if pull["state"] == "open"
             }
-            numbers = "-".join(str(alert["number"]) for alert in found)
+            # The key has all that a run without the answer needs to know.
+            tried = {
+                str(alert["number"]): alert.pop(
+                    "tried", self.state["tried"].get(str(alert["number"]), 0)
+                )
+                for alert in found
+            }
             ticket = self.open_ticket(
-                f"finding:{numbers}",
+                f"finding:{'-'.join(f'{number}.{n}' for number, n in tried.items())}",
                 f"CodeQL の指摘に対応する: {rule}（{len(found)} 件）",
                 person,
-                f"`{self.branch}` の {head[:12]} で見つかった指摘です。\n\n{bullets(rows)}\n\n"
+                f"`{self.branch}` の {analyzed[:12] or '以前の解析'} で見つかった指摘です。\n\n{bullets(rows)}\n\n"
                 + (
                     f"対応中の PR（続きはここで進める）:\n{bullets(sorted(repairs))}\n\n"
                     if repairs
                     else ""
                 )
-                + f"資料: {self.details(found, 0, head)}\n\n"
+                + f"資料: {self.details(found, 0, analyzed or self.main)}\n\n"
                 "resolve-codeql-alerts スキルの「Handling a finding」に従ってください。原因ごとに 1 つの PR で直し、"
                 "依存更新など別の変更を混ぜないでください。",
             )
             self.notes.append(f"新しく割り当てました（{person}）: {ticket['url']}")
-            for alert in found:
-                known[str(alert["number"])] = ticket["url"]
-                if rec := self.state["alerts"].get(str(alert["number"])):
+            for number, n in tried.items():
+                known[number], self.state["tried"][number] = ticket["url"], n
+                if rec := self.state["alerts"].get(number):
                     rec["again"] = ""
             self.save()
+        self.save()
         return alerts
 
     def pull_findings(self) -> None:
@@ -2279,7 +2361,7 @@ class Upkeep:
         lines = [f"CodeQL の解析（{self.name}）"]
         if run:
             lines.append(
-                f"{run['head_sha'][:12]} の解析: {run['html_url']}（{run['run_attempt']} 回目）"
+                f"{run['head_sha'][:12]} の解析: {run['html_url']}（{attempt_of(run)}）"
             )
         for item in status["missing"]:
             lines.append(
@@ -2311,41 +2393,46 @@ class Upkeep:
             status = self.analyze()
         except (Delay, Problem) as error:
             self.notes.append(f"解析の状態を読み取れません: {error}")
+            self.go_back()
             unread = [{"category": c, "state": "unread"} for c in self.categories]
             status = {"run": None, "missing": unread, "action": "refused"}
         self.claims()
         for number in list(self.state["alerts"]):
-            rec = self.state["alerts"][number]
-            try:
-                self.deliver(rec)
-                self.advance(rec)
-            except Delay as delay:
-                self.notes.append(f"#{number}: {delay}")
-            except Problem as problem:
-                self.stuck(rec, str(problem))
-            if number in self.state["alerts"]:
+            for step in (self.deliver, self.advance, self.deliver):
                 try:
-                    self.deliver(rec)
+                    step(self.state["alerts"][number])
                 except (Delay, Problem) as error:
+                    self.go_back()
                     self.notes.append(f"#{number}: {error}")
-            if not rec["claimed"] and not rec["intent"]:
-                # It is gathered again when it is needed.
-                rec["evidence"] = None
-            self.save()
+                    if isinstance(error, Delay):
+                        break
+                    self.stuck(self.state["alerts"][number], str(error))
+                rec = self.state["alerts"].get(number)
+                if rec and not rec["claimed"] and not rec["intent"]:
+                    # It is gathered again when it is needed.
+                    rec["evidence"] = None
+                self.save()
+                if rec is None:
+                    break
         if self.watches_pulls:
             self.pull_findings()
         alerts = self.findings()
+        try:
+            self.close()
+        except Delay as delay:
+            self.go_back()
+            self.notes.append(f"チケットを閉じられません: {delay}")
         text = self.report(status, alerts)
         if status["action"] in ("none", "exhausted") and status["run"]:
             # Reported once for each result of the analysis.
             told = f"{status['run']['id']}:{status['run']['run_attempt']}"
             if self.channel and self.state.get("reported") != told:
-                self.state["reported"] = told
-                self.save()
-                self.host.member(
-                    "chat", "post", "--channel-name", self.channel, content=text
-                )
-        self.save()
+                try:
+                    self.post(told, status["run"], text)
+                    self.state["reported"] = told
+                    self.save()
+                except Delay as delay:
+                    text += f"\n報告を投稿できません: {delay}"
         return text
 
 

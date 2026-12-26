@@ -491,6 +491,9 @@ func TestHubDataMovesCodeScanningRecordsToTheRegisteredCommand(t *testing.T) {
 	w := branviltest.NewWorld(t, func(data string) { writeFixture(t, branvil.Layout(data).ConfigFile(), settings, 0o600) })
 	w.PushChange("fix", "README.md", "changed")
 	w.OpenPull("fix", nil)
+	// One that was never published.
+	w.PushChange("draft", "README.md", "drafted")
+	w.OpenPull("draft", nil)
 	archive, live := filepath.Join(env.Home, "archive"), filepath.Join(env.Home, "live")
 	for _, root := range []string{archive, live} {
 		writeFixture(t, filepath.Join(root, "0", ".guildbotics/state/schema.json"), `{"schema_version":7}`, 0o600)
@@ -522,7 +525,8 @@ func TestHubDataMovesCodeScanningRecordsToTheRegisteredCommand(t *testing.T) {
 				return []byte(`{"repo":"` + repo.ID + `","number":1,"head_sha":"` + head + `","base_sha":"","conflicts":[],"required_jobs":[],"told":[],"notified_at":null,"error":null,` + more + `}`)
 			}
 			scans := store.Key{}.S("code_scanning").S(repo.ID)
-			return errors.Join(err, w.Put(store.Repos, store.Key{}.S(repo.ID), repo), w.Put(store.Pulls, item, pull),
+			_, unpublished := w.Del(store.Landing, store.Key{}.S(repo.ID).U(2))
+			return errors.Join(err, unpublished, w.Put(store.Repos, store.Key{}.S(repo.ID), repo), w.Put(store.Pulls, item, pull),
 				w.PutRaw(store.Landing, item, landing(`"code_scanning_told":"`+head+`:7"`)),
 				w.PutRaw(store.Landing, scans.U(7), landing(`"code_scanning":`+asked)),
 				w.PutRaw(store.Landing, store.Key{}.S("code_scanning").S("repo_gone").U(7), landing(`"code_scanning":`+waiting)))
