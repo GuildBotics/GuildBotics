@@ -201,6 +201,7 @@ func New(opts Options) *API {
 		commandRunner.Boundary = boundary
 		commandRunner.Keychain = a.keychain
 		commandRunner.MemberHandler = a.memberHandler
+		commandRunner.CodeHost = a.memberApp
 		if opts.MemberRuns != nil {
 			commandRunner.Placement = &memberruns.Placer{Hub: opts.MemberRuns, Destinations: boundary.Destinations, App: a.memberApp}
 		}

@@ -277,7 +277,7 @@ func init() {
 	if code, ok := branvil.RunUpstreamAskpass(os.Args[1:], os.Getenv, os.Stdout); ok {
 		os.Exit(code)
 	}
-	if len(os.Args) == 4 && os.Args[1] == "server" && os.Args[2] == "git-hook" {
+	if len(os.Args) == 4 && os.Args[1] == "server" && os.Args[2] == "git-hook" && !strings.HasPrefix(os.Args[3], "-") {
 		withoutExitSleep()
 		os.Exit(branvil.RunHook(os.Args[3], os.Getenv, os.Stdin, os.Stderr))
 	}

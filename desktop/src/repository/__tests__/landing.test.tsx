@@ -291,7 +291,6 @@ describe("independent landing", () => {
       { code: "unanswered", message: "Server unanswered", jobs: [], files: [] },
       { code: "conflict", message: "Server conflict", jobs: [], files: ["README.md"] },
       { code: "host_failed", message: "Server host", jobs: ["build"], files: [] },
-      { code: "code_scanning", message: "Server scan", jobs: ["#7 go/x a.go:3"], files: [] },
       ...["draft", "already_in_base", "publish_requirements", "checking"].map((code) => ({
         code,
         message: `Server ${code}`,
@@ -309,7 +308,6 @@ describe("independent landing", () => {
       words["landing.unanswered"],
       words["landing.detail.conflict"].replace("{{files}}", "README.md"),
       words["landing.detail.host_failed"].replace("{{jobs}}", "build"),
-      words["landing.detail.code_scanning"].replace("{{jobs}}", "#7 go/x a.go:3"),
       ...["draft", "already_in_base", "publish_requirements", "checking"].map(
         (code) => words[`landing.detail.${code}` as keyof typeof words],
       ),
@@ -409,7 +407,6 @@ describe("independent landing", () => {
     "approvals",
     "unanswered",
     "host_failed",
-    "code_scanning",
     "checking",
   ] as const)("names the %s blocker", (code) => {
     component("conditions", [
@@ -419,7 +416,7 @@ describe("independent landing", () => {
     expect(badge?.getAttribute("title")).not.toContain("Server detail");
     expect(badge?.getAttribute("title")).not.toContain("landing.");
     expect(badge).toHaveStyle({
-      "--badge-color": ["conflict", "host_failed", "code_scanning"].includes(code)
+      "--badge-color": ["conflict", "host_failed"].includes(code)
         ? "var(--color-danger-text)"
         : "var(--color-text-subtle)",
     });

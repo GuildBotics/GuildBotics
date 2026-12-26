@@ -33,9 +33,10 @@ fixture	go/internal/branvil/branviltest/ci.go Runner.call Unmarshal x1
 fixture	go/internal/branvil/branviltest/ci.go SetCIConfig Unmarshal x1
 fixture	go/internal/branvil/branviltest/ci_entry3.go Same Unmarshal x1
 fixture	go/internal/branvil/branviltest/github.go GitHub.Pull Unmarshal x1
-fixture	go/internal/branvil/branviltest/github.go GitHub.changeCodeScanning Decode x2
+fixture	go/internal/branvil/branviltest/github.go GitHub.maintain Decode x1
 fixture	go/internal/branvil/branviltest/github.go GitHub.serve Decode x2
 fixture	go/internal/branvil/branviltest/github.go GitHub.verifyJWT Unmarshal x1
+fixture	go/internal/branvil/branviltest/records.go Downgrade Unmarshal x1
 fixture	go/internal/branvil/branviltest/records.go EditRecords Decode x1
 fixture	go/internal/branvil/branviltest/records.go Records Unmarshal x1
 fixture	go/internal/branvil/branviltest/server.go Server.Do Unmarshal x1
@@ -69,7 +70,7 @@ diagnostic	go/internal/branvil/github.go githubHost.branchTip githubDecode x1
 diagnostic	go/internal/branvil/github.go githubHost.get githubDecode x2
 diagnostic	go/internal/branvil/github.go githubHost.send githubDecode x1
 diagnostic	go/internal/branvil/github_alerts.go githubHost.readAlerts githubDecode x1
-diagnostic	go/internal/branvil/github_checks.go githubPages githubDecode x2
+diagnostic	go/internal/branvil/github_checks.go githubPages githubDecode x1
 input	go/internal/branvil/hooks.go App.receiveHook Decode x1
 diagnostic	go/internal/branvil/hooks.go callHook Decode x1
 input	go/internal/branvil/http.go decodeBody DecodeJSON x1
@@ -90,10 +91,12 @@ diagnostic	go/internal/branvil/store/store.go Reader.CheckMetadata Decode x2
 propagated	go/internal/branvil/store/store.go Reader.Get Decode x1
 propagated	go/internal/branvil/tickets.go App.listComments Decode x1
 propagated	go/internal/branvil/tickets.go App.listTickets Decode x1
+propagated	go/internal/branvil/upgrade.go convertCodeScanning Decode x4
 diagnostic	go/internal/branvil/upstream.go App.upstreamUser Unmarshal x1
-diagnostic	go/internal/branvil/upstream_code_scanning.go githubHost.sarif githubDecode x1
 fallback	go/internal/branvil/upstream_pulls.go App.acceptUpstreamMerge Unmarshal x1
 diagnostic	go/internal/branvil/upstream_pulls.go publication Unmarshal x1
+input	go/internal/branvil/upstream_registered.go App.registered Unmarshal x1
+diagnostic	go/internal/branvil/upstream_registered.go githubHost.sarif githubDecode x1
 input	go/internal/branvil/upstream_release.go githubHost.previewPublished Unmarshal x1
 propagated	go/internal/cli/diagnostics.go diagnostics ParseJSON x1
 component	go/internal/cli/parse.go loadHelp Unmarshal x1
@@ -286,6 +289,8 @@ input	go/internal/server/ops/commands/inference.go turns.credentialOutcomes wire
 input	go/internal/server/ops/commands/recording.go turns.ledger wire.Read x2
 input	go/internal/server/ops/commands/recording.go turns.record Unmarshal x1
 input	go/internal/server/ops/commands/recording.go turns.requiredIO Unmarshal x1
+input	go/internal/server/ops/commands/registered.go turns.registeredCall Unmarshal x1
+input	go/internal/server/ops/commands/registered.go turns.registeredCall wire.Read x1
 fallback	go/internal/server/ops/commands/run.go Started.runTraced Unmarshal x1
 propagated	go/internal/server/ops/commands/run.go failedInEnvironment wire.Read x1
 fallback	go/internal/server/ops/commands/work.go Started.Speak Unmarshal x1

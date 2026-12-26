@@ -2,7 +2,9 @@ package hubcli
 
 import (
 	"bytes"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
 	"io"
 	"net/http"
 	"os"
@@ -15,6 +17,7 @@ import (
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/base/basetest"
 	"guildbotics/go/internal/branvil"
+	"guildbotics/go/internal/branvil/branviltest"
 	"guildbotics/go/internal/branvil/store"
 	"guildbotics/go/internal/config"
 	transfer "guildbotics/go/internal/protocol/backup"
@@ -75,7 +78,7 @@ func TestHubDataRestoresAnActualRustBackupAndMigratesOnlyCopiedRoots(t *testing.
 		return string(out)
 	}
 	out := runCLI("restore", "--from", archive, "--data-dir", target)
-	if !strings.Contains(out, "upgraded the backup from schema version 58 to 60") {
+	if !strings.Contains(out, "upgraded the backup from schema version 58 to 61") {
 		t.Fatalf("missing the Branvil conversion: %s", out)
 	}
 	runCLI("check", "--data-dir", target)
@@ -342,8 +345,20 @@ func TestHubDataUpgradeWithoutGit(t *testing.T) {
 		return basetest.Command(t, "guildbotics", env, "server", "hub-data", "upgrade", "--data-dir", root).CombinedOutput()
 	}
 	layout := branvil.Layout(filepath.Join(root, backupCodeHost))
+	if err := os.MkdirAll(filepath.Dir(layout.DB()), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	db, err := store.Open(layout.DB(), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
 	for _, path := range []string{layout.DB(), layout.Redb()} {
-		writeFixture(t, path, "fixture", 0o600)
+		if path == layout.Redb() {
+			writeFixture(t, path, "fixture", 0o600)
+		}
 		if out, err := upgrade(); err == nil || !bytes.Contains(out, []byte("git")) {
 			t.Fatalf("%s: %v %s", path, err, out)
 		}
@@ -461,4 +476,110 @@ func TestHubDataUpgradesMemberSettingsOnBackup(t *testing.T) {
 	writeFixture(t, participation, oldMember, 0600)
 	run("upgrade", true)
 	checkVersion()
+}
+
+func TestHubDataMovesCodeScanningRecordsToTheRegisteredCommand(t *testing.T) {
+	t.Parallel()
+	// A dismissal whose answer was lost, in the analysis of pull requests,
+	// and a question that waits for the owner, in the daily one.
+	const asked = `{"alert":{"number":7},"intent":{"state":"dismissed"},"pull":1,"repository":"Org/One","revision":3}`
+	const waiting = `{"alert":{"number":7},"asked_at":"2026-12-25T01:00:00Z","pull":0,"repository":"org/two","revision":9,"ticket":4}`
+	const head = "0123456789012345678901234567890123456789"
+	const settings = "# kept\n[upstream]\npoll_idle_secs = 600\n\n[storage]\nread_concurrency = 3\n"
+	const section = "\n[[upstream.code_scanning]]\nrepository = \"Org/One\"\naccount = \"mira\"\n\n[[upstream.code_scanning]]\nrepository = \"org/two\"\naccount = \"mira\"\ndaily = true\n"
+	env := cliTestEnv(t).With("LANGUAGE", "en")
+	w := branviltest.NewWorld(t, func(data string) { writeFixture(t, branvil.Layout(data).ConfigFile(), settings, 0o600) })
+	w.PushChange("fix", "README.md", "changed")
+	w.OpenPull("fix", nil)
+	archive, live := filepath.Join(env.Home, "archive"), filepath.Join(env.Home, "live")
+	for _, root := range []string{archive, live} {
+		writeFixture(t, filepath.Join(root, "0", ".guildbotics/state/schema.json"), `{"schema_version":7}`, 0o600)
+		if err := writeBackupManifest(root, []string{filepath.Join(env.Home, "identity")}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w.Want(200, "POST", "/admin/backup", w.Owner, map[string]any{"to": filepath.Join(archive, backupCodeHost)})
+	w.Stop()
+	if err := os.Rename(w.Data, filepath.Join(live, backupCodeHost)); err != nil {
+		t.Fatal(err)
+	}
+	for _, root := range []string{archive, live} {
+		host := filepath.Join(root, backupCodeHost)
+		writeFixture(t, branvil.Layout(host).ConfigFile(), settings+section, 0o600)
+		branviltest.Downgrade(t, host, 60, func(w *store.Writer) error {
+			repos, err := store.PrefixAll[branvil.Repo](&w.Reader, store.Repos, nil)
+			if err != nil {
+				return err
+			}
+			repo := repos[0]
+			repo.Upstream = &branvil.Upstream{Provider: "github", Repository: "Org/One"}
+			item := store.Key{}.S(repo.ID).U(1)
+			var pull branvil.Pull
+			_, err = w.Get(store.Pulls, item, &pull)
+			published := jsontext.Value(`{"code_scanning":{"head_sha":"` + head + `"},"number":5,"provider":"github"}`)
+			pull.Upstream = &published
+			landing := func(more string) []byte {
+				return []byte(`{"repo":"` + repo.ID + `","number":1,"head_sha":"` + head + `","base_sha":"","conflicts":[],"required_jobs":[],"told":[],"notified_at":null,"error":null,` + more + `}`)
+			}
+			scans := store.Key{}.S("code_scanning").S(repo.ID)
+			return errors.Join(err, w.Put(store.Repos, store.Key{}.S(repo.ID), repo), w.Put(store.Pulls, item, pull),
+				w.PutRaw(store.Landing, item, landing(`"code_scanning_told":"`+head+`:7"`)),
+				w.PutRaw(store.Landing, scans.U(7), landing(`"code_scanning":`+asked)),
+				w.PutRaw(store.Landing, store.Key{}.S("code_scanning").S("repo_gone").U(7), landing(`"code_scanning":`+waiting)))
+		})
+	}
+	run := func(success bool, args ...string) string {
+		t.Helper()
+		out, err := basetest.Command(t, "guildbotics", env, append([]string{"server", "hub-data"}, args...)...).CombinedOutput()
+		if (err == nil) != success {
+			t.Fatalf("%v: %v %s", args, err, out)
+		}
+		return string(out)
+	}
+	verify := func(root string) {
+		t.Helper()
+		run(true, "check", "--data-dir", root)
+		layout := branvil.Layout(filepath.Join(root, backupCodeHost))
+		if raw, err := os.ReadFile(layout.ConfigFile()); err != nil || strings.TrimSpace(string(raw)) != strings.TrimSpace(settings) {
+			t.Fatalf("settings: %s, %v", raw, err)
+		}
+		if version, err := store.Version(layout.DB()); err != nil || version <= 60 {
+			t.Fatalf("the previous build would accept version %d: %v", version, err)
+		}
+		got, err := json.Marshal([]any{branviltest.Records(t, layout.DB(), store.Registered), branviltest.Records(t, layout.DB(), store.Landing),
+			branviltest.Records(t, layout.DB(), store.Pulls)[0].(map[string]any)["upstream"]}, json.Deterministic(true))
+		if err != nil {
+			t.Fatal(err)
+		}
+		repo := branviltest.Records(t, layout.DB(), store.Repos)[0].(map[string]any)["id"].(string)
+		want := `[[{"revision":1,"value":{"legacy":[` + asked + `],"told":{"1":"` + head + `"}}},{"revision":1,"value":{"legacy":[` + waiting + `],"told":{}}}],` +
+			`[{"base_sha":"","conflicts":[],"error":null,"head_sha":"` + head + `","notified_at":null,"number":1,"repo":"` + repo + `","required_jobs":[],"told":[]}],{"number":5,"provider":"github"}]`
+		if string(got) != want {
+			t.Fatalf("records:\n%s\nwant:\n%s", got, want)
+		}
+	}
+	run(false, "check", "--data-dir", live)
+	layout := branvil.Layout(filepath.Join(live, backupCodeHost))
+	broken := settings + section + "[unknown]\n"
+	writeFixture(t, layout.ConfigFile(), broken, 0o600)
+	before, err := os.ReadFile(layout.DB())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out := run(false, "upgrade", "--data-dir", live); !strings.Contains(out, "config.toml") || !strings.Contains(out, "unknown") {
+		t.Fatalf("the failure does not name the setting: %s", out)
+	}
+	for path, want := range map[string]string{layout.DB(): string(before), layout.ConfigFile(): broken} {
+		if raw, err := os.ReadFile(path); err != nil || string(raw) != want {
+			t.Fatalf("the failed upgrade changed %s: %v", path, err)
+		}
+	}
+	writeFixture(t, layout.ConfigFile(), settings+section, 0o600)
+	for range 2 {
+		run(true, "upgrade", "--data-dir", live)
+		verify(live)
+	}
+	target := filepath.Join(env.Home, "target")
+	run(true, "restore", "--from", archive, "--data-dir", target)
+	verify(target)
 }

@@ -1,0 +1,1040 @@
+"""The maintenance command of the resolve-codeql-alerts skill, from its calls to
+the host: what it asks of GitHub, and what it says to members."""
+
+import importlib.util
+import json
+import re
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from guildbotics.intelligences.agent_runtime.wire import HostCallError
+
+Json = dict[str, Any]
+SKILL = Path(__file__).resolve().parents[1] / ".agents/skills/resolve-codeql-alerts"
+_spec = importlib.util.spec_from_file_location(
+    "resolve_codeql_alerts", SKILL / "resolve-codeql-alerts.py"
+)
+assert _spec
+assert _spec.loader
+upkeep = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(upkeep)
+
+STORE = """package store
+
+import "os"
+
+func clean(name string) string { return name }
+
+func read(name string) []byte {
+	data, _ := os.ReadFile(clean(name))
+	return data
+}
+
+func Handle(name string) []byte { return read(name) }
+"""
+TESTS = """package store
+
+func TestScope(t *testing.T) {}
+
+func TestIdentity(t *testing.T) {}
+"""
+FILES = {
+    ".github/workflows/codeql.yml": "on: push\n",
+    "go.mod": "module example.com/app\n",
+    "store/store.go": STORE,
+    "store/store_test.go": TESTS,
+}
+CATEGORIES = ["/language:go", "/language:python"]
+OLD = "2026-01-01T00:00:00Z"
+
+
+class World:
+    """One repository on GitHub and on the code host, with its members."""
+
+    def __init__(self, **settings: Any) -> None:
+        self.time = datetime(2026, 5, 1, tzinfo=UTC)
+        self.settings = {
+            "categories": CATEGORIES,
+            "assignee": "yuki",
+            "reviewers": ["yuki", "aiko"],
+            "owner": "boss",
+            "report_channel": "dev",
+            "daily": True,
+        } | settings
+        self.revision, self.state = 0, {}
+        self.commits: dict[str, Json] = {}
+        self.alerts: dict[int, Json] = {}
+        self.runs: list[Json] = []
+        self.jobs: dict[int, list[Json]] = {}
+        self.analyses: list[Json] = []
+        self.reports: dict[int, Json] = {}
+        self.pulls: dict[int, Json] = {}
+        self.branches: dict[str, str] = {}
+        self.instances: dict[int, list[str]] = {}
+        self.tickets: dict[str, Json] = {}
+        self.comments: dict[str, list[Json]] = {}
+        self.files: dict[str, Json] = {}
+        self.posts: list[str] = []
+        self.writes: list[tuple[str, Json]] = []
+        self.failing_tests: set[str] = set()
+        #: Raised instead of an answer, after the operation was done.
+        self.lost: set[str] = set()
+        #: Fails once before anything is done.
+        self.down: set[str] = set()
+        self.before: dict[str, Callable[[], None]] = {}
+        self.commit(FILES)
+
+    def now(self) -> datetime:
+        self.time += timedelta(seconds=1)
+        return self.time
+
+    def stamp(self) -> str:
+        return self.now().isoformat().replace("+00:00", "Z")
+
+    def commit(self, files: Json, *, branch: str = "main") -> str:
+        parent = self.branches.get(branch) or self.branches.get("main", "")
+        before = self.commits[parent]["files"] if parent else {}
+        sha = f"{len(self.commits) + 1:040x}"
+        self.commits[sha] = {"files": before | files, "parents": [parent]}
+        self.branches[branch] = sha
+        return sha
+
+    # GitHub
+
+    def alert(self, number: int, rule: str = "go/path-injection") -> None:
+        self.instances[number] = []
+        self.alerts[number] = {
+            "number": number,
+            "html_url": f"https://github.com/acme/app/security/code-scanning/{number}",
+            "state": "open",
+            "updated_at": self.stamp(),
+            "dismissed_at": None,
+            "dismissed_by": None,
+            "dismissed_comment": None,
+            "dismissed_reason": None,
+            "rule": {
+                "id": rule,
+                "description": "Uncontrolled path",
+                "severity": "error",
+                "security_severity_level": "high",
+            },
+            "most_recent_instance": {
+                "location": {"path": "store/store.go", "start_line": 8},
+                "message": {"text": "This path depends on input."},
+            },
+        }
+
+    def analyze(self, *results: int, ref: str = "main", **jobs: str) -> int:
+        """A run that analyzed a branch and reports the alerts. A job given a
+        conclusion ends with it; "no_result" succeeds without one."""
+        number = len(self.runs) + 1
+        self.runs.append(
+            {
+                "id": number,
+                "run_attempt": 0,
+                "event": "schedule",
+                "html_url": f"https://github.com/acme/app/actions/runs/{number}",
+                "head_sha": self.branches[ref],
+                "created_at": self.stamp(),
+            }
+        )
+        self.jobs[number] = []
+        self.attempt(number, {"go", "python"}, *results, **jobs)
+        return number
+
+    def attempt(self, number: int, names: set[str], *results: int, **ends: str) -> None:
+        run = self.runs[number - 1]
+        run["run_attempt"] += 1
+        for name in sorted(names):
+            started, end = self.stamp(), ends.get(name, "success")
+            if end == "success":
+                self.deliver(name, "refs/heads/main", run["head_sha"], *results)
+            self.jobs[number].append(
+                {
+                    "id": number * 100 + len(self.jobs[number]),
+                    "name": f"Analyze ({name})",
+                    "run_attempt": run["run_attempt"],
+                    "status": "completed",
+                    "conclusion": "success" if end == "no_result" else end,
+                    "started_at": started,
+                    "completed_at": self.stamp(),
+                }
+            )
+        good = all(ends.get(n, "success") in ("success", "no_result") for n in names)
+        run["status"], run["conclusion"] = "completed", "success" if good else "failure"
+
+    def deliver(self, name: str, ref: str, commit: str, *results: int) -> None:
+        number = len(self.analyses) + 1
+        self.analyses.append(
+            {
+                "id": number,
+                "ref": ref,
+                "category": f"/language:{name}",
+                "commit_sha": commit,
+                "created_at": self.stamp(),
+                "error": "",
+                "analysis_key": "codeql.yml:analyze",
+                "environment": f'{{"category":"{name}"}}',
+                "tool": {"version": "2.20"},
+            }
+        )
+        flow = {"threadFlows": [{"locations": [_step(12), _step(8)]}]}
+        self.reports[number] = {
+            "runs": [
+                {
+                    "tool": {},
+                    "properties": {"maxPaths": "1000"},
+                    "results": [
+                        {
+                            "ruleId": self.alerts[alert]["rule"]["id"],
+                            "properties": {"github/alertNumber": alert},
+                            "locations": [_step(8)["location"]],
+                            "codeFlows": [flow],
+                        }
+                        for alert in results
+                        if name == "go"
+                    ],
+                }
+            ]
+        }
+        for alert, refs in self.instances.items():
+            if name == "go" and alert in results and ref not in refs:
+                refs.append(ref)
+
+    def change(self, number: int, state: str, by: str, **more: Any) -> None:
+        at = self.stamp()
+        dismissed = state == "dismissed"
+        self.alerts[number].update(
+            state=state,
+            updated_at=at,
+            dismissed_at=at if dismissed else None,
+            dismissed_by={"login": by} if dismissed else None,
+            dismissed_comment=more.get("comment"),
+            dismissed_reason=more.get("reason"),
+        )
+
+    # The host
+
+    def run(self) -> str:
+        return upkeep.maintain(self.call, "robot")
+
+    def call(self, name: str, **arguments: Any) -> Any:
+        if name == "member":
+            return self.member(arguments["arguments"], arguments["stdin"])
+        assert name == "registered"
+        operation, given = arguments["operation"], arguments["arguments"]
+        if hook := self.before.pop(operation, None):
+            hook()
+        answer = getattr(self, f"op_{operation}")(**given)
+        if operation in ("start", "retry", "change_alert"):
+            self.writes.append((operation, given))
+        if operation in self.lost:
+            self.lost.remove(operation)
+            raise HostCallError("unavailable", "no answer")
+        return json.loads(json.dumps(answer))
+
+    def op_repositories(self) -> list[Json]:
+        return [
+            {
+                "repository": "acme/app",
+                "path": "team/app",
+                "branch": "main",
+                "settings": self.settings,
+            }
+        ]
+
+    def op_state(self, **_: Any) -> Json:
+        return {"revision": self.revision, "value": self.state}
+
+    def op_save(self, revision: int, value: Json, **_: Any) -> Json:
+        if revision != self.revision:
+            raise HostCallError("conflict", "changed")
+        self.revision, self.state = revision + 1, json.loads(json.dumps(value))
+        return {"revision": self.revision}
+
+    def op_branches(self, **_: Any) -> Json:
+        return self.branches
+
+    def op_pulls(self, number: int = 0, text: str = "", **_: Any) -> list[Json]:
+        return [
+            pull | {"head_sha": head, "pushed_sha": head}
+            for pull in self.pulls.values()
+            if pull["state"] == "open"
+            or pull["number"] == number
+            or (text and text in pull["body"])
+            for head in [self.branches[pull["branch"]]]
+        ]
+
+    def op_contains(self, base: str, commit: str, **_: Any) -> bool:
+        while commit and commit != base:
+            commit = self.commits[commit]["parents"][0]
+        return commit == base
+
+    def op_history(self, commit: str, **_: Any) -> list[str]:
+        out = []
+        while commit:
+            out.append(commit)
+            commit = self.commits[commit]["parents"][0]
+        return out
+
+    def op_merge(self, base: str, commit: str, **_: Any) -> str:
+        theirs, forked = self.commits[commit]["files"], commit
+        while not self.op_contains(forked, base):
+            forked = self.commits[forked]["parents"][0]
+        old = self.commits[forked]["files"]
+        files = self.commits[base]["files"] | {
+            path: text for path, text in theirs.items() if old.get(path) != text
+        }
+        sha = f"{len(self.commits) + 1:040x}"
+        self.commits[sha] = {"files": files, "parents": [base, commit]}
+        return sha
+
+    def op_tree(self, commit: str, path: str, **_: Any) -> str:
+        files = self.commits[commit]["files"]
+        return upkeep.digest(
+            json.dumps({p: t for p, t in files.items() if p.startswith(f"{path}/")})
+        )
+
+    def op_file(self, commit: str, path: str, **_: Any) -> str | None:
+        return self.commits[commit]["files"].get(path)
+
+    def op_search(self, commit: str, text: str, **_: Any) -> list[Json]:
+        return [
+            {"path": path, "line": number}
+            for path, content in sorted(self.commits[commit]["files"].items())
+            for number, line in enumerate(content.split("\n"), 1)
+            if re.search(rf"\b{text}\b", line)
+        ]
+
+    def op_tests(self, commit: str, name: str, **_: Any) -> Json:
+        names = re.findall(
+            r"func (Test\w+)", self.op_file(commit, "store/store_test.go")
+        )
+        return {
+            "run": True,
+            "defined": name == "test",
+            "attempt": f"{name}@{commit}",
+            "status": "completed",
+            "conclusion": "success",
+            "skipped": False,
+            "results": [
+                {
+                    "class": "example.com/app/store",
+                    "name": test,
+                    "failed": test in self.failing_tests,
+                    "skipped": False,
+                }
+                for test in names
+            ],
+        }
+
+    def op_runs(self, **_: Any) -> Json:
+        return {"workflow_runs": list(reversed(self.runs))}
+
+    def op_jobs(self, number: int, **_: Any) -> Json:
+        return {"jobs": self.jobs[number]}
+
+    def op_analyses(self, ref: str, **_: Any) -> list[Json]:
+        return [item for item in self.analyses if item["ref"] == ref]
+
+    def op_report(self, number: int, **_: Any) -> Json:
+        return self.reports[number]
+
+    def op_alert(self, number: int, **_: Any) -> Json:
+        if number not in self.alerts:
+            raise HostCallError("refused", "Not Found")
+        return self.alerts[number]
+
+    def op_alerts(self, ref: str, state: str, **_: Any) -> list[Json]:
+        return [
+            alert
+            for number, alert in self.alerts.items()
+            if alert["state"] == state and ref in self.instances[number]
+        ]
+
+    def op_instances(self, number: int, **_: Any) -> list[Json]:
+        return [{"ref": ref, "state": "open"} for ref in self.instances[number]]
+
+    def op_commit(self, commit: str, **_: Any) -> Json:
+        return {"parents": [{"sha": p} for p in self.commits[commit]["parents"]]}
+
+    def op_branch(self, name: str, **_: Any) -> str:
+        return self.branches.get(name, "")
+
+    def op_pull(self, number: int, **_: Any) -> Json:
+        pull = next(p for p in self.pulls.values() if p["upstream"] == number)
+        head = self.branches[pull["branch"]]
+        return {"state": pull["state"], "head": {"sha": head}}
+
+    def op_start(self, **_: Any) -> None:
+        return None
+
+    def op_retry(self, **_: Any) -> None:
+        return None
+
+    def op_change_alert(
+        self, number: int, state: str, updated_at: str, **more: Any
+    ) -> None:
+        if self.alerts[number]["updated_at"] != updated_at:
+            raise HostCallError("conflict", "changed")
+        self.change(number, state, "machine", **more)
+
+    # Members
+
+    def pull(self, number: int, author: str, branch: str, body: str = "") -> None:
+        self.pulls[number] = {
+            "number": number,
+            "url": f"http://host/pulls/{number}",
+            "author": author,
+            "state": "open",
+            "merged": False,
+            "merged_sha": "",
+            "branch": branch,
+            "upstream": number + 100,
+            "body": body,
+        }
+
+    def say(self, url: str, author: str, body: str) -> None:
+        self.comments.setdefault(url, []).append(
+            {"author": author, "body": body, "created_at": self.stamp(), "url": url}
+        )
+
+    def judge(self, url: str, author: str, opinion: Json) -> None:
+        self.say(
+            url,
+            author,
+            f"判断です。\n\n```codeql-judgement\n{json.dumps(opinion)}\n```\n",
+        )
+
+    def opened(self, person: str) -> list[Json]:
+        return [
+            ticket
+            for ticket in self.tickets.values()
+            if ticket["assignee"]["name"] == person and ticket["state"] == "open"
+        ]
+
+    def request(self, person: str, title: str) -> Json:
+        found = [ticket for ticket in self.opened(person) if title in ticket["title"]]
+        assert len(found) == 1
+        return found[0]
+
+    def material(self, ticket: Json) -> Json:
+        name = re.search(r"\[(codeql-[\w-]+\.json)\]", ticket["body"])
+        assert name
+        return self.files[name[1]]
+
+    def member(self, command: list[str], content: str) -> Json:
+        options = {
+            name: value
+            for name, value in zip(command, command[1:], strict=False)
+            if name.startswith("--")
+        }
+        assert options["--person"] == "robot"
+        verb = " ".join(word for word in command[:3] if not word.startswith("--"))
+        if verb in self.down:
+            self.down.remove(verb)
+            return {"exit_code": 1, "stdout": "", "stderr": "not reachable"}
+        answer: Any = {}
+        if verb == "ticket create":
+            url = f"http://host/tickets/{len(self.tickets) + 1}"
+            answer = self.tickets[url] = {
+                "url": url,
+                "title": options["--title"],
+                "body": content,
+                "state": "open",
+                "assignee": {"name": options["--assignee"]},
+                "created_at": self.stamp(),
+            }
+        elif verb == "ticket update":
+            if state := options.get("--state"):
+                self.tickets[options["--url"]]["state"] = state
+            if person := options.get("--assignee"):
+                self.tickets[options["--url"]]["assignee"] = {"name": person}
+        elif verb == "ticket attachment upload":
+            path = Path(options["--file"])
+            self.files[path.name] = json.loads(path.read_text("utf-8"))
+            answer = {"markdown": f"[{path.name}](/files/{path.name})"}
+        elif verb in ("ticket comment", "pr comment"):
+            self.say(options["--url"], "robot", content)
+        elif verb == "chat post":
+            assert options["--channel-name"] == "dev"
+            self.posts.append(content)
+        else:
+            answer = {"items": self.read(options), "continuation": None}
+        if verb in self.lost:
+            self.lost.remove(verb)
+            return {"exit_code": 1, "stdout": "", "stderr": "no answer"}
+        return {"exit_code": 0, "stdout": json.dumps(answer), "stderr": ""}
+
+    def read(self, options: Json) -> list[Json]:
+        subject, params = options["--subject"], json.loads(options["--params"])
+        if options["--resource"] == "tickets":
+            return [self.tickets[subject]]
+        if options["--resource"] == "tracker_tickets":
+            return [
+                ticket
+                for ticket in self.tickets.values()
+                if params.get("text", "") in ticket["body"]
+                and params["state"] in ("all", ticket["state"])
+            ]
+        assert options["--resource"] in ("ticket_comments", "pull_request_comments")
+        return self.comments.get(subject, [])
+
+
+def _step(line: int) -> Json:
+    return {
+        "location": {
+            "physicalLocation": {
+                "artifactLocation": {"uri": "store/store.go"},
+                "region": {"startLine": line},
+            }
+        }
+    }
+
+
+@pytest.fixture
+def world(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> World:
+    monkeypatch.chdir(tmp_path)
+    world = World()
+    monkeypatch.setattr(upkeep, "now", world.now)
+    return world
+
+
+# The analysis of the default branch
+
+
+def test_only_what_the_newest_run_did_not_deliver_is_retried(world: World) -> None:
+    world.run()
+    assert world.writes == [("start", {"repository": "acme/app"})]
+    # GitHub does not show the run yet.
+    world.run()
+    assert len(world.writes) == 1
+
+    number = world.analyze(go="failure")
+    assert "未完了: /language:go = failed" in world.run()
+    assert world.writes[1:] == [
+        ("retry", {"repository": "acme/app", "number": number, "state": "failed"})
+    ]
+    # It succeeds without a result, so only this job runs again; the other
+    # configuration keeps the result of its first attempt.
+    world.attempt(number, {"go"}, go="no_result")
+    assert "未完了: /language:go = missing_result" in world.run()
+    job = world.jobs[number][-1]["id"]
+    assert world.writes[2:] == [
+        ("retry", {"repository": "acme/app", "number": number, "job": job})
+    ]
+    assert world.posts == []
+
+    world.attempt(number, {"go"})
+    assert "未解消の指摘はありません。" in world.run()
+    world.run()
+    assert len(world.writes) == 3
+    assert len(world.posts) == 1
+
+
+def test_an_incomplete_analysis_is_never_no_findings_and_waits_for_the_next_day(
+    world: World,
+) -> None:
+    number = world.analyze(go="cancelled")
+    for _ in range(3):
+        world.run()
+        world.attempt(number, {"go"}, go="cancelled")
+    writes = len(world.writes)
+    text = world.run()
+    assert "上限に達しました" in text
+    assert "指摘がないとは言えません" in text
+    assert len(world.writes) == writes
+    assert len(world.posts) == 1
+
+    world.time += timedelta(hours=26)
+    world.run()
+    assert world.writes[-1][0] == "start"
+
+
+def test_an_unreadable_analysis_does_not_stop_the_watch(world: World) -> None:
+    dismissed(world)
+    world.commit({"store/store.go": STORE.replace("clean(name))", "name)")})
+
+    def fail() -> None:
+        raise HostCallError("failed", "no account")
+
+    world.before["runs"] = fail
+    assert "no account" in world.run()
+    assert world.writes[-1][1]["state"] == "open"
+
+
+def test_a_lost_answer_does_not_start_the_analysis_twice(world: World) -> None:
+    world.lost.add("start")
+    assert "no answer" in world.run()
+    world.run()
+    assert [write[0] for write in world.writes] == ["start"]
+
+
+# Findings
+
+
+def test_a_finding_is_followed_until_a_repair_resolves_it(world: World) -> None:
+    world.alert(7)
+    world.analyze(7)
+    world.lost.add("ticket create")
+    assert "no answer" in world.run()
+    # The ticket is there although its answer was lost, also a day later.
+    world.commit({"note": "0"})
+    world.analyze(7)
+    world.run()
+    world.run()
+    [ticket] = world.opened("yuki")
+    assert "code-scanning/7" in ticket["body"]
+    assert world.material(ticket)["7"]["evidence"]["sink"] == {
+        "path": "store/store.go",
+        "symbol": "read",
+    }
+
+    # A merged repair that did not help comes back, the second time to the owner.
+    for number, person in ((1, "yuki"), (2, "boss")):
+        for opened in world.tickets.values():
+            opened["state"] = "closed"
+        world.commit({"note": str(number)})
+        world.pull(number, "yuki", "main", world.alerts[7]["html_url"])
+        world.pulls[number].update(
+            state="closed", merged=True, merged_sha=world.branches["main"]
+        )
+        world.run()
+        assert world.opened(person) == []
+        world.analyze(7)
+        world.run()
+        [ticket] = world.opened(person)
+        assert f"http://host/pulls/{number}" in ticket["body"]
+
+    world.change(7, "fixed", "")
+    world.analyze()
+    world.run()
+    assert world.opened("boss") == []
+
+
+def test_a_pull_request_is_told_once_per_head_of_its_own_findings(
+    world: World,
+) -> None:
+    world.settings["pull_requests"] = True
+    world.alert(7)
+    world.alert(8)
+    world.analyze(7)
+    head = world.commit({"store/new.go": STORE}, branch="topic")
+    world.pull(1, "aiko", "topic")
+    world.deliver("go", "refs/pull/101/merge", head, 7, 8)
+    world.run()
+    assert "http://host/pulls/1" not in world.comments
+
+    world.deliver("python", "refs/pull/101/merge", head)
+    world.run()
+    world.run()
+    [comment] = world.comments["http://host/pulls/1"]
+    assert "code-scanning/8" in comment["body"]
+    assert "code-scanning/7" not in comment["body"]
+
+
+# False positives
+
+
+def opinion(world: World, ticket: Json, **more: Any) -> Json:
+    """What a member who checked everything would answer."""
+    material = world.material(ticket)
+    tests = {"scope": "TestScope", "identity": "TestIdentity"}
+    return {
+        "verdict": "false_positive",
+        "reason": "clean() confines the name.",
+        "entries": {
+            entry["id"]: {"disposition": "guarded", "reason": "Through clean()."}
+            for entry in material["evidence"]["entries"]
+        },
+        "protections": [{"path": "store/store.go", "symbol": "clean"}],
+        "checks": {
+            name: {
+                "reason": "Checked.",
+                "tests": [
+                    {
+                        "path": "store/store_test.go",
+                        "name": tests.get(name, "TestScope"),
+                        "job": "test",
+                    }
+                ]
+                if asked["needs_test"]
+                else [],
+            }
+            for name, asked in material["checks"].items()
+        },
+        "counterexamples": {
+            name: {"condition": "Another path.", "result": "Refused."}
+            for name in material["checks"]
+        },
+    } | more
+
+
+def claim(world: World) -> None:
+    """An alert on the default branch that its assignee calls a false positive."""
+    world.alert(7)
+    world.analyze(7)
+    world.run()
+    [ticket] = world.opened("yuki")
+    world.judge(
+        ticket["url"],
+        "yuki",
+        {"alert": 7, "verdict": "false_positive", "reason": "SECRET GROUNDS"},
+    )
+    world.run()
+
+
+def agree(world: World) -> None:
+    """Both members give all grounds; the next run acts on them."""
+    for person, title in (("aiko", "独立"), ("yuki", "根拠"), ("aiko", "反例")):
+        ticket = world.request(person, title)
+        world.judge(ticket["url"], person, opinion(world, ticket))
+        if title != "反例":
+            world.run()
+
+
+def dismissed(world: World) -> None:
+    claim(world)
+    agree(world)
+    world.run()
+    assert world.alerts[7]["state"] == "dismissed"
+
+
+def test_an_alert_is_dismissed_only_on_the_grounds_of_two_members(
+    world: World,
+) -> None:
+    claim(world)
+    blind = world.request("aiko", "独立")
+    assert "SECRET GROUNDS" not in json.dumps([blind, world.material(blind)])
+    assert "judgements" not in world.material(blind)
+    entries = world.material(blind)["evidence"]["entries"]
+    assert {entry["kind"] for entry in entries} == {"source", "reference"}
+
+    agree(world)
+    assert world.writes == []
+    world.run()
+    [(operation, write)] = world.writes
+    assert operation == "change_alert"
+    assert (write["state"], write["reason"]) == ("dismissed", "false positive")
+    assert world.opened("yuki") == world.opened("aiko") == []
+    world.run()
+    assert len(world.writes) == 1
+
+    # A change elsewhere leaves it; one of the safeguard opens it again.
+    world.commit({"other.go": "package app\n"})
+    world.run()
+    assert len(world.writes) == 1
+    world.commit({"store/store.go": STORE.replace("{ return name }", '{ return "" }')})
+    world.run()
+    assert world.writes[1][1]["state"] == "open"
+    [ticket] = world.opened("yuki")
+    assert "store/store.go#clean" in ticket["body"]
+
+
+def test_a_new_caller_opens_the_alert_again(world: World) -> None:
+    dismissed(world)
+    world.commit({"store/other.go": "package store\n\nvar _ = read(input)\n"})
+    world.run()
+    assert world.writes[1][1]["state"] == "open"
+
+
+def test_a_data_flow_nobody_judged_opens_the_alert_again(world: World) -> None:
+    dismissed(world)
+    world.time += timedelta(hours=25)
+    world.analyze(7)
+    flows = world.reports[len(world.analyses) - 1]["runs"][0]["results"][0]
+    flows["codeFlows"].append({"threadFlows": [{"locations": [_step(8)]}]})
+    world.run()
+    assert world.writes[-1][1]["state"] == "open"
+
+
+@pytest.mark.parametrize(
+    ("change", "said"),
+    [
+        ({"verdict": "defect", "reason": "It is reachable."}, "It is reachable."),
+        ({"entries": {}}, "entries: source:store/store.go#Handle"),
+        ({"protections": [{"path": "store/store.go", "symbol": "gone"}]}, "#gone"),
+        ({"checks": {}}, "checks.scope.reason"),
+        ({"entries": ["store.Handle"]}, "entries の形式"),
+        ({"checks": {"scope": {"tests": ["TestScope"]}}}, "checks.scope.tests の形式"),
+    ],
+)
+def test_an_incomplete_or_other_judgement_dismisses_nothing(
+    world: World, change: Json, said: str
+) -> None:
+    claim(world)
+    ticket = world.request("aiko", "独立")
+    world.judge(ticket["url"], "aiko", opinion(world, ticket) | change)
+    world.run()
+    assert world.writes == []
+    texts = [open_["body"] for open_ in world.tickets.values()]
+    texts += [c["body"] for comments in world.comments.values() for c in comments]
+    assert any(said in text for text in texts if "```codeql-judgement" not in text)
+
+
+def test_a_claim_about_an_unknown_alert_stops_no_other(world: World) -> None:
+    world.alert(7)
+    world.analyze(7)
+    world.run()
+    [ticket] = world.opened("yuki")
+    for number in (99, 7):
+        world.judge(
+            ticket["url"],
+            "yuki",
+            {"alert": number, "verdict": "false_positive", "reason": "Safe."},
+        )
+    world.run()
+    world.run()
+    assert world.request("aiko", "独立")
+    told = [c for c in world.comments[ticket["url"]] if c["author"] == "robot"]
+    assert len(told) == 1
+    assert "Not Found" in told[0]["body"]
+
+
+@pytest.mark.parametrize("failure", ["lost", "down"])
+def test_a_failed_notice_is_given_once_by_the_next_run(
+    world: World, failure: str
+) -> None:
+    claim(world)
+    ticket = world.request("aiko", "独立")
+    world.judge(
+        ticket["url"], "aiko", {"verdict": "defect", "reason": "It is reachable."}
+    )
+    getattr(world, failure).add("ticket comment")
+    world.run()
+    world.run()
+    world.run()
+    comments = world.comments[world.opened("yuki")[0]["url"]]
+    assert [c["author"] for c in comments].count("robot") == 1
+    assert "It is reachable." in comments[-1]["body"]
+
+
+def test_only_the_asked_member_can_answer(world: World) -> None:
+    claim(world)
+    ticket = world.request("aiko", "独立")
+    world.judge(ticket["url"], "yuki", opinion(world, ticket) | {"by": "aiko"})
+    world.run()
+    assert world.request("aiko", "独立") == ticket
+
+
+def test_without_another_member_the_owner_decides(world: World) -> None:
+    world.settings["reviewers"] = ["yuki"]
+    claim(world)
+    question = world.request("boss", "オーナー")
+    world.say(question["url"], "yuki", "進めてください。")
+    world.run()
+    assert question["state"] == "open"
+    world.say(question["url"], "boss", "直してください。")
+    world.run()
+    assert question["state"] == "closed"
+    assert question["url"] in world.comments[world.opened("yuki")[0]["url"]][-1]["body"]
+
+
+def test_a_failing_cited_test_dismisses_nothing(world: World) -> None:
+    claim(world)
+    world.failing_tests.add("TestIdentity")
+    agree_until = world.request("aiko", "独立")
+    world.judge(agree_until["url"], "aiko", opinion(world, agree_until))
+    world.run()
+    assert world.writes == []
+    assert "TestIdentity" in world.comments[world.opened("yuki")[0]["url"]][-1]["body"]
+
+
+def test_a_branch_without_the_grounds_holds_the_dismissal(world: World) -> None:
+    claim(world)
+    unsafe = STORE.replace("clean(name))", "name)")
+    world.commit({"store/store.go": unsafe}, branch="release")
+    world.instances[7].append("refs/heads/release")
+    agree(world)
+    world.run()
+    assert world.writes == []
+    assert "refs/heads/release" in world.request("boss", "オーナー")["body"]
+
+
+def test_a_decision_of_a_person_stays(world: World) -> None:
+    claim(world)
+    agree(world)
+    # Between the last check and the change.
+    world.before["change_alert"] = lambda: world.change(7, "dismissed", "boss")
+    world.run()
+    world.run()
+    assert world.writes == []
+    assert world.alerts[7]["dismissed_by"] == {"login": "boss"}
+
+
+def test_a_change_whose_answer_was_lost_is_not_repeated(world: World) -> None:
+    claim(world)
+    agree(world)
+    world.lost.add("change_alert")
+    world.run()
+    world.run()
+    world.run()
+    assert len(world.writes) == 1
+    # It is known as its own, so it is opened again once the grounds change.
+    world.commit({"store/store.go": STORE.replace("clean(name))", "name)")})
+    world.run()
+    assert world.writes[1][1]["state"] == "open"
+
+
+def test_a_code_change_during_the_dismissal_takes_it_back(world: World) -> None:
+    claim(world)
+    agree(world)
+    world.before["change_alert"] = lambda: world.alerts[7]["rule"].update(
+        full_description="Another rule"
+    )
+    world.run()
+    assert [write[1]["state"] for write in world.writes] == ["dismissed", "open"]
+
+
+def test_grounds_do_not_outlive_a_later_rejection(world: World) -> None:
+    dismissed(world)
+    # The safeguard changes and comes back: the accepted grounds hold again.
+    changed = {"store/store.go": STORE.replace("clean(name))", "name)")}
+    world.commit(changed)
+    world.run()
+    world.commit({"store/store.go": STORE})
+    world.analyze(7)
+    world.run()
+    assert [write[1]["state"] for write in world.writes] == [
+        *("dismissed", "open", "dismissed"),
+    ]
+
+    # Once a member finds a defect, they do not close it any more.
+    world.commit(changed)
+    world.analyze(7)
+    world.run()
+    [ticket] = world.opened("yuki")
+    world.judge(ticket["url"], "yuki", {"alert": 7, "verdict": "false_positive"})
+    world.run()
+    blind = world.request("aiko", "独立")
+    world.judge(
+        blind["url"], "aiko", {"verdict": "defect", "reason": "It is reachable."}
+    )
+    world.run()
+    world.commit({"store/store.go": STORE})
+    world.analyze(7)
+    world.run()
+    world.run()
+    assert len(world.writes) == 4
+    assert world.alerts[7]["state"] == "open"
+
+
+def test_a_merge_during_the_dismissal_keeps_it(world: World) -> None:
+    world.settings["pull_requests"] = True
+    world.alert(7)
+    world.analyze()
+    head = world.commit({"store/new.go": "package store\n"}, branch="topic")
+    world.pull(1, "yuki", "topic")
+    for name in ("go", "python"):
+        world.deliver(name, "refs/pull/101/merge", head, 7)
+    world.run()
+    world.judge(
+        world.pulls[1]["url"], "yuki", {"alert": 7, "verdict": "false_positive"}
+    )
+    world.run()
+    agree(world)
+
+    def merge() -> None:
+        world.branches["main"] = head
+        world.pulls[1].update(state="closed", merged=True, merged_sha=head)
+
+    world.before["change_alert"] = merge
+    world.run()
+    world.run()
+    assert [write[1]["state"] for write in world.writes] == ["dismissed"]
+
+
+def test_an_unknown_rule_is_left_to_people(world: World) -> None:
+    world.alert(7, "go/new-rule")
+    world.analyze(7)
+    world.run()
+    [ticket] = world.opened("yuki")
+    world.judge(
+        ticket["url"],
+        "yuki",
+        {"alert": 7, "verdict": "false_positive", "reason": "Safe."},
+    )
+    world.run()
+    world.run()
+    assert world.opened("aiko") == []
+    told = [c for c in world.comments[ticket["url"]] if c["author"] == "robot"]
+    assert len(told) == 1
+    assert "go/new-rule" in told[0]["body"]
+
+
+def test_records_from_before_go_on_without_a_second_notice(world: World) -> None:
+    dismissed(world)
+    record = world.state["alerts"]["7"]
+    # As GuildBotics kept it while it judged alerts itself.
+    old = record | {
+        "alert": record["alert"] | {"security_severity": "high", "severity": "error"},
+        "judgements": [],
+        "asked_at": None,
+        "ticket": 0,
+    }
+    question = {
+        "url": "http://host/tickets/50",
+        "title": "Question",
+        "body": "",
+        "state": "open",
+        "assignee": {"name": "yuki"},
+        "created_at": OLD,
+    }
+    world.tickets[question["url"]] = question
+    world.alert(9)
+    world.instances[9].append("refs/heads/main")
+    asked = old | {
+        "alert": old["alert"] | {"number": 9, "url": world.alerts[9]["html_url"]},
+        "state": "open",
+        "bases": [],
+        "asked_at": world.stamp(),
+        "ticket": 50,
+    }
+    # This one was asked on a pull request.
+    world.alert(10)
+    there = asked | {"alert": asked["alert"] | {"number": 10}, "ticket": 0}
+    world.state = {"legacy": [old, asked, there]}
+    world.run()
+    assert len(world.writes) == 1
+    assert "legacy" not in world.state
+    assert "オーナーの判断を待っています: #9 http://host/tickets/50" in world.run()
+    assert {ticket["url"] for ticket in world.opened("boss")} == {
+        question["url"],
+        world.request("boss", "#10 の判定: オーナー")["url"],
+    }
+    world.say(question["url"], "boss", "直してください。")
+    world.run()
+    assert question["state"] == "closed"
+
+    world.commit({"store/store.go": STORE.replace("clean(name))", "name)")})
+    world.run()
+    assert world.writes[1][1]["state"] == "open"
+
+
+# Go source
+
+
+def test_go_declarations_are_told_apart() -> None:
+    text = (
+        "package a\n\n"
+        'import (\n\t"os"\n)\n\n'
+        "// Doc { is not code.\n"
+        "func (s *Store[K, V]) Get(k K) V {\n\tx := `}\n`\n\treturn read('}', x)\n}\n\n"
+        "const (\n\tone = 1 // }\n\ttwo = 2\n)\n\n"
+        "var a, b = func() int { return 1 }(),\n\t2\n"
+    )
+    file = upkeep.SourceFile("a.go", text)
+    assert [(text[a:b][:5], name) for a, b, name in file.declarations] == [
+        ("impor", ""),
+        ("func ", "Store.Get"),
+        ("const", "one"),
+        ("var a", "a"),
+    ]
+    assert file.symbol("a") == "var a, b = func() int { return 1 }(),\n\t2"
+    assert file.symbol_at(11) == "Store.Get"
+    assert file.uses("read", 11)
+    assert not file.uses("two", 16)

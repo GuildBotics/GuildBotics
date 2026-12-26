@@ -170,7 +170,7 @@ func (s *session) repository(request protocol.MemberRequest, incoming io.Reader)
 		}
 	case "pr create", "pr update":
 		return s.pullWrite(getAgent)
-	case "pr comment", "pr review", "pr review-comment", "pr reply", "pr alert judge", "pr reaction add", "pr artifact download", "checks retry", "repo-info analyze", "repo-info alert judge":
+	case "pr comment", "pr review", "pr review-comment", "pr reply", "pr reaction add", "pr artifact download", "checks retry":
 		var inline branvil.NewInline
 		if p.Name == "pr review-comment" {
 			var err error
@@ -195,12 +195,6 @@ func (s *session) repository(request protocol.MemberRequest, incoming io.Reader)
 			return written(agent.ReviewComment(s.ctx, writeURL, inline))
 		case "pr reply":
 			return written(agent.Reply(s.ctx, writeURL, p.Text("reply-target-id"), body))
-		case "pr alert judge":
-			return written(agent.JudgeScanAlert(s.ctx, writeURL, uint64(p.Integer("alert")), p.Text("head"), body))
-		case "repo-info analyze":
-			return plain(agent.AnalyzeDefaultBranch(s.ctx, p.Text("subject"), p.Text("commit")))
-		case "repo-info alert judge":
-			return plain(agent.JudgeDefaultAlert(s.ctx, p.Text("subject"), uint64(p.Integer("alert")), p.Text("head"), body))
 		case "pr reaction add":
 			return plain(agent.ReactPull(s.ctx, writeURL, p.Text("comment-id"), reaction))
 		case "pr artifact download":

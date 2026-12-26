@@ -44,7 +44,11 @@ func (p *Placer) Place(ctx context.Context, run commands.Placing) (*commands.Pla
 		// The run refuses to start on its own.
 		return hubPlaced, nil
 	}
-	work, err := p.work(run.Host, c, device, app)
+	work := HubOnly()
+	var err error
+	if !run.HubOnly {
+		work, err = p.work(run.Host, c, device, app)
+	}
 	if err != nil {
 		return nil, &commands.PlacementFailure{ErrorType: "CommandError", Say: func(string) string { return err.Error() }}
 	}

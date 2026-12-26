@@ -76,7 +76,8 @@ func TestFromRedbCopiesEveryTableByteForByte(t *testing.T) {
 		t.Errorf("of the fixture's tables, %d have a branch page and %d a long page", branches, long)
 	}
 	for _, table := range append(PrimaryTables[:len(PrimaryTables):len(PrimaryTables)], IndexTables...) {
-		if len(want[string(table)]) == 0 {
+		// The Rust build had no registered commands.
+		if table != Registered && len(want[string(table)]) == 0 {
 			t.Errorf("the fixture has no entry in %s", table)
 		}
 	}

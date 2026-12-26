@@ -7,7 +7,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"maps"
 	"net/http"
 	"net/http/cgi"
 	"net/http/httptest"
@@ -43,9 +42,7 @@ type GitHub struct {
 	refuseCreate                          bool
 	creates                               int
 	createReached, createRelease          chan struct{}
-	changes                               int
-	alertChanges                          []string
-	dispatches                            []string
+	maintained                            []string
 }
 
 func NewGitHub(t testing.TB) *GitHub {
@@ -177,79 +174,29 @@ func (g *GitHub) Checks(endpoint string, value any) {
 	g.checks[endpoint] = value
 }
 
-// AlertChanges are the changes of alerts received, and Dispatches the
-// workflows and retries asked for, in order.
-func (g *GitHub) AlertChanges() []string {
+// Maintained are the changes of alerts, dispatches and retries received, in
+// order.
+func (g *GitHub) Maintained() []string {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	return slices.Clone(g.alertChanges)
+	return slices.Clone(g.maintained)
 }
 
-func (g *GitHub) Dispatches() []string {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	return slices.Clone(g.dispatches)
-}
-
-// SetAlert changes an alert as a person on GitHub does.
-func (g *GitHub) SetAlert(number int, state, by, comment string) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	g.setAlert(strconv.Itoa(number), state, by, "false positive", comment)
-}
-
-func (g *GitHub) setAlert(id, state, by, reason, comment string) map[string]any {
-	alert := maps.Clone(g.checks["alert/"+id].(map[string]any))
-	g.changes++
-	at := time.Date(2026, 1, 1, 0, 0, g.changes, 0, time.UTC).Format(time.RFC3339)
-	alert["state"], alert["updated_at"] = state, at
-	alert["dismissed_by"], alert["dismissed_at"], alert["dismissed_reason"], alert["dismissed_comment"] = nil, nil, nil, nil
-	if state == "dismissed" {
-		alert["dismissed_by"], alert["dismissed_at"] = map[string]string{"login": by}, at
-		alert["dismissed_reason"], alert["dismissed_comment"] = reason, comment
-	}
-	g.checks["alert/"+id] = alert
-	return alert
-}
-
-// changeCodeScanning answers the changes of alerts and the dispatches. The
-// value alert_patch refuses a change with that status; lost_alert applies it
-// and loses the answer; after_alert are values that take effect with it.
-func (g *GitHub) changeCodeScanning(endpoint, login string, r *http.Request) (int, any) {
-	if name, ok := strings.CutPrefix(endpoint, "actions/workflows/"); ok {
-		var input struct {
-			Ref    string
-			Inputs map[string]string
+// maintain answers a registered command. A read has the value that Checks set
+// for its endpoint.
+func (g *GitHub) maintain(endpoint string, r *http.Request) (int, any) {
+	if r.Method == http.MethodGet {
+		if value := g.checks[endpoint]; value != nil {
+			return 200, value
 		}
-		if json.NewDecoder(r.Body).Decode(&input) != nil {
-			return 400, nil
-		}
-		g.dispatches = append(g.dispatches, fmt.Sprintf("%s %s %s", name, input.Ref, input.Inputs["max_paths"]))
-		return 204, nil
-	}
-	if name, ok := strings.CutPrefix(endpoint, "actions/"); ok {
-		g.dispatches = append(g.dispatches, name)
-		return 201, map[string]any{}
-	}
-	id, ok := strings.CutPrefix(endpoint, "code-scanning/alerts/")
-	var input map[string]string
-	if !ok || g.checks["alert/"+id] == nil || json.NewDecoder(r.Body).Decode(&input) != nil {
 		return 404, nil
 	}
-	g.alertChanges = append(g.alertChanges, id+" "+input["state"])
-	if status, refused := g.checks["alert_patch"].(int); refused {
-		return status, map[string]string{"message": "alert change refused"}
+	var input map[string]string
+	if r.ContentLength > 0 && json.NewDecoder(r.Body).Decode(&input) != nil {
+		return 400, nil
 	}
-	alert := g.setAlert(id, input["state"], login, input["dismissed_reason"], input["dismissed_comment"])
-	if after, ok := g.checks["after_alert"].(map[string]any); ok {
-		delete(g.checks, "after_alert")
-		maps.Copy(g.checks, after)
-	}
-	if g.checks["lost_alert"] != nil {
-		delete(g.checks, "lost_alert")
-		return 502, nil
-	}
-	return 200, alert
+	g.maintained = append(g.maintained, strings.TrimSpace(endpoint+" "+input["ref"]+input["state"]))
+	return 200, map[string]any{}
 }
 
 func (g *GitHub) verifyJWT(jwt string) bool {
@@ -441,9 +388,6 @@ func (g *GitHub) serve(w http.ResponseWriter, r *http.Request) {
 			endpoint = "actions/runs"
 		}
 		if strings.HasSuffix(r.URL.Path, "/"+endpoint) {
-			if state := g.checks["mergeable_state_after_checks"]; state != nil {
-				g.pulls[repo][0]["mergeable_state"] = state
-			}
 			items := g.checks[r.URL.Path+"?"+r.URL.Query().Get("filter")]
 			if items == nil {
 				items = g.checks[key]
@@ -470,93 +414,11 @@ func (g *GitHub) serve(w http.ResponseWriter, r *http.Request) {
 		write(403, map[string]string{"message": "alerts disabled"})
 		return
 	}
-	if r.Method != http.MethodGet {
-		write(g.changeCodeScanning(endpoint, login, r))
-		return
-	}
-	if key, value, ok := g.codeScanning(endpoint, r); ok {
-		if status, refused := g.checks[key+"_status"].(int); refused {
-			write(status, map[string]string{"message": key + " refused"})
-			return
-		}
-		write(200, value)
-		return
-	}
 	if strings.HasSuffix(r.URL.Path, "/actions/jobs/8/logs") {
 		_, _ = w.Write([]byte("started\ncompleted\n"))
 		return
 	}
-	write(404, nil)
-}
-
-// codeScanning answers the reads of branch rules, alerts and analyses. The
-// value under the returned key is set with Checks, and key_status refuses it.
-func (g *GitHub) codeScanning(endpoint string, r *http.Request) (string, any, bool) {
-	list := func(key string) (string, any, bool) {
-		if items := g.checks[key]; items != nil {
-			return key, items, true
-		}
-		return key, []any{}, true
-	}
-	id, analysis := strings.CutPrefix(endpoint, "code-scanning/analyses/")
-	alert, single := strings.CutPrefix(endpoint, "code-scanning/alerts/")
-	merge, merged := strings.CutPrefix(endpoint, "git/commits/merge-")
-	switch {
-	case merged:
-		// The test merge of a pull request into the current default branch,
-		// unless merge_base names an earlier commit of it.
-		n, _ := strconv.Atoi(merge)
-		pull := g.pulls[GitHubRepo][n-1]
-		g.readPullHead(GitHubRepo, pull)
-		base, _ := Git(g.t, g.dir, "--git-dir", filepath.Join(g.dir, GitHubRepo+".git"), "rev-parse", "refs/heads/main")
-		if earlier, ok := g.checks["merge_base"].(string); ok {
-			base = earlier
-		}
-		return "commit", map[string]any{"parents": []any{map[string]any{"sha": base}, pull["head"]}}, true
-	case single && strings.HasSuffix(alert, "/instances"):
-		return list("instances")
-	case single && g.checks["alert/"+alert] != nil:
-		return "alert", g.checks["alert/"+alert], true
-	case strings.HasPrefix(endpoint, "rules/branches/"):
-		return list("branch_rules")
-	case strings.HasPrefix(endpoint, "branches/"):
-		if branch := g.checks["branch_protection"]; branch != nil {
-			return "branch", branch, true
-		}
-		contexts := g.checks["protected_contexts"]
-		if contexts == nil {
-			contexts = []string{}
-		}
-		return "branch", map[string]any{"protected": true, "protection": map[string]any{"required_status_checks": map[string]any{"contexts": contexts}}}, true
-	case endpoint == "git/commits/merge":
-		// The analyzed test merge is of the current head unless merged_head
-		// names another.
-		head := g.checks["merged_head"]
-		if head == nil {
-			g.readPullHead(GitHubRepo, g.pulls[GitHubRepo][0])
-			head = g.pulls[GitHubRepo][0]["head"].(map[string]string)["sha"]
-		}
-		return "commit", map[string]any{"parents": []any{map[string]any{"sha": "base"}, map[string]any{"sha": head}}}, true
-	case endpoint == "code-scanning/alerts" && r.URL.Query().Get("pr") != "":
-		return list("pull_alerts")
-	case endpoint == "code-scanning/alerts" && r.URL.Query().Get("state") != "open":
-		return list("base_alerts_" + r.URL.Query().Get("state"))
-	case endpoint == "code-scanning/alerts":
-		return list("base_alerts")
-	case strings.HasPrefix(endpoint, "actions/workflows/"):
-		_, items, _ := list("daily_runs")
-		return "daily_runs", map[string]any{"workflow_runs": items}, true
-	case strings.HasPrefix(endpoint, "actions/runs/"):
-		_, items, _ := list("daily_jobs")
-		return "daily_jobs", map[string]any{"jobs": items}, true
-	case endpoint == "code-scanning/analyses" && g.checks["analyses/"+r.URL.Query().Get("ref")] != nil:
-		return list("analyses/" + r.URL.Query().Get("ref"))
-	case endpoint == "code-scanning/analyses":
-		return list("analyses")
-	case analysis && r.Header.Get("Accept") == "application/sarif+json":
-		return "sarif", g.checks["sarif/"+id], true
-	}
-	return "", nil, false
+	write(g.maintain(endpoint, r))
 }
 
 func (g *GitHub) readPullHead(repo string, pull map[string]any) {

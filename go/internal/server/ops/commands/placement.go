@@ -26,6 +26,8 @@ type Placing struct {
 	Interrupted <-chan struct{}
 	Log         *slog.Logger
 	Waiting     func(bool)
+	// HubOnly is a run no other machine may hold.
+	HubOnly bool
 }
 
 // HubRunner names the Hub machine even without an attached code host.

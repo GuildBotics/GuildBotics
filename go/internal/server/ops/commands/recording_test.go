@@ -145,7 +145,7 @@ func TestACommandSessionAdmitsTheConversationsOfItsMembersAiCliTools(t *testing.
 	}
 	command := environment.Command{Workspace: root, PersonID: "mira", WorkKind: "ticket", WorkIdentity: "ticket-a"}
 	started := &Started{runner: &Runner{}, setting: Setting{Workspace: root}, command: command}
-	session, closeSession, err := started.commandSession(t.Context(), command, &resolved, nil)
+	session, closeSession, err := started.commandSession(t.Context(), command, &resolved, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

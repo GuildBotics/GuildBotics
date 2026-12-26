@@ -92,7 +92,7 @@ func TestSteerThroughRunnerWindow(t *testing.T) {
 	guest := wire.ResolvedGuestJson{Brains: wire.ResolvedGuestJsonBrains{"primary": {Kind: wire.ResolvedBrainKindAiCli, Definition: wire.ResolvedBrainDefinition{"adapter": []byte(`"claude"`)}}}}
 	placed := Placed{Runner: "test", Checkpoint: func(context.Context, string, string, func() (any, error)) (any, error) { return nil, nil }}
 	run := trace.ID()
-	session, closeSession, err := started.commandSession(t.Context(), environment.Command{RunID: run, Workspace: root}, &guest, &placed)
+	session, closeSession, err := started.commandSession(t.Context(), environment.Command{RunID: run, Workspace: root}, &guest, &placed, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

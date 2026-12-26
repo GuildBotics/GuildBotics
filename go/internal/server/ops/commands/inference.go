@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"guildbotics/go/internal/base"
+	"guildbotics/go/internal/branvil"
 	"guildbotics/go/internal/config"
 	"guildbotics/go/internal/environment"
 	"guildbotics/go/internal/environment/host"
@@ -52,6 +53,8 @@ type turns struct {
 	// checkpoint saves a session on the machine of a run placed on another
 	// one; nil on the Hub's.
 	checkpoint Checkpoint
+	// registered is set for a run of a command the owner registered.
+	registered *branvil.RegisteredRun
 }
 
 func chatParticipants(inv *wire.CommandRequestJsonInvocation) (*wire.ChatSubject, map[string]string, error) {
@@ -69,9 +72,9 @@ func chatParticipants(inv *wire.CommandRequestJsonInvocation) (*wire.ChatSubject
 	return (*wire.ChatSubject)(inv.Work.Chat), prompt.Labels, nil
 }
 
-func (s *Started) commandSession(ctx context.Context, c environment.Command, resolved *wire.ResolvedGuestJson, placed *Placed) (environment.Session, func(), error) {
+func (s *Started) commandSession(ctx context.Context, c environment.Command, resolved *wire.ResolvedGuestJson, placed *Placed, registered *branvil.RegisteredRun) (environment.Session, func(), error) {
 	r := s.runner
-	t := &turns{started: s, command: c, tools: make(map[string]bool), summaryTools: make(map[string]bool), ctx: ctx, workspace: c.Workspace, lang: resolved.Language, loans: make(map[string]*toollogin.Loan),
+	t := &turns{started: s, command: c, registered: registered, tools: make(map[string]bool), summaryTools: make(map[string]bool), ctx: ctx, workspace: c.Workspace, lang: resolved.Language, loans: make(map[string]*toollogin.Loan),
 		limits: make(map[string]int), released: make(chan struct{})}
 	if placed != nil {
 		t.checkpoint = placed.Checkpoint
@@ -333,6 +336,8 @@ func (t *turns) call(ctx context.Context, call string, args jsontext.Value) (any
 			defer t.broker.Deactivate()
 		}
 		return t.broker.Execute(ctx, req), nil
+	case "registered":
+		return t.registeredCall(ctx, args)
 	case "record":
 		return t.record(args)
 	case "evidence", "require_completion", "record_completed", "record_completion_missing":

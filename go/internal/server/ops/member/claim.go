@@ -201,7 +201,7 @@ func (s *session) claimWrite(a *branvil.Agent) error {
 			return err
 		}
 		s.branchWork = work
-	case "pr update", "pr comment", "pr reaction add", "pr reply", "pr review", "pr review-comment", "pr alert judge":
+	case "pr update", "pr comment", "pr reaction add", "pr reply", "pr review", "pr review-comment":
 		if _, err := s.pullClaim(a, url, p.Name == "pr update"); err != nil {
 			return err
 		}

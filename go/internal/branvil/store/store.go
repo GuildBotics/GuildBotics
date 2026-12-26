@@ -295,10 +295,8 @@ func open(path string, readConcurrency int, create bool, expected uint64) (*Stor
 	}
 	verify := func(tx *bbolt.Tx) error {
 		if create {
-			for _, table := range append(PrimaryTables[:len(PrimaryTables):len(PrimaryTables)], IndexTables...) {
-				if _, err := tx.CreateBucketIfNotExists([]byte(table)); err != nil {
-					return err
-				}
+			if err := createTables(tx); err != nil {
+				return err
 			}
 		}
 		w := &Writer{Reader{tx}}
@@ -549,8 +547,34 @@ func (r *Reader) Counts() (map[string]uint64, error) {
 	return counts, err
 }
 
-// Upgrade59 commits the conversion and version marker together.
-func Upgrade59(path string, convert func(*Writer) error) (bool, error) {
+// Version is the schema version of the database at path, read without
+// changing the file.
+func Version(path string) (version uint64, err error) {
+	db, err := bbolt.Open(path, 0600, &bbolt.Options{Timeout: openTimeout, ReadOnly: true})
+	if err != nil {
+		return 0, err
+	}
+	defer db.Close()
+	err = db.View(func(tx *bbolt.Tx) error {
+		_, err := (&Reader{tx}).Get(Meta, versionKey(), &version)
+		return err
+	})
+	return version, err
+}
+
+func createTables(tx *bbolt.Tx) error {
+	for _, table := range append(PrimaryTables[:len(PrimaryTables):len(PrimaryTables)], IndexTables...) {
+		if _, err := tx.CreateBucketIfNotExists([]byte(table)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Upgrade converts a store of version from, which gets the tables that
+// version did not have, and commits the conversion and
+// the marker of version to together. One already of version to is left alone.
+func Upgrade(path string, from, to uint64, convert func(*Writer) error) (bool, error) {
 	db, err := bbolt.Open(path, 0600, &bbolt.Options{Timeout: openTimeout})
 	if err != nil {
 		return false, err
@@ -563,11 +587,14 @@ func Upgrade59(path string, convert func(*Writer) error) (bool, error) {
 		if _, err := w.Get(Meta, versionKey(), &version); err != nil {
 			return err
 		}
-		if version == SchemaVersion {
+		if version == to {
 			return nil
 		}
-		if version != 59 {
+		if version != from {
 			return fmt.Errorf("cannot upgrade schema version %d", version)
+		}
+		if err := createTables(tx); err != nil {
+			return err
 		}
 		if err := convert(w); err != nil {
 			return err
@@ -576,7 +603,7 @@ func Upgrade59(path string, convert func(*Writer) error) (bool, error) {
 			return err
 		}
 		changed = true
-		return w.Put(Meta, versionKey(), uint64(SchemaVersion))
+		return w.Put(Meta, versionKey(), to)
 	})
 	return changed, err
 }

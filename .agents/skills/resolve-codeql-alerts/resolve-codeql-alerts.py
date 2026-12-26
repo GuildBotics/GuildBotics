@@ -1,0 +1,2375 @@
+"""Maintain the CodeQL findings of a GitHub repository.
+
+Installed as the workspace command ``tools/resolve-codeql-alerts`` and
+registered by the owner (``[[upstream.registered]]``), this decides what the
+analysis, its findings and the judgements of members mean. The host performs
+the few operations the registration allows, and members do the rest through
+tickets: they repair defects, and judge what may be a false positive. No text
+that a member or the analysis wrote decides anything here before it was checked
+against the code, the tests and GitHub.
+
+Every run starts from the saved state and the latest external state, so it may
+be started at any time, again, or twice at once.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from collections.abc import Callable, Iterable
+from datetime import UTC, datetime, timedelta
+from pathlib import Path, PurePosixPath
+from typing import Any
+from urllib.parse import unquote
+
+from guildbotics.guest.host_client import command_window
+from guildbotics.intelligences.agent_runtime.wire import HostCallError
+
+COMMAND_METADATA = {
+    "description": {
+        "en": "Complete the CodeQL analysis, hand its findings to members, and dismiss or reopen alerts on verified grounds.",
+        "ja": "CodeQL の解析を完了させ、指摘をメンバーへ渡し、確かめた根拠に基づいて Dismiss と Reopen を行います。",
+    },
+    "routine": True,
+}
+
+Json = dict[str, Any]
+Place = tuple[str, str]
+
+TOOL = "CodeQL"
+ATTEMPTS = 4  # tries of one run of the workflow
+PAGE = 100  # what GitHub returns at most at once
+PAGES = 3  # how far back runs and analyses are read
+MAX_ENTRIES = 200  # a cut list would hide one, so more are left to people
+MAX_TEXT, MAX_PLACES, MAX_EVIDENCE = 2000, 30, 500_000
+# The state is saved as a whole, so that alerts wait their turn beyond this.
+ROOM = 5_000_000
+ROUNDS = 3  # how often members try to agree before the owner is asked
+BASES = 5
+OVERDUE = timedelta(hours=25)
+REQUESTED = timedelta(minutes=10)  # until GitHub shows a run it was asked for
+WAIT = timedelta(hours=2)  # how long evidence may take to appear
+DAY = timedelta(hours=24)
+STALE = timedelta(days=14)
+BLOCK = re.compile(r"```codeql-judgement[ \t]*\r?\n(.*?)\r?\n```", re.DOTALL)
+GO_TOKENS = re.compile(
+    r"//[^\n]*|/\*.*?\*/|\"(?:\\.|[^\"\\\n])*\"|`[^`]*`|'(?:\\.|[^'\\\n])*'", re.DOTALL
+)
+
+# The questions a judgement of a kind of rule has to answer: whether each needs
+# a regression test, and whether that test has to be one no other check cites.
+# A rule without criteria is always left to people.
+_PATHS = {
+    "scope": (True, False),
+    "links": (True, False),
+    "identity": (True, True),
+    "other_entries": (False, False),
+    "os": (True, False),
+    "failure": (True, False),
+}
+
+
+def _asks(name: str, *, os: bool = True) -> dict[str, tuple[bool, bool]]:
+    asked = {name: (True, False), "other_entries": (False, False)}
+    if os:
+        asked["os"] = (False, False)
+    return asked | {"failure": (True, False)}
+
+
+CRITERIA = (
+    dict.fromkeys(
+        ("path-injection", "zipslip", "tarslip", "unsafe-unzip-symlink"), _PATHS
+    )
+    | dict.fromkeys(
+        (
+            "incorrect-integer-conversion",
+            "allocation-size-overflow",
+            "uncontrolled-allocation-size",
+        ),
+        _asks("range"),
+    )
+    | dict.fromkeys(
+        (
+            "command-injection",
+            "command-line-injection",
+            "shell-command-constructed-from-input",
+            "indirect-command-line-injection",
+        ),
+        _asks("arguments"),
+    )
+    | dict.fromkeys(
+        (
+            "reflected-xss",
+            "stored-xss",
+            "xss",
+            "xss-through-dom",
+            "unvalidated-url-redirection",
+            "url-redirection",
+        ),
+        _asks("output", os=False),
+    )
+    | {"unvalidated-dynamic-method-call": _asks("allowed", os=False)}
+)
+
+
+class Problem(Exception):
+    """Trying again without a change does not help: people have to look."""
+
+
+class Delay(Exception):
+    """Something has not happened yet, such as an analysis still running."""
+
+
+class Moved(Exception):
+    """Another run, or a person, changed it since it was read."""
+
+
+def now() -> datetime:
+    return datetime.now(UTC)
+
+
+def stamp() -> str:
+    return now().isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def elapsed(at: str, limit: timedelta) -> bool:
+    return not at or now() - datetime.fromisoformat(at) > limit
+
+
+def digest(text: str) -> str:
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def same(one: str, other: str) -> bool:
+    return one.casefold() == other.casefold()
+
+
+def place_of(item: Json) -> Place:
+    return item["path"], item.get("symbol", "")
+
+
+def named(place: Place) -> str:
+    return "#".join(place)
+
+
+def described(place: Place) -> Json:
+    return {"path": place[0]} | ({"symbol": place[1]} if place[1] else {})
+
+
+def bullets(items: Iterable[str]) -> str:
+    return "\n".join(f"- {item}" for item in items)
+
+
+class Host:
+    """The operations of the registration, and the member's own commands."""
+
+    def __init__(self, call: Callable[..., Any], person: str) -> None:
+        self._call, self.person = call, person
+
+    def op(self, operation: str, **arguments: Any) -> Any:
+        try:
+            return self._call("registered", operation=operation, arguments=arguments)
+        except HostCallError as error:
+            known = {"refused": Problem, "conflict": Moved}
+            raise known.get(error.category, Delay)(str(error)) from error
+
+    def member(self, *arguments: str, content: str | None = None) -> Any:
+        command = [*arguments, "--person", self.person]
+        if content is not None:
+            command.append("--content-stdin")
+        try:
+            result = self._call("member", arguments=command, stdin=content or "")
+        except HostCallError as error:
+            raise Delay(str(error)) from error
+        if result["exit_code"]:
+            raise Delay(f"{' '.join(arguments[:2])}: {result['stderr'].strip()}")
+        return json.loads(result["stdout"])
+
+    def pages(self, group: str, resource: str, subject: str, **params: Any) -> list:
+        items: list[Json] = []
+        continuation = ""
+        while True:
+            page = self.member(
+                *(group, "read", "--resource", resource, "--subject", subject),
+                *("--params", json.dumps(params), "--continuation", continuation),
+            )
+            items += page["items"]
+            continuation = page.get("continuation") or ""
+            if not continuation:
+                return items
+
+
+class SourceFile:
+    """A file, with the top-level declarations when it is Go."""
+
+    def __init__(self, path: str, text: str) -> None:
+        self.path, self.text, self.lines = path, text, text.split("\n")
+        self.golang = path.endswith(".go")
+        self.declarations: list[tuple[int, int, str]] = []
+        self._declared: set[int] = set()
+        self._starts = [0, *(at.end() for at in re.finditer("\n", text))]
+        self._code = ""
+        self._symbols = [""] * (len(self.lines) + 1)
+        if self.golang:
+            self._parse()
+
+    def _parse(self) -> None:
+        # The text without comments and strings, at the same offsets. A newline
+        # inside a raw string ends nothing.
+        def blank(token: re.Match[str]) -> str:
+            text = token[0]
+            return re.sub(r"[^\n]", " ", text) if text[0] == "/" else '"' * len(text)
+
+        code = self._code = GO_TOKENS.sub(blank, self.text)
+        depth, start, kind, group = 0, -1, "", False
+        for token in re.finditer(
+            r"[(\[{]|[)\]}]|[\n;]|\b(?:func|type|var|const|import)\b|\Z", code
+        ):
+            at, text = token.start(), token[0]
+            if text in ("(", "[", "{"):
+                depth += 1
+                if (
+                    depth == 1
+                    and text == "("
+                    and kind != "func"
+                    and code[start:at].strip() == kind
+                ):
+                    group = True
+                    self._declares(at + 1, start)
+            elif text in (")", "]", "}"):
+                depth -= 1
+            elif text in ("\n", ";", ""):
+                if start < 0 or depth > group:
+                    continue
+                before = code[start:at].rstrip(" \t\r\n")
+                if text == "\n" and not re.search(r"[\w\"')\]}]$|\+\+$|--$", before):
+                    continue
+                if depth == 0:
+                    self._declare(start, start + len(before), kind)
+                    start, kind, group = -1, "", False
+                else:
+                    self._declares(at + 1, start)
+            elif depth == 0 and start < 0:
+                start, kind = at, text
+                if kind == "func":
+                    if name := re.compile(r"\s*(?:\([^()]*\)\s*)?(\w+)").match(
+                        code, token.end()
+                    ):
+                        self._declared.add(name.start(1))
+                else:
+                    self._declares(token.end(), start)
+
+    def _declares(self, at: int, start: int) -> None:
+        if self._code.startswith("import", start):
+            return
+        if names := re.compile(r"\s*\w+(?:\s*,\s*\w+)*").match(self._code, at):
+            self._declared.update(
+                name.start()
+                for name in re.compile(r"\w+").finditer(self._code, at, names.end())
+            )
+
+    def _declare(self, start: int, end: int, kind: str) -> None:
+        code = self._code[start:end]
+        name = ""
+        if kind == "func":
+            if found := re.match(r"func\s*(?:\(([^()]*)\)\s*)?(\w+)", code):
+                name = found[2]
+                receiver = re.search(r"(\w+)\s*(?:\[[^\]]*\])?\s*$", found[1] or "")
+                if receiver:
+                    name = f"{receiver[1]}.{name}"
+        elif kind != "import" and (found := re.match(r"\w+\s*(?:\(\s*)?(\w+)", code)):
+            name = found[1]
+        self.declarations.append((start, end, name))
+        first = self.text.count("\n", 0, start) + 1
+        for line in range(first, first + self.text.count("\n", start, end) + 1):
+            self._symbols[line] = self._symbols[line] or name
+
+    def line(self, number: int) -> str:
+        return self.lines[number - 1].strip() if 0 < number <= len(self.lines) else ""
+
+    def symbol_at(self, number: int) -> str:
+        return self._symbols[number] if 0 < number < len(self._symbols) else ""
+
+    def identify(self, number: int) -> str:
+        """Name a line within its declaration by its text, and by a count where
+        the text repeats: one of two equal calls may be guarded, the other not."""
+        text, symbol = self.line(number), self.symbol_at(number)
+        before = sum(
+            self.line(i) == text and self.symbol_at(i) == symbol
+            for i in range(1, number)
+        )
+        return f"{text}\x00{before}" if before else text
+
+    def symbol(self, name: str) -> str | None:
+        """The text of the declarations of the name; None when there is none."""
+        if not name:
+            return self.text
+        texts = [self.text[a:b] for a, b, found in self.declarations if found == name]
+        return "\n".join(texts) if texts else None
+
+    def uses(self, name: str, number: int) -> bool:
+        """Whether the line refers to the name other than to declare it."""
+        if not self.golang:
+            return True
+        start = self._starts[number - 1]
+        return any(
+            use.start() not in self._declared
+            for use in re.compile(rf"\b{re.escape(name)}\b").finditer(
+                self._code, start, start + len(self.lines[number - 1])
+            )
+        )
+
+
+class Code:
+    """The code of a commit, or of the tree a merge would have, as the host's
+    own repository has it."""
+
+    def __init__(self, op: Callable[..., Any], commit: str) -> None:
+        self._op, self.commit = op, commit
+        self._files: dict[str, SourceFile | None] = {}
+
+    def file(self, path: str) -> SourceFile | None:
+        if path not in self._files:
+            inside = path and not path.startswith(("/", "../")) and ":" not in path
+            text = self._op("file", commit=self.commit, path=path) if inside else None
+            self._files[path] = None if text is None else SourceFile(path, text)
+        return self._files[path]
+
+    def fingerprint(self, place: Place) -> str:
+        file = self.file(place[0])
+        text = file.symbol(place[1]) if file else None
+        return "" if text is None else digest(text)
+
+    def entry(self, kind: str, path: str, line: int) -> Json | None:
+        file = self.file(path)
+        if file is None or not 0 < line <= len(file.lines):
+            return None
+        place = (path, file.symbol_at(line))
+        return {
+            "id": f"{kind}:{named(place)}:{digest(file.identify(line))[:12]}",
+            "kind": kind,
+            "place": described(place),
+            "line": line,
+            "text": file.line(line),
+        }
+
+    def references(self, place: Place) -> list[Json]:
+        """The places outside tests that name a function, read from the code, so
+        that a caller no data flow showed is among them. A Go method is matched
+        by its name alone, since an interface may call it; a file in another
+        language by the name other files refer to it with."""
+        path = PurePosixPath(place[0])
+        golang, name = path.suffix == ".go", place[1].rpartition(".")[2]
+        if golang and not name:
+            raise Problem(
+                f"{place[0]} の操作は関数の外にあり、呼び出し元をたどれません。"
+            )
+        name = name if golang else path.stem
+        found: dict[str, Json] = {}
+        for hit in self._op("search", commit=self.commit, text=name):
+            other = PurePosixPath(hit["path"])
+            if golang:
+                if other.suffix != ".go" or other.name.endswith("_test.go"):
+                    continue
+                if not name[0].isupper() and other.parent != path.parent:
+                    continue
+            elif other == path:
+                continue
+            file = self.file(hit["path"])
+            if file is None or not file.uses(name, hit["line"]):
+                continue
+            entry = self.entry("reference", hit["path"], hit["line"])
+            assert entry is not None
+            found.setdefault(entry["id"], entry)
+            if len(found) > MAX_ENTRIES:
+                raise Problem(f"操作へ至る入口が {MAX_ENTRIES} 件を超えています。")
+        return list(found.values())
+
+    def package(self, directory: PurePosixPath) -> str:
+        """The import path of the Go package; empty outside a module."""
+        for root in (directory, *directory.parents):
+            if module := self.file((root / "go.mod").as_posix()):
+                name = re.search(r"^module\s+\"?([^\s\"]+)", module.text, re.MULTILINE)
+                inside = directory.relative_to(root)
+                return (PurePosixPath(name[1]) / inside).as_posix() if name else ""
+        return ""
+
+
+def unknown(basis: Json, entries: list[Json]) -> list[str]:
+    return [entry["id"] for entry in entries if entry["id"] not in basis["entries"]]
+
+
+def outdated(basis: Json, evidence: Json) -> list[str]:
+    """What a later analysis has that nobody judged: entries, data flows, or
+    another definition of the rule or of the analysis."""
+    changed = unknown(basis, evidence["entries"])
+    changed += [
+        f"{flow['entry']} (data flow {flow['id']})"
+        for flow in evidence["flows"]
+        if flow["entry"] in basis["entries"] and flow["id"] not in basis["flows"]
+    ]
+    if basis["rule"] != evidence["rule"]:
+        changed.append(evidence["rule"])
+    return changed + sorted(
+        set(basis["configuration"]) ^ set(evidence["configuration"])
+    )
+
+
+def broken(basis: Json, code: Code) -> list[str]:
+    """What of the grounds the code no longer has as it was judged."""
+    changed = {
+        named(place)
+        for place in map(place_of, basis["places"])
+        if code.fingerprint(place) != basis["watched"][named(place)]
+    }
+    for place in map(place_of, basis["followed"]):
+        try:
+            changed.update(unknown(basis, code.references(place)))
+        except Problem:
+            changed.add(named(place))
+    return sorted(changed)
+
+
+def declares(file: SourceFile | None, test: Json) -> bool:
+    if file is None or not test["name"].strip():
+        return False
+    if file.golang:
+        named_so = test["name"].startswith("Test") and file.path.endswith("_test.go")
+        return named_so and file.symbol(test["name"]) is not None
+    return "test" in file.path.lower() and test["name"] in file.text
+
+
+def results_of(test: Json, report: list[Json], package: str) -> list[Json]:
+    """The results of the test. A report names a Go test by its package, a
+    Python test by its module and class, and others by their file; the results
+    of its subtests and parameters count."""
+    path = PurePosixPath(test["path"])
+    module = path.with_suffix("").as_posix().replace("/", ".")
+    found = []
+    for case in report:
+        where, name = case["class"], case["name"]
+        if path.suffix == ".go":
+            here, name = bool(package) and where == package, name.partition("/")[0]
+        elif path.suffix == ".py":
+            here = where == module or where.startswith(f"{module}.")
+            name = name.partition("[")[0]
+        else:
+            here = bool(where) and f"/{path}".endswith(f"/{where}")
+            name = name.rpartition(" > ")[2]
+        if here and name == test["name"]:
+            found.append(case)
+    return found
+
+
+def definition(alert: Json) -> str:
+    """Identify what a rule looks for: a changed rule asks for a new judgement."""
+    rule = alert["rule"]
+    parts = ("description", "full_description", "severity", "security_severity_level")
+    return f"{rule['id']}:{digest(chr(0).join(rule.get(p) or '' for p in parts))[:12]}"
+
+
+def severity(alert: Json) -> str:
+    rule = alert["rule"]
+    return rule.get("security_severity_level") or rule.get("severity") or "none"
+
+
+def view(alert: Json) -> Json:
+    at = alert.get("most_recent_instance") or {}
+    where = at.get("location") or {}
+    return {
+        "number": alert["number"],
+        "url": alert["html_url"],
+        "rule_id": alert["rule"]["id"],
+        "description": alert["rule"].get("description") or "",
+        "severity": severity(alert),
+        "path": where.get("path") or "",
+        "start_line": where.get("start_line") or 0,
+        "message": (at.get("message") or {}).get("text") or "",
+    }
+
+
+def row(alert: Json) -> str:
+    return (
+        f"[#{alert['number']}]({alert['url']}) `{alert['rule_id']}`"
+        f" ({alert['severity']}) `{alert['path']}:{alert['start_line']}`"
+    )
+
+
+def opinions_in(comments: list[Json], account: str, since: str) -> list[Json]:
+    """The judgements in the account's comments. The host names the author of a
+    comment; what its text claims about that does not count."""
+    found = []
+    for comment in comments:
+        if not same(comment["author"], account) or comment["created_at"] <= since:
+            continue
+        for text in BLOCK.findall(comment["body"]):
+            try:
+                opinion = json.loads(text)
+            except ValueError:
+                opinion = None
+            found.append(
+                {
+                    "at": comment["created_at"],
+                    "opinion": opinion if isinstance(opinion, dict) else {},
+                }
+            )
+    return found
+
+
+def misshapen(opinion: Json) -> list[str]:
+    """The parts that are not in the form of the skill's example."""
+    wrong = []
+    for name in ("entries", "checks", "counterexamples"):
+        parts = opinion.get(name) or {}
+        if not isinstance(parts, dict) or not all(
+            isinstance(part, dict) for part in parts.values()
+        ):
+            wrong.append(f"{name} の形式（名前ごとのオブジェクト）")
+    if wrong:
+        return wrong
+    lists: list[tuple[str, Any, tuple[str, ...]]] = [
+        ("protections", opinion.get("protections"), ("path",))
+    ]
+    for name, answer in (opinion.get("checks") or {}).items():
+        lists.append(
+            (f"checks.{name}.tests", answer.get("tests"), ("path", "name", "job"))
+        )
+    for name, items, needed in lists:
+        if not isinstance(items or [], list) or not all(
+            isinstance(item, dict)
+            and all(isinstance(item.get(key), str) and item[key] for key in needed)
+            and isinstance(item.get("symbol", ""), str)
+            for item in items or []
+        ):
+            wrong.append(
+                f"{name} の形式（{'・'.join(needed)} を持つオブジェクトの配列）"
+            )
+    return wrong
+
+
+ROLES = {
+    "blind": "独立した判断",
+    "author": "根拠の提出",
+    "final": "反例の確認",
+    "owner": "オーナーの判断",
+}
+TASKS = {
+    "blind": "ほかの人の判断を見ずに、この指摘が誤検知かどうかを自分で確かめてください。",
+    "author": "この指摘を誤検知とする根拠を提出してください。別のメンバーは、独立して誤検知と判断しました。",
+    "final": "提出された根拠が崩れる条件（反例）を項目ごとに探し、試した結果を示したうえで、最終の判断をしてください。",
+}
+
+
+class Upkeep:
+    """One pass over the findings of one repository."""
+
+    def __init__(self, host: Host, repository: Json) -> None:
+        self.host, self.name = host, repository["repository"]
+        self.path, self.branch = repository["path"], repository["branch"]
+        settings = repository["settings"] or {}
+        self.categories: list[str] = settings["categories"]
+        self.assignee: str = settings["assignee"]
+        self.owner: str = settings["owner"]
+        self.reviewers: list[str] = settings.get("reviewers", [])
+        self.channel: str = settings.get("report_channel", "")
+        self.daily: bool = settings.get("daily", False)
+        self.watches_pulls: bool = settings.get("pull_requests", False)
+        self.notes: list[str] = []
+        saved = self.op("state")
+        self.revision, self.state = saved["revision"], saved["value"]
+        for key in ("alerts", "findings", "tried", "told", "pending", "handled"):
+            self.state.setdefault(key, {})
+        self.adopt()
+        self.tips = self.op("branches")
+        self.main = self.tips[self.branch]
+        self.page = f"/{self.name}/security/code-scanning/"
+        self.pulls = {pull["number"]: pull for pull in self.op("pulls", text=self.page)}
+        self._codes: dict[str, Code] = {}
+        self._reports: dict[int, Json] = {}
+        self._parents: dict[str, tuple[str, str]] = {}
+        self.refresh()
+
+    def op(self, operation: str, **arguments: Any) -> Any:
+        return self.host.op(operation, repository=self.name, **arguments)
+
+    def refresh(self) -> None:
+        """Forget what the host said of the runs and their results."""
+        self._runs: list[Json] | None = None
+        self._analyses: dict[str, list[Json]] = {}
+        self._delivered: dict[int, list[Json]] = {}
+
+    def save(self) -> None:
+        self.revision = self.op("save", revision=self.revision, value=self.state)[
+            "revision"
+        ]
+
+    def adopt(self) -> None:
+        """Take over the records that GuildBotics kept while it judged alerts
+        itself. What was being judged goes on with the judgements given."""
+        legacy = self.state.pop("legacy", [])
+        tickets = {}
+        if any(old["ticket"] for old in legacy):
+            tickets = {
+                int(ticket["url"].rpartition("/")[2]): ticket
+                for ticket in self.host.pages(
+                    "ticket", "tracker_tickets", self.path, state="open"
+                )
+            }
+        for old in legacy:
+            judged = dict(
+                zip(("author", "blind", "final"), old["judgements"], strict=False)
+            )
+            record = self.record(old["alert"], old["pull"]) | {
+                key: old[key]
+                for key in (
+                    *("state", "head_sha", "since", "problem", "rounds", "intent"),
+                    *("bases", "dismissed_by", "dismissed_at", "landed", "changed"),
+                    *("gone", "checked_tip", "checked_at", "evidence"),
+                )
+            }
+            record["alert"]["severity"] = (
+                old["alert"].get("security_severity") or old["alert"]["severity"]
+            )
+            record["judgements"], record["claimed"] = judged, bool(judged)
+            if judged:
+                record["author"] = judged["author"]["by"]
+            ticket = tickets.get(old["ticket"])
+            if old["asked_at"]:
+                record["claimed"] = False
+                if ticket:
+                    record["request"] = {
+                        "role": "owner",
+                        "account": "",
+                        "ticket": ticket["url"],
+                        "since": old["asked_at"],
+                    }
+                else:
+                    record["ask"] = (
+                        "以前に PR でオーナーへ確認し、回答を待っていた指摘です。"
+                        "すでに PR で回答している場合は、その内容をここにも書いてください。"
+                    )
+            elif ticket and old["state"] == "open":
+                self.state["findings"][str(old["alert"]["number"])] = ticket["url"]
+            self.state["alerts"][str(old["alert"]["number"])] = record
+
+    def code(self, commit: str) -> Code:
+        return self._codes.setdefault(commit, Code(self.op, commit))
+
+    def everything(self, operation: str, key: str = "", **arguments: Any) -> list[Json]:
+        items: list[Json] = []
+        page = 1
+        while True:
+            answer = self.op(operation, page=page, **arguments)
+            part = answer[key] if key else answer
+            items += part
+            if len(part) < PAGE:
+                return items
+            page += 1
+
+    # Talking to members
+
+    def once(
+        self,
+        key: str,
+        find: Callable[[str], Any],
+        act: Callable[[str], Any],
+    ) -> Any:
+        """Do what must not be done twice. When an earlier run may have done it
+        without learning so, what is there decides."""
+        started = key in self.state["pending"]
+        if not started:
+            self.state["pending"][key] = stamp()
+            self.save()
+        marker = self.marker(key)
+        done = find(marker) if started else None
+        if done is None:
+            done = act(marker)
+        del self.state["pending"][key]
+        return done
+
+    def marker(self, key: str) -> str:
+        """What tells one pending step from every other, the same one at
+        another time included."""
+        return f"upkeep-{digest(self.name + key + self.state['pending'][key])[:16]}"
+
+    def marked(self, marker: str) -> Json | None:
+        """The ticket with the marker."""
+        found = self.host.pages(
+            "ticket", "tracker_tickets", self.path, text=marker, state="all"
+        )
+        return found[0] if found else None
+
+    def open_ticket(self, key: str, title: str, person: str, body: str) -> Json:
+        def act(marker: str) -> Json:
+            return self.host.member(
+                *("ticket", "create", "--tracker", self.path, "--title", title),
+                *("--assignee", person, "--lane", "ready", "--human-approved"),
+                content=f"{body}\n\n<!-- {marker} -->",
+            )
+
+        return self.once(key, self.marked, act)
+
+    def comment(self, key: str, group: str, url: str, body: str) -> None:
+        resource = {"pr": "pull_request_comments", "ticket": "ticket_comments"}[group]
+
+        def find(marker: str) -> Json | None:
+            comments = self.host.pages(group, resource, url)
+            return next((c for c in comments if marker in c["body"]), None)
+
+        self.once(
+            key,
+            find,
+            lambda marker: self.host.member(
+                group, "comment", "--url", url, content=f"{body}\n\n<!-- {marker} -->"
+            ),
+        )
+
+    def ticket(self, url: str) -> Json:
+        return self.host.pages("ticket", "tickets", url)[0]
+
+    def close(self, url: str) -> None:
+        if self.ticket(url)["state"] == "open":
+            self.host.member(
+                *("ticket", "update", "--url", url, "--state", "closed"),
+                *("--state-reason", "completed", "--human-approved"),
+            )
+
+    def attach_file(self, name: str, value: Any) -> str:
+        path = Path.cwd() / f"{name}.json"
+        path.write_text(json.dumps(value, ensure_ascii=False, indent=1), "utf-8")
+        return self.host.member(
+            *("ticket", "attachment", "upload", "--repo", self.path),
+            *("--file", str(path)),
+        )["markdown"]
+
+    def tell(self, rec: Json, text: str) -> None:
+        """Tell who works on the alert. The record keeps it until it is said."""
+        rec["say"].append(text)
+
+    def ask_owner(self, rec: Json, why: str) -> None:
+        given = [
+            f"{judgement['by']}: {judgement['opinion']['verdict']} — {judgement['opinion']['reason']}"
+            for judgement in rec["judgements"].values()
+        ]
+        rec["ask"] = f"{why}\n\n{bullets(given)}".strip()
+
+    def deliver(self, rec: Json) -> None:
+        """Say what the record keeps: on the pull request, or on the ticket of
+        the finding, which then waits for its assignee again; and ask the owner."""
+        number = rec["alert"]["number"]
+        while rec["say"]:
+            key, body = f"tell:{number}", f"{row(rec['alert'])}\n\n{rec['say'][0]}"
+            url = self.state["findings"].get(str(number))
+            if rec["pull"]:
+                self.comment(key, "pr", self.pull(rec["pull"])["url"], body)
+            elif url and self.ticket(url)["state"] == "open":
+                self.host.member(
+                    *("ticket", "update", "--url", url),
+                    *("--lane", "ready", "--human-approved"),
+                )
+                self.comment(key, "ticket", url, body)
+            else:
+                # The pass over the findings opens a new ticket with this.
+                self.state["findings"].pop(str(number), None)
+                rec["again"] = f"{rec['again']}\n\n{rec['say'][0]}".strip()
+            rec["say"].pop(0)
+            self.save()
+        if rec["ask"]:
+            if self.alert(number)["state"] != "open":
+                rec["ask"] = ""
+                return
+            self.withdraw(rec, keep="owner")
+            self.send(rec, "owner", self.owner, rec["ask"])
+
+    # The analysis of the default branch
+
+    def runs(self) -> list[Json]:
+        """The recent runs that analyzed the default branch, newest first."""
+        if self._runs is None:
+            found: list[Json] = []
+            for page in range(1, PAGES + 1):
+                part = self.op("runs", page=page)["workflow_runs"]
+                # A fork's pull request may come from a branch of the same name,
+                # and the runs that the workflow skipped analyzed nothing.
+                found += [
+                    run
+                    for run in part
+                    if run["event"] in ("schedule", "workflow_dispatch", "push")
+                    and run["conclusion"] != "skipped"
+                ]
+                if len(part) < PAGE:
+                    break
+            self._runs = sorted(found, key=lambda run: -run["id"])
+        return self._runs
+
+    def analyses(self, ref: str) -> list[Json]:
+        if ref not in self._analyses:
+            found: list[Json] = []
+            for page in range(1, PAGES + 1):
+                part = self.op("analyses", tool=TOOL, ref=ref, page=page)
+                found += part
+                if len(part) < PAGE:
+                    break
+            self._analyses[ref] = sorted(found, key=lambda item: -item["id"])
+        return self._analyses[ref]
+
+    def delivered(self, run: Json) -> list[Json]:
+        """What became of every category in the run.
+
+        GitHub names neither the run nor the attempt of an analysis, so it is
+        the one that arrived for the run's commit since the job started that ran
+        last for the category, and, when other runs analyzed the commit too,
+        before that job ended. A job that a retry left out keeps the result of
+        its own attempt. A category that is not configured counts when the run
+        has it."""
+        if run["id"] in self._delivered:
+            return self._delivered[run["id"]]
+        jobs = self.everything("jobs", "jobs", number=run["id"])
+        head = run["head_sha"]
+        analyses = [
+            analysis
+            for analysis in self.analyses(f"refs/heads/{self.branch}")
+            if analysis["commit_sha"] == head
+        ]
+        shared = sum(other["head_sha"] == head for other in self.runs()) > 1
+        more = [a["category"] for a in analyses if a["category"] not in self.categories]
+        out = self._delivered[run["id"]] = []
+        for category in [*self.categories, *dict.fromkeys(more)]:
+            # The job is named "... (go/macos-hub)" for "/language:go/macos-hub".
+            suffix = f"({category.partition(':')[2]})"
+            mine = [job for job in jobs if job["name"].endswith(suffix)]
+            job = max(mine, key=lambda job: job["run_attempt"], default=None)
+            item: Json = {"category": category, "state": "not_run", "job": 0}
+            if job is None:
+                if category in self.categories:
+                    if run["status"] != "completed":
+                        item["state"] = "running"
+                    out.append(item)
+                continue
+            out.append(item)
+            item["job"], item["url"] = job["id"], job.get("html_url") or ""
+            if job["status"] != "completed":
+                item["state"] = "running"
+                continue
+            item["succeeded"] = succeeded = job["conclusion"] == "success"
+            started, ended = job.get("started_at") or "", job.get("completed_at") or ""
+            result = next(
+                (
+                    analysis
+                    for analysis in analyses
+                    if analysis["category"] == category
+                    and started
+                    and _moment(analysis["created_at"]) >= _moment(started)
+                    and not (
+                        shared
+                        and (
+                            not ended
+                            or _moment(analysis["created_at"]) > _moment(ended)
+                        )
+                    )
+                ),
+                None,
+            )
+            if result and result.get("error"):
+                item["state"], item["error"] = "failed", result["error"]
+            elif result and succeeded:
+                item["state"], item["analysis"] = "reported", result
+            elif succeeded:
+                item["state"] = "missing_result"
+            elif job["conclusion"] == "cancelled":
+                item["state"] = "cancelled"
+            elif job["conclusion"] != "skipped":
+                item["state"] = "failed"
+        return out
+
+    def analyzed(self, commit: str = "") -> tuple[str, list[Json]]:
+        """The newest commit of the default branch that one run analyzed as a
+        whole, with the analyses of that run. With a commit, only its runs count."""
+        for run in self.runs():
+            if (
+                run["conclusion"] != "success"
+                or commit not in ("", run["head_sha"])
+                or elapsed(run["created_at"], STALE)
+            ):
+                continue
+            found = self.delivered(run)
+            if all(item["state"] == "reported" for item in found):
+                if self.op("contains", base=run["head_sha"], commit=self.main):
+                    return run["head_sha"], [item["analysis"] for item in found]
+                break
+        return "", []
+
+    def analyze(self) -> Json:
+        """Start the analysis of the default branch when it is due, and retry
+        only what the newest run did not deliver."""
+        run = next(iter(self.runs()), None)
+        found = (
+            self.delivered(run)
+            if run
+            else [
+                {"category": category, "state": "not_run", "job": 0}
+                for category in self.categories
+            ]
+        )
+        missing = [item for item in found if item["state"] != "reported"]
+        status: Json = {"run": run, "configurations": found, "missing": missing}
+        status["action"] = "none"
+        asked = self.state.get("asked")
+        shown = [run["id"], run["run_attempt"]] if run else [0, 0]
+        if (
+            asked and asked["run"] == shown and not elapsed(asked["at"], REQUESTED)
+        ) or (run and run["status"] != "completed"):
+            status["action"] = "running"
+            return status
+        due = self.daily and (run is None or elapsed(run["created_at"], OVERDUE))
+        operation, target = "start", {}
+        if due:
+            status["action"] = "started"
+        elif run is None or not missing:
+            return status
+        elif run["run_attempt"] >= ATTEMPTS:
+            status["action"] = "exhausted"
+            return status
+        else:
+            # GitHub reruns the failed jobs together, but one that succeeded
+            # without a usable result only alone, and one that is not there only
+            # with the whole run.
+            status["action"], operation = "retried", "retry"
+            target = {"number": run["id"]}
+            there = [item for item in missing if item["job"]]
+            if any(not item.get("succeeded") for item in there):
+                target["state"] = "failed"
+            elif there:
+                target["job"] = there[-1]["job"]
+        # Written first: a lost answer must not start it twice.
+        self.state["asked"] = {"at": stamp(), "run": shown}
+        self.save()
+        try:
+            self.op(operation, **target)
+        except (Delay, Problem) as error:
+            status["action"] = "refused"
+            self.notes.append(f"解析の開始または再試行ができません: {error}")
+        return status
+
+    # Evidence
+
+    def alert(self, number: int) -> Json:
+        return self.op("alert", number=number)
+
+    def report_of(self, analysis: Json) -> Json:
+        number = analysis["id"]
+        if number not in self._reports:
+            self._reports[number] = self.op("report", number=number)
+        return self._reports[number]
+
+    def pull_analyses(self, upstream: int, head: str) -> list[Json]:
+        """The newest analysis of every category for the head's test merge."""
+        found: dict[str, Json] = {}
+        for analysis in self.analyses(f"refs/pull/{upstream}/merge"):
+            commit = analysis["commit_sha"]
+            if analysis["category"] not in found and (
+                commit == head or self.merge_parents(commit)[1] == head
+            ):
+                found[analysis["category"]] = analysis
+        for analysis in found.values():
+            if analysis.get("error"):
+                raise Problem(
+                    f"{analysis['category']} の解析が失敗しました: {analysis['error']}"
+                )
+        if missing := [c for c in self.categories if c not in found]:
+            raise Delay(f"{head} の解析結果がそろっていません: {', '.join(missing)}")
+        return list(found.values())
+
+    def merge_parents(self, commit: str) -> tuple[str, str]:
+        if commit not in self._parents:
+            try:
+                parents = self.op("commit", commit=commit)["parents"]
+            except Problem:
+                parents = []
+            self._parents[commit] = (
+                (parents[0]["sha"], parents[1]["sha"])
+                if len(parents) == 2
+                else ("", "")
+            )
+        return self._parents[commit]
+
+    def analyzed_code(self, analyses: list[Json], head: str) -> str:
+        """The code the analyses read. GitHub's test merge is made again from
+        its parents, which the host has."""
+        commits = {analysis["commit_sha"] for analysis in analyses}
+        if len(commits) != 1:
+            raise Delay("構成ごとに解析したコミットが違います。")
+        commit = commits.pop()
+        if commit == head:
+            return head
+        base = self.merge_parents(commit)[0]
+        tree = base and self.op("merge", base=base, commit=head)
+        if not tree:
+            raise Problem("GitHub のテスト用マージを手元で再現できません。")
+        return tree
+
+    def gather(self, number: int, pull: int, head: str) -> Json:
+        """What the complete analyses of one commit and the code of that commit
+        say about an alert. Nothing is judged from results that are missing or
+        may be cut."""
+        workflows = self.op("tree", commit=head, path=".github")
+        if not workflows:
+            raise Problem("解析したコミットに .github がありません。")
+        if pull:
+            if workflows != self.op("tree", commit=self.main, path=".github"):
+                raise Problem(
+                    f"この PR の .github は {self.branch} と異なるため、設定どおりの解析ではありません。"
+                )
+            analyses = self.pull_analyses(self.pulls[pull]["upstream"], head)
+        else:
+            analyses = self.analyzed(head)[1]
+            if not analyses:
+                raise Delay(f"{head} の全体を解析した実行がありません。")
+        alert = self.alert(number)
+        evidence: Json = {
+            "head_sha": head,
+            "updated": alert["updated_at"],
+            "reported": False,
+            "rule": definition(alert),
+            "sink": {"path": ""},
+            "line": 0,
+            "code": "",
+            "entries": [],
+            "steps": [],
+            "flows": [],
+            "analyses": [
+                {key: a[key] for key in ("id", "category", "commit_sha")}
+                for a in analyses
+            ],
+            "configuration": [f".github {workflows[:12]}"],
+            "tree": "",
+        }
+        results = []
+        for analysis in analyses:
+            name = analysis["category"]
+            version = (analysis.get("tool") or {}).get("version")
+            runs = self.report_of(analysis).get("runs")
+            if not version or not runs:
+                raise Problem(
+                    f"{name} の結果に、CodeQL の版または実行の記録がありません。"
+                )
+            for run in runs:
+                if run.get("results") is None:
+                    raise Problem(f"{name} の結果に、指摘の一覧がありません。")
+                # Only the run itself tells which limit it applied.
+                limit = str((run.get("properties") or {}).get("maxPaths", ""))
+                if not limit.isdecimal() or int(limit) < 1:
+                    raise Problem(
+                        f"{name} の結果に、報告する経路の上限（maxPaths）がありません。"
+                    )
+                for pack in run["tool"].get("extensions") or []:
+                    version += f" {pack['name']}@{pack.get('semanticVersion', '')}"
+                for result in run["results"]:
+                    if (result.get("properties") or {}).get(
+                        "github/alertNumber"
+                    ) != number:
+                        continue
+                    if result.get("ruleId", alert["rule"]["id"]) != alert["rule"]["id"]:
+                        raise Problem(
+                            f"{name} は、この指摘を別のルールで報告しています。"
+                        )
+                    if len(result.get("codeFlows") or []) >= int(limit):
+                        raise Problem(
+                            f"この指摘の経路は上限の {limit} 件に達しており、省かれた経路があるかもしれません。"
+                        )
+                    results.append(result)
+            settings = digest(
+                f"{analysis.get('analysis_key', '')}\x00{analysis.get('environment', '')}"
+            )[:12]
+            evidence["configuration"].append(
+                f"{name}: CodeQL {version}, settings {settings}"
+            )
+        evidence["configuration"].sort()
+        if results:
+            evidence["reported"] = True
+            evidence["tree"] = self.analyzed_code(analyses, head)
+            self.enter(evidence, results)
+        return evidence
+
+    def enter(self, evidence: Json, results: list[Json]) -> None:
+        """List the ways into the operation: where the data flows start, and the
+        references to its function, which data flows may omit."""
+        code = self.code(evidence["tree"])
+        entries: dict[str, Json] = {}
+        steps: dict[tuple[str, int, str], int] = {}
+        texts: list[str] = []
+        flows: dict[str, Json] = {}
+
+        def step_of(location: Json) -> tuple[str, int, str]:
+            at = location["physicalLocation"]
+            return (
+                unquote(at["artifactLocation"]["uri"]),
+                (at.get("region") or {}).get("startLine", 0),
+                (location.get("message") or {}).get("text", ""),
+            )
+
+        def enter_at(kind: str, step: tuple[str, int, str]) -> Json:
+            entry = code.entry(kind, step[0], step[1])
+            if entry is None:
+                raise Problem(
+                    f"解析が示す {step[0]}:{step[1]} が、解析したコードにありません。"
+                )
+            return entry
+
+        for result in results:
+            threads = [
+                [item["location"] for item in thread.get("locations") or []]
+                for flow in result.get("codeFlows") or []
+                for thread in flow.get("threadFlows") or [{}]
+            ]
+            # Without data flows the ways in are unknown, not absent.
+            if not result.get("locations") or not threads or not all(threads):
+                raise Problem("解析は、場所または経路のない指摘を報告しています。")
+            sink = enter_at("", step_of(result["locations"][0]))
+            if evidence["line"] and sink["place"] != evidence["sink"]:
+                raise Problem("解析は、この指摘を別々の関数で報告しています。")
+            evidence["sink"], evidence["line"] = sink["place"], sink["line"]
+            evidence["code"] = sink["text"]
+            for locations in threads:
+                source = enter_at("source", step_of(locations[0]))
+                entry = entries.setdefault(source["id"], source | {"flows": 0})
+                entry["flows"] += 1
+                path = []
+                for location in locations:
+                    step = step_of(location)
+                    if step not in steps:
+                        steps[step] = len(steps)
+                        # A step outside the repository, as in a library, has no
+                        # code here: its line stands for it.
+                        file = code.file(step[0])
+                        texts.append(
+                            f"{step[0]}#{file.symbol_at(step[1])}:{file.identify(step[1])}"
+                            if file
+                            else f"{step[0]}:{step[1]}"
+                        )
+                    path.append(steps[step])
+                flow_id = digest("".join(f"{texts[n]}\x00" for n in path))[:12]
+                flows.setdefault(
+                    flow_id, {"id": flow_id, "entry": entry["id"], "steps": path}
+                )
+        if len(entries) > MAX_ENTRIES:
+            raise Problem(f"操作へ至る入口が {MAX_ENTRIES} 件を超えています。")
+        evidence["entries"] = [
+            *entries.values(),
+            *code.references(place_of(evidence["sink"])),
+        ]
+        evidence["steps"] = [
+            {"path": path, "line": line, "message": message}
+            for path, line, message in steps
+        ]
+        evidence["flows"] = list(flows.values())
+        if len(json.dumps(evidence)) > MAX_EVIDENCE:
+            raise Problem("経路が長すぎて、全体をメンバーへ示せません。")
+
+    # Judgements
+
+    def cover(self, evidence: Json, opinion: Json, missing: list[str]) -> list[Place]:
+        """Require a judgement of every way in, including the callers of a
+        function that only forwards its input. Return the functions whose
+        callers the opinion covers."""
+        followed = [place_of(evidence["sink"])]
+        queue, seen = list(evidence["entries"]), set()
+        answers = opinion.get("entries") or {}
+        while queue:
+            entry = queue.pop(0)
+            if entry["id"] in seen:
+                continue
+            seen.add(entry["id"])
+            if len(seen) > MAX_ENTRIES:
+                raise Problem(f"操作へ至る入口が {MAX_ENTRIES} 件を超えています。")
+            answer = answers.get(entry["id"]) or {}
+            how = answer.get("disposition")
+            if not str(answer.get("reason") or "").strip() or how not in (
+                *("guarded", "constant", "unrelated", "forwards"),
+            ):
+                missing.append(
+                    f"entries: {entry['id']}（{entry['line']} 行目: {entry['text']}）"
+                )
+            elif entry["kind"] == "source" and how == "unrelated":
+                missing.append(f"entries: {entry['id']} は経路の始点です")
+            elif how == "forwards" and place_of(entry["place"]) not in followed:
+                followed.append(place_of(entry["place"]))
+                queue += self.code(evidence["tree"]).references(followed[-1])
+        return followed
+
+    def check(self, rec: Json, opinion: Json, final: bool) -> tuple[list[str], list]:
+        """What the opinion lacks to answer everything the evidence asks, and
+        the functions whose callers it covers."""
+
+        def said(text: Any) -> bool:
+            return isinstance(text, str) and 0 < len(text.strip()) <= MAX_TEXT
+
+        verdict = opinion.get("verdict")
+        if verdict not in ("false_positive", "defect", "undecided") or not said(
+            opinion.get("reason")
+        ):
+            return ["verdict（false_positive, defect, undecided）と reason"], []
+        if verdict != "false_positive" or opinion.get("owner_decision"):
+            return [], []
+        if wrong := misshapen(opinion):
+            return wrong, []
+        evidence = rec["evidence"]
+        missing: list[str] = []
+        code = self.code(evidence["tree"])
+        followed = self.cover(evidence, opinion, missing)
+        protections = opinion.get("protections") or []
+        if not 0 < len(protections) <= MAX_PLACES:
+            missing.append(f"protections（1〜{MAX_PLACES} 件）")
+        missing += [
+            f"protections: {named(place_of(place))} が解析したコードにありません"
+            for place in protections
+            if not code.fingerprint(place_of(place))
+        ]
+        cited: dict[str, set[str]] = {}
+        criteria = CRITERIA[rec["alert"]["rule_id"].rpartition("/")[2]]
+        checks = opinion.get("checks") or {}
+        for name, (tested, _) in criteria.items():
+            answer = checks.get(name) or {}
+            tests = answer.get("tests") or []
+            if not said(answer.get("reason")):
+                missing.append(f"checks.{name}.reason")
+            if (tested and not tests) or len(tests) > MAX_PLACES:
+                missing.append(f"checks.{name}.tests（1〜{MAX_PLACES} 件）")
+            for test in tests:
+                if not test.get("job") or not declares(code.file(test["path"]), test):
+                    missing.append(
+                        f"checks.{name}.tests: {test['path']} にテスト {test['name']} がありません"
+                    )
+                cited.setdefault(f"{test['path']}#{test['name']}", set()).add(name)
+            tried = (opinion.get("counterexamples") or {}).get(name) or {}
+            if final and not (
+                said(tried.get("condition")) and said(tried.get("result"))
+            ):
+                missing.append(f"counterexamples.{name}（condition と result）")
+        missing += [
+            f"checks.{name}.tests: ほかの項目が挙げていないテスト"
+            for name, (_, alone) in criteria.items()
+            if alone and {name} not in cited.values()
+        ]
+        return missing, [described(place) for place in followed]
+
+    def basis(self, rec: Json) -> Json:
+        """What the judgements rest on, in the analyzed code."""
+        evidence = rec["evidence"]
+        code = self.code(evidence["tree"])
+        judgements = [
+            rec["judgements"][role]
+            for role in ("author", "blind", "final")
+            if role in rec["judgements"]
+        ]
+        places, followed = {place_of(evidence["sink"])}, set()
+        entries = {entry["id"] for entry in evidence["entries"]}
+        for judgement in judgements:
+            opinion = judgement["opinion"]
+            places.update(map(place_of, opinion.get("protections") or []))
+            for answer in (opinion.get("checks") or {}).values():
+                for test in answer.get("tests") or []:
+                    golang = test["path"].endswith(".go")
+                    places.add((test["path"], test["name"] if golang else ""))
+            known = list(evidence["entries"])
+            for place in map(place_of, judgement["followed"]):
+                followed.add(place)
+                known += code.references(place)
+            for entry in known:
+                entries.add(entry["id"])
+                answer = (opinion.get("entries") or {}).get(entry["id"]) or {}
+                if answer.get("disposition") != "unrelated":
+                    places.add(place_of(entry["place"]))
+        return {
+            "rule": evidence["rule"],
+            "sink": evidence["sink"],
+            "watched": {named(place): code.fingerprint(place) for place in places},
+            "places": [described(place) for place in sorted(places)],
+            "followed": [described(place) for place in sorted(followed)],
+            "entries": sorted(entries),
+            "flows": [flow["id"] for flow in evidence["flows"]],
+            "configuration": evidence["configuration"],
+            "head_sha": rec["head_sha"],
+            "pull": rec["pull"],
+            "at": stamp(),
+            "analyses": evidence["analyses"],
+            "judgements": judgements,
+            "jobs": [],
+        }
+
+    def tested_at(self, commit: str, tests: list[Json]) -> list[str] | None:
+        """The attempts in which the cited tests passed on the commit; None when
+        CI does not know it. That a job succeeded does not say that it ran them."""
+        attempts = []
+        for job in sorted({test["job"] for test in tests}):
+            result = self.op("tests", commit=commit, name=job)
+            if not result["run"]:
+                return None
+            if not result["attempt"]:
+                if result["defined"]:
+                    raise Delay(f"CI のジョブ {job} は順番待ちです。")
+                raise Problem(
+                    f"{commit[:12]} には CI のジョブ {job} の結果がありません。"
+                )
+            if result["status"] != "completed":
+                raise Delay(f"CI のジョブ {job} が終わっていません。")
+            if result["skipped"] or result["conclusion"] != "success":
+                raise Problem(
+                    f"{commit[:12]} で CI のジョブ {job} が成功していません。"
+                )
+            if result["results"] is None:
+                raise Problem(
+                    f"CI のジョブ {job} に、実行したテストの記録がありません。"
+                )
+            for test in tests:
+                if test["job"] != job:
+                    continue
+                package = ""
+                if test["path"].endswith(".go"):
+                    package = self.code(commit).package(
+                        PurePosixPath(test["path"]).parent
+                    )
+                cases = results_of(test, result["results"], package)
+                if not cases or any(c["failed"] or c["skipped"] for c in cases):
+                    raise Problem(
+                        f"{commit[:12]} の {job} で、{test['path']}#{test['name']} の成功を確認できません。"
+                    )
+            attempts.append(result["attempt"])
+        return attempts
+
+    def tested(self, rec: Json, judgements: Iterable[Json]) -> list[str]:
+        """The attempts in which the cited tests passed. CI does not run on every
+        commit of the default branch, so there the newest commit since the head
+        that it ran on counts; the grounds are compared with the code itself."""
+        tests = [
+            test
+            for judgement in judgements
+            for answer in (judgement["opinion"].get("checks") or {}).values()
+            for test in answer.get("tests") or []
+        ]
+        commits = [rec["head_sha"]]
+        if not rec["pull"]:
+            history = self.op("history", commit=self.main)
+            if rec["head_sha"] in history:
+                commits = history[: history.index(rec["head_sha"]) + 1]
+        failed: Problem | None = None
+        pending = Delay("CI が、解析したコミット以降でまだ実行されていません。")
+        for commit in commits:
+            try:
+                attempts = self.tested_at(commit, tests)
+            except Problem as problem:
+                failed = failed or problem
+            except Delay as delay:
+                pending = delay
+            else:
+                if attempts is None:
+                    continue
+                if failed:
+                    # They passed before: the branch has to be repaired first.
+                    raise Delay(str(failed))
+                return attempts
+        raise failed or pending
+
+    def supported(self, rec: Json, basis: Json) -> list[str]:
+        """Check what a dismissal needs besides the judgements, whether they are
+        new or were accepted before: the cited tests passed, and the code that
+        would land has the grounds."""
+        attempts = self.tested(rec, basis["judgements"])
+        tree = self.op("merge", base=self.main, commit=rec["head_sha"])
+        if not tree:
+            raise Problem(f"判定したコミットが {self.branch} と競合しています。")
+        if changed := broken(basis, self.code(tree)):
+            raise Problem(
+                f"{self.branch} の変更で、判定した内容が変わりました:\n{bullets(changed)}"
+            )
+        return attempts
+
+    # The life of an alert
+
+    def record(self, alert: Json, pull: int) -> Json:
+        return {
+            "alert": dict(alert),
+            "state": "open",
+            "pull": pull,
+            "head_sha": "",
+            "since": "",
+            "evidence": None,
+            "problem": None,
+            "claimed": False,
+            "author": "",
+            "judgements": {},
+            "rounds": 0,
+            "request": None,
+            "say": [],
+            "ask": "",
+            "intent": None,
+            "bases": [],
+            "dismissed_by": "",
+            "dismissed_at": "",
+            "landed": not pull,
+            "changed": [],
+            "gone": {},
+            "checked_tip": "",
+            "checked_at": "",
+            "again": "",
+            "stuck": "",
+        }
+
+    def attach(self, rec: Json, pull: int, head: str) -> None:
+        """Start over on another commit."""
+        self.withdraw(rec)
+        if rec["pull"] != pull:
+            rec["rounds"] = 0
+        rec.update(pull=pull, head_sha=head, since=stamp(), evidence=None)
+        rec.update(problem=None, judgements={})
+
+    def withdraw(self, rec: Json, keep: str = "") -> None:
+        """Close what was asked, a ticket whose number is not known included."""
+        asked = f"request:{rec['alert']['number']}:"
+        for key in [k for k in self.state["pending"] if k.startswith(asked)]:
+            if key != asked + keep:
+                if ticket := self.marked(self.marker(key)):
+                    self.close(ticket["url"])
+                del self.state["pending"][key]
+        if rec["request"]:
+            self.close(rec["request"]["ticket"])
+            rec["request"] = None
+
+    def drop(self, rec: Json) -> None:
+        self.withdraw(rec)
+        self.state["pending"].pop(f"tell:{rec['alert']['number']}", None)
+        self.state["alerts"].pop(str(rec["alert"]["number"]), None)
+
+    def examine(self, rec: Json) -> bool:
+        """Gather the evidence, or why it cannot be had. False while it may
+        still come."""
+        if len(json.dumps(self.state)) > ROOM:
+            self.notes.append(
+                f"判定中の資料が多いため、順番を待っています: {row(rec['alert'])}"
+            )
+            return False
+        try:
+            if rec["alert"]["rule_id"].rpartition("/")[2] not in CRITERIA:
+                raise Problem(
+                    f"ルール {rec['alert']['rule_id']} の判定基準がありません。"
+                )
+            rec["evidence"] = self.gather(
+                rec["alert"]["number"], rec["pull"], rec["head_sha"]
+            )
+        except (Delay, Problem) as error:
+            if isinstance(error, Delay) and not (
+                rec["claimed"] and elapsed(rec["since"], WAIT)
+            ):
+                return False
+            rec["evidence"], rec["problem"] = None, str(error)
+        return True
+
+    def head_of(self, rec: Json) -> str:
+        """The commit to judge the alert on now; empty while there is none."""
+        if rec["pull"]:
+            pull = self.pull(rec["pull"])
+            if pull["state"] == "open":
+                published = pull["pushed_sha"] == pull["head_sha"]
+                return pull["pushed_sha"] if published else ""
+            rec["landed"] = rec["landed"] or pull["merged"]
+            self.attach(rec, 0, "")
+        head = self.analyzed()[0]
+        if head not in ("", rec["head_sha"]) and (
+            rec["head_sha"] and self.op("contains", base=head, commit=rec["head_sha"])
+        ):
+            # Its own run is tried again: an earlier one does not replace it.
+            return ""
+        return head
+
+    def pull(self, number: int) -> Json:
+        if number not in self.pulls:
+            for pull in self.op("pulls", number=number):
+                self.pulls.setdefault(pull["number"], pull)
+        return self.pulls[number]
+
+    def move(self, rec: Json, head: str) -> bool:
+        """Go on to another commit. On the default branch, judgements given
+        meanwhile stay when it has nothing that they are not about."""
+        kept = None
+        if (
+            not rec["pull"]
+            and rec["evidence"]
+            and (rec["judgements"] or rec["request"])
+        ):
+            try:
+                kept = (self.basis(rec), rec["judgements"], rec["request"])
+                rec["request"] = None
+            except Problem:
+                kept = None
+        self.attach(rec, rec["pull"], head)
+        ready = self.examine(rec)
+        if kept:
+            evidence = rec["evidence"]
+            if (
+                evidence
+                and evidence["reported"]
+                and not outdated(kept[0], evidence)
+                and not broken(kept[0], self.code(evidence["tree"]))
+            ):
+                rec["judgements"], rec["request"] = kept[1], kept[2]
+            elif kept[2]:
+                self.close(kept[2]["ticket"])
+        return ready
+
+    def advance(self, rec: Json) -> None:
+        """Take an alert one step further."""
+        if rec["intent"]:
+            self.conclude(rec, accepted=False)
+            if rec["intent"] and rec["intent"]["state"] == "open":
+                self.change(rec, rec["intent"])
+            return
+        if rec["state"] == "external":
+            self.withdraw(rec)
+            return
+        if rec["state"] == "dismissed":
+            self.follow(rec)
+            return
+        alert = self.alert(rec["alert"]["number"])
+        if alert["state"] != "open":
+            if alert["state"] == "fixed":
+                self.drop(rec)
+            else:
+                # This did not change it: someone decided.
+                rec["state"] = "external"
+                self.withdraw(rec)
+            return
+        if rec["request"] and rec["request"]["role"] == "owner":
+            self.owner_answered(rec)
+            return
+        head = self.head_of(rec)
+        if not rec["pull"] and not rec["landed"]:
+            # Its pull request was closed without the alert's code landing.
+            self.drop(rec)
+            return
+        if not head:
+            return
+        if rec["head_sha"] != head:
+            if not self.move(rec, head):
+                return
+        elif not rec["evidence"] and not rec["problem"] and not self.examine(rec):
+            return
+        self.save()
+        if rec["evidence"] and not rec["evidence"]["reported"]:
+            if rec["pull"] and rec["landed"]:
+                rec["gone"][str(rec["pull"])] = head
+                self.attach(rec, 0, "")
+            else:
+                self.drop(rec)
+            return
+        if rec["problem"]:
+            self.stuck(rec, f"自動では判定できません: {rec['problem']}")
+            return
+        if rec["claimed"]:
+            self.settle(rec)
+        else:
+            self.restore(rec)
+
+    def stuck(self, rec: Json, why: str) -> None:
+        """Tell once what only a person can resolve."""
+        if rec["stuck"] != why:
+            rec["stuck"] = why
+            self.tell(rec, f"{why}\n\n人の対応が必要です。")
+
+    def restore(self, rec: Json) -> None:
+        """Dismiss a reopened alert again when its grounds hold after all: the
+        change was taken back. Earlier judgements need the same support as new
+        ones; without it the alert is judged again."""
+        code = self.code(rec["evidence"]["tree"])
+        for basis in rec["bases"]:
+            if outdated(basis, rec["evidence"]) or broken(basis, code):
+                continue
+            try:
+                jobs = self.supported(rec, basis)
+            except Delay, Problem:
+                continue
+            self.dismiss(rec, basis | {"jobs": jobs})
+            return
+
+    def settle(self, rec: Json) -> None:
+        """Take the judgement one step further: another member's, given without
+        the grounds of the one who claims a false positive; then those grounds;
+        then the attempt of the other member to refute them."""
+        judged = rec["judgements"]
+        for judgement in judged.values():
+            opinion = judgement["opinion"]
+            if opinion.get("owner_decision"):
+                self.ask_owner(rec, opinion["reason"])
+                return
+            if opinion["verdict"] != "false_positive":
+                self.dispute(
+                    rec,
+                    f"{judgement['by']}（{opinion['verdict']}）: {opinion['reason']}",
+                )
+                return
+        role = next((r for r in ("blind", "author", "final") if r not in judged), "")
+        try:
+            if role:
+                if judged:
+                    self.tested(rec, judged.values())
+                self.request(rec, role)
+                return
+            basis = self.basis(rec)
+            basis["jobs"] = self.supported(rec, basis)
+        except Problem as problem:
+            self.dispute(rec, str(problem))
+            return
+        self.dismiss(rec, basis)
+
+    def dispute(self, rec: Json, why: str) -> None:
+        """Give the alert back, and to the owner when members did not agree
+        after several rounds. Earlier grounds do not outlive this decision."""
+        self.withdraw(rec)
+        rec["bases"] = []
+        rec["rounds"] += 1
+        if rec["rounds"] >= ROUNDS:
+            self.ask_owner(rec, why)
+            return
+        rec["judgements"], rec["claimed"] = {}, False
+        self.tell(
+            rec,
+            f"誤検知とは認められませんでした。\n\n{why}\n\n直すか、根拠を見直してもう一度申し出てください。",
+        )
+
+    def request(self, rec: Json, role: str) -> None:
+        """Ask a member for a judgement on a ticket of its own, and take the
+        answer. Without one for a day, the next member is asked."""
+        asked, note = rec["request"], ""
+        if asked and asked["role"] == role:
+            comments = self.host.pages("ticket", "ticket_comments", asked["ticket"])
+            answers = opinions_in(comments, asked["account"], asked["since"])
+            if answers:
+                opinion = answers[-1]["opinion"]
+                missing, followed = self.check(rec, opinion, role == "final")
+                if not missing:
+                    rec["judgements"][role] = {
+                        "by": asked["account"],
+                        "at": answers[-1]["at"],
+                        "opinion": opinion,
+                        "followed": followed,
+                    }
+                    self.withdraw(rec)
+                    self.save()
+                    self.settle(rec)
+                    return
+                note = f"前回の回答は受け付けていません。不足している項目:\n{bullets(missing)}"
+            elif not elapsed(asked["since"], DAY):
+                return
+            else:
+                note = "前回の依頼には、1 日以内に回答がありませんでした。"
+            rec["rounds"] += 1
+            if rec["rounds"] >= ROUNDS:
+                self.ask_owner(rec, note)
+                return
+        self.withdraw(rec, keep=role)
+        judged = rec["judgements"]
+        if role == "author":
+            person = rec["author"]
+        elif role == "final":
+            person = judged["blind"]["by"]
+        else:
+            able = [name for name in self.reviewers if not same(name, rec["author"])]
+            if not able:
+                self.ask_owner(rec, "独立して判断できる別のメンバーがいません。")
+                return
+            person = able[rec["rounds"] % len(able)]
+        self.send(rec, role, person, note)
+
+    def send(self, rec: Json, role: str, person: str, note: str) -> None:
+        number = rec["alert"]["number"]
+        parts = [row(rec["alert"]), rec["alert"]["message"]]
+        if role == "owner":
+            parts += [
+                f"メンバーだけでは決められませんでした。\n\n{note}",
+                "このチケットへのコメントで判断を伝えてください。内容は担当のメンバーへ伝わります。",
+            ]
+        else:
+            material = {
+                "alert": rec["alert"],
+                "head_sha": rec["head_sha"],
+                "evidence": rec["evidence"],
+                "checks": {
+                    name: {"needs_test": tested, "needs_test_of_its_own": alone}
+                    for name, (tested, alone) in CRITERIA[
+                        rec["alert"]["rule_id"].rpartition("/")[2]
+                    ].items()
+                },
+                "accepted": rec["bases"],
+            }
+            if role == "final":
+                material["judgements"] = rec["judgements"]
+            link = self.attach_file(f"codeql-{number}-{role}", material)
+            parts += [
+                TASKS[role],
+                note,
+                f"判定するコミット: `{rec['head_sha']}`\n\n資料: {link}",
+                "コードは変えず、resolve-codeql-alerts スキルの「Answering a judgement request」に従って、このチケットへのコメントで回答してください。チケットは仕組みが閉じます。",
+            ]
+        ticket = self.open_ticket(
+            f"request:{number}:{role}",
+            f"CodeQL の指摘 #{number} の判定: {ROLES[role]}",
+            person,
+            "\n\n".join(part for part in parts if part),
+        )
+        account = (ticket["assignee"] or {}).get("name", "")
+        rec["request"] = {
+            "role": role,
+            "account": account,
+            "ticket": ticket["url"],
+            "since": ticket["created_at"],
+        }
+        if role == "owner":
+            rec["ask"] = ""
+        self.save()
+        if role in ("blind", "final") and same(account, rec["author"]):
+            raise Problem("判断を頼む相手が、誤検知を申し出た本人です。")
+
+    def owner_answered(self, rec: Json) -> None:
+        asked = rec["request"]
+        if not asked["account"]:
+            # GuildBotics asked it on a ticket that a member was assigned to.
+            self.host.member(
+                *("ticket", "update", "--url", asked["ticket"]),
+                *("--assignee", self.owner, "--human-approved"),
+            )
+            asked["account"] = self.ticket(asked["ticket"])["assignee"]["name"]
+        comments = self.host.pages("ticket", "ticket_comments", asked["ticket"])
+        answer = next(
+            (
+                c
+                for c in comments
+                if same(c["author"], asked["account"])
+                and c["created_at"] > asked["since"]
+            ),
+            None,
+        )
+        if answer is None:
+            return
+        self.withdraw(rec)
+        rec.update(rounds=0, judgements={}, claimed=False, bases=[])
+        self.tell(
+            rec,
+            f"オーナーが回答しました: {answer['url']}\n\nこの判断に従ってください。",
+        )
+
+    def claims(self) -> None:
+        """Take what members say about the findings: that one is a false
+        positive, or that only the owner can decide."""
+        venues = [
+            ("ticket", "ticket_comments", url, 0)
+            for url in dict.fromkeys(self.state["findings"].values())
+        ]
+        if self.watches_pulls:
+            venues += [
+                ("pr", "pull_request_comments", pull["url"], pull["number"])
+                for pull in self.pulls.values()
+                if str(pull["number"]) in self.state["told"] and pull["state"] == "open"
+            ]
+        for group, resource, url, number in venues:
+            try:
+                if group == "ticket":
+                    assigned = self.ticket(url)["assignee"]
+                    account = assigned["name"] if assigned else ""
+                else:
+                    account = self.pulls[number]["author"]
+                since = self.state["handled"].get(url, "")
+                for claim in opinions_in(
+                    self.host.pages(group, resource, url), account, since
+                ):
+                    try:
+                        self.claim(claim["opinion"], account, number)
+                    except Problem as problem:
+                        self.comment(
+                            f"claim:{url}:{claim['at']}",
+                            group,
+                            url,
+                            f"申し出を受け付けられませんでした: {problem}",
+                        )
+                    self.state["handled"][url] = claim["at"]
+                    self.save()
+            except Delay as delay:
+                self.notes.append(f"{url}: {delay}")
+
+    def claim(self, opinion: Json, account: str, pull: int) -> None:
+        number = opinion.get("alert")
+        if not isinstance(number, int):
+            return
+        rec = self.state["alerts"].get(str(number))
+        if rec is None:
+            alert = self.alert(number)
+            if alert["state"] != "open":
+                return
+            rec = self.state["alerts"][str(number)] = self.record(view(alert), pull)
+        if rec["state"] == "external":
+            self.tell(
+                rec,
+                "人が GitHub で判断した指摘なので、自動では閉じません。オーナーに相談してください。",
+            )
+            return
+        if rec["state"] != "open" or rec["claimed"] or rec["request"] or rec["ask"]:
+            return
+        if rec["pull"] != pull:
+            self.attach(rec, pull, "")
+        rec["author"], rec["stuck"] = account, ""
+        if opinion.get("owner_decision"):
+            self.ask_owner(rec, str(opinion.get("reason") or "")[:MAX_TEXT])
+        elif opinion.get("verdict") == "false_positive":
+            rec.update(claimed=True, since=stamp())
+
+    # Changing alerts
+
+    def ours(self, rec: Json, alert: Json) -> bool:
+        """Whether the alert is still as this command dismissed it."""
+        return (
+            alert["state"] == "dismissed"
+            and alert["dismissed_at"] == rec["dismissed_at"]
+            and (alert["dismissed_by"] or {}).get("login") == rec["dismissed_by"]
+        )
+
+    def dismiss(self, rec: Json, basis: Json) -> None:
+        """Close the alert as a false positive, on grounds checked once more."""
+        number = rec["alert"]["number"]
+        try:
+            # The same commit may have been analyzed again since it was judged.
+            self.refresh()
+            fresh = self.gather(number, rec["pull"], rec["head_sha"])
+            alert = self.alert(number)
+            if alert["state"] == "fixed":
+                return
+            if alert["state"] != "open":
+                rec["state"] = "external"
+                return
+            if alert["updated_at"] != rec["evidence"]["updated"]:
+                # Someone may have dismissed it and opened it again meanwhile.
+                # Only the owner can tell the members to go on.
+                rec["evidence"] = fresh
+                self.ask_owner(
+                    rec, "判定している間に、GitHub 上で指摘が変更されました。"
+                )
+                return
+            changed = outdated(basis, fresh)
+            if not fresh["reported"] or changed:
+                self.attach(rec, rec["pull"], rec["head_sha"])
+                self.dispute(
+                    rec, f"解析の結果が判定の後で変わりました:\n{bullets(changed)}"
+                )
+                return
+            if rec["pull"] and not self.current(rec):
+                return
+            self.elsewhere(rec, basis)
+            self.change(
+                rec,
+                {
+                    "state": "dismissed",
+                    "updated": alert["updated_at"],
+                    "basis": basis,
+                    "comment": f"Verified as a false positive at {rec['head_sha'][:12]}"
+                    f" (record {number}-{self.revision}).",
+                },
+            )
+        except Problem as problem:
+            self.ask_owner(rec, str(problem))
+        except Delay as delay:
+            judged = [judgement["at"] for judgement in rec["judgements"].values()]
+            if not rec["intent"] and elapsed(max([rec["since"], *judged]), WAIT):
+                self.ask_owner(rec, str(delay))
+
+    def current(self, rec: Json) -> bool:
+        """Whether GitHub still has the judged head on the pull request."""
+        host = self.op("pull", number=self.pull(rec["pull"])["upstream"])
+        return host["state"] == "open" and host["head"]["sha"] == rec["head_sha"]
+
+    def elsewhere(self, rec: Json, basis: Json) -> None:
+        """Check the other branches and pull requests that have the alert:
+        GitHub dismisses it for all of them."""
+        instances = self.everything("instances", number=rec["alert"]["number"])
+        refs = {at["ref"] for at in instances if at["state"] != "fixed"}
+        for ref in sorted(refs):
+            tree = self.tree_of(rec, ref)
+            if tree and all(
+                broken(known, self.code(tree)) for known in [*rec["bases"], basis]
+            ):
+                raise Problem(
+                    f"{ref} にも同じ指摘がありますが、そこでは根拠が成り立ちません:\n"
+                    + bullets(broken(basis, self.code(tree)))
+                )
+
+    def tree_of(self, rec: Json, ref: str) -> str:
+        """The code of a ref that has the alert; empty when the ref does not
+        matter: it is the judged one, closed, or deleted."""
+        strange = Problem(
+            f"{ref} にも同じ指摘がありますが、そのコードが手元にありません。"
+        )
+        if ref.startswith("refs/heads/"):
+            branch = ref.removeprefix("refs/heads/")
+            if rec["pull"] and self.pull(rec["pull"])["branch"] == branch:
+                return ""
+            theirs = self.op("branch", name=branch)
+            if theirs and theirs != self.tips.get(branch):
+                # The default branch moved since this pass began.
+                raise Moved(ref) if branch == self.branch else strange
+            return theirs
+        number = re.fullmatch(r"refs/pull/(\d+)/(?:merge|head)", ref)
+        if not number:
+            raise strange
+        for pull in self.pulls.values():
+            if pull["upstream"] != int(number[1]):
+                continue
+            if (
+                pull["number"] == rec["pull"]
+                or pull["state"] != "open"
+                or rec["gone"].get(str(pull["number"])) == pull["head_sha"]
+            ):
+                return ""
+            return self.op("merge", base=self.main, commit=pull["head_sha"]) or ""
+        if self.op("pull", number=int(number[1]))["state"] == "open":
+            raise strange
+        return ""
+
+    def change(self, rec: Json, intent: Json) -> None:
+        """Write the intent before asking GitHub, so that a lost answer is
+        resolved from what GitHub shows, and check the result afterwards."""
+        rec["intent"] = intent
+        self.save()
+        more = {}
+        if intent["state"] == "dismissed":
+            more = {"reason": "false positive", "comment": intent["comment"]}
+        try:
+            self.op(
+                "change_alert",
+                number=rec["alert"]["number"],
+                state=intent["state"],
+                updated_at=intent["updated"],
+                **more,
+            )
+        except (Moved, Problem) as error:
+            if intent["state"] == "open":
+                if isinstance(error, Moved):
+                    self.conclude(rec, accepted=False)
+                    return
+                raise
+            # Nothing changed.
+            rec["intent"] = None
+            if isinstance(error, Problem):
+                raise
+            rec["evidence"] = None
+            return
+        self.conclude(rec, accepted=True)
+
+    def conclude(self, rec: Json, *, accepted: bool) -> None:
+        """Compare the intended change with what GitHub shows. Whatever this
+        command did not do itself is someone else's decision, and stays."""
+        alert, intent = self.alert(rec["alert"]["number"]), rec["intent"]
+        unchanged = alert["updated_at"] == intent["updated"]
+        if accepted and alert["state"] != intent["state"] and unchanged:
+            # GitHub took the change but still shows the state before it.
+            return
+        if intent["state"] == "open":
+            if self.ours(rec, alert):
+                intent["updated"] = alert["updated_at"]
+                return
+            rec["intent"] = None
+            if alert["state"] == "fixed":
+                self.drop(rec)
+            elif alert["state"] == "open":
+                rec.update(state="open", checked_at="", claimed=False)
+                self.tell(
+                    rec,
+                    "誤検知とした根拠が変わったため、GitHub で指摘を再び開きました。\n\n"
+                    f"{bullets(rec['changed'])}\n\n直すか、改めて誤検知と申し出てください。",
+                )
+            else:
+                rec["state"] = "external"
+        elif (
+            alert["state"] == "dismissed"
+            and alert["dismissed_comment"] == intent["comment"]
+            and alert["dismissed_reason"] == "false positive"
+        ):
+            basis = intent["basis"]
+            changed = self.overtaken(rec, alert, basis)
+            rec.update(
+                state="dismissed",
+                dismissed_by=alert["dismissed_by"]["login"],
+                dismissed_at=alert["dismissed_at"],
+                intent=None,
+                claimed=False,
+            )
+            if all(known["at"] != basis["at"] for known in rec["bases"]):
+                rec["bases"] = [*rec["bases"], basis][-BASES:]
+            if changed:
+                self.reopen(rec, rec["pull"], changed)
+                return
+            self.attach(rec, rec["pull"], "")
+            rec.update(rounds=0, changed=[], checked_tip="", checked_at=stamp())
+            self.notes.append(f"誤検知として閉じました: {row(rec['alert'])}")
+        else:
+            rec["intent"] = None
+            if alert["state"] != "open" or not unchanged:
+                rec["state"] = "external"
+
+    def overtaken(self, rec: Json, alert: Json, basis: Json) -> list[str]:
+        """What changed while GitHub dismissed the alert, for which it has no
+        conditional update: the rule, the head, or where else the alert is."""
+        changed = []
+        if definition(alert) != basis["rule"]:
+            changed.append(definition(alert))
+        host = (
+            self.op("pull", number=self.pull(rec["pull"])["upstream"])
+            if rec["pull"]
+            else {}
+        )
+        # What was merged meanwhile is followed on the default branch.
+        if host and host["state"] == "open" and host["head"]["sha"] != rec["head_sha"]:
+            changed.append(f"PR の head が {rec['head_sha'][:12]} から変わりました")
+        try:
+            self.elsewhere(rec, basis)
+        except Problem as problem:
+            changed.append(str(problem))
+        return changed
+
+    def reopen(self, rec: Json, pull: int, changed: list[str]) -> None:
+        alert = self.alert(rec["alert"]["number"])
+        if alert["state"] == "fixed":
+            return
+        if not self.ours(rec, alert):
+            rec["state"] = "external"
+            return
+        self.attach(rec, pull, "")
+        rec["changed"] = changed
+        self.change(rec, {"state": "open", "updated": alert["updated_at"]})
+
+    def follow(self, rec: Json) -> None:
+        """Keep the grounds of a dismissed alert under watch, in the code and in
+        the analysis."""
+
+        def changes(tree: str) -> list[str]:
+            # It stays dismissed while any of its accepted grounds hold as a whole.
+            found: list[str] = []
+            for basis in rec["bases"]:
+                found = broken(basis, self.code(tree))
+                if not found:
+                    break
+            return found
+
+        alert = self.alert(rec["alert"]["number"])
+        if alert["state"] == "fixed":
+            self.drop(rec)
+            return
+        if not self.ours(rec, alert):
+            # Someone decided otherwise.
+            rec["state"] = "external"
+            return
+        judged = [self.pull(n) for n in {b["pull"] for b in rec["bases"]} if n]
+        rec["landed"] = rec["landed"] or any(pull["merged"] for pull in judged)
+        watched = [pull for pull in judged if pull["state"] == "open"]
+        if rec["landed"]:
+            if rec["checked_tip"] != self.main and (changed := changes(self.main)):
+                self.reopen(rec, 0, changed)
+                return
+            rec["checked_tip"] = self.main
+            if self.watches_pulls:
+                watched = [p for p in self.pulls.values() if p["state"] == "open"]
+        elif not watched:
+            # The judged code never landed. The same code may come back in
+            # another pull request, which has to be judged by itself.
+            self.reopen(rec, 0, ["判定した PR が閉じられました"])
+            return
+        for pull in watched:
+            if (
+                not pull["head_sha"]
+                or pull["pushed_sha"] != pull["head_sha"]
+                or rec["gone"].get(str(pull["number"])) == pull["head_sha"]
+            ):
+                continue
+            tree = self.op("merge", base=self.main, commit=pull["head_sha"])
+            if tree and (changed := changes(tree)):
+                self.reopen(rec, pull["number"], changed)
+                return
+        if not rec["landed"]:
+            return
+        if elapsed(rec["checked_at"], STALE):
+            self.reopen(rec, 0, ["14 日間、解析の結果と比べられませんでした"])
+            return
+        if not elapsed(rec["checked_at"], DAY) or not (head := self.analyzed()[0]):
+            return
+        try:
+            evidence = self.gather(rec["alert"]["number"], 0, head)
+        except (Delay, Problem) as error:
+            # Nothing was compared: that is no sign that the grounds hold.
+            self.notes.append(f"根拠を比べられません（{row(rec['alert'])}）: {error}")
+            return
+        if evidence["reported"]:
+            lists = [outdated(basis, evidence) for basis in rec["bases"]]
+            if all(lists):
+                self.reopen(rec, 0, lists[-1])
+            else:
+                rec["checked_at"] = stamp()
+
+    # Handing findings to members
+
+    def linking(self, alert: Json) -> list[Json]:
+        """The pull requests whose body has the alert's URL."""
+        url = re.compile(re.escape(alert["url"]) + r"(?!\d)")
+        return [pull for pull in self.pulls.values() if url.search(pull["body"])]
+
+    def details(self, alerts: list[Json], pull: int, head: str) -> str:
+        """What the analysis says about the alerts, for who repairs them."""
+        evidence: Json = {}
+        for alert in alerts:
+            try:
+                found: Any = self.gather(alert["number"], pull, head)
+            except (Delay, Problem) as error:
+                found = {"unready": str(error)}
+            evidence[str(alert["number"])] = {"alert": alert, "evidence": found}
+        return self.attach_file(f"codeql-findings-{pull}-{head[:12]}", evidence)
+
+    def findings(self) -> list[Json]:
+        """Give every open finding of the default branch to a member, one ticket
+        for the new findings of a rule. What was merged and did not help comes
+        back, in the end to the owner."""
+        known = self.state["findings"]
+        alerts = [
+            view(alert)
+            for alert in self.everything(
+                "alerts", tool=TOOL, ref=f"refs/heads/{self.branch}", state="open"
+            )
+        ]
+        current = {str(alert["number"]) for alert in alerts}
+        head = self.analyzed()[0] or self.main
+        for number in [number for number in known if number not in current]:
+            url = known.pop(number)
+            self.state["tried"].pop(number, None)
+            if url not in known.values():
+                self.close(url)
+        # Tickets of which an earlier run did not learn, whatever it asked for.
+        for key in [k for k in self.state["pending"] if k.startswith("finding:")]:
+            if ticket := self.marked(self.marker(key)):
+                for number in set(key.split(":")[1].split("-")) & current:
+                    known.setdefault(number, ticket["url"])
+                    if number in self.state["alerts"]:
+                        self.state["alerts"][number]["again"] = ""
+            del self.state["pending"][key]
+        groups: dict[tuple[str, str], list[Json]] = {}
+        for alert in alerts:
+            number = str(alert["number"])
+            rec = self.state["alerts"].get(number) or {}
+            if rec.get("intent") or rec.get("pull"):
+                continue
+            why, person = rec.get("again") or "", self.assignee
+            if number in known:
+                if self.ticket(known[number])["state"] == "open":
+                    continue
+                merged = [
+                    pull
+                    for pull in self.linking(alert)
+                    if pull["merged"]
+                    and self.op("contains", base=pull["merged_sha"], commit=head)
+                ]
+                if len(merged) <= self.state["tried"].get(number, 0):
+                    # Closed without a repair, or not analyzed since.
+                    continue
+                self.state["tried"][number] = len(merged)
+                links = " ".join(pull["url"] for pull in merged)
+                why = f"マージ済みの修正では解消していません: {links}"
+                if len(merged) > 1:
+                    person = self.owner
+                    why += "\n\n修正を 2 回試しても残っているため、進め方を決めてください。"
+            alert["why"] = why
+            groups.setdefault((alert["rule_id"], person), []).append(alert)
+        for (rule, person), found in groups.items():
+            rows = [
+                row(alert) + (f"\n  {alert['why']}" if alert["why"] else "")
+                for alert in found
+            ]
+            repairs = {
+                pull["url"]
+                for alert in found
+                for pull in self.linking(alert)
+                if pull["state"] == "open"
+            }
+            numbers = "-".join(str(alert["number"]) for alert in found)
+            ticket = self.open_ticket(
+                f"finding:{numbers}",
+                f"CodeQL の指摘に対応する: {rule}（{len(found)} 件）",
+                person,
+                f"`{self.branch}` の {head[:12]} で見つかった指摘です。\n\n{bullets(rows)}\n\n"
+                + (
+                    f"対応中の PR（続きはここで進める）:\n{bullets(sorted(repairs))}\n\n"
+                    if repairs
+                    else ""
+                )
+                + f"資料: {self.details(found, 0, head)}\n\n"
+                "resolve-codeql-alerts スキルの「Handling a finding」に従ってください。原因ごとに 1 つの PR で直し、"
+                "依存更新など別の変更を混ぜないでください。",
+            )
+            self.notes.append(f"新しく割り当てました（{person}）: {ticket['url']}")
+            for alert in found:
+                known[str(alert["number"])] = ticket["url"]
+                if rec := self.state["alerts"].get(str(alert["number"])):
+                    rec["again"] = ""
+            self.save()
+        return alerts
+
+    def pull_findings(self) -> None:
+        """Tell the author of a pull request once per head what its analysis
+        found that the default branch does not have."""
+        main: set[int] | None = None
+        for pull in self.pulls.values():
+            number, head = str(pull["number"]), pull["head_sha"]
+            if (
+                pull["state"] != "open"
+                or not pull["upstream"]
+                or pull["pushed_sha"] != head
+                or self.state["told"].get(number) == head
+            ):
+                continue
+            try:
+                self.pull_analyses(pull["upstream"], head)
+            except Delay:
+                continue
+            except Problem as problem:
+                self.notes.append(f"{pull['url']}: {problem}")
+                continue
+            if main is None:
+                refs = f"refs/heads/{self.branch}"
+                main = {
+                    alert["number"]
+                    for alert in self.everything(
+                        "alerts", tool=TOOL, ref=refs, state="open"
+                    )
+                }
+            ref = f"refs/pull/{pull['upstream']}/merge"
+            found = [
+                view(alert)
+                for alert in self.everything("alerts", tool=TOOL, ref=ref, state="open")
+                if alert["number"] not in main
+            ]
+            if found:
+                self.comment(
+                    f"pull:{number}:{head}",
+                    "pr",
+                    pull["url"],
+                    f"`{head[:12]}` の解析で、この PR に指摘が見つかりました。\n\n"
+                    f"{bullets(map(row, found))}\n\n"
+                    f"資料: {self.details(found, pull['number'], head)}\n\n"
+                    "resolve-codeql-alerts スキルの「Handling a finding」に従い、この PR の中で直してください。",
+                )
+            self.state["told"][number] = head
+            self.save()
+        still = {str(p["number"]) for p in self.pulls.values() if p["state"] == "open"}
+        self.state["told"] = {
+            number: head
+            for number, head in self.state["told"].items()
+            if number in still
+        }
+
+    # The pass
+
+    def report(self, status: Json, alerts: list[Json]) -> str:
+        run = status["run"]
+        open_alerts: dict[str, int] = {}
+        for alert in alerts:
+            level = alert["severity"]
+            open_alerts[level] = open_alerts.get(level, 0) + 1
+        lines = [f"CodeQL の解析（{self.name}）"]
+        if run:
+            lines.append(
+                f"{run['head_sha'][:12]} の解析: {run['html_url']}（{run['run_attempt']} 回目）"
+            )
+        for item in status["missing"]:
+            lines.append(
+                f"未完了: {item['category']} = {item['state']} {item.get('error', '')}".rstrip()
+            )
+        if status["action"] == "exhausted":
+            lines.append("今日の再試行は上限に達しました。次の日の解析で続けます。")
+        if open_alerts:
+            counts = "、".join(f"{k} {v} 件" for k, v in sorted(open_alerts.items()))
+            lines.append(f"未解消の指摘: {counts}")
+        elif not status["missing"]:
+            lines.append("未解消の指摘はありません。")
+        else:
+            lines.append("解析がそろっていないため、指摘がないとは言えません。")
+        by_ticket: dict[str, list[str]] = {}
+        for number, url in self.state["findings"].items():
+            by_ticket.setdefault(url, []).append(f"#{number}")
+        lines += [f"対応中: {' '.join(n)} {url}" for url, n in by_ticket.items()]
+        for rec in self.state["alerts"].values():
+            if rec["request"]:
+                asked = rec["request"]
+                lines.append(
+                    f"{ROLES[asked['role']]}を待っています: #{rec['alert']['number']} {asked['ticket']}"
+                )
+        return "\n".join([*lines, *self.notes])
+
+    def run(self) -> str:
+        try:
+            status = self.analyze()
+        except (Delay, Problem) as error:
+            self.notes.append(f"解析の状態を読み取れません: {error}")
+            unread = [{"category": c, "state": "unread"} for c in self.categories]
+            status = {"run": None, "missing": unread, "action": "refused"}
+        self.claims()
+        for number in list(self.state["alerts"]):
+            rec = self.state["alerts"][number]
+            try:
+                self.deliver(rec)
+                self.advance(rec)
+            except Delay as delay:
+                self.notes.append(f"#{number}: {delay}")
+            except Problem as problem:
+                self.stuck(rec, str(problem))
+            if number in self.state["alerts"]:
+                try:
+                    self.deliver(rec)
+                except (Delay, Problem) as error:
+                    self.notes.append(f"#{number}: {error}")
+            if not rec["claimed"] and not rec["intent"]:
+                # It is gathered again when it is needed.
+                rec["evidence"] = None
+            self.save()
+        if self.watches_pulls:
+            self.pull_findings()
+        alerts = self.findings()
+        text = self.report(status, alerts)
+        if status["action"] in ("none", "exhausted") and status["run"]:
+            # Reported once for each result of the analysis.
+            told = f"{status['run']['id']}:{status['run']['run_attempt']}"
+            if self.channel and self.state.get("reported") != told:
+                self.state["reported"] = told
+                self.save()
+                self.host.member(
+                    "chat", "post", "--channel-name", self.channel, content=text
+                )
+        self.save()
+        return text
+
+
+def _moment(at: str) -> datetime:
+    return datetime.fromisoformat(at)
+
+
+def maintain(call: Callable[..., Any], person: str) -> str:
+    """Run one pass over every repository the command is registered for."""
+    host = Host(call, person)
+    texts = []
+    for repository in host.op("repositories"):
+        try:
+            texts.append(Upkeep(host, repository).run())
+        except (Delay, Problem) as error:
+            texts.append(
+                f"{repository['repository']}: 続きは次の実行で行います。{error}"
+            )
+        except Moved:
+            texts.append(f"{repository['repository']}: 別の実行が先に進めました。")
+    return "\n\n".join(texts)
+
+
+def main(context: Any) -> str:
+    client = command_window()
+    assert client is not None
+    return maintain(client.call, context.person.person_id)
