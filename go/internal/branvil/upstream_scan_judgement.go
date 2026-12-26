@@ -364,7 +364,7 @@ func (s *scanRun) passed(ctx context.Context, src *scanSource, x *Attempt, tests
 // are new or were accepted before: the cited tests passed on head, and the code
 // it would land has the grounds. It returns the attempts that ran the tests.
 func (s *scanRun) supported(ctx context.Context, head string, b *scanBasis) ([]string, error) {
-	jobs, err := s.testedAt(ctx, head, b.Judgements)
+	jobs, err := s.tested(ctx, head, b.Judgements)
 	if err != nil {
 		return nil, err
 	}
@@ -378,7 +378,11 @@ func (s *scanRun) supported(ctx context.Context, head string, b *scanBasis) ([]s
 	}
 	changed, err := b.broken(ctx, s.scanSource(s.repo, tree))
 	if err == nil && len(changed) > 0 {
-		err = &scanProblem{"The base changed what was judged; merge it into the head: " + strings.Join(changed, ", ")}
+		how := "merge it into the head"
+		if s.setting.Daily {
+			how = "it has to be analyzed again"
+		}
+		err = &scanProblem{"The base changed what was judged; " + how + ": " + strings.Join(changed, ", ")}
 	}
 	return jobs, err
 }
@@ -436,16 +440,18 @@ func (s *scanRun) testedAt(ctx context.Context, head string, judgements []scanJu
 // ScanAlertView is an alert as the caller may see it: a reviewer who has not
 // judged it yet is told that the author has, not what the author said.
 type ScanAlertView struct {
-	Alert      codeScanningAlert `json:"alert"`
-	State      string            `json:"state"`
-	Head       string            `json:"head_sha"`
-	Awaits     string            `json:"awaits"`
-	Problem    *string           `json:"problem"`
-	Rounds     int               `json:"rounds"`
-	Evidence   *scanEvidence     `json:"evidence"`
-	Checks     []scanCheck       `json:"checks"`
-	Judgements []scanJudgement   `json:"judgements"`
-	Hidden     int               `json:"hidden_judgements"`
+	Alert   codeScanningAlert `json:"alert"`
+	State   string            `json:"state"`
+	Head    string            `json:"head_sha"`
+	Awaits  string            `json:"awaits"`
+	Problem *string           `json:"problem"`
+	// Again is why an earlier judgement of the default branch did not settle it.
+	Again      string          `json:"again,omitzero"`
+	Rounds     int             `json:"rounds"`
+	Evidence   *scanEvidence   `json:"evidence"`
+	Checks     []scanCheck     `json:"checks"`
+	Judgements []scanJudgement `json:"judgements"`
+	Hidden     int             `json:"hidden_judgements"`
 	// Accepted are the grounds of earlier dismissals.
 	Accepted []scanBasis `json:"accepted"`
 }
@@ -462,13 +468,19 @@ func (a *App) scanAlertView(c *caller, path string, number, alert uint64) (*Scan
 	if rec == nil || rec.Pull != p.Number {
 		return nil, agentDiagnostic(base.ServiceFailure, "code_scanning_untracked", "alert", fmt.Sprint(alert))
 	}
-	v := &ScanAlertView{Alert: rec.Alert, State: rec.State, Head: rec.Head, Awaits: rec.awaits(), Problem: rec.Problem, Rounds: rec.Rounds,
+	return rec.shown(c, p.Author), nil
+}
+
+// shown is the alert as c may see it. author gave, or will give, the first
+// judgement.
+func (rec *scanRecord) shown(c *caller, author string) *ScanAlertView {
+	v := &ScanAlertView{Alert: rec.Alert, State: rec.State, Head: rec.Head, Awaits: rec.awaits(), Problem: rec.Problem, Again: rec.Again, Rounds: rec.Rounds,
 		Evidence: rec.Evidence, Checks: scanCriteria(rec.Alert.Rule), Judgements: rec.Judgements, Accepted: rec.Bases}
 	mine := func(j scanJudgement) bool { return fold(j.By) == fold(c.name()) }
-	if !c.isOwner() && fold(p.Author) != fold(c.name()) && len(rec.Judgements) > 0 && !slices.ContainsFunc(rec.Judgements, mine) {
+	if !c.isOwner() && fold(author) != fold(c.name()) && len(rec.Judgements) > 0 && !slices.ContainsFunc(rec.Judgements, mine) {
 		v.Judgements, v.Hidden = []scanJudgement{}, len(rec.Judgements)
 	}
-	return v, nil
+	return v
 }
 
 // ScanJudged is what follows an accepted judgement.
@@ -499,39 +511,45 @@ func (a *App) judgeScanAlert(ctx context.Context, c *caller, path string, number
 	if p.State != "open" || rec.Head != head || tips[p.Head] != head {
 		return nil, agentDiagnostic(base.ServiceFailure, "head_moved")
 	}
+	return (&scanRun{App: a, repo: repo}).record(ctx, c, rec, pullTarget(p), p.Author, o)
+}
+
+// record accepts the judgement when it is the caller's turn: author gives the
+// first one. The owner answers on venue.
+func (s *scanRun) record(ctx context.Context, c *caller, rec *scanRecord, venue Target, author string, o ScanOpinion) (*ScanJudged, error) {
 	awaits := rec.awaits()
 	if awaits == scanAwaitsOwner {
 		// The owner is asked once; the answer lets the members go on.
-		answered, err := a.ownerAnswered(p, *rec.AskedAt)
+		answered, err := s.ownerAnswered(venue, *rec.AskedAt)
 		if err != nil {
 			return nil, err
 		}
 		if answered {
-			rec.AskedAt, rec.Rounds, rec.Judgements = nil, 0, []scanJudgement{}
+			rec.answered()
 			awaits = rec.awaits()
 		}
 	}
-	isAuthor := fold(p.Author) == fold(c.name())
+	isAuthor := fold(author) == fold(c.name())
 	reviewer := len(rec.Judgements) < 2 || fold(rec.Judgements[1].By) == fold(c.name())
 	if awaits != scanAwaitsAuthor && awaits != scanAwaitsReviewer || isAuthor != (awaits == scanAwaitsAuthor) || !reviewer {
 		return nil, agentDiagnostic(base.ServiceFailure, "code_scanning_turn", "awaits", awaits)
 	}
-	s := &scanRun{App: a, repo: repo}
 	followed, err := s.checkOpinion(ctx, rec, &o, len(rec.Judgements) == 2)
 	if err != nil {
 		return nil, err
 	}
 	rec.Judgements = append(rec.Judgements, scanJudgement{By: c.name(), At: now(), Opinion: o, Followed: append([]scanPlace{}, followed...)})
-	if err = a.saveScan(repo, rec); err != nil {
+	rec.Again = ""
+	if err = s.saveScan(s.repo, rec); err != nil {
 		return nil, err
 	}
-	a.upstream.signal()
-	return &ScanJudged{Alert: alert, Awaits: rec.awaits()}, nil
+	s.upstream.signal()
+	return &ScanJudged{Alert: rec.Alert.Number, Awaits: rec.awaits()}, nil
 }
 
-func (a *App) ownerAnswered(p *Pull, since string) (bool, error) {
+func (a *App) ownerAnswered(venue Target, since string) (bool, error) {
 	return read(a.Store, func(r *store.Reader) (bool, error) {
-		comments, err := commentsOf(r, pullTarget(p))
+		comments, err := commentsOf(r, venue)
 		if err != nil {
 			return false, err
 		}

@@ -51,6 +51,8 @@ RESOURCE_SUBJECTS: dict[str, ReadSubject] = {
     "ci_attempts": "repository",
     "ci_job_log": "repository",
     "dependency_alerts": "repository",
+    "code_scanning_alerts": "repository",
+    "code_scanning_status": "repository",
 }
 #: The resources the ticket service reads; the code host reads the others,
 #: the pull requests of a ticket among them.

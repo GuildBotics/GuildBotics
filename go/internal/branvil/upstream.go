@@ -25,6 +25,8 @@ type upstreamSync struct {
 	wake                                       chan struct{}
 	mu                                         sync.Mutex
 	following                                  map[string]followingView
+	// scans are the analyses asked for, by repository.
+	scans map[string]scanRequest
 }
 
 type followingView struct {

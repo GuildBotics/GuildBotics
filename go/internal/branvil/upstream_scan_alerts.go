@@ -193,10 +193,18 @@ func (a *App) saveScan(repo *Repo, rec *scanRecord) error {
 }
 
 func (s *scanRun) drop(rec *scanRecord) error {
-	return s.Store.Write(func(w *store.Writer) error {
+	err := s.Store.Write(func(w *store.Writer) error {
 		_, err := w.Del(store.Landing, scanKey(s.repo.ID, rec.Alert.Number))
 		return err
 	})
+	if err != nil {
+		return err
+	}
+	if len(rec.Bases) > 0 && !s.setting.Daily {
+		// Members work on this alert's own ticket.
+		return nil
+	}
+	return s.closeScanTicket(rec.Ticket)
 }
 
 func (a *App) startScanRun(ctx context.Context, repo *Repo, setting *CodeScanningConfig) (*scanRun, error) {
@@ -277,8 +285,12 @@ func (a *App) advanceScans(ctx context.Context, id string) error {
 	return err
 }
 
-// discover starts a record of every alert that blocks a published head.
+// discover starts a record of every alert that blocks a published head. An
+// alert of the default branch gets one when a member judges it.
 func (s *scanRun) discover(ctx context.Context) error {
+	if s.setting.Daily {
+		return nil
+	}
 	for number := range s.pulls {
 		p, x, err := s.published(number)
 		if err != nil {
@@ -351,10 +363,15 @@ func (s *scanRun) advance(ctx context.Context, rec *scanRecord) error {
 		}
 		return s.change(ctx, rec, rec.Intent, func(err error) error { return err })
 	}
-	switch rec.State {
-	case scanExternal:
+	switch {
+	case rec.State == scanExternal:
+		if s.setting.Daily && rec.Ticket != 0 {
+			return s.release(rec)
+		}
 		return nil
-	case scanDismissed:
+	case s.setting.Daily:
+		return s.advanceDefault(ctx, rec)
+	case rec.State == scanDismissed:
 		return s.follow(ctx, rec)
 	}
 	p, x, err := s.published(rec.Pull)
@@ -533,7 +550,7 @@ func (s *scanRun) restore(ctx context.Context, rec *scanRecord) (bool, error) {
 		b.Jobs = jobs
 		return true, s.dismiss(ctx, rec, b)
 	}
-	if rec.Pull == 0 && rec.Head != s.main {
+	if rec.Pull == 0 && rec.Head != s.main && !s.setting.Daily {
 		// The next pass compares the newer tip.
 		return true, nil
 	}
@@ -601,8 +618,11 @@ func (s *scanRun) settle(ctx context.Context, rec *scanRecord, p *Pull) error {
 		return s.dispute(rec, p, fmt.Sprintf("%s (%s): %s", last.By, last.Opinion.Verdict, last.Opinion.Reason))
 	}
 	if n < 3 {
-		if _, err := s.testedAt(ctx, rec.Head, rec.Judgements); err != nil {
+		if _, err := s.tested(ctx, rec.Head, rec.Judgements); err != nil {
 			return s.doubt(rec, p, err)
+		}
+		if p == nil {
+			return s.callReviewer(rec)
 		}
 		return s.requestReviewer(rec, p)
 	}
@@ -634,8 +654,9 @@ func (s *scanRun) language() (string, error) {
 	return base.Language(lang.Language), err
 }
 
-// tell comments on the pull request and records it at once. A comment with
-// meta calls only whom it mentions; any other calls the author.
+// tell comments on the pull request, or without one on the ticket of the
+// default branch's alerts, and records it at once. A comment with meta calls
+// only whom it mentions; any other calls the author.
 func (s *scanRun) tell(rec *scanRecord, p *Pull, key string, asks bool, pairs ...string) error {
 	language, err := s.language()
 	if err != nil {
@@ -648,16 +669,37 @@ func (s *scanRun) tell(rec *scanRecord, p *Pull, key string, asks bool, pairs ..
 		meta = nil
 	}
 	err = s.Store.Write(func(w *store.Writer) error {
+		target := Target{}
+		if p == nil {
+			t, err := s.openScanTicket(&w.Reader, rec)
+			if err != nil {
+				return err
+			}
+			if t != nil {
+				rec.Ticket = t.Number
+			} else if err = s.newScanTicket(w, rec, rec.Requested, "integrations.branvil.api.code_scanning_judge_ticket_title", "integrations.branvil.api.code_scanning_judge_ticket_body"); err != nil {
+				return err
+			}
+			target = rec.venue(s.repo)
+		} else {
+			target = pullTarget(p)
+		}
 		if err := putScan(w, s.repo, rec); err != nil {
 			return err
 		}
-		c, err := insertComment(w, pullTarget(p), "branvil", body, meta)
+		c, err := insertComment(w, target, "branvil", body, meta)
 		if err != nil {
 			return err
 		}
+		if p == nil {
+			return nil
+		}
 		return touchPull(w, s.repo, p.Number, "", false, c.CreatedAt)
 	})
-	if err == nil {
+	if err == nil && p == nil {
+		rec.Revision++
+		s.publishRepairChanges(s.repo, rec.Ticket)
+	} else if err == nil {
 		rec.Revision++
 		s.Events.Publish("pull", s.repo.Path, strconv.FormatUint(p.Number, 10))
 	}
@@ -671,6 +713,11 @@ func (s *scanRun) dispute(rec *scanRecord, p *Pull, why string) error {
 		return s.askOwner(rec, p, why)
 	}
 	rec.Judgements, rec.Requested = []scanJudgement{}, ""
+	if p == nil {
+		// The next daily run reads it.
+		rec.Again = why
+		return s.saveScan(s.repo, rec)
+	}
 	return s.tell(rec, p, "integrations.branvil.api.code_scanning_disputed", false, "why", repairText(why))
 }
 
@@ -701,31 +748,10 @@ func (s *scanRun) requestReviewer(rec *scanRecord, p *Pull) error {
 			return s.askOwner(rec, p, "No reviewer judged the alert.")
 		}
 	}
-	var active []string
-	if s.Config.ActiveAgents != nil {
-		roster, err := s.Config.ActiveAgents()
-		if err != nil {
-			return errUnavailable("Cannot read the active members.")
-		}
-		var names [][2]string
-		for id, name := range roster {
-			names, active = append(names, [2]string{id, name}), append(active, id)
-		}
-		if err = s.EnsureAgents(names); err != nil {
-			return err
-		}
-	}
-	members, err := read(s.Store, func(r *store.Reader) ([]Member, error) { return store.PrefixAll[Member](r, store.Members, nil) })
+	able, err := s.reviewers(p.Author)
 	if err != nil {
 		return err
 	}
-	var able []string
-	for _, m := range members {
-		if m.Kind == MemberAgent && fold(m.Name) != fold(p.Author) && (s.Config.ActiveAgents == nil || slices.ContainsFunc(active, sameName(m.Name))) {
-			able = append(able, m.Name)
-		}
-	}
-	slices.Sort(able)
 	reviewed := func(name string) bool { return slices.ContainsFunc(p.ReviewedBy, sameName(name)) }
 	var name string
 	for _, prefer := range []func(string) bool{asked, reviewed, func(string) bool { return true }} {
@@ -761,6 +787,36 @@ func (s *scanRun) requestReviewer(rec *scanRecord, p *Pull) error {
 	return err
 }
 
+// reviewers are the active members other than author, by name.
+func (s *scanRun) reviewers(author string) ([]string, error) {
+	var active []string
+	if s.Config.ActiveAgents != nil {
+		roster, err := s.Config.ActiveAgents()
+		if err != nil {
+			return nil, errUnavailable("Cannot read the active members.")
+		}
+		var names [][2]string
+		for id, name := range roster {
+			names, active = append(names, [2]string{id, name}), append(active, id)
+		}
+		if err = s.EnsureAgents(names); err != nil {
+			return nil, err
+		}
+	}
+	members, err := read(s.Store, func(r *store.Reader) ([]Member, error) { return store.PrefixAll[Member](r, store.Members, nil) })
+	if err != nil {
+		return nil, err
+	}
+	var able []string
+	for _, m := range members {
+		if m.Kind == MemberAgent && fold(m.Name) != fold(author) && (s.Config.ActiveAgents == nil || slices.ContainsFunc(active, sameName(m.Name))) {
+			able = append(able, m.Name)
+		}
+	}
+	slices.Sort(able)
+	return able, nil
+}
+
 // ours is whether the alert is still as GuildBotics dismissed it.
 func (r *scanRecord) ours(alert *githubScanAlert) bool {
 	return alert.State == scanDismissed && alert.DismissedAt == r.DismissedAt && alert.DismissedBy.Login == r.DismissedBy
@@ -772,7 +828,8 @@ func (s *scanRun) dismiss(ctx context.Context, rec *scanRecord, b *scanBasis) er
 		err = unready(err)
 		var problem *scanProblem
 		p := s.pulls[rec.Pull]
-		if errors.As(err, &problem) && p != nil && rec.AskedAt == nil {
+		asks := (p != nil || s.setting.Daily) && rec.AskedAt == nil
+		if errors.As(err, &problem) && asks {
 			return s.askOwner(rec, p, problem.why)
 		}
 		var delay *scanDelay
@@ -781,7 +838,7 @@ func (s *scanRun) dismiss(ctx context.Context, rec *scanRecord, b *scanBasis) er
 			if n := len(rec.Judgements); n > 0 {
 				since = rec.Judgements[n-1].At
 			}
-			if p != nil && rec.AskedAt == nil && elapsed(since, scanWait) {
+			if asks && elapsed(since, scanWait) {
 				return s.askOwner(rec, p, delay.why)
 			}
 			return nil
@@ -814,7 +871,7 @@ func (s *scanRun) dismiss(ctx context.Context, rec *scanRecord, b *scanBasis) er
 	if alert.UpdatedAt != rec.Evidence.Updated {
 		// Someone may have dismissed it and opened it again meanwhile. Only
 		// the owner can tell the members to go on.
-		if p := s.pulls[rec.Pull]; p != nil && fresh.Reported {
+		if p := s.pulls[rec.Pull]; (p != nil || s.setting.Daily) && fresh.Reported {
 			rec.Evidence = fresh
 			return s.askOwner(rec, p, "The alert was changed on GitHub while it was judged.")
 		}
@@ -898,6 +955,10 @@ func (s *scanRun) treeOf(ctx context.Context, rec *scanRecord, ref string) (stri
 		theirs, err := s.upstream.github.branchTip(ctx, s.reader, s.repo.Upstream.Repository, branch)
 		if err == nil && theirs != "" && theirs != s.tips[branch] {
 			err = unknown
+			if s.setting.Daily && branch == s.repo.DefaultBranch {
+				// It moved since this pass began.
+				err = errScanMoved
+			}
 		}
 		return theirs, err
 	}
@@ -1030,12 +1091,18 @@ func (s *scanRun) conclude(ctx context.Context, rec *scanRecord, accepted bool) 
 			rec.Changed = changed
 			return s.change(ctx, rec, &scanIntent{State: scanOpen, Updated: alert.UpdatedAt}, func(err error) error { return err })
 		}
-		if rec.Pull == 0 {
-			resolved = rec.Ticket
+		ticket := rec.Ticket
+		if rec.Pull == 0 && !s.setting.Daily {
+			resolved = ticket
 		}
 		rec.attach(rec.Pull, "")
 		rec.Distrusted = false
 		rec.Rounds, rec.Changed, rec.CheckedTip, rec.CheckedAt, rec.Ticket = 0, []string{}, "", now(), 0
+		if s.setting.Daily {
+			rec.Intent = nil
+			rec.Ticket = ticket
+			return s.release(rec)
+		}
 	case intent.State == scanDismissed && alert.State == scanOpen && alert.UpdatedAt == intent.Updated:
 		// GitHub never applied it; it is decided again from the start.
 	default:
@@ -1106,7 +1173,14 @@ func (s *scanRun) follow(ctx context.Context, rec *scanRecord) error {
 		if !elapsed(rec.CheckedAt, scanRecheck) {
 			return nil
 		}
-		rec.attach(rec.Pull, s.main)
+		head := s.main
+		if s.setting.Daily {
+			var err error
+			if head, _, err = s.analyzed(ctx, ""); err != nil || head == "" {
+				return err
+			}
+		}
+		rec.attach(rec.Pull, head)
 		if err := s.saveScan(s.repo, rec); err != nil {
 			return err
 		}
@@ -1166,6 +1240,25 @@ func (s *scanRun) ticket(rec *scanRecord) error {
 	if rec.Ticket != 0 {
 		return nil
 	}
+	if s.setting.Daily {
+		return s.askOwner(rec, nil, deref(rec.Problem))
+	}
+	err := s.Store.Write(func(w *store.Writer) error {
+		if err := s.newScanTicket(w, rec, "", "integrations.branvil.api.code_scanning_ticket_title", "integrations.branvil.api.code_scanning_ticket_body"); err != nil {
+			return err
+		}
+		return putScan(w, s.repo, rec)
+	})
+	if err == nil {
+		rec.Revision++
+		s.publishRepairChanges(s.repo, rec.Ticket)
+	}
+	return err
+}
+
+// newScanTicket opens a ticket about rec with the texts of title and body, for assignee
+// or else the member who answers for the repository.
+func (s *scanRun) newScanTicket(w *store.Writer, rec *scanRecord, assignee, title, body string) error {
 	language, err := s.language()
 	if err != nil {
 		return err
@@ -1183,38 +1276,28 @@ func (s *scanRun) ticket(rec *scanRecord) error {
 	}
 	text := func(key string) string {
 		return base.T(language, key, "alert", rec.Alert.row(), "number", fmt.Sprint(rec.Alert.Number),
-			"head", rec.Head, "changed", scanList(rec.Changed), "problem", deref(rec.Problem))
+			"head", rec.Head, "changed", scanList(rec.Changed), "problem", deref(rec.Problem), "repo", s.repo.Path)
 	}
-	number, err := write(s.Store, func(w *store.Writer) (uint64, error) {
+	if assignee == "" {
 		responder, err := s.responderFor(&w.Reader, s.repo, active)
 		if err != nil {
-			return 0, err
+			return err
 		}
-		if responder.Member == "" {
-			return 0, errUnavailable("No active agent is available for the alert.")
+		if assignee = responder.Member; assignee == "" {
+			return errUnavailable("No active agent is available for the alert.")
 		}
-		n, err := w.Next("ticket:" + s.repo.ID)
-		if err != nil {
-			return 0, err
-		}
-		rank, err := rankIn(&w.Reader, s.repo.Workspace, ItemID{s.repo.ID, n}, "ready", nil, nil)
-		if err != nil {
-			return 0, err
-		}
-		at := now()
-		rec.Ticket = n
-		if err = putScan(w, s.repo, rec); err != nil {
-			return 0, err
-		}
-		return n, writeTicket(w, nil, &Ticket{Repo: s.repo.ID, Workspace: s.repo.Workspace, Number: n, Title: text("integrations.branvil.api.code_scanning_ticket_title"), Body: text("integrations.branvil.api.code_scanning_ticket_body"),
-			Mentions: []string{}, Author: "branvil", State: "open", Assignee: &Assignee{responder.Member, at}, Lane: "ready", Rank: rank,
-			Labels: []string{}, BlockedBy: []ItemID{}, CreatedAt: at, UpdatedAt: at, Revision: 1})
-	})
-	if err == nil {
-		rec.Revision++
-		s.publishRepairChanges(s.repo, number)
 	}
-	return err
+	if rec.Ticket, err = w.Next("ticket:" + s.repo.ID); err != nil {
+		return err
+	}
+	rank, err := rankIn(&w.Reader, s.repo.Workspace, ItemID{s.repo.ID, rec.Ticket}, "ready", nil, nil)
+	if err != nil {
+		return err
+	}
+	at := now()
+	return writeTicket(w, nil, &Ticket{Repo: s.repo.ID, Workspace: s.repo.Workspace, Number: rec.Ticket, Title: text(title), Body: text(body),
+		Mentions: []string{}, Author: "branvil", State: "open", Assignee: &Assignee{assignee, at}, Lane: "ready", Rank: rank,
+		Labels: []string{}, BlockedBy: []ItemID{}, CreatedAt: at, UpdatedAt: at, Revision: 1})
 }
 
 // recheckScans compares the grounds of the dismissed alerts with the code the
@@ -1225,7 +1308,7 @@ func (a *App) recheckScans(ctx context.Context, repo *Repo, p *Pull, x *publishe
 	if scan := x.CodeScanning; scan != nil {
 		scan.withdraw()
 	}
-	if setting == nil || x.State != "open" || x.Pushed == nil || !x.matches(repo.Upstream) {
+	if setting == nil || setting.Daily || x.State != "open" || x.Pushed == nil || !x.matches(repo.Upstream) {
 		return nil
 	}
 	records, err := a.scansOf(repo)
@@ -1346,7 +1429,7 @@ func (s *codeScanning) lists(alert uint64) bool {
 // scanStates completes the alerts of a verdict with who they wait for. It is
 // not ready while an alert's evidence is still being gathered.
 func (a *App) scanStates(repo *Repo, pull uint64, scan *codeScanning) (ready bool, err error) {
-	if a.scanSetting(repo) == nil {
+	if setting := a.scanSetting(repo); setting == nil || setting.Daily {
 		return true, nil
 	}
 	ready = true

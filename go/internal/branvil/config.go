@@ -83,6 +83,11 @@ type CodeScanningConfig struct {
 	Workflow string `toml:"workflow"`
 	// Categories are the analyses that have to report on every head.
 	Categories []string `toml:"categories"`
+	// Daily is that the workflow analyzes only the default branch, once a day
+	// and on request. Alerts are then judged there, and pull requests neither
+	// wait for an analysis nor for its findings. The job of a category is named
+	// "... (<name>)" for the category "/language:<name>".
+	Daily bool `toml:"daily"`
 }
 
 // GitHubConfig is where GitHub is (changed only to point tests at a stand-in).
