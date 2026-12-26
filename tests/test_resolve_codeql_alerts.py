@@ -78,6 +78,7 @@ class World:
         self.tickets: dict[str, Json] = {}
         self.comments: dict[str, list[Json]] = {}
         self.files: dict[str, Json] = {}
+        self.parts: dict[str, bytes] = {}
         self.channel: list[Json] = []
         self.writes: list[tuple[str, Json]] = []
         self.failing_tests: set[str] = set()
@@ -471,7 +472,11 @@ class World:
                 self.tickets[options["--url"]]["assignee"] = {"name": person}
         elif verb == "ticket attachment upload":
             path = Path(options["--file"])
-            self.files[path.name] = json.loads(path.read_text("utf-8"))
+            assert path.stat().st_size <= 10 << 20
+            if path.suffix == ".part":
+                self.parts[path.name] = path.read_bytes()
+            else:
+                self.files[path.name] = json.loads(path.read_text("utf-8"))
             answer = {"markdown": f"[{path.name}](/files/{path.name})"}
         elif verb in ("ticket comment", "pr comment"):
             self.say(options["--url"], "robot", content)
@@ -1416,3 +1421,95 @@ def test_dismissal_checks_limits_again_after_review(world: World, target: bool) 
             del run["properties"]
     world.run()
     assert world.alerts[7]["state"] == ("open" if target else "dismissed")
+
+
+@pytest.mark.parametrize(
+    "kind", ["entries", "size", "references", "combined", "empty", "mixed"]
+)
+def test_investigation_keeps_paths_and_all_limits(world: World, kind: str) -> None:
+    calls = "".join(
+        f'func Caller{i}() {{ read("x") }}\n'
+        for i in range(199 if kind == "combined" else 201)
+    )
+    if kind in ("entries", "references", "combined"):
+        world.commit({"store/store.go": STORE + calls})
+    world.alert(7)
+    world.analyze(7)
+    run = next(r["runs"][0] for r in world.reports.values() if r["runs"][0]["results"])
+    flows = run["results"][0]["codeFlows"]
+    if kind == "entries":
+        flows[:] = [
+            {"threadFlows": [{"locations": [_step(i), _step(8)]}]}
+            for i in range(13, 214)
+        ]
+    elif kind == "size":
+        flows[0]["threadFlows"][0]["locations"][0]["location"]["message"] = {
+            "text": "a" * 500001
+        }
+    elif kind == "mixed":
+        run["results"].insert(0, run["results"][0] | {"codeFlows": []})
+    elif kind == "empty":
+        flows.clear()
+    run["properties"] = {"maxPaths": len(flows)} if flows else {}
+    world.run()
+    [ticket] = world.opened("yuki")
+    evidence = world.material(ticket)["7"]["evidence"]
+    reason = evidence["unready"]
+    if not flows:
+        assert "maxPaths" in reason and "経路のない" in reason
+        return
+    assert len(evidence["flows"]) == len(flows)
+    assert evidence["entries"] and evidence["steps"]
+    assert "再解析" in reason
+    assert {"size": "長すぎ", "mixed": "経路のない"}.get(kind, "200") in reason
+    run["properties"]["maxPaths"] = 1000
+    world.judge(ticket["url"], "yuki", {"alert": 7, "verdict": "false_positive"})
+    world.run()
+    assert not world.opened("aiko")
+    assert world.alerts[7]["state"] == "open"
+
+
+@pytest.mark.parametrize("reopen", [True, False])
+def test_lost_partial_notice_survives_ticket_reopening(
+    world: World, reopen: bool
+) -> None:
+    world.alert(7)
+    world.analyze(7)
+    run = next(r["runs"][0] for r in world.reports.values() if r["runs"][0]["results"])
+    results = run.pop("results")
+    world.run()
+    [ticket] = world.opened("yuki")
+    run["results"] = results
+    run.pop("properties")
+    world.lost.add("ticket comment")
+    world.run()
+    if reopen:
+        ticket["state"] = "closed"
+        world.run()
+        ticket["state"] = "open"
+    else:
+        run["properties"] = {"maxPaths": 1000}
+    world.run()
+    world.run()
+    world.run()
+    if reopen:
+        assert len(world.comments[ticket["url"]]) == 1
+        return
+    partial, complete = world.comments[ticket["url"]]
+    assert "unready" in world.material(partial)["7"]["evidence"]
+    assert "unready" not in world.material(complete)["7"]["evidence"]
+
+
+def test_large_investigation_can_be_reassembled(world: World) -> None:
+    world.alert(7)
+    world.analyze(7)
+    run = next(r["runs"][0] for r in world.reports.values() if r["runs"][0]["results"])
+    run.pop("properties")
+    locations = run["results"][0]["codeFlows"][0]["threadFlows"][0]["locations"]
+    locations[0]["location"]["message"] = {"text": "経路" * 1800000}
+    world.run()
+    [ticket] = world.opened("yuki")
+    names = re.findall(r"\[(codeql-[\w-]+\.part)\]", ticket["body"])
+    evidence = json.loads(b"".join(world.parts[n] for n in names))["7"]["evidence"]
+    assert "maxPaths" in evidence["unready"]
+    assert evidence["flows"] and evidence["steps"][0]["message"] == "経路" * 1800000

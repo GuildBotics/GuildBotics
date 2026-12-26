@@ -41,6 +41,7 @@ TOOL = "CodeQL"
 ATTEMPTS = 4  # tries of one run of the workflow
 PAGE = 100  # what GitHub returns at most at once
 PAGES = 3  # how far back runs and analyses are read
+MAX_ATTACHMENT = 10 << 20  # bytes per ticket attachment
 MAX_ENTRIES = 200  # a cut list would hide one, so more are left to people
 MAX_TEXT, MAX_PLACES, MAX_EVIDENCE = 2000, 30, 500_000
 # The state is saved as a whole, so that alerts wait their turn beyond this.
@@ -388,7 +389,9 @@ class Code:
             assert entry is not None
             found.setdefault(entry["id"], entry)
             if len(found) > MAX_ENTRIES:
-                raise Problem(f"操作へ至る入口が {MAX_ENTRIES} 件を超えています。")
+                raise Problem(
+                    f"呼び出し元が {MAX_ENTRIES} 件を超えています。コードで呼び出し元を確認してください。"
+                )
         return list(found.values())
 
     def package(self, directory: PurePosixPath) -> str:
@@ -793,12 +796,24 @@ class Upkeep:
             self.save()
 
     def attach_file(self, name: str, value: Any) -> str:
-        path = Path.cwd() / f"{name}.json"
-        path.write_text(json.dumps(value, ensure_ascii=False, indent=1), "utf-8")
-        return self.host.member(
-            *("ticket", "attachment", "upload", "--repo", self.path),
-            *("--file", str(path)),
-        )["markdown"]
+        def upload(filename: str, data: bytes) -> str:
+            path = Path.cwd() / filename
+            path.write_bytes(data)
+            return self.host.member(
+                *("ticket", "attachment", "upload", "--repo", self.path),
+                *("--file", str(path)),
+            )["markdown"]
+
+        data = json.dumps(value, ensure_ascii=False, indent=1).encode()
+        if len(data) <= MAX_ATTACHMENT:
+            return upload(f"{name}.json", data)
+        parts = [
+            upload(f"{name}-{i:04d}.part", data[start : start + MAX_ATTACHMENT])
+            for i, start in enumerate(range(0, len(data), MAX_ATTACHMENT), 1)
+        ]
+        return "番号順にバイト列を連結して JSON として読んでください。\n" + bullets(
+            parts
+        )
 
     def tell(self, rec: Json, text: str) -> None:
         """Tell who works on the alert. The record keeps it until it is said."""
@@ -1066,7 +1081,7 @@ class Upkeep:
         return tree
 
     def gather(
-        self, number: int, pull: int, head: str, *, investigation: bool = False
+        self, number: int, pull: int, head: str, *, investigation: Json | None = None
     ) -> Json:
         """What the complete analyses of one commit and the code of that commit
         say about an alert. Nothing is judged from results that are missing or
@@ -1085,24 +1100,27 @@ class Upkeep:
             if not analyses:
                 raise Delay(f"{head} の全体を解析した実行がありません。")
         alert = self.alert(number)
-        evidence: Json = {
-            "head_sha": head,
-            "updated": alert["updated_at"],
-            "reported": False,
-            "rule": definition(alert),
-            "sink": {"path": ""},
-            "line": 0,
-            "code": "",
-            "entries": [],
-            "steps": [],
-            "flows": [],
-            "analyses": [
-                {key: a[key] for key in ("id", "category", "commit_sha")}
-                for a in analyses
-            ],
-            "configuration": [f".github {workflows[:12]}"],
-            "tree": "",
-        }
+        evidence = {} if investigation is None else investigation
+        evidence.update(
+            {
+                "head_sha": head,
+                "updated": alert["updated_at"],
+                "reported": False,
+                "rule": definition(alert),
+                "sink": {"path": ""},
+                "line": 0,
+                "code": "",
+                "entries": [],
+                "steps": [],
+                "flows": [],
+                "analyses": [
+                    {key: a[key] for key in ("id", "category", "commit_sha")}
+                    for a in analyses
+                ],
+                "configuration": [f".github {workflows[:12]}"],
+                "tree": "",
+            }
+        )
         results = []
         for analysis in analyses:
             name = analysis["category"]
@@ -1135,7 +1153,7 @@ class Upkeep:
                         why = f"経路が上限の {limit} 件に達しました。上限を増やして再解析してください。"
                     if why:
                         message = f"{name} の解析 {analysis['id']}: {why}"
-                        if not investigation:
+                        if investigation is None:
                             raise Problem(message)
                         evidence["unready"] = evidence.get("unready", "") + message
                     results.append(result)
@@ -1149,10 +1167,10 @@ class Upkeep:
         if results:
             evidence["reported"] = True
             evidence["tree"] = self.analyzed_code(analyses, head)
-            self.enter(evidence, results)
+            self.enter(evidence, results, investigation is not None)
         return evidence
 
-    def enter(self, evidence: Json, results: list[Json]) -> None:
+    def enter(self, evidence: Json, results: list[Json], investigation: bool) -> None:
         """List the ways into the operation: where the data flows start, and the
         references to its function, which data flows may omit."""
         code = self.code(evidence["tree"])
@@ -1185,7 +1203,15 @@ class Upkeep:
             ]
             # Without data flows the ways in are unknown, not absent.
             if not result.get("locations") or not threads or not all(threads):
-                raise Problem("解析は、場所または経路のない指摘を報告しています。")
+                reason = "解析は、場所または経路のない指摘を報告しています。該当の SARIF を再確認してください。"
+                if not investigation:
+                    raise Problem(reason)
+                evidence["unready"] = evidence.get("unready", "") + reason
+                if not result.get("locations"):
+                    continue
+                threads = [thread for thread in threads if thread]
+                if not threads:
+                    continue
             sink = enter_at("", step_of(result["locations"][0]))
             if evidence["line"] and sink["place"] != evidence["sink"]:
                 raise Problem("解析は、この指摘を別々の関数で報告しています。")
@@ -1213,19 +1239,24 @@ class Upkeep:
                 flows.setdefault(
                     flow_id, {"id": flow_id, "entry": entry["id"], "steps": path}
                 )
-        if len(entries) > MAX_ENTRIES:
-            raise Problem(f"操作へ至る入口が {MAX_ENTRIES} 件を超えています。")
-        evidence["entries"] = [
-            *entries.values(),
-            *code.references(place_of(evidence["sink"])),
-        ]
+        evidence["entries"] = list(entries.values())
         evidence["steps"] = [
             {"path": path, "line": line, "message": message}
             for path, line, message in steps
         ]
         evidence["flows"] = list(flows.values())
+        if not flows:
+            return
+        if len(entries) <= MAX_ENTRIES:
+            evidence["entries"].extend(code.references(place_of(evidence["sink"])))
+        if len(evidence["entries"]) > MAX_ENTRIES:
+            raise Problem(
+                f"操作へ至る入口が {MAX_ENTRIES} 件を超えています。呼び出し元を手動で確認してください。"
+            )
         if len(json.dumps(evidence)) > MAX_EVIDENCE:
-            raise Problem("経路が長すぎて、全体をメンバーへ示せません。")
+            raise Problem(
+                "経路が長すぎて自動判定できません。添付の経路を手動で確認してください。"
+            )
 
     # Judgements
 
@@ -2191,14 +2222,16 @@ class Upkeep:
 
     def material(self, alert: Json, pull: int, head: str) -> Json:
         """An open finding needs a matching result even when no paths are available."""
+        found: Json = {}
         try:
-            found = self.gather(alert["number"], pull, head, investigation=True)
+            self.gather(alert["number"], pull, head, investigation=found)
             if not found["reported"]:
                 raise Problem("この指摘に対応する結果がありません。")
         except (Delay, Problem) as error:
-            found = {
-                "unready": f"{error} {head} の全構成の解析と SARIF を再確認してください。"
-            }
+            reason = str(error)
+            if not found.get("flows"):
+                reason += f" {head} の全構成の解析と SARIF を再確認してください。"
+            found["unready"] = found.get("unready", "") + reason
         return {"alert": alert, "evidence": found}
 
     def details(self, alerts: list[Json], pull: int, head: str) -> str:
@@ -2318,7 +2351,7 @@ class Upkeep:
             alert["why"] = why
             groups.setdefault((alert["rule_id"], person), []).append(alert)
         for url in list(self.state.get("supplements", {})):
-            if url not in updates:
+            if url not in known.values():
                 del self.state["supplements"][url]
                 self.state["pending"].pop(f"materials:{url}", None)
         for url, batch in updates.items():
