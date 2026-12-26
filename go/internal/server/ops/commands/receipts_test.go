@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -52,10 +53,10 @@ func TestReceiptIDsExpireAndBelongToOneServerProcess(t *testing.T) {
 // again.
 func TestCompletedReceiptsMakeRoomWithoutReplayingRetiredIDs(t *testing.T) {
 	t.Parallel()
-	var r Receipts
-	first := ReceiptTime()
+	r := Receipts{Now: time.Now}
+	first := r.Time()
 	running := receiptAt(first)
-	if refusal := r.admit(running, "server", ReceiptTime()); refusal != nil {
+	if refusal := r.admit(running, "server", r.Time()); refusal != nil {
 		t.Fatal(refusal)
 	}
 	type retired struct {
@@ -64,9 +65,9 @@ func TestCompletedReceiptsMakeRoomWithoutReplayingRetiredIDs(t *testing.T) {
 	}
 	var ended []retired
 	for range ReceiptCapacity * 2 {
-		issued := ReceiptTime()
+		issued := r.Time()
 		next := receiptAt(issued)
-		if refusal := r.admit(next, "server", ReceiptTime()); refusal != nil {
+		if refusal := r.admit(next, "server", r.Time()); refusal != nil {
 			t.Fatal(refusal)
 		}
 		r.entries[next].result = &Answer{Status: 200}
@@ -80,11 +81,11 @@ func TestCompletedReceiptsMakeRoomWithoutReplayingRetiredIDs(t *testing.T) {
 		t.Fatal("the oldest ended run was kept")
 	}
 	for _, id := range []string{old.id, receiptAt(old.issued), receiptAt(first)} {
-		if refusal := r.admit(id, "server", ReceiptTime()); refusal == nil || refusal.Code != "command_result_missing" {
+		if refusal := r.admit(id, "server", r.Time()); refusal == nil || refusal.Code != "command_result_missing" {
 			t.Errorf("%s: %+v", id, refusal)
 		}
 	}
-	if ReceiptTime() <= r.retired {
+	if r.Time() <= r.retired {
 		t.Error("the floor is ahead of the clock")
 	}
 	// A delayed ID newer than the floor but older than the next eviction
@@ -95,12 +96,12 @@ func TestCompletedReceiptsMakeRoomWithoutReplayingRetiredIDs(t *testing.T) {
 			next = entry.issued
 		}
 	}
-	if refusal := r.admit(receiptAt(next), "server", ReceiptTime()); refusal == nil || refusal.Code != "command_result_missing" ||
+	if refusal := r.admit(receiptAt(next), "server", r.Time()); refusal == nil || refusal.Code != "command_result_missing" ||
 		r.retired != floor || len(r.entries) != ReceiptCapacity {
 		t.Errorf("%+v, floor %d, %d entries", refusal, r.retired, len(r.entries))
 	}
 	delete(r.entries, ended[len(ended)-1].id)
-	if refusal := r.admit(old.id, "server", ReceiptTime()); refusal == nil || refusal.Code != "command_result_missing" {
+	if refusal := r.admit(old.id, "server", r.Time()); refusal == nil || refusal.Code != "command_result_missing" {
 		t.Errorf("with room: %+v", refusal)
 	}
 }
@@ -123,12 +124,13 @@ func TestTheEvictionFloorNeverMovesBackwards(t *testing.T) {
 // No two callers are given the same time, and each caller's times rise.
 func TestReceiptTimesStayUniqueAcrossConcurrentCallers(t *testing.T) {
 	t.Parallel()
+	r := Receipts{Now: time.Now}
 	var wg sync.WaitGroup
 	times := make([][]uint64, 4)
 	for i := range times {
 		wg.Go(func() {
 			for range 256 {
-				times[i] = append(times[i], ReceiptTime())
+				times[i] = append(times[i], r.Time())
 			}
 		})
 	}
