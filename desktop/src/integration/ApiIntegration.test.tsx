@@ -437,6 +437,7 @@ describe("Setup integration (real client + mock server)", () => {
             usage_supported: false,
             usage_check: null,
             login_command: "/Users/me/.guildbotics/bin/guildbotics environment login codex",
+            terms: null,
             problem: "",
           },
         ],

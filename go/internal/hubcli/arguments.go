@@ -144,6 +144,7 @@ type environmentArguments struct {
 	Remove    *struct{}                  `cmd:""`
 	Login     *environmentTool           `cmd:""`
 	Usage     *environmentTool           `cmd:""`
+	Terms     *environmentTool           `cmd:""`
 	Image     *environmentImageArguments `cmd:""`
 }
 

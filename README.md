@@ -14,10 +14,20 @@ GuildBotics includes a code host with repositories, pull requests, CI and ticket
 ## What You Need
 
 - The Hub, where GuildBotics and the members run: Linux with KVM access and systemd user services, or an Apple Silicon Mac with macOS 14 or later. Both need Git, Node.js 24 with npm, and what `scripts/hub-server.sh` builds with: Go at the version in `go.mod` or later and a C compiler (gcc on Linux, the Xcode Command Line Tools on a Mac).
-- An API key for OpenAI, Anthropic or Google Gemini, and an account for Codex, Claude Code or Grok Build.
+- An API key for OpenAI, Anthropic or Google Gemini, and an account for Codex, Claude Code or Grok Build. Read [AI CLI tools and your contracts](#ai-cli-tools-and-your-contracts) before you choose one.
 - Other machines (Windows, Linux or macOS) need only an OpenSSH client. On Windows, enable the built-in OpenSSH Client from Optional Features. A Mac has the same hardware and macOS requirements as the Hub. The Hub builds the client they install, only for the operating systems the owner picks. Building in the isolated environment of a dedicated image takes a few minutes to download the first time and uses about 5 GB of disk. A Hub on a Mac builds the macOS client without it. Enable the OpenSSH server on Linux or Remote Login on macOS on the Hub.
 
 To send chat instructions to a member while work is in progress, we recommend at least **two slots in total** across machines that accept member runs, including the Hub if it accepts them. The work and the chat each use one slot. If you have only one such machine, open it under **Settings → Machines** and set **Member runs → Parallel runs** to at least 2, provided it has enough CPU and memory. CI jobs have their own slots (**CI → Parallel jobs**) but use the same memory, so leave enough memory for the jobs that run at the same time.
+
+## AI CLI Tools and Your Contracts
+
+GuildBotics is open source software that automates work in an environment you manage. It does not bundle the AI CLI tools, resell the providers' services, or receive fees or rewards when you install or use them. You choose the tools and what they run for, and you or your organization contract with the provider and bear the cost. Choosing a tool in GuildBotics does not accept the provider's terms for you.
+
+- **Whether a use is allowed depends on the tool and on who starts the run.** Reading public pull requests on a schedule you set is different from letting anyone who posts start a run on your plan. The providers' terms prohibit the latter, and this version does not stop it. Do not let members take requests where other people can write.
+- **Do not log in to Claude Code through the Hub, and hold off on Grok Build for now.** Anthropic's terms prohibit other products from keeping or relaying a Claude.ai login. The published terms for Grok Build do not settle the question. The login buttons for both still work in this version.
+- **Runs use your plan, and some plans allow extra charges.** Check usage and limits with the provider. The LLM API key you enter in GuildBotics is a separate contract.
+
+**Terms and charges**, next to each tool in the settings, shows the judgment for each use with its grounds, what is still unclear, the data sent, and how to decline or stop. On the Hub, `guildbotics environment terms codex` (or `claude`, `grok`) prints the same before you install anything.
 
 ## Getting Started
 
@@ -38,7 +48,7 @@ In **First setup**:
 
 1. **Workspace**: the folder that holds the project's GuildBotics settings. Keep it outside your repositories, for example `~/teams/myproject` next to `~/repos/myproject`.
 2. **LLM / AI CLI tools**: choose the default LLM and AI CLI tool and enter the LLM API key.
-3. **Agent execution environment**: click **Build**, then **Log in** to the AI CLI tool.
+3. **Agent execution environment**: read **Terms and charges** of the AI CLI tool, click **Build**, then **Log in** to the tool. The build downloads all three tools from their providers.
 4. **Members**: add at least one member.
 5. Click **Create initial settings**, then **Settings → Verification → Validate settings**. Run the `translate` command in **Edit Command** to see the LLM answer.
 

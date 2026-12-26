@@ -154,6 +154,7 @@ input	go/internal/environment/host/mcp.go mcp Unmarshal x2
 input	go/internal/environment/host/window.go Window.authorize UnmarshalRead x1
 propagated	go/internal/environment/recipe.go LoadRecipe Unmarshal x1
 diagnostic	go/internal/environment/settle.go finishCommand wire.Read x1
+propagated	go/internal/environment/terms.go readTerms Unmarshal x1
 diagnostic	go/internal/hubcli/data.go archivedRoots Unmarshal x1
 propagated	go/internal/hubcli/data_migration.go legacyDeclaration ParseYAML x1
 propagated	go/internal/hubcli/data_migration.go migrateRunURLs Unmarshal x1

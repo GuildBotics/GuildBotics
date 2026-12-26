@@ -395,10 +395,15 @@ test("scrolls AI settings links below the fixed save heading", async ({ page }) 
   await page.goto("/setup?section=environment");
   await page.getByRole("link", { name: "Find Claude Code in LLM / AI CLI tools" }).click();
   await expect(page).toHaveURL(/focus=intelligence-tool-claude$/);
-  const tool = page
-    .locator("#intelligence-tool-claude")
-    .getByRole("button", { name: "Claude Code" });
+  const card = page.locator("#intelligence-tool-claude");
+  const tool = card.getByRole("button", { name: "Claude Code", exact: true });
   await expectBelowSaveHeader(tool);
+  await card.getByRole("button", { name: "Terms and charges of Claude Code" }).click();
+  const terms = page.getByRole("dialog", { name: "Terms and charges of Claude Code" });
+  await expect(terms.getByRole("region", { name: "Login kept by the Hub" })).toContainText(
+    "Prohibited by the terms",
+  );
+  await terms.getByRole("button", { name: "Close" }).click();
 
   await page.goto("/setup?section=project");
   // The tool status and header can be ready while the team configuration is loading.
@@ -412,7 +417,7 @@ test("scrolls AI settings links below the fixed save heading", async ({ page }) 
   });
   await page.goto("/workspaces/acme/setup?section=intelligence&focus=intelligence-tool-claude");
   try {
-    await expect(page.getByRole("button", { name: "Claude Code" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Claude Code", exact: true })).toBeVisible();
     await expect(page.locator("#intelligence-tool-claude")).toHaveCount(0);
     await expect
       .poll(() =>

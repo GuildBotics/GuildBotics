@@ -31,6 +31,7 @@ import {
 import { ActivityIndicator } from "../ui/ActivityIndicator";
 import { Header } from "../ui/Header";
 import { BrowserToolLogin } from "./BrowserToolLogin";
+import { CliTerms } from "./CliTerms";
 import { cliToolStatusKey, cliToolStatusTone } from "../cliAgent";
 
 import {
@@ -209,6 +210,11 @@ export function AgentEnvironmentCard({ focusElement }: { focusElement?: string }
                         </Button>
                       ) : null}
                     </Group>
+                    <Text size="xs" c="dimmed">
+                      {t("setup.intelligence.environment.buildDownloads", {
+                        tools: data.tools.map((tool) => tool.label).join(", "),
+                      })}
+                    </Text>
                     {data.snapshot.next_retry_at != null ? (
                       <Text size="sm">
                         <Trans
@@ -335,6 +341,7 @@ export function AgentEnvironmentCard({ focusElement }: { focusElement?: string }
                     </Anchor>
                   </Group>
                   <ToolMembers members={tool.members} />
+                  <CliTerms tool={tool} />
                   <ToolLogin tool={tool} />
                 </div>
               ))}

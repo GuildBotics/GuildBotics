@@ -53,3 +53,42 @@ func TestToolCommandsReadTheLanguageOnlyFromTheWorkspacesProject(t *testing.T) {
 		}
 	}
 }
+
+// A person can read a tool's terms before anything is installed, and is told
+// what a build downloads before it starts.
+func TestTheTermsAreReadBeforeAToolIsInstalledOrDownloaded(t *testing.T) {
+	t.Parallel()
+	env := cliTestEnv(t)
+	env = env.With("GUILDBOTICS_HOME", filepath.Join(env.Home, "machine"))
+	workspace := filepath.Join(env.Home, "workspace")
+	writeFixture(t, filepath.Join(workspace, workspaceProject), "language: ja\n", 0o600)
+	run := func(language string, args ...string) (string, string, error) {
+		cmd := basetest.Command(t, "guildbotics", env.With("LANGUAGE", language), append([]string{"environment"}, args...)...)
+		var out, errOut strings.Builder
+		cmd.Stdout, cmd.Stderr = &out, &errOut
+		err := cmd.Run()
+		return out.String(), errOut.String(), err
+	}
+	for language, said := range map[string]string{
+		"en": "Login kept by the Hub [Prohibited by the terms / Hold off for now]",
+		"ja": "Hub へのログイン保存 [規約で禁止 / 見合わせ]",
+	} {
+		if out, errOut, err := run(language, "terms", "claude"); err != nil || !strings.Contains(out, said) ||
+			!strings.Contains(out, "https://code.claude.com/docs/en/costs") || !strings.Contains(out, "https://code.claude.com/docs/en/data-usage") {
+			t.Errorf("%s: %v %s%s", language, err, out, errOut)
+		}
+	}
+	if out, _, err := run("en", "terms", "unknown"); err == nil || out != "" {
+		t.Errorf("unknown: %v %s", err, out)
+	}
+	// The device has no runtime, so the build stops after telling.
+	_, errOut, err := run("en", "--workspace", workspace, "build")
+	if err == nil {
+		t.Error("the build ran")
+	}
+	for _, tool := range []string{"codex", "claude", "grok"} {
+		if !strings.Contains(errOut, "guildbotics environment terms "+tool) {
+			t.Errorf("%s is not told: %s", tool, errOut)
+		}
+	}
+}

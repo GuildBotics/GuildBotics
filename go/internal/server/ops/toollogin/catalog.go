@@ -13,6 +13,7 @@ import (
 
 	"guildbotics"
 	"guildbotics/go/internal/config"
+	"guildbotics/go/internal/environment"
 )
 
 // Tool describes the credential boundary of a provisioned AI CLI.
@@ -31,6 +32,11 @@ type Tool struct {
 		Domains   []string `json:"api_domains"`
 		Broker    Broker   `json:"credential_broker"`
 	} `json:"provision"`
+}
+
+// Terms words what a person reads before this device gets or uses the tool.
+func (t Tool) Terms(language string) (*environment.Terms, error) {
+	return environment.ToolTerms(t.Name, t.Provision.Package+t.Provision.Install, language)
 }
 
 // Broker describes which fields the tool expects and where it can reach.

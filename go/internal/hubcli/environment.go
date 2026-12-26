@@ -5,6 +5,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"maps"
 	"os"
@@ -25,6 +26,9 @@ import (
 )
 
 func (e cliEntry) environment(ctx context.Context, action string, args environmentArguments) error {
+	if action == "terms" {
+		return e.terms(e.stdout, args.Terms.Tool, e.language)
+	}
 	data, err := base.DataDir(os.LookupEnv)
 	if err != nil {
 		return err
@@ -69,6 +73,9 @@ func (e cliEntry) environment(ctx context.Context, action string, args environme
 			fmt.Fprintln(e.stdout, "removed "+name)
 		}
 	case "build":
+		if err := e.buildTerms(); err != nil {
+			return err
+		}
 		name, built, err := service.BuildSnapshot(ctx, root, args.Build.Force, e.language, func(line string) { fmt.Fprintln(e.stdout, line) })
 		if err != nil {
 			return err
@@ -272,6 +279,40 @@ func (e cliEntry) publishImage(ctx context.Context, data, workspace, archive str
 	}
 }
 
+// terms prints what a person reads before the device gets or uses the tool.
+func (e cliEntry) terms(w io.Writer, name, language string) error {
+	tool, ok := toollogin.Find(name)
+	if !ok {
+		//lint:ignore ST1005 Preserve the existing CLI sentence.
+		return errors.New("Unknown provisioned tool.")
+	}
+	terms, err := tool.Terms(language)
+	if err == nil {
+		_, err = fmt.Fprintln(w, terms)
+	}
+	return err
+}
+
+// buildTerms tells in short what the build downloads, before it does.
+func (e cliEntry) buildTerms() error {
+	tools, err := toollogin.Catalog()
+	if err != nil {
+		return err
+	}
+	for i, tool := range tools {
+		terms, err := tool.Terms(e.language)
+		if err != nil {
+			return err
+		}
+		if i == 0 {
+			fmt.Fprintln(e.stderr, terms.Position)
+		}
+		install := terms.Routes[0]
+		fmt.Fprintf(e.stderr, "%s [%s / %s] %s\n  guildbotics environment terms %s\n", tool.Label, install.StatusText, install.OfferText, terms.Summary, tool.Name)
+	}
+	return nil
+}
+
 func (e cliEntry) tool(ctx context.Context, tools *toollogin.Service, root, name string, usage bool) error {
 	tool, ok := toollogin.Find(name)
 	if !ok {
@@ -291,6 +332,9 @@ func (e cliEntry) tool(ctx context.Context, tools *toollogin.Service, root, name
 			return speak(err)
 		}
 		return printJSON(e.stdout, result, true)
+	}
+	if err := e.terms(e.stderr, name, language); err != nil {
+		return err
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()

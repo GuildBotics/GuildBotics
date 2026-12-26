@@ -2,6 +2,7 @@ package api_test
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -48,6 +49,38 @@ func TestTheOwnerReadsThePreflightAndABuildsOutput(t *testing.T) {
 	want := base.T("ja", "intelligences.agent_environment.snapshot.build_ended", "error", servertest.ErrNoRuntime.Error())
 	if !slices.Equal(output, []any{want}) || !strings.Contains(want, "ビルド") {
 		t.Errorf("output %v", output)
+	}
+}
+
+// Each tool comes with its terms in the reader's language, with the same
+// judgments in both.
+func TestTheOwnerReadsEachToolsTermsInTheirLanguage(t *testing.T) {
+	t.Parallel()
+	f, _ := runFixture(t, nil)
+	judgments := map[string][]string{}
+	for language, said := range map[string]string{"en": "Prohibited by the terms", "ja": "規約で禁止"} {
+		response := f.Call(t, "GET", environmentPath, nil, "X-GuildBotics-Language", language)
+		tools, _ := response.JSON(t)["tools"].([]any)
+		if len(tools) != 3 {
+			t.Fatalf("%d %s", response.Status, response.Body)
+		}
+		for _, tool := range tools {
+			terms, _ := tool.(map[string]any)["terms"].(map[string]any)
+			routes, _ := terms["routes"].([]any)
+			if len(routes) != 6 || terms["summary"] == "" {
+				t.Fatalf("%s: %v", language, tool)
+			}
+			for _, route := range routes {
+				route := route.(map[string]any)
+				judgments[language] = append(judgments[language], fmt.Sprint(route["id"], route["use"], route["status"], route["offer"]))
+			}
+			if others := routes[5].(map[string]any); others["use"] != "others" || others["status_text"] != said {
+				t.Errorf("%s: %v", language, others)
+			}
+		}
+	}
+	if !slices.Equal(judgments["en"], judgments["ja"]) {
+		t.Errorf("%v", judgments)
 	}
 }
 

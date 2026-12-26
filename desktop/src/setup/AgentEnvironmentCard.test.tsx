@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { type CliAgentUsageResponse, type AgentEnvironmentStatusResponse } from "../api/client";
 import i18n from "../i18n";
 import "../i18n";
+import { cliTerms } from "../test/cliTerms";
 import { fakeApi, json } from "../test/http";
 import { AgentEnvironmentCard } from "./AgentEnvironmentCard";
 import { theme } from "../ui/theme";
@@ -62,6 +63,7 @@ function status(
         usage_supported: false,
         usage_check: null,
         login_command: "/Users/me/.guildbotics/bin/guildbotics environment login codex",
+        terms: null,
         problem: "",
       },
       {
@@ -75,6 +77,7 @@ function status(
         usage_supported: false,
         usage_check: null,
         login_command: "/Users/me/.guildbotics/bin/guildbotics environment login claude",
+        terms: null,
         problem: "No credentials are saved for Claude Code on this device.",
       },
       {
@@ -88,6 +91,7 @@ function status(
         usage_supported: false,
         usage_check: null,
         login_command: "/Users/me/.guildbotics/bin/guildbotics environment login grok",
+        terms: null,
         problem: "Grok Build is not provisioned in the agent environment yet.",
       },
     ],
@@ -239,6 +243,35 @@ describe("AgentEnvironmentCard", () => {
       await i18n.changeLanguage("en");
     },
   );
+
+  it("shows a tool's terms with their grounds beside its login", async () => {
+    const data = status();
+    data.tools[1].terms = cliTerms();
+    routes[environment] = json(200, data);
+    renderCard();
+    const name = t("setup.intelligence.environment.termsTitle", { tool: "Claude Code" });
+    await userEvent.click(await screen.findByRole("button", { name }));
+    const dialog = await screen.findByRole("dialog", { name });
+    const login = within(dialog).getByRole("region", { name: "Login kept by the Hub" });
+    expect(within(login).getByText("Prohibited by the terms")).toBeVisible();
+    expect(within(dialog).getByText("Provider: Uses your own plan.")).toBeVisible();
+    expect(within(dialog).getByRole("link", { name: "Prices" })).toHaveAttribute(
+      "href",
+      "https://example.com/prices",
+    );
+    expect(within(login).getByText("Hold off for now")).toBeVisible();
+    // A page nobody could read is told apart from one that was read.
+    expect(within(login).getByText(/could not be retrieved, so not checked/)).toBeVisible();
+    expect(within(dialog).getByRole("link", { name: "License" })).toHaveAttribute(
+      "href",
+      "https://example.com/license",
+    );
+    expect(within(dialog).getByText("Not used")).toBeVisible();
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: t("setup.intelligence.environment.termsClose") }),
+    );
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  });
 
   it("keeps the previous result visible when a recheck request fails", async () => {
     const data = status();
@@ -409,6 +442,7 @@ describe("AgentEnvironmentCard", () => {
           usage_supported: false,
           usage_check: null,
           login_command: "/Users/me/.guildbotics/bin/guildbotics environment login gemini",
+          terms: null,
         },
       ];
       routes[environment] = json(200, data);

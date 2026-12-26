@@ -842,7 +842,7 @@ export const resources = {
           toolNotProvisionedTooltip:
             "This tool is not available in the agent execution environment yet.",
           cliHint:
-            "AI CLI tools run inside the agent execution environment. Log in to the selected tool on the Hub.",
+            "AI CLI tools run inside the agent execution environment, with your own contract with the provider. Read the terms and charges of a tool before you select it and log in on the Hub.",
           openEnvironment: "Manage login",
           toolLoginLink: "Manage login for {{tool}}",
           network: {
@@ -901,6 +901,11 @@ export const resources = {
             dnsError: "Check the DNS resolvers in the environment declaration.",
             toolNotProvisioned: "Not available in the environment yet",
             toolLoginTitle: "AI CLI tool login",
+            terms: "Terms and charges",
+            termsTitle: "Terms and charges of {{tool}}",
+            termsClose: "Close",
+            buildDownloads:
+              "Building downloads {{tools}} from their providers, whichever tool you select. It also starts by itself when the environment is missing or outdated. The terms of each tool are under AI CLI tool login.",
             toolSettings: "Select AI CLI tool",
             toolSettingsLink: "Find {{tool}} in LLM / AI CLI tools",
             noTools: "No AI CLI tools.",
@@ -2042,7 +2047,7 @@ export const resources = {
             "選択中の LLM プロバイダのAPIキーを、キーのボタンから設定してください。設定するまでこのセクションは未完了のままです。",
           toolNotProvisionedTooltip: "このツールはまだエージェント実行環境に導入できません。",
           cliHint:
-            "AI CLIツールはエージェント実行環境の中で動きます。Hub で、選んだツールへログインしてください。",
+            "AI CLIツールは、提供元とのご自身の契約を使ってエージェント実行環境の中で動きます。利用条件と費用を確かめてからツールを選び、Hub でログインしてください。",
           openEnvironment: "ログイン設定",
           toolLoginLink: "{{tool}} のログイン設定",
           network: {
@@ -2101,6 +2106,11 @@ export const resources = {
             dnsError: "環境の宣言にある DNS リゾルバの設定を確認してください。",
             toolNotProvisioned: "環境への導入は未対応",
             toolLoginTitle: "AI CLI ツールのログイン",
+            terms: "利用条件と費用",
+            termsTitle: "{{tool}} の利用条件と費用",
+            termsClose: "閉じる",
+            buildDownloads:
+              "ビルドすると、選んだツールに関係なく {{tools}} を提供元から取得します。環境がないときや古いときは自動でも始まります。各ツールの利用条件は「AI CLI ツールのログイン」で確認できます。",
             toolSettings: "AI CLI ツールの選択",
             toolSettingsLink: "LLM・AI CLI ツールで {{tool}} を確認",
             noTools: "AI CLI ツールはありません。",

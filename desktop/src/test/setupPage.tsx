@@ -224,6 +224,7 @@ export function mockSetupPageApi() {
               usage_supported: false,
               usage_check: null,
               login_command: "/Users/me/.guildbotics/bin/guildbotics environment login codex",
+              terms: null,
               problem: "",
             },
             {
@@ -237,6 +238,7 @@ export function mockSetupPageApi() {
               usage_supported: false,
               usage_check: null,
               login_command: "/Users/me/.guildbotics/bin/guildbotics environment login claude",
+              terms: null,
               problem: "",
             },
           ],
@@ -359,6 +361,7 @@ export function environmentStatus(
         usage_supported: false,
         usage_check: null,
         login_command: "/Users/me/.guildbotics/bin/guildbotics environment login codex",
+        terms: null,
         problem: "",
       },
       {
@@ -372,6 +375,7 @@ export function environmentStatus(
         usage_supported: false,
         usage_check: null,
         login_command: "/Users/me/.guildbotics/bin/guildbotics environment login claude",
+        terms: null,
         problem: "No credentials are saved for Claude Code on this device.",
       },
     ],
