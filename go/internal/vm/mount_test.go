@@ -150,6 +150,13 @@ func TestADiskIsHeldOnlyOnceTheMicroVMAnEndedProcessLeftOnItIsGone(t *testing.T)
 		t.Fatal(err)
 	}
 	release()
+	// Where any disk will do, the next one is taken instead.
+	pool := []Mount{{Guest: "/a", Volume: "fixture-a", VolumePool: true}}
+	free, err := holding(home, &destroyedVMs{}, errors.New("the microVM is busy")).holdDisks(t.Context(), "vm-4", pool)
+	if err != nil || pool[0].Volume != "fixture-a-2" {
+		t.Fatalf("%q %v", pool[0].Volume, err)
+	}
+	free()
 	if !slices.Equal(destroyed.names, []string{"vm-left", "vm-left"}) {
 		t.Errorf("destroyed %q", destroyed.names)
 	}

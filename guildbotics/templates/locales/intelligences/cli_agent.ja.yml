@@ -1,2 +1,3 @@
 ja:
   trace_reference: "実行履歴のトレース %{trace_id} を参照してください。"
+  claude_unprotected: "Claude Code がツールを sandbox に閉じ込める設定を適用したと確認できなかったため、作業を始める前に止めました。"

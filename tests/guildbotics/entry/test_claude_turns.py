@@ -372,14 +372,42 @@ async def test_a_resumed_turn_runs_claude_in_its_session_and_records_what_it_did
     )
 
 
+def _applied(policy: str = "policy-1") -> dict:
+    """What Claude Code prints of the managed settings' session start hook."""
+    return {
+        "type": "system",
+        "subtype": "hook_response",
+        "hook_event": "SessionStart",
+        "stdout": f"{policy}\n",
+    }
+
+
+@pytest.fixture
+def own_environment(host, monkeypatch):
+    """The microVM that is Claude Code's own, whose host still lends a turn a
+    login, an endpoint and a state directory."""
+    for name in ("IS_SANDBOX", "ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("PATH", f"{host.bin}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("GUILDBOTICS_CLAUDE_POLICY", "policy-1")
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", "/fixture/claude")
+    host.turn_env = {
+        "ANTHROPIC_AUTH_TOKEN": "lent-token",
+        "CLAUDE_CONFIG_DIR": "/fixture/other",
+        "PATH": "/fixture/bin",
+    }
+
+
 @pytest.mark.asyncio
-async def test_claude_in_its_own_environment_runs_its_tools_in_its_sandbox(
-    guest, host, tmp_path, monkeypatch
+@pytest.mark.usefixtures("own_environment")
+async def test_claude_in_its_own_environment_runs_with_its_own_login_and_sandbox(
+    guest, host, tmp_path
 ):
-    monkeypatch.delenv("IS_SANDBOX", raising=False)
-    monkeypatch.setenv("GUILDBOTICS_CLAUDE_ISOLATED", "1")
     log = tmp_path / "claude.log"
-    _claude(guest, host, log, [_init(), _result()])
+    login = tmp_path / ".credentials.json"
+    login.write_text("its own", encoding="utf-8")
+    host.turn_files = {str(login): '{"stand_in": true}'}
+    _claude(guest, host, log, [_applied(), _init(), _result()])
 
     reply = await guest.run("ask")
 
@@ -390,9 +418,51 @@ async def test_claude_in_its_own_environment_runs_its_tools_in_its_sandbox(
     # repository's settings are not read.
     assert "--settings" not in args
     assert args[args.index("--setting-sources") + 1] == "user"
-    assert "IS_SANDBOX" not in _logged(log, "env")
+    # Of what the host lends a turn, only the member broker's token arrives.
+    assert login.read_text(encoding="utf-8") == "its own"
+    env = _logged(log, "env")
+    assert env[MEMBER_BROKER_TOKEN_ENV] == "member-token"
+    assert env["CLAUDE_CONFIG_DIR"] == "/fixture/claude"
+    assert env["PATH"].startswith(str(host.bin))
+    assert not {"IS_SANDBOX", "ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN"} & set(env)
     (policy,) = [e for e in host.events() if e.kind is AgentEventKind.APPROVAL]
     assert (policy.approval, policy.details) == ("dontAsk", {"bash_sandbox": True})
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("own_environment")
+@pytest.mark.parametrize(
+    "start",
+    [
+        pytest.param([_init()], id="settings-ignored"),
+        pytest.param([_applied("policy-0"), _init()], id="other-settings"),
+        pytest.param([_result()], id="no-start"),
+    ],
+)
+async def test_claude_that_did_not_apply_its_protection_is_stopped_before_it_works(
+    guest, host, tmp_path, start
+):
+    log = tmp_path / "claude.log"
+    _claude(guest, host, log, [*start, _result("unprotected")], linger=True)
+
+    reply = await guest.run("ask")
+
+    assert reply.failure is not None
+    result = reply.failure.cli_agent_result
+    assert result is not None and result["error_category"] == "configuration"
+    assert _ended(_logged(log, "pid"))
+    assert not [e for e in host.events() if e.kind is AgentEventKind.APPROVAL]
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("own_environment")
+async def test_claude_whose_sandbox_cannot_start_says_so_itself(guest, host, tmp_path):
+    _claude(guest, host, tmp_path / "log", [_error_result("sandbox required")])
+
+    reply = await guest.run("ask")
+
+    assert reply.failure is not None
+    assert "sandbox required" in reply.failure.message
 
 
 @pytest.mark.asyncio

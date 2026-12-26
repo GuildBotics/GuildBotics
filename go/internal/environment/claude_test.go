@@ -138,8 +138,17 @@ func TestClaudeCodesMicroVMGivesItsToolsNeitherTheLoginNorItsNetwork(t *testing.
 	var settings struct {
 		ManagedRules bool `json:"allowManagedPermissionRulesOnly"`
 		ManagedHooks bool `json:"allowManagedHooksOnly"`
-		Permissions  struct {
+		Hooks        struct {
+			SessionStart []struct {
+				Hooks []struct {
+					Type    string `json:"type"`
+					Command string `json:"command"`
+				} `json:"hooks"`
+			} `json:"SessionStart"`
+		} `json:"hooks"`
+		Permissions struct {
 			Bypass string   `json:"disableBypassPermissionsMode"`
+			Allow  []string `json:"allow"`
 			Deny   []string `json:"deny"`
 		} `json:"permissions"`
 		Sandbox struct {
@@ -164,8 +173,20 @@ func TestClaudeCodesMicroVMGivesItsToolsNeitherTheLoginNorItsNetwork(t *testing.
 		!s.Enabled || !s.Fail || s.Unsandboxed == nil || *s.Unsandboxed || !s.Network.Managed {
 		t.Errorf("a tool may leave the sandbox: %+v", settings)
 	}
+	// The turn waits for the CLI to print this before its work begins.
+	policy, start := p.Env["GUILDBOTICS_CLAUDE_POLICY"], settings.Hooks.SessionStart
+	if policy == "" || len(start) != 1 || len(start[0].Hooks) != 1 || start[0].Hooks[0].Type != "command" ||
+		start[0].Hooks[0].Command != "echo "+policy {
+		t.Errorf("%q is not what the CLI shows it applied: %+v", policy, start)
+	}
+	if slices.ContainsFunc(settings.Permissions.Allow, func(rule string) bool { return strings.HasPrefix(rule, "Bash") }) {
+		t.Errorf("a CLI without its sandbox runs commands: %q", settings.Permissions.Allow)
+	}
 	if !slices.Equal(s.Network.Domains, []string{"pypi.org"}) || !slices.Equal(s.Filesystem.Write, []string{"/tmp", "/work/clones"}) {
 		t.Errorf("the tools' reach: %+v", s)
+	}
+	if !slices.Contains(settings.Permissions.Deny, "Read(//proc/**)") {
+		t.Error("the tools read the CLI's environment")
 	}
 	for _, path := range []string{claudeRoot, anthropicRoot, resolvedDir} {
 		if !slices.Contains(s.Filesystem.Hidden, path) || !slices.Contains(settings.Permissions.Deny, "Read(/"+path+"/**)") {

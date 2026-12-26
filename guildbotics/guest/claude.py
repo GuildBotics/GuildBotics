@@ -43,6 +43,7 @@ from guildbotics.intelligences.agent_runtime.models import (
 from guildbotics.intelligences.agent_runtime.wire import (
     MEMBER_BROKER_TOKEN_ENV,
 )
+from guildbotics.utils.i18n_tool import t
 from guildbotics.utils.process_limits import STREAM_READ_LIMIT
 
 _LABEL = "Claude Code"
@@ -55,8 +56,10 @@ _ENVIRONMENT = {"IS_SANDBOX": "1"}
 # Set by the host in the environment that is Claude Code's own. The turn is
 # not root there, and the managed settings put every tool in the CLI's sandbox:
 # what they do not allow is refused, and a repository's settings, which may
-# name another login or run a helper outside the sandbox, are not read.
-_ISOLATED_ENV = "GUILDBOTICS_CLAUDE_ISOLATED"
+# name another login or run a helper outside the sandbox, are not read. The
+# value names those settings, whose hook prints it when a session starts: a
+# CLI that has not printed it before its work begins did not apply them.
+_POLICY_ENV = "GUILDBOTICS_CLAUDE_POLICY"
 _ISOLATED_PERMISSION_MODE = "dontAsk"
 #: The effort-mapping keys Claude Code can act on: the model it runs and the
 #: effort level it runs at.
@@ -92,10 +95,13 @@ class ClaudeStreamJsonAdapter(StreamJsonAdapter):
         conversation: ConversationRecord,
         emit: EventSink,
     ) -> AgentTerminalResult:
-        isolated = os.environ.get(_ISOLATED_ENV) == "1"
-        permission_mode = _ISOLATED_PERMISSION_MODE if isolated else _PERMISSION_MODE
+        policy = os.environ.get(_POLICY_ENV, "")
+        permission_mode = _ISOLATED_PERMISSION_MODE if policy else _PERMISSION_MODE
         self._environment = await start_turn(
-            context, "claude", env={} if isolated else _ENVIRONMENT
+            context,
+            "claude",
+            env={} if policy else _ENVIRONMENT,
+            own_login=bool(policy),
         )
         broker = self._environment.broker
         args = [
@@ -110,7 +116,7 @@ class ClaudeStreamJsonAdapter(StreamJsonAdapter):
             "--replay-user-messages",
             *(
                 ("--setting-sources", "user")
-                if isolated
+                if policy
                 else ("--settings", _SESSION_SETTINGS)
             ),
             "--permission-mode",
@@ -172,15 +178,29 @@ class ClaudeStreamJsonAdapter(StreamJsonAdapter):
             AgentEventKind.APPROVAL,
             "policy",
             approval=permission_mode,
-            details={"bash_sandbox": isolated},
+            details={"bash_sandbox": bool(policy)},
         )
-        events.append(policy_event)
-        await publish(emit, policy_event)
+        protected = not policy
+        if protected:
+            events.append(policy_event)
+            await publish(emit, policy_event)
         await process.stdin.drain()
         self._environment.listen(deliver)
         try:
             async with turn_deadline(_LABEL, self._timeout, self.interrupt) as restart:
                 while (raw := await output.next_event()) is not None:
+                    if not protected:
+                        if _applied_policy(raw) == policy:
+                            protected = True
+                            events.append(policy_event)
+                            await publish(emit, policy_event)
+                        elif _begins_work(raw):
+                            # At once: what it would do next is not contained.
+                            await self._stop_provider()
+                            raise AgentRuntimeError(
+                                AgentRuntimeErrorCategory.CONFIGURATION,
+                                t("intelligences.cli_agent.claude_unprotected"),
+                            )
                     if (
                         raw.get("type") == "user"
                         and raw.get("isReplay")
@@ -307,6 +327,21 @@ class ClaudeStreamJsonAdapter(StreamJsonAdapter):
             # Claude does not report effort; use the value sent on this turn.
             effort=effective_effort,
         )
+
+
+def _applied_policy(raw: dict[str, Any]) -> str:
+    """The managed settings a session start's hook says are applied, if any."""
+    if raw.get("subtype") != "hook_response" or raw.get("hook_event") != "SessionStart":
+        return ""
+    return str(raw.get("stdout", "")).strip()
+
+
+def _begins_work(raw: dict[str, Any]) -> bool:
+    """Whether the CLI is past its start: of what comes before, only its own
+    system messages, the prompt it repeats and the error it ends with."""
+    if raw.get("type") == "system":
+        return raw.get("subtype") == "init"
+    return raw.get("type") != "user" and not raw.get("is_error")
 
 
 def _claude_mcp_config(broker: TurnBroker) -> str:

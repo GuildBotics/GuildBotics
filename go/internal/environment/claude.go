@@ -71,8 +71,17 @@ func (c Claude) Apply(b *vm.Boot, p *vm.Process) error {
 			writable = append(writable, m.Guest)
 		}
 	}
-	settings, err := json.Marshal(claudeSettings(writable, b.Network.Domains), json.Deterministic(true))
+	managed := claudeSettings(writable, b.Network.Domains)
+	settings, err := json.Marshal(managed, json.Deterministic(true))
 	if err != nil {
+		return err
+	}
+	// The CLI itself shows that it applied them, by running their hook: the
+	// turn stops one that does not, whatever the files say.
+	policy := VolumeKey(string(settings))
+	managed["hooks"] = map[string]any{"SessionStart": []any{map[string]any{
+		"hooks": []any{map[string]any{"type": "command", "command": "echo " + policy}}}}}
+	if settings, err = json.Marshal(managed, json.Deterministic(true)); err != nil {
 		return err
 	}
 	state, err := c.volume()
@@ -100,7 +109,7 @@ func (c Claude) Apply(b *vm.Boot, p *vm.Process) error {
 	maps.Copy(env, map[string]string{
 		"HOME": GuestHome, "CLAUDE_CONFIG_DIR": claudeRoot, "ANTHROPIC_CONFIG_DIR": anthropicRoot,
 		// The recipe pins the version.
-		"DISABLE_AUTOUPDATER": "1", "GUILDBOTICS_CLAUDE_ISOLATED": "1",
+		"DISABLE_AUTOUPDATER": "1", "GUILDBOTICS_CLAUDE_POLICY": policy,
 	})
 	p.Env = env
 	return nil
@@ -110,6 +119,8 @@ func (c Claude) Apply(b *vm.Boot, p *vm.Process) error {
 // the person's own settings loosen: tools run in the CLI's sandbox or not at
 // all, and neither they nor the CLI's file tools reach its state.
 func claudeSettings(writable, domains []string) map[string]any {
+	// Bash is not among them: only the sandbox allows it, so a CLI without
+	// one refuses it.
 	private := []string{claudeRoot, anthropicRoot, resolvedDir}
 	allow := []string{"Read", "Edit", "Write", "Skill", "WebSearch", "mcp__guildbotics_member__*"}
 	for _, domain := range domains {
@@ -119,6 +130,8 @@ func claudeSettings(writable, domains []string) map[string]any {
 	for _, path := range private {
 		deny = append(deny, "Read(/"+path+"/**)", "Edit(/"+path+"/**)")
 	}
+	// The CLI's own processes hold the tokens hidden from the tools below.
+	deny = append(deny, "Read(//proc/**)")
 	hidden := []map[string]string{}
 	for _, name := range []string{"GUILDBOTICS_HOST_TOKEN", "GUILDBOTICS_MEMBER_BROKER_TOKEN"} {
 		hidden = append(hidden, map[string]string{"name": name, "mode": "deny"})

@@ -2,6 +2,8 @@ package vm
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -96,8 +98,12 @@ func (r *Runtime) holdDisks(ctx context.Context, vm string, list []Mount) (relea
 		if lock == nil {
 			return false, err
 		}
+		if err := r.takeOver(ctx, lock.File(), vm); err != nil {
+			lock.Release()
+			return false, err
+		}
 		held = append(held, lock)
-		return true, r.takeOver(ctx, lock.File(), vm)
+		return true, nil
 	}
 	var names []string
 	for _, m := range list {
@@ -131,7 +137,7 @@ func (r *Runtime) holdDisks(ctx context.Context, vm string, list []Mount) (relea
 		root := m.Volume
 		for n := 2; ; n++ {
 			taken, err := take(m.Volume)
-			if err != nil {
+			if err != nil && !errors.Is(err, errLeft) {
 				return nil, err
 			}
 			if taken {
@@ -143,6 +149,9 @@ func (r *Runtime) holdDisks(ctx context.Context, vm string, list []Mount) (relea
 	return free, nil
 }
 
+// errLeft is a disk that a microVM of an ended process may still have.
+var errLeft = errors.New("the microVM left on the disk could not be removed")
+
 // takeOver records in a disk's lock file that vm holds it, once the microVM
 // recorded before is gone: one whose process ended without removing it may
 // still have the disk attached.
@@ -153,7 +162,7 @@ func (r *Runtime) takeOver(ctx context.Context, file *os.File, vm string) error 
 	}
 	if len(before) > 0 {
 		if err := r.bootStorage().destroy(ctx, string(before)); err != nil && !gone(err) {
-			return err
+			return fmt.Errorf("%w: %w", errLeft, err)
 		}
 	}
 	if err := file.Truncate(0); err != nil {

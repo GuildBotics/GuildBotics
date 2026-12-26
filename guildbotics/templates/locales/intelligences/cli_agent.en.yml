@@ -1,2 +1,3 @@
 en:
   trace_reference: "See execution history trace %{trace_id}."
+  claude_unprotected: "Claude Code was stopped before it began: it did not apply the settings that keep its tools in its sandbox."
