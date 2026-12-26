@@ -64,6 +64,9 @@ func (s *session) repository(request protocol.MemberRequest, incoming io.Reader)
 		return answer{payload: page, target: page.Target}, err
 	}
 
+	if p.Has("delivery-revision") && (s.invocation == nil || s.invocation.RegisteredFor == nil || s.holder == "") {
+		return answer{}, capability.Refusal("cli.member.delivery_registered")
+	}
 	body := ""
 	if s.body != nil {
 		body = *s.body
@@ -127,6 +130,9 @@ func (s *session) repository(request protocol.MemberRequest, incoming io.Reader)
 		}
 		switch p.Name {
 		case "ticket comment":
+			if p.Has("delivery-revision") {
+				return written(agent.DeliverTicket(s.ctx, writeURL, body, uint64(p.Integer("delivery-revision"))))
+			}
 			return written(agent.CommentTicket(s.ctx, writeURL, body, nil))
 		case "ticket reaction add":
 			return plain(agent.ReactTicket(s.ctx, writeURL, p.Text("comment-id"), reaction))

@@ -321,8 +321,13 @@ func (a *Agent) selectTicket(card CardView, patrol bool, history RunHistory, now
 	pending := latest == nil && mentions(card.Mentions)
 	unanswered := false
 	for _, c := range card.Comments {
-		if _, notice := workflowStatus(c.Meta); notice || agentFold(c.Author) == me {
+		if _, notice := workflowStatus(c.Meta); notice {
 			continue
+		}
+		if agentFold(c.Author) == me {
+			if c.Meta == nil || string(*c.Meta) != deliveryMeta || latest == nil || latest.state(card.URL, base.ReasonAsking, base.ReasonBlocked) == nil {
+				continue
+			}
 		}
 		mentioned := mentions(c.Mentions)
 		if len(c.Mentions) != 0 && !mentioned {
@@ -429,6 +434,11 @@ func (a *Agent) ClosedSince(ctx context.Context, start, end time.Time) ([]Closed
 // Unfinished reports the latest disposition for this work, including waits
 // recorded by a different run (for example a chat that opened a pull).
 func (h RunHistory) Unfinished(kind, url string, now time.Time) bool {
+	return h.HoldsWrite(kind, url, now, false)
+}
+
+// HoldsWrite permits a registered delivery only through an answer wait.
+func (h RunHistory) HoldsWrite(kind, url string, now time.Time, delivery bool) bool {
 	for _, r := range slices.Backward(h.runs) {
 		for _, entry := range slices.Backward(r.States) {
 			f := entry.Status.Fields()
@@ -436,6 +446,8 @@ func (h RunHistory) Unfinished(kind, url string, now time.Time) bool {
 				continue
 			}
 			switch f.Reason {
+			case base.ReasonAsking, base.ReasonBlocked:
+				return !delivery
 			case base.ReasonCompleted:
 				return false
 			case base.ReasonFailed, base.ReasonRateLimited:

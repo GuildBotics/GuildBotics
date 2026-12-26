@@ -54,7 +54,8 @@ func (s *session) claim(kind, url string) error {
 		return nil
 	}
 	records, err := observability.OpenRunStore(s.service.Workspace).MemberRecords(person)
-	if err == nil && !runhistory.Read(person, records).Unfinished(kind, url, s.service.Now()) {
+	delivery := kind == "ticket" && s.command.Has("delivery-revision")
+	if err == nil && !runhistory.Read(person, records).HoldsWrite(kind, url, s.service.Now(), delivery) {
 		return nil
 	}
 	// Do not offer the instruction back to this chat's temporary claim.
@@ -88,6 +89,15 @@ func (s *session) ticketClaim(tickets *branvil.Agent, url string, ownerOnly bool
 	t, err := tickets.TicketView(s.ctx, url)
 	if err != nil {
 		return err
+	}
+	if s.command.Has("delivery-revision") {
+		allowed, err := s.invocation.RegisteredFor(t.Repository)
+		if err != nil {
+			return err
+		}
+		if !allowed {
+			return capability.Refusal("cli.member.delivery_registered")
+		}
 	}
 	if t.Assignee == nil && s.command.Name == "ticket update" || t.Assignee != nil && strings.EqualFold(t.Assignee.Name, s.person.PersonID) {
 		return s.claim("ticket", t.URL)

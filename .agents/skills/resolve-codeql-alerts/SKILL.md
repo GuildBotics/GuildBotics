@@ -196,6 +196,29 @@ The owner decides on it; it needs no change of GuildBotics.
    some hours after the analysis. Every run continues from the saved state, so
    more runs on a day only make it faster, and one can be started by hand anytime.
 
+## When material is pending
+
+A report of `配布保留` means the command has yet to confirm delivery. Check
+the linked ticket, its current assignee, open findings and attachment comments.
+Keep investigation details on the ticket. A channel report covers one analysis
+attempt and is never reposted to announce a retry. Read the next command
+result and the ticket for confirmation.
+
+- Let active work or CI finish. Respect a pause until the owner resumes the
+  work. A delivery to the command's own ticket can bring an answer wait back
+  to patrol. It does not resume paused work or change a review decision.
+- Check the current assignee and open findings on the ticket. If the ticket
+  is unassigned, ask the owner to assign it. After a reassignment the command
+  gathers fresh material for the new assignee. It also rebuilds mixed batches
+  when only some findings remain. If a path is still missing, check the
+  analysis and SARIF, then retry when the path is available. Do not forward
+  the former assignee's attachment or restore the former assignment.
+- Rerun the registered command as the same member after checking the above.
+  It checks posted comments before retrying saved attachments, including
+  those from earlier analyses. If the ticket still shows no comment, check
+  the registration, repository access and work status. Leave saved state
+  and reservations intact. Treat `unready` paths as investigation material only.
+
 ## Changing, stopping and removing it
 
 - **Change** the criteria or the procedure here, in a PR with

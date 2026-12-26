@@ -88,6 +88,8 @@ class World:
         self.lost: set[str] = set()
         #: Fails once before anything is done.
         self.down: set[str] = set()
+        self.unconfirmed = False
+        self.uploads: list[str] = []
         self.before: dict[str, Callable[[], None]] = {}
         self.commit(FILES)
 
@@ -462,9 +464,13 @@ class World:
             answer = self.tickets[url] = {
                 "url": url,
                 "title": options["--title"],
+                "revision": 1,
                 "body": content,
                 "state": "open",
-                "assignee": {"name": options["--assignee"]},
+                "assignee": {
+                    "name": options["--assignee"],
+                    "assigned_at": self.stamp(),
+                },
                 "created_at": self.stamp(),
             }
         elif verb == "ticket update":
@@ -474,6 +480,7 @@ class World:
                 self.tickets[options["--url"]]["assignee"] = {"name": person}
         elif verb == "ticket attachment upload":
             path = Path(options["--file"])
+            self.uploads.append(path.name)
             assert path.stat().st_size <= 10 << 20
             if path.suffix == ".part":
                 self.parts[path.name] = path.read_bytes()
@@ -481,6 +488,13 @@ class World:
                 self.files[path.name] = json.loads(path.read_text("utf-8"))
             answer = {"markdown": f"[{path.name}](/files/{path.name})"}
         elif verb in ("ticket comment", "pr comment"):
+            if "--delivery-revision" in options:
+                assert (
+                    int(options["--delivery-revision"])
+                    == self.tickets[options["--url"]]["revision"]
+                )
+                if self.unconfirmed:
+                    return {"exit_code": 0, "stdout": '{"status":"offered"}'}
             self.say(options["--url"], "robot", content)
         elif verb == "chat post":
             assert options["--channel-name"] == "dev"
@@ -1773,3 +1787,193 @@ def test_recheck_upload_before_dismissal(
         world.analyses[0]["sarif_id"] = "another-upload"
     world.run()
     assert world.alerts[7]["state"] == ("open" if tamper else "dismissed")
+
+
+def test_refused_delivery_does_not_block_other_findings(world: World) -> None:
+    world.settings["assignee"] = "robot"
+    world.alert(7)
+    world.analyze(7)
+    world.run()
+    [ticket] = world.opened("robot")
+    url = ticket["url"]
+    world.state["materials"].clear()
+    world.alert(8)
+    world.analyze(7, 8)
+    for _ in range(2):
+        world.down.add("ticket comment")
+        assert "配布保留" in world.run()
+        assert len(world.opened("robot")) == len(world.posts) == len(world.runs)
+        assert url in world.state["supplements"]
+        assert "7" not in world.state["materials"]
+        assert "codeql-update" not in world.posts[-1]
+    ticket["assignee"] = None
+    world.run()
+    assert not world.comments.get(url)
+    ticket["assignee"] = {"name": "robot"}
+    world.lost.add("ticket comment")
+    world.run()
+    world.run()
+    assert len(world.comments[url]) == 1
+    assert world.state["materials"]["7"]["complete"]
+    assert len(world.posts) == len(world.runs)
+    assert (
+        len([name for name in world.uploads if name.startswith("codeql-update")]) == 1
+    )
+
+
+@pytest.mark.parametrize("posted", [False, True])
+def test_prior_delivery_and_later_analysis_are_both_accounted_for(
+    world: World, posted: bool
+) -> None:
+    world.alert(7)
+    world.analyze(7)
+    world.run()
+    [ticket] = world.opened("yuki")
+    url = ticket["url"]
+    world.state["materials"].clear()
+    for report in world.reports.values():
+        report["runs"][0].pop("properties")
+    (world.lost if posted else world.down).add("ticket comment")
+    world.run()
+    # A saved single batch and its pending marker from the previous release.
+    [batch] = world.state["supplements"][url]
+    world.state["pending"][f"materials:{url}"] = batch.pop("at")
+    del batch["recipient"]
+    world.state["supplements"][url] = batch
+    world.unconfirmed = True
+    world.commit({"note": "next"})
+    world.analyze(7)
+    assert "配布保留" in world.run()
+    assert not world.state["materials"].get("7", {}).get("complete")
+    assert len(world.comments.get(url, [])) == int(posted)
+    uploads = world.uploads.copy()
+    world.unconfirmed = False
+    world.run()
+    world.run()
+    partial, complete = world.comments[url]
+    assert "unready" in world.material(partial)["7"]["evidence"]
+    assert "unready" not in world.material(complete)["7"]["evidence"]
+    assert world.state["materials"]["7"]["complete"]
+    assert world.uploads == uploads
+    assert len(world.posts) == len(world.runs)
+
+
+def test_delivery_to_a_subset_does_not_send_a_retired_finding(world: World) -> None:
+    world.alert(7)
+    world.alert(8)
+    world.analyze(7, 8)
+    world.run()
+    [ticket] = world.opened("yuki")
+    world.state["materials"].clear()
+    world.down.add("ticket comment")
+    world.run()
+    world.alerts[8]["state"] = "fixed"
+    world.run()
+    world.run()
+    [comment] = world.comments[ticket["url"]]
+    assert list(world.material(comment)) == ["7"]
+    assert "8" not in world.state["materials"]
+
+
+@pytest.mark.parametrize("pending", [False, True])
+def test_reassigned_ticket_receives_fresh_evidence_once(
+    world: World, pending: bool
+) -> None:
+    world.alert(7)
+    world.analyze(7)
+    world.reports[1]["runs"][0].pop("properties")
+    world.run()
+    [ticket] = world.opened("yuki")
+    if pending:
+        world.commit({"note": "old"})
+        world.analyze(7)
+        world.down.add("ticket comment")
+        world.run()
+    ticket["assignee"] = {"name": "aiko"}
+    world.commit({"note": "current"})
+    world.analyze(7)
+    world.run()
+    world.run()
+    [comment] = world.comments[ticket["url"]]
+    assert world.branches["main"] in comment["body"]
+    assert "unready" not in world.material(comment)["7"]["evidence"]
+
+
+def test_unsent_paths_of_a_mixed_batch_can_be_recovered(world: World) -> None:
+    world.commit(
+        {
+            "store/store.go": STORE
+            + "".join(f'func Caller{i}() {{ read("x") }}\n' for i in range(5))
+        }
+    )
+    world.alert(7)
+    world.alert(8)
+
+    def analyze(first: list[int], second: list[int]) -> None:
+        world.commit({"note": world.stamp()})
+        world.analyze(7, 8)
+        run = world.reports[len(world.analyses) - 1]["runs"][0]
+        run.pop("properties")
+        for result, lines in zip(run["results"], [first, second], strict=True):
+            result["codeFlows"] = [
+                {"threadFlows": [{"locations": [_step(i), _step(8)]}]} for i in lines
+            ]
+        world.run()
+
+    analyze([13], [13])
+    [ticket] = world.opened("yuki")
+    world.down.add("ticket comment")
+    analyze([14, 15], [14, 15])
+    world.down.add("ticket comment")
+    analyze([16], [14, 15])
+    world.alerts[8]["state"] = "fixed"
+    analyze([16], [14, 15])
+    analyze([14, 15], [14, 15])
+    world.run()
+    assert [
+        len(world.material(c)["7"]["evidence"]["flows"])
+        for c in world.comments[ticket["url"]]
+    ] == [1, 2]
+
+
+def test_recovered_partial_batch_is_retired_after_reassignment(world: World) -> None:
+    world.alert(7)
+    world.analyze(7)
+    run = world.reports[1]["runs"][0]
+    results = run.pop("results")
+    world.run()
+    [ticket] = world.opened("yuki")
+    run["results"] = results
+    run.pop("properties")
+    world.down.add("ticket comment")
+    world.run()
+    ticket["assignee"] = {"name": "aiko"}
+    world.run()
+    assert len(world.comments[ticket["url"]]) == 1
+    ticket["assignee"] = {"name": "yuki"}
+    world.run()
+    assert len(world.comments[ticket["url"]]) == 1
+
+
+def test_legacy_delivery_checks_assignment_time_before_reusing_material(
+    world: World,
+) -> None:
+    world.alert(7)
+    world.analyze(7)
+    world.run()
+    [ticket] = world.opened("yuki")
+    url = ticket["url"]
+    world.state["materials"].clear()
+    world.down.add("ticket comment")
+    world.run()
+    [batch] = world.state["supplements"][url]
+    world.state["pending"][f"materials:{url}"] = batch.pop("at")
+    del batch["recipient"]
+    world.state["supplements"][url] = batch
+    world.settings["assignee"] = "aiko"
+    ticket["assignee"] = {"name": "aiko", "assigned_at": world.stamp()}
+    world.commit({"note": "fresh"})
+    world.analyze(7)
+    world.run()
+    [comment] = world.comments[url]
+    assert world.branches["main"] in comment["body"]

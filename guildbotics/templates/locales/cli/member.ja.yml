@@ -29,6 +29,7 @@ ja:
   owner_event: "このスレッドのオーナーのイベントを指定してください。"
   instruction_paused: "%{url} は一時停止中です。指示を記録し、オーナーが再開したときに作業へ渡します。このことをスレッドに返信してください。"
   instruction_sent: "%{url} の操作を行わず、原文を %{person} の作業に記録しました。返信は作業側が行います。"
+  delivery_registered: "資料の配布には登録済みコマンドを使用してください。"
   work_busy: "%{person} の %{kind}（%{url}）は作業途中です。依頼元に伝えてください。"
   work_owner: "%{url} の担当者または PR 作者だけが操作できます。"
   work_ambiguous: "%{url} の作業が複数あります。依頼元で対象のチケットを確認してください。"

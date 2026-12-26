@@ -857,10 +857,11 @@ class Upkeep:
         del self.state["pending"][key]
         return done
 
-    def marker(self, key: str) -> str:
+    def marker(self, key: str, at: str = "") -> str:
         """What tells one pending step from every other, the same one at
         another time included."""
-        return f"upkeep-{digest(self.name + key + self.state['pending'][key])[:16]}"
+        at = at or self.state["pending"][key]
+        return f"upkeep-{digest(self.name + key + at)[:16]}"
 
     def marked(self, marker: str) -> Json | None:
         """The ticket with the marker."""
@@ -2395,54 +2396,174 @@ class Upkeep:
         return self.attach_file(f"codeql-findings-{pull}-{head[:12]}", evidence)
 
     @staticmethod
-    def coverage(item: Json, previous: Json | None = None) -> Json:
-        """Record new paths across samples, but compare gaps on like paths only."""
+    def coverage(item: Json) -> Json:
+        """Describe only the paths included in this attachment."""
         evidence = item["evidence"]
         if not evidence.get("flows"):
             return {}
         if "unready" not in evidence:
             return {"complete": True}
-        previous = previous or {}
-        known = set(previous.get("flows", []))
-        paths = {flow["id"] for flow in evidence["flows"]}
-        sample = digest(json.dumps(sorted(paths)))
-        samples = previous.get("samples", {})
-        gaps = sorted(evidence["gaps"])
-        if paths <= known and not set(gaps) < set(samples.get(sample, [])):
-            return {}
-        return {"flows": sorted(known | paths), "samples": samples | {sample: gaps}}
+        paths = sorted({flow["id"] for flow in evidence["flows"]})
+        return {
+            "flows": paths,
+            "samples": {digest(json.dumps(paths)): sorted(evidence["gaps"])},
+        }
 
-    def supplement(self, url: str, alerts: list[Json], head: str) -> None:
-        # Keep the attachment and its recipients stable across a lost response.
+    @staticmethod
+    def improves(update: Json, known: Json) -> bool:
+        """Compare gaps only between samples with the same paths."""
+        if known.get("complete"):
+            return False
+        return bool(
+            update.get("complete")
+            or set(update.get("flows", [])) - set(known.get("flows", []))
+            or any(
+                set(gaps) < set(known.get("samples", {}).get(sample, []))
+                for sample, gaps in update.get("samples", {}).items()
+            )
+        )
+
+    @staticmethod
+    def include_coverage(target: Json, additions: Json) -> None:
+        """Combine actual attachment contents within one delivery state."""
+        for n, update in additions.items():
+            old = target.get(n, {})
+            if old.get("complete"):
+                continue
+            if update.get("complete"):
+                target[n] = update
+            else:
+                target[n] = {
+                    "flows": sorted(set(old.get("flows", [])) | set(update["flows"])),
+                    "samples": old.get("samples", {}) | update["samples"],
+                }
+
+    def new_material(
+        self, url: str, alerts: list[Json], head: str, previous: Json
+    ) -> Json | None:
+        materials = {
+            str(a["number"]): self.material(a, 0, head)
+            for a in alerts
+            if not previous.get(str(a["number"]), {}).get("complete")
+        }
+        updates = {
+            n: coverage
+            for n, item in materials.items()
+            if self.improves(coverage := self.coverage(item), previous.get(n, {}))
+        }
+        improved = {n: materials[n] for n in updates}
+        if not improved:
+            if any(not item["evidence"].get("flows") for item in materials.values()):
+                self.notes.append(
+                    f"{url} の調査資料が不足しています。{head} の解析結果と SARIF を再確認してください。"
+                )
+
+            return None
+        batch_id = digest(url + json.dumps(improved))[:12]
+        link = self.attach_file(f"codeql-update-{head[:12]}-{batch_id}", improved)
+        return {
+            "coverage": updates,
+            "body": f"`{head}` の調査資料を補いました。{link}\n\n`unready` がある場合は経路の完全性を確認できないため、自動判定できません。",
+        }
+
+    def supplement(self, ticket: Json, alerts: list[Json], head: str) -> None:
+        url = ticket["url"]
+        key = f"materials:{url}"
+        pending = self.state["pending"]
         sent = self.state["materials"]
-        pending = self.state.setdefault("supplements", {})
-        if url not in pending:
-            if not head:
-                return
-            materials = {str(a["number"]): self.material(a, 0, head) for a in alerts}
-            updates = {
-                n: coverage
-                for n, item in materials.items()
-                if (coverage := self.coverage(item, sent.get(n)))
-            }
-            improved = {n: materials[n] for n in updates}
-            if not improved:
-                if any(
-                    not item["evidence"].get("flows") for item in materials.values()
-                ):
-                    self.notes.append(
-                        f"{url} の調査資料が不足しています。{head} の解析結果と SARIF を再確認してください。"
-                    )
-                return
-            batch = digest(url + json.dumps(improved))[:12]
-            link = self.attach_file(f"codeql-update-{head[:12]}-{batch}", improved)
-            pending[url] = {
-                "coverage": updates,
-                "body": f"`{head}` の調査資料を補いました。{link}\n\n`unready` がある場合は経路の完全性を確認できないため、自動判定できません。",
-            }
-        self.comment(f"materials:{url}", "ticket", url, pending[url]["body"])
-        sent.update(pending.pop(url)["coverage"])
-        self.save()
+        batches = self.state.setdefault("supplements", {})
+        # The first batch may already have a marker from a lost reply.
+        queue = batches.get(url, [])
+        numbers = {str(a["number"]) for a in alerts}
+        assignment = ticket.get("assignee") or {}
+        assignee = assignment.get("name", "")
+        if isinstance(queue, dict):
+            # A single legacy batch has no recipient. Only an assignment
+            # predating its marker can establish who held the ticket.
+            at = pending.pop(key, None)
+            since = assignment.get("assigned_at")
+            unchanged = at and since and _moment(since) <= _moment(at)
+            queue["recipient"] = assignee if unchanged else ""
+            queue["at"] = at or stamp()
+            queue = batches[url] = [queue]
+            self.save()
+
+        def eligible(batch: Json) -> bool:
+            return (
+                bool(assignee)
+                and same(assignee, batch["recipient"])
+                and batch["coverage"].keys() <= numbers
+            )
+
+        def content(batch: Json) -> str:
+            return f"{batch['body']}\n\n<!-- {self.marker(key, batch['at'])} -->"
+
+        def received(body: str) -> bool:
+            return any(
+                same(c["author"], self.host.person) and c["body"] == body
+                for c in self.host.pages("ticket", "ticket_comments", url)
+            )
+
+        def confirm(batch: Json) -> None:
+            self.include_coverage(
+                sent, {n: c for n, c in batch["coverage"].items() if n in numbers}
+            )
+            queue.remove(batch)
+            self.save()
+            self.notes.append(f"資料の配布を確認しました。{url}")
+
+        # Reconcile before gathering. A reply may have been lost before the
+        # latest analysis retired some of the findings on this ticket.
+        for batch in queue.copy():
+            if received(content(batch)):
+                confirm(batch)
+
+        def needed(batch: Json) -> bool:
+            return any(
+                self.state["findings"].get(n) == url
+                and self.improves(update, sent.get(n, {}))
+                for n, update in batch["coverage"].items()
+            )
+
+        queue[:] = [batch for batch in queue if needed(batch)]
+        if not assignee:
+            self.notes.append(f"配布保留 {url} 担当者を確認し、再実行してください。")
+            return
+        previous = sent.copy()
+        for batch in queue:
+            if eligible(batch):
+                self.include_coverage(previous, batch["coverage"])
+        if head and (addition := self.new_material(url, alerts, head, previous)):
+            queue.append(addition | {"recipient": assignee, "at": stamp()})
+            batches[url] = queue
+            self.save()
+
+        for batch in queue.copy():
+            if not eligible(batch):
+                continue
+            body = content(batch)
+            self.host.member(
+                "ticket",
+                "comment",
+                "--url",
+                url,
+                "--delivery-revision",
+                str(ticket["revision"]),
+                content=body,
+            )
+            if not received(body):
+                self.notes.append(
+                    f"配布保留 {url} 受領未確認です。添付コメントを確認し、再実行してください。"
+                )
+                break
+            confirm(batch)
+        queue[:] = [batch for batch in queue if needed(batch)]
+        if not queue:
+            batches.pop(url, None)
+        elif any(not eligible(batch) for batch in queue):
+            self.notes.append(
+                f"配布保留 {url} 担当または対象が変わった資料は転送せず、次の解析で再取得します。"
+            )
 
     def findings(self) -> list[Json]:
         """Give every open finding of the default branch to a member, one ticket
@@ -2480,6 +2601,7 @@ class Upkeep:
                 if ticket["url"] not in known.values():
                     self.state["closing"].append(ticket["url"])
             del self.state["pending"][key]
+        tickets: dict[str, Json] = {}
         updates: dict[str, list[Json]] = {}
         groups: dict[tuple[str, str], list[Json]] = {}
         for alert in alerts:
@@ -2489,7 +2611,18 @@ class Upkeep:
                 continue
             why, person = rec.get("again") or "", self.assignee
             if number in known:
-                if self.ticket(known[number])["state"] == "open":
+                url = known[number]
+                if url not in tickets:
+                    try:
+                        tickets[url] = self.ticket(url)
+                    except Delay, Problem:
+                        self.notes.append(
+                            f"配布保留 {url} チケットを読み取れるか確認してください。"
+                        )
+                        tickets[url] = {}
+                if not tickets[url]:
+                    continue
+                if tickets[url]["state"] == "open":
                     if not sent.get(number, {}).get("complete"):
                         updates.setdefault(known[number], []).append(alert)
                     continue
@@ -2516,7 +2649,12 @@ class Upkeep:
                 del self.state["supplements"][url]
                 self.state["pending"].pop(f"materials:{url}", None)
         for url, batch in updates.items():
-            self.supplement(url, batch, analyzed)
+            try:
+                self.supplement(tickets[url], batch, analyzed)
+            except Delay, Problem:
+                self.notes.append(
+                    f"配布保留 {url} 担当者・対象の指摘・作業の停止状態と添付コメントを確認し、再実行してください。"
+                )
         for (rule, person), found in groups.items():
             rows = [
                 row(alert) + (f"\n  {alert['why']}" if alert["why"] else "")

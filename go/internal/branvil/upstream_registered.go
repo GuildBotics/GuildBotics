@@ -127,6 +127,12 @@ func (a *App) IsRegistered(run RegisteredRun) (bool, error) {
 	return len(found) > 0, err
 }
 
+// RegisteredFor rechecks the repository scope at the time of delivery.
+func (a *App) RegisteredFor(run RegisteredRun, repo string) (bool, error) {
+	found, err := a.registrations(run)
+	return slices.ContainsFunc(found, func(x registeredRepository) bool { return x.repo.Path == repo }), err
+}
+
 // RegisteredWrites are the operations that change something upstream.
 var RegisteredWrites = []string{"start", "retry", "change_alert"}
 

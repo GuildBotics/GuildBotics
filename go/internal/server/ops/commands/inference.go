@@ -96,6 +96,12 @@ func (s *Started) commandSession(ctx context.Context, c environment.Command, res
 		}
 		t.broker = host.NewNativeBroker(ctx, host.Invocation{
 			PersonID: c.PersonID, RunID: c.RunID, TraceID: c.TraceID, WorkKind: c.WorkKind, WorkIdentity: c.WorkIdentity,
+			RegisteredFor: func(repo string) (bool, error) {
+				if registered == nil {
+					return false, nil
+				}
+				return r.codeHost().RegisteredFor(*registered, repo)
+			},
 			Cwd: c.Cwd, Access: c.Access, Repair: s.repair, ChatSubject: subject, ParticipantLabels: labels,
 		}, r.MemberHandler(c.Workspace, session.Processes), nil)
 	}
