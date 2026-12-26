@@ -6,10 +6,11 @@ import asyncio
 import json
 import os
 import re
+from contextlib import suppress
 from dataclasses import replace
 from datetime import UTC, datetime
 from logging import getLogger
-from typing import Any
+from typing import Any, NoReturn
 
 from guildbotics.guest.provider_process import (
     StreamJsonAdapter,
@@ -22,6 +23,7 @@ from guildbotics.guest.provider_process import (
 )
 from guildbotics.guest.turn import (
     MEMBER_TOOL_TIMEOUT_SECONDS,
+    Turn,
     TurnBroker,
     TurnError,
     start_turn,
@@ -58,8 +60,17 @@ _ENVIRONMENT = {"IS_SANDBOX": "1"}
 # what they do not allow is refused, and a repository's settings, which may
 # name another login or run a helper outside the sandbox, are not read. The
 # value names those settings, whose hook prints it when a session starts: a
-# CLI that has not printed it before its work begins did not apply them.
+# CLI is given its work only once it has printed it, and so applied them.
 _POLICY_ENV = "GUILDBOTICS_CLAUDE_POLICY"
+# What starts a session without any work in it, as the Agent SDK does before
+# it has a prompt.
+_INITIALIZE = {
+    "type": "control_request",
+    "request_id": "initialize",
+    "request": {"subtype": "initialize", "hooks": None},
+}
+# How long a CLI starting may print nothing: its hook only prints.
+_START_SECONDS = 60.0
 _ISOLATED_PERMISSION_MODE = "dontAsk"
 #: The effort-mapping keys Claude Code can act on: the model it runs and the
 #: effort level it runs at.
@@ -151,12 +162,14 @@ class ClaudeStreamJsonAdapter(StreamJsonAdapter):
         active_items: dict[str, AgentEvent] = {}
         background = False
 
-        def write_user(text: str) -> None:
-            content = [{"type": "text", "text": text}]
-            message = {"type": "user", "message": {"role": "user", "content": content}}
+        def write(message: dict[str, Any]) -> None:
             process.stdin.write(
                 (json.dumps(message, ensure_ascii=False) + "\n").encode()
             )
+
+        def write_user(text: str) -> None:
+            content = [{"type": "text", "text": text}]
+            write({"type": "user", "message": {"role": "user", "content": content}})
 
         replay: asyncio.Future[bool] | None = None
         pending = ""
@@ -173,34 +186,40 @@ class ClaudeStreamJsonAdapter(StreamJsonAdapter):
                 raise
             return await replay
 
-        write_user(broker.prompt(prompt))
         policy_event = AgentEvent(
             AgentEventKind.APPROVAL,
             "policy",
             approval=permission_mode,
             details={"bash_sandbox": bool(policy)},
         )
-        protected = not policy
-        if protected:
+
+        async def flush() -> None:
+            # A CLI that ended already says why in what it printed.
+            with suppress(OSError):
+                await process.stdin.drain()
+
+        async def give_work(environment: Turn) -> None:
             events.append(policy_event)
             await publish(emit, policy_event)
-        await process.stdin.drain()
-        self._environment.listen(deliver)
+            write_user(broker.prompt(prompt))
+            await flush()
+            environment.listen(deliver)
+
+        protected = not policy
+        if protected:
+            await give_work(self._environment)
+        else:
+            write(_INITIALIZE)
+            await flush()
         try:
             async with turn_deadline(_LABEL, self._timeout, self.interrupt) as restart:
-                while (raw := await output.next_event()) is not None:
+                while (raw := await self._next_event(output, protected)) is not None:
                     if not protected:
                         if _applied_policy(raw) == policy:
                             protected = True
-                            events.append(policy_event)
-                            await publish(emit, policy_event)
-                        elif _begins_work(raw):
-                            # At once: what it would do next is not contained.
-                            await self._stop_provider()
-                            raise AgentRuntimeError(
-                                AgentRuntimeErrorCategory.CONFIGURATION,
-                                t("intelligences.cli_agent.claude_unprotected"),
-                            )
+                            await give_work(self._environment)
+                        elif _past_start(raw):
+                            await self._refuse_unprotected()
                     if (
                         raw.get("type") == "user"
                         and raw.get("isReplay")
@@ -328,6 +347,25 @@ class ClaudeStreamJsonAdapter(StreamJsonAdapter):
             effort=effective_effort,
         )
 
+    async def _next_event(
+        self, output: StreamJsonProcess, protected: bool
+    ) -> dict[str, Any] | None:
+        """The CLI's next event, which one not yet ``protected`` prints soon."""
+        try:
+            return await asyncio.wait_for(
+                output.next_event(), None if protected else _START_SECONDS
+            )
+        except TimeoutError:
+            return await self._refuse_unprotected()
+
+    async def _refuse_unprotected(self) -> NoReturn:
+        """Stop a CLI that did not show that it applied its settings."""
+        await self._stop_provider()
+        raise AgentRuntimeError(
+            AgentRuntimeErrorCategory.CONFIGURATION,
+            t("intelligences.cli_agent.claude_unprotected"),
+        )
+
 
 def _applied_policy(raw: dict[str, Any]) -> str:
     """The managed settings a session start's hook says are applied, if any."""
@@ -336,12 +374,12 @@ def _applied_policy(raw: dict[str, Any]) -> str:
     return str(raw.get("stdout", "")).strip()
 
 
-def _begins_work(raw: dict[str, Any]) -> bool:
-    """Whether the CLI is past its start: of what comes before, only its own
-    system messages, the prompt it repeats and the error it ends with."""
+def _past_start(raw: dict[str, Any]) -> bool:
+    """Whether the CLI is past its start, which prints only system messages,
+    the answer to the initialization and the error it ends with."""
     if raw.get("type") == "system":
         return raw.get("subtype") == "init"
-    return raw.get("type") != "user" and not raw.get("is_error")
+    return raw.get("type") != "control_response" and not raw.get("is_error")
 
 
 def _claude_mcp_config(broker: TurnBroker) -> str:

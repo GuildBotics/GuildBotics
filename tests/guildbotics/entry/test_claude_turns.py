@@ -14,7 +14,7 @@ from typing import Any
 
 import pytest
 
-from guildbotics.guest import factory, interruption, provider_process
+from guildbotics.guest import claude, factory, interruption, provider_process
 from guildbotics.guest.claude import ClaudeStreamJsonAdapter
 from guildbotics.intelligences.agent_runtime.models import (
     AgentEventKind,
@@ -407,7 +407,9 @@ async def test_claude_in_its_own_environment_runs_with_its_own_login_and_sandbox
     login = tmp_path / ".credentials.json"
     login.write_text("its own", encoding="utf-8")
     host.turn_files = {str(login): '{"stand_in": true}'}
-    _claude(guest, host, log, [_applied(), _init(), _result()])
+    # Its first line is the start of a session, answered with its protection;
+    # the work follows only then.
+    _claude(guest, host, log, [_applied(), "read_user", _init(), _result()])
 
     reply = await guest.run("ask")
 
@@ -427,6 +429,9 @@ async def test_claude_in_its_own_environment_runs_with_its_own_login_and_sandbox
     assert not {"IS_SANDBOX", "ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN"} & set(env)
     (policy,) = [e for e in host.events() if e.kind is AgentEventKind.APPROVAL]
     assert (policy.approval, policy.details) == ("dontAsk", {"bash_sandbox": True})
+    assert "Say hello" not in _logged(log, "stdin")
+    (work,) = _logged(log, "instruction")["message"]["content"]
+    assert work["text"].endswith("\n\nSay hello")
 
 
 @pytest.mark.asyncio
@@ -437,27 +442,39 @@ async def test_claude_in_its_own_environment_runs_with_its_own_login_and_sandbox
         pytest.param([_init()], id="settings-ignored"),
         pytest.param([_applied("policy-0"), _init()], id="other-settings"),
         pytest.param([_result()], id="no-start"),
+        pytest.param([], id="silent"),
     ],
 )
-async def test_claude_that_did_not_apply_its_protection_is_stopped_before_it_works(
-    guest, host, tmp_path, start
+async def test_claude_that_did_not_apply_its_protection_is_given_no_work(
+    guest, host, tmp_path, monkeypatch, start
 ):
+    if not start:
+        monkeypatch.setattr(claude, "_START_SECONDS", 0.5)
     log = tmp_path / "claude.log"
-    _claude(guest, host, log, [*start, _result("unprotected")], linger=True)
+    _claude(guest, host, log, [*start, "read_user"], linger=True)
 
     reply = await guest.run("ask")
 
     assert reply.failure is not None
     result = reply.failure.cli_agent_result
     assert result is not None and result["error_category"] == "configuration"
-    assert _ended(_logged(log, "pid"))
+    entries = read_log(log)
+    assert all(_ended(entry["pid"]) for entry in entries if "pid" in entry)
+    # Neither the work nor an instruction for it was sent, or asked for.
+    assert not [entry for entry in entries if "instruction" in entry]
+    assert "Say hello" not in json.dumps(entries)
+    assert "wait_instruction" not in host.names()
     assert not [e for e in host.events() if e.kind is AgentEventKind.APPROVAL]
 
 
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("own_environment")
-async def test_claude_whose_sandbox_cannot_start_says_so_itself(guest, host, tmp_path):
-    _claude(guest, host, tmp_path / "log", [_error_result("sandbox required")])
+@pytest.mark.parametrize("start", [[], [_applied()]], ids=["first", "after-its-hook"])
+async def test_claude_whose_sandbox_cannot_start_says_so_itself(
+    guest, host, tmp_path, start
+):
+    lines = [*start, _error_result("sandbox required")]
+    _claude(guest, host, tmp_path / "log", lines)
 
     reply = await guest.run("ask")
 
