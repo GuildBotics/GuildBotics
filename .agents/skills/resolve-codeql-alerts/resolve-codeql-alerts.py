@@ -17,14 +17,15 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from datetime import UTC, datetime, timedelta
 from pathlib import Path, PurePosixPath
 from typing import Any
 from urllib.parse import unquote
 
-from guildbotics.guest.host_client import command_window
-from guildbotics.intelligences.agent_runtime.wire import HostCallError
+if __name__ != "__main__":
+    from guildbotics.guest.host_client import command_window
+    from guildbotics.intelligences.agent_runtime.wire import HostCallError
 
 COMMAND_METADATA = {
     "description": {
@@ -148,6 +149,146 @@ def elapsed(at: str, limit: timedelta) -> bool:
 
 def digest(text: str) -> str:
     return hashlib.sha256(text.encode()).hexdigest()
+
+
+WORKFLOW = ".github/workflows/codeql.yml"
+MARKER = "CodeQL paths "
+
+
+def path_limit(value: Any) -> int:
+    return int(value) if re.fullmatch(r"[1-9][0-9]{0,8}", str(value)) else 0
+
+
+def step_of(item: Json) -> tuple[str, int, str]:
+    at = item["physicalLocation"]
+    return (
+        unquote(at["artifactLocation"]["uri"]),
+        (at.get("region") or {}).get("startLine", 0),
+        (item.get("message") or {}).get("text", ""),
+    )
+
+
+def path_proof(
+    run: Json,
+    limit: int,
+    repository: str,
+    commit: str,
+    category: str,
+    number: str,
+    attempt: str,
+    upload: str,
+) -> str:
+    """Bind the entire multiset of results, before GitHub assigns alert numbers."""
+
+    def result_key(result: Json) -> str:
+        flows = [
+            [
+                [step_of(step["location"]) for step in thread["locations"]]
+                for thread in flow["threadFlows"]
+            ]
+            for flow in result.get("codeFlows") or []
+        ]
+        return digest(
+            json.dumps(
+                [
+                    result["ruleId"],
+                    [step_of(item) for item in result["locations"]],
+                    flows,
+                ]
+            )
+        )
+
+    results = sorted(result_key(result) for result in run["results"])
+    return digest(
+        json.dumps(
+            [
+                repository,
+                WORKFLOW,
+                commit,
+                category,
+                number,
+                attempt,
+                upload,
+                limit,
+                results,
+            ]
+        )
+    )
+
+
+def write_proof(directory: Path, env: Mapping[str, str]) -> str:
+    try:
+        [report] = directory.glob("*.sarif")
+        [run] = json.loads(report.read_bytes())["runs"]
+        limit = path_limit(run["properties"]["maxPaths"])
+        if (
+            limit
+            and limit == path_limit(env["MAX_PATHS"])
+            and env["SARIF_ID"]
+            and env["GITHUB_WORKFLOW_REF"]
+            == f"{env['GITHUB_REPOSITORY']}/{WORKFLOW}@{env['GITHUB_REF']}"
+        ):
+            proof = path_proof(
+                run,
+                limit,
+                env["GITHUB_REPOSITORY"],
+                env["GITHUB_SHA"],
+                env["CATEGORY"],
+                env["GITHUB_RUN_ID"],
+                env["GITHUB_RUN_ATTEMPT"],
+                env["SARIF_ID"],
+            )
+            return f"{limit} {proof}"
+    except OSError, ValueError, KeyError, TypeError, AttributeError:
+        pass
+    return "unknown"
+
+
+def verified_limit(analysis: Json, runs: list[Json], run: Json) -> int:
+    properties = run.get("properties") or {}
+    if not isinstance(properties, dict):
+        return 0
+    limit = path_limit(properties.get("maxPaths"))
+    if "path_job" not in analysis:
+        return limit
+    workflow, job, repository, branch = analysis["path_job"]
+    steps = [step for step in job.get("steps") or [] if step["name"].startswith(MARKER)]
+    if not steps:
+        return limit
+    if (
+        len(steps) != 1
+        or len(runs) != 1
+        or steps[0].get("conclusion") != "success"
+        or not 0 < job["run_attempt"] <= workflow["run_attempt"]
+        or job["name"] != f"Analyze ({analysis['category'].removeprefix('/language:')})"
+        or workflow.get("path") != WORKFLOW
+        or workflow.get("head_branch") != branch
+        or analysis.get("ref") != f"refs/heads/{branch}"
+        or any(
+            (workflow.get(key) or {}).get("full_name") != repository
+            for key in ("repository", "head_repository")
+        )
+        or not analysis.get("sarif_id")
+    ):
+        return 0
+    value, _, proof = steps[0]["name"].removeprefix(MARKER).partition(" ")
+    generated = path_limit(value)
+    if not generated or ("maxPaths" in properties and generated != limit):
+        return 0
+    try:
+        expected = path_proof(
+            run,
+            generated,
+            repository,
+            analysis["commit_sha"],
+            analysis["category"],
+            str(workflow["id"]),
+            str(job["run_attempt"]),
+            analysis["sarif_id"],
+        )
+    except KeyError, TypeError, AttributeError:
+        return 0
+    return generated if proof == expected else 0
 
 
 def same(one: str, other: str) -> bool:
@@ -953,7 +1094,10 @@ class Upkeep:
             if result and result.get("error"):
                 item["state"], item["error"] = "failed", result["error"]
             elif result and succeeded:
-                item["state"], item["analysis"] = "reported", result
+                item["state"], item["analysis"] = (
+                    "reported",
+                    result | {"path_job": (run, job, self.name, self.branch)},
+                )
             elif succeeded:
                 item["state"] = "missing_result"
             elif job["conclusion"] == "cancelled":
@@ -1130,7 +1274,7 @@ class Upkeep:
             }
         )
         results = []
-        for analysis in analyses:
+        for analysis, source in zip(analyses, evidence["analyses"], strict=True):
             name = analysis["category"]
             version = (analysis.get("tool") or {}).get("version")
             runs = self.report_of(analysis).get("runs")
@@ -1143,6 +1287,7 @@ class Upkeep:
                     raise Problem(f"{name} の結果に、指摘の一覧がありません。")
                 for pack in run["tool"].get("extensions") or []:
                     version += f" {pack['name']}@{pack.get('semanticVersion', '')}"
+                limit = None
                 for result in run["results"]:
                     if (result.get("properties") or {}).get(
                         "github/alertNumber"
@@ -1153,11 +1298,18 @@ class Upkeep:
                             f"{name} は、この指摘を別のルールで報告しています。"
                         )
                     # A limit applies only to the paths of this run's results.
-                    limit = str((run.get("properties") or {}).get("maxPaths", ""))
+                    if limit is None:
+                        limit = verified_limit(analysis, runs, run)
+                        if "path_job" in analysis:
+                            workflow, job, _, _ = analysis["path_job"]
+                            source.update(
+                                run=workflow["id"], attempt=job["run_attempt"]
+                            )
+                        source.setdefault("path_limits", []).append(limit or None)
                     why = ""
-                    if not limit.isdecimal() or int(limit) < 1:
-                        why = "経路の上限（maxPaths）が不明です。上限を記録した SARIF を再取得してください。"
-                    elif len(result.get("codeFlows") or []) >= int(limit):
+                    if not limit:
+                        why = "経路の上限（maxPaths）が不明です。生成時の記録と取得した SARIF を照合できるよう、再取得または再解析してください。"
+                    elif len(result.get("codeFlows") or []) >= limit:
                         why = f"経路が上限の {limit} 件に達しました。上限を増やして再解析してください。"
                     if why:
                         message = f"{name} の解析 {analysis['id']}: {why}"
@@ -1186,14 +1338,6 @@ class Upkeep:
         steps: dict[tuple[str, int, str], int] = {}
         texts: list[str] = []
         flows: dict[str, Json] = {}
-
-        def step_of(location: Json) -> tuple[str, int, str]:
-            at = location["physicalLocation"]
-            return (
-                unquote(at["artifactLocation"]["uri"]),
-                (at.get("region") or {}).get("startLine", 0),
-                (location.get("message") or {}).get("text", ""),
-            )
 
         def enter_at(kind: str, step: tuple[str, int, str]) -> Json:
             entry = code.entry(kind, step[0], step[1])
@@ -2589,3 +2733,11 @@ def main(context: Any) -> str:
     client = command_window()
     assert client is not None
     return maintain(client.call, context.person.person_id)
+
+
+if __name__ == "__main__":
+    import os
+    import sys
+
+    with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
+        print("proof=" + write_proof(Path(sys.argv[1]), os.environ), file=output)

@@ -94,6 +94,7 @@ jobs:
     env:
       # Pull requests would extract only the changed files, failing "expect".
       CODEQL_OVERLAY_DATABASE_MODE: ${{ matrix.expect && 'none' || '' }}
+      MAX_PATHS: "1000"
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -139,11 +140,35 @@ jobs:
           # The results state the limit, so that a reader of them knows whether
           # an alert may have more (.agents/skills/resolve-codeql-alerts).
           CODEQL_ACTION_EXTRA_OPTIONS: >-
-            {"database": {"interpret-results": ["--max-paths", "1000",
-            "--sarif-run-property=maxPaths=1000"]}}
+            {"database": {"interpret-results": ["--max-paths", "${{ env.MAX_PATHS }}",
+            "--sarif-run-property=maxPaths=${{ env.MAX_PATHS }}"]}}
         with:
+          output: ${{ runner.temp }}/codeql-results
           category: /language:${{ matrix.category }}
           upload: ${{ vars.CODEQL_ADVANCED_SETUP == 'true' && 'always' || 'never' }}
+
+      # Only the limit and a digest enter the job metadata. The registered
+      # command can read step names for each attempt without downloading logs.
+      - uses: actions/setup-python@v6
+        if: >-
+          vars.CODEQL_ADVANCED_SETUP == 'true' && github.event_name != 'pull_request' &&
+          github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        with:
+          python-version: "3.14"
+
+      - name: Check generated CodeQL paths
+        id: paths
+        if: >-
+          vars.CODEQL_ADVANCED_SETUP == 'true' && github.event_name != 'pull_request' &&
+          github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        env:
+          CATEGORY: /language:${{ matrix.category }}
+          SARIF_ID: ${{ steps.analyze.outputs.sarif-id }}
+        run: python -I .agents/skills/resolve-codeql-alerts/resolve-codeql-alerts.py "$RUNNER_TEMP/codeql-results"
+
+      - name: CodeQL paths ${{ steps.paths.outputs.proof }}
+        if: steps.paths.outcome == 'success'
+        run: "true"
 
       - name: Report that the results were not uploaded
         if: vars.CODEQL_ADVANCED_SETUP != 'true'
