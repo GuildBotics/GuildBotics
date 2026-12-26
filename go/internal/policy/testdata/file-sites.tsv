@@ -210,7 +210,7 @@ image	go/internal/environment/host/image_archive.go UncompressedArchive os.Creat
 image	go/internal/environment/host/image_archive.go UncompressedArchive os.Remove x1
 image	go/internal/environment/host/image_archive.go openArchive os.Open x1
 device	go/internal/environment/language_other.go OSTimeZone os.Readlink x1
-asset	go/internal/environment/recipe.go LoadRecipe os.ReadFile x2
+asset	go/internal/environment/recipe.go loadRecipe os.ReadFile x2
 transfer	go/internal/environment/relocation/runtime.go RuntimeMove.Apply base.AtomicWrite x1
 transfer	go/internal/environment/relocation/runtime.go RuntimeMove.Snapshots os.Lstat x1
 transfer	go/internal/environment/relocation/runtime.go RuntimeMove.disks os.Lstat x1

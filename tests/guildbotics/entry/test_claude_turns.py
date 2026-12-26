@@ -373,6 +373,29 @@ async def test_a_resumed_turn_runs_claude_in_its_session_and_records_what_it_did
 
 
 @pytest.mark.asyncio
+async def test_claude_in_its_own_environment_runs_its_tools_in_its_sandbox(
+    guest, host, tmp_path, monkeypatch
+):
+    monkeypatch.delenv("IS_SANDBOX", raising=False)
+    monkeypatch.setenv("GUILDBOTICS_CLAUDE_ISOLATED", "1")
+    log = tmp_path / "claude.log"
+    _claude(guest, host, log, [_init(), _result()])
+
+    reply = await guest.run("ask")
+
+    assert reply.failure is None
+    (args,) = argv(log)
+    assert args[args.index("--permission-mode") + 1] == "dontAsk"
+    # Nothing on the command line loosens the managed settings, and the
+    # repository's settings are not read.
+    assert "--settings" not in args
+    assert args[args.index("--setting-sources") + 1] == "user"
+    assert "IS_SANDBOX" not in _logged(log, "env")
+    (policy,) = [e for e in host.events() if e.kind is AgentEventKind.APPROVAL]
+    assert (policy.approval, policy.details) == ("dontAsk", {"bash_sandbox": True})
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("seeded", "parameters", "effort", "level", "flags", "reported_effort"),
     [

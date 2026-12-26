@@ -4,11 +4,13 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -26,6 +28,11 @@ type Boot struct {
 	// ScratchMiB is the size of a private directory in memory; zero is
 	// ScratchMiB.
 	ScratchMiB uint32
+	// User is who the microVM's processes run as; "" is the image's user.
+	User string
+	// Setup is run as root before any other process: a microVM whose setup
+	// fails does not start.
+	Setup []string
 	// Release, if set, is called once the microVM is removed: what it holds
 	// on the host is held until then.
 	Release func()
@@ -96,8 +103,11 @@ func (r *Runtime) Start(ctx context.Context, b Boot) (*Machine, error) {
 	removeStaleDisks(ctx, sdkVolumes, r.volumes(), time.Now(), m.log)
 	// The named disks stay held, as the host's files, until it is removed.
 	mountList := slices.Clone(b.Mounts)
-	release, err := holdDisks(ctx, mountList)
+	release, err := r.holdDisks(ctx, m.name, mountList)
 	if err != nil {
+		if ctx.Err() == nil {
+			err = failed(err)
+		}
 		m.Close()
 		if b.Release != nil {
 			b.Release()
@@ -125,21 +135,46 @@ func (r *Runtime) Start(ctx context.Context, b Boot) (*Machine, error) {
 		sandbox, err := m.createSandbox(ctx, volumes,
 			root.source(m.clone, config), msb.WithPullPolicy(msb.PullPolicyNever),
 			msb.WithMemory(b.MemoryMiB), msb.WithCPUs(b.CPUs), msb.WithWorkdir("/"),
-			msb.WithNetwork(b.Network.config()))
+			msb.WithNetwork(b.Network.config()), msb.WithUser(b.User))
 		if err != nil {
 			return failed(err)
 		}
 		m.sandbox = sandbox
-		// The policy and the resolvers are IPv4: no tool may wait on IPv6.
-		ipv4, err := m.sandbox.Exec(ctx, "sh", []string{"-ec", "echo 1 > /proc/sys/net/ipv6/conf/all/disable_ipv6"})
-		if err == nil && !ipv4.Success() {
-			err = failure("exit_code", nil, "code", strconv.Itoa(ipv4.ExitCode()))
-		}
-		if err != nil {
-			return failure("ipv4_only_failed", err)
-		}
-		return nil
+		return setUp(b.Setup, func(argv []string) (int, string, error) {
+			output, err := sandbox.Exec(ctx, argv[0], argv[1:], msb.WithExecUser(rootUser))
+			if err != nil {
+				return 0, "", err
+			}
+			return output.ExitCode(), output.Stderr(), nil
+		})
 	})
+}
+
+// rootUser is who the host's own work in a microVM runs as.
+const rootUser = "root"
+
+// setUp turns the guest to IPv4 only, then runs setup, if any, with run,
+// which answers the exit code and the standard error.
+func setUp(setup []string, run func(argv []string) (int, string, error)) error {
+	// The policy and the resolvers are IPv4: no tool may wait on IPv6.
+	code, _, err := run([]string{"sh", "-ec", "echo 1 > /proc/sys/net/ipv6/conf/all/disable_ipv6"})
+	if err == nil && code != 0 {
+		err = failure("exit_code", nil, "code", strconv.Itoa(code))
+	}
+	if err != nil {
+		return failure("ipv4_only_failed", err)
+	}
+	if len(setup) == 0 {
+		return nil
+	}
+	code, reason, err := run(setup)
+	if err == nil && code != 0 {
+		err = errors.New(strings.TrimSpace(reason))
+	}
+	if err != nil {
+		return failure("setup_failed", err)
+	}
+	return nil
 }
 
 // Close stops the microVM and removes it with its disks, once.

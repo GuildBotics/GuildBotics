@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -23,8 +24,27 @@ type Recipe struct {
 	Steps []Step
 }
 
-// LoadRecipe reads the recipe the templates directory ships.
+// LoadRecipe reads the recipe the templates directory ships, with every AI
+// CLI it provisions.
 func LoadRecipe(templates string) (Recipe, error) {
+	return loadRecipe(templates, func(string) bool { return true })
+}
+
+// RecipeFor is the recipe with only the AI CLIs named: a snapshot that has
+// another one goes by another name.
+func RecipeFor(templates string, names ...string) (Recipe, error) {
+	missing := slices.Clone(names)
+	recipe, err := loadRecipe(templates, func(name string) bool {
+		missing = slices.DeleteFunc(missing, func(m string) bool { return m == name })
+		return slices.Contains(names, name)
+	})
+	if err == nil && len(missing) > 0 {
+		err = fmt.Errorf("no such AI CLI: %s", strings.Join(missing, ", "))
+	}
+	return recipe, err
+}
+
+func loadRecipe(templates string, selected func(name string) bool) (Recipe, error) {
 	dir := filepath.Join(templates, "environment")
 	var pins struct {
 		Image         string            `json:"image"`
@@ -36,11 +56,12 @@ func LoadRecipe(templates string) (Recipe, error) {
 		Venv          string            `json:"venv"`
 		CodeRoot      string            `json:"code_root"`
 	}
-	var provision []struct {
+	type provisioned struct {
 		Name    string `json:"name"`
 		Package string `json:"package"`
 		Install string `json:"install"`
 	}
+	var provision []provisioned
 	for name, into := range map[string]any{"recipe.json": &pins, "cli_provision.json": &provision} {
 		data, err := os.ReadFile(filepath.Join(dir, name))
 		if err == nil {
@@ -50,6 +71,7 @@ func LoadRecipe(templates string) (Recipe, error) {
 			return Recipe{}, err
 		}
 	}
+	provision = slices.DeleteFunc(provision, func(p provisioned) bool { return !selected(p.Name) })
 	requirements, err := os.ReadFile(filepath.Join(dir, "requirements.txt"))
 	if err != nil {
 		return Recipe{}, err
@@ -78,7 +100,9 @@ func LoadRecipe(templates string) (Recipe, error) {
 			packages = append(packages, p.Package)
 		}
 	}
-	step("npm", "npm install -g "+base.ShellJoin(packages...)+"\nnpm cache clean --force")
+	if len(packages) > 0 {
+		step("npm", "npm install -g "+base.ShellJoin(packages...)+"\nnpm cache clean --force")
+	}
 	for _, p := range provision {
 		if p.Install != "" {
 			step(p.Name, p.Install)

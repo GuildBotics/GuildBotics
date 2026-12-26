@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import re
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -51,6 +52,12 @@ _SESSION_SETTINGS = json.dumps({"sandbox": {"enabled": False}}, separators=(",",
 # sandbox (the check its container images satisfy the same way). The turn is
 # root inside the microVM, and the microVM is that sandbox.
 _ENVIRONMENT = {"IS_SANDBOX": "1"}
+# Set by the host in the environment that is Claude Code's own. The turn is
+# not root there, and the managed settings put every tool in the CLI's sandbox:
+# what they do not allow is refused, and a repository's settings, which may
+# name another login or run a helper outside the sandbox, are not read.
+_ISOLATED_ENV = "GUILDBOTICS_CLAUDE_ISOLATED"
+_ISOLATED_PERMISSION_MODE = "dontAsk"
 #: The effort-mapping keys Claude Code can act on: the model it runs and the
 #: effort level it runs at.
 _EFFORT_SETTING_KEYS = frozenset({"model", "effort"})
@@ -85,7 +92,11 @@ class ClaudeStreamJsonAdapter(StreamJsonAdapter):
         conversation: ConversationRecord,
         emit: EventSink,
     ) -> AgentTerminalResult:
-        self._environment = await start_turn(context, "claude", env=_ENVIRONMENT)
+        isolated = os.environ.get(_ISOLATED_ENV) == "1"
+        permission_mode = _ISOLATED_PERMISSION_MODE if isolated else _PERMISSION_MODE
+        self._environment = await start_turn(
+            context, "claude", env={} if isolated else _ENVIRONMENT
+        )
         broker = self._environment.broker
         args = [
             self._executable,
@@ -97,10 +108,13 @@ class ClaudeStreamJsonAdapter(StreamJsonAdapter):
             "--verbose",
             "--include-partial-messages",
             "--replay-user-messages",
-            "--settings",
-            _SESSION_SETTINGS,
+            *(
+                ("--setting-sources", "user")
+                if isolated
+                else ("--settings", _SESSION_SETTINGS)
+            ),
             "--permission-mode",
-            _PERMISSION_MODE,
+            permission_mode,
             "--mcp-config",
             _claude_mcp_config(broker),
             "--strict-mcp-config",
@@ -157,8 +171,8 @@ class ClaudeStreamJsonAdapter(StreamJsonAdapter):
         policy_event = AgentEvent(
             AgentEventKind.APPROVAL,
             "policy",
-            approval=_PERMISSION_MODE,
-            details={"bash_sandbox": False},
+            approval=permission_mode,
+            details={"bash_sandbox": isolated},
         )
         events.append(policy_event)
         await publish(emit, policy_event)
