@@ -5,8 +5,10 @@ import (
 	"encoding/json/jsontext"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -64,14 +66,20 @@ func (d *dailyWorld) analyze(ref, commit, code string, sources ...string) {
 	d.run, d.attempt = d.run+10, 1
 	d.scanWorld.analyze(ref, commit, code, sources...)
 	d.gh.Checks("daily_runs", []any{map[string]any{"id": d.run, "head_sha": commit, "event": "schedule", "status": "completed", "conclusion": "success",
-		"run_attempt": 1, "created_at": base.FormatUTC(time.Now(), time.RFC3339Nano)}})
+		"run_attempt": 1, "created_at": began(time.Minute)}})
+	d.gh.Checks("daily_jobs", []any{dailyJob(11, "go", "completed", "success", "r"), dailyJob(12, "python", "completed", "success", "r")})
 }
+
+// began is the time ago before now, as GitHub writes it.
+func began(ago time.Duration) string { return base.FormatUTC(time.Now().Add(-ago), time.RFC3339Nano) }
 
 func (d *dailyWorld) main() string { return d.Git("rev-parse", mainRef) }
 
-// job is a job of the workflow, named as the matrix names it.
+// dailyJob is a job of the workflow, named as the matrix names it. The attempt
+// is the first digit of its id; it started within the last minute.
 func dailyJob(id int, category, status, conclusion, runner string) map[string]any {
-	job := map[string]any{"id": id, "name": "Analyze (" + category + ")", "status": status, "conclusion": nil, "runner_name": runner, "run_attempt": id / 10}
+	job := map[string]any{"id": id, "name": "Analyze (" + category + ")", "status": status, "conclusion": nil, "runner_name": runner, "run_attempt": id / 10,
+		"started_at": began(time.Minute), "completed_at": began(-time.Minute)}
 	if conclusion != "" {
 		job["conclusion"] = conclusion
 	}
@@ -339,6 +347,58 @@ func TestDailyAlertsShowTheWorkOnThem(t *testing.T) {
 	}
 }
 
+// The next day's run finds the pull request of each cause by its findings: one
+// that takes another finding in is continued, and neither another cause nor a
+// dependency update counts as work on it.
+func TestDailyWorkContinuesInThePullRequestOfItsCause(t *testing.T) {
+	t.Parallel()
+	d := newDailyWorld(t)
+	first := []map[string]any{dailyAlert(7, "high"), dailyAlert(8, "high"), dailyAlert(71, "medium")}
+	d.alerts("open", first...)
+	open := func(branch, body string) string {
+		t.Helper()
+		d.Git("checkout", "-q", "-B", branch, "main")
+		d.PushChange(branch, branch+".txt", "one\n")
+		pull := d.Want(201, "POST", d.RepoPath()+"/pulls", d.Mira, map[string]any{"head": branch, "title": branch, "tickets": []any{},
+			"body": body, "public_text": map[string]any{"title": branch, "body": branch}})
+		return landPath(d.World, int(pull.At("pull").N("number")))
+	}
+	cause := open("codeql-7", "Fixes "+alertURL+"7 and "+alertURL+"8.")
+	open("codeql-71", "Fixes "+alertURL+"71.")
+	open("dependencies", "Updates the dependencies.")
+	work := func(want ...string) {
+		t.Helper()
+		var got []string
+		for _, item := range d.listed("open") {
+			data := agentResult[[]byte](t)(json.Marshal(item))
+			var v struct {
+				Number uint64
+				Pulls  []struct{ URL, State string }
+			}
+			if err := json.Unmarshal(data, &v); err != nil {
+				t.Fatal(err)
+			}
+			line := fmt.Sprint(v.Number)
+			for _, p := range v.Pulls {
+				line += " " + p.URL[strings.LastIndex(p.URL, "/")+1:] + " " + p.State
+			}
+			got = append(got, line)
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("work %q, want %q", got, want)
+		}
+	}
+	seven := cause[strings.LastIndex(cause, "/")+1:]
+	other := strconv.Itoa(agentResult[int](t)(strconv.Atoi(seven)) + 1)
+	work("7 "+seven+" open", "8 "+seven+" open", "71 "+other+" open")
+
+	// The next analysis has one more finding of the first cause.
+	d.alerts("open", append(first, dailyAlert(9, "high"))...)
+	work("7 "+seven+" open", "8 "+seven+" open", "9", "71 "+other+" open")
+	d.Want(200, "PATCH", cause, d.Mira, map[string]any{"body": d.OK(cause, d.Mira).S("body") + " Also " + alertURL + "9."})
+	work("7 "+seven+" open", "8 "+seven+" open", "9 "+seven+" open", "71 "+other+" open")
+}
+
 func TestDailyFalsePositiveIsJudgedByTwoMembersAndWatched(t *testing.T) {
 	t.Parallel()
 	d := newDailyWorld(t)
@@ -582,5 +642,203 @@ func TestDailyModeKeepsPullRequestsOutOfIt(t *testing.T) {
 	}
 	if got := d.gh.Dispatches(); len(got) != 0 {
 		t.Fatalf("a pull request started %q", got)
+	}
+}
+
+// A result counts only for the job that delivered it: neither the status nor a
+// judgement takes one of an earlier attempt or of another run of the commit.
+func TestDailyResultsBelongToTheJobThatDeliveredThem(t *testing.T) {
+	t.Parallel()
+	d := newDailyWorld(t)
+	head := d.main()
+	d.analyze(mainRef, head, scanOpenFile, "func first")
+	delivered := func(python time.Duration) {
+		d.edit(mainRef, func(a map[string]any) {
+			a["created_at"] = began(50 * time.Minute)
+			if a["category"] == "/language:python" {
+				a["created_at"] = began(python)
+			}
+		})
+	}
+	job := func(id int, category, conclusion string, ago time.Duration) any {
+		job := dailyJob(id, category, "completed", conclusion, "r")
+		job["started_at"], job["completed_at"] = began(ago), began(ago-15*time.Minute)
+		return job
+	}
+	run := func(id int, conclusion string, ago time.Duration) any {
+		return map[string]any{"id": id, "head_sha": head, "event": "schedule", "status": "completed", "conclusion": conclusion, "run_attempt": 1,
+			"created_at": began(ago)}
+	}
+	first, failed := job(11, "go", "success", time.Hour), job(12, "python", "failure", time.Hour)
+
+	// The first attempt failed after it uploaded, and the result of the second
+	// is missing. The job that was not run again keeps its result.
+	delivered(50 * time.Minute)
+	d.gh.Checks("daily_runs", []any{run(10, "success", time.Hour)})
+	d.gh.Checks("daily_jobs", []any{first, failed, job(22, "python", "success", 30*time.Minute)})
+	if v := d.states("reported", "missing_result"); v.Complete {
+		t.Fatalf("status %+v", v)
+	}
+	d.waits(d.author, "analysis")
+	delivered(20 * time.Minute)
+	d.states("reported", "reported")
+	d.waits(d.author, "author")
+
+	// The commit was analyzed again, without results.
+	delivered(50 * time.Minute)
+	d.gh.Checks("daily_runs", []any{run(20, "success", 10*time.Minute)})
+	d.gh.Checks("daily_jobs", []any{job(11, "go", "success", 10*time.Minute), job(12, "python", "success", 10*time.Minute)})
+	d.states("missing_result", "missing_result")
+	d.waits(d.author, "analysis")
+
+	// Results of the later run do not complete the earlier one either.
+	delivered(5 * time.Minute)
+	d.gh.Checks("daily_runs", []any{run(10, "success", time.Hour), run(20, "failure", 10*time.Minute)})
+	d.gh.Checks("daily_jobs", []any{first, job(12, "python", "success", time.Hour)})
+	d.waits(d.author, "analysis")
+	// Its own do, although the later run was already waiting for it to end.
+	delivered(50 * time.Minute)
+	d.gh.Checks("daily_runs", []any{run(10, "success", time.Hour), run(20, "cancelled", 55*time.Minute)})
+	d.waits(d.author, "author")
+}
+
+// A judged alert stays with its commit while the run of that commit is tried
+// again, and a category that the settings lack is not left out.
+func TestDailyJudgementWaitsForTheRetryOfItsRun(t *testing.T) {
+	t.Parallel()
+	d := newDailyWorld(t)
+	old := d.main()
+	d.analyze(mainRef, old, scanOpenFile)
+	before := d.edited
+	next := d.lands("other.txt", "one\n")
+	d.analyze(mainRef, next, scanOpenFile, "func first")
+	d.gives(d.author, d.falsePositive())
+	d.gh.Checks("analyses/"+mainRef, append(slices.Clone(before), d.edited...))
+	run := func(id int, commit, status string, conclusion any, attempt int) any {
+		return map[string]any{"id": id, "head_sha": commit, "event": "schedule", "status": status, "conclusion": conclusion, "run_attempt": attempt,
+			"created_at": began(time.Minute)}
+	}
+	d.gh.Checks("daily_runs", []any{run(10, old, "completed", "success", 1), run(20, next, "in_progress", nil, 2)})
+	if v := d.waits(d.rowan, "reviewer"); v.Head != next || v.Hidden != 1 {
+		t.Fatalf("the judgement is gone: %+v", v)
+	}
+
+	d.gh.Checks("daily_runs", []any{run(20, next, "completed", "success", 1)})
+	more := maps.Clone(d.edited[0].(map[string]any))
+	more["category"] = "/language:rust"
+	d.gh.Checks("analyses/"+mainRef, append(slices.Clone(d.edited), more))
+	d.states("reported", "reported")
+	d.gh.Checks("daily_jobs", []any{dailyJob(11, "go", "completed", "success", "r"), dailyJob(12, "python", "completed", "success", "r"),
+		dailyJob(13, "rust", "completed", "failure", "r")})
+	d.states("reported", "reported", "failed")
+}
+
+// The evidence is that of the run that is judged, although a later run of the
+// same commit, which failed, delivered something else.
+func TestDailyEvidenceIsOfTheRunThatIsWhole(t *testing.T) {
+	t.Parallel()
+	d := newDailyWorld(t)
+	head := d.main()
+	d.analyze(mainRef, head, scanOpenFile, "func first", "func second")
+	whole := d.edited
+	d.analyze(mainRef, head, scanOpenFile, "func first")
+	var all []any
+	for i, a := range append(slices.Clone(whole), d.edited...) {
+		a := a.(map[string]any)
+		a["created_at"] = began(50 * time.Minute)
+		if i >= len(whole) {
+			a["created_at"] = began(5 * time.Minute)
+		}
+		all = append(all, a)
+	}
+	d.gh.Checks("analyses/"+mainRef, all)
+	run := func(id int, conclusion string, ago time.Duration) any {
+		return map[string]any{"id": id, "head_sha": head, "event": "schedule", "status": "completed", "conclusion": conclusion, "run_attempt": 1,
+			"created_at": began(ago)}
+	}
+	d.gh.Checks("daily_runs", []any{run(10, "success", time.Hour), run(20, "failure", 10*time.Minute)})
+	jobs := []any{dailyJob(11, "go", "completed", "success", "r"), dailyJob(12, "python", "completed", "success", "r")}
+	for _, job := range jobs {
+		job.(map[string]any)["started_at"], job.(map[string]any)["completed_at"] = began(time.Hour), began(45*time.Minute)
+	}
+	d.gh.Checks("daily_jobs", jobs)
+	if v := d.waits(d.author, "author"); len(v.Evidence.Flows) != 2 {
+		t.Fatalf("evidence %+v", v.Evidence)
+	}
+}
+
+// The owner's answer about one alert says nothing about another, and an alert
+// that waits for the owner does not hold up the others.
+func TestDailyOwnerAnswersOneAlert(t *testing.T) {
+	t.Parallel()
+	d := newDailyWorld(t)
+	d.alerts("open", dailyAlert(7, "high"), dailyAlert(8, "high"), dailyAlert(9, "high"))
+	d.reported = []int{7, 8, 9}
+	d.analyze(mainRef, d.main(), scanOpenFile, "func first")
+
+	view := func(alert int) branvil.ScanAlertView {
+		t.Helper()
+		var out []branvil.ScanAlertView
+		if err := d.read(d.author, branvil.CodeScanningAlert, fmt.Sprintf(`{"id":"%d"}`, alert), &out); err != nil {
+			t.Fatal(err)
+		}
+		return out[0]
+	}
+	give := func(alert int, o branvil.ScanOpinion) {
+		t.Helper()
+		body := agentResult[[]byte](t)(json.Marshal(o))
+		if _, err := d.author.JudgeDefaultAlert(t.Context(), branviltest.Repo, uint64(alert), view(alert).Head, string(body)); err != nil {
+			t.Fatal(err)
+		}
+		refreshGitHub(d.World)
+	}
+	waits := func(want ...string) {
+		t.Helper()
+		refreshGitHub(d.World)
+		if got := []string{view(7).Awaits, view(8).Awaits, view(9).Awaits}; !slices.Equal(got, want) {
+			t.Fatalf("the alerts wait for %q, want %q", got, want)
+		}
+	}
+	ask := branvil.ScanOpinion{Verdict: "undecided", Reason: "Is this file meant to be read?", OwnerDecision: true}
+	give(7, d.answer(view(7).Evidence.Entries))
+	give(8, ask)
+	give(9, ask)
+	waits("reviewer", "owner", "owner")
+
+	owner := d.OK("/me", d.Owner).S("name")
+	var asked branviltest.J
+	for _, ticket := range d.tickets("open") {
+		for _, c := range d.OK(d.RepoPath()+"/tickets/"+ticket.S("key")+"/comments", d.Mira).Items("items") {
+			if strings.HasPrefix(c.S("body"), "@"+owner+" ") && strings.Contains(c.S("body"), alertURL+"8") {
+				asked = ticket
+			}
+		}
+	}
+	d.Want(201, "POST", d.RepoPath()+"/tickets/"+asked.S("key")+"/comments", d.Owner, map[string]any{"body": "Yes, it is."})
+	waits("reviewer", "author", "owner")
+	if v := view(9); len(v.Judgements) != 1 {
+		t.Fatalf("the judgement of the other alert is gone: %+v", v)
+	}
+	body := agentResult[[]byte](t)(json.Marshal(ask))
+	if _, err := d.author.JudgeDefaultAlert(t.Context(), branviltest.Repo, 9, view(9).Head, string(body)); err == nil {
+		t.Fatal("the other alert was judged without its answer")
+	}
+	// Back with a reviewer it stays on its ticket.
+	give(8, d.answer(view(8).Evidence.Entries))
+	waits("reviewer", "reviewer", "owner")
+	if n := d.calls(asked, "rowan"); n != 1 {
+		t.Fatalf("the reviewer was called %d times on the alert's ticket", n)
+	}
+	body = agentResult[[]byte](t)(json.Marshal(ask))
+	if _, err := d.rowan.JudgeDefaultAlert(t.Context(), branviltest.Repo, 8, view(8).Head, string(body)); err != nil {
+		t.Fatal(err)
+	}
+	// Asked again, and settled: only its own ticket closes.
+	waits("reviewer", "owner", "owner")
+	open := len(d.tickets("open"))
+	d.gh.SetAlert(8, "dismissed", "alice-gh", "accepted")
+	refreshGitHub(d.World)
+	if got := len(d.tickets("open")); got != open-1 {
+		t.Fatalf("%d tickets are open, want %d", got, open-1)
 	}
 }

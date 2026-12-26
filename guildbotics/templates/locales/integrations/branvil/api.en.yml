@@ -76,7 +76,7 @@ en:
     %{alert}
   code_scanning_judge_ticket_title: "Judge CodeQL findings of the default branch"
   code_scanning_judge_ticket_body: |-
-    GuildBotics calls members and the owner here about CodeQL findings of the default branch of `%{repo}` that may be false positives. One ticket serves all of them. GuildBotics closes it when none is left.
+    GuildBotics calls members and the owner here about CodeQL findings of the default branch of `%{repo}` that may be false positives. One ticket serves all of them, except that each question to the owner has its own: the owner answers it with a comment there. GuildBotics closes a ticket when no finding is left on it.
 
     Each comment names one finding and whom it calls. Follow "Judging CodeQL findings of the default branch" in the member capabilities, and leave your grounds out of the comments: another member has to find their own first.
   code_scanning_review: |-

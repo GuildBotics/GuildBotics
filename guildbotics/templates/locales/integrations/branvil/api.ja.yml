@@ -76,7 +76,7 @@ ja:
     %{alert}
   code_scanning_judge_ticket_title: "デフォルトブランチの CodeQL の指摘を判定する"
   code_scanning_judge_ticket_body: |-
-    `%{repo}` のデフォルトブランチにある CodeQL の指摘のうち、誤検知の可能性があるものについて、GuildBotics がここでメンバーとオーナーに依頼します。すべての指摘でこのチケットを共用し、残りがなくなると GuildBotics が閉じます。
+    `%{repo}` のデフォルトブランチにある CodeQL の指摘のうち、誤検知の可能性があるものについて、GuildBotics がここでメンバーとオーナーに依頼します。すべての指摘でこのチケットを共用しますが、オーナーへの質問は 1 件ごとに専用のチケットで行い、オーナーはそこにコメントして答えます。チケットに指摘が残らなくなると GuildBotics が閉じます。
 
     コメントごとに、対象の指摘と依頼先を示します。member capabilities の「Judging CodeQL findings of the default branch」に従ってください。ほかのメンバーが先に自分で根拠を探せるように、判定の根拠はコメントに書かないでください。
   code_scanning_review: |-

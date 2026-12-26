@@ -18,6 +18,11 @@ on:
         description: Data flows to report per alert. GuildBotics raises it when an alert reaches it.
         default: "20"
 
+# The default branch is analyzed once at a time in daily mode, as GitHub does not
+# tell which of two runs delivered a result.
+concurrency:
+  group: codeql-${{ vars.CODEQL_DAILY == 'true' && github.event_name != 'push' && github.ref || github.run_id }}
+
 permissions: {}
 
 jobs:

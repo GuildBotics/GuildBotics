@@ -53,6 +53,8 @@ type scanWorkflowRun struct {
 	Conclusion *string `json:"conclusion"`
 	Attempt    uint64  `json:"attempt"`
 	CreatedAt  string  `json:"created_at"`
+	// shared is that another run analyzed the same commit.
+	shared bool
 }
 
 // scanConfiguration is what became of one category in the newest run.
@@ -67,6 +69,7 @@ type scanConfiguration struct {
 	Error      *string `json:"error"`
 	job        uint64
 	succeeded  bool
+	analysis   *mainAnalysis
 }
 
 // ScanStatus is the newest analysis of the default branch. Its results are
@@ -144,33 +147,48 @@ func (s *scanRun) mainAnalyses(ctx context.Context) ([]mainAnalysis, error) {
 	return all, nil
 }
 
-// analyzed is the newest commit of the default branch that a run analyzed as a
-// whole, "" when there is none recent enough. The tip itself usually has none:
-// the default branch is analyzed once a day. A job can fail after it uploaded
-// its results, so only the runs tell which commits those are.
-func (s *scanRun) analyzed(ctx context.Context) (string, error) {
+// analyzed is the newest commit of the default branch that one run analyzed as a
+// whole, with the analyses of that run, or "" when there is none recent enough.
+// With a commit, only runs of that one count. The tip itself usually has none:
+// the default branch is analyzed once a day.
+func (s *scanRun) analyzed(ctx context.Context, commit string) (string, []githubAnalysis, error) {
+	runs, err := s.mainRuns(ctx)
+	if err != nil {
+		return "", nil, err
+	}
 	all, err := s.mainAnalyses(ctx)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
-	run, err := s.newestRun(ctx, func(run *scanWorkflowRun) bool {
-		return deref(run.Conclusion) == "success" && !slices.ContainsFunc(s.setting.Categories, func(category string) bool {
-			i := slices.IndexFunc(all, func(x mainAnalysis) bool { return x.Commit == run.Head && x.Category == category })
-			return i < 0 || all[i].Error != "" || elapsed(all[i].CreatedAt, scanStale)
-		})
-	})
-	if err != nil || run == nil {
-		return "", err
+	for i := range runs {
+		run := &runs[i]
+		if deref(run.Conclusion) != "success" || commit != "" && run.Head != commit || elapsed(run.CreatedAt, scanStale) {
+			continue
+		}
+		delivered, err := s.delivered(ctx, run, all)
+		if err != nil {
+			return "", nil, err
+		}
+		if !reported(delivered) {
+			continue
+		}
+		if known, err := s.git.commitExists(ctx, s.Layout.RepoDir(s.repo.Path), run.Head); err != nil || !known {
+			return "", nil, err
+		}
+		var analyses []githubAnalysis
+		for _, c := range delivered {
+			analyses = append(analyses, c.analysis.githubAnalysis)
+		}
+		return run.Head, analyses, nil
 	}
-	if known, err := s.git.commitExists(ctx, s.Layout.RepoDir(s.repo.Path), run.Head); err != nil || !known {
-		return "", err
-	}
-	return run.Head, nil
+	return "", nil, nil
 }
 
-// newestRun is the newest run of the workflow that analyzed the default branch
-// and that fits. The runs of pushes that the workflow skipped analyzed nothing.
-func (s *scanRun) newestRun(ctx context.Context, fits func(*scanWorkflowRun) bool) (*scanWorkflowRun, error) {
+// mainRuns are the recent runs of the workflow that analyzed the default
+// branch, newest first. The runs of pushes that the workflow skipped analyzed
+// nothing.
+func (s *scanRun) mainRuns(ctx context.Context) ([]scanWorkflowRun, error) {
+	var runs []scanWorkflowRun
 	for page := 1; page <= maxScanPages; page++ {
 		var answer struct {
 			Runs *[]struct {
@@ -191,20 +209,26 @@ func (s *scanRun) newestRun(ctx context.Context, fits func(*scanWorkflowRun) boo
 		if answer.Runs == nil {
 			return nil, &githubError{0, "GitHub sent no list of workflow runs."}
 		}
-		var newest *scanWorkflowRun
 		for _, x := range *answer.Runs {
-			run := &scanWorkflowRun{x.ID, x.URL, x.Head, x.Event, x.Status, x.Conclusion, x.Attempt, x.CreatedAt}
+			run := scanWorkflowRun{x.ID, x.URL, x.Head, x.Event, x.Status, x.Conclusion, x.Attempt, x.CreatedAt, false}
 			// A fork's pull request may come from a branch of the same name.
-			if slices.Contains([]string{"schedule", "workflow_dispatch", "push"}, run.Event) && deref(run.Conclusion) != "skipped" &&
-				(newest == nil || run.ID > newest.ID) && fits(run) {
-				newest = run
+			if slices.Contains([]string{"schedule", "workflow_dispatch", "push"}, run.Event) && deref(run.Conclusion) != "skipped" {
+				runs = append(runs, run)
 			}
 		}
-		if newest != nil || len(*answer.Runs) < 100 {
-			return newest, nil
+		if len(*answer.Runs) < 100 {
+			break
 		}
 	}
-	return nil, nil
+	slices.SortFunc(runs, func(x, y scanWorkflowRun) int { return cmp.Compare(y.ID, x.ID) })
+	count := map[string]int{}
+	for i := range runs {
+		count[runs[i].Head]++
+	}
+	for i := range runs {
+		runs[i].shared = count[runs[i].Head] > 1
+	}
+	return runs, nil
 }
 
 // asked is whether a run or retry was asked for that GitHub does not show yet.
@@ -246,23 +270,29 @@ func (s *scanRun) dispatch(ctx context.Context, run *scanWorkflowRun, branch str
 
 func (s *scanRun) status(ctx context.Context) (*ScanStatus, error) {
 	out := &ScanStatus{Tip: s.main, Configurations: []scanConfiguration{}, OpenAlerts: map[string]int{}}
-	var err error
-	if out.Run, err = s.newestRun(ctx, func(*scanWorkflowRun) bool { return true }); err != nil {
+	runs, err := s.mainRuns(ctx)
+	if err != nil {
 		return nil, err
 	}
-	out.Overdue = s.setting.Daily && (out.Run == nil || elapsed(out.Run.CreatedAt, scanOverdue))
-	for _, category := range s.setting.Categories {
-		out.Configurations = append(out.Configurations, scanConfiguration{Category: category, State: scanConfigNotRun})
-	}
-	if out.Run != nil {
+	if len(runs) > 0 {
+		out.Run = &runs[0]
 		if out.Run.Attempt < maxScanAttempts {
 			out.RetriesLeft = maxScanAttempts - out.Run.Attempt
 		}
-		if err = s.configurations(ctx, out); err != nil {
+		all, err := s.mainAnalyses(ctx)
+		if err != nil {
 			return nil, err
 		}
+		if out.Configurations, err = s.delivered(ctx, out.Run, all); err != nil {
+			return nil, err
+		}
+	} else {
+		for _, category := range s.setting.Categories {
+			out.Configurations = append(out.Configurations, scanConfiguration{Category: category, State: scanConfigNotRun})
+		}
 	}
-	out.Complete = !slices.ContainsFunc(out.Configurations, func(c scanConfiguration) bool { return c.State != scanConfigReported })
+	out.Overdue = s.setting.Daily && (out.Run == nil || elapsed(out.Run.CreatedAt, scanOverdue))
+	out.Complete = reported(out.Configurations)
 	alerts, err := s.upstream.github.scanAlerts(ctx, s.reader, s.repo.Upstream.Repository, scanOpen, "ref="+githubEscape(s.mainRef(), false))
 	if err != nil {
 		return nil, err
@@ -273,9 +303,18 @@ func (s *scanRun) status(ctx context.Context) (*ScanStatus, error) {
 	return out, nil
 }
 
-// configurations compares the jobs of the newest run with the results that
-// arrived since it started, for its commit.
-func (s *scanRun) configurations(ctx context.Context, out *ScanStatus) error {
+func reported(configurations []scanConfiguration) bool {
+	return !slices.ContainsFunc(configurations, func(c scanConfiguration) bool { return c.State != scanConfigReported })
+}
+
+// delivered is what became of every category in run. It alone decides which
+// result belongs to a run: GitHub names neither the run nor the attempt of an
+// analysis, so it is the one that arrived for the run's commit since the job
+// started that ran last for the category, and, when other runs analyzed the
+// commit too, before that job ended. A job that a retry left out keeps the
+// result of its own attempt. The workflow runs one analysis of the default
+// branch at a time. A category that is not configured counts when the run has it.
+func (s *scanRun) delivered(ctx context.Context, run *scanWorkflowRun, analyses []mainAnalysis) ([]scanConfiguration, error) {
 	type job struct {
 		ID         uint64
 		Name       string
@@ -283,59 +322,76 @@ func (s *scanRun) configurations(ctx context.Context, out *ScanStatus) error {
 		Status     string
 		Conclusion *string
 		Attempt    uint64 `json:"run_attempt"`
+		StartedAt  string `json:"started_at"`
+		EndedAt    string `json:"completed_at"`
 		Runner     string `json:"runner_name"`
 	}
-	jobs, err := githubPages[job](ctx, s.upstream.github, s.reader, fmt.Sprintf("%s/actions/runs/%d/jobs?filter=all&", s.root(), out.Run.ID), "jobs")
+	jobs, err := githubPages[job](ctx, s.upstream.github, s.reader, fmt.Sprintf("%s/actions/runs/%d/jobs?filter=all&", s.root(), run.ID), "jobs")
 	if err != nil {
-		return err
+		return nil, err
 	}
-	analyses, err := s.mainAnalyses(ctx)
-	if err != nil {
-		return err
+	categories := slices.Clone(s.setting.Categories)
+	for _, x := range analyses {
+		if x.Commit == run.Head {
+			categories = appendNew(categories, x.Category)
+		}
 	}
-	started, err := base.ParseRFC3339(out.Run.CreatedAt)
-	if err != nil {
-		return &githubError{0, "GitHub sent a workflow run GuildBotics cannot read."}
-	}
-	for i := range out.Configurations {
-		c := &out.Configurations[i]
+	out := []scanConfiguration{}
+	for i, category := range categories {
+		c := scanConfiguration{Category: category, State: scanConfigNotRun}
 		// The job is named "... (go/macos-hub)" for "/language:go/macos-hub".
-		_, name, _ := strings.Cut(c.Category, ":")
+		_, name, _ := strings.Cut(category, ":")
 		var latest *job
 		for j := range jobs {
 			if strings.HasSuffix(jobs[j].Name, "("+name+")") && (latest == nil || jobs[j].Attempt > latest.Attempt) {
 				latest = &jobs[j]
 			}
 		}
-		if latest != nil {
-			c.job, c.JobURL = latest.ID, latest.URL
-			if latest.Status == "completed" {
-				c.Assigned = ptr(latest.Runner != "")
-			}
-		}
-		k := slices.IndexFunc(analyses, func(x mainAnalysis) bool {
-			at, err := base.ParseRFC3339(x.CreatedAt)
-			return x.Category == c.Category && x.Commit == out.Run.Head && err == nil && !at.Before(started)
-		})
-		// A job can fail after it uploaded its results, which then lack something.
-		c.succeeded = latest != nil && deref(latest.Conclusion) == "success"
 		switch {
-		case latest != nil && latest.Status != "completed" || latest == nil && out.Run.Status != "completed":
-			c.State = scanConfigRunning
-		case k >= 0 && analyses[k].Error != "":
-			c.State, c.Error = scanConfigFailed, ptr(redactUpstream(analyses[k].Error, s.reader.token))
-		case k >= 0 && c.succeeded:
-			c.State, c.AnalysisID, c.Results = scanConfigReported, &analyses[k].ID, &analyses[k].Results
-		case latest == nil || deref(latest.Conclusion) == "skipped":
+		case latest == nil && i >= len(s.setting.Categories):
+			continue
+		case latest == nil:
+			if run.Status != "completed" {
+				c.State = scanConfigRunning
+			}
+			out = append(out, c)
+			continue
+		case latest.Status != "completed":
+			c.State, c.job, c.JobURL = scanConfigRunning, latest.ID, latest.URL
+			out = append(out, c)
+			continue
+		}
+		c.job, c.JobURL, c.Assigned = latest.ID, latest.URL, ptr(latest.Runner != "")
+		// A job can fail after it uploaded its results, which then lack something.
+		c.succeeded = deref(latest.Conclusion) == "success"
+		started, err := base.ParseRFC3339(latest.StartedAt)
+		if err != nil && c.succeeded {
+			return nil, &githubError{0, "GitHub sent a workflow job GuildBotics cannot read."}
+		}
+		if k := slices.IndexFunc(analyses, func(x mainAnalysis) bool {
+			at, unread := base.ParseRFC3339(x.CreatedAt)
+			ended, endless := base.ParseRFC3339(latest.EndedAt)
+			return x.Category == category && x.Commit == run.Head && err == nil && unread == nil && !at.Before(started) &&
+				(!run.shared || endless == nil && !at.After(ended))
+		}); k >= 0 {
+			c.analysis = &analyses[k]
+		}
+		switch {
+		case c.analysis != nil && c.analysis.Error != "":
+			c.State, c.Error = scanConfigFailed, ptr(redactUpstream(c.analysis.Error, s.reader.token))
+		case c.analysis != nil && c.succeeded:
+			c.State, c.AnalysisID, c.Results = scanConfigReported, &c.analysis.ID, &c.analysis.Results
 		case c.succeeded:
 			c.State = scanConfigMissing
+		case deref(latest.Conclusion) == "skipped":
 		case deref(latest.Conclusion) == "cancelled":
 			c.State = scanConfigCanceled
 		default:
 			c.State = scanConfigFailed
 		}
+		out = append(out, c)
 	}
-	return nil
+	return out, nil
 }
 
 // analyze starts the analysis of the default branch when it is due or does not
@@ -498,11 +554,17 @@ func (s *scanRun) advanceDefault(ctx context.Context, rec *scanRecord) error {
 			return err
 		}
 	}
-	head, err := s.analyzed(ctx)
+	head, _, err := s.analyzed(ctx, "")
 	if err != nil || head == "" {
 		return err
 	}
 	if rec.Pull != 0 || rec.Head != head {
+		if rec.Pull == 0 && rec.Evidence != nil {
+			// Its own run is tried again: an earlier analysis does not replace it.
+			if earlier, err := s.git.ancestor(ctx, s.Layout.RepoDir(s.repo.Path), head, rec.Head); err != nil || earlier {
+				return err
+			}
+		}
 		if err = s.move(ctx, rec, head); err != nil {
 			return err
 		}
@@ -626,7 +688,7 @@ func (s *scanRun) callReviewer(rec *scanRecord) error {
 	if len(able) > 0 {
 		name = able[0]
 	}
-	t, err := read(s.Store, func(r *store.Reader) (*Ticket, error) { return s.openScanTicket(r) })
+	t, err := read(s.Store, func(r *store.Reader) (*Ticket, error) { return s.openScanTicket(r, rec) })
 	if err != nil {
 		return err
 	}
@@ -643,23 +705,35 @@ func (s *scanRun) callReviewer(rec *scanRecord) error {
 	return s.tell(rec, nil, "integrations.branvil.api.code_scanning_review", true, "reviewer", name, "repo", s.repo.Path)
 }
 
-// openScanTicket is the open ticket on which members and the owner are called
-// about the alerts of the default branch: one for all of them.
-func (s *scanRun) openScanTicket(r *store.Reader) (*Ticket, error) {
+// openScanTicket is the open ticket on which members are called about rec: one
+// for all alerts of the default branch. A question to the owner has a ticket
+// that no other alert is on, so that a comment there answers that question alone.
+// An alert stays on its ticket while it can, so that none is left without alerts.
+func (s *scanRun) openScanTicket(r *store.Reader, rec *scanRecord) (*Ticket, error) {
 	entries, err := store.PrefixAll[landingRecord](r, store.Landing, store.Key{}.S("code_scanning").S(s.repo.ID))
 	if err != nil {
 		return nil, err
 	}
-	for _, entry := range entries {
-		if entry.Scan.Ticket == 0 || entry.Scan.Repository != s.repo.Upstream.Repository {
+	for _, scan := range append([]*scanRecord{rec}, scansIn(entries)...) {
+		number := scan.Ticket
+		if number == 0 || scan.Repository != s.repo.Upstream.Repository || slices.ContainsFunc(entries, func(x landingRecord) bool {
+			return x.Scan.Ticket == number && x.Scan.Alert.Number != rec.Alert.Number && (rec.AskedAt != nil || x.Scan.AskedAt != nil)
+		}) {
 			continue
 		}
-		t, err := getRecord[Ticket](r, store.Tickets, itemKey(s.repo.ID, entry.Scan.Ticket))
+		t, err := getRecord[Ticket](r, store.Tickets, itemKey(s.repo.ID, number))
 		if err != nil || t != nil && t.State == "open" {
 			return t, err
 		}
 	}
 	return nil, nil
+}
+
+func scansIn(entries []landingRecord) (out []*scanRecord) {
+	for _, entry := range entries {
+		out = append(out, entry.Scan)
+	}
+	return out
 }
 
 // release takes the alert off the ticket, and closes the ticket when no other
@@ -758,7 +832,7 @@ func (s *scanRun) defaultScan(ctx context.Context, number uint64) (*scanRecord, 
 	if err != nil {
 		return nil, err
 	}
-	head, err := s.analyzed(ctx)
+	head, _, err := s.analyzed(ctx, "")
 	if err != nil {
 		return nil, err
 	}

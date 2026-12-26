@@ -69,7 +69,7 @@ first.
 Work on one cause after the other. When one fails or waits for a decision, write
 that down and go on with the next.
 
-- **A defect**: follow "Fixing the cause of a finding" in
+- **A defect**: it needs no judgement on GuildBotics. Follow "Fixing the cause of a finding" in
   `guildbotics/templates/member/reference.md`.
 - **A likely false positive**: follow "Judging CodeQL findings of the default
   branch" there. Code that has to be explained to be seen as safe may still be
@@ -110,7 +110,8 @@ trying a third repair.
 
 ## 5. Report
 
-End with a report, also when a part failed:
+Read `code_scanning_status` once more, handle what arrived meanwhile, and end
+with a report, also when a part failed:
 
 - the analyzed commit and its run, and each configuration that is not complete
   with its state, the retries made and whether they are used up

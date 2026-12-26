@@ -69,6 +69,8 @@ type scanWorld struct {
 	limit   int
 	version string
 	edited  []any
+	// reported are the alerts that the analyses report, all in one place.
+	reported []int
 	// report is what the job test says of the tests it ran.
 	report string
 	// through is a line that every data flow passes on its way, if any.
@@ -135,7 +137,7 @@ func newScanHost(t *testing.T, more string, files ...branviltest.File) *scanWorl
 	configureUpstream(w)
 	setAuthorGitHubAccount(w)
 	s := &scanWorld{World: w, t: t, gh: gh, runner: branviltest.NewRunner(w, "runner"), path: landPath(w, 2),
-		limit: 20, version: "2.27.7", report: scanReport("", "")}
+		limit: 20, version: "2.27.7", reported: []int{7}, report: scanReport("", "")}
 	s.author = w.Service.Agent(branviltest.WS, "mira", "Mira", nil)
 	s.rowan = w.Service.Agent(branviltest.WS, "rowan", "Rowan", nil)
 	t.Cleanup(s.author.Close)
@@ -179,7 +181,7 @@ func (s *scanWorld) publish(path, branch string) {
 	s.Want(200, "POST", path+"/publish", s.Owner, mergeInputFor(s.OK(path, s.Owner)))
 }
 
-// analyze reports alert 7 in open.go with a data flow from each of the lines
+// analyze reports the alerts in open.go with a data flow from each of the lines
 // of sources, in the analyses of commit on ref.
 func (s *scanWorld) analyze(ref, commit, code string, sources ...string) {
 	s.t.Helper()
@@ -199,9 +201,11 @@ func (s *scanWorld) analyze(ref, commit, code string, sources ...string) {
 		flows = append(flows, map[string]any{"threadFlows": []any{map[string]any{"locations": steps}}})
 	}
 	results := []any{}
-	if len(sources) > 0 {
-		results = append(results, map[string]any{"ruleId": "go/path-injection", "properties": map[string]any{"github/alertNumber": 7},
-			"locations": []any{at("os.ReadFile")}, "codeFlows": flows})
+	for _, number := range s.reported {
+		if len(sources) > 0 {
+			results = append(results, map[string]any{"ruleId": "go/path-injection", "properties": map[string]any{"github/alertNumber": number},
+				"locations": []any{at("os.ReadFile")}, "codeFlows": flows})
+		}
 	}
 	var analyses []any
 	for i, category := range []string{"/language:go", "/language:python"} {

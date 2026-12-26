@@ -671,7 +671,7 @@ func (s *scanRun) tell(rec *scanRecord, p *Pull, key string, asks bool, pairs ..
 	err = s.Store.Write(func(w *store.Writer) error {
 		target := Target{}
 		if p == nil {
-			t, err := s.openScanTicket(&w.Reader)
+			t, err := s.openScanTicket(&w.Reader, rec)
 			if err != nil {
 				return err
 			}
@@ -1176,7 +1176,7 @@ func (s *scanRun) follow(ctx context.Context, rec *scanRecord) error {
 		head := s.main
 		if s.setting.Daily {
 			var err error
-			if head, err = s.analyzed(ctx); err != nil || head == "" {
+			if head, _, err = s.analyzed(ctx, ""); err != nil || head == "" {
 				return err
 			}
 		}

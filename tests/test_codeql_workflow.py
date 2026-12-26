@@ -67,3 +67,32 @@ def test_daily_schedule_covers_each_day_once_and_every_configuration() -> None:
         "go/macos-client",
         "go/macos-hub",
     ]
+
+
+def test_only_the_analyses_of_the_default_branch_wait_for_each_other() -> None:
+    group = WORKFLOW["concurrency"]["group"]
+    assert "cancel-in-progress" not in WORKFLOW["concurrency"]
+
+    def name(event: str, *, daily: str, run: str) -> str:
+        values = {
+            "vars.CODEQL_DAILY": daily,
+            "github.event_name": event,
+            "github.ref": "refs/heads/main",
+            "github.run_id": run,
+        }
+        expression = re.sub(
+            r"(?:github|vars)\.[\w.]+",
+            lambda match: repr(values[match[0]]),
+            group.removeprefix("codeql-${{").removesuffix("}}").strip(),
+        )
+        expression = expression.replace("&&", " and ").replace("||", " or ")
+        return str(eval(expression, {"__builtins__": {}}))
+
+    daily = {
+        name(event, daily="true", run=run)
+        for event, run in (("schedule", "1"), ("workflow_dispatch", "2"))
+    }
+    assert daily == {"refs/heads/main"}
+    # A push analyzes nothing then, and must not displace a waiting analysis.
+    assert name("push", daily="true", run="3") == "3"
+    assert name("workflow_dispatch", daily="", run="4") == "4"

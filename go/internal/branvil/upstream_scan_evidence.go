@@ -144,8 +144,15 @@ func (s *scanRun) gather(ctx context.Context, rec *scanRecord, pull uint64) (*sc
 		// A workflow is dispatched on a branch, not on a pull request's merge.
 		ref = "refs/heads/" + branch
 	}
-	analyses, err := s.analyses(ctx, ref, rec.Head)
-	if err != nil {
+	var analyses []githubAnalysis
+	if s.setting.Daily {
+		if _, analyses, err = s.analyzed(ctx, rec.Head); err != nil {
+			return nil, unready(err)
+		}
+		if analyses == nil {
+			return nil, &scanDelay{fmt.Sprintf("No run analyzed %s as a whole.", rec.Head)}
+		}
+	} else if analyses, err = s.analyses(ctx, ref, rec.Head); err != nil {
 		return nil, err
 	}
 	alert, err := s.alert(ctx, rec.Alert.Number)
