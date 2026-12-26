@@ -46,6 +46,8 @@ export interface Graph {
 export const hasRelations = (c: Card) =>
   !!c.parent || c.children.length + c.blocked_by.length + c.blocks.length > 0;
 
+export const isFresh = (c: Card) => c.state === "open" && c.lane === "new" && !hasRelations(c);
+
 /** The tickets a ticket is directly related to: its parent, its children, what it waits for, and what waits for it. */
 export const directRelations = (c: Card): TicketRef[] =>
   [c.parent, ...c.children, ...c.blocked_by, ...c.blocks].filter((r) => r !== null);
@@ -171,7 +173,6 @@ export function buildGraph(
   };
   for (const c of shown) columnOf(ticketRef(c));
 
-  const isFresh = (c: Card) => c.lane === "new" && !hasRelations(c);
   const fresh = shown.filter(isFresh);
   const levelOf = (members: Card[]): Level => {
     const level: Level = [];

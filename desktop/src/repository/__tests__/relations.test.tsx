@@ -766,6 +766,81 @@ describe("relations", () => {
     },
   );
 
+  it("marks arrivals until the panel closes and remembers displayed tickets across visits", async () => {
+    const user = userEvent.setup();
+    const open = [...CARDS, card("6", "new")];
+    fakeApi(routes({ open }));
+    const { client, unmount } = renderApp("/workspaces/acme/task-flow");
+    const button = await screen.findByRole("button", { name: "New 1" });
+    expect(button).toHaveAccessibleDescription("1 unseen");
+    const arrive = (id: string) => {
+      open.push(card(id, "new"));
+      act(() => applyChange({ kind: "ticket", path: "acme/demo", id }, client));
+    };
+    arrive("7");
+    await waitFor(() => expect(button).toHaveAccessibleDescription("2 unseen"));
+    await user.click(button);
+    const dots = () => within(freshPanel()).queryAllByRole("img", { name: "Unseen" });
+    expect(dots()).toHaveLength(2);
+    expect(button).toHaveAccessibleDescription("");
+    arrive("8");
+    await waitFor(() => expect(dots()).toHaveLength(3));
+    expect(button).toHaveAccessibleDescription("");
+    await user.click(button);
+    await user.click(button);
+    expect(dots()).toHaveLength(0);
+    unmount();
+    open.push(card("9", "new"));
+    await shown();
+    expect(screen.getByRole("button", { name: "New 4" })).toHaveAccessibleDescription("1 unseen");
+    await toggleFresh(user);
+    expect(dots()).toHaveLength(1);
+    expect(freshRow("9")).toContainElement(dots()[0]!);
+  });
+
+  it("prunes seen tickets only after a successful read of the open tickets", async () => {
+    const key = "branvil.relations.seen.acme";
+    const saved = JSON.stringify(["acme/demo#6", "acme/demo#7"]);
+    window.localStorage.setItem(key, saved);
+    let failed = true;
+    fakeApi(
+      routes(undefined, {
+        "GET /api/v1/workspaces/acme/board/cards": () =>
+          failed
+            ? apiError(500, "internal", "The board could not be read.")
+            : json(200, {
+                items: [...CARDS, card("6", "new"), card("7", "ready")],
+                next_cursor: null,
+              }),
+      }),
+    );
+    renderApp("/workspaces/acme/task-flow");
+    const retry = await screen.findByRole("button", { name: "Retry" });
+    expect(window.localStorage.getItem(key)).toBe(saved);
+    failed = false;
+    await userEvent.click(retry);
+    expect(await screen.findByRole("button", { name: "New 1" })).toHaveAccessibleDescription("");
+    expect(window.localStorage.getItem(key)).toBe(JSON.stringify(["acme/demo#6"]));
+  });
+
+  it("keeps hidden tickets unseen until they appear in the panel", async () => {
+    const user = userEvent.setup();
+    fakeApi(routes({ open: [...CARDS, card("6", "new"), card("7", "new")] }));
+    await shown();
+    const input = screen.getByRole("textbox", { name: "Text" });
+    await fill(user, input, "Title of 6");
+    const button = screen.getByRole("button", { name: "New 1" });
+    expect(button).toHaveAccessibleDescription("2 unseen");
+    await user.click(button);
+    expect(button).toHaveAccessibleDescription("1 unseen");
+    await user.click(button);
+    await user.clear(input);
+    await user.click(button);
+    expect(within(freshRow("6")).queryByRole("img", { name: "Unseen" })).toBeNull();
+    expect(within(freshRow("7")).getByRole("img", { name: "Unseen" })).toBeVisible();
+    expect(button).toHaveAccessibleDescription("");
+  });
+
   it("filters the panel without changing the chosen visibility even with no matches", async () => {
     const user = userEvent.setup();
     fakeApi(routes({ open: [...CARDS, card("6", "new"), card("7", "new")] }));

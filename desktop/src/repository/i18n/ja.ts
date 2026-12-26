@@ -795,6 +795,8 @@ export const ja: Record<MessageKey, string> = {
   "nav.relations": "チケット管理",
   "relations.title": "チケット管理",
   "relations.fresh": "新規チケット（{{count}} 件）",
+  "relations.unseen": "未確認",
+  "relations.unseenCount": "未確認 {{count}} 件",
   "relations.newCount": "新規 {{count}}",
   "relations.closeFresh": "新規チケットを閉じる",
   "relations.noFresh": "新規チケットはありません。",

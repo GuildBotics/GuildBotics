@@ -1,4 +1,4 @@
-import { Button, Card as Surface, Group, Text } from "@mantine/core";
+import { Button, Card as Surface, Group, Indicator, Text } from "@mantine/core";
 import { FilePlus } from "lucide-react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -18,7 +18,7 @@ import { hasFilter, NO_FILTER, type CardFilter } from "./board/ordering";
 import { readied, type Change, type Edit } from "./relations/edits";
 import { Figure } from "./relations/Figure";
 import type { Addition, PickupTag } from "./relations/RelationCard";
-import { buildGraph, directRelations, type Level } from "./relations/graph";
+import { buildGraph, directRelations, isFresh, type Level } from "./relations/graph";
 import { pickupOrders, placements, reordered, type PickupRow } from "./relations/pickup";
 import { PickupPanel, reasonText, type Drop } from "./relations/PickupPanel";
 
@@ -88,8 +88,8 @@ type Panel = { assignee: string; current: string | null };
 /** A reorder of the pickup order to write, with the board's cards it was dropped on. */
 type Reorder = Drop & { cards: Card[]; assignee: string };
 
-/** The parents a viewer opened, as kept in the browser (a JSON array of refs). */
-function openParents(stored: string | null): Set<string> {
+/** Ticket references kept in the browser. */
+function storedRefs(stored: string | null): Set<string> {
   try {
     const refs: unknown = JSON.parse(stored ?? "[]");
     return new Set(
@@ -120,7 +120,7 @@ export function RelationsView({ workspace }: { workspace: string }) {
   const [closedShown, showClosed] = useStored("branvil.relations.includeClosed");
   const includeClosed = filter.lane === "done" || closedShown === "true";
   const [opened, keepOpened] = useStored(`branvil.relations.open.${workspace}`);
-  const open = useMemo(() => openParents(opened), [opened]);
+  const open = useMemo(() => storedRefs(opened), [opened]);
   const filtering = hasFilter(filter);
   // While filtering or selecting, frames open by themselves (around matches, the selected ticket and
   // its relations), and opening or closing one by hand lasts until the filter or the selection changes:
@@ -221,6 +221,29 @@ export function RelationsView({ workspace }: { workspace: string }) {
   // Decide once, from the unfiltered open tickets, after the first successful read.
   const [side, setPanel] = useState<Panel | "fresh" | null>();
   if (side === undefined && openCards.data) setPanel(openItems.length ? null : "fresh");
+  const [storedSeen, keepSeen] = useStored(`branvil.relations.seen.${workspace}`);
+  const seen = useMemo(() => storedRefs(storedSeen), [storedSeen]);
+  const fresh = useMemo(() => new Set(cards.filter(isFresh).map(ticketRef)), [cards]);
+  const unseen = [...fresh].filter((ref) => !seen.has(ref)).length;
+  const [marked, setMarked] = useState(new Set<string>());
+  const canPrune =
+    openCards.isSuccess &&
+    !openCards.isFetching &&
+    complete &&
+    required.isSuccess &&
+    !required.isFetching;
+  const showingFresh = side === "fresh" && boardQuery.isSuccess;
+  // Only displayed rows count as seen. Keep their dots for this opening of the panel.
+  const added = useMemo(
+    () => (showingFresh ? graph.fresh.map(ticketRef).filter((ref) => !seen.has(ref)) : []),
+    [showingFresh, graph.fresh, seen],
+  );
+  if (added.some((ref) => !marked.has(ref))) setMarked(new Set([...marked, ...added]));
+  useEffect(() => {
+    const kept = [...seen].filter((ref) => !canPrune || fresh.has(ref));
+    if (added.length || kept.length !== seen.size) keepSeen(JSON.stringify([...kept, ...added]));
+  }, [added, seen, fresh, canPrune, keepSeen]);
+
   const panel = side === "fresh" ? null : side;
   /** A row being moved, shown before it is written (and until the cards are read again after). */
   const [preview, setPreview] = useState<{ assignee: string; order: string[] } | null>(null);
@@ -248,6 +271,7 @@ export function RelationsView({ workspace }: { workspace: string }) {
   // Every change of what the panel shows ends a move shown before it is written: its rows are gone.
   const showPanel = useCallback((next: Panel | "fresh" | null) => {
     setPanel(next);
+    if (next !== "fresh") setMarked(new Set());
     setHighlight(null);
     setPreview(null);
   }, []);
@@ -431,15 +455,18 @@ export function RelationsView({ workspace }: { workspace: string }) {
           </Text>
         }
         action={
-          <Button
-            variant="default"
-            leftSection={<FilePlus size={16} />}
-            aria-expanded={side === "fresh"}
-            disabled={!shown}
-            onClick={() => showPanel(side === "fresh" ? null : "fresh")}
-          >
-            {t("relations.newCount", { count: graph.fresh.length })}
-          </Button>
+          <Indicator disabled={!unseen} color="var(--color-warning)" size={10} withBorder>
+            <Button
+              title={unseen ? t("relations.unseenCount", { count: unseen }) : undefined}
+              variant="default"
+              leftSection={<FilePlus size={16} />}
+              aria-expanded={side === "fresh"}
+              disabled={!shown}
+              onClick={() => showPanel(side === "fresh" ? null : "fresh")}
+            >
+              {t("relations.newCount", { count: graph.fresh.length })}
+            </Button>
+          </Indicator>
         }
       />
       <Surface p="lg" className="relations-board">
@@ -487,7 +514,7 @@ export function RelationsView({ workspace }: { workspace: string }) {
               onRevealed={onRevealed}
               freshPanel={
                 side === "fresh"
-                  ? { onClose: closePanel, onAdd: repo ? () => setAdding({}) : undefined }
+                  ? { marked, onClose: closePanel, onAdd: repo ? () => setAdding({}) : undefined }
                   : null
               }
               tags={tags}

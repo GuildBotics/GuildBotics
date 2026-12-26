@@ -4042,8 +4042,15 @@ pre {
     grid-template-rows: repeat(2, minmax(0, 1fr));
   }
 
+  .unseen-dot {
+    background: var(--color-warning);
+    border-radius: 50%;
+    height: 7px;
+    width: 7px;
+  }
+
   .fresh-row {
-    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-columns: 7px minmax(0, 1fr) auto;
     grid-template-rows: 1fr;
   }
   .fresh-row > a {

@@ -795,6 +795,8 @@ export const en = {
   "nav.relations": "Ticket management",
   "relations.title": "Ticket management",
   "relations.fresh": "New tickets ({{count}})",
+  "relations.unseen": "Unseen",
+  "relations.unseenCount": "{{count}} unseen",
   "relations.newCount": "New {{count}}",
   "relations.closeFresh": "Close new tickets",
   "relations.noFresh": "No new tickets.",
