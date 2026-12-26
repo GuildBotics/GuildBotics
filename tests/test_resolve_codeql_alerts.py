@@ -78,6 +78,7 @@ class World:
         self.tickets: dict[str, Json] = {}
         self.comments: dict[str, list[Json]] = {}
         self.files: dict[str, Json] = {}
+        self.parts: dict[str, bytes] = {}
         self.channel: list[Json] = []
         self.writes: list[tuple[str, Json]] = []
         self.failing_tests: set[str] = set()
@@ -471,7 +472,11 @@ class World:
                 self.tickets[options["--url"]]["assignee"] = {"name": person}
         elif verb == "ticket attachment upload":
             path = Path(options["--file"])
-            self.files[path.name] = json.loads(path.read_text("utf-8"))
+            assert path.stat().st_size <= 10 << 20
+            if path.suffix == ".part":
+                self.parts[path.name] = path.read_bytes()
+            else:
+                self.files[path.name] = json.loads(path.read_text("utf-8"))
             answer = {"markdown": f"[{path.name}](/files/{path.name})"}
         elif verb in ("ticket comment", "pr comment"):
             self.say(options["--url"], "robot", content)
@@ -1365,3 +1370,258 @@ def test_go_declarations_are_told_apart() -> None:
     assert file.symbol_at(11) == "Store.Get"
     assert file.uses("read", 11)
     assert not file.uses("two", 16)
+
+
+@pytest.mark.parametrize("target", [False, True])
+def test_only_the_reporting_run_needs_a_path_limit(world: World, target: bool) -> None:
+    world.alert(7)
+    world.analyze(7)
+    for report in world.reports.values():
+        run = report["runs"][0]
+        if bool(run["results"]) == target:
+            del run["properties"]
+    world.run()
+    [ticket] = world.opened("yuki")
+    evidence = world.material(ticket)["7"]["evidence"]
+    assert evidence["entries"] and evidence["flows"] and evidence["steps"]
+    assert ("unready" in evidence) == target
+    if target:
+        world.judge(ticket["url"], "yuki", {"alert": 7, "verdict": "false_positive"})
+        world.run()
+        assert not world.opened("aiko")
+        assert "maxPaths" in world.comments[ticket["url"]][-1]["body"]
+        assert world.alerts[7]["state"] == "open"
+
+
+def test_missing_material_reaches_the_existing_ticket_once(world: World) -> None:
+    world.alert(7)
+    world.analyze(7)
+    run = next(r["runs"][0] for r in world.reports.values() if r["runs"][0]["results"])
+    results = run.pop("results")
+    world.run()
+    [ticket] = world.opened("yuki")
+    assert "unready" in world.material(ticket)["7"]["evidence"]
+    world.run()
+    run["results"] = results
+    world.lost.add("ticket comment")
+    world.run()
+    world.run()
+    world.run()
+    assert list(world.tickets.values()) == [ticket]
+    [comment] = world.comments[ticket["url"]]
+    assert world.material(comment)["7"]["evidence"]["flows"]
+    assert len(world.posts) == 1
+
+
+def test_old_ticket_gets_partial_then_complete_paths(world: World) -> None:
+    world.alert(7)
+    world.analyze(7)
+    for report in world.reports.values():
+        report["runs"][0].pop("properties")
+    world.run()
+    [ticket] = world.opened("yuki")
+    # An installation that did not record what it attached.
+    del world.state["materials"]
+    world.run()
+    world.run()
+    [partial] = world.comments[ticket["url"]]
+    evidence = world.material(partial)["7"]["evidence"]
+    assert evidence["flows"] and "/language:go" in evidence["unready"]
+    for report in world.reports.values():
+        report["runs"][0]["properties"] = {"maxPaths": 50}
+    world.run()
+    world.run()
+    _, complete = world.comments[ticket["url"]]
+    assert "unready" not in world.material(complete)["7"]["evidence"]
+    assert len(world.posts) == 1
+
+
+@pytest.mark.parametrize("missing", ["sha", "job", "result"])
+def test_unavailable_analysis_does_not_supply_paths(world: World, missing: str) -> None:
+    world.alert(7)
+    number = world.analyze(7)
+    if missing == "sha":
+        world.analyses[0]["commit_sha"] = world.commit({"note": "new"})
+    elif missing == "job":
+        world.runs[number - 1].update(status="in_progress", conclusion=None)
+    else:
+        for report in world.reports.values():
+            report["runs"][0]["results"] = []
+    world.run()
+    [ticket] = world.opened("yuki")
+    evidence = world.material(ticket)["7"]["evidence"]
+    assert "unready" in evidence and not evidence.get("flows")
+    assert world.alerts[7]["state"] == "open"
+
+
+@pytest.mark.parametrize("target", [False, True])
+def test_dismissal_checks_limits_again_after_review(world: World, target: bool) -> None:
+    claim(world)
+    agree(world)
+    for report in world.reports.values():
+        run = report["runs"][0]
+        if bool(run["results"]) == target:
+            del run["properties"]
+    world.run()
+    assert world.alerts[7]["state"] == ("open" if target else "dismissed")
+
+
+@pytest.mark.parametrize(
+    "kind", ["entries", "size", "references", "combined", "empty", "mixed"]
+)
+def test_investigation_keeps_paths_and_all_limits(world: World, kind: str) -> None:
+    calls = "".join(
+        f'func Caller{i}() {{ read("x") }}\n'
+        for i in range(199 if kind == "combined" else 201)
+    )
+    if kind in ("entries", "references", "combined"):
+        world.commit({"store/store.go": STORE + calls})
+    world.alert(7)
+    world.analyze(7)
+    run = next(r["runs"][0] for r in world.reports.values() if r["runs"][0]["results"])
+    flows = run["results"][0]["codeFlows"]
+    if kind == "entries":
+        flows[:] = [
+            {"threadFlows": [{"locations": [_step(i), _step(8)]}]}
+            for i in range(13, 214)
+        ]
+    elif kind == "size":
+        flows[0]["threadFlows"][0]["locations"][0]["location"]["message"] = {
+            "text": "a" * 500001
+        }
+    elif kind == "mixed":
+        run["results"].insert(0, run["results"][0] | {"codeFlows": []})
+    elif kind == "empty":
+        flows.clear()
+    run["properties"] = {"maxPaths": len(flows)} if flows else {}
+    world.run()
+    [ticket] = world.opened("yuki")
+    evidence = world.material(ticket)["7"]["evidence"]
+    reason = evidence["unready"]
+    if not flows:
+        assert "maxPaths" in reason and "経路のない" in reason
+        return
+    assert len(evidence["flows"]) == len(flows)
+    assert evidence["entries"] and evidence["steps"]
+    assert "再解析" in reason
+    assert {"size": "長すぎ", "mixed": "経路のない"}.get(kind, "200") in reason
+    run["properties"]["maxPaths"] = 1000
+    world.judge(ticket["url"], "yuki", {"alert": 7, "verdict": "false_positive"})
+    world.run()
+    assert not world.opened("aiko")
+    assert world.alerts[7]["state"] == "open"
+
+
+@pytest.mark.parametrize("reopen", [True, False])
+def test_lost_partial_notice_survives_ticket_reopening(
+    world: World, reopen: bool
+) -> None:
+    world.alert(7)
+    world.analyze(7)
+    run = next(r["runs"][0] for r in world.reports.values() if r["runs"][0]["results"])
+    results = run.pop("results")
+    world.run()
+    [ticket] = world.opened("yuki")
+    run["results"] = results
+    run.pop("properties")
+    world.lost.add("ticket comment")
+    world.run()
+    if reopen:
+        ticket["state"] = "closed"
+        world.run()
+        ticket["state"] = "open"
+    else:
+        run["properties"] = {"maxPaths": 1000}
+    world.run()
+    world.run()
+    world.run()
+    if reopen:
+        assert len(world.comments[ticket["url"]]) == 1
+        return
+    partial, complete = world.comments[ticket["url"]]
+    assert "unready" in world.material(partial)["7"]["evidence"]
+    assert "unready" not in world.material(complete)["7"]["evidence"]
+
+
+def test_large_investigation_can_be_reassembled(world: World) -> None:
+    world.alert(7)
+    world.analyze(7)
+    run = next(r["runs"][0] for r in world.reports.values() if r["runs"][0]["results"])
+    run.pop("properties")
+    locations = run["results"][0]["codeFlows"][0]["threadFlows"][0]["locations"]
+    locations[0]["location"]["message"] = {"text": "経路" * 1800000}
+    world.run()
+    [ticket] = world.opened("yuki")
+    names = re.findall(r"\[(codeql-[\w-]+\.part)\]", ticket["body"])
+    evidence = json.loads(b"".join(world.parts[n] for n in names))["7"]["evidence"]
+    assert "maxPaths" in evidence["unready"]
+    assert evidence["flows"] and evidence["steps"][0]["message"] == "経路" * 1800000
+
+
+@pytest.mark.parametrize(
+    ("initial", "limit", "later", "raised"),
+    [
+        (5, 5, 10, 10),
+        (201, 201, 250, 5000),
+        (201, None, 250, 5000),
+        (201, 201, 201, 5000),
+    ],
+)
+def test_new_paths_or_fewer_gaps_reach_a_partial_ticket_once(
+    world: World, initial: int, limit: int | None, later: int, raised: int
+) -> None:
+    calls = "".join(f'func Caller{i}() {{ read("x") }}\n' for i in range(later))
+    world.commit({"store/store.go": STORE + calls})
+    world.alert(7)
+
+    def analyze(count: int, bound: int | None) -> None:
+        world.commit({"note": world.stamp()})
+        world.analyze(7)
+        run = world.reports[len(world.analyses) - 1]["runs"][0]
+        run["properties"] = {"maxPaths": bound} if bound else {}
+        run["results"][0]["codeFlows"] = [
+            {"threadFlows": [{"locations": [_step(i), _step(8)]}]}
+            for i in range(13, 13 + count)
+        ]
+        world.run()
+
+    analyze(initial, limit)
+    [ticket] = world.opened("yuki")
+    analyze(initial, limit)
+    assert not world.comments.get(ticket["url"])
+    world.lost.add("ticket comment")
+    analyze(later, raised)
+    world.run()
+    analyze(later, raised)
+    analyze(initial, limit)
+    analyze(later, raised)
+    [comment] = world.comments[ticket["url"]]
+    evidence = world.material(comment)["7"]["evidence"]
+    assert len(evidence["flows"]) == later
+    assert "unready" in evidence
+    assert ("再解析" in evidence["unready"]) == (later == raised)
+    assert list(world.tickets.values()) == [ticket]
+
+
+def test_partial_path_replacement_does_not_hide_recovered_limits(world: World) -> None:
+    world.alert(7)
+    world.analyze(7)
+    run = next(r["runs"][0] for r in world.reports.values() if r["runs"][0]["results"])
+    result = run["results"][0]
+    run["results"].append(result | {"codeFlows": []})
+    run.pop("properties")
+    world.run()
+    [ticket] = world.opened("yuki")
+    locations = result["codeFlows"][0]["threadFlows"][0]["locations"]
+    locations[0] = _step(8)
+    world.run()
+    run["properties"] = {"maxPaths": 1000}
+    world.run()
+    run.pop("properties")
+    locations[0] = _step(12)
+    world.run()
+    locations[0] = _step(8)
+    world.run()
+    changed, recovered = world.comments[ticket["url"]]
+    assert "maxPaths" in world.material(changed)["7"]["evidence"]["unready"]
+    assert "maxPaths" not in world.material(recovered)["7"]["evidence"]["unready"]

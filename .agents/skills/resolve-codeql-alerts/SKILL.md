@@ -29,8 +29,13 @@ of public titles, bodies, commits and code comments.
 A ticket or a PR comment of the command names the findings, and its attached
 JSON has, for each alert, what the analysis shows: `evidence.entries` are all
 known ways into the operation, `evidence.flows` all data flows, whose `steps` are
-indexes into `evidence.steps` from source to sink. `unready` instead says why the
-evidence could not be read: that is never "no finding".
+indexes into `evidence.steps` from source to sink. When `unready` is present,
+use any attached paths for investigation only. The set may be incomplete.
+Check the named analysis and commit. Retrieve the SARIF again and check
+`properties.maxPaths` on each run reporting the alert. If the limit was
+reached, raise it and repeat the analysis. A successful upload alone cannot
+establish completeness. Rerun the command to add recovered material to the
+open ticket. Check its comments for the latest attachment.
 
 1. Check out the named commit. Follow every data flow and every entry to the
    reported line: validation, permissions, the possible range of values.
