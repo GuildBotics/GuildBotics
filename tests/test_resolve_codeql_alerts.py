@@ -1673,6 +1673,7 @@ def test_recover_generated_limit_once(world: World, tmp_path: Path) -> None:
     world.alert(7)
     number = world.analyze(7, python="failure")
     record_paths(world, tmp_path)
+    world.runs[0]["path"] += "@refs/heads/main"
     world.attempt(number, {"python"})
     del world.reports[1]["runs"][0]["properties"]
     job = world.jobs[number][0]
@@ -1701,6 +1702,7 @@ def test_recover_generated_limit_once(world: World, tmp_path: Path) -> None:
         "attempt",
         "upload",
         "workflow",
+        "other_ref",
         "repository",
         "duplicate",
         "corrupt",
@@ -1733,6 +1735,8 @@ def test_path_proof_fails_closed(world: World, tmp_path: Path, case: str) -> Non
         world.reports[3] = world.reports[1]
     elif case == "upload":
         world.analyses[0]["sarif_id"] = "other"
+    elif case == "other_ref":
+        workflow["path"] += "@refs/heads/topic"
     elif case == "workflow":
         workflow["path"] = ".github/workflows/other.yml"
     elif case == "repository":

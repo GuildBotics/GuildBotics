@@ -114,3 +114,12 @@ def test_generated_limit_matches_the_cli_for_each_configuration() -> None:
         analyze["with"]["output"].replace("${{ runner.temp }}", "$RUNNER_TEMP")
         in steps["paths"]["run"]
     )
+
+
+def test_path_writer_uses_project_python() -> None:
+    [setup] = [
+        step
+        for step in JOB["steps"]
+        if step.get("uses", "").startswith("actions/setup-python@")
+    ]
+    assert setup["with"] == {"python-version-file": ".python-version"}

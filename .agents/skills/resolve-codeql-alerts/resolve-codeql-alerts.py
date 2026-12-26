@@ -261,7 +261,7 @@ def verified_limit(analysis: Json, runs: list[Json], run: Json) -> int:
         or steps[0].get("conclusion") != "success"
         or not 0 < job["run_attempt"] <= workflow["run_attempt"]
         or job["name"] != f"Analyze ({analysis['category'].removeprefix('/language:')})"
-        or workflow.get("path") != WORKFLOW
+        or workflow.get("path") not in (WORKFLOW, f"{WORKFLOW}@refs/heads/{branch}")
         or workflow.get("head_branch") != branch
         or analysis.get("ref") != f"refs/heads/{branch}"
         or any(
