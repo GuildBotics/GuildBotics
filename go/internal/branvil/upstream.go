@@ -25,8 +25,6 @@ type upstreamSync struct {
 	wake                                       chan struct{}
 	mu                                         sync.Mutex
 	following                                  map[string]followingView
-	// scans are the analyses asked for, by repository.
-	scans map[string]scanRequest
 }
 
 type followingView struct {
@@ -569,9 +567,6 @@ func (a *App) pollUpstream(ctx context.Context, id string) (*Repo, bool, error) 
 		return repo, false, err
 	}
 	active, err := a.syncUpstreamPulls(ctx, repo)
-	if err == nil {
-		err = a.advanceScans(ctx, id)
-	}
 	return repo, active, err
 }
 

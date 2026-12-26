@@ -573,6 +573,7 @@ export const resources = {
             workspace_changed: "Workspace switched",
             network_egress_candidate: "Network destination candidate",
             gateway_route_refused: "Gateway refused route",
+            registered_operation: "Registered operation",
           },
           messages: {
             scheduler_starting: "Member workers are starting.",
@@ -2658,6 +2659,7 @@ export const resources = {
             workspace_changed: "ワークスペースの切り替え",
             network_egress_candidate: "ネットワーク接続先候補",
             gateway_route_refused: "ゲートウェイが拒否した経路",
+            registered_operation: "登録された操作",
           },
           messages: {
             scheduler_starting: "メンバーワーカーを開始しています。",

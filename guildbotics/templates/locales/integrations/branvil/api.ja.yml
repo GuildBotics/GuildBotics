@@ -1,99 +1,13 @@
 ja:
   invalid_language: "en または ja を選んでください。"
   merge_ready: "「%{title}」（%{repo} !%{number}）はマージできる状態になりました。GitHub でマージしてください。"
-  code_scanning_blocking: |-
-    CodeQL の指摘が GitHub でのマージを止めています（%{count} 件）。
-
-    Head: `%{head}`
-
-    %{alerts}
-
-    member capabilities の「Handling CodeQL findings」に従ってください。指摘の内容と経路は `repository/pr_checks failed_logs=true` で読めます。
-  code_scanning_undetermined: |-
-    GitHub で必須の CodeQL チェックが失敗しました。次の指摘（%{count} 件）のうち、どれが原因かは GitHub の情報では特定できません。
-
-    Head: `%{head}`
-
-    %{alerts}
-
-    member capabilities の「Handling CodeQL findings」に従い、`undetermined` の指摘として扱ってください。指摘の内容と経路は `repository/pr_checks failed_logs=true` で読めます。
-  code_scanning_cleared: |-
-    CodeQL の指摘は GitHub でのマージを止めなくなりました。
-
-    Head: `%{head}`
-
-    残りのマージ条件を `repository/pr_checks` で確かめ、結果を報告してください。
-  code_scanning_reopened: |-
-    この PR が、以前この指摘を誤検知として閉じた前提を変えたため、GuildBotics が開き直しました。
-    %{changed}
-  code_scanning_judge: "  `guildbotics member pr alert judge` で判定してください。"
-  code_scanning_unready: "  自動では判定できません: %{why}"
-  code_scanning_disputed: |-
-    次の CodeQL の指摘は、まだ判定が確定していません。
-
-    %{alert}
-
-    Head: `%{head}`
-
-    %{why}
-
-    追加で調査し、不足しているテストか修正を加えて、member capabilities の「Handling CodeQL findings」に従ってもう一度判定してください。
-  code_scanning_owner: |-
-    @%{owner} 次の CodeQL の指摘は、メンバーだけでは判定を確定できませんでした。判断をお願いします。
-
-    %{alert}
-
-    Head: `%{head}`
-
-    残っている論点: %{why}
-
-    これまでの判定:
-
-    %{judgements}
-
-    リスクを受け入れる場合や誤検知と判断する場合は、GitHub で指摘を Dismiss してください。変更や追加調査が必要な場合は、内容をここにコメントしてください。コメントの後にメンバーが作業を続けます。それまで GuildBotics はこの指摘を変更しません。
-  code_scanning_ticket_title: "CodeQL の指摘 #%{number} を再評価する: 誤検知とした前提が崩れた"
-  code_scanning_ticket_body: |-
-    誤検知として閉じた前提がデフォルトブランチで変わったため、GuildBotics が次の指摘を開き直しました。
-
-    %{alert}
-
-    コミット: `%{head}`
-
-    ## 変わったこと
-
-    %{changed}
-
-    %{problem}
-
-    ## やること
-
-    - 変わったコードで、指摘が実際の不具合になるかを調べる。
-    - このチケットに紐づく PR で、不具合を直すか、安全であることを示す回帰テストを加える。member capabilities の「Handling CodeQL findings」に従ってその PR で判定し直すまで、PR はマージされない。
-  code_scanning_restored: |-
-    誤検知として閉じた前提がデフォルトブランチで再び成り立ったため、GuildBotics が指摘をもう一度閉じました。ほかに気づいた問題がなければ、ここで行う作業はありません。
-
-    %{alert}
-  code_scanning_judge_ticket_title: "デフォルトブランチの CodeQL の指摘を判定する"
-  code_scanning_judge_ticket_body: |-
-    `%{repo}` のデフォルトブランチにある CodeQL の指摘のうち、誤検知の可能性があるものについて、GuildBotics がここでメンバーとオーナーに依頼します。すべての指摘でこのチケットを共用しますが、オーナーへの質問は 1 件ごとに専用のチケットで行い、オーナーはそこにコメントして答えます。チケットに指摘が残らなくなると GuildBotics が閉じます。
-
-    コメントごとに、対象の指摘と依頼先を示します。member capabilities の「Judging CodeQL findings of the default branch」に従ってください。ほかのメンバーが先に自分で根拠を探せるように、判定の根拠はコメントに書かないでください。
-  code_scanning_review: |-
-    @%{reviewer} デフォルトブランチの CodeQL の指摘を、別のメンバーが判定しました。独立に判定してください。
-
-    %{alert}
-
-    コミット: `%{head}`
-
-    `guildbotics member repo-info read --resource code_scanning_alert --subject %{repo} --params '{"id":"%{number}"}'` で読み、member capabilities の「Judging CodeQL findings of the default branch」に従ってください。
-  code_scanning_settled: "判定を待つ CodeQL の指摘がなくなったため、閉じます。"
-  code_scanning_absent: "デフォルトブランチの全構成がそろった最新の解析には、判定できる未解消の CodeQL の指摘 #%{alert} がありません。"
-  code_scanning_moved: "読んだコミットより新しい解析があります。指摘を読み直し、その head_sha で判定してください。"
-  code_scanning_off: "このリポジトリでは、GuildBotics は CodeQL の指摘を判定しません。オーナーに確認してください。"
-  code_scanning_untracked: "この PR では、GuildBotics は CodeQL の指摘 #%{alert} を判定していません。"
-  code_scanning_turn: "今はこの指摘を判定する番ではありません（待っている相手: %{awaits}）。"
-  code_scanning_incomplete: "判定は記録されていません。不足している項目: %{what}"
+  registered_unknown: "このコマンドのこの版は、上流リポジトリの保守に登録されていません。"
+  registered_repository: "このコマンドは %{repository} に登録されていません。"
+  registered_operation: "%{operation} という操作はありません。"
+  registered_arguments: "%{operation} の引数が正しくありません。"
+  registered_grant: "このコマンドの登録では許可されていません。%{setting} が設定されていません。"
+  registered_workflow: "この実行は、登録されたワークフロー %{workflow} のものではありません。"
+  registered_moved: "読み取り後に変更されています。もう一度読み直してください。"
   authentication: "コードホストがメンバーを受け付けませんでした。"
   not_found: "GuildBotics にその項目がありません: %{message}"
   unsupported: "GuildBotics はこの操作を提供していません: %{message}"

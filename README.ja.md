@@ -104,7 +104,7 @@ Mac で外付けディスクを使う場合は、`security find-identity -v -p c
 
 - チケットの作業と `guildbotics member git` は、コードホストのリポジトリが対象です。**設定 → リポジトリ**でリポジトリを作り、手元のチェックアウトの `origin` をそのリポジトリの**クローンURL** にします。
 - コマンドは Hub またはランナーの隔離環境で、実行ごとの専用ディレクトリから始まります。端末の作業コピーや環境変数は渡されません。画面で選択した入力ファイルは読み取り専用です。ネットワークはワークスペースの `intelligences/agent_environment.yml` で許可した範囲で使えます。
-- GitHub に追従させる場合、PR を作る各メンバーにそれぞれの GitHub のアカウントが必要です。依存関係のアラートには Dependabot alerts、マージを止める CodeQL の指摘への対応には Code scanning alerts の読み取り権限が必要です。
+- GitHub に追従させる場合、PR を作る各メンバーにそれぞれの GitHub のアカウントが必要です。依存関係のアラートには Dependabot alerts の読み取り権限が必要です。
 
 ## ライセンス
 

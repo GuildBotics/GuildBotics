@@ -146,8 +146,7 @@ function useBlockerDetails(pull: PullRequest, load = true, checksRepo = pull.rep
         if (pull.diff_error) return [t("pull.noMergeBaseShort")];
         return [t("landing.detail.conflict", { files: b.files.join(", ") })];
       case "host_failed":
-      case "code_scanning":
-        return [t(`landing.detail.${b.code}`, { jobs: b.jobs.join(", ") })];
+        return [t("landing.detail.host_failed", { jobs: b.jobs.join(", ") })];
       default:
         return [t(`landing.detail.${b.code}` as MessageKey)];
     }
@@ -155,13 +154,7 @@ function useBlockerDetails(pull: PullRequest, load = true, checksRepo = pull.rep
 }
 
 /** Conditions that failed rather than wait for something to happen. */
-const FAILED_CONDITIONS = new Set([
-  "conflict",
-  "host_failed",
-  "code_scanning",
-  "base_checks_failed",
-  "held",
-]);
+const FAILED_CONDITIONS = new Set(["conflict", "host_failed", "base_checks_failed", "held"]);
 const conditionIcons = { met: CircleCheck, unmet: CircleDashed, failed: CircleX };
 
 /** One landing condition: whether it is met, its name, and what to see or do about it. */
@@ -386,7 +379,6 @@ export function LandingJourney({
           </Button>
         );
       case "host_failed":
-      case "code_scanning":
         return hostLink || checksLink;
       default:
         return null;
@@ -606,7 +598,7 @@ export function JourneyBadge({
     l?.next === "conditions" && l.blockers[0]?.code === "held"
       ? "warning"
       : l?.next === "conditions"
-        ? l.blockers.some((b) => ["conflict", "host_failed", "code_scanning"].includes(b.code))
+        ? l.blockers.some((b) => b.code === "conflict" || b.code === "host_failed")
           ? "danger"
           : "neutral"
         : l && ["owner_fix_auto", "owner_fix_following"].includes(l.next)

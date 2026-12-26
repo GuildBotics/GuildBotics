@@ -1,99 +1,13 @@
 en:
   invalid_language: "Choose en or ja."
   merge_ready: "%{title} (%{repo} !%{number}) is ready to merge on GitHub."
-  code_scanning_blocking: |-
-    CodeQL findings block the merge on GitHub (%{count}).
-
-    Head: `%{head}`
-
-    %{alerts}
-
-    Follow "Handling CodeQL findings" in the member capabilities. `repository/pr_checks failed_logs=true` shows each finding's message and path.
-  code_scanning_undetermined: |-
-    The required CodeQL check failed on GitHub, which does not say which of these findings failed it (%{count}).
-
-    Head: `%{head}`
-
-    %{alerts}
-
-    Follow "Handling CodeQL findings" in the member capabilities and treat these as `undetermined`. `repository/pr_checks failed_logs=true` shows each finding's message and path.
-  code_scanning_cleared: |-
-    CodeQL findings no longer block the merge on GitHub.
-
-    Head: `%{head}`
-
-    Check the remaining merge conditions with `repository/pr_checks` and report the result.
-  code_scanning_reopened: |-
-    This pull request changed what the earlier dismissal of this alert rests on, so GuildBotics reopened it:
-    %{changed}
-  code_scanning_judge: "  Judge it with `guildbotics member pr alert judge`."
-  code_scanning_unready: "  It cannot be judged automatically: %{why}"
-  code_scanning_disputed: |-
-    The judgement of this CodeQL alert is not settled.
-
-    %{alert}
-
-    Head: `%{head}`
-
-    %{why}
-
-    Investigate it further, add the missing tests or the fix, and judge it again as "Handling CodeQL findings" in the member capabilities says.
-  code_scanning_owner: |-
-    @%{owner} The members could not settle this CodeQL alert. Please decide.
-
-    %{alert}
-
-    Head: `%{head}`
-
-    What is open: %{why}
-
-    Judgements so far:
-
-    %{judgements}
-
-    Dismiss the alert on GitHub if you accept the risk or find it to be a false positive, or say in a comment here what to change or to examine. Members go on after your comment. GuildBotics changes nothing about the alert until then.
-  code_scanning_ticket_title: "Re-evaluate CodeQL alert #%{number}: its dismissal no longer holds"
-  code_scanning_ticket_body: |-
-    GuildBotics reopened this alert, because what its dismissal as a false positive rests on changed on the default branch.
-
-    %{alert}
-
-    Commit: `%{head}`
-
-    ## What changed
-
-    %{changed}
-
-    %{problem}
-
-    ## To do
-
-    - Examine whether the changed code makes the alert a real defect.
-    - Open a pull request linked to this ticket that fixes it, or adds the regression tests that show it is safe. GuildBotics keeps it from landing until the alert is judged again there, as "Handling CodeQL findings" in the member capabilities describes.
-  code_scanning_restored: |-
-    The grounds of the earlier dismissal hold again on the default branch, so GuildBotics dismissed the alert again. Nothing is left to do here unless you know better.
-
-    %{alert}
-  code_scanning_judge_ticket_title: "Judge CodeQL findings of the default branch"
-  code_scanning_judge_ticket_body: |-
-    GuildBotics calls members and the owner here about CodeQL findings of the default branch of `%{repo}` that may be false positives. One ticket serves all of them, except that each question to the owner has its own: the owner answers it with a comment there. GuildBotics closes a ticket when no finding is left on it.
-
-    Each comment names one finding and whom it calls. Follow "Judging CodeQL findings of the default branch" in the member capabilities, and leave your grounds out of the comments: another member has to find their own first.
-  code_scanning_review: |-
-    @%{reviewer} Another member judged this CodeQL finding of the default branch. Please judge it independently.
-
-    %{alert}
-
-    Commit: `%{head}`
-
-    Read it with `guildbotics member repo-info read --resource code_scanning_alert --subject %{repo} --params '{"id":"%{number}"}'` and follow "Judging CodeQL findings of the default branch" in the member capabilities.
-  code_scanning_settled: "No CodeQL finding waits here any more. Closing."
-  code_scanning_absent: "The newest complete analysis of the default branch has no open CodeQL alert #%{alert} to judge."
-  code_scanning_moved: "A newer analysis has replaced the commit the member read. Read the alert again, then submit on its head_sha."
-  code_scanning_off: "GuildBotics does not judge CodeQL alerts in this repository. Ask the owner about the alert."
-  code_scanning_untracked: "GuildBotics is not judging CodeQL alert #%{alert} on this pull request."
-  code_scanning_turn: "It is not your turn to judge this alert: it waits for %{awaits}."
-  code_scanning_incomplete: "The judgement was not recorded. It lacks: %{what}"
+  registered_unknown: "This command is not registered for maintaining an upstream repository in this version."
+  registered_repository: "This command is not registered for %{repository}."
+  registered_operation: "There is no operation %{operation}."
+  registered_arguments: "The arguments of %{operation} are not valid."
+  registered_grant: "The registration of this command does not allow it: %{setting} is not set."
+  registered_workflow: "The run does not belong to the registered workflow %{workflow}."
+  registered_moved: "It changed since it was read. Read it again."
   authentication: "The code host did not accept the member."
   not_found: "GuildBotics has no such item: %{message}"
   unsupported: "GuildBotics does not offer this: %{message}"

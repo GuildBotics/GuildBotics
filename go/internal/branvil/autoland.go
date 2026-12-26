@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/branvil/store"
 )
 
@@ -166,49 +165,26 @@ func (a *App) sweepPullLanding(ctx context.Context, id string, number uint64, no
 			input = &mergeInput{Head: view.Head, Base: view.Base}
 		}
 		code, body := "", ""
-		// CodeQL's own failure is told once per head apart from the others',
-		// unless a verdict on the head was: its end is told either way.
-		failed, scanFailed := view.failedJobs, view.scanFailed
-		if scanFailed && strings.HasPrefix(view.CodeScanningTold, view.Head) {
-			failed, scanFailed = slices.DeleteFunc(failed, func(name string) bool { return name == codeQL }), false
-		}
 		if len(view.Conflicts) > 0 && !slices.Contains(view.Told, "conflict") {
 			code = "conflict"
 			body = fmt.Sprintf("The head conflicts with the base.\n\nBase: %s (%s)\nHead: %s\n\n%s\n\nMerge %s into the head, resolve the conflicts, and push.",
 				p.Base, view.Base, view.Head, strings.Join(view.Conflicts, "\n"), p.Base)
-		} else if len(failed) > 0 && (scanFailed || !slices.Contains(view.Told, "host_failed")) {
-			code = "host_failed"
-			body = fmt.Sprintf("Checks on GitHub failed.\n\nHead: `%s`\n\n%s\n\nPush a head that fixes them. If a failure was intermittent, the owner can re-run it on the host.", view.Head, strings.Join(failed, "\n"))
+		} else if !slices.Contains(view.Told, "host_failed") {
+			for _, reason := range view.Blockers {
+				if reason.Code == "host_failed" {
+					code = reason.Code
+					body = fmt.Sprintf("Checks on GitHub failed.\n\nHead: `%s`\n\n%s\n\nPush a head that fixes them. If a failure was intermittent, the owner can re-run it on the host.", view.Head, strings.Join(reason.Jobs, "\n"))
+					break
+				}
+			}
 		}
 		if code != "" {
 			view.Told = append(view.Told, code)
-			if code == "host_failed" && scanFailed {
-				view.CodeScanningTold = view.Head
-			}
-		} else {
-			scan, err := codeScanningOf(repo, p, view.Head)
-			if err != nil {
-				return err
-			}
-			if scan != nil {
-				ready, err := a.scanStates(repo, number, scan)
-				if err != nil {
-					return err
-				}
-				if told, ok := scan.told(); ok && ready && told != view.CodeScanningTold {
-					lang, err := a.Layout.ownerLanguage()
-					if err != nil {
-						return err
-					}
-					code, body = "code_scanning", scan.notice(base.Language(lang.Language))
-					view.CodeScanningTold = told
-				}
-			}
 		}
 		// The record keeps what the CI queue reads of the pair (the jobs
 		// the base requires of this head) as well as what was said.
 		return a.Store.Write(func(w *store.Writer) error {
-			record := landingRecord{landingState: view.landingState, ErrorUpstream: view.errorUpstream}
+			record := landingRecord{view.landingState, view.errorUpstream}
 			var saved landingRecord
 			found, err := w.Get(store.Landing, itemKey(id, number), &saved)
 			if err != nil {

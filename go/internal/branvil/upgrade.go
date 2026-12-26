@@ -3,11 +3,16 @@ package branvil
 import (
 	"bytes"
 	"context"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -25,7 +30,7 @@ import (
 // redbMoved replaces the Rust build's store once its data is in
 // `branvil.db`. It is not empty, since the Rust build would make a new
 // store of an empty file.
-const redbMoved = "This Branvil store was moved to branvil.db (schema version 60) by `guildbotics server hub-data upgrade`.\n" +
+const redbMoved = "This Branvil store was moved to branvil.db by `guildbotics server hub-data upgrade`.\n" +
 	"The Rust build of GuildBotics cannot read it; the database as it was is the branvil-schema-58-*.redb next to it.\n"
 
 // Redb is the Rust build's store, or redbMoved once it is upgraded.
@@ -214,7 +219,7 @@ func legacyRelease(text string) (*parsedPipeline, string) {
 
 func upgradeSchedules(path string, g *Git, out io.Writer) (bool, error) {
 	ctx := context.Background()
-	return store.Upgrade59(path, func(w *store.Writer) error {
+	return store.Upgrade(path, 59, store.SchemaVersion, func(w *store.Writer) error {
 		repos, err := store.PrefixAll[Repo](&w.Reader, store.Repos, nil)
 		if err != nil {
 			return err
@@ -262,4 +267,151 @@ func upgradeSchedules(path string, g *Git, out io.Writer) (bool, error) {
 		}
 		return nil
 	})
+}
+
+// UpgradeCodeScanning moves the store of dataDir from version 60, the last
+// that judged code scanning alerts itself, to 61, and removes the setting of
+// it. It edits only the copies that stage makes.
+func UpgradeCodeScanning(dataDir string, stage func(string) (string, error)) error {
+	layout := Layout(dataDir)
+	if _, err := os.Stat(layout.DB()); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if version, err := store.Version(layout.DB()); err != nil || version != 60 {
+		return err
+	}
+	db, err := stage(layout.DB())
+	if err != nil {
+		return err
+	}
+	config := layout.ConfigFile()
+	if _, err := os.Lstat(config); err == nil {
+		if config, err = stage(config); err != nil {
+			return err
+		}
+	}
+	return convertCodeScanning(db, config)
+}
+
+// convertCodeScanning keeps what was known of the alerts, and which heads
+// their authors were told of, as the state of the command that an owner may
+// register for the upstream repository. It takes them over when it first
+// runs, and until then nothing acts on them.
+func convertCodeScanning(db, config string) error {
+	if text, ok, err := base.ReadIfPresent(config); err != nil {
+		return err
+	} else if ok {
+		edited, err := cifile.RemoveSetting(text, []string{"upstream"}, "code_scanning")
+		if err == nil {
+			_, err = ParseConfigText(edited)
+		}
+		if err == nil {
+			err = base.AtomicWriteMode(config, edited, 0o600)
+		}
+		if err != nil {
+			return fmt.Errorf("config.toml: %w", err)
+		}
+	}
+	_, err := store.Upgrade(db, 60, 61, func(w *store.Writer) error {
+		repos, err := store.PrefixAll[Repo](&w.Reader, store.Repos, nil)
+		if err != nil {
+			return err
+		}
+		upstreams := map[string]string{}
+		for _, repo := range repos {
+			if repo.Upstream != nil {
+				upstreams[repo.ID] = fold(repo.Upstream.Repository)
+			}
+		}
+		type kept struct {
+			Legacy []jsontext.Value  `json:"legacy"`
+			Told   map[string]string `json:"told"`
+		}
+		states := map[string]*kept{}
+		state := func(repository string) *kept {
+			if states[repository] == nil {
+				states[repository] = &kept{[]jsontext.Value{}, map[string]string{}}
+			}
+			return states[repository]
+		}
+		rows, err := w.PrefixRaw(store.Landing, nil, nil, store.NoLimit)
+		if err != nil {
+			return err
+		}
+		for _, row := range rows {
+			var fields map[string]jsontext.Value
+			var old struct {
+				Repo   string `json:"repo"`
+				Number uint64 `json:"number"`
+				Told   string `json:"code_scanning_told,omitempty"`
+				Scan   *struct {
+					Repository string `json:"repository"`
+				} `json:"code_scanning,omitempty"`
+			}
+			if err := errors.Join(store.Decode(row.Value, &fields), store.Decode(row.Value, &old)); err != nil {
+				return fmt.Errorf("%s key %x: %w", store.Landing, row.Key, err)
+			}
+			if old.Scan != nil {
+				known := state(fold(old.Scan.Repository))
+				known.Legacy = append(known.Legacy, fields["code_scanning"])
+				if _, err := w.Del(store.Landing, row.Key); err != nil {
+					return err
+				}
+				continue
+			}
+			if old.Told == "" {
+				continue
+			}
+			head, _, _ := strings.Cut(old.Told, ":")
+			if upstream := upstreams[old.Repo]; upstream != "" {
+				state(upstream).Told[strconv.FormatUint(old.Number, 10)] = head
+			}
+			delete(fields, "code_scanning_told")
+			if err := putFields(w, store.Landing, row.Key, fields); err != nil {
+				return err
+			}
+		}
+		if rows, err = w.PrefixRaw(store.Pulls, nil, nil, store.NoLimit); err != nil {
+			return err
+		}
+		for _, row := range rows {
+			var fields, upstream map[string]jsontext.Value
+			err := store.Decode(row.Value, &fields)
+			if err == nil && fields["upstream"].Kind() != jsontext.KindNull {
+				err = store.Decode(fields["upstream"], &upstream)
+			}
+			if err != nil {
+				return fmt.Errorf("%s key %x: %w", store.Pulls, row.Key, err)
+			}
+			if _, found := upstream["code_scanning"]; !found {
+				continue
+			}
+			delete(upstream, "code_scanning")
+			if fields["upstream"], err = json.Marshal(upstream, json.Deterministic(true)); err != nil {
+				return err
+			}
+			if err := putFields(w, store.Pulls, row.Key, fields); err != nil {
+				return err
+			}
+		}
+		for _, repository := range slices.Sorted(maps.Keys(states)) {
+			value, err := json.Marshal(states[repository], json.Deterministic(true))
+			if err != nil {
+				return err
+			}
+			if err := w.Put(store.Registered, registeredKey(repository), registeredRecord{Revision: 1, Value: value}); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	return err
+}
+
+func putFields(w *store.Writer, table store.Table, key []byte, fields map[string]jsontext.Value) error {
+	raw, err := json.Marshal(fields, json.Deterministic(true))
+	if err != nil {
+		return err
+	}
+	return w.PutRaw(table, key, raw)
 }

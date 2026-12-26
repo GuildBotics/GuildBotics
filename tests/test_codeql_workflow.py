@@ -56,7 +56,6 @@ def test_daily_schedule_covers_each_day_once_and_every_configuration() -> None:
     assert sorted(days) == list(range(7))
     # A release tag starts nothing, as the workflow follows only branches.
     assert TRIGGERS["push"] == {"branches": ["**"]}
-    assert "max_paths" in TRIGGERS["workflow_dispatch"]["inputs"]
     assert JOB["strategy"]["fail-fast"] is False
     assert [entry["category"] for entry in JOB["strategy"]["matrix"]["include"]] == [
         "actions",

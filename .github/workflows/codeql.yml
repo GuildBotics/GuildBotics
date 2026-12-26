@@ -13,10 +13,6 @@ on:
     - cron: "0 21 * * 0" # Mondays, 06:00 JST
     - cron: "0 21 * * 1-6" # The other days, only with CODEQL_DAILY
   workflow_dispatch:
-    inputs:
-      max_paths:
-        description: Data flows to report per alert. GuildBotics raises it when an alert reaches it.
-        default: "20"
 
 # The default branch is analyzed once at a time in daily mode, as GitHub does not
 # tell which of two runs delivered a result.
@@ -98,8 +94,6 @@ jobs:
     env:
       # Pull requests would extract only the changed files, failing "expect".
       CODEQL_OVERLAY_DATABASE_MODE: ${{ matrix.expect && 'none' || '' }}
-      # The daily analysis has to suffice for judging every alert.
-      MAX_PATHS: ${{ inputs.max_paths || vars.CODEQL_DAILY == 'true' && '1000' || '20' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -142,11 +136,11 @@ jobs:
         env:
           GOFLAGS: ${{ matrix.goflags }} # for autobuild, which runs here
           # CodeQL reports only 4 data flows by default without telling of more.
-          # The results state the limit, so that GuildBotics can tell which
-          # of several runs applied it.
+          # The results state the limit, so that a reader of them knows whether
+          # an alert may have more (.agents/skills/resolve-codeql-alerts).
           CODEQL_ACTION_EXTRA_OPTIONS: >-
-            {"database": {"interpret-results": ["--max-paths", ${{ toJSON(env.MAX_PATHS) }},
-            ${{ toJSON(format('--sarif-run-property=maxPaths={0}', env.MAX_PATHS)) }}]}}
+            {"database": {"interpret-results": ["--max-paths", "1000",
+            "--sarif-run-property=maxPaths=1000"]}}
         with:
           category: /language:${{ matrix.category }}
           upload: ${{ vars.CODEQL_ADVANCED_SETUP == 'true' && 'always' || 'never' }}

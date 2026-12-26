@@ -111,7 +111,7 @@ func TestOnlyTheCurrentVersionOpensAndOnlyOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = s.Close()
-	if _, err := Open(path, 1); err == nil || !strings.Contains(err.Error(), "schema version 61") {
+	if _, err := Open(path, 1); err == nil || !strings.Contains(err.Error(), "schema version 62") {
 		t.Errorf("a newer version opened: %v", err)
 	}
 }

@@ -369,7 +369,7 @@ func RestoreWithLimits(ctx context.Context, from, dataDir, gitPath string, out i
 	if err := json.Unmarshal(text, &m); err != nil {
 		return nil, base.RecordDecodeError("", filepath.Join(from, backupManifestName), err)
 	}
-	if m.Format != 1 || m.Service != "branvil" || m.SchemaVersion != store.SchemaVersion && m.SchemaVersion != 59 && m.SchemaVersion != store.RedbSchemaVersion {
+	if m.Format != 1 || m.Service != "branvil" || (m.SchemaVersion < store.RedbSchemaVersion || m.SchemaVersion > store.SchemaVersion) {
 		return nil, fmt.Errorf("unsupported Branvil backup format or schema (%d, %d)", m.Format, m.SchemaVersion)
 	}
 	dest, err := base.HostDirectory(dataDir, true)
@@ -409,11 +409,16 @@ func RestoreWithLimits(ctx context.Context, from, dataDir, gitPath string, out i
 		}
 		fmt.Fprintf(out, "upgraded the backup from schema version %d to %d\n", store.RedbSchemaVersion, store.SchemaVersion)
 	}
+	if m.SchemaVersion == 60 {
+		if err := convertCodeScanning(layout.DB(), layout.ConfigFile()); err != nil {
+			return nil, err
+		}
+	}
 	git := newGit(layout, gitPath, 1, time.Hour)
-	if err := restoreRepos(ctx, git, m.Repositories, bundles, m.SchemaVersion != store.SchemaVersion, out); err != nil {
+	if err := restoreRepos(ctx, git, m.Repositories, bundles, m.SchemaVersion < 60, out); err != nil {
 		return nil, err
 	}
-	if m.SchemaVersion != store.SchemaVersion {
+	if m.SchemaVersion < 60 {
 		if _, err := upgradeSchedules(layout.DB(), git, out); err != nil {
 			return nil, err
 		}

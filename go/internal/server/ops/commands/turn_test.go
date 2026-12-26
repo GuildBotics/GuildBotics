@@ -288,7 +288,7 @@ func checkRefusedGatewayRoute(t *testing.T, brain wire.ResolvedBrain) {
 			t.Fatal(err)
 		}
 	}
-	session, closeSession, err := started.commandSession(t.Context(), environment.Command{Workspace: root}, &guest, nil)
+	session, closeSession, err := started.commandSession(t.Context(), environment.Command{Workspace: root}, &guest, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

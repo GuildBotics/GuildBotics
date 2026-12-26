@@ -39,6 +39,9 @@ const (
 	// CITestFailures is (repository id, test name) → bounded recent failures,
 	// independent of artifact retention.
 	CITestFailures Table = "ci_test_failures"
+	// Registered is upstream repository name → what the registered command
+	// that maintains it keeps between its runs.
+	Registered Table = "registered"
 )
 
 // The derived indexes, rebuilt from the tables above by
@@ -87,7 +90,7 @@ var PrimaryTables = []Table{
 	Meta, Counters, Members, Avatars, Tokens, Repos, Workspaces, Tickets, TicketMoves,
 	Comments, Attachments, Pulls, Landing, Reviews, Threads, Inline, Refs, Journal,
 	Idempotency, CINarrowings, CIVerifications, CIReleases, CIReleasePoints, RepairPending,
-	CIRuns, CIAttempts, CITestFailures,
+	CIRuns, CIAttempts, CITestFailures, Registered,
 }
 
 // IndexTables are the derived indexes.

@@ -32,11 +32,6 @@ const (
 	CIAttempts           Resource = "ci_attempts"
 	CIJobLog             Resource = "ci_job_log"
 	DependencyAlerts     Resource = "dependency_alerts"
-	// CodeScanningAlert is an alert of a pull request, or of the default branch
-	// when the subject is a repository.
-	CodeScanningAlert  Resource = "code_scanning_alert"
-	CodeScanningAlerts Resource = "code_scanning_alerts"
-	CodeScanningStatus Resource = "code_scanning_status"
 
 	MaxAgentPageBytes = 10 * 1024 * 1024 / 16
 	MaxAgentLogTail   = MaxAgentPageBytes / 10
@@ -60,9 +55,9 @@ func agentReadConditions(resource Resource, parameters jsontext.Value, cursor st
 	c := readConditions{limit: 30, tail: MaxAgentLogTail}
 	var detail bool
 	switch resource {
-	case TrackerTickets, DependencyAlerts, CodeScanningAlerts:
+	case TrackerTickets, DependencyAlerts:
 		c.state = "open"
-	case Tickets, PullRequests, PullRequestReadiness, CIJobLog, CodeScanningAlert, CodeScanningStatus:
+	case Tickets, PullRequests, PullRequestReadiness, CIJobLog:
 		detail = true
 	case CIAttempts, TicketComments, TicketAttachments, TicketPullRequests, PullRequestComments, PullRequestReviews, PullRequestFiles, PullRequestThreads:
 	default:
@@ -111,12 +106,11 @@ func agentReadConditions(resource Resource, parameters jsontext.Value, cursor st
 				case "lane":
 					c.lane, valid = s, resource == TrackerTickets && slices.Contains(lanes[:], s)
 				case "id":
-					c.id, valid = s, resource == DependencyAlerts || resource == CodeScanningAlert && canonicalAgentNumber(s)
+					c.id, valid = s, resource == DependencyAlerts
 				case "state":
 					c.state = s
 					valid = resource == TrackerTickets && slices.Contains([]string{"open", "closed", "all"}, s) ||
-						resource == DependencyAlerts && slices.Contains([]string{"open", "resolved", "dismissed"}, s) ||
-						resource == CodeScanningAlerts && slices.Contains([]string{scanOpen, scanDismissed, "fixed"}, s)
+						resource == DependencyAlerts && slices.Contains([]string{"open", "resolved", "dismissed"}, s)
 				}
 			}
 		}
@@ -128,9 +122,6 @@ func agentReadConditions(resource Resource, parameters jsontext.Value, cursor st
 		return c, base.ErrServiceInvalidParameters
 	}
 	if c.id != "" && (len(values) != 1 || cursor != "") {
-		return c, base.ErrServiceInvalidParameters
-	}
-	if resource == CodeScanningAlert && c.id == "" {
 		return c, base.ErrServiceInvalidParameters
 	}
 	return c, nil
@@ -163,12 +154,6 @@ func (q readConditions) operation(resource Resource) string {
 		return "tickets_ticket_pulls"
 	case PullRequests:
 		return "pulls_get"
-	case CodeScanningAlert:
-		return "pulls_alert_get"
-	case CodeScanningAlerts:
-		return "code_scanning_alerts"
-	case CodeScanningStatus:
-		return "code_scanning_status"
 	case PullRequestComments:
 		return "pulls_list_comments"
 	case PullRequestReviews:
@@ -253,9 +238,6 @@ func (a *Agent) Read(ctx context.Context, resource Resource, subject string, par
 		if resource == TrackerTickets && q.lane != "" {
 			return a.readBoardTracker(c, subject, q, cursor)
 		}
-		if resource == CodeScanningAlerts || resource == CodeScanningStatus || resource == CodeScanningAlert && ValidAgentRepository(subject) {
-			return a.readDefaultScans(ctx, c, resource, subject, q, cursor)
-		}
 		page, err := a.page(c, string(binding), q.limit, cursor)
 		if err != nil {
 			return ReadPage{}, err
@@ -322,13 +304,6 @@ func (a *Agent) Read(ctx context.Context, resource Resource, subject string, par
 					return ReadPage{}, err
 				}
 				return agentDetail(v, ptr(pullTargetOf(v)))
-			case CodeScanningAlert:
-				alert, _ := strconv.ParseUint(q.id, 10, 64)
-				v, err := a.app.scanAlertView(c, repo, n, alert)
-				if err != nil {
-					return ReadPage{}, err
-				}
-				return agentDetail(v, nil)
 			case PullRequestComments:
 				return readPageOf(a.app.listPullComments(c, repo, n, page))
 			case PullRequestReviews:
@@ -357,6 +332,14 @@ func (a *Agent) readBoardTracker(c *caller, subject string, q readConditions, cu
 	if err := agentRepo(subject); err != nil {
 		return ReadPage{}, err
 	}
+	var offset uint64
+	if cursor != "" {
+		var err error
+		offset, err = strconv.ParseUint(cursor, 10, 64)
+		if err != nil {
+			return ReadPage{}, base.ErrServiceInvalidContinuation
+		}
+	}
 	items, err := agentPages(a, c, "tracker:"+subject, func(page *pageReq) (Page[TicketView], error) {
 		return a.app.listTickets(c, subject, q.ticketQuery(), page)
 	})
@@ -365,7 +348,13 @@ func (a *Agent) readBoardTracker(c *caller, subject string, q readConditions, cu
 	}
 	items = slices.DeleteFunc(items, func(t TicketView) bool { return !a.onBoard(&t) })
 	slices.SortStableFunc(items, func(a, b TicketView) int { return strings.Compare(a.Rank, b.Rank) })
-	return readOffset(items, q.limit, cursor)
+	start := int(min(offset, uint64(len(items))))
+	end := min(start+q.limit, len(items))
+	result := Page[TicketView]{Items: items[start:end]}
+	if end < len(items) {
+		result.NextCursor = ptr(strconv.Itoa(end))
+	}
+	return readPageOf(result, nil)
 }
 
 func (a *Agent) ciAttempts(c *caller, path string, q readConditions, page *pageReq) (Page[AttemptSummary], error) {

@@ -21,6 +21,7 @@ import (
 
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/base/sampling"
+	"guildbotics/go/internal/branvil"
 	"guildbotics/go/internal/config"
 	"guildbotics/go/internal/environment"
 	"guildbotics/go/internal/environment/host"
@@ -64,6 +65,9 @@ type Runner struct {
 	Boundary      *execution.Boundary
 	Keychain      config.Keychain
 	MemberHandler func(workspace string, processes *environment.GuestProcesses) host.Handler
+	// CodeHost answers the operations of the commands the owner registered;
+	// nil, or a nil answer, registers none.
+	CodeHost func() *branvil.App
 }
 
 // Setting is where the server runs a command: the machine's data, the
@@ -663,6 +667,10 @@ func (s *Started) run(ctx context.Context) (wire.CommandReplyJson, error) {
 	if err != nil {
 		return wire.CommandReplyJson{}, commandFailure{originalConfigError(copied, err)}
 	}
+	allowed, err := s.registeredRun(c, roots, &resolved)
+	if err != nil {
+		return wire.CommandReplyJson{}, commandFailure{err}
+	}
 	guest, err := r.Guest(ctx)
 	if err != nil {
 		return wire.CommandReplyJson{}, err
@@ -674,7 +682,7 @@ func (s *Started) run(ctx context.Context) (wire.CommandReplyJson, error) {
 				r.Boundary.SetWaiting(c.RunID, waiting)
 			}
 		}
-		placed, err = r.Placement.Place(ctx, Placing{Command: c, Host: device, Guest: guest, Interrupted: s.interrupted, Log: s.setting.Log, Waiting: waiting})
+		placed, err = r.Placement.Place(ctx, Placing{Command: c, Host: device, Guest: guest, Interrupted: s.interrupted, Log: s.setting.Log, Waiting: waiting, HubOnly: allowed != nil})
 		if err != nil {
 			return wire.CommandReplyJson{}, err
 		}
@@ -683,7 +691,7 @@ func (s *Started) run(ctx context.Context) (wire.CommandReplyJson, error) {
 		c.Resources = placed.Resources
 	}
 	execution.Placed(ctx)
-	session, closeSession, err := s.commandSession(ctx, c, &resolved, placed)
+	session, closeSession, err := s.commandSession(ctx, c, &resolved, placed, allowed)
 	if err != nil {
 		return wire.CommandReplyJson{}, commandFailure{err}
 	}

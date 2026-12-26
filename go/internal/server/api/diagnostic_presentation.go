@@ -146,6 +146,13 @@ func (p *recordPresentation) event(raw, data, attrs map[string]any, event string
 	case event == "gateway.route_refused":
 		p.LabelKey, p.Tone = diagnosticLabels+"gateway_route_refused", "info"
 		p.Message = strings.TrimSpace(jsonTextField(data, "method") + " " + jsonTextField(data, "path"))
+	case event == "registered.operation":
+		p.LabelKey, p.Tone = diagnosticLabels+"registered_operation", "info"
+		if jsonTextField(data, "outcome") != "done" {
+			p.Tone = "warning"
+		}
+		p.Message = strings.TrimSpace(strings.Join([]string{jsonTextField(data, "repository"), jsonTextField(data, "operation"),
+			jsonTextField(data, "state"), jsonTextField(data, "outcome")}, " "))
 	case event == "agent_environment.network_egress_candidate":
 		p.LabelKey, p.Tone = diagnosticLabels+"network_egress_candidate", "info"
 		var destinations []string

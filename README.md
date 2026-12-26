@@ -104,7 +104,7 @@ Points an agent may miss:
 
 - Ticket work and `guildbotics member git` act on code host repositories: create the repository in **Settings → Repositories** and point your checkout's `origin` at the repository's **Clone URL**.
 - Commands start in a private directory for each run on the Hub or another runner. The host environment and local checkout stay on the device. Files selected in the editor are read-only. Network access requires permission in the workspace's `intelligences/agent_environment.yml`.
-- With a GitHub upstream, every member that authors pull requests needs its own GitHub account; dependency alerts need Dependabot alerts read access, and handling CodeQL findings that block a merge needs Code scanning alerts read access.
+- With a GitHub upstream, every member that authors pull requests needs its own GitHub account; dependency alerts need Dependabot alerts read access.
 
 ## License
 

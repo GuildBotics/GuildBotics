@@ -22,18 +22,11 @@ type landingState struct {
 	Told         []string `json:"told"`
 	NotifiedAt   *string  `json:"notified_at"`
 	Error        *string  `json:"error"`
-	// CodeScanningTold is the CodeQL verdict the author was last told, or
-	// the head alone when only the failure of its check was. It outlives the
-	// head: the next head's verdict is told against it.
-	CodeScanningTold string `json:"code_scanning_told,omitempty"`
 }
 
 type landingRecord struct {
 	landingState
 	ErrorUpstream *string `json:"error_upstream,omitempty"`
-	// Scan is what is known of a code scanning alert. Such a record has a key
-	// of its own (scanKey): it outlives the pull requests that wait on it.
-	Scan *scanRecord `json:"code_scanning,omitempty"`
 }
 
 type landingView struct {
@@ -44,12 +37,8 @@ type landingView struct {
 	HostURL       *string         `json:"host_url"`
 	NextDetail    *string         `json:"next_detail"`
 	errorUpstream *string
-	// failedJobs are the host's failed jobs the author is told of.
-	failedJobs []string
-	// scanFailed is whether CodeQL is one of them and may block the merge.
-	scanFailed bool
-	tree       string
-	checks     HeadChecks
+	tree          string
+	checks        HeadChecks
 	// requiredChecks are the required checks that decided checks.
 	requiredChecks []CICheck
 	report         CIChecks
@@ -92,7 +81,6 @@ func (a *App) evaluateLanding(ctx context.Context, repo *Repo, p *Pull, tips map
 	if err != nil {
 		return nil, err
 	}
-	v.CodeScanningTold = saved.CodeScanningTold
 	if found && saved.Head == head {
 		v.Told, v.NotifiedAt = saved.Told, saved.NotifiedAt
 		if saved.Base == baseSHA && (saved.ErrorUpstream == nil ||
