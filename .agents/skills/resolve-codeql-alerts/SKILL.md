@@ -31,11 +31,34 @@ JSON has, for each alert, what the analysis shows: `evidence.entries` are all
 known ways into the operation, `evidence.flows` all data flows, whose `steps` are
 indexes into `evidence.steps` from source to sink. When `unready` is present,
 use any attached paths for investigation only. The set may be incomplete.
-Check the named analysis and commit. Retrieve the SARIF again and check
-`properties.maxPaths` on each run reporting the alert. If the limit was
-reached, raise it and repeat the analysis. A successful upload alone cannot
-establish completeness. Rerun the command to add recovered material to the
-open ticket. Check its comments for the latest attachment.
+Check the named analysis and commit. For each reporting configuration,
+`evidence.analyses` lists the effective `path_limits` (null if unknown) and,
+on the default branch, the workflow run and the job's own attempt.
+
+The workflow reads the generated SARIF in the runner's output directory after
+Analyze. The CLI limit and the generated run property must agree. Only the
+limit and a SHA-256 digest (or `unknown`) appear in the **CodeQL paths** step
+name. No extra permissions, artifacts or retention are needed. The command
+already reads Actions jobs across attempts. It accepts this record only from
+the successful job of the default branch workflow, within the existing 14-day
+window. A partial retry can leave a configuration on an earlier attempt.
+
+If the downloaded SARIF lacks `properties.maxPaths`, the command recomputes
+the digest with the job's limit, repository, workflow, commit, configuration,
+run, attempt and SARIF upload ID. It compares all results by rule, locations
+and ordered flow steps, ignoring result order and GitHub-assigned alert numbers.
+A mismatch, even from a change in representation, leaves the paths for
+investigation only. An explicit conflicting limit cannot be overridden.
+A PR cannot supply this record. Older runs without a record still need the
+property in the retrieved SARIF. Never carry a later limit back to an old SHA.
+
+If the limit was reached, raise `MAX_PATHS` and repeat the analysis. If the
+step is missing or unknown, check the generated property, upload ID and job
+metadata on a fresh default branch run. A successful upload alone cannot
+establish completeness. Rerun the command with its saved state to add recovered
+material to the open ticket. Check its comments for the latest attachment.
+If delivery is pending, preserve the pending record and follow the delivery
+procedure before treating the new material as received.
 
 1. Check out the named commit. Follow every data flow and every entry to the
    reported line: validation, permissions, the possible range of values.
