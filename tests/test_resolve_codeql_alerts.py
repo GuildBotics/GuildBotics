@@ -589,8 +589,11 @@ def test_an_unreadable_analysis_does_not_stop_the_watch(world: World) -> None:
     assert world.writes[-1][1]["state"] == "open"
 
 
+@pytest.mark.parametrize("next_day", [False, True])
 @pytest.mark.parametrize("failure", ["lost", "down"])
-def test_a_report_that_failed_is_posted_once(world: World, failure: str) -> None:
+def test_a_report_that_failed_is_posted_once(
+    world: World, failure: str, next_day: bool
+) -> None:
     number = world.analyze(go="cancelled")
     # More messages than one page has.
     world.channel = [{"occurred_at": world.stamp(), "text": "-"} for _ in range(200)]
@@ -599,10 +602,15 @@ def test_a_report_that_failed_is_posted_once(world: World, failure: str) -> None
         world.attempt(number, {"go"}, go="cancelled")
     getattr(world, failure).add("chat post")
     assert "上限に達しました" in world.run()
+    if next_day:
+        # The next analysis has a report of its own.
+        world.time += timedelta(hours=24)
+        world.analyze()
     for _ in range(2):
         world.run()
-    [post] = world.posts[200:]
-    assert "上限に達しました" in post
+    first, *others = world.posts[200:]
+    assert "上限に達しました" in first
+    assert ["未解消の指摘はありません" in post for post in others] == [True] * next_day
 
 
 def test_a_lost_answer_does_not_start_the_analysis_twice(world: World) -> None:

@@ -590,7 +590,8 @@ class Upkeep:
         self.saved = json.dumps(self.state)
         for key in ("alerts", "findings", "tried", "told", "pending", "handled"):
             self.state.setdefault(key, {})
-        self.state.setdefault("closing", [])
+        for key in ("closing", "reports"):
+            self.state.setdefault(key, [])
         self.adopt()
         self.save()
         self.tips = self.op("branches")
@@ -741,16 +742,14 @@ class Upkeep:
             ),
         )
 
-    def post(self, told: str, run: Json, text: str) -> None:
+    def post(self, report: Json) -> None:
         """Post the report of a run, which its address and attempt identify. A
         lost one is in the channel around the time of the attempt."""
-        key, pending = f"report:{told}", self.state["pending"]
-        for old in [k for k in pending if k.startswith("report:") and k != key]:
-            del pending[old]
+        key = f"report:{report['run']}:{report['attempt']}"
         channel = ("--channel-name", self.channel)
 
         def find(_: str) -> Json | None:
-            at = _moment(pending[key])
+            at = _moment(self.state["pending"][key])
             page = self.host.member(
                 *("chat", "inspect", "channel", *channel, "--limit", "200"),
                 *("--since", (at - REQUESTED).isoformat()),
@@ -760,8 +759,8 @@ class Upkeep:
                 (
                     message
                     for message in page["messages"]
-                    if run["html_url"] in message["text"]
-                    and attempt_of(run) in message["text"]
+                    if report["run"] in message["text"]
+                    and report["attempt"] in message["text"]
                 ),
                 None,
             )
@@ -769,7 +768,9 @@ class Upkeep:
         self.once(
             key,
             find,
-            lambda _: self.host.member("chat", "post", *channel, content=text),
+            lambda _: self.host.member(
+                "chat", "post", *channel, content=report["text"]
+            ),
         )
 
     def ticket(self, url: str) -> Json:
@@ -2427,12 +2428,24 @@ class Upkeep:
             # Reported once for each result of the analysis.
             told = f"{status['run']['id']}:{status['run']['run_attempt']}"
             if self.channel and self.state.get("reported") != told:
-                try:
-                    self.post(told, status["run"], text)
-                    self.state["reported"] = told
+                self.state["reported"] = told
+                self.state["reports"].append(
+                    {
+                        "run": status["run"]["html_url"],
+                        "attempt": attempt_of(status["run"]),
+                        "text": text,
+                    }
+                )
+                self.save()
+        if self.channel:
+            try:
+                # One that could not be posted waits, whatever came since.
+                while self.state["reports"]:
+                    self.post(self.state["reports"][0])
+                    self.state["reports"].pop(0)
                     self.save()
-                except Delay as delay:
-                    text += f"\n報告を投稿できません: {delay}"
+            except Delay as delay:
+                text += f"\n報告を投稿できません: {delay}"
         return text
 
 
