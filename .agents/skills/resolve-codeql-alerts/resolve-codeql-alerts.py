@@ -755,12 +755,13 @@ class Upkeep:
                 *("--since", (at - REQUESTED).isoformat()),
                 *("--until", (at + REQUESTED).isoformat()),
             )
+            url = report["run"]
+            references = [f"{link} ({report['attempt']})" for link in (url, f"<{url}>")]
             return next(
                 (
                     message
                     for message in page["messages"]
-                    if report["run"] in message["text"]
-                    and report["attempt"] in message["text"]
+                    if any(ref in message["text"] for ref in references)
                 ),
                 None,
             )
@@ -2362,7 +2363,7 @@ class Upkeep:
         lines = [f"CodeQL の解析（{self.name}）"]
         if run:
             lines.append(
-                f"{run['head_sha'][:12]} の解析: {run['html_url']}（{attempt_of(run)}）"
+                f"{run['head_sha'][:12]} の解析: {run['html_url']} ({attempt_of(run)})"
             )
         for item in status["missing"]:
             lines.append(

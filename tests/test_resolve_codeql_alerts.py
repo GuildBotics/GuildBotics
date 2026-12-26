@@ -477,6 +477,8 @@ class World:
             self.say(options["--url"], "robot", content)
         elif verb == "chat post":
             assert options["--channel-name"] == "dev"
+            # Slack links through the next whitespace, including an adjacent （1.
+            content = re.sub(r"https?://\S+", r"<\g<0>>", content)
             self.channel.append({"occurred_at": self.stamp(), "text": content})
         elif verb == "chat inspect channel":
             since, until = map(
@@ -611,6 +613,47 @@ def test_a_report_that_failed_is_posted_once(
     first, *others = world.posts[200:]
     assert "上限に達しました" in first
     assert ["未解消の指摘はありません" in post for post in others] == [True] * next_day
+
+
+def test_slack_links_only_the_run_and_keeps_each_attempt(world: World) -> None:
+    world.alert(7)
+    number = world.analyze(7)
+    world.lost.add("chat post")
+    world.run()
+    world.run()
+    [first] = world.posts
+    url = world.runs[0]["html_url"]
+    assert f"<{url}> (1 回目)" in first
+    assert "high 1 件" in first
+    [ticket] = world.opened("yuki")
+    assert f"<{ticket['url']}>" in first
+
+    for _ in range(10):
+        world.attempt(number, {"go"}, 7)
+    world.lost.add("chat post")
+    world.run()
+    world.run()
+    _, latest = world.posts
+    assert f"<{url}> (11 回目)" in latest
+
+
+@pytest.mark.parametrize("run, attempt", [(10, 1), (1, 11)])
+def test_another_report_does_not_hide_a_failed_post(
+    world: World, run: int, attempt: int
+) -> None:
+    world.analyze()
+    world.channel.append(
+        {
+            "occurred_at": world.stamp(),
+            "text": f"<https://github.com/acme/app/actions/runs/{run}> ({attempt} 回目)",
+        }
+    )
+    world.down.add("chat post")
+    world.run()
+    world.down.clear()
+    world.run()
+    _, sent = world.posts
+    assert f"<{world.runs[0]['html_url']}> (1 回目)" in sent
 
 
 def test_a_lost_answer_does_not_start_the_analysis_twice(world: World) -> None:
