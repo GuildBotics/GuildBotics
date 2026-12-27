@@ -110,10 +110,18 @@ func (l localLogin) offer() {
 	if err != nil || !choice.Chosen {
 		return
 	}
+	// Giving up on the question skips it too.
+	ctx, stop := interruptible()
+	defer stop()
 	fmt.Fprint(l.stdout, l.text("offer")+" [y/N] ")
-	if answer := strings.ToLower(l.terminal.line()); answer == "y" || answer == "yes" {
-		ctx, stop := interruptible()
-		defer stop()
+	typed, answer := make(chan string, 1), ""
+	go func() { typed <- strings.ToLower(l.terminal.line()) }()
+	select {
+	case answer = <-typed:
+	case <-ctx.Done():
+		fmt.Fprintln(l.stdout)
+	}
+	if answer == "y" || answer == "yes" {
 		if !choice.Here {
 			l.say("choose_here")
 			err = l.wait(ctx, func() (bool, error) {

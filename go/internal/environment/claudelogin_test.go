@@ -300,13 +300,25 @@ func TestAClaudeLoginGivenUpLeavesTheMachineAsItWas(t *testing.T) {
 	if len(machine.volumes) != 3 {
 		t.Errorf("disks %v", machine.volumes)
 	}
+	// What the CLI did not finish, or a microVM that died, is none of the
+	// states: a login from before stands.
+	machine.dialogue = func(context.Context, attachRequest) error { return nil }
+	for _, machine.reply = range []string{"unfinished", ""} {
+		for name, attended := range map[string]func(context.Context, Terminal) (ClaudeState, error){"login": c.Login, "logout": c.Logout} {
+			state, err := attended(t.Context(), who)
+			if failure, ok := errors.AsType[*vm.Failure](err); !ok || failure.Key != claudeKeys+"stopped" || state != "" {
+				t.Errorf("%s answered %q: %q %v", name, machine.reply, state, err)
+			}
+		}
+	}
+	runs := len(machine.runs)
 	if err := c.Delete(t.Context()); err != nil || !slices.Equal(machine.volumes, []string{"gb-claude-other", "gb-clones"}) {
 		t.Errorf("deleted: %v, disks %v", err, machine.volumes)
 	}
 	if left, err := filepath.Glob(filepath.Join(ClaudeSnapshotsDir(c.Home), "guildbotics-*")); err != nil || len(left) != 0 {
 		t.Errorf("deleted, and left %v %v", left, err)
 	}
-	if state, err := c.Logout(t.Context(), who); err != nil || state != ClaudeNotSetUp || len(machine.runs) != 1 {
+	if state, err := c.Logout(t.Context(), who); err != nil || state != ClaudeNotSetUp || len(machine.runs) != runs {
 		t.Errorf("nothing to log out of: %q %v", state, err)
 	}
 }

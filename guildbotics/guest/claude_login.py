@@ -3,7 +3,8 @@
 The person talks to the official ``claude auth`` in a terminal of this
 microVM. The runtime copies what a process here prints into a log on the
 host's disk, so the terminal goes to the host over a connection of its own:
-all this process prints is how the login stands, in one word.
+all this process prints is one word, how the login stands or that what the
+person began did not finish.
 """
 
 from __future__ import annotations
@@ -25,6 +26,8 @@ SIGNED_OUT = "signed_out"
 #: Signed in, but not by the way the person chose to pay.
 OTHER_CONTRACT = "other_contract"
 CHECK_FAILED = "check_failed"
+#: No state: a login from before can still stand, and would look like success.
+UNFINISHED = "unfinished"
 
 #: As a turn starts it: a repository's settings name no key for it.
 STATUS_COMMAND = (
@@ -83,8 +86,9 @@ def _write(terminal: int, data: bytes) -> None:
         data = data[os.write(terminal, data) :]
 
 
-def _attach(command: list[str], request: dict[str, Any]) -> None:
-    """Run ``command`` in a terminal whose other end is the host's."""
+def _attach(command: list[str], request: dict[str, Any]) -> bool:
+    """Run ``command`` in a terminal whose other end is the host's, and answer
+    whether it did what it was run for."""
     address = (request["host"], request["port"])
     with socket.create_connection(address, timeout=30) as host:
         host.settimeout(None)
@@ -105,7 +109,8 @@ def _attach(command: list[str], request: dict[str, Any]) -> None:
         finally:
             # The CLI is told as by any terminal that closes.
             os.close(terminal)
-            os.waitpid(child, 0)
+            _, ended = os.waitpid(child, 0)
+        return ended == 0
 
 
 def _relay(terminal: int, host: socket.socket) -> None:
@@ -133,13 +138,13 @@ def _relay(terminal: int, host: socket.socket) -> None:
 
 
 def main(action: str, contract: str) -> None:
-    if action != "status":
-        try:
-            _attach(["claude", "auth", action], json.load(sys.stdin))
-        except OSError, ValueError, KeyError:
-            print(CHECK_FAILED, flush=True)
-            return
-    print(_check(contract), flush=True)
+    try:
+        finished = action == "status" or _attach(
+            ["claude", "auth", action], json.load(sys.stdin)
+        )
+    except OSError, ValueError, KeyError:
+        finished = False
+    print(_check(contract) if finished else UNFINISHED, flush=True)
 
 
 if __name__ == "__main__":

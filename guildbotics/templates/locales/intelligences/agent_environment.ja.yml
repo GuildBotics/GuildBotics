@@ -129,7 +129,7 @@ ja:
     opening: "Claude Code 専用の環境を用意し、公式のログイン画面を開きます。初回は数分かかります。このマシンで Claude Code が作業中なら、終わるまで待ちます。表示された URL をブラウザーで開き、選んだ契約（Claude.ai のプラン）でログインしてください。GuildBotics は画面の内容を保存しません。途中でやめるには、公式の画面が開く前は Ctrl+C、開いた後は Ctrl+\\ を押します。"
     terminal_required: "ログインとログアウトは、このマシンの端末で本人が操作してください。"
     busy: "このマシンでは、Claude Code へのログインを別の端末で操作中です。"
-    stopped: "Claude Code のログインの操作は、終わる前に止まりました。もう一度実行できます。"
+    stopped: "Claude Code のログインの操作は完了していません。このマシンはログインした状態の場合があります。今の状態は `guildbotics environment login claude --local --action status` で確認できます。操作はもう一度実行できます。"
     protected: "このマシンのランナーは保護された構成で動いています。管理者として開いた端末で `& \"%{command}\" environment login claude --local` を実行してください。"
     deleted: "このマシンにある Claude Code 専用の保存領域を削除しました。先にログアウトしていない場合は、claude.ai の設定でこのログインを無効にしてください。"
     left: "このマシンに保存していた Claude Code のログインも、ランナーのデータと一緒に削除します。先にログアウトしていない場合は、claude.ai の設定でこのログインを無効にしてください。"

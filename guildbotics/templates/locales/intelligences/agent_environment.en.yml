@@ -136,7 +136,7 @@ en:
     opening: "Preparing the environment only Claude Code runs in, then opening its official login. The first time takes a few minutes, and work Claude Code is doing on this machine is waited for. Open the URL shown in your browser and sign in with the contract you chose (your Claude.ai plan). GuildBotics keeps nothing of what is shown. To stop, press Ctrl+C before the official login opens and Ctrl+\\ after it."
     terminal_required: "Sign in and out yourself in a terminal of this machine."
     busy: "Another terminal of this machine is signing in to Claude Code."
-    stopped: "The operation on the login of Claude Code stopped before it ended. You can run it again."
+    stopped: "The operation on the login of Claude Code did not finish. This machine may still be signed in: `guildbotics environment login claude --local --action status` tells how it stands. You can run the operation again."
     protected: "The runner of this machine is the protected one. In a terminal opened as an administrator, run `& \"%{command}\" environment login claude --local`."
     deleted: "Deleted the storage of Claude Code on this machine. If you had not logged out first, end this login in your settings on claude.ai."
     left: "The login of Claude Code kept on this machine is deleted with the runner's data. If you had not logged out first, end this login in your settings on claude.ai."

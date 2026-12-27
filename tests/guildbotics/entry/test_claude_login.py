@@ -1,7 +1,7 @@
 """Claude Code's own login, as the host starts it in the microVM: ``python -B
 -m guildbotics.guest.claude_login <action> <contract>``. The person's terminal
 is a connection to the host; the process itself prints one word, the state of
-the login, because the runtime keeps what it prints."""
+the login or that it did not finish, because the runtime keeps what it prints."""
 
 from __future__ import annotations
 
@@ -26,6 +26,8 @@ from pathlib import Path
 
 login = Path(os.environ["CLAUDE_CONFIG_DIR"]) / "login.json"
 action = sys.argv[sys.argv.index("auth") + 1]
+if os.environ.get("CLAUDE_FAILS") == action:
+    sys.exit("Failed")
 if action == "login":
     assert sys.stdin.isatty() and sys.stdout.isatty()
     print("Open %(link)s", flush=True)
@@ -57,14 +59,19 @@ class LoginVm:
         path.write_text(f"#!{sys.executable}\n{source}", encoding="utf-8")
         path.chmod(0o755)
 
-    def start(self, action: str, request: dict | None = None) -> subprocess.Popen[str]:
+    def sign_in(self) -> None:
+        (self.state / "login.json").write_text("{}", encoding="utf-8")
+
+    def start(
+        self, action: str, request: dict | None = None, **more: str
+    ) -> subprocess.Popen[str]:
         env = {
             key: value
             for key, value in os.environ.items()
             if not key.startswith("GUILDBOTICS_")
         }
         # Only the installed CLI, if any, is found.
-        env |= {"PATH": str(self.bin), "CLAUDE_CONFIG_DIR": str(self.state)}
+        env |= {"PATH": str(self.bin), "CLAUDE_CONFIG_DIR": str(self.state)} | more
         process = subprocess.Popen(
             [
                 *(sys.executable, "-B", "-m", "guildbotics.guest.claude_login"),
@@ -82,7 +89,9 @@ class LoginVm:
         process.stdin = None
         return process
 
-    def attended(self, action: str) -> tuple[subprocess.Popen[str], socket.socket]:
+    def attended(
+        self, action: str, **more: str
+    ) -> tuple[subprocess.Popen[str], socket.socket]:
         """``action`` with its terminal, once it reached the host."""
         with socket.create_server(("127.0.0.1", 0)) as listener:
             listener.settimeout(20)
@@ -95,6 +104,7 @@ class LoginVm:
                     "columns": 80,
                     "rows": 24,
                 },
+                **more,
             )
             terminal, _ = listener.accept()
         terminal.settimeout(20)
@@ -141,11 +151,28 @@ def test_a_person_signs_in_and_out_in_the_official_screens(login_vm):
         assert process.communicate(timeout=20) == ("signed_out\n", "")
 
 
-def test_a_terminal_that_closes_ends_the_login(login_vm):
+@pytest.mark.parametrize("before", [False, True], ids=["signed-out", "signed-in"])
+def test_a_terminal_that_closes_ends_the_login(login_vm, before):
+    if before:
+        login_vm.sign_in()
     process, terminal = login_vm.attended("login")
     _until(terminal, "code: ")
     terminal.close()
-    assert process.communicate(timeout=20) == ("signed_out\n", "")
+    assert process.communicate(timeout=20) == ("unfinished\n", "")
+    process = login_vm.start("status")
+    kept = "ready" if before else "signed_out"
+    assert process.communicate(timeout=20) == (f"{kept}\n", "")
+
+
+@pytest.mark.parametrize("action", ["login", "logout"])
+def test_a_login_from_before_does_not_hide_what_failed(login_vm, action):
+    login_vm.sign_in()
+    process, terminal = login_vm.attended(action, CLAUDE_FAILS=action)
+    with terminal:
+        _until(terminal, "Failed")
+        assert process.communicate(timeout=20) == ("unfinished\n", "")
+    process = login_vm.start("status")
+    assert process.communicate(timeout=20) == ("ready\n", "")
 
 
 @pytest.mark.parametrize(

@@ -146,17 +146,17 @@ func (c LocalClaude) Delete(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if err := c.Runtime.RemoveDisk(ctx, volume); err != nil {
-		if ctx.Err() != nil {
-			return stopped()
-		}
-		return err
+	if err = c.Runtime.RemoveDisk(ctx, volume); err == nil {
+		_, err = RemoveSnapshots(claudeSnapshots(c.Home), func(path string) error { return c.Runtime.RemoveSnapshot(ctx, path) })
 	}
-	_, err = RemoveSnapshots(claudeSnapshots(c.Home), func(path string) error { return c.Runtime.RemoveSnapshot(ctx, path) })
+	if err != nil && ctx.Err() != nil {
+		return stopped()
+	}
 	return err
 }
 
-// stopped is a login or a check that was cancelled, or took too long.
+// stopped is what was cancelled, failed in the CLI or took too long. It is no
+// state: the machine can still be signed in.
 func stopped() error { return &vm.Failure{Key: claudeKeys + "stopped"} }
 
 // hold keeps a second login of this machine from starting beside this one.
@@ -259,8 +259,12 @@ func (c LocalClaude) run(ctx context.Context, recipe Recipe, snapshot, action st
 		return "", err
 	}
 	switch state := ClaudeState(strings.TrimSpace(string(ended.Reply))); state {
-	case ClaudeReady, ClaudeSignedOut, ClaudeOtherContract:
+	case ClaudeReady, ClaudeSignedOut, ClaudeOtherContract, ClaudeCheckFailed:
 		return state, nil
+	}
+	if terminal != nil {
+		// The CLI did not do what the person began, or never told.
+		return "", stopped()
 	}
 	return ClaudeCheckFailed, nil
 }

@@ -47,9 +47,11 @@ func TestAJoinOffersTheClaudeLoginAndSkipsItByDefault(t *testing.T) {
 		chosen         bool
 		typed, said    string
 		without, fails string
+		interrupted    bool
 	}{
 		"nobody chose": {},
 		"skipped":      {chosen: true, typed: "\n", said: "Sign in now? [y/N]", without: "Error"},
+		"interrupted":  {chosen: true, said: "Sign in now? [y/N]", without: "Error", interrupted: true},
 		// This machine has no microVM runtime.
 		"failed": {chosen: true, typed: "y\n", said: "Sign in now? [y/N]", fails: "Error: "},
 	} {
@@ -64,8 +66,11 @@ func TestAJoinOffersTheClaudeLoginAndSkipsItByDefault(t *testing.T) {
 			if _, err := person.WriteString(c.typed); err != nil {
 				t.Fatal(err)
 			}
-			// The read ends with an error once the command closed its end.
-			shown, _ := io.ReadAll(person)
+			shown := readTerminal(person, "[y/N]", func() {
+				if c.interrupted {
+					_ = cmd.Process.Signal(os.Interrupt)
+				}
+			})
 			if err := cmd.Wait(); err != nil {
 				t.Errorf("the join fails: %v\n%s", err, shown)
 			}
@@ -114,6 +119,23 @@ func inTerminal(t *testing.T, program string, env basetest.Env, args ...string) 
 	return cmd, person
 }
 
+// readTerminal is all that person is shown until the command closed its end,
+// which a read tells with an error. seen is called once text was shown.
+func readTerminal(person io.Reader, text string, seen func()) []byte {
+	var shown []byte
+	for part := make([]byte, 1024); ; {
+		n, err := person.Read(part)
+		shown = append(shown, part[:n]...)
+		if err != nil {
+			return shown
+		}
+		if seen != nil && strings.Contains(string(shown), text) {
+			seen()
+			seen = nil
+		}
+	}
+}
+
 // A login on a runner machine tells why it cannot start, and one that waits
 // ends in order with whatever ends it: a key, or a terminal that closes.
 func TestALoginOnARunnerMachineSaysWhyItEnds(t *testing.T) {
@@ -126,9 +148,9 @@ func TestALoginOnARunnerMachineSaysWhyItEnds(t *testing.T) {
 	}{
 		"told nothing": {"", nil, "has not yet received the choice"},
 		"not chosen":   {`{"contract":"claude-ai","chosen":true,"here":false}`, nil, "is not one you chose"},
-		"interrupted":  {here, os.Interrupt, "stopped before it ended"},
-		"quit":         {here, unix.SIGQUIT, "stopped before it ended"},
-		"closed":       {here, unix.SIGHUP, "stopped before it ended"},
+		"interrupted":  {here, os.Interrupt, "did not finish"},
+		"quit":         {here, unix.SIGQUIT, "did not finish"},
+		"closed":       {here, unix.SIGHUP, "did not finish"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -144,20 +166,11 @@ func TestALoginOnARunnerMachineSaysWhyItEnds(t *testing.T) {
 				}
 			}
 			cmd, person := inTerminal(t, "client", env.With("GUILDBOTICS_HOME", machine), "environment", "login", "claude", "--local")
-			var shown []byte
-			for part := make([]byte, 1024); ; {
-				n, err := person.Read(part)
-				shown = append(shown, part[:n]...)
-				if err != nil {
-					break
+			shown := readTerminal(person, "Receiving the files", func() {
+				if c.signal != nil {
+					_ = cmd.Process.Signal(c.signal)
 				}
-				if c.signal != nil && strings.Contains(string(shown), "Receiving the files") {
-					if err := cmd.Process.Signal(c.signal); err != nil {
-						t.Fatal(err)
-					}
-					c.signal = nil
-				}
-			}
+			})
 			if err := cmd.Wait(); cmd.ProcessState.ExitCode() != 1 {
 				t.Errorf("%v", err)
 			}

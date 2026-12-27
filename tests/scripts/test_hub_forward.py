@@ -443,7 +443,10 @@ def test_join_failure_before_and_after_code(installer, outcome, message):
 def test_a_joined_machine_is_offered_the_claude_login(installer):
     cli = installer.home / ".guildbotics/bin/guildbotics"
     cli.parent.mkdir(parents=True)
-    cli.write_text('#!/bin/sh\necho "$*" >> "$HF_ROOT/offered"\nexit 7\n')
+    # Ctrl+C reaches the script and what it runs.
+    cli.write_text(
+        '#!/bin/sh\necho "$*" >> "$HF_ROOT/offered"\nkill -INT $PPID $$\nexit 7\n'
+    )
     cli.chmod(0o755)
     # Whatever comes of the offer, the machine has joined.
     installer.run("join", "--hub", "hub")
