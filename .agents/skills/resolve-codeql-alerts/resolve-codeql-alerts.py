@@ -50,7 +50,8 @@ ROOM = 5_000_000
 ROUNDS = 3  # how often members try to agree before the owner is asked
 BASES = 5
 OVERDUE = timedelta(hours=25)
-REQUESTED = timedelta(minutes=10)  # until GitHub shows a run it was asked for
+REQUESTED = timedelta(minutes=10)  # until GitHub shows a run or result it has
+LATE = timedelta(hours=3)  # how long an analysis is awaited before it is told
 WAIT = timedelta(hours=2)  # how long evidence may take to appear
 DAY = timedelta(hours=24)
 RUN = timedelta(hours=3)  # the longest a member works in one run
@@ -306,10 +307,6 @@ def named(place: Place) -> str:
 
 def described(place: Place) -> Json:
     return {"path": place[0]} | ({"symbol": place[1]} if place[1] else {})
-
-
-def attempt_of(run: Json) -> str:
-    return f"{run['run_attempt']} 回目"
 
 
 def bullets(items: Iterable[str]) -> str:
@@ -705,6 +702,16 @@ def misshapen(opinion: Json) -> list[str]:
     return wrong
 
 
+SETTLED = ("none", "exhausted")
+ACTIONS = {
+    "running": "解析の完了を待っています。次の確認で続けます。",
+    "started": "解析を開始しました。次の確認で続けます。",
+    "retried": "不足分の再試行を依頼しました。次の確認で続けます。",
+    "exhausted": "今日の再試行は上限に達しました。次の日の解析で続けます。",
+    "replaced": "新しい解析があるため、この解析は再試行しません。",
+    "late": "3 時間以上、新しい結果を確認できていません。確認は続けています。"
+    "実行のページで止まっているジョブと、読み取り・開始・再試行の権限を確認してください。",
+}
 UNREAD = "状態を確認できません（作業中または一時停止中の可能性があります）"
 ROLES = {
     "blind": "独立した判断",
@@ -1106,7 +1113,9 @@ class Upkeep:
                     result | {"path_job": (run, job, self.name, self.branch)},
                 )
             elif succeeded:
-                item["state"] = "missing_result"
+                item["state"] = (
+                    "missing_result" if elapsed(ended, REQUESTED) else "awaiting_result"
+                )
             elif job["conclusion"] == "cancelled":
                 item["state"] = "cancelled"
             elif job["conclusion"] != "skipped":
@@ -1130,6 +1139,61 @@ class Upkeep:
                 break
         return "", []
 
+    def unfinished(self, run: Json | None, found: list[Json]) -> bool:
+        """Whether more of the run comes without another request."""
+        asked = self.state.get("asked")
+        shown = [run["id"], run["run_attempt"]] if run else [0, 0]
+        return bool(
+            (asked and asked["run"] == shown and not elapsed(asked["at"], REQUESTED))
+            or (run and run["status"] != "completed")
+            or any(item["state"] == "awaiting_result" for item in found)
+        )
+
+    def results(self, status: Json) -> tuple[list[Json], Json | None]:
+        """What became certain since the last report, oldest first, and an older
+        run that is still to end. In daily mode every run counts: a newer one
+        waits for it, and then takes its place."""
+        run, out = status["run"], []
+        if not run:
+            return out, None
+        last = self.state.get("reported") or f"{run['id']}:0"
+        told = tuple(map(int, last.split(":")))
+        for old in reversed(self.runs()) if self.daily else []:
+            if told < (old["id"], old["run_attempt"]) and old["id"] != run["id"]:
+                found = self.delivered(old)
+                missing = [item for item in found if item["state"] != "reported"]
+                result = {"run": old, "missing": missing, "action": "replaced"}
+                if self.unfinished(old, found):
+                    return out, result
+                out.append(result)
+                self.state["reported"] = f"{old['id']}:{old['run_attempt']}"
+        if status["final"] and told < (run["id"], run["run_attempt"]):
+            out.append(status)
+            self.state["reported"] = f"{run['id']}:{run['run_attempt']}"
+        self.state.setdefault("reported", last)
+        return out, None
+
+    def late(self, waiting: Json | None) -> bool:
+        """Whether to tell, once a day, that nothing certain came for too long."""
+        if not waiting:
+            self.state.pop("awaited", None)
+            return False
+        run, awaited = waiting["run"], self.state.get("awaited")
+        if not awaited or run and awaited["run"] != run["id"]:
+            awaited = {"run": run["id"] if run else 0, "since": stamp(), "told": ""}
+            self.state["awaited"] = awaited
+        if not elapsed(awaited["since"], LATE) or not elapsed(awaited["told"], DAY):
+            return False
+        awaited["told"] = stamp()
+        return True
+
+    def named(self, status: Json) -> tuple[str, str]:
+        """What tells the report of a result from every other in the channel."""
+        late = ["結果待ち"] if status["action"] == "late" else []
+        if not (run := status["run"]):
+            return self.name, "".join(late)
+        return run["html_url"], "、".join([f"{run['run_attempt']} 回目", *late])
+
     def analyze(self) -> Json:
         """Start the analysis of the default branch when it is due, and retry
         only what the newest run did not deliver."""
@@ -1144,21 +1208,19 @@ class Upkeep:
         )
         missing = [item for item in found if item["state"] != "reported"]
         status: Json = {"run": run, "configurations": found, "missing": missing}
-        status["action"] = "none"
-        asked = self.state.get("asked")
-        shown = [run["id"], run["run_attempt"]] if run else [0, 0]
-        if (
-            asked and asked["run"] == shown and not elapsed(asked["at"], REQUESTED)
-        ) or (run and run["status"] != "completed"):
+        status |= {"action": "none", "final": False}
+        if self.unfinished(run, found):
             status["action"] = "running"
             return status
         due = self.daily and (run is None or elapsed(run["created_at"], OVERDUE))
+        tried = run["run_attempt"] if run else 0
+        status["final"] = not missing or tried >= ATTEMPTS
         operation, target = "start", {}
         if due:
             status["action"] = "started"
         elif run is None or not missing:
             return status
-        elif run["run_attempt"] >= ATTEMPTS:
+        elif tried >= ATTEMPTS:
             status["action"] = "exhausted"
             return status
         else:
@@ -1173,6 +1235,7 @@ class Upkeep:
             elif there:
                 target["job"] = there[-1]["job"]
         # Written first: a lost answer must not start it twice.
+        shown = [run["id"], run["run_attempt"]] if run else [0, 0]
         self.state["asked"] = {"at": stamp(), "run": shown}
         self.save()
         try:
@@ -2878,26 +2941,30 @@ class Upkeep:
 
     # The pass
 
-    def report(self, status: Json, alerts: list[Json]) -> str:
+    def report(self, status: Json, alerts: list[Json] | None) -> str:
         run = status["run"]
         open_alerts: dict[str, int] = {}
-        for alert in alerts:
+        for alert in alerts or []:
             level = alert["severity"]
             open_alerts[level] = open_alerts.get(level, 0) + 1
         lines = [f"CodeQL の解析（{self.name}）"]
+        name, attempt = self.named(status)
         if run:
-            lines.append(
-                f"{run['head_sha'][:12]} の解析: {run['html_url']} ({attempt_of(run)})"
-            )
+            lines.append(f"{run['head_sha'][:12]} の解析: {name} ({attempt})")
+        elif status["action"] == "late":
+            lines.append(f"{name} ({attempt})")
         for item in status["missing"]:
             lines.append(
                 f"未完了: {item['category']} = {item['state']} {item.get('error', '')}".rstrip()
             )
-        if status["action"] == "exhausted":
-            lines.append("今日の再試行は上限に達しました。次の日の解析で続けます。")
+        action = status["action"]
+        if action in ACTIONS and (action != "replaced" or status["missing"]):
+            lines.append(ACTIONS[action])
         if open_alerts:
             counts = "、".join(f"{k} {v} 件" for k, v in sorted(open_alerts.items()))
             lines.append(f"未解消の指摘: {counts}")
+        elif alerts is None:
+            lines.append("未解消の指摘を読み取れません。")
         elif not status["missing"]:
             lines.append("未解消の指摘はありません。")
         else:
@@ -2925,6 +2992,7 @@ class Upkeep:
             self.go_back()
             unread = [{"category": c, "state": "unread"} for c in self.categories]
             status = {"run": None, "missing": unread, "action": "refused"}
+            status["final"] = False
         self.claims()
         for number in list(self.state["alerts"]):
             for step in (self.deliver, self.advance, self.deliver):
@@ -2943,28 +3011,40 @@ class Upkeep:
                 self.save()
                 if rec is None:
                     break
-        if self.watches_pulls:
-            self.pull_findings()
-        alerts = self.findings()
+        alerts = None
+        try:
+            if self.watches_pulls:
+                self.pull_findings()
+            alerts = self.findings()
+        except (Delay, Problem) as error:
+            self.go_back()
+            self.notes.append(f"続きは次の実行で行います。{error}")
         try:
             self.close()
         except Delay as delay:
             self.go_back()
             self.notes.append(f"チケットを閉じられません: {delay}")
+        waiting = None if status["action"] in SETTLED else status
+        results: list[Json] = []
+        try:
+            if alerts is None:
+                waiting = status
+            else:
+                results, older = self.results(status)
+                waiting = older or waiting
+        except (Delay, Problem) as error:
+            self.go_back()
+            self.notes.append(f"以前の解析を読み取れません: {error}")
+            waiting = status
+        if self.late(waiting):
+            results.append((waiting or {}) | {"action": "late"})
         text = self.report(status, alerts)
-        if status["action"] in ("none", "exhausted") and status["run"]:
-            # Reported once for each result of the analysis.
-            told = f"{status['run']['id']}:{status['run']['run_attempt']}"
-            if self.channel and self.state.get("reported") != told:
-                self.state["reported"] = told
-                self.state["reports"].append(
-                    {
-                        "run": status["run"]["html_url"],
-                        "attempt": attempt_of(status["run"]),
-                        "text": text,
-                    }
-                )
-                self.save()
+        for result in results if self.channel else []:
+            name, attempt = self.named(result)
+            self.state["reports"].append(
+                {"run": name, "attempt": attempt, "text": self.report(result, alerts)}
+            )
+        self.save()
         if self.channel:
             try:
                 # One that could not be posted waits, whatever came since.
