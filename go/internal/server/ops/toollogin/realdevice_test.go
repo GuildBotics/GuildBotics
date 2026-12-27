@@ -110,7 +110,7 @@ func TestRealDeviceProviderTurnsKeepTheLoginOnTheHost(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := service.seal(tool, realFiles); err != nil {
+			if err := service.seal(tool, realFiles, nil); err != nil {
 				t.Fatal(err)
 			}
 			var observed []string
@@ -227,7 +227,7 @@ print("gateway-probe-ok")
 func TestRealDeviceCancelledLoginDoesNotReplaceTheSavedAccount(t *testing.T) {
 	service, _, _ := deviceLogin(t)
 	tool, _ := Find("codex")
-	if err := service.seal(tool, syntheticFiles(tool, time.Now())); err != nil {
+	if err := service.seal(tool, syntheticFiles(tool, time.Now()), nil); err != nil {
 		t.Fatal(err)
 	}
 	vault, _ := service.vault(tool)
@@ -256,7 +256,7 @@ func TestRealDeviceExpiredLoginIsRefreshedBeforeItIsLent(t *testing.T) {
 	tool, _ := Find("codex")
 	old := accountFiles(tool, "expired-synthetic", time.Now().Add(-time.Hour))
 	fresh := accountFiles(tool, "refreshed-synthetic", time.Now().Add(time.Hour))
-	if err := service.seal(tool, old); err != nil {
+	if err := service.seal(tool, old, nil); err != nil {
 		t.Fatal(err)
 	}
 	tool.Provision.Broker.Refresh = []string{"sh", "-ec", `printf '%s' "$1" > "$CODEX_HOME/auth.json"`, "sh", string(fresh[tool.Provision.Auth])}

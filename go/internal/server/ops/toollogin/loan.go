@@ -1,6 +1,7 @@
 package toollogin
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -37,6 +38,7 @@ type Loan struct {
 
 	mu        sync.Mutex
 	files     config.CredentialFiles
+	signIn    []byte // of the login the turn began with, kept after its end
 	refused   error
 	refreshed bool
 	group     *activeLoans
@@ -173,7 +175,7 @@ func (l *Loan) begin(ctx context.Context, workspace, lang string, remote bool) (
 		status := l.service.Status(t)
 		return nil, nil, l.service.problem(t, lang, "credentials_"+status.Credentials)
 	}
-	l.files = files
+	l.files, l.signIn = files, bytes.Clone(files[signIn])
 	l.group.mu.Lock()
 	l.refreshed = l.group.fresh == sha256.Sum256(files[p.Auth])
 	l.group.mu.Unlock()
@@ -311,14 +313,20 @@ func (l *Loan) access(ctx context.Context, workspace, lang, rejected string) (st
 		if !l.refreshed {
 			key = "login_refused"
 		}
+		if changed, _ := l.outcome(true); changed {
+			key = "login_changed"
+		}
 		l.refused = l.service.problem(l.tool, lang, key)
-		_ = l.service.Outcome(l.tool, true)
 		return "", l.refused
 	}
 	l.refreshed = true
-	files, err := l.service.refresh(ctx, workspace, l.tool, token, l.group)
+	files, err := l.service.refresh(ctx, workspace, l.tool, token, l.signIn, l.group)
 	if err != nil {
-		l.refused = l.service.problem(l.tool, lang, "refresh_failed")
+		key := "refresh_failed"
+		if errors.Is(err, errChanged) {
+			key = "login_changed"
+		}
+		l.refused = l.service.problem(l.tool, lang, key)
 		return "", l.refused
 	}
 	eraseFiles(l.files)
@@ -349,8 +357,28 @@ func (l *Loan) End() string {
 	return message
 }
 
-// Outcome updates the authentication result of the tool lent by this loan.
-func (l *Loan) Outcome(failed bool) error { return l.service.Outcome(l.tool, failed) }
+// Outcome updates the authentication result of the login this loan lent. It
+// says nothing of another one: changed is whether one was saved since, and none
+// can be until this is recorded. Of a login that cannot be read now nothing is
+// recorded either, as the result only guides.
+func (l *Loan) Outcome(failed bool) (changed bool, err error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.outcome(failed)
+}
+
+func (l *Loan) outcome(failed bool) (changed bool, err error) {
+	file, label := l.service.vault(l.tool)
+	login, err := config.OpenLogin(l.service.device(), file, label, lockTimeout)
+	if err != nil {
+		return false, nil
+	}
+	defer login.Close()
+	if !bytes.Equal(login.Files[signIn], l.signIn) {
+		return true, nil
+	}
+	return false, l.service.Outcome(l.tool, failed)
+}
 
 // Close ends any turn and removes the mounted stand-ins.
 func (l *Loan) Close() {

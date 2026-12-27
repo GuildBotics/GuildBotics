@@ -93,6 +93,11 @@ it("shows credential input for the draft Jev selection without action buttons", 
   await userEvent.type(screen.getByLabelText(t("decision.key")), "x");
   expect(onApiKeyChange).toHaveBeenCalledWith("x");
   expect(screen.getByText(t("decision.keySaveHint"))).toBeInTheDocument();
+  expect(screen.getByText(t("setup.serviceTerms.jev.sent"))).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: t("setup.serviceTerms.jev.terms") })).toHaveAttribute(
+    "href",
+    "https://typesafe.ai/legal/mca",
+  );
 });
 
 it.each(["llm", "cli"] as const)("hides Jev credentials for the draft %s engine", (engine) => {
@@ -100,6 +105,7 @@ it.each(["llm", "cli"] as const)("hides Jev credentials for the draft %s engine"
   mount(engine);
   expect(screen.queryByLabelText(t("decision.key"))).not.toBeInTheDocument();
   expect(screen.queryByText(t("decision.keyMissing"))).not.toBeInTheDocument();
+  expect(screen.queryByText(t("setup.serviceTerms.jev.title"))).not.toBeInTheDocument();
   expect(api.calls("GET", optionsRoute)).toHaveLength(0);
 });
 
@@ -115,7 +121,6 @@ it("shows the danger colors when loading judgment credentials fails", async () =
     [`GET ${failuresRoute}`]: json(200, { llm: {}, jev: null }),
   });
   mount("jev");
-  const alert = await screen.findByRole("alert");
-  expect(alert).toHaveTextContent(t("decision.failed"));
+  const alert = (await screen.findByText(t("decision.failed"))).closest('[role="alert"]');
   expect(alert).toHaveStyle({ "--alert-bg": "var(--color-danger-bg)" });
 });

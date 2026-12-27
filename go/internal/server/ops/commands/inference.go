@@ -435,7 +435,7 @@ func (t *turns) credentialOutcomes(args jsontext.Value) (any, *host.CallError) {
 	}
 	for _, entry := range changes {
 		if loan := t.loans[entry.Tool]; loan != nil {
-			if err := loan.Outcome(entry.Failed); err != nil {
+			if _, err := loan.Outcome(entry.Failed); err != nil {
 				return nil, t.fail("secret_unavailable")
 			}
 		} else if entry.Failed && t.loginRefused != nil {

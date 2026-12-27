@@ -513,6 +513,17 @@ describe("SetupPage", () => {
     ]);
   });
 
+  it("tells how Slack conversations are kept and sent once Slack is chosen", async () => {
+    const user = userEvent.setup();
+    renderSetupPage("/setup?section=integrations");
+    await screen.findByRole("combobox", { name: t("setup.integrations.chat") });
+    expect(screen.queryByText(t("setup.serviceTerms.slack.title"))).not.toBeInTheDocument();
+    await chooseSlack(user);
+    expect(screen.getByText(t("setup.serviceTerms.slack.kept"))).toBeInTheDocument();
+    expect(screen.getByText(t("setup.serviceTerms.slack.sent"))).toBeInTheDocument();
+    expect(screen.getByText(t("setup.serviceTerms.slack.organization"))).toBeInTheDocument();
+  });
+
   it("saves Slack without replacing the workspace's code and ticket services", async () => {
     const user = userEvent.setup();
     const internal = { name: "branvil" };

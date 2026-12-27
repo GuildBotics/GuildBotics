@@ -109,6 +109,7 @@ ja:
     credentials_corrupt_browser: "Hub に保存した %{tool} のログインを開けません。設定 → エージェント実行環境からログインしてください。"
     refresh_failed_browser: "Hub で %{tool} のログインを更新できませんでした。設定 → エージェント実行環境からログインしてください。"
     login_refused_browser: "%{tool} が保存したログインを受け付けませんでした。設定 → エージェント実行環境からログインしてください。"
+    login_changed: "作業の途中で %{tool} のログインが新しくなったため、前のログインで始めたこの作業を止めました。別のアカウントには切り替えません。もう一度依頼してください。"
     credentials_missing: "%{tool} の認証情報はこの端末に保存されていません。`%{command}` を実行してください。"
     credentials_saved: "%{tool} の認証情報はこの端末に保存されています。"
     authentication_failed: "%{tool} の認証に失敗しました。`%{command}` で再ログインしてください。"
