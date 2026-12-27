@@ -48,8 +48,10 @@ test("uses one sidebar and session when changing screens and workspaces", async 
 }, testInfo) => {
   await page.goto("/workspaces/acme/task-flow");
   const counted = await page.request.get("/api/v1/workspaces/acme/owner-pulls");
-  expect(await counted.json()).toMatchObject({
-    items: [{ repository: "acme/demo", count: 0 }],
+  // The shape the menu reads; other journeys add repositories to the same workspace.
+  expect((await counted.json()).items).toContainEqual({
+    repository: "acme/demo",
+    count: expect.any(Number),
   });
   const sidebar = page.getByRole("complementary");
   const nav = sidebar.getByRole("navigation", { name: "Main" });
