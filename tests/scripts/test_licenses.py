@@ -259,7 +259,10 @@ def reviewed(tmp_path_factory, service):
                     "packages": ["npm:bare@1.0.0"],
                 },
             },
-            "pages": {f"{url}/terms": {}, f"{url}/manual": {"due": "2030-02-01"}},
+            "pages": {
+                f"{url}/terms": {"fetch": True},
+                f"{url}/manual": {"due": "2030-02-01"},
+            },
             "reviewed": {},
         },
     )
@@ -745,6 +748,23 @@ def test_an_unreadable_page_is_not_a_pass(checkout, pages, page, problem):
     assert status == 1
     assert "Not checked, as they could not be read (1):" in report
     assert problem in report
+
+
+@pytest.mark.parametrize(("path", "lost"), [("/manual", "due"), ("/terms", "fetch")])
+def test_a_page_is_fetched_only_when_it_says_so(checkout, pages, path, lost):
+    url = pages[0] + path
+    checkout.record("conditions", lambda record: record["pages"][url].pop(lost))
+
+    status, report = checkout.run("check")
+    assert status == 1
+    assert f"{url}: it has no due" in report
+    status, report = checkout.run("terms")
+    assert status == 1
+    assert f"{url} (login): a person has to read it, but it has no due" in report
+    status, report = checkout.run("update", url)
+    assert status == 2
+    assert f"{url}: a person has to read it, but it has no due" in report
+    assert path not in pages[2]
 
 
 def test_a_person_is_asked_when_a_check_is_due(checkout, pages):

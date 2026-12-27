@@ -570,7 +570,9 @@ Go through each line `terms` prints:
   automated access. For a topic, answer its `recheck` question as far as the
   repository and the pages allow, and name what only a person can see, such as a
   contract or a machine. Only that person's answer moves `due`; then accept the
-  topic with `update <topic>`.
+  topic with `update <topic>`. Only a page with `"fetch": true` is read
+  automatically. Set it only when the site's terms permit that, and give any
+  other page a `due`.
 - **Known, and waiting**: already reported. Nothing to do.
 
 For what needs a decision, search the tracker as section 4 says, and comment on

@@ -337,6 +337,17 @@ def judgment(topic: dict) -> str:
     return digest(json.dumps(said, sort_keys=True).encode())
 
 
+def due_of(page: dict) -> str | None:
+    """When a person reads a page next, or None for one that may be fetched.
+
+    Only a page that says so is fetched. "" is a missing date.
+    """
+    if page.get("fetch") is True and "due" not in page:
+        return None
+    due = page.get("due", "")
+    return due if DATE.match(due) else ""
+
+
 def load(root: Path, name: str) -> dict:
     return json.loads((root / name).read_text("utf-8"))
 
@@ -451,9 +462,7 @@ def check(root: Path) -> int:
         ):
             problems.append(f"{topic}: it has no {', '.join(missing)}")
     problems += [
-        f"{url}: it has no due"
-        for url, page in pages.items()
-        if "due" in page and not DATE.match(page["due"])
+        f"{url}: it has no due" for url, page in pages.items() if due_of(page) == ""
     ]
     problems += [
         f"{use}: it accepts licenses without a reason"
@@ -548,8 +557,9 @@ def accept(root: Path, today: str, reviewed: list[str]) -> int:
             entry["code"] = {place: judged(root, place) for place in entry["code"]}
             if gone := [place for place, seen in entry["code"].items() if not seen]:
                 raise ValueError(f"{name}: watch another place than {', '.join(gone)}")
-        # What a person has to read is not fetched.
-        elif "due" not in entry:
+        elif due_of(entry) == "":
+            raise ValueError(f"{name}: a person has to read it, but it has no due")
+        elif due_of(entry) is None:
             entry["hash"], entry["dated"] = read(name)
             print(f"{name} reads {entry['hash']}")
         entry["checked"] = today
@@ -593,8 +603,10 @@ def terms(root: Path, today: str) -> int:
 
     def look(url: str) -> tuple[str, str, str]:
         page = pages[url]
-        if "due" in page:
-            return ("due" if page["due"] <= today else "earlier"), page["due"], ""
+        if (due := due_of(page)) == "":
+            return "unreadable", "a person has to read it, but it has no due", ""
+        if due:
+            return ("due" if due <= today else "earlier"), due, ""
         try:
             seen, dated = read(url)
         except (OSError, ValueError, http.client.HTTPException) as error:
