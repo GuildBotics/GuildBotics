@@ -929,6 +929,32 @@ def test_every_run_is_told_though_no_check_saw_it_last(world: World) -> None:
     ]
 
 
+@pytest.mark.parametrize("why", ["alerts", "jobs", "none"])
+def test_the_first_run_is_told_though_the_first_check_did_not_get_it(
+    world: World, monkeypatch: pytest.MonkeyPatch, why: str
+) -> None:
+    def fail(**_: Any) -> None:
+        raise HostCallError("unavailable", "not reachable")
+
+    at(world, "14:44")
+    if why != "none":
+        world.analyze()
+    with monkeypatch.context() as patch:
+        if why != "none":
+            patch.setattr(world, f"op_{why}", fail)
+        checks(world, "14:45", "14:45")
+    if why == "none":
+        # The one that the check started.
+        assert len(world.writes) == 1
+        world.analyze()
+    assert not world.posts
+    at(world, "06:00", 1)
+    world.analyze()
+    checks(world, "10:00", "14:45", 1)
+    first, second = world.posts
+    assert "runs/1>" in first and "runs/2>" in second
+
+
 def test_a_new_run_is_not_late_for_the_one_before(world: World) -> None:
     at(world, "09:28")
     number = world.analyze(go="cancelled")

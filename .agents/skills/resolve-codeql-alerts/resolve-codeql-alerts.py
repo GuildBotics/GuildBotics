@@ -1156,8 +1156,7 @@ class Upkeep:
         run, out = status["run"], []
         if not run:
             return out, None
-        last = self.state.get("reported") or f"{run['id']}:0"
-        told = tuple(map(int, last.split(":")))
+        told = tuple(map(int, self.state["reported"].split(":")))
         for old in reversed(self.runs()) if self.daily else []:
             if told < (old["id"], old["run_attempt"]) and old["id"] != run["id"]:
                 found = self.delivered(old)
@@ -1170,7 +1169,6 @@ class Upkeep:
         if status["final"] and told < (run["id"], run["run_attempt"]):
             out.append(status)
             self.state["reported"] = f"{run['id']}:{run['run_attempt']}"
-        self.state.setdefault("reported", last)
         return out, None
 
     def late(self, waiting: Json | None) -> bool:
@@ -1198,6 +1196,10 @@ class Upkeep:
         """Start the analysis of the default branch when it is due, and retry
         only what the newest run did not deliver."""
         run = next(iter(self.runs()), None)
+        if "reported" not in self.state:
+            # Every run from this one on is told, whatever fails next.
+            self.state["reported"] = f"{run['id'] if run else 0}:0"
+            self.save()
         found = (
             self.delivered(run)
             if run
