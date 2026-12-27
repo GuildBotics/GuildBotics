@@ -1,6 +1,7 @@
 // Browser layout regression coverage against the Desktop Branvil stack.
 import { resolve } from "node:path";
-import { expect } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
+import { captureRepositoryScreen } from "./repository-screenshot";
 import { test } from "./stack-context";
 
 const AUTHOR = "build-bot-with-a-name-that-needs-to-be-truncated";
@@ -105,6 +106,49 @@ const pulls = TITLES.map((title, i) => ({
 const repo = { path: "acme/demo", default_branch: "main", required_checks: [], protected_branches: [], required_approvals: 0, autoland: "off", upstream: null };
 const pageOf = (items: unknown[]) => ({ items, next_cursor: null });
 
+const ticket = {
+  repository: "acme/demo", key: "1", title: "検索結果の件数を表示する", state: "open", lane: "new",
+  parent: null, children: [], blocked_by: [], blocks: [],
+};
+
+async function fixture(page: Page) {
+  await page.route("**/api/v1/**", async (route) => {
+    const url = new URL(route.request().url());
+    const path = decodeURIComponent(url.pathname);
+    let body: unknown;
+    if (path.endsWith("/session")) body = { me: { name: "owner", kind: "owner" }, csrf: "fixture-only" };
+    else if (path.endsWith("/workspaces")) body = pageOf([{ name: "acme", lanes: [] }]);
+    else if (path.endsWith("/members")) body = pageOf([
+      { name: AUTHOR, display_name: "Example Author", kind: "agent" },
+      { name: "review-bot-0", display_name: "Example Reviewer", kind: "agent" },
+    ]);
+    else if (path.endsWith("/diagnostics")) body = {};
+    else if (path.endsWith("/repos")) body = pageOf([repo, { ...repo, path: "acme/web" }]);
+    else if (path.endsWith("/repos/acme/demo")) body = repo;
+    else if (path.endsWith("/owner-pulls"))
+      body = { items: [{ repository: "acme/demo", count: 1 }, { repository: "acme/web", count: 2 }] };
+    else if (path.endsWith("/board/cards")) body = pageOf([ticket]);
+    else if (path.endsWith("/pulls")) {
+      const state = url.searchParams.get("state");
+      body = pageOf(state === "all" ? pulls : pulls.filter((pull) => pull.state === state));
+    } else if (path.endsWith("/activity")) body = { comments: [], reviews: [], threads: [] };
+    else if (/\/pulls\/\d+\/(threads|commits|files)$/.test(path)) body = pageOf([]);
+    else if (/\/pulls\/\d+$/.test(path))
+      body = pulls[Number(path.split("/").at(-1)) - 100000];
+    else if (path.endsWith("/checks")) {
+      const number = Number(path.match(/\/pulls\/(\d+)\//)?.[1]);
+      body = { head_sha: SHA, base_sha: SHA, behind_by: 0, base_checks: 0, ...STATES[number - 100000] };
+    } else if (path.endsWith("/events")) {
+      await route.fulfill({ status: 200, contentType: "text/event-stream", body: ": fixture\n\n" });
+      return;
+    } else {
+      await route.fulfill({ status: 404, json: { error: { code: "not_found", message: "No fixture branch" } } });
+      return;
+    }
+    await route.fulfill({ json: body });
+  });
+}
+
 for (const locale of ["en-US", "ja-JP"]) {
   test.describe(locale, () => {
     const japanese = locale === "ja-JP";
@@ -119,38 +163,7 @@ for (const locale of ["en-US", "ja-JP"]) {
     for (const width of [800, 1024, 1440, 1600]) {
       test(`keeps PR rows aligned and opens full details at ${width}px`, async ({ page }, info) => {
         await page.setViewportSize({ width, height: 1000 });
-        await page.route("**/api/v1/**", async (route) => {
-          const url = new URL(route.request().url());
-          const path = decodeURIComponent(url.pathname);
-          let body: unknown;
-          if (path.endsWith("/session")) body = { me: { name: "owner", kind: "owner" }, csrf: "fixture-only" };
-          else if (path.endsWith("/workspaces")) body = pageOf([{ name: "acme", lanes: [] }]);
-          else if (path.endsWith("/members")) body = pageOf([
-            { name: AUTHOR, display_name: "Example Author", kind: "agent" },
-            { name: "review-bot-0", display_name: "Example Reviewer", kind: "agent" },
-          ]);
-          else if (path.endsWith("/diagnostics")) body = {};
-          else if (path.endsWith("/repos")) body = pageOf([repo]);
-          else if (path.endsWith("/repos/acme/demo")) body = repo;
-          else if (path.endsWith("/pulls")) {
-            const state = url.searchParams.get("state");
-            body = pageOf(state === "all" ? pulls : pulls.filter((pull) => pull.state === state));
-          } else if (path.endsWith("/activity")) body = { comments: [], reviews: [], threads: [] };
-          else if (/\/pulls\/\d+\/(threads|commits|files)$/.test(path)) body = pageOf([]);
-          else if (/\/pulls\/\d+$/.test(path))
-            body = pulls[Number(path.split("/").at(-1)) - 100000];
-          else if (path.endsWith("/checks")) {
-            const number = Number(path.match(/\/pulls\/(\d+)\//)?.[1]);
-            body = { head_sha: SHA, base_sha: SHA, behind_by: 0, base_checks: 0, ...STATES[number - 100000] };
-          } else if (path.endsWith("/events")) {
-            await route.fulfill({ status: 200, contentType: "text/event-stream", body: ": fixture\n\n" });
-            return;
-          } else {
-            await route.fulfill({ status: 404, json: { error: { code: "not_found", message: "No fixture branch" } } });
-            return;
-          }
-          await route.fulfill({ json: body });
-        });
+        await fixture(page);
         await page.goto("/workspaces/acme/pulls");
         // The shell's health alerts can contain the browser-test host's name.
         await page.addStyleTag({
@@ -358,3 +371,56 @@ for (const locale of ["en-US", "ja-JP"]) {
     }
   });
 }
+
+test.describe("entries that need a look", () => {
+  test.use({ locale: "ja-JP" });
+  for (const width of [1440, 1024]) {
+    test(`lines the dots up in the menu and keeps them on the rail at ${width}px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 1000 });
+      // The rail is measured once it has its width, not while it narrows.
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      await fixture(page);
+      await page.goto("/workspaces/acme/pulls");
+      const nav = page.getByRole("navigation", { name: "メイン" });
+      const entries = [
+        nav.getByRole("link", { name: /^リポジトリ ?対応待ちのプルリクエスト 3 件$/ }),
+        nav.getByRole("link", { name: /^チケット管理 ?未確認 1 件$/ }),
+      ];
+      const dots = entries.map((entry) => entry.getByRole("img"));
+      const boxes = () => Promise.all(dots.map(async (dot) => (await dot.boundingBox())!));
+      for (const dot of dots) await expect(dot).toHaveCSS("animation-name", "none");
+      // The dot leaves the hover to the entry, whose tooltip is the only one.
+      await dots[0].hover({ force: true });
+      await expect(page.getByRole("tooltip")).toHaveText("対応待ちのプルリクエスト 3 件");
+      await expect(dots[0]).toHaveCSS("pointer-events", "none");
+      await page.mouse.move(900, 900);
+      await expect(page.getByRole("tooltip")).toHaveCount(0);
+      const [repositories, tickets] = await boxes();
+      expect(repositories.x).toBe(tickets.x);
+      await captureRepositoryScreen(page, "attention-menu", width);
+
+      const filter = page.getByRole("combobox", { name: "リポジトリ" });
+      await expect(filter).toHaveAccessibleDescription("ほかのリポジトリに対応待ちのプルリクエスト 2 件");
+      // What is under the pointer on the corner dot carries the reason too.
+      const corner = page.locator(".mantine-Indicator-indicator");
+      await corner.hover();
+      expect(await corner.evaluate((dot) => dot.closest("[title]")?.getAttribute("title"))).toBe(
+        "ほかのリポジトリに対応待ちのプルリクエスト 2 件",
+      );
+      await filter.click();
+      await expect(page.getByRole("option", { name: /acme\/web/ }).getByRole("img")).toBeVisible();
+      await captureRepositoryScreen(page, "attention-filter", width);
+      await page.keyboard.press("Escape");
+
+      await page.getByRole("button", { name: "メニューを折りたたむ" }).click();
+      for (const [i, box] of (await boxes()).entries()) {
+        const icon = (await entries[i].locator("svg").boundingBox())!;
+        // On the icon's top right corner, inside the rail.
+        expect(box.x + box.width / 2).toBeGreaterThan(icon.x + icon.width / 2);
+        expect(box.y + box.height / 2).toBeLessThan(icon.y + icon.height / 2);
+        expect(box.x + box.width).toBeLessThanOrEqual(64);
+      }
+      await captureRepositoryScreen(page, "attention-rail", width);
+    });
+  }
+});

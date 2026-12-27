@@ -38,6 +38,7 @@ import type {
   Page,
   PullCommit,
   MergeMethod,
+  OwnerPulls,
   PullRequest,
   PublishPreview,
   PublicPullText,
@@ -243,6 +244,8 @@ export const workspaces = {
   /** The board's cards without their comments (the board does not show them); `state` defaults to open. */
   cards: (workspace: string, state: "open" | "all", lane?: Lane) =>
     getAll<Card>(`/workspaces/${enc(workspace)}/board/cards`, { state, lane, comments: "none" }),
+  ownerPulls: (workspace: string) =>
+    get<{ items: OwnerPulls[] }>(`/workspaces/${enc(workspace)}/owner-pulls`),
 };
 
 // Pull requests --------------------------------------------------------------

@@ -383,9 +383,7 @@ function KindHead({
 
 function RunningDot() {
   const repoT = useT();
-  return (
-    <ActivityIndicator state="running" label={repoT("machineStatus.running")} compact="labeled" />
-  );
+  return <ActivityIndicator state="running" label={repoT("machineStatus.running")} compact />;
 }
 
 function More({ count }: { count: number }) {

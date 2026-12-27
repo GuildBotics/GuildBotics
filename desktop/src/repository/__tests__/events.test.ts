@@ -40,7 +40,12 @@ describe("change events", () => {
       const shown = keys.pullList("acme/web", "closed");
       lists.setQueryData(shown, {});
       lists.setQueryData(keys.pullList("beta/demo", "all"), {});
-      expect(stale(lists, { kind, path: "ACME/WEB", id: "1" })).toEqual([k(shown)]);
+      const counts = keys.ownerPulls("acme");
+      lists.setQueryData(counts, {});
+      lists.setQueryData(keys.ownerPulls("beta"), {});
+      expect(stale(lists, { kind, path: "ACME/WEB", id: "1" })).toEqual(
+        [k(shown), k(counts)].sort(),
+      );
     },
   );
   const origin = window.location.origin;

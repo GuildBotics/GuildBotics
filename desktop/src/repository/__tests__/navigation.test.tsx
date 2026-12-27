@@ -1,6 +1,7 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
+import { applyChange } from "../query/events";
 import { fakeApi, json, renderApp, SESSION } from "../test/fakeApi";
 import { choose, pickFromMenu } from "../test/mantine";
 import { narrowScreen } from "../test/media";
@@ -10,7 +11,7 @@ import { card } from "./fixtures";
 const page = (items: unknown[]) => json(200, { items, next_cursor: null });
 const workspace = (name: string) => ({ name, lanes: ["new"] });
 
-function setup(empty = false, configured = false) {
+function setup(empty = false, configured = false, extra: Parameters<typeof fakeApi>[0] = {}) {
   const routes: Parameters<typeof fakeApi>[0] = {
     "GET /api/v1/session": json(200, SESSION),
     "GET /-/guildbotics/api/config/status": json(200, {
@@ -27,8 +28,9 @@ function setup(empty = false, configured = false) {
   for (const name of ["acme", "beta", "gamma"]) {
     routes[`GET /api/v1/workspaces/${name}`] = json(200, workspace(name));
     routes[`GET /api/v1/workspaces/${name}/board/cards`] = page([]);
+    routes[`GET /api/v1/workspaces/${name}/owner-pulls`] = json(200, { items: [] });
   }
-  return fakeApi(routes);
+  return fakeApi({ ...routes, ...extra });
 }
 
 async function expectStart(name: string) {
@@ -408,6 +410,53 @@ it.each([
   ["", ""],
 ])("names the workspace %j by the initials %j on the icon rail", (name, initials) => {
   expect(workspaceInitials(name)).toBe(initials);
+});
+
+it("marks the entries that need a look on every screen until the reason is gone", async () => {
+  let waiting = 2;
+  const cards = [card("1", "new")];
+  setup(false, false, {
+    "GET /api/v1/workspaces/acme/board/cards": () => page(cards),
+    "GET /api/v1/workspaces/acme/owner-pulls": () =>
+      json(200, {
+        items: [
+          { repository: "acme/demo", count: waiting },
+          { repository: "acme/web", count: 0 },
+        ],
+      }),
+  });
+  const user = userEvent.setup();
+  const { client } = renderApp("/workspaces/acme/timeline");
+  const nav = within(await screen.findByRole("navigation", { name: "Main" }));
+  const repositories = await nav.findByRole("link", {
+    name: /^Repositories ?Pull requests waiting for you: 2$/,
+  });
+  await nav.findByRole("link", { name: /^Ticket management ?1 unseen$/ });
+  await user.hover(repositories);
+  expect(await screen.findByRole("tooltip")).toHaveTextContent(
+    /^Pull requests waiting for you: 2$/,
+  );
+
+  cards.push(card("2", "new"));
+  act(() => applyChange({ kind: "ticket", path: "acme/demo", id: "2" }, client));
+  await nav.findByRole("link", { name: /^Ticket management ?2 unseen$/ });
+
+  // Opening the page is not handling what waits there; the rail names the reason too.
+  await user.click(repositories);
+  await waitFor(() => expect(window.location.pathname).toBe("/workspaces/acme/pulls"));
+  await user.click(screen.getByRole("button", { name: "Collapse the menu" }));
+  expect(within(repositories).getByRole("img")).toBeVisible();
+  await user.hover(repositories);
+  await waitFor(() =>
+    expect(screen.getByRole("tooltip")).toHaveTextContent(
+      "RepositoriesPull requests waiting for you: 2",
+    ),
+  );
+
+  waiting = 0;
+  act(() => applyChange({ kind: "pull", path: "acme/demo", id: "3" }, client));
+  await waitFor(() => expect(repositories).toHaveAccessibleName("Repositories"));
+  expect(within(repositories).queryByRole("img")).not.toBeInTheDocument();
 });
 
 describe("collapsible sidebar", () => {

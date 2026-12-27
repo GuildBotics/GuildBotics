@@ -1,7 +1,7 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fakeApi, json, renderApp, SESSION } from "../test/fakeApi";
+import { apiError, fakeApi, json, renderApp, SESSION } from "../test/fakeApi";
 import { choose } from "../test/mantine";
 import { applyChange, LOST_AFTER_MS } from "../query/events";
 import { landing, pull } from "./fixtures";
@@ -27,6 +27,7 @@ const SHELL = {
   ]),
   "GET /api/v1/admin/diagnostics": json(200, {}),
   "GET /api/v1/members": page([]),
+  "GET /api/v1/workspaces/acme/owner-pulls": json(200, { items: [] }),
 };
 
 it("finds test failures by exact name and links to each recorded attempt", async () => {
@@ -396,6 +397,54 @@ describe("pages", () => {
           .some((c) => c.search.includes("state=closed")),
       ).toBe(true),
     );
+  });
+
+  it("marks the repositories whose pull requests wait on the owner in the filter", async () => {
+    const waiting = (web: number) =>
+      json(200, {
+        items: [
+          { repository: "acme/demo", count: 1 },
+          { repository: "acme/web", count: web },
+        ],
+      });
+    let answer = waiting(2);
+    fakeApi({
+      ...SHELL,
+      "GET /api/v1/repos": page([repo("acme/demo"), repo("acme/web")]),
+      "GET /api/v1/repos/acme/demo/pulls": page([]),
+      "GET /api/v1/repos/acme/web/pulls": page([]),
+      "GET /api/v1/workspaces/acme/owner-pulls": () => answer,
+    });
+    const user = userEvent.setup();
+    const { client } = renderApp("/workspaces/acme/repos/demo");
+    const filter = await screen.findByRole("combobox", { name: "Repository" });
+    await waitFor(() =>
+      expect(filter).toHaveAccessibleDescription(
+        "Pull requests waiting for you in other repositories: 2",
+      ),
+    );
+    // The dot on the corner says it too.
+    expect(filter.closest(".mantine-Indicator-root")).toHaveAttribute(
+      "title",
+      "Pull requests waiting for you in other repositories: 2",
+    );
+    await user.click(filter);
+    const option = (name: RegExp) => screen.findByRole("option", { name });
+    const dot = within(await option(/acme\/web/)).getByRole("img", {
+      name: "Pull requests waiting for you: 2",
+    });
+    expect(dot).toBeVisible();
+    expect(dot).toHaveAttribute("title", "Pull requests waiting for you: 2");
+    // Only the shown repository's wait: the filter itself has nothing more to point at.
+    answer = waiting(0);
+    act(() => applyChange({ kind: "pull", path: "acme/web", id: "1" }, client));
+    await waitFor(() => expect(filter).toHaveAccessibleDescription(""));
+    expect(within(await option(/acme\/web/)).queryByRole("img")).not.toBeInTheDocument();
+    expect(within(await option(/acme\/demo/)).getByRole("img")).toBeVisible();
+
+    answer = apiError(500, "internal", "The pull requests could not be read.");
+    act(() => applyChange({ kind: "pull", path: "acme/web", id: "1" }, client));
+    expect(await screen.findByText("The pull requests could not be read.")).toBeVisible();
   });
 
   it("names an archived repository in the filter of its own page", async () => {

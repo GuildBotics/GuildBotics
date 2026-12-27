@@ -2,6 +2,8 @@ package branvil_test
 
 import (
 	"fmt"
+	"maps"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -93,6 +95,59 @@ func TestOwnerMergesReviewedHeadsAfterTheBaseAdvances(t *testing.T) {
 			t.Errorf("linked ticket: %s", ticket.String())
 		}
 	}
+}
+
+// ownerPulls are the counts of the workspace acme, by repository.
+func ownerPulls(w *branviltest.World) map[string]float64 {
+	w.T.Helper()
+	counts := map[string]float64{}
+	for _, item := range w.OK("/workspaces/acme/owner-pulls", w.Owner).Items("items") {
+		counts[item.S("repository")] = item.N("count")
+	}
+	return counts
+}
+
+func TestOwnerPullsCountOnlyWhatWaitsOnTheOwner(t *testing.T) {
+	t.Parallel()
+	w := branviltest.NewWorld(t, nil)
+	w.Want(201, "POST", "/repos", w.Owner, map[string]any{"path": archiveOther, "default_branch": "main"})
+	w.Want(201, "POST", "/workspaces", w.Owner, map[string]any{"name": "elsewhere"})
+	w.Want(201, "POST", "/repos", w.Owner, map[string]any{"path": "elsewhere/demo", "default_branch": "main"})
+	requireApprovals(w, 1)
+	for i, branch := range []string{"ready", "unapproved", "draft"} {
+		w.Git("checkout", "-q", "main")
+		head := w.PushChange(branch, branch+".txt", branch)
+		w.Want(201, "POST", w.RepoPath()+"/pulls", w.Mira, map[string]any{"head": branch, "title": branch, "draft": branch == "draft"})
+		if branch != "unapproved" {
+			approve(w, landPath(w, i+1), w.Rowan, head)
+		}
+	}
+	want := func(when string, counts map[string]float64) {
+		t.Helper()
+		if got := ownerPulls(w); !maps.Equal(got, counts) {
+			t.Errorf("%s: %v, want %v", when, got, counts)
+		}
+	}
+	want("one pull ready to merge", map[string]float64{branviltest.Repo: 1, archiveOther: 0})
+	status, v := w.Get("/workspaces/acme/owner-pulls", w.Mira)
+	branviltest.WantError(t, status, v, 403, "forbidden", "a member's read")
+
+	archiveSet(w, branviltest.Repo, true)
+	want("archived", map[string]float64{archiveOther: 0})
+	archiveSet(w, branviltest.Repo, false)
+
+	// Git that cannot be read is a failure, not a count of zero.
+	dir := branvil.Layout(w.Data).RepoDir(branviltest.Repo)
+	if err := os.Rename(dir, dir+".away"); err != nil {
+		t.Fatal(err)
+	}
+	w.Want(500, "GET", "/workspaces/acme/owner-pulls", w.Owner, nil)
+	if err := os.Rename(dir+".away", dir); err != nil {
+		t.Fatal(err)
+	}
+
+	w.Want(200, "POST", landPath(w, 1)+"/merge", w.Owner, mergeInputFor(w.OK(landPath(w, 1), w.Owner)))
+	want("merged", map[string]float64{branviltest.Repo: 0, archiveOther: 0})
 }
 
 func TestLandingBlocksUnansweredStatementsUntilTheAuthorAnswers(t *testing.T) {

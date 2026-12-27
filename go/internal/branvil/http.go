@@ -447,6 +447,9 @@ func (a *App) routes() []Route {
 			}
 			return a.cards(r.caller, r.path("workspace"), q, page)
 		})},
+		{"GET", "/workspaces/{workspace}/owner-pulls", owner, ok(func(r *request) (Page[OwnerPulls], error) {
+			return a.ownerPulls(r.ctx(), r.caller, r.path("workspace"))
+		})},
 		{"GET", "/repos", member, ok(func(r *request) (Page[RepoView], error) {
 			page, err := r.page("repos")
 			if err != nil {

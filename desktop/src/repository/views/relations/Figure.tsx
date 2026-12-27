@@ -3,6 +3,7 @@
 
 import { ActionIcon, Button, Text } from "@mantine/core";
 import { ListStart, Plus } from "lucide-react";
+import { AttentionDot } from "../../../ui/AttentionDot";
 import { TicketLink } from "../ticket/TicketLink";
 import { PanelHeader } from "./PanelHeader";
 import {
@@ -568,7 +569,7 @@ export function Figure({
                   {...dragProps(card)}
                 >
                   {freshPanel.marked.has(ticketRef(card)) ? (
-                    <span className="unseen-dot" role="img" aria-label={t("relations.unseen")} />
+                    <AttentionDot label={t("relations.unseen")} />
                   ) : (
                     <span />
                   )}

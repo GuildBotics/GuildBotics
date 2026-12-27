@@ -773,15 +773,23 @@ describe("relations", () => {
     const { client, unmount } = renderApp("/workspaces/acme/task-flow");
     const button = await screen.findByRole("button", { name: "New 1" });
     expect(button).toHaveAccessibleDescription("1 unseen");
+    expect(button.closest(".mantine-Indicator-root")).toHaveAttribute("title", "1 unseen");
+    const entry = within(screen.getByRole("navigation", { name: "Main" })).getByRole("link", {
+      name: /^Ticket management/,
+    });
+    expect(entry).toHaveAccessibleName(/^Ticket management ?1 unseen$/);
     const arrive = (id: string) => {
       open.push(card(id, "new"));
       act(() => applyChange({ kind: "ticket", path: "acme/demo", id }, client));
     };
     arrive("7");
     await waitFor(() => expect(button).toHaveAccessibleDescription("2 unseen"));
+    expect(entry).toHaveAccessibleName(/^Ticket management ?2 unseen$/);
     await user.click(button);
+    expect(entry).toHaveAccessibleName("Ticket management");
     const dots = () => within(freshPanel()).queryAllByRole("img", { name: "Unseen" });
     expect(dots()).toHaveLength(2);
+    expect(dots()[0]).toHaveAttribute("title", "Unseen");
     expect(button).toHaveAccessibleDescription("");
     arrive("8");
     await waitFor(() => expect(dots()).toHaveLength(3));
@@ -796,6 +804,20 @@ describe("relations", () => {
     await toggleFresh(user);
     expect(dots()).toHaveLength(1);
     expect(freshRow("9")).toContainElement(dots()[0]!);
+  });
+
+  it("remembers a displayed ticket that the earlier read of the open tickets lacks", async () => {
+    window.localStorage.setItem("branvil.relations.includeClosed", "true");
+    const all = [...CARDS, card("6", "new")];
+    fakeApi(routes({ open: CARDS, all }));
+    await shown();
+    const kept = vi.spyOn(Storage.prototype, "setItem");
+    await toggleFresh(userEvent.setup());
+    expect(freshRow("6")).toBeVisible();
+    const key = "branvil.relations.seen.acme";
+    expect(kept.mock.calls.filter(([k]) => k === key)).toEqual([
+      [key, JSON.stringify(["acme/demo#6"])],
+    ]);
   });
 
   it("prunes seen tickets only after a successful read of the open tickets", async () => {

@@ -84,14 +84,6 @@ export const resources = {
           diagnostics: "Logs",
           setup: "Settings",
         },
-        navStatus: {
-          service: {
-            starting: "Service is starting",
-            running: "Service is running",
-            stopping: "Service is stopping",
-            stopped: "Service is stopped",
-          },
-        },
         language: {
           english: "English",
           japanese: "Japanese",
@@ -1664,14 +1656,6 @@ export const resources = {
           commands: "コマンド",
           diagnostics: "ログ",
           setup: "設定",
-        },
-        navStatus: {
-          service: {
-            starting: "サービス開始中",
-            running: "サービス実行中",
-            stopping: "サービス停止中",
-            stopped: "サービス停止状態",
-          },
         },
         language: {
           english: "English",

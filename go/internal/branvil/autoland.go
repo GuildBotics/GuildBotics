@@ -140,22 +140,7 @@ func (a *App) sweepPullLanding(ctx context.Context, id string, number uint64, no
 		if err != nil {
 			return err
 		}
-		var approved uint64
-		var awaiting bool
-		err = a.Store.Read(func(r *store.Reader) error {
-			reviews, err := reviewsOf(r, p)
-			if err != nil {
-				return err
-			}
-			approved = approvals(reviewStates(p, reviews, tips[p.Head]))
-			messages, err := unanswered(r, p, a.pullURL(repo.Path, number))
-			awaiting = len(messages) > 0
-			return err
-		})
-		if err != nil {
-			return err
-		}
-		view, err := a.evaluateLanding(ctx, repo, p, tips, approved, awaiting)
+		view, err := a.landingOf(ctx, repo, p, tips)
 		if err != nil {
 			return err
 		}

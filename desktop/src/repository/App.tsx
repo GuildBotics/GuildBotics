@@ -12,11 +12,13 @@ import {
   UnstyledButton,
   useTabsContext,
 } from "@mantine/core";
+import { Check } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Navigate, useNavigate } from "react-router";
+import { AttentionCorner, AttentionDot } from "../ui/AttentionDot";
 import { Header } from "../ui/Header";
 import { readStored, writeStored } from "../ui/storage";
-import { useWorkspaceRepos } from "./query/hooks";
+import { useOwnerPulls, useWorkspaceRepos } from "./query/hooks";
 import { ErrorMessage, Loading } from "./components/common";
 import { NewWorkspaceModal } from "./components/NewWorkspace";
 import { useT } from "./i18n";
@@ -136,6 +138,14 @@ function RepositoryLists({
   const navigate = useNavigate();
   const { query, repos } = useWorkspaceRepos(workspace);
   const paths = repos.map((r) => r.path);
+  const owner = useOwnerPulls(workspace);
+  const waiting = new Map(owner.data?.items.map((item) => [item.repository, item.count]));
+  // The shown repository's list says which of its own wait.
+  const elsewhere = [...waiting].reduce(
+    (sum, [path, count]) => sum + (path === repo ? 0 : count),
+    0,
+  );
+  const attention = elsewhere ? t("pulls.ownerElsewhere", { count: elsewhere }) : undefined;
   const key = "branvil.repository." + workspace;
   const target = (path: string) =>
     tab === "ci" || tab === "releases" ? href[tab](workspace, path) : href.repo(path);
@@ -158,18 +168,36 @@ function RepositoryLists({
               {repo}
             </Text>
           ) : (
-            <Select
-              aria-label={t("pulls.repository")}
-              w={220}
-              maw="100%"
-              value={repo}
-              allowDeselect={false}
-              data={paths}
-              onChange={(path) => path && navigate(target(path))}
-            />
+            <AttentionCorner title={attention}>
+              <Select
+                aria-label={t("pulls.repository")}
+                title={attention}
+                w={220}
+                maw="100%"
+                value={repo}
+                allowDeselect={false}
+                data={paths}
+                renderOption={({ option, checked }) => {
+                  const count = waiting.get(option.value);
+                  return (
+                    <Group gap="xxs" wrap="nowrap" flex={1}>
+                      <span className="attention-slot">
+                        {count ? <AttentionDot label={t("pulls.ownerCount", { count })} /> : null}
+                      </span>
+                      <Text span size="sm" style={{ overflowWrap: "anywhere" }}>
+                        {option.label}
+                      </Text>
+                      {checked && <Check size={14} style={{ marginLeft: "auto" }} aria-hidden />}
+                    </Group>
+                  );
+                }}
+                onChange={(path) => path && navigate(target(path))}
+              />
+            </AttentionCorner>
           ))}
       </Group>
       {query.error && <ErrorMessage error={query.error} />}
+      {owner.error && <ErrorMessage error={owner.error} />}
       {repo ? (
         <>
           <Tabs value={target(repo)}>

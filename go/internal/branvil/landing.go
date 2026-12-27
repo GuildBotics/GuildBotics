@@ -69,6 +69,26 @@ func (v *landingView) condition(met bool, code, message string) *landingReason {
 	return &v.Blockers[len(v.Blockers)-1]
 }
 
+// landingOf evaluates p's landing with the approvals and unanswered statements recorded now.
+func (a *App) landingOf(ctx context.Context, repo *Repo, p *Pull, tips map[string]string) (*landingView, error) {
+	var approved uint64
+	var awaiting bool
+	err := a.Store.Read(func(r *store.Reader) error {
+		reviews, err := reviewsOf(r, p)
+		if err != nil {
+			return err
+		}
+		approved = approvals(reviewStates(p, reviews, tips[p.Head]))
+		messages, err := unanswered(r, p, a.pullURL(repo.Path, p.Number))
+		awaiting = len(messages) > 0
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return a.evaluateLanding(ctx, repo, p, tips, approved, awaiting)
+}
+
 func (a *App) evaluateLanding(ctx context.Context, repo *Repo, p *Pull, tips map[string]string, approvals uint64, unanswered bool) (*landingView, error) {
 	head, baseSHA := tips[p.Head], tips[p.Base]
 	v := &landingView{Blockers: []landingReason{}, Met: []landingReason{}, Next: "conditions"}

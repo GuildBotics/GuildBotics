@@ -348,13 +348,12 @@ for (const width of [1440, 1024]) {
         await expect(main).toBeVisible();
         await page.waitForLoadState("networkidle");
         if (phase === "after" && screen === "service") {
-          const running = page.locator("main .activity-dot:not([data-transition])").first();
+          const running = main.getByRole("region").getByText("Running", { exact: true }).first();
+          await expect(main.locator(".activity-dot:not([data-transition])")).toHaveCount(0);
           const stopping = page.locator("main .activity-dot[data-transition]").first();
-          await expect(running).toHaveCSS("animation-name", "none");
           await expect(stopping).toHaveCSS("animation-name", "none");
           await expect(stopping.locator("..")).toHaveText("Stopping");
           await page.emulateMedia({ reducedMotion: "no-preference" });
-          await expect(running).toHaveCSS("animation-name", "none");
           await expect(stopping).toHaveCSS("animation-name", "activity-pulse");
           await page.emulateMedia({ reducedMotion: "reduce" });
           const session = await page.context().newCDPSession(page);

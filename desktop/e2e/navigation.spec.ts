@@ -47,6 +47,12 @@ test("uses one sidebar and session when changing screens and workspaces", async 
   page,
 }, testInfo) => {
   await page.goto("/workspaces/acme/task-flow");
+  const counted = await page.request.get("/api/v1/workspaces/acme/owner-pulls");
+  // The shape the menu reads; other journeys add repositories to the same workspace.
+  expect((await counted.json()).items).toContainEqual({
+    repository: "acme/demo",
+    count: expect.any(Number),
+  });
   const sidebar = page.getByRole("complementary");
   const nav = sidebar.getByRole("navigation", { name: "Main" });
   const workspace = sidebar.getByRole("combobox", { name: "Workspace" });
@@ -60,7 +66,7 @@ test("uses one sidebar and session when changing screens and workspaces", async 
     "Timeline",
     "Repositories",
     "Notes",
-    "Automation",
+    /^Automation(Stopped)?$/,
     "Logs",
     "Settings",
   ]);
@@ -1242,7 +1248,9 @@ test("keeps warning feedback, page recovery, and entry guidance readable", async
     page.getByRole("link", { name: "#42 Prepare the Hub for the next release" }),
   ).toBeVisible();
   await expect(page.locator(".sha").filter({ hasText: "a123456789" })).toBeVisible();
-  await expect(page.getByRole("status", { name: "Service is running" })).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: "Automation" }).getByRole("status"),
+  ).toHaveText("Running");
   const band = page.getByRole("alert", { name: "demo-command failed for Local Agent." });
   await expect(band).toBeVisible();
   await band.getByRole("button", { name: "Run diagnostics" }).click();

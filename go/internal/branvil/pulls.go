@@ -853,6 +853,55 @@ func setOpenIn(w *store.Writer, repo *Repo, number uint64, open bool) (*Pull, er
 	return p, writePull(w, old, p)
 }
 
+// OwnerPulls is how many open pull requests of a repository wait on the owner.
+type OwnerPulls struct {
+	Repository string `json:"repository"`
+	Count      uint64 `json:"count"`
+}
+
+// ownerPulls counts, for each repository of the workspace that is not
+// archived, the open pull requests whose landing's next step is the owner's.
+func (a *App) ownerPulls(ctx context.Context, c *caller, workspace string) (Page[OwnerPulls], error) {
+	out := Page[OwnerPulls]{Items: []OwnerPulls{}}
+	if err := c.requireOwner(); err != nil {
+		return out, err
+	}
+	ws, err := a.visibleWorkspace(c, workspace)
+	if err != nil {
+		return out, err
+	}
+	repos, err := read(a.Store, func(r *store.Reader) ([]Repo, error) { return store.PrefixAll[Repo](r, store.Repos, nil) })
+	if err != nil {
+		return out, err
+	}
+	for i := range repos {
+		repo := &repos[i]
+		if repo.Workspace != ws.ID || repo.Archived {
+			continue
+		}
+		pulls, err := read(a.Store, func(r *store.Reader) ([]Pull, error) { return openPullsOfRepo(r, repo) })
+		if err != nil {
+			return out, err
+		}
+		tips, err := a.tips(ctx, repo)
+		if err != nil {
+			return out, err
+		}
+		entry := OwnerPulls{Repository: repo.Path}
+		for j := range pulls {
+			view, err := a.landingOf(ctx, repo, &pulls[j], tips)
+			if err != nil {
+				return out, err
+			}
+			if strings.HasPrefix(view.Next, "owner_") {
+				entry.Count++
+			}
+		}
+		out.Items = append(out.Items, entry)
+	}
+	return out, nil
+}
+
 // PatrolEntry is an open pull request of a member's patrol with its activity.
 type PatrolEntry struct {
 	PullView `json:",embed"`
