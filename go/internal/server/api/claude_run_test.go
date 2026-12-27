@@ -1,7 +1,9 @@
 package api_test
 
 import (
+	"bytes"
 	"context"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
 	"net/http"
@@ -10,11 +12,14 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"guildbotics/go/internal/base"
+	"guildbotics/go/internal/config"
 	"guildbotics/go/internal/environment"
 	"guildbotics/go/internal/environment/choicetest"
 	"guildbotics/go/internal/environment/envtest"
+	"guildbotics/go/internal/protocol/memberrun"
 	"guildbotics/go/internal/runner/ci"
 	"guildbotics/go/internal/server/api"
 	"guildbotics/go/internal/server/ops/memberruns"
@@ -180,6 +185,63 @@ func TestClaudeCodeWorksOnlyWhereThePersonSignedIn(t *testing.T) {
 	}
 }
 
+// Work whose contract reached its limit is tried again on another machine of
+// the same contract: neither a machine signed in to another one nor the key of
+// the ordinary models takes over.
+func TestALimitOfClaudeCodeNeverChangesWhoPays(t *testing.T) {
+	t.Parallel()
+	f, s, _ := memberRunFixture(t, nil)
+	claudeMember(t, f, "fixture-runner", "other-runner", "third-runner")
+	remoteRunners(t, s)
+	configureChat(t, f, "local")
+	const key = "synthetic-model-key"
+	device := config.DeviceKey{MachineRoot: filepath.Dir(f.Data()), Keychain: f.Keys}
+	secrets := must(config.NewSecretStore(base.NewSharedWrites(filepath.Join(f.Root, "identity"), f.Workspace()), config.WorkspaceScope, device))
+	if err := secrets.Set("ANTHROPIC_API_KEY", key); err != nil {
+		t.Fatal(err)
+	}
+	limited, next, elsewhere := enrollStandIn(t, s, "fixture-runner"), enrollStandIn(t, s, "other-runner"), enrollStandIn(t, s, "third-runner")
+	if err := s.Service.App.CISettings().SetMemberRunsEnabled("third-runner", true); err != nil {
+		t.Fatal(err)
+	}
+	limited.claude = &ci.ClaudeLogin{Contract: "claude-ai", State: string(environment.ClaudeReady), ID: "one", Disk: "one"}
+	next.claude = &ci.ClaudeLogin{Contract: "claude-ai", State: string(environment.ClaudeReady), ID: "two", Disk: "two"}
+	elsewhere.claude = &ci.ClaudeLogin{Contract: "api-key", State: string(environment.ClaudeReady), ID: "three", Disk: "three"}
+	charged := func(runner standIn) *memberrun.Relay {
+		t.Helper()
+		relay, plan, files := runner.connect(runner.claimMemberRun())
+		if plan.Claude == nil || plan.Claude.Contract != "claude-ai" {
+			t.Fatalf("runs %+v", plan.Claude)
+		}
+		given := string(must(json.Marshal(plan)))
+		if strings.Contains(given, key) || strings.Contains(given, "ANTHROPIC_") || bytes.Contains(files, []byte(key)) {
+			t.Fatalf("given the key of the ordinary models: %s", given)
+		}
+		return relay
+	}
+	replaceFixtureFile(t, chatChannel(f), chatMessage("M1", "M1", "@local-"+member+" can you look?"))
+	f.RunService(t)
+	defer stopScheduler(t, f, true)
+	relay := charged(limited)
+	details := wire.CommandReplyJsonFailureCliAgentResult{
+		"error_category": jsontext.Value(`"rate_limited"`),
+		"error_details":  jsontext.Value(fmt.Sprintf(`{"retry_after_at":%q}`, base.FormatRFC3339(time.Now().Add(2*time.Second).UTC()))),
+	}
+	limited.finishWithReply(relay, nil, wire.CommandReplyJson{Failure: &wire.CommandReplyJsonFailure{
+		Type: "CliAgentExecutionError", Message: "synthetic limit", CliAgentResult: &details}})
+	eventually(t, "the work does not wait for the reset", func() bool {
+		queue, _ := chatQueue(t, f)
+		return len(queue) == 1 && queue[0]["last_error_category"] == "rate_limited"
+	})
+	queued(t, f)
+	for range 3 {
+		if claimed := elsewhere.claim(); claimed["work"] == "member" {
+			t.Fatal("given to a machine of another contract")
+		}
+	}
+	next.finish(charged(next))
+}
+
 // signedIn is the login of Claude Code on the Hub as the person's last sign-in
 // there left it.
 func signedIn(t *testing.T, f *servertest.Fixture, state environment.ClaudeState, id string) {
@@ -218,6 +280,9 @@ func TestClaudeCodeOnTheHubSignsInByItself(t *testing.T) {
 	state := func(name string) string { return "- hub-runner: " + base.T("en", claudeState+name) }
 	run(state("not_set_up"))
 	signedIn(t, f, environment.ClaudeReady, "one")
+	const credential = "synthetic-credential"
+	disk := filepath.Join(f.Data(), "msb", "volumes", "gb-claude-fixture", ".credentials.json")
+	replaceFixtureFile(t, disk, credential)
 	run(state("preparing"))
 	recipe := must(environment.ClaudeRecipe(filepath.Join(pkg, "templates")))
 	if err := os.MkdirAll(filepath.Join(environment.ClaudeSnapshotsDir(filepath.Join(f.Data(), "msb")), recipe.Name("")), 0o700); err != nil {
@@ -256,6 +321,29 @@ func TestClaudeCodeOnTheHubSignsInByItself(t *testing.T) {
 	run(state("refused"))
 	signedIn(t, f, environment.ClaudeReady, "two")
 	run("")
+
+	// What the CLI keeps is in no log, record or diagnostic of those runs.
+	traces := f.Call(t, "GET", api.Prefix+"/diagnostics/traces", nil)
+	told := [][]byte{traces.Body}
+	for _, trace := range traces.JSON(t)["traces"].([]any) {
+		told = append(told, f.Call(t, "GET", api.Prefix+"/diagnostics/traces/"+fmt.Sprint(trace.(map[string]any)["trace_id"]), nil).Body)
+	}
+	if len(told) < 3 {
+		t.Fatalf("diagnostics of %d runs", len(told)-1)
+	}
+	if err := filepath.WalkDir(f.Root, func(path string, entry os.DirEntry, err error) error {
+		if err == nil && entry.Type().IsRegular() && path != disk {
+			told = append(told, must(os.ReadFile(path)))
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, text := range told {
+		if bytes.Contains(text, []byte(credential)) {
+			t.Errorf("the credential is in %s", text)
+		}
+	}
 
 	// A login that is still there does not stand for the person's choice.
 	chooseClaudeOn(t, f, pkg, "studio-runner")

@@ -414,7 +414,66 @@ func TestAMachineThatWentAwayNoLongerTellsOfItsLogin(t *testing.T) {
 			}
 			time.Sleep((ci.MemberLeaseSecs + 1) * time.Second)
 		}
+		// It is back, but tells nothing of member runs.
+		h.RemoteClaim("runner", &r, nil)
+		r.MemberRuns = nil
+		h.RemoteClaim("runner", &r, nil)
+		if machines, err := h.ClaudeMachines(data, pkg); err != nil || !slices.Contains(machines, environment.ClaudeMachine{Machine: "runner"}) {
+			t.Errorf("without member runs: %v %v", machines, err)
+		}
 	})
+}
+
+// Work waits for a chosen machine that is away, whatever it last told of its
+// login, and for its environment; what the machine tells once it is back
+// decides.
+func TestClaudeWorkWaitsForAMachineThatIsAwayOrPreparing(t *testing.T) {
+	t.Parallel()
+	data, pkg := t.TempDir(), filepath.Join("..", "..", "..", "..", "..", "guildbotics")
+	choicetest.Choose(t, data, pkg, environment.ClaudeTool, nil, "runner")
+	limits := defaultLimits()
+	failed := &ci.PreparationState{State: ci.PreparationFailed, Reason: ci.FailureSnapshot}
+	for _, back := range []struct {
+		state       environment.ClaudeState
+		preparation *ci.PreparationState
+		refused     bool
+	}{
+		{environment.ClaudeReady, nil, false},
+		{environment.ClaudeSignedOut, nil, true},
+		{environment.ClaudePreparing, failed, true},
+	} {
+		h := opened(t)
+		var preparation *ci.PreparationState
+		tell := func(state environment.ClaudeState, online bool) {
+			r := report(limits)
+			r.MemberRuns.Claude = &ci.ClaudeLogin{Contract: "claude-ai", State: string(state), ID: "one", Disk: "disk"}
+			r.MemberRuns.Preparation = preparation
+			offered := capacity(limits, false, remoteRunner{"runner", r, ci.Usage{}})
+			offered.Remote[0].Online = online
+			if online {
+				h.RemoteClaim("runner", &r, offered)
+			} else {
+				offered.Remote[0].Ready = nil
+			}
+			h.FillLocalCapacity(offered)
+		}
+		tell(environment.ClaudeSignedOut, true)
+		w := work("asked", "asked")
+		w.claude = &claudeWork{data: data, pkg: pkg, contract: "claude-ai", uses: []string{"own"}}
+		wait := h.Enqueue(w)
+		for _, away := range []bool{true, false} {
+			tell(environment.ClaudePreparing, !away)
+			if admission, ok := received(wait); ok {
+				t.Fatalf("away %t: %+v", away, admission)
+			}
+		}
+		preparation = back.preparation
+		tell(back.state, true)
+		admission, ok := received(wait)
+		if _, unready := errors.AsType[environment.ClaudeUnready](admission.Err); !ok || unready != back.refused {
+			t.Errorf("back %+v: %t %+v", back, ok, admission)
+		}
+	}
 }
 
 func TestBuildCacheOwnersFollowWorkspaceRegistrationAndMemberParticipation(t *testing.T) {

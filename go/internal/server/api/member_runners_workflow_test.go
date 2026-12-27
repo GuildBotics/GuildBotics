@@ -552,8 +552,13 @@ func (r standIn) finish(relay *memberrun.Relay) {
 
 func (r standIn) finishWithUsage(relay *memberrun.Relay, usage *sampling.Usage) {
 	r.t.Helper()
+	r.finishWithReply(relay, usage, wire.CommandReplyJson{})
+}
+
+func (r standIn) finishWithReply(relay *memberrun.Relay, usage *sampling.Usage, reply wire.CommandReplyJson) {
+	r.t.Helper()
 	packet := must(memberrun.Encode(memberrun.Control{Kind: memberrun.ControlFinish, Finish: memberrun.Finish{
-		Usage: usage, Reply: memberrun.MemberReply{Reply: must(json.Marshal(wire.CommandReplyJson{}))}}}, must(memberrun.Pack(r.t.TempDir()))))
+		Usage: usage, Reply: memberrun.MemberReply{Reply: must(json.Marshal(reply))}}}, must(memberrun.Pack(r.t.TempDir()))))
 	if err := relay.SendControl(packet); err != nil {
 		r.t.Fatal(err)
 	}

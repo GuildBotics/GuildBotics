@@ -412,10 +412,15 @@ func (h *Hub) FillLocalCapacity(capacity *branvil.MemberRunCapacity) bool {
 			usage := ci.Capacity(machine, capacity.Limits)
 			total = &usage
 		}
-		places = append(places, placeTotal{true, HubRunner, total, capacity.Limits.MemberAllocation(), capacity.HubDiskPaused, disk})
+		places = append(places, placeTotal{true, HubRunner, total, capacity.Limits.MemberAllocation(), capacity.HubDiskPaused, disk, false})
 	}
 	for _, runner := range capacity.Remote {
-		places = append(places, placeTotal{runner.Online, runner.Name, runner.Total, runner.Allocation, runner.DiskPaused, runner.Disk})
+		unprepared := false
+		if ready := runner.Ready; ready != nil {
+			preparation := ready.Report.MemberRuns.Preparation
+			unprepared = preparation != nil && preparation.State == ci.PreparationFailed
+		}
+		places = append(places, placeTotal{runner.Online, runner.Name, runner.Total, runner.Allocation, runner.DiskPaused, runner.Disk, unprepared})
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -647,11 +652,12 @@ func (h *Hub) collect(registered func(string) bool, workspaces []string) {
 // placed on it; it is always told the checkouts it keeps.
 func (h *Hub) RemoteClaim(name string, report *ci.RunnerReport, capacity *branvil.MemberRunCapacity) *ci.ClaimedWork {
 	inventory := report.MemberRuns
-	if inventory == nil {
-		return nil
-	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if inventory == nil {
+		delete(h.claude, name)
+		return nil
+	}
 	h.observe(name, inventory)
 	var claim *ci.MemberClaim
 	if capacity != nil {
@@ -1025,6 +1031,8 @@ type placeTotal struct {
 	allocation ci.Usage
 	paused     bool
 	disk       *ci.Disk
+	// unprepared is a runner that could not prepare what runs boot.
+	unprepared bool
 }
 
 // rejectUnplaceable refuses the waiting work that fits no eligible
@@ -1055,7 +1063,11 @@ func (h *Hub) rejectUnplaceable(places []placeTotal) {
 					unchosen = true
 					continue
 				}
-				if state := h.claudeStands(claude, place.name); state != environment.ClaudeReady && state != "" {
+				state := h.claudeStands(claude, place.name)
+				// What a machine told before it went away may have changed there, and
+				// a runner that prepares its environment takes the work after that.
+				preparing := place.name != HubRunner && !place.unprepared && state == environment.ClaudePreparing
+				if place.online && !preparing && state != environment.ClaudeReady && state != "" {
 					unready = append(unready, environment.ClaudeMachine{Machine: place.name, State: state})
 					continue
 				}

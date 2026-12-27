@@ -88,6 +88,10 @@ func TestTransferStoppedHub(t *testing.T) {
 	// What a Hub of an earlier version kept of a login GuildBotics keeps no more.
 	retired := func(home string) string { return join(home, "data", "agent_environment", "claude", "login.sealed") }
 	must(config.SealCredentials(device(mac, a), retired(mac), "claude:default:claude-oauth", config.CredentialFiles{"auth": []byte(secret)}))
+	// What the official Claude Code keeps on this machine stays here.
+	for _, file := range []string{"claude-login.json", "volumes/gb-claude-fixture/.credentials.json"} {
+		writeFixture(t, join(data, "msb", file), secret, 0600)
+	}
 	login := func(home string) string { return join(home, "data", "agent_environment", tool.Name, "login.sealed") }
 	label := tool.Name + ":default:" + tool.Provision.Broker.Format
 	must(config.SealCredentials(device(mac, a), login(mac), label, config.CredentialFiles{"auth": []byte(secret)}))
@@ -177,7 +181,7 @@ func TestTransferStoppedHub(t *testing.T) {
 	for _, home := range []string{linux, archive} {
 		must(filepath.WalkDir(home, func(path string, _ fs.DirEntry, err error) error {
 			if strings.Contains(path, "claude") {
-				t.Errorf("the retired login moved to %s", path)
+				t.Errorf("a login of Claude Code moved to %s", path)
 			}
 			return err
 		}))
