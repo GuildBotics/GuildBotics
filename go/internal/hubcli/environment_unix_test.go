@@ -126,8 +126,14 @@ func TestAToolIsChosenByItsTermsBeforeItIsDownloaded(t *testing.T) {
 		t.Fatal(err, out, errOut)
 	}
 	build()
-	// A tool that offers no use here can still be downloaded, and only that.
-	if out, errOut, err := run("en", offered("grok")...); err != nil {
+	// Grok Build is left to the person too, but for the runs anyone who posts
+	// could start.
+	grok := offered("grok")
+	if out, errOut, err := run("en", append(slices.Clone(grok), "--use", "others")...); err == nil || !strings.Contains(errOut, "Runs others can start by posting") {
+		t.Errorf("chosen for others: %v %s%s", err, out, errOut)
+	}
+	build()
+	if out, errOut, err := run("en", grok...); err != nil {
 		t.Fatal(err, out, errOut)
 	}
 	build("grok")
@@ -135,7 +141,7 @@ func TestAToolIsChosenByItsTermsBeforeItIsDownloaded(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if view := choices.View("grok"); len(view.Uses) != 0 || !slices.Equal(view.Machines, []string{environment.HubMachine}) {
+	if view := choices.View("grok"); !slices.Equal(view.Uses, []string{"login", "own", "scheduled", "read"}) || !slices.Equal(view.Machines, []string{environment.HubMachine}) {
 		t.Errorf("%+v", view)
 	}
 }
