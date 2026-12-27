@@ -538,6 +538,15 @@ describe("App", () => {
       );
     });
 
+    it("tells how to let the person of the Hub ask in the chat", () => {
+      const alert = { ...credentialAlert("", ""), code: "requester_several" as const };
+      expect(systemAlertCopy(t(), alert, "studio")).toEqual({
+        title: t()("systemAlerts.codes.requester_several"),
+        detail: t()("systemAlerts.details.requester_several"),
+      });
+      expect(systemAlertSetupTarget(alert)).toBe("/setup?section=members");
+    });
+
     it("links to the affected member's account with the provider", () => {
       expect(systemAlertSetupTarget(credentialAlert("github", "alice"))).toBe(
         "/setup?section=members&person_id=alice&tab=github",

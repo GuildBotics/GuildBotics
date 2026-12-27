@@ -1130,6 +1130,7 @@ it("reviews machine roles, warns about combined access and confirms disconnect",
   const user = userEvent.setup();
   expect(await screen.findByText("ABCD-1234")).toBeInTheDocument();
   expect(screen.getByRole("checkbox", { name: "Member" })).toBeChecked();
+  expect(screen.getByText(/only to machines that you alone use/)).toBeInTheDocument();
   await user.click(screen.getByRole("checkbox", { name: "Owner" }));
   expect(screen.getByText("Agents on this machine can act as the owner.")).toBeInTheDocument();
   await user.click(await screen.findByRole("button", { name: "Edit Laptop" }));

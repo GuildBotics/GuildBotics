@@ -2755,9 +2755,13 @@ function MembersSection({
   const [scheduledCommands, setScheduledCommands] = useState<ScheduledCommandDraft[]>([]);
   const [isActive, setIsActive] = useState(true);
   const [savingMember, setSavingMember] = useState(false);
-  // Which deletion the confirmation is for: taking the member out of this
-  // workspace, or deleting the member everywhere.
-  const [deleteConfirm, setDeleteConfirm] = useState<"remove" | "identity" | null>(null);
+  // Whom the confirmation is for: taking the member out of this workspace, or
+  // deleting the member everywhere.
+  const [deleteConfirm, setDeleteConfirm] = useState<{
+    id: string;
+    name: string;
+    everywhere: boolean;
+  } | null>(null);
   // An existing member being added to this workspace: its identity is read,
   // so the save is compared against it rather than creating a new one.
   const [joiningPersonId, setJoiningPersonId] = useState<string | null>(null);
@@ -3078,6 +3082,7 @@ function MembersSection({
       );
       queryClient.invalidateQueries({ queryKey: hostKeys.members(), exact: true });
       queryClient.invalidateQueries({ queryKey: ["team"] });
+      queryClient.invalidateQueries({ queryKey: ["identities"] });
       queryClient.invalidateQueries({ queryKey: ["command-options"] });
       queryClient.invalidateQueries({ queryKey: ["scheduler"] });
       setEditingPersonId(personId.trim());
@@ -3089,6 +3094,13 @@ function MembersSection({
     enabled: hasPersistedProject,
   });
   const joinableIdentities = (identities.data ?? []).filter((identity) => !identity.participating);
+  // A Hub has one person. The one it has, when that is not member id.
+  const humans = (identities.data ?? []).filter((identity) => identity.person_type === "human");
+  const otherHuman = (id: string | null) => humans.find((human) => human.person_id !== id);
+  const humanTaken =
+    editedMember?.person_type === "human"
+      ? undefined
+      : otherHuman(editingPersonId ?? joiningPersonId);
   const joinMemberMutation = useMutation({
     mutationFn: readMember,
     onSuccess: (snapshot) => {
@@ -3515,9 +3527,9 @@ function MembersSection({
   };
 
   const handleDeleteMember = () => {
-    if (!editingPersonId || !deleteConfirm) return;
+    if (!deleteConfirm) return;
     deleteMemberMutation.mutate(
-      { targetPersonId: editingPersonId, everywhere: deleteConfirm === "identity" },
+      { targetPersonId: deleteConfirm.id, everywhere: deleteConfirm.everywhere },
       { onSuccess: () => setDeleteConfirm(null) },
     );
   };
@@ -3848,9 +3860,16 @@ function MembersSection({
                       label={<RequiredLabel text={t("setup.members.type")} />}
                       aria-label={t("setup.members.type")}
                       aria-required
-                      description={t("setup.members.memberTypeHint")}
+                      description={
+                        humanTaken
+                          ? t("setup.members.memberTypeTaken", {
+                              name: humanTaken.name || humanTaken.person_id,
+                            })
+                          : t("setup.members.memberTypeHint")
+                      }
                       data={MEMBER_TYPE_OPTIONS.map((option) => ({
                         value: option,
+                        disabled: option === "human" && humanTaken !== undefined,
                         label: t(`setup.members.memberTypeOptions.${option}`),
                       }))}
                       value={personType}
@@ -4012,13 +4031,15 @@ function MembersSection({
                 ) : null}
               </Tabs>
             </fieldset>
-            {formMode === "edit" && (
+            {formMode === "edit" && editingPersonId && (
               <Group gap="xs">
                 <Button
                   variant="default"
                   color="danger"
                   disabled={memberFormBusy}
-                  onClick={() => setDeleteConfirm("remove")}
+                  onClick={() =>
+                    setDeleteConfirm({ id: editingPersonId, name: personName, everywhere: false })
+                  }
                 >
                   {t("setup.members.removeButton")}
                 </Button>
@@ -4026,7 +4047,9 @@ function MembersSection({
                   variant="default"
                   color="danger"
                   disabled={memberFormBusy}
-                  onClick={() => setDeleteConfirm("identity")}
+                  onClick={() =>
+                    setDeleteConfirm({ id: editingPersonId, name: personName, everywhere: true })
+                  }
                 >
                   {t("setup.members.deleteButton")}
                 </Button>
@@ -4044,6 +4067,25 @@ function MembersSection({
     setJoiningPersonId(null);
     clearForm();
     setMode("idle");
+  };
+  // Another person cannot join, only be deleted.
+  const identityAction = (id: string) => {
+    const human = humans.find((identity) => identity.person_id === id);
+    return human && otherHuman(id) ? (
+      <Button
+        size="xs"
+        variant="default"
+        color="danger"
+        disabled={memberFormBusy}
+        onClick={() =>
+          memberGuard.guard(() => setDeleteConfirm({ id, name: human.name, everywhere: true }))
+        }
+      >
+        {t("setup.members.deleteButton")}
+      </Button>
+    ) : (
+      joinAction(id)
+    );
   };
   const joinAction = (id: string) => (
     <Stack gap="xxs" align="end">
@@ -4065,6 +4107,8 @@ function MembersSection({
   );
   const joinByHost = new Map<(typeof otherHostMembers)[number], string>();
   const unmatched = joinableIdentities.filter((identity) => {
+    // Of several people, which is the owner is not known: each is named.
+    if (identity.person_type === "human" && otherHuman(identity.person_id)) return true;
     const host = hostMemberOf(identity);
     if (!host || teamHostMembers.has(host) || joinByHost.has(host)) return true;
     joinByHost.set(host, identity.person_id);
@@ -4081,7 +4125,7 @@ function MembersSection({
           }
         }}
         title={
-          deleteConfirm === "identity"
+          deleteConfirm?.everywhere
             ? t("setup.members.deleteConfirmTitle")
             : t("setup.members.removeConfirmTitle")
         }
@@ -4090,10 +4134,10 @@ function MembersSection({
         <Stack>
           <Text size="sm">
             {t(
-              deleteConfirm === "identity"
+              deleteConfirm?.everywhere
                 ? "setup.members.deleteConfirmBody"
                 : "setup.members.removeConfirmBody",
-              { name: personName || t("setup.members.unnamed") },
+              { name: deleteConfirm?.name || t("setup.members.unnamed") },
             )}
           </Text>
           <Group justify="flex-end">
@@ -4112,7 +4156,7 @@ function MembersSection({
               loading={deleteMemberMutation.isPending}
               onClick={handleDeleteMember}
             >
-              {deleteConfirm === "identity"
+              {deleteConfirm?.everywhere
                 ? t("setup.members.deleteButton")
                 : t("setup.members.removeButton")}
             </Button>
@@ -4291,7 +4335,7 @@ function MembersSection({
               members={otherHostMembers}
               action={(host) => {
                 const id = joinByHost.get(host);
-                return id && joinAction(id);
+                return id && identityAction(id);
               }}
             >
               {unmatched.map((identity) => (
@@ -4308,7 +4352,7 @@ function MembersSection({
                     size={26}
                     className="setting-row-name"
                   />
-                  {joinAction(identity.person_id)}
+                  {identityAction(identity.person_id)}
                 </div>
               ))}
             </OtherAccounts>

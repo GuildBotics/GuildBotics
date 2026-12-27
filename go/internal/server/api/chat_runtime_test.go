@@ -604,6 +604,45 @@ func TestASlackMentionOverSocketModeIsAckedAndGetsTheMembersReply(t *testing.T) 
 	}
 }
 
+// A person who was made an AI member keeps the account in the file until it is
+// saved again: their posts are no instructions of that member.
+func TestASlackAccountLeftInAnAIMembersFileStartsNoRun(t *testing.T) {
+	t.Parallel()
+	slack := slacktest.New(t)
+	now := time.Now().Unix()
+	frames := []string{`{"type":"hello"}`}
+	for i, author := range []string{"U0FORMER", "U0OWNER"} {
+		asked := map[string]any{"type": "message", "channel": "C0GENERAL", "user": author, "text": "<@U01234567> please do", "ts": fmt.Sprintf("%d.00010%d", now, i)}
+		if i == 0 {
+			slack.SetMessages(asked)
+		}
+		frames = append(frames, string(must(json.Marshal(map[string]any{"type": "events_api", "envelope_id": author, "payload": map[string]any{"event": asked}}))))
+	}
+	slack.Queue(slacktest.Socket{Frames: frames})
+	asked := &answering{text: "On it."}
+	pkg := must(filepath.Abs("../../../../guildbotics"))
+	f, _ := runFixtureIn(t, servertest.New(t, servertest.Options{Guest: envtest.Guest(asked.guest), Package: pkg, ChatTransport: slack.Transport}), pkg)
+	configureSlack(t, f, slacktest.Base)
+	addAgent(t, f, "former", "Former", true)
+	replaceFixtureFile(t, filepath.Join(f.Root, "identity/.guildbotics/config/team/members/former/identity.yml"),
+		"person_id: former\nname: Former\nperson_type: agent\naccount_info: {slack_user_id: U0FORMER}\n")
+	f.RunService(t)
+	posted := func() []string {
+		var threads []string
+		for _, call := range slack.Calls() {
+			if call.Method == "chat.postMessage" {
+				threads = append(threads, call.Form.Get("thread_ts"))
+			}
+		}
+		return threads
+	}
+	eventually(t, "the member did not reply", func() bool { return len(posted()) > 0 })
+	stopScheduler(t, f, false)
+	if threads := posted(); !slices.Equal(threads, []string{fmt.Sprintf("%d.000101", now)}) {
+		t.Fatalf("replied in %v", threads)
+	}
+}
+
 // An app token Slack refuses shows the member as failed authentication in
 // the reception's status while the service runs.
 func TestASlackAppTokenTheAPIRejectsShowsAsFailedAuthentication(t *testing.T) {

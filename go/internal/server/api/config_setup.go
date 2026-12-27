@@ -238,11 +238,13 @@ func (a *API) writeMember(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	revisions, err := service.SaveMember(id, req.MemberForm, req.Expected, create)
-	if err == nil {
-		a.ensureCodeHostAgents(root)
-		a.showCodeHostMember(root, id)
+	if err != nil {
+		a.slackSetupError(w, r, err)
+		return
 	}
-	a.revisionsReply(w, r, revisions, err)
+	a.ensureCodeHostAgents(root)
+	a.showCodeHostMember(root, id)
+	a.revisionsReply(w, r, revisions, nil)
 }
 
 func (a *API) readMember(w http.ResponseWriter, r *http.Request) {

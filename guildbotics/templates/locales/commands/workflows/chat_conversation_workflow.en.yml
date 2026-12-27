@@ -1,3 +1,4 @@
 en:
   incomplete_escalation: "Sorry, I tried a few times but couldn't complete this request automatically. Please review it and re-send the request if needed."
   tool_not_allowed: "%{reason} After that, send this request again."
+  several_people: "I can't start this. Several people are registered on this Hub, so it is not clear whose contract the work would use. In Settings → Members, keep only the person who holds the contract and delete the other people, then send this request again."

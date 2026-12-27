@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"guildbotics/go/internal/base"
+	"guildbotics/go/internal/config"
 	"guildbotics/go/internal/environment"
 	"guildbotics/go/internal/integrations"
 	capability "guildbotics/go/internal/member"
@@ -47,6 +48,12 @@ func (s *session) forward(owner, kind, url string, refusal error) error {
 	if s.command.Name == "task pause" || s.command.Name == "task resume" {
 		action = strings.TrimPrefix(s.command.Name, "task ")
 	}
+	// Only the team instructs a run, and only its person stops or resumes
+	// one: a post by anyone else stays something to read.
+	accounts, err := s.accounts(subject.Service, action != "")
+	if err != nil {
+		return err
+	}
 	var batch []execution.Instruction
 	rows, _ := queue["events"].([]any)
 	for _, v := range rows {
@@ -55,10 +62,7 @@ func (s *session) forward(owner, kind, url string, refusal error) error {
 		if !ids[id] || textAt(row, "thread_id") != subject.ThreadID || row["is_bot_message"] == true || textAt(row, "author_id") == subject.SelfUserID || row["status"] != nil {
 			continue
 		}
-		// Only the team instructs a run: a post by anyone else stays something
-		// to read.
-		if !s.teammate(subject.Service, textAt(row, "author_id")) ||
-			action != "" && (id != s.command.Text("event-id") || !s.ownerEvent(subject.Service, textAt(row, "author_id"))) {
+		if !slices.Contains(accounts, textAt(row, "author_id")) || action != "" && id != s.command.Text("event-id") {
 			continue
 		}
 		at, err := time.Parse(time.RFC3339Nano, textAt(row, "occurred_at"))
@@ -108,15 +112,24 @@ func (s *session) forward(owner, kind, url string, refusal error) error {
 	return capability.Refusal("cli.member.instruction_sent", "person", owner, "url", url)
 }
 
-func (s *session) ownerEvent(service, author string) bool {
-	return (service == "slack" || service == "local") && author != "" && slices.ContainsFunc(s.people, func(p map[string]any) bool {
-		return textAt(p, "person_type") == "human" && s.serviceAccount(p, service) == author
-	})
-}
-
-// teammate is whether author is an account of the team's people or members.
-func (s *session) teammate(service, author string) bool {
-	return author != "" && slices.ContainsFunc(s.people, func(p map[string]any) bool { return s.serviceAccount(p, service) == author })
+// accounts are the chat accounts whose posts instruct the team, or, for
+// person, only that of the person it works for.
+func (s *session) accounts(service string, person bool) ([]string, error) {
+	humans, err := config.Humans(s.service.IdentityRoot, "")
+	if err != nil {
+		return nil, err
+	}
+	var accounts []string
+	for _, p := range s.people {
+		kind := textAt(p, "person_type")
+		if person && kind != "human" || !config.Instructs(kind, humans) {
+			continue
+		}
+		if account := s.serviceAccount(p, service); account != "" {
+			accounts = append(accounts, account)
+		}
+	}
+	return accounts, nil
 }
 
 // readable is why the run may not read what authors wrote: one is not of the
@@ -129,9 +142,13 @@ func (s *session) readable(service string, authors []string) error {
 	if refused == nil {
 		return nil
 	}
+	accounts, err := s.accounts(service, false)
+	if err != nil {
+		return err
+	}
 	subject := s.invocation.ChatSubject
 	if slices.ContainsFunc(authors, func(author string) bool {
-		return (subject == nil || author != subject.SelfUserID) && !s.teammate(service, author)
+		return (subject == nil || author != subject.SelfUserID) && !slices.Contains(accounts, author)
 	}) {
 		return capability.Refusal("cli.member.chat_others", "reason", environment.Spoken(refused, s.language))
 	}

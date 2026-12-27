@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"guildbotics/go/internal/base"
+	"guildbotics/go/internal/config"
 	"guildbotics/go/internal/observability"
 	env "guildbotics/go/internal/server/ops/environment"
 	"guildbotics/go/internal/server/ops/execution"
@@ -44,12 +45,52 @@ func (a *API) systemAlerts(w http.ResponseWriter, r *http.Request) {
 		reply(w, 200, map[string]any{"alerts": []any{}})
 		return
 	}
-	conditions := a.environmentProblems(r, root)
+	conditions := append(a.environmentProblems(r, root), a.requesterProblems(root)...)
 	a.healthMu.Lock()
 	runtime, _ := base.ParseJSON([]byte(diagnosticJSON(a.scheduler.View())))
 	alerts := observability.ListSystemAlerts(a.recorder.Diagnostics(root), runtime, conditions, dismiss.ID)
 	a.healthMu.Unlock()
 	reply(w, 200, alerts)
+}
+
+// requesterProblems is why nobody can ask the team for work in the chat: the
+// Hub has several people registered, or the workspace, whose members listen to
+// a chat, has none with an account there.
+func (a *API) requesterProblems(root string) []map[string]any {
+	problem := func(code, severity string) []map[string]any {
+		return []map[string]any{{"id": "requester", "code": code, "severity": severity, "opened_at": "", "updated_at": "", "occurrence_count": 1,
+			"person_id": "", "command": "", "provider": "", "trace_id": "", "reason": "", "actions": []any{"setup"}}}
+	}
+	humans, err := config.Humans(a.identityRoot, "")
+	if err != nil {
+		return nil
+	}
+	if len(humans) > 1 {
+		return problem("requester_several", "critical")
+	}
+	provider, listeners, err := chatSubscribers(root, a.identityRoot)
+	if err != nil || len(listeners) == 0 {
+		return nil
+	}
+	settings := configDir(root)
+	team, err := config.LoadTeam(settings, a.identityRoot)
+	if err != nil {
+		return nil
+	}
+	for _, member := range team.Members {
+		if member.PersonType != "human" {
+			continue
+		}
+		person, err := team.MemberSettings(settings, a.identityRoot, member.PersonID)
+		if err != nil {
+			return nil
+		}
+		account, _ := person["account_info"].(map[string]any)
+		if user, _ := account["slack_user_id"].(string); provider != "slack" || user != "" {
+			return nil
+		}
+	}
+	return problem("requester_missing", "warning")
 }
 
 func (a *API) environmentProblems(r *http.Request, root string) []map[string]any {

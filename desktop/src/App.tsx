@@ -664,6 +664,8 @@ const SYSTEM_ALERT_DETAILS: Partial<Record<SystemAlert["code"], string>> = {
   credential_missing: "systemAlerts.details.credential_missing",
   agent_environment_tool_unavailable: "systemAlerts.details.agent_environment_tool_unavailable",
   agent_environment_slot_blocked: "systemAlerts.details.agent_environment_slot_blocked",
+  requester_several: "systemAlerts.details.requester_several",
+  requester_missing: "systemAlerts.details.requester_missing",
 };
 // A workspace key the provider refused says why, which decides what to do.
 const KEY_ALERTS = new Set<SystemAlert["code"]>(["credential_llm", "credential_jev"]);
@@ -734,6 +736,9 @@ export function systemAlertSetupTarget(alert: SystemAlert): string {
   }
   if (KEY_ALERTS.has(alert.code)) {
     return `/setup?${new URLSearchParams({ section: "intelligence" }).toString()}`;
+  }
+  if (alert.code === "requester_several" || alert.code === "requester_missing") {
+    return `/setup?${new URLSearchParams({ section: "members" }).toString()}`;
   }
   if (!["credential", "credential_missing"].includes(alert.code) || !alert.person_id) {
     return "/setup";

@@ -69,8 +69,8 @@
     "own": {
       "name": { "en": "Your own requests", "ja": "自分でその場で頼む" },
       "about": {
-        "en": "You start a run yourself: a command, a ticket you start by hand, or your own chat message.",
-        "ja": "コマンドやチケットをその場で実行したり、自分のチャットで頼んだりします。"
+        "en": "You start a run yourself: a command, a ticket you start by hand, or your own chat message. Use only your own contract, and do not let others use the account or its allowance. To ask in the chat, register yourself as the human member in Settings → Members, with your own chat account.",
+        "ja": "コマンドやチケットをその場で実行したり、自分のチャットで頼んだりします。使うのは自分の契約だけにし、アカウントや利用枠をほかの人に使わせないでください。チャットで頼むには、「設定」の「メンバー」で、自分を人間のメンバーとして、自分のチャットのアカウントで登録します。"
       }
     },
     "scheduled": {
@@ -83,8 +83,8 @@
     "read": {
       "name": { "en": "Reading what others wrote, on your instruction", "ja": "他人の投稿を自分の指示で読む" },
       "about": {
-        "en": "Example: you schedule a summary every morning of a Slack channel where people outside your team also write. You decide what is done, and the posts are only material.",
-        "ja": "例：チーム外の人も書き込む Slack チャンネルを毎朝まとめる予約。何をするかは自分が決め、投稿は読む材料にとどまります。"
+        "en": "Example: you schedule a summary every morning of a Slack channel where other people also write. You decide what is done, and the posts are only material.",
+        "ja": "例：ほかの人も書き込む Slack チャンネルを毎朝まとめる予約。何をするかは自分が決め、投稿は読む材料にとどまります。"
       },
       "user": {
         "en": "A post can contain text that tries to instruct the agent. Limit what the member may change and where it may connect.",
@@ -98,12 +98,12 @@
         "ja": "例：だれでも書ける Slack のチャンネルやチケットで、書かれた依頼がそのまま自分の契約枠で実行されます。"
       },
       "guildbotics": {
-        "en": "A post by someone who is not in your team neither starts a run nor instructs one that is under way. You cannot turn this off.",
-        "ja": "チームに登録されていない人の投稿では、実行を始めず、実行中の作業への指示にもしません。この動作は変更できません。"
+        "en": "In the chat, only you, as the one human member of the Hub, and your AI members start a run or instruct one that is under way. If you are not registered, or several people are, no person's post does. You cannot turn this off.",
+        "ja": "チャットで実行を始めたり、実行中の作業に指示したりできるのは、Hub に 1 人だけ登録する人間のメンバー（ご自身）と、AI メンバーの投稿だけです。ご自身が未登録のときや、複数の人が登録されているときは、人の投稿では始まりません。この動作は変更できません。"
       },
       "user": {
-        "en": "Do not let members take requests in channels or repositories where other people can write. Your agreement does not lift this prohibition.",
-        "ja": "他人が書き込めるチャンネルやリポジトリで、メンバーに依頼を受けさせないでください。この禁止は、ご自身が了承しても解除できません。"
+        "en": "Do not register someone else as the human member, and do not let anyone else use your chat account, your login, or a machine you gave the Owner or Member role. Your agreement does not lift this prohibition.",
+        "ja": "ほかの人を人間のメンバーに登録したり、自分のチャットのアカウント、ログイン、オーナーやメンバーの役割を付けたマシンを、ほかの人に使わせたりしないでください。この禁止は、ご自身が了承しても解除できません。"
       }
     }
   },

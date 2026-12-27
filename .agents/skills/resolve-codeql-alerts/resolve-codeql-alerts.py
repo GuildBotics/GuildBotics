@@ -53,6 +53,7 @@ OVERDUE = timedelta(hours=25)
 REQUESTED = timedelta(minutes=10)  # until GitHub shows a run it was asked for
 WAIT = timedelta(hours=2)  # how long evidence may take to appear
 DAY = timedelta(hours=24)
+RUN = timedelta(hours=3)  # the longest a member works in one run
 STALE = timedelta(days=14)
 BLOCK = re.compile(r"```codeql-judgement[ \t]*\r?\n(.*?)\r?\n```", re.DOTALL)
 GO_TOKENS = re.compile(
@@ -704,6 +705,7 @@ def misshapen(opinion: Json) -> list[str]:
     return wrong
 
 
+UNREAD = "状態を確認できません（作業中または一時停止中の可能性があります）"
 ROLES = {
     "blind": "独立した判断",
     "author": "根拠の提出",
@@ -737,6 +739,7 @@ class Upkeep:
         self.daily: bool = settings.get("daily", False)
         self.watches_pulls: bool = settings.get("pull_requests", False)
         self.notes: list[str] = []
+        self.progress: dict[str, str] = {}
         saved = self.op("state")
         self.revision, self.state = saved["revision"], saved["value"]
         self.saved = json.dumps(self.state)
@@ -880,20 +883,27 @@ class Upkeep:
 
         return self.once(key, self.marked, act)
 
-    def comment(self, key: str, group: str, url: str, body: str) -> None:
+    def comment(
+        self, key: str, group: str, url: str, body: str, revision: int = 0
+    ) -> None:
+        """Comment once. With the revision a ticket was judged by, a change since
+        then refuses the comment."""
         resource = {"pr": "pull_request_comments", "ticket": "ticket_comments"}[group]
 
         def find(marker: str) -> Json | None:
             comments = self.host.pages(group, resource, url)
             return next((c for c in comments if marker in c["body"]), None)
 
-        self.once(
-            key,
-            find,
-            lambda marker: self.host.member(
-                group, "comment", "--url", url, content=f"{body}\n\n<!-- {marker} -->"
-            ),
-        )
+        def act(marker: str) -> Json:
+            command = [group, "comment", "--url", url]
+            if group == "ticket":
+                # Only a delivery reaches an assignee who waits for an answer
+                # and is the member that runs this.
+                judged = revision or self.ticket(url)["revision"]
+                command += ["--delivery-revision", str(judged)]
+            return self.host.member(*command, content=f"{body}\n\n<!-- {marker} -->")
+
+        self.once(key, find, act)
 
     def post(self, report: Json) -> None:
         """Post the report of a run, which its address and attempt identify. A
@@ -986,10 +996,6 @@ class Upkeep:
             if rec["pull"]:
                 self.comment(key, "pr", self.pull(rec["pull"])["url"], body)
             elif url and self.ticket(url)["state"] == "open":
-                self.host.member(
-                    *("ticket", "update", "--url", url),
-                    *("--lane", "ready", "--human-approved"),
-                )
                 self.comment(key, "ticket", url, body)
             else:
                 # The pass over the findings opens a new ticket with this.
@@ -1313,7 +1319,7 @@ class Upkeep:
                     elif len(result.get("codeFlows") or []) >= limit:
                         why = f"経路が上限の {limit} 件に達しました。上限を増やして再解析してください。"
                     if why:
-                        message = f"{name} の解析 {analysis['id']}: {why}"
+                        message = f"{name}: {why}"
                         if investigation is None:
                             raise Problem(message)
                         incomplete(evidence, f"limit:{name}", message)
@@ -1808,19 +1814,22 @@ class Upkeep:
             else:
                 self.drop(rec)
             return
-        if rec["problem"]:
+        if rec["claimed"] and rec["problem"]:
             self.stuck(rec, f"自動では判定できません: {rec['problem']}")
-            return
-        if rec["claimed"]:
+        elif rec["claimed"]:
             self.settle(rec)
-        else:
+        elif not rec["problem"]:
             self.restore(rec)
 
     def stuck(self, rec: Json, why: str) -> None:
         """Tell once what only a person can resolve."""
         if rec["stuck"] != why:
             rec["stuck"] = why
-            self.tell(rec, f"{why}\n\n人の対応が必要です。")
+            self.tell(
+                rec,
+                f"{why}\n\n調査と修正は続けてください。調べ尽くしても判断できないときは、確認した内容、"
+                "不足しているもの、誰の判断や操作が必要かを `reason` に書き、`owner_decision` で申し出てください。",
+            )
 
     def restore(self, rec: Json) -> None:
         """Dismiss a reopened alert again when its grounds hold after all: the
@@ -2046,8 +2055,10 @@ class Upkeep:
                 self.notes.append(f"{url}: {delay}")
 
     def claim(self, opinion: Json, account: str, pull: int) -> None:
-        number = opinion.get("alert")
-        if not isinstance(number, int):
+        number, undecided = opinion.get("alert"), opinion.get("owner_decision")
+        if not isinstance(number, int) or not (
+            undecided or opinion.get("verdict") == "false_positive"
+        ):
             return
         rec = self.state["alerts"].get(str(number))
         if rec is None:
@@ -2061,14 +2072,16 @@ class Upkeep:
                 "人が GitHub で判断した指摘なので、自動では閉じません。オーナーに相談してください。",
             )
             return
-        if rec["state"] != "open" or rec["claimed"] or rec["request"] or rec["ask"]:
+        if rec["state"] != "open" or rec["request"] or rec["ask"]:
+            return
+        if rec["claimed"] and not (rec["stuck"] and undecided):
             return
         if rec["pull"] != pull:
             self.attach(rec, pull, "")
         rec["author"], rec["stuck"] = account, ""
-        if opinion.get("owner_decision"):
+        if undecided:
             self.ask_owner(rec, str(opinion.get("reason") or "")[:MAX_TEXT])
-        elif opinion.get("verdict") == "false_positive":
+        else:
             rec.update(claimed=True, since=stamp())
 
     # Changing alerts
@@ -2463,7 +2476,7 @@ class Upkeep:
         link = self.attach_file(f"codeql-update-{head[:12]}-{batch_id}", improved)
         return {
             "coverage": updates,
-            "body": f"`{head}` の調査資料を補いました。{link}\n\n`unready` がある場合は経路の完全性を確認できないため、自動判定できません。",
+            "body": f"`{head}` の調査資料を補いました。{link}\n\n`unready` がある場合は経路の完全性を確認できないため、自動判定できません。調査と修正は続けてください。",
         }
 
     def supplement(self, ticket: Json, alerts: list[Json], head: str) -> None:
@@ -2565,6 +2578,103 @@ class Upkeep:
                 f"配布保留 {url} 担当または対象が変わった資料は転送せず、次の解析で再取得します。"
             )
 
+    def landed(self, pull: Json, analyzed: str) -> bool:
+        """Whether the analyzed commit has the merged pull request."""
+        return bool(
+            pull["merged"]
+            and analyzed
+            and self.op("contains", base=pull["merged_sha"], commit=analyzed)
+        )
+
+    def waits(self, alert: Json, analyzed: str) -> str:
+        """What else than its assignee an open finding waits for."""
+        rec = self.state["alerts"].get(str(alert["number"])) or {}
+        claimed = rec.get("claimed") and not rec["stuck"]
+        if claimed or rec.get("request") or rec.get("ask") or rec.get("say"):
+            return "判定・判断待ち"
+        repairs = self.linking(alert)
+        if any(pull["state"] == "open" for pull in repairs):
+            return "PR で対応中"
+        if any(p["merged"] and not self.landed(p, analyzed) for p in repairs):
+            return "修正後の解析待ち"
+        return ""
+
+    def follow_up(self, ticket: Json, alerts: list[Json], analyzed: str) -> str:
+        """What became of the work on an open ticket, for the report. Work that
+        stopped while its material was incomplete goes on, once for each
+        assignment, since better material may never come. What the assignee
+        waits for is not read out of the text: an answer of someone else is
+        declared, and other waits show in the records."""
+        url, assignee = ticket["url"], ticket["assignee"]
+        if not assignee:
+            return "停止中（担当者なし）"
+        if any(other["state"] == "open" for other in ticket["blocked_by"]):
+            return "停止中（前提のチケット待ち）"
+        named = {pull["url"] for alert in alerts for pull in self.linking(alert)}
+        if any(
+            pull["state"] == "open" and pull["url"] not in named
+            for pull in self.host.pages("ticket", "ticket_pull_requests", url)
+        ):
+            return "PR で対応中"
+        waits = {alert["number"]: self.waits(alert, analyzed) for alert in alerts}
+        if all(waits.values()):
+            return "、".join(dict.fromkeys(waits.values()))
+        comments = self.host.pages("ticket", "ticket_comments", url)
+        since = assignee.get("assigned_at") or ticket["created_at"]
+        said: list[Json] = []  # the assignee's last words, unanswered, latest first
+        for comment in reversed(comments):
+            if _moment(comment["created_at"]) <= _moment(since):
+                break
+            if (comment["meta"] or {}).get("reason") == "notice":
+                continue
+            if not comment["meta"] and same(comment["author"], assignee["name"]):
+                said.append(comment)
+            elif not comment["mentions"] or any(
+                same(name, assignee["name"]) for name in comment["mentions"]
+            ):
+                break
+        for answer in opinions_in(said, assignee["name"], ""):
+            person = str(answer["opinion"].get("waiting_for") or "")
+            # The report is public to the channel: a name, and no more.
+            if re.fullmatch(r"[A-Za-z0-9_-]{1,64}", person):
+                return f"停止中（{person} の対応待ち）"
+        resumed = self.state.setdefault("resumed", {})
+        lacking = [
+            row(alert)
+            for alert in alerts
+            if not waits[alert["number"]]
+            and not self.state["materials"]
+            .get(str(alert["number"]), {})
+            .get("complete")
+        ]
+        # The host keeps this from a run only when the assignee is the member of
+        # the command. Words older than a run can take are the last of theirs.
+        if (
+            said
+            and elapsed(said[0]["created_at"], RUN)
+            and lacking
+            and analyzed
+            and resumed.get(url) != assignee
+            and not (ticket["interactive"] or ticket["interactive_ancestor"])
+        ):
+            self.comment(
+                f"resume:{since}:{url}",
+                "ticket",
+                url,
+                f"`{analyzed[:12]}` の解析でも、次の指摘は未解消です。\n\n{bullets(lacking)}\n\n"
+                "資料が不完全でも、これまでの調査、PR、未確認の項目を引き継ぎ、入手済みの資料、対象のコード、"
+                "テストから調査と修正を続けてください。手順は resolve-codeql-alerts スキルの"
+                "「When the paths are incomplete」にあります。\n\n"
+                "ほかの人の回答を待っている場合は、質問を繰り返さず、同じスキルの形式で待ち先を記録してください。",
+                ticket["revision"],
+            )
+            resumed[url] = assignee
+            self.save()
+            return "調査中（再開を依頼しました）"
+        if elapsed(comments[-1]["created_at"] if comments else since, DAY):
+            return "停止中（1 日以上記録がありません）"
+        return "調査中"
+
     def findings(self) -> list[Json]:
         """Give every open finding of the default branch to a member, one ticket
         for the new findings of a rule. What was merged and did not help comes
@@ -2602,7 +2712,8 @@ class Upkeep:
                     self.state["closing"].append(ticket["url"])
             del self.state["pending"][key]
         tickets: dict[str, Json] = {}
-        updates: dict[str, list[Json]] = {}
+        working: dict[str, list[Json]] = {}
+        closed: dict[str, dict[str, None]] = {}
         groups: dict[tuple[str, str], list[Json]] = {}
         for alert in alerts:
             number = str(alert["number"])
@@ -2621,40 +2732,55 @@ class Upkeep:
                         )
                         tickets[url] = {}
                 if not tickets[url]:
+                    self.progress[url] = UNREAD
                     continue
                 if tickets[url]["state"] == "open":
-                    if not sent.get(number, {}).get("complete"):
-                        updates.setdefault(known[number], []).append(alert)
+                    working.setdefault(url, []).append(alert)
                     continue
-                merged = [
-                    pull
-                    for pull in self.linking(alert)
-                    if pull["merged"]
-                    and analyzed
-                    and self.op("contains", base=pull["merged_sha"], commit=analyzed)
-                ]
+                merged = [p for p in self.linking(alert) if self.landed(p, analyzed)]
                 if len(merged) <= self.state["tried"].get(number, 0):
                     # Closed without a repair, or not analyzed since.
+                    label = (
+                        self.waits(alert, analyzed)
+                        or "停止中（チケットが閉じています）"
+                    )
+                    closed.setdefault(url, {})[label] = None
                     continue
                 alert["tried"] = len(merged)
                 links = " ".join(pull["url"] for pull in merged)
-                why = f"マージ済みの修正では解消していません: {links}"
+                why = f"マージ済みの修正では解消していません: {links}\n  以前の対応: {url}"
                 if len(merged) > 1:
                     person = self.owner
                     why += "\n\n修正を 2 回試しても残っているため、進め方を決めてください。"
             alert["why"] = why
             groups.setdefault((alert["rule_id"], person), []).append(alert)
-        for url in list(self.state.get("supplements", {})):
-            if url not in known.values():
-                del self.state["supplements"][url]
-                self.state["pending"].pop(f"materials:{url}", None)
-        for url, batch in updates.items():
+        self.progress |= {url: "、".join(labels) for url, labels in closed.items()}
+        for kept in ("supplements", "resumed"):
+            for url in list(self.state.get(kept, {})):
+                if url not in known.values():
+                    del self.state[kept][url]
+        for key in list(self.state["pending"]):
+            if key.startswith(("materials:", "resume:")) and not key.endswith(
+                tuple(f":{url}" for url in known.values())
+            ):
+                del self.state["pending"][key]
+        for url, batch in working.items():
+            lacking = [
+                alert
+                for alert in batch
+                if not sent.get(str(alert["number"]), {}).get("complete")
+            ]
             try:
-                self.supplement(tickets[url], batch, analyzed)
+                if lacking:
+                    self.supplement(tickets[url], lacking, analyzed)
             except Delay, Problem:
                 self.notes.append(
                     f"配布保留 {url} 担当者・対象の指摘・作業の停止状態と添付コメントを確認し、再実行してください。"
                 )
+            try:
+                self.progress[url] = self.follow_up(tickets[url], batch, analyzed)
+            except Delay, Problem:
+                self.progress[url] = UNREAD
         for (rule, person), found in groups.items():
             rows = [
                 row(alert) + (f"\n  {alert['why']}" if alert["why"] else "")
@@ -2690,6 +2816,7 @@ class Upkeep:
             self.notes.append(f"新しく割り当てました（{person}）: {ticket['url']}")
             for number, n in tried.items():
                 known[number], self.state["tried"][number] = ticket["url"], n
+                self.progress[ticket["url"]] = "調査中"
                 if rec := self.state["alerts"].get(number):
                     rec["again"] = ""
             self.save()
@@ -2778,7 +2905,10 @@ class Upkeep:
         by_ticket: dict[str, list[str]] = {}
         for number, url in self.state["findings"].items():
             by_ticket.setdefault(url, []).append(f"#{number}")
-        lines += [f"対応中: {' '.join(n)} {url}" for url, n in by_ticket.items()]
+        lines += [
+            f"{self.progress.get(url, '判定・判断待ち')}: {' '.join(n)} {url}"
+            for url, n in by_ticket.items()
+        ]
         for rec in self.state["alerts"].values():
             if rec["request"]:
                 asked = rec["request"]

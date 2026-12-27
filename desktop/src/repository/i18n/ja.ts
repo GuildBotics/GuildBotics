@@ -24,6 +24,8 @@ export const ja: Record<MessageKey, string> = {
   "machines.memberHelp": "対話モードでエージェントを呼び出せる",
   "machines.runnerHelp": "隔離環境（エージェントと CI）を動かせる",
   "machines.warning": "このマシンのエージェントはオーナーとして動けます。",
+  "machines.ownOnly":
+    "オーナーとメンバーの役割は、自分だけが使うマシンに付けてください。ほかの人が使うと、その人の依頼があなたの契約の AI CLI ツールで動きます。",
   "machines.approve": "承認",
   "machines.reject": "拒否",
   "machines.disconnect": "切り離す",

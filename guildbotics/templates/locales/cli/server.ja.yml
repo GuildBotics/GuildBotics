@@ -85,6 +85,7 @@ ja:
   backup_kept: "退避を残した場所 %{path}"
   machine_help: "guildbotics machine list\nguildbotics machine approve <CODE> [--owner] [--member] [--runner] [--backup]\nguildbotics machine reject <CODE>\nguildbotics machine resume <ID>\nguildbotics machine disconnect <ID>\n--owner  GuildBotics の画面を操作できる\n--member  対話モードでエージェントを呼び出せる\n--backup  Hub のデータの退避を受け取って写せる\n--runner  隔離環境（エージェントと CI）を動かせる\n"
   machine_warning: "このマシンのエージェントはオーナーとして動けます。"
+  machine_own_only: "オーナーとメンバーの役割は、自分だけが使うマシンに付けてください。ほかの人が使うと、その人の依頼があなたの契約の AI CLI ツールで動きます。"
   machine_paused: "退避時刻 %{time}。その後に切り離したマシンは再開せず、disconnect で切り離してください。"
   machine_revoked: "切り離されたか役割が外されました。leave で片付け、join で参加し直してください。"
   machine_role: "このマシンには必要な役割がありません。join で役割の変更を申請してください。"

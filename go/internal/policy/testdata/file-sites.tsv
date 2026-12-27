@@ -195,6 +195,7 @@ managed	go/internal/config/resolvedguest.go ResolveGuest path x1
 managed	go/internal/config/resolvedguest.go Team.MemberSettings path x1
 device	go/internal/config/secrets.go DeviceKey.key base.HoldLock x1
 managed	go/internal/config/secrets.go NewSecretStore path x1
+managed	go/internal/config/team.go Humans path x1
 managed	go/internal/config/team.go LoadTeam path x1
 managed	go/internal/config/team.go PersonSecretPrefix path x1
 device	go/internal/environment/choices.go changeChoices base.AtomicWrite x1

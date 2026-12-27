@@ -110,7 +110,7 @@ func TestMemberChatImagesSlack(t *testing.T) {
 	var requests, posts, uploads atomic.Int32
 	queue := filepath.Join(s.Workspace, ".guildbotics/state/chat_state/slack/alex/pending_events/C1.json")
 	memberFile(t, queue, `{"events":[]}`)
-	web := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	configureImageSlack(t, &s, func(w http.ResponseWriter, r *http.Request) {
 		requests.Add(1)
 		switch r.URL.Path {
 		case "/files.getUploadURLExternal":
@@ -154,9 +154,7 @@ func TestMemberChatImagesSlack(t *testing.T) {
 		default:
 			t.Error(r.URL.Path)
 		}
-	}))
-	defer web.Close()
-	configureImageSlack(t, &s, web.URL)
+	})
 	inv := host.Invocation{PersonID: "alex", Cwd: "/workspace", RunID: "slack-run", TraceID: "slack-trace", WorkKind: "chat", ChatSubject: &wire.ChatSubject{Service: "slack", ChannelID: "C1", ThreadID: "1.0", EventID: "original", SelfUserID: "U123"}}
 	startChatBatch(t, s, inv)
 	if err := NewReceiverHeartbeat(s.Workspace).Save("slack", "alex", "C1", "ready", s.Now(), s.Now()); err != nil {
@@ -195,8 +193,19 @@ func TestMemberChatImagesSlack(t *testing.T) {
 	}
 }
 
-func configureImageSlack(t *testing.T, s *Service, url string) {
-	memberFile(t, filepath.Join(s.Workspace, ".guildbotics/config/team/project.yml"), "language: en\nservices: {chat_service: {name: slack, base_url: "+url+"}}\n")
+// configureImageSlack has serve answer what alex asks of Slack, beside who
+// alex is there.
+func configureImageSlack(t *testing.T, s *Service, serve http.HandlerFunc) {
+	t.Helper()
+	web := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/auth.test" {
+			fmt.Fprint(w, `{"ok":true,"user_id":"U123"}`)
+			return
+		}
+		serve(w, r)
+	}))
+	t.Cleanup(web.Close)
+	memberFile(t, filepath.Join(s.Workspace, ".guildbotics/config/team/project.yml"), "language: en\nservices: {chat_service: {name: slack, base_url: "+web.URL+"}}\n")
 	s.Keychain = &memoryKey{}
 	store, err := config.NewSecretStore(base.NewSharedWrites(s.IdentityRoot, s.Workspace), config.IdentityScope, config.DeviceKey{MachineRoot: filepath.Dir(s.Data), Keychain: s.Keychain})
 	if err != nil {
@@ -228,7 +237,7 @@ func TestSlackImageFailureDiagnostics(t *testing.T) {
 			s.Recorder = observability.NewRecorder(slog.New(slog.DiscardHandler))
 			_, data := imageGuest(t)
 			var calls atomic.Int32
-			web := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			configureImageSlack(t, &s, func(w http.ResponseWriter, r *http.Request) {
 				i := int(calls.Add(1)) - 1
 				if i > tc.stage || r.URL.Path != "/"+paths[i] {
 					t.Error("unexpected request")
@@ -250,9 +259,7 @@ func TestSlackImageFailureDiagnostics(t *testing.T) {
 				case 2:
 					fmt.Fprint(w, `{"ok":true,"files":[{"id":"a"}]}`)
 				}
-			}))
-			defer web.Close()
-			configureImageSlack(t, &s, web.URL)
+			})
 			args := []string{"chat", tc.command, "--person", "alex", "--channel-id", "C1", "--content-stdin", "--file", "a.png"}
 			if tc.command == "reply" {
 				args = append(args, "--thread-id", "1.0")

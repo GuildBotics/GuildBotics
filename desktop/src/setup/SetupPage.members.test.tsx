@@ -1050,6 +1050,36 @@ describe("MembersSection", () => {
     expect(requests(paths.team)).toHaveLength(2);
   });
 
+  it("offers no second person, and deletes one of another workspace", async () => {
+    const user = userEvent.setup();
+    const human = { person_type: "human", participating: false };
+    routes[paths.identities] = json(200, [
+      { ...human, person_id: "carol", name: "Carol" },
+      { ...human, person_id: "dave", name: "Dave" },
+    ]);
+    renderSetupPage("/setup?section=members");
+    await openNewMember();
+    await user.click(screen.getByRole("combobox", { name: t("setup.members.type") }));
+    expect(await screen.findByRole("option", { name: "Human" })).toHaveAttribute(
+      "data-combobox-disabled",
+    );
+    expect(
+      screen.getByText(t("setup.members.memberTypeTaken", { name: "Carol" })),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: t("setup.members.cancelButton") }));
+
+    expect(screen.queryByRole("button", { name: t("setup.members.joinLabel") })).toBeNull();
+    const row = (await screen.findByText("Dave")).closest('[role="listitem"]') as HTMLElement;
+    await user.click(within(row).getByRole("button", { name: t("setup.members.deleteButton") }));
+    const modal = await screen.findByRole("dialog", {
+      name: t("setup.members.deleteConfirmTitle"),
+    });
+    expect(modal).toHaveTextContent("Dave");
+    await user.click(within(modal).getByRole("button", { name: t("setup.members.deleteButton") }));
+    await waitFor(() => expect(requests(paths.removeIdentity)).toHaveLength(1));
+    expect(requests(paths.removeIdentity)[0]?.path.split("/").at(-1)).toBe("dave");
+  });
+
   it("saves human members with agent execution settings cleared", async () => {
     const user = userEvent.setup();
     routes[paths.team] = json(200, {
