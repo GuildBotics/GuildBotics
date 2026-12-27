@@ -734,6 +734,7 @@ export const resources = {
           members: "Members",
           integrations: "Integrations",
           verification: "Verification",
+          licenses: "Third-party licenses",
         },
         storage: {
           advanced: "Advanced settings",
@@ -1955,6 +1956,7 @@ export const resources = {
           members: "メンバー",
           integrations: "連携",
           verification: "検証",
+          licenses: "ライセンス表示",
         },
         storage: {
           advanced: "詳細設定",

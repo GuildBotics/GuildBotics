@@ -420,7 +420,7 @@ def _converting(guest, step: str) -> None:
 @pytest.mark.parametrize(
     ("step", "expected"),
     [
-        ("to_html:", ["<h1>Heading</h1>", "--base-size-4"]),
+        ("to_html:", ["<h1>Heading</h1>", "--base-size-4", "(c) Sindre Sorhus"]),
         ("to_html: css=custom.css", ["<h1>Heading</h1>", "color: red"]),
         ("to_html: {input: input.md}", ["<h1>From file</h1>"]),
     ],

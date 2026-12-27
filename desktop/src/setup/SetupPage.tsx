@@ -88,6 +88,7 @@ import {
   Plug,
   Plus,
   Save,
+  Scale,
   Server,
   Trash2,
   TriangleAlert,
@@ -933,6 +934,7 @@ function useSetupSections({
 }
 
 function SetupSectionNav({ items }: { items: ReturnType<typeof useSetupSections> }) {
+  const { t } = useTranslation();
   const repoT = useT();
   return (
     <nav className="nav" aria-label={repoT("settings.sections")}>
@@ -953,6 +955,18 @@ function SetupSectionNav({ items }: { items: ReturnType<typeof useSetupSections>
           />
         </Fragment>
       ))}
+      <Divider my="sm" />
+      {/* Written by the build (desktop/licenses.ts), not a page of the app. */}
+      <a
+        className="nav-item"
+        href="/assets/licenses.txt"
+        target="_blank"
+        rel="noreferrer"
+        title={t("setup.nav.licenses")}
+      >
+        <Scale size={18} aria-hidden="true" />
+        <span className="nav-item-label">{t("setup.nav.licenses")}</span>
+      </a>
     </nav>
   );
 }
