@@ -37,6 +37,7 @@ import { Header, Heading } from "../ui/Header";
 import { cliToolStatusKey, cliToolStatusTone } from "../cliAgent";
 import { DecisionSettings } from "./DecisionSettings";
 import { MASKED_SECRET_PLACEHOLDER } from "./secretInput";
+import { GeminiTerms, SlackTerms } from "./ServiceTerms";
 import { InfoCallout, RequiredLabel } from "../ui/formParts";
 import { ServerMachineBadge, useServerMachineLabel } from "../serverMachine";
 import {
@@ -1077,6 +1078,7 @@ function IntegrationsSection({
             form.setFieldValue("services", next);
           }}
         />
+        {services.chat_service?.name === "slack" && <SlackTerms />}
       </Stack>
     </Card>
   );
@@ -1685,33 +1687,36 @@ function DefaultProviderCards({
   const { t } = useTranslation();
   const failures = useInferenceFailures();
   return (
-    <div className="option-card-grid">
-      {providers.map((option) => {
-        const available = isAvailable(option.provider);
-        return (
-          <OptionCard
-            key={option.provider}
-            label={option.label}
-            active={isActive(option.provider)}
-            enabled={available}
-            statusTone={available ? "neutral" : "warning"}
-            statusText={
-              available
-                ? t("setup.intelligence.apiKeyConfigured")
-                : t("setup.intelligence.apiKeyMissing")
-            }
-            disabledTooltip={t(
-              renderExtra
-                ? "setup.intelligence.apiKeyMissingTooltip"
-                : "setup.intelligence.memberApiKeyMissingTooltip",
-            )}
-            onSelect={onSelect ? () => onSelect(option.provider) : undefined}
-            extra={renderExtra?.(option)}
-            detail={<InferenceFailureNotice failure={failures.data?.llm[option.provider]} />}
-          />
-        );
-      })}
-    </div>
+    <>
+      <div className="option-card-grid">
+        {providers.map((option) => {
+          const available = isAvailable(option.provider);
+          return (
+            <OptionCard
+              key={option.provider}
+              label={option.label}
+              active={isActive(option.provider)}
+              enabled={available}
+              statusTone={available ? "neutral" : "warning"}
+              statusText={
+                available
+                  ? t("setup.intelligence.apiKeyConfigured")
+                  : t("setup.intelligence.apiKeyMissing")
+              }
+              disabledTooltip={t(
+                renderExtra
+                  ? "setup.intelligence.apiKeyMissingTooltip"
+                  : "setup.intelligence.memberApiKeyMissingTooltip",
+              )}
+              onSelect={onSelect ? () => onSelect(option.provider) : undefined}
+              extra={renderExtra?.(option)}
+              detail={<InferenceFailureNotice failure={failures.data?.llm[option.provider]} />}
+            />
+          );
+        })}
+      </div>
+      {onSelect && isActive("gemini") && <GeminiTerms />}
+    </>
   );
 }
 
@@ -1976,6 +1981,8 @@ function IntelligenceEditor({
   if (!draft) return loadFailed ? null : <Loading />;
 
   const modelSlots = Object.keys(draft.model_mapping);
+  const providerOf = (slotKey: string) =>
+    draft.models.find((model) => model.path === draft.model_mapping[slotKey])?.provider;
   const cliSlots = Object.keys(draft.cli_agent_mapping);
   // A member may override a team-owned slot's value but not delete or rename it
   // (the runtime merge would only revive it). Lock those names, alongside the
@@ -2396,6 +2403,10 @@ function IntelligenceEditor({
               </Button>
             }
           />
+
+          {/* The cards of the default provider show it for the default slot. */}
+          {providerOf("default") !== "gemini" &&
+            modelSlots.some((slotKey) => providerOf(slotKey) === "gemini") && <GeminiTerms />}
 
           <Stack gap="sm">
             {modelSlots.map((slotKey) => {

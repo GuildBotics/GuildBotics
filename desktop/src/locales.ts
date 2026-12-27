@@ -683,6 +683,34 @@ export const resources = {
         },
       },
       setup: {
+        serviceTerms: {
+          slack: {
+            title: "How Slack conversations are handled",
+            kept: "GuildBotics keeps the posts of the channels you set on the Hub's machine, without any special encryption.",
+            sent: "A post that mentions a member or meets its conditions for joining goes to the AI provider you set, with the conversation of its thread. It is also used to judge whether a reply is needed, so it is sent even when no reply follows.",
+            organization:
+              "For the Slack of a company or another organization, check its rules on whether you may send conversations to an AI.",
+          },
+          gemini: {
+            title: "Terms of Google Gemini",
+            audience:
+              "The service is for people aged 18 or over, for work, in the regions where it is available.",
+            unpaid:
+              "With an API key of a Google Cloud project without active billing, Google uses what you send and the responses to improve its products, and people may read them. Google asks you not to send personal or confidential information in that case.",
+            europe:
+              "In the European Economic Area, Switzerland and the United Kingdom, Google does not use what you send to improve its products. An app that you offer to people there needs a project with active billing.",
+            terms: "Gemini API Additional Terms of Service",
+            regions: "Available regions",
+          },
+          jev: {
+            title: "Terms of Jev",
+            sent: "The posts to judge, the conversation of their thread and the questions of the judgment go to TypeSafe.",
+            region: "The region that processes them varies with your location and the load.",
+            contract: "Your contract with TypeSafe decides how it handles what you send.",
+            terms: "TypeSafe Master Customer Agreement",
+            models: "Models and regions",
+          },
+        },
         integrations: {
           title: "Integrations",
           subtitle: "Use Slack to assign work to members and receive their replies.",
@@ -1912,6 +1940,33 @@ export const resources = {
         },
       },
       setup: {
+        serviceTerms: {
+          slack: {
+            title: "Slack の会話の扱い",
+            kept: "設定したチャンネルの投稿は、GuildBotics では特別な暗号化をせずに、Hub のマシンに保存します。",
+            sent: "メンションや参加条件に当てはまる投稿は、同じスレッドの会話と一緒に、設定した AI の提供元へ送ります。返信が必要かの判定にも使うため、返信しない場合も送ります。",
+            organization:
+              "会社などの Slack で使う場合は、会話を AI に送ってよいかを所属組織の決まりで確認してください。",
+          },
+          gemini: {
+            title: "Google Gemini の利用条件",
+            audience: "18 歳以上の人が、仕事の目的で、対象地域から使うサービスです。",
+            unpaid:
+              "請求先が有効でない Google Cloud プロジェクトの API キーでは、送った内容と応答が Google の製品改善に使われ、人が読むこともあります。Google は、この場合に個人情報や機密情報を送らないよう求めています。",
+            europe:
+              "欧州経済領域、スイス、英国では、送った内容は製品改善に使われません。これらの地域の人に使わせるアプリには、請求先が有効なプロジェクトが必要です。",
+            terms: "Gemini API 追加利用規約",
+            regions: "対象地域",
+          },
+          jev: {
+            title: "Jev の利用条件",
+            sent: "判定する投稿、同じスレッドの会話、判定用の質問を TypeSafe に送ります。",
+            region: "処理する地域は、利用場所と混み具合によって変わります。",
+            contract: "送った内容の扱いは、TypeSafe との契約で決まります。",
+            terms: "TypeSafe 顧客基本契約",
+            models: "モデルと処理地域",
+          },
+        },
         integrations: {
           title: "連携",
           subtitle: "Slack でメンバーに作業を依頼し、返答を受け取れます。",

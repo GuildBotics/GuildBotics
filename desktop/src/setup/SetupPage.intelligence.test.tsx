@@ -650,6 +650,21 @@ describe("IntelligenceEditor (team default)", () => {
     await user.click(screen.getByRole("button", { name: "Google Gemini" }));
 
     expect(screen.queryByText(/reasoning_effort = high/)).not.toBeInTheDocument();
+    // Choosing it shows its terms, once for the cards and the default slot.
+    expect(screen.getByText(t("setup.serviceTerms.gemini.unpaid"))).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: t("setup.serviceTerms.gemini.terms") }),
+    ).toHaveAttribute("href", "https://ai.google.dev/gemini-api/terms");
+  });
+
+  it("shows Gemini's terms when only a slot of its own uses it", async () => {
+    const user = userEvent.setup();
+    await openTeamIntelligenceAdvanced(user);
+    await user.click(screen.getByRole("button", { name: t("setup.intelligence.addLlmSlot") }));
+    expect(screen.queryByText(t("setup.serviceTerms.gemini.title"))).not.toBeInTheDocument();
+    await user.click(screen.getByRole("combobox", { name: t("setup.intelligence.provider") }));
+    await user.click(await screen.findByRole("option", { name: "Google Gemini" }));
+    expect(screen.getByText(t("setup.serviceTerms.gemini.title"))).toBeInTheDocument();
   });
 
   it("shows each slot's tool as this device can run it", async () => {
