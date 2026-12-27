@@ -116,7 +116,6 @@ class Turn:
         client: HostClient,
         context: AgentExecutionContext,
         started: HostTurn,
-        env: Mapping[str, str],
     ) -> None:
         self._client = client
         self._context = context
@@ -126,7 +125,7 @@ class Turn:
         self.spec = TurnSpec(
             cwd=started.cwd,
             home=started.home,
-            env={**started.env, **env},
+            env=started.env,
             mounts=started.mounts,
         )
         self.broker = TurnBroker(turn_grant=started.turn_grant, **started.member)
@@ -221,7 +220,6 @@ async def start_turn(
     context: AgentExecutionContext,
     tool_name: str,
     *,
-    env: Mapping[str, str] | None = None,
     own_login: bool = False,
 ) -> Turn:
     """Start a turn of ``tool_name`` working in ``context.cwd``.
@@ -229,8 +227,6 @@ async def start_turn(
     Args:
         context: The turn: its working directory and who it runs for.
         tool_name: The catalog name of the AI CLI tool.
-        env: What the provider process starts with beyond what the host
-            gives the turn: the tool's state, its gateway, the broker's token.
         own_login: Whether the tool has its own login here, so that it takes
             none of the host's.
 
@@ -246,4 +242,4 @@ async def start_turn(
         participant_labels=context.participant_labels,
         own_login=own_login,
     )
-    return Turn(client, context, started, env or {})
+    return Turn(client, context, started)

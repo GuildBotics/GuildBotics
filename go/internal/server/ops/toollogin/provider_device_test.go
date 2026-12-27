@@ -72,8 +72,8 @@ func testCertificate(t *testing.T) (tls.Certificate, []byte) {
 		Subject: pkix.Name{CommonName: "GuildBotics provider test"}, IsCA: true,
 		BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageDigitalSignature,
 		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
-		DNSNames: []string{recorderHost, "provider.invalid", "*.anthropic.com", "*.openai.com",
-			"claude.ai", "*.claude.ai", "chatgpt.com", "*.chatgpt.com", "x.ai", "*.x.ai", "grok.com", "*.grok.com"},
+		DNSNames: []string{recorderHost, "provider.invalid", "*.openai.com",
+			"chatgpt.com", "*.chatgpt.com", "x.ai", "*.x.ai", "grok.com", "*.grok.com"},
 		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
 	}
 	data, err := x509.CreateCertificate(rand.Reader, cert, cert, &key.PublicKey, key)
@@ -189,7 +189,7 @@ func TestRealDevicePinnedCLIProviderContracts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"claude", "grok", "codex"} {
+	for _, name := range []string{"grok", "codex"} {
 		t.Run(name, func(t *testing.T) {
 			tool, _ := Find(name)
 			files := syntheticFiles(tool, time.Now())
@@ -202,13 +202,9 @@ func TestRealDevicePinnedCLIProviderContracts(t *testing.T) {
 				putField(doc, []string{"tokens", "id_token"}, "fixture."+base64.RawURLEncoding.EncodeToString(claims)+".synthetic")
 				putField(doc, []string{"tokens", "account_id"}, "account-459")
 				files[tool.Provision.Auth], _ = json.Marshal(doc)
-			} else if name == "claude" {
-				doc, _ := credentialDocument(files[tool.Provision.Auth])
-				putField(doc, []string{"claudeAiOauth", "scopes"}, []string{"user:inference", "user:profile"})
-				files[tool.Provision.Auth], _ = json.Marshal(doc)
 			}
 			r := newRecorder(t)
-			doc, token, err := tool.standIn(files, tool.Provision.Broker.StandInPrefix+"53594e544845544943343539", time.Now())
+			doc, token, err := tool.standIn(files, standInPrefix+"53594e544845544943343539", time.Now())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -243,9 +239,6 @@ func TestRealDevicePinnedCLIProviderContracts(t *testing.T) {
 			}
 			for _, name := range broker.StandInEnv {
 				env[name] = token
-			}
-			for _, pair := range broker.TurnEnv {
-				env[pair[0]] = pair[1]
 			}
 			plan := boot
 			plan.Mounts = []vm.Mount{{Guest: environment.GuestHome}, {Guest: root},
@@ -287,25 +280,6 @@ func verifyProviderContract(t *testing.T, tool Tool, seen []recordedRequest, tok
 		}
 	}
 	switch tool.Name {
-	case "claude":
-		expect("POST", "/v1/messages")
-		var profile, usage bool
-		for _, req := range seen {
-			if req.path == "/fixture-usage" {
-				usage = true
-			}
-			if req.kind != "connect" && req.host != recorderHost && !usage {
-				if req.host != "api.anthropic.com" || req.method != "GET" || req.path != "/api/oauth/profile" {
-					t.Errorf("unexpected inference side request: %s %s %s", req.host, req.method, req.path)
-				}
-			}
-			if usage && req.host == "api.anthropic.com" && req.auth == bearer {
-				profile = true
-			}
-		}
-		if !usage || !profile {
-			t.Error("the account probe did not go to the provider")
-		}
 	case "grok":
 		if reply["billing"] != "Authentication required" {
 			t.Error("Grok billing did not refuse external authentication")
@@ -350,15 +324,13 @@ func verifyProviderContract(t *testing.T, tool Tool, seen []recordedRequest, tok
 			}
 		}
 	}
-	if tool.Name != "claude" {
-		hosts := map[string]bool{}
-		for _, request := range seen {
-			if request.auth == bearer {
-				hosts[request.host] = true
-			}
+	hosts := map[string]bool{}
+	for _, request := range seen {
+		if request.auth == bearer {
+			hosts[request.host] = true
 		}
-		if !maps.Equal(hosts, map[string]bool{recorderHost: true}) {
-			t.Errorf("the CLI sent the stand-in to %v", hosts)
-		}
+	}
+	if !maps.Equal(hosts, map[string]bool{recorderHost: true}) {
+		t.Errorf("the CLI sent the stand-in to %v", hosts)
 	}
 }

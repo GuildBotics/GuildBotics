@@ -86,14 +86,14 @@ func TestSteerThroughRunnerWindow(t *testing.T) {
 	recorder := observability.NewRecorder(log)
 	diagnostics := recorder.Diagnostics(root)
 	trace := observability.OpenTrace(diagnostics, "command")
-	tool, _ := toollogin.Find("claude")
+	tool, _ := toollogin.Find("grok")
 	boundary := new(execution.Boundary)
 	started := Started{trace: trace, setting: Setting{IdentityRoot: identity, Workspace: root, Log: log, Recorder: recorder}, runner: &Runner{
-		Boundary: boundary, ToolLogin: claudeService(t, root, tool, nil),
+		Boundary: boundary, ToolLogin: grokService(t, root, tool, nil),
 		MemberHandler: func(string, *environment.GuestProcesses) host.Handler { return nil },
 	}}
-	choicetest.Choose(t, started.runner.ToolLogin.Data, started.runner.ToolLogin.Package, "claude", nil, "test")
-	guest := wire.ResolvedGuestJson{Brains: wire.ResolvedGuestJsonBrains{"primary": {Kind: wire.ResolvedBrainKindAiCli, Definition: wire.ResolvedBrainDefinition{"adapter": []byte(`"claude"`)}}}}
+	choicetest.Choose(t, started.runner.ToolLogin.Data, started.runner.ToolLogin.Package, "grok", nil, "test")
+	guest := wire.ResolvedGuestJson{Brains: wire.ResolvedGuestJsonBrains{"primary": {Kind: wire.ResolvedBrainKindAiCli, Definition: wire.ResolvedBrainDefinition{"adapter": []byte(`"grok"`)}}}}
 	placed := Placed{Runner: "test", Checkpoint: func(context.Context, string, string, func() (any, error)) (any, error) { return nil, nil }}
 	run := trace.ID()
 	session, closeSession, err := started.commandSession(t.Context(), environment.Command{RunID: run, Workspace: root}, &guest, &placed, nil)
@@ -105,7 +105,7 @@ func TestSteerThroughRunnerWindow(t *testing.T) {
 	call := turnCaller(runnerWindow(t, session.Window))
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	begin := call(ctx, "begin_turn", `{"tool":"claude","cwd":"/work"}`)
+	begin := call(ctx, "begin_turn", `{"tool":"grok","cwd":"/work"}`)
 	if begin.result.Grant == "" || len(begin.result.Files) == 0 {
 		t.Fatalf("remote begin: %d %v", begin.code, begin.err)
 	}
@@ -167,7 +167,7 @@ func TestSteerThroughRunnerWindow(t *testing.T) {
 	if call(ctx, "end_turn", grant).code != 200 {
 		t.Fatal("could not end first turn")
 	}
-	begin = call(ctx, "begin_turn", `{"tool":"claude","cwd":"/work"}`)
+	begin = call(ctx, "begin_turn", `{"tool":"grok","cwd":"/work"}`)
 	grant = fmt.Sprintf(`{"turn_grant":%q}`, begin.result.Grant)
 	for index, want := range []string{"最初の指示", "next message"} {
 		msg := call(ctx, "wait_instruction", grant)

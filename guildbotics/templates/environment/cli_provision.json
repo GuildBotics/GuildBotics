@@ -95,8 +95,6 @@
         "stand_in_also_env": [
           "CODEX_CONNECTORS_TOKEN"
         ],
-        "stand_in_prefix": "guildbotics-stand-in-",
-        "turn_environment": [],
         "tls": true,
         "refresh": [
           "codex",
@@ -117,87 +115,18 @@
       "state_root": ".claude",
       "state_root_env": "CLAUDE_CONFIG_DIR",
       "user_skills": ".claude/skills",
-      "auth": ".credentials.json",
+      "auth": "",
       "auth_env": "",
-      "persisted": [
-        ".claude.json",
-        "projects/"
-      ],
-      "session_paths": [
-        "{id}.jsonl",
-        "{id}/"
-      ],
-      "login": [
-        "claude",
-        "auth",
-        "login"
-      ],
+      "persisted": [],
+      "session_paths": [],
+      "login": [],
       "api_domains": [
         "api.anthropic.com",
         "*.anthropic.com",
         "claude.ai",
         "platform.claude.com"
       ],
-      "credential_broker": {
-        "format": "claude-oauth",
-        "access_token": [
-          "claudeAiOauth",
-          "accessToken"
-        ],
-        "refresh_token": [
-          "claudeAiOauth",
-          "refreshToken"
-        ],
-        "expires_at": [
-          "claudeAiOauth",
-          "expiresAt"
-        ],
-        "expires_format": "epoch_ms",
-        "turn_fields": [
-          [
-            "claudeAiOauth",
-            "scopes"
-          ],
-          [
-            "claudeAiOauth",
-            "subscriptionType"
-          ],
-          [
-            "claudeAiOauth",
-            "rateLimitTier"
-          ]
-        ],
-        "empty_refresh_token": false,
-        "stand_in_claims_from": [],
-        "stand_in_claims": [],
-        "upstream": "https://api.anthropic.com",
-        "routes": [
-          "POST /v1/messages",
-          "POST /v1/messages/count_tokens"
-        ],
-        "base_url_env": [
-          "ANTHROPIC_BASE_URL"
-        ],
-        "base_url_path": "",
-        "stand_in_command_env": "",
-        "stand_in_also_env": [],
-        "stand_in_prefix": "guildbotics-stand-in-",
-        "turn_environment": [
-          [
-            "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC",
-            "1"
-          ]
-        ],
-        "tls": false,
-        "refresh": [
-          "claude",
-          "-p",
-          "/usage",
-          "--output-format",
-          "json",
-          "--no-session-persistence"
-        ]
-      }
+      "credential_broker": null
     }
   },
   {
@@ -265,8 +194,6 @@
         "base_url_path": "/v1",
         "stand_in_command_env": "GROK_AUTH_PROVIDER_COMMAND",
         "stand_in_also_env": [],
-        "stand_in_prefix": "guildbotics-stand-in-",
-        "turn_environment": [],
         "tls": false,
         "refresh": [
           "grok",

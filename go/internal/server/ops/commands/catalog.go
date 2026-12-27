@@ -72,8 +72,7 @@ func (r *Runner) Facts(ctx context.Context, s Setting, language string) *Facts {
 		for _, tool := range tools {
 			f.tools[tool.Name] = r.ToolLogin.Refusal(tool, language, "own")
 			if f.environment == "" && f.tools[tool.Name] == "" {
-				_, unready := device.Boot([]string{tool.Name})
-				f.tools[tool.Name] = environment.Spoken(unready, language)
+				f.tools[tool.Name] = environment.Spoken(device.Elsewhere([]string{tool.Name}), language)
 			}
 		}
 	}

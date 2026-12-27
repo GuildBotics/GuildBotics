@@ -137,6 +137,12 @@ type standIn struct {
 	token string
 	// tools are the AI CLI tools the person chose for it.
 	tools []string
+	// claude is what the machine tells of its login of Claude Code.
+	claude *ci.ClaudeLogin
+	// unprepared is a machine that could prepare no environment.
+	unprepared bool
+	// unavailable is a machine that can start no microVM for now.
+	unavailable bool
 }
 
 func enrollStandIn(t *testing.T, s *branviltest.Server, name string) standIn {
@@ -149,11 +155,22 @@ func (r standIn) claim() map[string]any { return r.claimWithDisk(nil) }
 func (r standIn) claimWithDisk(disk *ci.Disk) map[string]any {
 	r.t.Helper()
 	recipe := must(environment.LoadRecipe(filepath.Join(must(filepath.Abs("../../../../guildbotics")), "templates"), r.tools))
+	snapshots := []string{recipe.Name("")}
+	if r.claude != nil {
+		snapshots = append(snapshots, must(environment.ClaudeRecipe(filepath.Join(must(filepath.Abs("../../../../guildbotics")), "templates"))).Name(""))
+	}
 	report := ci.RunnerReport{Version: base.BuildVersion(), MaxJobs: 1, Architecture: environment.DeviceArchitecture(),
 		Executor: "fixture", ExecutorState: ci.ExecutorReady, Images: []ci.Image{}, Accept: true,
 		Machine:    &ci.Machine{LogicalCPUs: 8, TotalMemoryMiB: 16384, AvailableMemoryMiB: 16384},
-		MemberRuns: &ci.MemberInventory{Snapshots: []string{recipe.Name("")}, Checkouts: []string{}, Preparation: &ci.PreparationState{State: ci.PreparationReady}}}
+		MemberRuns: &ci.MemberInventory{Snapshots: snapshots, Claude: r.claude, Checkouts: []string{}, Preparation: &ci.PreparationState{State: ci.PreparationReady}}}
 	report.Machine.Disk = disk
+	if r.unavailable {
+		report.ExecutorState = ci.ExecutorUnavailable
+	}
+	if r.unprepared {
+		report.MemberRuns.Snapshots = []string{}
+		report.MemberRuns.Preparation = &ci.PreparationState{State: ci.PreparationFailed, Reason: ci.FailureSnapshot}
+	}
 	data := must(json.Marshal(report))
 	request := must(http.NewRequest("POST", r.base+"/claim", bytes.NewReader(data)))
 	request.Header.Set("Authorization", "Bearer "+r.token)
@@ -546,8 +563,13 @@ func (r standIn) finish(relay *memberrun.Relay) {
 
 func (r standIn) finishWithUsage(relay *memberrun.Relay, usage *sampling.Usage) {
 	r.t.Helper()
+	r.finishWithReply(relay, usage, wire.CommandReplyJson{})
+}
+
+func (r standIn) finishWithReply(relay *memberrun.Relay, usage *sampling.Usage, reply wire.CommandReplyJson) {
+	r.t.Helper()
 	packet := must(memberrun.Encode(memberrun.Control{Kind: memberrun.ControlFinish, Finish: memberrun.Finish{
-		Usage: usage, Reply: memberrun.MemberReply{Reply: must(json.Marshal(wire.CommandReplyJson{}))}}}, must(memberrun.Pack(r.t.TempDir()))))
+		Usage: usage, Reply: memberrun.MemberReply{Reply: must(json.Marshal(reply))}}}, must(memberrun.Pack(r.t.TempDir()))))
 	if err := relay.SendControl(packet); err != nil {
 		r.t.Fatal(err)
 	}
@@ -566,7 +588,7 @@ func TestManualCommandWaitsForAnEnabledConnectedRunner(t *testing.T) {
 		t.Fatalf("%d %s", response.Status, response.Body)
 	}
 	receipt := func() map[string]any { return f.Call(t, "GET", api.Prefix+"/commands/runs/"+id, nil).JSON(t) }
-	for _, reason := range []string{"no_runner", "runner_offline"} {
+	for _, reason := range []string{"no_runner", "runner_offline", "runner_unavailable"} {
 		deadline := time.Now().Add(10 * time.Second)
 		for {
 			state := receipt()
@@ -578,10 +600,17 @@ func TestManualCommandWaitsForAnEnabledConnectedRunner(t *testing.T) {
 			}
 			time.Sleep(5 * time.Millisecond)
 		}
-		if reason == "no_runner" {
+		switch reason {
+		case "no_runner":
 			remoteRunners(t, s)
+		case "runner_offline":
+			runner.unavailable = true
+			if claimed := runner.claim(); claimed["work"] == "member" {
+				t.Fatal("given to a machine that can start no microVM")
+			}
 		}
 	}
+	runner.unavailable = false
 	relay, _, _ := runner.connect(runner.claimMemberRun())
 	if state := receipt(); state["wait_reason"] != nil {
 		t.Errorf("claimed: %v", state)

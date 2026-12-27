@@ -1,11 +1,14 @@
 package environment
 
 import (
+	"cmp"
 	"context"
+	"crypto/rand"
 	"encoding/json/v2"
 	"errors"
 	"io/fs"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -43,6 +46,11 @@ const (
 	ClaudeOtherContract ClaudeState = "other_contract"
 	// ClaudeCheckFailed is a CLI that did not say.
 	ClaudeCheckFailed ClaudeState = "check_failed"
+	// ClaudeRefused is a login the last work here could not use.
+	ClaudeRefused ClaudeState = "refused"
+	// ClaudeOtherCPU is a machine whose CPU the image that the work needs is not
+	// declared for.
+	ClaudeOtherCPU ClaudeState = "other_cpu"
 )
 
 // Text says the state, and what to do about it, in language.
@@ -50,13 +58,71 @@ func (s ClaudeState) Text(language string) string {
 	return base.T(language, claudeKeys+"state."+string(s))
 }
 
-// ClaudeRuntime is the microVM runtime as a login uses it: *vm.Runtime, or a
-// test's stand-in.
-type ClaudeRuntime interface {
-	VolumeKeys(ctx context.Context, prefix string) ([]string, error)
-	RemoveDisk(ctx context.Context, name string) error
+// ClaudeLogin is how the login stood after the person's last operation on it.
+// It tells which machine to start work on; the turn asks the CLI itself.
+type ClaudeLogin struct {
+	Contract string      `json:"contract"`
+	State    ClaudeState `json:"state"`
+	// ID names the operation: what a run found of the login before it is past.
+	ID string `json:"id"`
+	// Disk names what the CLI keeps here, conversations too, until the person
+	// deletes it: a conversation goes on only on the disk it began on.
+	Disk string `json:"disk"`
+}
+
+// ClaudeMachine is how Claude Code stands on a machine the person chose for it;
+// "" is one that has not said.
+type ClaudeMachine struct {
+	Machine string      `json:"machine"`
+	State   ClaudeState `json:"state"`
+}
+
+// ClaudeUnready is work of Claude Code that none of the machines chosen takes.
+type ClaudeUnready []ClaudeMachine
+
+func (u ClaudeUnready) Error() string { return u.Render("en") }
+
+// Render says of each machine, in language, what to do there.
+func (u ClaudeUnready) Render(language string) string {
+	lines := []string{base.T(language, claudeKeys+"no_machine")}
+	for _, m := range u {
+		lines = append(lines, "- "+m.Machine+": "+m.State.Text(language))
+	}
+	return strings.Join(lines, "\n")
+}
+
+func claudeLoginFile(home string) string { return filepath.Join(home, "claude-login.json") }
+
+// ReadClaudeLogin is the login of the contract on the machine of a runtime home.
+func ReadClaudeLogin(home, contract string) (ClaudeLogin, error) {
+	none := ClaudeLogin{Contract: contract, State: ClaudeNotSetUp}
+	file := claudeLoginFile(home)
+	data, found, err := base.ReadIfPresent(file)
+	if err != nil || !found {
+		return none, err
+	}
+	var login ClaudeLogin
+	if err := base.DecodeJSON(data, &login); err != nil {
+		return none, base.RecordDecodeError("", file, err)
+	}
+	if login.Contract != contract {
+		return none, nil
+	}
+	return login, nil
+}
+
+// SnapshotRuntime builds and removes snapshots: *vm.Runtime, or a test's
+// stand-in.
+type SnapshotRuntime interface {
 	BuildSnapshot(ctx context.Context, b vm.Build) (string, error)
 	RemoveSnapshot(ctx context.Context, path string) error
+}
+
+// ClaudeRuntime is the microVM runtime as a login uses it.
+type ClaudeRuntime interface {
+	SnapshotRuntime
+	VolumeKeys(ctx context.Context, prefix string) ([]string, error)
+	RemoveDisk(ctx context.Context, name string) error
 	Once(ctx context.Context, b vm.Boot, p vm.Process) (vm.Ended, error)
 }
 
@@ -70,6 +136,9 @@ type LocalClaude struct {
 	Package string
 	// Contract is the way to sign in the person chose.
 	Contract string
+	// Retired is where the Hub of an earlier version kept a login to lend, ""
+	// on another machine: deleting takes it too.
+	Retired string
 	// Nameservers are the device's, where its other environments use them.
 	Nameservers []string
 	Runtime     ClaudeRuntime
@@ -79,7 +148,22 @@ type LocalClaude struct {
 }
 
 func (c LocalClaude) claude(recipe Recipe) Claude {
-	return Claude{Person: ClaudePerson, Contract: c.Contract, Domains: recipe.domains[claudeTool]}
+	return Claude{Person: ClaudePerson, Contract: c.Contract, Domains: recipe.domains[ClaudeTool]}
+}
+
+// keep records what the CLI said of its login.
+func (c LocalClaude) keep(state ClaudeState) error {
+	login, err := ReadClaudeLogin(c.Home, c.Contract)
+	if err != nil {
+		return err
+	}
+	login.State, login.ID = state, rand.Text()
+	login.Disk = cmp.Or(login.Disk, rand.Text())
+	data, err := json.Marshal(login)
+	if err != nil {
+		return err
+	}
+	return base.AtomicWrite(claudeLoginFile(c.Home), data)
 }
 
 // Status asks the CLI how its login stands. It neither builds nor signs in.
@@ -106,7 +190,11 @@ func (c LocalClaude) Status(ctx context.Context) (ClaudeState, error) {
 	default:
 		return ClaudePreparing, nil
 	}
-	return c.run(ctx, recipe, snapshot.Path, "status", nil)
+	state, err := c.run(ctx, recipe, snapshot.Path, "status", nil)
+	if err != nil {
+		return "", err
+	}
+	return state, c.keep(state)
 }
 
 // setUp is whether the CLI has a disk here for the contract.
@@ -133,9 +221,9 @@ func (c LocalClaude) Logout(ctx context.Context, terminal Terminal) (ClaudeState
 	return c.attended(ctx, "logout", terminal)
 }
 
-// Delete removes the disk with everything the CLI kept for the contract, once
-// no microVM uses it, and the environment. The provider is not told: only the
-// CLI's own logout ends a login there.
+// Delete removes the disks with everything the CLI kept for the contract, its
+// conversations too, once no microVM uses them, and the environment. The
+// provider is not told: only the CLI's own logout ends a login there.
 func (c LocalClaude) Delete(ctx context.Context) error {
 	lock, err := c.hold()
 	if err != nil {
@@ -146,7 +234,22 @@ func (c LocalClaude) Delete(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if err = c.Runtime.RemoveDisk(ctx, volume); err == nil {
+	// No work starts here from now on, whatever is left.
+	if err := os.Remove(claudeLoginFile(c.Home)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if c.Retired != "" {
+		if err := os.RemoveAll(c.Retired); err != nil {
+			return err
+		}
+	}
+	kept, err := c.Runtime.VolumeKeys(ctx, volume)
+	for _, conversations := range kept {
+		if err == nil {
+			err = c.Runtime.RemoveDisk(ctx, volume+conversations)
+		}
+	}
+	if err == nil {
 		_, err = RemoveSnapshots(claudeSnapshots(c.Home), func(path string) error { return c.Runtime.RemoveSnapshot(ctx, path) })
 	}
 	if err != nil && ctx.Err() != nil {
@@ -183,36 +286,82 @@ func (c LocalClaude) attended(ctx context.Context, action string, terminal Termi
 	if err != nil {
 		return "", err
 	}
-	snapshot, err := c.build(ctx, recipe)
+	build := ClaudeBuild{Home: c.Home, Nameservers: c.Nameservers, Runtime: c.Runtime, Output: c.Output, Log: c.Log}
+	snapshot, err := build.run(ctx, recipe, ClaudeImage{})
 	if err != nil {
 		return "", err
 	}
-	return c.run(ctx, recipe, snapshot, action, terminal)
+	if state, err = c.run(ctx, recipe, snapshot, action, terminal); err != nil {
+		return "", err
+	}
+	return state, c.keep(state)
 }
 
-// build is the snapshot of recipe, built unless it is ready.
-func (c LocalClaude) build(ctx context.Context, recipe Recipe) (string, error) {
-	home, name, resources := claudeSnapshots(c.Home), recipe.Name(""), config.DefaultResources()
+// ClaudeImage is an image that work of Claude Code needs its environment on: the
+// recipe's own unless it names one.
+type ClaudeImage struct{ Reference, Digest string }
+
+// ClaudeBuild builds Claude Code's environment on this machine.
+type ClaudeBuild struct {
+	// Home is the runtime home, whose snapshots of it these are.
+	Home        string
+	Nameservers []string
+	Runtime     SnapshotRuntime
+	Output      func(string)
+	Log         *slog.Logger
+}
+
+// Prepare has the environment of recipe on images, the recipe's own among them,
+// and answers the names of the snapshots that are ready. A build that failed
+// waits for its retry, and one that runs elsewhere, as in a sign-in, for the
+// next call.
+func (c ClaudeBuild) Prepare(ctx context.Context, recipe Recipe, images []ClaudeImage) (ready []string, err error) {
+	for _, image := range images {
+		name := recipe.Name(image.Digest)
+		status, failed := ReadSnapshotStatus(claudeSnapshots(c.Home), name)
+		if failed == nil && status.State == SnapshotBuilding {
+			continue
+		}
+		if failed == nil && status.NeedsBuild(time.Now()) {
+			_, failed = c.run(ctx, recipe, image)
+		} else if failed == nil {
+			_, failed = status.Ready()
+		}
+		if failed == nil {
+			ready = append(ready, name)
+		}
+		err = errors.Join(err, failed)
+	}
+	return ready, err
+}
+
+// Prune removes the environments of an earlier version, and of images no work
+// needs any more, once no microVM starts from them.
+func (c ClaudeBuild) Prune(ctx context.Context, keep []string) error {
+	_, err := PruneSnapshots(claudeSnapshots(c.Home), keep[0], func(name string) bool { return slices.Contains(keep, name) },
+		func(path string) (bool, error) { return true, c.Runtime.RemoveSnapshot(ctx, path) })
+	return err
+}
+
+// ClaudeSnapshot is the snapshot named, told ready before, that a run of Claude
+// Code boots.
+func ClaudeSnapshot(home, name string) (string, error) {
+	return PreparedSnapshot(claudeSnapshots(home), name)
+}
+
+// run is the snapshot of recipe on image, built unless it is ready.
+func (c ClaudeBuild) run(ctx context.Context, recipe Recipe, image ClaudeImage) (string, error) {
+	home, name, resources := claudeSnapshots(c.Home), recipe.Name(image.Digest), config.DefaultResources()
 	if path, err := ReadySnapshot(home, name); err == nil {
 		return path, nil
 	}
-	path, err := BuildSnapshot(ctx, home, name, "en", func(ctx context.Context, dir string) (string, error) {
+	return BuildSnapshot(ctx, home, name, "en", func(ctx context.Context, dir string) (string, error) {
 		return c.Runtime.BuildSnapshot(ctx, vm.Build{
-			Dir: dir, Steps: recipe.Steps, Name: recipe.Name, Image: recipe.Image, Pull: true,
-			MemoryMiB: resources.MemoryMiB, CPUs: resources.CPUs, Nameservers: c.Nameservers,
+			Dir: dir, Steps: recipe.Steps, Name: recipe.Name, Image: cmp.Or(image.Reference, recipe.Image), Digest: image.Digest,
+			Pull: image.Reference == "", MemoryMiB: resources.MemoryMiB, CPUs: resources.CPUs, Nameservers: c.Nameservers,
 			Home: GuestHome, Output: c.Output, Log: c.Log,
 		})
 	})
-	if err != nil {
-		return "", err
-	}
-	// One of an earlier version.
-	if _, err := PruneSnapshots(home, name, nil, func(path string) (bool, error) {
-		return true, c.Runtime.RemoveSnapshot(ctx, path)
-	}); err != nil {
-		c.Log.Warn("cannot prune Claude Code's snapshots", "error", err)
-	}
-	return path, nil
 }
 
 // run runs the CLI's action in a microVM of its own, on terminal unless it is

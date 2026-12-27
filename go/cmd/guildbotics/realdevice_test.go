@@ -607,12 +607,8 @@ func singleTurn(t *testing.T, tool, prompt, expected string) map[string]any {
 	return turn
 }
 
-func TestRealDeviceAgentRepliesInOneTurn(t *testing.T) {
-	for _, tool := range []string{"claude", "codex"} {
-		t.Run(tool, func(t *testing.T) {
-			singleTurn(t, tool, "Reply with exactly the word pong. Do not run any tools.", "pong")
-		})
-	}
+func TestRealDeviceCodexRepliesInOneTurn(t *testing.T) {
+	singleTurn(t, "codex", "Reply with exactly the word pong. Do not run any tools.", "pong")
 }
 
 func TestRealDeviceCodexSandbox(t *testing.T) {

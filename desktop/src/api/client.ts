@@ -835,6 +835,17 @@ export type CliTerms = {
 // are the uses, "install" among them, whose terms changed since.
 export type CliSelection = { uses: string[]; machines: string[]; outdated: string[] };
 
+/** "" is a machine that is not connected, or has yet to say. */
+export type MachineLoginState =
+  | ""
+  | "ready"
+  | "not_set_up"
+  | "preparing"
+  | "signed_out"
+  | "other_contract"
+  | "check_failed"
+  | "refused";
+
 // One AI CLI tool of the catalog as this device can run it.
 export type EnvironmentToolStatus = {
   members: Array<{ person_id: string; name: string; slot: string }>;
@@ -842,7 +853,10 @@ export type EnvironmentToolStatus = {
   label: string;
   config_reference: string;
   provisioned: boolean;
-  credentials?: "saved" | "missing" | "locked" | "unavailable" | "corrupt";
+  // "own" is a tool that signs in by itself on each machine: the Hub keeps nothing.
+  credentials?: "saved" | "missing" | "locked" | "unavailable" | "corrupt" | "own";
+  // How a tool that signs in by itself stands on each machine chosen for it.
+  machines?: Array<{ machine: string; state: MachineLoginState }>;
   credentials_saved: boolean;
   authentication_failed: boolean;
   login_command: string;

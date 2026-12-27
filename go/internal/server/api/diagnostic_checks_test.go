@@ -155,13 +155,13 @@ func TestVerifyChecksWorkspaceAndRecordsCompletion(t *testing.T) {
 	}
 	assertNoDiagnosticRow(t, answer["checks"], "llm_api_key")
 
-	replaceFixtureFile(t, filepath.Join(models, "cli_agent_mapping.yml"), "default: cli_agents/claude/default.yml\n")
-	service, claude := seedDiagnosticTool(t, f, "claude")
-	if err := service.Outcome(claude, true); err != nil {
+	replaceFixtureFile(t, filepath.Join(models, "cli_agent_mapping.yml"), "default: cli_agents/grok/default.yml\n")
+	service, grok := seedDiagnosticTool(t, f, "grok")
+	if err := service.Outcome(grok, true); err != nil {
 		t.Fatal(err)
 	}
 	answer = verify()
-	if tool := check(answer, "cli_agent_environment"); tool["status"] != "ok" || tool["target"] != "claude" || check(answer, "agent_environment")["status"] != "error" {
+	if tool := check(answer, "cli_agent_environment"); tool["status"] != "ok" || tool["target"] != "grok" || check(answer, "agent_environment")["status"] != "error" {
 		t.Fatal(check(answer, "cli_agent_environment"), check(answer, "agent_environment"))
 	}
 	replaceFixtureFile(t, filepath.Join(models, "cli_agent_mapping.yml"), "default: ghost-cli.yml\n")

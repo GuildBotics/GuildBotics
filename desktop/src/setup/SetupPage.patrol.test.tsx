@@ -118,6 +118,37 @@ describe("PatrolSettingsEditor", () => {
     ).toHaveAttribute("href", expect.stringContaining("focus=agent-environment-tool-codex"));
   });
 
+  it("counts a tool that signs in by itself as selected without the Hub's machine", async () => {
+    routes[paths.environment] = json(
+      200,
+      environmentStatus({
+        tools: [
+          {
+            name: "codex",
+            label: "Codex",
+            members: [],
+            config_reference: "cli_agents/codex/default.yml",
+            provisioned: true,
+            credentials: "own",
+            machines: [{ machine: "runner-studio", state: "ready" }],
+            credentials_saved: false,
+            authentication_failed: false,
+            usage_supported: false,
+            usage_check: null,
+            login_command: "",
+            terms: cliTerms(),
+            selection: { ...selectedTool, uses: ["scheduled"], machines: ["runner-studio"] },
+            problem: "",
+          },
+        ],
+      }),
+    );
+    await openPatrolTab(userEvent.setup());
+    expect(
+      await screen.findByText(t("setup.members.patrol.toolSelected", { tool: "Codex" })),
+    ).toBeVisible();
+  });
+
   it.each(["routine-empty", "routine-ineligible", "command-empty", "cron-empty", "cron-invalid"])(
     "explains %s beside Save from Basic and clears the reason after repair",
     async (kind) => {

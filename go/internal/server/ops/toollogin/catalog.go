@@ -34,6 +34,10 @@ type Tool struct {
 	} `json:"provision"`
 }
 
+// Kept is whether the Hub keeps a login of the tool and lends it to its turns.
+// The others sign in by themselves on every machine.
+func (t Tool) Kept() bool { return t.Provision.Broker.Format != "" }
+
 // Terms words what a person reads before this device gets or uses the tool,
 // as the package pkg ("" for this program's own) says it.
 func (t Tool) Terms(pkg, language string) (*environment.Terms, error) {
@@ -42,25 +46,23 @@ func (t Tool) Terms(pkg, language string) (*environment.Terms, error) {
 
 // Broker describes which fields the tool expects and where it can reach.
 type Broker struct {
-	Format         string      `json:"format"`
-	Access         []string    `json:"access_token"`
-	RefreshToken   []string    `json:"refresh_token"`
-	Expires        []string    `json:"expires_at"`
-	ExpiryFormat   string      `json:"expires_format"`
-	TurnFields     [][]string  `json:"turn_fields"`
-	EmptyRefresh   bool        `json:"empty_refresh_token"`
-	ClaimsFrom     []string    `json:"stand_in_claims_from"`
-	Claims         [][]string  `json:"stand_in_claims"`
-	Upstream       string      `json:"upstream"`
-	Routes         []string    `json:"routes"`
-	BaseURLEnv     []string    `json:"base_url_env"`
-	BaseURLPath    string      `json:"base_url_path"`
-	StandInCommand string      `json:"stand_in_command_env"`
-	StandInEnv     []string    `json:"stand_in_also_env"`
-	StandInPrefix  string      `json:"stand_in_prefix"`
-	TurnEnv        [][2]string `json:"turn_environment"`
-	TLS            bool        `json:"tls"`
-	Refresh        []string    `json:"refresh"`
+	Format         string     `json:"format"`
+	Access         []string   `json:"access_token"`
+	RefreshToken   []string   `json:"refresh_token"`
+	Expires        []string   `json:"expires_at"`
+	ExpiryFormat   string     `json:"expires_format"`
+	TurnFields     [][]string `json:"turn_fields"`
+	EmptyRefresh   bool       `json:"empty_refresh_token"`
+	ClaimsFrom     []string   `json:"stand_in_claims_from"`
+	Claims         [][]string `json:"stand_in_claims"`
+	Upstream       string     `json:"upstream"`
+	Routes         []string   `json:"routes"`
+	BaseURLEnv     []string   `json:"base_url_env"`
+	BaseURLPath    string     `json:"base_url_path"`
+	StandInCommand string     `json:"stand_in_command_env"`
+	StandInEnv     []string   `json:"stand_in_also_env"`
+	TLS            bool       `json:"tls"`
+	Refresh        []string   `json:"refresh"`
 }
 
 // Catalog reads the provision catalog bundled with the runtime.
@@ -160,20 +162,14 @@ func tokenClaims(token string) (map[string]any, bool) {
 
 func (b Broker) expiry(document map[string]any) (time.Time, bool) {
 	raw := field(document, b.Expires)
-	switch b.ExpiryFormat {
-	case "rfc3339":
-		text, _ := raw.(string)
-		date, err := time.Parse(time.RFC3339Nano, text)
-		return date, err == nil
-	case "jwt":
-		text, _ := raw.(string)
+	text, _ := raw.(string)
+	if b.ExpiryFormat == "jwt" {
 		claims, _ := tokenClaims(text)
 		seconds, ok := claims["exp"].(float64)
 		return time.Unix(int64(seconds), 0), ok
-	default:
-		ms, ok := raw.(float64)
-		return time.UnixMilli(int64(ms)), ok
 	}
+	date, err := time.Parse(time.RFC3339Nano, text)
+	return date, err == nil
 }
 
 func (t Tool) access(files config.CredentialFiles) (string, time.Time, error) {
@@ -204,9 +200,8 @@ func (t Tool) expired(files config.CredentialFiles) (config.CredentialFiles, err
 	if !ok {
 		return nil, errLogin
 	}
-	var value any = 0
-	switch b.ExpiryFormat {
-	case "jwt":
+	value := "1970-01-01T00:00:00Z"
+	if b.ExpiryFormat == "jwt" {
 		text, _ := raw.(string)
 		claims, ok := tokenClaims(text)
 		if !ok {
@@ -220,8 +215,6 @@ func (t Tool) expired(files config.CredentialFiles) (config.CredentialFiles, err
 		parts := strings.Split(text, ".")
 		parts[1] = base64.RawURLEncoding.EncodeToString(body)
 		value = strings.Join(parts, ".")
-	case "rfc3339":
-		value = "1970-01-01T00:00:00Z"
 	}
 	putField(doc, names, value)
 	encoded, err := json.Marshal(doc)
@@ -269,11 +262,7 @@ func (t Tool) standIn(files config.CredentialFiles, token string, now time.Time)
 		return nil, "", errLogin
 	}
 	if len(b.Expires) > 0 && b.ExpiryFormat != "jwt" {
-		var expiry any = duration.UnixMilli()
-		if b.ExpiryFormat == "rfc3339" {
-			expiry = duration.UTC().Format(time.RFC3339)
-		}
-		if !assign(b.Expires, expiry) {
+		if !assign(b.Expires, duration.UTC().Format(time.RFC3339)) {
 			return nil, "", errLogin
 		}
 	}

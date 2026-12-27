@@ -132,8 +132,11 @@ export function useMemberCliAgentUsage(
 /** The Hub's own machine among those a tool is chosen for. */
 export const HUB_MACHINE = "hub-runner";
 
-/** Whether the person chose, under its present terms, that the Hub keeps the tool's login. */
-export function cliToolSelected({ selection }: EnvironmentToolStatus): boolean {
+/** Whether the person chose, under its present terms, where the tool signs in. */
+export function cliToolSelected({ credentials, selection }: EnvironmentToolStatus): boolean {
+  if (credentials === "own") {
+    return selection.machines.length > 0 && !selection.outdated.includes("install");
+  }
   return (
     selection.machines.includes(HUB_MACHINE) &&
     selection.uses.includes("login") &&
@@ -161,6 +164,10 @@ export function cliToolStatusKey(tool: EnvironmentToolStatus): string {
   if (tool.credentials === "locked") return "toolCredentialsLocked";
   if (tool.credentials === "unavailable") return "toolCredentialsUnavailable";
   if (tool.credentials === "corrupt") return "toolCredentialsCorrupt";
+  if (tool.credentials === "own") {
+    const ready = tool.machines?.some(({ state }) => state === "ready");
+    return ready ? "toolOwnLoginReady" : "toolOwnLoginMissing";
+  }
   if (!tool.credentials_saved) return "toolCredentialsMissing";
   return tool.authentication_failed ? "toolAuthenticationFailed" : "toolCredentialsSaved";
 }
@@ -174,6 +181,8 @@ export function cliToolStatusTone(tool: EnvironmentToolStatus): Tone {
     toolCredentialsUnavailable: "danger",
     toolCredentialsCorrupt: "danger",
     toolAuthenticationFailed: "danger",
+    toolOwnLoginReady: "neutral",
+    toolOwnLoginMissing: "warning",
     toolCredentialsSaved: "neutral",
   };
   return colors[cliToolStatusKey(tool)];

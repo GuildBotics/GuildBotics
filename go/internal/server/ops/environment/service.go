@@ -267,6 +267,53 @@ func (s *Service) snapshotDirs(selected string) ([]string, error) {
 	return dirs, nil
 }
 
+// prepareClaude has the environment of Claude Code on the images that the
+// registered workspaces declare, while the person has the tool on the Hub's
+// machine and signed in to it here: the login itself builds the first one.
+func (s *Service) prepareClaude(ctx context.Context) error {
+	home := filepath.Join(s.Data, "msb")
+	choices, err := env.ReadChoices(s.Data, s.Package)
+	if err != nil {
+		return err
+	}
+	contract, _, here := choices.Claude(env.HubMachine)
+	if !here {
+		return nil
+	}
+	login, err := env.ReadClaudeLogin(home, contract)
+	if err != nil || login.State != env.ClaudeReady {
+		return err
+	}
+	recipe, err := env.ClaudeRecipe(filepath.Join(s.Package, "templates"))
+	if err != nil {
+		return err
+	}
+	runtime, err := s.Runtime(ctx)
+	if err != nil {
+		return err
+	}
+	registered, err := workspace.Registered(s.Data)
+	if err != nil {
+		return err
+	}
+	images := []env.ClaudeImage{{}}
+	for _, root := range registered {
+		device, err := s.device(ctx, root)
+		if err != nil {
+			return err
+		}
+		if device.Held != "" {
+			images = append(images, env.ClaudeImage{Reference: device.Image.Reference, Digest: device.Held})
+		}
+	}
+	build := env.ClaudeBuild{Home: home, Nameservers: s.resolvers()(), Runtime: runtime, Output: func(line string) { s.Log.Info(line) }, Log: s.Log}
+	ready, err := build.Prepare(ctx, recipe, images)
+	if err != nil || len(ready) < len(images) {
+		return err
+	}
+	return build.Prune(ctx, ready)
+}
+
 // BeginBuild starts workspace's build output afresh, as a build the
 // screens asked for starts.
 func (s *Service) BeginBuild(workspace string) { s.outputs.Begin(workspace) }
@@ -288,7 +335,7 @@ func (s *Service) RunBuild(ctx context.Context, workspace, language string, buil
 // each pass keeps up the workspace selected then, and what keeps it from
 // being built is told once, until it changes.
 func (s *Service) Upkeep(ctx context.Context, admit func() (func(), bool), selected func() string) {
-	last, lastProblem := "", ""
+	last, lastProblem, lastClaude := "", "", ""
 	env.Upkeep(ctx, func(ctx context.Context) {
 		release, ok := admit()
 		if !ok {
@@ -307,6 +354,14 @@ func (s *Service) Upkeep(ctx context.Context, admit func() (func(), bool), selec
 		if last != workspace {
 			last, lastProblem = workspace, ""
 		}
+		// The other work does not wait for Claude Code's environment.
+		defer func() {
+			problem := env.Spoken(s.prepareClaude(ctx), "en")
+			if problem != "" && problem != lastClaude && ctx.Err() == nil {
+				s.Log.Warn("environment upkeep of Claude Code: " + problem)
+			}
+			lastClaude = problem
+		}()
 		build, notice := upkeepDecision(device.View("en"), &lastProblem)
 		if notice != "" {
 			s.Log.Warn("environment upkeep: " + notice)

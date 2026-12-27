@@ -21,7 +21,7 @@ import (
 func TestARemoteTurnGetsItsLoginFilesAndSavesItsSessionAfterTheRunnersFiles(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	tool, _ := toollogin.Find("claude")
+	tool, _ := toollogin.Find("grok")
 	type asked struct{ tool, id string }
 	checkpoints := make(chan asked, 4)
 	var persistNow atomic.Bool
@@ -30,7 +30,7 @@ func TestARemoteTurnGetsItsLoginFilesAndSavesItsSessionAfterTheRunnersFiles(t *t
 		workspace = t.workspace
 		t.started = &Started{}
 		t.command = environment.Command{Workspace: t.workspace, PersonID: "aiko", WorkKind: "ticket", WorkIdentity: "fixture"}
-		t.tools = map[string]bool{"claude": true}
+		t.tools = map[string]bool{"grok": true}
 		t.checkpoint = func(_ context.Context, tool, id string, persist func() (any, error)) (any, error) {
 			checkpoints <- asked{tool, id}
 			if !persistNow.Load() {
@@ -44,18 +44,18 @@ func TestARemoteTurnGetsItsLoginFilesAndSavesItsSessionAfterTheRunnersFiles(t *t
 		t.Fatal(err)
 	}
 
-	begin := call(ctx, "begin_turn", `{"tool":"claude","cwd":"/work"}`)
+	begin := call(ctx, "begin_turn", `{"tool":"grok","cwd":"/work"}`)
 	if begin.err != nil || begin.code != http.StatusOK || begin.result.Grant == "" {
 		t.Fatalf("begin_turn status = %d, error = %v", begin.code, begin.err)
 	}
 	root := begin.result.Env[tool.Provision.RootEnv]
-	auth := path.Join(root, tool.Provision.Auth)
+	auth := path.Join(root, "stand-in.json")
 	if begin.result.Files[auth] == "" {
 		t.Fatalf("the turn was not given its login: %v", begin.result.Files)
 	}
 	for _, mount := range mounts {
 		if mount.Guest == root {
-			if _, err := os.Lstat(filepath.Join(mount.Host, tool.Provision.Auth)); err == nil {
+			if _, err := os.Lstat(filepath.Join(mount.Host, "stand-in.json")); err == nil {
 				t.Fatal("the login was written on the Hub's mount")
 			}
 		}
@@ -64,7 +64,7 @@ func TestARemoteTurnGetsItsLoginFilesAndSavesItsSessionAfterTheRunnersFiles(t *t
 		t.Fatalf("end_turn status = %d", ended.code)
 	}
 
-	key := map[string]any{"person_id": "aiko", "adapter": "claude", "work_kind": "ticket", "work_identity": "fixture"}
+	key := map[string]any{"person_id": "aiko", "adapter": "grok", "work_kind": "ticket", "work_identity": "fixture"}
 	save := func(id string) turnResponse {
 		data, err := json.Marshal(map[string]any{"record": map[string]any{"key": key, "healthy": true, "provider_session_id": id}})
 		if err != nil {
@@ -77,10 +77,10 @@ func TestARemoteTurnGetsItsLoginFilesAndSavesItsSessionAfterTheRunnersFiles(t *t
 	if saved := save("session-1"); saved.code != http.StatusOK || saved.result.SessionID != "session-1" || saved.result.UpdatedAt != "" {
 		t.Fatalf("save status = %d, %+v", saved.code, saved.result)
 	}
-	if got := <-checkpoints; got != (asked{"claude", "session-1"}) {
+	if got := <-checkpoints; got != (asked{"grok", "session-1"}) {
 		t.Fatalf("checkpoint %+v", got)
 	}
-	if _, found, err := ProviderSessionID(workspace, "aiko", "claude", "ticket", "fixture"); err != nil || found {
+	if _, found, err := ProviderSessionID(workspace, "aiko", "grok", "ticket", "fixture"); err != nil || found {
 		t.Fatalf("a record was saved before the runner's files: %v", err)
 	}
 	persistNow.Store(true)
@@ -88,7 +88,7 @@ func TestARemoteTurnGetsItsLoginFilesAndSavesItsSessionAfterTheRunnersFiles(t *t
 		t.Fatalf("save status = %d, %+v", saved.code, saved.result)
 	}
 	<-checkpoints
-	if id, found, err := ProviderSessionID(workspace, "aiko", "claude", "ticket", "fixture"); err != nil || !found || id != "session-1" {
+	if id, found, err := ProviderSessionID(workspace, "aiko", "grok", "ticket", "fixture"); err != nil || !found || id != "session-1" {
 		t.Fatalf("the record was not saved: %q %v", id, err)
 	}
 	if refused := save("../escape"); refused.code != http.StatusForbidden {

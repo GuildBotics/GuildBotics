@@ -5,6 +5,7 @@ import (
 	"errors"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"time"
 
 	"guildbotics/go/internal/base"
@@ -42,23 +43,36 @@ type Device struct {
 	Resources config.Resources
 	// Image is the declared base image, nil for the recipe's own.
 	Image *config.BaseImage
+	// Held is that image here, "" for the recipe's own or none.
+	Held string
 	// Warning is what a command runs on that the declaration does not name.
 	Warning error
 
 	// refusal is why what the workspace asks for is not ready, nil when it is
 	// at snapshot; parts are ready with only some of its AI CLI tools.
+	// unbuilt is when only that snapshot is not.
 	refusal    error
+	unbuilt    bool
 	snapshot   string
 	parts      []Part
 	partial    error
 	view       DeviceView
 	dnsProblem error
+	// claude is the snapshot of Claude Code's own environment, or why it is
+	// not ready.
+	claude func() (string, error)
 }
 
 // Boot is the snapshot a command that needs the AI CLI tools named boots on,
 // or why it cannot start here. While the snapshot with every tool chosen is
 // not ready, one without a tool the command does not need does.
 func (d *Device) Boot(tools []string) (string, error) {
+	if slices.Contains(tools, ClaudeTool) && d.claude != nil {
+		if err := d.Elsewhere(tools); err != nil {
+			return "", err
+		}
+		return d.claude()
+	}
 	if d.refusal == nil {
 		return d.snapshot, nil
 	}
@@ -68,6 +82,18 @@ func (d *Device) Boot(tools []string) (string, error) {
 		}
 	}
 	return "", d.refusal
+}
+
+// Elsewhere is why a command that needs the AI CLI tools named starts on no other
+// machine either. Claude Code's environment is each machine's own.
+func (d *Device) Elsewhere(tools []string) error {
+	if slices.Contains(tools, ClaudeTool) && (d.unbuilt || d.refusal == nil) {
+		return nil
+	}
+	if d.refusal == nil || slices.ContainsFunc(d.parts, func(p Part) bool { return p.Recipe.has(tools) }) {
+		return nil
+	}
+	return d.refusal
 }
 
 // refuse makes err, unless nil, the refusal unless there is one already,
@@ -199,8 +225,24 @@ func ReadDevice(ctx context.Context, host Host, workspace string, m Machine) *De
 		d.Warning = status.Warning
 		d.refuse(status.Refusal, "image")
 	}
-	d.Image = declared
+	d.Image, d.Held = declared, held
+	d.claude = func() (string, error) {
+		recipe, err := ClaudeRecipe(templates)
+		if err != nil {
+			return "", err
+		}
+		status, err := ReadSnapshotStatus(claudeSnapshots(home), recipe.Name(held))
+		if err == nil && (status.State == SnapshotMissing || status.State == SnapshotBuilding) {
+			err = &vm.Failure{Key: claudeKeys + "preparing"}
+		}
+		if err != nil {
+			return "", err
+		}
+		return status.Ready()
+	}
+	d.unbuilt = d.refusal == nil
 	d.readSnapshot(workspace, recipe, held)
+	d.unbuilt = d.unbuilt && d.refusal != nil
 	return d
 }
 

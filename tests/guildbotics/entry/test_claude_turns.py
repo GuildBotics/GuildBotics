@@ -84,18 +84,16 @@ def _claude(
     guest,
     host,
     log,
-    lines: list[Any] | None,
+    lines: list[Any],
     *,
     parameters: dict | None = None,
     effort: dict | None = None,
     level: str = "",
     **tool: Any,
 ) -> None:
-    """Install Claude Code printing ``lines`` (none installed for ``None``),
-    the brain slot running it, and the command ``ask`` asking it, at the
+    """Install Claude Code printing ``lines``, the brain slot running it, and the command ``ask`` asking it, at the
     effort ``level``; ``resume`` runs ``ask`` in the work's session."""
-    if lines is not None:
-        host.tool("claude", stream_tool(log, lines, **tool))
+    host.tool("claude", stream_tool(log, lines, **tool))
     guest.ai_cli("agent", "claude", parameters=parameters or {}, effort=effort or {})
     frontmatter = f"brain: agent\neffort: {level}\n" if level else "brain: agent\n"
     guest.command("ask", f"---\n{frontmatter}---\nSay hello\n", suffix=".md")
@@ -130,10 +128,8 @@ def _ended(pid: int) -> bool:
 
 @pytest.mark.asyncio
 async def test_a_resumed_turn_runs_claude_in_its_session_and_records_what_it_did(
-    guest, host, tmp_path, monkeypatch
+    guest, host, tmp_path
 ):
-    # The turn inherits the environment's variables: the guest sets this one.
-    monkeypatch.delenv("IS_SANDBOX", raising=False)
     log = tmp_path / "claude.log"
     _seed(host, effective_model="claude-opus-5[1m]", effective_effort="high")
     large = "x" * (2 * 2**16)  # Beyond asyncio's default line limit.
@@ -257,10 +253,6 @@ async def test_a_resumed_turn_runs_claude_in_its_session_and_records_what_it_did
     # Resuming sends the recorded model and effort again.
     assert args[args.index("--model") + 1] == "claude-opus-5[1m]"
     assert args[args.index("--effort") + 1] == "high"
-    assert args[args.index("--permission-mode") + 1] == "bypassPermissions"
-    assert json.loads(args[args.index("--settings") + 1]) == {
-        "sandbox": {"enabled": False}
-    }
     # The member broker the host lent the turn is the only MCP server, its
     # token read from the environment rather than written in the arguments.
     assert "--strict-mcp-config" in args
@@ -277,8 +269,6 @@ async def test_a_resumed_turn_runs_claude_in_its_session_and_records_what_it_did
     }
     env = _logged(log, "env")
     assert env[MEMBER_BROKER_TOKEN_ENV] == "member-token"
-    # Root inside the microVM: without it Claude Code refuses the mode above.
-    assert env["IS_SANDBOX"] == "1"
     (sent,) = [json.loads(line) for line in _logged(log, "stdin").splitlines()]
     assert sent["type"] == "user" and sent["message"]["role"] == "user"
     (prompt,) = sent["message"]["content"]
@@ -286,11 +276,6 @@ async def test_a_resumed_turn_runs_claude_in_its_session_and_records_what_it_did
     assert prompt["text"].endswith("\n\nSay hello")
 
     events = host.events()
-    (policy,) = [event for event in events if event.kind is AgentEventKind.APPROVAL]
-    assert (policy.approval, policy.details) == (
-        "bypassPermissions",
-        {"bash_sandbox": False},
-    )
     (initialized,) = [event for event in events if event.name == "initialized"]
     assert initialized.details == {"model": "claude-sonnet-5", "tools": ["Bash"]}
     assert [
@@ -388,9 +373,6 @@ def own_environment(host, monkeypatch):
     login, an endpoint and a state directory."""
     for name in ("IS_SANDBOX", "ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN"):
         monkeypatch.delenv(name, raising=False)
-    monkeypatch.setenv("PATH", f"{host.bin}{os.pathsep}{os.environ['PATH']}")
-    monkeypatch.setenv("GUILDBOTICS_CLAUDE_POLICY", "policy-1")
-    monkeypatch.setenv("GUILDBOTICS_CLAUDE_CONTRACT", "claude-ai")
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", "/fixture/claude")
     host.turn_env = {
         "ANTHROPIC_AUTH_TOKEN": "lent-token",
@@ -410,7 +392,8 @@ async def test_claude_in_its_own_environment_runs_with_its_own_login_and_sandbox
     host.turn_files = {str(login): '{"stand_in": true}'}
     # Its first line is the start of a session, answered with its protection;
     # the work follows only then.
-    _claude(guest, host, log, [_applied(), "read_user", _init(), _result()])
+    lines = [_applied(), "read_user", _init(), _result()]
+    _claude(guest, host, log, lines, protects=False)
 
     reply = await guest.run("ask")
 
@@ -465,13 +448,15 @@ async def test_claude_whose_login_is_not_the_chosen_contracts_starts_no_work(
     guest, host, tmp_path, login, said
 ):
     log = tmp_path / "claude.log"
-    _claude(guest, host, log, [_applied(), "read_user", _result()], login=login)
+    _claude(guest, host, log, [_result()], login=login)
 
     reply = await guest.run("ask")
 
     assert reply.failure is not None
     result = reply.failure.cli_agent_result
-    assert result is not None and result["error_category"] == "configuration"
+    assert result is not None and result["error_category"] == "authentication"
+    # The host is told, so that it gives this machine no more such work.
+    assert [(e.tool, e.failed) for e in host.credentials()] == [("claude", True)]
     assert said in json.dumps(result)
     # It was asked, and never started; what it told of the account is not kept.
     assert argv(log) == []
@@ -496,7 +481,8 @@ async def test_claude_that_did_not_apply_its_protection_is_given_no_work(
     if not start:
         monkeypatch.setattr(claude, "_START_SECONDS", 0.5)
     log = tmp_path / "claude.log"
-    _claude(guest, host, log, [*start, "read_user"], linger=True)
+    lines = [*start, "read_user"]
+    _claude(guest, host, log, lines, linger=True, protects=False)
 
     reply = await guest.run("ask")
 
@@ -519,7 +505,7 @@ async def test_claude_whose_sandbox_cannot_start_says_so_itself(
     guest, host, tmp_path, start
 ):
     lines = [*start, _error_result("sandbox required")]
-    _claude(guest, host, tmp_path / "log", lines)
+    _claude(guest, host, tmp_path / "log", lines, protects=False)
 
     reply = await guest.run("ask")
 
@@ -645,6 +631,23 @@ async def test_the_model_and_effort_claude_runs_with(
         ),
         pytest.param(
             [
+                _init(),
+                {
+                    "type": "assistant",
+                    "session_id": "session-1",
+                    "error": "authentication_failed",
+                    "message": {"content": [{"type": "text", "text": "Run /login"}]},
+                },
+                _error_result("Run /login"),
+            ],
+            {},
+            "authentication",
+            {},
+            True,
+            id="authentication-not-retried",
+        ),
+        pytest.param(
+            [
                 _api_retry("overloaded"),
                 _init(),
                 _api_retry("rate_limit"),
@@ -734,16 +737,12 @@ async def test_the_model_and_effort_claude_runs_with(
             True,
             id="exit-without-a-result",
         ),
-        pytest.param(None, {}, "process", {}, False, id="not-installed"),
     ],
 )
 async def test_how_a_failed_claude_turn_ends(
     guest, host, tmp_path, lines, tool, category, details, rotated
 ):
     log = tmp_path / "claude.log"
-    if lines is None:
-        # Nothing the tests' own environment offers either.
-        host.turn_env = {"PATH": str(host.bin)}
     _claude(guest, host, log, lines, **tool)
 
     reply = await guest.run("ask")
@@ -763,7 +762,7 @@ async def test_how_a_failed_claude_turn_ends(
     # A session is given up when it cannot be trusted; one only held back
     # by a limit stays the work's to resume.
     assert unhealthy == ([category] if rotated else [])
-    if not rotated and lines:
+    if not rotated:
         record = host.conversation()
         assert (record.provider_session_id, record.healthy) == ("session-1", True)
 

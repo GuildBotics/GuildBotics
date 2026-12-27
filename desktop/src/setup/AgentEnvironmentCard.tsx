@@ -48,8 +48,10 @@ import {
   memberAvatarUrl,
   type AgentEnvironmentStatusResponse,
   type EnvironmentToolStatus,
+  type MachineLoginState,
   type SnapshotState,
 } from "../api/client";
+import { useRunnerLabel } from "../repository/query/hooks";
 import { useServerMachineLabel } from "../serverMachine";
 
 /** Anchor for a system alert to scroll to. */
@@ -415,6 +417,56 @@ function ToolMembers({ members }: { members: EnvironmentToolStatus["members"] })
   );
 }
 
+const MACHINE_LOGIN_TONES: Record<MachineLoginState, Tone> = {
+  "": "neutral",
+  ready: "neutral",
+  preparing: "neutral",
+  not_set_up: "warning",
+  signed_out: "warning",
+  other_contract: "danger",
+  check_failed: "danger",
+  refused: "danger",
+};
+
+/** How a tool that signs in by itself stands on each machine, and how to sign in there. */
+function MachineLogins({ tool }: { tool: EnvironmentToolStatus }) {
+  const { t } = useTranslation();
+  const hub = useServerMachineLabel();
+  const label = useRunnerLabel();
+  return (
+    <Stack gap="xs">
+      <Table
+        w="fit-content"
+        horizontalSpacing={0}
+        verticalSpacing={4}
+        withRowBorders={false}
+        aria-label={t("setup.intelligence.environment.machineLogins", { tool: tool.label })}
+      >
+        <Table.Tbody>
+          {tool.machines?.map(({ machine, state }) => (
+            <Table.Tr key={machine}>
+              <Table.Th scope="row" fw="normal">
+                {machine === HUB_MACHINE ? hub : label(machine)}
+              </Table.Th>
+              <Table.Td pl="md">
+                <StateBadge
+                  tone={tool.members.length === 0 ? "neutral" : MACHINE_LOGIN_TONES[state]}
+                >
+                  {t(`setup.intelligence.environment.machineLogin.${state || "unknown"}`)}
+                </StateBadge>
+              </Table.Td>
+            </Table.Tr>
+          ))}
+        </Table.Tbody>
+      </Table>
+      <Text size="xs" c="dimmed">
+        {t("setup.intelligence.environment.machineLoginHint", { tool: tool.label })}
+      </Text>
+      <EnvironmentCommand command={tool.login_command} />
+    </Stack>
+  );
+}
+
 /** One tool's login on this device, with the command that performs it. */
 function ToolLogin({ tool }: { tool: EnvironmentToolStatus }) {
   const { t } = useTranslation();
@@ -439,11 +491,11 @@ function ToolLogin({ tool }: { tool: EnvironmentToolStatus }) {
     return undecided &&
       terms &&
       cliToolOffers(terms, "install") &&
-      cliToolOffers(terms, "login") ? null : (
+      (tool.credentials === "own" || cliToolOffers(terms, "login")) ? null : (
       <Text size="xs">{tool.problem}</Text>
     );
   }
-  const command = tool.login_command;
+  if (tool.credentials === "own") return <MachineLogins tool={tool} />;
   const check = tool.usage_check;
   const resultKey = tool.authentication_failed
     ? "toolAuthenticationFailed"
@@ -453,7 +505,6 @@ function ToolLogin({ tool }: { tool: EnvironmentToolStatus }) {
         ? "usageSucceeded"
         : null;
   const credentialKey = cliToolStatusKey(tool);
-  const browserLogin = ["codex", "claude", "grok"].includes(tool.name);
   const tone =
     tool.members.length === 0
       ? "neutral"
@@ -489,16 +540,8 @@ function ToolLogin({ tool }: { tool: EnvironmentToolStatus }) {
           )}
         </Text>
       )}
-      {!browserLogin && (
-        <>
-          <Text size="xs" c="dimmed">
-            {t("setup.intelligence.environment.loginHint")}
-          </Text>
-          <EnvironmentCommand command={command} />
-        </>
-      )}
       <Group gap="xs">
-        {browserLogin && <BrowserToolLogin tool={tool.name} />}
+        <BrowserToolLogin tool={tool.name} />
         {tool.usage_supported && (
           <Button
             size="compact-xs"

@@ -53,6 +53,8 @@ type Work struct {
 	id         string
 	checkout   *Checkout
 	allocation ci.Usage
+	// claude is set for a run of Claude Code.
+	claude *claudeWork
 }
 
 // Checkout is the checkout a run works in: Key names the work item's
@@ -94,6 +96,16 @@ func NewSnapshot(image *config.BaseImage, names func(runner, held string) []stri
 	return Snapshot{image, names}
 }
 
+// digest is the declared image's for architecture, "" for the default one;
+// false when it is not declared for it.
+func (s Snapshot) digest(architecture string) (string, bool) {
+	if s.image == nil {
+		return "", true
+	}
+	digest, declared := s.image.Digests[architecture]
+	return digest, declared
+}
+
 // on is the snapshot's name on the runner that reported report, if it
 // holds it: a custom one also needs the declared image for its CPU.
 func (s Snapshot) on(runner string, report *ci.RunnerReport) (string, bool) {
@@ -101,15 +113,11 @@ func (s Snapshot) on(runner string, report *ci.RunnerReport) (string, bool) {
 	if inventory == nil {
 		return "", false
 	}
-	digest := ""
-	if s.image != nil {
-		var ok bool
-		digest, ok = s.image.Digests[report.Architecture]
-		if !ok || !slices.ContainsFunc(report.Images, func(held ci.Image) bool {
-			return held.Architecture == report.Architecture && held.Digest == digest && held.Supports(s.image.Reference)
-		}) {
-			return "", false
-		}
+	digest, declared := s.digest(report.Architecture)
+	if !declared || s.image != nil && !slices.ContainsFunc(report.Images, func(held ci.Image) bool {
+		return held.Architecture == report.Architecture && held.Digest == digest && held.Supports(s.image.Reference)
+	}) {
+		return "", false
 	}
 	for _, name := range s.names(runner, digest) {
 		if slices.Contains(inventory.Snapshots, name) {
@@ -196,8 +204,12 @@ type Hub struct {
 	active     map[string]activeRun
 	locations  map[string]*location
 	runnerSeen map[string]time.Time
-	dirty      bool
-	changed    chan struct{}
+	// claude is what each runner last told of Claude Code's login there, and
+	// claudeRefused the logins that work could not use since.
+	claude        map[string]runnerClaude
+	claudeRefused map[string]string
+	dirty         bool
+	changed       chan struct{}
 }
 
 type waiter struct {
@@ -243,7 +255,8 @@ func Open(file string, log *slog.Logger) (*Hub, error) {
 		}
 	}
 	h := &Hub{file: file, log: log, active: map[string]activeRun{}, locations: locations,
-		runnerSeen: map[string]time.Time{}, changed: make(chan struct{})}
+		runnerSeen: map[string]time.Time{}, changed: make(chan struct{}),
+		claude: map[string]runnerClaude{}, claudeRefused: map[string]string{}}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if compact(h.locations, func(runner string) bool { return runner == HubRunner }) {
@@ -405,10 +418,10 @@ func (h *Hub) FillLocalCapacity(capacity *branvil.MemberRunCapacity) bool {
 			usage := ci.Capacity(machine, capacity.Limits)
 			total = &usage
 		}
-		places = append(places, placeTotal{true, HubRunner, total, capacity.Limits.MemberAllocation(), capacity.HubDiskPaused, disk})
+		places = append(places, placeTotal{true, HubRunner, total, capacity.Limits.MemberAllocation(), capacity.HubDiskPaused, disk, false})
 	}
 	for _, runner := range capacity.Remote {
-		places = append(places, placeTotal{runner.Online, runner.Name, runner.Total, runner.Allocation, runner.DiskPaused, runner.Disk})
+		places = append(places, placeTotal{runner.Online, runner.Name, runner.Total, runner.Allocation, runner.DiskPaused, runner.Disk, runner.Unavailable})
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -640,12 +653,13 @@ func (h *Hub) collect(registered func(string) bool, workspaces []string) {
 // placed on it; it is always told the checkouts it keeps.
 func (h *Hub) RemoteClaim(name string, report *ci.RunnerReport, capacity *branvil.MemberRunCapacity) *ci.ClaimedWork {
 	inventory := report.MemberRuns
-	if inventory == nil {
-		return nil
-	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.observe(name, inventory)
+	if inventory == nil {
+		delete(h.claude, name)
+		return nil
+	}
+	h.observe(name, report)
 	var claim *ci.MemberClaim
 	if capacity != nil {
 		if place, ok := h.assign(name, capacity.HubMachine, capacity); ok && place.lease != nil {
@@ -662,7 +676,8 @@ func (h *Hub) RemoteClaim(name string, report *ci.RunnerReport, capacity *branvi
 
 // observe takes runner name's inventory: its closed checkouts it no longer
 // holds go. h.mu is held.
-func (h *Hub) observe(name string, inventory *ci.MemberInventory) {
+func (h *Hub) observe(name string, report *ci.RunnerReport) {
+	inventory := report.MemberRuns
 	count := len(h.locations)
 	maps.DeleteFunc(h.locations, func(_ string, place *location) bool {
 		return place.Runner == name && place.Closed && !place.running && !slices.Contains(inventory.Checkouts, place.Slot)
@@ -672,6 +687,14 @@ func (h *Hub) observe(name string, inventory *ci.MemberInventory) {
 		h.save()
 	}
 	h.runnerSeen[name] = h.clock().Now()
+	delete(h.claude, name)
+	if told := inventory.Claude; told != nil {
+		h.claude[name] = runnerClaude{
+			environment.ClaudeLogin{Contract: told.Contract, State: environment.ClaudeState(told.State), ID: told.ID, Disk: told.Disk},
+			*report,
+			inventory.Preparation == nil || inventory.Preparation.State != ci.PreparationFailed,
+		}
+	}
 	h.notify()
 }
 
@@ -820,6 +843,7 @@ type candidate struct {
 	usage   ci.Usage
 
 	plannedMemoryMiB uint64
+	claudeBusy       bool
 	idleRepositories map[string]bool
 }
 
@@ -831,11 +855,14 @@ func (c *candidate) snapshot(w *Work) (string, bool) {
 }
 
 // runs is whether the machine can run w at all.
-func (c *candidate) runs(w *Work) bool {
+func (c *candidate) runs(w *Work, h *Hub) bool {
 	if c.report != nil {
 		if _, ok := c.snapshot(w); !ok {
 			return false
 		}
+	}
+	if w.claude != nil && (!w.claude.allowed(c.name) || h.claudeStands(w, c.name) != environment.ClaudeReady) {
+		return false
 	}
 	return c.limits.MemberAllocation().Fits(c.machine, c.limits)
 }
@@ -843,7 +870,7 @@ func (c *candidate) runs(w *Work) bool {
 // rank is how well the machine suits w, if it can run it at all; others
 // are the machines of the pass.
 func (c *candidate) rank(w *Work, h *Hub, now time.Time, others []*candidate) (rank, bool) {
-	if !c.runs(w) {
+	if !c.runs(w, h) || w.claude != nil && c.claudeBusy {
 		return 0, false
 	}
 	checkout := w.checkout
@@ -858,7 +885,7 @@ func (c *candidate) rank(w *Work, h *Hub, now time.Time, others []*candidate) (r
 			return rankExisting, true
 		}
 		wait := relocateAfter
-		if slices.ContainsFunc(others, func(o *candidate) bool { return o.name == place.Runner && o.runs(w) }) {
+		if slices.ContainsFunc(others, func(o *candidate) bool { return o.name == place.Runner && o.runs(w, h) }) {
 			wait = relocateFromBusyAfter
 		}
 		if !place.waitingSince.IsZero() && now.Sub(place.waitingSince) < wait {
@@ -908,6 +935,7 @@ func (h *Hub) nextAssignment(requesting string, hub *ci.Machine, capacity *branv
 		members := h.usage(HubRunner)
 		candidates = append(candidates, &candidate{name: HubRunner, machine: hub, limits: capacity.Limits,
 			usage:            members.Plus(ci.Usage{MemoryMiB: capacity.CI.MemoryMiB}),
+			claudeBusy:       h.claudeBusy(HubRunner),
 			idleRepositories: h.idleRepositories(HubRunner, nil)})
 	}
 	for _, runner := range capacity.Remote {
@@ -918,7 +946,7 @@ func (h *Hub) nextAssignment(requesting string, hub *ci.Machine, capacity *branv
 		members := h.usage(runner.Name)
 		usage := members.Plus(ci.Usage{MemoryMiB: ready.CI.MemoryMiB})
 		candidates = append(candidates, &candidate{name: runner.Name, report: &ready.Report, machine: ready.Report.Machine,
-			usage: usage, limits: ready.Limits,
+			usage: usage, limits: ready.Limits, claudeBusy: h.claudeBusy(runner.Name),
 			idleRepositories: h.idleRepositories(runner.Name, ready.Report.MemberRuns)})
 	}
 	if !slices.ContainsFunc(candidates, func(c *candidate) bool { return c.name == requesting }) {
@@ -977,7 +1005,7 @@ func (h *Hub) nextAssignment(requesting string, hub *ci.Machine, capacity *branv
 		}
 		allocation := selected.limits.MemberAllocation()
 		selected.usage = selected.usage.Plus(allocation)
-
+		selected.claudeBusy = selected.claudeBusy || w.work.claude != nil
 		selected.plannedMemoryMiB += allocation.MemoryMiB
 		if checkout := w.work.checkout; checkout != nil &&
 			(selectedRank == rankIdle || selectedRank == rankExisting && h.locations[checkout.Key].Closed) {
@@ -1009,6 +1037,8 @@ type placeTotal struct {
 	allocation ci.Usage
 	paused     bool
 	disk       *ci.Disk
+	// unavailable is a runner that can start no microVM for now.
+	unavailable bool
 }
 
 // rejectUnplaceable refuses the waiting work that fits no eligible
@@ -1022,7 +1052,10 @@ func (h *Hub) rejectUnplaceable(places []placeTotal) {
 		checkout := w.work.checkout
 		remote := checkout != nil
 		report := w.work.reportWait
-		offline, unchosen := false, false
+		unchosen := false
+		// awaited is why the machines that may take the work later cannot yet.
+		awaited := ""
+		var unready environment.ClaudeUnready
 		for _, place := range places {
 			if place.name != HubRunner {
 				if !remote {
@@ -1030,6 +1063,20 @@ func (h *Hub) rejectUnplaceable(places []placeTotal) {
 				}
 				if len(checkout.Snapshot.names(place.name, "")) == 0 {
 					unchosen = true
+					continue
+				}
+			}
+			if claude := w.work.claude; claude != nil {
+				if !claude.allowed(place.name) {
+					unchosen = true
+					continue
+				}
+				state := h.claudeStands(w.work, place.name)
+				// What a machine told before it went away may have changed there, and
+				// a runner that prepares its environment takes the work after that.
+				underway := state == environment.ClaudePreparing && h.claude[place.name].underway
+				if place.online && !place.unavailable && !underway && state != environment.ClaudeReady && state != "" {
+					unready = append(unready, environment.ClaudeMachine{Machine: place.name, State: state})
 					continue
 				}
 			}
@@ -1041,21 +1088,29 @@ func (h *Hub) rejectUnplaceable(places []placeTotal) {
 				paused = append(paused, place)
 				continue
 			}
-			if place.online {
+			switch {
+			case !place.online:
+				awaited = cmp.Or(awaited, "runner_offline")
+			case place.unavailable:
+				awaited = "runner_unavailable"
+			default:
 				if report != nil {
 					report("")
 				}
 				return false
 			}
-			offline = true
 		}
 		if len(paused) > 0 {
 			w.reply <- Admission{Err: paused}
 			return true
 		}
-		if offline {
+		if len(unready) > 0 && awaited == "" {
+			w.reply <- Admission{Err: unready}
+			return true
+		}
+		if awaited != "" {
 			if report != nil {
-				report("runner_offline")
+				report(awaited)
 			}
 			return false
 		}

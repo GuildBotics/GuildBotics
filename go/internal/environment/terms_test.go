@@ -1,6 +1,7 @@
 package environment
 
 import (
+	"cmp"
 	"encoding/json/v2"
 	"fmt"
 	"slices"
@@ -114,14 +115,14 @@ func termsProblems(ledger termsLedger, tools []pinnedTool) []string {
 		for _, method := range judged.Methods {
 			if method.Login == "" {
 				continue
-			} else if method.Login == tool.Provision.Broker.Format {
+			} else if method.Login == cmp.Or(tool.Provision.Broker.Format, "own") {
 				used++
 			} else {
 				report("%s: signs in with %s", tool.Name, method.Login)
 			}
 		}
 		if used != 1 {
-			report("%s: %d ways to sign in for %s", tool.Name, used, tool.Provision.Broker.Format)
+			report("%s: %d ways to sign in for %s", tool.Name, used, cmp.Or(tool.Provision.Broker.Format, "own"))
 		}
 		if judged.Version == "" || judged.Checked == "" || len(judged.Recheck) == 0 {
 			report("%s: no version, date or recheck", tool.Name)
@@ -197,7 +198,7 @@ func TestTermsLeftBehindByAChangeAreFound(t *testing.T) {
 			ledger.Tools["codex"] = tool
 			return tools
 		}},
-		{"lost used way to sign in", "claude: 0 ways to sign in for claude-oauth", func(ledger *termsLedger, tools []pinnedTool) []pinnedTool {
+		{"lost used way to sign in", "claude: 0 ways to sign in for own", func(ledger *termsLedger, tools []pinnedTool) []pinnedTool {
 			tool := ledger.Tools["claude"]
 			tool.Methods = tool.Methods[1:]
 			ledger.Tools["claude"] = tool

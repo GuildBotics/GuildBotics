@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/branvil"
 	"guildbotics/go/internal/branvil/branviltest"
 	"guildbotics/go/internal/client"
@@ -75,6 +76,10 @@ func snapshot(t *testing.T, digest string, more ...string) string {
 	return recipe.Name(digest)
 }
 
+// holdClaude is the file of the runtime home that holds the builds of Claude
+// Code's environment.
+const holdClaude = "hold-claude"
+
 // standInRuntime stands in for a runner's microVM runtime: it
 // builds a snapshot by making its directory unless it installs a tool
 // of failing on a custom image, and removes one by deleting it.
@@ -89,12 +94,18 @@ func (s standInRuntime) VolumeKeys(_ context.Context, prefix string) ([]string, 
 	return held, err
 }
 func (standInRuntime) RemoveVolume(context.Context, string) error { return nil }
-func (s standInRuntime) BuildSnapshot(_ context.Context, b vm.Build) (string, error) {
+func (s standInRuntime) BuildSnapshot(ctx context.Context, b vm.Build) (string, error) {
 	for _, step := range b.Steps {
 		b.Output("[" + step.Label + "]")
 		if b.Digest != "" && slices.Contains(s.failing, step.Label) {
 			return "", &vm.Failure{Key: "intelligences.agent_environment.runtime.build_step_failed", Params: []string{"step", step.Label, "code", "1"}, Step: step.Label}
 		}
+	}
+	for strings.HasPrefix(b.Dir, filepath.Join(s.home, "claude")) && ctx.Err() == nil {
+		if _, err := os.Stat(filepath.Join(s.home, holdClaude)); err != nil {
+			break
+		}
+		time.Sleep(time.Millisecond)
 	}
 	path := filepath.Join(b.Dir, b.Name(b.Digest))
 	return path, os.Mkdir(path, 0o755)
@@ -542,5 +553,102 @@ func hasWhatAClaudeLoginNeeds(t *testing.T, plant func(t *testing.T, runner stri
 	}
 	if entries, err := os.ReadDir(snapshotsOf(m.runner)); err != nil || len(entries) != 0 {
 		t.Errorf("built %v %v before the person signs in", entries, err)
+	}
+}
+
+// A runner whose person signed in to Claude Code prepares its environment, on
+// the image a workspace declares too, and tells the Hub that it is ready. It
+// boots no such work once the person takes the choice back.
+func TestARunnerSignedInToClaudeTellsWhenItIsReady(t *testing.T) {
+	t.Parallel()
+	cpu := ci.Architecture()
+	m := startMachine(t, true, map[string]string{cpu: digest}, held(cpu), func(runner string) {
+		chooseClaude(t, runner)
+		write(t, filepath.Join(runner, "msb-home", "claude-login.json"), `{"contract":"claude-ai","state":"ready","id":"one","disk":"disk"}`)
+		write(t, filepath.Join(runner, "msb-home", holdClaude), "")
+		// All the rest is there already.
+		pkg := filepath.Join(runner, "member-runs", "package", base.BuildVersion())
+		if err := os.CopyFS(filepath.Join(pkg, "templates"), os.DirFS(filepath.Join(packageDir(t), "templates"))); err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range []string{snapshot(t, ""), snapshot(t, digest)} {
+			if err := os.Mkdir(filepath.Join(snapshotsOf(runner), name), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+	recipe, err := environment.ClaudeRecipe(filepath.Join(packageDir(t), "templates"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var states []string
+	deadline := time.Now().Add(30 * time.Second)
+	// The other work does not wait for this environment, which is on its way.
+	for {
+		told := m.worker.Inventory(t.Context(), m.api)
+		if slices.Contains(told.Snapshots, snapshot(t, "")) && slices.Contains(told.Snapshots, snapshot(t, digest)) &&
+			told.Preparation != nil && told.Preparation.State == ci.PreparationPreparing {
+			if told.Claude == nil || told.Claude.State != "preparing" {
+				t.Fatalf("told %+v", told.Claude)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("told %v", told.Snapshots)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err := os.Remove(filepath.Join(m.runner, "msb-home", holdClaude)); err != nil {
+		t.Fatal(err)
+	}
+	for !slices.Contains(states, "ready") {
+		if time.Now().After(deadline) {
+			t.Fatalf("told %v", states)
+		}
+		told := m.worker.Inventory(t.Context(), m.api)
+		if told.Claude == nil {
+			time.Sleep(10 * time.Millisecond)
+			continue
+		}
+		states = append(states, told.Claude.State)
+		want := []string{recipe.Name(""), recipe.Name(digest)}
+		if ready := told.Claude.State == "ready"; ready != slices.Contains(told.Snapshots, want[0]) || ready && !slices.Contains(told.Snapshots, want[1]) {
+			t.Fatalf("told %+v with %v", told.Claude, told.Snapshots)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	write(t, filepath.Join(m.runner, "member-runs", "claude-choice.json"), `{"contract":"claude-ai"}`)
+	if told := m.worker.Inventory(t.Context(), m.api); told.Claude != nil {
+		t.Errorf("told %+v after the choice was taken back", told.Claude)
+	}
+}
+
+// While the person's sign-in, a process of its own, builds the environment of
+// Claude Code, a runner tells that it is on its way, not that it failed.
+func TestARunnerWaitsForTheEnvironmentASignInBuilds(t *testing.T) {
+	t.Parallel()
+	m := startMachine(t, true, nil, nil, func(runner string) {
+		chooseClaude(t, runner)
+		home := filepath.Join(runner, "msb-home")
+		write(t, filepath.Join(home, "claude-login.json"), `{"contract":"claude-ai","state":"ready","id":"one","disk":"disk"}`)
+		dir := environment.ClaudeSnapshotsDir(home)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		lock, err := base.TryLock(filepath.Join(dir, vm.SnapshotBuildLock))
+		if err != nil || lock == nil {
+			t.Fatalf("the build of the sign-in: %v %v", lock, err)
+		}
+		t.Cleanup(lock.Release)
+	})
+	row := m.row(func(row map[string]jsontext.Value) bool {
+		told := row["member_run_preparation"]
+		return told != nil && !slices.Contains([]string{"null", `{"state":"preparing"}`}, compact(t, told))
+	})
+	if told := compact(t, row["member_run_preparation"]); told != `{"state":"ready"}` {
+		t.Errorf("told %s", told)
+	}
+	if told := m.worker.Inventory(t.Context(), m.api).Claude; told == nil || told.State != "preparing" {
+		t.Errorf("told %+v", told)
 	}
 }

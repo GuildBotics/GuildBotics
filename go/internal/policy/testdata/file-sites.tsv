@@ -51,9 +51,9 @@ device	go/internal/client/backup.go configureBackup os.Remove x1
 device	go/internal/client/backup_service.go backupDaemon base.AtomicWriteMode x1
 device	go/internal/client/backup_service.go backupDaemon os.Remove x1
 device	go/internal/client/backup_service.go backupToken base.ReadIfPresent x1
-device	go/internal/client/claude.go ClaudeHere.Choice base.ReadIfPresent x1
 device	go/internal/client/claude.go OpenClaudeHere os.Stat x1
 device	go/internal/client/claude.go forgetClaudeChoice os.Remove x1
+device	go/internal/client/claude.go heldClaudeChoice base.ReadIfPresent x1
 device	go/internal/client/claude.go keepClaudeChoice base.AtomicWrite x1
 device	go/internal/client/claude.go keepClaudeChoice base.ReadIfPresent x1
 device	go/internal/client/enroll.go Leave os.Lstat x1
@@ -204,7 +204,11 @@ fixture	go/internal/environment/choicetest/choicetest.go Package os.DirFS x1
 fixture	go/internal/environment/choicetest/choicetest.go Revise os.ReadFile x1
 fixture	go/internal/environment/choicetest/choicetest.go revise os.MkdirAll x1
 fixture	go/internal/environment/choicetest/choicetest.go revise os.WriteFile x1
+device	go/internal/environment/claudelogin.go LocalClaude.Delete os.Remove x1
+device	go/internal/environment/claudelogin.go LocalClaude.Delete os.RemoveAll x1
 image	go/internal/environment/claudelogin.go LocalClaude.hold base.TryLock x1
+device	go/internal/environment/claudelogin.go LocalClaude.keep base.AtomicWrite x1
+device	go/internal/environment/claudelogin.go ReadClaudeLogin base.ReadIfPresent x1
 image	go/internal/environment/configuration.go Configuration.Close os.RemoveAll x1
 image	go/internal/environment/configuration.go Configuration.copyDirectory os.Mkdir x1
 image	go/internal/environment/configuration.go Configuration.copySource os.Mkdir x1

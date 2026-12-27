@@ -2,6 +2,7 @@ package commands
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
 	"log/slog"
@@ -113,6 +114,43 @@ func TestHostConversationWritesAndRotatesOnlyItsBoundWork(t *testing.T) {
 	if _, found, err := ProviderSessionID(root, "mira", "codex", "ticket", "ticket-a"); found || err == nil ||
 		!strings.Contains(err.Error(), files[0]) || !strings.Contains(err.Error(), "Go map") {
 		t.Fatalf("provider session decode failure: found=%t, err=%v", found, err)
+	}
+}
+
+// Claude Code goes on with a conversation only where it is: with another disk,
+// that of another machine or of a later sign-in, the work starts a new one. Its
+// session files never come to the Hub.
+func TestAConversationOfClaudeCodeGoesOnOnlyOnItsDisk(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	command := environment.Command{Workspace: root, PersonID: "mira", WorkKind: "ticket", WorkIdentity: "ticket-a", Claude: &environment.Claude{}}
+	turnsOn := func(disk string) func(call, data string) map[string]any {
+		state := &turns{started: &Started{}, command: command, workspace: root, lang: "en", tools: map[string]bool{"claude": true},
+			claudeDisk: disk, checkpoint: func(context.Context, string, string, func() (any, error)) (any, error) {
+				t.Error("the session was taken off its machine")
+				return nil, nil
+			}}
+		return func(call, data string) map[string]any {
+			t.Helper()
+			answer, failure := state.call(t.Context(), call, jsontext.Value(data))
+			if failure != nil {
+				t.Fatalf("%s on %q: %v", call, disk, failure)
+			}
+			return answer.(map[string]any)
+		}
+	}
+	const key = `"key":{"person_id":"mira","work_kind":"ticket","work_identity":"ticket-a","adapter":"claude"}`
+	const resolve = "{" + key + `,"policy":"auto","model":""}`
+	here := turnsOn("disk-1")
+	here("save", `{"record":{`+key+`,"healthy":true,"provider_session_id":"session-1"}}`)
+	if again := here("resolve", resolve); again["provider_session_id"] != "session-1" || again[claudeDiskField] != nil {
+		t.Errorf("on its disk: %v", again)
+	}
+	// A read-only command has none.
+	for _, disk := range []string{"disk-2", ""} {
+		if fresh := turnsOn(disk)("resolve", resolve); fresh["provider_session_id"] != "" || fresh["rotation_reason"] != "other_machine" {
+			t.Errorf("on %q: %v", disk, fresh)
+		}
 	}
 }
 

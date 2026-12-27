@@ -244,6 +244,13 @@ func preparationReportsActualWork(ctx context.Context, c *vmtest.Checks, home, r
 	keys, err := r.VolumeKeys(ctx, environment.BuildCacheVolumePrefix)
 	c.Expect(err == nil && slices.Equal(keys, []string{kept}), "the build caches: %v %v", keys, err)
 
+	// A check that fails takes nothing away from what is prepared here.
+	checkAgain()
+	w.Inventory(ctx, api)
+	next("preparation").reply <- func(w http.ResponseWriter) { w.WriteHeader(http.StatusServiceUnavailable) }
+	report = settled()
+	c.Expect(state(report) == `{"state":"failed","reason":"check"}` && slices.Equal(report.Snapshots, []string{snapshot}), "a failed check: %+v", report)
+
 	// A checkout the Hub no longer keeps loses its clones' disk, and then
 	// its directory, which the inventory reports.
 	work := filepath.Join(workRoot, "work")
@@ -470,5 +477,40 @@ func TestOfferedResultWhenHubClosesRelay(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+// A run of Claude Code the Hub gave before the person's choice reached it boots
+// nothing here: what this machine last heard of the choice decides.
+func TestARunnerBootsClaudeCodeOnlyAsThePersonChose(t *testing.T) {
+	root, home := t.TempDir(), t.TempDir()
+	if err := os.CopyFS(filepath.Join(packageAt(root), "templates"), os.DirFS("../../../guildbotics/templates")); err != nil {
+		t.Fatal(err)
+	}
+	recipe, err := environment.ClaudeRecipe(filepath.Join(packageAt(root), "templates"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(environment.ClaudeSnapshotsDir(home), recipe.Name("")), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	w := NewWorker(WorkerOptions{Root: root, VMHome: home, Log: slog.New(slog.DiscardHandler)})
+	plan := memberrun.Plan{Snapshot: recipe.Name(""), Claude: &memberrun.Claude{Contract: "claude-ai", Conversations: "conversations"}}
+	for _, c := range []struct {
+		name   string
+		choice *ci.ClaudeChoice
+		boots  bool
+	}{
+		{"never heard of", nil, false},
+		{"another contract", &ci.ClaudeChoice{Contract: "console", Chosen: true, Here: true}, false},
+		{"chosen", &ci.ClaudeChoice{Contract: "claude-ai", Chosen: true, Here: true}, true},
+		{"taken back", &ci.ClaudeChoice{Contract: "claude-ai", Chosen: true}, false},
+	} {
+		if err := keepClaudeChoice(root, c.choice); err != nil {
+			t.Fatal(err)
+		}
+		if _, claude, err := w.booted(plan); (err == nil) != c.boots || (claude != nil) != c.boots {
+			t.Errorf("%s: %+v %v", c.name, claude, err)
+		}
 	}
 }

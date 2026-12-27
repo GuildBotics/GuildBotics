@@ -8,9 +8,11 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/environment"
+	"guildbotics/go/internal/protocol/memberrun"
 	"guildbotics/go/internal/runner"
 	"guildbotics/go/internal/runner/ci"
 	"guildbotics/go/internal/vm"
@@ -36,6 +38,86 @@ func keepClaudeChoice(root string, choice *ci.ClaudeChoice) error {
 		return err
 	}
 	return base.AtomicWrite(file, data)
+}
+
+// heldClaudeChoice is the choice kept in root.
+func heldClaudeChoice(root string) (ci.ClaudeChoice, error) {
+	var choice ci.ClaudeChoice
+	data, found, err := base.ReadIfPresent(filepath.Join(root, claudeChoiceFile))
+	if err == nil && found {
+		err = base.DecodeJSON(data, &choice)
+	}
+	return choice, err
+}
+
+// claudeLogin is how Claude Code's login stands here, for the Hub to know
+// whether to give this machine such work; nil unless the person chose it.
+func (w *Worker) claudeLogin() *ci.ClaudeLogin {
+	choice, err := heldClaudeChoice(w.root)
+	if err != nil || !choice.Here {
+		return nil
+	}
+	login, err := environment.ReadClaudeLogin(w.vmHome, choice.Contract)
+	if err != nil {
+		w.log.Warn("cannot read the state of the Claude Code login: " + err.Error())
+		login.State = environment.ClaudeCheckFailed
+	}
+	if login.State == environment.ClaudeReady && !w.claudeBuilt() {
+		login.State = environment.ClaudePreparing
+	}
+	return &ci.ClaudeLogin{Contract: choice.Contract, State: string(login.State), ID: login.ID, Disk: login.Disk}
+}
+
+// claudeBuilt is whether the environment of Claude Code is one of the snapshots
+// told ready; w.mu is held.
+func (w *Worker) claudeBuilt() bool {
+	recipe, err := environment.ClaudeRecipe(filepath.Join(packageAt(w.root), "templates"))
+	return err == nil && slices.Contains(w.state.snapshots, recipe.Name(""))
+}
+
+// prepareClaude has the environment of Claude Code on images, and answers the
+// snapshots of it that are ready.
+func (w *Worker) prepareClaude(ctx context.Context, templates string, images []environment.ClaudeImage) ([]string, error) {
+	recipe, err := environment.ClaudeRecipe(templates)
+	if err != nil {
+		return nil, err
+	}
+	// A build that runs is on its way, whatever failed before.
+	build := environment.ClaudeBuild{Home: w.vmHome, Runtime: w.runtime, Output: func(string) { w.setPreparing() }, Log: w.log}
+	names, err := build.Prepare(ctx, recipe, images)
+	if err != nil || len(names) < len(images) || !w.active.TryLock() {
+		return names, err
+	}
+	defer w.active.Unlock()
+	w.mu.Lock()
+	keep := slices.Concat(names, w.state.snapshots)
+	w.mu.Unlock()
+	if err := build.Prune(ctx, keep); err != nil {
+		w.log.Warn("cannot prune the environments of Claude Code: " + err.Error())
+	}
+	return names, nil
+}
+
+// booted is the snapshot plan boots here, and Claude Code when it runs that:
+// only while the person allows it on this machine, on the contract they chose.
+func (w *Worker) booted(plan memberrun.Plan) (string, *environment.Claude, error) {
+	if plan.Claude == nil {
+		snapshot, err := environment.PreparedSnapshot(w.vmHome, plan.Snapshot)
+		return snapshot, nil, err
+	}
+	choice, err := heldClaudeChoice(w.root)
+	if err != nil {
+		return "", nil, err
+	}
+	if !choice.Here || choice.Contract != plan.Claude.Contract {
+		return "", nil, &vm.Failure{Key: "intelligences.agent_environment.claude.not_chosen"}
+	}
+	snapshot, err := environment.ClaudeSnapshot(w.vmHome, plan.Snapshot)
+	if err != nil {
+		return "", nil, err
+	}
+	claude, err := environment.NewClaude(filepath.Join(packageAt(w.root), "templates"), plan.Claude.Contract, plan.Claude.Conversations)
+	return snapshot, claude, err
 }
 
 // ClaudeHere is Claude Code's own login on this machine, in the storage its
@@ -93,15 +175,7 @@ func OpenClaudeHere(ctx context.Context, m Machine) (*ClaudeHere, error) {
 func (c *ClaudeHere) worker() string { return filepath.Join(c.root, "member-runs") }
 
 // Choice is what the person chose, as the runner last heard it.
-func (c *ClaudeHere) Choice() (ci.ClaudeChoice, error) {
-	var choice ci.ClaudeChoice
-	file := filepath.Join(c.worker(), claudeChoiceFile)
-	data, found, err := base.ReadIfPresent(file)
-	if err == nil && found {
-		err = base.DecodeJSON(data, &choice)
-	}
-	return choice, err
-}
+func (c *ClaudeHere) Choice() (ci.ClaudeChoice, error) { return heldClaudeChoice(c.worker()) }
 
 // Ready is whether the runner has what the environment is made of.
 func (c *ClaudeHere) Ready() bool { return packaged(c.worker()) }

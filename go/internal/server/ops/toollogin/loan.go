@@ -23,6 +23,9 @@ import (
 	"guildbotics/go/internal/vm"
 )
 
+// standInPrefix is how what a turn holds in place of a login's token begins.
+const standInPrefix = "guildbotics-stand-in-"
+
 // Loan holds one tool's mounted stand-ins and its per-command gateway.
 type Loan struct {
 	service *Service
@@ -43,6 +46,9 @@ type Loan struct {
 // network. No credential is lent until Begin, and none while the person does
 // not allow the uses named on machine, which runs the tool.
 func (s *Service) OpenLoan(workspace string, t Tool, lang, machine string, uses []string, onDenied func(host.Route)) (*Loan, error) {
+	if err := t.kept(); err != nil {
+		return nil, err
+	}
 	broker := t.Provision.Broker
 	var routes []host.Route
 	for _, route := range broker.Routes {
@@ -78,15 +84,6 @@ func (s *Service) OpenLoan(workspace string, t Tool, lang, machine string, uses 
 	}
 	loan.gateway = gateway
 	return loan, nil
-}
-
-// Allowed is why the loan's tool is not used in the ways named.
-func (l *Loan) Allowed(uses ...string) error {
-	choices, err := l.service.Choices()
-	if err != nil {
-		return err
-	}
-	return choices.Allowed(l.machine, l.tool.Name, l.tool.Label, uses...)
 }
 
 // Port is the gateway port the command's VM reaches.
@@ -169,7 +166,6 @@ func (l *Loan) begin(ctx context.Context, workspace, lang string, remote bool) (
 		return nil, nil, err
 	}
 	t, p := l.tool, l.tool.Provision
-	b := p.Broker
 	l.group = l.service.join(t)
 	files, err := l.service.open(t)
 	if err != nil {
@@ -185,7 +181,7 @@ func (l *Loan) begin(ctx context.Context, workspace, lang string, remote bool) (
 		l.clear()
 		return nil, nil, err
 	}
-	document, standIn, err := t.standIn(l.files, b.StandInPrefix+rand.Text(), time.Now())
+	document, standIn, err := t.standIn(l.files, standInPrefix+rand.Text(), time.Now())
 	if err != nil {
 		l.clear()
 		return nil, nil, l.service.problem(t, lang, "credentials_corrupt")
@@ -280,16 +276,13 @@ func (l *Loan) writeTurn(document []byte, standIn string, remote bool) (map[stri
 			env[name] = path.Join(root, "ca.pem")
 		}
 	}
-	for _, pair := range b.TurnEnv {
-		env[pair[0]] = pair[1]
-	}
 	return env, files, nil
 }
 
 // allowed is why the person no longer allows the loan's uses. Each request
 // asks again: a choice withdrawn, or terms that changed, end a turn under way.
 func (l *Loan) allowed(lang string) error {
-	if err := l.Allowed(l.uses...); err != nil {
+	if err := l.service.Allowed(l.machine, l.tool, l.uses...); err != nil {
 		return host.LoginRefusal(environment.Spoken(err, lang))
 	}
 	return nil

@@ -5,6 +5,7 @@ ja:
   no_runner: "エージェントの作業を受け付けるランナーがないため、ランナーを待っています。設定 → マシンで対象のランナーの「エージェント実行環境」を有効にしてください。"
   no_tool: "メンバーの AI CLI ツールを選んだマシンが、エージェントの作業を受け付けていないため、待っています。設定 → エージェント実行環境でマシンを選んでください。"
   runner_offline: "エージェントの作業を受け付けるランナーが接続されていないため、接続を待っています。"
+  runner_unavailable: "エージェントの作業を受け付けるランナーが、いま実行環境を使えないため、使えるようになるのを待っています。理由は設定 → マシンに出ます。"
   receipt: "実行 ID: %{id}。guildbotics run --resume %{id} で結果を取り直せます。"
   workspace_mismatch: "サーバーは別のワークスペースを選んでいます。実行中の作業を終え、guildbotics server stop、guildbotics workspace use <パス>、guildbotics server start の順に切り替えてください。"
   invalid_id: "実行 ID の形式が正しくありません。"

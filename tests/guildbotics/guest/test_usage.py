@@ -1,5 +1,4 @@
 import json
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -7,12 +6,9 @@ import pytest
 
 from guildbotics.intelligences.agent_runtime import usage_snapshots
 from guildbotics.intelligences.agent_runtime.usage_snapshots import (
-    parse_claude_usage,
     parse_codex_rate_limits,
     parse_grok_billing,
 )
-
-_CLAUDE_NOW = datetime(2026, 8, 7, 22, 0, 0, tzinfo=UTC)
 
 _GROK_BILLING = {
     "config": {
@@ -382,47 +378,5 @@ def test_parse_grok_billing_marks_limit_on_gate_or_exhausted_credits() -> None:
 def test_parse_grok_billing_tolerates_empty_and_malformed_input() -> None:
     for billing, subscription in ((None, None), ({}, {}), ({"config": "bad"}, "bad")):
         snapshot = parse_grok_billing(billing, subscription)
-        assert snapshot.windows == []
-        assert not snapshot.limit_reached
-
-
-@pytest.mark.parametrize(
-    ("reset", "resets_at"),
-    [
-        ("Aug 8, 3pm (UTC)", "2026-08-08T15:00:00+00:00"),
-        ("August 8, 11:10am (Asia/Tokyo)", "2026-08-08T11:10:00+09:00"),
-        ("Dec 19, 10am (Asia/Tokyo)", "2026-12-19T10:00:00+09:00"),
-        ("Dec 19 at 10am (Asia/Tokyo)", "2026-12-19T10:00:00+09:00"),
-        ("Dec 13 at 10:50pm (Asia/Tokyo)", "2026-12-13T22:50:00+09:00"),
-        # A missing timezone or an unknown one makes the instant ambiguous,
-        # and a malformed phrase must not survive as a bogus timestamp.
-        ("Aug 8, 11:10am", ""),
-        ("Aug 8, 11:10am (Mars/Olympus)", ""),
-        ("Foo 8, 10am (UTC)", ""),
-        ("Feb 30, 10am (UTC)", ""),
-        ("tomorrow", ""),
-    ],
-)
-def test_parse_claude_usage_reads_only_unambiguous_reset_times(
-    reset: str, resets_at: str
-) -> None:
-    snapshot = parse_claude_usage(
-        f"Current session: 10% used · resets {reset}", now=_CLAUDE_NOW
-    )
-    assert snapshot.windows[0].resets_at == resets_at
-    assert snapshot.windows[0].used_percent == 10.0
-
-
-def test_parse_claude_usage_rolls_reset_into_next_year() -> None:
-    snapshot = parse_claude_usage(
-        "Current week (all models): 12% used · resets Jan 2, 12am (UTC)",
-        now=datetime(2026, 12, 30, 12, 0, 0, tzinfo=UTC),
-    )
-    assert snapshot.windows[0].resets_at == "2027-01-02T00:00:00+00:00"
-
-
-def test_parse_claude_usage_tolerates_empty_and_malformed_input() -> None:
-    for raw in ("", "no usage here", None, {"unexpected": "shape"}):
-        snapshot = parse_claude_usage(raw, now=_CLAUDE_NOW)
         assert snapshot.windows == []
         assert not snapshot.limit_reached

@@ -248,6 +248,10 @@ func TestHubDataBackupCallsTheRunningHubAndCopiesAllRegisteredRoots(t *testing.T
 		t.Fatal(err)
 	}
 	writeFixture(t, filepath.Join(p.data, "workspaces.json"), string(raw), 0o600)
+	// What the official Claude Code keeps on this machine stays here.
+	for _, file := range []string{"claude-login.json", "volumes/gb-claude-fixture/.credentials.json"} {
+		writeFixture(t, filepath.Join(p.data, "msb", file), "synthetic", 0o600)
+	}
 	archive := filepath.Join(p.env.Home, "archive")
 	env := p.env.With(base.IdentityRootEnv, identity)
 	out, err := basetest.Command(t, "guildbotics", env, "server", "hub-data", "backup", "--to", archive, "--without-ci-files").CombinedOutput()
@@ -270,6 +274,14 @@ func TestHubDataBackupCallsTheRunningHubAndCopiesAllRegisteredRoots(t *testing.T
 		if _, err := os.Stat(filepath.Join(copy, ".guildbotics", "local", "cache")); !os.IsNotExist(err) {
 			t.Errorf("cached data in backup: %v", err)
 		}
+	}
+	if err := filepath.WalkDir(archive, func(path string, _ os.DirEntry, err error) error {
+		if strings.Contains(path, "claude") {
+			t.Errorf("a login of Claude Code in backup: %s", path)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
 	}
 }
 

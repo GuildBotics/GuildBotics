@@ -18,8 +18,7 @@ from typing import Any
 import pytest
 
 from guildbotics.intelligences.agent_runtime.wire import CLIENT_INFO
-from guildbotics.intelligences.cli_agents import CLAUDE_USAGE_COMMAND
-from tests.guildbotics.entry.fake_tools import argv, received, rpc_tool, stream_tool
+from tests.guildbotics.entry.fake_tools import argv, received, rpc_tool
 
 _GROK = json.loads(
     (
@@ -29,14 +28,6 @@ _GROK = json.loads(
         / "grok_billing_unified_weekly_zero_1_0_34.json"
     ).read_text(encoding="utf-8")
 )
-_CLAUDE_USAGE = """\
-You are currently using your subscription to power your Claude Code usage
-
-Current session: 24% used · resets Aug 8, 11:10am (Asia/Tokyo)
-Current week (all models): 100% used · resets Aug 8, 10am (Asia/Tokyo)
-Current week (Fable): 59% used · resets Aug 8, 10am (Asia/Tokyo)
-Extra budget: 5% used
-"""
 
 
 class LoginVm:
@@ -210,89 +201,6 @@ def test_grok_usage_is_read_with_the_saved_login(vm: LoginVm) -> None:
     assert received(vm.log, "authenticate") == [{"methodId": "cached_token"}]
 
 
-def test_claude_usage_with_elapsed_time(vm: LoginVm) -> None:
-    panel = """\
-You are currently using your subscription to power your Claude Code usage
-
-Current session: 6% used · 42m of 5h · resets Dec 13 at 10:50pm (Asia/Tokyo)
-Current week (all models): 23% used · day 2 of 7 · resets Dec 19 at 10am (Asia/Tokyo)
-Current week (Fable): 0% used · resets Dec 19 at 10am (Asia/Tokyo)
-
-What's contributing to your usage?
-"""
-    vm.tool(
-        "claude",
-        stream_tool(vm.log, [{"type": "result", "is_error": False, "result": panel}]),
-    )
-
-    windows = vm.snapshot("claude")["windows"]
-    assert [(w["window"], w["used_percent"], w["resets_at"][4:]) for w in windows] == [
-        ("session", 6.0, "-12-13T22:50:00+09:00"),
-        ("week", 23.0, "-12-19T10:00:00+09:00"),
-        ("current_week_fable", 0.0, "-12-19T10:00:00+09:00"),
-    ]
-
-
-def test_claude_usage_is_read_from_the_usage_panel(vm: LoginVm) -> None:
-    vm.tool(
-        "claude",
-        stream_tool(
-            vm.log, [{"type": "result", "is_error": False, "result": _CLAUDE_USAGE}]
-        ),
-    )
-
-    snapshot = vm.snapshot("claude")
-
-    resets = [window.pop("resets_at") for window in snapshot["windows"]]
-    assert snapshot == {
-        "agent": "claude",
-        "windows": [
-            {
-                "window": "session",
-                "used_percent": 24.0,
-                "window_minutes": 300,
-                "label": "",
-            },
-            {
-                "window": "week",
-                "used_percent": 100.0,
-                "window_minutes": 10_080,
-                "label": "",
-            },
-            {
-                "window": "current_week_fable",
-                "used_percent": 59.0,
-                "window_minutes": 10_080,
-                "label": "Fable",
-            },
-            {
-                "window": "extra_budget",
-                "used_percent": 5.0,
-                "window_minutes": None,
-                "label": "Extra budget",
-            },
-        ],
-        "limit_reached": True,
-        "reset_credits": None,
-    }
-    # The year is the next occurrence's; a budget's unknown reset stays unknown.
-    assert [reset[4:] for reset in resets] == [
-        "-08-08T11:10:00+09:00",
-        "-08-08T10:00:00+09:00",
-        "-08-08T10:00:00+09:00",
-        "",
-    ]
-    assert argv(vm.log) == [list(CLAUDE_USAGE_COMMAND[1:])]
-
-
-_LIMIT_BYTES = 10 * 1024 * 1024
-_OVERSIZED = f"""
-import sys
-sys.stdin.read()
-sys.stdout.write("x" * {_LIMIT_BYTES + 1})
-"""
-
-
 @pytest.mark.parametrize(
     ("tool", "source", "reason"),
     [
@@ -391,6 +299,86 @@ print(json.dumps({{"is_error": False, "result": "Current session: 1% used"}}))
     )
 
     assert vm.snapshot("claude")["windows"][0]["used_percent"] == 1.0
+
+    with lock.open("w") as held:
+        deadline = time.monotonic() + 10
+        while True:
+            try:
+                fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                assert time.monotonic() < deadline, "the left process still runs"
+                time.sleep(0.05)
+
+
+@pytest.mark.parametrize(
+    ("tool", "source", "reason"),
+    [
+        (
+            "codex",
+            lambda log: rpc_tool(
+                log,
+                {
+                    "account/rateLimits/read": {
+                        "error": {"code": -32601, "message": "API key login"}
+                    }
+                },
+            ),
+            "API key login",
+        ),
+        (
+            "codex",
+            lambda log: rpc_tool(log, {"initialize": {"exit": 1}}),
+            "Codex App Server closed the stream.",
+        ),
+        (
+            "grok",
+            lambda log: rpc_tool(log, {"authenticate": {"exit": 1}}),
+            "Grok closed the stream.",
+        ),
+    ],
+    ids=[
+        "codex-error",
+        "codex-exit",
+        "grok-exit",
+    ],
+)
+def test_no_usable_usage_is_a_failure_with_no_snapshot(
+    vm: LoginVm, tool: str, source: Any, reason: str
+) -> None:
+    vm.tool(tool, source(vm.log))
+
+    done = vm.probe(tool)
+
+    assert (done.returncode, done.stdout) == (1, "")
+    assert reason in done.stderr
+
+
+def test_the_tools_processes_end_with_the_probe(vm: LoginVm, tmp_path: Path) -> None:
+    """A process the tool leaves behind is ended with it: the probe ends the
+    tool's whole process group before it exits."""
+    lock = tmp_path / "left-behind.lock"
+    limits = {"rateLimits": {"primary": {"usedPercent": 1}}}
+    answers = {"account/rateLimits/read": {"result": limits}}
+    vm.tool(
+        "codex",
+        f"""
+import os, subprocess, sys, time
+LOCK = {str(lock)!r}
+subprocess.Popen(
+    [sys.executable, "-c",
+     "import fcntl, sys, time; f = open(sys.argv[1], 'w'); "
+     "fcntl.flock(f, fcntl.LOCK_EX); open(sys.argv[1] + '.held', 'w').close(); "
+     "time.sleep(60)", LOCK],
+    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+)
+while not os.path.exists(LOCK + ".held"):
+    time.sleep(0.01)
+"""
+        + rpc_tool(vm.log, answers),
+    )
+
+    assert vm.snapshot("codex")["windows"][0]["used_percent"] == 1.0
 
     with lock.open("w") as held:
         deadline = time.monotonic() + 10

@@ -147,6 +147,15 @@ func frame(conn net.Conn) (byte, string, error) {
 	return head[0], string(body), err
 }
 
+func claudeVolume(t *testing.T, c LocalClaude) string {
+	t.Helper()
+	volume, err := c.claude(Recipe{}).volume()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return volume
+}
+
 func localClaude(t *testing.T, machine *claudeMachine, log io.Writer) LocalClaude {
 	t.Helper()
 	basetest.NewEnv(t)
@@ -312,8 +321,18 @@ func TestAClaudeLoginGivenUpLeavesTheMachineAsItWas(t *testing.T) {
 		}
 	}
 	runs := len(machine.runs)
+	// The conversations kept with the login go with it, and so does the login a
+	// Hub of an earlier version kept.
+	machine.volumes = append(machine.volumes, claudeVolume(t, c)+"-conversations")
+	c.Retired = filepath.Join(t.TempDir(), "claude")
+	if err := os.MkdirAll(filepath.Join(c.Retired, "kept"), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	if err := c.Delete(t.Context()); err != nil || !slices.Equal(machine.volumes, []string{"gb-claude-other", "gb-clones"}) {
 		t.Errorf("deleted: %v, disks %v", err, machine.volumes)
+	}
+	if _, err := os.Stat(c.Retired); !os.IsNotExist(err) {
+		t.Errorf("the retired login is left: %v", err)
 	}
 	if left, err := filepath.Glob(filepath.Join(ClaudeSnapshotsDir(c.Home), "guildbotics-*")); err != nil || len(left) != 0 {
 		t.Errorf("deleted, and left %v %v", left, err)

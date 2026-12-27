@@ -2,10 +2,12 @@ package commands
 
 import (
 	"path/filepath"
+	"slices"
 
 	"guildbotics/go/internal/config"
 	"guildbotics/go/internal/environment"
 	"guildbotics/go/internal/server/ops/toollogin"
+	"guildbotics/go/internal/vm"
 )
 
 // uses are what the work does with its AI CLI tools, as their terms name it.
@@ -37,7 +39,7 @@ func (r *Runner) ToolsAllowed(s Setting, device *environment.Device, person, nam
 	}
 	tools, err := r.allowedTools(roots, path, team.Language, person, Work{Source: source}.uses(), args)
 	if err == nil && device != nil {
-		_, err = device.Boot(tools)
+		err = device.Elsewhere(tools)
 	}
 	return err
 }
@@ -59,13 +61,35 @@ func (r *Runner) allowedTools(roots config.CommandRoots, path, language, person 
 			name, _, _ = config.BrainTool(roots, person, "agent")
 		}
 		if tool, found := toollogin.Find(name); found {
-			if err := r.ToolLogin.Allowed(tool, uses...); err != nil {
+			if err := r.ToolLogin.Allowed("", tool, uses...); err != nil {
 				return nil, err
 			}
 			tools = append(tools, name)
 		}
 	}
+	if slices.Contains(tools, environment.ClaudeTool) && slices.ContainsFunc(tools, func(tool string) bool { return tool != environment.ClaudeTool }) {
+		return nil, errClaudeAlone
+	}
 	return tools, nil
+}
+
+// errClaudeAlone is work of Claude Code together with another AI CLI tool: no
+// other tool runs where its login is.
+var errClaudeAlone = &vm.Failure{Key: "intelligences.agent_environment.claude.alone"}
+
+// claude is Claude Code as the command c runs it: on the contract the person
+// chose, with the member's conversations in the workspace.
+func (r *Runner) claude(c environment.Command) (*environment.Claude, error) {
+	choices, err := r.ToolLogin.Choices()
+	if err != nil {
+		return nil, err
+	}
+	contract, _, _ := choices.Claude("")
+	conversations := ""
+	if !c.Access.ReadOnly {
+		conversations = environment.VolumeKey(c.Workspace + "\x00" + c.PersonID)
+	}
+	return environment.NewClaude(filepath.Join(r.Package, "templates"), contract, conversations)
 }
 
 // notAllowed is a run that does not start because of err, as ToolsAllowed

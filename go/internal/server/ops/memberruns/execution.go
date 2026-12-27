@@ -249,6 +249,9 @@ func (g *remote) offer(e environment.Entry, mounts []memberrun.Mount, staged str
 		Domains: network.Domains, Unrestricted: network.Unrestricted, LocalNetwork: network.LocalNetwork,
 		Nameservers: network.Nameservers, Cwd: e.Process.Cwd, Env: env, Request: jsontext.Value(e.Process.Stdin),
 	}
+	if e.Claude != nil {
+		plan.Claude = &memberrun.Claude{Contract: e.Claude.Contract, Conversations: e.Claude.Conversations}
+	}
 	for _, list := range []*[]string{&plan.Domains, &plan.Nameservers} {
 		if *list == nil {
 			*list = []string{}

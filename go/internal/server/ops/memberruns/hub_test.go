@@ -19,6 +19,7 @@ import (
 	"guildbotics/go/internal/branvil"
 	"guildbotics/go/internal/config"
 	"guildbotics/go/internal/environment"
+	"guildbotics/go/internal/environment/choicetest"
 	"guildbotics/go/internal/runner/ci"
 	"guildbotics/go/internal/server/ops/membergit"
 )
@@ -97,8 +98,11 @@ func capacity(limits ci.JobLimits, hubEnabled bool, remote ...remoteRunner) *bra
 			usage := ci.Capacity(runner.report.Machine, limits)
 			total = &usage
 		}
-		c.Remote = append(c.Remote, branvil.RemoteMemberCapacity{Name: runner.name, Allocation: limits.MemberAllocation(), Total: total,
-			Ready: &branvil.RemoteMemberReady{Report: clone(runner.report), Limits: limits, CI: runner.ci}})
+		offered := branvil.RemoteMemberCapacity{Name: runner.name, Allocation: limits.MemberAllocation(), Total: total, Unavailable: !runner.report.CanRun()}
+		if inventory := runner.report.MemberRuns; inventory != nil && len(inventory.Snapshots) > 0 && !offered.Unavailable {
+			offered.Ready = &branvil.RemoteMemberReady{Report: clone(runner.report), Limits: limits, CI: runner.ci}
+		}
+		c.Remote = append(c.Remote, offered)
 	}
 	return c
 }
@@ -394,6 +398,148 @@ func TestDisconnectedAndRestartedRunnersReuseAReportedClosedCheckout(t *testing.
 	})
 }
 
+// The login a machine told of stands only while the machine is there.
+func TestAMachineThatWentAwayNoLongerTellsOfItsLogin(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		data, pkg := t.TempDir(), filepath.Join("..", "..", "..", "..", "..", "guildbotics")
+		choicetest.Choose(t, data, pkg, environment.ClaudeTool, nil, "runner")
+		h, err := Open(filepath.Join(data, "placements.json"), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := report(defaultLimits())
+		r.MemberRuns.Claude = &ci.ClaudeLogin{Contract: "claude-ai", State: string(environment.ClaudeReady), ID: "one", Disk: "disk"}
+		h.RemoteClaim("runner", &r, nil)
+		for _, want := range []environment.ClaudeState{environment.ClaudeReady, ""} {
+			machines, err := h.ClaudeMachines(data, pkg)
+			if err != nil || !slices.Contains(machines, environment.ClaudeMachine{Machine: "runner", State: want}) {
+				t.Errorf("want %q: %v %v", want, machines, err)
+			}
+			time.Sleep((ci.MemberLeaseSecs + 1) * time.Second)
+		}
+		// It is back, but tells nothing of member runs.
+		h.RemoteClaim("runner", &r, nil)
+		r.MemberRuns = nil
+		h.RemoteClaim("runner", &r, nil)
+		if machines, err := h.ClaudeMachines(data, pkg); err != nil || !slices.Contains(machines, environment.ClaudeMachine{Machine: "runner"}) {
+			t.Errorf("without member runs: %v %v", machines, err)
+		}
+	})
+}
+
+// Work waits for a chosen machine that is away, whatever it last told of its
+// login, and for its environment; what the machine tells once it is back
+// decides: of the environment this work needs, not of another one.
+func TestClaudeWorkWaitsForAMachineThatIsAwayOrPreparing(t *testing.T) {
+	t.Parallel()
+	data, pkg := t.TempDir(), filepath.Join("..", "..", "..", "..", "..", "guildbotics")
+	choicetest.Choose(t, data, pkg, environment.ClaudeTool, nil, "runner")
+	limits := defaultLimits()
+	failed := &ci.PreparationState{State: ci.PreparationFailed, Reason: ci.FailureSnapshot}
+	digest := "sha256:" + strings.Repeat("a", 64)
+	image := config.BaseImage{Reference: "example/agent:dev", Digests: map[string]string{"amd64": digest}}
+	both, declared, common := []string{"claude", "claude@" + digest}, []string{"claude@" + digest}, []string{"claude"}
+	for _, back := range []struct {
+		state       environment.ClaudeState
+		snapshots   []string
+		preparation *ci.PreparationState
+		// unusable is a login the last work could not use.
+		unusable, refused bool
+	}{
+		{environment.ClaudeReady, both, nil, false, false},
+		{environment.ClaudeSignedOut, both, nil, false, true},
+		{environment.ClaudePreparing, nil, failed, false, true},
+		{environment.ClaudeReady, common, failed, false, true},
+		{environment.ClaudePreparing, declared, failed, false, false},
+		{environment.ClaudePreparing, declared, failed, true, true},
+	} {
+		h := opened(t)
+		var preparation *ci.PreparationState
+		var snapshots []string
+		tell := func(state environment.ClaudeState, online bool) {
+			r := report(limits)
+			r.Architecture, r.Images = "amd64", []ci.Image{{Reference: image.Reference, Architecture: "amd64", Digest: digest}}
+			r.MemberRuns.Claude = &ci.ClaudeLogin{Contract: "claude-ai", State: string(state), ID: "one", Disk: "disk"}
+			r.MemberRuns.Preparation, r.MemberRuns.Snapshots = preparation, snapshots
+			offered := capacity(limits, false, remoteRunner{"runner", r, ci.Usage{}})
+			offered.Remote[0].Online = online
+			if online {
+				h.RemoteClaim("runner", &r, offered)
+			} else {
+				offered.Remote[0].Ready = nil
+			}
+			h.FillLocalCapacity(offered)
+		}
+		tell(environment.ClaudeSignedOut, true)
+		w := work("asked", "asked")
+		w.claude = &claudeWork{data: data, pkg: pkg, contract: "claude-ai", uses: []string{"own"}}
+		w.checkout.Snapshot = NewSnapshot(&image, func(_, held string) []string { return []string{"claude@" + held} })
+		wait := h.Enqueue(w)
+		for _, away := range []bool{true, false} {
+			tell(environment.ClaudePreparing, !away)
+			if admission, ok := received(wait); ok {
+				t.Fatalf("away %t: %+v", away, admission)
+			}
+		}
+		if back.unusable {
+			unusable, _ := h.claudeOn(w.claude, "runner")
+			unusable()
+		}
+		preparation, snapshots = back.preparation, back.snapshots
+		tell(back.state, true)
+		admission, ok := received(wait)
+		if _, unready := errors.AsType[environment.ClaudeUnready](admission.Err); !ok || unready != back.refused {
+			t.Errorf("back %+v: %t %+v", back, ok, admission)
+		}
+	}
+}
+
+// Work whose image is declared for another CPU than a machine's never waits for
+// that one, though the machine is all prepared: it goes to a machine of the
+// CPU, waits for one that starts no microVM for now, or ends with the reason.
+func TestClaudeWorkGoesOnlyWhereItsImageIsDeclaredForTheCPU(t *testing.T) {
+	t.Parallel()
+	data, pkg := t.TempDir(), filepath.Join("..", "..", "..", "..", "..", "guildbotics")
+	choicetest.Choose(t, data, pkg, environment.ClaudeTool, nil, "amd", "arm")
+	limits := defaultLimits()
+	digest := "sha256:" + strings.Repeat("a", 64)
+	image := config.BaseImage{Reference: "example/agent:dev", Digests: map[string]string{"arm64": digest}}
+	machineOf := func(name, architecture string) remoteRunner {
+		r := report(limits)
+		r.Architecture, r.Images = architecture, []ci.Image{{Reference: image.Reference, Architecture: architecture, Digest: digest}}
+		r.MemberRuns.Snapshots = []string{"claude", "claude@" + digest}
+		r.MemberRuns.Claude = &ci.ClaudeLogin{Contract: "claude-ai", State: string(environment.ClaudeReady), ID: "one", Disk: "disk"}
+		r.MemberRuns.Preparation = &ci.PreparationState{State: ci.PreparationReady}
+		return remoteRunner{name, r, ci.Usage{}}
+	}
+	amd, arm, broken := machineOf("amd", "amd64"), machineOf("arm", "arm64"), machineOf("arm", "arm64")
+	broken.report.ExecutorState = ci.ExecutorUnavailable
+	for want, machines := range map[string][]remoteRunner{"refused": {amd}, "waits": {amd, broken}, "placed": {amd, arm}} {
+		h := opened(t)
+		w := work("asked", "asked")
+		w.claude = &claudeWork{data: data, pkg: pkg, contract: "claude-ai", uses: []string{"own"}}
+		w.checkout.Snapshot = NewSnapshot(&image, func(_, held string) []string { return []string{"claude@" + held} })
+		wait := h.Enqueue(w)
+		offered := capacity(limits, false, machines...)
+		for i, runner := range machines {
+			offered.Remote[i].Online = true
+			h.RemoteClaim(runner.name, &runner.report, offered)
+		}
+		h.FillLocalCapacity(offered)
+		admission, ok := received(wait)
+		unready, _ := errors.AsType[environment.ClaudeUnready](admission.Err)
+		got := "waits"
+		if ok && admission.Err == nil && admission.Placement.Runner() == "arm" {
+			got = "placed"
+		} else if slices.Equal(unready, environment.ClaudeUnready{{Machine: "amd", State: environment.ClaudeOtherCPU}}) {
+			got = "refused"
+		}
+		if got != want {
+			t.Errorf("%s, not %s: %t %+v", got, want, ok, admission)
+		}
+	}
+}
+
 func TestBuildCacheOwnersFollowWorkspaceRegistrationAndMemberParticipation(t *testing.T) {
 	// macOS reaches the temporary directory through /var, which host paths spell /private/var.
 	root, err := base.NormalizePath(t.TempDir(), "")
@@ -665,7 +811,7 @@ func TestCollectionPreservesDisconnectedAndActiveCheckoutsAndRemovesObsoleteReco
 		h.CloseSubject("offline")
 		h.CloseSubject("ending")
 		h.mu.Lock()
-		h.observe("ending", &ci.MemberInventory{Snapshots: []string{"recipe"}, Checkouts: []string{"ending"}})
+		h.observe("ending", &ci.RunnerReport{MemberRuns: &ci.MemberInventory{Snapshots: []string{"recipe"}, Checkouts: []string{"ending"}}})
 		h.mu.Unlock()
 		h.ForgetRunner("DELETED", []string{root})
 		if _, err := os.Lstat(deleted); err == nil {

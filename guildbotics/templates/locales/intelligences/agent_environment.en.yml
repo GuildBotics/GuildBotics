@@ -125,7 +125,10 @@ en:
     login_not_an_account: "%{tool} login finished without an account login GuildBotics can keep; log in with your account."
     refresh_failed: "The %{tool} login on this device could not be refreshed; log in again with `%{command}`."
     login_refused: "%{tool} refused the login on this device; log in again with `%{command}`."
+    own_login: "The Hub keeps no login of %{tool}. Sign in on each machine that runs it: run `%{command}` in a terminal of that machine."
   claude:
+    no_machine: "None of the machines you chose for Claude Code can take this work now. It is not moved to another machine or contract."
+    alone: "The work was not started: Claude Code does not run together with another AI CLI tool. Give this member, and the commands it uses, either Claude Code alone or other tools."
     local_only: "Only Claude Code signs in directly on this machine. Run `guildbotics environment login claude --local`."
     offer: "If you are the person who chose Claude Code and you are at this machine now, you can go on to sign in to it. Sign in now?"
     later: "You can sign in to Claude Code later: run `guildbotics environment login claude --local` yourself in a terminal of this machine. The machine has joined."
@@ -141,12 +144,14 @@ en:
     deleted: "Deleted the storage of Claude Code on this machine. If you had not logged out first, end this login in your settings on claude.ai."
     left: "The login of Claude Code kept on this machine is deleted with the runner's data. If you had not logged out first, end this login in your settings on claude.ai."
     state:
-      not_set_up: "Nobody has signed in to Claude Code on this machine yet."
-      preparing: "The login cannot be checked: the environment only Claude Code runs in is not prepared yet. `guildbotics environment login claude --local` prepares it."
+      not_set_up: "Nobody has signed in to Claude Code on this machine yet. The person who chose it signs in there with `guildbotics environment login claude --local`."
+      preparing: "The environment only Claude Code runs in is not ready on this machine yet. GuildBotics prepares it while it runs there; `guildbotics environment login claude --local` prepares it at once. When a runner fails to prepare it, Settings → Machines shows why."
       ready: "Claude Code is signed in with the contract you chose (your Claude.ai plan). If usage credits are on, use beyond the plan's limit is charged separately."
       signed_out: "Claude Code is not signed in. To use it, sign in with `guildbotics environment login claude --local`."
       other_contract: "The login of Claude Code could not be confirmed to be of the contract you chose (your Claude.ai plan), so no work of Claude Code starts on this machine. If you signed in with Claude Console or an API key, run `guildbotics environment login claude --local` and sign in again with your Claude.ai account."
       check_failed: "The login of Claude Code could not be checked. No work of Claude Code starts on this machine until it can be."
+      refused: "The last work of Claude Code on this machine could not use its login. Check it with `guildbotics environment login claude --local --action status`, or sign in again with `guildbotics environment login claude --local`; work starts again after that."
+      other_cpu: "This workspace declares its image without a digest for this machine's CPU, so its work cannot run here. Add the digest for this CPU to the declaration, or choose a machine of a CPU it names."
   network:
     not_a_domain: "'%{domain}' is not a domain name"
     allowlist_needs_domain: "mode 'allowlist' needs at least one allowed domain"

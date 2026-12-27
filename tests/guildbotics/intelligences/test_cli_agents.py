@@ -21,9 +21,13 @@ def test_every_provisioned_tool_names_its_api_domains_and_login() -> None:
         # One way in: npm, or a script that pins its own version.
         assert bool(provision.package) != bool(provision.install), agent.name
         assert provision.api_domains, agent.name
-        assert provision.login and provision.auth and provision.state_root, agent.name
+        assert provision.state_root, agent.name
+        # Claude Code's provider lets nobody keep a login of it: it signs in by
+        # itself on every machine, and nothing of it is kept or lent here.
+        kept = agent.name != "claude"
+        assert bool(provision.login and provision.auth) is kept, agent.name
+        assert bool(provision.persisted) is kept, agent.name
         # The login is sealed, never persisted, nor inside what is.
-        assert provision.credential_broker is not None, agent.name
         assert not any(
             provision.auth == entry or provision.auth.startswith(entry)
             for entry in provision.persisted
@@ -110,10 +114,12 @@ def test_a_route_that_does_not_name_one_place_is_refused(
         _broker(*routes)
 
 
-def test_a_provisioned_tool_without_a_brokered_login_is_refused() -> None:
+def test_a_kept_login_that_is_not_brokered_is_refused() -> None:
     """A login a turn would hold is the one thing a turn must never hold."""
     with pytest.raises(ValidationError):
-        CliAgentProvision(package="tool@1", state_root=".tool", auth="auth.json")
+        CliAgentProvision(
+            package="tool@1", state_root=".tool", auth="auth.json", login=("tool",)
+        )
 
 
 @pytest.mark.parametrize(

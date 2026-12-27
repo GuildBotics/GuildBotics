@@ -118,7 +118,10 @@ ja:
     login_not_an_account: "%{tool} のログインは完了しましたが、GuildBotics が保管できるアカウントのログインではありませんでした。アカウントでログインしてください。"
     refresh_failed: "この端末の %{tool} のログインを更新できませんでした。`%{command}` で再ログインしてください。"
     login_refused: "%{tool} がこの端末のログインを受け付けませんでした。`%{command}` で再ログインしてください。"
+    own_login: "Hub は %{tool} のログインを保存しません。実行するマシンごとに、そのマシンの端末で `%{command}` を実行してログインしてください。"
   claude:
+    no_machine: "Claude Code を使うマシンとして選んだ中に、いまこの作業を始められるものがありません。ほかのマシンや契約には切り替えません。"
+    alone: "Claude Code は、ほかの AI CLI ツールと同じ作業では使えないため、作業を始めませんでした。このメンバーと、使うコマンドの設定を、Claude Code だけか、ほかのツールだけにそろえてください。"
     local_only: "この端末で直接ログインできるのは Claude Code だけです。`guildbotics environment login claude --local` を実行してください。"
     offer: "Claude Code を選んだ本人が今このマシンを操作している場合は、続けて Claude Code にログインできます。今ログインしますか？"
     later: "Claude Code へのログインは後からでもできます。本人がこのマシンの端末で `guildbotics environment login claude --local` を実行してください。マシンの参加は完了しています。"
@@ -134,12 +137,14 @@ ja:
     deleted: "このマシンにある Claude Code 専用の保存領域を削除しました。先にログアウトしていない場合は、claude.ai の設定でこのログインを無効にしてください。"
     left: "このマシンに保存していた Claude Code のログインも、ランナーのデータと一緒に削除します。先にログアウトしていない場合は、claude.ai の設定でこのログインを無効にしてください。"
     state:
-      not_set_up: "Claude Code は、このマシンでまだログインの準備をしていません。"
-      preparing: "Claude Code 専用の環境をまだ用意していないため、ログインの状態を確認できません。`guildbotics environment login claude --local` で用意できます。"
+      not_set_up: "このマシンでは、まだ誰も Claude Code にログインしていません。使うには、選んだ本人がこのマシンで `guildbotics environment login claude --local` を実行してログインしてください。"
+      preparing: "このマシンの、Claude Code だけが動く環境がまだできていません。GuildBotics が動いているあいだに用意します。すぐに用意するには `guildbotics environment login claude --local` を実行してください。ランナーで用意に失敗したときは、設定 → マシンに理由が出ます。"
       ready: "Claude Code に、選んだ契約（Claude.ai のプラン）でログインしています。追加利用が有効なら、プランの上限を超えた分は別に課金されます。"
       signed_out: "Claude Code にログインしていません。使うには `guildbotics environment login claude --local` でログインしてください。"
       other_contract: "Claude Code のログインが、選んだ契約（Claude.ai のプラン）のものと確認できないため、このマシンでは Claude Code の作業を始めません。Claude Console や API キーでログインした場合は、`guildbotics environment login claude --local` を実行し、Claude.ai のアカウントでログインし直してください。"
       check_failed: "Claude Code のログインを確認できませんでした。確認できるまで、このマシンでは Claude Code の作業を始めません。"
+      refused: "このマシンでの直前の作業で、Claude Code のログインを使えませんでした。`guildbotics environment login claude --local --action status` で確かめるか、`guildbotics environment login claude --local` でログインし直してください。その後、作業を再開します。"
+      other_cpu: "このワークスペースのイメージの宣言に、このマシンの CPU 用のダイジェストがないため、このマシンでは作業できません。宣言にこの CPU のダイジェストを追加するか、宣言にある CPU のマシンを選んでください。"
   network:
     not_a_domain: "'%{domain}' はドメイン名ではありません"
     allowlist_needs_domain: "mode 'allowlist' には許可ドメインが 1 つ以上必要です"

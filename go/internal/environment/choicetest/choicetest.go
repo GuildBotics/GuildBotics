@@ -19,7 +19,7 @@ var Tools = []string{"codex", "claude", "grok"}
 
 // Package is a copy of the Python package pkg ("" for the ledger alone) whose
 // terms leave every use of every tool to the person, but the one a post by
-// anyone starts.
+// anyone starts and a login of Claude Code the Hub keeps.
 func Package(t testing.TB, pkg string) string {
 	t.Helper()
 	copied := filepath.Join(t.TempDir(), "guildbotics")
@@ -33,11 +33,9 @@ func Package(t testing.TB, pkg string) string {
 		t.Fatal(err)
 	}
 	revise(t, copied, terms, func(tools map[string]any) {
-		for _, tool := range tools {
-			// The Hub keeps the login of every tool here.
-			tool.(map[string]any)["routes"].(map[string]any)["login"].(map[string]any)["status"] = "confirmed"
+		for name, tool := range tools {
 			for use, route := range tool.(map[string]any)["routes"].(map[string]any) {
-				if use != "others" {
+				if use != "others" && (name != environment.ClaudeTool || use != "login") {
 					route.(map[string]any)["offer"] = "choice"
 				}
 			}
@@ -87,7 +85,10 @@ func Choose(t testing.TB, data, pkg, tool string, uses []string, machines ...str
 	}
 	request := choices.Offered(tool)
 	if uses != nil {
-		request.Uses = append([]string{"login"}, uses...)
+		// The Hub keeps no login of Claude Code.
+		if request.Uses = uses; tool != environment.ClaudeTool {
+			request.Uses = append([]string{"login"}, uses...)
+		}
 	}
 	if len(request.Machines) == 0 || len(request.Uses) == 0 {
 		t.Fatalf("the terms of %s offer nothing to choose", tool)

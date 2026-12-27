@@ -9,11 +9,9 @@ so both interpret the provider schema identically.
 from __future__ import annotations
 
 import math
-import re
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from typing import Any, Literal
-from zoneinfo import ZoneInfo
 
 LIMIT_REACHED_PERCENT = 100.0
 
@@ -313,121 +311,3 @@ def _minutes_between(start_iso: str, end_iso: str) -> int | None:
     delta = datetime.fromisoformat(end_iso) - datetime.fromisoformat(start_iso)
     minutes = int(delta.total_seconds() // 60)
     return minutes if minutes > 0 else None
-
-
-#: One usage line of the ``/usage`` panel, e.g.
-#: ``Current session: 24% used · resets Aug 8, 11:10am (Asia/Tokyo)``.
-_CLAUDE_USAGE_HEADER = re.compile(
-    r"(?P<name>[^:]+):\s+(?P<percent>\d+(?:\.\d+)?)% used"
-)
-_CLAUDE_WEEK_MODEL = re.compile(r"^Current week \((?P<model>[^)]+)\)$")
-#: ``Aug 8, 11:10am (Asia/Tokyo)`` / ``Dec 19 at 10am (Asia/Tokyo)``.
-_CLAUDE_RESET = re.compile(
-    r"^(?P<month>[A-Za-z]{3,9})\s+(?P<day>\d{1,2})(?:,|\s+at)\s+"
-    r"(?P<hour>\d{1,2})(?::(?P<minute>\d{2}))?(?P<ampm>am|pm)"
-    r"(?:\s+\((?P<tz>[^)]+)\))?$"
-)
-_CLAUDE_SESSION_MINUTES = 300
-_CLAUDE_WEEK_MINUTES = 10_080
-
-
-def parse_claude_usage(
-    result: Any, now: datetime | None = None
-) -> CliAgentUsageSnapshot:
-    """Build a usage snapshot from the ``claude -p /usage`` result text.
-
-    The panel is text, so parsing is tolerant: only lines shaped like
-    ``<name>: <n>% used`` followed by optional middle-dot fields become
-    windows. Only the resets field supplies a timestamp. A reset time
-    that cannot be interpreted is dropped rather than guessed.  An
-    unrecognized budget line keeps its name as the label and has no known
-    period.
-    """
-    text = result if isinstance(result, str) else ""
-    windows: list[CliAgentUsageWindow] = []
-    for line in text.splitlines():
-        header, *fields = line.split("·")
-        match = _CLAUDE_USAGE_HEADER.fullmatch(header.strip())
-        if not match:
-            continue
-        name = match.group("name").strip()
-        used_percent = float(match.group("percent"))
-        resets_at = ""
-        for raw_item in fields:
-            item = raw_item.strip()
-            if item.startswith("resets "):
-                resets_at = _parse_claude_reset(item.removeprefix("resets "), now)
-                break
-        if name == "Current session":
-            windows.append(
-                CliAgentUsageWindow(
-                    window="session",
-                    used_percent=used_percent,
-                    resets_at=resets_at,
-                    window_minutes=_CLAUDE_SESSION_MINUTES,
-                )
-            )
-            continue
-        if name == "Current week (all models)":
-            windows.append(
-                CliAgentUsageWindow(
-                    window="week",
-                    used_percent=used_percent,
-                    resets_at=resets_at,
-                    window_minutes=_CLAUDE_WEEK_MINUTES,
-                )
-            )
-            continue
-        model = _CLAUDE_WEEK_MODEL.match(name)
-        windows.append(
-            CliAgentUsageWindow(
-                window=re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_"),
-                used_percent=used_percent,
-                resets_at=resets_at,
-                window_minutes=_CLAUDE_WEEK_MINUTES if model else None,
-                label=model.group("model") if model else name,
-            )
-        )
-    return CliAgentUsageSnapshot(
-        agent="claude",
-        windows=windows,
-        limit_reached=any(
-            window.used_percent >= LIMIT_REACHED_PERCENT for window in windows
-        ),
-        checked_at=datetime.now(UTC).isoformat(),
-    )
-
-
-def _parse_claude_reset(raw: str, now: datetime | None = None) -> str:
-    """Interpret a ``/usage`` reset phrase as an ISO timestamp, or ``""``.
-
-    The phrase carries no year, so the nearest future occurrence wins; a
-    missing or unknown timezone makes the instant ambiguous, so the reset is
-    dropped instead of guessed.
-    """
-    match = _CLAUDE_RESET.match(raw.strip())
-    if match is None or not match.group("tz"):
-        return ""
-    try:
-        zone = ZoneInfo(match.group("tz"))
-        month = datetime.strptime(match.group("month")[:3], "%b").month
-    except KeyError, ValueError:
-        return ""
-    hour = int(match.group("hour")) % 12
-    if match.group("ampm") == "pm":
-        hour += 12
-    current = now.astimezone(zone) if now else datetime.now(zone)
-    try:
-        reset = datetime(
-            current.year,
-            month,
-            int(match.group("day")),
-            hour,
-            int(match.group("minute") or 0),
-            tzinfo=zone,
-        )
-    except ValueError:
-        return ""
-    if reset < current - timedelta(days=1):
-        reset = reset.replace(year=current.year + 1)
-    return reset.isoformat()

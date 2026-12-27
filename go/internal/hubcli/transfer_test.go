@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -83,7 +84,14 @@ func TestTransferStoppedHub(t *testing.T) {
 	must(vault.Set(names.Account("owner", "github"), secret))
 	tools, err := toollogin.Catalog()
 	must(err)
-	tool := tools[0]
+	tool := tools[slices.IndexFunc(tools, func(tool toollogin.Tool) bool { return tool.Kept() })]
+	// What a Hub of an earlier version kept of a login GuildBotics keeps no more.
+	retired := func(home string) string { return join(home, "data", "agent_environment", "claude", "login.sealed") }
+	must(config.SealCredentials(device(mac, a), retired(mac), "claude:default:claude-oauth", config.CredentialFiles{"auth": []byte(secret)}))
+	// What the official Claude Code keeps on this machine stays here.
+	for _, file := range []string{"claude-login.json", "volumes/gb-claude-fixture/.credentials.json"} {
+		writeFixture(t, join(data, "msb", file), secret, 0600)
+	}
 	login := func(home string) string { return join(home, "data", "agent_environment", tool.Name, "login.sealed") }
 	label := tool.Name + ":default:" + tool.Provision.Broker.Format
 	must(config.SealCredentials(device(mac, a), login(mac), label, config.CredentialFiles{"auth": []byte(secret)}))
@@ -169,6 +177,14 @@ func TestTransferStoppedHub(t *testing.T) {
 	files, ok, err := config.UnsealCredentials(device(linux, b), login(linux), label)
 	if err != nil || !ok || string(files["auth"]) != secret {
 		t.Fatal("login missing", err)
+	}
+	for _, home := range []string{linux, archive} {
+		must(filepath.WalkDir(home, func(path string, _ fs.DirEntry, err error) error {
+			if strings.Contains(path, "claude") {
+				t.Errorf("a login of Claude Code moved to %s", path)
+			}
+			return err
+		}))
 	}
 	host = join(data, "code-host")
 	for _, file := range []string{"ci/logs/fixture.log", "ci/artifacts/fixture/file", "attachments/fixture"} {

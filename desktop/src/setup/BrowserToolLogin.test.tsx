@@ -38,7 +38,7 @@ async function openLogin() {
   const user = userEvent.setup();
   const view = renderWithProviders(
     <EntryPage>
-      <BrowserToolLogin tool="claude" />
+      <BrowserToolLogin tool="grok" />
     </EntryPage>,
     { router: "memory" },
   );
@@ -51,7 +51,7 @@ async function openLogin() {
 it("authenticates the private channel and relays a device login", async () => {
   const { user, socket } = await openLogin();
   expect(socket.url).toBe(
-    "ws://" + window.location.host + "/-/guildbotics/api/intelligences/cli-agents/claude/login",
+    "ws://" + window.location.host + "/-/guildbotics/api/intelligences/cli-agents/grok/login",
   );
   socket.onopen?.();
   expect(socket.send).toHaveBeenNthCalledWith(1, JSON.stringify({ csrf: "test-session" }));

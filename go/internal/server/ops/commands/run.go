@@ -677,6 +677,11 @@ func (s *Started) run(ctx context.Context) (wire.CommandReplyJson, error) {
 	if err != nil {
 		return wire.CommandReplyJson{}, notAllowed(err)
 	}
+	if slices.Contains(c.Tools, environment.ClaudeTool) {
+		if c.Claude, err = r.claude(c); err != nil {
+			return wire.CommandReplyJson{}, commandFailure{err}
+		}
+	}
 	guest, err := r.Guest(ctx)
 	if err != nil {
 		return wire.CommandReplyJson{}, err
@@ -688,13 +693,13 @@ func (s *Started) run(ctx context.Context) (wire.CommandReplyJson, error) {
 				r.Boundary.SetWaiting(c.RunID, waiting)
 			}
 		}
-		placed, err = r.Placement.Place(ctx, Placing{Command: c, Host: device, Guest: guest, Interrupted: s.interrupted, Log: s.setting.Log, Waiting: waiting, HubOnly: allowed != nil})
+		placed, err = r.Placement.Place(ctx, Placing{Command: c, Host: device, Guest: guest, Interrupted: s.interrupted, Log: s.setting.Log, Waiting: waiting, HubOnly: allowed != nil, Uses: s.uses})
 		if err != nil {
 			return wire.CommandReplyJson{}, err
 		}
 		defer placed.Release()
 		guest = placed.Guest
-		c.Resources = placed.Resources
+		c.Resources, c.Elsewhere = placed.Resources, placed.Runner != HubRunner
 	}
 	execution.Placed(ctx)
 	session, closeSession, err := s.commandSession(ctx, c, &resolved, placed, allowed)

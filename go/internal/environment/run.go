@@ -50,6 +50,12 @@ type Command struct {
 	Name        string
 	// Tools are the AI CLI tools the command needs.
 	Tools []string
+	// Claude is set for a command that runs Claude Code, whose environment
+	// nothing else runs in.
+	Claude *Claude
+	// Elsewhere is a command placed on another machine, which has the
+	// snapshot.
+	Elsewhere bool
 	// Path is the command's file.
 	Path         string
 	Args         []string
@@ -102,6 +108,8 @@ type Window struct {
 
 // Entry is the guest entry to run: the microVM it runs in, and the process.
 type Entry struct {
+	// Claude makes the microVM Claude Code's own on the machine that boots it.
+	Claude   *Claude
 	Usage    *sampling.Usage
 	ReadOnly bool
 	Boot     vm.Boot
@@ -150,7 +158,13 @@ type MicroVM struct {
 // given, is told what it runs on that the workspace does not declare.
 func Run(ctx context.Context, guest Guest, host Host, c Command, s Session, warn func(error)) (wire.CommandReplyJson, error) {
 	device := ReadDevice(ctx, host, c.Workspace, guest.Machine())
-	snapshot, err := device.Boot(c.Tools)
+	var snapshot string
+	var err error
+	if c.Elsewhere {
+		err = device.Elsewhere(c.Tools)
+	} else {
+		snapshot, err = device.Boot(c.Tools)
+	}
 	if err != nil {
 		return wire.CommandReplyJson{}, err
 	}
@@ -179,6 +193,7 @@ func Run(ctx context.Context, guest Guest, host Host, c Command, s Session, warn
 		usage = &s.Resources.Usage
 	}
 	return guest.Run(ctx, Entry{
+		Claude:   c.Claude,
 		Usage:    usage,
 		ReadOnly: c.Access.ReadOnly,
 		Boot: vm.Boot{

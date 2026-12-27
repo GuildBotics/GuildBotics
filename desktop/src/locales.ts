@@ -836,7 +836,7 @@ export const resources = {
           toolNotProvisionedTooltip:
             "This tool is not available in the agent execution environment yet.",
           cliHint:
-            "AI CLI tools run inside the agent execution environment, with your own contract with the provider. Read the terms and charges of a tool, select what it may do, and log in on the Hub.",
+            "AI CLI tools run inside the agent execution environment, with your own contract with the provider. Read the terms and charges of a tool, select what it may do, and log in: to Claude Code on each machine that runs it, to the others on the Hub.",
           openEnvironment: "Manage login",
           toolLoginLink: "Manage login for {{tool}}",
           network: {
@@ -941,7 +941,21 @@ export const resources = {
             loginSend: "Send",
             loginSaved: "Login saved on the Hub.",
             loginError: "Login did not complete. Try again.",
-            loginHint: "To log in or log in again, run this command in a terminal:",
+            toolOwnLoginReady: "Signed in on a chosen machine",
+            toolOwnLoginMissing: "No chosen machine is ready",
+            machineLogins: "Login of {{tool}} on each machine",
+            machineLogin: {
+              ready: "Signed in",
+              preparing: "Preparing its environment",
+              not_set_up: "Not signed in yet",
+              signed_out: "Signed out",
+              other_contract: "Not the contract you chose",
+              check_failed: "Login could not be checked",
+              refused: "Login could not be used",
+              unknown: "Waiting for the machine to connect",
+            },
+            machineLoginHint:
+              "You sign in to {{tool}} yourself on each machine that runs it, and the Hub keeps no login of it. Run this command in a terminal of that machine:",
             loginRecheckHint: "After logging in, use Check again to verify usage retrieval.",
             copy: "Copy",
             copied: "Copied",
@@ -2051,7 +2065,7 @@ export const resources = {
             "選択中の LLM プロバイダのAPIキーを、キーのボタンから設定してください。設定するまでこのセクションは未完了のままです。",
           toolNotProvisionedTooltip: "このツールはまだエージェント実行環境に導入できません。",
           cliHint:
-            "AI CLIツールは、提供元とのご自身の契約を使ってエージェント実行環境の中で動きます。利用条件と費用を確かめて使い方を選び、Hub でログインしてください。",
+            "AI CLIツールは、提供元とのご自身の契約を使ってエージェント実行環境の中で動きます。利用条件と費用を確かめて使い方を選び、ログインしてください。ログインする場所は、Claude Code では動かすマシンごと、ほかのツールでは Hub です。",
           openEnvironment: "ログイン設定",
           toolLoginLink: "{{tool}} のログイン設定",
           network: {
@@ -2157,7 +2171,21 @@ export const resources = {
             loginSend: "送信",
             loginSaved: "Hub にログインを保存しました。",
             loginError: "ログインを完了できませんでした。再度お試しください。",
-            loginHint: "ログイン・再ログインする場合は、ターミナルで次を実行してください。",
+            toolOwnLoginReady: "選んだマシンでログイン済み",
+            toolOwnLoginMissing: "使えるマシンがまだありません",
+            machineLogins: "マシンごとの {{tool}} のログイン",
+            machineLogin: {
+              ready: "ログイン済み",
+              preparing: "環境を準備中",
+              not_set_up: "未ログイン",
+              signed_out: "ログアウト済み",
+              other_contract: "選んだ契約ではありません",
+              check_failed: "ログインを確認できません",
+              refused: "ログインを使えませんでした",
+              unknown: "マシンの接続待ち",
+            },
+            machineLoginHint:
+              "{{tool}} には、動かすマシンごとにご自身でログインします。Hub はログインを保存しません。そのマシンのターミナルで、次を実行してください。",
             loginRecheckHint:
               "ログイン後に「再確認」を押すと、利用レートを取得できるか確認できます。",
             copy: "コピー",
