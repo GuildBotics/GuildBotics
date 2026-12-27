@@ -200,6 +200,8 @@ managed	go/internal/config/team.go LoadTeam path x1
 managed	go/internal/config/team.go PersonSecretPrefix path x1
 device	go/internal/environment/choices.go changeChoices base.AtomicWrite x1
 device	go/internal/environment/choices.go changeChoices base.HoldLock x1
+fixture	go/internal/environment/choicetest/choicetest.go Confirmed os.ReadFile x1
+fixture	go/internal/environment/choicetest/choicetest.go Confirmed os.WriteFile x1
 fixture	go/internal/environment/choicetest/choicetest.go Package os.CopyFS x1
 fixture	go/internal/environment/choicetest/choicetest.go Package os.DirFS x1
 fixture	go/internal/environment/choicetest/choicetest.go Revise os.ReadFile x1

@@ -457,7 +457,7 @@ func TestARequirementIsMetAsTheDeviceAndTheProjectProvideIt(t *testing.T) {
 			}
 		}
 	}
-	choicetest.Choose(t, c.Data(), c.pkg, "codex", nil)
+	choicetest.Choose(t, c.Data(), c.pkg, "codex")
 	listed := c.options("/commands/options")
 	// The fixture's device runs no microVM, and has no tool login.
 	if environment := requirement(t, option(t, listed, "agent"), "environment"); environment["satisfied"] != false || environment["message"] == "" {

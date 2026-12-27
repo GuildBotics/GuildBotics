@@ -20,9 +20,7 @@ export function PatrolTool({
   const tool = tools.find((candidate) => candidate.name === name);
   const method = tool?.terms?.methods.find((candidate) => candidate.supported);
   if (!tool || !method) return null;
-  const { uses, outdated } = tool.selection;
-  const selected =
-    cliToolSelected(tool) && uses.includes("scheduled") && !outdated.includes("scheduled");
+  const selected = cliToolSelected(tool);
   return (
     <Stack gap="xs">
       <Text size="sm">

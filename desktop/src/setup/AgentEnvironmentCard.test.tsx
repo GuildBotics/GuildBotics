@@ -85,7 +85,7 @@ function status(
         usage_check: null,
         login_command: "guildbotics environment login claude --local",
         terms: null,
-        selection: { ...selectedTool, uses: ["own"] },
+        selection: { ...selectedTool, login: false },
         problem: "",
       },
       {
@@ -284,19 +284,16 @@ describe("AgentEnvironmentCard", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   });
 
-  it("downloads a tool only once its uses and machines are chosen under its terms", async () => {
-    const none = { uses: [], machines: [], outdated: [] };
+  it("downloads a tool only once its machines are chosen under its terms", async () => {
+    const none = { login: false, machines: [], downloads: false, outdated: false };
     const data = status();
-    data.tools = [
-      { ...data.tools[0], terms: cliTerms(), selection: none, problem: "Codex is not selected." },
+    data.tools = [{ ...data.tools[0], terms: cliTerms(), selection: none }];
+    const [download, login] = data.tools[0].terms!.routes;
+    data.tools[0].terms!.routes = [
+      download,
+      { ...login, offer: "choice" },
+      { ...login, use: "scheduled", name: "Your schedules and patrols", offer: "choice" },
     ];
-    data.tools[0].terms!.routes[1] = {
-      ...data.tools[0].terms!.routes[1],
-      use: "own",
-      name: "Your own requests",
-      offer: "choice",
-    };
-    data.tools[0].terms!.routes.push({ ...cliTerms().routes[1] });
     routes[environment] = json(200, data);
     routes["GET /-/guildbotics/api/machines"] = json(200, {
       schedule: { Minutes: 0, Daily: "" },
@@ -310,7 +307,9 @@ describe("AgentEnvironmentCard", () => {
       hub: { name: "studio", runner: "hub-runner" },
     });
     renderCard();
-    expect(await screen.findByText("Codex is not selected.")).toBeVisible();
+    expect(
+      await screen.findByText(t("setup.intelligence.environment.selectionNone")),
+    ).toBeVisible();
     expect(screen.queryByRole("button", { name: "Log in" })).not.toBeInTheDocument();
     expect(screen.getByText(t("setup.intelligence.environment.buildDownloadsNone"))).toBeVisible();
 
@@ -331,10 +330,10 @@ describe("AgentEnvironmentCard", () => {
     expect(runner).not.toBeChecked();
     expect(runner).toBeDisabled();
     await userEvent.click(hub);
-    await userEvent.click(within(dialog).getByRole("checkbox", { name: /Your own requests/ }));
-    // A use the terms withhold offers nothing to choose.
-    const withheld = within(dialog).getByRole("region", { name: "Login kept by the Hub" });
-    expect(within(withheld).queryByRole("checkbox")).not.toBeInTheDocument();
+    await userEvent.click(within(dialog).getByRole("checkbox", { name: /Login kept by the Hub/ }));
+    // What the tool runs for is told, and nothing of it is asked.
+    const scheduled = within(dialog).getByRole("region", { name: "Your schedules and patrols" });
+    expect(within(scheduled).queryByRole("checkbox")).not.toBeInTheDocument();
 
     routes["PUT /-/guildbotics/api/intelligences/cli-agents/codex/selection"] = json(409, {
       code: "cli_tool_terms_changed",
@@ -350,16 +349,14 @@ describe("AgentEnvironmentCard", () => {
       expect(request.body).toEqual({
         judgment: "terms-1",
         method: "plan",
-        uses: ["own"],
+        login: true,
         machines: ["hub-runner"],
       });
       routes[environment] = json(
         200,
         status({
           snapshot: { state: "missing", name: "next", detail: "", output: [] },
-          tools: [
-            { ...data.tools[0], selection: { ...none, uses: ["own"], machines: ["hub-runner"] } },
-          ],
+          tools: [{ ...data.tools[0], selection: selectedTool }],
         }),
       );
       return json(200, {});
@@ -381,7 +378,7 @@ describe("AgentEnvironmentCard", () => {
       {
         ...data.tools[0],
         terms: cliTerms({ needs_hub: false }),
-        selection: { uses: [], machines: [], outdated: [] },
+        selection: { login: false, machines: [], downloads: false, outdated: false },
       },
     ];
     routes[environment] = json(200, data);
@@ -414,7 +411,9 @@ describe("AgentEnvironmentCard", () => {
     await userEvent.click(
       within(dialog).getByRole("button", { name: t("setup.intelligence.environment.selectSave") }),
     );
-    await waitFor(() => expect(sent).toMatchObject({ machines: ["studio-2-runner"] }));
+    await waitFor(() =>
+      expect(sent).toMatchObject({ login: false, machines: ["studio-2-runner"] }),
+    );
   });
 
   it("keeps the previous result visible when a recheck request fails", async () => {

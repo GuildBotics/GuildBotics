@@ -51,7 +51,7 @@ func TestBrowserAuthDialogueSealsLoginAndUpdatesStatus(t *testing.T) {
 			}, nil
 		},
 	}
-	choicetest.Choose(t, f.Data(), "", "codex", nil)
+	choicetest.Choose(t, f.Data(), "", "codex")
 	a := api.New(api.Options{Data: f.Data(), Auth: f.Auth, Workspace: f.Workspace(), ToolLogin: service})
 	// Use a TCP or in-memory HTTP connection through the same API dispatcher.
 	client := basetest.ServeInMemory(t, a.Handler())

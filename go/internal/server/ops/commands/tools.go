@@ -10,23 +10,10 @@ import (
 	"guildbotics/go/internal/vm"
 )
 
-// uses are what the work does with its AI CLI tools, as their terms name it.
-func (w Work) uses() []string {
-	use := "own"
-	if w.Source == "scheduled" || w.Source == "routine" {
-		use = "scheduled"
-	}
-	if w.ReadsOthers {
-		return []string{use, "read"}
-	}
-	return []string{use}
-}
-
 // ToolsAllowed is why the member person's command name with args does not
-// start for source: an AI CLI tool it needs is not allowed there, or device,
-// unless nil, has no environment with it yet. A command that cannot be read is
-// the run's to report.
-func (r *Runner) ToolsAllowed(s Setting, device *environment.Device, person, name, source string, args ...string) error {
+// start: an AI CLI tool it needs is not allowed, or device, unless nil, has no
+// environment with it yet. A command that cannot be read is the run's to report.
+func (r *Runner) ToolsAllowed(s Setting, device *environment.Device, person, name string, args ...string) error {
 	configDir := filepath.Join(s.Workspace, ".guildbotics", "config")
 	team, err := config.LoadTeam(configDir, s.IdentityRoot)
 	if err != nil {
@@ -37,7 +24,7 @@ func (r *Runner) ToolsAllowed(s Setting, device *environment.Device, person, nam
 	if err != nil {
 		return nil
 	}
-	tools, err := r.allowedTools(roots, path, team.Language, person, Work{Source: source}.uses(), args)
+	tools, err := r.allowedTools(roots, path, team.Language, person, args)
 	if err == nil && device != nil {
 		err = device.Elsewhere(tools)
 	}
@@ -45,8 +32,8 @@ func (r *Runner) ToolsAllowed(s Setting, device *environment.Device, person, nam
 }
 
 // allowedTools are the AI CLI tools the command at path says it needs for
-// args, all allowed for uses; or why one of them is not.
-func (r *Runner) allowedTools(roots config.CommandRoots, path, language, person string, uses, args []string) ([]string, error) {
+// args, all allowed; or why one of them is not.
+func (r *Runner) allowedTools(roots config.CommandRoots, path, language, person string, args []string) ([]string, error) {
 	if r.ToolLogin == nil {
 		return nil, nil
 	}
@@ -61,7 +48,7 @@ func (r *Runner) allowedTools(roots config.CommandRoots, path, language, person 
 			name, _, _ = config.BrainTool(roots, person, "agent")
 		}
 		if tool, found := toollogin.Find(name); found {
-			if err := r.ToolLogin.Allowed("", tool, uses...); err != nil {
+			if err := r.ToolLogin.Allowed("", tool); err != nil {
 				return nil, err
 			}
 			tools = append(tools, name)

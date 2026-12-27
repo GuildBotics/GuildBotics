@@ -4,8 +4,10 @@ package choicetest
 
 import (
 	"encoding/json/v2"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"guildbotics"
@@ -75,22 +77,16 @@ func revise(t testing.TB, pkg string, data []byte, change func(tools map[string]
 	}
 }
 
-// Choose has the person choose the uses of the tool, or all of them for none,
-// on the Hub and the machines, under pkg's terms.
-func Choose(t testing.TB, data, pkg, tool string, uses []string, machines ...string) {
+// Choose has the person choose the tool on the Hub and the machines, with its
+// login if the Hub keeps it, under pkg's terms.
+func Choose(t testing.TB, data, pkg, tool string, machines ...string) {
 	t.Helper()
 	choices, err := environment.ReadChoices(data, pkg)
 	if err != nil {
 		t.Fatal(err)
 	}
 	request := choices.Offered(tool)
-	if uses != nil {
-		// The Hub keeps no login of Claude Code.
-		if request.Uses = uses; tool != environment.ClaudeTool {
-			request.Uses = append([]string{"login"}, uses...)
-		}
-	}
-	if len(request.Machines) == 0 || len(request.Uses) == 0 {
+	if len(request.Machines) == 0 {
 		t.Fatalf("the terms of %s offer nothing to choose", tool)
 	}
 	request.Machines = append(request.Machines, machines...)
@@ -108,17 +104,39 @@ func Download(t testing.TB, data, pkg, tool string, machines ...string) {
 		t.Fatal(err)
 	}
 	request := choices.Offered(tool)
-	request.Uses, request.Machines = nil, append([]string{environment.HubMachine}, machines...)
+	request.Login, request.Machines = false, append([]string{environment.HubMachine}, machines...)
 	if err := environment.Choose(data, pkg, tool, tool, request); err != nil {
 		t.Fatal(err)
 	}
 }
 
-// ChooseAll has the person choose every use of every tool.
+// Confirmed leaves the uses alone of what was chosen of the tool, as a version
+// that asked for each use saved it.
+func Confirmed(t testing.TB, data, tool string, uses ...string) {
+	t.Helper()
+	file := filepath.Join(data, environment.ChoicesFile)
+	raw, err := os.ReadFile(file)
+	var tools map[string]map[string]any
+	if err == nil {
+		err = json.Unmarshal(raw, &tools)
+	}
+	if err == nil {
+		maps.DeleteFunc(tools[tool]["uses"].(map[string]any), func(use string, _ any) bool { return !slices.Contains(uses, use) })
+		raw, err = json.Marshal(tools)
+	}
+	if err == nil {
+		err = os.WriteFile(file, raw, 0o600)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// ChooseAll has the person choose every tool.
 func ChooseAll(t testing.TB, data, pkg string, machines ...string) {
 	t.Helper()
 	for _, tool := range Tools {
-		Choose(t, data, pkg, tool, nil, machines...)
+		Choose(t, data, pkg, tool, machines...)
 	}
 }
 

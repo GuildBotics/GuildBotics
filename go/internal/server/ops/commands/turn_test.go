@@ -60,7 +60,7 @@ func testHostTurns(t *testing.T, ctx context.Context, tool toollogin.Tool, prepa
 	t.Helper()
 	root := t.TempDir()
 	service := grokService(t, root, tool, prepare)
-	loan, err := service.OpenLoan(root, tool, "en", environment.HubMachine, []string{"own"}, nil)
+	loan, err := service.OpenLoan(root, tool, "en", environment.HubMachine, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -277,8 +277,7 @@ func checkRefusedGatewayRoute(t *testing.T, brain wire.ResolvedBrain) {
 		ToolLogin: &toollogin.Service{Log: log, Data: filepath.Join(root, "data"), Keychain: withSyntheticKey{}},
 		Inherited: func(string) (string, bool) { return "synthetic", true },
 	}}
-	started.uses = []string{"own"}
-	choicetest.Choose(t, started.runner.ToolLogin.Data, "", "codex", started.uses)
+	choicetest.Choose(t, started.runner.ToolLogin.Data, "", "codex")
 	guest := wire.ResolvedGuestJson{Brains: wire.ResolvedGuestJsonBrains{"primary": brain}}
 	if brain.Kind == wire.ResolvedBrainKindAiCli {
 		started.runner.MemberHandler = func(string, *environment.GuestProcesses) host.Handler { return nil }

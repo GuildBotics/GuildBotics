@@ -153,7 +153,7 @@ func startMachine(t *testing.T, enabled bool, digests map[string]string, images 
 		}
 		write(t, filepath.Join(data, "workspaces.json"), string(registry))
 	}
-	choicetest.Choose(t, data, packageDir(t), "codex", nil, "runner-fixture")
+	choicetest.Choose(t, data, packageDir(t), "codex", "runner-fixture")
 	for _, tool := range failing {
 		choicetest.Download(t, data, packageDir(t), tool, "runner-fixture")
 	}

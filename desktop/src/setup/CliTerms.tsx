@@ -78,14 +78,14 @@ function useToolMachines(chosen: string[]): Array<{ value: string; label: string
 /** The choice under the terms above it, saved as a whole. */
 function useSelection(tool: EnvironmentToolStatus, terms: Terms, onSaved: () => void) {
   const queryClient = useQueryClient();
-  const [uses, setUses] = useState(tool.selection.uses);
+  const [login, setLogin] = useState(tool.selection.login);
   const [machines, setMachines] = useState(tool.selection.machines);
   const save = useMutation({
     mutationFn: () =>
       selectCliAgent(tool.name, {
         judgment: terms.judgment,
         method: terms.method,
-        uses: uses.filter((use) => cliToolOffers(terms, use)),
+        login: login && machines.includes(HUB_MACHINE) && cliToolOffers(terms, "login"),
         machines: cliToolOffers(terms, "install") ? machines : [],
       }),
     onSuccess: async () => {
@@ -100,7 +100,7 @@ function useSelection(tool: EnvironmentToolStatus, terms: Terms, onSaved: () => 
     // The terms may have changed meanwhile: show the ones to choose under now.
     onError: () => queryClient.invalidateQueries({ queryKey: ["agent-environment-status"] }),
   });
-  return { uses, setUses, machines, setMachines, save };
+  return { login, setLogin, machines, setMachines, save };
 }
 
 function TermsDialog({
@@ -115,7 +115,7 @@ function TermsDialog({
   onClose: () => void;
 }) {
   const { t } = useTranslation();
-  const { uses, setUses, machines, setMachines, save } = useSelection(tool, terms, onClose);
+  const { login, setLogin, machines, setMachines, save } = useSelection(tool, terms, onClose);
   const toolMachines = useToolMachines(tool.selection.machines);
   const choice = (route: CliTermsRoute) => {
     if (route.offer === "withheld") return null;
@@ -145,18 +145,14 @@ function TermsDialog({
         </Checkbox.Group>
       );
     }
+    if (route.use !== "login") return null;
+    const hub = machines.includes(HUB_MACHINE);
     return (
       <Checkbox
-        label={t("setup.intelligence.environment.selectUse", { use: route.name })}
-        checked={uses.includes(route.use)}
-        disabled={save.isPending}
-        onChange={(event) =>
-          setUses(
-            event.currentTarget.checked
-              ? [...uses, route.use]
-              : uses.filter((use) => use !== route.use),
-          )
-        }
+        label={t("setup.intelligence.environment.selectLogin", { use: route.name })}
+        checked={login && hub}
+        disabled={save.isPending || !hub}
+        onChange={(event) => setLogin(event.currentTarget.checked)}
       />
     );
   };
@@ -241,32 +237,24 @@ export function CliTerms({ tool }: { tool: EnvironmentToolStatus }) {
   const terms = tool.terms;
   if (!terms) return null;
   const title = t("setup.intelligence.environment.termsTitle", { tool: tool.label });
-  const { uses, machines, outdated } = tool.selection;
-  const names = (chosen: string[]) =>
-    terms.routes
-      .filter((route) => chosen.includes(route.use))
-      .map((route) => route.name)
-      .join(t("setup.intelligence.environment.separator"));
+  const { machines, outdated } = tool.selection;
   return (
     <Stack gap="xs" align="flex-start" justify="space-between">
       <Text size="xs" c="dimmed">
         {terms.summary}
       </Text>
       <Text size="xs">
-        {uses.length + machines.length > 0
+        {machines.length > 0
           ? t("setup.intelligence.environment.selection", {
-              uses: names(uses) || t("setup.intelligence.environment.selectionNothing"),
-              machines:
-                machines
-                  .map((machine) => (machine === HUB_MACHINE ? hub : label(machine)))
-                  .join(t("setup.intelligence.environment.separator")) ||
-                t("setup.intelligence.environment.selectionNothing"),
+              machines: machines
+                .map((machine) => (machine === HUB_MACHINE ? hub : label(machine)))
+                .join(t("setup.intelligence.environment.separator")),
             })
           : t("setup.intelligence.environment.selectionNone")}
       </Text>
-      {outdated.length > 0 && (
+      {outdated && (
         <StateBadge tone="warning">
-          {t("setup.intelligence.environment.selectionOutdated", { uses: names(outdated) })}
+          {t("setup.intelligence.environment.selectionOutdated")}
         </StateBadge>
       )}
       <Button

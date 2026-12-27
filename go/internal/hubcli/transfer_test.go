@@ -69,7 +69,7 @@ func TestTransferStoppedHub(t *testing.T) {
 		t.Fatal("expected distinct public keys")
 	}
 	must(workspace.WriteActive(data, source))
-	choicetest.Choose(t, data, "", "codex", nil)
+	choicetest.Choose(t, data, "", "codex")
 	choices, err := os.ReadFile(join(data, environment.ChoicesFile))
 	must(err)
 	secrets := func(home, root string, k config.Keychain) *config.SecretStore {

@@ -150,13 +150,6 @@ func (s *session) chat(incoming io.Reader) (answer, error) {
 			fields["mode"], fields["thread_id"] = "thread", ref.ThreadID
 			result, err = chat.ListThreadEvents(s.ctx, ref.ChannelID, ref.ThreadID, p.Text("cursor"), int(p.Integer("limit")))
 		}
-		if err == nil {
-			authors := make([]string, len(result.Events))
-			for i, event := range result.Events {
-				authors[i] = event.AuthorID
-			}
-			err = s.readable(name, authors)
-		}
 		if err != nil {
 			return answer{payload: fields}, err
 		}

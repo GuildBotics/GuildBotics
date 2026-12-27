@@ -62,16 +62,13 @@ test("selects a tool by its terms and checks its login without probing missing c
   await download.getByRole("checkbox", { name: "studio" }).check();
   await captureDiagnostics(page, "cli-tool-machines");
   await terms.getByRole("checkbox", { name: "Select “Login kept by the Hub”" }).check();
-  await terms.getByRole("checkbox", { name: "Select “Your own requests”" }).check();
   await expect(
-    terms.getByRole("region", { name: "Runs others can start by posting" }).getByRole("checkbox"),
+    terms.getByRole("region", { name: "Your schedules and patrols" }).getByRole("checkbox"),
   ).toHaveCount(0);
   await captureDiagnostics(page, "cli-tool-terms");
   await terms.getByRole("button", { name: "Save selection" }).click();
   await expect(terms).toHaveCount(0);
-  await expect(
-    row.getByText(/^Selected for: Login kept by the Hub, Your own requests\./),
-  ).toBeVisible();
+  await expect(row.getByText(/^Downloaded to: /)).toBeVisible();
   await expect(row.getByText(/^No credentials saved on .+$/)).toBeVisible();
   await captureDiagnostics(page, "cli-tool-selected");
   await expect(row.getByRole("button", { name: "Check again", exact: true })).toBeDisabled();
@@ -85,13 +82,9 @@ test("selects a tool by its terms and checks its login without probing missing c
   await page.getByRole("button", { name: "Refresh display", exact: true }).click();
   await refreshed;
   expect(usageRequests.length).toBe(before);
-  // Chosen for one's own requests alone, it runs no schedule and no patrol.
+  // Once chosen, the tool serves schedules and patrols without another choice.
   await page.goto("/setup?section=members&person_id=local-agent&tab=patrol");
-  await expect(
-    page.getByText(
-      "Work that uses Codex does not run: it is not selected for schedules and patrols",
-    ),
-  ).toBeVisible();
+  await expect(page.getByText("Codex is selected", { exact: true })).toBeVisible();
   await captureDiagnostics(page, "cli-tool-patrol");
 });
 

@@ -402,7 +402,7 @@ func TestDisconnectedAndRestartedRunnersReuseAReportedClosedCheckout(t *testing.
 func TestAMachineThatWentAwayNoLongerTellsOfItsLogin(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		data, pkg := t.TempDir(), filepath.Join("..", "..", "..", "..", "..", "guildbotics")
-		choicetest.Choose(t, data, pkg, environment.ClaudeTool, nil, "runner")
+		choicetest.Choose(t, data, pkg, environment.ClaudeTool, "runner")
 		h, err := Open(filepath.Join(data, "placements.json"), nil)
 		if err != nil {
 			t.Fatal(err)
@@ -433,7 +433,7 @@ func TestAMachineThatWentAwayNoLongerTellsOfItsLogin(t *testing.T) {
 func TestClaudeWorkWaitsForAMachineThatIsAwayOrPreparing(t *testing.T) {
 	t.Parallel()
 	data, pkg := t.TempDir(), filepath.Join("..", "..", "..", "..", "..", "guildbotics")
-	choicetest.Choose(t, data, pkg, environment.ClaudeTool, nil, "runner")
+	choicetest.Choose(t, data, pkg, environment.ClaudeTool, "runner")
 	limits := defaultLimits()
 	failed := &ci.PreparationState{State: ci.PreparationFailed, Reason: ci.FailureSnapshot}
 	digest := "sha256:" + strings.Repeat("a", 64)
@@ -472,7 +472,7 @@ func TestClaudeWorkWaitsForAMachineThatIsAwayOrPreparing(t *testing.T) {
 		}
 		tell(environment.ClaudeSignedOut, true)
 		w := work("asked", "asked")
-		w.claude = &claudeWork{data: data, pkg: pkg, contract: "claude-ai", uses: []string{"own"}}
+		w.claude = &claudeWork{data: data, pkg: pkg, contract: "claude-ai"}
 		w.checkout.Snapshot = NewSnapshot(&image, func(_, held string) []string { return []string{"claude@" + held} })
 		wait := h.Enqueue(w)
 		for _, away := range []bool{true, false} {
@@ -500,7 +500,7 @@ func TestClaudeWorkWaitsForAMachineThatIsAwayOrPreparing(t *testing.T) {
 func TestClaudeWorkGoesOnlyWhereItsImageIsDeclaredForTheCPU(t *testing.T) {
 	t.Parallel()
 	data, pkg := t.TempDir(), filepath.Join("..", "..", "..", "..", "..", "guildbotics")
-	choicetest.Choose(t, data, pkg, environment.ClaudeTool, nil, "amd", "arm")
+	choicetest.Choose(t, data, pkg, environment.ClaudeTool, "amd", "arm")
 	limits := defaultLimits()
 	digest := "sha256:" + strings.Repeat("a", 64)
 	image := config.BaseImage{Reference: "example/agent:dev", Digests: map[string]string{"arm64": digest}}
@@ -517,7 +517,7 @@ func TestClaudeWorkGoesOnlyWhereItsImageIsDeclaredForTheCPU(t *testing.T) {
 	for want, machines := range map[string][]remoteRunner{"refused": {amd}, "waits": {amd, broken}, "placed": {amd, arm}} {
 		h := opened(t)
 		w := work("asked", "asked")
-		w.claude = &claudeWork{data: data, pkg: pkg, contract: "claude-ai", uses: []string{"own"}}
+		w.claude = &claudeWork{data: data, pkg: pkg, contract: "claude-ai"}
 		w.checkout.Snapshot = NewSnapshot(&image, func(_, held string) []string { return []string{"claude@" + held} })
 		wait := h.Enqueue(w)
 		offered := capacity(limits, false, machines...)

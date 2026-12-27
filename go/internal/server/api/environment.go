@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"slices"
 
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/environment"
@@ -137,14 +136,8 @@ func (a *API) environmentTools(members []env.Member, lang string) []environmentT
 	tools, _ := toollogin.Catalog()
 	for _, tool := range tools {
 		status := a.toolLogin.Status(tool)
-		uses := []string{"own"}
-		if slices.ContainsFunc(members, func(member env.Member) bool {
-			return member.Scheduled && slices.ContainsFunc(member.Slots, func(slot env.Slot) bool { return slot.Tool == tool.Name })
-		}) {
-			uses = append(uses, "scheduled")
-		}
 		row := environmentTool{Status: status, Label: tool.Label, ConfigReference: "cli_agents/" + tool.Name + "/default.yml",
-			CredentialsSaved: status.Saved, Problem: a.toolLogin.DisplayProblem(tool, status, lang, uses...),
+			CredentialsSaved: status.Saved, Problem: a.toolLogin.DisplayProblem(tool, status, lang),
 			UsageSupported: tool.Kept(),
 			Members:        []environmentToolMember{}}
 		row.Terms, _ = tool.Terms(a.toolLogin.Package, lang)

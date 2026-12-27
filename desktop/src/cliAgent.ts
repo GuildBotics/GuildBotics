@@ -132,17 +132,12 @@ export function useMemberCliAgentUsage(
 /** The Hub's own machine among those a tool is chosen for. */
 export const HUB_MACHINE = "hub-runner";
 
-/** Whether the person chose, under its present terms, where the tool signs in. */
+/** Whether the person chose, under its present terms, the tool and where it signs in. */
 export function cliToolSelected({ credentials, selection }: EnvironmentToolStatus): boolean {
-  if (credentials === "own") {
-    return selection.machines.length > 0 && !selection.outdated.includes("install");
-  }
-  return (
-    selection.machines.includes(HUB_MACHINE) &&
-    selection.uses.includes("login") &&
-    !selection.outdated.includes("install") &&
-    !selection.outdated.includes("login")
-  );
+  const { login, machines, outdated } = selection;
+  const signsIn =
+    credentials === "own" ? machines.length > 0 : login && machines.includes(HUB_MACHINE);
+  return signsIn && !outdated;
 }
 
 /** Whether the tool's terms leave the use to the person. */

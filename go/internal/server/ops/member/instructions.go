@@ -9,7 +9,6 @@ import (
 
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/config"
-	"guildbotics/go/internal/environment"
 	"guildbotics/go/internal/integrations"
 	capability "guildbotics/go/internal/member"
 	"guildbotics/go/internal/server/ops/chat"
@@ -130,29 +129,6 @@ func (s *session) accounts(service string, person bool) ([]string, error) {
 		}
 	}
 	return accounts, nil
-}
-
-// readable is why the run may not read what authors wrote: one is not of the
-// team, and the person did not allow its AI CLI tool to read others' posts.
-func (s *session) readable(service string, authors []string) error {
-	if s.invocation == nil || s.invocation.ReadsOthers == nil {
-		return nil
-	}
-	refused := s.invocation.ReadsOthers()
-	if refused == nil {
-		return nil
-	}
-	accounts, err := s.accounts(service, false)
-	if err != nil {
-		return err
-	}
-	subject := s.invocation.ChatSubject
-	if slices.ContainsFunc(authors, func(author string) bool {
-		return (subject == nil || author != subject.SelfUserID) && !slices.Contains(accounts, author)
-	}) {
-		return capability.Refusal("cli.member.chat_others", "reason", environment.Spoken(refused, s.language))
-	}
-	return nil
 }
 
 func (s *session) controlWork() (answer, error) {

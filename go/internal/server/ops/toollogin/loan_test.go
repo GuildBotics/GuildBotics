@@ -104,7 +104,7 @@ func TestEveryToolLendsOnlyItselfAndRewritesMountedFilesInPlace(t *testing.T) {
 			if err := service.seal(tool, files, nil); err != nil {
 				t.Fatal(err)
 			}
-			loan, err := service.OpenLoan("workspace", tool, "en", environment.HubMachine, []string{"own"}, nil)
+			loan, err := service.OpenLoan("workspace", tool, "en", environment.HubMachine, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -172,12 +172,12 @@ func testRejectedFreshLogin(t *testing.T, order string) {
 	}))
 	t.Cleanup(answer.Close)
 	tool.Provision.Broker.Upstream = answer.URL
-	first, err := service.OpenLoan("workspace", tool, "ja", environment.HubMachine, []string{"own"}, nil)
+	first, err := service.OpenLoan("workspace", tool, "ja", environment.HubMachine, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(first.Close)
-	second, err := service.OpenLoan("workspace", tool, "ja", environment.HubMachine, []string{"own"}, nil)
+	second, err := service.OpenLoan("workspace", tool, "ja", environment.HubMachine, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -251,7 +251,7 @@ func TestAWithdrawnChoiceEndsTheTurnUnderWay(t *testing.T) {
 	if err := service.seal(tool, syntheticFiles(tool, time.Now()), nil); err != nil {
 		t.Fatal(err)
 	}
-	loan, err := service.OpenLoan("workspace", tool, "en", environment.HubMachine, []string{"own"}, nil)
+	loan, err := service.OpenLoan("workspace", tool, "en", environment.HubMachine, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -265,7 +265,7 @@ func TestAWithdrawnChoiceEndsTheTurnUnderWay(t *testing.T) {
 	loan.mu.Lock()
 	token, err := loan.access(t.Context(), "workspace", "en", "")
 	loan.mu.Unlock()
-	if _, refused := errors.AsType[host.LoginRefusal](err); token != "" || !refused || !strings.Contains(err.Error(), "Codex has not been selected") {
+	if _, refused := errors.AsType[host.LoginRefusal](err); token != "" || !refused || !strings.Contains(err.Error(), "Codex cannot be used because “Download” is not selected") {
 		t.Fatalf("lent %t, %v", token != "", err)
 	}
 	loan.End()
@@ -283,12 +283,12 @@ func TestAMachineTheToolIsNotChosenForGetsNoLogin(t *testing.T) {
 	if err := service.seal(tool, syntheticFiles(tool, time.Now()), nil); err != nil {
 		t.Fatal(err)
 	}
-	loan, err := service.OpenLoan("workspace", tool, "en", "fixture-runner", []string{"own"}, nil)
+	loan, err := service.OpenLoan("workspace", tool, "en", "fixture-runner", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(loan.Close)
-	if _, err := loan.Begin(t.Context(), "workspace", "en"); err == nil || !strings.Contains(err.Error(), "Codex has not been selected") {
+	if _, err := loan.Begin(t.Context(), "workspace", "en"); err == nil || !strings.Contains(err.Error(), "Codex cannot be used because “Download” is not selected") {
 		t.Fatal(err)
 	}
 }
@@ -397,7 +397,7 @@ func TestATurnNeverGoesOverToALoginMadeMeanwhile(t *testing.T) {
 	}
 	begin := func() (*Loan, func() (int, string)) {
 		t.Helper()
-		loan, err := service.OpenLoan("workspace", tool, "en", environment.HubMachine, []string{"own"}, nil)
+		loan, err := service.OpenLoan("workspace", tool, "en", environment.HubMachine, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -497,7 +497,7 @@ func TestTheOutcomeOfATurnNeverMarksALoginSavedAtThatMoment(t *testing.T) {
 	if err := login(); err != nil {
 		t.Fatal(err)
 	}
-	loan, err := service.OpenLoan("workspace", tool, "en", environment.HubMachine, []string{"own"}, nil)
+	loan, err := service.OpenLoan("workspace", tool, "en", environment.HubMachine, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

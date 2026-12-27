@@ -101,7 +101,7 @@ func TestVerifyChecksWorkspaceAndRecordsCompletion(t *testing.T) {
 	f.add(t, inactive)
 	replaceFixtureFile(t, filepath.Join(f.config(), "intelligences", "model_mapping.yml"), "default: models/openai/model.yml\n")
 	replaceFixtureFile(t, filepath.Join(f.config(), "intelligences", "cli_agent_mapping.yml"), "default: cli_agents/codex/default.yml\n")
-	choicetest.Choose(t, f.Data(), f.pkg, "codex", nil)
+	choicetest.Choose(t, f.Data(), f.pkg, "codex")
 	answer := verify()
 	active := []any{"alice", "bob"}
 	expectedActive := map[string]any{"code": "active_members", "status": "ok", "message": verifyText("active_members.ok"),
@@ -407,7 +407,7 @@ func TestDiagnosticScenarioKeepsChecksWhenCredentialsCannotBeRead(t *testing.T) 
 	if err := store.Set("ALICE_SLACK_BOT_TOKEN", "synthetic-token"); err != nil {
 		t.Fatal(err)
 	}
-	choicetest.Choose(t, f.Data(), f.pkg, "codex", nil)
+	choicetest.Choose(t, f.Data(), f.pkg, "codex")
 	f.Keys.Set(servertest.Locked)
 	answer := f.result(t, "POST", "/diagnostics/scenario?person_id=alice", nil, 200)
 	if answer["ok"] != false || !reflect.DeepEqual(answer["active_members"], []any{"alice"}) {

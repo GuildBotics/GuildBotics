@@ -29,8 +29,7 @@ import (
 
 const claudeState = "intelligences.agent_environment.claude.state."
 
-// claudeMember has the member work with Claude Code, chosen for its own
-// requests on machines.
+// claudeMember has the member work with Claude Code, chosen on machines.
 func claudeMember(t *testing.T, f *servertest.Fixture, machines ...string) (pkg string) {
 	t.Helper()
 	pkg = must(filepath.Abs("../../../../guildbotics"))
@@ -39,15 +38,12 @@ func claudeMember(t *testing.T, f *servertest.Fixture, machines ...string) (pkg 
 	return pkg
 }
 
-// chooseClaudeOn has the person choose Claude Code for their own requests on
-// machines, and on no other; for none they take their choice back.
+// chooseClaudeOn has the person choose Claude Code on machines, and on no
+// other; for none they take their choice back.
 func chooseClaudeOn(t *testing.T, f *servertest.Fixture, pkg string, machines ...string) {
 	t.Helper()
 	request := must(environment.ReadChoices(f.Data(), pkg)).Offered("claude")
-	request.Uses, request.Machines = []string{"own"}, machines
-	if len(machines) == 0 {
-		request.Uses = nil
-	}
+	request.Machines = machines
 	if err := environment.Choose(f.Data(), pkg, "claude", "Claude Code", request); err != nil {
 		t.Fatal(err)
 	}
@@ -364,7 +360,7 @@ func TestClaudeCodeOnTheHubSignsInByItself(t *testing.T) {
 	chooseClaudeOn(t, f, pkg, memberruns.HubRunner)
 
 	// Nothing else runs where that login is.
-	choicetest.Choose(t, f.Data(), pkg, "codex", nil)
+	choicetest.Choose(t, f.Data(), pkg, "codex")
 	replaceFixtureFile(t, configPath(f, "intelligences/cli_agent_mapping.yml"), "default: cli_agents/claude/default.yml\nother: cli_agents/codex/default.yml\n")
 	replaceFixtureFile(t, configPath(f, "intelligences/brain_mapping.yml"), "agent: {kind: ai_cli, cli_agent: default}\nother: {kind: ai_cli, cli_agent: other}\n")
 	replaceFixtureFile(t, configPath(f, "commands/both.md"), "---\nbrain: other\ncommands:\n  - ask\n---\nhello\n")

@@ -127,13 +127,7 @@ func TestAToolIsChosenByItsTermsBeforeItIsDownloaded(t *testing.T) {
 		t.Fatal(err, out, errOut)
 	}
 	build()
-	// Grok Build is left to the person too, but for the runs anyone who posts
-	// could start.
 	grok := offered("grok")
-	if out, errOut, err := run("en", append(slices.Clone(grok), "--use", "others")...); err == nil || !strings.Contains(errOut, "Runs others can start by posting") {
-		t.Errorf("chosen for others: %v %s%s", err, out, errOut)
-	}
-	build()
 	if out, errOut, err := run("en", grok...); err != nil {
 		t.Fatal(err, out, errOut)
 	}
@@ -150,14 +144,8 @@ func TestAToolIsChosenByItsTermsBeforeItIsDownloaded(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for tool, want := range map[string]struct {
-		uses    []string
-		machine string
-	}{
-		"grok":   {[]string{"login", "own", "scheduled", "read"}, environment.HubMachine},
-		"claude": {[]string{"own", "scheduled", "read"}, "studio-runner"},
-	} {
-		if view := choices.View(tool); !slices.Equal(view.Uses, want.uses) || !slices.Equal(view.Machines, []string{want.machine}) {
+	for tool, machine := range map[string]string{"grok": environment.HubMachine, "claude": "studio-runner"} {
+		if view := choices.View(tool); view.Login != (tool == "grok") || view.Outdated || !slices.Equal(view.Machines, []string{machine}) || choices.Allowed(machine, tool, tool) != nil {
 			t.Errorf("%s: %+v", tool, view)
 		}
 	}
