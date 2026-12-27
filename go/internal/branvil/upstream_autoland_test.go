@@ -81,9 +81,15 @@ func TestGitHubAutolandLeavesAnUnownedBranchForTheOwner(t *testing.T) {
 	if !p.B("upstream", "auto") || p.S("landing", "next") != "owner_publish" || gh.Creates() != 0 || gh.RepoGit("rev-parse", "feature") != theirs {
 		t.Fatal(p)
 	}
+	if got := ownerPulls(w)[branviltest.Repo]; got != 1 {
+		t.Errorf("a publication left to the owner counts %v", got)
+	}
 	manual := w.Want(200, "POST", path+"/publish", w.Owner, mergeInputFor(p))
 	if manual.B("upstream", "auto") || gh.Creates() != 1 || gh.RepoGit("rev-parse", "feature") != ours {
 		t.Fatal(manual)
+	}
+	if got := ownerPulls(w)[branviltest.Repo]; got != 0 {
+		t.Errorf("a publication waiting on the host counts %v", got)
 	}
 }
 

@@ -189,21 +189,7 @@ func (a *App) mergeLocked(ctx context.Context, repo *Repo, number uint64, input 
 	if base != input.Base {
 		return nil, errConflictCode("base_moved", "The base of !%d moved. Nothing was written.", number)
 	}
-	var approvalCount uint64
-	var awaiting bool
-	if err := a.Store.Read(func(r *store.Reader) error {
-		reviews, err := reviewsOf(r, p)
-		if err != nil {
-			return err
-		}
-		approvalCount = approvals(reviewStates(p, reviews, head))
-		messages, err := unanswered(r, p, a.pullURL(repo.Path, number))
-		awaiting = len(messages) > 0
-		return err
-	}); err != nil {
-		return nil, err
-	}
-	view, err := a.evaluateLanding(ctx, repo, p, tips, approvalCount, awaiting)
+	view, err := a.landingOf(ctx, repo, p, tips)
 	if err != nil {
 		return nil, err
 	}

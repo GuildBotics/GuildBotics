@@ -926,6 +926,8 @@ export const ja: Record<MessageKey, string> = {
   "pulls.filters": "PR の絞り込み",
   "pulls.filterPlaceholder": "タイトル・!番号で絞り込み",
   "pulls.repository": "リポジトリ",
+  "pulls.ownerCount": "対応待ちのプルリクエスト {{count}} 件",
+  "pulls.ownerElsewhere": "ほかのリポジトリに対応待ちのプルリクエスト {{count}} 件",
   "pulls.number": "PR",
   "pulls.state": "状態",
   "pulls.updated": "更新",

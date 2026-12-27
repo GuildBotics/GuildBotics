@@ -21,6 +21,7 @@ import type { Addition, PickupTag } from "./relations/RelationCard";
 import { buildGraph, directRelations, isFresh, type Level } from "./relations/graph";
 import { pickupOrders, placements, reordered, type PickupRow } from "./relations/pickup";
 import { PickupPanel, reasonText, type Drop } from "./relations/PickupPanel";
+import { storedRefs, useUnseenTickets } from "./relations/unseen";
 
 /** A relation written: what it changes, and where a refusal of it is said. */
 interface Write {
@@ -87,18 +88,6 @@ type Panel = { assignee: string; current: string | null };
 
 /** A reorder of the pickup order to write, with the board's cards it was dropped on. */
 type Reorder = Drop & { cards: Card[]; assignee: string };
-
-/** Ticket references kept in the browser. */
-function storedRefs(stored: string | null): Set<string> {
-  try {
-    const refs: unknown = JSON.parse(stored ?? "[]");
-    return new Set(
-      Array.isArray(refs) ? refs.filter((r): r is string => typeof r === "string") : [],
-    );
-  } catch {
-    return new Set();
-  }
-}
 
 /** The cards a figure shows: those of its levels, including open frames. */
 function cardsOf(level: Level): Card[] {
@@ -221,10 +210,9 @@ export function RelationsView({ workspace }: { workspace: string }) {
   // Decide once, from the unfiltered open tickets, after the first successful read.
   const [side, setPanel] = useState<Panel | "fresh" | null>();
   if (side === undefined && openCards.data) setPanel(openItems.length ? null : "fresh");
-  const [storedSeen, keepSeen] = useStored(`branvil.relations.seen.${workspace}`);
-  const seen = useMemo(() => storedRefs(storedSeen), [storedSeen]);
+  const { seen, unseen, keepSeen } = useUnseenTickets(workspace);
+  // Of the cards shown, so that a row marked as seen is never forgotten at once.
   const fresh = useMemo(() => new Set(cards.filter(isFresh).map(ticketRef)), [cards]);
-  const unseen = [...fresh].filter((ref) => !seen.has(ref)).length;
   const [marked, setMarked] = useState(new Set<string>());
   const canPrune =
     openCards.isSuccess &&

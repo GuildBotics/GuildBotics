@@ -20,7 +20,7 @@ import {
 import { Header, Heading } from "./ui/Header";
 import { InfoCallout } from "./ui/formParts";
 import { GuardedNavLink } from "./GuardedNavLink";
-import { AppShell } from "./ui/AppShell";
+import { AppShell, useSidebarCompact } from "./ui/AppShell";
 import {
   ActionIcon,
   Box,
@@ -140,6 +140,7 @@ import { useServiceProviders } from "./setup/providers";
 import { RepositoryPage } from "./repository/App";
 import { RepositoryAlertBands } from "./repository/components/RepositoryAlertBands";
 import { AlertBand } from "./ui/AlertBand";
+import { RepositoriesNavLink, TicketsNavLink } from "./repository/components/AttentionNavLinks";
 import { WorkspaceSelect } from "./repository/components/Sidebar";
 import { href, parseRoute } from "./repository/router/routes";
 import { useCurrentWorkspace } from "./repository/workspace";
@@ -154,7 +155,7 @@ import {
   tracePresentationTone,
 } from "./tracePresentation";
 import { isTerminalTraceStatus, traceStatusColor } from "./traceStatus";
-import { ActivityIndicator, type ActivityState } from "./ui/ActivityIndicator";
+import { ActivityIndicator } from "./ui/ActivityIndicator";
 const EXECUTION_LIMIT = 200;
 const MEMORY_EVENT_LIMIT = 500;
 const MEMORY_FILTER_ALL = "__all__";
@@ -170,7 +171,6 @@ const WORKSPACE_PAGES = new Set([
 ]);
 type DiagnosticsTab = "executions" | "memory";
 const DIAGNOSTICS_TABS = new Set<DiagnosticsTab>(["executions", "memory"]);
-type NavRuntimeState = ActivityState | "stopped";
 
 type MemoryEventFocus = {
   docId: string;
@@ -386,7 +386,9 @@ export function App() {
                       label={labels["/machines"]}
                     />
                     <Heading order={5}>{t("app.groups.development")}</Heading>
-                    <GuardedNavLink
+                    <TicketsNavLink
+                      key={"tickets:" + visibleWorkspace}
+                      workspace={visibleWorkspace}
                       to={href.workspace(visibleWorkspace)}
                       active={route.name === "ticket"}
                       icon={<Workflow size={18} />}
@@ -397,7 +399,8 @@ export function App() {
                       icon={<ChartGantt size={18} />}
                       label={labels["/timeline"]}
                     />
-                    <GuardedNavLink
+                    <RepositoriesNavLink
+                      workspace={visibleWorkspace}
                       to={href.pulls(visibleWorkspace)}
                       active={[
                         "repo",
@@ -424,10 +427,7 @@ export function App() {
                   icon={<Activity size={18} />}
                   label={labels["/service"]}
                 >
-                  <NavStatusIndicator
-                    label={t(`app.navStatus.service.${serviceNavState}`)}
-                    state={serviceNavState}
-                  />
+                  <NavServiceState state={serviceNavState} />
                 </GuardedNavLink>
 
                 <GuardedNavLink
@@ -747,31 +747,31 @@ export function systemAlertSetupTarget(alert: SystemAlert): string {
   return `/setup?${search.toString()}`;
 }
 
-function NavStatusIndicator({ state, label }: { state: NavRuntimeState; label: string }) {
-  const { t } = useTranslation();
-  if (state === "stopped") {
-    return null;
-  }
+/** The service's state beside its entry; the icon rail has room only for a transition. */
+function NavServiceState({ state }: { state: RuntimeUnitStatus["state"] | undefined }) {
+  const compact = useSidebarCompact();
+  if (!state || (compact && state !== "starting" && state !== "stopping")) return null;
   return (
-    <span className="nav-status-indicator" role="status" aria-label={label}>
-      <ActivityIndicator
-        state={state}
-        label={state === "running" ? label : t(`overview.runtimeStates.${state}`)}
-        compact="decorative"
-      />
+    <span className="nav-status-indicator" role="status">
+      <RuntimeStateBadge state={state} />
     </span>
   );
 }
 
-function serviceRuntimeNavState(status: RuntimeStatus | undefined): NavRuntimeState {
+function serviceRuntimeNavState(
+  status: RuntimeStatus | undefined,
+): RuntimeUnitStatus["state"] | undefined {
   if (!status) {
-    return "stopped";
+    return undefined;
   }
   if (runtimeUnitsStopping(status)) {
     return "stopping";
   }
   if (status.scheduler.state === "starting" || status.events.state === "starting") {
     return "starting";
+  }
+  if (status.scheduler.state === "failed" || status.events.state === "failed") {
+    return "failed";
   }
   const nonManualWorkRunning = (status.active_works ?? []).some((work) => work.source !== "manual");
   if (status.scheduler.running || status.events.running || nonManualWorkRunning) {
@@ -3279,10 +3279,10 @@ function ActiveWorkNotice({
 function RuntimeStateBadge({ state }: { state: RuntimeUnitStatus["state"] }) {
   const { t } = useTranslation();
   const label = t(`overview.runtimeStates.${state}`);
-  if (state === "stopped" || state === "failed") {
-    return <StateBadge tone={state === "failed" ? "danger" : "neutral"}>{label}</StateBadge>;
+  if (state === "starting" || state === "stopping") {
+    return <ActivityIndicator state={state} label={label} />;
   }
-  return <ActivityIndicator state={state} label={label} />;
+  return <StateBadge tone={state === "failed" ? "danger" : "neutral"}>{label}</StateBadge>;
 }
 
 function TraceStatusIndicator({ status }: { status: string }) {

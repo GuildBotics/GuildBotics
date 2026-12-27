@@ -34,8 +34,10 @@ function boardCardsWhere(test: (cards: Card[]) => boolean): Predicate {
 }
 
 const isRepo = (q: Query, repo: string) => keyOf(q)[0] === "repo" && samePath(keyOf(q)[1], repo);
+/** A list of the repository's pull requests, or the counts of its workspace. */
 const isPullList = (q: Query, repo: string) =>
-  keyOf(q)[0] === "pull-lists" && samePath(keyOf(q)[1], repo);
+  keyOf(q)[0] === "pull-lists" &&
+  (samePath(keyOf(q)[1], repo) || samePath(keyOf(q)[1], repo.split("/")[0]!));
 
 /** A changed priority or reusable result can reorder another commit's queued checks. */
 const isCheckList = (q: Query) =>

@@ -226,7 +226,7 @@ body {
   margin-left: 0;
 }
 
-.sidebar.compact .nav-status-indicator:has(> .activity-dot) {
+.sidebar.compact .nav-status-indicator:has(> .attention-dot) {
   position: absolute;
   right: 8px;
   top: 8px;
@@ -1084,12 +1084,24 @@ pre {
   gap: 6px;
 }
 
-.activity-dot {
+.activity-dot,
+.attention-dot {
   background: var(--color-success);
   border-radius: 50%;
   display: inline-block;
   flex: none;
   height: 7px;
+  width: 7px;
+}
+
+.attention-dot {
+  background: var(--color-warning);
+}
+
+/* Kept without a dot too, so the names beside it line up. */
+.attention-slot {
+  display: inline-flex;
+  flex: none;
   width: 7px;
 }
 
@@ -4044,13 +4056,6 @@ pre {
     gap: 0 var(--mantine-spacing-xs);
     grid-template-columns: 3ch minmax(0, 1fr) auto;
     grid-template-rows: repeat(2, minmax(0, 1fr));
-  }
-
-  .unseen-dot {
-    background: var(--color-warning);
-    border-radius: 50%;
-    height: 7px;
-    width: 7px;
   }
 
   .fresh-row {

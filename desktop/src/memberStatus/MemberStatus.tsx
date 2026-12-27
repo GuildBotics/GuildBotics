@@ -247,7 +247,7 @@ function OpenPull({
 
 function RunningDot() {
   const { t } = useTranslation();
-  return <ActivityIndicator state="running" label={t("memberStatus.running")} compact="labeled" />;
+  return <ActivityIndicator state="running" label={t("memberStatus.running")} compact />;
 }
 
 function ticketLabel(card: TicketCard, onlyRepo?: string) {

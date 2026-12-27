@@ -773,7 +773,8 @@ func (a *App) upstreamLanding(repo *Repo, p *Pull, v *landingView) error {
 }
 
 // nextLanding derives the displayed action from this pull's conditions and
-// its publication at the current destination.
+// its publication at the current destination. The actions named owner_ wait on
+// the owner and are counted for the owner's attention (ownerPulls).
 func nextLanding(repo *Repo, p *Pull, v *landingView, x *publishedPull, following followingView) (string, *string) {
 	var detail *string
 	if x != nil {

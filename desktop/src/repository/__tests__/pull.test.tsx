@@ -728,9 +728,7 @@ describe("related ticket editor", () => {
         ).not.toBeInTheDocument(),
       );
       expect(screen.getByText(words["pull.closesTicket"])).toBeInTheDocument();
-      expect(fake.calls("GET", "/api/v1/workspaces/acme/board/cards")[0]?.search).toContain(
-        "state=all",
-      );
+      expect(allCardReads(fake)).not.toHaveLength(0);
     },
   );
 
@@ -930,11 +928,17 @@ describe("related ticket editor", () => {
         const section = screen.queryByRole("region", { name: words["pull.tickets"] });
         if (linked) expect(within(section!).getByRole("link", { name: "#12" })).toBeInTheDocument();
         else expect(section).not.toBeInTheDocument();
-        expect(fake.calls("GET", "/api/v1/workspaces/acme/board/cards")).toHaveLength(0);
+        expect(allCardReads(fake)).toHaveLength(0);
       },
     );
   });
 });
+
+/** Reads of closed tickets too, which only choosing a ticket needs (the sidebar reads the open ones). */
+const allCardReads = (fake: ReturnType<typeof fakeApi>) =>
+  fake
+    .calls("GET", "/api/v1/workspaces/acme/board/cards")
+    .filter((read) => read.search.includes("state=all"));
 
 function pullRoutes(extra: Record<string, Parameters<typeof fakeApi>[0][string]> = {}) {
   return {

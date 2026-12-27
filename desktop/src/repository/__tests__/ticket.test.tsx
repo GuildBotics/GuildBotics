@@ -902,7 +902,7 @@ describe("ticket view", () => {
     const candidate = await screen.findByRole("option", { name: /acme.web#2 Title of 2/ });
     expect(candidate).toHaveTextContent("Closed");
     expect(screen.getByRole("option", { name: /^#2 Title/ })).not.toHaveTextContent("Open");
-    expect(fake.calls("GET", cards)[0]?.search).toContain("state=all");
+    expect(fake.calls("GET", cards).some((read) => read.search.includes("state=all"))).toBe(true);
     await user.keyboard("{ArrowDown}{ArrowDown}{ArrowUp}{ArrowDown}{Enter}");
     expect(group.getByRole("link")).toHaveAttribute("href", new URL(other.url).pathname);
     expect(fake.calls("PATCH", TICKET)).toHaveLength(0);
@@ -918,16 +918,16 @@ describe("ticket view", () => {
     const cards = "/api/v1/workspaces/acme/board/cards";
     const page = json(200, { items: [card("2", "new")], next_cursor: null });
     let finish!: () => void;
+    let refreshing = false;
     fakeApi(
       ticketRoutes({
         [`GET ${TICKET}`]: json(200, card("1", "new")),
-        [`GET ${cards}`]: [
-          page,
-          () =>
-            new Promise((resolve) => {
-              finish = () => resolve(page);
-            }),
-        ],
+        [`GET ${cards}`]: ({ search }) =>
+          search.includes("state=open") || !refreshing
+            ? page
+            : new Promise((resolve) => {
+                finish = () => resolve(page);
+              }),
       }),
     );
     const user = userEvent.setup();
@@ -936,6 +936,7 @@ describe("ticket view", () => {
     await user.click(group.getByRole("button", { name: "Add to Blocked by" }));
     await fill(user, group.getByRole("combobox"), "Title");
     const match = await screen.findByRole("option", { name: /#2 Title of 2/ });
+    refreshing = true;
     const refresh = client.invalidateQueries({ queryKey: ["board"] });
     await waitFor(() => expect(finish).toBeDefined());
     await user.click(match);

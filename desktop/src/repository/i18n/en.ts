@@ -926,6 +926,8 @@ export const en = {
   "pulls.filters": "Filter pull requests",
   "pulls.filterPlaceholder": "Filter by title or !number",
   "pulls.repository": "Repository",
+  "pulls.ownerCount": "Pull requests waiting for you: {{count}}",
+  "pulls.ownerElsewhere": "Pull requests waiting for you in other repositories: {{count}}",
   "pulls.number": "PR",
   "pulls.state": "State",
   "pulls.updated": "Updated",

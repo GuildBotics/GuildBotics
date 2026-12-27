@@ -181,22 +181,19 @@ test("shows sidebar transitions with a label and respects reduced motion", async
   });
   const sidebar = page.getByRole("complementary");
   await page.goto("/service");
-  const running = sidebar.getByRole("status", { name: "Service is running" });
-  const runningDot = running.locator(".activity-dot");
-  await expect(runningDot).toHaveCSS("animation-name", "none");
-  await page.emulateMedia({ reducedMotion: "reduce" });
-  await expect(runningDot).toHaveCSS("animation-name", "none");
-  await page.emulateMedia({ reducedMotion: "no-preference" });
+  const indicator = sidebar.getByRole("status");
+  await expect(indicator).toHaveText("Running");
+  await expect(indicator.locator(".activity-dot")).toHaveCount(0);
   await sidebar.getByRole("button", { name: "Collapse the menu" }).click();
+  await expect(indicator).toHaveCount(0);
 
-  for (const [transition, label, name] of [
-    ["starting", "Starting", "Service is starting"],
-    ["stopping", "Stopping", "Service is stopping"],
+  for (const [transition, label] of [
+    ["starting", "Starting"],
+    ["stopping", "Stopping"],
   ]) {
     state = transition;
     await page.reload();
     await expect(sidebar.getByRole("button", { name: "Expand the menu" })).toBeVisible();
-    const indicator = sidebar.getByRole("status", { name });
     const transitionLabel = indicator.getByText(label, { exact: true });
     await expect(transitionLabel).toBeVisible();
     const labelBox = await transitionLabel.boundingBox();

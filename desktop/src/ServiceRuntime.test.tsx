@@ -89,7 +89,7 @@ beforeEach(() => {
 
 describe("Service Runtime screen", () => {
   it.each(["starting", "running", "stopping", "stopped", "failed"] as const)(
-    "shows the shared activity indicator only while active or transitioning (%s)",
+    "marks only a transition with a dot and names every state (%s)",
     async (state) => {
       const running = state === "running";
       const transitioning = state === "starting" || state === "stopping";
@@ -105,20 +105,19 @@ describe("Service Runtime screen", () => {
       await screen.findByRole("heading", { name: t("overview.eventsCard.title") });
       const events = within(panelFor(t("overview.eventsCard.title")));
       await waitFor(() => expect(eventsSwitch()).toBeChecked());
-      const dot =
-        state === "stopped"
-          ? panelFor(t("overview.eventsCard.title")).querySelector(".activity-dot")
-          : (await events.findByText(t(`overview.runtimeStates.${state}`))).querySelector(
-              ".activity-dot",
-            );
-      expect(Boolean(dot)).toBe(running || transitioning);
+      const label = t(`overview.runtimeStates.${state}`);
+      // A stopped source is told by its switch alone.
+      if (state !== "stopped") expect(await events.findByText(label)).toBeVisible();
+      const dot = panelFor(t("overview.eventsCard.title")).querySelector(".activity-dot");
       expect(dot?.hasAttribute("data-transition") ?? false).toBe(transitioning);
+      expect(Boolean(dot)).toBe(transitioning);
 
-      const sidebar = screen.getByRole("link", { name: /^Automation/ });
-      expect(Boolean(sidebar.querySelector(".activity-dot"))).toBe(running || transitioning);
-      if (transitioning) {
-        expect(within(sidebar).getByText(t(`overview.runtimeStates.${state}`))).toBeVisible();
-      }
+      const named = new RegExp(`^Automation ?${label}$`);
+      const sidebar = screen.getByRole("link", { name: named });
+      expect(Boolean(sidebar.querySelector(".activity-dot"))).toBe(transitioning);
+
+      await userEvent.click(screen.getByRole("button", { name: "Collapse the menu" }));
+      expect(sidebar).toHaveAccessibleName(transitioning ? named : "Automation");
     },
   );
 
@@ -203,17 +202,7 @@ describe("Service Runtime screen", () => {
     },
   );
 
-  it("keeps sidebar runtime indicators hidden while stopped", async () => {
-    renderApp("/service");
-    await screen.findByRole("heading", { name: t("app.nav.service") });
-
-    expect(
-      screen.queryByRole("status", { name: t("app.navStatus.service.running") }),
-    ).not.toBeInTheDocument();
-    expect(screen.queryByRole("status", { name: "Command is running" })).not.toBeInTheDocument();
-  });
-
-  it("shows only the automation indicator during a concurrent manual run", async () => {
+  it("shows the automation state in the sidebar outside the settings during a manual run", async () => {
     routes[scheduler] = json(
       200,
       runtimeStatus({
@@ -232,49 +221,10 @@ describe("Service Runtime screen", () => {
     renderApp("/service");
     await screen.findByRole("heading", { name: t("app.nav.service") });
 
-    const name = t("app.navStatus.service.running");
-
-    const indicator = await screen.findByRole("status", { name });
-    expect(within(indicator).queryByRole("img")).not.toBeInTheDocument();
-    const dot = indicator.querySelector(".activity-dot:not([data-transition])");
-    expect(dot).toBeVisible();
-    expect(dot).toHaveAttribute("aria-hidden", "true");
-    expect(dot).toHaveAttribute("title", name);
     const sidebar = within(screen.getByRole("complementary"));
-    expect(sidebar.getAllByRole("status")).toEqual([indicator]);
-    await userEvent.click(sidebar.getByRole("link", { name: t("app.nav.setup") }));
-    await sidebar.findByRole("link", { name: t("app.nav.commands") });
-    expect(sidebar.queryByRole("status")).toBeNull();
-  });
-
-  it("shows only the automation stopping label", async () => {
-    routes[scheduler] = json(
-      200,
-      runtimeStatus({
-        scheduler: runtimeUnit({ state: "stopping", running: true }),
-        active_works: [
-          {
-            id: "manual-1",
-            source: "manual",
-            person_id: "alice",
-            command: "demo",
-            started_at: "2026-07-05T00:00:00Z",
-          },
-        ],
-      }),
+    expect(await sidebar.findByRole("status")).toHaveTextContent(
+      t("overview.runtimeStates.running"),
     );
-    renderApp("/service");
-    await screen.findByRole("heading", { name: t("app.nav.service") });
-
-    const indicator = await screen.findByRole("status", {
-      name: t("app.navStatus.service.stopping"),
-    });
-    const transition = indicator.querySelector(".activity-indicator");
-    expect(transition).toHaveAttribute("aria-hidden", "true");
-    expect(transition).toHaveTextContent(t("overview.runtimeStates.stopping"));
-    expect(indicator.querySelector(".activity-dot[data-transition]")).toBeVisible();
-    const sidebar = within(screen.getByRole("complementary"));
-    expect(sidebar.getAllByRole("status")).toEqual([indicator]);
     await userEvent.click(sidebar.getByRole("link", { name: t("app.nav.setup") }));
     await sidebar.findByRole("link", { name: t("app.nav.commands") });
     expect(sidebar.queryByRole("status")).toBeNull();
@@ -1102,7 +1052,7 @@ it("does not fetch ticket counts on other pages while the service is running", a
     }),
   );
   renderApp("/diagnostics");
-  await screen.findByRole("status", { name: t("app.navStatus.service.running") });
+  await screen.findByRole("link", { name: /^Automation ?Running$/ });
   expect(requests(ticketLoad)).toHaveLength(0);
 });
 

@@ -265,6 +265,12 @@ export type ListedPull = PullRequest & {
   post_merge_status?: "pending" | "failing";
 };
 
+/** How many pull requests of a repository wait on the owner. */
+export interface OwnerPulls {
+  repository: string;
+  count: number;
+}
+
 export type LandingNext =
   | "conditions"
   | "publishing"

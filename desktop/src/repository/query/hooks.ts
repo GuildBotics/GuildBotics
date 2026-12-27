@@ -217,6 +217,13 @@ export const useCards = (workspace: string, state: "open" | "all", enabled = tru
     enabled,
   });
 
+/** How many pull requests of each repository of the workspace wait on the owner. */
+export const useOwnerPulls = (workspace: string) =>
+  useQuery({
+    queryKey: keys.ownerPulls(workspace),
+    queryFn: () => api.workspaces.ownerPulls(workspace),
+  });
+
 export const usePull = (repo: string, number: number) =>
   useQuery({ queryKey: keys.pull(repo, number), queryFn: () => api.pulls.get(repo, number) });
 
