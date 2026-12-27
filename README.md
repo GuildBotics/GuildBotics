@@ -28,7 +28,7 @@ GuildBotics is open source software that automates work in an environment you ma
 - **You sign in to Claude Code yourself on each machine that runs it.** Anthropic's terms prohibit other products from keeping or relaying a Claude.ai login, so the Hub never holds it. Members work with Claude Code only on the machines you chose and signed in on, one run at a time on each. Run `guildbotics environment login claude --local` in a terminal of that machine.
 - **Runs use your plan, and some plans allow extra charges.** Check usage and limits with the provider. The LLM API key you enter in GuildBotics is a separate contract.
 
-**Terms and charges**, next to each tool in the settings, shows the judgment for each use with its grounds, what is still unclear, the data sent, and how to decline or stop. On the Hub, `guildbotics environment terms codex` (or `claude`, `grok`) prints the same before you install anything.
+**Read the terms and select**, next to each tool in the settings, shows who can use it, the judgment for each use with its grounds, what is still unclear, the data sent, and how to decline or stop. On the Hub, `guildbotics environment terms codex` (or `claude`, `grok`) prints the same before you install anything.
 
 ## Getting Started
 
@@ -49,9 +49,14 @@ In **First setup**:
 
 1. **Workspace**: the folder that holds the project's GuildBotics settings. Keep it outside your repositories, for example `~/teams/myproject` next to `~/repos/myproject`.
 2. **LLM / AI CLI tools**: choose the default LLM and AI CLI tool and enter the LLM API key.
-3. **Agent execution environment**: read **Terms and charges** of the AI CLI tool, click **Build**, then **Log in** to the tool. The build downloads all three tools from their providers.
-4. **Members**: add at least one member.
-5. Click **Create initial settings**, then **Settings → Verification → Validate settings**. Run the `translate` command in **Edit Command** to see the LLM answer.
+3. **Members**: add at least one member.
+4. Click **Create initial settings**.
+
+Then in **Settings**:
+
+1. **Agent execution environment**: click **Read the terms and select** of each AI CLI tool you want, select its uses and the machines to download it to, and click **Save selection**. For Codex and Grok Build, include the Hub and **Login kept by the Hub**. Only the tools you selected are downloaded from their providers, and only to the machines you selected. With nothing selected, none is downloaded.
+2. Saving also starts building the environment. If it does not start, click **Build**. Once the environment is **Ready**, log in: to Codex and Grok Build with **Log in** next to the tool, to Claude Code by running `guildbotics environment login claude --local` in a terminal of each machine you selected.
+3. **Verification**: click **Validate settings**. Run the `translate` command in **Edit Command** to see the LLM answer.
 
 To keep the settings on another disk, make only `.guildbotics` itself a link. If `local`, `local/run`, or `local/run/shared-write.lock` below it is a link, GuildBotics refuses to open the workspace: replace the link with a real directory, or delete the linked lock file, and open it again. A link inside `config` must stay inside `config`, and a link at `local/debug.env`, `local/secrets.json`, or `local/secrets.enc.json` inside `.guildbotics`: GuildBotics does not read team, transcript, or debug settings, or saved API keys and tokens, that a link takes elsewhere. While it cannot read the saved keys and tokens, it neither uses nor changes them: put the workspace's own files back in place of the links. While it cannot read `config/transcripts.yml`, it removes no old transcripts, so replace the link with a real file to resume the cleanup. Let only the OS account that runs GuildBotics write to `.guildbotics` and `~/.guildbotics/data`, and do not open one folder from two Hubs, for example on a network drive. If a lock file is replaced while in use, or a drive does not share locks, simultaneous saves can overwrite each other. In that case stop the other writer and restore the settings from a backup.
 

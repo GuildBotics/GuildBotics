@@ -521,7 +521,10 @@ describe("SetupPage", () => {
     await chooseSlack(user);
     expect(screen.getByText(t("setup.serviceTerms.slack.kept"))).toBeInTheDocument();
     expect(screen.getByText(t("setup.serviceTerms.slack.sent"))).toBeInTheDocument();
-    expect(screen.getByText(t("setup.serviceTerms.slack.organization"))).toBeInTheDocument();
+    expect(screen.getByText(t("setup.serviceTerms.slack.deletion"))).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: t("setup.serviceTerms.slack.policy") }),
+    ).toHaveAttribute("href", "https://docs.slack.dev/developer-policy/");
   });
 
   it("saves Slack without replacing the workspace's code and ticket services", async () => {

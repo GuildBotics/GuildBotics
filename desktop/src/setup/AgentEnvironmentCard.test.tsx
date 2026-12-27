@@ -317,6 +317,9 @@ describe("AgentEnvironmentCard", () => {
     const name = t("setup.intelligence.environment.termsTitle", { tool: "Codex" });
     await userEvent.click(screen.getByRole("button", { name }));
     const dialog = await screen.findByRole("dialog", { name });
+    expect(
+      within(dialog).getByText(t("setup.intelligence.environment.selectHelpHub")),
+    ).toBeVisible();
     // No other machine gets the tool without the Hub.
     const hub = await within(dialog).findByRole("checkbox", { name: "studio" });
     const runner = await within(dialog).findByRole("checkbox", { name: "studio-2" });
@@ -402,6 +405,10 @@ describe("AgentEnvironmentCard", () => {
     const name = t("setup.intelligence.environment.termsTitle", { tool: "Codex" });
     await userEvent.click(await screen.findByRole("button", { name }));
     const dialog = await screen.findByRole("dialog", { name });
+    // Nobody is sent to a login on the Hub that the tool does not offer.
+    expect(
+      within(dialog).getByText(t("setup.intelligence.environment.selectHelpOwn")),
+    ).toBeVisible();
     await userEvent.click(await within(dialog).findByRole("checkbox", { name: "studio-2" }));
     expect(within(dialog).getByRole("checkbox", { name: "studio" })).not.toBeChecked();
     await userEvent.click(

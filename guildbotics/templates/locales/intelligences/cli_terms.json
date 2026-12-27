@@ -4,9 +4,11 @@
     "ja": "GuildBotics は、利用者が管理する環境で作業を自動化するオープンソースソフトウェアです。AI CLI ツール本体を同梱せず、提供元のサービスを再販せず、導入や利用に伴う手数料や報酬を受け取りません。どのツールを何に使うかは利用者が選びます。提供元との契約、料金や契約枠の負担は、利用者または所属組織が行います。GuildBotics でツールを選んでも、提供元の規約に同意したことにはなりません。"
   },
   "labels": {
+    "eligibility": { "en": "Who can use it", "ja": "使える人" },
     "contract": { "en": "Contract and charges", "ja": "契約と料金" },
     "credentials": { "en": "Login and where it is kept", "ja": "ログインと保存先" },
     "data": { "en": "Data sent", "ja": "送信されるデータ" },
+    "output": { "en": "When you publish what it made", "ja": "作ったものを公開・配布するとき" },
     "risk": { "en": "Risks", "ja": "起こり得ること" },
     "stop": { "en": "How to decline or stop", "ja": "見送り・停止の方法" },
     "methods": { "en": "Ways to sign in", "ja": "ログインの方法" },
@@ -116,6 +118,13 @@
         "ja": "ご自身の ChatGPT のプランを使います。Hub によるログインの中継は公開規約だけでは判断しきれないため、詳細を読んで選んでください。"
       },
       "facts": {
+        "eligibility": {
+          "text": {
+            "en": "With a personal ChatGPT account, you must be at least 13 and old enough to agree to the terms in your country. Under 18, you need the permission of a parent or legal guardian. The workspace of an organization is under the organization's own contract, which asks for the consent of a parent or guardian for minors.",
+            "ja": "個人で契約する ChatGPT は、13 歳以上で、居住国で同意に必要な最低年齢を満たす人が使えます。18 歳未満の人には、親または法定後見人の許可が必要です。組織のワークスペースには組織の契約が適用され、未成年の人が使うには親または後見人の同意が必要です。"
+          },
+          "sources": ["terms", "eu", "business"]
+        },
         "contract": {
           "text": {
             "en": "Runs count against the ChatGPT plan or workspace you log in with. After the plan's limit, credits you hold can be used on eligible plans, and a workspace may buy more. Check usage and credits in ChatGPT's settings, or with your workspace administrator. A successful login does not prove that a run is covered by the plan. The OpenAI API key you enter for the LLM is a separate contract and does not change what Codex uses.",
@@ -177,6 +186,7 @@
         "automation": { "label": "Codex: Authenticate in automation", "url": "https://learn.chatgpt.com/docs/non-interactive-mode#authenticate-in-automation" },
         "ci": { "label": "Codex: CI/CD, When to use this", "url": "https://learn.chatgpt.com/docs/auth/ci-cd-auth" },
         "terms": { "label": "OpenAI Terms of Use: Registration and access, Using our Services (2026-01-01)", "url": "https://openai.com/policies/terms-of-use/" },
+        "eu": { "label": "OpenAI Terms of Use for the EEA, Switzerland and the UK (2026-01-16)", "url": "https://openai.com/policies/eu-terms-of-use/" },
         "business": { "label": "OpenAI Services Agreement §3 (2026-01-01)", "url": "https://openai.com/policies/services-agreement/" },
         "sharing": { "label": "OpenAI account sharing policy", "url": "https://help.openai.com/en/articles/10471989-openai-account-sharing-policy" },
         "siwc": { "label": "Sign in with ChatGPT Terms §§1, 3.1 (2026-11-04)", "url": "https://openai.com/policies/sign-in-with-chatgpt-terms/" }
@@ -291,6 +301,13 @@
         "ja": "ご自身の Claude のプランを使います。Claude Code を動かすマシンごとに、本人が公式のツールへログインし、ログインの情報は公式のツールが保存します。メンバーの作業は、本人がログインしたマシンでだけ動きます。自分でその場で頼む作業、予約・定期巡回、他人の投稿を読む作業は、それぞれ別に選びます。"
       },
       "facts": {
+        "eligibility": {
+          "text": {
+            "en": "With a personal plan, you must be at least 18, or older where you live in a place that requires a higher age to agree to the terms. With an organization's plan, follow the contract and the rules of the organization.",
+            "ja": "個人向けのプランは、18 歳以上の人が使えます。利用する地域で同意に必要な最低年齢がそれより高い場合は、その年齢以上であることが必要です。組織のプランでは、組織の契約と決まりに従ってください。"
+          },
+          "sources": ["consumer"]
+        },
         "contract": {
           "text": {
             "en": "Claude Code's own login can lead to two different bills: a Claude.ai plan, or pay as you go for a Claude Console organization. GuildBotics starts work only while the login is confirmed to be of the Claude.ai plan: you can sign in either way in the official screen, but no work starts with another login. If usage credits are on, use beyond the plan's limit is charged separately. Turn them on or off and set a limit under Settings → Usage on claude.ai, or in your organization's settings for Team and Enterprise. Anthropic's help says that unattended runs (claude -p) signed in with a plan use up the plan's limits. It also says that use through third-party tools may be taken from usage credits instead, so a run that GuildBotics starts may cost extra. The Anthropic API key you enter for the LLM is a separate contract and does not change what Claude Code uses.",
@@ -484,6 +501,13 @@
         "ja": "ご自身の Grok の契約プランを使います。提供元は Grok Build を組み込んだ自作のアプリを案内していますが、Hub によるログインの中継は公開規約だけでは判断しきれないため、詳細を読んで選んでください。"
       },
       "facts": {
+        "eligibility": {
+          "text": {
+            "en": "Under the consumer terms, you must be at least 13 and meet the minimum age of your country. From 13 to 17, you need the permission of a parent or legal guardian, who also has to agree to the terms. The enterprise terms are for business users aged 18 or over.",
+            "ja": "個人向け規約では、13 歳以上で、居住国の最低利用年齢を満たす人が使えます。13〜17 歳の人には、親または法定後見人の許可と、その人の規約への同意が必要です。法人向け規約は、18 歳以上の業務利用者を対象にしています。"
+          },
+          "sources": ["terms", "business"]
+        },
         "contract": {
           "text": {
             "en": "Runs count against the plan of the account you log in with. Paid plans include a weekly pool for the provider's own models, shared with Grok itself, and other companies' models are paid from prepaid credit. Plans bought before The X Subscription have monthly pools instead, and use beyond them can be charged. The free plan is limited. The /usage command of the official Grok Build shows what you have used. A successful login does not prove that a run is covered by the plan.",
@@ -503,6 +527,13 @@
             "ja": "指示と会話、Grok Build が読んだファイルやコマンドの出力が提供元に送られます。個人向け規約では、送った内容を、公開も含めてどのような目的にも使える権利を、期限なく提供元に与えます。製品の改善と学習に使うかは選べるため、非公開のコードを扱う前に、同じアカウントで公式の Grok Build の /privacy を確認してください。チームのアカウントで変更できるのは管理者だけです。法人向け規約では、利用目的がより限られています。アカウントの情報と設定の通信も中継します。CLI のテレメトリは中継しません。"
           },
           "sources": ["terms", "privacy", "business"]
+        },
+        "output": {
+          "text": {
+            "en": "When you publish or distribute text or images you made with Grok, the consumer terms ask you to attribute them as the brand guidelines describe: show “Written with Grok” or “Created with Grok” there, easy to read. The guidelines do not mention code, so whether code alone needs it is unclear. You may also have to disclose that AI made the content. The enterprise terms have rules of their own: for example, you may not present output as made by a person. Before you publish, check which terms your account is under and the current guidelines.",
+            "ja": "Grok で作った文章や画像を公開・配布するとき、個人向け規約は、ブランドガイドラインに沿った帰属表示を求めています。公開・配布する場所に、「Written with Grok」か「Created with Grok」を読みやすく表示します。ガイドラインにコードの記載はなく、コードだけの場合に表示が必要かははっきりしません。AI が作ったことの開示が必要な場合もあります。法人向け規約の決まりは別で、たとえば、人が作ったものと偽ることを認めていません。公開・配布の前に、自分のアカウントに適用される規約と、最新のガイドラインを確認してください。"
+          },
+          "sources": ["terms", "brand", "business"]
         },
         "risk": {
           "text": {
@@ -540,6 +571,7 @@
         "enterprise": { "label": "Grok Build: Enterprise, Authentication", "url": "https://docs.grok.com/build/enterprise" },
         "terms": { "label": "Terms of Service - Consumer §§2–4, 9 (2026-10-27)", "url": "https://spacexsi.com/legal/terms-of-service" },
         "business": { "label": "Terms of Service - Enterprise §§1–3 (2026-10-27)", "url": "https://spacexsi.com/legal/terms-of-service-enterprise" },
+        "brand": { "label": "Brand Guidelines: Content Attribution (2025-02-14)", "url": "https://spacexsi.com/legal/brand-guidelines" },
         "use": { "label": "Acceptable Use Policy (2026-08-14)", "url": "https://spacexsi.com/legal/acceptable-use-policy" },
         "launch": { "label": "Introducing Grok Build", "url": "https://grok.com/news/grok-build-cli" },
         "pricing": { "label": "Grok Build: Pricing and plans", "url": "https://docs.grok.com/build/agents-window/help/account-and-billing/pricing" },

@@ -695,13 +695,32 @@ export const resources = {
             title: "How Slack conversations are handled",
             kept: "GuildBotics keeps the posts of the channels you set on the Hub's machine, without any special encryption.",
             sent: "A post that mentions a member or meets its conditions for joining goes to the AI provider you set, with the conversation of its thread. It is also used to judge whether a reply is needed, so it is sent even when no reply follows.",
-            organization:
-              "For the Slack of a company or another organization, check its rules on whether you may send conversations to an AI.",
+            age: "Whoever registers the app is its provider, and Slack does not allow a provider to let people under 16 use it.",
+            checks: "If you register the Slack app, check these points before you use it:",
+            approval:
+              "Whether the organization that owns the Slack approves of keeping the conversations and sending them to an AI.",
+            provider:
+              "How long the AI provider keeps what is sent, and that it is not used for training. Slack's policy does not allow training LLMs on it.",
+            protection:
+              "How the kept conversations are protected, for example by encrypting the disk of the Hub's machine. Slack's policy asks for strong encryption.",
+            deletion:
+              "How you delete the kept conversations when someone asks, and when you stop using the app. Slack's policy asks for it within 14 business days after the app is discontinued.",
+            policy: "Slack App Developer Policy",
+          },
+          anthropic: {
+            title: "Terms of the Anthropic API",
+            check:
+              "Answers can state facts that are wrong, incomplete or out of date. Before you use or share one, check that it fits your purpose.",
+            notify:
+              "When you let other people use the answers, the terms ask you, who holds the API contract, to tell them not to rely on stated facts without checking them independently.",
+            terms: "Anthropic Commercial Terms of Service",
           },
           gemini: {
             title: "Terms of Google Gemini",
             audience:
               "The service is for people aged 18 or over, for work, in the regions where it is available.",
+            minors:
+              "You may not build it into an app, website or other service that is meant for people under 18 or that they are likely to use.",
             unpaid:
               "With an API key of a Google Cloud project without active billing, Google uses what you send and the responses to improve its products, and people may read them. Google asks you not to send personal or confidential information in that case.",
             europe:
@@ -711,9 +730,12 @@ export const resources = {
           },
           jev: {
             title: "Terms of Jev",
-            sent: "The posts to judge, the conversation of their thread and the questions of the judgment go to TypeSafe.",
-            region: "The region that processes them varies with your location and the load.",
-            contract: "Your contract with TypeSafe decides how it handles what you send.",
+            sent: "With the standard settings, the posts to judge, the conversation of their thread and the questions of the judgment go to TypeSafe. The names of the participants, the IDs of the channel, thread and member, and records of what the run has already done go with them.",
+            region:
+              "With the standard settings, the region that processes them varies with your location and the load.",
+            contract:
+              "With the standard settings, your contract with TypeSafe decides how it handles what you send.",
+            age: "To contract with TypeSafe as an individual, you must be at least 18.",
             terms: "TypeSafe Master Customer Agreement",
             models: "Models and regions",
           },
@@ -939,8 +961,10 @@ export const resources = {
             selectionOutdated: "The terms changed. Select again: {{uses}}",
             selectMachines: "Machines to download it to",
             selectUse: "Select “{{use}}”",
-            selectHelp:
+            selectHelpHub:
               "Saving starts the download to the selected machines. To run, a tool needs the download to the Hub, “Login kept by the Hub” and the uses you want. Save with everything cleared to decline or stop the tool: it is then neither downloaded nor run.",
+            selectHelpOwn:
+              "Saving starts the download to the selected machines. To run, the tool needs a machine and the uses you want, and you have to sign in yourself in a terminal of each selected machine. Save with everything cleared to decline or stop the tool: it is then neither downloaded nor run.",
             selectSave: "Save selection",
             termsClose: "Close",
             buildDownloads:
@@ -1962,12 +1986,30 @@ export const resources = {
             title: "Slack の会話の扱い",
             kept: "設定したチャンネルの投稿は、GuildBotics では特別な暗号化をせずに、Hub のマシンに保存します。",
             sent: "メンションや参加条件に当てはまる投稿は、同じスレッドの会話と一緒に、設定した AI の提供元へ送ります。返信が必要かの判定にも使うため、返信しない場合も送ります。",
-            organization:
-              "会社などの Slack で使う場合は、会話を AI に送ってよいかを所属組織の決まりで確認してください。",
+            age: "Slack は、App の提供者（App を登録した人や組織）が 16 歳未満の人に使わせることを認めていません。",
+            checks: "App を登録する人は、使い始める前に次の点を確認してください。",
+            approval: "会話を保存し、AI に送ることを、その Slack を管理する組織が承認しているか。",
+            provider:
+              "AI の提供元が、送った会話をいつまで保存するか。また、学習に使わないか（Slack のポリシーは、LLM の学習に使うことを認めていません）。",
+            protection:
+              "保存した会話を、Hub のマシンのディスクの暗号化などでどう守るか（Slack のポリシーは、強力な暗号化を求めています）。",
+            deletion:
+              "削除を頼まれたときや App をやめるときに、保存した会話をどう消すか（Slack のポリシーは、App をやめた場合、14 営業日以内の削除を求めています）。",
+            policy: "Slack App 開発者ポリシー",
+          },
+          anthropic: {
+            title: "Anthropic API の利用条件",
+            check:
+              "応答に含まれる事実の記述は、誤っていたり、不完全だったり、古かったりすることがあります。使う前や共有する前に、目的に合うかを確かめてください。",
+            notify:
+              "応答をほかの人に使わせる場合、API の契約者は、事実の記述を独立に確認せずに頼らないよう、その人たちに知らせる必要があります。",
+            terms: "Anthropic 商用規約",
           },
           gemini: {
             title: "Google Gemini の利用条件",
             audience: "18 歳以上の人が、仕事の目的で、対象地域から使うサービスです。",
+            minors:
+              "18 歳未満の人に向けたアプリや Web サイトなどのサービスと、18 歳未満の人の利用が見込まれるサービスには組み込めません。",
             unpaid:
               "請求先が有効でない Google Cloud プロジェクトの API キーでは、送った内容と応答が Google の製品改善に使われ、人が読むこともあります。Google は、この場合に個人情報や機密情報を送らないよう求めています。",
             europe:
@@ -1977,9 +2019,10 @@ export const resources = {
           },
           jev: {
             title: "Jev の利用条件",
-            sent: "判定する投稿、同じスレッドの会話、判定用の質問を TypeSafe に送ります。",
-            region: "処理する地域は、利用場所と混み具合によって変わります。",
-            contract: "送った内容の扱いは、TypeSafe との契約で決まります。",
+            sent: "標準設定では、判定する投稿、同じスレッドの会話、判定用の質問を TypeSafe に送ります。参加者の名前、チャンネル・スレッド・メンバーの ID、その実行で済んだ処理の記録も一緒に送ります。",
+            region: "標準設定では、処理する地域は利用場所と混み具合によって変わります。",
+            contract: "標準設定では、送った内容の扱いは TypeSafe との契約で決まります。",
+            age: "TypeSafe と個人で契約する人は、18 歳以上であることが必要です。",
             terms: "TypeSafe 顧客基本契約",
             models: "モデルと処理地域",
           },
@@ -2205,8 +2248,10 @@ export const resources = {
             selectionOutdated: "条件が変わりました。選び直してください：{{uses}}",
             selectMachines: "取得するマシン",
             selectUse: "「{{use}}」を選ぶ",
-            selectHelp:
+            selectHelpHub:
               "保存すると、選んだマシンへの取得を始めます。動かすには、Hub への取得と「Hub へのログイン保存」、使いたい使い方を選んでください。断るときや使うのをやめるときは、すべて外して保存します。その後は取得も実行もしません。",
+            selectHelpOwn:
+              "保存すると、選んだマシンへの取得を始めます。動かすには、取得するマシンと使いたい使い方を選び、選んだマシンごとに、そのマシンの端末でご自身がログインしてください。断るときや使うのをやめるときは、すべて外して保存します。その後は取得も実行もしません。",
             selectSave: "選択を保存",
             termsClose: "閉じる",
             buildDownloads:

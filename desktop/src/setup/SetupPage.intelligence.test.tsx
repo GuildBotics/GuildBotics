@@ -657,14 +657,19 @@ describe("IntelligenceEditor (team default)", () => {
     ).toHaveAttribute("href", "https://ai.google.dev/gemini-api/terms");
   });
 
-  it("shows Gemini's terms when only a slot of its own uses it", async () => {
+  it("shows a provider's terms when only a slot of its own uses it", async () => {
     const user = userEvent.setup();
     await openTeamIntelligenceAdvanced(user);
     await user.click(screen.getByRole("button", { name: t("setup.intelligence.addLlmSlot") }));
     expect(screen.queryByText(t("setup.serviceTerms.gemini.title"))).not.toBeInTheDocument();
-    await user.click(screen.getByRole("combobox", { name: t("setup.intelligence.provider") }));
+    const provider = screen.getByRole("combobox", { name: t("setup.intelligence.provider") });
+    await user.click(provider);
     await user.click(await screen.findByRole("option", { name: "Google Gemini" }));
     expect(screen.getByText(t("setup.serviceTerms.gemini.title"))).toBeInTheDocument();
+    await user.click(provider);
+    await user.click(await screen.findByRole("option", { name: /Anthropic/ }));
+    expect(screen.queryByText(t("setup.serviceTerms.gemini.title"))).not.toBeInTheDocument();
+    expect(screen.getByText(t("setup.serviceTerms.anthropic.title"))).toBeInTheDocument();
   });
 
   it("shows each slot's tool as this device can run it", async () => {

@@ -17,8 +17,9 @@ const termsFile = "guildbotics/templates/locales/intelligences/cli_terms.json"
 // order people meet them.
 var uses = []string{"install", "login", "own", "scheduled", "read", "others"}
 
-// facts is what is told of every tool, in order.
-var facts = []string{"contract", "credentials", "data", "risk", "stop"}
+// facts is what is told of a tool, in order. Only "output" may be missing: it is
+// for a tool whose terms ask something of those who publish what it made.
+var facts = []string{"eligibility", "contract", "credentials", "data", "output", "risk", "stop"}
 
 // text is one sentence in each language of the screens.
 type text map[string]string
@@ -191,8 +192,10 @@ func (ledger termsLedger) words(judged toolTerms, pin, language string) *Terms {
 	if !pins(pin, judged.Version) {
 		terms.Checked += " " + label("changed")
 	}
-	for _, fact := range facts {
-		terms.Facts = append(terms.Facts, TermsNote{label(fact), judged.Facts[fact].Text[language], pages(judged.Facts[fact].Sources)})
+	for _, name := range facts {
+		if fact, told := judged.Facts[name]; told {
+			terms.Facts = append(terms.Facts, TermsNote{label(name), fact.Text[language], pages(fact.Sources)})
+		}
 	}
 	for _, method := range judged.Methods {
 		state := "unsupported"
