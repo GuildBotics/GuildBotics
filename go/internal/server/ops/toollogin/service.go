@@ -1,8 +1,10 @@
 package toollogin
 
 import (
+	"bytes"
 	"cmp"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/json/v2"
 	"errors"
@@ -246,13 +248,19 @@ func (s *Service) open(t Tool) (config.CredentialFiles, error) {
 
 const lockTimeout = 270 * time.Second
 
-func (s *Service) seal(t Tool, files config.CredentialFiles) error {
+// signIn names, among the sealed files, a value of its own for each time the
+// person signs in, which renewals of that login keep. It tells a turn whether
+// what is saved is still the login it began with: the accounts of a login
+// cannot be told apart in a way that holds for every tool.
+const signIn = "sign-in"
+
+func (s *Service) seal(t Tool, files config.CredentialFiles, id []byte) error {
 	if _, _, err := t.access(files); err != nil {
 		return err
 	}
 	file, label := s.vault(t)
 	auth := t.Provision.Auth
-	return config.SealCredentials(s.device(), file, label, config.CredentialFiles{auth: files[auth]})
+	return config.SealCredentials(s.device(), file, label, config.CredentialFiles{auth: files[auth], signIn: id})
 }
 
 // run starts the tool in its private microVM, for its login, its refresh or
@@ -341,7 +349,7 @@ func (s *Service) Login(ctx context.Context, workspace string, t Tool, lang stri
 		return s.problem(t, lang, "credentials_unavailable")
 	}
 	defer held.Release()
-	if err := s.seal(t, result.Files); err != nil {
+	if err := s.seal(t, result.Files, []byte(rand.Text())); err != nil {
 		return s.problem(t, lang, "credentials_unavailable")
 	}
 	for _, name := range t.Provision.Persisted {
@@ -393,7 +401,7 @@ func (s *Service) Usage(ctx context.Context, workspace string, t Tool, lang stri
 		return nil, s.problem(t, lang, "refresh_failed")
 	}
 	after, _, err := t.access(result.Files)
-	if err != nil || before != after && s.seal(t, result.Files) != nil {
+	if err != nil || before != after && s.seal(t, result.Files, login.Files[signIn]) != nil {
 		_ = s.Outcome(t, true)
 		return nil, s.problem(t, lang, "refresh_failed")
 	}
@@ -421,7 +429,7 @@ func recentlyValid(expiry, now time.Time) bool {
 	return expiry.IsZero() || !expiry.Before(now.Add(5*time.Minute))
 }
 
-func (s *Service) refresh(ctx context.Context, workspace string, t Tool, stale string, group *activeLoans) (config.CredentialFiles, error) {
+func (s *Service) refresh(ctx context.Context, workspace string, t Tool, stale string, id []byte, group *activeLoans) (config.CredentialFiles, error) {
 	// A disconnected provider request cannot interrupt capture or sealing.
 	ctx = context.WithoutCancel(ctx)
 	file, label := s.vault(t)
@@ -430,6 +438,9 @@ func (s *Service) refresh(ctx context.Context, workspace string, t Tool, stale s
 		return nil, err
 	}
 	defer login.Close()
+	if !bytes.Equal(login.Files[signIn], id) {
+		return nil, errChanged
+	}
 	current, expiry, err := t.access(login.Files)
 	if err != nil {
 		return nil, err
@@ -458,7 +469,7 @@ func (s *Service) refresh(ctx context.Context, workspace string, t Tool, stale s
 	}
 	if err == nil {
 		group.mu.Lock()
-		err = s.seal(t, result.Files)
+		err = s.seal(t, result.Files, login.Files[signIn])
 		if err == nil {
 			group.fresh = sha256.Sum256(result.Files[t.Provision.Auth])
 		}

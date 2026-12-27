@@ -2,20 +2,25 @@ package toollogin
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/config"
 	"guildbotics/go/internal/environment"
 	"guildbotics/go/internal/environment/choicetest"
@@ -96,7 +101,7 @@ func TestEveryToolLendsOnlyItselfAndRewritesMountedFilesInPlace(t *testing.T) {
 				}
 			}
 			service := syntheticService(t, t.TempDir())
-			if err := service.seal(tool, files); err != nil {
+			if err := service.seal(tool, files, nil); err != nil {
 				t.Fatal(err)
 			}
 			loan, err := service.OpenLoan("workspace", tool, "en", environment.HubMachine, []string{"own"}, nil)
@@ -147,7 +152,7 @@ func testRejectedFreshLogin(t *testing.T, order string) {
 	tool, _ := Find("grok")
 	service := syntheticService(t, t.TempDir())
 	stale := accountFiles(tool, "expired-synthetic", time.Now().Add(-time.Minute))
-	if err := service.seal(tool, stale); err != nil {
+	if err := service.seal(tool, stale, nil); err != nil {
 		t.Fatal(err)
 	}
 	var rotations atomic.Int32
@@ -243,7 +248,7 @@ func TestAWithdrawnChoiceEndsTheTurnUnderWay(t *testing.T) {
 	t.Parallel()
 	tool, _ := Find("codex")
 	service := syntheticService(t, t.TempDir())
-	if err := service.seal(tool, syntheticFiles(tool, time.Now())); err != nil {
+	if err := service.seal(tool, syntheticFiles(tool, time.Now()), nil); err != nil {
 		t.Fatal(err)
 	}
 	loan, err := service.OpenLoan("workspace", tool, "en", environment.HubMachine, []string{"own"}, nil)
@@ -275,7 +280,7 @@ func TestAMachineTheToolIsNotChosenForGetsNoLogin(t *testing.T) {
 	t.Parallel()
 	tool, _ := Find("codex")
 	service := syntheticService(t, t.TempDir())
-	if err := service.seal(tool, syntheticFiles(tool, time.Now())); err != nil {
+	if err := service.seal(tool, syntheticFiles(tool, time.Now()), nil); err != nil {
 		t.Fatal(err)
 	}
 	loan, err := service.OpenLoan("workspace", tool, "en", "fixture-runner", []string{"own"}, nil)
@@ -293,7 +298,7 @@ func TestUsageSealsRotationBeforeFailureAndClearsMarkerOnlyForAValidReading(t *t
 	tool, _ := Find("codex")
 	service := syntheticService(t, t.TempDir())
 	initial := syntheticFiles(tool, time.Now())
-	if err := service.seal(tool, initial); err != nil {
+	if err := service.seal(tool, initial, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := service.Outcome(tool, true); err != nil {
@@ -336,5 +341,129 @@ func TestUsageSealsRotationBeforeFailureAndClearsMarkerOnlyForAValidReading(t *t
 	phase = 2
 	if _, err := service.Usage(t.Context(), "workspace", tool, "en"); err != nil || service.Status(tool).AuthenticationFailed {
 		t.Fatalf("reset credit did not count as a reading: %v", err)
+	}
+}
+
+// A turn of Codex keeps the login it began with. It follows the renewals of
+// that login, by itself, by another turn or by a reading of the usage, but
+// never goes over to another login the person makes meanwhile, nor marks that
+// one as refused.
+func TestATurnNeverGoesOverToALoginMadeMeanwhile(t *testing.T) {
+	t.Parallel()
+	tool, _ := Find("codex")
+	token := func(marker string) (config.CredentialFiles, string) {
+		files := accountFiles(tool, marker, time.Now().Add(time.Hour).Truncate(time.Hour))
+		value, _, err := tool.access(files)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return files, value
+	}
+	var accepted atomic.Value
+	var sent []string
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		bearer := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+		sent = append(sent, bearer[strings.LastIndex(bearer, ".")+1:])
+		if bearer != accepted.Load() {
+			w.WriteHeader(http.StatusUnauthorized)
+		}
+	}))
+	t.Cleanup(provider.Close)
+	tool.Provision.Broker.Upstream = provider.URL
+	service := syntheticService(t, t.TempDir())
+	// The CLI leaves the next login, and says what it was started as.
+	var next string
+	var started []string
+	service.Prepare = func(context.Context, string, string) (vm.Boot, Private, error) {
+		return vm.Boot{}, func(_ context.Context, _ vm.Boot, process vm.Process, given map[string][]byte, capture []string, _ vm.Dialogue) (vm.PrivateSession, error) {
+			started = append(started, strings.Join(process.Argv[max(0, len(process.Argv)-3):], " "))
+			for _, data := range given {
+				if _, expiry, err := tool.access(config.CredentialFiles{tool.Provision.Auth: data}); err != nil || strings.HasSuffix(started[len(started)-1], "models") && expiry.Unix() != 0 {
+					t.Errorf("handed a login that Codex would not renew: %s %v", expiry, err)
+				}
+			}
+			files, value := token(next)
+			accepted.Store(value)
+			return vm.PrivateSession{Files: map[string][]byte{capture[0]: files[tool.Provision.Auth]},
+				Ended: vm.Ended{Reply: []byte(`{"windows":[{}]}`)}}, nil
+		}, nil
+	}
+	login := func(marker string) {
+		t.Helper()
+		next = marker
+		if err := service.Login(t.Context(), "workspace", tool, "en", vm.Dialogue{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	begin := func() (*Loan, func() (int, string)) {
+		t.Helper()
+		loan, err := service.OpenLoan("workspace", tool, "en", environment.HubMachine, []string{"own"}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(loan.Close)
+		env, err := loan.Begin(t.Context(), "workspace", "en")
+		if err != nil {
+			t.Fatal(err)
+		}
+		roots := x509.NewCertPool()
+		roots.AppendCertsFromPEM(loan.gateway.CA)
+		client := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots, ServerName: "host.microsandbox.internal"}}}
+		t.Cleanup(client.CloseIdleConnections)
+		return loan, func() (int, string) {
+			t.Helper()
+			req, _ := http.NewRequestWithContext(t.Context(), "GET", fmt.Sprintf("https://127.0.0.1:%d/backend-api/codex/models", loan.Port()), nil)
+			req.Header.Set("Authorization", "Bearer "+env["CODEX_CONNECTORS_TOKEN"])
+			reply, err := client.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer reply.Body.Close()
+			body, _ := io.ReadAll(reply.Body)
+			return reply.StatusCode, string(body)
+		}
+	}
+
+	login("first")
+	one, askOne := begin()
+	two, askTwo := begin()
+	accepted.Store("")
+	next = "first-renewed"
+	if code, _ := askOne(); code != 200 {
+		t.Fatalf("a renewed login was answered %d", code)
+	}
+	next = "first-read"
+	if _, err := service.Usage(t.Context(), "workspace", tool, "en"); err != nil {
+		t.Fatal(err)
+	}
+	if code, _ := askTwo(); code != 200 {
+		t.Fatalf("a login renewed by others was answered %d", code)
+	}
+	two.End()
+	three, askThree := begin()
+	login("second")
+	changed := base.T("en", "intelligences.agent_environment.tool.login_changed", "tool", tool.Label)
+	for _, ask := range []func() (int, string){askThree, askOne} {
+		if code, body := ask(); code != 401 || !strings.Contains(body, changed) {
+			t.Errorf("a turn of the earlier login was answered %d %s", code, body)
+		}
+	}
+	for _, loan := range []*Loan{one, three} {
+		if err := loan.Outcome(true); err != nil || service.Status(tool).AuthenticationFailed {
+			t.Errorf("the refusal of the earlier login counts for the new one: %v", err)
+		}
+	}
+	if reason := three.End(); reason != changed {
+		t.Errorf("the turn ended with %q", reason)
+	}
+	_, askFour := begin()
+	if code, _ := askFour(); code != 200 {
+		t.Errorf("a turn of the new login was answered %d", code)
+	}
+	if want := []string{"first", "first-renewed", "first", "first-read", "first-read", "first-renewed", "second"}; !slices.Equal(sent, want) {
+		t.Errorf("the provider got %q", sent)
+	}
+	if want := []string{"codex login --device-auth", "codex debug models", "-m guildbotics.guest.usage_probe codex", "codex login --device-auth"}; !slices.Equal(started, want) {
+		t.Errorf("started %q", started)
 	}
 }

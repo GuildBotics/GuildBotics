@@ -1,6 +1,7 @@
 package toollogin
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -37,6 +38,7 @@ type Loan struct {
 
 	mu        sync.Mutex
 	files     config.CredentialFiles
+	signIn    []byte // of the login the turn began with, kept after its end
 	refused   error
 	refreshed bool
 	group     *activeLoans
@@ -173,7 +175,7 @@ func (l *Loan) begin(ctx context.Context, workspace, lang string, remote bool) (
 		status := l.service.Status(t)
 		return nil, nil, l.service.problem(t, lang, "credentials_"+status.Credentials)
 	}
-	l.files = files
+	l.files, l.signIn = files, bytes.Clone(files[signIn])
 	l.group.mu.Lock()
 	l.refreshed = l.group.fresh == sha256.Sum256(files[p.Auth])
 	l.group.mu.Unlock()
@@ -311,14 +313,21 @@ func (l *Loan) access(ctx context.Context, workspace, lang, rejected string) (st
 		if !l.refreshed {
 			key = "login_refused"
 		}
+		if l.changed() {
+			key = "login_changed"
+		}
 		l.refused = l.service.problem(l.tool, lang, key)
-		_ = l.service.Outcome(l.tool, true)
+		_ = l.Outcome(true)
 		return "", l.refused
 	}
 	l.refreshed = true
-	files, err := l.service.refresh(ctx, workspace, l.tool, token, l.group)
+	files, err := l.service.refresh(ctx, workspace, l.tool, token, l.signIn, l.group)
 	if err != nil {
-		l.refused = l.service.problem(l.tool, lang, "refresh_failed")
+		key := "refresh_failed"
+		if errors.Is(err, errChanged) {
+			key = "login_changed"
+		}
+		l.refused = l.service.problem(l.tool, lang, key)
 		return "", l.refused
 	}
 	eraseFiles(l.files)
@@ -349,8 +358,21 @@ func (l *Loan) End() string {
 	return message
 }
 
-// Outcome updates the authentication result of the tool lent by this loan.
-func (l *Loan) Outcome(failed bool) error { return l.service.Outcome(l.tool, failed) }
+// changed is whether what is saved is no longer the login the turn began with.
+func (l *Loan) changed() bool {
+	files, err := l.service.open(l.tool)
+	defer eraseFiles(files)
+	return err != nil || !bytes.Equal(files[signIn], l.signIn)
+}
+
+// Outcome updates the authentication result of the login this loan lent, which
+// says nothing of another one saved since.
+func (l *Loan) Outcome(failed bool) error {
+	if l.changed() {
+		return nil
+	}
+	return l.service.Outcome(l.tool, failed)
+}
 
 // Close ends any turn and removes the mounted stand-ins.
 func (l *Loan) Close() {
