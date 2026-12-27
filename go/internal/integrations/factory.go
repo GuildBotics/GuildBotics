@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 
 	"guildbotics/go/internal/base"
@@ -82,38 +83,42 @@ func (f *Factory) slackBase() string {
 	return strings.TrimRight(f.config.SlackBaseURL, "/")
 }
 
-// ChatAccount resolves a roster entry using that member's own credentials.
-func (f *Factory) ChatAccount(ctx context.Context, person map[string]any, subscribed bool) string {
+// ChatAccount resolves a roster entry using that member's own credentials; ""
+// is a member without an account, and an error an outage that hides it.
+func (f *Factory) ChatAccount(ctx context.Context, person map[string]any, subscribed bool) (string, error) {
 	if person["person_type"] == "agent" && person["is_active"] != true {
-		return ""
+		return "", nil
 	}
 	id, _ := person["person_id"].(string)
 	switch f.config.ChatProvider {
 	case "local":
-		return "local-" + id
+		return "local-" + id, nil
 	case "slack":
 		fields, _ := person["account_info"].(map[string]any)
 		account, _ := fields["slack_user_id"].(string)
 		if account = strings.TrimSpace(account); account != "" || person["person_type"] != "agent" {
-			return account
+			return account, nil
 		}
 		peer := *f
 		peer.config.PersonID = id
 		client, err := peer.slackBot()
 		if err == nil {
 			if client.token == "" && !subscribed {
-				return ""
+				return "", nil
 			}
 			var identity ChatIdentity
 			identity, err = client.botIdentity(ctx)
 			if err == nil {
-				return identity.UserID
+				return identity.UserID, nil
 			}
 		}
 		// Diagnostics retain only the message. Include only classified reasons.
 		slog.Warn(fmt.Sprintf("cannot resolve Slack member person_id=%s reason=%s", id, slackIdentityReason(err)))
+		if failure, ok := errors.AsType[*slackError](err); ok && slices.Contains([]slackErrorKind{slackUnavailable, slackFailed, slackInvalidResult, slackInvalidJSON}, failure.kind) {
+			return "", failure.port()
+		}
 	}
-	return ""
+	return "", nil
 }
 
 // ChatService is the member's chat.

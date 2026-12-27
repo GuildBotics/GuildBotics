@@ -29,7 +29,10 @@ import (
 	"guildbotics/go/internal/workspace"
 )
 
-type setupFixture struct{ *servertest.Fixture }
+type setupFixture struct {
+	*servertest.Fixture
+	pkg string
+}
 
 func newSetupFixture(t *testing.T, opts servertest.Options) setupFixture {
 	t.Helper()
@@ -38,7 +41,7 @@ func newSetupFixture(t *testing.T, opts servertest.Options) setupFixture {
 	}
 	f := servertest.New(t, opts)
 	f.Keys.Set(servertest.Fixed)
-	return setupFixture{f}
+	return setupFixture{f, opts.Package}
 }
 
 func (f setupFixture) config() string { return filepath.Join(f.Workspace(), ".guildbotics", "config") }
@@ -964,7 +967,7 @@ func TestConfigComposedSavesRequireTheSelectedDirectory(t *testing.T) {
 func TestConfigWorkspaceSwitchRefusesRunningServiceUntilStopped(t *testing.T) {
 	t.Parallel()
 	fixture, _ := runFixture(t, nil)
-	f := setupFixture{fixture}
+	f := setupFixture{Fixture: fixture}
 	replaceFixtureFile(t, filepath.Join(f.Workspace(), ".guildbotics", "local", "service.yml"), "scheduled: true\nroutine: false\nevent_queue: false\n")
 	state := func() map[string]any { return f.result(t, "GET", "/scheduler/status", nil, 200) }
 	if state()["has_active_work"] != false {

@@ -189,7 +189,7 @@ func (s *serviceChat) Next(ctx context.Context, person string) (*scheduler.ChatW
 		return nil, err
 	}
 	dispatch := chat.Dispatcher{AttemptLimit: s.attemptLimit, People: people, Language: language, Store: chat.Store{Writes: base.NewSharedWrites(s.setting.IdentityRoot, s.setting.Workspace)},
-		Service: provider, Person: person, Client: client, Recorder: chatRecorder{s.setting, person}, ThreadBusy: func(channel, thread string) bool {
+		Service: provider, Person: person, Client: client, Recorder: chatRecorder{s.setting, person}, Log: s.setting.Log, ThreadBusy: func(channel, thread string) bool {
 			if s.boundary == nil {
 				return false
 			}
@@ -219,8 +219,12 @@ func (s *serviceChat) Next(ctx context.Context, person string) (*scheduler.ChatW
 		if refusal != nil {
 			failure = chat.Failure{Deferred: refusal.Code == "execution_deferred" || refusal.Code == "execution_interrupted",
 				Category: refusal.FailureCategory, At: refusal.RetryAt, Hint: refusal.RetryText}
-			if refusal.FailureCategory == commands.RunnerCapacity {
+			switch refusal.FailureCategory {
+			case commands.RunnerCapacity:
 				failure.Notice = refusal.Reason
+			case commands.ToolNotAllowed:
+				failure.Final = true
+				failure.Notice = base.T(language, "commands.workflows.chat_conversation_workflow.tool_not_allowed", "reason", refusal.Reason)
 			}
 		}
 		return dispatch.Complete(ctx, batch, record, ids, failure, s.setting.Now())
@@ -231,7 +235,7 @@ func (s *serviceChat) Next(ctx context.Context, person string) (*scheduler.ChatW
 		return nil, settle(ctx, nil)
 	}
 	return &scheduler.ChatWork{Request: protocol.RunRequest{Command: chat.Command, Person: &person}, EventIDs: batch.IDs, Settle: settle,
-		Work: commands.Work{RunID: inv.RunID, Kind: "chat", Subject: subject.ThreadID, Invocation: inv, Attributes: batch.Attributes,
+		Work: commands.Work{RunID: inv.RunID, Kind: "chat", Subject: subject.ThreadID, Invocation: inv, Attributes: batch.Attributes, ReadsOthers: batch.ReadsOthers,
 			Identity: observability.WorkIdentity{"service": provider, "channel_id": subject.ChannelID, "thread_id": subject.ThreadID, "event_id": subject.EventID}}}, nil
 }
 
@@ -300,7 +304,11 @@ func (s *serviceChat) roster(ctx context.Context, factory *integrations.Factory)
 		if err != nil {
 			return nil, "", err
 		}
-		account := factory.ChatAccount(ctx, metadata, chat.HasSubscriptions(metadata))
+		account, err := factory.ChatAccount(ctx, metadata, chat.HasSubscriptions(metadata))
+		if err != nil {
+			// Who of the team wrote is not known: the messages wait.
+			return nil, "", err
+		}
 		if account != "" {
 			people = append(people, chat.Person{ID: person.PersonID, Account: account})
 		}
@@ -403,7 +411,10 @@ func (a *API) threadWaits(ctx context.Context, root string, paused, active []exe
 		if factory == nil {
 			continue
 		}
-		account := sync.OnceValue(func() string { return factory.ChatAccount(ctx, metadata, true) })
+		account := sync.OnceValue(func() string {
+			account, _ := factory.ChatAccount(ctx, metadata, true)
+			return account
+		})
 		pending := map[string]map[string]bool{}
 		for _, w := range works {
 			if w.Person == m.PersonID || w.Target["kind"] != "chat" {

@@ -81,47 +81,42 @@ func randomBytes(n int) []byte {
 }
 
 // Snapshot is the microVM snapshot a run with a checkout boots: the
-// recipe's own (named), or the one built on a declared image, named per CPU
-// architecture.
+// runner's own, or the one built on a declared image.
 type Snapshot struct {
-	name  string
 	image *config.BaseImage
-	names map[string]string
+	names func(runner, held string) []string
 }
 
-// DefaultSnapshot is the recipe's own snapshot, name.
-func DefaultSnapshot(name string) Snapshot { return Snapshot{name: name} }
-
-// CustomSnapshot is the snapshot recipe builds on image, for each CPU
-// architecture the image is declared for.
-func CustomSnapshot(image config.BaseImage, recipe environment.Recipe) Snapshot {
-	names := make(map[string]string, len(image.Digests))
-	for cpu, digest := range image.Digests {
-		names[cpu] = recipe.Name(digest)
-	}
-	return Snapshot{image: &image, names: names}
+// NewSnapshot is the snapshot that goes on a runner, built on the image
+// digest held there ("" for the default one), by one of names' answer as
+// asked, the first the runner holds: none on one that cannot take the run.
+func NewSnapshot(image *config.BaseImage, names func(runner, held string) []string) Snapshot {
+	return Snapshot{image, names}
 }
 
 // on is the snapshot's name on the runner that reported report, if it
 // holds it: a custom one also needs the declared image for its CPU.
-func (s Snapshot) on(report *ci.RunnerReport) (string, bool) {
+func (s Snapshot) on(runner string, report *ci.RunnerReport) (string, bool) {
 	inventory := report.MemberRuns
 	if inventory == nil {
 		return "", false
 	}
-	name := s.name
+	digest := ""
 	if s.image != nil {
-		digest, ok := s.image.Digests[report.Architecture]
+		var ok bool
+		digest, ok = s.image.Digests[report.Architecture]
 		if !ok || !slices.ContainsFunc(report.Images, func(held ci.Image) bool {
 			return held.Architecture == report.Architecture && held.Digest == digest && held.Supports(s.image.Reference)
 		}) {
 			return "", false
 		}
-		if name, ok = s.names[report.Architecture]; !ok {
-			return "", false
+	}
+	for _, name := range s.names(runner, digest) {
+		if slices.Contains(inventory.Snapshots, name) {
+			return name, true
 		}
 	}
-	return name, name != "" && slices.Contains(inventory.Snapshots, name)
+	return "", false
 }
 
 // Placement is where a run was placed: the Hub's machine (no lease), with
@@ -156,6 +151,10 @@ type Admission struct {
 
 // ErrRunnersDisabled is work no machine takes member runs for.
 var ErrRunnersDisabled = errors.New("member runs are disabled on every eligible machine")
+
+// ErrToolsNotChosen is work whose AI CLI tools the person chose for no machine
+// that takes member runs.
+var ErrToolsNotChosen = errors.New("no machine that takes member runs has the AI CLI tools chosen for it")
 
 // MachineLimit is what an eligible machine offers.
 type MachineLimit struct {
@@ -828,7 +827,7 @@ func (c *candidate) snapshot(w *Work) (string, bool) {
 	if w.checkout == nil || c.report == nil {
 		return "", false
 	}
-	return w.checkout.Snapshot.on(c.report)
+	return w.checkout.Snapshot.on(c.name, c.report)
 }
 
 // runs is whether the machine can run w at all.
@@ -1021,12 +1020,18 @@ func (h *Hub) rejectUnplaceable(places []placeTotal) {
 		var paused diskRefusal
 		var limits []MachineLimit
 		checkout := w.work.checkout
-		remote := checkout != nil && (checkout.Snapshot.name != "" || checkout.Snapshot.image != nil)
+		remote := checkout != nil
 		report := w.work.reportWait
-		offline := false
+		offline, unchosen := false, false
 		for _, place := range places {
-			if place.name != HubRunner && !remote {
-				continue
+			if place.name != HubRunner {
+				if !remote {
+					continue
+				}
+				if len(checkout.Snapshot.names(place.name, "")) == 0 {
+					unchosen = true
+					continue
+				}
 			}
 			if place.total != nil && !place.allocation.Within(*place.total) {
 				limits = append(limits, MachineLimit{place.name, *place.total, place.allocation})
@@ -1054,11 +1059,14 @@ func (h *Hub) rejectUnplaceable(places []placeTotal) {
 			}
 			return false
 		}
+		reason, failure := "no_runner", ErrRunnersDisabled
+		if unchosen {
+			reason, failure = "no_tool", ErrToolsNotChosen
+		}
 		if len(limits) == 0 && report != nil {
-			report("no_runner")
+			report(reason)
 			return false
 		}
-		var failure error = ErrRunnersDisabled
 		if len(limits) > 0 {
 			failure = &CapacityRefusal{Limits: limits}
 		}

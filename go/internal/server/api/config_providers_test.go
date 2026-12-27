@@ -648,7 +648,7 @@ func TestWorkspaceStorage(t *testing.T) {
 func TestEditingOtherWorkspaceKeepsRunningService(t *testing.T) {
 	t.Parallel()
 	fixture, id := runFixture(t, nil)
-	f := setupFixture{fixture}
+	f := setupFixture{Fixture: fixture}
 	host := branviltest.Start(t, filepath.Join(t.TempDir(), "branvil"), &branvil.MemoryVault{})
 	f.API.AttachCodeHost(schedulerBranvil{host.Service})
 	if err := host.Service.App.RegisterExecutionRoot(f.Workspace(), "alpha"); err != nil {
@@ -711,7 +711,7 @@ func TestEditingOtherWorkspaceKeepsRunningService(t *testing.T) {
 func TestMovingSelectedWorkspacePersistsExecutionTarget(t *testing.T) {
 	t.Parallel()
 	fixture, id := runFixture(t, nil)
-	f := setupFixture{fixture}
+	f := setupFixture{Fixture: fixture}
 	host := branviltest.Start(t, filepath.Join(t.TempDir(), "branvil"), &branvil.MemoryVault{})
 	f.API.AttachCodeHost(schedulerBranvil{host.Service})
 	root, target := f.Workspace(), t.TempDir()

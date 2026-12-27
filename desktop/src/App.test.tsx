@@ -19,7 +19,7 @@ import {
   systemAlertCopy,
   systemAlertSetupTarget,
 } from "./App";
-import type { RuntimeUnitStatus, SystemAlertsResponse } from "./api/client";
+import type { RuntimeUnitStatus, SystemAlert, SystemAlertsResponse } from "./api/client";
 import i18n from "./i18n";
 import { LOST_AFTER_MS } from "./repository/query/events";
 import "./i18n";
@@ -411,12 +411,13 @@ describe("App", () => {
   it("tells the person what to do about a device alert, by the part that is wrong", () => {
     const device = (
       setting: "runtime" | "declaration" | "image" | "snapshot" | "building" | "filesystem",
+      code: SystemAlert["code"] = "agent_environment_unavailable",
     ) =>
       systemAlertCopy(
         t(),
         {
           id: "agent-environment:device",
-          code: "agent_environment_unavailable",
+          code,
           severity: "warning",
           dismissible: true,
           occurrence_count: 1,
@@ -445,6 +446,11 @@ describe("App", () => {
     expect(device("declaration")).toEqual(fix("declaration"));
     expect(device("image")).toEqual(fix("image"));
     expect(device("building")).toEqual(fix("building"));
+    // With the other tools at work, only some are said to be missing.
+    expect(device("snapshot", "agent_environment_partial")).toEqual({
+      ...fix("snapshot"),
+      title: t()("systemAlerts.codes.agent_environment_partial", { machine: "studio" }),
+    });
   });
 
   it.each([

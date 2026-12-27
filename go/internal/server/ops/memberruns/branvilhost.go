@@ -6,6 +6,7 @@ import (
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/base/sampling"
 	"guildbotics/go/internal/branvil"
+	"guildbotics/go/internal/environment"
 	"guildbotics/go/internal/observability"
 	"guildbotics/go/internal/runner/ci"
 )
@@ -25,6 +26,9 @@ func (b BranvilHost) MemberSubjects(runner string) []string { return b.Hub.Subje
 func (b BranvilHost) MemberSubjectClosed(subject string)    { b.Hub.CloseSubject(subject) }
 func (b BranvilHost) MemberRunnerDeleted(runner string, workspaces []string) {
 	b.Hub.ForgetRunner(runner, workspaces)
+	if err := environment.ForgetMachine(b.Machine.Data, b.Machine.Package, runner); err != nil {
+		b.Hub.log.Warn("cannot forget the AI CLI tools chosen for a deleted runner", "runner", runner, "error", err)
+	}
 }
 func (b BranvilHost) PlaceHubMemberRun(capacity *branvil.MemberRunCapacity) bool {
 	return b.Hub.FillLocalCapacity(capacity)

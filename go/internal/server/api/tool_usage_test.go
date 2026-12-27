@@ -30,7 +30,7 @@ func usageProbes(t *testing.T, f setupFixture, names ...string) (started chan st
 		service, _ = seedDiagnosticTool(t, f, name)
 		answers[name] = make(chan string, 1)
 	}
-	service.Prepare = func(context.Context, string) (vm.Boot, toollogin.Private, error) {
+	service.Prepare = func(context.Context, string, string) (vm.Boot, toollogin.Private, error) {
 		return vm.Boot{}, func(ctx context.Context, _ vm.Boot, p vm.Process, files map[string][]byte, _ []string, _ vm.Dialogue) (vm.PrivateSession, error) {
 			name := p.Argv[len(p.Argv)-1]
 			started <- name
@@ -100,7 +100,7 @@ func TestUsageRouteRefusesUnknownToolsAndAnswersNothingWithoutALogin(t *testing.
 func TestConcurrentUsageRefreshesShareOneProbeAndCachedReadersDoNotWait(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		f := newSetupFixture(t, servertest.Options{})
+		f := newSetupFixture(t, servertest.Options{Package: toolPackage(t)})
 		started, answers := usageProbes(t, f, "claude")
 		answers["claude"] <- "old"
 		if got := readUsage(t, f, "claude", "?refresh=true"); usageAccount(t, got) != "old" {
@@ -131,7 +131,7 @@ func TestConcurrentUsageRefreshesShareOneProbeAndCachedReadersDoNotWait(t *testi
 func TestLostCredentialsForgetOneToolsUsageAndRetireItsRunningProbe(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		f := newSetupFixture(t, servertest.Options{})
+		f := newSetupFixture(t, servertest.Options{Package: toolPackage(t)})
 		started, answers := usageProbes(t, f, "claude", "codex")
 		answers["claude"] <- "old"
 		readUsage(t, f, "claude", "?refresh=true")
@@ -182,7 +182,7 @@ func TestLostCredentialsForgetOneToolsUsageAndRetireItsRunningProbe(t *testing.T
 func TestUsageProbesShareTwoSlotsAndReleaseThemOnCompletion(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		f := newSetupFixture(t, servertest.Options{})
+		f := newSetupFixture(t, servertest.Options{Package: toolPackage(t)})
 		started, answers := usageProbes(t, f, "codex", "claude", "grok")
 		readings := map[string]<-chan map[string]any{}
 		for name := range answers {
@@ -208,7 +208,7 @@ func TestUsageProbesShareTwoSlotsAndReleaseThemOnCompletion(t *testing.T) {
 func TestUsageFailureKeepsTheLastReadingAndRetriesAfterThirtySecondsOrFiveMinutes(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		f := newSetupFixture(t, servertest.Options{})
+		f := newSetupFixture(t, servertest.Options{Package: toolPackage(t)})
 		f.API.StartSystemSession()
 		t.Cleanup(f.API.FinishSystemSession)
 		trace, _ := f.API.DiagnosticRecords().SystemTraceID()
@@ -256,7 +256,7 @@ func (lockedKeychain) Create(string) error         { return keychain.ErrLocked }
 
 func TestToolCardsGuideEachCredentialStateToTheBrowserLoginInTheReadersLanguage(t *testing.T) {
 	t.Parallel()
-	f := newSetupFixture(t, servertest.Options{})
+	f := newSetupFixture(t, servertest.Options{Package: toolPackage(t)})
 	sealed := filepath.Join(f.Data(), "agent_environment", "claude", "login.sealed")
 	for _, c := range []struct {
 		key   string
@@ -269,7 +269,7 @@ func TestToolCardsGuideEachCredentialStateToTheBrowserLoginInTheReadersLanguage(
 		}},
 		{"credentials_unavailable_browser", func(*toollogin.Service, toollogin.Tool) error { f.Keys.Set(servertest.Locked); return nil }},
 		{"credentials_locked", func(*toollogin.Service, toollogin.Tool) error {
-			f.API.SetDiagnosticToolService(&toollogin.Service{Data: f.Data(), Keychain: lockedKeychain{}})
+			f.API.SetDiagnosticToolService(&toollogin.Service{Data: f.Data(), Package: f.pkg, Keychain: lockedKeychain{}})
 			return nil
 		}},
 		{"credentials_missing_browser", func(*toollogin.Service, toollogin.Tool) error { return os.Remove(sealed) }},

@@ -77,7 +77,7 @@ func newDevice(t *testing.T) *device {
 	if err != nil {
 		t.Fatal(err)
 	}
-	recipe, err := environment.LoadRecipe(filepath.Join(source, "guildbotics", "templates"))
+	recipe, err := environment.LoadRecipe(filepath.Join(source, "guildbotics", "templates"), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

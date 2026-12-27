@@ -100,7 +100,7 @@ func (s *Service) Images(ctx context.Context, workspace, language string) Images
 
 func (s *Service) images(ctx context.Context, workspace string) (Images, error) {
 	templates := filepath.Join(s.Package, "templates")
-	recipe, err := env.LoadRecipe(templates)
+	recipe, err := env.LoadRecipe(templates, nil)
 	if err != nil {
 		return Images{}, err
 	}
@@ -147,7 +147,11 @@ func (s *Service) BuildSnapshot(ctx context.Context, workspace string, force boo
 	configDir := filepath.Join(workspace, ".guildbotics", "config")
 	templates := filepath.Join(s.Package, "templates")
 	resources := config.DefaultResources()
-	recipe, err := env.LoadRecipe(templates)
+	choices, err := env.ReadChoices(s.Data, s.Package)
+	if err != nil {
+		return "", false, err
+	}
+	recipe, err := env.LoadRecipe(templates, choices.Tools(env.HubMachine))
 	if err != nil {
 		return "", false, err
 	}
@@ -185,12 +189,17 @@ func (s *Service) BuildSnapshot(ctx context.Context, workspace string, force boo
 	if declared != nil {
 		image = declared.Reference
 	}
-	if _, err := env.BuildSnapshot(ctx, workspace, name, language, func(ctx context.Context, dir string) (string, error) {
-		return r.BuildSnapshot(ctx, vm.Build{
-			Dir: dir, Steps: recipe.Steps, Name: recipe.Name, Image: image, Pull: pull,
-			MemoryMiB: resources.MemoryMiB, CPUs: resources.CPUs, Nameservers: network.Nameservers,
-			Home: env.GuestHome, Output: onLine, Log: s.Log,
+	if err := recipe.Build(workspace, held, func(recipe env.Recipe) error {
+		_, err := env.BuildSnapshot(ctx, workspace, recipe.Name(held), language, func(ctx context.Context, dir string) (string, error) {
+			return r.BuildSnapshot(ctx, vm.Build{
+				Dir: dir, Steps: recipe.Steps, Name: recipe.Name, Image: image, Pull: pull,
+				MemoryMiB: resources.MemoryMiB, CPUs: resources.CPUs, Nameservers: network.Nameservers,
+				Home: env.GuestHome, Output: onLine, Log: s.Log,
+			})
 		})
+		return err
+	}, func(tool string) {
+		onLine(base.T(language, "intelligences.agent_environment.snapshot.without_tool", "tool", tool))
 	}); err != nil {
 		return "", false, err
 	}

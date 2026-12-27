@@ -36,7 +36,7 @@ func pinnedTools(t *testing.T) []pinnedTool {
 
 func storedTerms(t *testing.T) termsLedger {
 	t.Helper()
-	ledger, err := readTerms()
+	ledger, err := readTerms("")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -250,7 +250,7 @@ func TestTermsTellAnUncheckedRelease(t *testing.T) {
 		for _, language := range []string{"en", "ja"} {
 			told := func(version string) bool {
 				pin := strings.ReplaceAll(tool.Provision.Package+tool.Provision.Install, judged, version)
-				terms, err := ToolTerms(tool.Name, pin, language)
+				terms, err := ToolTerms("", tool.Name, pin, language)
 				if err != nil {
 					t.Fatal(err)
 				}

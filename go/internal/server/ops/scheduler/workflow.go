@@ -425,6 +425,9 @@ func ManualTicket(ctx context.Context, opts Options, request protocol.RunRequest
 			continue
 		}
 		m.language = language
+		if err := opts.Runner.ToolsAllowed(setting, nil, m.person, TicketCommand, "manual"); err != nil {
+			return commands.Ran{}, commands.ToolRefusal(err, language)
+		}
 		run := &running{opts: opts, members: members, place: place}
 		task, _, err := m.nextTask(ctx, run, "manual")
 		if err != nil {

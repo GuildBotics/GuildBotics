@@ -34,7 +34,7 @@ import (
 // chatMessage is a line of a local chat channel: a message of thread the
 // owner wrote now.
 func chatMessage(id, thread, text string) string {
-	return fmt.Sprintf(`{"message_id":%q,"thread_id":%q,"author":"owner","text":%q,"occurred_at":%q}`+"\n",
+	return fmt.Sprintf(`{"message_id":%q,"thread_id":%q,"author":"local-owner","text":%q,"occurred_at":%q}`+"\n",
 		id, thread, text, base.FormatRFC3339(time.Now().UTC()))
 }
 
@@ -404,7 +404,7 @@ func TestACompletedChatRunIsSettledWithoutRunningAgainAndOnlyLaterInputFollows(t
 		var history strings.Builder
 		for i, text := range []string{"@local-" + member + " work", "more", "and this", "corrected", "followup"} {
 			id := fmt.Sprintf("M%d", i+1)
-			fmt.Fprintf(&history, `{"message_id":%q,"thread_id":"M1","author":"owner","text":%q,"occurred_at":%q}`+"\n", id, text, at(i+1))
+			fmt.Fprintf(&history, `{"message_id":%q,"thread_id":"M1","author":"local-owner","text":%q,"occurred_at":%q}`+"\n", id, text, at(i+1))
 		}
 		replaceFixtureFile(t, channel, history.String())
 		head := chatInput("M1", "@local-"+member+" work", at(1), "local-"+member)
@@ -479,7 +479,7 @@ func TestAFailedChatTurnIsRetriedWithTheThreadAsItIsAndKeepsItsEarlierActions(t 
 			// The owner edits the question and adds to it while the turn runs.
 			file, err := os.OpenFile(channel, os.O_APPEND|os.O_WRONLY, 0)
 			if err == nil {
-				_, err = fmt.Fprintf(file, `{"message_id":"M1","thread_id":"M1","author":"owner","text":"@local-%s edited","occurred_at":%q}`+"\n%s",
+				_, err = fmt.Fprintf(file, `{"message_id":"M1","thread_id":"M1","author":"local-owner","text":"@local-%s edited","occurred_at":%q}`+"\n%s",
 					member, at, chatMessage("M3", "M1", "new work"))
 				err = errors.Join(err, file.Close())
 			}
@@ -487,7 +487,7 @@ func TestAFailedChatTurnIsRetriedWithTheThreadAsItIsAndKeepsItsEarlierActions(t 
 		})
 		channel = chatChannel(f)
 		configureChat(t, f, "local")
-		replaceFixtureFile(t, channel, fmt.Sprintf(`{"message_id":"M1","thread_id":"M1","author":"owner","text":"@local-%s original","occurred_at":%q}`+"\n",
+		replaceFixtureFile(t, channel, fmt.Sprintf(`{"message_id":"M1","thread_id":"M1","author":"local-owner","text":"@local-%s original","occurred_at":%q}`+"\n",
 			member, at)+chatMessage("M2", "M1", "correction"))
 		f.RunService(t)
 		eventually(t, "the turn was not retried", func() bool { return len(replies(t, channel, "On it.")) == 1 })
@@ -761,6 +761,7 @@ func testLocalChatInstruction(t *testing.T, explicit bool) {
 	root := filepath.Join(f.Workspace(), ".guildbotics")
 	replaceFixtureFile(t, filepath.Join(root, "config/team/members", member, "member.yml"), "is_active: true\nroutine_commands: ["+patrol+"]\nmessage_channels:\n- name: general\n  chat: {channel_id: C1}\n")
 	replaceFixtureFile(t, filepath.Join(root, "local/service.yml"), "scheduled: false\nroutine: true\nevent_queue: true\nroutine_interval_minutes: 60\n")
+	addOwner(t, f)
 	channel := chatChannel(f)
 	if explicit {
 		replaceFixtureFile(t, channel, chatMessage("M1", "M1", "Which order?"))
@@ -964,7 +965,7 @@ func testSharedChatThread(t *testing.T, pause bool) {
 	if next().Invocation.Work.Chat.ThreadID != "M2" {
 		t.Fatal("single mention did not start")
 	}
-	self := strings.Replace(chatMessage("M4", "M2", "@local-helper self"), `"author":"owner"`, `"author":"local-helper"`, 1)
+	self := strings.Replace(chatMessage("M4", "M2", "@local-helper self"), `"author":"local-owner"`, `"author":"local-helper"`, 1)
 	appendChat(t, channel, chatMessage("M3", "M2", address+"more")+self)
 	store := chat.Store{Writes: base.NewSharedWrites(filepath.Join(f.Root, "identity"), f.Workspace())}
 	eventually(t, "helper did not receive the reply", func() bool {

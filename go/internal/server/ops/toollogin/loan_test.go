@@ -17,6 +17,9 @@ import (
 	"time"
 
 	"guildbotics/go/internal/config"
+	"guildbotics/go/internal/environment"
+	"guildbotics/go/internal/environment/choicetest"
+	"guildbotics/go/internal/environment/host"
 	"guildbotics/go/internal/vm"
 )
 
@@ -69,8 +72,12 @@ func accountFiles(t Tool, marker string, expiry time.Time) config.CredentialFile
 	return config.CredentialFiles{t.Provision.Auth: encoded}
 }
 
-func syntheticService(root string) *Service {
-	return &Service{Data: filepath.Join(root, "data"), Keychain: syntheticKeychain{}, Log: slog.New(slog.DiscardHandler)}
+// syntheticService is a device whose person chose every tool.
+func syntheticService(t testing.TB, root string) *Service {
+	t.Helper()
+	service := &Service{Data: filepath.Join(root, "data"), Package: choicetest.Package(t, ""), Keychain: syntheticKeychain{}, Log: slog.New(slog.DiscardHandler)}
+	choicetest.ChooseAll(t, service.Data, service.Package)
+	return service
 }
 
 func TestEveryToolLendsOnlyItselfAndRewritesMountedFilesInPlace(t *testing.T) {
@@ -88,11 +95,11 @@ func TestEveryToolLendsOnlyItselfAndRewritesMountedFilesInPlace(t *testing.T) {
 					t.Fatal("accepted account credentials without their refresh token")
 				}
 			}
-			service := syntheticService(t.TempDir())
+			service := syntheticService(t, t.TempDir())
 			if err := service.seal(tool, files); err != nil {
 				t.Fatal(err)
 			}
-			loan, err := service.OpenLoan("workspace", tool, "en", nil)
+			loan, err := service.OpenLoan("workspace", tool, "en", environment.HubMachine, []string{"own"}, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -138,13 +145,13 @@ func TestParallelLoansSpendOneRefreshAndARejectedFreshLoginIsSticky(t *testing.T
 
 func testRejectedFreshLogin(t *testing.T, order string) {
 	tool, _ := Find("claude")
-	service := syntheticService(t.TempDir())
+	service := syntheticService(t, t.TempDir())
 	stale := accountFiles(tool, "expired-synthetic", time.Now().Add(-time.Minute))
 	if err := service.seal(tool, stale); err != nil {
 		t.Fatal(err)
 	}
 	var rotations atomic.Int32
-	service.Prepare = func(context.Context, string) (vm.Boot, Private, error) {
+	service.Prepare = func(context.Context, string, string) (vm.Boot, Private, error) {
 		return vm.Boot{}, func(_ context.Context, _ vm.Boot, _ vm.Process, _ map[string][]byte, capture []string, _ vm.Dialogue) (vm.PrivateSession, error) {
 			rotations.Add(1)
 			fresh := accountFiles(tool, "refreshed-synthetic", time.Now().Add(time.Hour))
@@ -160,12 +167,12 @@ func testRejectedFreshLogin(t *testing.T, order string) {
 	}))
 	t.Cleanup(answer.Close)
 	tool.Provision.Broker.Upstream = answer.URL
-	first, err := service.OpenLoan("workspace", tool, "ja", nil)
+	first, err := service.OpenLoan("workspace", tool, "ja", environment.HubMachine, []string{"own"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(first.Close)
-	second, err := service.OpenLoan("workspace", tool, "ja", nil)
+	second, err := service.OpenLoan("workspace", tool, "ja", environment.HubMachine, []string{"own"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -230,10 +237,61 @@ func testRejectedFreshLogin(t *testing.T, order string) {
 	}
 }
 
+// Withdrawing a choice ends a turn under way: its next request gets no
+// credential, and none leaves the Hub.
+func TestAWithdrawnChoiceEndsTheTurnUnderWay(t *testing.T) {
+	t.Parallel()
+	tool, _ := Find("codex")
+	service := syntheticService(t, t.TempDir())
+	if err := service.seal(tool, syntheticFiles(tool, time.Now())); err != nil {
+		t.Fatal(err)
+	}
+	loan, err := service.OpenLoan("workspace", tool, "en", environment.HubMachine, []string{"own"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(loan.Close)
+	if _, err := loan.Begin(t.Context(), "workspace", "en"); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.Choose(tool, environment.ChoiceRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	loan.mu.Lock()
+	token, err := loan.access(t.Context(), "workspace", "en", "")
+	loan.mu.Unlock()
+	if _, refused := errors.AsType[host.LoginRefusal](err); token != "" || !refused || !strings.Contains(err.Error(), "Codex has not been selected") {
+		t.Fatalf("lent %t, %v", token != "", err)
+	}
+	loan.End()
+	if _, err := loan.Begin(t.Context(), "workspace", "en"); err == nil {
+		t.Fatal("a turn began")
+	}
+}
+
+// Work that did not say it uses the tool may run on any machine, but gets no
+// login on one the tool was not chosen for.
+func TestAMachineTheToolIsNotChosenForGetsNoLogin(t *testing.T) {
+	t.Parallel()
+	tool, _ := Find("codex")
+	service := syntheticService(t, t.TempDir())
+	if err := service.seal(tool, syntheticFiles(tool, time.Now())); err != nil {
+		t.Fatal(err)
+	}
+	loan, err := service.OpenLoan("workspace", tool, "en", "fixture-runner", []string{"own"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(loan.Close)
+	if _, err := loan.Begin(t.Context(), "workspace", "en"); err == nil || !strings.Contains(err.Error(), "Codex has not been selected") {
+		t.Fatal(err)
+	}
+}
+
 func TestUsageSealsRotationBeforeFailureAndClearsMarkerOnlyForAValidReading(t *testing.T) {
 	t.Parallel()
 	tool, _ := Find("codex")
-	service := syntheticService(t.TempDir())
+	service := syntheticService(t, t.TempDir())
 	initial := syntheticFiles(tool, time.Now())
 	if err := service.seal(tool, initial); err != nil {
 		t.Fatal(err)
@@ -244,7 +302,7 @@ func TestUsageSealsRotationBeforeFailureAndClearsMarkerOnlyForAValidReading(t *t
 	next := accountFiles(tool, "next-synthetic", time.Now().Add(2*time.Hour))
 	expected, _, _ := tool.access(next)
 	phase := 0
-	service.Prepare = func(context.Context, string) (vm.Boot, Private, error) {
+	service.Prepare = func(context.Context, string, string) (vm.Boot, Private, error) {
 		return vm.Boot{}, func(_ context.Context, boot vm.Boot, process vm.Process, given map[string][]byte, capture []string, d vm.Dialogue) (vm.PrivateSession, error) {
 			if d.Interactive || boot.Network.Unrestricted || boot.Network.LocalNetwork || len(given) != 1 ||
 				len(capture) != 1 || len(boot.Network.Domains) == 0 || process.Argv[len(process.Argv)-1] != tool.Name {

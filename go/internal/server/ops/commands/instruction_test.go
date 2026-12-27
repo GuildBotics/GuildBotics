@@ -19,6 +19,7 @@ import (
 	"guildbotics/go/internal/branvil/branviltest"
 	"guildbotics/go/internal/config/configtest"
 	"guildbotics/go/internal/environment"
+	"guildbotics/go/internal/environment/choicetest"
 	"guildbotics/go/internal/environment/host"
 	"guildbotics/go/internal/observability"
 	"guildbotics/go/internal/protocol"
@@ -66,11 +67,13 @@ func TestSteerThroughRunnerWindow(t *testing.T) {
 	identity := t.TempDir()
 	for path, data := range map[string]string{
 		filepath.Join(root, ".guildbotics/state/chat_state/local/mira/pending_events/general.json"): `{"events":[
- {"event_id":"two","message_id":"2","thread_id":"thread","occurred_at":"2026-05-01T00:00:02Z","author_id":"owner","text":"next message"},
- {"event_id":"one","message_id":"1","thread_id":"thread","occurred_at":"2026-05-01T00:00:01Z","author_id":"owner","text":"最初の指示"}]}`,
-		filepath.Join(root, ".guildbotics/config/team/project.yml"):                   "language: en\nservices: {ticket_service: {name: branvil}}\n",
-		filepath.Join(root, ".guildbotics/config/team/members/mira/member.yml"):       "is_active: true\n",
-		filepath.Join(identity, ".guildbotics/config/team/members/mira/identity.yml"): "person_id: mira\nname: Mira\nperson_type: agent\n",
+ {"event_id":"two","message_id":"2","thread_id":"thread","occurred_at":"2026-05-01T00:00:02Z","author_id":"local-casey","text":"next message"},
+ {"event_id":"one","message_id":"1","thread_id":"thread","occurred_at":"2026-05-01T00:00:01Z","author_id":"local-casey","text":"最初の指示"}]}`,
+		filepath.Join(root, ".guildbotics/config/team/project.yml"):                    "language: en\nservices: {ticket_service: {name: branvil}}\n",
+		filepath.Join(root, ".guildbotics/config/team/members/mira/member.yml"):        "is_active: true\n",
+		filepath.Join(identity, ".guildbotics/config/team/members/mira/identity.yml"):  "person_id: mira\nname: Mira\nperson_type: agent\n",
+		filepath.Join(root, ".guildbotics/config/team/members/casey/member.yml"):       "is_active: false\n",
+		filepath.Join(identity, ".guildbotics/config/team/members/casey/identity.yml"): "person_id: casey\nname: Casey\nperson_type: human\n",
 	} {
 		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 			t.Fatal(err)
@@ -89,6 +92,7 @@ func TestSteerThroughRunnerWindow(t *testing.T) {
 		Boundary: boundary, ToolLogin: claudeService(t, root, tool, nil),
 		MemberHandler: func(string, *environment.GuestProcesses) host.Handler { return nil },
 	}}
+	choicetest.Choose(t, started.runner.ToolLogin.Data, started.runner.ToolLogin.Package, "claude", nil, "test")
 	guest := wire.ResolvedGuestJson{Brains: wire.ResolvedGuestJsonBrains{"primary": {Kind: wire.ResolvedBrainKindAiCli, Definition: wire.ResolvedBrainDefinition{"adapter": []byte(`"claude"`)}}}}
 	placed := Placed{Runner: "test", Checkpoint: func(context.Context, string, string, func() (any, error)) (any, error) { return nil, nil }}
 	run := trace.ID()

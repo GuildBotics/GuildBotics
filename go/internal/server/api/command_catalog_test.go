@@ -19,6 +19,7 @@ import (
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/config"
 	"guildbotics/go/internal/environment"
+	"guildbotics/go/internal/environment/choicetest"
 	"guildbotics/go/internal/server/api"
 	"guildbotics/go/internal/server/servertest"
 	"guildbotics/go/internal/setup"
@@ -456,6 +457,7 @@ func TestARequirementIsMetAsTheDeviceAndTheProjectProvideIt(t *testing.T) {
 			}
 		}
 	}
+	choicetest.Choose(t, c.Data(), c.pkg, "codex", nil)
 	listed := c.options("/commands/options")
 	// The fixture's device runs no microVM, and has no tool login.
 	if environment := requirement(t, option(t, listed, "agent"), "environment"); environment["satisfied"] != false || environment["message"] == "" {
@@ -469,14 +471,8 @@ func TestARequirementIsMetAsTheDeviceAndTheProjectProvideIt(t *testing.T) {
 		t.Errorf("scripted %v", tool)
 	}
 	// A saved login is met, though a past turn failed to authenticate.
-	c.write(filepath.Join(c.config(), "intelligences", "cli_agent_mapping.yml"), "default: cli_agents/claude/default.yml\n")
-	tool := filepath.Join(c.Data(), "agent_environment", "claude")
-	login := `{"claudeAiOauth": {"accessToken": "synthetic", "refreshToken": "synthetic", "expiresAt": 4102444800000}}`
-	device := config.DeviceKey{MachineRoot: filepath.Join(c.Root, "machine"), Keychain: c.Keys}
-	if err := config.SealCredentials(device, filepath.Join(tool, "login.sealed"), "claude:default:claude-oauth",
-		config.CredentialFiles{".credentials.json": []byte(login)}); err != nil {
-		t.Fatal(err)
-	}
+	seedDiagnosticTool(t, setupFixture{c.Fixture, c.pkg}, "codex")
+	tool := filepath.Join(c.Data(), "agent_environment", "codex")
 	c.write(filepath.Join(tool, "authentication-failed"), "")
 	if tool := requirement(t, option(t, c.options("/commands/options"), "agent"), "cli_agent"); !sameJSON(t, tool, `{"kind":"cli_agent","satisfied":true,"message":""}`) {
 		t.Errorf("logged in %v", tool)

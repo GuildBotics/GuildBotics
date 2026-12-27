@@ -135,6 +135,7 @@ export const resources = {
           events_failed: "Chat reception stopped because of an unexpected error.",
           worker_stopped: "One or more member workers stopped after repeated errors.",
           agent_environment_unavailable: "{{machine}} cannot run AI CLI turns.",
+          agent_environment_partial: "Some AI CLI tools are not ready on {{machine}}.",
           agent_environment_tool_unavailable: "The AI CLI tool {{command}} is unavailable.",
           agent_environment_slot_blocked:
             "The AI CLI slot {{command}} of {{person}} cannot start on {{machine}}.",
@@ -843,7 +844,7 @@ export const resources = {
           toolNotProvisionedTooltip:
             "This tool is not available in the agent execution environment yet.",
           cliHint:
-            "AI CLI tools run inside the agent execution environment, with your own contract with the provider. Read the terms and charges of a tool before you select it and log in on the Hub.",
+            "AI CLI tools run inside the agent execution environment, with your own contract with the provider. Read the terms and charges of a tool, select what it may do, and log in on the Hub.",
           openEnvironment: "Manage login",
           toolLoginLink: "Manage login for {{tool}}",
           network: {
@@ -901,12 +902,24 @@ export const resources = {
             dnsHost: "The Hub's resolvers",
             dnsError: "Check the DNS resolvers in the environment declaration.",
             toolNotProvisioned: "Not available in the environment yet",
-            toolLoginTitle: "AI CLI tool login",
-            terms: "Terms and charges",
-            termsTitle: "Terms and charges of {{tool}}",
+            toolLoginTitle: "AI CLI tool terms and login",
+            terms: "Read the terms and select",
+            termsTitle: "Terms and selection of {{tool}}",
+            separator: ", ",
+            selection: "Selected for: {{uses}}. Downloaded to: {{machines}}.",
+            selectionNothing: "nothing",
+            selectionNone: "Not selected: neither downloaded nor run.",
+            selectionOutdated: "The terms changed. Select again: {{uses}}",
+            selectMachines: "Machines to download it to",
+            selectUse: "Select “{{use}}”",
+            selectHelp:
+              "Saving starts the download to the selected machines. To run, a tool needs the download to the Hub, “Login kept by the Hub” and the uses you want. Save with everything cleared to decline or stop the tool: it is then neither downloaded nor run.",
+            selectSave: "Save selection",
             termsClose: "Close",
             buildDownloads:
-              "Building downloads {{tools}} from their providers, whichever tool you select. It also starts by itself when the environment is missing or outdated. The terms of each tool are under AI CLI tool login.",
+              "Building downloads {{tools}}, selected for the Hub, from the provider. It also starts by itself when the environment is missing or outdated.",
+            buildDownloadsNone:
+              "No AI CLI tool is selected for the Hub, so building downloads none.",
             toolSettings: "Select AI CLI tool",
             toolSettingsLink: "Find {{tool}} in LLM / AI CLI tools",
             noTools: "No AI CLI tools.",
@@ -1134,6 +1147,10 @@ export const resources = {
           patrol: {
             title: "Patrol settings",
             description: "Choose recurring commands and scheduled commands for this member.",
+            tool: "Schedules and patrols run as your own instruction, without you asking each time. They send what you set here and the tickets, pull requests and chats they handle to {{tool}}, under your own contract ({{method}}: {{billing}}).",
+            toolSelected: "{{tool}} is selected for schedules and patrols",
+            toolNotSelected:
+              "Work that uses {{tool}} does not run: it is not selected for schedules and patrols",
             overrideRoutine: "Configure patrol commands for this member",
             overrideRoutineHint:
               "Turn this on when this member should run recurring work at the patrol interval.",
@@ -1699,6 +1716,7 @@ export const resources = {
           events_failed: "想定外エラーによりチャットの受信が停止しました。",
           worker_stopped: "連続エラーによりメンバーワーカーが停止しました。",
           agent_environment_unavailable: "{{machine}} では AI CLI のターンを実行できません。",
+          agent_environment_partial: "{{machine}} で準備できていない AI CLI ツールがあります。",
           agent_environment_tool_unavailable: "AI CLI ツール {{command}} を利用できません。",
           agent_environment_slot_blocked:
             "{{person}} の AI CLI スロット {{command}} は {{machine}} では起動できません。",
@@ -2049,7 +2067,7 @@ export const resources = {
             "選択中の LLM プロバイダのAPIキーを、キーのボタンから設定してください。設定するまでこのセクションは未完了のままです。",
           toolNotProvisionedTooltip: "このツールはまだエージェント実行環境に導入できません。",
           cliHint:
-            "AI CLIツールは、提供元とのご自身の契約を使ってエージェント実行環境の中で動きます。利用条件と費用を確かめてからツールを選び、Hub でログインしてください。",
+            "AI CLIツールは、提供元とのご自身の契約を使ってエージェント実行環境の中で動きます。利用条件と費用を確かめて使い方を選び、Hub でログインしてください。",
           openEnvironment: "ログイン設定",
           toolLoginLink: "{{tool}} のログイン設定",
           network: {
@@ -2107,12 +2125,24 @@ export const resources = {
             dnsHost: "Hub のリゾルバ",
             dnsError: "環境の宣言にある DNS リゾルバの設定を確認してください。",
             toolNotProvisioned: "環境への導入は未対応",
-            toolLoginTitle: "AI CLI ツールのログイン",
-            terms: "利用条件と費用",
-            termsTitle: "{{tool}} の利用条件と費用",
+            toolLoginTitle: "AI CLI ツールの利用条件とログイン",
+            terms: "条件を確認して選ぶ",
+            termsTitle: "{{tool}} の利用条件と選択",
+            separator: "、",
+            selection: "選択中の使い方：{{uses}}／取得するマシン：{{machines}}",
+            selectionNothing: "なし",
+            selectionNone: "未選択（取得も実行もしません）",
+            selectionOutdated: "条件が変わりました。選び直してください：{{uses}}",
+            selectMachines: "取得するマシン",
+            selectUse: "「{{use}}」を選ぶ",
+            selectHelp:
+              "保存すると、選んだマシンへの取得を始めます。動かすには、Hub への取得と「Hub へのログイン保存」、使いたい使い方を選んでください。断るときや使うのをやめるときは、すべて外して保存します。その後は取得も実行もしません。",
+            selectSave: "選択を保存",
             termsClose: "閉じる",
             buildDownloads:
-              "ビルドすると、選んだツールに関係なく {{tools}} を提供元から取得します。環境がないときや古いときは自動でも始まります。各ツールの利用条件は「AI CLI ツールのログイン」で確認できます。",
+              "ビルドすると、Hub で使うと選んだ {{tools}} を提供元から取得します。環境がないときや古いときは自動でも始まります。",
+            buildDownloadsNone:
+              "Hub で使うと選んだ AI CLI ツールがないため、ビルドしても AI CLI ツールは取得しません。",
             toolSettings: "AI CLI ツールの選択",
             toolSettingsLink: "LLM・AI CLI ツールで {{tool}} を確認",
             noTools: "AI CLI ツールはありません。",
@@ -2344,6 +2374,10 @@ export const resources = {
             title: "巡回設定",
             description:
               "このメンバーが繰り返し実行するコマンドと、時刻指定で実行するコマンドを設定します。",
+            tool: "予約と巡回は、その都度頼まなくても、あなた自身の指示として動きます。ここで設定した指示と、扱うチケット・PR・チャットの内容を {{tool}} へ送り、あなたの契約（{{method}}：{{billing}}）を使います。",
+            toolSelected: "{{tool}} は予約・巡回に使うと選択済み",
+            toolNotSelected:
+              "{{tool}} を予約・巡回に使うと選んでいないため、{{tool}} を使う作業は動きません",
             overrideRoutine: "このメンバーの巡回実行コマンドを設定する",
             overrideRoutineHint:
               "このメンバーに巡回間隔ごとの繰り返し作業を担当させる場合に有効にします。",

@@ -26,6 +26,7 @@ import {
   teamIntelligenceConfig,
   writes,
 } from "../test/setupPage";
+import { selectedTool } from "../test/cliTerms";
 
 mockSetupPageApi();
 
@@ -120,6 +121,7 @@ describe("IntelligenceEditor (member override)", () => {
             usage_check: null,
             login_command: "/Users/me/.guildbotics/bin/guildbotics environment login codex",
             terms: null,
+            selection: selectedTool,
             problem: "",
           },
           {
@@ -134,6 +136,7 @@ describe("IntelligenceEditor (member override)", () => {
             usage_check: null,
             login_command: "/Users/me/.guildbotics/bin/guildbotics environment login claude",
             terms: null,
+            selection: selectedTool,
             problem: "",
           },
         ],

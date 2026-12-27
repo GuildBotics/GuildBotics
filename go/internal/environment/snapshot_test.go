@@ -48,6 +48,8 @@ func TestBrokenSnapshotDescriptorReportsFailureAndAllowsRebuild(t *testing.T) {
 	}
 }
 
+// Only the tools chosen are installed: a recipe names no other, and a snapshot
+// built with others is not it.
 func TestRecipeMatchesTheFrozenPythonScriptsAndDigest(t *testing.T) {
 	t.Parallel()
 	const root = "../../.."
@@ -66,7 +68,7 @@ func TestRecipeMatchesTheFrozenPythonScriptsAndDigest(t *testing.T) {
 	if err := json.Unmarshal(data, &golden); err != nil {
 		t.Fatal(err)
 	}
-	recipe, err := LoadRecipe(filepath.Join(root, "guildbotics", "templates"))
+	recipe, err := LoadRecipe(filepath.Join(root, "guildbotics", "templates"), []string{"codex", "claude", "grok"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,7 +76,7 @@ func TestRecipeMatchesTheFrozenPythonScriptsAndDigest(t *testing.T) {
 		t.Fatalf("%s, %d steps", recipe.Image, len(recipe.Steps))
 	}
 	for i, step := range recipe.Steps {
-		if step != golden.Steps[i] {
+		if step.Label != golden.Steps[i].Label || step.Script != golden.Steps[i].Script {
 			t.Errorf("%s: %q", step.Label, step.Script)
 		}
 	}

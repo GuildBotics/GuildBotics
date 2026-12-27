@@ -249,7 +249,7 @@ func TestRegisteredRoutesAreFrozenEndpoints(t *testing.T) {
 	routes, _ := f.API.Routes()
 	for _, route := range routes {
 		// These endpoints were added after the golden was captured.
-		if route.Path == "/backup" || strings.HasPrefix(route.Path, "/machines") || strings.HasPrefix(route.Path, "/hub-status") || route.Path == "/ticket-timeline" || route.Path == "/notes" ||
+		if route.Path == "/backup" || strings.HasPrefix(route.Path, "/machines") || strings.HasPrefix(route.Path, "/hub-status") || route.Path == "/ticket-timeline" || route.Path == "/notes" || route.Path == "/intelligences/cli-agents/{agent}/selection" ||
 			route.Path == "/diagnostics/decisions" || route.Path == "/diagnostics/decisions/export" ||
 			route.Path == "/diagnostics/traces/{id}/files" || route.Path == "/diagnostics/traces/{id}/file" {
 			continue
@@ -341,6 +341,7 @@ func TestEveryMutatingRouteIsClassifiedForAStoppingServer(t *testing.T) {
 		"POST /commands/runs/{id}/cancel":                       "cancels a run the server holds already, starting none",
 		"POST /commands/input-files":                            "keeps an upload synchronously, starting no work",
 		"POST /intelligences/decisions/credential":              "writes the workspace secret synchronously",
+		"PUT /intelligences/cli-agents/{agent}/selection":       "records the person's choice synchronously, starting no work",
 		"POST /intelligences/agent-environment/ci-images":       "loads an image archive into Branvil's runner, without config writes",
 		"POST /intelligences/agent-environment/ci-images/state": "reads Branvil's CI settings",
 	}

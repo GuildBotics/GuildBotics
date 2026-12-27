@@ -196,6 +196,9 @@ func (m *member) instructionTask(ctx context.Context, r *running, h branvil.RunH
 	if work.kind != i.Kind || work.subject != i.URL {
 		return nil, "owner", nil
 	}
+	if !m.allowed(r, TicketCommand, "routine") {
+		return nil, "tool", nil
+	}
 	return &selectedTask{Task: task, work: work}, "", nil
 }
 
@@ -283,10 +286,12 @@ func (s *Service) Instruct(ctx context.Context, root string, i execution.Instruc
 				refused <- rejection{"patrol_busy", nil}
 				return
 			}
-			if r.opts.Host != nil && !r.opts.Host.MemberRunsEnabled() || r.opts.Runner.Available(ctx, r.opts.Setting) != nil {
+			device, err := r.opts.Runner.Available(ctx, r.opts.Setting)
+			if err != nil || r.opts.Host != nil && !r.opts.Host.MemberRunsEnabled() {
 				refused <- rejection{"unavailable", nil}
 				return
 			}
+			m.device = device
 			records, err := observability.OpenRunStore(root).MemberRecords(i.Owner)
 			if err != nil {
 				refused <- rejection{"", err}

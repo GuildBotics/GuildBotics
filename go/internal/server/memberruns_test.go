@@ -136,7 +136,7 @@ func TestARunnerReachesOnlyTheRunItClaimedAndThePortsItWasGiven(t *testing.T) {
 	runner := enroll(t, s, "fixture-runner")
 	other := enroll(t, s, "other-runner")
 	wait := hub.Enqueue(memberruns.WithCheckout("run", memberruns.Checkout{Key: "work", Repository: "acme/demo",
-		Subject: "ticket", Snapshot: memberruns.DefaultSnapshot("fixture-snapshot")}))
+		Subject: "ticket", Snapshot: memberruns.NewSnapshot(nil, func(string, string) []string { return []string{"fixture-snapshot"} })}))
 	defer wait.Registration.Release()
 	claim := runner.claimMemberRun("fixture-snapshot")
 	admission := <-wait.Placement

@@ -10,6 +10,7 @@ import (
 	"sync"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	msb "github.com/superradcompany/microsandbox/sdk/go"
 )
@@ -203,8 +204,8 @@ func TestRecipeRunsInOrderAndOnlySnapshotsAfterSuccessfulStop(t *testing.T) {
 	steps := []BuildStep{{Label: "first", Script: "first script"}, {Label: "second", Script: "second script"}}
 	for _, failure := range []string{"", "first script", "stop"} {
 		var events, lines []string
-		path, err := runRecipe(steps, func(line string) { lines = append(lines, line) },
-			func(script string) (int, error) {
+		path, err := runRecipe(t.Context(), steps, func(line string) { lines = append(lines, line) },
+			func(_ context.Context, script string) (int, error) {
 				events = append(events, script)
 				if script == failure {
 					return 13, nil
@@ -236,7 +237,7 @@ func TestRecipeRunsInOrderAndOnlySnapshotsAfterSuccessfulStop(t *testing.T) {
 		case "first script":
 			step, ok := errors.AsType[*Failure](err)
 			if !ok || step.Key != runtimeKeys+"build_step_failed" ||
-				!slices.Equal(step.Params, []string{"step", "first", "code", "13"}) || len(events) != 2 {
+				step.Step != "first" || !slices.Equal(step.Params, []string{"step", "first", "code", "13"}) || len(events) != 2 {
 				t.Errorf("%v %v", err, events)
 			}
 		default:
@@ -245,4 +246,32 @@ func TestRecipeRunsInOrderAndOnlySnapshotsAfterSuccessfulStop(t *testing.T) {
 			}
 		}
 	}
+}
+
+// A step that outlasts its limit fails as itself, so that what is left can be
+// built without it; the build's own cancellation is not the step's failure.
+func TestAStepPastItsLimitFailsAlone(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		hangs := func(ctx context.Context, script string) (int, error) {
+			if script != "hangs" {
+				return 0, nil
+			}
+			<-ctx.Done()
+			return 0, ctx.Err()
+		}
+		build := func(ctx context.Context) error {
+			_, err := runRecipe(ctx, []BuildStep{{Label: "tool", Script: "hangs", Limit: time.Minute}}, func(string) {}, hangs,
+				func() error { return nil }, func() (string, error) { return "/snapshot", nil })
+			return err
+		}
+		if failure, ok := errors.AsType[*Failure](build(t.Context())); !ok || failure.Step != "tool" || failure.Key != runtimeKeys+"build_step_timeout" {
+			t.Errorf("%v", failure)
+		}
+		ctx, stop := context.WithTimeout(t.Context(), time.Second)
+		defer stop()
+		if err := build(ctx); !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("%v", err)
+		}
+	})
 }

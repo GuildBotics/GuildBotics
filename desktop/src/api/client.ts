@@ -268,6 +268,7 @@ export type SystemAlert = {
     | "events_failed"
     | "worker_stopped"
     | "agent_environment_unavailable"
+    | "agent_environment_partial"
     | "agent_environment_tool_unavailable"
     | "agent_environment_slot_blocked"
     | "agent_environment_image_differs";
@@ -744,6 +745,8 @@ export type EnvironmentSnapshotStatus = {
   state: SnapshotState;
   name: string;
   detail: string;
+  // Which commands start while the snapshot is not ready; empty when none does.
+  partial?: string;
   // The tail of the build this backend last ran.
   output: string[];
 };
@@ -810,6 +813,10 @@ export type CliTermsRoute = {
 // The terms, charges and risks of an AI CLI tool, worded by the server.
 export type CliTerms = {
   provider: string;
+  // Names the terms shown, which a choice made under them sends back.
+  judgment: string;
+  // The way to sign in that GuildBotics uses.
+  method: string;
   summary: string;
   position: string;
   checked: string;
@@ -821,6 +828,10 @@ export type CliTerms = {
   recheck: CliTermsNote;
   unread: string;
 };
+
+// What the person chose of an AI CLI tool after reading its terms. `outdated`
+// are the uses, "install" among them, whose terms changed since.
+export type CliSelection = { uses: string[]; machines: string[]; outdated: string[] };
 
 // One AI CLI tool of the catalog as this device can run it.
 export type EnvironmentToolStatus = {
@@ -838,6 +849,7 @@ export type EnvironmentToolStatus = {
   usage_supported: boolean;
   usage_check: CliAgentUsageCheck | null;
   terms: CliTerms | null;
+  selection: CliSelection;
 };
 
 // The shared declaration of the agent environment: what every device builds.
@@ -1296,6 +1308,17 @@ export async function updateIntelligenceConfig(
 
 export async function getAgentEnvironmentStatus(): Promise<AgentEnvironmentStatusResponse> {
   return request("/intelligences/agent-environment");
+}
+
+/** Replace what the person chose of a tool; no use and no machine declines it. */
+export async function selectCliAgent(
+  tool: string,
+  body: { judgment: string; method: string; uses: string[]; machines: string[] },
+): Promise<void> {
+  return request(`/intelligences/cli-agents/${encodeURIComponent(tool)}/selection`, {
+    method: "PUT",
+    body,
+  });
 }
 
 /** Start building this device's snapshot; the status reports its progress. */

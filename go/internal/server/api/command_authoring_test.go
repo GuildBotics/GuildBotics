@@ -18,6 +18,7 @@ import (
 
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/environment"
+	"guildbotics/go/internal/environment/choicetest"
 	"guildbotics/go/internal/environment/envtest"
 	"guildbotics/go/internal/wire"
 )
@@ -50,7 +51,8 @@ func newAssistantFixture(t *testing.T, reply func(environment.Entry) (wire.Comma
 		a.mu.Unlock()
 		return reply(entry)
 	}))
-	recipe := must(environment.LoadRecipe(filepath.Join(a.pkg, "templates")))
+	choicetest.Choose(t, a.Data(), a.pkg, "codex", nil)
+	recipe := choicetest.Recipe(t, a.Data(), a.pkg)
 	if err := os.MkdirAll(filepath.Join(environment.SnapshotsDir(a.Workspace()), recipe.Name("")), 0o700); err != nil {
 		t.Fatal(err)
 	}

@@ -3,6 +3,7 @@ en:
   invalid_output: "The GuildBotics server returned an invalid command result."
 
   no_runner: "Waiting for a runner because none is enabled for member runs. Enable “Member runs” for an eligible runner under Settings → Machines."
+  no_tool: "Waiting because no machine that accepts member runs has the member's AI CLI tool selected. Select a machine under Settings → Agent execution environment."
   runner_offline: "Waiting for a runner because none is connected for member runs."
   receipt: "Run ID: %{id}. Retrieve the result with guildbotics run --resume %{id}."
   workspace_mismatch: "The server has a different workspace selected. Finish active runs, then use guildbotics server stop, guildbotics workspace use <path>, and guildbotics server start."

@@ -29,6 +29,15 @@ func configureChat(t *testing.T, f *servertest.Fixture, provider string) {
 	replaceFixtureFile(t, filepath.Join(root, "config/team/members", member, "member.yml"),
 		"is_active: true\nmessage_channels:\n- name: general\n  chat: {channel_id: C1}\n")
 	replaceFixtureFile(t, filepath.Join(root, "local/service.yml"), "scheduled: false\nroutine: false\nevent_queue: true\n")
+	addOwner(t, f)
+}
+
+// addOwner adds the person the team works for, whose posts start runs.
+func addOwner(t *testing.T, f *servertest.Fixture) {
+	t.Helper()
+	replaceFixtureFile(t, configPath(f, "team/members/owner/member.yml"), "is_active: false\n")
+	replaceFixtureFile(t, filepath.Join(f.Root, "identity/.guildbotics/config/team/members/owner/identity.yml"),
+		"person_id: owner\nname: Owner\nperson_type: human\naccount_info: {slack_user_id: U0OWNER}\n")
 }
 
 func TestSchedulerReceivesLocalChatAndLabelsUnknownBot(t *testing.T) {
@@ -45,7 +54,7 @@ func TestSchedulerReceivesLocalChatAndLabelsUnknownBot(t *testing.T) {
 	at := base.FormatRFC3339(time.Now().UTC())
 	later := base.FormatRFC3339(time.Now().Add(time.Second).UTC())
 	channel := filepath.Join(f.Workspace(), ".guildbotics/local/services/chat/C1.jsonl")
-	replaceFixtureFile(t, channel, fmt.Sprintf(`{"message_id":"M1","thread_id":"M1","author":"owner","text":"@local-%s can you look?","occurred_at":%q}
+	replaceFixtureFile(t, channel, fmt.Sprintf(`{"message_id":"M1","thread_id":"M1","author":"local-owner","text":"@local-%s can you look?","occurred_at":%q}
 {"message_id":"M2","thread_id":"M1","author":"helper-bot","bot":true,"text":"I can check the logs.","occurred_at":%q}
 `, member, at, later))
 	start := f.Call(t, "POST", schedulerURL+"/start", map[string]any{})
@@ -71,7 +80,7 @@ func TestSchedulerReceivesLocalChatAndLabelsUnknownBot(t *testing.T) {
 			t.Fatal(err)
 		}
 		messages := request.Invocation.Payload.Prompt.Messages
-		if len(messages) != 2 || messages[0].Author != "user_1" || messages[0].Content != "@"+member+" can you look?" ||
+		if len(messages) != 2 || messages[0].Author != "owner" || messages[0].Content != "@"+member+" can you look?" ||
 			messages[1].Author != "agent_1" || messages[1].Content != "I can check the logs." {
 			t.Fatalf("messages: %+v", messages)
 		}
@@ -167,7 +176,10 @@ func TestChatReplyMentionsTeammate(t *testing.T) {
 	addAgent(t, f, "away", "Away", false)
 	channel := filepath.Join(f.Workspace(), ".guildbotics/local/services/chat/C1.jsonl")
 	at := base.FormatRFC3339(time.Now().UTC())
-	replaceFixtureFile(t, channel, fmt.Sprintf(`{"message_id":"M1","thread_id":"M1","author":"owner","text":"@local-%s can you look?","occurred_at":%q}`+"\n", member, at))
+	// user_1 is not of the team: only the owner's message starts the run.
+	replaceFixtureFile(t, channel, fmt.Sprintf(`{"message_id":"M1","thread_id":"M1","author":"visitor","text":"The design is stuck.","occurred_at":%q}
+{"message_id":"M2","thread_id":"M1","author":"local-owner","text":"@local-%s can you look?","occurred_at":%q}
+`, at, member, base.FormatRFC3339(time.Now().Add(time.Millisecond).UTC())))
 	start := f.Call(t, "POST", schedulerURL+"/start", map[string]any{})
 	if start.Status != 200 {
 		t.Fatalf("start %d %s", start.Status, start.Body)
@@ -183,10 +195,10 @@ func TestChatReplyMentionsTeammate(t *testing.T) {
 	}
 	lines := strings.Split(strings.TrimSpace(string(must(os.ReadFile(channel)))), "\n")
 	var reply map[string]any
-	if len(lines) != 2 {
+	if len(lines) != 3 {
 		t.Fatal(lines)
 	}
-	if err := json.Unmarshal([]byte(lines[1]), &reply); err != nil {
+	if err := json.Unmarshal([]byte(lines[2]), &reply); err != nil {
 		t.Fatal(err)
 	}
 	const want = "@local-yuki can you help user_1 with the design? cc @away"
@@ -231,7 +243,7 @@ func TestLocalChatRetainsLiveInputWhileSharedWritesAreBusy(t *testing.T) {
 		}
 	}()
 	at := base.FormatRFC3339(time.Now().UTC())
-	replaceFixtureFile(t, channel, fmt.Sprintf(`{"message_id":"M1","thread_id":"M1","author":"owner","text":"@local-%s can you look?","occurred_at":%q}`+"\n", member, at))
+	replaceFixtureFile(t, channel, fmt.Sprintf(`{"message_id":"M1","thread_id":"M1","author":"local-owner","text":"@local-%s can you look?","occurred_at":%q}`+"\n", member, at))
 	floor = time.Now().Add(5 * time.Second)
 	for {
 		state := f.Call(t, "GET", schedulerURL+"/status", nil).JSON(t)["events"].(map[string]any)

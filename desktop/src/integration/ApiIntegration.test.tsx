@@ -15,6 +15,7 @@ import { installChangeSource, TestChangeSource } from "../test/changeSource";
 import { fill } from "../test/fill";
 import { configStatus, projectConfig, runtimeStatus, runtimeUnit } from "../test/factories";
 import { renderWithProviders } from "../test/render";
+import { selectedTool } from "../test/cliTerms";
 
 const t = i18n.getFixedT("en");
 const BASE = "/-/guildbotics/api";
@@ -438,6 +439,7 @@ describe("Setup integration (real client + mock server)", () => {
             usage_check: null,
             login_command: "/Users/me/.guildbotics/bin/guildbotics environment login codex",
             terms: null,
+            selection: selectedTool,
             problem: "",
           },
         ],

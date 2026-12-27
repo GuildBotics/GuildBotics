@@ -5,6 +5,7 @@ import (
 	"encoding/json/jsontext"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"path/filepath"
 	"slices"
@@ -32,6 +33,7 @@ type Dispatcher struct {
 	Language        string
 	AttemptLimit    int
 	Recorder        Recorder
+	Log             *slog.Logger
 }
 
 // Recorder records what became of a thread's attempt in its run's trace.
@@ -91,6 +93,9 @@ type Batch struct {
 	Invocation     wire.CommandRequestJsonInvocation
 	IDs            []string
 	Attempt, Limit int
+	// ReadsOthers is a batch whose input holds what people outside the team
+	// wrote.
+	ReadsOthers bool
 	// Attributes name the thread and its first event in the run's trace.
 	Attributes map[string]string
 }
@@ -137,7 +142,7 @@ func (d Dispatcher) Next(ctx context.Context, now time.Time) (*Batch, error) {
 			}
 			seen[thread] = true
 			due, _ := time.Parse(time.RFC3339Nano, recordText(first, "next_attempt_at"))
-			if due.After(now) && !wakeRetry(first, rows) {
+			if due.After(now) && !d.wakeRetry(first, rows) {
 				continue
 			}
 			if owed, ok := first["notice_owed"].(map[string]any); ok {
@@ -198,14 +203,17 @@ func outage(err error) bool {
 	return history || ok && service.IsUnavailable()
 }
 
-func wakeRetry(first map[string]any, rows []map[string]any) bool {
+// wakeRetry is whether someone of the team wrote in first's thread since its
+// attempt, which is retried at once then.
+func (d Dispatcher) wakeRetry(first map[string]any, rows []map[string]any) bool {
 	if first["last_error_category"] != "failed" {
 		return false
 	}
 	thread := recordText(first, "thread_id")
 	wake := max(recordText(first, "wake_cursor"), position(first))
 	return slices.ContainsFunc(rows, func(row map[string]any) bool {
-		return recordText(row, "thread_id") == thread && position(row) > wake
+		return recordText(row, "thread_id") == thread && position(row) > wake &&
+			slices.ContainsFunc(d.People, func(p Person) bool { return p.Account == recordText(row, "author_id") })
 	})
 }
 
@@ -292,24 +300,33 @@ func (d Dispatcher) prepare(ctx context.Context, channel, thread string, first m
 	var ids []string
 	respond := false
 	var target string
+	labels := map[string]string{}
+	for _, person := range d.People {
+		labels[person.Account] = person.ID
+	}
+	labels[self.UserID] = d.Person
 	for _, row := range batch {
 		ids = append(ids, recordText(row, "event_id"))
 		if recordText(row, "author_id") == self.UserID {
 			continue
 		}
-		target = recordText(row, "message_id")
 		mentions, _ := row["mentions"].([]any)
 		addressed := slices.Contains(mentions, any(self.UserID))
+		if labels[recordText(row, "author_id")] == "" {
+			// Nobody outside the team starts a run by posting: what they wrote
+			// is only read once someone of the team asks.
+			if addressed && d.Log != nil {
+				d.Log.Warn("a chat message by someone outside the team starts no run", "person", d.Person, "channel", channel, "message", recordText(row, "message_id"))
+			}
+			continue
+		}
+		target = recordText(row, "message_id")
 		respond = respond || addressed || policy != "muted" && len(mentions) == 0 && (policy == "social" || mentioned || startedThread)
 	}
 	if !respond {
 		return nil, d.Store.settle(d.Service, d.Person, channel, ids, nil)
 	}
-	labels := map[string]string{self.UserID: d.Person}
-	for _, person := range d.People {
-		labels[person.Account] = person.ID
-	}
-	labels[self.UserID] = d.Person
+	readsOthers := false
 	user, agent := 0, 0
 	format := func(rows []map[string]any) []map[string]any {
 		out := make([]map[string]any, 0, len(rows))
@@ -317,6 +334,7 @@ func (d Dispatcher) prepare(ctx context.Context, channel, thread string, first m
 			author := recordText(row, "author_id")
 			label := labels[author]
 			if label == "" {
+				readsOthers = true
 				if row["is_bot_message"] == true {
 					agent++
 					label = fmt.Sprintf("agent_%d", agent)
@@ -371,7 +389,7 @@ func (d Dispatcher) prepare(ctx context.Context, channel, thread string, first m
 		return nil, err
 	}
 	return &Batch{Invocation: wire.CommandRequestJsonInvocation{Command: Command, PersonID: d.Person, RunID: runID, Source: "event_queue", TriggerType: "chat",
-		Work: &wire.CommandRequestJsonInvocationWork{Kind: "chat", Identity: identity, Chat: (*wire.CommandRequestJsonInvocationWorkChat)(subject)}, Payload: payload}, IDs: ids, Attempt: attempt, Limit: limit, Attributes: d.attributes(channel, thread, first)}, nil
+		Work: &wire.CommandRequestJsonInvocationWork{Kind: "chat", Identity: identity, Chat: (*wire.CommandRequestJsonInvocationWorkChat)(subject)}, Payload: payload}, IDs: ids, Attempt: attempt, Limit: limit, ReadsOthers: readsOthers, Attributes: d.attributes(channel, thread, first)}, nil
 }
 
 func runOf(first map[string]any) string {
@@ -421,7 +439,9 @@ func recordNumber(value any) int {
 type Failure struct {
 	// Unavailable is a provider outage: it spends no attempt.
 	Deferred, Unavailable bool
-	Category, At, Hint    string
+	// Final is a failure only the person can mend, and then asks again.
+	Final              bool
+	Category, At, Hint string
 	// Notice is what the source thread is told at once of a failure its
 	// retries do not mend by themselves, such as a run no machine is large
 	// enough for.
@@ -448,7 +468,7 @@ func (d Dispatcher) Complete(ctx context.Context, batch *Batch, record *observab
 		d.event(batch, attempt, "workflow.rate_limited", map[string]any{"category": category, "retry_after_at": failure.At,
 			"retry_after_text": failure.Hint, "subject_id": subject.EventID, "source_event_id": subject.EventID})
 	}
-	if !failure.Unavailable && attempt >= batch.Limit {
+	if !failure.Unavailable && (failure.Final || attempt >= batch.Limit) {
 		return d.giveUp(ctx, batch, failure, category, now)
 	}
 	if category == "rate_limited" || failure.Notice != "" {
@@ -481,7 +501,7 @@ func (d Dispatcher) giveUp(ctx context.Context, batch *Batch, failure Failure, c
 	if owed {
 		owing := map[string]any{"category": failure.Category, "retry_after_at": failure.At, "retry_after_text": failure.Hint, "notice": failure.Notice}
 		// The retold notice is checked against the input the run saw.
-		if cursor, ok := batch.Invocation.Payload["context_cursor"]; ok {
+		if cursor, ok := batch.Invocation.Payload["context_cursor"]; ok && !failure.Final {
 			owing["context_cursor"], owing["self_user_id"] = cursor, subject.SelfUserID
 		}
 		return d.Store.settle(d.Service, d.Person, subject.ChannelID, []string{subject.EventID}, map[string]any{
@@ -489,7 +509,12 @@ func (d Dispatcher) giveUp(ctx context.Context, batch *Batch, failure Failure, c
 			"next_attempt_at": base.FormatRFC3339(now.Add(backoff(batch.Limit)).UTC()), "notice_owed": owing,
 		})
 	}
-	if err := d.Store.settle(d.Service, d.Person, subject.ChannelID, []string{subject.EventID}, nil); err != nil {
+	ids := []string{subject.EventID}
+	if failure.Final {
+		// The notice answers everything the run was given.
+		ids = append(ids, batch.IDs...)
+	}
+	if err := d.Store.settle(d.Service, d.Person, subject.ChannelID, ids, nil); err != nil {
 		return err
 	}
 	d.event(batch, batch.Limit, "chat_dispatch.abandoned", map[string]any{"error_category": category})
@@ -531,8 +556,9 @@ func (d Dispatcher) notice(ctx context.Context, batch *Batch, failure Failure, n
 		return true, nil
 	}
 	// A failed guest may have been overtaken by another participant; an
-	// attempt that saw no input cannot have been.
-	if raw, ok := batch.Invocation.Payload["context_cursor"]; ok {
+	// attempt that saw no input cannot have been, and a request given up at
+	// once is always told.
+	if raw, ok := batch.Invocation.Payload["context_cursor"]; ok && !failure.Final {
 		var last string
 		if err := base.DecodeJSON(raw, &last); err != nil {
 			return false, err

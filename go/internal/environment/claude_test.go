@@ -14,7 +14,7 @@ const claudeTemplates = "../../../guildbotics/templates"
 
 func TestARecipeInstallsOnlyTheAICLIsSelected(t *testing.T) {
 	t.Parallel()
-	all, err := LoadRecipe(claudeTemplates)
+	all, err := LoadRecipe(claudeTemplates, []string{"codex", "claude", "grok"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -41,12 +41,12 @@ func TestARecipeInstallsOnlyTheAICLIsSelected(t *testing.T) {
 		names = append(names, recipe.Name(""))
 	}
 	for _, selected := range [][]string{nil, {"claude"}, {"codex", "grok"}} {
-		recipe, err := RecipeFor(claudeTemplates, selected...)
+		recipe, err := LoadRecipe(claudeTemplates, selected)
 		check(recipe, err, selected...)
 	}
 	recipe, err := ClaudeRecipe(claudeTemplates)
 	check(recipe, err, "claude")
-	if _, err := RecipeFor(claudeTemplates, "codex", "fixture-cli"); err == nil {
+	if _, err := LoadRecipe(claudeTemplates, []string{"codex", "fixture-cli"}); err == nil {
 		t.Error("an unknown AI CLI was ignored")
 	}
 	// Codex cannot start with Debian's bubblewrap.
