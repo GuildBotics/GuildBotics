@@ -145,7 +145,7 @@ en:
     left: "The login of Claude Code kept on this machine is deleted with the runner's data. If you had not logged out first, end this login in your settings on claude.ai."
     state:
       not_set_up: "Nobody has signed in to Claude Code on this machine yet. The person who chose it signs in there with `guildbotics environment login claude --local`."
-      preparing: "The environment only Claude Code runs in is not ready on this machine yet. GuildBotics prepares it while it runs there; `guildbotics environment login claude --local` prepares it at once."
+      preparing: "The environment only Claude Code runs in is not ready on this machine yet. GuildBotics prepares it while it runs there; `guildbotics environment login claude --local` prepares it at once. When a runner fails to prepare it, Settings → Machines shows why."
       ready: "Claude Code is signed in with the contract you chose (your Claude.ai plan). If usage credits are on, use beyond the plan's limit is charged separately."
       signed_out: "Claude Code is not signed in. To use it, sign in with `guildbotics environment login claude --local`."
       other_contract: "The login of Claude Code could not be confirmed to be of the contract you chose (your Claude.ai plan), so no work of Claude Code starts on this machine. If you signed in with Claude Console or an API key, run `guildbotics environment login claude --local` and sign in again with your Claude.ai account."

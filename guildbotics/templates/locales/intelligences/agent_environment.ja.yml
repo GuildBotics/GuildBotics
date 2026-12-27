@@ -138,7 +138,7 @@ ja:
     left: "このマシンに保存していた Claude Code のログインも、ランナーのデータと一緒に削除します。先にログアウトしていない場合は、claude.ai の設定でこのログインを無効にしてください。"
     state:
       not_set_up: "このマシンでは、まだ誰も Claude Code にログインしていません。使うには、選んだ本人がこのマシンで `guildbotics environment login claude --local` を実行してログインしてください。"
-      preparing: "このマシンの、Claude Code だけが動く環境がまだできていません。GuildBotics が動いているあいだに用意します。すぐに用意するには `guildbotics environment login claude --local` を実行してください。"
+      preparing: "このマシンの、Claude Code だけが動く環境がまだできていません。GuildBotics が動いているあいだに用意します。すぐに用意するには `guildbotics environment login claude --local` を実行してください。ランナーで用意に失敗したときは、設定 → マシンに理由が出ます。"
       ready: "Claude Code に、選んだ契約（Claude.ai のプラン）でログインしています。追加利用が有効なら、プランの上限を超えた分は別に課金されます。"
       signed_out: "Claude Code にログインしていません。使うには `guildbotics environment login claude --local` でログインしてください。"
       other_contract: "Claude Code のログインが、選んだ契約（Claude.ai のプラン）のものと確認できないため、このマシンでは Claude Code の作業を始めません。Claude Console や API キーでログインした場合は、`guildbotics environment login claude --local` を実行し、Claude.ai のアカウントでログインし直してください。"

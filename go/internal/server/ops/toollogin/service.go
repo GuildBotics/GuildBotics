@@ -190,7 +190,7 @@ func (s *Service) refusal(t Tool, status Status, lang string, uses []string) str
 		reason = "credentials_" + status.Credentials
 	case !t.Kept():
 		if len(status.Machines) == 0 || slices.ContainsFunc(status.Machines, func(m environment.ClaudeMachine) bool {
-			return m.State == environment.ClaudeReady || m.State == ""
+			return m.State == environment.ClaudeReady || m.State == environment.ClaudePreparing || m.State == ""
 		}) {
 			return ""
 		}

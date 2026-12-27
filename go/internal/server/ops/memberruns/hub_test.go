@@ -429,31 +429,38 @@ func TestAMachineThatWentAwayNoLongerTellsOfItsLogin(t *testing.T) {
 
 // Work waits for a chosen machine that is away, whatever it last told of its
 // login, and for its environment; what the machine tells once it is back
-// decides.
+// decides: of the environment this work needs, not of another one.
 func TestClaudeWorkWaitsForAMachineThatIsAwayOrPreparing(t *testing.T) {
 	t.Parallel()
 	data, pkg := t.TempDir(), filepath.Join("..", "..", "..", "..", "..", "guildbotics")
 	choicetest.Choose(t, data, pkg, environment.ClaudeTool, nil, "runner")
 	limits := defaultLimits()
 	failed := &ci.PreparationState{State: ci.PreparationFailed, Reason: ci.FailureSnapshot}
+	digest := "sha256:" + strings.Repeat("a", 64)
+	image := config.BaseImage{Reference: "example/agent:dev", Digests: map[string]string{"amd64": digest}}
+	both, declared, common := []string{"claude", "claude@" + digest}, []string{"claude@" + digest}, []string{"claude"}
 	for _, back := range []struct {
 		state       environment.ClaudeState
+		snapshots   []string
 		preparation *ci.PreparationState
-		refused     bool
+		// unusable is a login the last work could not use.
+		unusable, refused bool
 	}{
-		{environment.ClaudeReady, nil, false},
-		{environment.ClaudeSignedOut, nil, true},
-		{environment.ClaudePreparing, failed, true},
+		{environment.ClaudeReady, both, nil, false, false},
+		{environment.ClaudeSignedOut, both, nil, false, true},
+		{environment.ClaudePreparing, nil, failed, false, true},
+		{environment.ClaudeReady, common, failed, false, true},
+		{environment.ClaudePreparing, declared, failed, false, false},
+		{environment.ClaudePreparing, declared, failed, true, true},
 	} {
 		h := opened(t)
 		var preparation *ci.PreparationState
+		var snapshots []string
 		tell := func(state environment.ClaudeState, online bool) {
 			r := report(limits)
+			r.Architecture, r.Images = "amd64", []ci.Image{{Reference: image.Reference, Architecture: "amd64", Digest: digest}}
 			r.MemberRuns.Claude = &ci.ClaudeLogin{Contract: "claude-ai", State: string(state), ID: "one", Disk: "disk"}
-			r.MemberRuns.Preparation = preparation
-			if state == environment.ClaudePreparing && preparation == nil {
-				r.MemberRuns.Snapshots = nil
-			}
+			r.MemberRuns.Preparation, r.MemberRuns.Snapshots = preparation, snapshots
 			offered := capacity(limits, false, remoteRunner{"runner", r, ci.Usage{}})
 			offered.Remote[0].Online = online
 			if online {
@@ -466,6 +473,7 @@ func TestClaudeWorkWaitsForAMachineThatIsAwayOrPreparing(t *testing.T) {
 		tell(environment.ClaudeSignedOut, true)
 		w := work("asked", "asked")
 		w.claude = &claudeWork{data: data, pkg: pkg, contract: "claude-ai", uses: []string{"own"}}
+		w.checkout.Snapshot = NewSnapshot(&image, func(_, held string) []string { return []string{"claude@" + held} })
 		wait := h.Enqueue(w)
 		for _, away := range []bool{true, false} {
 			tell(environment.ClaudePreparing, !away)
@@ -473,7 +481,11 @@ func TestClaudeWorkWaitsForAMachineThatIsAwayOrPreparing(t *testing.T) {
 				t.Fatalf("away %t: %+v", away, admission)
 			}
 		}
-		preparation = back.preparation
+		if back.unusable {
+			unusable, _ := h.claudeOn(w.claude, "runner")
+			unusable()
+		}
+		preparation, snapshots = back.preparation, back.snapshots
 		tell(back.state, true)
 		admission, ok := received(wait)
 		if _, unready := errors.AsType[environment.ClaudeUnready](admission.Err); !ok || unready != back.refused {
@@ -753,7 +765,7 @@ func TestCollectionPreservesDisconnectedAndActiveCheckoutsAndRemovesObsoleteReco
 		h.CloseSubject("offline")
 		h.CloseSubject("ending")
 		h.mu.Lock()
-		h.observe("ending", &ci.MemberInventory{Snapshots: []string{"recipe"}, Checkouts: []string{"ending"}})
+		h.observe("ending", &ci.RunnerReport{MemberRuns: &ci.MemberInventory{Snapshots: []string{"recipe"}, Checkouts: []string{"ending"}}})
 		h.mu.Unlock()
 		h.ForgetRunner("DELETED", []string{root})
 		if _, err := os.Lstat(deleted); err == nil {

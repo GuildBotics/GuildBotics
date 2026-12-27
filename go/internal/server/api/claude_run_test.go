@@ -127,6 +127,15 @@ func TestClaudeCodeWorksOnlyWhereThePersonSignedIn(t *testing.T) {
 	first.claude, first.unprepared = login(environment.ClaudePreparing, "three"), true
 	report()
 	refusal("- fixture-runner: " + environment.ClaudePreparing.Text("en"))
+	// The screen leaves such a machine to the placement: the environment that
+	// the work needs may be there, or on its way.
+	greet := configPath(f, "commands/greet.md")
+	replaceFixtureFile(t, greet, "---\nbrain: agent\n---\nHi.\n")
+	screen := f.Call(t, "GET", api.Prefix+"/commands/files/"+config.CommandFileID("greet.md")+"/execution-status?expected_revision="+
+		config.CommandFileRevision(must(os.ReadFile(greet)))+"&person="+member, nil)
+	if requirement(t, screen.JSON(t), "cli_agent")["satisfied"] != true {
+		t.Fatalf("the screen refuses: %s", screen.Body)
+	}
 
 	first.claude, first.unprepared = login(environment.ClaudeReady, "three"), false
 	report()

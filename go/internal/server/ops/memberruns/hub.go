@@ -653,7 +653,7 @@ func (h *Hub) RemoteClaim(name string, report *ci.RunnerReport, capacity *branvi
 		delete(h.claude, name)
 		return nil
 	}
-	h.observe(name, inventory)
+	h.observe(name, report)
 	var claim *ci.MemberClaim
 	if capacity != nil {
 		if place, ok := h.assign(name, capacity.HubMachine, capacity); ok && place.lease != nil {
@@ -670,7 +670,8 @@ func (h *Hub) RemoteClaim(name string, report *ci.RunnerReport, capacity *branvi
 
 // observe takes runner name's inventory: its closed checkouts it no longer
 // holds go. h.mu is held.
-func (h *Hub) observe(name string, inventory *ci.MemberInventory) {
+func (h *Hub) observe(name string, report *ci.RunnerReport) {
+	inventory := report.MemberRuns
 	count := len(h.locations)
 	maps.DeleteFunc(h.locations, func(_ string, place *location) bool {
 		return place.Runner == name && place.Closed && !place.running && !slices.Contains(inventory.Checkouts, place.Slot)
@@ -684,6 +685,7 @@ func (h *Hub) observe(name string, inventory *ci.MemberInventory) {
 	if told := inventory.Claude; told != nil {
 		h.claude[name] = runnerClaude{
 			environment.ClaudeLogin{Contract: told.Contract, State: environment.ClaudeState(told.State), ID: told.ID, Disk: told.Disk},
+			*report,
 			inventory.Preparation == nil || inventory.Preparation.State != ci.PreparationFailed,
 		}
 	}
@@ -848,13 +850,13 @@ func (c *candidate) snapshot(w *Work) (string, bool) {
 
 // runs is whether the machine can run w at all.
 func (c *candidate) runs(w *Work, h *Hub) bool {
-	if w.claude != nil && (!w.claude.allowed(c.name) || h.claudeStands(w.claude, c.name) != environment.ClaudeReady) {
-		return false
-	}
 	if c.report != nil {
 		if _, ok := c.snapshot(w); !ok {
 			return false
 		}
+	}
+	if w.claude != nil && (!w.claude.allowed(c.name) || h.claudeStands(w, c.name) != environment.ClaudeReady) {
+		return false
 	}
 	return c.limits.MemberAllocation().Fits(c.machine, c.limits)
 }
@@ -1059,7 +1061,7 @@ func (h *Hub) rejectUnplaceable(places []placeTotal) {
 					unchosen = true
 					continue
 				}
-				state := h.claudeStands(claude, place.name)
+				state := h.claudeStands(w.work, place.name)
 				// What a machine told before it went away may have changed there, and
 				// a runner that prepares its environment takes the work after that.
 				underway := state == environment.ClaudePreparing && h.claude[place.name].underway

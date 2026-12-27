@@ -18,9 +18,11 @@ type claudeWork struct {
 	built func() error
 }
 
-// runnerClaude is what a runner told of Claude Code there.
+// runnerClaude is what a runner told of Claude Code there, with the report that
+// says which environments it holds.
 type runnerClaude struct {
 	environment.ClaudeLogin
+	report ci.RunnerReport
 	// underway is whether an environment not built yet is still to come: the
 	// runner has not told that its preparation failed.
 	underway bool
@@ -76,20 +78,29 @@ func (h *Hub) claudeState(data, contract, machine string) environment.ClaudeStat
 		return ""
 	case login.Contract != contract:
 		return environment.ClaudeNotSetUp
-	case login.State == environment.ClaudeReady && h.claudeRefused[machine] == login.ID:
+	case (login.State == environment.ClaudeReady || login.State == environment.ClaudePreparing) && h.claudeRefused[machine] == login.ID:
 		return environment.ClaudeRefused
 	}
 	return login.State
 }
 
-// claudeStands is how Claude Code stands on machine for the work w. A runner
-// tells itself that its environment is not built yet. h.mu is held.
-func (h *Hub) claudeStands(w *claudeWork, machine string) environment.ClaudeState {
-	state := h.claudeState(w.data, w.contract, machine)
-	if state == environment.ClaudeReady && machine == HubRunner && w.built() != nil {
-		return environment.ClaudePreparing
+// claudeStands is how Claude Code stands on machine for the work w: whether the
+// environment that w needs is built there, whatever became of the others. h.mu
+// is held.
+func (h *Hub) claudeStands(w *Work, machine string) environment.ClaudeState {
+	state := h.claudeState(w.claude.data, w.claude.contract, machine)
+	if state != environment.ClaudeReady && state != environment.ClaudePreparing {
+		return state
 	}
-	return state
+	built := machine == HubRunner && w.claude.built() == nil
+	if machine != HubRunner {
+		report := h.claude[machine].report
+		_, built = w.checkout.Snapshot.on(machine, &report)
+	}
+	if built {
+		return environment.ClaudeReady
+	}
+	return environment.ClaudePreparing
 }
 
 // claudeBusy is whether Claude Code works on machine: its login serves one run
@@ -118,7 +129,7 @@ func (h *Hub) claudeLogin(data, contract, machine string) (login environment.Cla
 func (h *Hub) claudeHere(w *claudeWork) environment.ClaudeUnready {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if state := h.claudeStands(w, HubRunner); state != environment.ClaudeReady {
+	if state := h.claudeStands(&Work{claude: w}, HubRunner); state != environment.ClaudeReady {
 		return environment.ClaudeUnready{{Machine: HubRunner, State: state}}
 	}
 	return nil

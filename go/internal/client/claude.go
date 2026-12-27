@@ -82,7 +82,8 @@ func (w *Worker) prepareClaude(ctx context.Context, templates string, images []e
 	if err != nil {
 		return nil, err
 	}
-	build := environment.ClaudeBuild{Home: w.vmHome, Runtime: w.runtime, Output: func(string) {}, Log: w.log}
+	// A build that runs is on its way, whatever failed before.
+	build := environment.ClaudeBuild{Home: w.vmHome, Runtime: w.runtime, Output: func(string) { w.setPreparing() }, Log: w.log}
 	names, err := build.Prepare(ctx, recipe, images)
 	if err != nil || len(names) < len(images) || !w.active.TryLock() {
 		return names, err

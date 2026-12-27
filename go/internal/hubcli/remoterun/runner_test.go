@@ -95,17 +95,17 @@ func (s standInRuntime) VolumeKeys(_ context.Context, prefix string) ([]string, 
 }
 func (standInRuntime) RemoveVolume(context.Context, string) error { return nil }
 func (s standInRuntime) BuildSnapshot(ctx context.Context, b vm.Build) (string, error) {
-	for strings.HasPrefix(b.Dir, filepath.Join(s.home, "claude")) && ctx.Err() == nil {
-		if _, err := os.Stat(filepath.Join(s.home, holdClaude)); err != nil {
-			break
-		}
-		time.Sleep(time.Millisecond)
-	}
 	for _, step := range b.Steps {
 		b.Output("[" + step.Label + "]")
 		if b.Digest != "" && slices.Contains(s.failing, step.Label) {
 			return "", &vm.Failure{Key: "intelligences.agent_environment.runtime.build_step_failed", Params: []string{"step", step.Label, "code", "1"}, Step: step.Label}
 		}
+	}
+	for strings.HasPrefix(b.Dir, filepath.Join(s.home, "claude")) && ctx.Err() == nil {
+		if _, err := os.Stat(filepath.Join(s.home, holdClaude)); err != nil {
+			break
+		}
+		time.Sleep(time.Millisecond)
 	}
 	path := filepath.Join(b.Dir, b.Name(b.Digest))
 	return path, os.Mkdir(path, 0o755)
@@ -566,6 +566,16 @@ func TestARunnerSignedInToClaudeTellsWhenItIsReady(t *testing.T) {
 		chooseClaude(t, runner)
 		write(t, filepath.Join(runner, "msb-home", "claude-login.json"), `{"contract":"claude-ai","state":"ready","id":"one","disk":"disk"}`)
 		write(t, filepath.Join(runner, "msb-home", holdClaude), "")
+		// All the rest is there already.
+		pkg := filepath.Join(runner, "member-runs", "package", base.BuildVersion())
+		if err := os.CopyFS(filepath.Join(pkg, "templates"), os.DirFS(filepath.Join(packageDir(t), "templates"))); err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range []string{snapshot(t, ""), snapshot(t, digest)} {
+			if err := os.Mkdir(filepath.Join(snapshotsOf(runner), name), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
 	})
 	recipe, err := environment.ClaudeRecipe(filepath.Join(packageDir(t), "templates"))
 	if err != nil {
@@ -573,10 +583,11 @@ func TestARunnerSignedInToClaudeTellsWhenItIsReady(t *testing.T) {
 	}
 	var states []string
 	deadline := time.Now().Add(30 * time.Second)
-	// The other work does not wait for this environment.
+	// The other work does not wait for this environment, which is on its way.
 	for {
 		told := m.worker.Inventory(t.Context(), m.api)
-		if slices.Contains(told.Snapshots, snapshot(t, "")) && slices.Contains(told.Snapshots, snapshot(t, digest)) {
+		if slices.Contains(told.Snapshots, snapshot(t, "")) && slices.Contains(told.Snapshots, snapshot(t, digest)) &&
+			told.Preparation != nil && told.Preparation.State == ci.PreparationPreparing {
 			if told.Claude == nil || told.Claude.State != "preparing" {
 				t.Fatalf("told %+v", told.Claude)
 			}
