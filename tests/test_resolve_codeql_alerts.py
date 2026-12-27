@@ -445,7 +445,10 @@ class World:
             return False
         url, delivery = options["--url"], "--delivery-revision" in options
         assignee = self.tickets[url]["assignee"]
-        if delivery and not assignee:
+        if delivery and (
+            not assignee
+            or int(options["--delivery-revision"]) != self.tickets[url]["revision"]
+        ):
             return True
         if not assignee or assignee["name"] != "robot":
             return False
@@ -522,13 +525,8 @@ class World:
             answer = {"markdown": f"[{path.name}](/files/{path.name})"}
         elif verb in ("ticket comment", "pr comment"):
             delivery = "--delivery-revision" in options
-            if delivery:
-                assert (
-                    int(options["--delivery-revision"])
-                    == self.tickets[options["--url"]]["revision"]
-                )
-                if self.unconfirmed:
-                    return {"exit_code": 0, "stdout": '{"status":"offered"}'}
+            if delivery and self.unconfirmed:
+                return {"exit_code": 0, "stdout": '{"status":"offered"}'}
             self.say(
                 options["--url"],
                 "robot",
@@ -2195,6 +2193,31 @@ def test_a_later_assignee_is_resumed_too(world: World, lost: bool) -> None:
     world.say(url, "aiko", "調べました。")
     reanalyze(world)
     assert len(deliveries(world, url)) == 2
+
+
+def test_a_change_while_it_is_judged_holds_the_resumption(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    url = stopped(world)
+    read, ticket = world.read, world.tickets[url]
+
+    def reassigned(options: Json) -> list[Json]:
+        if options["--resource"] == "ticket_comments" and judging:
+            aiko = {"name": "aiko", "assigned_at": world.stamp()}
+            ticket.update(assignee=aiko, revision=2)
+        judging.extend([1] * (options["--resource"] == "ticket_pull_requests"))
+        return read(options)
+
+    judging: list[int] = []
+    with monkeypatch.context() as patch:
+        patch.setattr(world, "read", reassigned)
+        assert "状態を確認できません" in reanalyze(world)
+    # The later assignee has said nothing yet.
+    assert "調査中" in reanalyze(world)
+    assert not deliveries(world, url)
+    world.say(url, "aiko", "資料を待ちます。")
+    reanalyze(world)
+    assert len(deliveries(world, url)) == 1
 
 
 @pytest.mark.parametrize(

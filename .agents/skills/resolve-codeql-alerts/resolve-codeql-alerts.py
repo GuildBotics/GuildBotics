@@ -883,7 +883,11 @@ class Upkeep:
 
         return self.once(key, self.marked, act)
 
-    def comment(self, key: str, group: str, url: str, body: str) -> None:
+    def comment(
+        self, key: str, group: str, url: str, body: str, revision: int = 0
+    ) -> None:
+        """Comment once. With the revision a ticket was judged by, a change since
+        then refuses the comment."""
         resource = {"pr": "pull_request_comments", "ticket": "ticket_comments"}[group]
 
         def find(marker: str) -> Json | None:
@@ -895,7 +899,8 @@ class Upkeep:
             if group == "ticket":
                 # Only a delivery reaches an assignee who waits for an answer
                 # and is the member that runs this.
-                command += ["--delivery-revision", str(self.ticket(url)["revision"])]
+                judged = revision or self.ticket(url)["revision"]
+                command += ["--delivery-revision", str(judged)]
             return self.host.member(*command, content=f"{body}\n\n<!-- {marker} -->")
 
         self.once(key, find, act)
@@ -2661,6 +2666,7 @@ class Upkeep:
                 "テストから調査と修正を続けてください。手順は resolve-codeql-alerts スキルの"
                 "「When the paths are incomplete」にあります。\n\n"
                 "ほかの人の回答を待っている場合は、質問を繰り返さず、同じスキルの形式で待ち先を記録してください。",
+                ticket["revision"],
             )
             resumed[url] = assignee
             self.save()
