@@ -17,6 +17,9 @@ import (
 	"time"
 
 	"guildbotics/go/internal/config"
+	"guildbotics/go/internal/environment"
+	"guildbotics/go/internal/environment/choicetest"
+	"guildbotics/go/internal/environment/host"
 	"guildbotics/go/internal/vm"
 )
 
@@ -69,8 +72,12 @@ func accountFiles(t Tool, marker string, expiry time.Time) config.CredentialFile
 	return config.CredentialFiles{t.Provision.Auth: encoded}
 }
 
-func syntheticService(root string) *Service {
-	return &Service{Data: filepath.Join(root, "data"), Keychain: syntheticKeychain{}, Log: slog.New(slog.DiscardHandler)}
+// syntheticService is a device whose person chose every tool.
+func syntheticService(t testing.TB, root string) *Service {
+	t.Helper()
+	service := &Service{Data: filepath.Join(root, "data"), Package: choicetest.Package(t, ""), Keychain: syntheticKeychain{}, Log: slog.New(slog.DiscardHandler)}
+	choicetest.ChooseAll(t, service.Data, service.Package)
+	return service
 }
 
 func TestEveryToolLendsOnlyItselfAndRewritesMountedFilesInPlace(t *testing.T) {
@@ -88,11 +95,11 @@ func TestEveryToolLendsOnlyItselfAndRewritesMountedFilesInPlace(t *testing.T) {
 					t.Fatal("accepted account credentials without their refresh token")
 				}
 			}
-			service := syntheticService(t.TempDir())
+			service := syntheticService(t, t.TempDir())
 			if err := service.seal(tool, files); err != nil {
 				t.Fatal(err)
 			}
-			loan, err := service.OpenLoan("workspace", tool, "en", nil)
+			loan, err := service.OpenLoan("workspace", tool, "en", environment.HubMachine, []string{"own"}, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -138,7 +145,7 @@ func TestParallelLoansSpendOneRefreshAndARejectedFreshLoginIsSticky(t *testing.T
 
 func testRejectedFreshLogin(t *testing.T, order string) {
 	tool, _ := Find("claude")
-	service := syntheticService(t.TempDir())
+	service := syntheticService(t, t.TempDir())
 	stale := accountFiles(tool, "expired-synthetic", time.Now().Add(-time.Minute))
 	if err := service.seal(tool, stale); err != nil {
 		t.Fatal(err)
@@ -160,12 +167,12 @@ func testRejectedFreshLogin(t *testing.T, order string) {
 	}))
 	t.Cleanup(answer.Close)
 	tool.Provision.Broker.Upstream = answer.URL
-	first, err := service.OpenLoan("workspace", tool, "ja", nil)
+	first, err := service.OpenLoan("workspace", tool, "ja", environment.HubMachine, []string{"own"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(first.Close)
-	second, err := service.OpenLoan("workspace", tool, "ja", nil)
+	second, err := service.OpenLoan("workspace", tool, "ja", environment.HubMachine, []string{"own"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -230,10 +237,42 @@ func testRejectedFreshLogin(t *testing.T, order string) {
 	}
 }
 
+// Withdrawing a choice ends a turn under way: its next request gets no
+// credential, and none leaves the Hub.
+func TestAWithdrawnChoiceEndsTheTurnUnderWay(t *testing.T) {
+	t.Parallel()
+	tool, _ := Find("codex")
+	service := syntheticService(t, t.TempDir())
+	if err := service.seal(tool, syntheticFiles(tool, time.Now())); err != nil {
+		t.Fatal(err)
+	}
+	loan, err := service.OpenLoan("workspace", tool, "en", environment.HubMachine, []string{"own"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(loan.Close)
+	if _, err := loan.Begin(t.Context(), "workspace", "en"); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.Choose(tool, environment.ChoiceRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	loan.mu.Lock()
+	token, err := loan.access(t.Context(), "workspace", "en", "")
+	loan.mu.Unlock()
+	if _, refused := errors.AsType[host.LoginRefusal](err); token != "" || !refused || !strings.Contains(err.Error(), "Codex has not been selected") {
+		t.Fatalf("lent %t, %v", token != "", err)
+	}
+	loan.End()
+	if _, err := loan.Begin(t.Context(), "workspace", "en"); err == nil {
+		t.Fatal("a turn began")
+	}
+}
+
 func TestUsageSealsRotationBeforeFailureAndClearsMarkerOnlyForAValidReading(t *testing.T) {
 	t.Parallel()
 	tool, _ := Find("codex")
-	service := syntheticService(t.TempDir())
+	service := syntheticService(t, t.TempDir())
 	initial := syntheticFiles(tool, time.Now())
 	if err := service.seal(tool, initial); err != nil {
 		t.Fatal(err)

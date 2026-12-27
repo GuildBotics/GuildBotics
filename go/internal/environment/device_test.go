@@ -65,7 +65,7 @@ func readDevice(t *testing.T, host Host, workspace string, m Machine) *Device {
 // defaultSnapshot is the snapshot name of the package's own recipe.
 func defaultSnapshot(t *testing.T, host Host) string {
 	t.Helper()
-	recipe, err := LoadRecipe(filepath.Join(host.Package, "templates"))
+	recipe, err := LoadRecipe(filepath.Join(host.Package, "templates"), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

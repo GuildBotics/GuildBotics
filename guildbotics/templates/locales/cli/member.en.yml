@@ -19,6 +19,8 @@ en:
   instruction_closed: "Instruction saved for %{url}. No run started because the work item is closed."
   instruction_held: "Instruction saved for %{url}. No run started because patrol selection is on hold."
   instruction_limit: "Instruction saved for %{url}. No run started because the in-progress ticket limit has been reached."
+  instruction_tool: "Instruction saved for %{url}. No run started because the assigned member's AI CLI tool cannot be used for patrols. Check Settings → Agent execution environment."
+  chat_others: "This cannot be read because it holds posts by people outside the team. %{reason}"
   instruction_blocked: "Instruction saved for %{url}. No run started because a blocking ticket is still open."
   instruction_lane: "Instruction saved for %{url}. No run started because the ticket is neither Ready nor In progress."
   instruction_owner: "Instruction saved for %{url}. No run started because the assignment has changed."

@@ -1,0 +1,79 @@
+package commands
+
+import (
+	"path/filepath"
+
+	"guildbotics/go/internal/config"
+	"guildbotics/go/internal/environment"
+	"guildbotics/go/internal/server/ops/toollogin"
+)
+
+// uses are what the work does with its AI CLI tools, as their terms name it.
+func (w Work) uses() []string {
+	use := "own"
+	if w.Source == "scheduled" || w.Source == "routine" {
+		use = "scheduled"
+	}
+	if w.ReadsOthers {
+		return []string{use, "read"}
+	}
+	return []string{use}
+}
+
+// ToolsAllowed is why the member person's command name does not start for
+// source: an AI CLI tool it needs is not allowed there. A command that cannot
+// be read is the run's to report.
+func (r *Runner) ToolsAllowed(s Setting, person, name, source string) error {
+	configDir := filepath.Join(s.Workspace, ".guildbotics", "config")
+	team, err := config.LoadTeam(configDir, s.IdentityRoot)
+	if err != nil {
+		return nil
+	}
+	roots := config.CommandRoots{Config: configDir, Templates: filepath.Join(r.Package, "templates")}
+	path, err := roots.Resolve(name, team.Language, person)
+	if err != nil {
+		return nil
+	}
+	_, err = r.allowedTools(roots, path, team.Language, person, Work{Source: source}.uses())
+	return err
+}
+
+// allowedTools are the AI CLI tools the command at path says it needs, all
+// allowed for uses; or why one of them is not.
+func (r *Runner) allowedTools(roots config.CommandRoots, path, language, person string, uses []string) ([]string, error) {
+	if r.ToolLogin == nil {
+		return nil, nil
+	}
+	var tools []string
+	for _, need := range roots.Needs(path, language, person) {
+		if need.Kind != "cli_agent" {
+			continue
+		}
+		name := need.Tool
+		if name == "" {
+			// A command that only says it uses an AI CLI runs the member's.
+			name, _, _ = config.BrainTool(roots, person, "agent")
+		}
+		if tool, found := toollogin.Find(name); found {
+			if err := r.ToolLogin.Allowed(tool, uses...); err != nil {
+				return nil, err
+			}
+			tools = append(tools, name)
+		}
+	}
+	return tools, nil
+}
+
+// notAllowed is a run that does not start because of err, as ToolsAllowed
+// answers it.
+func notAllowed(err error) *PlacementFailure {
+	return &PlacementFailure{Code: ToolNotAllowed, ErrorType: "CommandError",
+		Say: func(language string) string { return environment.Spoken(err, language) }}
+}
+
+// ToolRefusal answers a request for a run that does not start because of err.
+func ToolRefusal(err error, language string) *Refusal {
+	refusal := commandError(environment.Spoken(err, language), nil)
+	refusal.FailureCategory = ToolNotAllowed
+	return refusal
+}

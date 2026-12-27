@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { type CliAgentUsageResponse, type AgentEnvironmentStatusResponse } from "../api/client";
 import i18n from "../i18n";
 import "../i18n";
-import { cliTerms } from "../test/cliTerms";
+import { cliTerms, selectedTool } from "../test/cliTerms";
 import { fakeApi, json } from "../test/http";
 import { AgentEnvironmentCard } from "./AgentEnvironmentCard";
 import { theme } from "../ui/theme";
@@ -64,6 +64,7 @@ function status(
         usage_check: null,
         login_command: "/Users/me/.guildbotics/bin/guildbotics environment login codex",
         terms: null,
+        selection: selectedTool,
         problem: "",
       },
       {
@@ -78,6 +79,7 @@ function status(
         usage_check: null,
         login_command: "/Users/me/.guildbotics/bin/guildbotics environment login claude",
         terms: null,
+        selection: selectedTool,
         problem: "No credentials are saved for Claude Code on this device.",
       },
       {
@@ -92,6 +94,7 @@ function status(
         usage_check: null,
         login_command: "/Users/me/.guildbotics/bin/guildbotics environment login grok",
         terms: null,
+        selection: selectedTool,
         problem: "Grok Build is not provisioned in the agent environment yet.",
       },
     ],
@@ -273,6 +276,85 @@ describe("AgentEnvironmentCard", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   });
 
+  it("downloads a tool only once its uses and machines are chosen under its terms", async () => {
+    const none = { uses: [], machines: [], outdated: [] };
+    const data = status();
+    data.tools = [
+      { ...data.tools[0], terms: cliTerms(), selection: none, problem: "Codex is not selected." },
+    ];
+    data.tools[0].terms!.routes[1] = {
+      ...data.tools[0].terms!.routes[1],
+      use: "own",
+      name: "Your own requests",
+      offer: "choice",
+    };
+    data.tools[0].terms!.routes.push({ ...cliTerms().routes[1] });
+    routes[environment] = json(200, data);
+    routes["GET /-/guildbotics/api/machines"] = json(200, {
+      schedule: { Minutes: 0, Daily: "" },
+      machines: [
+        { id: "m1", name: "studio-2", roles: ["runner"], last_seen: "", runner: "studio-2-runner" },
+      ],
+      pending: [],
+      fingerprint: "",
+      host: "",
+      port: "",
+      hub: { name: "studio", runner: "hub-runner" },
+    });
+    renderCard();
+    expect(await screen.findByText("Codex is not selected.")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Log in" })).not.toBeInTheDocument();
+    expect(screen.getByText(t("setup.intelligence.environment.buildDownloadsNone"))).toBeVisible();
+
+    const name = t("setup.intelligence.environment.termsTitle", { tool: "Codex" });
+    await userEvent.click(screen.getByRole("button", { name }));
+    const dialog = await screen.findByRole("dialog", { name });
+    await userEvent.click(await within(dialog).findByRole("checkbox", { name: "studio" }));
+    expect(within(dialog).getByRole("checkbox", { name: "studio-2" })).not.toBeChecked();
+    await userEvent.click(within(dialog).getByRole("checkbox", { name: /Your own requests/ }));
+    // A use the terms withhold offers nothing to choose.
+    const withheld = within(dialog).getByRole("region", { name: "Login kept by the Hub" });
+    expect(within(withheld).queryByRole("checkbox")).not.toBeInTheDocument();
+
+    routes["PUT /-/guildbotics/api/intelligences/cli-agents/codex/selection"] = json(409, {
+      code: "cli_tool_terms_changed",
+      message: "The terms changed.",
+    });
+    const save = within(dialog).getByRole("button", {
+      name: t("setup.intelligence.environment.selectSave"),
+    });
+    await userEvent.click(save);
+    expect(await within(dialog).findByText("The terms changed.")).toBeVisible();
+
+    routes["PUT /-/guildbotics/api/intelligences/cli-agents/codex/selection"] = (request) => {
+      expect(request.body).toEqual({
+        judgment: "terms-1",
+        method: "plan",
+        uses: ["own"],
+        machines: ["hub-runner"],
+      });
+      routes[environment] = json(
+        200,
+        status({
+          snapshot: { state: "missing", name: "next", detail: "", output: [] },
+          tools: [
+            { ...data.tools[0], selection: { ...none, uses: ["own"], machines: ["hub-runner"] } },
+          ],
+        }),
+      );
+      return json(200, {});
+    };
+    routes[build] = json(
+      200,
+      status({ snapshot: { state: "building", name: "next", detail: "", output: [] } }),
+    );
+    await userEvent.click(save);
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await waitFor(() =>
+      expect(http.requests.some((sent) => sent.path.endsWith("/build"))).toBe(true),
+    );
+  });
+
   it("keeps the previous result visible when a recheck request fails", async () => {
     const data = status();
     data.tools[0] = {
@@ -443,6 +525,7 @@ describe("AgentEnvironmentCard", () => {
           usage_check: null,
           login_command: "/Users/me/.guildbotics/bin/guildbotics environment login gemini",
           terms: null,
+          selection: selectedTool,
         },
       ];
       routes[environment] = json(200, data);

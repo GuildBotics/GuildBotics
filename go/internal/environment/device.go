@@ -90,6 +90,9 @@ func Spoken(err error, language string) string {
 	if problem, ok := errors.AsType[*base.PathProblem](err); ok {
 		return problem.Text(language)
 	}
+	if refusal, ok := errors.AsType[*NotAllowed](err); ok {
+		return refusal.Text(language)
+	}
 	return err.Error()
 }
 
@@ -118,8 +121,13 @@ func ReadDevice(ctx context.Context, host Host, workspace string, m Machine) *De
 	home := runtimeHome(host.Data)
 	templates := filepath.Join(host.Package, "templates")
 	configDir := filepath.Join(workspace, ".guildbotics", "config")
+	choices, unreadable := ReadChoices(host.Data, host.Package)
+	var tools []string
+	if unreadable == nil {
+		tools = choices.Tools(HubMachine)
+	}
 	if m.StandIn {
-		return standInDevice(home, templates)
+		return standInDevice(home, templates, tools)
 	}
 	images, health := m.Open(ctx)
 	architecture := DeviceArchitecture()
@@ -133,7 +141,8 @@ func ReadDevice(ctx context.Context, host Host, workspace string, m Machine) *De
 		},
 	}
 	d.refuse(health, "runtime")
-	recipe, err := LoadRecipe(templates)
+	d.refuse(unreadable, "snapshot")
+	recipe, err := LoadRecipe(templates, tools)
 	if err != nil {
 		dir := filepath.Join(templates, "environment")
 		d.refuse(&vm.Failure{Key: declarationKeys + "unreadable_recipe", Params: []string{"path", dir}, Cause: err}, "declaration")
@@ -209,8 +218,8 @@ func (d *Device) readSnapshot(workspace, name string) {
 
 // standInDevice is the preflight over a test's stand-in runtime under home:
 // ready, with its snapshot.
-func standInDevice(home, templates string) *Device {
-	recipe, err := LoadRecipe(templates)
+func standInDevice(home, templates string, tools []string) *Device {
+	recipe, err := LoadRecipe(templates, tools)
 	if err != nil {
 		panic("a stand-in runtime reads the recipe: " + err.Error())
 	}

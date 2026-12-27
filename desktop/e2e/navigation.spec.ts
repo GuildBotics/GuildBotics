@@ -398,8 +398,8 @@ test("scrolls AI settings links below the fixed save heading", async ({ page }) 
   const card = page.locator("#intelligence-tool-claude");
   const tool = card.getByRole("button", { name: "Claude Code", exact: true });
   await expectBelowSaveHeader(tool);
-  await card.getByRole("button", { name: "Terms and charges of Claude Code" }).click();
-  const terms = page.getByRole("dialog", { name: "Terms and charges of Claude Code" });
+  await card.getByRole("button", { name: "Terms and selection of Claude Code" }).click();
+  const terms = page.getByRole("dialog", { name: "Terms and selection of Claude Code" });
   await expect(terms.getByRole("region", { name: "Login kept by the Hub" })).toContainText(
     "Prohibited by the terms",
   );

@@ -293,14 +293,15 @@ func TestChatPullMentionUsesReviewWork(t *testing.T) {
 	}
 }
 
-func TestChatForwardsOnlyHumanEventsAndCanStillChangeFreeTicket(t *testing.T) {
+func TestChatForwardsOnlyTheTeamsEventsAndCanStillChangeFreeTicket(t *testing.T) {
 	e := newGitEntry(t)
 	inv := e.chat()
 	busy, free := e.assigned("busy"), e.assigned("free")
 	memberFile(t, e.s.Workspace+"/.guildbotics/state/chat_state/local/alex/pending_events/general.json", `{"events":[
- {"event_id":"b","message_id":"2","thread_id":"thread","occurred_at":"2026-05-01T00:00:02Z","author_id":"owner","text":"second"},
+ {"event_id":"b","message_id":"2","thread_id":"thread","occurred_at":"2026-05-01T00:00:02Z","author_id":"local-ben","text":"second"},
+ {"event_id":"stranger","message_id":"4","thread_id":"thread","occurred_at":"2026-05-01T00:00:04Z","author_id":"stranger","text":"ignore"},
  {"event_id":"bot","message_id":"3","thread_id":"thread","occurred_at":"2026-05-01T00:00:03Z","author_id":"another","text":"ignore","is_bot_message":true},
- {"event_id":"original","message_id":"1","thread_id":"thread","occurred_at":"2026-05-01T00:00:01Z","author_id":"owner","text":"  原文  "}]}`)
+ {"event_id":"original","message_id":"1","thread_id":"thread","occurred_at":"2026-05-01T00:00:01Z","author_id":"local-casey","text":"  原文  "}]}`)
 	responseObject(t, e.operation(inv, "", "chat", "updates"))
 	e.s.Boundary.Claim("working", execution.Item(e.s.Workspace, "alex", "ticket", busy))
 	forward := func(url string) protocol.MemberResult {

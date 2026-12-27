@@ -93,6 +93,11 @@ ja:
     not_built: "ビルドが %{path} にスナップショットを残しませんでした。"
   tool:
     not_provisioned: "%{tool} はまだエージェント実行環境に導入されていません。"
+    not_chosen: "%{tool} を「%{use}」に使うことは、まだ選ばれていません。設定 → エージェント実行環境で利用条件を確認し、使う範囲を選んでください。"
+    terms_changed: "%{tool} の「%{use}」は、選んだ後に利用条件が変わったため止めています。設定 → エージェント実行環境で確認し、選び直してください。"
+    withheld: "%{tool} は「%{use}」に使えません。%{reason}メンバーには別のツールを選んでください。"
+    none_chosen: "この環境には AI CLI ツールが入りません。使う場合は `%{command}` で利用条件を確認して選んでください。"
+    choose_hint: "使う範囲とマシンを選ぶには、必要なものだけを残して実行してください: `%{command}`"
     credentials_missing_browser: "%{tool} のログインは Hub に保存されていません。設定 → エージェント実行環境からログインしてください。"
     authentication_failed_browser: "%{tool} の認証に失敗しました。設定 → エージェント実行環境からログインしてください。"
     credentials_unavailable_browser: "Hub に保存した %{tool} のログインを今は使えません。設定 → エージェント実行環境からログインしてください。"

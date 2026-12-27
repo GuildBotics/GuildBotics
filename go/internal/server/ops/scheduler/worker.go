@@ -15,6 +15,7 @@ import (
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/branvil"
 	"guildbotics/go/internal/config"
+	"guildbotics/go/internal/environment"
 	"guildbotics/go/internal/observability"
 	"guildbotics/go/internal/protocol"
 	"guildbotics/go/internal/server/ops/commands"
@@ -52,6 +53,7 @@ type member struct {
 	nextInstruction                                       time.Time
 	lastSource                                            string
 	environmentProblem                                    string
+	toolProblems                                          map[string]string
 	person, name, language                                string
 	tickets, code                                         branvil.PatrolSource
 	scheduled                                             []scheduled
@@ -94,7 +96,7 @@ func makeMembers(opts Options, now time.Time, only string) ([]*member, error) {
 		if p.PersonType != "agent" || only != "" && p.PersonID != only || only == "" && !p.IsActive {
 			continue
 		}
-		m := &member{requests: make(chan func(context.Context, bool)), person: p.PersonID, name: p.Name, language: team.Language, attempted: make(map[string]bool)}
+		m := &member{requests: make(chan func(context.Context, bool)), person: p.PersonID, name: p.Name, language: team.Language, attempted: make(map[string]bool), toolProblems: make(map[string]string)}
 		if hostWorkspace != "" {
 			agent := opts.Host.Agent(hostWorkspace, p.PersonID, p.Name, roster)
 			if branvilConfigured("ticket_service") {
@@ -190,6 +192,9 @@ func (m *member) cycle(ctx context.Context, r *running, wake bool, local time.Ti
 	if settings.Scheduled && !now.Before(m.nextCheck) {
 		m.nextCheck = now.Add(time.Minute)
 		for i := range m.scheduled {
+			if !m.allowed(r, m.scheduled[i].line, "scheduled") {
+				continue
+			}
 			ready, err := m.scheduled[i].ready(now)
 			if err != nil {
 				return failed
@@ -200,7 +205,9 @@ func (m *member) cycle(ctx context.Context, r *running, wake bool, local time.Ti
 		}
 	}
 	if settings.Scheduled {
-		i := slices.IndexFunc(m.pending, func(p pendingSchedule) bool { return !now.Before(p.readyAt) })
+		i := slices.IndexFunc(m.pending, func(p pendingSchedule) bool {
+			return !now.Before(p.readyAt) && m.allowed(r, m.scheduled[p.index].line, "scheduled")
+		})
 		if i >= 0 {
 			pending := m.pending[i]
 			m.pending = slices.Delete(m.pending, i, i+1)
@@ -222,7 +229,18 @@ func (m *member) cycle(ctx context.Context, r *running, wake bool, local time.Ti
 			line = TicketCommand
 		}
 		patrol := line == TicketCommand
-		if line != "" && (!patrol || !now.Before(m.patrolRetry)) {
+		run := line != "" && (!patrol || !now.Before(m.patrolRetry))
+		if run && !m.allowed(r, line, "routine") {
+			run = false
+			m.nextRoutineCheck = now.Add(time.Minute)
+			if patrol {
+				m.patrolRetry = m.nextRoutineCheck
+			}
+			if !woken && !m.patrol {
+				m.routineIndex++
+			}
+		}
+		if run {
 			if !woken && !m.patrol {
 				m.routineIndex++
 			}
@@ -298,6 +316,24 @@ func (m *member) cycle(ctx context.Context, r *running, wake bool, local time.Ti
 		}
 	}
 	return deferred
+}
+
+// allowed is whether the AI CLI tools the command line needs may be used for
+// source. One that may not waits unstarted, its reason told once.
+func (m *member) allowed(r *running, line, source string) bool {
+	words, err := splitCommand(line)
+	if err != nil || len(words) == 0 || r.opts.Runner == nil {
+		return true
+	}
+	if err := r.opts.Runner.ToolsAllowed(r.opts.Setting, m.person, words[0], source); err != nil {
+		if reason := environment.Spoken(err, m.language); reason != m.toolProblems[line] {
+			r.opts.Setting.Log.Warn(base.T(m.language, "drivers.task_scheduler.environment_deferred", "reason", reason), "person", m.person, "command", words[0])
+			m.toolProblems[line] = reason
+		}
+		return false
+	}
+	delete(m.toolProblems, line)
+	return true
 }
 
 func (m *member) submit(ctx context.Context, source string, run func(context.Context) outcome, finish func(outcome)) outcome {

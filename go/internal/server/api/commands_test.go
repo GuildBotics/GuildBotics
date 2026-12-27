@@ -16,6 +16,7 @@ import (
 
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/environment"
+	"guildbotics/go/internal/environment/choicetest"
 	"guildbotics/go/internal/environment/envtest"
 	"guildbotics/go/internal/loopbackauth"
 	"guildbotics/go/internal/server/api"
@@ -52,7 +53,9 @@ func runFixtureGuest(t *testing.T, guest environment.Guest) (*servertest.Fixture
 func runFixtureIn(t *testing.T, f *servertest.Fixture, pkg string) (*servertest.Fixture, string) {
 	t.Helper()
 	dir, identity := f.Workspace(), filepath.Join(f.Root, "identity")
-	recipe := must(environment.LoadRecipe(filepath.Join(pkg, "templates")))
+	// The member's tool is the default one, chosen for every use.
+	choicetest.Choose(t, f.Data(), pkg, "codex", nil, "fixture-runner", "other-runner", "third-runner")
+	recipe := choicetest.Recipe(t, f.Data(), pkg)
 	files := map[string]string{
 		filepath.Join(dir, ".guildbotics", "config", "team", "project.yml"):                          "name: Fixture\nlanguage: ja-JP\n",
 		filepath.Join(dir, ".guildbotics", "config", "team", "members", member, "member.yml"):        "is_active: yes\n",

@@ -100,7 +100,7 @@ func (s *Service) Images(ctx context.Context, workspace, language string) Images
 
 func (s *Service) images(ctx context.Context, workspace string) (Images, error) {
 	templates := filepath.Join(s.Package, "templates")
-	recipe, err := env.LoadRecipe(templates)
+	recipe, err := env.LoadRecipe(templates, nil)
 	if err != nil {
 		return Images{}, err
 	}
@@ -147,7 +147,11 @@ func (s *Service) BuildSnapshot(ctx context.Context, workspace string, force boo
 	configDir := filepath.Join(workspace, ".guildbotics", "config")
 	templates := filepath.Join(s.Package, "templates")
 	resources := config.DefaultResources()
-	recipe, err := env.LoadRecipe(templates)
+	choices, err := env.ReadChoices(s.Data, s.Package)
+	if err != nil {
+		return "", false, err
+	}
+	recipe, err := env.LoadRecipe(templates, choices.Tools(env.HubMachine))
 	if err != nil {
 		return "", false, err
 	}

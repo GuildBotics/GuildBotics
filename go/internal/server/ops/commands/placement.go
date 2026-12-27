@@ -28,6 +28,9 @@ type Placing struct {
 	Waiting     func(bool)
 	// HubOnly is a run no other machine may hold.
 	HubOnly bool
+	// Tools are the AI CLI tools the command needs: only a machine they were
+	// all chosen for takes it.
+	Tools []string
 }
 
 // HubRunner names the Hub machine even without an attached code host.
@@ -52,7 +55,8 @@ type Placed struct {
 // the runner had nothing to save yet.
 type Checkpoint func(ctx context.Context, tool, id string, persist func() (any, error)) (any, error)
 
-// PlacementFailure is a run no machine took, or whose machine went away:
+// PlacementFailure is a run no machine took, or may take, or whose machine
+// went away:
 // its code and error type, and what the person is told in a language;
 // Deferred work other than a manual run waits for its next run.
 type PlacementFailure struct {
@@ -64,10 +68,12 @@ type PlacementFailure struct {
 func (f *PlacementFailure) Error() string { return f.Say("en") }
 
 // The codes of the placement failures the work that asked reacts to: the
-// run's runner went away, or no machine is large enough for it.
+// run's runner went away, no machine is large enough for it, or the person
+// does not allow its AI CLI tool.
 const (
 	RunnerInterrupted = "member_runner_interrupted"
 	RunnerCapacity    = "member_runner_capacity"
+	ToolNotAllowed    = "cli_tool_not_allowed"
 )
 
 // CallRefused is a host call a checkpoint refused, for the reason

@@ -191,6 +191,13 @@ device	go/internal/config/secrets.go DeviceKey.key base.HoldLock x1
 managed	go/internal/config/secrets.go NewSecretStore path x1
 managed	go/internal/config/team.go LoadTeam path x1
 managed	go/internal/config/team.go PersonSecretPrefix path x1
+device	go/internal/environment/choices.go changeChoices base.AtomicWrite x1
+device	go/internal/environment/choices.go changeChoices base.HoldLock x1
+fixture	go/internal/environment/choicetest/choicetest.go Package os.CopyFS x1
+fixture	go/internal/environment/choicetest/choicetest.go Package os.DirFS x1
+fixture	go/internal/environment/choicetest/choicetest.go Revise os.ReadFile x1
+fixture	go/internal/environment/choicetest/choicetest.go revise os.MkdirAll x1
+fixture	go/internal/environment/choicetest/choicetest.go revise os.WriteFile x1
 image	go/internal/environment/configuration.go Configuration.Close os.RemoveAll x1
 image	go/internal/environment/configuration.go Configuration.copyDirectory os.Mkdir x1
 image	go/internal/environment/configuration.go Configuration.copySource os.Mkdir x1
@@ -241,6 +248,7 @@ image	go/internal/environment/snapshot.go failureCount base.ReadIfPresent x1
 image	go/internal/environment/snapshot.go readSnapshotStatus os.ReadDir x1
 image	go/internal/environment/snapshot.go readSnapshotStatus os.Stat x1
 image	go/internal/environment/snapshot.go removeEntry os.Remove x1
+asset	go/internal/environment/terms.go readTerms os.ReadFile x1
 named	go/internal/hubcli/arguments.go archivePath.Decode os.Stat x1
 device	go/internal/hubcli/clients.go cliEntry.hubClients base.HoldLock x1
 device	go/internal/hubcli/clients.go cliEntry.hubClients os.Mkdir x1
@@ -418,6 +426,7 @@ managed	go/internal/server/ops/commands/conversation.go conversationsDir path x1
 image	go/internal/server/ops/commands/inputs.go Inputs.Prune os.RemoveAll x1
 managed	go/internal/server/ops/commands/recording.go turns.requiredIO path x1
 managed	go/internal/server/ops/commands/run.go Runner.start path x1
+managed	go/internal/server/ops/commands/tools.go Runner.ToolsAllowed path x1
 managed	go/internal/server/ops/commands/work.go Runner.recordingMask path x1
 image	go/internal/server/ops/environment/ciimage.go CIImagesOffered path x1
 image	go/internal/server/ops/environment/service.go Service.BuildSnapshot path x1

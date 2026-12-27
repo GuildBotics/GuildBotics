@@ -177,7 +177,7 @@ func (c commandConnection) collect(ctx context.Context, id string, stderr io.Wri
 			if answer.WaitReason != lastWait {
 				lastWait = answer.WaitReason
 				switch lastWait {
-				case "no_runner", "runner_offline":
+				case "no_runner", "no_tool", "runner_offline":
 					fmt.Fprintln(stderr, base.T(c.language, "cli.run."+lastWait))
 				}
 			}

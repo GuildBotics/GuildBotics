@@ -61,7 +61,7 @@ func deviceLogin(t *testing.T) (*Service, vm.Boot, *vm.Runtime) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	service := syntheticService(t.TempDir())
+	service := syntheticService(t, t.TempDir())
 	service.Package = pkg
 	boot := vm.Boot{Snapshot: snapshot, CPUs: 2, MemoryMiB: 4096, Log: service.Log}
 	service.Prepare = func(context.Context, string) (vm.Boot, Private, error) { return boot, runtime.Private, nil }
@@ -128,7 +128,7 @@ func TestRealDeviceProviderTurnsKeepTheLoginOnTheHost(t *testing.T) {
 			defer answer.Close()
 			b := &tool.Provision.Broker
 			b.Upstream = answer.URL
-			loan, err := service.OpenLoan("workspace", tool, "en", nil)
+			loan, err := service.OpenLoan("workspace", tool, "en", environment.HubMachine, []string{"own"}, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -260,7 +260,7 @@ func TestRealDeviceExpiredLoginIsRefreshedBeforeItIsLent(t *testing.T) {
 		t.Fatal(err)
 	}
 	tool.Provision.Broker.Refresh = []string{"sh", "-ec", `printf '%s' "$1" > "$CODEX_HOME/auth.json"`, "sh", string(fresh[tool.Provision.Auth])}
-	loan, err := service.OpenLoan("workspace", tool, "en", nil)
+	loan, err := service.OpenLoan("workspace", tool, "en", environment.HubMachine, []string{"own"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

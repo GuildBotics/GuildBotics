@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -23,8 +24,9 @@ type Recipe struct {
 	Steps []Step
 }
 
-// LoadRecipe reads the recipe the templates directory ships.
-func LoadRecipe(templates string) (Recipe, error) {
+// LoadRecipe reads the recipe the templates directory ships, with the AI CLI
+// tools named: a build gets no other.
+func LoadRecipe(templates string, tools []string) (Recipe, error) {
 	dir := filepath.Join(templates, "environment")
 	var pins struct {
 		Image         string            `json:"image"`
@@ -36,11 +38,12 @@ func LoadRecipe(templates string) (Recipe, error) {
 		Venv          string            `json:"venv"`
 		CodeRoot      string            `json:"code_root"`
 	}
-	var provision []struct {
+	type provisioned struct {
 		Name    string `json:"name"`
 		Package string `json:"package"`
 		Install string `json:"install"`
 	}
+	var provision []provisioned
 	for name, into := range map[string]any{"recipe.json": &pins, "cli_provision.json": &provision} {
 		data, err := os.ReadFile(filepath.Join(dir, name))
 		if err == nil {
@@ -72,13 +75,16 @@ func LoadRecipe(templates string) (Recipe, error) {
 	node += fmt.Sprintf("curl -fsSL \"https://nodejs.org/dist/v%[1]s/%[2]s.tar.gz\" -o /tmp/node.tar.gz\necho \"$sha256  /tmp/node.tar.gz\" | sha256sum -c -\nrm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack\ntar -xzf /tmp/node.tar.gz -C /usr/local --strip-components=1 --no-same-owner \"%[2]s/bin\" \"%[2]s/include\" \"%[2]s/lib\" \"%[2]s/share\"\nrm -f /tmp/node.tar.gz\nnode --version",
 		pins.NodeVersion, archive)
 	step("node", node)
+	provision = slices.DeleteFunc(provision, func(p provisioned) bool { return !slices.Contains(tools, p.Name) })
 	var packages []string
 	for _, p := range provision {
 		if p.Package != "" {
 			packages = append(packages, p.Package)
 		}
 	}
-	step("npm", "npm install -g "+base.ShellJoin(packages...)+"\nnpm cache clean --force")
+	if len(packages) > 0 {
+		step("npm", "npm install -g "+base.ShellJoin(packages...)+"\nnpm cache clean --force")
+	}
 	for _, p := range provision {
 		if p.Install != "" {
 			step(p.Name, p.Install)

@@ -32,7 +32,14 @@ import { ActivityIndicator } from "../ui/ActivityIndicator";
 import { Header } from "../ui/Header";
 import { BrowserToolLogin } from "./BrowserToolLogin";
 import { CliTerms } from "./CliTerms";
-import { cliToolStatusKey, cliToolStatusTone } from "../cliAgent";
+import {
+  cliToolOffers,
+  cliToolSelected,
+  cliToolStatusKey,
+  cliToolStatusTone,
+  environmentBuildable,
+  HUB_MACHINE,
+} from "../cliAgent";
 
 import {
   buildAgentEnvironment,
@@ -50,8 +57,6 @@ export const AGENT_ENVIRONMENT_CARD_ID = "agent-environment";
 /** Read local state so external login and completed turns update the card. */
 const STATUS_REFRESH_MS = 10000;
 const BUILDING_REFRESH_MS = 2000;
-/** The snapshot states in which pressing "build" does something. */
-const BUILDABLE: SnapshotState[] = ["missing", "stale", "failed"];
 const SNAPSHOT_TONES: Record<Exclude<SnapshotState, "building">, Tone> = {
   ready: "neutral",
   stale: "warning",
@@ -105,6 +110,12 @@ export function AgentEnvironmentCard({ focusElement }: { focusElement?: string }
       ? snapshot.output
       : [];
   const buildDiagnostics = failureDetail ? [failureDetail, ...buildOutput] : buildOutput;
+  const selected = (data?.tools ?? [])
+    .filter(
+      ({ selection }) =>
+        selection.machines.includes(HUB_MACHINE) && !selection.outdated.includes("install"),
+    )
+    .map((tool) => tool.label);
   const narrow = { whiteSpace: "nowrap" as const, width: 1, verticalAlign: "top" as const };
   return (
     <>
@@ -196,9 +207,7 @@ export function AgentEnvironmentCard({ focusElement }: { focusElement?: string }
                           )}
                         </StateBadge>
                       )}
-                      {data.runtime.available &&
-                      !data.image.problem &&
-                      BUILDABLE.includes(data.snapshot.state) ? (
+                      {environmentBuildable(data) ? (
                         <Button
                           size="xs"
                           variant="default"
@@ -211,9 +220,11 @@ export function AgentEnvironmentCard({ focusElement }: { focusElement?: string }
                       ) : null}
                     </Group>
                     <Text size="xs" c="dimmed">
-                      {t("setup.intelligence.environment.buildDownloads", {
-                        tools: data.tools.map((tool) => tool.label).join(", "),
-                      })}
+                      {selected.length > 0
+                        ? t("setup.intelligence.environment.buildDownloads", {
+                            tools: selected.join(", "),
+                          })
+                        : t("setup.intelligence.environment.buildDownloadsNone")}
                     </Text>
                     {data.snapshot.next_retry_at != null ? (
                       <Text size="sm">
@@ -419,6 +430,17 @@ function ToolLogin({ tool }: { tool: EnvironmentToolStatus }) {
   });
   if (!tool.provisioned) {
     return <StateBadge>{t("setup.intelligence.environment.toolNotProvisioned")}</StateBadge>;
+  }
+  if (!cliToolSelected(tool)) {
+    const { terms, selection } = tool;
+    const undecided = selection.uses.length + selection.machines.length === 0;
+    // "Not selected" says it all while the person has yet to decide.
+    return undecided &&
+      terms &&
+      cliToolOffers(terms, "install") &&
+      cliToolOffers(terms, "login") ? null : (
+      <Text size="xs">{tool.problem}</Text>
+    );
   }
   const command = tool.login_command;
   const check = tool.usage_check;

@@ -5,6 +5,7 @@ import (
 	"encoding/json/jsontext"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"path/filepath"
 	"slices"
@@ -32,6 +33,7 @@ type Dispatcher struct {
 	Language        string
 	AttemptLimit    int
 	Recorder        Recorder
+	Log             *slog.Logger
 }
 
 // Recorder records what became of a thread's attempt in its run's trace.
@@ -91,6 +93,9 @@ type Batch struct {
 	Invocation     wire.CommandRequestJsonInvocation
 	IDs            []string
 	Attempt, Limit int
+	// ReadsOthers is a batch whose input holds what people outside the team
+	// wrote.
+	ReadsOthers bool
 	// Attributes name the thread and its first event in the run's trace.
 	Attributes map[string]string
 }
@@ -292,24 +297,33 @@ func (d Dispatcher) prepare(ctx context.Context, channel, thread string, first m
 	var ids []string
 	respond := false
 	var target string
+	labels := map[string]string{}
+	for _, person := range d.People {
+		labels[person.Account] = person.ID
+	}
+	labels[self.UserID] = d.Person
 	for _, row := range batch {
 		ids = append(ids, recordText(row, "event_id"))
 		if recordText(row, "author_id") == self.UserID {
 			continue
 		}
-		target = recordText(row, "message_id")
 		mentions, _ := row["mentions"].([]any)
 		addressed := slices.Contains(mentions, any(self.UserID))
+		if labels[recordText(row, "author_id")] == "" {
+			// Nobody outside the team starts a run by posting: what they wrote
+			// is only read once someone of the team asks.
+			if addressed && d.Log != nil {
+				d.Log.Warn("a chat message by someone outside the team starts no run", "person", d.Person, "channel", channel, "message", recordText(row, "message_id"))
+			}
+			continue
+		}
+		target = recordText(row, "message_id")
 		respond = respond || addressed || policy != "muted" && len(mentions) == 0 && (policy == "social" || mentioned || startedThread)
 	}
 	if !respond {
 		return nil, d.Store.settle(d.Service, d.Person, channel, ids, nil)
 	}
-	labels := map[string]string{self.UserID: d.Person}
-	for _, person := range d.People {
-		labels[person.Account] = person.ID
-	}
-	labels[self.UserID] = d.Person
+	readsOthers := false
 	user, agent := 0, 0
 	format := func(rows []map[string]any) []map[string]any {
 		out := make([]map[string]any, 0, len(rows))
@@ -317,6 +331,7 @@ func (d Dispatcher) prepare(ctx context.Context, channel, thread string, first m
 			author := recordText(row, "author_id")
 			label := labels[author]
 			if label == "" {
+				readsOthers = true
 				if row["is_bot_message"] == true {
 					agent++
 					label = fmt.Sprintf("agent_%d", agent)
@@ -371,7 +386,7 @@ func (d Dispatcher) prepare(ctx context.Context, channel, thread string, first m
 		return nil, err
 	}
 	return &Batch{Invocation: wire.CommandRequestJsonInvocation{Command: Command, PersonID: d.Person, RunID: runID, Source: "event_queue", TriggerType: "chat",
-		Work: &wire.CommandRequestJsonInvocationWork{Kind: "chat", Identity: identity, Chat: (*wire.CommandRequestJsonInvocationWorkChat)(subject)}, Payload: payload}, IDs: ids, Attempt: attempt, Limit: limit, Attributes: d.attributes(channel, thread, first)}, nil
+		Work: &wire.CommandRequestJsonInvocationWork{Kind: "chat", Identity: identity, Chat: (*wire.CommandRequestJsonInvocationWorkChat)(subject)}, Payload: payload}, IDs: ids, Attempt: attempt, Limit: limit, ReadsOthers: readsOthers, Attributes: d.attributes(channel, thread, first)}, nil
 }
 
 func runOf(first map[string]any) string {

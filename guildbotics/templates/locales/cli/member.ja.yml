@@ -19,6 +19,8 @@ ja:
   instruction_closed: "%{url} は終了済みのため、指示を記録し、run は開始しませんでした。"
   instruction_held: "%{url} の指示を保存しました。巡回での選択が保留されています。"
   instruction_limit: "%{url} の指示を保存しました。作業中の件数が上限に達しています。"
+  instruction_tool: "%{url} の指示を保存しました。担当メンバーの AI CLI ツールを巡回に使えないため、実行は始まっていません。設定 → エージェント実行環境で確認してください。"
+  chat_others: "チームに登録されていない人の投稿が含まれるため、読めません。%{reason}"
   instruction_blocked: "%{url} の指示を保存しました。先行チケットが未完了です。"
   instruction_lane: "%{url} の指示を保存しました。チケットが「着手可」でも「作業中」でもないため、実行を開始しませんでした。"
   instruction_owner: "%{url} の指示を保存しました。担当が変わりました。"

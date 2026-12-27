@@ -187,6 +187,12 @@ tool's pin, read the license in the new release and the pages in the tool's
 (GuildBotics then tells people the new release is unchecked) and report which
 judgment needs a human decision.
 
+People select a tool under these terms, so they are asked to select it again when
+a judgment (`status`, `offer`) or the tool's `revision` changes. Raise
+`revision` by one only when the contract, charges, data sent or restrictions a
+person agreed to changed without changing a judgment, and never for a new
+release alone.
+
 Find every mention with these two searches. Together they cover the full
 version, the minor-only form (`Codex 0.153`), descriptions measured on a past
 version, and the documented baselines:

@@ -3,6 +3,8 @@ package environment
 import (
 	"encoding/json/v2"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 
 	"guildbotics"
@@ -44,11 +46,14 @@ type termsFact struct {
 type toolTerms struct {
 	Provider string `json:"provider"`
 	// Version is the release that was judged.
-	Version string               `json:"version"`
-	Checked string               `json:"checked"`
-	Summary text                 `json:"summary"`
-	Facts   map[string]termsFact `json:"facts"`
-	Methods []struct {
+	Version string `json:"version"`
+	// Revision is raised when something a person agreed to by choosing the
+	// tool changed, other than a judgment: they are asked to choose again.
+	Revision int                  `json:"revision"`
+	Checked  string               `json:"checked"`
+	Summary  text                 `json:"summary"`
+	Facts    map[string]termsFact `json:"facts"`
+	Methods  []struct {
 		ID string `json:"id"`
 		// Login is the format in which the catalog says the login is kept,
 		// for the one way to sign in that GuildBotics uses.
@@ -119,6 +124,10 @@ type TermsRoute struct {
 
 // Terms is what a person reads before choosing a tool, in their language.
 type Terms struct {
+	// Judgment names the terms a choice is made under, and Method the way to
+	// sign in it is made for.
+	Judgment       string        `json:"judgment"`
+	Method         string        `json:"method"`
 	Provider       string        `json:"provider"`
 	Summary        string        `json:"summary"`
 	Position       string        `json:"position"`
@@ -132,20 +141,28 @@ type Terms struct {
 	Unread         string        `json:"unread"`
 }
 
-func readTerms() (termsLedger, error) {
+// readTerms reads the ledger of the Python package pkg, or this program's own
+// for "".
+func readTerms(pkg string) (termsLedger, error) {
 	var ledger termsLedger
-	data, err := guildbotics.Assets.ReadFile(termsFile)
+	read := guildbotics.Assets.ReadFile
+	if pkg != "" {
+		read = func(name string) ([]byte, error) {
+			return os.ReadFile(filepath.Join(filepath.Dir(pkg), filepath.FromSlash(name)))
+		}
+	}
+	data, err := read(termsFile)
 	if err == nil {
 		err = json.Unmarshal(data, &ledger, json.RejectUnknownMembers(true))
 	}
 	return ledger, err
 }
 
-// ToolTerms words the terms of the tool in language, or fails when they were
-// never judged. pin is what the catalog installs the tool with: a release
-// other than the one judged is told as unchecked.
-func ToolTerms(tool, pin, language string) (*Terms, error) {
-	ledger, err := readTerms()
+// ToolTerms words the terms the package pkg holds of the tool in language, or
+// fails when they were never judged. pin is what the catalog installs the tool
+// with: a release other than the one judged is told as unchecked.
+func ToolTerms(pkg, tool, pin, language string) (*Terms, error) {
+	ledger, err := readTerms(pkg)
 	if err != nil {
 		return nil, err
 	}
@@ -165,7 +182,7 @@ func (ledger termsLedger) words(judged toolTerms, pin, language string) *Terms {
 		}
 		return sources
 	}
-	terms := &Terms{Provider: judged.Provider, Summary: judged.Summary[language], Position: ledger.Position[language],
+	terms := &Terms{Judgment: judged.judgment(), Method: judged.method(), Provider: judged.Provider, Summary: judged.Summary[language], Position: ledger.Position[language],
 		Checked:        strings.NewReplacer("{date}", judged.Checked, "{version}", judged.Version).Replace(label("checked")),
 		MethodsHeading: label("methods"), RoutesHeading: label("routes"), Unread: label("unread")}
 	if !pins(pin, judged.Version) {

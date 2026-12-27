@@ -1,9 +1,18 @@
-import type { CliTerms } from "../api/client";
+import type { CliSelection, CliTerms } from "../api/client";
+
+/** Chosen on the Hub for everything. */
+export const selectedTool: CliSelection = {
+  uses: ["login", "own", "scheduled", "read"],
+  machines: ["hub-runner"],
+  outdated: [],
+};
 
 /** Terms with one offered and one withheld use, and a page nobody could read. */
 export function cliTerms(overrides: Partial<CliTerms> = {}): CliTerms {
   return {
     provider: "Provider",
+    judgment: "terms-1",
+    method: "plan",
     summary: "Uses your own plan.",
     position: "You contract with the provider.",
     checked: "Checked on 2026-12-26 with version 1.0.0.",

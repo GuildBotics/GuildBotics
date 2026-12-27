@@ -53,8 +53,8 @@
         "ja": "環境のビルドで、そのマシンに提供元からツールを取得します。"
       },
       "guildbotics": {
-        "en": "This version downloads all three tools whichever you select, and starts the build by itself when a workspace is opened and on machines that accept member runs. Downloading only the selected tools is not available yet.",
-        "ja": "現在の版は、選択に関係なく 3 つのツールをすべて取得します。ビルドは、ワークスペースを開いたときや、メンバーの実行を受け付けるマシンで自動的に始まります。選んだツールだけを取得する機能はまだありません。"
+        "en": "Only the tools you select are downloaded, and only to the machines you select. The build starts by itself when a workspace is opened and on machines that accept member runs, but never adds a tool you did not select.",
+        "ja": "選んだツールだけを、選んだマシンにだけ取得します。ビルドは、ワークスペースを開いたときや、メンバーの実行を受け付けるマシンで自動的に始まりますが、選んでいないツールは加わりません。"
       }
     },
     "login": {
@@ -96,8 +96,8 @@
         "ja": "例：だれでも書ける Slack のチャンネルやチケットで、書かれた依頼がそのまま自分の契約枠で実行されます。"
       },
       "guildbotics": {
-        "en": "This version does not check whether the person who posted holds the contract, so it does not stop such a run.",
-        "ja": "現在の版は、投稿した人が契約者本人かどうかを確かめないため、この使い方を止めません。"
+        "en": "A post by someone who is not in your team neither starts a run nor instructs one that is under way. You cannot turn this off.",
+        "ja": "チームに登録されていない人の投稿では、実行を始めず、実行中の作業への指示にもしません。この動作は変更できません。"
       },
       "user": {
         "en": "Do not let members take requests in channels or repositories where other people can write. Your agreement does not lift this prohibition.",
@@ -109,6 +109,7 @@
     "codex": {
       "provider": "OpenAI",
       "version": "0.180.0",
+      "revision": 1,
       "checked": "2026-12-26",
       "summary": {
         "en": "Uses your ChatGPT plan. Whether the Hub may relay your login is not settled by the published terms, so decide after reading the details.",
@@ -143,8 +144,8 @@
         },
         "stop": {
           "text": {
-            "en": "To decline, do not log in, and select another tool. To stop, remove schedules and patrols, stop the service, and select another tool for every member. GuildBotics has no screen to delete a saved login, so check in your ChatGPT account settings how to end that login.",
-            "ja": "見送る場合は、ログインせずに別のツールを選びます。やめる場合は、予約と巡回を外してサービスを止め、全メンバーのツールを変更します。保存済みのログインを消す画面はないため、そのログインを無効にする方法は ChatGPT のアカウント設定で確認してください。"
+            "en": "To decline, leave the tool unselected. It is neither downloaded nor started, and you can select another tool. To stop, clear its uses and machines. Schedules, patrols and waiting work that need it then stop as well. A login saved earlier is no longer used but stays encrypted on the Hub, so check in your ChatGPT account settings how to end it.",
+            "ja": "見送る場合は、選ばないままにします。取得も起動もされず、別のツールを選べます。やめる場合は、使う範囲とマシンの選択を外します。そのツールが必要な予約・巡回・待機中の作業も止まります。保存済みのログインは使われなくなりますが、暗号化されたまま Hub に残るため、無効にする方法は ChatGPT のアカウント設定で確認してください。"
           }
         }
       },
@@ -283,6 +284,7 @@
     "claude": {
       "provider": "Anthropic",
       "version": "2.1.358",
+      "revision": 1,
       "checked": "2026-12-26",
       "summary": {
         "en": "Uses your Claude plan. Anthropic's terms do not let other products keep or relay a Claude.ai login, so do not log in through the Hub.",
@@ -318,8 +320,8 @@
         },
         "stop": {
           "text": {
-            "en": "To decline, do not log in, and select another tool. You can still run the official Claude Code yourself in your terminal and call a GuildBotics member from it. To stop, remove schedules and patrols, stop the service, and select another tool for every member. GuildBotics has no screen to delete a saved login, so check in your Claude account settings how to end that login.",
-            "ja": "見送る場合は、ログインせずに別のツールを選びます。その場合も、自分の端末で公式の Claude Code を直接使い、そこから GuildBotics のメンバーを呼べます。やめる場合は、予約と巡回を外してサービスを止め、全メンバーのツールを変更します。保存済みのログインを消す画面はないため、そのログインを無効にする方法は Claude のアカウント設定で確認してください。"
+            "en": "To decline, leave the tool unselected. It is neither downloaded nor started, and you can select another tool. You can still run the official Claude Code yourself in your terminal and call a GuildBotics member from it. To stop, clear its uses and machines. Schedules, patrols and waiting work that need it then stop as well. A login saved earlier is no longer used but stays encrypted on the Hub, so check in your Claude account settings how to end it.",
+            "ja": "見送る場合は、選ばないままにします。取得も起動もされず、別のツールを選べます。その場合も、自分の端末で公式の Claude Code を直接使い、そこから GuildBotics のメンバーを呼べます。やめる場合は、使う範囲とマシンの選択を外します。そのツールが必要な予約・巡回・待機中の作業も止まります。保存済みのログインは使われなくなりますが、暗号化されたまま Hub に残るため、無効にする方法は Claude のアカウント設定で確認してください。"
           }
         }
       },
@@ -368,8 +370,8 @@
             "ja": "製品が Claude Code を導入・実行するには、商用規約に従うこと、配布物を改変しないこと、内蔵のログイン方法をどれも制限しないこと、利用者がそれぞれログインして直接支払うことが条件です。"
           },
           "guildbotics": {
-            "en": "Not met yet: the Hub accepts only a Claude.ai login, and this version downloads all three tools whichever you select. The build also starts by itself when a workspace is opened and on machines that accept member runs.",
-            "ja": "まだ満たしていません。Hub が受け付けるのは Claude.ai のログインだけで、現在の版は選択に関係なく 3 つのツールをすべて取得します。ビルドは、ワークスペースを開いたときや、メンバーの実行を受け付けるマシンで自動的にも始まります。"
+            "en": "Not met yet: the Hub handles only a Claude.ai login. Until this is met, GuildBotics does not download the tool.",
+            "ja": "まだ満たしていません。Hub が扱えるのは Claude.ai のログインだけです。満たすまで、GuildBotics はこのツールを取得しません。"
           },
           "sources": ["product", "commercial", "package"]
         },
@@ -382,12 +384,12 @@
             "ja": "Anthropic は、第三者が Claude.ai の認証情報やセッショントークンを収集・保存・中継することと、利用者のプランを通して要求を送ることを認めていません。自分のマシンで暗号化していても変わりません。"
           },
           "guildbotics": {
-            "en": "Stop keeping and relaying the login, and let the official Claude Code sign in by itself on the machine that runs it. This is not available yet, and this version still accepts the login.",
-            "ja": "ログインの保存と中継をやめ、実行するマシンで公式の Claude Code に直接ログインする方式へ変えます。この方式はまだ使えず、現在の版は Hub でのログインを受け付けます。"
+            "en": "Stop keeping and relaying the login, and let the official Claude Code sign in by itself on the machine that runs it. Until this is available, the Hub does not accept the login or use one saved earlier.",
+            "ja": "ログインの保存と中継をやめ、実行するマシンで公式の Claude Code に直接ログインする方式へ変えます。この方式が使えるようになるまで、Hub はログインを受け付けず、保存済みのログインも使いません。"
           },
           "user": {
-            "en": "Do not log in through the Hub. If you already have, stop using it as described under “How to decline or stop”.",
-            "ja": "Hub ではログインしないでください。ログイン済みの場合は、「見送り・停止の方法」に従って利用をやめてください。"
+            "en": "If you logged in through the Hub before, end that login as described under “How to decline or stop”.",
+            "ja": "以前に Hub でログインした場合は、「見送り・停止の方法」に従って、そのログインを無効にしてください。"
           },
           "sources": ["credentials", "auth"]
         },
@@ -468,6 +470,7 @@
     "grok": {
       "provider": "SpaceXSI (xAI)",
       "version": "1.0.116",
+      "revision": 1,
       "checked": "2026-12-26",
       "summary": {
         "en": "Uses your Grok account. The published terms do not settle whether the Hub may relay your login, so hold off until that is decided.",
@@ -502,8 +505,8 @@
         },
         "stop": {
           "text": {
-            "en": "To decline, do not log in, and select another tool. To stop, remove schedules and patrols, stop the service, and select another tool for every member. GuildBotics has no screen to delete a saved login, so check in the provider's account settings how to end that login.",
-            "ja": "見送る場合は、ログインせずに別のツールを選びます。やめる場合は、予約と巡回を外してサービスを止め、全メンバーのツールを変更します。保存済みのログインを消す画面はないため、そのログインを無効にする方法は提供元のアカウント設定で確認してください。"
+            "en": "To decline, leave the tool unselected. It is neither downloaded nor started, and you can select another tool. To stop, clear its uses and machines. Schedules, patrols and waiting work that need it then stop as well. A login saved earlier is no longer used but stays encrypted on the Hub, so check in the provider's account settings how to end it.",
+            "ja": "見送る場合は、選ばないままにします。取得も起動もされず、別のツールを選べます。やめる場合は、使う範囲とマシンの選択を外します。そのツールが必要な予約・巡回・待機中の作業も止まります。保存済みのログインは使われなくなりますが、暗号化されたまま Hub に残るため、無効にする方法は 提供元のアカウント設定で確認してください。"
           }
         }
       },
@@ -557,8 +560,8 @@
             "ja": "個人のログインを保存・更新・中継するソフトウェアを、認める記載も禁じる記載も見つかっていません。"
           },
           "guildbotics": {
-            "en": "Decide whether to offer this relay. Until then, hold off. This version still accepts the login.",
-            "ja": "この中継を提供するかを判断します。それまでは利用を見合わせてください。現在の版はログインを受け付けます。"
+            "en": "Decide whether to offer this relay. Until then, the Hub does not accept the login or use one saved earlier.",
+            "ja": "この中継を提供するかを判断します。それまで、Hub はログインを受け付けず、保存済みのログインも使いません。"
           },
           "user": {
             "en": "Select another tool, or run the official Grok Build yourself in your terminal.",

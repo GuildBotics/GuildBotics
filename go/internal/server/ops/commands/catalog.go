@@ -69,7 +69,7 @@ func (r *Runner) Facts(ctx context.Context, s Setting, language string) *Facts {
 	}
 	if tools, err := toollogin.Catalog(); err == nil && r.ToolLogin != nil {
 		for _, tool := range tools {
-			f.tools[tool.Name] = r.ToolLogin.Refusal(tool, language)
+			f.tools[tool.Name] = r.ToolLogin.Refusal(tool, language, "own")
 		}
 	}
 	configDir := filepath.Join(s.Workspace, ".guildbotics", "config")

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"guildbotics/go/internal/base"
+	"guildbotics/go/internal/environment"
 	"guildbotics/go/internal/integrations"
 	capability "guildbotics/go/internal/member"
 	"guildbotics/go/internal/server/ops/chat"
@@ -54,7 +55,10 @@ func (s *session) forward(owner, kind, url string, refusal error) error {
 		if !ids[id] || textAt(row, "thread_id") != subject.ThreadID || row["is_bot_message"] == true || textAt(row, "author_id") == subject.SelfUserID || row["status"] != nil {
 			continue
 		}
-		if action != "" && (id != s.command.Text("event-id") || !s.ownerEvent(subject.Service, textAt(row, "author_id"))) {
+		// Only the team instructs a run: a post by anyone else stays something
+		// to read.
+		if !s.teammate(subject.Service, textAt(row, "author_id")) ||
+			action != "" && (id != s.command.Text("event-id") || !s.ownerEvent(subject.Service, textAt(row, "author_id"))) {
 			continue
 		}
 		at, err := time.Parse(time.RFC3339Nano, textAt(row, "occurred_at"))
@@ -108,6 +112,30 @@ func (s *session) ownerEvent(service, author string) bool {
 	return (service == "slack" || service == "local") && author != "" && slices.ContainsFunc(s.people, func(p map[string]any) bool {
 		return textAt(p, "person_type") == "human" && s.serviceAccount(p, service) == author
 	})
+}
+
+// teammate is whether author is an account of the team's people or members.
+func (s *session) teammate(service, author string) bool {
+	return author != "" && slices.ContainsFunc(s.people, func(p map[string]any) bool { return s.serviceAccount(p, service) == author })
+}
+
+// readable is why the turn may not read what authors wrote: one is not of the
+// team, and the person did not allow its AI CLI tool to read others' posts.
+func (s *session) readable(service string, authors []string) error {
+	if s.invocation == nil || s.invocation.ReadsOthers == nil {
+		return nil
+	}
+	refused := s.invocation.ReadsOthers()
+	if refused == nil {
+		return nil
+	}
+	subject := s.invocation.ChatSubject
+	if slices.ContainsFunc(authors, func(author string) bool {
+		return author != "" && (subject == nil || author != subject.SelfUserID) && !s.teammate(service, author)
+	}) {
+		return capability.Refusal("cli.member.chat_others", "reason", environment.Spoken(refused, s.language))
+	}
+	return nil
 }
 
 func (s *session) controlWork() (answer, error) {

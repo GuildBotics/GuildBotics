@@ -6,6 +6,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -29,9 +30,11 @@ type Work struct {
 	Attributes                   map[string]string
 	Invocation                   *wire.CommandRequestJsonInvocation
 	Repair                       bool
-	InvalidLine                  bool
-	After                        func(context.Context, *Started, *Refusal) *Refusal
-	Before                       func(context.Context) error
+	// ReadsOthers is work whose input holds what people outside the team wrote.
+	ReadsOthers bool
+	InvalidLine bool
+	After       func(context.Context, *Started, *Refusal) *Refusal
+	Before      func(context.Context) error
 	// Label is what the trace and events call a run a screen starts for
 	// itself, such as the command editor's assistant: its trace carries
 	// only the attributes given. "" names the run by its command.
@@ -181,7 +184,7 @@ func (s *Started) Speak(ctx context.Context, message string) string {
 	person := s.record.MemberID
 	helper, refusal := s.runner.StartWork(s.setting, protocol.RunRequest{Command: name, Person: &person,
 		Args: []string{"topic=" + message, "context_location=Ticket"}}, s.language, Work{Source: s.record.Source,
-		Kind: s.command.WorkKind, Subject: s.command.WorkIdentity, RunID: s.record.RunID})
+		Kind: s.command.WorkKind, Subject: s.command.WorkIdentity, RunID: s.record.RunID, ReadsOthers: slices.Contains(s.uses, "read")})
 	if refusal != nil {
 		s.setting.Log.Warn("failure message helper could not be prepared", "code", refusal.Code)
 		return ""

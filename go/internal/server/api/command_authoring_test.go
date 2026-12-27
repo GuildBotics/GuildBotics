@@ -50,7 +50,7 @@ func newAssistantFixture(t *testing.T, reply func(environment.Entry) (wire.Comma
 		a.mu.Unlock()
 		return reply(entry)
 	}))
-	recipe := must(environment.LoadRecipe(filepath.Join(a.pkg, "templates")))
+	recipe := must(environment.LoadRecipe(filepath.Join(a.pkg, "templates"), nil))
 	if err := os.MkdirAll(filepath.Join(environment.SnapshotsDir(a.Workspace()), recipe.Name("")), 0o700); err != nil {
 		t.Fatal(err)
 	}

@@ -18,13 +18,14 @@ import (
 	"guildbotics/go/internal/branvil/branviltest"
 	"guildbotics/go/internal/config"
 	"guildbotics/go/internal/environment"
+	"guildbotics/go/internal/environment/choicetest"
 	"guildbotics/go/internal/environment/envtest"
 	"guildbotics/go/internal/server/servertest"
 	"guildbotics/go/internal/wire"
 )
 
 func TestVerifyChecksWorkspaceAndRecordsCompletion(t *testing.T) {
-	f := newSetupFixture(t, servertest.Options{NoEnvironmentStandIn: true, Inherited: func(name string) (string, bool) {
+	f := newSetupFixture(t, servertest.Options{Package: toolPackage(t), NoEnvironmentStandIn: true, Inherited: func(name string) (string, bool) {
 		if name == "PATH" {
 			return "/fixture/bin", true
 		}
@@ -100,6 +101,7 @@ func TestVerifyChecksWorkspaceAndRecordsCompletion(t *testing.T) {
 	f.add(t, inactive)
 	replaceFixtureFile(t, filepath.Join(f.config(), "intelligences", "model_mapping.yml"), "default: models/openai/model.yml\n")
 	replaceFixtureFile(t, filepath.Join(f.config(), "intelligences", "cli_agent_mapping.yml"), "default: cli_agents/codex/default.yml\n")
+	choicetest.Choose(t, f.Data(), f.pkg, "codex", nil)
 	answer := verify()
 	active := []any{"alice", "bob"}
 	expectedActive := map[string]any{"code": "active_members", "status": "ok", "message": verifyText("active_members.ok"),
@@ -160,7 +162,7 @@ func TestVerifyChecksWorkspaceAndRecordsCompletion(t *testing.T) {
 	}
 	answer = verify()
 	if tool := check(answer, "cli_agent_environment"); tool["status"] != "ok" || tool["target"] != "claude" || check(answer, "agent_environment")["status"] != "error" {
-		t.Fatal(answer)
+		t.Fatal(check(answer, "cli_agent_environment"), check(answer, "agent_environment"))
 	}
 	replaceFixtureFile(t, filepath.Join(models, "cli_agent_mapping.yml"), "default: ghost-cli.yml\n")
 	answer = verify()
@@ -202,7 +204,7 @@ func TestDiagnosticScenarioTargetsMembersAndRunsReadOnlyProbes(t *testing.T) {
 	type called struct{ command, person, cwd string }
 	var calls []called
 	var bobOutcome string
-	f := newSetupFixture(t, servertest.Options{Guest: envtest.Guest(func(_ context.Context, e environment.Entry) (wire.CommandReplyJson, error) {
+	f := newSetupFixture(t, servertest.Options{Package: toolPackage(t), Guest: envtest.Guest(func(_ context.Context, e environment.Entry) (wire.CommandReplyJson, error) {
 		request, facts := must(envtest.Request(e)), must(envtest.Facts(e))
 		if !facts.Access.ReadOnly || !strings.Contains(request.Pipe, "Reply with exactly OK") {
 			t.Fatalf("diagnostic probe access %v", facts.Access)
@@ -254,13 +256,13 @@ func TestDiagnosticScenarioTargetsMembersAndRunsReadOnlyProbes(t *testing.T) {
 	} {
 		replaceFixtureFile(t, filepath.Join(f.config(), path), data)
 	}
-	recipe := must(environment.LoadRecipe(filepath.Join(must(filepath.Abs("../../../../guildbotics")), "templates")))
+	seedDiagnosticTool(t, f, "codex")
+	seedDiagnosticTool(t, f, "grok")
+	recipe := choicetest.Recipe(t, f.Data(), f.pkg)
 	snapshot := filepath.Join(environment.SnapshotsDir(f.Workspace()), recipe.Name(""))
 	if err := os.MkdirAll(snapshot, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	seedDiagnosticTool(t, f, "codex")
-	seedDiagnosticTool(t, f, "grok")
 	answer := scenario("")
 	if !reflect.DeepEqual(answer["active_members"], []any{"alice", "bob"}) ||
 		!reflect.DeepEqual(diagnosticRow(t, answer["checks"], "code", "active_members")["context"], map[string]any{"members": []any{"alice", "bob"}}) {
@@ -405,6 +407,7 @@ func TestDiagnosticScenarioKeepsChecksWhenCredentialsCannotBeRead(t *testing.T) 
 	if err := store.Set("ALICE_SLACK_BOT_TOKEN", "synthetic-token"); err != nil {
 		t.Fatal(err)
 	}
+	choicetest.Choose(t, f.Data(), f.pkg, "codex", nil)
 	f.Keys.Set(servertest.Locked)
 	answer := f.result(t, "POST", "/diagnostics/scenario?person_id=alice", nil, 200)
 	if answer["ok"] != false || !reflect.DeepEqual(answer["active_members"], []any{"alice"}) {
@@ -458,7 +461,7 @@ func TestTroubleshootingValidatesBeforeStartingAndLabelsEachTrace(t *testing.T) 
 	f.init(t, nil)
 	f.add(t, agentSetup("alice"))
 	replaceFixtureFile(t, filepath.Join(f.config(), "commands", "assistants", "troubleshoot.md"), "---\nbrain: none\nread_only: true\n---\nTroubleshoot.\n")
-	recipe := must(environment.LoadRecipe(filepath.Join(must(filepath.Abs("../../../../guildbotics")), "templates")))
+	recipe := must(environment.LoadRecipe(filepath.Join(must(filepath.Abs("../../../../guildbotics")), "templates"), nil))
 	if err := os.MkdirAll(filepath.Join(environment.SnapshotsDir(f.Workspace()), recipe.Name("")), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -625,7 +628,7 @@ func TestBranvilScenarioChecksTheSelectedExecutionRegistration(t *testing.T) {
 func TestDiagnosticLLMReportsSafeFailureTypeForKnownAndUnknownProviders(t *testing.T) {
 	var commands, people []string
 	var failure *wire.CommandReplyJsonFailure
-	f := newSetupFixture(t, servertest.Options{Guest: envtest.Guest(func(_ context.Context, entry environment.Entry) (wire.CommandReplyJson, error) {
+	f := newSetupFixture(t, servertest.Options{Package: toolPackage(t), Guest: envtest.Guest(func(_ context.Context, entry environment.Entry) (wire.CommandReplyJson, error) {
 		request, facts := must(envtest.Request(entry)), must(envtest.Facts(entry))
 		commands = append(commands, request.Name)
 		people = append(people, facts.PersonID)
@@ -640,7 +643,7 @@ func TestDiagnosticLLMReportsSafeFailureTypeForKnownAndUnknownProviders(t *testi
 	replaceFixtureFile(t, filepath.Join(f.config(), "intelligences", "brain_mapping.yml"), "agent: {kind: ai_cli, cli_agent: default}\ndefault: {kind: model, model: default}\n")
 	replaceFixtureFile(t, filepath.Join(f.config(), "intelligences", "cli_agent_mapping.yml"), "default: cli_agents/codex/default.yml\n")
 	seedDiagnosticTool(t, f, "codex")
-	recipe := must(environment.LoadRecipe(filepath.Join(must(filepath.Abs("../../../../guildbotics")), "templates")))
+	recipe := choicetest.Recipe(t, f.Data(), f.pkg)
 	if err := os.MkdirAll(filepath.Join(environment.SnapshotsDir(f.Workspace()), recipe.Name("")), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -693,7 +696,7 @@ func TestTroubleshootingResultKeepsOnlyRecordedTraceReferences(t *testing.T) {
 	f.init(t, nil)
 	f.add(t, agentSetup("alice"))
 	replaceFixtureFile(t, filepath.Join(f.config(), "commands", "assistants", "troubleshoot.md"), "---\nbrain: none\nread_only: true\n---\nTroubleshoot.\n")
-	recipe := must(environment.LoadRecipe(filepath.Join(must(filepath.Abs("../../../../guildbotics")), "templates")))
+	recipe := must(environment.LoadRecipe(filepath.Join(must(filepath.Abs("../../../../guildbotics")), "templates"), nil))
 	if err := os.MkdirAll(filepath.Join(environment.SnapshotsDir(f.Workspace()), recipe.Name("")), 0o700); err != nil {
 		t.Fatal(err)
 	}

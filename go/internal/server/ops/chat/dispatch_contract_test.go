@@ -82,7 +82,7 @@ func (r *room) member(person string, people ...Person) (Dispatcher, *chattest.Fa
 		r.t.Fatal(err)
 	}
 	faults := chattest.New(client)
-	return Dispatcher{Store: r.store, Service: "local", Person: person, Client: faults, Language: "en", People: people,
+	return Dispatcher{Store: r.store, Service: "local", Person: person, Client: faults, Language: "en", People: append(people, Person{ID: "owner", Account: "owner"}),
 		Ready: func(string) bool { return true }}, faults
 }
 

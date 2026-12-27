@@ -190,7 +190,7 @@ func (a *API) toolUsage(w http.ResponseWriter, r *http.Request) {
 	}
 	probe := a.probe(tool.Name)
 	lang := language(r)
-	if !a.toolLogin.Status(tool).Saved {
+	if !a.toolLogin.Status(tool).Saved || a.toolLogin.Allowed(tool) != nil {
 		probe.forget()
 		probe.mu.Lock()
 		value := probe.snapshot(tool.Name, false)

@@ -189,7 +189,7 @@ func (s *serviceChat) Next(ctx context.Context, person string) (*scheduler.ChatW
 		return nil, err
 	}
 	dispatch := chat.Dispatcher{AttemptLimit: s.attemptLimit, People: people, Language: language, Store: chat.Store{Writes: base.NewSharedWrites(s.setting.IdentityRoot, s.setting.Workspace)},
-		Service: provider, Person: person, Client: client, Recorder: chatRecorder{s.setting, person}, ThreadBusy: func(channel, thread string) bool {
+		Service: provider, Person: person, Client: client, Recorder: chatRecorder{s.setting, person}, Log: s.setting.Log, ThreadBusy: func(channel, thread string) bool {
 			if s.boundary == nil {
 				return false
 			}
@@ -219,7 +219,7 @@ func (s *serviceChat) Next(ctx context.Context, person string) (*scheduler.ChatW
 		if refusal != nil {
 			failure = chat.Failure{Deferred: refusal.Code == "execution_deferred" || refusal.Code == "execution_interrupted",
 				Category: refusal.FailureCategory, At: refusal.RetryAt, Hint: refusal.RetryText}
-			if refusal.FailureCategory == commands.RunnerCapacity {
+			if refusal.FailureCategory == commands.RunnerCapacity || refusal.FailureCategory == commands.ToolNotAllowed {
 				failure.Notice = refusal.Reason
 			}
 		}
@@ -231,7 +231,7 @@ func (s *serviceChat) Next(ctx context.Context, person string) (*scheduler.ChatW
 		return nil, settle(ctx, nil)
 	}
 	return &scheduler.ChatWork{Request: protocol.RunRequest{Command: chat.Command, Person: &person}, EventIDs: batch.IDs, Settle: settle,
-		Work: commands.Work{RunID: inv.RunID, Kind: "chat", Subject: subject.ThreadID, Invocation: inv, Attributes: batch.Attributes,
+		Work: commands.Work{RunID: inv.RunID, Kind: "chat", Subject: subject.ThreadID, Invocation: inv, Attributes: batch.Attributes, ReadsOthers: batch.ReadsOthers,
 			Identity: observability.WorkIdentity{"service": provider, "channel_id": subject.ChannelID, "thread_id": subject.ThreadID, "event_id": subject.EventID}}}, nil
 }
 

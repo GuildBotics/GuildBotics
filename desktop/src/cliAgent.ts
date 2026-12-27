@@ -2,7 +2,9 @@ import { useQuery } from "@tanstack/react-query";
 import type { Tone } from "./repository/components/common";
 
 import {
+  type AgentEnvironmentStatusResponse,
   type CliAgentUsageResponse,
+  type CliTerms,
   type EnvironmentToolStatus,
   type IntelligenceConfig,
   getAgentEnvironmentStatus,
@@ -43,9 +45,10 @@ export function cliAgentLabelFromConfig(
   return tools.find((tool) => tool.name === value)?.label ?? value;
 }
 
-function useMemberIntelligenceConfig(personId: string, enabled: boolean) {
+/** The member's effective config, or the team's while the member has none yet. */
+export function useMemberIntelligenceConfig(personId: string | undefined, enabled: boolean) {
   return useQuery({
-    queryKey: ["intelligence-config", personId],
+    queryKey: ["intelligence-config", personId ?? "team"],
     queryFn: () => getIntelligenceConfig(personId),
     enabled,
   });
@@ -124,6 +127,32 @@ export function useMemberCliAgentUsage(
     refetchInterval: (query) => usageRefetchMs(query.state.data),
   });
   return usage.data ?? null;
+}
+
+/** The Hub's own machine among those a tool is chosen for. */
+export const HUB_MACHINE = "hub-runner";
+
+/** Whether the person chose, under its present terms, that the Hub keeps the tool's login. */
+export function cliToolSelected({ selection }: EnvironmentToolStatus): boolean {
+  return (
+    selection.machines.includes(HUB_MACHINE) &&
+    selection.uses.includes("login") &&
+    !selection.outdated.includes("install") &&
+    !selection.outdated.includes("login")
+  );
+}
+
+/** Whether the tool's terms leave the use to the person. */
+export const cliToolOffers = (terms: CliTerms, use: string) =>
+  terms.routes.some((route) => route.use === use && route.offer !== "withheld");
+
+/** Whether building the environment does something, and can start. */
+export function environmentBuildable(data: AgentEnvironmentStatusResponse): boolean {
+  return (
+    data.runtime.available &&
+    !data.image.problem &&
+    ["missing", "stale", "failed"].includes(data.snapshot.state)
+  );
 }
 
 /** Display the device's core facts without claiming credentials are valid. */

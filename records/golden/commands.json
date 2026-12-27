@@ -246,7 +246,11 @@
      "code_hosting_service"
     ]
    },
-   "templates/commands/workflows/chat_conversation_workflow.py": {},
+   "templates/commands/workflows/chat_conversation_workflow.py": {
+    "requires": [
+     "cli_agent"
+    ]
+   },
    "templates/commands/workflows/chat_post_command.py": {
     "requires": [
      "chat_service"
@@ -261,7 +265,10 @@
      "en": "Poll the board for one actionable ticket or PR and delegate it to the AI CLI tool.",
      "ja": "対応可能なチケットまたは PR を1件取得し、AI CLIツールへ委譲します。"
     },
-    "routine": true
+    "routine": true,
+    "requires": [
+     "cli_agent"
+    ]
    }
   }
  },

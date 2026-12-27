@@ -22,6 +22,7 @@ import (
 	"guildbotics/go/internal/branvil"
 	"guildbotics/go/internal/branvil/store"
 	"guildbotics/go/internal/config"
+	"guildbotics/go/internal/environment"
 	"guildbotics/go/internal/observability"
 	"guildbotics/go/internal/protocol"
 	"guildbotics/go/internal/server/branvilvault"
@@ -31,7 +32,7 @@ import (
 	"guildbotics/go/internal/workspace"
 )
 
-var machineRecords = []string{"workspaces.json", workspace.ActiveFile, memberruns.PlacementsFile}
+var machineRecords = []string{"workspaces.json", workspace.ActiveFile, memberruns.PlacementsFile, environment.ChoicesFile}
 
 type transferInfo struct {
 	Host string
@@ -231,6 +232,9 @@ func (e cliEntry) exportHub(ctx context.Context, data, host, to, git string, por
 		}
 	}
 	if _, err := memberruns.Open(filepath.Join(machine, memberruns.PlacementsFile), nil); err != nil {
+		return err
+	}
+	if _, err := environment.ReadChoices(machine, ""); err != nil {
 		return err
 	}
 	if _, err := workspace.RelocateSelection(machine, e.language, nil, e.textError("relocation_invalid")); err != nil {

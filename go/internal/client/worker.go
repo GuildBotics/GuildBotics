@@ -304,7 +304,7 @@ func (w *Worker) prepare(ctx context.Context, api *runner.API, stage *ci.Prepara
 			return nil, err
 		}
 	}
-	recipe, err := environment.LoadRecipe(filepath.Join(pkg, "templates"))
+	recipe, err := environment.LoadRecipe(filepath.Join(pkg, "templates"), status.Tools)
 	if err != nil {
 		return nil, err
 	}

@@ -164,6 +164,7 @@ import { isBusyConfigSave, isStaleConfigSave } from "./configRevisions";
 import { EffortSettingsField, ToolSettingsField } from "./EffortSettingsField";
 import { AgentEnvironmentCard, agentToolLoginId, cliToolSettingId } from "./AgentEnvironmentCard";
 import { CliTerms } from "./CliTerms";
+import { PatrolTool } from "./PatrolTool";
 import {
   AGENT_ENVIRONMENT_DECLARATION_ID,
   AgentEnvironmentDeclarationCard,
@@ -3898,6 +3899,8 @@ function MembersSection({
                 {!isHumanMember ? (
                   <Tabs.Panel value="patrol" pt="md">
                     <PatrolSettingsEditor
+                      personId={formMode === "edit" ? (editingPersonId ?? undefined) : undefined}
+                      tools={cliTools}
                       commandCatalog={commandCatalog}
                       commandOptionByValue={commandOptionByValue}
                       routineCommandCatalog={routineCommandCatalog}
@@ -4288,6 +4291,8 @@ function MembersSection({
 }
 
 function PatrolSettingsEditor({
+  personId,
+  tools,
   commandCatalog,
   commandOptionByValue,
   routineCommandCatalog,
@@ -4301,6 +4306,8 @@ function PatrolSettingsEditor({
   onRoutineCommandsChange,
   onScheduledCommandsChange,
 }: {
+  personId?: string;
+  tools: EnvironmentToolStatus[];
   commandCatalog: CommandOption[];
   commandOptionByValue: Map<string, CommandOption>;
   routineCommandCatalog: CommandOption[];
@@ -4354,6 +4361,7 @@ function PatrolSettingsEditor({
       <InfoCallout title={t("setup.members.patrol.title")}>
         {t("setup.members.patrol.description")}
       </InfoCallout>
+      <PatrolTool personId={personId} tools={tools} />
       <Switch
         checked={routineOverrideEnabled}
         label={t("setup.members.patrol.overrideRoutine")}

@@ -36,6 +36,7 @@ import {
   writes,
 } from "../test/setupPage";
 import { SetupPage } from "./SetupPage";
+import { selectedTool } from "../test/cliTerms";
 
 mockSetupPageApi();
 
@@ -463,6 +464,7 @@ describe("SetupPage", () => {
             usage_check: null,
             login_command: "/Users/me/.guildbotics/bin/guildbotics environment login codex",
             terms: null,
+            selection: selectedTool,
             problem: "",
           },
           {
@@ -477,6 +479,7 @@ describe("SetupPage", () => {
             usage_check: null,
             login_command: "/Users/me/.guildbotics/bin/guildbotics environment login grok",
             terms: null,
+            selection: selectedTool,
             problem: "Grok Build is not provisioned in the agent environment yet.",
           },
         ],

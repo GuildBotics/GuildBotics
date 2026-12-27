@@ -22,6 +22,7 @@ import (
 	"guildbotics/go/internal/client"
 	"guildbotics/go/internal/config"
 	"guildbotics/go/internal/environment"
+	"guildbotics/go/internal/environment/choicetest"
 	"guildbotics/go/internal/environment/envtest"
 	"guildbotics/go/internal/runner"
 	"guildbotics/go/internal/runner/ci"
@@ -64,10 +65,10 @@ func packageDir(t *testing.T) string {
 }
 
 // snapshot is the member snapshot built from the image of digest, or the
-// default one for "".
+// default one for "", with the one tool chosen for the runner.
 func snapshot(t *testing.T, digest string) string {
 	t.Helper()
-	recipe, err := environment.LoadRecipe(filepath.Join(packageDir(t), "templates"))
+	recipe, err := environment.LoadRecipe(filepath.Join(packageDir(t), "templates"), []string{"codex"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,6 +130,7 @@ func startMachine(t *testing.T, enabled bool, digests map[string]string, images 
 		}
 		write(t, filepath.Join(data, "workspaces.json"), string(registry))
 	}
+	choicetest.Choose(t, data, packageDir(t), "codex", nil, "runner-fixture")
 	hub, err := memberruns.Open(filepath.Join(data, memberruns.PlacementsFile), discard())
 	if err != nil {
 		t.Fatal(err)

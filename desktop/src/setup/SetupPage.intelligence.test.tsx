@@ -8,7 +8,7 @@ import {
   type ProjectConfigUpdateRequest,
 } from "../api/client";
 import i18n from "../i18n";
-import { cliTerms } from "../test/cliTerms";
+import { cliTerms, selectedTool } from "../test/cliTerms";
 import { json } from "../test/http";
 import { fill } from "../test/fill";
 import {
@@ -86,6 +86,7 @@ describe("IntelligenceEditor (team default)", () => {
             usage_check: null,
             login_command: "/Users/me/.guildbotics/bin/guildbotics environment login codex",
             terms: null,
+            selection: selectedTool,
             problem: "",
           },
         ],

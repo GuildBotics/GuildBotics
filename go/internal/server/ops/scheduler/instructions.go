@@ -196,6 +196,9 @@ func (m *member) instructionTask(ctx context.Context, r *running, h branvil.RunH
 	if work.kind != i.Kind || work.subject != i.URL {
 		return nil, "owner", nil
 	}
+	if !m.allowed(r, TicketCommand, "routine") {
+		return nil, "tool", nil
+	}
 	return &selectedTask{Task: task, work: work}, "", nil
 }
 

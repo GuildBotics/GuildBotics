@@ -14,12 +14,21 @@ import (
 
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/config"
+	"guildbotics/go/internal/environment/choicetest"
 	"guildbotics/go/internal/server/api"
 	"guildbotics/go/internal/server/ops/toollogin"
 	"guildbotics/go/internal/server/servertest"
 	"guildbotics/go/internal/vm"
 )
 
+// toolPackage is a Python package whose terms leave every tool to the person.
+func toolPackage(t *testing.T) string {
+	t.Helper()
+	return choicetest.Package(t, must(filepath.Abs("../../../../guildbotics")))
+}
+
+// seedDiagnosticTool has the person choose the tool under the terms of the
+// fixture's package, and log in to it.
 func seedDiagnosticTool(t *testing.T, f setupFixture, name string) (*toollogin.Service, toollogin.Tool) {
 	t.Helper()
 	tool, found := toollogin.Find(name)
@@ -39,11 +48,12 @@ func seedDiagnosticTool(t *testing.T, f setupFixture, name string) (*toollogin.S
 	if err := config.SealCredentials(device, file, name+":default:"+tool.Provision.Broker.Format, config.CredentialFiles{tool.Provision.Auth: []byte(record)}); err != nil {
 		t.Fatal(err)
 	}
-	return &toollogin.Service{Data: f.Data(), Keychain: f.Keys}, tool
+	choicetest.Choose(t, f.Data(), f.pkg, name, nil)
+	return &toollogin.Service{Data: f.Data(), Package: f.pkg, Keychain: f.Keys}, tool
 }
 
 func TestEnvironmentAlertsUseTheToolCardProblemAndOnlyActiveAgentSlots(t *testing.T) {
-	f := newSetupFixture(t, servertest.Options{})
+	f := newSetupFixture(t, servertest.Options{Package: toolPackage(t)})
 	f.init(t, nil)
 	f.add(t, agentSetup("alice"))
 	f.add(t, map[string]any{"person_id": "human", "person_name": "Human", "person_type": "human", "is_active": false})
@@ -117,7 +127,7 @@ func TestHumanOnlyAndUnresolvedToolSlotsProduceNoToolAlerts(t *testing.T) {
 func TestUsageCheckIsSharedByTheToolCardAndAlerts(t *testing.T) {
 	for _, name := range []string{"codex", "claude", "grok"} {
 		t.Run(name, func(t *testing.T) {
-			f := newSetupFixture(t, servertest.Options{})
+			f := newSetupFixture(t, servertest.Options{Package: toolPackage(t)})
 			f.init(t, nil)
 			f.API.StartSystemSession()
 			t.Cleanup(f.API.FinishSystemSession)
@@ -196,7 +206,7 @@ func TestUsageCheckIsSharedByTheToolCardAndAlerts(t *testing.T) {
 }
 
 func TestUsageProbeOutlivesItsReaderAndDoesNotRestoreLoggedOutUsage(t *testing.T) {
-	f := newSetupFixture(t, servertest.Options{})
+	f := newSetupFixture(t, servertest.Options{Package: toolPackage(t)})
 	service, _ := seedDiagnosticTool(t, f, "claude")
 	started := make(chan int, 2)
 	release := make(chan struct{})

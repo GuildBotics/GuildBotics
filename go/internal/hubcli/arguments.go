@@ -145,11 +145,20 @@ type environmentArguments struct {
 	Login     *environmentTool           `cmd:""`
 	Usage     *environmentTool           `cmd:""`
 	Terms     *environmentTool           `cmd:""`
+	Select    *environmentSelection      `cmd:""`
 	Image     *environmentImageArguments `cmd:""`
 }
 
 type environmentTool struct {
 	Tool string `arg:""`
+}
+
+type environmentSelection struct {
+	Tool     string `arg:""`
+	Judgment string
+	Method   string
+	Use      []string `sep:"none"`
+	Machine  []string `sep:"none"`
 }
 
 type environmentImageArguments struct {

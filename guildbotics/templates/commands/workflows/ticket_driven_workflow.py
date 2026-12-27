@@ -20,6 +20,7 @@ COMMAND_METADATA = {
         "ja": ("対応可能なチケットまたは PR を1件取得し、AI CLIツールへ委譲します。"),
     },
     "routine": True,
+    "requires": ["cli_agent"],
 }
 
 

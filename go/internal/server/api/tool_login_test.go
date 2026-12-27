@@ -15,6 +15,7 @@ import (
 	"github.com/coder/websocket"
 
 	"guildbotics/go/internal/base/basetest"
+	"guildbotics/go/internal/environment/choicetest"
 	"guildbotics/go/internal/server/api"
 	"guildbotics/go/internal/server/ops/toollogin"
 	"guildbotics/go/internal/server/servertest"
@@ -50,6 +51,7 @@ func TestBrowserAuthDialogueSealsLoginAndUpdatesStatus(t *testing.T) {
 			}, nil
 		},
 	}
+	choicetest.Choose(t, f.Data(), "", "codex", nil)
 	a := api.New(api.Options{Data: f.Data(), Auth: f.Auth, Workspace: f.Workspace(), ToolLogin: service})
 	// Use a TCP or in-memory HTTP connection through the same API dispatcher.
 	client := basetest.ServeInMemory(t, a.Handler())
