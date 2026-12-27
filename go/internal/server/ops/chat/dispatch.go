@@ -29,11 +29,14 @@ type Dispatcher struct {
 	Client          integrations.ChatService
 	Ready           func(channel string) bool
 	ThreadBusy      func(channel, thread string) bool
-	People          []Person
-	Language        string
-	AttemptLimit    int
-	Recorder        Recorder
-	Log             *slog.Logger
+	// People instruct the team by posting. Unidentified are accounts of
+	// people registered on the Hub beside others, who therefore do not.
+	People       []Person
+	Unidentified []string
+	Language     string
+	AttemptLimit int
+	Recorder     Recorder
+	Log          *slog.Logger
 }
 
 // Recorder records what became of a thread's attempt in its run's trace.
@@ -164,7 +167,7 @@ func (d Dispatcher) Next(ctx context.Context, now time.Time) (*Batch, error) {
 				}
 				continue
 			}
-			batch, err := d.prepare(ctx, channel, thread, first, rows, processed(cursor))
+			batch, err := d.prepare(ctx, channel, thread, first, rows, processed(cursor), now)
 			if err != nil && ctx.Err() != nil {
 				return nil, err
 			}
@@ -217,7 +220,7 @@ func (d Dispatcher) wakeRetry(first map[string]any, rows []map[string]any) bool 
 	})
 }
 
-func (d Dispatcher) prepare(ctx context.Context, channel, thread string, first map[string]any, rows []map[string]any, handled []string) (*Batch, error) {
+func (d Dispatcher) prepare(ctx context.Context, channel, thread string, first map[string]any, rows []map[string]any, handled []string, now time.Time) (*Batch, error) {
 	self, err := d.Client.BotIdentity(ctx)
 	if err != nil {
 		return nil, err
@@ -240,14 +243,23 @@ func (d Dispatcher) prepare(ctx context.Context, channel, thread string, first m
 	if err != nil {
 		return nil, err
 	}
-	mentioned := false
-	startedThread := false
-	for _, row := range cached {
+	labels := map[string]string{}
+	for _, person := range d.People {
+		labels[person.Account] = person.ID
+	}
+	labels[self.UserID] = d.Person
+	addressed := func(row map[string]any) bool {
 		mentions, _ := row["mentions"].([]any)
-		mentioned = mentioned || slices.Contains(mentions, any(self.UserID))
+		return slices.Contains(mentions, any(self.UserID))
+	}
+	// Only the team brings the member into a thread, as only it starts a run.
+	mentioned, startedThread := false, false
+	note := func(row map[string]any) {
+		mentioned = mentioned || labels[recordText(row, "author_id")] != "" && addressed(row)
 	}
 	previous := map[string]map[string]any{}
 	for _, row := range cached {
+		note(row)
 		if position(row) < position(first) {
 			previous[position(row)] = row
 		}
@@ -267,7 +279,7 @@ func (d Dispatcher) prepare(ctx context.Context, channel, thread string, first m
 				return nil, err
 			}
 			fetched = append(fetched, row)
-			mentioned = mentioned || slices.Contains(event.Mentions, self.UserID)
+			note(row)
 			if !event.IsThreadReply && event.AuthorID == self.UserID {
 				startedThread = true
 			}
@@ -298,30 +310,30 @@ func (d Dispatcher) prepare(ctx context.Context, channel, thread string, first m
 		policy = "strict"
 	}
 	var ids []string
-	respond := false
+	respond, unidentified := false, false
 	var target string
-	labels := map[string]string{}
-	for _, person := range d.People {
-		labels[person.Account] = person.ID
-	}
-	labels[self.UserID] = d.Person
 	for _, row := range batch {
 		ids = append(ids, recordText(row, "event_id"))
 		if recordText(row, "author_id") == self.UserID {
 			continue
 		}
-		mentions, _ := row["mentions"].([]any)
-		addressed := slices.Contains(mentions, any(self.UserID))
 		if labels[recordText(row, "author_id")] == "" {
 			// Nobody outside the team starts a run by posting: what they wrote
 			// is only read once someone of the team asks.
-			if addressed && d.Log != nil {
+			unidentified = unidentified || addressed(row) && slices.Contains(d.Unidentified, recordText(row, "author_id"))
+			if addressed(row) && d.Log != nil {
 				d.Log.Warn("a chat message by someone outside the team starts no run", "person", d.Person, "channel", channel, "message", recordText(row, "message_id"))
 			}
 			continue
 		}
 		target = recordText(row, "message_id")
-		respond = respond || addressed || policy != "muted" && len(mentions) == 0 && (policy == "social" || mentioned || startedThread)
+		mentions, _ := row["mentions"].([]any)
+		respond = respond || addressed(row) || policy != "muted" && len(mentions) == 0 && (policy == "social" || mentioned || startedThread)
+	}
+	if !respond && unidentified {
+		batch := d.failed(channel, thread, first)
+		batch.IDs = ids
+		return nil, d.giveUp(ctx, batch, Failure{Final: true, Notice: base.T(d.Language, "commands.workflows.chat_conversation_workflow.several_people")}, "failed", now)
 	}
 	if !respond {
 		return nil, d.Store.settle(d.Service, d.Person, channel, ids, nil)

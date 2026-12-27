@@ -83,8 +83,9 @@ func (f *Factory) slackBase() string {
 	return strings.TrimRight(f.config.SlackBaseURL, "/")
 }
 
-// ChatAccount resolves a roster entry using that member's own credentials; ""
-// is a member without an account, and an error an outage that hides it.
+// ChatAccount resolves a roster entry: an AI member is whom its own
+// credentials say, and a person is the account in the settings. "" is a member
+// without an account, and an error an outage that hides it.
 func (f *Factory) ChatAccount(ctx context.Context, person map[string]any, subscribed bool) (string, error) {
 	if person["person_type"] == "agent" && person["is_active"] != true {
 		return "", nil
@@ -94,10 +95,10 @@ func (f *Factory) ChatAccount(ctx context.Context, person map[string]any, subscr
 	case "local":
 		return "local-" + id, nil
 	case "slack":
-		fields, _ := person["account_info"].(map[string]any)
-		account, _ := fields["slack_user_id"].(string)
-		if account = strings.TrimSpace(account); account != "" || person["person_type"] != "agent" {
-			return account, nil
+		if person["person_type"] != "agent" {
+			fields, _ := person["account_info"].(map[string]any)
+			account, _ := fields["slack_user_id"].(string)
+			return strings.TrimSpace(account), nil
 		}
 		peer := *f
 		peer.config.PersonID = id

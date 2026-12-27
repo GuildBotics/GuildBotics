@@ -332,8 +332,12 @@ func TestConfigEmbeddedBranvilWorkspacesAndMemberProfiles(t *testing.T) {
 	if got := host.Want(200, "GET", "/members/agent1", branviltest.OwnerToken, nil).S("avatar_url"); got != pictured {
 		t.Fatal("invalid picture replaced code host avatar")
 	}
-	human["person_id"], human["person_name"] = "human2", "Another"
-	f.add(t, human)
+	// People registered before a Hub had only one are still edited.
+	replaceFixtureFile(t, filepath.Join(f.identity(), "team/members/human2/identity.yml"), "person_id: human2\nname: Second\nperson_type: human\n")
+	replaceFixtureFile(t, filepath.Join(f.config(), "team/members/human2/member.yml"), "is_active: false\n")
+	human["person_id"], human["person_name"], human["config_dir"] = "human2", "Another", f.config()
+	human["expected_revisions"] = f.result(t, "GET", "/config/members/human2", nil, 200)["revisions"]
+	f.request(t, "PUT", "/config/members/human2", human, 200)
 	if got := host.Want(200, "GET", "/members/"+owner, branviltest.OwnerToken, nil).S("display_name"); got != "Person" {
 		t.Fatalf("owner name after second human: %s", got)
 	}

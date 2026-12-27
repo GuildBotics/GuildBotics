@@ -336,6 +336,15 @@ func (s Setup) SaveMember(id string, f MemberForm, expected config.Revisions, cr
 			return err
 		}
 		human := *f.Type == "human"
+		if human && (member == nil || textAt(lenientMapping(previous), "person_type", "") != "human") {
+			others, err := config.Humans(s.Repository.IdentityRoot(), id)
+			if err != nil {
+				return err
+			}
+			if len(others) > 0 {
+				return &Refusal{Code: "person_human_registered", Key: "setup.person_human_registered", Params: []string{"members", strings.Join(others, ", ")}}
+			}
+		}
 		account := mappingValue(lenientMapping(previous)["account_info"])
 		account["git_user"], account["git_email"] = f.Name, f.GitEmail
 		keys := map[string]string{}

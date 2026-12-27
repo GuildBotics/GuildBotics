@@ -138,7 +138,7 @@ Access stays paused. On the Hub, run `guildbotics machine list`. Compare the bac
 
 1. On the Hub, an administrator runs `sudo sh scripts/hub-server.sh forward-setup` once, checks `sudo sh scripts/hub-server.sh forward-status`, then the owner restarts the Hub. Press **Add machine** in **Settings → Machines** and turn on the operating system of the machine to connect. The join command appears once its client is built, next to the host key fingerprint.
 2. On the other machine, use the scripts from the same release. Run `sh scripts/hub-forward.sh join --hub HOST` or on Windows `powershell -File scripts/hub-forward.ps1 -Action join -Hub HOST`. Compare the SSH fingerprint before accepting. The script uses a dedicated key.
-3. Compare the machine name and approval code on both screens. Choose roles based on how you use the machine, then approve it.
+3. Compare the machine name and approval code on both screens. Choose roles based on how you use the machine, then approve it. Give the Owner and Member roles only to machines that the owner alone uses.
    - To develop with an interactive agent while using the GuildBotics screens, select **Owner and Member**. Interactive agents running under the same OS account as you can also operate the Hub as the owner.
    - To keep agents from acting as the owner, select **Member only** on the machine that runs them. You can't use the GuildBotics screens on that machine.
 

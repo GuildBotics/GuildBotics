@@ -184,11 +184,11 @@ func (s *serviceChat) Next(ctx context.Context, person string) (*scheduler.ChatW
 	if err != nil {
 		return nil, err
 	}
-	people, language, err := s.roster(ctx, factory)
+	people, unidentified, language, err := s.roster(ctx, factory)
 	if err != nil {
 		return nil, err
 	}
-	dispatch := chat.Dispatcher{AttemptLimit: s.attemptLimit, People: people, Language: language, Store: chat.Store{Writes: base.NewSharedWrites(s.setting.IdentityRoot, s.setting.Workspace)},
+	dispatch := chat.Dispatcher{AttemptLimit: s.attemptLimit, People: people, Unidentified: unidentified, Language: language, Store: chat.Store{Writes: base.NewSharedWrites(s.setting.IdentityRoot, s.setting.Workspace)},
 		Service: provider, Person: person, Client: client, Recorder: chatRecorder{s.setting, person}, Log: s.setting.Log, ThreadBusy: func(channel, thread string) bool {
 			if s.boundary == nil {
 				return false
@@ -289,31 +289,41 @@ func chatConfiguration(root string) (map[string]any, error) {
 	return chatConfig, nil
 }
 
-func (s *serviceChat) roster(ctx context.Context, factory *integrations.Factory) ([]chat.Person, string, error) {
+// roster is who instructs the team in the chat, and the accounts of the people
+// who do not as long as the Hub has several.
+func (s *serviceChat) roster(ctx context.Context, factory *integrations.Factory) (people []chat.Person, unidentified []string, language string, err error) {
 	root := filepath.Join(s.setting.Workspace, ".guildbotics", "config")
 	team, err := config.LoadTeam(root, s.setting.IdentityRoot)
 	if err != nil {
-		return nil, "", err
+		return nil, nil, "", err
 	}
-	var people []chat.Person
+	humans, err := config.Humans(s.setting.IdentityRoot, "")
+	if err != nil {
+		return nil, nil, "", err
+	}
 	for _, person := range team.Members {
 		if !person.IsActive && person.PersonType == "agent" {
 			continue
 		}
 		metadata, err := team.MemberSettings(root, s.setting.IdentityRoot, person.PersonID)
 		if err != nil {
-			return nil, "", err
+			return nil, nil, "", err
 		}
 		account, err := factory.ChatAccount(ctx, metadata, chat.HasSubscriptions(metadata))
 		if err != nil {
 			// Who of the team wrote is not known: the messages wait.
-			return nil, "", err
+			return nil, nil, "", err
 		}
-		if account != "" {
+		if account == "" {
+			continue
+		}
+		if config.Instructs(person.PersonType, humans) {
 			people = append(people, chat.Person{ID: person.PersonID, Account: account})
+		} else if person.PersonType == "human" {
+			unidentified = append(unidentified, account)
 		}
 	}
-	return people, team.Language, nil
+	return people, unidentified, team.Language, nil
 }
 
 func (s *serviceChat) Status(status map[string]any) {

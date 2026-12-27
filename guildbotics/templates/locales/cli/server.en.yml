@@ -85,6 +85,7 @@ en:
   backup_kept: "Backups retained in %{path}"
   machine_help: "guildbotics machine list\nguildbotics machine approve <CODE> [--owner] [--member] [--runner] [--backup]\nguildbotics machine reject <CODE>\nguildbotics machine resume <ID>\nguildbotics machine disconnect <ID>\n--owner  Use the GuildBotics screens\n--member  Call agents in interactive mode\n--backup  Receive and copy Hub backups\n--runner  Run isolated environments for members and CI\n"
   machine_warning: "Agents on this machine can act as the owner."
+  machine_own_only: "Give the Owner and Member roles only to machines that you alone use. Anyone else using one could run the AI CLI tools on your contract."
   machine_paused: "Backup taken at %{time}. Disconnect any machine revoked since then before resuming access."
   machine_revoked: "Machine disconnected or role removed. Run leave to clean up, then join again."
   machine_role: "This machine lacks the required role. Run join to request a role change."
