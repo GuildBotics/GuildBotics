@@ -30,8 +30,9 @@ type Service struct {
 	Data, Package string
 	Keychain      config.Keychain
 	Log           *slog.Logger
-	// Prepare finds the ready snapshot and device resources for a login.
-	Prepare func(context.Context, string) (vm.Boot, Private, error)
+	// Prepare finds the workspace's ready snapshot with the tool named, and
+	// the device resources, for a login.
+	Prepare func(ctx context.Context, workspace, tool string) (vm.Boot, Private, error)
 
 	loansMu sync.Mutex
 	loans   map[string]*activeLoans
@@ -231,7 +232,7 @@ func (s *Service) run(ctx context.Context, workspace string, t Tool, files confi
 	if s.Prepare == nil || len(argv) == 0 {
 		return vm.PrivateSession{}, &vm.Failure{Key: "intelligences.inference.secret_unavailable"}
 	}
-	boot, run, err := s.Prepare(ctx, workspace)
+	boot, run, err := s.Prepare(ctx, workspace, t.Name)
 	if err != nil {
 		return vm.PrivateSession{}, err
 	}

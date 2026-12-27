@@ -673,7 +673,7 @@ func (s *Started) run(ctx context.Context) (wire.CommandReplyJson, error) {
 	if err != nil {
 		return wire.CommandReplyJson{}, commandFailure{err}
 	}
-	tools, err := r.allowedTools(roots, c.Path, team.Language, c.PersonID, s.uses, c.Args)
+	c.Tools, err = r.allowedTools(roots, c.Path, team.Language, c.PersonID, s.uses, c.Args)
 	if err != nil {
 		return wire.CommandReplyJson{}, notAllowed(err)
 	}
@@ -688,7 +688,7 @@ func (s *Started) run(ctx context.Context) (wire.CommandReplyJson, error) {
 				r.Boundary.SetWaiting(c.RunID, waiting)
 			}
 		}
-		placed, err = r.Placement.Place(ctx, Placing{Command: c, Host: device, Guest: guest, Interrupted: s.interrupted, Log: s.setting.Log, Waiting: waiting, HubOnly: allowed != nil, Tools: tools})
+		placed, err = r.Placement.Place(ctx, Placing{Command: c, Host: device, Guest: guest, Interrupted: s.interrupted, Log: s.setting.Log, Waiting: waiting, HubOnly: allowed != nil})
 		if err != nil {
 			return wire.CommandReplyJson{}, err
 		}

@@ -64,12 +64,17 @@ type Facts struct {
 // sentences in language.
 func (r *Runner) Facts(ctx context.Context, s Setting, language string) *Facts {
 	f := &Facts{tools: map[string]string{}, services: map[string]bool{}}
-	if err := r.Available(ctx, s); err != nil {
+	device, err := r.Available(ctx, s)
+	if err != nil {
 		f.environment = environment.Spoken(err, language)
 	}
 	if tools, err := toollogin.Catalog(); err == nil && r.ToolLogin != nil {
 		for _, tool := range tools {
 			f.tools[tool.Name] = r.ToolLogin.Refusal(tool, language, "own")
+			if f.environment == "" && f.tools[tool.Name] == "" {
+				_, unready := device.Boot([]string{tool.Name})
+				f.tools[tool.Name] = environment.Spoken(unready, language)
+			}
 		}
 	}
 	configDir := filepath.Join(s.Workspace, ".guildbotics", "config")

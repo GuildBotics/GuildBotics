@@ -226,6 +226,7 @@ export function AgentEnvironmentCard({ focusElement }: { focusElement?: string }
                           })
                         : t("setup.intelligence.environment.buildDownloadsNone")}
                     </Text>
+                    {data.snapshot.partial ? <Text size="sm">{data.snapshot.partial}</Text> : null}
                     {data.snapshot.next_retry_at != null ? (
                       <Text size="sm">
                         <Trans

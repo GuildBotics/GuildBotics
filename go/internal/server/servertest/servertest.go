@@ -106,6 +106,9 @@ type Options struct {
 	Package string
 	// NoEnvironmentStandIn lets workspace preflight report an unavailable runtime.
 	NoEnvironmentStandIn bool
+	// Runtime is what the environment is read with, holding the snapshots the
+	// workspace has.
+	Runtime *vm.Runtime
 	// Inherited supplies the fixture server’s environment for configured keys.
 	Inherited func(string) (string, bool)
 	// HoldAwake keeps the machine awake while a command runs; nothing by
@@ -201,9 +204,14 @@ func New(t *testing.T, opts Options) *Fixture {
 		// workspace's snapshot; it holds no image.
 		Environment: &opsenvironment.Service{
 			Data: data, IdentityRoot: filepath.Join(root, "identity"), Home: filepath.Join(root, "home"),
-			Package: opts.Package, StandIn: !opts.NoEnvironmentStandIn,
-			Runtime: func(context.Context) (*vm.Runtime, error) { return nil, ErrNoRuntime },
-			Log:     slog.New(slog.DiscardHandler),
+			Package: opts.Package, StandIn: !opts.NoEnvironmentStandIn && opts.Runtime == nil,
+			Runtime: func(context.Context) (*vm.Runtime, error) {
+				if opts.Runtime != nil {
+					return opts.Runtime, nil
+				}
+				return nil, ErrNoRuntime
+			},
+			Log: slog.New(slog.DiscardHandler),
 		},
 	})
 	token, err := os.ReadFile(f.Auth.OwnerTokenPath())

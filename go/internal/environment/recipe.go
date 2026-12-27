@@ -4,11 +4,13 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 
 	"guildbotics/go/internal/base"
@@ -18,10 +20,18 @@ import (
 // Step is one script a snapshot is built with.
 type Step = vm.BuildStep
 
+// toolLimit is how long one AI CLI tool may take to download: a provider that
+// never answers does not take the time of the whole build.
+const toolLimit = 10 * time.Minute
+
 // Recipe is everything that changes a snapshot's contents, in order.
 type Recipe struct {
 	Image string
 	Steps []Step
+	// Tools are the AI CLI tools it installs, each in the step of its name.
+	Tools []string
+
+	labels map[string]string
 }
 
 // LoadRecipe reads the recipe the templates directory ships, with only the AI
@@ -40,6 +50,7 @@ func LoadRecipe(templates string, tools []string) (Recipe, error) {
 	}
 	type provisioned struct {
 		Name    string `json:"name"`
+		Label   string `json:"label"`
 		Package string `json:"package"`
 		Install string `json:"install"`
 	}
@@ -81,22 +92,97 @@ func LoadRecipe(templates string, tools []string) (Recipe, error) {
 	node += fmt.Sprintf("curl -fsSL \"https://nodejs.org/dist/v%[1]s/%[2]s.tar.gz\" -o /tmp/node.tar.gz\necho \"$sha256  /tmp/node.tar.gz\" | sha256sum -c -\nrm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack\ntar -xzf /tmp/node.tar.gz -C /usr/local --strip-components=1 --no-same-owner \"%[2]s/LICENSE\" \"%[2]s/bin\" \"%[2]s/include\" \"%[2]s/lib\" \"%[2]s/share\"\nrm -f /tmp/node.tar.gz\nnode --version",
 		pins.NodeVersion, archive)
 	step("node", node)
-	var packages []string
+	recipe := Recipe{Image: pins.Image, labels: map[string]string{}}
 	for _, p := range provision {
+		script := p.Install
 		if p.Package != "" {
-			packages = append(packages, p.Package)
+			script = "npm install -g " + base.ShellJoin(p.Package) + "\nnpm cache clean --force"
 		}
-	}
-	if len(packages) > 0 {
-		step("npm", "npm install -g "+base.ShellJoin(packages...)+"\nnpm cache clean --force")
-	}
-	for _, p := range provision {
-		if p.Install != "" {
-			step(p.Name, p.Install)
-		}
+		steps = append(steps, Step{Label: p.Name, Script: script, Limit: toolLimit})
+		recipe.Tools, recipe.labels[p.Name] = append(recipe.Tools, p.Name), p.Label
 	}
 	step("git", "git --version")
-	return Recipe{Image: pins.Image, Steps: steps}, nil
+	recipe.Steps = steps
+	return recipe, nil
+}
+
+// With are r and what is left of it without some of its AI CLI tools, the
+// most tools first, that have all the tools named.
+func (r Recipe) With(tools []string) []Recipe {
+	if !r.has(tools) {
+		return nil
+	}
+	found := []Recipe{r}
+	for i := 0; i < len(found); i++ {
+		for _, tool := range found[i].Tools {
+			part := found[i].without(tool)
+			if !slices.Contains(tools, tool) && !slices.ContainsFunc(found, func(other Recipe) bool { return slices.Equal(other.Tools, part.Tools) }) {
+				found = append(found, part)
+			}
+		}
+	}
+	return found
+}
+
+// has is whether r installs all the AI CLI tools named.
+func (r Recipe) has(tools []string) bool {
+	return !slices.ContainsFunc(tools, func(tool string) bool { return !slices.Contains(r.Tools, tool) })
+}
+
+// missing are the labels of the AI CLI tools of r that part is without.
+func (r Recipe) missing(part Recipe) string {
+	var labels []string
+	for _, tool := range r.Tools {
+		if !slices.Contains(part.Tools, tool) {
+			labels = append(labels, r.labels[tool])
+		}
+	}
+	return strings.Join(labels, ", ")
+}
+
+// Part is a ready snapshot of what is left of a recipe without some of its
+// AI CLI tools.
+type Part struct {
+	Path   string
+	Recipe Recipe
+}
+
+// Parts are the workspace's ready snapshots of what is left of r, on the
+// image held, without some of its AI CLI tools, the most tools first.
+func (r Recipe) Parts(workspace, held string) []Part {
+	var parts []Part
+	for _, left := range r.With(nil)[1:] {
+		if path, err := PreparedSnapshot(workspace, left.Name(held)); err == nil {
+			parts = append(parts, Part{path, left})
+		}
+	}
+	return parts
+}
+
+// without is r without the AI CLI tool named.
+func (r Recipe) without(tool string) Recipe {
+	r.Steps = slices.DeleteFunc(slices.Clone(r.Steps), func(s Step) bool { return s.Label == tool })
+	r.Tools = slices.DeleteFunc(slices.Clone(r.Tools), func(t string) bool { return t == tool })
+	return r
+}
+
+// Build builds r's snapshot of the workspace, on the image held, with build.
+// When an AI CLI tool cannot be installed, it tells failed the tool's label
+// and also builds what is left without it, unless that is ready, so that only
+// the runs that need the tool wait for it. The error is that of r itself.
+func (r Recipe) Build(workspace, held string, build func(Recipe) error, failed func(label string)) error {
+	err := build(r)
+	for left, last := r, err; ; last = build(left) {
+		failure, ok := errors.AsType[*vm.Failure](last)
+		if !ok || !slices.Contains(left.Tools, failure.Step) {
+			return err
+		}
+		failed(r.labels[failure.Step])
+		left = left.without(failure.Step)
+		if _, unready := PreparedSnapshot(workspace, left.Name(held)); unready == nil {
+			return err
+		}
+	}
 }
 
 // Name is the snapshot's name: the digest of the recipe, on the image held

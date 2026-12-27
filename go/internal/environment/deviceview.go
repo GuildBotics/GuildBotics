@@ -38,6 +38,9 @@ type SnapshotView struct {
 	NextRetryAt *uint64  `json:"next_retry_at"`
 	BuildDue    bool     `json:"build_due"`
 	Output      []string `json:"output"`
+	// Partial says which commands start while the snapshot is not ready, ""
+	// when none does.
+	Partial string `json:"partial"`
 }
 
 // ImageView is the base image the declaration names and what the runtime

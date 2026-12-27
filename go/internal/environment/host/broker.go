@@ -18,8 +18,8 @@ import (
 // decides it; the guest never chooses its person or workspace.
 type Invocation struct {
 	RegisteredFor func(string) (bool, error) `json:"-"`
-	// ReadsOthers is why the turn under way may not read what people outside
-	// the team wrote; nil when it may.
+	// ReadsOthers is why the run may not read what people outside the team
+	// wrote for its AI CLI; nil when it may.
 	ReadsOthers func() error `json:"-"`
 
 	ParticipantLabels map[string]string  `json:"-"`

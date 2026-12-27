@@ -151,7 +151,7 @@ func testRejectedFreshLogin(t *testing.T, order string) {
 		t.Fatal(err)
 	}
 	var rotations atomic.Int32
-	service.Prepare = func(context.Context, string) (vm.Boot, Private, error) {
+	service.Prepare = func(context.Context, string, string) (vm.Boot, Private, error) {
 		return vm.Boot{}, func(_ context.Context, _ vm.Boot, _ vm.Process, _ map[string][]byte, capture []string, _ vm.Dialogue) (vm.PrivateSession, error) {
 			rotations.Add(1)
 			fresh := accountFiles(tool, "refreshed-synthetic", time.Now().Add(time.Hour))
@@ -302,7 +302,7 @@ func TestUsageSealsRotationBeforeFailureAndClearsMarkerOnlyForAValidReading(t *t
 	next := accountFiles(tool, "next-synthetic", time.Now().Add(2*time.Hour))
 	expected, _, _ := tool.access(next)
 	phase := 0
-	service.Prepare = func(context.Context, string) (vm.Boot, Private, error) {
+	service.Prepare = func(context.Context, string, string) (vm.Boot, Private, error) {
 		return vm.Boot{}, func(_ context.Context, boot vm.Boot, process vm.Process, given map[string][]byte, capture []string, d vm.Dialogue) (vm.PrivateSession, error) {
 			if d.Interactive || boot.Network.Unrestricted || boot.Network.LocalNetwork || len(given) != 1 ||
 				len(capture) != 1 || len(boot.Network.Domains) == 0 || process.Argv[len(process.Argv)-1] != tool.Name {

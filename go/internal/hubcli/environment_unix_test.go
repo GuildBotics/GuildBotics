@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"guildbotics/go/internal/base/basetest"
+	"guildbotics/go/internal/environment"
 )
 
 // The tool commands speak the language of the workspace's own project: neither
@@ -97,16 +98,20 @@ func TestAToolIsChosenByItsTermsBeforeItIsDownloaded(t *testing.T) {
 	}
 	build()
 	// The terms end with the command that chooses all they offer here.
-	terms, _, err := run("en", "terms", "codex")
-	if err != nil {
-		t.Fatal(err)
+	offered := func(tool string) []string {
+		t.Helper()
+		terms, _, err := run("en", "terms", tool)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, shown, found := strings.Cut(terms, "guildbotics environment select ")
+		if !found {
+			t.Fatal(terms)
+		}
+		shown, _, _ = strings.Cut(shown, "`")
+		return append([]string{"select"}, strings.Fields(shown)...)
 	}
-	_, shown, found := strings.Cut(terms, "guildbotics environment select ")
-	if !found {
-		t.Fatal(terms)
-	}
-	shown, _, _ = strings.Cut(shown, "`")
-	choose := append([]string{"select"}, strings.Fields(shown)...)
+	choose := offered("codex")
 	stale := slices.Clone(choose)
 	stale[slices.Index(stale, "--judgment")+1] = "stale"
 	if _, _, err := run("en", stale...); err == nil {
@@ -121,4 +126,16 @@ func TestAToolIsChosenByItsTermsBeforeItIsDownloaded(t *testing.T) {
 		t.Fatal(err, out, errOut)
 	}
 	build()
+	// A tool that offers no use here can still be downloaded, and only that.
+	if out, errOut, err := run("en", offered("grok")...); err != nil {
+		t.Fatal(err, out, errOut)
+	}
+	build("grok")
+	choices, err := environment.ReadChoices(filepath.Join(env.Home, "machine", "data"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if view := choices.View("grok"); len(view.Uses) != 0 || !slices.Equal(view.Machines, []string{environment.HubMachine}) {
+		t.Errorf("%+v", view)
+	}
 }

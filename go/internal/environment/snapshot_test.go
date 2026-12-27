@@ -76,7 +76,7 @@ func TestRecipeMatchesTheFrozenPythonScriptsAndDigest(t *testing.T) {
 		t.Fatalf("%s, %d steps", recipe.Image, len(recipe.Steps))
 	}
 	for i, step := range recipe.Steps {
-		if step != golden.Steps[i] {
+		if step.Label != golden.Steps[i].Label || step.Script != golden.Steps[i].Script {
 			t.Errorf("%s: %q", step.Label, step.Script)
 		}
 	}

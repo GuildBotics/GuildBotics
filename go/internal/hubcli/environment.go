@@ -300,7 +300,7 @@ func (e cliEntry) terms(w io.Writer, data, name, language string) error {
 		return err
 	}
 	offered := choices.Offered(name)
-	if len(offered.Uses) == 0 || len(offered.Machines) == 0 {
+	if len(offered.Machines) == 0 {
 		return nil
 	}
 	command := []string{"environment", "select", name, "--judgment", offered.Judgment, "--method", offered.Method}
@@ -444,7 +444,7 @@ func (e cliEntry) environmentStatus(view environment.DeviceView, rows []map[stri
 		}
 		return printJSON(e.stdout, map[string]any{"refusal": view.Problem, "setting": view.ProblemSetting, "warning": view.Warning,
 			"runtime": view.Runtime, "network": view.Network, "dns": view.DNS, "tools": rows,
-			"snapshot": project(view.Snapshot, "state", "name", "path", "detail", "next_retry_at"),
+			"snapshot": project(view.Snapshot, "state", "name", "path", "detail", "next_retry_at", "partial"),
 			"image":    project(view.Image, "reference", "architecture", "digest", "digests", "present", "held", "problem", "warning")}, true)
 	}
 	w := e.stdout
@@ -493,6 +493,9 @@ func (e cliEntry) environmentStatus(view environment.DeviceView, rows []map[stri
 		fmt.Fprintf(w, " (%s)", detail)
 	}
 	fmt.Fprintf(w, "\nlocation: %s\n", snapshot.Path)
+	if snapshot.Partial != "" {
+		fmt.Fprintln(w, snapshot.Partial)
+	}
 	if snapshot.NextRetryAt != nil {
 		when := base.FormatRFC3339(time.UnixMilli(int64(*snapshot.NextRetryAt)).Local())
 		fmt.Fprintln(w, base.T(e.language, "intelligences.agent_environment.snapshot.next_retry", "time", when))

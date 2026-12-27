@@ -40,7 +40,7 @@ func claimHub(h *Hub, machine ci.Machine, limits ci.JobLimits) {
 
 // named is a snapshot every runner knows under one name.
 func named(name string) Snapshot {
-	return NewSnapshot(nil, func(string, string) string { return name })
+	return NewSnapshot(nil, func(string, string) []string { return []string{name} })
 }
 
 func work(id, key string) *Work {
@@ -498,7 +498,7 @@ func TestCustomWorkRequiresTheClaimingCPUsSnapshotAndCurrentImage(t *testing.T) 
 	arm, amd := "sha256:"+strings.Repeat("a", 64), "sha256:"+strings.Repeat("b", 64)
 	image := config.BaseImage{Reference: "example/agent:dev", Digests: map[string]string{"arm64": arm, "amd64": amd}}
 	custom := work("custom", "custom")
-	custom.checkout.Snapshot = NewSnapshot(&image, func(_, held string) string { return recipe.Name(held) })
+	custom.checkout.Snapshot = NewSnapshot(&image, func(_, held string) []string { return []string{recipe.Name(held)} })
 	waiting := h.Enqueue(custom)
 	if got := h.preparationImages(filepath.Dir(h.file), "."); len(got) != 2 {
 		t.Fatalf("preparation images %v", got)

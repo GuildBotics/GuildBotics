@@ -38,6 +38,7 @@ ja:
     not_started_for: "このコマンドの環境は、この %{tool} の turn 向けに起動されていません。起動後にメンバーの AI CLI ツールが変わりました。"
     build_start_failed: "ビルド用の環境を起動できませんでした（%{memory_mib} MiB・%{cpus} vCPU）。空きメモリと CPU の設定を確認してください: %{error}"
     build_step_failed: "ビルド手順 '%{step}' が終了コード %{code} で失敗しました。"
+    build_step_timeout: "ビルド手順 '%{step}' が %{minutes} 分以内に終わりませんでした。"
     build_failed: "スナップショットをビルドできませんでした: %{error}"
     remove_failed: "%{path} のスナップショットを削除できませんでした: %{error}"
     images_failed: "この端末の image を読めませんでした: %{error}"
@@ -93,6 +94,8 @@ ja:
     build_running: "このワークスペースのエージェント実行環境は別のビルドが実行中です。"
     invalid_name: "'%{name}' はエージェント実行環境のスナップショットの名前ではありません。"
     not_built: "ビルドが %{path} にスナップショットを残しませんでした。"
+    partial: "%{tools} はまだ環境に入っていません。使わない実行は続けられます。"
+    without_tool: "%{tool} を導入できませんでした。使わない実行を続けられるよう、%{tool} を除いた環境をビルドします。"
   tool:
     not_provisioned: "%{tool} はまだエージェント実行環境に導入されていません。"
     not_chosen: "%{tool} を「%{use}」に使うことは、まだ選ばれていません。設定 → エージェント実行環境で利用条件を確認し、使う範囲を選んでください。"

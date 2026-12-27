@@ -84,14 +84,14 @@ func randomBytes(n int) []byte {
 // runner's own, or the one built on a declared image.
 type Snapshot struct {
 	image *config.BaseImage
-	name  func(runner, held string) string
+	names func(runner, held string) []string
 }
 
-// NewSnapshot is the snapshot whose name on a runner, built on the image
-// digest held there ("" for the default one), is name's answer as asked: "" on
-// a runner that cannot take the run.
-func NewSnapshot(image *config.BaseImage, name func(runner, held string) string) Snapshot {
-	return Snapshot{image, name}
+// NewSnapshot is the snapshot that goes on a runner, built on the image
+// digest held there ("" for the default one), by one of names' answer as
+// asked, the first the runner holds: none on one that cannot take the run.
+func NewSnapshot(image *config.BaseImage, names func(runner, held string) []string) Snapshot {
+	return Snapshot{image, names}
 }
 
 // on is the snapshot's name on the runner that reported report, if it
@@ -111,8 +111,12 @@ func (s Snapshot) on(runner string, report *ci.RunnerReport) (string, bool) {
 			return "", false
 		}
 	}
-	name := s.name(runner, digest)
-	return name, name != "" && slices.Contains(inventory.Snapshots, name)
+	for _, name := range s.names(runner, digest) {
+		if slices.Contains(inventory.Snapshots, name) {
+			return name, true
+		}
+	}
+	return "", false
 }
 
 // Placement is where a run was placed: the Hub's machine (no lease), with
@@ -1024,7 +1028,7 @@ func (h *Hub) rejectUnplaceable(places []placeTotal) {
 				if !remote {
 					continue
 				}
-				if checkout.Snapshot.name(place.name, "") == "" {
+				if len(checkout.Snapshot.names(place.name, "")) == 0 {
 					unchosen = true
 					continue
 				}

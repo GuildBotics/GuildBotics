@@ -30,7 +30,7 @@ func usageProbes(t *testing.T, f setupFixture, names ...string) (started chan st
 		service, _ = seedDiagnosticTool(t, f, name)
 		answers[name] = make(chan string, 1)
 	}
-	service.Prepare = func(context.Context, string) (vm.Boot, toollogin.Private, error) {
+	service.Prepare = func(context.Context, string, string) (vm.Boot, toollogin.Private, error) {
 		return vm.Boot{}, func(ctx context.Context, _ vm.Boot, p vm.Process, files map[string][]byte, _ []string, _ vm.Dialogue) (vm.PrivateSession, error) {
 			name := p.Argv[len(p.Argv)-1]
 			started <- name

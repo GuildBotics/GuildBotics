@@ -21,9 +21,10 @@ func (w Work) uses() []string {
 }
 
 // ToolsAllowed is why the member person's command name with args does not
-// start for source: an AI CLI tool it needs is not allowed there. A command that cannot
-// be read is the run's to report.
-func (r *Runner) ToolsAllowed(s Setting, person, name, source string, args ...string) error {
+// start for source: an AI CLI tool it needs is not allowed there, or device,
+// unless nil, has no environment with it yet. A command that cannot be read is
+// the run's to report.
+func (r *Runner) ToolsAllowed(s Setting, device *environment.Device, person, name, source string, args ...string) error {
 	configDir := filepath.Join(s.Workspace, ".guildbotics", "config")
 	team, err := config.LoadTeam(configDir, s.IdentityRoot)
 	if err != nil {
@@ -34,7 +35,10 @@ func (r *Runner) ToolsAllowed(s Setting, person, name, source string, args ...st
 	if err != nil {
 		return nil
 	}
-	_, err = r.allowedTools(roots, path, team.Language, person, Work{Source: source}.uses(), args)
+	tools, err := r.allowedTools(roots, path, team.Language, person, Work{Source: source}.uses(), args)
+	if err == nil && device != nil {
+		_, err = device.Boot(tools)
+	}
 	return err
 }
 

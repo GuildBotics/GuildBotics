@@ -18,6 +18,7 @@ import (
 	"guildbotics/go/internal/environment"
 	"guildbotics/go/internal/observability"
 	"guildbotics/go/internal/protocol"
+	"guildbotics/go/internal/server/ops/chat"
 	"guildbotics/go/internal/server/ops/commands"
 	"guildbotics/go/internal/server/ops/execution"
 	"guildbotics/go/internal/server/runhistory"
@@ -49,10 +50,12 @@ type pendingSchedule struct {
 }
 
 type member struct {
-	requests                                              chan func(context.Context, bool)
-	nextInstruction                                       time.Time
-	lastSource                                            string
-	environmentProblem                                    string
+	requests           chan func(context.Context, bool)
+	nextInstruction    time.Time
+	lastSource         string
+	environmentProblem string
+	// device is the Hub as the cycle under way found it.
+	device                                                *environment.Device
 	toolProblems                                          map[string]string
 	person, name, language                                string
 	tickets, code                                         branvil.PatrolSource
@@ -171,7 +174,8 @@ func (m *member) cycle(ctx context.Context, r *running, wake bool, local time.Ti
 	if r.opts.Host != nil && !r.opts.Host.MemberRunsEnabled() {
 		return deferred
 	}
-	if err := r.opts.Runner.Available(ctx, r.opts.Setting); err != nil {
+	device, err := r.opts.Runner.Available(ctx, r.opts.Setting)
+	if err != nil {
 		reason := err.Error()
 		if reason != m.environmentProblem {
 			r.opts.Setting.Log.Warn(base.T(m.language, "drivers.task_scheduler.environment_deferred", "reason", reason), "person", m.person)
@@ -183,6 +187,7 @@ func (m *member) cycle(ctx context.Context, r *running, wake bool, local time.Ti
 		r.opts.Setting.Log.Info(base.T(m.language, "drivers.task_scheduler.environment_resumed"), "person", m.person)
 		m.environmentProblem = ""
 	}
+	m.device = device
 	now := wallTime(local)
 	started := r.opts.Setting.Now()
 	settings := r.settings
@@ -276,7 +281,7 @@ func (m *member) cycle(ctx context.Context, r *running, wake bool, local time.Ti
 			return result
 		}
 	}
-	if settings.EventQueue && r.opts.Chat != nil {
+	if settings.EventQueue && r.opts.Chat != nil && m.allowed(r, chat.Command, "event_queue") {
 		m.lastSource = "event_queue"
 		work, err := r.opts.Chat.Next(ctx, m.person)
 		if err != nil {
@@ -319,13 +324,17 @@ func (m *member) cycle(ctx context.Context, r *running, wake bool, local time.Ti
 }
 
 // allowed is whether the AI CLI tools the command line needs may be used for
-// source. One that may not waits unstarted, its reason told once.
+// source. One that may not waits unstarted, its reason told once; a chat
+// request whose tool is not chosen goes on, to be told so in its thread.
 func (m *member) allowed(r *running, line, source string) bool {
 	words, err := splitCommand(line)
 	if err != nil || len(words) == 0 || r.opts.Runner == nil {
 		return true
 	}
-	if err := r.opts.Runner.ToolsAllowed(r.opts.Setting, m.person, words[0], source, words[1:]...); err != nil {
+	if err := r.opts.Runner.ToolsAllowed(r.opts.Setting, m.device, m.person, words[0], source, words[1:]...); err != nil {
+		if _, unchosen := errors.AsType[*environment.NotAllowed](err); unchosen && source == "event_queue" {
+			return true
+		}
 		if reason := environment.Spoken(err, m.language); reason != m.toolProblems[line] {
 			r.opts.Setting.Log.Warn(base.T(m.language, "drivers.task_scheduler.environment_deferred", "reason", reason), "person", m.person, "command", words[0])
 			m.toolProblems[line] = reason

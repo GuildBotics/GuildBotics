@@ -7,7 +7,6 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"path/filepath"
-	"slices"
 	"sync/atomic"
 
 	"guildbotics/go/internal/base"
@@ -41,7 +40,7 @@ func (p *Placer) Place(ctx context.Context, run commands.Placing) (*commands.Pla
 	}
 	c := run.Command
 	device := environment.ReadDevice(ctx, run.Host, c.Workspace, run.Guest.Machine())
-	if device.Refusal != nil {
+	if _, err := device.Boot(c.Tools); err != nil {
 		// The run refuses to start on its own.
 		return hubPlaced, nil
 	}
@@ -150,20 +149,22 @@ func (p *Placer) work(run commands.Placing, device *environment.Device, app *bra
 	return WithCheckout(c.RunID, Checkout{Key: key, Repository: repository, Subject: subject, Snapshot: remoteSnapshot(run, device.Image)}), nil
 }
 
-// remoteSnapshot is the snapshot a runner needs for this run: the one it
-// builds with the AI CLI tools chosen for it, when the run's are among them.
+// remoteSnapshot are the snapshots a runner may boot this run on: the one it
+// builds with the AI CLI tools chosen for it, or what is left of that without
+// one the run does not need.
 // Read as each runner asks, so that a waiting run follows a changed choice.
 func remoteSnapshot(run commands.Placing, image *config.BaseImage) Snapshot {
-	return NewSnapshot(image, func(runner, held string) string {
-		tools, recipe, err := runnerRecipe(run.Host.Data, run.Host.Package, runner)
+	return NewSnapshot(image, func(runner, held string) []string {
+		_, recipe, err := runnerRecipe(run.Host.Data, run.Host.Package, runner)
 		if err != nil {
 			run.Log.Warn("cannot read the member snapshot recipe", "error", err)
-			return ""
+			return nil
 		}
-		if slices.ContainsFunc(run.Tools, func(tool string) bool { return !slices.Contains(tools, tool) }) {
-			return ""
+		var names []string
+		for _, recipe := range recipe.With(run.Command.Tools) {
+			names = append(names, recipe.Name(held))
 		}
-		return recipe.Name(held)
+		return names
 	})
 }
 

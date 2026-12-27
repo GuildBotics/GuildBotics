@@ -135,6 +135,7 @@ export const resources = {
           events_failed: "Chat reception stopped because of an unexpected error.",
           worker_stopped: "One or more member workers stopped after repeated errors.",
           agent_environment_unavailable: "{{machine}} cannot run AI CLI turns.",
+          agent_environment_partial: "Some AI CLI tools are not ready on {{machine}}.",
           agent_environment_tool_unavailable: "The AI CLI tool {{command}} is unavailable.",
           agent_environment_slot_blocked:
             "The AI CLI slot {{command}} of {{person}} cannot start on {{machine}}.",
@@ -1715,6 +1716,7 @@ export const resources = {
           events_failed: "想定外エラーによりチャットの受信が停止しました。",
           worker_stopped: "連続エラーによりメンバーワーカーが停止しました。",
           agent_environment_unavailable: "{{machine}} では AI CLI のターンを実行できません。",
+          agent_environment_partial: "{{machine}} で準備できていない AI CLI ツールがあります。",
           agent_environment_tool_unavailable: "AI CLI ツール {{command}} を利用できません。",
           agent_environment_slot_blocked:
             "{{person}} の AI CLI スロット {{command}} は {{machine}} では起動できません。",

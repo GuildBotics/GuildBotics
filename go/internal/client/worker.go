@@ -317,22 +317,19 @@ func (w *Worker) prepare(ctx context.Context, api *runner.API, stage *ci.Prepara
 			failure = reason
 		}
 	}
-	built := false
-	if created, err := w.prepareSnapshot(ctx, recipe, name, recipe.Image, ""); err != nil {
+	built, names, err := w.prepareSnapshot(ctx, recipe, recipe.Image, "")
+	if err != nil {
 		w.log.Warn("cannot prepare the default member snapshot: " + err.Error())
 		fail(ci.FailureSnapshot)
-	} else {
-		*snapshots = append(*snapshots, name)
-		built = built || created
 	}
+	*snapshots = append(*snapshots, names...)
 	cpu := ci.Architecture()
 	keep := []string{name}
 	for _, image := range status.Images {
 		if image.Architecture != cpu {
 			continue
 		}
-		snapshot := recipe.Name(image.Digest)
-		keep = append(keep, snapshot)
+		keep = append(keep, recipe.Name(image.Digest))
 		info, err := w.images.Inspect(ctx, image.Reference)
 		held, reason := w.matchingImage(info, err, cpu, image.Digest)
 		if reason != "" {
@@ -340,13 +337,12 @@ func (w *Worker) prepare(ctx context.Context, api *runner.API, stage *ci.Prepara
 			fail(reason)
 			continue
 		}
-		created, err := w.prepareSnapshot(ctx, recipe, snapshot, held.Reference, image.Digest)
+		created, names, err := w.prepareSnapshot(ctx, recipe, held.Reference, image.Digest)
 		if err != nil {
 			w.log.Warn("cannot prepare member snapshot: "+err.Error(), "reference", image.Reference)
 			fail(ci.FailureSnapshot)
-			continue
 		}
-		*snapshots = append(*snapshots, snapshot)
+		*snapshots = append(*snapshots, names...)
 		built = built || created
 	}
 	for _, image := range status.Images {
@@ -363,7 +359,7 @@ func (w *Worker) prepare(ctx context.Context, api *runner.API, stage *ci.Prepara
 	// Keep the snapshots still being advertised until this refresh publishes
 	// its results. They can be pruned on the next refresh.
 	deferred := slices.ContainsFunc(w.state.snapshots, func(name string) bool { return !slices.Contains(keep, name) })
-	keep = append(keep, w.state.snapshots...)
+	keep = append(append(keep, *snapshots...), w.state.snapshots...)
 	w.mu.Unlock()
 	if pruneDue && w.active.TryLock() {
 		if _, err := environment.ReadySnapshot(w.vmHome, name); err == nil {
@@ -430,21 +426,41 @@ func (w *Worker) matchingImage(held *executor.ImageInfo, err error, cpu, digest 
 	return held, ""
 }
 
-// prepareSnapshot builds the snapshot name of recipe on the image reference
-// (of configuration digest, or pulled when ""), unless it is ready: whether
-// it built one. A snapshot of a held image waits for its retry.
-func (w *Worker) prepareSnapshot(ctx context.Context, recipe environment.Recipe, name, reference, digest string) (bool, error) {
+// prepareSnapshot builds the snapshot of recipe on the image reference (of
+// configuration digest, or pulled when ""), unless it is ready or waits for
+// its retry: whether it built it, and the snapshots that member runs may
+// boot. While that one is not ready, they are the ready ones without some of
+// its AI CLI tools.
+func (w *Worker) prepareSnapshot(ctx context.Context, recipe environment.Recipe, reference, digest string) (bool, []string, error) {
+	name := recipe.Name(digest)
 	status, err := environment.ReadSnapshotStatus(w.vmHome, name)
 	if err != nil {
-		return false, err
+		return false, nil, err
 	}
 	if status.State == environment.SnapshotReady {
-		return false, nil
+		return false, []string{name}, nil
 	}
-	if digest != "" && !status.NeedsBuild(time.Now()) {
-		return false, errors.New("member snapshot is waiting for a rebuild")
+	if status.NeedsBuild(time.Now()) {
+		err = recipe.Build(w.vmHome, digest, func(recipe environment.Recipe) error { return w.buildSnapshot(ctx, recipe, reference, digest) },
+			func(tool string) {
+				w.log.Warn("cannot install an AI CLI tool; preparing the member snapshot without it", "tool", tool)
+			})
+	} else {
+		err = errors.New("member snapshot is waiting for a rebuild")
 	}
-	resources := config.DefaultResources()
+	if err == nil {
+		return true, []string{name}, nil
+	}
+	var names []string
+	for _, part := range recipe.Parts(w.vmHome, digest) {
+		names = append(names, part.Recipe.Name(digest))
+	}
+	return false, names, err
+}
+
+// buildSnapshot builds the snapshot of recipe for prepareSnapshot.
+func (w *Worker) buildSnapshot(ctx context.Context, recipe environment.Recipe, reference, digest string) error {
+	resources, name := config.DefaultResources(), recipe.Name(digest)
 	if _, err := environment.BuildSnapshot(ctx, w.vmHome, name, "en", func(ctx context.Context, dir string) (string, error) {
 		w.setPreparing()
 		return w.runtime.BuildSnapshot(ctx, vm.Build{
@@ -452,12 +468,10 @@ func (w *Worker) prepareSnapshot(ctx context.Context, recipe environment.Recipe,
 			MemoryMiB: resources.MemoryMiB, CPUs: resources.CPUs, Home: environment.GuestHome, Output: func(string) {}, Log: w.log,
 		})
 	}); err != nil {
-		return false, err
+		return err
 	}
-	if _, err := environment.ReadySnapshot(w.vmHome, name); err != nil {
-		return false, err
-	}
-	return true, nil
+	_, err := environment.ReadySnapshot(w.vmHome, name)
+	return err
 }
 
 // heartbeatEvery is how often a claimed member run's lease is renewed.

@@ -64,7 +64,7 @@ func deviceLogin(t *testing.T) (*Service, vm.Boot, *vm.Runtime) {
 	service := syntheticService(t, t.TempDir())
 	service.Package = pkg
 	boot := vm.Boot{Snapshot: snapshot, CPUs: 2, MemoryMiB: 4096, Log: service.Log}
-	service.Prepare = func(context.Context, string) (vm.Boot, Private, error) { return boot, runtime.Private, nil }
+	service.Prepare = func(context.Context, string, string) (vm.Boot, Private, error) { return boot, runtime.Private, nil }
 	return service, boot, runtime
 }
 

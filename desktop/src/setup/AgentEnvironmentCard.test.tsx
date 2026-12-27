@@ -129,11 +129,13 @@ describe("AgentEnvironmentCard", () => {
           detail: "temporary failure",
           output: [],
           next_retry_at: at,
+          partial: "Runs that do not use Grok Build go on.",
         },
       }),
     );
     renderCard();
     await screen.findByText("Next automatic build:");
+    expect(screen.getByText("Runs that do not use Grok Build go on.")).toBeVisible();
     expect(document.querySelector("time")).toHaveAttribute("datetime", new Date(at).toISOString());
   });
   beforeEach(async () => {

@@ -28,9 +28,6 @@ type Placing struct {
 	Waiting     func(bool)
 	// HubOnly is a run no other machine may hold.
 	HubOnly bool
-	// Tools are the AI CLI tools the command needs: only a machine they were
-	// all chosen for takes it.
-	Tools []string
 }
 
 // HubRunner names the Hub machine even without an attached code host.

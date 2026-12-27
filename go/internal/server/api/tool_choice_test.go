@@ -2,8 +2,10 @@ package api_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -21,6 +23,7 @@ import (
 	"guildbotics/go/internal/observability"
 	"guildbotics/go/internal/server/api"
 	"guildbotics/go/internal/server/servertest"
+	"guildbotics/go/internal/vm"
 	"guildbotics/go/internal/wire"
 )
 
@@ -180,6 +183,171 @@ func TestSchedulesAndPatrolsWaitForTheirToolToBeChosen(t *testing.T) {
 	}
 }
 
+// holdingGuest is a Hub that holds the snapshots its workspace has, not a
+// stand-in that is always ready.
+type holdingGuest struct{ envtest.Guest }
+
+func (holdingGuest) Machine() environment.Machine {
+	return environment.Machine{Open: func(context.Context) (environment.ImageStore, error) { return noImages{}, nil }}
+}
+
+type noImages struct{}
+
+func (noImages) HeldImageDigest(context.Context, string, string, string) (string, error) {
+	return "", nil
+}
+
+// failedBuild leaves the workspace what a failed build of the environment
+// with every chosen tool leaves.
+func failedBuild(t *testing.T, f *servertest.Fixture, pkg string) {
+	t.Helper()
+	name := choicetest.Recipe(t, f.Data(), pkg).Name("")
+	if _, err := environment.BuildSnapshot(t.Context(), f.Workspace(), name, "en", func(context.Context, string) (string, error) {
+		return "", errors.New("the download failed")
+	}); err == nil {
+		t.Fatal("the build succeeded")
+	}
+}
+
+// A tool whose download fails stops only what needs it: the member's own tool
+// goes on in the environment without the failed one.
+func TestAToolThatCannotBeDownloadedStopsNoOtherTool(t *testing.T) {
+	t.Parallel()
+	pkg := must(filepath.Abs("../../../../guildbotics"))
+	booted := make(chan string, 1)
+	f, _ := runFixtureIn(t, servertest.New(t, servertest.Options{Package: pkg, Runtime: new(vm.Runtime),
+		Guest: holdingGuest{func(_ context.Context, entry environment.Entry) (wire.CommandReplyJson, error) {
+			booted <- entry.Boot.Snapshot
+			return wire.CommandReplyJson{}, nil
+		}}}), pkg)
+	replaceFixtureFile(t, configPath(f, "intelligences/agent_environment.yml"), "dns: {nameservers: [1.1.1.1]}\n")
+	codex := choicetest.Recipe(t, f.Data(), pkg).Name("")
+	choicetest.Download(t, f.Data(), pkg, "grok")
+	failedBuild(t, f, pkg)
+	ask := map[string]any{"command": "ask", "message": "hello", "person": member}
+	if response := f.Call(t, "POST", runPath, ask); response.Status != http.StatusOK {
+		t.Fatalf("%d %s", response.Status, response.Body)
+	}
+	if snapshot := <-booted; filepath.Base(snapshot) != codex {
+		t.Errorf("booted %s, not %s", snapshot, codex)
+	}
+	// The alert does not say that nothing runs.
+	alerts := f.Call(t, "GET", api.Prefix+"/system-alerts", nil).JSON(t)["alerts"].([]any)
+	if !slices.ContainsFunc(alerts, func(alert any) bool {
+		return alert.(map[string]any)["code"] == "agent_environment_partial" && alert.(map[string]any)["setting"] == "snapshot"
+	}) {
+		t.Errorf("alerts %v", alerts)
+	}
+	// With Codex withdrawn, nothing starts in an environment that still has it,
+	// not even what needs no tool.
+	if err := environment.Choose(f.Data(), pkg, "codex", "Codex", environment.ChoiceRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	failedBuild(t, f, pkg)
+	inspect := map[string]any{"command": "repository/issue_inspect", "person": member}
+	if response := f.Call(t, "POST", runPath, inspect); response.Status == http.StatusOK || !strings.Contains(string(response.Body), "the download failed") {
+		t.Errorf("%d %s", response.Status, response.Body)
+	}
+}
+
+// Schedules whose tool is not in the environment yet wait unstarted, and the
+// work that needs no tool goes on.
+func TestSchedulesWaitWhileTheirToolIsNotInTheEnvironment(t *testing.T) {
+	t.Parallel()
+	pkg := must(filepath.Abs("../../../../guildbotics"))
+	const other = "repository/issue_inspect" // needs no AI CLI tool
+	clock := &manualClock{now: time.Now().Truncate(time.Minute)}
+	ticks := make(chan time.Time)
+	f, _ := runFixtureIn(t, servertest.New(t, servertest.Options{Package: pkg, Now: clock.Now,
+		SchedulerTick: func(time.Duration) <-chan time.Time { return ticks },
+		Guest: holdingGuest{func(context.Context, environment.Entry) (wire.CommandReplyJson, error) {
+			return wire.CommandReplyJson{}, nil
+		}}}), pkg)
+	replaceFixtureFile(t, configPath(f, "intelligences/agent_environment.yml"), "dns: {nameservers: [1.1.1.1]}\n")
+	replaceFixtureFile(t, configPath(f, "team/members/"+member+"/member.yml"),
+		"is_active: true\ntask_schedules: [{command: ask, schedules: ['* * * * *']}, {command: "+other+", schedules: ['* * * * *']}]\n")
+	snapshots := environment.SnapshotsDir(f.Workspace())
+	whole := filepath.Join(snapshots, choicetest.Recipe(t, f.Data(), pkg).Name(""))
+	bare := must(environment.LoadRecipe(filepath.Join(pkg, "templates"), nil))
+	if err := os.Rename(whole, filepath.Join(snapshots, bare.Name(""))); err != nil {
+		t.Fatal(err)
+	}
+	failedBuild(t, f, pkg)
+	ran := func(command string) bool {
+		return slices.ContainsFunc(must(observability.OpenRunStore(f.Workspace()).Records()), func(record observability.RunRecord) bool {
+			return record.WorkIdentity["command"] == command
+		})
+	}
+	cycles := func() {
+		t.Helper()
+		for range 3 {
+			clock.Advance(time.Minute)
+			select {
+			case ticks <- clock.Now():
+			case <-time.After(20 * time.Second):
+				t.Fatal("the scheduler took no tick")
+			}
+		}
+	}
+	f.RunService(t)
+	cycles()
+	until(t, "the other work runs", func() bool { return ran(other) })
+	if state := serviceState(t, f); ran("ask") || state["cycle_failure_count"] != float64(0) {
+		t.Fatalf("started without its tool: %v", state)
+	}
+	// The list of commands says why, once the tool is logged in.
+	seedDiagnosticTool(t, setupFixture{f, pkg}, "codex")
+	replaceFixtureFile(t, configPath(f, "commands/agent.md"), "---\nbrain: agent\n---\n")
+	listed := f.Call(t, "GET", api.Prefix+"/commands/options", nil).JSON(t)["options"].([]any)
+	if tool := requirement(t, option(t, listed, "agent"), "cli_agent"); tool["satisfied"] != false || !strings.Contains(tool["message"].(string), "the download failed") {
+		t.Errorf("listed %v", tool)
+	}
+	if err := os.Remove(whole + ".failed"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(whole, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cycles()
+	until(t, "the waiting work starts", func() bool { return ran("ask") })
+	go func() {
+		for range ticks {
+		}
+	}()
+	stopScheduler(t, f, true)
+}
+
+// A chat request whose tool is not in the environment yet waits unstarted,
+// however long, and is answered once the tool is there.
+func TestAChatRequestWaitsWhileItsToolIsNotInTheEnvironment(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		pkg := must(filepath.Abs("../../../../guildbotics"))
+		asked := &answering{text: "On it."}
+		f, _ := runFixtureGuest(t, holdingGuest{asked.guest})
+		replaceFixtureFile(t, configPath(f, "intelligences/agent_environment.yml"), "dns: {nameservers: [1.1.1.1]}\n")
+		configureChat(t, f, "local")
+		snapshots := environment.SnapshotsDir(f.Workspace())
+		whole := filepath.Join(snapshots, choicetest.Recipe(t, f.Data(), pkg).Name(""))
+		bare := must(environment.LoadRecipe(filepath.Join(pkg, "templates"), nil))
+		if err := os.Rename(whole, filepath.Join(snapshots, bare.Name(""))); err != nil {
+			t.Fatal(err)
+		}
+		channel := chatChannel(f)
+		replaceFixtureFile(t, channel, chatMessage("M1", "M1", "@local-"+member+" please do"))
+		f.RunService(t)
+		time.Sleep(10 * time.Minute)
+		if state := serviceState(t, f); state["running"] != true || state["cycle_failure_count"] != float64(0) || len(chatLines(t, channel)) != 1 {
+			t.Fatalf("%v, %d messages", state, len(chatLines(t, channel)))
+		}
+		if err := os.Mkdir(whole, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		eventually(t, "the member did not reply", func() bool { return len(replies(t, channel, "On it.")) == 1 })
+		stopScheduler(t, f, false)
+	})
+}
+
 // Someone outside the team starts no run by addressing the member. What they
 // wrote is read only when the owner asks and has allowed it.
 func TestAPostFromOutsideTheTeamIsReadOnlyWhenTheOwnerAllowsIt(t *testing.T) {
@@ -220,6 +388,37 @@ func TestAPostFromOutsideTheTeamIsReadOnlyWhenTheOwnerAllowsIt(t *testing.T) {
 		}
 		stopScheduler(t, f, false)
 	})
+}
+
+// What a command reads before its AI CLI's turn can be that turn's input, so
+// others' posts are kept from it too, though not from one without an AI CLI.
+func TestOthersPostsAreKeptFromACommandBeforeItsTurn(t *testing.T) {
+	t.Parallel()
+	pkg := must(filepath.Abs("../../../../guildbotics"))
+	read := make(chan float64, 1)
+	f, _ := runFixture(t, func(ctx context.Context, e environment.Entry) (wire.CommandReplyJson, error) {
+		_, answer, err := hostCall(ctx, e, "member", map[string]any{"arguments": []string{"chat", "inspect", "channel", "--person", member, "--channel-id", "C1"}})
+		if err != nil {
+			return wire.CommandReplyJson{}, err
+		}
+		read <- answer["result"].(map[string]any)["exit_code"].(float64)
+		return wire.CommandReplyJson{}, nil
+	})
+	configureChat(t, f, "local")
+	replaceFixtureFile(t, chatChannel(f), strings.ReplaceAll(chatMessage("M1", "M1", "hello"), `"local-owner"`, `"visitor"`))
+	for _, c := range []struct {
+		command string
+		uses    []string
+		reads   bool
+	}{{"ask", []string{"own"}, false}, {"ask", []string{"own", "read"}, true}, {"repository/issue_inspect", []string{"own"}, true}} {
+		choicetest.Choose(t, f.Data(), pkg, "codex", c.uses)
+		if response := f.Call(t, "POST", runPath, map[string]any{"command": c.command, "message": "hello", "person": member}); response.Status != http.StatusOK {
+			t.Fatalf("%d %s", response.Status, response.Body)
+		}
+		if code := <-read; (code == 0) != c.reads {
+			t.Errorf("%s with %v: exit code %v", c.command, c.uses, code)
+		}
+	}
 }
 
 // A chat request whose tool is not chosen ends told, once each, and stops
@@ -312,6 +511,9 @@ func TestARunMovesOnlyToAMachineItsToolIsChosenFor(t *testing.T) {
 	choicetest.Choose(t, f.Data(), pkg, "codex", nil, "fixture-runner", "other-runner")
 	runner.tools = []string{"codex"}
 	finish(asked)
+	// One that could not get another tool chosen for it goes on with this one.
+	choicetest.Download(t, f.Data(), pkg, "grok", "fixture-runner")
+	finish(start("ask"))
 
 	// A machine that takes a removed one's name starts with nothing chosen.
 	enrollStandIn(t, s, "other-runner")

@@ -45,6 +45,7 @@ en:
     not_started_for: "This command's environment was not started for this turn of %{tool}: the member's AI CLI tools changed after it started."
     build_start_failed: "Could not start the build environment (resources: %{memory_mib} MiB, %{cpus} vCPU). Check available memory and CPU settings: %{error}"
     build_step_failed: "Build step '%{step}' failed with exit code %{code}."
+    build_step_timeout: "Build step '%{step}' did not finish within %{minutes} minutes."
     build_failed: "Could not build the snapshot: %{error}"
     remove_failed: "Could not remove the snapshot at %{path}: %{error}"
     images_failed: "Could not read the images on this device: %{error}"
@@ -100,6 +101,8 @@ en:
     build_running: "Another build of this workspace's agent environment is already running."
     invalid_name: "'%{name}' is not the name of an agent environment snapshot."
     not_built: "The build left no snapshot at %{path}."
+    partial: "%{tools} is not in the environment yet. Runs that do not use it go on."
+    without_tool: "%{tool} could not be installed. Building the environment without it, so that runs that do not use it can go on."
   tool:
     not_provisioned: "%{tool} is not provisioned in the agent environment yet."
     not_chosen: "%{tool} has not been selected for “%{use}”. Read its terms under Settings → Agent execution environment and select what it may be used for."

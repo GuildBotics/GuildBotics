@@ -119,7 +119,7 @@ func (s *session) teammate(service, author string) bool {
 	return author != "" && slices.ContainsFunc(s.people, func(p map[string]any) bool { return s.serviceAccount(p, service) == author })
 }
 
-// readable is why the turn may not read what authors wrote: one is not of the
+// readable is why the run may not read what authors wrote: one is not of the
 // team, and the person did not allow its AI CLI tool to read others' posts.
 func (s *session) readable(service string, authors []string) error {
 	if s.invocation == nil || s.invocation.ReadsOthers == nil {

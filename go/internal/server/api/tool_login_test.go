@@ -28,7 +28,7 @@ func TestBrowserAuthDialogueSealsLoginAndUpdatesStatus(t *testing.T) {
 	var called atomic.Int32
 	service := &toollogin.Service{
 		Data: f.Data(), Keychain: f.Keys, Log: slog.New(slog.DiscardHandler),
-		Prepare: func(context.Context, string) (vm.Boot, toollogin.Private, error) {
+		Prepare: func(context.Context, string, string) (vm.Boot, toollogin.Private, error) {
 			return vm.Boot{}, func(ctx context.Context, boot vm.Boot, p vm.Process, files map[string][]byte, capture []string, d vm.Dialogue) (vm.PrivateSession, error) {
 				called.Add(1)
 				if !d.Interactive || len(files) != 0 || len(capture) != 1 || path.Base(capture[0]) != "auth.json" ||

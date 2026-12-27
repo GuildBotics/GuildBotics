@@ -81,8 +81,8 @@
     "read": {
       "name": { "en": "Reading what others wrote, on your instruction", "ja": "他人の投稿を自分の指示で読む" },
       "about": {
-        "en": "Example: you schedule a check of a public repository's pull requests every morning. You decide what is done, and the posts are only material.",
-        "ja": "例：公開リポジトリの PR を毎朝点検する予約。何をするかは自分が決め、投稿は読む材料にとどまります。"
+        "en": "Example: you schedule a summary every morning of a Slack channel where people outside your team also write. You decide what is done, and the posts are only material.",
+        "ja": "例：チーム外の人も書き込む Slack チャンネルを毎朝まとめる予約。何をするかは自分が決め、投稿は読む材料にとどまります。"
       },
       "user": {
         "en": "A post can contain text that tries to instruct the agent. Limit what the member may change and where it may connect.",

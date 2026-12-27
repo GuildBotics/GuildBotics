@@ -96,6 +96,21 @@ func Choose(t testing.TB, data, pkg, tool string, uses []string, machines ...str
 	}
 }
 
+// Download has the person choose only to download the tool, on the Hub and the
+// machines.
+func Download(t testing.TB, data, pkg, tool string, machines ...string) {
+	t.Helper()
+	choices, err := environment.ReadChoices(data, pkg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := choices.Offered(tool)
+	request.Uses, request.Machines = nil, append([]string{environment.HubMachine}, machines...)
+	if err := environment.Choose(data, pkg, tool, tool, request); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // ChooseAll has the person choose every use of every tool.
 func ChooseAll(t testing.TB, data, pkg string, machines ...string) {
 	t.Helper()

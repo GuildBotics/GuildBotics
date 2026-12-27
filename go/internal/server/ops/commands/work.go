@@ -144,18 +144,21 @@ func (r *Runner) recordingMask(setting Setting, required bool) (observability.Re
 	return observability.RedactorWithMinLength(values, minimum), failure
 }
 
-// Available checks whether the selected workspace can run a command on this Hub.
-func (r *Runner) Available(ctx context.Context, s Setting) error {
+// Available is this Hub as the selected workspace's commands run on it, or
+// why none can: whether one can depends on the AI CLI tools it needs too.
+func (r *Runner) Available(ctx context.Context, s Setting) (*environment.Device, error) {
 	if r == nil || r.Guest == nil {
-		return errors.New("command runtime unavailable")
+		return nil, errors.New("command runtime unavailable")
 	}
 	guest, err := r.Guest(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	device := environment.Host{Data: s.Data, Home: r.Home, Package: r.Package, IdentityRoot: s.IdentityRoot,
+	host := environment.Host{Data: s.Data, Home: r.Home, Package: r.Package, IdentityRoot: s.IdentityRoot,
 		Inherited: r.Inherited, Resolvers: r.Resolvers, LocalAppData: r.LocalAppData}
-	return environment.ReadDevice(ctx, device, s.Workspace, guest.Machine()).Refusal
+	device := environment.ReadDevice(ctx, host, s.Workspace, guest.Machine())
+	_, err = device.Boot(nil)
+	return device, err
 }
 
 func originalConfigError(copied *environment.Configuration, err error) error {

@@ -137,7 +137,7 @@ func TestUsageCheckIsSharedByTheToolCardAndAlerts(t *testing.T) {
 			}
 			service, tool := seedDiagnosticTool(t, f, name)
 			var calls atomic.Int32
-			service.Prepare = func(context.Context, string) (vm.Boot, toollogin.Private, error) {
+			service.Prepare = func(context.Context, string, string) (vm.Boot, toollogin.Private, error) {
 				return vm.Boot{}, func(_ context.Context, _ vm.Boot, _ vm.Process, files map[string][]byte, _ []string, _ vm.Dialogue) (vm.PrivateSession, error) {
 					if calls.Add(1) == 1 {
 						return vm.PrivateSession{}, errors.New("provider detail belongs only in diagnostics")
@@ -211,7 +211,7 @@ func TestUsageProbeOutlivesItsReaderAndDoesNotRestoreLoggedOutUsage(t *testing.T
 	started := make(chan int, 2)
 	release := make(chan struct{})
 	var calls atomic.Int32
-	service.Prepare = func(context.Context, string) (vm.Boot, toollogin.Private, error) {
+	service.Prepare = func(context.Context, string, string) (vm.Boot, toollogin.Private, error) {
 		return vm.Boot{}, func(ctx context.Context, _ vm.Boot, _ vm.Process, files map[string][]byte, _ []string, _ vm.Dialogue) (vm.PrivateSession, error) {
 			next := int(calls.Add(1))
 			started <- next

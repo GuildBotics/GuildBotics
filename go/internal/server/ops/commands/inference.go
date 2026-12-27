@@ -109,6 +109,14 @@ func (s *Started) commandSession(ctx context.Context, c environment.Command, res
 				if loan := t.active.Load(); loan != nil {
 					return loan.Allowed("read")
 				}
+				// What is read outside a turn can be the input of the next one.
+				for _, name := range c.Tools {
+					if tool, found := toollogin.Find(name); found {
+						if err := r.ToolLogin.Allowed(tool, "read"); err != nil {
+							return err
+						}
+					}
+				}
 				return nil
 			},
 		}, r.MemberHandler(c.Workspace, session.Processes), nil)

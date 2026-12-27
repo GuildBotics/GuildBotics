@@ -189,12 +189,17 @@ func (s *Service) BuildSnapshot(ctx context.Context, workspace string, force boo
 	if declared != nil {
 		image = declared.Reference
 	}
-	if _, err := env.BuildSnapshot(ctx, workspace, name, language, func(ctx context.Context, dir string) (string, error) {
-		return r.BuildSnapshot(ctx, vm.Build{
-			Dir: dir, Steps: recipe.Steps, Name: recipe.Name, Image: image, Pull: pull,
-			MemoryMiB: resources.MemoryMiB, CPUs: resources.CPUs, Nameservers: network.Nameservers,
-			Home: env.GuestHome, Output: onLine, Log: s.Log,
+	if err := recipe.Build(workspace, held, func(recipe env.Recipe) error {
+		_, err := env.BuildSnapshot(ctx, workspace, recipe.Name(held), language, func(ctx context.Context, dir string) (string, error) {
+			return r.BuildSnapshot(ctx, vm.Build{
+				Dir: dir, Steps: recipe.Steps, Name: recipe.Name, Image: image, Pull: pull,
+				MemoryMiB: resources.MemoryMiB, CPUs: resources.CPUs, Nameservers: network.Nameservers,
+				Home: env.GuestHome, Output: onLine, Log: s.Log,
+			})
 		})
+		return err
+	}, func(tool string) {
+		onLine(base.T(language, "intelligences.agent_environment.snapshot.without_tool", "tool", tool))
 	}); err != nil {
 		return "", false, err
 	}

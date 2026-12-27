@@ -268,6 +268,7 @@ export type SystemAlert = {
     | "events_failed"
     | "worker_stopped"
     | "agent_environment_unavailable"
+    | "agent_environment_partial"
     | "agent_environment_tool_unavailable"
     | "agent_environment_slot_blocked"
     | "agent_environment_image_differs";
@@ -744,6 +745,8 @@ export type EnvironmentSnapshotStatus = {
   state: SnapshotState;
   name: string;
   detail: string;
+  // Which commands start while the snapshot is not ready; empty when none does.
+  partial?: string;
   // The tail of the build this backend last ran.
   output: string[];
 };

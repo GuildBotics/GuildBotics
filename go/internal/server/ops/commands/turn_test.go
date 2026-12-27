@@ -56,7 +56,7 @@ type turnResponseResult struct {
 	UpdatedAt string `json:"updated_at"`
 }
 
-func testHostTurns(t *testing.T, ctx context.Context, tool toollogin.Tool, prepare func(context.Context, string) (vm.Boot, toollogin.Private, error), configure ...func(*turns)) (*toollogin.Loan, func(context.Context, string, string) turnResponse) {
+func testHostTurns(t *testing.T, ctx context.Context, tool toollogin.Tool, prepare func(context.Context, string, string) (vm.Boot, toollogin.Private, error), configure ...func(*turns)) (*toollogin.Loan, func(context.Context, string, string) turnResponse) {
 	t.Helper()
 	root := t.TempDir()
 	service := claudeService(t, root, tool, prepare)
@@ -88,7 +88,7 @@ func testHostTurns(t *testing.T, ctx context.Context, tool toollogin.Tool, prepa
 	return loan, turnCaller(w.Guest())
 }
 
-func claudeService(t *testing.T, root string, tool toollogin.Tool, prepare func(context.Context, string) (vm.Boot, toollogin.Private, error)) *toollogin.Service {
+func claudeService(t *testing.T, root string, tool toollogin.Tool, prepare func(context.Context, string, string) (vm.Boot, toollogin.Private, error)) *toollogin.Service {
 	t.Helper()
 	service := &toollogin.Service{Data: filepath.Join(root, "data"), Package: choicetest.Package(t, ""),
 		Keychain: withSyntheticKey{}, Log: slog.New(slog.DiscardHandler), Prepare: prepare}
@@ -179,7 +179,7 @@ func TestHostEndTurnReturnsLoginRefusalAndRevokesGrant(t *testing.T) {
 	tool, _ := toollogin.Find("claude")
 	tool.Provision.Broker.Upstream = provider.URL
 	ctx := t.Context()
-	loan, call := testHostTurns(t, ctx, tool, func(context.Context, string) (vm.Boot, toollogin.Private, error) {
+	loan, call := testHostTurns(t, ctx, tool, func(context.Context, string, string) (vm.Boot, toollogin.Private, error) {
 		return vm.Boot{}, nil, errors.New("synthetic refresh could not start")
 	})
 	mounts, err := loan.Mounts(false)
