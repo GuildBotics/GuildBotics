@@ -538,27 +538,39 @@ use the part on [reviewing](#review-what-the-check-found) alone.
 
 ### Every run
 
-Run `terms` in the update checkout, which has today's default branch and what
-earlier runs recorded. It reads the pages and compares the dates; it needs no
-installed packages.
+Check the default branch itself first, also on a day without an update and in a
+run that named one part, and then what the update would adopt:
+
+1. In a detached worktree of the current remote default branch, install and build
+   it as [below](#review-what-the-check-found) and run `check` and `terms`. They
+   say what is in use now. `terms` reads the pages and compares the dates; it
+   needs no installed packages.
+2. In the update checkout, once its changes are final, run both again. `terms`
+   there knows what earlier runs recorded: what it calls known and waiting is not
+   new, whatever step 1 says. If this checkout differs from the default branch
+   only in `records/licenses`, `terms` is enough.
 
 ```sh
 uv run --no-project --python 3.15 scripts/licenses.py terms
 ```
 
-A run that named one part does this too. Go through each line it prints:
+A problem of step 1 concerns a version in use: say what it affects and what to
+do until it is solved, and do not hide it behind an update that is not merged.
+Go through each line `terms` prints:
 
 - **Changed**: read the page and compare it with the topic's `judgment`, and with
   the routes in `cli_terms.json` for a CLI. The words alone decide nothing: a
   change is neither a violation nor a permission. If no judgment rests on what
   changed, accept it with `update <url>`, which prints what it read: it has to be
-  the `reads` of this line, or the page changed again. Otherwise it needs a human decision.
+  the `reads` of this line, or the page changed again. Otherwise it needs a human
+  decision.
 - **Could not be read**: try once more. Then report it as not checked, never as
   unchanged, with the error and the command to try again.
 - **Due**: a person has to check it. Do not open the page: its owner restricts
   automated access. For a topic, answer its `recheck` question as far as the
   repository and the pages allow, and name what only a person can see, such as a
-  contract or a machine. Only that person's answer moves `due`.
+  contract or a machine. Only that person's answer moves `due`; then accept the
+  topic with `update <topic>`.
 - **Known, and waiting**: already reported. Nothing to do.
 
 For what needs a decision, search the tracker as section 4 says, and comment on
@@ -592,10 +604,13 @@ uv run --no-sync python scripts/licenses.py check
 uv run --no-sync python scripts/licenses.py update
 ```
 
-`check` names what changed; read it before `update`, which writes down the packages and files that are used now. It keeps the license of a new
-version that comes from the same place, is used for the same and has the same
-terms, and leaves `license` empty for the rest. For each empty one, read its texts, where it came
-from and how it is used, and set `license` in `packages.json`:
+`check` names what changed; read it before `update`, which writes down the
+packages and files that are used now. It keeps the license of a new version that
+comes from the same place, is used for the same and has the same terms, and
+leaves `license` empty for the rest. It stops when an installed package is
+missing: install it, and do not edit the record by hand. For each empty one,
+read its texts, where it came from and how it is used, and set `license` in
+`packages.json`:
 
 - For a package, the SPDX expression it is used under. `accepted` lists those
   that fit each use, and why its conditions are met there. Add one only after
@@ -611,17 +626,27 @@ from and how it is used, and set `license` in `packages.json`:
 When the code of a topic changed, `check` prints the topic's `recheck` question.
 Answer it from the change. If the judgment still holds, accept it with
 `update <topic>`, and say why in the PR. When a watched place is gone, first
-name in `code` where it went. If it does not, change the code, or ask
-for a human decision. Never accept a topic only to make the check pass. A new
+name in `code` where it went. If it does not hold, change the code, or ask for a
+human decision. Any other edit of a topic than `pending`, and its removal, is
+accepted with `update <topic>` too. A new `judgment` and a place that is watched
+no more need a human decision first; a new place of the same code, or the next
+version of an exception, does not.
+
+For an AI CLI, `check` and `terms` also name its routes in `cli_terms.json`. When
+the answer is new, change what that file tells of them. People chose a `choice`
+route by that text, so say in the PR and to the ticket who has to choose again;
+a `withheld` one stays off until its own conditions are met, which nobody's
+choice replaces. Never accept a topic only to make the check pass. A new
 CLI, service or way to sign in needs its own topic, with the code that decides
 who starts it, what is sent and who pays.
 
-Run `check` again until it passes. If a new version cannot be judged, restore the old one and report it as held,
-with the reason.
+Run `check` again until it passes. If a new version cannot be judged, restore
+the old one with its lock and `packages.json` from the default branch, run
+`update` again for the others, and report it as held, with the reason.
 
 ### Report
 
-Name the commit, the result of `check` and `terms`, and how many pages were
-read. List what changed, what could not be checked, what is held and what is
+Name the commit of the default branch and that of the update, each with its own
+results of `check` and `terms`, and how many pages were read. List what changed, what could not be checked, what is held and what is
 due, each with its topic, reason, ticket and how to try again. Keep apart what
 was checked today, what rests on the last review, and what waits for a decision.

@@ -17,6 +17,13 @@ ROOT = Path(__file__).resolve().parents[2]
 LINE = f"\n\n{'=' * 80}\n\n"
 TODAY = "2030-01-10"
 PAGE = "word " * 200
+ELSEWHERE = {"os": ["none"], "optional": True, "dependencies": {"of-elsewhere": "*"}}
+
+
+CLI = (
+    "guildbotics/templates/environment/cli_provision.json#cli",
+    "guildbotics/templates/locales/intelligences/cli_terms.json#tools.cli.routes",
+)
 
 
 def put(path, content):
@@ -25,8 +32,8 @@ def put(path, content):
     path.write_text(text, encoding="utf-8", newline="\n")
 
 
-def npm_package(root, name, version, text="MIT text", **lock):
-    path = f"node_modules/{name}"
+def npm_package(root, name, version, text="MIT text", place="", **lock):
+    path = f"{place}node_modules/{name}"
     record = root / "package-lock.json"
     packages = json.loads(record.read_text())["packages"] if record.exists() else {}
     packages[path] = {
@@ -35,6 +42,12 @@ def npm_package(root, name, version, text="MIT text", **lock):
         "integrity": f"sha512-{name}{version}",
         "license": "MIT",
     } | lock
+    # What the project needs itself, unless something else does.
+    top = {p.removeprefix("node_modules/"): "*" for p in packages if p}
+    for other in {"of-elsewhere", "shown", *(n for n in top if "node_modules/" in n)}:
+        top.pop(other, None)
+    optional = {n: top.pop(n) for n in ("tool", "elsewhere") if n in top}
+    packages[""] = {"dependencies": top, "optionalDependencies": optional}
     put(record, {"packages": packages})
     shutil.rmtree(root / path, ignore_errors=True)
     put(root / path / "package.json", {})
@@ -145,18 +158,28 @@ def reviewed(tmp_path_factory, service):
         "GOTOOLCHAIN": "local",
     }
 
-    npm_package(root, "shown", "1.0.0")
+    twice = {"dependencies": {"twice": "*"}}
+    npm_package(root, "shown", "1.0.0", **twice)
     npm_package(root, "tool", "1.0.0")
-    npm_package(root, "bare", "1.0.0", text="")
-    npm_package(root, "elsewhere", "1.0.0", os=["none"])
+    needs = {"peerDependencies": {"shown": "*"}} | twice
+    npm_package(root, "bare", "1.0.0", text="", **needs)
+    npm_package(root, "elsewhere", "1.0.0", **ELSEWHERE)
+    npm_package(root, "of-elsewhere", "1.0.0")
+    shutil.rmtree(root / "node_modules/of-elsewhere")
+    for parent in ("bare", "shown"):
+        npm_package(root, "twice", "1.0.0", place=f"node_modules/{parent}/")
     notices(root, "shown 1.0.0\nLicense: MIT\n\nMIT text", "inner 2.0.0\n\nMIT text")
     put(
         root / "uv.lock",
         '[[package]]\nname = "guildbotics"\nversion = "0.1.0"\n'
         'source = { editable = "." }\n'
-        'dependencies = [{ name = "py-lib" }, '
+        'dependencies = [{ name = "py-lib", '
+        "marker = \"platform_python_implementation != 'none'\" }, "
         '{ name = "other-system", marker = "sys_platform == \'none\'" }]\n'
         '[[package]]\nname = "other-system"\nversion = "1.0.0"\n'
+        'source = { registry = "https://pypi.test" }\n'
+        'dependencies = [{ name = "of-other-system" }]\n'
+        '[[package]]\nname = "of-other-system"\nversion = "1.0.0"\n'
         'source = { registry = "https://pypi.test" }\n'
         '[[package]]\nname = "py-lib"\nversion = "1.0.0"\n'
         'source = { registry = "https://pypi.test" }\n'
@@ -196,6 +219,10 @@ def reviewed(tmp_path_factory, service):
                 "cli": {
                     "version": "1.0.0",
                     "sources": {"a": {"url": f"{url}/terms#one"}},
+                    "routes": {
+                        "login": {"id": "login", "offer": "choice", "sources": ["a"]},
+                        "others": {"id": "login", "offer": "withheld", "sources": []},
+                    },
                 }
             }
         },
@@ -221,7 +248,7 @@ def reviewed(tmp_path_factory, service):
                     "open": "#1",
                     "due": "2030-03-01",
                     "pages": [f"{url}/terms", f"{url}/manual"],
-                    "code": ["relay.go#Relay", "relay.go#setup"],
+                    "code": ["relay.go#Relay", "relay.go#setup", *CLI],
                 },
                 "no-text": topic
                 | {
@@ -233,6 +260,7 @@ def reviewed(tmp_path_factory, service):
                 },
             },
             "pages": {f"{url}/terms": {}, f"{url}/manual": {"due": "2030-02-01"}},
+            "reviewed": {},
         },
     )
     put(root / ".gitignore", "node_modules\n.venv\ndesktop/dist\n")
@@ -289,11 +317,41 @@ def no_text(root):
     npm_package(root, "tool", "1.0.0", text="")
 
 
-def removed(root):
+def removed(root, path="node_modules/tool"):
     record = root / "package-lock.json"
     lock = json.loads(record.read_text())
-    del lock["packages"]["node_modules/tool"]
+    del lock["packages"][path]
     put(record, lock)
+
+
+def one_copy_from_another_origin(root):
+    mirror = "https://mirror.test/twice.tgz"
+    npm_package(root, "twice", "1.0.0", place="node_modules/bare/", resolved=mirror)
+
+
+def one_copy_removed(root):
+    removed(root, "node_modules/bare/node_modules/twice")
+
+
+def unreadable_copy(root):
+    shutil.rmtree(root / "node_modules/bare/node_modules/twice")
+
+
+def unreadable_peer(root):
+    shutil.rmtree(root / "node_modules/shown")
+
+
+def unreadable_required(root):
+    npm_package(root, "tool", "1.0.0", os=["none"])
+    unreadable_text(root)
+
+
+def unreadable_python(root):
+    shutil.rmtree(root / ".venv")
+
+
+def python_for_some_systems(root):
+    edit(root / "uv.lock", "platform_python_implementation", "sys_platform")
 
 
 def lost_notice(root):
@@ -347,6 +405,27 @@ def raised_cli(root):
     edit(pins, "cli@1.0.0", "cli@1.0.1")
 
 
+def another_offer(root):
+    edit(root / CLI[1].partition("#")[0], '"withheld"', '"offered"')
+
+
+def unexplained_cli(root):
+    edit(root / CLI[0].partition("#")[0], '"cli"', '"new"')
+
+
+def cli_without_sources(root):
+    terms = root / CLI[1].partition("#")[0]
+    record = json.loads(terms.read_text(encoding="utf-8"))
+    record["tools"]["cli"]["sources"] = {}
+    for route in record["tools"]["cli"]["routes"].values():
+        route["sources"] = []
+    put(terms, record)
+
+
+def unwatched_cli(root):
+    edit(root / CLI[1].partition("#")[0], '"id": "login"', '"id": "no-text"')
+
+
 def uncovered_source(root):
     terms = root / "guildbotics/templates/locales/intelligences/cli_terms.json"
     edit(terms, "/terms#one", "/other")
@@ -359,6 +438,13 @@ def uncovered_source(root):
         (another_origin, "npm:tool@1.0.0: the same version has another origin"),
         (another_text, "npm:tool@1.0.0: its license texts changed"),
         (unreadable_text, "npm:tool@1.0.0: its license could not be read"),
+        (one_copy_from_another_origin, "npm:bare/node_modules/twice@1.0.0: the same"),
+        (one_copy_removed, "npm:bare/node_modules/twice@1.0.0: reviewed, but not"),
+        (unreadable_copy, "npm:bare/node_modules/twice@1.0.0: its license could not"),
+        (unreadable_peer, "npm:shown@1.0.0: its license could not be read"),
+        (unreadable_required, "npm:tool@1.0.0: its license could not be read"),
+        (unreadable_python, "python:py-lib@1.0.0: its license could not be read"),
+        (python_for_some_systems, "python:py-lib@1.0.0: its license texts changed"),
         (no_text, "npm:tool@1.0.0: it has no license text"),
         (removed, "npm:tool@1.0.0: reviewed, but not used any more"),
         (lost_notice, "npm:shown@1.0.0: its notice in the screens changed"),
@@ -373,6 +459,10 @@ def uncovered_source(root):
         (python_from_git, "python:x@1: new, for development"),
         (raised_cli, "cli: its terms were read for 1.0.0, not for the pin"),
         (uncovered_source, "/other is not among the pages"),
+        (another_offer, "login: " + CLI[1] + " changed. Who can read it?"),
+        (unexplained_cli, "new: it has no terms, with routes and sources"),
+        (cli_without_sources, "cli: it has no terms, with routes and sources"),
+        (unwatched_cli, "cli: no topic no-text watches it, for its login"),
     ],
 )
 def test_a_change_without_a_review_fails(checkout, change, problem):
@@ -382,6 +472,70 @@ def test_a_change_without_a_review_fails(checkout, change, problem):
 
     assert status == 1
     assert problem in report
+
+
+def test_a_change_names_the_routes_and_who_has_to_choose_again(checkout, pages):
+    changed_relay(checkout.root)
+    pages[1]["/terms"] = "Another text. " * 50
+    told = (
+        "Routes: cli login (choice), cli others (withheld). "
+        "If the answer is new, who chose cli login has to choose again."
+    )
+
+    assert told in checkout.run("check")[1]
+    assert told in checkout.run("terms")[1]
+
+
+def no_reason(record):
+    del record["topics"]["no-text"]["judgment"]
+
+
+def nobody_and_never(record):
+    record["topics"]["no-text"] |= {"recheck": "", "by": "", "due": "never"}
+
+
+def reworded(record):
+    record["topics"]["login"]["judgment"] = "For everyone."
+
+
+def nothing_watched(record):
+    record["topics"]["login"]["code"] = {}
+
+
+def topic_removed(record):
+    del record["topics"]["login"]
+
+
+@pytest.mark.parametrize(
+    ("change", "topic", "problem"),
+    [
+        (no_reason, "no-text", "no-text: it has no judgment"),
+        (nobody_and_never, "no-text", "no-text: it has no recheck, by, due"),
+        (reworded, "login", "login: what it says or watches changed"),
+        (nothing_watched, "login", "login: what it says or watches changed"),
+        (topic_removed, "login", "login: what it says or watches changed"),
+    ],
+)
+def test_a_changed_judgment_needs_a_review(checkout, change, topic, problem):
+    checkout.record("conditions", change)
+    status, report = checkout.run("check")
+    assert status == 1
+    assert problem in report
+
+    # Accepting it does not make up for what an exception needs.
+    assert checkout.run("update", topic)[0] == 0
+    status, report = checkout.run("check")
+    assert "what it says or watches changed" not in report
+    assert ("it has no" in report) == ("it has no" in problem)
+
+
+def test_licenses_are_not_accepted_without_a_reason(checkout):
+    checkout.record("packages", lambda record: record["accepted"]["hub"].pop("why"))
+
+    status, report = checkout.run("check")
+
+    assert status == 1
+    assert "hub: it accepts licenses without a reason" in report
 
 
 def no_screens(root):
@@ -441,6 +595,63 @@ def test_an_update_does_not_accept_a_change_in_place(checkout, change):
     status, report = checkout.run("check")
     assert status == 1
     assert "no one set its license yet" in report
+
+
+@pytest.mark.parametrize("change", [unreadable_text, unreadable_python])
+def test_an_update_stops_when_a_license_cannot_be_read(checkout, change):
+    change(checkout.root)
+    record = checkout.root / "records/licenses/packages.json"
+    before = record.read_bytes()
+
+    status, report = checkout.run("update")
+
+    assert status == 2
+    assert "no license could be read of " in report
+    assert record.read_bytes() == before
+
+
+def test_a_held_update_does_not_stop_the_others(checkout):
+    record = checkout.root / "records/licenses/packages.json"
+    before = record.read_bytes()
+    npm_package(checkout.root, "elsewhere", "1.1.0", **ELSEWHERE)
+    npm_package(checkout.root, "tool", "2.0.0", text="GPL", license="GPL-3.0-only")
+    assert checkout.run("update")[0] == 0
+    status, report = checkout.run("check")
+    assert status == 1
+    assert "npm:tool@2.0.0: no one set its license yet" in report
+    assert "npm:elsewhere" not in report
+
+    npm_package(checkout.root, "tool", "1.0.0")
+    record.write_bytes(before)
+    assert checkout.run("update")[0] == 0
+    assert checkout.run("check")[0] == 0
+    held = record.read_bytes()
+    assert b"npm:elsewhere@1.1.0" in held
+
+    # The next run on the same branch finds nothing new.
+    assert checkout.run("update")[0] == 0
+    assert record.read_bytes() == held
+
+
+def test_a_record_cannot_excuse_a_license_that_cannot_be_read(checkout):
+    unreadable_text(checkout.root)
+
+    def excuse(record):
+        record["packages"]["npm:tool@1.0.0"]["texts"] = None
+
+    checkout.record("packages", excuse)
+
+    assert checkout.run("check")[0] == 1
+
+
+@pytest.mark.parametrize(
+    ("lock", "status"), [({}, 0), ({"integrity": "sha512-other"}, 1)]
+)
+def test_another_copy_of_a_version_has_to_be_the_same(checkout, lock, status):
+    npm_package(checkout.root, "twice", "1.0.0", **lock)
+    assert checkout.run("update")[0] == 0
+
+    assert checkout.run("check")[0] == status
 
 
 def test_an_update_from_another_origin_waits_for_a_review(checkout):
@@ -504,7 +715,7 @@ def test_changed_terms_are_followed_until_they_are_reviewed(checkout, pages):
     status, report = checkout.run("terms")
     assert status == 1
     assert f"{url} (login): dated January 9, 2030, was -, reads " in report
-    seen = report.partition("reads ")[2].split("\n")[0]
+    seen = report.partition("reads ")[2].split(".")[0]
 
     pending = {"since": TODAY, "until": "2030-01-20", "note": "asked in #2"}
 

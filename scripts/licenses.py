@@ -4,8 +4,8 @@
     licenses.py check               what the checkout uses, against its review
     licenses.py update              write down the packages and files check found;
                                     the new and changed ones wait for a license
-    licenses.py update REVIEWED..   accept the code of these topics, or these
-                                    pages, as they are now
+    licenses.py update REVIEWED..   accept these topics with the code they watch,
+                                    their removal, or these pages, as they are now
     licenses.py terms               the services' pages and the due dates, today
 
 The review is in records/licenses. check and update need the installed packages
@@ -41,6 +41,8 @@ TEXT = re.compile(r"(un)?licen[sc]e|copying|notice|copyright|patents|third-party
 CODE = {".js", ".cjs", ".mjs", ".ts", ".py", ".go", ".json"}
 ASSET = re.compile(r"(?i)\.(svg|css|png|jpe?g|gif|ico|webp|woff2?|[ot]tf|zip|gz|wasm)$")
 # Nothing in these is used outside a test, or it is a text about others.
+DATE = re.compile(r"\d{4}-\d\d-\d\d")
+SOME = "not on every system"
 UNUSED = re.compile(
     r"(^|/)(tests?|testdata|__tests__|e2e|records|locales|licenses|third_party_licenses)/|_test\.go$|\.test\.tsx?$"
     r"|\.(md|lock|txt)$|(^|/)(package-lock\.json|go\.(mod|sum)|\.gitignore)$"
@@ -90,6 +92,36 @@ def license_files(directory: Path) -> list[str] | None:
     )
 
 
+def reached(start, needs) -> set[str]:
+    found: set[str] = set()
+    queue = [*start]
+    while queue:
+        if (at := queue.pop()) not in found:
+            found.add(at)
+            queue += needs(at)
+    return found
+
+
+def installed_everywhere(lock: dict) -> set[str]:
+    """The paths npm installs on every system, by what needs them."""
+
+    def needs(path: str):
+        kinds = "dependencies devDependencies optionalDependencies peerDependencies"
+        for name in {n for kind in kinds.split() for n in lock[path].get(kind, {})}:
+            # The nearest one counts, as when Node.js looks for it.
+            above = path
+            while (
+                at := f"{above}/node_modules/{name}".strip("/")
+            ) not in lock and above:
+                above = above.rpartition("node_modules/")[0].rstrip("/")
+            if at in lock and not (
+                lock[at].get("optional") and lock[at].keys() & {"os", "cpu", "libc"}
+            ):
+                yield at
+
+    return reached((path for path in lock if "node_modules/" not in path), needs)
+
+
 def npm(root: Path) -> dict:
     sections = (root / NOTICES).read_text("utf-8").split(f"\n\n{'=' * 80}\n\n")
     # The order of the comments in a section is that of the build.
@@ -102,25 +134,27 @@ def npm(root: Path) -> dict:
     }
     found = {}
     lock = json.loads((root / "package-lock.json").read_text("utf-8"))["packages"]
+    everywhere = installed_everywhere(lock)
+    shown = set()
     for path, entry in lock.items():
         if "node_modules/" not in path or entry.get("link"):
             continue
         title = f"{path.rpartition('node_modules/')[2]} {entry['version']}"
-        # npm installs these only on the systems they name.
-        some = entry.keys() & {"os", "cpu", "libc"}
-        found[f"npm:{title.replace(' ', '@')}"] = {
+        shown.add(title)
+        # Each place has its own copy.
+        place = path.removeprefix("node_modules/")
+        found[f"npm:{place}@{entry['version']}"] = {
             "use": "development",
             "declared": entry.get("license", ""),
             "source": urlsplit(entry["resolved"]).netloc,
             "locked": digest(f"{entry['resolved']} {entry.get('integrity')}".encode()),
-            "texts": None if some else license_files(root / path),
-        } | (
-            {"use": "screens", "notice": notices.pop(title)} if title in notices else {}
-        )
+            "texts": license_files(root / path) if path in everywhere else SOME,
+        } | ({"use": "screens", "notice": notices[title]} if title in notices else {})
     # Those that came inside another package.
     return found | {
         f"bundled:{title}": {"use": "screens", "notice": notice}
         for title, notice in notices.items()
+        if title not in shown
     }
 
 
@@ -134,17 +168,25 @@ def python(root: Path) -> dict:
         for path in (root / ".venv").glob("**/site-packages/*.dist-info")
     }
     packages = tomllib.loads((root / "uv.lock").read_text("utf-8"))["package"]
-    everywhere = {
-        needed["name"]
+    # uv installs the others only on the systems they name.
+    needed = {
+        package["name"]: [
+            need["name"]
+            for needs in (
+                package.get("dependencies", []),
+                *package.get("optional-dependencies", {}).values(),
+                *package.get("dev-dependencies", {}).values(),
+            )
+            for need in needs
+            if not re.search(
+                r"sys_platform|platform_(system|machine)|os_name",
+                need.get("marker", ""),
+            )
+        ]
         for package in packages
-        for needs in (
-            package.get("dependencies", []),
-            *package.get("optional-dependencies", {}).values(),
-            *package.get("dev-dependencies", {}).values(),
-        )
-        for needed in needs
-        if "platform" not in needed.get("marker", "")
     }
+    itself = [p["name"] for p in packages if "editable" in p["source"]]
+    everywhere = reached(itself, needed.__getitem__)
     found = {}
     for package in packages:
         if "editable" in package["source"]:
@@ -153,14 +195,12 @@ def python(root: Path) -> dict:
         files = [*package.get("wheels", []), *filter(None, [package.get("sdist")])]
         entry = found[f"python:{name}@{package['version']}"] = {
             "use": "environment" if name in shipped else "development",
-            "declared": None,
             "source": " ".join(package["source"].values()),
             "locked": digest(
                 "\n".join(sorted(f["url"] + f["hash"] for f in files)).encode()
             ),
-            "texts": None,
         }
-        # uv installs the others only on the systems they name.
+        entry["texts"] = None if name in everywhere else SOME
         if name in everywhere and (information := installed.get(name)):
             entry["declared"] = "; ".join(
                 re.findall(
@@ -232,10 +272,20 @@ def survey(root: Path) -> dict:
 
 
 def declaration(file: Path, name: str) -> str:
-    """The source of the top-level declarations and the methods of a name."""
+    """The source of the top-level declarations and the methods of a name.
+
+    In JSON the name is a path, of keys and of the names of list entries.
+    """
     source = file.read_text("utf-8")
     if file.suffix == ".json":
-        return "".join(json.dumps(e) for e in json.loads(source) if e["name"] == name)
+        value = json.loads(source)
+        for part in name.split("."):
+            value = (
+                value.get(part)
+                if isinstance(value, dict)
+                else [entry for entry in value or [] if entry["name"] == part]
+            )
+        return json.dumps(value) if value else ""
     if file.suffix == ".py":
         return "\n".join(
             text
@@ -280,6 +330,13 @@ def judged(root: Path, place: str) -> str | None:
 # --- check and update
 
 
+def judgment(topic: dict) -> str:
+    """The hash of what a topic says and watches, without what follows from it."""
+    said = {key: topic[key] for key in topic.keys() - {"code", "checked", "pending"}}
+    said["code"] = sorted(topic["code"])
+    return digest(json.dumps(said, sort_keys=True).encode())
+
+
 def load(root: Path, name: str) -> dict:
     return json.loads((root / name).read_text("utf-8"))
 
@@ -315,9 +372,26 @@ def changes(was: dict, now: dict) -> list[str]:
         if value is None
         else said[key].format(was=was.get(key), now=value)
         for key, value in now.items()
-        # None in the review: it is not installed on every system.
-        if value != was.get(key, "") and was.get(key, "") is not None
+        if value is None or value != was.get(key)
     ]
+
+
+def routes(tools: dict, topics: list[str], page: str = "") -> str:
+    """What the topics or the page mean for the uses of the AI CLIs."""
+    offers = {
+        f"{tool} {use}": route["offer"]
+        for tool, terms in tools.items()
+        for use, route in terms["routes"].items()
+        if route["id"] in topics
+        or page
+        in {terms["sources"][s]["url"].partition("#")[0] for s in route["sources"]}
+    }
+    said = f" Routes: {', '.join(f'{r} ({o})' for r, o in offers.items())}."
+    if chosen := [route for route, offer in offers.items() if offer == "choice"]:
+        said += (
+            f" If the answer is new, who chose {', '.join(chosen)} has to choose again."
+        )
+    return said if offers else ""
 
 
 def check(root: Path) -> int:
@@ -329,6 +403,7 @@ def check(root: Path) -> int:
     )
     accepted = {use: entry["licenses"] for use, entry in record["accepted"].items()}
     accepted["outside"] = [*topics, "no terms"]
+    tools = load(root, CLI_TERMS)["tools"]
     excepted = {name for topic in topics.values() for name in topic.get("packages", [])}
     now = survey(root)
     problems = []
@@ -350,16 +425,53 @@ def check(root: Path) -> int:
         f"{name}: reviewed, but not used any more"
         for name in sorted((reviewed.keys() | excepted) - now.keys())
     ]
+    for topic, entry in topics.items():
+        if moved := [
+            f"{place} {'changed' if seen else 'is gone'}"
+            for place, was in entry["code"].items()
+            if (seen := judged(root, place)) != was
+        ]:
+            problems.append(
+                f"{topic}: {', '.join(moved)}. {entry.get('recheck')}"
+                f"{routes(tools, [topic])}"
+            )
+    for topic in sorted(topics.keys() | conditions["reviewed"].keys()):
+        entry = topics.get(topic)
+        if (entry and judgment(entry)) != conditions["reviewed"].get(topic):
+            problems.append(
+                f"{topic}: what it says or watches changed since its review"
+            )
+        needed = {"judgment": "", "recheck": "", "by": "", "checked": DATE, "due": DATE}
+        if entry and (
+            missing := [
+                key
+                for key, form in needed.items()
+                if not (value := entry.get(key)) or not re.match(form, value)
+            ]
+        ):
+            problems.append(f"{topic}: it has no {', '.join(missing)}")
     problems += [
-        f"{topic}: {place} {'changed' if seen else 'is gone'}. {entry['recheck']}"
-        for topic, entry in topics.items()
-        for place, was in entry["code"].items()
-        if (seen := judged(root, place)) != was
+        f"{url}: it has no due"
+        for url, page in pages.items()
+        if "due" in page and not DATE.match(page["due"])
+    ]
+    problems += [
+        f"{use}: it accepts licenses without a reason"
+        for use, entry in record["accepted"].items()
+        if not entry.get("why")
     ]
     cited = [(topic, url) for topic, entry in topics.items() for url in entry["pages"]]
-    tools = load(root, CLI_TERMS)["tools"]
     for tool in json.loads((root / CLI_PINS).read_text("utf-8")):
-        terms = tools[tool["name"]]
+        terms = tools.get(tool["name"], {})
+        if not terms.get("routes") or not terms.get("sources"):
+            problems.append(f"{tool['name']}: it has no terms, with routes and sources")
+            continue
+        problems += [
+            f"{tool['name']}: no topic {route['id']} watches it, for its {use}"
+            for use, route in terms["routes"].items()
+            if f"{CLI_PINS}#{tool['name']}"
+            not in topics.get(route["id"], {"code": {}})["code"]
+        ]
         cited += [(tool["name"], source["url"]) for source in terms["sources"].values()]
         if not re.search(
             rf"[@ ]{re.escape(terms['version'])}\s",
@@ -378,7 +490,7 @@ def check(root: Path) -> int:
     print(f"{len(now)} packages and files, {len(topics)} topics")
     for topic, entry in topics.items():
         if "open" in entry:
-            print(f"known ({entry['open']}): {topic}: {entry['judgment']}")
+            print(f"known ({entry['open']}): {topic}: {entry.get('judgment')}")
     if problems:
         print(f"\nTo review ({len(problems)}):")
         print("\n".join(f"- {problem}" for problem in problems))
@@ -388,21 +500,38 @@ def check(root: Path) -> int:
 
 def update(root: Path) -> int:
     record = load(root, PACKAGES)
-    old = record["packages"]
+    old, now = record["packages"], survey(root)
+    if unread := [name for name, entry in now.items() if None in entry.values()]:
+        raise ValueError(f"no license could be read of {', '.join(unread)}")
+
+    def package(name: str) -> str:
+        kind, _, place = name.partition(":")
+        return f"{kind}:{place.rpartition('node_modules/')[2]}"
 
     def terms_of(name: str, entry: dict) -> str:
         facts = [entry.get(fact) for fact in ("use", "source", "declared", "texts")]
-        return json.dumps([name.rpartition("@")[0], *facts])
+        return json.dumps([package(name).rpartition("@")[0], *facts])
 
     # Another version with the same terms needs no review. Without a record of
     # them, as for a file, or in the same version, any change does.
-    same = {terms_of(name, e): e["license"] for name, e in old.items() if "texts" in e}
+    same = {
+        terms_of(name, e): e["license"]
+        for name, e in old.items()
+        if "declared" in e or isinstance(e.get("texts"), list)
+    }
+    locked = {package(name): e["locked"] for name, e in old.items() if "locked" in e}
+
+    def license_of(name: str, entry: dict) -> str:
+        known = locked.get(package(name), entry.get("locked"))
+        if name in old or known != entry.get("locked"):
+            return ""
+        return same.get(terms_of(name, entry), "")
+
     record["packages"] = {
         name: old[name]
         if name in old and not changes(old[name], entry)
-        else entry
-        | {"license": "" if name in old else same.get(terms_of(name, entry), "")}
-        for name, entry in survey(root).items()
+        else entry | {"license": license_of(name, entry)}
+        for name, entry in now.items()
     }
     write(root, PACKAGES, record)
     return 0
@@ -411,8 +540,11 @@ def update(root: Path) -> int:
 def accept(root: Path, today: str, reviewed: list[str]) -> int:
     conditions = load(root, CONDITIONS)
     for name in reviewed:
+        if conditions["reviewed"].pop(name, None) and name not in conditions["topics"]:
+            continue
         entry = conditions["topics"].get(name) or conditions["pages"][name]
         if name in conditions["topics"]:
+            conditions["reviewed"][name] = judgment(entry)
             entry["code"] = {place: judged(root, place) for place in entry["code"]}
             if gone := [place for place, seen in entry["code"].items() if not seen]:
                 raise ValueError(f"{name}: watch another place than {', '.join(gone)}")
@@ -456,6 +588,7 @@ def read(url: str) -> tuple[str, str]:
 def terms(root: Path, today: str) -> int:
     conditions = load(root, CONDITIONS)
     topics, pages = conditions["topics"], conditions["pages"]
+    tools = load(root, CLI_TERMS)["tools"]
     lines: dict[str, list[str]] = {}
 
     def look(url: str) -> tuple[str, str, str]:
@@ -487,13 +620,14 @@ def terms(root: Path, today: str) -> int:
         ):
             users = [name for name, entry in topics.items() if url in entry["pages"]]
             name = f"{url} ({', '.join(users) or 'cli_terms.json'})"
-            add(state, name, detail, pages[url].get("pending", {}), seen)
+            about = f".{routes(tools, users, url)}" if state == "changed" else ""
+            add(state, name, detail + about, pages[url].get("pending", {}), seen)
     for topic, entry in topics.items():
         if entry["due"] <= today:
             add(
                 "due",
                 topic,
-                f"{entry['due']}. {entry['recheck']}",
+                f"{entry['due']}. {entry['recheck']}{routes(tools, [topic])}",
                 entry.get("pending", {}),
             )
     print(f"commit {run(root, 'git', 'rev-parse', 'HEAD').strip()}, {today}")
