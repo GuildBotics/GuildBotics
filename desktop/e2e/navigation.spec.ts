@@ -245,6 +245,10 @@ test("opens the repository list and editor in the same settings layout", async (
   await expect(notices.locator("body")).toContainText(
     "The source is available under the Eclipse Public License 2.0",
   );
+  // No source map tells that this one is in a package.
+  await expect(notices.locator("body")).toContainText(
+    /fmin \S+ \(modified by @upsetjs\/venn\.js\)/,
+  );
   await notices.close();
   const originalMenu = await menu.elementHandle();
   await repos.click();
