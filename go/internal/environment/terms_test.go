@@ -98,10 +98,18 @@ func termsProblems(ledger termsLedger, tools []pinnedTool) []string {
 				}
 			}
 		}
-		if len(judged.Facts) != len(facts) || len(judged.Routes) != len(uses) || len(ledger.Uses) != len(uses) {
+		shown := 0
+		for _, fact := range facts {
+			if _, told := judged.Facts[fact]; told {
+				shown++
+			} else if fact != "output" {
+				report("%s: no %s", tool.Name, fact)
+			}
+		}
+		if len(judged.Facts) != shown || len(judged.Routes) != len(uses) || len(ledger.Uses) != len(uses) {
 			report("%s: a fact, route or use that is not shown", tool.Name)
 		}
-		for _, fact := range []string{"contract", "risk"} {
+		for _, fact := range []string{"eligibility", "contract", "risk"} {
 			if len(judged.Facts[fact].Sources) == 0 {
 				report("%s: %s without a source", tool.Name, fact)
 			}
@@ -204,8 +212,12 @@ func TestTermsLeftBehindByAChangeAreFound(t *testing.T) {
 			ledger.Tools["claude"] = tool
 			return tools
 		}},
-		{"lost heading", "grok ja: blank .facts.3.heading", func(ledger *termsLedger, tools []pinnedTool) []pinnedTool {
+		{"lost heading", "grok ja: blank .facts.5.heading", func(ledger *termsLedger, tools []pinnedTool) []pinnedTool {
 			delete(ledger.Labels, "risk")
+			return tools
+		}},
+		{"lost fact", "claude: no eligibility", func(ledger *termsLedger, tools []pinnedTool) []pinnedTool {
+			delete(ledger.Tools["claude"].Facts, "eligibility")
 			return tools
 		}},
 		{"fact nobody shows", "codex: a fact, route or use that is not shown", func(ledger *termsLedger, tools []pinnedTool) []pinnedTool {

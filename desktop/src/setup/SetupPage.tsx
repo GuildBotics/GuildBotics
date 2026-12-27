@@ -37,7 +37,7 @@ import { Header, Heading } from "../ui/Header";
 import { cliToolStatusKey, cliToolStatusTone } from "../cliAgent";
 import { DecisionSettings } from "./DecisionSettings";
 import { MASKED_SECRET_PLACEHOLDER } from "./secretInput";
-import { GeminiTerms, SlackTerms } from "./ServiceTerms";
+import { LlmTerms, SlackTerms } from "./ServiceTerms";
 import { InfoCallout, RequiredLabel } from "../ui/formParts";
 import { ServerMachineBadge, useServerMachineLabel } from "../serverMachine";
 import {
@@ -1715,7 +1715,7 @@ function DefaultProviderCards({
           );
         })}
       </div>
-      {onSelect && isActive("gemini") && <GeminiTerms />}
+      {onSelect && <LlmTerms uses={isActive} />}
     </>
   );
 }
@@ -2404,9 +2404,13 @@ function IntelligenceEditor({
             }
           />
 
-          {/* The cards of the default provider show it for the default slot. */}
-          {providerOf("default") !== "gemini" &&
-            modelSlots.some((slotKey) => providerOf(slotKey) === "gemini") && <GeminiTerms />}
+          {/* The cards of the default provider show them for the default slot. */}
+          <LlmTerms
+            uses={(provider) =>
+              providerOf("default") !== provider &&
+              modelSlots.some((slotKey) => providerOf(slotKey) === provider)
+            }
+          />
 
           <Stack gap="sm">
             {modelSlots.map((slotKey) => {

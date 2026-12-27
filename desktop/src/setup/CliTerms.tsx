@@ -217,7 +217,11 @@ function TermsDialog({
           {terms.checked}
         </Text>
         <Stack gap="xs" align="flex-start">
-          <Text size="sm">{t("setup.intelligence.environment.selectHelp")}</Text>
+          <Text size="sm">
+            {t(
+              `setup.intelligence.environment.${terms.needs_hub ? "selectHelpHub" : "selectHelpOwn"}`,
+            )}
+          </Text>
           <Button loading={save.isPending} onClick={() => save.mutate()}>
             {t("setup.intelligence.environment.selectSave")}
           </Button>
