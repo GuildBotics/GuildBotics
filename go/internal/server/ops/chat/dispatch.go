@@ -29,11 +29,14 @@ type Dispatcher struct {
 	Client          integrations.ChatService
 	Ready           func(channel string) bool
 	ThreadBusy      func(channel, thread string) bool
-	People          []Person
-	Language        string
-	AttemptLimit    int
-	Recorder        Recorder
-	Log             *slog.Logger
+	// People instruct the team by posting. Unidentified are accounts of
+	// people registered on the Hub beside others, who therefore do not.
+	People       []Person
+	Unidentified []string
+	Language     string
+	AttemptLimit int
+	Recorder     Recorder
+	Log          *slog.Logger
 }
 
 // Recorder records what became of a thread's attempt in its run's trace.
@@ -164,7 +167,7 @@ func (d Dispatcher) Next(ctx context.Context, now time.Time) (*Batch, error) {
 				}
 				continue
 			}
-			batch, err := d.prepare(ctx, channel, thread, first, rows, processed(cursor))
+			batch, err := d.prepare(ctx, channel, thread, first, rows, processed(cursor), now)
 			if err != nil && ctx.Err() != nil {
 				return nil, err
 			}
@@ -217,7 +220,7 @@ func (d Dispatcher) wakeRetry(first map[string]any, rows []map[string]any) bool 
 	})
 }
 
-func (d Dispatcher) prepare(ctx context.Context, channel, thread string, first map[string]any, rows []map[string]any, handled []string) (*Batch, error) {
+func (d Dispatcher) prepare(ctx context.Context, channel, thread string, first map[string]any, rows []map[string]any, handled []string, now time.Time) (*Batch, error) {
 	self, err := d.Client.BotIdentity(ctx)
 	if err != nil {
 		return nil, err
@@ -298,7 +301,7 @@ func (d Dispatcher) prepare(ctx context.Context, channel, thread string, first m
 		policy = "strict"
 	}
 	var ids []string
-	respond := false
+	respond, unidentified := false, false
 	var target string
 	labels := map[string]string{}
 	for _, person := range d.People {
@@ -315,6 +318,7 @@ func (d Dispatcher) prepare(ctx context.Context, channel, thread string, first m
 		if labels[recordText(row, "author_id")] == "" {
 			// Nobody outside the team starts a run by posting: what they wrote
 			// is only read once someone of the team asks.
+			unidentified = unidentified || addressed && slices.Contains(d.Unidentified, recordText(row, "author_id"))
 			if addressed && d.Log != nil {
 				d.Log.Warn("a chat message by someone outside the team starts no run", "person", d.Person, "channel", channel, "message", recordText(row, "message_id"))
 			}
@@ -322,6 +326,11 @@ func (d Dispatcher) prepare(ctx context.Context, channel, thread string, first m
 		}
 		target = recordText(row, "message_id")
 		respond = respond || addressed || policy != "muted" && len(mentions) == 0 && (policy == "social" || mentioned || startedThread)
+	}
+	if !respond && unidentified {
+		batch := d.failed(channel, thread, first)
+		batch.IDs = ids
+		return nil, d.giveUp(ctx, batch, Failure{Final: true, Notice: base.T(d.Language, "commands.workflows.chat_conversation_workflow.several_people")}, "failed", now)
 	}
 	if !respond {
 		return nil, d.Store.settle(d.Service, d.Person, channel, ids, nil)

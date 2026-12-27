@@ -74,6 +74,9 @@ func (e cliEntry) machine(ctx context.Context, action string, args machineArgume
 		if len(roles) == 0 {
 			return errors.New(base.T(e.language, "cli.server.machine_help"))
 		}
+		if a.Member || a.Owner {
+			fmt.Fprintln(e.stderr, base.T(e.language, "cli.server.machine_own_only"))
+		}
 		if a.Member && a.Owner {
 			fmt.Fprintln(e.stderr, base.T(e.language, "cli.server.machine_warning"))
 		}

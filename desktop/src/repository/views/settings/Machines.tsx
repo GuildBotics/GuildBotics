@@ -213,6 +213,11 @@ function Approval({ item }: { item: Pending }) {
           }
         />
       ))}
+      {(selected.includes("owner") || selected.includes("member")) && (
+        <Text size="sm" c="dimmed">
+          {t("machines.ownOnly")}
+        </Text>
+      )}
       {selected.includes("owner") && selected.includes("member") && (
         <Text size="sm" c="var(--color-danger-text)" role="alert">
           {t("machines.warning")}

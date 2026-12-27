@@ -214,6 +214,47 @@ func LoadTeam(config, identityRoot string) (Team, error) {
 	return team, nil
 }
 
+// Humans are the IDs of the people registered on the Hub, in whichever of its
+// workspaces, so that those of one identityRoot are all of them. except, whose
+// file may need repair, is left out.
+func Humans(identityRoot, except string) ([]string, error) {
+	identities := View{filepath.Join(identityRoot, ".guildbotics", "config")}
+	entries, err := identities.ReadDir("team/members")
+	if err != nil {
+		return nil, err
+	}
+	var humans []string
+	for _, entry := range entries {
+		file := "team/members/" + entry.Name() + "/identity.yml"
+		if !entry.IsDir() || entry.Name() == except {
+			continue
+		}
+		info, err := identities.Stat(file)
+		if err != nil {
+			return nil, err
+		}
+		if info == nil {
+			continue
+		}
+		identity, err := yamlMappingFile(identities.config, file)
+		if err != nil {
+			return nil, err
+		}
+		if identity.Values["person_type"] == "human" {
+			humans = append(humans, entry.Name())
+		}
+	}
+	return humans, nil
+}
+
+// Instructs is whether the posts of a member of this type are instructions to
+// the team: an AI member's are, and a person's while humans, those of the
+// Hub, are that person alone. With several, whose contract the work would use
+// is unknown.
+func Instructs(personType string, humans []string) bool {
+	return personType == "agent" || personType == "human" && len(humans) == 1
+}
+
 // AgentNames includes inactive authors so their past comments keep their display names.
 func (t Team) AgentNames() map[string]string {
 	names := map[string]string{}

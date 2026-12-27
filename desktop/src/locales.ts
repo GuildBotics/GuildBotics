@@ -133,11 +133,18 @@ export const resources = {
             "The AI CLI slot {{command}} of {{person}} cannot start on {{machine}}.",
           agent_environment_image_differs:
             "The execution environment uses a different base image from the one declared.",
+          requester_several:
+            "Requests in the chat do not start work, because several human members are registered on this Hub.",
+          requester_missing: "Nobody is registered who can ask for work in the chat.",
         },
         details: {
           credential_missing: "Add the token in the member settings and restart the service.",
           agent_environment_tool_unavailable: "Check the tool's status in Settings.",
           agent_environment_slot_blocked: "Check the environment declaration.",
+          requester_several:
+            "It is not clear whose contract the work would use. In Settings → Members, keep only the person who holds the contract and delete the other human members, including those listed under “Members not in this workspace”.",
+          requester_missing:
+            "In Settings → Members, register yourself in this workspace as the human member. For Slack, enter your Slack User ID there too.",
         },
         keyRefusals: {
           authentication:
@@ -1098,7 +1105,10 @@ export const resources = {
           unnamed: "Unnamed member",
           empty: "No members in this workspace.",
           type: "Member type",
-          memberTypeHint: "Choose whether this member is an AI agent or a human teammate.",
+          memberTypeHint:
+            "Choose Agent for an AI member, or Human to register yourself. A Hub has one human member for all its workspaces, and any number of agents.",
+          memberTypeTaken:
+            "A Hub has one human member, and {{name}} is already registered. To register someone else, delete {{name}} first.",
           memberTypeOptions: {
             agent: "Agent",
             human: "Human",
@@ -1747,11 +1757,18 @@ export const resources = {
           agent_environment_slot_blocked:
             "{{person}} の AI CLI スロット {{command}} は {{machine}} では起動できません。",
           agent_environment_image_differs: "実行環境が宣言と異なるベースイメージを使用しています。",
+          requester_several:
+            "この Hub に人間のメンバーが複数登録されているため、チャットの依頼では作業が始まりません。",
+          requester_missing: "チャットで依頼できる人が登録されていません。",
         },
         details: {
           credential_missing: "メンバー設定でトークンを設定してサービスを再起動してください。",
           agent_environment_tool_unavailable: "設定でツールの状態を確認してください。",
           agent_environment_slot_blocked: "実行環境の宣言を確認してください。",
+          requester_several:
+            "だれの契約で動かすのかを確認できないためです。「設定」の「メンバー」で、契約した本人だけを残し、ほかの人間のメンバーを削除してください。「このワークスペースにいないメンバー」にいる人も対象です。",
+          requester_missing:
+            "「設定」の「メンバー」で、自分を人間のメンバーとしてこのワークスペースに登録してください。Slack を使う場合は、自分の Slack User ID も設定します。",
         },
         keyRefusals: {
           authentication:
@@ -2356,7 +2373,10 @@ export const resources = {
           unnamed: "表示名未設定",
           empty: "このワークスペースにはメンバーがいません。",
           type: "メンバー種別",
-          memberTypeHint: "このメンバーが AI エージェントか人間のチームメイトかを選びます。",
+          memberTypeHint:
+            "AI メンバーは「エージェント」、自分を登録するときは「人間」を選びます。人間のメンバーは、全ワークスペースを合わせて Hub に 1 人だけです。エージェントは何人でも追加できます。",
+          memberTypeTaken:
+            "人間のメンバーは Hub に 1 人だけで、{{name}} が登録済みです。別の人に替えるには、先に {{name}} を削除してください。",
           memberTypeOptions: {
             agent: "エージェント",
             human: "人間",

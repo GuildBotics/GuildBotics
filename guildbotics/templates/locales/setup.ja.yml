@@ -4,3 +4,4 @@ ja:
   avatar_too_large: "アバターのファイルが大きすぎます（最大 4 MB）。"
   provider_configured: "%{target} は設定済みです。"
   provider_unconfigured: "%{target} が設定されていません。"
+  person_human_registered: "人間のメンバーは Hub 全体で 1 人だけで、すでに登録されています（%{members}）。同じ人なら「設定」の「メンバー」で、そのメンバーをこのワークスペースに追加してください。別の人に替えるときは、登録済みの人を先に削除してください。AI メンバーは何人でも追加できます。"

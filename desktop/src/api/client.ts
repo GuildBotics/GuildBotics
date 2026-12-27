@@ -271,7 +271,9 @@ export type SystemAlert = {
     | "agent_environment_partial"
     | "agent_environment_tool_unavailable"
     | "agent_environment_slot_blocked"
-    | "agent_environment_image_differs";
+    | "agent_environment_image_differs"
+    | "requester_several"
+    | "requester_missing";
   severity: "critical" | "warning";
   occurrence_count: number;
   person_id: string;

@@ -1132,6 +1132,59 @@ func TestConfigIdentityJoinsAnotherWorkspaceAndRepairsStoredFields(t *testing.T)
 	fileBytes(t, filepath.Join(newDir, "team", "members", "alice", "member.yml"))
 }
 
+// A Hub has one person, whichever of its workspaces registers them. Several
+// registered before stay until one is deleted.
+func TestConfigRegistersOnePersonForTheWholeHub(t *testing.T) {
+	t.Parallel()
+	f := newSetupFixture(t, servertest.Options{})
+	f.init(t, nil)
+	directory := f.config()
+	save := func(method, id, kind string, want int) map[string]any {
+		t.Helper()
+		form, path := agentSetup(id), "/config/members"
+		form["person_type"], form["config_dir"] = kind, directory
+		if kind == "human" {
+			form["accounts"] = map[string]any{"slack": map[string]any{"user_id": "U01234567"}}
+		}
+		if stored := f.Call(t, "GET", api.Prefix+path+"/"+id, nil); stored.Status == http.StatusOK {
+			form["expected_revisions"] = stored.JSON(t)["revisions"]
+		}
+		if method == "PUT" {
+			path += "/" + id
+		}
+		return f.result(t, method, path, form, want)
+	}
+	const refused = "person_human_registered"
+	save("POST", "alice", "human", 200)
+	wantConfigCode(t, save("POST", "bob", "human", 400), refused)
+	other := filepath.Join(f.Root, "other")
+	directory = filepath.Join(other, ".guildbotics", "config")
+	f.request(t, "POST", "/config/init", map[string]any{"language": "en", "config_dir": directory}, 200)
+	f.request(t, "POST", "/workspace", map[string]any{"workspace_dir": other}, 200)
+	wantConfigCode(t, save("POST", "bob", "human", 400), refused)
+	save("POST", "bob", "agent", 200)
+	wantConfigCode(t, save("PUT", "bob", "human", 400), refused)
+
+	// The same person joins, but not while the Hub has several.
+	replaceFixtureFile(t, filepath.Join(f.identity(), "team/members/carol/identity.yml"), "person_id: carol\nname: Carol\nperson_type: human\n")
+	wantConfigCode(t, save("POST", "alice", "human", 400), refused)
+	f.request(t, "DELETE", "/identities/carol", nil, 200)
+	save("POST", "alice", "human", 200)
+
+	// A person whose file is broken is registered again; with the file of
+	// someone else broken, nobody knows whether that is another person.
+	identity := filepath.Join(f.identity(), "team/members/alice/identity.yml")
+	replaceFixtureFile(t, identity, "[broken")
+	wantConfigCode(t, save("POST", "dave", "human", 400), "member_config_invalid")
+	save("PUT", "alice", "human", 200)
+
+	// An AI member keeps no account of the person it was registered as.
+	save("PUT", "alice", "agent", 200)
+	if account := configValue(t, identity)["account_info"].(map[string]any); account["slack_user_id"] != nil {
+		t.Fatalf("account %v", account)
+	}
+}
+
 func TestConfigHumanHasNoRoutineAndDefaultMustBeAnAgent(t *testing.T) {
 	t.Parallel()
 	f := newSetupFixture(t, servertest.Options{})

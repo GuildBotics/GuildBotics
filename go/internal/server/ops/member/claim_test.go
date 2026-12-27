@@ -380,6 +380,27 @@ func TestATurnReadsOthersPostsOnlyWhileAllowed(t *testing.T) {
 	}
 }
 
+// While the Hub has several people, whichever workspace registers them, no
+// post of theirs instructs, stops or resumes work.
+func TestNoPersonInstructsWorkWhileTheHubHasSeveral(t *testing.T) {
+	e := newGitEntry(t)
+	inv := e.chat()
+	url := e.assigned("busy")
+	e.s.Boundary.Claim("working", execution.Item(e.s.Workspace, "alex", "ticket", url))
+	memberFile(t, e.s.Workspace+"/.guildbotics/state/chat_state/local/alex/pending_events/general.json", `{"events":[
+ {"event_id":"original","message_id":"1","thread_id":"thread","occurred_at":"2026-05-01T00:00:01Z","author_id":"local-casey","text":"change"}]}`)
+	responseObject(t, e.operation(inv, "", "chat", "updates"))
+	memberFile(t, e.s.IdentityRoot+"/.guildbotics/config/team/members/dana/identity.yml", "person_id: dana\nname: Dana\nperson_type: human\n")
+	for _, args := range [][]string{{"forward"}, {"pause", "--event-id", "original"}, {"resume", "--event-id", "original"}} {
+		if r := e.operation(inv, "", append([]string{"task", args[0], "--kind", "ticket", "--url", url}, args[1:]...)...); r.ExitCode == 0 {
+			t.Errorf("%s: %v", args[0], r)
+		}
+	}
+	if pending, err := e.s.Boundary.Instructions.Pending(e.s.Workspace, "alex"); err != nil || len(pending) != 0 {
+		t.Fatal(pending, err)
+	}
+}
+
 func TestOwnerControlsActiveWorkFromChat(t *testing.T) {
 	e := newGitEntry(t)
 	inv := e.chat()

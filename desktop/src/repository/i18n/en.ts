@@ -23,6 +23,8 @@ export const en = {
   "machines.memberHelp": "Call agents in interactive mode",
   "machines.runnerHelp": "Run isolated environments for member runs and CI",
   "machines.warning": "Agents on this machine can act as the owner.",
+  "machines.ownOnly":
+    "Give the Owner and Member roles only to machines that you alone use. Anyone else using one could run the AI CLI tools on your contract.",
   "machines.approve": "Approve",
   "machines.reject": "Reject",
   "machines.disconnect": "Disconnect",

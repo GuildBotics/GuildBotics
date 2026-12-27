@@ -390,6 +390,71 @@ func TestAPostFromOutsideTheTeamIsReadOnlyWhenTheOwnerAllowsIt(t *testing.T) {
 	})
 }
 
+// Only the one person of the Hub, beside its AI members, starts runs from the
+// chat. While several people are registered, whether in this workspace or in
+// another one, nobody knows whose contract a run uses: none starts, their
+// settings stay, and the thread is told how to go on.
+func TestOnlyTheOnePersonOfTheHubStartsRunsFromTheChat(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		asked := &answering{text: "On it."}
+		f, _ := runFixture(t, asked.guest)
+		configureChat(t, f, "local")
+		channel := chatChannel(f)
+		by := func(author, id string) string {
+			return strings.ReplaceAll(chatMessage(id, id, "@local-"+member+" please do"), `"local-owner"`, `"`+author+`"`)
+		}
+		guest := filepath.Join(f.Root, "identity/.guildbotics/config/team/members/guest")
+		replaceFixtureFile(t, filepath.Join(guest, "identity.yml"), "person_id: guest\nname: Guest\nperson_type: human\n")
+		replaceFixtureFile(t, channel, by("local-owner", "M1"))
+		alerts := func() map[string]any {
+			for _, raw := range f.Call(t, "GET", api.Prefix+"/system-alerts", nil).JSON(t)["alerts"].([]any) {
+				if alert := raw.(map[string]any); strings.HasPrefix(alert["code"].(string), "requester_") {
+					return alert
+				}
+			}
+			return nil
+		}
+		told := base.T("en", "commands.workflows.chat_conversation_workflow.several_people")
+		f.RunService(t)
+		eventually(t, "the reason was not told", func() bool { return len(replies(t, channel, told)) == 1 })
+		if alert := alerts(); alert == nil || alert["code"] != "requester_several" {
+			t.Errorf("alert %v", alert)
+		}
+		// Registered in this workspace too, the other person asks in vain as well.
+		participation := configPath(f, "team/members/guest/member.yml")
+		replaceFixtureFile(t, participation, "is_active: false\n")
+		appendChat(t, channel, by("local-guest", "M2"))
+		eventually(t, "the reason was not told", func() bool { return len(replies(t, channel, told)) == 2 })
+		if len(asked.given()) != 0 {
+			t.Fatalf("started %v", asked.given())
+		}
+		// Once the other is gone, the person's requests start work again.
+		if err := os.RemoveAll(guest); err != nil {
+			t.Fatal(err)
+		}
+		appendChat(t, channel, by("local-owner", "M3"))
+		eventually(t, "the member did not reply", func() bool { return len(replies(t, channel, "On it.")) == 1 })
+		if alert := alerts(); alert != nil {
+			t.Errorf("alert %v", alert)
+		}
+		// Without a person nobody asks.
+		turns := len(asked.given())
+		if err := os.Remove(configPath(f, "team/members/owner/member.yml")); err != nil {
+			t.Fatal(err)
+		}
+		appendChat(t, channel, by("local-owner", "M4"))
+		time.Sleep(time.Minute)
+		if len(asked.given()) != turns || len(chatLines(t, channel)) != 7 {
+			t.Fatalf("started %v, %d messages", asked.given()[turns:], len(chatLines(t, channel)))
+		}
+		if alert := alerts(); alert == nil || alert["code"] != "requester_missing" {
+			t.Errorf("alert %v", alert)
+		}
+		stopScheduler(t, f, false)
+	})
+}
+
 // What a command reads before its AI CLI's turn can be that turn's input, so
 // others' posts are kept from it too, though not from one without an AI CLI.
 func TestOthersPostsAreKeptFromACommandBeforeItsTurn(t *testing.T) {
