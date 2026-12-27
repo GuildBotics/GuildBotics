@@ -192,6 +192,30 @@ class World:
         good = all(ends.get(n, "success") in ("success", "no_result") for n in names)
         run["status"], run["conclusion"] = "completed", "success" if good else "failure"
 
+    def begin(self, number: int, *names: str) -> None:
+        """Another attempt, whose jobs have not ended."""
+        run = self.runs[number - 1]
+        run.update(run_attempt=run["run_attempt"] + 1)
+        run.update(status="in_progress", conclusion=None)
+        self.jobs[number] += [
+            {
+                "id": number * 100 + len(self.jobs[number]) + i,
+                "name": f"Analyze ({name})",
+                "run_attempt": run["run_attempt"],
+                "status": "in_progress",
+                "conclusion": None,
+            }
+            for i, name in enumerate(names)
+        ]
+
+    def end(self, number: int, *results: int, **ends: str) -> None:
+        """End the jobs of the attempt that `begin` began."""
+        run, jobs = self.runs[number - 1], self.jobs[number]
+        names = {job["name"][9:-1] for job in jobs if job["status"] == "in_progress"}
+        self.jobs[number] = [j for j in jobs if j["status"] != "in_progress"]
+        run["run_attempt"] -= 1
+        self.attempt(number, names, *results, **ends)
+
     def deliver(self, name: str, ref: str, commit: str, *results: int) -> None:
         number = len(self.analyses) + 1
         self.analyses.append(
@@ -610,6 +634,7 @@ def test_only_what_the_newest_run_did_not_deliver_is_retried(world: World) -> No
     # It succeeds without a result, so only this job runs again; the other
     # configuration keeps the result of its first attempt.
     world.attempt(number, {"go"}, go="no_result")
+    world.time += timedelta(minutes=15)
     assert "未完了: /language:go = missing_result" in world.run()
     job = world.jobs[number][-1]["id"]
     assert world.writes[2:] == [
@@ -715,6 +740,277 @@ def test_another_report_does_not_hide_a_failed_post(
     world.run()
     _, sent = world.posts
     assert f"<{world.runs[0]['html_url']}> (1 回目)" in sent
+
+
+def at(world: World, clock: str, day: int = 0) -> None:
+    """Go on to a time in Japan, days after December 27."""
+    world.time = datetime.fromisoformat(f"2026-12-27T{clock}+09:00").astimezone(
+        UTC
+    ) + timedelta(days=day)
+
+
+def checks(world: World, first: str, last: str, day: int = 0) -> None:
+    """The passes of the schedule in the skill, `*/15 10-14 * * *`."""
+    for minutes in range(10 * 60, 15 * 60, 15):
+        clock = f"{minutes // 60:02}:{minutes % 60:02}"
+        if first <= clock <= last:
+            at(world, clock, day)
+            world.run()
+
+
+def test_a_retry_that_ends_after_the_check_is_handed_over_the_same_day(
+    world: World,
+) -> None:
+    world.alert(7)
+    at(world, "09:28")
+    number = world.analyze(7, python="cancelled")
+    checks(world, "10:00", "10:00")
+    assert [write[0] for write in world.writes] == ["retry"]
+    world.begin(number, "python")
+    at(world, "10:04")
+    world.end(number, 7)
+    checks(world, "10:15", "10:15")
+    [post], [ticket] = world.posts, world.opened("yuki")
+    assert "(2 回目)" in post and ticket["url"] in post
+    # What the later checks of the day read again changes nothing.
+    comments = len(world.comments.get(ticket["url"], []))
+    checks(world, "10:30", "14:45")
+    assert world.posts == [post] and world.opened("yuki") == [ticket]
+    assert len(world.comments.get(ticket["url"], [])) == comments
+    assert len(world.writes) == 1
+    # Nor does the analysis of the next day tell it again.
+    at(world, "06:00", 1)
+    world.analyze(7)
+    checks(world, "10:00", "10:15", 1)
+    assert len(world.posts) == 2 and "runs/2> (1 回目)" in world.posts[1]
+
+
+def test_an_analysis_that_runs_is_awaited_without_another(world: World) -> None:
+    at(world, "09:50")
+    number = world.analyze()
+    world.begin(number, "go")
+    checks(world, "10:00", "10:30")
+    assert not world.writes and not world.posts
+    world.end(number)
+    checks(world, "10:45", "11:00")
+    assert not world.writes and len(world.posts) == 1
+
+
+def test_a_missing_analysis_is_started_during_the_checks(world: World) -> None:
+    at(world, "09:28", -1)
+    number = world.analyze()
+    world.begin(number, "go")
+    checks(world, "10:00", "10:00", -1)
+    world.end(number)
+    checks(world, "10:15", "10:15", -1)
+    checks(world, "10:00", "10:15")
+    assert not world.writes
+    # The daily run did not come within 25 hours of the last.
+    checks(world, "10:30", "10:30")
+    assert [write[0] for write in world.writes] == ["start"]
+    world.analyze()
+    checks(world, "10:45", "14:45")
+    assert len(world.writes) == 1 and len(world.posts) == 2
+
+
+def test_a_result_on_its_way_is_not_retried(world: World) -> None:
+    at(world, "10:13")
+    number = world.analyze(go="no_result")
+    checks(world, "10:15", "10:15")
+    assert not world.writes and not world.posts
+    world.deliver("go", "refs/heads/main", world.runs[number - 1]["head_sha"])
+    checks(world, "10:30", "10:30")
+    assert not world.writes and len(world.posts) == 1
+
+
+@pytest.mark.parametrize("end", ["success", "cancelled"])
+def test_the_run_of_the_day_before_is_reported_when_the_next_is_there(
+    world: World, end: str
+) -> None:
+    at(world, "09:28")
+    number = world.analyze(go="cancelled")
+    checks(world, "14:45", "14:45")
+    world.begin(number, "go")
+    at(world, "06:00", 1)
+    # The next one waits for it to end.
+    world.begin(world.analyze(), "go")
+    checks(world, "10:00", "10:00", 1)
+    [late] = world.posts
+    assert "runs/1> (2 回目、結果待ち)" in late
+    world.end(number, go=end)
+    checks(world, "10:15", "10:15", 1)
+    _, before = world.posts
+    assert "runs/1> (2 回目)" in before
+    assert ("再試行しません" in before) == (end == "cancelled")
+    world.end(2)
+    checks(world, "10:30", "11:00", 1)
+    assert len(world.posts) == 3 and "runs/2> (2 回目)" in world.posts[2]
+    assert len(world.writes) == 1
+
+
+@pytest.mark.parametrize(
+    ("why", "down"),
+    [
+        ("running", []),
+        ("unread", ["runs"]),
+        ("unread alerts", ["alerts"]),
+        ("refused", ["retry", "start"]),
+    ],
+)
+def test_an_analysis_that_does_not_end_is_told_once_a_day(
+    world: World, monkeypatch: pytest.MonkeyPatch, why: str, down: list[str]
+) -> None:
+    def refuse(**_: Any) -> None:
+        raise HostCallError("refused", "no permission")
+
+    at(world, "09:28")
+    number = world.analyze(go="success" if why == "unread alerts" else "cancelled")
+    if why == "running":
+        world.begin(number, "go")
+    with monkeypatch.context() as patch:
+        for operation in down:
+            patch.setattr(world, f"op_{operation}", refuse, raising=False)
+        checks(world, "10:00", "12:45")
+        assert not world.posts
+        world.lost.add("chat post")
+        checks(world, "13:00", "14:45")
+        [late] = world.posts
+        assert "結果待ち" in late and "3 時間" in late
+        assert "指摘はありません" not in late
+        assert ("no permission" in late) == bool(down)
+        checks(world, "10:00", "10:15", 1)
+        assert len(world.posts) == 1
+        checks(world, "10:30", "14:45", 1)
+        assert sum("結果待ち" in post for post in world.posts) == 2
+    if why == "running":
+        world.end(number)
+        world.run()
+        assert "結果待ち" not in world.posts[-1]
+
+
+def test_a_refused_start_does_not_hold_the_last_result(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refuse(**_: Any) -> None:
+        raise HostCallError("refused", "no permission")
+
+    monkeypatch.setattr(world, "op_start", refuse, raising=False)
+    at(world, "08:00", -1)
+    world.analyze()
+    checks(world, "10:00", "14:45")
+    result, late = world.posts
+    assert "(1 回目)" in result and "未解消の指摘はありません" in result
+    assert "結果待ち" in late and "no permission" in late
+
+
+def test_every_run_is_told_though_no_check_saw_it_last(world: World) -> None:
+    at(world, "09:50")
+    world.analyze()
+    checks(world, "10:00", "10:00")
+    # After the checks of the day.
+    at(world, "15:05")
+    world.analyze(go="failure")
+    at(world, "06:00", 1)
+    stuck = world.analyze()
+    world.begin(stuck, "go")
+    at(world, "09:00", 1)
+    world.begin(world.analyze(), "go")
+    checks(world, "10:00", "14:45", 1)
+    first, second, late = world.posts
+    assert "runs/2> (1 回目)" in second and "go = failure" not in first
+    # The run that holds up the others is the one to look at.
+    assert f"runs/{stuck}> (2 回目、結果待ち)" in late
+    world.end(stuck)
+    world.end(stuck + 1)
+    checks(world, "14:45", "14:45", 1)
+    assert [p.split("runs/")[1][:8] for p in world.posts[3:]] == [
+        "3> (2 回目",
+        "4> (2 回目",
+    ]
+
+
+@pytest.mark.parametrize("why", ["alerts", "jobs", "none"])
+def test_the_first_run_is_told_though_the_first_check_did_not_get_it(
+    world: World, monkeypatch: pytest.MonkeyPatch, why: str
+) -> None:
+    def fail(**_: Any) -> None:
+        raise HostCallError("unavailable", "not reachable")
+
+    at(world, "14:44")
+    if why != "none":
+        world.analyze()
+    with monkeypatch.context() as patch:
+        if why != "none":
+            patch.setattr(world, f"op_{why}", fail)
+        checks(world, "14:45", "14:45")
+    if why == "none":
+        # The one that the check started.
+        assert len(world.writes) == 1
+        world.analyze()
+    assert not world.posts
+    at(world, "06:00", 1)
+    world.analyze()
+    checks(world, "10:00", "14:45", 1)
+    first, second = world.posts
+    assert "runs/1>" in first and "runs/2>" in second
+
+
+def test_a_new_run_is_not_late_for_the_one_before(world: World) -> None:
+    at(world, "09:28")
+    number = world.analyze(go="cancelled")
+    checks(world, "14:45", "14:45")
+    world.begin(number, "go")
+    world.end(number)
+    at(world, "09:50", 1)
+    world.begin(world.analyze(), "go")
+    checks(world, "10:00", "10:15", 1)
+    [before] = world.posts
+    assert "runs/1> (2 回目)" in before
+
+
+def test_without_daily_runs_only_the_newest_is_told(world: World) -> None:
+    world.settings["daily"] = False
+    world.analyze()
+    world.run()
+    world.analyze()
+    world.analyze()
+    world.run()
+    assert ["runs/3>" in post for post in world.posts] == [False, True]
+
+
+def test_an_older_run_that_cannot_be_read_holds_the_order(world: World) -> None:
+    at(world, "09:50")
+    world.analyze()
+    checks(world, "10:00", "10:00")
+    world.analyze()
+    at(world, "06:00", 1)
+    world.analyze()
+    checks(world, "10:00", "10:00", 1)
+    assert len(world.posts) == 3
+    at(world, "15:00", 1)
+    world.analyze()
+    world.analyze()
+    # The jobs of the newest are read first.
+    world.fail("jobs", 2)
+    assert "以前の解析を読み取れません" in world.run()
+    assert len(world.posts) == 3
+    world.run()
+    assert ["runs/4>" in world.posts[3], "runs/5>" in world.posts[4]] == [True, True]
+
+
+def test_a_late_result_is_posted_though_its_delay_was(world: World) -> None:
+    at(world, "09:50")
+    number = world.analyze()
+    world.begin(number, "go")
+    checks(world, "10:00", "13:15")
+    world.end(number)
+    # By hand, right after the notice, and the channel fails once.
+    world.down.add("chat post")
+    world.run()
+    world.down.clear()
+    world.run()
+    late, result = world.posts
+    assert "(2 回目、結果待ち)" in late and "(2 回目)" in result
 
 
 def test_a_lost_answer_does_not_start_the_analysis_twice(world: World) -> None:

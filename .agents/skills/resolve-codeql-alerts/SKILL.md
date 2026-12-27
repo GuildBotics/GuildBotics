@@ -234,11 +234,39 @@ The owner decides on it; it needs no change of GuildBotics.
 3. Set the repository variables `CODEQL_ADVANCED_SETUP` to `true`, and
    `CODEQL_DAILY` to `true` for the daily analysis instead of one for each change.
 4. Run `guildbotics run tools/resolve-codeql-alerts --person <person>` and read
-   its report. Then schedule it as a routine or in `task_schedules` of the member,
-   some hours after the analysis. Every run continues from the saved state, so
-   more runs on a day only make it faster, and one can be started by hand anytime.
+   its report. Then schedule it in `task_schedules` of the member, some hours
+   after the analysis, and again every 15 minutes for more than 4 hours:
+
+   ```yaml
+   task_schedules:
+     - command: tools/resolve-codeql-alerts
+       schedules: ["*/15 10-14 * * *"] # in the Hub's time zone
+   ```
+
+   A run waits for nothing. It reads how the analysis is, starts or retries what
+   is missing, handles what is there and ends, so other schedules start on time.
+   The next one goes on from the saved state: an analysis that ran, was retried
+   or came late is finished the same day, and what is done is not repeated. One
+   can also be started by hand anytime.
 
 ## Reading the report
+
+The channel gets one report for each attempt that is final: everything has a
+result, the fourth attempt has ended, or a newer analysis takes its place. While
+an analysis runs or is retried, only the command's own output says so. When no
+final result came for 3 hours, because a run does not end or GitHub refuses, the
+channel is told once a day, marked `結果待ち`, with what to check. A later check
+still reports the result.
+
+`未完了` lines name what a configuration lacks:
+
+- `not_run`, `running`, `cancelled`, `failed`: the state of its job.
+- `awaiting_result`: the job succeeded less than 10 minutes ago, and GitHub does
+  not show its result yet. After that it is `missing_result` and is retried.
+- `unread`: GitHub could not be read. Check the reason given and `read_account`.
+
+Retries count the attempts of one run, four with the first. Reading the state is
+none. An analysis starts only when the last is 25 hours old.
 
 The report has a line for each ticket. The details stay on the ticket.
 
