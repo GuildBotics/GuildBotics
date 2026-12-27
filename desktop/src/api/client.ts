@@ -835,7 +835,13 @@ export type CliTerms = {
 
 // What the person chose of an AI CLI tool after reading its terms. `outdated`
 // are the uses, "install" among them, whose terms changed since.
-export type CliSelection = { uses: string[]; machines: string[]; outdated: string[] };
+/** An outdated choice runs nothing until the person saves it again. */
+export type CliSelection = {
+  login: boolean;
+  machines: string[];
+  downloads: boolean;
+  outdated: boolean;
+};
 
 /** "" is a machine that is not connected, or has yet to say. */
 export type MachineLoginState =
@@ -1331,7 +1337,7 @@ export async function getAgentEnvironmentStatus(): Promise<AgentEnvironmentStatu
 /** Replace what the person chose of a tool; no use and no machine declines it. */
 export async function selectCliAgent(
   tool: string,
-  body: { judgment: string; method: string; uses: string[]; machines: string[] },
+  body: { judgment: string; method: string; login: boolean; machines: string[] },
 ): Promise<void> {
   return request(`/intelligences/cli-agents/${encodeURIComponent(tool)}/selection`, {
     method: "PUT",

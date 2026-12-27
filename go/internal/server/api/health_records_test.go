@@ -45,7 +45,7 @@ func seedDiagnosticTool(t *testing.T, f setupFixture, name string) (*toollogin.S
 	if err := config.SealCredentials(device, file, name+":default:"+tool.Provision.Broker.Format, config.CredentialFiles{tool.Provision.Auth: []byte(record)}); err != nil {
 		t.Fatal(err)
 	}
-	choicetest.Choose(t, f.Data(), f.pkg, name, nil)
+	choicetest.Choose(t, f.Data(), f.pkg, name)
 	return &toollogin.Service{Data: f.Data(), Package: f.pkg, Keychain: f.Keys}, tool
 }
 

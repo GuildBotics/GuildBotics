@@ -12,7 +12,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"guildbotics/go/internal/base"
@@ -50,8 +49,9 @@ type turns struct {
 	mounts       map[string]bool
 	released     chan struct{}
 	grant        string
-	// active is the AI CLI tool of the turn under way.
-	active atomic.Pointer[toollogin.Tool]
+	// active is the login lent to the turn under way; nil for a tool that
+	// signs in by itself.
+	active *toollogin.Loan
 	// machine is what the run is placed on, and loginRefused tells it that the
 	// login a tool has there could not be used.
 	machine      string
@@ -116,20 +116,6 @@ func (s *Started) commandSession(ctx context.Context, c environment.Command, res
 				return r.codeHost().RegisteredFor(*registered, repo)
 			},
 			Cwd: c.Cwd, Access: c.Access, Repair: s.repair, ChatSubject: subject, ParticipantLabels: labels,
-			ReadsOthers: func() error {
-				if tool := t.active.Load(); tool != nil {
-					return r.ToolLogin.Allowed(t.machine, *tool, "read")
-				}
-				// What is read outside a turn can be the input of the next one.
-				for _, name := range c.Tools {
-					if tool, found := toollogin.Find(name); found {
-						if err := r.ToolLogin.Allowed(t.machine, tool, "read"); err != nil {
-							return err
-						}
-					}
-				}
-				return nil
-			},
 		}, r.MemberHandler(c.Workspace, session.Processes), nil)
 	}
 	onDenied := func(route host.Route) {
@@ -177,7 +163,7 @@ func (s *Started) commandSession(ctx context.Context, c environment.Command, res
 				if !found {
 					continue
 				}
-				loan, err := r.ToolLogin.OpenLoan(c.Workspace, tool, t.lang, t.machine, s.uses, onDenied)
+				loan, err := r.ToolLogin.OpenLoan(c.Workspace, tool, t.lang, t.machine, onDenied)
 				if err != nil {
 					return environment.Session{}, nil, err
 				}
@@ -459,7 +445,7 @@ func (t *turns) lend(ctx context.Context, tool string) (env, files map[string]st
 	switch {
 	case t.runsClaude(tool):
 		found, _ := toollogin.Find(tool)
-		if err = t.started.runner.ToolLogin.Allowed(t.machine, found, t.started.uses...); err != nil {
+		if err = t.started.runner.ToolLogin.Allowed(t.machine, found); err != nil {
 			err = errors.New(environment.Spoken(err, t.lang))
 		}
 		return map[string]string{}, files, err
@@ -498,9 +484,7 @@ func (t *turns) begin(ctx context.Context, tool, cwd string) (any, *host.CallErr
 	if err != nil {
 		return nil, host.Refused(err.Error())
 	}
-	found, _ := toollogin.Find(tool)
-	t.active.Store(&found)
-	t.grant = t.broker.Activate()
+	t.active, t.grant = t.loans[tool], t.broker.Activate()
 	t.instructions = &inbox{tool: tool, offers: make(chan *instruction), done: make(chan struct{})}
 	token := t.window.Guest().Token
 	env["GUILDBOTICS_MEMBER_BROKER_TOKEN"] = token
@@ -521,10 +505,10 @@ func (t *turns) end(grant string) (any, *host.CallError) {
 	t.instructions.stop()
 	t.instructions = nil
 	reason := ""
-	if loan := t.loans[t.active.Swap(nil).Name]; loan != nil {
-		reason = loan.End()
+	if t.active != nil {
+		reason = t.active.End()
 	}
-	t.grant = ""
+	t.active, t.grant = nil, ""
 	close(t.released)
 	t.released = make(chan struct{})
 	return map[string]string{"refusal": reason}, nil

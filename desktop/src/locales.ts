@@ -893,7 +893,7 @@ export const resources = {
           toolNotProvisionedTooltip:
             "This tool is not available in the agent execution environment yet.",
           cliHint:
-            "AI CLI tools run inside the agent execution environment, with your own contract with the provider. Read the terms and charges of a tool, select what it may do, and log in: to Claude Code on each machine that runs it, to the others on the Hub.",
+            "AI CLI tools run inside the agent execution environment, with your own contract with the provider. Read the terms and charges of a tool, select it, and log in: to Claude Code on each machine that runs it, to the others on the Hub.",
           openEnvironment: "Manage login",
           toolLoginLink: "Manage login for {{tool}}",
           network: {
@@ -955,16 +955,15 @@ export const resources = {
             terms: "Read the terms and select",
             termsTitle: "Terms and selection of {{tool}}",
             separator: ", ",
-            selection: "Selected for: {{uses}}. Downloaded to: {{machines}}.",
-            selectionNothing: "nothing",
+            selection: "Downloaded to: {{machines}}",
             selectionNone: "Not selected: neither downloaded nor run.",
-            selectionOutdated: "The terms changed. Select again: {{uses}}",
+            selectionOutdated: "Stopped until you save the selection again",
             selectMachines: "Machines to download it to",
-            selectUse: "Select “{{use}}”",
+            selectLogin: "Select “{{use}}”",
             selectHelpHub:
-              "Saving starts the download to the selected machines. To run, a tool needs the download to the Hub, “Login kept by the Hub” and the uses you want. Save with everything cleared to decline or stop the tool: it is then neither downloaded nor run.",
+              "Saving starts the download to the selected machines. To run, a tool needs the download to the Hub and “Login kept by the Hub”. Once it can run, the schedules and patrols you set up start as well. Save with everything cleared to decline or stop the tool: it is then neither downloaded nor run.",
             selectHelpOwn:
-              "Saving starts the download to the selected machines. To run, the tool needs a machine and the uses you want, and you have to sign in yourself in a terminal of each selected machine. Save with everything cleared to decline or stop the tool: it is then neither downloaded nor run.",
+              "Saving starts the download to the selected machines. To run, the tool needs a machine, and you have to sign in yourself in a terminal of each selected machine. Once it can run, the schedules and patrols you set up start as well. Save with everything cleared to decline or stop the tool: it is then neither downloaded nor run.",
             selectSave: "Save selection",
             termsClose: "Close",
             buildDownloads:
@@ -1216,9 +1215,9 @@ export const resources = {
             title: "Patrol settings",
             description: "Choose recurring commands and scheduled commands for this member.",
             tool: "Schedules and patrols run as your own instruction, without you asking each time. They send what you set here and the tickets, pull requests and chats they handle to {{tool}}, under your own contract ({{method}}: {{billing}}).",
-            toolSelected: "{{tool}} is selected for schedules and patrols",
+            toolSelected: "{{tool}} is selected",
             toolNotSelected:
-              "Work that uses {{tool}} does not run: it is not selected for schedules and patrols",
+              "Work that uses {{tool}} does not run: the tool is not selected, or waits for you to save the selection again",
             overrideRoutine: "Configure patrol commands for this member",
             overrideRoutineHint:
               "Turn this on when this member should run recurring work at the patrol interval.",
@@ -2180,7 +2179,7 @@ export const resources = {
             "選択中の LLM プロバイダのAPIキーを、キーのボタンから設定してください。設定するまでこのセクションは未完了のままです。",
           toolNotProvisionedTooltip: "このツールはまだエージェント実行環境に導入できません。",
           cliHint:
-            "AI CLIツールは、提供元とのご自身の契約を使ってエージェント実行環境の中で動きます。利用条件と費用を確かめて使い方を選び、ログインしてください。ログインする場所は、Claude Code では動かすマシンごと、ほかのツールでは Hub です。",
+            "AI CLIツールは、提供元とのご自身の契約を使ってエージェント実行環境の中で動きます。利用条件と費用を確かめてツールを選び、ログインしてください。ログインする場所は、Claude Code では動かすマシンごと、ほかのツールでは Hub です。",
           openEnvironment: "ログイン設定",
           toolLoginLink: "{{tool}} のログイン設定",
           network: {
@@ -2242,16 +2241,15 @@ export const resources = {
             terms: "条件を確認して選ぶ",
             termsTitle: "{{tool}} の利用条件と選択",
             separator: "、",
-            selection: "選択中の使い方：{{uses}}／取得するマシン：{{machines}}",
-            selectionNothing: "なし",
+            selection: "取得するマシン：{{machines}}",
             selectionNone: "未選択（取得も実行もしません）",
-            selectionOutdated: "条件が変わりました。選び直してください：{{uses}}",
+            selectionOutdated: "選択を保存し直すまで止めています",
             selectMachines: "取得するマシン",
-            selectUse: "「{{use}}」を選ぶ",
+            selectLogin: "「{{use}}」を選ぶ",
             selectHelpHub:
-              "保存すると、選んだマシンへの取得を始めます。動かすには、Hub への取得と「Hub へのログイン保存」、使いたい使い方を選んでください。断るときや使うのをやめるときは、すべて外して保存します。その後は取得も実行もしません。",
+              "保存すると、選んだマシンへの取得を始めます。動かすには、Hub への取得と「Hub へのログイン保存」を選んでください。動かせるようになると、設定済みの予約と巡回も始まります。断るときや使うのをやめるときは、すべて外して保存します。その後は取得も実行もしません。",
             selectHelpOwn:
-              "保存すると、選んだマシンへの取得を始めます。動かすには、取得するマシンと使いたい使い方を選び、選んだマシンごとに、そのマシンの端末でご自身がログインしてください。断るときや使うのをやめるときは、すべて外して保存します。その後は取得も実行もしません。",
+              "保存すると、選んだマシンへの取得を始めます。動かすには、取得するマシンを選び、選んだマシンごとに、そのマシンの端末でご自身がログインしてください。動かせるようになると、設定済みの予約と巡回も始まります。断るときや使うのをやめるときは、すべて外して保存します。その後は取得も実行もしません。",
             selectSave: "選択を保存",
             termsClose: "閉じる",
             buildDownloads:
@@ -2507,9 +2505,9 @@ export const resources = {
             description:
               "このメンバーが繰り返し実行するコマンドと、時刻指定で実行するコマンドを設定します。",
             tool: "予約と巡回は、その都度頼まなくても、あなた自身の指示として動きます。ここで設定した指示と、扱うチケット・PR・チャットの内容を {{tool}} へ送り、あなたの契約（{{method}}：{{billing}}）を使います。",
-            toolSelected: "{{tool}} は予約・巡回に使うと選択済み",
+            toolSelected: "{{tool}} は選択済み",
             toolNotSelected:
-              "{{tool}} を予約・巡回に使うと選んでいないため、{{tool}} を使う作業は動きません",
+              "{{tool}} が未選択か、選択の保存し直しを待っているため、{{tool}} を使う作業は動きません",
             overrideRoutine: "このメンバーの巡回実行コマンドを設定する",
             overrideRoutineHint:
               "このメンバーに巡回間隔ごとの繰り返し作業を担当させる場合に有効にします。",

@@ -102,8 +102,12 @@ func TestAScheduledPostNeedsWhatTheCommandItPostsNeeds(t *testing.T) {
 		t.Fatal(err)
 	}
 	roots := CommandRoots{Config: filepath.Join(t.TempDir(), ".guildbotics", "config"), Templates: templates}
-	for command, want := range map[string]bool{"'workflows/ticket_driven_workflow a'": true, "repository/issue_inspect": false} {
-		needs := roots.LineNeeds("workflows/chat_post_command channel_name=general command="+command, "en", "aki")
+	post, err := roots.Resolve("workflows/chat_post_command", "en", "aki")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for command, want := range map[string]bool{"workflows/ticket_driven_workflow a": true, "repository/issue_inspect": false} {
+		needs := roots.Needs(post, "en", "aki", "channel_name=general", "command="+command)
 		if got := slices.ContainsFunc(needs, func(need Need) bool { return need.Kind == "cli_agent" }); got != want || len(needs) < 2 {
 			t.Errorf("%s: %v", command, needs)
 		}

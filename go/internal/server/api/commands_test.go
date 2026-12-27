@@ -54,7 +54,7 @@ func runFixtureIn(t *testing.T, f *servertest.Fixture, pkg string) (*servertest.
 	t.Helper()
 	dir, identity := f.Workspace(), filepath.Join(f.Root, "identity")
 	// The member's tool is the default one, chosen for every use.
-	choicetest.Choose(t, f.Data(), pkg, "codex", nil, "fixture-runner", "other-runner", "third-runner")
+	choicetest.Choose(t, f.Data(), pkg, "codex", "fixture-runner", "other-runner", "third-runner")
 	recipe := choicetest.Recipe(t, f.Data(), pkg)
 	files := map[string]string{
 		filepath.Join(dir, ".guildbotics", "config", "team", "project.yml"):                          "name: Fixture\nlanguage: ja-JP\n",

@@ -113,10 +113,7 @@ export function AgentEnvironmentCard({ focusElement }: { focusElement?: string }
       : [];
   const buildDiagnostics = failureDetail ? [failureDetail, ...buildOutput] : buildOutput;
   const selected = (data?.tools ?? [])
-    .filter(
-      ({ selection }) =>
-        selection.machines.includes(HUB_MACHINE) && !selection.outdated.includes("install"),
-    )
+    .filter(({ selection }) => selection.downloads && selection.machines.includes(HUB_MACHINE))
     .map((tool) => tool.label);
   const narrow = { whiteSpace: "nowrap" as const, width: 1, verticalAlign: "top" as const };
   return (
@@ -486,7 +483,7 @@ function ToolLogin({ tool }: { tool: EnvironmentToolStatus }) {
   }
   if (!cliToolSelected(tool)) {
     const { terms, selection } = tool;
-    const undecided = selection.uses.length + selection.machines.length === 0;
+    const undecided = selection.machines.length === 0;
     // "Not selected" says it all while the person has yet to decide.
     return undecided &&
       terms &&

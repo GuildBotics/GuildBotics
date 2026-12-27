@@ -32,7 +32,6 @@ type Loan struct {
 	service *Service
 	tool    Tool
 	machine string
-	uses    []string
 	root    string
 	gateway *host.Gateway
 
@@ -46,8 +45,8 @@ type Loan struct {
 
 // OpenLoan prepares the command's gateway before the microVM opens its
 // network. No credential is lent until Begin, and none while the person does
-// not allow the uses named on machine, which runs the tool.
-func (s *Service) OpenLoan(workspace string, t Tool, lang, machine string, uses []string, onDenied func(host.Route)) (*Loan, error) {
+// not allow the tool on machine, which runs it.
+func (s *Service) OpenLoan(workspace string, t Tool, lang, machine string, onDenied func(host.Route)) (*Loan, error) {
 	if err := t.kept(); err != nil {
 		return nil, err
 	}
@@ -72,7 +71,7 @@ func (s *Service) OpenLoan(workspace string, t Tool, lang, machine string, uses 
 	if err != nil {
 		return nil, err
 	}
-	loan := &Loan{service: s, tool: t, machine: machine, uses: uses, root: root}
+	loan := &Loan{service: s, tool: t, machine: machine, root: root}
 	gateway, err := host.OpenGateway(host.Policy{
 		Provider: host.OpenAI, Origin: broker.Upstream, Routes: routes,
 	}, func(ctx context.Context, rejected string) (string, error) {
@@ -281,10 +280,10 @@ func (l *Loan) writeTurn(document []byte, standIn string, remote bool) (map[stri
 	return env, files, nil
 }
 
-// allowed is why the person no longer allows the loan's uses. Each request
+// allowed is why the person no longer allows the loan's tool. Each request
 // asks again: a choice withdrawn, or terms that changed, end a turn under way.
 func (l *Loan) allowed(lang string) error {
-	if err := l.service.Allowed(l.machine, l.tool, l.uses...); err != nil {
+	if err := l.service.Allowed(l.machine, l.tool); err != nil {
 		return host.LoginRefusal(environment.Spoken(err, lang))
 	}
 	return nil

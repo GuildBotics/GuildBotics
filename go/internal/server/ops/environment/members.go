@@ -28,9 +28,6 @@ type Member struct {
 	PersonID string `json:"person_id"`
 	Name     string `json:"name"`
 	Slots    []Slot `json:"slots"`
-	// Scheduled is whether a schedule or a patrol of the member needs an AI CLI
-	// tool.
-	Scheduled bool `json:"-"`
 }
 
 // members lists active AI members and their slot declaration problems.
@@ -44,7 +41,7 @@ func members(roots config.CommandRoots, workspace, identityRoot string, language
 		if !m.IsActive || m.PersonType == "human" {
 			continue
 		}
-		member := Member{PersonID: m.PersonID, Name: m.Name, Scheduled: scheduled(roots, team, identityRoot, m.PersonID)}
+		member := Member{PersonID: m.PersonID, Name: m.Name}
 		if resolved, err := config.ResolveGuest(roots, workspace, identityRoot, m.PersonID); err == nil {
 			member.Slots = memberSlots(resolved)
 		} else {
@@ -53,28 +50,6 @@ func members(roots config.CommandRoots, workspace, identityRoot string, language
 		list = append(list, member)
 	}
 	return list
-}
-
-func scheduled(roots config.CommandRoots, team config.Team, identityRoot, person string) bool {
-	settings, err := team.MemberSettings(roots.Config, identityRoot, person)
-	if err != nil {
-		return false
-	}
-	lines, _ := settings["routine_commands"].([]any)
-	lines = slices.Clone(lines)
-	schedules, _ := settings["task_schedules"].([]any)
-	for _, schedule := range schedules {
-		if fields, ok := schedule.(map[string]any); ok {
-			lines = append(lines, fields["command"])
-		}
-	}
-	for _, line := range lines {
-		words, _ := line.(string)
-		if slices.ContainsFunc(roots.LineNeeds(words, team.Language, person), func(need config.Need) bool { return need.Kind == "cli_agent" }) {
-			return true
-		}
-	}
-	return false
 }
 
 // memberSlots lists the resolved slots and any declaration errors.

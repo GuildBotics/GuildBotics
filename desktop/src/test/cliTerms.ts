@@ -1,10 +1,11 @@
 import type { CliSelection, CliTerms } from "../api/client";
 
-/** Chosen on the Hub for everything. */
+/** Chosen on the Hub, which keeps its login. */
 export const selectedTool: CliSelection = {
-  uses: ["login", "own", "scheduled", "read"],
+  login: true,
   machines: ["hub-runner"],
-  outdated: [],
+  downloads: true,
+  outdated: false,
 };
 
 /** Terms with one offered and one withheld use, and a page nobody could read. */

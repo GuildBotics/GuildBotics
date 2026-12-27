@@ -92,7 +92,7 @@ func TestSteerThroughRunnerWindow(t *testing.T) {
 		Boundary: boundary, ToolLogin: grokService(t, root, tool, nil),
 		MemberHandler: func(string, *environment.GuestProcesses) host.Handler { return nil },
 	}}
-	choicetest.Choose(t, started.runner.ToolLogin.Data, started.runner.ToolLogin.Package, "grok", nil, "test")
+	choicetest.Choose(t, started.runner.ToolLogin.Data, started.runner.ToolLogin.Package, "grok", "test")
 	guest := wire.ResolvedGuestJson{Brains: wire.ResolvedGuestJsonBrains{"primary": {Kind: wire.ResolvedBrainKindAiCli, Definition: wire.ResolvedBrainDefinition{"adapter": []byte(`"grok"`)}}}}
 	placed := Placed{Runner: "test", Checkpoint: func(context.Context, string, string, func() (any, error)) (any, error) { return nil, nil }}
 	run := trace.ID()

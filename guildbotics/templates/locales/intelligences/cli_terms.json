@@ -1,7 +1,7 @@
 {
   "position": {
-    "en": "GuildBotics is open source software that automates work in an environment you manage. It does not bundle the AI CLI tools, resell the providers' services, or receive fees or rewards when you install or use them. You choose which tools to use and what they run for. You or your organization contract with the provider and pay the charges or use up the plan. Choosing a tool in GuildBotics does not accept the provider's terms for you.",
-    "ja": "GuildBotics は、利用者が管理する環境で作業を自動化するオープンソースソフトウェアです。AI CLI ツール本体を同梱せず、提供元のサービスを再販せず、導入や利用に伴う手数料や報酬を受け取りません。どのツールを何に使うかは利用者が選びます。提供元との契約、料金や契約枠の負担は、利用者または所属組織が行います。GuildBotics でツールを選んでも、提供元の規約に同意したことにはなりません。"
+    "en": "GuildBotics is open source software that automates work in an environment you manage. It does not bundle the AI CLI tools, resell the providers' services, or receive fees or rewards when you install or use them. You choose which tools to use. You or your organization contract with the provider and pay the charges or use up the plan. Choosing a tool in GuildBotics does not accept the provider's terms for you.",
+    "ja": "GuildBotics は、利用者が管理する環境で作業を自動化するオープンソースソフトウェアです。AI CLI ツール本体を同梱せず、提供元のサービスを再販せず、導入や利用に伴う手数料や報酬を受け取りません。どのツールを使うかは利用者が選びます。提供元との契約、料金や契約枠の負担は、利用者または所属組織が行います。GuildBotics でツールを選んでも、提供元の規約に同意したことにはなりません。"
   },
   "labels": {
     "eligibility": { "en": "Who can use it", "ja": "使える人" },
@@ -36,7 +36,7 @@
   },
   "offers": {
     "offered": { "en": "Offered", "ja": "提供" },
-    "choice": { "en": "Your choice", "ja": "ご自身で選択" },
+    "choice": { "en": "You decide", "ja": "ご自身で判断" },
     "withheld": { "en": "Hold off for now", "ja": "見合わせ" }
   },
   "recheck": {
@@ -127,8 +127,8 @@
         },
         "contract": {
           "text": {
-            "en": "Runs count against the ChatGPT plan or workspace you log in with. After the plan's limit, credits you hold can be used on eligible plans, and a workspace may buy more. Check usage and credits in ChatGPT's settings, or with your workspace administrator. A successful login does not prove that a run is covered by the plan. The OpenAI API key you enter for the LLM is a separate contract and does not change what Codex uses.",
-            "ja": "ログインした ChatGPT のプランまたはワークスペースの枠を使います。対象のプランでは、上限に達したあと手持ちのクレジットが使われることがあり、ワークスペースでは追加購入もできます。利用量とクレジットは ChatGPT の設定か、ワークスペースの管理者に確認してください。ログインできたことは、プランの枠に収まることの証明にはなりません。LLM 用に登録する OpenAI の API キーは別の契約で、登録しても Codex の利用枠は変わりません。"
+            "en": "Runs count against the ChatGPT plan or workspace you log in with. Schedules and patrols use up the same allowance as Codex you use yourself. After the plan's limit, credits you hold can be used on eligible plans, and a workspace may buy more. Check usage and credits in ChatGPT's settings, or with your workspace administrator. A successful login does not prove that a run is covered by the plan. The OpenAI API key you enter for the LLM is a separate contract and does not change what Codex uses.",
+            "ja": "ログインした ChatGPT のプランまたはワークスペースの枠を使います。予約や定期巡回でも、ご自身で Codex を使うときと同じ ChatGPT の利用枠を消費します。対象のプランでは、上限に達したあと手持ちのクレジットが使われることがあり、ワークスペースでは追加購入もできます。利用量とクレジットは ChatGPT の設定か、ワークスペースの管理者に確認してください。ログインできたことは、プランの枠に収まることの証明にはなりません。LLM 用に登録する OpenAI の API キーは別の契約で、登録しても Codex の利用枠は変わりません。"
           },
           "sources": ["pricing"]
         },
@@ -140,8 +140,8 @@
         },
         "data": {
           "text": {
-            "en": "Instructions, the conversation, and the files and command output Codex reads go to OpenAI. The relay also carries usage, account settings, plugins and the apps connected to your ChatGPT account.",
-            "ja": "指示と会話、Codex が読んだファイルやコマンドの出力が OpenAI に送られます。利用量、アカウントの設定、プラグイン、ChatGPT に接続済みのアプリの通信も中継します。"
+            "en": "Besides your instructions, anything Codex can see in its work may be sent to OpenAI: tickets, source code, command output, other people's chat posts and more. The relay also carries usage, account settings, plugins and the apps connected to your ChatGPT account.",
+            "ja": "ご自身の指示に加え、チケット、ソースコード、コマンドの出力、ほかの人のチャット投稿など、Codex が作業で参照できる情報は、いずれも OpenAI に送信される可能性があります。利用量、アカウントの設定、プラグイン、ChatGPT に接続済みのアプリの通信も中継します。"
           }
         },
         "risk": {
@@ -153,8 +153,8 @@
         },
         "stop": {
           "text": {
-            "en": "To decline, leave the tool unselected. It is neither downloaded nor started, and you can select another tool. To stop, clear its uses and machines. Schedules, patrols and waiting work that need it then stop as well. A login saved earlier is no longer used but stays encrypted on the Hub, so check in your ChatGPT account settings how to end it.",
-            "ja": "見送る場合は、選ばないままにします。取得も起動もされず、別のツールを選べます。やめる場合は、使う範囲とマシンの選択を外します。そのツールが必要な予約・巡回・待機中の作業も止まります。保存済みのログインは使われなくなりますが、暗号化されたまま Hub に残るため、無効にする方法は ChatGPT のアカウント設定で確認してください。"
+            "en": "To decline, leave the tool unselected. It is neither downloaded nor started, and you can select another tool. To stop, clear its machines. Schedules, patrols and waiting work that need it then stop as well. A login saved earlier is no longer used but stays encrypted on the Hub, so check in your ChatGPT account settings how to end it.",
+            "ja": "見送る場合は、選ばないままにします。取得も起動もされず、別のツールを選べます。やめる場合は、マシンの選択を外します。そのツールが必要な予約・巡回・待機中の作業も止まります。保存済みのログインは使われなくなりますが、暗号化されたまま Hub に残るため、無効にする方法は ChatGPT のアカウント設定で確認してください。"
           }
         }
       },
@@ -297,8 +297,8 @@
       "revision": 3,
       "checked": "2026-12-27",
       "summary": {
-        "en": "Uses your Claude plan. You sign in to the official Claude Code on each machine that runs it, it keeps the login itself, and members work only on machines where you have signed in. Your own requests, schedules and patrols, and reading what others wrote are each selected separately.",
-        "ja": "ご自身の Claude のプランを使います。Claude Code を動かすマシンごとに、本人が公式のツールへログインし、ログインの情報は公式のツールが保存します。メンバーの作業は、本人がログインしたマシンでだけ動きます。自分でその場で頼む作業、予約・定期巡回、他人の投稿を読む作業は、それぞれ別に選びます。"
+        "en": "Uses your Claude plan. You sign in to the official Claude Code on each machine that runs it, it keeps the login itself, and members work only on machines where you have signed in.",
+        "ja": "ご自身の Claude のプランを使います。Claude Code を動かすマシンごとに、本人が公式のツールへログインし、ログインの情報は公式のツールが保存します。メンバーの作業は、本人がログインしたマシンでだけ動きます。"
       },
       "facts": {
         "eligibility": {
@@ -310,8 +310,8 @@
         },
         "contract": {
           "text": {
-            "en": "Claude Code's own login can lead to two different bills: a Claude.ai plan, or pay as you go for a Claude Console organization. GuildBotics starts work only while the login is confirmed to be of the Claude.ai plan: you can sign in either way in the official screen, but no work starts with another login. If usage credits are on, use beyond the plan's limit is charged separately. Turn them on or off and set a limit under Settings → Usage on claude.ai, or in your organization's settings for Team and Enterprise. Anthropic's help says that unattended runs (claude -p) signed in with a plan use up the plan's limits. It also says that use through third-party tools may be taken from usage credits instead, so a run that GuildBotics starts may cost extra. The Anthropic API key you enter for the LLM is a separate contract and does not change what Claude Code uses.",
-            "ja": "Claude Code の公式ログインには、Claude.ai の契約プランと、Claude Console の組織への従量課金という 2 つの請求先があります。GuildBotics が作業を始めるのは、Claude.ai のプランでのログインと確認できたときだけです。公式の画面ではどちらの方法でもログインできますが、ほかのログインでは作業を始めません。追加利用（usage credits）が有効だと、プランの上限を超えた分は別に課金されます。有効・無効と上限額は、claude.ai の Settings → Usage、Team と Enterprise では組織の設定で管理します。Anthropic のヘルプは、プランでログインした無人実行（claude -p）はプランの枠を使うと説明しています。一方で、第三者のツールからの利用は、プランの枠ではなく追加利用から差し引く場合があるとも説明しています。GuildBotics が始める作業にも、追加料金がかかる可能性があります。LLM 用に登録する Anthropic の API キーは別の契約で、登録しても Claude Code の請求先は変わりません。"
+            "en": "Claude Code's own login can lead to two different bills: a Claude.ai plan, or pay as you go for a Claude Console organization. GuildBotics starts work only while the login is confirmed to be of the Claude.ai plan: you can sign in either way in the official screen, but no work starts with another login. Schedules and patrols use up the same allowance of the plan as Claude Code you use yourself. If usage credits are on, use beyond the plan's limit is charged separately. Turn them on or off and set a limit under Settings → Usage on claude.ai, or in your organization's settings for Team and Enterprise. Anthropic's help says that unattended runs (claude -p) signed in with a plan use up the plan's limits. It also says that use through third-party tools may be taken from usage credits instead, so a run that GuildBotics starts may cost extra. The Anthropic API key you enter for the LLM is a separate contract and does not change what Claude Code uses.",
+            "ja": "Claude Code の公式ログインには、Claude.ai の契約プランと、Claude Console の組織への従量課金という 2 つの請求先があります。GuildBotics が作業を始めるのは、Claude.ai のプランでのログインと確認できたときだけです。公式の画面ではどちらの方法でもログインできますが、ほかのログインでは作業を始めません。予約や定期巡回でも、ご自身で Claude Code を使うときと同じプランの利用枠を消費します。追加利用（usage credits）が有効だと、プランの上限を超えた分は別に課金されます。有効・無効と上限額は、claude.ai の Settings → Usage、Team と Enterprise では組織の設定で管理します。Anthropic のヘルプは、プランでログインした無人実行（claude -p）はプランの枠を使うと説明しています。一方で、第三者のツールからの利用は、プランの枠ではなく追加利用から差し引く場合があるとも説明しています。GuildBotics が始める作業にも、追加料金がかかる可能性があります。LLM 用に登録する Anthropic の API キーは別の契約で、登録しても Claude Code の請求先は変わりません。"
           },
           "sources": ["costs", "auth", "plan", "thirdparty"]
         },
@@ -323,8 +323,8 @@
         },
         "data": {
           "text": {
-            "en": "Instructions, the conversation, and the files and command output Claude Code reads go to Anthropic. With reading others' posts selected, those posts go too. How long they are kept and whether they are used for training depend on your plan and settings.",
-            "ja": "指示と会話、Claude Code が読んだファイルやコマンドの出力が Anthropic に送られます。他人の投稿を読む使い方を選ぶと、その投稿も送られます。保存期間と学習への利用は、契約プランと設定によって異なります。"
+            "en": "Besides your instructions, anything Claude Code can see in its work may be sent to Anthropic: tickets, source code, command output, other people's chat posts and more. How long they are kept and whether they are used for training depend on your plan and settings.",
+            "ja": "ご自身の指示に加え、チケット、ソースコード、コマンドの出力、ほかの人のチャット投稿など、Claude Code が作業で参照できる情報は、いずれも Anthropic に送信される可能性があります。保存期間と学習への利用は、契約プランと設定によって異なります。"
           },
           "sources": ["data"]
         },
@@ -337,8 +337,8 @@
         },
         "stop": {
           "text": {
-            "en": "To decline, leave the tool unselected. It is neither downloaded nor started, and you can select another tool. You can still run the official Claude Code yourself in your terminal and call a GuildBotics member from it. To stop one use, clear it here; to stop all, clear the machines. New work no longer starts, and work under way sends nothing more once its current turn ends; cancel a run to end it at once. The login stays. To end the login too, first run “guildbotics environment login claude --local --action logout” in a terminal of each machine, then delete what is kept there with “--action delete”. If you logged in through the Hub before, that login is no longer used but stays encrypted on the Hub: end it in your Claude account settings. “--action delete” on the Hub also deletes that copy.",
-            "ja": "見送る場合は、選ばないままにします。取得も起動もされず、別のツールを選べます。その場合も、自分の端末で公式の Claude Code を直接使い、そこから GuildBotics のメンバーを呼べます。一部の使い方だけをやめる場合は、その使い方の選択を外します。すべてやめる場合は、マシンの選択を外します。新しい作業は始まらなくなり、進行中の作業も今の応答を終えると、それ以上は送信しません。すぐに止めるには、その実行を中止します。ログインは残ります。ログインも終える場合は、先に各マシンの端末で「guildbotics environment login claude --local --action logout」を実行し、続けて「--action delete」で保存領域を削除します。以前に Hub でログインした場合、そのログインは使われませんが、暗号化されたまま Hub に残るため、Claude のアカウント設定で無効にしてください。Hub で「--action delete」を実行すると、その保存分も削除されます。"
+            "en": "To decline, leave the tool unselected. It is neither downloaded nor started, and you can select another tool. You can still run the official Claude Code yourself in your terminal and call a GuildBotics member from it. To stop, clear its machines. New work, schedules and patrols included, no longer starts, and work under way sends nothing more once its current turn ends; cancel a run to end it at once. The login stays. To end the login too, first run “guildbotics environment login claude --local --action logout” in a terminal of each machine, then delete what is kept there with “--action delete”. If you logged in through the Hub before, that login is no longer used but stays encrypted on the Hub: end it in your Claude account settings. “--action delete” on the Hub also deletes that copy.",
+            "ja": "見送る場合は、選ばないままにします。取得も起動もされず、別のツールを選べます。その場合も、自分の端末で公式の Claude Code を直接使い、そこから GuildBotics のメンバーを呼べます。やめる場合は、マシンの選択を外します。予約・巡回を含めて、新しい作業は始まらなくなり、進行中の作業も今の応答を終えると、それ以上は送信しません。すぐに止めるには、その実行を中止します。ログインは残ります。ログインも終える場合は、先に各マシンの端末で「guildbotics environment login claude --local --action logout」を実行し、続けて「--action delete」で保存領域を削除します。以前に Hub でログインした場合、そのログインは使われませんが、暗号化されたまま Hub に残るため、Claude のアカウント設定で無効にしてください。Hub で「--action delete」を実行すると、その保存分も削除されます。"
           }
         }
       },
@@ -390,8 +390,8 @@
             "ja": "製品が Claude Code を導入・実行するには、商用規約に従うこと、配布物を改変しないこと、内蔵のログイン方法をどれも制限しないこと、利用者がそれぞれログインして直接支払うことが条件です。"
           },
           "guildbotics": {
-            "en": "Downloads the official package unmodified, only to the machines you select, and opens its own login there with every sign-in method available. GuildBotics takes no part in the login or the payment. Downloading or signing in starts no work by itself: you also select what it is used for.",
-            "ja": "公式のパッケージを改変せずに、選んだマシンにだけ取得します。ログインはそのマシンで公式の画面を開き、内蔵のログイン方法をどれも制限しません。GuildBotics はログインにも支払いにも関わりません。取得やログインだけでは作業は始まらず、何に使うかも選ぶ必要があります。"
+            "en": "Downloads the official package unmodified, only to the machines you select, and opens its own login there with every sign-in method available. GuildBotics takes no part in the login or the payment. Once you have signed in, the schedules and patrols you set up can start work.",
+            "ja": "公式のパッケージを改変せずに、選んだマシンにだけ取得します。ログインはそのマシンで公式の画面を開き、内蔵のログイン方法をどれも制限しません。GuildBotics はログインにも支払いにも関わりません。ログインが済むと、設定済みの予約と巡回も作業を始められるようになります。"
           },
           "user": {
             "en": "After you select a machine, sign in yourself with “guildbotics environment login claude --local” in a terminal of that machine. You must be able to use that terminal, also whenever you have to sign in again: the Hub's screens cannot do it for you.",
@@ -452,8 +452,8 @@
             "ja": "第三者のソフトウェアによる予約や巡回が、プランで認められた使い方に当たるかは書かれていません。"
           },
           "guildbotics": {
-            "en": "Let you see and stop every schedule and patrol, and do not switch to a paid contract without asking. Selecting this does not select reading what others wrote.",
-            "ja": "予約と巡回を確認して止められるようにし、断りなく別の有料契約に切り替えません。これを選んでも、他人の投稿を読む使い方は選ばれません。"
+            "en": "Let you see and stop every schedule and patrol, and do not switch to a paid contract without asking.",
+            "ja": "予約と巡回を確認して止められるようにし、断りなく別の有料契約に切り替えません。"
           },
           "user": {
             "en": "Decide whether unattended runs may use your plan, and set a limit for usage credits. To be cautious, keep them few and start the rest yourself.",
@@ -510,8 +510,8 @@
         },
         "contract": {
           "text": {
-            "en": "Runs count against the plan of the account you log in with. Paid plans include a weekly pool for the provider's own models, shared with Grok itself, and other companies' models are paid from prepaid credit. Plans bought before The X Subscription have monthly pools instead, and use beyond them can be charged. The free plan is limited. The /usage command of the official Grok Build shows what you have used. A successful login does not prove that a run is covered by the plan.",
-            "ja": "ログインしたアカウントのプランの枠を使います。有料プランには、提供元のモデルに使う週ごとの枠があり、Grok 本体と共有です。他社のモデルは前払いのクレジットから支払います。The X Subscription より前からのプランは月ごとの枠で、超えた分が別に課金されることがあります。無料プランの枠は限られています。利用量は、公式の Grok Build の /usage で確認できます。ログインできたことは、プランの枠に収まることの証明にはなりません。"
+            "en": "Runs count against the plan of the account you log in with. On a plan whose allowance Grok and Grok Build share, what schedules and patrols use while you are away also leaves less for the Grok app. Paid plans include a weekly pool for the provider's own models, shared with Grok itself, and other companies' models are paid from prepaid credit. Plans bought before The X Subscription have monthly pools instead, and use beyond them can be charged. The free plan is limited. The /usage command of the official Grok Build shows what you have used. A successful login does not prove that a run is covered by the plan.",
+            "ja": "ログインしたアカウントのプランの枠を使います。Grok と Grok Build で利用枠を共有するプランでは、不在中に予約や定期巡回で使った分だけ、Grok アプリで使える枠も減ります。有料プランには、提供元のモデルに使う週ごとの枠があり、Grok 本体と共有です。他社のモデルは前払いのクレジットから支払います。The X Subscription より前からのプランは月ごとの枠で、超えた分が別に課金されることがあります。無料プランの枠は限られています。利用量は、公式の Grok Build の /usage で確認できます。ログインできたことは、プランの枠に収まることの証明にはなりません。"
           },
           "sources": ["pricing", "overview"]
         },
@@ -523,8 +523,8 @@
         },
         "data": {
           "text": {
-            "en": "Instructions, the conversation, and the files and command output Grok Build reads go to the provider. The consumer terms give it a lasting right to use what you send for any purpose, including publishing it. You can choose whether it is used to improve products and train models: before you use private code, check /privacy in the official Grok Build with the same account. On a team account only an administrator can change this. The enterprise terms limit the purposes further. The relay also carries account information and settings. It does not pass on the CLI's telemetry.",
-            "ja": "指示と会話、Grok Build が読んだファイルやコマンドの出力が提供元に送られます。個人向け規約では、送った内容を、公開も含めてどのような目的にも使える権利を、期限なく提供元に与えます。製品の改善と学習に使うかは選べるため、非公開のコードを扱う前に、同じアカウントで公式の Grok Build の /privacy を確認してください。チームのアカウントで変更できるのは管理者だけです。法人向け規約では、利用目的がより限られています。アカウントの情報と設定の通信も中継します。CLI のテレメトリは中継しません。"
+            "en": "Besides your instructions, anything Grok Build can see in its work may be sent to the provider: tickets, source code, command output, other people's chat posts and more. The consumer terms give it a lasting right to use what you send for any purpose, including publishing it. You can choose whether it is used to improve products and train models: before you use private code, check /privacy in the official Grok Build with the same account. On a team account only an administrator can change this. The enterprise terms limit the purposes further. The relay also carries account information and settings. It does not pass on the CLI's telemetry.",
+            "ja": "ご自身の指示に加え、チケット、ソースコード、コマンドの出力、ほかの人のチャット投稿など、Grok Build が作業で参照できる情報は、いずれも提供元に送信される可能性があります。個人向け規約では、送った内容を、公開も含めてどのような目的にも使える権利を、期限なく提供元に与えます。製品の改善と学習に使うかは選べるため、非公開のコードを扱う前に、同じアカウントで公式の Grok Build の /privacy を確認してください。チームのアカウントで変更できるのは管理者だけです。法人向け規約では、利用目的がより限られています。アカウントの情報と設定の通信も中継します。CLI のテレメトリは中継しません。"
           },
           "sources": ["terms", "privacy", "business"]
         },
@@ -544,8 +544,8 @@
         },
         "stop": {
           "text": {
-            "en": "To decline, leave the tool unselected. It is neither downloaded nor started, and you can select another tool. To stop, clear its uses and machines. Schedules, patrols and waiting work that need it then stop as well. A login saved earlier is no longer used but stays encrypted on the Hub, so check in the provider's account settings how to end it.",
-            "ja": "見送る場合は、選ばないままにします。取得も起動もされず、別のツールを選べます。やめる場合は、使う範囲とマシンの選択を外します。そのツールが必要な予約・巡回・待機中の作業も止まります。保存済みのログインは使われなくなりますが、暗号化されたまま Hub に残るため、無効にする方法は提供元のアカウント設定で確認してください。"
+            "en": "To decline, leave the tool unselected. It is neither downloaded nor started, and you can select another tool. To stop, clear its machines. Schedules, patrols and waiting work that need it then stop as well. A login saved earlier is no longer used but stays encrypted on the Hub, so check in the provider's account settings how to end it.",
+            "ja": "見送る場合は、選ばないままにします。取得も起動もされず、別のツールを選べます。やめる場合は、マシンの選択を外します。そのツールが必要な予約・巡回・待機中の作業も止まります。保存済みのログインは使われなくなりますが、暗号化されたまま Hub に残るため、無効にする方法は提供元のアカウント設定で確認してください。"
           }
         }
       },

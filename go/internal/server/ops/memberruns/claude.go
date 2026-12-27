@@ -13,7 +13,6 @@ import (
 // Read as each machine asks: a waiting run follows a changed choice or login.
 type claudeWork struct {
 	data, pkg, contract string
-	uses                []string
 	// built is why the Hub's own machine has no environment of the tool yet.
 	built func() error
 }
@@ -33,7 +32,7 @@ func claudeRun(run commands.Placing, device *environment.Device) *claudeWork {
 	if run.Command.Claude == nil {
 		return nil
 	}
-	return &claudeWork{run.Host.Data, run.Host.Package, run.Command.Claude.Contract, run.Uses, func() error {
+	return &claudeWork{run.Host.Data, run.Host.Package, run.Command.Claude.Contract, func() error {
 		_, err := device.Boot(run.Command.Tools)
 		return err
 	}}
@@ -42,7 +41,7 @@ func claudeRun(run commands.Placing, device *environment.Device) *claudeWork {
 // allowed is whether the person lets the machine do the work.
 func (w *claudeWork) allowed(machine string) bool {
 	choices, err := environment.ReadChoices(w.data, w.pkg)
-	return err == nil && choices.Allowed(machine, environment.ClaudeTool, "", w.uses...) == nil
+	return err == nil && choices.Allowed(machine, environment.ClaudeTool, "") == nil
 }
 
 // ClaudeMachines are how Claude Code stands on the machines the person chose

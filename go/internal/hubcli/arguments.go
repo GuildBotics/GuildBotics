@@ -157,7 +157,7 @@ type environmentSelection struct {
 	Tool     string `arg:""`
 	Judgment string
 	Method   string
-	Use      []string `sep:"none"`
+	Login    bool
 	Machine  []string `sep:"none"`
 }
 

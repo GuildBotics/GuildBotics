@@ -17,6 +17,9 @@ const termsFile = "guildbotics/templates/locales/intelligences/cli_terms.json"
 // order people meet them.
 var uses = []string{"install", "login", "own", "scheduled", "read", "others"}
 
+// runs are the uses that choosing the tool allows, all of them together.
+var runs = []string{"own", "scheduled", "read"}
+
 // facts is what is told of a tool, in order. Only "output" may be missing: it is
 // for a tool whose terms ask something of those who publish what it made.
 var facts = []string{"eligibility", "contract", "credentials", "data", "output", "risk", "stop"}

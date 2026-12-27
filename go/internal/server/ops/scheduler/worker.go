@@ -331,7 +331,7 @@ func (m *member) allowed(r *running, line, source string) bool {
 	if err != nil || len(words) == 0 || r.opts.Runner == nil {
 		return true
 	}
-	if err := r.opts.Runner.ToolsAllowed(r.opts.Setting, m.device, m.person, words[0], source, words[1:]...); err != nil {
+	if err := r.opts.Runner.ToolsAllowed(r.opts.Setting, m.device, m.person, words[0], words[1:]...); err != nil {
 		if _, unchosen := errors.AsType[*environment.NotAllowed](err); unchosen && source == "event_queue" {
 			return true
 		}

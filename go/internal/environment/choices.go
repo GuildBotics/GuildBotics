@@ -26,8 +26,9 @@ const HubMachine = "hub-runner"
 const toolKeys = "intelligences.agent_environment.tool."
 
 // choice is what the person chose of a tool: the way to sign in, whose
-// contract pays, and the judgment each use and machine was confirmed under. It
-// holds no credential and no text of a contract.
+// contract pays, whether the Hub keeps the login, and the machines, with the
+// judgment each machine and use was confirmed under. The uses the tool runs for
+// are confirmed together. It holds no credential and no text of a contract.
 type choice struct {
 	Method   string            `json:"method"`
 	Uses     map[string]string `json:"uses"`
@@ -40,25 +41,28 @@ type Choices struct {
 	tools  map[string]choice
 }
 
-// ChoiceView is a tool's choices as the screens show them. Outdated are the
-// uses, and "install", whose terms changed since: they wait for the person.
+// ChoiceView is a tool's choice as the screens show it. Downloads is whether
+// the machines get the tool. An outdated one runs nothing until the person
+// confirms it again.
 type ChoiceView struct {
-	Uses     []string `json:"uses"`
-	Machines []string `json:"machines"`
-	Outdated []string `json:"outdated"`
+	Login     bool     `json:"login"`
+	Machines  []string `json:"machines"`
+	Downloads bool     `json:"downloads"`
+	Outdated  bool     `json:"outdated"`
 }
 
 // ChoiceRequest is what the person chose after reading the terms Judgment
-// names. No use and no machine declines the tool, whatever its terms are now.
+// names. Login has the Hub keep the login. No machine declines the tool,
+// whatever its terms are now.
 type ChoiceRequest struct {
 	Judgment string   `json:"judgment"`
 	Method   string   `json:"method"`
-	Uses     []string `json:"uses"`
+	Login    bool     `json:"login"`
 	Machines []string `json:"machines"`
 }
 
-// NotAllowed is why a tool is not used: the use is withheld, was not chosen,
-// or was chosen under terms that changed since.
+// NotAllowed is why a tool is not used: a use of it is withheld, or the person
+// did not choose what it needs, or has to confirm the choice again.
 type NotAllowed struct {
 	key, label  string
 	use, reason text
@@ -73,7 +77,7 @@ func (n *NotAllowed) Text(language string) string {
 }
 
 // ErrTermsChanged is a choice made under terms that are no longer the ones
-// shown, or that names a use, or a way to sign in, that does not exist.
+// shown, or that holds something nobody can choose.
 var ErrTermsChanged = errors.New("the terms changed since they were shown")
 
 // mark is the judgment of one use as a choice remembers it. A new release of
@@ -127,54 +131,59 @@ func ReadChoices(data, pkg string) (*Choices, error) {
 	return c, nil
 }
 
-// Allowed is why the tool, called label, is not used on machine in the ways
-// named; nil when it is, and "" is any machine it may start on. Each of them
-// also needs the tool on the Hub, where its login is kept and refreshed, and
-// that login; a tool that signs in on every machine by itself needs neither.
-func (c *Choices) Allowed(machine, tool, label string, named ...string) error {
-	terms, chosen := c.ledger.Tools[tool], c.tools[tool]
-	signsIn, needed := "login", append([]string{"install", "login"}, named...)
-	if terms.signsInHere() {
-		signsIn, needed = "install", append([]string{"install"}, named...)
-	}
-	for _, use := range needed {
+// Allowed is why the tool, called label, is not used on machine, "" for any it
+// may start on; nil when it is. A tool also needs the Hub, where its login is
+// kept and refreshed, and that login; one that signs in on every machine by
+// itself needs neither. The provider's terms are judged for every way the tool
+// runs, so that no run depends on what it is for.
+func (c *Choices) Allowed(machine, tool, label string) error {
+	for _, use := range append([]string{"install"}, c.confirmed(tool)...) {
 		if err := c.route(tool, label, use); err != nil {
 			return err
 		}
 	}
-	for _, use := range needed {
-		mark := chosen.Uses[use]
-		if use == "install" {
-			mark = c.installed(tool, machine)
-		}
-		switch {
-		case mark == "":
-			return c.refuse("not_chosen", label, use, nil)
-		case mark != terms.mark(use), use == signsIn && chosen.Method != terms.method():
-			return c.refuse("terms_changed", label, use, nil)
-		}
+	own, chosen := c.ledger.Tools[tool].signsInHere(), c.tools[tool]
+	switch _, here := chosen.Machines[machine]; {
+	case len(chosen.Machines) == 0, machine != "" && !here, !own && chosen.Machines[HubMachine] == "":
+		return c.refuse("not_chosen", label, "install", nil)
+	case !own && chosen.Uses["login"] == "":
+		return c.refuse("not_chosen", label, "login", nil)
+	case c.outdated(tool):
+		return c.refuse("terms_changed", label, "", nil)
 	}
 	return nil
 }
 
-// installed is the mark under which the person chose the tool for machine.
-func (c *Choices) installed(tool, machine string) string {
-	terms, machines := c.ledger.Tools[tool], c.tools[tool].Machines
+// confirmed are the uses a person confirms together to have the tool run.
+func (c *Choices) confirmed(tool string) []string {
+	if c.ledger.Tools[tool].signsInHere() {
+		return runs
+	}
+	return append([]string{"login"}, runs...)
+}
+
+// downloads is whether the machines chosen for the tool get it: the terms of
+// the download are still those the person chose it under.
+func (c *Choices) downloads(tool string) bool {
+	marks := slices.Collect(maps.Values(c.tools[tool].Machines))
+	return len(marks) > 0 && !slices.ContainsFunc(marks, func(mark string) bool { return mark != c.ledger.Tools[tool].mark("install") })
+}
+
+// outdated is whether the person has to confirm the choice of the tool again:
+// its terms changed since, or were not confirmed for everything it runs for. A
+// tool that is only downloaded has nothing to run for.
+func (c *Choices) outdated(tool string) bool {
+	terms, chosen := c.ledger.Tools[tool], c.tools[tool]
 	switch {
-	case !terms.signsInHere() && machines[HubMachine] == "":
-		return ""
-	case !terms.signsInHere() && machine == "":
-		return machines[HubMachine]
-	case machine != "":
-		return machines[machine]
+	case len(chosen.Machines) == 0:
+		return false
+	case !c.downloads(tool):
+		return true
+	case !terms.signsInHere() && chosen.Uses["login"] == "":
+		return false
 	}
-	mark := ""
-	for _, name := range slices.Sorted(maps.Keys(machines)) {
-		if mark = machines[name]; mark == terms.mark("install") {
-			break
-		}
-	}
-	return mark
+	return chosen.Method != terms.method() ||
+		slices.ContainsFunc(c.confirmed(tool), func(use string) bool { return chosen.Uses[use] != terms.mark(use) })
 }
 
 func (c *Choices) refuse(key, label, use string, reason text) error {
@@ -244,37 +253,19 @@ func (c *Choices) ClaudeMachines() []string {
 
 // View is the person's choice of the tool.
 func (c *Choices) View(tool string) ChoiceView {
-	terms, chosen := c.ledger.Tools[tool], c.tools[tool]
-	view := ChoiceView{Uses: []string{}, Machines: slices.AppendSeq([]string{}, maps.Keys(chosen.Machines)), Outdated: []string{}}
+	chosen := c.tools[tool]
+	view := ChoiceView{Login: chosen.Uses["login"] != "", Machines: slices.AppendSeq([]string{}, maps.Keys(chosen.Machines)),
+		Downloads: c.downloads(tool), Outdated: c.outdated(tool)}
 	slices.Sort(view.Machines)
-	if slices.ContainsFunc(view.Machines, func(machine string) bool {
-		return chosen.Machines[machine] != terms.mark("install") || terms.signsInHere() && chosen.Method != terms.method()
-	}) {
-		view.Outdated = append(view.Outdated, "install")
-	}
-	for _, use := range uses {
-		if mark, found := chosen.Uses[use]; found {
-			view.Uses = append(view.Uses, use)
-			if mark != terms.mark(use) || use == "login" && chosen.Method != terms.method() {
-				view.Outdated = append(view.Outdated, use)
-			}
-		}
-	}
 	return view
 }
 
 // Offered is the whole of what a person can choose of the tool on the Hub.
 func (c *Choices) Offered(tool string) ChoiceRequest {
 	terms := c.ledger.Tools[tool]
-	request := ChoiceRequest{Judgment: terms.judgment(), Method: terms.method()}
-	for _, use := range uses {
-		switch {
-		case c.route(tool, tool, use) != nil:
-		case use == "install":
-			request.Machines = []string{HubMachine}
-		default:
-			request.Uses = append(request.Uses, use)
-		}
+	request := ChoiceRequest{Judgment: terms.judgment(), Method: terms.method(), Login: c.route(tool, tool, "login") == nil}
+	if c.route(tool, tool, "install") == nil {
+		request.Machines = []string{HubMachine}
 	}
 	return request
 }
@@ -282,7 +273,7 @@ func (c *Choices) Offered(tool string) ChoiceRequest {
 // Choose replaces what the person chose of the tool, called label.
 func Choose(data, pkg, tool, label string, request ChoiceRequest) error {
 	return changeChoices(data, pkg, func(c *Choices) error {
-		if len(request.Uses) == 0 && len(request.Machines) == 0 {
+		if len(request.Machines) == 0 {
 			delete(c.tools, tool)
 			return nil
 		}
@@ -290,26 +281,25 @@ func Choose(data, pkg, tool, label string, request ChoiceRequest) error {
 		if !found || request.Judgment != terms.judgment() || request.Method != terms.method() {
 			return ErrTermsChanged
 		}
-		chosen := choice{Method: request.Method, Uses: map[string]string{}, Machines: map[string]string{}}
-		for _, use := range request.Uses {
-			if use == "install" || !slices.Contains(uses, use) {
-				return ErrTermsChanged
-			}
-			if err := c.route(tool, label, use); err != nil {
-				return err
-			}
-			chosen.Uses[use] = terms.mark(use)
-		}
 		// No other machine gets a tool whose login the Hub would keep but does
 		// not have.
-		machines := request.Machines
-		if !terms.signsInHere() && !slices.Contains(machines, HubMachine) {
-			machines = nil
+		if !terms.signsInHere() && !slices.Contains(request.Machines, HubMachine) {
+			return ErrTermsChanged
 		}
-		for _, machine := range machines {
-			if err := c.route(tool, label, "install"); err != nil {
+		if err := c.route(tool, label, "install"); err != nil {
+			return err
+		}
+		chosen := choice{Method: request.Method, Uses: map[string]string{}, Machines: map[string]string{}}
+		if request.Login {
+			if err := c.route(tool, label, "login"); err != nil {
 				return err
 			}
+			chosen.Uses["login"] = terms.mark("login")
+		}
+		for _, use := range runs {
+			chosen.Uses[use] = terms.mark(use)
+		}
+		for _, machine := range request.Machines {
 			chosen.Machines[machine] = terms.mark("install")
 		}
 		c.tools[tool] = chosen

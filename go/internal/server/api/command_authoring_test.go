@@ -51,7 +51,7 @@ func newAssistantFixture(t *testing.T, reply func(environment.Entry) (wire.Comma
 		a.mu.Unlock()
 		return reply(entry)
 	}))
-	choicetest.Choose(t, a.Data(), a.pkg, "codex", nil)
+	choicetest.Choose(t, a.Data(), a.pkg, "codex")
 	recipe := choicetest.Recipe(t, a.Data(), a.pkg)
 	if err := os.MkdirAll(filepath.Join(environment.SnapshotsDir(a.Workspace()), recipe.Name("")), 0o700); err != nil {
 		t.Fatal(err)

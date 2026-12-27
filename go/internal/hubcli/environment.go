@@ -304,8 +304,8 @@ func (e cliEntry) terms(w io.Writer, data, name, language string) error {
 		return nil
 	}
 	command := []string{"environment", "select", name, "--judgment", offered.Judgment, "--method", offered.Method}
-	for _, use := range offered.Uses {
-		command = append(command, "--use", use)
+	if offered.Login {
+		command = append(command, "--login")
 	}
 	for _, machine := range offered.Machines {
 		command = append(command, "--machine", machine)
@@ -324,7 +324,7 @@ func (e cliEntry) selectTool(data string, args environmentSelection) error {
 		return errors.New("Unknown provisioned tool.")
 	}
 	err := environment.Choose(data, "", tool.Name, tool.Label,
-		environment.ChoiceRequest{Judgment: args.Judgment, Method: args.Method, Uses: args.Use, Machines: args.Machine})
+		environment.ChoiceRequest{Judgment: args.Judgment, Method: args.Method, Login: args.Login, Machines: args.Machine})
 	if errors.Is(err, environment.ErrTermsChanged) {
 		return errors.New(base.T(e.language, "app_api.errors.cli_tool_terms_changed"))
 	}
@@ -426,7 +426,7 @@ func (e cliEntry) toolStatus(service *toollogin.Service) ([]map[string]any, erro
 		state := service.Status(tool)
 		rows = append(rows, map[string]any{"name": tool.Name, "label": tool.Label, "provisioned": state.Provisioned,
 			"credentials": state.Credentials, "login_command": state.LoginCommand,
-			"credentials_saved": state.Saved, "authentication_failed": state.AuthenticationFailed, "problem": service.DisplayProblem(tool, state, e.language, "own"), "selection": choices.View(tool.Name)})
+			"credentials_saved": state.Saved, "authentication_failed": state.AuthenticationFailed, "problem": service.DisplayProblem(tool, state, e.language), "selection": choices.View(tool.Name)})
 	}
 	return rows, nil
 }

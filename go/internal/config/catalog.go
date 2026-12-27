@@ -119,19 +119,6 @@ func (r CommandRoots) Options(language, person string, routine bool) ([]CommandO
 	return options, nil
 }
 
-// LineNeeds is what a schedule's or patrol's command line needs.
-func (r CommandRoots) LineNeeds(line, language, person string) []Need {
-	words, ok := commandWords(line)
-	if !ok {
-		return nil
-	}
-	path, err := r.Resolve(words[0], language, person)
-	if err != nil {
-		return nil
-	}
-	return r.Needs(path, language, person, words[1:]...)
-}
-
 // Needs is what the command at path needs to run for person: the isolated
 // environment, what it declares, what its brain runs, and what its
 // subcommands need. args are those it is given: the command that posts

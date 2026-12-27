@@ -128,8 +128,6 @@ type Started struct {
 	failedStatus int
 	failedCode   string
 	result       *ResultType
-	// uses are what the run does with its AI CLI tools.
-	uses []string
 	// defaultCwd: the run names no directory, and works in one of its own
 	// when it writes.
 	defaultCwd bool
@@ -331,7 +329,7 @@ func (r *Runner) start(s Setting, request protocol.RunRequest, language string, 
 
 	return &Started{
 		runner: r, setting: s, language: language, roots: roots, repair: work.Repair, before: work.Before, additionalKey: work.AdditionalKey, inputAccepted: work.InputAccepted, after: work.After, preparation: preparation, interrupted: work.Interrupted,
-		label: label, failedStatus: work.FailedStatus, failedCode: work.FailedCode, result: work.Result, uses: work.uses(),
+		label: label, failedStatus: work.FailedStatus, failedCode: work.FailedCode, result: work.Result,
 		defaultCwd: work.Cwd == "", inputs: inputs, place: work.Place,
 		record: observability.RunRecord{SchemaVersion: base.SharedRecordSchemaVersion, RunID: traceID, WorkKind: work.Kind,
 			WorkIdentity: work.Identity, ExecutionMode: mode, MemberID: person.PersonID, DeviceID: device.DeviceID, Source: work.Source,
@@ -673,7 +671,7 @@ func (s *Started) run(ctx context.Context) (wire.CommandReplyJson, error) {
 	if err != nil {
 		return wire.CommandReplyJson{}, commandFailure{err}
 	}
-	c.Tools, err = r.allowedTools(roots, c.Path, team.Language, c.PersonID, s.uses, c.Args)
+	c.Tools, err = r.allowedTools(roots, c.Path, team.Language, c.PersonID, c.Args)
 	if err != nil {
 		return wire.CommandReplyJson{}, notAllowed(err)
 	}
@@ -693,7 +691,7 @@ func (s *Started) run(ctx context.Context) (wire.CommandReplyJson, error) {
 				r.Boundary.SetWaiting(c.RunID, waiting)
 			}
 		}
-		placed, err = r.Placement.Place(ctx, Placing{Command: c, Host: device, Guest: guest, Interrupted: s.interrupted, Log: s.setting.Log, Waiting: waiting, HubOnly: allowed != nil, Uses: s.uses})
+		placed, err = r.Placement.Place(ctx, Placing{Command: c, Host: device, Guest: guest, Interrupted: s.interrupted, Log: s.setting.Log, Waiting: waiting, HubOnly: allowed != nil})
 		if err != nil {
 			return wire.CommandReplyJson{}, err
 		}

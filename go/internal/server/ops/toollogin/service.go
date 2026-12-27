@@ -153,13 +153,13 @@ func (s *Service) Status(t Tool) Status {
 }
 
 // Allowed is why the tool is not used on machine, "" for any it may start on,
-// in the ways named, by its terms or the person's choice; nil when it is.
-func (s *Service) Allowed(machine string, t Tool, uses ...string) error {
+// by its terms or the person's choice; nil when it is.
+func (s *Service) Allowed(machine string, t Tool) error {
 	choices, err := s.Choices()
 	if err != nil {
 		return err
 	}
-	return choices.Allowed(machine, t.Name, t.Label, uses...)
+	return choices.Allowed(machine, t.Name, t.Label)
 }
 
 // Choices are the person's choices of the tools, under the package's terms.
@@ -172,16 +172,15 @@ func (s *Service) Choose(t Tool, request environment.ChoiceRequest) error {
 	return environment.Choose(s.Data, s.Package, t.Name, t.Label, request)
 }
 
-// Refusal is why the tool cannot start a turn on this device for the uses
-// named, said in lang: they are not allowed, it is not provisioned, or its
-// login is missing or unreadable; "" when it can. A past turn's failed
-// authentication only guides.
-func (s *Service) Refusal(t Tool, lang string, uses ...string) string {
-	return s.refusal(t, s.Status(t), lang, uses)
+// Refusal is why the tool cannot start a turn on this device, said in lang: it
+// is not allowed or not provisioned, or its login is missing or unreadable; ""
+// when it can. A past turn's failed authentication only guides.
+func (s *Service) Refusal(t Tool, lang string) string {
+	return s.refusal(t, s.Status(t), lang)
 }
 
-func (s *Service) refusal(t Tool, status Status, lang string, uses []string) string {
-	if err := s.Allowed("", t, uses...); err != nil {
+func (s *Service) refusal(t Tool, status Status, lang string) string {
+	if err := s.Allowed("", t); err != nil {
 		return environment.Spoken(err, lang)
 	}
 	reason := ""
@@ -206,8 +205,8 @@ func (s *Service) refusal(t Tool, status Status, lang string, uses []string) str
 }
 
 // DisplayProblem includes a previous authentication failure without blocking a retry.
-func (s *Service) DisplayProblem(t Tool, status Status, lang string, uses ...string) string {
-	if reason := s.refusal(t, status, lang, uses); reason != "" {
+func (s *Service) DisplayProblem(t Tool, status Status, lang string) string {
+	if reason := s.refusal(t, status, lang); reason != "" {
 		return reason
 	}
 	if status.AuthenticationFailed {
