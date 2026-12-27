@@ -89,6 +89,11 @@ class World:
         #: Fails once before anything is done.
         self.down: set[str] = set()
         self.unconfirmed = False
+        #: Tickets whose run ended with a question, and those the host holds for
+        #: a run, a pause or a wait for checks. They refuse the command's member.
+        self.asking: set[str] = set()
+        self.held: set[str] = set()
+        self.linked: dict[str, list[Json]] = {}
         self.uploads: list[str] = []
         self.before: dict[str, Callable[[], None]] = {}
         self.commit(FILES)
@@ -418,10 +423,36 @@ class World:
             "body": body,
         }
 
-    def say(self, url: str, author: str, body: str) -> None:
+    def say(self, url: str, author: str, body: str, meta: Json | None = None) -> None:
         self.comments.setdefault(url, []).append(
-            {"author": author, "body": body, "created_at": self.stamp(), "url": url}
+            {
+                "author": author,
+                "body": body,
+                "meta": meta,
+                "mentions": re.findall(r"@(\w+)", body),
+                "created_at": self.stamp(),
+                "url": url,
+            }
         )
+
+    def ask(self, url: str, body: str) -> None:
+        """The command's member, who has the ticket, ends a run with a question."""
+        self.say(url, "robot", body)
+        self.asking.add(url)
+
+    def refuses(self, verb: str, options: Json) -> bool:
+        if verb not in ("ticket comment", "ticket update"):
+            return False
+        url, delivery = options["--url"], "--delivery-revision" in options
+        assignee = self.tickets[url]["assignee"]
+        if delivery and (
+            not assignee
+            or int(options["--delivery-revision"]) != self.tickets[url]["revision"]
+        ):
+            return True
+        if not assignee or assignee["name"] != "robot":
+            return False
+        return url in self.held or (url in self.asking and not delivery)
 
     def judge(self, url: str, author: str, opinion: Json) -> None:
         self.say(
@@ -458,6 +489,8 @@ class World:
         if verb in self.down:
             self.down.remove(verb)
             return {"exit_code": 1, "stdout": "", "stderr": "not reachable"}
+        if self.refuses(verb, options):
+            return {"exit_code": 1, "stdout": "", "stderr": "unfinished work"}
         answer: Any = {}
         if verb == "ticket create":
             url = f"http://host/tickets/{len(self.tickets) + 1}"
@@ -471,6 +504,9 @@ class World:
                     "name": options["--assignee"],
                     "assigned_at": self.stamp(),
                 },
+                "interactive": False,
+                "interactive_ancestor": None,
+                "blocked_by": [],
                 "created_at": self.stamp(),
             }
         elif verb == "ticket update":
@@ -488,14 +524,16 @@ class World:
                 self.files[path.name] = json.loads(path.read_text("utf-8"))
             answer = {"markdown": f"[{path.name}](/files/{path.name})"}
         elif verb in ("ticket comment", "pr comment"):
-            if "--delivery-revision" in options:
-                assert (
-                    int(options["--delivery-revision"])
-                    == self.tickets[options["--url"]]["revision"]
-                )
-                if self.unconfirmed:
-                    return {"exit_code": 0, "stdout": '{"status":"offered"}'}
-            self.say(options["--url"], "robot", content)
+            delivery = "--delivery-revision" in options
+            if delivery and self.unconfirmed:
+                return {"exit_code": 0, "stdout": '{"status":"offered"}'}
+            self.say(
+                options["--url"],
+                "robot",
+                content,
+                {"registered_delivery": True} if delivery else None,
+            )
+            self.asking.discard(options["--url"])
         elif verb == "chat post":
             assert options["--channel-name"] == "dev"
             # Slack links through the next whitespace, including an adjacent （1.
@@ -529,6 +567,8 @@ class World:
                 if params.get("text", "") in ticket["body"]
                 and params["state"] in ("all", ticket["state"])
             ]
+        if options["--resource"] == "ticket_pull_requests":
+            return self.linked.get(subject, [])
         assert options["--resource"] in ("ticket_comments", "pull_request_comments")
         return self.comments.get(subject, [])
 
@@ -1977,3 +2017,290 @@ def test_legacy_delivery_checks_assignment_time_before_reusing_material(
     world.run()
     [comment] = world.comments[url]
     assert world.branches["main"] in comment["body"]
+
+
+# Work that stopped
+
+
+def stopped(world: World, *alerts: int) -> str:
+    """The command's own member has a ticket whose paths may be cut, and ended
+    the run with a question."""
+    world.settings["assignee"] = "robot"
+    for alert in alerts or (7,):
+        world.alert(alert)
+    reanalyze(world, *(alerts or (7,)))
+    [ticket] = world.opened("robot")
+    world.ask(ticket["url"], "@boss 資料が届くまで保留します。")
+    return ticket["url"]
+
+
+def reanalyze(world: World, *alerts: int, complete: bool = False) -> str:
+    world.time += timedelta(hours=4)
+    world.commit({"note": world.stamp()})
+    world.analyze(*(alerts or (7,)))
+    if not complete:
+        for report in world.reports.values():
+            report["runs"][0].pop("properties", None)
+    return world.run()
+
+
+def deliveries(world: World, url: str) -> list[str]:
+    return [c["body"] for c in world.comments[url] if c["meta"]]
+
+
+def test_work_that_waits_for_material_goes_on_once(world: World) -> None:
+    url = stopped(world)
+    assert "調査中" in reanalyze(world)
+    [resumed] = deliveries(world, url)
+    assert "code-scanning/7" in resumed and "codeql-update" not in resumed
+    assert url not in world.asking
+
+    # The same input again, the next days, and another stop repeat nothing.
+    world.run()
+    world.ask(url, "調べました。")
+    reanalyze(world)
+    for _ in range(2):
+        world.time += timedelta(days=1)
+        assert "停止中" in reanalyze(world)
+    assert deliveries(world, url) == [resumed]
+    assert len(world.opened("robot")) == 1
+
+    # Better material still arrives. Until then nothing may be judged.
+    world.judge(url, "robot", {"alert": 7, "verdict": "false_positive"})
+    world.asking.add(url)
+    world.run()
+    assert not world.opened("yuki") and not world.opened("aiko")
+    assert world.alerts[7]["state"] == "open"
+    world.ask(url, "続けます。")
+    reanalyze(world, complete=True)
+    assert "codeql-update" in deliveries(world, url)[-1]
+
+
+@pytest.mark.parametrize("failure", ["lost", "held"])
+def test_a_refused_or_lost_resumption_is_made_up_for_once(
+    world: World, failure: str
+) -> None:
+    url = stopped(world)
+    if failure == "lost":
+        world.lost.add("ticket comment")
+    else:
+        world.held.add(url)
+    assert "状態を確認できません" in reanalyze(world)
+    world.held.clear()
+    world.run()
+    world.run()
+    assert len(deliveries(world, url)) == 1
+
+
+@pytest.mark.parametrize(
+    ("case", "shown"),
+    [
+        ("declared", "停止中（aiko の対応待ち）"),
+        ("answered", "調査中"),
+        ("failed", "調査中"),
+        ("blocked", "停止中（前提のチケット待ち）"),
+        ("interactive", "調査中"),
+        ("review", "PR で対応中"),
+        ("merged", "修正後の解析待ち"),
+        ("repaired", "修正後の解析待ち"),
+        ("reassigned", "調査中"),
+        ("returned", "調査中"),
+        ("unassigned", "停止中（担当者なし）"),
+        ("closed", "停止中（チケットが閉じています）"),
+        ("complete", "調査中"),
+        ("resolved", "未解消の指摘はありません"),
+        ("unknown", "調査中"),
+    ],
+)
+def test_other_reasons_to_stop_are_respected(
+    world: World, case: str, shown: str
+) -> None:
+    url = stopped(world)
+    ticket = world.tickets[url]
+    link = world.alerts[7]["html_url"]
+    if case == "declared":
+        world.judge(url, "robot", {"waiting_for": "aiko", "reason": "Which OS?"})
+        world.ask(url, "補足です。")
+    elif case == "answered":
+        world.say(url, "boss", "続けてください。")
+    elif case == "failed":
+        failed = {"kind": "workflow_error", "reason": "failed"}
+        world.say(url, "robot", "失敗しました。", failed)
+    elif case == "blocked":
+        ticket["blocked_by"] = [{"state": "open"}]
+    elif case == "interactive":
+        ticket["interactive"] = True
+    elif case == "review":
+        world.linked[url] = [{"state": "open", "url": "http://host/pulls/9"}]
+    elif case == "reassigned":
+        ticket["assignee"] = {"name": "aiko", "assigned_at": world.stamp()}
+    elif case == "returned":
+        ticket["assignee"] = {"name": "robot", "assigned_at": world.stamp()}
+    elif case == "unassigned":
+        ticket["assignee"] = None
+    elif case == "closed":
+        ticket["state"] = "closed"
+    elif case == "complete":
+        reanalyze(world, complete=True)
+        world.comments[url].pop()
+        world.ask(url, "質問です。")
+    before = deliveries(world, url)
+    if case in ("merged", "repaired"):
+        ticket["state"] = "open" if case == "merged" else "closed"
+        world.commit({"note": "repair"})
+        world.pull(1, "robot", "main", link)
+        world.pulls[1].update(
+            state="closed", merged=True, merged_sha=world.branches["main"]
+        )
+        text = world.run()
+    elif case == "unknown":
+        # No run analyzed everything, so the finding may be resolved.
+        world.time += timedelta(days=15)
+        world.say(url, "robot", "調べています。")
+        text = world.run()
+    elif case == "resolved":
+        world.asking.clear()
+        world.change(7, "fixed", "")
+        text = reanalyze(world)
+    else:
+        text = reanalyze(world)
+    assert shown in text
+    assert deliveries(world, url) == before
+
+
+def test_a_repair_of_one_finding_does_not_hold_the_other(world: World) -> None:
+    url = stopped(world, 7, 8)
+    world.branches["repair"] = world.branches["main"]
+    world.pull(1, "robot", "repair", world.alerts[7]["html_url"])
+    world.linked[url] = [{"state": "open", "url": world.pulls[1]["url"]}]
+    reanalyze(world, 7, 8)
+    [resumed] = deliveries(world, url)
+    assert "code-scanning/8" in resumed and "code-scanning/7" not in resumed
+
+
+@pytest.mark.parametrize("lost", [False, True])
+def test_a_later_assignee_is_resumed_too(world: World, lost: bool) -> None:
+    url = stopped(world)
+    if lost:
+        world.lost.add("ticket comment")
+    reanalyze(world)
+    world.tickets[url]["assignee"] = {"name": "aiko", "assigned_at": world.stamp()}
+    world.say(url, "aiko", "資料を待ちます。")
+    # The host lets a comment through while another member works.
+    world.run()
+    assert len(deliveries(world, url)) == 1
+    reanalyze(world)
+    world.say(url, "aiko", "調べました。")
+    reanalyze(world)
+    assert len(deliveries(world, url)) == 2
+
+
+def test_a_change_while_it_is_judged_holds_the_resumption(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    url = stopped(world)
+    read, ticket = world.read, world.tickets[url]
+
+    def reassigned(options: Json) -> list[Json]:
+        if options["--resource"] == "ticket_comments" and judging:
+            aiko = {"name": "aiko", "assigned_at": world.stamp()}
+            ticket.update(assignee=aiko, revision=2)
+        judging.extend([1] * (options["--resource"] == "ticket_pull_requests"))
+        return read(options)
+
+    judging: list[int] = []
+    with monkeypatch.context() as patch:
+        patch.setattr(world, "read", reassigned)
+        assert "状態を確認できません" in reanalyze(world)
+    # The later assignee has said nothing yet.
+    assert "調査中" in reanalyze(world)
+    assert not deliveries(world, url)
+    world.say(url, "aiko", "資料を待ちます。")
+    reanalyze(world)
+    assert len(deliveries(world, url)) == 1
+
+
+@pytest.mark.parametrize(
+    ("author", "body", "meta"),
+    [
+        (
+            "robot",
+            "作業場所を移しました。",
+            {"kind": "workflow_error", "reason": "notice"},
+        ),
+        ("boss", "@aiko 参考まで。", None),
+    ],
+)
+def test_words_for_nobody_do_not_answer_the_assignee(
+    world: World, author: str, body: str, meta: Json | None
+) -> None:
+    url = stopped(world)
+    world.say(url, author, body, meta)
+    assert "再開を依頼しました" in reanalyze(world)
+
+
+def test_the_last_declaration_names_who_is_awaited(world: World) -> None:
+    url = stopped(world)
+    for person in ("aiko", "yuki"):
+        world.judge(url, "robot", {"waiting_for": person, "reason": "Which OS?"})
+    assert "停止中（yuki の対応待ち）" in reanalyze(world)
+
+
+@pytest.mark.parametrize("repaired", [7, 8])
+def test_a_closed_ticket_shows_each_finding(world: World, repaired: int) -> None:
+    url = stopped(world, 7, 8)
+    world.tickets[url]["state"] = "closed"
+    world.branches["repair"] = world.branches["main"]
+    world.pull(1, "robot", "repair", world.alerts[repaired]["html_url"])
+    text = reanalyze(world, 7, 8)
+    assert "PR で対応中" in text and "停止中（チケットが閉じています）" in text
+
+
+def test_the_report_tells_stopped_work_without_the_details(world: World) -> None:
+    url = stopped(world)
+    world.judge(
+        url, "robot", {"waiting_for": "aiko: store.go:8 で漏れる", "reason": "x"}
+    )
+    reanalyze(world)
+    assert "調査中" in world.posts[-1]
+    # Told to go on, the work shows no sign of it.
+    world.time += timedelta(days=1)
+    reanalyze(world)
+    assert "停止中（1 日以上記録がありません）" in world.posts[-1]
+    assert not any("store.go" in post for post in world.posts)
+
+
+def test_an_undecidable_finding_goes_to_the_owner_and_back(world: World) -> None:
+    url = stopped(world)
+    world.judge(url, "robot", {"alert": 7, "verdict": "false_positive"})
+    world.asking.add(url)
+    for _ in range(3):
+        reanalyze(world)
+    # Told once that it cannot be judged, whatever the later analyses are.
+    [told] = deliveries(world, url)
+    assert "maxPaths" in told and "owner_decision" in told
+    reason = "3 経路を確認。上限が不明。受け入れるかの判断が必要。"
+    world.judge(url, "robot", {"alert": 7, "owner_decision": True, "reason": reason})
+    world.asking.add(url)
+    world.run()
+    [request] = world.opened("boss")
+    assert reason in request["body"]
+    assert "判定・判断待ち" in reanalyze(world)
+    assert deliveries(world, url) == [told]
+    world.say(request["url"], "boss", "直してください。")
+    world.run()
+    reanalyze(world)
+    _, answer = deliveries(world, url)
+    assert request["url"] in answer
+    assert url not in world.asking
+
+
+def test_a_new_ticket_names_the_earlier_one(world: World) -> None:
+    world.alert(7)
+    world.analyze(7)
+    world.run()
+    [earlier] = world.opened("yuki")
+    merge_repair(world)
+    world.analyze(7)
+    world.run()
+    assert earlier["url"] in world.opened("yuki")[0]["body"]

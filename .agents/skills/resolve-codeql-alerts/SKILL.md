@@ -30,7 +30,7 @@ A ticket or a PR comment of the command names the findings, and its attached
 JSON has, for each alert, what the analysis shows: `evidence.entries` are all
 known ways into the operation, `evidence.flows` all data flows, whose `steps` are
 indexes into `evidence.steps` from source to sink. When `unready` is present,
-use any attached paths for investigation only. The set may be incomplete.
+the set may be incomplete: go on as "When the paths are incomplete" says.
 Check the named analysis and commit. For each reporting configuration,
 `evidence.analyses` lists the effective `path_limits` (null if unknown) and,
 on the default branch, the workflow run and the job's own attempt.
@@ -60,7 +60,9 @@ material to the open ticket. Check its comments for the latest attachment.
 If delivery is pending, preserve the pending record and follow the delivery
 procedure before treating the new material as received.
 
-1. Check out the named commit. Follow every data flow and every entry to the
+1. Take over what the ticket, the earlier tickets and PRs it names, and their
+   comments already have: what was checked, repaired and left open. Check out
+   the named commit. Follow every data flow and every entry to the
    reported line: validation, permissions, the possible range of values.
 2. Group the findings by cause, not by location. Handle causes with a critical
    or high finding first.
@@ -84,9 +86,48 @@ procedure before treating the new material as received.
    - Request the review of a member who did not work on the repair.
    Repair findings of a PR in that PR.
 5. Say on the ticket or the PR what each finding was and what you did, and end.
+   While a finding is open without a PR, end only as "Stopping" says.
    The command closes the ticket when the analysis no longer reports its
    findings. When a merged repair did not help, it opens a new ticket: find out
    why the repair missed before another one. The second time it asks the owner.
+
+### When the paths are incomplete
+
+`unready` forbids one thing: calling the finding safe. It cannot be claimed or
+dismissed as a false positive. It is no reason to wait, or to ask anyone to
+fetch the material again. The command adds better material by itself when there
+is any, and there may never be.
+
+1. Investigate with what is there: the attached paths, the code of the named
+   commit, the callers that a search finds, and the tests. Say on the ticket
+   which paths and callers you checked and what is still unknown.
+2. One path that is a defect is enough to repair the cause. Code that has to be
+   explained to be seen as safe can be simplified without knowing every path.
+3. When nothing is left to investigate or to repair, let the owner decide: claim
+   it with `"owner_decision": true`. The `reason` says what you checked, what
+   exactly is missing, who has to decide or do what, and what you recommend.
+
+### Stopping
+
+Finish the run with `asking`, not `done`, when a finding is left open without a
+PR: `done` says that nothing is left to do, and the command's answer may then not
+bring the ticket back to you.
+
+- After a claim, the command asks whoever has to judge or decide, and reports the
+  finding as waiting for that. Ask nobody else.
+- When you need an answer from someone other than the owner, ask on the ticket
+  and declare it in the same comment:
+
+  ````
+  ```codeql-judgement
+  {"waiting_for": "<person_id>", "reason": "What is asked, and what depends on it."}
+  ```
+  ````
+
+The command does not read the reason to stop out of your text. A ticket whose
+paths are incomplete and whose assignee stopped without a claim, a declaration or
+a PR is resumed some hours later, once for each assignment. When you are resumed while you still
+wait for an answer, declare it and do not ask again.
 
 ### Claiming a false positive
 
@@ -148,8 +189,9 @@ halfway).
 
 A rule without criteria in the command, a data flow list at its limit, or a
 commit whose `.github` differs from the default branch is never judged
-automatically. The command says so once, and the owner decides on GitHub. What a
-person decided there is never changed.
+automatically. The command says so once. Investigate all the same, and claim
+`"owner_decision": true` when it comes to a judgement: the owner decides on
+GitHub. What a person decided there is never changed.
 
 ## Installing the command
 
@@ -196,6 +238,21 @@ The owner decides on it; it needs no change of GuildBotics.
    some hours after the analysis. Every run continues from the saved state, so
    more runs on a day only make it faster, and one can be started by hand anytime.
 
+## Reading the report
+
+The report has a line for each ticket. The details stay on the ticket.
+
+- `調査中`: the assignee works on it. `（再開を依頼しました）` says that this run
+  asked the assignee to go on. Check on the ticket that they did.
+- `PR で対応中`, `修正後の解析待ち`, `判定・判断待ち`: a review or CI, the next
+  analysis, or an answer to a request of the command comes next.
+- `停止中`: nobody works on it, for the reason given. After a day without a
+  comment, look at the ticket: resume a paused one, or tell the assignee what to
+  do in a comment.
+- `状態を確認できません`: the ticket could not be read or written. The host refuses
+  a comment while an assignee who is also the member of the command works, waits
+  for checks or is paused. The next run tries again.
+
 ## When material is pending
 
 A report of `配布保留` means the command has yet to confirm delivery. Check
@@ -223,7 +280,8 @@ result and the ticket for confirmation.
 
 - **Change** the criteria or the procedure here, in a PR with
   `tests/test_resolve_codeql_alerts.py`. After the merge copy the file and
-  update `sha256`; until then the installed version goes on.
+  update `sha256`; until then the installed version goes on. The saved state
+  stays: open findings keep their tickets.
 - **Stop** it by removing the `[[upstream.registered]]` section. That takes effect
   at once, also for a run that has begun. The records stay for a later start.
 - **Remove** it by also removing the schedule, the command's file, the two
