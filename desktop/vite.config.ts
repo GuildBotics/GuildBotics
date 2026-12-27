@@ -1,16 +1,19 @@
 import type { ClientRequest } from "node:http";
 import { availableParallelism } from "node:os";
+import path from "node:path";
 
 import react from "@vitejs/plugin-react";
 import type { HttpProxy } from "vite";
 import { defineConfig } from "vitest/config";
+
+import { licenses } from "./licenses.ts";
 
 // The backend `vite dev` stands in front of: the pages come from Vite (with
 // HMR). The API requests and the shared event stream go to the backend.
 const BACKEND = `http://127.0.0.1:${process.env.GUILDBOTICS_SERVER_PORT ?? 7878}`;
 
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), licenses(path.join(import.meta.dirname, "licenses"))],
   clearScreen: false,
   build: {
     assetsInlineLimit: 0,

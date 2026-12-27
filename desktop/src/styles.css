@@ -3295,7 +3295,7 @@ pre {
     padding: 10px 12px;
   }
 
-  /* The service supplies the kind and state; SVG masks are GUI-owned icons. */
+  /* The service supplies the kind and state; the SVG masks are copies of lucide icons. */
   .markdown a[data-branvil-kind]:not(:hover) {
     text-decoration: none;
   }
