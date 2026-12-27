@@ -17,6 +17,7 @@ needs a review, and 2 when nothing could be checked.
 import argparse
 import ast
 import datetime
+import functools
 import hashlib
 import html
 import http.client
@@ -316,9 +317,23 @@ def declaration(file: Path, name: str) -> str:
     return "\n".join(found)
 
 
+@functools.cache
 def judged(root: Path, place: str) -> str | None:
-    """The hash of a file, a directory/ or a file#declaration."""
+    """The hash of a file, a directory/, a file#declaration or a directory/#text.
+
+    The last is every Go function under the directory that has the text, as a
+    call: a decision is only as good as what each caller does with it.
+    """
     path, _, name = place.partition("#")
+    if name and path.endswith("/"):
+        sources = [
+            (root / file).read_text("utf-8")
+            for file in run(root, "git", "ls-files", path).splitlines()
+            if file.endswith(".go") and not UNUSED.search(file)
+        ]
+        functions = re.findall(r"(?ms)^func (?:[^\n]*\}$|.*?^\})", "\n".join(sources))
+        found = [function for function in functions if name in function]
+        return digest("\n".join(found).encode()) if found else None
     if name:
         source = declaration(root / path, name) if (root / path).is_file() else ""
         return digest(source.encode()) if source else None

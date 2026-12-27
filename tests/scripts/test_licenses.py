@@ -206,6 +206,11 @@ def reviewed(tmp_path_factory, service):
         "package relay\n\nfunc (r R) Relay(\n\tto string,\n) {\n\tkeep()\n}\n\n"
         "const setup = `first\n}\nlast`\n\nfunc Other() {\n\tfree()\n}\n",
     )
+    put(
+        root / "start/start.go",
+        "package start\n\nfunc prepare() {\n\tinstall(chosen())\n}\n\n"
+        "func report() {\n\tshow()\n}\n",
+    )
     put(root / "screen/logo.svg", "<svg/>")
     put(root / "scripts/fetch.sh", "curl https://downloads.example.com/tool-1\n")
     put(
@@ -248,7 +253,12 @@ def reviewed(tmp_path_factory, service):
                     "open": "#1",
                     "due": "2030-03-01",
                     "pages": [f"{url}/terms", f"{url}/manual"],
-                    "code": ["relay.go#Relay", "relay.go#setup", *CLI],
+                    "code": [
+                        "relay.go#Relay",
+                        "relay.go#setup",
+                        "start/#install(",
+                        *CLI,
+                    ],
                 },
                 "no-text": topic
                 | {
@@ -397,6 +407,19 @@ def changed_setup(root):
     edit(root / "relay.go", "last", "other")
 
 
+def unchosen_install(root):
+    edit(root / "start/start.go", "chosen()", 'append(chosen(), "cli")')
+
+
+def another_install(root):
+    put(root / "start/the_rest.go", "package start\n\nfunc rest() { install(all) }\n")
+    git(root, "add", "-A")
+
+
+def moved_install(root):
+    edit(root / "start/start.go", "install(", "fetch(")
+
+
 def python_from_git(root):
     lock = (root / "uv.lock").read_text()
     source = 'source = { git = "https://git.test/x" }'
@@ -459,6 +482,9 @@ def uncovered_source(root):
         (changed_relay, "login: relay.go#Relay changed. Who can read it?"),
         (renamed_relay, "login: relay.go#Relay is gone. Who can read it?"),
         (changed_setup, "login: relay.go#setup changed. Who can read it?"),
+        (unchosen_install, "login: start/#install( changed. Who can read it?"),
+        (another_install, "login: start/#install( changed. Who can read it?"),
+        (moved_install, "login: start/#install( is gone. Who can read it?"),
         (python_from_git, "python:x@1: new, for development"),
         (raised_cli, "cli: its terms were read for 1.0.0, not for the pin"),
         (uncovered_source, "/other is not among the pages"),
@@ -577,6 +603,10 @@ def test_the_result_does_not_depend_on_the_system(checkout):
 
 def test_a_change_of_other_code_needs_no_review(checkout):
     edit(checkout.root / "relay.go", "free()", "clear()")
+    edit(checkout.root / "start/start.go", "show()", "hide()")
+    test = "package start\n\nfunc TestInstall() {\n\tinstall(all)\n}\n"
+    put(checkout.root / "start/start_test.go", test)
+    git(checkout.root, "add", "-A")
 
     assert checkout.run("check")[0] == 0
 
