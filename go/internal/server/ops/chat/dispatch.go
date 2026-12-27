@@ -243,14 +243,23 @@ func (d Dispatcher) prepare(ctx context.Context, channel, thread string, first m
 	if err != nil {
 		return nil, err
 	}
-	mentioned := false
-	startedThread := false
-	for _, row := range cached {
+	labels := map[string]string{}
+	for _, person := range d.People {
+		labels[person.Account] = person.ID
+	}
+	labels[self.UserID] = d.Person
+	addressed := func(row map[string]any) bool {
 		mentions, _ := row["mentions"].([]any)
-		mentioned = mentioned || slices.Contains(mentions, any(self.UserID))
+		return slices.Contains(mentions, any(self.UserID))
+	}
+	// Only the team brings the member into a thread, as only it starts a run.
+	mentioned, startedThread := false, false
+	note := func(row map[string]any) {
+		mentioned = mentioned || labels[recordText(row, "author_id")] != "" && addressed(row)
 	}
 	previous := map[string]map[string]any{}
 	for _, row := range cached {
+		note(row)
 		if position(row) < position(first) {
 			previous[position(row)] = row
 		}
@@ -270,7 +279,7 @@ func (d Dispatcher) prepare(ctx context.Context, channel, thread string, first m
 				return nil, err
 			}
 			fetched = append(fetched, row)
-			mentioned = mentioned || slices.Contains(event.Mentions, self.UserID)
+			note(row)
 			if !event.IsThreadReply && event.AuthorID == self.UserID {
 				startedThread = true
 			}
@@ -303,29 +312,23 @@ func (d Dispatcher) prepare(ctx context.Context, channel, thread string, first m
 	var ids []string
 	respond, unidentified := false, false
 	var target string
-	labels := map[string]string{}
-	for _, person := range d.People {
-		labels[person.Account] = person.ID
-	}
-	labels[self.UserID] = d.Person
 	for _, row := range batch {
 		ids = append(ids, recordText(row, "event_id"))
 		if recordText(row, "author_id") == self.UserID {
 			continue
 		}
-		mentions, _ := row["mentions"].([]any)
-		addressed := slices.Contains(mentions, any(self.UserID))
 		if labels[recordText(row, "author_id")] == "" {
 			// Nobody outside the team starts a run by posting: what they wrote
 			// is only read once someone of the team asks.
-			unidentified = unidentified || addressed && slices.Contains(d.Unidentified, recordText(row, "author_id"))
-			if addressed && d.Log != nil {
+			unidentified = unidentified || addressed(row) && slices.Contains(d.Unidentified, recordText(row, "author_id"))
+			if addressed(row) && d.Log != nil {
 				d.Log.Warn("a chat message by someone outside the team starts no run", "person", d.Person, "channel", channel, "message", recordText(row, "message_id"))
 			}
 			continue
 		}
 		target = recordText(row, "message_id")
-		respond = respond || addressed || policy != "muted" && len(mentions) == 0 && (policy == "social" || mentioned || startedThread)
+		mentions, _ := row["mentions"].([]any)
+		respond = respond || addressed(row) || policy != "muted" && len(mentions) == 0 && (policy == "social" || mentioned || startedThread)
 	}
 	if !respond && unidentified {
 		batch := d.failed(channel, thread, first)

@@ -348,10 +348,8 @@ func (s Setup) SaveMember(id string, f MemberForm, expected config.Revisions, cr
 		account := mappingValue(lenientMapping(previous)["account_info"])
 		account["git_user"], account["git_email"] = f.Name, f.GitEmail
 		keys := map[string]string{}
-		if slack != nil || !human {
-			delete(account, "slack_user_id")
-		}
 		if slack != nil {
+			delete(account, "slack_user_id")
 			if human {
 				account["slack_user_id"] = strings.TrimSpace(slack.User)
 			} else {

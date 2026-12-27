@@ -401,6 +401,30 @@ func TestNoPersonInstructsWorkWhileTheHubHasSeveral(t *testing.T) {
 	}
 }
 
+// The account of a person who was made an AI member is not that member's.
+func TestAnAccountLeftInAnAIMembersFileInstructsNoWork(t *testing.T) {
+	e := newGitEntry(t)
+	memberFile(t, e.s.Workspace+"/.guildbotics/config/team/project.yml", "language: en\nservices:\n  chat_service: {name: slack}\n  code_hosting_service: {name: branvil}\n  ticket_service: {name: branvil}\n")
+	inv := e.chat()
+	inv.ChatSubject.Service, inv.ChatSubject.SelfUserID = "slack", "U0ALEX"
+	url := e.assigned("busy")
+	e.s.Boundary.Claim("working", execution.Item(e.s.Workspace, "alex", "ticket", url))
+	memberFile(t, e.s.IdentityRoot+"/.guildbotics/config/team/members/ben/identity.yml", "person_id: ben\nname: Ben\nperson_type: agent\naccount_info: {slack_user_id: U0FORMER}\n")
+	memberFile(t, e.s.IdentityRoot+"/.guildbotics/config/team/members/casey/identity.yml", "person_id: casey\nname: Casey\nperson_type: human\naccount_info: {slack_user_id: U0CASEY}\n")
+	if err := NewReceiverHeartbeat(e.s.Workspace).Save("slack", "alex", "general", "ready", e.s.Now(), e.s.Now()); err != nil {
+		t.Fatal(err)
+	}
+	for _, author := range []string{"U0FORMER", "U0CASEY"} {
+		memberFile(t, e.s.Workspace+"/.guildbotics/state/chat_state/slack/alex/pending_events/general.json", `{"events":[
+ {"event_id":"original","message_id":"1","thread_id":"thread","occurred_at":"2026-05-01T00:00:01Z","author_id":"`+author+`","text":"change"}]}`)
+		responseObject(t, e.operation(inv, "", "chat", "updates"))
+		told := e.operation(inv, "", "task", "forward", "--kind", "ticket", "--url", url)
+		if pending, err := e.s.Boundary.Instructions.Pending(e.s.Workspace, "alex"); err != nil || len(pending) != map[string]int{"U0CASEY": 1}[author] {
+			t.Fatal(author, pending, err, told)
+		}
+	}
+}
+
 func TestOwnerControlsActiveWorkFromChat(t *testing.T) {
 	e := newGitEntry(t)
 	inv := e.chat()

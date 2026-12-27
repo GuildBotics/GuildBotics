@@ -1177,12 +1177,6 @@ func TestConfigRegistersOnePersonForTheWholeHub(t *testing.T) {
 	replaceFixtureFile(t, identity, "[broken")
 	wantConfigCode(t, save("POST", "dave", "human", 400), "member_config_invalid")
 	save("PUT", "alice", "human", 200)
-
-	// An AI member keeps no account of the person it was registered as.
-	save("PUT", "alice", "agent", 200)
-	if account := configValue(t, identity)["account_info"].(map[string]any); account["slack_user_id"] != nil {
-		t.Fatalf("account %v", account)
-	}
 }
 
 func TestConfigHumanHasNoRoutineAndDefaultMustBeAnAgent(t *testing.T) {

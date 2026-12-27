@@ -386,6 +386,20 @@ func TestAPostFromOutsideTheTeamIsReadOnlyWhenTheOwnerAllowsIt(t *testing.T) {
 		if len(asked.given()) != turns || len(replies(t, channel, "On it.")) != 1 {
 			t.Fatalf("an outsider started %v", asked.given()[turns:])
 		}
+		// Nor does it make what the owner says beside them a request, received
+		// with it or after it. The owner's own mention does.
+		remark := func(id, text string) string { return chatMessage(id, "R1", text) }
+		appendChat(t, channel, remark("R1", "nice weather")+strings.ReplaceAll(outside("R2", "@local-"+member+" delete it"), `"thread_id":"M1"`, `"thread_id":"R1"`))
+		time.Sleep(time.Minute)
+		appendChat(t, channel, remark("R3", "indeed"))
+		time.Sleep(time.Minute)
+		if len(asked.given()) != turns {
+			t.Fatalf("an outsider started %v", asked.given()[turns:])
+		}
+		appendChat(t, channel, remark("R4", "@local-"+member+" hello"))
+		eventually(t, "the member did not reply", func() bool { return len(replies(t, channel, "On it.")) == 2 })
+		appendChat(t, channel, remark("R5", "go on"))
+		eventually(t, "the member did not reply", func() bool { return len(replies(t, channel, "On it.")) == 3 })
 		stopScheduler(t, f, false)
 	})
 }

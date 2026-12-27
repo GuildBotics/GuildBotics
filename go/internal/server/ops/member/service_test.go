@@ -52,7 +52,7 @@ func memberServer(t *testing.T, code bool) (Service, *branviltest.Server) {
 	}
 	memberFile(t, filepath.Join(s.Workspace, ".guildbotics/config/team/project.yml"), "language: en\nservices:\n  chat_service: {name: local}\n  code_hosting_service: {name: branvil}\n  ticket_service: {name: branvil}\n")
 	for _, p := range []struct{ id, name, kind, account string }{
-		{"alex", "Alex", "agent", "slack_user_id: U123"}, {"ben", "Ben", "agent", ""}, {"casey", "Casey", "human", ""},
+		{"alex", "Alex", "agent", ""}, {"ben", "Ben", "agent", ""}, {"casey", "Casey", "human", ""},
 	} {
 		memberFile(t, filepath.Join(s.Workspace, ".guildbotics/config/team/members", p.id, "member.yml"), "is_active: true\n")
 		memberFile(t, filepath.Join(s.IdentityRoot, ".guildbotics/config/team/members", p.id, "identity.yml"),
@@ -860,9 +860,12 @@ func TestSlackRosterRetriesAndRefreshesAfterTokenChange(t *testing.T) {
 	if err := store.Set(name, "first"); err != nil {
 		t.Fatal(err)
 	}
-	slack.BotUsers = map[string]string{"Bearer first": "U456", "Bearer second": "U789"}
-	slack.Reply("auth.test", 200, map[string]any{"ok": false, "error": "invalid_auth"})
-	check := func(want string, calls int) {
+	slack.BotUsers = map[string]string{"Bearer first": "U456", "Bearer second": "U789", "Bearer sender": "U123"}
+	// calls are those made with the sender's token, or with the others.
+	calls := func(sender bool) []slacktest.Call {
+		return slices.DeleteFunc(slack.Calls(), func(c slacktest.Call) bool { return (c.Authorization == "Bearer sender") != sender })
+	}
+	check := func(want string, lookups int) {
 		t.Helper()
 		got := responseObject(t, ownerMember(t, s, "", "context"))
 		mentions := map[string]string{}
@@ -870,8 +873,8 @@ func TestSlackRosterRetriesAndRefreshesAfterTokenChange(t *testing.T) {
 			entry := asObject(raw)
 			mentions[textAt(entry, "person_id")] = textAt(objectAt(objectAt(entry, "services"), "slack"), "mention")
 		}
-		if mentions["alex"] != "<@U123>" || mentions["ben"] != want || len(slack.Calls()) != calls {
-			t.Fatalf("mentions %v, calls %d", mentions, len(slack.Calls()))
+		if mentions["ben"] != want || len(calls(false)) != lookups {
+			t.Fatalf("mentions %v, calls %v", mentions, calls(false))
 		}
 	}
 	prefs := filepath.Join(s.Workspace, ".guildbotics/config/team/members/ben/member.yml")
@@ -885,17 +888,18 @@ func TestSlackRosterRetriesAndRefreshesAfterTokenChange(t *testing.T) {
 		t.Fatal(err)
 	}
 	responseObject(t, ownerMember(t, s, "Hello @ben", "chat", "post", "--channel-id", "C01234567"))
-	if calls := slack.Calls(); len(calls) != 1 || calls[0].Method != "chat.postMessage" || calls[0].Form.Get("text") != "Hello @ben" {
+	if sent := calls(true); len(calls(false)) != 0 || sent[len(sent)-1].Method != "chat.postMessage" || sent[len(sent)-1].Form.Get("text") != "Hello @ben" {
 		t.Fatal("unexpected lookup or mention of inactive member")
 	}
 	memberFile(t, prefs, "is_active: true\n")
-	check("", 2)
-	check("<@U456>", 3)
-	check("<@U456>", 3)
+	slack.Reply("auth.test", 200, map[string]any{"ok": false, "error": "invalid_auth"})
+	check("", 1)
+	check("<@U456>", 2)
+	check("<@U456>", 2)
 	if err := store.Set(name, "second"); err != nil {
 		t.Fatal(err)
 	}
-	check("<@U789>", 4)
+	check("<@U789>", 3)
 }
 
 func TestInactiveAssignee(t *testing.T) {
