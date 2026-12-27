@@ -474,19 +474,19 @@
     "grok": {
       "provider": "SpaceXSI (xAI)",
       "version": "1.0.116",
-      "revision": 1,
-      "checked": "2026-12-26",
+      "revision": 2,
+      "checked": "2026-12-27",
       "summary": {
-        "en": "Uses your Grok account. The published terms do not settle whether the Hub may relay your login, so hold off until that is decided.",
-        "ja": "ご自身の Grok のアカウントを使います。Hub によるログインの中継は公開規約だけでは判断できず、結論が出るまで利用を見合わせてください。"
+        "en": "Uses your Grok subscription. The provider invites people to build their own agent apps on Grok Build, but does not settle whether the Hub may relay your login, so decide after reading the details.",
+        "ja": "ご自身の Grok の契約プランを使います。提供元は Grok Build を組み込んだ自作のアプリを案内していますが、Hub によるログインの中継は公開規約だけでは判断しきれないため、詳細を読んで選んでください。"
       },
       "facts": {
         "contract": {
           "text": {
-            "en": "Runs count against the account you log in with. The provider's guide says that an account or an API key is needed, and that /usage in the CLI shows credit usage. The product page with plans could not be retrieved, so the plan you need and any charges beyond it are not checked. Check them with the provider before you log in. A successful login does not prove that a run is covered by a plan.",
-            "ja": "ログインしたアカウントの枠を使います。提供元の案内には、アカウントまたは API キーが必要なことと、CLI の /usage でクレジットの利用量が分かることが書かれています。プランを載せた製品ページは取得できなかったため、必要なプランと超過時の料金は未確認です。ログインの前に提供元で確かめてください。ログインできたことは、プランの枠に収まることの証明にはなりません。"
+            "en": "Runs count against the plan of the account you log in with. Paid plans include a weekly pool for the provider's own models, shared with Grok itself, and other companies' models are paid from prepaid credit. Plans bought before The X Subscription have monthly pools instead, and use beyond them can be charged. The free plan is limited. The /usage command of the official Grok Build shows what you have used. A successful login does not prove that a run is covered by the plan.",
+            "ja": "ログインしたアカウントのプランの枠を使います。有料プランには、提供元のモデルに使う週ごとの枠があり、Grok 本体と共有です。他社のモデルは前払いのクレジットから支払います。The X Subscription より前からのプランは月ごとの枠で、超えた分が別に課金されることがあります。無料プランの枠は限られています。利用量は、公式の Grok Build の /usage で確認できます。ログインできたことは、プランの枠に収まることの証明にはなりません。"
           },
-          "sources": ["overview", "product"]
+          "sources": ["pricing", "overview"]
         },
         "credentials": {
           "text": {
@@ -496,21 +496,22 @@
         },
         "data": {
           "text": {
-            "en": "Instructions, the conversation, and the files and command output Grok Build reads go to the provider. The relay also carries account information and settings. It does not pass on the CLI's telemetry.",
-            "ja": "指示と会話、Grok Build が読んだファイルやコマンドの出力が提供元に送られます。アカウントの情報と設定の通信も中継します。CLI のテレメトリは中継しません。"
-          }
+            "en": "Instructions, the conversation, and the files and command output Grok Build reads go to the provider. The consumer terms give it a lasting right to use what you send for any purpose, including publishing it. You can choose whether it is used to improve products and train models: before you use private code, check /privacy in the official Grok Build with the same account. On a team account only an administrator can change this. The enterprise terms limit the purposes further. The relay also carries account information and settings. It does not pass on the CLI's telemetry.",
+            "ja": "指示と会話、Grok Build が読んだファイルやコマンドの出力が提供元に送られます。個人向け規約では、送った内容を、公開も含めてどのような目的にも使える権利を、期限なく提供元に与えます。製品の改善と学習に使うかは選べるため、非公開のコードを扱う前に、同じアカウントで公式の Grok Build の /privacy を確認してください。チームのアカウントで変更できるのは管理者だけです。法人向け規約では、利用目的がより限られています。アカウントの情報と設定の通信も中継します。CLI のテレメトリは中継しません。"
+          },
+          "sources": ["terms", "privacy", "business"]
         },
         "risk": {
           "text": {
-            "en": "Runs can use up credits. If the provider judges automated use to be unauthorized, it may limit or suspend the account.",
-            "ja": "クレジットを消費することがあります。許可のない自動利用だと提供元が判断すると、アカウントが制限・停止されることがあります。"
+            "en": "Runs can use up the plan for your other work or spend credit. If the provider judges a use to be unauthorized automation or against its terms, it may limit, suspend or delete the account without notice.",
+            "ja": "ほかの作業に使うプランの枠やクレジットを消費することがあります。許可のない自動利用や規約に反する使い方だと提供元が判断すると、予告なくアカウントが制限・停止・削除されることがあります。"
           },
           "sources": ["terms", "use"]
         },
         "stop": {
           "text": {
             "en": "To decline, leave the tool unselected. It is neither downloaded nor started, and you can select another tool. To stop, clear its uses and machines. Schedules, patrols and waiting work that need it then stop as well. A login saved earlier is no longer used but stays encrypted on the Hub, so check in the provider's account settings how to end it.",
-            "ja": "見送る場合は、選ばないままにします。取得も起動もされず、別のツールを選べます。やめる場合は、使う範囲とマシンの選択を外します。そのツールが必要な予約・巡回・待機中の作業も止まります。保存済みのログインは使われなくなりますが、暗号化されたまま Hub に残るため、無効にする方法は 提供元のアカウント設定で確認してください。"
+            "ja": "見送る場合は、選ばないままにします。取得も起動もされず、別のツールを選べます。やめる場合は、使う範囲とマシンの選択を外します。そのツールが必要な予約・巡回・待機中の作業も止まります。保存済みのログインは使われなくなりますが、暗号化されたまま Hub に残るため、無効にする方法は提供元のアカウント設定で確認してください。"
           }
         }
       },
@@ -519,7 +520,7 @@
           "id": "account",
           "login": "grok-oidc",
           "name": { "en": "Account login", "ja": "アカウントのログイン" },
-          "billing": { "en": "The account's plan or credits (details not checked)", "ja": "アカウントのプランまたはクレジット（詳細は未確認）" }
+          "billing": { "en": "The account's plan, prepaid credit or charges for use beyond the plan", "ja": "アカウントのプラン、前払いのクレジット、または超過分の料金" }
         },
         {
           "id": "api-key",
@@ -531,13 +532,19 @@
         "package": { "label": "npm @xai-official/grok", "url": "https://www.npmjs.com/package/@xai-official/grok" },
         "installer": { "label": "Grok Build installer", "url": "https://x.ai/cli/install.sh" },
         "license": { "label": "Apache License 2.0 §§2, 4, 6", "url": "https://www.apache.org/licenses/LICENSE-2.0" },
-        "product": { "label": "Grok Build", "url": "https://x.ai/build", "unread": true },
         "overview": { "label": "Grok Build: Requirements", "url": "https://docs.grok.com/build/overview" },
         "headless": { "label": "Grok Build: Headless mode, ACP", "url": "https://docs.grok.com/build/cli/headless-scripting" },
         "enterprise": { "label": "Grok Build: Enterprise, Authentication", "url": "https://docs.grok.com/build/enterprise" },
-        "terms": { "label": "Terms of Service - Consumer §§2–4 (2026-10-27)", "url": "https://spacexsi.com/legal/terms-of-service" },
+        "terms": { "label": "Terms of Service - Consumer §§2–4, 9 (2026-10-27)", "url": "https://spacexsi.com/legal/terms-of-service" },
         "business": { "label": "Terms of Service - Enterprise §§1–3 (2026-10-27)", "url": "https://spacexsi.com/legal/terms-of-service-enterprise" },
-        "use": { "label": "Acceptable Use Policy (2026-08-14)", "url": "https://spacexsi.com/legal/acceptable-use-policy" }
+        "use": { "label": "Acceptable Use Policy (2026-08-14)", "url": "https://spacexsi.com/legal/acceptable-use-policy" },
+        "launch": { "label": "Introducing Grok Build", "url": "https://grok.com/news/grok-build-cli" },
+        "pricing": { "label": "Grok Build: Pricing and plans", "url": "https://docs.grok.com/build/agents-window/help/account-and-billing/pricing" },
+        "auth": { "label": "Grok Build user guide: Authentication", "url": "https://github.com/xai-org/grok-build/blob/main/crates/codegen/xai-grok-pager/docs/user-guide/02-authentication.md" },
+        "privacy": { "label": "Grok Build user guide: /privacy", "url": "https://github.com/xai-org/grok-build/blob/main/crates/codegen/xai-grok-pager/docs/user-guide/04-slash-commands.md" },
+        "unattended": { "label": "Grok Build user guide: Headless mode", "url": "https://github.com/xai-org/grok-build/blob/main/crates/codegen/xai-grok-pager/docs/user-guide/14-headless-mode.md" },
+        "hermes": { "label": "Connect Grok to Hermes Agent", "url": "https://grok.com/news/grok-hermes" },
+        "openclaw": { "label": "Use Grok in OpenClaw", "url": "https://grok.com/news/grok-openclaw" }
       },
       "recheck": ["version", "source", "terms", "pricing", "login", "trigger"],
       "routes": {
@@ -554,80 +561,76 @@
         "login": {
           "id": "grok",
           "status": "uncertain",
-          "offer": "withheld",
+          "offer": "choice",
           "reason": {
-            "en": "The provider documents sign-in through an external program and by API key for organizations. The consumer terms do not let you share credentials.",
-            "ja": "提供元は、外部プログラムを使うログインと API キーを、組織向けに案内しています。個人向け規約は、認証情報の共有を認めていません。"
+            "en": "The provider invites subscribers to build their own bots and agent apps on Grok Build, and announced agents by other developers that run persistently on a server with a subscriber's login. Taking the login from a program and connecting through your own proxy are documented settings. The consumer terms do not let you share your credentials or make your account available to anyone else.",
+            "ja": "提供元は契約者に、Grok Build を使って自作のボットやエージェント管理アプリを作ることを案内しています。契約者のログインを使ってサーバーで動き続ける、ほかの開発元のエージェントも紹介しています。プログラムからのログインの受け取りと、自分のプロキシを通した接続は、公式の手引きにある設定です。個人向け規約は、認証情報の共有と、自分のアカウントを他人に使わせることを認めていません。"
           },
           "open": {
-            "en": "No page was found that permits or prohibits software that keeps a personal login, refreshes it and relays it.",
-            "ja": "個人のログインを保存・更新・中継するソフトウェアを、認める記載も禁じる記載も見つかっていません。"
+            "en": "Those announcements name other products, not GuildBotics. No page was found that permits or prohibits a relay that keeps the login itself and gives runs a stand-in. The guide describes the proxy setting for organizations.",
+            "ja": "紹介されているのはほかの開発元の製品で、GuildBotics の名前はありません。ログインを自ら保存し、作業用の環境に代わりの値を渡す中継を、認める記載も禁じる記載も見つかっていません。プロキシの設定は、組織向けの説明に書かれています。"
           },
           "guildbotics": {
-            "en": "Decide whether to offer this relay. Until then, the Hub does not accept the login or use one saved earlier.",
-            "ja": "この中継を提供するかを判断します。それまで、Hub はログインを受け付けず、保存済みのログインも使いません。"
+            "en": "Run the official Grok Build unmodified, keep the real login out of the environment a run works in, and review this again when the provider's guidance changes.",
+            "ja": "公式の Grok Build を改変せずに動かし、本物のログインを作業用の環境に渡さない構成を保ちます。提供元の案内が変わったら判断し直します。"
           },
           "user": {
-            "en": "Select another tool, or run the official Grok Build yourself in your terminal.",
-            "ja": "別のツールを選ぶか、自分の端末で公式の Grok Build を直接使ってください。"
+            "en": "Use a Hub that only you manage and your own account. If your organization provides the account, ask its administrator. If you would rather not take the risk, run the official Grok Build yourself in your terminal.",
+            "ja": "自分だけが管理する Hub と自分のアカウントで使ってください。所属組織のアカウントなら管理者に確認してください。避けたい場合は、自分の端末で公式の Grok Build を直接使えます。"
           },
-          "sources": ["enterprise", "terms", "overview", "product"]
+          "sources": ["launch", "hermes", "openclaw", "auth", "enterprise", "terms"]
         },
         "own": {
           "id": "grok",
-          "status": "uncertain",
-          "offer": "withheld",
+          "status": "contract",
+          "offer": "choice",
           "reason": {
-            "en": "You may use Grok Build with your own account. A run through GuildBotics goes through the login kept by the Hub, which is not decided yet.",
-            "ja": "本人が自分のアカウントで Grok Build を使うことは認められています。GuildBotics を通した実行は、まだ判断できていない Hub のログインを使います。"
+            "en": "The provider documents starting Grok Build from other apps with your own login. Running several AI members does not by itself make the account shared between people.",
+            "ja": "提供元は、本人のログインを使い、ほかのアプリから Grok Build を動かす方法を案内しています。AI メンバーが複数いるだけでは、他人との共有にはなりません。"
           },
-          "open": {
-            "en": "The enterprise terms limit use to what was ordered and to permitted users. Whether that covers these runs depends on the contract.",
-            "ja": "法人向け規約は、利用を注文の範囲と許可された利用者に限っています。この実行が含まれるかは契約によります。"
+          "user": {
+            "en": "Check that your plan and your organization's rules cover the work. The enterprise terms limit use to what was ordered and to permitted users. The point about the Hub relaying your login applies here too.",
+            "ja": "契約プランと所属組織の決まりで、その作業ができるか確かめてください。法人向け規約は、利用を注文の範囲と許可された利用者に限っています。Hub によるログインの中継についての注意は、ここにも当てはまります。"
           },
-          "guildbotics": {
-            "en": "Decide this together with the login kept by the Hub.",
-            "ja": "Hub へのログイン保存と合わせて判断します。"
-          },
-          "sources": ["terms", "business"]
+          "sources": ["headless", "terms", "business"]
         },
         "scheduled": {
           "id": "grok",
           "status": "uncertain",
-          "offer": "withheld",
+          "offer": "choice",
           "reason": {
-            "en": "The provider documents unattended use in scripts and CI, while its use policy prohibits unauthorized automated access.",
-            "ja": "提供元はスクリプトや CI での無人の使い方を案内していますが、利用ポリシーは許可のない自動アクセスを禁じています。"
+            "en": "The provider documents unattended use in scripts and automation. A subscriber's login works there too, but it recommends an API key for scripts, CI and automation. Its use policy prohibits unauthorized automated access, and also lists using bots to access the service.",
+            "ja": "提供元は、スクリプトや自動化での無人の使い方を案内しています。契約者のログインでも動かせますが、スクリプト・CI・自動処理には API キーを勧めています。利用ポリシーは、許可のない自動アクセスを禁じ、ボットを使ったアクセスも禁止行為に挙げています。"
           },
           "open": {
-            "en": "It is not stated whether schedules and patrols with a personal login count as authorized.",
-            "ja": "個人のログインを使う予約や巡回が、許可された使い方に当たるかは書かれていません。"
+            "en": "The policy does not say how this fits with the unattended use the provider documents, or how much of it a personal plan covers.",
+            "ja": "提供元が案内する無人の使い方とこの禁止がどう両立するかと、個人のプランで無人の実行をどこまで行えるかは書かれていません。"
           },
           "guildbotics": {
-            "en": "Decide this together with the login kept by the Hub.",
-            "ja": "Hub へのログイン保存と合わせて判断します。"
+            "en": "Let you see and stop every schedule and patrol, and do not switch to a paid contract without asking.",
+            "ja": "予約と巡回を確認して止められるようにし、断りなく別の有料契約に切り替えません。"
           },
           "user": {
-            "en": "Do not assign members that use Grok Build to schedules or patrols.",
-            "ja": "Grok Build を使うメンバーに、予約や巡回を割り当てないでください。"
+            "en": "Decide whether unattended runs may use your plan. To be cautious, keep them few and start the rest yourself.",
+            "ja": "無人の実行に自分のプランを使ってよいか決めてください。慎重に使うなら、予約と巡回を少なくし、残りは自分で頼んでください。"
           },
-          "sources": ["headless", "use"]
+          "sources": ["launch", "unattended", "overview", "enterprise", "use"]
         },
         "read": {
           "id": "grok",
           "status": "uncertain",
-          "offer": "withheld",
+          "offer": "choice",
           "reason": {
-            "en": "You choose the material and the work, but you also need the right to send the posts to the provider.",
-            "ja": "読む対象と作業は自分が決めますが、投稿を提供元に送る権利があることも必要です。"
+            "en": "You choose the material and the work, so the account is still used for you. You also need the right to send the posts to the provider.",
+            "ja": "読む対象と作業を自分が決めるため、アカウントは自分のために使われます。投稿を提供元に送る権利があることも必要です。"
           },
           "open": {
-            "en": "No page was found about reading other people's posts on a schedule with a personal login.",
-            "ja": "個人のログインで他人の投稿を定期的に読むことについて、記載は見つかっていません。"
+            "en": "The provider does not say where reading other people's posts on a schedule ends and a run started by another person begins.",
+            "ja": "他人の投稿を定期的に読む処理と、他人をきっかけにした実行の境目について、提供元の記載はありません。"
           },
           "guildbotics": {
-            "en": "Decide this together with the login kept by the Hub.",
-            "ja": "Hub へのログイン保存と合わせて判断します。"
+            "en": "Treat posts as material, not as permission to start other work.",
+            "ja": "投稿は読む材料として扱い、別の作業を始める許可とはみなしません。"
           },
           "sources": ["terms", "use"]
         },

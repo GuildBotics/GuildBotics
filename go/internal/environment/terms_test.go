@@ -227,7 +227,7 @@ func TestTermsLeftBehindByAChangeAreFound(t *testing.T) {
 			ledger.Tools["claude"].Facts["contract"] = fact
 			return tools
 		}},
-		{"lost evidence", "grok en: blank .routes.1.sources.1.url", func(ledger *termsLedger, tools []pinnedTool) []pinnedTool {
+		{"lost evidence", "grok en: blank .routes.1.sources.5.url", func(ledger *termsLedger, tools []pinnedTool) []pinnedTool {
 			delete(ledger.Tools["grok"].Sources, "terms")
 			return tools
 		}},
