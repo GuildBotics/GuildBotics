@@ -29,6 +29,9 @@ func TestStagingResumesCheckpointedSessionsAfterRunnerDisconnect(t *testing.T) {
 		t.Fatalf("catalog %v", err)
 	}
 	for _, item := range catalog {
+		if item.Name == environment.ClaudeTool {
+			continue // Its sessions stay on the machine of its login.
+		}
 		leaf := ""
 		for _, path := range item.Provision.Persisted {
 			if trimmed, ok := strings.CutSuffix(path, "/"); ok {

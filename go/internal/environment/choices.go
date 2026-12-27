@@ -128,11 +128,15 @@ func ReadChoices(data, pkg string) (*Choices, error) {
 }
 
 // Allowed is why the tool, called label, is not used on machine in the ways
-// named; nil when it is. Each of them also needs the tool on the Hub, where its
-// login is kept and refreshed, and that login.
+// named; nil when it is, and "" is any machine it may start on. Each of them
+// also needs the tool on the Hub, where its login is kept and refreshed, and
+// that login; a tool that signs in on every machine by itself needs neither.
 func (c *Choices) Allowed(machine, tool, label string, named ...string) error {
 	terms, chosen := c.ledger.Tools[tool], c.tools[tool]
-	needed := append([]string{"install", "login"}, named...)
+	signsIn, needed := "login", append([]string{"install", "login"}, named...)
+	if terms.signsInHere() {
+		signsIn, needed = "install", append([]string{"install"}, named...)
+	}
 	for _, use := range needed {
 		if err := c.route(tool, label, use); err != nil {
 			return err
@@ -141,18 +145,36 @@ func (c *Choices) Allowed(machine, tool, label string, named ...string) error {
 	for _, use := range needed {
 		mark := chosen.Uses[use]
 		if use == "install" {
-			if mark = chosen.Machines[HubMachine]; mark != "" {
-				mark = chosen.Machines[machine]
-			}
+			mark = c.installed(tool, machine)
 		}
 		switch {
 		case mark == "":
 			return c.refuse("not_chosen", label, use, nil)
-		case mark != terms.mark(use), use == "login" && chosen.Method != terms.method():
+		case mark != terms.mark(use), use == signsIn && chosen.Method != terms.method():
 			return c.refuse("terms_changed", label, use, nil)
 		}
 	}
 	return nil
+}
+
+// installed is the mark under which the person chose the tool for machine.
+func (c *Choices) installed(tool, machine string) string {
+	terms, machines := c.ledger.Tools[tool], c.tools[tool].Machines
+	switch {
+	case !terms.signsInHere() && machines[HubMachine] == "":
+		return ""
+	case !terms.signsInHere() && machine == "":
+		return machines[HubMachine]
+	case machine != "":
+		return machines[machine]
+	}
+	mark := ""
+	for _, name := range slices.Sorted(maps.Keys(machines)) {
+		if mark = machines[name]; mark == terms.mark("install") {
+			break
+		}
+	}
+	return mark
 }
 
 func (c *Choices) refuse(key, label, use string, reason text) error {
@@ -200,13 +222,24 @@ func (c *Choices) Tools(machine string) []string {
 // the same without a choice: what the CLI keeps for it can still be ended and
 // deleted.
 func (c *Choices) Claude(machine string) (contract string, chosen, here bool) {
-	terms, choice := c.ledger.Tools[claudeTool], c.tools[claudeTool]
+	terms, choice := c.ledger.Tools[ClaudeTool], c.tools[ClaudeTool]
 	contract = terms.method()
-	if c.route(claudeTool, claudeTool, "install") != nil || choice.Method != contract {
+	if c.route(ClaudeTool, ClaudeTool, "install") != nil || choice.Method != contract {
 		return contract, false, false
 	}
 	current := terms.mark("install")
 	return contract, slices.Contains(slices.Collect(maps.Values(choice.Machines)), current), choice.Machines[machine] == current
+}
+
+// ClaudeMachines are the machines the person chose for Claude Code.
+func (c *Choices) ClaudeMachines() []string {
+	var machines []string
+	for _, machine := range slices.Sorted(maps.Keys(c.tools[ClaudeTool].Machines)) {
+		if _, _, here := c.Claude(machine); here {
+			machines = append(machines, machine)
+		}
+	}
+	return machines
 }
 
 // View is the person's choice of the tool.
@@ -214,7 +247,9 @@ func (c *Choices) View(tool string) ChoiceView {
 	terms, chosen := c.ledger.Tools[tool], c.tools[tool]
 	view := ChoiceView{Uses: []string{}, Machines: slices.AppendSeq([]string{}, maps.Keys(chosen.Machines)), Outdated: []string{}}
 	slices.Sort(view.Machines)
-	if slices.ContainsFunc(view.Machines, func(machine string) bool { return chosen.Machines[machine] != terms.mark("install") }) {
+	if slices.ContainsFunc(view.Machines, func(machine string) bool {
+		return chosen.Machines[machine] != terms.mark("install") || terms.signsInHere() && chosen.Method != terms.method()
+	}) {
 		view.Outdated = append(view.Outdated, "install")
 	}
 	for _, use := range uses {

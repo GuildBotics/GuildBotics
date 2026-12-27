@@ -59,7 +59,7 @@ type turnResponseResult struct {
 func testHostTurns(t *testing.T, ctx context.Context, tool toollogin.Tool, prepare func(context.Context, string, string) (vm.Boot, toollogin.Private, error), configure ...func(*turns)) (*toollogin.Loan, func(context.Context, string, string) turnResponse) {
 	t.Helper()
 	root := t.TempDir()
-	service := claudeService(t, root, tool, prepare)
+	service := grokService(t, root, tool, prepare)
 	loan, err := service.OpenLoan(root, tool, "en", environment.HubMachine, []string{"own"}, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -69,7 +69,7 @@ func testHostTurns(t *testing.T, ctx context.Context, tool toollogin.Tool, prepa
 	broker := host.NewNativeBroker(ctx, host.Invocation{PersonID: "probe"},
 		func(context.Context, []string, string, host.Invocation) host.MemberResult { return host.MemberResult{} }, nil)
 	t.Cleanup(broker.Close)
-	tasks := &turns{ctx: ctx, workspace: root, lang: "en", loans: map[string]*toollogin.Loan{"claude": loan},
+	tasks := &turns{ctx: ctx, workspace: root, lang: "en", loans: map[string]*toollogin.Loan{"grok": loan},
 		broker: broker, released: make(chan struct{})}
 	w, err := host.OpenWindow(tasks.call, broker)
 	if err != nil {
@@ -88,16 +88,16 @@ func testHostTurns(t *testing.T, ctx context.Context, tool toollogin.Tool, prepa
 	return loan, turnCaller(w.Guest())
 }
 
-func claudeService(t *testing.T, root string, tool toollogin.Tool, prepare func(context.Context, string, string) (vm.Boot, toollogin.Private, error)) *toollogin.Service {
+func grokService(t *testing.T, root string, tool toollogin.Tool, prepare func(context.Context, string, string) (vm.Boot, toollogin.Private, error)) *toollogin.Service {
 	t.Helper()
 	service := &toollogin.Service{Data: filepath.Join(root, "data"), Package: choicetest.Package(t, ""),
 		Keychain: withSyntheticKey{}, Log: slog.New(slog.DiscardHandler), Prepare: prepare}
 	choicetest.ChooseAll(t, service.Data, service.Package)
-	doc, _ := json.Marshal(map[string]any{"claudeAiOauth": map[string]any{
-		"accessToken": "synthetic-access", "refreshToken": "synthetic-refresh", "expiresAt": time.Now().Add(time.Hour).UnixMilli(),
+	doc, _ := json.Marshal(map[string]any{"fixture-account": map[string]any{
+		"key": "synthetic-access", "refresh_token": "synthetic-refresh", "expires_at": time.Now().Add(time.Hour).UTC().Format(time.RFC3339),
 	}})
 	err := config.SealCredentials(config.DeviceKey{MachineRoot: root, Keychain: withSyntheticKey{}},
-		filepath.Join(service.Data, "agent_environment", "claude", "login.sealed"), "claude:default:claude-oauth",
+		filepath.Join(service.Data, "agent_environment", "grok", "login.sealed"), "grok:default:grok-oidc",
 		config.CredentialFiles{tool.Provision.Auth: doc})
 	if err != nil {
 		t.Fatal(err)
@@ -130,15 +130,15 @@ func TestHostTurnsWaitForReleaseAndRejectDirectoriesOutsideTheWorkMount(t *testi
 	t.Parallel()
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	tool, _ := toollogin.Find("claude")
+	tool, _ := toollogin.Find("grok")
 	_, call := testHostTurns(t, ctx, tool, nil)
 	for _, cwd := range []string{"/workspace", "/work/secret", "/work/../elsewhere", "//work", "relative"} {
-		value := call(ctx, "begin_turn", fmt.Sprintf(`{"tool":"claude","cwd":%q}`, cwd))
+		value := call(ctx, "begin_turn", fmt.Sprintf(`{"tool":"grok","cwd":%q}`, cwd))
 		if value.err != nil || value.code != http.StatusForbidden {
 			t.Fatalf("begin_turn with cwd %q: status = %d, error = %v", cwd, value.code, value.err)
 		}
 	}
-	const begin = `{"tool":"claude","cwd":"/work/sub/./dir"}`
+	const begin = `{"tool":"grok","cwd":"/work/sub/./dir"}`
 	first := call(ctx, "begin_turn", begin)
 	if first.err != nil || first.code != http.StatusOK || first.result.Grant == "" {
 		t.Fatalf("first turn: status = %d, error = %v", first.code, first.err)
@@ -170,13 +170,13 @@ func TestHostTurnsWaitForReleaseAndRejectDirectoriesOutsideTheWorkMount(t *testi
 func TestHostEndTurnReturnsLoginRefusalAndRevokesGrant(t *testing.T) {
 	t.Parallel()
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost || r.URL.Path != "/v1/messages" || r.Header.Get("Authorization") != "Bearer synthetic-access" {
+		if r.Method != http.MethodGet || r.URL.Path != "/v1/models" || r.Header.Get("Authorization") != "Bearer synthetic-access" {
 			t.Error("the gateway did not send the loaned request to the provider")
 		}
 		w.WriteHeader(http.StatusUnauthorized)
 	}))
 	t.Cleanup(provider.Close)
-	tool, _ := toollogin.Find("claude")
+	tool, _ := toollogin.Find("grok")
 	tool.Provision.Broker.Upstream = provider.URL
 	ctx := t.Context()
 	loan, call := testHostTurns(t, ctx, tool, func(context.Context, string, string) (vm.Boot, toollogin.Private, error) {
@@ -186,7 +186,7 @@ func TestHostEndTurnReturnsLoginRefusalAndRevokesGrant(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	begin := call(ctx, "begin_turn", `{"tool":"claude","cwd":"/work"}`)
+	begin := call(ctx, "begin_turn", `{"tool":"grok","cwd":"/work"}`)
 	if begin.err != nil || begin.code != http.StatusOK || begin.result.Grant == "" {
 		t.Fatalf("begin_turn status = %d, error = %v", begin.code, begin.err)
 	}
@@ -195,26 +195,24 @@ func TestHostEndTurnReturnsLoginRefusalAndRevokesGrant(t *testing.T) {
 		if mount.Guest != begin.result.Env[tool.Provision.RootEnv] {
 			continue
 		}
-		data, err := os.ReadFile(filepath.Join(mount.Host, tool.Provision.Auth))
+		data, err := os.ReadFile(filepath.Join(mount.Host, "stand-in.json"))
 		if err != nil {
 			t.Fatal(err)
 		}
 		var auth struct {
-			OAuth struct {
-				AccessToken string `json:"accessToken"`
-			} `json:"claudeAiOauth"`
+			AccessToken string `json:"access_token"`
 		}
 		if err := json.Unmarshal(data, &auth); err != nil {
 			t.Fatal("could not decode the stand-in document")
 		}
-		standIn = auth.OAuth.AccessToken
+		standIn = auth.AccessToken
 		break
 	}
 	if standIn == "" {
 		t.Fatal("begin_turn did not publish a mounted stand-in")
 	}
-	path := fmt.Sprintf("http://127.0.0.1:%d/v1/messages", loan.Port())
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, path, strings.NewReader("{}"))
+	path := fmt.Sprintf("http://127.0.0.1:%d/v1/models", loan.Port())
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, path, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

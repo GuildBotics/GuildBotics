@@ -36,8 +36,18 @@ type Plan struct {
 	Nameservers     []string    `json:"nameservers"`
 	Cwd             string      `json:"cwd"`
 	Env             [][2]string `json:"env"`
+	// Claude is set for a run of Claude Code, which boots that tool's own
+	// environment.
+	Claude *Claude `json:"claude,omitzero"`
 	// Request is the command's gb_wire::CommandRequest.
 	Request jsontext.Value `json:"request"`
+}
+
+// Claude is the contract a run of Claude Code is charged to, and the name of
+// the member's conversations on the machine.
+type Claude struct {
+	Contract      string `json:"contract"`
+	Conversations string `json:"conversations"`
 }
 
 // Mount is a directory or disk of the member's microVM.

@@ -1,6 +1,7 @@
 package toollogin
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/json/v2"
@@ -33,6 +34,9 @@ type Service struct {
 	// Prepare finds the workspace's ready snapshot with the tool named, and
 	// the device resources, for a login.
 	Prepare func(ctx context.Context, workspace, tool string) (vm.Boot, Private, error)
+	// ClaudeMachines are how Claude Code stands on the machines chosen for it;
+	// nil when only the Hub's server knows.
+	ClaudeMachines func() ([]environment.ClaudeMachine, error)
 
 	loansMu sync.Mutex
 	loans   map[string]*activeLoans
@@ -92,6 +96,17 @@ func (s *Service) problem(t Tool, lang, name string) error {
 	return host.LoginRefusal(base.T(lang, "intelligences.agent_environment.tool."+name, "tool", t.Label, "command", s.command(t)))
 }
 
+// kept refuses to keep, use or renew a login of a tool the Hub keeps none of.
+func (t Tool) kept() error {
+	if t.Kept() {
+		return nil
+	}
+	return &vm.Failure{Key: "intelligences.agent_environment.tool.own_login", Params: []string{"tool", t.Label, "command", ownLoginCommand}}
+}
+
+// ownLoginCommand signs Claude Code in on the machine it is run on.
+const ownLoginCommand = "guildbotics environment login claude --local"
+
 // Status is the tool's login state visible to the owner.
 type Status struct {
 	Name                 string            `json:"name"`
@@ -101,10 +116,23 @@ type Status struct {
 	AuthenticationFailed bool              `json:"authentication_failed"`
 	LoginCommand         string            `json:"login_command"`
 	Usage                map[string]string `json:"usage"`
+	// Machines are how a tool that signs in by itself stands on each machine.
+	Machines []environment.ClaudeMachine `json:"machines"`
 }
 
 // Status reads the same credential vault the tool would use.
 func (s *Service) Status(t Tool) Status {
+	provisioned, unchecked := t.Provision.Package != "" || t.Provision.Install != "", map[string]string{"state": "unchecked"}
+	if !t.Kept() {
+		status := Status{Name: t.Name, Provisioned: provisioned, Credentials: "own", LoginCommand: ownLoginCommand, Usage: unchecked}
+		if s.ClaudeMachines != nil {
+			var err error
+			if status.Machines, err = s.ClaudeMachines(); err != nil {
+				status.Credentials = "unavailable"
+			}
+		}
+		return status
+	}
 	file, label := s.vault(t)
 	state := config.CredentialsStatus(s.device(), file, label, s.command(t))
 	if state.Saved {
@@ -116,20 +144,20 @@ func (s *Service) Status(t Tool) Status {
 	}
 	info, err := os.Stat(filepath.Join(s.toolDir(t), "authentication-failed"))
 	return Status{
-		Name: t.Name, Provisioned: t.Provision.Package != "" || t.Provision.Install != "",
+		Name: t.Name, Provisioned: provisioned,
 		Saved: state.Saved, Credentials: state.State, LoginCommand: state.LoginCommand,
-		AuthenticationFailed: err == nil && info.Mode().IsRegular(), Usage: map[string]string{"state": "unchecked"},
+		AuthenticationFailed: err == nil && info.Mode().IsRegular(), Usage: unchecked,
 	}
 }
 
-// Allowed is why the tool is not used in the ways named, by its terms or the
-// person's choice; nil when it is.
-func (s *Service) Allowed(t Tool, uses ...string) error {
+// Allowed is why the tool is not used on machine, "" for any it may start on,
+// in the ways named, by its terms or the person's choice; nil when it is.
+func (s *Service) Allowed(machine string, t Tool, uses ...string) error {
 	choices, err := s.Choices()
 	if err != nil {
 		return err
 	}
-	return choices.Allowed(environment.HubMachine, t.Name, t.Label, uses...)
+	return choices.Allowed(machine, t.Name, t.Label, uses...)
 }
 
 // Choices are the person's choices of the tools, under the package's terms.
@@ -151,7 +179,7 @@ func (s *Service) Refusal(t Tool, lang string, uses ...string) string {
 }
 
 func (s *Service) refusal(t Tool, status Status, lang string, uses []string) string {
-	if err := s.Allowed(t, uses...); err != nil {
+	if err := s.Allowed("", t, uses...); err != nil {
 		return environment.Spoken(err, lang)
 	}
 	reason := ""
@@ -160,6 +188,13 @@ func (s *Service) refusal(t Tool, status Status, lang string, uses []string) str
 		reason = "not_provisioned"
 	case status.Credentials == "locked", status.Credentials == "unavailable", status.Credentials == "corrupt":
 		reason = "credentials_" + status.Credentials
+	case !t.Kept():
+		if len(status.Machines) == 0 || slices.ContainsFunc(status.Machines, func(m environment.ClaudeMachine) bool {
+			return m.State == environment.ClaudeReady || m.State == ""
+		}) {
+			return ""
+		}
+		return environment.ClaudeUnready(status.Machines).Render(lang)
 	case !status.Saved:
 		reason = "credentials_missing"
 	default:
@@ -223,7 +258,7 @@ func (s *Service) seal(t Tool, files config.CredentialFiles) error {
 // run starts the tool in its private microVM, for its login, its refresh or
 // its usage: none of them starts a tool the person did not choose.
 func (s *Service) run(ctx context.Context, workspace string, t Tool, files config.CredentialFiles, argv []string, d vm.Dialogue) (vm.PrivateSession, error) {
-	if err := s.Allowed(t); err != nil {
+	if err := s.Allowed("", t); err != nil {
 		return vm.PrivateSession{}, err
 	}
 	if d.Output == nil {
@@ -285,6 +320,9 @@ func (s *Service) run(ctx context.Context, workspace string, t Tool, files confi
 
 // Login captures an interactive account login without recording its output.
 func (s *Service) Login(ctx context.Context, workspace string, t Tool, lang string, d vm.Dialogue) error {
+	if err := t.kept(); err != nil {
+		return err
+	}
 	d.Interactive = true
 	result, err := s.run(ctx, workspace, t, nil, t.Provision.Login, d)
 	defer eraseFiles(result.Files)
@@ -331,7 +369,7 @@ func quiet(argv []string, reply bool) []string {
 // Usage probes the account in a private microVM. A rotated credential is
 // sealed even when the probe did not report usage successfully.
 func (s *Service) Usage(ctx context.Context, workspace string, t Tool, lang string) (map[string]any, error) {
-	if err := ctx.Err(); err != nil {
+	if err := cmp.Or(ctx.Err(), t.kept()); err != nil {
 		return nil, err
 	}
 	file, label := s.vault(t)
@@ -434,7 +472,9 @@ func (s *Service) refresh(ctx context.Context, workspace string, t Tool, stale s
 	return result.Files, nil
 }
 
-// CopyLogins authenticates every saved login with its catalog label before resealing.
+// CopyLogins authenticates every saved login with its catalog label before
+// resealing. What an earlier version kept of a tool that signs in by itself is
+// left where it is, unread.
 func CopyLogins(from, to string, old, next config.DeviceKey, invalid error) error {
 	dir := filepath.Join(from, "agent_environment")
 	entries, err := os.ReadDir(dir)
@@ -451,13 +491,16 @@ func CopyLogins(from, to string, old, next config.DeviceKey, invalid error) erro
 			}
 			continue
 		}
+		tool, ok := Find(entry.Name())
+		if ok && !tool.Kept() {
+			continue
+		}
 		path := filepath.Join(dir, entry.Name(), "login.sealed")
 		if info, err := os.Lstat(path); errors.Is(err, fs.ErrNotExist) {
 			continue
 		} else if err != nil || !info.Mode().IsRegular() {
 			return invalid
 		}
-		tool, ok := Find(entry.Name())
 		if !ok {
 			return invalid
 		}

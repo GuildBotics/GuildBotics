@@ -25,7 +25,7 @@ func (g MicroVM) Run(ctx context.Context, e Entry) (wire.CommandReplyJson, error
 			return settle(wire.CommandReplyJson{}, err)
 		}
 	}
-	machine, err := g.start(ctx, e)
+	machine, err := g.start(ctx, &e)
 	if err != nil {
 		refuse(jobs)
 		return settle(wire.CommandReplyJson{}, err)
@@ -72,7 +72,12 @@ func (g MicroVM) measured(ctx context.Context, machine *vm.Machine, e Entry) (re
 	return reply, err
 }
 
-func (g MicroVM) start(ctx context.Context, e Entry) (*vm.Machine, error) {
+func (g MicroVM) start(ctx context.Context, e *Entry) (*vm.Machine, error) {
+	if e.Claude != nil {
+		if err := e.Claude.Apply(&e.Boot, &e.Process); err != nil {
+			return nil, err
+		}
+	}
 	boot := e.Boot
 	boot.Log = g.Log
 	return g.Runtime.Start(ctx, boot)

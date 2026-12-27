@@ -152,6 +152,7 @@ func (w *Worker) Inventory(ctx context.Context, api *runner.API) ci.MemberInvent
 		Snapshots:   slices.Clone(w.state.snapshots),
 		Checkouts:   slots(filepath.Join(w.root, "work")),
 		Preparation: preparation,
+		Claude:      w.claudeLogin(),
 	}
 }
 
@@ -285,10 +286,11 @@ func (w *Worker) prepare(ctx context.Context, api *runner.API, stage *ci.Prepara
 	if err := keepClaudeChoice(w.root, status.Claude); err != nil {
 		return nil, err
 	}
+	claude := status.Claude != nil && status.Claude.Here
 	if !status.Enabled {
 		// Signing in to Claude Code needs the package alone, and so does ending
 		// a login that is kept once the machine is no longer chosen.
-		needed := status.Claude != nil && status.Claude.Here
+		needed := claude
 		if !needed && w.runtime != nil {
 			if needed, err = environment.ClaudeKept(ctx, w.runtime); err != nil {
 				return nil, err
@@ -337,6 +339,7 @@ func (w *Worker) prepare(ctx context.Context, api *runner.API, stage *ci.Prepara
 	*snapshots = append(*snapshots, names...)
 	cpu := ci.Architecture()
 	keep := []string{name}
+	claudeImages := []environment.ClaudeImage{{}}
 	for _, image := range status.Images {
 		if image.Architecture != cpu {
 			continue
@@ -356,6 +359,23 @@ func (w *Worker) prepare(ctx context.Context, api *runner.API, stage *ci.Prepara
 		}
 		*snapshots = append(*snapshots, names...)
 		built = built || created
+		claudeImages = append(claudeImages, environment.ClaudeImage{Reference: held.Reference, Digest: image.Digest})
+	}
+	if claude {
+		// The other work does not wait for this environment.
+		w.mu.Lock()
+		for _, name := range *snapshots {
+			if !slices.Contains(w.state.snapshots, name) {
+				w.state.snapshots = append(w.state.snapshots, name)
+			}
+		}
+		w.mu.Unlock()
+		names, err := w.prepareClaude(ctx, filepath.Join(pkg, "templates"), claudeImages)
+		if err != nil {
+			w.log.Warn("cannot prepare the environment of Claude Code: " + err.Error())
+			fail(ci.FailureSnapshot)
+		}
+		*snapshots = append(*snapshots, names...)
 	}
 	for _, image := range status.Images {
 		if !slices.ContainsFunc(status.Images, func(candidate ci.Image) bool {
@@ -730,7 +750,7 @@ func (w *Worker) execute(ctx context.Context, plan memberrun.Plan, archive []byt
 		defer ln.Close()
 		go func() { _ = relay.Listen(ln, port) }()
 	}
-	snapshot, err := environment.PreparedSnapshot(w.vmHome, plan.Snapshot)
+	snapshot, claude, err := w.booted(plan)
 	if err != nil {
 		return err
 	}
@@ -746,7 +766,7 @@ func (w *Worker) execute(ctx context.Context, plan memberrun.Plan, archive []byt
 	go ServeUntilFinished(commands, relay, incoming, stop, language, acknowledged, sessionDirs, files.Dir)
 	var usage sampling.Usage
 	_, err = w.guest.Run(ctx, environment.Entry{
-		Usage: &usage,
+		Usage: &usage, Claude: claude,
 		Boot: vm.Boot{Snapshot: snapshot, MemoryMiB: plan.MemoryMiB, CPUs: plan.CPUs, Mounts: mounts,
 			Network: vm.Network{Unrestricted: plan.Unrestricted, Domains: plan.Domains,
 				HostPorts: plan.ConnectionPorts, LocalNetwork: plan.LocalNetwork, Nameservers: plan.Nameservers}},

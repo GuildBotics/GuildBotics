@@ -28,6 +28,8 @@ type Placing struct {
 	Waiting     func(bool)
 	// HubOnly is a run no other machine may hold.
 	HubOnly bool
+	// Uses are what the run does with its AI CLI tools.
+	Uses []string
 }
 
 // HubRunner names the Hub machine even without an attached code host.
@@ -45,6 +47,12 @@ type Placed struct {
 	// Checkpoint saves a tool's session the run's microVM on another
 	// machine holds, then calls persist; nil on the Hub's machine.
 	Checkpoint Checkpoint
+	// LoginRefused keeps such work off the machine whose own login of the tool
+	// could not be used; nil for a tool whose login the Hub lends.
+	LoginRefused func()
+	// ClaudeDisk names the disk of Claude Code's login there, which keeps its
+	// conversations.
+	ClaudeDisk string
 }
 
 // Checkpoint saves session id of tool, which a runner's microVM holds, on

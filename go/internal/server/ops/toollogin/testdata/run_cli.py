@@ -7,8 +7,6 @@ import os
 from pathlib import Path
 import sys
 from types import SimpleNamespace
-from urllib.error import HTTPError
-from urllib.request import urlopen
 
 from guildbotics.guest.codex import _config_arguments, _gateway_overrides
 from guildbotics.guest.gateway_relays import trust_turn
@@ -76,20 +74,6 @@ def result(response):
     return response["result"]
 
 
-async def claude(_):
-    os.environ["IS_SANDBOX"] = "1"
-    await run("claude", "-p", PROMPT, "--max-turns", "1", "--tools", "")
-    # Separate the two observations in the same recorder.
-    try:
-        urlopen(os.environ["CONTRACT_HTTP_URL"] + "/fixture-usage", timeout=5).close()
-    except HTTPError as error:
-        assert error.code == 403
-    await run(
-        "claude", "-p", "/usage", "--output-format", "json", "--no-session-persistence"
-    )
-    return {}
-
-
 async def grok(_):
     async with rpc("grok", "--no-auto-update", "agent", "stdio") as request:
         initialized = result(
@@ -131,7 +115,6 @@ async def codex(_):
 
 async def main():
     cases = {
-        "claude": claude,
         "grok": grok,
         "codex": codex,
     }

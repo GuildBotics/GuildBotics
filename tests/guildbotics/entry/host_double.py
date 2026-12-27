@@ -457,7 +457,15 @@ class Guest:
         self.monkeypatch.setattr(gateway_relays, "SYSTEM_CA", self.system_ca)
 
     def ai_cli(self, slot: str, adapter: str, **definition: Any) -> None:
-        """Resolve the brain slot ``slot`` to the AI CLI tool ``adapter``."""
+        """Resolve the brain slot ``slot`` to the AI CLI tool ``adapter``. Claude
+        Code runs in the microVM that is its own, as the host sets it up."""
+        if adapter == "claude":
+            for name, value in {
+                "PATH": f"{self.host.bin}{os.pathsep}{os.environ['PATH']}",
+                "GUILDBOTICS_CLAUDE_POLICY": "policy-1",
+                "GUILDBOTICS_CLAUDE_CONTRACT": "claude-ai",
+            }.items():
+                self.monkeypatch.setenv(name, value)
         self.brains[slot] = {
             "kind": "ai_cli",
             "slot": slot,

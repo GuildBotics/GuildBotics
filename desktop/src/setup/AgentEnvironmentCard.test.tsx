@@ -73,14 +73,20 @@ function status(
         members: [],
         config_reference: "cli_agents/claude/default.yml",
         provisioned: true,
+        credentials: "own",
+        machines: [
+          { machine: "hub-runner", state: "ready" },
+          { machine: "runner-studio", state: "signed_out" },
+          { machine: "runner-attic", state: "" },
+        ],
         credentials_saved: false,
         authentication_failed: false,
         usage_supported: false,
         usage_check: null,
-        login_command: "/Users/me/.guildbotics/bin/guildbotics environment login claude",
+        login_command: "guildbotics environment login claude --local",
         terms: null,
-        selection: selectedTool,
-        problem: "No credentials are saved for Claude Code on this device.",
+        selection: { ...selectedTool, uses: ["own"] },
+        problem: "",
       },
       {
         name: "grok",
@@ -466,23 +472,31 @@ describe("AgentEnvironmentCard", () => {
     expect(screen.getByText("github.com, pypi.org")).toBeInTheDocument();
     expect(screen.getByText(t("setup.intelligence.environment.dnsHost"))).toBeInTheDocument();
     expect(screen.getByText(/192\.168\.3\.1/)).toBeInTheDocument();
-    // The catalog's three answers, on the device's layer: logged in here, not
-    // logged in here (with the command that does it), not provisioned at all.
+    // The catalog's three answers: logged in on the Hub, signing in by itself
+    // on each machine, not provisioned at all.
     expect(
       await screen.findByText(
         t("setup.intelligence.environment.toolCredentialsSaved", { machine: "studio" }),
       ),
     ).toBeInTheDocument();
+    const claude = within(document.getElementById("agent-environment-tool-claude")!);
+    const machines = claude.getByRole("table", {
+      name: t("setup.intelligence.environment.machineLogins", { tool: "Claude Code" }),
+    });
     expect(
-      screen.getByText(
-        t("setup.intelligence.environment.toolCredentialsMissing", { machine: "studio" }),
-      ),
-    ).toBeInTheDocument();
+      within(machines)
+        .getAllByRole("row")
+        .map((row) => row.textContent),
+    ).toEqual([
+      "studio" + t("setup.intelligence.environment.machineLogin.ready"),
+      "runner-studio" + t("setup.intelligence.environment.machineLogin.signed_out"),
+      "runner-attic" + t("setup.intelligence.environment.machineLogin.unknown"),
+    ]);
+    // Only the person's own terminal signs it in: the browser of the Hub does not.
+    expect(claude.getByText("guildbotics environment login claude --local")).toBeInTheDocument();
     expect(
-      within(document.getElementById("agent-environment-tool-claude")!).getByRole("button", {
-        name: t("setup.intelligence.environment.login"),
-      }),
-    ).toBeInTheDocument();
+      claude.queryByRole("button", { name: t("setup.intelligence.environment.login") }),
+    ).not.toBeInTheDocument();
     expect(
       screen.getByText(t("setup.intelligence.environment.toolNotProvisioned")),
     ).toBeInTheDocument();
@@ -517,7 +531,7 @@ describe("AgentEnvironmentCard", () => {
     const unused = within(document.getElementById("agent-environment-tool-claude")!);
     expect(unused.getByText(tr("setup.intelligence.environment.toolNoMembers"))).toBeVisible();
     const badgeText = await unused.findByText(
-      tr("setup.intelligence.environment.toolCredentialsMissing", { machine: "studio" }),
+      tr("setup.intelligence.environment.machineLogin.signed_out"),
     );
     const badge = badgeText.closest(".mantine-Badge-root");
     expect(badge).toHaveStyle({ "--badge-bg": "var(--color-bg-hover)" });
@@ -556,27 +570,13 @@ describe("AgentEnvironmentCard", () => {
   });
 
   it.each(["en", "ja"])(
-    "offers browser login for supported tools and a terminal command for unknown tools in %s",
+    "keeps a login refused by its provider to log in again, until it recovers, in %s",
     async (language) => {
       await i18n.changeLanguage(language);
       const tr = i18n.getFixedT(language);
       const user = userEvent.setup();
       const data = status();
-      data.tools = [
-        data.tools[0],
-        data.tools[1],
-        {
-          ...data.tools[0],
-          name: "gemini",
-          label: "Gemini",
-          authentication_failed: true,
-          usage_supported: false,
-          usage_check: null,
-          login_command: "/Users/me/.guildbotics/bin/guildbotics environment login gemini",
-          terms: null,
-          selection: selectedTool,
-        },
-      ];
+      data.tools = [{ ...data.tools[0], authentication_failed: true }];
       routes[environment] = json(200, data);
       renderCard();
       const failed = await screen.findByText(
@@ -585,21 +585,9 @@ describe("AgentEnvironmentCard", () => {
       expect(failed.closest(".mantine-Badge-root")).toHaveStyle({
         "--badge-bg": "var(--color-bg-hover)",
       });
-      for (const tool of data.tools) {
-        const row = within(document.getElementById(`agent-environment-tool-${tool.name}`)!);
-        if (["codex", "claude", "grok"].includes(tool.name)) {
-          expect(
-            row.getByRole("button", { name: tr("setup.intelligence.environment.login") }),
-          ).toBeInTheDocument();
-          expect(row.queryByText(tool.login_command)).not.toBeInTheDocument();
-          continue;
-        }
-        expect(row.getByText(tool.login_command)).toBeInTheDocument();
-        await user.click(
-          row.getByRole("button", { name: tr("setup.intelligence.environment.copy") }),
-        );
-        expect(await navigator.clipboard.readText()).toBe(tool.login_command);
-      }
+      expect(
+        screen.getByRole("button", { name: tr("setup.intelligence.environment.login") }),
+      ).toBeInTheDocument();
       const recovered = {
         ...data,
         tools: data.tools.map((tool) => ({ ...tool, authentication_failed: false })),

@@ -50,7 +50,14 @@ type turns struct {
 	mounts       map[string]bool
 	released     chan struct{}
 	grant        string
-	active       atomic.Pointer[toollogin.Loan]
+	// active is the AI CLI tool of the turn under way.
+	active atomic.Pointer[toollogin.Tool]
+	// machine is what the run is placed on, and loginRefused tells it that the
+	// login a tool has there could not be used.
+	machine      string
+	loginRefused func()
+	// claudeDisk is where Claude Code keeps the conversations it goes on with.
+	claudeDisk string
 	// checkpoint saves a session on the machine of a run placed on another
 	// one; nil on the Hub's.
 	checkpoint Checkpoint
@@ -77,9 +84,13 @@ func (s *Started) commandSession(ctx context.Context, c environment.Command, res
 	r := s.runner
 	t := &turns{started: s, command: c, registered: registered, tools: make(map[string]bool), summaryTools: make(map[string]bool), ctx: ctx, workspace: c.Workspace, lang: resolved.Language, loans: make(map[string]*toollogin.Loan),
 		limits: make(map[string]int), released: make(chan struct{})}
-	machine := environment.HubMachine
+	t.machine = environment.HubMachine
 	if placed != nil {
-		t.checkpoint, machine = placed.Checkpoint, placed.Runner
+		t.checkpoint, t.machine, t.loginRefused = placed.Checkpoint, placed.Runner, placed.LoginRefused
+	}
+	// A read-only command keeps no conversation that another could go on with.
+	if placed != nil && c.Claude != nil && c.Claude.Conversations != "" {
+		t.claudeDisk = placed.ClaudeDisk
 	}
 	var session environment.Session
 	if placed != nil && placed.KeepCheckout {
@@ -106,13 +117,13 @@ func (s *Started) commandSession(ctx context.Context, c environment.Command, res
 			},
 			Cwd: c.Cwd, Access: c.Access, Repair: s.repair, ChatSubject: subject, ParticipantLabels: labels,
 			ReadsOthers: func() error {
-				if loan := t.active.Load(); loan != nil {
-					return loan.Allowed("read")
+				if tool := t.active.Load(); tool != nil {
+					return r.ToolLogin.Allowed(t.machine, *tool, "read")
 				}
 				// What is read outside a turn can be the input of the next one.
 				for _, name := range c.Tools {
 					if tool, found := toollogin.Find(name); found {
-						if err := r.ToolLogin.Allowed(tool, "read"); err != nil {
+						if err := r.ToolLogin.Allowed(t.machine, tool, "read"); err != nil {
 							return err
 						}
 					}
@@ -160,12 +171,13 @@ func (s *Started) commandSession(ctx context.Context, c environment.Command, res
 			var name string
 			_ = json.Unmarshal(brain.Definition["adapter"], &name)
 			t.tools[name], t.summaryTools[name] = name != "", name != ""
-			if t.loans[name] == nil && r.ToolLogin != nil {
+			// Claude Code signs in by itself, where no other login is lent.
+			if t.loans[name] == nil && r.ToolLogin != nil && c.Claude == nil && name != environment.ClaudeTool {
 				tool, found := toollogin.Find(name)
 				if !found {
 					continue
 				}
-				loan, err := r.ToolLogin.OpenLoan(c.Workspace, tool, t.lang, machine, s.uses, onDenied)
+				loan, err := r.ToolLogin.OpenLoan(c.Workspace, tool, t.lang, t.machine, s.uses, onDenied)
 				if err != nil {
 					return environment.Session{}, nil, err
 				}
@@ -365,7 +377,8 @@ func (t *turns) call(ctx context.Context, call string, args jsontext.Value) (any
 	case "evidence", "require_completion", "record_completed", "record_completion_missing":
 		return t.ledger(call, args)
 	case "save":
-		if t.checkpoint != nil {
+		// Claude Code's sessions stay on the machine of its login.
+		if t.checkpoint != nil && t.command.Claude == nil {
 			return t.saveOnRunner(ctx, args)
 		}
 		return t.conversation(call, args)
@@ -414,7 +427,7 @@ func (t *turns) credentialOutcomes(args jsontext.Value) (any, *host.CallError) {
 		}
 		if kind.Type == "credential" {
 			var entry wire.CredentialEntry
-			if err := wire.Read(raw, &entry); err != nil || t.loans[entry.Tool] == nil {
+			if err := wire.Read(raw, &entry); err != nil || t.loans[entry.Tool] == nil && !t.runsClaude(entry.Tool) {
 				return nil, t.fail("turn_invalid")
 			}
 			changes = append(changes, entry)
@@ -425,9 +438,38 @@ func (t *turns) credentialOutcomes(args jsontext.Value) (any, *host.CallError) {
 			if err := loan.Outcome(entry.Failed); err != nil {
 				return nil, t.fail("secret_unavailable")
 			}
+		} else if entry.Failed && t.loginRefused != nil {
+			t.loginRefused()
 		}
 	}
 	return nil, nil
+}
+
+// runsClaude is whether tool is Claude Code, in the environment of its own.
+func (t *turns) runsClaude(tool string) bool {
+	return tool == environment.ClaudeTool && t.command.Claude != nil
+}
+
+// lend gives the turn of tool the environment, and on another machine the
+// files, that it works with the Hub's login. Claude Code gets nothing: the
+// person still has to allow it on this machine, and it signs in by itself.
+func (t *turns) lend(ctx context.Context, tool string) (env, files map[string]string, err error) {
+	files = map[string]string{}
+	loan := t.loans[tool]
+	switch {
+	case t.runsClaude(tool):
+		found, _ := toollogin.Find(tool)
+		if err = t.started.runner.ToolLogin.Allowed(t.machine, found, t.started.uses...); err != nil {
+			err = errors.New(environment.Spoken(err, t.lang))
+		}
+		return map[string]string{}, files, err
+	case t.checkpoint != nil:
+		// A microVM on another machine mounts none of the loan's files: the
+		// turn writes them there.
+		return loan.BeginRemote(ctx, t.workspace, t.lang)
+	}
+	env, err = loan.Begin(ctx, t.workspace, t.lang)
+	return env, files, err
 }
 
 func (t *turns) begin(ctx context.Context, tool, cwd string) (any, *host.CallError) {
@@ -443,27 +485,21 @@ func (t *turns) begin(ctx context.Context, tool, cwd string) (any, *host.CallErr
 		t.mu.Lock()
 	}
 	defer t.mu.Unlock()
-	loan := t.loans[tool]
-	if !t.ready || ctx.Err() != nil || t.ctx.Err() != nil || loan == nil || t.broker == nil {
+	if t.tools[tool] && t.runsClaude(tool) != (tool == environment.ClaudeTool || t.command.Claude != nil) {
+		return nil, host.Refused(environment.Spoken(errClaudeAlone, t.lang))
+	}
+	if !t.ready || ctx.Err() != nil || t.ctx.Err() != nil || t.loans[tool] == nil && !t.runsClaude(tool) || t.broker == nil {
 		return nil, t.fail("turn_invalid")
 	}
 	if !admits(t.work, cwd) {
 		return nil, t.fail("turn_directory")
 	}
-	// A microVM on another machine mounts none of the loan's files: the
-	// turn writes them there.
-	files := map[string]string{}
-	var env map[string]string
-	var err error
-	if t.checkpoint != nil {
-		env, files, err = loan.BeginRemote(ctx, t.workspace, t.lang)
-	} else {
-		env, err = loan.Begin(ctx, t.workspace, t.lang)
-	}
+	env, files, err := t.lend(ctx, tool)
 	if err != nil {
 		return nil, host.Refused(err.Error())
 	}
-	t.active.Store(loan)
+	found, _ := toollogin.Find(tool)
+	t.active.Store(&found)
 	t.grant = t.broker.Activate()
 	t.instructions = &inbox{tool: tool, offers: make(chan *instruction), done: make(chan struct{})}
 	token := t.window.Guest().Token
@@ -484,7 +520,10 @@ func (t *turns) end(grant string) (any, *host.CallError) {
 	t.broker.Deactivate()
 	t.instructions.stop()
 	t.instructions = nil
-	reason := t.active.Swap(nil).End()
+	reason := ""
+	if loan := t.loans[t.active.Swap(nil).Name]; loan != nil {
+		reason = loan.End()
+	}
 	t.grant = ""
 	close(t.released)
 	t.released = make(chan struct{})

@@ -33,6 +33,9 @@ type Boot struct {
 	// Setup is run as root before any other process: a microVM whose setup
 	// fails does not start.
 	Setup []string
+	// Within is the command the host's own processes (RunGuest) run under; nil
+	// for none.
+	Within []string
 	// Release, if set, is called once the microVM is removed: what it holds
 	// on the host is held until then.
 	Release func()
@@ -51,6 +54,7 @@ type Machine struct {
 	removeFailedSandbox bool
 	log                 *slog.Logger
 	runtime             *Runtime
+	within              []string
 	// stop removes the microVM and its disks.
 	stop func()
 	// release frees what the microVM held once it is removed.
@@ -95,7 +99,7 @@ func (r *Runtime) Start(ctx context.Context, b Boot) (*Machine, error) {
 			"reference", root.image, "held", image.ManifestDigest(), "digest", root.digest))
 	}
 	m := r.machine("guildbotics-"+randomHex(6), b.Log)
-	m.stop = m.remove
+	m.stop, m.within = m.remove, b.Within
 	scratch := b.ScratchMiB
 	if scratch == 0 {
 		scratch = ScratchMiB

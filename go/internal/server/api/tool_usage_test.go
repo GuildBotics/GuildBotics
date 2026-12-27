@@ -84,15 +84,15 @@ func noProbeStarted(t *testing.T, started chan string) {
 func TestUsageRouteRefusesUnknownToolsAndAnswersNothingWithoutALogin(t *testing.T) {
 	t.Parallel()
 	f := newSetupFixture(t, servertest.Options{})
-	if response := f.Do(t, f.Request(t, "GET", api.Prefix+"/intelligences/cli-agents/claude/usage?refresh=true", nil)); response.Status != http.StatusUnauthorized {
+	if response := f.Do(t, f.Request(t, "GET", api.Prefix+"/intelligences/cli-agents/grok/usage?refresh=true", nil)); response.Status != http.StatusUnauthorized {
 		t.Fatalf("no credential: %d", response.Status)
 	}
 	if response := f.Call(t, "GET", api.Prefix+"/intelligences/cli-agents/unknown/usage?refresh=true", nil); response.Status != http.StatusUnprocessableEntity ||
 		response.JSON(t)["code"] != "validation_error" {
 		t.Fatalf("unknown tool: %d %s", response.Status, response.Body)
 	}
-	want := map[string]any{"agent": "claude", "usage": nil, "check": nil, "refreshing": false}
-	if got := readUsage(t, f, "claude", "?refresh=true"); !reflect.DeepEqual(got, want) {
+	want := map[string]any{"agent": "grok", "usage": nil, "check": nil, "refreshing": false}
+	if got := readUsage(t, f, "grok", "?refresh=true"); !reflect.DeepEqual(got, want) {
 		t.Fatalf("no login: %v", got)
 	}
 }
@@ -101,27 +101,27 @@ func TestConcurrentUsageRefreshesShareOneProbeAndCachedReadersDoNotWait(t *testi
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		f := newSetupFixture(t, servertest.Options{Package: toolPackage(t)})
-		started, answers := usageProbes(t, f, "claude")
-		answers["claude"] <- "old"
-		if got := readUsage(t, f, "claude", "?refresh=true"); usageAccount(t, got) != "old" {
+		started, answers := usageProbes(t, f, "grok")
+		answers["grok"] <- "old"
+		if got := readUsage(t, f, "grok", "?refresh=true"); usageAccount(t, got) != "old" {
 			t.Fatal(got)
 		}
 		<-started
-		first, second := readUsageLater(t, f, "claude", "?refresh=true"), readUsageLater(t, f, "claude", "?refresh=true")
+		first, second := readUsageLater(t, f, "grok", "?refresh=true"), readUsageLater(t, f, "grok", "?refresh=true")
 		synctest.Wait()
 		<-started
 		noProbeStarted(t, started)
 		// A deadlock here means the cached reader waited behind the refresh.
-		if cached := readUsage(t, f, "claude", ""); usageAccount(t, cached) != "old" || cached["refreshing"] != true {
+		if cached := readUsage(t, f, "grok", ""); usageAccount(t, cached) != "old" || cached["refreshing"] != true {
 			t.Fatal(cached)
 		}
-		answers["claude"] <- "new"
+		answers["grok"] <- "new"
 		one, other := <-first, <-second
 		if !reflect.DeepEqual(one, other) || usageAccount(t, one) != "new" || one["refreshing"] != false ||
 			diagnosticFields(t, one["check"])["status"] != "succeeded" {
 			t.Fatal(one, other)
 		}
-		if cached := readUsage(t, f, "claude", ""); !reflect.DeepEqual(cached, one) {
+		if cached := readUsage(t, f, "grok", ""); !reflect.DeepEqual(cached, one) {
 			t.Fatal(cached)
 		}
 		noProbeStarted(t, started)
@@ -132,11 +132,11 @@ func TestLostCredentialsForgetOneToolsUsageAndRetireItsRunningProbe(t *testing.T
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		f := newSetupFixture(t, servertest.Options{Package: toolPackage(t)})
-		started, answers := usageProbes(t, f, "claude", "codex")
-		answers["claude"] <- "old"
-		readUsage(t, f, "claude", "?refresh=true")
+		started, answers := usageProbes(t, f, "grok", "codex")
+		answers["grok"] <- "old"
+		readUsage(t, f, "grok", "?refresh=true")
 		<-started
-		running := readUsageLater(t, f, "claude", "?refresh=true")
+		running := readUsageLater(t, f, "grok", "?refresh=true")
 		synctest.Wait()
 		<-started
 		// The slow probe of one tool holds no other tool.
@@ -145,62 +145,36 @@ func TestLostCredentialsForgetOneToolsUsageAndRetireItsRunningProbe(t *testing.T
 			t.Fatal(got)
 		}
 		<-started
-		if err := os.Remove(filepath.Join(f.Data(), "agent_environment", "claude", "login.sealed")); err != nil {
+		if err := os.Remove(filepath.Join(f.Data(), "agent_environment", "grok", "login.sealed")); err != nil {
 			t.Fatal(err)
 		}
-		missing := map[string]any{"agent": "claude", "usage": nil, "check": nil, "refreshing": false}
-		if got := readUsage(t, f, "claude", ""); !reflect.DeepEqual(got, missing) {
+		missing := map[string]any{"agent": "grok", "usage": nil, "check": nil, "refreshing": false}
+		if got := readUsage(t, f, "grok", ""); !reflect.DeepEqual(got, missing) {
 			t.Fatal(got)
 		}
 		// A new login while the old probe runs neither shows the old reading
 		// nor starts a second probe.
-		seedDiagnosticTool(t, f, "claude")
+		seedDiagnosticTool(t, f, "grok")
 		// A deadlock here means the read waited for the retired probe.
-		if got := readUsage(t, f, "claude", ""); got["usage"] != nil || got["check"] != nil || got["refreshing"] != true {
+		if got := readUsage(t, f, "grok", ""); got["usage"] != nil || got["check"] != nil || got["refreshing"] != true {
 			t.Fatal(got)
 		}
 		noProbeStarted(t, started)
 		tools := f.result(t, "GET", "/intelligences/agent-environment", nil, 200)["tools"]
-		if claude := diagnosticRow(t, tools, "name", "claude"); claude["usage_check"] != nil {
-			t.Fatal(claude)
+		if grok := diagnosticRow(t, tools, "name", "grok"); grok["usage_check"] != nil {
+			t.Fatal(grok)
 		}
 		if codex := diagnosticRow(t, tools, "name", "codex"); diagnosticFields(t, codex["usage_check"])["status"] != "succeeded" {
 			t.Fatal(codex)
 		}
-		answers["claude"] <- "retired"
+		answers["grok"] <- "retired"
 		if got := <-running; !reflect.DeepEqual(got, missing) {
 			t.Fatal(got)
 		}
 		// A plain read that starts the new login's probe waits for its reading.
-		answers["claude"] <- "current"
-		if got := readUsage(t, f, "claude", ""); usageAccount(t, got) != "current" {
+		answers["grok"] <- "current"
+		if got := readUsage(t, f, "grok", ""); usageAccount(t, got) != "current" {
 			t.Fatal(got)
-		}
-	})
-}
-
-func TestUsageProbesShareTwoSlotsAndReleaseThemOnCompletion(t *testing.T) {
-	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		f := newSetupFixture(t, servertest.Options{Package: toolPackage(t)})
-		started, answers := usageProbes(t, f, "codex", "claude", "grok")
-		readings := map[string]<-chan map[string]any{}
-		for name := range answers {
-			readings[name] = readUsageLater(t, f, name, "?refresh=true")
-		}
-		synctest.Wait()
-		running := []string{<-started, <-started}
-		noProbeStarted(t, started)
-		for _, name := range running {
-			answers[name] <- name
-		}
-		synctest.Wait()
-		last := <-started
-		answers[last] <- last
-		for name, reading := range readings {
-			if got := <-reading; usageAccount(t, got) != name {
-				t.Fatal(got)
-			}
 		}
 	})
 }
@@ -212,36 +186,36 @@ func TestUsageFailureKeepsTheLastReadingAndRetriesAfterThirtySecondsOrFiveMinute
 		f.API.StartSystemSession()
 		t.Cleanup(f.API.FinishSystemSession)
 		trace, _ := f.API.DiagnosticRecords().SystemTraceID()
-		started, answers := usageProbes(t, f, "claude")
+		started, answers := usageProbes(t, f, "grok")
 		check := func(reading map[string]any) map[string]any { return diagnosticFields(t, reading["check"]) }
-		answers["claude"] <- ""
-		failed := readUsage(t, f, "claude", "")
+		answers["grok"] <- ""
+		failed := readUsage(t, f, "grok", "")
 		<-started
-		refused := base.T("en", "intelligences.agent_environment.tool.login_refused_browser", "tool", "Claude Code")
+		refused := base.T("en", "intelligences.agent_environment.tool.login_refused_browser", "tool", "Grok Build")
 		if failed["usage"] != nil || check(failed)["status"] != "failed" || check(failed)["message"] != refused || check(failed)["trace_id"] != trace {
 			t.Fatal(failed)
 		}
 		time.Sleep(29 * time.Second)
-		readUsage(t, f, "claude", "")
+		readUsage(t, f, "grok", "")
 		noProbeStarted(t, started)
 		time.Sleep(2 * time.Second)
-		answers["claude"] <- "first"
-		succeeded := readUsage(t, f, "claude", "")
+		answers["grok"] <- "first"
+		succeeded := readUsage(t, f, "grok", "")
 		<-started
 		if usageAccount(t, succeeded) != "first" || check(succeeded)["status"] != "succeeded" {
 			t.Fatal(succeeded)
 		}
 		time.Sleep(31 * time.Second)
-		readUsage(t, f, "claude", "")
+		readUsage(t, f, "grok", "")
 		noProbeStarted(t, started)
 		time.Sleep(270 * time.Second)
-		answers["claude"] <- ""
-		if cached := readUsage(t, f, "claude", ""); usageAccount(t, cached) != "first" || cached["refreshing"] != true {
+		answers["grok"] <- ""
+		if cached := readUsage(t, f, "grok", ""); usageAccount(t, cached) != "first" || cached["refreshing"] != true {
 			t.Fatal(cached)
 		}
 		<-started
 		synctest.Wait()
-		latest := readUsage(t, f, "claude", "")
+		latest := readUsage(t, f, "grok", "")
 		if usageAccount(t, latest) != "first" || check(latest)["status"] != "failed" || check(latest)["checked_at"] == check(succeeded)["checked_at"] {
 			t.Fatal(latest)
 		}
@@ -257,7 +231,7 @@ func (lockedKeychain) Create(string) error         { return keychain.ErrLocked }
 func TestToolCardsGuideEachCredentialStateToTheBrowserLoginInTheReadersLanguage(t *testing.T) {
 	t.Parallel()
 	f := newSetupFixture(t, servertest.Options{Package: toolPackage(t)})
-	sealed := filepath.Join(f.Data(), "agent_environment", "claude", "login.sealed")
+	sealed := filepath.Join(f.Data(), "agent_environment", "grok", "login.sealed")
 	for _, c := range []struct {
 		key   string
 		state func(*toollogin.Service, toollogin.Tool) error
@@ -275,7 +249,7 @@ func TestToolCardsGuideEachCredentialStateToTheBrowserLoginInTheReadersLanguage(
 		{"credentials_missing_browser", func(*toollogin.Service, toollogin.Tool) error { return os.Remove(sealed) }},
 	} {
 		f.Keys.Set(servertest.Fixed)
-		service, tool := seedDiagnosticTool(t, f, "claude")
+		service, tool := seedDiagnosticTool(t, f, "grok")
 		f.API.SetDiagnosticToolService(service)
 		if err := service.Outcome(tool, false); err != nil {
 			t.Fatal(err)
@@ -285,13 +259,13 @@ func TestToolCardsGuideEachCredentialStateToTheBrowserLoginInTheReadersLanguage(
 		}
 		for _, lang := range []string{"en", "ja"} {
 			env := f.request(t, "GET", "/intelligences/agent-environment", nil, 200, "X-GuildBotics-Language", lang).JSON(t)
-			card := diagnosticRow(t, env["tools"], "name", "claude")
+			card := diagnosticRow(t, env["tools"], "name", "grok")
 			want := ""
 			if c.key != "" {
-				want = base.T(lang, "intelligences.agent_environment.tool."+c.key, "tool", "Claude Code")
+				want = base.T(lang, "intelligences.agent_environment.tool."+c.key, "tool", "Grok Build")
 			}
 			saved := c.key == "" || c.key == "authentication_failed_browser"
-			if card["problem"] != want || card["label"] != "Claude Code" || card["credentials_saved"] != saved {
+			if card["problem"] != want || card["label"] != "Grok Build" || card["credentials_saved"] != saved {
 				t.Errorf("%s %s: %v", c.key, lang, card)
 			}
 		}

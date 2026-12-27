@@ -13,19 +13,6 @@ from pydantic import BaseModel, ConfigDict, field_validator, model_validator
 CLI_AGENT_DEFAULT_FILENAME = "default.yml"
 CLI_AGENT_ROOT = "cli_agents"
 
-#: The usage panel Claude Code prints headlessly, without an
-#: agent turn. It reads the account, so running one is also what makes the
-#: tool refresh an expired login. Claude Code must not pile a resumable
-#: session onto disk for each one.
-CLAUDE_USAGE_COMMAND = (
-    "claude",
-    "-p",
-    "/usage",
-    "--output-format",
-    "json",
-    "--no-session-persistence",
-)
-
 
 def _names_a_place_inside(value: str) -> bool:
     """Whether ``value`` stays inside the directory it is relative to.
@@ -91,9 +78,8 @@ class CredentialBroker(BaseModel):
     access_token: tuple[str, ...]
     refresh_token: tuple[str, ...] = ()
     expires_at: tuple[str, ...] = ()
-    #: Milliseconds since the epoch, an RFC 3339 timestamp, or the ``exp``
-    #: claim of the JWT at ``expires_at``.
-    expires_format: Literal["epoch_ms", "rfc3339", "jwt"] = "epoch_ms"
+    #: An RFC 3339 timestamp, or the ``exp`` claim of the JWT at ``expires_at``.
+    expires_format: Literal["rfc3339", "jwt"] = "rfc3339"
     #: The non-secret fields the stand-in carries beside the token and expiry.
     turn_fields: tuple[tuple[str, ...], ...] = ()
     #: Whether the stand-in names an empty refresh token, for a tool that
@@ -121,10 +107,6 @@ class CredentialBroker(BaseModel):
     #: The variables the stand-in is given in as well, however the tool takes
     #: its login: for a part of the tool that authenticates by one of its own.
     stand_in_also_env: tuple[str, ...] = ()
-    #: How a stand-in begins, for a tool that takes only tokens of a shape.
-    stand_in_prefix: str = "guildbotics-stand-in-"
-    #: What the tool is told beside the gateway's URL.
-    turn_environment: tuple[tuple[str, str], ...] = ()
     tls: bool = False
     refresh: tuple[str, ...] = ()
 
@@ -224,8 +206,8 @@ class CliAgentProvision(BaseModel):
     The login is ``auth``, the file the tool's login command leaves under the
     state root (where ``auth_env`` points it, for a tool that keeps it
     elsewhere). It never enters a turn: it is sealed on this device and lent
-    to turns through a gateway, as ``credential_broker`` says. A provisioned
-    tool always has one.
+    to turns through a gateway, as ``credential_broker`` says. A tool without
+    one signs in by itself on every machine, and nothing here keeps its login.
     """
 
     model_config = ConfigDict(frozen=True)
@@ -285,9 +267,9 @@ class CliAgentProvision(BaseModel):
         return value
 
     @model_validator(mode="after")
-    def _a_provisioned_login_is_brokered(self) -> CliAgentProvision:
-        if self.provisioned and self.credential_broker is None:
-            raise ValueError("a provisioned tool's login is brokered")
+    def _a_kept_login_is_brokered(self) -> CliAgentProvision:
+        if bool(self.login and self.auth) != (self.credential_broker is not None):
+            raise ValueError("a login that is kept here is brokered")
         return self
 
     @property
@@ -396,47 +378,20 @@ CLI_AGENTS: tuple[CliAgentInfo, ...] = (
         order=20,
         executable="claude",
         config_reference=f"{CLI_AGENT_ROOT}/claude/{CLI_AGENT_DEFAULT_FILENAME}",
-        # With CLAUDE_CONFIG_DIR set, the account file `.claude.json` moves
-        # under it beside the credentials, so the whole state sits in one root.
-        # Claude Code renames its files into place, but writes them in place
-        # when the rename fails, so the bound files keep every refresh.
-        # The login itself is brokered: a turn sends its inference through
-        # ANTHROPIC_BASE_URL, while `/usage` and the refresh talk to the
-        # account endpoints directly and so run where the login is.
+        # Its provider lets nobody keep or lend a login of it: the person signs
+        # in on each machine that runs it, where the official CLI keeps its
+        # state in an environment of its own (go/internal/environment/claude.go).
         provision=CliAgentProvision(
             package="@anthropic-ai/claude-code@2.1.358",
             state_root=".claude",
             user_skills=".claude/skills",
             state_root_env="CLAUDE_CONFIG_DIR",
-            auth=".credentials.json",
-            persisted=(".claude.json", "projects/"),
-            session_paths=("{id}.jsonl", "{id}/"),
-            login=("claude", "auth", "login"),
             # A subscription login refreshes through platform.claude.com.
             api_domains=(
                 "api.anthropic.com",
                 "*.anthropic.com",
                 "claude.ai",
                 "platform.claude.com",
-            ),
-            credential_broker=CredentialBroker(
-                format="claude-oauth",
-                access_token=("claudeAiOauth", "accessToken"),
-                refresh_token=("claudeAiOauth", "refreshToken"),
-                expires_at=("claudeAiOauth", "expiresAt"),
-                # What `/usage` and the plan checks read of the login.
-                turn_fields=(
-                    ("claudeAiOauth", "scopes"),
-                    ("claudeAiOauth", "subscriptionType"),
-                    ("claudeAiOauth", "rateLimitTier"),
-                ),
-                upstream="https://api.anthropic.com",
-                routes=("POST /v1/messages", "POST /v1/messages/count_tokens"),
-                base_url_env=("ANTHROPIC_BASE_URL",),
-                # What else Claude Code sends goes to the account endpoints
-                # with the stand-in, where it can only fail.
-                turn_environment=(("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1"),),
-                refresh=CLAUDE_USAGE_COMMAND,
             ),
         ),
     ),

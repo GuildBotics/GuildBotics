@@ -19,6 +19,7 @@ import (
 	"guildbotics/go/internal/branvil"
 	"guildbotics/go/internal/config"
 	"guildbotics/go/internal/environment"
+	"guildbotics/go/internal/environment/choicetest"
 	"guildbotics/go/internal/runner/ci"
 	"guildbotics/go/internal/server/ops/membergit"
 )
@@ -390,6 +391,28 @@ func TestDisconnectedAndRestartedRunnersReuseAReportedClosedCheckout(t *testing.
 		admission, ok := received(next)
 		if !ok || admission.Placement.Lease() == nil || admission.Placement.Lease().Slot() != "one" {
 			t.Fatalf("the runner must reuse a checkout: %+v", admission)
+		}
+	})
+}
+
+// The login a machine told of stands only while the machine is there.
+func TestAMachineThatWentAwayNoLongerTellsOfItsLogin(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		data, pkg := t.TempDir(), filepath.Join("..", "..", "..", "..", "..", "guildbotics")
+		choicetest.Choose(t, data, pkg, environment.ClaudeTool, nil, "runner")
+		h, err := Open(filepath.Join(data, "placements.json"), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := report(defaultLimits())
+		r.MemberRuns.Claude = &ci.ClaudeLogin{Contract: "claude-ai", State: string(environment.ClaudeReady), ID: "one", Disk: "disk"}
+		h.RemoteClaim("runner", &r, nil)
+		for _, want := range []environment.ClaudeState{environment.ClaudeReady, ""} {
+			machines, err := h.ClaudeMachines(data, pkg)
+			if err != nil || !slices.Contains(machines, environment.ClaudeMachine{Machine: "runner", State: want}) {
+				t.Errorf("want %q: %v %v", want, machines, err)
+			}
+			time.Sleep((ci.MemberLeaseSecs + 1) * time.Second)
 		}
 	})
 }

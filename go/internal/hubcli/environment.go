@@ -425,6 +425,7 @@ func (e cliEntry) toolStatus(service *toollogin.Service) ([]map[string]any, erro
 	for _, tool := range tools {
 		state := service.Status(tool)
 		rows = append(rows, map[string]any{"name": tool.Name, "label": tool.Label, "provisioned": state.Provisioned,
+			"credentials": state.Credentials, "login_command": state.LoginCommand,
 			"credentials_saved": state.Saved, "authentication_failed": state.AuthenticationFailed, "problem": service.DisplayProblem(tool, state, e.language, "own"), "selection": choices.View(tool.Name)})
 	}
 	return rows, nil
@@ -522,7 +523,11 @@ func (e cliEntry) environmentStatus(view environment.DeviceView, rows []map[stri
 	for _, row := range rows {
 		reason, _ := row["problem"].(string)
 		if reason == "" {
-			reason = base.T(e.language, "intelligences.agent_environment.tool.credentials_saved", "tool", row["label"].(string))
+			said := "credentials_saved"
+			if row["credentials"] == "own" {
+				said = "own_login"
+			}
+			reason = base.T(e.language, "intelligences.agent_environment.tool."+said, "tool", row["label"].(string), "command", row["login_command"].(string))
 		}
 		fmt.Fprintf(w, "%s: %s\n", row["name"], reason)
 	}

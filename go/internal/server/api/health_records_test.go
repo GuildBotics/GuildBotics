@@ -35,11 +35,8 @@ func seedDiagnosticTool(t *testing.T, f setupFixture, name string) (*toollogin.S
 	if !found {
 		t.Fatal(name)
 	}
-	record := `{"claudeAiOauth":{"accessToken":"synthetic","refreshToken":"synthetic","expiresAt":4102444800000}}`
-	switch name {
-	case "grok":
-		record = `{"default":{"key":"synthetic","refresh_token":"synthetic","expires_at":"2100-01-01T00:00:00Z"}}`
-	case "codex":
+	record := `{"default":{"key":"synthetic","refresh_token":"synthetic","expires_at":"2100-01-01T00:00:00Z"}}`
+	if name == "codex" {
 		token := "test." + base64.RawURLEncoding.EncodeToString([]byte(`{"exp":4102444800}`)) + ".synthetic"
 		record = `{"tokens":{"access_token":"` + token + `","refresh_token":"synthetic"}}`
 	}
@@ -62,8 +59,8 @@ func TestEnvironmentAlertsUseTheToolCardProblemAndOnlyActiveAgentSlots(t *testin
 	f.add(t, inactive)
 	replaceFixtureFile(t, filepath.Join(f.config(), "team", "members", "human", "member.yml"), "is_active: true\n")
 	replaceFixtureFile(t, filepath.Join(f.config(), "intelligences", "brain_mapping.yml"), "default: {kind: ai_cli, cli_agent: default}\n")
-	replaceFixtureFile(t, filepath.Join(f.config(), "intelligences", "cli_agent_mapping.yml"), "default: cli_agents/claude/default.yml\n")
-	service, tool := seedDiagnosticTool(t, f, "claude")
+	replaceFixtureFile(t, filepath.Join(f.config(), "intelligences", "cli_agent_mapping.yml"), "default: cli_agents/grok/default.yml\n")
+	service, tool := seedDiagnosticTool(t, f, "grok")
 	for _, lang := range []string{"en", "ja"} {
 		for _, failed := range []bool{true, false} {
 			if err := service.Outcome(tool, failed); err != nil {
@@ -71,7 +68,7 @@ func TestEnvironmentAlertsUseTheToolCardProblemAndOnlyActiveAgentSlots(t *testin
 			}
 			header := []string{"X-GuildBotics-Language", lang}
 			env := f.request(t, "GET", "/intelligences/agent-environment", nil, 200, header...).JSON(t)
-			card := diagnosticRow(t, env["tools"], "name", "claude")
+			card := diagnosticRow(t, env["tools"], "name", "grok")
 			expected := []any{map[string]any{"person_id": "alice", "name": "Test", "slot": "default"}}
 			if card["credentials_saved"] != true || card["authentication_failed"] != failed || !reflect.DeepEqual(card["members"], expected) {
 				t.Fatalf("tool %v", card)
@@ -82,14 +79,14 @@ func TestEnvironmentAlertsUseTheToolCardProblemAndOnlyActiveAgentSlots(t *testin
 				alert := diagnosticFields(t, raw)
 				if alert["setting"] == "tool" {
 					count++
-					if !failed || alert["code"] != "agent_environment_tool_unavailable" || alert["command"] != "claude" ||
+					if !failed || alert["code"] != "agent_environment_tool_unavailable" || alert["command"] != "grok" ||
 						alert["person_id"] != "" || alert["reason"] != card["problem"] || alert["dismissible"] != false ||
 						!reflect.DeepEqual(alert["actions"], []any{"setup"}) {
 						t.Fatal(alert)
 					}
 				}
 			}
-			if failed && (count != 1 || card["problem"] != base.T(lang, "intelligences.agent_environment.tool.authentication_failed_browser", "tool", "Claude Code")) ||
+			if failed && (count != 1 || card["problem"] != base.T(lang, "intelligences.agent_environment.tool.authentication_failed_browser", "tool", "Grok Build")) ||
 				!failed && (count != 0 || card["problem"] != "") {
 				t.Fatalf("card %v alerts %v", card, state)
 			}
@@ -102,7 +99,7 @@ func TestHumanOnlyAndUnresolvedToolSlotsProduceNoToolAlerts(t *testing.T) {
 	f.init(t, nil)
 	f.add(t, map[string]any{"person_id": "human", "person_name": "Human", "person_type": "human", "is_active": false})
 	replaceFixtureFile(t, filepath.Join(f.config(), "team", "members", "human", "member.yml"), "is_active: true\n")
-	replaceFixtureFile(t, filepath.Join(f.config(), "intelligences", "cli_agent_mapping.yml"), "default: cli_agents/claude/default.yml\n")
+	replaceFixtureFile(t, filepath.Join(f.config(), "intelligences", "cli_agent_mapping.yml"), "default: cli_agents/grok/default.yml\n")
 	mapping := filepath.Join(f.config(), "team", "members", "human", "intelligences", "brain_mapping.yml")
 	for _, name := range []string{"default", "absent"} {
 		replaceFixtureFile(t, mapping, "default: {kind: ai_cli, cli_agent: "+name+"}\n")
@@ -125,7 +122,7 @@ func TestHumanOnlyAndUnresolvedToolSlotsProduceNoToolAlerts(t *testing.T) {
 }
 
 func TestUsageCheckIsSharedByTheToolCardAndAlerts(t *testing.T) {
-	for _, name := range []string{"codex", "claude", "grok"} {
+	for _, name := range []string{"codex", "grok"} {
 		t.Run(name, func(t *testing.T) {
 			f := newSetupFixture(t, servertest.Options{Package: toolPackage(t)})
 			f.init(t, nil)
@@ -207,7 +204,7 @@ func TestUsageCheckIsSharedByTheToolCardAndAlerts(t *testing.T) {
 
 func TestUsageProbeOutlivesItsReaderAndDoesNotRestoreLoggedOutUsage(t *testing.T) {
 	f := newSetupFixture(t, servertest.Options{Package: toolPackage(t)})
-	service, _ := seedDiagnosticTool(t, f, "claude")
+	service, _ := seedDiagnosticTool(t, f, "grok")
 	started := make(chan int, 2)
 	release := make(chan struct{})
 	var calls atomic.Int32
@@ -230,7 +227,7 @@ func TestUsageProbeOutlivesItsReaderAndDoesNotRestoreLoggedOutUsage(t *testing.T
 	// Install the fake private microVM before accepting any calls.
 	f.API.SetDiagnosticToolService(service)
 	t.Cleanup(func() { f.API.Work.Cancel(); f.API.Work.Close(); f.API.Work.Wait() })
-	const path = api.Prefix + "/intelligences/cli-agents/claude/usage"
+	const path = api.Prefix + "/intelligences/cli-agents/grok/usage"
 	begin := func() (context.CancelFunc, <-chan error) {
 		ctx, cancel := context.WithCancel(t.Context())
 		req := f.Request(t, "GET", path+"?refresh=true", nil, "Authorization", "Bearer "+f.Token).WithContext(ctx)
@@ -262,7 +259,7 @@ func TestUsageProbeOutlivesItsReaderAndDoesNotRestoreLoggedOutUsage(t *testing.T
 	}
 	cancel()
 	<-done
-	if err := os.Remove(filepath.Join(f.Data(), "agent_environment", "claude", "login.sealed")); err != nil {
+	if err := os.Remove(filepath.Join(f.Data(), "agent_environment", "grok", "login.sealed")); err != nil {
 		t.Fatal(err)
 	}
 	if loggedOut := f.Call(t, "GET", path, nil).JSON(t); loggedOut["usage"] != nil {

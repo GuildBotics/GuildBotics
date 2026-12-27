@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"guildbotics/go/internal/base"
+	"guildbotics/go/internal/environment"
 	"guildbotics/go/internal/environment/host"
 )
 
@@ -55,8 +56,13 @@ func (t *turns) conversation(call string, args jsontext.Value) (any, *host.CallE
 		}
 	}
 	now := t.started.setting.now().UTC()
+	claude := stringField(key, "adapter") == environment.ClaudeTool
 	if call == "resolve" {
 		reason := ""
+		if claude && previous["healthy"] == true && stringField(previous, "provider_session_id") != "" &&
+			(t.claudeDisk == "" || stringField(previous, claudeDiskField) != t.claudeDisk) {
+			previous["healthy"], previous["rotation_reason"] = false, "other_machine"
+		}
 		switch policy := stringField(req, "policy"); policy {
 		case "resume":
 			if previous["healthy"] != true || stringField(previous, "provider_session_id") == "" {
@@ -92,6 +98,9 @@ func (t *turns) conversation(call string, args jsontext.Value) (any, *host.CallE
 	}
 	record["updated_at"] = base.FormatRFC3339(now)
 	record["version"] = conversationVersion
+	if claude {
+		record[claudeDiskField] = t.claudeDisk
+	}
 	value, err := base.CompactJSON(record)
 	if err == nil {
 		err = area.WriteMode(path, []byte(value), 0o600)
@@ -100,6 +109,7 @@ func (t *turns) conversation(call string, args jsontext.Value) (any, *host.CallE
 		return nil, t.storeError(err, "host_conversation_unavailable")
 	}
 	delete(record, "version")
+	delete(record, claudeDiskField)
 	return record, nil
 }
 
@@ -195,7 +205,12 @@ func ProviderSessionID(workspace, person, adapter, kind, identity string) (id st
 	return id, found, nil
 }
 
-const conversationVersion = 1
+const (
+	conversationVersion = 1
+	// claudeDiskField names the disk a session of Claude Code is on: no other
+	// machine, and no other login there, can go on with it.
+	claudeDiskField = "claude_disk"
+)
 
 func readConversation(data []byte) (map[string]any, error) {
 	var record map[string]any

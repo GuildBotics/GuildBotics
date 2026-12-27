@@ -35,13 +35,24 @@ func (p *Placer) Place(ctx context.Context, run commands.Placing) (*commands.Pla
 	if p.App != nil {
 		app = p.App()
 	}
-	if p.Hub == nil || app == nil {
+	c := run.Command
+	if p.Hub == nil || app == nil && c.Claude == nil {
 		return hubPlaced, nil
 	}
-	c := run.Command
 	device := environment.ReadDevice(ctx, run.Host, c.Workspace, run.Guest.Machine())
-	if _, err := device.Boot(c.Tools); err != nil {
+	if err := device.Elsewhere(c.Tools); err != nil {
 		// The run refuses to start on its own.
+		return hubPlaced, nil
+	}
+	claude := claudeRun(run, device)
+	if app == nil {
+		if !claude.allowed(HubRunner) {
+			return nil, toolFailure(commands.Said("cli.server.member_runner_tools"), c)
+		}
+		if unready := p.Hub.claudeHere(claude); unready != nil {
+			return nil, toolFailure(unready.Render, c)
+		}
+		hubPlaced.LoginRefused, hubPlaced.ClaudeDisk = p.Hub.claudeOn(claude, HubRunner)
 		return hubPlaced, nil
 	}
 	work := HubOnly()
@@ -52,6 +63,7 @@ func (p *Placer) Place(ctx context.Context, run commands.Placing) (*commands.Pla
 	if err != nil {
 		return nil, &commands.PlacementFailure{ErrorType: "CommandError", Say: func(string) string { return err.Error() }}
 	}
+	work.claude = claude
 	// A run still waiting for a machine when the stop interrupts it has
 	// nothing to save, and leaves its place in the queue.
 	waiting, stop := context.WithCancel(ctx)
@@ -85,10 +97,11 @@ func (p *Placer) Place(ctx context.Context, run commands.Placing) (*commands.Pla
 		return nil, &commands.PlacementFailure{Code: "member_runners_disabled", ErrorType: "CommandError",
 			Say: commands.Said("cli.server.member_runners_disabled"), Deferred: true}
 	case errors.Is(err, ErrToolsNotChosen):
-		// A chat request is told; other work waits for its next run.
-		return nil, &commands.PlacementFailure{Code: commands.ToolNotAllowed, ErrorType: "CommandError",
-			Say: commands.Said("cli.server.member_runner_tools"), Deferred: c.WorkKind != "chat"}
+		return nil, toolFailure(commands.Said("cli.server.member_runner_tools"), c)
 	case err != nil:
+		if refusal, ok := errors.AsType[environment.ClaudeUnready](err); ok {
+			return nil, toolFailure(refusal.Render, c)
+		}
 		if refusal, ok := errors.AsType[diskRefusal](err); ok {
 			return nil, &commands.PlacementFailure{Code: "member_disk_paused", ErrorType: "CommandError", Say: refusal.Render, Deferred: true}
 		}
@@ -106,24 +119,31 @@ func (p *Placer) Place(ctx context.Context, run commands.Placing) (*commands.Pla
 					kind = "tickets"
 				}
 				if repo, _, ok := app.ItemOf(dest[1], kind); ok {
-					key, err := checkoutKey(c.Workspace, c.PersonID, dest[0], dest[1])
+					key, err := checkoutKey(c, dest[0], dest[1])
 					if err == nil {
-						p.Hub.retain(place, key, c.Workspace+":"+c.PersonID+":"+repo, dest[1])
+						p.Hub.retain(place, key, repositoryKey(c, repo), dest[1])
 					}
 				}
 			}
 		}
 		registration.Release()
 	}
+	refused, disk := p.Hub.claudeOn(claude, place.Runner())
 	resources := config.Resources{CPUs: uint8(work.allocation.CPUs), MemoryMiB: uint32(work.allocation.MemoryMiB)}
 	lease := place.Lease()
 	if lease == nil {
-		return &commands.Placed{Resources: resources, Guest: run.Guest, Runner: HubRunner, Slot: place.Checkout(), KeepCheckout: c.WorkKind == "chat" || work.checkout != nil && work.checkout.Subject != "", Release: release}, nil
+		return &commands.Placed{Resources: resources, Guest: run.Guest, Runner: HubRunner, Slot: place.Checkout(), KeepCheckout: c.WorkKind == "chat" || work.checkout != nil && work.checkout.Subject != "", Release: release, LoginRefused: refused, ClaudeDisk: disk}, nil
 	}
 	guest := newRemote(run.Guest, lease, staging{workspace: c.Workspace, person: c.PersonID, kind: c.WorkKind,
 		identity: c.WorkIdentity, data: run.Host.Data, pkg: run.Host.Package}, run.Log)
 	return &commands.Placed{Resources: resources, Guest: guest, Runner: lease.Runner(), Slot: lease.Slot(), Release: release,
-		Checkpoint: guest.Checkpoint}, nil
+		Checkpoint: guest.Checkpoint, LoginRefused: refused, ClaudeDisk: disk}, nil
+}
+
+// toolFailure is a run whose tool no machine may or can run now: a chat
+// request is told why, other work waits for its next run.
+func toolFailure(say func(language string) string, c environment.Command) error {
+	return &commands.PlacementFailure{Code: commands.ToolNotAllowed, ErrorType: "CommandError", Say: say, Deferred: c.WorkKind != "chat"}
 }
 
 // work is the run as the queue takes it: with a checkout any machine
@@ -136,12 +156,12 @@ func (p *Placer) work(run commands.Placing, device *environment.Device, app *bra
 	repository, subject := "", ""
 	for _, kind := range []string{"tickets", "pulls"} {
 		if repo, _, ok := app.ItemOf(c.WorkIdentity, kind); ok {
-			key, err = checkoutKey(c.Workspace, c.PersonID, c.WorkKind, c.WorkIdentity)
+			key, err = checkoutKey(c, c.WorkKind, c.WorkIdentity)
 			if err != nil {
 				return nil, err
 			}
 			subject = c.WorkIdentity
-			repository = c.Workspace + ":" + c.PersonID + ":" + repo
+			repository = repositoryKey(c, repo)
 			break
 		}
 	}
@@ -155,6 +175,14 @@ func (p *Placer) work(run commands.Placing, device *environment.Device, app *bra
 // Read as each runner asks, so that a waiting run follows a changed choice.
 func remoteSnapshot(run commands.Placing, image *config.BaseImage) Snapshot {
 	return NewSnapshot(image, func(runner, held string) []string {
+		if run.Command.Claude != nil {
+			recipe, err := environment.ClaudeRecipe(filepath.Join(run.Host.Package, "templates"))
+			if err != nil {
+				run.Log.Warn("cannot read the member snapshot recipe", "error", err)
+				return nil
+			}
+			return []string{recipe.Name(held)}
+		}
 		_, recipe, err := runnerRecipe(run.Host.Data, run.Host.Package, runner)
 		if err != nil {
 			run.Log.Warn("cannot read the member snapshot recipe", "error", err)
@@ -191,13 +219,28 @@ func recordRunner(run commands.Placing, runner string, lostCheckout bool) {
 	}
 }
 
-func checkoutKey(workspace, person, kind, url string) (string, error) {
-	data, err := json.Marshal([]string{workspace, person, kind, url})
+// checkoutKey names the clones of the member's work at url. Claude Code's
+// environment writes its own: it runs as another user than the others.
+func checkoutKey(c environment.Command, kind, url string) (string, error) {
+	names := []string{c.Workspace, c.PersonID, kind, url}
+	if c.Claude != nil {
+		names = append(names, environment.ClaudeTool)
+	}
+	data, err := json.Marshal(names)
 	if err != nil {
 		return "", err
 	}
 	sum := sha256.Sum256(data)
 	return hex.EncodeToString(sum[:]), nil
+}
+
+// repositoryKey names what a run can take over of an earlier one's clones.
+func repositoryKey(c environment.Command, repo string) string {
+	key := c.Workspace + ":" + c.PersonID + ":" + repo
+	if c.Claude != nil {
+		key += ":" + environment.ClaudeTool
+	}
+	return key
 }
 
 // retain records the chat's actual clone volume before releasing its slot.

@@ -75,6 +75,10 @@ func snapshot(t *testing.T, digest string, more ...string) string {
 	return recipe.Name(digest)
 }
 
+// holdClaude is the file of the runtime home that holds the builds of Claude
+// Code's environment.
+const holdClaude = "hold-claude"
+
 // standInRuntime stands in for a runner's microVM runtime: it
 // builds a snapshot by making its directory unless it installs a tool
 // of failing on a custom image, and removes one by deleting it.
@@ -89,7 +93,13 @@ func (s standInRuntime) VolumeKeys(_ context.Context, prefix string) ([]string, 
 	return held, err
 }
 func (standInRuntime) RemoveVolume(context.Context, string) error { return nil }
-func (s standInRuntime) BuildSnapshot(_ context.Context, b vm.Build) (string, error) {
+func (s standInRuntime) BuildSnapshot(ctx context.Context, b vm.Build) (string, error) {
+	for strings.HasPrefix(b.Dir, filepath.Join(s.home, "claude")) && ctx.Err() == nil {
+		if _, err := os.Stat(filepath.Join(s.home, holdClaude)); err != nil {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
 	for _, step := range b.Steps {
 		b.Output("[" + step.Label + "]")
 		if b.Digest != "" && slices.Contains(s.failing, step.Label) {
@@ -542,5 +552,61 @@ func hasWhatAClaudeLoginNeeds(t *testing.T, plant func(t *testing.T, runner stri
 	}
 	if entries, err := os.ReadDir(snapshotsOf(m.runner)); err != nil || len(entries) != 0 {
 		t.Errorf("built %v %v before the person signs in", entries, err)
+	}
+}
+
+// A runner whose person signed in to Claude Code prepares its environment, on
+// the image a workspace declares too, and tells the Hub that it is ready. It
+// boots no such work once the person takes the choice back.
+func TestARunnerSignedInToClaudeTellsWhenItIsReady(t *testing.T) {
+	t.Parallel()
+	cpu := ci.Architecture()
+	m := startMachine(t, true, map[string]string{cpu: digest}, held(cpu), func(runner string) {
+		chooseClaude(t, runner)
+		write(t, filepath.Join(runner, "msb-home", "claude-login.json"), `{"contract":"claude-ai","state":"ready","id":"one","disk":"disk"}`)
+		write(t, filepath.Join(runner, "msb-home", holdClaude), "")
+	})
+	recipe, err := environment.ClaudeRecipe(filepath.Join(packageDir(t), "templates"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var states []string
+	deadline := time.Now().Add(30 * time.Second)
+	// The other work does not wait for this environment.
+	for {
+		told := m.worker.Inventory(t.Context(), m.api)
+		if slices.Contains(told.Snapshots, snapshot(t, "")) && slices.Contains(told.Snapshots, snapshot(t, digest)) {
+			if told.Claude == nil || told.Claude.State != "preparing" {
+				t.Fatalf("told %+v", told.Claude)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("told %v", told.Snapshots)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err := os.Remove(filepath.Join(m.runner, "msb-home", holdClaude)); err != nil {
+		t.Fatal(err)
+	}
+	for !slices.Contains(states, "ready") {
+		if time.Now().After(deadline) {
+			t.Fatalf("told %v", states)
+		}
+		told := m.worker.Inventory(t.Context(), m.api)
+		if told.Claude == nil {
+			time.Sleep(10 * time.Millisecond)
+			continue
+		}
+		states = append(states, told.Claude.State)
+		want := []string{recipe.Name(""), recipe.Name(digest)}
+		if ready := told.Claude.State == "ready"; ready != slices.Contains(told.Snapshots, want[0]) || ready && !slices.Contains(told.Snapshots, want[1]) {
+			t.Fatalf("told %+v with %v", told.Claude, told.Snapshots)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	write(t, filepath.Join(m.runner, "member-runs", "claude-choice.json"), `{"contract":"claude-ai"}`)
+	if told := m.worker.Inventory(t.Context(), m.api); told.Claude != nil {
+		t.Errorf("told %+v after the choice was taken back", told.Claude)
 	}
 }

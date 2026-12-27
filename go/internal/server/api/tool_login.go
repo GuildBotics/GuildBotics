@@ -20,7 +20,7 @@ import (
 func (a *API) browserLogin(w http.ResponseWriter, r *http.Request) {
 	tool, supported := toollogin.Find(r.PathValue("agent"))
 	csrf, session := a.auth.SessionCSRF(r.Header)
-	if !supported || a.toolLogin == nil || !session || r.Header.Get("Origin") == "" {
+	if !supported || !tool.Kept() || a.toolLogin == nil || !session || r.Header.Get("Origin") == "" {
 		fail(w, r, http.StatusForbidden, "forbidden", nil)
 		return
 	}
@@ -190,7 +190,7 @@ func (a *API) toolUsage(w http.ResponseWriter, r *http.Request) {
 	}
 	probe := a.probe(tool.Name)
 	lang := language(r)
-	if !a.toolLogin.Status(tool).Saved || a.toolLogin.Allowed(tool) != nil {
+	if !a.toolLogin.Status(tool).Saved || a.toolLogin.Allowed("", tool) != nil {
 		probe.forget()
 		probe.mu.Lock()
 		value := probe.snapshot(tool.Name, false)
@@ -241,15 +241,7 @@ func (a *API) runUsage(ctx context.Context, probe *usageProbe, active chan struc
 	if !present {
 		traceID = ""
 	}
-	var value map[string]any
-	var err error
-	select {
-	case a.probeSlots <- struct{}{}:
-		value, err = a.toolLogin.Usage(ctx, workspace, tool, lang)
-		<-a.probeSlots
-	case <-ctx.Done():
-		err = ctx.Err()
-	}
+	value, err := a.toolLogin.Usage(ctx, workspace, tool, lang)
 	probe.mu.Lock()
 	defer probe.mu.Unlock()
 	defer close(active)

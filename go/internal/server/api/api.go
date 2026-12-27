@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"guildbotics/go/internal/config"
+	env "guildbotics/go/internal/environment"
 	"guildbotics/go/internal/integrations"
 	"guildbotics/go/internal/observability"
 	"guildbotics/go/internal/server/ops/auth"
@@ -119,7 +120,6 @@ type API struct {
 	buildClient            func(ctx context.Context, system string) error
 	usageMu                sync.Mutex
 	usage                  map[string]*usageProbe
-	probeSlots             chan struct{}
 	recorder               *observability.Recorder
 	log                    *slog.Logger
 	now                    func() time.Time
@@ -161,7 +161,6 @@ func New(opts Options) *API {
 		memberLocalTime:    opts.MemberLocalTime,
 		chatTransport:      opts.ChatTransport,
 		usage:              make(map[string]*usageProbe),
-		probeSlots:         make(chan struct{}, 2),
 		log:                opts.Logger,
 		now:                opts.Now,
 		Shutdown:           newShutdown(),
@@ -185,6 +184,11 @@ func New(opts Options) *API {
 	a.receipts.Now = a.now
 	if a.toolLogin == nil && a.environment != nil {
 		a.toolLogin = a.environment.ToolLogin(a.keychain)
+	}
+	if a.toolLogin != nil && opts.MemberRuns != nil {
+		a.toolLogin.ClaudeMachines = func() ([]env.ClaudeMachine, error) {
+			return opts.MemberRuns.ClaudeMachines(a.toolLogin.Data, a.toolLogin.Package)
+		}
 	}
 	if a.attemptLimit < 1 {
 		a.attemptLimit = scheduler.AttemptLimit("")

@@ -137,6 +137,8 @@ type standIn struct {
 	token string
 	// tools are the AI CLI tools the person chose for it.
 	tools []string
+	// claude is what the machine tells of its login of Claude Code.
+	claude *ci.ClaudeLogin
 }
 
 func enrollStandIn(t *testing.T, s *branviltest.Server, name string) standIn {
@@ -149,10 +151,14 @@ func (r standIn) claim() map[string]any { return r.claimWithDisk(nil) }
 func (r standIn) claimWithDisk(disk *ci.Disk) map[string]any {
 	r.t.Helper()
 	recipe := must(environment.LoadRecipe(filepath.Join(must(filepath.Abs("../../../../guildbotics")), "templates"), r.tools))
+	snapshots := []string{recipe.Name("")}
+	if r.claude != nil {
+		snapshots = append(snapshots, must(environment.ClaudeRecipe(filepath.Join(must(filepath.Abs("../../../../guildbotics")), "templates"))).Name(""))
+	}
 	report := ci.RunnerReport{Version: base.BuildVersion(), MaxJobs: 1, Architecture: environment.DeviceArchitecture(),
 		Executor: "fixture", ExecutorState: ci.ExecutorReady, Images: []ci.Image{}, Accept: true,
 		Machine:    &ci.Machine{LogicalCPUs: 8, TotalMemoryMiB: 16384, AvailableMemoryMiB: 16384},
-		MemberRuns: &ci.MemberInventory{Snapshots: []string{recipe.Name("")}, Checkouts: []string{}, Preparation: &ci.PreparationState{State: ci.PreparationReady}}}
+		MemberRuns: &ci.MemberInventory{Snapshots: snapshots, Claude: r.claude, Checkouts: []string{}, Preparation: &ci.PreparationState{State: ci.PreparationReady}}}
 	report.Machine.Disk = disk
 	data := must(json.Marshal(report))
 	request := must(http.NewRequest("POST", r.base+"/claim", bytes.NewReader(data)))

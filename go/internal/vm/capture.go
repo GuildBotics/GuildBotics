@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"maps"
+	"slices"
 	"strconv"
 	"time"
 
@@ -147,7 +148,7 @@ func (m *Machine) RunGuest(ctx context.Context, p GuestProcess, env map[string]s
 	defer stop()
 	var handle *started
 	go func() {
-		s, err := m.start(reading, p.Argv, p.Cwd, merged, p.Stdin)
+		s, err := m.start(reading, slices.Concat(m.within, p.Argv), p.Cwd, merged, p.Stdin)
 		if err != nil {
 			if reading.Err() != nil {
 				done <- result{err: timedOut}

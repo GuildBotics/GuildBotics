@@ -40,7 +40,7 @@ func (c claudeOnHub) Local(ctx context.Context, contract string, output func(str
 		return environment.LocalClaude{}, nil, err
 	}
 	return environment.LocalClaude{
-		Home: home, Package: base.PythonPackage(), Contract: contract, Nameservers: deviceResolvers(),
+		Retired: filepath.Join(c.data, "agent_environment", environment.ClaudeTool), Home: home, Package: base.PythonPackage(), Contract: contract, Nameservers: deviceResolvers(),
 		Runtime: runtime, Output: output, Log: slog.Default(),
 	}, func() { runtime.Drain(context.WithoutCancel(ctx)) }, nil
 }

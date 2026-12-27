@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/base/basetest"
 	"guildbotics/go/internal/environment"
 )
@@ -154,10 +155,22 @@ func TestAToolIsChosenByItsTermsBeforeItIsDownloaded(t *testing.T) {
 		machine string
 	}{
 		"grok":   {[]string{"login", "own", "scheduled", "read"}, environment.HubMachine},
-		"claude": {nil, "studio-runner"},
+		"claude": {[]string{"own", "scheduled", "read"}, "studio-runner"},
 	} {
 		if view := choices.View(tool); !slices.Equal(view.Uses, want.uses) || !slices.Equal(view.Machines, []string{want.machine}) {
 			t.Errorf("%s: %+v", tool, view)
+		}
+	}
+	// The Hub keeps no login of it, whatever an earlier version kept.
+	own := func(language string) string {
+		return base.T(language, "intelligences.agent_environment.tool.own_login", "tool", "Claude Code", "command", "guildbotics environment login claude --local")
+	}
+	if out, _, err := run("en", "--workspace", workspace, "status"); err != nil || !strings.Contains(out, "claude: "+own("en")+"\n") {
+		t.Errorf("status: %v %s", err, out)
+	}
+	for _, action := range []string{"login", "usage"} {
+		if _, errOut, err := run("en", "--workspace", workspace, action, "claude"); err == nil || !strings.Contains(errOut, own("ja")) {
+			t.Errorf("%s: %v %s", action, err, errOut)
 		}
 	}
 	if tools := choices.Tools("studio-runner"); len(tools) != 0 {

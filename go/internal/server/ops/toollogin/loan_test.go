@@ -82,7 +82,7 @@ func syntheticService(t testing.TB, root string) *Service {
 
 func TestEveryToolLendsOnlyItselfAndRewritesMountedFilesInPlace(t *testing.T) {
 	t.Parallel()
-	for _, name := range []string{"codex", "claude", "grok"} {
+	for _, name := range []string{"codex", "grok"} {
 		t.Run(name, func(t *testing.T) {
 			tool, _ := Find(name)
 			files := syntheticFiles(tool, time.Now())
@@ -144,7 +144,7 @@ func TestParallelLoansSpendOneRefreshAndARejectedFreshLoginIsSticky(t *testing.T
 }
 
 func testRejectedFreshLogin(t *testing.T, order string) {
-	tool, _ := Find("claude")
+	tool, _ := Find("grok")
 	service := syntheticService(t, t.TempDir())
 	stale := accountFiles(tool, "expired-synthetic", time.Now().Add(-time.Minute))
 	if err := service.seal(tool, stale); err != nil {
@@ -203,7 +203,7 @@ func testRejectedFreshLogin(t *testing.T, order string) {
 	}
 	reject := func() int {
 		t.Helper()
-		doc, err := os.ReadFile(filepath.Join(first.root, tool.Provision.Auth))
+		doc, err := os.ReadFile(filepath.Join(first.root, "stand-in.json"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -211,8 +211,8 @@ func testRejectedFreshLogin(t *testing.T, order string) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		req, _ := http.NewRequestWithContext(t.Context(), "POST", fmt.Sprintf("http://127.0.0.1:%d/v1/messages", first.Port()), strings.NewReader("{}"))
-		auth, _ := field(standIn, tool.Provision.Broker.Access).(string)
+		req, _ := http.NewRequestWithContext(t.Context(), "GET", fmt.Sprintf("http://127.0.0.1:%d/v1/models", first.Port()), nil)
+		auth, _ := standIn["access_token"].(string)
 		req.Header.Set("Authorization", "Bearer "+auth)
 		reply, err := http.DefaultClient.Do(req)
 		if err != nil {

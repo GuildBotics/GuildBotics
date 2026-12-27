@@ -22,8 +22,8 @@ const (
 	claudePolicy = "/etc/claude-code"
 	// anthropicRoot is where the CLI looks for profiles of other contracts.
 	anthropicRoot = GuestHome + "/.anthropic"
-	// claudeTool is Claude Code's name in the catalog.
-	claudeTool = "claude"
+	// ClaudeTool is Claude Code's name in the catalog.
+	ClaudeTool = "claude"
 	// ClaudePerson is whose login a machine keeps: the Hub serves one person.
 	ClaudePerson = "owner"
 )
@@ -38,12 +38,19 @@ func ClaudeSnapshotsDir(home string) string { return SnapshotsDir(claudeSnapshot
 // ClaudeRecipe is the recipe of the environment only Claude Code runs in.
 // Its sandbox needs Debian's bubblewrap, which Codex cannot start with.
 func ClaudeRecipe(templates string) (Recipe, error) {
-	recipe, err := LoadRecipe(templates, []string{claudeTool})
+	recipe, err := LoadRecipe(templates, []string{ClaudeTool})
 	recipe.Steps = append(recipe.Steps, Step{Label: "claude-sandbox", Script: "apt-get update\n" +
 		"apt-get install -y --no-install-recommends bubblewrap socat\nrm -rf /var/lib/apt/lists/*\n" +
 		"useradd --system --home-dir " + GuestHome + " --shell /bin/sh " + claudeUser + "\n" +
 		"chown " + claudeUser + ": " + GuestHome})
 	return recipe, err
+}
+
+// NewClaude is Claude Code on the contract, with the conversations named: what
+// templates' recipe says it reaches is all it does.
+func NewClaude(templates, contract, conversations string) (*Claude, error) {
+	recipe, err := ClaudeRecipe(templates)
+	return &Claude{Person: ClaudePerson, Contract: contract, Conversations: conversations, Domains: recipe.domains[ClaudeTool]}, err
 }
 
 // Claude is what a microVM that runs the official Claude Code mounts: the
@@ -67,10 +74,21 @@ func ClaudeKept(ctx context.Context, runtime interface {
 	return len(keys) != 0, err
 }
 
-// volume is the disk of what parts name, whatever characters are in them.
-func (c Claude) volume(parts ...string) (string, error) {
-	key, err := json.Marshal(append([]string{c.Person, c.Contract}, parts...))
+// volume is the disk of the contract's login, which starts the names of those
+// of its conversations.
+func (c Claude) volume() (string, error) {
+	key, err := json.Marshal([]string{c.Person, c.Contract})
 	return claudeVolumePrefix + VolumeKey(string(key)), err
+}
+
+// claudeWithin is what the host's own processes, the member's Git, run under in
+// Claude Code's microVM. A hook of the repository runs outside the CLI's
+// sandbox there, as the CLI's own user: it finds neither the login, nor a
+// process or token of the run, nor a network, which Git itself never needs.
+var claudeWithin = []string{
+	"bwrap", "--die-with-parent", "--unshare-user", "--unshare-pid", "--unshare-net", "--dev-bind", "/", "/", "--proc", "/proc",
+	"--tmpfs", claudeRoot, "--tmpfs", anthropicRoot, "--tmpfs", resolvedDir,
+	"--unsetenv", "GUILDBOTICS_HOST_TOKEN", "--unsetenv", "GUILDBOTICS_MEMBER_BROKER_TOKEN", "--",
 }
 
 // claudeEnvironment is what a process in the microVM may be told. Whatever
@@ -84,12 +102,17 @@ var claudeEnvironment = []string{"HOME", "TZ", "LANGUAGE", "LOG_LEVEL", "AGNO_DE
 // list to hold them to, so there they reach nothing.
 func (c Claude) Apply(b *vm.Boot, p *vm.Process) error {
 	writable := []string{"/tmp"}
-	for _, m := range b.Mounts {
+	b.Mounts = slices.Clone(b.Mounts)
+	for i, m := range b.Mounts {
 		if (m.Host != "" || m.Volume != "") && (m.Guest == GuestHome || strings.HasPrefix(m.Guest, GuestHome+"/")) {
 			return refusal(runtimeKeys+"claude_shared_path", "path", m.Guest)
 		}
 		if !m.Readonly {
 			writable = append(writable, m.Guest)
+		}
+		// The other environments write their caches as another user.
+		if strings.HasPrefix(m.Volume, BuildCacheVolumePrefix) {
+			b.Mounts[i].Volume += "-" + ClaudeTool
 		}
 	}
 	managed := claudeSettings(writable, b.Network.Domains)
@@ -111,14 +134,12 @@ func (c Claude) Apply(b *vm.Boot, p *vm.Process) error {
 	}
 	conversations := vm.Mount{Guest: claudeRoot + "/projects", QuotaMiB: claudeVolumeMiB}
 	if c.Conversations != "" {
-		if conversations.Volume, err = c.volume(c.Conversations); err != nil {
-			return err
-		}
+		conversations.Volume = state + "-" + VolumeKey(c.Conversations)
 	}
-	b.Mounts = append(slices.Clip(b.Mounts), vm.Mount{Guest: claudeRoot, QuotaMiB: claudeVolumeMiB, Volume: state},
+	b.Mounts = append(b.Mounts, vm.Mount{Guest: claudeRoot, QuotaMiB: claudeVolumeMiB, Volume: state},
 		conversations, vm.Mount{Guest: anthropicRoot})
 	b.Network.Domains = append(slices.Clip(b.Network.Domains), c.Domains...)
-	b.User = claudeUser
+	b.User, b.Within = claudeUser, claudeWithin
 	b.Setup = append([]string{"sh", "-ec", claudeSetup, "sh", claudeUser, claudePolicy, string(settings)},
 		append(writable[1:], claudeRoot, claudeRoot+"/projects", anthropicRoot)...)
 	env := map[string]string{}

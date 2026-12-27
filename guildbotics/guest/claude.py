@@ -58,12 +58,6 @@ from guildbotics.utils.i18n_tool import t
 from guildbotics.utils.process_limits import STREAM_READ_LIMIT
 
 _LABEL = "Claude Code"
-_PERMISSION_MODE = "bypassPermissions"
-_SESSION_SETTINGS = json.dumps({"sandbox": {"enabled": False}}, separators=(",", ":"))
-# Claude Code refuses bypassPermissions as root unless told it is inside a
-# sandbox (the check its container images satisfy the same way). The turn is
-# root inside the microVM, and the microVM is that sandbox.
-_ENVIRONMENT = {"IS_SANDBOX": "1"}
 # Set by the host in the environment that is Claude Code's own. The turn is
 # not root there, and the managed settings put every tool in the CLI's sandbox:
 # what they do not allow is refused, and a repository's settings, which may
@@ -82,7 +76,7 @@ _INITIALIZE = {
 }
 # How long a CLI starting may print nothing: its hook only prints.
 _START_SECONDS = 60.0
-_ISOLATED_PERMISSION_MODE = "dontAsk"
+_PERMISSION_MODE = "dontAsk"
 #: The effort-mapping keys Claude Code can act on: the model it runs and the
 #: effort level it runs at.
 _EFFORT_SETTING_KEYS = frozenset({"model", "effort"})
@@ -118,15 +112,8 @@ class ClaudeStreamJsonAdapter(StreamJsonAdapter):
         emit: EventSink,
     ) -> AgentTerminalResult:
         policy = os.environ.get(_POLICY_ENV, "")
-        permission_mode = _ISOLATED_PERMISSION_MODE if policy else _PERMISSION_MODE
-        self._environment = await start_turn(
-            context,
-            "claude",
-            env={} if policy else _ENVIRONMENT,
-            own_login=bool(policy),
-        )
-        if policy:
-            await self._confirm_contract(self._environment)
+        self._environment = await start_turn(context, "claude", own_login=True)
+        await self._confirm_contract(self._environment)
         broker = self._environment.broker
         args = [
             self._executable,
@@ -138,13 +125,10 @@ class ClaudeStreamJsonAdapter(StreamJsonAdapter):
             "--verbose",
             "--include-partial-messages",
             "--replay-user-messages",
-            *(
-                ("--setting-sources", "user")
-                if policy
-                else ("--settings", _SESSION_SETTINGS)
-            ),
+            "--setting-sources",
+            "user",
             "--permission-mode",
-            permission_mode,
+            _PERMISSION_MODE,
             "--mcp-config",
             _claude_mcp_config(broker),
             "--strict-mcp-config",
@@ -202,8 +186,8 @@ class ClaudeStreamJsonAdapter(StreamJsonAdapter):
         policy_event = AgentEvent(
             AgentEventKind.APPROVAL,
             "policy",
-            approval=permission_mode,
-            details={"bash_sandbox": bool(policy)},
+            approval=_PERMISSION_MODE,
+            details={"bash_sandbox": True},
         )
 
         async def flush() -> None:
@@ -218,17 +202,14 @@ class ClaudeStreamJsonAdapter(StreamJsonAdapter):
             await flush()
             environment.listen(deliver)
 
-        protected = not policy
-        if protected:
-            await give_work(self._environment)
-        else:
-            write(_INITIALIZE)
-            await flush()
+        protected = False
+        write(_INITIALIZE)
+        await flush()
         try:
             async with turn_deadline(_LABEL, self._timeout, self.interrupt) as restart:
                 while (raw := await self._next_event(output, protected)) is not None:
                     if not protected:
-                        if _applied_policy(raw) == policy:
+                        if policy and _applied_policy(raw) == policy:
                             protected = True
                             await give_work(self._environment)
                         elif _past_start(raw):
@@ -387,8 +368,9 @@ class ClaudeStreamJsonAdapter(StreamJsonAdapter):
             reason = t("intelligences.cli_agent.claude_login.other_contract")
         else:
             reason = t("intelligences.cli_agent.claude_login.check_failed")
-        # Not an authentication failure, which is of a login the Hub keeps.
-        raise AgentRuntimeError(AgentRuntimeErrorCategory.CONFIGURATION, reason)
+        # The host gives this machine no more such work until the person has
+        # looked at its login.
+        raise AgentRuntimeError(AgentRuntimeErrorCategory.AUTHENTICATION, reason)
 
     async def _next_event(
         self, output: StreamJsonProcess, protected: bool
@@ -492,23 +474,29 @@ def _warn_unusable_effort_settings(context: AgentExecutionContext) -> None:
 
 
 def _structured_error(raw: dict[str, Any]) -> AgentRuntimeError | None:
-    if raw.get("type") != "system" or raw.get("subtype") != "api_retry":
-        return None
+    # An error the CLI does not retry is on the assistant message alone.
+    retried = raw.get("type") == "system" and raw.get("subtype") == "api_retry"
     category = str(raw.get("error", "") or "")
+    if not retried and raw.get("type") != "assistant":
+        return None
     details = {
         "attempt": raw.get("attempt"),
         "max_retries": raw.get("max_retries"),
         "retry_delay_ms": raw.get("retry_delay_ms"),
         "error_status": raw.get("error_status"),
     }
-    if category in {"authentication_failed", "oauth_org_not_allowed"}:
+    if category in {
+        "authentication_failed",
+        "oauth_org_not_allowed",
+        "account_on_hold",
+    }:
         return AgentRuntimeError(
             AgentRuntimeErrorCategory.AUTHENTICATION,
             "Claude Code authentication failed.",
             details=details,
             rotate_session=True,
         )
-    if category == "rate_limit":
+    if retried and category == "rate_limit":
         try:
             delay = max(0, int(raw.get("retry_delay_ms", 0) or 0))
         except TypeError, ValueError:

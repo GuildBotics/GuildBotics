@@ -14,6 +14,19 @@ type MemberInventory struct {
 	Snapshots   []string          `json:"snapshots,omitzero"`
 	Checkouts   []string          `json:"checkouts"`
 	Preparation *PreparationState `json:"preparation"`
+	// Claude is how Claude Code's own login on the machine stood when the
+	// person last did something with it; nil on one not chosen for the tool.
+	Claude *ClaudeLogin `json:"claude,omitzero"`
+}
+
+// ClaudeLogin is what a machine tells of Claude Code's own login there, which
+// stays there: the contract, its state, the operation that found it and the
+// disk it is on.
+type ClaudeLogin struct {
+	Contract string `json:"contract"`
+	State    string `json:"state"`
+	ID       string `json:"id"`
+	Disk     string `json:"disk"`
 }
 
 // PreparationKind is the step a runner's member-run preparation is at.

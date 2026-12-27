@@ -89,6 +89,12 @@ if "auth" in sys.argv:
 with open(LOG, "a", encoding="utf-8") as file:
     file.write(json.dumps({"argv": sys.argv[1:], "pid": os.getpid()}) + "\n")
     file.write(json.dumps({"env": dict(os.environ)}) + "\n")
+if SCENARIO["protects"]:
+    sys.stdin.readline()
+    policy = {"stdout": os.environ["GUILDBOTICS_CLAUDE_POLICY"]}
+    hook = {"subtype": "hook_response", "hook_event": "SessionStart", **policy}
+    print(json.dumps({"type": "system", **hook}), flush=True)
+with open(LOG, "a", encoding="utf-8") as file:
     file.write(json.dumps({"stdin": sys.stdin.readline()}) + "\n")
 for line in SCENARIO["lines"]:
     if line == "read_user":
@@ -143,9 +149,11 @@ def stream_tool(
     stderr: str = "",
     exit_code: int = 0,
     linger: bool = False,
+    protects: bool = True,
     login: dict[str, Any] | None = None,
 ) -> str:
-    """A tool that reads its initial line, writes ``lines`` (JSON values, or
+    """A tool that shows its managed settings applied, unless ``protects`` is
+    false and the ``lines`` do, reads the work, writes ``lines`` (JSON values, or
     raw text), then ``stderr``, and exits with ``exit_code`` -- or, when it
     ``linger``s, keeps running until it is ended. It logs its arguments, its
     process id (``pid``) and its environment (``env``) too. Asked for its
@@ -156,6 +164,7 @@ def stream_tool(
         "stderr": stderr,
         "exit_code": exit_code,
         "linger": linger,
+        "protects": protects,
         "login": login or {"loggedIn": True, "authMethod": "claude.ai"},
     }
     return _STREAM % {"scenario": json.dumps(scenario), "log": str(log)}

@@ -17,14 +17,10 @@ from typing import Any
 
 from guildbotics.intelligences.agent_runtime.usage_snapshots import (
     CliAgentUsageSnapshot,
-    parse_claude_usage,
     parse_codex_rate_limits,
     parse_grok_billing,
 )
 from guildbotics.intelligences.agent_runtime.wire import CLIENT_INFO
-from guildbotics.intelligences.cli_agents import (
-    CLAUDE_USAGE_COMMAND,
-)
 from guildbotics.utils.process_limits import STREAM_READ_LIMIT
 
 
@@ -44,14 +40,6 @@ class EnvironmentProcess:
     @property
     def returncode(self) -> int | None:
         return self.process.returncode
-
-    async def communicate(self) -> tuple[bytes, bytes]:
-        self.stdin.close()
-        output = await self.stdout.read(STREAM_READ_LIMIT)
-        if await self.stdout.read(1):
-            raise CliAgentUsageError("The usage response exceeded its size limit")
-        await self.process.wait()
-        return output, b""
 
     async def kill(self) -> None:
         with suppress(ProcessLookupError):
@@ -133,44 +121,6 @@ async def read_grok_usage(timeout: float = 20.0) -> CliAgentUsageSnapshot:
     return parse_grok_billing(billing, subscription)
 
 
-async def read_claude_usage(timeout: float = 30.0) -> CliAgentUsageSnapshot:
-    """Probe ``claude -p /usage`` for the current account usage.
-
-    The ``/usage`` slash command runs headlessly without an LLM turn, so the
-    probe consumes no plan quota.  Raises :class:`CliAgentUsageError` when the
-    tool cannot be started, does not answer in time, or reports no usage
-    lines (e.g. API-key auth, where the plan panel does not exist).
-    """
-    stdout, _returncode = await _print_output(
-        *CLAUDE_USAGE_COMMAND, timeout=timeout, label="Claude Code"
-    )
-    try:
-        payload = json.loads(stdout)
-    except json.JSONDecodeError as exc:
-        raise CliAgentUsageError("Claude Code printed no usage JSON.") from exc
-    result = payload.get("result") if isinstance(payload, dict) else None
-    if not isinstance(payload, dict) or payload.get("is_error"):
-        raise CliAgentUsageError(f"Claude Code /usage failed: {result}")
-    snapshot = parse_claude_usage(result)
-    if not snapshot.windows:
-        raise CliAgentUsageError("Claude Code reported no usage windows.")
-    return snapshot
-
-
-async def _print_output(
-    *command: str, timeout: float, label: str
-) -> tuple[bytes, int | None]:
-    process = await _probe(*command)
-    try:
-        async with asyncio.timeout(timeout):
-            stdout, _stderr = await process.communicate()
-    except TimeoutError as exc:
-        raise CliAgentUsageError(f"{label} did not answer in time.") from exc
-    finally:
-        await process.kill()
-    return stdout, process.returncode
-
-
 async def _probe_request(
     process: EnvironmentProcess,
     request_id: int,
@@ -209,7 +159,6 @@ async def _probe_send(process: EnvironmentProcess, message: dict[str, Any]) -> N
 READERS = {
     "codex": read_codex_usage,
     "grok": read_grok_usage,
-    "claude": read_claude_usage,
 }
 
 
