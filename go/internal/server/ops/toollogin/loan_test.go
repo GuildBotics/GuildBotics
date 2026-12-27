@@ -449,7 +449,7 @@ func TestATurnNeverGoesOverToALoginMadeMeanwhile(t *testing.T) {
 		}
 	}
 	for _, loan := range []*Loan{one, three} {
-		if err := loan.Outcome(true); err != nil || service.Status(tool).AuthenticationFailed {
+		if changed, err := loan.Outcome(true); !changed || err != nil || service.Status(tool).AuthenticationFailed {
 			t.Errorf("the refusal of the earlier login counts for the new one: %v", err)
 		}
 	}
@@ -465,5 +465,59 @@ func TestATurnNeverGoesOverToALoginMadeMeanwhile(t *testing.T) {
 	}
 	if want := []string{"codex login --device-auth", "codex debug models", "-m guildbotics.guest.usage_probe codex", "codex login --device-auth"}; !slices.Equal(started, want) {
 		t.Errorf("started %q", started)
+	}
+}
+
+// signingInMeanwhile runs meanwhile once, while what is sealed is being read.
+type signingInMeanwhile struct {
+	syntheticKeychain
+	meanwhile func()
+}
+
+func (k *signingInMeanwhile) Read() (string, bool, error) {
+	if run := k.meanwhile; run != nil {
+		k.meanwhile = nil
+		run()
+	}
+	return k.syntheticKeychain.Read()
+}
+
+func TestTheOutcomeOfATurnNeverMarksALoginSavedAtThatMoment(t *testing.T) {
+	t.Parallel()
+	tool, _ := Find("codex")
+	service := syntheticService(t, t.TempDir())
+	keys := &signingInMeanwhile{}
+	service.Keychain = keys
+	service.Prepare = func(context.Context, string, string) (vm.Boot, Private, error) {
+		return vm.Boot{}, func(_ context.Context, _ vm.Boot, _ vm.Process, _ map[string][]byte, capture []string, _ vm.Dialogue) (vm.PrivateSession, error) {
+			return vm.PrivateSession{Files: map[string][]byte{capture[0]: syntheticFiles(tool, time.Now())[tool.Provision.Auth]}}, nil
+		}, nil
+	}
+	login := func() error { return service.Login(t.Context(), "workspace", tool, "en", vm.Dialogue{}) }
+	if err := login(); err != nil {
+		t.Fatal(err)
+	}
+	loan, err := service.OpenLoan("workspace", tool, "en", environment.HubMachine, []string{"own"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(loan.Close)
+	if _, err := loan.Begin(t.Context(), "workspace", "en"); err != nil {
+		t.Fatal(err)
+	}
+	saved := make(chan error, 1)
+	keys.meanwhile = func() {
+		file, _ := service.vault(tool)
+		if held, err := config.HoldCredentials(file, 0); err == nil {
+			held.Release()
+			saved <- login()
+			return
+		}
+		// The new login has to wait until the outcome is recorded.
+		go func() { saved <- login() }()
+	}
+	_, outcome := loan.Outcome(true)
+	if err := errors.Join(outcome, <-saved); err != nil || service.Status(tool).AuthenticationFailed {
+		t.Errorf("the refusal of the earlier login counts for the new one: %v", err)
 	}
 }

@@ -313,11 +313,10 @@ func (l *Loan) access(ctx context.Context, workspace, lang, rejected string) (st
 		if !l.refreshed {
 			key = "login_refused"
 		}
-		if l.changed() {
+		if changed, _ := l.outcome(true); changed {
 			key = "login_changed"
 		}
 		l.refused = l.service.problem(l.tool, lang, key)
-		_ = l.Outcome(true)
 		return "", l.refused
 	}
 	l.refreshed = true
@@ -358,20 +357,27 @@ func (l *Loan) End() string {
 	return message
 }
 
-// changed is whether what is saved is no longer the login the turn began with.
-func (l *Loan) changed() bool {
-	files, err := l.service.open(l.tool)
-	defer eraseFiles(files)
-	return err != nil || !bytes.Equal(files[signIn], l.signIn)
+// Outcome updates the authentication result of the login this loan lent. It
+// says nothing of another one: changed is whether one was saved since, and none
+// can be until this is recorded. Of a login that cannot be read now nothing is
+// recorded either, as the result only guides.
+func (l *Loan) Outcome(failed bool) (changed bool, err error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.outcome(failed)
 }
 
-// Outcome updates the authentication result of the login this loan lent, which
-// says nothing of another one saved since.
-func (l *Loan) Outcome(failed bool) error {
-	if l.changed() {
-		return nil
+func (l *Loan) outcome(failed bool) (changed bool, err error) {
+	file, label := l.service.vault(l.tool)
+	login, err := config.OpenLogin(l.service.device(), file, label, lockTimeout)
+	if err != nil {
+		return false, nil
 	}
-	return l.service.Outcome(l.tool, failed)
+	defer login.Close()
+	if !bytes.Equal(login.Files[signIn], l.signIn) {
+		return true, nil
+	}
+	return false, l.service.Outcome(l.tool, failed)
 }
 
 // Close ends any turn and removes the mounted stand-ins.
