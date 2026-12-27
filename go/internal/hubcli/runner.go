@@ -51,7 +51,7 @@ func (e cliEntry) localRunner(ctx context.Context, path string, args cli.RunnerA
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	code, err := runner.Configured(ctx, options, "http://127.0.0.1:"+strconv.Itoa(port), dir, func(_ context.Context, s *runner.Settings) error {
-		s.MemberSnapshots = environment.SnapshotsDir(s.MsbHome)
+		s.MemberSnapshots = []string{environment.SnapshotsDir(s.MsbHome)}
 		return client.ProtectRunnerStorage(s.RunnerHome, filepath.Dir(data), e.language, "work", "msb-home")
 	})
 	if errors.Is(err, runner.ErrVersionChanged) {
@@ -90,7 +90,7 @@ func runnerExecutor(stdout, stderr io.Writer) int {
 		ctx := context.Background()
 		runtime, problem := (&microVMs{home: op.Home}).open(ctx)
 		ms := executor.NewMicrosandbox(executor.Options{
-			Home: op.Home, Snapshots: environment.SnapshotsDir(op.Home),
+			Home: op.Home, Snapshots: []string{environment.SnapshotsDir(op.Home)},
 			Runner: branvil.HubRunnerName, Runtime: runtime, RuntimeError: problem,
 		})
 		var result branvil.RunnerResult

@@ -13,6 +13,7 @@ export function cliTerms(overrides: Partial<CliTerms> = {}): CliTerms {
     provider: "Provider",
     judgment: "terms-1",
     method: "plan",
+    needs_hub: true,
     summary: "Uses your own plan.",
     position: "You contract with the provider.",
     checked: "Checked on 2026-12-26 with version 1.0.0.",

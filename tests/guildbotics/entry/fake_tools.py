@@ -81,6 +81,11 @@ _STREAM = r"""
 import json, os, sys, time
 SCENARIO = json.loads(%(scenario)r)
 LOG = %(log)r
+if "auth" in sys.argv:
+    with open(LOG, "a", encoding="utf-8") as file:
+        file.write(json.dumps({"checked": sys.argv[1:]}) + "\n")
+    print(json.dumps(SCENARIO["login"]))
+    sys.exit(0 if SCENARIO["login"].get("loggedIn") else 1)
 with open(LOG, "a", encoding="utf-8") as file:
     file.write(json.dumps({"argv": sys.argv[1:], "pid": os.getpid()}) + "\n")
     file.write(json.dumps({"env": dict(os.environ)}) + "\n")
@@ -138,16 +143,20 @@ def stream_tool(
     stderr: str = "",
     exit_code: int = 0,
     linger: bool = False,
+    login: dict[str, Any] | None = None,
 ) -> str:
     """A tool that reads its initial line, writes ``lines`` (JSON values, or
     raw text), then ``stderr``, and exits with ``exit_code`` -- or, when it
     ``linger``s, keeps running until it is ended. It logs its arguments, its
-    process id (``pid``) and its environment (``env``) too."""
+    process id (``pid``) and its environment (``env``) too. Asked for its
+    login (``auth status``), it logs the arguments (``checked``) and tells
+    ``login``, by default one of a Claude.ai plan."""
     scenario = {
         "lines": lines,
         "stderr": stderr,
         "exit_code": exit_code,
         "linger": linger,
+        "login": login or {"loggedIn": True, "authMethod": "claude.ai"},
     }
     return _STREAM % {"scenario": json.dumps(scenario), "log": str(log)}
 

@@ -44,7 +44,7 @@ type Options struct {
 	Runner string
 	// Snapshots is the directory of member snapshots whose images Collect
 	// keeps.
-	Snapshots string
+	Snapshots []string
 	// Git is the git the runner checks the source out with, an absolute
 	// path ("" when none was found), and GitEnv its environment
 	// (runner.GitEnv).
@@ -64,7 +64,7 @@ type Microsandbox struct {
 	home         string
 	runtime      *vm.Runtime
 	runtimeError error
-	snapshots    string
+	snapshots    []string
 	runner       string
 	git          string
 	gitEnv       []string
@@ -181,12 +181,12 @@ func (m *Microsandbox) Images(ctx context.Context) ([]ImageInfo, error) {
 // Collect removes the runner's images no snapshot of its members, no tag
 // and no microVM uses.
 func (m *Microsandbox) Collect(ctx context.Context) {
-	if m.snapshots == "" {
+	if m.snapshots == nil {
 		return
 	}
 	r, err := m.backend()
 	if err == nil {
-		err = r.SweepImages(ctx, []string{m.snapshots})
+		err = r.SweepImages(ctx, m.snapshots)
 	}
 	if err != nil {
 		m.log.Warn("collecting unused runner images failed: " + err.Error())

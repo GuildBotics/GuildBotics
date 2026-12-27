@@ -366,6 +366,44 @@ describe("AgentEnvironmentCard", () => {
     );
   });
 
+  it("chooses a machine without the Hub for a tool that signs in on each machine", async () => {
+    const data = status();
+    data.tools = [
+      {
+        ...data.tools[0],
+        terms: cliTerms({ needs_hub: false }),
+        selection: { uses: [], machines: [], outdated: [] },
+      },
+    ];
+    routes[environment] = json(200, data);
+    routes["GET /-/guildbotics/api/machines"] = json(200, {
+      schedule: { Minutes: 0, Daily: "" },
+      machines: [
+        { id: "m1", name: "studio-2", roles: ["runner"], last_seen: "", runner: "studio-2-runner" },
+      ],
+      pending: [],
+      fingerprint: "",
+      host: "",
+      port: "",
+      hub: { name: "studio", runner: "hub-runner" },
+    });
+    let sent: unknown;
+    routes["PUT /-/guildbotics/api/intelligences/cli-agents/codex/selection"] = (request) => {
+      sent = request.body;
+      return json(200, {});
+    };
+    renderCard();
+    const name = t("setup.intelligence.environment.termsTitle", { tool: "Codex" });
+    await userEvent.click(await screen.findByRole("button", { name }));
+    const dialog = await screen.findByRole("dialog", { name });
+    await userEvent.click(await within(dialog).findByRole("checkbox", { name: "studio-2" }));
+    expect(within(dialog).getByRole("checkbox", { name: "studio" })).not.toBeChecked();
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: t("setup.intelligence.environment.selectSave") }),
+    );
+    await waitFor(() => expect(sent).toMatchObject({ machines: ["studio-2-runner"] }));
+  });
+
   it("keeps the previous result visible when a recheck request fails", async () => {
     const data = status();
     data.tools[0] = {

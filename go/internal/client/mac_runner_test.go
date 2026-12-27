@@ -61,7 +61,13 @@ func TestMacRunnerEnrollmentAndRemoval(t *testing.T) {
 			responses <- `{"token":"gbt_0123456789abcdef_fixture","roles":["runner"],"runner":"bvt_fixture"}`
 			responses <- `{"token":"gbt_0123456789abcdef_fixture","roles":["member"]}`
 			close(responses)
-			hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, <-responses) }))
+			hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/api/v1/runner/member-runs/preparation" && r.Header.Get("Authorization") == "Bearer bvt_fixture" {
+					io.WriteString(w, `{"version":"1","enabled":false,"snapshot":null,"tools":[],"images":[],"claude":{"contract":"claude-ai","chosen":true,"here":false},"build_caches":null}`)
+					return
+				}
+				io.WriteString(w, <-responses)
+			}))
 			defer hub.Close()
 			_, port, _ := strings.Cut(hub.URL, "127.0.0.1:")
 			m, items := enrollmentMachine(t, port)
@@ -95,6 +101,21 @@ func TestMacRunnerEnrollmentAndRemoval(t *testing.T) {
 			if _, err := os.Stat(filepath.Join(storage, "runtime", target.files[0].path)); err != nil {
 				t.Fatal(err)
 			}
+			// The join can already offer the login of the tool the person chose.
+			choice := func() ci.ClaudeChoice {
+				here, err := OpenClaudeHere(t.Context(), m)
+				if err != nil {
+					t.Fatal(err)
+				}
+				choice, err := here.Choice()
+				if err != nil {
+					t.Fatal(err)
+				}
+				return choice
+			}
+			if told := choice(); told != (ci.ClaudeChoice{Contract: "claude-ai", Chosen: true}) {
+				t.Fatalf("the machine was told %+v", told)
+			}
 			name := "guildbotics-runner-" + port
 			path := filepath.Join(home, "Library", "LaunchAgents", name+".plist")
 			plist, err := os.ReadFile(path)
@@ -109,12 +130,20 @@ func TestMacRunnerEnrollmentAndRemoval(t *testing.T) {
 				checkRunnerExits(t, plist, base.ManagedCLI(filepath.Join(home, ".guildbotics")), filepath.Join(home, ".guildbotics", name+".log"))
 			}
 			if leave {
+				var said strings.Builder
+				m.Stdout = &said
 				err = Leave(t.Context(), m)
+				if !strings.Contains(said.String(), "claude.ai") {
+					t.Errorf("leaving deletes the login without a word: %s", said.String())
+				}
 			} else {
 				err = enroll()
 			}
 			if err != nil {
 				t.Fatal(err)
+			}
+			if !leave && choice() != (ci.ClaudeChoice{}) {
+				t.Fatal("a machine that runs nothing is still told the choice")
 			}
 			if _, err = os.Stat(path); !os.IsNotExist(err) || *items[runnerService] != "" {
 				t.Fatal("service or credential retained")

@@ -15,4 +15,5 @@ func RegisterWindowsImage(ctx context.Context, m Machine, _, _, _ string, _ func
 }
 
 func protectedMachineRoot(language string) (string, error) { return "", nil }
+func protectedCommand() string                             { return "" }
 func secureWindowsStorage(data, language string) error     { return nil }

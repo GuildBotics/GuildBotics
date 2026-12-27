@@ -253,13 +253,14 @@ func (s *Service) resolvers() func() []string {
 }
 
 // snapshotDirs are the snapshot directories of every workspace this device
-// registered, and workspace's: an image one of them was built from stays.
+// registered, workspace's, and the runtime home's, which Claude Code's own
+// environment is in: an image one of them was built from stays.
 func (s *Service) snapshotDirs(selected string) ([]string, error) {
 	registered, err := workspace.Registered(s.Data)
 	if err != nil {
 		return nil, err
 	}
-	dirs := []string{env.SnapshotsDir(selected)}
+	dirs := []string{env.SnapshotsDir(selected), env.ClaudeSnapshotsDir(filepath.Join(s.Data, "msb"))}
 	for _, other := range registered {
 		dirs = append(dirs, env.SnapshotsDir(other))
 	}

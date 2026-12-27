@@ -75,13 +75,20 @@ func snapshot(t *testing.T, digest string, more ...string) string {
 	return recipe.Name(digest)
 }
 
-// standInRuntime stands in for a runner's microVM runtime: it holds no
-// disks, builds a snapshot by making its directory unless it installs a tool
+// standInRuntime stands in for a runner's microVM runtime: it
+// builds a snapshot by making its directory unless it installs a tool
 // of failing on a custom image, and removes one by deleting it.
-type standInRuntime struct{ failing []string }
+// The disks it holds are those of its runtime home a test plants.
+type standInRuntime struct {
+	home    string
+	failing []string
+}
 
-func (standInRuntime) VolumeKeys(context.Context, string) ([]string, error) { return nil, nil }
-func (standInRuntime) RemoveVolume(context.Context, string) error           { return nil }
+func (s standInRuntime) VolumeKeys(_ context.Context, prefix string) ([]string, error) {
+	held, err := filepath.Glob(filepath.Join(s.home, "volumes", prefix+"*"))
+	return held, err
+}
+func (standInRuntime) RemoveVolume(context.Context, string) error { return nil }
 func (s standInRuntime) BuildSnapshot(_ context.Context, b vm.Build) (string, error) {
 	for _, step := range b.Steps {
 		b.Output("[" + step.Label + "]")
@@ -172,7 +179,7 @@ func startMachine(t *testing.T, enabled bool, digests map[string]string, images 
 	}
 	plant(m.runner)
 	worker := client.NewWorker(client.WorkerOptions{Root: filepath.Join(m.runner, "member-runs"), VMHome: vmHome,
-		Runtime: standInRuntime{failing}, Images: executortest.Double{Images: images}, Log: discard(),
+		Runtime: standInRuntime{vmHome, failing}, Images: executortest.Double{Images: images}, Log: discard(),
 		Guest: envtest.Guest(func(context.Context, environment.Entry) (wire.CommandReplyJson, error) {
 			t.Error("the runner runs no member")
 			return wire.CommandReplyJson{}, errors.New("no member")
@@ -472,5 +479,68 @@ func TestARunnerThatTakesNoMemberRunsPreparesNothing(t *testing.T) {
 	row := m.row(func(row map[string]jsontext.Value) bool { return string(row["last_seen_at"]) != seen })
 	if string(row["member_runs_enabled"]) != "true" || compact(t, row["member_run_preparation"]) != "null" {
 		t.Fatalf("the row %v", row)
+	}
+}
+
+// chooseClaude has the person choose Claude Code for the runner alone.
+func chooseClaude(t *testing.T, runner string) {
+	t.Helper()
+	data := filepath.Join(filepath.Dir(runner), "hub")
+	choices, err := environment.ReadChoices(data, packageDir(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := choices.Offered("claude")
+	request.Machines = []string{"runner-fixture"}
+	if err := environment.Choose(data, packageDir(t), "claude", "Claude Code", request); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A machine chosen for Claude Code gets the choice and what its login needs,
+// though it takes no member runs. So does one no longer chosen that still keeps
+// a login, for the person to end it.
+func TestARunnerHasWhatAClaudeLoginNeeds(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		plant func(t *testing.T, runner string)
+		want  ci.ClaudeChoice
+	}{
+		"chosen": {chooseClaude, ci.ClaudeChoice{Contract: "claude-ai", Chosen: true, Here: true}},
+		"still signed in": {func(t *testing.T, runner string) {
+			write(t, filepath.Join(runner, "msb-home", "volumes", "gb-claude-fixture"), "")
+		}, ci.ClaudeChoice{Contract: "claude-ai"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			hasWhatAClaudeLoginNeeds(t, c.plant, c.want)
+		})
+	}
+}
+
+func hasWhatAClaudeLoginNeeds(t *testing.T, plant func(t *testing.T, runner string), want ci.ClaudeChoice) {
+	m := startMachine(t, false, nil, nil, func(runner string) { plant(t, runner) })
+	root := filepath.Join(m.runner, "member-runs")
+	var choice ci.ClaudeChoice
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		told, err := os.ReadFile(filepath.Join(root, "claude-choice.json"))
+		placed, _ := filepath.Glob(filepath.Join(root, "package", "*", "guest", "claude_login.py"))
+		if err == nil && len(placed) == 1 {
+			if err := json.Unmarshal(told, &choice); err != nil {
+				t.Fatal(err)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the runner was told %s (%v) and given %v", told, err, placed)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if choice != want {
+		t.Errorf("told %+v", choice)
+	}
+	if entries, err := os.ReadDir(snapshotsOf(m.runner)); err != nil || len(entries) != 0 {
+		t.Errorf("built %v %v before the person signs in", entries, err)
 	}
 }

@@ -282,8 +282,23 @@ func (w *Worker) prepare(ctx context.Context, api *runner.API, stage *ci.Prepara
 		w.removeStorage(filepath.Join(w.root, "build-cache"))
 		w.active.Unlock()
 	}
+	if err := keepClaudeChoice(w.root, status.Claude); err != nil {
+		return nil, err
+	}
 	if !status.Enabled {
-		return nil, nil
+		// Signing in to Claude Code needs the package alone, and so does ending
+		// a login that is kept once the machine is no longer chosen.
+		needed := status.Claude != nil && status.Claude.Here
+		if !needed && w.runtime != nil {
+			if needed, err = environment.ClaudeKept(ctx, w.runtime); err != nil {
+				return nil, err
+			}
+		}
+		if !needed {
+			return nil, nil
+		}
+		*stage = ci.FailurePackage
+		return nil, w.placePackage(ctx, api)
 	}
 	if status.Snapshot == nil {
 		return nil, errors.New("hub did not provide a member snapshot recipe")
@@ -293,17 +308,14 @@ func (w *Worker) prepare(ctx context.Context, api *runner.API, stage *ci.Prepara
 	if w.runtime == nil {
 		return nil, w.unavailable
 	}
-	if err := os.MkdirAll(w.root, 0o755); err != nil {
+	*stage = ci.FailurePackage
+	if !packaged(w.root) {
+		w.setPreparing()
+	}
+	if err := w.placePackage(ctx, api); err != nil {
 		return nil, err
 	}
-	*stage = ci.FailurePackage
 	pkg := packageAt(w.root)
-	if info, err := os.Stat(pkg); err != nil || !info.IsDir() {
-		w.setPreparing()
-		if err := w.fetchPackage(ctx, api, pkg); err != nil {
-			return nil, err
-		}
-	}
 	recipe, err := environment.LoadRecipe(filepath.Join(pkg, "templates"), status.Tools)
 	if err != nil {
 		return nil, err
@@ -381,6 +393,23 @@ func (w *Worker) prepare(ctx context.Context, api *runner.API, stage *ci.Prepara
 		return &ci.PreparationState{State: ci.PreparationFailed, Reason: failure}, nil
 	}
 	return &ci.PreparationState{State: ci.PreparationReady}, nil
+}
+
+// packaged is whether the package of this build is there.
+func packaged(root string) bool {
+	info, err := os.Stat(packageAt(root))
+	return err == nil && info.IsDir()
+}
+
+// placePackage has the package of this build there.
+func (w *Worker) placePackage(ctx context.Context, api *runner.API) error {
+	if packaged(w.root) {
+		return nil
+	}
+	if err := os.MkdirAll(w.root, 0o755); err != nil {
+		return err
+	}
+	return w.fetchPackage(ctx, api, packageAt(w.root))
 }
 
 // fetchPackage places the Hub's member VM package of this build at pkg.

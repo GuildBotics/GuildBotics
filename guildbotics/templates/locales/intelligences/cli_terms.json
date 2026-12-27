@@ -284,24 +284,24 @@
     "claude": {
       "provider": "Anthropic",
       "version": "2.1.358",
-      "revision": 1,
+      "revision": 2,
       "checked": "2026-12-26",
       "summary": {
-        "en": "Uses your Claude plan. Anthropic's terms do not let other products keep or relay a Claude.ai login, so do not log in through the Hub.",
-        "ja": "ご自身の Claude のプランを使います。Anthropic の規約は、ほかの製品が Claude.ai のログインを保存・中継することを認めていないため、Hub ではログインしないでください。"
+        "en": "Uses your Claude plan. You sign in to the official Claude Code on each machine that runs it, and it keeps the login itself. For now you can prepare a machine and sign in; members cannot use Claude Code yet.",
+        "ja": "ご自身の Claude のプランを使います。Claude Code を動かすマシンごとに、本人が公式のツールへログインし、ログインの情報は公式のツールが保存します。いまできるのはマシンの準備とログインまでで、メンバーはまだ Claude Code を使えません。"
       },
       "facts": {
         "contract": {
           "text": {
-            "en": "Claude Code's own login can lead to two different bills: a Claude.ai plan, or pay as you go for a Claude Console organization. The Hub accepts only the Claude.ai plan. If usage credits are on, use beyond the plan's limit is charged separately. Turn them on or off and set a limit under Settings → Usage on claude.ai, or in your organization's settings for Team and Enterprise. Being logged in does not mean that a run is covered by the plan, and Anthropic's pages do not say whether unattended runs (claude -p) are. The Anthropic API key you enter for the LLM is a separate contract and does not change what Claude Code uses.",
-            "ja": "Claude Code の公式ログインには、Claude.ai の契約プランと、Claude Console の組織への従量課金という 2 つの請求先があります。Hub が受け付けるのは Claude.ai のプランだけです。追加利用（usage credits）が有効だと、プランの上限を超えた分は別に課金されます。有効・無効と上限額は、claude.ai の Settings → Usage、Team と Enterprise では組織の設定で管理します。ログイン済みでも、プランの枠に収まるとは限りません。無人実行（claude -p）がプランの枠に含まれるかも、公式ページには書かれていません。LLM 用に登録する Anthropic の API キーは別の契約で、登録しても Claude Code の請求先は変わりません。"
+            "en": "Claude Code's own login can lead to two different bills: a Claude.ai plan, or pay as you go for a Claude Console organization. GuildBotics starts work only while the login is confirmed to be of the Claude.ai plan: you can sign in either way in the official screen, but no work starts with another login. If usage credits are on, use beyond the plan's limit is charged separately. Turn them on or off and set a limit under Settings → Usage on claude.ai, or in your organization's settings for Team and Enterprise. Being logged in does not mean that a run is covered by the plan, and Anthropic's pages do not say whether unattended runs (claude -p) are. The Anthropic API key you enter for the LLM is a separate contract and does not change what Claude Code uses.",
+            "ja": "Claude Code の公式ログインには、Claude.ai の契約プランと、Claude Console の組織への従量課金という 2 つの請求先があります。GuildBotics が作業を始めるのは、Claude.ai のプランでのログインと確認できたときだけです。公式の画面ではどちらの方法でもログインできますが、ほかのログインでは作業を始めません。追加利用（usage credits）が有効だと、プランの上限を超えた分は別に課金されます。有効・無効と上限額は、claude.ai の Settings → Usage、Team と Enterprise では組織の設定で管理します。ログイン済みでも、プランの枠に収まるとは限りません。無人実行（claude -p）がプランの枠に含まれるかも、公式ページには書かれていません。LLM 用に登録する Anthropic の API キーは別の契約で、登録しても Claude Code の請求先は変わりません。"
           },
           "sources": ["costs", "auth"]
         },
         "credentials": {
           "text": {
-            "en": "You log in with Anthropic's own screens. The Hub then keeps the login encrypted and refreshes it. The environment a run works in gets only a stand-in value, and the Hub adds the real login when it relays to api.anthropic.com. Moving the Hub to another machine also moves the login. This is the part the terms prohibit.",
-            "ja": "Anthropic の公式の画面でログインします。そのログインを Hub が暗号化して保存・更新します。作業用の環境には代わりの値だけを渡し、api.anthropic.com への中継時に Hub が本物のログインを付けます。Hub を別のマシンへ移すと、ログインも移ります。規約が禁じているのは、この保存と中継です。"
+            "en": "You sign in with Anthropic's own screens, in a terminal of the machine that runs Claude Code. The official Claude Code keeps the login, unencrypted, on a disk only its own environment on that machine uses. GuildBotics does not read, copy or relay it, and never sends it to the Hub. The disk also keeps Claude Code's conversations. Moving the Hub or a runner to another machine does not move the login: sign in again there.",
+            "ja": "Claude Code を動かすマシンの端末で、Anthropic の公式の画面からログインします。ログインの情報は公式の Claude Code が、そのマシンにある専用環境のディスクに、暗号化せずに保存します。GuildBotics はその情報を読み取らず、複製も中継もせず、Hub へ送ることもありません。このディスクには Claude Code の会話も残ります。Hub やランナーを別のマシンへ移してもログインは移らないため、移した先でログインし直します。"
           }
         },
         "data": {
@@ -320,8 +320,8 @@
         },
         "stop": {
           "text": {
-            "en": "To decline, leave the tool unselected. It is neither downloaded nor started, and you can select another tool. You can still run the official Claude Code yourself in your terminal and call a GuildBotics member from it. To stop, clear its uses and machines. Schedules, patrols and waiting work that need it then stop as well. A login saved earlier is no longer used but stays encrypted on the Hub, so check in your Claude account settings how to end it.",
-            "ja": "見送る場合は、選ばないままにします。取得も起動もされず、別のツールを選べます。その場合も、自分の端末で公式の Claude Code を直接使い、そこから GuildBotics のメンバーを呼べます。やめる場合は、使う範囲とマシンの選択を外します。そのツールが必要な予約・巡回・待機中の作業も止まります。保存済みのログインは使われなくなりますが、暗号化されたまま Hub に残るため、無効にする方法は Claude のアカウント設定で確認してください。"
+            "en": "To decline, leave the tool unselected. It is neither downloaded nor started, and you can select another tool. You can still run the official Claude Code yourself in your terminal and call a GuildBotics member from it. To stop, clear its machines: work no longer starts there, but the login stays. To end the login too, first run “guildbotics environment login claude --local --action logout” in a terminal of each machine, then delete what is kept there with “--action delete”. If you logged in through the Hub before, that login is no longer used but stays encrypted on the Hub: end it in your Claude account settings.",
+            "ja": "見送る場合は、選ばないままにします。取得も起動もされず、別のツールを選べます。その場合も、自分の端末で公式の Claude Code を直接使い、そこから GuildBotics のメンバーを呼べます。やめる場合は、マシンの選択を外します。そのマシンでは作業を始めなくなりますが、ログインは残ります。ログインも終える場合は、先に各マシンの端末で「guildbotics environment login claude --local --action logout」を実行し、続けて「--action delete」で保存領域を削除します。以前に Hub でログインした場合、そのログインは使われませんが、暗号化されたまま Hub に残るため、Claude のアカウント設定で無効にしてください。"
           }
         }
       },
@@ -364,14 +364,18 @@
         "install": {
           "id": "claude-distribution",
           "status": "conditional",
-          "offer": "withheld",
+          "offer": "choice",
           "reason": {
             "en": "A product may install and run Claude Code only under the Commercial Terms, with the binary unmodified, every built-in sign-in method left available, and each user signing in and paying directly.",
             "ja": "製品が Claude Code を導入・実行するには、商用規約に従うこと、配布物を改変しないこと、内蔵のログイン方法をどれも制限しないこと、利用者がそれぞれログインして直接支払うことが条件です。"
           },
           "guildbotics": {
-            "en": "Not met yet: the Hub handles only a Claude.ai login. Until this is met, GuildBotics does not download the tool.",
-            "ja": "まだ満たしていません。Hub が扱えるのは Claude.ai のログインだけです。満たすまで、GuildBotics はこのツールを取得しません。"
+            "en": "Downloads the official package unmodified, only to the machines you select, and opens its own login there with every sign-in method available. GuildBotics takes no part in the login or the payment. Members cannot use Claude Code yet, so nothing but the login runs.",
+            "ja": "公式のパッケージを改変せずに、選んだマシンにだけ取得します。ログインはそのマシンで公式の画面を開き、内蔵のログイン方法をどれも制限しません。GuildBotics はログインにも支払いにも関わりません。メンバーはまだ Claude Code を使えないため、動くのはログインだけです。"
+          },
+          "user": {
+            "en": "After you select a machine, sign in yourself with “guildbotics environment login claude --local” in a terminal of that machine. You must be able to use that terminal, also whenever you have to sign in again: the Hub's screens cannot do it for you.",
+            "ja": "マシンを選んだら、そのマシンの端末で「guildbotics environment login claude --local」を実行し、本人がログインしてください。再ログインが必要になったときも同じ操作をするため、本人がそのマシンの端末を操作できる必要があります。Hub の画面からはログインできません。"
           },
           "sources": ["product", "commercial", "package"]
         },
@@ -384,8 +388,8 @@
             "ja": "Anthropic は、第三者が Claude.ai の認証情報やセッショントークンを収集・保存・中継することと、利用者のプランを通して要求を送ることを認めていません。自分のマシンで暗号化していても変わりません。"
           },
           "guildbotics": {
-            "en": "Stop keeping and relaying the login, and let the official Claude Code sign in by itself on the machine that runs it. Until this is available, the Hub does not accept the login or use one saved earlier.",
-            "ja": "ログインの保存と中継をやめ、実行するマシンで公式の Claude Code に直接ログインする方式へ変えます。この方式が使えるようになるまで、Hub はログインを受け付けず、保存済みのログインも使いません。"
+            "en": "The Hub does not accept the login, or use one saved earlier. Sign in to the official Claude Code on the machine that runs it instead.",
+            "ja": "Hub はログインを受け付けず、以前に保存したログインも使いません。代わりに、実行するマシンで公式の Claude Code に直接ログインします。"
           },
           "user": {
             "en": "If you logged in through the Hub before, end that login as described under “How to decline or stop”.",
@@ -398,16 +402,16 @@
           "status": "uncertain",
           "offer": "withheld",
           "reason": {
-            "en": "You may sign in to the unmodified Claude Code and use it with your own plan. A run through GuildBotics goes through the login kept by the Hub, which is prohibited.",
-            "ja": "本人が未改変の Claude Code にログインし、自分のプランで使うことは認められています。GuildBotics を通した実行は、禁止されている Hub のログインを使います。"
+            "en": "You may sign in to the unmodified Claude Code and use it with your own plan. GuildBotics cannot yet start work with the login the official Claude Code keeps on a machine.",
+            "ja": "本人が未改変の Claude Code にログインし、自分のプランで使うことは認められています。GuildBotics は、マシンにある公式のログインで作業を始めることに、まだ対応していません。"
           },
           "open": {
             "en": "claude -p is an official feature, but no page says whether open source software from a third party may run it on a user's plan.",
             "ja": "claude -p は公式の機能ですが、第三者のオープンソースソフトウェアが利用者のプランで実行してよいかについて、記載は見つかっていません。"
           },
           "guildbotics": {
-            "en": "Offer this again only after runs no longer use a login kept by the Hub.",
-            "ja": "Hub に保存したログインを使わない方式に変わるまで、提供を見合わせます。"
+            "en": "Offer this again only after work can start with the login kept on the machine that runs it.",
+            "ja": "実行するマシンにあるログインで作業を始められるようになるまで、提供を見合わせます。"
           },
           "user": {
             "en": "Run the official Claude Code yourself in your terminal, or select another tool.",
@@ -420,16 +424,16 @@
           "status": "uncertain",
           "offer": "withheld",
           "reason": {
-            "en": "The Consumer Terms restrict automated access except with an API key or where Anthropic permits it. Claude Code has an official way to run unattended, but this route also uses the login kept by the Hub.",
-            "ja": "個人向け規約は、API キーを使う場合と Anthropic が認めた場合を除き、自動でのアクセスを制限しています。Claude Code には公式の無人実行がありますが、この使い方も Hub のログインを使います。"
+            "en": "The Consumer Terms restrict automated access except with an API key or where Anthropic permits it. Claude Code has an official way to run unattended, but GuildBotics cannot yet start work with the login kept on a machine.",
+            "ja": "個人向け規約は、API キーを使う場合と Anthropic が認めた場合を除き、自動でのアクセスを制限しています。Claude Code には公式の無人実行がありますが、GuildBotics は、マシンにあるログインで作業を始めることに、まだ対応していません。"
           },
           "open": {
             "en": "It is not stated whether schedules and patrols of third-party software count as permitted use of a plan.",
             "ja": "第三者のソフトウェアによる予約や巡回が、プランで認められた使い方に当たるかは書かれていません。"
           },
           "guildbotics": {
-            "en": "Decide again after runs no longer use a login kept by the Hub.",
-            "ja": "Hub に保存したログインを使わない方式に変わってから、判断し直します。"
+            "en": "Decide again once work can start with the login kept on the machine that runs it.",
+            "ja": "実行するマシンにあるログインで作業を始められるようになってから、判断し直します。"
           },
           "user": {
             "en": "Do not assign members that use Claude Code to schedules or patrols.",
@@ -442,16 +446,16 @@
           "status": "uncertain",
           "offer": "withheld",
           "reason": {
-            "en": "You choose the material and the work, but the run still uses the login kept by the Hub.",
-            "ja": "読む対象と作業は自分が決めますが、実行には Hub のログインを使います。"
+            "en": "You choose the material and the work, but GuildBotics cannot yet start work with the login kept on a machine.",
+            "ja": "読む対象と作業は自分が決めますが、GuildBotics は、マシンにあるログインで作業を始めることに、まだ対応していません。"
           },
           "open": {
             "en": "No page was found about reading other people's posts on a schedule with a plan.",
             "ja": "プランを使って他人の投稿を定期的に読むことについて、記載は見つかっていません。"
           },
           "guildbotics": {
-            "en": "Decide again after runs no longer use a login kept by the Hub.",
-            "ja": "Hub に保存したログインを使わない方式に変わってから、判断し直します。"
+            "en": "Decide again once work can start with the login kept on the machine that runs it.",
+            "ja": "実行するマシンにあるログインで作業を始められるようになってから、判断し直します。"
           },
           "sources": ["consumer", "credentials"]
         },

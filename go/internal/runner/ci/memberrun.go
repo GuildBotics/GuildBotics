@@ -85,9 +85,21 @@ type MemberPreparation struct {
 	// Tools are the AI CLI tools chosen for the runner: it gets no other.
 	Tools  []string `json:"tools"`
 	Images []Image  `json:"images"`
+	// Claude is present when the Hub could read the person's choices, whether
+	// or not the runner takes member runs.
+	Claude *ClaudeChoice `json:"claude"`
 	// BuildCaches is present when the Hub could read the workspace and
 	// member registry.
 	BuildCaches *[]string `json:"build_caches"`
+}
+
+// ClaudeChoice is what the person chose for Claude Code, which signs in by
+// itself on each machine: the contract it uses, whether they chose the tool
+// for any machine, and whether this runner is one of them.
+type ClaudeChoice struct {
+	Contract string `json:"contract"`
+	Chosen   bool   `json:"chosen"`
+	Here     bool   `json:"here"`
 }
 
 // WorkKind is the work a member-run claim hands out.

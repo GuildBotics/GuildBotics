@@ -93,6 +93,10 @@ func (t toolTerms) judgment() string {
 	return hex.EncodeToString(sum[:4])
 }
 
+// signsInHere is whether the provider lets nobody keep a login of the tool, so
+// that it signs in by itself on every machine, in an environment of its own.
+func (t toolTerms) signsInHere() bool { return t.Routes["login"].Status == "prohibited" }
+
 // method is the one way to sign in that GuildBotics uses for the tool.
 func (t toolTerms) method() string {
 	for _, method := range t.Methods {
@@ -176,18 +180,33 @@ func (c *Choices) route(tool, label, use string) error {
 	return c.refuse("withheld", label, use, reason)
 }
 
-// Tools are the tools chosen for machine, by name. One the Hub does not have
-// cannot sign in anywhere, so no other machine gets it.
+// Tools are the tools chosen for the environment machine's commands share, by
+// name. One the Hub does not have cannot sign in anywhere, so no other machine
+// gets it.
 func (c *Choices) Tools(machine string) []string {
 	tools := []string{}
 	for _, tool := range slices.Sorted(maps.Keys(c.tools)) {
 		terms, chosen := c.ledger.Tools[tool], c.tools[tool]
 		current := terms.mark("install")
-		if c.route(tool, tool, "install") == nil && chosen.Machines[HubMachine] == current && chosen.Machines[machine] == current {
+		if !terms.signsInHere() && c.route(tool, tool, "install") == nil && chosen.Machines[HubMachine] == current && chosen.Machines[machine] == current {
 			tools = append(tools, tool)
 		}
 	}
 	return tools
+}
+
+// Claude is the contract Claude Code signs in with, and whether the person
+// chose the tool for any machine, and for machine. The contract is named all
+// the same without a choice: what the CLI keeps for it can still be ended and
+// deleted.
+func (c *Choices) Claude(machine string) (contract string, chosen, here bool) {
+	terms, choice := c.ledger.Tools[claudeTool], c.tools[claudeTool]
+	contract = terms.method()
+	if c.route(claudeTool, claudeTool, "install") != nil || choice.Method != contract {
+		return contract, false, false
+	}
+	current := terms.mark("install")
+	return contract, slices.Contains(slices.Collect(maps.Values(choice.Machines)), current), choice.Machines[machine] == current
 }
 
 // View is the person's choice of the tool.
@@ -246,9 +265,10 @@ func Choose(data, pkg, tool, label string, request ChoiceRequest) error {
 			}
 			chosen.Uses[use] = terms.mark(use)
 		}
-		// No other machine gets a tool the Hub does not have.
+		// No other machine gets a tool whose login the Hub would keep but does
+		// not have.
 		machines := request.Machines
-		if !slices.Contains(machines, HubMachine) {
+		if !terms.signsInHere() && !slices.Contains(machines, HubMachine) {
 			machines = nil
 		}
 		for _, machine := range machines {

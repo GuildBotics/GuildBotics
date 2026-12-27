@@ -137,11 +137,30 @@ func TestAToolIsChosenByItsTermsBeforeItIsDownloaded(t *testing.T) {
 		t.Fatal(err, out, errOut)
 	}
 	build("grok")
+	// Claude Code signs in by itself on each machine: it needs no Hub, and is
+	// not in the environment the others share.
+	claude := offered("claude")
+	claude[slices.Index(claude, "--machine")+1] = "studio-runner"
+	if out, errOut, err := run("en", claude...); err != nil {
+		t.Fatal(err, out, errOut)
+	}
+	build("grok")
 	choices, err := environment.ReadChoices(filepath.Join(env.Home, "machine", "data"), "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if view := choices.View("grok"); !slices.Equal(view.Uses, []string{"login", "own", "scheduled", "read"}) || !slices.Equal(view.Machines, []string{environment.HubMachine}) {
-		t.Errorf("%+v", view)
+	for tool, want := range map[string]struct {
+		uses    []string
+		machine string
+	}{
+		"grok":   {[]string{"login", "own", "scheduled", "read"}, environment.HubMachine},
+		"claude": {nil, "studio-runner"},
+	} {
+		if view := choices.View(tool); !slices.Equal(view.Uses, want.uses) || !slices.Equal(view.Machines, []string{want.machine}) {
+			t.Errorf("%s: %+v", tool, view)
+		}
+	}
+	if tools := choices.Tools("studio-runner"); len(tools) != 0 {
+		t.Errorf("the machine's shared environment has %v", tools)
 	}
 }

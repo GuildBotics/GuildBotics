@@ -142,7 +142,7 @@ type environmentArguments struct {
 	Build     *struct{ Force bool }      `cmd:""`
 	Prune     *struct{}                  `cmd:""`
 	Remove    *struct{}                  `cmd:""`
-	Login     *environmentTool           `cmd:""`
+	Login     *cli.LoginArguments        `cmd:""`
 	Usage     *environmentTool           `cmd:""`
 	Terms     *environmentTool           `cmd:""`
 	Select    *environmentSelection      `cmd:""`

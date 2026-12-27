@@ -1,9 +1,11 @@
 package cli
 
 import (
+	"context"
 	"io"
 	"runtime"
 
+	"guildbotics/go/internal/client"
 	"guildbotics/go/internal/licenses"
 )
 
@@ -63,13 +65,22 @@ type RunnerArgs struct {
 // RunClient runs the command line of the client build.
 func RunClient(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	var model struct {
-		Commands `embed:""`
+		Commands    `embed:""`
+		Environment struct {
+			Login LoginArguments `cmd:""`
+		} `cmd:""`
 		Licenses struct{} `cmd:""`
 	}
 	command, code := Parse(&model, args, stdout, stderr, false)
 	switch command {
 	case "":
 		return code
+	case "environment login":
+		ctx := context.Background()
+		m := machine(entryEnvironment(), stdout, stderr)
+		return LocalLogin(model.Environment.Login, func() (ClaudePlace, error) {
+			return client.OpenClaudeHere(ctx, m)
+		}, client.Language(ctx, m.Env.Lookup), stdin, stdout, stderr)
 	case "licenses":
 		return outcome(stderr, licenses.Write(stdout, licenses.Files(), licenses.System(runtime.GOOS)))
 	}

@@ -1,3 +1,7 @@
 ja:
   trace_reference: "実行履歴のトレース %{trace_id} を参照してください。"
   claude_unprotected: "Claude Code がツールを sandbox に閉じ込める設定を適用したと確認できなかったため、作業を始める前に止めました。"
+  claude_login:
+    signed_out: "Claude Code にログインしていないため、作業を始めませんでした。実行するマシンの端末で `guildbotics environment login claude --local` を実行し、本人がログインしてください。"
+    other_contract: "Claude Code のログインが、選んだ契約のものと確認できないため、作業を始めませんでした。実行するマシンの端末で `guildbotics environment login claude --local` を実行し、選んだ契約でログインし直してください。"
+    check_failed: "Claude Code のログインを確認できなかったため、作業を始めませんでした。実行するマシンの端末で `guildbotics environment login claude --local --action status` を実行して確かめてください。"

@@ -390,6 +390,7 @@ def own_environment(host, monkeypatch):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("PATH", f"{host.bin}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setenv("GUILDBOTICS_CLAUDE_POLICY", "policy-1")
+    monkeypatch.setenv("GUILDBOTICS_CLAUDE_CONTRACT", "claude-ai")
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", "/fixture/claude")
     host.turn_env = {
         "ANTHROPIC_AUTH_TOKEN": "lent-token",
@@ -423,6 +424,10 @@ async def test_claude_in_its_own_environment_runs_with_its_own_login_and_sandbox
     # Of what the host lends a turn, only the member broker's token arrives.
     assert login.read_text(encoding="utf-8") == "its own"
     env = _logged(log, "env")
+    # The login was asked for as the work runs: a repository names no key.
+    asked = _logged(log, "checked")
+    assert asked[:2] == ["--setting-sources", "user"]
+    assert asked[:2] == args[(at := args.index("--setting-sources")) : at + 2]
     assert env[MEMBER_BROKER_TOKEN_ENV] == "member-token"
     assert env["CLAUDE_CONFIG_DIR"] == "/fixture/claude"
     assert env["PATH"].startswith(str(host.bin))
@@ -432,6 +437,46 @@ async def test_claude_in_its_own_environment_runs_with_its_own_login_and_sandbox
     assert "Say hello" not in _logged(log, "stdin")
     (work,) = _logged(log, "instruction")["message"]["content"]
     assert work["text"].endswith("\n\nSay hello")
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("own_environment")
+@pytest.mark.parametrize(
+    ("login", "said"),
+    [
+        pytest.param(
+            {"loggedIn": False, "authMethod": "none"}, "is not signed in", id="none"
+        ),
+        # A key left behind answers with the exit code of the plan's login.
+        pytest.param(
+            {
+                "loggedIn": True,
+                "authMethod": "claude.ai",
+                "apiKeySource": "ANTHROPIC_API_KEY",
+                "email": "aiko@example.com",
+            },
+            "of the contract you chose",
+            id="another-contract",
+        ),
+        pytest.param({"unknown": True}, "could not be checked", id="untold"),
+    ],
+)
+async def test_claude_whose_login_is_not_the_chosen_contracts_starts_no_work(
+    guest, host, tmp_path, login, said
+):
+    log = tmp_path / "claude.log"
+    _claude(guest, host, log, [_applied(), "read_user", _result()], login=login)
+
+    reply = await guest.run("ask")
+
+    assert reply.failure is not None
+    result = reply.failure.cli_agent_result
+    assert result is not None and result["error_category"] == "configuration"
+    assert said in json.dumps(result)
+    # It was asked, and never started; what it told of the account is not kept.
+    assert argv(log) == []
+    assert _logged(log, "checked")
+    assert "aiko@example.com" not in reply.model_dump_json()
 
 
 @pytest.mark.asyncio

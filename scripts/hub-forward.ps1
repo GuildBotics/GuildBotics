@@ -273,3 +273,5 @@ try {
 } finally {
     Remove-Item -LiteralPath $download -Force -ErrorAction SilentlyContinue
 }
+# The machine has joined, whatever comes of this. It asks only in a terminal.
+& $client environment login claude --local --offer
