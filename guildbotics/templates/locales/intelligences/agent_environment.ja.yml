@@ -144,6 +144,7 @@ ja:
       other_contract: "Claude Code のログインが、選んだ契約（Claude.ai のプラン）のものと確認できないため、このマシンでは Claude Code の作業を始めません。Claude Console や API キーでログインした場合は、`guildbotics environment login claude --local` を実行し、Claude.ai のアカウントでログインし直してください。"
       check_failed: "Claude Code のログインを確認できませんでした。確認できるまで、このマシンでは Claude Code の作業を始めません。"
       refused: "このマシンでの直前の作業で、Claude Code のログインを使えませんでした。`guildbotics environment login claude --local --action status` で確かめるか、`guildbotics environment login claude --local` でログインし直してください。その後、作業を再開します。"
+      other_cpu: "このワークスペースのイメージの宣言に、このマシンの CPU 用のダイジェストがないため、このマシンでは作業できません。宣言にこの CPU のダイジェストを追加するか、宣言にある CPU のマシンを選んでください。"
   network:
     not_a_domain: "'%{domain}' はドメイン名ではありません"
     allowlist_needs_domain: "mode 'allowlist' には許可ドメインが 1 つ以上必要です"

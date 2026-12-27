@@ -151,6 +151,7 @@ en:
       other_contract: "The login of Claude Code could not be confirmed to be of the contract you chose (your Claude.ai plan), so no work of Claude Code starts on this machine. If you signed in with Claude Console or an API key, run `guildbotics environment login claude --local` and sign in again with your Claude.ai account."
       check_failed: "The login of Claude Code could not be checked. No work of Claude Code starts on this machine until it can be."
       refused: "The last work of Claude Code on this machine could not use its login. Check it with `guildbotics environment login claude --local --action status`, or sign in again with `guildbotics environment login claude --local`; work starts again after that."
+      other_cpu: "This workspace declares its image without a digest for this machine's CPU, so its work cannot run here. Add the digest for this CPU to the declaration, or choose a machine of a CPU it names."
   network:
     not_a_domain: "'%{domain}' is not a domain name"
     allowlist_needs_domain: "mode 'allowlist' needs at least one allowed domain"

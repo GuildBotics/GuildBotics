@@ -213,6 +213,8 @@ func TestCLIRunReportsRunnerWaitUntilClaimed(t *testing.T) {
 						io.WriteString(w, `{"state":"running","wait_reason":"no_runner"}`)
 					case 2, 3:
 						io.WriteString(w, `{"state":"running","wait_reason":"runner_offline"}`)
+					case 4:
+						io.WriteString(w, `{"state":"running","wait_reason":"runner_unavailable"}`)
 					default:
 						io.WriteString(w, `{"state":"finished","status":200,"result":{"output":"done"}}`)
 					}
@@ -224,8 +226,9 @@ func TestCLIRunReportsRunnerWaitUntilClaimed(t *testing.T) {
 			out, err := cmd.Output()
 			log := stderr.String()
 			_, waits, _ := strings.Cut(log, "\n")
-			disabled, offline, _ := strings.Cut(waits, "\n")
-			if err != nil || string(out) != "done\n" || strings.Count(waits, test.waiting) != 2 ||
+			disabled, waits, _ := strings.Cut(waits, "\n")
+			offline, unavailable, _ := strings.Cut(waits, "\n")
+			if err != nil || string(out) != "done\n" || strings.Count(waits, test.waiting) != 2 || !strings.Contains(unavailable, test.settings) ||
 				!strings.Contains(disabled, test.disabled) || !strings.Contains(disabled, test.settings) ||
 				!strings.Contains(offline, test.offline) || strings.Contains(offline, test.settings) {
 				t.Fatalf("%v stdout %q stderr %q", err, out, log)

@@ -48,6 +48,9 @@ const (
 	ClaudeCheckFailed ClaudeState = "check_failed"
 	// ClaudeRefused is a login the last work here could not use.
 	ClaudeRefused ClaudeState = "refused"
+	// ClaudeOtherCPU is a machine whose CPU the image that the work needs is not
+	// declared for.
+	ClaudeOtherCPU ClaudeState = "other_cpu"
 )
 
 // Text says the state, and what to do about it, in language.

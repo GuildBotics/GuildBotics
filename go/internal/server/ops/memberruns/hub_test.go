@@ -98,8 +98,8 @@ func capacity(limits ci.JobLimits, hubEnabled bool, remote ...remoteRunner) *bra
 			usage := ci.Capacity(runner.report.Machine, limits)
 			total = &usage
 		}
-		offered := branvil.RemoteMemberCapacity{Name: runner.name, Allocation: limits.MemberAllocation(), Total: total}
-		if inventory := runner.report.MemberRuns; inventory != nil && len(inventory.Snapshots) > 0 {
+		offered := branvil.RemoteMemberCapacity{Name: runner.name, Allocation: limits.MemberAllocation(), Total: total, Unavailable: !runner.report.CanRun()}
+		if inventory := runner.report.MemberRuns; inventory != nil && len(inventory.Snapshots) > 0 && !offered.Unavailable {
 			offered.Ready = &branvil.RemoteMemberReady{Report: clone(runner.report), Limits: limits, CI: runner.ci}
 		}
 		c.Remote = append(c.Remote, offered)
@@ -490,6 +490,52 @@ func TestClaudeWorkWaitsForAMachineThatIsAwayOrPreparing(t *testing.T) {
 		admission, ok := received(wait)
 		if _, unready := errors.AsType[environment.ClaudeUnready](admission.Err); !ok || unready != back.refused {
 			t.Errorf("back %+v: %t %+v", back, ok, admission)
+		}
+	}
+}
+
+// Work whose image is declared for another CPU than a machine's never waits for
+// that one, though the machine is all prepared: it goes to a machine of the
+// CPU, waits for one that starts no microVM for now, or ends with the reason.
+func TestClaudeWorkGoesOnlyWhereItsImageIsDeclaredForTheCPU(t *testing.T) {
+	t.Parallel()
+	data, pkg := t.TempDir(), filepath.Join("..", "..", "..", "..", "..", "guildbotics")
+	choicetest.Choose(t, data, pkg, environment.ClaudeTool, nil, "amd", "arm")
+	limits := defaultLimits()
+	digest := "sha256:" + strings.Repeat("a", 64)
+	image := config.BaseImage{Reference: "example/agent:dev", Digests: map[string]string{"arm64": digest}}
+	machineOf := func(name, architecture string) remoteRunner {
+		r := report(limits)
+		r.Architecture, r.Images = architecture, []ci.Image{{Reference: image.Reference, Architecture: architecture, Digest: digest}}
+		r.MemberRuns.Snapshots = []string{"claude", "claude@" + digest}
+		r.MemberRuns.Claude = &ci.ClaudeLogin{Contract: "claude-ai", State: string(environment.ClaudeReady), ID: "one", Disk: "disk"}
+		r.MemberRuns.Preparation = &ci.PreparationState{State: ci.PreparationReady}
+		return remoteRunner{name, r, ci.Usage{}}
+	}
+	amd, arm, broken := machineOf("amd", "amd64"), machineOf("arm", "arm64"), machineOf("arm", "arm64")
+	broken.report.ExecutorState = ci.ExecutorUnavailable
+	for want, machines := range map[string][]remoteRunner{"refused": {amd}, "waits": {amd, broken}, "placed": {amd, arm}} {
+		h := opened(t)
+		w := work("asked", "asked")
+		w.claude = &claudeWork{data: data, pkg: pkg, contract: "claude-ai", uses: []string{"own"}}
+		w.checkout.Snapshot = NewSnapshot(&image, func(_, held string) []string { return []string{"claude@" + held} })
+		wait := h.Enqueue(w)
+		offered := capacity(limits, false, machines...)
+		for i, runner := range machines {
+			offered.Remote[i].Online = true
+			h.RemoteClaim(runner.name, &runner.report, offered)
+		}
+		h.FillLocalCapacity(offered)
+		admission, ok := received(wait)
+		unready, _ := errors.AsType[environment.ClaudeUnready](admission.Err)
+		got := "waits"
+		if ok && admission.Err == nil && admission.Placement.Runner() == "arm" {
+			got = "placed"
+		} else if slices.Equal(unready, environment.ClaudeUnready{{Machine: "amd", State: environment.ClaudeOtherCPU}}) {
+			got = "refused"
+		}
+		if got != want {
+			t.Errorf("%s, not %s: %t %+v", got, want, ok, admission)
 		}
 	}
 }

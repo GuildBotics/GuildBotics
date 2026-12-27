@@ -96,6 +96,16 @@ func NewSnapshot(image *config.BaseImage, names func(runner, held string) []stri
 	return Snapshot{image, names}
 }
 
+// digest is the declared image's for architecture, "" for the default one;
+// false when it is not declared for it.
+func (s Snapshot) digest(architecture string) (string, bool) {
+	if s.image == nil {
+		return "", true
+	}
+	digest, declared := s.image.Digests[architecture]
+	return digest, declared
+}
+
 // on is the snapshot's name on the runner that reported report, if it
 // holds it: a custom one also needs the declared image for its CPU.
 func (s Snapshot) on(runner string, report *ci.RunnerReport) (string, bool) {
@@ -103,15 +113,11 @@ func (s Snapshot) on(runner string, report *ci.RunnerReport) (string, bool) {
 	if inventory == nil {
 		return "", false
 	}
-	digest := ""
-	if s.image != nil {
-		var ok bool
-		digest, ok = s.image.Digests[report.Architecture]
-		if !ok || !slices.ContainsFunc(report.Images, func(held ci.Image) bool {
-			return held.Architecture == report.Architecture && held.Digest == digest && held.Supports(s.image.Reference)
-		}) {
-			return "", false
-		}
+	digest, declared := s.digest(report.Architecture)
+	if !declared || s.image != nil && !slices.ContainsFunc(report.Images, func(held ci.Image) bool {
+		return held.Architecture == report.Architecture && held.Digest == digest && held.Supports(s.image.Reference)
+	}) {
+		return "", false
 	}
 	for _, name := range s.names(runner, digest) {
 		if slices.Contains(inventory.Snapshots, name) {
@@ -412,10 +418,10 @@ func (h *Hub) FillLocalCapacity(capacity *branvil.MemberRunCapacity) bool {
 			usage := ci.Capacity(machine, capacity.Limits)
 			total = &usage
 		}
-		places = append(places, placeTotal{true, HubRunner, total, capacity.Limits.MemberAllocation(), capacity.HubDiskPaused, disk})
+		places = append(places, placeTotal{true, HubRunner, total, capacity.Limits.MemberAllocation(), capacity.HubDiskPaused, disk, false})
 	}
 	for _, runner := range capacity.Remote {
-		places = append(places, placeTotal{runner.Online, runner.Name, runner.Total, runner.Allocation, runner.DiskPaused, runner.Disk})
+		places = append(places, placeTotal{runner.Online, runner.Name, runner.Total, runner.Allocation, runner.DiskPaused, runner.Disk, runner.Unavailable})
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -1031,6 +1037,8 @@ type placeTotal struct {
 	allocation ci.Usage
 	paused     bool
 	disk       *ci.Disk
+	// unavailable is a runner that can start no microVM for now.
+	unavailable bool
 }
 
 // rejectUnplaceable refuses the waiting work that fits no eligible
@@ -1044,7 +1052,9 @@ func (h *Hub) rejectUnplaceable(places []placeTotal) {
 		checkout := w.work.checkout
 		remote := checkout != nil
 		report := w.work.reportWait
-		offline, unchosen := false, false
+		unchosen := false
+		// awaited is why the machines that may take the work later cannot yet.
+		awaited := ""
 		var unready environment.ClaudeUnready
 		for _, place := range places {
 			if place.name != HubRunner {
@@ -1065,7 +1075,7 @@ func (h *Hub) rejectUnplaceable(places []placeTotal) {
 				// What a machine told before it went away may have changed there, and
 				// a runner that prepares its environment takes the work after that.
 				underway := state == environment.ClaudePreparing && h.claude[place.name].underway
-				if place.online && !underway && state != environment.ClaudeReady && state != "" {
+				if place.online && !place.unavailable && !underway && state != environment.ClaudeReady && state != "" {
 					unready = append(unready, environment.ClaudeMachine{Machine: place.name, State: state})
 					continue
 				}
@@ -1078,25 +1088,29 @@ func (h *Hub) rejectUnplaceable(places []placeTotal) {
 				paused = append(paused, place)
 				continue
 			}
-			if place.online {
+			switch {
+			case !place.online:
+				awaited = cmp.Or(awaited, "runner_offline")
+			case place.unavailable:
+				awaited = "runner_unavailable"
+			default:
 				if report != nil {
 					report("")
 				}
 				return false
 			}
-			offline = true
 		}
 		if len(paused) > 0 {
 			w.reply <- Admission{Err: paused}
 			return true
 		}
-		if len(unready) > 0 && !offline {
+		if len(unready) > 0 && awaited == "" {
 			w.reply <- Admission{Err: unready}
 			return true
 		}
-		if offline {
+		if awaited != "" {
 			if report != nil {
-				report("runner_offline")
+				report(awaited)
 			}
 			return false
 		}

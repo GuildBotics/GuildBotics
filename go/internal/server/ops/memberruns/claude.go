@@ -85,19 +85,22 @@ func (h *Hub) claudeState(data, contract, machine string) environment.ClaudeStat
 }
 
 // claudeStands is how Claude Code stands on machine for the work w: whether the
-// environment that w needs is built there, whatever became of the others. h.mu
-// is held.
+// machine can run it, and whether the environment that w needs is built there,
+// whatever became of the others. h.mu is held.
 func (h *Hub) claudeStands(w *Work, machine string) environment.ClaudeState {
 	state := h.claudeState(w.claude.data, w.claude.contract, machine)
-	if state != environment.ClaudeReady && state != environment.ClaudePreparing {
-		return state
-	}
 	built := machine == HubRunner && w.claude.built() == nil
-	if machine != HubRunner {
+	if machine != HubRunner && state != "" {
 		report := h.claude[machine].report
+		if _, declared := w.checkout.Snapshot.digest(report.Architecture); !declared {
+			return environment.ClaudeOtherCPU
+		}
 		_, built = w.checkout.Snapshot.on(machine, &report)
 	}
-	if built {
+	switch {
+	case state != environment.ClaudeReady && state != environment.ClaudePreparing:
+		return state
+	case built:
 		return environment.ClaudeReady
 	}
 	return environment.ClaudePreparing

@@ -141,6 +141,8 @@ type standIn struct {
 	claude *ci.ClaudeLogin
 	// unprepared is a machine that could prepare no environment.
 	unprepared bool
+	// unavailable is a machine that can start no microVM for now.
+	unavailable bool
 }
 
 func enrollStandIn(t *testing.T, s *branviltest.Server, name string) standIn {
@@ -162,6 +164,9 @@ func (r standIn) claimWithDisk(disk *ci.Disk) map[string]any {
 		Machine:    &ci.Machine{LogicalCPUs: 8, TotalMemoryMiB: 16384, AvailableMemoryMiB: 16384},
 		MemberRuns: &ci.MemberInventory{Snapshots: snapshots, Claude: r.claude, Checkouts: []string{}, Preparation: &ci.PreparationState{State: ci.PreparationReady}}}
 	report.Machine.Disk = disk
+	if r.unavailable {
+		report.ExecutorState = ci.ExecutorUnavailable
+	}
 	if r.unprepared {
 		report.MemberRuns.Snapshots = []string{}
 		report.MemberRuns.Preparation = &ci.PreparationState{State: ci.PreparationFailed, Reason: ci.FailureSnapshot}
@@ -583,7 +588,7 @@ func TestManualCommandWaitsForAnEnabledConnectedRunner(t *testing.T) {
 		t.Fatalf("%d %s", response.Status, response.Body)
 	}
 	receipt := func() map[string]any { return f.Call(t, "GET", api.Prefix+"/commands/runs/"+id, nil).JSON(t) }
-	for _, reason := range []string{"no_runner", "runner_offline"} {
+	for _, reason := range []string{"no_runner", "runner_offline", "runner_unavailable"} {
 		deadline := time.Now().Add(10 * time.Second)
 		for {
 			state := receipt()
@@ -595,10 +600,17 @@ func TestManualCommandWaitsForAnEnabledConnectedRunner(t *testing.T) {
 			}
 			time.Sleep(5 * time.Millisecond)
 		}
-		if reason == "no_runner" {
+		switch reason {
+		case "no_runner":
 			remoteRunners(t, s)
+		case "runner_offline":
+			runner.unavailable = true
+			if claimed := runner.claim(); claimed["work"] == "member" {
+				t.Fatal("given to a machine that can start no microVM")
+			}
 		}
 	}
+	runner.unavailable = false
 	relay, _, _ := runner.connect(runner.claimMemberRun())
 	if state := receipt(); state["wait_reason"] != nil {
 		t.Errorf("claimed: %v", state)

@@ -35,8 +35,10 @@ type RemoteMemberCapacity struct {
 	DiskPaused bool
 	Disk       *ci.Disk
 	Online     bool
-	Name       string
-	Allocation ci.Usage
+	// Unavailable is a runner that told that it can start no microVM.
+	Unavailable bool
+	Name        string
+	Allocation  ci.Usage
 	// Total is nil for an enabled runner with no machine report yet: its
 	// capacity is unknown.
 	Total *ci.Usage
@@ -214,7 +216,7 @@ func (a *App) memberRunCapacity(r *store.Reader, pollingHub bool) (*MemberRunCap
 		remote := RemoteMemberCapacity{Name: member.Name, Allocation: runner.Limits.MemberAllocation()}
 		if seen, ok := reports[fold(runner.Runner)]; ok && seen.online(absent) {
 			remote.Online = seen.online(lease)
-			remote.DiskPaused = seen.diskPaused
+			remote.DiskPaused, remote.Unavailable = seen.diskPaused, !seen.report.CanRun()
 			if machine := seen.report.Machine; machine != nil {
 				remote.Disk = machine.Disk
 				total := ci.Capacity(machine, runner.Limits)
