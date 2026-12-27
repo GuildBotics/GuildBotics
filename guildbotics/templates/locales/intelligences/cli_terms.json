@@ -523,8 +523,8 @@
         },
         "data": {
           "text": {
-            "en": "Besides your instructions, anything Grok Build can see in its work may be sent to the provider: tickets, source code, command output, other people's chat posts and more. The consumer terms give it a lasting right to use what you send for any purpose, including publishing it. You can choose whether it is used to improve products and train models: before you use private code, check /privacy in the official Grok Build with the same account. On a team account only an administrator can change this. The enterprise terms limit the purposes further. The relay also carries account information and settings. It does not pass on the CLI's telemetry.",
-            "ja": "ご自身の指示に加え、チケット、ソースコード、コマンドの出力、ほかの人のチャット投稿など、Grok Build が作業で参照できる情報は、いずれも提供元に送信される可能性があります。個人向け規約では、送った内容を、公開も含めてどのような目的にも使える権利を、期限なく提供元に与えます。製品の改善と学習に使うかは選べるため、非公開のコードを扱う前に、同じアカウントで公式の Grok Build の /privacy を確認してください。チームのアカウントで変更できるのは管理者だけです。法人向け規約では、利用目的がより限られています。アカウントの情報と設定の通信も中継します。CLI のテレメトリは中継しません。"
+            "en": "Besides your instructions, anything Grok Build can see in its work may be sent to SpaceXSI: tickets, source code, command output, other people's chat posts and more. The consumer terms give it a lasting right to use what you send for any purpose, including publishing it. You can choose whether it is used to improve products and train models: before you use private code, check /privacy in the official Grok Build with the same account. On a team account only an administrator can change this. The enterprise terms limit the purposes further. The relay also carries account information and settings. It does not pass on the CLI's telemetry.",
+            "ja": "ご自身の指示に加え、チケット、ソースコード、コマンドの出力、ほかの人のチャット投稿など、Grok Build が作業で参照できる情報は、いずれも SpaceXSI に送信される可能性があります。個人向け規約では、送った内容を、公開も含めてどのような目的にも使える権利を、期限なく提供元に与えます。製品の改善と学習に使うかは選べるため、非公開のコードを扱う前に、同じアカウントで公式の Grok Build の /privacy を確認してください。チームのアカウントで変更できるのは管理者だけです。法人向け規約では、利用目的がより限られています。アカウントの情報と設定の通信も中継します。CLI のテレメトリは中継しません。"
           },
           "sources": ["terms", "privacy", "business"]
         },

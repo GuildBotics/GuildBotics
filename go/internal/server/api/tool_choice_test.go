@@ -141,6 +141,12 @@ func TestARunAskedForByHandStartsOnlyWithItsToolChosen(t *testing.T) {
 	if answer := run(); answer.Status != http.StatusBadRequest || !strings.Contains(answer.JSON(t)["message"].(string), "Codex cannot be used for") || runs.Load() != 1 {
 		t.Fatalf("%d %s", answer.Status, answer.Body)
 	}
+	// Nor can it be chosen again, as if it would run.
+	terms := diagnosticRow(t, f.Call(t, "GET", environmentPath, nil).JSON(t)["tools"], "name", "codex")["terms"].(map[string]any)
+	if answer := f.Call(t, "PUT", api.Prefix+"/intelligences/cli-agents/codex/selection", map[string]any{"judgment": terms["judgment"],
+		"method": "chatgpt", "login": true, "machines": []string{"hub-runner"}}); answer.Status != http.StatusUnprocessableEntity {
+		t.Fatalf("%d %s", answer.Status, answer.Body)
+	}
 }
 
 // Schedules and patrols wait unstarted after an update while their tool was

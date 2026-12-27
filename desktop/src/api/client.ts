@@ -833,9 +833,7 @@ export type CliTerms = {
   unread: string;
 };
 
-// What the person chose of an AI CLI tool after reading its terms. `outdated`
-// are the uses, "install" among them, whose terms changed since.
-/** An outdated choice runs nothing until the person saves it again. */
+/** What the person chose of an AI CLI tool; `outdated` runs nothing until it is saved again. */
 export type CliSelection = {
   login: boolean;
   machines: string[];

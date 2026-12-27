@@ -289,14 +289,15 @@ func Choose(data, pkg, tool, label string, request ChoiceRequest) error {
 		if err := c.route(tool, label, "install"); err != nil {
 			return err
 		}
-		chosen := choice{Method: request.Method, Uses: map[string]string{}, Machines: map[string]string{}}
+		confirmed := runs
 		if request.Login {
-			if err := c.route(tool, label, "login"); err != nil {
+			confirmed = append([]string{"login"}, runs...)
+		}
+		chosen := choice{Method: request.Method, Uses: map[string]string{}, Machines: map[string]string{}}
+		for _, use := range confirmed {
+			if err := c.route(tool, label, use); err != nil {
 				return err
 			}
-			chosen.Uses["login"] = terms.mark("login")
-		}
-		for _, use := range runs {
 			chosen.Uses[use] = terms.mark(use)
 		}
 		for _, machine := range request.Machines {
