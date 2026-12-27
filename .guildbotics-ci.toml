@@ -3,7 +3,8 @@
 # tags, as an unprivileged user with CI metadata. On Linux each entry has
 # its own shell. Keep dependency caches here, rather than relying on HOME.
 # PR heads select jobs by paths; default-branch verification runs execute
-# every job. repo-policy and markdown-links always run, as their inputs span the repo.
+# every job. repo-policy, markdown-links and licenses always run, as their inputs
+# span the repo.
 # An artifact's junit names the test results of the job. GuildBotics cites them
 # as evidence that a regression test ran.
 # post_merge = true keeps a job, such as the release builds, off PR heads: it
@@ -54,7 +55,7 @@ commands = ['''
 set -eu
 export UV_CACHE_DIR=/work/.ci/uv UV_LOCKED=1
 uv sync --only-group repo-policy
-uv run --no-sync python -m pytest --noconftest -m repo_policy tests/test_hub_instructions.py tests/test_retired_names.py tests/test_npm_workspace.py tests/test_codeql_workflow.py tests/guildbotics/test_layer_boundaries.py tests/guildbotics/test_no_compat_code.py tests/scripts/test_check_schema_raise.py::test_repository_itself tests/test_go_module.py
+uv run --no-sync python -m pytest --noconftest -m repo_policy tests/test_hub_instructions.py tests/test_retired_names.py tests/test_npm_workspace.py tests/test_codeql_workflow.py tests/guildbotics/test_layer_boundaries.py tests/guildbotics/test_no_compat_code.py tests/scripts/test_check_schema_raise.py::test_repository_itself tests/test_go_module.py tests/scripts/test_licenses.py::test_every_pull_request_is_checked
 ''']
 timeout_secs = 300
 cache = { paths = [".ci/uv"], key_files = ["uv.lock"] }
@@ -75,6 +76,29 @@ required = true
 image = "guildbotics/agent-environment:dev"
 commands = ["lychee --no-progress --scheme file --include-fragments --extensions md './*.md' desktop skills .agents/skills"]
 timeout_secs = 300
+
+# Compare the third-party software and the code that uses services with their
+# review in records/licenses. The clients' own notices are checked against each
+# built client by go-macos, client-windows and client-linux.
+[[jobs]]
+name = "licenses"
+required = true
+image = "guildbotics/agent-environment:dev"
+commands = ['''
+set -eu
+export npm_config_cache=/work/.ci/npm UV_CACHE_DIR=/work/.ci/uv UV_LOCKED=1
+export GOMODCACHE=/work/.ci/go/mod GOFLAGS=-modcacherw
+npm ci
+uv sync --all-extras --all-groups
+npm run build --workspace desktop
+status=0
+uv run --no-sync python scripts/licenses.py check > .ci/licenses.txt || status=$?
+cat .ci/licenses.txt
+exit "$status"
+''']
+artifacts = [{ name = "licenses", paths = [".ci/licenses.txt"] }]
+timeout_secs = 900
+cache = { paths = [".ci/npm", ".ci/uv", ".ci/go"], key_files = ["package-lock.json", "uv.lock", "go.sum"] }
 
 [[jobs]]
 name = "desktop-quality"

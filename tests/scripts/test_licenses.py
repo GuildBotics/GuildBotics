@@ -1,0 +1,554 @@
+"""Run scripts/licenses.py on a small checkout, with a stand-in for the pages."""
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import threading
+import tomllib
+import zipfile
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+LINE = f"\n\n{'=' * 80}\n\n"
+TODAY = "2030-01-10"
+PAGE = "word " * 200
+
+
+def put(path, content):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    text = content if isinstance(content, str) else json.dumps(content)
+    path.write_text(text, encoding="utf-8", newline="\n")
+
+
+def npm_package(root, name, version, text="MIT text", **lock):
+    path = f"node_modules/{name}"
+    record = root / "package-lock.json"
+    packages = json.loads(record.read_text())["packages"] if record.exists() else {}
+    packages[path] = {
+        "version": version,
+        "resolved": f"https://registry.test/{name}-{version}.tgz",
+        "integrity": f"sha512-{name}{version}",
+        "license": "MIT",
+    } | lock
+    put(record, {"packages": packages})
+    shutil.rmtree(root / path, ignore_errors=True)
+    put(root / path / "package.json", {})
+    if text:
+        put(root / path / "LICENSE", text)
+
+
+def notices(root, *sections):
+    title = "Third-party software in the GuildBotics screens"
+    put(root / "desktop/dist/assets/licenses.txt", LINE.join([title, *sections, ""]))
+
+
+def edit(path, old, new):
+    text = path.read_text(encoding="utf-8")
+    assert old in text
+    put(path, text.replace(old, new))
+
+
+def git(root, *args):
+    subprocess.run(["git", *args], cwd=root, check=True, capture_output=True)
+
+
+@pytest.fixture(scope="module")
+def service():
+    """The pages by path: a text, the status it fails with, or None if cut off."""
+    served, asked = {"/terms": PAGE}, []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            asked.append(self.path)
+            page = served[self.path]
+            self.send_response(page if isinstance(page, int) else 200)
+            self.send_header("Content-Type", "text/html")
+            if page is None:
+                self.send_header("Content-Length", "10")
+            self.end_headers()
+            if isinstance(page, str):
+                body = f"<nav>{len(asked)}</nav><main><p>{page}</p></main>"
+                self.wfile.write(body.encode())
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever)
+    thread.start()
+    yield f"http://127.0.0.1:{server.server_port}", served, asked
+    server.shutdown()
+    thread.join()
+    server.server_close()
+
+
+class Checkout:
+    def __init__(self, root, environment):
+        self.root = root
+        self.environment = environment
+
+    def run(self, *args, today=TODAY):
+        done = subprocess.run(
+            [sys.executable, ROOT / "scripts/licenses.py", *args]
+            + ["--root", self.root, "--today", today],
+            env=os.environ | self.environment | {"PYTHONIOENCODING": "utf-8"},
+            capture_output=True,
+            encoding="utf-8",
+        )
+        return done.returncode, done.stdout + done.stderr
+
+    def record(self, name, change):
+        path = self.root / f"records/licenses/{name}.json"
+        record = json.loads(path.read_text(encoding="utf-8"))
+        change(record)
+        put(path, record)
+
+    def judge(self, license_name="MIT"):
+        """Set the licenses that update left open, as a reviewer does."""
+
+        def change(record):
+            for name, entry in record["packages"].items():
+                topic = "login" if name.startswith("outside:") else license_name
+                entry["license"] = entry["license"] or topic
+
+        self.record("packages", change)
+
+
+@pytest.fixture(scope="module")
+def reviewed(tmp_path_factory, service):
+    """A checkout with a package of each kind, all of them reviewed."""
+    url = service[0]
+    base = tmp_path_factory.mktemp("licenses")
+    root, proxy = base / "checkout", base / "proxy/example.test/lib/@v"
+    module = "module example.test/lib\n"
+    put(proxy / "list", "v1.0.0\n")
+    put(proxy / "v1.0.0.info", {"Version": "v1.0.0"})
+    put(proxy / "v1.0.0.mod", module)
+    with zipfile.ZipFile(proxy / "v1.0.0.zip", "w") as archive:
+        for name, text in {
+            "go.mod": module,
+            "lib.go": "package lib\n",
+            "LICENSE": "MIT",
+        }.items():
+            archive.writestr(f"example.test/lib@v1.0.0/{name}", text)
+    environment = {
+        "GOPROXY": proxy.parents[2].as_uri(),
+        "GOMODCACHE": str(base / "modules"),
+        "GOFLAGS": "-modcacherw",
+        "GONOSUMDB": "*",
+        "GOWORK": "off",
+        "GOTOOLCHAIN": "local",
+    }
+
+    npm_package(root, "shown", "1.0.0")
+    npm_package(root, "tool", "1.0.0")
+    npm_package(root, "bare", "1.0.0", text="")
+    npm_package(root, "elsewhere", "1.0.0", os=["none"])
+    notices(root, "shown 1.0.0\nLicense: MIT\n\nMIT text", "inner 2.0.0\n\nMIT text")
+    put(
+        root / "uv.lock",
+        '[[package]]\nname = "guildbotics"\nversion = "0.1.0"\n'
+        'source = { editable = "." }\n'
+        'dependencies = [{ name = "py-lib" }, '
+        '{ name = "other-system", marker = "sys_platform == \'none\'" }]\n'
+        '[[package]]\nname = "other-system"\nversion = "1.0.0"\n'
+        'source = { registry = "https://pypi.test" }\n'
+        '[[package]]\nname = "py-lib"\nversion = "1.0.0"\n'
+        'source = { registry = "https://pypi.test" }\n'
+        'wheels = [{ url = "https://pypi.test/py_lib.whl", hash = "sha256:00" }]\n',
+    )
+    put(root / "guildbotics/templates/environment/requirements.txt", "py-lib==1.0.0\n")
+    information = root / ".venv/lib/site-packages/py_lib-1.0.0.dist-info"
+    put(information / "METADATA", "Name: py-lib\nLicense-Expression: MIT\n")
+    put(information / "licenses/LICENSE", "MIT text")
+    put(root / "go.mod", "module guildbotics\n\ngo 1.24\n")
+    put(
+        root / "go/cmd/guildbotics/main.go",
+        'package main\n\nimport _ "example.test/lib"\n\nfunc main() {}\n',
+    )
+    subprocess.run(
+        ["go", "mod", "tidy"],
+        cwd=root,
+        check=True,
+        env=os.environ | environment | {"GOFLAGS": "-mod=mod -modcacherw"},
+    )
+    put(root / "go/internal/licenses/components.json", {"components": []})
+    put(
+        root / "relay.go",
+        "package relay\n\nfunc (r R) Relay(\n\tto string,\n) {\n\tkeep()\n}\n\n"
+        "const setup = `first\n}\nlast`\n\nfunc Other() {\n\tfree()\n}\n",
+    )
+    put(root / "screen/logo.svg", "<svg/>")
+    put(root / "scripts/fetch.sh", "curl https://downloads.example.com/tool-1\n")
+    put(
+        root / "guildbotics/templates/environment/cli_provision.json",
+        [{"name": "cli", "package": "@example/cli@1.0.0", "install": ""}],
+    )
+    put(
+        root / "guildbotics/templates/locales/intelligences/cli_terms.json",
+        {
+            "tools": {
+                "cli": {
+                    "version": "1.0.0",
+                    "sources": {"a": {"url": f"{url}/terms#one"}},
+                }
+            }
+        },
+    )
+    put(
+        root / "records/licenses/packages.json",
+        {
+            "accepted": {
+                use: {"licenses": ["MIT"], "why": "its text is kept"}
+                for use in ("screens", "hub", "environment", "development", "files")
+            },
+            "packages": {},
+        },
+    )
+    topic = {"recheck": "Who can read it?", "checked": "2030-01-01", "by": "aiko"}
+    put(
+        root / "records/licenses/conditions.json",
+        {
+            "topics": {
+                "login": topic
+                | {
+                    "judgment": "Only for its owner.",
+                    "open": "#1",
+                    "due": "2030-03-01",
+                    "pages": [f"{url}/terms", f"{url}/manual"],
+                    "code": ["relay.go#Relay", "relay.go#setup"],
+                },
+                "no-text": topic
+                | {
+                    "judgment": "Not handed to anyone.",
+                    "due": "2030-06-01",
+                    "pages": [],
+                    "code": [],
+                    "packages": ["npm:bare@1.0.0"],
+                },
+            },
+            "pages": {f"{url}/terms": {}, f"{url}/manual": {"due": "2030-02-01"}},
+        },
+    )
+    put(root / ".gitignore", "node_modules\n.venv\ndesktop/dist\n")
+    git(root, "init", "-q")
+    git(root, "add", "-A")
+    identity = ("-c", "user.name=aiko", "-c", "user.email=aiko@example.test")
+    git(root, *identity, "commit", "-qm", "start")
+    made = Checkout(root, environment)
+    assert made.run("update")[0] == 0
+    assert made.run("update", "login", "no-text", f"{url}/terms")[0] == 0
+    assert made.run("check")[0] == 1  # Nothing is accepted without a review.
+    made.judge()
+    return made
+
+
+@pytest.fixture
+def checkout(reviewed, tmp_path):
+    shutil.copytree(reviewed.root, tmp_path / "checkout")
+    return Checkout(tmp_path / "checkout", reviewed.environment)
+
+
+@pytest.fixture
+def pages(service):
+    url, served, asked = service
+    served["/terms"] = PAGE
+    asked.clear()
+    return url, served, asked
+
+
+def test_reviewed_software_passes(checkout):
+    status, report = checkout.run("check")
+
+    assert status == 0, report
+    assert "known (#1): login: Only for its owner." in report
+
+
+def add_transitive(root):
+    npm_package(root, "deep", "3.0.0")
+
+
+def another_origin(root):
+    npm_package(root, "tool", "1.0.0", resolved="https://mirror.test/tool.tgz")
+
+
+def another_text(root):
+    npm_package(root, "tool", "1.0.0", text="Another license")
+
+
+def unreadable_text(root):
+    shutil.rmtree(root / "node_modules/tool")
+
+
+def no_text(root):
+    npm_package(root, "tool", "1.0.0", text="")
+
+
+def removed(root):
+    record = root / "package-lock.json"
+    lock = json.loads(record.read_text())
+    del lock["packages"]["node_modules/tool"]
+    put(record, lock)
+
+
+def lost_notice(root):
+    notices(root, "shown 1.0.0\nLicense: MIT", "inner 2.0.0\n\nMIT text")
+
+
+def newly_bundled(root):
+    sections = (root / "desktop/dist/assets/licenses.txt").read_text().split(LINE)[1:-1]
+    notices(root, *sections, "extra 1.0.0\n\nMIT text")
+
+
+def excepted_in_screens(root):
+    sections = (root / "desktop/dist/assets/licenses.txt").read_text().split(LINE)[1:-1]
+    notices(root, *sections, "bare 1.0.0\n\nMIT text")
+
+
+def python_metadata(root):
+    information = root / ".venv/lib/site-packages/py_lib-1.0.0.dist-info"
+    edit(information / "METADATA", "MIT", "GPL-3.0-only")
+
+
+def new_asset(root):
+    put(root / "screen/font.woff2", "font")
+    git(root, "add", "screen")
+
+
+def new_destination(root):
+    edit(root / "scripts/fetch.sh", "tool-1", "tool-1 https://api.example.com/v1")
+
+
+def changed_relay(root):
+    edit(root / "relay.go", "keep()", "keep()\n\tsend()")
+
+
+def renamed_relay(root):
+    edit(root / "relay.go", "Relay(", "Forward(")
+
+
+def changed_setup(root):
+    edit(root / "relay.go", "last", "other")
+
+
+def python_from_git(root):
+    lock = (root / "uv.lock").read_text()
+    source = 'source = { git = "https://git.test/x" }'
+    put(root / "uv.lock", f'{lock}[[package]]\nname = "x"\nversion = "1"\n{source}\n')
+
+
+def raised_cli(root):
+    pins = root / "guildbotics/templates/environment/cli_provision.json"
+    edit(pins, "cli@1.0.0", "cli@1.0.1")
+
+
+def uncovered_source(root):
+    terms = root / "guildbotics/templates/locales/intelligences/cli_terms.json"
+    edit(terms, "/terms#one", "/other")
+
+
+@pytest.mark.parametrize(
+    ("change", "problem"),
+    [
+        (add_transitive, "npm:deep@3.0.0: new, for development"),
+        (another_origin, "npm:tool@1.0.0: the same version has another origin"),
+        (another_text, "npm:tool@1.0.0: its license texts changed"),
+        (unreadable_text, "npm:tool@1.0.0: its license could not be read"),
+        (no_text, "npm:tool@1.0.0: it has no license text"),
+        (removed, "npm:tool@1.0.0: reviewed, but not used any more"),
+        (lost_notice, "npm:shown@1.0.0: its notice in the screens changed"),
+        (newly_bundled, "bundled:extra 1.0.0: new, for screens"),
+        (excepted_in_screens, "npm:bare@1.0.0: it is used for screens, but was"),
+        (python_metadata, "python:py-lib@1.0.0: it declares 'GPL-3.0-only'"),
+        (new_asset, "file:screen/font.woff2: new, for files"),
+        (new_destination, "outside:scripts/fetch.sh: it names"),
+        (changed_relay, "login: relay.go#Relay changed. Who can read it?"),
+        (renamed_relay, "login: relay.go#Relay is gone. Who can read it?"),
+        (changed_setup, "login: relay.go#setup changed. Who can read it?"),
+        (python_from_git, "python:x@1: new, for development"),
+        (raised_cli, "cli: its terms were read for 1.0.0, not for the pin"),
+        (uncovered_source, "/other is not among the pages"),
+    ],
+)
+def test_a_change_without_a_review_fails(checkout, change, problem):
+    change(checkout.root)
+
+    status, report = checkout.run("check")
+
+    assert status == 1
+    assert problem in report
+
+
+def no_screens(root):
+    (root / "desktop/dist/assets/licenses.txt").unlink()
+
+
+def replaced_module(root):
+    text = (root / "go.mod").read_text()
+    put(
+        root / "go.mod",
+        f"{text}\nreplace example.test/lib => example.test/fork v1.0.0\n",
+    )
+
+
+@pytest.mark.parametrize(
+    ("change", "problem"),
+    [(no_screens, "FileNotFoundError"), (replaced_module, "go.mod replaces a module")],
+)
+def test_what_cannot_be_checked_is_not_a_pass(checkout, change, problem):
+    change(checkout.root)
+
+    status, report = checkout.run("check")
+
+    assert status == 2
+    assert "Not checked: " in report
+    assert problem in report
+
+
+def test_the_result_does_not_depend_on_the_system(checkout):
+    information = checkout.root / ".venv/lib/site-packages/other_system-1.0.0.dist-info"
+    put(information / "METADATA", "License-Expression: MIT\n")
+    put(checkout.root / "node_modules/elsewhere/LICENSE", "Another text")
+
+    assert checkout.run("check")[0] == 0
+
+
+def test_a_change_of_other_code_needs_no_review(checkout):
+    edit(checkout.root / "relay.go", "free()", "clear()")
+
+    assert checkout.run("check")[0] == 0
+
+
+def test_an_update_with_the_same_license_needs_no_review(checkout):
+    npm_package(checkout.root, "tool", "1.1.0")
+
+    assert checkout.run("update")[0] == 0
+
+    assert checkout.run("check")[0] == 0
+
+
+@pytest.mark.parametrize("change", [another_origin, lost_notice, new_destination])
+def test_an_update_does_not_accept_a_change_in_place(checkout, change):
+    change(checkout.root)
+
+    assert checkout.run("update")[0] == 0
+
+    status, report = checkout.run("check")
+    assert status == 1
+    assert "no one set its license yet" in report
+
+
+def test_an_update_from_another_origin_waits_for_a_review(checkout):
+    npm_package(checkout.root, "tool", "1.1.0", resolved="https://mirror.test/t.tgz")
+    assert checkout.run("update")[0] == 0
+
+    assert checkout.run("check")[0] == 1
+
+
+def test_an_update_with_another_license_waits_for_a_review(checkout):
+    npm_package(checkout.root, "tool", "2.0.0", text="GPL", license="GPL-3.0-only")
+    assert checkout.run("update")[0] == 0
+    status, report = checkout.run("check")
+    assert status == 1
+    assert "npm:tool@2.0.0: no one set its license yet" in report
+
+    checkout.judge("GPL-3.0-only")
+    status, report = checkout.run("check")
+    assert status == 1
+    assert "GPL-3.0-only is not accepted for development" in report
+
+    npm_package(checkout.root, "tool", "2.0.1")
+    assert checkout.run("update")[0] == 0
+    checkout.judge()
+    assert checkout.run("check")[0] == 0
+
+
+def test_changed_code_passes_once_its_topic_is_reviewed(checkout):
+    changed_relay(checkout.root)
+    assert checkout.run("update")[0] == 0
+    assert checkout.run("check")[0] == 1
+
+    assert checkout.run("update", "login")[0] == 0
+
+    assert checkout.run("check")[0] == 0
+
+
+def test_a_topic_cannot_stop_watching_code_that_moved(checkout):
+    renamed_relay(checkout.root)
+
+    status, report = checkout.run("update", "login")
+
+    assert status == 2
+    assert "login: watch another place than relay.go#Relay" in report
+    assert checkout.run("check")[0] == 1
+
+
+def test_unchanged_terms_need_nobody(checkout, pages):
+    status, report = checkout.run("terms")
+
+    assert status == 0, report
+    assert pages[2] == ["/terms"]
+    assert "1 of 2 pages are as reviewed" in report
+    assert "/manual (login): 2030-02-01" in report
+
+
+def test_changed_terms_are_followed_until_they_are_reviewed(checkout, pages):
+    base, served, _ = pages
+    url = f"{base}/terms"
+    served["/terms"] = "Effective January 9, 2030. No relaying. " * 20
+    status, report = checkout.run("terms")
+    assert status == 1
+    assert f"{url} (login): dated January 9, 2030, was -, reads " in report
+    seen = report.partition("reads ")[2].split("\n")[0]
+
+    pending = {"since": TODAY, "until": "2030-01-20", "note": "asked in #2"}
+
+    def wait(record):
+        record["pages"][url]["pending"] = pending | {"hash": seen}
+
+    checkout.record("conditions", wait)
+    status, report = checkout.run("terms")
+    assert status == 0
+    assert f"changed since {TODAY}: asked in #2" in report
+    assert checkout.run("terms", today="2030-01-20")[0] == 1
+    served["/terms"] += "More."
+    assert checkout.run("terms")[0] == 1
+
+    assert checkout.run("update", url)[0] == 0
+    assert checkout.run("terms")[0] == 0
+
+
+@pytest.mark.parametrize(
+    ("page", "problem"), [(503, "HTTP Error 503"), (None, "IncompleteRead")]
+)
+def test_an_unreadable_page_is_not_a_pass(checkout, pages, page, problem):
+    pages[1]["/terms"] = page
+
+    status, report = checkout.run("terms")
+
+    assert status == 1
+    assert "Not checked, as they could not be read (1):" in report
+    assert problem in report
+
+
+def test_a_person_is_asked_when_a_check_is_due(checkout, pages):
+    status, report = checkout.run("terms", today="2030-03-01")
+
+    assert status == 1
+    assert "/manual (login): 2030-02-01" in report
+    assert "login: 2030-03-01. Who can read it?" in report
+    assert "/manual" not in pages[2]
+
+
+@pytest.mark.repo_policy
+def test_every_pull_request_is_checked():
+    pipeline = tomllib.loads((ROOT / ".guildbotics-ci.toml").read_text("utf-8"))
+    (job,) = [job for job in pipeline["jobs"] if job["name"] == "licenses"]
+
+    assert job["required"]
+    assert not job.keys() & {"paths", "post_merge"}

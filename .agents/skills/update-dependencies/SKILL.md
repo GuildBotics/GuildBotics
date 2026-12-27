@@ -1,12 +1,13 @@
 ---
 name: update-dependencies
-description: Update AI CLI tools, Node.js, the default image, uv and development image pins, check Debian security updates, resolve dependency alerts and open a PR without real-device validation.
+description: Update AI CLI tools, Node.js, the default image, uv and development image pins, check Debian security updates, resolve dependency alerts, check licenses and the terms of services, and open a PR without real-device validation.
 ---
 
 # Updating the dependencies: AI CLI tools, snapshot pins, and dependency alerts
 
 Invoke with `$update-dependencies` or "依存を更新して" for both parts, or name
-one part ("AI CLIツールを更新して", "依存アラートを解消して") to do only that. Check the official releases and the open
+one part ("AI CLIツールを更新して", "依存アラートを解消して") to do only that. Every run also
+checks the licenses and the terms, as [section 7](#7-check-the-licenses-and-the-terms) says. Check the official releases and the open
 dependency alerts, update the pins and the locks, run the non-device quality
 checks, and create a PR without asking for confirmation. Invoking this
 update workflow includes committing and pushing its branch and creating or
@@ -51,6 +52,8 @@ real device.
   resolved ([section 3](#3-resolve-the-dependency-alerts)) stays open. Explain
   each and update the others. Unperformed real-device checks do not prevent an
   update or PR.
+- A version whose license or terms could not be confirmed is held the same way.
+  It does not hold the other updates or the alerts.
 - Do not build snapshots, start microVMs, run provider CLIs or real-device
   contract/smoke tests, or use saved provider logins. Do not request approval
   or wait for someone to perform these checks.
@@ -74,7 +77,8 @@ For an open update PR, continue its branch, first merging the current remote
 default branch into it, so that what it compares and changes starts from
 today's default branch (a fix merged there since makes an alert nothing to do
 instead of a conflict); if no open PR exists, base the new update on the
-current remote default branch. A branch left by a PR closed without a merge is
+current remote default branch. A branch without an open PR, such as one left by
+a PR closed without a merge or one with only records of section 7, is
 continued the same way when it holds only earlier runs of this workflow; a new
 PR then carries its changes (section 5). When it holds anything else, stop and
 report it (the member cannot force-push to replace it). Keep a checkout a running GuildBotics server runs from
@@ -183,9 +187,9 @@ The terms shown before a tool is chosen are judged for one release, in
 `guildbotics/templates/locales/intelligences/cli_terms.json`. After raising a
 tool's pin, read the license in the new release and the pages in the tool's
 `sources`. If nothing a judgment rests on changed, set the tool's `version` and
-`checked`. If something changed or a page cannot be read, leave both as they are
-(GuildBotics then tells people the new release is unchecked) and report which
-judgment needs a human decision.
+`checked`. If something changed or a page cannot be read, leave both as they are,
+keep the old pin, since `licenses.py check` fails for a pin the terms were not
+checked for, and report which judgment needs a human decision.
 
 Find every mention with these two searches. Together they cover the full
 version, the minor-only form (`Codex 0.153`), descriptions measured on a past
@@ -387,6 +391,9 @@ download. After `npm ci`, the desktop E2E workflow runs
 `npm run e2e:install -- --only-shell` in `desktop/` to reuse a matching
 Chromium or fetch the version the lock requires.
 
+After any change of a pin or a lock, also run the license check of
+[section 7](#7-check-the-licenses-and-the-terms) on the final patch.
+
 Do not enable real-device opt-ins. The marker expression excludes every
 real-device test. Add non-device regression tests for any adapter behavior
 changed in this update.
@@ -447,8 +454,11 @@ open.
 
 Include the development image check and any rebuild steps in the report.
 Report the version comparison, the alerts resolved, awaiting, and left open, check
-results, held tools, and PR link. When nothing needs updating or attention, do
-not send a notification if the runner supports silent completion.
+results, held tools, and PR link, and what section 7 asks for. When nothing needs
+updating or attention, do not send a notification if the runner supports silent
+completion. A page that changed, a page or a package that could not be read and
+a check that is due need attention, also without an update. What is only known
+and waiting, as in the last report, does not.
 
 ## 6. Update the client's third-party notices
 
@@ -515,3 +525,103 @@ and keeps the report as the job's `licenses-<system>` artifact:
 scripts/build-client.sh linux target/client/linux
 go run ./go/cmd/client-licenses check target/client/linux
 ```
+
+## 7. Check the licenses and the terms
+
+`records/licenses` holds what was reviewed: `packages.json` every third-party
+package and file, with the license it is used under, and every file that names a
+download or a service, with the topic it belongs to. `conditions.json` holds the
+topics, which are the terms that GuildBotics is used under, with the code each
+judgment rests on, and the pages of the services. CI runs `check` on every PR
+and keeps its report as the `licenses` artifact. When it fails on another PR,
+use the part on [reviewing](#review-what-the-check-found) alone.
+
+### Every run
+
+Run `terms` in the update checkout, which has today's default branch and what
+earlier runs recorded. It reads the pages and compares the dates; it needs no
+installed packages.
+
+```sh
+uv run --no-project --python 3.15 scripts/licenses.py terms
+```
+
+A run that named one part does this too. Go through each line it prints:
+
+- **Changed**: read the page and compare it with the topic's `judgment`, and with
+  the routes in `cli_terms.json` for a CLI. The words alone decide nothing: a
+  change is neither a violation nor a permission. If no judgment rests on what
+  changed, accept it with `update <url>`, which prints what it read: it has to be
+  the `reads` of this line, or the page changed again. Otherwise it needs a human decision.
+- **Could not be read**: try once more. Then report it as not checked, never as
+  unchanged, with the error and the command to try again.
+- **Due**: a person has to check it. Do not open the page: its owner restricts
+  automated access. For a topic, answer its `recheck` question as far as the
+  repository and the pages allow, and name what only a person can see, such as a
+  contract or a machine. Only that person's answer moves `due`.
+- **Known, and waiting**: already reported. Nothing to do.
+
+For what needs a decision, search the tracker as section 4 says, and comment on
+the ticket that covers it (`open` names the one of a known topic) or put a
+complete draft in the report. Say which topic, version and route it concerns,
+what changed, and what to do until the decision: hold the update, or for a
+version in use, which route to stop using. Then record it, so that the next
+runs follow it instead of reporting it as new:
+
+```json
+"pending": {"hash": "<what the page reads now>", "since": "<today>", "until": "<two weeks later at most>", "note": "<ticket, and what is asked>"}
+```
+
+It goes into the entry of the page or the topic. `hash` is needed only for a
+page that was read. Another change of the page, or the `until` date, brings it
+back. Remove it when the decision is applied.
+
+Commit these records to the update branch and push it. They alone need no PR:
+the next one carries them. A human decision that changes a `judgment`,
+`cli_terms.json` or the code needs one now.
+
+### Review what the check found
+
+`check` compares the installed packages and the built screens:
+
+```sh
+npm ci
+uv sync --all-extras --all-groups
+npm run build --workspace desktop
+uv run --no-sync python scripts/licenses.py check
+uv run --no-sync python scripts/licenses.py update
+```
+
+`check` names what changed; read it before `update`, which writes down the packages and files that are used now. It keeps the license of a new
+version that comes from the same place, is used for the same and has the same
+terms, and leaves `license` empty for the rest. For each empty one, read its texts, where it came
+from and how it is used, and set `license` in `packages.json`:
+
+- For a package, the SPDX expression it is used under. `accepted` lists those
+  that fit each use, and why its conditions are met there. Add one only after
+  confirming that. The packages of the clients also need section 6, and those of
+  the screens a text or a source in `desktop/licenses` or `desktop/licenses.ts`
+  when the build asks for it.
+- For a file that names a download or a service (`outside:`), the topic it
+  belongs to, or `no terms` when nobody's terms apply, as for an example.
+- A package outside `accepted`, or without a license text, is an exception. List
+  it in `packages` of a topic that says why it is fine, who checked it and
+  when it is due again. It ends with the version it names.
+
+When the code of a topic changed, `check` prints the topic's `recheck` question.
+Answer it from the change. If the judgment still holds, accept it with
+`update <topic>`, and say why in the PR. When a watched place is gone, first
+name in `code` where it went. If it does not, change the code, or ask
+for a human decision. Never accept a topic only to make the check pass. A new
+CLI, service or way to sign in needs its own topic, with the code that decides
+who starts it, what is sent and who pays.
+
+Run `check` again until it passes. If a new version cannot be judged, restore the old one and report it as held,
+with the reason.
+
+### Report
+
+Name the commit, the result of `check` and `terms`, and how many pages were
+read. List what changed, what could not be checked, what is held and what is
+due, each with its topic, reason, ticket and how to try again. Keep apart what
+was checked today, what rests on the last review, and what waits for a decision.
