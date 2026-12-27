@@ -126,8 +126,11 @@ type TermsRoute struct {
 type Terms struct {
 	// Judgment names the terms a choice is made under, and Method the way to
 	// sign in it is made for.
-	Judgment       string        `json:"judgment"`
-	Method         string        `json:"method"`
+	Judgment string `json:"judgment"`
+	Method   string `json:"method"`
+	// NeedsHub is whether no other machine gets the tool unless the Hub does,
+	// which keeps its login.
+	NeedsHub       bool          `json:"needs_hub"`
 	Provider       string        `json:"provider"`
 	Summary        string        `json:"summary"`
 	Position       string        `json:"position"`
@@ -182,7 +185,7 @@ func (ledger termsLedger) words(judged toolTerms, pin, language string) *Terms {
 		}
 		return sources
 	}
-	terms := &Terms{Judgment: judged.judgment(), Method: judged.method(), Provider: judged.Provider, Summary: judged.Summary[language], Position: ledger.Position[language],
+	terms := &Terms{Judgment: judged.judgment(), Method: judged.method(), NeedsHub: !judged.signsInHere(), Provider: judged.Provider, Summary: judged.Summary[language], Position: ledger.Position[language],
 		Checked:        strings.NewReplacer("{date}", judged.Checked, "{version}", judged.Version).Replace(label("checked")),
 		MethodsHeading: label("methods"), RoutesHeading: label("routes"), Unread: label("unread")}
 	if !pins(pin, judged.Version) {

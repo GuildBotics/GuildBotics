@@ -481,6 +481,10 @@ func validate(path string, ctx *kong.Context, args []string) *usageProblem {
 		if !has("--repo") && !has("--checkout") {
 			return &usageProblem{"the following required arguments were not provided:\n  --repo <REPO>", ""}
 		}
+	case path == "environment login":
+		if has("--action") && !has("--local") {
+			return &usageProblem{"the following required arguments were not provided:\n  --local", ""}
+		}
 	case path == "environment image load":
 		return conflict("--tag", "--ci", " <ARCHIVE>")
 	case path == "environment image declare":

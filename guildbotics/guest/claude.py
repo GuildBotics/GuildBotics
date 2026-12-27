@@ -12,6 +12,15 @@ from datetime import UTC, datetime
 from logging import getLogger
 from typing import Any, NoReturn
 
+from guildbotics.guest.claude_login import (
+    CHECK_FAILED,
+    OTHER_CONTRACT,
+    READY,
+    SIGNED_OUT,
+    STATUS_COMMAND,
+    STATUS_SECONDS,
+    login_state,
+)
 from guildbotics.guest.provider_process import (
     StreamJsonAdapter,
     StreamJsonProcess,
@@ -62,6 +71,8 @@ _ENVIRONMENT = {"IS_SANDBOX": "1"}
 # value names those settings, whose hook prints it when a session starts: a
 # CLI is given its work only once it has printed it, and so applied them.
 _POLICY_ENV = "GUILDBOTICS_CLAUDE_POLICY"
+#: Which of the person's contracts pays for the turn.
+_CONTRACT_ENV = "GUILDBOTICS_CLAUDE_CONTRACT"
 # What starts a session without any work in it, as the Agent SDK does before
 # it has a prompt.
 _INITIALIZE = {
@@ -114,6 +125,8 @@ class ClaudeStreamJsonAdapter(StreamJsonAdapter):
             env={} if policy else _ENVIRONMENT,
             own_login=bool(policy),
         )
+        if policy:
+            await self._confirm_contract(self._environment)
         broker = self._environment.broker
         args = [
             self._executable,
@@ -346,6 +359,36 @@ class ClaudeStreamJsonAdapter(StreamJsonAdapter):
             # Claude does not report effort; use the value sent on this turn.
             effort=effective_effort,
         )
+
+    async def _confirm_contract(self, environment: Turn) -> None:
+        """Ask the CLI, as the turn is about to start it, whose login it has: a
+        login that is not the chosen contract's, or that it cannot tell, could
+        charge someone the person did not choose."""
+        state = CHECK_FAILED
+        with suppress(TurnError, TimeoutError):
+            process = self._process = await environment.run(
+                self._executable, *STATUS_COMMAND[1:], limit=STREAM_READ_LIMIT
+            )
+            try:
+                output, _ = await asyncio.wait_for(
+                    process.communicate(), STATUS_SECONDS
+                )
+            finally:
+                await self._stop_provider()
+                self._process = None
+            contract = os.environ.get(_CONTRACT_ENV, "")
+            state = login_state(process.returncode, output, contract)
+        if state == READY:
+            return
+        await self._close_environment()
+        if state == SIGNED_OUT:
+            reason = t("intelligences.cli_agent.claude_login.signed_out")
+        elif state == OTHER_CONTRACT:
+            reason = t("intelligences.cli_agent.claude_login.other_contract")
+        else:
+            reason = t("intelligences.cli_agent.claude_login.check_failed")
+        # Not an authentication failure, which is of a login the Hub keeps.
+        raise AgentRuntimeError(AgentRuntimeErrorCategory.CONFIGURATION, reason)
 
     async def _next_event(
         self, output: StreamJsonProcess, protected: bool

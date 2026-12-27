@@ -1,8 +1,10 @@
 package environment
 
 import (
+	"context"
 	"encoding/json/v2"
 	"maps"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -20,12 +22,23 @@ const (
 	claudePolicy = "/etc/claude-code"
 	// anthropicRoot is where the CLI looks for profiles of other contracts.
 	anthropicRoot = GuestHome + "/.anthropic"
+	// claudeTool is Claude Code's name in the catalog.
+	claudeTool = "claude"
+	// ClaudePerson is whose login a machine keeps: the Hub serves one person.
+	ClaudePerson = "owner"
 )
+
+// claudeSnapshots is where a runtime home keeps the snapshot of ClaudeRecipe,
+// apart from the ones members share: a build of either leaves the other ready.
+func claudeSnapshots(home string) string { return filepath.Join(home, "claude") }
+
+// ClaudeSnapshotsDir is the directory of that snapshot, whose image stays.
+func ClaudeSnapshotsDir(home string) string { return SnapshotsDir(claudeSnapshots(home)) }
 
 // ClaudeRecipe is the recipe of the environment only Claude Code runs in.
 // Its sandbox needs Debian's bubblewrap, which Codex cannot start with.
 func ClaudeRecipe(templates string) (Recipe, error) {
-	recipe, err := LoadRecipe(templates, []string{"claude"})
+	recipe, err := LoadRecipe(templates, []string{claudeTool})
 	recipe.Steps = append(recipe.Steps, Step{Label: "claude-sandbox", Script: "apt-get update\n" +
 		"apt-get install -y --no-install-recommends bubblewrap socat\nrm -rf /var/lib/apt/lists/*\n" +
 		"useradd --system --home-dir " + GuestHome + " --shell /bin/sh " + claudeUser + "\n" +
@@ -44,6 +57,14 @@ type Claude struct {
 	Conversations string
 	// Domains are what the CLI itself reaches to sign in and to infer.
 	Domains []string
+}
+
+// ClaudeKept is whether runtime keeps a login of Claude Code.
+func ClaudeKept(ctx context.Context, runtime interface {
+	VolumeKeys(ctx context.Context, prefix string) ([]string, error)
+}) (bool, error) {
+	keys, err := runtime.VolumeKeys(ctx, claudeVolumePrefix)
+	return len(keys) != 0, err
 }
 
 // volume is the disk of what parts name, whatever characters are in them.
@@ -110,6 +131,7 @@ func (c Claude) Apply(b *vm.Boot, p *vm.Process) error {
 		"HOME": GuestHome, "CLAUDE_CONFIG_DIR": claudeRoot, "ANTHROPIC_CONFIG_DIR": anthropicRoot,
 		// The recipe pins the version.
 		"DISABLE_AUTOUPDATER": "1", "GUILDBOTICS_CLAUDE_POLICY": policy,
+		"GUILDBOTICS_CLAUDE_CONTRACT": c.Contract,
 	})
 	p.Env = env
 	return nil

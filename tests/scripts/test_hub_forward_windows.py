@@ -139,6 +139,10 @@ public class Client {
                 Environment.GetEnvironmentVariable("GUILDBOTICS_SERVER_PORT") + Environment.NewLine);
             return 0;
         }
+        if (args[0] == "environment") {
+            File.AppendAllText(Path.Combine(root, "offered.txt"), String.Join(" ", args));
+            return 7;
+        }
         if (args[0] != "enroll" || Console.ReadLine().Length != 43) return 1;
         string bin = Directory.CreateDirectory(Path.Combine(root, "bin")).FullName;
         File.Copy(Environment.GetEnvironmentVariable("HF_CLIENT"), Path.Combine(bin, "guildbotics.exe"), true);
@@ -273,6 +277,10 @@ try { . ([scriptblock]::Create((Get-Loop))) } catch { if ($_.Exception.Message -
 """,
     )
     assert result == {"calls": ["refresh"], "restored": True}
+    # The join offers the Claude Code login and stands though that failed.
+    assert (
+        tmp_path / "managed" / "offered.txt"
+    ).read_text() == "environment login claude --local --offer"
     assert (
         len((tmp_path / "ssh.jsonl").read_text(encoding="utf-8-sig").splitlines())
         == ITERATIONS

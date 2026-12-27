@@ -817,6 +817,8 @@ export type CliTerms = {
   judgment: string;
   // The way to sign in that GuildBotics uses.
   method: string;
+  // Whether no other machine gets the tool unless the Hub does.
+  needs_hub: boolean;
   summary: string;
   position: string;
   checked: string;

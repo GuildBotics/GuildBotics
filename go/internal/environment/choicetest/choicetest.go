@@ -34,6 +34,8 @@ func Package(t testing.TB, pkg string) string {
 	}
 	revise(t, copied, terms, func(tools map[string]any) {
 		for _, tool := range tools {
+			// The Hub keeps the login of every tool here.
+			tool.(map[string]any)["routes"].(map[string]any)["login"].(map[string]any)["status"] = "confirmed"
 			for use, route := range tool.(map[string]any)["routes"].(map[string]any) {
 				if use != "others" {
 					route.(map[string]any)["offer"] = "choice"

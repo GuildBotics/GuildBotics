@@ -79,6 +79,9 @@ func runCLI(args []string, stdout, stderr io.Writer, keys keyProvider) int {
 		}
 		return cli.RunShared(args, &options.Commands, command, entry.stdin, stdout, stderr, false)
 	case "environment":
+		if login := options.Environment.Login; action == "login" && login.Local {
+			return cli.LocalLogin(*login, openClaudeOnHub, entry.language, entry.stdin, stdout, stderr)
+		}
 		err = entry.environment(ctx, action, options.Environment)
 	default:
 		return cli.RunShared(args, &options.Commands, command, entry.stdin, stdout, stderr, false)

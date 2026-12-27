@@ -51,6 +51,11 @@ device	go/internal/client/backup.go configureBackup os.Remove x1
 device	go/internal/client/backup_service.go backupDaemon base.AtomicWriteMode x1
 device	go/internal/client/backup_service.go backupDaemon os.Remove x1
 device	go/internal/client/backup_service.go backupToken base.ReadIfPresent x1
+device	go/internal/client/claude.go ClaudeHere.Choice base.ReadIfPresent x1
+device	go/internal/client/claude.go OpenClaudeHere os.Stat x1
+device	go/internal/client/claude.go forgetClaudeChoice os.Remove x1
+device	go/internal/client/claude.go keepClaudeChoice base.AtomicWrite x1
+device	go/internal/client/claude.go keepClaudeChoice base.ReadIfPresent x1
 device	go/internal/client/enroll.go Leave os.Lstat x1
 device	go/internal/client/enroll.go Leave os.Remove x1
 device	go/internal/client/enroll.go Leave os.RemoveAll x1
@@ -158,6 +163,7 @@ device	go/internal/client/windowsci_windows.go RegisterWindowsImage base.HoldLoc
 device	go/internal/client/windowsci_windows.go installProtected base.AtomicWriteMode x2
 device	go/internal/client/windowsci_windows.go installProtected os.ReadFile x1
 device	go/internal/client/windowsci_windows.go installProtected os.Remove x1
+device	go/internal/client/windowsci_windows.go protectedCommand os.Stat x1
 image	go/internal/client/worker.go MemberRunFiles.Close os.RemoveAll x1
 image	go/internal/client/worker.go ReceiveMemberRunFiles os.Mkdir x1
 image	go/internal/client/worker.go ReceiveMemberRunFiles os.MkdirAll x1
@@ -170,11 +176,11 @@ image	go/internal/client/worker.go Worker.fetchPackage os.MkdirAll x1
 image	go/internal/client/worker.go Worker.fetchPackage os.MkdirTemp x1
 image	go/internal/client/worker.go Worker.fetchPackage os.RemoveAll x1
 image	go/internal/client/worker.go Worker.fetchPackage os.Rename x1
-image	go/internal/client/worker.go Worker.prepare os.MkdirAll x1
-image	go/internal/client/worker.go Worker.prepare os.Stat x1
+image	go/internal/client/worker.go Worker.placePackage os.MkdirAll x1
 image	go/internal/client/worker.go Worker.removeStorage os.RemoveAll x1
 image	go/internal/client/worker.go captureSession os.MkdirTemp x1
 image	go/internal/client/worker.go captureSession os.RemoveAll x1
+image	go/internal/client/worker.go packaged os.Stat x1
 image	go/internal/client/worker.go slots os.ReadDir x1
 device	go/internal/config/credentialvault.go HoldCredentials base.HoldLock x1
 device	go/internal/config/credentialvault.go SealCredentials base.AtomicWrite x1
@@ -198,6 +204,7 @@ fixture	go/internal/environment/choicetest/choicetest.go Package os.DirFS x1
 fixture	go/internal/environment/choicetest/choicetest.go Revise os.ReadFile x1
 fixture	go/internal/environment/choicetest/choicetest.go revise os.MkdirAll x1
 fixture	go/internal/environment/choicetest/choicetest.go revise os.WriteFile x1
+image	go/internal/environment/claudelogin.go LocalClaude.hold base.TryLock x1
 image	go/internal/environment/configuration.go Configuration.Close os.RemoveAll x1
 image	go/internal/environment/configuration.go Configuration.copyDirectory os.Mkdir x1
 image	go/internal/environment/configuration.go Configuration.copySource os.Mkdir x1

@@ -92,7 +92,7 @@ type Settings struct {
 	MemberRuns MemberRuns
 	// MemberSnapshots is the directory of member snapshots whose images the
 	// runner keeps.
-	MemberSnapshots string
+	MemberSnapshots []string
 	RuntimeFiles    fs.FS
 	RuntimeError    error
 	Ready           func() error

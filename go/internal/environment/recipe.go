@@ -32,6 +32,8 @@ type Recipe struct {
 	Tools []string
 
 	labels map[string]string
+	// domains are what each of them reaches to sign in and to infer.
+	domains map[string][]string
 }
 
 // LoadRecipe reads the recipe the templates directory ships, with only the AI
@@ -49,10 +51,13 @@ func LoadRecipe(templates string, tools []string) (Recipe, error) {
 		CodeRoot      string            `json:"code_root"`
 	}
 	type provisioned struct {
-		Name    string `json:"name"`
-		Label   string `json:"label"`
-		Package string `json:"package"`
-		Install string `json:"install"`
+		Name      string `json:"name"`
+		Label     string `json:"label"`
+		Package   string `json:"package"`
+		Install   string `json:"install"`
+		Provision struct {
+			Domains []string `json:"api_domains"`
+		} `json:"provision"`
 	}
 	var provision []provisioned
 	for name, into := range map[string]any{"recipe.json": &pins, "cli_provision.json": &provision} {
@@ -92,7 +97,7 @@ func LoadRecipe(templates string, tools []string) (Recipe, error) {
 	node += fmt.Sprintf("curl -fsSL \"https://nodejs.org/dist/v%[1]s/%[2]s.tar.gz\" -o /tmp/node.tar.gz\necho \"$sha256  /tmp/node.tar.gz\" | sha256sum -c -\nrm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack\ntar -xzf /tmp/node.tar.gz -C /usr/local --strip-components=1 --no-same-owner \"%[2]s/LICENSE\" \"%[2]s/bin\" \"%[2]s/include\" \"%[2]s/lib\" \"%[2]s/share\"\nrm -f /tmp/node.tar.gz\nnode --version",
 		pins.NodeVersion, archive)
 	step("node", node)
-	recipe := Recipe{Image: pins.Image, labels: map[string]string{}}
+	recipe := Recipe{Image: pins.Image, labels: map[string]string{}, domains: map[string][]string{}}
 	for _, p := range provision {
 		script := p.Install
 		if p.Package != "" {
@@ -100,6 +105,7 @@ func LoadRecipe(templates string, tools []string) (Recipe, error) {
 		}
 		steps = append(steps, Step{Label: p.Name, Script: script, Limit: toolLimit})
 		recipe.Tools, recipe.labels[p.Name] = append(recipe.Tools, p.Name), p.Label
+		recipe.domains[p.Name] = p.Provision.Domains
 	}
 	step("git", "git --version")
 	recipe.Steps = steps

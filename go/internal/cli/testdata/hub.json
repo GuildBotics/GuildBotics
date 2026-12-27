@@ -154,7 +154,7 @@
       "-h"
     ],
     "code": 0,
-    "stdout": "Log in to a provider in its private environment\n\nUsage: guildbotics environment login [OPTIONS] <TOOL>\n\nArguments:\n  <TOOL>  \n\nOptions:\n      --workspace <WORKSPACE>  Select the workspace whose environment declaration to use\n  -h, --help                   Print help\n",
+    "stdout": "Log in to a provider in its private environment\n\nUsage: guildbotics environment login [OPTIONS] <TOOL>\n\nArguments:\n  <TOOL>  \n\nOptions:\n      --local                  Sign Claude Code in directly on this machine, in its own private environment\n      --action <ACTION>        What to do with the login of this machine (with --local) [default: login] [possible values: login, status, logout, delete]\n      --workspace <WORKSPACE>  Select the workspace whose environment declaration to use\n  -h, --help                   Print help\n",
     "stderr": ""
   },
   {

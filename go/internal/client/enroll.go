@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -98,8 +99,14 @@ func Enroll(ctx context.Context, m Machine, stdin io.Reader) error {
 		if err := enrollRunner(ctx, m, answer.Runner); err != nil {
 			return err
 		}
+		// The machine has joined: the runner asks for it again by itself.
+		if err := learnClaudeChoice(ctx, m, origin, answer.Runner); err != nil {
+			slog.Debug("cannot read the choice for Claude Code: " + err.Error())
+		}
 	} else if err := removeRunner(ctx, m, port); err != nil {
 		return err
+	} else {
+		forgetClaudeChoice(ctx, m)
 	}
 	// The license of libdbus asks for an effort to obtain the assent of those
 	// who receive it (see go/internal/licenses).
@@ -128,6 +135,11 @@ func Leave(ctx context.Context, m Machine) error {
 	root, err := machineRoot(m.Env)
 	if err != nil {
 		return err
+	}
+	if here, err := OpenClaudeHere(ctx, m); err == nil {
+		if choice, err := here.Choice(); err == nil && choice.Chosen {
+			fmt.Fprintln(m.Stdout, base.T(language(ctx, m.Env.Lookup), "intelligences.agent_environment.claude.left"))
+		}
 	}
 	err = errors.Join(
 		configureBackup(ctx, m, root, port, ""),

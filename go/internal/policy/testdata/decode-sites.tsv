@@ -102,6 +102,8 @@ propagated	go/internal/cli/diagnostics.go diagnostics ParseJSON x1
 component	go/internal/cli/parse.go loadHelp Unmarshal x1
 propagated	go/internal/client/backup.go ServeBackup DecodeJSON x1
 propagated	go/internal/client/backup.go configureBackup DecodeJSON x1
+propagated	go/internal/client/claude.go ClaudeHere.Choice DecodeJSON x1
+propagated	go/internal/client/claude.go learnClaudeChoice DecodeJSON x1
 propagated	go/internal/client/enroll.go Enroll UnmarshalRead x1
 diagnostic	go/internal/client/gitcredential.go OwnerClient.issueGitCredential UnmarshalRead x1
 diagnostic	go/internal/client/gitcredential.go codeHostOwner UnmarshalRead x1
@@ -272,8 +274,8 @@ propagated	go/internal/server/api/storage_recovery.go API.RecoverStorage Unmarsh
 input	go/internal/server/api/tool_login.go API.browserLogin Unmarshal x1
 diagnostic	go/internal/server/ops/auth/auth.go BackupRegistrations DecodeJSON x1
 diagnostic	go/internal/server/ops/auth/auth.go CopyRegistrations DecodeJSON x1
-diagnostic	go/internal/server/ops/auth/auth.go RestoreRegistrations DecodeJSON x1
 diagnostic	go/internal/server/ops/auth/auth.go Open DecodeJSON x1
+diagnostic	go/internal/server/ops/auth/auth.go RestoreRegistrations DecodeJSON x1
 propagated	go/internal/server/ops/chat/dispatch.go Dispatcher.notice DecodeJSON x1
 propagated	go/internal/server/ops/chat/dispatch.go Dispatcher.prepare DecodeJSON x1
 propagated	go/internal/server/ops/chat/queue.go Store.receive DecodeJSON x1
@@ -300,10 +302,10 @@ fallback	go/internal/server/ops/commands/work.go Started.Speak Unmarshal x1
 component	go/internal/server/ops/environment/members.go text Unmarshal x1
 propagated	go/internal/server/ops/execution/instructions.go ReadInstructions Unmarshal x1
 fallback	go/internal/server/ops/member/control.go decodedPayload ParseJSON x1
+propagated	go/internal/server/ops/member/heartbeat.go readHeartbeat Unmarshal x1
 input	go/internal/server/ops/member/repository.go session.pullBodies Unmarshal x1
 input	go/internal/server/ops/member/repository.go session.repository ParseJSON x1
 input	go/internal/server/ops/member/service.go Service.Execute ParseJSON x1
-propagated	go/internal/server/ops/member/heartbeat.go readHeartbeat Unmarshal x1
 diagnostic	go/internal/server/ops/membergit/checkout.go readCheckout DecodeJSON x1
 input	go/internal/server/ops/membergit/workspace.go recorded DecodeJSON x1
 input	go/internal/server/ops/membergit/workspace.go recorded Unmarshal x1

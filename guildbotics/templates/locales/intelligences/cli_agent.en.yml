@@ -1,3 +1,7 @@
 en:
   trace_reference: "See execution history trace %{trace_id}."
   claude_unprotected: "Claude Code was stopped before it began: it did not apply the settings that keep its tools in its sandbox."
+  claude_login:
+    signed_out: "The work was not started: Claude Code is not signed in. In a terminal of the machine that runs it, sign in yourself with `guildbotics environment login claude --local`."
+    other_contract: "The work was not started: the login of Claude Code could not be confirmed to be of the contract you chose. In a terminal of the machine that runs it, sign in again with that contract: `guildbotics environment login claude --local`."
+    check_failed: "The work was not started: the login of Claude Code could not be checked. In a terminal of the machine that runs it, check it with `guildbotics environment login claude --local --action status`."

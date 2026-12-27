@@ -177,3 +177,5 @@ printf 'X-GuildBotics-Join: %s\n' "$grant" | curl -q --noproxy '*' -fsS --retry 
     { tail -n 1 "$tmp/curl" >&2; exit 1; }
 chmod 700 "$tmp/guildbotics"
 printf '%s\n' "$grant" | "$tmp/guildbotics" enroll
+# The machine has joined, whatever comes of this. It asks only in a terminal.
+"$root/bin/guildbotics" environment login claude --local --offer || :

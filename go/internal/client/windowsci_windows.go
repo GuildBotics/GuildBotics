@@ -47,6 +47,20 @@ func protectedMachineRoot(language string) (string, error) {
 	return root, nil
 }
 
+// protectedCommand is the command of the protected runner of this machine, ""
+// without one.
+func protectedCommand() string {
+	root, err := native.ProtectedRoot()
+	if err != nil {
+		return ""
+	}
+	command := filepath.Join(root, "bin", "guildbotics.exe")
+	if _, err := os.Stat(command); err != nil {
+		return ""
+	}
+	return command
+}
+
 // InstallWindowsRunner is invoked from an administrator-staged, verified
 // release. The trusted hash comes from the Hub over an independent channel.
 func InstallWindowsRunner(ctx context.Context, m Machine, digest, pin, subnet, dns string) error {

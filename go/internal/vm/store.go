@@ -239,6 +239,17 @@ func (r *Runtime) VolumeKeys(ctx context.Context, prefix string) ([]string, erro
 	return keys, nil
 }
 
+// RemoveDisk removes the named disk as RemoveVolume does, once no microVM
+// holds it.
+func (r *Runtime) RemoveDisk(ctx context.Context, name string) error {
+	release, err := r.holdDisks(ctx, "", []Mount{{Volume: name}})
+	if err != nil {
+		return err
+	}
+	defer release()
+	return r.RemoveVolume(ctx, name)
+}
+
 // RemoveVolume removes the named volume; one already gone counts as
 // removed. A disk a microVM still has attached stays, and the error says
 // so. The name stays usable: a later command may make a disk of that name.

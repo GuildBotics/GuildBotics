@@ -48,7 +48,7 @@ func imageArchive(c *vmtest.Checks, root, tag, version string) (string, string) 
 
 func hubCollectsOldVersions(ctx context.Context, c *vmtest.Checks, home, root string) {
 	log := slog.New(slog.DiscardHandler)
-	hub, _ := (&Settings{MsbHome: home, MemberSnapshots: filepath.Join(home, "member-snapshots"), RuntimeFiles: vmtest.Bundle, Log: log}).microsandbox(ctx, "test")
+	hub, _ := (&Settings{MsbHome: home, MemberSnapshots: []string{filepath.Join(home, "member-snapshots")}, RuntimeFiles: vmtest.Bundle, Log: log}).microsandbox(ctx, "test")
 	lock, err := hub.LockImages(ctx, true, nil)
 	if c.Expect(err == nil, "locking: %v", err); err != nil {
 		return

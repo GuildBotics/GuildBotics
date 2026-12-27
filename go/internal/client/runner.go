@@ -350,7 +350,7 @@ func ServeRunner(ctx context.Context, o runner.Options, m Machine) (int, error) 
 				}
 				s.RuntimeFiles = files
 			}
-			s.MemberSnapshots = environment.SnapshotsDir(s.MsbHome)
+			s.MemberSnapshots = []string{environment.SnapshotsDir(s.MsbHome), environment.ClaudeSnapshotsDir(s.MsbHome)}
 			if joinable {
 				s.MemberRuns = memberWorker(filepath.Join(root, "member-runs"), s.MsbHome, opened, s.Transport, s.Log)
 			}

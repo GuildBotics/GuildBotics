@@ -10,6 +10,7 @@ import (
 
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/branvil"
+	"guildbotics/go/internal/environment"
 	"guildbotics/go/internal/protocol/memberrun"
 	"guildbotics/go/internal/runner/ci"
 )
@@ -36,6 +37,12 @@ func (h *Hub) Request(w http.ResponseWriter, r *http.Request, m Machine, runner 
 				preparation.Snapshot, preparation.Tools = &name, tools
 			}
 			preparation.Images = h.preparationImages(m.Data, templates)
+		}
+		if choices, err := environment.ReadChoices(m.Data, m.Package); err != nil {
+			h.log.Warn("cannot read the choices of AI CLI tools", "error", err)
+		} else {
+			contract, chosen, here := choices.Claude(runner)
+			preparation.Claude = &ci.ClaudeChoice{Contract: contract, Chosen: chosen, Here: here}
 		}
 		if caches, err := buildCaches(m.Data, m.IdentityRoot); err != nil {
 			h.log.Warn("cannot read member build cache owners", "error", err)

@@ -440,6 +440,21 @@ def test_join_failure_before_and_after_code(installer, outcome, message):
     assert not any(call[0] == "curl" for call in installer.calls)
 
 
+def test_a_joined_machine_is_offered_the_claude_login(installer):
+    cli = installer.home / ".guildbotics/bin/guildbotics"
+    cli.parent.mkdir(parents=True)
+    cli.write_text('#!/bin/sh\necho "$*" >> "$HF_ROOT/offered"\nexit 7\n')
+    cli.chmod(0o755)
+    # Whatever comes of the offer, the machine has joined.
+    installer.run("join", "--hub", "hub")
+    offered = installer.root / "offered"
+    assert offered.read_text() == "environment login claude --local --offer\n"
+    offered.unlink()
+    installer.env["HF_JOIN"] = "pending"
+    installer.run("join", "--hub", "hub", ok=False)
+    assert not offered.exists()
+
+
 def test_failed_download_shows_only_the_last_attempt(installer):
     installer.env["HF_DOWNLOAD"] = "failed"
     result = installer.run("join", "--hub", "hub", ok=False)

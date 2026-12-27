@@ -60,14 +60,31 @@ func TestRelocatedClientInstallsEmbeddedSkillsAndHasOnlyClientCommands(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"member", "run", "git-credential", "open", "diagnostics", "install", "version", "licenses"} {
+	for _, name := range []string{"member", "run", "git-credential", "open", "diagnostics", "install", "version", "licenses", "environment"} {
 		if !strings.Contains(help, name) {
 			t.Errorf("%s is missing from\n%s", name, help)
 		}
 	}
-	for _, name := range []string{"connect", "machine", "server", "service", "environment", "secrets", "workspace", "branvil"} {
+	for _, name := range []string{"connect", "machine", "server", "service", "secrets", "workspace", "branvil"} {
 		if _, _, err := run(name, "--help"); err == nil {
 			t.Errorf("the client has %s", name)
+		}
+	}
+	// Of the environment, a client has only the login of its own machine. A
+	// join offers it at its end, which waits for nobody without a terminal.
+	if _, stderr, err := run("environment", "build"); err == nil || !strings.Contains(stderr, "build") {
+		t.Errorf("the client builds an environment: %s", stderr)
+	}
+	if stdout, stderr, err := run("environment", "login", "claude", "--local", "--offer"); err != nil || stdout+stderr != "" {
+		t.Errorf("the offer: %v %s%s", err, stdout, stderr)
+	}
+	for args, said := range map[string]string{
+		"claude":                         "environment login claude --local",
+		"codex --local":                  "Only Claude Code signs in directly",
+		"claude --local --action status": "Run join with the runner role first",
+	} {
+		if _, stderr, err := run(append([]string{"environment", "login"}, strings.Fields(args)...)...); err == nil || !strings.Contains(stderr, said) {
+			t.Errorf("login %s: %v %s", args, err, stderr)
 		}
 	}
 	if _, _, err := run("version"); err != nil {

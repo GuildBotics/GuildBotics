@@ -335,10 +335,6 @@ func (a *App) memberRunnerRoutes() []Route {
 				return
 			}
 			enabled := a.ci.settings.MemberRunsEnabled(c.name())
-			if kind == MemberRunnerPackage && !enabled {
-				writeError(w, errForbidden("Member runs are disabled on this runner."))
-				return
-			}
 			host := a.memberRuns()
 			if host == nil {
 				// A host that places no member runs has none for a runner.
