@@ -67,8 +67,8 @@
     "own": {
       "name": { "en": "Your own requests", "ja": "自分でその場で頼む" },
       "about": {
-        "en": "You start a run yourself: a command, a ticket you hand over, or your own chat message.",
-        "ja": "コマンドの実行、チケットの依頼、自分のチャットなど、自分で実行を始めます。"
+        "en": "You start a run yourself: a command, a ticket you start by hand, or your own chat message.",
+        "ja": "コマンドやチケットをその場で実行したり、自分のチャットで頼んだりします。"
       }
     },
     "scheduled": {

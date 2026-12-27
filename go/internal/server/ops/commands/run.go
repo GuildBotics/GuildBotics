@@ -673,7 +673,7 @@ func (s *Started) run(ctx context.Context) (wire.CommandReplyJson, error) {
 	if err != nil {
 		return wire.CommandReplyJson{}, commandFailure{err}
 	}
-	tools, err := r.allowedTools(roots, c.Path, team.Language, c.PersonID, s.uses)
+	tools, err := r.allowedTools(roots, c.Path, team.Language, c.PersonID, s.uses, c.Args)
 	if err != nil {
 		return wire.CommandReplyJson{}, notAllowed(err)
 	}

@@ -15,6 +15,7 @@ ja:
   instruct_lane: "着手可・作業中のチケットではありません。"
   instruct_interactive: "対話で進めている作業です。"
   instruct_blocked: "先行チケットが未完了です。"
+  instruct_tool: "メンバーの AI CLI ツールを予約・巡回に使うと選んでいません。設定 → エージェント実行環境で選んでください。"
   instruct_reply: "%{url} に指示をどう反映するかコメントしてください。"
   instruction_closed: "%{url} は終了済みのため、指示を記録し、run は開始しませんでした。"
   instruction_held: "%{url} の指示を保存しました。巡回での選択が保留されています。"

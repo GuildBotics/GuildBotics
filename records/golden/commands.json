@@ -189,6 +189,9 @@
    "templates/commands/assistants/author_command.py": {
     "description": "Answer a request from the command editor screen or propose command changes.",
     "read_only": true,
+    "requires": [
+     "cli_agent"
+    ],
     "inputs": {
      "message": "required"
     }
@@ -196,6 +199,9 @@
    "templates/commands/assistants/troubleshoot.py": {
     "description": "Answer a troubleshooting question from the diagnostics screen.",
     "read_only": true,
+    "requires": [
+     "cli_agent"
+    ],
     "inspects": [
      "diagnostics",
      "config"

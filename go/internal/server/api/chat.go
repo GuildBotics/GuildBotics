@@ -219,8 +219,12 @@ func (s *serviceChat) Next(ctx context.Context, person string) (*scheduler.ChatW
 		if refusal != nil {
 			failure = chat.Failure{Deferred: refusal.Code == "execution_deferred" || refusal.Code == "execution_interrupted",
 				Category: refusal.FailureCategory, At: refusal.RetryAt, Hint: refusal.RetryText}
-			if refusal.FailureCategory == commands.RunnerCapacity || refusal.FailureCategory == commands.ToolNotAllowed {
+			switch refusal.FailureCategory {
+			case commands.RunnerCapacity:
 				failure.Notice = refusal.Reason
+			case commands.ToolNotAllowed:
+				failure.Final = true
+				failure.Notice = base.T(language, "commands.workflows.chat_conversation_workflow.tool_not_allowed", "reason", refusal.Reason)
 			}
 		}
 		return dispatch.Complete(ctx, batch, record, ids, failure, s.setting.Now())
@@ -300,7 +304,11 @@ func (s *serviceChat) roster(ctx context.Context, factory *integrations.Factory)
 		if err != nil {
 			return nil, "", err
 		}
-		account := factory.ChatAccount(ctx, metadata, chat.HasSubscriptions(metadata))
+		account, err := factory.ChatAccount(ctx, metadata, chat.HasSubscriptions(metadata))
+		if err != nil {
+			// Who of the team wrote is not known: the messages wait.
+			return nil, "", err
+		}
 		if account != "" {
 			people = append(people, chat.Person{ID: person.PersonID, Account: account})
 		}
@@ -403,7 +411,10 @@ func (a *API) threadWaits(ctx context.Context, root string, paused, active []exe
 		if factory == nil {
 			continue
 		}
-		account := sync.OnceValue(func() string { return factory.ChatAccount(ctx, metadata, true) })
+		account := sync.OnceValue(func() string {
+			account, _ := factory.ChatAccount(ctx, metadata, true)
+			return account
+		})
 		pending := map[string]map[string]bool{}
 		for _, w := range works {
 			if w.Person == m.PersonID || w.Target["kind"] != "chat" {

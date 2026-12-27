@@ -5,6 +5,7 @@ from typing import Any
 COMMAND_METADATA = {
     "description": "Answer a troubleshooting question from the diagnostics screen.",
     "read_only": True,
+    "requires": ["cli_agent"],
     "inspects": ["diagnostics", "config"],
     "inputs": {"message": "required"},
 }

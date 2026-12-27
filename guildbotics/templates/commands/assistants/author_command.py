@@ -10,6 +10,7 @@ from guildbotics.commands.validation import CommandValidationError
 COMMAND_METADATA = {
     "description": "Answer a request from the command editor screen or propose command changes.",
     "read_only": True,
+    "requires": ["cli_agent"],
     "inputs": {"message": "required"},
 }
 

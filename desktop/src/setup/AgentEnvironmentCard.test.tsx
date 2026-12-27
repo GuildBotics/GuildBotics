@@ -309,8 +309,17 @@ describe("AgentEnvironmentCard", () => {
     const name = t("setup.intelligence.environment.termsTitle", { tool: "Codex" });
     await userEvent.click(screen.getByRole("button", { name }));
     const dialog = await screen.findByRole("dialog", { name });
-    await userEvent.click(await within(dialog).findByRole("checkbox", { name: "studio" }));
-    expect(within(dialog).getByRole("checkbox", { name: "studio-2" })).not.toBeChecked();
+    // No other machine gets the tool without the Hub.
+    const hub = await within(dialog).findByRole("checkbox", { name: "studio" });
+    const runner = await within(dialog).findByRole("checkbox", { name: "studio-2" });
+    expect(runner).toBeDisabled();
+    await userEvent.click(hub);
+    await userEvent.click(runner);
+    expect(runner).toBeChecked();
+    await userEvent.click(hub);
+    expect(runner).not.toBeChecked();
+    expect(runner).toBeDisabled();
+    await userEvent.click(hub);
     await userEvent.click(within(dialog).getByRole("checkbox", { name: /Your own requests/ }));
     // A use the terms withhold offers nothing to choose.
     const withheld = within(dialog).getByRole("region", { name: "Login kept by the Hub" });

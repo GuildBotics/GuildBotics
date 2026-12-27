@@ -237,6 +237,16 @@ func TestAFailedHeadWakesOnceForAFollowerAndItsFinalFailureReleasesOnlyIt(t *tes
 			failed(t, d, head, test.failure, dispatchNow)
 			done(t, d, next(t, d, dispatchNow, "C1:M3"), dispatchNow)
 
+			// Nobody outside the team hastens it.
+			outside := line("M1a", "M1", "hurry", 1)
+			outside["author"] = "visitor"
+			r.add(outside)
+			r.receive("aiko", "strict", "M1", "M1a")
+			next(t, d, dispatchNow.Add(time.Second), "")
+			if err := d.Store.settle("local", "aiko", "C1", []string{"C1:M1a"}, nil); err != nil {
+				t.Fatal(err)
+			}
+
 			r.add(line("M2", "M1", "follower", 2))
 			r.receive("aiko", "strict", "M1", "M2")
 			woken := test.failure.Category == "failed"

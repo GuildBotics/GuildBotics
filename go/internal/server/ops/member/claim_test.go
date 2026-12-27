@@ -1,6 +1,7 @@
 package member
 
 import (
+	"errors"
 	"strconv"
 	"strings"
 	"testing"
@@ -357,6 +358,25 @@ func TestChatForwardsOnlyTheTeamsEventsAndCanStillChangeFreeTicket(t *testing.T)
 	rows, err := restored.Pending(e.s.Workspace, "alex")
 	if err != nil || len(rows) != 2 || rows[0].Text != "  原文  " || rows[1].Text != "second" || rows[0].Thread != "thread" || rows[0].URL != busy {
 		t.Fatal(rows, err)
+	}
+}
+
+// What people outside the team wrote, or nobody is named for, is read only
+// while the person allows it.
+func TestATurnReadsOthersPostsOnlyWhileAllowed(t *testing.T) {
+	e := newGitEntry(t)
+	inv := e.chat()
+	for _, author := range []string{"stranger", ""} {
+		memberFile(t, e.s.Workspace+"/.guildbotics/state/chat_state/local/alex/pending_events/general.json", `{"events":[
+ {"event_id":"`+author+`-post","message_id":"9","thread_id":"thread","occurred_at":"2026-05-01T00:00:09Z","author_id":"`+author+`","text":"outside"}]}`)
+		inv.ReadsOthers = func() error { return errors.New("not chosen") }
+		if r := e.operation(inv, "", "chat", "updates"); r.ExitCode == 0 || !strings.Contains(r.Stderr, base.T("en", "cli.member.chat_others", "reason", "not chosen")) {
+			t.Fatalf("%q: %v", author, r)
+		}
+		inv.ReadsOthers = func() error { return nil }
+		if r := e.operation(inv, "", "chat", "updates"); r.ExitCode != 0 || !strings.Contains(r.Stdout, "outside") {
+			t.Fatalf("%q: %v", author, r)
+		}
 	}
 }
 

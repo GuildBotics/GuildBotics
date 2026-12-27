@@ -142,7 +142,7 @@ func (d Dispatcher) Next(ctx context.Context, now time.Time) (*Batch, error) {
 			}
 			seen[thread] = true
 			due, _ := time.Parse(time.RFC3339Nano, recordText(first, "next_attempt_at"))
-			if due.After(now) && !wakeRetry(first, rows) {
+			if due.After(now) && !d.wakeRetry(first, rows) {
 				continue
 			}
 			if owed, ok := first["notice_owed"].(map[string]any); ok {
@@ -203,14 +203,17 @@ func outage(err error) bool {
 	return history || ok && service.IsUnavailable()
 }
 
-func wakeRetry(first map[string]any, rows []map[string]any) bool {
+// wakeRetry is whether someone of the team wrote in first's thread since its
+// attempt, which is retried at once then.
+func (d Dispatcher) wakeRetry(first map[string]any, rows []map[string]any) bool {
 	if first["last_error_category"] != "failed" {
 		return false
 	}
 	thread := recordText(first, "thread_id")
 	wake := max(recordText(first, "wake_cursor"), position(first))
 	return slices.ContainsFunc(rows, func(row map[string]any) bool {
-		return recordText(row, "thread_id") == thread && position(row) > wake
+		return recordText(row, "thread_id") == thread && position(row) > wake &&
+			slices.ContainsFunc(d.People, func(p Person) bool { return p.Account == recordText(row, "author_id") })
 	})
 }
 
@@ -436,7 +439,9 @@ func recordNumber(value any) int {
 type Failure struct {
 	// Unavailable is a provider outage: it spends no attempt.
 	Deferred, Unavailable bool
-	Category, At, Hint    string
+	// Final is a failure only the person can mend, and then asks again.
+	Final              bool
+	Category, At, Hint string
 	// Notice is what the source thread is told at once of a failure its
 	// retries do not mend by themselves, such as a run no machine is large
 	// enough for.
@@ -463,7 +468,7 @@ func (d Dispatcher) Complete(ctx context.Context, batch *Batch, record *observab
 		d.event(batch, attempt, "workflow.rate_limited", map[string]any{"category": category, "retry_after_at": failure.At,
 			"retry_after_text": failure.Hint, "subject_id": subject.EventID, "source_event_id": subject.EventID})
 	}
-	if !failure.Unavailable && attempt >= batch.Limit {
+	if !failure.Unavailable && (failure.Final || attempt >= batch.Limit) {
 		return d.giveUp(ctx, batch, failure, category, now)
 	}
 	if category == "rate_limited" || failure.Notice != "" {
@@ -496,7 +501,7 @@ func (d Dispatcher) giveUp(ctx context.Context, batch *Batch, failure Failure, c
 	if owed {
 		owing := map[string]any{"category": failure.Category, "retry_after_at": failure.At, "retry_after_text": failure.Hint, "notice": failure.Notice}
 		// The retold notice is checked against the input the run saw.
-		if cursor, ok := batch.Invocation.Payload["context_cursor"]; ok {
+		if cursor, ok := batch.Invocation.Payload["context_cursor"]; ok && !failure.Final {
 			owing["context_cursor"], owing["self_user_id"] = cursor, subject.SelfUserID
 		}
 		return d.Store.settle(d.Service, d.Person, subject.ChannelID, []string{subject.EventID}, map[string]any{
@@ -504,7 +509,12 @@ func (d Dispatcher) giveUp(ctx context.Context, batch *Batch, failure Failure, c
 			"next_attempt_at": base.FormatRFC3339(now.Add(backoff(batch.Limit)).UTC()), "notice_owed": owing,
 		})
 	}
-	if err := d.Store.settle(d.Service, d.Person, subject.ChannelID, []string{subject.EventID}, nil); err != nil {
+	ids := []string{subject.EventID}
+	if failure.Final {
+		// The notice answers everything the run was given.
+		ids = append(ids, batch.IDs...)
+	}
+	if err := d.Store.settle(d.Service, d.Person, subject.ChannelID, ids, nil); err != nil {
 		return err
 	}
 	d.event(batch, batch.Limit, "chat_dispatch.abandoned", map[string]any{"error_category": category})
@@ -546,8 +556,9 @@ func (d Dispatcher) notice(ctx context.Context, batch *Batch, failure Failure, n
 		return true, nil
 	}
 	// A failed guest may have been overtaken by another participant; an
-	// attempt that saw no input cannot have been.
-	if raw, ok := batch.Invocation.Payload["context_cursor"]; ok {
+	// attempt that saw no input cannot have been, and a request given up at
+	// once is always told.
+	if raw, ok := batch.Invocation.Payload["context_cursor"]; ok && !failure.Final {
 		var last string
 		if err := base.DecodeJSON(raw, &last); err != nil {
 			return false, err

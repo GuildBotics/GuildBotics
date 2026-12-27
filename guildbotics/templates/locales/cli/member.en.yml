@@ -15,6 +15,7 @@ en:
   instruct_lane: "The ticket is neither Ready nor In progress."
   instruct_interactive: "The work is interactive."
   instruct_blocked: "A blocking ticket is open."
+  instruct_tool: "The AI CLI tool of this member is not selected for schedules and patrols. Select it under Settings → Agent execution environment."
   instruct_reply: "Comment on %{url} explaining how you will apply the instruction."
   instruction_closed: "Instruction saved for %{url}. No run started because the work item is closed."
   instruction_held: "Instruction saved for %{url}. No run started because patrol selection is on hold."

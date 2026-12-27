@@ -20,10 +20,10 @@ func (w Work) uses() []string {
 	return []string{use}
 }
 
-// ToolsAllowed is why the member person's command name does not start for
-// source: an AI CLI tool it needs is not allowed there. A command that cannot
+// ToolsAllowed is why the member person's command name with args does not
+// start for source: an AI CLI tool it needs is not allowed there. A command that cannot
 // be read is the run's to report.
-func (r *Runner) ToolsAllowed(s Setting, person, name, source string) error {
+func (r *Runner) ToolsAllowed(s Setting, person, name, source string, args ...string) error {
 	configDir := filepath.Join(s.Workspace, ".guildbotics", "config")
 	team, err := config.LoadTeam(configDir, s.IdentityRoot)
 	if err != nil {
@@ -34,18 +34,18 @@ func (r *Runner) ToolsAllowed(s Setting, person, name, source string) error {
 	if err != nil {
 		return nil
 	}
-	_, err = r.allowedTools(roots, path, team.Language, person, Work{Source: source}.uses())
+	_, err = r.allowedTools(roots, path, team.Language, person, Work{Source: source}.uses(), args)
 	return err
 }
 
-// allowedTools are the AI CLI tools the command at path says it needs, all
-// allowed for uses; or why one of them is not.
-func (r *Runner) allowedTools(roots config.CommandRoots, path, language, person string, uses []string) ([]string, error) {
+// allowedTools are the AI CLI tools the command at path says it needs for
+// args, all allowed for uses; or why one of them is not.
+func (r *Runner) allowedTools(roots config.CommandRoots, path, language, person string, uses, args []string) ([]string, error) {
 	if r.ToolLogin == nil {
 		return nil, nil
 	}
 	var tools []string
-	for _, need := range roots.Needs(path, language, person) {
+	for _, need := range roots.Needs(path, language, person, args...) {
 		if need.Kind != "cli_agent" {
 			continue
 		}

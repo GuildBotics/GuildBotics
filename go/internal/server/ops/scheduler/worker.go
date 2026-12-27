@@ -325,7 +325,7 @@ func (m *member) allowed(r *running, line, source string) bool {
 	if err != nil || len(words) == 0 || r.opts.Runner == nil {
 		return true
 	}
-	if err := r.opts.Runner.ToolsAllowed(r.opts.Setting, m.person, words[0], source); err != nil {
+	if err := r.opts.Runner.ToolsAllowed(r.opts.Setting, m.person, words[0], source, words[1:]...); err != nil {
 		if reason := environment.Spoken(err, m.language); reason != m.toolProblems[line] {
 			r.opts.Setting.Log.Warn(base.T(m.language, "drivers.task_scheduler.environment_deferred", "reason", reason), "person", m.person, "command", words[0])
 			m.toolProblems[line] = reason
@@ -392,7 +392,7 @@ func (m *member) disposition(ctx context.Context, r *running, name string, refus
 	if refusal == nil || refusal.Code == "execution_duplicate" {
 		return succeeded
 	}
-	if refusal.Code == "execution_deferred" || refusal.Code == "execution_interrupted" || ctx.Err() != nil {
+	if refusal.Code == "execution_deferred" || refusal.Code == "execution_interrupted" || refusal.FailureCategory == commands.ToolNotAllowed || ctx.Err() != nil {
 		return deferred
 	}
 	r.opts.Setting.Log.Warn("member command failed", "person", m.person, "command", name, "code", refusal.Code)

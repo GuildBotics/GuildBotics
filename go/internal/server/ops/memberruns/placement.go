@@ -86,8 +86,9 @@ func (p *Placer) Place(ctx context.Context, run commands.Placing) (*commands.Pla
 		return nil, &commands.PlacementFailure{Code: "member_runners_disabled", ErrorType: "CommandError",
 			Say: commands.Said("cli.server.member_runners_disabled"), Deferred: true}
 	case errors.Is(err, ErrToolsNotChosen):
-		return nil, &commands.PlacementFailure{Code: "member_runner_tools", ErrorType: "CommandError",
-			Say: commands.Said("cli.server.member_runner_tools"), Deferred: true}
+		// A chat request is told; other work waits for its next run.
+		return nil, &commands.PlacementFailure{Code: commands.ToolNotAllowed, ErrorType: "CommandError",
+			Say: commands.Said("cli.server.member_runner_tools"), Deferred: c.WorkKind != "chat"}
 	case err != nil:
 		if refusal, ok := errors.AsType[diskRefusal](err); ok {
 			return nil, &commands.PlacementFailure{Code: "member_disk_paused", ErrorType: "CommandError", Say: refusal.Render, Deferred: true}

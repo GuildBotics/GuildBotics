@@ -124,11 +124,19 @@ function TermsDialog({
         <Checkbox.Group
           label={t("setup.intelligence.environment.selectMachines")}
           value={machines}
-          onChange={setMachines}
+          // No other machine gets a tool the Hub does not have.
+          onChange={(chosen) => setMachines(chosen.includes(HUB_MACHINE) ? chosen : [])}
         >
           <Stack gap="xs" mt="xs">
             {toolMachines.map((machine) => (
-              <Checkbox key={machine.value} {...machine} disabled={save.isPending} />
+              <Checkbox
+                key={machine.value}
+                {...machine}
+                disabled={
+                  save.isPending ||
+                  (machine.value !== HUB_MACHINE && !machines.includes(HUB_MACHINE))
+                }
+              />
             ))}
           </Stack>
         </Checkbox.Group>

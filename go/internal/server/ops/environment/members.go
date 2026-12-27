@@ -4,7 +4,6 @@ import (
 	"encoding/json/v2"
 	"maps"
 	"slices"
-	"strings"
 
 	"guildbotics/go/internal/config"
 	"guildbotics/go/internal/wire"
@@ -71,9 +70,7 @@ func scheduled(roots config.CommandRoots, team config.Team, identityRoot, person
 	}
 	for _, line := range lines {
 		words, _ := line.(string)
-		name, _, _ := strings.Cut(strings.TrimSpace(words), " ")
-		path, err := roots.Resolve(name, team.Language, person)
-		if err == nil && slices.ContainsFunc(roots.Needs(path, team.Language, person), func(need config.Need) bool { return need.Kind == "cli_agent" }) {
+		if slices.ContainsFunc(roots.LineNeeds(words, team.Language, person), func(need config.Need) bool { return need.Kind == "cli_agent" }) {
 			return true
 		}
 	}

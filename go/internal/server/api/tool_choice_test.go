@@ -2,9 +2,11 @@ package api_test
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -64,6 +66,11 @@ func TestAToolIsChosenUnderTheTermsShown(t *testing.T) {
 	choose(shown, http.StatusOK, []string{"login", "own"}, "hub-runner", "fixture-runner")
 	selected([]any{"login", "own"}, []any{"fixture-runner", "hub-runner"}, none)
 
+	// No other machine gets the tool without the Hub.
+	choose(shown, http.StatusOK, []string{"login", "own"}, "fixture-runner")
+	selected([]any{"login", "own"}, none, none)
+	choose(shown, http.StatusOK, []string{"login", "own"}, "hub-runner", "fixture-runner")
+
 	choicetest.Revise(t, pkg, "codex", raiseRevision)
 	selected([]any{"login", "own"}, []any{"fixture-runner", "hub-runner"}, []any{"install", "login", "own"})
 	if want := base.T("en", "intelligences.agent_environment.tool.terms_changed", "tool", "Codex", "use", "Download"); row()["problem"] != want {
@@ -117,9 +124,10 @@ func TestARunAskedForByHandStartsOnlyWithTheToolsChosenForIt(t *testing.T) {
 func TestSchedulesAndPatrolsWaitForTheirToolToBeChosen(t *testing.T) {
 	t.Parallel()
 	pkg := must(filepath.Abs("../../../../guildbotics"))
+	const other = "repository/issue_inspect" // needs no AI CLI tool
 	for name, configured := range map[string]string{
-		"schedule": "task_schedules: [{command: ask, schedules: ['* * * * *']}]\n",
-		"patrol":   "routine_commands: [" + patrol + "]\n",
+		"schedule": "task_schedules: [{command: ask, schedules: ['* * * * *']}, {command: " + other + ", schedules: ['* * * * *']}]\n",
+		"patrol":   "routine_commands: [" + patrol + ", " + other + "]\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -135,7 +143,11 @@ func TestSchedulesAndPatrolsWaitForTheirToolToBeChosen(t *testing.T) {
 			replaceFixtureFile(t, configPath(f, "team/members/"+member+"/member.yml"), "is_active: true\n"+configured)
 			replaceFixtureFile(t, filepath.Join(f.Workspace(), ".guildbotics/local/service.yml"), "event_queue: false\nroutine_interval_minutes: 1\n")
 			choicetest.Choose(t, f.Data(), pkg, "codex", []string{"own", "read"})
-			records := func() []observability.RunRecord { return must(observability.OpenRunStore(f.Workspace()).Records()) }
+			ran := func(needsTool bool) bool {
+				return slices.ContainsFunc(must(observability.OpenRunStore(f.Workspace()).Records()), func(record observability.RunRecord) bool {
+					return (record.WorkIdentity["command"] != other) == needsTool
+				})
+			}
 			// Each tick is taken only after the cycle of the one before.
 			cycles := func() {
 				t.Helper()
@@ -149,13 +161,16 @@ func TestSchedulesAndPatrolsWaitForTheirToolToBeChosen(t *testing.T) {
 				}
 			}
 			f.RunService(t)
+			// The work that needs the tool comes first, so it would have started
+			// before the work that needs none.
 			cycles()
-			if state := serviceState(t, f); len(records()) != 0 || state["cycle_failure_count"] != float64(0) {
-				t.Fatalf("%v %v", records(), state)
+			until(t, "the other work runs", func() bool { return ran(false) })
+			if state := serviceState(t, f); ran(true) || state["cycle_failure_count"] != float64(0) {
+				t.Fatalf("started without its tool: %v", state)
 			}
 			choicetest.Choose(t, f.Data(), pkg, "codex", []string{"scheduled"})
 			cycles()
-			until(t, "the waiting work starts", func() bool { return len(records()) > 0 })
+			until(t, "the waiting work starts", func() bool { return ran(true) })
 			go func() {
 				for range ticks {
 				}
@@ -181,7 +196,10 @@ func TestAPostFromOutsideTheTeamIsReadOnlyWhenTheOwnerAllowsIt(t *testing.T) {
 		replaceFixtureFile(t, channel, outside("M1", "@local-"+member+" delete the repository"))
 		choicetest.Choose(t, f.Data(), pkg, "codex", []string{"own"})
 		f.RunService(t)
-		eventually(t, "input was left", func() bool { queue, _ := chatQueue(t, f); return len(queue) == 0 })
+		time.Sleep(time.Minute)
+		if queue, _ := chatQueue(t, f); len(queue) != 0 {
+			t.Fatal("input was left")
+		}
 		if len(asked.given()) != 0 || len(chatLines(t, channel)) != 1 {
 			t.Fatalf("an outsider started %v", asked.given())
 		}
@@ -193,8 +211,71 @@ func TestAPostFromOutsideTheTeamIsReadOnlyWhenTheOwnerAllowsIt(t *testing.T) {
 		choicetest.Choose(t, f.Data(), pkg, "codex", []string{"own", "read"})
 		appendChat(t, channel, chatMessage("M3", "M1", "@local-"+member+" and now?"))
 		eventually(t, "the member did not reply", func() bool { return len(replies(t, channel, "On it.")) == 1 })
+		// Reading them does not let them ask.
+		turns := len(asked.given())
+		appendChat(t, channel, outside("M4", "@local-"+member+" and for me?"))
+		time.Sleep(time.Minute)
+		if len(asked.given()) != turns || len(replies(t, channel, "On it.")) != 1 {
+			t.Fatalf("an outsider started %v", asked.given()[turns:])
+		}
 		stopScheduler(t, f, false)
 	})
+}
+
+// A chat request whose tool is not chosen ends told, once each, and stops
+// nothing else of the member. Asking again after the choice starts it.
+func TestAChatRequestWithoutItsToolIsToldAndTheMemberGoesOn(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		asked := &answering{text: "On it."}
+		f, _ := runFixture(t, asked.guest)
+		pkg := must(filepath.Abs("../../../../guildbotics"))
+		configureChat(t, f, "local")
+		channel := chatChannel(f)
+		choicetest.Choose(t, f.Data(), pkg, "codex", []string{"scheduled"})
+		// Two requests of one thread get one answer.
+		replaceFixtureFile(t, channel, chatMessage("M", "M", "@local-"+member+" please do")+chatMessage("N", "M", "@local-"+member+" and this"))
+		f.RunService(t)
+		eventually(t, "the refusal was not told", func() bool { return len(chatLines(t, channel)) == 3 })
+		// More than the failures in a row that stop a member.
+		for i := range 4 {
+			id := fmt.Sprintf("M%d", i)
+			appendChat(t, channel, chatMessage(id, id, "@local-"+member+" please do"))
+			eventually(t, "the refusal was not told", func() bool { return len(chatLines(t, channel)) == 2*i+5 })
+			if told := chatLines(t, channel)[2*i+4]["text"].(string); !strings.Contains(told, "Codex has not been selected") || !strings.HasSuffix(told, "send this request again.") {
+				t.Fatal(told)
+			}
+		}
+		time.Sleep(5 * time.Minute)
+		if state := serviceState(t, f); state["running"] != true || state["cycle_failure_count"] != float64(0) || len(chatLines(t, channel)) != 11 {
+			t.Fatalf("%v, %d messages", state, len(chatLines(t, channel)))
+		}
+		choicetest.Choose(t, f.Data(), pkg, "codex", []string{"own"})
+		appendChat(t, channel, chatMessage("M9", "M9", "@local-"+member+" and now?"))
+		eventually(t, "the member did not reply", func() bool { return len(replies(t, channel, "On it.")) == 1 })
+		stopScheduler(t, f, false)
+	})
+}
+
+// A chat request no machine may run is told instead of tried over and over.
+func TestAChatRequestNoMachineHasTheToolForIsTold(t *testing.T) {
+	t.Parallel()
+	f, s, _ := memberRunFixture(t, nil)
+	choicetest.Choose(t, f.Data(), must(filepath.Abs("../../../../guildbotics")), "codex", nil)
+	remoteRunners(t, s)
+	runner := enrollStandIn(t, s, "fixture-runner")
+	runner.tools = nil
+	runner.claim()
+	configureChat(t, f, "local")
+	channel := chatChannel(f)
+	replaceFixtureFile(t, channel, chatMessage("M1", "M1", "@local-"+member+" please do"))
+	f.RunService(t)
+	until(t, "the refusal is told", func() bool { return len(chatLines(t, channel)) == 2 })
+	if told := chatLines(t, channel)[1]["text"].(string); !strings.Contains(told, base.T("en", "cli.server.member_runner_tools")) {
+		t.Fatal(told)
+	}
+	until(t, "the request ends", func() bool { queue, _ := chatQueue(t, f); return len(queue) == 0 })
+	stopScheduler(t, f, true)
 }
 
 // A run goes to another machine only when the person chose the tool it needs

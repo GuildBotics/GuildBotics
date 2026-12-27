@@ -119,12 +119,36 @@ func (r CommandRoots) Options(language, person string, routine bool) ([]CommandO
 	return options, nil
 }
 
+// LineNeeds is what a schedule's or patrol's command line needs.
+func (r CommandRoots) LineNeeds(line, language, person string) []Need {
+	words, ok := commandWords(line)
+	if !ok {
+		return nil
+	}
+	path, err := r.Resolve(words[0], language, person)
+	if err != nil {
+		return nil
+	}
+	return r.Needs(path, language, person, words[1:]...)
+}
+
 // Needs is what the command at path needs to run for person: the isolated
 // environment, what it declares, what its brain runs, and what its
-// subcommands need.
-func (r CommandRoots) Needs(path, language, person string) []Need {
-	needs := map[Need]bool{{Kind: "environment"}: true}
-	r.collectNeeds(path, language, person, map[string]bool{}, needs)
+// subcommands need. args are those it is given: the command that posts
+// another one's output names that one in them.
+func (r CommandRoots) Needs(path, language, person string, args ...string) []Need {
+	needs, seen := map[Need]bool{{Kind: "environment"}: true}, map[string]bool{}
+	r.collectNeeds(path, language, person, seen, needs)
+	if filepath.Base(path) == "chat_post_command.py" {
+		for _, arg := range args {
+			line, _ := strings.CutPrefix(arg, "command=")
+			if words, ok := commandWords(line); ok && line != arg {
+				if posted, err := r.Resolve(words[0], language, person); err == nil {
+					r.collectNeeds(posted, language, person, seen, needs)
+				}
+			}
+		}
+	}
 	sorted := make([]Need, 0, len(needs))
 	for need := range needs {
 		sorted = append(sorted, need)

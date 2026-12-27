@@ -246,7 +246,12 @@ func Choose(data, pkg, tool, label string, request ChoiceRequest) error {
 			}
 			chosen.Uses[use] = terms.mark(use)
 		}
-		for _, machine := range request.Machines {
+		// No other machine gets a tool the Hub does not have.
+		machines := request.Machines
+		if !slices.Contains(machines, HubMachine) {
+			machines = nil
+		}
+		for _, machine := range machines {
 			if err := c.route(tool, label, "install"); err != nil {
 				return err
 			}

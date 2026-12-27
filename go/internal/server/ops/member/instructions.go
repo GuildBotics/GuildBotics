@@ -131,7 +131,7 @@ func (s *session) readable(service string, authors []string) error {
 	}
 	subject := s.invocation.ChatSubject
 	if slices.ContainsFunc(authors, func(author string) bool {
-		return author != "" && (subject == nil || author != subject.SelfUserID) && !s.teammate(service, author)
+		return (subject == nil || author != subject.SelfUserID) && !s.teammate(service, author)
 	}) {
 		return capability.Refusal("cli.member.chat_others", "reason", environment.Spoken(refused, s.language))
 	}

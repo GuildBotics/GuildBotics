@@ -269,6 +269,25 @@ func TestAWithdrawnChoiceEndsTheTurnUnderWay(t *testing.T) {
 	}
 }
 
+// Work that did not say it uses the tool may run on any machine, but gets no
+// login on one the tool was not chosen for.
+func TestAMachineTheToolIsNotChosenForGetsNoLogin(t *testing.T) {
+	t.Parallel()
+	tool, _ := Find("codex")
+	service := syntheticService(t, t.TempDir())
+	if err := service.seal(tool, syntheticFiles(tool, time.Now())); err != nil {
+		t.Fatal(err)
+	}
+	loan, err := service.OpenLoan("workspace", tool, "en", "fixture-runner", []string{"own"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(loan.Close)
+	if _, err := loan.Begin(t.Context(), "workspace", "en"); err == nil || !strings.Contains(err.Error(), "Codex has not been selected") {
+		t.Fatal(err)
+	}
+}
+
 func TestUsageSealsRotationBeforeFailureAndClearsMarkerOnlyForAValidReading(t *testing.T) {
 	t.Parallel()
 	tool, _ := Find("codex")
