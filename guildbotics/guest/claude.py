@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import re
+from contextlib import suppress
 from dataclasses import replace
 from datetime import UTC, datetime
 from logging import getLogger
-from typing import Any
+from typing import Any, NoReturn
 
 from guildbotics.guest.provider_process import (
     StreamJsonAdapter,
@@ -21,6 +23,7 @@ from guildbotics.guest.provider_process import (
 )
 from guildbotics.guest.turn import (
     MEMBER_TOOL_TIMEOUT_SECONDS,
+    Turn,
     TurnBroker,
     TurnError,
     start_turn,
@@ -42,6 +45,7 @@ from guildbotics.intelligences.agent_runtime.models import (
 from guildbotics.intelligences.agent_runtime.wire import (
     MEMBER_BROKER_TOKEN_ENV,
 )
+from guildbotics.utils.i18n_tool import t
 from guildbotics.utils.process_limits import STREAM_READ_LIMIT
 
 _LABEL = "Claude Code"
@@ -51,6 +55,23 @@ _SESSION_SETTINGS = json.dumps({"sandbox": {"enabled": False}}, separators=(",",
 # sandbox (the check its container images satisfy the same way). The turn is
 # root inside the microVM, and the microVM is that sandbox.
 _ENVIRONMENT = {"IS_SANDBOX": "1"}
+# Set by the host in the environment that is Claude Code's own. The turn is
+# not root there, and the managed settings put every tool in the CLI's sandbox:
+# what they do not allow is refused, and a repository's settings, which may
+# name another login or run a helper outside the sandbox, are not read. The
+# value names those settings, whose hook prints it when a session starts: a
+# CLI is given its work only once it has printed it, and so applied them.
+_POLICY_ENV = "GUILDBOTICS_CLAUDE_POLICY"
+# What starts a session without any work in it, as the Agent SDK does before
+# it has a prompt.
+_INITIALIZE = {
+    "type": "control_request",
+    "request_id": "initialize",
+    "request": {"subtype": "initialize", "hooks": None},
+}
+# How long a CLI starting may print nothing: its hook only prints.
+_START_SECONDS = 60.0
+_ISOLATED_PERMISSION_MODE = "dontAsk"
 #: The effort-mapping keys Claude Code can act on: the model it runs and the
 #: effort level it runs at.
 _EFFORT_SETTING_KEYS = frozenset({"model", "effort"})
@@ -85,7 +106,14 @@ class ClaudeStreamJsonAdapter(StreamJsonAdapter):
         conversation: ConversationRecord,
         emit: EventSink,
     ) -> AgentTerminalResult:
-        self._environment = await start_turn(context, "claude", env=_ENVIRONMENT)
+        policy = os.environ.get(_POLICY_ENV, "")
+        permission_mode = _ISOLATED_PERMISSION_MODE if policy else _PERMISSION_MODE
+        self._environment = await start_turn(
+            context,
+            "claude",
+            env={} if policy else _ENVIRONMENT,
+            own_login=bool(policy),
+        )
         broker = self._environment.broker
         args = [
             self._executable,
@@ -97,10 +125,13 @@ class ClaudeStreamJsonAdapter(StreamJsonAdapter):
             "--verbose",
             "--include-partial-messages",
             "--replay-user-messages",
-            "--settings",
-            _SESSION_SETTINGS,
+            *(
+                ("--setting-sources", "user")
+                if policy
+                else ("--settings", _SESSION_SETTINGS)
+            ),
             "--permission-mode",
-            _PERMISSION_MODE,
+            permission_mode,
             "--mcp-config",
             _claude_mcp_config(broker),
             "--strict-mcp-config",
@@ -131,12 +162,14 @@ class ClaudeStreamJsonAdapter(StreamJsonAdapter):
         active_items: dict[str, AgentEvent] = {}
         background = False
 
-        def write_user(text: str) -> None:
-            content = [{"type": "text", "text": text}]
-            message = {"type": "user", "message": {"role": "user", "content": content}}
+        def write(message: dict[str, Any]) -> None:
             process.stdin.write(
                 (json.dumps(message, ensure_ascii=False) + "\n").encode()
             )
+
+        def write_user(text: str) -> None:
+            content = [{"type": "text", "text": text}]
+            write({"type": "user", "message": {"role": "user", "content": content}})
 
         replay: asyncio.Future[bool] | None = None
         pending = ""
@@ -153,20 +186,40 @@ class ClaudeStreamJsonAdapter(StreamJsonAdapter):
                 raise
             return await replay
 
-        write_user(broker.prompt(prompt))
         policy_event = AgentEvent(
             AgentEventKind.APPROVAL,
             "policy",
-            approval=_PERMISSION_MODE,
-            details={"bash_sandbox": False},
+            approval=permission_mode,
+            details={"bash_sandbox": bool(policy)},
         )
-        events.append(policy_event)
-        await publish(emit, policy_event)
-        await process.stdin.drain()
-        self._environment.listen(deliver)
+
+        async def flush() -> None:
+            # A CLI that ended already says why in what it printed.
+            with suppress(OSError):
+                await process.stdin.drain()
+
+        async def give_work(environment: Turn) -> None:
+            events.append(policy_event)
+            await publish(emit, policy_event)
+            write_user(broker.prompt(prompt))
+            await flush()
+            environment.listen(deliver)
+
+        protected = not policy
+        if protected:
+            await give_work(self._environment)
+        else:
+            write(_INITIALIZE)
+            await flush()
         try:
             async with turn_deadline(_LABEL, self._timeout, self.interrupt) as restart:
-                while (raw := await output.next_event()) is not None:
+                while (raw := await self._next_event(output, protected)) is not None:
+                    if not protected:
+                        if _applied_policy(raw) == policy:
+                            protected = True
+                            await give_work(self._environment)
+                        elif _past_start(raw):
+                            await self._refuse_unprotected()
                     if (
                         raw.get("type") == "user"
                         and raw.get("isReplay")
@@ -293,6 +346,40 @@ class ClaudeStreamJsonAdapter(StreamJsonAdapter):
             # Claude does not report effort; use the value sent on this turn.
             effort=effective_effort,
         )
+
+    async def _next_event(
+        self, output: StreamJsonProcess, protected: bool
+    ) -> dict[str, Any] | None:
+        """The CLI's next event, which one not yet ``protected`` prints soon."""
+        try:
+            return await asyncio.wait_for(
+                output.next_event(), None if protected else _START_SECONDS
+            )
+        except TimeoutError:
+            return await self._refuse_unprotected()
+
+    async def _refuse_unprotected(self) -> NoReturn:
+        """Stop a CLI that did not show that it applied its settings."""
+        await self._stop_provider()
+        raise AgentRuntimeError(
+            AgentRuntimeErrorCategory.CONFIGURATION,
+            t("intelligences.cli_agent.claude_unprotected"),
+        )
+
+
+def _applied_policy(raw: dict[str, Any]) -> str:
+    """The managed settings a session start's hook says are applied, if any."""
+    if raw.get("subtype") != "hook_response" or raw.get("hook_event") != "SessionStart":
+        return ""
+    return str(raw.get("stdout", "")).strip()
+
+
+def _past_start(raw: dict[str, Any]) -> bool:
+    """Whether the CLI is past its start, which prints only system messages,
+    the answer to the initialization and the error it ends with."""
+    if raw.get("type") == "system":
+        return raw.get("subtype") == "init"
+    return raw.get("type") != "control_response" and not raw.get("is_error")
 
 
 def _claude_mcp_config(broker: TurnBroker) -> str:

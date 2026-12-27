@@ -23,9 +23,9 @@ type started struct {
 // start runs argv in the microVM at cwd with env, feeding it stdin and
 // closing it: a process that ends before reading it all refuses the rest,
 // and only its exit says how it ended.
-func (m *Machine) start(ctx context.Context, argv []string, cwd string, env map[string]string, stdin []byte) (started, error) {
+func (m *Machine) start(ctx context.Context, argv []string, cwd string, env map[string]string, stdin []byte, options ...msb.ExecOption) (started, error) {
 	handle, err := m.sandbox.ExecStream(ctx, argv[0], argv[1:],
-		msb.WithExecCwd(cwd), msb.WithExecEnv(env), msb.WithExecStdinPipe())
+		append(options, msb.WithExecCwd(cwd), msb.WithExecEnv(env), msb.WithExecStdinPipe())...)
 	if err != nil {
 		return started{}, err
 	}
@@ -48,11 +48,11 @@ func feed(ctx context.Context, in input, stdin []byte) (done func()) {
 	}
 }
 
-// Capture runs argv in the microVM at / with env and input, and returns
+// Capture runs argv in the microVM as root at / with env and input, and returns
 // what it writes on standard output, up to limit bytes; what it logs goes to
 // the machine's log. A process that does not exit with 0 fails.
 func (m *Machine) Capture(ctx context.Context, argv []string, input []byte, env map[string]string, limit int) ([]byte, error) {
-	p, err := m.start(ctx, argv, "/", env, input)
+	p, err := m.start(ctx, argv, "/", env, input, msb.WithExecUser(rootUser))
 	if err != nil {
 		return nil, failure("exec_failed", err, "command", argv[0])
 	}

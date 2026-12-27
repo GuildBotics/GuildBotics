@@ -24,8 +24,8 @@ type Recipe struct {
 	Steps []Step
 }
 
-// LoadRecipe reads the recipe the templates directory ships, with the AI CLI
-// tools named: a build gets no other.
+// LoadRecipe reads the recipe the templates directory ships, with only the AI
+// CLI tools named: a snapshot that has another one goes by another name.
 func LoadRecipe(templates string, tools []string) (Recipe, error) {
 	dir := filepath.Join(templates, "environment")
 	var pins struct {
@@ -53,6 +53,12 @@ func LoadRecipe(templates string, tools []string) (Recipe, error) {
 			return Recipe{}, err
 		}
 	}
+	for _, tool := range tools {
+		if !slices.ContainsFunc(provision, func(p provisioned) bool { return p.Name == tool }) {
+			return Recipe{}, fmt.Errorf("no such AI CLI: %s", tool)
+		}
+	}
+	provision = slices.DeleteFunc(provision, func(p provisioned) bool { return !slices.Contains(tools, p.Name) })
 	requirements, err := os.ReadFile(filepath.Join(dir, "requirements.txt"))
 	if err != nil {
 		return Recipe{}, err
@@ -75,7 +81,6 @@ func LoadRecipe(templates string, tools []string) (Recipe, error) {
 	node += fmt.Sprintf("curl -fsSL \"https://nodejs.org/dist/v%[1]s/%[2]s.tar.gz\" -o /tmp/node.tar.gz\necho \"$sha256  /tmp/node.tar.gz\" | sha256sum -c -\nrm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack\ntar -xzf /tmp/node.tar.gz -C /usr/local --strip-components=1 --no-same-owner \"%[2]s/bin\" \"%[2]s/include\" \"%[2]s/lib\" \"%[2]s/share\"\nrm -f /tmp/node.tar.gz\nnode --version",
 		pins.NodeVersion, archive)
 	step("node", node)
-	provision = slices.DeleteFunc(provision, func(p provisioned) bool { return !slices.Contains(tools, p.Name) })
 	var packages []string
 	for _, p := range provision {
 		if p.Package != "" {

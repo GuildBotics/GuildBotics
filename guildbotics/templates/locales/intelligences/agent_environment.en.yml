@@ -12,6 +12,8 @@ en:
     not_placed: "The microsandbox runtime could not be placed under %{home}: %{error}"
     not_installed: "The microsandbox runtime (msb and libkrunfw) is not installed."
     start_failed: "Could not start the environment (resources: %{memory_mib} MiB, %{cpus} vCPU). Check available memory and CPU settings: %{error}"
+    claude_shared_path: "This environment of Claude Code cannot share %{path} with other tools."
+    setup_failed: "The environment did not start because its protection could not be set up: %{error}"
     snapshot_unreadable: "Could not read the snapshot at %{path}: %{error}"
     snapshot_layers: "The snapshot at %{path} needs a single raw disk layer in this device's root disk layout."
     snapshot_image: "The image %{reference} on this device is %{held}, not %{digest}, which the snapshot was built on."

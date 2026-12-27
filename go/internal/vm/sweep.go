@@ -106,6 +106,10 @@ var sdkVolumes = volumeStore{
 		if err == nil {
 			err = handle.Destroy(ctx)
 		}
+		// As when its own process removes it: one that does not stop is killed.
+		if err != nil && !gone(err) && handle != nil {
+			err = handle.Destroy(ctx, msb.WithDestroyForce())
+		}
 		return err
 	},
 }

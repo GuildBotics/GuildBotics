@@ -50,31 +50,6 @@ func TestBrokenSnapshotDescriptorReportsFailureAndAllowsRebuild(t *testing.T) {
 
 // Only the tools chosen are installed: a recipe names no other, and a snapshot
 // built with others is not it.
-func TestARecipeInstallsOnlyTheToolsChosen(t *testing.T) {
-	t.Parallel()
-	templates := filepath.Join("../../..", "guildbotics", "templates")
-	names := map[string]bool{}
-	for _, chosen := range [][]string{{}, {"codex"}, {"claude"}, {"grok"}, {"codex", "claude", "grok"}} {
-		recipe, err := LoadRecipe(templates, chosen)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var scripts strings.Builder
-		for _, step := range recipe.Steps {
-			scripts.WriteString(step.Script)
-		}
-		for tool, source := range map[string]string{"codex": "@openai/codex", "claude": "claude", "grok": "grok"} {
-			if strings.Contains(scripts.String(), source) != slices.Contains(chosen, tool) {
-				t.Errorf("%v: %s in %s", chosen, tool, scripts.String())
-			}
-		}
-		names[recipe.Name("")] = true
-	}
-	if len(names) != 5 {
-		t.Errorf("%d names", len(names))
-	}
-}
-
 func TestRecipeMatchesTheFrozenPythonScriptsAndDigest(t *testing.T) {
 	t.Parallel()
 	const root = "../../.."

@@ -72,6 +72,10 @@ func Open(ctx context.Context, home string, files fs.FS) (*Runtime, error) {
 	if !strings.HasPrefix(resolved.MSBPath, home+string(filepath.Separator)) {
 		return nil, failure("not_placed", failure("runtime_elsewhere", nil, "path", resolved.MSBPath), "home", home)
 	}
+	// Its disks are not encrypted by the runtime: no other account reads them.
+	if err := os.Chmod(home, 0o700); err != nil {
+		return nil, failure("not_placed", err, "home", home)
+	}
 	info, err := msb.DefaultBackendInfo()
 	if err == nil && info.Kind != msb.BackendLocal {
 		err = failure("backend_not_local", nil, "kind", string(info.Kind))
