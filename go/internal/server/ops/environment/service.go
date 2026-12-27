@@ -308,7 +308,7 @@ func (s *Service) prepareClaude(ctx context.Context) error {
 	}
 	build := env.ClaudeBuild{Home: home, Nameservers: s.resolvers()(), Runtime: runtime, Output: func(line string) { s.Log.Info(line) }, Log: s.Log}
 	ready, err := build.Prepare(ctx, recipe, images)
-	if err != nil {
+	if err != nil || len(ready) < len(images) {
 		return err
 	}
 	return build.Prune(ctx, ready)

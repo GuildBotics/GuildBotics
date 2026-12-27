@@ -139,6 +139,8 @@ type standIn struct {
 	tools []string
 	// claude is what the machine tells of its login of Claude Code.
 	claude *ci.ClaudeLogin
+	// unprepared is a machine that could prepare no environment.
+	unprepared bool
 }
 
 func enrollStandIn(t *testing.T, s *branviltest.Server, name string) standIn {
@@ -160,6 +162,10 @@ func (r standIn) claimWithDisk(disk *ci.Disk) map[string]any {
 		Machine:    &ci.Machine{LogicalCPUs: 8, TotalMemoryMiB: 16384, AvailableMemoryMiB: 16384},
 		MemberRuns: &ci.MemberInventory{Snapshots: snapshots, Claude: r.claude, Checkouts: []string{}, Preparation: &ci.PreparationState{State: ci.PreparationReady}}}
 	report.Machine.Disk = disk
+	if r.unprepared {
+		report.MemberRuns.Snapshots = []string{}
+		report.MemberRuns.Preparation = &ci.PreparationState{State: ci.PreparationFailed, Reason: ci.FailureSnapshot}
+	}
 	data := must(json.Marshal(report))
 	request := must(http.NewRequest("POST", r.base+"/claim", bytes.NewReader(data)))
 	request.Header.Set("Authorization", "Bearer "+r.token)

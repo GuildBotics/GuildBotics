@@ -310,11 +310,15 @@ type ClaudeBuild struct {
 
 // Prepare has the environment of recipe on images, the recipe's own among them,
 // and answers the names of the snapshots that are ready. A build that failed
-// waits for its retry.
+// waits for its retry, and one that runs elsewhere, as in a sign-in, for the
+// next call.
 func (c ClaudeBuild) Prepare(ctx context.Context, recipe Recipe, images []ClaudeImage) (ready []string, err error) {
 	for _, image := range images {
 		name := recipe.Name(image.Digest)
 		status, failed := ReadSnapshotStatus(claudeSnapshots(c.Home), name)
+		if failed == nil && status.State == SnapshotBuilding {
+			continue
+		}
 		if failed == nil && status.NeedsBuild(time.Now()) {
 			_, failed = c.run(ctx, recipe, image)
 		} else if failed == nil {

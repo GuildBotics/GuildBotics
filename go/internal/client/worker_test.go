@@ -244,6 +244,13 @@ func preparationReportsActualWork(ctx context.Context, c *vmtest.Checks, home, r
 	keys, err := r.VolumeKeys(ctx, environment.BuildCacheVolumePrefix)
 	c.Expect(err == nil && slices.Equal(keys, []string{kept}), "the build caches: %v %v", keys, err)
 
+	// A check that fails takes nothing away from what is prepared here.
+	checkAgain()
+	w.Inventory(ctx, api)
+	next("preparation").reply <- func(w http.ResponseWriter) { w.WriteHeader(http.StatusServiceUnavailable) }
+	report = settled()
+	c.Expect(state(report) == `{"state":"failed","reason":"check"}` && slices.Equal(report.Snapshots, []string{snapshot}), "a failed check: %+v", report)
+
 	// A checkout the Hub no longer keeps loses its clones' disk, and then
 	// its directory, which the inventory reports.
 	work := filepath.Join(workRoot, "work")

@@ -123,8 +123,12 @@ func TestClaudeCodeWorksOnlyWhereThePersonSignedIn(t *testing.T) {
 	first.claude = &ci.ClaudeLogin{Contract: "api-key", State: string(environment.ClaudeReady), ID: "two"}
 	report()
 	refusal("- fixture-runner: " + environment.ClaudeNotSetUp.Text("en"))
+	// Its environment could not be prepared: the request does not wait for it.
+	first.claude, first.unprepared = login(environment.ClaudePreparing, "three"), true
+	report()
+	refusal("- fixture-runner: " + environment.ClaudePreparing.Text("en"))
 
-	first.claude = login(environment.ClaudeReady, "three")
+	first.claude, first.unprepared = login(environment.ClaudeReady, "three"), false
 	report()
 	running := asked(t, f)
 	queued(t, f)

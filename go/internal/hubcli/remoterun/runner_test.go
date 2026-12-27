@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/branvil"
 	"guildbotics/go/internal/branvil/branviltest"
 	"guildbotics/go/internal/client"
@@ -608,5 +609,35 @@ func TestARunnerSignedInToClaudeTellsWhenItIsReady(t *testing.T) {
 	write(t, filepath.Join(m.runner, "member-runs", "claude-choice.json"), `{"contract":"claude-ai"}`)
 	if told := m.worker.Inventory(t.Context(), m.api); told.Claude != nil {
 		t.Errorf("told %+v after the choice was taken back", told.Claude)
+	}
+}
+
+// While the person's sign-in, a process of its own, builds the environment of
+// Claude Code, a runner tells that it is on its way, not that it failed.
+func TestARunnerWaitsForTheEnvironmentASignInBuilds(t *testing.T) {
+	t.Parallel()
+	m := startMachine(t, true, nil, nil, func(runner string) {
+		chooseClaude(t, runner)
+		home := filepath.Join(runner, "msb-home")
+		write(t, filepath.Join(home, "claude-login.json"), `{"contract":"claude-ai","state":"ready","id":"one","disk":"disk"}`)
+		dir := environment.ClaudeSnapshotsDir(home)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		lock, err := base.TryLock(filepath.Join(dir, vm.SnapshotBuildLock))
+		if err != nil || lock == nil {
+			t.Fatalf("the build of the sign-in: %v %v", lock, err)
+		}
+		t.Cleanup(lock.Release)
+	})
+	row := m.row(func(row map[string]jsontext.Value) bool {
+		told := row["member_run_preparation"]
+		return told != nil && !slices.Contains([]string{"null", `{"state":"preparing"}`}, compact(t, told))
+	})
+	if told := compact(t, row["member_run_preparation"]); told != `{"state":"ready"}` {
+		t.Errorf("told %s", told)
+	}
+	if told := m.worker.Inventory(t.Context(), m.api).Claude; told == nil || told.State != "preparing" {
+		t.Errorf("told %+v", told)
 	}
 }

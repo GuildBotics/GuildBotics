@@ -200,7 +200,7 @@ type Hub struct {
 	runnerSeen map[string]time.Time
 	// claude is what each runner last told of Claude Code's login there, and
 	// claudeRefused the logins that work could not use since.
-	claude        map[string]environment.ClaudeLogin
+	claude        map[string]runnerClaude
 	claudeRefused map[string]string
 	dirty         bool
 	changed       chan struct{}
@@ -250,7 +250,7 @@ func Open(file string, log *slog.Logger) (*Hub, error) {
 	}
 	h := &Hub{file: file, log: log, active: map[string]activeRun{}, locations: locations,
 		runnerSeen: map[string]time.Time{}, changed: make(chan struct{}),
-		claude: map[string]environment.ClaudeLogin{}, claudeRefused: map[string]string{}}
+		claude: map[string]runnerClaude{}, claudeRefused: map[string]string{}}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if compact(h.locations, func(runner string) bool { return runner == HubRunner }) {
@@ -412,15 +412,10 @@ func (h *Hub) FillLocalCapacity(capacity *branvil.MemberRunCapacity) bool {
 			usage := ci.Capacity(machine, capacity.Limits)
 			total = &usage
 		}
-		places = append(places, placeTotal{true, HubRunner, total, capacity.Limits.MemberAllocation(), capacity.HubDiskPaused, disk, false})
+		places = append(places, placeTotal{true, HubRunner, total, capacity.Limits.MemberAllocation(), capacity.HubDiskPaused, disk})
 	}
 	for _, runner := range capacity.Remote {
-		unprepared := false
-		if ready := runner.Ready; ready != nil {
-			preparation := ready.Report.MemberRuns.Preparation
-			unprepared = preparation != nil && preparation.State == ci.PreparationFailed
-		}
-		places = append(places, placeTotal{runner.Online, runner.Name, runner.Total, runner.Allocation, runner.DiskPaused, runner.Disk, unprepared})
+		places = append(places, placeTotal{runner.Online, runner.Name, runner.Total, runner.Allocation, runner.DiskPaused, runner.Disk})
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -687,7 +682,10 @@ func (h *Hub) observe(name string, inventory *ci.MemberInventory) {
 	h.runnerSeen[name] = h.clock().Now()
 	delete(h.claude, name)
 	if told := inventory.Claude; told != nil {
-		h.claude[name] = environment.ClaudeLogin{Contract: told.Contract, State: environment.ClaudeState(told.State), ID: told.ID, Disk: told.Disk}
+		h.claude[name] = runnerClaude{
+			environment.ClaudeLogin{Contract: told.Contract, State: environment.ClaudeState(told.State), ID: told.ID, Disk: told.Disk},
+			inventory.Preparation == nil || inventory.Preparation.State != ci.PreparationFailed,
+		}
 	}
 	h.notify()
 }
@@ -1031,8 +1029,6 @@ type placeTotal struct {
 	allocation ci.Usage
 	paused     bool
 	disk       *ci.Disk
-	// unprepared is a runner that could not prepare what runs boot.
-	unprepared bool
 }
 
 // rejectUnplaceable refuses the waiting work that fits no eligible
@@ -1066,8 +1062,8 @@ func (h *Hub) rejectUnplaceable(places []placeTotal) {
 				state := h.claudeStands(claude, place.name)
 				// What a machine told before it went away may have changed there, and
 				// a runner that prepares its environment takes the work after that.
-				preparing := place.name != HubRunner && !place.unprepared && state == environment.ClaudePreparing
-				if place.online && !preparing && state != environment.ClaudeReady && state != "" {
+				underway := state == environment.ClaudePreparing && h.claude[place.name].underway
+				if place.online && !underway && state != environment.ClaudeReady && state != "" {
 					unready = append(unready, environment.ClaudeMachine{Machine: place.name, State: state})
 					continue
 				}

@@ -98,8 +98,11 @@ func capacity(limits ci.JobLimits, hubEnabled bool, remote ...remoteRunner) *bra
 			usage := ci.Capacity(runner.report.Machine, limits)
 			total = &usage
 		}
-		c.Remote = append(c.Remote, branvil.RemoteMemberCapacity{Name: runner.name, Allocation: limits.MemberAllocation(), Total: total,
-			Ready: &branvil.RemoteMemberReady{Report: clone(runner.report), Limits: limits, CI: runner.ci}})
+		offered := branvil.RemoteMemberCapacity{Name: runner.name, Allocation: limits.MemberAllocation(), Total: total}
+		if inventory := runner.report.MemberRuns; inventory != nil && len(inventory.Snapshots) > 0 {
+			offered.Ready = &branvil.RemoteMemberReady{Report: clone(runner.report), Limits: limits, CI: runner.ci}
+		}
+		c.Remote = append(c.Remote, offered)
 	}
 	return c
 }
@@ -448,6 +451,9 @@ func TestClaudeWorkWaitsForAMachineThatIsAwayOrPreparing(t *testing.T) {
 			r := report(limits)
 			r.MemberRuns.Claude = &ci.ClaudeLogin{Contract: "claude-ai", State: string(state), ID: "one", Disk: "disk"}
 			r.MemberRuns.Preparation = preparation
+			if state == environment.ClaudePreparing && preparation == nil {
+				r.MemberRuns.Snapshots = nil
+			}
 			offered := capacity(limits, false, remoteRunner{"runner", r, ci.Usage{}})
 			offered.Remote[0].Online = online
 			if online {

@@ -18,6 +18,14 @@ type claudeWork struct {
 	built func() error
 }
 
+// runnerClaude is what a runner told of Claude Code there.
+type runnerClaude struct {
+	environment.ClaudeLogin
+	// underway is whether an environment not built yet is still to come: the
+	// runner has not told that its preparation failed.
+	underway bool
+}
+
 // claudeRun is what run asks of its machine; nil when it runs no Claude Code.
 func claudeRun(run commands.Placing, device *environment.Device) *claudeWork {
 	if run.Command.Claude == nil {
@@ -101,8 +109,8 @@ func (h *Hub) claudeLogin(data, contract, machine string) (login environment.Cla
 		login, err = environment.ReadClaudeLogin(filepath.Join(data, "msb"), contract)
 		return login, true, err
 	}
-	login, told = h.claude[machine]
-	return login, told, nil
+	runner, told := h.claude[machine]
+	return runner.ClaudeLogin, told, nil
 }
 
 // claudeHere is why the Hub's own machine does not take the work now, where

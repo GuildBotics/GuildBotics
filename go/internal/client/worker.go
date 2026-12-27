@@ -138,6 +138,10 @@ func (w *Worker) Inventory(ctx context.Context, api *runner.API) ci.MemberInvent
 			if err != nil {
 				w.log.Warn("cannot prepare member VM: "+err.Error(), "stage", stage)
 				result = &ci.PreparationState{State: ci.PreparationFailed, Reason: stage}
+				// What was prepared before is still here.
+				w.mu.Lock()
+				snapshots = slices.Clone(w.state.snapshots)
+				w.mu.Unlock()
 			}
 			slices.Sort(snapshots)
 			w.finish(result, snapshots)
