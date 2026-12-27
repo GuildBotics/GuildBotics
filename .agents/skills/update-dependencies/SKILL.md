@@ -647,7 +647,9 @@ raise `revision` as section 2 says, and name them in the PR and on the ticket;
 a `withheld` one stays off until its own conditions are met, which nobody's
 choice replaces. Never accept a topic only to make the check pass. A new
 CLI, service or way to sign in needs its own topic, with the code that decides
-who starts it, what is sent and who pays.
+who starts it, what is sent and who pays, and every caller that acts on the
+decision: `go/internal/#LoadRecipe(` watches each Go function with that call
+outside the tests, also a new one.
 
 Run `check` again until it passes. If a new version cannot be judged, restore
 the old one with its lock and `packages.json` from the default branch, run
