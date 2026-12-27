@@ -5,6 +5,8 @@ ja:
     not_placed: "microsandbox ランタイムを %{home} に配置できませんでした: %{error}"
     not_installed: "microsandbox ランタイム（msb と libkrunfw）がインストールされていません。"
     start_failed: "環境を起動できませんでした（%{memory_mib} MiB・%{cpus} vCPU）。空きメモリと CPU の設定を確認してください: %{error}"
+    claude_shared_path: "Claude Code 専用の環境では、%{path} をほかのツールと共有できません。"
+    setup_failed: "環境の保護を準備できなかったため、起動しませんでした: %{error}"
     snapshot_unreadable: "%{path} のスナップショットを読めませんでした: %{error}"
     snapshot_layers: "%{path} のスナップショットには、この端末のルートディスク形式に合う raw ディスクが 1 層必要です。"
     snapshot_image: "この端末の image %{reference} は %{held} で、スナップショットのビルドに使った %{digest} ではありません。"

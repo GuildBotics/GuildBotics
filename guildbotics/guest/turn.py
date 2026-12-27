@@ -222,6 +222,7 @@ async def start_turn(
     tool_name: str,
     *,
     env: Mapping[str, str] | None = None,
+    own_login: bool = False,
 ) -> Turn:
     """Start a turn of ``tool_name`` working in ``context.cwd``.
 
@@ -230,6 +231,8 @@ async def start_turn(
         tool_name: The catalog name of the AI CLI tool.
         env: What the provider process starts with beyond what the host
             gives the turn: the tool's state, its gateway, the broker's token.
+        own_login: Whether the tool has its own login here, so that it takes
+            none of the host's.
 
     Raises:
         AgentRuntimeError: What the host refused the turn with (the tool
@@ -238,6 +241,9 @@ async def start_turn(
     """
     client = turn_window()
     started = await client.begin_turn(
-        tool_name, str(context.cwd), participant_labels=context.participant_labels
+        tool_name,
+        str(context.cwd),
+        participant_labels=context.participant_labels,
+        own_login=own_login,
     )
     return Turn(client, context, started, env or {})

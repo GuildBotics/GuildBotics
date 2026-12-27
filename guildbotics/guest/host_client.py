@@ -31,6 +31,7 @@ from guildbotics.intelligences.agent_runtime.models import (
 from guildbotics.intelligences.agent_runtime.wire import (
     HOST_TOKEN_ENV,
     HOST_URL_ENV,
+    MEMBER_BROKER_TOKEN_ENV,
     CommandFacts,
     Evidence,
     HostCallError,
@@ -82,10 +83,17 @@ class HostClient:
         return _result(response)
 
     async def begin_turn(
-        self, tool: str, cwd: str, *, participant_labels: str = ""
+        self,
+        tool: str,
+        cwd: str,
+        *,
+        participant_labels: str = "",
+        own_login: bool = False,
     ) -> HostTurn:
         """Start a turn of ``tool`` working in ``cwd``, doing the command's
-        work; the host lends the turn its login."""
+        work; the host lends the turn its login. A tool with its ``own_login``
+        here takes only the member broker's token of what is lent: a variable
+        would choose another login, and a file overwrite its own."""
         answer = await self.acall(
             "begin_turn",
             tool=tool,
@@ -94,6 +102,9 @@ class HostClient:
         )
         from guildbotics.guest.gateway_relays import trust_turn
 
+        if own_login:
+            token = answer["env"][MEMBER_BROKER_TOKEN_ENV]
+            answer |= {"env": {MEMBER_BROKER_TOKEN_ENV: token}, "turn_files": {}}
         try:
             for path, contents in answer.pop("turn_files", {}).items():
                 fd = os.open(

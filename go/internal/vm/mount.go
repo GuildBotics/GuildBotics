@@ -2,9 +2,16 @@ package vm
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
-	"sync"
+	"time"
+
+	"guildbotics/go/internal/base"
 
 	msb "github.com/superradcompany/microsandbox/sdk/go"
 )
@@ -68,16 +75,36 @@ func volume(m Mount, scratchMiB uint32, disk string) msb.MountConfig {
 	return msb.Mount.Tmpfs(msb.TmpfsOptions{SizeMiB: scratchMiB, Readonly: m.Readonly})
 }
 
-// disks are the named disks microVMs of this process hold: a disk attaches
-// to one microVM at a time, and a microVM keeps it until it has stopped.
-var disks struct {
-	sync.Mutex
-	held map[string]chan struct{}
-}
+// diskPoll is how often a held disk is tried again.
+const diskPoll = 100 * time.Millisecond
 
-// holdDisks waits until no other microVM of this process holds the named
-// disks of list, and holds them until release is called.
-func holdDisks(ctx context.Context, list []Mount) (release func(), err error) {
+// holdDisks holds the named disks of list for the microVM vm until release
+// is called, waiting for those that other microVMs hold: a disk attaches to
+// one microVM at a time, whichever process of this device started it.
+func (r *Runtime) holdDisks(ctx context.Context, vm string, list []Mount) (release func(), err error) {
+	var held []*base.FileLock
+	free := func() {
+		for _, lock := range held {
+			lock.Release()
+		}
+	}
+	defer func() {
+		if err != nil {
+			free()
+		}
+	}()
+	take := func(name string) (bool, error) {
+		lock, err := base.TryLock(filepath.Join(r.home, "held-disks", name+".lock"))
+		if lock == nil {
+			return false, err
+		}
+		if err := r.takeOver(ctx, lock.File(), vm); err != nil {
+			lock.Release()
+			return false, err
+		}
+		held = append(held, lock)
+		return true, nil
+	}
 	var names []string
 	for _, m := range list {
 		if m.Volume != "" && !m.VolumePool {
@@ -86,54 +113,61 @@ func holdDisks(ctx context.Context, list []Mount) (release func(), err error) {
 	}
 	// Taking them in one order keeps two microVMs from waiting on each other.
 	slices.Sort(names)
-	names = slices.Compact(names)
-	var held []string
-	disks.Lock()
-	if disks.held == nil {
-		disks.held = map[string]chan struct{}{}
-	}
-	disks.Unlock()
-	release = func() {
-		disks.Lock()
-		defer disks.Unlock()
-		for _, name := range held {
-			close(disks.held[name])
-			delete(disks.held, name)
-		}
-	}
-	for _, name := range names {
+	for _, name := range slices.Compact(names) {
 		for {
-			disks.Lock()
-			holder, taken := disks.held[name]
-			if !taken {
-				disks.held[name] = make(chan struct{})
-				held = append(held, name)
+			taken, err := take(name)
+			if err != nil {
+				return nil, err
 			}
-			disks.Unlock()
-			if !taken {
+			if taken {
 				break
 			}
 			select {
-			case <-holder:
+			case <-time.After(diskPoll):
 			case <-ctx.Done():
-				release()
 				return nil, ctx.Err()
 			}
 		}
 	}
-	disks.Lock()
 	for i := range list {
 		m := &list[i]
 		if m.Volume == "" || !m.VolumePool {
 			continue
 		}
 		root := m.Volume
-		for n := 2; disks.held[m.Volume] != nil; n++ {
+		for n := 2; ; n++ {
+			taken, err := take(m.Volume)
+			if err != nil && !errors.Is(err, errLeft) {
+				return nil, err
+			}
+			if taken {
+				break
+			}
 			m.Volume = root + "-" + strconv.Itoa(n)
 		}
-		disks.held[m.Volume] = make(chan struct{})
-		held = append(held, m.Volume)
 	}
-	disks.Unlock()
-	return release, nil
+	return free, nil
+}
+
+// errLeft is a disk that a microVM of an ended process may still have.
+var errLeft = errors.New("the microVM left on the disk could not be removed")
+
+// takeOver records in a disk's lock file that vm holds it, once the microVM
+// recorded before is gone: one whose process ended without removing it may
+// still have the disk attached.
+func (r *Runtime) takeOver(ctx context.Context, file *os.File, vm string) error {
+	before, err := io.ReadAll(file)
+	if err != nil {
+		return err
+	}
+	if len(before) > 0 {
+		if err := r.bootStorage().destroy(ctx, string(before)); err != nil && !gone(err) {
+			return fmt.Errorf("%w: %w", errLeft, err)
+		}
+	}
+	if err := file.Truncate(0); err != nil {
+		return err
+	}
+	_, err = file.WriteAt([]byte(vm), 0)
+	return err
 }
