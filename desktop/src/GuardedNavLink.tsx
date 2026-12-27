@@ -60,7 +60,8 @@ export function GuardedNavLink({
         <span className="nav-item-label">{label}</span>
         {children}
         {attention && (
-          <span className="nav-status-indicator">
+          // The entry's own tooltip says why, wherever the pointer is on it.
+          <span className="nav-status-indicator" style={{ pointerEvents: "none" }}>
             <AttentionDot label={attention} />
           </span>
         )}

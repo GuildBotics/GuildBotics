@@ -5,7 +5,6 @@ import {
   Card,
   Code,
   Group,
-  Indicator,
   Select,
   Stack,
   Tabs,
@@ -16,7 +15,7 @@ import {
 import { Check } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Navigate, useNavigate } from "react-router";
-import { AttentionDot } from "../ui/AttentionDot";
+import { AttentionCorner, AttentionDot } from "../ui/AttentionDot";
 import { Header } from "../ui/Header";
 import { readStored, writeStored } from "../ui/storage";
 import { useOwnerPulls, useWorkspaceRepos } from "./query/hooks";
@@ -146,6 +145,7 @@ function RepositoryLists({
     (sum, [path, count]) => sum + (path === repo ? 0 : count),
     0,
   );
+  const attention = elsewhere ? t("pulls.ownerElsewhere", { count: elsewhere }) : undefined;
   const key = "branvil.repository." + workspace;
   const target = (path: string) =>
     tab === "ci" || tab === "releases" ? href[tab](workspace, path) : href.repo(path);
@@ -168,10 +168,10 @@ function RepositoryLists({
               {repo}
             </Text>
           ) : (
-            <Indicator disabled={!elsewhere} color="var(--color-warning)" size={10} withBorder>
+            <AttentionCorner title={attention}>
               <Select
                 aria-label={t("pulls.repository")}
-                title={elsewhere ? t("pulls.ownerElsewhere", { count: elsewhere }) : undefined}
+                title={attention}
                 w={220}
                 maw="100%"
                 value={repo}
@@ -193,7 +193,7 @@ function RepositoryLists({
                 }}
                 onChange={(path) => path && navigate(target(path))}
               />
-            </Indicator>
+            </AttentionCorner>
           ))}
       </Group>
       {query.error && <ErrorMessage error={query.error} />}

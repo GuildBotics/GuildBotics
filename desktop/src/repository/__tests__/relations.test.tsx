@@ -773,6 +773,7 @@ describe("relations", () => {
     const { client, unmount } = renderApp("/workspaces/acme/task-flow");
     const button = await screen.findByRole("button", { name: "New 1" });
     expect(button).toHaveAccessibleDescription("1 unseen");
+    expect(button.closest(".mantine-Indicator-root")).toHaveAttribute("title", "1 unseen");
     const entry = within(screen.getByRole("navigation", { name: "Main" })).getByRole("link", {
       name: /^Ticket management/,
     });
@@ -788,6 +789,7 @@ describe("relations", () => {
     expect(entry).toHaveAccessibleName("Ticket management");
     const dots = () => within(freshPanel()).queryAllByRole("img", { name: "Unseen" });
     expect(dots()).toHaveLength(2);
+    expect(dots()[0]).toHaveAttribute("title", "Unseen");
     expect(button).toHaveAccessibleDescription("");
     arrive("8");
     await waitFor(() => expect(dots()).toHaveLength(3));

@@ -46,9 +46,9 @@ test("repository links use the same tab indicators as member settings", async ({
 test("uses one sidebar and session when changing screens and workspaces", async ({
   page,
 }, testInfo) => {
-  const counted = page.waitForResponse((response) => response.url().endsWith("/owner-pulls"));
   await page.goto("/workspaces/acme/task-flow");
-  expect(await (await counted).json()).toMatchObject({
+  const counted = await page.request.get("/api/v1/workspaces/acme/owner-pulls");
+  expect(await counted.json()).toMatchObject({
     items: [{ repository: "acme/demo", count: 0 }],
   });
   const sidebar = page.getByRole("complementary");

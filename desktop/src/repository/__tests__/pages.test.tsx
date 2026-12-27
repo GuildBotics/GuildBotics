@@ -423,13 +423,18 @@ describe("pages", () => {
         "Pull requests waiting for you in other repositories: 2",
       ),
     );
+    // The dot on the corner says it too.
+    expect(filter.closest(".mantine-Indicator-root")).toHaveAttribute(
+      "title",
+      "Pull requests waiting for you in other repositories: 2",
+    );
     await user.click(filter);
     const option = (name: RegExp) => screen.findByRole("option", { name });
-    expect(
-      within(await option(/acme\/web/)).getByRole("img", {
-        name: "Pull requests waiting for you: 2",
-      }),
-    ).toBeVisible();
+    const dot = within(await option(/acme\/web/)).getByRole("img", {
+      name: "Pull requests waiting for you: 2",
+    });
+    expect(dot).toBeVisible();
+    expect(dot).toHaveAttribute("title", "Pull requests waiting for you: 2");
     // Only the shown repository's wait: the filter itself has nothing more to point at.
     answer = waiting(0);
     act(() => applyChange({ kind: "pull", path: "acme/web", id: "1" }, client));

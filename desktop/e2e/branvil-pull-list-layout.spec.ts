@@ -389,12 +389,24 @@ test.describe("entries that need a look", () => {
       const dots = entries.map((entry) => entry.getByRole("img"));
       const boxes = () => Promise.all(dots.map(async (dot) => (await dot.boundingBox())!));
       for (const dot of dots) await expect(dot).toHaveCSS("animation-name", "none");
+      // The dot leaves the hover to the entry, whose tooltip is the only one.
+      await dots[0].hover({ force: true });
+      await expect(page.getByRole("tooltip")).toHaveText("対応待ちのプルリクエスト 3 件");
+      await expect(dots[0]).toHaveCSS("pointer-events", "none");
+      await page.mouse.move(900, 900);
+      await expect(page.getByRole("tooltip")).toHaveCount(0);
       const [repositories, tickets] = await boxes();
       expect(repositories.x).toBe(tickets.x);
       await captureRepositoryScreen(page, "attention-menu", width);
 
       const filter = page.getByRole("combobox", { name: "リポジトリ" });
       await expect(filter).toHaveAccessibleDescription("ほかのリポジトリに対応待ちのプルリクエスト 2 件");
+      // What is under the pointer on the corner dot carries the reason too.
+      const corner = page.locator(".mantine-Indicator-indicator");
+      await corner.hover();
+      expect(await corner.evaluate((dot) => dot.closest("[title]")?.getAttribute("title"))).toBe(
+        "ほかのリポジトリに対応待ちのプルリクエスト 2 件",
+      );
       await filter.click();
       await expect(page.getByRole("option", { name: /acme\/web/ }).getByRole("img")).toBeVisible();
       await captureRepositoryScreen(page, "attention-filter", width);
