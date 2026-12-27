@@ -14,6 +14,8 @@ import (
 	"guildbotics/go/internal/branvil"
 	"guildbotics/go/internal/branvil/store"
 	"guildbotics/go/internal/config"
+	"guildbotics/go/internal/environment"
+	"guildbotics/go/internal/environment/choicetest"
 	"guildbotics/go/internal/protocol"
 	"guildbotics/go/internal/server"
 	"guildbotics/go/internal/server/branvilvault"
@@ -66,6 +68,9 @@ func TestTransferStoppedHub(t *testing.T) {
 		t.Fatal("expected distinct public keys")
 	}
 	must(workspace.WriteActive(data, source))
+	choicetest.Choose(t, data, "", "codex", nil)
+	choices, err := os.ReadFile(join(data, environment.ChoicesFile))
+	must(err)
 	secrets := func(home, root string, k config.Keychain) *config.SecretStore {
 		s, err := config.NewSecretStore(base.NewSharedWrites(join(home, "identity"), root), config.WorkspaceScope, device(home, k))
 		must(err)
@@ -145,6 +150,9 @@ func TestTransferStoppedHub(t *testing.T) {
 	load(0)
 	load(0)
 	run(linux, b, 0, "check")
+	if moved, err := os.ReadFile(join(data, environment.ChoicesFile)); err != nil || !bytes.Equal(moved, choices) {
+		t.Fatalf("the tools chosen did not move: %v", err)
+	}
 	root, err := workspace.ReadActive(data)
 	must(err)
 	for path, want := range map[string]string{join(source, member): original, join(root, member): `{"is_active":true}`} {

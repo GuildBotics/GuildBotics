@@ -40,23 +40,41 @@ func runtimeHome(data string) string { return filepath.Join(data, "msb") }
 // Device is the preflight of a workspace on this device.
 type Device struct {
 	Resources config.Resources
-	// Snapshot is the ready snapshot's directory, "" for none.
-	Snapshot string
 	// Image is the declared base image, nil for the recipe's own.
 	Image *config.BaseImage
-	// Refusal is why no command can start here, nil when one can; Warning
-	// is what a command runs on that the declaration does not name.
-	Refusal, Warning error
+	// Warning is what a command runs on that the declaration does not name.
+	Warning error
 
+	// refusal is why what the workspace asks for is not ready, nil when it is
+	// at snapshot; parts are ready with only some of its AI CLI tools.
+	refusal    error
+	snapshot   string
+	parts      []Part
+	partial    error
 	view       DeviceView
 	dnsProblem error
+}
+
+// Boot is the snapshot a command that needs the AI CLI tools named boots on,
+// or why it cannot start here. While the snapshot with every tool chosen is
+// not ready, one without a tool the command does not need does.
+func (d *Device) Boot(tools []string) (string, error) {
+	if d.refusal == nil {
+		return d.snapshot, nil
+	}
+	for _, p := range d.parts {
+		if p.Recipe.has(tools) {
+			return p.Path, nil
+		}
+	}
+	return "", d.refusal
 }
 
 // refuse makes err, unless nil, the refusal unless there is one already,
 // with the setting that has to change.
 func (d *Device) refuse(err error, setting string) {
-	if err != nil && d.Refusal == nil {
-		d.Refusal = err
+	if err != nil && d.refusal == nil {
+		d.refusal = err
 		d.view.ProblemSetting = setting
 	}
 }
@@ -64,8 +82,9 @@ func (d *Device) refuse(err error, setting string) {
 // View is the preflight in language.
 func (d *Device) View(language string) DeviceView {
 	view := d.view
-	refusal, warning := Spoken(d.Refusal, language), Spoken(d.Warning, language)
+	refusal, warning := Spoken(d.refusal, language), Spoken(d.Warning, language)
 	view.Problem = refusal
+	view.Snapshot.Partial = Spoken(d.partial, language)
 	if d.dnsProblem != nil {
 		view.DNS.Problem = Spoken(d.dnsProblem, language)
 	}
@@ -89,6 +108,9 @@ func Spoken(err error, language string) string {
 	}
 	if problem, ok := errors.AsType[*base.PathProblem](err); ok {
 		return problem.Text(language)
+	}
+	if refusal, ok := errors.AsType[*NotAllowed](err); ok {
+		return refusal.Text(language)
 	}
 	return err.Error()
 }
@@ -118,8 +140,13 @@ func ReadDevice(ctx context.Context, host Host, workspace string, m Machine) *De
 	home := runtimeHome(host.Data)
 	templates := filepath.Join(host.Package, "templates")
 	configDir := filepath.Join(workspace, ".guildbotics", "config")
+	choices, unreadable := ReadChoices(host.Data, host.Package)
+	var tools []string
+	if unreadable == nil {
+		tools = choices.Tools(HubMachine)
+	}
 	if m.StandIn {
-		return standInDevice(home, templates)
+		return standInDevice(home, templates, tools)
 	}
 	images, health := m.Open(ctx)
 	architecture := DeviceArchitecture()
@@ -133,7 +160,8 @@ func ReadDevice(ctx context.Context, host Host, workspace string, m Machine) *De
 		},
 	}
 	d.refuse(health, "runtime")
-	recipe, err := LoadRecipe(templates)
+	d.refuse(unreadable, "snapshot")
+	recipe, err := LoadRecipe(templates, tools)
 	if err != nil {
 		dir := filepath.Join(templates, "environment")
 		d.refuse(&vm.Failure{Key: declarationKeys + "unreadable_recipe", Params: []string{"path", dir}, Cause: err}, "declaration")
@@ -161,7 +189,7 @@ func ReadDevice(ctx context.Context, host Host, workspace string, m Machine) *De
 		d.view.Image.Digest = declared.Digests[architecture]
 		command := ImageLoadCommand(filepath.Dir(host.Data))
 		d.view.Image.LoadCommand = command
-		if d.Refusal == nil {
+		if d.refusal == nil {
 			held, err = images.HeldImageDigest(ctx, declared.Reference, recipe.Image, architecture)
 			d.refuse(err, "image")
 		}
@@ -172,15 +200,15 @@ func ReadDevice(ctx context.Context, host Host, workspace string, m Machine) *De
 		d.refuse(status.Refusal, "image")
 	}
 	d.Image = declared
-	d.readSnapshot(workspace, recipe.Name(held))
+	d.readSnapshot(workspace, recipe, held)
 	return d
 }
 
-// readSnapshot reads the workspace's snapshot name. A failed or missing
-// snapshot is built again only when nothing else keeps a command from
-// starting.
-func (d *Device) readSnapshot(workspace, name string) {
-	buildable := d.Refusal == nil
+// readSnapshot reads the workspace's snapshot of recipe on the image held. A
+// failed or missing snapshot is built again only when nothing else keeps a
+// command from starting.
+func (d *Device) readSnapshot(workspace string, recipe Recipe, held string) {
+	buildable, name := d.refusal == nil, recipe.Name(held)
 	status, err := ReadSnapshotStatus(workspace, name)
 	if err != nil {
 		d.refuse(err, "snapshot")
@@ -202,20 +230,26 @@ func (d *Device) readSnapshot(workspace, name string) {
 			setting = "building"
 		}
 		d.refuse(err, setting)
+		if buildable {
+			d.parts = recipe.Parts(workspace, held)
+			if len(d.parts) > 0 {
+				d.partial = &vm.Failure{Key: snapshotKeys + "partial", Params: []string{"tools", recipe.missing(d.parts[0].Recipe)}}
+			}
+		}
 		return
 	}
-	d.Snapshot = path
+	d.snapshot = path
 }
 
 // standInDevice is the preflight over a test's stand-in runtime under home:
 // ready, with its snapshot.
-func standInDevice(home, templates string) *Device {
-	recipe, err := LoadRecipe(templates)
+func standInDevice(home, templates string, tools []string) *Device {
+	recipe, err := LoadRecipe(templates, tools)
 	if err != nil {
 		panic("a stand-in runtime reads the recipe: " + err.Error())
 	}
 	return &Device{Resources: config.DefaultResources(),
-		Snapshot: filepath.Join(home, "snapshot"),
+		snapshot: filepath.Join(home, "snapshot"),
 		view:     DeviceView{Snapshot: SnapshotView{State: SnapshotReady.String(), Name: recipe.Name("")}},
 	}
 }

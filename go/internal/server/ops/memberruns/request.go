@@ -10,7 +10,6 @@ import (
 
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/branvil"
-	"guildbotics/go/internal/environment"
 	"guildbotics/go/internal/protocol/memberrun"
 	"guildbotics/go/internal/runner/ci"
 )
@@ -30,11 +29,11 @@ func (h *Hub) Request(w http.ResponseWriter, r *http.Request, m Machine, runner 
 		templates := filepath.Join(m.Package, "templates")
 		preparation := ci.MemberPreparation{Version: base.BuildVersion(), Enabled: route.Enabled, Images: []ci.Image{}}
 		if route.Enabled {
-			if recipe, err := environment.LoadRecipe(templates); err != nil {
+			if tools, recipe, err := runnerRecipe(m.Data, m.Package, runner); err != nil {
 				h.log.Warn("cannot read the member snapshot recipe", "error", err)
 			} else {
 				name := recipe.Name("")
-				preparation.Snapshot = &name
+				preparation.Snapshot, preparation.Tools = &name, tools
 			}
 			preparation.Images = h.preparationImages(m.Data, templates)
 		}

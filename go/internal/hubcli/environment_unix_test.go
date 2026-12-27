@@ -5,12 +5,14 @@ package hubcli
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
 
 	"guildbotics/go/internal/base/basetest"
+	"guildbotics/go/internal/environment"
 )
 
 // The tool commands speak the language of the workspace's own project: neither
@@ -54,9 +56,9 @@ func TestToolCommandsReadTheLanguageOnlyFromTheWorkspacesProject(t *testing.T) {
 	}
 }
 
-// A person can read a tool's terms before anything is installed, and is told
-// what a build downloads before it starts.
-func TestTheTermsAreReadBeforeAToolIsInstalledOrDownloaded(t *testing.T) {
+// A person reads a tool's terms before anything is installed, chooses it with
+// what they were shown, and a build downloads only what they chose.
+func TestAToolIsChosenByItsTermsBeforeItIsDownloaded(t *testing.T) {
 	t.Parallel()
 	env := cliTestEnv(t)
 	env = env.With("GUILDBOTICS_HOME", filepath.Join(env.Home, "machine"))
@@ -82,13 +84,58 @@ func TestTheTermsAreReadBeforeAToolIsInstalledOrDownloaded(t *testing.T) {
 		t.Errorf("unknown: %v %s", err, out)
 	}
 	// The device has no runtime, so the build stops after telling.
-	_, errOut, err := run("en", "--workspace", workspace, "build")
-	if err == nil {
-		t.Error("the build ran")
-	}
-	for _, tool := range []string{"codex", "claude", "grok"} {
-		if !strings.Contains(errOut, "guildbotics environment terms "+tool) {
-			t.Errorf("%s is not told: %s", tool, errOut)
+	build := func(told ...string) {
+		t.Helper()
+		_, errOut, err := run("en", "--workspace", workspace, "build")
+		if err == nil {
+			t.Error("the build ran")
 		}
+		for _, tool := range []string{"codex", "claude", "grok"} {
+			if strings.Contains(errOut, "guildbotics environment terms "+tool) != slices.Contains(told, tool) {
+				t.Errorf("want %v told: %s", told, errOut)
+			}
+		}
+	}
+	build()
+	// The terms end with the command that chooses all they offer here.
+	offered := func(tool string) []string {
+		t.Helper()
+		terms, _, err := run("en", "terms", tool)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, shown, found := strings.Cut(terms, "guildbotics environment select ")
+		if !found {
+			t.Fatal(terms)
+		}
+		shown, _, _ = strings.Cut(shown, "`")
+		return append([]string{"select"}, strings.Fields(shown)...)
+	}
+	choose := offered("codex")
+	stale := slices.Clone(choose)
+	stale[slices.Index(stale, "--judgment")+1] = "stale"
+	if _, _, err := run("en", stale...); err == nil {
+		t.Error("chosen under terms never shown")
+	}
+	build()
+	if out, errOut, err := run("en", choose...); err != nil {
+		t.Fatal(err, out, errOut)
+	}
+	build("codex")
+	if out, errOut, err := run("en", "select", "codex"); err != nil {
+		t.Fatal(err, out, errOut)
+	}
+	build()
+	// A tool that offers no use here can still be downloaded, and only that.
+	if out, errOut, err := run("en", offered("grok")...); err != nil {
+		t.Fatal(err, out, errOut)
+	}
+	build("grok")
+	choices, err := environment.ReadChoices(filepath.Join(env.Home, "machine", "data"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if view := choices.View("grok"); len(view.Uses) != 0 || !slices.Equal(view.Machines, []string{environment.HubMachine}) {
+		t.Errorf("%+v", view)
 	}
 }

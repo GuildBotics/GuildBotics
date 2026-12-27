@@ -8,6 +8,8 @@ from guildbotics.runtime.workflow_invocation import WORKFLOW_INVOCATION_KEY, Cha
 from guildbotics.utils.fileio import get_member_clone_path
 from guildbotics.utils.i18n_tool import t
 
+COMMAND_METADATA = {"requires": ["cli_agent"]}
+
 _IN_DISPATCH_COMPLETION_ATTEMPTS = 2
 
 

@@ -65,7 +65,7 @@ func readDevice(t *testing.T, host Host, workspace string, m Machine) *Device {
 // defaultSnapshot is the snapshot name of the package's own recipe.
 func defaultSnapshot(t *testing.T, host Host) string {
 	t.Helper()
-	recipe, err := LoadRecipe(filepath.Join(host.Package, "templates"))
+	recipe, err := LoadRecipe(filepath.Join(host.Package, "templates"), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -224,10 +224,10 @@ func TestDeviceDNSProblemIsRenderedEvenWhenRuntimeHealthTakesPrecedence(t *testi
 		t.Fatal(advice)
 	}
 	for _, setting := range []string{"runtime", "declaration"} {
-		device := Device{Refusal: problem, dnsProblem: problem}
+		device := Device{refusal: problem, dnsProblem: problem}
 		device.view.ProblemSetting = setting
 		if setting == "runtime" {
-			device.Refusal = errors.New("runtime failed")
+			device.refusal = errors.New("runtime failed")
 		}
 		view := device.View("en")
 		want := map[string]string{"runtime": "runtime failed", "declaration": advice}[setting]
@@ -243,7 +243,7 @@ func TestStandInRuntimeHoldsAReadySnapshotWithDefaultResources(t *testing.T) {
 	put(t, workspace, declarationFile, "dns: {nameservers: [1.1.1.1]}")
 	device := readDevice(t, host, workspace, Machine{StandIn: true})
 	view := device.View("en")
-	if device.Refusal != nil || device.Snapshot == "" || device.Resources.MemoryMiB != 4096 || device.Resources.CPUs != 2 {
+	if snapshot, err := device.Boot([]string{"codex"}); err != nil || snapshot == "" || device.Resources.MemoryMiB != 4096 || device.Resources.CPUs != 2 {
 		t.Errorf("%+v", device)
 	}
 	if view.Snapshot.State != "ready" || view.Snapshot.Name != defaultSnapshot(t, host) || view.ProblemSetting != "" {

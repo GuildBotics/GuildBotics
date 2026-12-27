@@ -59,7 +59,7 @@ func newPatrolFixture(t *testing.T, w *branviltest.World) *patrolFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	recipe, err := environment.LoadRecipe(filepath.Join(pkg, "templates"))
+	recipe, err := environment.LoadRecipe(filepath.Join(pkg, "templates"), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

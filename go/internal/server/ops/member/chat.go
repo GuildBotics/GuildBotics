@@ -150,8 +150,18 @@ func (s *session) chat(incoming io.Reader) (answer, error) {
 			fields["mode"], fields["thread_id"] = "thread", ref.ThreadID
 			result, err = chat.ListThreadEvents(s.ctx, ref.ChannelID, ref.ThreadID, p.Text("cursor"), int(p.Integer("limit")))
 		}
+		if err == nil {
+			authors := make([]string, len(result.Events))
+			for i, event := range result.Events {
+				authors[i] = event.AuthorID
+			}
+			err = s.readable(name, authors)
+		}
+		if err != nil {
+			return answer{payload: fields}, err
+		}
 		fields["next_cursor"], fields["messages"] = result.Cursor, chatEvents(result.Events)
-		return answer{payload: fields}, err
+		return answer{payload: fields}, nil
 	case "chat post", "chat reply":
 		images, err := chatImages(p.List("file"), incoming)
 		if err != nil {

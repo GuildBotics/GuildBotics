@@ -30,8 +30,9 @@ type Service struct {
 	Data, Package string
 	Keychain      config.Keychain
 	Log           *slog.Logger
-	// Prepare finds the ready snapshot and device resources for a login.
-	Prepare func(context.Context, string) (vm.Boot, Private, error)
+	// Prepare finds the workspace's ready snapshot with the tool named, and
+	// the device resources, for a login.
+	Prepare func(ctx context.Context, workspace, tool string) (vm.Boot, Private, error)
 
 	loansMu sync.Mutex
 	loans   map[string]*activeLoans
@@ -121,14 +122,38 @@ func (s *Service) Status(t Tool) Status {
 	}
 }
 
-// Refusal is why the tool cannot start a turn on this device, said in
-// lang: it is not provisioned, or its login is missing or unreadable; ""
-// when it can. A past turn's failed authentication only guides.
-func (s *Service) Refusal(t Tool, lang string) string {
-	return s.refusal(t, s.Status(t), lang)
+// Allowed is why the tool is not used in the ways named, by its terms or the
+// person's choice; nil when it is.
+func (s *Service) Allowed(t Tool, uses ...string) error {
+	choices, err := s.Choices()
+	if err != nil {
+		return err
+	}
+	return choices.Allowed(environment.HubMachine, t.Name, t.Label, uses...)
 }
 
-func (s *Service) refusal(t Tool, status Status, lang string) string {
+// Choices are the person's choices of the tools, under the package's terms.
+func (s *Service) Choices() (*environment.Choices, error) {
+	return environment.ReadChoices(s.Data, s.Package)
+}
+
+// Choose replaces what the person chose of the tool.
+func (s *Service) Choose(t Tool, request environment.ChoiceRequest) error {
+	return environment.Choose(s.Data, s.Package, t.Name, t.Label, request)
+}
+
+// Refusal is why the tool cannot start a turn on this device for the uses
+// named, said in lang: they are not allowed, it is not provisioned, or its
+// login is missing or unreadable; "" when it can. A past turn's failed
+// authentication only guides.
+func (s *Service) Refusal(t Tool, lang string, uses ...string) string {
+	return s.refusal(t, s.Status(t), lang, uses)
+}
+
+func (s *Service) refusal(t Tool, status Status, lang string, uses []string) string {
+	if err := s.Allowed(t, uses...); err != nil {
+		return environment.Spoken(err, lang)
+	}
 	reason := ""
 	switch {
 	case !status.Provisioned:
@@ -144,8 +169,8 @@ func (s *Service) refusal(t Tool, status Status, lang string) string {
 }
 
 // DisplayProblem includes a previous authentication failure without blocking a retry.
-func (s *Service) DisplayProblem(t Tool, status Status, lang string) string {
-	if reason := s.refusal(t, status, lang); reason != "" {
+func (s *Service) DisplayProblem(t Tool, status Status, lang string, uses ...string) string {
+	if reason := s.refusal(t, status, lang, uses); reason != "" {
 		return reason
 	}
 	if status.AuthenticationFailed {
@@ -195,14 +220,19 @@ func (s *Service) seal(t Tool, files config.CredentialFiles) error {
 	return config.SealCredentials(s.device(), file, label, config.CredentialFiles{auth: files[auth]})
 }
 
+// run starts the tool in its private microVM, for its login, its refresh or
+// its usage: none of them starts a tool the person did not choose.
 func (s *Service) run(ctx context.Context, workspace string, t Tool, files config.CredentialFiles, argv []string, d vm.Dialogue) (vm.PrivateSession, error) {
+	if err := s.Allowed(t); err != nil {
+		return vm.PrivateSession{}, err
+	}
 	if d.Output == nil {
 		d.Output = func([]byte) {}
 	}
 	if s.Prepare == nil || len(argv) == 0 {
 		return vm.PrivateSession{}, &vm.Failure{Key: "intelligences.inference.secret_unavailable"}
 	}
-	boot, run, err := s.Prepare(ctx, workspace)
+	boot, run, err := s.Prepare(ctx, workspace, t.Name)
 	if err != nil {
 		return vm.PrivateSession{}, err
 	}

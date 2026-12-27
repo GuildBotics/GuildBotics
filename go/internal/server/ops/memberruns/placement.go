@@ -40,14 +40,14 @@ func (p *Placer) Place(ctx context.Context, run commands.Placing) (*commands.Pla
 	}
 	c := run.Command
 	device := environment.ReadDevice(ctx, run.Host, c.Workspace, run.Guest.Machine())
-	if device.Refusal != nil {
+	if _, err := device.Boot(c.Tools); err != nil {
 		// The run refuses to start on its own.
 		return hubPlaced, nil
 	}
 	work := HubOnly()
 	var err error
 	if !run.HubOnly {
-		work, err = p.work(run.Host, c, device, app)
+		work, err = p.work(run, device, app)
 	}
 	if err != nil {
 		return nil, &commands.PlacementFailure{ErrorType: "CommandError", Say: func(string) string { return err.Error() }}
@@ -84,6 +84,10 @@ func (p *Placer) Place(ctx context.Context, run commands.Placing) (*commands.Pla
 	case errors.Is(err, ErrRunnersDisabled):
 		return nil, &commands.PlacementFailure{Code: "member_runners_disabled", ErrorType: "CommandError",
 			Say: commands.Said("cli.server.member_runners_disabled"), Deferred: true}
+	case errors.Is(err, ErrToolsNotChosen):
+		// A chat request is told; other work waits for its next run.
+		return nil, &commands.PlacementFailure{Code: commands.ToolNotAllowed, ErrorType: "CommandError",
+			Say: commands.Said("cli.server.member_runner_tools"), Deferred: c.WorkKind != "chat"}
 	case err != nil:
 		if refusal, ok := errors.AsType[diskRefusal](err); ok {
 			return nil, &commands.PlacementFailure{Code: "member_disk_paused", ErrorType: "CommandError", Say: refusal.Render, Deferred: true}
@@ -124,11 +128,9 @@ func (p *Placer) Place(ctx context.Context, run commands.Placing) (*commands.Pla
 
 // work is the run as the queue takes it: with a checkout any machine
 // holding its snapshot may run, or Hub-only.
-func (p *Placer) work(host environment.Host, c environment.Command, device *environment.Device, app *branvil.App) (*Work, error) {
-	snapshot, err := remoteSnapshot(host, device)
-	if err != nil {
-		return nil, err
-	}
+func (p *Placer) work(run commands.Placing, device *environment.Device, app *branvil.App) (*Work, error) {
+	c := run.Command
+	var err error
 	sum := sha256.Sum256([]byte(c.RunID))
 	key := hex.EncodeToString(sum[:])
 	repository, subject := "", ""
@@ -144,20 +146,37 @@ func (p *Placer) work(host environment.Host, c environment.Command, device *envi
 		}
 	}
 
-	return WithCheckout(c.RunID, Checkout{Key: key, Repository: repository, Subject: subject, Snapshot: snapshot}), nil
+	return WithCheckout(c.RunID, Checkout{Key: key, Repository: repository, Subject: subject, Snapshot: remoteSnapshot(run, device.Image)}), nil
 }
 
-// remoteSnapshot is the snapshot a runner needs for this run.
-func remoteSnapshot(host environment.Host, device *environment.Device) (Snapshot, error) {
-	if device.Image != nil {
-		recipe, err := environment.LoadRecipe(filepath.Join(host.Package, "templates"))
+// remoteSnapshot are the snapshots a runner may boot this run on: the one it
+// builds with the AI CLI tools chosen for it, or what is left of that without
+// one the run does not need.
+// Read as each runner asks, so that a waiting run follows a changed choice.
+func remoteSnapshot(run commands.Placing, image *config.BaseImage) Snapshot {
+	return NewSnapshot(image, func(runner, held string) []string {
+		_, recipe, err := runnerRecipe(run.Host.Data, run.Host.Package, runner)
 		if err != nil {
-			return Snapshot{}, err
+			run.Log.Warn("cannot read the member snapshot recipe", "error", err)
+			return nil
 		}
-		return CustomSnapshot(*device.Image, recipe), nil
+		var names []string
+		for _, recipe := range recipe.With(run.Command.Tools) {
+			names = append(names, recipe.Name(held))
+		}
+		return names
+	})
+}
+
+// runnerRecipe is the recipe runner builds, with the AI CLI tools chosen for it.
+func runnerRecipe(data, pkg, runner string) ([]string, environment.Recipe, error) {
+	choices, err := environment.ReadChoices(data, pkg)
+	if err != nil {
+		return nil, environment.Recipe{}, err
 	}
-	name := device.View("en").Snapshot.Name
-	return DefaultSnapshot(name), nil
+	tools := choices.Tools(runner)
+	recipe, err := environment.LoadRecipe(filepath.Join(pkg, "templates"), tools)
+	return tools, recipe, err
 }
 
 // recordRunner records on the run where it runs, and that its checkout was

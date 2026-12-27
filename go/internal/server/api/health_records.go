@@ -71,6 +71,9 @@ func environmentAlertConditions(view env.Status, tools []environmentTool) []map[
 			return
 		}
 		id, code := "agent-environment:device", "agent_environment_unavailable"
+		if view.Snapshot.Partial != "" {
+			code = "agent_environment_partial"
+		}
 		switch setting {
 		case "image_differs":
 			id, code = "agent-environment:image", "agent_environment_image_differs"

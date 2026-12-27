@@ -36,7 +36,7 @@ async function captureDiagnostics(page: Page, screen: string) {
   if (viewport) await page.setViewportSize(viewport);
 }
 
-test("shows usage checks from the real backend without probing missing credentials", async ({
+test("selects a tool by its terms and checks its login without probing missing credentials", async ({
   page,
 }) => {
   const usageRequests: string[] = [];
@@ -44,10 +44,36 @@ test("shows usage checks from the real backend without probing missing credentia
     if (/\/intelligences\/cli-agents\/[^/]+\/usage/.test(request.url()))
       usageRequests.push(request.url());
   });
+  // The captures name no real machine.
+  await page.route("**/-/guildbotics/api/health", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...(await response.json()), machine_name: "studio" } });
+  });
   await page.goto("/setup?section=environment&focus=agent-environment-tool-codex");
   const row = page.locator("#agent-environment-tool-codex");
   await expect(row).toBeVisible();
+  // Nothing is chosen at first: no login is offered until its terms are read.
+  await expect(row.getByText("Not selected: neither downloaded nor run.")).toBeVisible();
+  await expect(row.getByRole("button", { name: "Log in", exact: true })).toHaveCount(0);
+  await captureDiagnostics(page, "cli-tool-unselected");
+  await row.getByRole("button", { name: "Terms and selection of Codex" }).click();
+  const terms = page.getByRole("dialog", { name: "Terms and selection of Codex" });
+  const download = terms.getByRole("region", { name: "Download", exact: true });
+  await download.getByRole("checkbox", { name: "studio" }).check();
+  await captureDiagnostics(page, "cli-tool-machines");
+  await terms.getByRole("checkbox", { name: "Select “Login kept by the Hub”" }).check();
+  await terms.getByRole("checkbox", { name: "Select “Your own requests”" }).check();
+  await expect(
+    terms.getByRole("region", { name: "Runs others can start by posting" }).getByRole("checkbox"),
+  ).toHaveCount(0);
+  await captureDiagnostics(page, "cli-tool-terms");
+  await terms.getByRole("button", { name: "Save selection" }).click();
+  await expect(terms).toHaveCount(0);
+  await expect(
+    row.getByText(/^Selected for: Login kept by the Hub, Your own requests\./),
+  ).toBeVisible();
   await expect(row.getByText(/^No credentials saved on .+$/)).toBeVisible();
+  await captureDiagnostics(page, "cli-tool-selected");
   await expect(row.getByRole("button", { name: "Check again", exact: true })).toBeDisabled();
   await expect(row.getByText("Usage check succeeded", { exact: true })).toHaveCount(0);
   await expect(row.getByRole("link", { name: "Error details", exact: true })).toHaveCount(0);
@@ -59,6 +85,14 @@ test("shows usage checks from the real backend without probing missing credentia
   await page.getByRole("button", { name: "Refresh display", exact: true }).click();
   await refreshed;
   expect(usageRequests.length).toBe(before);
+  // Chosen for one's own requests alone, it runs no schedule and no patrol.
+  await page.goto("/setup?section=members&person_id=local-agent&tab=patrol");
+  await expect(
+    page.getByText(
+      "Work that uses Codex does not run: it is not selected for schedules and patrols",
+    ),
+  ).toBeVisible();
+  await captureDiagnostics(page, "cli-tool-patrol");
 });
 
 // Journey ⑤: Diagnostics against the REAL backend.

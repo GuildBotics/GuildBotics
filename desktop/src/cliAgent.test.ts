@@ -11,6 +11,7 @@ import type {
   IntelligenceConfig,
   EnvironmentToolStatus,
 } from "./api/client";
+import { selectedTool } from "./test/cliTerms";
 
 describe("usageRefetchMs", () => {
   const usage = (overrides: Partial<CliAgentUsageResponse>): CliAgentUsageResponse => ({
@@ -84,6 +85,7 @@ it.each([
       usage_check: null,
       login_command: "guildbotics environment login codex",
       terms: null,
+      selection: selectedTool,
       problem: "",
     };
     expect(cliToolStatusKey(tool)).toBe(key);

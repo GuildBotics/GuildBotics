@@ -100,7 +100,7 @@ func (s *session) serviceAccount(person map[string]any, provider string) string 
 	var account string
 	switch provider {
 	case "local", "slack":
-		return s.chatFactory(provider).ChatAccount(s.ctx, person, chat.HasSubscriptions(person))
+		account, _ = s.chatFactory(provider).ChatAccount(s.ctx, person, chat.HasSubscriptions(person))
 	case "branvil":
 		if textAt(person, "person_type") == "agent" {
 			account = cases.Fold().String(strings.TrimSpace(id))

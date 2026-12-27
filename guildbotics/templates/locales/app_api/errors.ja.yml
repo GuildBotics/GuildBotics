@@ -9,6 +9,7 @@ ja:
   member_request_too_large: "member の要求がサイズ制限を超えているか、メタデータがありません。"
   member_attachment_too_large: "チケットに添付できるファイルは 1 つ 10 MiB までです。"
   cli_agent_usage_failed: "%{label} の利用レートを取得できませんでした。原因はまだ特定できていません。対象ツールの設定で再確認するか、エラー詳細を開いてください。"
+  cli_tool_terms_changed: "選んでいる間に利用条件が変わったか、選べない内容が含まれています。利用条件を読み直してから、もう一度選んでください。"
   command_workspace_changing: "サーバーのワークスペースを切り替えています。完了後にもう一度実行してください。"
   command_cancelled: "サービスまたはサーバーが止まったため、実行を取り消しました。どこまで進んだかは実行の記録で確かめられます。"
   command_cancelled_by_user: "要求により実行を取り消しました。どこまで進んだかは実行の記録で確かめられます。"

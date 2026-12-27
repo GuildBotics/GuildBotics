@@ -27,6 +27,8 @@ import (
 type Loan struct {
 	service *Service
 	tool    Tool
+	machine string
+	uses    []string
 	root    string
 	gateway *host.Gateway
 
@@ -38,8 +40,9 @@ type Loan struct {
 }
 
 // OpenLoan prepares the command's gateway before the microVM opens its
-// network. No credential is lent until Begin.
-func (s *Service) OpenLoan(workspace string, t Tool, lang string, onDenied func(host.Route)) (*Loan, error) {
+// network. No credential is lent until Begin, and none while the person does
+// not allow the uses named on machine, which runs the tool.
+func (s *Service) OpenLoan(workspace string, t Tool, lang, machine string, uses []string, onDenied func(host.Route)) (*Loan, error) {
 	broker := t.Provision.Broker
 	var routes []host.Route
 	for _, route := range broker.Routes {
@@ -61,7 +64,7 @@ func (s *Service) OpenLoan(workspace string, t Tool, lang string, onDenied func(
 	if err != nil {
 		return nil, err
 	}
-	loan := &Loan{service: s, tool: t, root: root}
+	loan := &Loan{service: s, tool: t, machine: machine, uses: uses, root: root}
 	gateway, err := host.OpenGateway(host.Policy{
 		Provider: host.OpenAI, Origin: broker.Upstream, Routes: routes,
 	}, func(ctx context.Context, rejected string) (string, error) {
@@ -75,6 +78,15 @@ func (s *Service) OpenLoan(workspace string, t Tool, lang string, onDenied func(
 	}
 	loan.gateway = gateway
 	return loan, nil
+}
+
+// Allowed is why the loan's tool is not used in the ways named.
+func (l *Loan) Allowed(uses ...string) error {
+	choices, err := l.service.Choices()
+	if err != nil {
+		return err
+	}
+	return choices.Allowed(l.machine, l.tool.Name, l.tool.Label, uses...)
 }
 
 // Port is the gateway port the command's VM reaches.
@@ -152,6 +164,9 @@ func (l *Loan) begin(ctx context.Context, workspace, lang string, remote bool) (
 	defer l.mu.Unlock()
 	if l.files != nil {
 		return nil, nil, errLogin
+	}
+	if err := l.allowed(lang); err != nil {
+		return nil, nil, err
 	}
 	t, p := l.tool, l.tool.Provision
 	b := p.Broker
@@ -271,12 +286,24 @@ func (l *Loan) writeTurn(document []byte, standIn string, remote bool) (map[stri
 	return env, files, nil
 }
 
+// allowed is why the person no longer allows the loan's uses. Each request
+// asks again: a choice withdrawn, or terms that changed, end a turn under way.
+func (l *Loan) allowed(lang string) error {
+	if err := l.Allowed(l.uses...); err != nil {
+		return host.LoginRefusal(environment.Spoken(err, lang))
+	}
+	return nil
+}
+
 func (l *Loan) access(ctx context.Context, workspace, lang, rejected string) (string, error) {
 	if l.refused != nil {
 		return "", l.refused
 	}
 	if l.files == nil || ctx.Err() != nil {
 		return "", l.service.problem(l.tool, lang, "credentials_missing")
+	}
+	if l.refused = l.allowed(lang); l.refused != nil {
+		return "", l.refused
 	}
 	token, expiry, err := l.tool.access(l.files)
 	if err != nil {

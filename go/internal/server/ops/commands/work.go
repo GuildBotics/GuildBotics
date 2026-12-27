@@ -6,6 +6,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -29,9 +30,11 @@ type Work struct {
 	Attributes                   map[string]string
 	Invocation                   *wire.CommandRequestJsonInvocation
 	Repair                       bool
-	InvalidLine                  bool
-	After                        func(context.Context, *Started, *Refusal) *Refusal
-	Before                       func(context.Context) error
+	// ReadsOthers is work whose input holds what people outside the team wrote.
+	ReadsOthers bool
+	InvalidLine bool
+	After       func(context.Context, *Started, *Refusal) *Refusal
+	Before      func(context.Context) error
 	// Label is what the trace and events call a run a screen starts for
 	// itself, such as the command editor's assistant: its trace carries
 	// only the attributes given. "" names the run by its command.
@@ -141,18 +144,21 @@ func (r *Runner) recordingMask(setting Setting, required bool) (observability.Re
 	return observability.RedactorWithMinLength(values, minimum), failure
 }
 
-// Available checks whether the selected workspace can run a command on this Hub.
-func (r *Runner) Available(ctx context.Context, s Setting) error {
+// Available is this Hub as the selected workspace's commands run on it, or
+// why none can: whether one can depends on the AI CLI tools it needs too.
+func (r *Runner) Available(ctx context.Context, s Setting) (*environment.Device, error) {
 	if r == nil || r.Guest == nil {
-		return errors.New("command runtime unavailable")
+		return nil, errors.New("command runtime unavailable")
 	}
 	guest, err := r.Guest(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	device := environment.Host{Data: s.Data, Home: r.Home, Package: r.Package, IdentityRoot: s.IdentityRoot,
+	host := environment.Host{Data: s.Data, Home: r.Home, Package: r.Package, IdentityRoot: s.IdentityRoot,
 		Inherited: r.Inherited, Resolvers: r.Resolvers, LocalAppData: r.LocalAppData}
-	return environment.ReadDevice(ctx, device, s.Workspace, guest.Machine()).Refusal
+	device := environment.ReadDevice(ctx, host, s.Workspace, guest.Machine())
+	_, err = device.Boot(nil)
+	return device, err
 }
 
 func originalConfigError(copied *environment.Configuration, err error) error {
@@ -181,7 +187,7 @@ func (s *Started) Speak(ctx context.Context, message string) string {
 	person := s.record.MemberID
 	helper, refusal := s.runner.StartWork(s.setting, protocol.RunRequest{Command: name, Person: &person,
 		Args: []string{"topic=" + message, "context_location=Ticket"}}, s.language, Work{Source: s.record.Source,
-		Kind: s.command.WorkKind, Subject: s.command.WorkIdentity, RunID: s.record.RunID})
+		Kind: s.command.WorkKind, Subject: s.command.WorkIdentity, RunID: s.record.RunID, ReadsOthers: slices.Contains(s.uses, "read")})
 	if refusal != nil {
 		s.setting.Log.Warn("failure message helper could not be prepared", "code", refusal.Code)
 		return ""

@@ -34,9 +34,10 @@ type Tool struct {
 	} `json:"provision"`
 }
 
-// Terms words what a person reads before this device gets or uses the tool.
-func (t Tool) Terms(language string) (*environment.Terms, error) {
-	return environment.ToolTerms(t.Name, t.Provision.Package+t.Provision.Install, language)
+// Terms words what a person reads before this device gets or uses the tool,
+// as the package pkg ("" for this program's own) says it.
+func (t Tool) Terms(pkg, language string) (*environment.Terms, error) {
+	return environment.ToolTerms(pkg, t.Name, t.Provision.Package+t.Provision.Install, language)
 }
 
 // Broker describes which fields the tool expects and where it can reach.

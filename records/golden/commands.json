@@ -189,6 +189,9 @@
    "templates/commands/assistants/author_command.py": {
     "description": "Answer a request from the command editor screen or propose command changes.",
     "read_only": true,
+    "requires": [
+     "cli_agent"
+    ],
     "inputs": {
      "message": "required"
     }
@@ -196,6 +199,9 @@
    "templates/commands/assistants/troubleshoot.py": {
     "description": "Answer a troubleshooting question from the diagnostics screen.",
     "read_only": true,
+    "requires": [
+     "cli_agent"
+    ],
     "inspects": [
      "diagnostics",
      "config"
@@ -246,7 +252,11 @@
      "code_hosting_service"
     ]
    },
-   "templates/commands/workflows/chat_conversation_workflow.py": {},
+   "templates/commands/workflows/chat_conversation_workflow.py": {
+    "requires": [
+     "cli_agent"
+    ]
+   },
    "templates/commands/workflows/chat_post_command.py": {
     "requires": [
      "chat_service"
@@ -261,7 +271,10 @@
      "en": "Poll the board for one actionable ticket or PR and delegate it to the AI CLI tool.",
      "ja": "対応可能なチケットまたは PR を1件取得し、AI CLIツールへ委譲します。"
     },
-    "routine": true
+    "routine": true,
+    "requires": [
+     "cli_agent"
+    ]
    }
   }
  },

@@ -293,7 +293,7 @@ func TestTheServiceStartsWhereItsDiagnosticsLeadOutside(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.RunService(t)
-	setupFixture{f}.request(t, "POST", "/scheduler/start", nil, 200)
+	setupFixture{Fixture: f}.request(t, "POST", "/scheduler/start", nil, 200)
 	stopScheduler(t, f, true)
 	if names := namesIn(t, outside); len(names) != 0 {
 		t.Errorf("outside holds %v", names)

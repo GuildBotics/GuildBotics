@@ -25,7 +25,7 @@ const (
 // ClaudeRecipe is the recipe of the environment only Claude Code runs in.
 // Its sandbox needs Debian's bubblewrap, which Codex cannot start with.
 func ClaudeRecipe(templates string) (Recipe, error) {
-	recipe, err := RecipeFor(templates, "claude")
+	recipe, err := LoadRecipe(templates, []string{"claude"})
 	recipe.Steps = append(recipe.Steps, Step{Label: "claude-sandbox", Script: "apt-get update\n" +
 		"apt-get install -y --no-install-recommends bubblewrap socat\nrm -rf /var/lib/apt/lists/*\n" +
 		"useradd --system --home-dir " + GuestHome + " --shell /bin/sh " + claudeUser + "\n" +

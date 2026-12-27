@@ -689,7 +689,11 @@ export function systemAlertCopy(
     return { title, detail: t(`systemAlerts.keyRefusals.${refusal}`) };
   }
   const fix = DEVICE_FIXES.find((part) => part === alert.setting);
-  if (alert.code === "agent_environment_unavailable" && fix) {
+  if (
+    (alert.code === "agent_environment_unavailable" ||
+      alert.code === "agent_environment_partial") &&
+    fix
+  ) {
     return { title, detail: t(`systemAlerts.environmentFix.${fix}`, { machine }) };
   }
   const detail = SYSTEM_ALERT_DETAILS[alert.code];
@@ -711,6 +715,7 @@ export function systemAlertSetupTarget(alert: SystemAlert): string {
   if (
     alert.code === "agent_environment_slot_blocked" ||
     alert.code === "agent_environment_unavailable" ||
+    alert.code === "agent_environment_partial" ||
     alert.code === "agent_environment_image_differs" ||
     alert.code === "agent_environment_tool_unavailable"
   ) {

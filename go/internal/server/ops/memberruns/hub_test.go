@@ -38,8 +38,13 @@ func claimHub(h *Hub, machine ci.Machine, limits ci.JobLimits) {
 	h.FillLocalCapacity(&branvil.MemberRunCapacity{HubEnabled: true, HubMachine: &machine, Limits: limits})
 }
 
+// named is a snapshot every runner knows under one name.
+func named(name string) Snapshot {
+	return NewSnapshot(nil, func(string, string) []string { return []string{name} })
+}
+
 func work(id, key string) *Work {
-	return WithCheckout(id, Checkout{Key: key, Repository: "example", Subject: key, Snapshot: DefaultSnapshot("recipe")})
+	return WithCheckout(id, Checkout{Key: key, Repository: "example", Subject: key, Snapshot: named("recipe")})
 }
 
 func machine() ci.Machine {
@@ -493,7 +498,7 @@ func TestCustomWorkRequiresTheClaimingCPUsSnapshotAndCurrentImage(t *testing.T) 
 	arm, amd := "sha256:"+strings.Repeat("a", 64), "sha256:"+strings.Repeat("b", 64)
 	image := config.BaseImage{Reference: "example/agent:dev", Digests: map[string]string{"arm64": arm, "amd64": amd}}
 	custom := work("custom", "custom")
-	custom.checkout.Snapshot = CustomSnapshot(image, recipe)
+	custom.checkout.Snapshot = NewSnapshot(&image, func(_, held string) []string { return []string{recipe.Name(held)} })
 	waiting := h.Enqueue(custom)
 	if got := h.preparationImages(filepath.Dir(h.file), "."); len(got) != 2 {
 		t.Fatalf("preparation images %v", got)
@@ -871,7 +876,7 @@ func TestAnIdleCheckoutOnlyTakesPriorityWhenItsRunnerCanFitTheRun(t *testing.T) 
 
 func TestRunnerKeepsAnUnanchoredCheckoutOnlyWhileRunning(t *testing.T) {
 	h := opened(t)
-	w := h.Enqueue(WithCheckout("one", Checkout{Key: "temporary", Snapshot: DefaultSnapshot("recipe")}))
+	w := h.Enqueue(WithCheckout("one", Checkout{Key: "temporary", Snapshot: named("recipe")}))
 	if claim := h.claim("runner", defaultLimits()); claim == nil || claim.ID != "one" {
 		t.Fatalf("claim: %v", claim)
 	}

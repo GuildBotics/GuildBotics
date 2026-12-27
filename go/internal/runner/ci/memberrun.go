@@ -82,7 +82,9 @@ type MemberPreparation struct {
 	Version  string  `json:"version"`
 	Enabled  bool    `json:"enabled"`
 	Snapshot *string `json:"snapshot"`
-	Images   []Image `json:"images"`
+	// Tools are the AI CLI tools chosen for the runner: it gets no other.
+	Tools  []string `json:"tools"`
+	Images []Image  `json:"images"`
 	// BuildCaches is present when the Hub could read the workspace and
 	// member registry.
 	BuildCaches *[]string `json:"build_caches"`

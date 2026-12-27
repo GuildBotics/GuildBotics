@@ -135,18 +135,20 @@ type standIn struct {
 	t     *testing.T
 	base  string
 	token string
+	// tools are the AI CLI tools the person chose for it.
+	tools []string
 }
 
 func enrollStandIn(t *testing.T, s *branviltest.Server, name string) standIn {
 	t.Helper()
-	return standIn{t: t, base: s.URL + branvil.APIPrefix + "/runner", token: s.Member(branviltest.OwnerToken, name, "runner")}
+	return standIn{t: t, base: s.URL + branvil.APIPrefix + "/runner", token: s.Member(branviltest.OwnerToken, name, "runner"), tools: []string{"codex"}}
 }
 
 // claim claims work as a ready runner holding the default member snapshot.
 func (r standIn) claim() map[string]any { return r.claimWithDisk(nil) }
 func (r standIn) claimWithDisk(disk *ci.Disk) map[string]any {
 	r.t.Helper()
-	recipe := must(environment.LoadRecipe(filepath.Join(must(filepath.Abs("../../../../guildbotics")), "templates")))
+	recipe := must(environment.LoadRecipe(filepath.Join(must(filepath.Abs("../../../../guildbotics")), "templates"), r.tools))
 	report := ci.RunnerReport{Version: base.BuildVersion(), MaxJobs: 1, Architecture: environment.DeviceArchitecture(),
 		Executor: "fixture", ExecutorState: ci.ExecutorReady, Images: []ci.Image{}, Accept: true,
 		Machine:    &ci.Machine{LogicalCPUs: 8, TotalMemoryMiB: 16384, AvailableMemoryMiB: 16384},

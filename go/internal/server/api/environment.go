@@ -2,7 +2,9 @@ package api
 
 import (
 	"context"
+	"errors"
 	"net/http"
+	"slices"
 
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/environment"
@@ -31,6 +33,33 @@ func (a *API) environmentStatus(w http.ResponseWriter, r *http.Request) {
 		env.Status
 		Tools []environmentTool `json:"tools"`
 	}{status, a.environmentTools(status.Members, language(r))})
+}
+
+// selectTool replaces what the person chose of an AI CLI tool after reading
+// its terms (PUT /intelligences/cli-agents/{agent}/selection). Choosing starts
+// nothing: the environment the choice asks for is built as any other change.
+func (a *API) selectTool(w http.ResponseWriter, r *http.Request) {
+	tool, found := toollogin.Find(r.PathValue("agent"))
+	if !found || a.toolLogin == nil {
+		fail(w, r, http.StatusUnprocessableEntity, "validation_error", nil)
+		return
+	}
+	var request environment.ChoiceRequest
+	if !decode(w, r, &request) {
+		return
+	}
+	switch err := a.toolLogin.Choose(tool, request); {
+	case errors.Is(err, environment.ErrTermsChanged):
+		fail(w, r, http.StatusConflict, "cli_tool_terms_changed", nil)
+	case err != nil:
+		if _, refused := errors.AsType[*environment.NotAllowed](err); !refused {
+			refuse(w, r, commands.Defect(a.log, err, "OSError"))
+			return
+		}
+		refuse(w, r, &commands.Refusal{Status: http.StatusUnprocessableEntity, Code: commands.ToolNotAllowed, Reason: environment.Spoken(err, language(r))})
+	default:
+		reply(w, http.StatusOK, struct{}{})
+	}
 }
 
 // environmentImages answers the images the runtime holds for the picker
@@ -96,6 +125,7 @@ type environmentTool struct {
 	UsageCheck       any                     `json:"usage_check"`
 	Members          []environmentToolMember `json:"members"`
 	Terms            *environment.Terms      `json:"terms"`
+	Selection        environment.ChoiceView  `json:"selection"`
 }
 
 func (a *API) environmentTools(members []env.Member, lang string) []environmentTool {
@@ -103,14 +133,24 @@ func (a *API) environmentTools(members []env.Member, lang string) []environmentT
 	if a.toolLogin == nil {
 		return result
 	}
+	choices, unreadable := a.toolLogin.Choices()
 	tools, _ := toollogin.Catalog()
 	for _, tool := range tools {
 		status := a.toolLogin.Status(tool)
+		uses := []string{"own"}
+		if slices.ContainsFunc(members, func(member env.Member) bool {
+			return member.Scheduled && slices.ContainsFunc(member.Slots, func(slot env.Slot) bool { return slot.Tool == tool.Name })
+		}) {
+			uses = append(uses, "scheduled")
+		}
 		row := environmentTool{Status: status, Label: tool.Label, ConfigReference: "cli_agents/" + tool.Name + "/default.yml",
-			CredentialsSaved: status.Saved, Problem: a.toolLogin.DisplayProblem(tool, status, lang),
+			CredentialsSaved: status.Saved, Problem: a.toolLogin.DisplayProblem(tool, status, lang, uses...),
 			UsageSupported: tool.Name == "codex" || tool.Name == "claude" || tool.Name == "grok",
 			Members:        []environmentToolMember{}}
-		row.Terms, _ = tool.Terms(lang)
+		row.Terms, _ = tool.Terms(a.toolLogin.Package, lang)
+		if unreadable == nil {
+			row.Selection = choices.View(tool.Name)
+		}
 		if status.Saved {
 			probe := a.probe(tool.Name)
 			probe.mu.Lock()

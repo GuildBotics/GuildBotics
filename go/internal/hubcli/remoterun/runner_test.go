@@ -22,6 +22,7 @@ import (
 	"guildbotics/go/internal/client"
 	"guildbotics/go/internal/config"
 	"guildbotics/go/internal/environment"
+	"guildbotics/go/internal/environment/choicetest"
 	"guildbotics/go/internal/environment/envtest"
 	"guildbotics/go/internal/runner"
 	"guildbotics/go/internal/runner/ci"
@@ -64,10 +65,10 @@ func packageDir(t *testing.T) string {
 }
 
 // snapshot is the member snapshot built from the image of digest, or the
-// default one for "".
-func snapshot(t *testing.T, digest string) string {
+// default one for "", with the one tool chosen for the runner and more.
+func snapshot(t *testing.T, digest string, more ...string) string {
 	t.Helper()
-	recipe, err := environment.LoadRecipe(filepath.Join(packageDir(t), "templates"))
+	recipe, err := environment.LoadRecipe(filepath.Join(packageDir(t), "templates"), append([]string{"codex"}, more...))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,15 +76,18 @@ func snapshot(t *testing.T, digest string) string {
 }
 
 // standInRuntime stands in for a runner's microVM runtime: it holds no
-// disks, builds a snapshot by making its directory, and removes one by
-// deleting it.
-type standInRuntime struct{}
+// disks, builds a snapshot by making its directory unless it installs a tool
+// of failing on a custom image, and removes one by deleting it.
+type standInRuntime struct{ failing []string }
 
 func (standInRuntime) VolumeKeys(context.Context, string) ([]string, error) { return nil, nil }
 func (standInRuntime) RemoveVolume(context.Context, string) error           { return nil }
-func (standInRuntime) BuildSnapshot(_ context.Context, b vm.Build) (string, error) {
+func (s standInRuntime) BuildSnapshot(_ context.Context, b vm.Build) (string, error) {
 	for _, step := range b.Steps {
 		b.Output("[" + step.Label + "]")
+		if b.Digest != "" && slices.Contains(s.failing, step.Label) {
+			return "", &vm.Failure{Key: "intelligences.agent_environment.runtime.build_step_failed", Params: []string{"step", step.Label, "code", "1"}, Step: step.Label}
+		}
 	}
 	path := filepath.Join(b.Dir, b.Name(b.Digest))
 	return path, os.Mkdir(path, 0o755)
@@ -98,13 +102,15 @@ type machine struct {
 	base   string
 	owner  string
 	api    *runner.API
+	worker *client.Worker
 }
 
 // startMachine starts a runner that takes member runs when enabled, whose
 // image cache holds images and whose files plant lays out beforehand, while
 // a workspace of the Hub declares image with digests by CPU (none when
-// nil). It stops at the end of the test.
-func startMachine(t *testing.T, enabled bool, digests map[string]string, images []executor.ImageInfo, plant func(runner string)) *machine {
+// nil). The tools of failing are chosen for the runner too, which cannot
+// install them on a custom image. It stops at the end of the test.
+func startMachine(t *testing.T, enabled bool, digests map[string]string, images []executor.ImageInfo, plant func(runner string), failing ...string) *machine {
 	t.Helper()
 	root := t.TempDir()
 	data := filepath.Join(root, "hub")
@@ -128,6 +134,10 @@ func startMachine(t *testing.T, enabled bool, digests map[string]string, images 
 			t.Fatal(err)
 		}
 		write(t, filepath.Join(data, "workspaces.json"), string(registry))
+	}
+	choicetest.Choose(t, data, packageDir(t), "codex", nil, "runner-fixture")
+	for _, tool := range failing {
+		choicetest.Download(t, data, packageDir(t), tool, "runner-fixture")
 	}
 	hub, err := memberruns.Open(filepath.Join(data, memberruns.PlacementsFile), discard())
 	if err != nil {
@@ -162,11 +172,12 @@ func startMachine(t *testing.T, enabled bool, digests map[string]string, images 
 	}
 	plant(m.runner)
 	worker := client.NewWorker(client.WorkerOptions{Root: filepath.Join(m.runner, "member-runs"), VMHome: vmHome,
-		Runtime: standInRuntime{}, Images: executortest.Double{Images: images}, Log: discard(),
+		Runtime: standInRuntime{failing}, Images: executortest.Double{Images: images}, Log: discard(),
 		Guest: envtest.Guest(func(context.Context, environment.Entry) (wire.CommandReplyJson, error) {
 			t.Error("the runner runs no member")
 			return wire.CommandReplyJson{}, errors.New("no member")
 		})})
+	m.worker = worker
 	serving := runner.NewRunner(m.api, filepath.Join(m.runner, "work"), "")
 	serving.IdleWait, serving.MemberRuns, serving.Log = 50*time.Millisecond, worker, discard()
 	ctx, stop := context.WithCancel(context.Background())
@@ -320,6 +331,26 @@ func TestAMemberSnapshotThatFailsToBuildShowsTheRunnerFailedAtTheSnapshot(t *tes
 		write(t, filepath.Join(snapshotsOf(runner), snapshot(t, "")), "")
 	})
 	expect(t, preparation, snapshots, `{"state":"failed","reason":"snapshot"}`, nil)
+}
+
+// A tool that cannot be installed on a custom image shows the runner failed at
+// the snapshot, which keeps and offers the Hub that image with the other tools,
+// and the default one with all.
+func TestAToolTheRunnerCannotInstallLeavesItTheOthers(t *testing.T) {
+	t.Parallel()
+	m := startMachine(t, true, map[string]string{ci.Architecture(): digest}, held(ci.Architecture()), func(string) {}, "grok")
+	m.row(func(row map[string]jsontext.Value) bool {
+		return row["member_run_preparation"] != nil && compact(t, row["member_run_preparation"]) == `{"state":"failed","reason":"snapshot"}`
+	})
+	offered, want := m.worker.Inventory(t.Context(), m.api).Snapshots, sorted(snapshot(t, "", "grok"), snapshot(t, digest))
+	if !slices.Equal(offered, want) {
+		t.Errorf("offered %v, not %v", offered, want)
+	}
+	for _, name := range want {
+		if _, err := os.Stat(filepath.Join(snapshotsOf(m.runner), name)); err != nil {
+			t.Error(err)
+		}
+	}
 }
 
 // A custom image the Hub declares for the runner's CPU, which the runner

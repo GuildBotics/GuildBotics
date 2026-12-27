@@ -25,6 +25,7 @@ import {
 import { fill } from "./fill";
 import { fakeApi, json, type Recorded } from "./http";
 import { renderWithProviders } from "./render";
+import { selectedTool } from "./cliTerms";
 
 export const t = i18n.getFixedT("en");
 export const apiRoot = "/-/guildbotics/api";
@@ -225,6 +226,7 @@ export function mockSetupPageApi() {
               usage_check: null,
               login_command: "/Users/me/.guildbotics/bin/guildbotics environment login codex",
               terms: null,
+              selection: selectedTool,
               problem: "",
             },
             {
@@ -239,6 +241,7 @@ export function mockSetupPageApi() {
               usage_check: null,
               login_command: "/Users/me/.guildbotics/bin/guildbotics environment login claude",
               terms: null,
+              selection: selectedTool,
               problem: "",
             },
           ],
@@ -362,6 +365,7 @@ export function environmentStatus(
         usage_check: null,
         login_command: "/Users/me/.guildbotics/bin/guildbotics environment login codex",
         terms: null,
+        selection: selectedTool,
         problem: "",
       },
       {
@@ -376,6 +380,7 @@ export function environmentStatus(
         usage_check: null,
         login_command: "/Users/me/.guildbotics/bin/guildbotics environment login claude",
         terms: null,
+        selection: selectedTool,
         problem: "No credentials are saved for Claude Code on this device.",
       },
     ],

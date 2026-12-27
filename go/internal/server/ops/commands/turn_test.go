@@ -22,6 +22,7 @@ import (
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/config"
 	"guildbotics/go/internal/environment"
+	"guildbotics/go/internal/environment/choicetest"
 	"guildbotics/go/internal/environment/host"
 	"guildbotics/go/internal/observability"
 	"guildbotics/go/internal/server/ops/toollogin"
@@ -55,11 +56,11 @@ type turnResponseResult struct {
 	UpdatedAt string `json:"updated_at"`
 }
 
-func testHostTurns(t *testing.T, ctx context.Context, tool toollogin.Tool, prepare func(context.Context, string) (vm.Boot, toollogin.Private, error), configure ...func(*turns)) (*toollogin.Loan, func(context.Context, string, string) turnResponse) {
+func testHostTurns(t *testing.T, ctx context.Context, tool toollogin.Tool, prepare func(context.Context, string, string) (vm.Boot, toollogin.Private, error), configure ...func(*turns)) (*toollogin.Loan, func(context.Context, string, string) turnResponse) {
 	t.Helper()
 	root := t.TempDir()
 	service := claudeService(t, root, tool, prepare)
-	loan, err := service.OpenLoan(root, tool, "en", nil)
+	loan, err := service.OpenLoan(root, tool, "en", environment.HubMachine, []string{"own"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,9 +88,11 @@ func testHostTurns(t *testing.T, ctx context.Context, tool toollogin.Tool, prepa
 	return loan, turnCaller(w.Guest())
 }
 
-func claudeService(t *testing.T, root string, tool toollogin.Tool, prepare func(context.Context, string) (vm.Boot, toollogin.Private, error)) *toollogin.Service {
+func claudeService(t *testing.T, root string, tool toollogin.Tool, prepare func(context.Context, string, string) (vm.Boot, toollogin.Private, error)) *toollogin.Service {
 	t.Helper()
-	service := &toollogin.Service{Data: filepath.Join(root, "data"), Keychain: withSyntheticKey{}, Log: slog.New(slog.DiscardHandler), Prepare: prepare}
+	service := &toollogin.Service{Data: filepath.Join(root, "data"), Package: choicetest.Package(t, ""),
+		Keychain: withSyntheticKey{}, Log: slog.New(slog.DiscardHandler), Prepare: prepare}
+	choicetest.ChooseAll(t, service.Data, service.Package)
 	doc, _ := json.Marshal(map[string]any{"claudeAiOauth": map[string]any{
 		"accessToken": "synthetic-access", "refreshToken": "synthetic-refresh", "expiresAt": time.Now().Add(time.Hour).UnixMilli(),
 	}})
@@ -176,7 +179,7 @@ func TestHostEndTurnReturnsLoginRefusalAndRevokesGrant(t *testing.T) {
 	tool, _ := toollogin.Find("claude")
 	tool.Provision.Broker.Upstream = provider.URL
 	ctx := t.Context()
-	loan, call := testHostTurns(t, ctx, tool, func(context.Context, string) (vm.Boot, toollogin.Private, error) {
+	loan, call := testHostTurns(t, ctx, tool, func(context.Context, string, string) (vm.Boot, toollogin.Private, error) {
 		return vm.Boot{}, nil, errors.New("synthetic refresh could not start")
 	})
 	mounts, err := loan.Mounts(false)
@@ -276,6 +279,8 @@ func checkRefusedGatewayRoute(t *testing.T, brain wire.ResolvedBrain) {
 		ToolLogin: &toollogin.Service{Log: log, Data: filepath.Join(root, "data"), Keychain: withSyntheticKey{}},
 		Inherited: func(string) (string, bool) { return "synthetic", true },
 	}}
+	started.uses = []string{"own"}
+	choicetest.Choose(t, started.runner.ToolLogin.Data, "", "codex", started.uses)
 	guest := wire.ResolvedGuestJson{Brains: wire.ResolvedGuestJsonBrains{"primary": brain}}
 	if brain.Kind == wire.ResolvedBrainKindAiCli {
 		started.runner.MemberHandler = func(string, *environment.GuestProcesses) host.Handler { return nil }

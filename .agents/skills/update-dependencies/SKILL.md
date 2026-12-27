@@ -191,6 +191,12 @@ tool's pin, read the license in the new release and the pages in the tool's
 keep the old pin, since `licenses.py check` fails for a pin the terms were not
 checked for, and report which judgment needs a human decision.
 
+People select a tool under these terms, so they are asked to select it again when
+a judgment (`status`, `offer`) or the tool's `revision` changes. Raise
+`revision` by one only when the contract, charges, data sent or restrictions a
+person agreed to changed without changing a judgment, and never for a new
+release alone.
+
 Find every mention with these two searches. Together they cover the full
 version, the minor-only form (`Codex 0.153`), descriptions measured on a past
 version, and the documented baselines:
@@ -636,7 +642,8 @@ version of an exception, does not.
 
 For an AI CLI, `check` and `terms` also name its routes in `cli_terms.json`. When
 the answer is new, change what that file tells of them. People chose a `choice`
-route by that text, so say in the PR and to the ticket who has to choose again;
+route by that text: when they have to choose again and no judgment changed,
+raise `revision` as section 2 says, and name them in the PR and on the ticket;
 a `withheld` one stays off until its own conditions are met, which nobody's
 choice replaces. Never accept a topic only to make the check pass. A new
 CLI, service or way to sign in needs its own topic, with the code that decides

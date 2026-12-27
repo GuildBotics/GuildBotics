@@ -26,12 +26,15 @@ import (
 )
 
 func (e cliEntry) environment(ctx context.Context, action string, args environmentArguments) error {
-	if action == "terms" {
-		return e.terms(e.stdout, args.Terms.Tool, e.language)
-	}
 	data, err := base.DataDir(os.LookupEnv)
 	if err != nil {
 		return err
+	}
+	switch action {
+	case "terms":
+		return e.terms(e.stdout, data, args.Terms.Tool, e.language)
+	case "select":
+		return e.selectTool(data, *args.Select)
 	}
 	missing := "cli.member.client.workspace_required"
 	if action == "image load" {
@@ -73,7 +76,7 @@ func (e cliEntry) environment(ctx context.Context, action string, args environme
 			fmt.Fprintln(e.stdout, "removed "+name)
 		}
 	case "build":
-		if err := e.buildTerms(); err != nil {
+		if err := e.buildTerms(data); err != nil {
 			return err
 		}
 		name, built, err := service.BuildSnapshot(ctx, root, args.Build.Force, e.language, func(line string) { fmt.Fprintln(e.stdout, line) })
@@ -185,7 +188,7 @@ func (e cliEntry) images(ctx context.Context, action string, s *ops.Service, wor
 			digests[arch] = digest
 		}
 		if declaration.Reference != nil && len(digests) == 0 {
-			recipe, err := environment.LoadRecipe(templates)
+			recipe, err := environment.LoadRecipe(templates, nil)
 			if err != nil {
 				return err
 			}
@@ -209,7 +212,7 @@ func (e cliEntry) images(ctx context.Context, action string, s *ops.Service, wor
 			return err
 		}
 		if image == nil {
-			recipe, err := environment.LoadRecipe(templates)
+			recipe, err := environment.LoadRecipe(templates, nil)
 			if err != nil {
 				return err
 			}
@@ -279,28 +282,75 @@ func (e cliEntry) publishImage(ctx context.Context, data, workspace, archive str
 	}
 }
 
-// terms prints what a person reads before the device gets or uses the tool.
-func (e cliEntry) terms(w io.Writer, name, language string) error {
+// terms prints what a person reads before the device gets or uses the tool,
+// and how to choose it.
+func (e cliEntry) terms(w io.Writer, data, name, language string) error {
 	tool, ok := toollogin.Find(name)
 	if !ok {
 		//lint:ignore ST1005 Preserve the existing CLI sentence.
 		return errors.New("Unknown provisioned tool.")
 	}
-	terms, err := tool.Terms(language)
-	if err == nil {
-		_, err = fmt.Fprintln(w, terms)
-	}
-	return err
-}
-
-// buildTerms tells in short what the build downloads, before it does.
-func (e cliEntry) buildTerms() error {
-	tools, err := toollogin.Catalog()
+	terms, err := tool.Terms("", language)
 	if err != nil {
 		return err
 	}
-	for i, tool := range tools {
-		terms, err := tool.Terms(e.language)
+	fmt.Fprintln(w, terms)
+	choices, err := environment.ReadChoices(data, "")
+	if err != nil {
+		return err
+	}
+	offered := choices.Offered(name)
+	if len(offered.Machines) == 0 {
+		return nil
+	}
+	command := []string{"environment", "select", name, "--judgment", offered.Judgment, "--method", offered.Method}
+	for _, use := range offered.Uses {
+		command = append(command, "--use", use)
+	}
+	for _, machine := range offered.Machines {
+		command = append(command, "--machine", machine)
+	}
+	_, err = fmt.Fprintln(w, base.T(language, "intelligences.agent_environment.tool.choose_hint",
+		"command", base.ManagedCLICommand(base.ManagedCLI(filepath.Dir(data)), command...)))
+	return err
+}
+
+// selectTool replaces what the person chose of the tool. It never asks: what
+// the arguments leave out is not chosen.
+func (e cliEntry) selectTool(data string, args environmentSelection) error {
+	tool, ok := toollogin.Find(args.Tool)
+	if !ok {
+		//lint:ignore ST1005 Preserve the existing CLI sentence.
+		return errors.New("Unknown provisioned tool.")
+	}
+	err := environment.Choose(data, "", tool.Name, tool.Label,
+		environment.ChoiceRequest{Judgment: args.Judgment, Method: args.Method, Uses: args.Use, Machines: args.Machine})
+	if errors.Is(err, environment.ErrTermsChanged) {
+		return errors.New(base.T(e.language, "app_api.errors.cli_tool_terms_changed"))
+	}
+	if err != nil {
+		return errors.New(environment.Spoken(err, e.language))
+	}
+	choices, err := environment.ReadChoices(data, "")
+	if err != nil {
+		return err
+	}
+	return printJSON(e.stdout, map[string]any{"tool": tool.Name, "selection": choices.View(tool.Name)}, true)
+}
+
+// buildTerms tells in short what the build downloads, before it does.
+func (e cliEntry) buildTerms(data string) error {
+	choices, err := environment.ReadChoices(data, "")
+	if err != nil {
+		return err
+	}
+	names := choices.Tools(environment.HubMachine)
+	if len(names) == 0 {
+		fmt.Fprintln(e.stderr, base.T(e.language, "intelligences.agent_environment.tool.none_chosen", "command", "guildbotics environment terms <TOOL>"))
+	}
+	for i, name := range names {
+		tool, _ := toollogin.Find(name)
+		terms, err := tool.Terms("", e.language)
 		if err != nil {
 			return err
 		}
@@ -333,7 +383,7 @@ func (e cliEntry) tool(ctx context.Context, tools *toollogin.Service, root, name
 		}
 		return printJSON(e.stdout, result, true)
 	}
-	if err := e.terms(e.stderr, name, language); err != nil {
+	if err := e.terms(e.stderr, tools.Data, name, language); err != nil {
 		return err
 	}
 	ctx, cancel := context.WithCancel(ctx)
@@ -367,11 +417,15 @@ func (e cliEntry) toolStatus(service *toollogin.Service) ([]map[string]any, erro
 	if err != nil {
 		return nil, err
 	}
+	choices, err := service.Choices()
+	if err != nil {
+		return nil, err
+	}
 	rows := make([]map[string]any, 0, len(tools))
 	for _, tool := range tools {
 		state := service.Status(tool)
 		rows = append(rows, map[string]any{"name": tool.Name, "label": tool.Label, "provisioned": state.Provisioned,
-			"credentials_saved": state.Saved, "authentication_failed": state.AuthenticationFailed, "problem": service.DisplayProblem(tool, state, e.language)})
+			"credentials_saved": state.Saved, "authentication_failed": state.AuthenticationFailed, "problem": service.DisplayProblem(tool, state, e.language, "own"), "selection": choices.View(tool.Name)})
 	}
 	return rows, nil
 }
@@ -390,7 +444,7 @@ func (e cliEntry) environmentStatus(view environment.DeviceView, rows []map[stri
 		}
 		return printJSON(e.stdout, map[string]any{"refusal": view.Problem, "setting": view.ProblemSetting, "warning": view.Warning,
 			"runtime": view.Runtime, "network": view.Network, "dns": view.DNS, "tools": rows,
-			"snapshot": project(view.Snapshot, "state", "name", "path", "detail", "next_retry_at"),
+			"snapshot": project(view.Snapshot, "state", "name", "path", "detail", "next_retry_at", "partial"),
 			"image":    project(view.Image, "reference", "architecture", "digest", "digests", "present", "held", "problem", "warning")}, true)
 	}
 	w := e.stdout
@@ -439,6 +493,9 @@ func (e cliEntry) environmentStatus(view environment.DeviceView, rows []map[stri
 		fmt.Fprintf(w, " (%s)", detail)
 	}
 	fmt.Fprintf(w, "\nlocation: %s\n", snapshot.Path)
+	if snapshot.Partial != "" {
+		fmt.Fprintln(w, snapshot.Partial)
+	}
 	if snapshot.NextRetryAt != nil {
 		when := base.FormatRFC3339(time.UnixMilli(int64(*snapshot.NextRetryAt)).Local())
 		fmt.Fprintln(w, base.T(e.language, "intelligences.agent_environment.snapshot.next_retry", "time", when))

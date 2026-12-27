@@ -138,6 +138,23 @@ func TestChannelPaginationCacheAbsenceAndRepeatedCursor(t *testing.T) {
 // An answer is taken whole or not at all: one bad item invalidates the page.
 // Slack's refusals map to not found or failed, and only a call that never
 // reached Slack is unavailable.
+// Only an outage hides who a member is: one whose login does not work has no
+// account, and holds up nobody.
+func TestAMembersAccountIsUnknownOnlyInAnOutage(t *testing.T) {
+	t.Parallel()
+	double := slacktest.New(t)
+	factory := slackFactory(t, double, map[string]string{"ALICE_SLACK_BOT_TOKEN": "synthetic-bot"})
+	person := map[string]any{"person_id": "alice", "person_type": "agent", "is_active": true}
+	double.Reply("auth.test", 503, nil)
+	if account, err := factory.ChatAccount(t.Context(), person, true); account != "" || err == nil {
+		t.Errorf("in an outage: %q, %v", account, err)
+	}
+	double.Reply("auth.test", 200, map[string]any{"ok": false, "error": "invalid_auth"})
+	if account, err := factory.ChatAccount(t.Context(), person, true); account != "" || err != nil {
+		t.Errorf("without a login: %q, %v", account, err)
+	}
+}
+
 func TestStrictAnswersAndErrorTaxonomy(t *testing.T) {
 	t.Parallel()
 	double := slacktest.New(t)

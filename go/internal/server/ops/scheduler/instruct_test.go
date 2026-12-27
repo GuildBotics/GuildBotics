@@ -17,6 +17,7 @@ import (
 	"guildbotics/go/internal/protocol"
 	"guildbotics/go/internal/server/ops/execution"
 	memberops "guildbotics/go/internal/server/ops/member"
+	"guildbotics/go/internal/server/ops/toollogin"
 	"guildbotics/go/internal/wire"
 )
 
@@ -151,4 +152,12 @@ func TestInstructFromMember(t *testing.T) {
 	checkPaused(send(paused, true))
 	// Already paused before the request.
 	checkPaused(decode(issue(paused)))
+
+	// Nobody chose the tool the work needs.
+	beforeRequest = nil
+	f.member.toolProblems = map[string]string{}
+	f.run.opts.Runner.ToolLogin = &toollogin.Service{Data: s.Data}
+	if got := send(f.ticket("unchosen").S("url"), true); got["status"] != "not_started" || got["message"] != base.T("en", "cli.member.instruct_tool") {
+		t.Errorf("without its tool: %v", got)
+	}
 }

@@ -1,2 +1,3 @@
 en:
   incomplete_escalation: "Sorry, I tried a few times but couldn't complete this request automatically. Please review it and re-send the request if needed."
+  tool_not_allowed: "%{reason} After that, send this request again."

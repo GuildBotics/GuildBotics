@@ -1,6 +1,7 @@
 package config
 
 import (
+	"path/filepath"
 	"slices"
 	"testing"
 )
@@ -90,6 +91,22 @@ func TestAGeneratedMarkdownCommandNamesItsBrainAndReadsARequiredMessage(t *testi
 	}
 	if ValidateGeneratedSource(".md", "---\ninputs: x\n---\n") == nil {
 		t.Error("an invalid source")
+	}
+}
+
+// The command that posts another one's output needs what that one needs.
+func TestAScheduledPostNeedsWhatTheCommandItPostsNeeds(t *testing.T) {
+	t.Parallel()
+	templates, err := filepath.Abs("../../../guildbotics/templates")
+	if err != nil {
+		t.Fatal(err)
+	}
+	roots := CommandRoots{Config: filepath.Join(t.TempDir(), ".guildbotics", "config"), Templates: templates}
+	for command, want := range map[string]bool{"'workflows/ticket_driven_workflow a'": true, "repository/issue_inspect": false} {
+		needs := roots.LineNeeds("workflows/chat_post_command channel_name=general command="+command, "en", "aki")
+		if got := slices.ContainsFunc(needs, func(need Need) bool { return need.Kind == "cli_agent" }); got != want || len(needs) < 2 {
+			t.Errorf("%s: %v", command, needs)
+		}
 	}
 }
 

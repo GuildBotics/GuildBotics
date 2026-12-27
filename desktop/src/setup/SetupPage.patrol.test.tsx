@@ -8,6 +8,7 @@ import { fill } from "../test/fill";
 import {
   CODE_HOST_AND_SLACK,
   commandOption,
+  environmentStatus,
   memberConfigDetail,
   mockSetupPageApi,
   paths,
@@ -20,6 +21,7 @@ import {
   tabErrorMark,
   writes,
 } from "../test/setupPage";
+import { cliTerms, selectedTool } from "../test/cliTerms";
 
 mockSetupPageApi();
 
@@ -76,6 +78,44 @@ describe("PatrolSettingsEditor", () => {
       options: PATROL_ROUTINE_OPTIONS,
       default_command: "workflows/ticket_driven_workflow",
     });
+  });
+
+  it("tells whose instruction and plan schedules use, and whether their tool is selected", async () => {
+    routes[paths.environment] = json(
+      200,
+      environmentStatus({
+        tools: [
+          {
+            name: "codex",
+            label: "Codex",
+            members: [],
+            config_reference: "cli_agents/codex/default.yml",
+            provisioned: true,
+            credentials_saved: true,
+            authentication_failed: false,
+            usage_supported: false,
+            usage_check: null,
+            login_command: "",
+            terms: cliTerms(),
+            selection: { ...selectedTool, uses: ["login", "own"] },
+            problem: "",
+          },
+        ],
+      }),
+    );
+    const user = userEvent.setup();
+    await openPatrolTab(user);
+    expect(
+      await screen.findByText(
+        t("setup.members.patrol.tool", { tool: "Codex", method: "Plan login", billing: "Plan" }),
+      ),
+    ).toBeVisible();
+    expect(
+      screen.getByText(t("setup.members.patrol.toolNotSelected", { tool: "Codex" })),
+    ).toBeVisible();
+    expect(
+      screen.getByRole("link", { name: t("setup.intelligence.environment.terms") }),
+    ).toHaveAttribute("href", expect.stringContaining("focus=agent-environment-tool-codex"));
   });
 
   it.each(["routine-empty", "routine-ineligible", "command-empty", "cron-empty", "cron-invalid"])(

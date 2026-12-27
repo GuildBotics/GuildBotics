@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"time"
 
 	"guildbotics/go/internal/base"
 
@@ -20,6 +21,8 @@ import (
 type BuildStep struct {
 	Label  string `json:"label"`
 	Script string `json:"script"`
+	// Limit is how long the step may take, 0 for as long as the build.
+	Limit time.Duration `json:"-"`
 }
 
 // Build is a snapshot to build in a microVM of its own: its steps run in
@@ -110,7 +113,7 @@ func (r *Runtime) BuildSnapshot(ctx context.Context, b Build) (string, error) {
 	if err != nil {
 		return "", failure("build_failed", err)
 	}
-	path, err := runRecipe(b.Steps, b.Output, func(script string) (int, error) {
+	path, err := runRecipe(ctx, b.Steps, b.Output, func(ctx context.Context, script string) (int, error) {
 		return m.RunScript(ctx, script, b.Home, b.Output)
 	}, func() error {
 		return m.sandbox.StopWithTimeout(ctx, stopTimeout)
@@ -353,9 +356,9 @@ func (m *Machine) RunScript(ctx context.Context, script, home string, output fun
 // runRecipe turns the guest to IPv4 only, as the commands' microVMs are,
 // runs steps in order, telling output each one's label, then stops the
 // microVM and saves it: only once every step and the stop succeeded.
-func runRecipe(steps []BuildStep, output func(string), run func(script string) (int, error),
+func runRecipe(ctx context.Context, steps []BuildStep, output func(string), run func(ctx context.Context, script string) (int, error),
 	stop func() error, save func() (string, error)) (string, error) {
-	code, err := run("echo 1 > /proc/sys/net/ipv6/conf/all/disable_ipv6")
+	code, err := run(ctx, "echo 1 > /proc/sys/net/ipv6/conf/all/disable_ipv6")
 	if err == nil && code != 0 {
 		err = failure("exit_code", nil, "code", strconv.Itoa(code))
 	}
@@ -364,16 +367,34 @@ func runRecipe(steps []BuildStep, output func(string), run func(script string) (
 	}
 	for _, step := range steps {
 		output("[" + step.Label + "]")
-		code, err := run(step.Script)
-		if err != nil {
+		code, late, err := runStep(ctx, step, run)
+		var failed *Failure
+		switch {
+		case late:
+			failed = failure("build_step_timeout", nil, "step", step.Label, "minutes", strconv.Itoa(int(step.Limit.Minutes())))
+		case err != nil:
 			return "", err
+		case code != 0:
+			failed = failure("build_step_failed", nil, "step", step.Label, "code", strconv.Itoa(code))
+		default:
+			continue
 		}
-		if code != 0 {
-			return "", failure("build_step_failed", nil, "step", step.Label, "code", strconv.Itoa(code))
-		}
+		failed.Step = step.Label
+		return "", failed
 	}
 	if err := stop(); err != nil {
 		return "", err
 	}
 	return save()
+}
+
+// runStep runs step with run, and tells whether it outlasted its own limit.
+func runStep(ctx context.Context, step BuildStep, run func(context.Context, string) (int, error)) (code int, late bool, err error) {
+	limited, stop := ctx, context.CancelFunc(func() {})
+	if step.Limit > 0 {
+		limited, stop = context.WithTimeout(ctx, step.Limit)
+	}
+	defer stop()
+	code, err = run(limited, step.Script)
+	return code, err != nil && limited.Err() != nil && ctx.Err() == nil, err
 }

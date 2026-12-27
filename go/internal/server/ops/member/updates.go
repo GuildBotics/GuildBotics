@@ -146,9 +146,12 @@ func (s *session) chatUpdates() (answer, error) {
 	if err != nil {
 		return answer{}, err
 	}
-	delivered := make([]any, 0, len(events))
-	for _, event := range events {
-		delivered = append(delivered, event["event_id"])
+	delivered, authors := make([]any, len(events)), make([]string, len(events))
+	for i, event := range events {
+		delivered[i], authors[i] = event["event_id"], textAt(event, "author_id")
+	}
+	if err := s.readable(subject.Service, authors); err != nil {
+		return answer{}, err
 	}
 	if err := s.appendEvidence("chat_updates", map[string]any{"event_ids": delivered}); err != nil {
 		return answer{}, err

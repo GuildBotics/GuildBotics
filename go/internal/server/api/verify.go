@@ -132,7 +132,7 @@ func (a *API) verify(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			checks = append(checks, verification{"cli_agent_mapping", "error", environment.Spoken(err, lang), "", nil})
 		} else if info, ok := toollogin.Find(tool); ok && a.toolLogin != nil {
-			if problem := a.toolLogin.Refusal(info, lang); problem == "" {
+			if problem := a.toolLogin.Refusal(info, lang, "own"); problem == "" {
 				said("cli_agent_environment", "ok", tool, nil, "tool", tool)
 			} else {
 				checks = append(checks, verification{"cli_agent_environment", "error", problem, tool, nil})

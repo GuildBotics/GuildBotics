@@ -15,6 +15,7 @@ import (
 	"github.com/coder/websocket"
 
 	"guildbotics/go/internal/base/basetest"
+	"guildbotics/go/internal/environment/choicetest"
 	"guildbotics/go/internal/server/api"
 	"guildbotics/go/internal/server/ops/toollogin"
 	"guildbotics/go/internal/server/servertest"
@@ -27,7 +28,7 @@ func TestBrowserAuthDialogueSealsLoginAndUpdatesStatus(t *testing.T) {
 	var called atomic.Int32
 	service := &toollogin.Service{
 		Data: f.Data(), Keychain: f.Keys, Log: slog.New(slog.DiscardHandler),
-		Prepare: func(context.Context, string) (vm.Boot, toollogin.Private, error) {
+		Prepare: func(context.Context, string, string) (vm.Boot, toollogin.Private, error) {
 			return vm.Boot{}, func(ctx context.Context, boot vm.Boot, p vm.Process, files map[string][]byte, capture []string, d vm.Dialogue) (vm.PrivateSession, error) {
 				called.Add(1)
 				if !d.Interactive || len(files) != 0 || len(capture) != 1 || path.Base(capture[0]) != "auth.json" ||
@@ -50,6 +51,7 @@ func TestBrowserAuthDialogueSealsLoginAndUpdatesStatus(t *testing.T) {
 			}, nil
 		},
 	}
+	choicetest.Choose(t, f.Data(), "", "codex", nil)
 	a := api.New(api.Options{Data: f.Data(), Auth: f.Auth, Workspace: f.Workspace(), ToolLogin: service})
 	// Use a TCP or in-memory HTTP connection through the same API dispatcher.
 	client := basetest.ServeInMemory(t, a.Handler())

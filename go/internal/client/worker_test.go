@@ -117,7 +117,7 @@ func preparationReportsActualWork(ctx context.Context, c *vmtest.Checks, home, r
 		}
 		c.Expect(err == nil, "copying %s: %v", name, err)
 	}
-	recipe, err := environment.LoadRecipe(filepath.Join(pkg, "templates"))
+	recipe, err := environment.LoadRecipe(filepath.Join(pkg, "templates"), nil)
 	if c.Expect(err == nil, "the recipe: %v", err); err != nil {
 		return
 	}

@@ -48,6 +48,8 @@ type Command struct {
 	WantsResult bool
 	Invocation  *wire.CommandRequestJsonInvocation
 	Name        string
+	// Tools are the AI CLI tools the command needs.
+	Tools []string
 	// Path is the command's file.
 	Path         string
 	Args         []string
@@ -148,8 +150,9 @@ type MicroVM struct {
 // given, is told what it runs on that the workspace does not declare.
 func Run(ctx context.Context, guest Guest, host Host, c Command, s Session, warn func(error)) (wire.CommandReplyJson, error) {
 	device := ReadDevice(ctx, host, c.Workspace, guest.Machine())
-	if device.Refusal != nil {
-		return wire.CommandReplyJson{}, device.Refusal
+	snapshot, err := device.Boot(c.Tools)
+	if err != nil {
+		return wire.CommandReplyJson{}, err
 	}
 	if device.Warning != nil && warn != nil {
 		warn(device.Warning)
@@ -179,7 +182,7 @@ func Run(ctx context.Context, guest Guest, host Host, c Command, s Session, warn
 		Usage:    usage,
 		ReadOnly: c.Access.ReadOnly,
 		Boot: vm.Boot{
-			Snapshot: device.Snapshot, MemoryMiB: resources.MemoryMiB, CPUs: resources.CPUs,
+			Snapshot: snapshot, MemoryMiB: resources.MemoryMiB, CPUs: resources.CPUs,
 			Mounts: l.Shape.Mounts, Network: l.Network,
 		},
 		Process:   vm.Process{Argv: EntryArgv, Cwd: l.Shape.Cwd, Env: l.Shape.Env, Stdin: stdin},

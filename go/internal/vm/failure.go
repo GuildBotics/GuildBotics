@@ -14,6 +14,8 @@ type Failure struct {
 	Params  []string
 	Cause   error
 	Runtime bool
+	// Step is the label of the build step that failed, "" for another failure.
+	Step string
 }
 
 // Text is the failure in language.
