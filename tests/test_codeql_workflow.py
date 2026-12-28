@@ -51,7 +51,7 @@ def test_daily_schedule_covers_each_day_once_and_every_configuration() -> None:
     days: list[int] = []
     for cron in (WEEKLY, OTHER_DAYS):
         minute, hour, day, month, weekdays = cron.split()
-        assert (minute, hour, day, month) == ("0", "21", "*", "*")
+        assert (minute, hour, day, month) == ("17", "18", "*", "*")
         first, _, last = weekdays.partition("-")
         days.extend(range(int(first), int(last or first) + 1))
     assert sorted(days) == list(range(7))
