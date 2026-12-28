@@ -54,7 +54,7 @@ In **First setup**:
 
 Then in **Settings**:
 
-1. **Agent execution environment**: click **Read the terms and select** for each AI CLI tool. Choose the machines that should run it and click **Save selection**. Skip machines used only for CI. Turning on the agent execution environment starts downloads for tools already selected for that machine. For a new machine, select its tools here.
+1. **Agent execution environment**: click **Read the terms and select** for each AI CLI tool. Choose the machines that should run it and click **Save selection**. Skip machines used only for CI. Turning on **Member runs** under **Settings → Machines** starts downloads for tools already selected for that machine. For a new machine, select its tools here.
    - Codex and Grok Build require the Hub. Saving lets the Hub keep, refresh and relay your login. Earlier download-only selections stay stopped until you save them again.
    - From the CLI, run `guildbotics environment terms codex` (or `grok`) and review the printed `environment select` command. Keep `--machine hub-runner` and add `--machine <runner>` for each additional machine. Running the command allows the same login handling.
 2. Saving also starts building the environment. If it does not start, click **Build**. Once the environment is **Ready**, log in: to Codex and Grok Build with **Log in** next to the tool, to Claude Code by running `guildbotics environment login claude --local` in a terminal of each machine you selected.

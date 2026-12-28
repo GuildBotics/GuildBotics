@@ -14,6 +14,7 @@ import {
 } from "../api/client";
 import { cliToolOffers, environmentBuildable, HUB_MACHINE } from "../cliAgent";
 import { ErrorMessage, StateBadge, type Tone } from "../repository/components/common";
+import { useT } from "../repository/i18n";
 import { machineRows, useMachines } from "../repository/machines";
 import { useCiSettings, useRunnerLabel } from "../repository/query/hooks";
 import { useServerMachineLabel } from "../serverMachine";
@@ -132,6 +133,7 @@ function TermsDialog({
 }) {
   const { t } = useTranslation();
   const { machines, setMachines, save } = useSelection(tool, terms, onClose);
+  const machineText = useT();
   const toolMachines = useToolMachines(tool.selection.machines);
   const hub = machines.includes(HUB_MACHINE);
   // Clearing what was chosen stops the tool.
@@ -176,9 +178,11 @@ function TermsDialog({
                       ? t("setup.intelligence.environment.hubRequired")
                       : machine.enabled === undefined
                         ? undefined
-                        : t(
-                            `setup.intelligence.environment.${machine.enabled ? "machineOn" : "machineOff"}`,
-                          )
+                        : machine.enabled
+                          ? machineText("machines.runsOn")
+                          : t("setup.intelligence.environment.machineOff", {
+                              state: machineText("machines.runsOff"),
+                            })
                   }
                   disabled={
                     save.isPending || (terms.needs_hub && machine.value !== HUB_MACHINE && !hub)

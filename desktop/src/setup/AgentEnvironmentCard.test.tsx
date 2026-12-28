@@ -298,6 +298,7 @@ describe("AgentEnvironmentCard", () => {
     const none = { login: false, machines: [], downloads: false, outdated: false };
     const data = status();
     data.tools = [{ ...data.tools[0], terms: cliTerms(), selection: none }];
+    routes["GET /api/v1/session"] = json(200, { me: { kind: "owner" } });
     routes["GET /api/v1/members"] = json(200, {
       items: [{ kind: "runner", name: "hub-runner", display_name: "Studio Hub" }],
     });
@@ -338,7 +339,7 @@ describe("AgentEnvironmentCard", () => {
     // No other machine gets the tool without the Hub.
     const hub = await within(dialog).findByRole("checkbox", { name: "Studio Hub" });
     const runner = await within(dialog).findByRole("checkbox", { name: "studio-2" });
-    expect(runner).toHaveAccessibleDescription(/stopped/i);
+    expect(runner).toHaveAccessibleDescription(/Member runs off/);
     expect(runner).toBeDisabled();
     await userEvent.click(hub);
     await userEvent.click(runner);

@@ -915,9 +915,9 @@ export const resources = {
             selectHint:
               "Choose where to run jobs. Skip machines used only for CI. Clear all machines and save to stop using this tool.",
             hubRequired: "Hub required to save and refresh your login",
-            machineOn: "Agent execution environment on",
             machineOff:
-              "Agent execution environment stopped. The tool downloads when you turn it on.",
+              "{{state}}. Turn on Member runs under Settings → Machines to download this tool.",
+            resaveTool: "{{tool}} is stopped. Review and save the selection again",
             chosenTools: "AI CLI tools · {{tools}}",
             chooseTools: "Select AI CLI tools for this machine",
             selectHelpHub:
@@ -2174,8 +2174,8 @@ export const resources = {
             selectHint:
               "CI 専用のマシンは選ぶ必要がありません。使うのをやめるときは、すべて外して保存します。",
             hubRequired: "Hub（必須）ログインの保存と更新に使います。",
-            machineOn: "エージェント実行環境は ON です。",
-            machineOff: "エージェント実行環境は停止中です。ON にすると取得します。",
+            machineOff: "{{state}}。設定 → マシンで ON にすると取得します。",
+            resaveTool: "{{tool}} は停止中です。条件を確認して選択を保存し直す",
             chosenTools: "AI CLI ツール　{{tools}}",
             chooseTools: "このマシンで使う AI CLI ツールを選ぶ",
             selectHelpHub:

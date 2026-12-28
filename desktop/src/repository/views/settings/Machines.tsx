@@ -1,6 +1,7 @@
 import { useHubStatus, type HubClient } from "../../../HubStatus";
 import { useTranslation } from "react-i18next";
-import { useAgentEnvironmentStatus } from "../../../cliAgent";
+import { agentToolLoginId } from "../../../setup/AgentEnvironmentCard";
+import { cliToolSelected, useAgentEnvironmentStatus } from "../../../cliAgent";
 import { type EnvironmentToolStatus, request } from "../../../api/client";
 import { ActivityIndicator } from "../../../ui/ActivityIndicator";
 import { SettingsList, SettingsRow } from "./SettingsList";
@@ -408,22 +409,34 @@ function Work({ runner }: { runner: CiRunner }) {
 
 function MachineTools({ runner, tools }: { runner: string; tools: EnvironmentToolStatus[] }) {
   const { t } = useTranslation();
-  const names = tools
-    .filter((tool) => tool.selection.machines.includes(runner))
-    .map((tool) => tool.label);
+  const selected = tools.filter((tool) => tool.selection.machines.includes(runner));
+  const names = selected.filter(cliToolSelected).map((tool) => tool.label);
   return (
-    <Box style={{ gridColumn: "2 / -1" }}>
-      {names.length ? (
+    <Stack gap="xxs" align="flex-start" style={{ gridColumn: "2 / -1" }}>
+      {names.length > 0 && (
         <Text size="xs">
           {t("setup.intelligence.environment.chosenTools", {
             tools: names.join(t("setup.intelligence.environment.separator")),
           })}
         </Text>
-      ) : (
+      )}
+      {selected
+        .filter((tool) => !cliToolSelected(tool))
+        .map((tool) => (
+          <Anchor
+            key={tool.name}
+            component={Link}
+            size="sm"
+            to={`/setup?section=environment&focus=${encodeURIComponent(agentToolLoginId(tool.name))}`}
+          >
+            {t("setup.intelligence.environment.resaveTool", { tool: tool.label })}
+          </Anchor>
+        ))}
+      {selected.length === 0 && (
         <Anchor component={Link} size="sm" to="/setup?section=environment">
           {t("setup.intelligence.environment.chooseTools")}
         </Anchor>
       )}
-    </Box>
+    </Stack>
   );
 }

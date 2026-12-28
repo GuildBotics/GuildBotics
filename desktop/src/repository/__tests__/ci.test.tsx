@@ -587,7 +587,18 @@ describe("CI settings", () => {
     const fake = fakeApi({
       ...SHELL,
       "GET /-/guildbotics/api/intelligences/agent-environment": json(200, {
-        tools: [{ label: "Codex", selection: { machines: [HUB_RUNNER.name] } }],
+        tools: [
+          {
+            name: "codex",
+            label: "Codex",
+            selection: { machines: [HUB_RUNNER.name], login: true },
+          },
+          {
+            name: "grok",
+            label: "Grok Build",
+            selection: { machines: [HUB_RUNNER.name], login: false },
+          },
+        ],
       }),
       "GET /api/v1/admin/ci": [json(200, settings(false)), json(200, settings(true))],
       [`PUT ${path}`]: json(200, settings(true)),
@@ -606,6 +617,10 @@ describe("CI settings", () => {
     await screen.findByText("Saved.");
     expect(toggle).toBeChecked();
     expect(await within(list).findByText(/AI CLI tools .*Codex/)).toBeVisible();
+    expect(within(list).getByRole("link", { name: /Grok Build.*save/i })).toHaveAttribute(
+      "href",
+      "/setup?section=environment&focus=agent-environment-tool-grok",
+    );
     expect(within(list).getByRole("link", { name: /Select AI CLI tools/ })).toHaveAttribute(
       "href",
       "/setup?section=environment",
