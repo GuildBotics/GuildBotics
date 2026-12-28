@@ -4,15 +4,18 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import {
-  type AgentEnvironmentStatusResponse,
-  buildAgentEnvironment,
   type CliTerms as Terms,
   type CliTermsRoute,
   type EnvironmentToolStatus,
   getAgentEnvironmentStatus,
   selectCliAgent,
 } from "../api/client";
-import { cliToolOffers, environmentBuildable, HUB_MACHINE } from "../cliAgent";
+import {
+  cliToolOffers,
+  environmentBuildable,
+  HUB_MACHINE,
+  startEnvironmentBuild,
+} from "../cliAgent";
 import { ErrorMessage, StateBadge, type Tone } from "../repository/components/common";
 import { machineRows, useMachines } from "../repository/machines";
 import { useCiSettings, useRunnerLabel } from "../repository/query/hooks";
@@ -105,11 +108,9 @@ function useSelection(tool: EnvironmentToolStatus, terms: Terms, onSaved: () => 
       }),
     onSuccess: async () => {
       onSaved();
-      const show = (status: AgentEnvironmentStatusResponse) =>
-        queryClient.setQueryData(["agent-environment-status"], status);
       const status = await getAgentEnvironmentStatus();
-      show(status);
-      if (environmentBuildable(status)) show(await buildAgentEnvironment());
+      queryClient.setQueryData(["agent-environment-status"], status);
+      if (environmentBuildable(status)) await startEnvironmentBuild(queryClient);
       await queryClient.invalidateQueries({ queryKey: ["system-alerts"] });
     },
     // The terms may have changed meanwhile: show the ones to choose under now.

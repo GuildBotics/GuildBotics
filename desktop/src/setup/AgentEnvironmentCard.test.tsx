@@ -109,6 +109,14 @@ function status(
   };
 }
 
+async function expectReadyAfterPoll() {
+  routes[environment] = json(200, status());
+  await act(async () => vi.advanceTimersByTimeAsync(2000));
+  expect(
+    await screen.findByText(t("setup.intelligence.environment.snapshotStates.ready")),
+  ).toBeVisible();
+}
+
 function renderCard(focusElement?: string) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const rendered = render(
@@ -370,15 +378,17 @@ describe("AgentEnvironmentCard", () => {
       );
       return json(200, {});
     };
-    routes[build] = json(
-      200,
-      status({ snapshot: { state: "building", name: "next", detail: "", output: [] } }),
-    );
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    routes[build] = json(200, { state: "building", output: [] });
     await userEvent.click(save);
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     await waitFor(() =>
       expect(http.requests.some((sent) => sent.path.endsWith("/build"))).toBe(true),
     );
+    expect(
+      await screen.findByText(t("setup.intelligence.environment.snapshotStates.building")),
+    ).toBeVisible();
+    await expectReadyAfterPoll();
   });
 
   it("chooses a machine without the Hub for a tool that signs in on each machine", async () => {
@@ -857,17 +867,8 @@ describe("AgentEnvironmentCard", () => {
       200,
       status({ snapshot: { state: "missing", name: "guildbotics-abc", detail: "", output: [] } }),
     );
-    routes[build] = json(
-      200,
-      status({
-        snapshot: {
-          state: "building",
-          name: "guildbotics-abc",
-          detail: "",
-          output: ["[home]", "[npm]"],
-        },
-      }),
-    );
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    routes[build] = json(200, { state: "building", output: [] });
     renderCard();
 
     await userEvent.click(
@@ -880,12 +881,25 @@ describe("AgentEnvironmentCard", () => {
     expect(
       await screen.findByText(t("setup.intelligence.environment.snapshotStates.building")),
     ).toBeInTheDocument();
-    await userEvent.click(screen.getByText(t("setup.intelligence.environment.buildOutput")));
+    routes[environment] = json(
+      200,
+      status({
+        snapshot: {
+          state: "building",
+          name: "guildbotics-abc",
+          detail: "",
+          output: ["[home]", "[npm]"],
+        },
+      }),
+    );
+    await act(async () => vi.advanceTimersByTimeAsync(2000));
+    await userEvent.click(await screen.findByText(t("setup.intelligence.environment.buildOutput")));
     expect(screen.getByText(/\[home\].*\[npm\]/)).toBeVisible();
     // While building there is nothing to press.
     expect(
       screen.queryByRole("button", { name: t("setup.intelligence.environment.build") }),
     ).not.toBeInTheDocument();
+    await expectReadyAfterPoll();
   });
 
   it.each([
