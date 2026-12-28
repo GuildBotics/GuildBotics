@@ -542,6 +542,12 @@ judgment rests on, and the pages of the services. CI runs `check` on every PR
 and keeps its report as the `licenses` artifact. When it fails on another PR,
 use the part on [reviewing](#review-what-the-check-found) alone.
 
+What people read before they choose is in `cli_terms.json`, for the screens and
+the CLI, and in `service_terms.json`, for the screens, both under
+`guildbotics/templates/locales/intelligences`. A topic says in `told` why its
+text tells something, and in `omitted` why it does not and until when. The topic
+`guidance` holds the premise of all of them.
+
 ### Every run
 
 Check the default branch itself first, also on a day without an update and in a
@@ -564,18 +570,26 @@ A problem of step 1 concerns a version in use: say what it affects and what to
 do until it is solved, and do not hide it behind an update that is not merged.
 Go through each line `terms` prints:
 
-- **Changed**: read the page and compare it with the topic's `judgment`, and with
-  the routes in `cli_terms.json` for a CLI. The words alone decide nothing: a
-  change is neither a violation nor a permission. If no judgment rests on what
-  changed, accept it with `update <url>`, which prints what it read: it has to be
-  the `reads` of this line, or the page changed again. Otherwise it needs a human
-  decision.
+- **Dead**, or a **section is gone**: a link that people open leads nowhere, or
+  only to the top of its page. Find where the provider moved the text, and check
+  that the new place says the same before you link it in both languages. If it is
+  nowhere, the ground of a text or a judgment is lost: judge it
+  [again](#judge-a-change-of-the-terms). Do not drop the link or name another
+  document only to make the check pass.
+- **Leads elsewhere**: open the link and see that it still shows the document it
+  names. Then accept where it leads with `update <url>`. This says nothing of the
+  text, which is compared on its own.
+- **Changed**: read the page and [judge](#judge-a-change-of-the-terms) what
+  changed. If no judgment rests on it, accept it with `update <url>`, which
+  prints what it read: it has to be the `reads` of this line, or the page changed
+  again. Otherwise it needs a human decision.
 - **Could not be read**: try once more. Then report it as not checked, never as
   unchanged, with the error and the command to try again.
 - **Due**: a person has to check it. Do not open the page: its owner restricts
-  automated access. For a topic, answer its `recheck` question as far as the
-  repository and the pages allow, and name what only a person can see, such as a
-  contract or a machine. Only that person's answer moves `due`; then accept the
+  automated access. Tell the person the question after the date, which for a
+  page is its `ask`, and note who answered what in the report. For a topic,
+  answer its `recheck` question as far as the repository and the pages allow, and
+  name what only a person can see, such as a contract or a machine. Only that person's answer moves `due`; then accept the
   topic with `update <topic>`. Only a page with `"fetch": true` is read
   automatically. Set it only when the site's terms permit that, and give any
   other page a `due`.
@@ -599,6 +613,47 @@ back. Remove it when the decision is applied.
 Commit these records to the update branch and push it. They alone need no PR:
 the next one carries them. A human decision that changes a `judgment`,
 `cli_terms.json` or the code needs one now.
+
+### Judge a change of the terms
+
+A changed page is neither a violation nor a permission, and a page that could
+not be read is neither the same nor changed. For each change:
+
+1. Read what is there first: the topic with its `judgment`, `told` and `omitted`,
+   the topic `guidance`, the routes in `cli_terms.json`, and the texts of the
+   version you update. An older text or ticket is no reference.
+2. Compare the sections before and after: the date they take effect, who the
+   parties are, and for whom, which plan, region, condition, exception and
+   purpose they hold. Keep apart the contract, the provider's documents and
+   examples, our own judgment, and what is only assumed. A condition of another
+   product or of another way to sign in does not carry over.
+3. Hold them against the version in use: who installs, runs, contracts and signs
+   in, who starts a run, which data goes to whom and stays where, and who pays.
+   Do not assume a service for others, a resale or runs by third parties. If the
+   premise in `guidance` does not hold any more, judge every topic again.
+4. Sort what follows: what the code has to keep, what a person has to know before
+   choosing, what belongs to the moment of an action, and what only the record
+   keeps. Ask what the person can decide, what harm they would suffer without the
+   text, and whom the provider wants told of what. Nobody's consent lifts a
+   prohibition, and leaving a condition out of a text exempts nobody from it.
+5. Decide between no change, a change of the record alone, of the text, of the
+   code or of what is offered, and a decision that stays open. Record the ground,
+   what differs from the earlier judgment, whom it affects, what to do until
+   then, and what would open it again.
+6. Change the text where it needs it: add, correct or remove, also what `omitted`
+   left out until now. Then bring both languages, the screens, the CLI, `told`,
+   `omitted` and the judgment in line. A change of the terms alone rewrites
+   nothing. Whether a use is offered stays a human decision.
+7. Check the links apart from the texts, also those of the record and this
+   procedure. Of the links people open, `check` finds one that was dropped or
+   replaced, one that is not among the `pages` and one that only one language has.
+   `terms` finds whether a page of the record still opens, with its section, and
+   a person looks at those with a `due`.
+
+A new link needs its page in `pages`: `"fetch": true` where the terms of the site
+permit it, otherwise a `due` and what to look for there in `ask`. `text` names
+the page to compare instead of one that shows its text only in a browser. After
+reading it, record it with `update <url>`, which also keeps where it `leads`.
 
 ### Review what the check found
 
@@ -641,7 +696,8 @@ no more need a human decision first; a new place of the same code, or the next
 version of an exception, does not.
 
 For an AI CLI, `check` and `terms` also name its routes in `cli_terms.json`. When
-the answer is new, change what that file tells of them. People chose a `choice`
+the answer is new, change what that file tells of them. A change of the words
+alone asks nobody to choose again. People chose a `choice`
 route by that text: when they have to choose again and no judgment changed,
 raise `revision` as section 2 says, and name them in the PR and on the ticket;
 a `withheld` one stays off until its own conditions are met, which nobody's
@@ -658,6 +714,8 @@ the old one with its lock and `packages.json` from the default branch, run
 ### Report
 
 Name the commit of the default branch and that of the update, each with its own
-results of `check` and `terms`, and how many pages were read. List what changed, what could not be checked, what is held and what is
-due, each with its topic, reason, ticket and how to try again. Keep apart what
+results of `check` and `terms`, and how many pages were read. List what changed,
+what could not be checked, what is held and what is due, each with its topic, reason, ticket and how to try again. Keep apart what
 was checked today, what rests on the last review, and what waits for a decision.
+For the links, say how many were opened, and name those that were not, with the
+reason, who checks them by hand and until when.

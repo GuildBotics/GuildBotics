@@ -58,13 +58,18 @@ test("selects a tool by its terms and checks its login without probing missing c
   await captureDiagnostics(page, "cli-tool-unselected");
   await row.getByRole("button", { name: "Terms and selection of Codex" }).click();
   const terms = page.getByRole("dialog", { name: "Terms and selection of Codex" });
-  const download = terms.getByRole("region", { name: "Download", exact: true });
-  await download.getByRole("checkbox", { name: "studio" }).check();
+  // What to know before choosing is told at once, and the grounds on request.
+  await expect(terms.getByText("Charges", { exact: true })).toBeVisible();
+  await captureDiagnostics(page, "cli-tool-guidance");
+  const schedules = terms.getByRole("region", { name: "Your schedules and patrols" });
+  await expect(schedules).toHaveCount(0);
+  await terms.getByText("Read more", { exact: true }).click();
+  await expect(schedules).toBeVisible();
+  await captureDiagnostics(page, "cli-tool-details");
+  await terms.getByText("Read more", { exact: true }).click();
+  await terms.getByRole("checkbox", { name: "studio" }).check();
   await captureDiagnostics(page, "cli-tool-machines");
   await terms.getByRole("checkbox", { name: "Select “Login kept by the Hub”" }).check();
-  await expect(
-    terms.getByRole("region", { name: "Your schedules and patrols" }).getByRole("checkbox"),
-  ).toHaveCount(0);
   await captureDiagnostics(page, "cli-tool-terms");
   await terms.getByRole("button", { name: "Save selection" }).click();
   await expect(terms).toHaveCount(0);

@@ -51,7 +51,7 @@ it("rewords the terms of the tools when the display language changes", async () 
           {
             ...codex,
             terms: cliTerms({
-              summary: headers["X-GuildBotics-Language"] === "ja" ? "ご自身の契約枠" : "Your plan",
+              title: headers["X-GuildBotics-Language"] === "ja" ? "ご自身の契約枠" : "Your plan",
             }),
           },
         ],
@@ -66,6 +66,9 @@ it("rewords the terms of the tools when the display language changes", async () 
     await act(() => i18n.changeLanguage("en"));
   }
 });
+
+const common = "Where data goes and what it costs";
+const gemini = "Available regions and the data sent";
 
 describe("IntelligenceEditor (team default)", () => {
   beforeEach(() => {
@@ -636,12 +639,23 @@ describe("IntelligenceEditor (team default)", () => {
     await openTeamIntelligenceAdvanced(user);
 
     expect(await screen.findByText(/reasoning_effort = high/)).toBeInTheDocument();
+    // OpenAI alone has what every model API shares, with the rest on request.
+    expect(screen.getByText(common)).toBeInTheDocument();
+    expect(screen.queryByText(gemini)).not.toBeInTheDocument();
+    const service = screen.getByRole("link", { name: "Service-specific terms", hidden: true });
+    expect(service).not.toBeVisible();
+    await user.click(screen.getByText(t("setup.guidanceMore")));
+    expect(service).toBeVisible();
+    expect(service).toHaveAttribute("href", "https://openai.com/policies/service-terms/");
 
     await user.click(
       screen.getByRole("button", {
         name: t("setup.intelligence.apiKeyButtonLabel", { provider: "Google Gemini" }),
       }),
     );
+    expect(
+      screen.getByLabelText(t("setup.intelligence.apiKeyLabel", { provider: "Google Gemini" })),
+    ).toHaveAccessibleDescription(t("setup.intelligence.keyScope"));
     await user.type(
       screen.getByLabelText(t("setup.intelligence.apiKeyLabel", { provider: "Google Gemini" })),
       "synthetic-gemini-key",
@@ -650,26 +664,37 @@ describe("IntelligenceEditor (team default)", () => {
     await user.click(screen.getByRole("button", { name: "Google Gemini" }));
 
     expect(screen.queryByText(/reasoning_effort = high/)).not.toBeInTheDocument();
-    // Choosing it shows its terms, once for the cards and the default slot.
-    expect(screen.getByText(t("setup.serviceTerms.gemini.unpaid"))).toBeInTheDocument();
-    expect(
-      screen.getByRole("link", { name: t("setup.serviceTerms.gemini.terms") }),
-    ).toHaveAttribute("href", "https://ai.google.dev/gemini-api/terms");
+    // Choosing it adds its terms, once for the cards and the default slot.
+    expect(screen.getByText(common)).toBeInTheDocument();
+    expect(within(screen.getByRole("alert", { name: gemini })).getByRole("list")).toBeVisible();
+    expect(screen.getByRole("link", { name: "available regions" })).toHaveAttribute(
+      "href",
+      "https://ai.google.dev/gemini-api/docs/available-regions",
+    );
   });
 
   it("shows a provider's terms when only a slot of its own uses it", async () => {
     const user = userEvent.setup();
     await openTeamIntelligenceAdvanced(user);
     await user.click(screen.getByRole("button", { name: t("setup.intelligence.addLlmSlot") }));
-    expect(screen.queryByText(t("setup.serviceTerms.gemini.title"))).not.toBeInTheDocument();
+    expect(screen.queryByText(gemini)).not.toBeInTheDocument();
     const provider = screen.getByRole("combobox", { name: t("setup.intelligence.provider") });
     await user.click(provider);
     await user.click(await screen.findByRole("option", { name: "Google Gemini" }));
-    expect(screen.getByText(t("setup.serviceTerms.gemini.title"))).toBeInTheDocument();
+    expect(screen.getByText(gemini)).toBeInTheDocument();
+    expect(screen.getByText(common)).toBeInTheDocument();
     await user.click(provider);
     await user.click(await screen.findByRole("option", { name: /Anthropic/ }));
-    expect(screen.queryByText(t("setup.serviceTerms.gemini.title"))).not.toBeInTheDocument();
-    expect(screen.getByText(t("setup.serviceTerms.anthropic.title"))).toBeInTheDocument();
+    expect(screen.queryByText(gemini)).not.toBeInTheDocument();
+    expect(screen.getByText(common)).toBeInTheDocument();
+    // A slot that is removed takes its terms with it.
+    await user.click(provider);
+    await user.click(await screen.findByRole("option", { name: "Google Gemini" }));
+    expect(screen.getByText(gemini)).toBeInTheDocument();
+    const removal = t("setup.intelligence.removeSlot", { slot: "" }).trim();
+    await user.click(screen.getByRole("button", { name: new RegExp(`^${removal}`) }));
+    expect(screen.queryByText(gemini)).not.toBeInTheDocument();
+    expect(screen.getByText(common)).toBeInTheDocument();
   });
 
   it("shows each slot's tool as this device can run it", async () => {

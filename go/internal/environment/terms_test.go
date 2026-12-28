@@ -93,52 +93,24 @@ func termsProblems(ledger termsLedger, tools []pinnedTool) []string {
 			}
 			blanks("", worded, func(path string) { report("%s %s: blank %s", tool.Name, language, path) })
 			for name, source := range judged.Sources {
-				if !strings.Contains(terms.String(), source.Label+" ") || !strings.Contains(terms.String(), " "+source.URL+"\n") {
+				if !strings.Contains(terms.String(), source.Label+" <"+source.URL+">\n") {
 					report("%s: source %s is not shown", tool.Name, name)
 				}
 			}
 		}
-		shown := 0
-		for _, fact := range facts {
-			if _, told := judged.Facts[fact]; told {
-				shown++
-			} else if fact != "output" {
-				report("%s: no %s", tool.Name, fact)
-			}
-		}
-		if len(judged.Facts) != shown || len(judged.Routes) != len(uses) || len(ledger.Uses) != len(uses) {
-			report("%s: a fact, route or use that is not shown", tool.Name)
-		}
-		for _, fact := range []string{"eligibility", "contract", "risk"} {
-			if len(judged.Facts[fact].Sources) == 0 {
-				report("%s: %s without a source", tool.Name, fact)
-			}
+		if len(judged.Routes) != len(uses) || len(ledger.Uses) != len(uses) {
+			report("%s: a route or use that is not shown", tool.Name)
 		}
 		for name, source := range judged.Sources {
 			if !strings.HasPrefix(source.URL, "https://") {
 				report("%s: source %s is not a link", tool.Name, name)
 			}
 		}
-		used := 0
-		for _, method := range judged.Methods {
-			if method.Login == "" {
-				continue
-			} else if method.Login == cmp.Or(tool.Provision.Broker.Format, "own") {
-				used++
-			} else {
-				report("%s: signs in with %s", tool.Name, method.Login)
-			}
+		if used := cmp.Or(tool.Provision.Broker.Format, "own"); judged.Method.ID == "" || judged.Method.Login != used {
+			report("%s: signs in with %s, not %s", tool.Name, judged.Method.Login, used)
 		}
-		if used != 1 {
-			report("%s: %d ways to sign in for %s", tool.Name, used, cmp.Or(tool.Provision.Broker.Format, "own"))
-		}
-		if judged.Version == "" || judged.Checked == "" || len(judged.Recheck) == 0 {
-			report("%s: no version, date or recheck", tool.Name)
-		}
-		for _, change := range judged.Recheck {
-			if ledger.Recheck[change]["en"] == "" || ledger.Recheck[change]["ja"] == "" {
-				report("%s: unknown recheck %s", tool.Name, change)
-			}
+		if judged.Version == "" || judged.Checked == "" {
+			report("%s: no version or date", tool.Name)
 		}
 		for _, name := range uses {
 			where := tool.Name + " " + name
@@ -186,7 +158,7 @@ func TestTermsLeftBehindByAChangeAreFound(t *testing.T) {
 		{"added tool", "new: no terms", func(_ *termsLedger, tools []pinnedTool) []pinnedTool {
 			return append(tools, pinnedTool{Name: "new"})
 		}},
-		{"changed login", "codex: 0 ways to sign in for other", func(_ *termsLedger, tools []pinnedTool) []pinnedTool {
+		{"changed login", "codex: signs in with codex-chatgpt, not other", func(_ *termsLedger, tools []pinnedTool) []pinnedTool {
 			tools[slices.IndexFunc(tools, func(tool pinnedTool) bool { return tool.Name == "codex" })].Provision.Broker.Format = "other"
 			return tools
 		}},
@@ -200,44 +172,30 @@ func TestTermsLeftBehindByAChangeAreFound(t *testing.T) {
 			ledger.Tools["claude"].Routes["login"] = route
 			return tools
 		}},
-		{"lost ways to sign in", "codex: 0 ways to sign in for codex-chatgpt", func(ledger *termsLedger, tools []pinnedTool) []pinnedTool {
-			tool := ledger.Tools["codex"]
-			tool.Methods = nil
-			ledger.Tools["codex"] = tool
-			return tools
-		}},
-		{"lost used way to sign in", "claude: 0 ways to sign in for own", func(ledger *termsLedger, tools []pinnedTool) []pinnedTool {
+		{"lost way to sign in", "claude: signs in with , not own", func(ledger *termsLedger, tools []pinnedTool) []pinnedTool {
 			tool := ledger.Tools["claude"]
-			tool.Methods = tool.Methods[1:]
+			tool.Method.Login = ""
 			ledger.Tools["claude"] = tool
 			return tools
 		}},
-		{"lost heading", "grok ja: blank .facts.5.heading", func(ledger *termsLedger, tools []pinnedTool) []pinnedTool {
-			delete(ledger.Labels, "risk")
+		{"lost heading", "grok ja: blank .routes.0.notes.0.heading", func(ledger *termsLedger, tools []pinnedTool) []pinnedTool {
+			delete(ledger.Labels, "reason")
 			return tools
 		}},
-		{"lost fact", "claude: no eligibility", func(ledger *termsLedger, tools []pinnedTool) []pinnedTool {
-			delete(ledger.Tools["claude"].Facts, "eligibility")
+		{"use nobody shows", "codex: a route or use that is not shown", func(ledger *termsLedger, tools []pinnedTool) []pinnedTool {
+			ledger.Tools["codex"].Routes["resell"] = ledger.Tools["codex"].Routes["own"]
 			return tools
 		}},
-		{"fact nobody shows", "codex: a fact, route or use that is not shown", func(ledger *termsLedger, tools []pinnedTool) []pinnedTool {
-			ledger.Tools["codex"].Facts["refund"] = ledger.Tools["codex"].Facts["contract"]
-			return tools
-		}},
-		{"risk without evidence", "grok: risk without a source", func(ledger *termsLedger, tools []pinnedTool) []pinnedTool {
-			ledger.Tools["grok"].Facts["risk"] = termsFact{Text: ledger.Tools["grok"].Facts["risk"].Text}
-			return tools
-		}},
-		{"evidence that is no link", "codex: source pricing is not a link", func(ledger *termsLedger, tools []pinnedTool) []pinnedTool {
-			page := ledger.Tools["codex"].Sources["pricing"]
+		{"evidence that is no link", "codex: source auth is not a link", func(ledger *termsLedger, tools []pinnedTool) []pinnedTool {
+			page := ledger.Tools["codex"].Sources["auth"]
 			page.URL = strings.TrimPrefix(page.URL, "https://")
-			ledger.Tools["codex"].Sources["pricing"] = page
+			ledger.Tools["codex"].Sources["auth"] = page
 			return tools
 		}},
-		{"evidence nobody reaches", "claude: source costs is not shown", func(ledger *termsLedger, tools []pinnedTool) []pinnedTool {
-			fact := ledger.Tools["claude"].Facts["contract"]
-			fact.Sources = []string{"auth"}
-			ledger.Tools["claude"].Facts["contract"] = fact
+		{"evidence nobody reaches", "claude: source actions is not shown", func(ledger *termsLedger, tools []pinnedTool) []pinnedTool {
+			route := ledger.Tools["claude"].Routes["scheduled"]
+			route.Sources = []string{"consumer"}
+			ledger.Tools["claude"].Routes["scheduled"] = route
 			return tools
 		}},
 		{"lost evidence", "grok en: blank .routes.1.sources.5.url", func(ledger *termsLedger, tools []pinnedTool) []pinnedTool {

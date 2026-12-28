@@ -294,10 +294,21 @@ func (e cliEntry) terms(w io.Writer, data, name, language string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Fprintln(w, terms)
+	fmt.Fprint(w, terms)
 	choices, err := environment.ReadChoices(data, "")
 	if err != nil {
 		return err
+	}
+	run := func(key string, command ...string) {
+		fmt.Fprintln(w, "\n"+base.T(language, "intelligences.agent_environment.tool."+key,
+			"command", base.ManagedCLICommand(base.ManagedCLI(filepath.Dir(data)), command...)))
+	}
+	if len(choices.View(name).Machines) > 0 {
+		run("stop_hint", "environment", "select", name)
+	}
+	// A login outlasts the choice.
+	if !terms.NeedsHub {
+		fmt.Fprintln(w, "\n"+base.T(language, "intelligences.agent_environment.claude.logout_hint"))
 	}
 	offered := choices.Offered(name)
 	if len(offered.Machines) == 0 {
@@ -310,9 +321,13 @@ func (e cliEntry) terms(w io.Writer, data, name, language string) error {
 	for _, machine := range offered.Machines {
 		command = append(command, "--machine", machine)
 	}
-	_, err = fmt.Fprintln(w, base.T(language, "intelligences.agent_environment.tool.choose_hint",
-		"command", base.ManagedCLICommand(base.ManagedCLI(filepath.Dir(data)), command...)))
-	return err
+	run("choose_hint", command...)
+	if terms.NeedsHub {
+		fmt.Fprintln(w, base.T(language, "intelligences.agent_environment.tool.choose_hub"))
+	} else {
+		fmt.Fprintln(w, base.T(language, "intelligences.agent_environment.claude.choose_own"))
+	}
+	return nil
 }
 
 // selectTool replaces what the person chose of the tool. It never asks: what
@@ -348,17 +363,13 @@ func (e cliEntry) buildTerms(data string) error {
 	if len(names) == 0 {
 		fmt.Fprintln(e.stderr, base.T(e.language, "intelligences.agent_environment.tool.none_chosen", "command", "guildbotics environment terms <TOOL>"))
 	}
-	for i, name := range names {
+	for _, name := range names {
 		tool, _ := toollogin.Find(name)
 		terms, err := tool.Terms("", e.language)
 		if err != nil {
 			return err
 		}
-		if i == 0 {
-			fmt.Fprintln(e.stderr, terms.Position)
-		}
-		install := terms.Routes[0]
-		fmt.Fprintf(e.stderr, "%s [%s / %s] %s\n  guildbotics environment terms %s\n", tool.Label, install.StatusText, install.OfferText, terms.Summary, tool.Name)
+		fmt.Fprintf(e.stderr, "%s: %s\n  guildbotics environment terms %s\n", tool.Label, terms.Title, tool.Name)
 	}
 	return nil
 }

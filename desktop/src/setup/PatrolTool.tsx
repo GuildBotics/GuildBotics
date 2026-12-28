@@ -18,16 +18,15 @@ export function PatrolTool({
   const { t } = useTranslation();
   const name = cliAgentNameFromConfig(useMemberIntelligenceConfig(personId, true).data);
   const tool = tools.find((candidate) => candidate.name === name);
-  const method = tool?.terms?.methods.find((candidate) => candidate.supported);
-  if (!tool || !method) return null;
+  if (!tool?.terms) return null;
   const selected = cliToolSelected(tool);
   return (
     <Stack gap="xs">
       <Text size="sm">
         {t("setup.members.patrol.tool", {
           tool: tool.label,
-          method: method.name,
-          billing: method.billing,
+          method: tool.terms.method_name,
+          billing: tool.terms.method_billing,
         })}
       </Text>
       <Group gap="xs">

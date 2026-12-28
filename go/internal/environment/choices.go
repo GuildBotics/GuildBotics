@@ -101,16 +101,6 @@ func (t toolTerms) judgment() string {
 // that it signs in by itself on every machine, in an environment of its own.
 func (t toolTerms) signsInHere() bool { return t.Routes["login"].Status == "prohibited" }
 
-// method is the one way to sign in that GuildBotics uses for the tool.
-func (t toolTerms) method() string {
-	for _, method := range t.Methods {
-		if method.Login != "" {
-			return method.ID
-		}
-	}
-	return ""
-}
-
 // ReadChoices reads the choices kept in the machine's data, under the terms
 // of the package pkg ("" for this program's own). A file that cannot be read is
 // an error, never an empty choice.
@@ -182,7 +172,7 @@ func (c *Choices) outdated(tool string) bool {
 	case !terms.signsInHere() && chosen.Uses["login"] == "":
 		return false
 	}
-	return chosen.Method != terms.method() ||
+	return chosen.Method != terms.Method.ID ||
 		slices.ContainsFunc(c.confirmed(tool), func(use string) bool { return chosen.Uses[use] != terms.mark(use) })
 }
 
@@ -232,7 +222,7 @@ func (c *Choices) Tools(machine string) []string {
 // deleted.
 func (c *Choices) Claude(machine string) (contract string, chosen, here bool) {
 	terms, choice := c.ledger.Tools[ClaudeTool], c.tools[ClaudeTool]
-	contract = terms.method()
+	contract = terms.Method.ID
 	if c.route(ClaudeTool, ClaudeTool, "install") != nil || choice.Method != contract {
 		return contract, false, false
 	}
@@ -263,7 +253,7 @@ func (c *Choices) View(tool string) ChoiceView {
 // Offered is the whole of what a person can choose of the tool on the Hub.
 func (c *Choices) Offered(tool string) ChoiceRequest {
 	terms := c.ledger.Tools[tool]
-	request := ChoiceRequest{Judgment: terms.judgment(), Method: terms.method(), Login: c.route(tool, tool, "login") == nil}
+	request := ChoiceRequest{Judgment: terms.judgment(), Method: terms.Method.ID, Login: c.route(tool, tool, "login") == nil}
 	if c.route(tool, tool, "install") == nil {
 		request.Machines = []string{HubMachine}
 	}
@@ -278,7 +268,7 @@ func Choose(data, pkg, tool, label string, request ChoiceRequest) error {
 			return nil
 		}
 		terms, found := c.ledger.Tools[tool]
-		if !found || request.Judgment != terms.judgment() || request.Method != terms.method() {
+		if !found || request.Judgment != terms.judgment() || request.Method != terms.Method.ID {
 			return ErrTermsChanged
 		}
 		// No other machine gets a tool whose login the Hub would keep but does

@@ -1,4 +1,4 @@
-import { Anchor, Button, Checkbox, Group, List, Modal, Stack, Text, Title } from "@mantine/core";
+import { Anchor, Button, Checkbox, Group, List, Modal, Stack, Text } from "@mantine/core";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -7,9 +7,7 @@ import {
   type AgentEnvironmentStatusResponse,
   buildAgentEnvironment,
   type CliTerms as Terms,
-  type CliTermsNote,
   type CliTermsRoute,
-  type CliTermsSource,
   type EnvironmentToolStatus,
   getAgentEnvironmentStatus,
   selectCliAgent,
@@ -19,6 +17,9 @@ import { ErrorMessage, StateBadge, type Tone } from "../repository/components/co
 import { machineRows, useMachines } from "../repository/machines";
 import { useCiSettings, useRunnerLabel } from "../repository/query/hooks";
 import { useServerMachineLabel } from "../serverMachine";
+import { Heading } from "../ui/Header";
+import { MarkdownView } from "../ui/MarkdownView";
+import { Guidance } from "./Guidance";
 
 const STATUS_TONES: Record<CliTermsRoute["status"], Tone> = {
   confirmed: "success",
@@ -30,30 +31,44 @@ const STATUS_TONES: Record<CliTermsRoute["status"], Tone> = {
 
 const MACHINES_REFRESH_MS = 30000;
 
-function Sources({ sources, unread }: { sources: CliTermsSource[]; unread: string }) {
+/** The judgment of each use with its grounds. Nothing of it is asked. */
+function Routes({ terms }: { terms: Terms }) {
   return (
-    <List size="xs">
-      {sources.map((source) => (
-        <List.Item key={source.label}>
-          <Anchor href={source.url} target="_blank" rel="noopener noreferrer" size="xs">
-            {source.label}
-          </Anchor>
-          {source.unread && ` (${unread})`}
-        </List.Item>
+    <>
+      <Heading order={5}>{terms.routes_heading}</Heading>
+      {terms.routes.map((route) => (
+        <Stack key={route.use} gap="xs" component="section" aria-label={route.name}>
+          <Group gap="xs">
+            <Heading order={6}>{route.name}</Heading>
+            <StateBadge tone={STATUS_TONES[route.status]}>{route.status_text}</StateBadge>
+            <StateBadge tone={route.offer === "withheld" ? "warning" : "neutral"}>
+              {route.offer_text}
+            </StateBadge>
+          </Group>
+          <Text size="xs" c="dimmed">
+            {route.about}
+          </Text>
+          {route.notes.map((note) => (
+            <div key={note.heading}>
+              <Text size="sm" fw={600}>
+                {note.heading}
+              </Text>
+              <Text size="sm">{note.text}</Text>
+            </div>
+          ))}
+          <List size="xs">
+            {route.sources.map((source) => (
+              <List.Item key={source.label}>
+                <Anchor href={source.url} target="_blank" rel="noopener noreferrer" size="xs">
+                  {source.label}
+                </Anchor>
+                {source.unread && ` (${terms.unread})`}
+              </List.Item>
+            ))}
+          </List>
+        </Stack>
       ))}
-    </List>
-  );
-}
-
-function Note({ note, unread }: { note: CliTermsNote; unread: string }) {
-  return (
-    <div>
-      <Text size="sm" fw={600}>
-        {note.heading}
-      </Text>
-      <Text size="sm">{note.text}</Text>
-      {note.sources && <Sources sources={note.sources} unread={unread} />}
-    </div>
+    </>
   );
 }
 
@@ -117,45 +132,10 @@ function TermsDialog({
   const { t } = useTranslation();
   const { login, setLogin, machines, setMachines, save } = useSelection(tool, terms, onClose);
   const toolMachines = useToolMachines(tool.selection.machines);
-  const choice = (route: CliTermsRoute) => {
-    if (route.offer === "withheld") return null;
-    if (route.use === "install") {
-      return (
-        <Checkbox.Group
-          label={t("setup.intelligence.environment.selectMachines")}
-          value={machines}
-          onChange={(chosen) =>
-            setMachines(terms.needs_hub && !chosen.includes(HUB_MACHINE) ? [] : chosen)
-          }
-        >
-          <Stack gap="xs" mt="xs">
-            {toolMachines.map((machine) => (
-              <Checkbox
-                key={machine.value}
-                {...machine}
-                disabled={
-                  save.isPending ||
-                  (terms.needs_hub &&
-                    machine.value !== HUB_MACHINE &&
-                    !machines.includes(HUB_MACHINE))
-                }
-              />
-            ))}
-          </Stack>
-        </Checkbox.Group>
-      );
-    }
-    if (route.use !== "login") return null;
-    const hub = machines.includes(HUB_MACHINE);
-    return (
-      <Checkbox
-        label={t("setup.intelligence.environment.selectLogin", { use: route.name })}
-        checked={login && hub}
-        disabled={save.isPending || !hub}
-        onChange={(event) => setLogin(event.currentTarget.checked)}
-      />
-    );
-  };
+  const hub = machines.includes(HUB_MACHINE);
+  // Clearing what was chosen stops the tool.
+  const stops = tool.selection.machines.length > 0 && machines.length === 0;
+  const help = stops ? "selectHelpStop" : terms.needs_hub ? "selectHelpHub" : "selectHelpOwn";
   return (
     <Modal
       opened
@@ -165,59 +145,52 @@ function TermsDialog({
       closeButtonProps={{ "aria-label": t("setup.intelligence.environment.termsClose") }}
     >
       <Stack>
-        <Text size="sm">
-          {terms.provider}: {terms.summary}
-        </Text>
-        <Text size="sm">{terms.position}</Text>
-        {terms.facts.map((fact) => (
-          <Note key={fact.heading} note={fact} unread={terms.unread} />
-        ))}
-        <Title order={5}>{terms.methods_heading}</Title>
-        <List size="sm" spacing="xs">
-          {terms.methods.map((method) => (
-            <List.Item key={method.id}>
-              <Group gap="xs">
-                <Text size="sm">{method.name}</Text>
-                <StateBadge tone={method.supported ? "success" : "neutral"}>
-                  {method.state}
-                </StateBadge>
-              </Group>
-              <Text size="xs" c="dimmed">
-                {method.billing}
-              </Text>
-            </List.Item>
-          ))}
-        </List>
-        <Title order={5}>{terms.routes_heading}</Title>
-        {terms.routes.map((route) => (
-          <Stack key={route.use} gap="xs" component="section" aria-label={route.name}>
-            <Group gap="xs">
-              <Title order={6}>{route.name}</Title>
-              <StateBadge tone={STATUS_TONES[route.status]}>{route.status_text}</StateBadge>
-              <StateBadge tone={route.offer === "withheld" ? "warning" : "neutral"}>
-                {route.offer_text}
-              </StateBadge>
-            </Group>
-            <Text size="xs" c="dimmed">
-              {route.about}
-            </Text>
-            {route.notes.map((note) => (
-              <Note key={note.heading} note={note} unread={terms.unread} />
-            ))}
-            <Sources sources={route.sources} unread={terms.unread} />
-            {choice(route)}
-          </Stack>
-        ))}
-        <Note note={terms.recheck} unread={terms.unread} />
-        <Text size="xs" c="dimmed">
-          {terms.checked}
-        </Text>
+        <MarkdownView source={terms.common} />
+        <Heading order={5}>{terms.title}</Heading>
+        <Guidance
+          basic={terms.basic}
+          details={terms.details}
+          checked={terms.checked}
+          links={terms.links}
+        >
+          <Routes terms={terms} />
+        </Guidance>
+        {cliToolOffers(terms, "install") && (
+          <Checkbox.Group
+            label={t("setup.intelligence.environment.selectMachines")}
+            value={machines}
+            onChange={(chosen) =>
+              setMachines(terms.needs_hub && !chosen.includes(HUB_MACHINE) ? [] : chosen)
+            }
+          >
+            <Stack gap="xs" mt="xs">
+              {toolMachines.map((machine) => (
+                <Checkbox
+                  key={machine.value}
+                  {...machine}
+                  disabled={
+                    save.isPending || (terms.needs_hub && machine.value !== HUB_MACHINE && !hub)
+                  }
+                />
+              ))}
+            </Stack>
+          </Checkbox.Group>
+        )}
+        {terms.routes.map(
+          (route) =>
+            route.use === "login" &&
+            route.offer !== "withheld" && (
+              <Checkbox
+                key={route.use}
+                label={t("setup.intelligence.environment.selectLogin", { use: route.name })}
+                checked={login && hub}
+                disabled={save.isPending || !hub}
+                onChange={(event) => setLogin(event.currentTarget.checked)}
+              />
+            ),
+        )}
         <Stack gap="xs" align="flex-start">
-          <Text size="sm">
-            {t(
-              `setup.intelligence.environment.${terms.needs_hub ? "selectHelpHub" : "selectHelpOwn"}`,
-            )}
-          </Text>
+          <MarkdownView source={t(`setup.intelligence.environment.${help}`, { tool: tool.name })} />
           <Button loading={save.isPending} onClick={() => save.mutate()}>
             {t("setup.intelligence.environment.selectSave")}
           </Button>
@@ -241,7 +214,7 @@ export function CliTerms({ tool }: { tool: EnvironmentToolStatus }) {
   return (
     <Stack gap="xs" align="flex-start" justify="space-between">
       <Text size="xs" c="dimmed">
-        {terms.summary}
+        {terms.title}
       </Text>
       <Text size="xs">
         {machines.length > 0

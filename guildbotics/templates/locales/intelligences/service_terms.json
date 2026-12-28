@@ -1,0 +1,125 @@
+{
+  "models": {
+    "title": { "en": "Where data goes and what it costs", "ja": "送信先と料金" },
+    "basic": [
+      {
+        "en": "**What is sent** In addition to your own instructions, the text, conversations, source code and so on that GuildBotics uses for processing are also sent to the provider of the API you selected.",
+        "ja": "**送信する内容**　ご自身の指示に加え、GuildBotics が処理に使用する文章、会話、ソースコードなども、選択した API の提供元に送信されます。"
+      },
+      {
+        "en": "When it is used to judge whether to reply in a chat, the conversation of the thread, including other people's posts, is also sent, whether or not a reply is actually made.",
+        "ja": "チャットの返信判定に使用する場合は、実際に返信するかどうかにかかわらず、ほかの人の投稿を含むスレッドの会話も送信されます。"
+      },
+      {
+        "en": "**Charges** The charges follow the contract that applies to the API key of you or your organization.",
+        "ja": "**料金**　利用料金は、ご自身または所属組織の API キーに適用される契約に従います。"
+      }
+    ],
+    "details": [
+      {
+        "en": "**Using an API key** Use your own API key, or one that your organization has allowed you to use.",
+        "ja": "**API キーの利用**　ご自身または所属組織から利用を認められた API キーを使ってください。"
+      }
+    ],
+    "links": [
+      {
+        "label": { "en": "OpenAI Services Agreement", "ja": "OpenAI サービス契約" },
+        "url": "https://openai.com/policies/services-agreement/"
+      },
+      {
+        "label": { "en": "Service-specific terms", "ja": "サービス別の条件" },
+        "url": "https://openai.com/policies/service-terms/"
+      },
+      {
+        "label": { "en": "Anthropic Commercial Terms", "ja": "Anthropic 商用規約" },
+        "url": "https://www.anthropic.com/legal/commercial-terms"
+      },
+      {
+        "label": {
+          "en": "Gemini API Additional Terms of Service",
+          "ja": "Gemini API 追加利用規約"
+        },
+        "url": "https://ai.google.dev/gemini-api/terms"
+      }
+    ]
+  },
+  "gemini": {
+    "title": {
+      "en": "Available regions and the data sent",
+      "ja": "利用できる地域と送信するデータ"
+    },
+    "basic": [
+      {
+        "en": "**Conditions of use** Developers can use the Gemini API for business purposes in the [available regions](https://ai.google.dev/gemini-api/docs/available-regions).",
+        "ja": "**利用条件**　Gemini API は、[対象地域](https://ai.google.dev/gemini-api/docs/available-regions)で、開発者が業務目的で利用できます。"
+      },
+      {
+        "en": "**Handling of the data sent** It depends on the billing settings of the Google Cloud project that issued the API key.",
+        "ja": "**送信したデータの扱い**　API キーを発行した Google Cloud プロジェクトの請求先の設定によって異なります。"
+      },
+      {
+        "en": "- **Unpaid use (no active billing)** Inputs and responses are used to improve Google's products, and people may read them. Do not send personal, confidential or sensitive information.\n- **Paid use (active billing)** Inputs and responses are not used to improve Google's products. They may be logged for a certain period, for example to detect abuse.",
+        "ja": "- **無償利用（有効な請求先なし）**　入力と応答が Google の製品改善に使われ、人が読むことがあります。個人情報・機密情報・機微情報を送らないでください。\n- **有償利用（有効な請求先あり）**　入力と応答は Google の製品改善には使われません。不正利用の検出などのために、一定期間記録される場合があります。"
+      },
+      {
+        "en": "In the European Economic Area, Switzerland and the United Kingdom, the same handling of data as for paid use applies to unpaid use as well.",
+        "ja": "欧州経済領域・スイス・英国では、無償利用にも有償利用と同じデータの取り扱いが適用されます。"
+      },
+      {
+        "en": "For details, see the [Gemini API Additional Terms of Service](https://ai.google.dev/gemini-api/terms).",
+        "ja": "詳細は [Gemini API 追加利用規約](https://ai.google.dev/gemini-api/terms) をご確認ください。"
+      }
+    ]
+  },
+  "jev": {
+    "title": { "en": "Judging whether a reply is needed", "ja": "返信が必要かどうかの判定" },
+    "basic": [
+      {
+        "en": "With the standard settings, when deciding whether to reply, the posts, the conversation of the thread, the questions for the judgment, the processing records and the IDs of the posts are sent to TypeSafe. They are sent even when no reply is made.",
+        "ja": "標準設定では、返信するかを決める段階で、投稿やスレッドの会話、判定用の質問、処理記録、投稿の ID を TypeSafe に送ります。返信しない場合も送信します。"
+      },
+      {
+        "en": "With the standard settings, the region where the data is processed is not fixed.",
+        "ja": "標準設定では、データの処理地域は固定されません。"
+      }
+    ],
+    "links": [
+      {
+        "label": { "en": "TypeSafe Master Customer Agreement", "ja": "TypeSafe 顧客基本契約" },
+        "url": "https://typesafe.ai/legal/mca"
+      },
+      {
+        "label": { "en": "Models and processing regions", "ja": "モデルと処理地域" },
+        "url": "https://docs.typesafe.ai/models"
+      }
+    ]
+  },
+  "slack": {
+    "title": {
+      "en": "Conversations that are kept and sent to an AI",
+      "ja": "保存する会話と AI への送信"
+    },
+    "basic": [
+      {
+        "en": "The posts of the channels you selected are kept on the Hub. GuildBotics does not encrypt the kept conversations on its own.",
+        "ja": "選んだチャンネルの投稿を Hub に保存します。GuildBotics は保存した会話を独自に暗号化しません。"
+      },
+      {
+        "en": "To judge whether a reply is needed, the posts concerned and the conversation of the thread are sent to the AI provider you set. They are sent even when no reply is made. When work starts, they are also sent to the provider of the tool in charge.",
+        "ja": "返信が必要かを判断するため、対象の投稿やスレッドの会話を設定した AI の提供元に送ります。返信しない場合も送信します。作業が始まると担当ツールの提供元にも送ります。"
+      }
+    ],
+    "details": [
+      {
+        "en": "When you register and operate the Slack App, check the [Slack App Developer Policy](https://docs.slack.dev/developer-policy/).",
+        "ja": "Slack App の登録・運用にあたっては、[Slack App 開発者ポリシー](https://docs.slack.dev/developer-policy/)をご確認ください。"
+      }
+    ],
+    "links": [
+      {
+        "label": { "en": "Slack API Terms of Service", "ja": "Slack API 利用規約" },
+        "url": "https://slack.com/intl/en-gb/terms-of-service/api"
+      }
+    ]
+  }
+}

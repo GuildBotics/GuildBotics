@@ -797,7 +797,7 @@ export type EnvironmentImagesResponse = {
 // `unread` marks a page that could not be retrieved, so its content is unknown.
 export type CliTermsSource = { label: string; url: string; unread: boolean };
 
-export type CliTermsNote = { heading: string; text: string; sources?: CliTermsSource[] };
+export type CliTermsNote = { heading: string; text: string };
 
 export type CliTermsRoute = {
   use: string;
@@ -814,22 +814,23 @@ export type CliTermsRoute = {
 
 // The terms, charges and risks of an AI CLI tool, worded by the server.
 export type CliTerms = {
-  provider: string;
   // Names the terms shown, which a choice made under them sends back.
   judgment: string;
   // The way to sign in that GuildBotics uses.
   method: string;
+  method_name: string;
+  method_billing: string;
   // Whether no other machine gets the tool unless the Hub does.
   needs_hub: boolean;
-  summary: string;
-  position: string;
+  // What every tool shares comes first, then its own. The last three are Markdown.
+  title: string;
+  common: string;
+  basic: string;
+  details: string;
   checked: string;
-  facts: CliTermsNote[];
-  methods_heading: string;
-  methods: Array<{ id: string; name: string; billing: string; supported: boolean; state: string }>;
+  links: Array<{ label: string; url: string }>;
   routes_heading: string;
   routes: CliTermsRoute[];
-  recheck: CliTermsNote;
   unread: string;
 };
 
