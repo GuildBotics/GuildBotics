@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"guildbotics/go/internal/base"
@@ -303,4 +304,52 @@ func TestClaudeRetryDuringAnotherWork(t *testing.T) {
 	if boots != 2 {
 		t.Fatal("reused failed VM")
 	}
+}
+
+type waitingPanel struct {
+	execution
+	ready  chan struct{}
+	answer chan []byte
+}
+
+func (m waitingPanel) Capture(ctx context.Context, argv []string, _ []byte, env map[string]string, _ int) ([]byte, error) {
+	if argv[4] != "probe" || !slices.Contains(argv, "guildbotics.guest.claude_usage") || env["CLAUDE_CONFIG_DIR"] != claudeRoot || env["GUILDBOTICS_HOST_URL"] != "" {
+		return nil, os.ErrInvalid
+	}
+	close(m.ready)
+	select {
+	case data := <-m.answer:
+		return data, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func TestClaudePanelDoesNotHoldUpWorkOrSurviveANewLogin(t *testing.T) {
+	home := t.TempDir()
+	synctest.Test(t, func(t *testing.T) {
+		pool := &claudePool{}
+		claudePools.Store(home, pool)
+		defer claudePools.Delete(home)
+		login := ClaudeLogin{Contract: "claude-ai", ID: "first", State: ClaudeReady}
+		panel := waitingPanel{execution: &areaRuntime{}, ready: make(chan struct{}), answer: make(chan []byte)}
+		area := &claudeArea{execution: panel, pool: pool, id: "work", loginID: login.ID}
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		go area.sample(ctx, login.Contract)
+		<-panel.ready
+		if _, err := area.Exec(ctx, vm.Process{}, vm.Stop{}); err != nil || ClaudeReading(home, login) != nil {
+			t.Fatal("the unfinished probe affected the run")
+		}
+		panel.answer <- []byte(`{"checked_at":"2026-12-28T10:00:00Z","windows":[{"window":"session","used_percent":42,"resets_at":"2026-12-28T11:00:00Z"}]}`)
+		synctest.Wait()
+		cancel()
+		if ClaudeReading(home, login).Windows[0].UsedPercent != 42 {
+			t.Fatal("lost idle reading")
+		}
+		login.ID = "next"
+		if ClaudeReading(home, login) != nil {
+			t.Fatal("another login's reading")
+		}
+	})
 }

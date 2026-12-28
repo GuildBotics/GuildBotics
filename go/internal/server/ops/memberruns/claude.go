@@ -63,38 +63,46 @@ func (h *Hub) ClaudeMachines(data, pkg string) ([]environment.ClaudeMachine, err
 	machines := []environment.ClaudeMachine{}
 	for _, machine := range choices.ClaudeMachines() {
 		contract, _, _ := choices.Claude(machine)
-		state := h.claudeState(data, contract, machine)
-		if machine != HubRunner && h.clock().Now().Sub(h.runnerSeen[machine]) >= ci.MemberLeaseSecs*time.Second {
-			// What a machine told before it went away may have changed there.
-			state = ""
+		login := h.claudeState(data, contract, machine)
+		row := environment.ClaudeMachine{Machine: machine, State: login.State}
+		if login.State == environment.ClaudeReady {
+			if machine == HubRunner {
+				row.Usage = environment.ClaudeReading(filepath.Join(data, "msb"), login)
+			} else {
+				row.Usage = h.claude[machine].report.MemberRuns.Claude.Usage
+			}
 		}
-		machines = append(machines, environment.ClaudeMachine{Machine: machine, State: state})
+		if machine != HubRunner && h.clock().Now().Sub(h.runnerSeen[machine]) >= ci.MemberLeaseSecs*time.Second {
+			// A disconnected machine has only a dated reading, no current state.
+			row.State = ""
+		}
+		machines = append(machines, row)
 	}
 	return machines, nil
 }
 
 // claudeState is how the login of contract stands on machine, "" when it has
 // not said; h.mu is held.
-func (h *Hub) claudeState(data, contract, machine string) environment.ClaudeState {
+func (h *Hub) claudeState(data, contract, machine string) environment.ClaudeLogin {
 	login, told, err := h.claudeLogin(data, contract, machine)
 	switch {
 	case err != nil:
-		return environment.ClaudeCheckFailed
+		login.State = environment.ClaudeCheckFailed
 	case !told:
-		return ""
+		login.State = ""
 	case login.Contract != contract:
-		return environment.ClaudeNotSetUp
+		login.State = environment.ClaudeNotSetUp
 	case (login.State == environment.ClaudeReady || login.State == environment.ClaudePreparing) && h.claudeRefused[machine] == login.ID:
-		return environment.ClaudeRefused
+		login.State = environment.ClaudeRefused
 	}
-	return login.State
+	return login
 }
 
 // claudeStands is how Claude Code stands on machine for the work w: whether the
 // machine can run it, and whether the environment that w needs is built there,
 // whatever became of the others. h.mu is held.
 func (h *Hub) claudeStands(w *Work, machine string) environment.ClaudeState {
-	state := h.claudeState(w.claude.data, w.claude.contract, machine)
+	state := h.claudeState(w.claude.data, w.claude.contract, machine).State
 	built := machine == HubRunner && w.claude.built() == nil
 	if machine != HubRunner && state != "" {
 		report := h.claude[machine].report

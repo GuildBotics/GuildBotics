@@ -107,14 +107,14 @@ const USAGE_REFRESHING_POLL_MS = 3 * 1000;
 
 /** How long until member status asks for a tool's usage again. */
 export function usageRefetchMs(usage: CliAgentUsageResponse | undefined): number {
+  if (usage?.machines) return USAGE_RETRY_MS;
   if (usage?.refreshing) return USAGE_REFRESHING_POLL_MS;
   return usage?.check?.status === "failed" ? USAGE_RETRY_MS : USAGE_REFRESH_MS;
 }
 
 // Account usage of the member's AI CLI tool, or null while the first reading
-// loads and for tools without a structured usage interface. Usage belongs to
-// the tool's account on this device, so members on the same tool share one
-// query, and each tool is read on its own: a slow tool never delays another.
+// loads and for tools without a structured usage interface. Members on the same
+// tool share one query, including all selected machines for Claude Code.
 export function useMemberCliAgentUsage(
   personId: string,
   enabled: boolean,
@@ -128,10 +128,13 @@ export function useMemberCliAgentUsage(
     queryKey: ["cli-agent-usage", agentName],
     queryFn: () => getCliAgentUsage(agentName ?? ""),
     enabled: enabled && supported,
-    staleTime: USAGE_REFRESH_MS,
+    staleTime: agentName === "claude" ? 0 : USAGE_REFRESH_MS,
     refetchInterval: (query) => usageRefetchMs(query.state.data),
   });
-  return usage.data ?? null;
+  if (agentName === "claude" && supported && !usage.data) {
+    return { machines: [], usage: null, check: null, refreshing: false };
+  }
+  return supported ? (usage.data ?? null) : null;
 }
 
 /** The Hub's own machine among those a tool is chosen for. */

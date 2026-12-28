@@ -123,11 +123,14 @@ func TestClaudeAreaWithoutDiscard(t *testing.T) {
 		"chown":      ":",
 		"unshare":    "touch started",
 		"mountpoint": "exit 1",
+		"nsenter":    ":",
+		"flock":      ":",
+		"rmdir":      `test "$(cat "$1/cgroup.kill")" = 1 && /bin/rm -rf "$1"`,
 		"fstrim":     `echo "$1" >> attempts; echo diagnostic; echo unsupported >&2; exit 1`,
 	} {
 		writeTool(t, filepath.Join(tools, name), body)
 	}
-	script := strings.NewReplacer("/works", "./works", "/caches", "./caches", "/exchange", "./exchange", "/run/areas", "./areas", "/sys/fs/cgroup", "./groups").Replace(areaScript)
+	script := strings.NewReplacer("/proc/self/oom_score_adj", "./score", "/works", "./works", "/caches", "./caches", "/exchange", "./exchange", "/run/areas", "./areas", "/sys/fs/cgroup", "./groups").Replace(areaScript)
 	run := func(root, action string) ([]byte, error) {
 		cmd := exec.Command("/bin/sh", "-ec", script, "sh", action, "job", "512", "1", "0", "/home", "/login", "user")
 		cmd.Dir = root
@@ -156,11 +159,56 @@ func TestClaudeAreaWithoutDiscard(t *testing.T) {
 				t.Error("obsolete directory survived")
 			}
 			if tc.action == "make" {
+				if _, err := run(root, "probe"); err != nil {
+					t.Fatal(err)
+				}
+				probe := filepath.Join(root, "groups", "probe-job")
+				for _, file := range []string{"memory.max", "cgroup.procs"} {
+					if data, err := os.ReadFile(filepath.Join(probe, file)); err != nil || len(data) == 0 {
+						t.Fatalf("%s: %v", file, err)
+					}
+				}
+				if _, err := os.Stat(filepath.Join(root, "groups", "work-job", "cgroup.procs")); !os.IsNotExist(err) {
+					t.Fatal("probe charged to work")
+				}
+				for _, group := range []string{probe, filepath.Join(root, "groups", "work-job")} {
+					if err := os.WriteFile(filepath.Join(group, "cgroup.events"), []byte("populated 0\n"), 0600); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if _, err := run(root, "stop"); err != nil {
+					t.Fatal(err)
+				}
+				if groups, err := os.ReadDir(filepath.Join(root, "groups")); err != nil || len(groups) != 0 {
+					t.Fatal(groups, err)
+				}
 				if _, err := os.Stat(filepath.Join(root, "started")); err != nil {
 					t.Error("work did not start")
 				}
 			}
 		})
+	}
+
+	for _, broken := range []string{"probe-job", "work-job"} {
+		root := t.TempDir()
+		for _, name := range []string{"probe-job", "work-job"} {
+			if err := os.MkdirAll(filepath.Join(root, "groups", name), 0700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.Mkdir(filepath.Join(root, "groups", broken, "cgroup.kill"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := run(root, "stop"); err == nil {
+			t.Fatal("ignored a failed kill")
+		}
+		other := "probe-job"
+		if broken == other {
+			other = "work-job"
+		}
+		if got, err := os.ReadFile(filepath.Join(root, "groups", other, "cgroup.kill")); err != nil || string(got) != "1\n" {
+			t.Fatal("the other group survived", err)
+		}
 	}
 
 	root := t.TempDir()

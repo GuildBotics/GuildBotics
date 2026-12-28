@@ -3,6 +3,8 @@ package ci
 import (
 	"encoding/json/jsontext"
 	"errors"
+
+	"guildbotics/go/internal/base"
 )
 
 // MemberLeaseSecs is the lease length of a claimed member run.
@@ -24,10 +26,11 @@ type MemberInventory struct {
 // stays there: the contract, its state, the operation that found it and the
 // disk it is on.
 type ClaudeLogin struct {
-	Contract string `json:"contract"`
-	State    string `json:"state"`
-	ID       string `json:"id"`
-	Disk     string `json:"disk"`
+	Usage    *base.ClaudeUsage `json:"usage,omitzero"`
+	Contract string            `json:"contract"`
+	State    string            `json:"state"`
+	ID       string            `json:"id"`
+	Disk     string            `json:"disk"`
 }
 
 // PreparationKind is the step a runner's member-run preparation is at.

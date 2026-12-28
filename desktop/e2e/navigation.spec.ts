@@ -751,60 +751,75 @@ touchTest("shows concurrent member work and opens details", async ({ page }) => 
   };
   await page.route("**/intelligences/cli-agents/*/usage", (route) => {
     const codex = route.request().url().endsWith("/codex/usage");
-    const agent = codex ? "codex" : "claude";
+    if (!codex)
+      return route.fulfill({
+        json: {
+          refreshing: false,
+          check: null,
+          usage: null,
+          machines: [
+            {
+              machine: "hub-runner",
+              usage: {
+                agent: "claude",
+                checked_at: started,
+                limit_reached: false,
+                windows: [{ ...weekly, used_percent: 73 }],
+              },
+            },
+            { machine: "runner-studio", usage: null },
+          ],
+        },
+      });
     return route.fulfill({
       json: {
         refreshing: false,
-        check: codex ? null : { status: "failed", checked_at: started, trace_id: "fixture" },
+        check: null,
         usage: {
-          agent,
+          agent: "codex",
           limit_reached: false,
           checked_at: started,
-          windows: codex
-            ? [
-                {
-                  window: "short",
-                  window_minutes: 300,
-                  label: "",
-                  used_percent: 9,
-                  resets_at: "2026-12-02T12:00:00Z",
-                },
-                weekly,
-                { ...weekly, window: "model", label: "Fable", used_percent: 92 },
-                // Providers name extra periods freely; a long name must not widen the list.
-                {
-                  ...weekly,
-                  window: "model",
-                  label: "gpt-5.3-codex-spark-extended-reserve",
-                  used_percent: 4,
-                },
-              ]
-            : [{ ...weekly, used_percent: 73 }],
-          reset_credits: codex
-            ? {
-                available_count: 4,
-                credits: [
-                  {
-                    id: "plan-credit",
-                    reset_type: "codex_rate_limits",
-                    title: "Plan reset",
-                    expires_at: "2026-12-02T09:00:00Z",
-                  },
-                  {
-                    id: "benefit-credit",
-                    reset_type: "codex_rate_limits",
-                    title: "Additional reset for the workspace subscription",
-                    expires_at: "2027-01-10T12:00:00Z",
-                  },
-                  {
-                    id: "undated-credit",
-                    reset_type: "codex_rate_limits",
-                    title: null,
-                    expires_at: null,
-                  },
-                ],
-              }
-            : null,
+          windows: [
+            {
+              window: "short",
+              window_minutes: 300,
+              label: "",
+              used_percent: 9,
+              resets_at: "2026-12-02T12:00:00Z",
+            },
+            weekly,
+            { ...weekly, window: "model", label: "Fable", used_percent: 92 },
+            // Providers name extra periods freely; a long name must not widen the list.
+            {
+              ...weekly,
+              window: "model",
+              label: "gpt-5.3-codex-spark-extended-reserve",
+              used_percent: 4,
+            },
+          ],
+          reset_credits: {
+            available_count: 4,
+            credits: [
+              {
+                id: "plan-credit",
+                reset_type: "codex_rate_limits",
+                title: "Plan reset",
+                expires_at: "2026-12-02T09:00:00Z",
+              },
+              {
+                id: "benefit-credit",
+                reset_type: "codex_rate_limits",
+                title: "Additional reset for the workspace subscription",
+                expires_at: "2027-01-10T12:00:00Z",
+              },
+              {
+                id: "undated-credit",
+                reset_type: "codex_rate_limits",
+                title: null,
+                expires_at: null,
+              },
+            ],
+          },
         },
       },
     });
@@ -1054,6 +1069,9 @@ touchTest("shows concurrent member work and opens details", async ({ page }) => 
     .getByRole("cell")
     .or(mira.getByRole("rowheader"))
     .evaluateAll((cells) => Math.max(...cells.map((cell) => cell.getBoundingClientRect().bottom)));
+  await expect(miraDetails.getByText("runner-studio")).toBeVisible();
+  await expect(miraDetails.getByText(/claude.ai/)).toBeVisible();
+  await expect(miraDetails.getByText(/Hub · As of/)).toBeVisible();
   const panelTop = (await miraDetails.locator(".member-status-panel").boundingBox())!.y;
   expect(panelTop - contentBottom).toBeGreaterThanOrEqual(0);
   expect(panelTop - contentBottom).toBeLessThanOrEqual(8);
@@ -1062,6 +1080,7 @@ touchTest("shows concurrent member work and opens details", async ({ page }) => 
   for (const colorScheme of ["light", "dark"] as const) {
     await page.emulateMedia({ colorScheme });
     await expect(page.locator("html")).toHaveAttribute("data-mantine-color-scheme", colorScheme);
+    await capture("claude-usage", page.viewportSize()!.width, colorScheme);
     const colors = await mira.evaluate((row) => {
       const background = (element: Element | null) =>
         element ? getComputedStyle(element).backgroundColor : "";
@@ -1249,9 +1268,9 @@ test("keeps warning feedback, page recovery, and entry guidance readable", async
     page.getByRole("link", { name: "#42 Prepare the Hub for the next release" }),
   ).toBeVisible();
   await expect(page.locator(".sha").filter({ hasText: "a123456789" })).toBeVisible();
-  await expect(
-    page.getByRole("link", { name: "Automation" }).getByRole("status"),
-  ).toHaveText("Running");
+  await expect(page.getByRole("link", { name: "Automation" }).getByRole("status")).toHaveText(
+    "Running",
+  );
   const band = page.getByRole("alert", { name: "demo-command failed for Local Agent." });
   await expect(band).toBeVisible();
   await band.getByRole("button", { name: "Run diagnostics" }).click();

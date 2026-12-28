@@ -145,11 +145,33 @@ type Guest interface {
 	Machine() Machine
 }
 
+// RunningVM is one boot, shared until its last command ends.
+type RunningVM interface {
+	execution
+	Close()
+}
+
+// GuestRuntime opens the machine that runs a guest entry.
+type GuestRuntime interface {
+	ImageStore
+	Home() string
+	VolumeKeys(context.Context, string) ([]string, error)
+	RemoveDisk(context.Context, string) error
+	Boot(context.Context, vm.Boot) (RunningVM, error)
+}
+
+// LocalRuntime boots entries on the local microVM runtime.
+type LocalRuntime struct{ *vm.Runtime }
+
+func (r LocalRuntime) Boot(ctx context.Context, b vm.Boot) (RunningVM, error) {
+	return r.Start(ctx, b)
+}
+
 // MicroVM runs the guest entry in a microVM of its own, gone once it ends.
 type MicroVM struct {
 	// Runtime is the microVM runtime, nil when Unavailable says why it
 	// cannot run here.
-	Runtime     *vm.Runtime
+	Runtime     GuestRuntime
 	Unavailable error
 	Log         *slog.Logger
 }

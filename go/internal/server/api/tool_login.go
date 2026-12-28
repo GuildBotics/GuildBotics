@@ -209,6 +209,35 @@ func (a *API) toolUsage(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if tool.Name == environment.ClaudeTool {
+		machines := []map[string]any{}
+		for _, m := range a.toolLogin.Status(tool).Machines {
+			row := map[string]any{"machine": m.Machine, "usage": nil}
+			if u := m.Usage; u.Valid() {
+				reached := false
+				windows := []map[string]any{}
+				for _, v := range u.Windows {
+					reached = reached || v.UsedPercent >= 100
+					minutes, label := 10080, v.Window
+					if v.Window == "session" {
+						minutes = 300
+					}
+					if v.Window == "session" || v.Window == "week" {
+						label = ""
+					}
+					reset := ""
+					if !v.ResetsAt.IsZero() {
+						reset = v.ResetsAt.Format(time.RFC3339Nano)
+					}
+					windows = append(windows, map[string]any{"window": v.Window, "label": label, "window_minutes": minutes, "used_percent": v.UsedPercent, "resets_at": reset})
+				}
+				row["usage"] = map[string]any{"agent": tool.Name, "checked_at": u.CheckedAt, "windows": windows, "limit_reached": reached}
+			}
+			machines = append(machines, row)
+		}
+		reply(w, http.StatusOK, map[string]any{"agent": tool.Name, "usage": nil, "check": nil, "refreshing": false, "machines": machines})
+		return
+	}
 	probe := a.probe(tool.Name)
 	lang := language(r)
 	if !a.toolLogin.Status(tool).Saved || a.toolLogin.Allowed("", tool) != nil {

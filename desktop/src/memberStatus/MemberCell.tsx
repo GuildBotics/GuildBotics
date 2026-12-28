@@ -11,6 +11,7 @@ import {
   type TeamSummary,
 } from "../api/client";
 import {
+  HUB_MACHINE,
   useMemberCliAgentLabel,
   useMemberCliAgentLastTurn,
   useMemberCliAgentUsage,
@@ -46,6 +47,14 @@ export function MemberCell({
   const usage = useMemberCliAgentUsage(member.person_id, true);
   const name = shownName(member.name);
   const agent = [cli, turn?.model, turn?.effort].filter(Boolean).join(" · ");
+  const machines = usage?.machines;
+  const first = machines?.find((row) => row.usage);
+  const machineName = (name: string) => (name === HUB_MACHINE ? t("memberStatus.usage.hub") : name);
+  const guide = (
+    <Text size="xs" c="dimmed">
+      {t("memberStatus.usage.claudeGuide")}
+    </Text>
+  );
   const reading = usage?.usage;
   const current = usage?.check?.status !== "failed";
   const resets =
@@ -104,6 +113,24 @@ export function MemberCell({
                 </Text>
               )
             )}
+            {machines &&
+              (first?.usage ? (
+                <>
+                  <Text size="xs" c="dimmed" truncate>
+                    {[
+                      machineName(first.machine),
+                      usageReadingStatus(first.usage, false, true, t),
+                      machines.length > 1 &&
+                        t("memberStatus.usage.moreMachines", { count: machines.length - 1 }),
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </Text>
+                  <MemberUsageMeters usage={first.usage} current refreshing={false} />
+                </>
+              ) : (
+                guide
+              ))}
             {reading && (
               <MemberUsageMeters usage={reading} current={current} refreshing={refreshing} />
             )}
@@ -133,6 +160,15 @@ export function MemberCell({
                     .join(" · ")}
                 </Text>
               )}
+              {machines?.map(({ machine, usage: sample }) => (
+                <Stack gap="xxs" key={machine}>
+                  <Text size="sm" fw={500} style={{ overflowWrap: "anywhere" }}>
+                    {machineName(machine)}
+                    {sample && " · " + usageReadingStatus(sample, false, true, t)}
+                  </Text>
+                  {sample ? <MemberUsageTable usage={sample} current /> : guide}
+                </Stack>
+              ))}
               {ticketLoadError && <ErrorMessage message={ticketLoadError} />}
               {reading && (reading.windows.length > 0 || resets) && (
                 <div className="member-status-panel-sections">

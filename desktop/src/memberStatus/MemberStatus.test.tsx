@@ -15,7 +15,7 @@ import {
   visibleTickets,
   workTargetsTicket,
 } from "./status";
-import "../i18n";
+import i18n from "../i18n";
 
 const prefix = "/-/guildbotics/api";
 const toolRoutes = {
@@ -51,10 +51,15 @@ const pull = (number: number, title: string, state: "open" | "closed" = "open") 
   updated_at: old,
 });
 
-function renderMemberUsage(usage: CliAgentUsageResponse) {
+function renderMemberUsage(usage: CliAgentUsageResponse, agent = "codex") {
   fakeApi({
-    ...toolRoutes,
-    ["GET " + prefix + "/intelligences/cli-agents/codex/usage"]: json(200, usage),
+    ["GET " + prefix + "/config/intelligences"]: json(200, {
+      cli_agent_mapping: { default: `cli_agents/${agent}/default.yml` },
+    }),
+    ["GET " + prefix + "/intelligences/agent-environment"]: json(200, {
+      tools: [{ name: agent, label: agent, usage_supported: true }],
+    }),
+    [`GET ${prefix}/intelligences/cli-agents/${agent}/usage`]: json(200, usage),
   });
   renderWithProviders(
     <MemberCell
@@ -354,6 +359,70 @@ describe("member status", () => {
     expect(row).not.toHaveTextContent("to finish");
     expect(row).toHaveTextContent(/T01.*T02.*Waiting for Mika Example to resume.*2 more/);
     expect(row).not.toHaveTextContent("T03");
+  });
+
+  it.each(["ja", "en"])(
+    "shows where to check Claude usage without a reading in %s",
+    async (language) => {
+      await i18n.changeLanguage(language);
+      try {
+        renderMemberUsage(
+          {
+            usage: null,
+            check: null,
+            refreshing: false,
+            machines: [{ machine: "studio", usage: null }],
+          },
+          "claude",
+        );
+        await userEvent.click(screen.getByRole("button", { name: "Sample" }));
+        await screen.findByText("studio");
+        expect(screen.getAllByText(/claude.ai/)[0]).toHaveTextContent(
+          language === "ja" ? /確認/ : /Check/,
+        );
+        expect(screen.queryByRole("meter")).toBeNull();
+      } finally {
+        await i18n.changeLanguage("en");
+      }
+    },
+  );
+
+  it("keeps Claude readings and missing readings separate by machine", async () => {
+    const sample = (used_percent: number) => ({
+      agent: "claude",
+      checked_at: old,
+      limit_reached: false,
+      windows: [
+        {
+          window: "session",
+          label: "",
+          window_minutes: 300,
+          used_percent,
+          resets_at: "2026-12-02T13:00:00Z",
+        },
+      ],
+    });
+    renderMemberUsage(
+      {
+        check: null,
+        refreshing: false,
+        usage: null,
+        machines: [
+          { machine: "hub-runner", usage: sample(17) },
+          { machine: "studio", usage: sample(61) },
+          { machine: "away", usage: null },
+        ],
+      },
+      "claude",
+    );
+    await screen.findByRole("meter", { name: "5h 17%" });
+    await userEvent.click(screen.getByRole("button", { name: "Sample" }));
+    const details = within(screen.getAllByRole("row")[1]);
+    expect(details.getByText(/Hub · As of/)).toBeVisible();
+    expect(details.getByText(/studio · As of/)).toBeVisible();
+    expect(details.getByRole("meter", { name: "5h 61%" })).toBeVisible();
+    expect(details.getByText(/claude.ai/)).toBeVisible();
+    expect(details.getAllByRole("meter")).toHaveLength(2);
   });
 
   it("shows the highest usage in the row and every period in member details", async () => {

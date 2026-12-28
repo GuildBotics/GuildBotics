@@ -376,3 +376,43 @@ func TestClaudeCodeOnTheHubSignsInByItself(t *testing.T) {
 		t.Errorf("answered %s after %d runs", answer.Body, len(entries))
 	}
 }
+
+func TestClaudeUsageFollowsTheChosenMachineAndContract(t *testing.T) {
+	f, s, _ := memberRunFixture(t, nil)
+	pkg := claudeMember(t, f, memberruns.HubRunner, "fixture-runner")
+	remoteRunners(t, s)
+	r := enrollStandIn(t, s, "fixture-runner")
+	now := time.Date(2026, 12, 28, 10, 0, 0, 0, time.UTC)
+	r.claude = &ci.ClaudeLogin{Contract: "claude-ai", State: "ready", ID: "private-operation", Disk: "private-disk", Usage: &base.ClaudeUsage{CheckedAt: now, Windows: []base.ClaudeWindow{{Window: "session", UsedPercent: 37, ResetsAt: now.Add(time.Hour)}}}}
+	read := func() string {
+		t.Helper()
+		r.claim()
+		reply := f.Call(t, "GET", api.Prefix+"/intelligences/cli-agents/claude/usage", nil)
+		if reply.Status != 200 || strings.Contains(string(reply.Body), "private") {
+			t.Fatal(reply.Status, string(reply.Body))
+		}
+		return string(reply.Body)
+	}
+	got := read()
+	for _, want := range []string{"fixture-runner", memberruns.HubRunner, `"used_percent":37`, "2026-12-28T10:00:00Z", "2026-12-28T11:00:00Z"} {
+		if !strings.Contains(got, want) {
+			t.Fatal(got)
+		}
+	}
+	for _, state := range []string{"signed_out", "not_set_up"} {
+		r.claude.State = state
+		if got := read(); strings.Contains(got, "used_percent") {
+			t.Fatal(got)
+		}
+	}
+	r.claude.State = "ready"
+	r.claude.Contract = "different"
+	if got := read(); strings.Contains(got, "used_percent") {
+		t.Fatal(got)
+	}
+	r.claude.Contract = "claude-ai"
+	chooseClaudeOn(t, f, pkg)
+	if got := read(); strings.Contains(got, "fixture-runner") {
+		t.Fatal(got)
+	}
+}

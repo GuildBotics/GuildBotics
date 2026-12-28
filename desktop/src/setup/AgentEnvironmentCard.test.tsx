@@ -81,7 +81,7 @@ function status(
         ],
         credentials_saved: false,
         authentication_failed: false,
-        usage_supported: false,
+        usage_supported: true,
         usage_check: null,
         login_command: "guildbotics environment login claude --local",
         terms: null,
