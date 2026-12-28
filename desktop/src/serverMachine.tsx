@@ -4,11 +4,16 @@ import { Server } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { StateBadge } from "./repository/components/common";
+import { HUB_MACHINE } from "./cliAgent";
+import { useMemberLookup, useSession } from "./repository/query/hooks";
 import { getServerMachineName } from "./api/client";
 
 /** The name of the machine the Hub runs on. */
 export function useServerMachineName(): string | undefined {
-  return useQuery({ queryKey: ["server-machine-name"], queryFn: getServerMachineName }).data;
+  const owner = useSession().data?.me.kind === "owner";
+  const runner = useMemberLookup(owner)(HUB_MACHINE);
+  const host = useQuery({ queryKey: ["server-machine-name"], queryFn: getServerMachineName }).data;
+  return runner?.kind === "runner" && runner.display_name.trim() ? runner.display_name : host;
 }
 
 /** The server machine as a text names it: its name, or a word for it until that is known. */
