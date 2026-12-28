@@ -75,6 +75,11 @@ func RemoveMemberVolume(ctx context.Context, runtime memberVolumes, name string)
 	if root == "" {
 		return nil
 	}
+	lock, err := waitClaudeLock(ctx, root, "folders.lock")
+	if err != nil {
+		return err
+	}
+	defer lock.Release()
 	names, err := folderNames(root, name)
 	if err != nil {
 		return err
@@ -90,11 +95,28 @@ func RemoveMemberVolume(ctx context.Context, runtime memberVolumes, name string)
 	return nil
 }
 
-func (s *sharedClaude) track(name string) error {
+func (s *sharedClaude) track(ctx context.Context, name string) error {
 	if filepath.Base(name) != name {
 		return errInvalidPath
 	}
 	if err := os.MkdirAll(s.folders, 0700); err != nil {
+		return err
+	}
+	lock, err := waitClaudeLock(ctx, filepath.Dir(s.folders), "folders.lock")
+	if err != nil {
+		return err
+	}
+	defer lock.Release()
+	key := VolumeKey(name)
+	if _, err := os.Lstat(filepath.Join(s.folders, "remove-"+key)); err == nil {
+		busy, err := s.reclaim(ctx, key)
+		if err != nil {
+			return err
+		}
+		if busy {
+			return ErrRunActive
+		}
+	} else if !os.IsNotExist(err) {
 		return err
 	}
 	file, err := os.OpenFile(filepath.Join(s.folders, name), os.O_CREATE|os.O_WRONLY, 0600)
@@ -117,17 +139,23 @@ func (s *sharedClaude) collect(ctx context.Context) error {
 		if !retired || len(key) != 64 || strings.Trim(key, "0123456789abcdef") != "" {
 			continue
 		}
-		out, err := s.Capture(ctx, []string{"sh", "-ec", areaScript, "sh", "remove", key}, nil, nil, setupLimit)
-		if err != nil {
+		if _, err := s.reclaim(ctx, key); err != nil {
 			return err
-		}
-		if len(out) == 0 {
-			if err = os.Remove(filepath.Join(s.folders, f.Name())); err != nil && !errors.Is(err, os.ErrNotExist) {
-				return err
-			}
 		}
 	}
 	return nil
+}
+
+func (s *sharedClaude) reclaim(ctx context.Context, key string) (busy bool, err error) {
+	out, err := s.Capture(ctx, []string{"sh", "-ec", areaScript, "sh", "remove", key}, nil, nil, setupLimit)
+	if err != nil || len(out) > 0 {
+		return len(out) > 0, err
+	}
+	err = os.Remove(filepath.Join(s.folders, "remove-"+key))
+	if errors.Is(err, os.ErrNotExist) {
+		err = nil
+	}
+	return false, err
 }
 
 // A former conversation disk is the login name followed by a SHA-256 key.

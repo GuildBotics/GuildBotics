@@ -150,6 +150,7 @@ component	go/internal/config/yaml.go parseYAMLOrdered Decode x2
 propagated	go/internal/environment/choices.go ReadChoices DecodeJSON x1
 fixture	go/internal/environment/choicetest/choicetest.go Confirmed Unmarshal x1
 fixture	go/internal/environment/choicetest/choicetest.go revise Unmarshal x1
+propagated	go/internal/environment/claudearea.go claudeArea.prepare Unmarshal x1
 diagnostic	go/internal/environment/claudelogin.go ReadClaudeLogin DecodeJSON x1
 diagnostic	go/internal/environment/contract_network.go ReadNetwork DecodeJSON x1
 diagnostic	go/internal/environment/contract_network.go ReadNetwork ParseYAML x1

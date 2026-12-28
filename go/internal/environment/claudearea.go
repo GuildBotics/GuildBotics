@@ -7,6 +7,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"io/fs"
 	"math"
 	"os"
 	"path/filepath"
@@ -161,6 +162,9 @@ func (k claudeBootKey) boot(ctx context.Context, home string, ports int, start s
 		}
 	}()
 	root := filepath.Join(home, "claude-exchange")
+	if err = os.RemoveAll(root); err != nil {
+		return nil, err
+	}
 	if err = os.MkdirAll(root, 0700); err != nil {
 		return nil, err
 	}
@@ -181,7 +185,7 @@ func (k claudeBootKey) boot(ctx context.Context, home string, ports int, start s
 	if k.logical != 0 {
 		cpus = min(cpus, k.logical)
 	}
-	b := vm.Boot{Snapshot: k.snapshot, CPUs: uint8(min(cpus, 255)), MemoryMiB: k.memory * k.slots, Network: n,
+	b := vm.Boot{User: "root", Snapshot: k.snapshot, CPUs: uint8(min(cpus, 255)), MemoryMiB: k.memory * k.slots, Network: n,
 		Mounts: []vm.Mount{
 			{Guest: "/exchange", Host: s.exchange},
 			{Guest: "/works", Volume: k.login + "-works", QuotaMiB: CloneVolumeMiB},
@@ -242,7 +246,7 @@ func (a *claudeArea) prepare(ctx context.Context, s *sharedClaude, e *Entry) err
 		switch {
 		case m.Host != "":
 			dir := filepath.Join(exchange, leaf)
-			if err := os.CopyFS(dir, os.DirFS(m.Host)); err != nil {
+			if err := copyWork(dir, m.Host); err != nil {
 				return err
 			}
 			kind = "ro"
@@ -273,7 +277,7 @@ func (a *claudeArea) prepare(ctx context.Context, s *sharedClaude, e *Entry) err
 		case m.Volume != "":
 			kind, src = "keep", VolumeKey(m.Volume)
 			if strings.HasPrefix(m.Volume, BuildCacheVolumePrefix) || strings.HasPrefix(m.Volume, CloneVolumePrefix) {
-				if err := s.track(m.Volume); err != nil {
+				if err := s.track(ctx, m.Volume); err != nil {
 					return err
 				}
 			}
@@ -298,7 +302,7 @@ func (a *claudeArea) Exec(ctx context.Context, p vm.Process, stop vm.Stop) (vm.E
 	p.Argv, p.Cwd = a.command(p.Cwd, p.Argv), "/"
 	result, err := a.execution.Exec(ctx, p, stop)
 	for _, pair := range a.outputs {
-		if copyErr := os.CopyFS(pair[1], os.DirFS(pair[0])); copyErr != nil {
+		if copyErr := replaceWork(pair[1], pair[0]); copyErr != nil {
 			err = errors.Join(err, copyErr)
 		}
 	}
@@ -348,4 +352,48 @@ func (a *claudeArea) release() {
 	}
 	close(pool.changed)
 	pool.changed = make(chan struct{})
+}
+
+// Sockets and FIFOs belong to the processes that created them.
+type workFiles struct{ fs.ReadLinkFS }
+
+func (w workFiles) ReadDir(name string) ([]fs.DirEntry, error) {
+	entries, err := fs.ReadDir(w.ReadLinkFS, name)
+	return slices.DeleteFunc(entries, func(e fs.DirEntry) bool {
+		return !e.IsDir() && !e.Type().IsRegular() && e.Type() != fs.ModeSymlink
+	}), err
+}
+
+func copyWork(dst, src string) error {
+	root, err := os.OpenRoot(src)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	return os.CopyFS(dst, workFiles{root.FS().(fs.ReadLinkFS)})
+}
+
+// The run lease excludes readers. Never merge into a tree containing links
+// left by a previous attempt, or mutate the VM's live exchange from the host.
+func replaceWork(dst, src string) error {
+	next, old := dst+".next", dst+".previous"
+	for _, path := range []string{next, old} {
+		if err := os.RemoveAll(path); err != nil {
+			return err
+		}
+	}
+	if err := os.Mkdir(next, 0700); err != nil {
+		return err
+	}
+	defer os.RemoveAll(next)
+	if err := copyWork(next, src); err != nil {
+		return err
+	}
+	if err := os.Rename(dst, old); err != nil {
+		return err
+	}
+	if err := os.Rename(next, dst); err != nil {
+		return errors.Join(err, os.Rename(old, dst))
+	}
+	return os.RemoveAll(old)
 }

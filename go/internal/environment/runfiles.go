@@ -93,6 +93,13 @@ func PrepareRunFiles(data, id string) (*RunLease, error) {
 		parent.Close()
 		return nil, err
 	}
+	// A crash between the two renames in replaceWork leaves the last
+	// complete attempt beside the missing work directory.
+	if _, err := parent.Lstat("work"); errors.Is(err, fs.ErrNotExist) {
+		if err := parent.Rename("work.previous", "work"); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return failed(err)
+		}
+	}
 	if err := parent.Mkdir("work", 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
 		return failed(err)
 	}

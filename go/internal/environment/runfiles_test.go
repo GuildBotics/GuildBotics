@@ -36,6 +36,10 @@ func TestRetriesReuseFilesOnlyAfterWritersAndReadersRelease(t *testing.T) {
 		t.Fatal("a run's files were held twice")
 	}
 	first.Release()
+	// Simulate an interruption between moving the old tree and installing its replacement.
+	if err := os.Rename(first.Path, first.Path+".previous"); err != nil {
+		t.Fatal(err)
+	}
 	retry, err := PrepareRunFiles(root, id)
 	if err != nil {
 		t.Fatal(err)

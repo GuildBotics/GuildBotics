@@ -124,7 +124,7 @@ func TestAConversationOfClaudeCodeGoesOnOnlyOnItsDisk(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	command := environment.Command{Workspace: root, PersonID: "mira", WorkKind: "ticket", WorkIdentity: "ticket-a", Claude: &environment.Claude{}}
-	turnsOn := func(disk string) func(call, data string) map[string]any {
+	turnsOn := func(t *testing.T, command environment.Command, disk string) func(call, data string) map[string]any {
 		state := &turns{started: &Started{}, command: command, workspace: root, lang: "en", tools: map[string]bool{"claude": true},
 			claudeDisk: disk, checkpoint: func(context.Context, string, string, func() (any, error)) (any, error) {
 				t.Error("the session was taken off its machine")
@@ -141,14 +141,31 @@ func TestAConversationOfClaudeCodeGoesOnOnlyOnItsDisk(t *testing.T) {
 	}
 	const key = `"key":{"person_id":"mira","work_kind":"ticket","work_identity":"ticket-a","adapter":"claude"}`
 	const resolve = "{" + key + `,"policy":"auto","model":""}`
-	here := turnsOn("disk-1")
-	here("save", `{"record":{`+key+`,"healthy":true,"provider_session_id":"session-1"}}`)
+	here := turnsOn(t, command, "disk-1")
+	chat := command
+	chat.WorkKind, chat.WorkIdentity, chat.RunID = "chat", "thread", "chat-run"
+	const chatKey = `"key":{"person_id":"mira","work_kind":"chat","work_identity":"thread","adapter":"claude"}`
+	t.Run("concurrent", func(t *testing.T) {
+		t.Run("chat", func(t *testing.T) {
+			t.Parallel()
+			turnsOn(t, chat, "disk-1")("save", `{"record":{`+chatKey+`,"last_run_id":"chat-run","healthy":true,"provider_session_id":"session-1"}}`)
+		})
+		t.Run("ticket", func(t *testing.T) {
+			t.Parallel()
+			other := command
+			other.WorkIdentity = "ticket-b"
+			turnsOn(t, other, "disk-1")("save", `{"record":{`+strings.Replace(key, "ticket-a", "ticket-b", 1)+`,"healthy":true,"provider_session_id":"session-2"}}`)
+		})
+	})
+	if err := (&Started{command: chat}).handoffConversation([][2]string{{"ticket", "ticket-a"}}); err != nil {
+		t.Fatal(err)
+	}
 	if again := here("resolve", resolve); again["provider_session_id"] != "session-1" || again[claudeDiskField] != nil {
 		t.Errorf("on its disk: %v", again)
 	}
 	// A read-only command has none.
 	for _, disk := range []string{"disk-2", ""} {
-		if fresh := turnsOn(disk)("resolve", resolve); fresh["provider_session_id"] != "" || fresh["rotation_reason"] != "other_machine" {
+		if fresh := turnsOn(t, command, disk)("resolve", resolve); fresh["provider_session_id"] != "" || fresh["rotation_reason"] != "other_machine" {
 			t.Errorf("on %q: %v", disk, fresh)
 		}
 	}
