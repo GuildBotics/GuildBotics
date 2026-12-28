@@ -147,8 +147,9 @@ jobs:
           category: /language:${{ matrix.category }}
           upload: ${{ vars.CODEQL_ADVANCED_SETUP == 'true' && 'always' || 'never' }}
 
-      # Only the limit and a digest enter the job metadata. The registered
-      # command can read step names for each attempt without downloading logs.
+      # Only the limit, which results GitHub returns in part (by position) and
+      # digests enter the job metadata. The registered command can read step
+      # names for each attempt without downloading logs.
       - uses: actions/setup-python@v6
         if: >-
           vars.CODEQL_ADVANCED_SETUP == 'true' && github.event_name != 'pull_request' &&
