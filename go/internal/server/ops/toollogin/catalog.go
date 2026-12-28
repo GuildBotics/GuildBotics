@@ -93,8 +93,8 @@ func Find(name string) (Tool, bool) {
 
 var errLogin = errors.New("invalid login document")
 
-// errChanged is another login saved since a turn began.
-var errChanged = errors.New("another login was saved")
+// errChanged is another login saved, or none left, since a turn began.
+var errChanged = errors.New("the login was deleted or another was saved")
 
 func credentialDocument(raw []byte) (map[string]any, error) {
 	var masked bytes.Buffer

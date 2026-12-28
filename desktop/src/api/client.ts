@@ -1343,6 +1343,13 @@ export async function selectCliAgent(
   });
 }
 
+/** Delete the login the Hub keeps of a tool; what the person chose of it stays. */
+export async function deleteCliAgentLogin(tool: string): Promise<void> {
+  return request(`/intelligences/cli-agents/${encodeURIComponent(tool)}/login`, {
+    method: "DELETE",
+  });
+}
+
 /** Start building this device's snapshot; the status reports its progress. */
 export async function buildAgentEnvironment(): Promise<AgentEnvironmentStatusResponse> {
   return request("/intelligences/agent-environment/build", { method: "POST" });

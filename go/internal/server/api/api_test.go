@@ -256,6 +256,7 @@ func TestRegisteredRoutesAreFrozenEndpoints(t *testing.T) {
 		}
 		if route.Method == "GET" && (route.Path == "/device/workspaces/details" || route.Path == "/member/redaction-keys" || route.Path == "/service/member-ticket-load" || route.Path == "/commands/runs/{id}" ||
 			route.Path == "/clients/{target}" || route.Path == "/clients/{target}/binary") ||
+			route.Method == "DELETE" && route.Path == "/intelligences/cli-agents/{agent}/login" ||
 			route.Method == "POST" && (route.Path == "/workspace/storage" || route.Path == "/git-credentials" || route.Path == "/commands/runs/{id}/cancel" || strings.HasPrefix(route.Path, "/config/providers/")) {
 			continue
 		}
@@ -342,6 +343,7 @@ func TestEveryMutatingRouteIsClassifiedForAStoppingServer(t *testing.T) {
 		"POST /commands/input-files":                            "keeps an upload synchronously, starting no work",
 		"POST /intelligences/decisions/credential":              "writes the workspace secret synchronously",
 		"PUT /intelligences/cli-agents/{agent}/selection":       "records the person's choice synchronously, starting no work",
+		"DELETE /intelligences/cli-agents/{agent}/login":        "deletes a saved login synchronously, starting no work",
 		"POST /intelligences/agent-environment/ci-images":       "loads an image archive into Branvil's runner, without config writes",
 		"POST /intelligences/agent-environment/ci-images/state": "reads Branvil's CI settings",
 	}

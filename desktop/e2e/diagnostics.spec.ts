@@ -82,6 +82,33 @@ test("selects a tool by its terms and checks its login without probing missing c
   await page.getByRole("button", { name: "Refresh display", exact: true }).click();
   await refreshed;
   expect(usageRequests.length).toBe(before);
+  // A saved login stays when the tool is stopped, until it is deleted by itself.
+  let saved = true;
+  await page.route("**/-/guildbotics/api/intelligences/agent-environment", async (route) => {
+    const response = await route.fetch();
+    const status = await response.json();
+    const codex = status.tools.find(({ name }: { name: string }) => name === "codex");
+    if (saved) Object.assign(codex, { credentials: "saved", credentials_saved: true });
+    await route.fulfill({ response, json: status });
+  });
+  await page.route("**/intelligences/cli-agents/codex/login", async (route) => {
+    const response = await route.fetch();
+    saved = !response.ok();
+    await route.fulfill({ response });
+  });
+  await page.getByRole("button", { name: "Refresh display", exact: true }).click();
+  await expect(row.getByText(/^Credentials saved on .+$/)).toBeVisible();
+  await captureDiagnostics(page, "cli-tool-login-saved");
+  await row.getByRole("button", { name: "Delete the saved Codex login" }).click();
+  const deletion = page.getByRole("dialog", { name: "Delete the saved Codex login" });
+  await expect(
+    deletion.getByText(/^This deletes the Codex login saved on this Hub\./),
+  ).toBeVisible();
+  await captureDiagnostics(page, "cli-tool-login-delete");
+  await deletion.getByRole("button", { name: "Delete the saved Codex login" }).click();
+  await expect(row.getByText(/^No credentials saved on .+$/)).toBeVisible();
+  await expect(row.getByText(/^Downloaded to: /)).toBeVisible();
+  await captureDiagnostics(page, "cli-tool-login-deleted");
   // Once chosen, the tool serves schedules and patrols without another choice.
   await page.goto("/setup?section=members&person_id=local-agent&tab=patrol");
   await expect(page.getByText("Codex is selected", { exact: true })).toBeVisible();

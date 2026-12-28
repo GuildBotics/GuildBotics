@@ -299,6 +299,10 @@ func (l *Loan) access(ctx context.Context, workspace, lang, rejected string) (st
 	if l.refused = l.allowed(lang); l.refused != nil {
 		return "", l.refused
 	}
+	if l.group.deleted.Load() {
+		l.refused = l.service.problem(l.tool, lang, "login_changed")
+		return "", l.refused
+	}
 	token, expiry, err := l.tool.access(l.files)
 	if err != nil {
 		l.refused = l.service.problem(l.tool, lang, "credentials_corrupt")
@@ -336,7 +340,7 @@ func (l *Loan) access(ctx context.Context, workspace, lang, rejected string) (st
 
 func (l *Loan) clear() {
 	if l.group != nil {
-		l.service.leave(l.tool)
+		l.service.leave(l.tool, l.group)
 		l.group = nil
 	}
 	eraseFiles(l.files)
@@ -357,9 +361,9 @@ func (l *Loan) End() string {
 }
 
 // Outcome updates the authentication result of the login this loan lent. It
-// says nothing of another one: changed is whether one was saved since, and none
-// can be until this is recorded. Of a login that cannot be read now nothing is
-// recorded either, as the result only guides.
+// says nothing of another one: changed is whether that login was deleted or
+// another was saved since, and none can be until this is recorded. Of a login
+// that cannot be read now nothing is recorded either, as the result only guides.
 func (l *Loan) Outcome(failed bool) (changed bool, err error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -373,7 +377,7 @@ func (l *Loan) outcome(failed bool) (changed bool, err error) {
 		return false, nil
 	}
 	defer login.Close()
-	if !bytes.Equal(login.Files[signIn], l.signIn) {
+	if len(login.Files) == 0 || !bytes.Equal(login.Files[signIn], l.signIn) {
 		return true, nil
 	}
 	return false, l.service.Outcome(l.tool, failed)

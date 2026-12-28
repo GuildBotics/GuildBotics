@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"guildbotics/go/internal/base"
@@ -47,9 +48,10 @@ type Service struct {
 // Overlapping turns share the identity of the last refreshed login, even
 // when one opens the vault after another has already saved the rotation.
 type activeLoans struct {
-	count int // protected by Service.loansMu
-	mu    sync.Mutex
-	fresh [sha256.Size]byte
+	count   int // protected by Service.loansMu
+	mu      sync.Mutex
+	fresh   [sha256.Size]byte
+	deleted atomic.Bool // the login these turns began with
 }
 
 func (s *Service) join(t Tool) *activeLoans {
@@ -66,12 +68,22 @@ func (s *Service) join(t Tool) *activeLoans {
 	return group
 }
 
-func (s *Service) leave(t Tool) {
+func (s *Service) leave(t Tool, group *activeLoans) {
 	s.loansMu.Lock()
 	defer s.loansMu.Unlock()
-	group := s.loans[t.Name]
 	group.count--
-	if group.count == 0 {
+	if group.count == 0 && s.loans[t.Name] == group {
+		delete(s.loans, t.Name)
+	}
+}
+
+// retire ends the turns under way with the login deleted just now. A turn that
+// begins later shares nothing with them.
+func (s *Service) retire(t Tool) {
+	s.loansMu.Lock()
+	defer s.loansMu.Unlock()
+	if group := s.loans[t.Name]; group != nil {
+		group.deleted.Store(true)
 		delete(s.loans, t.Name)
 	}
 }
@@ -331,6 +343,8 @@ func (s *Service) Login(ctx context.Context, workspace string, t Tool, lang stri
 		return err
 	}
 	d.Interactive = true
+	file, _ := s.vault(t)
+	_, before := os.Lstat(file)
 	result, err := s.run(ctx, workspace, t, nil, t.Provision.Login, d)
 	defer eraseFiles(result.Files)
 	if err != nil {
@@ -342,12 +356,14 @@ func (s *Service) Login(ctx context.Context, workspace string, t Tool, lang stri
 	if _, _, err := t.access(result.Files); err != nil {
 		return s.problem(t, lang, "login_not_an_account")
 	}
-	file, _ := s.vault(t)
 	held, err := config.HoldCredentials(file, lockTimeout)
 	if err != nil {
 		return s.problem(t, lang, "credentials_unavailable")
 	}
 	defer held.Release()
+	if _, err := os.Lstat(file); before == nil && errors.Is(err, fs.ErrNotExist) {
+		return s.problem(t, lang, "login_deleted")
+	}
 	if err := s.seal(t, result.Files, []byte(rand.Text())); err != nil {
 		return s.problem(t, lang, "credentials_unavailable")
 	}
@@ -362,6 +378,33 @@ func (s *Service) Login(ctx context.Context, workspace string, t Tool, lang stri
 			}
 		}
 	}
+	return s.Outcome(t, false)
+}
+
+// deleteWait lets a turn record its outcome. A reading of the usage or a
+// renewal takes longer, and the person is told to try again after it.
+const deleteWait = time.Second
+
+// ErrBusy is a login that is being renewed, read for its usage or saved.
+var ErrBusy = errors.New("the login is in use")
+
+// Delete removes the login the Hub keeps of the tool, chosen or not, and ends
+// the turns under way with it. The lock keeps whoever may save it from doing so
+// afterwards. What the provider has of the login stays.
+func (s *Service) Delete(t Tool) error {
+	file, _ := s.vault(t)
+	held, err := config.HoldCredentials(file, deleteWait)
+	if _, busy := errors.AsType[*base.LockTimeoutError](err); busy {
+		return ErrBusy
+	}
+	if err != nil {
+		return err
+	}
+	defer held.Release()
+	if err := os.Remove(file); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	s.retire(t)
 	return s.Outcome(t, false)
 }
 

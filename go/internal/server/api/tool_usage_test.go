@@ -179,6 +179,46 @@ func TestLostCredentialsForgetOneToolsUsageAndRetireItsRunningProbe(t *testing.T
 	})
 }
 
+// A reading of the usage may renew the login, so the login is deleted only once
+// it is over, and is not saved again.
+func TestASavedLoginIsNotDeletedWhileItsUsageIsRead(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f := newSetupFixture(t, servertest.Options{Package: toolPackage(t)})
+		started, answers := usageProbes(t, f, "grok")
+		const login = "/intelligences/cli-agents/grok/login"
+		running := readUsageLater(t, f, "grok", "?refresh=true")
+		<-started
+		busy := base.T("en", "app_api.errors.cli_tool_login_busy", "label", "Grok Build")
+		if refused := f.result(t, "DELETE", login, nil, http.StatusConflict); refused["message"] != busy {
+			t.Fatal(refused)
+		}
+		answers["grok"] <- "old"
+		if got := <-running; usageAccount(t, got) != "old" {
+			t.Fatal(got)
+		}
+		card := func() map[string]any {
+			t.Helper()
+			return diagnosticRow(t, f.result(t, "GET", "/intelligences/agent-environment", nil, 200)["tools"], "name", "grok")
+		}
+		f.result(t, "DELETE", login, nil, 200)
+		// What was read with it is not shown for the next login.
+		seedDiagnosticTool(t, f, "grok")
+		if grok := card(); grok["credentials"] != "saved" || grok["usage_check"] != nil {
+			t.Fatal(grok)
+		}
+		f.result(t, "DELETE", login, nil, 200)
+		missing := map[string]any{"agent": "grok", "usage": nil, "check": nil, "refreshing": false}
+		if got := readUsage(t, f, "grok", "?refresh=true"); !reflect.DeepEqual(got, missing) {
+			t.Fatal(got)
+		}
+		noProbeStarted(t, started)
+		if grok := card(); grok["credentials"] != "missing" {
+			t.Fatal(grok)
+		}
+	})
+}
+
 func TestUsageFailureKeepsTheLastReadingAndRetriesAfterThirtySecondsOrFiveMinutes(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {

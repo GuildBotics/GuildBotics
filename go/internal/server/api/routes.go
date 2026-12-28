@@ -133,6 +133,7 @@ func (a *API) routes() []route {
 		{Route: loopbackauth.Route{Method: "GET", Path: "/intelligences/decisions/options", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.decisionOptions)}},
 		{Route: loopbackauth.Route{Method: "POST", Path: "/intelligences/decisions/credential", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.decisionCredential)}},
 		{Route: loopbackauth.Route{Method: "GET", Path: "/intelligences/cli-agents/{agent}/login", Auth: loopbackauth.Public, Handler: http.HandlerFunc(a.browserLogin)}, stopping: true},
+		{Route: loopbackauth.Route{Method: "DELETE", Path: "/intelligences/cli-agents/{agent}/login", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.deleteLogin)}},
 		{Route: loopbackauth.Route{Method: "GET", Path: "/intelligences/cli-agents/{agent}/usage", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.toolUsage)}, stopping: true},
 		{Route: loopbackauth.Route{Method: "PUT", Path: "/intelligences/cli-agents/{agent}/selection", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.selectTool)}},
 		{Route: loopbackauth.Route{Method: "GET", Path: "/intelligences/agent-environment", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.environmentStatus)}},
