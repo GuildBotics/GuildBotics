@@ -406,7 +406,10 @@ else:
     assert sys.argv[1:] == ["--setting-sources","user","-p","/usage","--output-format","json","--no-session-persistence"]
     tomorrow = (datetime.now(UTC) + timedelta(days=1)).strftime("%b %d")
     panel = "Current session: 17% used · 42m of 5h · resets " + tomorrow + " at 10:50pm (UTC)"
-    panel += "\\nCurrent week (all models): 23% used · resets " + tomorrow + ", 10am (UTC)"
+    panel += "\\nCurrent week (all models): 23% used · resets " + tomorrow + ", 10am (UTC) · day 2"
+    panel += "\\nCurrent week (Opus): 0% used"
+    panel += "\\nCurrent week (Sonnet): 9% used · resets unknown"
+    panel += "\\nCurrent week (Haiku): unknown"
     panel += "\\nCurrent week (private): 12% used · resets " + tomorrow + ", 10am (UTC)"
     print(json.dumps(dict(is_error=False, result="private" if mode == "changed" else panel, conversation="private")))
     sys.exit(mode == "failed")
@@ -433,8 +436,10 @@ else:
         assert reading is None
         return
     assert reading["checked_at"]
-    session, week = reading["windows"]
+    session, week, opus, sonnet = reading["windows"]
     assert session["window"] == "session" and session["used_percent"] == 17
     assert session["resets_at"].endswith("T22:50:00+00:00")
     assert week["window"] == "week" and week["used_percent"] == 23
     assert week["resets_at"].endswith("T10:00:00+00:00")
+    assert opus == {"window": "Opus", "used_percent": 0}
+    assert sonnet == {"window": "Sonnet", "used_percent": 9}

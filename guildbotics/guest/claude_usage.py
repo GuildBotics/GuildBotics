@@ -1,5 +1,6 @@
 """Read the official CLI panel inside a running Claude Code microVM."""
 
+import contextlib
 import json
 import re
 import subprocess
@@ -66,23 +67,30 @@ def _read(contract: str) -> dict[str, object] | None:
     ):
         return None
     now = datetime.now(UTC)
-    windows = []
+    windows: dict[str, dict[str, object]] = {}
     for line in panel["result"].splitlines():
         header, *fields = line.split("·")
         name, _, value = header.strip().partition(": ")
         if name not in _WINDOWS:
             continue
         percent = re.fullmatch(r"(\d+(?:\.\d+)?)% used", value)
-        if not percent or not fields or float(percent[1]) > _FULL:
-            return None
-        windows.append(
-            {
-                "window": _WINDOWS[name],
-                "used_percent": float(percent[1]),
-                "resets_at": _reset(fields[-1].strip(), now),
-            }
-        )
-    return {"windows": windows, "checked_at": now.isoformat()} if windows else None
+        if not percent or float(percent[1]) > _FULL:
+            continue
+        window = _WINDOWS[name]
+        row: dict[str, object] = {"window": window, "used_percent": float(percent[1])}
+        for field in fields:
+            if field.strip().startswith("resets "):
+                with contextlib.suppress(
+                    ValueError, ZoneInfoNotFoundError, OSError, OverflowError
+                ):
+                    row["resets_at"] = _reset(field.strip(), now)
+                break
+        windows[window] = row
+    return (
+        {"windows": list(windows.values()), "checked_at": now.isoformat()}
+        if windows
+        else None
+    )
 
 
 def main(contract: str) -> None:

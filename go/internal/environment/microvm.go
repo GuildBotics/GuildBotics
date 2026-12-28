@@ -94,10 +94,10 @@ func (g MicroVM) measured(ctx context.Context, machine execution, e Entry) (repl
 	return reply, err
 }
 
-func (g MicroVM) start(ctx context.Context, e *Entry) (*vm.Machine, error) {
+func (g MicroVM) start(ctx context.Context, e *Entry) (RunningVM, error) {
 	boot := e.Boot
 	boot.Log = g.Log
-	return g.Runtime.Start(ctx, boot)
+	return g.Runtime.Boot(ctx, boot)
 }
 
 // booted is what ran asks of the microVM it runs the entry in.

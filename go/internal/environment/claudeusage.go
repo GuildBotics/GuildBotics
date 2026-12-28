@@ -36,7 +36,7 @@ func ClaudeReading(home string, login ClaudeLogin) *base.ClaudeUsage {
 func (a *claudeArea) sample(ctx context.Context, contract string) {
 	r := &a.pool.readings
 	env := map[string]string{"HOME": GuestHome, "CLAUDE_CONFIG_DIR": claudeRoot, "ANTHROPIC_CONFIG_DIR": anthropicRoot, "DISABLE_AUTOUPDATER": "1", "TZ": "UTC"}
-	argv := a.command(GuestHome, GuestArgv("guildbotics.guest.claude_usage", contract))
+	argv := a.command("probe", GuestHome, GuestArgv("guildbotics.guest.claude_usage", contract))
 	for ctx.Err() == nil {
 		r.mu.Lock()
 		if r.id != a.loginID {

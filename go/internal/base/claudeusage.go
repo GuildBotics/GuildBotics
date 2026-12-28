@@ -11,7 +11,7 @@ type ClaudeUsage struct {
 type ClaudeWindow struct {
 	Window      string    `json:"window"`
 	UsedPercent float64   `json:"used_percent"`
-	ResetsAt    time.Time `json:"resets_at"`
+	ResetsAt    time.Time `json:"resets_at,omitzero"`
 }
 
 // Valid keeps free-form CLI output out of both inventory and the API.
@@ -26,7 +26,7 @@ func (u *ClaudeUsage) Valid() bool {
 		default:
 			return false
 		}
-		if seen[w.Window] || w.UsedPercent < 0 || w.UsedPercent > 100 || !w.ResetsAt.After(u.CheckedAt) {
+		if seen[w.Window] || w.UsedPercent < 0 || w.UsedPercent > 100 || (!w.ResetsAt.IsZero() && !w.ResetsAt.After(u.CheckedAt)) {
 			return false
 		}
 		seen[w.Window] = true

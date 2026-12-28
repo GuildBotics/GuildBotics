@@ -370,12 +370,15 @@ func ServeRunner(ctx context.Context, o runner.Options, m Machine) (int, error) 
 // when the command opened none).
 func memberWorker(work, msbHome string, runtime *vm.Runtime, transport http.RoundTripper, log *slog.Logger) runner.MemberRuns {
 	o := WorkerOptions{Root: work, VMHome: msbHome, Transport: transport, Log: log}
+	guest := environment.MicroVM{Log: log}
 	if runtime != nil {
+		guest.Runtime = environment.LocalRuntime{Runtime: runtime}
 		o.Runtime = runtime
 	} else {
 		o.Unavailable = errors.New("the microVM runtime is not open")
 	}
-	o.Guest = environment.MicroVM{Runtime: runtime, Unavailable: o.Unavailable, Log: log}
+	guest.Unavailable = o.Unavailable
+	o.Guest = guest
 	o.Images = executor.NewMicrosandbox(executor.Options{Home: msbHome, Runtime: runtime, RuntimeError: o.Unavailable,
 		Runner: "member-runs", Log: log})
 	return NewWorker(o)

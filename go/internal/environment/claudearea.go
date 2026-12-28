@@ -75,7 +75,7 @@ func (g MicroVM) join(ctx context.Context, e *Entry) (*claudeArea, error) {
 		if err := g.retireConversations(ctx, login); err != nil {
 			return nil, nil, err
 		}
-		m, err := g.Runtime.Start(ctx, b)
+		m, err := g.Runtime.Boot(ctx, b)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -296,12 +296,12 @@ func (a *claudeArea) prepare(ctx context.Context, s *sharedClaude, e *Entry) err
 	return err
 }
 
-func (a *claudeArea) command(cwd string, argv []string) []string {
-	return slices.Concat([]string{"sh", "-ec", areaScript, "sh", "enter", a.id, claudeUser, cwd}, argv)
+func (a *claudeArea) command(action, cwd string, argv []string) []string {
+	return slices.Concat([]string{"sh", "-ec", areaScript, "sh", action, a.id, claudeUser, cwd}, argv)
 }
 
 func (a *claudeArea) Exec(ctx context.Context, p vm.Process, stop vm.Stop) (vm.Ended, error) {
-	p.Argv, p.Cwd = a.command(p.Cwd, p.Argv), "/"
+	p.Argv, p.Cwd = a.command("enter", p.Cwd, p.Argv), "/"
 	result, err := a.execution.Exec(ctx, p, stop)
 	for _, pair := range a.outputs {
 		if copyErr := replaceWork(pair[1], pair[0]); copyErr != nil {
@@ -312,7 +312,7 @@ func (a *claudeArea) Exec(ctx context.Context, p vm.Process, stop vm.Stop) (vm.E
 }
 
 func (a *claudeArea) RunGuest(ctx context.Context, p vm.GuestProcess, env map[string]string, deadline time.Time, cancelled <-chan struct{}) (vm.Output, error) {
-	p.Argv, p.Cwd = a.command(p.Cwd, slices.Concat(claudeWithin, p.Argv)), "/"
+	p.Argv, p.Cwd = a.command("enter", p.Cwd, slices.Concat(claudeWithin, p.Argv)), "/"
 	return a.execution.RunGuest(ctx, p, env, deadline, cancelled)
 }
 

@@ -300,7 +300,7 @@ func (m *microVMs) runs(log *slog.Logger, runner *commands.Runner) *commands.Run
 		if err != nil {
 			return environment.MicroVM{Unavailable: err}, nil
 		}
-		return environment.MicroVM{Runtime: runtime, Log: log}, nil
+		return environment.MicroVM{Runtime: environment.LocalRuntime{Runtime: runtime}, Log: log}, nil
 	}
 	runner.Drain = func(ctx context.Context) {
 		// The screens read the runtime while it drains.

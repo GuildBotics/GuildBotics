@@ -225,7 +225,11 @@ func (a *API) toolUsage(w http.ResponseWriter, r *http.Request) {
 					if v.Window == "session" || v.Window == "week" {
 						label = ""
 					}
-					windows = append(windows, map[string]any{"window": v.Window, "label": label, "window_minutes": minutes, "used_percent": v.UsedPercent, "resets_at": v.ResetsAt})
+					reset := ""
+					if !v.ResetsAt.IsZero() {
+						reset = v.ResetsAt.Format(time.RFC3339Nano)
+					}
+					windows = append(windows, map[string]any{"window": v.Window, "label": label, "window_minutes": minutes, "used_percent": v.UsedPercent, "resets_at": reset})
 				}
 				row["usage"] = map[string]any{"agent": tool.Name, "checked_at": u.CheckedAt, "windows": windows, "limit_reached": reached}
 			}

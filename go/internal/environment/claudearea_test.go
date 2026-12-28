@@ -313,7 +313,7 @@ type waitingPanel struct {
 }
 
 func (m waitingPanel) Capture(ctx context.Context, argv []string, _ []byte, env map[string]string, _ int) ([]byte, error) {
-	if !slices.Contains(argv, "guildbotics.guest.claude_usage") || env["CLAUDE_CONFIG_DIR"] != claudeRoot || env["GUILDBOTICS_HOST_URL"] != "" {
+	if argv[4] != "probe" || !slices.Contains(argv, "guildbotics.guest.claude_usage") || env["CLAUDE_CONFIG_DIR"] != claudeRoot || env["GUILDBOTICS_HOST_URL"] != "" {
 		return nil, os.ErrInvalid
 	}
 	close(m.ready)

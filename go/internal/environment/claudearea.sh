@@ -23,12 +23,15 @@ boot)
 esac
 id=$2
 g=/sys/fs/cgroup/work-$id
+probe=/sys/fs/cgroup/probe-$id
 a=/works/runs/$id
 x=/exchange/$id
 ns=/run/areas/$id
 case "$1" in
 make)
   mkdir "$g"
+  # A missing probe group disables only the optional reading.
+  command -v flock >/dev/null && mkdir "$probe" || :
   echo $(($3 * 1048576)) > "$g/memory.max"
   echo 1 > "$g/memory.oom.group"
   total=$(nproc)
@@ -99,8 +102,18 @@ make)
     rmdir /.old
   ' sh "$a" "$x" "$@"
   ;;
-enter)
+enter|probe)
+  if [ "$1" = probe ]; then
+    # Serialize admission with teardown, never with the member process.
+    exec 9<"$a"
+    flock 9
+    g=$probe
+    echo $((384 * 1048576)) > "$g/memory.max"
+    echo 1 > "$g/memory.oom.group"
+    echo 1000 > /proc/self/oom_score_adj
+  fi
   echo $$ > "$g/cgroup.procs"
+  if [ "$1" = probe ]; then exec 9<&-; fi
   user=$3 cwd=$4
   shift 4
   exec nsenter --mount="$ns" sh -ec '
@@ -122,11 +135,23 @@ remove)
   trim /works
   ;;
 stop)
-  if [ -d "$g" ]; then
-    echo 1 > "$g/cgroup.kill"
-    until grep -qx "populated 0" "$g/cgroup.events"; do sleep 0.01; done
-    rmdir "$g"
+  # Terminate work first. A failing kill must not leave the other group
+  # running, and neither wait may delay the other kill.
+  failed=0
+  if [ -d "$g" ]; then echo 1 > "$g/cgroup.kill" || failed=1; fi
+  if [ -d "$probe" ]; then
+    if [ -d "$a" ]; then
+      exec 9<"$a"
+      flock 9 || failed=1
+    fi
+    echo 1 > "$probe/cgroup.kill" || failed=1
   fi
+  [ "$failed" = 0 ] || exit 1
+  for group in "$g" "$probe"; do
+    [ -d "$group" ] || continue
+    until grep -qx "populated 0" "$group/cgroup.events"; do sleep 0.01; done
+    rmdir "$group"
+  done
   if mountpoint -q "$ns"; then umount "$ns"; fi
   rm -f "$ns"
   rm -rf "$a" "$x"
