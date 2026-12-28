@@ -437,8 +437,8 @@ func (h RunHistory) Unfinished(kind, url string, now time.Time) bool {
 	return h.HoldsWrite(kind, url, now, false)
 }
 
-// HoldsWrite permits a registered delivery only through an answer wait.
-func (h RunHistory) HoldsWrite(kind, url string, now time.Time, delivery bool) bool {
+// HoldsWrite permits a write of a registered command only through an answer wait.
+func (h RunHistory) HoldsWrite(kind, url string, now time.Time, registered bool) bool {
 	for _, r := range slices.Backward(h.runs) {
 		for _, entry := range slices.Backward(r.States) {
 			f := entry.Status.Fields()
@@ -447,7 +447,7 @@ func (h RunHistory) HoldsWrite(kind, url string, now time.Time, delivery bool) b
 			}
 			switch f.Reason {
 			case base.ReasonAsking, base.ReasonBlocked:
-				return !delivery
+				return !registered
 			case base.ReasonCompleted:
 				return false
 			case base.ReasonFailed, base.ReasonRateLimited:

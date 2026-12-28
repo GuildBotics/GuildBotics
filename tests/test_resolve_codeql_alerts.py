@@ -477,10 +477,27 @@ class World:
         self.asking.add(url)
 
     def refuses(self, verb: str, options: Json) -> bool:
+        if verb == "pr comment":
+            return options["--url"] in self.held
         if verb not in ("ticket comment", "ticket update"):
             return False
         url, delivery = options["--url"], "--delivery-revision" in options
-        assignee = self.tickets[url]["assignee"]
+        ticket = self.tickets[url]
+        assignee = ticket["assignee"]
+        if verb == "ticket update":
+            changes = options.keys() - {"--url", "--person", "--human-approved"}
+            if changes & {"--assignee", "--lane"} and options.get("--lane") != "ready":
+                return True
+            # A registered command closes what it created, whoever has it.
+            closes = (
+                options.get("--state") == "closed"
+                and changes <= {"--state", "--state-reason"}
+                and ticket.get("author") == "robot"
+            )
+            if assignee and closes:
+                return url in self.held
+            if assignee and assignee["name"] != "robot":
+                return True
         if delivery and (
             not assignee
             or int(options["--delivery-revision"]) != self.tickets[url]["revision"]
@@ -536,6 +553,7 @@ class World:
                 "revision": 1,
                 "body": content,
                 "state": "open",
+                "author": "robot",
                 "assignee": {
                     "name": options["--assignee"],
                     "assigned_at": self.stamp(),
@@ -1454,6 +1472,47 @@ def test_only_the_asked_member_can_answer(world: World) -> None:
     assert world.request("aiko", "独立") == ticket
 
 
+def test_a_ticket_that_cannot_be_closed_holds_back_no_other(world: World) -> None:
+    """Such as one with a running turn; only this one is tried again."""
+    claim(world)
+    world.alert(8, "go/zipslip")
+    world.analyze(7, 8)
+    world.run()
+    held, other = (world.request("yuki", rule) for rule in ("path", "zipslip"))
+    question = world.request("aiko", "独立")
+    world.held.add(held["url"])
+    for number in (7, 8):
+        world.alerts[number]["state"] = "fixed"
+    world.analyze()
+    text = world.run()
+    assert [t["state"] for t in (held, other, question)] == ["open", "closed", "closed"]
+    [line] = [line for line in text.splitlines() if "閉じられません" in line]
+    assert held["url"] in line
+    world.held.clear()
+    assert "閉じられません" not in world.run()
+    assert held["state"] == "closed"
+
+
+def test_a_pull_request_that_is_worked_on_holds_back_no_other(world: World) -> None:
+    world.settings["pull_requests"] = True
+    world.alert(7)
+    world.analyze(7)
+    for number, author in ((1, "robot"), (2, "aiko")):
+        head = world.commit({f"store/new{number}.go": STORE}, branch=f"topic{number}")
+        world.alert(7 + number)
+        world.pull(number, author, f"topic{number}")
+        for name in ("go", "python"):
+            world.deliver(name, f"refs/pull/{number + 100}/merge", head, 7 + number)
+    world.held.add("http://host/pulls/1")
+    assert "http://host/pulls/1: " in world.run()
+    assert world.opened("yuki")
+    assert list(world.comments) == ["http://host/pulls/2"]
+    world.held.clear()
+    world.run()
+    world.run()
+    assert [len(told) for told in world.comments.values()] == [1, 1]
+
+
 def test_without_another_member_the_owner_decides(world: World) -> None:
     world.settings["reviewers"] = ["yuki"]
     claim(world)
@@ -1697,14 +1756,13 @@ def test_records_from_before_go_on_without_a_second_notice(world: World) -> None
     world.run()
     assert len(world.writes) == 1
     assert "legacy" not in world.state
-    assert "オーナーの判断を待っています: #9 http://host/tickets/50" in world.run()
-    assert {ticket["url"] for ticket in world.opened("boss")} == {
-        question["url"],
-        world.request("boss", "#10 の判定: オーナー")["url"],
-    }
-    world.say(question["url"], "boss", "直してください。")
-    world.run()
-    assert question["state"] == "closed"
+    for number, place in ((9, question["url"]), (10, "PR")):
+        again = world.request("boss", f"#{number} の判定: オーナー")
+        assert f"以前に {place} でオーナーへ確認" in again["body"]
+        assert f"オーナーの判断を待っています: #{number} {again['url']}" in world.run()
+        world.say(again["url"], "boss", "直してください。")
+        world.run()
+        assert again["state"] == "closed"
 
     world.commit({"store/store.go": STORE.replace("clean(name))", "name)")})
     world.run()

@@ -295,6 +295,13 @@ The report has a line for each ticket. The details stay on the ticket.
   a comment while an assignee who is also the member of the command works, waits
   for checks or is paused. The next run tries again.
 
+`チケットを閉じられません` names a ticket the command is done with but could not
+close, as while its assignee works on it. The next run tries only these again.
+The host lets the registered command close the tickets that its member created,
+whoever has them. When the reason is that only the assignee may change it,
+another member created it, or it was moved to another repository: close it by
+hand.
+
 ## When material is pending
 
 A report of `配布保留` means the command has yet to confirm delivery. Check

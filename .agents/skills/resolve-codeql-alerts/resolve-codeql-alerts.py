@@ -155,6 +155,10 @@ def digest(text: str) -> str:
 
 WORKFLOW = ".github/workflows/codeql.yml"
 MARKER = "CodeQL paths "
+AGAIN = (
+    "以前に {} でオーナーへ確認し、回答を待っていた指摘です。"
+    "すでに回答している場合は、その内容をここにも書いてください。"
+)
 STEP_NAME = 199  # as long as GitHub is known to return the name of a step
 # GitHub returns only the first steps of the data flows of one result
 # (docs.github.com, "SARIF support for code scanning").
@@ -853,10 +857,7 @@ class Upkeep:
                         "since": old["asked_at"],
                     }
                 else:
-                    record["ask"] = (
-                        "以前に PR でオーナーへ確認し、回答を待っていた指摘です。"
-                        "すでに PR で回答している場合は、その内容をここにも書いてください。"
-                    )
+                    record["ask"] = AGAIN.format("PR")
             elif ticket and old["state"] == "open":
                 self.state["findings"][str(old["alert"]["number"])] = ticket["url"]
             self.state["alerts"][str(old["alert"]["number"])] = record
@@ -974,19 +975,24 @@ class Upkeep:
         return self.host.pages("ticket", "tickets", url)[0]
 
     def close(self) -> None:
-        """Close the tickets that are done with. One whose creation had no answer
-        is known by its marker, if it is there at all."""
-        while self.state["closing"]:
-            url = self.state["closing"][0]
-            if url.startswith("upkeep-"):
-                url = (self.marked(url) or {}).get("url")
-            if url and self.ticket(url)["state"] == "open":
-                self.host.member(
-                    *("ticket", "update", "--url", url, "--state", "closed"),
-                    *("--state-reason", "completed", "--human-approved"),
-                )
-            self.state["closing"].pop(0)
-            self.save()
+        """Close the tickets that are done with, and keep those that cannot be
+        closed yet. One whose creation had no answer is known by its marker, if
+        it is there at all. The next save records it: closing twice is no harm."""
+        left = []
+        for item in self.state["closing"]:
+            try:
+                url = item
+                if item.startswith("upkeep-"):
+                    url = (self.marked(item) or {}).get("url")
+                if url and self.ticket(url)["state"] == "open":
+                    self.host.member(
+                        *("ticket", "update", "--url", url, "--state", "closed"),
+                        *("--state-reason", "completed", "--human-approved"),
+                    )
+            except Delay as delay:
+                left.append(item)
+                self.notes.append(f"チケットを閉じられません: {item} {delay}")
+        self.state["closing"] = left
 
     def attach_file(self, name: str, value: Any) -> str:
         def upload(filename: str, data: bytes) -> str:
@@ -2111,12 +2117,11 @@ class Upkeep:
     def owner_answered(self, rec: Json) -> None:
         asked = rec["request"]
         if not asked["account"]:
-            # GuildBotics asked it on a ticket that a member was assigned to.
-            self.host.member(
-                *("ticket", "update", "--url", asked["ticket"]),
-                *("--assignee", self.owner, "--human-approved"),
-            )
-            asked["account"] = self.ticket(asked["ticket"])["assignee"]["name"]
+            # GuildBotics asked it on a ticket of a member, where the owner's
+            # answer is not known as one.
+            rec["request"] = None
+            self.ask_owner(rec, AGAIN.format(asked["ticket"]))
+            return
         comments = self.host.pages("ticket", "ticket_comments", asked["ticket"])
         answer = next(
             (
@@ -2979,16 +2984,21 @@ class Upkeep:
                 for alert in self.everything("alerts", tool=TOOL, ref=ref, state="open")
                 if alert["number"] not in main
             ]
-            if found:
-                self.comment(
-                    f"pull:{number}:{head}",
-                    "pr",
-                    pull["url"],
-                    f"`{head[:12]}` の解析で、この PR に指摘が見つかりました。\n\n"
-                    f"{bullets(map(row, found))}\n\n"
-                    f"資料: {self.details(found, pull['number'], head)}\n\n"
-                    "resolve-codeql-alerts スキルの「Handling a finding」に従い、この PR の中で直してください。",
-                )
+            try:
+                if found:
+                    self.comment(
+                        f"pull:{number}:{head}",
+                        "pr",
+                        pull["url"],
+                        f"`{head[:12]}` の解析で、この PR に指摘が見つかりました。\n\n"
+                        f"{bullets(map(row, found))}\n\n"
+                        f"資料: {self.details(found, pull['number'], head)}\n\n"
+                        "resolve-codeql-alerts スキルの「Handling a finding」に従い、この PR の中で直してください。",
+                    )
+            except Delay as delay:
+                # Such as while its author works on it.
+                self.notes.append(f"{pull['url']}: {delay}")
+                continue
             self.state["told"][number] = head
             self.save()
         still = {str(p["number"]) for p in self.pulls.values() if p["state"] == "open"}
@@ -3078,11 +3088,7 @@ class Upkeep:
         except (Delay, Problem) as error:
             self.go_back()
             self.notes.append(f"続きは次の実行で行います。{error}")
-        try:
-            self.close()
-        except Delay as delay:
-            self.go_back()
-            self.notes.append(f"チケットを閉じられません: {delay}")
+        self.close()
         waiting = None if status["action"] in SETTLED else status
         results: list[Json] = []
         try:
