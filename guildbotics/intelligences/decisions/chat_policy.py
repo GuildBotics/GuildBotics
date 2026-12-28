@@ -1,6 +1,6 @@
 """Chat routing: independent questions and conservative three-valued adoption."""
 
-from typing import cast
+from typing import Any, cast
 
 from guildbotics.intelligences.decisions.models import (
     Evaluation,
@@ -10,7 +10,7 @@ from guildbotics.intelligences.decisions.models import (
 )
 from guildbotics.runtime.port import SEMANTIC_REACTIONS, SemanticReaction
 
-QUESTION_VERSION = "chat-8"
+QUESTION_VERSION = "chat-9"
 RULE_VERSION = "chat-6"
 ADOPTION_VERSION = "jev-noul-0.4-0.6-choice-top-3/structured-1"
 
@@ -29,9 +29,30 @@ STATE_FIELDS = (
     "previous_outcomes",
 )
 #: What it reads of each action the run has already taken, so that the action
-#: is not asked for again: what was done to what, and, for the chat, the text
-#: and the message it is about.
+#: is not asked for again: what was done to what, and, for the chat, the
+#: message and the text, also of a message passed on to other work.
 OUTCOME_FIELDS = ("kind", "action", "target", "url", "reaction", "message_id", "text")
+
+
+def judged(state: dict[str, Any]) -> dict[str, Any]:
+    """The part of ``state`` a judgment reads: all that is recorded and sent."""
+    told = {key: state[key] for key in STATE_FIELDS if key in state}
+    if "previous_outcomes" in told:
+        told["previous_outcomes"] = [
+            {"type": outcome["type"], "payload": _action(outcome["payload"])}
+            for outcome in told["previous_outcomes"]
+            # These tell which input the run was given, which the judgment reads.
+            if outcome["type"] not in ("chat_batch", "chat_updates")
+        ]
+    return told
+
+
+def _action(payload: Any) -> Any:
+    # Messages passed on to other work are a list.
+    if isinstance(payload, list):
+        return [_action(item) for item in payload]
+    return {key: payload[key] for key in OUTCOME_FIELDS if key in payload}
+
 
 _GUIDANCE = (
     "Evaluate the entire unprocessed batch and conversation history independently, "

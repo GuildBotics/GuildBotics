@@ -81,12 +81,16 @@ async def main() -> None:
     args = parser.parse_args()
     source = json.loads(args.input.read_text(encoding="utf-8"))
     questions = QUESTIONS
+    # A saved judgment was given what its version let a judgment read.
+    saved = [source["payload"]] if "payload" in source else source["cases"]
+    if any(
+        item.get("question_version") != QUESTION_VERSION
+        for item in saved
+        if "payload" in source or "original_selection" in item
+    ):
+        parser.error("Saved questions use an older schema; use the current case set.")
     if "payload" in source:
         original = source["payload"]
-        if original.get("question_version") != QUESTION_VERSION:
-            parser.error(
-                "Saved questions use an older schema; use the current case set."
-            )
         cases = [
             {
                 "id": original.get("evaluation_id"),

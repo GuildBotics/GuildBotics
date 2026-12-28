@@ -3,6 +3,7 @@
   "cases": [
     {
       "id": "abc0123456789defabc0123456789def",
+      "question_version": "chat-6",
       "state": {"service": "local", "thread_context_complete": true, "thread_context": "private input"},
       "original_selection": {"route": "agent", "reason": "direct"}
     }

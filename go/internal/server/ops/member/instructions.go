@@ -53,6 +53,11 @@ func (s *session) forward(owner, kind, url string, refusal error) error {
 	if err != nil {
 		return err
 	}
+	client, err := s.chatFactory(subject.Service).ChatService()
+	if err != nil {
+		return err
+	}
+	labels := s.invocation.ParticipantLabels
 	var batch []execution.Instruction
 	rows, _ := queue["events"].([]any)
 	for _, v := range rows {
@@ -71,8 +76,9 @@ func (s *session) forward(owner, kind, url string, refusal error) error {
 		batch = append(batch, execution.Instruction{
 			Action: action, SourceRun: s.invocation.RunID, Owner: owner, Kind: kind, URL: url,
 			Receiver: s.person.PersonID, Service: subject.Service, Channel: subject.ChannelID, Thread: subject.ThreadID,
-			Event: id, Author: textAt(row, "author_id"),
-			Position: integrations.MessagePosition(at, textAt(row, "message_id")), Text: s.mask.Local(textAt(row, "text")).(string),
+			// Every run that is told of it reads the people by name.
+			Event: id, Author: labels[textAt(row, "author_id")],
+			Position: integrations.MessagePosition(at, textAt(row, "message_id")), Text: s.mask.Local(client.NormalizeParticipantText(textAt(row, "text"), labels)).(string),
 		})
 	}
 	if len(batch) == 0 {

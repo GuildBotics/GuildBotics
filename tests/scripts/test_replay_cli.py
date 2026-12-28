@@ -163,12 +163,50 @@ def test_saved_judgment_uses_saved_questions_and_keeps_its_original_selection(
     assert len(gateway.requests) == 1
 
 
-def test_obsolete_saved_questions_are_rejected_before_accessing_the_host(
-    replay, capsys
-):
+OLD_STATE = {
+    "thread_context_complete": True,
+    "participant_labels": {"local-owner": "owner"},
+    "previous_outcomes": [
+        {
+            "type": "work_instruction",
+            "payload": [{"author_id": "local-owner", "text": "@local-yuki go"}],
+        }
+    ],
+}
+
+
+@pytest.mark.parametrize(
+    "saved",
+    [
+        {"payload": {"question_version": "chat-8", "input": {"state": OLD_STATE}}},
+        # An export of the Hub, now and before it told the version.
+        {
+            "state": {},
+            "cases": [
+                {
+                    "id": "c1",
+                    "question_version": "chat-8",
+                    "state": OLD_STATE,
+                    "original_selection": {"route": "agent"},
+                }
+            ],
+        },
+        {
+            "state": {},
+            "cases": [
+                {
+                    "id": "c1",
+                    "state": OLD_STATE,
+                    "original_selection": {"route": "agent"},
+                }
+            ],
+        },
+    ],
+)
+def test_a_judgment_saved_by_an_older_version_is_sent_nowhere(replay, capsys, saved):
     run, report, host, gateway = replay
     with pytest.raises(SystemExit) as error:
-        run({"payload": {"question_version": -1}}, outside_command=True)
+        run(saved)
 
     assert error.value.code == 2
     assert "older schema" in capsys.readouterr().err
@@ -198,6 +236,7 @@ def test_replay_hub_export(replay, capsys):
     run, _, _, gateway = replay
     source = Path(__file__).with_name("decision-export.json")
     payload = json.loads(source.read_text(encoding="utf-8"))
+    payload["cases"][0]["question_version"] = QUESTION_VERSION
     run(payload)
     item = json.loads(capsys.readouterr().out)
     case = payload["cases"][0]

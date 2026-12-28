@@ -28,7 +28,7 @@ async def judge_chat(context: Any, turn: Any) -> bool:
         **turn.prompt,
         "member": {"person_id": person},
         "reaction_target": turn.message_id,
-        "previous_outcomes": _outcomes(client.call("evidence")),
+        "previous_outcomes": client.call("evidence"),
     }
     selection, _ = await assess(
         state,
@@ -124,27 +124,6 @@ async def judge_chat(context: Any, turn: Any) -> bool:
     except Exception as error:
         raise JudgmentIncomplete("The chat judgment could not be confirmed.") from error
     return False
-
-
-def _outcomes(evidence: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """The actions the run has already taken, as a judgment reads them."""
-    from guildbotics.intelligences.decisions.chat_policy import OUTCOME_FIELDS
-
-    outcomes = []
-    for item in evidence:
-        # These tell which input the run was given, which the judgment reads.
-        if item["type"] in ("chat_batch", "chat_updates"):
-            continue
-        # Messages passed on to other work are a list, and quote the thread as
-        # the service writes it: with accounts.
-        payload = item["payload"]
-        quoted = isinstance(payload, list)
-        for action in payload if quoted else [payload]:
-            fields = {key: action[key] for key in OUTCOME_FIELDS if key in action}
-            if quoted:
-                fields.pop("text", None)
-            outcomes.append({"type": item["type"], **fields})
-    return outcomes
 
 
 class DecisionRecorder:

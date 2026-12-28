@@ -732,6 +732,29 @@ func TestASlackMentionOverSocketModeIsAckedAndGetsTheMembersReply(t *testing.T) 
 	}
 }
 
+// While several people are registered, their posts instruct nothing and are
+// read as an unregistered person's. The member still reaches them by name.
+func TestAReplyMentionsAPersonWhoInstructsNothing(t *testing.T) {
+	t.Parallel()
+	replier := &answering{text: "@owner which one? @user_1"}
+	f, _ := runFixture(t, replier.guest)
+	configureChat(t, f, "local")
+	addAgent(t, f, "ken", "Ken", true)
+	replaceFixtureFile(t, filepath.Join(f.Root, "identity/.guildbotics/config/team/members/guest/identity.yml"), "person_id: guest\nname: Guest\nperson_type: human\n")
+	channel := chatChannel(f)
+	replaceFixtureFile(t, channel, chatMessage("M1", "M1", "Pick one.")+
+		strings.ReplaceAll(chatMessage("M2", "M1", "@local-"+member+" ask the owner"), "local-owner", "local-ken"))
+	f.RunService(t)
+	eventually(t, "the member did not reply", func() bool { return len(chatLines(t, channel)) == 3 })
+	stopScheduler(t, f, false)
+	if got := replier.given()[0].Invocation.Payload.Prompt.Messages; got[0].Author != "user_1" {
+		t.Errorf("messages %+v", got)
+	}
+	if said := chatLines(t, channel)[2]["text"]; said != "@local-owner which one? user_1" {
+		t.Errorf("said %v", said)
+	}
+}
+
 // A person who was made an AI member keeps the account in the file until it is
 // saved again: their posts are no instructions of that member.
 func TestASlackAccountLeftInAnAIMembersFileStartsNoRun(t *testing.T) {
@@ -886,6 +909,11 @@ func testLocalChatInstruction(t *testing.T, explicit bool) {
 				if err != nil || answer["result"].(map[string]any)["exit_code"] != float64(0) {
 					return wire.CommandReplyJson{}, fmt.Errorf("forward: %v %v", answer, err)
 				}
+				// The run tells a model what it passed on, by name.
+				_, answer, err = hostCall(ctx, e, "evidence", map[string]any{})
+				if told := string(must(json.Marshal(answer))); err != nil || !strings.Contains(told, ticket) || strings.Contains(told, "local-") {
+					return wire.CommandReplyJson{}, fmt.Errorf("evidence: %s %v", told, err)
+				}
 			} else if err := hostMember(ctx, e, "ignored", "ticket", "comment", "--url", ticket); err == nil || !strings.Contains(err.Error(), "original messages") {
 				return wire.CommandReplyJson{}, fmt.Errorf("chat write: %v", err)
 			}
@@ -900,7 +928,7 @@ func testLocalChatInstruction(t *testing.T, explicit bool) {
 		summary, status := "Which order?", "asking"
 		if raw := inv.Payload["chat_instructions"]; len(raw) > 0 {
 			var batch []map[string]string
-			if err := json.Unmarshal(raw, &batch); err != nil || len(batch) != 1 || batch[0]["text"] != original || batch[0]["thread_id"] != "M1" || explicit && batch[0]["event_id"] != "C1:M2" {
+			if err := json.Unmarshal(raw, &batch); err != nil || len(batch) != 1 || batch[0]["text"] != "@"+member+" change the order" || batch[0]["author_id"] != "owner" || batch[0]["thread_id"] != "M1" || explicit && batch[0]["event_id"] != "C1:M2" {
 				return wire.CommandReplyJson{}, fmt.Errorf("input: %s", raw)
 			}
 			summary, status = "Order changed.", "done"

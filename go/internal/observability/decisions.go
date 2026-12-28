@@ -42,7 +42,7 @@ func (d Diagnostics) DecisionCases(ids []string) (any, error) {
 		if str(payload, "evaluation_id") != id || state == nil || get(payload, "selection") == nil {
 			return nil, &DecisionReadError{id, fs.ErrInvalid}
 		}
-		cases = append(cases, map[string]any{"id": id, "state": state, "original_selection": get(payload, "selection")})
+		cases = append(cases, map[string]any{"id": id, "question_version": get(payload, "question_version"), "state": state, "original_selection": get(payload, "selection")})
 	}
 	return map[string]any{"state": map[string]any{}, "cases": cases}, nil
 }

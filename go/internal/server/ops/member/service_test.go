@@ -216,7 +216,10 @@ func TestMemberLocalChatPostsRepliesReactsAndInspects(t *testing.T) {
 		t.Fatal(channel)
 	}
 	id := root["thread_id"].(string)
-	reply := responseObject(t, ownerMember(t, s, "Reply text", "chat", "reply", "--channel-id", "general", "--thread-id", id))
+	reply := responseObject(t, ownerMember(t, s, "Reply @ben", "chat", "reply", "--channel-id", "general", "--thread-id", id))
+	if reply["text"] != "Reply @local-ben" {
+		t.Fatalf("the posted text %v", reply)
+	}
 	thread := responseObject(t, ownerMember(t, s, "", "chat", "inspect", "thread", "--channel-id", "general", "--thread-id", id))
 	if events := thread["messages"].([]any); len(events) != 2 || asObject(events[1])["message_id"] != reply["message_id"] {
 		t.Fatal(thread)

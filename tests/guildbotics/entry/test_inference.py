@@ -610,8 +610,7 @@ async def test_a_judgment_is_told_people_by_name_and_nothing_that_routes_the_run
                     "url": "https://code.example/tickets/7",
                     "channel_id": "C-instruction",
                     "event_id": "E-instruction",
-                    "author_id": "local-owner",
-                    "text": "@local-aiko please",
+                    "text": "@aiko please",
                 }
             ],
         },
@@ -653,10 +652,18 @@ async def test_a_judgment_is_told_people_by_name_and_nothing_that_routes_the_run
     assert state["previous_outcomes"] == [
         {
             "type": "work_instruction",
-            "kind": "ticket",
-            "url": "https://code.example/tickets/7",
+            "payload": [
+                {
+                    "kind": "ticket",
+                    "url": "https://code.example/tickets/7",
+                    "text": "@aiko please",
+                }
+            ],
         },
-        {"type": "chat_reply", "message_id": "M0", "text": "@yuki can you help?"},
+        {
+            "type": "chat_reply",
+            "payload": {"message_id": "M0", "text": "@yuki can you help?"},
+        },
     ]
 
 

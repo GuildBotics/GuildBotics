@@ -10,6 +10,7 @@ import (
 	_ "image/jpeg"
 	_ "image/png"
 	"io"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -172,20 +173,21 @@ func (s *session) chat(incoming io.Reader) (answer, error) {
 		if err != nil {
 			return answer{}, err
 		}
-		labels := map[string]string{}
+		people := map[string]string{}
 		for _, person := range s.people {
 			if account := s.serviceAccount(person, name); account != "" {
-				labels[account] = textAt(person, "person_id")
+				people[account] = textAt(person, "person_id")
 			}
 		}
-		if s.inChat() && s.invocation.ChatSubject.Service == name {
-			for id, label := range s.invocation.ParticipantLabels {
-				if integrations.EphemeralLabel(label) {
-					labels[id] = label
-				}
-			}
+		text := *s.body
+		if s.inChat() {
+			// The numbered names go first and apart: a person who instructs
+			// nothing has one besides the name the roster tells.
+			numbered := maps.Clone(s.invocation.ParticipantLabels)
+			maps.DeleteFunc(numbered, func(_, label string) bool { return !integrations.EphemeralLabel(label) })
+			text = chat.RenderParticipantText(text, numbered)
 		}
-		text := chat.RenderParticipantText(*s.body, labels)
+		text = chat.RenderParticipantText(text, people)
 		if err := s.guard(); err != nil {
 			return answer{}, err
 		}
@@ -194,7 +196,10 @@ func (s *session) chat(incoming io.Reader) (answer, error) {
 			s.recordImageFailure(err)
 		}
 		fields["channel_id"], fields["thread_id"], fields["message_id"] = post.ChannelID, post.ThreadID, post.MessageID
-		fields["occurred_at"], fields["text"], fields["posted"] = chatStamp(post.OccurredAt), *s.body, true
+		fields["occurred_at"], fields["text"], fields["posted"] = chatStamp(post.OccurredAt), text, true
+		if s.inChat() {
+			fields["text"] = *s.body
+		}
 		return answer{payload: fields}, err
 	case "chat reaction add":
 		reaction := base.SemanticReaction(p.Text("reaction"))
