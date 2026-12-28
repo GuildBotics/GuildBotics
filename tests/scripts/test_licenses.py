@@ -844,17 +844,113 @@ def test_changed_terms_are_followed_until_they_are_reviewed(checkout, pages):
 
     def wait(record):
         record["pages"][url]["pending"] = pending | {"hash": seen}
+        record["topics"]["login"]["open"] = "#1, #2"
 
     checkout.record("conditions", wait)
     status, report = checkout.run("terms")
     assert status == 0
-    assert f"changed since {TODAY}: asked in #2" in report
-    assert checkout.run("terms", today="2030-01-20")[0] == 1
+    known = f"since {TODAY}: asked in #2, until 2030-01-20, deadline -"
+    assert f"changed {known}" in report
+    assert "until their work is done (2):\n- #1: login\n- #2: login" in report
+    status, report = checkout.run("check")
+    assert status == 0, report
+    status, report = checkout.run("terms", today="2030-01-20")
+    assert status == 1
+    assert f"reads {seen}." in report
+    assert f" Known {known}" in report
     served["/terms"] += "More."
     assert checkout.run("terms")[0] == 1
 
     assert checkout.run("update", url)[0] == 0
     assert checkout.run("terms")[0] == 0
+
+
+@pytest.mark.parametrize(
+    "limit",
+    [{"until": "2030-01-25"}, {"until": "2030-01-12", "deadline": "2030-01-11"}],
+)
+@pytest.mark.parametrize("name", ["login", "/manual"])
+def test_nothing_waits_for_long_or_past_its_deadline(checkout, pages, limit, name):
+    pending = {"since": TODAY, "until": "2030-01-24", "note": "asked in #2"}
+
+    def wait(record):
+        entries = record["topics"] | record["pages"]
+        entries[name.replace("/", f"{pages[0]}/")]["pending"] = pending
+
+    checkout.record("conditions", wait)
+    status, report = checkout.run("terms")
+    assert status == 0
+    assert f": undecided since {TODAY}: asked in #2, until 2030-01-24" in report
+
+    pending |= limit
+    checkout.record("conditions", wait)
+    status, report = checkout.run("terms")
+    assert status == 1
+    assert "Undecided (1):" in report
+    assert f" Known since {TODAY}: asked in #2, until {limit['until']}" in report
+
+
+def known_as(checkout, name, report):
+    """Record a page as known, with the hash that terms names for it."""
+    seen = report.partition("Its hash: ")[2].splitlines()[0].split(" Known")[0]
+    pending = {"hash": seen, "since": TODAY, "until": "2030-01-11", "note": "#2"}
+
+    def wait(record):
+        record["pages"][name]["pending"] = pending
+
+    checkout.record("conditions", wait)
+
+
+def test_a_failure_is_known_the_next_day_and_ends_when_the_page_is_back(
+    checkout, pages
+):
+    base, served, _ = pages
+    good, served["/terms"] = served["/terms"], 503
+    known_as(checkout, f"{base}/terms", checkout.run("terms")[1])
+    assert checkout.run("terms")[0] == 0
+    status, report = checkout.run("terms", today="2030-01-11")
+    assert status == 1
+    assert "Not checked, as they could not be read (1):" in report
+    assert f"Known since {TODAY}: #2" in report
+
+    # It does not hide that the page is gone.
+    served["/terms"] = 404
+    status, report = checkout.run("terms")
+    assert status == 1
+    assert "Dead links: find where the page went (1):" in report
+
+    served["/terms"] = good
+    status, report = checkout.run("terms", today="2030-01-11")
+    assert status == 1
+    assert "As reviewed again: take the pending entry out (1):" in report
+    assert checkout.run("update", f"{base}/terms")[0] == 0
+    assert checkout.run("terms")[0] == 0
+
+
+def test_what_is_known_of_a_page_is_all_that_was_found_on_it(checkout, pages):
+    base, served, _ = pages
+    for language in ("を見る", "."):
+        edit(checkout.root / SERVICES, f"#one){language}", f"#two){language}")
+    status, report = checkout.run("terms")
+    assert status == 1
+    assert "): no section two" in report
+    known_as(checkout, f"{base}/terms", report)
+    assert checkout.run("terms")[0] == 0
+
+    served["/terms"] = "Too short."
+    status, report = checkout.run("terms")
+    assert status == 1
+    assert "Not checked, as they could not be read (1):" in report
+
+    served["/terms"] = "Other words. " * 80
+    status, report = checkout.run("terms")
+    assert status == 1
+    known_as(checkout, f"{base}/terms", report)
+    status, report = checkout.run("terms")
+    assert status == 0
+    assert "Known, and waiting for a decision (2):" in report
+    served["/terms"] += "More."
+    assert checkout.run("terms")[0] == 1
 
 
 def test_a_link_is_checked_apart_from_the_text(checkout, pages):

@@ -406,7 +406,8 @@ def unwatched(root: Path, topics: dict) -> list[str]:
 
 def judgment(topic: dict) -> str:
     """The hash of what a topic says and watches, without what follows from it."""
-    said = {key: topic[key] for key in topic.keys() - {"code", "checked", "pending"}}
+    follows = {"code", "checked", "pending", "open"}
+    said = {key: topic[key] for key in topic.keys() - follows}
     said["code"] = sorted(topic["code"])
     return digest(json.dumps(said, sort_keys=True).encode())
 
@@ -732,6 +733,8 @@ def terms(root: Path, today: str) -> int:
     topics, pages = conditions["topics"], conditions["pages"]
     tools = load(root, CLI_TERMS)["tools"]
     lines: dict[str, list[str]] = {}
+    follow: dict[str, list[str]] = {}
+    latest = datetime.date.fromisoformat(today) + datetime.timedelta(days=14)
 
     links = sections(root)
     openers: dict[str, set[str]] = {}
@@ -752,28 +755,39 @@ def terms(root: Path, today: str) -> int:
             if now.leads != (was := page.get("leads", url)):
                 found.append(("moved", f"leads to {now.leads}, was {was}", now.leads))
             if lost := sorted(links.get(url, set()) - now.sections):
-                found.append(("lost", f"no section {', '.join(lost)}", ""))
+                gone = ", ".join(lost)
+                found.append(("lost", f"no section {gone}", gone))
             if "text" in page:
                 return found or [("same", "", "")]
             seen, dated = now.read()
         except urllib.error.HTTPError as error:
-            state = "dead" if error.code in (404, 410) else "unreadable"
-            return [(state, str(error), "")]
+            if error.code in (404, 410):
+                return [("dead", str(error), "dead")]
+            return [("unreadable", str(error), "unread")]
         except (OSError, ValueError, http.client.HTTPException) as error:
-            return [*found, ("unreadable", str(error), "")]
+            return [*found, ("unreadable", str(error), "unread")]
         if seen != page.get("hash"):
             dates = f"dated {dated or '-'}, was {page.get('dated') or '-'}"
             found.append(("changed", f"{dates}, reads {seen}", seen))
         return found or [("same", "", seen)]
 
     def add(state: str, name: str, detail: str, pending: dict, seen: str = "") -> None:
-        if (
-            state not in ("same", "earlier")
-            and pending.get("hash", "") == seen
-            and pending.get("until", "") > today
-        ):
-            detail = f"{state} since {pending['since']}: {pending['note']}"
-            state = "waiting"
+        """Sort a finding. One that is known waits, but not past its deadline."""
+        if state != "same" and seen and f"reads {seen}" not in detail:
+            detail += f". Its hash: {seen}"
+        if pending:
+            deadline = pending.get("deadline", "")
+            known = f"since {pending['since']}: {pending['note']}, "
+            known += f"until {pending['until']}, deadline {deadline or '-'}"
+            last = min(latest.isoformat(), deadline or "9999")
+            if state == "earlier":
+                state = "undecided"
+            if state == "same":
+                state, detail = "settled", f"waited {known}"
+            elif pending.get("hash", "") == seen and today < pending["until"] <= last:
+                state, detail = "waiting", f"{state} {known}"
+            else:
+                detail += f" Known {known}"
         lines.setdefault(state, []).append(f"{name}: {detail}")
 
     with ThreadPoolExecutor(8) as pool:
@@ -781,7 +795,9 @@ def terms(root: Path, today: str) -> int:
             users = [name for name, entry in topics.items() if url in entry["pages"]]
             told = sorted(openers.get(url, ()))
             name = f"{url} ({', '.join(users + [f'told of {who}' for who in told])})"
-            for state, detail, seen in found:
+            # A page waits as a whole, whatever was found on it.
+            seen = ", ".join(key for *_, key in found if key)
+            for state, detail, _ in found:
                 about = (
                     f".{routes(tools, users, url)}{left_out(topics, users)}"
                     if state == "changed"
@@ -790,14 +806,18 @@ def terms(root: Path, today: str) -> int:
                 pending = pages[url].get("pending", {})
                 add(state, name, detail + about, pending, seen)
     for topic, entry in topics.items():
-        if entry["due"] <= today:
+        for ticket in filter(None, entry.get("open", "").split(", ")):
+            follow.setdefault(ticket, []).append(topic)
+        if entry["due"] <= today or "pending" in entry:
             add(
-                "due",
+                "due" if entry["due"] <= today else "undecided",
                 topic,
                 f"{entry['due']}. {entry['recheck']}{routes(tools, [topic])}"
                 f"{left_out(topics, [topic])}",
                 entry.get("pending", {}),
             )
+    if follow:
+        lines["open"] = [f"{who}: {', '.join(names)}" for who, names in follow.items()]
     print(f"commit {run(root, 'git', 'rev-parse', 'HEAD').strip()}, {today}")
     print(f"{len(lines.get('same', []))} of {len(pages)} pages are as reviewed")
     for state, title in {
@@ -807,13 +827,16 @@ def terms(root: Path, today: str) -> int:
         "changed": "Changed since the review: read them, a change alone decides nothing",
         "unreadable": "Not checked, as they could not be read",
         "due": "Due for a check by a person",
+        "undecided": "Undecided",
+        "settled": "As reviewed again: take the pending entry out",
         "waiting": "Known, and waiting for a decision",
+        "open": "Tickets to follow until their work is done",
         "earlier": "Not read automatically: the last review counts until they are due",
     }.items():
         if state in lines:
             print(f"\n{title} ({len(lines[state])}):")
             print("\n".join(f"- {line}" for line in lines[state]))
-    return bool(lines.keys() - {"same", "waiting", "earlier"})
+    return bool(lines.keys() - {"same", "waiting", "open", "earlier"})
 
 
 def main() -> int:
