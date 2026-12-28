@@ -2,7 +2,6 @@ package chat
 
 import (
 	"context"
-	"encoding/json/jsontext"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -98,6 +97,19 @@ type Batch struct {
 	Attempt, Limit int
 	// Attributes name the thread and its first event in the run's trace.
 	Attributes map[string]string
+	// Labels name the team and the thread's authors by their accounts. They
+	// stay on the Hub: the run is told names only.
+	Labels map[string]string
+}
+
+// Named is a provider's event as a run reads it: its author, "" for one
+// without a label, and its mentions by name instead of by account.
+func Named(client integrations.ChatService, row map[string]any, labels map[string]string) map[string]any {
+	named := map[string]any{"author": labels[recordText(row, "author_id")], "text": client.NormalizeParticipantText(recordText(row, "text"), labels)}
+	for _, key := range []string{"event_id", "message_id", "thread_id", "occurred_at", "is_bot_message", "is_thread_reply"} {
+		named[key] = row[key]
+	}
+	return named
 }
 
 func (d Dispatcher) Next(ctx context.Context, now time.Time) (*Batch, error) {
@@ -229,7 +241,7 @@ func (d Dispatcher) prepare(ctx context.Context, channel, thread string, first m
 	if original := recordText(first, "channel_id"); original != "" {
 		channel = original
 	}
-	snapshot := map[string]jsontext.Value{}
+	snapshot := map[string]map[string]any{}
 	byID := map[string]map[string]any{}
 	for _, row := range rows {
 		if recordText(row, "thread_id") == thread && position(row) >= position(first) {
@@ -269,12 +281,11 @@ func (d Dispatcher) prepare(ctx context.Context, channel, thread string, first m
 			return nil, history(err)
 		}
 		for _, event := range page.Events {
-			payload := event.Payload()
-			snapshot[event.Position()] = payload
 			var row map[string]any
-			if err := base.DecodeJSON(payload, &row); err != nil {
+			if err := base.DecodeJSON(event.Payload(), &row); err != nil {
 				return nil, err
 			}
+			snapshot[event.Position()] = row
 			fetched = append(fetched, row)
 			note(row)
 			if !event.IsThreadReply && event.AuthorID == self.UserID {
@@ -372,16 +383,16 @@ func (d Dispatcher) prepare(ctx context.Context, channel, thread string, first m
 	// messages before the head and every one after it.
 	positions := slices.Sorted(maps.Keys(snapshot))
 	earlier, _ := slices.BinarySearch(positions, position(first))
-	window := []jsontext.Value{}
-	for _, at := range positions[max(0, earlier-100):] {
-		window = append(window, snapshot[at])
-	}
 	input := format(batch)
+	window := []map[string]any{}
+	for _, at := range positions[max(0, earlier-100):] {
+		window = append(window, Named(d.Client, snapshot[at], labels))
+	}
 	subject := &wire.ChatSubject{Service: d.Service, ChannelID: channel, ThreadID: thread, EventID: id, SelfUserID: self.UserID}
 	identity := strings.Join([]string{d.Service, self.UserID, channel, thread}, ":")
 	runID := runOf(first)
 	attempt, limit := d.budget(first)
-	prompt := map[string]any{"unprocessed_messages": input, "participant_labels": labels, "chat_participation": policy,
+	prompt := map[string]any{"unprocessed_messages": input, "chat_participation": policy,
 		"previous_thread_context": map[string]any{"thread_topic": recordText(state, "thread_topic"), "latest_focus": recordText(state, "latest_focus")}, "thread_context": history, "thread_context_complete": true,
 		"source_cursor": position(first), "source_snapshot": window, "event_ids": ids}
 	payload := wire.WorkflowInvocationPayload{}
@@ -396,7 +407,7 @@ func (d Dispatcher) prepare(ctx context.Context, channel, thread string, first m
 		return nil, err
 	}
 	return &Batch{Invocation: wire.CommandRequestJsonInvocation{Command: Command, PersonID: d.Person, RunID: runID, Source: "event_queue", TriggerType: "chat",
-		Work: &wire.CommandRequestJsonInvocationWork{Kind: "chat", Identity: identity, Chat: (*wire.CommandRequestJsonInvocationWorkChat)(subject)}, Payload: payload}, IDs: ids, Attempt: attempt, Limit: limit, Attributes: d.attributes(channel, thread, first)}, nil
+		Work: &wire.CommandRequestJsonInvocationWork{Kind: "chat", Identity: identity, Chat: (*wire.CommandRequestJsonInvocationWorkChat)(subject)}, Payload: payload}, IDs: ids, Attempt: attempt, Limit: limit, Attributes: d.attributes(channel, thread, first), Labels: labels}, nil
 }
 
 func runOf(first map[string]any) string {
@@ -649,7 +660,7 @@ func (d Dispatcher) saveActions(batch *Batch, record *observability.RunRecord) e
 		return nil
 	}
 	messageID := recordText(posted, "message_id")
-	text := strings.TrimSpace(recordText(posted, "text"))
+	text := strings.TrimSpace(d.Client.RenderParticipantText(recordText(posted, "text"), batch.Labels))
 	var messages []map[string]any
 	mentions := d.Client.MentionedUserIDs(text)
 	if messageID != "" && text != "" && recordText(posted, "thread_id") == subject.ThreadID {

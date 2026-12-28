@@ -123,7 +123,6 @@ class AgentExecutionContext:
     #: For a turn whose run must record its completion: the provider ending
     #: a turn does not end it while the run has not.
     completion: TurnCompletion | None = None
-    participant_labels: str = ""
     #: The diagnostics trace the turn runs inside. The member commands the
     #: broker runs record into it, so what the agent read or changed shows up on
     #: the execution that asked for it.

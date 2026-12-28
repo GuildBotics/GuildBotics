@@ -23,31 +23,12 @@ async def judge_chat(context: Any, turn: Any) -> bool:
 
     client = command_window()
     assert client is not None
-    from guildbotics.runtime.workflow_invocation import WORKFLOW_INVOCATION_KEY
-
-    invocation = getattr(context, "shared_state", {}).get(WORKFLOW_INVOCATION_KEY)
     person = context.person.person_id
     state = {
-        **{
-            key: turn.prompt[key]
-            for key in (
-                "unprocessed_messages",
-                "participant_labels",
-                "chat_participation",
-                "previous_thread_context",
-                "thread_context",
-                "thread_context_complete",
-            )
-            if key in turn.prompt
-        },
+        **turn.prompt,
         "member": {"person_id": person},
-        "service": turn.subject.service,
-        "channel_id": turn.subject.channel_id,
-        "thread_id": turn.subject.thread_id,
-        "event_ids": turn.prompt.get("event_ids", [turn.subject.event_id]),
         "reaction_target": turn.message_id,
-        "run_id": getattr(invocation, "run_id", ""),
-        "previous_outcomes": client.call("evidence"),
+        "previous_outcomes": _outcomes(client.call("evidence")),
     }
     selection, _ = await assess(
         state,
@@ -143,6 +124,27 @@ async def judge_chat(context: Any, turn: Any) -> bool:
     except Exception as error:
         raise JudgmentIncomplete("The chat judgment could not be confirmed.") from error
     return False
+
+
+def _outcomes(evidence: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The actions the run has already taken, as a judgment reads them."""
+    from guildbotics.intelligences.decisions.chat_policy import OUTCOME_FIELDS
+
+    outcomes = []
+    for item in evidence:
+        # These tell which input the run was given, which the judgment reads.
+        if item["type"] in ("chat_batch", "chat_updates"):
+            continue
+        # Messages passed on to other work are a list, and quote the thread as
+        # the service writes it: with accounts.
+        payload = item["payload"]
+        quoted = isinstance(payload, list)
+        for action in payload if quoted else [payload]:
+            fields = {key: action[key] for key in OUTCOME_FIELDS if key in action}
+            if quoted:
+                fields.pop("text", None)
+            outcomes.append({"type": item["type"], **fields})
+    return outcomes
 
 
 class DecisionRecorder:

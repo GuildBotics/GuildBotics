@@ -136,6 +136,8 @@ type Started struct {
 	inputs []vm.Mount
 	// place is the manual slot the run holds, if any.
 	place *Place
+	// participantLabels are the chat's, as Work gives them.
+	participantLabels map[string]string
 	// declaration is what a preflight answers instead of running.
 	declaration *Declaration
 }
@@ -330,7 +332,7 @@ func (r *Runner) start(s Setting, request protocol.RunRequest, language string, 
 	return &Started{
 		runner: r, setting: s, language: language, roots: roots, repair: work.Repair, before: work.Before, additionalKey: work.AdditionalKey, inputAccepted: work.InputAccepted, after: work.After, preparation: preparation, interrupted: work.Interrupted,
 		label: label, failedStatus: work.FailedStatus, failedCode: work.FailedCode, result: work.Result,
-		defaultCwd: work.Cwd == "", inputs: inputs, place: work.Place,
+		defaultCwd: work.Cwd == "", inputs: inputs, place: work.Place, participantLabels: work.ParticipantLabels,
 		record: observability.RunRecord{SchemaVersion: base.SharedRecordSchemaVersion, RunID: traceID, WorkKind: work.Kind,
 			WorkIdentity: work.Identity, ExecutionMode: mode, MemberID: person.PersonID, DeviceID: device.DeviceID, Source: work.Source,
 			Attributes: work.Attributes, StartedAt: base.FormatRFC3339(s.now()), Status: observability.Running},

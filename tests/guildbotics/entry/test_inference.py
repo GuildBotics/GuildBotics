@@ -572,6 +572,94 @@ async def test_the_judgment_records_the_brain_it_resolved_and_what_it_answered(
     assert decision["model"] == model
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("engine", ["jev", *PROVIDERS])
+async def test_a_judgment_is_told_people_by_name_and_nothing_that_routes_the_run(
+    guest, host, gateway, tmp_path, engine
+):
+    """What leaves for the judgment, also when no reply follows: who wrote
+    and who is mentioned by name, and what the run has already done, without
+    accounts and without the IDs that only route or record the run."""
+    log = judging(guest, host, gateway, tmp_path)
+    answer: Any = distributions("none")
+    if engine != "jev":
+        lend(guest, gateway, engine, slot="chat_decision")
+        said = assertions("none")
+        answer = {
+            "openai": said,
+            "anthropic": PROVIDERS["anthropic"][3]
+            | {"content": [{"type": "text", "text": said}]},
+            "gemini": {
+                "candidates": [
+                    {
+                        "content": {"parts": [{"text": said}], "role": "model"},
+                        "finishReason": "STOP",
+                        "index": 0,
+                    }
+                ]
+            },
+        }[engine]
+    gateway.answers = [answer]
+    host.evidence = [
+        {"type": "chat_batch", "payload": {"event_ids": ["E-batch"]}},
+        {
+            "type": "work_instruction",
+            "payload": [
+                {
+                    "kind": "ticket",
+                    "url": "https://code.example/tickets/7",
+                    "channel_id": "C-instruction",
+                    "event_id": "E-instruction",
+                    "author_id": "local-owner",
+                    "text": "@local-aiko please",
+                }
+            ],
+        },
+        {
+            "type": "chat_reply",
+            "payload": {
+                "service": "local",
+                "channel_id": "C-reply",
+                "thread_id": "T-reply",
+                "message_id": "M0",
+                "text": "@yuki can you help?",
+            },
+        },
+    ]
+
+    reply = await judge(
+        guest,
+        unprocessed_messages=[{"content": "Thanks, @yuki", "author": "owner"}],
+        event_ids=["E-unprocessed"],
+    )
+
+    assert reply.failure is None and received(log, "turn/start") == []
+    (request,) = gateway.requests
+    sent = json.dumps(request.body)
+    for account_or_id in ("local-", "C-", "T-", "E-", "run-1", "source_snapshot"):
+        assert account_or_id not in sent
+    assert "Thanks, @yuki" in sent and "owner" in sent
+    state = stored(host, "started")["input"]["state"]
+    assert set(state) == {
+        "unprocessed_messages",
+        "thread_context",
+        "thread_context_complete",
+        "previous_thread_context",
+        "chat_participation",
+        "member",
+        "reaction_target",
+        "previous_outcomes",
+    }
+    assert state["previous_outcomes"] == [
+        {
+            "type": "work_instruction",
+            "kind": "ticket",
+            "url": "https://code.example/tickets/7",
+        },
+        {"type": "chat_reply", "message_id": "M0", "text": "@yuki can you help?"},
+    ]
+
+
 def _contradictory() -> dict[str, Any]:
     answer = distributions()
     answer["answers"]["reaction"]["choice"] = "agree"

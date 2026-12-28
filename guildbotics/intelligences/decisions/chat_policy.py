@@ -14,6 +14,25 @@ QUESTION_VERSION = "chat-8"
 RULE_VERSION = "chat-6"
 ADOPTION_VERSION = "jev-noul-0.4-0.6-choice-top-3/structured-1"
 
+#: What a judgment reads of a chat run, which leaves GuildBotics: nothing that
+#: only routes or records the run. People go by name.
+STATE_FIELDS = (
+    "unprocessed_messages",
+    "thread_context",
+    "thread_context_complete",
+    "previous_thread_context",
+    "chat_participation",
+    # Which of the names is the member judged for.
+    "member",
+    # The ID in the timestamp of the message the reaction question asks about.
+    "reaction_target",
+    "previous_outcomes",
+)
+#: What it reads of each action the run has already taken, so that the action
+#: is not asked for again: what was done to what, and, for the chat, the text
+#: and the message it is about.
+OUTCOME_FIELDS = ("kind", "action", "target", "url", "reaction", "message_id", "text")
+
 _GUIDANCE = (
     "Evaluate the entire unprocessed batch and conversation history independently, "
     "applying corrections, cancellations and recorded outcomes. Do not judge only "

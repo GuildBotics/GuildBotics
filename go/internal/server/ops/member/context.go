@@ -30,9 +30,14 @@ func (s *session) context() (answer, error) {
 		for _, kind := range []string{"code_hosting_service", "ticket_service", "chat_service"} {
 			provider := textAt(s.serviceConfig(kind), "name")
 			account := s.serviceAccount(person, provider)
+			// A chat run writes and reads members by name; the host has their accounts.
+			named := kind == "chat_service" && account != "" && s.inChat()
+			if named {
+				account = id
+			}
 			if account != "" {
 				mention := "@" + account
-				if provider == "slack" {
+				if provider == "slack" && !named {
 					mention = "<" + mention + ">"
 				}
 				services[provider] = map[string]any{"names": []any{account}, "mention": mention}

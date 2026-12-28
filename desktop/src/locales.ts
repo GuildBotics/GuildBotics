@@ -730,7 +730,7 @@ export const resources = {
           },
           jev: {
             title: "Terms of Jev",
-            sent: "With the standard settings, the posts to judge, the conversation of their thread and the questions of the judgment go to TypeSafe. The names of the participants, the IDs of the channel, thread and member, and records of what the run has already done go with them.",
+            sent: "With the standard settings, the posts to judge, the conversation of their thread and the questions of the judgment go to TypeSafe. The names of the participants, the IDs of the posts, and records of what the run has already done go with them.",
             region:
               "With the standard settings, the region that processes them varies with your location and the load.",
             contract:
@@ -2021,7 +2021,7 @@ export const resources = {
           },
           jev: {
             title: "Jev の利用条件",
-            sent: "標準設定では、判定する投稿、同じスレッドの会話、判定用の質問を TypeSafe に送ります。参加者の名前、チャンネル・スレッド・メンバーの ID、その実行で済んだ処理の記録も一緒に送ります。",
+            sent: "標準設定では、判定する投稿、同じスレッドの会話、判定用の質問を TypeSafe に送ります。参加者の名前、投稿の ID、その実行で済んだ処理の記録も一緒に送ります。",
             region: "標準設定では、処理する地域は利用場所と混み具合によって変わります。",
             contract: "標準設定では、送った内容の扱いは TypeSafe との契約で決まります。",
             age: "TypeSafe と個人で契約する人は、18 歳以上であることが必要です。",

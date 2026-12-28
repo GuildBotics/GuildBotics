@@ -50,7 +50,6 @@ async def main(context: Any) -> None:
         message_id=turn.message_id,
         thread_id=turn.subject.thread_id,
         unprocessed_messages=_json(prompt["unprocessed_messages"]),
-        participant_labels=_json(prompt["participant_labels"]),
         previous_thread_context=_json(prompt["previous_thread_context"]),
         chat_participation=prompt["chat_participation"],
         language=getattr(context, "language_name", ""),
@@ -63,7 +62,6 @@ async def main(context: Any) -> None:
             "attempt": turn.attempt,
             "rebuild_context": _json(prompt["thread_context"]),
             "rebuild_context_complete": prompt["thread_context_complete"],
-            "participant_labels": _json(prompt["participant_labels"]),
             "max_completion_attempts": _IN_DISPATCH_COMPLETION_ATTEMPTS,
             # A turn that fails outright goes back to the dispatcher's
             # backoff; only a turn that ran without completing is retried.

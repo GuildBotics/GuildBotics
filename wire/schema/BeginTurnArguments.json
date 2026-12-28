@@ -6,11 +6,6 @@
       "title": "Cwd",
       "type": "string"
     },
-    "participant_labels": {
-      "default": "",
-      "title": "Participant Labels",
-      "type": "string"
-    },
     "tool": {
       "title": "Tool",
       "type": "string"

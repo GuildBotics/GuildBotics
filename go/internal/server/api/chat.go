@@ -235,7 +235,7 @@ func (s *serviceChat) Next(ctx context.Context, person string) (*scheduler.ChatW
 		return nil, settle(ctx, nil)
 	}
 	return &scheduler.ChatWork{Request: protocol.RunRequest{Command: chat.Command, Person: &person}, EventIDs: batch.IDs, Settle: settle,
-		Work: commands.Work{RunID: inv.RunID, Kind: "chat", Subject: subject.ThreadID, Invocation: inv, Attributes: batch.Attributes,
+		Work: commands.Work{RunID: inv.RunID, Kind: "chat", Subject: subject.ThreadID, Invocation: inv, ParticipantLabels: batch.Labels, Attributes: batch.Attributes,
 			Identity: observability.WorkIdentity{"service": provider, "channel_id": subject.ChannelID, "thread_id": subject.ThreadID, "event_id": subject.EventID}}}, nil
 }
 

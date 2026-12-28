@@ -165,9 +165,6 @@ type BeginTurnArgumentsJson struct {
 	// Cwd corresponds to the JSON schema field "cwd".
 	Cwd string `json:"cwd"`
 
-	// ParticipantLabels corresponds to the JSON schema field "participant_labels".
-	ParticipantLabels string `json:"participant_labels"`
-
 	// Tool corresponds to the JSON schema field "tool".
 	Tool string `json:"tool"`
 }
@@ -188,9 +185,6 @@ func (j *BeginTurnArgumentsJson) UnmarshalJSON(value []byte) error {
 	var plain Plain
 	if err := json.Unmarshal(value, &plain); err != nil {
 		return err
-	}
-	if v, ok := raw["participant_labels"]; !ok || v == nil {
-		plain.ParticipantLabels = ""
 	}
 	*j = BeginTurnArgumentsJson(plain)
 	return nil

@@ -49,6 +49,9 @@ type Work struct {
 	Result *ResultType
 	// Place is the manual slot the run holds, if any.
 	Place *Place
+	// ParticipantLabels name a chat run's people by their accounts, for the
+	// member commands it asks the host for; the guest is not given them.
+	ParticipantLabels map[string]string
 }
 
 // ResultType is a result a command returns: its type's name, and whether a

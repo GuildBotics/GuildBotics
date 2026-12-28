@@ -12,6 +12,7 @@ from guildbotics.intelligences.decisions.chat_policy import (
     QUESTION_VERSION,
     QUESTIONS,
     RULE_VERSION,
+    STATE_FIELDS,
     select,
 )
 from guildbotics.intelligences.decisions.engines import INSTRUCTIONS, evaluate
@@ -42,7 +43,11 @@ async def assess(
     brain_factory: BrainFactory,
     recorder: Recorder,
 ) -> tuple[Selection, str]:
-    """Return a fast path only after both the input and decision were stored."""
+    """Return a fast path only after both the input and decision were stored.
+
+    Only the ``STATE_FIELDS`` of ``state`` are recorded and sent.
+    """
+    state = {key: state[key] for key in STATE_FIELDS if key in state}
     questions = QUESTIONS if questions is None else questions
     evaluation_id = uuid4().hex
     started = time.monotonic()
