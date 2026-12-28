@@ -1,5 +1,10 @@
 # Invoked as root in the dedicated VM. Never pass work paths as shell code.
 set -eu
+# Deleted blocks are reusable inside the VM even without host discard.
+# Keep diagnostics off stdout, which carries the removal status.
+trim() {
+  fstrim "$1" >&2 || :
+}
 case "$1" in
 boot)
   mkdir -p /run/areas /works/kept /login/projects "$2"
@@ -48,7 +53,7 @@ make)
       done
       rm -rf "$cache"
     done
-    fstrim /caches
+    trim /caches
   fi
   : > "$ns"
   shift 5
@@ -113,8 +118,8 @@ remove)
     if [ -e "$marker" ]; then echo busy; exit 0; fi
   done
   rm -rf "/works/kept/$id" "/caches/$id"
-  fstrim /caches
-  fstrim /works
+  trim /caches
+  trim /works
   ;;
 stop)
   if [ -d "$g" ]; then
@@ -125,6 +130,6 @@ stop)
   if mountpoint -q "$ns"; then umount "$ns"; fi
   rm -f "$ns"
   rm -rf "$a" "$x"
-  fstrim /works
+  trim /works
   ;;
 esac
