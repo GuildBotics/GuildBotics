@@ -28,6 +28,7 @@ import {
   Time,
   type Tone,
 } from "../repository/components/common";
+import { useConfirmation } from "../repository/components/Confirmation";
 import { ActivityIndicator } from "../ui/ActivityIndicator";
 import { Header } from "../ui/Header";
 import { BrowserToolLogin } from "./BrowserToolLogin";
@@ -43,6 +44,7 @@ import {
 
 import {
   buildAgentEnvironment,
+  deleteCliAgentLogin,
   getAgentEnvironmentStatus,
   getCliAgentUsage,
   memberAvatarUrl,
@@ -464,6 +466,46 @@ function MachineLogins({ tool }: { tool: EnvironmentToolStatus }) {
   );
 }
 
+/** Deletes what the Hub keeps of the tool's login, readable or not, once confirmed. */
+function DeleteToolLogin({ tool }: { tool: EnvironmentToolStatus }) {
+  const { t } = useTranslation();
+  const queryClient = useQueryClient();
+  const { ask, dialog } = useConfirmation();
+  const remove = useMutation({
+    mutationFn: () => deleteCliAgentLogin(tool.name),
+    onSuccess: async () => {
+      void queryClient.invalidateQueries({ queryKey: ["cli-agent-usage", tool.name] });
+      void queryClient.invalidateQueries({ queryKey: ["system-alerts"] });
+      await queryClient.invalidateQueries({ queryKey: ["agent-environment-status"] });
+    },
+  });
+  const unreadable = ["locked", "unavailable", "corrupt"].includes(tool.credentials ?? "");
+  if (!tool.credentials_saved && !unreadable) return null;
+  const label = t("setup.intelligence.environment.deleteLogin", { tool: tool.label });
+  return (
+    <Stack gap="xs" align="flex-start">
+      <Button
+        size="compact-xs"
+        variant="default"
+        color="danger"
+        loading={remove.isPending}
+        onClick={() =>
+          ask({
+            label,
+            message: t("setup.intelligence.environment.deleteLoginConfirm", { tool: tool.label }),
+            danger: true,
+            onConfirm: () => remove.mutate(),
+          })
+        }
+      >
+        {label}
+      </Button>
+      {remove.isError && <ErrorMessage error={remove.error} />}
+      {dialog}
+    </Stack>
+  );
+}
+
 /** One tool's login on this device, with the command that performs it. */
 function ToolLogin({ tool }: { tool: EnvironmentToolStatus }) {
   const { t } = useTranslation();
@@ -481,18 +523,40 @@ function ToolLogin({ tool }: { tool: EnvironmentToolStatus }) {
   if (!tool.provisioned) {
     return <StateBadge>{t("setup.intelligence.environment.toolNotProvisioned")}</StateBadge>;
   }
+  // Not told by the state: that of the machines' own logins can be unreadable, too.
+  const own = !tool.usage_supported;
+  const credentialKey = cliToolStatusKey(tool);
+  const saved = (
+    <Text size="xs" c="dimmed">
+      {t(
+        `setup.intelligence.environment.${tool.credentials_saved ? "toolCredentialsSaved" : credentialKey}`,
+        { machine },
+      )}
+    </Text>
+  );
   if (!cliToolSelected(tool)) {
     const { terms, selection } = tool;
     const undecided = selection.machines.length === 0;
-    // "Not selected" says it all while the person has yet to decide.
-    return undecided &&
+    // "Not selected" says why it does not run while the person has yet to decide.
+    const problem =
+      undecided &&
       terms &&
       cliToolOffers(terms, "install") &&
-      (tool.credentials === "own" || cliToolOffers(terms, "login")) ? null : (
-      <Text size="xs">{tool.problem}</Text>
+      (own ? tool.credentials === "own" : cliToolOffers(terms, "login")) ? null : (
+        <Text size="xs">{tool.problem}</Text>
+      );
+    // A login outlasts the choice, so what is kept is shown, and can be deleted, without one.
+    return own ? (
+      problem
+    ) : (
+      <Stack gap="xs">
+        {problem}
+        {saved}
+        <DeleteToolLogin tool={tool} />
+      </Stack>
     );
   }
-  if (tool.credentials === "own") return <MachineLogins tool={tool} />;
+  if (own) return <MachineLogins tool={tool} />;
   const check = tool.usage_check;
   const resultKey = tool.authentication_failed
     ? "toolAuthenticationFailed"
@@ -501,7 +565,6 @@ function ToolLogin({ tool }: { tool: EnvironmentToolStatus }) {
       : check?.status === "succeeded"
         ? "usageSucceeded"
         : null;
-  const credentialKey = cliToolStatusKey(tool);
   const tone =
     tool.members.length === 0
       ? "neutral"
@@ -529,14 +592,7 @@ function ToolLogin({ tool }: { tool: EnvironmentToolStatus }) {
           </Text>
         )}
       </Group>
-      {resultKey && (
-        <Text size="xs" c="dimmed">
-          {t(
-            `setup.intelligence.environment.${tool.credentials_saved ? "toolCredentialsSaved" : credentialKey}`,
-            { machine },
-          )}
-        </Text>
-      )}
+      {resultKey && saved}
       <Group gap="xs">
         <BrowserToolLogin tool={tool.name} />
         {tool.usage_supported && (
@@ -570,6 +626,7 @@ function ToolLogin({ tool }: { tool: EnvironmentToolStatus }) {
       {recheck.isError && (
         <ErrorMessage message={t("setup.intelligence.environment.recheckError")} />
       )}
+      <DeleteToolLogin tool={tool} />
     </Stack>
   );
 }

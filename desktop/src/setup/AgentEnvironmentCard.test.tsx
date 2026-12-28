@@ -60,7 +60,7 @@ function status(
         provisioned: true,
         credentials_saved: true,
         authentication_failed: false,
-        usage_supported: false,
+        usage_supported: true,
         usage_check: null,
         login_command: "/Users/me/.guildbotics/bin/guildbotics environment login codex",
         terms: null,
@@ -96,7 +96,7 @@ function status(
         provisioned: false,
         credentials_saved: false,
         authentication_failed: false,
-        usage_supported: false,
+        usage_supported: true,
         usage_check: null,
         login_command: "/Users/me/.guildbotics/bin/guildbotics environment login grok",
         terms: null,
@@ -439,6 +439,103 @@ describe("AgentEnvironmentCard", () => {
     );
     expect(screen.getByText(t("setup.intelligence.environment.usageFailed"))).toBeVisible();
     expect(screen.queryByText("Previous failure")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    { language: "en", stopped: false },
+    { language: "ja", stopped: true },
+  ])(
+    "deletes one tool's saved login once confirmed, in $language (stopped: $stopped)",
+    async ({ language, stopped }) => {
+      await i18n.changeLanguage(language);
+      const tr = i18n.getFixedT(language);
+      const user = userEvent.setup();
+      const saved = status();
+      saved.tools[2] = { ...saved.tools[2], provisioned: true, credentials: "saved" };
+      for (const index of [0, 2]) {
+        const selection = stopped ? { ...selectedTool, login: false, machines: [] } : selectedTool;
+        Object.assign(saved.tools[index], {
+          credentials_saved: true,
+          terms: cliTerms(),
+          selection,
+        });
+      }
+      routes[environment] = json(200, saved);
+      const path = "/-/guildbotics/api/intelligences/cli-agents/grok/login";
+      routes["DELETE " + path] = json(409, { code: "cli_tool_login_busy", message: "Still busy." });
+      renderCard();
+      const label = (tool: string) => tr("setup.intelligence.environment.deleteLogin", { tool });
+      const open = async () => {
+        await user.click(await screen.findByRole("button", { name: label("Grok Build") }));
+        return within(await screen.findByRole("dialog", { name: label("Grok Build") }));
+      };
+      const row = within(document.body);
+      const state = (key: string) =>
+        within(document.getElementById("agent-environment-tool-grok")!).findByText(
+          tr(`setup.intelligence.environment.${key}`, { machine: "studio" }),
+        );
+
+      let dialog = await open();
+      expect(
+        dialog.getByText(
+          language === "ja"
+            ? "この Hub に保存した Grok Build のログイン情報を削除します。次に使うときは、再ログインが必要です。提供元のアカウントや、ほかのツールのログイン情報には影響しません。"
+            : tr("setup.intelligence.environment.deleteLoginConfirm", { tool: "Grok Build" }),
+        ),
+      ).toBeVisible();
+      await user.click(
+        dialog.getByRole("button", {
+          name: i18n.getFixedT(language, "repository")("common.cancel"),
+        }),
+      );
+      expect(http.calls("DELETE", path)).toHaveLength(0);
+
+      dialog = await open();
+      await user.click(dialog.getByRole("button", { name: label("Grok Build") }));
+      expect(await row.findByRole("alert")).toHaveTextContent("Still busy.");
+      expect(await state("toolCredentialsSaved")).toBeVisible();
+
+      routes["DELETE " + path] = json(200, {});
+      const deleted = structuredClone(saved);
+      Object.assign(deleted.tools[2], { credentials: "missing", credentials_saved: false });
+      routes[environment] = json(200, deleted);
+      dialog = await open();
+      await user.click(dialog.getByRole("button", { name: label("Grok Build") }));
+      expect(await state("toolCredentialsMissing")).toBeVisible();
+      expect(http.calls("DELETE", path)).toHaveLength(2);
+      expect(row.queryByRole("alert")).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: label("Grok Build") })).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: label("Codex") })).toBeVisible();
+      // Claude Code keeps its login on each machine, so the Hub has none to delete.
+      expect(screen.queryByRole("button", { name: label("Claude Code") })).not.toBeInTheDocument();
+      await i18n.changeLanguage("en");
+    },
+  );
+
+  it("offers to delete a login that cannot be read only where the Hub keeps one", async () => {
+    const data = status();
+    Object.assign(data.tools[0], { credentials: "corrupt", credentials_saved: false });
+    // How a tool that signs in by itself stands is unknown while the choices cannot be read.
+    Object.assign(data.tools[1], {
+      credentials: "unavailable",
+      machines: [],
+      terms: cliTerms(),
+      selection: { login: false, machines: [], downloads: false, outdated: false },
+      problem: "Down.",
+    });
+    routes[environment] = json(200, data);
+    renderCard();
+    expect(
+      await screen.findByRole("button", {
+        name: t("setup.intelligence.environment.deleteLogin", { tool: "Codex" }),
+      }),
+    ).toBeVisible();
+    expect(screen.getByText("Down.")).toBeVisible();
+    expect(
+      screen.queryByRole("button", {
+        name: t("setup.intelligence.environment.deleteLogin", { tool: "Claude Code" }),
+      }),
+    ).not.toBeInTheDocument();
   });
 
   it("marks an authentication failure on an in-use tool as danger", async () => {

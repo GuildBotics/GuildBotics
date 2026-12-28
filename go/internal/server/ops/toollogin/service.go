@@ -330,6 +330,10 @@ func (s *Service) Login(ctx context.Context, workspace string, t Tool, lang stri
 	if err := t.kept(); err != nil {
 		return err
 	}
+	begun, err := s.deletion(t)
+	if err != nil {
+		return s.problem(t, lang, "credentials_unavailable")
+	}
 	d.Interactive = true
 	result, err := s.run(ctx, workspace, t, nil, t.Provision.Login, d)
 	defer eraseFiles(result.Files)
@@ -348,6 +352,11 @@ func (s *Service) Login(ctx context.Context, workspace string, t Tool, lang stri
 		return s.problem(t, lang, "credentials_unavailable")
 	}
 	defer held.Release()
+	if last, err := s.deletion(t); err != nil {
+		return s.problem(t, lang, "credentials_unavailable")
+	} else if last != begun {
+		return s.problem(t, lang, "login_deleted")
+	}
 	if err := s.seal(t, result.Files, []byte(rand.Text())); err != nil {
 		return s.problem(t, lang, "credentials_unavailable")
 	}
@@ -361,6 +370,52 @@ func (s *Service) Login(ctx context.Context, workspace string, t Tool, lang stri
 				return s.problem(t, lang, "credentials_unavailable")
 			}
 		}
+	}
+	return s.Outcome(t, false)
+}
+
+// deleteWait lets a turn record its outcome. A reading of the usage or a
+// renewal takes longer, and the person is told to try again after it.
+const deleteWait = time.Second
+
+// ErrBusy is a login that is being renewed, read for its usage or saved.
+var ErrBusy = errors.New("the login is in use")
+
+func (s *Service) deletionFile(t Tool) string { return filepath.Join(s.toolDir(t), "login-deleted") }
+
+// deletion names the last deletion of the tool's login, "" before any. It stays
+// when another login is saved, so that a login or a turn under way, in whatever
+// process, can tell that it began before.
+func (s *Service) deletion(t Tool) (string, error) {
+	data, _, err := base.ReadHostFileIfPresent(s.deletionFile(t))
+	return string(data), err
+}
+
+// Delete removes the login the Hub keeps of the tool, chosen or not, and ends
+// the turns and the logins under way. The lock keeps whoever may save one from
+// doing so afterwards. What the provider has of the login stays.
+func (s *Service) Delete(t Tool) error {
+	file, _ := s.vault(t)
+	held, err := config.HoldCredentials(file, deleteWait)
+	if _, busy := errors.AsType[*base.LockTimeoutError](err); busy {
+		return ErrBusy
+	}
+	if err != nil {
+		return err
+	}
+	defer held.Release()
+	// Named before the removal, so that a disk that refuses leaves the login as
+	// it was, and anew after it: a turn that begins in between, which takes no
+	// lock, may have read the first name and then the login.
+	name := func() error { return base.AtomicWriteMode(s.deletionFile(t), []byte(rand.Text()), 0o600) }
+	if err := name(); err != nil {
+		return err
+	}
+	if err := os.Remove(file); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if err := name(); err != nil {
+		return err
 	}
 	return s.Outcome(t, false)
 }

@@ -153,8 +153,8 @@
         },
         "stop": {
           "text": {
-            "en": "To decline, leave the tool unselected. It is neither downloaded nor started, and you can select another tool. To stop, clear its machines. Schedules, patrols and waiting work that need it then stop as well. A login saved earlier is no longer used but stays encrypted on the Hub, so check in your ChatGPT account settings how to end it.",
-            "ja": "見送る場合は、選ばないままにします。取得も起動もされず、別のツールを選べます。やめる場合は、マシンの選択を外します。そのツールが必要な予約・巡回・待機中の作業も止まります。保存済みのログインは使われなくなりますが、暗号化されたまま Hub に残るため、無効にする方法は ChatGPT のアカウント設定で確認してください。"
+            "en": "To decline, leave the tool unselected. It is neither downloaded nor started, and you can select another tool. To stop, clear its machines. Schedules, patrols and waiting work that need it then stop as well. A login saved earlier is no longer used but stays encrypted on the Hub.",
+            "ja": "見送る場合は、選ばないままにします。取得も起動もされず、別のツールを選べます。やめる場合は、マシンの選択を外します。そのツールが必要な予約・巡回・待機中の作業も止まります。保存済みのログインは使われなくなりますが、暗号化されたまま Hub に残ります。"
           }
         }
       },
@@ -544,8 +544,8 @@
         },
         "stop": {
           "text": {
-            "en": "To decline, leave the tool unselected. It is neither downloaded nor started, and you can select another tool. To stop, clear its machines. Schedules, patrols and waiting work that need it then stop as well. A login saved earlier is no longer used but stays encrypted on the Hub, so check in the provider's account settings how to end it.",
-            "ja": "見送る場合は、選ばないままにします。取得も起動もされず、別のツールを選べます。やめる場合は、マシンの選択を外します。そのツールが必要な予約・巡回・待機中の作業も止まります。保存済みのログインは使われなくなりますが、暗号化されたまま Hub に残るため、無効にする方法は提供元のアカウント設定で確認してください。"
+            "en": "To decline, leave the tool unselected. It is neither downloaded nor started, and you can select another tool. To stop, clear its machines. Schedules, patrols and waiting work that need it then stop as well. A login saved earlier is no longer used but stays encrypted on the Hub.",
+            "ja": "見送る場合は、選ばないままにします。取得も起動もされず、別のツールを選べます。やめる場合は、マシンの選択を外します。そのツールが必要な予約・巡回・待機中の作業も止まります。保存済みのログインは使われなくなりますが、暗号化されたまま Hub に残ります。"
           }
         }
       },

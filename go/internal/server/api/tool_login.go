@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/subtle"
 	"encoding/json/v2"
+	"errors"
 	"net/http"
 	"sync"
 	"time"
@@ -11,6 +12,7 @@ import (
 	"github.com/coder/websocket"
 
 	"guildbotics/go/internal/environment"
+	"guildbotics/go/internal/server/ops/commands"
 	"guildbotics/go/internal/server/ops/toollogin"
 	"guildbotics/go/internal/vm"
 )
@@ -124,6 +126,25 @@ func writeLoginFrame(ctx context.Context, c *websocket.Conn, kind websocket.Mess
 	deadline, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	return c.Write(deadline, kind, data)
+}
+
+// deleteLogin removes the login the Hub keeps of a tool, and nothing else
+// (DELETE /intelligences/cli-agents/{agent}/login).
+func (a *API) deleteLogin(w http.ResponseWriter, r *http.Request) {
+	tool, found := toollogin.Find(r.PathValue("agent"))
+	if !found || !tool.Kept() || a.toolLogin == nil {
+		fail(w, r, http.StatusUnprocessableEntity, "validation_error", nil)
+		return
+	}
+	switch err := a.toolLogin.Delete(tool); {
+	case errors.Is(err, toollogin.ErrBusy):
+		refuse(w, r, &commands.Refusal{Status: http.StatusConflict, Code: "cli_tool_login_busy", Params: []string{"label", tool.Label}})
+	case err != nil:
+		refuse(w, r, commands.Defect(a.log, err, "OSError"))
+	default:
+		a.probe(tool.Name).forget()
+		reply(w, http.StatusOK, struct{}{})
+	}
 }
 
 type usageProbe struct {

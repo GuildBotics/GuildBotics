@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -242,35 +243,105 @@ func testRejectedFreshLogin(t *testing.T, order string) {
 	}
 }
 
-// Withdrawing a choice ends a turn under way: its next request gets no
-// credential, and none leaves the Hub.
-func TestAWithdrawnChoiceEndsTheTurnUnderWay(t *testing.T) {
+// A turn that begins while the login is being deleted takes no lock, and gets no
+// credential once the deletion is done.
+func TestATurnBegunDuringADeletionEndsWithIt(t *testing.T) {
 	t.Parallel()
 	tool, _ := Find("codex")
 	service := syntheticService(t, t.TempDir())
-	if err := service.seal(tool, syntheticFiles(tool, time.Now()), nil); err != nil {
-		t.Fatal(err)
+	var loans []*Loan
+	for range 3 {
+		loan, err := service.OpenLoan("workspace", tool, "en", environment.HubMachine, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(loan.Close)
+		loans = append(loans, loan)
 	}
-	loan, err := service.OpenLoan("workspace", tool, "en", environment.HubMachine, nil)
-	if err != nil {
-		t.Fatal(err)
+	for range 100 {
+		if err := service.seal(tool, syntheticFiles(tool, time.Now()), []byte("one")); err != nil {
+			t.Fatal(err)
+		}
+		var deleted atomic.Bool
+		var turns sync.WaitGroup
+		for _, loan := range loans {
+			turns.Go(func() {
+				for {
+					if _, err := loan.Begin(t.Context(), "workspace", "en"); err != nil || deleted.Load() {
+						return
+					}
+					loan.End()
+				}
+			})
+		}
+		err := service.Delete(tool)
+		deleted.Store(true)
+		turns.Wait()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, loan := range loans {
+			loan.mu.Lock()
+			token, _ := loan.access(t.Context(), "workspace", "en", "")
+			loan.mu.Unlock()
+			if token != "" {
+				t.Fatal("a turn goes on with the deleted login")
+			}
+			loan.End()
+		}
 	}
-	t.Cleanup(loan.Close)
-	if _, err := loan.Begin(t.Context(), "workspace", "en"); err != nil {
-		t.Fatal(err)
-	}
-	if err := service.Choose(tool, environment.ChoiceRequest{}); err != nil {
-		t.Fatal(err)
-	}
-	loan.mu.Lock()
-	token, err := loan.access(t.Context(), "workspace", "en", "")
-	loan.mu.Unlock()
-	if _, refused := errors.AsType[host.LoginRefusal](err); token != "" || !refused || !strings.Contains(err.Error(), "Codex cannot be used because “Download” is not selected") {
-		t.Fatalf("lent %t, %v", token != "", err)
-	}
-	loan.End()
-	if _, err := loan.Begin(t.Context(), "workspace", "en"); err == nil {
-		t.Fatal("a turn began")
+}
+
+// Withdrawing a choice, or deleting the saved login, ends a turn under way: its
+// next request gets no credential, and none leaves the Hub. Logging in again
+// does not bring back the login the turn began with.
+func TestATurnUnderWayEndsWithItsChoiceOrItsLogin(t *testing.T) {
+	t.Parallel()
+	tool, _ := Find("codex")
+	for name, c := range map[string]struct {
+		end       func(*Service) error
+		said      string
+		nextBegin bool
+	}{
+		"choice withdrawn": {func(s *Service) error { return s.Choose(tool, environment.ChoiceRequest{}) },
+			"Codex cannot be used because “Download” is not selected", false},
+		"login deleted": {func(s *Service) error { return s.Delete(tool) },
+			base.T("en", "intelligences.agent_environment.tool.login_changed", "tool", tool.Label), false},
+		"login deleted and made again": {func(s *Service) error {
+			return errors.Join(s.Delete(tool), s.seal(tool, syntheticFiles(tool, time.Now()), []byte("again")))
+		}, base.T("en", "intelligences.agent_environment.tool.login_changed", "tool", tool.Label), true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			service := syntheticService(t, t.TempDir())
+			if err := service.seal(tool, syntheticFiles(tool, time.Now()), nil); err != nil {
+				t.Fatal(err)
+			}
+			loan, err := service.OpenLoan("workspace", tool, "en", environment.HubMachine, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(loan.Close)
+			if _, err := loan.Begin(t.Context(), "workspace", "en"); err != nil {
+				t.Fatal(err)
+			}
+			if err := c.end(service); err != nil {
+				t.Fatal(err)
+			}
+			loan.mu.Lock()
+			token, err := loan.access(t.Context(), "workspace", "en", "")
+			loan.mu.Unlock()
+			if _, refused := errors.AsType[host.LoginRefusal](err); token != "" || !refused || !strings.Contains(err.Error(), c.said) {
+				t.Fatalf("lent %t, %v", token != "", err)
+			}
+			loan.End()
+			if _, err := loan.Outcome(true); err != nil || strings.HasPrefix(name, "login deleted") && service.Status(tool).AuthenticationFailed {
+				t.Fatalf("the ended turn marked a login: %v", err)
+			}
+			if _, err := loan.Begin(t.Context(), "workspace", "en"); (err == nil) != c.nextBegin {
+				t.Fatalf("the next turn: %v", err)
+			}
+		})
 	}
 }
 

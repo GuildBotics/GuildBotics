@@ -999,6 +999,9 @@ export const resources = {
             loginSend: "Send",
             loginSaved: "Login saved on the Hub.",
             loginError: "Login did not complete. Try again.",
+            deleteLogin: "Delete the saved {{tool}} login",
+            deleteLoginConfirm:
+              "This deletes the {{tool}} login saved on this Hub. You need to log in again the next time you use it. Your account with the provider and the logins of other tools are not affected.",
             toolOwnLoginReady: "Signed in on a chosen machine",
             toolOwnLoginMissing: "No chosen machine is ready",
             machineLogins: "Login of {{tool}} on each machine",
@@ -2286,6 +2289,9 @@ export const resources = {
             loginSend: "送信",
             loginSaved: "Hub にログインを保存しました。",
             loginError: "ログインを完了できませんでした。再度お試しください。",
+            deleteLogin: "{{tool}} のログイン情報を削除",
+            deleteLoginConfirm:
+              "この Hub に保存した {{tool}} のログイン情報を削除します。次に使うときは、再ログインが必要です。提供元のアカウントや、ほかのツールのログイン情報には影響しません。",
             toolOwnLoginReady: "選んだマシンでログイン済み",
             toolOwnLoginMissing: "使えるマシンがまだありません",
             machineLogins: "マシンごとの {{tool}} のログイン",

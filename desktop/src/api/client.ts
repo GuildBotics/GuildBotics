@@ -868,6 +868,7 @@ export type EnvironmentToolStatus = {
   login_command: string;
   // Current guidance, including a past authentication failure that does not block retries.
   problem: string;
+  /** Whether the Hub keeps the tool's login, and so can read its usage, however that login stands. */
   usage_supported: boolean;
   usage_check: CliAgentUsageCheck | null;
   terms: CliTerms | null;
@@ -1340,6 +1341,13 @@ export async function selectCliAgent(
   return request(`/intelligences/cli-agents/${encodeURIComponent(tool)}/selection`, {
     method: "PUT",
     body,
+  });
+}
+
+/** Delete the login the Hub keeps of a tool; what the person chose of it stays. */
+export async function deleteCliAgentLogin(tool: string): Promise<void> {
+  return request(`/intelligences/cli-agents/${encodeURIComponent(tool)}/login`, {
+    method: "DELETE",
   });
 }
 
