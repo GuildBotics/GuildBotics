@@ -199,6 +199,7 @@ def size_of(result: Json) -> int:
 
 
 def place_key(result: Json) -> str:
+    """Names a result in the mask."""
     places = [step_of(item)[:2] for item in result["locations"]]
     return json.dumps([result["ruleId"], places])
 
@@ -220,7 +221,7 @@ def path_record(results: list[Json], limit: int, mask: int, source: list[str]) -
     places, counts, lines, texts = [], [], [], []
     for result in results:
         place = place_key(result)
-        places.append(place)
+        places.append([place, [step_of(item) for item in result["locations"]]])
         if place in left_out:
             continue
         flows = threads_of(result)
@@ -228,7 +229,7 @@ def path_record(results: list[Json], limit: int, mask: int, source: list[str]) -
         lines.append(
             [place, sorted([[s[:2] for s in thread] for thread in f] for f in flows)]
         )
-        texts.append([place, sorted(flows)])
+        texts.append([places[-1], sorted(flows)])
     layers = [source, *(sorted(layer) for layer in (places, counts, lines, texts))]
     checks = "".join(digest(json.dumps([source, layer]))[0] for layer in layers)
     proof = digest(json.dumps([WORKFLOW, limit, mask, layers]))
@@ -265,12 +266,13 @@ def write_proof(directory: Path, env: Mapping[str, str]) -> str:
 
 def verified_limit(
     analysis: Json, runs: list[Json], run: Json
-) -> tuple[int, set[str], str]:
+) -> tuple[int | None, set[str], str]:
     """The limit that the paths of the run's results were made with, the places
-    whose paths GitHub returned in part, and why there is no such limit."""
+    whose paths GitHub returned in part, and why there is no such limit: None
+    when nothing tells it, 0 when the results are not those of the record."""
     properties = run.get("properties") or {}
     limit = path_limit(properties.get("maxPaths"))
-    unrecorded = limit, set[str](), "" if limit else "上限の記録がありません"
+    unrecorded = limit or None, set[str](), "" if limit else "上限の記録がありません"
     if "path_job" not in analysis:
         return unrecorded
     workflow, job, repository, branch = analysis["path_job"]
@@ -293,7 +295,9 @@ def verified_limit(
     recorded = steps[0]["name"].removeprefix(MARKER)
     parts = RECORD.fullmatch(recorded)
     if len(steps) != 1 or steps[0].get("conclusion") != "success" or not parts:
-        return 0, set(), "生成時の記録が不完全です"
+        # The writer could not tell: there is nothing that the results differ from.
+        wrong = None if recorded == "unknown" else 0
+        return wrong, set(), "生成時の記録が不完全です"
     generated, mask = path_limit(parts[1]), int(parts[2], 16)
     if "maxPaths" in properties and generated != limit:
         return 0, set(), "取得した上限が生成時の記録と違います"
@@ -1118,7 +1122,7 @@ class Upkeep:
                 )
             ]
             alike = all(row.get("steps") == job.get("steps") for row in rows)
-            if not alike or len({row["run_attempt"] for row in rows}) != len(rows):
+            if not alike or len({row["run_attempt"] for row in mine}) != len(mine):
                 rows = []
             ran = min(rows, key=lambda row: row["run_attempt"], default=None)
             item["succeeded"] = succeeded = job["conclusion"] == "success"
@@ -1394,46 +1398,54 @@ class Upkeep:
                     raise Problem(f"{name} の結果に、指摘の一覧がありません。")
                 for pack in run["tool"].get("extensions") or []:
                     version += f" {pack['name']}@{pack.get('semanticVersion', '')}"
-                limit = None
-                for result in run["results"]:
-                    if (result.get("properties") or {}).get(
-                        "github/alertNumber"
-                    ) != number:
-                        continue
+                found = [
+                    result
+                    for result in run["results"]
+                    if (result.get("properties") or {}).get("github/alertNumber")
+                    == number
+                ]
+                # A limit applies only to the paths of this run's results.
+                limit, partial, gap = verified_limit(analysis, runs, run)
+                source.setdefault("path_limits", []).append(limit or None)
+                whys = []
+                if "path_job" in analysis:
+                    workflow, job, _, _ = analysis["path_job"]
+                    source.update(
+                        run=workflow["id"], attempt=job and job["run_attempt"]
+                    )
+                # Results that differ from their record may lack the finding.
+                if limit == 0 or (found and not limit):
+                    whys.append(
+                        "経路の上限（maxPaths）を確認できません。再取得または再解析してください。"
+                    )
+                for result in found:
                     if result.get("ruleId", alert["rule"]["id"]) != alert["rule"]["id"]:
                         raise Problem(
                             f"{name} は、この指摘を別のルールで報告しています。"
                         )
-                    # A limit applies only to the paths of this run's results.
-                    if limit is None:
-                        limit, partial, gap = verified_limit(analysis, runs, run)
-                        if "path_job" in analysis:
-                            workflow, job, _, _ = analysis["path_job"]
-                            source.update(
-                                run=workflow["id"], attempt=job and job["run_attempt"]
-                            )
-                        source.setdefault("path_limits", []).append(limit or None)
-                    why = ""
-                    if not limit:
-                        why = "経路の上限（maxPaths）を確認できません。再取得または再解析してください。"
-                    elif size_of(result) >= RETURNED or (
-                        partial and place_key(result) in partial
+                    if limit and (
+                        size_of(result) >= RETURNED
+                        or (partial and place_key(result) in partial)
                     ):
-                        why = f"GitHub は 1 件の指摘につき {RETURNED} ステップまでしか返さないため、経路の一部が欠けています。"
-                    elif len(result.get("codeFlows") or []) >= limit:
-                        why = f"経路が上限の {limit} 件に達しました。上限を増やして再解析してください。"
-                    if why:
-                        message = f"{name}: {why}"
-                        if investigation is None:
-                            raise Problem(message)
-                        # The reason may change with every analysis, so only the
-                        # investigation has it: a judge is told of the same once.
-                        if not limit:
-                            message += f"理由: {gap}。"
-                            if not pull and message not in self.notes:
-                                self.notes.append(message)
-                        incomplete(evidence, f"limit:{name}", message)
-                    results.append(result)
+                        whys.append(
+                            f"GitHub は 1 件の指摘につき {RETURNED} ステップまでしか返さないため、経路の一部が欠けています。"
+                        )
+                    elif limit and len(result.get("codeFlows") or []) >= limit:
+                        whys.append(
+                            f"経路が上限の {limit} 件に達しました。上限を増やして再解析してください。"
+                        )
+                for why in whys:
+                    message = f"{name}: {why}"
+                    if investigation is None:
+                        raise Problem(message)
+                    # The reason may change with every analysis, so only the
+                    # investigation has it: a judge is told of the same once.
+                    if not limit:
+                        message += f"理由: {gap}。"
+                        if not pull and message not in self.notes:
+                            self.notes.append(message)
+                    incomplete(evidence, f"limit:{name}", message)
+                results += found
             settings = digest(
                 f"{analysis.get('analysis_key', '')}\x00{analysis.get('environment', '')}"
             )[:12]

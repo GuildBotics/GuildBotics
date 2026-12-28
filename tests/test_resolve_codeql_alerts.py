@@ -2246,12 +2246,15 @@ CASES = {
     "reached": "上限の 1 件に達しました",
     "conflict": "取得した上限が生成時の記録と違います",
     "row": "ジョブを特定できません",
+    "row_of_another_time": "ジョブを特定できません",
     "attempt": "実行・試行・送信 IDが生成時",
     "upload": "実行・試行・送信 IDが生成時",
     "other_ref": "既定ブランチの解析ワークフローの記録ではありません",
     "workflow": "既定ブランチの解析ワークフローの記録ではありません",
     "repository": "既定ブランチの解析ワークフローの記録ではありません",
     "result": "指摘の件数または場所が生成時",
+    "lost": "/language:python: 経路の上限（maxPaths）を確認できません",
+    "place_text": "指摘の件数または場所が生成時",
     "flow": "経路またはステップの件数が生成時",
     "line": "経路が通る行が生成時",
     "text": "経路の説明文が生成時",
@@ -2285,6 +2288,8 @@ def test_path_proof_fails_closed(world: World, tmp_path: Path, case: str) -> Non
         run["properties"] = {"maxPaths": 2000}
     elif case == "row":
         world.jobs[number].append(job | {"id": 999})
+    elif case == "row_of_another_time":
+        world.jobs[number].append(job | {"id": 999, "completed_at": world.stamp()})
     elif case == "attempt":
         world.attempt(number, {"go"}, 7)
         world.jobs[number][-1]["steps"] = job["steps"]
@@ -2301,6 +2306,11 @@ def test_path_proof_fails_closed(world: World, tmp_path: Path, case: str) -> Non
     elif case == "result":
         run["results"].append(run["results"][0] | {"ruleId": "go/zipslip"})
         run["results"][1]["properties"] = {"github/alertNumber": 9}
+    elif case == "lost":
+        record_paths(world, tmp_path, name="python")
+        world.reports[2]["runs"][0]["results"] = []
+    elif case == "place_text":
+        run["results"][0]["locations"][0]["message"] = {"text": "another"}
     elif case == "flow":
         flows.pop()
     elif case == "line":
@@ -2323,19 +2333,26 @@ def test_path_proof_fails_closed(world: World, tmp_path: Path, case: str) -> Non
     assert world.alerts[7]["state"] == "open"
 
 
-@pytest.mark.parametrize("tamper", [False, True])
-def test_recheck_upload_before_dismissal(
-    world: World, tmp_path: Path, tamper: bool
+@pytest.mark.parametrize("case", ["whole", "elsewhere", "unknown", "upload", "lost"])
+def test_recheck_records_before_dismissal(
+    world: World, tmp_path: Path, case: str
 ) -> None:
     for result in world.reports.values():
         result["runs"][0].pop("properties", None)
     claim(world)
     agree(world)
     record_paths(world, tmp_path)
-    if tamper:
+    # The other configuration reports the finding too, or only another one.
+    other = (8, LONG) if case in {"elsewhere", "unknown"} else (7, FINDING)
+    limit = None if case == "unknown" else 1000
+    record_paths(world, tmp_path, other, name="python", limit=limit)
+    if case == "upload":
         world.analyses[0]["sarif_id"] = "another-upload"
+    elif case == "lost":
+        world.reports[2]["runs"][0]["results"] = []
     world.run()
-    assert world.alerts[7]["state"] == ("open" if tamper else "dismissed")
+    dismissed = case in {"whole", "elsewhere", "unknown"}
+    assert world.alerts[7]["state"] == ("dismissed" if dismissed else "open")
 
 
 def test_too_many_findings_for_the_record_leave_it_unknown(

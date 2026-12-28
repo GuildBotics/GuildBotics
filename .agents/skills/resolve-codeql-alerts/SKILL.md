@@ -31,7 +31,7 @@ JSON has, for each alert, what the analysis shows: `evidence.entries` are all
 known ways into the operation, `evidence.flows` all data flows, whose `steps` are
 indexes into `evidence.steps` from source to sink. When `unready` is present,
 the set may be incomplete: go on as "When the paths are incomplete" says.
-Check the named analysis and commit. For each reporting configuration,
+Check the named analysis and commit. For each configuration,
 `evidence.analyses` lists the effective `path_limits` (null if unknown) and,
 on the default branch, the workflow run and the job's own attempt.
 
@@ -44,7 +44,7 @@ accepts this record only from the successful job of the default branch workflow,
 within the existing 14-day window. A partial retry can leave a configuration on
 an earlier attempt: GitHub lists its job again under the new attempt with the
 same times and steps, and the command goes by the first of these rows. When they
-do not name one job, nothing is accepted.
+differ, or an attempt lists the job twice, nothing is accepted.
 
 If the downloaded SARIF lacks `properties.maxPaths`, the command recomputes
 the digest with the job's limit, repository, workflow, commit, configuration,
@@ -58,10 +58,13 @@ all paths of the configuration for investigation only. `unready` and the report
 name for each configuration what did not match first: the job or upload, the
 results or their locations, the number of flows or steps, their lines, or their
 messages. A check of one digit misses a difference once in 16 times, and then a
-later one is named; the digest alone decides. An explicit conflicting limit
-cannot be overridden. A PR cannot supply this record. Older runs without a
-record still need the property in the retrieved SARIF. Never carry a later limit
-back to an old SHA.
+later one is named; the digest alone decides. A configuration that does not
+report the finding is compared too, unless its record is `unknown`: when its
+results differ from its record, the finding may be missing there, and the
+judgement is held. An alert that was already dismissed is reopened after 14 days
+without a comparison. An explicit conflicting limit cannot be overridden. A PR
+cannot supply this record. Older runs without a record still need the property
+in the retrieved SARIF. Never carry a later limit back to an old SHA.
 
 If the limit was reached, raise `MAX_PATHS` and repeat the analysis. If the
 step is missing or unknown, check the generated property, upload ID and job
