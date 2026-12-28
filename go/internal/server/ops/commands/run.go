@@ -73,6 +73,7 @@ type Runner struct {
 // Setting is where the server runs a command: the machine's data, the
 // members' identities, the selected workspace, and this run of the server.
 type Setting struct {
+	LastParticipation                                      config.LastParticipation
 	Data, IdentityRoot, Workspace, InstanceID, MachineName string
 	Log                                                    *slog.Logger
 	// Recorder writes the run's trace.
@@ -225,7 +226,7 @@ func (r *Runner) start(s Setting, request protocol.RunRequest, language string, 
 	if !config.HasProject(configDir) {
 		return nil, &Refusal{Status: 400, Code: "config_not_found", Context: map[string]any{"path": project}}
 	}
-	team, refusal := LoadTeam(s.Log, configDir, s.IdentityRoot)
+	team, refusal := loadTeam(s.Log, configDir, s.IdentityRoot, s.LastParticipation)
 	if refusal != nil {
 		return nil, refusal
 	}
@@ -642,7 +643,7 @@ func (s *Started) run(ctx context.Context) (wire.CommandReplyJson, error) {
 	c.Config = copied
 	roots := s.roots
 	roots.Config = copied.Path()
-	team, err := config.LoadTeam(roots.Config, s.setting.IdentityRoot)
+	team, err := config.LoadScheduledTeam(roots.Config, s.setting.IdentityRoot, s.setting.LastParticipation)
 	if err != nil {
 		return wire.CommandReplyJson{}, commandFailure{originalConfigError(copied, err)}
 	}
@@ -665,7 +666,7 @@ func (s *Started) run(ctx context.Context) (wire.CommandReplyJson, error) {
 		defer files.Release()
 		c.Cwd = files.Path
 	}
-	resolved, err := resolvedGuest(roots, s.setting, c.PersonID, s.runner.Package, copied)
+	resolved, err := resolvedGuest(team, roots, s.setting, c.PersonID, s.runner.Package, copied)
 	if err != nil {
 		return wire.CommandReplyJson{}, commandFailure{originalConfigError(copied, err)}
 	}
@@ -788,8 +789,8 @@ func (f *failed) FailureMessage() (string, bool) {
 // resolvedGuest is what the guest is told of its member and the
 // commands it may run, as the host resolves them, each command at its path
 // in the microVM.
-func resolvedGuest(r config.CommandRoots, s Setting, person, pkg string, copied *environment.Configuration) (wire.ResolvedGuestJson, error) {
-	resolved, err := config.ResolveGuest(r, s.Workspace, s.IdentityRoot, person)
+func resolvedGuest(team config.Team, r config.CommandRoots, s Setting, person, pkg string, copied *environment.Configuration) (wire.ResolvedGuestJson, error) {
+	resolved, err := team.ResolveGuest(r, s.Workspace, s.IdentityRoot, person)
 	if err != nil {
 		return wire.ResolvedGuestJson{}, err
 	}

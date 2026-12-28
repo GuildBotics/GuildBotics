@@ -1,4 +1,5 @@
 ja:
+  schedule_reload_failed: "定期実行コマンドの設定を読み込めないため、前の予定を使います。{reason}"
   environment_deferred: "この端末では作業を見送っています: {reason}"
   environment_resumed: "エージェントの実行環境が準備できたため、再開します。"
   task_error: "タスクの実行中にエラーが発生したため、完了できませんでした。担当者が確認します。"

@@ -24,7 +24,11 @@ import (
 // LoadTeam is the team of the configuration configDir, or why it cannot be
 // read: a member's broken file is the person's to fix.
 func LoadTeam(log *slog.Logger, configDir, identityRoot string) (config.Team, *Refusal) {
-	team, err := config.LoadTeam(configDir, identityRoot)
+	return loadTeam(log, configDir, identityRoot, nil)
+}
+
+func loadTeam(log *slog.Logger, configDir, identityRoot string, previous config.LastParticipation) (config.Team, *Refusal) {
+	team, err := config.LoadScheduledTeam(configDir, identityRoot, previous)
 	if err == nil {
 		return team, nil
 	}

@@ -175,7 +175,10 @@ func (team Team) MemberSettings(root, identityRoot, person string) (map[string]a
 	if err != nil {
 		return nil, err
 	}
-	participation, err := yamlMappingFile(root, "team/members/"+person+"/member.yml")
+	participation, recovered := team.recovered[person]
+	if !recovered {
+		participation, err = yamlMappingFile(root, "team/members/"+person+"/member.yml")
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -246,6 +249,11 @@ func ResolveGuest(r CommandRoots, workspace, identityRoot, person string) (wire.
 	if err != nil {
 		return wire.ResolvedGuestJson{}, err
 	}
+	return team.ResolveGuest(r, workspace, identityRoot, person)
+}
+
+// ResolveGuest uses the team read from this run's copy of the configuration.
+func (team Team) ResolveGuest(r CommandRoots, workspace, identityRoot, person string) (wire.ResolvedGuestJson, error) {
 	member, err := team.MemberSettings(r.Config, identityRoot, person)
 	if err != nil {
 		return wire.ResolvedGuestJson{}, err

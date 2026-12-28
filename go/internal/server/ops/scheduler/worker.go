@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -45,11 +46,12 @@ type heartbeat struct {
 }
 
 type pendingSchedule struct {
-	index       int
+	schedule    *scheduled
 	at, readyAt time.Time
 }
 
 type member struct {
+	participation      atomic.Pointer[config.Mapping]
 	requests           chan func(context.Context, bool)
 	nextInstruction    time.Time
 	lastSource         string
@@ -59,7 +61,9 @@ type member struct {
 	toolProblems                                          map[string]string
 	person, name, language                                string
 	tickets, code                                         branvil.PatrolSource
-	scheduled                                             []scheduled
+	scheduled                                             []*scheduled
+	scheduleRows                                          []any
+	scheduleProblem                                       string
 	routines                                              []string
 	pending                                               []pendingSchedule
 	routineIndex                                          int
@@ -110,13 +114,8 @@ func makeMembers(opts Options, now time.Time, only string) ([]*member, error) {
 			}
 		}
 		if only == "" {
-			path := filepath.Join(root, "team", "members", p.PersonID, "member.yml")
-			metadata, err := team.MemberSettings(root, opts.Setting.IdentityRoot, p.PersonID)
-			if err == nil {
-				err = m.readSchedules(metadata, now)
-			}
-			if err != nil {
-				return nil, config.WrapFile(path, err)
+			if err := m.readSchedules(root, now, true); err != nil {
+				return nil, err
 			}
 		}
 		members = append(members, m)
@@ -124,8 +123,21 @@ func makeMembers(opts Options, now time.Time, only string) ([]*member, error) {
 	return members, nil
 }
 
-func (m *member) readSchedules(metadata map[string]any, now time.Time) error {
-	if raw, exists := metadata["routine_commands"]; exists {
+func (m *member) readSchedules(root string, now time.Time, startup bool) error {
+	file, err := config.ReadParticipation(root, m.person)
+	if err != nil {
+		return err
+	}
+	metadata := file.Plain()
+	if err = m.applySchedules(metadata, now, startup); err != nil {
+		return config.WrapFile(filepath.Join(root, "team", "members", m.person, "member.yml"), err)
+	}
+	m.participation.Store(&file)
+	return nil
+}
+
+func (m *member) applySchedules(metadata map[string]any, now time.Time, startup bool) error {
+	if raw, exists := metadata["routine_commands"]; startup && exists {
 		rows, ok := raw.([]any)
 		if !ok {
 			return errors.New("routine_commands must be a list")
@@ -138,34 +150,60 @@ func (m *member) readSchedules(metadata map[string]any, now time.Time) error {
 			m.routines = append(m.routines, line)
 		}
 	}
-	if raw, exists := metadata["task_schedules"]; exists {
-		rows, ok := raw.([]any)
+	raw, exists := metadata["task_schedules"]
+	if !exists {
+		raw = []any{}
+	}
+	rows, ok := raw.([]any)
+	if !ok {
+		return errors.New("task_schedules must be a list")
+	}
+	if reflect.DeepEqual(m.scheduleRows, rows) {
+		return nil
+	}
+	// Match identical entries one-to-one, including repeated rules.
+	type key struct{ line, spec string }
+	previous := make(map[key][]*scheduled)
+	for _, s := range m.scheduled {
+		k := key{s.line, s.spec}
+		previous[k] = append(previous[k], s)
+	}
+	var next []*scheduled
+
+	for _, raw := range rows {
+		row, _ := raw.(map[string]any)
+		line, ok := row["command"].(string)
 		if !ok {
-			return errors.New("task_schedules must be a list")
+			return errors.New("schedule command must be a string")
 		}
-		for _, raw := range rows {
-			row, _ := raw.(map[string]any)
-			line, ok := row["command"].(string)
+		rules, ok := row["schedules"].([]any)
+		if !ok {
+			return errors.New("schedules must be a list")
+		}
+		for _, rule := range rules {
+			spec, ok := rule.(string)
 			if !ok {
-				return errors.New("schedule command must be a string")
+				return errors.New("schedule must be a string")
 			}
-			rules, ok := row["schedules"].([]any)
-			if !ok {
-				return errors.New("schedules must be a list")
+			k := key{line, spec}
+			if matches := previous[k]; len(matches) > 0 {
+				next = append(next, matches[0])
+				previous[k] = matches[1:]
+				continue
 			}
-			for _, rule := range rules {
-				spec, ok := rule.(string)
-				if !ok {
-					return errors.New("schedule must be a string")
-				}
-				s, err := parseSchedule(line, spec, now)
-				if err != nil {
-					return err
-				}
-				m.scheduled = append(m.scheduled, s)
+			s, err := parseSchedule(line, spec, now)
+			if err != nil {
+				return err
 			}
+			// A random draw can precede its future boundary.
+			if !startup && !s.due.After(now) {
+				s.executed = true
+			}
+			next = append(next, &s)
 		}
 	}
+	m.scheduled, m.scheduleRows = next, rows
+	m.pending = slices.DeleteFunc(m.pending, func(p pendingSchedule) bool { return !slices.Contains(next, p.schedule) })
 	return nil
 }
 
@@ -196,29 +234,38 @@ func (m *member) cycle(ctx context.Context, r *running, wake bool, local time.Ti
 	}
 	if settings.Scheduled && !now.Before(m.nextCheck) {
 		m.nextCheck = now.Add(time.Minute)
-		for i := range m.scheduled {
-			if !m.allowed(r, m.scheduled[i].line, "scheduled") {
+		root := filepath.Join(r.opts.Setting.Workspace, ".guildbotics", "config")
+		if err := m.readSchedules(root, now, false); err != nil {
+			if reason := err.Error(); reason != m.scheduleProblem {
+				r.opts.Setting.Log.Warn(base.T(m.language, "drivers.task_scheduler.schedule_reload_failed", "reason", reason))
+				m.scheduleProblem = reason
+			}
+		} else {
+			m.scheduleProblem = ""
+		}
+		for _, schedule := range m.scheduled {
+			if !m.allowed(r, schedule.line, "scheduled") {
 				continue
 			}
-			ready, err := m.scheduled[i].ready(now)
+			ready, err := schedule.ready(now)
 			if err != nil {
 				return failed
 			}
 			if ready {
-				m.pending = append(m.pending, pendingSchedule{index: i, at: now, readyAt: now})
+				m.pending = append(m.pending, pendingSchedule{schedule: schedule, at: now, readyAt: now})
 			}
 		}
 	}
 	if settings.Scheduled {
 		i := slices.IndexFunc(m.pending, func(p pendingSchedule) bool {
-			return !now.Before(p.readyAt) && m.allowed(r, m.scheduled[p.index].line, "scheduled")
+			return !now.Before(p.readyAt) && m.allowed(r, p.schedule.line, "scheduled")
 		})
 		if i >= 0 {
 			pending := m.pending[i]
 			m.pending = slices.Delete(m.pending, i, i+1)
 			m.lastSource = "scheduled"
-			return m.runLine(ctx, r, m.scheduled[pending.index].line, "scheduled", pending.at, func(result outcome) {
-				if result == deferred || result == failedRepair {
+			return m.runLine(ctx, r, pending.schedule.line, "scheduled", pending.at, func(result outcome) {
+				if (result == deferred || result == failedRepair) && slices.Contains(m.scheduled, pending.schedule) {
 					// Retry the same occurrence even if the schedule has advanced while it ran.
 					pending.readyAt = wallTime(r.opts.Setting.Now().Local()).Truncate(time.Minute).Add(time.Minute)
 					m.pending = append(m.pending, pending)
@@ -387,6 +434,15 @@ func (m *member) run(ctx context.Context, r *running, name string, args []string
 	}
 	_, refusal := m.runCommand(ctx, r, protocol.RunRequest{Command: name, Person: &m.person, Args: args}, work)
 	return m.disposition(ctx, r, name, refusal)
+}
+
+func (r *running) lastParticipation(person string) *config.Mapping {
+	for _, worker := range r.members {
+		if worker.person == person {
+			return worker.participation.Load()
+		}
+	}
+	return nil
 }
 
 func (m *member) runCommand(ctx context.Context, r *running, request protocol.RunRequest, work commands.Work) (commands.Ran, *commands.Refusal) {
