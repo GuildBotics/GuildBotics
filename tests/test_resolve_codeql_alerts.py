@@ -174,6 +174,7 @@ class World:
     def attempt(self, number: int, names: set[str], *results: int, **ends: str) -> None:
         run = self.runs[number - 1]
         run["run_attempt"] += 1
+        self.copy_the_others(number, names)
         for name in sorted(names):
             started, end = self.stamp(), ends.get(name, "success")
             if end == "success":
@@ -192,11 +193,22 @@ class World:
         good = all(ends.get(n, "success") in ("success", "no_result") for n in names)
         run["status"], run["conclusion"] = "completed", "success" if good else "failure"
 
+    def copy_the_others(self, number: int, names: set[str]) -> None:
+        """GitHub lists the jobs that a partial retry leaves out again, under
+        its attempt and another ID, with the times and steps of the original."""
+        jobs, attempt = self.jobs[number], self.runs[number - 1]["run_attempt"]
+        jobs += [
+            job | {"id": job["id"] + attempt * 1000, "run_attempt": attempt}
+            for job in jobs
+            if job["run_attempt"] == attempt - 1 and job["name"][9:-1] not in names
+        ]
+
     def begin(self, number: int, *names: str) -> None:
         """Another attempt, whose jobs have not ended."""
         run = self.runs[number - 1]
         run.update(run_attempt=run["run_attempt"] + 1)
         run.update(status="in_progress", conclusion=None)
+        self.copy_the_others(number, set(names))
         self.jobs[number] += [
             {
                 "id": number * 100 + len(self.jobs[number]) + i,
@@ -212,7 +224,7 @@ class World:
         """End the jobs of the attempt that `begin` began."""
         run, jobs = self.runs[number - 1], self.jobs[number]
         names = {job["name"][9:-1] for job in jobs if job["status"] == "in_progress"}
-        self.jobs[number] = [j for j in jobs if j["status"] != "in_progress"]
+        self.jobs[number] = [j for j in jobs if j["run_attempt"] < run["run_attempt"]]
         run["run_attempt"] -= 1
         self.attempt(number, names, *results, **ends)
 
@@ -1979,8 +1991,87 @@ def test_partial_path_replacement_does_not_hide_recovered_limits(world: World) -
     assert "maxPaths" not in world.material(recovered)["7"]["evidence"]["unready"]
 
 
-def record_paths(world: World, tmp_path: Path) -> None:
-    """Run the workflow writer before GitHub adds alert numbers."""
+# A finding: its rule, its line, and the lines each data flow goes through.
+Finding = tuple[str, int, list[list[int]]]
+FINDING: Finding = ("go/path-injection", 8, [[12, 8]])
+#: 26 data flows of 41 steps, of which GitHub returns 1,000 steps at most.
+LONG: Finding = (
+    "go/path-injection",
+    11,
+    [[12, *range(20, 59), 11 - n % 2] for n in range(26)],
+)
+
+
+def generated(*findings: Finding, limit: int | None = 1000) -> Json:
+    """The file CodeQL writes, before it is uploaded."""
+
+    def place(line: int, **more: Any) -> Json:
+        uri = {"uri": "store/store.go", "uriBaseId": "%SRCROOT%", "index": 0}
+        region = {"startLine": line, "startColumn": 2, "endColumn": 9}
+        return {"physicalLocation": {"artifactLocation": uri, "region": region}} | more
+
+    def flow(lines: list[int]) -> Json:
+        steps = [place(line, message={"text": f"value {line}"}) for line in lines]
+        return {"threadFlows": [{"locations": [{"location": step} for step in steps]}]}
+
+    results = [
+        {
+            "ruleId": rule,
+            "rule": {"id": rule, "index": 0},
+            "message": {"text": "This path depends on input."},
+            "locations": [place(line)],
+            "codeFlows": [flow(lines) for lines in flows],
+            "partialFingerprints": {"primaryLocationLineHash": "ab12:1"},
+        }
+        for rule, line, flows in findings
+    ]
+    run = {"tool": {"driver": {"name": "CodeQL"}}, "results": results}
+    properties = {"maxPaths": str(limit)} if limit else {}
+    return {"version": "2.1.0", "runs": [run | {"properties": properties}]}
+
+
+def returned(*findings: tuple[int, Finding], whole_flows: bool = False) -> Json:
+    """What GitHub returns of it: another order, no properties of the run, the
+    number of the alert, and at most 1,000 steps of a result."""
+
+    def place(line: int) -> Json:
+        at = {"artifactLocation": {"uri": "store/store.go"}}
+        return {"physicalLocation": at | {"region": {"startLine": line}}}
+
+    results = []
+    for alert, (rule, line, flows) in reversed(findings):
+        kept, left = [], 1000
+        for lines in reversed(flows):
+            part = [] if whole_flows and len(lines) > left else lines[:left]
+            left -= len(part)
+            steps = [
+                {"location": place(at) | {"message": {"text": f"value {at}"}}}
+                for at in part
+            ]
+            kept += [{"threadFlows": [{"locations": steps}]}] if steps else []
+        results.append(
+            {
+                "guid": f"guid-{alert}",
+                "ruleId": rule,
+                "message": {"text": "This path depends on input."},
+                "locations": [place(line)],
+                "codeFlows": kept,
+                "properties": {"github/alertNumber": alert},
+            }
+        )
+    return {"runs": [{"tool": {"driver": {"name": "CodeQL"}}, "results": results}]}
+
+
+def record_paths(
+    world: World,
+    tmp_path: Path,
+    *findings: tuple[int, Finding],
+    name: str = "go",
+    limit: int | None = 1000,
+) -> str:
+    """Run the workflow writer for the newest result of a configuration, and
+    let GitHub return that result."""
+    findings = findings or ((7, FINDING),)
     run = world.runs[-1]
     run.update(
         path=".github/workflows/codeql.yml",
@@ -1988,96 +2079,212 @@ def record_paths(world: World, tmp_path: Path) -> None:
         repository={"full_name": "acme/app"},
         head_repository={"full_name": "acme/app"},
     )
-    job = next(j for j in world.jobs[run["id"]] if j["name"] == "Analyze (go)")
-    analysis = world.analyses[0]
-    analysis["sarif_id"] = "upload-1"
-    generated = json.loads(json.dumps(world.reports[analysis["id"]]))
-    for result in generated["runs"][0]["results"]:
-        del result["properties"]
-    (tmp_path / "go.sarif").write_text(json.dumps(generated))
-    output = tmp_path / "output"
+    jobs = [j for j in world.jobs[run["id"]] if j["name"] == f"Analyze ({name})"]
+    ran = next(j for j in jobs if j["conclusion"] == "success")
+    analysis = next(
+        a for a in reversed(world.analyses) if a["category"] == f"/language:{name}"
+    )
+    analysis["sarif_id"] = f"upload-{analysis['id']}"
+    world.reports[analysis["id"]] = returned(*findings)
+    directory = tmp_path / f"sarif-{analysis['id']}"
+    directory.mkdir(exist_ok=True)
+    (directory / f"{name}.sarif").write_text(
+        json.dumps(generated(*(finding for _, finding in findings), limit=limit))
+    )
+    output = directory / "output"
+    output.write_text("")
     subprocess.run(
-        [sys.executable, str(SKILL / "resolve-codeql-alerts.py"), str(tmp_path)],
+        [sys.executable, str(SKILL / "resolve-codeql-alerts.py"), str(directory)],
         env={
             "GITHUB_OUTPUT": str(output),
             "GITHUB_REPOSITORY": "acme/app",
             "GITHUB_REF": "refs/heads/main",
             "GITHUB_WORKFLOW_REF": "acme/app/.github/workflows/codeql.yml@refs/heads/main",
-            "MAX_PATHS": str(
-                generated["runs"][0].get("properties", {}).get("maxPaths", 1000)
-            ),
+            "MAX_PATHS": str(limit or 1000),
             "GITHUB_SHA": run["head_sha"],
             "GITHUB_RUN_ID": str(run["id"]),
-            "GITHUB_RUN_ATTEMPT": str(job["run_attempt"]),
+            "GITHUB_RUN_ATTEMPT": str(ran["run_attempt"]),
             "CATEGORY": analysis["category"],
             "SARIF_ID": analysis["sarif_id"],
         },
         check=True,
     )
     value = output.read_text().strip().removeprefix("proof=")
-    assert "store.go" not in value and "injection" not in value
-    job["steps"] = [{"name": "CodeQL paths " + value, "conclusion": "success"}]
+    assert "store" not in value and "injection" not in value and len(value) < 187
+    for job in jobs:
+        if job["started_at"] == ran["started_at"]:
+            job["steps"] = [{"name": "CodeQL paths " + value, "conclusion": "success"}]
+    return value
 
 
-def test_recover_generated_limit_once(world: World, tmp_path: Path) -> None:
+@pytest.mark.parametrize("again", ["python", "go"])
+def test_recover_generated_limit_once(world: World, tmp_path: Path, again: str) -> None:
+    """A retry of the other job copies this one, and its own retry is new."""
     world.alert(7)
-    number = world.analyze(7, python="failure")
+    number = world.analyze(7, **{again: "failure"})
+    world.attempt(number, {again}, 7)
     record_paths(world, tmp_path)
     world.runs[0]["path"] += "@refs/heads/main"
-    world.attempt(number, {"python"})
-    del world.reports[1]["runs"][0]["properties"]
-    job = world.jobs[number][0]
-    steps = job.pop("steps")
+    rows = [job for job in world.jobs[number] if job.get("steps")]
+    steps = [job.pop("steps") for job in rows]
+    assert len(rows) == (2 if again == "python" else 1)
     world.run()
     [ticket] = world.opened("yuki")
     assert "unready" in world.material(ticket)["7"]["evidence"]
-    job["steps"] = steps
+    for job, had in zip(rows, steps, strict=True):
+        job["steps"] = had
     world.run()
     world.run()
     [comment] = world.comments[ticket["url"]]
     evidence = world.material(comment)["7"]["evidence"]
     assert "unready" not in evidence
-    source = next(a for a in evidence["analyses"] if a["id"] == 1)
-    assert source["attempt"] == 1 and source["path_limits"] == [1000]
+    source = next(a for a in evidence["analyses"] if a["category"] == "/language:go")
+    assert source["attempt"] == (1 if again == "python" else 2)
+    assert source["path_limits"] == [1000]
     assert list(world.tickets.values()) == [ticket]
 
 
-@pytest.mark.parametrize(
-    "case",
-    [
-        "unknown",
-        "reached",
-        "changed",
-        "conflict",
-        "attempt",
-        "upload",
-        "workflow",
-        "other_ref",
-        "repository",
-        "duplicate",
-        "corrupt",
-        "expired",
-        "pull",
-    ],
-)
+@pytest.mark.parametrize("whole_flows", [False, True])
+def test_a_finding_too_long_to_return_holds_no_other(
+    world: World, tmp_path: Path, whole_flows: bool
+) -> None:
+    """Whether GitHub cuts a data flow, or leaves out those that do not fit."""
+    world.commit({"store/store.go": STORE + "// more\n" * 60})
+    world.alert(7)
+    world.alert(8)
+    world.analyze(7, 8)
+    record_paths(world, tmp_path, (7, FINDING), (8, LONG))
+    world.reports[1] = returned((7, FINDING), (8, LONG), whole_flows=whole_flows)
+    text = world.run()
+    [ticket] = world.opened("yuki")
+    whole, partial = (world.material(ticket)[n]["evidence"] for n in ("7", "8"))
+    assert "unready" not in whole
+    assert partial["flows"] and "1000 ステップ" in partial["unready"]
+    # A finding that stays open says so on its ticket, not in every report.
+    assert "ステップ" not in text
+
+
+def test_paths_as_long_as_github_returns_are_never_whole(world: World) -> None:
+    """Without a record, as for a pull request."""
+    world.commit({"store/store.go": STORE + "// more\n" * 60})
+    world.alert(7)
+    world.analyze(7)
+    world.reports[1] = returned((7, LONG))
+    world.reports[1]["runs"][0]["properties"] = {"maxPaths": 1000}
+    world.run()
+    [ticket] = world.opened("yuki")
+    assert "1000 ステップ" in world.material(ticket)["7"]["evidence"]["unready"]
+
+
+def test_another_reason_does_not_repeat_what_a_judge_was_told(
+    world: World, tmp_path: Path
+) -> None:
+    world.alert(7)
+    world.analyze(7)
+    record_paths(world, tmp_path)
+    job = world.jobs[1][0]
+    [step] = job.pop("steps")
+    world.run()
+    [ticket] = world.opened("yuki")
+    world.judge(ticket["url"], "yuki", {"alert": 7, "verdict": "false_positive"})
+    for steps in ([], [step | {"name": "CodeQL paths unknown"}], []):
+        job["steps"] = steps
+        world.run()
+    [_, told] = world.comments[ticket["url"]]
+    assert "maxPaths" in told["body"] and "理由" not in told["body"]
+
+
+def test_a_pull_request_adds_no_gap_to_the_report_of_the_branch(world: World) -> None:
+    world.settings["pull_requests"] = True
+    world.alert(7)
+    world.analyze(7)
+    world.commit({"store/other.go": "package store\n"}, branch="topic")
+    world.alert(8)
+    world.pull(1, "aiko", "topic")
+    head = world.branches["topic"]
+    for name in ("go", "python"):
+        world.deliver(name, "refs/pull/101/merge", head, 8)
+        world.reports[len(world.analyses)]["runs"][0].pop("properties")
+    text = world.run()
+    [comment] = world.comments["http://host/pulls/1"]
+    evidence = world.material(comment)["8"]["evidence"]
+    assert "上限の記録がありません" in evidence["unready"]
+    assert "maxPaths" not in text
+
+
+@pytest.mark.parametrize("recovered", [[], ["go"], ["go", "python"]])
+def test_each_configuration_that_reports_a_finding_needs_its_record(
+    world: World, tmp_path: Path, recovered: list[str]
+) -> None:
+    world.alert(7)
+    world.analyze(7)
+    for name in ("go", "python"):
+        record_paths(world, tmp_path, name=name)
+    jobs = {job["name"][9:-1]: job for job in world.jobs[1]}
+    steps = {name: job.pop("steps") for name, job in jobs.items()}
+    world.run()
+    [ticket] = world.opened("yuki")
+    for name in recovered:
+        jobs[name]["steps"] = steps[name]
+    world.run()
+    text = world.run()
+    comments = world.comments.get(ticket["url"], [])
+    assert len(comments) == bool(recovered)
+    for name in jobs:
+        held = f"/language:{name}: 経路の上限"
+        assert (held in text) == (name not in recovered)
+        if comments:
+            evidence = world.material(comments[0])["7"]["evidence"]
+            assert (held in evidence.get("unready", "")) == (name not in recovered)
+
+
+CASES = {
+    "unrecorded": "上限の記録がありません",
+    "unknown": "生成時の記録が不完全です",
+    "duplicate": "生成時の記録が不完全です",
+    "malformed": "生成時の記録が不完全です",
+    "reached": "上限の 1 件に達しました",
+    "conflict": "取得した上限が生成時の記録と違います",
+    "row": "ジョブを特定できません",
+    "attempt": "実行・試行・送信 IDが生成時",
+    "upload": "実行・試行・送信 IDが生成時",
+    "other_ref": "既定ブランチの解析ワークフローの記録ではありません",
+    "workflow": "既定ブランチの解析ワークフローの記録ではありません",
+    "repository": "既定ブランチの解析ワークフローの記録ではありません",
+    "result": "指摘の件数または場所が生成時",
+    "flow": "経路またはステップの件数が生成時",
+    "line": "経路が通る行が生成時",
+    "text": "経路の説明文が生成時",
+    "proof": "取得した結果が生成時",
+    "expired": "再確認してください",
+    "pull": "再確認してください",
+}
+
+
+@pytest.mark.parametrize("case", CASES)
 def test_path_proof_fails_closed(world: World, tmp_path: Path, case: str) -> None:
     world.alert(7)
     number = world.analyze(7)
+    limit = {"unknown": None, "reached": 1}.get(case, 1000)
+    two = ("go/path-injection", 8, [[12, 8], [12, 10, 8]])
+    record_paths(world, tmp_path, (7, FINDING if limit == 1 else two), limit=limit)
+    workflow, job = world.runs[0], world.jobs[number][0]
     run = world.reports[1]["runs"][0]
-    if case == "unknown":
-        run.pop("properties")
-    elif case == "reached":
-        run["properties"]["maxPaths"] = 1
-    record_paths(world, tmp_path)
-    run.pop("properties", None)
-    workflow = world.runs[0]
-    job = world.jobs[number][0]
-    if case == "changed":
-        run["results"][0]["codeFlows"][0]["threadFlows"][0]["locations"].insert(
-            1, _step(10)
-        )
+    flows = run["results"][0]["codeFlows"]
+    step = flows[0]["threadFlows"][0]["locations"][1]["location"]
+    if case == "unrecorded":
+        del job["steps"]
+    elif case == "duplicate":
+        job["steps"] *= 2
+    elif case == "malformed":
+        job["steps"][0]["name"] += "0"
+    elif case == "proof":
+        name = job["steps"][0]["name"]
+        job["steps"][0]["name"] = name[:-1] + ("1" if name[-1] == "0" else "0")
     elif case == "conflict":
         run["properties"] = {"maxPaths": 2000}
+    elif case == "row":
+        world.jobs[number].append(job | {"id": 999})
     elif case == "attempt":
         world.attempt(number, {"go"}, 7)
         world.jobs[number][-1]["steps"] = job["steps"]
@@ -2091,10 +2298,15 @@ def test_path_proof_fails_closed(world: World, tmp_path: Path, case: str) -> Non
         workflow["path"] = ".github/workflows/other.yml"
     elif case == "repository":
         workflow["head_repository"]["full_name"] = "fork/app"
-    elif case == "duplicate":
-        job["steps"] *= 2
-    elif case == "corrupt":
-        job["steps"][0]["name"] += "0"
+    elif case == "result":
+        run["results"].append(run["results"][0] | {"ruleId": "go/zipslip"})
+        run["results"][1]["properties"] = {"github/alertNumber": 9}
+    elif case == "flow":
+        flows.pop()
+    elif case == "line":
+        step["physicalLocation"]["region"]["startLine"] = 13
+    elif case == "text":
+        step["message"]["text"] = "another"
     elif case == "expired":
         world.time += timedelta(days=15)
     elif case == "pull":
@@ -2102,7 +2314,7 @@ def test_path_proof_fails_closed(world: World, tmp_path: Path, case: str) -> Non
     world.run()
     [ticket] = world.opened("yuki")
     evidence = world.material(ticket)["7"]["evidence"]
-    assert "unready" in evidence
+    assert CASES[case] in evidence["unready"]
     if case not in {"expired", "pull"}:
         assert evidence["flows"]
     world.judge(ticket["url"], "yuki", {"alert": 7, "verdict": "false_positive"})
@@ -2115,14 +2327,26 @@ def test_path_proof_fails_closed(world: World, tmp_path: Path, case: str) -> Non
 def test_recheck_upload_before_dismissal(
     world: World, tmp_path: Path, tamper: bool
 ) -> None:
+    for result in world.reports.values():
+        result["runs"][0].pop("properties", None)
     claim(world)
     agree(world)
     record_paths(world, tmp_path)
-    del world.reports[1]["runs"][0]["properties"]
     if tamper:
         world.analyses[0]["sarif_id"] = "another-upload"
     world.run()
     assert world.alerts[7]["state"] == ("open" if tamper else "dismissed")
+
+
+def test_too_many_findings_for_the_record_leave_it_unknown(
+    world: World, tmp_path: Path
+) -> None:
+    world.alert(7)
+    world.analyze(7)
+    many = [(n, ("go/zipslip", 100 + n, [[12, 8]])) for n in range(500)]
+    last = (7, ("go/zipslip", 999, LONG[2]))
+    assert record_paths(world, tmp_path, *many[:300], last) != "unknown"
+    assert record_paths(world, tmp_path, *many, last) == "unknown"
 
 
 def test_refused_delivery_does_not_block_other_findings(world: World) -> None:

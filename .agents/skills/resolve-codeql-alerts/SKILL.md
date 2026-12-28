@@ -36,21 +36,32 @@ Check the named analysis and commit. For each reporting configuration,
 on the default branch, the workflow run and the job's own attempt.
 
 The workflow reads the generated SARIF in the runner's output directory after
-Analyze. The CLI limit and the generated run property must agree. Only the
-limit and a SHA-256 digest (or `unknown`) appear in the **CodeQL paths** step
-name. No extra permissions, artifacts or retention are needed. The command
-already reads Actions jobs across attempts. It accepts this record only from
-the successful job of the default branch workflow, within the existing 14-day
-window. A partial retry can leave a configuration on an earlier attempt.
+Analyze. The CLI limit and the generated run property must agree. The
+**CodeQL paths** step name has the limit, a hexadecimal bit mask, five checks of
+one digit and a SHA-256 digest, or `unknown`. No extra permissions, artifacts or
+retention are needed. The command already reads Actions jobs across attempts. It
+accepts this record only from the successful job of the default branch workflow,
+within the existing 14-day window. A partial retry can leave a configuration on
+an earlier attempt: GitHub lists its job again under the new attempt with the
+same times and steps, and the command goes by the first of these rows. When they
+do not name one job, nothing is accepted.
 
 If the downloaded SARIF lacks `properties.maxPaths`, the command recomputes
 the digest with the job's limit, repository, workflow, commit, configuration,
 run, attempt and SARIF upload ID. It compares all results by rule, locations
-and ordered flow steps, ignoring result order and GitHub-assigned alert numbers.
-A mismatch, even from a change in representation, leaves the paths for
-investigation only. An explicit conflicting limit cannot be overridden.
-A PR cannot supply this record. Older runs without a record still need the
-property in the retrieved SARIF. Never carry a later limit back to an old SHA.
+and ordered flow steps, ignoring the order of results and data flows and
+GitHub-assigned alert numbers. GitHub returns at most 1,000 steps of one result,
+so the mask marks the results that had more, by their position among the sorted
+places. Of these only the rule and location are compared, and their paths stay
+for investigation only. A mismatch, even from a change in representation, leaves
+all paths of the configuration for investigation only. `unready` and the report
+name for each configuration what did not match first: the job or upload, the
+results or their locations, the number of flows or steps, their lines, or their
+messages. A check of one digit misses a difference once in 16 times, and then a
+later one is named; the digest alone decides. An explicit conflicting limit
+cannot be overridden. A PR cannot supply this record. Older runs without a
+record still need the property in the retrieved SARIF. Never carry a later limit
+back to an old SHA.
 
 If the limit was reached, raise `MAX_PATHS` and repeat the analysis. If the
 step is missing or unknown, check the generated property, upload ID and job
