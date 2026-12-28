@@ -1068,6 +1068,7 @@ describe("CI settings", () => {
     );
     const runs = within(config.getByRole("region", { name: "Member runs" }));
     const parallel = runs.getByRole("textbox", { name: "Parallel runs" });
+    expect(parallel).toHaveAccessibleDescription(/Claude Code.*plan allowance/);
     expect(
       await job.findByText(
         "With member runs (1), one job exceeds the CPU limit (estimated 13, limit 12)",

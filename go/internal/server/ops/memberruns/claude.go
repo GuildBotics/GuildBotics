@@ -1,6 +1,8 @@
 package memberruns
 
 import (
+	"encoding/json/v2"
+	"math"
 	"path/filepath"
 	"time"
 
@@ -13,6 +15,9 @@ import (
 // Read as each machine asks: a waiting run follows a changed choice or login.
 type claudeWork struct {
 	data, pkg, contract string
+	declaration         string
+	target              *environment.Claude
+	size                claudeSize
 	// built is why the Hub's own machine has no environment of the tool yet.
 	built func() error
 }
@@ -32,7 +37,9 @@ func claudeRun(run commands.Placing, device *environment.Device) *claudeWork {
 	if run.Command.Claude == nil {
 		return nil
 	}
-	return &claudeWork{run.Host.Data, run.Host.Package, run.Command.Claude.Contract, func() error {
+	view := device.View("")
+	declaration, _ := json.Marshal([]any{device.Image, view.Network, view.DNS}, json.Deterministic(true))
+	return &claudeWork{data: run.Host.Data, pkg: run.Host.Package, contract: run.Command.Claude.Contract, declaration: string(declaration), target: run.Command.Claude, built: func() error {
 		_, err := device.Boot(run.Command.Tools)
 		return err
 	}}
@@ -105,15 +112,56 @@ func (h *Hub) claudeStands(w *Work, machine string) environment.ClaudeState {
 	return environment.ClaudePreparing
 }
 
-// claudeBusy is whether Claude Code works on machine: its login serves one run
-// at a time. h.mu is held.
-func (h *Hub) claudeBusy(machine string) bool {
-	for _, run := range h.active {
-		if run.work.claude != nil && run.place.Runner() == machine {
-			return true
+type claudeSize struct {
+	cpus                             uint8
+	memory, parallel, reserve, slots uint32
+}
+
+func (c *candidate) size() claudeSize {
+	l := c.limits
+	memory := ci.Capacity(c.machine, l).MemoryMiB
+	if c.machine.Commit != nil {
+		memory = min(memory, subSaturating(c.machine.Commit.AvailableMiB, c.usage.MemoryMiB), subSaturating(c.machine.AvailableMemoryMiB, l.MemoryReserveMiB(c.machine.TotalMemoryMiB)))
+	}
+	slots := min(uint64(l.MaxMemberRuns), min(memory, math.MaxUint32)/uint64(max(1, l.MemberMemoryMiB)))
+	return claudeSize{l.MemberCPUs, l.MemberMemoryMiB, l.MaxMemberRuns, l.MemoryReservePercent, uint32(slots)}
+}
+
+// Reserve the next boot for the oldest eligible request. Once a different
+// declaration is waiting, later arrivals cannot prolong the current boot.
+func (h *Hub) planClaude(c *candidate) {
+	for _, a := range h.active {
+		if w := a.work.claude; w != nil && a.place.Runner() == c.name {
+			c.current = w
+			c.committedClaude = addSaturating(c.committedClaude, a.work.allocation.MemoryMiB)
+			c.running++
 		}
 	}
-	return false
+	size := c.size()
+	if c.current != nil {
+		old := c.current.size
+		size.slots = old.slots
+		if old != size {
+			return
+		}
+	}
+	c.boot = size
+	for _, wait := range h.waiting {
+		w := wait.work
+		if w.claude == nil || !c.runs(w, h) {
+			continue
+		}
+		if c.current == nil {
+			c.current = w.claude
+		}
+		if c.current.contract != w.claude.contract || c.current.declaration != w.claude.declaration {
+			break
+		}
+		if c.eligible == nil {
+			c.eligible = map[*Work]bool{}
+		}
+		c.eligible[w] = true
+	}
 }
 
 // claudeLogin is what machine told of its login of contract; h.mu is held.
@@ -151,5 +199,5 @@ func (h *Hub) claudeOn(w *claudeWork, machine string) (refused func(), disk stri
 		h.mu.Lock()
 		defer h.mu.Unlock()
 		h.claudeRefused[machine] = login.ID
-	}, login.Disk
+	}, "areas-" + login.Disk
 }

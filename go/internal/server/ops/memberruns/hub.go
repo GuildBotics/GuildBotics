@@ -13,6 +13,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -541,12 +542,12 @@ func (h *Hub) upkeep(ctx context.Context, source UpkeepSource, selected func() s
 
 // collectMemberDisks removes the old per-member clone disks and build caches whose members are gone.
 func (h *Hub) collectMemberDisks(ctx context.Context, runtime membergit.Volumes, workspaces []string, identityRoot string) {
-	keys, err := runtime.VolumeKeys(ctx, environment.BuildCacheVolumePrefix)
+	keys, err := environment.MemberVolumeKeys(ctx, runtime, environment.BuildCacheVolumePrefix)
 	if err != nil {
 		h.log.Warn("cannot list member build caches", "error", err)
 		return
 	}
-	clones, err := runtime.VolumeKeys(ctx, environment.CloneVolumePrefix)
+	clones, err := environment.MemberVolumeKeys(ctx, runtime, environment.CloneVolumePrefix)
 	if err != nil {
 		h.log.Warn("cannot list old member clone disks", "error", err)
 	}
@@ -571,15 +572,15 @@ func (h *Hub) collectMemberDisks(ctx context.Context, runtime membergit.Volumes,
 		for person := range legacy {
 			key := environment.LegacyCloneKey(workspace, person)
 			if slices.Contains(clones, key) {
-				if err := runtime.RemoveVolume(ctx, environment.CloneVolume(key)); err != nil {
+				if err := environment.RemoveMemberVolume(ctx, runtime, environment.CloneVolume(key)); err != nil {
 					h.log.Warn("cannot remove the old member clone disk", "error", err)
 				}
 			}
 		}
 	}
 	for _, key := range keys {
-		if !keep[environment.BuildCacheOwner(key)] {
-			if err := runtime.RemoveVolume(ctx, environment.BuildCacheVolume(key)); err != nil {
+		if strings.Contains(key, "-claude") || !keep[environment.BuildCacheOwner(key)] {
+			if err := environment.RemoveMemberVolume(ctx, runtime, environment.BuildCacheVolume(key)); err != nil {
 				h.log.Warn("cannot remove unused member build cache", "error", err)
 			}
 		}
@@ -843,7 +844,11 @@ type candidate struct {
 	usage   ci.Usage
 
 	plannedMemoryMiB uint64
-	claudeBusy       bool
+	committedClaude  uint64
+	current          *claudeWork
+	running          uint32
+	boot             claudeSize
+	eligible         map[*Work]bool
 	idleRepositories map[string]bool
 }
 
@@ -870,7 +875,7 @@ func (c *candidate) runs(w *Work, h *Hub) bool {
 // rank is how well the machine suits w, if it can run it at all; others
 // are the machines of the pass.
 func (c *candidate) rank(w *Work, h *Hub, now time.Time, others []*candidate) (rank, bool) {
-	if !c.runs(w, h) || w.claude != nil && c.claudeBusy {
+	if !c.runs(w, h) || w.claude != nil && (!c.eligible[w] || c.running >= c.boot.slots) {
 		return 0, false
 	}
 	checkout := w.checkout
@@ -902,11 +907,29 @@ func (c *candidate) rank(w *Work, h *Hub, now time.Time, others []*candidate) (r
 }
 
 // fits is whether the machine has room for allocation now.
-func (c *candidate) fits(allocation ci.Usage) bool {
+func (c *candidate) fits(w *Work) bool {
+	allocation := c.limits.MemberAllocation()
+	if !c.usage.Plus(allocation).Fits(c.machine, c.limits) {
+		return false
+	}
+	darwin := runtime.GOOS == "darwin"
+	if c.report != nil {
+		darwin = c.report.MemberRuns != nil && c.report.MemberRuns.Darwin
+	}
+	// A Windows boot already paid its entire commit charge. macOS keeps
+	// resident pages until shutdown, including those an idle slot can reuse.
+	if w.claude != nil && c.running > 0 && c.running < c.boot.slots && (c.machine.Commit != nil || darwin) {
+		return true
+	}
 	reserve := c.limits.MemoryReserveMiB(c.machine.TotalMemoryMiB)
-	return addSaturating(c.plannedMemoryMiB, allocation.MemoryMiB) <= subSaturating(c.machine.AvailableMemoryMiB, reserve) &&
-		c.usage.Plus(allocation).Fits(c.machine, c.limits) &&
-		(c.machine.Commit == nil || allocation.MemoryMiB <= subSaturating(c.machine.Commit.AvailableMiB, c.usage.MemoryMiB))
+	if addSaturating(c.plannedMemoryMiB, allocation.MemoryMiB) > subSaturating(c.machine.AvailableMemoryMiB, reserve) {
+		return false
+	}
+	if c.machine.Commit == nil {
+		return true
+	}
+	outstanding := subSaturating(c.usage.MemoryMiB, c.committedClaude)
+	return allocation.MemoryMiB <= subSaturating(c.machine.Commit.AvailableMiB, outstanding)
 }
 
 func (c *candidate) remaining() uint64 {
@@ -935,7 +958,6 @@ func (h *Hub) nextAssignment(requesting string, hub *ci.Machine, capacity *branv
 		members := h.usage(HubRunner)
 		candidates = append(candidates, &candidate{name: HubRunner, machine: hub, limits: capacity.Limits,
 			usage:            members.Plus(ci.Usage{MemoryMiB: capacity.CI.MemoryMiB}),
-			claudeBusy:       h.claudeBusy(HubRunner),
 			idleRepositories: h.idleRepositories(HubRunner, nil)})
 	}
 	for _, runner := range capacity.Remote {
@@ -946,11 +968,14 @@ func (h *Hub) nextAssignment(requesting string, hub *ci.Machine, capacity *branv
 		members := h.usage(runner.Name)
 		usage := members.Plus(ci.Usage{MemoryMiB: ready.CI.MemoryMiB})
 		candidates = append(candidates, &candidate{name: runner.Name, report: &ready.Report, machine: ready.Report.Machine,
-			usage: usage, limits: ready.Limits, claudeBusy: h.claudeBusy(runner.Name),
+			usage: usage, limits: ready.Limits,
 			idleRepositories: h.idleRepositories(runner.Name, ready.Report.MemberRuns)})
 	}
 	if !slices.ContainsFunc(candidates, func(c *candidate) bool { return c.name == requesting }) {
 		return 0, "", false
+	}
+	for _, c := range candidates {
+		h.planClaude(c)
 	}
 	now := h.clock().Now()
 	type ranked struct {
@@ -962,7 +987,7 @@ func (h *Hub) nextAssignment(requesting string, hub *ci.Machine, capacity *branv
 		best, found := rank(0), false
 		for _, c := range candidates {
 			r, ok := c.rank(w.work, h, now, candidates)
-			if ok && (c.name == HubRunner || c.fits(c.limits.MemberAllocation())) && (!found || r < best) {
+			if ok && (c.name == HubRunner || c.fits(w.work)) && (!found || r < best) {
 				best, found = r, true
 			}
 		}
@@ -985,7 +1010,7 @@ func (h *Hub) nextAssignment(requesting string, hub *ci.Machine, capacity *branv
 			}
 			isHub := c.name == HubRunner
 			hubEligible = hubEligible || isHub
-			if isHub && hubBlocked || !c.fits(c.limits.MemberAllocation()) {
+			if isHub && hubBlocked || !c.fits(w.work) {
 				continue
 			}
 			score := [4]uint64{uint64(r), boolInt(isHub), math.MaxUint64 - c.remaining(), boolInt(c.name != requesting)}
@@ -1001,11 +1026,19 @@ func (h *Hub) nextAssignment(requesting string, hub *ci.Machine, capacity *branv
 		if selected.name == requesting {
 			snapshot, _ := selected.snapshot(w.work)
 			w.work.allocation = selected.limits.MemberAllocation()
+			if work := w.work.claude; work != nil {
+				work.size = selected.boot
+				if work.target != nil {
+					work.target.Slots, work.target.LogicalCPUs = selected.boot.slots, selected.machine.LogicalCPUs
+				}
+			}
 			return next.index, snapshot, true
 		}
 		allocation := selected.limits.MemberAllocation()
 		selected.usage = selected.usage.Plus(allocation)
-		selected.claudeBusy = selected.claudeBusy || w.work.claude != nil
+		if w.work.claude != nil {
+			selected.running++
+		}
 		selected.plannedMemoryMiB += allocation.MemoryMiB
 		if checkout := w.work.checkout; checkout != nil &&
 			(selectedRank == rankIdle || selectedRank == rankExisting && h.locations[checkout.Key].Closed) {

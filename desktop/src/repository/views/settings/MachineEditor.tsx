@@ -144,7 +144,13 @@ const LIMIT_GROUPS: { title: MessageKey; help: MessageKey; fields: LimitField[] 
     title: "ci.settings.memberRunsSwitch",
     help: "ci.settings.memberRunsSwitchHelp",
     fields: [
-      { key: "max_member_runs", label: "ci.settings.parallelRuns", min: 1, max: 64 },
+      {
+        key: "max_member_runs",
+        label: "ci.settings.parallelRuns",
+        description: "ci.settings.parallelRunsHelp",
+        min: 1,
+        max: 64,
+      },
       { key: "member_cpus", label: "ci.settings.memberCpus", min: 1, max: 255 },
       { key: "member_memory_mib", label: "ci.settings.memberMemory", min: 1, max: 4294967295 },
     ],
@@ -613,7 +619,9 @@ function RunnerFields({
                               <Text key={resource} size="xs">
                                 {t(
                                   other_count === 0
-                                    ? "ci.settings.exceedsAlone"
+                                    ? key === "max_jobs"
+                                      ? "ci.settings.exceedsAlone"
+                                      : "ci.settings.runExceedsAlone"
                                     : key === "max_jobs"
                                       ? "ci.settings.exceedsWithRuns"
                                       : "ci.settings.exceedsWithJobs",

@@ -124,6 +124,8 @@ type Entry struct {
 	// another machine reaches only through the host: its ports and the
 	// guest paths of its mounts. Shareable are the guest paths of the
 	// read-only mounts another machine may be given a copy of.
+	// RelayPorts are the runner-local listeners for the Hub ports, in order.
+	RelayPorts []uint16
 	LentPorts  []uint16
 	LentMounts []string
 	Shareable  []string
@@ -191,6 +193,11 @@ func Run(ctx context.Context, guest Guest, host Host, c Command, s Session, warn
 	if s.Resources != nil {
 		s.Resources.CPUs, s.Resources.MemoryMiB = resources.CPUs, resources.MemoryMiB
 		usage = &s.Resources.Usage
+	}
+	if c.Claude != nil {
+		copy := *c.Claude
+		copy.ReadOnly = c.Access.ReadOnly
+		c.Claude = &copy
 	}
 	return guest.Run(ctx, Entry{
 		Claude:   c.Claude,

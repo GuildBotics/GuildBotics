@@ -1,0 +1,306 @@
+package environment
+
+import (
+	"context"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"guildbotics/go/internal/base"
+	"guildbotics/go/internal/vm"
+)
+
+// The runtime boundary records which namespace a process entered, and
+// exposes the actual listeners the microVM can reach.
+type areaRuntime struct {
+	execution
+	stops    []string
+	commands [][]string
+	failure  error
+	busy     bool
+}
+
+func (m *areaRuntime) Capture(_ context.Context, argv []string, _ []byte, _ map[string]string, _ int) ([]byte, error) {
+	m.commands = append(m.commands, argv)
+	if argv[0] == "sh" {
+		switch argv[4] {
+		case "remove":
+			if m.busy {
+				return []byte("busy"), nil
+			}
+		case "usage":
+			return []byte("2000\n1048576\n"), nil
+		case "stop":
+			m.stops = append(m.stops, argv[5])
+			return nil, m.failure
+		}
+	}
+	return nil, nil
+}
+
+func (m *areaRuntime) Exec(_ context.Context, p vm.Process, _ vm.Stop) (vm.Ended, error) {
+	m.commands = append(m.commands, p.Argv)
+	return vm.Ended{}, m.failure
+}
+
+func (m *areaRuntime) RunGuest(_ context.Context, p vm.GuestProcess, _ map[string]string, _ time.Time, _ <-chan struct{}) (vm.Output, error) {
+	m.commands = append(m.commands, p.Argv)
+	return vm.Output{}, nil
+}
+
+func TestClaudeSharesOneBootUntilTheLastWorkLeaves(t *testing.T) {
+	machine := &claudeMachine{reply: "ready", dialogue: func(context.Context, attachRequest) error { return nil }}
+	local := localClaude(t, machine, io.Discard)
+	if _, err := local.Login(t.Context(), newPerson()); err != nil {
+		t.Fatal(err)
+	}
+	runtime := &areaRuntime{}
+	var boots []vm.Boot
+	closed := 0
+	start := func(_ string, b vm.Boot) (execution, func(), error) {
+		boots = append(boots, b)
+		return runtime, func() { closed++ }, nil
+	}
+	pool := &claudePool{admit: make(chan struct{}, 1), changed: make(chan struct{})}
+	const window = "GUILDBOTICS_HOST_URL"
+	run := func(name string, read bool) (*claudeArea, Entry) {
+		t.Helper()
+		host := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, name) }))
+		t.Cleanup(host.Close)
+		port := uint16(host.Listener.Addr().(*net.TCPAddr).Port)
+		cli := local.claude(Recipe{})
+		cli.Slots, cli.LogicalCPUs, cli.ReadOnly = 2, 3, read
+		e := Entry{Claude: &cli, Boot: vm.Boot{CPUs: 2, MemoryMiB: 1024, Network: vm.Network{Domains: []string{"example.org"}, HostPorts: []uint16{port}}, Mounts: []vm.Mount{{Guest: "/work", Host: t.TempDir()}}}, Process: vm.Process{Argv: EntryArgv, Cwd: "/work", Env: map[string]string{window: strings.Replace(host.URL, "127.0.0.1", "host.microsandbox.internal", 1) + "/host"}}}
+		a, err := pool.enter(t.Context(), local.Home, &e, start)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return a, e
+	}
+	check := func(e Entry, name string) {
+		t.Helper()
+		u := strings.Replace(e.Process.Env[window], "host.microsandbox.internal", "127.0.0.1", 1)
+		response, err := http.Get(u)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer response.Body.Close()
+		data, err := io.ReadAll(response.Body)
+		if err != nil || string(data) != name {
+			t.Fatalf("wrong window: %q %v", data, err)
+		}
+	}
+	first, e := run("ticket", false)
+	second, f := run("chat", true)
+	if first.id == second.id || len(boots) != 1 || boots[0].CPUs != 3 || boots[0].MemoryMiB != 2048 || volumeAt(boots[0], "/login") != machine.volumes[0] {
+		t.Fatal("boot did not reuse the existing login at the requested size")
+	}
+	if !strings.Contains(f.Boot.Setup[6], `"allowedDomains":[]`) || !strings.Contains(e.Boot.Setup[6], "example.org") {
+		t.Fatal("policies are not per command")
+	}
+	check(e, "ticket")
+	check(f, "chat")
+	if _, err := first.Exec(t.Context(), e.Process, vm.Stop{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := first.RunGuest(t.Context(), vm.GuestProcess{Argv: []string{"git"}}, nil, time.Time{}, nil); err != nil {
+		t.Fatal(err)
+	}
+	last := runtime.commands[len(runtime.commands)-2:]
+	if last[0][5] != first.id || last[1][5] != first.id || !slices.Contains(last[1], claudeLoginDir) {
+		t.Fatal("Git did not enter the same work with the login hidden")
+	}
+	if m, err := second.Metrics(t.Context()); err != nil || m.CPUMs() != 2 || *m.GuestMiB() != 1 {
+		t.Fatalf("usage %+v %v", m, err)
+	}
+	deleted := make(chan error, 1)
+	go func() { deleted <- local.Delete(t.Context()) }()
+	for {
+		gate, err := base.TryLock(filepath.Join(local.Home, "claude-login.lock"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if gate == nil {
+			break
+		}
+		gate.Release()
+		select {
+		case err := <-deleted:
+			t.Fatalf("early delete: %v", err)
+		case <-time.After(time.Millisecond):
+		}
+	}
+	first.close()
+	if closed != 0 || !slices.Equal(runtime.stops, []string{first.id}) {
+		t.Fatal("stopping one work stopped another")
+	}
+	check(f, "chat")
+	second.close()
+	if err := <-deleted; err != nil || closed != 1 || len(machine.volumes) != 0 {
+		t.Fatalf("delete: %v, closed %d", err, closed)
+	}
+	if _, err := os.Stat(boots[0].Mounts[0].Host); !os.IsNotExist(err) {
+		t.Fatal("exchange directory survived shutdown")
+	}
+}
+
+type areaVolumes struct{ home string }
+
+func (v areaVolumes) Home() string                                       { return v.home }
+func (areaVolumes) RemoveVolume(context.Context, string) error           { return nil }
+func (areaVolumes) VolumeKeys(context.Context, string) ([]string, error) { return nil, nil }
+
+func TestClaudeRetryDuringAnotherWork(t *testing.T) {
+	local := localClaude(t, &claudeMachine{reply: "ready", dialogue: func(context.Context, attachRequest) error { return nil }}, io.Discard)
+	if _, err := local.Login(t.Context(), newPerson()); err != nil {
+		t.Fatal(err)
+	}
+	stale := filepath.Join(local.Home, "claude-exchange", "boot-stale")
+	if err := os.MkdirAll(stale, 0700); err != nil {
+		t.Fatal(err)
+	}
+	pool := &claudePool{admit: make(chan struct{}, 1), changed: make(chan struct{})}
+	machine := &areaRuntime{}
+	boots := 0
+	start := func(_ string, b vm.Boot) (execution, func(), error) {
+		boots++
+		if b.User != "root" {
+			t.Error("area entry depends on the image user")
+		}
+		return machine, func() {}, nil
+	}
+	lease, err := PrepareRunFiles(t.TempDir(), strings.Repeat("a", 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lease.Release()
+	enter := func(mounts ...vm.Mount) *claudeArea {
+		t.Helper()
+		c := local.claude(Recipe{})
+		c.Slots = 2
+		e := Entry{Claude: &c, Boot: vm.Boot{CPUs: 1, MemoryMiB: 512, Mounts: mounts}}
+		a, err := pool.enter(t.Context(), local.Home, &e, start)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return a
+	}
+	other := enter()
+	if _, err := os.Stat(stale); !os.IsNotExist(err) {
+		t.Error("stale exchange survived boot")
+	}
+	write := func(dir, name, value string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(value), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(lease.Path, "a", "old")
+	write(lease.Path, "gone", "old")
+	outside := t.TempDir()
+	if runtime.GOOS != "windows" {
+		if err := os.Symlink(outside, filepath.Join(lease.Path, "link")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	volumes := []string{CloneVolume(VolumeKey("slot")), BuildCacheVolume(VolumeKey("member"))}
+	mounts := []vm.Mount{{Guest: "/work", Host: lease.Path}, {Guest: "/clone", Volume: volumes[0]}, {Guest: "/cache", Volume: volumes[1]}}
+	previous := enter(mounts...)
+	previous.close()
+	for _, v := range volumes {
+		if err := RemoveMemberVolume(t.Context(), areaVolumes{local.Home}, v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	machine.busy = true
+	c := local.claude(Recipe{})
+	c.Slots = 2
+	if _, err := pool.enter(t.Context(), local.Home, &Entry{Claude: &c, Boot: vm.Boot{CPUs: 1, MemoryMiB: 512, Mounts: mounts}}, start); err != ErrRunActive {
+		t.Fatalf("reused busy retired folder: %v", err)
+	}
+	machine.busy = false
+	machine.commands = nil
+	retry := enter(mounts...)
+
+	for i, v := range volumes {
+		if len(machine.commands) <= i || machine.commands[i][4] != "remove" || machine.commands[i][5] != VolumeKey(v) {
+			t.Errorf("missing removal before reuse: %s", v)
+		}
+	}
+
+	dir := filepath.Join(pool.live.exchange, retry.id, "0")
+	if err := os.Remove(filepath.Join(dir, "gone")); err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS != "windows" {
+		link := filepath.Join(dir, "link")
+		if err := os.Remove(link); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Mkdir(link, 0700); err != nil {
+			t.Fatal(err)
+		}
+		write(link, "result", "safe")
+		t.Chdir(dir)
+		socket, err := net.ListenUnix("unix", &net.UnixAddr{Name: "socket", Net: "unix"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		socket.SetUnlinkOnClose(false)
+		socket.Close()
+		t.Chdir(outside)
+	}
+	write(dir, "a", "updated")
+	write(dir, "z", "new")
+	if _, err := retry.Exec(t.Context(), vm.Process{}, vm.Stop{}); err != nil {
+		t.Error(err)
+	}
+	for name, want := range map[string]string{"a": "updated", "z": "new"} {
+		if got, err := os.ReadFile(filepath.Join(lease.Path, name)); err != nil || string(got) != want {
+			t.Errorf("%s: %q %v", name, got, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(lease.Path, "gone")); !os.IsNotExist(err) {
+		t.Error("deleted file survived")
+	}
+	if _, err := os.Stat(filepath.Join(outside, "result")); !os.IsNotExist(err) {
+		t.Error("followed an old link")
+	}
+	if runtime.GOOS != "windows" {
+		if got, err := os.ReadFile(filepath.Join(lease.Path, "link", "result")); err != nil || string(got) != "safe" {
+			t.Error("missing replacement directory")
+		}
+		if _, err := os.Lstat(filepath.Join(lease.Path, "socket")); !os.IsNotExist(err) {
+			t.Error("copied a socket")
+		}
+	}
+	machine.commands = nil
+	retry.close()
+	machine.failure = io.ErrUnexpectedEOF
+	if _, err := other.Exec(t.Context(), vm.Process{}, vm.Stop{}); err != machine.failure {
+		t.Errorf("lost VM failure: %v", err)
+	}
+	other.close()
+	for _, cmd := range machine.commands {
+		if cmd[4] == "remove" {
+			t.Error("removed fresh volume")
+		}
+	}
+	if boots != 1 {
+		t.Fatal("unnecessary reboot")
+	}
+	machine.failure = nil
+	fresh := enter()
+	fresh.close()
+	if boots != 2 {
+		t.Fatal("reused failed VM")
+	}
+}

@@ -13,9 +13,8 @@ import (
 
 const setupLimit = 1024
 
-// Run boots the microVM, runs the host's processes in it while the entry
-// runs, and stops it once entry.Settle has taken the entry's reply: a write
-// the member window accepted before the entry ended still finishes in it.
+// Run keeps the entry and the host processes together until writes settle.
+// Claude entries release just their own area until the last one leaves.
 func (g MicroVM) Run(ctx context.Context, e Entry) (wire.CommandReplyJson, error) {
 	settle := e.settle()
 	var jobs *GuestJobs
@@ -25,12 +24,32 @@ func (g MicroVM) Run(ctx context.Context, e Entry) (wire.CommandReplyJson, error
 			return settle(wire.CommandReplyJson{}, err)
 		}
 	}
+	if e.Claude != nil {
+		area, err := g.join(ctx, &e)
+		if err != nil {
+			refuse(jobs)
+			return settle(wire.CommandReplyJson{}, err)
+		}
+		defer area.close()
+		return g.runEntry(ctx, area, jobs, e)
+	}
 	machine, err := g.start(ctx, &e)
 	if err != nil {
 		refuse(jobs)
 		return settle(wire.CommandReplyJson{}, err)
 	}
 	defer machine.Close()
+	return g.runEntry(ctx, machine, jobs, e)
+}
+
+type execution interface {
+	booted
+	Metrics(context.Context) (vm.Metrics, error)
+	RunGuest(context.Context, vm.GuestProcess, map[string]string, time.Time, <-chan struct{}) (vm.Output, error)
+}
+
+func (g MicroVM) runEntry(ctx context.Context, machine execution, jobs *GuestJobs, e Entry) (wire.CommandReplyJson, error) {
+	settle := e.settle()
 	return settleBeforeStopping(func() (wire.CommandReplyJson, error) {
 		return g.measured(ctx, machine, e)
 	}, settle, func(stopped <-chan struct{}) {
@@ -42,10 +61,10 @@ func (g MicroVM) Run(ctx context.Context, e Entry) (wire.CommandReplyJson, error
 
 // measured samples until the entry returns. Settlement may wait for the
 // Hub to acknowledge these counters, so it is outside the timed interval.
-func (g MicroVM) measured(ctx context.Context, machine *vm.Machine, e Entry) (reply wire.CommandReplyJson, err error) {
+func (g MicroVM) measured(ctx context.Context, machine execution, e Entry) (reply wire.CommandReplyJson, err error) {
 	usage := e.Usage
 	if usage == nil {
-		return g.ran(ctx, machine, e)
+		return g.runProcess(ctx, machine, e)
 	}
 	sample := func() *vm.Metrics {
 		sampleCtx, cancel := context.WithTimeout(ctx, sampling.Interval)
@@ -64,7 +83,7 @@ func (g MicroVM) measured(ctx context.Context, machine *vm.Machine, e Entry) (re
 	}
 	started := time.Now()
 	err = sampling.Observe(func() error {
-		reply, err = g.ran(ctx, machine, e)
+		reply, err = g.runProcess(ctx, machine, e)
 		return err
 	}, sample, record)
 	usage.DurationMs = new(uint64(time.Since(started).Milliseconds()))
@@ -73,11 +92,6 @@ func (g MicroVM) measured(ctx context.Context, machine *vm.Machine, e Entry) (re
 }
 
 func (g MicroVM) start(ctx context.Context, e *Entry) (*vm.Machine, error) {
-	if e.Claude != nil {
-		if err := e.Claude.Apply(&e.Boot, &e.Process); err != nil {
-			return nil, err
-		}
-	}
 	boot := e.Boot
 	boot.Log = g.Log
 	return g.Runtime.Start(ctx, boot)
@@ -87,6 +101,13 @@ func (g MicroVM) start(ctx context.Context, e *Entry) (*vm.Machine, error) {
 type booted interface {
 	Capture(ctx context.Context, argv []string, input []byte, env map[string]string, limit int) ([]byte, error)
 	Exec(ctx context.Context, p vm.Process, stop vm.Stop) (vm.Ended, error)
+}
+
+func (g MicroVM) runProcess(ctx context.Context, machine execution, e Entry) (wire.CommandReplyJson, error) {
+	if e.Claude != nil {
+		return finishCommand(machine.Exec(ctx, e.Process, e.Stop))
+	}
+	return g.ran(ctx, machine, e)
 }
 
 // ran starts the guest entry in the microVM and collects its reply.
@@ -142,7 +163,7 @@ func (g MicroVM) log() *slog.Logger {
 
 // serve runs the host's processes in the microVM until stopped, then those
 // it accepted before.
-func serve(ctx context.Context, machine *vm.Machine, jobs *GuestJobs, e Entry, stopped <-chan struct{}) {
+func serve(ctx context.Context, machine execution, jobs *GuestJobs, e Entry, stopped <-chan struct{}) {
 	run := func(job GuestJob) {
 		output, err := machine.RunGuest(ctx, job.Process, e.Process.Env, job.Deadline, e.Stop.Cancelled)
 		job.Reply <- GuestResult{Output: output, Err: err}

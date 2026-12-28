@@ -10,6 +10,7 @@ const MemberLeaseSecs = 60
 
 // MemberInventory is what a runner holds for member runs.
 type MemberInventory struct {
+	Darwin bool `json:"darwin,omitzero"`
 	// Snapshots may be missing: none.
 	Snapshots   []string          `json:"snapshots,omitzero"`
 	Checkouts   []string          `json:"checkouts"`
