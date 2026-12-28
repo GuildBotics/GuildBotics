@@ -424,7 +424,8 @@ and the search fails or is incomplete, still present the complete draft,
 stating the conditions tried and that duplicates could not be ruled out;
 reference any closed match in Related. If a completed search finds no match,
 prepare the draft as before. Put any needed complete draft in the PR or final report,
-without publishing an Issue or waiting for a reply.
+without publishing an Issue or waiting for a reply. Only for the terms does the
+owner let a daily run [file tickets](#file-and-follow-the-tickets) itself.
 If checks cannot run in the available environment, preserve the patch and
 record the exact unperformed checks and reason in the PR.
 
@@ -459,12 +460,13 @@ re-evaluates the alerts on the merged locks; the next run reads what is still
 open.
 
 Include the development image check and any rebuild steps in the report.
-Report the version comparison, the alerts resolved, awaiting, and left open, check
-results, held tools, and PR link, and what section 7 asks for. When nothing needs
-updating or attention, do not send a notification if the runner supports silent
-completion. A page that changed, a page or a package that could not be read and
-a check that is due need attention, also without an update. What is only known
-and waiting, as in the last report, does not.
+Report the version comparison, the alerts resolved, awaiting, and left open,
+check results, held tools, and PR link, and what section 7 asks for. When
+nothing needs updating or attention, do not send a notification if the runner
+supports silent completion. A page that changed, a page or a package that could
+not be read and a check that is due need attention, also without an update. What
+is only known and waiting, as in the last report, does not, unless section 7
+asks to tell the owner.
 
 ## 6. Update the client's third-party notices
 
@@ -566,6 +568,10 @@ run that named one part, and then what the update would adopt:
 uv run --no-project --python 3.15 scripts/licenses.py terms
 ```
 
+`terms` does not follow the links of `README.md` and `README.ja.md`. Open those
+that lead outside in every run, and treat one that fails like a page, recorded
+in the topic `guidance`.
+
 A problem of step 1 concerns a version in use: say what it affects and what to
 do until it is solved, and do not hide it behind an update that is not merged.
 Go through each line `terms` prints:
@@ -577,52 +583,72 @@ Go through each line `terms` prints:
   [again](#judge-a-change-of-the-terms). Do not drop the link or name another
   document only to make the check pass.
 - **Leads elsewhere**: open the link and see that it still shows the document it
-  names. Then accept where it leads with `update <url>`. This says nothing of the
-  text, which is compared on its own.
+  names. Then accept where it leads with `update <url>`, which accepts its text
+  too: while that changed or waits for a decision, write only `leads` by hand.
 - **Changed**: read the page and [judge](#judge-a-change-of-the-terms) what
   changed. If no judgment rests on it, accept it with `update <url>`, which
   prints what it read: it has to be the `reads` of this line, or the page changed
   again. Otherwise it needs a human decision.
 - **Could not be read**: try once more. Then report it as not checked, never as
-  unchanged, with the error and the command to try again.
+  unchanged, with the error and the command to try again. The first time, record
+  the failure as `pending` with `until` tomorrow and without a ticket: it waits for
+  the next run, not for a person. A page that already waits for a decision keeps
+  its `pending`: add the failure and its date to the `note`. A line that is `Known`
+  for a failure of an earlier day, and fails again when you try once more, needs a
+  [ticket](#file-and-follow-the-tickets).
 - **Due**: a person has to check it. Do not open the page: its owner restricts
   automated access. Tell the person the question after the date, which for a
   page is its `ask`, and note who answered what in the report. For a topic,
   answer its `recheck` question as far as the repository and the pages allow, and
-  name what only a person can see, such as a contract or a machine. Only that person's answer moves `due`; then accept the
-  topic with `update <topic>`. Only a page with `"fetch": true` is read
-  automatically. Set it only when the site's terms permit that, and give any
-  other page a `due`.
-- **Known, and waiting**: already reported. Nothing to do.
+  name what only a person can see, such as a contract or a machine. Only that
+  person's answer moves `due`; then accept the topic with `update <topic>`. Only
+  a page with `"fetch": true` is read automatically. Set it only when the site's
+  terms permit that, and give any other page a `due`.
+- **Undecided**: a topic, or a page that a person reads, whose decision ran out of
+  time or past its deadline.
+- **As reviewed again**: a page that could not be read, or had changed, is as it
+  was. Say so on its ticket, if it has one, and take `pending` out.
+- **Known, and waiting**, and **tickets to follow**: already reported, so they
+  need no message of their own. Read each ticket all the same, as
+  [below](#follow-them-to-the-end).
 
-For what needs a decision, search the tracker as section 4 says, and comment on
-the ticket that covers it (`open` names the one of a known topic) or put a
-complete draft in the report. Say which topic, version and route it concerns,
-what changed, and what to do until the decision: hold the update, or for a
-version in use, which route to stop using. Then record it, so that the next
-runs follow it instead of reporting it as new:
+For what is not settled in this run, [file or continue a
+ticket](#file-and-follow-the-tickets). Say in the report which topic, version and
+route it concerns, what changed, and what to do until the decision: hold the
+update, or for a version in use, which route to stop using. Once the ticket
+stands, record it, so that the next runs follow it instead of reporting it as new:
 
 ```json
-"pending": {"hash": "<what the page reads now>", "since": "<today>", "until": "<two weeks later at most>", "note": "<ticket, and what is asked>"}
+"pending": {"hash": "<what the page reads now>", "since": "<today>", "until": "<two weeks later at most>", "deadline": "<last day for the decision>", "note": "<ticket, and what is asked>"}
 ```
 
-It goes into the entry of the page or the topic. `hash` is needed only for a
-page that was read. Another change of the page, or the `until` date, brings it
-back. Remove it when the decision is applied.
+It goes into the entry of the page or the topic. `hash` is what `terms` says the
+page reads, or `Its hash`, and a page that could not be read has none.
+`deadline`, which leaves time for the [work](#file-and-follow-the-tickets) after
+it, is needed only when there is one, and `until` is not later than it. Another
+change of the page, the `until` date and the `deadline` bring it back, and so
+does an `until` more than two weeks ahead. Do not move a `deadline` to keep it
+quiet. Remove `pending` when the decision is applied. Name the ticket also in
+`open` of its topic, or of `guidance` when no topic has the page, as `#<number>`
+with `, ` between two. `open` stays until the work is done.
 
 Commit these records to the update branch and push it. They alone need no PR:
-the next one carries them. A human decision that changes a `judgment`,
-`cli_terms.json` or the code needs one now.
+the next one carries them, also with a ground added to a `judgment` that decides
+the same as before. A human decision that changes a `judgment`, `cli_terms.json`
+or the code needs one now.
 
 ### Judge a change of the terms
 
 A changed page is neither a violation nor a permission, and a page that could
 not be read is neither the same nor changed. For each change:
 
-1. Read what is there first: the topic with its `judgment`, `told` and `omitted`,
-   the topic `guidance`, the routes in `cli_terms.json`, and the texts of the
-   version you update. An older text or ticket is no reference.
-2. Compare the sections before and after: the date they take effect, who the
+1. Read what is there first, every time: the topic with its `judgment`, `told`
+   and `omitted`, the topic `guidance`, the routes in `cli_terms.json`, and the
+   texts of the version you update. An older text or ticket is no reference. If
+   you cannot read them, nothing is decided: the page stays unchecked.
+2. Compare what the page says with that record, and with an earlier text where the
+   provider shows one. The record keeps no text of a page, only its hash, so do not
+   claim words it had before. Look at the date they take effect, who the
    parties are, and for whom, which plan, region, condition, exception and
    purpose they hold. Keep apart the contract, the provider's documents and
    examples, our own judgment, and what is only assumed. A condition of another
@@ -646,14 +672,108 @@ not be read is neither the same nor changed. For each change:
    nothing. Whether a use is offered stays a human decision.
 7. Check the links apart from the texts, also those of the record and this
    procedure. Of the links people open, `check` finds one that was dropped or
-   replaced, one that is not among the `pages` and one that only one language has.
-   `terms` finds whether a page of the record still opens, with its section, and
-   a person looks at those with a `due`.
+   replaced, one that is not among the `pages` and one that only one language
+   has. `terms` finds whether a page of the record still opens, with its
+   section, and a person looks at those with a `due`.
 
 A new link needs its page in `pages`: `"fetch": true` where the terms of the site
 permit it, otherwise a `due` and what to look for there in `ask`. `text` names
 the page to compare instead of one that shows its text only in a browser. After
 reading it, record it with `update <url>`, which also keeps where it `leads`.
+
+### File and follow the tickets
+
+The owner's approval is the definition of the daily command,
+`tools/update-dependencies` of the workspace: when it says that its runs file the
+tickets of this section, it is the approval that `--human-approved` states, and
+nobody is asked again. It covers new tickets for the terms in the tracker it
+names. It covers no failed check, no other command, and no change of a ticket's
+assignee, progress, mode or state. Without it, put the complete draft in the
+report instead.
+
+| What was found | What to do |
+| --- | --- |
+| Nothing follows, or the record alone changes | Record the ground. No ticket |
+| It cannot be told whether something has to change: the meaning, whom it holds for, a ground that is gone | An investigation |
+| A person has to look: a contract, a setting, a machine, a page with a `due` | An investigation with `--interactive` |
+| A page could not be read for the first time | No ticket, unless a date it may set would pass before the next run |
+| It could not be read in the next daily run either | An investigation, one for all pages with the same cause |
+| What people read, when they read it, what the code does or what is offered has to change | A correction, also when it is not yet clear how |
+
+An investigation and a correction are two tickets, each looked for on its own.
+One change of the terms that needs both a text and the code gets one correction.
+
+1. **Look for it** before every ticket, and again after a call whose answer is
+   missing or unclear: search the tracker as section 4 says, for the page's
+   address without its section and for the topic, with `"state":"all"`. Compare
+   the topic, the route, the changed section, its date and the open question.
+   What the default branch and the update both show is one matter. An open
+   ticket for the same work gets a comment only if there is something new. A
+   closed one is named as related when the terms changed again or the problem is
+   back. Its correction may also be in use already. Try a search that fails once
+   more; without it, file nothing.
+2. **File it** with one `ticket create --lane new --human-approved`, unassigned,
+   without `--parent`. The mode of a correction follows from its own work: one that
+   can be done and tested in isolation is not interactive because its
+   investigation was. The first line of the body is what the search finds:
+
+   ```
+   Terms: <investigation or correction>, <topic>, <address of the page>, <date it takes effect, or unknown>
+   ```
+
+   Both kinds then say: the provider and the section, what the record says of it,
+   what it says now and from when, the version, contract and route, what
+   GuildBotics does and tells now, what follows, what has to be decided, what to
+   do until then, the deadline, when it is done and how to check it again, and
+   the related tickets. Keep what is not certain apart from the facts. An
+   investigation adds what is not known and why, what is needed to know it and
+   how to get it, and for a page that could not be read each attempt with its
+   time and error, without claiming that it changed. A correction of a text adds
+   where it is and what it says, whom it misleads, the proposed words and when
+   they show, in both languages, on the screens and in the CLI, with the links
+   and the record, and whether people have to choose again. A correction of the
+   code adds the operation and how to reproduce it, why a text is not enough,
+   the limit or the change, whom and which settings it affects, the test, and
+   how to stop and recover. Put in no text of a contract and no secret.
+3. **Read it back**, and give its address in the report with what the owner has to
+   decide. When the search was incomplete, or the ticket is not there, say so with
+   the reason and the complete draft. Record neither `pending` nor `open` then:
+   the next run has to find the matter again.
+4. **Set the deadline** of the decision so that the correction, its release and
+   the update of the machines, or what is done until then, still fit in before
+   the terms take effect. Write both dates in the ticket, with the time you
+   assume for the work. Without a known date, name the next check; for terms in
+   force, the decision is due on the next working day. If changed terms are in
+   force, take effect within two weeks or have no known date, or if the work
+   cannot be done in time, and a version in use is concerned, tell the owner
+   now, marked as urgent, where the report goes, whether or not the ticket could
+   be filed: the route, what to stop using, and what has to be true to use it
+   again. A page that only could not be read is no such change. Only an update
+   that cannot be confirmed is held. The owner decides; no run stops, resumes or
+   sets anything on the Hub, or starts the correction.
+
+#### Follow them to the end
+
+In every run, read the tickets in `open` and `pending`, with their comments and
+PRs, also when nobody is told anything. Name those that could not be read; what
+the record says of their deadlines still counts:
+
+- An investigation has its answer, closed or not: if something has to change,
+  look for the correction and file it, with a link both ways and the grounds,
+  the work left and the deadline. If nothing has to, record why. Then judge the
+  topic again, and take the investigation out of `open` once the correction is
+  in it or the reason is recorded. If the correction could not be filed, leave
+  it there. `pending` of the page then names the correction and what was
+  answered, until the judgment is changed with it. Tell the owner that the
+  investigation can be closed.
+- A correction is merged: check the text, the code and the record of the default
+  branch against its ticket, run `check` and `terms`, and only then take it out
+  of `open`. One that was closed without a merge needs its reason in the record,
+  or goes back to the owner, with `open` and `pending` kept until there is one
+  on the ticket. A bare refusal gives none.
+- The `deadline` is a week away or less, or over, or the page changed again:
+  tell the owner again. For the page, add what is new to the ticket, and then
+  record the new `hash` and `note`.
 
 ### Review what the check found
 
@@ -687,13 +807,14 @@ read its texts, where it came from and how it is used, and set `license` in
   when it is due again. It ends with the version it names.
 
 When the code of a topic changed, `check` prints the topic's `recheck` question.
-Answer it from the change. If the judgment still holds, accept it with
-`update <topic>`, and say why in the PR. When a watched place is gone, first
-name in `code` where it went. If it does not hold, change the code, or ask for a
-human decision. Any other edit of a topic than `pending`, and its removal, is
-accepted with `update <topic>` too. A new `judgment` and a place that is watched
-no more need a human decision first; a new place of the same code, or the next
-version of an exception, does not.
+Answer it from the change. If the judgment still holds, accept it with `update
+<topic>`, and say why in the PR. When a watched place is gone, first name in
+`code` where it went. If it does not hold, change the code, or ask for a human
+decision. Any other edit of a topic than `pending` and `open`, and its removal,
+is accepted with `update <topic>` too. `update` takes `pending` out: put back
+one that is still open. A new `judgment` and a place that is watched no more
+need a human decision first; a new place of the same code, or the next version
+of an exception, does not.
 
 For an AI CLI, `check` and `terms` also name its routes in `cli_terms.json`. When
 the answer is new, change what that file tells of them. A change of the words
@@ -715,7 +836,11 @@ the old one with its lock and `packages.json` from the default branch, run
 
 Name the commit of the default branch and that of the update, each with its own
 results of `check` and `terms`, and how many pages were read. List what changed,
-what could not be checked, what is held and what is due, each with its topic, reason, ticket and how to try again. Keep apart what
+what could not be checked, what is held and what is due, each with its topic,
+reason, ticket and how to try again.
+For each judgment name the commit whose section 7 and record you read, the topic,
+the decision of step 5 with its ground, and whether anything changed. Name the
+tickets filed or continued, and those that could not be. Keep apart what
 was checked today, what rests on the last review, and what waits for a decision.
 For the links, say how many were opened, and name those that were not, with the
 reason, who checks them by hand and until when.

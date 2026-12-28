@@ -844,16 +844,101 @@ def test_changed_terms_are_followed_until_they_are_reviewed(checkout, pages):
 
     def wait(record):
         record["pages"][url]["pending"] = pending | {"hash": seen}
+        record["topics"]["login"]["open"] = "#1, #2"
 
     checkout.record("conditions", wait)
     status, report = checkout.run("terms")
     assert status == 0
-    assert f"changed since {TODAY}: asked in #2" in report
-    assert checkout.run("terms", today="2030-01-20")[0] == 1
+    known = f"since {TODAY}: asked in #2, until 2030-01-20, deadline -"
+    assert f"changed {known}" in report
+    assert "until their work is done (2):\n- #1: login\n- #2: login" in report
+    status, report = checkout.run("check")
+    assert status == 0, report
+    status, report = checkout.run("terms", today="2030-01-20")
+    assert status == 1
+    assert f"reads {seen}." in report
+    assert f" Known {known}" in report
     served["/terms"] += "More."
     assert checkout.run("terms")[0] == 1
 
     assert checkout.run("update", url)[0] == 0
+    assert checkout.run("terms")[0] == 0
+
+
+@pytest.mark.parametrize(
+    "limit",
+    [{"until": "2030-01-25"}, {"until": "2030-01-12", "deadline": "2030-01-11"}],
+)
+@pytest.mark.parametrize("name", ["login", "/manual"])
+def test_nothing_waits_for_long_or_past_its_deadline(checkout, pages, limit, name):
+    pending = {"since": TODAY, "until": "2030-01-24", "note": "asked in #2"}
+
+    def wait(record):
+        entries = record["topics"] | record["pages"]
+        entries[name.replace("/", f"{pages[0]}/")]["pending"] = pending
+
+    checkout.record("conditions", wait)
+    status, report = checkout.run("terms")
+    assert status == 0
+    assert f": undecided since {TODAY}: asked in #2, until 2030-01-24" in report
+
+    pending |= limit
+    checkout.record("conditions", wait)
+    status, report = checkout.run("terms")
+    assert status == 1
+    assert "Undecided (1):" in report
+    assert f" Known since {TODAY}: asked in #2, until {limit['until']}" in report
+
+
+def test_a_failure_is_known_the_next_day_and_ends_when_the_page_is_back(
+    checkout, pages
+):
+    base, served, _ = pages
+    good, served["/terms"] = served["/terms"], 503
+    pending = {"since": TODAY, "until": "2030-01-11", "note": "HTTP Error 503"}
+
+    def fail(record):
+        record["pages"][f"{base}/terms"]["pending"] = pending
+
+    checkout.record("conditions", fail)
+    assert checkout.run("terms")[0] == 0
+    status, report = checkout.run("terms", today="2030-01-11")
+    assert status == 1
+    assert "Not checked, as they could not be read (1):" in report
+    assert f"Known since {TODAY}: HTTP Error 503" in report
+
+    # A failure that is known does not hide that the page or its section is gone.
+    served["/terms"] = 404
+    status, report = checkout.run("terms")
+    assert status == 1
+    assert "Dead links: find where the page went (1):" in report
+    served["/terms"] = PAGE
+    texts = (checkout.root / SERVICES).read_text(encoding="utf-8")
+    for language in ("を見る", "."):
+        edit(checkout.root / SERVICES, f"#one){language}", f"#two){language}")
+    status, report = checkout.run("terms")
+    assert status == 1
+    assert "): no section two" in report
+
+    # What is known of a page covers all that was found on it.
+    served["/terms"] = "Other words. " * 80
+    report = checkout.run("terms")[1]
+    pending["hash"] = report.partition("Its hash: ")[2].split(" Known")[0]
+    checkout.record("conditions", fail)
+    status, report = checkout.run("terms")
+    assert status == 0
+    assert "Known, and waiting for a decision (2):" in report
+    served["/terms"] += "More."
+    assert checkout.run("terms")[0] == 1
+    del pending["hash"]
+    checkout.record("conditions", fail)
+    (checkout.root / SERVICES).write_text(texts, encoding="utf-8")
+
+    served["/terms"] = good
+    status, report = checkout.run("terms", today="2030-01-11")
+    assert status == 1
+    assert "As reviewed again: take the pending entry out (1):" in report
+    assert checkout.run("update", f"{base}/terms")[0] == 0
     assert checkout.run("terms")[0] == 0
 
 
