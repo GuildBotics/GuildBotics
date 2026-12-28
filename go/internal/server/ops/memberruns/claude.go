@@ -17,7 +17,7 @@ type claudeWork struct {
 	data, pkg, contract string
 	declaration         string
 	target              *environment.Claude
-	size                claudeSize
+
 	// built is why the Hub's own machine has no environment of the tool yet.
 	built func() error
 }
@@ -120,55 +120,77 @@ func (h *Hub) claudeStands(w *Work, machine string) environment.ClaudeState {
 	return environment.ClaudePreparing
 }
 
-type claudeSize struct {
+type bootSize struct {
 	cpus                             uint8
 	memory, parallel, reserve, slots uint32
 }
 
-func (c *candidate) size() claudeSize {
+func (c *candidate) size() bootSize {
 	l := c.limits
 	memory := ci.Capacity(c.machine, l).MemoryMiB
 	if c.machine.Commit != nil {
 		memory = min(memory, subSaturating(c.machine.Commit.AvailableMiB, c.usage.MemoryMiB), subSaturating(c.machine.AvailableMemoryMiB, l.MemoryReserveMiB(c.machine.TotalMemoryMiB)))
 	}
 	slots := min(uint64(l.MaxMemberRuns), min(memory, math.MaxUint32)/uint64(max(1, l.MemberMemoryMiB)))
-	return claudeSize{l.MemberCPUs, l.MemberMemoryMiB, l.MaxMemberRuns, l.MemoryReservePercent, uint32(slots)}
+	return bootSize{l.MemberCPUs, l.MemberMemoryMiB, l.MaxMemberRuns, l.MemoryReservePercent, uint32(slots)}
 }
 
-// Reserve the next boot for the oldest eligible request. Once a different
-// declaration is waiting, later arrivals cannot prolong the current boot.
-func (h *Hub) planClaude(c *candidate) {
+type bootPlan struct {
+	size        bootSize
+	declaration string
+	running     uint32
+	eligible    map[*Work]bool
+	blocked     bool
+}
+
+func (w *Work) group() string {
+	if w.claude != nil {
+		return "claude"
+	}
+	return w.workspace
+}
+
+func (w *Work) configKey() string {
+	if w.claude != nil {
+		return w.claude.contract + "\x00" + w.claude.declaration
+	}
+	return w.declaration
+}
+
+// Queue a changed declaration behind active work in its own VM only.
+func (h *Hub) planBoots(c *candidate) {
+	c.boots = map[string]*bootPlan{}
 	for _, a := range h.active {
-		if w := a.work.claude; w != nil && a.place.Runner() == c.name {
-			c.current = w
-			c.committedClaude = addSaturating(c.committedClaude, a.work.allocation.MemoryMiB)
-			c.running++
-		}
-	}
-	size := c.size()
-	if c.current != nil {
-		old := c.current.size
-		size.slots = old.slots
-		if old != size {
-			return
-		}
-	}
-	c.boot = size
-	for _, wait := range h.waiting {
-		w := wait.work
-		if w.claude == nil || !c.runs(w, h) {
+		w := a.work
+		if a.place.Runner() != c.name || w.group() == "" {
 			continue
 		}
-		if c.current == nil {
-			c.current = w.claude
+		b := c.boots[w.group()]
+		if b == nil {
+			size := c.size()
+			size.slots = w.size.slots
+			b = &bootPlan{size: w.size, blocked: size != w.size, declaration: w.configKey(), eligible: map[*Work]bool{}}
+			c.boots[w.group()] = b
 		}
-		if c.current.contract != w.claude.contract || c.current.declaration != w.claude.declaration {
-			break
+		b.running++
+		c.committed = addSaturating(c.committed, w.allocation.MemoryMiB)
+	}
+	for _, wait := range h.waiting {
+		w := wait.work
+		if w.group() == "" || !c.runs(w, h) {
+			continue
 		}
-		if c.eligible == nil {
-			c.eligible = map[*Work]bool{}
+		b := c.boots[w.group()]
+		if b == nil {
+			b = &bootPlan{size: c.size(), declaration: w.configKey(), eligible: map[*Work]bool{}}
+			c.boots[w.group()] = b
 		}
-		c.eligible[w] = true
+		if b.declaration != w.configKey() {
+			b.blocked = true
+		}
+		if !b.blocked {
+			b.eligible[w] = true
+		}
 	}
 }
 

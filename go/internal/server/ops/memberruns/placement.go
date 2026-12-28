@@ -36,6 +36,11 @@ func (p *Placer) Place(ctx context.Context, run commands.Placing) (*commands.Pla
 		app = p.App()
 	}
 	c := run.Command
+	stageFiles := staging{workspace: c.Workspace, person: c.PersonID, kind: c.WorkKind, identity: c.WorkIdentity, data: run.Host.Data, pkg: run.Host.Package}
+	if c.Claude == nil {
+		local := &localGuest{Guest: run.Guest, staging: stageFiles}
+		hubPlaced.Guest, hubPlaced.Checkpoint = local, local.checkpoint
+	}
 	if p.Hub == nil || app == nil && c.Claude == nil {
 		return hubPlaced, nil
 	}
@@ -64,6 +69,12 @@ func (p *Placer) Place(ctx context.Context, run commands.Placing) (*commands.Pla
 		return nil, &commands.PlacementFailure{ErrorType: "CommandError", Say: func(string) string { return err.Error() }}
 	}
 	work.claude = claude
+	if claude == nil {
+		work.workspace = environment.VolumeKey(c.Workspace)
+		view := device.View("")
+		declaration, _ := json.Marshal([]any{device.Image, view.Network, view.DNS}, json.Deterministic(true))
+		work.declaration = string(declaration)
+	}
 	// A run still waiting for a machine when the stop interrupts it has
 	// nothing to save, and leaves its place in the queue.
 	waiting, stop := context.WithCancel(ctx)
@@ -130,13 +141,17 @@ func (p *Placer) Place(ctx context.Context, run commands.Placing) (*commands.Pla
 	}
 	refused, disk := p.Hub.claudeOn(claude, place.Runner())
 	resources := config.Resources{CPUs: uint8(work.allocation.CPUs), MemoryMiB: uint32(work.allocation.MemoryMiB)}
+	size := environment.AreaSize{Slots: work.size.slots, LogicalCPUs: work.logical}
 	lease := place.Lease()
 	if lease == nil {
-		return &commands.Placed{Resources: resources, Guest: run.Guest, Runner: HubRunner, Slot: place.Checkout(), KeepCheckout: c.WorkKind == "chat" || work.checkout != nil && work.checkout.Subject != "", Release: release, LoginRefused: refused, ClaudeDisk: disk}, nil
+		hubPlaced.AreaSize, hubPlaced.Resources = size, resources
+		hubPlaced.Slot, hubPlaced.Release = place.Checkout(), release
+		hubPlaced.KeepCheckout = c.WorkKind == "chat" || work.checkout != nil && work.checkout.Subject != ""
+		hubPlaced.LoginRefused, hubPlaced.ClaudeDisk = refused, disk
+		return hubPlaced, nil
 	}
-	guest := newRemote(run.Guest, lease, staging{workspace: c.Workspace, person: c.PersonID, kind: c.WorkKind,
-		identity: c.WorkIdentity, data: run.Host.Data, pkg: run.Host.Package}, run.Log)
-	return &commands.Placed{Resources: resources, Guest: guest, Runner: lease.Runner(), Slot: lease.Slot(), Release: release,
+	guest := newRemote(run.Guest, lease, stageFiles, run.Log)
+	return &commands.Placed{AreaSize: size, Resources: resources, Guest: guest, Runner: lease.Runner(), Slot: lease.Slot(), Release: release,
 		Checkpoint: guest.Checkpoint, LoginRefused: refused, ClaudeDisk: disk}, nil
 }
 

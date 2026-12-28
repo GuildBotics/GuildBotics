@@ -150,13 +150,6 @@ func TestADiskIsHeldOnlyOnceTheMicroVMAnEndedProcessLeftOnItIsGone(t *testing.T)
 		t.Fatal(err)
 	}
 	release()
-	// Where any disk will do, the next one is taken instead.
-	pool := []Mount{{Guest: "/a", Volume: "fixture-a", VolumePool: true}}
-	free, err := holding(home, &destroyedVMs{}, errors.New("the microVM is busy")).holdDisks(t.Context(), "vm-4", pool)
-	if err != nil || pool[0].Volume != "fixture-a-2" {
-		t.Fatalf("%q %v", pool[0].Volume, err)
-	}
-	free()
 	if !slices.Equal(destroyed.names, []string{"vm-left", "vm-left"}) {
 		t.Errorf("destroyed %q", destroyed.names)
 	}
@@ -218,37 +211,4 @@ func TestWhatAMicroVMHoldsIsReleasedOnlyOnceItIsRemoved(t *testing.T) {
 			t.Fatal("not released once removed")
 		}
 	})
-}
-
-func TestConcurrentMicroVMsReuseTheFirstFreeDiskInTheirBuildCachePool(t *testing.T) {
-	t.Parallel()
-	mount := func(name string) []Mount {
-		return []Mount{{Guest: "/cache", QuotaMiB: 4096, Volume: name, VolumePool: true}}
-	}
-	names := func(run []Mount) string { return mounts("fixture-guest", run, ScratchMiB)["/cache"].Named }
-	first, second, peer := mount("fixture-cache"), mount("fixture-cache"), mount("fixture-peer-cache")
-	var destroyed destroyedVMs
-	r := holding(t.TempDir(), &destroyed, os.ErrNotExist)
-	take := func(run []Mount) func() {
-		t.Helper()
-		release, err := r.holdDisks(t.Context(), "fixture-guest", run)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return release
-	}
-	freeFirst := take(first)
-	freeSecond := take(second)
-	defer freeSecond()
-	freePeer := take(peer)
-	defer freePeer()
-	if names(first) != "fixture-cache" || names(second) != "fixture-cache-2" || names(peer) != "fixture-peer-cache" {
-		t.Fatalf("wrong cache disks: %q %q %q", names(first), names(second), names(peer))
-	}
-	freeFirst()
-	next := mount("fixture-cache")
-	defer take(next)()
-	if names(next) != names(first) {
-		t.Fatalf("the next run did not reuse %q: %q", names(first), names(next))
-	}
 }

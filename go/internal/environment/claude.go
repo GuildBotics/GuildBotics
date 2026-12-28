@@ -108,7 +108,7 @@ func (c Claude) Apply(b *vm.Boot, p *vm.Process) error {
 	writable := []string{"/tmp"}
 	b.Mounts = slices.Clone(b.Mounts)
 	for _, m := range b.Mounts {
-		if (m.Host != "" || m.Volume != "") && (m.Guest == claudeLoginDir || strings.HasPrefix(m.Guest, claudeLoginDir+"/") || m.Guest == GuestHome || strings.HasPrefix(m.Guest, GuestHome+"/")) {
+		if (m.Host != "" || m.Volume != "" || m.Folder != "") && (m.Guest == claudeLoginDir || strings.HasPrefix(m.Guest, claudeLoginDir+"/") || m.Guest == GuestHome || strings.HasPrefix(m.Guest, GuestHome+"/")) {
 			return refusal(runtimeKeys+"claude_shared_path", "path", m.Guest)
 		}
 		if !m.Readonly {

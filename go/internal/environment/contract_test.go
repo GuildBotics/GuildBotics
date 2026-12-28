@@ -96,7 +96,7 @@ func TestStrictEnvironmentDeclarationsRejectUnknownFieldsAndRequireIPv4DNS(t *te
 	dir := t.TempDir()
 	configDir, templates := filepath.Join(dir, "config"), filepath.Join(dir, "templates")
 	put(t, templates, config.AgentEnvironmentPath, "dns: {nameservers: [1.1.1.1]}")
-	if network, _, err := ReadNetwork(configDir, templates, false, noResolvers(t)); err != nil || !slices.Equal(network.Nameservers, []string{"1.1.1.1"}) {
+	if network, _, err := ReadNetwork(configDir, templates, noResolvers(t)); err != nil || !slices.Equal(network.Nameservers, []string{"1.1.1.1"}) {
 		t.Error(network, err)
 	}
 	for _, invalid := range []string{
@@ -114,12 +114,12 @@ func TestStrictEnvironmentDeclarationsRejectUnknownFieldsAndRequireIPv4DNS(t *te
 		"dns: {nameservers: [1.1.1.1]}\nimage: {reference: x}",
 	} {
 		put(t, configDir, config.AgentEnvironmentPath, invalid)
-		if _, _, err := ReadNetwork(configDir, templates, false, noResolvers(t)); err == nil {
+		if _, _, err := ReadNetwork(configDir, templates, noResolvers(t)); err == nil {
 			t.Errorf("%q", invalid)
 		}
 	}
 	put(t, configDir, config.AgentEnvironmentPath, "dns: {nameservers: [10.0.0.53]}\nnetwork: {mode: unrestricted}")
-	network, _, err := ReadNetwork(configDir, templates, false, noResolvers(t))
+	network, _, err := ReadNetwork(configDir, templates, noResolvers(t))
 	if err != nil || !slices.Equal(network.Nameservers, []string{"10.0.0.53"}) || !network.Unrestricted {
 		t.Error(network, err)
 	}
@@ -136,14 +136,14 @@ func TestDeviceDNSParsingIgnoresIPv6AndDeduplicatesPreservingOrder(t *testing.T)
 	none := func() []string { return nil }
 	for _, declared := range []string{templates, configDir} {
 		put(t, declared, config.AgentEnvironmentPath, "dns: {nameservers: host}")
-		_, _, err := ReadNetwork(configDir, templates, false, none)
+		_, _, err := ReadNetwork(configDir, templates, none)
 		if failure, ok := errors.AsType[*vm.Failure](err); !ok || failure.Key != declarationKeys+"no_device_resolver" ||
 			!slices.Equal(failure.Params, []string{"where", config.AgentEnvironmentPath, "host", "host"}) || !refused(err) {
 			t.Error(declared, err)
 		}
 	}
 	put(t, configDir, config.AgentEnvironmentPath, "dns: {nameservers: []}")
-	_, _, err := ReadNetwork(configDir, templates, false, noResolvers(t))
+	_, _, err := ReadNetwork(configDir, templates, noResolvers(t))
 	if failure, ok := errors.AsType[*vm.Failure](err); !ok || failure.Key != "intelligences.agent_environment.at_path" ||
 		!slices.Equal(failure.Params, []string{"path", declaration}) || keyOf(failure.Cause) != declarationKeys+"no_nameservers" ||
 		failure.Text("en") != declaration+": name at least one nameserver, or 'host'" {
@@ -152,12 +152,12 @@ func TestDeviceDNSParsingIgnoresIPv6AndDeduplicatesPreservingOrder(t *testing.T)
 	if err := os.Remove(declaration); err != nil {
 		t.Fatal(err)
 	}
-	network, view, err := ReadNetwork(configDir, templates, false, func() []string { return []string{"192.168.3.1"} })
+	network, view, err := ReadNetwork(configDir, templates, func() []string { return []string{"192.168.3.1"} })
 	if err != nil || !slices.Equal(network.Nameservers, []string{"192.168.3.1"}) || view.DNS.Declared != "host" {
 		t.Error(network, view, err)
 	}
 	put(t, templates, config.AgentEnvironmentPath, "dns: {nameservers: [10.0.0.53]}")
-	if network, _, err := ReadNetwork(configDir, templates, false, noResolvers(t)); err != nil || !slices.Equal(network.Nameservers, []string{"10.0.0.53"}) {
+	if network, _, err := ReadNetwork(configDir, templates, noResolvers(t)); err != nil || !slices.Equal(network.Nameservers, []string{"10.0.0.53"}) {
 		t.Error(network, err)
 	}
 	for _, c := range []struct {
@@ -189,16 +189,13 @@ func TestDefaultNetworkForGoModuleDownloads(t *testing.T) {
 		t.Fatal(err)
 	}
 	configDir := t.TempDir()
-	for _, readOnly := range []bool{false, true} {
-		network, _, err := ReadNetwork(configDir, templates, readOnly, noResolvers(t))
+	{
+		network, _, err := ReadNetwork(configDir, templates, noResolvers(t))
 		if err != nil {
 			t.Fatal(err)
 		}
-		if network.Unrestricted || network.LocalNetwork || readOnly && len(network.Domains) != 0 {
-			t.Fatalf("unexpected access for readOnly=%v: %+v", readOnly, network)
-		}
-		if readOnly {
-			continue
+		if network.Unrestricted || network.LocalNetwork {
+			t.Fatalf("unexpected access: %+v", network)
 		}
 		for _, host := range []string{"proxy.golang.org", "sum.golang.org", "storage.googleapis.com"} {
 			if !slices.Contains(network.Domains, host) {
@@ -207,19 +204,19 @@ func TestDefaultNetworkForGoModuleDownloads(t *testing.T) {
 		}
 	}
 	put(t, configDir, config.AgentEnvironmentPath, "network: {mode: allowlist, allowed_domains: [example.org]}\ndns: {nameservers: [1.1.1.1]}\n")
-	network, _, err := ReadNetwork(configDir, templates, false, noResolvers(t))
+	network, _, err := ReadNetwork(configDir, templates, noResolvers(t))
 	if err != nil || !slices.Equal(network.Domains, []string{"example.org"}) {
 		t.Errorf("workspace policy was not preserved: %+v, %v", network, err)
 	}
 }
 
-func TestNetworkIsClosedForReadonlyAndRejectsInconsistentDeclarations(t *testing.T) {
+func TestNetworkPreservesTheDeclarationAndRejectsInconsistentRules(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	configDir, templates := filepath.Join(dir, "config"), filepath.Join(dir, "templates")
 	put(t, templates, config.AgentEnvironmentPath, "network:\n  mode: allowlist\n  allowed_domains: [example.org]\ndns:\n  nameservers: [1.1.1.1]\n")
-	network, view, err := ReadNetwork(configDir, templates, true, noResolvers(t))
-	if err != nil || len(network.Domains) != 0 || network.Unrestricted || network.LocalNetwork ||
+	network, view, err := ReadNetwork(configDir, templates, noResolvers(t))
+	if err != nil || !slices.Equal(network.Domains, []string{"example.org"}) || network.Unrestricted || network.LocalNetwork ||
 		!slices.Equal(network.Nameservers, []string{"1.1.1.1"}) {
 		t.Error(network, err)
 	}
@@ -227,7 +224,7 @@ func TestNetworkIsClosedForReadonlyAndRejectsInconsistentDeclarations(t *testing
 		t.Error(string(text))
 	}
 	put(t, templates, config.AgentEnvironmentPath, "network:\n  mode: deny\n  allowed_domains: [example.org]\n")
-	if _, _, err := ReadNetwork(configDir, templates, false, noResolvers(t)); err == nil {
+	if _, _, err := ReadNetwork(configDir, templates, noResolvers(t)); err == nil {
 		t.Error("an inconsistent declaration was read")
 	}
 }

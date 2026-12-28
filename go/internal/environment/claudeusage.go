@@ -20,11 +20,11 @@ type claudeReadings struct {
 
 // ClaudeReading returns immediately, including while a probe is running.
 func ClaudeReading(home string, login ClaudeLogin) *base.ClaudeUsage {
-	value, ok := claudePools.Load(home)
+	value, ok := machinePools.Load(home)
 	if !ok || login.State != ClaudeReady {
 		return nil
 	}
-	r := &value.(*claudePool).readings
+	r := &value.(*machinePool).readings
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if login.ID == r.id {
@@ -33,7 +33,7 @@ func ClaudeReading(home string, login ClaudeLogin) *base.ClaudeUsage {
 	return nil
 }
 
-func (a *claudeArea) sample(ctx context.Context, contract string) {
+func (a *workArea) sample(ctx context.Context, contract string) {
 	r := &a.pool.readings
 	env := map[string]string{"HOME": GuestHome, "CLAUDE_CONFIG_DIR": claudeRoot, "ANTHROPIC_CONFIG_DIR": anthropicRoot, "DISABLE_AUTOUPDATER": "1", "TZ": "UTC"}
 	argv := a.command("probe", GuestHome, GuestArgv("guildbotics.guest.claude_usage", contract))

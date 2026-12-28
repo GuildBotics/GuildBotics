@@ -201,8 +201,8 @@ func TestStagingPreservesGuestMountsAndCopiesOnlyTheAllowedInputs(t *testing.T) 
 	entry := environment.Entry{
 		Boot: vm.Boot{Mounts: []vm.Mount{
 			{Guest: environment.CodeRoot, Host: s.pkg, Readonly: true},
-			{Guest: guestPath(t, cloneRoot), QuotaMiB: environment.CloneVolumeMiB, Volume: environment.CloneVolume(slot)},
-			{Guest: guestPath(t, cache), QuotaMiB: environment.BuildCacheQuotaMiB, Volume: "go-build"},
+			{Guest: guestPath(t, cloneRoot), QuotaMiB: environment.WorkDiskMiB, Folder: environment.CheckoutFolder(slot)},
+			{Guest: guestPath(t, cache), QuotaMiB: environment.BuildCacheQuotaMiB, Folder: "go-build"},
 			{Guest: guestPath(t, cwd), Host: cwd},
 			{Guest: readonly[0], Host: config, Readonly: true},
 			{Guest: readonly[1], Host: members, Readonly: true},
@@ -233,7 +233,7 @@ func TestStagingPreservesGuestMountsAndCopiesOnlyTheAllowedInputs(t *testing.T) 
 		t.Fatalf("read-only copies %v", sharedCopies)
 	}
 	// The runner puts the clones and the build cache on disks of its own.
-	if want := [][2]any{{guestPath(t, cloneRoot), environment.CloneVolumeMiB}, {guestPath(t, cache), environment.BuildCacheQuotaMiB}}; !slices.Equal(disks, want) {
+	if want := [][2]any{{guestPath(t, cloneRoot), environment.WorkDiskMiB}, {guestPath(t, cache), environment.BuildCacheQuotaMiB}}; !slices.Equal(disks, want) {
 		t.Fatalf("disks %v, want %v", disks, want)
 	}
 	if len(mounts) != len(entry.Boot.Mounts) {

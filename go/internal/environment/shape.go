@@ -78,7 +78,7 @@ func shape(host Host, c Command) (*Shape, error) {
 		if goCache, err = GuestPath(dir); err != nil {
 			return nil, err
 		}
-		mounts = append(mounts, vm.Mount{Guest: goCache, QuotaMiB: BuildCacheQuotaMiB, Volume: BuildCacheVolume(VolumeKey(dir)), VolumePool: true})
+		mounts = append(mounts, vm.Mount{Guest: goCache, QuotaMiB: BuildCacheQuotaMiB, Folder: CacheFolder(VolumeKey(dir))})
 	}
 	read, err := inspectedMounts(host, workspace, c.Config, append([]wire.CommandAccessInspectsElem{wire.CommandAccessInspectsElemConfig}, c.Access.Inspects...))
 	if err != nil {
@@ -180,7 +180,7 @@ func launch(host Host, c Command, s Session) (*Launch, error) {
 	if err != nil {
 		return nil, err
 	}
-	// The clone disk and member Git records use the same placement slot.
+	// The checkout folder and member Git records use the same placement slot.
 	if s.CloneSlot != "" && !c.Access.ReadOnly {
 		root, err := GuestPath(clonesDir(c.Workspace, c.PersonID))
 		if err != nil {
@@ -188,7 +188,7 @@ func launch(host Host, c Command, s Session) (*Launch, error) {
 		}
 		for i := range made.Mounts {
 			if made.Mounts[i].Guest == root {
-				made.Mounts[i].Volume = CloneVolume(s.CloneSlot)
+				made.Mounts[i].Folder = CheckoutFolder(s.CloneSlot)
 				break
 			}
 		}
@@ -227,7 +227,7 @@ func (l *Launch) complete(host Host, c Command, s Session) error {
 		"GUILDBOTICS_HOST_URL": s.Window.URL, "GUILDBOTICS_HOST_TOKEN": s.Window.Token,
 		"GUILDBOTICS_RESOLVED_GUEST": resolvedDir + "/resolved.json", "AGNO_TELEMETRY": "false",
 	})
-	if l.Network, _, err = ReadNetwork(c.Config.Source(), filepath.Join(host.Package, "templates"), c.Access.ReadOnly && c.Claude == nil, host.resolvers()); err != nil {
+	if l.Network, _, err = ReadNetwork(c.Config.Source(), filepath.Join(host.Package, "templates"), host.resolvers()); err != nil {
 		return err
 	}
 	l.Network.HostPorts = append(slices.Clip(l.Network.HostPorts), s.Ports...)

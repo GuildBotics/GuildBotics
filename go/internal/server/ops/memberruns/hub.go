@@ -50,10 +50,13 @@ const relocateFromBusyAfter = 120 * time.Second
 // Work is a member run waiting for a machine: Hub-only work, or work with a
 // checkout that any machine holding its snapshot may run.
 type Work struct {
-	reportWait func(string)
-	id         string
-	checkout   *Checkout
-	allocation ci.Usage
+	workspace, declaration string
+	size                   bootSize
+	logical                uint32
+	reportWait             func(string)
+	id                     string
+	checkout               *Checkout
+	allocation             ci.Usage
 	// claude is set for a run of Claude Code.
 	claude *claudeWork
 }
@@ -536,20 +539,19 @@ func (h *Hub) upkeep(ctx context.Context, source UpkeepSource, selected func() s
 		membergit.RemoveRetiredRunnerCheckouts(ctx, h.log, workspace, HubRunner, runtime)
 	}
 	if identityRoot != "" {
-		h.collectMemberDisks(ctx, runtime, sorted, identityRoot)
+		h.collectMemberFolders(ctx, runtime, sorted, identityRoot)
 	}
 }
 
-// collectMemberDisks removes the old per-member clone disks and build caches whose members are gone.
-func (h *Hub) collectMemberDisks(ctx context.Context, runtime membergit.Volumes, workspaces []string, identityRoot string) {
-	keys, err := environment.MemberVolumeKeys(ctx, runtime, environment.BuildCacheVolumePrefix)
+// collectMemberFolders retires obsolete disks and unused cache folders.
+func (h *Hub) collectMemberFolders(ctx context.Context, runtime membergit.Volumes, workspaces []string, identityRoot string) {
+	if err := environment.RetireMemberDisks(ctx, runtime); err != nil {
+		h.log.Warn("cannot retire member disks", "error", err)
+	}
+	keys, err := environment.MemberFolderKeys(runtime, environment.CacheFolderPrefix)
 	if err != nil {
 		h.log.Warn("cannot list member build caches", "error", err)
 		return
-	}
-	clones, err := environment.MemberVolumeKeys(ctx, runtime, environment.CloneVolumePrefix)
-	if err != nil {
-		h.log.Warn("cannot list old member clone disks", "error", err)
 	}
 	keep := map[string]bool{}
 	for _, workspace := range workspaces {
@@ -558,29 +560,13 @@ func (h *Hub) collectMemberDisks(ctx context.Context, runtime membergit.Volumes,
 			h.log.Warn("cannot read member build cache owners", "error", err)
 			return
 		}
-		legacy := make(map[string]bool, len(people))
 		for _, person := range people {
 			keep[BuildCacheKey(workspace, person)] = true
-			legacy[person] = true
-		}
-		dirs, _ := base.WorkspaceArea(workspace).ReadDir(filepath.Join(workspace, ".guildbotics", "local", "member_git"))
-		for _, dir := range dirs {
-			if dir.IsDir() {
-				legacy[dir.Name()] = true
-			}
-		}
-		for person := range legacy {
-			key := environment.LegacyCloneKey(workspace, person)
-			if slices.Contains(clones, key) {
-				if err := environment.RemoveMemberVolume(ctx, runtime, environment.CloneVolume(key)); err != nil {
-					h.log.Warn("cannot remove the old member clone disk", "error", err)
-				}
-			}
 		}
 	}
 	for _, key := range keys {
-		if strings.Contains(key, "-claude") || !keep[environment.BuildCacheOwner(key)] {
-			if err := environment.RemoveMemberVolume(ctx, runtime, environment.BuildCacheVolume(key)); err != nil {
+		if !keep[key] {
+			if err := environment.RemoveMemberFolder(ctx, runtime, environment.CacheFolder(key)); err != nil {
 				h.log.Warn("cannot remove unused member build cache", "error", err)
 			}
 		}
@@ -844,11 +830,8 @@ type candidate struct {
 	usage   ci.Usage
 
 	plannedMemoryMiB uint64
-	committedClaude  uint64
-	current          *claudeWork
-	running          uint32
-	boot             claudeSize
-	eligible         map[*Work]bool
+	committed        uint64
+	boots            map[string]*bootPlan
 	idleRepositories map[string]bool
 }
 
@@ -875,7 +858,7 @@ func (c *candidate) runs(w *Work, h *Hub) bool {
 // rank is how well the machine suits w, if it can run it at all; others
 // are the machines of the pass.
 func (c *candidate) rank(w *Work, h *Hub, now time.Time, others []*candidate) (rank, bool) {
-	if !c.runs(w, h) || w.claude != nil && (!c.eligible[w] || c.running >= c.boot.slots) {
+	if b := c.boots[w.group()]; !c.runs(w, h) || b != nil && (!b.eligible[w] || b.running >= b.size.slots) {
 		return 0, false
 	}
 	checkout := w.checkout
@@ -918,7 +901,7 @@ func (c *candidate) fits(w *Work) bool {
 	}
 	// A Windows boot already paid its entire commit charge. macOS keeps
 	// resident pages until shutdown, including those an idle slot can reuse.
-	if w.claude != nil && c.running > 0 && c.running < c.boot.slots && (c.machine.Commit != nil || darwin) {
+	if b := c.boots[w.group()]; b != nil && b.running > 0 && b.running < b.size.slots && (c.machine.Commit != nil || darwin) {
 		return true
 	}
 	reserve := c.limits.MemoryReserveMiB(c.machine.TotalMemoryMiB)
@@ -928,7 +911,7 @@ func (c *candidate) fits(w *Work) bool {
 	if c.machine.Commit == nil {
 		return true
 	}
-	outstanding := subSaturating(c.usage.MemoryMiB, c.committedClaude)
+	outstanding := subSaturating(c.usage.MemoryMiB, c.committed)
 	return allocation.MemoryMiB <= subSaturating(c.machine.Commit.AvailableMiB, outstanding)
 }
 
@@ -975,7 +958,7 @@ func (h *Hub) nextAssignment(requesting string, hub *ci.Machine, capacity *branv
 		return 0, "", false
 	}
 	for _, c := range candidates {
-		h.planClaude(c)
+		h.planBoots(c)
 	}
 	now := h.clock().Now()
 	type ranked struct {
@@ -1026,18 +1009,18 @@ func (h *Hub) nextAssignment(requesting string, hub *ci.Machine, capacity *branv
 		if selected.name == requesting {
 			snapshot, _ := selected.snapshot(w.work)
 			w.work.allocation = selected.limits.MemberAllocation()
-			if work := w.work.claude; work != nil {
-				work.size = selected.boot
-				if work.target != nil {
-					work.target.Slots, work.target.LogicalCPUs = selected.boot.slots, selected.machine.LogicalCPUs
+			if b := selected.boots[w.work.group()]; b != nil {
+				w.work.size, w.work.logical = b.size, selected.machine.LogicalCPUs
+				if cli := w.work.claude; cli != nil && cli.target != nil {
+					cli.target.Slots, cli.target.LogicalCPUs = b.size.slots, w.work.logical
 				}
 			}
 			return next.index, snapshot, true
 		}
 		allocation := selected.limits.MemberAllocation()
 		selected.usage = selected.usage.Plus(allocation)
-		if w.work.claude != nil {
-			selected.running++
+		if b := selected.boots[w.work.group()]; b != nil {
+			b.running++
 		}
 		selected.plannedMemoryMiB += allocation.MemoryMiB
 		if checkout := w.work.checkout; checkout != nil &&

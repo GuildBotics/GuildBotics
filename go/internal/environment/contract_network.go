@@ -87,12 +87,10 @@ const (
 	hostResolvers = "host"
 )
 
-// ReadNetwork is the network the workspace whose configuration is config
-// declares, or the templates' declaration without one of its own: the same
-// declaration resources and the image are read from. A read-only command
-// reaches no declared domain nor the local network. Resolvers are the
-// device's, for a declaration of "host"; it is called for none other.
-func ReadNetwork(configDir, templates string, readOnly bool, resolvers func() []string) (vm.Network, NetworkView, error) {
+// ReadNetwork loads the workspace policy for a shared VM. A read-only
+// area has only loopback, independent of this policy. A declaration of
+// "host" uses the device's resolvers.
+func ReadNetwork(configDir, templates string, resolvers func() []string) (vm.Network, NetworkView, error) {
 	var view NetworkView
 	invalid := func(err error) (vm.Network, NetworkView, error) {
 		return vm.Network{}, view, &vm.Failure{Key: declarationKeys + "invalid", Cause: err}
@@ -194,13 +192,11 @@ func ReadNetwork(configDir, templates string, readOnly bool, resolvers func() []
 	}
 	view.DNS.Nameservers = nameservers
 	network := vm.Network{
-		Unrestricted: !readOnly && policy.Mode == ModeUnrestricted,
-		LocalNetwork: !readOnly && policy.AllowLocalNetwork,
+		Unrestricted: policy.Mode == ModeUnrestricted,
+		LocalNetwork: policy.AllowLocalNetwork,
 		Nameservers:  nameservers,
 	}
-	if !readOnly {
-		network.Domains = policy.AllowedDomains
-	}
+	network.Domains = policy.AllowedDomains
 	return network, view, nil
 }
 

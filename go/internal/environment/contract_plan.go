@@ -5,23 +5,22 @@ import (
 	"encoding/hex"
 	"path/filepath"
 	"slices"
-	"strings"
 
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/vm"
 )
 
 const (
-	// CloneVolumeMiB is the capacity of the named disk with a member's
+	// WorkDiskMiB is the capacity of the shared disk with members’
 	// clones at one place, build outputs included. The host keeps only what
 	// the disk's files use, so it is the most they may grow to.
-	CloneVolumeMiB uint32 = 256 * 1024
+	WorkDiskMiB uint32 = 256 * 1024
 	// BuildCacheQuotaMiB limits the member's Go build cache.
 	BuildCacheQuotaMiB uint32 = 8 * 1024
 
-	CloneVolumePrefix = "gb-member-clones-"
+	CheckoutFolderPrefix = "gb-member-clones-"
 	// Keep the existing volume namespace so runners can reclaim stale disks.
-	BuildCacheVolumePrefix = "gb-member-sccache-"
+	CacheFolderPrefix = "gb-member-sccache-"
 )
 
 // VolumeKey is the digest of a member's directory on the Hub, which names
@@ -31,23 +30,12 @@ func VolumeKey(path string) string {
 	return hex.EncodeToString(digest[:])
 }
 
-// CloneVolume is the named disk with the clones of a checkout slot.
-func CloneVolume(key string) string { return CloneVolumePrefix + key }
+// CheckoutFolder is the folder holding the clones of a checkout slot.
+func CheckoutFolder(key string) string { return CheckoutFolderPrefix + key }
 
-// BuildCacheVolume is the named disk with a member's Go build cache: the
+// CacheFolder is the directory with a member's Go build cache: the
 // VolumeKey of BuildCacheDir.
-func BuildCacheVolume(key string) string { return BuildCacheVolumePrefix + key }
-
-// BuildCacheOwner is the key of the member who owns this cache disk.
-func BuildCacheOwner(key string) string {
-	owner, _, _ := strings.Cut(key, "-")
-	return owner
-}
-
-// LegacyCloneKey identifies a per-member clone disk from before checkouts had their own disks.
-func LegacyCloneKey(workspace, person string) string {
-	return VolumeKey(clonesDir(workspace, person))
-}
+func CacheFolder(key string) string { return CacheFolderPrefix + key }
 
 // BuildCacheDir is where a member's writable commands find Go build results,
 // so its next clone reuses its dependencies' compilation: one per workspace
@@ -60,13 +48,13 @@ func clonesDir(workspace, person string) string {
 	return filepath.Join(workspace, ".guildbotics", "local", "clones", person)
 }
 
-// cloneMount gives the run its own clone disk at the usual guest path.
+// cloneMount gives the run its own checkout path at the usual guest path.
 func cloneMount(workspace, person string) (vm.Mount, error) {
 	guest, err := GuestPath(clonesDir(workspace, person))
 	if err != nil {
 		return vm.Mount{}, err
 	}
-	return vm.Mount{Guest: guest, QuotaMiB: CloneVolumeMiB}, nil
+	return vm.Mount{Guest: guest, QuotaMiB: WorkDiskMiB}, nil
 }
 
 // RejectWindowsTempMounts refuses host sources under Windows' temporary

@@ -29,8 +29,8 @@ type Mount struct {
 	QuotaMiB uint32
 	// Volume is the runtime's name of a disk that outlives the microVM.
 	Volume string
-	// VolumePool lets the machine use another disk with the same quota when Volume is held.
-	VolumePool bool
+	// Folder identifies a checkout or cache within a shared work disk.
+	Folder string
 }
 
 const (
@@ -107,7 +107,7 @@ func (r *Runtime) holdDisks(ctx context.Context, vm string, list []Mount) (relea
 	}
 	var names []string
 	for _, m := range list {
-		if m.Volume != "" && !m.VolumePool {
+		if m.Volume != "" {
 			names = append(names, m.Volume)
 		}
 	}
@@ -127,23 +127,6 @@ func (r *Runtime) holdDisks(ctx context.Context, vm string, list []Mount) (relea
 			case <-ctx.Done():
 				return nil, ctx.Err()
 			}
-		}
-	}
-	for i := range list {
-		m := &list[i]
-		if m.Volume == "" || !m.VolumePool {
-			continue
-		}
-		root := m.Volume
-		for n := 2; ; n++ {
-			taken, err := take(m.Volume)
-			if err != nil && !errors.Is(err, errLeft) {
-				return nil, err
-			}
-			if taken {
-				break
-			}
-			m.Volume = root + "-" + strconv.Itoa(n)
 		}
 	}
 	return free, nil

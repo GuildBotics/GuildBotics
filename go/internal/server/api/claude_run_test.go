@@ -143,7 +143,7 @@ func TestClaudeCodeWorksOnlyWhereThePersonSignedIn(t *testing.T) {
 		}
 	}
 	relay, plan, _ := first.connect(first.claimMemberRun())
-	if plan.Claude == nil || plan.Claude.Contract != "claude-ai" || plan.Claude.Conversations == "" || plan.Claude.Slots == 0 {
+	if plan.Claude == nil || plan.Claude.Contract != "claude-ai" || plan.Claude.Conversations == "" || plan.Slots == 0 {
 		t.Fatalf("the plan's Claude Code %+v", plan.Claude)
 	}
 	for _, name := range plan.Env {
@@ -169,7 +169,7 @@ func TestClaudeCodeWorksOnlyWhereThePersonSignedIn(t *testing.T) {
 	}
 	parallel := asked(t, f)
 	other, secondPlan, _ := first.connect(first.claimMemberRun())
-	if secondPlan.Claude == nil || secondPlan.Claude.Slots != 2 || secondPlan.Claude.Conversations != plan.Claude.Conversations {
+	if secondPlan.Claude == nil || secondPlan.Slots != 2 || secondPlan.Claude.Conversations != plan.Claude.Conversations {
 		t.Fatal("the two runs do not share the member's conversations")
 	}
 	waiting := asked(t, f)

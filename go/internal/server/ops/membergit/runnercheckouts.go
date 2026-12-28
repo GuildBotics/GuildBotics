@@ -19,6 +19,7 @@ const retiredCheckout = ".retired-"
 
 // Volumes are the microVM runtime's named disks.
 type Volumes interface {
+	Home() string
 	VolumeKeys(ctx context.Context, prefix string) ([]string, error)
 	RemoveVolume(ctx context.Context, name string) error
 }
@@ -95,7 +96,7 @@ func RemoveRetiredRunnerCheckouts(ctx context.Context, log *slog.Logger, workspa
 	if len(found) == 0 {
 		return
 	}
-	slots, err := environment.MemberVolumeKeys(ctx, volumes, environment.CloneVolumePrefix)
+	slots, err := environment.MemberFolderKeys(volumes, environment.CheckoutFolderPrefix)
 	if err != nil {
 		log.Warn("cannot list member clones for retired runner checkouts", "error", err)
 		return
@@ -107,7 +108,7 @@ func RemoveRetiredRunnerCheckouts(ctx context.Context, log *slog.Logger, workspa
 		var removed error
 		for _, slot := range slots {
 			if !placedAgain && RunnerCheckoutKey(hub, slot) == checkout.key {
-				removed = errors.Join(removed, environment.RemoveMemberVolume(ctx, volumes, environment.CloneVolume(slot)))
+				removed = errors.Join(removed, environment.RemoveMemberFolder(ctx, volumes, environment.CheckoutFolder(slot)))
 			}
 		}
 		if removed == nil {

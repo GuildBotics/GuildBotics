@@ -199,7 +199,7 @@ func ReadDevice(ctx context.Context, host Host, workspace string, m Machine) *De
 		d.refuse(declarationError(err), "declaration")
 		return d
 	}
-	if _, network, err := ReadNetwork(configDir, templates, false, host.resolvers()); err != nil {
+	if _, network, err := ReadNetwork(configDir, templates, host.resolvers()); err != nil {
 
 		d.dnsProblem = declarationError(err)
 		d.refuse(d.dnsProblem, "declaration")

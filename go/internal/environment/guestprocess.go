@@ -13,6 +13,7 @@ import (
 // GuestProcesses carry the host's requests to run a process, Git, in a
 // command's running microVM: never a host path, never a credential.
 type GuestProcesses struct {
+	live     sync.Map
 	jobs     chan GuestJob
 	mu       sync.Mutex
 	taken    bool
@@ -20,6 +21,14 @@ type GuestProcesses struct {
 	// closed is closed once the microVM takes no more jobs, and finished
 	// once it has answered those it took.
 	closed, finished chan struct{}
+}
+
+// LivePath resolves a session capture while the VM is still running.
+func (c *GuestProcesses) LivePath(path string) string {
+	if live, ok := c.live.Load(path); ok {
+		return live.(string)
+	}
+	return path
 }
 
 // GuestJob is one process for the microVM to run by Deadline; Reply takes

@@ -7,13 +7,17 @@ trim() {
 }
 case "$1" in
 boot)
-  mkdir -p /run/areas /works/kept /login/projects "$2"
+  echo 1 > /proc/sys/net/ipv6/conf/all/disable_ipv6
+  mkdir -p /run/areas /works/kept
   mount --bind /run/areas /run/areas
   mount --make-private /run/areas
-  mount -t tmpfs login "$2"
-  mkdir "$2/.claude"
-  mount --bind /login "$2/.claude"
-  chown "$3:" "$2" /login
+  if [ -n "$2" ]; then
+    mkdir -p /login/projects "$2"
+    mount -t tmpfs login "$2"
+    mkdir "$2/.claude"
+    mount --bind /login "$2/.claude"
+    chown "$3:" "$2" /login
+  fi
   [ -e /sys/fs/cgroup/cgroup.procs ] || mount -t cgroup2 none /sys/fs/cgroup
   echo "+memory +cpuset" > /sys/fs/cgroup/cgroup.subtree_control
   rm -rf /works/runs
@@ -65,14 +69,33 @@ make)
     shift 5
     mount -t overlay work -o "lowerdir=/,upperdir=$a/upper,workdir=$a/temp" "$a/root"
     cd "$a/root"
-    for d in /proc /sys /dev "$login"; do
-      mkdir -p ".$d"
-      mount --rbind "$d" ".$d"
-    done
     mount -t tmpfs none ./run
-    for file in $(cut -d" " -f5 /proc/self/mountinfo | grep "^/etc/" || true); do
-      mount --bind "$file" ".$file"
-    done
+    if [ -n "$login" ]; then
+      for d in /proc /sys /dev "$login"; do
+        mkdir -p ".$d"
+        mount --rbind "$d" ".$d"
+      done
+      for file in $(cut -d" " -f5 /proc/self/mountinfo | grep "^/etc/" || true); do
+        mount --bind "$file" ".$file"
+      done
+    else
+      mount -t tmpfs none ./dev
+      for d in null zero full random urandom tty; do
+        touch "./dev/$d"
+        mount --bind "/dev/$d" "./dev/$d"
+      done
+      mkdir ./dev/pts ./dev/shm
+      mount -t devpts devpts -o newinstance,ptmxmode=0666,mode=0620 ./dev/pts
+      ln -s pts/ptmx ./dev/ptmx
+      ln -s /proc/self/fd ./dev/fd
+      ln -s fd/0 ./dev/stdin
+      ln -s fd/1 ./dev/stdout
+      ln -s fd/2 ./dev/stderr
+      chmod 1777 ./dev/shm
+      cp -L /etc/hosts ./etc/hosts
+      getent ahostsv4 host.microsandbox.internal | head -1 | cut -d" " -f1 | sed "s/$/ host.microsandbox.internal/" >> ./etc/hosts
+      echo "nameserver 10.0.2.3" > ./etc/resolv.conf
+    fi
     mount --bind "$a/home" ".$home"
     mount --bind "$a/tmp" ./tmp
     while [ "$#" -gt 0 ]; do
@@ -91,7 +114,12 @@ make)
           ;;
         private) src=$a/$2; mkdir "$src" ;;
       esac
-      mkdir -p "$dest"
+      if [ -f "$src" ]; then
+        mkdir -p "$(dirname "$dest")"
+        touch "$dest"
+      else
+        mkdir -p "$dest"
+      fi
       mount --bind "$src" "$dest"
       if [ "$1" = ro ]; then mount -o remount,bind,ro "$dest"; fi
       shift 3
@@ -101,6 +129,18 @@ make)
     umount -l /.old
     rmdir /.old
   ' sh "$a" "$x" "$@"
+  ;;
+network)
+  ip netns add "$id"
+  host=$(getent ahostsv4 host.microsandbox.internal | head -1 | cut -d" " -f1)
+  test -n "$host"
+  ip netns exec "$id" sh -ec "echo 1 > /proc/sys/net/ipv6/conf/all/disable_ipv6; ip link set lo up"
+  ip -n "$id" addr add "$host/32" dev lo
+  # Keep every helper, including the namespace init, in this work group.
+  mode=$3 helper=$4
+  shift 4
+  echo $$ > "$g/cgroup.procs"
+  exec /opt/guildbotics/venv/bin/python -I -c "$helper" start "$id" "$mode" "$host" "$@"
   ;;
 enter|probe)
   if [ "$1" = probe ]; then
@@ -152,6 +192,8 @@ stop)
     until grep -qx "populated 0" "$group/cgroup.events"; do sleep 0.01; done
     rmdir "$group"
   done
+  if [ -e "/run/netns/$id" ]; then ip netns del "$id"; fi
+  rm -f "$ns.pid"
   if mountpoint -q "$ns"; then umount "$ns"; fi
   rm -f "$ns"
   rm -rf "$a" "$x"
