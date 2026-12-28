@@ -69,9 +69,11 @@ func TestAToolIsChosenUnderTheTermsShown(t *testing.T) {
 		}
 	}
 	selected(false, "")
-	choose(shown, http.StatusOK, false, "hub-runner")
+	choose(shown, http.StatusConflict, false, "hub-runner")
+	selected(false, "")
+	choicetest.Download(t, f.Data(), pkg, "codex")
 	selected(false, "current", "hub-runner")
-	problem("not_chosen", "use", "Login kept by the Hub")
+	problem("login_required")
 	choose(shown, http.StatusOK, true, "hub-runner", "fixture-runner")
 	selected(true, "current", "fixture-runner", "hub-runner")
 
@@ -114,7 +116,7 @@ func TestARunAskedForByHandStartsOnlyWithItsToolChosen(t *testing.T) {
 				t.Fatal(err)
 			}
 		}},
-		{"not_chosen", "Login kept by the Hub", func() { choicetest.Download(t, f.Data(), pkg, "codex") }},
+		{"login_required", "", func() { choicetest.Download(t, f.Data(), pkg, "codex") }},
 		{"terms_changed", "", func() {
 			choicetest.Choose(t, f.Data(), pkg, "codex")
 			choicetest.Confirmed(t, f.Data(), "codex", "login", "own")
@@ -508,7 +510,7 @@ func TestAChatRequestWithoutItsToolIsToldAndTheMemberGoesOn(t *testing.T) {
 			id := fmt.Sprintf("M%d", i)
 			appendChat(t, channel, chatMessage(id, id, "@local-"+member+" please do"))
 			eventually(t, "the refusal was not told", func() bool { return len(chatLines(t, channel)) == 2*i+5 })
-			if told := chatLines(t, channel)[2*i+4]["text"].(string); !strings.Contains(told, "Codex cannot be used because “Login kept by the Hub” is not selected") || !strings.HasSuffix(told, "send this request again.") {
+			if told := chatLines(t, channel)[2*i+4]["text"].(string); !strings.Contains(told, "Codex is stopped because the Hub was not allowed to keep its login") || !strings.HasSuffix(told, "send this request again.") {
 				t.Fatal(told)
 			}
 		}

@@ -69,11 +69,9 @@ test("selects a tool by its terms and checks its login without probing missing c
   await terms.getByText("Read more", { exact: true }).click();
   await terms.getByRole("checkbox", { name: "studio" }).check();
   await captureDiagnostics(page, "cli-tool-machines");
-  await terms.getByRole("checkbox", { name: "Select “Login kept by the Hub”" }).check();
-  await captureDiagnostics(page, "cli-tool-terms");
   await terms.getByRole("button", { name: "Save selection" }).click();
   await expect(terms).toHaveCount(0);
-  await expect(row.getByText(/^Downloaded to: /)).toBeVisible();
+  await expect(row.getByText(/^Selected machines: /)).toBeVisible();
   await expect(row.getByText(/^No credentials saved on .+$/)).toBeVisible();
   await captureDiagnostics(page, "cli-tool-selected");
   await expect(row.getByRole("button", { name: "Check again", exact: true })).toBeDisabled();
@@ -112,7 +110,7 @@ test("selects a tool by its terms and checks its login without probing missing c
   await captureDiagnostics(page, "cli-tool-login-delete");
   await deletion.getByRole("button", { name: "Delete the saved Codex login" }).click();
   await expect(row.getByText(/^No credentials saved on .+$/)).toBeVisible();
-  await expect(row.getByText(/^Downloaded to: /)).toBeVisible();
+  await expect(row.getByText(/^Selected machines: /)).toBeVisible();
   await captureDiagnostics(page, "cli-tool-login-deleted");
   // Once chosen, the tool serves schedules and patrols without another choice.
   await page.goto("/setup?section=members&person_id=local-agent&tab=patrol");

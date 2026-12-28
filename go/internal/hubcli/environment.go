@@ -303,7 +303,10 @@ func (e cliEntry) terms(w io.Writer, data, name, language string) error {
 		fmt.Fprintln(w, "\n"+base.T(language, "intelligences.agent_environment.tool."+key,
 			"command", base.ManagedCLICommand(base.ManagedCLI(filepath.Dir(data)), command...)))
 	}
-	if len(choices.View(name).Machines) > 0 {
+	if view := choices.View(name); len(view.Machines) > 0 {
+		if terms.NeedsHub && !view.Login {
+			fmt.Fprintln(w, base.T(language, "intelligences.agent_environment.tool.login_required", "tool", tool.Label))
+		}
 		run("stop_hint", "environment", "select", name)
 	}
 	// A login outlasts the choice.
@@ -315,9 +318,6 @@ func (e cliEntry) terms(w io.Writer, data, name, language string) error {
 		return nil
 	}
 	command := []string{"environment", "select", name, "--judgment", offered.Judgment, "--method", offered.Method}
-	if offered.Login {
-		command = append(command, "--login")
-	}
 	for _, machine := range offered.Machines {
 		command = append(command, "--machine", machine)
 	}
@@ -330,8 +330,7 @@ func (e cliEntry) terms(w io.Writer, data, name, language string) error {
 	return nil
 }
 
-// selectTool replaces what the person chose of the tool. It never asks: what
-// the arguments leave out is not chosen.
+// selectTool confirms all required uses together for the selected machines.
 func (e cliEntry) selectTool(data string, args environmentSelection) error {
 	tool, ok := toollogin.Find(args.Tool)
 	if !ok {
@@ -339,7 +338,7 @@ func (e cliEntry) selectTool(data string, args environmentSelection) error {
 		return errors.New("Unknown provisioned tool.")
 	}
 	err := environment.Choose(data, "", tool.Name, tool.Label,
-		environment.ChoiceRequest{Judgment: args.Judgment, Method: args.Method, Login: args.Login, Machines: args.Machine})
+		environment.ChoiceRequest{Judgment: args.Judgment, Method: args.Method, Login: tool.Kept(), Machines: args.Machine})
 	if errors.Is(err, environment.ErrTermsChanged) {
 		return errors.New(base.T(e.language, "app_api.errors.cli_tool_terms_changed"))
 	}

@@ -1,12 +1,26 @@
 import { useHubStatus, type HubClient } from "../../../HubStatus";
-import { request } from "../../../api/client";
+import { useTranslation } from "react-i18next";
+import { agentToolLoginId } from "../../../setup/AgentEnvironmentCard";
+import { cliToolSelected, useAgentEnvironmentStatus } from "../../../cliAgent";
+import { type EnvironmentToolStatus, request } from "../../../api/client";
 import { ActivityIndicator } from "../../../ui/ActivityIndicator";
 import { SettingsList, SettingsRow } from "./SettingsList";
-import { Box, Button, Card, Checkbox, Code, Group, Stack, Switch, Text } from "@mantine/core";
+import {
+  Anchor,
+  Box,
+  Button,
+  Card,
+  Checkbox,
+  Code,
+  Group,
+  Stack,
+  Switch,
+  Text,
+} from "@mantine/core";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Plus } from "lucide-react";
 import { useState } from "react";
-import { useSearchParams } from "react-router";
+import { Link, useSearchParams } from "react-router";
 import { Header } from "../../../ui/Header";
 import type { CiRunner } from "../../api/types";
 import {
@@ -247,6 +261,9 @@ function MachineList({ view }: { view: MachinesView }) {
   const t = useT();
   const ci = useCiSettings();
   const label = useRunnerLabel();
+  const environment = useAgentEnvironmentStatus(
+    ci.data?.runner.runners.some((runner) => runner.member_runs_enabled) ?? false,
+  );
   // The machine status page opens a machine's settings with ?machine=.
   const [searchParams] = useSearchParams();
   const [editing, setEditing] = useState<string | null>(searchParams.get("machine"));
@@ -255,10 +272,14 @@ function MachineList({ view }: { view: MachinesView }) {
   if (ci.isError) return <ErrorMessage error={ci.error} retry={ci.refetch} />;
   return (
     <SettingsList gap="sm" aria-label={t("machines.title")} className="machine-setting-list">
+      {environment.isError && (
+        <ErrorMessage error={environment.error} retry={environment.refetch} />
+      )}
       {machineRows(view, ci.data.runner.runners, label).map((row) => (
         <MachineItem
           key={row.key}
           row={row}
+          tools={environment.data?.tools}
           schedule={view.schedule}
           open={editing === row.key}
           disabled={saving}
@@ -272,6 +293,7 @@ function MachineList({ view }: { view: MachinesView }) {
 
 function MachineItem({
   row,
+  tools,
   schedule,
   open,
   disabled,
@@ -279,6 +301,7 @@ function MachineItem({
   onSaving,
 }: {
   row: MachineRow;
+  tools: EnvironmentToolStatus[] | undefined;
   schedule: Schedule;
   open: boolean;
   disabled: boolean;
@@ -308,6 +331,9 @@ function MachineItem({
             : row.roles.map((role) => t(`machines.${role}`)).join(" / ")}
         </Text>
         <Box className="machine-setting-work">{runner && <Work runner={runner} />}</Box>
+        {runner?.member_runs_enabled && tools && (
+          <MachineTools runner={runner.name} tools={tools} />
+        )}
       </SettingsRow>
       {open && <MachineEditor row={row} schedule={schedule} onSaving={onSaving} />}
     </div>
@@ -378,5 +404,39 @@ function Work({ runner }: { runner: CiRunner }) {
         <StateBadge>{t("machines.runsOff")}</StateBadge>
       )}
     </>
+  );
+}
+
+function MachineTools({ runner, tools }: { runner: string; tools: EnvironmentToolStatus[] }) {
+  const { t } = useTranslation();
+  const selected = tools.filter((tool) => tool.selection.machines.includes(runner));
+  const names = selected.filter(cliToolSelected).map((tool) => tool.label);
+  return (
+    <Stack gap="xxs" align="flex-start" style={{ gridColumn: "2 / -1" }}>
+      {names.length > 0 && (
+        <Text size="xs">
+          {t("setup.intelligence.environment.chosenTools", {
+            tools: names.join(t("setup.intelligence.environment.separator")),
+          })}
+        </Text>
+      )}
+      {selected
+        .filter((tool) => !cliToolSelected(tool))
+        .map((tool) => (
+          <Anchor
+            key={tool.name}
+            component={Link}
+            size="sm"
+            to={`/setup?section=environment&focus=${encodeURIComponent(agentToolLoginId(tool.name))}`}
+          >
+            {t("setup.intelligence.environment.resaveTool", { tool: tool.label })}
+          </Anchor>
+        ))}
+      {selected.length === 0 && (
+        <Anchor component={Link} size="sm" to="/setup?section=environment">
+          {t("setup.intelligence.environment.chooseTools")}
+        </Anchor>
+      )}
+    </Stack>
   );
 }

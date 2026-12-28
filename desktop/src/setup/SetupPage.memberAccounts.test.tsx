@@ -161,7 +161,8 @@ describe("MembersSection", () => {
     answerOnce("POST " + tokenPath, apiError(403, "forbidden", "Issuance refused."));
     renderSetupPage("/setup?section=members", false, true, "demo");
 
-    await user.click(await screen.findByRole("button", { name: /^Edit / }));
+    const members = await screen.findByRole("list", { name: t("setup.members.title") });
+    await user.click(within(members).getByRole("button", { name: /^Edit / }));
     await user.click(await screen.findByRole("tab", { name: "Review and authentication" }));
     const issue = await screen.findByRole("button", { name: "Issue token" });
     const form = issue.closest("form");
