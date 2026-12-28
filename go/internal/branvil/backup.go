@@ -81,9 +81,6 @@ func (a *App) backup(ctx context.Context, c *caller, input backupInput) (*backup
 	if base.PathWithin(dest, data) {
 		return nil, errInvalid("The backup directory must be outside the data directory.")
 	}
-	if err := emptyDirectory(dest); err != nil {
-		return nil, errInvalid("The backup directory must be new or empty.")
-	}
 
 	input.To = dest
 	return a.writeBackup(ctx, input)
@@ -122,41 +119,78 @@ func (a *App) writeBackup(ctx context.Context, input backupInput) (*backupManife
 		m.Excluded = append(m.Excluded, "CI logs and artifacts")
 	}
 	err := a.Finish(ctx, func(ctx context.Context) error {
-		if err := os.MkdirAll(dest, 0o700); err != nil {
+		dir, err := base.MakeHostDirectory(dest, 0o700)
+		if err != nil {
 			return err
 		}
-		// Reserve the destination before writing any of its other contents.
-		reservation, err := os.OpenFile(filepath.Join(dest, "backup.partial"), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		defer dir.Close()
+		if entries, err := dir.ReadDir(); err != nil || len(entries) != 0 {
+			return errInvalid("The backup directory must be new or empty.")
+		}
+		const partial = "backup.partial"
+		reservation, err := dir.OpenFile(partial, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 		if err != nil {
 			return err
 		}
 		_ = reservation.Close()
-		defer os.Remove(reservation.Name())
-		if err := a.copyBackup(ctx, input, m); err != nil {
-			return err
-		}
-		m.Files, err = checksums(dest, filepath.Base(reservation.Name()))
-		if err != nil {
+		defer dir.Remove(partial)
+		if err := a.copyBackup(ctx, dir, input, m); err != nil {
 			return err
 		}
 		data, err := json.MarshalIndent(m, "", "  ")
 		if err != nil {
 			return err
 		}
-		return base.AtomicWriteMode(filepath.Join(dest, backupManifestName), data, 0o600)
+		if err := checkBackupDirectory(dir); err != nil {
+			return err
+		}
+		return dir.WriteMode(backupManifestName, data, 0o600)
 	})
 	return m, err
 }
 
-func (a *App) copyBackup(ctx context.Context, input backupInput, m *backupManifest) error {
-	dest, withoutCI := input.To, input.WithoutCIFiles
+// Do not report success if the caller can no longer find the reserved directory.
+func checkBackupDirectory(dir *base.Dir) error {
+	current, err := base.OpenHostDirectory(dir.Path(), false)
+	if err != nil {
+		return err
+	}
+	defer current.Close()
+	before, err := dir.File().Stat()
+	if err != nil {
+		return err
+	}
+	after, err := current.File().Stat()
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(before, after) {
+		return errInvalid("Cannot open the backup directory.")
+	}
+	return nil
+}
+
+func (a *App) copyBackup(ctx context.Context, dir *base.Dir, input backupInput, m *backupManifest) error {
+	// Git and bbolt require pathnames. Keep their output in private storage
+	// until it can be transferred through the held destination directory.
+	stage, err := os.MkdirTemp(string(a.Layout), ".backup-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(stage)
 	a.FileDeletions.Lock()
 	defer a.FileDeletions.Unlock()
-	if err := a.backupRepos(ctx, dest, withoutCI, m); err != nil {
+	if err := a.backupRepos(ctx, stage, input.WithoutCIFiles, m); err != nil {
+		return err
+	}
+	if err := checkBackupDirectory(dir); err != nil {
+		return err
+	}
+	if err := m.copyTree(stage, dir, "", "", snapshotFiles); err != nil {
 		return err
 	}
 	if _, err := os.Stat(a.Config.File); err == nil {
-		if err := copyRegular(a.Config.File, Layout(dest).ConfigFile()); err != nil {
+		if err := m.copyFile(a.Config.File, dir, filepath.Base(a.Layout.ConfigFile()), configFile); err != nil {
 			return err
 		}
 	} else if !errors.Is(err, fs.ErrNotExist) {
@@ -165,15 +199,23 @@ func (a *App) copyBackup(ctx context.Context, input backupInput, m *backupManife
 	if lang, err := a.Layout.ownerLanguage(); err != nil {
 		return err
 	} else if lang.Language != "" {
-		if err := base.AtomicWrite(Layout(dest).path(languageFile), []byte(lang.Language)); err != nil {
+		if err := dir.WriteMode(languageFile, []byte(lang.Language), 0o600); err != nil {
+			return err
+		}
+		if err := m.checksum(dir, languageFile); err != nil {
 			return err
 		}
 	}
-	for _, dir := range backupDirs(withoutCI) {
-		if err := copyBackupTree(string(a.Layout), dest, dir, input.LinkCIArtifacts); err != nil {
+	files := liveFiles
+	if input.LinkCIArtifacts {
+		files = liveFilesWithLinks
+	}
+	for _, name := range backupDirs(input.WithoutCIFiles) {
+		if err := m.copyTree(a.Layout.path(name), dir, name, name, files); err != nil {
 			return err
 		}
 	}
+	slices.SortFunc(m.Files, func(a, b backupFile) int { return strings.Compare(a.Path, b.Path) })
 	return nil
 }
 
@@ -268,13 +310,39 @@ func emptyDirectory(path string) error {
 	}
 }
 
-func copyRegular(src, dst string) error {
-	f, err := os.Open(src)
-	if err != nil {
-		return err
+type backupSource int
+
+const (
+	snapshotFiles backupSource = iota
+	configFile
+	liveFiles
+	liveFilesWithLinks
+)
+
+func (s backupSource) live() bool { return s == liveFiles || s == liveFilesWithLinks }
+
+func (m *backupManifest) copyFile(src string, dir *base.Dir, rel string, source backupSource) error {
+	link := source == snapshotFiles || source == liveFilesWithLinks && immutableArtifact(rel)
+	name := filepath.Base(rel)
+	if !link || dir.Link(src, name) != nil {
+		f, err := os.Open(src)
+		// A concurrent upload may have renamed its temporary file.
+		if source.live() && errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		out, err := dir.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if err != nil {
+			return err
+		}
+		if err := fillBackupFile(f, out); err != nil {
+			return err
+		}
 	}
-	defer f.Close()
-	return writeBackupFile(f, dst)
+	return m.checksum(dir, rel)
 }
 
 func writeBackupFile(src io.Reader, dst string) error {
@@ -282,70 +350,75 @@ func writeBackupFile(src io.Reader, dst string) error {
 	if err != nil {
 		return err
 	}
-	_, err = io.Copy(f, src)
+	return fillBackupFile(src, f)
+}
+
+func fillBackupFile(src io.Reader, f *os.File) error {
+	_, err := io.Copy(f, src)
 	return errors.Join(err, f.Sync(), f.Close())
 }
 
 // Only published ZIPs are immutable. Logs and partial uploads can still change.
-func linkArtifact(src, dst, name string) bool {
+func immutableArtifact(name string) bool {
 	ok, _ := filepath.Match("ci/artifacts/*/?*.zip", name)
-	return ok && os.Link(src, dst) == nil
+	return ok
 }
 
-func copyBackupTree(src, dst, dir string, link bool) error {
-	src, dst = filepath.Join(src, dir), filepath.Join(dst, dir)
-	return filepath.WalkDir(src, func(path string, d fs.DirEntry, err error) error {
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		rel, err := filepath.Rel(src, path)
-		if err != nil {
-			return err
-		}
-		to := filepath.Join(dst, rel)
-		switch {
-		case d.IsDir():
-			return os.MkdirAll(to, 0o700)
-		case d.Type().IsRegular():
-			if link && linkArtifact(path, to, filepath.Join(dir, rel)) {
-				return nil
+// copyTree links private snapshot files, and optionally immutable CI artifacts.
+// Walk each destination component through its parent, never through a link.
+func (m *backupManifest) copyTree(src string, parent *base.Dir, subdir, rel string, source backupSource) error {
+	entries, err := os.ReadDir(src)
+	if errors.Is(err, fs.ErrNotExist) && source.live() {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	dir := parent
+	if rel != "" {
+		// The CI trees share the same parent.
+		for _, part := range strings.Split(filepath.ToSlash(subdir), "/") {
+			if err := dir.Mkdir(part, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+				return err
 			}
-			err := copyRegular(path, to)
-			if !errors.Is(err, fs.ErrNotExist) {
+			dir, err = dir.OpenDir(part)
+			if err != nil {
+				return err
+			}
+			defer dir.Close()
+		}
+	}
+	for _, entry := range entries {
+		path := filepath.Join(src, entry.Name())
+		name := filepath.Join(rel, entry.Name())
+		switch {
+		case entry.IsDir():
+			if err := m.copyTree(path, dir, entry.Name(), name, source); err != nil {
+				return err
+			}
+		case entry.Type().IsRegular():
+			if err := m.copyFile(path, dir, name, source); err != nil {
 				return err
 			}
 		default:
-			// Skipping it would report a backup that lacks what it leads to.
 			return errInvalid("The backup cannot copy %s: it is not a regular file or directory.", path)
 		}
-		return nil
-	})
+	}
+	return nil
 }
 
-func checksums(root, ignore string) ([]backupFile, error) {
-	files := []backupFile{}
-	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		if err != nil || !d.Type().IsRegular() {
-			return err
-		}
-		rel, err := filepath.Rel(root, path)
-		if err != nil || rel == ignore {
-			return err
-		}
-		f, err := os.Open(path)
-		if err != nil {
-			return err
-		}
-		defer f.Close()
-		sum := sha256.New()
-		n, err := io.Copy(sum, f)
-		files = append(files, backupFile{filepath.ToSlash(rel), n, hex.EncodeToString(sum.Sum(nil))})
+func (m *backupManifest) checksum(dir *base.Dir, rel string) error {
+	f, err := dir.OpenRegular(filepath.Base(rel))
+	if err != nil {
 		return err
-	})
-	return files, err
+	}
+	defer f.Close()
+	sum := sha256.New()
+	n, err := io.Copy(sum, f)
+	if err == nil {
+		m.Files = append(m.Files, backupFile{filepath.ToSlash(rel), n, hex.EncodeToString(sum.Sum(nil))})
+	}
+	return err
 }
 
 // Restore verifies a backup before replacing a new or empty data directory
@@ -487,7 +560,7 @@ func restoreFile(root *os.Root, entry backupFile, dst string, link bool) error {
 	}
 	defer src.Close()
 	sum := sha256.New()
-	if link && linkArtifact(filepath.Join(root.Name(), entry.Path), dst, entry.Path) {
+	if link && immutableArtifact(entry.Path) && os.Link(filepath.Join(root.Name(), entry.Path), dst) == nil {
 		// Check that the link names the file opened inside the backup root.
 		opened, err := src.Stat()
 		if err != nil {

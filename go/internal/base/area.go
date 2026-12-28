@@ -335,22 +335,31 @@ func (a Area) WriteMode(path string, data []byte, mode fs.FileMode) error {
 
 func (a Area) write(path string, data []byte, mode *fs.FileMode) error {
 	return a.in(path, true, func(dir *Dir, name string) error {
-		if _, err := refuseLink(dir, name); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return err
-		}
-		temporary := name + "." + randomName() + ".tmp"
-		file, err := dir.OpenFile(temporary, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-		if err != nil {
-			return err
-		}
-		if err = fill(file, data, mode); err == nil {
-			err = dir.Rename(temporary, name)
-		}
-		if err != nil {
-			_ = dir.Remove(temporary)
-		}
-		return err
+		return dir.write(name, data, mode)
 	})
+}
+
+// WriteMode atomically replaces a file in the open directory.
+func (dir *Dir) WriteMode(name string, data []byte, mode fs.FileMode) error {
+	return dir.write(name, data, &mode)
+}
+
+func (dir *Dir) write(name string, data []byte, mode *fs.FileMode) error {
+	if _, err := refuseLink(dir, name); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	temporary := name + "." + randomName() + ".tmp"
+	file, err := dir.OpenFile(temporary, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	if err = fill(file, data, mode); err == nil {
+		err = dir.Rename(temporary, name)
+	}
+	if err != nil {
+		_ = dir.Remove(temporary)
+	}
+	return err
 }
 
 // Remove removes the file or the empty directory at path.

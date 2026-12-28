@@ -110,3 +110,47 @@ func TestLandingSweepReadsTheCurrentArchiveState(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestBackupRejectsReplacedDestination(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	data := filepath.Join(root, "data")
+	layout := Layout(data)
+	if err := layout.Create(); err != nil {
+		t.Fatal(err)
+	}
+	s, err := store.Open(layout.DB(), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(layout.path(languageFile), []byte("ja"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	// Git runs in the data directory after the database snapshot.
+	git := filepath.Join(data, "fixture-git")
+	script := `#!/bin/sh
+set -e
+mv ../backup ../original
+mkdir ../backup
+echo keep > ../backup/backup.partial
+printf 'git version fixture\n'
+`
+	if err := os.WriteFile(git, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	dest := filepath.Join(root, "backup")
+	if err := BackupOffline(t.Context(), data, dest, "http://127.0.0.1:7878", git); err == nil {
+		t.Error("backup succeeded after its destination changed")
+	}
+	if b, err := os.ReadFile(filepath.Join(dest, "backup.partial")); err != nil || string(b) != "keep\n" {
+		t.Errorf("replacement marker changed: %q, %v", b, err)
+	}
+	for _, path := range []string{"backup/manifest.json", "backup/owner-language", "original/backup.partial", "original/manifest.json"} {
+		if _, err := os.Stat(filepath.Join(root, path)); !os.IsNotExist(err) {
+			t.Errorf("unexpected %s: %v", path, err)
+		}
+	}
+}
