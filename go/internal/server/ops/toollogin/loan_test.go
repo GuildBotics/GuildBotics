@@ -422,8 +422,10 @@ func TestUsageSealsRotationBeforeFailureAndClearsMarkerOnlyForAValidReading(t *t
 func TestATurnNeverGoesOverToALoginMadeMeanwhile(t *testing.T) {
 	t.Parallel()
 	tool, _ := Find("codex")
+	// Keep repeated logins identical and outside the five-minute refresh window.
+	expiry := time.Now().Add(time.Hour)
 	token := func(marker string) (config.CredentialFiles, string) {
-		files := accountFiles(tool, marker, time.Now().Add(time.Hour).Truncate(time.Hour))
+		files := accountFiles(tool, marker, expiry)
 		value, _, err := tool.access(files)
 		if err != nil {
 			t.Fatal(err)
