@@ -102,8 +102,7 @@ type chatTurn struct {
 		RunID   string `json:"run_id"`
 		Payload struct {
 			Prompt struct {
-				Labels   map[string]string `json:"participant_labels"`
-				EventIDs []string          `json:"event_ids"`
+				EventIDs []string `json:"event_ids"`
 				Messages []struct {
 					Author  string `json:"author"`
 					Content string `json:"content"`
@@ -218,6 +217,135 @@ func TestAMentionInASubscribedChannelGetsTheMembersReplyInItsThread(t *testing.T
 			t.Fatalf("record attributes %v", record.Attributes)
 		}
 	})
+}
+
+// A chat run is told who wrote and who is mentioned by name, in what it is
+// given and in every later reading of the chat; the accounts of the team stay
+// on the Hub. Whoever is not of the team stays told apart.
+func TestAChatRunIsToldPeopleByNameAndNeverTheAccountsOfTheTeam(t *testing.T) {
+	t.Parallel()
+	var channel string
+	var f *servertest.Fixture
+	// What the run read, by where it read it.
+	read := map[string]string{}
+	var turn chatTurn
+	done := make(chan error, 1)
+	work := func(ctx context.Context, e environment.Entry) error {
+		read["input"] = string(e.Process.Stdin)
+		var err error
+		if turn, err = turnOf(e); err != nil {
+			return err
+		}
+		ask := func(name string, args ...string) (map[string]any, error) {
+			status, answer, err := hostCall(ctx, e, "member", map[string]any{"arguments": append(args, "--person", member, "--format", "json")})
+			result, _ := answer["result"].(map[string]any)
+			out, _ := result["stdout"].(string)
+			read[name] = out
+			var told map[string]any
+			if err == nil && (status != 200 || json.Unmarshal([]byte(out), &told) != nil) {
+				err = fmt.Errorf("%s %d %v", name, status, answer)
+			}
+			return told, err
+		}
+		appendChat(t, channel, chatMessage("M3", "M1", "@local-yuki takes over")+
+			strings.ReplaceAll(chatMessage("M4", "M1", "stop it"), "local-owner", "visitor")+
+			strings.ReplaceAll(chatMessage("M5", "M1", "me too"), "local-owner", "newcomer"))
+		eventually(t, "the later posts were not received", func() bool {
+			queue, _ := chatQueue(t, f)
+			return slices.ContainsFunc(queue, func(row map[string]any) bool { return row["event_id"] == "C1:M5" })
+		})
+		if told, err := ask("updates", "chat", "updates"); err != nil || told["status"] != "new_messages" {
+			return fmt.Errorf("updates %v: %w", told, err)
+		}
+		if _, err := ask("thread", "chat", "inspect", "thread", "--channel-id", "C1", "--thread-id", "M1"); err != nil {
+			return err
+		}
+		if _, err := ask("context", "context"); err != nil {
+			return err
+		}
+		if err := hostMember(ctx, e, "@yuki please. @user_1", "chat", "reply", "--channel-id", "C1", "--thread-id", "M1"); err != nil {
+			return err
+		}
+		_, answer, err := hostCall(ctx, e, "evidence", map[string]any{})
+		if err != nil {
+			return err
+		}
+		read["evidence"] = string(must(json.Marshal(answer)))
+		return hostMember(ctx, e, "Done.", "chat", "complete", "--status", "done")
+	}
+	f, _ = runFixture(t, func(ctx context.Context, e environment.Entry) (wire.CommandReplyJson, error) {
+		err := work(ctx, e)
+		select {
+		case done <- err:
+		default:
+		}
+		return wire.CommandReplyJson{}, err
+	})
+	configureChat(t, f, "local")
+	addAgent(t, f, "yuki", "Yuki", true)
+	addAgent(t, f, "ken", "Ken", true)
+	channel = chatChannel(f)
+	replaceFixtureFile(t, channel, strings.ReplaceAll(chatMessage("M1", "M1", "The design is stuck."), "local-owner", "visitor")+
+		chatMessage("M2", "M1", "@local-"+member+" ask @local-yuki"))
+	f.RunService(t)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the reply was not posted", func() bool { return len(replies(t, channel, "@local-yuki please. user_1")) == 1 })
+	stopScheduler(t, f, false)
+
+	for where, text := range read {
+		// Ken neither wrote nor was mentioned; Yuki is told by name only.
+		for _, account := range []string{"local-ken", "local-yuki", "local-owner"} {
+			if strings.Contains(text, account) {
+				t.Errorf("%s tells the account %s", where, account)
+			}
+		}
+	}
+	if got := turn.Invocation.Payload.Prompt.Messages; len(got) != 2 || got[0].Author != "user_1" || got[1].Author != "owner" || got[1].Content != "@"+member+" ask @yuki" {
+		t.Errorf("messages %+v", got)
+	}
+	type message struct {
+		Author string `json:"author"`
+		Text   string `json:"text"`
+	}
+	rows := func(where string) []message {
+		var told struct {
+			Messages []message `json:"messages"`
+		}
+		if err := json.Unmarshal([]byte(read[where]), &told); err != nil {
+			t.Fatal(err)
+		}
+		return told.Messages
+	}
+	// Nobody has named the newcomer, who joined after the run was given its input.
+	later := []message{{"owner", "@yuki takes over"}, {"user_1", "stop it"}, {"", "me too"}}
+	if got := rows("updates"); !slices.Equal(got, later) {
+		t.Errorf("updates %+v", got)
+	}
+	if got := rows("thread"); !slices.Equal(got, append([]message{{"user_1", "The design is stuck."}, {"owner", "@" + member + " ask @yuki"}}, later...)) {
+		t.Errorf("thread %+v", got)
+	}
+	// The guest proves with these that the thread is still the one it was given.
+	var given struct {
+		Invocation struct {
+			Payload struct {
+				Prompt struct {
+					Snapshot []any `json:"source_snapshot"`
+				} `json:"prompt"`
+			} `json:"payload"`
+		} `json:"invocation"`
+	}
+	var thread struct {
+		Messages []any `json:"messages"`
+	}
+	if json.Unmarshal([]byte(read["input"]), &given) != nil || json.Unmarshal([]byte(read["thread"]), &thread) != nil ||
+		!reflect.DeepEqual(given.Invocation.Payload.Prompt.Snapshot, thread.Messages[:2]) {
+		t.Errorf("snapshot %v, thread %v", given, thread)
+	}
+	if !strings.Contains(read["context"], `"@yuki"`) {
+		t.Errorf("no mention of Yuki in %s", read["context"])
+	}
 }
 
 // A message that does not address the member is settled without a run,
@@ -584,7 +712,7 @@ func TestASlackMentionOverSocketModeIsAckedAndGetsTheMembersReply(t *testing.T) 
 		t.Fatalf("acks %v", acks)
 	}
 	prompt := replier.given()[0].Invocation.Payload.Prompt
-	if prompt.Labels["U0PEER"] != "peer" || prompt.Labels["U0OTHER"] != "agent_1" || len(prompt.Messages) == 0 || prompt.Messages[0].Author != "peer" || prompt.Messages[0].Content != "@"+member+" from @peer" {
+	if len(prompt.Messages) != 2 || prompt.Messages[1].Author != "agent_1" || prompt.Messages[0].Author != "peer" || prompt.Messages[0].Content != "@"+member+" from @peer" {
 		t.Errorf("prompt %+v", prompt)
 	}
 	if reply.Form.Get("channel") != "C0GENERAL" || reply.Form.Get("thread_ts") != ts || reply.Form.Get("text") != "<@U0PEER> On it. agent_1" {
@@ -601,6 +729,29 @@ func TestASlackMentionOverSocketModeIsAckedAndGetsTheMembersReply(t *testing.T) 
 		if call.Authorization != "Bearer "+kind+"-fixture" {
 			t.Fatalf("%s carried %q", call.Method, call.Authorization)
 		}
+	}
+}
+
+// While several people are registered, their posts instruct nothing and are
+// read as an unregistered person's. The member still reaches them by name.
+func TestAReplyMentionsAPersonWhoInstructsNothing(t *testing.T) {
+	t.Parallel()
+	replier := &answering{text: "@owner which one? @user_1"}
+	f, _ := runFixture(t, replier.guest)
+	configureChat(t, f, "local")
+	addAgent(t, f, "ken", "Ken", true)
+	replaceFixtureFile(t, filepath.Join(f.Root, "identity/.guildbotics/config/team/members/guest/identity.yml"), "person_id: guest\nname: Guest\nperson_type: human\n")
+	channel := chatChannel(f)
+	replaceFixtureFile(t, channel, chatMessage("M1", "M1", "Pick one.")+
+		strings.ReplaceAll(chatMessage("M2", "M1", "@local-"+member+" ask the owner"), "local-owner", "local-ken"))
+	f.RunService(t)
+	eventually(t, "the member did not reply", func() bool { return len(chatLines(t, channel)) == 3 })
+	stopScheduler(t, f, false)
+	if got := replier.given()[0].Invocation.Payload.Prompt.Messages; got[0].Author != "user_1" {
+		t.Errorf("messages %+v", got)
+	}
+	if said := chatLines(t, channel)[2]["text"]; said != "@local-owner which one? user_1" {
+		t.Errorf("said %v", said)
 	}
 }
 
@@ -758,6 +909,11 @@ func testLocalChatInstruction(t *testing.T, explicit bool) {
 				if err != nil || answer["result"].(map[string]any)["exit_code"] != float64(0) {
 					return wire.CommandReplyJson{}, fmt.Errorf("forward: %v %v", answer, err)
 				}
+				// The run tells a model what it passed on, by name.
+				_, answer, err = hostCall(ctx, e, "evidence", map[string]any{})
+				if told := string(must(json.Marshal(answer))); err != nil || !strings.Contains(told, ticket) || strings.Contains(told, "local-") {
+					return wire.CommandReplyJson{}, fmt.Errorf("evidence: %s %v", told, err)
+				}
 			} else if err := hostMember(ctx, e, "ignored", "ticket", "comment", "--url", ticket); err == nil || !strings.Contains(err.Error(), "original messages") {
 				return wire.CommandReplyJson{}, fmt.Errorf("chat write: %v", err)
 			}
@@ -772,7 +928,7 @@ func testLocalChatInstruction(t *testing.T, explicit bool) {
 		summary, status := "Which order?", "asking"
 		if raw := inv.Payload["chat_instructions"]; len(raw) > 0 {
 			var batch []map[string]string
-			if err := json.Unmarshal(raw, &batch); err != nil || len(batch) != 1 || batch[0]["text"] != original || batch[0]["thread_id"] != "M1" || explicit && batch[0]["event_id"] != "C1:M2" {
+			if err := json.Unmarshal(raw, &batch); err != nil || len(batch) != 1 || batch[0]["text"] != "@"+member+" change the order" || batch[0]["author_id"] != "owner" || batch[0]["thread_id"] != "M1" || explicit && batch[0]["event_id"] != "C1:M2" {
 				return wire.CommandReplyJson{}, fmt.Errorf("input: %s", raw)
 			}
 			summary, status = "Order changed.", "done"

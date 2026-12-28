@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -382,10 +383,9 @@ func TestEqualTimeThreadsGoInIDOrderAndHandledInputNeverReachesTheProvider(t *te
 }
 
 // A follow-up answers under the thread's participation, and its turn
-// carries participant labels, the thread's
-// recorded context and effort, and the message to react to: the latest
-// one not the member's own.
-func TestAFollowupCarriesItsLabelsAndReactionTarget(t *testing.T) {
+// carries the thread's recorded context and effort, and the message to react
+// to: the latest one not the member's own.
+func TestAFollowupCarriesItsContextAndReactionTarget(t *testing.T) {
 	people := []Person{
 		{ID: "aiko", Account: "local-aiko"},
 		{ID: "yuki", Account: "local-yuki"},
@@ -427,13 +427,11 @@ func TestAFollowupCarriesItsLabelsAndReactionTarget(t *testing.T) {
 					return
 				}
 				turn := prompt(t, batch)
-				labels := turn["participant_labels"].(map[string]any)
 				context := turn["thread_context"].([]any)
 				input := turn["unprocessed_messages"].([]any)
 				previous := turn["previous_thread_context"].(map[string]any)
 				if payloadText(t, batch, "message_id") != "M2" || payloadText(t, batch, "effort") != "high" ||
 					!strings.HasSuffix(payloadText(t, batch, "context_cursor"), "M3") ||
-					labels["local-aiko"] != "aiko" || labels["local-yuki"] != "yuki" ||
 					turn["handoff_candidates"] != nil || previous["handoffs"] != nil ||
 					previous["thread_topic"] != "release" || previous["latest_focus"] != "review" ||
 					context[0].(map[string]any)["content"] != "@aiko prior" || input[1].(map[string]any)["content"] != "already finished" {
@@ -487,11 +485,15 @@ func TestACompletedReplyKeepsTheThreadState(t *testing.T) {
 		t.Fatal(err)
 	}
 	reply := map[string]any{"type": "chat_reply", "payload": map[string]any{"channel_id": "C1", "thread_id": "M1", "message_id": "response",
-		"text": "@local-yuki design review @outsider", "occurred_at": "2026-11-05T00:00:05Z"}}
+		"text": "@yuki design review @outsider", "occurred_at": "2026-11-05T00:00:05Z"}}
 	done(t, d, batch, dispatchNow, reply)
 	state, cached, err := r.store.thread("local", "aiko", "C1", "M1")
 	if err != nil {
 		t.Fatal(err)
+	}
+	// The record tells the mention by name; the thread keeps it as the chat has it.
+	if said := cached[len(cached)-1]; said["text"] != "@local-yuki design review @outsider" || !reflect.DeepEqual(said["mentions"], []any{"local-yuki", "outsider"}) {
+		t.Fatalf("reply %v", said)
 	}
 	if state["handoffs"] != nil || state["effort"] != "high" ||
 		!slices.Contains(state["participants"].([]any), any("aiko")) || recordText(cached[len(cached)-1], "message_id") != "response" {

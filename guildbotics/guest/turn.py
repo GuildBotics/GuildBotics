@@ -239,7 +239,6 @@ async def start_turn(
     started = await client.begin_turn(
         tool_name,
         str(context.cwd),
-        participant_labels=context.participant_labels,
         own_login=own_login,
     )
     return Turn(client, context, started)

@@ -506,7 +506,6 @@ class CliAgentBrain(Brain):
             attempt=int(configured.get("attempt") or 1),
             continuation_input=str(configured.get("continuation_input") or ""),
             completion=configured.get("completion"),
-            participant_labels=str(configured.get("participant_labels") or ""),
         )
         return await self._execute_native_turn(
             input=input,

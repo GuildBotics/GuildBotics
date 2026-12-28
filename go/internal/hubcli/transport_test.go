@@ -23,6 +23,7 @@ import (
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/base/basetest"
 	"guildbotics/go/internal/environment"
+	"guildbotics/go/internal/observability"
 	"guildbotics/go/internal/protocol"
 	"guildbotics/go/internal/server/ops/auth"
 	"guildbotics/go/internal/server/servertest"
@@ -478,8 +479,15 @@ func TestDiagnosticsOnClientAndStoppedHub(t *testing.T) {
 	}
 	writeFixture(t, filepath.Join(lease.Path, "a&b"), "private", 0600)
 	lease.Release()
+	if err := base.NewSharedWrites(filepath.Join(f.Root, "identity"), f.Workspace()).Transaction(func(w *base.Writer) error {
+		_, err := observability.OpenRunStore(f.Workspace()).Start(w, observability.RunRecord{RunID: "judged-run", WorkKind: "chat", WorkIdentity: observability.WorkIdentity{"service": "judged-service"},
+			MemberID: "alex", DeviceID: "device", ExecutionMode: observability.Autonomous, StartedAt: "2026-01-01T00:00:00Z", Status: observability.Running}, observability.Redactor{})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
 	for _, key := range []string{id, strings.Repeat("b", 32)} {
-		writeFixture(t, filepath.Join(f.Workspace(), ".guildbotics/local/run/required-io", key+".json"), `{"source":"chat","timestamp":"2026-01-01T00:00:00Z","payload":{"evaluation_id":"`+key+`","input":{"state":{"thread_context":"private"}},"selection":{"route":"agent"}}}`, 0600)
+		writeFixture(t, filepath.Join(f.Workspace(), ".guildbotics/local/run/required-io", key+".json"), `{"source":"chat","trace_id":"judged-run","timestamp":"2026-01-01T00:00:00Z","payload":{"evaluation_id":"`+key+`","input":{"state":{"thread_context":"private"}},"selection":{"route":"agent"}}}`, 0600)
 	}
 	file := filepath.Join(t.TempDir(), "out")
 	local := env.With("GUILDBOTICS_HOME", filepath.Dir(f.Data()), "GUILDBOTICS_WORKSPACE_ROOT", f.Workspace())
@@ -500,6 +508,9 @@ func TestDiagnosticsOnClientAndStoppedHub(t *testing.T) {
 			}
 			if args[0] == "decisions" && !bytes.Contains(out, []byte(id)) {
 				t.Fatal("missing decision")
+			}
+			if args[0] == "decisions" && args[1] == "--source" && !bytes.Contains(out, []byte("judged-service")) {
+				t.Fatalf("the service of the judged chat is missing: %s", out)
 			}
 			if slices.Contains(args, "--output") {
 				data, err := os.ReadFile(file)

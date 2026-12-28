@@ -23,30 +23,11 @@ async def judge_chat(context: Any, turn: Any) -> bool:
 
     client = command_window()
     assert client is not None
-    from guildbotics.runtime.workflow_invocation import WORKFLOW_INVOCATION_KEY
-
-    invocation = getattr(context, "shared_state", {}).get(WORKFLOW_INVOCATION_KEY)
     person = context.person.person_id
     state = {
-        **{
-            key: turn.prompt[key]
-            for key in (
-                "unprocessed_messages",
-                "participant_labels",
-                "chat_participation",
-                "previous_thread_context",
-                "thread_context",
-                "thread_context_complete",
-            )
-            if key in turn.prompt
-        },
+        **turn.prompt,
         "member": {"person_id": person},
-        "service": turn.subject.service,
-        "channel_id": turn.subject.channel_id,
-        "thread_id": turn.subject.thread_id,
-        "event_ids": turn.prompt.get("event_ids", [turn.subject.event_id]),
         "reaction_target": turn.message_id,
-        "run_id": getattr(invocation, "run_id", ""),
         "previous_outcomes": client.call("evidence"),
     }
     selection, _ = await assess(

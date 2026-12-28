@@ -10,6 +10,7 @@ import (
 	_ "image/jpeg"
 	_ "image/png"
 	"io"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -19,6 +20,7 @@ import (
 	"guildbotics/go/internal/integrations"
 	capability "guildbotics/go/internal/member"
 	"guildbotics/go/internal/protocol"
+	chatops "guildbotics/go/internal/server/ops/chat"
 )
 
 func (s *session) chatFactory(name string) *integrations.Factory {
@@ -29,6 +31,9 @@ func (s *session) chatFactory(name string) *integrations.Factory {
 		Identities: s.service.ChatIdentities, Transport: s.service.ChatTransport, SlackBaseURL: textAt(settings, "base_url"),
 	}, s.secrets)
 }
+
+// inChat reports whether the command is a chat run's.
+func (s *session) inChat() bool { return s.invocation != nil && s.invocation.ChatSubject != nil }
 
 func (s *session) chatService() (integrations.ChatService, string, error) {
 	if err := s.checkAgentActive(s.person.PersonID); err != nil {
@@ -153,27 +158,36 @@ func (s *session) chat(incoming io.Reader) (answer, error) {
 		if err != nil {
 			return answer{payload: fields}, err
 		}
-		fields["next_cursor"], fields["messages"] = result.Cursor, chatEvents(result.Events)
+		events := chatEvents(result.Events)
+		fields["next_cursor"], fields["messages"] = result.Cursor, events
+		if s.inChat() {
+			named := make([]map[string]any, len(events))
+			for i, event := range events {
+				named[i] = chatops.Named(chat, asObject(decodedPayload(event)), s.invocation.ParticipantLabels)
+			}
+			fields["messages"] = named
+		}
 		return answer{payload: fields}, nil
 	case "chat post", "chat reply":
 		images, err := chatImages(p.List("file"), incoming)
 		if err != nil {
 			return answer{}, err
 		}
-		labels := map[string]string{}
+		people := map[string]string{}
 		for _, person := range s.people {
 			if account := s.serviceAccount(person, name); account != "" {
-				labels[account] = textAt(person, "person_id")
+				people[account] = textAt(person, "person_id")
 			}
 		}
-		if inv := s.invocation; inv != nil && inv.ChatSubject != nil && inv.ChatSubject.Service == name {
-			for id, label := range inv.ParticipantLabels {
-				if integrations.EphemeralLabel(label) {
-					labels[id] = label
-				}
-			}
+		text := *s.body
+		if s.inChat() {
+			// The numbered names go first and apart: a person who instructs
+			// nothing has one besides the name the roster tells.
+			numbered := maps.Clone(s.invocation.ParticipantLabels)
+			maps.DeleteFunc(numbered, func(_, label string) bool { return !integrations.EphemeralLabel(label) })
+			text = chat.RenderParticipantText(text, numbered)
 		}
-		text := chat.RenderParticipantText(*s.body, labels)
+		text = chat.RenderParticipantText(text, people)
 		if err := s.guard(); err != nil {
 			return answer{}, err
 		}
@@ -183,6 +197,9 @@ func (s *session) chat(incoming io.Reader) (answer, error) {
 		}
 		fields["channel_id"], fields["thread_id"], fields["message_id"] = post.ChannelID, post.ThreadID, post.MessageID
 		fields["occurred_at"], fields["text"], fields["posted"] = chatStamp(post.OccurredAt), text, true
+		if s.inChat() {
+			fields["text"] = *s.body
+		}
 		return answer{payload: fields}, err
 	case "chat reaction add":
 		reaction := base.SemanticReaction(p.Text("reaction"))

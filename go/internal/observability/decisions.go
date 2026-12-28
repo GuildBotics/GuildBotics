@@ -1,6 +1,7 @@
 package observability
 
 import (
+	"cmp"
 	"errors"
 	"io/fs"
 	"path/filepath"
@@ -41,7 +42,7 @@ func (d Diagnostics) DecisionCases(ids []string) (any, error) {
 		if str(payload, "evaluation_id") != id || state == nil || get(payload, "selection") == nil {
 			return nil, &DecisionReadError{id, fs.ErrInvalid}
 		}
-		cases = append(cases, map[string]any{"id": id, "state": state, "original_selection": get(payload, "selection")})
+		cases = append(cases, map[string]any{"id": id, "question_version": get(payload, "question_version"), "state": state, "original_selection": get(payload, "selection")})
 	}
 	return map[string]any{"state": map[string]any{}, "cases": cases}, nil
 }
@@ -88,22 +89,20 @@ func (d Diagnostics) Decisions(f DecisionFilter) (any, error) {
 		if f.Person != "" && person != f.Person || f.Route != "" && route != f.Route || when.Before(f.Since) || !f.Until.IsZero() && !when.Before(f.Until) {
 			continue
 		}
-		source := str(record, "source")
-		if source == "" {
-			run, err := d.runStore().Read(str(record, "trace_id"))
-			if err != nil {
-				return nil, &DecisionReadError{id, err}
-			}
-			if run != nil {
-				source = run.Source
-			}
+		source, service := str(record, "source"), ""
+		run, err := d.runStore().Read(str(record, "trace_id"))
+		if err != nil && source == "" {
+			return nil, &DecisionReadError{id, err}
+		}
+		if run != nil {
+			source, service = cmp.Or(source, run.Source), run.WorkIdentity["service"]
 		}
 		if f.Source != "" && source != f.Source {
 			continue
 		}
 		rows = append(rows, map[string]any{
 			"evaluation_id": id, "person_id": person, "route": route, "reason": str(get(p, "selection"), "reason"),
-			"question_version": str(p, "question_version"), "service": str(get(p, "input", "state"), "service"),
+			"question_version": str(p, "question_version"), "service": service,
 			"source": source, "timestamp": stamp,
 		})
 	}

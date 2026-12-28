@@ -87,7 +87,6 @@ class HostClient:
         tool: str,
         cwd: str,
         *,
-        participant_labels: str = "",
         own_login: bool = False,
     ) -> HostTurn:
         """Start a turn of ``tool`` working in ``cwd``, doing the command's
@@ -98,7 +97,6 @@ class HostClient:
             "begin_turn",
             tool=tool,
             cwd=cwd,
-            participant_labels=participant_labels,
         )
         from guildbotics.guest.gateway_relays import trust_turn
 

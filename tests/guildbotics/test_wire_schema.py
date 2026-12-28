@@ -33,7 +33,6 @@ def test_host_calls_all_have_both_sides(generator):
         assert f"{stem}Result.json" in schemas
     begin = json.loads(schemas["BeginTurnArguments.json"])
     assert begin["required"] == ["tool", "cwd"]
-    assert begin["properties"]["participant_labels"]["default"] == ""
     assert begin["additionalProperties"] is False
     entry = json.loads(schemas["Entry.json"])
     assert set(entry["discriminator"]["mapping"]) == {

@@ -81,13 +81,6 @@ func (s *session) pendingChat(items []any) ([]map[string]any, error) {
 		if textAt(row, "thread_id") != subject.ThreadID || skip[event] || textAt(row, "author_id") == subject.SelfUserID || row["status"] != nil {
 			continue
 		}
-		if _, exists := row["channel_id"]; !exists {
-			row["channel_id"] = subject.ChannelID
-		}
-		if row["text"] == nil {
-			row["text"] = ""
-		}
-		delete(row, "status")
 		pending = append(pending, row)
 	}
 	slices.SortStableFunc(pending, func(a, b map[string]any) int {
@@ -146,9 +139,13 @@ func (s *session) chatUpdates() (answer, error) {
 	if err != nil {
 		return answer{}, err
 	}
+	client, err := s.chatFactory(subject.Service).ChatService()
+	if err != nil {
+		return answer{}, err
+	}
 	delivered := make([]any, len(events))
 	for i, event := range events {
-		delivered[i] = event["event_id"]
+		delivered[i], events[i] = event["event_id"], chat.Named(client, event, inv.ParticipantLabels)
 	}
 	if err := s.appendEvidence("chat_updates", map[string]any{"event_ids": delivered}); err != nil {
 		return answer{}, err

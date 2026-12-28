@@ -309,7 +309,6 @@ def chat_turn(**prompt: Any) -> WorkflowInvocation:
         effort="default",
         prompt={
             "unprocessed_messages": [{"content": "hi", "author": "owner"}],
-            "participant_labels": {"local-aiko": "aiko"},
             "chat_participation": "strict",
             "previous_thread_context": {"thread_topic": ""},
             "thread_context": [],
@@ -350,7 +349,10 @@ def judging(guest, host, tmp_path: Path, jev: dict[str, Any], answers) -> Path:
                 "turn/start": [
                     {
                         "method": "item/agentMessage/delta",
-                        "params": {**note, "delta": '{"status": "done"}'},
+                        "params": {
+                            **note,
+                            "delta": '{"status": "done", "message": "Replied."}',
+                        },
                     },
                     {
                         "method": "turn/completed",
@@ -445,7 +447,7 @@ async def test_a_chat_event_needing_work_is_answered_by_the_agent_at_more_effort
     stored = [args["payload"] for name, args in host.calls if name == "required_io"]
     state = stored[0]["input"]["state"]
     assert "unexpected" not in state and "source_snapshot" not in state
-    assert (state["event_ids"], state["reaction_target"]) == (["E1"], "M1")
+    assert state["reaction_target"] == "M1"
     assert state["member"] == {"person_id": "aiko"}
     prompt = response["input"][0]["text"]
     for excluded in (
@@ -457,6 +459,36 @@ async def test_a_chat_event_needing_work_is_answered_by_the_agent_at_more_effort
     assert stored[-1]["adopt_response_effort"] is True
     (evaluated,) = [args for name, args in host.calls if name == "decision_evaluated"]
     assert evaluated["payload"]["route"] == "agent"
+
+
+@pytest.mark.asyncio
+async def test_the_agent_is_told_people_by_name_first_and_when_it_goes_on(
+    guest, host, tmp_path, jev
+):
+    """The agent reads who wrote and who is mentioned, without the accounts
+    behind them, in its first input and in the one that continues it."""
+    log = judging(guest, host, tmp_path, jev, judgment(pending_request="true"))
+    # The bundled prompt, as a run gets it.
+    del guest.commands["functions/handle_chat_event"]
+    host.complete_after(False, True)
+
+    reply = await guest.run(
+        "workflows/chat_conversation_workflow",
+        invocation=chat_turn(
+            unprocessed_messages=[{"content": "@aiko ask @yuki", "author": "owner"}],
+        ),
+        work_kind="chat",
+        work_identity="local:C1:T1",
+    )
+
+    assert reply.failure is None
+    first, continued = (
+        turn["input"][0]["text"] for turn in received(log, "turn/start")
+    )
+    assert "@aiko ask @yuki" in first and '"author": "owner"' in first
+    assert "participant_labels" not in first + continued
+    # The member's own account comes with the run, for the host's use.
+    assert "local-aiko" not in first + continued
 
 
 @pytest.mark.asyncio

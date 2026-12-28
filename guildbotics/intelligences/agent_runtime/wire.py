@@ -335,8 +335,6 @@ class BeginTurnArguments(BaseModel):
 
     cwd: str
 
-    participant_labels: str = ""
-
 
 class EndTurnArguments(BaseModel):
     model_config = ConfigDict(extra="forbid")
