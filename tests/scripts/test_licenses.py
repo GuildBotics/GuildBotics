@@ -234,7 +234,7 @@ def reviewed(tmp_path_factory, service):
     put(
         root / "guildbotics/templates/locales/intelligences/cli_terms.json",
         {
-            "uses": {"others": {"user": {"en": "It is prohibited.", "ja": "禁止です。"}}},
+            "uses": {"others": {"user": {"en": "It is prohibited.", "ja": "禁止。"}}},
             "tools": {
                 "cli": {
                     "version": "1.0.0",
