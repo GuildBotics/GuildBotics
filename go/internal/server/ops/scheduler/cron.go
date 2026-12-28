@@ -25,7 +25,7 @@ type field struct {
 func (f field) has(n int) bool { return f.values&(1<<n) != 0 }
 
 type scheduled struct {
-	line          string
+	line, spec    string
 	fields        [5]field
 	random        [5]*interval
 	boundary, due time.Time
@@ -33,7 +33,7 @@ type scheduled struct {
 }
 
 func parseSchedule(line, spec string, now time.Time) (scheduled, error) {
-	s := scheduled{line: line}
+	s := scheduled{line: line, spec: spec}
 	parts := strings.Fields(strings.ToUpper(spec))
 	if len(parts) != len(s.fields) {
 		return s, fmt.Errorf("exactly 5 fields required")

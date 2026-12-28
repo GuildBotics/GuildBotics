@@ -1,4 +1,5 @@
 en:
+  schedule_reload_failed: "Keeping the previous scheduled commands because the settings could not be loaded. {reason}"
   environment_deferred: "Work is deferred on this device: {reason}"
   environment_resumed: "The agent environment is ready; resuming."
   task_error: "An error occurred while running this task, so it could not be completed. The operator will look into it."

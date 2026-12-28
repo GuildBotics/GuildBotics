@@ -1182,7 +1182,7 @@ export const resources = {
               "Work that uses {{tool}} does not run: the tool is not selected, or waits for you to save the selection again",
             overrideRoutine: "Configure patrol commands for this member",
             overrideRoutineHint:
-              "Turn this on when this member should run recurring work at the patrol interval.",
+              "Run commands at the patrol interval. Changes take effect the next time the service starts.",
             routineCommands: "Patrol commands",
             routineRequired: "Select at least one command or turn off patrol commands.",
             routineIneligible: "Cannot run on a schedule because it requires caller input.",
@@ -1190,7 +1190,7 @@ export const resources = {
               "No patrol commands are configured. This member will not run patrol work.",
             scheduledCommands: "Scheduled commands",
             scheduledCommandsHint:
-              "Run saved commands at fixed times in addition to the patrol commands.",
+              "Run commands at specified times. The service applies saved changes at its next schedule check (about once a minute).",
             addSchedule: "Add schedule",
             removeSchedule: "Remove schedule",
             noSchedules: "No scheduled commands.",
@@ -2438,7 +2438,7 @@ export const resources = {
               "{{tool}} が未選択か、選択の保存し直しを待っているため、{{tool}} を使う作業は動きません",
             overrideRoutine: "このメンバーの巡回実行コマンドを設定する",
             overrideRoutineHint:
-              "このメンバーに巡回間隔ごとの繰り返し作業を担当させる場合に有効にします。",
+              "巡回間隔ごとにコマンドを実行します。変更は次にサービスを開始したときに反映されます。",
             routineCommands: "巡回実行コマンド",
             routineRequired:
               "1つ以上のコマンドを選択するか、巡回実行コマンドをオフにしてください。",
@@ -2446,7 +2446,7 @@ export const resources = {
             noRoutineCommands: "巡回実行コマンドは未設定です。このメンバーは巡回実行しません。",
             scheduledCommands: "定期実行コマンド",
             scheduledCommandsHint:
-              "巡回実行コマンドとは別に、保存済みコマンドを指定時刻に実行します。",
+              "指定時刻にコマンドを実行します。保存した変更は、サービスが次に予定を確認したとき（約1分ごと）に反映されます。",
             addSchedule: "定期実行を追加",
             removeSchedule: "定期実行を削除",
             noSchedules: "定期実行コマンドはありません。",

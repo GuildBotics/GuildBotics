@@ -40,6 +40,7 @@ type Team struct {
 	Language          string
 	configuredDefault string
 	Members           []Member
+	recovered         map[string]Mapping
 }
 
 // ValidPersonID is whether value is a member's ID: a directory name on every
@@ -132,6 +133,15 @@ func PersonSecretPrefix(identityRoot, personID string) (string, error) {
 // out; a member's file that is not its own is refused. A file that cannot be
 // read as it must be, one behind a link included, is a *FileError.
 func LoadTeam(config, identityRoot string) (Team, error) {
+	return LoadScheduledTeam(config, identityRoot, nil)
+}
+
+// LastParticipation looks up the last member.yml accepted by a running worker.
+type LastParticipation func(person string) *Mapping
+
+// LoadScheduledTeam uses the last readable participation only for malformed YAML.
+// Identity, path and access errors still fail the run.
+func LoadScheduledTeam(config, identityRoot string, previous LastParticipation) (Team, error) {
 	projectPath := filepath.Join(config, "team", "project.yml")
 	project, err := yamlMappingFile(config, projectFile)
 	if err != nil {
@@ -185,7 +195,16 @@ func LoadTeam(config, identityRoot string) (Team, error) {
 		if err != nil {
 			return Team{}, err
 		}
-		participation, err := memberFile(config, "team/members/"+name+"/member.yml", participationFields)
+		participation, err := ReadParticipation(config, name)
+		if previous != nil && (errors.Is(err, errNotMapping) || errors.Is(err, errInvalidEncoding)) {
+			if saved := previous(name); saved != nil {
+				participation, err = *saved, nil
+				if team.recovered == nil {
+					team.recovered = make(map[string]Mapping)
+				}
+				team.recovered[name] = participation
+			}
+		}
 		if err != nil {
 			return Team{}, err
 		}
@@ -393,6 +412,11 @@ func ReadProject(config string) (map[string]any, error) {
 	return project.Plain(), err
 }
 
+var (
+	errNotMapping      = errors.New("configuration is not a YAML mapping")
+	errInvalidEncoding = errors.New("cannot read configuration: stream did not contain valid UTF-8")
+)
+
 // yamlMappingFile is the YAML mapping in the file name of the configuration
 // directory config, its keys in document order.
 func yamlMappingFile(config, name string) (Mapping, error) {
@@ -409,14 +433,19 @@ func yamlMappingFile(config, name string) (Mapping, error) {
 		return Mapping{}, WrapFile(path, fmt.Errorf("cannot read configuration: %w", err))
 	}
 	if !utf8.Valid(data) {
-		return Mapping{}, WrapFile(path, errors.New("cannot read configuration: stream did not contain valid UTF-8"))
+		return Mapping{}, WrapFile(path, errInvalidEncoding)
 	}
 	value, err := parseYAMLOrdered(string(data))
 	mapping, ok := value.(Mapping)
 	if err != nil || !ok {
-		return Mapping{}, WrapFile(path, errors.New("configuration is not a YAML mapping"))
+		return Mapping{}, WrapFile(path, errNotMapping)
 	}
 	return mapping, nil
+}
+
+// ReadParticipation reads the workspace settings for one member.
+func ReadParticipation(config, person string) (Mapping, error) {
+	return memberFile(config, "team/members/"+person+"/member.yml", participationFields)
 }
 
 // memberFile is one of a member's two files, holding only the fields it is for.
