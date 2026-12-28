@@ -496,9 +496,9 @@ device	go/internal/server/ops/toollogin/loan.go Service.OpenLoan os.MkdirTemp x1
 device	go/internal/server/ops/toollogin/loan.go Service.OpenLoan os.RemoveAll x1
 device	go/internal/server/ops/toollogin/service.go CopyLogins os.Lstat x1
 device	go/internal/server/ops/toollogin/service.go CopyLogins os.ReadDir x1
+device	go/internal/server/ops/toollogin/service.go Service.Delete base.AtomicWriteMode x1
 device	go/internal/server/ops/toollogin/service.go Service.Delete os.Remove x1
 device	go/internal/server/ops/toollogin/service.go Service.Login base.AtomicWriteMode x1
-device	go/internal/server/ops/toollogin/service.go Service.Login os.Lstat x2
 device	go/internal/server/ops/toollogin/service.go Service.Outcome base.AtomicWriteMode x1
 device	go/internal/server/ops/toollogin/service.go Service.Outcome os.Remove x1
 device	go/internal/server/ops/toollogin/service.go Service.Status os.Stat x1

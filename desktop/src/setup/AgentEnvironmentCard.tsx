@@ -523,7 +523,8 @@ function ToolLogin({ tool }: { tool: EnvironmentToolStatus }) {
   if (!tool.provisioned) {
     return <StateBadge>{t("setup.intelligence.environment.toolNotProvisioned")}</StateBadge>;
   }
-  const own = tool.credentials === "own";
+  // Not told by the state: that of the machines' own logins can be unreadable, too.
+  const own = !tool.usage_supported;
   const credentialKey = cliToolStatusKey(tool);
   const saved = (
     <Text size="xs" c="dimmed">
@@ -541,7 +542,7 @@ function ToolLogin({ tool }: { tool: EnvironmentToolStatus }) {
       undecided &&
       terms &&
       cliToolOffers(terms, "install") &&
-      (own || cliToolOffers(terms, "login")) ? null : (
+      (own ? tool.credentials === "own" : cliToolOffers(terms, "login")) ? null : (
         <Text size="xs">{tool.problem}</Text>
       );
     // A login outlasts the choice, so what is kept is shown, and can be deleted, without one.

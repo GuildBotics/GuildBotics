@@ -1,6 +1,7 @@
 package api_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json/v2"
@@ -115,20 +116,38 @@ func TestBrowserAuthDialogueSealsLoginAndUpdatesStatus(t *testing.T) {
 		}
 		return string(data)
 	}
-	// Deleting what is saved outlasts a login under way, which began before.
+	// A login under way when the saved one is deleted is not saved, also after
+	// another login was, which stays.
 	tool, _ := toollogin.Find("codex")
-	answer := login(func() {
+	sealed := filepath.Join(f.Data(), "agent_environment", "codex", "login.sealed")
+	remove := func() {
 		if response := f.Call(t, "DELETE", api.Prefix+"/intelligences/cli-agents/codex/login", nil); response.Status != http.StatusOK {
 			t.Fatalf("%d %s", response.Status, response.Body)
 		}
-	})
-	deleted := base.T("en", "intelligences.agent_environment.tool.login_deleted", "tool", "Codex")
-	if status := service.Status(tool); !strings.Contains(answer, `"saved":false`) || !strings.Contains(answer, deleted) || status.Credentials != "missing" {
-		t.Fatalf("%s %#v", answer, status)
 	}
-	answer = login(func() {})
-	if status := service.Status(tool); !strings.Contains(answer, `"saved":true`) || !status.Saved || status.AuthenticationFailed || called.Load() != 2 {
-		t.Fatalf("%s %#v (%d calls)", answer, status, called.Load())
+	refused := func(answer string) {
+		t.Helper()
+		if !strings.Contains(answer, `"saved":false`) || !strings.Contains(answer, base.T("en", "intelligences.agent_environment.tool.login_deleted", "tool", "Codex")) {
+			t.Fatal(answer)
+		}
+	}
+	refused(login(remove))
+	if status := service.Status(tool); status.Credentials != "missing" {
+		t.Fatalf("%#v", status)
+	}
+	var kept []byte
+	refused(login(func() {
+		remove()
+		if answer := login(func() {}); !strings.Contains(answer, `"saved":true`) {
+			t.Fatal(answer)
+		}
+		if kept, err = os.ReadFile(sealed); err != nil {
+			t.Fatal(err)
+		}
+	}))
+	after, err := os.ReadFile(sealed)
+	if status := service.Status(tool); err != nil || !bytes.Equal(after, kept) || !status.Saved || status.AuthenticationFailed || called.Load() != 3 {
+		t.Fatalf("%v %#v (%d calls)", err, status, called.Load())
 	}
 }
 
@@ -197,7 +216,9 @@ func TestTheOwnerDeletesTheSavedLoginOfOneTool(t *testing.T) {
 			}
 			delete(files, name+"/login.sealed")
 			delete(files, name+"/authentication-failed")
-			if now := saved(); !maps.Equal(now, files) {
+			now := saved()
+			files[name+"/login-deleted"] = now[name+"/login-deleted"]
+			if !maps.Equal(now, files) {
 				t.Fatalf("deleting one login left %v", slices.Sorted(maps.Keys(now)))
 			}
 		})

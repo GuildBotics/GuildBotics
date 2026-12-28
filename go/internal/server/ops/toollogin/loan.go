@@ -38,6 +38,7 @@ type Loan struct {
 	mu        sync.Mutex
 	files     config.CredentialFiles
 	signIn    []byte // of the login the turn began with, kept after its end
+	deletion  string // the last one when the turn began, kept likewise
 	refused   error
 	refreshed bool
 	group     *activeLoans
@@ -167,6 +168,11 @@ func (l *Loan) begin(ctx context.Context, workspace, lang string, remote bool) (
 		return nil, nil, err
 	}
 	t, p := l.tool, l.tool.Provision
+	// Read before the login: one deleted meanwhile is then told by access.
+	deletion, err := l.service.deletion(t)
+	if err != nil {
+		return nil, nil, l.service.problem(t, lang, "credentials_unavailable")
+	}
 	l.group = l.service.join(t)
 	files, err := l.service.open(t)
 	if err != nil {
@@ -174,7 +180,7 @@ func (l *Loan) begin(ctx context.Context, workspace, lang string, remote bool) (
 		status := l.service.Status(t)
 		return nil, nil, l.service.problem(t, lang, "credentials_"+status.Credentials)
 	}
-	l.files, l.signIn = files, bytes.Clone(files[signIn])
+	l.files, l.signIn, l.deletion = files, bytes.Clone(files[signIn]), deletion
 	l.group.mu.Lock()
 	l.refreshed = l.group.fresh == sha256.Sum256(files[p.Auth])
 	l.group.mu.Unlock()
@@ -299,7 +305,7 @@ func (l *Loan) access(ctx context.Context, workspace, lang, rejected string) (st
 	if l.refused = l.allowed(lang); l.refused != nil {
 		return "", l.refused
 	}
-	if l.group.deleted.Load() {
+	if deletion, err := l.service.deletion(l.tool); err != nil || deletion != l.deletion {
 		l.refused = l.service.problem(l.tool, lang, "login_changed")
 		return "", l.refused
 	}
@@ -340,7 +346,7 @@ func (l *Loan) access(ctx context.Context, workspace, lang, rejected string) (st
 
 func (l *Loan) clear() {
 	if l.group != nil {
-		l.service.leave(l.tool, l.group)
+		l.service.leave(l.tool)
 		l.group = nil
 	}
 	eraseFiles(l.files)
@@ -377,7 +383,11 @@ func (l *Loan) outcome(failed bool) (changed bool, err error) {
 		return false, nil
 	}
 	defer login.Close()
-	if len(login.Files) == 0 || !bytes.Equal(login.Files[signIn], l.signIn) {
+	deletion, err := l.service.deletion(l.tool)
+	if err != nil {
+		return false, nil
+	}
+	if deletion != l.deletion || !bytes.Equal(login.Files[signIn], l.signIn) {
 		return true, nil
 	}
 	return false, l.service.Outcome(l.tool, failed)

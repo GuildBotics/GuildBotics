@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -239,6 +240,55 @@ func testRejectedFreshLogin(t *testing.T, order string) {
 	}
 	if status := reject(); status != 401 || rotations.Load() != 2 {
 		t.Fatalf("independent turn: status=%d rotations=%d", status, rotations.Load())
+	}
+}
+
+// A turn that begins while the login is being deleted takes no lock, and gets no
+// credential once the deletion is done.
+func TestATurnBegunDuringADeletionEndsWithIt(t *testing.T) {
+	t.Parallel()
+	tool, _ := Find("codex")
+	service := syntheticService(t, t.TempDir())
+	var loans []*Loan
+	for range 3 {
+		loan, err := service.OpenLoan("workspace", tool, "en", environment.HubMachine, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(loan.Close)
+		loans = append(loans, loan)
+	}
+	for range 100 {
+		if err := service.seal(tool, syntheticFiles(tool, time.Now()), []byte("one")); err != nil {
+			t.Fatal(err)
+		}
+		var deleted atomic.Bool
+		var turns sync.WaitGroup
+		for _, loan := range loans {
+			turns.Go(func() {
+				for {
+					if _, err := loan.Begin(t.Context(), "workspace", "en"); err != nil || deleted.Load() {
+						return
+					}
+					loan.End()
+				}
+			})
+		}
+		err := service.Delete(tool)
+		deleted.Store(true)
+		turns.Wait()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, loan := range loans {
+			loan.mu.Lock()
+			token, _ := loan.access(t.Context(), "workspace", "en", "")
+			loan.mu.Unlock()
+			if token != "" {
+				t.Fatal("a turn goes on with the deleted login")
+			}
+			loan.End()
+		}
 	}
 }
 

@@ -868,6 +868,7 @@ export type EnvironmentToolStatus = {
   login_command: string;
   // Current guidance, including a past authentication failure that does not block retries.
   problem: string;
+  /** Whether the Hub keeps the tool's login, and so can read its usage, however that login stands. */
   usage_supported: boolean;
   usage_check: CliAgentUsageCheck | null;
   terms: CliTerms | null;

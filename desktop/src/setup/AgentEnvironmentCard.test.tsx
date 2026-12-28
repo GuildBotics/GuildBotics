@@ -60,7 +60,7 @@ function status(
         provisioned: true,
         credentials_saved: true,
         authentication_failed: false,
-        usage_supported: false,
+        usage_supported: true,
         usage_check: null,
         login_command: "/Users/me/.guildbotics/bin/guildbotics environment login codex",
         terms: null,
@@ -96,7 +96,7 @@ function status(
         provisioned: false,
         credentials_saved: false,
         authentication_failed: false,
-        usage_supported: false,
+        usage_supported: true,
         usage_check: null,
         login_command: "/Users/me/.guildbotics/bin/guildbotics environment login grok",
         terms: null,
@@ -512,9 +512,17 @@ describe("AgentEnvironmentCard", () => {
     },
   );
 
-  it("offers to delete a saved login that cannot be read", async () => {
+  it("offers to delete a login that cannot be read only where the Hub keeps one", async () => {
     const data = status();
     Object.assign(data.tools[0], { credentials: "corrupt", credentials_saved: false });
+    // How a tool that signs in by itself stands is unknown while the choices cannot be read.
+    Object.assign(data.tools[1], {
+      credentials: "unavailable",
+      machines: [],
+      terms: cliTerms(),
+      selection: { login: false, machines: [], downloads: false, outdated: false },
+      problem: "Down.",
+    });
     routes[environment] = json(200, data);
     renderCard();
     expect(
@@ -522,6 +530,12 @@ describe("AgentEnvironmentCard", () => {
         name: t("setup.intelligence.environment.deleteLogin", { tool: "Codex" }),
       }),
     ).toBeVisible();
+    expect(screen.getByText("Down.")).toBeVisible();
+    expect(
+      screen.queryByRole("button", {
+        name: t("setup.intelligence.environment.deleteLogin", { tool: "Claude Code" }),
+      }),
+    ).not.toBeInTheDocument();
   });
 
   it("marks an authentication failure on an in-use tool as danger", async () => {
