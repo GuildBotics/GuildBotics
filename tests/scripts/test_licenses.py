@@ -30,7 +30,9 @@ SERVICES = "guildbotics/templates/locales/intelligences/service_terms.json"
 
 def put(path, content):
     path.parent.mkdir(parents=True, exist_ok=True)
-    text = content if isinstance(content, str) else json.dumps(content, ensure_ascii=False)
+    text = (
+        content if isinstance(content, str) else json.dumps(content, ensure_ascii=False)
+    )
     path.write_text(text, encoding="utf-8", newline="\n")
 
 
@@ -903,7 +905,8 @@ def test_a_page_is_fetched_only_when_it_says_so(checkout, pages, path, lost):
     assert f"{url}: it has no due" in report
     status, report = checkout.run("terms")
     assert status == 1
-    assert f"{url} (login, told of {told}): a person has to read it, but it has no due" in report
+    unread = "a person has to read it, but it has no due"
+    assert f"{url} (login, told of {told}): {unread}" in report
     status, report = checkout.run("update", url)
     assert status == 2
     assert f"{url}: a person has to read it, but it has no due" in report
