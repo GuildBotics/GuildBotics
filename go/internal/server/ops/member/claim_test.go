@@ -660,3 +660,74 @@ func TestRegisteredDeliveryToWaitingAssignee(t *testing.T) {
 		t.Fatal(task, err)
 	}
 }
+
+func TestRegisteredCommandOnlyClosesItsOwnTickets(t *testing.T) {
+	e := newGitEntry(t)
+	e.s.Boundary = new(execution.Boundary)
+	create := func(author, assignee string) string {
+		agent := e.s.Branvil.Agent("acme", author, author, nil)
+		defer agent.Close()
+		result, err := agent.CreateTicket(t.Context(), gitRepo, branvil.NewTicket{Title: "question", Assignee: &assignee})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result.Target.URL
+	}
+	state := func(url string) string {
+		view, err := e.agent().TicketView(t.Context(), url)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return view.State + " " + view.Title
+	}
+	command := func(repo string) *host.Invocation {
+		return &host.Invocation{PersonID: "alex", RunID: "report", WorkKind: "command", WorkIdentity: "report", RegisteredFor: func(path string) (bool, error) { return path == repo, nil }}
+	}
+	update := func(inv *host.Invocation, url string, args ...string) protocol.MemberResult {
+		return e.operation(inv, "", append([]string{"ticket", "update", "--human-approved", "--url", url}, args...)...)
+	}
+	closed := []string{"--state", "closed", "--state-reason", "completed"}
+	foreign, asked := create("ben", "ben"), create("alex", "ben")
+	for name, c := range map[string]struct {
+		inv  *host.Invocation
+		url  string
+		args []string
+	}{
+		"interactive":        {nil, asked, closed},
+		"unregistered":       {command(""), asked, closed},
+		"another repository": {command(gitFork), asked, closed},
+		"another author":     {command(gitRepo), foreign, closed},
+		"another change":     {command(gitRepo), asked, append([]string{"--title", "other"}, closed...)},
+		"no closing":         {command(gitRepo), asked, []string{"--state", "open"}},
+	} {
+		if r := update(c.inv, c.url, c.args...); r.ExitCode == 0 || !strings.Contains(r.Stderr, c.url) || state(c.url) != "open question" {
+			t.Errorf("%s: %v", name, r)
+		}
+	}
+	// An account keeps the case it was made with; the work is of the person.
+	create("Casey", "Casey")
+	for person, url := range map[string]string{"ben": asked, "casey": create("alex", "Casey")} {
+		e.s.Boundary.Claim("active", execution.Item(e.s.Workspace, person, "ticket", url))
+		if r := update(command(gitRepo), url, closed...); r.ExitCode == 0 || state(url) != "open question" {
+			t.Error("closed under a running turn", r)
+		}
+		e.s.Boundary.Release("active")
+	}
+	responseObject(t, update(command(gitRepo), asked, closed...))
+
+	// The command's member may have the ticket too, and wait for an answer.
+	own := create("alex", "alex")
+	work := &host.Invocation{PersonID: "alex", RunID: "waiting", WorkKind: "ticket", WorkIdentity: own}
+	responseObject(t, e.operation(work, "@casey please send material", "ticket", "comment", "--url", own))
+	responseObject(t, e.operation(work, "request", "task", "complete", "--status", "asking", "--waiting-for", "casey"))
+	e.s.Boundary.Release(work.RunID)
+	if r := update(command(""), own, closed...); r.ExitCode == 0 {
+		t.Error("closed waiting work without a registration", r)
+	}
+	responseObject(t, update(command(gitRepo), own, closed...))
+	for _, url := range []string{asked, own} {
+		if got := state(url); got != "closed question" {
+			t.Error(url, got)
+		}
+	}
+}

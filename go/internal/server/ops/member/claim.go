@@ -33,7 +33,12 @@ func (s *session) endClaims() {
 }
 
 func (s *session) claim(kind, url string) error {
-	person := s.person.PersonID
+	return s.claimAs(s.person.PersonID, kind, url, kind == "ticket" && s.command.Has("delivery-revision"))
+}
+
+// claimAs reserves the work of a person. A registered command may write to
+// work that waits for an answer.
+func (s *session) claimAs(person, kind, url string, registered bool) error {
 	key := execution.Item(s.service.Workspace, person, kind, url)
 	b := s.service.Boundary
 	busy := capability.Refusal("cli.member.work_busy", "person", person, "kind", kind, "url", url)
@@ -54,8 +59,7 @@ func (s *session) claim(kind, url string) error {
 		return nil
 	}
 	records, err := observability.OpenRunStore(s.service.Workspace).MemberRecords(person)
-	delivery := kind == "ticket" && s.command.Has("delivery-revision")
-	if err == nil && !runhistory.Read(person, records).HoldsWrite(kind, url, s.service.Now(), delivery) {
+	if err == nil && !runhistory.Read(person, records).HoldsWrite(kind, url, s.service.Now(), registered) {
 		return nil
 	}
 	// Do not offer the instruction back to this chat's temporary claim.
@@ -85,6 +89,17 @@ func (s *session) unfinished(owner, kind, url string) (bool, error) {
 	return runhistory.Read(owner, records).Unfinished(kind, url, s.service.Now()), nil
 }
 
+// closesOwn is whether a registered command only closes a ticket that it
+// created in its repository. It may do so whoever has the ticket.
+func (s *session) closesOwn(t *branvil.TicketView) (bool, error) {
+	if s.invocation == nil || s.invocation.RegisteredFor == nil || s.command.Name != "ticket update" ||
+		s.command.Text("state") != "closed" || !s.command.Only("person", "url", "state", "state-reason", "human-approved", "format") ||
+		!strings.EqualFold(t.Author, s.person.PersonID) {
+		return false, nil
+	}
+	return s.invocation.RegisteredFor(t.Repository)
+}
+
 func (s *session) ticketClaim(tickets *branvil.Agent, url string, ownerOnly bool) error {
 	t, err := tickets.TicketView(s.ctx, url)
 	if err != nil {
@@ -97,6 +112,14 @@ func (s *session) ticketClaim(tickets *branvil.Agent, url string, ownerOnly bool
 		}
 		if !allowed {
 			return capability.Refusal("cli.member.delivery_registered")
+		}
+	}
+	if t.Assignee != nil {
+		if closes, err := s.closesOwn(t); err != nil {
+			return err
+		} else if closes {
+			// Person IDs are lower case; an account keeps the case it was made with.
+			return s.claimAs(strings.ToLower(t.Assignee.Name), "ticket", t.URL, true)
 		}
 	}
 	if t.Assignee == nil && s.command.Name == "ticket update" || t.Assignee != nil && strings.EqualFold(t.Assignee.Name, s.person.PersonID) {

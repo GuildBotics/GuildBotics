@@ -225,6 +225,16 @@ func (c Command) Optional(key string) *string {
 	return nil
 }
 
+// Only is whether no other option than these was given.
+func (c Command) Only(keys ...string) bool {
+	for key := range c.provided {
+		if !slices.Contains(keys, key) {
+			return false
+		}
+	}
+	return true
+}
+
 // BoundArguments replaces only the person option token understood by the parser.
 func (c Command) BoundArguments(args []string, person string) []string {
 	args = slices.Clone(args)
