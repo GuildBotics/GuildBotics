@@ -138,7 +138,7 @@ func (a *API) environmentTools(members []env.Member, lang string) []environmentT
 		status := a.toolLogin.Status(tool)
 		row := environmentTool{Status: status, Label: tool.Label, ConfigReference: "cli_agents/" + tool.Name + "/default.yml",
 			CredentialsSaved: status.Saved, Problem: a.toolLogin.DisplayProblem(tool, status, lang),
-			UsageSupported: tool.Kept(),
+			UsageSupported: tool.Kept() || tool.Name == environment.ClaudeTool,
 			Members:        []environmentToolMember{}}
 		row.Terms, _ = tool.Terms(a.toolLogin.Package, lang)
 		if unreadable == nil {

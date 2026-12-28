@@ -329,6 +329,7 @@ export type CliAgentUsageCheck = {
 // previous reading rather than a current one. `refreshing` says a newer
 // probe is running.
 export type CliAgentUsageResponse = {
+  machines?: { machine: string; usage: CliAgentUsage | null }[];
   usage: CliAgentUsage | null;
   check: CliAgentUsageCheck | null;
   refreshing: boolean;

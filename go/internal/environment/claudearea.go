@@ -48,16 +48,18 @@ type sharedClaude struct {
 // Admission is serialized separately from release. An incompatible request
 // keeps its turn while existing users leave, including across CLI processes.
 type claudePool struct {
-	admit   chan struct{}
-	mu      sync.Mutex
-	changed chan struct{}
-	live    *sharedClaude
+	readings claudeReadings
+	admit    chan struct{}
+	mu       sync.Mutex
+	changed  chan struct{}
+	live     *sharedClaude
 }
 
 var claudePools sync.Map
 
 type claudeArea struct {
 	execution
+	loginID string
 	pool    *claudePool
 	index   int
 	id      string
@@ -139,7 +141,7 @@ func (pool *claudePool) enter(ctx context.Context, home string, e *Entry, start 
 	s := pool.live
 	index := slices.Index(s.busy, false)
 	s.busy[index] = true
-	a := &claudeArea{execution: s.execution, pool: pool, index: index, id: rand.Text()}
+	a := &claudeArea{loginID: state.ID, execution: s.execution, pool: pool, index: index, id: rand.Text()}
 	if err := a.prepare(ctx, s, e); err != nil {
 		a.release()
 		return nil, err

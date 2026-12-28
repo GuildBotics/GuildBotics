@@ -31,6 +31,9 @@ func (g MicroVM) Run(ctx context.Context, e Entry) (wire.CommandReplyJson, error
 			return settle(wire.CommandReplyJson{}, err)
 		}
 		defer area.close()
+		sampling, cancel := context.WithCancel(ctx)
+		defer cancel()
+		go area.sample(sampling, e.Claude.Contract)
 		return g.runEntry(ctx, area, jobs, e)
 	}
 	machine, err := g.start(ctx, &e)

@@ -542,7 +542,7 @@ function ToolLogin({ tool }: { tool: EnvironmentToolStatus }) {
     return <StateBadge>{t("setup.intelligence.environment.toolNotProvisioned")}</StateBadge>;
   }
   // Not told by the state: that of the machines' own logins can be unreadable, too.
-  const own = !tool.usage_supported;
+  const own = tool.name === "claude";
   const credentialKey = cliToolStatusKey(tool);
   const saved = (
     <Text size="xs" c="dimmed">

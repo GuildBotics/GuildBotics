@@ -368,6 +368,10 @@
           "ja": "追加利用を有効にしていると、利用枠の上限に達した後も作業が続き、不在中に追加料金が発生することがあります。また、プランの利用枠に含まれないモデルや機能を使う場合は、利用枠が残っていても追加料金が発生します。"
         },
         {
+          "en": "During work, the official CLI reports usage on each selected machine. The Hub receives only the allowance names, percentages, reset times, reading time and whether the check succeeded. Member status shows the last reading for each machine. For current usage, check Settings → Usage on claude.ai.",
+          "ja": "作業中に、選択したマシンで公式 CLI から使用量を読み取ります。使用量の確認で Hub に送るのは、枠の名前、使用率、リセット時刻、取得時刻と成否だけです。「メンバー状況」にはマシンごとに前回の値を表示します。最新の使用量は claude.ai の「Settings」→「Usage」で確認してください。"
+        },
+        {
           "en": "Check the spending limit of usage credits under \"Settings → Usage\" in Claude, or in the settings of your organization.",
           "ja": "追加利用の上限額は Claude の「Settings → Usage」か、所属組織の設定で確認してください。"
         },

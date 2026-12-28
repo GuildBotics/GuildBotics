@@ -73,8 +73,9 @@ type ClaudeLogin struct {
 // ClaudeMachine is how Claude Code stands on a machine the person chose for it;
 // "" is one that has not said.
 type ClaudeMachine struct {
-	Machine string      `json:"machine"`
-	State   ClaudeState `json:"state"`
+	Machine string            `json:"machine"`
+	Usage   *base.ClaudeUsage `json:"-"`
+	State   ClaudeState       `json:"state"`
 }
 
 // ClaudeUnready is work of Claude Code that none of the machines chosen takes.

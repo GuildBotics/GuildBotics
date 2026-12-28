@@ -152,6 +152,7 @@ fixture	go/internal/environment/choicetest/choicetest.go Confirmed Unmarshal x1
 fixture	go/internal/environment/choicetest/choicetest.go revise Unmarshal x1
 propagated	go/internal/environment/claudearea.go claudeArea.prepare Unmarshal x1
 diagnostic	go/internal/environment/claudelogin.go ReadClaudeLogin DecodeJSON x1
+fallback	go/internal/environment/claudeusage.go claudeArea.sample Unmarshal x1
 diagnostic	go/internal/environment/contract_network.go ReadNetwork DecodeJSON x1
 diagnostic	go/internal/environment/contract_network.go ReadNetwork ParseYAML x1
 fixture	go/internal/environment/envtest/envtest.go Facts wire.Read x1

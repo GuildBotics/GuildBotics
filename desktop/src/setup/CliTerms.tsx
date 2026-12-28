@@ -109,6 +109,7 @@ function useSelection(tool: EnvironmentToolStatus, terms: Terms, onSaved: () => 
         machines: cliToolOffers(terms, "install") ? machines : [],
       }),
     onSuccess: async () => {
+      queryClient.removeQueries({ queryKey: ["cli-agent-usage", tool.name] });
       onSaved();
       const status = await getAgentEnvironmentStatus();
       queryClient.setQueryData(["agent-environment-status"], status);

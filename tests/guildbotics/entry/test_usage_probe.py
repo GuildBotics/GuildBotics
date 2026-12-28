@@ -389,3 +389,52 @@ while not os.path.exists(LOCK + ".held"):
             except BlockingIOError:
                 assert time.monotonic() < deadline, "the left process still runs"
                 time.sleep(0.05)
+
+
+@pytest.mark.parametrize("mode", ["ok", "changed", "failed", "signed_out"])
+def test_claude_panel_stays_in_the_running_vm(vm: LoginVm, mode: str) -> None:
+    vm.tool(
+        "claude",
+        f"""
+import json, sys
+from datetime import UTC, datetime, timedelta
+mode = {mode!r}
+print("private diagnostics", file=sys.stderr)
+if "auth" in sys.argv:
+    print(json.dumps(dict(loggedIn=mode != "signed_out", authMethod="claude.ai", account="private")))
+else:
+    assert sys.argv[1:] == ["--setting-sources","user","-p","/usage","--output-format","json","--no-session-persistence"]
+    tomorrow = (datetime.now(UTC) + timedelta(days=1)).strftime("%b %d")
+    panel = "Current session: 17% used · 42m of 5h · resets " + tomorrow + " at 10:50pm (UTC)"
+    panel += "\\nCurrent week (all models): 23% used · resets " + tomorrow + ", 10am (UTC)"
+    panel += "\\nCurrent week (private): 12% used · resets " + tomorrow + ", 10am (UTC)"
+    print(json.dumps(dict(is_error=False, result="private" if mode == "changed" else panel, conversation="private")))
+    sys.exit(mode == "failed")
+""",
+    )
+    done = subprocess.run(
+        [
+            sys.executable,
+            "-B",
+            "-P",
+            "-m",
+            "guildbotics.guest.claude_usage",
+            "claude-ai",
+        ],
+        env={"PATH": str(vm.bin), "PYTHONPATH": str(Path(__file__).parents[3])},
+        capture_output=True,
+        text=True,
+        timeout=10,
+        check=True,
+    )
+    assert not done.stderr and "private" not in done.stdout
+    reading = json.loads(done.stdout)
+    if mode != "ok":
+        assert reading is None
+        return
+    assert reading["checked_at"]
+    session, week = reading["windows"]
+    assert session["window"] == "session" and session["used_percent"] == 17
+    assert session["resets_at"].endswith("T22:50:00+00:00")
+    assert week["window"] == "week" and week["used_percent"] == 23
+    assert week["resets_at"].endswith("T10:00:00+00:00")
