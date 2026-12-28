@@ -52,3 +52,15 @@ func (d *Dir) renameTo(from string, target *Dir, to string) error {
 	}
 	return nil
 }
+
+// Link creates a hard link to source in the open directory.
+func (d *Dir) Link(source, name string) error {
+	path, err := d.child("link", name)
+	if err != nil {
+		return err
+	}
+	if err := os.Link(source, path); err != nil {
+		return &os.LinkError{Op: "link", Old: source, New: path, Err: err}
+	}
+	return nil
+}

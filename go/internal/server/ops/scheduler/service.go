@@ -208,6 +208,7 @@ func (s *Service) Start(ctx context.Context, opts Options) error {
 	patrolCtx, interrupt := context.WithCancel(context.Background())
 	run.interrupted = patrolCtx.Done()
 	run.members, run.stop, run.cancel, run.interrupt = members, stop, cancel, interrupt
+	run.opts.Setting.LastParticipation = run.lastParticipation
 	people := make([]string, 0, len(members))
 	for _, worker := range members {
 		people = append(people, worker.person)

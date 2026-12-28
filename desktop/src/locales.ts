@@ -908,15 +908,22 @@ export const resources = {
             terms: "Read the terms and select",
             termsTitle: "Terms and selection of {{tool}}",
             separator: ", ",
-            selection: "Downloaded to: {{machines}}",
+            selection: "Selected machines: {{machines}}",
             selectionNone: "Not selected: neither downloaded nor run.",
             selectionOutdated: "Stopped until you save the selection again",
-            selectMachines: "Machines to download it to",
-            selectLogin: "Select “{{use}}”",
+            selectMachines: "Machines to run this tool on",
+            selectHint:
+              "Choose where to run jobs. Skip machines used only for CI. Clear all machines and save to stop using this tool.",
+            hubRequired: "Hub required to save and refresh your login",
+            machineOff:
+              "{{state}}. Turn on Member runs under Settings → Machines to download this tool.",
+            resaveTool: "{{tool}} is stopped. Review and save the selection again",
+            chosenTools: "AI CLI tools · {{tools}}",
+            chooseTools: "Select AI CLI tools for this machine",
             selectHelpHub:
-              "Saving starts the download to the selected machines. To run, the tool needs the Hub and the machines to work on, and “Login kept by the Hub”. Once it can run, the schedules and patrols you set up start as well. To stop using it, save with every machine cleared.",
+              "Saving lets the Hub keep and relay your login. Once the tool is ready, your schedules and patrols can start.",
             selectHelpOwn:
-              "Saving starts the download to the selected machines. After saving, run `guildbotics environment login {{tool}} --local` in a terminal of each selected machine and log in yourself. Once it can run, the schedules and patrols you set up start as well. To stop using it, save with every machine cleared.",
+              "After saving, run `guildbotics environment login {{tool}} --local` in a terminal of each selected machine and log in yourself. Once it can run, the schedules and patrols you set up start as well.",
             selectHelpStop:
               "Saving stops new downloads and runs. The saved login information stays. If work is in progress, abort that run to stop it at once.",
             selectSave: "Save selection",
@@ -1182,7 +1189,7 @@ export const resources = {
               "Work that uses {{tool}} does not run: the tool is not selected, or waits for you to save the selection again",
             overrideRoutine: "Configure patrol commands for this member",
             overrideRoutineHint:
-              "Turn this on when this member should run recurring work at the patrol interval.",
+              "Run commands at the patrol interval. Changes take effect the next time the service starts.",
             routineCommands: "Patrol commands",
             routineRequired: "Select at least one command or turn off patrol commands.",
             routineIneligible: "Cannot run on a schedule because it requires caller input.",
@@ -1190,7 +1197,7 @@ export const resources = {
               "No patrol commands are configured. This member will not run patrol work.",
             scheduledCommands: "Scheduled commands",
             scheduledCommandsHint:
-              "Run saved commands at fixed times in addition to the patrol commands.",
+              "Run commands at specified times. The service applies saved changes at its next schedule check (about once a minute).",
             addSchedule: "Add schedule",
             removeSchedule: "Remove schedule",
             noSchedules: "No scheduled commands.",
@@ -2160,15 +2167,21 @@ export const resources = {
             terms: "条件を確認して選ぶ",
             termsTitle: "{{tool}} の利用条件と選択",
             separator: "、",
-            selection: "取得するマシン：{{machines}}",
+            selection: "選択したマシン：{{machines}}",
             selectionNone: "未選択（取得も実行もしません）",
             selectionOutdated: "選択を保存し直すまで止めています",
-            selectMachines: "取得するマシン",
-            selectLogin: "「{{use}}」を選ぶ",
+            selectMachines: "このツールの作業をさせるマシン",
+            selectHint:
+              "CI 専用のマシンは選ぶ必要がありません。使うのをやめるときは、すべて外して保存します。",
+            hubRequired: "Hub（必須）ログインの保存と更新に使います。",
+            machineOff: "{{state}}。設定 → マシンで ON にすると取得します。",
+            resaveTool: "{{tool}} は停止中です。条件を確認して選択を保存し直す",
+            chosenTools: "AI CLI ツール　{{tools}}",
+            chooseTools: "このマシンで使う AI CLI ツールを選ぶ",
             selectHelpHub:
-              "保存すると、選んだマシンへのダウンロードが始まります。動かすには、Hub と作業に使うマシンを選び、「Hub へのログイン保存」も選んでください。動かせるようになると、設定済みの予約と巡回も始まります。使うのをやめるときは、マシンをすべて外して保存します。",
+              "保存すると、Hub がログイン情報を保存し、中継します。ツールが使えるようになると、設定済みの予約と巡回も始まります。",
             selectHelpOwn:
-              "保存すると、選んだマシンへのダウンロードが始まります。保存した後に、選んだマシンごとに、そのマシンの端末で `guildbotics environment login {{tool}} --local` を実行し、ご自身でログインしてください。動かせるようになると、設定済みの予約と巡回も始まります。使うのをやめるときは、マシンをすべて外して保存します。",
+              "保存した後に、選んだマシンごとに、そのマシンの端末で `guildbotics environment login {{tool}} --local` を実行し、ご自身でログインしてください。動かせるようになると、設定済みの予約と巡回も始まります。",
             selectHelpStop:
               "保存すると、新たなダウンロードや実行が止まります。保存済みのログイン情報は残ります。進行中の作業がある場合、すぐに止めるには、その実行を中止してください。",
             selectSave: "選択を保存",
@@ -2438,7 +2451,7 @@ export const resources = {
               "{{tool}} が未選択か、選択の保存し直しを待っているため、{{tool}} を使う作業は動きません",
             overrideRoutine: "このメンバーの巡回実行コマンドを設定する",
             overrideRoutineHint:
-              "このメンバーに巡回間隔ごとの繰り返し作業を担当させる場合に有効にします。",
+              "巡回間隔ごとにコマンドを実行します。変更は次にサービスを開始したときに反映されます。",
             routineCommands: "巡回実行コマンド",
             routineRequired:
               "1つ以上のコマンドを選択するか、巡回実行コマンドをオフにしてください。",
@@ -2446,7 +2459,7 @@ export const resources = {
             noRoutineCommands: "巡回実行コマンドは未設定です。このメンバーは巡回実行しません。",
             scheduledCommands: "定期実行コマンド",
             scheduledCommandsHint:
-              "巡回実行コマンドとは別に、保存済みコマンドを指定時刻に実行します。",
+              "指定時刻にコマンドを実行します。保存した変更は、サービスが次に予定を確認したとき（約1分ごと）に反映されます。",
             addSchedule: "定期実行を追加",
             removeSchedule: "定期実行を削除",
             noSchedules: "定期実行コマンドはありません。",

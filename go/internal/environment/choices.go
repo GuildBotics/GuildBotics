@@ -137,7 +137,7 @@ func (c *Choices) Allowed(machine, tool, label string) error {
 	case len(chosen.Machines) == 0, machine != "" && !here, !own && chosen.Machines[HubMachine] == "":
 		return c.refuse("not_chosen", label, "install", nil)
 	case !own && chosen.Uses["login"] == "":
-		return c.refuse("not_chosen", label, "login", nil)
+		return c.refuse("login_required", label, "login", nil)
 	case c.outdated(tool):
 		return c.refuse("terms_changed", label, "", nil)
 	}
@@ -273,7 +273,7 @@ func Choose(data, pkg, tool, label string, request ChoiceRequest) error {
 		}
 		// No other machine gets a tool whose login the Hub would keep but does
 		// not have.
-		if !terms.signsInHere() && !slices.Contains(request.Machines, HubMachine) {
+		if !terms.signsInHere() && (!request.Login || !slices.Contains(request.Machines, HubMachine)) {
 			return ErrTermsChanged
 		}
 		if err := c.route(tool, label, "install"); err != nil {

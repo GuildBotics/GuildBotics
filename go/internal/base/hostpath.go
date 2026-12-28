@@ -213,6 +213,16 @@ func (d *Dir) child(op, name string) (string, error) {
 // OpenHostDirectory reaches, or with create makes, a directory through held
 // parents, opening none of its components through a link.
 func OpenHostDirectory(path string, create bool) (*Dir, error) {
+	return openHostDirectory(path, create, 0o777)
+}
+
+// MakeHostDirectory opens a directory without following links, creating
+// missing components with the supplied permissions.
+func MakeHostDirectory(path string, perm fs.FileMode) (*Dir, error) {
+	return openHostDirectory(path, true, perm)
+}
+
+func openHostDirectory(path string, create bool, perm fs.FileMode) (*Dir, error) {
 	path, err := NormalizePath(path, "")
 	if err != nil {
 		return nil, err
@@ -222,7 +232,7 @@ func OpenHostDirectory(path string, create bool) (*Dir, error) {
 		return nil, unavailable(path, err)
 	}
 	for _, name := range components(path) {
-		next, err := dir.enter(name, create, 0o777)
+		next, err := dir.enter(name, create, perm)
 		if err != nil {
 			problem := dir.problem(name, err)
 			_ = dir.Close()

@@ -40,6 +40,7 @@ type Team struct {
 	Language          string
 	configuredDefault string
 	Members           []Member
+	recovered         map[string]Mapping
 }
 
 // ValidPersonID is whether value is a member's ID: a directory name on every
@@ -132,6 +133,15 @@ func PersonSecretPrefix(identityRoot, personID string) (string, error) {
 // out; a member's file that is not its own is refused. A file that cannot be
 // read as it must be, one behind a link included, is a *FileError.
 func LoadTeam(config, identityRoot string) (Team, error) {
+	return LoadScheduledTeam(config, identityRoot, nil)
+}
+
+// LastParticipation looks up the last member.yml accepted by a running worker.
+type LastParticipation func(person string) *Mapping
+
+// LoadScheduledTeam uses the last accepted participation for invalid member.yml content.
+// Identity, path and access errors still fail the run.
+func LoadScheduledTeam(config, identityRoot string, previous LastParticipation) (Team, error) {
 	projectPath := filepath.Join(config, "team", "project.yml")
 	project, err := yamlMappingFile(config, projectFile)
 	if err != nil {
@@ -185,7 +195,16 @@ func LoadTeam(config, identityRoot string) (Team, error) {
 		if err != nil {
 			return Team{}, err
 		}
-		participation, err := memberFile(config, "team/members/"+name+"/member.yml", participationFields)
+		participation, err := ReadParticipation(config, name)
+		if _, invalid := errors.AsType[invalidContent](err); previous != nil && invalid {
+			if saved := previous(name); saved != nil {
+				participation, err = *saved, nil
+				if team.recovered == nil {
+					team.recovered = make(map[string]Mapping)
+				}
+				team.recovered[name] = participation
+			}
+		}
 		if err != nil {
 			return Team{}, err
 		}
@@ -204,11 +223,7 @@ func LoadTeam(config, identityRoot string) (Team, error) {
 		if m.PersonType, err = stringField(identity, "person_type", identityPath); err != nil {
 			return Team{}, err
 		}
-		if value, found := participation.Get("is_active"); found {
-			if m.IsActive, ok = laxBool(value); !ok {
-				return Team{}, WrapFile(participationPath, errors.New("is_active must be true or false"))
-			}
-		}
+		m.IsActive, _ = participation.Values["is_active"].(bool)
 		team.Members = append(team.Members, m)
 	}
 	return team, nil
@@ -393,6 +408,11 @@ func ReadProject(config string) (map[string]any, error) {
 	return project.Plain(), err
 }
 
+// invalidContent distinguishes a rejected document from a failed filesystem read.
+type invalidContent string
+
+func (e invalidContent) Error() string { return string(e) }
+
 // yamlMappingFile is the YAML mapping in the file name of the configuration
 // directory config, its keys in document order.
 func yamlMappingFile(config, name string) (Mapping, error) {
@@ -409,14 +429,31 @@ func yamlMappingFile(config, name string) (Mapping, error) {
 		return Mapping{}, WrapFile(path, fmt.Errorf("cannot read configuration: %w", err))
 	}
 	if !utf8.Valid(data) {
-		return Mapping{}, WrapFile(path, errors.New("cannot read configuration: stream did not contain valid UTF-8"))
+		return Mapping{}, WrapFile(path, invalidContent("cannot read configuration: stream did not contain valid UTF-8"))
 	}
 	value, err := parseYAMLOrdered(string(data))
 	mapping, ok := value.(Mapping)
 	if err != nil || !ok {
-		return Mapping{}, WrapFile(path, errors.New("configuration is not a YAML mapping"))
+		return Mapping{}, WrapFile(path, invalidContent("configuration is not a YAML mapping"))
 	}
 	return mapping, nil
+}
+
+// ReadParticipation reads the workspace settings for one member.
+func ReadParticipation(config, person string) (Mapping, error) {
+	name := "team/members/" + person + "/member.yml"
+	file, err := memberFile(config, name, participationFields)
+	if err != nil {
+		return Mapping{}, err
+	}
+	if value, found := file.Get("is_active"); found {
+		active, ok := laxBool(value)
+		if !ok {
+			return Mapping{}, WrapFile(filepath.Join(config, name), invalidContent("is_active must be true or false"))
+		}
+		file.set("is_active", active)
+	}
+	return file, nil
 }
 
 // memberFile is one of a member's two files, holding only the fields it is for.
@@ -428,7 +465,7 @@ func memberFile(config, name string, fields []string) (Mapping, error) {
 	}
 	if profile, ok := file.Get("profile"); ok {
 		if _, ok := profile.(Mapping); !ok {
-			return Mapping{}, WrapFile(path, errors.New("profile is not a YAML mapping"))
+			return Mapping{}, WrapFile(path, invalidContent("profile is not a YAML mapping"))
 		}
 	}
 	var misplaced []string
@@ -438,7 +475,7 @@ func memberFile(config, name string, fields []string) (Mapping, error) {
 		}
 	}
 	if len(misplaced) > 0 {
-		return Mapping{}, WrapFile(path, errors.New("fields that belong in the other file: "+strings.Join(misplaced, ", ")))
+		return Mapping{}, WrapFile(path, invalidContent("fields that belong in the other file: "+strings.Join(misplaced, ", ")))
 	}
 	return file, nil
 }

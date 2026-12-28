@@ -14,12 +14,14 @@ import * as api from "../api/endpoints";
 import type { CiSettings, MemberKind } from "../api/types";
 import { keys } from "./keys";
 
+const QUERY_STALE_MS = 60_000;
+
 export function createQueryClient(): QueryClient {
   return new QueryClient({
     defaultOptions: {
       queries: {
         // Freshness comes from the event stream, not from polling.
-        staleTime: 60_000,
+        staleTime: QUERY_STALE_MS,
         refetchOnWindowFocus: false,
         retry: (count, err) =>
           !(err instanceof ApiError && err.status >= 400 && err.status < 500) && count < 2,
@@ -82,7 +84,12 @@ export const useRepoPulls = (repo: string, state: "open" | "closed" | "all") =>
   useQuery({ queryKey: keys.repoPulls(repo, state), queryFn: () => api.repos.pulls(repo, state) });
 
 export const useMembers = (enabled = true) =>
-  useQuery({ queryKey: keys.members(), queryFn: () => api.members.list(), enabled });
+  useQuery({
+    queryKey: keys.members(),
+    queryFn: () => api.members.list(),
+    staleTime: QUERY_STALE_MS,
+    enabled,
+  });
 
 /** Assignee and reviewer pickers offer everyone except runners. */
 export function usePeople() {

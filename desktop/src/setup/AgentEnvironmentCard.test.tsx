@@ -306,6 +306,13 @@ describe("AgentEnvironmentCard", () => {
     const none = { login: false, machines: [], downloads: false, outdated: false };
     const data = status();
     data.tools = [{ ...data.tools[0], terms: cliTerms(), selection: none }];
+    routes["GET /api/v1/session"] = json(200, { me: { kind: "owner" } });
+    routes["GET /api/v1/members"] = json(200, {
+      items: [{ kind: "runner", name: "hub-runner", display_name: "Studio Hub" }],
+    });
+    routes["GET /api/v1/admin/ci"] = json(200, {
+      runner: { runners: [{ name: "studio-2-runner", member_runs_enabled: false }] },
+    });
     const [download, login] = data.tools[0].terms!.routes;
     data.tools[0].terms!.routes = [
       download,
@@ -338,8 +345,9 @@ describe("AgentEnvironmentCard", () => {
       within(dialog).getByText(t("setup.intelligence.environment.selectHelpHub")),
     ).toBeVisible();
     // No other machine gets the tool without the Hub.
-    const hub = await within(dialog).findByRole("checkbox", { name: "studio" });
+    const hub = await within(dialog).findByRole("checkbox", { name: "Studio Hub" });
     const runner = await within(dialog).findByRole("checkbox", { name: "studio-2" });
+    expect(runner).toHaveAccessibleDescription(/Member runs off/);
     expect(runner).toBeDisabled();
     await userEvent.click(hub);
     await userEvent.click(runner);
@@ -348,9 +356,8 @@ describe("AgentEnvironmentCard", () => {
     expect(runner).not.toBeChecked();
     expect(runner).toBeDisabled();
     await userEvent.click(hub);
-    await userEvent.click(within(dialog).getByRole("checkbox", { name: /Login kept by the Hub/ }));
     // What the tool runs for is told, and nothing of it is asked.
-    expect(within(dialog).getAllByRole("checkbox")).toHaveLength(3);
+    expect(within(dialog).getAllByRole("checkbox")).toHaveLength(2);
 
     routes["PUT /-/guildbotics/api/intelligences/cli-agents/codex/selection"] = json(409, {
       code: "cli_tool_terms_changed",

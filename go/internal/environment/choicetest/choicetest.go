@@ -95,18 +95,12 @@ func Choose(t testing.TB, data, pkg, tool string, machines ...string) {
 	}
 }
 
-// Download has the person choose only to download the tool, on the Hub and the
-// machines.
+// Download reproduces an older selection without permission to keep a login.
 func Download(t testing.TB, data, pkg, tool string, machines ...string) {
 	t.Helper()
-	choices, err := environment.ReadChoices(data, pkg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	request := choices.Offered(tool)
-	request.Login, request.Machines = false, append([]string{environment.HubMachine}, machines...)
-	if err := environment.Choose(data, pkg, tool, tool, request); err != nil {
-		t.Fatal(err)
+	Choose(t, data, pkg, tool, machines...)
+	if tool != environment.ClaudeTool {
+		Confirmed(t, data, tool, "own", "scheduled", "read")
 	}
 }
 
