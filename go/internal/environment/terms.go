@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"guildbotics"
@@ -20,12 +21,20 @@ var uses = []string{"install", "login", "own", "scheduled", "read", "others"}
 // runs are the uses that choosing the tool allows, all of them together.
 var runs = []string{"own", "scheduled", "read"}
 
-// facts is what is told of a tool, in order. Only "output" may be missing: it is
-// for a tool whose terms ask something of those who publish what it made.
-var facts = []string{"eligibility", "contract", "credentials", "data", "output", "risk", "stop"}
-
-// text is one sentence in each language of the screens.
+// text is one paragraph in each language of the screens.
 type text map[string]string
+
+// guidance is what a person reads in Markdown, a text for each paragraph. One
+// starts with its heading in bold.
+type guidance []text
+
+func (g guidance) in(language string) string {
+	paragraphs := make([]string, len(g))
+	for i, paragraph := range g {
+		paragraphs[i] = paragraph[language]
+	}
+	return strings.Join(paragraphs, "\n\n")
+}
 
 type termsNotes struct {
 	Reason      text `json:"reason"`
@@ -42,42 +51,39 @@ type termsRoute struct {
 	Sources []string `json:"sources"`
 }
 
-type termsFact struct {
-	Text    text     `json:"text"`
-	Sources []string `json:"sources"`
-}
-
 type toolTerms struct {
-	Provider string `json:"provider"`
 	// Version is the release that was judged.
 	Version string `json:"version"`
 	// Revision is raised when something a person agreed to by choosing the
 	// tool changed, other than a judgment: they are asked to choose again.
-	Revision int                  `json:"revision"`
-	Checked  string               `json:"checked"`
-	Summary  text                 `json:"summary"`
-	Facts    map[string]termsFact `json:"facts"`
-	Methods  []struct {
-		ID string `json:"id"`
-		// Login is the format in which the catalog says the login is kept,
-		// for the one way to sign in that GuildBotics uses.
+	Revision int      `json:"revision"`
+	Checked  string   `json:"checked"`
+	Title    text     `json:"title"`
+	Basic    guidance `json:"basic"`
+	Details  guidance `json:"details"`
+	Links    []struct {
+		Label text   `json:"label"`
+		URL   string `json:"url"`
+	} `json:"links"`
+	// Method is the one way to sign in that GuildBotics uses. Login is the
+	// format in which the catalog says the login is kept.
+	Method struct {
+		ID      string `json:"id"`
 		Login   string `json:"login"`
 		Name    text   `json:"name"`
 		Billing text   `json:"billing"`
-	} `json:"methods"`
+	} `json:"method"`
 	Sources map[string]TermsSource `json:"sources"`
-	Recheck []string               `json:"recheck"`
 	Routes  map[string]termsRoute  `json:"routes"`
 }
 
 // termsLedger is the one record of the terms the AI CLI tools are used under:
 // the judgment of each route and the sentences that explain it.
 type termsLedger struct {
-	Position text            `json:"position"`
+	Common   guidance        `json:"common"`
 	Labels   map[string]text `json:"labels"`
 	Statuses map[string]text `json:"statuses"`
 	Offers   map[string]text `json:"offers"`
-	Recheck  map[string]text `json:"recheck"`
 	Uses     map[string]struct {
 		termsNotes
 		Name  text `json:"name"`
@@ -94,20 +100,16 @@ type TermsSource struct {
 	Unread bool   `json:"unread"`
 }
 
-// TermsNote is a sentence under its heading, with the pages it rests on.
+// TermsNote is a sentence under its heading.
 type TermsNote struct {
-	Heading string        `json:"heading"`
-	Text    string        `json:"text"`
-	Sources []TermsSource `json:"sources,omitempty"`
+	Heading string `json:"heading"`
+	Text    string `json:"text"`
 }
 
-// TermsMethod is a way to sign in to the tool.
-type TermsMethod struct {
-	ID        string `json:"id"`
-	Name      string `json:"name"`
-	Billing   string `json:"billing"`
-	Supported bool   `json:"supported"`
-	State     string `json:"state"`
+// TermsLink is a page a person can read on.
+type TermsLink struct {
+	Label string `json:"label"`
+	URL   string `json:"url"`
 }
 
 // TermsRoute is the judgment of one use of a tool. ID is the subject of the
@@ -132,20 +134,22 @@ type Terms struct {
 	// sign in it is made for.
 	Judgment string `json:"judgment"`
 	Method   string `json:"method"`
+	// MethodName and MethodBilling word the way to sign in.
+	MethodName    string `json:"method_name"`
+	MethodBilling string `json:"method_billing"`
 	// NeedsHub is whether no other machine gets the tool unless the Hub does,
 	// which keeps its login.
-	NeedsHub       bool          `json:"needs_hub"`
-	Provider       string        `json:"provider"`
-	Summary        string        `json:"summary"`
-	Position       string        `json:"position"`
-	Checked        string        `json:"checked"`
-	Facts          []TermsNote   `json:"facts"`
-	MethodsHeading string        `json:"methods_heading"`
-	Methods        []TermsMethod `json:"methods"`
-	RoutesHeading  string        `json:"routes_heading"`
-	Routes         []TermsRoute  `json:"routes"`
-	Recheck        TermsNote     `json:"recheck"`
-	Unread         string        `json:"unread"`
+	NeedsHub bool `json:"needs_hub"`
+	// Common, the same for every tool, Basic and Details are Markdown.
+	Title         string       `json:"title"`
+	Common        string       `json:"common"`
+	Basic         string       `json:"basic"`
+	Details       string       `json:"details"`
+	Checked       string       `json:"checked"`
+	Links         []TermsLink  `json:"links"`
+	RoutesHeading string       `json:"routes_heading"`
+	Routes        []TermsRoute `json:"routes"`
+	Unread        string       `json:"unread"`
 }
 
 // readTerms reads the ledger of the Python package pkg, or this program's own
@@ -189,23 +193,15 @@ func (ledger termsLedger) words(judged toolTerms, pin, language string) *Terms {
 		}
 		return sources
 	}
-	terms := &Terms{Judgment: judged.judgment(), Method: judged.method(), NeedsHub: !judged.signsInHere(), Provider: judged.Provider, Summary: judged.Summary[language], Position: ledger.Position[language],
-		Checked:        strings.NewReplacer("{date}", judged.Checked, "{version}", judged.Version).Replace(label("checked")),
-		MethodsHeading: label("methods"), RoutesHeading: label("routes"), Unread: label("unread")}
+	terms := &Terms{Judgment: judged.judgment(), Method: judged.Method.ID, MethodName: judged.Method.Name[language], MethodBilling: judged.Method.Billing[language], NeedsHub: !judged.signsInHere(),
+		Title: judged.Title[language], Common: ledger.Common.in(language), Basic: judged.Basic.in(language), Details: judged.Details.in(language),
+		Checked:       strings.NewReplacer("{date}", judged.Checked, "{version}", judged.Version).Replace(label("checked")),
+		RoutesHeading: label("routes"), Unread: label("unread")}
 	if !pins(pin, judged.Version) {
 		terms.Checked += " " + label("changed")
 	}
-	for _, name := range facts {
-		if fact, told := judged.Facts[name]; told {
-			terms.Facts = append(terms.Facts, TermsNote{label(name), fact.Text[language], pages(fact.Sources)})
-		}
-	}
-	for _, method := range judged.Methods {
-		state := "unsupported"
-		if method.Login != "" {
-			state = "supported"
-		}
-		terms.Methods = append(terms.Methods, TermsMethod{method.ID, method.Name[language], method.Billing[language], method.Login != "", label(state)})
+	for _, link := range judged.Links {
+		terms.Links = append(terms.Links, TermsLink{link.Label[language], link.URL})
 	}
 	for _, name := range uses {
 		use, route := ledger.Uses[name], judged.Routes[name]
@@ -226,20 +222,11 @@ func (ledger termsLedger) words(judged toolTerms, pin, language string) *Terms {
 				said = note.shared
 			}
 			if said != nil {
-				worded.Notes = append(worded.Notes, TermsNote{label(note.label), said[language], nil})
+				worded.Notes = append(worded.Notes, TermsNote{label(note.label), said[language]})
 			}
 		}
 		terms.Routes = append(terms.Routes, worded)
 	}
-	changes := make([]string, len(judged.Recheck))
-	for i, change := range judged.Recheck {
-		changes[i] = ledger.Recheck[change][language]
-	}
-	separator := ", "
-	if language == "ja" {
-		separator = "、"
-	}
-	terms.Recheck = TermsNote{label("recheck"), strings.Join(changes, separator), nil}
 	return terms
 }
 
@@ -248,29 +235,24 @@ func pins(pin, version string) bool {
 	return strings.HasSuffix(pin, "@"+version) || strings.Contains(pin, " -s "+version+"\n")
 }
 
+// The Markdown of the guidance that a terminal does not show as such.
+var (
+	termsLink    = regexp.MustCompile(`\[([^\]]+)\]\(([^)]+)\)`)
+	termsHeading = regexp.MustCompile(`(?m)^\*\*(.+?)\*\*[ 　]`)
+)
+
+// plain words the guidance for a terminal.
+func plain(markdown string) string {
+	return termsHeading.ReplaceAllString(termsLink.ReplaceAllString(markdown, "$1 <$2>"), "$1\n")
+}
+
 // String is the terms as the CLI prints them before the tool is used.
 func (t Terms) String() string {
 	var out strings.Builder
 	line := func(parts ...string) { out.WriteString(strings.Join(parts, "") + "\n") }
-	pages := func(indent string, sources []TermsSource) {
-		for _, source := range sources {
-			unread := ""
-			if source.Unread {
-				unread = " (" + t.Unread + ")"
-			}
-			line(indent, source.Label, unread, " ", source.URL)
-		}
-	}
-	line(t.Provider, ": ", t.Summary)
-	line(t.Position)
-	line(t.Checked)
-	for _, fact := range t.Facts {
-		line("\n", fact.Heading, "\n  ", fact.Text)
-		pages("  ", fact.Sources)
-	}
-	line("\n", t.MethodsHeading)
-	for _, method := range t.Methods {
-		line("  - ", method.Name, " [", method.State, "]: ", method.Billing)
+	line(plain(t.Common), "\n\n", t.Title, "\n\n", plain(t.Basic), "\n\n", plain(t.Details), "\n\n", t.Checked, "\n")
+	for _, link := range t.Links {
+		line("- ", link.Label, " <", link.URL, ">")
 	}
 	line("\n", t.RoutesHeading)
 	for _, route := range t.Routes {
@@ -279,8 +261,13 @@ func (t Terms) String() string {
 		for _, note := range route.Notes {
 			line("    ", note.Heading, ": ", note.Text)
 		}
-		pages("    ", route.Sources)
+		for _, source := range route.Sources {
+			unread := ""
+			if source.Unread {
+				unread = " (" + t.Unread + ")"
+			}
+			line("    ", source.Label, unread, " <", source.URL, ">")
+		}
 	}
-	line("\n", t.Recheck.Heading, "\n  ", t.Recheck.Text)
 	return out.String()
 }

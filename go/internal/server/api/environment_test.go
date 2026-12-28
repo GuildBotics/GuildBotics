@@ -67,7 +67,7 @@ func TestTheOwnerReadsEachToolsTermsInTheirLanguage(t *testing.T) {
 		for _, tool := range tools {
 			terms, _ := tool.(map[string]any)["terms"].(map[string]any)
 			routes, _ := terms["routes"].([]any)
-			if len(routes) != 6 || terms["summary"] == "" {
+			if len(routes) != 6 || terms["title"] == "" || terms["common"] == "" || terms["basic"] == "" || terms["details"] == "" {
 				t.Fatalf("%s: %v", language, tool)
 			}
 			for _, route := range routes {

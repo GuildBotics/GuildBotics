@@ -37,7 +37,7 @@ import { Header, Heading } from "../ui/Header";
 import { cliToolStatusKey, cliToolStatusTone } from "../cliAgent";
 import { DecisionSettings } from "./DecisionSettings";
 import { MASKED_SECRET_PLACEHOLDER } from "./secretInput";
-import { LlmTerms, SlackTerms } from "./ServiceTerms";
+import { ServiceTerms } from "./ServiceTerms";
 import { InfoCallout, RequiredLabel } from "../ui/formParts";
 import { ServerMachineBadge, useServerMachineLabel } from "../serverMachine";
 import {
@@ -1078,7 +1078,7 @@ function IntegrationsSection({
             form.setFieldValue("services", next);
           }}
         />
-        {services.chat_service?.name === "slack" && <SlackTerms />}
+        {services.chat_service?.name === "slack" && <ServiceTerms service="slack" />}
       </Stack>
     </Card>
   );
@@ -1218,11 +1218,13 @@ function IntelligenceSection({
                   <Popover.Dropdown p="md" w={340}>
                     <PasswordInput
                       label={t("setup.intelligence.apiKeyLabel", { provider: option.label })}
-                      description={
-                        storedProviderKeys?.[option.provider]
-                          ? t("setup.intelligence.keyConfiguredDescription")
-                          : undefined
-                      }
+                      description={[
+                        t("setup.intelligence.keyScope"),
+                        ...(storedProviderKeys?.[option.provider]
+                          ? [t("setup.intelligence.keyConfiguredDescription")]
+                          : []),
+                      ].join("\n")}
+                      styles={{ description: { whiteSpace: "pre-line" } }}
                       placeholder={
                         storedProviderKeys?.[option.provider]
                           ? MASKED_SECRET_PLACEHOLDER
@@ -1715,7 +1717,12 @@ function DefaultProviderCards({
           );
         })}
       </div>
-      {onSelect && <LlmTerms uses={isActive} />}
+      {onSelect && providers.some((option) => isActive(option.provider)) && (
+        <Stack gap="sm" mt="sm">
+          <ServiceTerms service="models" />
+          {isActive("gemini") && <ServiceTerms service="gemini" />}
+        </Stack>
+      )}
     </>
   );
 }
@@ -2404,13 +2411,11 @@ function IntelligenceEditor({
             }
           />
 
-          {/* The cards of the default provider show them for the default slot. */}
-          <LlmTerms
-            uses={(provider) =>
-              providerOf("default") !== provider &&
-              modelSlots.some((slotKey) => providerOf(slotKey) === provider)
-            }
-          />
+          {/* The cards of the default provider show what all share, and the default slot's own. */}
+          {providerOf("default") !== "gemini" &&
+            modelSlots.some((slotKey) => providerOf(slotKey) === "gemini") && (
+              <ServiceTerms service="gemini" />
+            )}
 
           <Stack gap="sm">
             {modelSlots.map((slotKey) => {

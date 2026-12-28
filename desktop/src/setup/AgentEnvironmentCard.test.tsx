@@ -263,12 +263,23 @@ describe("AgentEnvironmentCard", () => {
     const name = t("setup.intelligence.environment.termsTitle", { tool: "Claude Code" });
     await userEvent.click(await screen.findByRole("button", { name }));
     const dialog = await screen.findByRole("dialog", { name });
-    const login = within(dialog).getByRole("region", { name: "Login kept by the Hub" });
-    expect(within(login).getByText("Prohibited by the terms")).toBeVisible();
-    expect(within(dialog).getByText("Provider: Uses your own plan.")).toBeVisible();
-    expect(within(dialog).getByRole("link", { name: "Prices" })).toHaveAttribute(
+    // What all tools share and what this one asks are told at once, with the
+    // page a sentence names; the rest, with the grounds, on request.
+    expect(within(dialog).getByText("Each tool comes from its provider.")).toBeVisible();
+    expect(within(dialog).getByRole("heading", { name: "Uses your own plan." })).toBeVisible();
+    expect(within(dialog).getByRole("link", { name: "prices" })).toHaveAttribute(
       "href",
       "https://example.com/prices",
+    );
+    const use = { name: "Login kept by the Hub", hidden: true };
+    const login = within(dialog).getByRole("region", use);
+    expect(login).not.toBeVisible();
+    await userEvent.click(within(dialog).getByText(t("setup.guidanceMore")));
+    expect(within(login).getByText("Prohibited by the terms")).toBeVisible();
+    expect(within(dialog).getByText(/^Version 1\.0\.0/)).toBeVisible();
+    expect(within(dialog).getByRole("link", { name: "Terms of use" })).toHaveAttribute(
+      "href",
+      "https://example.com/terms",
     );
     expect(within(login).getByText("Hold off for now")).toBeVisible();
     // A page nobody could read is told apart from one that was read.
@@ -277,7 +288,6 @@ describe("AgentEnvironmentCard", () => {
       "href",
       "https://example.com/license",
     );
-    expect(within(dialog).getByText("Not used")).toBeVisible();
     await userEvent.click(
       within(dialog).getByRole("button", { name: t("setup.intelligence.environment.termsClose") }),
     );
@@ -332,8 +342,7 @@ describe("AgentEnvironmentCard", () => {
     await userEvent.click(hub);
     await userEvent.click(within(dialog).getByRole("checkbox", { name: /Login kept by the Hub/ }));
     // What the tool runs for is told, and nothing of it is asked.
-    const scheduled = within(dialog).getByRole("region", { name: "Your schedules and patrols" });
-    expect(within(scheduled).queryByRole("checkbox")).not.toBeInTheDocument();
+    expect(within(dialog).getAllByRole("checkbox")).toHaveLength(3);
 
     routes["PUT /-/guildbotics/api/intelligences/cli-agents/codex/selection"] = json(409, {
       code: "cli_tool_terms_changed",
@@ -403,9 +412,7 @@ describe("AgentEnvironmentCard", () => {
     await userEvent.click(await screen.findByRole("button", { name }));
     const dialog = await screen.findByRole("dialog", { name });
     // Nobody is sent to a login on the Hub that the tool does not offer.
-    expect(
-      within(dialog).getByText(t("setup.intelligence.environment.selectHelpOwn")),
-    ).toBeVisible();
+    expect(within(dialog).getByText("guildbotics environment login codex --local")).toBeVisible();
     await userEvent.click(await within(dialog).findByRole("checkbox", { name: "studio-2" }));
     expect(within(dialog).getByRole("checkbox", { name: "studio" })).not.toBeChecked();
     await userEvent.click(
@@ -415,6 +422,52 @@ describe("AgentEnvironmentCard", () => {
       expect(sent).toMatchObject({ login: false, machines: ["studio-2-runner"] }),
     );
   });
+
+  it("tells what stopping does once every machine is cleared", async () => {
+    const data = status();
+    data.tools = [{ ...data.tools[0], terms: cliTerms(), selection: selectedTool }];
+    routes[environment] = json(200, data);
+    let sent: unknown;
+    routes["PUT /-/guildbotics/api/intelligences/cli-agents/codex/selection"] = (request) => {
+      sent = request.body;
+      return json(200, {});
+    };
+    renderCard();
+    const name = t("setup.intelligence.environment.termsTitle", { tool: "Codex" });
+    await userEvent.click(await screen.findByRole("button", { name }));
+    const dialog = await screen.findByRole("dialog", { name });
+    const stop = t("setup.intelligence.environment.selectHelpStop");
+    expect(within(dialog).queryByText(stop)).not.toBeInTheDocument();
+    for (const box of within(dialog).getAllByRole("checkbox", {
+      name: /studio|hub/,
+      checked: true,
+    }))
+      await userEvent.click(box);
+    expect(within(dialog).getByText(stop)).toBeVisible();
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: t("setup.intelligence.environment.selectSave") }),
+    );
+    await waitFor(() => expect(sent).toMatchObject({ login: false, machines: [] }));
+  });
+
+  it.each([true, false])(
+    "tells how to end a login that a machine keeps itself (chosen: %s)",
+    async (chosen) => {
+      const data = status();
+      const own = { credentials: "own" as const, usage_supported: false, machines: [] };
+      const selection = { ...selectedTool, login: false, machines: chosen ? ["hub-runner"] : [] };
+      data.tools = [{ ...data.tools[1], ...own, provisioned: true, terms: cliTerms(), selection }];
+      routes[environment] = json(200, data);
+      renderCard();
+      await userEvent.click(
+        await screen.findByText(t("setup.intelligence.environment.machineLogoutTitle")),
+      );
+      for (const action of ["logout", "delete"])
+        expect(
+          screen.getByText(`guildbotics environment login claude --local --action ${action}`),
+        ).toBeVisible();
+    },
+  );
 
   it("keeps the previous result visible when a recheck request fails", async () => {
     const data = status();

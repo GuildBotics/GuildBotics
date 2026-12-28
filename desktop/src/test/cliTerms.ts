@@ -11,26 +11,17 @@ export const selectedTool: CliSelection = {
 /** Terms with one offered and one withheld use, and a page nobody could read. */
 export function cliTerms(overrides: Partial<CliTerms> = {}): CliTerms {
   return {
-    provider: "Provider",
     judgment: "terms-1",
     method: "plan",
+    method_name: "Plan login",
+    method_billing: "Plan",
     needs_hub: true,
-    summary: "Uses your own plan.",
-    position: "You contract with the provider.",
-    checked: "Checked on 2026-12-26 with version 1.0.0.",
-    facts: [
-      {
-        heading: "Contract and charges",
-        text: "Your plan is used.",
-        sources: [{ label: "Prices", url: "https://example.com/prices", unread: false }],
-      },
-      { heading: "How to decline or stop", text: "Do not log in." },
-    ],
-    methods_heading: "Ways to sign in",
-    methods: [
-      { id: "plan", name: "Plan login", billing: "Plan", supported: true, state: "Used" },
-      { id: "key", name: "API key", billing: "Pay as you go", supported: false, state: "Not used" },
-    ],
+    title: "Uses your own plan.",
+    common: "Each tool comes from its provider.",
+    basic: "**Charges** Your plan is used. See the [prices](https://example.com/prices).",
+    details: "**Data** The provider keeps it.",
+    checked: "Version 1.0.0 | Terms checked on 2026-12-26",
+    links: [{ label: "Terms of use", url: "https://example.com/terms" }],
     routes_heading: "Terms for each use",
     routes: [
       {
@@ -58,7 +49,6 @@ export function cliTerms(overrides: Partial<CliTerms> = {}): CliTerms {
         sources: [{ label: "Plans", url: "https://example.com/plans", unread: true }],
       },
     ],
-    recheck: { heading: "Checked again when these change", text: "the version" },
     unread: "could not be retrieved, so not checked",
     ...overrides,
   };

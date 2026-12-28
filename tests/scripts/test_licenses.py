@@ -25,10 +25,12 @@ CLI = (
     "guildbotics/templates/locales/intelligences/cli_terms.json#tools.cli.routes",
 )
 
+SERVICES = "guildbotics/templates/locales/intelligences/service_terms.json"
+
 
 def put(path, content):
     path.parent.mkdir(parents=True, exist_ok=True)
-    text = content if isinstance(content, str) else json.dumps(content)
+    text = content if isinstance(content, str) else json.dumps(content, ensure_ascii=False)
     path.write_text(text, encoding="utf-8", newline="\n")
 
 
@@ -72,20 +74,29 @@ def git(root, *args):
 
 @pytest.fixture(scope="module")
 def service():
-    """The pages by path: a text, the status it fails with, or None if cut off."""
+    """The pages by path: a text, the status it fails with, or None if cut off.
+
+    One that starts with a slash leads there.
+    """
     served, asked = {"/terms": PAGE}, []
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
             asked.append(self.path)
             page = served[self.path]
+            if isinstance(page, str) and page.startswith("/"):
+                self.send_response(301)
+                self.send_header("Location", page)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
             self.send_response(page if isinstance(page, int) else 200)
             self.send_header("Content-Type", "text/html")
             if page is None:
                 self.send_header("Content-Length", "10")
             self.end_headers()
             if isinstance(page, str):
-                body = f"<nav>{len(asked)}</nav><main><p>{page}</p></main>"
+                body = f"<nav>{len(asked)}</nav><main><p id=one>{page}</p></main>"
                 self.wfile.write(body.encode())
 
         def log_message(self, *args):
@@ -232,6 +243,18 @@ def reviewed(tmp_path_factory, service):
             }
         },
     )
+    link = f"[the section]({url}/terms#one)"
+    put(
+        root / SERVICES,
+        {
+            "chat": {
+                "basic": [{"en": f"See {link}.", "ja": f"{link}を見る。"}],
+                "links": [
+                    {"label": {"en": "By hand", "ja": "手動"}, "url": f"{url}/manual"}
+                ],
+            }
+        },
+    )
     put(
         root / "records/licenses/packages.json",
         {
@@ -252,6 +275,9 @@ def reviewed(tmp_path_factory, service):
                     "judgment": "Only for its owner.",
                     "open": "#1",
                     "due": "2030-03-01",
+                    "omitted": {
+                        "the age": {"why": "asked there", "until": "asked here"}
+                    },
                     "pages": [f"{url}/terms", f"{url}/manual"],
                     "code": [
                         "relay.go#Relay",
@@ -271,7 +297,7 @@ def reviewed(tmp_path_factory, service):
             },
             "pages": {
                 f"{url}/terms": {"fetch": True},
-                f"{url}/manual": {"due": "2030-02-01"},
+                f"{url}/manual": {"due": "2030-02-01", "ask": "Is the price the same?"},
             },
             "reviewed": {},
         },
@@ -457,6 +483,35 @@ def uncovered_source(root):
     edit(terms, "/terms#one", "/other")
 
 
+def unknown_link(root):
+    edit(root / SERVICES, "#one)を見る", "#one)と[別](https://example.test/new)を見る")
+    edit(root / SERVICES, "#one).", "#one) and [more](https://example.test/new).")
+
+
+def link_of_one_language(root):
+    edit(root / SERVICES, "#one)を見る", "#two)を見る")
+
+
+def text_of_one_language(root):
+    edit(root / SERVICES, '"en": "By hand"', '"en": " "')
+
+
+def unexplained_omission(root):
+    edit(root / "records/licenses/conditions.json", ', "until": "asked here"', "")
+
+
+def nothing_to_ask(root):
+    edit(root / "records/licenses/conditions.json", "Is the price the same?", "")
+
+
+def text_read_nowhere(root):
+    edit(
+        root / "records/licenses/conditions.json",
+        '/terms": {',
+        '/terms": {"text": "https://example.test/text", ',
+    )
+
+
 @pytest.mark.parametrize(
     ("change", "problem"),
     [
@@ -488,6 +543,12 @@ def uncovered_source(root):
         (python_from_git, "python:x@1: new, for development"),
         (raised_cli, "cli: its terms were read for 1.0.0, not for the pin"),
         (uncovered_source, "/other is not among the pages"),
+        (unknown_link, "https://example.test/new is not among the pages"),
+        (link_of_one_language, "chat: the languages link to other pages"),
+        (text_of_one_language, "chat: not in both languages: 手動"),
+        (unexplained_omission, "login: it leaves out the age without a reason"),
+        (nothing_to_ask, "/manual: nothing says what a person checks there"),
+        (text_read_nowhere, "its text is read at https://example.test/text, which"),
         (another_offer, "login: " + CLI[1] + " changed. Who can read it?"),
         (unexplained_cli, "new: it has no terms, with routes and sources"),
         (cli_without_sources, "cli: it has no terms, with routes and sources"),
@@ -511,6 +572,7 @@ def test_a_change_names_the_routes_and_who_has_to_choose_again(checkout, pages):
         "If the answer is new, who chose cli login has to choose again."
     )
 
+    told += " Not told to people: the age, until asked here."
     assert told in checkout.run("check")[1]
     assert told in checkout.run("terms")[1]
 
@@ -738,7 +800,8 @@ def test_unchanged_terms_need_nobody(checkout, pages):
     assert status == 0, report
     assert pages[2] == ["/terms"]
     assert "1 of 2 pages are as reviewed" in report
-    assert "/manual (login): 2030-02-01" in report
+    by_hand = "/manual (login, told of chat): 2030-02-01. Is the price the same?"
+    assert by_hand in report
 
 
 def test_changed_terms_are_followed_until_they_are_reviewed(checkout, pages):
@@ -747,7 +810,8 @@ def test_changed_terms_are_followed_until_they_are_reviewed(checkout, pages):
     served["/terms"] = "Effective January 9, 2030. No relaying. " * 20
     status, report = checkout.run("terms")
     assert status == 1
-    assert f"{url} (login): dated January 9, 2030, was -, reads " in report
+    told = f"{url} (login, told of chat, told of cli)"
+    assert f"{told}: dated January 9, 2030, was -, reads " in report
     seen = report.partition("reads ")[2].split(".")[0]
 
     pending = {"since": TODAY, "until": "2030-01-20", "note": "asked in #2"}
@@ -767,6 +831,54 @@ def test_changed_terms_are_followed_until_they_are_reviewed(checkout, pages):
     assert checkout.run("terms")[0] == 0
 
 
+def test_a_link_is_checked_apart_from_the_text(checkout, pages):
+    base, served, _ = pages
+    url = f"{base}/terms"
+    served["/new"] = PAGE
+    served["/terms"] = "/new"
+    status, report = checkout.run("terms")
+    assert status == 1
+    assert "Links that lead elsewhere than when they were reviewed (1):" in report
+    assert f"leads to {base}/new, was {url}" in report
+    assert "Changed since the review" not in report
+    assert checkout.run("update", url)[0] == 0
+    assert checkout.run("terms")[0] == 0
+
+    # A link that a new text names has to find its section, whatever changed.
+    for language in ("を見る", "."):
+        edit(checkout.root / SERVICES, f"#one){language}", f"#two){language}")
+    status, report = checkout.run("terms")
+    assert status == 1
+    assert "Sections that are gone from their page: the link opens only its" in report
+    assert "): no section two" in report
+    status, report = checkout.run("update", url)
+    assert status == 2
+    assert f"{url}: it has no two" in report
+
+    served["/new"] = 404
+    status, report = checkout.run("terms")
+    assert status == 1
+    assert "Dead links" in report
+    assert "HTTP Error 404" in report
+
+
+def test_the_text_of_a_link_is_read_where_the_record_says(checkout, pages):
+    """A page that shows its text only in a browser is still checked as a link."""
+    base, served, _ = pages
+    served["/terms"], served["/text"] = "Short.", PAGE
+
+    def split(record):
+        record["pages"][f"{base}/terms"]["text"] = f"{base}/text"
+        record["pages"][f"{base}/text"] = {"fetch": True}
+
+    checkout.record("conditions", split)
+    assert checkout.run("update", f"{base}/terms", f"{base}/text")[0] == 0
+    assert checkout.run("terms")[0] == 0
+    served["/text"] += "More."
+    report = checkout.run("terms")[1]
+    assert f"decides nothing (1):\n- {base}/text" in report
+
+
 @pytest.mark.parametrize(
     ("page", "problem"), [(503, "HTTP Error 503"), (None, "IncompleteRead")]
 )
@@ -782,6 +894,7 @@ def test_an_unreadable_page_is_not_a_pass(checkout, pages, page, problem):
 
 @pytest.mark.parametrize(("path", "lost"), [("/manual", "due"), ("/terms", "fetch")])
 def test_a_page_is_fetched_only_when_it_says_so(checkout, pages, path, lost):
+    told = "chat" if path == "/manual" else "chat, told of cli"
     url = pages[0] + path
     checkout.record("conditions", lambda record: record["pages"][url].pop(lost))
 
@@ -790,7 +903,7 @@ def test_a_page_is_fetched_only_when_it_says_so(checkout, pages, path, lost):
     assert f"{url}: it has no due" in report
     status, report = checkout.run("terms")
     assert status == 1
-    assert f"{url} (login): a person has to read it, but it has no due" in report
+    assert f"{url} (login, told of {told}): a person has to read it, but it has no due" in report
     status, report = checkout.run("update", url)
     assert status == 2
     assert f"{url}: a person has to read it, but it has no due" in report
@@ -801,7 +914,8 @@ def test_a_person_is_asked_when_a_check_is_due(checkout, pages):
     status, report = checkout.run("terms", today="2030-03-01")
 
     assert status == 1
-    assert "/manual (login): 2030-02-01" in report
+    assert "Due for a check by a person (2):" in report
+    assert "/manual (login, told of chat): 2030-02-01" in report
     assert "login: 2030-03-01. Who can read it?" in report
     assert "/manual" not in pages[2]
 

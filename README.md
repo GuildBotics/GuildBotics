@@ -28,7 +28,7 @@ GuildBotics is open source software that automates work in an environment you ma
 - **You sign in to Claude Code yourself on each machine that runs it.** Anthropic's terms prohibit other products from keeping or relaying a Claude.ai login, so the Hub never holds it. Members work with Claude Code only on the machines you chose and signed in on, one run at a time on each. Run `guildbotics environment login claude --local` in a terminal of that machine.
 - **Runs use your plan, and some plans allow extra charges.** Check usage and limits with the provider. The LLM API key you enter in GuildBotics is a separate contract.
 
-**Read the terms and select**, next to each tool in the settings, shows who can use it, the judgment for each use with its grounds, what is still unclear, the data sent, and how to decline or stop. On the Hub, `guildbotics environment terms codex` (or `claude`, `grok`) prints the same before you install anything.
+**Read the terms and select**, next to each tool in the settings, shows the charges, where the login is kept, the data sent, the judgment for each use with its grounds, and what is still unclear. To decline, leave the tool unselected. To stop, clear all of its machines and save. On the Hub, `guildbotics environment terms codex` (or `claude`, `grok`) prints the same before you install anything.
 
 ## Getting Started
 

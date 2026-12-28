@@ -72,13 +72,26 @@ func TestAToolIsChosenByItsTermsBeforeItIsDownloaded(t *testing.T) {
 		err := cmd.Run()
 		return out.String(), errOut.String(), err
 	}
-	for language, said := range map[string]string{
-		"en": "Login kept by the Hub [Prohibited by the terms / Hold off for now]",
-		"ja": "Hub へのログイン保存 [規約で禁止 / 見合わせ]",
+	// Each tool tells what all share, what only it asks and the grounds, with
+	// the pages named in a sentence and below it, and no Markdown.
+	for language, said := range map[string][]string{
+		"en": {"runs in your own environment", "Login kept by the Hub [Prohibited by the terms / Hold off for now]"},
+		"ja": {"ご自身の環境で動く", "Hub へのログイン保存 [規約で禁止 / 見合わせ]"},
 	} {
-		if out, errOut, err := run(language, "terms", "claude"); err != nil || !strings.Contains(out, said) ||
-			!strings.Contains(out, "https://code.claude.com/docs/en/costs") || !strings.Contains(out, "https://code.claude.com/docs/en/data-usage") {
-			t.Errorf("%s: %v %s%s", language, err, out, errOut)
+		for tool, wanted := range map[string][]string{
+			"codex":  {"0.180.0", " <https://learn.chatgpt.com/docs/pricing>\n"},
+			"claude": {"2.1.358", " <https://code.claude.com/docs/en/data-usage>\n", said[1]},
+			"grok":   {"1.0.116", " <https://docs.grok.com/build/enterprise#zero-data-retention>", " <https://spacexsi.com/legal/brand-guidelines>\n"},
+		} {
+			out, errOut, err := run(language, "terms", tool)
+			if err != nil || strings.Contains(out, "**") || strings.Contains(out, "](") {
+				t.Errorf("%s %s: %v %s%s", language, tool, err, out, errOut)
+			}
+			for _, want := range append(wanted, said[0]) {
+				if !strings.Contains(out, want) {
+					t.Errorf("%s %s: no %q in %s", language, tool, want, out)
+				}
+			}
 		}
 	}
 	if out, _, err := run("en", "terms", "unknown"); err == nil || out != "" {
@@ -105,12 +118,12 @@ func TestAToolIsChosenByItsTermsBeforeItIsDownloaded(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, shown, found := strings.Cut(terms, "guildbotics environment select ")
+		_, shown, found := strings.Cut(terms, "guildbotics environment select "+tool+" ")
 		if !found {
 			t.Fatal(terms)
 		}
 		shown, _, _ = strings.Cut(shown, "`")
-		return append([]string{"select"}, strings.Fields(shown)...)
+		return append([]string{"select", tool}, strings.Fields(shown)...)
 	}
 	choose := offered("codex")
 	stale := slices.Clone(choose)
@@ -123,8 +136,16 @@ func TestAToolIsChosenByItsTermsBeforeItIsDownloaded(t *testing.T) {
 		t.Fatal(err, out, errOut)
 	}
 	build("codex")
+	// Once it is chosen, they also tell how to stop it.
+	stop := "guildbotics environment select codex`"
+	if out, _, err := run("en", "terms", "codex"); err != nil || !strings.Contains(out, stop) {
+		t.Errorf("%v %s", err, out)
+	}
 	if out, errOut, err := run("en", "select", "codex"); err != nil {
 		t.Fatal(err, out, errOut)
+	}
+	if out, _, err := run("en", "terms", "codex"); err != nil || strings.Contains(out, stop) {
+		t.Errorf("%v %s", err, out)
 	}
 	build()
 	grok := offered("grok")
@@ -138,6 +159,9 @@ func TestAToolIsChosenByItsTermsBeforeItIsDownloaded(t *testing.T) {
 	claude[slices.Index(claude, "--machine")+1] = "studio-runner"
 	if out, errOut, err := run("en", claude...); err != nil {
 		t.Fatal(err, out, errOut)
+	}
+	if out, _, err := run("en", "terms", "claude"); err != nil || !strings.Contains(out, "environment login claude --local --action delete`") {
+		t.Errorf("%v %s", err, out)
 	}
 	build("grok")
 	choices, err := environment.ReadChoices(filepath.Join(env.Home, "machine", "data"), "")

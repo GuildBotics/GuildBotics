@@ -6,7 +6,8 @@
                                     the new and changed ones wait for a license
     licenses.py update REVIEWED..   accept these topics with the code they watch,
                                     their removal, or these pages, as they are now
-    licenses.py terms               the services' pages and the due dates, today
+    licenses.py terms               the services' pages, whether their links still
+                                    lead there, and the due dates, today
 
 The review is in records/licenses. check and update need the installed packages
 (npm ci, uv sync --all-extras --all-groups) and the built screens (npm run build
@@ -27,6 +28,7 @@ import re
 import subprocess
 import sys
 import tomllib
+import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -35,6 +37,7 @@ from urllib.parse import urlsplit
 PACKAGES = "records/licenses/packages.json"
 CONDITIONS = "records/licenses/conditions.json"
 CLI_TERMS = "guildbotics/templates/locales/intelligences/cli_terms.json"
+SERVICE_TERMS = "guildbotics/templates/locales/intelligences/service_terms.json"
 CLI_PINS = "guildbotics/templates/environment/cli_provision.json"
 NOTICES = "desktop/dist/assets/licenses.txt"
 
@@ -48,6 +51,7 @@ UNUSED = re.compile(
     r"(^|/)(tests?|testdata|__tests__|e2e|records|locales|licenses|third_party_licenses)/|_test\.go$|\.test\.tsx?$"
     r"|\.(md|lock|txt)$|(^|/)(package-lock\.json|go\.(mod|sum)|\.gitignore)$"
 )
+LINK = re.compile(r"\]\((https?://[^)\s]+)\)")
 # What a file downloads, runs or connects to.
 OUTSIDE = re.compile(
     r"""(?:https?|wss?)://(?!127\.|json-schema\.org|www\.w3\.org|github\.com/GuildBotics/)"""
@@ -74,6 +78,10 @@ def run(root: Path, *command: str, **environment: str) -> str:
     if done.returncode:
         raise RuntimeError(f"{' '.join(command[:4])}: {done.stderr.strip()}")
     return done.stdout
+
+
+def load(root: Path, name: str) -> dict:
+    return json.loads((root / name).read_text("utf-8"))
 
 
 # --- What the checkout uses
@@ -342,6 +350,47 @@ def judged(root: Path, place: str) -> str | None:
     return digest("\n".join(contents).encode()) if contents else None
 
 
+# --- The pages people open
+
+
+def guidance(root: Path) -> dict[str, dict]:
+    """What people read, by the tool, the service or "common" it is told of."""
+    terms = load(root, CLI_TERMS)
+    return (
+        {"common": {"basic": terms.get("common", [])}}
+        | terms["tools"]
+        | load(root, SERVICE_TERMS)
+    )
+
+
+def opened(root: Path) -> dict[str, set[str]]:
+    """Who names each link that people open, with its section."""
+    found: dict[str, set[str]] = {}
+    for who, told in guidance(root).items():
+        named = {link["url"] for link in told.get("links", [])}
+        named |= {source["url"] for source in told.get("sources", {}).values()}
+        for paragraph in (*told.get("basic", []), *told.get("details", [])):
+            named |= {url for text in paragraph.values() for url in LINK.findall(text)}
+        for url in named:
+            found.setdefault(url, set()).add(who)
+    return found
+
+
+def mistold(root: Path) -> list[str]:
+    """What one language tells and the other does not, by its links and texts."""
+    problems = []
+    for who, told in guidance(root).items():
+        labels = [link["label"] for link in told.get("links", [])]
+        paragraphs = [*told.get("basic", []), *told.get("details", [])]
+        for text in (*paragraphs, *labels):
+            en, ja = text.get("en", ""), text.get("ja", "")
+            if not en.strip() or not ja.strip():
+                problems.append(f"{who}: not in both languages: {en.strip() or ja}")
+            elif sorted(LINK.findall(en)) != sorted(LINK.findall(ja)):
+                problems.append(f"{who}: the languages link to other pages: {en}")
+    return problems
+
+
 # --- check and update
 
 
@@ -361,10 +410,6 @@ def due_of(page: dict) -> str | None:
         return None
     due = page.get("due", "")
     return due if DATE.match(due) else ""
-
-
-def load(root: Path, name: str) -> dict:
-    return json.loads((root / name).read_text("utf-8"))
 
 
 def write(root: Path, name: str, record: dict) -> None:
@@ -420,6 +465,16 @@ def routes(tools: dict, topics: list[str], page: str = "") -> str:
     return said if offers else ""
 
 
+def left_out(topics: dict, names: list[str]) -> str:
+    """What the guidance does not tell of the topics, and until when."""
+    told = "; ".join(
+        f"{item}, until {entry['until']}"
+        for name in names
+        for item, entry in topics[name].get("omitted", {}).items()
+    )
+    return f" Not told to people: {told}." if told else ""
+
+
 def check(root: Path) -> int:
     record, conditions = load(root, PACKAGES), load(root, CONDITIONS)
     reviewed, topics, pages = (
@@ -459,7 +514,7 @@ def check(root: Path) -> int:
         ]:
             problems.append(
                 f"{topic}: {', '.join(moved)}. {entry.get('recheck')}"
-                f"{routes(tools, [topic])}"
+                f"{routes(tools, [topic])}{left_out(topics, [topic])}"
             )
     for topic in sorted(topics.keys() | conditions["reviewed"].keys()):
         entry = topics.get(topic)
@@ -476,15 +531,32 @@ def check(root: Path) -> int:
             ]
         ):
             problems.append(f"{topic}: it has no {', '.join(missing)}")
+        problems += [
+            f"{topic}: it leaves out {item} without a reason and an end"
+            for item, left in (entry or {}).get("omitted", {}).items()
+            if not left.get("why") or not left.get("until")
+        ]
     problems += [
         f"{url}: it has no due" for url, page in pages.items() if due_of(page) == ""
     ]
+    problems += [
+        f"{url}: nothing says what a person checks there"
+        for url, page in pages.items()
+        if due_of(page) and not page.get("ask")
+    ]
+    problems += [
+        f"{url}: its text is read at {page['text']}, which is not among the pages"
+        for url, page in pages.items()
+        if page.get("text", url) not in pages
+    ]
+    problems += mistold(root)
     problems += [
         f"{use}: it accepts licenses without a reason"
         for use, entry in record["accepted"].items()
         if not entry.get("why")
     ]
     cited = [(topic, url) for topic, entry in topics.items() for url in entry["pages"]]
+    cited += [(who, url) for url, names in opened(root).items() for who in names]
     for tool in json.loads((root / CLI_PINS).read_text("utf-8")):
         terms = tools.get(tool["name"], {})
         if not terms.get("routes") or not terms.get("sources"):
@@ -496,7 +568,6 @@ def check(root: Path) -> int:
             if f"{CLI_PINS}#{tool['name']}"
             not in topics.get(route["id"], {"code": {}})["code"]
         ]
-        cited += [(tool["name"], source["url"]) for source in terms["sources"].values()]
         if not re.search(
             rf"[@ ]{re.escape(terms['version'])}\s",
             f"{tool['package']}\n{tool['install']}\n",
@@ -506,7 +577,7 @@ def check(root: Path) -> int:
             )
     problems += [
         f"{who}: {url} is not among the pages"
-        for who, url in cited
+        for who, url in sorted(cited)
         if url.partition("#")[0] not in pages
     ]
 
@@ -562,7 +633,7 @@ def update(root: Path) -> int:
 
 
 def accept(root: Path, today: str, reviewed: list[str]) -> int:
-    conditions = load(root, CONDITIONS)
+    conditions, links = load(root, CONDITIONS), sections(root)
     for name in reviewed:
         if conditions["reviewed"].pop(name, None) and name not in conditions["topics"]:
             continue
@@ -575,8 +646,16 @@ def accept(root: Path, today: str, reviewed: list[str]) -> int:
         elif due_of(entry) == "":
             raise ValueError(f"{name}: a person has to read it, but it has no due")
         elif due_of(entry) is None:
-            entry["hash"], entry["dated"] = read(name)
-            print(f"{name} reads {entry['hash']}")
+            page = Page(name)
+            if lost := links.get(name, set()) - page.sections:
+                raise ValueError(f"{name}: it has no {', '.join(sorted(lost))}")
+            entry.pop("leads", None)
+            if page.leads != name:
+                entry["leads"] = page.leads
+                print(f"{name} leads to {page.leads}")
+            if "text" not in entry:
+                entry["hash"], entry["dated"] = page.read()
+                print(f"{name} reads {entry['hash']}")
         entry["checked"] = today
         entry.pop("pending", None)
     write(root, CONDITIONS, conditions)
@@ -586,28 +665,56 @@ def accept(root: Path, today: str, reviewed: list[str]) -> int:
 # --- terms
 
 
-def read(url: str) -> tuple[str, str]:
-    """The hash of a page's words, and the date it gives itself."""
-    request = urllib.request.Request(
-        url, headers={"User-Agent": "Mozilla/5.0 (compatible)", "Accept-Language": "en"}
-    )
-    with urllib.request.urlopen(request, timeout=30) as reply:
-        body, kind = reply.read(), reply.headers.get_content_type()
-    if kind != "text/html":
-        return digest(body), ""
-    page = body.decode("utf-8", "replace")
-    main = re.search(r"(?is)<main\b.*</main>", page)
-    markup = r"(?is)<(script|style|svg|noscript|template)\b.*?</\1>|<!--.*?-->|<[^>]+>"
-    words = " ".join(
-        html.unescape(re.sub(markup, " ", main[0] if main else page)).split()
-    )
-    if len(words) < 500:
-        raise ValueError("the page shows its text only in a browser")
-    dated = re.search(
-        r"(?i)(?:effective|updated)[^.]{0,20}?(\w+ \d{1,2},? \d{4}|\d{4}-\d\d-\d\d)",
-        words,
-    )
-    return digest(words.encode()), dated[1] if dated else ""
+class Page:
+    """A page as it is now: where its link leads, its sections and its words."""
+
+    def __init__(self, url: str):
+        request = urllib.request.Request(
+            url,
+            headers={"User-Agent": "Mozilla/5.0 (compatible)", "Accept-Language": "en"},
+        )
+        with urllib.request.urlopen(request, timeout=30) as reply:
+            self.body, self.leads = reply.read(), reply.geturl()
+            self.html = reply.headers.get_content_type() == "text/html"
+        self.text = self.body.decode("utf-8", "replace") if self.html else ""
+        self.sections = {
+            # GitHub puts this before the ones of a file it shows.
+            html.unescape(name).removeprefix("user-content-")
+            for name in re.findall(
+                r"""<[^>]*?\s(?:id|name)=["']?([^"'\s>]+)""", self.text
+            )
+        }
+
+    def read(self) -> tuple[str, str]:
+        """The hash of its words, and the date it gives itself."""
+        if not self.html:
+            return digest(self.body), ""
+        main = re.search(r"(?is)<main\b.*</main>", self.text)
+        markup = (
+            r"(?is)<(script|style|svg|noscript|template)\b.*?</\1>|<!--.*?-->|<[^>]+>"
+        )
+        words = " ".join(
+            html.unescape(re.sub(markup, " ", main[0] if main else self.text)).split()
+        )
+        # A help page counts the days since its last change, which changes daily.
+        words = re.sub(r"\bUpdated:? [\w ]{1,20} ago\b", "", words)
+        if len(words) < 500:
+            raise ValueError("the page shows its text only in a browser")
+        dated = re.search(
+            r"(?i)(?:effective|updated)[^.]{0,20}?(\w+ \d{1,2},? \d{4}|\d{4}-\d\d-\d\d)",
+            words,
+        )
+        return digest(words.encode()), dated[1] if dated else ""
+
+
+def sections(root: Path) -> dict[str, set[str]]:
+    """The sections that the links people open name, by their page."""
+    found: dict[str, set[str]] = {}
+    for url in opened(root):
+        page, _, section = url.partition("#")
+        if section:
+            found.setdefault(page, set()).add(section)
+    return found
 
 
 def terms(root: Path, today: str) -> int:
@@ -616,20 +723,38 @@ def terms(root: Path, today: str) -> int:
     tools = load(root, CLI_TERMS)["tools"]
     lines: dict[str, list[str]] = {}
 
-    def look(url: str) -> tuple[str, str, str]:
+    links = sections(root)
+    openers: dict[str, set[str]] = {}
+    for url, names in opened(root).items():
+        openers.setdefault(url.partition("#")[0], set()).update(names)
+
+    def look(url: str) -> list[tuple[str, str, str]]:
+        """What became of the link, apart from what became of its text."""
         page = pages[url]
         if (due := due_of(page)) == "":
-            return "unreadable", "a person has to read it, but it has no due", ""
+            return [("unreadable", "a person has to read it, but it has no due", "")]
         if due:
-            return ("due" if due <= today else "earlier"), due, ""
+            state = "due" if due <= today else "earlier"
+            return [(state, f"{due}. {page.get('ask')}", "")]
+        found = []
         try:
-            seen, dated = read(url)
+            now = Page(url)
+            if now.leads != (was := page.get("leads", url)):
+                found.append(("moved", f"leads to {now.leads}, was {was}", now.leads))
+            if lost := sorted(links.get(url, set()) - now.sections):
+                found.append(("lost", f"no section {', '.join(lost)}", ""))
+            if "text" in page:
+                return found or [("same", "", "")]
+            seen, dated = now.read()
+        except urllib.error.HTTPError as error:
+            state = "dead" if error.code in (404, 410) else "unreadable"
+            return [(state, str(error), "")]
         except (OSError, ValueError, http.client.HTTPException) as error:
-            return "unreadable", str(error), ""
-        if seen == page.get("hash"):
-            return "same", "", seen
-        dates = f"dated {dated or '-'}, was {page.get('dated') or '-'}"
-        return "changed", f"{dates}, reads {seen}", seen
+            return [*found, ("unreadable", str(error), "")]
+        if seen != page.get("hash"):
+            dates = f"dated {dated or '-'}, was {page.get('dated') or '-'}"
+            found.append(("changed", f"{dates}, reads {seen}", seen))
+        return found or [("same", "", seen)]
 
     def add(state: str, name: str, detail: str, pending: dict, seen: str = "") -> None:
         if (
@@ -642,24 +767,33 @@ def terms(root: Path, today: str) -> int:
         lines.setdefault(state, []).append(f"{name}: {detail}")
 
     with ThreadPoolExecutor(8) as pool:
-        for url, (state, detail, seen) in zip(
-            pages, pool.map(look, pages), strict=True
-        ):
+        for url, found in zip(pages, pool.map(look, pages), strict=True):
             users = [name for name, entry in topics.items() if url in entry["pages"]]
-            name = f"{url} ({', '.join(users) or 'cli_terms.json'})"
-            about = f".{routes(tools, users, url)}" if state == "changed" else ""
-            add(state, name, detail + about, pages[url].get("pending", {}), seen)
+            told = sorted(openers.get(url, ()))
+            name = f"{url} ({', '.join(users + [f'told of {who}' for who in told])})"
+            for state, detail, seen in found:
+                about = (
+                    f".{routes(tools, users, url)}{left_out(topics, users)}"
+                    if state == "changed"
+                    else ""
+                )
+                pending = pages[url].get("pending", {})
+                add(state, name, detail + about, pending, seen)
     for topic, entry in topics.items():
         if entry["due"] <= today:
             add(
                 "due",
                 topic,
-                f"{entry['due']}. {entry['recheck']}{routes(tools, [topic])}",
+                f"{entry['due']}. {entry['recheck']}{routes(tools, [topic])}"
+                f"{left_out(topics, [topic])}",
                 entry.get("pending", {}),
             )
     print(f"commit {run(root, 'git', 'rev-parse', 'HEAD').strip()}, {today}")
     print(f"{len(lines.get('same', []))} of {len(pages)} pages are as reviewed")
     for state, title in {
+        "dead": "Dead links: find where the page went",
+        "lost": "Sections that are gone from their page: the link opens only its top",
+        "moved": "Links that lead elsewhere than when they were reviewed",
         "changed": "Changed since the review: read them, a change alone decides nothing",
         "unreadable": "Not checked, as they could not be read",
         "due": "Due for a check by a person",
@@ -669,7 +803,7 @@ def terms(root: Path, today: str) -> int:
         if state in lines:
             print(f"\n{title} ({len(lines[state])}):")
             print("\n".join(f"- {line}" for line in lines[state]))
-    return bool(lines.keys() & {"changed", "unreadable", "due"})
+    return bool(lines.keys() - {"same", "waiting", "earlier"})
 
 
 def main() -> int:

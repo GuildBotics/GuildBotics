@@ -83,6 +83,8 @@ it("shows why Jev refused the latest call until a call succeeds", async () => {
   ).not.toBeInTheDocument();
 });
 
+const jevTitle = "Judging whether a reply is needed";
+
 it("shows credential input for the draft Jev selection without action buttons", async () => {
   decisionApi(true);
   const { onApiKeyChange } = mount("jev");
@@ -93,8 +95,8 @@ it("shows credential input for the draft Jev selection without action buttons", 
   await userEvent.type(screen.getByLabelText(t("decision.key")), "x");
   expect(onApiKeyChange).toHaveBeenCalledWith("x");
   expect(screen.getByText(t("decision.keySaveHint"))).toBeInTheDocument();
-  expect(screen.getByText(t("setup.serviceTerms.jev.sent"))).toBeInTheDocument();
-  expect(screen.getByRole("link", { name: t("setup.serviceTerms.jev.terms") })).toHaveAttribute(
+  expect(screen.getByText(jevTitle)).toBeVisible();
+  expect(screen.getByRole("link", { name: "TypeSafe Master Customer Agreement" })).toHaveAttribute(
     "href",
     "https://typesafe.ai/legal/mca",
   );
@@ -105,7 +107,7 @@ it.each(["llm", "cli"] as const)("hides Jev credentials for the draft %s engine"
   mount(engine);
   expect(screen.queryByLabelText(t("decision.key"))).not.toBeInTheDocument();
   expect(screen.queryByText(t("decision.keyMissing"))).not.toBeInTheDocument();
-  expect(screen.queryByText(t("setup.serviceTerms.jev.title"))).not.toBeInTheDocument();
+  expect(screen.queryByText(jevTitle)).not.toBeInTheDocument();
   expect(api.calls("GET", optionsRoute)).toHaveLength(0);
 });
 

@@ -13,7 +13,7 @@ import {
 } from "@mantine/core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Hammer, RefreshCw } from "lucide-react";
-import { useEffect } from "react";
+import { Fragment, useEffect } from "react";
 
 import { Trans, useTranslation } from "react-i18next";
 
@@ -462,7 +462,30 @@ function MachineLogins({ tool }: { tool: EnvironmentToolStatus }) {
         {t("setup.intelligence.environment.machineLoginHint", { tool: tool.label })}
       </Text>
       <EnvironmentCommand command={tool.login_command} />
+      <MachineLogout tool={tool} />
     </Stack>
+  );
+}
+
+/** How to end a login that a machine keeps itself, which outlasts the choice of the tool. */
+function MachineLogout({ tool }: { tool: EnvironmentToolStatus }) {
+  const { t } = useTranslation();
+  return (
+    <Disclosure
+      className="disclosure-muted"
+      heading={t("setup.intelligence.environment.machineLogoutTitle")}
+    >
+      <Stack gap="xs" pt="xs">
+        {(["logout", "delete"] as const).map((action) => (
+          <Fragment key={action}>
+            <Text size="xs" c="dimmed">
+              {t(`setup.intelligence.environment.${action}Hint`)}
+            </Text>
+            <EnvironmentCommand command={`${tool.login_command} --action ${action}`} />
+          </Fragment>
+        ))}
+      </Stack>
+    </Disclosure>
   );
 }
 
@@ -547,7 +570,10 @@ function ToolLogin({ tool }: { tool: EnvironmentToolStatus }) {
       );
     // A login outlasts the choice, so what is kept is shown, and can be deleted, without one.
     return own ? (
-      problem
+      <Stack gap="xs">
+        {problem}
+        <MachineLogout tool={tool} />
+      </Stack>
     ) : (
       <Stack gap="xs">
         {problem}
