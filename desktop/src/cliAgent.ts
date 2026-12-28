@@ -54,12 +54,16 @@ export function useMemberIntelligenceConfig(personId: string | undefined, enable
   });
 }
 
-function useEnvironmentTools(): EnvironmentToolStatus[] {
-  const environment = useQuery({
+export function useAgentEnvironmentStatus(enabled = true) {
+  return useQuery({
+    enabled,
     queryKey: ["agent-environment-status"],
     queryFn: getAgentEnvironmentStatus,
   });
-  return environment.data?.tools ?? [];
+}
+
+function useEnvironmentTools(): EnvironmentToolStatus[] {
+  return useAgentEnvironmentStatus().data?.tools ?? [];
 }
 
 // Shared by the setup members list and the member status table so

@@ -73,7 +73,7 @@ function Routes({ terms }: { terms: Terms }) {
 }
 
 /** The machines a tool can be downloaded to: the Hub, every runner, and those already chosen. */
-function useToolMachines(chosen: string[]): Array<{ value: string; label: string }> {
+function useToolMachines(chosen: string[]) {
   const label = useRunnerLabel();
   const hub = useServerMachineLabel();
   const machines = useMachines(MACHINES_REFRESH_MS);
@@ -82,25 +82,26 @@ function useToolMachines(chosen: string[]): Array<{ value: string; label: string
     ? machineRows(machines.data, ci.data?.runner.runners ?? [], label)
     : [];
   const names = new Map([[HUB_MACHINE, hub]]);
+  const enabled = new Map<string, boolean>();
   for (const row of rows) {
     const runner = row.runner?.name ?? row.machine?.runner;
     if (runner && !row.hub) names.set(runner, row.name);
+    if (row.runner) enabled.set(row.runner.name, row.runner.member_runs_enabled);
   }
   for (const runner of chosen) if (!names.has(runner)) names.set(runner, label(runner));
-  return [...names].map(([value, name]) => ({ value, label: name }));
+  return [...names].map(([value, name]) => ({ value, label: name, enabled: enabled.get(value) }));
 }
 
 /** The choice under the terms above it, saved as a whole. */
 function useSelection(tool: EnvironmentToolStatus, terms: Terms, onSaved: () => void) {
   const queryClient = useQueryClient();
-  const [login, setLogin] = useState(tool.selection.login);
   const [machines, setMachines] = useState(tool.selection.machines);
   const save = useMutation({
     mutationFn: () =>
       selectCliAgent(tool.name, {
         judgment: terms.judgment,
         method: terms.method,
-        login: login && machines.includes(HUB_MACHINE) && cliToolOffers(terms, "login"),
+        login: terms.needs_hub && machines.includes(HUB_MACHINE),
         machines: cliToolOffers(terms, "install") ? machines : [],
       }),
     onSuccess: async () => {
@@ -115,7 +116,7 @@ function useSelection(tool: EnvironmentToolStatus, terms: Terms, onSaved: () => 
     // The terms may have changed meanwhile: show the ones to choose under now.
     onError: () => queryClient.invalidateQueries({ queryKey: ["agent-environment-status"] }),
   });
-  return { login, setLogin, machines, setMachines, save };
+  return { machines, setMachines, save };
 }
 
 function TermsDialog({
@@ -130,7 +131,7 @@ function TermsDialog({
   onClose: () => void;
 }) {
   const { t } = useTranslation();
-  const { login, setLogin, machines, setMachines, save } = useSelection(tool, terms, onClose);
+  const { machines, setMachines, save } = useSelection(tool, terms, onClose);
   const toolMachines = useToolMachines(tool.selection.machines);
   const hub = machines.includes(HUB_MACHINE);
   // Clearing what was chosen stops the tool.
@@ -158,6 +159,7 @@ function TermsDialog({
         {cliToolOffers(terms, "install") && (
           <Checkbox.Group
             label={t("setup.intelligence.environment.selectMachines")}
+            description={t("setup.intelligence.environment.selectHint")}
             value={machines}
             onChange={(chosen) =>
               setMachines(terms.needs_hub && !chosen.includes(HUB_MACHINE) ? [] : chosen)
@@ -167,7 +169,17 @@ function TermsDialog({
               {toolMachines.map((machine) => (
                 <Checkbox
                   key={machine.value}
-                  {...machine}
+                  value={machine.value}
+                  label={machine.label}
+                  description={
+                    terms.needs_hub && machine.value === HUB_MACHINE
+                      ? t("setup.intelligence.environment.hubRequired")
+                      : machine.enabled === undefined
+                        ? undefined
+                        : t(
+                            `setup.intelligence.environment.${machine.enabled ? "machineOn" : "machineOff"}`,
+                          )
+                  }
                   disabled={
                     save.isPending || (terms.needs_hub && machine.value !== HUB_MACHINE && !hub)
                   }
@@ -176,22 +188,14 @@ function TermsDialog({
             </Stack>
           </Checkbox.Group>
         )}
-        {terms.routes.map(
-          (route) =>
-            route.use === "login" &&
-            route.offer !== "withheld" && (
-              <Checkbox
-                key={route.use}
-                label={t("setup.intelligence.environment.selectLogin", { use: route.name })}
-                checked={login && hub}
-                disabled={save.isPending || !hub}
-                onChange={(event) => setLogin(event.currentTarget.checked)}
-              />
-            ),
-        )}
         <Stack gap="xs" align="flex-start">
           <MarkdownView source={t(`setup.intelligence.environment.${help}`, { tool: tool.name })} />
-          <Button loading={save.isPending} onClick={() => save.mutate()}>
+          <Button
+            style={{ alignSelf: "flex-end" }}
+            disabled={!stops && machines.length === 0}
+            loading={save.isPending}
+            onClick={() => save.mutate()}
+          >
             {t("setup.intelligence.environment.selectSave")}
           </Button>
           {save.isError && <ErrorMessage error={save.error} />}

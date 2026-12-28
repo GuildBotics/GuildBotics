@@ -19,6 +19,7 @@ const MACHINES = {
 };
 
 const SHELL = {
+  "GET /-/guildbotics/api/intelligences/agent-environment": json(200, { tools: [] }),
   "GET /api/v1/session": json(200, SESSION),
   "GET /api/v1/workspaces": page([{ name: "acme", lanes: [] }]),
   "GET /api/v1/admin/diagnostics": json(200, {}),
@@ -585,6 +586,9 @@ describe("CI settings", () => {
     });
     const fake = fakeApi({
       ...SHELL,
+      "GET /-/guildbotics/api/intelligences/agent-environment": json(200, {
+        tools: [{ label: "Codex", selection: { machines: [HUB_RUNNER.name] } }],
+      }),
       "GET /api/v1/admin/ci": [json(200, settings(false)), json(200, settings(true))],
       [`PUT ${path}`]: json(200, settings(true)),
     });
@@ -601,6 +605,11 @@ describe("CI settings", () => {
     await user.click(screen.getByRole("button", { name: "Save" }));
     await screen.findByText("Saved.");
     expect(toggle).toBeChecked();
+    expect(await within(list).findByText(/AI CLI tools .*Codex/)).toBeVisible();
+    expect(within(list).getByRole("link", { name: /Select AI CLI tools/ })).toHaveAttribute(
+      "href",
+      "/setup?section=environment",
+    );
     expect(fake.calls("PUT", path)[0]?.body).toEqual({ enabled: true });
     expect(screen.getByRole("switch", { name: "CI" })).toBeChecked();
   });
