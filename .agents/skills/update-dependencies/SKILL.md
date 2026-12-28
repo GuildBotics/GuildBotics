@@ -644,10 +644,11 @@ not be read is neither the same nor changed. For each change:
    left out until now. Then bring both languages, the screens, the CLI, `told`,
    `omitted` and the judgment in line. A change of the terms alone rewrites
    nothing. Whether a use is offered stays a human decision.
-7. Check the links apart from the texts, in the texts, the record and this
-   procedure: `check` finds a link that is not among the `pages` and one that
-   only one language has, `terms` whether it still opens the page and its
-   section, and a person those with a `due`.
+7. Check the links apart from the texts, also those of the record and this
+   procedure. Of the links people open, `check` finds one that was dropped or
+   replaced, one that is not among the `pages` and one that only one language has.
+   `terms` finds whether a page of the record still opens, with its section, and
+   a person looks at those with a `due`.
 
 A new link needs its page in `pages`: `"fetch": true` where the terms of the site
 permit it, otherwise a `due` and what to look for there in `ask`. `text` names

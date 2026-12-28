@@ -391,6 +391,16 @@ def mistold(root: Path) -> list[str]:
     return problems
 
 
+def unwatched(root: Path, topics: dict) -> list[str]:
+    """What people read that could change with no review of it."""
+    shared, services = load(root, CLI_TERMS), load(root, SERVICE_TERMS)
+    shown = [f"{CLI_TERMS}#tools.{name}" for name in shared.pop("tools")]
+    shown += [f"{CLI_TERMS}#{part}" for part in shared]
+    shown += [f"{SERVICE_TERMS}#{name}" for name in services]
+    watched = {place for topic in topics.values() for place in topic["code"]}
+    return [f"{place}: no topic watches it" for place in shown if place not in watched]
+
+
 # --- check and update
 
 
@@ -549,7 +559,7 @@ def check(root: Path) -> int:
         for url, page in pages.items()
         if page.get("text", url) not in pages
     ]
-    problems += mistold(root)
+    problems += mistold(root) + unwatched(root, topics)
     problems += [
         f"{use}: it accepts licenses without a reason"
         for use, entry in record["accepted"].items()

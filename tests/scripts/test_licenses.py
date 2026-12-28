@@ -22,7 +22,8 @@ ELSEWHERE = {"os": ["none"], "optional": True, "dependencies": {"of-elsewhere": 
 
 CLI = (
     "guildbotics/templates/environment/cli_provision.json#cli",
-    "guildbotics/templates/locales/intelligences/cli_terms.json#tools.cli.routes",
+    "guildbotics/templates/locales/intelligences/cli_terms.json#tools.cli",
+    "guildbotics/templates/locales/intelligences/cli_terms.json#uses",
 )
 
 SERVICES = "guildbotics/templates/locales/intelligences/service_terms.json"
@@ -233,9 +234,14 @@ def reviewed(tmp_path_factory, service):
     put(
         root / "guildbotics/templates/locales/intelligences/cli_terms.json",
         {
+            "uses": {"others": {"user": {"en": "It is prohibited.", "ja": "禁止です。"}}},
             "tools": {
                 "cli": {
                     "version": "1.0.0",
+                    "links": [
+                        {"label": {"en": name, "ja": name}, "url": f"{url}/terms"}
+                        for name in ("Terms", "Prices")
+                    ],
                     "sources": {"a": {"url": f"{url}/terms#one"}},
                     "routes": {
                         "login": {"id": "login", "offer": "choice", "sources": ["a"]},
@@ -286,6 +292,7 @@ def reviewed(tmp_path_factory, service):
                         "relay.go#setup",
                         "start/#install(",
                         *CLI,
+                        f"{SERVICES}#chat",
                     ],
                 },
                 "no-text": topic
@@ -485,6 +492,19 @@ def uncovered_source(root):
     edit(terms, "/terms#one", "/other")
 
 
+def lost_link(root):
+    terms = root / CLI[1].partition("#")[0]
+    record = json.loads(terms.read_text(encoding="utf-8"))
+    del record["tools"]["cli"]["links"][0]
+    put(terms, record)
+
+
+def new_guidance(root):
+    edit(root / CLI[1].partition("#")[0], '"uses": {', '"notes": {}, "uses": {')
+    edit(root / CLI[1].partition("#")[0], '"tools": {', '"tools": {"new": {}, ')
+    edit(root / SERVICES, '"chat": {', '"mail": {}, "chat": {')
+
+
 def unknown_link(root):
     edit(root / SERVICES, "#one)を見る", "#one)と[別](https://example.test/new)を見る")
     edit(root / SERVICES, "#one).", "#one) and [more](https://example.test/new).")
@@ -545,6 +565,10 @@ def text_read_nowhere(root):
         (python_from_git, "python:x@1: new, for development"),
         (raised_cli, "cli: its terms were read for 1.0.0, not for the pin"),
         (uncovered_source, "/other is not among the pages"),
+        (lost_link, f"login: {CLI[1]} changed. Who can read it?"),
+        (new_guidance, "cli_terms.json#tools.new: no topic watches it"),
+        (new_guidance, "cli_terms.json#notes: no topic watches it"),
+        (new_guidance, "service_terms.json#mail: no topic watches it"),
         (unknown_link, "https://example.test/new is not among the pages"),
         (link_of_one_language, "chat: the languages link to other pages"),
         (text_of_one_language, "chat: not in both languages: 手動"),
