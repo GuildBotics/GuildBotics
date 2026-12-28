@@ -1353,7 +1353,7 @@ export async function deleteCliAgentLogin(tool: string): Promise<void> {
 }
 
 /** Start building this device's snapshot; the status reports its progress. */
-export async function buildAgentEnvironment(): Promise<AgentEnvironmentStatusResponse> {
+export async function buildAgentEnvironment(): Promise<{ state: "building"; output: string[] }> {
   return request("/intelligences/agent-environment/build", { method: "POST" });
 }
 

@@ -40,15 +40,14 @@ import {
   cliToolStatusTone,
   environmentBuildable,
   HUB_MACHINE,
+  startEnvironmentBuild,
 } from "../cliAgent";
 
 import {
-  buildAgentEnvironment,
   deleteCliAgentLogin,
   getAgentEnvironmentStatus,
   getCliAgentUsage,
   memberAvatarUrl,
-  type AgentEnvironmentStatusResponse,
   type EnvironmentToolStatus,
   type MachineLoginState,
   type SnapshotState,
@@ -87,12 +86,8 @@ export function AgentEnvironmentCard({ focusElement }: { focusElement?: string }
       query.state.data?.snapshot.state === "building" ? BUILDING_REFRESH_MS : STATUS_REFRESH_MS,
   });
   const build = useMutation({
-    mutationFn: buildAgentEnvironment,
-    onSuccess: (started) => {
-      queryClient.setQueryData<AgentEnvironmentStatusResponse>(
-        ["agent-environment-status"],
-        started,
-      );
+    mutationFn: () => startEnvironmentBuild(queryClient),
+    onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["system-alerts"] });
     },
   });

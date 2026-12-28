@@ -254,10 +254,6 @@ describe("SetupPage", () => {
       snapshot: { state: "missing", name: "guildbotics-new", detail: "", output: [] },
     });
     routes[paths.environment] = json(200, missing);
-    routes[paths.build] = json(200, {
-      ...missing,
-      snapshot: { state: "building", name: "guildbotics-new", detail: "", output: [] },
-    });
     renderSetupPage("/setup?section=environment");
 
     await user.click(

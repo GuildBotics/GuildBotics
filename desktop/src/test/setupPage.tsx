@@ -116,7 +116,7 @@ export function mockSetupPageApi() {
     routes = {
       [paths.selectWorkspace]: json(200, configStatus()),
       [paths.decisionOptions]: json(200, { credential_present: true }),
-      [paths.build]: json(200, environmentStatus()),
+      [paths.build]: json(200, { state: "building", output: [] }),
       [paths.images]: json(200, {
         architecture: "arm64",
         images: [],

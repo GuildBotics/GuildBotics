@@ -120,6 +120,23 @@ test("selects a tool by its terms and checks its login without probing missing c
   await captureDiagnostics(page, "cli-tool-patrol");
 });
 
+test("shows the build started by the Hub without losing the environment", async ({ page }) => {
+  // The stack has no runtime. Enable the button in the preflight only, so
+  // the real build endpoint supplies the response the screen must handle.
+  await page.route("**/intelligences/agent-environment", async (route) => {
+    const response = await route.fetch();
+    const status = await response.json();
+    status.runtime.available = true;
+    status.image.problem = "";
+    status.snapshot.state = "missing";
+    await route.fulfill({ response, json: status });
+  });
+  await page.goto("/setup?section=environment");
+  const snapshot = page.locator("#agent-environment-snapshot");
+  await snapshot.getByRole("button", { name: "Build", exact: true }).click();
+  await expect(snapshot.getByText("Building", { exact: true })).toBeVisible();
+});
+
 // Journey ⑤: Diagnostics against the REAL backend.
 //
 // The "diagnostics" stack is seeded WITHOUT an LLM API key (offline mode), so

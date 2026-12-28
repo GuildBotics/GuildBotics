@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { type QueryClient, useQuery } from "@tanstack/react-query";
 import type { Tone } from "./repository/components/common";
 
 import {
@@ -7,6 +7,7 @@ import {
   type CliTerms,
   type EnvironmentToolStatus,
   type IntelligenceConfig,
+  buildAgentEnvironment,
   getAgentEnvironmentStatus,
   getCliAgentUsage,
   getCliAgentLastTurns,
@@ -143,6 +144,17 @@ export function cliToolSelected({ credentials, selection }: EnvironmentToolStatu
 /** Whether the tool's terms leave the use to the person. */
 export const cliToolOffers = (terms: CliTerms, use: string) =>
   terms.routes.some((route) => route.use === use && route.offer !== "withheld");
+
+export async function startEnvironmentBuild(client: QueryClient) {
+  const started = await buildAgentEnvironment();
+  const queryKey = ["agent-environment-status"];
+  await client.cancelQueries({ queryKey });
+  client.setQueryData<AgentEnvironmentStatusResponse>(
+    queryKey,
+    (status) =>
+      status && { ...status, snapshot: { name: status.snapshot.name, detail: "", ...started } },
+  );
+}
 
 /** Whether building the environment does something, and can start. */
 export function environmentBuildable(data: AgentEnvironmentStatusResponse): boolean {
