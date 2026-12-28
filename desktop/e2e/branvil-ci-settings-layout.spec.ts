@@ -438,7 +438,8 @@ test.describe("Japanese machine status", () => {
     await machineFixtures(page, "size-status-base");
     await page.goto("/workspaces/acme/machines");
     const hub = page.getByRole("row").filter({ hasText: "Test Hub" });
-    const sizes = hub.getByText(/^1 環境あたり .*CPU .*GiB$/);
+    await expect(hub.getByText(/^1 作業あたり .*CPU .*GiB$/)).toHaveCount(1);
+    const sizes = hub.getByText(/^1 (環境|作業)あたり .*CPU .*GiB$/);
     await expect(sizes).toHaveCount(2);
     const list = page.locator(".machine-status-list");
     for (const width of [1024, 1440]) {

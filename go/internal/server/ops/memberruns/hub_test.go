@@ -1169,3 +1169,95 @@ func TestDiskPausePlacement(t *testing.T) {
 		t.Fatal("running work lost")
 	}
 }
+
+func TestClaudeAdmissionSharesOnlyCompatibleBoots(t *testing.T) {
+	for _, runner := range []string{HubRunner, "remote"} {
+		t.Run(runner, func(t *testing.T) {
+			h := opened(t)
+			data, pkg := t.TempDir(), filepath.Join("..", "..", "..", "..", "..", "guildbotics")
+			choicetest.Choose(t, data, pkg, environment.ClaudeTool, runner)
+			limits := defaultLimits()
+			limits.MaxMemberRuns = 2
+			r := report(limits)
+			r.MemberRuns.Claude = &ci.ClaudeLogin{Contract: "claude-ai", State: string(environment.ClaudeReady), Disk: "disk", ID: "one"}
+			if runner == HubRunner {
+				raw, err := json.Marshal(environment.ClaudeLogin{Contract: "claude-ai", State: environment.ClaudeReady, Disk: "disk", ID: "one"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err = base.AtomicWrite(filepath.Join(data, "msb", "claude-login.json"), raw); err != nil {
+					t.Fatal(err)
+				}
+			}
+			poll := func() {
+				if runner == HubRunner {
+					claimHub(h, machine(), limits)
+				} else {
+					h.RemoteClaim(runner, &r, capacity(limits, false, remoteRunner{runner, r, ci.Usage{}}))
+				}
+			}
+			queue := func(id, network string) *Wait {
+				w := work(id, id)
+				w.claude = &claudeWork{data: data, pkg: pkg, contract: "claude-ai", built: func() error { return nil }, declaration: network}
+				return h.Enqueue(w)
+			}
+			check := func(wait *Wait, want string) {
+				t.Helper()
+				poll()
+				if got := placedOn(t, wait); got != want {
+					t.Fatalf("got %q, want %q", got, want)
+				}
+			}
+			first, second, third := queue("ticket", "a"), queue("chat", "a"), queue("third", "a")
+			check(first, runner)
+			check(second, runner)
+			check(third, "")
+			first.Registration.Release()
+			check(third, runner)
+			older, later := queue("older", "b"), queue("later", "a")
+			second.Registration.Release()
+			check(later, "")
+			third.Registration.Release()
+			check(older, runner)
+			check(later, "")
+			older.Registration.Release()
+			check(later, runner)
+			limits.MemberCPUs++
+			changed := queue("changed", "a")
+			check(changed, "")
+			later.Registration.Release()
+			check(changed, runner)
+			changed.Registration.Release()
+			if runner != "remote" {
+				return
+			}
+			r.Machine.Commit = &ci.CommitMemory{AvailableMiB: uint64(limits.MemberMemoryMiB)}
+			one, two := queue("one", "a"), queue("two", "a")
+			check(one, runner)
+			check(two, "")
+			one.Registration.Release()
+			check(two, runner)
+			two.Registration.Release()
+			for _, darwin := range []bool{false, true} {
+				r.MemberRuns.Darwin = darwin
+				r.Machine.AvailableMemoryMiB = r.Machine.TotalMemoryMiB
+				r.Machine.Commit = &ci.CommitMemory{AvailableMiB: 2 * uint64(limits.MemberMemoryMiB)}
+				if darwin {
+					r.Machine.Commit = nil
+				}
+				a, b := queue("a", "a"), queue("b", "a")
+				check(a, runner)
+				check(b, runner)
+				a.Registration.Release()
+				r.Machine.AvailableMemoryMiB = 0
+				if !darwin {
+					r.Machine.Commit.AvailableMiB = 0
+				}
+				reuse := queue("reuse", "a")
+				check(reuse, runner)
+				b.Registration.Release()
+				reuse.Registration.Release()
+			}
+		})
+	}
+}

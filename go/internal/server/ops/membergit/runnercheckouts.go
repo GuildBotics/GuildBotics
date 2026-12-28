@@ -95,7 +95,7 @@ func RemoveRetiredRunnerCheckouts(ctx context.Context, log *slog.Logger, workspa
 	if len(found) == 0 {
 		return
 	}
-	slots, err := volumes.VolumeKeys(ctx, environment.CloneVolumePrefix)
+	slots, err := environment.MemberVolumeKeys(ctx, volumes, environment.CloneVolumePrefix)
 	if err != nil {
 		log.Warn("cannot list member clones for retired runner checkouts", "error", err)
 		return
@@ -107,7 +107,7 @@ func RemoveRetiredRunnerCheckouts(ctx context.Context, log *slog.Logger, workspa
 		var removed error
 		for _, slot := range slots {
 			if !placedAgain && RunnerCheckoutKey(hub, slot) == checkout.key {
-				removed = errors.Join(removed, volumes.RemoveVolume(ctx, environment.CloneVolume(slot)))
+				removed = errors.Join(removed, environment.RemoveMemberVolume(ctx, volumes, environment.CloneVolume(slot)))
 			}
 		}
 		if removed == nil {

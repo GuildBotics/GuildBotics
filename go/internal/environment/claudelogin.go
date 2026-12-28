@@ -168,6 +168,11 @@ func (c LocalClaude) keep(state ClaudeState) error {
 
 // Status asks the CLI how its login stands. It neither builds nor signs in.
 func (c LocalClaude) Status(ctx context.Context) (ClaudeState, error) {
+	unlock, err := c.hold(ctx)
+	if err != nil {
+		return "", err
+	}
+	defer unlock()
 	if found, err := c.setUp(ctx); err != nil || !found {
 		return ClaudeNotSetUp, err
 	}
@@ -225,11 +230,11 @@ func (c LocalClaude) Logout(ctx context.Context, terminal Terminal) (ClaudeState
 // conversations too, once no microVM uses them, and the environment. The
 // provider is not told: only the CLI's own logout ends a login there.
 func (c LocalClaude) Delete(ctx context.Context) error {
-	lock, err := c.hold()
+	unlock, err := c.hold(ctx)
 	if err != nil {
 		return err
 	}
-	defer lock.Release()
+	defer unlock()
 	volume, err := c.claude(Recipe{}).volume()
 	if err != nil {
 		return err
@@ -250,6 +255,9 @@ func (c LocalClaude) Delete(ctx context.Context) error {
 		}
 	}
 	if err == nil {
+		err = os.RemoveAll(filepath.Join(c.Home, "claude-folders", volume))
+	}
+	if err == nil {
 		_, err = RemoveSnapshots(claudeSnapshots(c.Home), func(path string) error { return c.Runtime.RemoveSnapshot(ctx, path) })
 	}
 	if err != nil && ctx.Err() != nil {
@@ -263,20 +271,51 @@ func (c LocalClaude) Delete(ctx context.Context) error {
 func stopped() error { return &vm.Failure{Key: claudeKeys + "stopped"} }
 
 // hold keeps a second login of this machine from starting beside this one.
-func (c LocalClaude) hold() (*base.FileLock, error) {
-	lock, err := base.TryLock(filepath.Join(c.Home, "claude-login.lock"))
-	if err == nil && lock == nil {
-		err = &vm.Failure{Key: claudeKeys + "busy"}
+func (c LocalClaude) hold(ctx context.Context) (func(), error) {
+	terminal, err := base.TryLock(filepath.Join(c.Home, "claude-terminal.lock"))
+	if err != nil {
+		return nil, err
 	}
-	return lock, err
+	if terminal == nil {
+		return nil, &vm.Failure{Key: claudeKeys + "busy"}
+	}
+
+	lock, err := waitClaudeLock(ctx, c.Home, "claude-login.lock")
+	if err != nil {
+		terminal.Release()
+		return nil, err
+	}
+	// Holding the admission gate prevents new work while the last VM drains.
+	active, err := waitClaudeLock(ctx, c.Home, "claude-active.lock")
+	if err != nil {
+		lock.Release()
+		terminal.Release()
+		return nil, err
+	}
+	active.Release()
+	return func() { lock.Release(); terminal.Release() }, nil
+}
+
+func waitClaudeLock(ctx context.Context, home, name string) (*base.FileLock, error) {
+	for {
+		l, err := base.TryLock(filepath.Join(home, name))
+		if err != nil || l != nil {
+			return l, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, stopped()
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
 }
 
 func (c LocalClaude) attended(ctx context.Context, action string, terminal Terminal) (state ClaudeState, err error) {
-	lock, err := c.hold()
+	unlock, err := c.hold(ctx)
 	if err != nil {
 		return "", err
 	}
-	defer lock.Release()
+	defer unlock()
 	defer func() {
 		if ctx.Err() != nil {
 			state, err = "", stopped()

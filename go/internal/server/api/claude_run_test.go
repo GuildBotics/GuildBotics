@@ -69,7 +69,7 @@ func queued(t *testing.T, f *servertest.Fixture) {
 }
 
 // Claude Code works only on a machine the person chose for it and signed in
-// on, one run at a time; the others are never given its work. With none ready
+// on; the others are never given its work. With none ready
 // the request ends with what to do on each machine.
 func TestClaudeCodeWorksOnlyWhereThePersonSignedIn(t *testing.T) {
 	t.Parallel()
@@ -143,7 +143,7 @@ func TestClaudeCodeWorksOnlyWhereThePersonSignedIn(t *testing.T) {
 		}
 	}
 	relay, plan, _ := first.connect(first.claimMemberRun())
-	if plan.Claude == nil || plan.Claude.Contract != "claude-ai" || plan.Claude.Conversations == "" {
+	if plan.Claude == nil || plan.Claude.Contract != "claude-ai" || plan.Claude.Conversations == "" || plan.Claude.Slots == 0 {
 		t.Fatalf("the plan's Claude Code %+v", plan.Claude)
 	}
 	for _, name := range plan.Env {
@@ -167,18 +167,25 @@ func TestClaudeCodeWorksOnlyWhereThePersonSignedIn(t *testing.T) {
 	if _, answer, err := hostCall(t.Context(), guest, "resolve", resolve); err != nil || !strings.Contains(fmt.Sprint(answer), "session-1") {
 		t.Fatalf("the conversation on its machine: %v %v", answer, err)
 	}
+	parallel := asked(t, f)
+	other, secondPlan, _ := first.connect(first.claimMemberRun())
+	if secondPlan.Claude == nil || secondPlan.Claude.Slots != 2 || secondPlan.Claude.Conversations != plan.Claude.Conversations {
+		t.Fatal("the two runs do not share the member's conversations")
+	}
 	waiting := asked(t, f)
 	queued(t, f)
 	for range 3 {
 		if claimed := first.claim(); claimed["work"] == "member" {
-			t.Fatal("two runs of one login")
+			t.Fatal("three runs on two slots")
 		}
 	}
 	first.finish(relay)
 	until(t, "the run ends", func() bool { return running()["state"] == "finished" })
 	relay, _, _ = first.connect(first.claimMemberRun())
+	first.finish(other)
+	until(t, "the parallel run ends", func() bool { return parallel()["state"] == "finished" })
 	first.finish(relay)
-	until(t, "the second run ends", func() bool { return waiting()["state"] == "finished" })
+	until(t, "the third run ends", func() bool { return waiting()["state"] == "finished" })
 
 	// A choice taken back holds for work that waits already.
 	busy := asked(t, f)

@@ -495,7 +495,7 @@ func TestARunnerBootsClaudeCodeOnlyAsThePersonChose(t *testing.T) {
 		t.Fatal(err)
 	}
 	w := NewWorker(WorkerOptions{Root: root, VMHome: home, Log: slog.New(slog.DiscardHandler)})
-	plan := memberrun.Plan{Snapshot: recipe.Name(""), Claude: &memberrun.Claude{Contract: "claude-ai", Conversations: "conversations"}}
+	plan := memberrun.Plan{Snapshot: recipe.Name(""), Claude: &memberrun.Claude{Contract: "claude-ai", Conversations: "conversations", Slots: 2, LogicalCPUs: 3}}
 	for _, c := range []struct {
 		name   string
 		choice *ci.ClaudeChoice
@@ -509,7 +509,7 @@ func TestARunnerBootsClaudeCodeOnlyAsThePersonChose(t *testing.T) {
 		if err := keepClaudeChoice(root, c.choice); err != nil {
 			t.Fatal(err)
 		}
-		if _, claude, err := w.booted(plan); (err == nil) != c.boots || (claude != nil) != c.boots {
+		if _, claude, err := w.booted(plan); (err == nil) != c.boots || (claude != nil) != c.boots || claude != nil && (claude.Slots != 2 || claude.LogicalCPUs != 3) {
 			t.Errorf("%s: %+v %v", c.name, claude, err)
 		}
 	}

@@ -82,6 +82,7 @@ export const en = {
   "machineStatus.count": "{{running}} / {{max}} running",
   "machineStatus.off": "Off · up to\u00a0{{max}}",
   "machineStatus.draining": "Draining · {{running}}\u00a0/\u00a0{{max}}",
+  "machineStatus.runSize": "Per run {{cpus}} CPUs · {{memory}} GiB",
   "machineStatus.size": "Each {{cpus}} CPUs · {{memory}} GiB",
   "machineStatus.running": "Running",
   "machineStatus.more": "{{count}} more",
@@ -1011,6 +1012,7 @@ export const en = {
     "CPU · {{allocated}} allocated · {{estimated}} estimated · {{logical}} logical · limit {{limit}}",
   "ci.settings.memoryTotals":
     "Memory · {{estimated}} MiB estimated · {{available}} MiB usable · limit {{limit}} MiB",
+  "ci.settings.runExceedsAlone": "One run alone exceeds the {{detail}}",
   "ci.settings.exceedsAlone": "One alone exceeds the {{detail}}",
   "ci.settings.exceedsWithRuns": "With member runs ({{n}}), one job exceeds the {{detail}}",
   "ci.settings.exceedsWithJobs": "With CI jobs ({{n}}), one run exceeds the {{detail}}",
@@ -1067,6 +1069,8 @@ export const en = {
   "ci.settings.cacheMax": "Cache size (MiB)",
   "ci.settings.maxJobs": "Parallel jobs",
   "ci.settings.memoryReserve": "Machine memory reserve (%)",
+  "ci.settings.parallelRunsHelp":
+    "More concurrent Claude Code runs use up your plan allowance faster.",
   "ci.settings.parallelRuns": "Parallel runs",
   "ci.settings.memberCpus": "CPUs per run",
   "ci.settings.memberMemory": "Memory per run (MiB)",

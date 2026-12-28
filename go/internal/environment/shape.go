@@ -227,7 +227,7 @@ func (l *Launch) complete(host Host, c Command, s Session) error {
 		"GUILDBOTICS_HOST_URL": s.Window.URL, "GUILDBOTICS_HOST_TOKEN": s.Window.Token,
 		"GUILDBOTICS_RESOLVED_GUEST": resolvedDir + "/resolved.json", "AGNO_TELEMETRY": "false",
 	})
-	if l.Network, _, err = ReadNetwork(c.Config.Source(), filepath.Join(host.Package, "templates"), c.Access.ReadOnly, host.resolvers()); err != nil {
+	if l.Network, _, err = ReadNetwork(c.Config.Source(), filepath.Join(host.Package, "templates"), c.Access.ReadOnly && c.Claude == nil, host.resolvers()); err != nil {
 		return err
 	}
 	l.Network.HostPorts = append(slices.Clip(l.Network.HostPorts), s.Ports...)

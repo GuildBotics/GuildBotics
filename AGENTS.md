@@ -22,7 +22,7 @@
 - チャットは発生時刻を時間窓、`position` を順序に使い、返信や外部書き込みの前に依頼元スレッドの新着を確かめる。接続できないサービスで見送った予定は消化せず、連続失敗に数えない。
 - 共有ファイルの更新は `go/internal/base/sharedwrites.go` の書き込み境界を通す（identityが先、共有lockが先）。設定の比較・書き込み・revisionは `go/internal/config/repository.go` だけで扱う。端末固有の `local/` は共有しない。
 - 秘密は暗号化ストアとOSキーチェーンに置き、平文のファイルへ逃がさない。壊れた索引を空として扱わない。共有記録に端末固有の値を入れず、マスクとサイズ制限は共通の処理で行う。診断の文脈を捨てるためにエラー全体を隠さない。実データや token の中身を見ない。
-- 公式の Claude Code が自分で保存する状態だけは、上の秘密の置き場所の例外として、端末・本人・契約ごとの専用ディスクに置く（`go/internal/environment/claude.go`）。GuildBotics はマウントと寿命だけを管理し、中身を読まず、同期も取り出しもしない。専用 microVM の外へマウントせず、その中のツールにも読ませない。他の CLI や GuildBotics の秘密へ広げない。
+- 公式の Claude Code が自分で保存する状態だけは、上の秘密の置き場所の例外として、端末・本人・契約ごとの専用ディスクに置く（`go/internal/environment/claude.go`）。GuildBotics はマウントと寿命だけを管理し、中身を読まず、同期も取り出しもしない。同じ本人・契約の作業は 1 台の専用 microVM で動かし、作業ごとにマウント名前空間と cgroup を分ける。ログインのディスクは専用 microVM の外へマウントせず、その中のツールにも読ませない。他の CLI や GuildBotics の秘密へ広げない。
 - Branvilはloopbackだけで待ち受け、リモート接続はOSのOpenSSHの転送を使う。Hub への転送は専用の受け付け用ユーザーで、GuildBotics が許可した鍵だけに限る。マシンの役割は Hub が決め、オーナーの役割のないマシンにはオーナーの資格情報を置かない。画面のテーマ・トークン・Mantineの版はdesktopとそろえ、共通部品は `desktop/src/ui/` に置く。
 - メンバーの手順の正本は `guildbotics/templates/member/reference.md`。workflowの封筒、起動元ごとの情報、手順の本文を分け、複数のプロンプトが使う規則は共通の層に置く。
 

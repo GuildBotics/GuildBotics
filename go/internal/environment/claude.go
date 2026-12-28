@@ -16,10 +16,11 @@ const (
 	// own state on. No sweep of clones, build caches or snapshots takes them.
 	claudeVolumePrefix = "gb-claude-"
 	claudeVolumeMiB    = 8 * 1024
-	// claudeUser is who everything in Claude Code's microVM runs as.
-	claudeUser   = "guildbotics-claude"
-	claudeRoot   = GuestHome + "/.claude"
-	claudePolicy = "/etc/claude-code"
+	// claudeUser runs the CLI and its tools after the privileged setup.
+	claudeUser     = "guildbotics-claude"
+	claudeLoginDir = "/opt/guildbotics/login"
+	claudeRoot     = claudeLoginDir + "/.claude"
+	claudePolicy   = "/etc/claude-code"
 	// anthropicRoot is where the CLI looks for profiles of other contracts.
 	anthropicRoot = GuestHome + "/.anthropic"
 	// ClaudeTool is Claude Code's name in the catalog.
@@ -63,7 +64,10 @@ type Claude struct {
 	// workspace and member; "" gives it none and keeps none.
 	Conversations string
 	// Domains are what the CLI itself reaches to sign in and to infer.
-	Domains []string
+	Domains     []string
+	Slots       uint32
+	LogicalCPUs uint32
+	ReadOnly    bool
 }
 
 // ClaudeKept is whether runtime keeps a login of Claude Code.
@@ -87,7 +91,7 @@ func (c Claude) volume() (string, error) {
 // process or token of the run, nor a network, which Git itself never needs.
 var claudeWithin = []string{
 	"bwrap", "--die-with-parent", "--unshare-user", "--unshare-pid", "--unshare-net", "--dev-bind", "/", "/", "--proc", "/proc",
-	"--tmpfs", claudeRoot, "--tmpfs", anthropicRoot, "--tmpfs", resolvedDir,
+	"--tmpfs", claudeLoginDir, "--tmpfs", anthropicRoot, "--tmpfs", resolvedDir,
 	"--unsetenv", "GUILDBOTICS_HOST_TOKEN", "--unsetenv", "GUILDBOTICS_MEMBER_BROKER_TOKEN", "--",
 }
 
@@ -103,19 +107,19 @@ var claudeEnvironment = []string{"HOME", "TZ", "LANGUAGE", "LOG_LEVEL", "AGNO_DE
 func (c Claude) Apply(b *vm.Boot, p *vm.Process) error {
 	writable := []string{"/tmp"}
 	b.Mounts = slices.Clone(b.Mounts)
-	for i, m := range b.Mounts {
-		if (m.Host != "" || m.Volume != "") && (m.Guest == GuestHome || strings.HasPrefix(m.Guest, GuestHome+"/")) {
+	for _, m := range b.Mounts {
+		if (m.Host != "" || m.Volume != "") && (m.Guest == claudeLoginDir || strings.HasPrefix(m.Guest, claudeLoginDir+"/") || m.Guest == GuestHome || strings.HasPrefix(m.Guest, GuestHome+"/")) {
 			return refusal(runtimeKeys+"claude_shared_path", "path", m.Guest)
 		}
 		if !m.Readonly {
 			writable = append(writable, m.Guest)
 		}
-		// The other environments write their caches as another user.
-		if strings.HasPrefix(m.Volume, BuildCacheVolumePrefix) {
-			b.Mounts[i].Volume += "-" + ClaudeTool
-		}
 	}
-	managed := claudeSettings(writable, b.Network.Domains)
+	domains := b.Network.Domains
+	if c.ReadOnly {
+		domains = nil
+	}
+	managed := claudeSettings(writable, domains)
 	settings, err := json.Marshal(managed, json.Deterministic(true))
 	if err != nil {
 		return err
@@ -141,7 +145,7 @@ func (c Claude) Apply(b *vm.Boot, p *vm.Process) error {
 	b.Network.Domains = append(slices.Clip(b.Network.Domains), c.Domains...)
 	b.User, b.Within = claudeUser, claudeWithin
 	b.Setup = append([]string{"sh", "-ec", claudeSetup, "sh", claudeUser, claudePolicy, string(settings)},
-		append(writable[1:], claudeRoot, claudeRoot+"/projects", anthropicRoot)...)
+		append(writable[1:], claudeLoginDir, claudeRoot, claudeRoot+"/projects", anthropicRoot)...)
 	env := map[string]string{}
 	for name, value := range p.Env {
 		if strings.HasPrefix(name, "GUILDBOTICS_") || slices.Contains(claudeEnvironment, name) {
@@ -164,7 +168,7 @@ func (c Claude) Apply(b *vm.Boot, p *vm.Process) error {
 func claudeSettings(writable, domains []string) map[string]any {
 	// Bash is not among them: only the sandbox allows it, so a CLI without
 	// one refuses it.
-	private := []string{claudeRoot, anthropicRoot, resolvedDir}
+	private := []string{claudeLoginDir, anthropicRoot, resolvedDir}
 	allow := []string{"Read", "Edit", "Write", "Skill", "WebSearch", "mcp__guildbotics_member__*"}
 	for _, domain := range domains {
 		allow = append(allow, "WebFetch(domain:"+domain+")")

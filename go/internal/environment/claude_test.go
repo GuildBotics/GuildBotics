@@ -188,7 +188,7 @@ func TestClaudeCodesMicroVMGivesItsToolsNeitherTheLoginNorItsNetwork(t *testing.
 	if !slices.Contains(settings.Permissions.Deny, "Read(//proc/**)") {
 		t.Error("the tools read the CLI's environment")
 	}
-	for _, path := range []string{claudeRoot, anthropicRoot, resolvedDir} {
+	for _, path := range []string{claudeLoginDir, anthropicRoot, resolvedDir} {
 		if !slices.Contains(s.Filesystem.Hidden, path) || !slices.Contains(settings.Permissions.Deny, "Read(/"+path+"/**)") {
 			t.Errorf("the tools read %s", path)
 		}

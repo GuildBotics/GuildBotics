@@ -84,6 +84,7 @@ export const ja: Record<MessageKey, string> = {
   "machineStatus.count": "使用中 {{running}} / {{max}}",
   "machineStatus.off": "停止中 · 上限\u00a0{{max}}",
   "machineStatus.draining": "停止待ち · {{running}}\u00a0/\u00a0{{max}}",
+  "machineStatus.runSize": "1 作業あたり {{cpus}}\u00a0CPU · {{memory}}\u00a0GiB",
   "machineStatus.size": "1 環境あたり {{cpus}}\u00a0CPU · {{memory}}\u00a0GiB",
   "machineStatus.running": "実行中",
   "machineStatus.more": "ほか {{count}} 件",
@@ -1012,8 +1013,9 @@ export const ja: Record<MessageKey, string> = {
     "CPU　割り当て {{allocated}} ／ 見積もり {{estimated}} ／ 論理 CPU {{logical}} ／ 上限 {{limit}}",
   "ci.settings.memoryTotals":
     "メモリ　見積もり {{estimated}} MiB ／ 使用可能 {{available}} MiB ／ 上限 {{limit}} MiB",
+  "ci.settings.runExceedsAlone": "1 作業だけで{{detail}}",
   "ci.settings.exceedsAlone": "1 環境だけで{{detail}}",
-  "ci.settings.exceedsWithRuns": "エージェント実行環境 {{n}} 個と合わせると{{detail}}",
+  "ci.settings.exceedsWithRuns": "エージェントの作業 {{n}} 件と合わせると{{detail}}",
   "ci.settings.exceedsWithJobs": "CI 実行環境 {{n}} 個と合わせると{{detail}}",
   "ci.settings.cpuExcess": " CPU が上限を超えます（見積もり {{estimate}} ／ 上限 {{limit}}）",
   "ci.settings.memoryExcess":
@@ -1070,9 +1072,11 @@ export const ja: Record<MessageKey, string> = {
   "ci.settings.cacheMax": "キャッシュの容量（MiB）",
   "ci.settings.maxJobs": "同時実行数",
   "ci.settings.memoryReserve": "マシンのメモリの予備（%）",
+  "ci.settings.parallelRunsHelp":
+    "Claude Code は、同時に動く作業が増えると契約の利用枠も早く減ります。",
   "ci.settings.parallelRuns": "同時実行数",
-  "ci.settings.memberCpus": "1 環境あたりの CPU 数",
-  "ci.settings.memberMemory": "1 環境あたりのメモリ（MiB）",
+  "ci.settings.memberCpus": "1 作業あたりの CPU 数",
+  "ci.settings.memberMemory": "1 作業あたりのメモリ（MiB）",
   "ci.settings.machine": "論理 CPU {{cpus}}、メモリ {{total}} MiB、空き {{available}} MiB",
   "ci.settings.machineUnknown": "マシンの空きは不明",
   "ci.settings.resourceWait": "{{name}} で vCPU {{cpus}}・メモリ {{memory}} MiB 不足",

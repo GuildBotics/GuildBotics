@@ -10,8 +10,10 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -153,6 +155,7 @@ func (w *Worker) Inventory(ctx context.Context, api *runner.API) ci.MemberInvent
 		preparation = &copied
 	}
 	return ci.MemberInventory{
+		Darwin:      runtime.GOOS == "darwin",
 		Snapshots:   slices.Clone(w.state.snapshots),
 		Checkouts:   slots(filepath.Join(w.root, "work")),
 		Preparation: preparation,
@@ -195,7 +198,7 @@ func (w *Worker) removeVolume(ctx context.Context, name string) error {
 	if w.runtime == nil {
 		return w.unavailable
 	}
-	return w.runtime.RemoveVolume(ctx, name)
+	return environment.RemoveMemberVolume(ctx, w.runtime, name)
 }
 
 // slots are the checkout keys with a directory under root.
@@ -252,7 +255,7 @@ func (w *Worker) prepare(ctx context.Context, api *runner.API, stage *ci.Prepara
 	var existing []string
 	listed := w.unavailable
 	if w.runtime != nil {
-		existing, listed = w.runtime.VolumeKeys(ctx, environment.BuildCacheVolumePrefix)
+		existing, listed = environment.MemberVolumeKeys(ctx, w.runtime, environment.BuildCacheVolumePrefix)
 	}
 	resp, err := memberGet(ctx, api, "preparation")
 	if err != nil {
@@ -274,8 +277,8 @@ func (w *Worker) prepare(ctx context.Context, api *runner.API, stage *ci.Prepara
 		switch {
 		case status.BuildCaches != nil && listed == nil:
 			for _, key := range existing {
-				if !slices.Contains(*status.BuildCaches, environment.BuildCacheOwner(key)) {
-					if err := w.runtime.RemoveVolume(ctx, environment.BuildCacheVolume(key)); err != nil {
+				if strings.Contains(key, "-claude") || !slices.Contains(*status.BuildCaches, environment.BuildCacheOwner(key)) {
+					if err := environment.RemoveMemberVolume(ctx, w.runtime, environment.BuildCacheVolume(key)); err != nil {
 						w.log.Warn("cannot remove unused member build cache: " + err.Error())
 					}
 				}
@@ -746,12 +749,20 @@ func (w *Worker) execute(ctx context.Context, plan memberrun.Plan, archive []byt
 		}
 		mounts = append(mounts, vm.Mount{Guest: mount.At, Host: path, Readonly: readonly, QuotaMiB: quota, Volume: volume, VolumePool: pool})
 	}
+	var relayPorts []uint16
 	for _, port := range plan.ConnectionPorts {
-		ln, err := relayListener(port)
+		bind := port
+		if plan.Claude != nil {
+			bind = 0
+		}
+		ln, err := relayListener(bind)
 		if err != nil {
 			return err
 		}
 		defer ln.Close()
+		if plan.Claude != nil {
+			relayPorts = append(relayPorts, uint16(ln.Addr().(*net.TCPAddr).Port))
+		}
 		go func() { _ = relay.Listen(ln, port) }()
 	}
 	snapshot, claude, err := w.booted(plan)
@@ -770,7 +781,7 @@ func (w *Worker) execute(ctx context.Context, plan memberrun.Plan, archive []byt
 	go ServeUntilFinished(commands, relay, incoming, stop, language, acknowledged, sessionDirs, files.Dir)
 	var usage sampling.Usage
 	_, err = w.guest.Run(ctx, environment.Entry{
-		Usage: &usage, Claude: claude,
+		Usage: &usage, Claude: claude, RelayPorts: relayPorts,
 		Boot: vm.Boot{Snapshot: snapshot, MemoryMiB: plan.MemoryMiB, CPUs: plan.CPUs, Mounts: mounts,
 			Network: vm.Network{Unrestricted: plan.Unrestricted, Domains: plan.Domains,
 				HostPorts: plan.ConnectionPorts, LocalNetwork: plan.LocalNetwork, Nameservers: plan.Nameservers}},

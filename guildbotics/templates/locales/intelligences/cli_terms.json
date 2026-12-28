@@ -390,8 +390,8 @@
           "ja": "**ログイン方法と実行できる契約**　公式画面で Claude Console を選んでも、Console の従量課金では実行しません。API キーやほかのクラウド契約にも自動で切り替わりません。"
         },
         {
-          "en": "**Where it runs and how conversations are handled** It runs on machines that are logged in, only one run at a time on each. If you change machines, you need to log in on the new machine. How long data is kept and whether it is used for training depend on your contract with Anthropic and your settings.",
-          "ja": "**実行場所と会話の扱い**　ログイン済みのマシンで、1台につき同時に1件だけ実行します。マシンを替えると、新しいマシンでのログインが必要です。保存期間や学習への利用は Anthropic との契約や設定によって異なります。"
+          "en": "**Where it runs and how conversations are handled** Each signed-in machine can run multiple sessions up to its parallel run limit. More concurrent sessions use up your plan allowance faster. If you change machines, you need to log in on the new machine. How long data is kept and whether it is used for training depend on your contract with Anthropic and your settings.",
+          "ja": "**実行場所と会話の扱い**　ログイン済みのマシンで「同時実行数」を上限に複数の作業が動きます。同時に動く作業が増えると契約の利用枠も早く減ります。マシンを替えると、新しいマシンでのログインが必要です。保存期間や学習への利用は Anthropic との契約や設定によって異なります。"
         },
         {
           "en": "**Deleting the dedicated area** Claude Code also keeps the data for resuming conversations in the dedicated area. If you delete this area, the conversations on that machine can no longer be resumed.",
@@ -525,8 +525,8 @@
             "ja": "第三者のオープンソースソフトウェアが、利用者のプランでこれを実行してよいかについて、記載は見つかっていません。第三者のツールには、Anthropic は API キーの利用を勧めています。"
           },
           "guildbotics": {
-            "en": "Starts the official Claude Code only on the machines you selected and signed in on, one run at a time on each. If none is ready, the work waits or tells you why. It never goes over to another person's login, an API key or another contract.",
-            "ja": "本人が選び、ログインしたマシンでだけ、公式の Claude Code を動かします。1 台で同時に動かす作業は 1 件です。使えるマシンがなければ、作業は待つか、理由を示して止まります。別の人のログイン、API キー、別の契約には切り替えません。"
+            "en": "Starts the official Claude Code only on the machines you selected and signed in on. Multiple runs can share your login on the same machine up to its parallel run limit. More concurrent runs use up your plan allowance faster. If none is ready, the work waits or tells you why. It never goes over to another person's login, an API key or another contract.",
+            "ja": "本人が選び、ログインしたマシンでだけ、公式の Claude Code を動かします。マシンの「同時実行数」を上限に、複数の作業が同じログインを使います。同時に動く作業が増えると契約の利用枠も早く減ります。使えるマシンがなければ、作業は待つか、理由を示して止まります。別の人のログイン、API キー、別の契約には切り替えません。"
           },
           "user": {
             "en": "Decide whether to use your plan this way.",

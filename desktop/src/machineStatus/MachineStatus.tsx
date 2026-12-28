@@ -500,7 +500,7 @@ function MemberRunsCell({
       />
       {toggle.error && <ErrorMessage error={toggle.error} />}
       <Text size="xs" c="dimmed">
-        {repoT("machineStatus.size", {
+        {repoT("machineStatus.runSize", {
           cpus: runner.limits.member_cpus,
           memory: gib(runner.limits.member_memory_mib, i18n.language),
         })}

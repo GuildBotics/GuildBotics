@@ -414,7 +414,7 @@ def _claude_mcp_config(broker: TurnBroker) -> str:
             "mcpServers": {
                 broker.name: {
                     "type": "http",
-                    "url": broker.url,
+                    "url": os.environ.get("GUILDBOTICS_CLAUDE_MCP_URL", broker.url),
                     "timeout": MEMBER_TOOL_TIMEOUT_SECONDS * 1000,
                     "headers": {
                         "Authorization": f"Bearer ${{{MEMBER_BROKER_TOKEN_ENV}}}"

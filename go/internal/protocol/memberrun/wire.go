@@ -46,6 +46,9 @@ type Plan struct {
 // Claude is the contract a run of Claude Code is charged to, and the name of
 // the member's conversations on the machine.
 type Claude struct {
+	Slots         uint32 `json:"slots"`
+	LogicalCPUs   uint32 `json:"logical_cpus"`
+	ReadOnly      bool   `json:"read_only"`
 	Contract      string `json:"contract"`
 	Conversations string `json:"conversations"`
 }
