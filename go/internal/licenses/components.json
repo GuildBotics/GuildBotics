@@ -8807,6 +8807,7 @@
     "go/internal/base/time_zones.txt": "IANA Time Zone Database",
     "go/internal/cli/clap_help.json": "GuildBotics",
     "go/internal/client/runner-": "GuildBotics",
+    "go/internal/environment/claudearea.sh": "GuildBotics",
     "go/internal/licenses/": "GuildBotics",
     "go/internal/member/baseline-policy.txt": "GuildBotics",
     "go/internal/runner/executor/ram_workspace.py": "GuildBotics",
