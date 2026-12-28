@@ -591,11 +591,12 @@ Go through each line `terms` prints:
   again. Otherwise it needs a human decision.
 - **Could not be read**: try once more. Then report it as not checked, never as
   unchanged, with the error and the command to try again. The first time, record
-  the failure as `pending` with `until` tomorrow and without a ticket: it waits for
-  the next run, not for a person. A page that already waits for a decision keeps
-  its `pending`: add the failure and its date to the `note`. A line that is `Known`
-  for a failure of an earlier day, and fails again when you try once more, needs a
-  [ticket](#file-and-follow-the-tickets).
+  the failure as `pending` with `until` tomorrow and without a ticket: it waits
+  for the next run, not for a person. A page that already waits for a decision
+  keeps its `pending`: add the failure and its date to the `note`, and leave the
+  `hash`, so that the failure comes back until the page can be read. A line that
+  is `Known` for a failure of an earlier day, and fails again when you try once
+  more, needs a [ticket](#file-and-follow-the-tickets).
 - **Due**: a person has to check it. Do not open the page: its owner restricts
   automated access. Tell the person the question after the date, which for a
   page is its `ask`, and note who answered what in the report. For a topic,
@@ -619,18 +620,19 @@ update, or for a version in use, which route to stop using. Once the ticket
 stands, record it, so that the next runs follow it instead of reporting it as new:
 
 ```json
-"pending": {"hash": "<what the page reads now>", "since": "<today>", "until": "<two weeks later at most>", "deadline": "<last day for the decision>", "note": "<ticket, and what is asked>"}
+"pending": {"hash": "<of the page now>", "since": "<today>", "until": "<two weeks later at most>", "deadline": "<last day for the decision>", "note": "<ticket, and what is asked>"}
 ```
 
-It goes into the entry of the page or the topic. `hash` is what `terms` says the
-page reads, or `Its hash`, and a page that could not be read has none.
-`deadline`, which leaves time for the [work](#file-and-follow-the-tickets) after
-it, is needed only when there is one, and `until` is not later than it. Another
-change of the page, the `until` date and the `deadline` bring it back, and so
-does an `until` more than two weeks ahead. Do not move a `deadline` to keep it
-quiet. Remove `pending` when the decision is applied. Name the ticket also in
-`open` of its topic, or of `guidance` when no topic has the page, as `#<number>`
-with `, ` between two. `open` stays until the work is done.
+It goes into the entry of the page or the topic. `hash` is what `terms` calls
+`Its hash`, or else what it says the page reads; a topic and a page that a
+person reads have none. `deadline`, which leaves time for the
+[work](#file-and-follow-the-tickets) after it, is needed only when there is one,
+and `until` is not later than it. Another change of the page, the `until` date
+and the `deadline` bring it back, and so does an `until` more than two weeks
+ahead. Do not move a `deadline` to keep it quiet. Remove `pending` when the
+decision is applied. Name the ticket also in `open` of its topic, or of
+`guidance` when no topic has the page, as `#<number>` with `, ` between two.
+`open` stays until the work is done.
 
 Commit these records to the update branch and push it. They alone need no PR:
 the next one carries them, also with a ground added to a `judgment` that decides

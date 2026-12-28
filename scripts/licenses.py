@@ -763,9 +763,9 @@ def terms(root: Path, today: str) -> int:
         except urllib.error.HTTPError as error:
             if error.code in (404, 410):
                 return [("dead", str(error), "dead")]
-            return [("unreadable", str(error), "")]
+            return [("unreadable", str(error), "unread")]
         except (OSError, ValueError, http.client.HTTPException) as error:
-            return [*found, ("unreadable", str(error), "")]
+            return [*found, ("unreadable", str(error), "unread")]
         if seen != page.get("hash"):
             dates = f"dated {dated or '-'}, was {page.get('dated') or '-'}"
             found.append(("changed", f"{dates}, reads {seen}", seen))
