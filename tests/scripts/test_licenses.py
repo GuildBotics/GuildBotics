@@ -248,7 +248,7 @@ def reviewed(tmp_path_factory, service):
                         "others": {"id": "login", "offer": "withheld", "sources": []},
                     },
                 }
-            }
+            },
         },
     )
     link = f"[the section]({url}/terms#one)"
