@@ -608,7 +608,8 @@ Go through each line `terms` prints:
 - **Undecided**: a topic, or a page that a person reads, whose decision ran out of
   time or past its deadline.
 - **As reviewed again**: a page that could not be read, or had changed, is as it
-  was. Say so on its ticket, if it has one, and take `pending` out.
+  was. Say so on its ticket, if it has one, and take `pending` out, or move it
+  to the topic while its question stays open.
 - **Known, and waiting**, and **tickets to follow**: already reported, so they
   need no message of their own. Read each ticket all the same, as
   [below](#follow-them-to-the-end).
@@ -750,9 +751,10 @@ One change of the terms that needs both a text and the code gets one correction.
    cannot be done in time, and a version in use is concerned, tell the owner
    now, marked as urgent, where the report goes, whether or not the ticket could
    be filed: the route, what to stop using, and what has to be true to use it
-   again. A page that only could not be read is no such change. Only an update
-   that cannot be confirmed is held. The owner decides; no run stops, resumes or
-   sets anything on the Hub, or starts the correction.
+   again. A page that only could not be read is no such change, unless its topic
+   names a date for it within that time. Only an update that cannot be confirmed
+   is held. The owner decides; no run stops, resumes or sets anything on the
+   Hub, or starts the correction.
 
 #### Follow them to the end
 
@@ -765,14 +767,15 @@ the record says of their deadlines still counts:
   the work left and the deadline. If nothing has to, record why. Then judge the
   topic again, and take the investigation out of `open` once the correction is
   in it or the reason is recorded. If the correction could not be filed, leave
-  it there. `pending` of the page then names the correction and what was
-  answered, until the judgment is changed with it. Tell the owner that the
-  investigation can be closed.
+  it there, and note that in `pending` with `until` tomorrow. `pending` of the
+  page then names the correction and what was answered, until the judgment is
+  changed with it. Tell the owner that the investigation can be closed.
 - A correction is merged: check the text, the code and the record of the default
   branch against its ticket, run `check` and `terms`, and only then take it out
-  of `open`. One that was closed without a merge needs its reason in the record,
-  or goes back to the owner, with `open` and `pending` kept until there is one
-  on the ticket. A bare refusal gives none.
+  of `open`. What it left undone gets a correction of its own. One that was
+  closed without a merge needs its reason in the record, or goes back to the
+  owner, with `open` and `pending` kept until there is one on the ticket. A bare
+  refusal gives none.
 - The `deadline` is a week away or less, or over, or the page changed again:
   tell the owner again. For the page, add what is new to the ticket, and then
   record the new `hash` and `note`.
