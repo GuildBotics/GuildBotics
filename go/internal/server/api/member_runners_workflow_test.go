@@ -988,8 +988,14 @@ func TestMemberRunResourcesInJournalAndTrace(t *testing.T) {
 	for _, name := range []string{"hub", "remote", "remote_over_limit", "unavailable"} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			usage := sampling.Usage{CPUMs: new(uint64(321)), GuestPeakMemoryMiB: new(uint64(52)), DurationMs: new(uint64(456))}
-			want := map[string]any{"cpus": float64(1), "memory_mib": float64(64), "cpu_ms": float64(321), "guest_peak_memory_mib": float64(52), "duration_ms": float64(456)}
+			cpus, memory := uint8(1), uint32(64)
+			cpuMs, peak, duration := uint64(321), uint64(52), uint64(456)
+			if name == "remote" {
+				cpus, memory = 2, 4096
+				cpuMs, peak, duration = 1030, 1981, 1000
+			}
+			usage := sampling.Usage{CPUMs: &cpuMs, GuestPeakMemoryMiB: &peak, DurationMs: &duration}
+			want := map[string]any{"cpus": float64(cpus), "memory_mib": float64(memory), "cpu_ms": float64(cpuMs), "guest_peak_memory_mib": float64(peak), "duration_ms": float64(duration)}
 			remote := name == "remote" || name == "remote_over_limit"
 			if name == "remote_over_limit" {
 				usage.GuestPeakMemoryMiB = new(uint64(65))
@@ -1012,7 +1018,7 @@ func TestMemberRunResourcesInJournalAndTrace(t *testing.T) {
 			settings := s.Service.App.CISettings()
 			want["runner"] = runnerName
 			limits, _ := settings.RunnerLimits(runnerName)
-			limits.MemberCPUs, limits.MemberMemoryMiB = 1, 64
+			limits.MemberCPUs, limits.MemberMemoryMiB = cpus, memory
 			if err := settings.SetLimits(runnerName, limits); err != nil {
 				t.Fatal(err)
 			}
@@ -1051,8 +1057,8 @@ func TestMemberRunResourcesInJournalAndTrace(t *testing.T) {
 						if _, err := runs.Start(w, record, observability.Redactor{}); err != nil {
 							return err
 						}
-						res := sampling.Resources{Runner: sample.runner, CPUs: 1, MemoryMiB: 64, Usage: usage}
-						res.GuestPeakMemoryMiB = new(uint64(63))
+						res := sampling.Resources{Runner: sample.runner, CPUs: limits.MemberCPUs, MemoryMiB: limits.MemberMemoryMiB, Usage: usage}
+						res.CPUMs = new(uint64(2000))
 						if _, err := runs.Finish(w, sample.id, observability.RunFinish{State: sample.state, Now: *run.FinishedAt, Resources: &res}, observability.Redactor{}); err != nil {
 							return err
 						}
@@ -1061,11 +1067,16 @@ func TestMemberRunResourcesInJournalAndTrace(t *testing.T) {
 				}); err != nil {
 					t.Fatal(err)
 				}
-				preview := func(l ci.JobLimits) branviltest.J {
-					return s.Want(http.StatusOK, "POST", "/admin/ci/runners/fixture-runner/capacity", branviltest.OwnerToken, map[string]any{"limits": l, "ci_enabled": true, "member_runs_enabled": true})
+				preview := func(l ci.JobLimits, enabled bool) branviltest.J {
+					return s.Want(http.StatusOK, "POST", "/admin/ci/runners/fixture-runner/capacity", branviltest.OwnerToken, map[string]any{"limits": l, "ci_enabled": enabled, "member_runs_enabled": true})
 				}
-				limits.MaxCPUs, limits.MaxJobs, limits.MaxMemberRuns = 4, 1, 1
-				v := preview(limits)
+				limits.MaxCPUs, limits.MaxMemoryMiB, limits.MaxJobs = 1, 3072, 1
+				limits.MemoryReservePercent, limits.MaxMemberRuns = 20, 1
+				v := preview(limits, false)
+				if v.N("full", "max_member_runs") != 3 || v.N("spare", "max_member_runs") != 2 || v.N("estimated_memory_mib") != 4096 {
+					t.Errorf("member runs only: %v", v)
+				}
+				v = preview(limits, true)
 				for _, field := range []string{"cpu", "memory"} {
 					changed := limits
 					if field == "cpu" {
@@ -1073,14 +1084,14 @@ func TestMemberRunResourcesInJournalAndTrace(t *testing.T) {
 					} else {
 						changed.MemberMemoryMiB++
 					}
-					result := preview(changed)
+					result := preview(changed, true)
 					if !result.B("members", "cpu_fallback") || !result.B("members", "memory_fallback") {
 						t.Errorf("%s: %v", field, result)
 					}
 				}
-				wantCPU := 4 + float64(*usage.CPUMs)/float64(*usage.DurationMs)
-				if v.At("members", "cpu_fallback").V != false || v.At("members", "memory_fallback").V != false ||
-					v.N("estimated_memory_mib") != float64(limits.MaxMemoryMiB+52) || v.N("estimated_cpus") != wantCPU || v.N("full", "max_member_runs") != 5 {
+				wantCPU := 1 + float64(*usage.CPUMs)/float64(*usage.DurationMs)
+				if v.At("members", "cpu_fallback").V != false || !v.B("members", "memory_fallback") ||
+					v.N("estimated_memory_mib") != 7168 || v.N("estimated_cpus") != wantCPU || v.N("full", "max_jobs") != 2 {
 					t.Fatal(v)
 				}
 			}

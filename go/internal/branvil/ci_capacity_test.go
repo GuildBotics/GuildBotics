@@ -10,7 +10,7 @@ import (
 
 func TestRunnerCapacity(t *testing.T) {
 	m := &ci.Machine{LogicalCPUs: 8, TotalMemoryMiB: 10000}
-	l := ci.JobLimits{MaxCPUs: 4, MaxJobs: 2, MemberCPUs: 2, MaxMemberRuns: 1, MemoryReservePercent: 20}
+	l := ci.JobLimits{MaxCPUs: 4, MaxJobs: 2, MemberCPUs: 2, MemberMemoryMiB: 2000, MaxMemberRuns: 1, MemoryReservePercent: 20}
 	jobs := perRun(nil, 4, 3000)
 	runs := perRun(nil, 2, 2000)
 	out := planCapacity(m, l, jobs, runs)

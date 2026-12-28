@@ -1074,6 +1074,7 @@ describe("CI settings", () => {
       ),
     ).toBeVisible();
     expect(runs.getByRole("button", { name: "Use recommended 2" })).toBeEnabled();
+    expect(runs.getByText("Using allocated memory")).toBeVisible();
     const toggle = job.getByRole("switch", { name: "CI" });
     await user.click(toggle);
     expect(await runs.findByRole("button", { name: "Use recommended 5" })).toBeEnabled();

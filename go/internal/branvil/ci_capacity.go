@@ -98,6 +98,8 @@ func (r recommendation) count(one, other runEstimate, current, held uint32) (int
 }
 
 func planCapacity(m *ci.Machine, l ci.JobLimits, jobs, runs runEstimate) capacityView {
+	// The Hub reserves the full allocation for each member run, regardless of past peaks.
+	runs.memory, runs.MemoryFallback = float64(l.MemberAllocation().MemoryMiB), true
 	cpu := func(j, r uint32) float64 { return jobs.cpu*float64(j) + runs.cpu*float64(r) }
 	mem := func(j, r uint32) uint64 { return uint64(jobs.memory)*uint64(j) + uint64(runs.memory)*uint64(r) }
 	available := m.TotalMemoryMiB - l.MemoryReserveMiB(m.TotalMemoryMiB)
