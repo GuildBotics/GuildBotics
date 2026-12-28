@@ -378,7 +378,7 @@ func (m *member) allowed(r *running, line, source string) bool {
 	if err != nil || len(words) == 0 || r.opts.Runner == nil {
 		return true
 	}
-	if err := r.opts.Runner.ToolsAllowed(r.commandSetting(source), m.device, m.person, words[0], words[1:]...); err != nil {
+	if err := r.opts.Runner.ToolsAllowed(r.opts.Setting, m.device, m.person, words[0], words[1:]...); err != nil {
 		if _, unchosen := errors.AsType[*environment.NotAllowed](err); unchosen && source == "event_queue" {
 			return true
 		}
@@ -436,23 +436,17 @@ func (m *member) run(ctx context.Context, r *running, name string, args []string
 	return m.disposition(ctx, r, name, refusal)
 }
 
-func (r *running) commandSetting(source string) commands.Setting {
-	setting := r.opts.Setting
-	if source == "scheduled" {
-		setting.LastParticipation = func(person string) *config.Mapping {
-			for _, worker := range r.members {
-				if worker.person == person {
-					return worker.participation.Load()
-				}
-			}
-			return nil
+func (r *running) lastParticipation(person string) *config.Mapping {
+	for _, worker := range r.members {
+		if worker.person == person {
+			return worker.participation.Load()
 		}
 	}
-	return setting
+	return nil
 }
 
 func (m *member) runCommand(ctx context.Context, r *running, request protocol.RunRequest, work commands.Work) (commands.Ran, *commands.Refusal) {
-	start, refusal := r.opts.Runner.StartWork(r.commandSetting(work.Source), request, m.language, work)
+	start, refusal := r.opts.Runner.StartWork(r.opts.Setting, request, m.language, work)
 	if refusal != nil {
 		return commands.Ran{}, refusal
 	}

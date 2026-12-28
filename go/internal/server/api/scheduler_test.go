@@ -1031,3 +1031,60 @@ func TestSchedulerReloadsMemberSchedules(t *testing.T) {
 		t.Errorf("schedule warnings %v", warnings)
 	}
 }
+
+func TestSchedulerKeepsRunningWithInvalidMemberSettings(t *testing.T) {
+	t.Parallel()
+	clock := &manualClock{now: time.Date(2026, 1, 12, 10, 0, 0, 0, time.Local)}
+	ticks := make(chan time.Time)
+	pkg := must(filepath.Abs("../../../../guildbotics"))
+	f, _ := runFixtureIn(t, servertest.New(t, servertest.Options{
+		Package: pkg, Now: clock.Now, SchedulerTick: func(time.Duration) <-chan time.Time { return ticks },
+		Guest: envtest.Guest(func(context.Context, environment.Entry) (wire.CommandReplyJson, error) {
+			return wire.CommandReplyJson{}, nil
+		}),
+	}), pkg)
+	for _, name := range []string{"patrol", "old", "new"} {
+		replaceFixtureFile(t, configPath(f, "commands/"+name+".md"), "---\nbrain: none\n---\n")
+	}
+	replaceFixtureFile(t, filepath.Join(f.Workspace(), ".guildbotics/local/service.yml"), "event_queue: false\nroutine_interval_minutes: 1\nmax_consecutive_errors: 2\n")
+	path := configPath(f, "team/members/"+member+"/member.yml")
+	replaceFixtureFile(t, path, "is_active: true\nroutine_commands: [patrol]\ntask_schedules: [{command: old, schedules: ['3 * * * *']}]")
+	f.RunService(t)
+	awaitRun(t, f, member)
+	store := observability.OpenRunStore(f.Workspace())
+	// Keep patrol running past the failure limit, then let the previous
+	// schedule fire while the file is still unreadable.
+	advance := func(contents string, count int) {
+		t.Helper()
+		if contents != "" {
+			replaceFixtureFile(t, path, contents)
+		}
+		clock.Advance(time.Minute)
+		select {
+		case ticks <- clock.Now():
+		case <-time.After(10 * time.Second):
+			t.Fatal("worker stopped")
+		}
+		until(t, "routine and scheduled commands settle", func() bool {
+			state := serviceState(t, f)
+			if state["running"] != true || state["cycle_failure_count"] != float64(0) {
+				t.Fatalf("worker failed at %v: %v", clock.Now(), state["cycle_failure_count"])
+			}
+			records := must(store.Records())
+			return len(records) >= count && !slices.ContainsFunc(records, func(r observability.RunRecord) bool { return r.FinishedAt == nil })
+		})
+	}
+	advance("task_schedule: []", 2)
+	advance("is_active: ture", 3)
+	advance("task_schedules: [", 5)
+	advance("is_active: true\ntask_schedules: [{command: new, schedules: ['5 * * * *']}]", 6)
+	advance("", 8)
+	stopScheduler(t, f, false)
+	var got []string
+	for _, event := range diagnostics(t, f, "command.started") {
+		got = append(got, event["command"].(string))
+	}
+	if !slices.Equal(got, []string{"patrol", "patrol", "patrol", "old", "patrol", "patrol", "new", "patrol"}) {
+		t.Fatalf("command starts %v", got)
+	}
+}
