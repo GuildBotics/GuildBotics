@@ -52,6 +52,7 @@ const relocateFromBusyAfter = 120 * time.Second
 type Work struct {
 	workspace, declaration string
 	size                   bootSize
+	commitBudget           uint64
 	logical                uint32
 	reportWait             func(string)
 	id                     string
@@ -545,9 +546,6 @@ func (h *Hub) upkeep(ctx context.Context, source UpkeepSource, selected func() s
 
 // collectMemberFolders retires obsolete disks and unused cache folders.
 func (h *Hub) collectMemberFolders(ctx context.Context, runtime membergit.Volumes, workspaces []string, identityRoot string) {
-	if err := environment.RetireMemberDisks(ctx, runtime); err != nil {
-		h.log.Warn("cannot retire member disks", "error", err)
-	}
 	keys, err := environment.MemberFolderKeys(runtime, environment.CacheFolderPrefix)
 	if err != nil {
 		h.log.Warn("cannot list member build caches", "error", err)
@@ -570,6 +568,9 @@ func (h *Hub) collectMemberFolders(ctx context.Context, runtime membergit.Volume
 				h.log.Warn("cannot remove unused member build cache", "error", err)
 			}
 		}
+	}
+	if err := environment.RetireMemberDisks(ctx, runtime); err != nil {
+		h.log.Warn("cannot retire member disks", "error", err)
 	}
 }
 
@@ -829,10 +830,10 @@ type candidate struct {
 	limits  ci.JobLimits
 	usage   ci.Usage
 
-	plannedMemoryMiB uint64
-	committed        uint64
-	boots            map[string]*bootPlan
-	idleRepositories map[string]bool
+	plannedMemoryMiB               uint64
+	commitBudget, reserved, shared uint64
+	boots                          map[string]*bootPlan
+	idleRepositories               map[string]bool
 }
 
 func (c *candidate) snapshot(w *Work) (string, bool) {
@@ -911,8 +912,7 @@ func (c *candidate) fits(w *Work) bool {
 	if c.machine.Commit == nil {
 		return true
 	}
-	outstanding := subSaturating(c.usage.MemoryMiB, c.committed)
-	return allocation.MemoryMiB <= subSaturating(c.machine.Commit.AvailableMiB, outstanding)
+	return allocation.MemoryMiB <= c.freeCommit()
 }
 
 func (c *candidate) remaining() uint64 {
@@ -1006,11 +1006,13 @@ func (h *Hub) nextAssignment(requesting string, hub *ci.Machine, capacity *branv
 			hubBlocked = hubBlocked || hubEligible
 			continue
 		}
+		boot := selected.prepareBoot(w.work)
 		if selected.name == requesting {
 			snapshot, _ := selected.snapshot(w.work)
 			w.work.allocation = selected.limits.MemberAllocation()
-			if b := selected.boots[w.work.group()]; b != nil {
+			if b := boot; b != nil {
 				w.work.size, w.work.logical = b.size, selected.machine.LogicalCPUs
+				w.work.commitBudget = b.commitBudget
 				if cli := w.work.claude; cli != nil && cli.target != nil {
 					cli.target.Slots, cli.target.LogicalCPUs = b.size.slots, w.work.logical
 				}
@@ -1019,7 +1021,13 @@ func (h *Hub) nextAssignment(requesting string, hub *ci.Machine, capacity *branv
 		}
 		allocation := selected.limits.MemberAllocation()
 		selected.usage = selected.usage.Plus(allocation)
-		if b := selected.boots[w.work.group()]; b != nil {
+		if b := boot; b != nil {
+			if selected.machine.Commit != nil {
+				if b.running == 0 {
+					selected.reserved += b.size.charge()
+				}
+				selected.shared += allocation.MemoryMiB
+			}
 			b.running++
 		}
 		selected.plannedMemoryMiB += allocation.MemoryMiB

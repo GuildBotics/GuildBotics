@@ -109,7 +109,7 @@ func (pool *machinePool) enter(ctx context.Context, home string, e *Entry, start
 		}
 		e.Slots, e.LogicalCPUs = e.Claude.Slots, e.Claude.LogicalCPUs
 	} else {
-		workspace = "gb-workspace-" + VolumeKey(e.WorkspaceKey)
+		workspace = workspacePrefix + VolumeKey(e.WorkspaceKey)
 	}
 	b := e.Boot
 	key := bootKey{b.Snapshot, login, workspace, b.Network, max(1, e.Slots), b.MemoryMiB, e.LogicalCPUs, b.CPUs}

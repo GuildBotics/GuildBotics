@@ -79,6 +79,8 @@ make)
         mount --bind "$file" ".$file"
       done
     else
+      # util-linux umount reads mountinfo even for a lazy detach.
+      mount --bind /proc ./proc
       mount -t tmpfs none ./dev
       for d in null zero full random urandom tty; do
         touch "./dev/$d"
@@ -127,6 +129,7 @@ make)
     mkdir .old
     pivot_root . .old
     umount -l /.old
+    if [ -z "$login" ]; then umount /proc; fi
     rmdir /.old
   ' sh "$a" "$x" "$@"
   ;;

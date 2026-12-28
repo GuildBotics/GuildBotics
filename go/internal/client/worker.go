@@ -274,11 +274,6 @@ func (w *Worker) prepare(ctx context.Context, api *runner.API, stage *ci.Prepara
 		return nil, errors.New("member VM package version differs from runner")
 	}
 	if w.active.TryLock() {
-		if w.runtime != nil {
-			if err := environment.RetireMemberDisks(ctx, w.runtime); err != nil {
-				w.log.Warn("cannot retire member disks", "error", err)
-			}
-		}
 		switch {
 		case status.BuildCaches != nil && listed == nil:
 			for _, key := range existing {
@@ -290,6 +285,11 @@ func (w *Worker) prepare(ctx context.Context, api *runner.API, stage *ci.Prepara
 			}
 		case status.BuildCaches != nil:
 			w.log.Warn("cannot list member build caches: " + listed.Error())
+		}
+		if w.runtime != nil {
+			if err := environment.RetireMemberDisks(ctx, w.runtime); err != nil {
+				w.log.Warn("cannot retire member disks", "error", err)
+			}
 		}
 		// The build caches from before they moved to disks.
 		w.removeStorage(filepath.Join(w.root, "build-cache"))

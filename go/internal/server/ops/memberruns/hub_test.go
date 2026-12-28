@@ -607,6 +607,9 @@ func TestBuildCacheOwnersFollowWorkspaceRegistrationAndMemberParticipation(t *te
 		environment.CacheFolder(firstBob): true, environment.CacheFolder(firstBob + "-2"): true,
 	}}
 	h := opened(t)
+	retired := "gb-workspace-" + environment.VolumeKey(environment.VolumeKey(second))
+	disks.names[retired+"-works"], disks.names[retired+"-cache"] = true, true
+	write(filepath.Join(disks.home, "claude-folders", retired, environment.CacheFolder(secondAlice)), "")
 	h.collectMemberFolders(t.Context(), disks, []string{first}, identity)
 	want := map[string]bool{}
 	if !maps.Equal(disks.names, want) {
@@ -1309,4 +1312,79 @@ func TestWorkspaceAdmissionWaitsOnlyForItsOwnIncompatibleBoot(t *testing.T) {
 			b.Registration.Release()
 		})
 	}
+}
+
+func TestWorkspaceCommitAcrossSamples(t *testing.T) {
+	for _, sample := range []string{"stale", "fresh", "lower"} {
+		h := opened(t)
+		limits := defaultLimits()
+		limits.MaxMemberRuns = 3
+		limits.MemberMemoryMiB = 8192
+		r := report(limits)
+		r.Machine.TotalMemoryMiB = 65536
+		r.Machine.AvailableMemoryMiB = 65536
+		r.Machine.Commit = &ci.CommitMemory{AvailableMiB: 24576}
+		if sample == "lower" {
+			r.Machine.Commit.AvailableMiB = 40960
+		}
+		claim := func(id, group string, want uint32) {
+			w := work(id, id)
+			w.workspace = group
+			a := h.Enqueue(w)
+			t.Cleanup(a.Registration.Release)
+			h.RemoteClaim("remote", &r, capacity(limits, false, remoteRunner{"remote", r, ci.Usage{}}))
+			if (placedOn(t, a) == "remote") != (want > 0) || w.size.slots != want {
+				t.Errorf("%s: %s got %d slots, want %d", sample, id, w.size.slots, want)
+			}
+		}
+		if sample == "lower" {
+			claim("one", "A", 3)
+			r.Machine.Commit.AvailableMiB = 8192
+			claim("two", "B", 1)
+			claim("three", "C", 0)
+			continue
+		}
+		claim("one", "A", 2)
+		if sample != "stale" {
+			r.Machine.Commit.AvailableMiB = 8192
+		}
+		claim("two", "B", 1)
+		r.Machine.Commit.AvailableMiB = 0
+		claim("three", "A", 2)
+	}
+}
+
+func TestRetireWorkspaceDisks(t *testing.T) {
+	v := &volumes{home: t.TempDir(), names: map[string]bool{}}
+	disk := "gb-workspace-" + environment.VolumeKey("A")
+	for _, s := range []string{"-works", "-cache"} {
+		v.names[disk+s] = true
+	}
+	dir := filepath.Join(v.home, "claude-folders", disk)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	name := environment.CacheFolder(environment.VolumeKey("user"))
+	if err := os.WriteFile(filepath.Join(dir, name), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	sweep := func(want int) {
+		if err := environment.RetireMemberDisks(t.Context(), v); err != nil {
+			t.Fatal(err)
+		}
+		if len(v.names) != want {
+			t.Fatalf("want %d volumes, got %v", want, v.names)
+		}
+	}
+	sweep(2)
+	lock, err := base.TryLock(filepath.Join(v.home, disk+"-active.lock"))
+	if err != nil || lock == nil {
+		t.Fatal(err)
+	}
+	if err := environment.RemoveMemberFolder(t.Context(), v, name); err != nil {
+		t.Fatal(err)
+	}
+	sweep(2)
+	lock.Release()
+	sweep(0)
 }

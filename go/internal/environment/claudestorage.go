@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"guildbotics/go/internal/base"
 )
 
 // Only names are kept on the host. The existing checkout and cache collectors
@@ -17,7 +19,7 @@ type memberVolumes interface {
 	RemoveVolume(context.Context, string) error
 }
 
-// RetireMemberDisks discards pre-sharing disks, including numbered caches.
+// RetireMemberDisks discards obsolete disks and idle workspaces with no kept folders.
 // New checkouts start from the branch already pushed to the code host.
 func RetireMemberDisks(ctx context.Context, runtime memberVolumes) error {
 	for _, prefix := range []string{CheckoutFolderPrefix, CacheFolderPrefix} {
@@ -31,7 +33,51 @@ func RetireMemberDisks(ctx context.Context, runtime memberVolumes) error {
 			}
 		}
 	}
+	// Include interrupted boots that never created a folder marker.
+	keys, err := runtime.VolumeKeys(ctx, workspacePrefix)
+	if err != nil {
+		return err
+	}
+	seen := map[string]bool{}
+	for _, key := range keys {
+		digest, kind, _ := strings.Cut(key, "-")
+		if (kind != "works" && kind != "cache") || len(digest) != 64 || strings.Trim(digest, "0123456789abcdef") != "" || seen[digest] {
+			continue
+		}
+		seen[digest] = true
+		if err := retireWorkspace(ctx, runtime, workspacePrefix+digest); err != nil {
+			return err
+		}
+	}
 	return nil
+}
+
+const workspacePrefix = "gb-workspace-"
+
+// The boot lock covers tracking, attachment and shutdown. Never wait for
+// it while a VM might itself be waiting for the folder lock.
+func retireWorkspace(ctx context.Context, runtime memberVolumes, disk string) error {
+	lock, err := base.TryLock(filepath.Join(runtime.Home(), disk+"-active.lock"))
+	if err != nil || lock == nil {
+		return err
+	}
+	defer lock.Release()
+	dir := filepath.Join(folderRoot(runtime), disk)
+	files, err := os.ReadDir(dir)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	for _, file := range files {
+		if !strings.HasPrefix(file.Name(), "remove-") {
+			return nil
+		}
+	}
+	for _, suffix := range []string{"-works", "-cache"} {
+		if err := runtime.RemoveVolume(ctx, disk+suffix); err != nil {
+			return err
+		}
+	}
+	return os.RemoveAll(dir)
 }
 
 func folderRoot(runtime memberVolumes) string {
@@ -67,6 +113,9 @@ func folderNames(root, prefix string) ([]string, error) {
 		}
 		dir := filepath.Join(root, contract.Name())
 		files, err := os.ReadDir(dir)
+		if os.IsNotExist(err) {
+			continue
+		} // An idle workspace was collected.
 		if err != nil {
 			return nil, err
 		}

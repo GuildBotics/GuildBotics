@@ -125,22 +125,32 @@ type bootSize struct {
 	memory, parallel, reserve, slots uint32
 }
 
+func (s bootSize) charge() uint64 { return uint64(s.slots) * uint64(s.memory) }
+
+// Limit by both the latest sample and the budget before the first
+// shared boot. A sample can already reflect some or all of those VMs.
+func (c *candidate) freeCommit() uint64 {
+	available := subSaturating(c.commitBudget, c.reserved)
+	return subSaturating(available, subSaturating(c.usage.MemoryMiB, c.shared))
+}
+
 func (c *candidate) size() bootSize {
 	l := c.limits
 	memory := ci.Capacity(c.machine, l).MemoryMiB
 	if c.machine.Commit != nil {
-		memory = min(memory, subSaturating(c.machine.Commit.AvailableMiB, c.usage.MemoryMiB), subSaturating(c.machine.AvailableMemoryMiB, l.MemoryReserveMiB(c.machine.TotalMemoryMiB)))
+		memory = min(memory, c.freeCommit(), subSaturating(c.machine.AvailableMemoryMiB, l.MemoryReserveMiB(c.machine.TotalMemoryMiB)))
 	}
 	slots := min(uint64(l.MaxMemberRuns), min(memory, math.MaxUint32)/uint64(max(1, l.MemberMemoryMiB)))
 	return bootSize{l.MemberCPUs, l.MemberMemoryMiB, l.MaxMemberRuns, l.MemoryReservePercent, uint32(slots)}
 }
 
 type bootPlan struct {
-	size        bootSize
-	declaration string
-	running     uint32
-	eligible    map[*Work]bool
-	blocked     bool
+	size         bootSize
+	commitBudget uint64
+	declaration  string
+	running      uint32
+	eligible     map[*Work]bool
+	blocked      bool
 }
 
 func (w *Work) group() string {
@@ -160,6 +170,7 @@ func (w *Work) configKey() string {
 // Queue a changed declaration behind active work in its own VM only.
 func (h *Hub) planBoots(c *candidate) {
 	c.boots = map[string]*bootPlan{}
+	c.commitBudget = math.MaxUint64
 	for _, a := range h.active {
 		w := a.work
 		if a.place.Runner() != c.name || w.group() == "" {
@@ -167,13 +178,20 @@ func (h *Hub) planBoots(c *candidate) {
 		}
 		b := c.boots[w.group()]
 		if b == nil {
+			c.commitBudget = min(c.commitBudget, w.commitBudget)
+			c.reserved += w.size.charge()
 			size := c.size()
 			size.slots = w.size.slots
-			b = &bootPlan{size: w.size, blocked: size != w.size, declaration: w.configKey(), eligible: map[*Work]bool{}}
+			b = &bootPlan{size: w.size, commitBudget: w.commitBudget, blocked: size != w.size, declaration: w.configKey(), eligible: map[*Work]bool{}}
 			c.boots[w.group()] = b
 		}
 		b.running++
-		c.committed = addSaturating(c.committed, w.allocation.MemoryMiB)
+		c.shared += w.allocation.MemoryMiB
+	}
+	if c.machine.Commit != nil {
+		// Each new boot records the tighter ceiling. Charge earlier VMs
+		// once, even when the current sample already accounts for them.
+		c.commitBudget = min(c.commitBudget, addSaturating(c.machine.Commit.AvailableMiB, c.reserved))
 	}
 	for _, wait := range h.waiting {
 		w := wait.work
@@ -192,6 +210,22 @@ func (h *Hub) planBoots(c *candidate) {
 			b.eligible[w] = true
 		}
 	}
+}
+
+// Size the VM at selection, after earlier provisional assignments.
+func (c *candidate) prepareBoot(w *Work) *bootPlan {
+	b := c.boots[w.group()]
+	if b != nil && b.running == 0 {
+		size := c.size()
+		// Leave room for another workspace when the first VM would
+		// consume the entire Windows commit allowance.
+		if c.machine.Commit != nil && w.claude == nil && c.reserved == 0 && size.slots > 1 && c.freeCommit()-size.charge() < uint64(size.memory) {
+			size.slots--
+		}
+
+		b.size, b.commitBudget = size, c.commitBudget
+	}
+	return b
 }
 
 // claudeLogin is what machine told of its login of contract; h.mu is held.

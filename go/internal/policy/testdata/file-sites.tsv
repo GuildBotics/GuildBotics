@@ -228,6 +228,9 @@ device	go/internal/environment/claudelogin.go ReadClaudeLogin base.ReadIfPresent
 device	go/internal/environment/claudelogin.go waitClaudeLock base.TryLock x1
 device	go/internal/environment/claudestorage.go RemoveMemberFolder os.Rename x1
 device	go/internal/environment/claudestorage.go folderNames os.ReadDir x2
+device	go/internal/environment/claudestorage.go retireWorkspace base.TryLock x1
+device	go/internal/environment/claudestorage.go retireWorkspace os.ReadDir x1
+device	go/internal/environment/claudestorage.go retireWorkspace os.RemoveAll x1
 device	go/internal/environment/claudestorage.go sharedVM.collect os.ReadDir x1
 device	go/internal/environment/claudestorage.go sharedVM.reclaim os.Remove x1
 device	go/internal/environment/claudestorage.go sharedVM.track os.Lstat x1
