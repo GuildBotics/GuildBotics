@@ -295,9 +295,10 @@ func TestRestoringABackupOfTheRustBuildKeepsEveryRecord(t *testing.T) {
 	fixtureJSON(t, "backup/manifest.json", &manifest)
 	var answers map[string]any
 	fixtureJSON(t, "api.json", &answers)
-	// The Rust build predates pausing. Restored repositories start unpaused.
+	// The Rust build predates pausing and reservations. Restored repositories
+	// start unpaused, with nothing reserved.
 	releases := answers["/repos/acme%2Fdemo/releases"].(map[string]any)
-	releases["paused"] = false
+	releases["paused"], releases["reserved"] = false, []any{}
 	// The first release also contains the initial commit in the restored history.
 	releases["releases"].([]any)[0].(map[string]any)["has_other_commits"] = true
 	synctest.Test(t, func(t *testing.T) {

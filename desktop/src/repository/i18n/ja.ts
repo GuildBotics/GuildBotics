@@ -160,7 +160,7 @@ export const ja: Record<MessageKey, string> = {
   "preview.conflict": "同名で内容が違います。GitHub のタグと配布物を確認してください。",
   "release.pause": "自動リリースの一時停止",
   "release.resume": "自動リリースの再開",
-  "release.paused": "自動リリースを一時停止中です。手動でのリリースは引き続き可能です。",
+  "release.paused": "自動リリースを一時停止中です。手動でのリリースと予約したリリースは行います。",
   "release.nextAt": "次の自動のリリース",
   "release.manualOnly": "手動のみ（{{zone}}）",
   "release.edit": "リリースの予定を変更",
@@ -175,6 +175,11 @@ export const ja: Record<MessageKey, string> = {
   "release.prefix": "リリースタグの名前は {{prefix}} で始まります。push では付けられません。",
   "release.candidates": "未リリースのコミット",
   "release.release": "リリースする",
+  "release.reserve": "リリースを予約",
+  "release.withdraw": "予約を取り消す",
+  "release.reserved": "予約済み",
+  "release.reservationFailed":
+    "{{sha}} は確認に失敗したため、予約したリリースを行っていません。確認が通るまでリリースしません。",
   "release.point": "単独リリース",
   "release.pointDetails": "単独リリースの理由",
   "release.pointsHelp":

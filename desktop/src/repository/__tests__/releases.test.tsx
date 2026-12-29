@@ -36,6 +36,7 @@ const releases = (extra: Partial<Releases> = {}): Releases => ({
     { sha: POINT, notes: [note("format 48 → 49")] },
     { sha: OLDEST_POINT, notes: [note("format 47 → 48")] },
   ],
+  reserved: [],
   releases: [
     {
       name: "release/2026-11-25-1",
@@ -91,7 +92,7 @@ describe("releases page", () => {
   });
 
   it.each([
-    ["verifying", "確認中", "確認が通るとリリースできます"],
+    ["verifying", "確認中", "リリースを予約"],
     ["verified", "確認済み", null],
     ["failed", "失敗", "確認が通るまでリリースできません"],
   ] as const)(
@@ -169,6 +170,55 @@ describe("releases page", () => {
       expect(checks.getByText(`${NEWEST.slice(0, 8)} 以降のリリースに含まれます`)).toBeVisible();
     },
   );
+
+  it("reserves the release of a commit under verification and explains why it was not made", async () => {
+    const user = userEvent.setup();
+    const path = "/api/v1/repos/acme/demo/releases";
+    const view = (reserved: Releases["reserved"] = [], extra: Partial<Releases> = { points: [] }) =>
+      json(200, releases({ ...extra, reserved }));
+    let current = view();
+    const api = fakeApi({
+      ...shell,
+      [`GET ${path}`]: () => current,
+      [`POST ${path}`]: () => current,
+      "GET /api/v1/repos/acme/demo/verification/commits": page([
+        { ...commit(NEWEST, "Direct"), mark: "verifying" },
+        commit(POINT, "Verified"),
+      ]),
+    });
+    const { unmount } = renderApp("/workspaces/acme/repos/demo/releases", "ja");
+    const table = await screen.findByRole("table", { name: "未リリースのコミット" });
+    const reserve = await within(table).findByRole("button", { name: "リリースを予約" });
+    expect(within(table).queryByText("予約済み")).toBeNull();
+    current = view([{ sha: NEWEST, mark: "verifying" }]);
+    await user.click(reserve);
+    const withdraw = await within(table).findByRole("button", { name: "予約を取り消す" });
+    expect(within(table).getByText("予約済み")).toBeVisible();
+    expect(releaseButton("Verified")).toBeEnabled();
+    current = view();
+    await user.click(withdraw);
+    await within(table).findByRole("button", { name: "リリースを予約" });
+    expect(api.calls("POST", path).map((call) => call.body)).toEqual([
+      { sha: NEWEST, reserve: true },
+      { sha: NEWEST, reserve: false },
+    ]);
+    unmount();
+
+    current = view(
+      [
+        { sha: NEWEST, mark: "failed" },
+        { sha: POINT, mark: "verified" },
+      ],
+      {},
+    );
+    renderApp("/workspaces/acme/repos/demo/releases", "ja");
+    const reason = `${NEWEST.slice(0, 8)} は確認に失敗したため、予約したリリースを行っていません`;
+    expect(await screen.findByText(new RegExp(reason))).toBeVisible();
+    const waiting = (await screen.findByText("Verified")).closest<HTMLElement>('[role="row"]')!;
+    expect(within(waiting).getByText("予約済み")).toBeVisible();
+    expect(within(waiting).getByText("単独リリース")).toBeVisible();
+    expect(within(waiting).queryByText("確認済み")).toBeNull();
+  });
 
   it("keeps the repository across tabs and remembers it on sidebar entry", async () => {
     const user = userEvent.setup();

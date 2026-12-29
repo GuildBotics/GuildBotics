@@ -16,6 +16,7 @@ const commits = [
     mark: null,
     covered_by: { sha: "b".repeat(40), mark: "failed" },
   },
+  { sha: "9".repeat(40), title: "実行中の確認の表示を見直す", mark: "verifying" },
   { sha: "a".repeat(40), title: "確認結果の表示を改善する", mark: "verified" },
 ].map((commit) => ({ ...commit, author, authored_at: authoredAt }));
 const covered = commits[3];
@@ -34,6 +35,7 @@ const releases = {
       notes: [{ job: "schema", attempt_id: "att_1", message: "Update the data format" }],
     },
   ],
+  reserved: [{ sha: commits[2].sha, mark: "failed" }],
   releases: [
     { ...oldCommit, has_other_commits: true, name: "release/2026-11-25-1" },
     { ...oldCommit, name: "release/2026-11-24-1" },

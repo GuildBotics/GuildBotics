@@ -725,6 +725,86 @@ func TestOwnerPausesOnlyAutomaticReleases(t *testing.T) {
 	}
 }
 
+func TestAReservedReleaseTagsItsCommitOnceItPasses(t *testing.T) {
+	t.Parallel()
+	w := bt.NewWorld(t, nil)
+	runners := []*bt.Runner{bt.NewRunner(w, "reserve-first"), bt.NewRunner(w, "reserve-second")}
+	path := w.RepoPath() + "/releases"
+	initial := w.Git("rev-parse", "main")
+	awaitVerification(w, initial, "passed")
+	reserve := func(status int, token, sha string, on bool) bt.J {
+		t.Helper()
+		return w.Want(status, "POST", path, token, map[string]any{"sha": sha, "reserve": on})
+	}
+	wantReserved := func(view bt.J, sha, mark string) {
+		t.Helper()
+		got := view.Items("reserved")
+		if len(got) != 1 || got[0].S("sha") != sha || got[0].S("mark") != mark || len(view.Items("releases")) != 0 {
+			t.Fatalf("reserved %v, releases %v, want %s %s and no release", got, view.Items("releases"), sha, mark)
+		}
+	}
+
+	withdrawn := w.Land("withdrawn", []bt.File{{Path: ciPipelineFile, Content: bt.Pipeline("test")}}, nil)
+	claim := runners[0].ClaimHead(withdrawn)
+	reserve(403, w.Rowan, withdrawn, true)
+	w.Want(400, "POST", path, w.Owner, map[string]any{"sha": withdrawn, "reserve": true, "name": "chosen"})
+	wantReserved(reserve(200, w.Owner, withdrawn, true), withdrawn, "verifying")
+	if view := reserve(200, w.Owner, withdrawn, false); len(view.Items("reserved")) != 0 {
+		t.Fatalf("withdrawn reservation: %v", view)
+	}
+	reserved := w.Land("reserved", []bt.File{{Path: "a.txt", Content: "reserved"}}, nil)
+	if got := reserve(409, w.Owner, reserved, true); got.S("error", "code") != "release_not_verified" {
+		t.Fatalf("reserved a commit no verification covers yet: %v", got)
+	}
+	finishAs(runners[0], t, claim, "success")
+
+	attempt := runners[0].ClaimHead(reserved)
+	reserve(200, w.Owner, reserved, true)
+	for i := range 4 {
+		if i > 0 {
+			attempt = runners[i%2].ClaimHead(reserved)
+		}
+		finishAs(runners[i%2], t, attempt, "failure")
+	}
+	awaitVerification(w, reserved, "failed")
+	w.Restart()
+	for i, runner := range runners {
+		runners[i] = bt.RunnerAt(t, w.URL, runner.Token)
+	}
+	wantReserved(w.OK(path, w.Rowan), reserved, "failed")
+
+	w.Want(200, "POST", w.RepoPath()+"/jobs/"+attempt.S("attempt_id")+"/retry", w.Owner, map[string]any{})
+	attempt = runners[0].ClaimHead(reserved)
+	wantReserved(w.OK(path, w.Rowan), reserved, "verifying")
+	later := w.Land("later", []bt.File{{Path: "a.txt", Content: "later"}}, nil)
+	finishAs(runners[0], t, attempt, "success")
+	wantReleased := func() {
+		t.Helper()
+		var view bt.J
+		bt.Eventually(t, "the reserved release", func() bool {
+			view = w.OK(path, w.Rowan)
+			return len(view.Items("releases")) != 0
+		})
+		releases := view.Items("releases")
+		if len(releases) != 1 || releases[0].S("sha") != reserved || len(view.Items("reserved")) != 0 {
+			t.Fatalf("released view: %v", view)
+		}
+		tags, err := bt.GitHTTP(t, w.Work, "rowan", w.Rowan, "ls-remote", w.URL+"/git/"+bt.Repo+".git", "refs/tags/*")
+		if want := reserved + "\trefs/tags/" + releases[0].S("name"); err != nil || tags != want {
+			t.Fatalf("tags: %q %v, want %q", tags, err, want)
+		}
+	}
+	wantReleased()
+	for _, body := range []map[string]any{{"sha": reserved}, {"sha": reserved, "reserve": true}} {
+		if got := w.Want(409, "POST", path, w.Owner, body); got.S("error", "code") != "release_not_newer" {
+			t.Fatalf("released twice: %v", got)
+		}
+	}
+	finishAs(runners[0], t, runners[0].ClaimHead(later), "success")
+	awaitVerification(w, later, "passed")
+	wantReleased()
+}
+
 func TestReleaseViewKeepsOlderPrefixesAndFiltersTheFirstParentHistory(t *testing.T) {
 	t.Parallel()
 	w := bt.NewWorld(t, nil)

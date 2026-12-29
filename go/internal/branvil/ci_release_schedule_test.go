@@ -326,6 +326,57 @@ func TestReleaseScheduleAfterResume(t *testing.T) {
 	}
 }
 
+func TestAReservedReleaseWaitsForOlderPointsAndSharesTheScheduledSlot(t *testing.T) {
+	t.Parallel()
+	a, owner, repo, _ := pullFixture(t)
+	repo = must[*Repo](t)(a.updateRecord(repo.ID, RepoPatch{Revision: repo.Revision, ReleasePlan: &ReleasePlan{[]string{"12:00"}, "UTC"}}))
+	work := newWorkTree(t, a, "main")
+	work.write(PipelinePath, "[[jobs]]\nname='test'\nimage='alpine'\ncommands=['true']\n")
+	point := work.commit("point")
+	work.write("file", "reserved")
+	reserved := work.commit("reserved")
+	work.push(repo, reserved+":refs/heads/main")
+	ctx := t.Context()
+	mark := func(sha string) {
+		t.Helper()
+		must[string](t)(a.git.runOK(ctx, a.Layout.RepoDir(repo.Path), "update-ref", "refs/branvil/verified/"+sha, sha, zeroSHA))
+	}
+	if err := a.Store.Write(func(w *store.Writer) error {
+		return w.Put(store.CIReleasePoints, RunKey(repo.ID, point), []releaseNote{{Job: "test", Message: "point"}})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	post := func(input releaseInput) *releaseView {
+		t.Helper()
+		return must[*releaseView](t)(a.releases(ctx, owner, repo.Path, nil, &input))
+	}
+	noon := time.Date(2030, 1, 2, 12, 0, 0, 0, time.UTC)
+	advance := func(at time.Time, want ...string) {
+		t.Helper()
+		if err := a.advanceRelease(ctx, repo, at); err != nil {
+			t.Fatal(err)
+		}
+		view := must[*releaseView](t)(a.releases(ctx, owner, repo.Path, nil, nil))
+		var got []string
+		for _, release := range view.Releases {
+			got = append(got, release.SHA)
+		}
+		if !slices.Equal(got, want) || (len(view.Reserved) == 0) != slices.Contains(want, reserved) {
+			t.Fatalf("%s: released %v, reserved %v, want %v", at, got, view.Reserved, want)
+		}
+	}
+	mark(reserved)
+	post(releaseInput{SHA: reserved, Reserve: ptr(true)})
+	advance(noon.Add(-2 * time.Hour))
+	// Pausing stops the schedule only.
+	post(releaseInput{Paused: ptr(true)})
+	mark(point)
+	post(releaseInput{SHA: point})
+	advance(noon.Add(-time.Hour), reserved, point)
+	post(releaseInput{Paused: ptr(false)})
+	advance(noon, reserved, point)
+}
+
 func TestReleaseScheduleResumesAfterRecordingATagThatCouldNotBeWritten(t *testing.T) {
 	t.Parallel()
 	a, repo := ciServiceApp(t)
