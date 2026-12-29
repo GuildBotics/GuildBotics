@@ -89,8 +89,9 @@ export function machineRows(
 
 const MACHINES = ["machines"];
 
-export const useMachines = (refetchInterval: number) =>
+export const useMachines = (refetchInterval: number, enabled = true) =>
   useQuery({
+    enabled,
     queryKey: MACHINES,
     queryFn: () => request<MachinesView>("/machines"),
     refetchInterval,

@@ -407,6 +407,8 @@ else:
     tomorrow = (datetime.now(UTC) + timedelta(days=1)).strftime("%b %d")
     panel = "Current session: 17% used · 42m of 5h · resets " + tomorrow + " at 10:50pm (UTC)"
     panel += "\\nCurrent week (all models): 23% used · resets " + tomorrow + ", 10am (UTC) · day 2"
+    dated = (datetime.now(UTC) + timedelta(days=5)).strftime("%b %d, %Y")
+    panel += "\\nCurrent week (Fable): 19% used · resets " + dated + ", 5am (UTC)"
     panel += "\\nCurrent week (Opus): 0% used"
     panel += "\\nCurrent week (Sonnet): 9% used · resets unknown"
     panel += "\\nCurrent week (Haiku): unknown"
@@ -436,10 +438,11 @@ else:
         assert reading is None
         return
     assert reading["checked_at"]
-    session, week, opus, sonnet = reading["windows"]
+    session, week, fable, opus, sonnet = reading["windows"]
     assert session["window"] == "session" and session["used_percent"] == 17
     assert session["resets_at"].endswith("T22:50:00+00:00")
     assert week["window"] == "week" and week["used_percent"] == 23
     assert week["resets_at"].endswith("T10:00:00+00:00")
+    assert fable["resets_at"].endswith("T05:00:00+00:00")
     assert opus == {"window": "Opus", "used_percent": 0}
     assert sonnet == {"window": "Sonnet", "used_percent": 9}

@@ -1,4 +1,4 @@
-import { screen, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import type { CliAgentUsageResponse, RuntimeActiveWork, TraceRecord } from "../api/client";
@@ -59,9 +59,17 @@ function renderMemberUsage(usage: CliAgentUsageResponse, agent = "codex") {
     ["GET " + prefix + "/intelligences/agent-environment"]: json(200, {
       tools: [{ name: agent, label: agent, usage_supported: true }],
     }),
+    "GET /api/v1/members": json(200, {
+      items: [{ name: "runner-123", kind: "runner", display_name: "Studio" }],
+      next_cursor: null,
+    }),
+    ["GET " + prefix + "/machines"]: json(200, {
+      hub: { runner: "hub-runner", name: "Office" },
+      machines: [{ runner: "runner-123", name: "Laptop" }],
+    }),
     [`GET ${prefix}/intelligences/cli-agents/${agent}/usage`]: json(200, usage),
   });
-  renderWithProviders(
+  return renderWithProviders(
     <MemberCell
       member={{
         person_id: "sample",
@@ -371,13 +379,16 @@ describe("member status", () => {
             usage: null,
             check: null,
             refreshing: false,
-            machines: [{ machine: "studio", usage: null }],
+            machines: [
+              { machine: "runner-123", usage: null },
+              { machine: "hub-runner", usage: null },
+            ],
           },
           "claude",
         );
         await userEvent.click(screen.getByRole("button", { name: "Sample" }));
-        await screen.findByText("studio");
-        expect(screen.getAllByText(/claude.ai/)[0]).toHaveTextContent(
+        expect(within(screen.getAllByRole("row")[1]).getByText(/claude.ai/)).toBeVisible();
+        expect(within(screen.getByRole("rowheader")).getByText(/claude.ai/)).toHaveTextContent(
           language === "ja" ? /確認/ : /Check/,
         );
         expect(screen.queryByRole("meter")).toBeNull();
@@ -387,42 +398,71 @@ describe("member status", () => {
     },
   );
 
-  it("keeps Claude readings and missing readings separate by machine", async () => {
-    const sample = (used_percent: number) => ({
+  it.each([
+    ["only one reading", null, [61]],
+    ["same reset", "2027-01-03T05:00:00Z", [61]],
+    ["different resets", "2027-01-04T05:00:00Z", [17, 61]],
+    ["unknown reset", "", [17, 61]],
+  ] as const)("shows Claude usage by weekly reset with %s", async (_, reset, expected) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-31T00:00:00Z"));
+    const sample = (used_percent: number, checked_at: string, resets_at: string) => ({
       agent: "claude",
-      checked_at: old,
+      checked_at,
       limit_reached: false,
-      windows: [
-        {
-          window: "session",
-          label: "",
-          window_minutes: 300,
-          used_percent,
-          resets_at: "2026-12-02T13:00:00Z",
-        },
-      ],
+      windows: [{ window: "week", label: "", window_minutes: 10080, used_percent, resets_at }],
     });
-    renderMemberUsage(
+    const { queryClient } = renderMemberUsage(
       {
         check: null,
         refreshing: false,
         usage: null,
         machines: [
-          { machine: "hub-runner", usage: sample(17) },
-          { machine: "studio", usage: sample(61) },
-          { machine: "away", usage: null },
+          {
+            machine: "hub-runner",
+            usage: reset === null ? null : sample(17, "2026-12-30T16:00:00Z", reset),
+          },
+          {
+            machine: "runner-123",
+            usage: sample(61, "2026-12-30T17:00:00Z", "2027-01-03T05:00:00Z"),
+          },
+          {
+            machine: "runner-away",
+            usage:
+              reset === null ? null : sample(12, "2026-12-30T15:00:00Z", "2027-01-03T05:00:00Z"),
+          },
         ],
       },
       "claude",
     );
-    await screen.findByRole("meter", { name: "5h 17%" });
+    await screen.findByText(/Studio · As of/);
     await userEvent.click(screen.getByRole("button", { name: "Sample" }));
-    const details = within(screen.getAllByRole("row")[1]);
-    expect(details.getByText(/Hub · As of/)).toBeVisible();
-    expect(details.getByText(/studio · As of/)).toBeVisible();
-    expect(details.getByRole("meter", { name: "5h 61%" })).toBeVisible();
-    expect(details.getByText(/claude.ai/)).toBeVisible();
-    expect(details.getAllByRole("meter")).toHaveLength(2);
+    for (const row of screen.getAllByRole("row").slice(0, 2)) {
+      expect(row).toHaveTextContent("Studio");
+      expect(row.textContent?.includes("Office")).toBe(expected.length === 2);
+      expect(row).not.toHaveTextContent(/runner-|claude.ai/);
+      expect(
+        within(row)
+          .getAllByRole("meter")
+          .map((m) => Number(m.getAttribute("aria-valuenow"))),
+      ).toEqual(expected);
+    }
+    const week = screen.getAllByRole("meter", { name: "1w 61%" })[1].closest("tr")!;
+    expect(week).toHaveTextContent("50%");
+    expect(week).toHaveTextContent("11 pt over pace");
+    expect(week.querySelector("time")).toHaveAttribute("datetime", "2027-01-03T05:00:00Z");
+
+    if (reset === "2027-01-04T05:00:00Z") {
+      vi.setSystemTime(new Date("2027-01-03T05:00:00Z"));
+      await queryClient.invalidateQueries({ queryKey: ["cli-agent-usage"] });
+      await waitFor(() => expect(screen.queryAllByText(/Studio/)).toHaveLength(0));
+      expect(screen.getAllByRole("meter", { name: "1w 17%" })).toHaveLength(2);
+      vi.setSystemTime(new Date("2027-01-04T06:00:00Z"));
+      fakeApi({ [`GET ${prefix}/intelligences/cli-agents/claude/usage`]: json(503, {}) });
+      await queryClient.invalidateQueries({ queryKey: ["cli-agent-usage"] });
+      expect(await screen.findAllByText(/claude.ai/)).toHaveLength(2);
+      expect(screen.queryByRole("meter")).toBeNull();
+    }
   });
 
   it("shows the highest usage in the row and every period in member details", async () => {

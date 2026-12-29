@@ -33,12 +33,11 @@ func (s *session) endClaims() {
 }
 
 func (s *session) claim(kind, url string) error {
-	return s.claimAs(s.person.PersonID, kind, url, kind == "ticket" && s.command.Has("delivery-revision"))
+	return s.claimAs(s.person.PersonID, kind, url, false)
 }
 
-// claimAs reserves the work of a person. A registered command may write to
-// work that waits for an answer.
-func (s *session) claimAs(person, kind, url string, registered bool) error {
+// claimAs reserves the work of a person.
+func (s *session) claimAs(person, kind, url string, allowWaiting bool) error {
 	key := execution.Item(s.service.Workspace, person, kind, url)
 	b := s.service.Boundary
 	busy := capability.Refusal("cli.member.work_busy", "person", person, "kind", kind, "url", url)
@@ -59,7 +58,7 @@ func (s *session) claimAs(person, kind, url string, registered bool) error {
 		return nil
 	}
 	records, err := observability.OpenRunStore(s.service.Workspace).MemberRecords(person)
-	if err == nil && !runhistory.Read(person, records).HoldsWrite(kind, url, s.service.Now(), registered) {
+	if err == nil && !runhistory.Read(person, records).HoldsWrite(kind, url, s.service.Now(), allowWaiting) {
 		return nil
 	}
 	// Do not offer the instruction back to this chat's temporary claim.
@@ -123,7 +122,8 @@ func (s *session) ticketClaim(tickets *branvil.Agent, url string, ownerOnly bool
 		}
 	}
 	if t.Assignee == nil && s.command.Name == "ticket update" || t.Assignee != nil && strings.EqualFold(t.Assignee.Name, s.person.PersonID) {
-		return s.claim("ticket", t.URL)
+		handoff := s.invocation == nil && t.Assignee != nil && (t.Interactive || t.InteractiveAncestor != nil)
+		return s.claimAs(s.person.PersonID, "ticket", t.URL, handoff || s.command.Has("delivery-revision"))
 	}
 	if t.Assignee != nil && s.invocation != nil && s.invocation.ChatSubject != nil {
 		owner := t.Assignee.Name
@@ -183,6 +183,9 @@ func (s *session) pullClaim(code *branvil.Agent, url string, ownerOnly bool) ([2
 	work = [2]string{kind, subject}
 	if len(p.Unanswered) > 0 && !s.service.Boundary.Owns(s.holder, execution.Item(s.service.Workspace, s.person.PersonID, kind, subject)) {
 		return work, s.forward(s.person.PersonID, kind, subject, capability.Refusal("cli.member.work_busy", "person", s.person.PersonID, "kind", kind, "url", subject))
+	}
+	if kind == "ticket" {
+		return work, s.ticketClaim(tickets, subject, true)
 	}
 	return work, s.claim(work[0], work[1])
 }
@@ -253,7 +256,7 @@ func (s *session) claimWrite(a *branvil.Agent) error {
 		}
 		if ticket != "" {
 			s.authorTicket = ticket
-			return s.claim("ticket", ticket)
+			return s.ticketClaim(tickets, ticket, true)
 		}
 	}
 	if p.Name == "pr update" && s.changesPullLinks() {

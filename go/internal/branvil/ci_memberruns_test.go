@@ -3,6 +3,7 @@ package branvil
 import (
 	"fmt"
 	"net/http"
+	"slices"
 
 	"sync"
 	"testing"
@@ -354,5 +355,49 @@ func TestHubDiskSampleControlsCIAlternatives(t *testing.T) {
 		if (len(alternatives) == 0) != tc.paused {
 			t.Fatalf("paused %v, alternatives %v", tc.paused, alternatives)
 		}
+	}
+}
+
+type memberBootHost struct{ schedulingHost }
+
+func (*memberBootHost) MemberUsage(runner string, machine *ci.Machine) MemberUsage {
+	if runner != "windows" {
+		return MemberUsage{}
+	}
+	usage := MemberUsage{Usage: ci.Usage{Slots: 1, MemoryMiB: 4096}}
+	if machine != nil && machine.Commit != nil && !slices.Contains(machine.Commit.StartedMemberRuns, "run-1") {
+		usage.PendingCommitMiB = ci.PendingCommitMiB(4096)
+	}
+	return usage
+}
+
+func TestClaimReservesMemberBootUntilReportedStarted(t *testing.T) {
+	a, _ := ciServiceApp(t)
+	a.SetHost(&memberBootHost{})
+	const runner = "windows"
+	runnerMembers(t, a, runner)
+	if err := a.ci.settings.SetCIEnabled(runner, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Store.Write(func(w *store.Writer) error { putCIRepo(t, w, 0); return nil }); err != nil {
+		t.Fatal(err)
+	}
+	registerTest(t, a, ciT0)
+	limits, _ := a.ci.settings.RunnerLimits(runner)
+	report := testReport()
+	report.Architecture = "amd64"
+	report.Images = []ci.Image{heldImage()}
+	report.Machine = &ci.Machine{LogicalCPUs: 16, TotalMemoryMiB: 32768, AvailableMemoryMiB: 32768}
+	caller := &caller{member: &Member{Name: runner, Kind: MemberRunner}}
+	// The same sample fits the CI job alone, but not a pending member VM as well.
+	available := ci.PendingCommitMiB(limits.MaxMemoryMiB) + limits.MemoryReserveMiB(report.Machine.TotalMemoryMiB)
+	report.Machine.Commit = &ci.CommitMemory{AvailableMiB: available}
+	if got, err := a.Claim(t.Context(), caller, report); err != nil || got != nil {
+		t.Fatalf("before boot: %T, %v", got, err)
+	}
+	report.Machine.Commit = &ci.CommitMemory{AvailableMiB: available, StartedMemberRuns: []string{"run-1"}}
+	got, err := a.Claim(t.Context(), caller, report)
+	if _, ok := got.(*ClaimView); err != nil || !ok {
+		t.Fatalf("after boot: %T, %v", got, err)
 	}
 }
