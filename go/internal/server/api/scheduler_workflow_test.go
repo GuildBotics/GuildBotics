@@ -344,7 +344,6 @@ func pullPatrolFixture(t *testing.T, f *servertest.Fixture, configure func(strin
 	f.API.AttachCodeHost(schedulerBranvil{w.Service})
 	replaceFixtureFile(t, filepath.Join(ws, ".guildbotics/config/team/project.yml"),
 		"language: en\nservices:\n  ticket_service: {name: branvil}\n  code_hosting_service: {name: branvil}\n")
-	w.Member(w.Owner, member, "agent")
 	return w
 }
 
