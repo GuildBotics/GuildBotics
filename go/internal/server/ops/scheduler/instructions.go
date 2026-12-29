@@ -141,7 +141,6 @@ func (m *member) instructions(ctx context.Context, r *running, now time.Time) (o
 
 func (m *member) instructionTask(ctx context.Context, r *running, h branvil.RunHistory, i execution.Instruction) (*selectedTask, string, error) {
 	var task *branvil.Task
-	limited := false
 	pull := h.AwaitedPull(i.Kind, i.URL)
 	if i.Kind == "ticket" || i.Kind == "ticket_mention" {
 		view, err := m.tickets.TicketView(ctx, i.URL)
@@ -163,11 +162,6 @@ func (m *member) instructionTask(ctx context.Context, r *running, h branvil.RunH
 		task, err = m.tickets.RefreshTicket(ctx, i.URL, h.WithInstruction(i.URL))
 		if err != nil || task == nil {
 			return nil, "held", err
-		}
-		if limited = !task.Repair && task.Status == "ready"; limited {
-			if full, err := m.atTicketLimit(ctx, r); err != nil || full {
-				return nil, "limit", err
-			}
 		}
 	} else {
 		pull = i.URL
@@ -198,6 +192,12 @@ func (m *member) instructionTask(ctx context.Context, r *running, h branvil.RunH
 	}
 	if !m.allowed(r, TicketCommand, "routine") {
 		return nil, "tool", nil
+	}
+	limited := work.kind == "ticket" && !task.Repair && task.Status == "ready"
+	if limited {
+		if full, err := m.atTicketLimit(ctx, r); err != nil || full {
+			return nil, "limit", err
+		}
 	}
 	return &selectedTask{Task: task, work: work, limited: limited}, "", nil
 }

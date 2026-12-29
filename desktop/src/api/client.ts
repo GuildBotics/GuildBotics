@@ -133,7 +133,7 @@ export type RuntimeUnitStatus = {
   events_missing_credential_persons: string[];
 };
 
-/** null while the service is stopped. */
+/** null while the service is stopped or has no tickets to count. */
 export type TicketLoad = { count: number; limit: number; deferred: boolean } | null;
 
 export type RuntimeWorkTarget =

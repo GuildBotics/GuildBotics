@@ -570,20 +570,16 @@ func (s *Service) RequestShutdown(request func(bool), force bool) bool {
 	return running
 }
 
-// TicketLoad is nil while the service is stopped.
+// TicketLoad is nil while the service is stopped or has no tickets to count.
 func (s *Service) TicketLoad(ctx context.Context) (map[string]any, error) {
 	s.mu.Lock()
 	run := s.current
 	s.mu.Unlock()
-	if run == nil || len(run.members) == 0 {
+	// Every member reads the same workspace.
+	if run == nil || len(run.members) == 0 || run.members[0].tickets == nil {
 		return nil, nil
 	}
-	// Every member reads the same workspace.
-	tickets := run.members[0].tickets
-	if tickets == nil {
-		return nil, base.ErrServiceUnsupported
-	}
-	count, err := tickets.InProgressTicketCount(ctx)
+	count, err := run.members[0].tickets.InProgressTicketCount(ctx)
 	if err != nil {
 		return nil, err
 	}
