@@ -31,10 +31,11 @@ var errOutside = errors.New("outside the managed directory")
 // fs.ErrNotExist, which callers take for a file not made yet.
 var errLinkNowhere = errors.New("the link leads nowhere")
 
-// spelled are path's names under the area when it is spelled below it.
+// spelled are the clean path's names under the area when it is spelled below
+// it.
 func (a Area) spelled(path string) ([]string, bool) {
 	root := filepath.Clean(string(a))
-	if path = filepath.Clean(path); !within(path, root) {
+	if !within(path, root) {
 		return nil, false
 	}
 	return components(path[len(root):]), true
@@ -69,13 +70,14 @@ func areaOf(path string, areas ...Area) (Area, []string, bool, error) {
 	if !filepath.IsAbs(path) || slices.Contains(components(path), "..") {
 		return "", nil, false, &PathProblem{Kind: PathInvalid, Path: path}
 	}
+	path = filepath.Clean(path)
 	for _, area := range areas {
 		if names, ok := area.spelled(path); ok {
 			return area, names, true, nil
 		}
 	}
 	for _, area := range areas {
-		if names, ok, err := area.aliased(filepath.Clean(path)); err != nil || ok {
+		if names, ok, err := area.aliased(path); err != nil || ok {
 			return area, names, ok, err
 		}
 	}

@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"golang.org/x/sys/unix"
 )
 
 func TestADirectoryIsReachedThroughDirectoriesOnly(t *testing.T) {
@@ -75,6 +77,9 @@ func TestHostFilesAreOpenedWithoutFollowingLinks(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(root, "real", "sub"), 0o700); err != nil {
 		t.Fatal(err)
 	}
+	if err := unix.Mkfifo(filepath.Join(root, "real", "fifo"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	for _, c := range []struct {
 		path, want string
 		present    bool
@@ -86,6 +91,7 @@ func TestHostFilesAreOpenedWithoutFollowingLinks(t *testing.T) {
 		{"real/file-link", "", false, PathLink},
 		{"dir-link/f", "", false, PathLink},
 		{"real/sub", "", false, PathUnavailable},
+		{"real/fifo", "", false, PathUnavailable},
 	} {
 		data, present, err := ReadHostFileIfPresent(filepath.Join(root, c.path))
 		var problem *PathProblem

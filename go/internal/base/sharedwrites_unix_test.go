@@ -71,6 +71,70 @@ func TestAnAliasOfASharedFileIsNotWritten(t *testing.T) {
 	}
 }
 
+// Another name of the area's own directory is the area: a shared file under
+// it takes the locks, and neither a link below it nor a ".." is followed.
+func TestAnAliasOfTheAreaItselfKeepsItsLocksAndRefusals(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	writes := sharedWritesAt(dir)
+	area, alias := filepath.Join(writes.Workspace, ".guildbotics"), filepath.Join(dir, "alias")
+	writeTestFile(t, filepath.Join(area, "state", "a"), "old")
+	for link, target := range map[string]string{alias: area, filepath.Join(area, "state", "link"): filepath.Join(area, "state")} {
+		if err := os.Symlink(target, link); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write := func(path string) error {
+		return writes.At(path, func(w *Writer) error { return w.WriteText(path, "new") })
+	}
+	release := holdRootLock(t, writes.Workspace)
+	if err := write(alias + "/state/a"); !isBusy(err) {
+		t.Errorf("without the workspace's lock: %v", err)
+	}
+	release()
+	if err := write(alias + "/state/link/a"); !IsManagedLink(err) {
+		t.Errorf("through a link below: %v", err)
+	}
+	for _, path := range []string{area + "/state/link/../a", alias + "/state/link/../a"} {
+		err := writes.At(path, func(*Writer) error {
+			t.Errorf("%s was let in", path)
+			return nil
+		})
+		if problem, ok := errors.AsType[*PathProblem](err); !ok || problem.Kind != PathInvalid || problem.Path != path {
+			t.Errorf("%s answered %v", path, err)
+		}
+	}
+	if got := readText(t, filepath.Join(area, "state", "a")); got != "old" {
+		t.Errorf("a refused write left %q", got)
+	}
+	if err := write(alias + "/state/a"); err != nil || readText(t, filepath.Join(area, "state", "a")) != "new" {
+		t.Errorf("under the locks: %v", err)
+	}
+}
+
+// A path spelled under the workspace is the workspace's, though a link in it
+// leads to the identity's area, which is looked at first.
+func TestASpelledPathIsNotTakenForTheAreaItsLinkLeadsTo(t *testing.T) {
+	t.Parallel()
+	writes := sharedWritesAt(t.TempDir())
+	target := filepath.Join(writes.Identity, ".guildbotics")
+	writeTestFile(t, filepath.Join(target, "state", "a"), "kept")
+	config := filepath.Join(writes.Workspace, ".guildbotics", "config")
+	if err := os.MkdirAll(config, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, filepath.Join(config, "link")); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(config, "link", "state", "a")
+	if err := writes.At(path, func(w *Writer) error { return w.WriteText(path, "new") }); !IsManagedLink(err) {
+		t.Errorf("answered %v", err)
+	}
+	if got := readText(t, filepath.Join(target, "state", "a")); got != "kept" {
+		t.Errorf("the identity's file holds %q", got)
+	}
+}
+
 func TestNoChangeReplacesOrRemovesANameOutsideThatLeadsInside(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
