@@ -113,10 +113,10 @@ func (h *schedulingHost) place(maxJobs uint32) bool {
 
 func (h *schedulingHost) MemberSamples(string, uint8, uint32) ([]RunSample, error) { return nil, nil }
 
-func (h *schedulingHost) MemberUsage(string) ci.Usage {
+func (h *schedulingHost) MemberUsage(string, *ci.Machine) MemberUsage {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return ci.Usage{Slots: h.running}
+	return MemberUsage{Usage: ci.Usage{Slots: h.running}}
 }
 
 func (h *schedulingHost) MemberWorkWaiting() bool {
@@ -245,7 +245,7 @@ func TestCIAndMemberRunsHaveIndependentSlotsWhenTheHubOrARemoteRunnerPolls(t *te
 				host.waiting = 3
 				for n := range 2 {
 					answer, err := a.Claim(t.Context(), &caller{member: member}, report)
-					if err != nil || host.MemberUsage(runner).Slots != uint64(n+1) {
+					if err != nil || host.MemberUsage(runner, report.Machine).Slots != uint64(n+1) {
 						t.Fatalf("%s: member claim %d: %v %v", runner, n, answer, err)
 					}
 					if runner != HubRunnerName {

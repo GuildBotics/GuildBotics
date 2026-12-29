@@ -359,9 +359,17 @@ func TestAClaimedRunRunsTheOfferedPlanAndReturnsItsFiles(t *testing.T) {
 	defer hub.Close()
 
 	var booted environment.Entry
-	w := NewWorker(WorkerOptions{Root: root, VMHome: vmHome, Unavailable: errors.New("no runtime"), Log: discardLog(),
+	var w *Worker
+	w = NewWorker(WorkerOptions{Root: root, VMHome: vmHome, Unavailable: errors.New("no runtime"), Log: discardLog(),
 		Guest: envtest.Guest(func(ctx context.Context, entry environment.Entry) (wire.CommandReplyJson, error) {
 			booted = entry
+			if len(w.StartedRuns()) != 0 {
+				t.Error("counted before boot")
+			}
+			entry.Started()
+			if ids := w.StartedRuns(); len(ids) != 1 || ids[0] != "run-1" {
+				t.Errorf("started runs %v", ids)
+			}
 			entry.Usage.CPUMs = new(uint64(42))
 			session := entry.Boot.Mounts[0].Host
 			if err := os.WriteFile(filepath.Join(session, "later.jsonl"), []byte("later"), 0o644); err != nil {
@@ -375,6 +383,9 @@ func TestAClaimedRunRunsTheOfferedPlanAndReturnsItsFiles(t *testing.T) {
 	api := runner.NewAPI(hub.URL, "bvt_fixture", nil)
 	if err := w.Run(t.Context(), api, ci.MemberClaim{ID: "run-1", Lease: "lease-1", LeaseSecs: 60}); err != nil {
 		t.Fatal(err)
+	}
+	if len(w.StartedRuns()) != 0 {
+		t.Error("retained finished run")
 	}
 	result := <-results
 	if result.err != nil {
@@ -450,7 +461,7 @@ func TestOfferedResultWhenHubClosesRelay(t *testing.T) {
 				incoming := make(chan []byte, 2)
 				incoming <- start
 				result := make(chan error, 1)
-				go func() { result <- w.offered(t.Context(), pair.Runner, incoming) }()
+				go func() { result <- w.offered(t.Context(), "run-1", pair.Runner, incoming) }()
 				finish, _, err := memberrun.Decode(<-pair.HubIn)
 				if err != nil || finish.Kind != memberrun.ControlFinish || finish.Finish.Reply.Failure != nil {
 					t.Fatalf("unexpected result: %+v, %v", finish, err)

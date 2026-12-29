@@ -409,13 +409,17 @@ func TestCommitReleasedWhenAttemptEnds(t *testing.T) {
 		runner := claimRunner("windows", 8192)
 		runner.Limits.MaxJobs = 2
 		runner.Limits.MemoryReservePercent = 0
-		runner.MemberUsage = ci.Usage{Slots: 1, MemoryMiB: 512}
-		runner.Machine.Commit = &ci.CommitMemory{AvailableMiB: 8831, StartedAttempts: []string{}}
+		runner.MemberUsage = MemberUsage{Usage: ci.Usage{Slots: 1, MemoryMiB: 512}, PendingCommitMiB: ci.PendingCommitMiB(512)}
+		runner.Machine.Commit = &ci.CommitMemory{AvailableMiB: 8320 + ci.PendingCommitMiB(512) - 1, StartedAttempts: []string{}}
 		if c, wait, err := claimFor(w, runner, 300, ciT0); err != nil || c != nil || wait == nil || wait.CommitShortfallMiB != 1 {
 			return fmt.Errorf("member reservation: %+v %v", wait, err)
 		}
-		runner.Machine.Commit.AvailableMiB++
-		first := claimedJob(t, w, runner)
+		runner.Machine.Commit.AvailableMiB = 8320
+		runner.MemberUsage.PendingCommitMiB = 0
+		first, _, err := claimFor(w, runner, 60, ciT0)
+		if first == nil || err != nil {
+			return fmt.Errorf("started member VM blocked CI: %v", err)
+		}
 		must[*Attempt](t)(finish(w, first, "success", ci.ResultInfo{}, ciT0))
 		if second, _, err := claimFor(w, runner, 300, ciT2); err != nil || second == nil {
 			return fmt.Errorf("reservation retained: %v", err)

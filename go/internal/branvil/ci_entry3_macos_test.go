@@ -251,6 +251,8 @@ func (aMachine) Machine() *ci.Machine {
 // preparedMembers is a runner's side of member runs, ready for one.
 type preparedMembers struct{ runner.MemberRuns }
 
+func (preparedMembers) StartedRuns() []string { return nil }
+
 func (preparedMembers) Inventory(context.Context, *runner.API) ci.MemberInventory {
 	return ci.MemberInventory{Snapshots: []string{"prepared"}, Checkouts: []string{}}
 }

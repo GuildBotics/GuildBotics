@@ -28,6 +28,9 @@ func (g MicroVM) Run(ctx context.Context, e Entry) (wire.CommandReplyJson, error
 		return settle(wire.CommandReplyJson{}, err)
 	}
 	defer area.close()
+	if e.Started != nil {
+		e.Started()
+	}
 	if e.Claude != nil {
 		sampling, cancel := context.WithCancel(ctx)
 		defer cancel()

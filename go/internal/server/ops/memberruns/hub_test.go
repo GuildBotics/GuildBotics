@@ -239,7 +239,7 @@ func TestHubOnlyWorkDoesNotWaitForOrChangeACheckout(t *testing.T) {
 					t.Fatalf("%s (running=%v): %+v", runner, running, place)
 				}
 			}
-			hubSlots := h.Usage(HubRunner).Slots
+			hubSlots := h.Usage(HubRunner, nil).Slots
 			diagnostic := h.Enqueue(HubOnly())
 
 			claimHub(h, machine(), limits)
@@ -250,13 +250,13 @@ func TestHubOnlyWorkDoesNotWaitForOrChangeACheckout(t *testing.T) {
 			if diagnostic.Registration.LostCheckout() {
 				t.Fatal("Hub-only work lost a checkout")
 			}
-			if got := h.Usage(HubRunner).Slots; got != hubSlots+1 {
+			if got := h.Usage(HubRunner, nil).Slots; got != hubSlots+1 {
 				t.Fatalf("the Hub holds %d slots", got)
 			}
 			checkLocation()
 
 			diagnostic.Registration.Release()
-			if got := h.Usage(HubRunner).Slots; got != hubSlots {
+			if got := h.Usage(HubRunner, nil).Slots; got != hubSlots {
 				t.Fatalf("the Hub holds %d slots", got)
 			}
 			if (h.Lease("original") != nil) != (runner != HubRunner && running) {
@@ -1179,7 +1179,7 @@ func TestDiskPausePlacement(t *testing.T) {
 	if !ok || !isDisk || !strings.Contains(refusal.Render("en"), "52.00 GiB") || !strings.Contains(refusal.Render("en"), "other") {
 		t.Fatalf("refusal: %+v", a)
 	}
-	if h.Usage("other").Slots != 1 {
+	if h.Usage("other", nil).Slots != 1 {
 		t.Fatal("running work lost")
 	}
 }
@@ -1345,12 +1345,25 @@ func TestWorkspaceCommitAcrossSamples(t *testing.T) {
 			continue
 		}
 		claim("one", "A", 2)
+		host := BranvilHost{Hub: h}
+		check := func(want uint64, started ...string) {
+			t.Helper()
+			r.Machine.Commit.StartedMemberRuns = started
+			if got := host.MemberUsage("remote", r.Machine).PendingCommitMiB; got != want {
+				t.Errorf("started %v: pending %d, want %d", started, got, want)
+			}
+		}
+		check(ci.PendingCommitMiB(16384))
+		check(0, "one")
 		if sample != "stale" {
 			r.Machine.Commit.AvailableMiB = 8192
 		}
 		claim("two", "B", 1)
 		r.Machine.Commit.AvailableMiB = 0
 		claim("three", "A", 2)
+		check(ci.PendingCommitMiB(16384) + ci.PendingCommitMiB(8192))
+		check(ci.PendingCommitMiB(8192), "one")
+		check(0, "two", "three")
 	}
 }
 

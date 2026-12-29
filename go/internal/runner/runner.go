@@ -30,6 +30,7 @@ const errNoCapacity = message("Hub did not report runner capacity")
 
 // MemberRuns runs the member runs a runner claims (the client's worker).
 type MemberRuns interface {
+	StartedRuns() []string
 	// Inventory is what the runner holds for member runs, reported with
 	// every claim that accepts work.
 	Inventory(ctx context.Context, api *API) ci.MemberInventory
@@ -271,6 +272,12 @@ func (r *Runner) claim(ctx context.Context, e executor.Executor, accept bool, ma
 	if health.Detail != "" {
 		report.ExecutorDetail = &health.Detail
 	}
+	// Snapshot runs before memory so a concurrent boot cannot be
+	// treated as included in an earlier sample.
+	var started []string
+	if accept && r.MemberRuns != nil {
+		started = r.MemberRuns.StartedRuns()
+	}
 	if machine := e.Machine(); machine != nil {
 		sample := *machine
 		if len(r.diskRoots) > 0 {
@@ -278,6 +285,10 @@ func (r *Runner) claim(ctx context.Context, e executor.Executor, accept bool, ma
 		}
 		if !accept {
 			sample.Commit = nil
+		} else if sample.Commit != nil {
+			commit := *sample.Commit
+			commit.StartedMemberRuns = started
+			sample.Commit = &commit
 		}
 		report.Machine = &sample
 	}

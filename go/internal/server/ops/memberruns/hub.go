@@ -701,10 +701,14 @@ func (h *Hub) Waiting() bool {
 }
 
 // Usage is what the runs placed on runner hold.
-func (h *Hub) Usage(runner string) ci.Usage {
+func (h *Hub) Usage(runner string, machine *ci.Machine) branvil.MemberUsage {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return h.usage(runner)
+	var commit *ci.CommitMemory
+	if machine != nil {
+		commit = machine.Commit
+	}
+	return h.usage(runner, commit)
 }
 
 // Runners is the machine each placed run is on, by run ID.
@@ -718,14 +722,35 @@ func (h *Hub) Runners() map[string]string {
 	return runners
 }
 
-func (h *Hub) usage(runner string) ci.Usage {
-	var total ci.Usage
-	for _, run := range h.active {
-		if run.place.Runner() == runner {
-			total = total.Plus(run.work.allocation)
+func (h *Hub) usage(runner string, commit *ci.CommitMemory) branvil.MemberUsage {
+	var usage branvil.MemberUsage
+	// A shared boot reserves all slots even if only one run has joined.
+	pending := map[string]uint64{}
+	for id, run := range h.active {
+		if run.place.Runner() != runner {
+			continue
+		}
+		w := run.work
+		usage.Usage = usage.Usage.Plus(w.allocation)
+		if commit == nil {
+			continue
+		}
+		group := w.group()
+		started := slices.Contains(commit.StartedMemberRuns, id)
+		if group == "" {
+			if !started {
+				usage.PendingCommitMiB = addSaturating(usage.PendingCommitMiB, ci.PendingCommitMiB(w.allocation.MemoryMiB))
+			}
+		} else if started {
+			pending[group] = 0
+		} else if _, seen := pending[group]; !seen {
+			pending[group] = w.size.charge()
 		}
 	}
-	return total
+	for _, memory := range pending {
+		usage.PendingCommitMiB = addSaturating(usage.PendingCommitMiB, ci.PendingCommitMiB(memory))
+	}
+	return usage
 }
 
 // keep is the slots of the checkouts runner name holds; h.mu is held.
@@ -938,7 +963,7 @@ func (h *Hub) idleRepositories(runner string, inventory *ci.MemberInventory) map
 func (h *Hub) nextAssignment(requesting string, hub *ci.Machine, capacity *branvil.MemberRunCapacity) (int, string, bool) {
 	var candidates []*candidate
 	if hub != nil && !capacity.HubDiskPaused {
-		members := h.usage(HubRunner)
+		members := h.usage(HubRunner, nil).Usage
 		candidates = append(candidates, &candidate{name: HubRunner, machine: hub, limits: capacity.Limits,
 			usage:            members.Plus(ci.Usage{MemoryMiB: capacity.CI.MemoryMiB}),
 			idleRepositories: h.idleRepositories(HubRunner, nil)})
@@ -948,7 +973,7 @@ func (h *Hub) nextAssignment(requesting string, hub *ci.Machine, capacity *branv
 		if ready == nil || ready.Report.Machine == nil {
 			continue
 		}
-		members := h.usage(runner.Name)
+		members := h.usage(runner.Name, nil).Usage
 		usage := members.Plus(ci.Usage{MemoryMiB: ready.CI.MemoryMiB})
 		candidates = append(candidates, &candidate{name: runner.Name, report: &ready.Report, machine: ready.Report.Machine,
 			usage: usage, limits: ready.Limits,

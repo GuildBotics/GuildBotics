@@ -111,6 +111,8 @@ type Window struct {
 
 // Entry is the guest entry to run: the microVM it runs in, and the process.
 type Entry struct {
+	// Started runs after joining a live microVM.
+	Started func()
 	AreaSize
 	WorkspaceKey string
 	LiveMount    func(original, live string)

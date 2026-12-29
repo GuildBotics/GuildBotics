@@ -557,12 +557,12 @@ type ClaimView struct {
 	MemberKeep *[]string `json:"member_keep,omitzero"`
 }
 
-// memberUsage is what the member runs placed on runner hold of its slots.
-func (a *App) memberUsage(runner string) ci.Usage {
+// memberUsage accounts for member allocations against this machine sample.
+func (a *App) memberUsage(runner string, machine *ci.Machine) MemberUsage {
 	if host := a.memberRuns(); host != nil {
-		return host.MemberUsage(runner)
+		return host.MemberUsage(runner, machine)
 	}
-	return ci.Usage{}
+	return MemberUsage{}
 }
 
 // Claim reports the runner c and gives it the next job it can run: nil when
@@ -579,7 +579,7 @@ func (a *App) Claim(ctx context.Context, c *caller, report ci.RunnerReport) (any
 	defer a.ci.admission.Unlock()
 	runner := c.name()
 	limits, _ := a.ci.settings.RunnerLimits(runner)
-	memberUsage := a.memberUsage(runner)
+	memberUsage := a.memberUsage(runner, report.Machine)
 	accept := report.Accept && report.CanRun()
 	if err := a.keepNativeImages(runner, &report); err != nil {
 		return nil, err

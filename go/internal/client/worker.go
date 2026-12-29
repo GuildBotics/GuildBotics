@@ -51,9 +51,10 @@ type Worker struct {
 	log         *slog.Logger
 	// active is held shared by every run, and taken whole by a preparation
 	// only to remove what no run may use.
-	active sync.RWMutex
-	mu     sync.Mutex
-	state  workerState
+	active  sync.RWMutex
+	mu      sync.Mutex
+	state   workerState
+	started []string
 }
 
 // MemberRuntime is the microVM runtime as the worker keeps its disks and
@@ -185,6 +186,13 @@ func (w *Worker) RetainCheckouts(keys []string) {
 			w.removeStorage(filepath.Join(work, key))
 		}
 	}()
+}
+
+// StartedRuns lists claims that have joined a live microVM.
+func (w *Worker) StartedRuns() []string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return slices.Clone(w.started)
 }
 
 // Run runs a claimed member run.
@@ -585,7 +593,7 @@ func (w *Worker) runClaim(ctx context.Context, api *runner.API, claim ci.MemberC
 	vmCtx, stopVM := context.WithCancel(runCtx)
 	defer stopVM()
 	result := make(chan error, 1)
-	go func() { result <- w.offered(vmCtx, relay, incoming) }()
+	go func() { result <- w.offered(vmCtx, claim.ID, relay, incoming) }()
 	select {
 	case err = <-result:
 	case <-ended:
@@ -649,7 +657,7 @@ func (w *Worker) renew(ctx context.Context, api *runner.API, claim ci.MemberClai
 // offered runs the run the Hub offers on the relay. A run that could not be
 // set up, or whose files could not be exchanged, is answered as the
 // runtime's failure, which the Hub acknowledges.
-func (w *Worker) offered(ctx context.Context, relay *memberrun.Relay, incoming <-chan []byte) error {
+func (w *Worker) offered(ctx context.Context, id string, relay *memberrun.Relay, incoming <-chan []byte) error {
 	packet, ok := <-incoming
 	if !ok {
 		return errors.New("member relay closed")
@@ -662,7 +670,7 @@ func (w *Worker) offered(ctx context.Context, relay *memberrun.Relay, incoming <
 		return errors.New("member relay did not offer a run")
 	}
 	language := runLanguage(control.Start.Env)
-	err = w.execute(ctx, control.Start, files, relay, incoming)
+	err = w.execute(ctx, id, control.Start, files, relay, incoming)
 	if err == nil {
 		return nil
 	}
@@ -691,7 +699,7 @@ func (w *Worker) offered(ctx context.Context, relay *memberrun.Relay, incoming <
 
 // execute stages the run's files, boots the member's microVM on them and
 // serves the Hub's commands until the Hub has the result.
-func (w *Worker) execute(ctx context.Context, plan memberrun.Plan, archive []byte, relay *memberrun.Relay, incoming <-chan []byte) error {
+func (w *Worker) execute(ctx context.Context, id string, plan memberrun.Plan, archive []byte, relay *memberrun.Relay, incoming <-chan []byte) error {
 	files, err := ReceiveMemberRunFiles(w.root, archive)
 	if err != nil {
 		return err
@@ -779,7 +787,17 @@ func (w *Worker) execute(ctx context.Context, plan memberrun.Plan, archive []byt
 	acknowledged := make(chan bool, 1)
 	go ServeUntilFinished(commands, relay, incoming, stop, language, acknowledged, sessionDirs, files.Dir)
 	var usage sampling.Usage
+	defer func() {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		w.started = slices.DeleteFunc(w.started, func(run string) bool { return run == id })
+	}()
 	_, err = w.guest.Run(ctx, environment.Entry{
+		Started: func() {
+			w.mu.Lock()
+			defer w.mu.Unlock()
+			w.started = append(w.started, id)
+		},
 		WorkspaceKey: plan.WorkspaceKey, AreaSize: environment.AreaSize{Slots: plan.Slots, LogicalCPUs: plan.LogicalCPUs},
 		ReadOnly: plan.ReadOnly, Usage: &usage, Claude: claude, RelayPorts: relayPorts,
 		Boot: vm.Boot{Snapshot: snapshot, MemoryMiB: plan.MemoryMiB, CPUs: plan.CPUs, Mounts: mounts,
