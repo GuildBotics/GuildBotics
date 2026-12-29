@@ -192,3 +192,47 @@ test("aligns the account editor with the avatar outside the team", async ({ page
     row.locator(".account-setting-row .person-avatar"),
   );
 });
+
+test("shows a saved custom cron again and keeps it when another field is saved", async ({
+  page,
+}) => {
+  const cron = "2,17,32,47 15-19 * * *";
+  const row = page
+    .getByRole("list", { name: "Members", exact: true })
+    .getByRole("listitem")
+    .filter({ hasText: "Local Agent" });
+  const openPatrol = () => page.goto("/setup?section=members&person_id=local-agent&tab=patrol");
+  const save = async () => {
+    const saved = page.waitForResponse(
+      (response) =>
+        new URL(response.url()).pathname === "/-/guildbotics/api/config/members/local-agent" &&
+        response.request().method() === "PUT",
+    );
+    await row.getByRole("button", { name: "Save changes", exact: true }).click();
+    const response = await saved;
+    expect(response.status()).toBe(200);
+    const body = response.request().postDataJSON() as {
+      task_schedules: { schedules: string[] }[];
+    };
+    expect(body.task_schedules.map(({ schedules }) => schedules)).toEqual([[cron]]);
+  };
+  const expectCustomCron = async () => {
+    await expect(row.getByRole("radio", { name: "Custom cron" })).toBeChecked();
+    await expect(row.getByLabel("Detailed schedule")).toHaveValue(cron);
+  };
+
+  await openPatrol();
+  await row.getByRole("button", { name: "Add schedule" }).click();
+  await row.getByText("Custom cron", { exact: true }).click();
+  await row.getByLabel("Detailed schedule").fill(cron);
+  await save();
+
+  await openPatrol();
+  await expectCustomCron();
+  await row.getByRole("tab", { name: "Basic" }).click();
+  await row.getByLabel("Speaking style").fill("Friendly");
+  await save();
+
+  await openPatrol();
+  await expectCustomCron();
+});

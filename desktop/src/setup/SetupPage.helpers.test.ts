@@ -297,27 +297,23 @@ describe("patrol / schedule helpers", () => {
     );
   });
 
-  it("parses cron expressions back into preset drafts", () => {
-    expect(parseCron("15 * * * *")).toEqual({
-      mode: "hourly",
-      minute: 15,
-      hour: 9,
-      weekday: "1",
-    });
-    expect(parseCron("30 8 * * *")).toEqual({
-      mode: "daily",
-      minute: 30,
-      hour: 8,
-      weekday: "1",
-    });
-    expect(parseCron("0 9 * * 3")).toEqual({
-      mode: "weekly",
-      minute: 0,
-      hour: 9,
-      weekday: "3",
-    });
-    expect(parseCron("0 9 1 * *").mode).toBe("custom");
-    expect(parseCron("not valid").mode).toBe("custom");
+  it.each([
+    ["15 * * * *", "hourly"],
+    ["30 8 * * *", "daily"],
+    ["0 9 * * 3", "weekly"],
+    ["2,17 * * * *", "custom"],
+    ["*/15 10-14 * * *", "custom"],
+    ["0 9 * * 1-5", "custom"],
+    ["0 9 * * 7", "custom"],
+    ["0 * * * 1", "custom"],
+    ["0 9 1 * *", "custom"],
+    ["00 09 * * *", "custom"],
+    ["? 9 * * *", "custom"],
+    ["not valid", "custom"],
+  ])("reads %s as %s and writes it back unchanged", (cron, mode) => {
+    const draft = parseCron(cron);
+    expect(draft.scheduleMode).toBe(mode);
+    expect(draftToCron(draft)).toBe(cron);
   });
 
   it("validates cron field count", () => {

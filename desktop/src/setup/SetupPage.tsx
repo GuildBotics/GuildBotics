@@ -5350,7 +5350,6 @@ function scheduledCommandToDraft(
   commandCatalog: CommandOption[],
 ): ScheduledCommandDraft {
   const parsedCommand = parseCommandExpression(entry.command, commandCatalog);
-  const parsedCron = parseCron(entry.schedule);
   return {
     id: newDraftId(),
     commandMode: parsedCommand.option ? "catalog" : "custom",
@@ -5358,11 +5357,7 @@ function scheduledCommandToDraft(
     customCommand: parsedCommand.option ? "" : parsedCommand.command,
     argValues: {},
     extraArgs: parsedCommand.args,
-    scheduleMode: parsedCron.mode,
-    minute: parsedCron.minute,
-    hour: parsedCron.hour,
-    weekday: parsedCron.weekday,
-    cron: entry.schedule,
+    ...parseCron(entry.schedule),
   };
 }
 
@@ -5451,7 +5446,12 @@ export function parseCommandExpression(expression: string, commandCatalog: Comma
   return { option: null, command: first, args: rest.join(" ") };
 }
 
-export function draftToCron(draft: ScheduledCommandDraft): string {
+type CronDraft = Pick<
+  ScheduledCommandDraft,
+  "scheduleMode" | "minute" | "hour" | "weekday" | "cron"
+>;
+
+export function draftToCron(draft: CronDraft): string {
   const minute = clampInteger(draft.minute, 0, 59);
   const hour = clampInteger(draft.hour, 0, 23);
   if (draft.scheduleMode === "hourly") {
@@ -5466,41 +5466,20 @@ export function draftToCron(draft: ScheduledCommandDraft): string {
   return draft.cron.trim();
 }
 
-export function parseCron(schedule: string): {
-  mode: CronPreset;
-  minute: number;
-  hour: number;
-  weekday: string;
-} {
-  const parts = schedule.trim().split(/\s+/);
-  if (parts.length !== 5) {
-    return { mode: "custom", minute: 0, hour: 9, weekday: "1" };
-  }
-  const [minute, hour, dayOfMonth, month, dayOfWeek] = parts;
-  if (hour === "*" && dayOfMonth === "*" && month === "*" && dayOfWeek === "*") {
-    return { mode: "hourly", minute: toCronNumber(minute, 0), hour: 9, weekday: "1" };
-  }
-  if (dayOfMonth === "*" && month === "*" && dayOfWeek === "*") {
-    return {
-      mode: "daily",
-      minute: toCronNumber(minute, 0),
-      hour: toCronNumber(hour, 9),
-      weekday: "1",
-    };
-  }
-  if (
-    dayOfMonth === "*" &&
-    month === "*" &&
-    (WEEKDAY_OPTIONS as readonly string[]).includes(dayOfWeek)
-  ) {
-    return {
-      mode: "weekly",
-      minute: toCronNumber(minute, 0),
-      hour: toCronNumber(hour, 9),
-      weekday: dayOfWeek,
-    };
-  }
-  return { mode: "custom", minute: toCronNumber(minute, 0), hour: 9, weekday: "1" };
+/** Picks a preset only when saving it writes the same expression back. */
+export function parseCron(cron: string): CronDraft {
+  const [minute = "", hour = "", , , dayOfWeek = ""] = cron.trim().split(/\s+/);
+  const values = {
+    minute: toCronNumber(minute, 0),
+    hour: toCronNumber(hour, 9),
+    weekday: (WEEKDAY_OPTIONS as readonly string[]).includes(dayOfWeek) ? dayOfWeek : "1",
+    cron,
+  };
+  const presets = ["hourly", "daily", "weekly"] as const;
+  const scheduleMode =
+    presets.find((mode) => draftToCron({ ...values, scheduleMode: mode }) === cron.trim()) ??
+    "custom";
+  return { ...values, scheduleMode };
 }
 
 export function isValidCron(schedule: string): boolean {
