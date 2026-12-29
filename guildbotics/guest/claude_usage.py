@@ -17,7 +17,7 @@ _WINDOWS = {
     **{f"Current week ({name})": name for name in ("Sonnet", "Opus", "Haiku", "Fable")},
 }
 _RESET = re.compile(
-    r"resets ([A-Za-z]+) (\d{1,2})(?:,| at) (\d{1,2})(?::(\d{2}))?(am|pm) \(([^)]+)\)"
+    r"resets ([A-Za-z]+) (\d{1,2})(?:, (\d{4}))?(?:,| at) (\d{1,2})(?::(\d{2}))?(am|pm) \(([^)]+)\)"
 )
 
 
@@ -25,9 +25,12 @@ def _reset(field: str, now: datetime) -> str:
     match = _RESET.fullmatch(field)
     if not match:
         raise ValueError
-    month, day, hour, minute, half, zone = match.groups()
+    month, day, explicit_year, hour, minute, half, zone = match.groups()
     tz = UTC if zone == "UTC" else ZoneInfo(zone)
-    for year in (now.year - 1, now.year, now.year + 1):
+    years = (
+        (int(explicit_year),) if explicit_year else range(now.year - 1, now.year + 2)
+    )
+    for year in years:
         try:
             reset = datetime.strptime(
                 f"{year} {month[:3]} {day} {hour}:{minute or '00'}{half}",

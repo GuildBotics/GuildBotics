@@ -742,6 +742,9 @@ touchTest("shows concurrent member work and opens details", async ({ page }) => 
       json: [{ person_id: "local-agent", agent: "codex", model, effort: "high" }],
     }),
   );
+  await page.route("**/-/guildbotics/api/machines", (route) =>
+    route.fulfill({ json: { hub: { runner: "hub-runner", name: "Office" }, machines: [] } }),
+  );
   const weekly = {
     window: "weekly",
     window_minutes: 10080,
@@ -764,7 +767,7 @@ touchTest("shows concurrent member work and opens details", async ({ page }) => 
                 agent: "claude",
                 checked_at: started,
                 limit_reached: false,
-                windows: [{ ...weekly, used_percent: 73 }],
+                windows: [{ ...weekly, window: "week", used_percent: 73 }],
               },
             },
             { machine: "runner-studio", usage: null },
@@ -1069,9 +1072,9 @@ touchTest("shows concurrent member work and opens details", async ({ page }) => 
     .getByRole("cell")
     .or(mira.getByRole("rowheader"))
     .evaluateAll((cells) => Math.max(...cells.map((cell) => cell.getBoundingClientRect().bottom)));
-  await expect(miraDetails.getByText("runner-studio")).toBeVisible();
-  await expect(miraDetails.getByText(/claude.ai/)).toBeVisible();
-  await expect(miraDetails.getByText(/Hub · As of/)).toBeVisible();
+  await expect(miraDetails).not.toContainText("runner-studio");
+  await expect(miraDetails).not.toContainText("claude.ai");
+  await expect(miraDetails.getByText(/Office · As of/)).toBeVisible();
   const panelTop = (await miraDetails.locator(".member-status-panel").boundingBox())!.y;
   expect(panelTop - contentBottom).toBeGreaterThanOrEqual(0);
   expect(panelTop - contentBottom).toBeLessThanOrEqual(8);
