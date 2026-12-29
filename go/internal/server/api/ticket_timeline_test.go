@@ -26,6 +26,15 @@ import (
 	"guildbotics/go/internal/wire"
 )
 
+func TestCodeHostRegistersAgentsAlreadyInTheWorkspace(t *testing.T) {
+	world := branviltest.NewWorld(t, nil)
+	f := newSetupFixture(t, servertest.Options{})
+	f.init(t, nil)
+	f.add(t, agentSetup("sora"))
+	f.API.AttachCodeHost(schedulerBranvil{world.Service})
+	world.Want(201, "POST", world.RepoPath()+"/tickets", world.Owner, map[string]any{"title": "Assigned", "assignee": "sora"})
+}
+
 func TestTicketTimelineCountsInteractiveWorkWithoutReads(t *testing.T) {
 	world := branviltest.NewWorld(t, nil)
 	ticket := func(title string) string {
@@ -182,9 +191,18 @@ func TestTicketTimelineJoinsRunsReviewsAndCIThroughBranvil(t *testing.T) {
 	paused := now.Add(-20 * time.Minute).Format(time.RFC3339Nano)
 	resumed := now.Add(-10 * time.Minute).Format(time.RFC3339Nano)
 	finished := now.Format(time.RFC3339Nano)
+	incidental := ticket("Comment only", "in_progress")
 	runs := observability.OpenRunStore(f.Workspace())
 	writes := base.NewSharedWrites(filepath.Join(f.Root, "identity"), f.Workspace())
 	if err := writes.Transaction(func(w *base.Writer) error {
+		if _, err := runs.Start(w, observability.RunRecord{RunID: "routine-run", WorkKind: "command", ExecutionMode: observability.Autonomous,
+			MemberID: "mira", DeviceID: "fixture", Source: "routine", StartedAt: started, Status: observability.Running}, observability.Redactor{}); err != nil {
+			return err
+		}
+		if _, err := observability.OpenActivityEvents(f.Workspace()).Record(w, map[string]any{"type": "ticket.comment", "trace_id": "routine-run", "timestamp": resumed, "person_id": "mira",
+			"attributes": map[string]any{"target.url": incidental, "target.kind": "ticket", "target.action": "commented"}}, observability.Redactor{}); err != nil {
+			return err
+		}
 		for _, example := range [][4]string{{"author-run", "mira", pull.S("url"), "pull_request"}, {"review-run", "rowan", pull.S("url"), "pull_request"}} {
 			record, err := runs.Start(w, observability.RunRecord{RunID: example[0], WorkKind: example[3], ExecutionMode: observability.Autonomous,
 				MemberID: example[1], DeviceID: "fixture", Source: "routine", StartedAt: started, Status: observability.Running,

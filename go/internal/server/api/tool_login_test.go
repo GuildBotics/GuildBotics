@@ -52,6 +52,9 @@ func TestBrowserAuthDialogueSealsLoginAndUpdatesStatus(t *testing.T) {
 						t.Errorf("unexpected login input %q", answer)
 					}
 				}
+				if called.Load() == 4 {
+					return vm.PrivateSession{}, errors.New("login failed")
+				}
 				claims, _ := json.Marshal(map[string]int64{"exp": time.Now().Add(time.Hour).Unix()})
 				token := "test." + base64.RawURLEncoding.EncodeToString(claims) + ".synthetic"
 				data, _ := json.Marshal(map[string]any{"tokens": map[string]string{"access_token": token, "refresh_token": "synthetic-refresh"}})
@@ -145,8 +148,11 @@ func TestBrowserAuthDialogueSealsLoginAndUpdatesStatus(t *testing.T) {
 			t.Fatal(err)
 		}
 	}))
+	if answer := login(func() {}); strings.Contains(answer, `"saved":true`) {
+		t.Fatal(answer)
+	}
 	after, err := os.ReadFile(sealed)
-	if status := service.Status(tool); err != nil || !bytes.Equal(after, kept) || !status.Saved || status.AuthenticationFailed || called.Load() != 3 {
+	if status := service.Status(tool); err != nil || !bytes.Equal(after, kept) || !status.Saved || status.AuthenticationFailed || called.Load() != 4 {
 		t.Fatalf("%v %#v (%d calls)", err, status, called.Load())
 	}
 }

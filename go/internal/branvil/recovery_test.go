@@ -306,7 +306,12 @@ func TestRunningBackupRestoresGitAndLinkedRecords(t *testing.T) {
 	if err := os.WriteFile(manifest, blob, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(branvil.Layout(from).DB(), []byte("corrupt snapshot"), 0o600); err != nil {
+	snapshot, err := os.ReadFile(branvil.Layout(from).DB())
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot[len(snapshot)-1] ^= 1
+	if err := os.WriteFile(branvil.Layout(from).DB(), snapshot, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := branvil.Restore(t.Context(), from, invalid, branviltest.GitPath(t), io.Discard); err == nil {

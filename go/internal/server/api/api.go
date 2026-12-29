@@ -246,7 +246,12 @@ func (a *API) Switch() (release func()) {
 
 // AttachCodeHost opens the embedded code host's routes, which answer 503
 // until then.
-func (a *API) AttachCodeHost(handler http.Handler) { a.codeHostHandler.Store(&handler) }
+func (a *API) AttachCodeHost(handler http.Handler) {
+	if root := a.Selected().Workspace; root != "" {
+		a.ensureCodeHostAgents(root, codeHostApp(handler))
+	}
+	a.codeHostHandler.Store(&handler)
+}
 
 // Shutdown is how far the server's stop has gone: asked to stop, then
 // perhaps asked to cancel the work running rather than wait for it.

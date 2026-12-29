@@ -7,6 +7,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -27,6 +28,7 @@ func TestMain(m *testing.M) {
 		"doctor":               func() int { return vmtest.Checked(doctor) },
 		"not-a-dir":            func() int { return vmtest.Checked(notADirectory) },
 		"place-capture":        func() int { return vmtest.Checked(placeCaptures) },
+		"mixed-image":          func() int { return vmtest.Checked(mixedImage) },
 		"missing-image":        func() int { return vmtest.Checked(missingImage) },
 		"pull":                 func() int { return vmtest.Checked(pullImages) },
 	}
@@ -184,4 +186,53 @@ func placeCaptures(ctx context.Context, c *vmtest.Checks, home, root string) {
 func TestACaptureBecomesTheRecipesSnapshotAndReplacesTheOneThere(t *testing.T) {
 	t.Parallel()
 	vmtest.InRole(t, "place-capture")
+}
+
+func TestInterruptedImageLoadCannotChangeTheImageBehindATag(t *testing.T) {
+	vmtest.InRole(t, "mixed-image")
+}
+
+func mixedImage(ctx context.Context, c *vmtest.Checks, home, root string) {
+	r := &Runtime{home: home}
+	path := filepath.Join(root, "image.tar")
+	cache := r.manifestPath("docker.io/" + vmtest.SweepTag)
+	var previous []byte
+	for _, content := range []string{"first", "second"} {
+		_, err := vmtest.ImageArchive(path, vmtest.SweepTag, content)
+		c.Expect(err == nil, "%v", err)
+		_, err = loaded(ctx, r, path)
+		c.Expect(err == nil, "%v", err)
+		if previous == nil {
+			previous, err = os.ReadFile(cache)
+			c.Expect(err == nil, "%v", err)
+		}
+	}
+	// Leave the catalog on the second version and restore the first cache entry.
+	c.Expect(os.WriteFile(cache, previous, 0o600) == nil, "restore metadata")
+	_, err := r.InspectImage(ctx, vmtest.SweepTag)
+	for _, problem := range []error{err, r.SweepImages(ctx, nil)} {
+		key, _ := commandKey(problem)
+		c.Expect(key == "image_cache_mismatch", "stale metadata: %v", problem)
+	}
+	// The image list wraps the cache failure. Keep the reference and cause in both languages.
+	for _, change := range []func() error{
+		func() error { return os.WriteFile(cache, []byte("{"), 0o600) },
+		func() error { return os.Remove(cache) },
+	} {
+		if err := change(); err != nil {
+			c.Expect(false, "%v", err)
+			return
+		}
+		_, err := r.Images(ctx, "", runtime.GOARCH)
+		outer, ok := errors.AsType[*Failure](err)
+		inner, found := errors.AsType[*Failure](errors.Unwrap(err))
+		if !ok || !found || inner.Key != runtimeKeys+"image_cache_unreadable" || inner.Cause == nil {
+			c.Expect(false, "cache read: %v", err)
+			continue
+		}
+		for _, lang := range []string{"ja", "en"} {
+			message := outer.Text(lang)
+			c.Expect(strings.Contains(message, vmtest.SweepTag) && strings.Contains(message, inner.Cause.Error()), "%s: %s", lang, message)
+		}
+	}
 }

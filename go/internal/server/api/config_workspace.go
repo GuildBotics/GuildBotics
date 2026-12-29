@@ -259,7 +259,7 @@ func (a *API) selectWorkspace(requested, lang string) switchResult {
 	a.setDiagnosticLevel(a.debugSettings(root))
 	a.pruneDiagnostics(root)
 	a.pruneDeviceArtifacts()
-	a.ensureCodeHostAgents(root)
+	a.ensureCodeHostAgents(root, a.memberApp())
 	a.StartSystemSession()
 	diagnostics := a.recorder.Diagnostics(root)
 	events := execution.EventBus{Diagnostics: diagnostics, Now: a.now}
@@ -286,8 +286,7 @@ func (a *API) FinishSystemSession() {
 	}
 }
 
-func (a *API) ensureCodeHostAgents(root string) {
-	app := a.memberApp()
+func (a *API) ensureCodeHostAgents(root string, app *branvil.App) {
 	if app == nil {
 		return
 	}

@@ -42,12 +42,21 @@ func TestInstallOnlyDeletesListedDesktopCopiesAfterConfirmation(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			machine := filepath.Join(home, ".guildbotics")
+			machine := filepath.Join(home, "custom")
+			entry := base.ManagedCLI(filepath.Join(home, ".guildbotics"))
+			other := base.ManagedCLI(filepath.Join(home, "unmounted"))
+			if err := os.MkdirAll(filepath.Dir(entry), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(other, entry); err != nil {
+				t.Fatal(err)
+			}
 			work := filepath.Join(home, "work")
 			identity := filepath.Join(machine, "identity")
 			copies := filepath.Join(work, ".guildbotics")
 			device := filepath.Join(machine, "data", "device.json")
 			notes := filepath.Join(work, "notes.txt")
+			userCLI := filepath.Join(home, ".local", "bin", "guildbotics")
 			binary := filepath.Join(home, "relocated-guildbotics")
 			registered, err := json.Marshal([]string{work})
 			if err != nil {
@@ -58,7 +67,7 @@ func TestInstallOnlyDeletesListedDesktopCopiesAfterConfirmation(t *testing.T) {
 				filepath.Join(copies, "config", "fixture.yml"):                   "",
 				filepath.Join(identity, ".guildbotics", "local", "secrets.json"): `{"store_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}`,
 				filepath.Join(identity, ".guildbotics", "config", "secrets.yml"): "keys: [EXAMPLE_TOKEN]\n",
-				device: "keep", notes: "mine", binary: "installed executable",
+				userCLI: "user executable", device: "keep", notes: "mine", binary: "installed executable",
 			} {
 				if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 					t.Fatal(err)
@@ -86,6 +95,12 @@ func TestInstallOnlyDeletesListedDesktopCopiesAfterConfirmation(t *testing.T) {
 			}
 			if err := Install(t.Context(), m, strings.NewReader(tc.stdin), true); !errors.Is(err, tc.keychainError) {
 				t.Fatalf("install: %v", err)
+			}
+			if target, err := os.Readlink(entry); err != nil || target != other {
+				t.Fatal("replaced another installation", err)
+			}
+			if data, err := os.ReadFile(userCLI); err != nil || string(data) != "user executable" {
+				t.Fatal("replaced user executable", err)
 			}
 			first := "GuildBotics/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/EXAMPLE_TOKEN"
 			second := "GuildBotics/agent-environment-credentials"

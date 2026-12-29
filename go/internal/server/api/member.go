@@ -207,9 +207,14 @@ func refuseMemberWorkspace(w http.ResponseWriter, r *http.Request, selected stri
 // memberApp is the embedded code host the member operations use, if any.
 func (a *API) memberApp() *branvil.App {
 	if handler := a.codeHostHandler.Load(); handler != nil {
-		if provider, ok := (*handler).(interface{ MemberApp() *branvil.App }); ok {
-			return provider.MemberApp()
-		}
+		return codeHostApp(*handler)
+	}
+	return nil
+}
+
+func codeHostApp(handler http.Handler) *branvil.App {
+	if provider, ok := handler.(interface{ MemberApp() *branvil.App }); ok {
+		return provider.MemberApp()
 	}
 	return nil
 }

@@ -79,7 +79,7 @@ func (r *Runtime) SweepImages(ctx context.Context, indexed []string) error {
 		// be opened: its image may be the one it names.
 		return nil
 	}
-	return collectImages(ctx, protected)
+	return r.collectImages(ctx, protected)
 }
 
 // removeGoneRow removes the index's row of a snapshot that is no longer
@@ -126,13 +126,16 @@ func snapshotImages(ctx context.Context) (map[string]bool, bool, error) {
 // collectImages removes the references by digest to manifests that
 // neither a tag nor a snapshot (in keep) names. The runtime's own prune
 // would also remove tagged images no microVM uses.
-func collectImages(ctx context.Context, keep map[string]bool) error {
+func (r *Runtime) collectImages(ctx context.Context, keep map[string]bool) error {
 	images, err := msb.Image.List(ctx)
 	if err != nil {
 		return err
 	}
 	for _, image := range images {
-		if !DigestReference(image.Reference()) && image.ManifestDigest() != "" {
+		if !DigestReference(image.Reference()) {
+			if err := r.verifyImage(image); err != nil {
+				return err
+			}
 			keep[image.ManifestDigest()] = true
 		}
 	}

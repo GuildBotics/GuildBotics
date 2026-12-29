@@ -69,12 +69,12 @@ func (r *Runtime) BuildSnapshot(ctx context.Context, b Build) (string, error) {
 	booting.stop = booting.remove
 	m, err := r.bootHoldingImages(ctx, booting, func(ctx context.Context) error {
 		// The microVM boots only on an image this device holds.
-		held, err := msb.Image.Inspect(ctx, b.Image)
+		held, err := r.inspect(ctx, b.Image)
 		if b.Pull && msb.IsKind(err, msb.ErrImageNotFound) {
 			if err := r.PullImageHeld(ctx, b.Image); err != nil {
 				return err
 			}
-			held, err = msb.Image.Inspect(ctx, b.Image)
+			held, err = r.inspect(ctx, b.Image)
 		}
 		if err != nil {
 			return err
@@ -277,7 +277,7 @@ func (m *Machine) builtName(ctx context.Context, b Build) (string, error) {
 		}
 	}
 	name, err := builtName(b, config.ManifestDigest, images, func(reference string) (string, string, error) {
-		detail, err := msb.Image.Inspect(ctx, reference)
+		detail, err := m.runtime.inspect(ctx, reference)
 		if err != nil {
 			return "", "", err
 		}

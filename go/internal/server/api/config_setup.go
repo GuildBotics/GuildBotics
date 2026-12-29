@@ -246,7 +246,7 @@ func (a *API) writeMember(w http.ResponseWriter, r *http.Request) {
 		a.slackSetupError(w, r, err)
 		return
 	}
-	a.ensureCodeHostAgents(root)
+	a.ensureCodeHostAgents(root, a.memberApp())
 	a.showCodeHostMember(root, id)
 	a.revisionsReply(w, r, revisions, nil)
 }
