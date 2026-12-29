@@ -46,3 +46,48 @@ func TestExpiredUploadKeepsRecordedArtifact(t *testing.T) {
 		t.Fatalf("original artifact: %d, %d bytes", status, len(data))
 	}
 }
+
+func TestRunnerRejectsInvalidUploadsAndResults(t *testing.T) {
+	t.Parallel()
+	w := bt.NewWorld(t, func(data string) { bt.SetCIConfig(t, data, map[string]any{"artifact_max_mib": 1}) })
+	r := bt.NewRunner(w, "runner1")
+	w.Land("setup", []bt.File{{Path: ciPipelineFile, Content: bt.ArtifactPipeline("test")}}, nil)
+	c := r.NextClaim()
+	for _, tc := range []struct {
+		name   string
+		data   []byte
+		status int
+	}{
+		{"other", ciZip(), 400},
+		{"report", []byte("plain text"), 400},
+		{"report", append(ciZip(), make([]byte, 1<<20)...), 413},
+	} {
+		if status, _ := r.Raw("PUT", c, "artifacts/"+tc.name, tc.data); status != tc.status {
+			t.Errorf("upload %s (%d bytes): %d", tc.name, len(tc.data), status)
+		}
+	}
+	if status, _ := w.Artifact(c.S("sha"), "report", w.Mira); status != 404 {
+		t.Errorf("rejected upload readable: %d", status)
+	}
+	bad := bt.J{V: map[string]any{"attempt_id": "invalid", "lease": c.S("lease")}}
+	if status, _ := r.Raw("PUT", bad, "artifacts/report", ciZip()); status != 409 {
+		t.Errorf("bad id: %d", status)
+	}
+	if status, _ := r.Heartbeat(bad); status != 409 {
+		t.Errorf("bad heartbeat id: %d", status)
+	}
+	if status, _ := r.Finish(bad, "success"); status != 409 {
+		t.Errorf("bad finish id: %d", status)
+	}
+	if status, _ := w.Artifact("invalid", "report", w.Mira); status != 404 {
+		t.Errorf("bad commit: %d", status)
+	}
+	for _, field := range []string{"image_digest", "cache_key"} {
+		if status, _ := r.Post(c, "finish", map[string]any{"lease": c.S("lease"), "conclusion": "success", field: "invalid"}); status != 400 {
+			t.Errorf("bad %s: %d", field, status)
+		}
+	}
+	if status, _ := r.Finish(c, "success"); status != 200 {
+		t.Errorf("valid finish: %d", status)
+	}
+}

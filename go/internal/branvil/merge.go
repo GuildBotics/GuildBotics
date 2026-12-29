@@ -147,6 +147,11 @@ func (a *App) mergePull(ctx context.Context, id string, number uint64, input mer
 			return err
 		}
 		merged, err = a.mergeLocked(ctx, repo, number, input, auto)
+		if auto && err != nil {
+			if saveErr := a.rememberLandingError(ctx, repo, number, input.mergeInput, nil, err); saveErr != nil {
+				return saveErr
+			}
+		}
 		return err
 	})
 	if err != nil {

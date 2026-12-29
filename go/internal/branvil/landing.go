@@ -31,14 +31,15 @@ type landingRecord struct {
 
 type landingView struct {
 	landingState
-	Blockers      []landingReason `json:"blockers"`
-	Met           []landingReason `json:"met"`
-	Next          string          `json:"next"`
-	HostURL       *string         `json:"host_url"`
-	NextDetail    *string         `json:"next_detail"`
-	errorUpstream *string
-	tree          string
-	checks        HeadChecks
+	Blockers         []landingReason `json:"blockers"`
+	Met              []landingReason `json:"met"`
+	Next             string          `json:"next"`
+	HostURL          *string         `json:"host_url"`
+	NextDetail       *string         `json:"next_detail"`
+	failedHostChecks []HostCheck
+	errorUpstream    *string
+	tree             string
+	checks           HeadChecks
 	// requiredChecks are the required checks that decided checks.
 	requiredChecks []CICheck
 	report         CIChecks

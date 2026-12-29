@@ -822,3 +822,30 @@ func TestAgentCannotReadCIOutsideWorkspace(t *testing.T) {
 		}
 	}
 }
+
+func TestOnlyAuthorAndOwnerCanEditPublicPullText(t *testing.T) {
+	t.Parallel()
+	w := branviltest.NewWorld(t, nil)
+	path := openAutolandPull(w, "feature")
+	pull := w.OK(path, w.Owner)
+	text := &branvil.PublicPullText{Title: "External", Body: "Details"}
+	patch := map[string]any{"public_text": text}
+	status, out := w.Call("PATCH", path, w.Rowan, patch)
+	branviltest.WantError(t, status, out, 403, "public_text_author", "other member")
+	update := branvil.AgentPullUpdate{PublicText: text}
+	_, err := w.Service.Agent(branviltest.WS, "rowan", "", nil).UpdatePull(t.Context(), pull.S("url"), update)
+	requireAgentKey(t, err, "integrations.branvil.api.public_text_author")
+	if w.OK(path, w.Owner).S("public_text", "title") != pull.S("public_text", "title") {
+		t.Fatal("rejected change persisted")
+	}
+	if _, err = w.Service.Agent(branviltest.WS, "mira", "", nil).UpdatePull(t.Context(), pull.S("url"), update); err != nil {
+		t.Fatal(err)
+	}
+	if w.OK(path, w.Owner).S("public_text", "title") != text.Title {
+		t.Fatal("author change missing")
+	}
+	text.Title = "Owner edit"
+	if w.Want(200, "PATCH", path, w.Owner, patch).S("public_text", "title") != text.Title {
+		t.Fatal("owner change missing")
+	}
+}
