@@ -1,6 +1,8 @@
 package member
 
 import (
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -227,22 +229,66 @@ func TestReviewRepliesRemainIndependentOfAuthorWork(t *testing.T) {
 	}
 }
 
+func (e *gitEntry) waitingTicket(status string) string {
+	e.t.Helper()
+	url := e.assigned("assigned")
+	work := &host.Invocation{PersonID: "alex", RunID: status, WorkKind: "ticket", WorkIdentity: url}
+	responseObject(e.t, e.operation(work, "@casey please send material", "ticket", "comment", "--url", url))
+	responseObject(e.t, e.operation(work, "request", "task", "complete", "--status", status, "--waiting-for", "casey"))
+	e.s.Boundary.Release(work.RunID)
+	return url
+}
+
+func (e *gitEntry) interactiveTicket(url string) {
+	e.t.Helper()
+	if _, err := e.agent().UpdateTicket(e.t.Context(), url, branvil.AgentTicketUpdate{
+		Patch: branvil.TicketPatch{Interactive: new(true)},
+	}); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
 func TestCurrentGitClaimsBeforeTheLocalCommitAndReleasesOnExit(t *testing.T) {
 	e := newGitEntry(t)
 	e.s.Boundary = new(execution.Boundary)
-	url := e.assigned("assigned")
-	data := map[string]any{"remotes": []any{e.s.Branvil.BaseURL + "/git/" + gitRepo + ".git"}, "branch": "ticket/" + lastSegment(url), "operation_id": "one"}
+	url := e.waitingTicket("asking")
+	update := func(inv *host.Invocation) protocol.MemberResult {
+		return e.operation(inv, "", "ticket", "update", "--url", url, "--title", "next")
+	}
+	refused := func(r protocol.MemberResult) {
+		t.Helper()
+		if r.ExitCode == 0 || !strings.Contains(r.Stderr, url) {
+			t.Fatal(r)
+		}
+	}
+	refused(update(nil))
+	e.interactiveTicket(url)
+	refused(update(&host.Invocation{PersonID: "alex", RunID: "other", WorkKind: "command"}))
+	branch := "ticket/" + lastSegment(url)
+	data := map[string]any{"remotes": []any{e.s.Branvil.BaseURL + "/git/" + gitRepo + ".git"}, "branch": branch, "operation_id": "one"}
 	result, _ := e.exchange(protocol.MemberIdentity, data, nil)
 	responseObject(t, result)
-	update := func() protocol.MemberResult {
-		return e.operation(nil, "", "ticket", "update", "--url", url, "--title", "next")
-	}
-	if r := update(); r.ExitCode == 0 || !strings.Contains(r.Stderr, url) {
-		t.Fatal(r)
-	}
+	refused(update(nil))
 	result, _ = e.exchange(protocol.MemberRelease, data, nil)
 	responseObject(t, result)
-	responseObject(t, update())
+	responseObject(t, update(nil))
+	gitIn(t, e.seed, "checkout", "-qb", branch)
+	stage(t, e.seed, "change")
+	gitIn(t, e.seed, "commit", "-qm", "change")
+	data["head"] = gitIn(t, e.seed, "rev-parse", "HEAD")
+	delete(data, "operation_id")
+	path := filepath.Join(e.root, "change.bundle")
+	gitIn(t, e.seed, "bundle", "create", path, branch)
+	bundle, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, _ = e.exchange(protocol.MemberPush, data, bundle)
+	if responseObject(t, result)["pushed"] != true {
+		t.Fatal(result)
+	}
+	pr := responseObject(t, e.operation(nil, "body", "pr", "create", "--repo", gitRepo, "--head", branch, "--title", "change", "--issue-url", url))
+	responseObject(t, e.operation(nil, "", "pr", "update", "--url", pr["url"].(string), "--title", "updated"))
 }
 
 func TestInteractiveCloseRespectsActiveAssignment(t *testing.T) {
@@ -454,8 +500,13 @@ func TestOwnerControlsActiveWorkFromChat(t *testing.T) {
 		}
 	}
 	checkPausedUpdate(url)
-	pausedURL := e.assigned("idle")
+	pausedURL := e.waitingTicket("blocked")
+	e.interactiveTicket(pausedURL)
+	responseObject(t, e.operation(nil, "", "ticket", "update", "--url", pausedURL, "--title", "before pause"))
 	responseObject(t, e.operation(inv, "", "task", "pause", "--kind", "ticket", "--url", pausedURL, "--event-id", "original"))
+	if r := e.operation(nil, "", "ticket", "update", "--url", pausedURL, "--title", "change"); r.ExitCode == 0 || !strings.Contains(r.Stderr, pausedURL) {
+		t.Fatal(r)
+	}
 	registered := &host.Invocation{PersonID: "alex", RunID: "delivery", WorkKind: "command", RegisteredFor: func(repo string) (bool, error) { return repo == gitRepo, nil }}
 	if result := e.operation(registered, "material", "ticket", "comment", "--url", pausedURL, "--delivery-revision", "1"); result.ExitCode == 0 || !strings.Contains(result.Stderr, pausedURL) {
 		t.Fatal(result)
