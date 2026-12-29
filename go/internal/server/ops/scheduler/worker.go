@@ -359,7 +359,9 @@ func (m *member) cycle(ctx context.Context, r *running, wake bool, local time.Ti
 						return refusal
 					}
 					_, refusal := m.runCommand(ctx, r, work.Request, work.Work)
-					if !settled {
+					// A competing run claimed the thread after selection. Leave the
+					// batch pending for ThreadBusy to gate on the next poll.
+					if !settled && (refusal == nil || !refusal.WorkBusy) {
 						settle(ctx, refusal)
 					}
 					return m.disposition(ctx, r, work.Request.Command, refusal)
