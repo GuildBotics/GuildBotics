@@ -372,6 +372,31 @@ func TestOnlyAWritableCommandAttachesItsOwnMembersBuildCacheDisk(t *testing.T) {
 		if made.Env["GOCACHE"] != spelled(t, own) {
 			t.Errorf("GOCACHE %s", made.Env["GOCACHE"])
 		}
+		// Claude Code's commands are told of both, and write nowhere else.
+		b, p := vm.Boot{Mounts: made.Mounts}, vm.Process{Env: made.Env}
+		if err := (Claude{Person: "aki", Contract: "claude.ai"}).Apply(&b, &p); err != nil {
+			t.Fatal(err)
+		}
+		if p.Env["GOCACHE"] != disks[0].Guest || p.Env["GOPATH"] != disks[0].Guest+"/gopath" {
+			t.Errorf("%s: GOCACHE %s, GOPATH %s", person, p.Env["GOCACHE"], p.Env["GOPATH"])
+		}
+		var settings struct {
+			Sandbox struct {
+				Filesystem struct {
+					Write []string `json:"allowWrite"`
+				} `json:"filesystem"`
+			} `json:"sandbox"`
+		}
+		if err := json.Unmarshal([]byte(b.Setup[6]), &settings); err != nil {
+			t.Fatal(err)
+		}
+		write := settings.Sandbox.Filesystem.Write
+		slices.Sort(write)
+		want := []string{"/tmp", made.Cwd, spelled(t, hostNamed(t, clonesDir(m.workspace, person))), disks[0].Guest}
+		slices.Sort(want)
+		if !slices.Equal(write, want) {
+			t.Errorf("%s: writes %q, not %q", person, write, want)
+		}
 		// GuildBotics attaches it for the builds; work does not happen there.
 		if open, told := commandFacts(t, made).Mounts[spelled(t, own)]; !told || open {
 			t.Errorf("%s: told %v, open %v", person, told, open)
@@ -379,8 +404,10 @@ func TestOnlyAWritableCommandAttachesItsOwnMembersBuildCacheDisk(t *testing.T) {
 		// A read-only command keeps its cache on the microVM's disk.
 		request.Access.ReadOnly = true
 		read := mustShape(t, m.host, request)
-		if _, told := read.Env["GOCACHE"]; len(cached(read)) != 0 || told {
-			t.Errorf("%s: a read-only command has the cache", person)
+		for _, name := range []string{"GOCACHE", "GOPATH"} {
+			if _, told := read.Env[name]; len(cached(read)) != 0 || told {
+				t.Errorf("%s: a read-only command has the cache in %s", person, name)
+			}
 		}
 	}
 	// Each member's build results stay on a disk of its own.

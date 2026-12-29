@@ -15,7 +15,7 @@ const (
 	// clones at one place, build outputs included. The host keeps only what
 	// the disk's files use, so it is the most they may grow to.
 	WorkDiskMiB uint32 = 256 * 1024
-	// BuildCacheQuotaMiB limits the member's Go build cache.
+	// BuildCacheQuotaMiB limits the Go build caches and modules of members.
 	BuildCacheQuotaMiB uint32 = 8 * 1024
 
 	CheckoutFolderPrefix = "gb-member-clones-"
@@ -37,9 +37,9 @@ func CheckoutFolder(key string) string { return CheckoutFolderPrefix + key }
 // VolumeKey of BuildCacheDir.
 func CacheFolder(key string) string { return CacheFolderPrefix + key }
 
-// BuildCacheDir is where a member's writable commands find Go build results,
-// so its next clone reuses its dependencies' compilation: one per workspace
-// and member, so one member's results never reach another's build.
+// BuildCacheDir is where a member's writable commands find Go build results
+// and modules, so its next clone reuses its dependencies' compilation: one per
+// workspace and member, so one member's results never reach another's build.
 func BuildCacheDir(workspace, person string) string {
 	return filepath.Join(workspace, ".guildbotics", "local", "build-cache", person, "go-build")
 }
