@@ -35,14 +35,23 @@ Check the named analysis and commit. For each configuration,
 `evidence.analyses` lists the effective `path_limits` (null if unknown) and,
 on the default branch, the workflow run and the job's own attempt.
 
-The workflow reads the generated SARIF in the runner's output directory after
-Analyze. The CLI limit and the generated run property must agree. The
-**CodeQL paths** step name has the limit, a hexadecimal bit mask, five checks of
-one digit and a SHA-256 digest, or `unknown`. No extra permissions, artifacts or
-retention are needed. The command already reads Actions jobs across attempts. It
-accepts this record only from the successful job of the default branch workflow,
-within the existing 14-day window. A partial retry can leave a configuration on
-an earlier attempt: GitHub lists its job again under the new attempt with the
+GitHub cuts the data flows of a result with more than 1,000 steps in total.
+`limit-sarif-paths.py` beside this file therefore writes a copy to upload, in
+which such a result has only whole data flows within that limit, the shortest
+first. If even the shortest is longer, it is uploaded alone and GitHub cuts it.
+All results stay, with their rule, location and fingerprints. A copy with fewer
+paths has no `properties.maxPaths`, so without a record its paths are never taken
+for complete. The step's log has only the numbers of results and data flows. If
+the copy cannot be made, the job fails and nothing is uploaded.
+
+The workflow reads the generated SARIF, not that copy, in the runner's output
+directory after the upload. The CLI limit and the generated run property must
+agree. The **CodeQL paths** step name has the limit, a hexadecimal bit mask, five
+checks of one digit and a SHA-256 digest, or `unknown`. No extra permissions,
+artifacts or retention are needed. The command already reads Actions jobs across
+attempts. It accepts this record only from the successful job of the default
+branch workflow, within the existing 14-day window. A partial retry can leave a
+configuration on an earlier attempt: GitHub lists its job again under the new attempt with the
 same times and steps, and the command goes by the first of these rows. When they
 differ, or an attempt lists the job twice, nothing is accepted.
 
@@ -50,14 +59,14 @@ If the downloaded SARIF lacks `properties.maxPaths`, the command recomputes
 the digest with the job's limit, repository, workflow, commit, configuration,
 run, attempt and SARIF upload ID. It compares all results by rule, locations
 and ordered flow steps, ignoring the order of results and data flows and
-GitHub-assigned alert numbers. GitHub returns at most 1,000 steps of one result,
-so the mask marks the results that had more, by their position among the sorted
-places. Of these only the rule and location are compared, and their paths stay
-for investigation only. A mismatch, even from a change in representation, leaves
-all paths of the configuration for investigation only. `unready` and the report
-name for each configuration what did not match first: the job or upload, the
-results or their locations, the number of flows or steps, their lines, or their
-messages. A check of one digit misses a difference once in 16 times, and then a
+GitHub-assigned alert numbers. The mask marks the results that were generated
+with more than 1,000 steps, by their position among the sorted places, however
+few GitHub returns. Of these only the rule and location are compared, and their
+paths stay for investigation only. A mismatch, even from a change in
+representation, leaves all paths of the configuration for investigation only.
+`unready` and the report name for each configuration what did not match first:
+the job or upload, the results or their locations, the number of flows or steps,
+their lines, or their messages. A check of one digit misses a difference once in 16 times, and then a
 later one is named; the digest alone decides. A configuration that does not
 report the finding is compared too, unless its record is `unknown`: when its
 results differ from its record, the finding may be missing there, and the
@@ -336,7 +345,9 @@ result and the ticket for confirmation.
 - **Change** the criteria or the procedure here, in a PR with
   `tests/test_resolve_codeql_alerts.py`. After the merge copy the file and
   update `sha256`; until then the installed version goes on. The saved state
-  stays: open findings keep their tickets.
+  stays: open findings keep their tickets. `limit-sarif-paths.py` runs only in the
+  workflow: a change of it alone takes effect with the merge, and needs neither a
+  copy nor a new `sha256`. Keep its limit equal to `RETURNED` of the command.
 - **Stop** it by removing the `[[upstream.registered]]` section. That takes effect
   at once, also for a run that has begun. The records stay for a later start.
 - **Remove** it by also removing the schedule, the command's file, the two
