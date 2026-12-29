@@ -126,7 +126,7 @@ func TestAFailureInTheEnvironmentIsNamedAndAnsweredAsTheHostRebuildsIt(t *testin
 		{wire.CommandReplyJsonFailure{Type: "ValueError"}, "ValueError", "", false},
 	} {
 		c.failure.Message = "boom"
-		failed, told := failedInEnvironment(c.failure)
+		failed, told := new(Started).failedInEnvironment(c.failure)
 		// Only a failure the caller is told carries its message.
 		if failed.errorType != c.errorType || failed.code != c.code || told != c.told || (failed.message != nil) != c.told {
 			t.Errorf("%+v: %+v %v", c.failure, failed, told)

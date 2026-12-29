@@ -951,3 +951,32 @@ func TestANamedConversationStaysOneSessionUntilALongBreak(t *testing.T) {
 		t.Fatal("kept too long")
 	}
 }
+
+func TestShortArgumentsInRuntimeDiagnostics(t *testing.T) {
+	mask := observability.Redactor{}.WithArguments([]string{"name=tanaka", "佐藤", "limit=3", "a"})
+	for _, tc := range []struct{ input, want string }{
+		{"no such member: tanaka", "no such member: ***"},
+		{"no such member: tanaka.", "no such member: ***."},
+		{"cannot find tanaka. Try again", "cannot find ***. Try again"},
+		{"tanakaが見つかりません", "***が見つかりません"},
+		{"佐藤さんが見つかりません", "***さんが見つかりません"},
+		{"値は3です。3が不正です", "値は***です。***が不正です"},
+		{"config-3.yml 13 /tmp/a/file", "config-3.yml 13 /tmp/a/file"},
+		{"3.14 a.txt data", "3.14 a.txt data"},
+	} {
+		if got := mask.Text(tc.input); got != tc.want {
+			t.Errorf("Text(%q) = %q, want %q", tc.input, got, tc.want)
+		}
+		if got := mask.TextTail(tc.input); got != tc.want {
+			t.Errorf("TextTail(%q) = %q, want %q", tc.input, got, tc.want)
+		}
+	}
+}
+
+func TestPunctuationArgumentsPreservePaths(t *testing.T) {
+	mask := observability.Redactor{}.WithArguments([]string{".", "/", "-", "a"})
+	const input = "config-3.yml 3.14 /tmp/a/file ./a /a --a _a"
+	if got := mask.Text(input); got != input {
+		t.Errorf("got %q, want %q", got, input)
+	}
+}

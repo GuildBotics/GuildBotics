@@ -219,6 +219,13 @@ func TestPatrolCandidateFetchErrorsEndTheBatchAndKeepTheirClass(t *testing.T) {
 			f.faults.Clear()
 			f.faults.Fail("candidates", test.err)
 			f.cycle(t.Context(), test.want, true, "")
+			setting := f.run.opts.Setting
+			diagnostics := setting.Recorder.Diagnostics(setting.Workspace)
+			message := base.T("en", test.err.Error())
+			result, err := diagnostics.SearchTraces(observability.TraceSearch{Query: &message, SearchTranscript: true, Limit: 2}, nil)
+			if err != nil || len(result.(map[string]any)["traces"].([]any)) == 0 {
+				t.Fatalf("missing selection failure %q: %v", message, err)
+			}
 			if len(f.records()) != 0 {
 				t.Fatalf("selection errors admitted a run: %v", f.records())
 			}
@@ -403,6 +410,79 @@ func TestPatrolFailedRepairDoesNotStarveLaterWork(t *testing.T) {
 	f.cycle(t.Context(), failed, true, "")
 	f.faults.Clear()
 	f.cycle(t.Context(), succeeded, true, repairURL)
+}
+
+func TestScheduledFailureDiagnostics(t *testing.T) {
+	for _, kind := range []string{"declaration", "broken index", "service", "runtime", "guest"} {
+		t.Run(kind, func(t *testing.T) {
+			f := newPatrolFixture(t, branviltest.NewWorld(t, nil))
+			setting := f.run.opts.Setting
+			root := filepath.Join(setting.Workspace, ".guildbotics/config")
+			line, event, want := "functions/talk_as topic=private-input", "command.failed", observability.Failed
+			var message string
+			switch kind {
+			case "declaration", "broken index":
+				line = "broken limit=3 a commands"
+				if kind == "broken index" {
+					if err := os.WriteFile(filepath.Join(root, "secrets.yml"), []byte("["), 0o600); err != nil {
+						t.Fatal(err)
+					}
+				}
+				path := filepath.Join(root, "commands", "broken.md")
+				if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, []byte("---\ndescription: invalid: yaml\n---\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				message = "The declaration of " + path + " cannot be read."
+			case "service":
+				f.ticket("Scheduled work")
+				f.faults.Fail("move_ticket", base.ErrServiceUnavailable)
+				line, event, want = TicketCommand, "command.deferred", observability.Deferred
+				message = base.T("en", base.ErrServiceUnavailable.Key())
+			case "runtime", "guest":
+				line += " limit=3 a"
+				f.run.opts.Runner.Inherited = func(name string) (string, bool) { return "fixture-value", name == "OPENAI_API_KEY" }
+				f.run.opts.Runner.Guest = func(context.Context) (environment.Guest, error) {
+					return envtest.Guest(func(context.Context, environment.Entry) (wire.CommandReplyJson, error) {
+						if kind == "guest" {
+							return wire.CommandReplyJson{Failure: &wire.CommandReplyJsonFailure{Type: "ValueError", Message: "limit must not be 3. 3が不正です private-input with fixture-value"}}, nil
+						}
+						return wire.CommandReplyJson{}, errors.New("boot failed at 13 for private-input with fixture-value (3, a)")
+					}), nil
+				}
+				message = "boot failed at 13 for *** with *** (***, ***)"
+				if kind == "guest" {
+					message = "limit must not be ***. ***が不正です *** with ***"
+				}
+			}
+			f.run.opts.Setting.Announce = func(record map[string]any) {
+				if record["type"] == event {
+					if _, ok := record["payload"].(map[string]any)["message"]; ok {
+						t.Error("local diagnostic was announced")
+					}
+				}
+			}
+			f.run.settings.Scheduled, f.run.settings.Routine = true, false
+			if err := os.WriteFile(filepath.Join(root, "team/members", patrolPerson, "member.yml"), []byte("task_schedules: [{command: "+line+", schedules: ['* * * * *']}]\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := f.member.readSchedules(root, f.now.Add(-time.Minute), true); err != nil {
+				t.Fatal(err)
+			}
+			f.member.cycle(t.Context(), f.run, false, f.now)
+			records := f.records()
+			if len(records) != 1 || records[0].Source != "scheduled" || records[0].Status != want {
+				t.Fatal(records)
+			}
+			fact, err := setting.Recorder.Diagnostics(setting.Workspace).Event(records[0].RunID, event)
+			payload, _ := fact["payload"].(map[string]any)
+			if err != nil || payload["message"] != message {
+				t.Fatalf("%s payload = %v, %v, want %q", event, payload, err, message)
+			}
+		})
+	}
 }
 
 func TestScheduledCompletionRetriesItsOwnOccurrence(t *testing.T) {

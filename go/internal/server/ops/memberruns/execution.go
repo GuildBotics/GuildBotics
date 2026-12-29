@@ -351,7 +351,7 @@ func remoteFailure(failure memberrun.RemoteFailure) error {
 		errorType = "AgentRuntimeError"
 	}
 	text := failure.Text
-	return &commands.PlacementFailure{ErrorType: errorType, Say: func(string) string { return text }}
+	return &commands.PlacementFailure{RemoteExecution: true, ErrorType: errorType, Say: func(string) string { return text }}
 }
 
 // captures are the run's session checkpoints: each request saves a tool's

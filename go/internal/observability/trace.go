@@ -263,7 +263,7 @@ func RunCommand[T any](ctx context.Context, t Trace, command, personID string, r
 	if cause := ctx.Err(); cause != nil && errors.Is(err, cause) {
 		failed["error_type"], failed["code"] = "CancelledError", "cancelled"
 	} else {
-		failed["error_type"], failed["code"] = errorType(err), ""
+		failed["error_type"], failed["code"] = ErrorType(err), ""
 		if coded, ok := err.(FailureCode); ok {
 			failed["code"] = coded.Code()
 		}
@@ -283,9 +283,9 @@ func RunCommand[T any](ctx context.Context, t Trace, command, personID string, r
 	return result, err
 }
 
-// errorType is the failure's own name for what failed, else the name of the
+// ErrorType is the failure's own name for what failed, else the name of the
 // error's type.
-func errorType(err error) string {
+func ErrorType(err error) string {
 	if failure, ok := err.(Failure); ok {
 		return failure.ErrorType()
 	}
