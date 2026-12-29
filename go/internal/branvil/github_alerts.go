@@ -124,7 +124,7 @@ func upstreamReadError(err error, guidance string) error {
 		return err
 	}
 	msg := e.message
-	if guidance != "" && (e.status == 401 || e.status == 403 || e.status == 404) {
+	if guidance != "" && e.accessDenied() {
 		msg += " " + guidance
 	}
 	switch {

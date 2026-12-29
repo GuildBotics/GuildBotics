@@ -229,6 +229,11 @@ func (a *App) pullView(ctx context.Context, repo *Repo, p *Pull, tips map[string
 		v.Upstream = upstream.view()
 	}
 	err = a.Store.Read(func(r *store.Reader) error {
+		repair, err := repairIsPull(r, p)
+		if err != nil {
+			return err
+		}
+		v.Repair = repair
 		reviews, err := reviewsOf(r, p)
 		if err != nil {
 			return err

@@ -359,7 +359,9 @@ func (m *member) cycle(ctx context.Context, r *running, wake bool, local time.Ti
 						return refusal
 					}
 					_, refusal := m.runCommand(ctx, r, work.Request, work.Work)
-					if !settled {
+					// A competing run claimed the thread after selection. Leave the
+					// batch pending for ThreadBusy to gate on the next poll.
+					if !settled && (refusal == nil || !refusal.WorkBusy) {
 						settle(ctx, refusal)
 					}
 					return m.disposition(ctx, r, work.Request.Command, refusal)
@@ -635,7 +637,8 @@ func (m *member) selectionFailed(ctx context.Context, r *running, source string,
 	trace := observability.OpenTrace(r.opts.Setting.Recorder.Diagnostics(r.opts.Setting.Workspace), source).
 		Attribute("service_run_id", r.id)
 	_, _ = observability.RunCommand(ctx, trace, TicketCommand, m.person, func(context.Context) (struct{}, error) {
-		return struct{}{}, r.opts.Runner.SelectionFailure(r.opts.Setting, m.language, err)
+		_, failure := r.opts.Runner.SelectionFailure(r.opts.Setting, m.language, err)
+		return struct{}{}, failure
 	})
 	if service, ok := errors.AsType[*base.ServiceError](err); ok && service.IsUnavailable() {
 		return deferred

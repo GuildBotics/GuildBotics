@@ -95,11 +95,34 @@ def test_generated_limit_matches_the_cli_for_each_configuration() -> None:
         assert cli[cli.index("--max-paths") + 1] == limit
         assert f"--sarif-run-property=maxPaths={limit}" in cli
     assert steps["paths"]["env"]["CATEGORY"] == analyze["with"]["category"]
-    assert steps["paths"]["env"]["SARIF_ID"] == "${{ steps.analyze.outputs.sarif-id }}"
+    assert steps["paths"]["env"]["SARIF_ID"] == "${{ steps.upload.outputs.sarif-id }}"
     assert (
         analyze["with"]["output"].replace("${{ runner.temp }}", "$RUNNER_TEMP")
         in steps["paths"]["run"]
     )
+
+
+def test_each_configuration_uploads_its_limited_copy_once() -> None:
+    names = [step.get("id") or step.get("name") for step in JOB["steps"]]
+    steps = dict(zip(names, JOB["steps"], strict=True))
+    order = ["analyze", "Limit the data flows to upload", "upload", "paths"]
+    assert [name for name in names if name in order] == order
+    analyze, limit, upload, _ = (steps[name] for name in order)
+    switch = "vars.CODEQL_ADVANCED_SETUP == 'true'"
+    # Analyze itself uploads nothing when it succeeds.
+    assert (
+        analyze["with"]["upload"] == f"${{{{ {switch} && 'failure-only' || 'never' }}}}"
+    )
+    assert limit["if"] == upload["if"] == switch
+    assert not any("continue-on-error" in step for step in JOB["steps"])
+    assert upload["with"]["category"] == analyze["with"]["category"]
+    source, copy = re.findall(r'"\$RUNNER_TEMP(/[\w-]+)"', limit["run"])
+    assert analyze["with"]["output"] == "${{ runner.temp }}" + source
+    assert upload["with"]["sarif_file"] == "${{ runner.temp }}" + copy
+    uses = [step.get("uses", "") for step in JOB["steps"]]
+    assert sum("codeql-action/upload-sarif@" in name for name in uses) == 1
+    # Artifacts would publish the paths.
+    assert not any("upload-artifact" in name for name in uses)
 
 
 def test_path_writer_uses_project_python() -> None:

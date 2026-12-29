@@ -1,7 +1,12 @@
 package branvil
 
 import (
+	"context"
+	"crypto/tls"
+	"net"
 	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -175,4 +180,54 @@ func TestLandingActionUsesThisPullAndItsConditions(t *testing.T) {
 	check("following")
 	f.Stopped = &problem
 	check("owner_fix_following")
+}
+
+type failedGitHubTransport struct{ cause error }
+
+func (f failedGitHubTransport) RoundTrip(*http.Request) (*http.Response, error) { return nil, f.cause }
+
+func TestGitHubNetworkFailuresOmitRequestAndPeerData(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		cause error
+		want  string
+	}{
+		{&net.DNSError{Name: "private-host"}, "DNS"},
+		{tls.RecordHeaderError{Msg: "private-record"}, "TLS"},
+		{context.DeadlineExceeded, "timed out"},
+	} {
+		g := newGitHub(GitHubConfig{APIURL: "https://github.test"})
+		g.http.Transport = failedGitHubTransport{tc.cause}
+		err := g.get(t.Context(), upstreamUser{token: "private-value"}, "/private-path", nil)
+		if err == nil || !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), "private") {
+			t.Errorf("%s: %v", tc.want, err)
+		}
+	}
+}
+
+func TestGitHubTLSAlert(t *testing.T) {
+	t.Parallel()
+	server := httptest.NewUnstartedServer(http.NotFoundHandler())
+	server.TLS = &tls.Config{MinVersion: tls.VersionTLS13}
+	server.StartTLS()
+	defer server.Close()
+	proxy, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, viaProxy := range []bool{false, true} {
+		g := newGitHub(GitHubConfig{APIURL: server.URL})
+		transport := server.Client().Transport.(*http.Transport).Clone()
+		defer transport.CloseIdleConnections()
+		transport.TLSClientConfig.MaxVersion = tls.VersionTLS12
+		if viaProxy {
+			transport.Proxy = http.ProxyURL(proxy)
+			g.api = "https://github.test"
+		}
+		g.http.Transport = transport
+		err := g.get(t.Context(), upstreamUser{token: "private-value"}, "/private-path", nil)
+		if err == nil || !strings.Contains(err.Error(), "TLS") || strings.Contains(err.Error(), "private") {
+			t.Errorf("proxy=%v: %v", viaProxy, err)
+		}
+	}
 }

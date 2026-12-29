@@ -65,6 +65,14 @@ func ValidAgentRepository(path string) bool {
 }
 
 func (a *Agent) CheckPush(repo string) error {
+	if err := a.checkScope(repo); err != nil {
+		slog.Warn("refused out-of-scope write", "member", a.person, "workspace", a.workspace)
+		return err
+	}
+	return nil
+}
+
+func (a *Agent) checkScope(repo string) error {
 	i := strings.LastIndexByte(repo, '/')
 	if a.workspace == "" || !ValidAgentRepository(repo) || agentFold(repo[:i]) != agentFold(a.workspace) {
 		return base.ErrServiceOutOfScope
@@ -261,7 +269,7 @@ func (a *Agent) OwnCommentBody(ctx context.Context, url string) (string, error) 
 			return "", err
 		}
 	}
-	if err := a.CheckPush(path); err != nil {
+	if err := a.checkScope(path); err != nil {
 		return "", err
 	}
 	number, _ := strconv.ParseUint(key, 10, 64)
@@ -372,6 +380,10 @@ func (a *Agent) Close() {
 	})
 	var failure *base.ServiceError
 	if err != nil && (!errors.As(err, &failure) || !failure.IsNotFound()) {
-		slog.Warn("the member Git token was not revoked", "provider", "branvil")
+		kind := "unknown"
+		if failure != nil {
+			kind = failure.Key()
+		}
+		slog.Warn("the member Git token was not revoked", "provider", "branvil", "error_type", kind)
 	}
 }

@@ -111,14 +111,14 @@ func (a *App) upstreamUser(ctx context.Context, name string) (upstreamUser, erro
 		return upstreamUser{}, noUpstreamAccount()
 	}
 	if _, ok := githubAccount(m); !ok {
-		return upstreamUser{}, errConflictCode("no_account", "%s has no GitHub account in GuildBotics.", m.Name)
+		return upstreamUser{}, errConflictCode("no_account", "%s", base.T("en", "integrations.branvil.api.github_account_missing", "member", m.Name))
 	}
 	if a.secrets.Vault == nil {
 		return upstreamUser{}, errConflictCode("no_account", "The GitHub credential vault is unavailable.")
 	}
 	raw, found, err := a.secrets.Vault.Get(a.secrets.Account(m.Name, "github"))
 	if err != nil {
-		return upstreamUser{}, errConflictCode("no_account", "The GitHub credential of %s cannot be read.", m.Name)
+		return upstreamUser{}, errConflictCode("no_account", "%s", base.T("en", "integrations.branvil.api.github_read", "member", m.Name, "reason", err.Error()))
 	}
 	if !found {
 		return upstreamUser{}, errConflictCode("no_account", "The GitHub credential of %s is not on this machine (backups do not carry it); set it again.", m.Name)
@@ -185,7 +185,7 @@ func (a *App) changeGitHubAccount(ctx context.Context, c *caller, name, provider
 		key := a.secrets.Account(member.Name, provider)
 		prior, found, err := vault.Get(key)
 		if err != nil {
-			return errUnavailable("The credential cannot be read.")
+			return errUnavailable("%s", base.T("en", "integrations.branvil.api.github_read", "member", member.Name, "reason", err.Error()))
 		}
 		if credential == nil {
 			err = vault.Delete(key)
@@ -193,7 +193,7 @@ func (a *App) changeGitHubAccount(ctx context.Context, c *caller, name, provider
 			err = vault.Set(key, string(mustJSON(credential)))
 		}
 		if err != nil {
-			return errUnavailable("The credential cannot be kept or removed.")
+			return errUnavailable("%s", base.T("en", "integrations.branvil.api.github_write", "member", member.Name, "reason", err.Error()))
 		}
 		updated, err := write(a.Store, func(w *store.Writer) (*Member, error) {
 			m, err := memberByName(&w.Reader, member.Name)
@@ -239,7 +239,7 @@ func (a *App) changeGitHubAccount(ctx context.Context, c *caller, name, provider
 				restore = vault.Delete(key)
 			}
 			if restore != nil {
-				return errUnavailable("The previous credential could not be restored.")
+				return errUnavailable("%s", base.T("en", "integrations.branvil.api.github_restore", "member", member.Name, "reason", restore.Error()))
 			}
 			return err
 		}
@@ -526,8 +526,8 @@ func (g *Git) ancestor(ctx context.Context, dir, older, newer string) (bool, err
 	if err != nil {
 		return false, err
 	}
-	if out.Status > 1 {
-		return false, errInternal("could not compare Git commits")
+	if !out.ok() && out.Status != 1 {
+		return false, errInternal("git merge-base failed: " + gitDiagnostic(out.Stderr, older, newer))
 	}
 	return out.ok(), nil
 }

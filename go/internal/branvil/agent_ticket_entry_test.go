@@ -70,7 +70,7 @@ func decodeAgent[T any](t *testing.T, value jsontext.Value) T {
 }
 
 func TestAgentTicketWritesKeepAuthorScopeAndWorkTarget(t *testing.T) {
-	t.Parallel()
+	log := captureServiceLog(t)
 	w, agent, _ := agentFixture(t)
 	ctx := t.Context()
 	create := agentResult[branvil.Written[*branvil.TicketView]](t)
@@ -112,6 +112,9 @@ func TestAgentTicketWritesKeepAuthorScopeAndWorkTarget(t *testing.T) {
 		if !errors.Is(err, base.ErrServiceOutOfScope) {
 			t.Fatalf("cross-scope write = %v", err)
 		}
+	}
+	if strings.Count(log.String(), "out-of-scope write") != 3 {
+		t.Error(log.String())
 	}
 	bad := strings.TrimSuffix(child.View.URL, child.View.Key) + "0" + child.View.Key
 	_, err = agent.CommentTicket(ctx, bad, "wrong key", nil)
@@ -571,5 +574,18 @@ func TestAgentTrackerSearchExcludesPullTitleMatch(t *testing.T) {
 	page := agentResult[branvil.ReadPage](t)(a.Read(ctx, branvil.TrackerTickets, agentRepo, jsontext.Value(`{"text":"Contractneedle-PR-only-match","state":"all"}`), ""))
 	if len(page.Items) != 0 {
 		t.Fatalf("PR title matched a ticket search: %+v", page)
+	}
+}
+
+func TestAgentRevocation(t *testing.T) {
+	log := captureServiceLog(t)
+	w, a, _ := agentFixture(t)
+	if _, err := a.GitCredential(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	w.Stop()
+	a.Close()
+	if !strings.Contains(log.String(), "stopped") {
+		t.Error(log.String())
 	}
 }

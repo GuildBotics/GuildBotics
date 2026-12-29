@@ -13,7 +13,6 @@ import (
 
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/branvil"
-	"guildbotics/go/internal/config"
 	"guildbotics/go/internal/observability"
 	"guildbotics/go/internal/protocol"
 	"guildbotics/go/internal/server/ops/commands"
@@ -263,6 +262,8 @@ func (m *member) holdFailure(ctx context.Context, r *running, store observabilit
 	body := base.T(m.language, key, "hours", "3")
 	if fields.Reason == base.ReasonRateLimited {
 		body = rateLimitNotice(m.language, fields.RetryAfterAt, fields.RetryAfterText)
+	} else if refusal.FailureCategory == commands.RunnerCapacity {
+		body = refusal.Reason
 	} else if spoken := execution.Speak(ctx, body); spoken != "" {
 		body = spoken
 	}
@@ -405,9 +406,9 @@ func ManualTicket(ctx context.Context, opts Options, request protocol.RunRequest
 		return commands.Ran{}, &commands.Refusal{Status: 400, Code: "config_not_found"}
 	}
 	root := filepath.Join(setting.Workspace, ".guildbotics", "config")
-	team, err := config.LoadTeam(root, setting.IdentityRoot)
-	if err != nil {
-		return commands.Ran{}, commands.Defect(setting.Log, err, "ValueError")
+	team, refusal := commands.LoadTeam(setting.Log, root, setting.IdentityRoot)
+	if refusal != nil {
+		return commands.Ran{}, refusal
 	}
 	person, refusal := commands.SelectPerson(team, request.Person)
 	if refusal != nil {
@@ -418,7 +419,8 @@ func ManualTicket(ctx context.Context, opts Options, request protocol.RunRequest
 	}
 	members, err := makeMembers(opts, wallTime(setting.Now().Local()), person.PersonID)
 	if err != nil {
-		return commands.Ran{}, commands.Defect(setting.Log, err, "ValueError")
+		refusal, _ := opts.Runner.SelectionFailure(setting, language, err)
+		return commands.Ran{}, refusal
 	}
 	for _, m := range members {
 		if m.person != person.PersonID {
@@ -431,7 +433,8 @@ func ManualTicket(ctx context.Context, opts Options, request protocol.RunRequest
 		run := &running{opts: opts, members: members, place: place}
 		task, _, err := m.nextTask(ctx, run, "manual")
 		if err != nil {
-			return commands.Ran{}, commands.Defect(setting.Log, err, "ServiceError")
+			refusal, _ := opts.Runner.SelectionFailure(setting, language, err)
+			return commands.Ran{}, refusal
 		}
 		if task == nil {
 			return commands.Ran{}, nil

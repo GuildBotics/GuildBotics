@@ -355,6 +355,15 @@ func TestDiagnosticScenarioTargetsMembersAndRunsReadOnlyProbes(t *testing.T) {
 		refusedTrace["command"] != "diagnostics" || diagnosticFields(t, refusedTrace["attributes"])["run.entry"] == "command" {
 		t.Fatal(refusedTrace, events)
 	}
+	probe := filepath.Join(member, "commands", "diagnostics", "cli_agent.md")
+	replaceFixtureFile(t, probe, "---\nbrain: agent\nread_only: false\n---\nProbe")
+	row = diagnosticRow(t, scenario("?person_id=bob")["errors"], "code", "cli_agent_brain")
+	if !strings.Contains(row["message"].(string), "read-only") {
+		t.Error(row)
+	}
+	if err := os.Remove(probe); err != nil {
+		t.Fatal(err)
+	}
 	brain := filepath.Join(member, "intelligences", "brain_mapping.yml")
 	for _, example := range []struct {
 		mapping, message string

@@ -4,6 +4,7 @@ package branvil
 
 import (
 	"context"
+	"log/slog"
 	"os"
 	"syscall"
 	"time"
@@ -26,13 +27,17 @@ func (l Layout) gitLock(ctx context.Context) (*os.File, error) {
 	if err != nil {
 		return nil, err
 	}
-	for {
+	for waiting := false; ; {
 		err = unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB)
 		if err == nil {
 			return f, nil
 		}
 		if err != unix.EWOULDBLOCK && err != unix.EINTR {
 			break
+		}
+		if !waiting && err == unix.EWOULDBLOCK {
+			slog.Info("waiting for Git from the previous Hub")
+			waiting = true
 		}
 		select {
 		case <-ctx.Done():

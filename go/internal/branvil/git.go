@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -149,6 +150,16 @@ func (g *Git) runInput(ctx context.Context, dir string, env []string, input io.R
 	}, nil
 }
 
+// Keep Git's reason without echoing command arguments or the hook credential.
+func gitDiagnostic(stderr string, private ...string) string {
+	for _, value := range private {
+		if value != "" {
+			stderr = strings.ReplaceAll(stderr, value, "***")
+		}
+	}
+	return upstreamGitFailure(&Output{Stderr: stderr}, "")
+}
+
 // runOK runs a command that must succeed and returns its trimmed stdout.
 func (g *Git) runOK(ctx context.Context, dir string, args ...string) (string, error) {
 	out, err := g.run(ctx, dir, args...)
@@ -156,7 +167,7 @@ func (g *Git) runOK(ctx context.Context, dir string, args ...string) (string, er
 		return "", err
 	}
 	if !out.ok() {
-		return "", errInternal(fmt.Sprintf("git %s failed: %s", strings.Join(args, " "), strings.TrimSpace(out.Stderr)))
+		return "", errInternal(fmt.Sprintf("git %s failed: %s", args[0], gitDiagnostic(out.Stderr, args...)))
 	}
 	return strings.TrimSpace(out.text()), nil
 }
@@ -559,7 +570,10 @@ func removeStaleLocks(dir string) error {
 				return filepath.SkipDir
 			}
 			if entry.Type().IsRegular() && strings.HasSuffix(path, ".lock") {
-				return os.Remove(path)
+				if err := os.Remove(path); err != nil {
+					return err
+				}
+				slog.Warn("removed stale Git lock", "path", path)
 			}
 			return nil
 		})

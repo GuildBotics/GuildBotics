@@ -1450,3 +1450,13 @@ func waitForConfigSwitch(t *testing.T, f setupFixture) {
 		}
 	}
 }
+
+func TestInitBrokenRegistry(t *testing.T) {
+	t.Parallel()
+	f := newSetupFixture(t, servertest.Options{})
+	replaceFixtureFile(t, filepath.Join(f.Data(), "workspaces.json"), "[")
+	r := f.request(t, "POST", "/config/init", map[string]any{"config_dir": f.config(), "language": "en"}, 400)
+	if r.JSON(t)["code"] != "invalid_workspace_location" || !strings.Contains(r.JSON(t)["message"].(string), "workspaces.json") {
+		t.Fatal(string(r.Body))
+	}
+}

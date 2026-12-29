@@ -481,12 +481,13 @@ func (s *session) readiness(record observability.RunRecord, remains bool, status
 			urls = append(urls, url)
 		}
 	}
-	repairRetry := slices.Contains(evidenceTypes(record), "checks_retry")
+	needsRepairPull := inv.Repair && inv.WorkKind != "pull_request_review" && status == observability.Done &&
+		!slices.Contains(evidenceTypes(record), "checks_retry")
 	ticket := inv.WorkKind == "ticket"
 	if inv.WorkKind == "pull_request" {
 		add(inv.WorkIdentity)
 	}
-	if len(urls) == 0 && !ticket && !inv.Repair {
+	if len(urls) == 0 && !ticket && !needsRepairPull {
 		return []*branvil.Readiness{}, nil
 	}
 	code, err := s.agent("code_hosting_service")
@@ -534,27 +535,18 @@ func (s *session) readiness(record observability.RunRecord, remains bool, status
 		if err != nil {
 			return nil, err
 		}
-		if pull.State != "open" || !strings.EqualFold(pull.Author, inv.PersonID) {
+		if pull.State != "open" {
 			continue
 		}
-		if inv.Repair && status == observability.Done && !repairRetry {
-			links, err := code.LinkedTickets(s.ctx, url)
+		if needsRepairPull {
+			linked, err := s.linksRepairTicket(code.LocalTicketLinks(pull))
 			if err != nil {
 				return nil, err
 			}
-			tickets, err := s.agent("ticket_service")
-			if err != nil {
-				return nil, err
-			}
-			for _, link := range links {
-				t, err := tickets.TicketView(s.ctx, link.URL)
-				if err != nil {
-					tickets.Close()
-					return nil, err
-				}
-				repairRetry = repairRetry || t.Repair
-			}
-			tickets.Close()
+			needsRepairPull = !linked
+		}
+		if !strings.EqualFold(pull.Author, inv.PersonID) {
+			continue
 		}
 		report, err := code.Readiness(s.ctx, url, false, branvil.MaxAgentLogTail)
 		if err != nil {
@@ -562,10 +554,29 @@ func (s *session) readiness(record observability.RunRecord, remains bool, status
 		}
 		results = append(results, report)
 	}
-	if inv.Repair && status == observability.Done && !repairRetry {
+	if needsRepairPull {
 		return nil, capability.Refusal("capabilities.task_runs.repair_required")
 	}
 	return results, nil
+}
+
+// Unlike patrol, completion still counts a repair ticket closed by verification during the run.
+func (s *session) linksRepairTicket(links []branvil.LinkView) (bool, error) {
+	tickets, err := s.agent("ticket_service")
+	if err != nil {
+		return false, err
+	}
+	defer tickets.Close()
+	for _, link := range links {
+		ticket, err := tickets.TicketView(s.ctx, link.URL)
+		if err != nil {
+			return false, err
+		}
+		if ticket.Repair {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func evidenceURLs(items []any) []string {

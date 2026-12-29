@@ -2245,6 +2245,96 @@ def test_a_finding_too_long_to_return_holds_no_other(
     assert "ステップ" not in text
 
 
+def uploaded(tmp_path: Path, report: Json) -> Json:
+    """Run the workflow's writer of the copy that is uploaded."""
+    directory, upload = tmp_path / "generated", tmp_path / "upload"
+    directory.mkdir()
+    source = directory / "go.sarif"
+    source.write_text(json.dumps(report))
+    script = SKILL / "limit-sarif-paths.py"
+    done = subprocess.run(
+        [sys.executable, "-I", str(script), str(directory), str(upload)],
+        capture_output=True,
+        text=True,
+    )
+    assert "store" not in done.stdout + done.stderr
+    assert json.loads(source.read_text()) == report
+    if done.returncode:
+        assert not upload.exists()
+        raise ValueError(done.stderr)
+    [copy] = upload.iterdir()
+    return json.loads(copy.read_text())
+
+
+@pytest.mark.parametrize(
+    ("lengths", "kept"),
+    [
+        ((400, 599), [0, 1]),
+        ((400, 600), [0, 1]),
+        ((600, 2, 399), [1, 2]),
+        ((500, 400, 500, 100), [0, 1, 3]),
+        ((999,), [0]),
+        ((1000,), [0]),
+        # No data flow fits: the shortest stays whole here, for GitHub to cut.
+        ((1001,), [0]),
+        ((1200, 1001, 1001), [1]),
+    ],
+)
+def test_the_upload_has_every_finding_and_only_whole_paths(
+    tmp_path: Path, lengths: tuple[int, ...], kept: list[int]
+) -> None:
+    # The first step tells the data flows apart.
+    flows = [[100 + n, *[12] * (size - 2), 9] for n, size in enumerate(lengths)]
+    findings = FINDING, ("go/path-injection", 9, flows), ("go/zipslip", 7, [[12, 7]])
+    report = generated(*findings)
+    _, long, plain = report["runs"][0]["results"]
+    del plain["codeFlows"]  # as of a rule without paths
+    copy = uploaded(tmp_path, report)
+    long["codeFlows"] = [long["codeFlows"][n] for n in kept]
+    if sum(lengths) > upkeep.RETURNED:
+        report["runs"][0]["properties"] = {}
+    assert copy == report
+
+
+def test_results_that_cannot_be_limited_are_not_uploaded(tmp_path: Path) -> None:
+    report = generated(FINDING)
+    [thread] = report["runs"][0]["results"][0]["codeFlows"][0]["threadFlows"]
+    del thread["locations"]
+    with pytest.raises(ValueError, match="KeyError"):
+        uploaded(tmp_path, report)
+
+
+@pytest.mark.parametrize("recorded", [True, False])
+def test_paths_left_out_of_the_upload_are_never_whole(
+    world: World, tmp_path: Path, recorded: bool
+) -> None:
+    """Though fewer steps than GitHub returns are left. Without the record, as
+    for a pull request, the upload itself must not claim a limit."""
+    world.commit({"store/store.go": STORE + "// more\n" * 60})
+    world.alert(7)
+    world.alert(8)
+    world.analyze(7, 8)
+    [run] = uploaded(tmp_path, generated(FINDING, LONG))["runs"]
+    rule, line, flows = LONG
+    count = len(run["results"][1]["codeFlows"])
+    assert count == 1000 // 41
+    record_paths(world, tmp_path, (7, FINDING), (8, LONG))
+    # Of equally long data flows the first ones are uploaded.
+    world.reports[1] = returned((7, FINDING), (8, (rule, line, flows[:count])))
+    if not recorded:
+        del world.jobs[1][0]["steps"]
+        world.reports[1]["runs"][0]["properties"] = run["properties"]
+    world.run()
+    [ticket] = world.opened("yuki")
+    whole, partial = (world.material(ticket)[n]["evidence"] for n in ("7", "8"))
+    assert ("unready" not in whole) is recorded
+    assert partial["flows"] and partial["unready"]
+    world.judge(ticket["url"], "yuki", {"alert": 8, "verdict": "false_positive"})
+    world.run()
+    assert not world.opened("aiko")
+    assert world.alerts[8]["state"] == "open"
+
+
 def test_paths_as_long_as_github_returns_are_never_whole(world: World) -> None:
     """Without a record, as for a pull request."""
     world.commit({"store/store.go": STORE + "// more\n" * 60})

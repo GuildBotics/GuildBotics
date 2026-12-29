@@ -937,3 +937,41 @@ func assertOtherRuns(t *testing.T, f *servertest.Fixture, ids []string) {
 		t.Fatalf("other runs: %v", people)
 	}
 }
+
+func TestManualPatrolExplainsFailure(t *testing.T) {
+	t.Parallel()
+	f, _ := runFixture(t, nil)
+	run := func(want string) {
+		t.Helper()
+		r := f.Call(t, "POST", runPath, map[string]any{"command": patrol, "person": member})
+		if r.Status != 400 || !strings.Contains(r.JSON(t)["message"].(string), want) {
+			t.Errorf("%d %s", r.Status, r.Body)
+		}
+	}
+	run("This service does not support the operation.")
+	replaceFixtureFile(t, filepath.Join(f.Workspace(), ".guildbotics/config/team/project.yml"), "[")
+	run("project.yml")
+}
+
+func TestCapacityComment(t *testing.T) {
+	t.Parallel()
+	f, s, path := memberRunFixture(t, nil)
+	settings := s.Service.App.CISettings()
+	limits := settings.Limits()
+	limits.MemoryReservePercent = 100
+	if err := settings.SetLimits("", limits); err != nil {
+		t.Fatal(err)
+	}
+	ticket := readyFixtureTicket(t, s, path, "Capacity")
+	setRoutine(t, f, patrol, 3)
+	if start := f.Call(t, "POST", schedulerURL+"/start", map[string]any{}); start.Status != 200 {
+		t.Fatal(start.Status)
+	}
+	id := firstRun(t, f)
+	finished(t, f, id)
+	stopScheduler(t, f, true)
+	comments := s.OK(path+ticket[strings.LastIndex(ticket, "/"):]+"/comments", branviltest.OwnerToken).Items("items")
+	if len(comments) != 1 || !strings.Contains(comments[0].S("body"), "memory limit") {
+		t.Fatalf("comments %v", comments)
+	}
+}

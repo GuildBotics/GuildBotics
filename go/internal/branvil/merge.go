@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 	"sync"
@@ -261,12 +262,9 @@ func (a *App) mergeLocked(ctx context.Context, repo *Repo, number uint64, input 
 }
 
 func (g *Git) mergeCommit(ctx context.Context, dir, base, head, tree, message string) (string, error) {
-	out, err := g.run(ctx, dir, "merge-base", "--is-ancestor", base, head)
-	if err != nil || out.ok() {
+	fastForward, err := g.ancestor(ctx, dir, base, head)
+	if err != nil || fastForward {
 		return head, err
-	}
-	if out.Status != 1 {
-		return "", errInternal("Git could not compare the merge parents")
 	}
 	author := []string{"GIT_AUTHOR_NAME=GuildBotics", "GIT_AUTHOR_EMAIL=guildbotics@localhost"}
 	return g.commitTree(ctx, dir, author, tree, message, base, head)
@@ -487,7 +485,9 @@ func (a *App) recoverJournal(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
+		action := "discarded pending merge"
 		if refs[entry.Ref] == entry.New {
+			action = "completed pending merge"
 			_, err = a.finishMerge(ctx, repo, entry)
 		} else {
 			err = a.clearJournal(entry.ID)
@@ -495,6 +495,7 @@ func (a *App) recoverJournal(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
+		slog.Info(action, "repo", repo.Path, "pull", entry.Op.Number)
 	}
 	return nil
 }

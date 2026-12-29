@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -73,8 +74,15 @@ func startCrashFixture(t *testing.T, w *branviltest.World, failpoint string) (st
 	}
 }
 
+func captureServiceLog(t *testing.T) *bytes.Buffer {
+	var log bytes.Buffer
+	previous := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	slog.SetDefault(slog.New(slog.NewTextHandler(&log, nil)))
+	return &log
+}
+
 func TestStartupCompletesOrDropsTheJournaledMerge(t *testing.T) {
-	t.Parallel()
 	for _, phase := range []string{"before", "after"} {
 		t.Run(phase, func(t *testing.T) {
 			w := branviltest.NewWorld(t, nil)
@@ -112,7 +120,11 @@ func TestStartupCompletesOrDropsTheJournaledMerge(t *testing.T) {
 			if main != want {
 				t.Fatalf("Git main at %s, want %s", main, want)
 			}
+			log := captureServiceLog(t)
 			w.Restart()
+			if !strings.Contains(log.String(), map[string]string{"before": "discarded pending merge", "after": "completed pending merge"}[phase]) {
+				t.Error(log.String())
+			}
 			after := w.OK(path, w.Mira)
 			closed := w.OK(w.RepoPath()+"/tickets/1", w.Mira).S("state") == "closed"
 			if after.B("merged") != (phase == "after") || closed != (phase == "after") {
@@ -158,7 +170,7 @@ func TestStartupRecordsPushWhenPostReceiveCrashes(t *testing.T) {
 }
 
 func TestStartupRemovesStaleGitLocks(t *testing.T) {
-	t.Parallel()
+	log := captureServiceLog(t)
 	w := branviltest.NewWorld(t, nil)
 	w.PushChange("feature", "f.txt", "one")
 	w.OpenPull("feature", []any{})
@@ -174,6 +186,9 @@ func TestStartupRemovesStaleGitLocks(t *testing.T) {
 		}
 	}
 	w.Restart()
+	if strings.Count(log.String(), "removed stale Git lock") != 3 {
+		t.Error(log.String())
+	}
 	w.PushChange("feature", "f.txt", "two")
 	path := landPath(w, 1)
 	w.Want(200, "POST", path+"/merge", w.Owner, mergeInputFor(w.OK(path, w.Owner)))

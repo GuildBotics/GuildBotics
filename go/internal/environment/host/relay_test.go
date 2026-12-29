@@ -1,11 +1,13 @@
 package host
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -163,7 +165,9 @@ func TestGatewayRevocationStopsAnUpstreamStreamBeforeItsNextChunk(t *testing.T) 
 }
 
 func TestGatewayStopsAfterTwoUnauthorizedAnswersAndNeverFollowsRedirects(t *testing.T) {
-	t.Parallel()
+	var logged bytes.Buffer
+	defer slog.SetDefault(slog.Default())
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
 	for _, test := range []struct {
 		name   string
 		status int
@@ -214,6 +218,9 @@ func TestGatewayStopsAfterTwoUnauthorizedAnswersAndNeverFollowsRedirects(t *test
 			body, err := io.ReadAll(res.Body)
 			if err != nil || res.StatusCode != test.want {
 				t.Fatalf("response %d: %q %v", res.StatusCode, body, err)
+			}
+			if test.name == "encoded" && !strings.Contains(logged.String(), "encoded response") {
+				t.Error(logged.String())
 			}
 			if test.status == http.StatusUnauthorized {
 				if called.Load() != 2 || len(refused) != 3 || <-refused != "" || <-refused != "old" || <-refused != "fresh" ||

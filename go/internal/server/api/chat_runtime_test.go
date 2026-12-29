@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -1082,11 +1083,20 @@ func TestMemberStatusWhileSharingChatThread(t *testing.T) {
 	t.Run("completion", func(t *testing.T) { testSharedChatThread(t, false) })
 	t.Run("pause", func(t *testing.T) { testSharedChatThread(t, true) })
 }
-func testSharedChatThread(t *testing.T, pause bool) {
-	t.Parallel()
-	turns := make(chan chatTurn, 4)
-	release := make(chan struct{})
-	f, _ := runFixture(t, func(ctx context.Context, e environment.Entry) (wire.CommandReplyJson, error) {
+
+func nextChatTurn(t *testing.T, turns <-chan chatTurn) chatTurn {
+	t.Helper()
+	select {
+	case turn := <-turns:
+		return turn
+	case <-time.After(15 * time.Second):
+		t.Fatal("no chat run")
+		return chatTurn{}
+	}
+}
+
+func sharedChatGuest(turns chan<- chatTurn, release <-chan struct{}) envtest.Guest {
+	return func(ctx context.Context, e environment.Entry) (wire.CommandReplyJson, error) {
 		turn, err := turnOf(e)
 		if err != nil {
 			return wire.CommandReplyJson{}, err
@@ -1101,7 +1111,14 @@ func testSharedChatThread(t *testing.T, pause bool) {
 			return wire.CommandReplyJson{}, err
 		}
 		return wire.CommandReplyJson{}, hostMember(ctx, e, "Done.", "chat", "complete", "--status", "done")
-	})
+	}
+}
+
+func testSharedChatThread(t *testing.T, pause bool) {
+	t.Parallel()
+	turns := make(chan chatTurn, 4)
+	release := make(chan struct{})
+	f, _ := runFixture(t, sharedChatGuest(turns, release))
 	configureChat(t, f, "local")
 	addAgent(t, f, "helper", "Helper", true)
 	replaceFixtureFile(t, configPath(f, "team/members/helper/member.yml"), "is_active: true\nmessage_channels:\n- name: general\n  chat: {channel_id: C1}\n")
@@ -1110,16 +1127,7 @@ func testSharedChatThread(t *testing.T, pause bool) {
 	replaceFixtureFile(t, channel, chatMessage("M1", "M1", address+"@local-helper both"))
 	f.RunService(t)
 	defer stopScheduler(t, f, true)
-	next := func() chatTurn {
-		t.Helper()
-		select {
-		case turn := <-turns:
-			return turn
-		case <-time.After(15 * time.Second):
-			t.Fatal("no chat run")
-			return chatTurn{}
-		}
-	}
+	next := func() chatTurn { return nextChatTurn(t, turns) }
 	first := next()
 	names := map[string]string{member: "Fixture Member", "helper": "Helper"}
 	owner := strings.TrimPrefix(first.Invocation.Work.Chat.SelfUserID, "local-")
@@ -1186,18 +1194,39 @@ func testSharedChatThread(t *testing.T, pause bool) {
 	}
 }
 
+type sharedThreadTransport struct {
+	http.RoundTripper
+	selected atomic.Int32
+	ready    chan struct{}
+}
+
+func (s *sharedThreadTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	// Both dispatchers must pass ThreadBusy before either run can start.
+	if strings.HasSuffix(req.URL.Path, "/conversations.replies") {
+		if s.selected.Add(1) == 2 {
+			close(s.ready)
+		}
+		select {
+		case <-s.ready:
+		case <-req.Context().Done():
+			return nil, req.Context().Err()
+		}
+	}
+	return s.RoundTripper.RoundTrip(req)
+}
+
 func TestMemberStatusWhileSharingSlackThread(t *testing.T) {
 	t.Parallel()
 	slack := slacktest.New(t)
+	transport := &sharedThreadTransport{RoundTripper: slack.Transport, ready: make(chan struct{})}
+	turns := make(chan chatTurn, 2)
+	release := make(chan struct{})
 	slack.BotUsers = map[string]string{"Bearer xoxb-peer": "U0PEER"}
 	ts := fmt.Sprintf("%d.000100", time.Now().Unix())
 	slack.SetMessages(map[string]any{"type": "message", "channel": "C0GENERAL", "user": "U0OWNER", "text": "<@U01234567> <@U0PEER> both", "ts": ts})
 	pkg := must(filepath.Abs("../../../../guildbotics"))
-	guest := envtest.Guest(func(ctx context.Context, e environment.Entry) (wire.CommandReplyJson, error) {
-		<-ctx.Done()
-		return wire.CommandReplyJson{}, ctx.Err()
-	})
-	f, _ := runFixtureIn(t, servertest.New(t, servertest.Options{Guest: guest, Package: pkg, ChatTransport: slack.Transport}), pkg)
+	guest := sharedChatGuest(turns, release)
+	f, _ := runFixtureIn(t, servertest.New(t, servertest.Options{Guest: guest, Package: pkg, ChatTransport: transport}), pkg)
 	configureSlack(t, f, slacktest.Base)
 	addAgent(t, f, "peer", "Peer", true)
 	replaceFixtureFile(t, configPath(f, "team/members/peer/member.yml"), "is_active: true\nmessage_channels:\n- name: general\n  chat: {channel_id: C0GENERAL}\n")
@@ -1229,6 +1258,13 @@ func TestMemberStatusWhileSharingSlackThread(t *testing.T) {
 	}
 	if lookups != 2 {
 		t.Fatalf("got %d identity lookups, want one per member", lookups)
+	}
+	first := nextChatTurn(t, turns)
+	release <- struct{}{}
+	second := nextChatTurn(t, turns)
+	status := f.Call(t, "GET", api.Prefix+"/members/status", nil).JSON(t)
+	if first.Invocation.Work.Chat.SelfUserID == second.Invocation.Work.Chat.SelfUserID || len(status["thread_waits"].([]any)) != 0 {
+		t.Fatalf("handoff: %v", status)
 	}
 }
 

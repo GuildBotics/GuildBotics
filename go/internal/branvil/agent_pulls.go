@@ -96,7 +96,18 @@ func (a *Agent) LinkedTickets(ctx context.Context, url string) ([]LinkView, erro
 	if err != nil {
 		return nil, err
 	}
-	return p.Tickets, nil
+	return a.LocalTicketLinks(p), nil
+}
+
+// LocalTicketLinks excludes external references from work and completion decisions.
+func (a *Agent) LocalTicketLinks(p *PullView) []LinkView {
+	var links []LinkView
+	for _, link := range p.Tickets {
+		if _, _, ok := parseItemURL(a.app.BaseURL, link.URL, "tickets"); ok {
+			links = append(links, link)
+		}
+	}
+	return links
 }
 
 func (a *Agent) TicketBase(ctx context.Context, repo, key string) (string, error) {
