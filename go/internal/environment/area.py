@@ -3,6 +3,7 @@
 import asyncio
 import ctypes
 import os
+import re
 import signal
 import socket
 import subprocess
@@ -13,6 +14,7 @@ action, work, *args = sys.argv[1:]
 area = "/run/areas/" + work
 net = "/run/netns/" + work
 group = "/sys/fs/cgroup/work-" + work
+CAP_SETFCAP = 31  # Codex maps uid 0 into its sandbox.
 
 
 def enter(cwd, *command):
@@ -49,9 +51,37 @@ def drop_privileges():
         raise OSError("no_new_privs")
     last = int(Path("/proc/sys/kernel/cap_last_cap").read_text())
     for cap in range(last + 1):
+        if cap == CAP_SETFCAP:
+            continue
         present = prctl(23, cap, 0, 0, 0)  # PR_CAPBSET_READ
         if present < 0 or (present and prctl(24, cap, 0, 0, 0)):  # PR_CAPBSET_DROP
             raise OSError("capability drop")
+
+
+def isolate():
+    libc = ctypes.CDLL(None)
+    vm_proc = os.open("/proc", os.O_DIRECTORY)
+    with open("/proc/self/ns/mnt", "rb") as vm, open(area, "rb") as ns:
+        os.setns(ns.fileno())
+        # Sandboxes write /proc/PID/uid_map. The rest controls the whole VM.
+        proc = """mount -t proc proc /proc
+for p in /proc/[!0-9]*; do [ -L "$p" ] || mount -o bind,ro "$p" "$p"; done"""
+        subprocess.run(["sh", "-ec", proc], check=True)
+        # A whole /proc or /sys, even one that the VM's root covers, would let
+        # a nested namespace mount a writable one. Leave only the work's tree.
+        # open_tree(AT_FDCWD, "/", AT_RECURSIVE | OPEN_TREE_CLONE)
+        tree = libc.syscall(428, -100, b"/", 0x8001)
+        while not libc.umount2(b"/", 2):  # MNT_DETACH
+            os.setns(ns.fileno())
+        with open(os.open("self/mountinfo", os.O_RDONLY, dir_fd=vm_proc)) as left:
+            if any(re.search(" - (proc|sysfs) ", line) for line in left):
+                raise OSError("VM mounts")
+        # move_mount(tree, "", AT_FDCWD, "/", MOVE_MOUNT_F_EMPTY_PATH)
+        if libc.syscall(429, tree, b"", -100, b"/", 4):
+            raise OSError("work mounts")
+        os.close(tree)
+        os.setns(vm.fileno())
+    os.close(vm_proc)
 
 
 async def pipe(reader, writer):
@@ -145,17 +175,18 @@ def start(readonly, host, *routes):
     if not init:
         os.close(r)
         os.set_inheritable(w, True)
+        isolate()
         os.execlp(
             "nsenter",
             "nsenter",
             "--net=" + net,
             "--mount=" + area,
-            "sh",
-            "-ec",
-            "mount -t proc -o ro proc /proc; "
-            "exec setpriv --bounding-set=-all --no-new-privs "
-            '/opt/guildbotics/venv/bin/python -I -c "$1" "$2"',
-            "sh",
+            "setpriv",
+            "--bounding-set=-all",
+            "--no-new-privs",
+            "/opt/guildbotics/venv/bin/python",
+            "-I",
+            "-c",
             REAPER,
             str(w),
         )
