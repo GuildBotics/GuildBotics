@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/textproto"
 	"os"
@@ -97,7 +98,15 @@ func gitChallenge(w http.ResponseWriter) {
 func (a *App) serveGit(w http.ResponseWriter, r *http.Request, repo *Repo, member *Member, service string) {
 	timeout := time.Duration(a.Config.Limits.GitHTTPTimeoutSecs) * time.Second
 	ctx, cancel := context.WithTimeout(r.Context(), timeout)
-	defer cancel()
+	stderr := &capped{limit: maxStderr}
+	defer func() {
+		cancel()
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			slog.Warn("Git HTTP timed out", "repo", repo.Path, "stderr", gitDiagnostic(string(stderr.buf), a.hookKey))
+		} else if len(stderr.buf) > 0 {
+			slog.Warn("Git HTTP stderr", "repo", repo.Path, "stderr", gitDiagnostic(string(stderr.buf), a.hookKey))
+		}
+	}()
 	deadline, _ := ctx.Deadline()
 	controller := http.NewResponseController(w)
 	_ = controller.SetReadDeadline(deadline)
@@ -165,7 +174,7 @@ func (a *App) serveGit(w http.ResponseWriter, r *http.Request, repo *Repo, membe
 		return
 	}
 	defer stdout.Close()
-	cmd.Stderr = &capped{limit: maxStderr}
+	cmd.Stderr = stderr
 	if err := cmd.Start(); err != nil {
 		http.Error(w, "Cannot start Git.", http.StatusInternalServerError)
 		return

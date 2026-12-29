@@ -250,7 +250,7 @@ func (a *Agent) Read(ctx context.Context, resource Resource, subject string, par
 			if !ok || !ci.ValidAttemptID(id) {
 				return ReadPage{}, base.ErrServiceNotFound
 			}
-			if err := a.CheckPush(path); err != nil {
+			if err := a.checkScope(path); err != nil {
 				return ReadPage{}, err
 			}
 			log, err := a.app.JobLog(ctx, c, path, id, uint64(q.tail))
@@ -358,7 +358,7 @@ func (a *Agent) readBoardTracker(c *caller, subject string, q readConditions, cu
 }
 
 func (a *Agent) ciAttempts(c *caller, path string, q readConditions, page *pageReq) (Page[AttemptSummary], error) {
-	if err := a.CheckPush(path); err != nil {
+	if err := a.checkScope(path); err != nil {
 		return Page[AttemptSummary]{}, err
 	}
 	repo, err := a.app.visible(c, path)

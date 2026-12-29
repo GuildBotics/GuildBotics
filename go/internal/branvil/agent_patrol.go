@@ -138,7 +138,7 @@ func agentTime(s string) *time.Time {
 }
 
 func (a *Agent) availableTicket(t *TicketView) bool {
-	return t.State == "open" && !t.Interactive && t.InteractiveAncestor == nil && a.CheckPush(t.Repository) == nil
+	return t.State == "open" && !t.Interactive && t.InteractiveAncestor == nil && a.checkScope(t.Repository) == nil
 }
 
 func (a *Agent) boardCards(c *caller, lane *string, comments string) ([]CardView, error) {

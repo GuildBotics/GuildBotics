@@ -314,6 +314,7 @@ func (x *relayRequest) modify(res *http.Response) error {
 	}
 	for _, value := range res.Header.Values("Content-Encoding") {
 		if value != "identity" {
+			slog.Warn("refused encoded response from AI CLI upstream")
 			return errors.New("upstream returned an encoded response")
 		}
 	}

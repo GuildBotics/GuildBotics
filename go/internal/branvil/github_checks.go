@@ -3,9 +3,11 @@ package branvil
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
-
 	"strconv"
+
+	"guildbotics/go/internal/base"
 )
 
 type HostCheck struct {
@@ -91,6 +93,9 @@ func (a *App) readGitHubChecks(ctx context.Context, who upstreamUser, x *publish
 	}
 	workflows, err := githubPages[githubWorkflow](ctx, g, who, repoPath+"/actions/runs?head_sha="+githubEscape(head, false)+"&", "workflow_runs")
 	if err != nil {
+		if e, ok := errors.AsType[*githubError](err); ok && e.accessDenied() {
+			err = fmt.Errorf("%w %s", err, base.T("en", "integrations.branvil.api.github_actions_access"))
+		}
 		failure(err)
 		return
 	}

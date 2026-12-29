@@ -3,6 +3,7 @@ package branvil_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -13,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/branvil"
 	"guildbotics/go/internal/branvil/branviltest"
 	"guildbotics/go/internal/runner/ci"
@@ -263,4 +265,62 @@ func TestOnlyInternalGitCredentialsPush(t *testing.T) {
 	}
 	w.Member(w.Owner, "builder", "runner")
 	w.Want(403, "POST", "/members/builder/tokens", w.Owner, map[string]any{"label": "runner-join"})
+}
+
+func TestGitHTTPFailure(t *testing.T) {
+	w := branviltest.NewWorld(t, nil)
+	log := captureServiceLog(t)
+	git := filepath.Join(t.TempDir(), "git")
+	if err := os.WriteFile(git, []byte("#!/bin/sh\necho 'fatal: invalid repository' >&2\nexec sleep 30\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	cfg := *w.Service.Config
+	cfg.Limits.GitHTTPTimeoutSecs = 1
+	app := branvil.NewApp(&cfg, w.URL, w.Service.Store, w.Vault, git)
+	defer app.Close()
+	req := httptest.NewRequest("GET", w.URL+"/git/acme/demo.git/info/refs?service=git-upload-pack", nil)
+	req.SetBasicAuth("rowan", w.Rowan)
+	rec := httptest.NewRecorder()
+	app.Handler().ServeHTTP(rec, req)
+	if rec.Code != 503 || !strings.Contains(log.String(), "invalid repository") || !strings.Contains(log.String(), "timed out") {
+		t.Errorf("%d %s", rec.Code, log.String())
+	}
+}
+
+func TestGitComparisonFailures(t *testing.T) {
+	log := captureServiceLog(t)
+	w, a, _ := agentFixture(t)
+	head := w.PushChange("feature", "f.txt", "change")
+	pull := agentResult[branvil.AgentPullCreated](t)(a.CreatePull(t.Context(), agentRepo, branvil.NewPull{Head: "feature", Title: "Checked"})).View
+	git := filepath.Join(t.TempDir(), "git")
+	script := `#!/bin/sh
+case "$3 $4" in
+  'merge-base --is-ancestor'|'rev-list --count')
+    echo "fatal: missing object $5" >&2
+    exit 128 ;;
+esac
+exec "` + branviltest.GitPath(t) + `" "$@"
+`
+	if err := os.WriteFile(git, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	app := branvil.NewApp(w.Service.Config, w.URL, w.Service.Store, w.Vault, git)
+	defer app.Close()
+	app.SetHost(branviltest.Host{})
+	path := landPath(w, 1)
+	body, _ := json.Marshal(mergeInputFor(w.OK(path, w.Owner)))
+	req := httptest.NewRequest("POST", w.URL+branvil.APIPrefix+path+"/merge", bytes.NewReader(body))
+	req.Header.Set("Authorization", "Bearer "+w.Owner)
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	app.Handler().ServeHTTP(rec, req)
+	if rec.Code != 500 || !strings.Contains(log.String(), "missing object") {
+		t.Errorf("%d %s %s", rec.Code, rec.Body, log.String())
+	}
+	wait := statusReason(t, base.WorkflowStatusFields{Reason: base.ReasonAwaitingChecks, PersonID: "rowan", RunID: "id", Head: head, WorkKind: "ticket", WorkIdentity: "ticket-url"})
+	history := branvil.NewRunHistory([]branvil.RecordedRun{{URL: pull.URL, Completed: true, States: []branvil.RecordedState{{URL: pull.URL, Status: wait}}}})
+	agent := app.Agent(branviltest.WS, "rowan", "Rowan", nil)
+	if task, err := agent.RefreshPullRequest(t.Context(), pull.URL, history); task != nil || err != nil || !strings.Contains(log.String(), "skipping pull") || strings.Contains(log.String(), head) {
+		t.Errorf("%v %v %s", task, err, log.String())
+	}
 }

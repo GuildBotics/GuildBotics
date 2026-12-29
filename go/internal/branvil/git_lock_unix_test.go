@@ -3,8 +3,10 @@
 package branvil
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,7 +17,9 @@ import (
 )
 
 func TestAGitChildHoldsTheServiceLockAfterItsParentClosesIt(t *testing.T) {
-	t.Parallel()
+	var logged bytes.Buffer
+	defer slog.SetDefault(slog.Default())
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
 	layout := Layout(t.TempDir())
 	if err := layout.Create(); err != nil {
 		t.Fatal(err)
@@ -57,6 +61,9 @@ func TestAGitChildHoldsTheServiceLockAfterItsParentClosesIt(t *testing.T) {
 			lock.Close()
 		}
 		t.Fatalf("another service obtained the running child's lock: %v", err)
+	}
+	if !bytes.Contains(logged.Bytes(), []byte("waiting for Git")) {
+		t.Error(logged.String())
 	}
 	writer.Close()
 	if err := child.Wait(); err != nil {
