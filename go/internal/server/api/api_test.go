@@ -491,25 +491,39 @@ func TestTheCodeHostAnswersOnceAttached(t *testing.T) {
 func TestHealthNamesTheServerItsWorkspaceAndThisMachine(t *testing.T) {
 	t.Parallel()
 	f := servertest.New(t, servertest.Options{})
-	first := f.Call(t, "GET", api.Prefix+"/health", nil)
-	if first.Status != http.StatusOK {
-		t.Fatalf("%d %s", first.Status, first.Body)
+	type health struct {
+		Status      string `json:"status"`
+		Version     string `json:"version"`
+		Instance    string `json:"service_instance_id"`
+		Workspace   string `json:"workspace"`
+		WorkspaceID string `json:"workspace_id"`
+		Machine     string `json:"machine_name"`
+		CommandTime uint64 `json:"command_time"`
 	}
-	body := first.JSON(t)
-	if body["status"] != "ok" || body["version"] != base.BuildVersion() || body["service_instance_id"] != "instance" ||
-		body["workspace"] != f.Workspace() || body["machine_name"] != servertest.MachineName {
-		t.Errorf("health %s", first.Body)
+	getHealth := func() health {
+		t.Helper()
+		response := f.Call(t, "GET", api.Prefix+"/health", nil)
+		var result health
+		if err := json.Unmarshal(response.Body, &result); err != nil || response.Status != http.StatusOK {
+			t.Fatalf("health %d %s: %v", response.Status, response.Body, err)
+		}
+		return result
+	}
+	first := getHealth()
+	if first.Status != "ok" || first.Version != base.BuildVersion() || first.Instance != "instance" ||
+		first.Workspace != f.Workspace() || first.Machine != servertest.MachineName {
+		t.Errorf("health %+v", first)
 	}
 	identity, err := os.ReadFile(filepath.Join(f.Workspace(), ".guildbotics", "state", "workspace.json"))
-	if err != nil || !strings.Contains(string(identity), body["workspace_id"].(string)) {
+	if err != nil || first.WorkspaceID == "" || !strings.Contains(string(identity), first.WorkspaceID) {
 		t.Errorf("workspace identity %s: %v", identity, err)
 	}
 	if _, err := os.Stat(filepath.Join(f.Data(), "device.json")); err != nil {
 		t.Error(err)
 	}
-	second := f.Call(t, "GET", api.Prefix+"/health", nil).JSON(t)
-	if second["workspace_id"] != body["workspace_id"] || second["command_time"].(float64) <= body["command_time"].(float64) {
-		t.Errorf("again %v", second)
+	second := getHealth()
+	if second.WorkspaceID != first.WorkspaceID || second.CommandTime <= first.CommandTime {
+		t.Errorf("first %+v, second %+v", first, second)
 	}
 	none := servertest.New(t, servertest.Options{NoWorkspace: true}).Call(t, "GET", api.Prefix+"/health", nil).JSON(t)
 	if none["workspace"] != nil || none["workspace_id"] != nil {
