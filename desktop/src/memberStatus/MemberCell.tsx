@@ -50,6 +50,7 @@ export function MemberCell({
   const name = shownName(member.name);
   const agent = [cli, turn?.model, turn?.effort].filter(Boolean).join(" · ");
   const readings = usage?.machines;
+  const refreshing = usage?.refreshing ?? false;
   const label = useRunnerLabel();
   const machines = useMachines(30000, !!readings?.length).data;
   const rows = machines ? machineRows(machines, [], label) : [];
@@ -60,9 +61,9 @@ export function MemberCell({
       display !== name ? display : name === HUB_MACHINE ? t("memberStatus.usage.hub") : "";
     return [title, usageReadingStatus(sample, false, true, t)].filter(Boolean).join(" · ");
   };
-  const guide = (
-    <Text size="xs" c="dimmed">
-      {t("memberStatus.usage.claudeGuide")}
+  const claudeStatus = readings && (refreshing || readings.length === 0) && (
+    <Text size="xs" c="dimmed" lh={1.3}>
+      {t(refreshing ? "memberStatus.usage.checking" : "memberStatus.usage.claudeGuide")}
     </Text>
   );
   const reading = usage?.usage;
@@ -71,7 +72,6 @@ export function MemberCell({
     current && reading?.agent === "codex" && reading.reset_credits?.available_count
       ? reading.reset_credits
       : null;
-  const refreshing = usage?.refreshing ?? false;
   const limit = reading && current ? rateLimitFromUsage(reading) : observedLimit;
   const status = limit
     ? [t("memberStatus.rateLimit"), formatRateLimitReset(limit)].filter(Boolean).join(" ")
@@ -123,7 +123,7 @@ export function MemberCell({
                 </Text>
               )
             )}
-            {readings?.length === 0 && guide}
+            {claudeStatus}
             {readings?.map(({ machine, usage: sample }) => (
               <Fragment key={machine}>
                 <Text size="xs" c="dimmed" truncate>
@@ -161,7 +161,7 @@ export function MemberCell({
                     .join(" · ")}
                 </Text>
               )}
-              {readings?.length === 0 && guide}
+              {claudeStatus}
               {readings?.map(({ machine, usage: sample }) => (
                 <Stack gap="xxs" key={machine}>
                   <Text size="sm" fw={500} style={{ overflowWrap: "anywhere" }}>

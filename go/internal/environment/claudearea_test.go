@@ -338,19 +338,25 @@ func TestClaudePanelDoesNotHoldUpWorkOrSurviveANewLogin(t *testing.T) {
 		area := &workArea{execution: panel, pool: pool, id: "work", loginID: login.ID}
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
-		go area.sample(ctx, login.Contract)
+		if err := os.WriteFile(claudeLoginFile(home), []byte(`{"state":"ready","contract":"claude-ai","id":"first","disk":"disk"}`), 0600); err != nil {
+			t.Fatal(err)
+		}
+		pool.readings.add(area)
+		local := LocalClaude{Home: home, Contract: login.Contract}
+		reading := func() *base.ClaudeUsage { u, _ := ClaudeReading(home, login); return u }
+		go local.ReadUsage(ctx)
 		<-panel.ready
-		if _, err := area.Exec(ctx, vm.Process{}, vm.Stop{}); err != nil || ClaudeReading(home, login) != nil {
+		if _, err := area.Exec(ctx, vm.Process{}, vm.Stop{}); err != nil || reading() != nil {
 			t.Fatal("the unfinished probe affected the run")
 		}
 		panel.answer <- []byte(`{"checked_at":"2026-12-28T10:00:00Z","windows":[{"window":"session","used_percent":42,"resets_at":"2026-12-28T11:00:00Z"}]}`)
 		synctest.Wait()
 		cancel()
-		if ClaudeReading(home, login).Windows[0].UsedPercent != 42 {
+		if reading().Windows[0].UsedPercent != 42 {
 			t.Fatal("lost idle reading")
 		}
 		login.ID = "next"
-		if ClaudeReading(home, login) != nil {
+		if reading() != nil {
 			t.Fatal("another login's reading")
 		}
 	})
@@ -428,6 +434,90 @@ func (r *startRuntime) Close() {}
 func (r *startRuntime) Exec(context.Context, vm.Process, vm.Stop) (vm.Ended, error) {
 	r.events = append(r.events, "exec")
 	return vm.Ended{Reply: []byte("{}\n")}, nil
+}
+
+func TestClaudeUsageWaitsForDemandAfterFailureAndExpiry(t *testing.T) {
+	machine := &claudeMachine{reply: "ready", dialogue: func(context.Context, attachRequest) error { return nil }}
+	local := localClaude(t, machine, io.Discard)
+	if _, err := local.Login(t.Context(), newPerson()); err != nil {
+		t.Fatal(err)
+	}
+	login, err := ReadClaudeLogin(local.Home, local.Contract)
+	if err != nil {
+		t.Fatal(err)
+	}
+	synctest.Test(t, func(t *testing.T) {
+		defer machinePools.Delete(local.Home)
+		initial := len(machine.boots)
+		request := func(want int, percent float64) {
+			t.Helper()
+			local.ReadUsage(t.Context())
+			usage, _ := ClaudeReading(local.Home, login)
+			if len(machine.boots)-initial != want || usage == nil || usage.Windows[0].UsedPercent != percent {
+				t.Fatalf("boots %d, usage %+v", len(machine.boots)-initial, usage)
+			}
+		}
+		reply := func(percent string) string {
+			return `{"checked_at":"` + time.Now().Format(time.RFC3339) + `","windows":[{"window":"week","used_percent":` + percent + `}]}`
+		}
+		machine.reply = reply("23")
+		request(1, 23)
+		time.Sleep(5*time.Minute - time.Second)
+		request(1, 23)
+		time.Sleep(time.Minute)
+		if len(machine.boots) != initial+1 {
+			t.Fatal("boot without a request")
+		}
+		machine.reply = "null"
+		request(2, 23)
+		time.Sleep(29 * time.Second)
+		request(2, 23)
+		time.Sleep(time.Second)
+		machine.reply = reply("42")
+		request(3, 42)
+	})
+}
+
+type idlePanel struct {
+	*claudeMachine
+	ready chan struct{}
+}
+
+func (m idlePanel) Once(ctx context.Context, _ vm.Boot, p vm.Process) (vm.Ended, error) {
+	if !slices.Contains(p.Argv, "guildbotics.guest.claude_usage") {
+		return vm.Ended{}, os.ErrInvalid
+	}
+	close(m.ready)
+	<-ctx.Done()
+	return vm.Ended{}, ctx.Err()
+}
+
+func (r *startRuntime) VolumeKeys(context.Context, string) ([]string, error) { return nil, nil }
+
+func TestWorkInterruptsIdleClaudePanel(t *testing.T) {
+	machine := &claudeMachine{reply: "ready", dialogue: func(context.Context, attachRequest) error { return nil }}
+	local := localClaude(t, machine, io.Discard)
+	if _, err := local.Login(t.Context(), newPerson()); err != nil {
+		t.Fatal(err)
+	}
+	panel := idlePanel{machine, make(chan struct{})}
+	local.Runtime = panel
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	done := make(chan struct{})
+	go func() { defer close(done); local.ReadUsage(ctx) }()
+	select {
+	case <-panel.ready:
+	case <-done:
+		t.Fatal("no idle probe")
+	}
+	runtime := &startRuntime{home: local.Home}
+	cli := local.claude(Recipe{})
+	_, err := (MicroVM{Runtime: runtime}).Run(ctx, Entry{Claude: &cli, Boot: vm.Boot{CPUs: 1, MemoryMiB: 1024}})
+	if err != nil || ctx.Err() != nil || !slices.Equal(runtime.events, []string{"boot", "exec"}) {
+		t.Fatalf("work waited for the probe: %v %v", err, runtime.events)
+	}
+	<-done
 }
 
 func TestMicroVMReportsStartOnlyAfterSuccessfulBoot(t *testing.T) {

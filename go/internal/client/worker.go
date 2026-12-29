@@ -338,6 +338,11 @@ func (w *Worker) prepare(ctx context.Context, api *runner.API, stage *ci.Prepara
 		return nil, err
 	}
 	pkg := packageAt(w.root)
+	if claude && status.ReadClaudeUsage {
+		runtime, _ := w.runtime.(environment.ClaudeRuntime)
+		local := environment.LocalClaude{Home: w.vmHome, Package: pkg, Contract: status.Claude.Contract, Runtime: runtime, Log: w.log}
+		go local.ReadUsage(ctx)
+	}
 	recipe, err := environment.LoadRecipe(filepath.Join(pkg, "templates"), status.Tools)
 	if err != nil {
 		return nil, err

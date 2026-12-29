@@ -73,9 +73,10 @@ type ClaudeLogin struct {
 // ClaudeMachine is how Claude Code stands on a machine the person chose for it;
 // "" is one that has not said.
 type ClaudeMachine struct {
-	Machine string            `json:"machine"`
-	Usage   *base.ClaudeUsage `json:"-"`
-	State   ClaudeState       `json:"state"`
+	Machine  string            `json:"machine"`
+	FailedAt time.Time         `json:"-"`
+	Usage    *base.ClaudeUsage `json:"-"`
+	State    ClaudeState       `json:"state"`
 }
 
 // ClaudeUnready is work of Claude Code that none of the machines chosen takes.
@@ -414,12 +415,7 @@ func (c LocalClaude) run(ctx context.Context, recipe Recipe, snapshot, action st
 	}
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
-	resources := config.DefaultResources()
-	b := vm.Boot{
-		Snapshot: snapshot, MemoryMiB: resources.MemoryMiB, CPUs: resources.CPUs, Log: c.Log,
-		Mounts:  []vm.Mount{{Guest: CodeRoot, Host: c.Package, Readonly: true}},
-		Network: vm.Network{Nameservers: c.Nameservers},
-	}
+	b := c.boot(snapshot)
 	p := vm.Process{Argv: GuestArgv("guildbotics.guest.claude_login", action, c.Contract), Cwd: GuestHome}
 	if err := c.claude(recipe).Apply(&b, &p); err != nil {
 		return "", err
@@ -456,4 +452,13 @@ func (c LocalClaude) run(ctx context.Context, recipe Recipe, snapshot, action st
 		return "", stopped()
 	}
 	return ClaudeCheckFailed, nil
+}
+
+func (c LocalClaude) boot(snapshot string) vm.Boot {
+	resources := config.DefaultResources()
+	return vm.Boot{
+		Snapshot: snapshot, MemoryMiB: resources.MemoryMiB, CPUs: resources.CPUs, Log: c.Log,
+		Mounts:  []vm.Mount{{Guest: CodeRoot, Host: c.Package, Readonly: true}},
+		Network: vm.Network{Nameservers: c.Nameservers},
+	}
 }
