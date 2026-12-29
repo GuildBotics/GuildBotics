@@ -966,13 +966,16 @@ function ServicePage() {
   const stopDisabled = !runtimeActive;
 
   const stopError = forceStopMutation.error ?? stopMutation.error;
+  const schedulerRunning = scheduler.data?.scheduler.state === "running";
   const ticketLoad = useQuery({
     queryKey: ["ticketLoad", scheduler.data?.scheduler.started_at, i18n.language],
     queryFn: getTicketLoad,
-    enabled: scheduler.data?.scheduler.state === "running",
+    enabled: schedulerRunning,
     refetchInterval: 5000,
   });
-  const load = ticketLoad.error ? null : ticketLoad.data;
+  // A stopped service keeps its start time, and with it the last count read.
+  const loadProblem = schedulerRunning ? ticketLoad.error : null;
+  const load = schedulerRunning && !loadProblem ? ticketLoad.data : null;
   const editMemberSettings = (
     <Button component={WorkspaceNavLink} to="/setup?section=members&tab=patrol" variant="default">
       {t("overview.openMemberPatrolSettings")}
@@ -1186,7 +1189,7 @@ function ServicePage() {
               : []),
           ]}
         >
-          <ServiceError title={t("service.ticketLoadError")} error={ticketLoad.error} />
+          <ServiceError title={t("service.ticketLoadError")} error={loadProblem} />
           <NumberInput
             label={t("overview.maxConsecutiveErrors")}
             min={1}

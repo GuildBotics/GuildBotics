@@ -321,12 +321,13 @@ describe("Service Runtime integration (real client + mock server)", () => {
 
   it("shows the live ticket total and whether new tickets are paused", async () => {
     let load: ReturnType<RouteHandler> = { body: { count: 4, limit: 5, deferred: false } };
+    let state: "running" | "stopped" = "running";
     const server = serviceServer()
-      .json(
-        "GET",
-        "/scheduler/status",
-        runtimeStatus({ scheduler: runtimeUnit({ state: "running", running: true }) }),
-      )
+      .on("GET", "/scheduler/status", () => ({
+        body: runtimeStatus({
+          scheduler: runtimeUnit({ state, running: state === "running" }),
+        }),
+      }))
       .on("GET", "/service/ticket-load", () => load);
     const { queryClient } = renderApp(server, "/service");
 
@@ -335,6 +336,12 @@ describe("Service Runtime integration (real client + mock server)", () => {
     load = { body: { count: 5, limit: 5, deferred: true } };
     await queryClient.invalidateQueries({ queryKey: ["ticketLoad"] });
     expect(await card.findByText("5 / 5 (new starts paused)")).toBeInTheDocument();
+    state = "stopped";
+    await queryClient.invalidateQueries({ queryKey: ["scheduler"] });
+    await waitFor(() => expect(card.queryByText(/ \/ 5/)).not.toBeInTheDocument());
+    state = "running";
+    await queryClient.invalidateQueries({ queryKey: ["scheduler"] });
+    expect(await card.findByText(/ \/ 5/)).toBeInTheDocument();
     load = { status: 503, body: { code: "branvil", message: "Code host unavailable" } };
     await queryClient.invalidateQueries({ queryKey: ["ticketLoad"] });
     expect(await card.findByText(/Code host unavailable/)).toBeInTheDocument();
