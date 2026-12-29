@@ -109,7 +109,7 @@ diagnostic	go/internal/client/gitcredential.go OwnerClient.issueGitCredential Un
 diagnostic	go/internal/client/gitcredential.go codeHostOwner UnmarshalRead x1
 component	go/internal/client/install.go installSkill Unmarshal x1
 component	go/internal/client/install.go installSkills Unmarshal x1
-propagated	go/internal/client/local.go OwnerClient.Post UnmarshalRead x1
+propagated	go/internal/client/local.go OwnerClient.PostAndWait UnmarshalRead x1
 diagnostic	go/internal/client/member.go OwnerClient.exchange Unmarshal x2
 diagnostic	go/internal/client/member.go OwnerClient.plan Unmarshal x1
 diagnostic	go/internal/client/member.go OwnerClient.saveDownload Unmarshal x2
