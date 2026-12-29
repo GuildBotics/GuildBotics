@@ -72,13 +72,9 @@ func shape(host Host, c Command) (*Shape, error) {
 	}
 	// A writable command's builds keep their compilation results and modules
 	// for the member's later commands; a read-only one's stay on the microVM's disk.
-	goCache := ""
 	if !readOnly {
-		dir := BuildCacheDir(workspace, c.PersonID)
-		if goCache, err = GuestPath(dir); err != nil {
-			return nil, err
-		}
-		mounts = append(mounts, vm.Mount{Guest: goCache, QuotaMiB: BuildCacheQuotaMiB, Folder: CacheFolder(VolumeKey(dir))})
+		key := VolumeKey(BuildCacheDir(workspace, c.PersonID))
+		mounts = append(mounts, vm.Mount{Guest: GoCacheDir, QuotaMiB: BuildCacheQuotaMiB, Folder: CacheFolder(key)})
 	}
 	read, err := inspectedMounts(host, workspace, c.Config, append([]wire.CommandAccessInspectsElem{wire.CommandAccessInspectsElemConfig}, c.Access.Inspects...))
 	if err != nil {
@@ -132,10 +128,10 @@ func shape(host Host, c Command) (*Shape, error) {
 	if c.Language != "" {
 		env["LANGUAGE"] = c.Language
 	}
-	if goCache != "" {
+	if !readOnly {
 		// Go keeps modules and the checksum database's state under GOPATH. The
 		// home is not writable for every CLI, and is gone after the run.
-		env["GOCACHE"], env["GOPATH"] = goCache, goCache+"/gopath"
+		env["GOCACHE"], env["GOPATH"] = GoCacheDir, GoCacheDir+"/gopath"
 	}
 	for _, told := range [][2]string{
 		{"GUILDBOTICS_WORKSPACE_ROOT", workspace}, {"GUILDBOTICS_CONFIG_DIR", c.Config.Source()},

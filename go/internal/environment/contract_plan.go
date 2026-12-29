@@ -37,9 +37,10 @@ func CheckoutFolder(key string) string { return CheckoutFolderPrefix + key }
 // VolumeKey of BuildCacheDir.
 func CacheFolder(key string) string { return CacheFolderPrefix + key }
 
-// BuildCacheDir is where a member's writable commands find Go build results
-// and modules, so its next clone reuses its dependencies' compilation: one per
+// BuildCacheDir names the Go build results and modules of a member's writable
+// commands, so its next clone reuses its dependencies' compilation: one per
 // workspace and member, so one member's results never reach another's build.
+// They are on the microVM's disk, at GoCacheDir.
 func BuildCacheDir(workspace, person string) string {
 	return filepath.Join(workspace, ".guildbotics", "local", "build-cache", person, "go-build")
 }
