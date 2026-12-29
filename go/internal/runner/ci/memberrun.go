@@ -3,6 +3,7 @@ package ci
 import (
 	"encoding/json/jsontext"
 	"errors"
+	"time"
 
 	"guildbotics/go/internal/base"
 )
@@ -26,11 +27,12 @@ type MemberInventory struct {
 // stays there: the contract, its state, the operation that found it and the
 // disk it is on.
 type ClaudeLogin struct {
-	Usage    *base.ClaudeUsage `json:"usage,omitzero"`
-	Contract string            `json:"contract"`
-	State    string            `json:"state"`
-	ID       string            `json:"id"`
-	Disk     string            `json:"disk"`
+	UsageFailedAt time.Time         `json:"usage_failed_at,omitzero"`
+	Usage         *base.ClaudeUsage `json:"usage,omitzero"`
+	Contract      string            `json:"contract"`
+	State         string            `json:"state"`
+	ID            string            `json:"id"`
+	Disk          string            `json:"disk"`
 }
 
 // PreparationKind is the step a runner's member-run preparation is at.
@@ -96,9 +98,10 @@ type MemberClaim struct {
 
 // MemberPreparation is what the Hub asks a runner to prepare for member runs.
 type MemberPreparation struct {
-	Version  string  `json:"version"`
-	Enabled  bool    `json:"enabled"`
-	Snapshot *string `json:"snapshot"`
+	ReadClaudeUsage bool    `json:"read_claude_usage,omitzero"`
+	Version         string  `json:"version"`
+	Enabled         bool    `json:"enabled"`
+	Snapshot        *string `json:"snapshot"`
 	// Tools are the AI CLI tools chosen for the runner: it gets no other.
 	Tools  []string `json:"tools"`
 	Images []Image  `json:"images"`

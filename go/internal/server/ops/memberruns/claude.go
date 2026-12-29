@@ -67,9 +67,10 @@ func (h *Hub) ClaudeMachines(data, pkg string) ([]environment.ClaudeMachine, err
 		row := environment.ClaudeMachine{Machine: machine, State: login.State}
 		if login.State == environment.ClaudeReady {
 			if machine == HubRunner {
-				row.Usage = environment.ClaudeReading(filepath.Join(data, "msb"), login)
+				row.Usage, row.FailedAt = environment.ClaudeReading(filepath.Join(data, "msb"), login)
 			} else {
-				row.Usage = h.claude[machine].report.MemberRuns.Claude.Usage
+				remote := h.claude[machine].report.MemberRuns.Claude
+				row.Usage, row.FailedAt = remote.Usage, remote.UsageFailedAt
 			}
 		}
 		if machine != HubRunner && h.clock().Now().Sub(h.runnerSeen[machine]) >= ci.MemberLeaseSecs*time.Second {
@@ -264,4 +265,11 @@ func (h *Hub) claudeOn(w *claudeWork, machine string) (refused func(), disk stri
 		defer h.mu.Unlock()
 		h.claudeRefused[machine] = login.ID
 	}, "areas-" + login.Disk
+}
+
+// RequestClaudeUsage leaves one request for the next 20-second poll.
+func (h *Hub) RequestClaudeUsage(machine string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.usageRequests[machine] = h.clock().Now().Add(25 * time.Second)
 }

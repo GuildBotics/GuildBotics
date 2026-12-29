@@ -757,7 +757,7 @@ touchTest("shows concurrent member work and opens details", async ({ page }) => 
     if (!codex)
       return route.fulfill({
         json: {
-          refreshing: false,
+          refreshing: true,
           check: null,
           usage: null,
           machines: [
@@ -1075,6 +1075,8 @@ touchTest("shows concurrent member work and opens details", async ({ page }) => 
   await expect(miraDetails).not.toContainText("runner-studio");
   await expect(miraDetails).not.toContainText("claude.ai");
   await expect(miraDetails.getByText(/Office · As of/)).toBeVisible();
+  await expect(miraDetails.getByText("Checking usage…")).toBeVisible();
+  await expect(mira.getByText("Checking usage…")).toBeVisible();
   const panelTop = (await miraDetails.locator(".member-status-panel").boundingBox())!.y;
   expect(panelTop - contentBottom).toBeGreaterThanOrEqual(0);
   expect(panelTop - contentBottom).toBeLessThanOrEqual(8);

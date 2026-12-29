@@ -108,8 +108,8 @@ const USAGE_REFRESHING_POLL_MS = 3 * 1000;
 
 /** How long until member status asks for a tool's usage again. */
 export function usageRefetchMs(usage: CliAgentUsageResponse | undefined): number {
-  if (usage?.machines) return USAGE_RETRY_MS;
   if (usage?.refreshing) return USAGE_REFRESHING_POLL_MS;
+  if (usage?.machines) return USAGE_RETRY_MS;
   return usage?.check?.status === "failed" ? USAGE_RETRY_MS : USAGE_REFRESH_MS;
 }
 
@@ -149,12 +149,14 @@ export function useMemberCliAgentUsage(personId: string, enabled: boolean) {
   if (!supported) return null;
   const data =
     usage.data ??
-    (agentName === "claude" ? { machines: [], usage: null, check: null, refreshing: false } : null);
+    (agentName === "claude"
+      ? { machines: [], usage: null, check: null, refreshing: usage.isPending }
+      : null);
   if (!data) return null;
   // A poll can cross the weekly reset even when the API returns the same samples.
   const lastPoll = Math.max(usage.dataUpdatedAt, usage.errorUpdatedAt);
   const machines = data.machines && claudeReadings(data.machines, lastPoll);
-  return { ...data, machines };
+  return { ...data, machines, refreshing: !usage.isError && data.refreshing };
 }
 
 /** The Hub's own machine among those a tool is chosen for. */

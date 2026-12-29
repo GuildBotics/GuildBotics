@@ -65,7 +65,8 @@ func (w *Worker) claudeLogin() *ci.ClaudeLogin {
 	if login.State == environment.ClaudeReady && !w.claudeBuilt() {
 		login.State = environment.ClaudePreparing
 	}
-	return &ci.ClaudeLogin{Usage: environment.ClaudeReading(w.vmHome, login), Contract: choice.Contract, State: string(login.State), ID: login.ID, Disk: login.Disk}
+	usage, failed := environment.ClaudeReading(w.vmHome, login)
+	return &ci.ClaudeLogin{Usage: usage, UsageFailedAt: failed, Contract: choice.Contract, State: string(login.State), ID: login.ID, Disk: login.Disk}
 }
 
 // claudeBuilt is whether the environment of Claude Code is one of the snapshots
