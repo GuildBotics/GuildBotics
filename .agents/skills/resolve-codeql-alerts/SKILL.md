@@ -231,7 +231,7 @@ The owner decides on it; it needs no change of GuildBotics.
 
    [upstream.registered.settings]
    categories = ["/language:actions", "/language:python", "/language:javascript-typescript", "/language:go", "/language:go/windows-client", "/language:go/macos-client", "/language:go/macos-hub"]
-   daily = true                              # start an analysis when the last is 25 hours old
+   daily = true                              # start once per calendar day in Japan
    pull_requests = false                     # report findings of published PRs
    assignee = "<member>"                     # gets the findings of the default branch
    reviewers = ["<member>", "<member>"]      # judge independently, never their own claim
@@ -247,14 +247,17 @@ The owner decides on it; it needs no change of GuildBotics.
    Grant an account only what it is named for.
 3. Set the repository variables `CODEQL_ADVANCED_SETUP` to `true`, and
    `CODEQL_DAILY` to `true` for the daily analysis instead of one for each change.
+   Match `daily` to `CODEQL_DAILY`. GitHub has no cron trigger. In daily mode
+   the first command of the day can dispatch the workflow on the default branch.
 4. Run `guildbotics run tools/resolve-codeql-alerts --person <person>` and read
-   its report. Then schedule it in `task_schedules` of the member, some hours
-   after the analysis, and again every 15 minutes for more than 4 hours:
+   its report. Schedule the same command for 03:17 JST and every 15 minutes
+   from 10:00 through 14:45 JST for catch-up, results and retries. Convert
+   these times if the Hub uses a different time zone:
 
    ```yaml
    task_schedules:
      - command: tools/resolve-codeql-alerts
-       schedules: ["*/15 10-14 * * *"] # in the Hub's time zone
+       schedules: ["17 3 * * *", "*/15 10-14 * * *"] # Hub in Japan
    ```
 
    A run waits for nothing. It reads how the analysis is, starts or retries what
@@ -280,7 +283,10 @@ still reports the result.
 - `unread`: GitHub could not be read. Check the reason given and `read_account`.
 
 Retries count the attempts of one run, four with the first. Reading the state is
-none. An analysis starts only when the last is 25 hours old.
+none. The creation date in Japan counts, including a manual run. A run from
+yesterday still in progress postpones today's start until a later check.
+After requesting a run the command allows GitHub 10 minutes to show it.
+If history cannot be read, it waits for another check.
 
 The report has a line for each ticket. The details stay on the ticket.
 
