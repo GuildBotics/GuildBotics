@@ -136,8 +136,12 @@ func TestARepairReportsALinkedMergeOnceItReachesTheFailingCommit(t *testing.T) {
 	target := Target{Kind: "ticket", Repo: repo.ID, Number: 1}
 	if err := a.Store.Write(func(w *store.Writer) error {
 		ticket := &Ticket{Repo: repo.ID, Number: 1, Workspace: repo.Workspace, State: "open", Lane: "new",
-			Rank: "0", Repair: &Repair{Jobs: []string{"test"}, Reported: first}}
+			Rank: "0|002", Repair: &Repair{Jobs: []string{"test"}, Reported: first}}
 		if err := writeTicket(w, nil, ticket); err != nil {
+			return err
+		}
+		other := &Ticket{Repo: repo.ID, Number: 2, Workspace: repo.Workspace, State: "open", Lane: "ready", Rank: "0|001"}
+		if err := writeTicket(w, nil, other); err != nil {
 			return err
 		}
 		pull := &Pull{Repo: repo.ID, Number: 1, State: "closed", Merged: true, MergeSHA: &merged,
@@ -165,6 +169,9 @@ func TestARepairReportsALinkedMergeOnceItReachesTheFailingCommit(t *testing.T) {
 			}
 			if ticket == nil || ticket.Lane != tc.lane || ticket.Repair.Reported != tc.reported {
 				t.Fatalf("after failure at %.7s: %v", tc.sha, ticket)
+			}
+			if tc.lane == "ready" && ticket.Rank >= "0|001" {
+				t.Fatalf("repair returned behind ordinary ticket: %q", ticket.Rank)
 			}
 			comments, err := store.PrefixAll[Comment](r, store.Comments, target.prefix())
 			if err != nil {
