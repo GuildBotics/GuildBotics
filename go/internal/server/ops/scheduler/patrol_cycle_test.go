@@ -447,14 +447,14 @@ func TestScheduledFailureDiagnostics(t *testing.T) {
 				f.run.opts.Runner.Guest = func(context.Context) (environment.Guest, error) {
 					return envtest.Guest(func(context.Context, environment.Entry) (wire.CommandReplyJson, error) {
 						if kind == "guest" {
-							return wire.CommandReplyJson{Failure: &wire.CommandReplyJsonFailure{Type: "ValueError", Message: "guest reason private-input with fixture-value"}}, nil
+							return wire.CommandReplyJson{Failure: &wire.CommandReplyJsonFailure{Type: "ValueError", Message: "limit must not be 3. 3が不正です private-input with fixture-value"}}, nil
 						}
 						return wire.CommandReplyJson{}, errors.New("boot failed at 13 for private-input with fixture-value (3, a)")
 					}), nil
 				}
 				message = "boot failed at 13 for *** with *** (***, ***)"
 				if kind == "guest" {
-					message = "guest reason *** with ***"
+					message = "limit must not be ***. ***が不正です *** with ***"
 				}
 			}
 			f.run.opts.Setting.Announce = func(record map[string]any) {

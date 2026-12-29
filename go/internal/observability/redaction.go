@@ -7,7 +7,6 @@ import (
 	"slices"
 	"sort"
 	"strings"
-	"unicode"
 	"unicode/utf8"
 )
 
@@ -80,8 +79,21 @@ func (r Redactor) WithArguments(args []string) Redactor {
 }
 
 func maskArgument(text, arg string) string {
-	word := func(c rune) bool {
-		return unicode.IsLetter(c) || unicode.IsNumber(c) || strings.ContainsRune(`_./\-`, c)
+	// Keep ASCII identifiers and paths intact. A separator can prefix a
+	// component (./a) but does not join a trailing period to a name.
+	alnum := func(i int) bool {
+		if i < 0 || i >= len(text) {
+			return false
+		}
+		c := text[i]
+		return 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9'
+	}
+	joined := func(edge, step int) bool {
+		next := edge + step
+		if text[edge] >= utf8.RuneSelf || next < 0 || next >= len(text) {
+			return false
+		}
+		return alnum(next) || strings.ContainsRune(`_./\-`, rune(text[next])) && (step < 0 || alnum(next+step))
 	}
 	var out strings.Builder
 	start := 0
@@ -92,9 +104,7 @@ func maskArgument(text, arg string) string {
 		}
 		i += offset
 		end := i + len(arg)
-		left, _ := utf8.DecodeLastRuneInString(text[:i])
-		right, _ := utf8.DecodeRuneInString(text[end:])
-		if !word(left) && !word(right) {
+		if !joined(i, -1) && !joined(end-1, 1) {
 			out.WriteString(text[start:i])
 			out.WriteString("***")
 			start = end

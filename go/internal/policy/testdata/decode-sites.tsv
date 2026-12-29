@@ -300,7 +300,7 @@ input	go/internal/server/ops/commands/recording.go turns.requiredIO Unmarshal x1
 input	go/internal/server/ops/commands/registered.go turns.registeredCall Unmarshal x1
 input	go/internal/server/ops/commands/registered.go turns.registeredCall wire.Read x1
 fallback	go/internal/server/ops/commands/run.go Started.runTraced Unmarshal x1
-propagated	go/internal/server/ops/commands/run.go failedInEnvironment wire.Read x1
+propagated	go/internal/server/ops/commands/run.go Started.failedInEnvironment wire.Read x1
 fallback	go/internal/server/ops/commands/work.go Started.Speak Unmarshal x1
 component	go/internal/server/ops/environment/members.go text Unmarshal x1
 propagated	go/internal/server/ops/execution/instructions.go ReadInstructions Unmarshal x1
