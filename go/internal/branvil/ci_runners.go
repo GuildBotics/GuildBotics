@@ -507,7 +507,7 @@ func (a *App) reportedRunners(r *store.Reader) ([]runnerSeen, error) {
 }
 
 // claimRunner is runner name asking for work with report.
-func (a *App) claimRunner(name string, report *ci.RunnerReport, limits ci.JobLimits, seen time.Time, memberUsage ci.Usage) (*ClaimRunner, error) {
+func (a *App) claimRunner(name string, report *ci.RunnerReport, limits ci.JobLimits, seen time.Time, memberUsage MemberUsage) (*ClaimRunner, error) {
 	images, err := cifile.CurrentImages(string(a.Layout), report.Images)
 	if err != nil {
 		return nil, errInternal(err)

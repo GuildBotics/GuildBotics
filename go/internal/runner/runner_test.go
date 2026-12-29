@@ -14,6 +14,7 @@ import (
 	"guildbotics/go/internal/base/basetest"
 	"guildbotics/go/internal/runner/ci"
 	"guildbotics/go/internal/runner/executor"
+	"guildbotics/go/internal/runner/executor/executortest"
 )
 
 func TestRunnerRejectsRetiredPaths(t *testing.T) {
@@ -143,5 +144,48 @@ func TestAServingRunnerStoppedOnRequestEndsCleanly(t *testing.T) {
 		if stopped := code == 0 && err == nil; stopped != stop {
 			t.Errorf("stop %v: code %d, %v", stop, code, err)
 		}
+	}
+}
+
+type bootingWorker struct {
+	MemberRuns
+	started []string
+}
+
+func (w *bootingWorker) StartedRuns() []string { return w.started }
+func (*bootingWorker) Inventory(context.Context, *API) ci.MemberInventory {
+	return ci.MemberInventory{}
+}
+
+type samplingExecutor struct {
+	executortest.Fake
+	worker *bootingWorker
+}
+
+func (e *samplingExecutor) Machine() *ci.Machine {
+	// A second VM starts just after the measurement.
+	e.worker.started = append(e.worker.started, "later")
+	return &ci.Machine{Commit: &ci.CommitMemory{AvailableMiB: 8192}}
+}
+
+func TestClaimReportsOnlyMemberRunsStartedBeforeCommitSample(t *testing.T) {
+	client := basetest.ServeInMemory(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var report ci.RunnerReport
+		if err := json.UnmarshalRead(r.Body, &report); err != nil {
+			t.Error(err)
+			return
+		}
+		if report.Machine == nil || report.Machine.Commit == nil {
+			t.Error("missing commit sample")
+		} else if ids := report.Machine.Commit.StartedMemberRuns; len(ids) != 1 || ids[0] != "earlier" {
+			t.Errorf("started runs %v", ids)
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	runner := NewRunner(NewAPI("http://hub.test", "fixture", client.Transport), t.TempDir(), "")
+	worker := &bootingWorker{started: []string{"earlier"}}
+	runner.MemberRuns = worker
+	if _, err := runner.claim(t.Context(), &samplingExecutor{worker: worker}, true, 1, 0); err != nil {
+		t.Fatal(err)
 	}
 }

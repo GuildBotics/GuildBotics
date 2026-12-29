@@ -3,6 +3,7 @@ package branvil
 import (
 	"fmt"
 	"net/http"
+	"slices"
 
 	"sync"
 	"testing"
@@ -113,10 +114,10 @@ func (h *schedulingHost) place(maxJobs uint32) bool {
 
 func (h *schedulingHost) MemberSamples(string, uint8, uint32) ([]RunSample, error) { return nil, nil }
 
-func (h *schedulingHost) MemberUsage(string) ci.Usage {
+func (h *schedulingHost) MemberUsage(string, *ci.Machine) MemberUsage {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return ci.Usage{Slots: h.running}
+	return MemberUsage{Usage: ci.Usage{Slots: h.running}}
 }
 
 func (h *schedulingHost) MemberWorkWaiting() bool {
@@ -245,7 +246,7 @@ func TestCIAndMemberRunsHaveIndependentSlotsWhenTheHubOrARemoteRunnerPolls(t *te
 				host.waiting = 3
 				for n := range 2 {
 					answer, err := a.Claim(t.Context(), &caller{member: member}, report)
-					if err != nil || host.MemberUsage(runner).Slots != uint64(n+1) {
+					if err != nil || host.MemberUsage(runner, report.Machine).Slots != uint64(n+1) {
 						t.Fatalf("%s: member claim %d: %v %v", runner, n, answer, err)
 					}
 					if runner != HubRunnerName {
@@ -354,5 +355,49 @@ func TestHubDiskSampleControlsCIAlternatives(t *testing.T) {
 		if (len(alternatives) == 0) != tc.paused {
 			t.Fatalf("paused %v, alternatives %v", tc.paused, alternatives)
 		}
+	}
+}
+
+type memberBootHost struct{ schedulingHost }
+
+func (*memberBootHost) MemberUsage(runner string, machine *ci.Machine) MemberUsage {
+	if runner != "windows" {
+		return MemberUsage{}
+	}
+	usage := MemberUsage{Usage: ci.Usage{Slots: 1, MemoryMiB: 4096}}
+	if machine != nil && machine.Commit != nil && !slices.Contains(machine.Commit.StartedMemberRuns, "run-1") {
+		usage.PendingCommitMiB = ci.PendingCommitMiB(4096)
+	}
+	return usage
+}
+
+func TestClaimReservesMemberBootUntilReportedStarted(t *testing.T) {
+	a, _ := ciServiceApp(t)
+	a.SetHost(&memberBootHost{})
+	const runner = "windows"
+	runnerMembers(t, a, runner)
+	if err := a.ci.settings.SetCIEnabled(runner, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Store.Write(func(w *store.Writer) error { putCIRepo(t, w, 0); return nil }); err != nil {
+		t.Fatal(err)
+	}
+	registerTest(t, a, ciT0)
+	limits, _ := a.ci.settings.RunnerLimits(runner)
+	report := testReport()
+	report.Architecture = "amd64"
+	report.Images = []ci.Image{heldImage()}
+	report.Machine = &ci.Machine{LogicalCPUs: 16, TotalMemoryMiB: 32768, AvailableMemoryMiB: 32768}
+	caller := &caller{member: &Member{Name: runner, Kind: MemberRunner}}
+	// The same sample fits the CI job alone, but not a pending member VM as well.
+	available := ci.PendingCommitMiB(limits.MaxMemoryMiB) + limits.MemoryReserveMiB(report.Machine.TotalMemoryMiB)
+	report.Machine.Commit = &ci.CommitMemory{AvailableMiB: available}
+	if got, err := a.Claim(t.Context(), caller, report); err != nil || got != nil {
+		t.Fatalf("before boot: %T, %v", got, err)
+	}
+	report.Machine.Commit = &ci.CommitMemory{AvailableMiB: available, StartedMemberRuns: []string{"run-1"}}
+	got, err := a.Claim(t.Context(), caller, report)
+	if _, ok := got.(*ClaimView); err != nil || !ok {
+		t.Fatalf("after boot: %T, %v", got, err)
 	}
 }

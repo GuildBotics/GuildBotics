@@ -77,12 +77,18 @@ type MemberRunnerRoute struct {
 	ID      string
 }
 
+// MemberUsage separates physical allocations from VM memory still to commit.
+type MemberUsage struct {
+	ci.Usage
+	PendingCommitMiB uint64
+}
+
 // MemberRunHost is a host that places member runs on the Hub's machine and
 // on runners: CI and member runs share each machine's memory. A host that is
 // not one places none.
 type MemberRunHost interface {
 	// MemberUsage is what the member runs placed on runner hold.
-	MemberUsage(runner string) ci.Usage
+	MemberUsage(runner string, machine *ci.Machine) MemberUsage
 	MemberSamples(runner string, cpus uint8, memory uint32) ([]RunSample, error)
 	// MemberWorkWaiting is whether a member run waits for a machine.
 	MemberWorkWaiting() bool

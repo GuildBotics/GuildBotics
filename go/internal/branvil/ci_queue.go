@@ -949,7 +949,7 @@ type ClaimRunner struct {
 	// unknown, which allows every one.
 	CacheGroups          *[]string
 	RAMUnsupportedImages []string
-	MemberUsage          ci.Usage
+	MemberUsage          MemberUsage
 }
 
 func (c *ClaimRunner) ramMemory(b *budget, reserve resources) *ci.Machine {
@@ -1023,7 +1023,7 @@ func (c *ClaimRunner) budget(running []Attempt) *budget {
 		return &budget{}
 	}
 	b := &budget{physical: true}
-	b.total, b.free = capacity(c.Machine, c.Limits, mine, c.MemberUsage)
+	b.total, b.free = capacity(c.Machine, c.Limits, mine, c.MemberUsage.Usage)
 	if commit := c.Machine.Commit; commit != nil {
 		free := commit.AvailableMiB
 		for _, a := range mine {
@@ -1031,7 +1031,7 @@ func (c *ClaimRunner) budget(running []Attempt) *budget {
 				free = saturatingSub(free, ci.PendingCommitMiB(a.Allocation.VMMemoryMiB))
 			}
 		}
-		b.commit = ptr(saturatingSub(free, c.MemberUsage.MemoryMiB))
+		b.commit = ptr(saturatingSub(free, c.MemberUsage.PendingCommitMiB))
 		b.commitReserve = c.Limits.MemoryReserveMiB(c.Machine.TotalMemoryMiB)
 	}
 	return b

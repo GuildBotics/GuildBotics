@@ -148,9 +148,10 @@ func (m *Machine) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 // CommitMemory is the memory the machine can still commit.
 type CommitMemory struct {
 	AvailableMiB uint64 `json:"available_mib"`
-	// StartedAttempts are the active allocations already reflected in this
+	// StartedAttempts and StartedMemberRuns identify active work already reflected in this
 	// sample.
-	StartedAttempts []string `json:"started_attempts"`
+	StartedAttempts   []string `json:"started_attempts"`
+	StartedMemberRuns []string `json:"started_member_runs,omitzero"`
 }
 
 // UnmarshalJSONFrom refuses unknown members.

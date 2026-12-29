@@ -2,6 +2,7 @@ package environment
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -404,5 +405,46 @@ func TestWorkspaceSharesBootWithSeparateNetworksAndLiveFiles(t *testing.T) {
 	second.close()
 	if closed != 1 {
 		t.Fatal("last work did not shut down VM")
+	}
+}
+
+type startRuntime struct {
+	GuestRuntime
+	areaRuntime
+	home    string
+	bootErr error
+	events  []string
+}
+
+func (r *startRuntime) Home() string { return r.home }
+func (r *startRuntime) Boot(context.Context, vm.Boot) (RunningVM, error) {
+	r.events = append(r.events, "boot")
+	if r.bootErr != nil {
+		return nil, r.bootErr
+	}
+	return r, nil
+}
+func (r *startRuntime) Close() {}
+func (r *startRuntime) Exec(context.Context, vm.Process, vm.Stop) (vm.Ended, error) {
+	r.events = append(r.events, "exec")
+	return vm.Ended{Reply: []byte("{}\n")}, nil
+}
+
+func TestMicroVMReportsStartOnlyAfterSuccessfulBoot(t *testing.T) {
+	for _, bootErr := range []error{nil, errors.New("boot failed")} {
+		r := &startRuntime{home: t.TempDir(), bootErr: bootErr}
+		guest := MicroVM{Runtime: r}
+		_, err := guest.Run(t.Context(), Entry{
+			WorkspaceKey: "workspace",
+			Boot:         vm.Boot{CPUs: 1, MemoryMiB: 1024},
+			Started:      func() { r.events = append(r.events, "started") },
+		})
+		want := []string{"boot", "started", "exec"}
+		if bootErr != nil {
+			want = []string{"boot"}
+		}
+		if !errors.Is(err, bootErr) || !slices.Equal(r.events, want) {
+			t.Errorf("boot error %v: events %v, error %v", bootErr, r.events, err)
+		}
 	}
 }

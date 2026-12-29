@@ -20,7 +20,10 @@ type BranvilHost struct {
 	Machine Machine
 }
 
-func (b BranvilHost) MemberUsage(runner string) ci.Usage    { return b.Hub.Usage(runner) }
+func (b BranvilHost) MemberUsage(runner string, machine *ci.Machine) branvil.MemberUsage {
+	return b.Hub.Usage(runner, machine)
+}
+
 func (b BranvilHost) MemberWorkWaiting() bool               { return b.Hub.Waiting() }
 func (b BranvilHost) MemberSubjects(runner string) []string { return b.Hub.Subjects(runner) }
 func (b BranvilHost) MemberSubjectClosed(subject string)    { b.Hub.CloseSubject(subject) }
