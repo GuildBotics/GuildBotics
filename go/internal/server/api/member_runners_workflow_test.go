@@ -303,11 +303,15 @@ func TestARunNoRunnerCanTakeEndsWithTheCodeThatSaysWhy(t *testing.T) {
 			t.Fatalf("%s: ended %s", c.code, run.Status)
 		}
 		checkUnplaced(t, run)
-		ended := slices.IndexFunc(diagnosticTrace(t, f, id), func(r map[string]any) bool {
+		trace := diagnosticTrace(t, f, id)
+		ended := slices.IndexFunc(trace, func(r map[string]any) bool {
 			return r["type"] == "command.deferred" || r["type"] == "command.failed"
 		})
-		if ended < 0 || diagnosticTrace(t, f, id)[ended]["payload"].(map[string]any)["code"] != c.code {
-			t.Fatalf("%s: %v", c.code, diagnosticTrace(t, f, id))
+		if ended < 0 || trace[ended]["payload"].(map[string]any)["code"] != c.code {
+			t.Fatalf("%s: %v", c.code, trace)
+		}
+		if c.code == "member_runners_disabled" && trace[ended]["payload"].(map[string]any)["message"] != base.T("en", "cli.server.member_runners_disabled") {
+			t.Fatalf("missing runner diagnostic: %v", trace[ended])
 		}
 		stopScheduler(t, f, true)
 	}

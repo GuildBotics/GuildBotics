@@ -674,8 +674,9 @@ func TestSchedulerRecordsMalformedRoutineWithoutStartingTheGuest(t *testing.T) {
 		t.Fatal(record)
 	}
 	trace := observability.NewRecorder(nil).Diagnostics(f.Workspace())
-	if fact, err := trace.Event(record.RunID, "command.failed"); err != nil || fact == nil {
-		t.Fatalf("malformed command did not end its trace: %v %v", fact, err)
+	fact := must(trace.Event(record.RunID, "command.failed"))
+	if payload, _ := fact["payload"].(map[string]any); payload["message"] != base.T("ja", "cli.server.command_line_unreadable") {
+		t.Fatalf("malformed command diagnostic: %v", fact)
 	}
 }
 

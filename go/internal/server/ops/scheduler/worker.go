@@ -635,7 +635,7 @@ func (m *member) selectionFailed(ctx context.Context, r *running, source string,
 	trace := observability.OpenTrace(r.opts.Setting.Recorder.Diagnostics(r.opts.Setting.Workspace), source).
 		Attribute("service_run_id", r.id)
 	_, _ = observability.RunCommand(ctx, trace, TicketCommand, m.person, func(context.Context) (struct{}, error) {
-		return struct{}{}, err
+		return struct{}{}, r.opts.Runner.SelectionFailure(r.opts.Setting, m.language, err)
 	})
 	if service, ok := errors.AsType[*base.ServiceError](err); ok && service.IsUnavailable() {
 		return deferred

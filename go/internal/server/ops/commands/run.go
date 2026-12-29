@@ -442,24 +442,81 @@ func (s *Started) Interrupted() bool {
 	}
 }
 
+// A hostFailure supplies both the reply and the local trace. Only command
+// errors already visible to the caller may also announce their message.
+type hostFailure struct {
+	reason string
+	trace  failed
+}
+
+func newHostFailure(kind, reason string, mask observability.Redactor, complete bool, cause error) hostFailure {
+	detail := kind + ": diagnostic detail unavailable"
+	if complete && reason != "" {
+		detail = mask.Text(reason) + vm.BootLogText(cause, mask.TextTail)
+	}
+	return hostFailure{reason, failed{errorType: kind, diagnostic: detail}}
+}
+
+func (f hostFailure) command(s *Started, traced map[string]any) (*Refusal, error) {
+	answer := s.failed(f.reason, traced)
+	answer.FailureCategory = f.trace.code
+	message := s.mask.Text(f.reason)
+	f.trace.message = &message
+	return answer, &f.trace
+}
+
+func (f hostFailure) deferRun() (*Refusal, error) {
+	f.trace.deferred = true
+	return refused(503, "execution_deferred"), &f.trace
+}
+
+func serviceFailure(language string, err error, mask observability.Redactor, complete bool) hostFailure {
+	reason := err.Error()
+	if service, ok := errors.AsType[*base.ServiceError](err); ok {
+		var params []string
+		for key, value := range service.Args() {
+			params = append(params, key, value)
+		}
+		reason = base.T(language, service.Key(), params...)
+	}
+	failure := newHostFailure(observability.ErrorType(err), reason, mask, complete, nil)
+	// RunCommand recognizes cancellation through the original service error.
+	failure.trace.cause = err
+	return failure
+}
+
+// SelectionFailure records a service error before a command has started.
+func (r *Runner) SelectionFailure(setting Setting, language string, err error) error {
+	mask, complete := r.NotificationMask(setting, nil)
+	failure := serviceFailure(language, err, mask, complete)
+	return &failure.trace
+}
+
 func (s *Started) runTraced(ctx context.Context) (Ran, *Refusal) {
 	c := s.command
-	var answer *Refusal
 	var output string
 	var result jsontext.Value
-	_, _ = observability.RunCommand(ctx, s.trace, s.label, c.PersonID, func(ctx context.Context) (struct{}, error) {
+	answer, _ := observability.RunCommand(ctx, s.trace, s.label, c.PersonID, func(ctx context.Context) (*Refusal, error) {
+		// Command arguments can be echoed by a runtime error or its boot logs.
+		args := slices.Clip(c.Args)
+		for _, arg := range c.Args {
+			if _, value, ok := strings.Cut(arg, "="); ok {
+				args = append(args, value)
+			}
+		}
+		mask := s.mask.Union(observability.RedactorWithMinLength(args, 1))
 		if s.preparation != nil {
-			answer = s.preparation
-			return struct{}{}, &failed{errorType: "CommandError"}
+			failure := newHostFailure("CommandError", s.preparation.Reason, mask, s.maskComplete, nil)
+			return s.preparation, &failure.trace
 		}
 		if s.before != nil {
 			if err := s.before(ctx); err != nil {
+				failure := serviceFailure(s.language, err, mask, s.maskComplete)
 				if service, ok := errors.AsType[*base.ServiceError](err); ok && service.IsUnavailable() && s.record.Source != "manual" {
-					answer = refused(503, "execution_deferred")
-					return struct{}{}, &failed{errorType: "ServiceError", code: service.Key(), deferred: true}
+					failure.trace.code = service.Key()
+					return failure.deferRun()
 				}
-				answer = Defect(s.setting.Log, err, "ServiceError")
-				return struct{}{}, err
+				return Defect(s.setting.Log, err, "ServiceError"), &failure.trace
 			}
 		}
 		type outcome struct {
@@ -472,64 +529,43 @@ func (s *Started) runTraced(ctx context.Context) (Ran, *Refusal) {
 		})
 		reply, err := ended.reply, ended.err
 		traced := map[string]any{"trace_id": c.TraceID}
+		var answer *Refusal
 		switch {
 		case !finished:
-			// The person who asked for the run cancelled it.
 			message := base.T(s.language, "app_api.errors.command_cancelled_by_user")
 			answer = &Refusal{Status: 503, Code: "command_cancelled", Key: "app_api.errors.command_cancelled_by_user", Context: traced}
-			return struct{}{}, &failed{errorType: "CancelledError", code: "cancelled", message: &message}
+			return answer, &failed{errorType: "CancelledError", code: "cancelled", message: &message}
 		case ctx.Err() != nil:
-			answer = &Refusal{Status: 503, Code: "command_cancelled", Context: traced}
-			return struct{}{}, ctx.Err()
+			return &Refusal{Status: 503, Code: "command_cancelled", Context: traced}, ctx.Err()
 		case (err != nil || reply.Failure != nil) && s.Interrupted():
-			answer = refused(503, "execution_interrupted")
-			return struct{}{}, &failed{errorType: "InterruptedForStopError", code: "interrupted_for_stop", deferred: true}
+			return refused(503, "execution_interrupted"), &failed{errorType: "InterruptedForStopError", code: "interrupted_for_stop", deferred: true}
 		case err != nil:
-			diagnostic := func(reason string) string {
-				if !s.maskComplete {
-					return ""
-				}
-				logs := vm.BootLogText(err, s.mask.TextTail)
-				if logs == "" {
-					return ""
-				}
-				return s.mask.Text(reason) + logs
-			}
-			if failure, ok := errors.AsType[*PlacementFailure](err); ok {
-				// A run whose runner went away ends interrupted, whoever asked
-				// for it: its next run resumes the work.
-				if failure.Code == RunnerInterrupted {
+			if placement, ok := errors.AsType[*PlacementFailure](err); ok {
+				if placement.Code == RunnerInterrupted {
 					answer = refused(503, "execution_interrupted")
-					answer.FailureCategory = failure.Code
-					return struct{}{}, &failed{errorType: failure.ErrorType, code: failure.Code, deferred: true}
+					answer.FailureCategory = placement.Code
+					return answer, &failed{errorType: placement.ErrorType, code: placement.Code, deferred: true}
 				}
-				if failure.Deferred && s.record.Source != "manual" {
-					answer = refused(503, "execution_deferred")
-					return struct{}{}, &failed{errorType: failure.ErrorType, code: failure.Code, deferred: true}
+				failure := newHostFailure(placement.ErrorType, placement.Say(s.language), mask, s.maskComplete, err)
+				failure.trace.code = placement.Code
+				if placement.Deferred && s.record.Source != "manual" {
+					return failure.deferRun()
 				}
-				message := failure.Say(s.language)
-				answer = s.failed(message, traced)
-				answer.FailureCategory = failure.Code
-				masked := s.mask.Text(message)
-				return struct{}{}, &failed{errorType: failure.ErrorType, code: failure.Code, message: &masked, diagnostic: diagnostic(message)}
+				return failure.command(s, traced)
 			}
 			message, told := "", false
 			if failure, ok := errors.AsType[*vm.Failure](err); ok {
 				message, told = failure.Text(s.language), !failure.Runtime
 			} else if failure, ok := errors.AsType[commandFailure](err); ok {
 				message, told = failure.Error(), true
-			}
-			if told {
-				answer = s.failed(message, traced)
-				masked := s.mask.Text(message)
-				return struct{}{}, &failed{errorType: "CommandError", message: &masked, diagnostic: diagnostic(message)}
-			}
-			// The runtime's own failure, or another, is a defect.
-			answer = Defect(s.setting.Log, err, "AgentRuntimeError")
-			if message == "" {
+			} else {
 				message = err.Error()
 			}
-			return struct{}{}, &failed{errorType: "AgentRuntimeError", diagnostic: diagnostic(message)}
+			if told {
+				return newHostFailure("CommandError", message, mask, s.maskComplete, err).command(s, traced)
+			}
+			failure := newHostFailure("AgentRuntimeError", message, mask, s.maskComplete, err)
+			return Defect(s.setting.Log, err, failure.trace.errorType), &failure.trace
 		}
 		s.trace.CommandOutput(s.label, c.PersonID, s.mask.Local(reply.TextOutput).(string))
 		if reply.Failure != nil {
@@ -558,15 +594,14 @@ func (s *Started) runTraced(ctx context.Context) (Ran, *Refusal) {
 				masked := s.mask.Text(*ended.message)
 				ended.message = &masked
 			}
-			return struct{}{}, ended
+			return answer, ended
 		}
 		if s.result != nil && !s.result.Valid(reply.Result) {
 			message := base.T(s.language, "app_api.errors.command_result_invalid", "command", c.Name, "kind", s.result.Name)
-			answer = s.failed(message, traced)
-			return struct{}{}, &failed{errorType: "CommandError", message: &message}
+			return newHostFailure("CommandError", message, mask, s.maskComplete, nil).command(s, traced)
 		}
 		output, result = reply.TextOutput, reply.Result
-		return struct{}{}, nil
+		return nil, nil
 	})
 	if answer != nil {
 		return Ran{}, answer
@@ -766,12 +801,14 @@ func failedInEnvironment(failure wire.CommandReplyJsonFailure) (*failed, bool) {
 // failed is how a command ended without finishing, as its command.failed
 // says: the error type and code, and the person's message, if any.
 type failed struct {
+	cause           error
 	errorType, code string
 	message         *string
 	diagnostic      string
 	deferred        bool
 }
 
+func (f *failed) Unwrap() error          { return f.cause }
 func (f *failed) Error() string          { return f.errorType }
 func (f *failed) ErrorType() string      { return f.errorType }
 func (f *failed) Code() string           { return f.code }
