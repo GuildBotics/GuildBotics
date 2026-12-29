@@ -1100,18 +1100,26 @@ func TestGuestTranscriptDetailControlsStderrAndDeltas(t *testing.T) {
 			return wire.CommandReplyJson{}, err
 		}
 		key := map[string]any{"person_id": facts.PersonID, "work_kind": facts.WorkKind, "work_identity": facts.WorkIdentity, "adapter": "codex"}
-		entries := []any{
-			map[string]any{"type": "io", "io_type": "cli_agent.response", "payload": map[string]any{"stderr": "prefix" + tail + marker}},
-			map[string]any{"type": "event", "conversation": key, "event": map[string]any{"kind": "assistant", "name": "delta", "message": "partial " + marker}},
+		fragment := func(name, message string) any {
+			return map[string]any{"type": "event", "conversation": key, "event": map[string]any{"kind": "assistant", "name": name, "message": message}}
 		}
-		if status, _, err := hostCall(ctx, e, "record", map[string]any{"entries": entries}); status != 200 || err != nil {
-			return wire.CommandReplyJson{}, fmt.Errorf("record: %d %v", status, err)
+		for _, entries := range [][]any{
+			{map[string]any{"type": "io", "io_type": "cli_agent.response", "payload": map[string]any{"stderr": "prefix" + tail + marker}},
+				fragment("delta", "partial "+marker[:10]), fragment("thinking", "thought "+marker[:12])},
+			{fragment("thinking", marker[12:]), fragment("delta", marker[10:]), fragment("delta", " password="+marker[:12])},
+		} {
+			if status, _, err := hostCall(ctx, e, "record", map[string]any{"entries": entries}); status != 200 || err != nil {
+				return wire.CommandReplyJson{}, fmt.Errorf("record: %d %v", status, err)
+			}
 		}
 		return wire.CommandReplyJson{}, nil
 	})
 	writes := base.NewSharedWrites(filepath.Join(f.Root, "identity"), f.Workspace())
 	secrets := must(config.NewSecretStore(writes, config.WorkspaceScope, config.DeviceKey{MachineRoot: filepath.Dir(f.Data()), Keychain: f.Keys}))
 	if err := secrets.Set("TEST_TRANSCRIPT_VALUE", marker); err != nil {
+		t.Fatal(err)
+	}
+	if err := secrets.Set("TEST_SHORT_VALUE", marker[:10]); err != nil {
 		t.Fatal(err)
 	}
 	for _, detail := range []string{"standard", "full"} {
@@ -1128,8 +1136,26 @@ func TestGuestTranscriptDetailControlsStderrAndDeltas(t *testing.T) {
 		if strings.Contains(raw, marker) || !strings.Contains(raw, tail+"***") {
 			t.Errorf("%s: stderr tail missing or secret unmasked", detail)
 		}
-		if strings.Contains(raw, "prefix"+tail) != full || strings.Contains(raw, "partial ***") != full {
-			t.Errorf("%s: unexpected stderr prefix or delta visibility", detail)
+		if strings.Contains(raw, "prefix"+tail) != full {
+			t.Errorf("%s: unexpected stderr prefix visibility", detail)
+		}
+		trace := f.Call(t, "GET", api.Prefix+"/diagnostics/traces/"+id, nil)
+		if trace.Status != 200 {
+			t.Fatal(trace.Status)
+		}
+		for source, data := range map[string]string{"session": raw, "trace": string(trace.Body)} {
+			if strings.Contains(data, marker[:12]) || strings.Contains(data, marker[12:]) {
+				t.Errorf("%s %s: exposed a fragment", detail, source)
+			}
+			messages := []string{"partial ", "thought ", "password=***"}
+			if source == "trace" {
+				messages = []string{"partial ***", "thought ***", "password=***"}
+			}
+			for _, message := range messages {
+				if strings.Contains(data, message) != full {
+					t.Errorf("%s %s: unexpected visibility of %q", detail, source, message)
+				}
+			}
 		}
 	}
 }

@@ -27,6 +27,8 @@ import (
 const turnKeys = "intelligences.inference."
 
 type turns struct {
+	recordMu            sync.Mutex
+	fragments           map[streamKey]map[string]any
 	started             *Started
 	command             environment.Command
 	tools, summaryTools map[string]bool
@@ -122,6 +124,7 @@ func (s *Started) commandSession(ctx context.Context, c environment.Command, res
 		}
 		if t.window != nil {
 			_ = t.window.Close()
+			t.flushFragments()
 		}
 		for _, loan := range t.loans {
 			loan.Close()
