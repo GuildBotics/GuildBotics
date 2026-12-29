@@ -7,7 +7,6 @@ import { Trans, useTranslation } from "react-i18next";
 import {
   memberAvatarUrl,
   type CliAgentUsage,
-  type CliAgentUsageResponse,
   type MemberRateLimit,
   type TeamSummary,
 } from "../api/client";
@@ -31,22 +30,6 @@ import { Heading } from "../ui/Header";
 
 type Member = TeamSummary["members"][number];
 
-// A shared weekly reset identifies a subscription even when the readings
-// differ. Without one, keep the machine separate.
-function claudeReadings(machines: NonNullable<CliAgentUsageResponse["machines"]>) {
-  const readings = new Map<string, { machine: string; usage: CliAgentUsage }>();
-  for (const { machine, usage } of machines) {
-    if (!usage) continue;
-    const reset = usage.windows.find((w) => w.window === "week")?.resets_at;
-    const key = reset || machine;
-    const previous = readings.get(key);
-    if (!previous || Date.parse(usage.checked_at) > Date.parse(previous.usage.checked_at)) {
-      readings.set(key, { machine, usage });
-    }
-  }
-  return [...readings.values()];
-}
-
 export function MemberCell({
   member,
   observedLimit,
@@ -66,7 +49,7 @@ export function MemberCell({
   const usage = useMemberCliAgentUsage(member.person_id, true);
   const name = shownName(member.name);
   const agent = [cli, turn?.model, turn?.effort].filter(Boolean).join(" · ");
-  const readings = usage?.machines && claudeReadings(usage.machines);
+  const readings = usage?.machines;
   const label = useRunnerLabel();
   const machines = useMachines(30000, !!readings?.length).data;
   const rows = machines ? machineRows(machines, [], label) : [];
