@@ -3,7 +3,6 @@ package scheduler
 import (
 	"context"
 	"errors"
-	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -14,7 +13,6 @@ import (
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/branvil"
 	"guildbotics/go/internal/branvil/branviltest"
-	"guildbotics/go/internal/branvil/store"
 	"guildbotics/go/internal/environment"
 	"guildbotics/go/internal/environment/envtest"
 	"guildbotics/go/internal/observability"
@@ -350,19 +348,48 @@ func TestPatrolCancellationLeavesTheCandidateAvailable(t *testing.T) {
 func repairFixture(t *testing.T) (*patrolFixture, branviltest.J) {
 	t.Helper()
 	w := branviltest.NewWorld(t, nil)
-	// Seed the repair CI leaves before making it ready during a patrol batch.
-	repair := w.Want(201, "POST", w.RepoPath()+"/tickets", w.Owner,
-		map[string]any{"title": "Repair main", "assignee": patrolPerson, "lane": "new"})
-	head := w.Git("rev-parse", "main")
-	w.Stop()
-	branviltest.EditRecords(t, branvil.Layout(w.Data).DB(), store.Tickets, func(v map[string]any) {
-		v["repair"] = map[string]any{"jobs": []any{"test"}, "reported": head}
-	})
-	if err := branvil.Reindex(w.Data, io.Discard); err != nil {
-		t.Fatal(err)
-	}
-	w.Restart()
+	repair := w.SeedRepair(patrolPerson)
 	return newPatrolFixture(t, w), repair
+}
+
+func TestRepairPullPatrolPrioritizesAndResumesFeedback(t *testing.T) {
+	f, ticket := repairFixture(t)
+	w := f.world
+	reviewer := w.Service.Agent(branviltest.WS, "rowan", "Rowan", nil)
+	defer reviewer.Close()
+	open := func(head string, links any) string {
+		w.PushChange(head, head+".txt", head)
+		url := w.OpenPull(head, links).S("url")
+		if _, err := reviewer.CommentPull(t.Context(), url, "Please check.", nil); err != nil {
+			t.Fatal(err)
+		}
+		return url
+	}
+	ordinary := open("ordinary", nil)
+	open("fix", []any{map[string]any{"url": ticket.S("url"), "closes": false}})
+	f.guest = func(wire.CommandFactsJson) error { return errors.New("repair guest failure") }
+	f.cycle(t.Context(), failedRepair, false, ticket.S("url"))
+	f.guest = nil
+	f.cycle(t.Context(), succeeded, true, ordinary)
+	f.cycle(t.Context(), succeeded, false, ticket.S("url"))
+}
+
+func TestRepairPullPatrolReviewsNewHeadPastLimit(t *testing.T) {
+	f, ticket := repairFixture(t)
+	w := f.world
+	repo := w.OK(w.RepoPath(), w.Owner)
+	w.Want(200, "PATCH", w.RepoPath(), w.Owner, map[string]any{"revision": repo.N("revision"), "review_rounds": 1})
+	head := w.PushChange("fix", "fix.txt", "one")
+	pull := w.Want(201, "POST", w.RepoPath()+"/pulls", w.Rowan, map[string]any{
+		"head": "fix", "title": "Fix", "tickets": []any{map[string]any{"url": ticket.S("url"), "closes": false}},
+	}).At("pull")
+	path := w.PullPath(1)
+	w.Want(201, "POST", path+"/reviews", w.Mira, map[string]any{"verdict": "approve", "commit": head})
+	w.PushChange("fix", "fix.txt", "two")
+	f.cycle(t.Context(), succeeded, true, pull.S("url"))
+	if w.OK(path, w.Owner).At("draft").V != false {
+		t.Fatal("repair converted to draft")
+	}
 }
 
 func TestIdleRepairWaitsForOwnerResume(t *testing.T) {

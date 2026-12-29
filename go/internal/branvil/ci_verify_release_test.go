@@ -201,13 +201,16 @@ func TestMainFailureCreatesOneRepairAndManualRetryClosesIt(t *testing.T) {
 	t.Parallel()
 	w := bt.NewWorld(t, nil)
 	runners := []*bt.Runner{bt.NewRunner(w, "repair-runner"), bt.NewRunner(w, "spare-runner")}
-	head := w.Land("broken", []bt.File{{Path: ciPipelineFile, Content: bt.Pipeline("test")}}, nil)
+	head := w.Land("broken", []bt.File{{Path: ciPipelineFile, Content: bt.Pipeline("test") + "paths=['src/**']\n"}}, nil)
 	var attempts []bt.J
 	for i := range 4 {
 		runner := runners[i%2]
 		c := runner.NextClaim()
 		if c.S("sha") != head {
 			t.Fatalf("unexpected attempt: %v", c)
+		}
+		if status, _ := runner.Raw("POST", c, "log", []byte("@mira\n```\ntext")); status != 200 {
+			t.Fatalf("log upload: %d", status)
 		}
 		attempts = append(attempts, c)
 		finishAs(runner, t, c, "failure")
@@ -223,9 +226,26 @@ func TestMainFailureCreatesOneRepairAndManualRetryClosesIt(t *testing.T) {
 	})
 	number := int(v.N("repair", "number"))
 	ticket := fmt.Sprintf("%s/tickets/%d", w.RepoPath(), number)
-	if got := w.OK(ticket, w.Owner); got.S("lane") != "ready" || got.S("assignee", "name") != "mira" ||
+	got := w.OK(ticket, w.Owner)
+	if got.S("lane") != "ready" || got.S("assignee", "name") != "mira" ||
 		!strings.Contains(got.S("body"), "## Failed jobs") {
 		t.Fatalf("repair ticket: %v", got)
+	}
+	if !strings.Contains(got.S("body"), "\n````\n&#64;mira\n```\ntext\n````\n") {
+		t.Fatalf("unsafe failure log: %s", got.S("body"))
+	}
+
+	// Neither head changes src. The second also has a successful paths source.
+	for _, content := range []string{"one", "two"} {
+		sha := w.PushChange("fix", "docs.md", content)
+		if content == "one" {
+			w.OpenPull("fix", []any{map[string]any{"url": got.S("url"), "closes": false}})
+		}
+		job := runners[0].ClaimHead(sha)
+		if job.At("reuse").V != nil || job.B("reuse_only") {
+			t.Fatalf("repair reused a paths result: %v", job)
+		}
+		finishAs(runners[0], t, job, "success")
 	}
 	id := attempts[len(attempts)-1].S("attempt_id")
 	w.Want(200, "POST", w.RepoPath()+"/jobs/"+id+"/retry", w.Owner, map[string]any{})

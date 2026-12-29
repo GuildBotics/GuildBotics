@@ -2,6 +2,7 @@ package branviltest
 
 import (
 	"encoding/base64"
+	"io"
 	"net/http"
 	"os"
 	"os/exec"
@@ -10,6 +11,7 @@ import (
 	"testing"
 
 	"guildbotics/go/internal/branvil"
+	"guildbotics/go/internal/branvil/store"
 	"guildbotics/go/internal/loopbackauth"
 	"guildbotics/go/internal/runner"
 )
@@ -180,4 +182,22 @@ func (w *World) OpenPull(head string, tickets any) J {
 		"head": head, "title": "PR " + head, "body": "body", "tickets": tickets,
 		"public_text": map[string]any{"title": "PR " + head, "body": "body"},
 	}).At("pull")
+}
+
+// SeedRepair seeds the first ticket with the repair records left by CI.
+func (w *World) SeedRepair(assignee string) J {
+	t := w.T
+	t.Helper()
+	repair := w.Want(201, "POST", w.RepoPath()+"/tickets", w.Owner,
+		map[string]any{"title": "Repair main", "assignee": assignee, "lane": "new"})
+	head := w.Git("rev-parse", "main")
+	w.Stop()
+	EditRecords(t, branvil.Layout(w.Data).DB(), store.Tickets, func(v map[string]any) {
+		v["repair"] = map[string]any{"jobs": []any{"test"}, "reported": head}
+	})
+	if err := branvil.Reindex(w.Data, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	w.Restart()
+	return w.OK(w.RepoPath()+"/tickets/"+repair.S("key"), w.Owner)
 }

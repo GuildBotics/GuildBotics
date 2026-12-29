@@ -276,9 +276,9 @@ func TestMemberReadOnlyGuestAndFilesStayWithinTheInvocation(t *testing.T) {
 	}
 }
 
-func TestTicketCompletionAndCheckWaitSeeTheirLinkedPullRequest(t *testing.T) {
+func memberWithWorld(t *testing.T, world *branviltest.World) Service {
+	t.Helper()
 	s := memberFixture(t, false)
-	world := branviltest.NewWorld(t, nil)
 	s.Branvil = world.Service.App
 	if err := s.Branvil.Store.Write(func(w *store.Writer) error {
 		all, err := store.PrefixAll[branvil.Workspace](&w.Reader, store.Workspaces, nil)
@@ -294,6 +294,12 @@ func TestTicketCompletionAndCheckWaitSeeTheirLinkedPullRequest(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	return s
+}
+
+func TestTicketCompletionAndCheckWaitSeeTheirLinkedPullRequest(t *testing.T) {
+	world := branviltest.NewWorld(t, nil)
+	s := memberWithWorld(t, world)
 	ticket := responseObject(t, ownerMember(t, s, "body", "ticket", "create", "--tracker", branviltest.Repo, "--title", "New", "--human-approved"))
 	url := ticket["url"].(string)
 	// The ticket's default first page consists entirely of closed PRs.
@@ -626,9 +632,11 @@ func TestChatDatesUseLocalTimeAndRejectTheMissingHour(t *testing.T) {
 }
 
 func TestMemberRepairCannotHandOffOrFinishWithOnlyAComment(t *testing.T) {
-	s := memberFixture(t, true)
-	ticket := responseObject(t, ownerMember(t, s, "body", "ticket", "create", "--tracker", "acme/demo", "--title", "Repair base", "--human-approved"))
-	url := ticket["url"].(string)
+	world := branviltest.NewWorld(t, nil)
+	url := world.SeedRepair("mira").S("url")
+	s := memberWithWorld(t, world)
+	world.PushChange("unrelated", "other.txt", "other")
+	ordinary := world.OpenPull("unrelated", nil)
 	inv := host.Invocation{PersonID: "alex", RunID: "repair-run", WorkKind: "ticket", WorkIdentity: url, Repair: true}
 	call := func(body string, args ...string) protocol.MemberResult {
 		args = append(args, "--person", "alex", "--format", "json", "--content-stdin")
@@ -644,6 +652,18 @@ func TestMemberRepairCannotHandOffOrFinishWithOnlyAComment(t *testing.T) {
 	record, err := observability.OpenRunStore(s.Workspace).Read(inv.RunID)
 	if err != nil || record == nil || record.Result != nil || len(record.ProviderEvidence) != 1 {
 		t.Fatalf("%#v %v", record, err)
+	}
+	world.PushChange("fix", "fix.txt", "fix")
+	fix := world.OpenPull("fix", []any{map[string]any{"url": url, "closes": false}})
+	responseObject(t, call("Report", "task", "complete", "--status", "done"))
+	world.Want(http.StatusOK, "POST", world.PullPath(uint64(fix.N("number")))+"/close", world.Owner, nil)
+	for name, pull := range map[string]branviltest.J{"ordinary": ordinary, "closed": fix} {
+		inv.RunID, inv.WorkKind, inv.WorkIdentity = name, "pull_request", pull.S("url")
+		responseObject(t, call("Report", "ticket", "comment", "--url", url))
+		result := call("Report", "task", "complete", "--status", "done")
+		if result.ExitCode != 1 || !strings.Contains(result.Stderr, base.T("en", "capabilities.task_runs.repair_required")) {
+			t.Fatalf("%s: %#v", name, result)
+		}
 	}
 }
 

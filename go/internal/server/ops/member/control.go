@@ -481,7 +481,7 @@ func (s *session) readiness(record observability.RunRecord, remains bool, status
 			urls = append(urls, url)
 		}
 	}
-	repairRetry := slices.Contains(evidenceTypes(record), "checks_retry")
+	repairSatisfied := slices.Contains(evidenceTypes(record), "checks_retry")
 	ticket := inv.WorkKind == "ticket"
 	if inv.WorkKind == "pull_request" {
 		add(inv.WorkIdentity)
@@ -534,27 +534,12 @@ func (s *session) readiness(record observability.RunRecord, remains bool, status
 		if err != nil {
 			return nil, err
 		}
-		if pull.State != "open" || !strings.EqualFold(pull.Author, inv.PersonID) {
+		if pull.State != "open" {
 			continue
 		}
-		if inv.Repair && status == observability.Done && !repairRetry {
-			links, err := code.LinkedTickets(s.ctx, url)
-			if err != nil {
-				return nil, err
-			}
-			tickets, err := s.agent("ticket_service")
-			if err != nil {
-				return nil, err
-			}
-			for _, link := range links {
-				t, err := tickets.TicketView(s.ctx, link.URL)
-				if err != nil {
-					tickets.Close()
-					return nil, err
-				}
-				repairRetry = repairRetry || t.Repair
-			}
-			tickets.Close()
+		repairSatisfied = repairSatisfied || pull.Repair
+		if !strings.EqualFold(pull.Author, inv.PersonID) {
+			continue
 		}
 		report, err := code.Readiness(s.ctx, url, false, branvil.MaxAgentLogTail)
 		if err != nil {
@@ -562,7 +547,7 @@ func (s *session) readiness(record observability.RunRecord, remains bool, status
 		}
 		results = append(results, report)
 	}
-	if inv.Repair && status == observability.Done && !repairRetry {
+	if inv.Repair && status == observability.Done && !repairSatisfied {
 		return nil, capability.Refusal("capabilities.task_runs.repair_required")
 	}
 	return results, nil
