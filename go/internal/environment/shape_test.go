@@ -290,7 +290,6 @@ func TestOnlyTheCloneMountLetsTheGuestAddMoreThanTheRuntimeDefault(t *testing.T)
 	clones := filepath.Join(m.workspace, ".guildbotics", "local", "clones", "mirabel")
 	cwd := m.command(t, m.packaged("get_os_ui_language.py")).Cwd
 	cloneGuest := spelled(t, hostNamed(t, clones))
-	goCache := spelled(t, hostNamed(t, BuildCacheDir(m.workspace, "mirabel")))
 	for _, readOnly := range []bool{true, false} {
 		request := m.command(t, m.packaged("get_os_ui_language.py"), wire.CommandAccessInspectsElemConfig, wire.CommandAccessInspectsElemDiagnostics)
 		request.Access.ReadOnly = readOnly
@@ -309,7 +308,7 @@ func TestOnlyTheCloneMountLetsTheGuestAddMoreThanTheRuntimeDefault(t *testing.T)
 				t.Error("a read-only command has the clones")
 			}
 		} else {
-			kinds = append(kinds, cloneGuest, goCache)
+			kinds = append(kinds, cloneGuest, GoCacheDir)
 		}
 		for _, guest := range kinds {
 			if !hasGuest(guest) {
@@ -324,7 +323,7 @@ func TestOnlyTheCloneMountLetsTheGuestAddMoreThanTheRuntimeDefault(t *testing.T)
 			switch mount.Guest {
 			case cloneGuest:
 				expected = WorkDiskMiB
-			case goCache:
+			case GoCacheDir:
 				expected = BuildCacheQuotaMiB
 			}
 			if mount.QuotaMiB != expected {
@@ -360,7 +359,7 @@ func TestOnlyAWritableCommandAttachesItsOwnMembersBuildCacheDisk(t *testing.T) {
 		made := mustShape(t, m.host, request)
 		own := hostNamed(t, BuildCacheDir(m.workspace, person))
 		disks := cached(made)
-		if len(disks) != 1 || disks[0].Guest != spelled(t, own) || disks[0].Host != "" || disks[0].Readonly ||
+		if len(disks) != 1 || disks[0].Guest != GoCacheDir || disks[0].Folder != CacheFolder(VolumeKey(own)) || disks[0].Host != "" || disks[0].Readonly ||
 			disks[0].QuotaMiB != BuildCacheQuotaMiB {
 			t.Fatalf("%s: %+v", person, disks)
 		}
@@ -369,18 +368,42 @@ func TestOnlyAWritableCommandAttachesItsOwnMembersBuildCacheDisk(t *testing.T) {
 		if _, err := os.Stat(own); !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("%s: %v", own, err)
 		}
-		if made.Env["GOCACHE"] != spelled(t, own) {
-			t.Errorf("GOCACHE %s", made.Env["GOCACHE"])
+		// Claude Code's commands are told of both, and write nowhere else.
+		b, p := vm.Boot{Mounts: made.Mounts}, vm.Process{Env: made.Env}
+		if err := (Claude{Person: "aki", Contract: "claude.ai"}).Apply(&b, &p); err != nil {
+			t.Fatal(err)
+		}
+		if p.Env["GOCACHE"] != GoCacheDir || p.Env["GOPATH"] != GoCacheDir+"/gopath" {
+			t.Errorf("%s: GOCACHE %s, GOPATH %s", person, p.Env["GOCACHE"], p.Env["GOPATH"])
+		}
+		var settings struct {
+			Sandbox struct {
+				Filesystem struct {
+					Write []string `json:"allowWrite"`
+				} `json:"filesystem"`
+			} `json:"sandbox"`
+		}
+		if err := json.Unmarshal([]byte(b.Setup[6]), &settings); err != nil {
+			t.Fatal(err)
+		}
+		write := settings.Sandbox.Filesystem.Write
+		slices.Sort(write)
+		want := []string{"/tmp", made.Cwd, spelled(t, hostNamed(t, clonesDir(m.workspace, person))), GoCacheDir}
+		slices.Sort(want)
+		if !slices.Equal(write, want) {
+			t.Errorf("%s: writes %q, not %q", person, write, want)
 		}
 		// GuildBotics attaches it for the builds; work does not happen there.
-		if open, told := commandFacts(t, made).Mounts[spelled(t, own)]; !told || open {
+		if open, told := commandFacts(t, made).Mounts[GoCacheDir]; !told || open {
 			t.Errorf("%s: told %v, open %v", person, told, open)
 		}
 		// A read-only command keeps its cache on the microVM's disk.
 		request.Access.ReadOnly = true
 		read := mustShape(t, m.host, request)
-		if _, told := read.Env["GOCACHE"]; len(cached(read)) != 0 || told {
-			t.Errorf("%s: a read-only command has the cache", person)
+		for _, name := range []string{"GOCACHE", "GOPATH"} {
+			if _, told := read.Env[name]; len(cached(read)) != 0 || told {
+				t.Errorf("%s: a read-only command has the cache in %s", person, name)
+			}
 		}
 	}
 	// Each member's build results stay on a disk of its own.

@@ -687,10 +687,6 @@ func stage(e environment.Entry, s staging, root string) ([]memberrun.Mount, []ou
 	if err != nil {
 		return nil, nil, err
 	}
-	cache, err := environment.GuestPath(environment.BuildCacheDir(s.workspace, s.person))
-	if err != nil {
-		return nil, nil, err
-	}
 	catalog, err := toolCatalog(s.pkg)
 	if err != nil {
 		return nil, nil, err
@@ -714,7 +710,7 @@ func stage(e environment.Entry, s staging, root string) ([]memberrun.Mount, []ou
 			class = memberrun.SourceCode
 		case m.Guest == cloneRoot:
 			class = memberrun.SourceCheckout
-		case m.Guest == cache:
+		case m.Guest == environment.GoCacheDir:
 			class = memberrun.SourceBuildCache
 		case m.Guest == e.Process.Cwd && m.Host == "":
 			class = memberrun.SourcePrivate

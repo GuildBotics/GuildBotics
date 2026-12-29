@@ -14,6 +14,9 @@ const (
 	// GuestHome is the home of every microVM: its own, at a path no host
 	// has, so a path under it is never taken for the host's.
 	GuestHome = "/opt/guildbotics/home"
+	// GoCacheDir is where a member's Go build cache is mounted. A host path
+	// may hold a ":", at which Go splits GOPATH.
+	GoCacheDir = "/opt/guildbotics/go-cache"
 	// resolvedDir holds the resolved guest the entry reads.
 	resolvedDir = "/run/guildbotics/resolved"
 )

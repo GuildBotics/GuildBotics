@@ -165,7 +165,6 @@ func guestPath(t *testing.T, path string) string {
 func TestStagingPreservesGuestMountsAndCopiesOnlyTheAllowedInputs(t *testing.T) {
 	s, root := stagingRun(t)
 	cloneRoot := filepath.Join(s.workspace, ".guildbotics", "local", "clones", "aiko")
-	cache := environment.BuildCacheDir(s.workspace, "aiko")
 	config := filepath.Join(s.workspace, ".guildbotics", "config")
 	members := filepath.Join(root, "identity", ".guildbotics", "config", "team", "members")
 	diagnostics := filepath.Join(s.workspace, ".guildbotics", "local", "run")
@@ -173,7 +172,7 @@ func TestStagingPreservesGuestMountsAndCopiesOnlyTheAllowedInputs(t *testing.T) 
 	cwd := filepath.Join(s.data, "run", "files", strings.Repeat("1", 32))
 	standIn := filepath.Join(root, "stand-in")
 	private := filepath.Join(s.data, "private")
-	for _, dir := range []string{cloneRoot, cache, config, members, diagnostics, resolved, cwd, standIn, private} {
+	for _, dir := range []string{cloneRoot, config, members, diagnostics, resolved, cwd, standIn, private} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -202,7 +201,7 @@ func TestStagingPreservesGuestMountsAndCopiesOnlyTheAllowedInputs(t *testing.T) 
 		Boot: vm.Boot{Mounts: []vm.Mount{
 			{Guest: environment.CodeRoot, Host: s.pkg, Readonly: true},
 			{Guest: guestPath(t, cloneRoot), QuotaMiB: environment.WorkDiskMiB, Folder: environment.CheckoutFolder(slot)},
-			{Guest: guestPath(t, cache), QuotaMiB: environment.BuildCacheQuotaMiB, Folder: "go-build"},
+			{Guest: environment.GoCacheDir, QuotaMiB: environment.BuildCacheQuotaMiB, Folder: "go-build"},
 			{Guest: guestPath(t, cwd), Host: cwd},
 			{Guest: readonly[0], Host: config, Readonly: true},
 			{Guest: readonly[1], Host: members, Readonly: true},
@@ -233,7 +232,7 @@ func TestStagingPreservesGuestMountsAndCopiesOnlyTheAllowedInputs(t *testing.T) 
 		t.Fatalf("read-only copies %v", sharedCopies)
 	}
 	// The runner puts the clones and the build cache on disks of its own.
-	if want := [][2]any{{guestPath(t, cloneRoot), environment.WorkDiskMiB}, {guestPath(t, cache), environment.BuildCacheQuotaMiB}}; !slices.Equal(disks, want) {
+	if want := [][2]any{{guestPath(t, cloneRoot), environment.WorkDiskMiB}, {environment.GoCacheDir, environment.BuildCacheQuotaMiB}}; !slices.Equal(disks, want) {
 		t.Fatalf("disks %v, want %v", disks, want)
 	}
 	if len(mounts) != len(entry.Boot.Mounts) {

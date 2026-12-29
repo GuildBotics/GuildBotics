@@ -97,7 +97,7 @@ var claudeWithin = []string{
 
 // claudeEnvironment is what a process in the microVM may be told. Whatever
 // else is set could choose another login, provider or endpoint.
-var claudeEnvironment = []string{"HOME", "TZ", "LANGUAGE", "LOG_LEVEL", "AGNO_DEBUG", "AGNO_TELEMETRY", "GOCACHE", "PYTHONPATH"}
+var claudeEnvironment = []string{"HOME", "TZ", "LANGUAGE", "LOG_LEVEL", "AGNO_DEBUG", "AGNO_TELEMETRY", "GOCACHE", "GOPATH", "PYTHONPATH"}
 
 // Apply makes b, on a snapshot of ClaudeRecipe, and p, what runs in it,
 // Claude Code's own: a login and a turn both run in what it makes. The CLI
