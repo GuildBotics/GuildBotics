@@ -2,12 +2,17 @@ import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
 
-import { type CommandOption, type MemberConfigUpdateRequest } from "../api/client";
+import {
+  type CommandOption,
+  type MemberConfig,
+  type MemberConfigUpdateRequest,
+} from "../api/client";
 import { json } from "../test/http";
 import { fill } from "../test/fill";
 import {
   CODE_HOST_AND_SLACK,
   commandOption,
+  configWriteResponse,
   environmentStatus,
   memberConfigDetail,
   mockSetupPageApi,
@@ -412,5 +417,61 @@ describe("PatrolSettingsEditor", () => {
     // original daily expression), independent of the preset-driven generated cron.
     const cronField = await screen.findByLabelText(t("setup.members.patrol.cron"));
     expect(cronField).toHaveValue("0 9 * * *");
+  });
+
+  it("keeps schedules the presets cannot express through load, edit, save and reload", async () => {
+    const untouched = [
+      "2,17,32,47 15-19 * * *",
+      "*/15 10-14 * * *",
+      "5,35 * * * *",
+      "0 8-10 * * 1",
+      "00 09 * * *",
+    ];
+    const advancedCrons = () =>
+      screen
+        .getAllByLabelText(t("setup.members.patrol.cron"))
+        .map((input) => (input as HTMLInputElement).value);
+    let member = memberConfigDetail({
+      task_schedules: [{ command: "report", schedules: [...untouched, "30 8 * * *"] }],
+    });
+    routes[paths.member] = () => json(200, member);
+    routes[paths.saveMember] = ({ body }) => {
+      member = { ...member, ...(body as Pick<MemberConfig, "speaking_style" | "task_schedules">) };
+      return json(200, configWriteResponse());
+    };
+    const user = userEvent.setup();
+    const view = renderSetupPage("/setup?section=members&tab=patrol");
+    await user.click(await screen.findByRole("button", { name: /^Edit / }));
+    await screen.findByText(t("setup.members.patrol.title"));
+
+    expect(advancedCrons()).toEqual(untouched);
+    expect(screen.getByLabelText(t("setup.members.patrol.generatedCron"))).toHaveValue(
+      "30 8 * * *",
+    );
+
+    // Another schedule of the same command and an unrelated field are edited.
+    await user.type(screen.getByLabelText(t("setup.members.patrol.hour")), "10", {
+      initialSelectionStart: 0,
+      initialSelectionEnd: 1,
+    });
+    await user.click(screen.getByRole("tab", { name: /Basic/ }));
+    const style = screen.getByLabelText("Speaking style");
+    await user.clear(style);
+    await fill(user, style, "Friendly");
+    await user.click(screen.getByRole("button", { name: t("setup.members.saveButton") }));
+
+    await waitFor(() => expect(requests(paths.saveMember)).toHaveLength(1));
+    const body = writes<MemberConfigUpdateRequest>(paths.saveMember)[0];
+    expect(body.speaking_style).toBe("Friendly");
+    expect(body.task_schedules).toEqual([
+      { command: "report", schedules: [...untouched, "30 10 * * *"] },
+    ]);
+
+    view.unmount();
+    await openPatrolTab(user);
+    expect(advancedCrons()).toEqual(untouched);
+    expect(screen.getByLabelText(t("setup.members.patrol.generatedCron"))).toHaveValue(
+      "30 10 * * *",
+    );
   });
 });
