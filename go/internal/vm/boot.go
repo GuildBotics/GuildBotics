@@ -51,9 +51,7 @@ func (r *Runtime) boot(ctx context.Context, m *Machine, create func(context.Cont
 	var handoff sync.Mutex
 	waiting := true
 	go func() {
-		unwatch := watchSigchld()
 		err := create(context.WithoutCancel(ctx))
-		unwatch()
 		if err != nil {
 			if ctx.Err() == nil && (m.removeFailedSandbox || m.sandbox != nil) {
 				err = WithBootLogs(err, r.readBootLogs(m.name))

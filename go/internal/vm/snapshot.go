@@ -38,8 +38,8 @@ type root struct {
 // layerID is a snapshot layer's name, which names its file.
 var layerID = regexp.MustCompile(`^layer_[0-9a-f]{32}$`)
 
-// readRoot reads the snapshot in dir (its snapshot.json, as microsandbox
-// 0.7.14 writes it): one raw layer of the layout built on this device.
+// readRoot reads the snapshot in dir (its snapshot.json, as
+// the SDK writes it): one raw layer of the layout built on this device.
 func readRoot(dir string) (root, error) {
 	unreadable := func(err error) error { return failure("snapshot_unreadable", err, "path", dir) }
 	layered := failure("snapshot_layers", nil, "path", dir)

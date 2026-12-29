@@ -238,9 +238,10 @@ func ownerExit(ctx context.Context, c *vmtest.Checks, home, snapshot string) {
 	}
 	if !ended {
 		if vm, err := msb.GetSandbox(ctx, name); err == nil {
+			status, statusErr := vm.Status(ctx)
+			fmt.Fprintf(os.Stderr, "sandbox status before fixture cleanup: %v (%v)\n", status, statusErr)
 			_ = vm.Kill(ctx)
 			_ = vm.Destroy(ctx)
-			fmt.Fprintf(os.Stderr, "sandbox status before fixture cleanup: %v\n", vm.Status())
 		}
 	}
 	// The killed owner removed neither its /tmp disk nor its clone of the

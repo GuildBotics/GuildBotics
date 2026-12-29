@@ -31,7 +31,7 @@ func (r *Runtime) flatSize(held *msb.ImageDetail) (uint32, error) {
 	return 4096 + uint32(divCeil(size+size/4, 1<<20)), nil
 }
 
-// 0.7.14 reports a missing or stale flat artifact as Internal, even
+// The SDK reports a missing or stale flat artifact as Internal, even
 // when the image and every layer are held.
 func missingFlat(err error) (string, bool) {
 	if snapshotLayout != "flat" || !msb.IsKind(err, msb.ErrInternal) {
@@ -74,7 +74,7 @@ func (metadata *cachedImage) matches(held *msb.ImageDetail) bool {
 	return true
 }
 
-// materializeFlat lets microsandbox 0.7.14 assemble a flat disk from held
+// materializeFlat lets microsandbox assemble a flat disk from held
 // EROFS layers. Image.Load prepares only layered disks, and the SDK needs
 // the manifest and config over the registry protocol to prepare a flat one.
 // Serve only those two held blobs, under a random loopback repository.
