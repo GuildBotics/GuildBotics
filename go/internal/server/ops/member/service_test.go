@@ -656,7 +656,10 @@ func TestMemberRepairCannotHandOffOrFinishWithOnlyAComment(t *testing.T) {
 	world.PushChange("fix", "fix.txt", "fix")
 	fix := world.OpenPull("fix", []any{map[string]any{"url": url, "closes": false}})
 	responseObject(t, call("Report", "task", "complete", "--status", "done"))
+	inv.RunID, inv.WorkKind, inv.WorkIdentity = "review", "pull_request_review", fix.S("url")
+	responseObject(t, call("Verified", "pr", "review", "--url", fix.S("url"), "--event", "approve", "--head", fix.S("head_sha")))
 	world.Want(http.StatusOK, "POST", world.PullPath(uint64(fix.N("number")))+"/close", world.Owner, nil)
+	responseObject(t, call("Reviewed", "task", "complete", "--status", "done"))
 	for name, pull := range map[string]branviltest.J{"ordinary": ordinary, "closed": fix} {
 		inv.RunID, inv.WorkKind, inv.WorkIdentity = name, "pull_request", pull.S("url")
 		responseObject(t, call("Report", "ticket", "comment", "--url", url))
@@ -665,6 +668,26 @@ func TestMemberRepairCannotHandOffOrFinishWithOnlyAComment(t *testing.T) {
 			t.Fatalf("%s: %#v", name, result)
 		}
 	}
+}
+
+func TestMemberRepairCanFinishAfterTicketCloses(t *testing.T) {
+	world := branviltest.NewWorld(t, nil)
+	ticket := world.SeedRepair("mira")
+	url := ticket.S("url")
+	s := memberWithWorld(t, world)
+	world.PushChange("fix", "fix.txt", "fix")
+	world.OpenPull("fix", []any{
+		map[string]any{"url": "https://example.com/t/1"},
+		map[string]any{"url": url, "closes": false},
+	})
+	inv := host.Invocation{PersonID: "alex", RunID: "repair-run", WorkKind: "ticket", WorkIdentity: url, Repair: true}
+	call := func(args ...string) protocol.MemberResult {
+		args = append(args, "--person", "alex", "--format", "json", "--content-stdin")
+		return s.Execute(t.Context(), protocol.MemberRequest{Arguments: args, Stdin: "Report"}, false, nil, &inv).Result
+	}
+	responseObject(t, call("ticket", "comment", "--url", url))
+	world.Want(200, "PATCH", world.RepoPath()+"/tickets/"+ticket.S("key"), world.Owner, map[string]any{"state": "closed"})
+	responseObject(t, call("task", "complete", "--status", "done"))
 }
 
 func TestWorkflowTicketUpdateKeepsItsLaneAndRejectsInteractiveOnlyChanges(t *testing.T) {
