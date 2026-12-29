@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"syscall"
 )
@@ -101,13 +102,8 @@ func ExpandHome(path, home string) string {
 // /var, /etc on macOS) are spelled as what they name.
 func NormalizePath(path, home string) (string, error) {
 	expanded := ExpandHome(path, home)
-	if strings.IndexByte(expanded, 0) >= 0 || !filepath.IsAbs(expanded) {
+	if strings.IndexByte(expanded, 0) >= 0 || !filepath.IsAbs(expanded) || slices.Contains(components(expanded), "..") {
 		return "", &PathProblem{Kind: PathInvalid, Path: expanded}
-	}
-	for _, name := range components(expanded) {
-		if name == ".." {
-			return "", &PathProblem{Kind: PathInvalid, Path: expanded}
-		}
 	}
 	plain := filepath.Clean(expanded)
 	if runtime.GOOS == "darwin" {
@@ -280,7 +276,7 @@ func (d *Dir) OpenRegular(name string) (*os.File, error) {
 	case !mode.IsRegular():
 		return nil, unavailable(path, errNotRegular)
 	}
-	file, err := d.OpenFile(name, os.O_RDONLY|readFlags, 0)
+	file, err := d.OpenRead(name)
 	if err != nil {
 		return nil, unavailable(path, err)
 	}
