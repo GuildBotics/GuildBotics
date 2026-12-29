@@ -8,8 +8,6 @@ trim() {
 case "$1" in
 boot)
   echo 1 > /proc/sys/net/ipv6/conf/all/disable_ipv6
-  # Root in a nested namespace could mount its cgroup and lift the limits.
-  echo 0 > /proc/sys/user/max_cgroup_namespaces
   mkdir -p /run/areas /works/kept
   mount --bind /run/areas /run/areas
   mount --make-private /run/areas
@@ -19,6 +17,10 @@ boot)
     mkdir "$2/.claude"
     mount --bind /login "$2/.claude"
     chown "$3:" "$2" /login
+  else
+    # Work runs as root here, which in namespaces of its own could mount its
+    # cgroup and lift the limits.
+    echo 0 > /proc/sys/user/max_cgroup_namespaces
   fi
   [ -e /sys/fs/cgroup/cgroup.procs ] || mount -t cgroup2 none /sys/fs/cgroup
   echo "+memory +cpuset" > /sys/fs/cgroup/cgroup.subtree_control
