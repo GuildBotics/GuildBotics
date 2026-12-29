@@ -188,9 +188,6 @@ func (g *githubHost) requestAs(ctx context.Context, method string, who upstreamU
 		key := "integrations.branvil.api.github_unreachable"
 		var dns *net.DNSError
 		var timeout net.Error
-		var certificate *tls.CertificateVerificationError
-		var record tls.RecordHeaderError
-		var alert tls.AlertError
 		switch {
 		case errors.As(err, &timeout) && timeout.Timeout():
 			key = "integrations.branvil.api.github_timeout"
@@ -198,12 +195,32 @@ func (g *githubHost) requestAs(ctx context.Context, method string, who upstreamU
 			key = "integrations.branvil.api.github_dns"
 		case errors.Is(err, syscall.ECONNREFUSED):
 			key = "integrations.branvil.api.github_refused"
-		case errors.As(err, &certificate) || errors.As(err, &record) || errors.As(err, &alert):
+		case githubTLSFailure(err):
 			key = "integrations.branvil.api.github_tls"
 		}
 		return nil, &githubError{0, base.T("en", key)}
 	}
 	return resp, nil
+}
+
+func githubTLSFailure(err error) bool {
+	var certificate *tls.CertificateVerificationError
+	var record tls.RecordHeaderError
+	if errors.As(err, &certificate) || errors.As(err, &record) {
+		return true
+	}
+	// TLS over TCP wraps alerts in net.OpError with a private cause.
+	// An HTTPS proxy can add another operation around the alert.
+	for {
+		op, ok := errors.AsType[*net.OpError](err)
+		if !ok {
+			return false
+		}
+		if op.Op == "remote error" || op.Op == "local error" {
+			return true
+		}
+		err = op.Err
+	}
 }
 
 func githubFailure(resp *http.Response, token string) error {
