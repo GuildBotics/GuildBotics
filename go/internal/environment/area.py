@@ -3,6 +3,7 @@
 import asyncio
 import ctypes
 import os
+import re
 import signal
 import socket
 import subprocess
@@ -59,6 +60,7 @@ def drop_privileges():
 
 def isolate():
     libc = ctypes.CDLL(None)
+    vm_proc = os.open("/proc", os.O_DIRECTORY)
     with open("/proc/self/ns/mnt", "rb") as vm, open(area, "rb") as ns:
         os.setns(ns.fileno())
         # Sandboxes write /proc/PID/uid_map. The rest controls the whole VM.
@@ -71,11 +73,15 @@ for p in /proc/[!0-9]*; do [ -L "$p" ] || mount -o bind,ro "$p" "$p"; done"""
         tree = libc.syscall(428, -100, b"/", 0x8001)
         while not libc.umount2(b"/", 2):  # MNT_DETACH
             os.setns(ns.fileno())
+        with open(os.open("self/mountinfo", os.O_RDONLY, dir_fd=vm_proc)) as left:
+            if any(re.search(" - (proc|sysfs) ", line) for line in left):
+                raise OSError("VM mounts")
         # move_mount(tree, "", AT_FDCWD, "/", MOVE_MOUNT_F_EMPTY_PATH)
         if libc.syscall(429, tree, b"", -100, b"/", 4):
             raise OSError("work mounts")
         os.close(tree)
         os.setns(vm.fileno())
+    os.close(vm_proc)
 
 
 async def pipe(reader, writer):
