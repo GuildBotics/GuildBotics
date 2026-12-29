@@ -30,8 +30,9 @@ type Service struct {
 // Open prepares the service on cfg's data directory: it creates what is
 // missing, gives a new directory its owner, and brings every managed
 // repository's configuration back to Branvil's. gitPath is the absolute
-// path of the git it runs.
-func Open(cfg *Config, vault Vault, baseURL, gitPath string) (*Service, error) {
+// path of the git it runs. The caller can interrupt the wait for an old Git
+// without tying the running service to the startup context.
+func Open(ctx context.Context, cfg *Config, vault Vault, baseURL, gitPath string) (*Service, error) {
 	layout := Layout(cfg.DataDir)
 	if err := unconverted(layout); err != nil {
 		return nil, err
@@ -52,7 +53,7 @@ func Open(cfg *Config, vault Vault, baseURL, gitPath string) (*Service, error) {
 		}
 		return nil, err
 	}
-	svc, err := prepare(cfg, vault, baseURL, gitPath, s)
+	svc, err := prepare(ctx, cfg, vault, baseURL, gitPath, s)
 	if err != nil {
 		_ = s.Close()
 		return nil, err
@@ -60,7 +61,7 @@ func Open(cfg *Config, vault Vault, baseURL, gitPath string) (*Service, error) {
 	return svc, nil
 }
 
-func prepare(cfg *Config, vault Vault, baseURL, gitPath string, s *store.Store) (*Service, error) {
+func prepare(startup context.Context, cfg *Config, vault Vault, baseURL, gitPath string, s *store.Store) (*Service, error) {
 	err := s.Write(func(w *store.Writer) error {
 		members, err := store.PrefixAll[Member](&w.Reader, store.Members, nil)
 		if err != nil {
@@ -83,18 +84,14 @@ func prepare(cfg *Config, vault Vault, baseURL, gitPath string, s *store.Store) 
 	if err := s.Read(app.merges.load); err != nil {
 		return nil, err
 	}
+	lock, err := app.Layout.gitLock(startup)
+	if err != nil {
+		return nil, err
+	}
 	ctx, stop := context.WithCancel(context.Background())
 	defer func() {
 		if err != nil {
 			stop()
-		}
-	}()
-	lock, err := app.Layout.gitLock(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer func() {
-		if err != nil {
 			_ = lock.Close()
 		}
 	}()

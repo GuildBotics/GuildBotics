@@ -97,7 +97,7 @@ func TestMemberWorkspaceAndStoppingGuidanceFollowServerState(t *testing.T) {
 	if result := memberResult(t, f.Call(t, "POST", api.Prefix+"/member/run", request)); result.ExitCode != 0 || !strings.Contains(result.Stdout, "ticket") {
 		t.Fatalf("%#v", result)
 	}
-	f.API.Work.Close()
+	f.API.MemberWork.Close()
 	stopped := f.Call(t, "POST", api.Prefix+"/member/run", request, "X-Guildbotics-Language", "ja")
 	if stopped.Status != http.StatusConflict || stopped.JSON(t)["message"] != base.T("ja", "app_api.errors.member_backend_closing") {
 		t.Fatalf("%d %s", stopped.Status, stopped.Body)
@@ -148,6 +148,9 @@ func TestMemberTimeoutReturns124AndKeepsTheStartedWorkTracked(t *testing.T) {
 		})
 	}()
 	<-locked
+	// A running task can still persist its result after normal work closes.
+	f.API.Shutdown.Request(false)
+	f.API.Work.Close()
 	request := protocol.MemberRequest{Version: base.BuildVersion(), WorkspaceID: health["workspace_id"].(string),
 		Arguments: []string{"memory", "record", "--person", "alex", "--title", "After the response", "--content-stdin"},
 		Stdin:     "The worker still owns the accepted operation.",
@@ -161,8 +164,8 @@ func TestMemberTimeoutReturns124AndKeepsTheStartedWorkTracked(t *testing.T) {
 	if result.ExitCode != 124 || result.Stdout != "" || result.Stderr != base.T("ja", "app_api.errors.member_timed_out") {
 		t.Fatalf("%#v", result)
 	}
-	f.API.Work.Close()
-	f.API.Work.Wait()
+	f.API.MemberWork.Close()
+	f.API.MemberWork.Wait()
 	documents, err := os.ReadDir(filepath.Join(f.Workspace(), ".guildbotics/state/documents/personal/alex"))
 	if err != nil || len(documents) != 1 {
 		t.Fatalf("%v %v", documents, err)

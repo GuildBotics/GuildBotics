@@ -24,16 +24,25 @@ import (
 	"guildbotics/go/internal/workspace"
 )
 
-func TestServerStartReportsDrainAndCancellationWhileOpeningAWorkspace(t *testing.T) {
+func TestServerStartReportsDrainAndCancellation(t *testing.T) {
+	t.Run("workspace", func(t *testing.T) { checkStartupInterrupt(t, false) })
+	t.Run("git", func(t *testing.T) { checkStartupInterrupt(t, true) })
+}
+
+func checkStartupInterrupt(t *testing.T, git bool) {
 	env := cliTestEnv(t)
 	machine := filepath.Join(env.Home, "machine")
 	data := filepath.Join(machine, "data")
-	registry, err := base.TryLock(filepath.Join(data, "workspaces.lock"))
-	if err != nil || registry == nil {
-		t.Fatalf("reserve the workspace registry: %v", err)
+	path := filepath.Join(data, "workspaces.lock")
+	if git {
+		path = filepath.Join(data, "code-host", "git", "service.lock")
 	}
-	releaseRegistry := sync.OnceFunc(registry.Release)
-	defer releaseRegistry()
+	lock, err := base.TryLock(path)
+	if err != nil || lock == nil {
+		t.Fatalf("reserve startup lock: %v", err)
+	}
+	releaseLock := sync.OnceFunc(lock.Release)
+	defer releaseLock()
 	port := freePort(t)
 	cmd := basetest.Command(t, "guildbotics", env.With("GUILDBOTICS_HOME", machine, protocol.PortEnv,
 		strconv.Itoa(port), workspace.RootEnv, t.TempDir(), "LANGUAGE", "en"), "server", "start")
@@ -81,7 +90,7 @@ func TestServerStartReportsDrainAndCancellationWhileOpeningAWorkspace(t *testing
 				if !ok {
 					t.Fatalf("server exited before %q", want)
 				}
-				if line == want {
+				if line == want || git && strings.Contains(line, `msg="`+want+`"`) {
 					return
 				}
 			case <-ctx.Done():
@@ -90,13 +99,20 @@ func TestServerStartReportsDrainAndCancellationWhileOpeningAWorkspace(t *testing
 		}
 	}
 	waitFor(notices, protocol.PortNoticePrefix+strconv.Itoa(port))
-	for _, key := range []string{"runtime.service_lock.stopping_after_work", "runtime.service_lock.cancelling"} {
+	keys := []string{"runtime.service_lock.stopping_after_work", "runtime.service_lock.cancelling"}
+	if git {
+		waitFor(diagnostics, "waiting for Git from the previous Hub")
+		keys = keys[:1]
+	}
+	for _, key := range keys {
 		if err := cmd.Process.Signal(os.Interrupt); err != nil {
 			t.Fatal(err)
 		}
 		waitFor(diagnostics, base.T("en", key))
 	}
-	releaseRegistry()
+	if !git {
+		releaseLock()
+	}
 	exited := make(chan error, 1)
 	go func() {
 		for range diagnostics {

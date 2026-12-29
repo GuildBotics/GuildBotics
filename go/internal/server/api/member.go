@@ -170,7 +170,7 @@ func (a *API) memberRequest(w http.ResponseWriter, r *http.Request, plan, git bo
 	// Leave time to report an unconfirmed handoff before the HTTP timeout.
 	service.InstructionDeadline = time.Now().Add(a.memberTimeout / 2)
 	answer := make(chan memberops.Response, 1)
-	if !a.Work.Go(func(ctx context.Context) {
+	if !a.MemberWork.Go(func(ctx context.Context) {
 		defer release()
 		defer input.close()
 		var incoming io.Reader

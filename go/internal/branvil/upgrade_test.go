@@ -124,7 +124,7 @@ func startError(t *testing.T, data string) error {
 	if err != nil {
 		return err
 	}
-	svc, err := branvil.Open(cfg, &branvil.MemoryVault{}, "http://127.0.0.1:9", branviltest.GitPath(t))
+	svc, err := branvil.Open(t.Context(), cfg, &branvil.MemoryVault{}, "http://127.0.0.1:9", branviltest.GitPath(t))
 	if err == nil {
 		err = svc.Close()
 	}

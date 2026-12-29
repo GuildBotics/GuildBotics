@@ -96,12 +96,12 @@ func (e cliEntry) service(ctx context.Context, action string, options serviceArg
 		}
 		return printJSON(e.stdout, map[string]any{"server_running": true, "running": *reply.Scheduler.Running, "state": reply.Scheduler.State}, false)
 	case "start":
-		err = owner.Post(ctx, "/scheduler/start", nil, nil)
+		err = owner.PostAndWait(ctx, "/scheduler/start", nil, nil)
 		if err == nil {
 			fmt.Fprintln(e.stdout, e.sentence("services_started"))
 		}
 	default:
-		err = owner.Post(ctx, "/scheduler/stop", map[string]bool{"force": options.Stop.Force}, nil)
+		err = owner.PostAndWait(ctx, "/scheduler/stop", map[string]bool{"force": options.Stop.Force}, nil)
 		if err == nil {
 			fmt.Fprintln(e.stdout, e.sentence("services_stopped"))
 		}

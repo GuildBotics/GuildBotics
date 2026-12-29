@@ -162,7 +162,7 @@ func TestRestoreReceivedBackupStartsAHubElsewhere(t *testing.T) {
 	must(vault(src).Set(names.Account("owner", "github"), secret))
 	cfg, err := branvil.LoadConfig("", src.host)
 	must(err)
-	svc, err := branvil.Open(cfg, vault(src), "http://127.0.0.1:"+strconv.Itoa(port), git)
+	svc, err := branvil.Open(t.Context(), cfg, vault(src), "http://127.0.0.1:"+strconv.Itoa(port), git)
 	must(err)
 	must(svc.RegisterExecutionRoot(src.project, "Example"))
 	must(svc.Store.Write(func(w *store.Writer) error {

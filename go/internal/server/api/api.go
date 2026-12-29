@@ -132,9 +132,10 @@ type API struct {
 	// receipts are the runs clients asked for under IDs of their own.
 	receipts commands.Receipts
 	// watch, when set, is told of every event a run announces, in order.
-	watch    atomic.Pointer[func(map[string]any)]
-	Shutdown *Shutdown
-	Work     *Work
+	watch      atomic.Pointer[func(map[string]any)]
+	Shutdown   *Shutdown
+	Work       *Work
+	MemberWork *Work
 }
 
 // New is the API of opts.
@@ -165,6 +166,7 @@ func New(opts Options) *API {
 		now:                opts.Now,
 		Shutdown:           newShutdown(),
 		Work:               newWork(),
+		MemberWork:         newWork(),
 		clientBuilds:       map[string]clientState{},
 		buildClient:        opts.BuildClient,
 	}

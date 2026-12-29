@@ -80,7 +80,7 @@ func TestRelocateCopiedHub(t *testing.T) {
 	must(err)
 	git, err := exec.LookPath("git")
 	must(err)
-	svc, err := branvil.Open(cfg, vault, "http://localhost", git)
+	svc, err := branvil.Open(t.Context(), cfg, vault, "http://localhost", git)
 	must(err)
 	must(svc.RegisterExecutionRoot(before, "Original"))
 	must(svc.Store.Write(func(w *store.Writer) error {
@@ -151,7 +151,7 @@ func TestRelocateCopiedHub(t *testing.T) {
 	if roots, err := liveRoots(data); err != nil || !slices.Equal(roots.Files, want) {
 		t.Fatal(roots, err)
 	}
-	svc, err = branvil.Open(cfg, vault, "http://localhost", git)
+	svc, err = branvil.Open(t.Context(), cfg, vault, "http://localhost", git)
 	must(err)
 	defer svc.Close()
 	if name, err := svc.AgentWorkspace(next); err != nil || name != "Original" {

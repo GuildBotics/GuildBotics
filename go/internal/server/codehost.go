@@ -24,7 +24,7 @@ func Branvil(data, git string, vault branvil.Vault, hub *branvil.HubRunner, read
 				return nil, err
 			}
 			cfg.ActiveAgents = roster
-			service, err := branvil.Open(cfg, vault, credentials.BaseURL(), git)
+			service, err := branvil.Open(ctx, cfg, vault, credentials.BaseURL(), git)
 			if err != nil {
 				return nil, err
 			}

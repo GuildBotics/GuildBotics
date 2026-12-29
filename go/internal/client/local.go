@@ -51,6 +51,11 @@ func (c *OwnerClient) Get(ctx context.Context, path string, value any) error {
 func (c *OwnerClient) Post(ctx context.Context, path string, body, value any) error {
 	ctx, cancel := context.WithTimeout(ctx, requestTimeout)
 	defer cancel()
+	return c.PostAndWait(ctx, path, body, value)
+}
+
+// PostAndWait lets the caller set the deadline for a long-running operation.
+func (c *OwnerClient) PostAndWait(ctx context.Context, path string, body, value any) error {
 	res, err := c.postJSON(ctx, path, body)
 	if err != nil {
 		return err

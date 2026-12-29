@@ -100,7 +100,7 @@ func TestTransferStoppedHub(t *testing.T) {
 	git, err := exec.LookPath("git")
 	must(err)
 	url := "http://127.0.0.1:" + strconv.Itoa(port)
-	svc, err := branvil.Open(cfg, vault, url, git)
+	svc, err := branvil.Open(t.Context(), cfg, vault, url, git)
 	must(err)
 	must(svc.RegisterExecutionRoot(source, "Example"))
 	must(svc.Store.Write(func(w *store.Writer) error {
