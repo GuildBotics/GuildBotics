@@ -49,6 +49,8 @@ def drop_privileges():
         raise OSError("no_new_privs")
     last = int(Path("/proc/sys/kernel/cap_last_cap").read_text())
     for cap in range(last + 1):
+        if cap == 31:  # CAP_SETFCAP: Codex maps uid 0 into its sandbox.
+            continue
         present = prctl(23, cap, 0, 0, 0)  # PR_CAPBSET_READ
         if present < 0 or (present and prctl(24, cap, 0, 0, 0)):  # PR_CAPBSET_DROP
             raise OSError("capability drop")
@@ -152,7 +154,10 @@ def start(readonly, host, *routes):
             "--mount=" + area,
             "sh",
             "-ec",
-            "mount -t proc -o ro proc /proc; "
+            # Sandboxes write /proc/PID/uid_map. The rest controls the whole VM.
+            # These mounts also keep a nested namespace from mounting a new proc.
+            "mount -t proc proc /proc; "
+            'for p in /proc/[!0-9]*; do [ -L "$p" ] || mount -o bind,ro "$p" "$p"; done; '
             "exec setpriv --bounding-set=-all --no-new-privs "
             '/opt/guildbotics/venv/bin/python -I -c "$1" "$2"',
             "sh",
