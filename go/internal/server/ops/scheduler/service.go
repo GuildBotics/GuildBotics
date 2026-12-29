@@ -570,8 +570,15 @@ func (s *Service) RequestShutdown(request func(bool), force bool) bool {
 	return running
 }
 
+// TicketLoad is the workspace's In progress tickets against the limit.
+type TicketLoad struct {
+	Count    int  `json:"count"`
+	Limit    int  `json:"limit"`
+	Deferred bool `json:"deferred"`
+}
+
 // TicketLoad is nil while the service is stopped or has no tickets to count.
-func (s *Service) TicketLoad(ctx context.Context) (map[string]any, error) {
+func (s *Service) TicketLoad(ctx context.Context) (*TicketLoad, error) {
 	s.mu.Lock()
 	run := s.current
 	s.mu.Unlock()
@@ -584,7 +591,7 @@ func (s *Service) TicketLoad(ctx context.Context) (map[string]any, error) {
 		return nil, err
 	}
 	limit := int(run.settings.TicketLimit)
-	return map[string]any{"count": count, "limit": limit, "deferred": count >= limit}, nil
+	return &TicketLoad{Count: count, Limit: limit, Deferred: count >= limit}, nil
 }
 
 func wakesPatrol(notice branvil.Notice) bool {
