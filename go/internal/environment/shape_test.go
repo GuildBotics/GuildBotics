@@ -323,7 +323,7 @@ func TestOnlyTheCloneMountLetsTheGuestAddMoreThanTheRuntimeDefault(t *testing.T)
 			var expected uint32
 			switch mount.Guest {
 			case cloneGuest:
-				expected = CloneVolumeMiB
+				expected = WorkDiskMiB
 			case goCache:
 				expected = BuildCacheQuotaMiB
 			}
@@ -332,8 +332,8 @@ func TestOnlyTheCloneMountLetsTheGuestAddMoreThanTheRuntimeDefault(t *testing.T)
 			}
 		}
 	}
-	if CloneVolumeMiB != 256*1024 {
-		t.Errorf("clones' disk %d MiB", CloneVolumeMiB)
+	if WorkDiskMiB != 256*1024 {
+		t.Errorf("clones' disk %d MiB", WorkDiskMiB)
 	}
 }
 
@@ -343,7 +343,7 @@ func TestOnlyAWritableCommandAttachesItsOwnMembersBuildCacheDisk(t *testing.T) {
 	cached := func(made *Shape) []vm.Mount {
 		var mounts []vm.Mount
 		for _, mount := range made.Mounts {
-			if strings.HasPrefix(mount.Volume, BuildCacheVolumePrefix) {
+			if strings.HasPrefix(mount.Folder, CacheFolderPrefix) {
 				mounts = append(mounts, mount)
 			}
 		}
@@ -364,7 +364,7 @@ func TestOnlyAWritableCommandAttachesItsOwnMembersBuildCacheDisk(t *testing.T) {
 			disks[0].QuotaMiB != BuildCacheQuotaMiB {
 			t.Fatalf("%s: %+v", person, disks)
 		}
-		volumes = append(volumes, disks[0].Volume)
+		volumes = append(volumes, disks[0].Folder)
 		// The cache lives on the microVM's disk; the host has no directory.
 		if _, err := os.Stat(own); !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("%s: %v", own, err)

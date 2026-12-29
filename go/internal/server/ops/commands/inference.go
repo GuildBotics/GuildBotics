@@ -81,6 +81,9 @@ func (s *Started) commandSession(ctx context.Context, c environment.Command, res
 	if placed != nil && placed.KeepCheckout {
 		session.CloneSlot = placed.Slot
 	}
+	if placed != nil {
+		session.AreaSize = placed.AreaSize
+	}
 	if r.MemberHandler != nil {
 		session.Processes = environment.NewGuestProcesses()
 		// The member window works in the checkout of the machine the run

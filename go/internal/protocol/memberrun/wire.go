@@ -23,6 +23,10 @@ import (
 
 // Plan is what a runner needs to run the member command in its microVM.
 type Plan struct {
+	WorkspaceKey    string      `json:"workspace_key"`
+	Slots           uint32      `json:"slots"`
+	LogicalCPUs     uint32      `json:"logical_cpus"`
+	ReadOnly        bool        `json:"read_only"`
 	Key             string      `json:"key"`
 	BuildCache      string      `json:"build_cache"`
 	Snapshot        string      `json:"snapshot"`
@@ -46,9 +50,6 @@ type Plan struct {
 // Claude is the contract a run of Claude Code is charged to, and the name of
 // the member's conversations on the machine.
 type Claude struct {
-	Slots         uint32 `json:"slots"`
-	LogicalCPUs   uint32 `json:"logical_cpus"`
-	ReadOnly      bool   `json:"read_only"`
 	Contract      string `json:"contract"`
 	Conversations string `json:"conversations"`
 }

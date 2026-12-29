@@ -181,7 +181,7 @@ func (s *Service) BuildSnapshot(ctx context.Context, workspace string, force boo
 	if !force && current.State == env.SnapshotReady {
 		return name, false, nil
 	}
-	network, _, err := env.ReadNetwork(configDir, templates, false, s.resolvers())
+	network, _, err := env.ReadNetwork(configDir, templates, s.resolvers())
 	if err != nil {
 		return "", false, err
 	}

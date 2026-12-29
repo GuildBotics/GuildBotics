@@ -74,9 +74,12 @@ type Command struct {
 	Stop     vm.Stop
 }
 
-// Session is a command's host windows and non-secret data, owned until its
-// microVM stops.
+// AreaSize is the capacity of the shared boot selected by placement.
+type AreaSize struct{ Slots, LogicalCPUs uint32 }
+
+// Session owns the command's host windows and non-secret data until the area closes.
 type Session struct {
+	AreaSize
 	Resources *sampling.Resources
 	// CloneSlot holds clones that outlive this session.
 	CloneSlot string
@@ -108,6 +111,9 @@ type Window struct {
 
 // Entry is the guest entry to run: the microVM it runs in, and the process.
 type Entry struct {
+	AreaSize
+	WorkspaceKey string
+	LiveMount    func(original, live string)
 	// Claude makes the microVM Claude Code's own on the machine that boots it.
 	Claude   *Claude
 	Usage    *sampling.Usage
@@ -167,7 +173,7 @@ func (r LocalRuntime) Boot(ctx context.Context, b vm.Boot) (RunningVM, error) {
 	return r.Start(ctx, b)
 }
 
-// MicroVM runs the guest entry in a microVM of its own, gone once it ends.
+// MicroVM runs the guest entry in an area of a shared microVM, gone once it ends.
 type MicroVM struct {
 	// Runtime is the microVM runtime, nil when Unavailable says why it
 	// cannot run here.
@@ -176,7 +182,7 @@ type MicroVM struct {
 	Log         *slog.Logger
 }
 
-// Run runs command c of host in a microVM of its own with session s, which
+// Run runs command c of host in an area of a shared microVM with session s, which
 // is gone when this returns. A
 // command refused by the device's preflight does not start; warn, when
 // given, is told what it runs on that the workspace does not declare.
@@ -222,7 +228,7 @@ func Run(ctx context.Context, guest Guest, host Host, c Command, s Session, warn
 		c.Claude = &copy
 	}
 	return guest.Run(ctx, Entry{
-		Claude:   c.Claude,
+		AreaSize: s.AreaSize, WorkspaceKey: VolumeKey(c.Workspace), Claude: c.Claude,
 		Usage:    usage,
 		ReadOnly: c.Access.ReadOnly,
 		Boot: vm.Boot{

@@ -32,6 +32,10 @@
       "script": "curl -fsSL https://x.ai/cli/install.sh | GROK_BIN_DIR=/usr/local/bin bash -s 1.0.116\ncp -L /usr/local/bin/grok /usr/local/bin/grok.bin\nmv -f /usr/local/bin/grok.bin /usr/local/bin/grok\nrm -f /usr/local/bin/agent\nrm -rf \"$HOME/.grok\"\ngrok --version"
     },
     {
+      "label": "network",
+      "script": "if ! command -v slirp4netns >/dev/null || ! command -v ip >/dev/null; then\n  command -v apt-get >/dev/null || { echo 'Install slirp4netns and iproute2 in the base image' >&2; exit 1; }\n  apt-get update\n  apt-get install -y --no-install-recommends slirp4netns iproute2\n  rm -rf /var/lib/apt/lists/*\nfi\nslirp4netns --version\nip -Version\nfor tool in nsenter unshare mount setpriv pivot_root; do command -v \"$tool\" >/dev/null || exit 1; done"
+    },
+    {
       "label": "git",
       "script": "git --version"
     }
@@ -39,15 +43,15 @@
   "names": [
     {
       "held": null,
-      "expected": "guildbotics-384e1c41ec7dfc06"
+      "expected": "guildbotics-890edd315b6c6c01"
     },
     {
       "held": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-      "expected": "guildbotics-5e66dd423b161111"
+      "expected": "guildbotics-c4eea6b46c629088"
     },
     {
       "held": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-      "expected": "guildbotics-d3034aabb26807b1"
+      "expected": "guildbotics-5f40c031fc73a578"
     }
   ]
 }

@@ -37,13 +37,13 @@ const HubRunner = "hub-runner"
 // runner and slot of the checkout it works in (Slot "" when it keeps none
 // of a runner's), and its reservation, which Release gives back.
 type Placed struct {
+	environment.AreaSize
 	Resources    config.Resources
 	Guest        environment.Guest
 	Runner, Slot string
 	KeepCheckout bool
 	Release      func()
-	// Checkpoint saves a tool's session the run's microVM on another
-	// machine holds, then calls persist; nil on the Hub's machine.
+	// Checkpoint saves the live work's session before persisting its reference.
 	Checkpoint Checkpoint
 	// LoginRefused keeps such work off the machine whose own login of the tool
 	// could not be used; nil for a tool whose login the Hub lends.

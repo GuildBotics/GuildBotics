@@ -57,7 +57,7 @@ func fixture(t *testing.T) (environment.Host, environment.Command, environment.S
 	}
 }
 
-func TestAReadOnlyCommandRunsInItsOwnMicroVMWithOnlyWhatItIsGiven(t *testing.T) {
+func TestAReadOnlyCommandRunsInItsOwnAreaWithOnlyWhatItIsGiven(t *testing.T) {
 	t.Parallel()
 	host, command, session := fixture(t)
 	// The microVM sees each host path at its guest path.
@@ -118,7 +118,7 @@ func TestAReadOnlyCommandRunsInItsOwnMicroVMWithOnlyWhatItIsGiven(t *testing.T) 
 		if want, _ := json.Marshal(session.Resolved); err != nil || string(data) != string(want) {
 			t.Errorf("resolved %s %v", data, err)
 		}
-		if entry.Boot.Snapshot != filepath.Join(host.Data, "msb", "snapshot") || !slices.Equal(entry.Boot.Network.HostPorts, []uint16{4567}) {
+		if !entry.ReadOnly || entry.WorkspaceKey != environment.VolumeKey(command.Workspace) || entry.Boot.Snapshot != filepath.Join(host.Data, "msb", "snapshot") || !slices.Equal(entry.Boot.Network.HostPorts, []uint16{4567}) {
 			t.Errorf("boot %+v", entry.Boot)
 		}
 		return wire.CommandReplyJson{TextOutput: "ja"}, nil

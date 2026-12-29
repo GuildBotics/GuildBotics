@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -70,9 +71,9 @@ func TestClaudeSharesOneBootUntilTheLastWorkLeaves(t *testing.T) {
 		boots = append(boots, b)
 		return runtime, func() { closed++ }, nil
 	}
-	pool := &claudePool{admit: make(chan struct{}, 1), changed: make(chan struct{})}
+	pool := &machinePool{admit: make(chan struct{}, 1), changed: make(chan struct{})}
 	const window = "GUILDBOTICS_HOST_URL"
-	run := func(name string, read bool) (*claudeArea, Entry) {
+	run := func(name string, read bool) (*workArea, Entry) {
 		t.Helper()
 		host := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, name) }))
 		t.Cleanup(host.Close)
@@ -168,7 +169,7 @@ func TestClaudeRetryDuringAnotherWork(t *testing.T) {
 	if err := os.MkdirAll(stale, 0700); err != nil {
 		t.Fatal(err)
 	}
-	pool := &claudePool{admit: make(chan struct{}, 1), changed: make(chan struct{})}
+	pool := &machinePool{admit: make(chan struct{}, 1), changed: make(chan struct{})}
 	machine := &areaRuntime{}
 	boots := 0
 	start := func(_ string, b vm.Boot) (execution, func(), error) {
@@ -183,7 +184,7 @@ func TestClaudeRetryDuringAnotherWork(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer lease.Release()
-	enter := func(mounts ...vm.Mount) *claudeArea {
+	enter := func(mounts ...vm.Mount) *workArea {
 		t.Helper()
 		c := local.claude(Recipe{})
 		c.Slots = 2
@@ -212,12 +213,12 @@ func TestClaudeRetryDuringAnotherWork(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	volumes := []string{CloneVolume(VolumeKey("slot")), BuildCacheVolume(VolumeKey("member"))}
-	mounts := []vm.Mount{{Guest: "/work", Host: lease.Path}, {Guest: "/clone", Volume: volumes[0]}, {Guest: "/cache", Volume: volumes[1]}}
+	volumes := []string{CheckoutFolder(VolumeKey("slot")), CacheFolder(VolumeKey("member"))}
+	mounts := []vm.Mount{{Guest: "/work", Host: lease.Path}, {Guest: "/clone", Folder: volumes[0]}, {Guest: "/cache", Folder: volumes[1]}}
 	previous := enter(mounts...)
 	previous.close()
 	for _, v := range volumes {
-		if err := RemoveMemberVolume(t.Context(), areaVolumes{local.Home}, v); err != nil {
+		if err := RemoveMemberFolder(t.Context(), areaVolumes{local.Home}, v); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -328,12 +329,12 @@ func (m waitingPanel) Capture(ctx context.Context, argv []string, _ []byte, env 
 func TestClaudePanelDoesNotHoldUpWorkOrSurviveANewLogin(t *testing.T) {
 	home := t.TempDir()
 	synctest.Test(t, func(t *testing.T) {
-		pool := &claudePool{}
-		claudePools.Store(home, pool)
-		defer claudePools.Delete(home)
+		pool := &machinePool{}
+		machinePools.Store(home, pool)
+		defer machinePools.Delete(home)
 		login := ClaudeLogin{Contract: "claude-ai", ID: "first", State: ClaudeReady}
 		panel := waitingPanel{execution: &areaRuntime{}, ready: make(chan struct{}), answer: make(chan []byte)}
-		area := &claudeArea{execution: panel, pool: pool, id: "work", loginID: login.ID}
+		area := &workArea{execution: panel, pool: pool, id: "work", loginID: login.ID}
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		go area.sample(ctx, login.Contract)
@@ -352,4 +353,56 @@ func TestClaudePanelDoesNotHoldUpWorkOrSurviveANewLogin(t *testing.T) {
 			t.Fatal("another login's reading")
 		}
 	})
+}
+
+func TestWorkspaceSharesBootWithSeparateNetworksAndLiveFiles(t *testing.T) {
+	home := t.TempDir()
+	pool := &machinePool{admit: make(chan struct{}, 1), changed: make(chan struct{})}
+	runtime := &areaRuntime{}
+	boots, closed := 0, 0
+	start := func(login string, b vm.Boot) (execution, func(), error) {
+		boots++
+		if login != "" || b.MemoryMiB != 2048 || b.CPUs != 3 || slices.ContainsFunc(b.Mounts, func(m vm.Mount) bool { return m.Guest == "/login" }) {
+			t.Fatal("unexpected login or VM size")
+		}
+		return runtime, func() { closed++ }, nil
+	}
+	run := func(read bool) *workArea {
+		host := t.TempDir()
+		jobs := NewGuestProcesses()
+		e := Entry{AreaSize: AreaSize{Slots: 2, LogicalCPUs: 3}, WorkspaceKey: "example", ReadOnly: read, Processes: jobs,
+			Boot: vm.Boot{MemoryMiB: 1024, CPUs: 2, Mounts: []vm.Mount{{Guest: "/sessions", Host: host}}, Network: vm.Network{HostPorts: []uint16{9443}, Domains: []string{"example.org"}}}}
+		a, err := pool.enter(t.Context(), home, &e, start)
+		if err != nil {
+			t.Fatal(err)
+		}
+		network := runtime.commands[len(runtime.commands)-1]
+		if network[4] != "network" || network[5] != a.id || network[6] != strconv.FormatBool(read) || !strings.HasPrefix(network[8], "9443:") {
+			t.Fatal("wrong area or gateway")
+		}
+		if live := jobs.LivePath(host); live == host || !strings.Contains(live, a.id) {
+			t.Fatal("capture missed live directory")
+		}
+		return a
+	}
+	first := run(false)
+	second := run(true)
+	if boots != 1 || first.id == second.id || runtime.commands[1][8] == runtime.commands[3][8] {
+		t.Fatal("works did not get independent port leases in one boot")
+	}
+	first.close()
+	if closed != 0 || !slices.Equal(runtime.stops, []string{first.id}) {
+		t.Fatal("stopped sibling")
+	}
+	if _, err := second.RunGuest(t.Context(), vm.GuestProcess{Argv: []string{"git"}}, nil, time.Time{}, nil); err != nil {
+		t.Fatal(err)
+	}
+	cmd := runtime.commands[len(runtime.commands)-1]
+	if cmd[5] != second.id || cmd[len(cmd)-1] != "git" {
+		t.Fatal("wrong guest process namespace")
+	}
+	second.close()
+	if closed != 1 {
+		t.Fatal("last work did not shut down VM")
+	}
 }

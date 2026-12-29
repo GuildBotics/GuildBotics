@@ -10,7 +10,7 @@ import (
 
 // The controls as Rust's serde writes them.
 var controls = []string{
-	`{"Start":{"key":"k","build_cache":"b","snapshot":"s","memory_mib":2048,"cpus":2,` +
+	`{"Start":{"workspace_key":"workspace","slots":2,"logical_cpus":4,"read_only":true,"key":"k","build_cache":"b","snapshot":"s","memory_mib":2048,"cpus":2,` +
 		`"mounts":[{"at":"/work","source":"session_dir","quota_mib":null,"generated":[["auth.json",3]]},` +
 		`{"at":"/cache","source":"build_cache","quota_mib":512,"generated":[]}],` +
 		`"connection_ports":[8443],"domains":["example.com"],"unrestricted":false,"local_network":true,` +

@@ -13,7 +13,6 @@ import (
 	"runtime"
 	"slices"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -60,6 +59,7 @@ type Worker struct {
 // MemberRuntime is the microVM runtime as the worker keeps its disks and
 // snapshots with it: *vm.Runtime, or a test's stand-in.
 type MemberRuntime interface {
+	Home() string
 	VolumeKeys(ctx context.Context, prefix string) ([]string, error)
 	RemoveVolume(ctx context.Context, name string) error
 	BuildSnapshot(ctx context.Context, b vm.Build) (string, error)
@@ -163,9 +163,9 @@ func (w *Worker) Inventory(ctx context.Context, api *runner.API) ci.MemberInvent
 	}
 }
 
-// Retain removes the checkouts not in keys: a checkout's directory marks its
-// clones' disk, and goes after it.
-func (w *Worker) Retain(keys []string) {
+// RetainCheckouts removes the checkouts not in keys: a checkout's directory marks its
+// checkout folder, and goes after it.
+func (w *Worker) RetainCheckouts(keys []string) {
 	work := filepath.Join(w.root, "work")
 	var gone []string
 	for _, key := range slots(work) {
@@ -178,7 +178,7 @@ func (w *Worker) Retain(keys []string) {
 	}
 	go func() {
 		for _, key := range gone {
-			if err := w.removeVolume(context.Background(), environment.CloneVolume(key)); err != nil {
+			if err := w.removeFolder(context.Background(), environment.CheckoutFolder(key)); err != nil {
 				w.log.Warn("cannot remove unused member clones: " + err.Error())
 				continue
 			}
@@ -194,11 +194,11 @@ func (w *Worker) Run(ctx context.Context, api *runner.API, claim ci.MemberClaim)
 	return w.runClaim(ctx, api, claim)
 }
 
-func (w *Worker) removeVolume(ctx context.Context, name string) error {
+func (w *Worker) removeFolder(ctx context.Context, name string) error {
 	if w.runtime == nil {
 		return w.unavailable
 	}
-	return environment.RemoveMemberVolume(ctx, w.runtime, name)
+	return environment.RemoveMemberFolder(ctx, w.runtime, name)
 }
 
 // slots are the checkout keys with a directory under root.
@@ -255,7 +255,7 @@ func (w *Worker) prepare(ctx context.Context, api *runner.API, stage *ci.Prepara
 	var existing []string
 	listed := w.unavailable
 	if w.runtime != nil {
-		existing, listed = environment.MemberVolumeKeys(ctx, w.runtime, environment.BuildCacheVolumePrefix)
+		existing, listed = environment.MemberFolderKeys(w.runtime, environment.CacheFolderPrefix)
 	}
 	resp, err := memberGet(ctx, api, "preparation")
 	if err != nil {
@@ -277,14 +277,19 @@ func (w *Worker) prepare(ctx context.Context, api *runner.API, stage *ci.Prepara
 		switch {
 		case status.BuildCaches != nil && listed == nil:
 			for _, key := range existing {
-				if strings.Contains(key, "-claude") || !slices.Contains(*status.BuildCaches, environment.BuildCacheOwner(key)) {
-					if err := environment.RemoveMemberVolume(ctx, w.runtime, environment.BuildCacheVolume(key)); err != nil {
+				if !slices.Contains(*status.BuildCaches, key) {
+					if err := environment.RemoveMemberFolder(ctx, w.runtime, environment.CacheFolder(key)); err != nil {
 						w.log.Warn("cannot remove unused member build cache: " + err.Error())
 					}
 				}
 			}
 		case status.BuildCaches != nil:
 			w.log.Warn("cannot list member build caches: " + listed.Error())
+		}
+		if w.runtime != nil {
+			if err := environment.RetireMemberDisks(ctx, w.runtime); err != nil {
+				w.log.Warn("cannot retire member disks", "error", err)
+			}
 		}
 		// The build caches from before they moved to disks.
 		w.removeStorage(filepath.Join(w.root, "build-cache"))
@@ -699,19 +704,19 @@ func (w *Worker) execute(ctx context.Context, plan memberrun.Plan, archive []byt
 	for index, mount := range plan.Mounts {
 		src := filepath.Join(files.Staged, strconv.Itoa(index))
 		capture := filepath.Join(files.Returned, strconv.Itoa(index))
-		var path, volume string
-		readonly, pool := false, false
+		var path, folder string
+		readonly := false
 		switch mount.Source {
 		case memberrun.SourceCode:
 			path, readonly = packageAt(w.root), true
 		case memberrun.SourceCheckout:
-			// The checkout's directory marks its clones' disk.
+			// The checkout's directory marks its checkout folder.
 			if err := os.MkdirAll(persistent, 0o755); err != nil {
 				return err
 			}
-			volume = environment.CloneVolume(plan.Key)
+			folder = environment.CheckoutFolder(plan.Key)
 		case memberrun.SourceBuildCache:
-			volume, pool = environment.BuildCacheVolume(plan.BuildCache), true
+			folder = environment.CacheFolder(plan.BuildCache)
 		case memberrun.SourceArtifacts, memberrun.SourceSessionDir, memberrun.SourceSessionFile:
 			if _, err := os.Lstat(src); err == nil {
 				if err := os.Rename(src, capture); err != nil {
@@ -747,22 +752,16 @@ func (w *Worker) execute(ctx context.Context, plan memberrun.Plan, archive []byt
 		if mount.QuotaMiB != nil {
 			quota = *mount.QuotaMiB
 		}
-		mounts = append(mounts, vm.Mount{Guest: mount.At, Host: path, Readonly: readonly, QuotaMiB: quota, Volume: volume, VolumePool: pool})
+		mounts = append(mounts, vm.Mount{Guest: mount.At, Host: path, Readonly: readonly, QuotaMiB: quota, Folder: folder})
 	}
 	var relayPorts []uint16
 	for _, port := range plan.ConnectionPorts {
-		bind := port
-		if plan.Claude != nil {
-			bind = 0
-		}
-		ln, err := relayListener(bind)
+		ln, err := relayListener(0)
 		if err != nil {
 			return err
 		}
 		defer ln.Close()
-		if plan.Claude != nil {
-			relayPorts = append(relayPorts, uint16(ln.Addr().(*net.TCPAddr).Port))
-		}
+		relayPorts = append(relayPorts, uint16(ln.Addr().(*net.TCPAddr).Port))
 		go func() { _ = relay.Listen(ln, port) }()
 	}
 	snapshot, claude, err := w.booted(plan)
@@ -781,7 +780,8 @@ func (w *Worker) execute(ctx context.Context, plan memberrun.Plan, archive []byt
 	go ServeUntilFinished(commands, relay, incoming, stop, language, acknowledged, sessionDirs, files.Dir)
 	var usage sampling.Usage
 	_, err = w.guest.Run(ctx, environment.Entry{
-		Usage: &usage, Claude: claude, RelayPorts: relayPorts,
+		WorkspaceKey: plan.WorkspaceKey, AreaSize: environment.AreaSize{Slots: plan.Slots, LogicalCPUs: plan.LogicalCPUs},
+		ReadOnly: plan.ReadOnly, Usage: &usage, Claude: claude, RelayPorts: relayPorts,
 		Boot: vm.Boot{Snapshot: snapshot, MemoryMiB: plan.MemoryMiB, CPUs: plan.CPUs, Mounts: mounts,
 			Network: vm.Network{Unrestricted: plan.Unrestricted, Domains: plan.Domains,
 				HostPorts: plan.ConnectionPorts, LocalNetwork: plan.LocalNetwork, Nameservers: plan.Nameservers}},
@@ -988,7 +988,7 @@ func ServeMemberCommands(commands *environment.GuestProcesses, relay *memberrun.
 			}
 			pending = make(chan answer, 1)
 			go func() {
-				archive, err := captureSession(source, scratch, request.Patterns, request.ID)
+				archive, err := captureSession(commands.LivePath(source), scratch, request.Patterns, request.ID)
 				if err != nil {
 					slog.Warn("cannot capture member session: " + err.Error())
 					archive = nil

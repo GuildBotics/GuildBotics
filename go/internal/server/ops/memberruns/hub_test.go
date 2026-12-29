@@ -599,16 +599,19 @@ func TestBuildCacheOwnersFollowWorkspaceRegistrationAndMemberParticipation(t *te
 		t.Fatalf("%v, want only %s", got, firstAlice)
 	}
 
-	legacy := environment.CloneVolume(environment.LegacyCloneKey(first, "alice"))
-	tracked := environment.CloneVolume(strings.Repeat("a", 64))
-	firstDisk, secondDisk := environment.BuildCacheVolume(firstAlice), environment.BuildCacheVolume(firstAlice+"-2")
-	disks := &volumes{names: map[string]bool{
+	legacy := environment.CheckoutFolder(environment.VolumeKey(first))
+	tracked := environment.CheckoutFolder(strings.Repeat("a", 64))
+	firstDisk, secondDisk := environment.CacheFolder(firstAlice), environment.CacheFolder(firstAlice+"-2")
+	disks := &volumes{home: t.TempDir(), names: map[string]bool{
 		legacy: true, tracked: true, firstDisk: true, secondDisk: true,
-		environment.BuildCacheVolume(firstBob): true, environment.BuildCacheVolume(firstBob + "-2"): true,
+		environment.CacheFolder(firstBob): true, environment.CacheFolder(firstBob + "-2"): true,
 	}}
 	h := opened(t)
-	h.collectMemberDisks(t.Context(), disks, []string{first}, identity)
-	want := map[string]bool{tracked: true, firstDisk: true, secondDisk: true}
+	retired := "gb-workspace-" + environment.VolumeKey(environment.VolumeKey(second))
+	disks.names[retired+"-works"], disks.names[retired+"-cache"] = true, true
+	write(filepath.Join(disks.home, "claude-folders", retired, environment.CacheFolder(secondAlice)), "")
+	h.collectMemberFolders(t.Context(), disks, []string{first}, identity)
+	want := map[string]bool{}
 	if !maps.Equal(disks.names, want) {
 		t.Fatalf("kept disks: %v, want %v", disks.names, want)
 	}
@@ -631,7 +634,7 @@ func TestBuildCacheOwnersFollowWorkspaceRegistrationAndMemberParticipation(t *te
 		t.Fatal(err)
 	}
 	refused()
-	h.collectMemberDisks(t.Context(), disks, []string{first}, identity)
+	h.collectMemberFolders(t.Context(), disks, []string{first}, identity)
 	if !maps.Equal(disks.names, want) {
 		t.Fatalf("disks kept without the project: %v, want %v", disks.names, want)
 	}
@@ -850,10 +853,12 @@ func TestCollectionPreservesDisconnectedAndActiveCheckoutsAndRemovesObsoleteReco
 
 // volumes is a runtime's named disks, or a runtime that cannot be read.
 type volumes struct {
+	home       string
 	names      map[string]bool
 	unreadable bool
 }
 
+func (v *volumes) Home() string { return v.home }
 func (v *volumes) VolumeKeys(_ context.Context, prefix string) ([]string, error) {
 	if v.unreadable {
 		return nil, errors.New("the runtime cannot be read")
@@ -928,12 +933,21 @@ func TestCollectionDeletesTakenOverClonesAndPreservesLiveCheckouts(t *testing.T)
 		// and a disk no checkout names.
 		own := environment.VolumeKey(filepath.Join(local, "clones", "bot"))
 		unrelated := strings.Repeat("4", 64)
-		runtime := &volumes{names: map[string]bool{}}
+		runtime := &volumes{home: t.TempDir()}
+		dir := filepath.Join(runtime.home, "claude-folders", "workspace")
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		marker := func(key string) {
+			if err := os.WriteFile(filepath.Join(dir, environment.CheckoutFolder(key)), nil, 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
 		for _, key := range []string{slot, own, unrelated} {
-			runtime.names[environment.CloneVolume(key)] = true
+			marker(key)
 		}
 		clones := func() []string {
-			keys, err := runtime.VolumeKeys(t.Context(), environment.CloneVolumePrefix)
+			keys, err := environment.MemberFolderKeys(runtime, environment.CheckoutFolderPrefix)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -971,7 +985,7 @@ func TestCollectionDeletesTakenOverClonesAndPreservesLiveCheckouts(t *testing.T)
 		if exists(hubGroup) || !exists(retired) {
 			t.Fatal("the closed checkout's records were not retired")
 		}
-		remove(&volumes{unreadable: true})
+		remove(&volumes{home: filepath.Join(ordinaryGroup, strings.Repeat("3", 64)+".json")})
 		if !exists(retired) || !slices.Equal(clones(), everything) {
 			t.Fatal("an unreadable runtime removed something")
 		}
@@ -982,7 +996,7 @@ func TestCollectionDeletesTakenOverClonesAndPreservesLiveCheckouts(t *testing.T)
 		}
 
 		// A checkout placed again at the slot keeps the disk.
-		runtime.names[environment.CloneVolume(slot)] = true
+		marker(slot)
 		if err := os.Mkdir(retired, 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -1260,4 +1274,117 @@ func TestClaudeAdmissionSharesOnlyCompatibleBoots(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestWorkspaceAdmissionWaitsOnlyForItsOwnIncompatibleBoot(t *testing.T) {
+	for _, name := range []string{HubRunner, "remote"} {
+		t.Run(name, func(t *testing.T) {
+			h := opened(t)
+			limits := defaultLimits()
+			limits.MaxMemberRuns = 2
+			r := report(limits)
+			poll := func() {
+				if name == HubRunner {
+					claimHub(h, machine(), limits)
+				} else {
+					h.RemoteClaim(name, &r, capacity(limits, false, remoteRunner{name, r, ci.Usage{}}))
+				}
+			}
+			queue := func(id, workspace, config string) *Wait {
+				w := work(id, id)
+				w.workspace, w.declaration = workspace, config
+				return h.Enqueue(w)
+			}
+			a := queue("one", "first", "a")
+			poll()
+			change := queue("two", "first", "b")
+			b := queue("three", "second", "c")
+			poll()
+			if placedOn(t, a) != name || placedOn(t, b) != name || placedOn(t, change) != "" {
+				t.Fatal("boot admission crossed workspaces")
+			}
+			a.Registration.Release()
+			poll()
+			if placedOn(t, change) != name {
+				t.Fatal("declaration change still waiting")
+			}
+			change.Registration.Release()
+			b.Registration.Release()
+		})
+	}
+}
+
+func TestWorkspaceCommitAcrossSamples(t *testing.T) {
+	for _, sample := range []string{"stale", "fresh", "lower"} {
+		h := opened(t)
+		limits := defaultLimits()
+		limits.MaxMemberRuns = 3
+		limits.MemberMemoryMiB = 8192
+		r := report(limits)
+		r.Machine.TotalMemoryMiB = 65536
+		r.Machine.AvailableMemoryMiB = 65536
+		r.Machine.Commit = &ci.CommitMemory{AvailableMiB: 24576}
+		if sample == "lower" {
+			r.Machine.Commit.AvailableMiB = 40960
+		}
+		claim := func(id, group string, want uint32) {
+			w := work(id, id)
+			w.workspace = group
+			a := h.Enqueue(w)
+			t.Cleanup(a.Registration.Release)
+			h.RemoteClaim("remote", &r, capacity(limits, false, remoteRunner{"remote", r, ci.Usage{}}))
+			if (placedOn(t, a) == "remote") != (want > 0) || w.size.slots != want {
+				t.Errorf("%s: %s got %d slots, want %d", sample, id, w.size.slots, want)
+			}
+		}
+		if sample == "lower" {
+			claim("one", "A", 3)
+			r.Machine.Commit.AvailableMiB = 8192
+			claim("two", "B", 1)
+			claim("three", "C", 0)
+			continue
+		}
+		claim("one", "A", 2)
+		if sample != "stale" {
+			r.Machine.Commit.AvailableMiB = 8192
+		}
+		claim("two", "B", 1)
+		r.Machine.Commit.AvailableMiB = 0
+		claim("three", "A", 2)
+	}
+}
+
+func TestRetireWorkspaceDisks(t *testing.T) {
+	v := &volumes{home: t.TempDir(), names: map[string]bool{}}
+	disk := "gb-workspace-" + environment.VolumeKey("A")
+	for _, s := range []string{"-works", "-cache"} {
+		v.names[disk+s] = true
+	}
+	dir := filepath.Join(v.home, "claude-folders", disk)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	name := environment.CacheFolder(environment.VolumeKey("user"))
+	if err := os.WriteFile(filepath.Join(dir, name), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	sweep := func(want int) {
+		if err := environment.RetireMemberDisks(t.Context(), v); err != nil {
+			t.Fatal(err)
+		}
+		if len(v.names) != want {
+			t.Fatalf("want %d volumes, got %v", want, v.names)
+		}
+	}
+	sweep(2)
+	lock, err := base.TryLock(filepath.Join(v.home, disk+"-active.lock"))
+	if err != nil || lock == nil {
+		t.Fatal(err)
+	}
+	if err := environment.RemoveMemberFolder(t.Context(), v, name); err != nil {
+		t.Fatal(err)
+	}
+	sweep(2)
+	lock.Release()
+	sweep(0)
 }

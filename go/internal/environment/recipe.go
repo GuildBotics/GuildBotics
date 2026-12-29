@@ -107,6 +107,15 @@ func LoadRecipe(templates string, tools []string) (Recipe, error) {
 		recipe.Tools, recipe.labels[p.Name] = append(recipe.Tools, p.Name), p.Label
 		recipe.domains[p.Name] = p.Provision.Domains
 	}
+	step("network", `if ! command -v slirp4netns >/dev/null || ! command -v ip >/dev/null; then
+  command -v apt-get >/dev/null || { echo 'Install slirp4netns and iproute2 in the base image' >&2; exit 1; }
+  apt-get update
+  apt-get install -y --no-install-recommends slirp4netns iproute2
+  rm -rf /var/lib/apt/lists/*
+fi
+slirp4netns --version
+ip -Version
+for tool in nsenter unshare mount setpriv pivot_root; do command -v "$tool" >/dev/null || exit 1; done`)
 	step("git", "git --version")
 	recipe.Steps = steps
 	return recipe, nil

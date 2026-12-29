@@ -756,12 +756,12 @@ func TestRemoteServiceRunsWithTheHubDisabled(t *testing.T) {
 	}
 }
 
-func TestHubRunsMountSeparateCheckoutDisksAndKeepItemlessClonesPrivate(t *testing.T) {
+func TestHubSharesWorkspaceWithSeparateCheckoutsAndPrivateItemlessClones(t *testing.T) {
 	t.Parallel()
 	type launch struct {
-		facts                wire.CommandFactsJson
-		runner, slot, volume string
-		mounted              bool
+		facts                           wire.CommandFactsJson
+		runner, slot, folder, workspace string
+		mounted                         bool
 	}
 	started := make(chan launch, 3)
 	release := make(chan struct{})
@@ -775,10 +775,13 @@ func TestHubRunsMountSeparateCheckoutDisksAndKeepItemlessClonesPrivate(t *testin
 		if entry.Boot.CPUs != 1 || entry.Boot.MemoryMiB != 64 {
 			t.Errorf("Hub boot %d/%d", entry.Boot.CPUs, entry.Boot.MemoryMiB)
 		}
-		view := launch{facts: facts, runner: runner, slot: slot}
+		if entry.Slots != 2 {
+			t.Errorf("shared VM slots %d", entry.Slots)
+		}
+		view := launch{facts: facts, runner: runner, slot: slot, workspace: entry.WorkspaceKey}
 		for _, mount := range entry.Boot.Mounts {
-			if mount.QuotaMiB == environment.CloneVolumeMiB {
-				view.volume, view.mounted = mount.Volume, true
+			if mount.QuotaMiB == environment.WorkDiskMiB {
+				view.folder, view.mounted = mount.Folder, true
 				break
 			}
 		}
@@ -828,6 +831,9 @@ func TestHubRunsMountSeparateCheckoutDisksAndKeepItemlessClonesPrivate(t *testin
 		return view
 	}
 	a, b := next(), next()
+	if a.workspace == "" || a.workspace != b.workspace {
+		t.Fatal("two works from one workspace selected different boots")
+	}
 	var placements map[string]struct {
 		Subject string `json:"subject"`
 		Slot    string `json:"slot"`
@@ -845,8 +851,8 @@ func TestHubRunsMountSeparateCheckoutDisksAndKeepItemlessClonesPrivate(t *testin
 	seen := map[string]bool{}
 	for _, view := range []launch{a, b} {
 		subject := view.facts.WorkIdentity
-		if slot := slots[subject]; slot == "" || view.slot != slot || view.volume != environment.CloneVolume(slot) || seen[subject] {
-			t.Fatalf("launch did not mount its assigned checkout disk: %+v, slots %v", view, slots)
+		if slot := slots[subject]; slot == "" || view.slot != slot || view.folder != environment.CheckoutFolder(slot) || seen[subject] {
+			t.Fatalf("launch did not mount its assigned checkout folder: %+v, slots %v", view, slots)
 		}
 		seen[subject] = true
 	}
@@ -862,8 +868,8 @@ func TestHubRunsMountSeparateCheckoutDisksAndKeepItemlessClonesPrivate(t *testin
 	go func() {
 		response <- f.Call(t, "POST", runPath, map[string]any{"command": "itemless", "person": member})
 	}()
-	if view := next(); view.volume != "" {
-		t.Fatalf("itemless command mounted a named clone disk: %+v", view)
+	if view := next(); view.folder != "" {
+		t.Fatalf("itemless command mounted a persistent checkout: %+v", view)
 	}
 	if got := <-response; got.Status != http.StatusOK {
 		t.Fatalf("itemless command: %d %s", got.Status, got.Body)

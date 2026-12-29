@@ -86,9 +86,6 @@ func TestClaudeCodesStateIsOnePersonsOneContractOnThisDevice(t *testing.T) {
 	t.Parallel()
 	disks := func(c Claude) [2]string {
 		b, _ := claudeBoot(t, c)
-		if slices.ContainsFunc(b.Mounts, func(m vm.Mount) bool { return m.VolumePool }) {
-			t.Error("another disk may stand in for a held one")
-		}
 		if volumeAt(b, anthropicRoot) != "" {
 			t.Error("the profiles of other contracts are kept")
 		}

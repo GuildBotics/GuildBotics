@@ -118,7 +118,7 @@ func (w *Worker) booted(plan memberrun.Plan) (string, *environment.Claude, error
 	}
 	claude, err := environment.NewClaude(filepath.Join(packageAt(w.root), "templates"), plan.Claude.Contract, plan.Claude.Conversations)
 	if err == nil {
-		claude.Slots, claude.LogicalCPUs, claude.ReadOnly = plan.Claude.Slots, plan.Claude.LogicalCPUs, plan.Claude.ReadOnly
+		claude.Slots, claude.LogicalCPUs, claude.ReadOnly = plan.Slots, plan.LogicalCPUs, plan.ReadOnly
 	}
 	return snapshot, claude, err
 }

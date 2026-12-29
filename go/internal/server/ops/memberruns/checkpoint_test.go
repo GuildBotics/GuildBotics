@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"guildbotics/go/internal/environment"
+	"guildbotics/go/internal/environment/envtest"
 	"guildbotics/go/internal/protocol/memberrun"
 	"guildbotics/go/internal/protocol/memberrun/memberruntest"
 	"guildbotics/go/internal/server/ops/commands"
@@ -248,4 +249,43 @@ func writeConversation(s staging, tool, id string) error {
 		return err
 	}
 	return os.WriteFile(path, data, 0o600)
+}
+
+func TestHubCheckpointsLiveWorkBeforeExit(t *testing.T) {
+	s, root := stagingRun(t)
+	if err := os.MkdirAll(filepath.Join(s.data, "run"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(root, "history")
+	writeFiles(t, dir, []string{"other.jsonl"}, "private")
+	g := &localGuest{staging: s}
+	const guest = environment.GuestHome + "/.codex/sessions"
+	const file = "rollout-today-fixture.jsonl"
+	g.Guest = envtest.Guest(func(ctx context.Context, e environment.Entry) (wire.CommandReplyJson, error) {
+		path := e.Boot.Mounts[0].Host
+		if files, err := os.ReadDir(path); err != nil || len(files) != 0 {
+			t.Fatal("another conversation visible")
+		}
+		live := t.TempDir()
+		e.LiveMount(path, live)
+		writeFiles(t, live, []string{file}, "checkpoint")
+		value, err := g.checkpoint(ctx, "codex", "fixture", func() (any, error) {
+			data, err := os.ReadFile(filepath.Join(dir, file))
+			return string(data), err
+		})
+		if err != nil || value != "checkpoint" {
+			t.Fatalf("during work: %v %v", value, err)
+		}
+		writeFiles(t, path, []string{file}, "finished")
+		return wire.CommandReplyJson{}, nil
+	})
+	_, err := g.Run(t.Context(), environment.Entry{LentMounts: []string{guest}, Boot: vm.Boot{Mounts: []vm.Mount{{Guest: guest, Host: dir}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for file, want := range map[string]string{file: "finished", "other.jsonl": "private"} {
+		if data, err := os.ReadFile(filepath.Join(dir, file)); err != nil || string(data) != want {
+			t.Fatalf("%s: %q %v", file, data, err)
+		}
+	}
 }

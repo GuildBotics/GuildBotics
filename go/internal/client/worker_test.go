@@ -228,7 +228,7 @@ func preparationReportsActualWork(ctx context.Context, c *vmtest.Checks, home, r
 	_, err = os.Stat(filepath.Join(workRoot, "build-cache"))
 	c.Expect(errors.Is(err, os.ErrNotExist), "the old build caches stay: %v", err)
 	for _, key := range []string{kept, removed} {
-		_, err := r.CreateDisk(ctx, environment.BuildCacheVolume(key), 128)
+		_, err := r.CreateDisk(ctx, environment.CacheFolder(key), 128)
 		c.Expect(err == nil, "creating the cache %s: %v", key, err)
 	}
 	checkAgain()
@@ -241,8 +241,8 @@ func preparationReportsActualWork(ctx context.Context, c *vmtest.Checks, home, r
 	keep.BuildCaches = &[]string{kept}
 	request.reply <- jsonReply(keep)
 	c.Expect(state(settled()) == ready, "checked again")
-	keys, err := r.VolumeKeys(ctx, environment.BuildCacheVolumePrefix)
-	c.Expect(err == nil && slices.Equal(keys, []string{kept}), "the build caches: %v %v", keys, err)
+	keys, err := r.VolumeKeys(ctx, environment.CacheFolderPrefix)
+	c.Expect(err == nil && len(keys) == 0, "the build caches: %v %v", keys, err)
 
 	// A check that fails takes nothing away from what is prepared here.
 	checkAgain()
@@ -256,10 +256,11 @@ func preparationReportsActualWork(ctx context.Context, c *vmtest.Checks, home, r
 	work := filepath.Join(workRoot, "work")
 	for _, key := range []string{kept, removed} {
 		c.Expect(os.MkdirAll(filepath.Join(work, key, "clones"), 0o755) == nil, "the checkout %s", key)
-		_, err := r.CreateDisk(ctx, environment.CloneVolume(key), 128)
-		c.Expect(err == nil, "creating the clones %s: %v", key, err)
+		dir := filepath.Join(home, "claude-folders", "work")
+		c.Expect(os.MkdirAll(dir, 0700) == nil, "marker directory")
+		c.Expect(os.WriteFile(filepath.Join(dir, environment.CheckoutFolder(key)), nil, 0600) == nil, "marker")
 	}
-	w.Retain([]string{kept})
+	w.RetainCheckouts([]string{kept})
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		if _, err := os.Stat(filepath.Join(work, removed)); errors.Is(err, os.ErrNotExist) || time.Now().After(deadline) {
@@ -271,7 +272,7 @@ func preparationReportsActualWork(ctx context.Context, c *vmtest.Checks, home, r
 	c.Expect(errors.Is(err, os.ErrNotExist), "the removed checkout stays: %v", err)
 	info, err := os.Stat(filepath.Join(work, kept))
 	c.Expect(err == nil && info.IsDir(), "the kept checkout is gone: %v", err)
-	keys, err = r.VolumeKeys(ctx, environment.CloneVolumePrefix)
+	keys, err = environment.MemberFolderKeys(r, environment.CheckoutFolderPrefix)
 	c.Expect(err == nil && slices.Equal(keys, []string{kept}), "the clones: %v %v", keys, err)
 	c.Expect(slices.Equal(w.Inventory(ctx, api).Checkouts, []string{kept}), "the checkouts reported")
 }
@@ -298,7 +299,7 @@ func TestAClaimedRunRunsTheOfferedPlanAndReturnsItsFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	plan := memberrun.Plan{
-		Key: strings.Repeat("c", 64), BuildCache: strings.Repeat("d", 64), Snapshot: snapshot, MemoryMiB: 2048, CPUs: 2,
+		WorkspaceKey: "shared", Slots: 2, LogicalCPUs: 3, Key: strings.Repeat("c", 64), BuildCache: strings.Repeat("d", 64), Snapshot: snapshot, MemoryMiB: 2048, CPUs: 2,
 		Mounts: []memberrun.Mount{
 			{At: "/session", Source: memberrun.SourceSessionDir, Generated: []memberrun.Generated{{Leaf: "state.json", Index: 1}}},
 			{At: "/clones", Source: memberrun.SourceCheckout},
@@ -399,9 +400,11 @@ func TestAClaimedRunRunsTheOfferedPlanAndReturnsItsFiles(t *testing.T) {
 		}
 	}
 	mounts := booted.Boot.Mounts
-	// The microVM empties a nearly full build cache by its writable disk's name.
-	if len(mounts) != 3 || mounts[0].Guest != "/session" || mounts[1].Volume != environment.CloneVolume(plan.Key) ||
-		mounts[1].Host != "" || mounts[2].Volume != environment.BuildCacheVolume(plan.BuildCache) || mounts[2].Readonly || booted.Boot.Snapshot != filepath.Join(environment.SnapshotsDir(vmHome), snapshot) ||
+	if booted.WorkspaceKey != "shared" || booted.Slots != 2 || booted.LogicalCPUs != 3 {
+		t.Fatal("lost shared boot settings")
+	}
+	if len(mounts) != 3 || mounts[0].Guest != "/session" || mounts[1].Folder != environment.CheckoutFolder(plan.Key) ||
+		mounts[1].Host != "" || mounts[2].Folder != environment.CacheFolder(plan.BuildCache) || mounts[2].Readonly || booted.Boot.Snapshot != filepath.Join(environment.SnapshotsDir(vmHome), snapshot) ||
 		booted.Process.Env["LANGUAGE"] != "ja" || string(booted.Process.Stdin) != `{"fixture":true}` {
 		t.Errorf("booted %+v", booted)
 	}
@@ -495,7 +498,7 @@ func TestARunnerBootsClaudeCodeOnlyAsThePersonChose(t *testing.T) {
 		t.Fatal(err)
 	}
 	w := NewWorker(WorkerOptions{Root: root, VMHome: home, Log: slog.New(slog.DiscardHandler)})
-	plan := memberrun.Plan{Snapshot: recipe.Name(""), Claude: &memberrun.Claude{Contract: "claude-ai", Conversations: "conversations", Slots: 2, LogicalCPUs: 3}}
+	plan := memberrun.Plan{Snapshot: recipe.Name(""), Claude: &memberrun.Claude{Contract: "claude-ai", Conversations: "conversations"}, Slots: 2, LogicalCPUs: 3}
 	for _, c := range []struct {
 		name   string
 		choice *ci.ClaudeChoice

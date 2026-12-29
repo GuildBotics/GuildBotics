@@ -243,14 +243,14 @@ func (g *remote) offer(e environment.Entry, mounts []memberrun.Mount, staged str
 	for _, name := range slices.Sorted(maps.Keys(e.Process.Env)) {
 		env = append(env, [2]string{name, e.Process.Env[name]})
 	}
-	plan := memberrun.Plan{
+	plan := memberrun.Plan{WorkspaceKey: e.WorkspaceKey, Slots: e.Slots, LogicalCPUs: e.LogicalCPUs, ReadOnly: e.ReadOnly,
 		Key: g.key, BuildCache: BuildCacheKey(g.staging.workspace, g.staging.person), Snapshot: g.lease.Snapshot(),
 		MemoryMiB: e.Boot.MemoryMiB, CPUs: e.Boot.CPUs, Mounts: mounts, ConnectionPorts: slices.Clone(e.LentPorts),
 		Domains: network.Domains, Unrestricted: network.Unrestricted, LocalNetwork: network.LocalNetwork,
 		Nameservers: network.Nameservers, Cwd: e.Process.Cwd, Env: env, Request: jsontext.Value(e.Process.Stdin),
 	}
 	if e.Claude != nil {
-		plan.Claude = &memberrun.Claude{Slots: e.Claude.Slots, LogicalCPUs: e.Claude.LogicalCPUs, ReadOnly: e.ReadOnly, Contract: e.Claude.Contract, Conversations: e.Claude.Conversations}
+		plan.Claude = &memberrun.Claude{Contract: e.Claude.Contract, Conversations: e.Claude.Conversations}
 	}
 	for _, list := range []*[]string{&plan.Domains, &plan.Nameservers} {
 		if *list == nil {

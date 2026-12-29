@@ -34,7 +34,7 @@ type MemberRuns interface {
 	// every claim that accepts work.
 	Inventory(ctx context.Context, api *API) ci.MemberInventory
 	// Retain keeps only the checkouts keys.
-	Retain(keys []string)
+	RetainCheckouts(keys []string)
 	// Run runs a claimed member run; ErrUnauthorized among its errors stops
 	// the runner.
 	Run(ctx context.Context, api *API, claim ci.MemberClaim) error
@@ -168,14 +168,14 @@ claiming:
 		case claimed.attempt != nil:
 			backoff = 1
 			if keep := claimed.attempt.MemberKeep; r.MemberRuns != nil && keep != nil {
-				r.MemberRuns.Retain(*keep)
+				r.MemberRuns.RetainCheckouts(*keep)
 			}
 			running++
 			go func() { ended <- completion{err: r.run(ctx, current, claimed.health, claimed.attempt)} }()
 			continue
 		default:
 			if r.MemberRuns != nil {
-				r.MemberRuns.Retain(claimed.member.Keep)
+				r.MemberRuns.RetainCheckouts(claimed.member.Keep)
 				if member := claimed.member.Claim; member != nil {
 					running++
 					members++

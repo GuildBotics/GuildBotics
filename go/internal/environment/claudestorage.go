@@ -7,28 +7,86 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"guildbotics/go/internal/base"
 )
 
 // Only names are kept on the host. The existing checkout and cache collectors
 // decide when a name can go. The VM that owns the disk reclaims its blocks.
 type memberVolumes interface {
+	Home() string
 	VolumeKeys(context.Context, string) ([]string, error)
 	RemoveVolume(context.Context, string) error
 }
 
-func folderRoot(runtime memberVolumes) string {
-	if r, ok := runtime.(interface{ Home() string }); ok {
-		return filepath.Join(r.Home(), "claude-folders")
+// RetireMemberDisks discards obsolete disks and idle workspaces with no kept folders.
+// New checkouts start from the branch already pushed to the code host.
+func RetireMemberDisks(ctx context.Context, runtime memberVolumes) error {
+	for _, prefix := range []string{CheckoutFolderPrefix, CacheFolderPrefix} {
+		keys, err := runtime.VolumeKeys(ctx, prefix)
+		if err != nil {
+			return err
+		}
+		for _, key := range keys {
+			if err := runtime.RemoveVolume(ctx, prefix+key); err != nil {
+				return err
+			}
+		}
 	}
-	return ""
+	// Include interrupted boots that never created a folder marker.
+	keys, err := runtime.VolumeKeys(ctx, workspacePrefix)
+	if err != nil {
+		return err
+	}
+	seen := map[string]bool{}
+	for _, key := range keys {
+		digest, kind, _ := strings.Cut(key, "-")
+		if (kind != "works" && kind != "cache") || len(digest) != 64 || strings.Trim(digest, "0123456789abcdef") != "" || seen[digest] {
+			continue
+		}
+		seen[digest] = true
+		if err := retireWorkspace(ctx, runtime, workspacePrefix+digest); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
-func MemberVolumeKeys(ctx context.Context, runtime memberVolumes, prefix string) ([]string, error) {
-	keys, err := runtime.VolumeKeys(ctx, prefix)
-	root := folderRoot(runtime)
-	if err != nil || root == "" {
-		return keys, err
+const workspacePrefix = "gb-workspace-"
+
+// The boot lock covers tracking, attachment and shutdown. Never wait for
+// it while a VM might itself be waiting for the folder lock.
+func retireWorkspace(ctx context.Context, runtime memberVolumes, disk string) error {
+	lock, err := base.TryLock(filepath.Join(runtime.Home(), disk+"-active.lock"))
+	if err != nil || lock == nil {
+		return err
 	}
+	defer lock.Release()
+	dir := filepath.Join(folderRoot(runtime), disk)
+	files, err := os.ReadDir(dir)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	for _, file := range files {
+		if !strings.HasPrefix(file.Name(), "remove-") {
+			return nil
+		}
+	}
+	for _, suffix := range []string{"-works", "-cache"} {
+		if err := runtime.RemoveVolume(ctx, disk+suffix); err != nil {
+			return err
+		}
+	}
+	return os.RemoveAll(dir)
+}
+
+func folderRoot(runtime memberVolumes) string {
+	return filepath.Join(runtime.Home(), "claude-folders")
+}
+
+func MemberFolderKeys(runtime memberVolumes, prefix string) ([]string, error) {
+	var keys []string
+	root := folderRoot(runtime)
 	matches, err := folderNames(root, prefix)
 	if err != nil {
 		return nil, err
@@ -55,6 +113,9 @@ func folderNames(root, prefix string) ([]string, error) {
 		}
 		dir := filepath.Join(root, contract.Name())
 		files, err := os.ReadDir(dir)
+		if os.IsNotExist(err) {
+			continue
+		} // An idle workspace was collected.
 		if err != nil {
 			return nil, err
 		}
@@ -67,14 +128,8 @@ func folderNames(root, prefix string) ([]string, error) {
 	return names, nil
 }
 
-func RemoveMemberVolume(ctx context.Context, runtime memberVolumes, name string) error {
-	if err := runtime.RemoveVolume(ctx, name); err != nil {
-		return err
-	}
+func RemoveMemberFolder(ctx context.Context, runtime memberVolumes, name string) error {
 	root := folderRoot(runtime)
-	if root == "" {
-		return nil
-	}
 	lock, err := waitClaudeLock(ctx, root, "folders.lock")
 	if err != nil {
 		return err
@@ -95,7 +150,7 @@ func RemoveMemberVolume(ctx context.Context, runtime memberVolumes, name string)
 	return nil
 }
 
-func (s *sharedClaude) track(ctx context.Context, name string) error {
+func (s *sharedVM) track(ctx context.Context, name string) error {
 	if filepath.Base(name) != name {
 		return errInvalidPath
 	}
@@ -126,7 +181,7 @@ func (s *sharedClaude) track(ctx context.Context, name string) error {
 	return file.Close()
 }
 
-func (s *sharedClaude) collect(ctx context.Context) error {
+func (s *sharedVM) collect(ctx context.Context) error {
 	files, err := os.ReadDir(s.folders)
 	if os.IsNotExist(err) {
 		return nil
@@ -146,7 +201,7 @@ func (s *sharedClaude) collect(ctx context.Context) error {
 	return nil
 }
 
-func (s *sharedClaude) reclaim(ctx context.Context, key string) (busy bool, err error) {
+func (s *sharedVM) reclaim(ctx context.Context, key string) (busy bool, err error) {
 	out, err := s.Capture(ctx, []string{"sh", "-ec", areaScript, "sh", "remove", key}, nil, nil, setupLimit)
 	if err != nil || len(out) > 0 {
 		return len(out) > 0, err
@@ -159,7 +214,7 @@ func (s *sharedClaude) reclaim(ctx context.Context, key string) (busy bool, err 
 }
 
 // A former conversation disk is the login name followed by a SHA-256 key.
-// The unsuffixed login and other tools' checkout disks stay where they are.
+// Keep the unsuffixed login and shared work and cache disks.
 func (g MicroVM) retireConversations(ctx context.Context, login string) error {
 	keys, err := g.Runtime.VolumeKeys(ctx, login+"-")
 	if err != nil {

@@ -26,17 +26,17 @@ import (
 //go:embed claudearea.sh
 var areaScript string
 
-type claudeBootKey struct {
-	snapshot, login        string
-	network                vm.Network
-	slots, memory, logical uint32
-	cpus                   uint8
+type bootKey struct {
+	snapshot, login, workspace string
+	network                    vm.Network
+	slots, memory, logical     uint32
+	cpus                       uint8
 }
 
-type sharedClaude struct {
+type sharedVM struct {
 	execution
 	stop     func()
-	key      claudeBootKey
+	key      bootKey
 	exchange string
 	folders  string
 	ports    []*forwardPort
@@ -47,33 +47,43 @@ type sharedClaude struct {
 
 // Admission is serialized separately from release. An incompatible request
 // keeps its turn while existing users leave, including across CLI processes.
-type claudePool struct {
+type machinePool struct {
 	readings claudeReadings
 	admit    chan struct{}
 	mu       sync.Mutex
 	changed  chan struct{}
-	live     *sharedClaude
+	live     *sharedVM
 }
 
-var claudePools sync.Map
+var machinePools sync.Map
 
-type claudeArea struct {
+type workArea struct {
 	execution
-	loginID string
-	pool    *claudePool
-	index   int
-	id      string
-	outputs [][2]string
+	loginID  string
+	isolated bool
+	pool     *machinePool
+	index    int
+	id       string
+	outputs  [][2]string
 }
 
-func (g MicroVM) join(ctx context.Context, e *Entry) (*claudeArea, error) {
+func (g MicroVM) join(ctx context.Context, e *Entry) (*workArea, error) {
 	home := g.Runtime.Home()
-	value, _ := claudePools.LoadOrStore(home, &claudePool{admit: make(chan struct{}, 1), changed: make(chan struct{})})
-	pool := value.(*claudePool)
+	key := home
+	if e.Claude == nil {
+		if e.WorkspaceKey == "" {
+			return nil, errInvalidPath
+		}
+		key = filepath.Join(home, "workspaces", VolumeKey(e.WorkspaceKey))
+	}
+	value, _ := machinePools.LoadOrStore(key, &machinePool{admit: make(chan struct{}, 1), changed: make(chan struct{})})
+	pool := value.(*machinePool)
 	return pool.enter(ctx, home, e, func(login string, b vm.Boot) (execution, func(), error) {
 		b.Log = g.Log
-		if err := g.retireConversations(ctx, login); err != nil {
-			return nil, nil, err
+		if login != "" {
+			if err := g.retireConversations(ctx, login); err != nil {
+				return nil, nil, err
+			}
 		}
 		m, err := g.Runtime.Boot(ctx, b)
 		if err != nil {
@@ -83,18 +93,26 @@ func (g MicroVM) join(ctx context.Context, e *Entry) (*claudeArea, error) {
 	})
 }
 
-type startClaude func(string, vm.Boot) (execution, func(), error)
+type startMachine func(string, vm.Boot) (execution, func(), error)
 
-func (pool *claudePool) enter(ctx context.Context, home string, e *Entry, start startClaude) (*claudeArea, error) {
-	if err := e.Claude.Apply(&e.Boot, &e.Process); err != nil {
-		return nil, err
+func (pool *machinePool) enter(ctx context.Context, home string, e *Entry, start startMachine) (*workArea, error) {
+	var err error
+	var state ClaudeLogin
+	var login, workspace string
+	if e.Claude != nil {
+		if err = e.Claude.Apply(&e.Boot, &e.Process); err != nil {
+			return nil, err
+		}
+		login, err = e.Claude.volume()
+		if err != nil {
+			return nil, err
+		}
+		e.Slots, e.LogicalCPUs = e.Claude.Slots, e.Claude.LogicalCPUs
+	} else {
+		workspace = workspacePrefix + VolumeKey(e.WorkspaceKey)
 	}
 	b := e.Boot
-	login, err := e.Claude.volume()
-	if err != nil {
-		return nil, err
-	}
-	key := claudeBootKey{b.Snapshot, login, b.Network, max(1, e.Claude.Slots), b.MemoryMiB, e.Claude.LogicalCPUs, b.CPUs}
+	key := bootKey{b.Snapshot, login, workspace, b.Network, max(1, e.Slots), b.MemoryMiB, e.LogicalCPUs, b.CPUs}
 	key.network.HostPorts = nil
 	select {
 	case pool.admit <- struct{}{}:
@@ -102,17 +120,19 @@ func (pool *claudePool) enter(ctx context.Context, home string, e *Entry, start 
 		return nil, ctx.Err()
 	}
 	defer func() { <-pool.admit }()
-	gate, err := waitClaudeLock(ctx, home, "claude-login.lock")
-	if err != nil {
-		return nil, err
-	}
-	defer gate.Release()
-	state, err := ReadClaudeLogin(home, e.Claude.Contract)
-	if err != nil {
-		return nil, err
-	}
-	if state.State != ClaudeReady {
-		return nil, ClaudeUnready{{Machine: "local", State: state.State}}
+	if e.Claude != nil {
+		gate, err := waitClaudeLock(ctx, home, "claude-login.lock")
+		if err != nil {
+			return nil, err
+		}
+		defer gate.Release()
+		state, err = ReadClaudeLogin(home, e.Claude.Contract)
+		if err != nil {
+			return nil, err
+		}
+		if state.State != ClaudeReady {
+			return nil, ClaudeUnready{{Machine: "local", State: state.State}}
+		}
 	}
 	pool.mu.Lock()
 	defer pool.mu.Unlock()
@@ -141,7 +161,7 @@ func (pool *claudePool) enter(ctx context.Context, home string, e *Entry, start 
 	s := pool.live
 	index := slices.Index(s.busy, false)
 	s.busy[index] = true
-	a := &claudeArea{loginID: state.ID, execution: s.execution, pool: pool, index: index, id: rand.Text()}
+	a := &workArea{isolated: e.Claude == nil, loginID: state.ID, execution: s.execution, pool: pool, index: index, id: rand.Text()}
 	if err := a.prepare(ctx, s, e); err != nil {
 		a.release()
 		return nil, err
@@ -149,21 +169,25 @@ func (pool *claudePool) enter(ctx context.Context, home string, e *Entry, start 
 	return a, nil
 }
 
-func (k claudeBootKey) boot(ctx context.Context, home string, ports int, start startClaude) (out *sharedClaude, err error) {
+func (k bootKey) boot(ctx context.Context, home string, ports int, start startMachine) (out *sharedVM, err error) {
 	if k.slots > 64 || k.memory == 0 || k.cpus == 0 || k.slots > math.MaxUint32/k.memory {
-		return nil, errors.New("invalid Claude VM size")
+		return nil, errors.New("invalid shared VM size")
 	}
-	active, err := waitClaudeLock(ctx, home, "claude-active.lock")
+	disk, scope := k.login, "claude"
+	if k.workspace != "" {
+		disk, scope = k.workspace, k.workspace
+	}
+	active, err := waitClaudeLock(ctx, home, scope+"-active.lock")
 	if err != nil {
 		return nil, err
 	}
-	s := &sharedClaude{folders: filepath.Join(home, "claude-folders", k.login), key: k, active: active, busy: make([]bool, k.slots)}
+	s := &sharedVM{folders: filepath.Join(home, "claude-folders", disk), key: k, active: active, busy: make([]bool, k.slots)}
 	defer func() {
 		if err != nil {
 			s.close()
 		}
 	}()
-	root := filepath.Join(home, "claude-exchange")
+	root := filepath.Join(home, scope+"-exchange")
 	if err = os.RemoveAll(root); err != nil {
 		return nil, err
 	}
@@ -175,7 +199,8 @@ func (k claudeBootKey) boot(ctx context.Context, home string, ports int, start s
 		return nil, err
 	}
 	n := k.network
-	for range int(k.slots) * max(ports, 2) {
+	// Reserve room for the window and additional gateways on later entries.
+	for range int(k.slots) * max(ports, 8) {
 		port, err := newForwardPort()
 		if err != nil {
 			return nil, err
@@ -190,11 +215,15 @@ func (k claudeBootKey) boot(ctx context.Context, home string, ports int, start s
 	b := vm.Boot{User: "root", Snapshot: k.snapshot, CPUs: uint8(min(cpus, 255)), MemoryMiB: k.memory * k.slots, Network: n,
 		Mounts: []vm.Mount{
 			{Guest: "/exchange", Host: s.exchange},
-			{Guest: "/works", Volume: k.login + "-works", QuotaMiB: CloneVolumeMiB},
-			{Guest: "/login", Volume: k.login, QuotaMiB: claudeVolumeMiB},
-			{Guest: "/caches", Volume: k.login + "-cache", QuotaMiB: BuildCacheQuotaMiB},
+			{Guest: "/works", Volume: disk + "-works", QuotaMiB: WorkDiskMiB},
+			{Guest: "/caches", Volume: disk + "-cache", QuotaMiB: BuildCacheQuotaMiB},
 		},
 		Setup: []string{"sh", "-ec", areaScript, "sh", "boot", claudeLoginDir, claudeUser}}
+	if k.login != "" {
+		b.Mounts = append(b.Mounts, vm.Mount{Guest: "/login", Volume: k.login, QuotaMiB: claudeVolumeMiB})
+	} else {
+		b.Setup[5] = ""
+	}
 	s.execution, s.stop, err = start(k.login, b)
 	if err != nil {
 		return nil, err
@@ -205,7 +234,7 @@ func (k claudeBootKey) boot(ctx context.Context, home string, ports int, start s
 	return s, nil
 }
 
-func (s *sharedClaude) close() {
+func (s *sharedVM) close() {
 	if s.stop != nil {
 		s.stop()
 	}
@@ -218,9 +247,10 @@ func (s *sharedClaude) close() {
 	s.active.Release()
 }
 
-func (a *claudeArea) prepare(ctx context.Context, s *sharedClaude, e *Entry) error {
+func (a *workArea) prepare(ctx context.Context, s *sharedVM, e *Entry) error {
 	n := len(s.ports) / len(s.busy)
 	routes := map[string]string{}
+	var forwards []string
 	for i, target := range e.Boot.Network.HostPorts {
 		port := s.ports[a.index*n+i]
 		local := target
@@ -228,19 +258,29 @@ func (a *claudeArea) prepare(ctx context.Context, s *sharedClaude, e *Entry) err
 			local = e.RelayPorts[i]
 		}
 		port.target.Store(uint32(local))
-		routes[strconv.Itoa(int(target))] = strconv.Itoa(int(port.number()))
+		if a.isolated {
+			forwards = append(forwards, fmt.Sprintf("%d:%d", target, port.number()))
+		} else {
+			routes[strconv.Itoa(int(target))] = strconv.Itoa(int(port.number()))
+		}
 	}
-	const window = "GUILDBOTICS_HOST_URL"
-	e.Process.Env[window] = routedURL(e.Process.Env[window], routes)
-	e.Process.Env["GUILDBOTICS_CLAUDE_MCP_URL"] = strings.TrimSuffix(e.Process.Env[window], "/host") + "/mcp"
+	if !a.isolated {
+		const window = "GUILDBOTICS_HOST_URL"
+		e.Process.Env[window] = routedURL(e.Process.Env[window], routes)
+		e.Process.Env["GUILDBOTICS_CLAUDE_MCP_URL"] = strings.TrimSuffix(e.Process.Env[window], "/host") + "/mcp"
+	}
 	id := a.id
 	exchange := filepath.Join(s.exchange, id)
 	if err := os.Mkdir(exchange, 0700); err != nil {
 		return err
 	}
-	args := []string{"sh", "-ec", areaScript, "sh", "make", id, strconv.Itoa(int(e.Boot.MemoryMiB)), strconv.Itoa(int(e.Boot.CPUs)), strconv.Itoa(a.index), GuestHome, claudeLoginDir, claudeUser}
+	login, user := claudeLoginDir, claudeUser
+	if a.isolated {
+		login, user = "", "root"
+	}
+	args := []string{"sh", "-ec", areaScript, "sh", "make", id, strconv.Itoa(int(e.Boot.MemoryMiB)), strconv.Itoa(int(e.Boot.CPUs)), strconv.Itoa(a.index), GuestHome, login, user}
 	for i, m := range e.Boot.Mounts {
-		if m.Guest == claudeRoot {
+		if !a.isolated && m.Guest == claudeRoot {
 			continue
 		}
 		leaf := strconv.Itoa(i)
@@ -248,15 +288,21 @@ func (a *claudeArea) prepare(ctx context.Context, s *sharedClaude, e *Entry) err
 		switch {
 		case m.Host != "":
 			dir := filepath.Join(exchange, leaf)
-			if err := copyWork(dir, m.Host); err != nil {
+			if err := copyMount(dir, m.Host); err != nil {
 				return err
 			}
 			kind = "ro"
 			if !m.Readonly {
 				kind = "rw"
+				if e.Processes != nil {
+					e.Processes.live.Store(m.Host, dir)
+				}
+				if e.LiveMount != nil {
+					e.LiveMount(m.Host, dir)
+				}
 				a.outputs = append(a.outputs, [2]string{dir, m.Host})
 			}
-			if m.Guest == resolvedDir {
+			if !a.isolated && m.Guest == resolvedDir {
 				file := filepath.Join(dir, "resolved.json")
 				data, err := os.ReadFile(file)
 				if err != nil {
@@ -278,12 +324,12 @@ func (a *claudeArea) prepare(ctx context.Context, s *sharedClaude, e *Entry) err
 			}
 		case m.Volume != "":
 			kind, src = "keep", VolumeKey(m.Volume)
-			if strings.HasPrefix(m.Volume, BuildCacheVolumePrefix) || strings.HasPrefix(m.Volume, CloneVolumePrefix) {
-				if err := s.track(ctx, m.Volume); err != nil {
-					return err
-				}
+		case m.Folder != "":
+			kind, src = "keep", VolumeKey(m.Folder)
+			if err := s.track(ctx, m.Folder); err != nil {
+				return err
 			}
-			if strings.HasPrefix(m.Volume, BuildCacheVolumePrefix) {
+			if strings.HasPrefix(m.Folder, CacheFolderPrefix) {
 				kind = "cache"
 			}
 		}
@@ -292,15 +338,23 @@ func (a *claudeArea) prepare(ctx context.Context, s *sharedClaude, e *Entry) err
 	if _, err := a.Capture(ctx, args, nil, nil, setupLimit); err != nil {
 		return err
 	}
+	if a.isolated {
+		cmd := []string{"sh", "-ec", areaScript, "sh", "network", id, strconv.FormatBool(e.ReadOnly), areaHelper}
+		_, err := a.Capture(ctx, append(cmd, forwards...), nil, nil, setupLimit)
+		return err
+	}
 	_, err := a.Capture(ctx, slices.Concat([]string{"nsenter", "--mount=/run/areas/" + id}, e.Boot.Setup), nil, nil, setupLimit)
 	return err
 }
 
-func (a *claudeArea) command(action, cwd string, argv []string) []string {
+func (a *workArea) command(action, cwd string, argv []string) []string {
+	if a.isolated {
+		return slices.Concat([]string{"/opt/guildbotics/venv/bin/python", "-I", "-c", areaHelper, "enter", a.id, cwd}, argv)
+	}
 	return slices.Concat([]string{"sh", "-ec", areaScript, "sh", action, a.id, claudeUser, cwd}, argv)
 }
 
-func (a *claudeArea) Exec(ctx context.Context, p vm.Process, stop vm.Stop) (vm.Ended, error) {
+func (a *workArea) Exec(ctx context.Context, p vm.Process, stop vm.Stop) (vm.Ended, error) {
 	p.Argv, p.Cwd = a.command("enter", p.Cwd, p.Argv), "/"
 	result, err := a.execution.Exec(ctx, p, stop)
 	for _, pair := range a.outputs {
@@ -311,12 +365,15 @@ func (a *claudeArea) Exec(ctx context.Context, p vm.Process, stop vm.Stop) (vm.E
 	return result, err
 }
 
-func (a *claudeArea) RunGuest(ctx context.Context, p vm.GuestProcess, env map[string]string, deadline time.Time, cancelled <-chan struct{}) (vm.Output, error) {
-	p.Argv, p.Cwd = a.command("enter", p.Cwd, slices.Concat(claudeWithin, p.Argv)), "/"
+func (a *workArea) RunGuest(ctx context.Context, p vm.GuestProcess, env map[string]string, deadline time.Time, cancelled <-chan struct{}) (vm.Output, error) {
+	if !a.isolated {
+		p.Argv = slices.Concat(claudeWithin, p.Argv)
+	}
+	p.Argv, p.Cwd = a.command("enter", p.Cwd, p.Argv), "/"
 	return a.execution.RunGuest(ctx, p, env, deadline, cancelled)
 }
 
-func (a *claudeArea) Metrics(ctx context.Context) (vm.Metrics, error) {
+func (a *workArea) Metrics(ctx context.Context) (vm.Metrics, error) {
 	data, err := a.Capture(ctx, []string{"sh", "-ec", areaScript, "sh", "usage", a.id}, nil, nil, setupLimit)
 	if err != nil {
 		return vm.Metrics{}, err
@@ -326,13 +383,13 @@ func (a *claudeArea) Metrics(ctx context.Context) (vm.Metrics, error) {
 	return vm.Metrics{GuestReports: true, GuestBytes: peak, VCPUTimeNs: usec * 1000}, err
 }
 
-func (a *claudeArea) close() {
+func (a *workArea) close() {
 	a.pool.mu.Lock()
 	defer a.pool.mu.Unlock()
 	a.release()
 }
 
-func (a *claudeArea) release() {
+func (a *workArea) release() {
 	pool := a.pool
 	s := pool.live
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -366,6 +423,30 @@ func (w workFiles) ReadDir(name string) ([]fs.DirEntry, error) {
 	}), err
 }
 
+//go:embed area.py
+var areaHelper string
+
+func copyMount(dst, src string) error {
+	info, err := os.Lstat(src)
+	if err != nil {
+		return err
+	}
+	if info.IsDir() {
+		return copyWork(dst, src)
+	}
+	if !info.Mode().IsRegular() {
+		return errInvalidPath
+	}
+	data, ok, err := base.ReadHostFileIfPresent(src)
+	if !ok && err == nil {
+		return os.ErrNotExist
+	}
+	if err != nil {
+		return err
+	}
+	return base.AtomicWriteMode(dst, data, 0600)
+}
+
 func copyWork(dst, src string) error {
 	root, err := os.OpenRoot(src)
 	if err != nil {
@@ -378,6 +459,11 @@ func copyWork(dst, src string) error {
 // The run lease excludes readers. Never merge into a tree containing links
 // left by a previous attempt, or mutate the VM's live exchange from the host.
 func replaceWork(dst, src string) error {
+	if info, err := os.Lstat(dst); err != nil {
+		return err
+	} else if !info.IsDir() {
+		return copyMount(dst, src)
+	}
 	next, old := dst+".next", dst+".previous"
 	for _, path := range []string{next, old} {
 		if err := os.RemoveAll(path); err != nil {
