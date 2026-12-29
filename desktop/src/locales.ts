@@ -2538,8 +2538,8 @@ export const resources = {
         inProgressTicketLimitDescription:
           "ワークスペースの「作業中」のオープンなチケットを、担当にかかわらず合計します。対話チケットとその子孫は対象外です。上限に達すると、巡回・定期実行で「着手可」のチケットの新規着手を見送ります。",
         inProgressTickets: "作業中チケット",
-        ticketLoad: "{{count}} / {{limit}} 件",
-        ticketLoadDeferred: "{{count}} / {{limit}} 件（新規着手を停止中）",
+        ticketLoad: "{{count}} / {{limit}}",
+        ticketLoadDeferred: "{{count}} / {{limit}}（新規着手停止中）",
         ticketLoadError: "作業中のチケットを数えられませんでした",
         sourceTarget: "サービス実行に含める",
         loadError: "サービスの設定を読み込めませんでした",

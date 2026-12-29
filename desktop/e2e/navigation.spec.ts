@@ -935,13 +935,12 @@ touchTest("shows concurrent member work and opens details", async ({ page }) => 
       .locator(".list-row")
       .evaluateAll((rows) => rows.map((row) => row.getBoundingClientRect().height));
     expect(bounds).toHaveLength(3);
-    // Closed rows share one height at every width. At 1440px it holds two works,
-    // each with its control; at 1024px the column wraps each control onto a
-    // line of its own, so only the idle row keeps the shared height.
+    // Closed rows share one height at every width, which holds two works, each
+    // with its control on its progress line.
     reserved ||= bounds[1];
     expect(bounds[1]).toBe(reserved);
-    if (width === 1440) expect(bounds[2]).toBe(reserved);
-    // Every control keeps a gap from what lies above it, also when it wraps.
+    expect(bounds[2]).toBe(reserved);
+    // Every control keeps a gap from what lies above it.
     const controls = await table.locator(".member-status-control").evaluateAll((controls) =>
       controls.map((control) => {
         const progress = control.parentElement!;
@@ -959,7 +958,7 @@ touchTest("shows concurrent member work and opens details", async ({ page }) => 
     expect(controls).toHaveLength(2);
     for (const { gap, wrapped } of controls) {
       expect(gap).toBeGreaterThanOrEqual(6);
-      expect(wrapped).toBe(width === 1024);
+      expect(wrapped).toBe(false);
     }
     // A work's progress line keeps a gap from the line above it, and the running
     // column keeps the group gap from the next column.
