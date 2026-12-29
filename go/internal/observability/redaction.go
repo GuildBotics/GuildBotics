@@ -7,6 +7,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -19,13 +20,15 @@ var localOnly = []string{"stdout", "stderr", "prompt", "response", "messages"}
 // host. Its zero value masks nothing. It holds secret material: do not
 // print it.
 type Redactor struct {
-	secrets []string
+	secrets, arguments []string
 }
+
+const minSecretChars = 8
 
 // NewRedactor ignores short values in shared records to avoid masking common
 // words and IDs.
 func NewRedactor(values []string) Redactor {
-	return RedactorWithMinLength(values, 8)
+	return RedactorWithMinLength(values, minSecretChars)
 }
 
 // RedactorWithMinLength uses a boundary-specific minimum, such as four
@@ -46,17 +49,71 @@ func RedactorWithMinLength(values []string, minimumChars int) Redactor {
 			deduped = append(deduped, v)
 		}
 	}
-	return Redactor{deduped}
+	return Redactor{secrets: deduped}
 }
 
 // Union preserves longest-first masking across two secret snapshots.
 func (r Redactor) Union(other Redactor) Redactor {
-	return RedactorWithMinLength(slices.Concat(r.secrets, other.secrets), 0)
+	combined := RedactorWithMinLength(slices.Concat(r.secrets, other.secrets), 0)
+	combined.arguments = slices.Concat(r.arguments, other.arguments)
+	return combined
+}
+
+// WithArguments also hides echoed arguments and named values in runtime
+// diagnostics. Unlike secrets, short arguments may be part of ordinary words.
+func (r Redactor) WithArguments(args []string) Redactor {
+	values := slices.Clip(args)
+	for _, arg := range args {
+		if _, value, ok := strings.Cut(arg, "="); ok {
+			values = append(values, value)
+		}
+	}
+	args = RedactorWithMinLength(values, 1).secrets
+	split := len(args)
+	for i, arg := range args {
+		if utf8.RuneCountInString(arg) < minSecretChars {
+			split = i
+			break
+		}
+	}
+	return r.Union(Redactor{secrets: args[:split], arguments: args[split:]})
+}
+
+func maskArgument(text, arg string) string {
+	word := func(c rune) bool {
+		return unicode.IsLetter(c) || unicode.IsNumber(c) || strings.ContainsRune(`_./\-`, c)
+	}
+	var out strings.Builder
+	start := 0
+	for i := 0; i < len(text); {
+		offset := strings.Index(text[i:], arg)
+		if offset < 0 {
+			break
+		}
+		i += offset
+		end := i + len(arg)
+		left, _ := utf8.DecodeLastRuneInString(text[:i])
+		right, _ := utf8.DecodeRuneInString(text[end:])
+		if !word(left) && !word(right) {
+			out.WriteString(text[start:i])
+			out.WriteString("***")
+			start = end
+		}
+		i = end
+	}
+	if start == 0 {
+		return text
+	}
+	out.WriteString(text[start:])
+	return out.String()
 }
 
 func (r Redactor) mask(text string) string {
 	for _, secret := range r.secrets {
 		text = strings.ReplaceAll(text, secret, "***")
+	}
+	for _, arg := range r.arguments {
+		text = maskArgument(text, arg)
 	}
 	return text
 }

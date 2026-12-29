@@ -449,12 +449,31 @@ type hostFailure struct {
 	trace  failed
 }
 
-func newHostFailure(kind, reason string, mask observability.Redactor, complete bool, cause error) hostFailure {
-	detail := kind + ": diagnostic detail unavailable"
-	if complete && reason != "" {
-		detail = mask.Text(reason) + vm.BootLogText(cause, mask.TextTail)
+func newHostFailure(kind, reason string, mask observability.Redactor) hostFailure {
+	detail := mask.Text(reason)
+	if detail == "" {
+		detail = kind + ": diagnostic detail unavailable"
 	}
 	return hostFailure{reason, failed{errorType: kind, diagnostic: detail}}
+}
+
+// Only runtime text and boot logs can echo the command's arguments.
+// Manual defects without boot logs have never exposed their raw details.
+func (s *Started) environmentFailure(kind, reason string, cause error, told bool) hostFailure {
+	mask := s.mask.WithArguments(s.command.Args)
+	if !s.maskComplete && !told {
+		return newHostFailure(kind, "", mask)
+	}
+	failure := newHostFailure(kind, reason, mask)
+	if s.maskComplete {
+		logs := vm.BootLogText(cause, mask.TextTail)
+		if !told && s.record.Source == "manual" && logs == "" {
+			failure.trace.diagnostic = ""
+		} else {
+			failure.trace.diagnostic += logs
+		}
+	}
+	return failure
 }
 
 func (f hostFailure) command(s *Started, traced map[string]any) (*Refusal, error) {
@@ -478,8 +497,10 @@ func serviceFailure(language string, err error, mask observability.Redactor, com
 			params = append(params, key, value)
 		}
 		reason = base.T(language, service.Key(), params...)
+	} else if !complete {
+		reason = ""
 	}
-	failure := newHostFailure(observability.ErrorType(err), reason, mask, complete, nil)
+	failure := newHostFailure(observability.ErrorType(err), reason, mask)
 	// RunCommand recognizes cancellation through the original service error.
 	failure.trace.cause = err
 	return failure
@@ -497,21 +518,13 @@ func (s *Started) runTraced(ctx context.Context) (Ran, *Refusal) {
 	var output string
 	var result jsontext.Value
 	answer, _ := observability.RunCommand(ctx, s.trace, s.label, c.PersonID, func(ctx context.Context) (*Refusal, error) {
-		// Command arguments can be echoed by a runtime error or its boot logs.
-		args := slices.Clip(c.Args)
-		for _, arg := range c.Args {
-			if _, value, ok := strings.Cut(arg, "="); ok {
-				args = append(args, value)
-			}
-		}
-		mask := s.mask.Union(observability.RedactorWithMinLength(args, 1))
 		if s.preparation != nil {
-			failure := newHostFailure("CommandError", s.preparation.Reason, mask, s.maskComplete, nil)
+			failure := newHostFailure("CommandError", s.preparation.Reason, s.mask)
 			return s.preparation, &failure.trace
 		}
 		if s.before != nil {
 			if err := s.before(ctx); err != nil {
-				failure := serviceFailure(s.language, err, mask, s.maskComplete)
+				failure := serviceFailure(s.language, err, s.mask, s.maskComplete)
 				if service, ok := errors.AsType[*base.ServiceError](err); ok && service.IsUnavailable() && s.record.Source != "manual" {
 					failure.trace.code = service.Key()
 					return failure.deferRun()
@@ -546,7 +559,11 @@ func (s *Started) runTraced(ctx context.Context) (Ran, *Refusal) {
 					answer.FailureCategory = placement.Code
 					return answer, &failed{errorType: placement.ErrorType, code: placement.Code, deferred: true}
 				}
-				failure := newHostFailure(placement.ErrorType, placement.Say(s.language), mask, s.maskComplete, err)
+				reason := placement.Say(s.language)
+				if placement.RemoteExecution {
+					return s.environmentFailure(placement.ErrorType, reason, err, true).command(s, traced)
+				}
+				failure := newHostFailure(placement.ErrorType, reason, s.mask)
 				failure.trace.code = placement.Code
 				if placement.Deferred && s.record.Source != "manual" {
 					return failure.deferRun()
@@ -557,19 +574,19 @@ func (s *Started) runTraced(ctx context.Context) (Ran, *Refusal) {
 			if failure, ok := errors.AsType[*vm.Failure](err); ok {
 				message, told = failure.Text(s.language), !failure.Runtime
 			} else if failure, ok := errors.AsType[commandFailure](err); ok {
-				message, told = failure.Error(), true
+				return newHostFailure("CommandError", failure.Error(), s.mask).command(s, traced)
 			} else {
 				message = err.Error()
 			}
 			if told {
-				return newHostFailure("CommandError", message, mask, s.maskComplete, err).command(s, traced)
+				return s.environmentFailure("CommandError", message, err, true).command(s, traced)
 			}
-			failure := newHostFailure("AgentRuntimeError", message, mask, s.maskComplete, err)
+			failure := s.environmentFailure("AgentRuntimeError", message, err, false)
 			return Defect(s.setting.Log, err, failure.trace.errorType), &failure.trace
 		}
 		s.trace.CommandOutput(s.label, c.PersonID, s.mask.Local(reply.TextOutput).(string))
 		if reply.Failure != nil {
-			ended, told := failedInEnvironment(*reply.Failure)
+			ended, told := s.failedInEnvironment(*reply.Failure)
 			if told {
 				answer = s.failed(reply.Failure.Message, traced)
 			} else {
@@ -590,15 +607,11 @@ func (s *Started) runTraced(ctx context.Context) (Ran, *Refusal) {
 					}
 				}
 			}
-			if ended.message != nil {
-				masked := s.mask.Text(*ended.message)
-				ended.message = &masked
-			}
 			return answer, ended
 		}
 		if s.result != nil && !s.result.Valid(reply.Result) {
 			message := base.T(s.language, "app_api.errors.command_result_invalid", "command", c.Name, "kind", s.result.Name)
-			return newHostFailure("CommandError", message, mask, s.maskComplete, nil).command(s, traced)
+			return newHostFailure("CommandError", message, s.mask).command(s, traced)
 		}
 		output, result = reply.TextOutput, reply.Result
 		return nil, nil
@@ -774,7 +787,7 @@ func (s *Started) run(ctx context.Context) (wire.CommandReplyJson, error) {
 // own failure or an AI CLI tool's, which the caller is told, or another
 // error of its code, which it is not. The tool's failure counts only as the
 // tool reported it in full.
-func failedInEnvironment(failure wire.CommandReplyJsonFailure) (*failed, bool) {
+func (s *Started) failedInEnvironment(failure wire.CommandReplyJsonFailure) (*failed, bool) {
 	var tool *wire.CliAgentExecutionResultJson
 	if failure.CliAgentResult != nil {
 		if data, err := json.Marshal(failure.CliAgentResult); err == nil {
@@ -784,16 +797,19 @@ func failedInEnvironment(failure wire.CommandReplyJsonFailure) (*failed, bool) {
 			}
 		}
 	}
-	ended := &failed{errorType: failure.Type}
+	kind := failure.Type
 	if failure.Command {
-		ended.errorType = "CommandError"
+		kind = "CommandError"
 	}
+	told := failure.Command || tool != nil && failure.Type == "CliAgentExecutionError"
+	result := s.environmentFailure(kind, failure.Message, nil, told)
+	ended := &result.trace
 	if tool != nil && tool.ErrorCategory == "authentication" {
 		ended.code = "cli_agent_authentication"
 	}
-	told := failure.Command || tool != nil && failure.Type == "CliAgentExecutionError"
 	if told {
-		ended.message = &failure.Message
+		message := s.mask.Text(result.reason)
+		ended.message = &message
 	}
 	return ended, told
 }

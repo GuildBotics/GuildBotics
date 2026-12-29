@@ -413,7 +413,7 @@ func TestPatrolFailedRepairDoesNotStarveLaterWork(t *testing.T) {
 }
 
 func TestScheduledFailureDiagnostics(t *testing.T) {
-	for _, kind := range []string{"declaration", "service", "runtime"} {
+	for _, kind := range []string{"declaration", "broken index", "service", "runtime", "guest"} {
 		t.Run(kind, func(t *testing.T) {
 			f := newPatrolFixture(t, branviltest.NewWorld(t, nil))
 			setting := f.run.opts.Setting
@@ -421,8 +421,13 @@ func TestScheduledFailureDiagnostics(t *testing.T) {
 			line, event, want := "functions/talk_as topic=private-input", "command.failed", observability.Failed
 			var message string
 			switch kind {
-			case "declaration":
-				line = "broken private-input"
+			case "declaration", "broken index":
+				line = "broken limit=3 a commands"
+				if kind == "broken index" {
+					if err := os.WriteFile(filepath.Join(root, "secrets.yml"), []byte("["), 0o600); err != nil {
+						t.Fatal(err)
+					}
+				}
 				path := filepath.Join(root, "commands", "broken.md")
 				if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 					t.Fatal(err)
@@ -436,14 +441,21 @@ func TestScheduledFailureDiagnostics(t *testing.T) {
 				f.faults.Fail("move_ticket", base.ErrServiceUnavailable)
 				line, event, want = TicketCommand, "command.deferred", observability.Deferred
 				message = base.T("en", base.ErrServiceUnavailable.Key())
-			case "runtime":
+			case "runtime", "guest":
+				line += " limit=3 a"
 				f.run.opts.Runner.Inherited = func(name string) (string, bool) { return "fixture-value", name == "OPENAI_API_KEY" }
 				f.run.opts.Runner.Guest = func(context.Context) (environment.Guest, error) {
 					return envtest.Guest(func(context.Context, environment.Entry) (wire.CommandReplyJson, error) {
-						return wire.CommandReplyJson{}, errors.New("boot failed for private-input with fixture-value")
+						if kind == "guest" {
+							return wire.CommandReplyJson{Failure: &wire.CommandReplyJsonFailure{Type: "ValueError", Message: "guest reason private-input with fixture-value"}}, nil
+						}
+						return wire.CommandReplyJson{}, errors.New("boot failed at 13 for private-input with fixture-value (3, a)")
 					}), nil
 				}
-				message = "boot failed for *** with ***"
+				message = "boot failed at 13 for *** with *** (***, ***)"
+				if kind == "guest" {
+					message = "guest reason *** with ***"
+				}
 			}
 			f.run.opts.Setting.Announce = func(record map[string]any) {
 				if record["type"] == event {

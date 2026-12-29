@@ -66,6 +66,8 @@ type PlacementFailure struct {
 	Code, ErrorType string
 	Say             func(language string) string
 	Deferred        bool
+	// RemoteExecution carries runtime text and may wrap boot diagnostics.
+	RemoteExecution bool
 }
 
 func (f *PlacementFailure) Error() string { return f.Say("en") }

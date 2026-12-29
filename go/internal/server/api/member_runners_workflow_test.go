@@ -1117,3 +1117,30 @@ func TestMemberRunResourcesInJournalAndTrace(t *testing.T) {
 		})
 	}
 }
+
+func TestRemoteFailureKeepsMaskedBootLogs(t *testing.T) {
+	t.Parallel()
+	f, s, _ := memberRunFixture(t, nil)
+	remoteRunners(t, s)
+	runner := enrollStandIn(t, s, "fixture-runner")
+	setRoutine(t, f, "functions/talk_as topic=private-input limit=3 a", 3)
+	f.RunService(t)
+	claim := runner.claimMemberRun()
+	relay, _, _ := runner.connect(claim)
+	packet := must(memberrun.Encode(memberrun.Control{Kind: memberrun.ControlFinish, Finish: memberrun.Finish{
+		Reply:    memberrun.MemberReply{Failure: &memberrun.RemoteFailure{Runtime: true, Text: "boot failed for private-input"}},
+		BootLogs: map[string]string{"runtime.log": "config-3.yml /tmp/a/file 13 prefix_private-input_suffix limit=3"},
+	}}, nil))
+	if err := relay.SendControl(packet); err != nil {
+		t.Fatal(err)
+	}
+	id := claim["id"].(string)
+	if run := finished(t, f, id); run.Status != observability.Failed {
+		t.Fatal(run.Status)
+	}
+	stopScheduler(t, f, false)
+	fact := must(observability.NewRecorder(nil).Diagnostics(f.Workspace()).Event(id, "command.failed"))
+	if payload, _ := fact["payload"].(map[string]any); payload["message"] != "boot failed for ***\nruntime.log:\nconfig-3.yml /tmp/a/file 13 prefix_***_suffix ***" {
+		t.Errorf("remote failure: %v", payload)
+	}
+}
