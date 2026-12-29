@@ -18,7 +18,7 @@ import hashlib
 import json
 import re
 from collections.abc import Callable, Iterable, Mapping
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path, PurePosixPath
 from typing import Any
 from urllib.parse import unquote
@@ -49,7 +49,7 @@ MAX_TEXT, MAX_PLACES, MAX_EVIDENCE = 2000, 30, 500_000
 ROOM = 5_000_000
 ROUNDS = 3  # how often members try to agree before the owner is asked
 BASES = 5
-OVERDUE = timedelta(hours=25)
+JST = timezone(timedelta(hours=9))
 REQUESTED = timedelta(minutes=10)  # until GitHub shows a run or result it has
 LATE = timedelta(hours=3)  # how long an analysis is awaited before it is told
 WAIT = timedelta(hours=2)  # how long evidence may take to appear
@@ -1259,7 +1259,11 @@ class Upkeep:
         if self.unfinished(run, found):
             status["action"] = "running"
             return status
-        due = self.daily and (run is None or elapsed(run["created_at"], OVERDUE))
+        due = self.daily and (
+            run is None
+            or datetime.fromisoformat(run["created_at"]).astimezone(JST).date()
+            < now().astimezone(JST).date()
+        )
         tried = run["run_attempt"] if run else 0
         status["final"] = not missing or tried >= ATTEMPTS
         operation, target = "start", {}

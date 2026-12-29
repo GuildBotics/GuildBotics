@@ -161,7 +161,7 @@ class World:
             {
                 "id": number,
                 "run_attempt": 0,
-                "event": "schedule",
+                "event": "workflow_dispatch",
                 "html_url": f"https://github.com/acme/app/actions/runs/{number}",
                 "head_sha": self.branches[ref],
                 "created_at": self.stamp(),
@@ -826,21 +826,42 @@ def test_an_analysis_that_runs_is_awaited_without_another(world: World) -> None:
     assert not world.writes and len(world.posts) == 1
 
 
-def test_a_missing_analysis_is_started_during_the_checks(world: World) -> None:
-    at(world, "09:28", -1)
+@pytest.mark.parametrize("first", ["03:17", "10:00"])
+def test_each_japan_date_gets_one_analysis(world: World, first: str) -> None:
+    at(world, "14:00:13", 1)  # stamp() advances one second to 14:00:14.
+    world.analyze()
+    at(world, first, 2)
+    world.run()
+    assert [write[0] for write in world.writes] == ["start"]
+    world.run()  # The request is not visible yet.
+    world.analyze()
+    checks(world, "10:15", "14:45", 2)
+    assert len(world.writes) == 1 and len(world.posts) == 2
+
+
+def test_a_manual_analysis_after_midnight_counts_for_the_day(world: World) -> None:
+    at(world, "00:01")
+    world.analyze()
+    checks(world, "10:00", "10:15")
+    assert not world.writes and len(world.posts) == 1
+
+
+def test_an_unreadable_history_does_not_trigger_an_analysis(world: World) -> None:
+    world.fail("runs")
+    assert "not reachable" in world.run()
+    assert not world.writes
+
+
+def test_yesterdays_analysis_finishes_before_today_starts(world: World) -> None:
+    at(world, "23:59", -1)
     number = world.analyze()
     world.begin(number, "go")
-    checks(world, "10:00", "10:00", -1)
-    world.end(number)
-    checks(world, "10:15", "10:15", -1)
-    checks(world, "10:00", "10:15")
+    at(world, "03:17")
+    world.run()
     assert not world.writes
-    # The daily run did not come within 25 hours of the last.
-    checks(world, "10:30", "10:30")
+    world.end(number)
+    checks(world, "10:00", "10:00")
     assert [write[0] for write in world.writes] == ["start"]
-    world.analyze()
-    checks(world, "10:45", "14:45")
-    assert len(world.writes) == 1 and len(world.posts) == 2
 
 
 def test_a_result_on_its_way_is_not_retried(world: World) -> None:
@@ -1000,6 +1021,8 @@ def test_a_new_run_is_not_late_for_the_one_before(world: World) -> None:
 
 def test_without_daily_runs_only_the_newest_is_told(world: World) -> None:
     world.settings["daily"] = False
+    world.run()
+    assert not world.writes
     world.analyze()
     world.run()
     world.analyze()

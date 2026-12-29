@@ -2,16 +2,13 @@
 # is on, so they are uploaded only once the repository variable
 # CODEQL_ADVANCED_SETUP is "true". Until then the jobs still build and analyze.
 # While the repository variable CODEQL_DAILY is "true", only the default branch
-# is analyzed: daily and on request, never for a push or a pull request.
+# is targeted by the daily command. Only workflow_dispatch runs the jobs.
 name: CodeQL
 
 on:
   push:
     branches: ["**"]
   pull_request:
-  schedule:
-    - cron: "17 18 * * 0" # Mondays, 03:17 JST
-    - cron: "17 18 * * 1-6" # The other days, only with CODEQL_DAILY
   workflow_dispatch:
 
 # The default branch is analyzed once at a time in daily mode, as GitHub does not
@@ -27,7 +24,6 @@ jobs:
     # Pushes to other branches are analyzed through their pull requests.
     if: >-
       github.event_name == 'workflow_dispatch' ||
-      github.event_name == 'schedule' && (vars.CODEQL_DAILY == 'true' || github.event.schedule == '17 18 * * 0') ||
       vars.CODEQL_DAILY != 'true' && (github.event_name == 'pull_request' ||
       github.event_name == 'push' && (github.ref_protected || github.ref_name == github.event.repository.default_branch))
     runs-on: ${{ matrix.os || 'ubuntu-latest' }}
