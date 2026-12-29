@@ -70,6 +70,7 @@ TestCredentialsEnterOnStdinAndLeaveOnlyAsRegularUnlinkedFiles
 `
 
 const darwin = `
+TestConfigMemberAvatarReplacesItsFileAndRequiresOwnerOrSession
 TestClientUpdatesForTheNativePlatformAndResumes
 TestAResolvedPathFollowsTheLinksOfItsExistingAncestors
 TestAnAreaRefusesEveryLinkBelowIt

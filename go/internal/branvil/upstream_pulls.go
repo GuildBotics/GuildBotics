@@ -2,6 +2,7 @@ package branvil
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"encoding/json/jsontext"
@@ -263,7 +264,8 @@ func (a *App) publishUpstream(ctx context.Context, repo *Repo, number uint64, in
 		defer unlock()
 		p, err = a.publishUpstreamLocked(ctx, repo, number, input, auto)
 		if auto && err != nil && repo.Upstream != nil && repo.AutoLand {
-			return a.rememberAutoPublishError(ctx, repo, number, input, err)
+			defer a.LockRepo(ctx, repo.ID)()
+			return a.rememberLandingError(ctx, repo, number, input, &repo.Upstream.Repository, err)
 		}
 		return err
 	})
@@ -494,6 +496,7 @@ func (a *App) syncUpstreamPull(ctx context.Context, repo *Repo, number uint64) e
 			return a.acceptUpstreamMerge(ctx, repo, p, x, &host)
 		}
 	} else {
+		var sendErr error
 		switch {
 		case x.State != x.SentState:
 			x.SentState = x.State
@@ -503,22 +506,17 @@ func (a *App) syncUpstreamPull(ctx context.Context, repo *Repo, number uint64) e
 				x.register(a.Config.Upstream.ChecksRegistrationSecs)
 			}
 		case p.State != x.SentState:
-			who, err := a.upstreamUser(ctx, x.Account)
-			if err != nil {
-				return fail(err)
+			sendErr = a.sendUpstreamState(ctx, p, x, path)
+		case x.State == "open" && x.Stopped == nil:
+			sendErr = a.sendUpstreamHead(ctx, repo, p, x, reader)
+			if x.Stopped == nil {
+				textErr := a.sendUpstreamText(ctx, repo, p, x, path)
+				sendErr = cmp.Or(sendErr, textErr)
 			}
-			var updated githubPull
-			if err = g.send(ctx, http.MethodPatch, who, path, map[string]string{"state": p.State}, &updated); err != nil {
-				return fail(err)
-			}
-			x.State, x.SentState = updated.state(), p.State
-			if p.State == "open" {
-				x.register(a.Config.Upstream.ChecksRegistrationSecs)
-			}
-		case x.State == "open":
-			if err = a.sendUpstreamChanges(ctx, repo, p, x, reader, path); err != nil {
-				return fail(err)
-			}
+		}
+		if sendErr != nil {
+			why := upstreamErrorMessage(sendErr)
+			x.Error = &why
 		}
 		a.readGitHubChecks(ctx, reader, x)
 	}
@@ -526,10 +524,23 @@ func (a *App) syncUpstreamPull(ctx context.Context, repo *Repo, number uint64) e
 	return err
 }
 
-func (a *App) sendUpstreamChanges(ctx context.Context, repo *Repo, p *Pull, x *publishedPull, reader upstreamUser, path string) error {
-	if x.Stopped != nil {
-		return nil
+func (a *App) sendUpstreamState(ctx context.Context, p *Pull, x *publishedPull, path string) error {
+	who, err := a.upstreamUser(ctx, x.Account)
+	if err != nil {
+		return err
 	}
+	var updated githubPull
+	if err = a.upstream.github.send(ctx, http.MethodPatch, who, path, map[string]string{"state": p.State}, &updated); err != nil {
+		return err
+	}
+	x.State, x.SentState = updated.state(), p.State
+	if p.State == "open" {
+		x.register(a.Config.Upstream.ChecksRegistrationSecs)
+	}
+	return nil
+}
+
+func (a *App) sendUpstreamHead(ctx context.Context, repo *Repo, p *Pull, x *publishedPull, reader upstreamUser) error {
 	tips, err := a.tips(ctx, repo)
 	if err != nil {
 		return err
@@ -543,25 +554,20 @@ func (a *App) sendUpstreamChanges(ctx context.Context, repo *Repo, p *Pull, x *p
 	if err != nil {
 		return err
 	}
-	if theirs != *x.Pushed {
+	if theirs != *x.Pushed && theirs != head {
 		why := fmt.Sprintf("GitHub's branch %s moved after GuildBotics pushed it. Publishing again resumes sending.", p.Head)
 		x.Stopped, x.MergeableHead = &why, nil
 		return nil
 	}
-	text, err := a.composeUpstream(repo, p, x.Repository)
-	if err != nil {
-		return err
+	if head == *x.Pushed {
+		return nil
 	}
-	if text.Title != x.SentTitle || text.Body != x.SentBody {
-		if _, err = a.checkedUpstreamText(repo, p, x.Repository); err != nil {
+	// A previous push may have reached GitHub even if the reply was lost.
+	if theirs != head {
+		who, err := a.upstreamUser(ctx, x.Account)
+		if err != nil {
 			return err
 		}
-	}
-	who, err := a.upstreamUser(ctx, x.Account)
-	if err != nil {
-		return err
-	}
-	if head != *x.Pushed {
 		why, err := a.pushGitHub(ctx, repo, who, x.Repository, p.Head, head, *x.Pushed)
 		if err != nil {
 			return err
@@ -570,24 +576,36 @@ func (a *App) sendUpstreamChanges(ctx context.Context, repo *Repo, p *Pull, x *p
 			x.Stopped, x.MergeableHead = &why, nil
 			return nil
 		}
-		forwarded := jsontext.Value(mustJSON(map[string]any{"source": "forwarded", "base_sha": tips[p.Base]}))
-		a.rememberGitHubHistory(ctx, reader, x, *x.Pushed)
-		x.Pushed, x.PushedChecks = &head, &forwarded
-		x.Checks = []HostCheck{}
-		x.ChecksSettled = false
-		x.register(a.Config.Upstream.ChecksRegistrationSecs)
-		if _, err = a.savePublication(repo, p.Number, x, nil); err != nil {
-			return err
-		}
 	}
-	if text.Title != x.SentTitle || text.Body != x.SentBody {
-		var updated githubPull
-		if err = g.send(ctx, http.MethodPatch, who, path, text, &updated); err != nil {
-			return err
-		}
-		x.SentTitle, x.SentBody = text.Title, text.Body
-		x.register(a.Config.Upstream.ChecksRegistrationSecs)
+	forwarded := jsontext.Value(mustJSON(map[string]any{"source": "forwarded", "base_sha": tips[p.Base]}))
+	a.rememberGitHubHistory(ctx, reader, x, *x.Pushed)
+	x.Pushed, x.PushedChecks = &head, &forwarded
+	x.Checks = []HostCheck{}
+	x.ChecksSettled = false
+	x.register(a.Config.Upstream.ChecksRegistrationSecs)
+	_, err = a.savePublication(repo, p.Number, x, nil)
+	return err
+}
+
+func (a *App) sendUpstreamText(ctx context.Context, repo *Repo, p *Pull, x *publishedPull, path string) error {
+	text, err := a.composeUpstream(repo, p, x.Repository)
+	if err != nil || text.Title == x.SentTitle && text.Body == x.SentBody {
+		return err
 	}
+	text, err = a.checkedUpstreamText(repo, p, x.Repository)
+	if err != nil {
+		return err
+	}
+	who, err := a.upstreamUser(ctx, x.Account)
+	if err != nil {
+		return err
+	}
+	var updated githubPull
+	if err = a.upstream.github.send(ctx, http.MethodPatch, who, path, text, &updated); err != nil {
+		return err
+	}
+	x.SentTitle, x.SentBody = text.Title, text.Body
+	x.register(a.Config.Upstream.ChecksRegistrationSecs)
 	return nil
 }
 
@@ -764,6 +782,7 @@ func (a *App) upstreamLanding(repo *Repo, p *Pull, v *landingView) error {
 			for _, c := range x.Checks {
 				if c.Status == "completed" && !c.succeeded() {
 					failed = append(failed, c.Name)
+					v.failedHostChecks = append(v.failedHostChecks, c)
 				}
 			}
 			if len(failed) > 0 {
@@ -821,42 +840,6 @@ func cmpFollowingError(view followingView) *string {
 		return view.Stopped
 	}
 	return view.Error
-}
-
-// rememberAutoPublishError runs with the setting and pull locked by the
-// publication. This prevents a delayed write after a close or destination change.
-func (a *App) rememberAutoPublishError(ctx context.Context, repo *Repo, number uint64, input mergeInput, reason error) error {
-	failure := appError(reason)
-	if slices.Contains([]string{"head_moved", "base_moved", "not_mergeable", "repo_archived"}, failure.Code) {
-		return nil
-	}
-	defer a.LockRepo(ctx, repo.ID)()
-	tips, err := a.tips(ctx, repo)
-	if err != nil {
-		return err
-	}
-	message := failure.Error()
-	changed, err := write(a.Store, func(w *store.Writer) (bool, error) {
-		p, err := loadPull(&w.Reader, repo, number)
-		if err != nil || p.State != "open" || p.Upstream != nil || tips[p.Head] != input.Head || tips[p.Base] != input.Base {
-			return false, err
-		}
-		var v landingRecord
-		key := itemKey(repo.ID, number)
-		if _, err = w.Get(store.Landing, key, &v); err != nil {
-			return false, err
-		}
-		if v.Head != input.Head {
-			v = landingRecord{landingState: landingState{Conflicts: []string{}, RequiredJobs: []string{}, Told: []string{}}}
-		}
-		v.Repo, v.Number, v.Head, v.Base, v.Error = repo.ID, number, input.Head, input.Base, &message
-		v.ErrorUpstream = &repo.Upstream.Repository
-		return true, w.Put(store.Landing, key, v)
-	})
-	if changed && err == nil {
-		a.Events.Publish("pull", repo.Path, strconv.FormatUint(number, 10))
-	}
-	return err
 }
 
 func (a *App) notifyUpstreamMerge(ctx context.Context, repo *Repo, number uint64, input mergeInput, notify *bool) error {

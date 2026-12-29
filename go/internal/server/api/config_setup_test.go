@@ -806,6 +806,7 @@ func TestConfigMemberAvatarReplacesItsFileAndRequiresOwnerOrSession(t *testing.T
 	wantConfigCode(t, f.result(t, "GET", path, nil, 404), "avatar_not_found")
 	dir := filepath.Join(f.identity(), "team", "members", "alice")
 	replaceFixtureFile(t, filepath.Join(dir, "AVATAR.JPG"), "old")
+	replaceFixtureFile(t, filepath.Join(dir, "AVATAR.PNG"), "previous")
 	upload := func(name, body string, want int) servertest.Response {
 		t.Helper()
 		content, mime := avatarForm(t, name, body)
@@ -817,6 +818,15 @@ func TestConfigMemberAvatarReplacesItsFileAndRequiresOwnerOrSession(t *testing.T
 		t.Fatalf("avatar_timestamp = %v, file mtime = %v", uploaded["avatar_timestamp"], want)
 	}
 	assertMissing(t, filepath.Join(dir, "AVATAR.JPG"))
+	var pictures int
+	for _, entry := range must(os.ReadDir(dir)) {
+		if strings.EqualFold(entry.Name(), "avatar.png") {
+			pictures++
+		}
+	}
+	if pictures != 1 {
+		t.Fatalf("found %d PNG avatars after replacement", pictures)
+	}
 	mtime := time.Unix(1700000000, 0)
 	if err := os.Chtimes(picture, mtime, mtime); err != nil {
 		t.Fatal(err)

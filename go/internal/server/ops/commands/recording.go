@@ -20,6 +20,13 @@ import (
 	"guildbotics/go/internal/wire"
 )
 
+const TranscriptFile = "transcripts.yml"
+
+// FullTranscript reports whether the workspace opted into verbose output.
+func FullTranscript(settings map[string]any) bool {
+	return strings.EqualFold(strings.TrimSpace(stringField(settings, "detail")), "full")
+}
+
 func (t *turns) ledger(call string, args jsontext.Value) (any, *host.CallError) {
 	r := t.started
 	if call == "record_completion_missing" {
@@ -231,7 +238,7 @@ func (t *turns) transcript(entry map[string]any) {
 	case "io":
 		record["kind"] = "io"
 		eventType, source, payload = stringField(entry, "io_type"), "intelligence", objectField(entry, "payload")
-		if eventType == "cli_agent.response" {
+		if !s.fullTranscript && eventType == "cli_agent.response" {
 			text := s.mask.Local(stringField(payload, "stderr")).(string)
 			start := max(0, len(text)-8192)
 			for start < len(text) && !utf8.RuneStart(text[start]) {
@@ -281,7 +288,7 @@ func (t *turns) transcript(entry map[string]any) {
 		key, event := objectField(entry, "conversation"), objectField(entry, "event")
 		kind := stringField(event, "kind")
 		label := strings.ToLower(kind + " " + stringField(event, "name"))
-		if strings.Contains(label, "delta") || strings.Contains(label, "thinking") || strings.Contains(label, "reasoning") {
+		if !s.fullTranscript && (strings.Contains(label, "delta") || strings.Contains(label, "thinking") || strings.Contains(label, "reasoning")) {
 			return
 		}
 		attributes["agent.adapter"], attributes["agent.run_id"], attributes["agent.conversation_id"] = key["adapter"], s.record.RunID, digestConversation(key)

@@ -232,7 +232,7 @@ func TestANewCollectionMergeRetiresThePreviousMergeStatus(t *testing.T) {
 	}
 	url := w.RepoPath() + "/pulls?state=open&post_merge=active&sort=readiness"
 	list := w.OK(url, w.Owner)
-	if number(list.At("items", 0)) != second {
+	if number(list.At("items", 0)) != second || list.S("items", 0, "post_merge_status") != "pending" {
 		t.Errorf("%v", list)
 	}
 	for _, p := range list.Items("items") {

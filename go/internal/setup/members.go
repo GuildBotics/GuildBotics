@@ -606,16 +606,26 @@ func (s Setup) ChangeAvatar(id, filename string, data []byte) (int64, error) {
 			return err
 		}
 		target := filepath.Join(dir, "avatar"+suffix)
+		if err := w.WriteBytes(target, data); err != nil {
+			return err
+		}
+		// Only remove names that still exist after the atomic replacement.
 		entries, err := identities.ReadDir(membersDir + "/" + id)
 		if err != nil {
 			return err
 		}
-		if err := w.WriteBytes(target, data); err != nil {
-			return err
+		keep := filepath.Base(target)
+		for _, entry := range entries {
+			if strings.EqualFold(entry.Name(), keep) {
+				keep = entry.Name()
+				if keep == filepath.Base(target) {
+					break
+				}
+			}
 		}
 		for _, entry := range entries {
 			name := strings.ToLower(entry.Name())
-			if entry.Name() != filepath.Base(target) && strings.HasPrefix(name, "avatar") && slices.Contains(avatarSuffixes, strings.TrimPrefix(name, "avatar")) {
+			if entry.Name() != keep && strings.HasPrefix(name, "avatar") && slices.Contains(avatarSuffixes, strings.TrimPrefix(name, "avatar")) {
 				if err := w.Delete(filepath.Join(dir, entry.Name())); err != nil {
 					return err
 				}

@@ -149,22 +149,28 @@ func (a *App) sweepPullLanding(ctx context.Context, id string, number uint64, no
 			upstreamRepo = repo
 			input = &mergeInput{Head: view.Head, Base: view.Base}
 		}
-		code, body := "", ""
+		body := ""
 		if len(view.Conflicts) > 0 && !slices.Contains(view.Told, "conflict") {
-			code = "conflict"
+			view.Told = append(view.Told, "conflict")
 			body = fmt.Sprintf("The head conflicts with the base.\n\nBase: %s (%s)\nHead: %s\n\n%s\n\nMerge %s into the head, resolve the conflicts, and push.",
 				p.Base, view.Base, view.Head, strings.Join(view.Conflicts, "\n"), p.Base)
-		} else if !slices.Contains(view.Told, "host_failed") {
-			for _, reason := range view.Blockers {
-				if reason.Code == "host_failed" {
-					code = reason.Code
-					body = fmt.Sprintf("Checks on GitHub failed.\n\nHead: `%s`\n\n%s\n\nPush a head that fixes them. If a failure was intermittent, the owner can re-run it on the host.", view.Head, strings.Join(reason.Jobs, "\n"))
-					break
+		} else {
+			var jobs []string
+			for _, check := range view.failedHostChecks {
+				key := "host:" + check.Name
+				if slices.Contains(view.Told, key) {
+					continue
 				}
+				view.Told = append(view.Told, key)
+				line := "- " + check.Name
+				if check.URL != nil {
+					line += ": " + *check.URL
+				}
+				jobs = append(jobs, line)
 			}
-		}
-		if code != "" {
-			view.Told = append(view.Told, code)
+			if len(jobs) > 0 {
+				body = fmt.Sprintf("Checks on GitHub failed.\n\nHead: `%s`\n\n%s\n\nPush a head that fixes them. If a failure was intermittent, the owner can re-run it on the host.", view.Head, strings.Join(jobs, "\n"))
+			}
 		}
 		// The record keeps what the CI queue reads of the pair (the jobs
 		// the base requires of this head) as well as what was said.
@@ -181,10 +187,10 @@ func (a *App) sweepPullLanding(ctx context.Context, id string, number uint64, no
 				record.Error, record.ErrorUpstream = saved.Error, saved.ErrorUpstream
 				record.NotifiedAt = saved.NotifiedAt
 			}
-			if code == "" && found && sameJSON(&saved, &record) {
+			if body == "" && found && sameJSON(&saved, &record) {
 				return nil
 			}
-			if code != "" {
+			if body != "" {
 				c, err := insertComment(w, pullTarget(p), "branvil", body, nil)
 				if err != nil {
 					return err
@@ -218,6 +224,41 @@ func (a *App) sweepPullLanding(ctx context.Context, id string, number uint64, no
 	}
 	if err != nil && slices.Contains([]string{"head_moved", "base_moved", "repo_archived", "not_mergeable"}, appError(err).Code) {
 		return nil
+	}
+	return err
+}
+
+// The caller holds the repository lock for the attempted landing.
+func (a *App) rememberLandingError(ctx context.Context, repo *Repo, number uint64, input mergeInput, upstream *string, reason error) error {
+	failure := appError(reason)
+	if slices.Contains([]string{"head_moved", "base_moved", "not_mergeable", "repo_archived"}, failure.Code) {
+		return nil
+	}
+
+	tips, err := a.tips(ctx, repo)
+	if err != nil {
+		return err
+	}
+	message := failure.Error()
+	changed, err := write(a.Store, func(w *store.Writer) (bool, error) {
+		p, err := loadPull(&w.Reader, repo, number)
+		if err != nil || p.State != "open" || upstream != nil && p.Upstream != nil || tips[p.Head] != input.Head || tips[p.Base] != input.Base {
+			return false, err
+		}
+		var v landingRecord
+		key := itemKey(repo.ID, number)
+		if _, err = w.Get(store.Landing, key, &v); err != nil {
+			return false, err
+		}
+		if v.Head != input.Head {
+			v = landingRecord{landingState: landingState{Conflicts: []string{}, RequiredJobs: []string{}, Told: []string{}}}
+		}
+		v.Repo, v.Number, v.Head, v.Base, v.Error = repo.ID, number, input.Head, input.Base, &message
+		v.ErrorUpstream = upstream
+		return true, w.Put(store.Landing, key, v)
+	})
+	if changed && err == nil {
+		a.Events.Publish("pull", repo.Path, fmt.Sprint(number))
 	}
 	return err
 }

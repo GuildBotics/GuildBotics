@@ -983,3 +983,77 @@ func TestGitHubPublicationNeedsAccountAndActions(t *testing.T) {
 		t.Errorf("checks: %q", reason)
 	}
 }
+
+func TestGitHubSyncClosesFromEitherSideAndReopensFromGuildBotics(t *testing.T) {
+	t.Parallel()
+	w, gh, path := publishedFeature(t)
+	check := func(state string) {
+		t.Helper()
+		refreshGitHub(w)
+		if p := w.OK(path, w.Owner); p.S("state") != state || p.S("upstream", "state") != state || gh.Pull().S("state") != state {
+			t.Fatalf("want %s, states=%s/%s/%s", state, p.S("state"), p.S("upstream", "state"), gh.Pull().S("state"))
+		}
+	}
+	for _, local := range []bool{false, true} {
+		if local {
+			w.Want(200, "POST", path+"/close", w.Owner, nil)
+		} else {
+			gh.SetPull("state", "closed")
+		}
+		check("closed")
+		// Polling stops once both sides are closed.
+		w.Want(200, "POST", path+"/reopen", w.Owner, nil)
+		check("open")
+	}
+}
+
+func TestGitHubPublicationDoesNotAdoptAnotherAuthorsPull(t *testing.T) {
+	t.Parallel()
+	w, gh := githubAutoland(t, nil)
+	path := openAutolandPull(w, "feature")
+	gh.RepoGit("fetch", w.Work, "feature:refs/heads/feature")
+	gh.OpenPull("feature", "other-author")
+	w.Want(503, "POST", path+"/publish", w.Owner, mergeInputFor(w.OK(path, w.Owner)))
+	refreshGitHub(w)
+	if p := w.OK(path, w.Mira); !p.Null("upstream", "number") || p.Null("upstream", "error") {
+		t.Fatal(p.At("upstream"))
+	}
+}
+
+func TestGitHubDefaultBranchRefusesLocalMergeAndPush(t *testing.T) {
+	t.Parallel()
+	w, _ := githubAutoland(t, nil)
+	path := openAutolandPull(w, "feature")
+	p := w.OK(path, w.Owner)
+	status, out := w.Post(path+"/merge", w.Owner, mergeInputFor(p))
+	branviltest.WantError(t, status, out, 409, "not_mergeable", "local merge")
+	msg, err := branviltest.GitHTTP(t, w.Work, "alice", w.FixtureToken("alice", "push"), "push", w.URL+"/git/"+branviltest.Repo+".git", "HEAD:main")
+	if err == nil || !strings.Contains(msg, "follows the upstream") {
+		t.Fatalf("direct push: %v %s", err, msg)
+	}
+	if w.OK(path, w.Owner).S("base_sha") != p.S("base_sha") {
+		t.Fatal("default branch moved")
+	}
+}
+
+func TestGitHubRejectedAppKeyKeepsExistingAccount(t *testing.T) {
+	t.Parallel()
+	w, gh := githubAutoland(t, nil)
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	block := &pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)}
+	app := map[string]string{"app_id": "42", "installation_id": "7", "private_key": string(pem.EncodeToMemory(block))}
+	path := "/members/mira/accounts/github"
+	status, out := w.Call("PUT", path, w.Owner, map[string]any{"app": app})
+	if status != 400 || strings.Contains(fmt.Sprint(out), "PRIVATE KEY") {
+		t.Fatalf("unsafe rejection or unexpected status %d", status)
+	}
+
+	feature := openAutolandPull(w, "preserved")
+	w.Want(200, "POST", feature+"/publish", w.Owner, mergeInputFor(w.OK(feature, w.Owner)))
+	if gh.Pull().S("user", "login") != "mira-bot" {
+		t.Fatal("original token no longer usable")
+	}
+}
