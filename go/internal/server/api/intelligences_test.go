@@ -2,6 +2,7 @@ package api_test
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"net/url"
 	"os"
@@ -121,7 +122,7 @@ func TestIntelligenceSaveKeepsTheDefinitionItWroteUnderAnotherSpelling(t *testin
 	t.Parallel()
 	f := intelligenceFixture(t, false)
 	const own = "team/members/alice/intelligences/models/openai/"
-	writeIntelligenceFixture(t, f, own+"custom.yml", "parameters: {id: own}\n")
+	writeIntelligenceFixture(t, f, own+"custom.yml", "rate_limit: 42\nparameters: {id: own, temperature: 0.25}\n")
 	writeIntelligenceFixture(t, f, own+"dropped.yml", "parameters: {id: dropped}\n")
 	writeIntelligenceFixture(t, f, "intelligences/models/openai/custom.yml", "parameters: {id: team}\n")
 	dir := filepath.Join(f.Workspace(), ".guildbotics", "config", filepath.FromSlash(own))
@@ -131,6 +132,10 @@ func TestIntelligenceSaveKeepsTheDefinitionItWroteUnderAnotherSpelling(t *testin
 	}}}, 200)
 	if data, err := os.ReadFile(filepath.Join(dir, "custom.yml")); err != nil || !strings.Contains(string(data), "changed") {
 		t.Errorf("the saved definition: %q, %v", data, err)
+	}
+	saved := configValue(t, filepath.Join(dir, "custom.yml"))
+	if fmt.Sprint(saved["rate_limit"]) != "42" || saved["parameters"].(map[string]any)["temperature"] != 0.25 {
+		t.Fatal(saved)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "dropped.yml")); !os.IsNotExist(err) {
 		t.Errorf("the dropped definition: %v", err)

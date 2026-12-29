@@ -25,6 +25,20 @@ import (
 	"guildbotics/go/internal/workspace"
 )
 
+func refuseNonempty(t *testing.T, env basetest.Env, args ...string) {
+	t.Helper()
+	dest := t.TempDir()
+	marker := filepath.Join(dest, "marker")
+	writeFixture(t, marker, "keep", 0o600)
+	out, err := basetest.Command(t, "guildbotics", env, append([]string{"server", "hub-data"}, append(args, dest)...)...).CombinedOutput()
+	if err == nil || !strings.Contains(string(out), "destination must be empty") {
+		t.Fatalf("%v: %s %v", args, out, err)
+	}
+	if data, err := os.ReadFile(marker); err != nil || string(data) != "keep" {
+		t.Fatal("changed destination", err)
+	}
+}
+
 func TestHubDataRestoresAnActualRustBackupAndMigratesOnlyCopiedRoots(t *testing.T) {
 	t.Parallel()
 	env := cliTestEnv(t).With("LANGUAGE", "en")
@@ -77,6 +91,7 @@ func TestHubDataRestoresAnActualRustBackupAndMigratesOnlyCopiedRoots(t *testing.
 		}
 		return string(out)
 	}
+	refuseNonempty(t, env, "restore", "--from", archive, "--data-dir")
 	out := runCLI("restore", "--from", archive, "--data-dir", target)
 	if !strings.Contains(out, "upgraded the backup from schema version 58 to 61") {
 		t.Fatalf("missing the Branvil conversion: %s", out)
@@ -218,6 +233,7 @@ func TestHubDataRefusesLinksMissingRootsAndSplitScopes(t *testing.T) {
 func TestHubDataBackupCallsTheRunningHubAndCopiesAllRegisteredRoots(t *testing.T) {
 	t.Parallel()
 	var requested string
+	identity := t.TempDir()
 	var lock sync.Mutex
 	p := newCLIPeer(t, func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
@@ -232,16 +248,25 @@ func TestHubDataBackupCallsTheRunningHubAndCopiesAllRegisteredRoots(t *testing.T
 		}
 		lock.Lock()
 		requested = body.To
+		// The Hub can still write shared records during the code host backup.
+		if held, err := base.AcquireIdentityLock(identity, 0); err != nil {
+			t.Errorf("locked before copy: %v", err)
+		} else {
+			held.Release()
+		}
 		lock.Unlock()
 		writeFixture(t, filepath.Join(body.To, "marker"), "from code host", 0o600)
 		io.WriteString(w, "{}")
 	})
-	identity := filepath.Join(p.env.Home, "identity")
+
 	first := filepath.Join(p.env.Home, "workspace")
 	second := filepath.Join(p.env.Home, "workspace2")
+	excluded := []string{"cache", "clones", "build-cache", "agent_environment/snapshots", "msb"}
 	for _, root := range []string{identity, first, second} {
 		writeFixture(t, filepath.Join(root, ".guildbotics", "config", "fixture.json"), `{"fixture":true}`, 0o600)
-		writeFixture(t, filepath.Join(root, ".guildbotics", "local", "cache", "ignored"), "ignore this", 0o600)
+		for _, dir := range excluded {
+			writeFixture(t, filepath.Join(root, ".guildbotics", "local", dir, "ignored"), "ignore this", 0o600)
+		}
 	}
 	raw, err := json.Marshal([]string{second, first, identity, second})
 	if err != nil {
@@ -254,6 +279,7 @@ func TestHubDataBackupCallsTheRunningHubAndCopiesAllRegisteredRoots(t *testing.T
 	}
 	archive := filepath.Join(p.env.Home, "archive")
 	env := p.env.With(base.IdentityRootEnv, identity)
+	refuseNonempty(t, env, "backup", "--to")
 	out, err := basetest.Command(t, "guildbotics", env, "server", "hub-data", "backup", "--to", archive, "--without-ci-files").CombinedOutput()
 	if err != nil {
 		t.Fatalf("backup %v: %s", err, out)
@@ -271,8 +297,10 @@ func TestHubDataBackupCallsTheRunningHubAndCopiesAllRegisteredRoots(t *testing.T
 		if raw, err := os.ReadFile(filepath.Join(copy, ".guildbotics", "config", "fixture.json")); err != nil || string(raw) != `{"fixture":true}` {
 			t.Errorf("layout %s: %s %v", copy, raw, err)
 		}
-		if _, err := os.Stat(filepath.Join(copy, ".guildbotics", "local", "cache")); !os.IsNotExist(err) {
-			t.Errorf("cached data in backup: %v", err)
+		for _, dir := range excluded {
+			if _, err := os.Stat(filepath.Join(copy, ".guildbotics", "local", dir)); !os.IsNotExist(err) {
+				t.Errorf("%s in backup: %v", dir, err)
+			}
 		}
 	}
 	if err := filepath.WalkDir(archive, func(path string, _ os.DirEntry, err error) error {
@@ -598,4 +626,35 @@ func TestHubDataMovesCodeScanningRecordsToTheRegisteredCommand(t *testing.T) {
 	target := filepath.Join(env.Home, "target")
 	run(true, "restore", "--from", archive, "--data-dir", target)
 	verify(target)
+}
+
+func TestBackupHoldsTheIdentityLockOnlyWhileCopying(t *testing.T) {
+	identity, workspace, dest := t.TempDir(), t.TempDir(), t.TempDir()
+	marker := filepath.Join(".guildbotics", "config", "marker")
+	writeFixture(t, filepath.Join(identity, marker), "record", 0o600)
+	// Hold the second root so the copy cannot finish after the first root.
+	block, err := base.AcquireIdentityLock(workspace, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- copyLocked([]string{identity, workspace}, dest) }()
+	defer func() {
+		block.Release()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+		if held, err := base.AcquireIdentityLock(identity, 0); err != nil {
+			t.Errorf("lock retained after copy: %v", err)
+		} else {
+			held.Release()
+		}
+	}()
+	branviltest.Eventually(t, "identity copy", func() bool { _, err := os.Stat(filepath.Join(dest, "0", marker)); return err == nil })
+	if held, err := base.AcquireIdentityLock(identity, 0); err == nil {
+		held.Release()
+		t.Error("identity unlocked during copy")
+	} else if !errors.As(err, new(*base.SharedWriteBusyError)) {
+		t.Fatal(err)
+	}
 }

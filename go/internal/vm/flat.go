@@ -79,8 +79,7 @@ func (metadata *cachedImage) matches(held *msb.ImageDetail) bool {
 // the manifest and config over the registry protocol to prepare a flat one.
 // Serve only those two held blobs, under a random loopback repository.
 func (r *Runtime) materializeFlat(ctx context.Context, machine, canonical string, held *msb.ImageDetail, options []msb.SandboxOption) (*msb.Sandbox, error) {
-	key := sha256.Sum256([]byte(canonical))
-	data, err := os.ReadFile(filepath.Join(r.home, "cache", "manifests", hex.EncodeToString(key[:])+".json"))
+	data, err := os.ReadFile(r.manifestPath(canonical))
 	if err != nil {
 		return nil, err
 	}

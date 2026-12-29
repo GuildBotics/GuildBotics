@@ -214,3 +214,22 @@ func TestDrainRefusesAnAdmissionWaitingForTheSharedWriteLock(t *testing.T) {
 		}
 	})
 }
+
+func TestBoundaryMarksAuthoredPullWork(t *testing.T) {
+	root := t.TempDir()
+	b := &Boundary{}
+	for _, reason := range []string{"pull_request_feedback", "pull_request_checks", "pull_request_review"} {
+		a := admission(t, root, reason, "routine")
+		a.Record.WorkIdentity = observability.WorkIdentity{"trigger_reason": reason, "pull_request_url": "fixture-pull"}
+		a.Record.Attributes = map[string]string{"target.kind": "pull_request"}
+		if err := b.Run(t.Context(), a, func(context.Context) observability.RunState {
+			active := b.Active()
+			if len(active) != 1 || active[0].Target["authored"] != (reason != "pull_request_review") {
+				t.Errorf("%s: %v", reason, active)
+			}
+			return observability.Succeeded
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

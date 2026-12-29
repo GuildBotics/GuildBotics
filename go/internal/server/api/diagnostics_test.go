@@ -302,7 +302,7 @@ func TestDiagnosticTraceListAndDetailKeepLocalizedTitleAndLatestRunner(t *testin
 	}); err != nil {
 		t.Fatal(err)
 	}
-	check := func(name string) {
+	check := func(name any) {
 		t.Helper()
 		for _, lang := range []string{"en", "ja"} {
 			headers := []string{"X-GuildBotics-Language", lang}
@@ -316,6 +316,18 @@ func TestDiagnosticTraceListAndDetailKeepLocalizedTitleAndLatestRunner(t *testin
 		}
 	}
 	check("hub-runner")
+	if err := writes.Transaction(func(w *base.Writer) error {
+		rec, err := runs.Finish(w, "running", observability.RunFinish{State: observability.Deferred, Now: "2026-11-01T12:01:00Z"}, mask)
+		if err != nil {
+			return err
+		}
+		rec.StartedAt = "2026-11-01T12:02:00Z"
+		_, err = runs.Start(w, *rec, mask)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	check(nil)
 	if err := writes.Transaction(func(w *base.Writer) error { return runs.RecordRunner(w, "running", "linux-runner", false) }); err != nil {
 		t.Fatal(err)
 	}

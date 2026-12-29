@@ -35,6 +35,9 @@ func TestMemoryMasksDocumentsAndKeepsScopedRecordsAcrossDevices(t *testing.T) {
 		t.Fatal(err)
 	}
 	id := result["doc_id"].(string)
+	if _, err := m.Get("../personal/"+id, "team"); err == nil || err.Error() != "cli.member.memory_id" {
+		t.Fatalf("cross-scope document: %v", err)
+	}
 	if result["title"] != "First ***" || result["path"] != "documents/personal/alex/"+id {
 		t.Fatalf("%#v", result)
 	}

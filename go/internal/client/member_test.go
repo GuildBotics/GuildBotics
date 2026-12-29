@@ -21,7 +21,7 @@ import (
 	"guildbotics/go/internal/workspace"
 )
 
-func TestTicketAttachmentRoundTrip(t *testing.T) {
+func TestTicketAttachmentRoundTripAndMemoryRedaction(t *testing.T) {
 	const name = "集計 1.ps1"
 	content := []byte("\xef\xbb\xbfWrite-Output '集計'\r\n")
 	root := t.TempDir()
@@ -46,7 +46,7 @@ func TestTicketAttachmentRoundTrip(t *testing.T) {
 			sum := sha256.Sum256([]byte("fixture"))
 			_ = json.MarshalWrite(w, map[string]string{"proof": protocol.Proof(hex.EncodeToString(sum[:]), ask["token_id"], ask["nonce"])})
 		case "/member/redaction-keys":
-			io.WriteString(w, "[]")
+			io.WriteString(w, `["FIXTURE_VALUE"]`)
 		case "/member/plan", "/member/run":
 			body, err := io.ReadAll(r.Body)
 			if err != nil {
@@ -59,6 +59,9 @@ func TestTicketAttachmentRoundTrip(t *testing.T) {
 				t.Error(err)
 				return
 			}
+			if bytes.Contains(line, []byte("fixture-redaction-value")) {
+				t.Error("unmasked value on the wire")
+			}
 			cmd, err := member.Parse(req.Arguments)
 			if err != nil {
 				t.Error(err)
@@ -70,6 +73,10 @@ func TestTicketAttachmentRoundTrip(t *testing.T) {
 			switch {
 			case strings.HasSuffix(r.URL.Path, "/plan"):
 				result.Metadata["plan"] = cmd.Plan()
+			case cmd.Name == "memory record":
+				if cmd.Text("title") != "title ***" || req.Stdin != "body ***" {
+					t.Error("missing masked title or input")
+				}
 			case cmd.Name == "ticket attachment upload":
 				uploaded, _ = req.Data["attachment_name"].(string)
 				payload = data
@@ -109,6 +116,10 @@ func TestTicketAttachmentRoundTrip(t *testing.T) {
 	}
 	vars := map[string]string{base.HomeEnv: root, base.UserHomeEnv(): root, "LANG": "en"}
 	env := Environment{Cwd: root, Lookup: func(k string) (string, bool) { v, ok := vars[k]; return v, ok }}
+	vars["FIXTURE_VALUE"] = "fixture-redaction-value"
+	if code := RunMember(t.Context(), []string{"--workspace", root, "memory", "record", "--person", "alex", "--title", "title " + vars["FIXTURE_VALUE"], "--content-stdin"}, strings.NewReader("body "+vars["FIXTURE_VALUE"]), io.Discard, io.Discard, env); code != 0 {
+		t.Fatalf("memory record exit %d", code)
+	}
 	run := func(args ...string) {
 		t.Helper()
 		var stderr bytes.Buffer

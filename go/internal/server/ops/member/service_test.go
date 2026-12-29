@@ -136,7 +136,7 @@ func TestMemberContextNamesOnlyConfiguredServiceAccounts(t *testing.T) {
 }
 
 func TestTicketCommandsUseApprovalAndRecordOnlySuccessfulWrites(t *testing.T) {
-	s := memberFixture(t, true)
+	s, server := memberServer(t, true)
 	refused := ownerMember(t, s, "body", "ticket", "create", "--tracker", "acme/demo", "--title", "New", "--assignee", "unknown")
 	if refused.ExitCode != 1 || refused.Stdout != "" || !strings.Contains(refused.Stderr, base.T("en", "cli.member.human_approval_required", "action", base.T("en", "cli.member.ticket_create"))) {
 		t.Fatalf("%#v", refused)
@@ -145,6 +145,11 @@ func TestTicketCommandsUseApprovalAndRecordOnlySuccessfulWrites(t *testing.T) {
 	url := made["url"].(string)
 	if made["target"] != nil || made["author"] != "alex" {
 		t.Fatal(made)
+	}
+	denied := ownerMember(t, s, "", "ticket", "update", "--url", url, "--lane", "ready", "--title", "changed")
+	unchanged := server.OK("/repos/acme%2Fdemo/tickets/1", branviltest.OwnerToken)
+	if denied.ExitCode == 0 || !strings.Contains(denied.Stderr, base.T("en", "cli.member.human_approval_required", "action", base.T("en", "cli.member.ticket_assignment_lane"))) || unchanged.S("title") != "New" || unchanged.S("lane") != "new" {
+		t.Fatal("unapproved ticket update")
 	}
 	human := s.Execute(t.Context(), protocol.MemberRequest{Arguments: []string{"ticket", "read", "--resource", "tickets", "--subject", url, "--person", "casey"}}, false, nil, nil).Result
 	if human.ExitCode != 1 || !strings.Contains(human.Stderr, base.T("en", "cli.member.human_subject")) {

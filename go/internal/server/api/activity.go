@@ -90,9 +90,8 @@ func (a *API) workspaceActivity(root, lang string, window activityWindow, now ti
 			lifecycle["outcome"] = string(run.Result.Status)
 		}
 		lifecycles = append(lifecycles, lifecycle)
-		if subject, ok := run.Attributes["target.url"]; ok {
-			read.subjects[run.RunID] = subject
-		}
+		// A run has only its assigned subject, even when it comments elsewhere.
+		read.subjects[run.RunID] = run.Attributes["target.url"]
 		read.running[run.RunID] = run.FinishedAt == nil
 	}
 	for _, raw := range conversations {

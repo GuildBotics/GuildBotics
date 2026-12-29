@@ -84,6 +84,46 @@ func eligibleImage(reference, defaultImage, architecture, device string) bool {
 	return reference != defaultImage && !DigestReference(reference) && architecture == device
 }
 
+func (r *Runtime) manifestPath(canonical string) string {
+	return filepath.Join(r.home, "cache", "manifests", strings.TrimPrefix(blobDigest(canonical), "sha256:")+".json")
+}
+
+// The SDK catalog and the cache used to boot are updated separately.
+// Never select an image or discard its old pin while they disagree.
+func (r *Runtime) verifyImage(image *msb.ImageHandle) error {
+	ref, err := name.ParseReference(image.Reference())
+	if err != nil {
+		return err
+	}
+	// The SDK spells Docker Hub without the index prefix.
+	canonical := ref.Name()
+	if rest, ok := strings.CutPrefix(canonical, "index.docker.io/"); ok {
+		canonical = "docker.io/" + rest
+	}
+	data, err := os.ReadFile(r.manifestPath(canonical))
+	var cached struct {
+		Digest string `json:"manifest_digest"`
+	}
+	if err == nil {
+		err = json.Unmarshal(data, &cached)
+	}
+	if err != nil || cached.Digest == "" || cached.Digest != image.ManifestDigest() {
+		return failure("build_image_changed", err, "reference", image.Reference())
+	}
+	return nil
+}
+
+func (r *Runtime) inspect(ctx context.Context, reference string) (*msb.ImageDetail, error) {
+	detail, err := msb.Image.Inspect(ctx, reference)
+	if err != nil {
+		return nil, err
+	}
+	if err = r.verifyImage(detail.ImageHandle); err != nil {
+		return nil, err
+	}
+	return detail, nil
+}
+
 // Images are the images for architecture this device holds that a workspace
 // may declare instead of defaultImage, each with a configuration digest.
 func (r *Runtime) Images(ctx context.Context, defaultImage, architecture string) ([]HeldImage, error) {
@@ -97,7 +137,7 @@ func (r *Runtime) Images(ctx context.Context, defaultImage, architecture string)
 		if !eligibleImage(handle.Reference(), defaultImage, handle.Architecture(), architecture) {
 			continue
 		}
-		detail, err := msb.Image.Inspect(ctx, handle.Reference())
+		detail, err := r.inspect(ctx, handle.Reference())
 		if err != nil {
 			return nil, failed(err)
 		}
@@ -128,7 +168,7 @@ func (r *Runtime) HeldImageDigest(ctx context.Context, reference, defaultImage, 
 // reference is yet to be held under: its manifest pinned by digest, which
 // keeps it removable once the tag moves on, and the other spellings of the
 // tag, which the runtime keeps apart but boots alike.
-func unregistered(ctx context.Context, reference string, held []*msb.ImageHandle) ([]string, error) {
+func (r *Runtime) unregistered(ctx context.Context, reference string, held []*msb.ImageHandle) ([]string, error) {
 	if DigestReference(reference) {
 		return nil, nil
 	}
@@ -136,7 +176,7 @@ func unregistered(ctx context.Context, reference string, held []*msb.ImageHandle
 	if err != nil {
 		return nil, err
 	}
-	detail, err := msb.Image.Inspect(ctx, reference)
+	detail, err := r.inspect(ctx, reference)
 	if err != nil {
 		return nil, err
 	}
@@ -348,7 +388,7 @@ func (r *Runtime) LoadImageHeld(ctx context.Context, path string, tags []string)
 		if manifests[handle.Reference()] != manifests[handles[0].Reference()] {
 			continue
 		}
-		more, err := unregistered(ctx, handle.Reference(), held)
+		more, err := r.unregistered(ctx, handle.Reference(), held)
 		if err != nil {
 			return nil, loadFailed(err)
 		}
@@ -361,7 +401,7 @@ func (r *Runtime) LoadImageHeld(ctx context.Context, path string, tags []string)
 	}
 	loaded := make([]LoadedImage, 0, len(handles))
 	for _, handle := range handles {
-		detail, err := msb.Image.Inspect(ctx, handle.Reference())
+		detail, err := r.inspect(ctx, handle.Reference())
 		if err != nil {
 			return nil, loadFailed(err)
 		}
@@ -400,7 +440,7 @@ func (r *Runtime) ImageReferences(ctx context.Context) ([]string, error) {
 // InspectImage is the image the runtime holds as reference, nil when it
 // holds none by that spelling.
 func (r *Runtime) InspectImage(ctx context.Context, reference string) (*ImageDetail, error) {
-	detail, err := msb.Image.Inspect(ctx, reference)
+	detail, err := r.inspect(ctx, reference)
 	if msb.IsKind(err, msb.ErrImageNotFound) {
 		return nil, nil
 	}

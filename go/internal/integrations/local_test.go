@@ -114,6 +114,9 @@ func TestUnreadableChannelsBadCursorsAndPartialLines(t *testing.T) {
 func TestAPostWithStatusIsListedWithItInAnInclusiveWindow(t *testing.T) {
 	t.Parallel()
 	chat := localChat(t, t.TempDir())
+	if _, err := chat.PostMessage(t.Context(), "../outside", "text", "", integrations.ChatPostOptions{}); err == nil {
+		t.Fatal("accepted a channel outside chat")
+	}
 	status, _ := base.WorkflowStatusFromPayload(jsontext.Value(`{"kind":"workflow_error","reason":"failed","person_id":"alice"}`))
 	post, err := chat.PostMessage(t.Context(), "window", "@local-alice @local-bob @local-alice", "", integrations.ChatPostOptions{Status: &status})
 	if err != nil {

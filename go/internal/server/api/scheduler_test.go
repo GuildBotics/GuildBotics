@@ -108,6 +108,16 @@ func TestSchedulerStartWithoutWorkspaceAndWhileStopping(t *testing.T) {
 	}
 }
 
+func TestConfigBrokenMemberShowsTheProblemOnTheTeam(t *testing.T) {
+	f, _ := runFixture(t, nil)
+	path := filepath.Join(f.Workspace(), ".guildbotics/config/team/members", member, "member.yml")
+	replaceFixtureFile(t, path, "routine_commands: [unclosed")
+	response := f.Call(t, "GET", api.Prefix+"/team", nil)
+	if response.Status != 200 || !strings.Contains(response.JSON(t)["problem"].(string), "member.yml") {
+		t.Fatalf("team: %d %s", response.Status, response.Body)
+	}
+}
+
 func TestSchedulerReportsBrokenMemberFileAndCanStartAfterItIsFixed(t *testing.T) {
 	t.Parallel()
 	f, _ := runFixture(t, nil)
