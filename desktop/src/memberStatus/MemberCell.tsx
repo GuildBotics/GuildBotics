@@ -17,13 +17,7 @@ import {
   useMemberCliAgentUsage,
 } from "../cliAgent";
 
-import {
-  ErrorMessage,
-  MemberAvatar,
-  shownName,
-  StateBadge,
-  Time,
-} from "../repository/components/common";
+import { MemberAvatar, shownName, StateBadge, Time } from "../repository/components/common";
 import { machineRows, useMachines } from "../repository/machines";
 import { useRunnerLabel } from "../repository/query/hooks";
 import { Heading } from "../ui/Header";
@@ -33,12 +27,10 @@ type Member = TeamSummary["members"][number];
 export function MemberCell({
   member,
   observedLimit,
-  ticketLoadError,
   children,
 }: {
   member: Member;
   observedLimit?: MemberRateLimit;
-  ticketLoadError?: string;
   children: ReactNode;
 }) {
   const { t } = useTranslation();
@@ -152,7 +144,7 @@ export function MemberCell({
         id={detailsId}
       >
         {expanded && (
-          <div role="cell" aria-colspan={4}>
+          <div role="cell" aria-colspan={3}>
             <div className="member-status-panel">
               {(agent || reading) && (
                 <Text size="xs" c="dimmed" style={{ overflowWrap: "anywhere" }}>
@@ -170,7 +162,6 @@ export function MemberCell({
                   <MemberUsageTable usage={sample} current />
                 </Stack>
               ))}
-              {ticketLoadError && <ErrorMessage message={ticketLoadError} />}
               {reading && (reading.windows.length > 0 || resets) && (
                 <div className="member-status-panel-sections">
                   {reading.windows.length > 0 && (

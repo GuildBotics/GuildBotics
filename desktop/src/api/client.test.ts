@@ -14,7 +14,7 @@ import {
   getConfigStatus,
   getIntelligenceConfig,
   getMemberConfig,
-  getMemberTicketLoad,
+  getTicketLoad,
   getProviders,
   importAvatarFromProvider,
   providerOperation,
@@ -360,7 +360,7 @@ describe("GET query parameter encoding", () => {
       ),
     );
 
-    await expect(getMemberTicketLoad()).rejects.toMatchObject({
+    await expect(getTicketLoad()).rejects.toMatchObject({
       status: 403,
       code: "forbidden",
       message: "Owner access required",

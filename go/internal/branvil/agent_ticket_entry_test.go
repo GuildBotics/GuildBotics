@@ -204,6 +204,9 @@ func TestAgentTicketPatrolOrdersWorkAndRereadsTheBoard(t *testing.T) {
 	update(a.UpdateTicket(ctx, closed.URL, branvil.AgentTicketUpdate{Patch: branvil.TicketPatch{State: stringPtr("closed")}}))
 	parent := create("Interactive", "ready", mine, func(t *branvil.NewTicket) { t.Interactive = true })
 	create("Interactive child", "ready", mine, func(t *branvil.NewTicket) { t.Parent = &parent.URL })
+	create("Interactive child at work", "in_progress", mine, func(t *branvil.NewTicket) { t.Parent = &parent.URL })
+	create("Other assignee at work", "in_progress", stringPtr("mira"), nil)
+	create("Unassigned at work", "in_progress", nil, nil)
 	blocked := create("Blocked ticket", "ready", mine, func(t *branvil.NewTicket) { t.BlockedBy = []string{ready.URL} })
 	mention := create("Mention", "new", stringPtr("mira"), func(t *branvil.NewTicket) { t.Body = "ask @rowan" })
 	comment := agentResult[branvil.Written[*branvil.CommentView]](t)(other.CommentTicket(ctx, mention.URL, "again @rowan", nil))
@@ -224,7 +227,7 @@ func TestAgentTicketPatrolOrdersWorkAndRereadsTheBoard(t *testing.T) {
 		t.Fatalf("mention candidate %+v", tasks[2])
 	}
 	count := agentResult[int](t)(a.InProgressTicketCount(ctx))
-	if count != 1 {
+	if count != 3 {
 		t.Fatalf("in progress = %d", count)
 	}
 	_, err := a.MoveTicket(ctx, blocked.URL, "in_progress")

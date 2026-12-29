@@ -141,21 +141,24 @@ func (a *Agent) availableTicket(t *TicketView) bool {
 	return t.State == "open" && !t.Interactive && t.InteractiveAncestor == nil && a.checkScope(t.Repository) == nil
 }
 
-func (a *Agent) boardCards(c *caller, lane *string, comments string) ([]CardView, error) {
+func (a *Agent) boardCards(c *caller, lane *string) ([]CardView, error) {
 	if lane == nil {
 		return agentPages(a, c, "mentions:"+a.workspace, func(p *pageReq) (Page[CardView], error) {
-			return a.app.mentioned(c, a.workspace, MentionQuery{Mentions: ptr("me"), State: ptr("open"), Comments: &comments}, p)
+			return a.app.mentioned(c, a.workspace, MentionQuery{Mentions: ptr("me"), State: ptr("open")}, p)
 		})
 	}
 	return agentPages(a, c, "cards:"+a.workspace+":"+*lane, func(p *pageReq) (Page[CardView], error) {
-		q := CardQuery{Lane: lane, Assignee: ptr("me"), State: ptr("open"), Comments: &comments}
-		return a.app.cards(c, a.workspace, q, p)
+		return a.app.cards(c, a.workspace, CardQuery{Lane: lane, Assignee: ptr("me"), State: ptr("open")}, p)
 	})
 }
 
+// InProgressTicketCount counts the workspace's In progress tickets, whoever
+// they are assigned to, except those worked on in a conversation.
 func (a *Agent) InProgressTicketCount(ctx context.Context) (int, error) {
 	return agentCall(ctx, a, "cards", func(c *caller) (int, error) {
-		cards, err := a.boardCards(c, ptr("in_progress"), "none")
+		cards, err := agentPages(a, c, "in_progress:"+a.workspace, func(p *pageReq) (Page[CardView], error) {
+			return a.app.cards(c, a.workspace, CardQuery{Lane: ptr("in_progress"), State: ptr("open"), Comments: ptr("none")}, p)
+		})
 		if err != nil {
 			return 0, err
 		}
@@ -171,11 +174,11 @@ func (a *Agent) InProgressTicketCount(ctx context.Context) (int, error) {
 
 func (a *Agent) TicketCandidates(ctx context.Context, history RunHistory) ([]Task, error) {
 	return agentCall(ctx, a, "cards", func(c *caller) ([]Task, error) {
-		assigned, err := a.boardCards(c, ptr("ready,in_progress"), "all")
+		assigned, err := a.boardCards(c, ptr("ready,in_progress"))
 		if err != nil {
 			return nil, err
 		}
-		mentioned, err := a.boardCards(c, nil, "all")
+		mentioned, err := a.boardCards(c, nil)
 		if err != nil {
 			return nil, err
 		}

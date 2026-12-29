@@ -2092,12 +2092,9 @@ pre {
     transform: translate(-50%, -50%);
   }
 
-  /* Leave room for a scrollbar at 1024px, including the three 16px gaps. */
+  /* Leave room for a scrollbar at 1024px, including the two 16px gaps. */
   .member-status-list {
-    grid-template-columns: minmax(216px, 0.9fr) minmax(144px, 1.4fr) minmax(144px, 1.2fr) minmax(
-        100px,
-        0.7fr
-      );
+    grid-template-columns: minmax(216px, 0.9fr) minmax(144px, 1.4fr) minmax(144px, 1.2fr);
     column-gap: var(--mantine-spacing-md);
     min-width: 0;
     overflow-x: auto;
@@ -2216,14 +2213,12 @@ pre {
     min-width: 0;
   }
 
-  .member-status-row > :last-child .mantine-Badge-root,
   .member-status-wait .mantine-Badge-root {
     height: auto;
     min-height: var(--badge-height);
     padding-block: 2px;
   }
 
-  .member-status-row > :last-child .mantine-Badge-label,
   .member-status-wait .mantine-Badge-label {
     overflow-wrap: anywhere;
     white-space: normal;

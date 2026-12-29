@@ -141,6 +141,7 @@ func (m *member) instructions(ctx context.Context, r *running, now time.Time) (o
 
 func (m *member) instructionTask(ctx context.Context, r *running, h branvil.RunHistory, i execution.Instruction) (*selectedTask, string, error) {
 	var task *branvil.Task
+	limited := false
 	pull := h.AwaitedPull(i.Kind, i.URL)
 	if i.Kind == "ticket" || i.Kind == "ticket_mention" {
 		view, err := m.tickets.TicketView(ctx, i.URL)
@@ -163,9 +164,8 @@ func (m *member) instructionTask(ctx context.Context, r *running, h branvil.RunH
 		if err != nil || task == nil {
 			return nil, "held", err
 		}
-		if !task.Repair && task.Status == "ready" {
-			count, err := m.tickets.InProgressTicketCount(ctx)
-			if err != nil || count >= int(r.settings.TicketLimit) {
+		if limited = !task.Repair && task.Status == "ready"; limited {
+			if full, err := m.atTicketLimit(ctx, r); err != nil || full {
 				return nil, "limit", err
 			}
 		}
@@ -199,7 +199,7 @@ func (m *member) instructionTask(ctx context.Context, r *running, h branvil.RunH
 	if !m.allowed(r, TicketCommand, "routine") {
 		return nil, "tool", nil
 	}
-	return &selectedTask{Task: task, work: work}, "", nil
+	return &selectedTask{Task: task, work: work, limited: limited}, "", nil
 }
 
 // Pending replies follow the work across checks waits, independently of

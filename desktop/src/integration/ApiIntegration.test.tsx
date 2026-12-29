@@ -7,7 +7,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { App } from "../App";
 import i18n from "../i18n";
-import { MemberStatusPage } from "../memberStatus/MemberStatus";
 import "../i18n";
 import { EntryPage } from "../session/EntryPage";
 import { SetupPage } from "../setup/SetupPage";
@@ -228,7 +227,7 @@ function serviceServer(): MockServer {
     .json("GET", "/config/status", configStatus())
     .json("GET", "/team", team())
     .json("GET", "/scheduler/status", runtimeStatus())
-    .json("GET", "/service/member-ticket-load", {})
+    .json("GET", "/service/ticket-load", null)
     .json("GET", "/config/project", projectConfig())
     .json("GET", "/commands/options", { options: [] })
     .json("GET", "/commands/routine-options", { options: [] })
@@ -306,10 +305,10 @@ describe("Service Runtime integration (real client + mock server)", () => {
     renderApp(server, "/service");
 
     const input = await screen.findByRole("textbox", {
-      name: "In-progress ticket limit per member",
+      name: "In-progress ticket limit (all members)",
     });
     expect(input).toHaveAccessibleDescription(
-      /Counts assigned, open tickets that are In progress.*Patrol and scheduled runs pause new Ready work at the limit/,
+      /Counts the workspace's open tickets that are In progress.*Patrol and scheduled runs pause new Ready work at the limit/,
     );
     expect(input).toHaveValue("2");
     await user.clear(input);
@@ -317,53 +316,29 @@ describe("Service Runtime integration (real client + mock server)", () => {
     await waitFor(() =>
       expect(server.lastBody("PATCH", "/service/settings")).toEqual({ max_in_progress_tickets: 4 }),
     );
-    expect(server.requestsFor("GET", "/service/member-ticket-load")).toHaveLength(0);
+    expect(server.requestsFor("GET", "/service/ticket-load")).toHaveLength(0);
   });
 
-  it("shows each member's live ticket count and whether new tickets are paused", async () => {
+  it("shows the live ticket total and whether new tickets are paused", async () => {
+    let load: ReturnType<RouteHandler> = { body: { count: 4, limit: 5, deferred: false } };
     const server = serviceServer()
       .json(
         "GET",
         "/scheduler/status",
         runtimeStatus({ scheduler: runtimeUnit({ state: "running", running: true }) }),
       )
-      .json(
-        "GET",
-        "/team",
-        team({
-          members: ["sample", "example", "demo"].map((id) => ({
-            person_id: id,
-            name: id,
-            is_active: true,
-            person_type: "agent",
-          })),
-        }),
-      )
-      .json("GET", "/members/status", { active_works: [], member_routines: [], rate_limits: {} })
-      .json("GET", "/service/member-ticket-load", {
-        sample: { count: 2, limit: 2, deferred: true },
-        example: { count: 1, limit: 2, deferred: false },
-        demo: { error: "Code host unavailable" },
-      });
-    const user = userEvent.setup();
-    renderWithSession(server, "/members/status", <MemberStatusPage />);
+      .on("GET", "/service/ticket-load", () => load);
+    const { queryClient } = renderApp(server, "/service");
 
-    expect(await screen.findByRole("columnheader", { name: "Ticket load" })).toBeInTheDocument();
-    for (const [name, count, state] of [
-      ["sample", "2 / 2 in progress", "Starts paused"],
-      ["example", "1 / 2 in progress", "Starts allowed"],
-    ]) {
-      const header = await screen.findByRole("rowheader", { name });
-      const row = within(header.closest('[role="row"]') as HTMLElement);
-      expect(await row.findByText(count)).toBeInTheDocument();
-      expect(row.getByText(state)).toBeInTheDocument();
-    }
-    const header = screen.getByRole("rowheader", { name: "demo" });
-    const row = within(header.closest('[role="row"]') as HTMLElement);
-    expect(row.getByText("Ticket count unavailable")).toBeInTheDocument();
-    await user.click(row.getByRole("button", { name: "demo" }));
-    expect(screen.getByText(/Code host unavailable/)).toBeInTheDocument();
-    expect(server.requestsFor("GET", "/service/member-ticket-load")).toHaveLength(1);
+    const card = within(await screen.findByRole("region", { name: "Member workers" }));
+    expect(await card.findByText("4 / 5")).toBeInTheDocument();
+    load = { body: { count: 5, limit: 5, deferred: true } };
+    await queryClient.invalidateQueries({ queryKey: ["ticketLoad"] });
+    expect(await card.findByText("5 / 5 (new starts paused)")).toBeInTheDocument();
+    load = { status: 503, body: { code: "branvil", message: "Code host unavailable" } };
+    await queryClient.invalidateQueries({ queryKey: ["ticketLoad"] });
+    expect(await card.findByText(/Code host unavailable/)).toBeInTheDocument();
+    expect(card.queryByText(/ \/ 5/)).not.toBeInTheDocument();
   });
 
   it("sends the real POST /scheduler/stop with the token when running", async () => {

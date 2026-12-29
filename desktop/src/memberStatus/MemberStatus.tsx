@@ -7,7 +7,6 @@ import { useTranslation } from "react-i18next";
 import {
   controlMemberRun,
   getMemberStatus,
-  getSchedulerStatus,
   getTeam,
   getTraceDetail,
   type RuntimeActiveWork,
@@ -15,18 +14,11 @@ import {
 } from "../api/client";
 import { tickets, workspaces } from "../repository/api/endpoints";
 import { ticketRef, type Card as TicketCard, type PullSummary } from "../repository/api/types";
-import {
-  ErrorMessage,
-  errorText,
-  Loading,
-  StateBadge,
-  Time,
-} from "../repository/components/common";
+import { ErrorMessage, Loading, StateBadge, Time } from "../repository/components/common";
 import { useWorkspaceRepos } from "../repository/query/hooks";
 import { keys } from "../repository/query/keys";
 import { Link, ServiceLink } from "../repository/router/Router";
 import { href, routeOfUrl } from "../repository/router/routes";
-import { MemberTicketLoad, useMemberTicketLoad } from "../service/MemberTicketLoad";
 import { tracePresentationLabel } from "../tracePresentation";
 import { Header } from "../ui/Header";
 import { WorkspaceLink } from "../ui/workspaceLinks";
@@ -52,10 +44,6 @@ export function MemberStatusPage({ workspace }: { workspace?: string }) {
     queryFn: getMemberStatus,
     refetchInterval: POLL_MS,
   });
-  const scheduler = useQuery({ queryKey: ["scheduler"], queryFn: getSchedulerStatus });
-  const schedulerRunning = scheduler.data?.scheduler.state === "running";
-  const ticketLoads = useMemberTicketLoad(scheduler.data?.scheduler);
-  const ticketLoadError = scheduler.error ?? (schedulerRunning ? ticketLoads.error : null);
   const cards = useQuery({
     queryKey: [...keys.cards(workspace ?? "", "open"), "in_progress"],
     queryFn: () => workspaces.cards(workspace ?? "", "open", "in_progress"),
@@ -83,7 +71,6 @@ export function MemberStatusPage({ workspace }: { workspace?: string }) {
             <span role="columnheader">{t("memberStatus.member")}</span>
             <span role="columnheader">{t("memberStatus.running")}</span>
             <span role="columnheader">{t("memberStatus.tickets")}</span>
-            <span role="columnheader">{t("memberStatus.ticketLoad")}</span>
           </div>
           {error ? (
             <ListMessage>
@@ -112,26 +99,10 @@ export function MemberStatusPage({ workspace }: { workspace?: string }) {
               const remaining = assigned.filter(
                 (card) => !works.some(({ ticket }) => ticket === card),
               );
-              const load =
-                schedulerRunning && !ticketLoadError
-                  ? ticketLoads.data?.[member.person_id]
-                  : undefined;
-              const loadError = ticketLoadError
-                ? t("service.ticketLoadsError") + " " + errorText(ticketLoadError, t)
-                : load && "error" in load
-                  ? t("service.ticketCountError") + " " + load.error
-                  : undefined;
-              const loadingLoad =
-                scheduler.isPending || (schedulerRunning && ticketLoads.isPending);
-              const placeholder =
-                !schedulerRunning && !ticketLoadError
-                  ? t("service.ticketLoadWhileRunning")
-                  : undefined;
               return (
                 <MemberCell
                   key={member.person_id}
                   member={member}
-                  ticketLoadError={loadError}
                   observedLimit={status.data?.rate_limits[member.person_id]}
                 >
                   <div role="cell">
@@ -195,9 +166,6 @@ export function MemberStatusPage({ workspace }: { workspace?: string }) {
                   <div role="cell">
                     <AssignedTickets cards={remaining} workspace={workspace} onlyRepo={onlyRepo} />
                   </div>
-                  <div role="cell">
-                    <MemberTicketLoad load={load} loading={loadingLoad} placeholder={placeholder} />
-                  </div>
                 </MemberCell>
               );
             })
@@ -211,7 +179,7 @@ export function MemberStatusPage({ workspace }: { workspace?: string }) {
 function ListMessage({ children }: { children: ReactNode }) {
   return (
     <div className="empty-row" role="row">
-      <div role="cell" aria-colspan={4}>
+      <div role="cell" aria-colspan={3}>
         {children}
       </div>
     </div>

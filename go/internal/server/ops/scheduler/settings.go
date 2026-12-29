@@ -27,7 +27,7 @@ type Settings struct {
 }
 
 func ReadSettings(workspace string) (Settings, error) {
-	settings := Settings{Scheduled: true, Routine: true, EventQueue: true, RoutineInterval: 3, ErrorLimit: 3, TicketLimit: 2}
+	settings := Settings{Scheduled: true, Routine: true, EventQueue: true, RoutineInterval: 3, ErrorLimit: 3, TicketLimit: 5}
 	path := SettingsPath(workspace)
 	data, exists, err := base.WorkspaceArea(workspace).ReadIfPresent(path)
 	if err != nil || !exists {

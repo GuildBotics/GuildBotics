@@ -234,7 +234,7 @@ describe("member status", () => {
       within(table)
         .getAllByRole("columnheader")
         .map((node) => node.textContent),
-    ).toEqual(["Member", "Running now", "Other in-progress tickets", "Ticket load"]);
+    ).toEqual(["Member", "Running now", "Other in-progress tickets"]);
     await within(table).findByRole("rowheader", { name: "aiko" });
     const row = (name: string | RegExp) =>
       within(table).getByRole("rowheader", { name }).closest<HTMLElement>(".list-row")!;

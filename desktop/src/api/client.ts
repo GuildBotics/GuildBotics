@@ -133,10 +133,8 @@ export type RuntimeUnitStatus = {
   events_missing_credential_persons: string[];
 };
 
-export type MemberTicketLoads = Record<
-  string,
-  { count: number; limit: number; deferred: boolean } | { error: string }
->;
+/** null while the service is stopped. */
+export type TicketLoad = { count: number; limit: number; deferred: boolean } | null;
 
 export type RuntimeWorkTarget =
   | ({
@@ -1016,8 +1014,8 @@ export async function getSchedulerStatus(): Promise<RuntimeStatus> {
   return request("/scheduler/status");
 }
 
-export async function getMemberTicketLoad(): Promise<MemberTicketLoads> {
-  return request("/service/member-ticket-load");
+export async function getTicketLoad(): Promise<TicketLoad> {
+  return request("/service/ticket-load");
 }
 
 export async function startScheduler(): Promise<RuntimeStatus> {

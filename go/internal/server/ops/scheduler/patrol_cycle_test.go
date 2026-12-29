@@ -109,7 +109,7 @@ func (f *patrolFixture) runGuest(_ context.Context, entry environment.Entry) (wi
 	s := f.run.opts.Setting
 	err = base.NewSharedWrites(s.IdentityRoot, s.Workspace).Transaction(func(writer *base.Writer) error {
 		_, err := observability.OpenRunStore(s.Workspace).RecordCompletion(writer, facts.RunID, observability.RunCompletion{
-			MemberID: patrolPerson, Now: base.FormatRFC3339(f.now),
+			MemberID: facts.PersonID, Now: base.FormatRFC3339(f.now),
 			Result: observability.RunResult{SubjectType: "ticket", SubjectURL: facts.WorkIdentity, Status: observability.Done},
 		}, observability.Redactor{})
 		return err
@@ -584,6 +584,73 @@ func TestDeferredRoutineCompletionWakesAnExhaustedPatrol(t *testing.T) {
 	f.now = now.Add(time.Minute)
 	if got := f.member.cycle(t.Context(), f.run, false, f.now.Local()); got != launched {
 		t.Fatalf("deferred candidate stayed out of the next patrol: %v", got)
+	}
+}
+
+func TestMembersSelectingTogetherShareOneTicketLimit(t *testing.T) {
+	w := branviltest.NewWorld(t, nil)
+	f := newPatrolFixture(t, w)
+	f.run.settings.TicketLimit = 1
+	s := f.run.opts.Setting
+	for path, body := range map[string]string{
+		filepath.Join(s.IdentityRoot, ".guildbotics/config/team/members/rowan/identity.yml"): "person_id: rowan\nname: Rowan\nperson_type: agent\n",
+		filepath.Join(s.Workspace, ".guildbotics/config/team/members/rowan/member.yml"):      "is_active: true\n",
+	} {
+		if err := base.AtomicWrite(path, []byte(body)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	agent := w.Service.Agent(branviltest.WS, "rowan", "Rowan", nil)
+	t.Cleanup(agent.Close)
+	rowan := &member{person: "rowan", language: "en", tickets: agent, code: agent,
+		routines: []string{TicketCommand}, attempted: make(map[string]bool)}
+	first := f.ticket("First")
+	second := w.Want(201, "POST", w.RepoPath()+"/tickets", w.Owner,
+		map[string]any{"title": "Second", "assignee": "rowan", "lane": "ready"})
+	path := func(ticket branviltest.J) string { return w.RepoPath() + "/tickets/" + ticket.S("key") }
+
+	// Both members choose a ticket before either run starts.
+	var runs []func(context.Context) outcome
+	for _, m := range []*member{f.member, rowan} {
+		m.dispatch = func(_ string, run func(context.Context) outcome, _ func(outcome)) outcome {
+			runs = append(runs, run)
+			return launched
+		}
+		if got, _ := m.patrolCycle(t.Context(), f.run, "routine", f.now, nil); got != launched {
+			t.Fatalf("%s selected nothing: %v", m.person, got)
+		}
+		m.dispatch = nil
+	}
+	if got := runs[0](t.Context()); got != succeeded {
+		t.Fatal(got)
+	}
+	if got := runs[1](t.Context()); got != deferred {
+		t.Fatalf("run past the limit: %v", got)
+	}
+	if !slices.Equal(f.calls, []string{first.S("url")}) || w.Want(200, "GET", path(second), w.Owner, nil).S("lane") != "ready" {
+		t.Fatalf("started %v", f.calls)
+	}
+	records, err := observability.OpenRunStore(s.Workspace).MemberRecords("rowan")
+	if err != nil || slices.ContainsFunc(records, func(r observability.RunRecord) bool { return r.Status != observability.Deferred }) {
+		t.Fatalf("runs %+v %v", records, err)
+	}
+
+	// The other member's ticket holds the place until it is closed.
+	patrol := func() {
+		f.now = f.now.Add(time.Minute)
+		clear(rowan.attempted)
+		if got, _ := rowan.patrolCycle(t.Context(), f.run, "routine", f.now, nil); got != succeeded {
+			t.Fatal(got)
+		}
+	}
+	patrol()
+	if len(f.calls) != 1 {
+		t.Fatalf("started past the limit: %v", f.calls)
+	}
+	w.Want(200, "PATCH", path(first), w.Owner, map[string]any{"state": "closed"})
+	patrol()
+	if !slices.Equal(f.calls, []string{first.S("url"), second.S("url")}) {
+		t.Fatalf("started %v", f.calls)
 	}
 }
 

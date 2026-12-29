@@ -147,9 +147,14 @@ func (a *API) schedulerStop(w http.ResponseWriter, r *http.Request) {
 	reply(w, http.StatusOK, a.scheduler.View())
 }
 
-func (a *API) memberTicketLoad(w http.ResponseWriter, r *http.Request) {
+func (a *API) ticketLoad(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	reply(w, http.StatusOK, a.scheduler.TicketLoad(r.Context(), language(r)))
+	load, err := a.scheduler.TicketLoad(r.Context())
+	if err != nil {
+		a.branvilSetupError(w, r, err, "cards")
+		return
+	}
+	reply(w, http.StatusOK, load)
 }
 
 // StartService starts the selected workspace's configured service on startup.

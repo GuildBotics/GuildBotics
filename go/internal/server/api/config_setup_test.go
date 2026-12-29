@@ -1046,7 +1046,7 @@ func TestConfigServiceSettingsMergeAndPreserveLegacyRecordsOnRefusal(t *testing.
 	const path = "/service/settings"
 	defaults := f.result(t, "GET", path, nil, 200)
 	want := map[string]any{"start_with_server": false, "keep_awake": false, "scheduled": true, "routine": true, "event_queue": true,
-		"routine_interval_minutes": float64(3), "max_consecutive_errors": float64(3), "max_in_progress_tickets": float64(2)}
+		"routine_interval_minutes": float64(3), "max_consecutive_errors": float64(3), "max_in_progress_tickets": float64(5)}
 	if !reflect.DeepEqual(defaults, want) {
 		t.Fatalf("defaults %v", defaults)
 	}

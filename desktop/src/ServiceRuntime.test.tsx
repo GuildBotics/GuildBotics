@@ -23,7 +23,7 @@ const saveSettings = "PATCH /-/guildbotics/api/service/settings";
 const start = "POST /-/guildbotics/api/scheduler/start";
 const stop = "POST /-/guildbotics/api/scheduler/stop";
 const resetChat = "POST /-/guildbotics/api/chat/receive-state/reset";
-const ticketLoad = "GET /-/guildbotics/api/service/member-ticket-load";
+const ticketLoad = "GET /-/guildbotics/api/service/ticket-load";
 
 type Routes = Parameters<typeof fakeApi>[0];
 let routes: Routes;
@@ -63,7 +63,7 @@ beforeEach(() => {
       ],
       default_person_id: "alice",
     }),
-    [ticketLoad]: json(200, {}),
+    [ticketLoad]: json(200, null),
     [scheduler]: json(200, runtimeStatus()),
     [start]: json(200, runtimeStatus()),
     [stop]: json(200, runtimeStatus()),
