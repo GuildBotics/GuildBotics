@@ -14,6 +14,7 @@ type Connections struct {
 }
 
 type connection struct {
+	failed      chan struct{}
 	listener    integrations.EventListener
 	wake        chan struct{}
 	subscribers map[*subscriber]struct{}
@@ -37,7 +38,7 @@ func (c *Connections) subscribe(ctx context.Context, factory *integrations.Facto
 	defer c.mu.Unlock()
 	group := c.groups[key]
 	if group == nil {
-		group = &connection{wake: make(chan struct{}, 1), subscribers: map[*subscriber]struct{}{}}
+		group = &connection{failed: make(chan struct{}), wake: make(chan struct{}, 1), subscribers: map[*subscriber]struct{}{}}
 		group.listener, err = factory.EventListener(func() {
 			select {
 			case group.wake <- struct{}{}:
@@ -62,13 +63,18 @@ func (c *Connections) subscribe(ctx context.Context, factory *integrations.Facto
 }
 
 func (c *Connections) broadcast(ctx context.Context, group *connection) {
+	defer func() {
+		if recover() != nil {
+			close(group.failed)
+		}
+	}()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-group.wake:
-			c.mu.Lock()
 			events := group.listener.DrainEvents()
+			c.mu.Lock()
 			for sub := range group.subscribers {
 				sub.pending = append(sub.pending, events...)
 				sub.wake()

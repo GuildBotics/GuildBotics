@@ -18,10 +18,15 @@ import (
 	"guildbotics/go/internal/wire"
 )
 
-func (e *gitEntry) chat() *host.Invocation {
+func (e *gitEntry) uncheckedChat() *host.Invocation {
 	e.s.Boundary = new(execution.Boundary)
 	inv := &host.Invocation{PersonID: "alex", RunID: "chat-run", WorkKind: "chat", WorkIdentity: "thread", Cwd: e.clones, ChatSubject: &wire.ChatSubject{Service: "local", ChannelID: "general", ThreadID: "thread", EventID: "original", SelfUserID: "local-alex"}}
 	startChatBatch(e.t, e.s, *inv)
+	return inv
+}
+
+func (e *gitEntry) chat() *host.Invocation {
+	inv := e.uncheckedChat()
 	responseObject(e.t, e.operation(inv, "", "chat", "updates"))
 	return inv
 }
@@ -779,6 +784,20 @@ func TestRegisteredCommandOnlyClosesItsOwnTickets(t *testing.T) {
 	for _, url := range []string{asked, own} {
 		if got := state(url); got != "closed question" {
 			t.Error(url, got)
+		}
+	}
+}
+
+func TestUncheckedChatCannotWriteTicketsPullsOrAttachments(t *testing.T) {
+	e := newGitEntry(t)
+	inv := e.uncheckedChat()
+	for _, result := range []protocol.MemberResult{
+		e.operation(inv, "early", "ticket", "comment", "--url", e.assigned("ticket")),
+		e.operation(inv, "early", "pr", "comment", "--url", e.pull("topic")),
+		e.s.Execute(t.Context(), protocol.MemberRequest{Arguments: []string{"ticket", "attachment", "upload", "--person", "alex", "--repo", gitRepo, "--file", "note.txt"}, Data: map[string]any{"attachment_name": "note.txt"}}, false, strings.NewReader("note"), inv).Result,
+	} {
+		if result.ExitCode != 1 || !strings.Contains(result.Stderr, base.T("en", "cli.member.chat_updates.not_checked")) {
+			t.Fatal(result)
 		}
 	}
 }

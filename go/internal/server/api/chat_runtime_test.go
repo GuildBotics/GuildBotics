@@ -27,6 +27,7 @@ import (
 	"guildbotics/go/internal/protocol"
 	"guildbotics/go/internal/server/api"
 	"guildbotics/go/internal/server/ops/chat"
+	memberops "guildbotics/go/internal/server/ops/member"
 	"guildbotics/go/internal/server/servertest"
 	"guildbotics/go/internal/wire"
 )
@@ -796,22 +797,26 @@ func TestASlackAccountLeftInAnAIMembersFileStartsNoRun(t *testing.T) {
 
 // An app token Slack refuses shows the member as failed authentication in
 // the reception's status while the service runs.
-func TestASlackAppTokenTheAPIRejectsShowsAsFailedAuthentication(t *testing.T) {
+func TestASlackAppTokenIsReportedAsMissingOrRejected(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		slack := slacktest.New(t)
 		slack.Reply("apps.connections.open", http.StatusOK, map[string]any{"ok": false, "error": "invalid_auth"})
 		f := servertest.New(t, servertest.Options{ChatTransport: slack.Transport})
 		configureSlack(t, f, slacktest.Base)
-		identity := filepath.Join(f.Root, "identity", ".guildbotics/config/team/members", member, "identity.yml")
-		replaceFixtureFile(t, identity, "person_id: "+member+"\nname: Fixture Member\nperson_type: agent\nprofile: {}\n")
+		chatAgent(t, f, member)
+		chatAgent(t, f, "river")
+		replaceFixtureFile(t, configPath(f, "team/members/river/member.yml"), "is_active: true\nmessage_channels:\n- name: general\n  chat: {channel_id: C0GENERAL}\n")
 		if start := f.Call(t, "POST", schedulerURL+"/start", map[string]any{}); start.Status != 200 {
 			t.Fatalf("start %d %s", start.Status, start.Body)
 		}
 		for range 100 {
 			synctest.Wait()
 			events := f.Call(t, "GET", schedulerURL+"/status", nil).JSON(t)["events"].(map[string]any)
-			if events["events_auth_failed_count"] == float64(1) {
+			if events["events_auth_failed_count"] == float64(1) && events["events_missing_credential_count"] == float64(1) {
+				if !reflect.DeepEqual(events["events_missing_credential_persons"], []any{"river"}) {
+					t.Fatal(events)
+				}
 				if people := events["events_auth_failed_persons"].([]any); len(people) != 1 || people[0] != member {
 					t.Fatal(events)
 				}
@@ -1264,4 +1269,106 @@ func TestSlackRosterDiagnostics(t *testing.T) {
 	if !reflect.DeepEqual(warnings, want) || strings.Contains(string(logs.Body), "private-response") || strings.Contains(string(logs.Body), "xoxb-fixture") {
 		t.Fatal("unexpected warning or private data in diagnostics")
 	}
+}
+
+func chatAgent(t *testing.T, f *servertest.Fixture, id string) {
+	t.Helper()
+	replaceFixtureFile(t, filepath.Join(f.Root, "identity", ".guildbotics/config/team/members", id, "identity.yml"), "person_id: "+id+"\nname: Fixture Member\nperson_type: agent\nprofile: {}\n")
+}
+
+type brokenChatTransport struct{ http.RoundTripper }
+
+func (b brokenChatTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if !strings.HasSuffix(req.URL.Path, "apps.connections.open") {
+		return b.RoundTripper.RoundTrip(req)
+	}
+	panic("receiver test")
+}
+
+func TestReceiverPanicFailsEventsWhileSchedulerRuns(t *testing.T) {
+	t.Parallel()
+	f := servertest.New(t, servertest.Options{Package: toolPackage(t), ChatTransport: brokenChatTransport{slacktest.New(t).Transport}})
+	configureSlack(t, f, slacktest.Base)
+	chatAgent(t, f, member)
+	f.RunService(t)
+	defer stopScheduler(t, f, false)
+	eventually(t, "receiver failure not reported", func() bool {
+		view := f.Call(t, "GET", schedulerURL+"/status", nil).JSON(t)
+		events := view["events"].(map[string]any)
+		if events["state"] != "failed" {
+			return false
+		}
+		if events["running"] != false || events["stopped_at"] == nil || events["error"] == nil || view["scheduler"].(map[string]any)["running"] != true {
+			t.Fatal(view)
+		}
+		return hasReceiverAlert(t, f)
+	})
+	records := f.Call(t, "GET", api.Prefix+"/diagnostics/global", nil).JSON(t)["records"]
+	if !slices.ContainsFunc(diagnosticRows(t, records), func(row any) bool { return diagnosticFields(t, row)["type"] == "events.failed" }) {
+		t.Fatal("missing events.failed")
+	}
+}
+
+func hasReceiverAlert(t *testing.T, f *servertest.Fixture) bool {
+	for _, raw := range diagnosticRows(t, f.Call(t, "GET", api.Prefix+"/system-alerts", nil).JSON(t)["alerts"]) {
+		alert := diagnosticFields(t, raw)
+		if alert["code"] == "events_failed" && alert["severity"] == "critical" {
+			return true
+		}
+	}
+	return false
+}
+
+func TestHeartbeatWriteRecoversAndStopInvalidatesReadiness(t *testing.T) {
+	t.Parallel()
+	for _, blocked := range []bool{false, true} {
+		t.Run(fmt.Sprintf("blocked=%t", blocked), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				f := servertest.New(t, servertest.Options{Package: toolPackage(t)})
+				configureChat(t, f, "local")
+				chatAgent(t, f, member)
+				path := filepath.Join(f.Workspace(), ".guildbotics/local/chat-receivers")
+				if blocked {
+					replaceFixtureFile(t, path, "temporarily blocked")
+				}
+				f.RunService(t)
+				if blocked {
+					synctest.Wait()
+					if err := os.Remove(path); err != nil {
+						t.Fatal(err)
+					}
+				}
+				beats := memberops.NewReceiverHeartbeat(f.Workspace())
+				state := func() string { return beats.State("local", member, "C1", time.Now()) }
+				eventually(t, "heartbeat did not recover", func() bool { return state() == "ready" })
+				stopScheduler(t, f, false)
+				if state() != "unavailable" || hasReceiverAlert(t, f) {
+					t.Fatal("normal stop left readiness or a failure alert")
+				}
+			})
+		})
+	}
+}
+
+func TestIncompleteJudgmentWaitsWithoutSpendingAnAttempt(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f, _ := runFixture(t, func(context.Context, environment.Entry) (wire.CommandReplyJson, error) {
+			return wire.CommandReplyJson{Failure: &wire.CommandReplyJsonFailure{Type: "JudgmentIncomplete", Message: "input changed"}}, nil
+		})
+		configureChat(t, f, "local")
+		replaceFixtureFile(t, chatChannel(f), chatMessage("M1", "M1", "@local-"+member+" can you look?"))
+		f.RunService(t)
+		defer stopScheduler(t, f, false)
+		eventually(t, "judgment was not deferred", func() bool {
+			queue, _ := chatQueue(t, f)
+			if len(queue) != 1 || queue[0]["next_attempt_at"] == nil {
+				return false
+			}
+			if queue[0]["attempt_count"] != float64(0) || serviceState(t, f)["cycle_failure_count"] != float64(0) {
+				t.Fatal(queue)
+			}
+			return true
+		})
+	})
 }

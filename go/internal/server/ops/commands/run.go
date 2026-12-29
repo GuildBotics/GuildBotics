@@ -586,6 +586,9 @@ func (s *Started) runTraced(ctx context.Context) (Ran, *Refusal) {
 		}
 		s.trace.CommandOutput(s.label, c.PersonID, s.mask.Local(reply.TextOutput).(string))
 		if reply.Failure != nil {
+			if s.record.Source == "event_queue" && reply.Failure.Type == "JudgmentIncomplete" {
+				return s.environmentFailure(reply.Failure.Type, reply.Failure.Message, nil, false).deferRun()
+			}
 			ended, told := s.failedInEnvironment(*reply.Failure)
 			if told {
 				answer = s.failed(reply.Failure.Message, traced)

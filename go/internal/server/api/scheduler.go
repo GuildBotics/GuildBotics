@@ -12,6 +12,7 @@ import (
 	"guildbotics/go/internal/config"
 	"guildbotics/go/internal/server/ops/commands"
 	"guildbotics/go/internal/server/ops/scheduler"
+	"guildbotics/go/internal/setup"
 )
 
 func (a *API) commandSetting() commands.Setting {
@@ -40,6 +41,18 @@ func (a *API) schedulerOptions() scheduler.Options {
 	setting := a.commandSetting()
 	options := scheduler.Options{Setting: setting, Runner: a.commands, Host: a.memberService(setting.Workspace).Branvil,
 		AttemptLimit: a.attemptLimit, Stopping: a.Shutdown.Stopping}
+	options.CheckSecrets = func() error {
+		service, err := a.setupAt(setting.Workspace)
+		if err != nil {
+			return err
+		}
+		for _, scope := range []config.Scope{config.IdentityScope, config.WorkspaceScope} {
+			if _, err := service.Repository.Secrets(scope, service.Device).Values(); err != nil {
+				return &setup.SecretsUnavailable{Err: err}
+			}
+		}
+		return nil
+	}
 	if chat := a.serviceChat(setting); chat != nil {
 		options.Chat = chat
 	}
@@ -92,6 +105,10 @@ func (a *API) schedulerStart(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) schedulerStartError(w http.ResponseWriter, r *http.Request, err error) {
+	if _, ok := errors.AsType[*setup.SecretsUnavailable](err); ok {
+		a.setupError(w, r, err)
+		return
+	}
 	if file, ok := errors.AsType[*config.FileError](err); ok {
 		refuse(w, r, &commands.Refusal{Status: 400, Code: "member_config_invalid", Reason: file.Error(), Context: map[string]any{"path": file.Path}})
 		return

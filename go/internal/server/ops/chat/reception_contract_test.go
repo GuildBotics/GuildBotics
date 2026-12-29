@@ -28,7 +28,7 @@ func TestASharedListenerFansOutLiveInputAndKeepsStatusNoticesOut(t *testing.T) {
 		factory := integrations.NewFactory(integrations.Config{ChatProvider: "local", PersonID: person, Workspace: r.store.Writes.Workspace}, nil)
 		received.Go(func() {
 			err := connections.Receive(ctx, r.store, "local", person, metadata, factory, time.Now,
-				func(string, string) error { return nil },
+				func(string, string) {},
 				func(health Reception) {
 					mu.Lock()
 					defer mu.Unlock()

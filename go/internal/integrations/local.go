@@ -466,7 +466,11 @@ func (l *localListener) files() []string {
 	return files
 }
 
-func (l *localListener) Terminated() bool { return false }
+func (l *localListener) Terminated() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.worker != nil && !l.worker.alive()
+}
 
 func (l *localListener) Connected() bool {
 	l.mu.Lock()
@@ -501,6 +505,7 @@ func (l *localListener) Start(context.Context) error {
 // is read again from its start.
 func (l *localListener) poll(worker *localWorker, offsets map[string]int) {
 	defer close(worker.done)
+	defer guardListener(nil)
 	for {
 		select {
 		case <-worker.stop:

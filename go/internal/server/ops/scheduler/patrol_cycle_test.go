@@ -621,3 +621,49 @@ func TestPatrolKeepsInactiveAuthors(t *testing.T) {
 		t.Fatalf("tasks: %+v %v", tasks, err)
 	}
 }
+
+func TestReviewLimitHoldUntilHumanActivity(t *testing.T) {
+	w := branviltest.NewWorld(t, nil)
+	f := newPatrolFixture(t, w)
+	_, repo := w.Get(w.RepoPath(), w.Owner)
+	w.Want(200, "PATCH", w.RepoPath(), w.Owner, map[string]any{"revision": repo.(map[string]any)["revision"], "review_rounds": 1})
+	head := w.PushChange("topic", "file", "one")
+	author := w.Service.Agent(branviltest.WS, "rowan", "Rowan", nil)
+	defer author.Close()
+	pull, err := author.CreatePull(t.Context(), branviltest.Repo, branvil.NewPull{Head: "topic", Title: "Change"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reviewer := w.Service.Agent(branviltest.WS, patrolPerson, "Mira", nil)
+	defer reviewer.Close()
+	url := pull.View.URL
+	if _, err := reviewer.Review(t.Context(), url, branvil.NewReview{Verdict: "request_changes", Commit: head, Body: "Please fix"}); err != nil {
+		t.Fatal(err)
+	}
+	w.PushChange("topic", "file", "two")
+	f.run.opts.Host = w.Service.App
+	f.faults.Fail("convert_pull_request_to_draft", base.ErrServiceUnsupported)
+	f.now = time.Now()
+	for range 2 {
+		f.cycle(t.Context(), succeeded, true, "")
+	}
+	comments, err := author.Read(t.Context(), branvil.PullRequestComments, url, nil, "")
+	if err != nil || len(comments.Items) != 1 || len(f.records()) != 1 {
+		t.Fatalf("comments %d records %d: %v", len(comments.Items), len(f.records()), err)
+	}
+	setting := f.run.opts.Setting
+	fact, err := setting.Recorder.Diagnostics(setting.Workspace).Event(f.records()[0].RunID, "work_stop.notified")
+	payload, _ := fact["payload"].(map[string]any)
+	if err != nil || payload["reason"] != "failed" {
+		t.Fatalf("wrong notification: %v %v", payload, err)
+	}
+	if _, err := author.CommentPull(t.Context(), url, "Please retry", nil); err != nil {
+		t.Fatal(err)
+	}
+	f.faults.Clear()
+	f.cycle(t.Context(), succeeded, true, "")
+	view, err := author.PullView(t.Context(), url)
+	if err != nil || !view.Draft {
+		t.Fatalf("did not resume: %+v %v", view, err)
+	}
+}

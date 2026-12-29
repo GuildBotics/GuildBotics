@@ -336,10 +336,11 @@ func TestParticipationDecidesWhichInputGetsARunAndADeferredRunKeepsItsBudget(t *
 				return
 			}
 			failed(t, d, next(t, d, dispatchNow, "C1:M1"), Failure{Deferred: true}, dispatchNow)
-			if _, rows := r.queue("aiko"); len(rows) != 1 || recordNumber(rows[0]["attempt_count"]) != 0 || rows[0]["next_attempt_at"] != nil {
+			if _, rows := r.queue("aiko"); len(rows) != 1 || recordNumber(rows[0]["attempt_count"]) != 0 || rows[0]["next_attempt_at"] == nil {
 				t.Fatalf("deferred %v", rows)
 			}
-			next(t, d, dispatchNow, "C1:M1")
+			next(t, d, dispatchNow.Add(time.Minute-time.Second), "")
+			next(t, d, dispatchNow.Add(time.Minute), "C1:M1")
 		})
 	}
 }

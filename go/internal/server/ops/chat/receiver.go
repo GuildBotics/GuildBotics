@@ -190,13 +190,13 @@ type Reception struct {
 }
 
 // Receive runs a member's live subscription and periodic channel history catch-up.
-func (c *Connections) Receive(ctx context.Context, store Store, service, person string, metadata map[string]any, factory *integrations.Factory, now func() time.Time, heartbeat func(string, string) error, report func(Reception)) error {
+func (c *Connections) Receive(ctx context.Context, store Store, service, person string, metadata map[string]any, factory *integrations.Factory, now func() time.Time, heartbeat func(string, string), report func(Reception)) error {
 	policies := subscriptions(metadata)
 	if len(policies) == 0 {
 		return nil
 	}
 	health := Reception{Provider: service, Subscriptions: len(policies)}
-	defer func() { report(health) }()
+	defer func() { health.Listener = false; report(health) }()
 	client, err := factory.ChatService()
 	if err != nil {
 		return err
@@ -210,7 +210,12 @@ func (c *Connections) Receive(ctx context.Context, store Store, service, person 
 		}
 	})
 	if err != nil {
-		health.MissingCredential = service == "slack"
+		if failure, ok := errors.AsType[*base.ServiceError](err); ok && failure.Key() == "integrations.resources.missing_credential" {
+			health.MissingCredential = true
+			report(health)
+			<-ctx.Done()
+			return nil
+		}
 		return err
 	}
 	health.Listener = true
@@ -222,9 +227,16 @@ func (c *Connections) Receive(ctx context.Context, store Store, service, person 
 		channel string
 		err     error
 	}
-	catchupCtx, cancel := context.WithCancel(ctx)
+	catchupCtx, cancel := context.WithCancelCause(ctx)
 	var workers sync.WaitGroup
-	defer func() { cancel(); workers.Wait() }()
+	defer func() { cancel(nil); workers.Wait() }()
+	defer func() {
+		for _, policy := range policies {
+			if policy.ID != "" {
+				heartbeat(policy.ID, "unavailable")
+			}
+		}
+	}()
 	results := make(chan catchupResult)
 	last := map[string]time.Time{}
 	resolvedAt := map[int]time.Time{}
@@ -287,6 +299,11 @@ func (c *Connections) Receive(ctx context.Context, store Store, service, person 
 			if !catchingUp[channel] && (previous.IsZero() || at.Sub(previous) >= backfillInterval) {
 				catchingUp[channel] = true
 				workers.Go(func() {
+					defer func() {
+						if recover() != nil {
+							cancel(errors.New("chat backfill panicked"))
+						}
+					}()
 					err := r.backfill(catchupCtx, policy, at)
 					select {
 					case results <- catchupResult{channel, err}:
@@ -299,9 +316,7 @@ func (c *Connections) Receive(ctx context.Context, store Store, service, person 
 					state = "catching_up"
 				}
 			}
-			if err := heartbeat(channel, state); err != nil {
-				return err
-			}
+			heartbeat(channel, state)
 		}
 		report(health)
 		select {
@@ -314,9 +329,15 @@ func (c *Connections) Receive(ctx context.Context, store Store, service, person 
 					health.Errors++
 				}
 			}
+		case <-listener.group.failed:
+			return errors.New("chat broadcast stopped")
+		case <-catchupCtx.Done():
+			if ctx.Err() == nil {
+				return context.Cause(catchupCtx)
+			}
+			return nil
 		case <-ticker.C:
 		case <-wake:
-		case <-ctx.Done():
 		}
 	}
 	return nil

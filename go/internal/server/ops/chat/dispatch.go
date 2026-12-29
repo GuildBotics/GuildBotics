@@ -474,19 +474,20 @@ func (d Dispatcher) Complete(ctx context.Context, batch *Batch, record *observab
 		}
 		return d.Store.settle(d.Service, d.Person, subject.ChannelID, append(ids, subject.EventID), nil)
 	}
-	if failure.Deferred || ctx.Err() != nil {
+	if ctx.Err() != nil {
 		return nil
 	}
+	unavailable := failure.Deferred || failure.Unavailable
 	attempt, category := batch.Attempt+1, "failed"
 	switch {
-	case failure.Unavailable:
+	case unavailable:
 		attempt, category = batch.Attempt, "provider_unavailable"
 	case failure.Category == "rate_limited":
 		category = "rate_limited"
 		d.event(batch, attempt, "workflow.rate_limited", map[string]any{"category": category, "retry_after_at": failure.At,
 			"retry_after_text": failure.Hint, "subject_id": subject.EventID, "source_event_id": subject.EventID})
 	}
-	if !failure.Unavailable && (failure.Final || attempt >= batch.Limit) {
+	if !unavailable && (failure.Final || attempt >= batch.Limit) {
 		return d.giveUp(ctx, batch, failure, category, now)
 	}
 	if category == "rate_limited" || failure.Notice != "" {

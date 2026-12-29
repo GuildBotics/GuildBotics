@@ -269,6 +269,11 @@ func TestAgentTicketPatrolUsesRecordedRunsAndIgnoresStatusNotices(t *testing.T) 
 	if task := refresh(a.RefreshTicket(ctx, ticket.URL, branvil.RunHistory{})); task == nil || task.TriggerReason != "working_lane" {
 		t.Fatalf("without recorded hold %+v", task)
 	}
+	before := agentResult[time.Time](t)(time.Parse(time.RFC3339Nano, ticket.Assignee.AssignedAt)).Add(-time.Second)
+	run.StartedAt = &before
+	if task := refresh(a.RefreshTicket(ctx, ticket.URL, branvil.NewRunHistory([]branvil.RecordedRun{run}))); task == nil || task.TriggerReason != "working_lane" {
+		t.Fatalf("a hold before assignment blocked work: %+v", task)
+	}
 	comment := agentResult[branvil.Written[*branvil.CommentView]](t)(other.CommentTicket(ctx, ticket.URL, "ordinary comment", nil))
 	commentAt := agentResult[time.Time](t)(time.Parse(time.RFC3339Nano, comment.View.CreatedAt))
 	assignedAt := agentResult[time.Time](t)(time.Parse(time.RFC3339Nano, ticket.Assignee.AssignedAt))
