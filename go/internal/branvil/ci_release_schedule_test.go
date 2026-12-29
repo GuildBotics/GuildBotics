@@ -326,6 +326,72 @@ func TestReleaseScheduleAfterResume(t *testing.T) {
 	}
 }
 
+func TestAReservedReleaseFollowsAnOlderPointBeforeNewerCommits(t *testing.T) {
+	t.Parallel()
+	for _, trigger := range []string{"schedule", "by hand while paused", "by hand before a failure"} {
+		t.Run(trigger, func(t *testing.T) {
+			t.Parallel()
+			a, owner, repo, _ := pullFixture(t)
+			repo = must[*Repo](t)(a.updateRecord(repo.ID, RepoPatch{Revision: repo.Revision, ReleasePlan: &ReleasePlan{[]string{"12:00"}, "UTC"}}))
+			work := newWorkTree(t, a, "main")
+			work.write(PipelinePath, "[[jobs]]\nname='test'\nimage='alpine'\ncommands=['true']\n")
+			point := work.commit("point")
+			work.write("file", "reserved")
+			reserved := work.commit("reserved")
+			work.write("file", "newest")
+			newest := work.commit("newest")
+			work.push(repo, newest+":refs/heads/main")
+			ctx := t.Context()
+			for _, sha := range []string{point, reserved, newest} {
+				must[string](t)(a.git.runOK(ctx, a.Layout.RepoDir(repo.Path), "update-ref", "refs/branvil/verified/"+sha, sha, zeroSHA))
+			}
+			if err := a.Store.Write(func(w *store.Writer) error {
+				return w.Put(store.CIReleasePoints, RunKey(repo.ID, point), []releaseNote{{Job: "test", Message: "point"}})
+			}); err != nil {
+				t.Fatal(err)
+			}
+			want := func(input *releaseInput, released ...string) {
+				t.Helper()
+				view := must[*releaseView](t)(a.releases(ctx, owner, repo.Path, nil, input))
+				var got []string
+				for _, release := range view.Releases {
+					got = append(got, release.SHA)
+				}
+				if !slices.Equal(got, released) || (len(view.Reserved) == 0) != slices.Contains(released, reserved) {
+					t.Fatalf("released %v, reserved %v, want %v", got, view.Reserved, released)
+				}
+			}
+			advance := func(at time.Time) {
+				t.Helper()
+				if err := a.advanceRelease(ctx, repo, at); err != nil {
+					t.Fatal(err)
+				}
+			}
+			noon := time.Date(2030, 1, 2, 12, 0, 0, 0, time.UTC)
+			want(&releaseInput{SHA: reserved, Reserve: ptr(true)})
+			if trigger == "schedule" {
+				for range 2 {
+					advance(noon)
+					want(nil, newest, reserved, point)
+				}
+				return
+			}
+			if trigger == "by hand before a failure" {
+				// Git refuses the next name, whose tag would be the parent of this one.
+				view := must[*releaseView](t)(a.releases(ctx, owner, repo.Path, nil, nil))
+				name := strings.TrimPrefix(view.NextName, view.TagPrefix) + "/x"
+				want(&releaseInput{SHA: point, Name: &name}, point)
+				return
+			}
+			// Pausing stops the schedule only.
+			want(&releaseInput{Paused: ptr(true)})
+			want(&releaseInput{SHA: point}, reserved, point)
+			advance(noon)
+			want(nil, reserved, point)
+		})
+	}
+}
+
 func TestReleaseScheduleResumesAfterRecordingATagThatCouldNotBeWritten(t *testing.T) {
 	t.Parallel()
 	a, repo := ciServiceApp(t)

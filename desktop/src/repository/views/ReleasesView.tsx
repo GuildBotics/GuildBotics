@@ -371,7 +371,16 @@ function CandidatesCard({
   onRelease: (commit: VerificationCommit) => void;
 }) {
   const t = useT();
+  const client = useQueryClient();
   const query = useCommits(repo, "unreleased");
+  const reserve = useMutation({
+    mutationFn: ({ sha, on }: { sha: string; on: boolean }) =>
+      api.repos.reserveRelease(repo, sha, on),
+    onSuccess: (view) => {
+      client.setQueryData(keys.releases(repo), view);
+    },
+  });
+  const reserved = new Set(data.reserved.map(({ sha }) => sha));
   const points = new Map(data.points.map((point) => [point.sha, point]));
   const oldestPoint = data.points.at(-1)?.sha;
 
@@ -384,6 +393,14 @@ function CandidatesCard({
         {data.points.length > 0 && (
           <InfoCallout title={t("release.point")}>{t("release.pointsHelp")}</InfoCallout>
         )}
+        {data.reserved
+          .filter(({ mark }) => mark === "failed")
+          .map(({ sha }) => (
+            <Refusal key={sha}>
+              {t("release.reservationFailed", { sha: sha.slice(0, VERIFICATION_SHA_LENGTH) })}
+            </Refusal>
+          ))}
+        {reserve.error && <ErrorMessage error={reserve.error} />}
         <ReleaseList label={t("release.candidates")} candidates>
           {query.isPending && (
             <ListMessage columns={6}>
@@ -407,6 +424,7 @@ function CandidatesCard({
             const covered = commit.covered_by;
             const mark = covered?.mark ?? commit.mark;
             const timing = releaseTiming(t, commit);
+            const isReserved = reserved.has(commit.sha);
             return (
               <ReleaseRow
                 key={commit.sha}
@@ -419,7 +437,8 @@ function CandidatesCard({
                 candidate={{
                   status: (
                     <>
-                      {mark && (
+                      {/* A verified commit still reserved waits for an older release point. */}
+                      {mark && !(isReserved && mark === "verified") && (
                         <StateBadge tone={verificationTone[mark]}>
                           {covered
                             ? t(`verification.covered.${covered.mark}`, {
@@ -428,11 +447,21 @@ function CandidatesCard({
                             : t(`verification.${mark}`)}
                         </StateBadge>
                       )}
+                      {isReserved && <StateBadge tone="info">{t("release.reserved")}</StateBadge>}
                       {point && <PointMark repo={repo} point={point} />}
                     </>
                   ),
                   action:
-                    owner && commit.mark === "verified" ? (
+                    owner && (isReserved || commit.mark === "verifying") ? (
+                      <Button
+                        size="xs"
+                        variant="default"
+                        loading={reserve.isPending && reserve.variables.sha === commit.sha}
+                        onClick={() => reserve.mutate({ sha: commit.sha, on: !isReserved })}
+                      >
+                        {t(isReserved ? "release.withdraw" : "release.reserve")}
+                      </Button>
+                    ) : owner && commit.mark === "verified" ? (
                       <Button
                         size="xs"
                         variant="default"

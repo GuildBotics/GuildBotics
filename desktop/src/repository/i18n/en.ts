@@ -157,7 +157,7 @@ export const en = {
   "preview.conflict": "Different content already exists. Check the tag and assets on GitHub.",
   "release.pause": "Pause automatic releases",
   "release.resume": "Resume automatic releases",
-  "release.paused": "Automatic releases are paused. Manual releases are still available.",
+  "release.paused": "Automatic releases are paused. Manual and reserved releases are still made.",
   "release.nextAt": "Next automatic release",
   "release.manualOnly": "Manual releases only ({{zone}}).",
   "release.edit": "Edit release schedule",
@@ -174,6 +174,11 @@ export const en = {
   "release.prefix": "Release tags start with {{prefix}}; they cannot be pushed.",
   "release.candidates": "Unreleased commits",
   "release.release": "Release",
+  "release.reserve": "Reserve release",
+  "release.withdraw": "Unreserve",
+  "release.reserved": "Reserved",
+  "release.reservationFailed":
+    "The reserved release of {{sha}} was not made because verification failed. It is not released until verification passes.",
   "release.point": "Release separately",
   "release.pointDetails": "Release point details",
   "release.pointsHelp":
