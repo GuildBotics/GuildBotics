@@ -255,6 +255,17 @@ func TestServerKeepsItsLockThroughDrainAndReleasesItAfterForcedWorkCancels(t *te
 			}) {
 				t.Fatal("the work refused")
 			}
+			memberCancelled, release := make(chan struct{}), make(chan struct{})
+			finishMember := sync.OnceFunc(func() { close(release) })
+			defer finishMember()
+			if !s.api.MemberWork.Go(func(ctx context.Context) {
+				<-ctx.Done()
+				close(memberCancelled)
+				<-release
+			}) {
+				t.Fatal("the member command was refused")
+			}
+			defer s.api.MemberWork.Cancel()
 			type served struct {
 				held *Held
 				err  error
@@ -281,6 +292,8 @@ func TestServerKeepsItsLockThroughDrainAndReleasesItAfterForcedWorkCancels(t *te
 				case <-time.After(100 * time.Millisecond):
 				}
 				select {
+				case <-s.api.MemberWork.Cancelled():
+					t.Fatal("a stop without force cancelled the member command")
 				case <-s.api.Work.Cancelled():
 					t.Fatal("a stop without force cancelled the work")
 				default:
@@ -297,6 +310,17 @@ func TestServerKeepsItsLockThroughDrainAndReleasesItAfterForcedWorkCancels(t *te
 			case <-time.After(5 * time.Second):
 				t.Fatal("the work was not cancelled")
 			}
+			select {
+			case <-memberCancelled:
+			case <-time.After(5 * time.Second):
+				t.Fatal("the member command was not cancelled")
+			}
+			select {
+			case <-serving:
+				t.Fatal("the server stopped before the member command finished cleanup")
+			case <-time.After(100 * time.Millisecond):
+			}
+			finishMember()
 			var result served
 			select {
 			case result = <-serving:
