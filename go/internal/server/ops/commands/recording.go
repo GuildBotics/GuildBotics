@@ -6,6 +6,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -19,6 +20,13 @@ import (
 	"guildbotics/go/internal/server/ops/chat"
 	"guildbotics/go/internal/wire"
 )
+
+const TranscriptFile = "transcripts.yml"
+
+// FullTranscript reports whether the workspace opted into verbose output.
+func FullTranscript(settings map[string]any) bool {
+	return strings.EqualFold(strings.TrimSpace(stringField(settings, "detail")), "full")
+}
 
 func (t *turns) ledger(call string, args jsontext.Value) (any, *host.CallError) {
 	r := t.started
@@ -207,10 +215,76 @@ func (t *turns) record(args jsontext.Value) (any, *host.CallError) {
 	if _, failure := t.credentialOutcomes(args); failure != nil {
 		return nil, failure
 	}
+	t.recordMu.Lock()
+	defer t.recordMu.Unlock()
 	for _, entry := range batch.Entries {
+		if t.started.fullTranscript && entry["type"] == "event" {
+			t.maskFragment(entry)
+		}
 		t.transcript(entry)
 	}
 	return nil, nil
+}
+
+// Match the streams joined by observability.collapse. A delta can span
+// multiple record calls and unrelated events in the same command.
+type streamKey struct{ span, name string }
+
+func (t *turns) maskFragment(entry map[string]any) {
+	event := objectField(entry, "event")
+	if event["kind"] != "assistant" {
+		return
+	}
+	key := streamKey{stringField(objectField(entry, "span"), "span_id"), stringField(event, "name")}
+	switch key.name {
+	case "completed":
+		t.flushFragment(streamKey{key.span, "delta"})
+		t.flushFragment(streamKey{key.span, "thinking"})
+		return
+	case "delta", "thinking":
+	default:
+		return
+	}
+	message := stringField(event, "message")
+	if prev := t.fragments[key]; prev != nil {
+		message = stringField(objectField(prev, "event"), "message") + message
+		delete(t.fragments, key)
+	}
+	cut := t.started.mask.StreamCut(message)
+	event["message"] = message
+	if cut == len(message) {
+		return
+	}
+	// Keep an inline credential with its label so redactEvent still sees both.
+	for _, match := range inlineSecret.FindAllStringIndex(message, -1) {
+		if match[0] < cut && cut < match[1] {
+			cut = match[0]
+			break
+		}
+	}
+	if t.fragments == nil {
+		t.fragments = make(map[streamKey]map[string]any)
+	}
+	pending := maps.Clone(entry)
+	tail := maps.Clone(event)
+	tail["message"] = strings.Clone(message[cut:])
+	pending["event"] = tail
+	t.fragments[key] = pending
+	event["message"] = message[:cut]
+}
+
+func (t *turns) flushFragment(key streamKey) {
+	if entry := t.fragments[key]; entry != nil {
+		delete(t.fragments, key)
+		t.transcript(entry)
+	}
+}
+
+// Window.Close waits for all record calls, including on interrupted runs.
+func (t *turns) flushFragments() {
+	for key := range t.fragments {
+		t.flushFragment(key)
+	}
 }
 
 func (t *turns) transcript(entry map[string]any) {
@@ -231,7 +305,7 @@ func (t *turns) transcript(entry map[string]any) {
 	case "io":
 		record["kind"] = "io"
 		eventType, source, payload = stringField(entry, "io_type"), "intelligence", objectField(entry, "payload")
-		if eventType == "cli_agent.response" {
+		if !s.fullTranscript && eventType == "cli_agent.response" {
 			text := s.mask.Local(stringField(payload, "stderr")).(string)
 			start := max(0, len(text)-8192)
 			for start < len(text) && !utf8.RuneStart(text[start]) {
@@ -281,7 +355,7 @@ func (t *turns) transcript(entry map[string]any) {
 		key, event := objectField(entry, "conversation"), objectField(entry, "event")
 		kind := stringField(event, "kind")
 		label := strings.ToLower(kind + " " + stringField(event, "name"))
-		if strings.Contains(label, "delta") || strings.Contains(label, "thinking") || strings.Contains(label, "reasoning") {
+		if !s.fullTranscript && (strings.Contains(label, "delta") || strings.Contains(label, "thinking") || strings.Contains(label, "reasoning")) {
 			return
 		}
 		attributes["agent.adapter"], attributes["agent.run_id"], attributes["agent.conversation_id"] = key["adapter"], s.record.RunID, digestConversation(key)

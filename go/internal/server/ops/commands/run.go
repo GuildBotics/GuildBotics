@@ -132,8 +132,9 @@ type Started struct {
 	result       *ResultType
 	// defaultCwd: the run names no directory, and works in one of its own
 	// when it writes.
-	defaultCwd bool
-	diagnostic bool
+	defaultCwd     bool
+	diagnostic     bool
+	fullTranscript bool
 	// inputs are the uploads the run selected.
 	inputs []vm.Mount
 	// place is the manual slot the run holds, if any.
@@ -696,6 +697,8 @@ func (s *Started) run(ctx context.Context) (wire.CommandReplyJson, error) {
 	c.Config = copied
 	roots := s.roots
 	roots.Config = copied.Path()
+	transcript, _ := config.ReadMapping(roots.Config, TranscriptFile)
+	s.fullTranscript = FullTranscript(transcript)
 	team, err := config.LoadScheduledTeam(roots.Config, s.setting.IdentityRoot, s.setting.LastParticipation)
 	if err != nil {
 		return wire.CommandReplyJson{}, commandFailure{originalConfigError(copied, err)}

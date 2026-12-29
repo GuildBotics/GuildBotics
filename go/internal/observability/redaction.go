@@ -128,6 +128,29 @@ func (r Redactor) mask(text string) string {
 	return text
 }
 
+// StreamCut returns the byte boundary before a possible split secret.
+// Check longer candidates before consuming a complete shorter match.
+// The caller must still mask both parts before recording them.
+func (r Redactor) StreamCut(text string) int {
+next:
+	for i := 0; i < len(text); {
+		for _, secret := range r.secrets {
+			if secret == "" {
+				continue
+			}
+			if strings.HasPrefix(text[i:], secret) {
+				i += len(secret)
+				continue next
+			}
+			if strings.HasPrefix(secret, text[i:]) {
+				return i
+			}
+		}
+		i++
+	}
+	return len(text)
+}
+
 // Text masks text and bounds it for a shared record.
 func (r Redactor) Text(text string) string {
 	return takeChars(r.mask(text), MaxSharedTextChars)

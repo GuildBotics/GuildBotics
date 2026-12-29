@@ -11,8 +11,6 @@ import (
 	"guildbotics/go/internal/server/ops/commands"
 )
 
-const transcriptFile = "transcripts.yml"
-
 func transcriptSizes(area base.Area, dir string) (int64, int64) {
 	var size, count int64
 	entries, _ := area.ReadDir(dir)
@@ -85,7 +83,7 @@ func (a *API) transcriptSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if put {
 		_, err = service.Repository.Write(nil, nil, func(view config.View, w *base.Writer) error {
-			path, err := view.Path(transcriptFile)
+			path, err := view.Path(commands.TranscriptFile)
 			if err != nil {
 				return err
 			}
@@ -96,7 +94,7 @@ func (a *API) transcriptSettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	snapshot, err := service.Repository.ReadConfig(transcriptFile)
+	snapshot, err := service.Repository.ReadConfig(commands.TranscriptFile)
 	if err != nil {
 		a.setupError(w, r, err)
 		return
@@ -108,7 +106,7 @@ func (a *API) transcriptSettings(w http.ResponseWriter, r *http.Request) {
 		stored, _ = value.(map[string]any)
 	}
 	detail := "standard"
-	if d, ok := stored["detail"].(string); ok && strings.EqualFold(strings.TrimSpace(d), "full") {
+	if commands.FullTranscript(stored) {
 		detail = "full"
 	}
 	area := base.WorkspaceArea(root)
