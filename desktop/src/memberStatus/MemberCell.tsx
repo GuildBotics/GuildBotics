@@ -2,11 +2,12 @@ import { DisclosureRow, DisclosureButton } from "../ui/Disclosure";
 import { Group, Stack, Table, Text, Tooltip } from "@mantine/core";
 import type { TFunction } from "i18next";
 
-import { useId, useState, type CSSProperties, type ReactNode } from "react";
+import { Fragment, useId, useState, type CSSProperties, type ReactNode } from "react";
 import { Trans, useTranslation } from "react-i18next";
 import {
   memberAvatarUrl,
   type CliAgentUsage,
+  type CliAgentUsageResponse,
   type MemberRateLimit,
   type TeamSummary,
 } from "../api/client";
@@ -24,9 +25,27 @@ import {
   StateBadge,
   Time,
 } from "../repository/components/common";
+import { machineRows, useMachines } from "../repository/machines";
+import { useRunnerLabel } from "../repository/query/hooks";
 import { Heading } from "../ui/Header";
 
 type Member = TeamSummary["members"][number];
+
+// A shared weekly reset identifies a subscription even when the readings
+// differ. Without one, keep the machine separate.
+function claudeReadings(machines: NonNullable<CliAgentUsageResponse["machines"]>) {
+  const readings = new Map<string, { machine: string; usage: CliAgentUsage }>();
+  for (const { machine, usage } of machines) {
+    if (!usage) continue;
+    const reset = usage.windows.find((w) => w.window === "week")?.resets_at;
+    const key = reset || machine;
+    const previous = readings.get(key);
+    if (!previous || Date.parse(usage.checked_at) > Date.parse(previous.usage.checked_at)) {
+      readings.set(key, { machine, usage });
+    }
+  }
+  return [...readings.values()];
+}
 
 export function MemberCell({
   member,
@@ -47,9 +66,17 @@ export function MemberCell({
   const usage = useMemberCliAgentUsage(member.person_id, true);
   const name = shownName(member.name);
   const agent = [cli, turn?.model, turn?.effort].filter(Boolean).join(" · ");
-  const machines = usage?.machines;
-  const first = machines?.find((row) => row.usage);
-  const machineName = (name: string) => (name === HUB_MACHINE ? t("memberStatus.usage.hub") : name);
+  const readings = usage?.machines && claudeReadings(usage.machines);
+  const label = useRunnerLabel();
+  const machines = useMachines(30000, !!readings?.length).data;
+  const rows = machines ? machineRows(machines, [], label) : [];
+  const readingTitle = (name: string, sample: CliAgentUsage) => {
+    const row = rows.find((r) => (r.hub ? name === HUB_MACHINE : r.machine?.runner === name));
+    const display = row?.name || label(name);
+    const title =
+      display !== name ? display : name === HUB_MACHINE ? t("memberStatus.usage.hub") : "";
+    return [title, usageReadingStatus(sample, false, true, t)].filter(Boolean).join(" · ");
+  };
   const guide = (
     <Text size="xs" c="dimmed">
       {t("memberStatus.usage.claudeGuide")}
@@ -113,24 +140,15 @@ export function MemberCell({
                 </Text>
               )
             )}
-            {machines &&
-              (first?.usage ? (
-                <>
-                  <Text size="xs" c="dimmed" truncate>
-                    {[
-                      machineName(first.machine),
-                      usageReadingStatus(first.usage, false, true, t),
-                      machines.length > 1 &&
-                        t("memberStatus.usage.moreMachines", { count: machines.length - 1 }),
-                    ]
-                      .filter(Boolean)
-                      .join(" · ")}
-                  </Text>
-                  <MemberUsageMeters usage={first.usage} current refreshing={false} />
-                </>
-              ) : (
-                guide
-              ))}
+            {readings?.length === 0 && guide}
+            {readings?.map(({ machine, usage: sample }) => (
+              <Fragment key={machine}>
+                <Text size="xs" c="dimmed" truncate>
+                  {readingTitle(machine, sample)}
+                </Text>
+                <MemberUsageMeters usage={sample} current refreshing={false} />
+              </Fragment>
+            ))}
             {reading && (
               <MemberUsageMeters usage={reading} current={current} refreshing={refreshing} />
             )}
@@ -160,13 +178,13 @@ export function MemberCell({
                     .join(" · ")}
                 </Text>
               )}
-              {machines?.map(({ machine, usage: sample }) => (
+              {readings?.length === 0 && guide}
+              {readings?.map(({ machine, usage: sample }) => (
                 <Stack gap="xxs" key={machine}>
                   <Text size="sm" fw={500} style={{ overflowWrap: "anywhere" }}>
-                    {machineName(machine)}
-                    {sample && " · " + usageReadingStatus(sample, false, true, t)}
+                    {readingTitle(machine, sample)}
                   </Text>
-                  {sample ? <MemberUsageTable usage={sample} current /> : guide}
+                  <MemberUsageTable usage={sample} current />
                 </Stack>
               ))}
               {ticketLoadError && <ErrorMessage message={ticketLoadError} />}
