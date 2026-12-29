@@ -551,3 +551,115 @@ func TestGitHubLandingSweepRechecksSettingsAndContinuesAfterWebhookTimeout(t *te
 		})
 	}
 }
+
+func TestLocalAutolandRecordsMergeFailureUntilOwnerMerges(t *testing.T) {
+	t.Parallel()
+	w := branviltest.NewWorld(t, nil)
+	path := openAutolandPull(w, "feature")
+	lock := branvil.Layout(w.Data).RepoDir(branviltest.Repo) + "/refs/heads/main.lock"
+	if err := os.WriteFile(lock, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	setRepoAutoland(w, w.RepoPath(), true)
+	waitForLanding(t, w, func() bool { return w.OK(path, w.Owner).S("landing", "next") == "owner_fix_auto" })
+	p := w.OK(path, w.Owner)
+	if detail := p.S("landing", "next_detail"); detail == "" || detail != p.S("landing", "error") {
+		t.Fatal(p)
+	}
+	if err := os.Remove(lock); err != nil {
+		t.Fatal(err)
+	}
+	got := w.Want(200, "POST", path+"/merge", w.Owner, mergeInputFor(p))
+	if !got.B("merged") || !got.Null("landing", "error") {
+		t.Fatal(got)
+	}
+}
+
+func publishedFeature(t *testing.T) (*branviltest.World, *branviltest.GitHub, string) {
+	w, gh := githubAutoland(t, nil)
+	gh.Checks("mergeable_state", "blocked")
+	path := openAutolandPull(w, "feature")
+	w.Want(200, "POST", path+"/publish", w.Owner, mergeInputFor(w.OK(path, w.Owner)))
+	refreshGitHub(w)
+	return w, gh, path
+}
+
+func TestGitHubSyncResumesAfterLostPushResponse(t *testing.T) {
+	t.Parallel()
+	w, gh, path := publishedFeature(t)
+	// Resume with both refs advanced but only the old push recorded.
+	// Stop polling while the two repositories are updated separately.
+	w.Stop()
+	w.Git("commit", "--allow-empty", "-qm", "next")
+	head := w.Git("rev-parse", "HEAD")
+	gh.RepoGit("fetch", w.Work, "feature:refs/heads/feature")
+	w.Git("--git-dir", branvil.Layout(w.Data).RepoDir(branviltest.Repo), "fetch", w.Work, "feature:refs/heads/feature")
+	w.Restart()
+	refreshGitHub(w)
+	if p := w.OK(path, w.Owner); p.S("upstream", "pushed") != head || !p.Null("upstream", "stopped") {
+		t.Fatal(p.At("upstream"))
+	}
+}
+
+func TestGitHubSyncStillReadsChecks(t *testing.T) {
+	t.Parallel()
+	for _, problem := range []string{"account", "text", "close"} {
+		t.Run(problem, func(t *testing.T) {
+			w, gh, path := publishedFeature(t)
+			body := "changed"
+			if problem != "text" {
+				if err := w.Vault.Delete(branvil.NewSecrets(w.Vault, w.Data).Account("mira", "github")); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				body = "[Hub](/api/v1/workspaces)"
+			}
+			var head string
+			if problem == "close" {
+				w.Want(200, "POST", path+"/close", w.Owner, nil)
+			} else {
+				w.Want(200, "PATCH", path, w.Mira, map[string]any{"public_text": map[string]string{"title": "feature", "body": body}})
+				head = w.PushChange("feature", "feature.txt", "two")
+			}
+			gh.Checks("check_runs", []any{map[string]any{"id": 71, "name": "tests", "status": "completed", "conclusion": "failure"}})
+			refreshGitHub(w)
+			p := w.OK(path, w.Mira).At("upstream")
+			if p.S("error") == "" || p.S("checks", 0, "name") != "tests" || gh.Pull().S("body") != "body" {
+				t.Error(p)
+			}
+			if problem == "text" && (p.S("pushed") != head || gh.RepoGit("rev-parse", "feature") != head) {
+				t.Error("new head was not sent")
+			}
+		})
+	}
+}
+
+func TestGitHubLandingReportsEachFailedCheckOnce(t *testing.T) {
+	t.Parallel()
+	w, gh, path := publishedFeature(t)
+	var checks []any
+	for i, name := range []string{"build", "lint"} {
+		url := "https://github.test/log/" + name
+		checks = append(checks, map[string]any{"id": 70 + i, "name": name, "status": "completed", "conclusion": "failure", "html_url": url})
+		gh.Checks("check_runs", checks)
+		refreshGitHub(w)
+		comments := func() []branviltest.J { return w.OK(path+"/comments", w.Mira).Items("items") }
+		waitForLanding(t, w, func() bool { return len(comments()) >= i+1 })
+		got := comments()
+		if len(got) != i+1 || !strings.Contains(got[i].S("body"), url) || i > 0 && strings.Contains(got[i].S("body"), "build") {
+			t.Error(got)
+		}
+	}
+}
+
+func TestGitHubSyncSendsTextDespitePushError(t *testing.T) {
+	t.Parallel()
+	w, gh, path := publishedFeature(t)
+	gh.Account(fixtureWriter, "api-only")
+	w.PushChange("feature", "feature.txt", "two")
+	w.Want(200, "PATCH", path, w.Mira, map[string]any{"public_text": map[string]string{"title": "New", "body": "updated"}})
+	refreshGitHub(w)
+	if p := w.OK(path, w.Mira); p.S("upstream", "error") == "" || gh.Pull().S("body") != "updated" {
+		t.Fatalf("push error=%v, body=%s", !p.Null("upstream", "error"), gh.Pull().S("body"))
+	}
+}

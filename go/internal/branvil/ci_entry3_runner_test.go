@@ -19,6 +19,7 @@ import (
 	"guildbotics/go/internal/runner"
 	"guildbotics/go/internal/runner/executor"
 	"guildbotics/go/internal/runner/executor/executortest"
+	"guildbotics/go/internal/runner/workspace"
 )
 
 // The real runner loop against the service's runner API, with the fake
@@ -509,4 +510,68 @@ func TestRunnerReturnsPRCheckOnCommitPressure(t *testing.T) {
 	if got := w.check("build"); got.S("conclusion") != "success" || len(fake.Ran()) != 1 {
 		t.Fatalf("after recovery: %v", got)
 	}
+}
+
+const runnerJob = "[[jobs]]\nname='test'\nimage='alpine'\ncommands=['echo ok']\n"
+
+func TestRunnerReusesOnlyMatchingImages(t *testing.T) {
+	t.Parallel()
+	w := newRunnerWorld(t, runnerJob, 30, nil)
+	e := executortest.NewFake()
+	if !w.once(e) || w.check("test").S("conclusion") != "success" {
+		t.Fatal("missing source")
+	}
+	original := w.head
+	for _, changed := range []bool{false, true} {
+		w.Git("commit", "--allow-empty", "-qm", "same tree")
+		w.PushTo(branviltest.Repo, "ci")
+		w.head = w.Git("rev-parse", "HEAD")
+		e.ChangeImageOnResolve.Store(changed)
+		if !w.once(e) {
+			t.Fatal("no claim")
+		}
+		check := w.check("test")
+		if changed && check.S("status") == "queued" {
+			if !w.once(e) {
+				t.Fatal("no execution after deferral")
+			}
+			check = w.check("test")
+		}
+		if check.S("conclusion") != "success" {
+			t.Fatal(check)
+		}
+		if changed {
+			if !check.Null("reused_from") || len(e.Ran()) != 2 {
+				t.Fatal(check)
+			}
+		} else if check.S("reused_from", "sha") != original || len(e.Ran()) != 1 {
+			t.Fatal(check)
+		}
+	}
+}
+
+func TestRunnerPublishesPendingCacheOnlyAfterMerge(t *testing.T) {
+	t.Parallel()
+	w := newRunnerWorld(t, runnerJob+"cache={paths=['deps'],key_files=['README.md']}\n", 30, nil)
+	e := executortest.NewFake()
+	cache := workspace.NewCache(filepath.Join(w.runner.WorkDir, "cache"), time.Now)
+	if !w.once(e) {
+		t.Fatal("no job")
+	}
+	assertCache := func(staged, visible int) {
+		t.Helper()
+		pending, err := cache.Pending()
+		if err != nil || len(pending) != staged {
+			t.Fatalf("pending %v: %v", pending, err)
+		}
+		groups, ok, err := cache.PublishedGroups()
+		if err != nil || !ok || len(groups) != visible {
+			t.Fatalf("visible %v: %v", groups, err)
+		}
+	}
+	assertCache(1, 0)
+	path := landPath(w.World, 1)
+	w.Want(200, "POST", path+"/merge", w.Owner, mergeInputFor(w.OK(path, w.Owner)))
+	w.once(e)
+	assertCache(0, 1)
 }

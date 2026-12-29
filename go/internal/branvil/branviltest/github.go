@@ -439,3 +439,10 @@ func (g *GitHub) readPullHead(repo string, pull map[string]any) {
 		pull["head"] = map[string]string{"sha": sha}
 	}
 }
+
+// OpenPull seeds an existing pull request on the fake host.
+func (g *GitHub) OpenPull(branch, login string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.pulls[GitHubRepo] = append(g.pulls[GitHubRepo], map[string]any{"number": len(g.pulls[GitHubRepo]) + 1, "state": "open", "branch": branch, "user": map[string]string{"login": login}})
+}
