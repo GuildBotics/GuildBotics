@@ -210,6 +210,13 @@ func TestAgentAwaitedChecksResumeAfterFailureOrNewHead(t *testing.T) {
 		t.Fatalf("new head did not resume %+v", got)
 	}
 	after := time.Now()
+	for _, delay := range []time.Duration{time.Hour, -time.Hour} {
+		limited := statusReason(t, base.WorkflowStatusFields{Reason: base.ReasonRateLimited, PersonID: "rowan", RetryAfterAt: after.Add(delay).Format(time.RFC3339Nano)})
+		held := branvil.NewRunHistory([]branvil.RecordedRun{run, {StartedAt: &after, States: []branvil.RecordedState{{URL: p.URL, Status: limited}}}})
+		if task := refresh(a.RefreshPullRequest(ctx, p.URL, held)); (delay > 0 && task != nil) || (delay < 0 && (task == nil || task.Resumes == nil)) {
+			t.Fatalf("checks after rate limit %v: %+v", delay, task)
+		}
+	}
 	newHistory := branvil.NewRunHistory([]branvil.RecordedRun{run, {URL: p.URL, StartedAt: &after, Completed: true}})
 	if got := refresh(a.RefreshPullRequest(ctx, p.URL, newHistory)); got != nil {
 		t.Fatalf("later completed run did not consume wait %+v", got)
@@ -262,11 +269,11 @@ func TestAgentCollectingDraftsAndTicketResumeAfterMerge(t *testing.T) {
 		t.Fatalf("links %v", links)
 	}
 	at := time.Now()
-	historyFor := func(person, identity string) branvil.RunHistory {
+	historyFor := func(person, identity string, later ...branvil.RecordedRun) branvil.RunHistory {
 		status := statusReason(t, base.WorkflowStatusFields{Reason: base.ReasonWorkRemaining,
 			PersonID: person, WorkKind: "ticket", WorkIdentity: identity})
-		return branvil.NewRunHistory([]branvil.RecordedRun{{URL: child.URL, StartedAt: &at, Completed: true,
-			States: []branvil.RecordedState{{URL: child.URL, Status: status}}}})
+		return branvil.NewRunHistory(append([]branvil.RecordedRun{{URL: child.URL, StartedAt: &at, Completed: true,
+			States: []branvil.RecordedState{{URL: child.URL, Status: status}}}}, later...))
 	}
 	history := historyFor("rowan", child.URL)
 	for _, h := range []branvil.RunHistory{{}, history} {
@@ -293,6 +300,14 @@ func TestAgentCollectingDraftsAndTicketResumeAfterMerge(t *testing.T) {
 	}
 	if got := refresh(a.RefreshTicket(ctx, child.URL, history)); got == nil || got.TriggerReason != "working_lane" {
 		t.Fatalf("closed PR did not resume remainder %+v", got)
+	}
+	later := at.Add(time.Second)
+	for _, reason := range []base.WorkflowStatusReason{base.ReasonAsking, base.ReasonBlocked, base.ReasonAwaitingChecks, base.ReasonCompleted} {
+		status := statusReason(t, base.WorkflowStatusFields{Reason: reason, PersonID: "rowan", WorkKind: "ticket", WorkIdentity: child.URL})
+		h := historyFor("rowan", child.URL, branvil.RecordedRun{URL: child.URL, StartedAt: &later, Completed: true, States: []branvil.RecordedState{{URL: child.URL, Status: status}}})
+		if got := refresh(a.RefreshTicket(ctx, child.URL, h)); got != nil {
+			t.Fatalf("reselected after %s: %+v", reason, got)
+		}
 	}
 	agentResult[branvil.Written[*branvil.CommentView]](t)(b.CommentTicket(ctx, child.URL, "comment", nil))
 	if got := refresh(a.RefreshTicket(ctx, child.URL, history)); got == nil || got.TriggerReason != "issue_comment" {

@@ -58,6 +58,7 @@ type Options struct {
 	Host         *branvil.App
 	AttemptLimit int
 	Chat         ChatReceiver
+	CheckSecrets func() error
 	// Stopping reports the server's shutdown after any earlier drain.
 	Stopping func() bool
 }
@@ -77,18 +78,19 @@ type ChatWork struct {
 }
 
 type running struct {
-	id          string
-	settings    Settings
-	opts        Options
-	stop        context.CancelFunc
-	cancel      context.CancelCauseFunc
-	interrupt   context.CancelFunc
-	interrupted <-chan struct{}
-	done        chan struct{}
-	lock        *base.FileLock
-	members     []*member
-	events      execution.EventBus
-	ownSession  bool
+	id                string
+	settings          Settings
+	opts              Options
+	stop              context.CancelFunc
+	cancel            context.CancelCauseFunc
+	interrupt         context.CancelFunc
+	interrupted       <-chan struct{}
+	done              chan struct{}
+	lock              *base.FileLock
+	members           []*member
+	events            execution.EventBus
+	ownSession        bool
+	receptionFailedAt string
 	// place is the manual slot a manual ticket run holds.
 	place *commands.Place
 }
@@ -148,6 +150,11 @@ func (s *Service) Start(ctx context.Context, opts Options) error {
 	settings, err := ReadSettings(ws)
 	if err != nil {
 		return &StartError{Code: "service_settings_invalid", Err: err}
+	}
+	if opts.CheckSecrets != nil {
+		if err := opts.CheckSecrets(); err != nil {
+			return err
+		}
 	}
 	path := filepath.Join(opts.Setting.Data, "run", "service.lock")
 	lock, err := execution.TakeLock(ctx, path)
@@ -255,9 +262,21 @@ func (s *Service) serve(run *running, stop, ctx context.Context, subscription *b
 	for _, member := range run.members {
 		if run.settings.EventQueue && run.opts.Chat != nil {
 			reception.Go(func() {
-				if err := run.opts.Chat.Receive(stop, member.person); err != nil && stop.Err() == nil {
-					run.opts.Setting.Log.Warn("chat receiver stopped", "person", member.person, "error", err)
-				}
+				var err error
+				defer func() {
+					panicked := recover() != nil
+					s.mu.Lock()
+					defer s.mu.Unlock()
+					if stop.Err() != nil {
+						return
+					}
+					run.opts.Setting.Log.Error("chat receiver stopped unexpectedly", "person", member.person, "panic", panicked, "error", err)
+					if run.receptionFailedAt == "" {
+						run.receptionFailedAt = base.FormatRFC3339(s.now().UTC())
+						run.announceEvents("failed", s.state)
+					}
+				}()
+				err = run.opts.Chat.Receive(stop, member.person)
 			})
 		}
 		workers.Go(func() {
@@ -482,7 +501,7 @@ func (r *running) announce(status Status) {
 }
 
 func (r *running) announceEvents(phase string, status Status) {
-	payload := eventStatus(status, phase)
+	payload := eventStatus(status, phase, r.receptionFailedAt)
 	// Stopped, nothing is received any more.
 	if r.opts.Chat != nil && phase != "stopped" {
 		r.opts.Chat.Status(payload)
@@ -490,10 +509,16 @@ func (r *running) announceEvents(phase string, status Status) {
 	r.events.Publish("events."+phase, payload, execution.Origin{Source: "events", Attributes: map[string]any{"service_run_id": r.id}})
 }
 
-func eventStatus(status Status, phase string) map[string]any {
-	m := statusObject(Status{State: phase, Running: phase != "stopped"})
+func eventStatus(status Status, phase, failedAt string) map[string]any {
+	if phase == "running" && failedAt != "" {
+		phase = "failed"
+	}
+	m := statusObject(Status{State: phase, Running: phase != "stopped" && phase != "failed"})
 	if phase != "stopped" || status.EventQueue != nil && *status.EventQueue {
 		m["started_at"], m["stopped_at"], m["cycle_count"] = status.Started, status.Stopped, status.Cycles
+	}
+	if phase == "failed" {
+		m["stopped_at"], m["error"] = failedAt, base.T("en", "app_api.errors.service_worker_failed")
 	}
 	m["target"], m["subscription_count"], m["listener_count"], m["events_drained_count"] = "events", 0, 0, 0
 	m["events_auth_failed_count"], m["events_auth_failed_persons"], m["events_chat_provider"] = 0, []string{}, ""
@@ -513,10 +538,10 @@ func (s *Service) View() map[string]any {
 	}
 	scheduled["events_auth_failed_persons"], scheduled["events_missing_credential_persons"], scheduled["events_chat_provider"] = []string{}, []string{}, ""
 	routines := make([]heartbeat, 0)
-	phase := "stopped"
+	phase, failedAt := "stopped", ""
 	if run := s.current; run != nil {
 		if run.settings.EventQueue && status.State == "running" {
-			phase = "running"
+			phase, failedAt = "running", run.receptionFailedAt
 		}
 		for _, m := range run.members {
 			if row := m.heartbeat.Load(); row != nil {
@@ -525,7 +550,7 @@ func (s *Service) View() map[string]any {
 		}
 	}
 	scheduled["member_routines"] = routines
-	events := eventStatus(status, phase)
+	events := eventStatus(status, phase, failedAt)
 	if run := s.current; run != nil && run.opts.Chat != nil {
 		run.opts.Chat.Status(events)
 	}

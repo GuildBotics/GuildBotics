@@ -652,6 +652,7 @@ func (m *member) reviewLimit(ctx context.Context, r *running, task *branvil.Task
 	}
 	payload := map[string]any{"run_id": trace.ID(), "count": count,
 		"pull_request": map[string]any{"url": task.URL, "label": task.Label, "title": task.Title}}
+	started := base.FormatRFC3339(r.opts.Setting.Now().UTC())
 	trace.ReviewLimit(payload, func() {
 		changed, err := m.code.ConvertPullToDraft(ctx, task.URL)
 		if !changed && err == nil {
@@ -687,6 +688,22 @@ func (m *member) reviewLimit(ctx context.Context, r *running, task *branvil.Task
 				setting.Log.Warn("cannot record review limit activity", "error", err)
 			}
 		}
-		m.notify(ctx, r, task, nil, trace.ID(), "review_limit", comment, body)
+		if reason == base.ReasonFailed {
+			setting := r.opts.Setting
+			finished := base.FormatRFC3339(setting.Now().UTC())
+			hold := map[string]any{"target": map[string]any{"kind": "pull_request", "url": task.URL}, "status": status.Payload(), "url": comment}
+			record := observability.RunRecord{
+				RunID: trace.ID(), WorkKind: "pull_request_review", WorkIdentity: observability.WorkIdentity{"pull_request_url": task.URL},
+				ExecutionMode: observability.Autonomous, MemberID: m.person, DeviceID: setting.InstanceID,
+				Source: "review_limit", StartedAt: started, FinishedAt: &finished, Status: observability.Failed,
+			}
+			if err := base.NewSharedWrites(setting.IdentityRoot, setting.Workspace).Transaction(func(w *base.Writer) error {
+				_, err := observability.OpenRunStore(setting.Workspace).Append(w, record, map[string]any{"kind": "evidence", "evidence_type": "work_held", "payload": hold}, finished, observability.Redactor{})
+				return err
+			}); err != nil {
+				setting.Log.Warn("cannot record review limit hold", "error", err)
+			}
+		}
+		m.notify(ctx, r, task, nil, trace.ID(), string(reason), comment, body)
 	})
 }

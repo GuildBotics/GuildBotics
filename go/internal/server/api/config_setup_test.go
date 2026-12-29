@@ -206,6 +206,7 @@ func TestConfigProjectRejectsUnavailableSecretStore(t *testing.T) {
 			}
 			cipher := filepath.Join(f.Workspace(), ".guildbotics", "local", "secrets.enc.json")
 			before := configBytes(t, f.config(), cipher)
+			check(f, "POST", "/scheduler/start", nil)
 			check(f, "GET", "/config/project", nil)
 			check(f, "PUT", "/config/project", map[string]any{"config_dir": f.config(), "language": "en",
 				"description": "refused update", "provider_api_keys": map[string]string{"openai": "sk-replacement"}})

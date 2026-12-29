@@ -111,6 +111,14 @@ func (l *slackListener) DrainEvents() []ChatEvent {
 	return sortedEvents(events)
 }
 
+// A listener reports unexpected exits through Terminated. A panic in a
+// socket helper must also stop the parent receive loop.
+func guardListener(cancel context.CancelFunc) {
+	if recover() != nil && cancel != nil {
+		cancel()
+	}
+}
+
 // receive connects again a second after each failure or disconnection. An
 // app token Slack refuses ends it for good; an HTTP 401 does not.
 func (l *slackListener) receive(ctx context.Context, run *slackRun) {
@@ -119,6 +127,7 @@ func (l *slackListener) receive(ctx context.Context, run *slackRun) {
 		l.setConnected(false)
 		close(run.done)
 	}()
+	defer guardListener(nil)
 	for {
 		conn, err := l.open(ctx)
 		if failure, ok := errors.AsType[*slackError](err); ok && failure.kind == slackAuth && failure.code != "unauthorized" {
@@ -128,7 +137,7 @@ func (l *slackListener) receive(ctx context.Context, run *slackRun) {
 		}
 		if err == nil {
 			l.setConnected(true)
-			l.session(ctx, conn)
+			l.session(ctx, conn, run.cancel)
 			l.setConnected(false)
 			_ = conn.CloseNow()
 		}
@@ -161,12 +170,13 @@ func (l *slackListener) open(ctx context.Context) (*websocket.Conn, error) {
 
 // session receives until the connection ends, the reception is canceled, or
 // a ping goes unanswered. Only the pong of the ping counts as an answer.
-func (l *slackListener) session(ctx context.Context, conn *websocket.Conn) {
+func (l *slackListener) session(ctx context.Context, conn *websocket.Conn, stop context.CancelFunc) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	frames := make(chan []byte)
 	go func() {
 		defer close(frames)
+		defer guardListener(stop)
 		for {
 			kind, data, err := conn.Read(ctx)
 			if err != nil {
@@ -195,6 +205,7 @@ func (l *slackListener) session(ctx context.Context, conn *websocket.Conn) {
 			deadline = time.Now().Add(slackKeepalive)
 			pong = make(chan error, 1)
 			go func(deadline time.Time) {
+				defer guardListener(stop)
 				ctx, cancel := context.WithDeadline(ctx, deadline)
 				defer cancel()
 				pong <- conn.Ping(ctx)

@@ -164,14 +164,20 @@ func (s *serviceChat) member(person string) (string, map[string]any, *integratio
 
 func (s *serviceChat) Receive(ctx context.Context, person string) error {
 	provider, metadata, factory, err := s.member(person)
-	if factory == nil || err != nil {
+	if factory == nil && err == nil {
+		<-ctx.Done()
+		return nil
+	}
+	if err != nil {
 		return err
 	}
 	writes := base.NewSharedWrites(s.setting.IdentityRoot, s.setting.Workspace)
 	writes.Timeout = 0
-	return s.connections.Receive(ctx, chat.Store{Writes: writes}, provider, person, metadata, factory, s.setting.Now, func(channel, state string) error {
+	return s.connections.Receive(ctx, chat.Store{Writes: writes}, provider, person, metadata, factory, s.setting.Now, func(channel, state string) {
 		at := s.setting.Now()
-		return s.heartbeat.Save(provider, person, channel, state, at, at)
+		if err := s.heartbeat.Save(provider, person, channel, state, at, at); err != nil {
+			s.setting.Log.Warn("cannot save chat receiver heartbeat", "person", person, "error", err)
+		}
 	}, func(status chat.Reception) { s.reception.Store(person, status) })
 }
 
