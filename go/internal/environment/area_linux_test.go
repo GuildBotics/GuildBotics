@@ -75,16 +75,24 @@ unshare --mount=run/areas/one --propagation private sh -ec '
 	try() { if "$@" 2>/dev/null; then echo yes; else echo no; fi; }
 	nested="unshare --user --map-root-user --mount --pid --net --fork"
 	echo sandbox $(try $nested true)
-	echo sysctl $(try sh -c "echo 1 > /proc/sys/net/ipv4/ip_forward")
-	echo new proc $(try $nested mount -t proc proc /mnt)
+	echo sysctl read-only $(try grep -q " /proc/sys ro," /proc/self/mountinfo)
 	echo cgroup $(try $nested --cgroup true)
 	grep CapBnd /proc/self/status'
+# The host of the test may cover a /proc too, which only its root can remove.
+# See what the area covers instead of mounting a new one.
+exec "$python" -I -c '
+import ctypes, os, sys
+with open(sys.argv[1], "rb") as ns:
+    os.setns(ns.fileno())
+    ctypes.CDLL(None).umount2(b"/", 2)
+    os.setns(ns.fileno())
+print("covered", *sorted(os.listdir("/")))' "$dir/run/areas/one"
 `
 	args := append(strings.Fields(namespaces), "--mount-proc", python, "-I", "-c", layers, script,
 		dir, paths.Replace(areaScript), paths.Replace(areaHelper), python)
 	cmd := exec.Command(args[0], args[1:]...)
 	out, err := cmd.CombinedOutput()
-	const want = "sandbox yes\nsysctl no\nnew proc no\ncgroup no\nCapBnd:\t0000000080000000\n"
+	const want = "sandbox yes\nsysctl read-only yes\ncgroup no\nCapBnd:\t0000000080000000\ncovered first old\n"
 	if err != nil || string(out) != want {
 		t.Fatalf("%v\n%s", err, out)
 	}
