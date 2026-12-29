@@ -86,6 +86,7 @@ type Setting struct {
 // and code, and its message, which is Reason when set, else the sentence of
 // Key (app_api.errors.<Code> when empty) with Params.
 type Refusal struct {
+	WorkBusy                            bool
 	Status                              int
 	Code                                string
 	Key                                 string
@@ -406,7 +407,7 @@ func (s *Started) Run(ctx context.Context) (Ran, *Refusal) {
 	case err != nil:
 		if busy, ok := errors.AsType[*execution.WorkBusy](err); ok {
 			if s.record.Source != "manual" {
-				return Ran{}, refused(409, "execution_deferred")
+				return Ran{}, &Refusal{Status: 409, Code: "execution_deferred", WorkBusy: true}
 			}
 			item, _ := busy.Target["url"].(string)
 			if item == "" {
