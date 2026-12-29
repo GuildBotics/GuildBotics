@@ -146,7 +146,7 @@ func start(t testing.TB, dataDir string, vault branvil.Vault, baseURL string, ho
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc, err := branvil.Open(cfg, vault, baseURL, GitPath(t))
+	svc, err := branvil.Open(t.Context(), cfg, vault, baseURL, GitPath(t))
 	if err != nil {
 		_ = listener.Close()
 		t.Fatal(err)

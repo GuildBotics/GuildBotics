@@ -38,7 +38,7 @@ func serveCrashFixture() int {
 		panic(err)
 	}
 	cfg.Failpoint = os.Getenv("GUILDBOTICS_FAILPOINT")
-	svc, err := branvil.Open(cfg, &branvil.MemoryVault{}, baseURL, os.Args[2])
+	svc, err := branvil.Open(context.Background(), cfg, &branvil.MemoryVault{}, baseURL, os.Args[2])
 	if err != nil {
 		panic(err)
 	}

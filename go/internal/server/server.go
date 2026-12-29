@@ -266,6 +266,7 @@ func (s *Server) Serve() (*Held, error) {
 		select {
 		case <-shutdown.Cancelled():
 			work.Cancel()
+			s.api.MemberWork.Cancel()
 			s.api.StopService(true, false)
 		case <-cancelled:
 		}
@@ -325,6 +326,11 @@ func (s *Server) Serve() (*Held, error) {
 			}
 		}
 		drained()
+	}
+	// Running commands and CI can still report results until both have drained.
+	s.api.MemberWork.Close()
+	s.api.MemberWork.Wait()
+	if embedded != nil {
 		embedded.CloseEvents()
 		closing, closed := context.WithTimeout(context.Background(), embeddedCloseTimeout)
 		if network.Shutdown(closing) != nil {

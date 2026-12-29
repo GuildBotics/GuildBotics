@@ -45,7 +45,7 @@ func memberRunHost(t *testing.T) (*branviltest.Server, *memberruns.Hub) {
 		t.Fatal(err)
 	}
 	url := "http://" + listener.Addr().String()
-	service, err := branvil.Open(cfg, &branvil.MemoryVault{}, url, branviltest.GitPath(t))
+	service, err := branvil.Open(t.Context(), cfg, &branvil.MemoryVault{}, url, branviltest.GitPath(t))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -331,8 +331,9 @@ func TestServerKeepsItsLockThroughDrainAndReleasesItAfterForcedWorkCancels(t *te
 
 // embedded is a code host that records what the server asks of it.
 type embedded struct {
-	mu    sync.Mutex
-	calls []string
+	mu                sync.Mutex
+	calls             []string
+	draining, drained chan struct{}
 }
 
 func (e *embedded) record(call string) {
@@ -344,9 +345,16 @@ func (e *embedded) record(call string) {
 func (e *embedded) ServeHTTP(w http.ResponseWriter, _ *http.Request) {
 	w.WriteHeader(http.StatusTeapot)
 }
-func (e *embedded) Drain(context.Context) error { e.record("drain"); return nil }
-func (e *embedded) CloseEvents()                { e.record("close events") }
-func (e *embedded) Close()                      { e.record("close") }
+func (e *embedded) Drain(context.Context) error {
+	e.record("drain")
+	if e.draining != nil {
+		close(e.draining)
+		<-e.drained
+	}
+	return nil
+}
+func (e *embedded) CloseEvents() { e.record("close events") }
+func (e *embedded) Close()       { e.record("close") }
 
 func get(t *testing.T, s *Server, path string) int {
 	t.Helper()
@@ -363,7 +371,8 @@ func TestEmbeddedRoutesAreUnavailableUntilPreparationFinishes(t *testing.T) {
 	for _, fails := range []bool{true, false} {
 		opts := options(t)
 		prepared := make(chan struct{})
-		host := &embedded{}
+		opts.WorkspaceRoot = t.TempDir()
+		host := &embedded{draining: make(chan struct{}), drained: make(chan struct{})}
 		opts.CodeHost = &CodeHost{Prepare: func(ctx context.Context, _ *auth.Auth, _ string, _ *MemberRuns, _ Roster) (Embedded, error) {
 			<-prepared
 			if fails {
@@ -409,7 +418,21 @@ func TestEmbeddedRoutesAreUnavailableUntilPreparationFinishes(t *testing.T) {
 				}
 				time.Sleep(10 * time.Millisecond)
 			}
+			identity, err := workspace.EnsureWorkspaceIdentity(opts.IdentityRoot, s.api.Selected().Workspace, time.Now())
+			if err != nil {
+				t.Fatal(err)
+			}
+			body, err := base.CompactJSON(protocol.MemberRequest{Version: base.BuildVersion(), WorkspaceID: identity.WorkspaceID, Arguments: []string{"help"}})
+			if err != nil {
+				t.Fatal(err)
+			}
 			s.Stop(false)
+			<-host.draining
+			status := call(t, s, "POST", "/member/run", body)
+			close(host.drained)
+			if status != http.StatusOK {
+				t.Errorf("member during CI drain: %d", status)
+			}
 			if err := <-serving; err != nil {
 				t.Error(err)
 			}

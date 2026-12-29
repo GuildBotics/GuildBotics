@@ -19,6 +19,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/base/basetest"
@@ -546,4 +547,27 @@ func TestDiagnosticsOnClientAndStoppedHub(t *testing.T) {
 	}
 	grant(auth.Member)
 	deny("client", env, "cli.server.machine_role")
+}
+
+func TestCLIServiceWaitsForWorkBeyondRequestTimeout(t *testing.T) {
+	t.Parallel()
+	for _, action := range []string{"start", "stop"} {
+		t.Run(action, func(t *testing.T) {
+			t.Parallel()
+			p := newCLIPeer(t, func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/scheduler/"+action {
+					t.Errorf("unexpected path %s", r.URL.Path)
+				}
+				select {
+				case <-time.After(11 * time.Second):
+					io.WriteString(w, "{}")
+				case <-r.Context().Done():
+					t.Error("client left before work finished")
+				}
+			})
+			if out, err := basetest.Command(t, "guildbotics", p.env, "service", action).CombinedOutput(); err != nil {
+				t.Fatalf("%v: %s", err, out)
+			}
+		})
+	}
 }
