@@ -318,6 +318,9 @@ func (a *App) publishUpstreamLocked(ctx context.Context, repo *Repo, number uint
 	if len(v.Landing.Blockers) != 0 {
 		reasons := make([]string, 0, len(v.Landing.Blockers))
 		for _, b := range v.Landing.Blockers {
+			if b.Code == "publish_requirements" {
+				return nil, errConflictCode("no_account", "%s", b.Message)
+			}
 			reasons = append(reasons, b.Code+": "+b.Message)
 		}
 		return nil, errConflictCode("not_mergeable", "%s", strings.Join(reasons, "; "))
@@ -751,7 +754,7 @@ func (a *App) upstreamLanding(repo *Repo, p *Pull, v *landingView) error {
 		return err
 	}
 	if !hasAccount {
-		v.condition(false, "publish_requirements", "Publishing requires the default base and an author account on the host.")
+		v.condition(false, "publish_requirements", base.T("en", "integrations.branvil.api.github_account_missing", "member", p.Author))
 	}
 	following := a.upstreamView(repo).Following
 	if x != nil {

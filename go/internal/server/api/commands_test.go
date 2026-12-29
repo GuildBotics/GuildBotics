@@ -236,6 +236,9 @@ func TestARunThatFailsAnswersHowItEnded(t *testing.T) {
 		{"command", func(context.Context) (wire.CommandReplyJson, error) {
 			return wire.CommandReplyJson{TextOutput: "said", Failure: &wire.CommandReplyJsonFailure{Command: true, Type: "ValueError", Message: "No language."}}, nil
 		}, http.StatusBadRequest, `{"code":"command_error","context":{"trace_id":"ID"},"message":"No language."}`, "CommandError"},
+		{"empty command error", func(context.Context) (wire.CommandReplyJson, error) {
+			return wire.CommandReplyJson{Failure: &wire.CommandReplyJsonFailure{Command: true, Type: "CommandError"}}, nil
+		}, http.StatusBadRequest, `{"code":"command_error","context":{"trace_id":"ID"},"message":"コマンドを実行できませんでした。"}`, "CommandError"},
 		{"runtime", func(context.Context) (wire.CommandReplyJson, error) {
 			return wire.CommandReplyJson{}, &vm.Failure{Key: "intelligences.agent_environment.runtime.start_failed",
 				Params: []string{"memory_mib", "4096", "cpus", "2"}, Cause: errors.New("secret details"), Runtime: true}

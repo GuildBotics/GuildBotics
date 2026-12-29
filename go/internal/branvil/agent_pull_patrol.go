@@ -2,6 +2,7 @@ package branvil
 
 import (
 	"context"
+	"log/slog"
 	"slices"
 	"strings"
 	"time"
@@ -79,7 +80,7 @@ func (a *Agent) refreshPull(ctx context.Context, url string, history RunHistory,
 	if err != nil {
 		return nil, err
 	}
-	if a.CheckPush(path) != nil {
+	if a.checkScope(path) != nil {
 		return nil, nil
 	}
 	return agentCall(ctx, a, "pulls_get", func(c *caller) (*Task, error) {
@@ -99,7 +100,7 @@ func (a *Agent) refreshPull(ctx context.Context, url string, history RunHistory,
 }
 
 func (a *Agent) pullCandidate(ctx context.Context, c *caller, p *PullView, activity *Activity, history RunHistory, recipient bool) (*Task, error) {
-	if p.HeadSHA == "" || a.CheckPush(p.Repository) != nil || p.State != "open" || p.Draft {
+	if p.HeadSHA == "" || a.checkScope(p.Repository) != nil || p.State != "open" || p.Draft {
 		return nil, nil
 	}
 	repo, err := a.app.visible(c, p.Repository)
@@ -138,6 +139,7 @@ func (a *Agent) pullCandidate(ctx context.Context, c *caller, p *PullView, activ
 						if ctx.Err() != nil {
 							return nil, ctx.Err()
 						}
+						slog.Warn("skipping pull with unreadable checks", "repo", p.Repository, "pull", p.Number)
 						return nil, nil
 					}
 					if r.Required != nil && *r.Required == HeadChecksRunning {

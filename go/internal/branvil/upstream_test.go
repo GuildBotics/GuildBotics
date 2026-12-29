@@ -768,7 +768,7 @@ type unavailableUpstreamVault struct {
 }
 
 func (v unavailableUpstreamVault) Get(key string) (string, bool, error) {
-	if key == v.unreadable {
+	if key == v.unreadable || strings.HasPrefix(key, "webhook_") {
 		return "", false, fmt.Errorf("fixture vault read failure")
 	}
 	return v.Vault.Get(key)
@@ -784,9 +784,22 @@ func TestGitHubVaultFailureIsReportedAtTheAPI(t *testing.T) {
 	key := branvil.NewSecrets(w.Vault, w.Data).Account("alice", "github")
 	w.Stop()
 	w.Server = branviltest.Start(t, w.Data, unavailableUpstreamVault{w.Vault, key})
+	hook := "/admin/webhook"
+	if got := w.OK(hook, w.Owner); !strings.Contains(got.S("problem"), "fixture vault read failure") {
+		t.Error(got)
+	}
+	target := "https://example.invalid/private-hook"
+	if got := w.Want(503, "PUT", hook, w.Owner, map[string]string{"url": target}); !strings.Contains(got.S("error", "message"), "fixture vault write failure") || strings.Contains(got.String(), target) {
+		t.Error(got)
+	}
 	status, out := w.Call("PUT", w.RepoPath()+"/upstream", w.Owner, upstreamSetting())
 	branviltest.WantError(t, status, out, 409, "no_account", "unreadable credential")
-	w.Want(503, "PUT", "/members/mira/accounts/github", w.Owner, map[string]string{"token": fixtureWriter})
+	if !strings.Contains(fmt.Sprint(out), "fixture vault read failure") {
+		t.Error(out)
+	}
+	if got := w.Want(503, "PUT", "/members/mira/accounts/github", w.Owner, map[string]string{"token": fixtureWriter}); !strings.Contains(got.String(), "fixture vault write failure") {
+		t.Error(got)
+	}
 	if m := w.OK("/members/mira", w.Owner); len(m.Items("accounts")) != 0 {
 		t.Fatal(m)
 	}
@@ -932,5 +945,41 @@ func TestGitHubCommitAuthorsUseConfiguredAccountAndLocalMember(t *testing.T) {
 		if got := w.OK(w.RepoPath()+"/commits/"+sha, w.Owner).S("author_member"); got != fixture.member {
 			t.Errorf("%s: %q", fixture.email, got)
 		}
+	}
+}
+
+func TestGitHubConnection(t *testing.T) {
+	t.Parallel()
+	server := httptest.NewServer(http.NotFoundHandler())
+	server.Close()
+	w := branviltest.NewWorld(t, func(data string) {
+		if err := os.WriteFile(branvil.Layout(data).ConfigFile(), fmt.Appendf(nil, "[upstream.github]\napi_url=%q\n", server.URL), 0600); err != nil {
+			t.Fatal(err)
+		}
+	})
+	got := w.Want(503, "PUT", "/members/mira/accounts/github", w.Owner, map[string]string{"token": fixtureWriter})
+	if !strings.Contains(got.String(), "connection refused") || strings.Contains(got.String(), fixtureWriter) {
+		t.Error(got)
+	}
+}
+
+func TestGitHubPublicationNeedsAccountAndActions(t *testing.T) {
+	t.Parallel()
+	w, gh := githubWorld(t)
+	configureUpstream(w)
+	w.PushChange("feature", "f.txt", "x\n")
+	pull := w.OpenPull("feature", nil)
+	path := landPath(w, 1)
+	status, out := w.Call("POST", path+"/publish", w.Owner, mergeInputFor(pull))
+	branviltest.WantError(t, status, out, 409, "no_account", "missing author account")
+	if !strings.Contains(fmt.Sprint(out), "mira") {
+		t.Error(out)
+	}
+	w.Want(200, "PUT", "/members/mira/accounts/github", w.Owner, map[string]string{"token": fixtureWriter})
+	gh.Checks("workflow_runs", http.StatusForbidden)
+	w.Want(200, "POST", path+"/publish", w.Owner, mergeInputFor(pull))
+	w.Want(200, "POST", w.RepoPath()+"/upstream/refresh", w.Mira, nil)
+	if reason := w.OK(path, w.Owner).S("upstream", "error"); !strings.Contains(reason, "Actions") {
+		t.Errorf("checks: %q", reason)
 	}
 }

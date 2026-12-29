@@ -34,7 +34,7 @@ func (a *App) webhookStatus(c *caller) (webhookView, error) {
 	}
 	value, found, err := a.secrets.Vault.Get(a.secrets.Webhook())
 	if err != nil {
-		problem := "Cannot read the webhook credential."
+		problem := base.T("en", "integrations.branvil.api.webhook_read", "reason", err.Error())
 		return webhookView{Problem: &problem}, nil
 	}
 	a.webhookMu.Lock()
@@ -71,7 +71,7 @@ func (a *App) updateWebhook(c *caller, input *webhookInput) (webhookView, error)
 		err = a.secrets.Vault.Set(name, u.String())
 	}
 	if err != nil {
-		return webhookView{}, errUnavailable("The webhook credential could not be changed.")
+		return webhookView{}, errUnavailable("%s", base.T("en", "integrations.branvil.api.webhook_write", "reason", err.Error()))
 	}
 	a.setWebhookProblem(nil)
 	a.Events.Publish("upstream", "", "")
@@ -101,7 +101,7 @@ func deliverConfiguredWebhook(ctx context.Context, secrets Secrets, client *http
 	}
 	to, set, err := secrets.Vault.Get(secrets.Webhook())
 	if err != nil {
-		return false, errors.New("cannot read the webhook credential")
+		return false, errors.New(base.T("en", "integrations.branvil.api.webhook_read", "reason", err.Error()))
 	}
 	if !set {
 		return false, nil

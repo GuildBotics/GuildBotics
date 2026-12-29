@@ -506,11 +506,12 @@ func serviceFailure(language string, err error, mask observability.Redactor, com
 	return failure
 }
 
-// SelectionFailure records a service error before a command has started.
-func (r *Runner) SelectionFailure(setting Setting, language string, err error) error {
+// SelectionFailure supplies the manual reply and the patrol diagnostic
+// when work selection fails before a command has started.
+func (r *Runner) SelectionFailure(setting Setting, language string, err error) (*Refusal, error) {
 	mask, complete := r.NotificationMask(setting, nil)
 	failure := serviceFailure(language, err, mask, complete)
-	return &failure.trace
+	return commandError(mask.Text(failure.reason), nil), &failure.trace
 }
 
 func (s *Started) runTraced(ctx context.Context) (Ran, *Refusal) {
@@ -707,7 +708,7 @@ func (s *Started) run(ctx context.Context) (wire.CommandReplyJson, error) {
 		return wire.CommandReplyJson{}, commandFailure{originalConfigError(copied, err)}
 	}
 	if s.diagnostic && !c.Access.ReadOnly {
-		return wire.CommandReplyJson{}, commandFailure{errors.New(base.T(s.language, "app_api.errors.command_error"))}
+		return wire.CommandReplyJson{}, commandFailure{errors.New(base.T(s.language, "app_api.errors.diagnostic_read_only"))}
 	}
 	if s.defaultCwd && !c.Access.ReadOnly {
 		files, err := environment.PrepareRunFiles(s.setting.Data, c.RunID)

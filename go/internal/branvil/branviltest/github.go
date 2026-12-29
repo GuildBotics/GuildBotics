@@ -391,6 +391,10 @@ func (g *GitHub) serve(w http.ResponseWriter, r *http.Request) {
 			items := g.checks[r.URL.Path+"?"+r.URL.Query().Get("filter")]
 			if items == nil {
 				items = g.checks[key]
+				if status, ok := items.(int); ok {
+					write(status, nil)
+					return
+				}
 			}
 			if items == nil {
 				items = []any{}

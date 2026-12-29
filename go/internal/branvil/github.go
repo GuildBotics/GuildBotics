@@ -7,16 +7,20 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
+	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"regexp"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -65,6 +69,10 @@ type upstreamUser struct {
 type githubError struct {
 	status  int
 	message string
+}
+
+func (e *githubError) accessDenied() bool {
+	return e.status == 401 || e.status == 403 || e.status == 404
 }
 
 func (e *githubError) Error() string { return e.message }
@@ -176,9 +184,43 @@ func (g *githubHost) requestAs(ctx context.Context, method string, who upstreamU
 	}
 	resp, err := g.http.Do(req)
 	if err != nil {
-		return nil, &githubError{0, "GitHub could not be reached."}
+		// Transport errors may contain the request URL or peer-supplied text.
+		key := "integrations.branvil.api.github_unreachable"
+		var dns *net.DNSError
+		var timeout net.Error
+		switch {
+		case errors.As(err, &timeout) && timeout.Timeout():
+			key = "integrations.branvil.api.github_timeout"
+		case errors.As(err, &dns):
+			key = "integrations.branvil.api.github_dns"
+		case errors.Is(err, syscall.ECONNREFUSED):
+			key = "integrations.branvil.api.github_refused"
+		case githubTLSFailure(err):
+			key = "integrations.branvil.api.github_tls"
+		}
+		return nil, &githubError{0, base.T("en", key)}
 	}
 	return resp, nil
+}
+
+func githubTLSFailure(err error) bool {
+	var certificate *tls.CertificateVerificationError
+	var record tls.RecordHeaderError
+	if errors.As(err, &certificate) || errors.As(err, &record) {
+		return true
+	}
+	// TLS over TCP wraps alerts in net.OpError with a private cause.
+	// An HTTPS proxy can add another operation around the alert.
+	for {
+		op, ok := errors.AsType[*net.OpError](err)
+		if !ok {
+			return false
+		}
+		if op.Op == "remote error" || op.Op == "local error" {
+			return true
+		}
+		err = op.Err
+	}
 }
 
 func githubFailure(resp *http.Response, token string) error {
