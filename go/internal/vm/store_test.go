@@ -7,6 +7,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -209,6 +210,29 @@ func mixedImage(ctx context.Context, c *vmtest.Checks, home, root string) {
 	// Leave the catalog on the second version and restore the first cache entry.
 	c.Expect(os.WriteFile(cache, previous, 0o600) == nil, "restore metadata")
 	_, err := r.InspectImage(ctx, vmtest.SweepTag)
-	c.Expect(err != nil, "accepted stale metadata")
-	c.Expect(r.SweepImages(ctx, nil) != nil, "swept inconsistent images")
+	for _, problem := range []error{err, r.SweepImages(ctx, nil)} {
+		key, _ := commandKey(problem)
+		c.Expect(key == "image_cache_mismatch", "stale metadata: %v", problem)
+	}
+	// The image list wraps the cache failure. Keep the reference and cause in both languages.
+	for _, change := range []func() error{
+		func() error { return os.WriteFile(cache, []byte("{"), 0o600) },
+		func() error { return os.Remove(cache) },
+	} {
+		if err := change(); err != nil {
+			c.Expect(false, "%v", err)
+			return
+		}
+		_, err := r.Images(ctx, "", runtime.GOARCH)
+		outer, ok := errors.AsType[*Failure](err)
+		inner, found := errors.AsType[*Failure](errors.Unwrap(err))
+		if !ok || !found || inner.Key != runtimeKeys+"image_cache_unreadable" || inner.Cause == nil {
+			c.Expect(false, "cache read: %v", err)
+			continue
+		}
+		for _, lang := range []string{"ja", "en"} {
+			message := outer.Text(lang)
+			c.Expect(strings.Contains(message, vmtest.SweepTag) && strings.Contains(message, inner.Cause.Error()), "%s: %s", lang, message)
+		}
+	}
 }

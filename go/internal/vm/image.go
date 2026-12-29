@@ -107,8 +107,11 @@ func (r *Runtime) verifyImage(image *msb.ImageHandle) error {
 	if err == nil {
 		err = json.Unmarshal(data, &cached)
 	}
-	if err != nil || cached.Digest == "" || cached.Digest != image.ManifestDigest() {
-		return failure("build_image_changed", err, "reference", image.Reference())
+	if err != nil {
+		return failure("image_cache_unreadable", err, "reference", image.Reference())
+	}
+	if cached.Digest == "" || cached.Digest != image.ManifestDigest() {
+		return failure("image_cache_mismatch", nil, "reference", image.Reference())
 	}
 	return nil
 }
