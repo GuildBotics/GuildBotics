@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json/v2"
 	"errors"
 	"log/slog"
 	"runtime"
@@ -109,16 +108,12 @@ func (r *Runtime) BuildSnapshot(ctx context.Context, b Build) (string, error) {
 			"memory_mib", strconv.FormatUint(uint64(b.MemoryMiB), 10), "cpus", strconv.Itoa(int(b.CPUs)))
 	}
 	defer m.Close()
-	name, err := m.builtName(ctx, b)
-	if err != nil {
-		return "", failure("build_failed", err)
-	}
 	path, err := runRecipe(ctx, b.Steps, b.Output, func(ctx context.Context, script string) (int, error) {
 		return m.RunScript(ctx, script, b.Home, b.Output)
 	}, func() error {
 		return m.sandbox.StopWithTimeout(ctx, stopTimeout)
 	}, func() (string, error) {
-		return captureSnapshot(ctx, m.log, b.Dir, name, m.name)
+		return r.captureSnapshot(ctx, b, m.name)
 	})
 	if _, read := errors.AsType[*Failure](err); err != nil && !read && ctx.Err() == nil {
 		err = failure("build_failed", err)
@@ -199,10 +194,10 @@ func (r *Runtime) builds() buildObjects {
 			return err
 		},
 		volumes: func(ctx context.Context) ([]string, error) {
-			volumes, err := sdkVolumes.list(ctx)
+			volumes, err := msb.ListVolumes(ctx)
 			names := make([]string, len(volumes))
 			for i, volume := range volumes {
-				names[i] = volume.name
+				names[i] = volume.Name()
 			}
 			return names, err
 		},
@@ -253,17 +248,11 @@ func reclaimBuilds(ctx context.Context, prefix string, objects buildObjects) err
 	return nil
 }
 
-// builtName is the name of the snapshot m builds: the image it booted on
-// names it unless that image is pulled, and must be the one b declares.
-func (m *Machine) builtName(ctx context.Context, b Build) (string, error) {
-	handle, err := msb.GetSandbox(ctx, m.name)
-	if err != nil {
-		return "", err
-	}
-	var config struct {
-		ManifestDigest string `json:"manifest_digest"`
-	}
-	if err := json.Unmarshal([]byte(handle.ConfigJSON()), &config); err != nil || config.ManifestDigest == "" {
+// Name a build from the image the SDK actually captured. The sandbox
+// configuration reports the requested image, not its resolved manifest.
+func (r *Runtime) builtName(ctx context.Context, b Build, capture *msb.Checkpoint) (string, error) {
+	manifest, err := capture.ImageManifestDigest(ctx)
+	if err != nil || manifest == "" {
 		return "", failure("build_no_manifest", err)
 	}
 	handles, err := msb.Image.List(ctx)
@@ -276,8 +265,8 @@ func (m *Machine) builtName(ctx context.Context, b Build) (string, error) {
 			images = append(images, listedImage{handle.Reference(), handle.ManifestDigest()})
 		}
 	}
-	name, err := builtName(b, config.ManifestDigest, images, func(reference string) (string, string, error) {
-		detail, err := m.runtime.inspect(ctx, reference)
+	return builtName(b, manifest, images, func(reference string) (string, string, error) {
+		detail, err := r.inspect(ctx, reference)
 		if err != nil {
 			return "", "", err
 		}
@@ -287,10 +276,6 @@ func (m *Machine) builtName(ctx context.Context, b Build) (string, error) {
 		}
 		return detail.ManifestDigest(), digest, nil
 	})
-	if err == nil && b.Digest != "" && name != b.Name(b.Digest) {
-		err = failure("build_not_declared", nil, "reference", b.Image)
-	}
-	return name, err
 }
 
 // listedImage is an image the runtime lists: its reference and manifest.
@@ -316,6 +301,9 @@ func builtName(b Build, manifest string, images []listedImage,
 		if held != "" {
 			break
 		}
+	}
+	if b.Digest != "" && held != b.Digest {
+		return "", failure("build_not_declared", nil, "reference", b.Image)
 	}
 	if b.Pull {
 		return b.Name(""), nil

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"io/fs"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -38,7 +37,7 @@ func (r *Runtime) SweepImages(ctx context.Context, indexed []string) error {
 		return failure("images_busy", nil)
 	}
 	defer lock.Release()
-	rows, err := msb.Snapshot.List(ctx)
+	rows, err := msb.ListSnapshots(ctx)
 	if err != nil {
 		return err
 	}
@@ -54,7 +53,7 @@ func (r *Runtime) SweepImages(ctx context.Context, indexed []string) error {
 		}
 	}
 	for _, dir := range dirs {
-		if _, err := msb.Snapshot.Reindex(ctx, dir); err != nil {
+		if _, err := msb.ReindexSnapshots(ctx, dir); err != nil {
 			return err
 		}
 	}
@@ -64,12 +63,16 @@ func (r *Runtime) SweepImages(ctx context.Context, indexed []string) error {
 		return err
 	}
 	for _, dir := range dirs {
-		artifacts, err := msb.Snapshot.ListDir(ctx, dir)
+		artifacts, err := msb.ListSnapshotsDir(ctx, dir)
 		if err != nil {
 			return err
 		}
 		for _, artifact := range artifacts {
-			if !protected[artifact.ImageManifestDigest()] {
+			digest, err := artifact.ImageManifestDigest(ctx)
+			if err != nil {
+				return err
+			}
+			if !protected[digest] {
 				return failure("snapshot_unprotected", nil, "path", artifact.Reference())
 			}
 		}
@@ -84,7 +87,7 @@ func (r *Runtime) SweepImages(ctx context.Context, indexed []string) error {
 
 // removeGoneRow removes the index's row of a snapshot that is no longer
 // there, unless a build in its directory may be putting a new one there.
-func removeGoneRow(ctx context.Context, row *msb.SnapshotHandle) error {
+func removeGoneRow(ctx context.Context, row *msb.Checkpoint) error {
 	path := row.Reference()
 	file, err := os.Open(filepath.Join(filepath.Dir(path), SnapshotBuildLock))
 	switch {
@@ -99,7 +102,7 @@ func removeGoneRow(ctx context.Context, row *msb.SnapshotHandle) error {
 		return err
 	}
 	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
-		return row.Remove(ctx, true)
+		return msb.RemoveSnapshot(ctx, path, true)
 	}
 	return nil
 }
@@ -107,18 +110,18 @@ func removeGoneRow(ctx context.Context, row *msb.SnapshotHandle) error {
 // snapshotImages are the manifest digests of the images the indexed
 // snapshots were built on; false when one of them cannot be opened.
 func snapshotImages(ctx context.Context) (map[string]bool, bool, error) {
-	rows, err := msb.Snapshot.List(ctx)
+	rows, err := msb.ListSnapshots(ctx)
 	if err != nil {
 		return nil, false, err
 	}
 	images, opened := map[string]bool{}, true
 	for _, row := range rows {
-		artifact, err := row.Open(ctx)
+		digest, err := row.ImageManifestDigest(ctx)
 		if err != nil {
 			opened = false
 			continue
 		}
-		images[artifact.ImageManifestDigest()] = true
+		images[digest] = true
 	}
 	return images, opened, nil
 }
@@ -152,27 +155,27 @@ func (r *Runtime) collectImages(ctx context.Context, keep map[string]bool) error
 
 // RemoveSnapshot removes the snapshot at path with the runtime's row of it.
 func (r *Runtime) RemoveSnapshot(ctx context.Context, path string) error {
-	return msb.Snapshot.Remove(ctx, path, true)
+	return msb.RemoveSnapshot(ctx, path, true)
 }
 
 // SnapshotImage is the manifest digest of the image the snapshot at path
 // was built on.
 func (r *Runtime) SnapshotImage(ctx context.Context, path string) (string, error) {
-	artifact, err := msb.Snapshot.Open(ctx, path)
+	artifact, err := msb.OpenSnapshot(ctx, path)
 	if err != nil {
 		return "", err
 	}
-	return artifact.ImageManifestDigest(), nil
+	return artifact.ImageManifestDigest(ctx)
 }
 
-// captureSnapshot captures the stopped microVM vm as dir's snapshot name.
-// The caller holds dir's build lock.
-func captureSnapshot(ctx context.Context, log *slog.Logger, dir, name, vm string) (string, error) {
-	captures := filepath.Join(dir, captureDir)
+// captureSnapshot captures the stopped microVM for b.
+// The caller holds the build lock of b.Dir.
+func (r *Runtime) captureSnapshot(ctx context.Context, b Build, vm string) (string, error) {
+	captures := filepath.Join(b.Dir, captureDir)
 	if _, err := os.Lstat(captures); err == nil {
 		// An interrupted build left it: listing settles the capture it was
 		// placing, which the index cannot once the capture is gone.
-		if _, err := msb.Snapshot.List(ctx); err != nil {
+		if _, err := msb.ListSnapshots(ctx); err != nil {
 			return "", err
 		}
 		if err := os.RemoveAll(captures); err != nil {
@@ -181,23 +184,25 @@ func captureSnapshot(ctx context.Context, log *slog.Logger, dir, name, vm string
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return "", err
 	}
-	captured, err := msb.Snapshot.Create(ctx, msb.SnapshotCreateOptions{
-		Name: name, FromSandbox: vm, DestDir: captures, Group: "build",
+	captured, err := msb.CreateSnapshot(ctx, msb.SnapshotCreateOptions{
+		FromSandbox: vm, DestDir: captures, Group: "build",
 	})
 	if err != nil {
 		return "", err
 	}
-	return placeSnapshot(ctx, log, dir, name, captured.Reference())
+	return r.placeSnapshot(ctx, b, captured)
 }
 
-// placeSnapshot moves the whole capture at captured to dir's snapshot name,
-// in place of the one there, and brings the index, which keeps its image,
-// in line.
-func placeSnapshot(ctx context.Context, log *slog.Logger, dir, name, captured string) (string, error) {
-	captures := filepath.Join(dir, captureDir)
-	path := filepath.Join(dir, name)
+// Verify the captured image before replacing the recipe's snapshot.
+func (r *Runtime) placeSnapshot(ctx context.Context, b Build, capture *msb.Checkpoint) (string, error) {
+	name, err := r.builtName(ctx, b, capture)
+	if err != nil {
+		return "", err
+	}
+	captures := filepath.Join(b.Dir, captureDir)
+	path := filepath.Join(b.Dir, name)
 	// As the index names it, which only a path still there tells.
-	captured, err := base.Canonicalize(captured)
+	captured, err := base.Canonicalize(capture.Reference())
 	if err != nil {
 		return "", err
 	}
@@ -214,13 +219,13 @@ func placeSnapshot(ctx context.Context, log *slog.Logger, dir, name, captured st
 	// The snapshot is in place; the next sweep settles what else stays.
 	err = os.RemoveAll(captures)
 	if err == nil {
-		_, err = msb.Snapshot.Reindex(ctx, dir)
+		_, err = msb.ReindexSnapshots(ctx, b.Dir)
 	}
 	if err == nil {
-		err = msb.Snapshot.Remove(ctx, captured, true)
+		err = msb.RemoveSnapshot(ctx, captured, true)
 	}
 	if err != nil {
-		log.Warn("the index of snapshots was not settled after a build", "error", err)
+		b.Log.Warn("the index of snapshots was not settled after a build", "error", err)
 	}
 	return path, nil
 }
@@ -228,13 +233,13 @@ func placeSnapshot(ctx context.Context, log *slog.Logger, dir, name, captured st
 // VolumeKeys are what follows prefix in the names of the runtime's named
 // volumes that start with it, sorted.
 func (r *Runtime) VolumeKeys(ctx context.Context, prefix string) ([]string, error) {
-	volumes, err := sdkVolumes.list(ctx)
+	volumes, err := msb.ListVolumes(ctx)
 	if err != nil {
 		return nil, err
 	}
 	var keys []string
 	for _, volume := range volumes {
-		if key, ok := strings.CutPrefix(volume.name, prefix); ok {
+		if key, ok := strings.CutPrefix(volume.Name(), prefix); ok {
 			keys = append(keys, key)
 		}
 	}

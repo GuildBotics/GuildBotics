@@ -330,7 +330,6 @@ fixture	go/internal/server/servertest/servertest.go Response.JSON Unmarshal x1
 propagated	go/internal/setup/intelligences.go IntelligenceConfig.slots ParseMapping x1
 fallback	go/internal/setup/members.go Setup.ReadMember Unmarshal x1
 input	go/internal/setup/members.go Setup.SaveMember Unmarshal x1
-propagated	go/internal/vm/build.go Machine.builtName Unmarshal x1
 propagated	go/internal/vm/flat.go Runtime.materializeFlat Unmarshal x1
 fallback	go/internal/vm/flat.go cachedImage.matches Unmarshal x1
 propagated	go/internal/vm/image.go Runtime.verifyImage Unmarshal x1

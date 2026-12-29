@@ -160,7 +160,16 @@ func placeCaptures(ctx context.Context, c *vmtest.Checks, home, root string) {
 		artifact, err := captured(ctx, dir, manifest)
 		indexed, _ := vmtest.Rows(ctx)
 		c.Expect(err == nil && len(indexed) == 1+i, "capture %d: %v %v", i, indexed, err)
-		path, err := placeSnapshot(ctx, discard(), dir, name, artifact)
+		capture, err := msb.OpenSnapshot(ctx, artifact)
+		if c.Expect(err == nil, "opening capture: %v", err); err != nil {
+			return
+		}
+		build := Build{Dir: dir, Log: discard(), Name: func(string) string { return name }, Digest: vmtest.Sha([]byte("other"))}
+		_, err = r.placeSnapshot(ctx, build, capture)
+		key, _ := commandKey(err)
+		c.Expect(key == "build_not_declared", "wrong image accepted: %v", err)
+		build.Digest = ""
+		path, err := r.placeSnapshot(ctx, build, capture)
 		c.Expect(err == nil && path == filepath.Join(dir, name), "placing %d: %s %v", i, path, err)
 		_, err = os.Lstat(filepath.Join(dir, captureDir))
 		c.Expect(errors.Is(err, fs.ErrNotExist), "capture %d stays: %v", i, err)

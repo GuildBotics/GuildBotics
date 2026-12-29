@@ -76,9 +76,9 @@ func Open(ctx context.Context, home string, files fs.FS) (*Runtime, error) {
 	if err := os.Chmod(home, 0o700); err != nil {
 		return nil, failure("not_placed", err, "home", home)
 	}
-	info, err := msb.DefaultBackendInfo()
-	if err == nil && info.Kind != msb.BackendLocal {
-		err = failure("backend_not_local", nil, "kind", string(info.Kind))
+	info, err := msb.ConfiguredContext()
+	if err == nil && info.Kind() != msb.ContextLocal {
+		err = failure("backend_not_local", nil, "kind", string(info.Kind()))
 	}
 	if err != nil {
 		return nil, failure("not_placed", err, "home", home)
