@@ -2,6 +2,7 @@ package client
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -102,7 +103,9 @@ func TestWindowsSupervisorTerminationStopsWorkerAndJob(t *testing.T) {
 			}
 			break
 		}
-		if !os.IsNotExist(err) || time.Now().After(deadline) {
+		// The rename can expose ready before Windows releases the handle.
+		retryable := os.IsNotExist(err) || errors.Is(err, windows.ERROR_SHARING_VIOLATION)
+		if !retryable || time.Now().After(deadline) {
 			t.Fatal(err)
 		}
 		time.Sleep(10 * time.Millisecond)
