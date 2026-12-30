@@ -1,39 +1,41 @@
 {
-  "models": {
-    "title": { "en": "Where data goes and what it costs", "ja": "送信先と料金" },
-    "basic": [
-      {
-        "en": "**What is sent** In addition to your own instructions, the text, conversations, source code and so on that GuildBotics uses for processing are also sent to the provider of the API you selected.",
-        "ja": "**送信する内容**　ご自身の指示に加え、GuildBotics が処理に使用する文章、会話、ソースコードなども、選択した API の提供元に送信されます。"
-      },
-      {
-        "en": "When it is used to judge whether to reply in a chat, the conversation of the thread, including other people's posts, is also sent, whether or not a reply is actually made.",
-        "ja": "チャットの返信判定に使用する場合は、実際に返信するかどうかにかかわらず、ほかの人の投稿を含むスレッドの会話も送信されます。"
-      },
-      {
-        "en": "**Charges** The charges follow the contract that applies to the API key of you or your organization.",
-        "ja": "**料金**　利用料金は、ご自身または所属組織の API キーに適用される契約に従います。"
-      }
-    ],
-    "details": [
-      {
-        "en": "**Using an API key** Use your own API key, or one that your organization has allowed you to use.",
-        "ja": "**API キーの利用**　ご自身または所属組織から利用を認められた API キーを使ってください。"
-      }
-    ],
+  "openai": {
+    "product": "OpenAI API",
+    "provider": "OpenAI",
     "links": [
       {
-        "label": { "en": "OpenAI Services Agreement", "ja": "OpenAI サービス契約" },
+        "label": {
+          "en": "OpenAI Services Agreement",
+          "ja": "OpenAI サービス契約"
+        },
         "url": "https://openai.com/policies/services-agreement/"
       },
       {
-        "label": { "en": "Service-specific terms", "ja": "サービス別の条件" },
+        "label": {
+          "en": "Service-specific terms",
+          "ja": "サービス別の条件"
+        },
         "url": "https://openai.com/policies/service-terms/"
-      },
+      }
+    ]
+  },
+  "anthropic": {
+    "product": "Anthropic API",
+    "provider": "Anthropic",
+    "links": [
       {
-        "label": { "en": "Anthropic Commercial Terms", "ja": "Anthropic 商用規約" },
+        "label": {
+          "en": "Anthropic Commercial Terms",
+          "ja": "Anthropic 商用規約"
+        },
         "url": "https://www.anthropic.com/legal/commercial-terms"
-      },
+      }
+    ]
+  },
+  "gemini": {
+    "product": "Gemini API",
+    "provider": "Google",
+    "links": [
       {
         "label": {
           "en": "Gemini API Additional Terms of Service",
@@ -41,14 +43,12 @@
         },
         "url": "https://ai.google.dev/gemini-api/terms"
       }
-    ]
-  },
-  "gemini": {
-    "title": {
-      "en": "Available regions and the data sent",
-      "ja": "利用できる地域と送信するデータ"
-    },
-    "basic": [
+    ],
+    "details": [
+      {
+        "en": "##### Gemini API availability and the data sent",
+        "ja": "##### Gemini API を利用できる地域と送信するデータ"
+      },
       {
         "en": "**Conditions of use** Developers can use the Gemini API for business purposes in the [available regions](https://ai.google.dev/gemini-api/docs/available-regions).",
         "ja": "**利用条件**　Gemini API は、[対象地域](https://ai.google.dev/gemini-api/docs/available-regions)で、開発者が業務目的で利用できます。"
@@ -71,54 +71,141 @@
       }
     ]
   },
-  "jev": {
-    "title": { "en": "Judging whether a reply is needed", "ja": "返信が必要かどうかの判定" },
+  "models": {
+    "title": {
+      "en": "{product} terms",
+      "ja": "{product} の利用条件"
+    },
+    "product": {
+      "en": "Model API",
+      "ja": "モデル API"
+    },
+    "provider": {
+      "en": "each provider",
+      "ja": "各提供元"
+    },
+    "recipient": {
+      "en": "the provider of the selected API",
+      "ja": "選択した API の提供元"
+    },
     "basic": [
       {
-        "en": "With the standard settings, when deciding whether to reply, the posts, the conversation of the thread, the questions for the judgment, the processing records and the IDs of the posts are sent to TypeSafe. They are sent even when no reply is made.",
-        "ja": "標準設定では、返信するかを決める段階で、投稿やスレッドの会話、判定用の質問、処理記録、投稿の ID を TypeSafe に送ります。返信しない場合も送信します。"
-      },
-      {
-        "en": "With the standard settings, the region where the data is processed is not fixed.",
-        "ja": "標準設定では、データの処理地域は固定されません。"
+        "en": "Before using {product}, review and follow the terms of {provider} that apply to your contract or your organization’s contract.",
+        "ja": "{product} を利用する際は、ご自身または所属組織の契約に適用される{company}の規約をご確認のうえ、遵守してください。"
       }
     ],
-    "links": [
+    "scope": {
+      "en": "To comply with the terms of {provider}, the GuildBotics development team reviews the published terms and official documentation for conditions and restrictions on using {product} in GuildBotics.",
+      "ja": "GuildBotics 開発チームは、{provider}の利用規約を遵守するため、公開されている規約や公式資料に基づき、GuildBotics での{api} の利用に適用される条件や制限を確認しています。"
+    },
+    "details": [
       {
-        "label": { "en": "TypeSafe Master Customer Agreement", "ja": "TypeSafe 顧客基本契約" },
-        "url": "https://typesafe.ai/legal/mca"
+        "en": "##### Using {product} in GuildBotics",
+        "ja": "##### GuildBotics で{api} を使う際の注意事項"
       },
       {
-        "label": { "en": "Models and processing regions", "ja": "モデルと処理地域" },
-        "url": "https://docs.typesafe.ai/models"
+        "en": "**What is sent** Your instructions and the text, conversations, source code and other material GuildBotics processes are sent to {recipient}.",
+        "ja": "**送信する内容**　ご自身の指示に加え、GuildBotics が処理に使用する文章、会話、ソースコードなども、{recipient}に送信されます。"
+      },
+      {
+        "en": "When it is used to judge whether to reply in a chat, the conversation of the thread, including other people's posts, is also sent, whether or not a reply is actually made.",
+        "ja": "チャットの返信判定に使用する場合は、実際に返信するかどうかにかかわらず、ほかの人の投稿を含むスレッドの会話も送信されます。"
+      },
+      {
+        "en": "**Charges** The charges follow the contract that applies to the API key of you or your organization.",
+        "ja": "**料金**　利用料金は、ご自身または所属組織の API キーに適用される契約に従います。"
+      },
+      {
+        "en": "**Using an API key** Use your own API key, or one that your organization has allowed you to use.",
+        "ja": "**API キーの利用**　ご自身または所属組織から利用を認められた API キーを使ってください。"
+      }
+    ],
+    "review": {
+      "en": "##### What GuildBotics has reviewed",
+      "ja": "##### GuildBotics での確認範囲"
+    },
+    "checked": {
+      "en": "Terms checked on",
+      "ja": "利用条件の確認日"
+    },
+    "limit": {
+      "en": "This review cannot guarantee compliance for every contract or use. Check that your plan and your organization’s rules allow your intended use.",
+      "ja": "この確認は、すべての契約や使い方での規約適合を保証するものではありません。ご利用のプランや所属組織のルールで、予定している使い方が認められているかご確認ください。"
+    }
+  },
+  "jev": {
+    "title": {
+      "en": "Jev terms",
+      "ja": "Jev の利用条件"
+    },
+    "basic": [
+      {
+        "en": "Before using Jev with the default settings, review and follow the TypeSafe terms that apply to your contract or your organization’s contract.",
+        "ja": "標準設定で Jev を利用する際は、ご自身または所属組織の契約に適用される TypeSafe の規約をご確認のうえ、遵守してください。"
+      },
+      {
+        "en": "[TypeSafe Master Customer Agreement](https://typesafe.ai/legal/mca)",
+        "ja": "[TypeSafe 顧客基本契約](https://typesafe.ai/legal/mca)"
+      }
+    ],
+    "scope": {
+      "en": "To comply with TypeSafe’s terms, the GuildBotics development team reviews the published terms and official documentation for conditions and restrictions on using Jev with the default GuildBotics settings.",
+      "ja": "GuildBotics 開発チームは、TypeSafe の利用規約を遵守するため、公開されている規約や公式資料に基づき、GuildBotics の標準設定で Jev を利用する際に適用される条件や制限を確認しています。"
+    },
+    "details": [
+      {
+        "en": "##### Using Jev in GuildBotics",
+        "ja": "##### GuildBotics で Jev を使う際の注意事項"
+      },
+      {
+        "en": "**Deciding whether to reply** With the standard settings, when deciding whether to reply, the posts, the conversation of the thread, the questions for the judgment, the processing records and the IDs of the posts are sent to TypeSafe. They are sent even when no reply is made.",
+        "ja": "**返信が必要かどうかの判定**　標準設定では、返信するかを決める段階で、投稿やスレッドの会話、判定用の質問、処理記録、投稿の ID を TypeSafe に送ります。返信しない場合も送信します。"
+      },
+      {
+        "en": "**Processing region** With the standard settings, the region where the data is processed is not fixed.",
+        "ja": "**処理地域**　標準設定では、データの処理地域は固定されません。"
+      },
+      {
+        "en": "[Models and processing regions](https://docs.typesafe.ai/models)",
+        "ja": "[モデルと処理地域](https://docs.typesafe.ai/models)"
       }
     ]
   },
   "slack": {
     "title": {
-      "en": "Conversations that are kept and sent to an AI",
-      "ja": "保存する会話と AI への送信"
+      "en": "Slack terms",
+      "ja": "Slack の利用条件"
     },
     "basic": [
       {
-        "en": "The posts of the channels you selected are kept on the Hub. GuildBotics does not encrypt the kept conversations on its own.",
-        "ja": "選んだチャンネルの投稿を Hub に保存します。GuildBotics は保存した会話を独自に暗号化しません。"
+        "en": "Before using Slack in GuildBotics, review and follow the Slack terms that apply to your contract or your organization’s contract.",
+        "ja": "GuildBotics で Slack を利用する際は、ご自身または所属組織の契約に適用される Slack の規約をご確認のうえ、遵守してください。"
       },
       {
-        "en": "To judge whether a reply is needed, the posts concerned and the conversation of the thread are sent to the AI provider you set. They are sent even when no reply is made. When work starts, they are also sent to the provider of the tool in charge.",
-        "ja": "返信が必要かを判断するため、対象の投稿やスレッドの会話を設定した AI の提供元に送ります。返信しない場合も送信します。作業が始まると担当ツールの提供元にも送ります。"
-      }
-    ],
-    "details": [
+        "en": "[Slack API Terms of Service](https://slack.com/intl/en-gb/terms-of-service/api)",
+        "ja": "[Slack API 利用規約](https://slack.com/intl/en-gb/terms-of-service/api)"
+      },
       {
         "en": "When you register and operate the Slack App, check the [Slack App Developer Policy](https://docs.slack.dev/developer-policy/).",
         "ja": "Slack App の登録・運用にあたっては、[Slack App 開発者ポリシー](https://docs.slack.dev/developer-policy/)をご確認ください。"
       }
     ],
-    "links": [
+    "scope": {
+      "en": "To comply with Slack’s terms, the GuildBotics development team reviews the published terms and official documentation for conditions and restrictions on using Slack in GuildBotics.",
+      "ja": "GuildBotics 開発チームは、Slack の利用規約を遵守するため、公開されている規約や公式資料に基づき、GuildBotics での Slack の利用に適用される条件や制限を確認しています。"
+    },
+    "details": [
       {
-        "label": { "en": "Slack API Terms of Service", "ja": "Slack API 利用規約" },
-        "url": "https://slack.com/intl/en-gb/terms-of-service/api"
+        "en": "##### Using Slack in GuildBotics",
+        "ja": "##### GuildBotics で Slack を使う際の注意事項"
+      },
+      {
+        "en": "**Stored conversations** The posts of the channels you selected are kept on the Hub. GuildBotics does not encrypt the kept conversations on its own.",
+        "ja": "**保存する会話**　選んだチャンネルの投稿を Hub に保存します。GuildBotics は保存した会話を独自に暗号化しません。"
+      },
+      {
+        "en": "**What is sent to AI providers** To judge whether a reply is needed, the posts concerned and the conversation of the thread are sent to the AI provider you set. They are sent even when no reply is made. When work starts, they are also sent to the provider of the tool in charge.",
+        "ja": "**AI への送信**　返信が必要かを判断するため、対象の投稿やスレッドの会話を設定した AI の提供元に送ります。返信しない場合も送信します。作業が始まると担当ツールの提供元にも送ります。"
       }
     ]
   }

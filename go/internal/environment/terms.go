@@ -61,10 +61,6 @@ type toolTerms struct {
 	Title    text     `json:"title"`
 	Basic    guidance `json:"basic"`
 	Details  guidance `json:"details"`
-	Links    []struct {
-		Label text   `json:"label"`
-		URL   string `json:"url"`
-	} `json:"links"`
 	// Method is the one way to sign in that GuildBotics uses. Login is the
 	// format in which the catalog says the login is kept.
 	Method struct {
@@ -106,12 +102,6 @@ type TermsNote struct {
 	Text    string `json:"text"`
 }
 
-// TermsLink is a page a person can read on.
-type TermsLink struct {
-	Label string `json:"label"`
-	URL   string `json:"url"`
-}
-
 // TermsRoute is the judgment of one use of a tool. ID is the subject of the
 // investigation it comes from. Status is what the provider's terms say, and
 // Offer whether GuildBotics offers the use.
@@ -146,7 +136,6 @@ type Terms struct {
 	Basic         string       `json:"basic"`
 	Details       string       `json:"details"`
 	Checked       string       `json:"checked"`
-	Links         []TermsLink  `json:"links"`
 	RoutesHeading string       `json:"routes_heading"`
 	Routes        []TermsRoute `json:"routes"`
 	Unread        string       `json:"unread"`
@@ -200,9 +189,6 @@ func (ledger termsLedger) words(judged toolTerms, pin, language string) *Terms {
 	if !pins(pin, judged.Version) {
 		terms.Checked += " " + label("changed")
 	}
-	for _, link := range judged.Links {
-		terms.Links = append(terms.Links, TermsLink{link.Label[language], link.URL})
-	}
 	for _, name := range uses {
 		use, route := ledger.Uses[name], judged.Routes[name]
 		worded := TermsRoute{Use: name, ID: route.ID, Name: use.Name[language], About: use.About[language],
@@ -238,36 +224,18 @@ func pins(pin, version string) bool {
 // The Markdown of the guidance that a terminal does not show as such.
 var (
 	termsLink    = regexp.MustCompile(`\[([^\]]+)\]\(([^)]+)\)`)
-	termsHeading = regexp.MustCompile(`(?m)^\*\*(.+?)\*\*[ 　]`)
+	termsHeading = regexp.MustCompile(`(?m)^##### `)
+	termsLabel   = regexp.MustCompile(`(?m)^\*\*(.+?)\*\*[ 　]`)
 )
 
 // plain words the guidance for a terminal.
 func plain(markdown string) string {
-	return termsHeading.ReplaceAllString(termsLink.ReplaceAllString(markdown, "$1 <$2>"), "$1\n")
+	markdown = termsHeading.ReplaceAllString(markdown, "")
+	markdown = termsLink.ReplaceAllString(markdown, "$1 <$2>")
+	return termsLabel.ReplaceAllString(markdown, "$1\n")
 }
 
 // String is the terms as the CLI prints them before the tool is used.
 func (t Terms) String() string {
-	var out strings.Builder
-	line := func(parts ...string) { out.WriteString(strings.Join(parts, "") + "\n") }
-	line(plain(t.Common), "\n\n", t.Title, "\n\n", plain(t.Basic), "\n\n", plain(t.Details), "\n\n", t.Checked, "\n")
-	for _, link := range t.Links {
-		line("- ", link.Label, " <", link.URL, ">")
-	}
-	line("\n", t.RoutesHeading)
-	for _, route := range t.Routes {
-		line("  - ", route.Name, " [", route.StatusText, " / ", route.OfferText, "]")
-		line("    ", route.About)
-		for _, note := range route.Notes {
-			line("    ", note.Heading, ": ", note.Text)
-		}
-		for _, source := range route.Sources {
-			unread := ""
-			if source.Unread {
-				unread = " (" + t.Unread + ")"
-			}
-			line("    ", source.Label, unread, " <", source.URL, ">")
-		}
-	}
-	return out.String()
+	return strings.Join([]string{t.Title, plain(t.Basic), t.Checked, plain(t.Common), plain(t.Details)}, "\n\n") + "\n"
 }

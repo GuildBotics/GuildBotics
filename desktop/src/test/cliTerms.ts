@@ -18,10 +18,9 @@ export function cliTerms(overrides: Partial<CliTerms> = {}): CliTerms {
     needs_hub: true,
     title: "Uses your own plan.",
     common: "Each tool comes from its provider.",
-    basic: "**Charges** Your plan is used. See the [prices](https://example.com/prices).",
-    details: "**Data** The provider keeps it.",
+    basic: "[Terms of use](https://example.com/terms)",
+    details: "**Charges** Your plan is used. See the [prices](https://example.com/prices).",
     checked: "Version 1.0.0 | Terms checked on 2026-12-26",
-    links: [{ label: "Terms of use", url: "https://example.com/terms" }],
     routes_heading: "Terms for each use",
     routes: [
       {

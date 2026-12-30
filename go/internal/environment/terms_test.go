@@ -93,13 +93,13 @@ func termsProblems(ledger termsLedger, tools []pinnedTool) []string {
 			}
 			blanks("", worded, func(path string) { report("%s %s: blank %s", tool.Name, language, path) })
 			for name, source := range judged.Sources {
-				if !strings.Contains(terms.String(), source.Label+" <"+source.URL+">\n") {
-					report("%s: source %s is not shown", tool.Name, name)
+				if !slices.ContainsFunc(terms.Routes, func(route TermsRoute) bool { return slices.Contains(route.Sources, source) }) {
+					report("%s: source %s is not referenced", tool.Name, name)
 				}
 			}
 		}
 		if len(judged.Routes) != len(uses) || len(ledger.Uses) != len(uses) {
-			report("%s: a route or use that is not shown", tool.Name)
+			report("%s: a route or use that is not referenced", tool.Name)
 		}
 		for name, source := range judged.Sources {
 			if !strings.HasPrefix(source.URL, "https://") {
@@ -182,7 +182,7 @@ func TestTermsLeftBehindByAChangeAreFound(t *testing.T) {
 			delete(ledger.Labels, "reason")
 			return tools
 		}},
-		{"use nobody shows", "codex: a route or use that is not shown", func(ledger *termsLedger, tools []pinnedTool) []pinnedTool {
+		{"untracked use", "codex: a route or use that is not referenced", func(ledger *termsLedger, tools []pinnedTool) []pinnedTool {
 			ledger.Tools["codex"].Routes["resell"] = ledger.Tools["codex"].Routes["own"]
 			return tools
 		}},
@@ -192,7 +192,7 @@ func TestTermsLeftBehindByAChangeAreFound(t *testing.T) {
 			ledger.Tools["codex"].Sources["auth"] = page
 			return tools
 		}},
-		{"evidence nobody reaches", "claude: source actions is not shown", func(ledger *termsLedger, tools []pinnedTool) []pinnedTool {
+		{"evidence nobody reaches", "claude: source actions is not referenced", func(ledger *termsLedger, tools []pinnedTool) []pinnedTool {
 			route := ledger.Tools["claude"].Routes["scheduled"]
 			route.Sources = []string{"consumer"}
 			ledger.Tools["claude"].Routes["scheduled"] = route

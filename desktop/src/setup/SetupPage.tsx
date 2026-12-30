@@ -1118,6 +1118,7 @@ function IntelligenceSection({
   }, [focusElement, focusedToolReady]);
   // The advanced editor writes different files from the basic settings above
   // it, but they are one screen to the user, so one button saves both.
+  const [additionalProviders, setAdditionalProviders] = useState<string[]>([]);
   const saveAdvanced = useRef<AdvancedSave | null>(null);
   const [savingSection, setSavingSection] = useState(false);
   const [sectionSaveError, setSectionSaveError] = useState<string>();
@@ -1242,6 +1243,10 @@ function IntelligenceSection({
                 </Popover>
               )}
             />
+            <ServiceTerms
+              service="models"
+              providers={[form.values.llmApiType, ...additionalProviders]}
+            />
           </Stack>
         </Card>
 
@@ -1275,6 +1280,7 @@ function IntelligenceSection({
               }}
               tools={tools}
               providers={providers}
+              onAdditionalProviders={setAdditionalProviders}
               teamLlmApiType={form.values.llmApiType}
               teamCliAgent={form.values.cliAgent}
               onLoadFailed={setAdvancedLoadFailed}
@@ -1689,41 +1695,33 @@ function DefaultProviderCards({
   const { t } = useTranslation();
   const failures = useInferenceFailures();
   return (
-    <>
-      <div className="option-card-grid">
-        {providers.map((option) => {
-          const available = isAvailable(option.provider);
-          return (
-            <OptionCard
-              key={option.provider}
-              label={option.label}
-              active={isActive(option.provider)}
-              enabled={available}
-              statusTone={available ? "neutral" : "warning"}
-              statusText={
-                available
-                  ? t("setup.intelligence.apiKeyConfigured")
-                  : t("setup.intelligence.apiKeyMissing")
-              }
-              disabledTooltip={t(
-                renderExtra
-                  ? "setup.intelligence.apiKeyMissingTooltip"
-                  : "setup.intelligence.memberApiKeyMissingTooltip",
-              )}
-              onSelect={onSelect ? () => onSelect(option.provider) : undefined}
-              extra={renderExtra?.(option)}
-              detail={<InferenceFailureNotice failure={failures.data?.llm[option.provider]} />}
-            />
-          );
-        })}
-      </div>
-      {onSelect && providers.some((option) => isActive(option.provider)) && (
-        <Stack gap="sm" mt="sm">
-          <ServiceTerms service="models" />
-          {isActive("gemini") && <ServiceTerms service="gemini" />}
-        </Stack>
-      )}
-    </>
+    <div className="option-card-grid">
+      {providers.map((option) => {
+        const available = isAvailable(option.provider);
+        return (
+          <OptionCard
+            key={option.provider}
+            label={option.label}
+            active={isActive(option.provider)}
+            enabled={available}
+            statusTone={available ? "neutral" : "warning"}
+            statusText={
+              available
+                ? t("setup.intelligence.apiKeyConfigured")
+                : t("setup.intelligence.apiKeyMissing")
+            }
+            disabledTooltip={t(
+              renderExtra
+                ? "setup.intelligence.apiKeyMissingTooltip"
+                : "setup.intelligence.memberApiKeyMissingTooltip",
+            )}
+            onSelect={onSelect ? () => onSelect(option.provider) : undefined}
+            extra={renderExtra?.(option)}
+            detail={<InferenceFailureNotice failure={failures.data?.llm[option.provider]} />}
+          />
+        );
+      })}
+    </div>
   );
 }
 
@@ -1809,6 +1807,7 @@ function IntelligenceEditor({
   llmProviderAvailability,
   providers,
   onRegisterSave,
+  onAdditionalProviders,
   teamLlmApiType,
   teamCliAgent,
   onLoadFailed,
@@ -1825,6 +1824,7 @@ function IntelligenceEditor({
   providers: LlmProviderInfo[];
   /** The enclosing section's save button drives this editor too. */
   onRegisterSave?: (advanced: AdvancedSave | null) => void;
+  onAdditionalProviders?: (providers: string[]) => void;
   teamLlmApiType?: string;
   teamCliAgent?: string;
   onLoadFailed: (failed: boolean) => void;
@@ -1898,6 +1898,16 @@ function IntelligenceEditor({
   };
   const config = activeDraftState?.config ?? query.data;
   const draft = config ? applyTeamDefaults(config) : null;
+  // Keep the team notice beside the default choice even when the editor is collapsed.
+  useEffect(() => {
+    if (!onAdditionalProviders || !config) return;
+    const paths = Object.entries(config.model_mapping)
+      .filter(([slot]) => slot !== "default")
+      .map(([, path]) => path);
+    onAdditionalProviders(
+      config.models.filter((model) => paths.includes(model.path)).map((model) => model.provider),
+    );
+  }, [config, onAdditionalProviders]);
   const teamConfig = useQuery({
     queryKey: ["intelligence-config", "team"],
     queryFn: () => getIntelligenceConfig(),
@@ -2411,12 +2421,6 @@ function IntelligenceEditor({
             }
           />
 
-          {/* The cards of the default provider show what all share, and the default slot's own. */}
-          {providerOf("default") !== "gemini" &&
-            modelSlots.some((slotKey) => providerOf(slotKey) === "gemini") && (
-              <ServiceTerms service="gemini" />
-            )}
-
           <Stack gap="sm">
             {modelSlots.map((slotKey) => {
               const path = draft.model_mapping[slotKey];
@@ -2644,6 +2648,9 @@ function IntelligenceEditor({
                   }
             }
           />
+          {!draft.inherited && (
+            <ServiceTerms service="models" providers={modelSlots.map(providerOf)} />
+          )}
         </Stack>
       </Card>
       <Card withBorder p="lg" id={cliCardsId} data-intelligence-anchor>

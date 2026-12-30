@@ -706,7 +706,23 @@ not be read is neither the same nor changed. For each change:
    left out until now. Then bring both languages, the screens, the CLI, `told`,
    `omitted` and the judgment in line. A change of the terms alone rewrites
    nothing. Whether a use is offered stays a human decision.
-7. Check the links apart from the texts, also those of the record and this
+   Keep route offers, judgments, reservations and sources in the record. This
+   supersedes the editorial instruction in #974 to show all route grounds.
+   If only the evidence changes, update the record alone. If it changes a
+   person's decision, or the provider requires notice, explain that specific
+   effect for the contract and implementation in use. Revisit omissions and
+   notices each time, without freezing the initial wording.
+7. For a guidance revision, compare the entire rendered settings in both
+   languages and the actual output of each affected `environment terms`
+   command, including text added by surrounding controls. Check the opening
+   terms links, scope, reviewed version and date, then relevant precautions,
+   with action instructions at the action. Check the order, labels, targets
+   and counts of inline links too. Exercise individual and combined providers,
+   added slots, switching and inheritance. Check the CLI tool's own `checked`
+   and `version`, and each service topic's `checked` used by the desktop
+   build. Preserve the last terms review date for editorial changes alone.
+   Use isolated fixtures. Daily monitoring alone needs no device or live setup.
+8. Check the links apart from the texts, also those of the record and this
    procedure. Of the links people open, `check` finds one that was dropped or
    replaced, one that is not among the `pages` and one that only one language
    has. `terms` finds whether a page of the record still opens, with its
@@ -856,8 +872,8 @@ of an exception, does not.
 
 For an AI CLI, `check` and `terms` also name its routes in `cli_terms.json`. When
 the answer is new, change what that file tells of them. A change of the words
-alone asks nobody to choose again. People chose a `choice`
-route by that text: when they have to choose again and no judgment changed,
+alone asks nobody to choose again. People choose the tool as a whole.
+When they have to choose again and no judgment changed,
 raise `revision` as section 2 says, and name them in the PR and on the ticket;
 a `withheld` one stays off until its own conditions are met, which nobody's
 choice replaces. Never accept a topic only to make the check pass. A new

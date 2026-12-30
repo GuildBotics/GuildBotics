@@ -67,8 +67,8 @@ it("rewords the terms of the tools when the display language changes", async () 
   }
 });
 
-const common = "Where data goes and what it costs";
-const gemini = "Available regions and the data sent";
+const common = "What GuildBotics has reviewed";
+const gemini = "Gemini API availability and the data sent";
 
 describe("IntelligenceEditor (team default)", () => {
   beforeEach(() => {
@@ -639,12 +639,10 @@ describe("IntelligenceEditor (team default)", () => {
     await openTeamIntelligenceAdvanced(user);
 
     expect(await screen.findByText(/reasoning_effort = high/)).toBeInTheDocument();
-    // OpenAI alone has what every model API shares, with the rest on request.
+    // OpenAI alone has what every model API shares, with both links visible.
     expect(screen.getByText(common)).toBeInTheDocument();
     expect(screen.queryByText(gemini)).not.toBeInTheDocument();
-    const service = screen.getByRole("link", { name: "Service-specific terms", hidden: true });
-    expect(service).not.toBeVisible();
-    await user.click(screen.getByText(t("setup.guidanceMore")));
+    const service = screen.getByRole("link", { name: "Service-specific terms" });
     expect(service).toBeVisible();
     expect(service).toHaveAttribute("href", "https://openai.com/policies/service-terms/");
 
@@ -666,7 +664,10 @@ describe("IntelligenceEditor (team default)", () => {
     expect(screen.queryByText(/reasoning_effort = high/)).not.toBeInTheDocument();
     // Choosing it adds its terms, once for the cards and the default slot.
     expect(screen.getByText(common)).toBeInTheDocument();
-    expect(within(screen.getByRole("alert", { name: gemini })).getByRole("list")).toBeVisible();
+    expect(
+      within(screen.getByRole("alert", { name: "Gemini API terms" })).getByRole("list"),
+    ).toBeVisible();
+    expect(screen.queryByRole("link", { name: "Service-specific terms" })).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: "available regions" })).toHaveAttribute(
       "href",
       "https://ai.google.dev/gemini-api/docs/available-regions",
@@ -687,6 +688,9 @@ describe("IntelligenceEditor (team default)", () => {
     await user.click(await screen.findByRole("option", { name: /Anthropic/ }));
     expect(screen.queryByText(gemini)).not.toBeInTheDocument();
     expect(screen.getByText(common)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Anthropic Commercial Terms" })).toBeVisible();
+    expect(screen.getByRole("link", { name: "OpenAI Services Agreement" })).toBeVisible();
+    expect(screen.queryByRole("link", { name: "available regions" })).not.toBeInTheDocument();
     // A slot that is removed takes its terms with it.
     await user.click(provider);
     await user.click(await screen.findByRole("option", { name: "Google Gemini" }));

@@ -424,8 +424,8 @@ test("scrolls AI settings links below the fixed save heading", async ({ page }) 
   const card = page.locator("#intelligence-tool-claude");
   const tool = card.getByRole("button", { name: "Claude Code", exact: true });
   await expectBelowSaveHeader(tool);
-  await card.getByRole("button", { name: "Terms and selection of Claude Code" }).click();
-  const terms = page.getByRole("dialog", { name: "Terms and selection of Claude Code" });
+  await card.getByRole("button", { name: "Claude Code terms" }).click();
+  const terms = page.getByRole("dialog", { name: "Claude Code terms" });
   // The Hub is first, even when other runners are registered.
   const reader = terms.getByRole("switch").first();
   const studio = terms.getByRole("switch", { name: "Read usage on Studio", exact: true });
@@ -452,10 +452,8 @@ test("scrolls AI settings links below the fixed save heading", async ({ page }) 
       }
     await page.setViewportSize({ width: 1024, height: 330 });
   }
-  await terms.getByText("Read more", { exact: true }).click();
-  await expect(terms.getByRole("region", { name: "Login kept by the Hub" })).toContainText(
-    "Prohibited by the terms",
-  );
+  await expect(terms.getByRole("link")).toHaveCount(8);
+  await expect(terms.getByRole("region", { name: "Login kept by the Hub" })).toHaveCount(0);
   await terms.getByRole("button", { name: "Close" }).click();
 
   await page.goto("/setup?section=project");

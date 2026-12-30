@@ -513,16 +513,18 @@ describe("SetupPage", () => {
     const user = userEvent.setup();
     renderSetupPage("/setup?section=integrations");
     await screen.findByRole("combobox", { name: t("setup.integrations.chat") });
-    const title = "Conversations that are kept and sent to an AI";
+    const title = "Slack terms";
     expect(screen.queryByText(title)).not.toBeInTheDocument();
     await chooseSlack(user);
     expect(screen.getByText(title)).toBeVisible();
-    await user.click(screen.getByText(t("setup.guidanceMore")));
     for (const [name, href] of [
       ["Slack App Developer Policy", "https://docs.slack.dev/developer-policy/"],
       ["Slack API Terms of Service", "https://slack.com/intl/en-gb/terms-of-service/api"],
     ])
       expect(screen.getByRole("link", { name })).toHaveAttribute("href", href);
+    await user.click(screen.getByRole("combobox", { name: t("setup.integrations.chat") }));
+    await user.click(await screen.findByRole("option", { name: t("setup.integrations.none") }));
+    expect(screen.queryByText(title)).not.toBeInTheDocument();
   });
 
   it("saves Slack without replacing the workspace's code and ticket services", async () => {

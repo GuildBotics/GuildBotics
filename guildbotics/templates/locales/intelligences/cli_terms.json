@@ -1,20 +1,8 @@
 {
   "common": [
     {
-      "en": "GuildBotics is open source software that runs in your own environment. It assumes that one user works together with several AI members. Use one Hub for yourself alone.",
-      "ja": "GuildBotics は、ご自身の環境で動くオープンソースソフトウェアです。1人の利用者が複数の AI メンバーと協力して作業することを前提としています。1つの Hub はご自身専用でお使いください。"
-    },
-    {
-      "en": "Only the AI CLI tools you select are downloaded, from their providers to the machines you specify. The usage allowance and the charges of the AI service that each tool uses follow the contract that you or your organization has with the provider.",
-      "ja": "AI CLI ツールは、選択したものだけを提供元からご指定のマシンにダウンロードします。各ツールで利用する AI サービスの利用枠と料金は、ご自身または所属組織が提供元と結んだ契約に従います。"
-    },
-    {
-      "en": "Before you use an AI CLI tool, check the terms of use of its provider.",
-      "ja": "AI CLI ツールを利用する前に、各提供元の利用規約をご確認ください。"
-    },
-    {
-      "en": "Use the AI CLI tools with your own account, or with an account that your organization assigned to you. Do not share your login information or let other people use that account.",
-      "ja": "AI CLI ツールには、ご自身のアカウント、または所属組織からご自身に割り当てられたアカウントを使用してください。ログイン情報を共有したり、ほかの人にそのアカウントを使わせたりしないでください。"
+      "en": "This review cannot guarantee compliance for every contract or use. Check that your plan and your organization’s rules allow your intended use.",
+      "ja": "この確認は、すべての契約や使い方での規約適合を保証するものではありません。ご利用のプランや所属組織のルールで、予定している使い方が認められているかご確認ください。"
     }
   ],
   "labels": {
@@ -113,26 +101,73 @@
       "version": "0.180.0",
       "revision": 1,
       "checked": "2026-12-26",
-      "title": { "en": "Use it with your ChatGPT contract", "ja": "ChatGPT の契約で使う" },
+      "title": {
+        "en": "Codex terms",
+        "ja": "Codex の利用条件"
+      },
       "basic": [
         {
-          "en": "You log in with your own ChatGPT account. The Hub encrypts, keeps and renews the login information, and relays the communication with OpenAI. This way the AI members are not given the login information, and you do not need to log in on each runner.",
-          "ja": "ご自身の ChatGPT アカウントでログインします。Hub がログイン情報を暗号化して保存・更新し、OpenAI との通信を中継します。これにより、AI メンバーにログイン情報を渡さずに済み、ランナーごとにログインする必要もありません。"
+          "en": "Before using Codex, review and follow the OpenAI terms that apply to your contract or your organization’s contract.",
+          "ja": "Codex を利用する際は、ご自身または所属組織の契約に適用される OpenAI の規約をご確認のうえ、遵守してください。"
+        },
+        {
+          "en": "[OpenAI Terms of Use](https://openai.com/policies/terms-of-use/)  [OpenAI Services Agreement](https://openai.com/policies/services-agreement/)  [Service-specific terms](https://openai.com/policies/service-terms/)",
+          "ja": "[OpenAI 利用規約](https://openai.com/policies/terms-of-use/)　[OpenAI サービス契約](https://openai.com/policies/services-agreement/)　[サービス別の条件](https://openai.com/policies/service-terms/)"
+        },
+        {
+          "en": "##### What GuildBotics has reviewed",
+          "ja": "##### GuildBotics での確認範囲"
+        },
+        {
+          "en": "To comply with OpenAI’s terms, the GuildBotics development team reviews the published terms and official documentation for conditions and restrictions on using Codex in GuildBotics.",
+          "ja": "GuildBotics 開発チームは、OpenAI の利用規約を遵守するため、公開されている規約や公式資料に基づき、GuildBotics での Codex の利用に適用される条件や制限を確認しています。"
+        }
+      ],
+      "details": [
+        {
+          "en": "##### Using Codex in GuildBotics",
+          "ja": "##### GuildBotics で Codex を使う際の注意事項"
+        },
+        {
+          "en": "GuildBotics is open source software that runs in your own environment. It assumes that one user works together with several AI members. Use one Hub for yourself alone.",
+          "ja": "GuildBotics は、ご自身の環境で動くオープンソースソフトウェアです。1人の利用者が複数の AI メンバーと協力して作業することを前提としています。1つの Hub はご自身専用でお使いください。"
+        },
+        {
+          "en": "Only if you select Codex does GuildBotics download Codex from its provider to the machines you specify. Your Codex usage allowance and charges depend on your contract or your organization’s contract with OpenAI.",
+          "ja": "GuildBotics は、Codex を選択した場合に限り、提供元からご指定のマシンに Codex をダウンロードします。Codex の利用枠と料金は、ご自身または所属組織が OpenAI と結んだ契約に従います。"
+        },
+        {
+          "en": "##### Use it with your ChatGPT contract",
+          "ja": "##### ChatGPT の契約で使う"
+        },
+        {
+          "en": "For Codex, use your own ChatGPT account or one assigned to you by your organization. Do not share your login information or let anyone else use the account.",
+          "ja": "Codex には、ご自身の ChatGPT アカウント、または所属組織からご自身に割り当てられたアカウントを使用してください。ログイン情報を共有したり、ほかの人にそのアカウントを使わせたりしないでください。"
+        },
+        {
+          "en": "The Hub encrypts, keeps and renews the login information, and relays the communication with OpenAI. This way the AI members are not given the login information, and you do not need to log in on each runner.",
+          "ja": "Hub がログイン情報を暗号化して保存・更新し、OpenAI との通信を中継します。これにより、AI メンバーにログイン情報を渡さずに済み、ランナーごとにログインする必要もありません。"
         },
         {
           "en": "The login information stays on the Hub even after you stop using Codex in GuildBotics.",
           "ja": "GuildBotics で Codex の利用を停止しても、ログイン情報は Hub に残ります。"
         },
         {
+          "en": "[Signing in with ChatGPT](https://learn.chatgpt.com/docs/auth)",
+          "ja": "[ChatGPT でのログイン](https://learn.chatgpt.com/docs/auth)"
+        },
+        {
           "en": "**Charges** Schedules and patrols use up the same ChatGPT usage allowance as when you use Codex yourself. If the limit is reached while you are away, work may not be able to continue until the allowance recovers. Depending on your plan and settings, work continues with additional credits or pay-as-you-go charges. Check the limit in the ChatGPT settings, or ask the administrator of your organization.",
           "ja": "**料金**　予約や定期巡回でも、ご自身で Codex を使うときと同じ ChatGPT の利用枠を消費します。不在中に上限に達すると、利用枠が回復するまで作業を続けられない場合があります。プランや設定によっては、追加のクレジットや従量料金で作業が続きます。上限は ChatGPT の設定で確認するか、所属組織の管理者にお尋ねください。"
         },
         {
+          "en": "[Plans and pricing](https://learn.chatgpt.com/docs/pricing)  [Shared usage allowance](https://help.openai.com/en/articles/20001625-understanding-chatgpt-and-codex-shared-usage-limits)",
+          "ja": "[プランと料金](https://learn.chatgpt.com/docs/pricing)　[利用枠の共有](https://help.openai.com/en/articles/20001625-understanding-chatgpt-and-codex-shared-usage-limits)"
+        },
+        {
           "en": "**What is sent** In addition to your own instructions, any information that Codex can refer to in its work, such as tickets, source code, command output and other people's chat posts, may be sent to OpenAI.",
           "ja": "**送信する内容**　ご自身の指示に加え、チケット、ソースコード、コマンドの出力、ほかの人のチャット投稿など、Codex が作業で参照できる情報は、いずれも OpenAI に送信される可能性があります。"
-        }
-      ],
-      "details": [
+        },
         {
           "en": "**Handling of the login information and data** The login information is encrypted and kept in a dedicated file on the Hub. The key used for the encryption is protected by the keychain on macOS, and by the credential management of systemd on Linux.",
           "ja": "**ログイン情報とデータの扱い**　ログイン情報は Hub 内の専用ファイルに暗号化して保存します。暗号化に使う鍵は、macOS ではキーチェーン、Linux では systemd の認証情報管理機能で保護します。"
@@ -142,61 +177,28 @@
           "ja": "Hub でデバイスコードを使ってログインします。通常の作業環境には代わりの値を渡し、Hub が OpenAI に送るときに本人のログイン情報を付けます。利用量の照会や、アカウント設定、プラグイン、接続済みアプリの通信も中継します。Hub を移行すると、保存済みのログイン情報も移ります。Hub にログイン情報を保存したくない場合は、ご自身の端末で公式の Codex CLI を直接使えます。"
         },
         {
+          "en": "[Authentication from an app](https://learn.chatgpt.com/docs/app-server#auth-endpoints)  [Authentication at a gateway](https://learn.chatgpt.com/docs/enterprise/connect-to-a-gateway#handle-credentials-at-the-gateway)",
+          "ja": "[アプリからの認証](https://learn.chatgpt.com/docs/app-server#auth-endpoints)　[ゲートウェイでの認証](https://learn.chatgpt.com/docs/enterprise/connect-to-a-gateway#handle-credentials-at-the-gateway)"
+        },
+        {
           "en": "The data settings of ChatGPT apply to use for training. Check them before you handle work documents or chats.",
           "ja": "学習への利用には ChatGPT のデータ設定が適用されます。仕事の資料やチャットを扱う前に確認してください。"
+        },
+        {
+          "en": "[Usage allowance and data settings](https://help.openai.com/en/articles/11369540-using-codex-with-your-chatgpt-plan)",
+          "ja": "[利用枠とデータ設定](https://help.openai.com/en/articles/11369540-using-codex-with-your-chatgpt-plan)"
         },
         {
           "en": "**Using it on several machines** You can use the same ChatGPT account on several machines yourself. If you let other people use that account or circumvent usage limits, OpenAI may restrict the use of the account.",
           "ja": "**複数のマシンで使う場合**　ご本人は複数のマシンで同じ ChatGPT アカウントを使えます。ほかの人にそのアカウントを使わせたり、利用上限を回避したりすると、OpenAI がアカウントの利用を制限することがあります。"
         },
         {
+          "en": "[Account sharing and several devices](https://help.openai.com/en/articles/10471989-openai-account-sharing-policy)",
+          "ja": "[アカウントの共有と複数端末](https://help.openai.com/en/articles/10471989-openai-account-sharing-policy)"
+        },
+        {
           "en": "**Other ways to authenticate** Codex in GuildBotics uses neither an OpenAI API key nor a Codex access token for organizations.",
           "ja": "**ほかの認証方法**　GuildBotics の Codex では OpenAI API キーや組織向けの Codex アクセストークンを使いません。"
-        }
-      ],
-      "links": [
-        {
-          "label": { "en": "OpenAI Terms of Use", "ja": "OpenAI 利用規約" },
-          "url": "https://openai.com/policies/terms-of-use/"
-        },
-        {
-          "label": { "en": "OpenAI Services Agreement", "ja": "OpenAI サービス契約" },
-          "url": "https://openai.com/policies/services-agreement/"
-        },
-        {
-          "label": { "en": "Service-specific terms", "ja": "サービス別の条件" },
-          "url": "https://openai.com/policies/service-terms/"
-        },
-        {
-          "label": { "en": "Signing in with ChatGPT", "ja": "ChatGPT でのログイン" },
-          "url": "https://learn.chatgpt.com/docs/auth"
-        },
-        {
-          "label": { "en": "Plans and pricing", "ja": "プランと料金" },
-          "url": "https://learn.chatgpt.com/docs/pricing"
-        },
-        {
-          "label": { "en": "Usage allowance and data settings", "ja": "利用枠とデータ設定" },
-          "url": "https://help.openai.com/en/articles/11369540-using-codex-with-your-chatgpt-plan"
-        },
-        {
-          "label": { "en": "Authentication from an app", "ja": "アプリからの認証" },
-          "url": "https://learn.chatgpt.com/docs/app-server#auth-endpoints"
-        },
-        {
-          "label": { "en": "Authentication at a gateway", "ja": "ゲートウェイでの認証" },
-          "url": "https://learn.chatgpt.com/docs/enterprise/connect-to-a-gateway#handle-credentials-at-the-gateway"
-        },
-        {
-          "label": {
-            "en": "Account sharing and several devices",
-            "ja": "アカウントの共有と複数端末"
-          },
-          "url": "https://help.openai.com/en/articles/10471989-openai-account-sharing-policy"
-        },
-        {
-          "label": { "en": "Shared usage allowance", "ja": "利用枠の共有" },
-          "url": "https://help.openai.com/en/articles/20001625-understanding-chatgpt-and-codex-shared-usage-limits"
         }
       ],
       "method": {
@@ -351,13 +353,51 @@
       "revision": 3,
       "checked": "2026-12-27",
       "title": {
-        "en": "Log in to Claude.ai on each machine you use",
-        "ja": "使うマシンごとに Claude.ai にログイン"
+        "en": "Claude Code terms",
+        "ja": "Claude Code の利用条件"
       },
       "basic": [
         {
-          "en": "On each machine you use, you log in to the official Claude Code with your own Claude.ai account. GuildBotics starts work only when you are logged in with a Claude.ai plan.",
-          "ja": "使うマシンごとに、公式の Claude Code にご自身の Claude.ai アカウントでログインします。GuildBotics は Claude.ai のプランでログインした場合だけ作業を始めます。"
+          "en": "Before using Claude Code, review and follow the Anthropic terms that apply to your contract or your organization’s contract.",
+          "ja": "Claude Code を利用する際は、ご自身または所属組織の契約に適用される Anthropic の規約をご確認のうえ、遵守してください。"
+        },
+        {
+          "en": "[Terms for using Claude Code](https://code.claude.com/docs/en/legal-and-compliance)  [Consumer terms](https://www.anthropic.com/legal/consumer-terms)  [Anthropic Commercial Terms](https://www.anthropic.com/legal/commercial-terms)",
+          "ja": "[Claude Code の利用条件](https://code.claude.com/docs/en/legal-and-compliance)　[個人向け規約](https://www.anthropic.com/legal/consumer-terms)　[Anthropic 商用規約](https://www.anthropic.com/legal/commercial-terms)"
+        },
+        {
+          "en": "##### What GuildBotics has reviewed",
+          "ja": "##### GuildBotics での確認範囲"
+        },
+        {
+          "en": "To comply with Anthropic’s terms, the GuildBotics development team reviews the published terms and official documentation for conditions and restrictions on using Claude Code in GuildBotics.",
+          "ja": "GuildBotics 開発チームは、Anthropic の利用規約を遵守するため、公開されている規約や公式資料に基づき、GuildBotics での Claude Code の利用に適用される条件や制限を確認しています。"
+        }
+      ],
+      "details": [
+        {
+          "en": "##### Using Claude Code in GuildBotics",
+          "ja": "##### GuildBotics で Claude Code を使う際の注意事項"
+        },
+        {
+          "en": "GuildBotics is open source software that runs in your own environment. It assumes that one user works together with several AI members. Use one Hub for yourself alone.",
+          "ja": "GuildBotics は、ご自身の環境で動くオープンソースソフトウェアです。1人の利用者が複数の AI メンバーと協力して作業することを前提としています。1つの Hub はご自身専用でお使いください。"
+        },
+        {
+          "en": "Only if you select Claude Code does GuildBotics download Claude Code from its provider to the machines you specify. Your Claude Code usage allowance and charges depend on your contract or your organization’s contract with Anthropic.",
+          "ja": "GuildBotics は、Claude Code を選択した場合に限り、提供元からご指定のマシンに Claude Code をダウンロードします。Claude Code の利用枠と料金は、ご自身または所属組織が Anthropic と結んだ契約に従います。"
+        },
+        {
+          "en": "##### Log in to Claude.ai on each machine you use",
+          "ja": "##### 使うマシンごとに Claude.ai にログイン"
+        },
+        {
+          "en": "Sign in to the official Claude Code CLI with your own Claude.ai account or one assigned to you by your organization. Do not share your login information or let anyone else use the account.",
+          "ja": "公式の Claude Code には、ご自身の Claude.ai アカウント、または所属組織からご自身に割り当てられたアカウントでログインしてください。ログイン情報を共有したり、ほかの人にそのアカウントを使わせたりしないでください。"
+        },
+        {
+          "en": "GuildBotics starts work only when you are logged in with a Claude.ai plan.",
+          "ja": "GuildBotics は Claude.ai のプランでログインした場合だけ作業を始めます。"
         },
         {
           "en": "**Charges** Schedules and patrols use up the same usage allowance of your plan as when you use Claude Code yourself.",
@@ -368,12 +408,16 @@
           "ja": "追加利用を有効にしていると、利用枠の上限に達した後も作業が続き、不在中に追加料金が発生することがあります。また、プランの利用枠に含まれないモデルや機能を使う場合は、利用枠が残っていても追加料金が発生します。"
         },
         {
-          "en": "While Member status is open, the official CLI checks usage only on machines where you are signed in and Read usage is on. Turning it off does not change where jobs run. If no work is running, a temporary virtual machine starts for the check and stops afterward. The Hub receives only the allowance names, percentages, reset times, reading time and whether the check succeeded. Member status shows the last reading for each machine. For current usage, check Settings → Usage on claude.ai.",
-          "ja": "「メンバー状況」を開いている間、「使用量の読み取り」をオンにしたログイン済みのマシンでのみ、公式 CLI から使用量を読み取ります。オフにしても作業の実行先は変わりません。作業がないときは、確認用の仮想マシンを起動し、読み取りが終わると停止します。使用量の確認で Hub に送るのは、枠の名前、使用率、リセット時刻、取得時刻と成否だけです。「メンバー状況」にはマシンごとに前回の値を表示します。最新の使用量は claude.ai の「Settings」→「Usage」で確認してください。"
-        },
-        {
           "en": "Check the spending limit of usage credits under \"Settings → Usage\" in Claude, or in the settings of your organization.",
           "ja": "追加利用の上限額は Claude の「Settings → Usage」か、所属組織の設定で確認してください。"
+        },
+        {
+          "en": "[Managing usage credits](https://support.claude.com/en/articles/12429409-manage-usage-credits-for-paid-claude-plans)  [Models and usage credits](https://code.claude.com/docs/en/model-config)",
+          "ja": "[追加利用の管理](https://support.claude.com/en/articles/12429409-manage-usage-credits-for-paid-claude-plans)　[モデルと追加利用](https://code.claude.com/docs/en/model-config)"
+        },
+        {
+          "en": "While Member status is open, the official CLI checks usage only on machines where you are signed in and Read usage is on. Turning it off does not change where jobs run. If no work is running, a temporary virtual machine starts for the check and stops afterward. The Hub receives only the allowance names, percentages, reset times, reading time and whether the check succeeded. Member status shows the last reading for each machine. For current usage, check Settings → Usage on claude.ai.",
+          "ja": "「メンバー状況」を開いている間、「使用量の読み取り」をオンにしたログイン済みのマシンでのみ、公式 CLI から使用量を読み取ります。オフにしても作業の実行先は変わりません。作業がないときは、確認用の仮想マシンを起動し、読み取りが終わると停止します。使用量の確認で Hub に送るのは、枠の名前、使用率、リセット時刻、取得時刻と成否だけです。「メンバー状況」にはマシンごとに前回の値を表示します。最新の使用量は claude.ai の「Settings」→「Usage」で確認してください。"
         },
         {
           "en": "**Where the login information is kept** The official Claude Code itself keeps and manages the login information, in a dedicated area on the machine that runs it. GuildBotics does not read the saved login information or transfer it to another machine.",
@@ -386,54 +430,26 @@
         {
           "en": "**What is sent** In addition to your own instructions, any information that Claude Code can refer to in its work, such as tickets, source code, command output and other people's chat posts, may be sent to Anthropic.",
           "ja": "**送信する内容**　ご自身の指示に加え、チケット、ソースコード、コマンドの出力、ほかの人のチャット投稿など、Claude Code が作業で参照できる情報は、いずれも Anthropic に送信される可能性があります。"
-        }
-      ],
-      "details": [
+        },
         {
           "en": "**Ways to log in and contracts that can run** Even if you choose Claude Console on the official screen, nothing runs on the pay-as-you-go charges of the Console. Nor does it switch automatically to an API key or another cloud contract.",
           "ja": "**ログイン方法と実行できる契約**　公式画面で Claude Console を選んでも、Console の従量課金では実行しません。API キーやほかのクラウド契約にも自動で切り替わりません。"
+        },
+        {
+          "en": "[Non-interactive mode](https://code.claude.com/docs/en/headless)  [Automated runs on a Claude plan](https://support.claude.com/en/articles/15036540)",
+          "ja": "[非対話モード](https://code.claude.com/docs/en/headless)　[Claude プランでの自動実行](https://support.claude.com/en/articles/15036540)"
         },
         {
           "en": "**Where it runs and how conversations are handled** Each signed-in machine can run multiple sessions up to its parallel run limit. More concurrent sessions use up your plan allowance faster. If you change machines, you need to log in on the new machine. How long data is kept and whether it is used for training depend on your contract with Anthropic and your settings.",
           "ja": "**実行場所と会話の扱い**　ログイン済みのマシンで「同時実行数」を上限に複数の作業が動きます。同時に動く作業が増えると契約の利用枠も早く減ります。マシンを替えると、新しいマシンでのログインが必要です。保存期間や学習への利用は Anthropic との契約や設定によって異なります。"
         },
         {
+          "en": "[Handling of data](https://code.claude.com/docs/en/data-usage)",
+          "ja": "[データの扱い](https://code.claude.com/docs/en/data-usage)"
+        },
+        {
           "en": "**Deleting the dedicated area** Claude Code also keeps the data for resuming conversations in the dedicated area. If you delete this area, the conversations on that machine can no longer be resumed.",
           "ja": "**専用領域の削除**　Claude Code は、会話を再開するためのデータも専用領域に保存します。この領域を削除すると、そのマシンでの会話を再開できなくなります。"
-        }
-      ],
-      "links": [
-        {
-          "label": { "en": "Terms for using Claude Code", "ja": "Claude Code の利用条件" },
-          "url": "https://code.claude.com/docs/en/legal-and-compliance"
-        },
-        {
-          "label": { "en": "Consumer terms", "ja": "個人向け規約" },
-          "url": "https://www.anthropic.com/legal/consumer-terms"
-        },
-        {
-          "label": { "en": "Anthropic Commercial Terms", "ja": "Anthropic 商用規約" },
-          "url": "https://www.anthropic.com/legal/commercial-terms"
-        },
-        {
-          "label": { "en": "Managing usage credits", "ja": "追加利用の管理" },
-          "url": "https://support.claude.com/en/articles/12429409-manage-usage-credits-for-paid-claude-plans"
-        },
-        {
-          "label": { "en": "Models and usage credits", "ja": "モデルと追加利用" },
-          "url": "https://code.claude.com/docs/en/model-config"
-        },
-        {
-          "label": { "en": "Handling of data", "ja": "データの扱い" },
-          "url": "https://code.claude.com/docs/en/data-usage"
-        },
-        {
-          "label": { "en": "Non-interactive mode", "ja": "非対話モード" },
-          "url": "https://code.claude.com/docs/en/headless"
-        },
-        {
-          "label": { "en": "Automated runs on a Claude plan", "ja": "Claude プランでの自動実行" },
-          "url": "https://support.claude.com/en/articles/15036540"
         }
       ],
       "method": {
@@ -594,11 +610,52 @@
       "version": "1.0.122",
       "revision": 2,
       "checked": "2026-12-30",
-      "title": { "en": "Use it with your Grok contract", "ja": "Grok の契約で使う" },
+      "title": {
+        "en": "Grok Build terms",
+        "ja": "Grok Build の利用条件"
+      },
       "basic": [
         {
-          "en": "You log in with your own Grok account. The Hub encrypts, keeps and renews the login information, and relays the communication with the provider of Grok Build. This way the AI members are not given the login information, and you do not need to log in on each runner.",
-          "ja": "ご自身の Grok アカウントでログインします。Hub がログイン情報を暗号化して保存・更新し、Grok Build の提供元との通信を中継します。これにより、AI メンバーにログイン情報を渡さずに済み、ランナーごとにログインする必要もありません。"
+          "en": "Before using Grok Build, review and follow the SpaceXSI terms that apply to your contract or your organization’s contract.",
+          "ja": "Grok Build を利用する際は、ご自身または所属組織の契約に適用される SpaceXSI の規約をご確認のうえ、遵守してください。"
+        },
+        {
+          "en": "[Consumer terms](https://spacexsi.com/legal/terms-of-service)  [Enterprise terms](https://spacexsi.com/legal/terms-of-service-enterprise)  [Usage policy](https://spacexsi.com/legal/acceptable-use-policy)",
+          "ja": "[個人向け規約](https://spacexsi.com/legal/terms-of-service)　[法人向け規約](https://spacexsi.com/legal/terms-of-service-enterprise)　[利用ポリシー](https://spacexsi.com/legal/acceptable-use-policy)"
+        },
+        {
+          "en": "##### What GuildBotics has reviewed",
+          "ja": "##### GuildBotics での確認範囲"
+        },
+        {
+          "en": "To comply with SpaceXSI’s terms, the GuildBotics development team reviews the published terms and official documentation for conditions and restrictions on using Grok Build in GuildBotics.",
+          "ja": "GuildBotics 開発チームは、SpaceXSI の利用規約を遵守するため、公開されている規約や公式資料に基づき、GuildBotics での Grok Build の利用に適用される条件や制限を確認しています。"
+        }
+      ],
+      "details": [
+        {
+          "en": "##### Using Grok Build in GuildBotics",
+          "ja": "##### GuildBotics で Grok Build を使う際の注意事項"
+        },
+        {
+          "en": "GuildBotics is open source software that runs in your own environment. It assumes that one user works together with several AI members. Use one Hub for yourself alone.",
+          "ja": "GuildBotics は、ご自身の環境で動くオープンソースソフトウェアです。1人の利用者が複数の AI メンバーと協力して作業することを前提としています。1つの Hub はご自身専用でお使いください。"
+        },
+        {
+          "en": "Only if you select Grok Build does GuildBotics download Grok Build from its provider to the machines you specify. Your Grok Build usage allowance and charges depend on your contract or your organization’s contract with SpaceXSI.",
+          "ja": "GuildBotics は、Grok Build を選択した場合に限り、提供元からご指定のマシンに Grok Build をダウンロードします。Grok Build の利用枠と料金は、ご自身または所属組織が SpaceXSI と結んだ契約に従います。"
+        },
+        {
+          "en": "##### Use it with your Grok contract",
+          "ja": "##### Grok の契約で使う"
+        },
+        {
+          "en": "For Grok Build, use your own Grok account or one assigned to you by your organization. Do not share your login information or let anyone else use the account.",
+          "ja": "Grok Build には、ご自身の Grok アカウント、または所属組織からご自身に割り当てられたアカウントを使用してください。ログイン情報を共有したり、ほかの人にそのアカウントを使わせたりしないでください。"
+        },
+        {
+          "en": "The Hub encrypts, keeps and renews the login information, and relays the communication with the provider of Grok Build. This way the AI members are not given the login information, and you do not need to log in on each runner.",
+          "ja": "Hub がログイン情報を暗号化して保存・更新し、Grok Build の提供元との通信を中継します。これにより、AI メンバーにログイン情報を渡さずに済み、ランナーごとにログインする必要もありません。"
         },
         {
           "en": "The login information stays on the Hub even after you stop using Grok Build in GuildBotics.",
@@ -606,11 +663,19 @@
         },
         {
           "en": "**Charges** On plans where Grok and Grok Build share a usage allowance, whatever schedules and patrols use while you are away also reduces what you can use in the Grok app. Depending on the plan and model, prepaid credits are consumed or overage charges apply. You can check your usage with `/usage` in the official Grok Build.",
-          "ja": "**料金**　Grok と Grok Build で利用枠を共有するプランでは、不在中に予約や定期巡回で使った分だけ、Grok アプリで使える枠も減ります。プランやモデルによっては、前払いのクレジットを消費したり、超過料金がかかったりします。利用量は公式の Grok Build の `/usage` で確認できます。"
+          "ja": "**料金**　Grok と Grok Build で利用枠を共有するプランでは、不在中に予約や定期巡回で使った分だけ、Grok アプリで使える枠も減ります。プランやモデルによっては、前払いのクレジットを消費したり、超過料金がかかったりします。利用量は公式の Grok Build の /usage で確認できます。"
+        },
+        {
+          "en": "[Pricing](https://docs.grok.com/build/agents-window/help/account-and-billing/pricing)  [Usage allowance and limits](https://docs.grok.com/build/agents-window/help/models-and-usage/usage-limits)",
+          "ja": "[料金](https://docs.grok.com/build/agents-window/help/account-and-billing/pricing)　[利用枠と上限](https://docs.grok.com/build/agents-window/help/models-and-usage/usage-limits)"
         },
         {
           "en": "**Conditions for automated runs** GuildBotics automates work with the app integration feature that Grok Build provides. If you circumvent usage limits with automated runs, your account may be suspended for violating the usage policy.",
           "ja": "**自動実行の条件**　GuildBotics は Grok Build が提供するアプリ連携機能を使って作業を自動化します。自動実行で利用上限を回避すると、利用ポリシー違反でアカウントが停止されることがあります。"
+        },
+        {
+          "en": "[Automated runs](https://docs.grok.com/build/cli/headless-scripting)  [Integration with external apps](https://grok.com/news/grok-build-cli)",
+          "ja": "[自動実行](https://docs.grok.com/build/cli/headless-scripting)　[外部アプリとの連携](https://grok.com/news/grok-build-cli)"
         },
         {
           "en": "**What is sent** In addition to your own instructions, any information that Grok Build can refer to in its work, such as tickets, source code, command output and other people's chat posts, may be sent to SpaceXSI.",
@@ -619,20 +684,26 @@
         {
           "en": "Where the enterprise terms apply, handling personal data requires that [Zero Data Retention (ZDR)](https://docs.grok.com/build/enterprise#zero-data-retention) is turned on for the team you use. For details, see [Section 11.2 of the enterprise terms of service](https://spacexsi.com/legal/terms-of-service-enterprise).",
           "ja": "法人向け規約が適用される場合、個人データを扱うには、利用するチームで[ゼロデータ保持（ZDR）](https://docs.grok.com/build/enterprise#zero-data-retention)が有効になっている必要があります。詳細は[法人向け利用規約 第11.2条](https://spacexsi.com/legal/terms-of-service-enterprise)をご確認ください。"
-        }
-      ],
-      "details": [
+        },
+        {
+          "en": "[Data retention settings for enterprises](https://docs.grok.com/build/enterprise)",
+          "ja": "[法人のデータ保持設定](https://docs.grok.com/build/enterprise)"
+        },
         {
           "en": "**Handling of the data sent** Under the consumer terms, you keep the ownership of the data you send, but you grant the provider a broad license to use it, including to publish and distribute it. Before you handle private source code and the like, check [Section 4 of the consumer terms of service (User Content)](https://spacexsi.com/legal/terms-of-service#4-user-content).",
           "ja": "**送信したデータの扱い**　個人向け規約では、送信したデータの所有権はご自身に残りますが、提供元に公開・配布を含む広い利用権を許諾することになります。非公開のソースコードなどを扱う場合は、事前に[個人向け利用規約 第4条（User Content）](https://spacexsi.com/legal/terms-of-service#4-user-content)をご確認ください。"
         },
         {
           "en": "You can check the settings for keeping code data and using it for training with `/privacy` in the official Grok Build.",
-          "ja": "コードデータの保存や学習への利用については、公式の Grok Build の `/privacy` で設定を確認できます。"
+          "ja": "コードデータの保存や学習への利用については、公式の Grok Build の /privacy で設定を確認できます。"
         },
         {
           "en": "**When you publish or distribute text or images** If the consumer terms apply to you, check the permissions needed to use what was generated. Where you publish or distribute text or images, show \"Written with Grok\" or \"Created with Grok\" legibly. How to show it for code alone is not specified. Under an enterprise contract, check the contract of your organization.",
           "ja": "**文章や画像を公開・配布するとき**　個人向け規約が適用される方は、生成物の利用に必要な許可を確認してください。文章や画像の公開・配布先には「Written with Grok」または「Created with Grok」を見やすく表示します。コード単体の表示方法は明記されていません。法人契約では所属組織の契約をご確認ください。"
+        },
+        {
+          "en": "[Attribution](https://spacexsi.com/legal/brand-guidelines)",
+          "ja": "[帰属表示](https://spacexsi.com/legal/brand-guidelines)"
         },
         {
           "en": "**Plans and usage allowance** The current paid plans have a usage allowance shared by Grok and Grok Build. The overage charges of older plans and the fees for models of other companies depend on the settings of your contract and model.",
@@ -649,47 +720,6 @@
         {
           "en": "This integration does not use an API key.",
           "ja": "この連携では API キーは使いません。"
-        }
-      ],
-      "links": [
-        {
-          "label": { "en": "Consumer terms", "ja": "個人向け規約" },
-          "url": "https://spacexsi.com/legal/terms-of-service"
-        },
-        {
-          "label": { "en": "Enterprise terms", "ja": "法人向け規約" },
-          "url": "https://spacexsi.com/legal/terms-of-service-enterprise"
-        },
-        {
-          "label": {
-            "en": "Data retention settings for enterprises",
-            "ja": "法人のデータ保持設定"
-          },
-          "url": "https://docs.grok.com/build/enterprise"
-        },
-        {
-          "label": { "en": "Pricing", "ja": "料金" },
-          "url": "https://docs.grok.com/build/agents-window/help/account-and-billing/pricing"
-        },
-        {
-          "label": { "en": "Attribution", "ja": "帰属表示" },
-          "url": "https://spacexsi.com/legal/brand-guidelines"
-        },
-        {
-          "label": { "en": "Usage policy", "ja": "利用ポリシー" },
-          "url": "https://spacexsi.com/legal/acceptable-use-policy"
-        },
-        {
-          "label": { "en": "Automated runs", "ja": "自動実行" },
-          "url": "https://docs.grok.com/build/cli/headless-scripting"
-        },
-        {
-          "label": { "en": "Usage allowance and limits", "ja": "利用枠と上限" },
-          "url": "https://docs.grok.com/build/agents-window/help/models-and-usage/usage-limits"
-        },
-        {
-          "label": { "en": "Integration with external apps", "ja": "外部アプリとの連携" },
-          "url": "https://grok.com/news/grok-build-cli"
         }
       ],
       "method": {
