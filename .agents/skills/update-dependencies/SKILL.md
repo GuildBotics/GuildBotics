@@ -30,8 +30,8 @@ real device.
 ## Scope
 
 - **By default, do both parts: update every AI CLI tool, Node.js, the default
-  image, uv and development image pins, check the running environment for
-  security updates, and resolve every open dependency alert.** Do only what the user
+  image, uv and development image pins, check the running environment and the
+  distribution client build image for security updates, and resolve every open dependency alert.** Do only what the user
   names when they name a part (some tools, Node.js, the default image, uv, development image, or
   the dependency alerts). "Latest" is what the tool's own default install gives: the npm
   `latest` dist-tag, Grok Build's `stable` channel.
@@ -167,6 +167,39 @@ steps: after merging any changes, schedule a break in member work, run
 declare the images, load the matching archives on other devices, then repeat
 the check in a fresh environment to confirm zero pending security updates.
 Never rebuild or declare images during the unattended run.
+
+### Check the distribution client build image
+
+Run `scripts/check-client-image.sh` on the default branch even when no pin
+changed. Use an isolated Docker runner that can run Linux amd64 and arm64
+(native or emulated), with Docker Hub, snapshot.debian.org and deb.debian.org
+reachable. Never mount a host socket in a member VM. The disposable containers
+use the digest in `go/internal/hubcli/clients.go` and the Hub's embedded
+`client-image.sh`, including MinGW and the arm64 cross toolchain. Only the
+audit uses today's signed security index. It does not update the Hub.
+
+Report each platform separately, including zero, the image digest, count,
+package names, installed and candidate versions and proposed fix. On failure
+report the platform, failed stage and diagnostic, including missing Docker,
+emulation, index, signature or digest. Keep any successful platform. Missing
+or incomplete output is never zero. These are build dependencies, not
+evidence that the clients contain them.
+
+Propose a same-Go, same-Debian digest refresh or a newer signed compiler
+snapshot with its InRelease SHA256. For remaining fixes, pin a dated
+debian-security snapshot, exact binary versions and SHA256 for each architecture
+from its authenticated Packages index. Keep signature checks and limit any
+expiry exception to that historical source. Do not install a source-package
+name from an SBOM. Retire redundant pins when the base catches up.
+
+Include a change in the update PR only after rechecking both architectures
+and showing the before/after difference. Build Linux and Windows with
+`scripts/build-client.sh` in the proposed environment, run
+`go run ./go/cmd/client-licenses check BINARY` on each, compare Linux
+`readelf --version-info` requirements, and review sections 6 and 7. Hold
+unverified changes and report what remains. Leave toolchain or Debian series
+changes to a human. After merge the Hub uses the new recipe for the next
+client build. No running Hub changes are part of this check.
 
 ## 2. Update what depends on the version
 
@@ -459,7 +492,7 @@ code, and `guildbotics environment build` rebuilds it by hand. The code host
 re-evaluates the alerts on the merged locks; the next run reads what is still
 open.
 
-Include the development image check and any rebuild steps in the report.
+Include both image checks and any rebuild steps in the report.
 Report the version comparison, the alerts resolved, awaiting, and left open,
 check results, held tools, and PR link, and what section 7 asks for. When
 nothing needs updating or attention, do not send a notification if the runner
