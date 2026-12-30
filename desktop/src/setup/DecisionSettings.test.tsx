@@ -83,7 +83,7 @@ it("shows why Jev refused the latest call until a call succeeds", async () => {
   ).not.toBeInTheDocument();
 });
 
-const jevTitle = "Judging whether a reply is needed";
+const jevTitle = "Jev terms";
 
 it("shows credential input for the draft Jev selection without action buttons", async () => {
   decisionApi(true);

@@ -73,19 +73,23 @@ func TestAToolIsChosenByItsTermsBeforeItIsDownloaded(t *testing.T) {
 		err := cmd.Run()
 		return out.String(), errOut.String(), err
 	}
-	// Each tool tells what all share, what only it asks and the grounds, with
-	// the pages named in a sentence and below it, and no Markdown.
+	// The terms precede the review and advice, without the internal route list.
 	for language, said := range map[string][]string{
 		"en": {"runs in your own environment", "Login kept by the Hub [Prohibited by the terms / Hold off for now]"},
 		"ja": {"ご自身の環境で動く", "Hub へのログイン保存 [規約で禁止 / 見合わせ]"},
 	} {
 		for tool, wanted := range map[string][]string{
-			"codex":  {"0.180.0", " <https://learn.chatgpt.com/docs/pricing>\n"},
-			"claude": {"2.1.358", " <https://code.claude.com/docs/en/data-usage>\n", said[1]},
+			"codex":  {"0.180.0", " <https://learn.chatgpt.com/docs/pricing>"},
+			"claude": {"2.1.358", " <https://code.claude.com/docs/en/data-usage>\n"},
 			"grok":   {"1.0.122", " <https://docs.grok.com/build/enterprise#zero-data-retention>", " <https://spacexsi.com/legal/brand-guidelines>\n"},
 		} {
 			out, errOut, err := run(language, "terms", tool)
-			if err != nil || strings.Contains(out, "**") || strings.Contains(out, "](") {
+			first, version, advice := strings.Index(out, " <https://"), strings.Index(out, wanted[0]), strings.Index(out, said[0])
+			count := map[string]int{"codex": 10, "claude": 8, "grok": 12}[tool]
+			if first < 0 || strings.Count(out, wanted[0]) != 1 || version <= first || advice <= version || strings.Count(out, " <https://") != count || strings.Contains(out, said[1]) {
+				t.Errorf("%s %s: unexpected terms order or links", language, tool)
+			}
+			if err != nil || strings.Contains(out, "#####") || strings.Contains(out, "**") || strings.Contains(out, "](") {
 				t.Errorf("%s %s: %v %s%s", language, tool, err, out, errOut)
 			}
 			for _, want := range append(wanted, said[0]) {

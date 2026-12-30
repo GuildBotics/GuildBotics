@@ -56,17 +56,15 @@ test("selects a tool by its terms and checks its login without probing missing c
   await expect(row.getByText("Not selected: neither downloaded nor run.")).toBeVisible();
   await expect(row.getByRole("button", { name: "Log in", exact: true })).toHaveCount(0);
   await captureDiagnostics(page, "cli-tool-unselected");
-  await row.getByRole("button", { name: "Terms and selection of Codex" }).click();
-  const terms = page.getByRole("dialog", { name: "Terms and selection of Codex" });
-  // What to know before choosing is told at once, and the grounds on request.
+  await row.getByRole("button", { name: "Codex terms" }).click();
+  const terms = page.getByRole("dialog", { name: "Codex terms" });
+  await expect(terms.getByRole("link")).toHaveCount(10);
+  await expect(terms.getByRole("link").first()).toHaveText("OpenAI Terms of Use");
   await expect(terms.getByText("Charges", { exact: true })).toBeVisible();
   await captureDiagnostics(page, "cli-tool-guidance");
-  const schedules = terms.getByRole("region", { name: "Your schedules and patrols" });
-  await expect(schedules).toHaveCount(0);
-  await terms.getByText("Read more", { exact: true }).click();
-  await expect(schedules).toBeVisible();
-  await captureDiagnostics(page, "cli-tool-details");
-  await terms.getByText("Read more", { exact: true }).click();
+  await expect(terms.getByRole("region", { name: "Your schedules and patrols" })).toHaveCount(0);
+  await terms.getByRole("link").last().scrollIntoViewIfNeeded();
+  await expect(terms.getByRole("link").last()).toBeInViewport();
   await terms.getByRole("checkbox", { name: "studio" }).check();
   await captureDiagnostics(page, "cli-tool-machines");
   await terms.getByRole("button", { name: "Save selection" }).click();

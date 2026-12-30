@@ -1,65 +1,24 @@
-import { Anchor, Group, Stack, Text } from "@mantine/core";
-import type { ReactNode } from "react";
-import { useTranslation } from "react-i18next";
+import { Stack, Text } from "@mantine/core";
 
-import { Disclosure } from "../ui/Disclosure";
 import { MarkdownView } from "../ui/MarkdownView";
 
-type Link = { label: string; url: string };
-
-function Links({ links }: { links: Link[] }) {
-  return (
-    <Group gap="xs">
-      {links.map((link) => (
-        <Anchor
-          key={link.label}
-          href={link.url}
-          target="_blank"
-          rel="noopener noreferrer"
-          size="sm"
-        >
-          {link.label}
-        </Anchor>
-      ))}
-    </Group>
-  );
-}
-
-/** What a person reads of a service before choosing it: at once, and on request. */
+/** The review date separates the provider's terms and scope from the advice. */
 export function Guidance({
   basic,
-  details,
   checked,
-  links = [],
-  children,
+  details,
 }: {
   basic: string;
-  details?: string;
-  checked?: string;
-  links?: Link[];
-  children?: ReactNode;
+  checked: string;
+  details: string;
 }) {
-  const { t } = useTranslation();
-  const below = links.length > 0 && <Links links={links} />;
   return (
-    <Stack gap="sm">
+    <Stack gap="sm" style={{ overflowWrap: "anywhere" }}>
       <MarkdownView source={basic} />
-      {details ? (
-        <Disclosure heading={t("setup.guidanceMore")}>
-          <Stack gap="sm" pt="sm">
-            <MarkdownView source={details} />
-            {checked && (
-              <Text size="xs" c="dimmed">
-                {checked}
-              </Text>
-            )}
-            {below}
-            {children}
-          </Stack>
-        </Disclosure>
-      ) : (
-        below
-      )}
+      <Text size="xs" c="dimmed">
+        {checked}
+      </Text>
+      <MarkdownView source={details} />
     </Stack>
   );
 }

@@ -263,7 +263,7 @@ describe("AgentEnvironmentCard", () => {
     },
   );
 
-  it("shows a tool's terms with their grounds beside its login", async () => {
+  it("shows all terms before selection without the internal judgments", async () => {
     const data = status();
     data.tools[1].terms = cliTerms();
     routes[environment] = json(200, data);
@@ -271,31 +271,15 @@ describe("AgentEnvironmentCard", () => {
     const name = t("setup.intelligence.environment.termsTitle", { tool: "Claude Code" });
     await userEvent.click(await screen.findByRole("button", { name }));
     const dialog = await screen.findByRole("dialog", { name });
-    // What all tools share and what this one asks are told at once, with the
-    // page a sentence names; the rest, with the grounds, on request.
     expect(within(dialog).getByText("Each tool comes from its provider.")).toBeVisible();
-    expect(within(dialog).getByRole("heading", { name: "Uses your own plan." })).toBeVisible();
-    expect(within(dialog).getByRole("link", { name: "prices" })).toHaveAttribute(
-      "href",
-      "https://example.com/prices",
-    );
-    const use = { name: "Login kept by the Hub", hidden: true };
-    const login = within(dialog).getByRole("region", use);
-    expect(login).not.toBeVisible();
-    await userEvent.click(within(dialog).getByText(t("setup.guidanceMore")));
-    expect(within(login).getByText("Prohibited by the terms")).toBeVisible();
-    expect(within(dialog).getByText(/^Version 1\.0\.0/)).toBeVisible();
-    expect(within(dialog).getByRole("link", { name: "Terms of use" })).toHaveAttribute(
-      "href",
-      "https://example.com/terms",
-    );
-    expect(within(login).getByText("Hold off for now")).toBeVisible();
-    // A page nobody could read is told apart from one that was read.
-    expect(within(login).getByText(/could not be retrieved, so not checked/)).toBeVisible();
-    expect(within(dialog).getByRole("link", { name: "License" })).toHaveAttribute(
-      "href",
-      "https://example.com/license",
-    );
+    expect(within(dialog).getByText(/^Version 1/)).toBeVisible();
+    expect(
+      within(dialog)
+        .getAllByRole("link")
+        .map((link) => link.getAttribute("href")),
+    ).toEqual(["https://example.com/terms", "https://example.com/prices"]);
+    expect(within(dialog).queryByText("Terms for each use")).not.toBeInTheDocument();
+    expect(within(dialog).queryByText("Login kept by the Hub")).not.toBeInTheDocument();
     await userEvent.click(
       within(dialog).getByRole("button", { name: t("setup.intelligence.environment.termsClose") }),
     );

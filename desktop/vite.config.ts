@@ -7,12 +7,23 @@ import type { HttpProxy } from "vite";
 import { defineConfig } from "vitest/config";
 
 import { licenses } from "./licenses.ts";
+import conditions from "../records/licenses/conditions.json" with { type: "json" };
 
 // The backend `vite dev` stands in front of: the pages come from Vite (with
 // HMR). The API requests and the shared event stream go to the backend.
 const BACKEND = `http://127.0.0.1:${process.env.GUILDBOTICS_SERVER_PORT ?? 7878}`;
 
 export default defineConfig({
+  // Include only the service review dates in the client.
+  define: {
+    __TERMS_CHECKED__: JSON.stringify({
+      openai: conditions.topics["openai-api"].checked,
+      anthropic: conditions.topics["anthropic-api"].checked,
+      gemini: conditions.topics.gemini.checked,
+      jev: conditions.topics.jev.checked,
+      slack: conditions.topics["slack-flow"].checked,
+    }),
+  },
   plugins: [react(), licenses(path.join(import.meta.dirname, "licenses"))],
   clearScreen: false,
   build: {

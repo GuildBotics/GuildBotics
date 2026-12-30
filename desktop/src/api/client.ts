@@ -826,13 +826,12 @@ export type CliTerms = {
   method_billing: string;
   // Whether no other machine gets the tool unless the Hub does.
   needs_hub: boolean;
-  // What every tool shares comes first, then its own. The last three are Markdown.
+  // Basic, common and details are Markdown, including links in reading order.
   title: string;
   common: string;
   basic: string;
   details: string;
   checked: string;
-  links: Array<{ label: string; url: string }>;
   routes_heading: string;
   routes: CliTermsRoute[];
   unread: string;

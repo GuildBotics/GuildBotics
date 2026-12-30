@@ -805,9 +805,20 @@ def test_changed_code_passes_once_its_topic_is_reviewed(checkout):
     assert checkout.run("update")[0] == 0
     assert checkout.run("check")[0] == 1
 
-    assert checkout.run("update", "login")[0] == 0
+    ledger = checkout.root / "records/licenses/conditions.json"
 
+    def checked():
+        return json.loads(ledger.read_text("utf-8"))["topics"]["login"]["checked"]
+
+    before = checked()
+    assert checkout.run("update", "login", today="2030-01-11")[0] == 0
+    assert checked() == before
     assert checkout.run("check")[0] == 0
+
+    assert (
+        checkout.run("update", "login", "--terms-reviewed", today="2030-01-12")[0] == 0
+    )
+    assert checked() == "2030-01-12"
 
 
 def test_a_topic_cannot_stop_watching_code_that_moved(checkout):
@@ -1050,3 +1061,10 @@ def test_every_pull_request_is_checked():
 
     assert job["required"]
     assert not job.keys() & {"paths", "post_merge"}
+
+
+def test_service_review_dates_trigger_desktop_checks():
+    pipeline = tomllib.loads((ROOT / ".guildbotics-ci.toml").read_text("utf-8"))
+    jobs = {job["name"]: job for job in pipeline["jobs"]}
+    for name in ("desktop-quality", "desktop-e2e"):
+        assert "records/licenses/conditions.json" in jobs[name]["paths"]

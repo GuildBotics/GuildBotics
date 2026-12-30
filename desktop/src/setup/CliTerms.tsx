@@ -1,11 +1,10 @@
-import { Anchor, Button, Checkbox, Switch, Group, List, Modal, Stack, Text } from "@mantine/core";
+import { Button, Checkbox, Switch, Group, Modal, Stack, Text } from "@mantine/core";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import {
   type CliTerms as Terms,
-  type CliTermsRoute,
   type EnvironmentToolStatus,
   getAgentEnvironmentStatus,
   selectCliAgent,
@@ -16,65 +15,15 @@ import {
   HUB_MACHINE,
   startEnvironmentBuild,
 } from "../cliAgent";
-import { ErrorMessage, StateBadge, type Tone } from "../repository/components/common";
+import { ErrorMessage, StateBadge } from "../repository/components/common";
 import { useT } from "../repository/i18n";
 import { machineRows, useMachines } from "../repository/machines";
 import { useCiSettings, useRunnerLabel } from "../repository/query/hooks";
 import { useServerMachineLabel } from "../serverMachine";
-import { Heading } from "../ui/Header";
 import { MarkdownView } from "../ui/MarkdownView";
 import { Guidance } from "./Guidance";
 
-const STATUS_TONES: Record<CliTermsRoute["status"], Tone> = {
-  confirmed: "success",
-  conditional: "warning",
-  contract: "info",
-  uncertain: "warning",
-  prohibited: "danger",
-};
-
 const MACHINES_REFRESH_MS = 30000;
-
-/** The judgment of each use with its grounds. Nothing of it is asked. */
-function Routes({ terms }: { terms: Terms }) {
-  return (
-    <>
-      <Heading order={5}>{terms.routes_heading}</Heading>
-      {terms.routes.map((route) => (
-        <Stack key={route.use} gap="xs" component="section" aria-label={route.name}>
-          <Group gap="xs">
-            <Heading order={6}>{route.name}</Heading>
-            <StateBadge tone={STATUS_TONES[route.status]}>{route.status_text}</StateBadge>
-            <StateBadge tone={route.offer === "withheld" ? "warning" : "neutral"}>
-              {route.offer_text}
-            </StateBadge>
-          </Group>
-          <Text size="xs" c="dimmed">
-            {route.about}
-          </Text>
-          {route.notes.map((note) => (
-            <div key={note.heading}>
-              <Text size="sm" fw={600}>
-                {note.heading}
-              </Text>
-              <Text size="sm">{note.text}</Text>
-            </div>
-          ))}
-          <List size="xs">
-            {route.sources.map((source) => (
-              <List.Item key={source.label}>
-                <Anchor href={source.url} target="_blank" rel="noopener noreferrer" size="xs">
-                  {source.label}
-                </Anchor>
-                {source.unread && ` (${terms.unread})`}
-              </List.Item>
-            ))}
-          </List>
-        </Stack>
-      ))}
-    </>
-  );
-}
 
 /** The machines a tool can be downloaded to: the Hub, every runner, and those already chosen. */
 function useToolMachines(chosen: string[]) {
@@ -155,16 +104,11 @@ function TermsDialog({
       closeButtonProps={{ "aria-label": t("setup.intelligence.environment.termsClose") }}
     >
       <Stack>
-        <MarkdownView source={terms.common} />
-        <Heading order={5}>{terms.title}</Heading>
         <Guidance
           basic={terms.basic}
-          details={terms.details}
           checked={terms.checked}
-          links={terms.links}
-        >
-          <Routes terms={terms} />
-        </Guidance>
+          details={[terms.common, terms.details].join("\n\n")}
+        />
         {cliToolOffers(terms, "install") && (
           <Checkbox.Group
             label={t("setup.intelligence.environment.selectMachines")}

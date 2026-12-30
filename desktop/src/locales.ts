@@ -692,7 +692,6 @@ export const resources = {
         },
       },
       setup: {
-        guidanceMore: "Read more",
         integrations: {
           title: "Integrations",
           subtitle: "Use Slack to assign work to members and receive their replies.",
@@ -908,7 +907,7 @@ export const resources = {
             toolNotProvisioned: "Not available in the environment yet",
             toolLoginTitle: "AI CLI tool terms and login",
             terms: "Read the terms and select",
-            termsTitle: "Terms and selection of {{tool}}",
+            termsTitle: "{{tool}} terms",
             separator: ", ",
             selection: "Selected machines: {{machines}}",
             selectionNone: "Not selected: neither downloaded nor run.",
@@ -925,7 +924,7 @@ export const resources = {
             chosenTools: "AI CLI tools · {{tools}}",
             chooseTools: "Select AI CLI tools for this machine",
             selectHelpHub:
-              "Saving lets the Hub keep and relay your login. Once the tool is ready, your schedules and patrols can start.",
+              "After you save, your schedules and patrols start as soon as the tool is ready.",
             selectHelpOwn:
               "After saving, run `guildbotics environment login {{tool}} --local` in a terminal of each selected machine and log in yourself. Once it can run, the schedules and patrols you set up start as well.",
             selectHelpStop:
@@ -1958,7 +1957,6 @@ export const resources = {
         },
       },
       setup: {
-        guidanceMore: "詳しく見る",
         integrations: {
           title: "連携",
           subtitle: "Slack でメンバーに作業を依頼し、返答を受け取れます。",
@@ -2174,7 +2172,7 @@ export const resources = {
             toolNotProvisioned: "環境への導入は未対応",
             toolLoginTitle: "AI CLI ツールの利用条件とログイン",
             terms: "条件を確認して選ぶ",
-            termsTitle: "{{tool}} の利用条件と選択",
+            termsTitle: "{{tool}} の利用条件",
             separator: "、",
             selection: "選択したマシン：{{machines}}",
             selectionNone: "未選択（取得も実行もしません）",
@@ -2189,8 +2187,7 @@ export const resources = {
             resaveTool: "{{tool}} は停止中です。条件を確認して選択を保存し直す",
             chosenTools: "AI CLI ツール　{{tools}}",
             chooseTools: "このマシンで使う AI CLI ツールを選ぶ",
-            selectHelpHub:
-              "保存すると、Hub がログイン情報を保存し、中継します。ツールが使えるようになると、設定済みの予約と巡回も始まります。",
+            selectHelpHub: "保存後、ツールが使えるようになると、設定済みの予約と巡回も始まります。",
             selectHelpOwn:
               "保存した後に、選んだマシンごとに、そのマシンの端末で `guildbotics environment login {{tool}} --local` を実行し、ご自身でログインしてください。動かせるようになると、設定済みの予約と巡回も始まります。",
             selectHelpStop:
