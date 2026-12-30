@@ -587,10 +587,12 @@ func (a *App) withUpstreamSetting(ctx context.Context, id string, op func(contex
 
 func (a *App) runUpstream(ctx context.Context) {
 	cfg := a.Config.Upstream
+	const initialRetry = 5 * time.Second
+	retry := initialRetry
 	for ctx.Err() == nil {
 		started := now()
 		repos, err := read(a.Store, func(r *store.Reader) ([]Repo, error) { return store.PrefixAll[Repo](r, store.Repos, nil) })
-		active := false
+		active, failed := false, err != nil
 		if err != nil {
 			slog.Warn("could not list upstream repositories", "error", err)
 		}
@@ -603,6 +605,8 @@ func (a *App) runUpstream(ctx context.Context) {
 			}
 			_, live, err := a.pollUpstream(ctx, repo.ID)
 			active = active || live
+			// Authentication and branch errors are reported in the repository view.
+			failed = failed || err != nil || a.upstreamView(&repo).Following.Error != nil
 			if err != nil {
 				slog.Warn("could not poll upstream", "repository", repo.Path, "error", err)
 			}
@@ -612,6 +616,11 @@ func (a *App) runUpstream(ctx context.Context) {
 			secs = cfg.PollActiveSecs
 		}
 		wait := time.Duration(max(1, secs)) * time.Second
+		if failed {
+			wait, retry = min(wait, retry), min(wait, retry*2)
+		} else {
+			retry = initialRetry
+		}
 		if due, err := a.upstreamRegistrationDue(started); err == nil && due != "" {
 			if t, err := base.ParseRFC3339(due); err == nil {
 				wait = min(wait, time.Until(t))

@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"guildbotics/go/internal/branvil"
@@ -1056,4 +1057,79 @@ func TestGitHubRejectedAppKeyKeepsExistingAccount(t *testing.T) {
 	if gh.Pull().S("user", "login") != "mira-bot" {
 		t.Fatal("original token no longer usable")
 	}
+}
+
+func TestGitHubUpstreamRetriesAfterStartup(t *testing.T) {
+	t.Parallel()
+	w, gh := githubWorld(t)
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gh.App(&key.PublicKey, false)
+	block := &pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)}
+	app := map[string]string{"app_id": "42", "installation_id": "7", "private_key": string(pem.EncodeToMemory(block))}
+	w.Want(200, "PUT", "/members/alice/accounts/github", w.Owner, map[string]any{"app": app})
+	w.Want(200, "PUT", w.RepoPath()+"/upstream", w.Owner, upstreamSetting())
+	tip := w.Git("rev-parse", "main")
+	w.Stop()
+
+	var calls atomic.Int32
+	var offline atomic.Bool
+	offline.Store(true)
+	server := httptest.NewServer(http.HandlerFunc(func(out http.ResponseWriter, r *http.Request) {
+		// Keep idle connections out of the virtual clock.
+		out.Header().Set("Connection", "close")
+		calls.Add(1)
+		if offline.Load() {
+			out.WriteHeader(http.StatusServiceUnavailable)
+		} else if r.URL.Path == "/app/installations/7/access_tokens" {
+			out.WriteHeader(http.StatusCreated)
+			fmt.Fprint(out, `{"token":"fixture","expires_at":"2000-01-01T01:00:00Z"}`)
+		} else {
+			fmt.Fprintf(out, `{"object":{"sha":%q}}`, tip)
+		}
+	}))
+	defer server.Close()
+	cfg := w.Service.Config
+	cfg.Upstream.GitHub.APIURL = server.URL
+	cfg.Upstream.PollIdleSecs = 12
+	synctest.Test(t, func(t *testing.T) {
+		svc, err := branvil.Open(t.Context(), cfg, w.Vault, w.URL, branviltest.GitPath(t))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer svc.Close()
+		svc.SetHost(branviltest.Host{})
+		handler := svc.Handler()
+		check := func(delay time.Duration, want int32, recovered bool) {
+			t.Helper()
+			time.Sleep(delay)
+			synctest.Wait()
+			req := httptest.NewRequest("GET", w.URL+branvil.APIPrefix+w.RepoPath(), nil)
+			req.Header.Set("Authorization", "Bearer "+w.Owner)
+			out := httptest.NewRecorder()
+			handler.ServeHTTP(out, req)
+			var repo branviltest.J
+			if out.Code != 200 || json.Unmarshal(out.Body.Bytes(), &repo.V) != nil {
+				t.Fatal(out.Code, out.Body.String())
+			}
+			f := repo.At("upstream", "following")
+			if calls.Load() != want || f.Null("error") != recovered || recovered && f.S("tip") != tip {
+				t.Fatalf("at %v: calls=%d want %d, following=%v", time.Now(), calls.Load(), want, f)
+			}
+		}
+		check(0, 1, false)
+		check(5*time.Second, 2, false)
+		check(9*time.Second, 2, false)
+		check(time.Second, 3, false)
+		offline.Store(false)
+		check(11*time.Second, 3, false)
+		check(time.Second, 5, true) // Installation token and branch tip.
+		offline.Store(true)
+		check(11*time.Second, 5, true)
+		check(time.Second, 6, false)
+		offline.Store(false)
+		check(5*time.Second, 7, true)
+	})
 }
