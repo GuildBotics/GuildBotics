@@ -69,16 +69,17 @@ func (op RunnerOperation) Run(ctx context.Context, ms *executor.Microsandbox) (v
 		view.Executor = ciExecutorView{Home: ms.Home(), MSB: &msb}
 		view.Images = ciImagesView{Cached: []ciCachedImage{}, Missing: []ciMissing{}}
 		images := &view.Images
-		list, err := ms.Images(ctx)
-		if err != nil {
-			images.Error = ptr(err.Error())
+		list, listErr := ms.Images(ctx)
+		if listErr != nil {
+			images.Error = ptr(listErr.Error())
 		}
 		for _, i := range list {
 			images.Cached = append(images.Cached, ciCachedImage{Reference: i.Reference, Digest: i.ConfigDigest,
 				SizeBytes: i.SizeBytes, CreatedAt: i.CreatedAt, UsedBy: []ciUsedBy{}})
 		}
 		for _, image := range slices.Sorted(maps.Keys(uses)) {
-			if images.Error == nil {
+			// A failed lookup concerns only that reference.
+			if listErr == nil {
 				// Without the lock: a load in progress holds it for minutes.
 				held, err := ms.Inspect(ctx, image)
 				if err != nil {

@@ -219,7 +219,7 @@ func mixedImage(ctx context.Context, c *vmtest.Checks, home, root string) {
 	}
 	// Leave the catalog on the second version and restore the first cache entry.
 	c.Expect(os.WriteFile(cache, previous, 0o600) == nil, "restore metadata")
-	_, err := r.InspectImage(ctx, vmtest.SweepTag)
+	_, err := r.InspectImage(ctx, vmtest.SweepTag, true)
 	for _, problem := range []error{err, r.SweepImages(ctx, nil)} {
 		key, _ := commandKey(problem)
 		c.Expect(key == "image_cache_mismatch", "stale metadata: %v", problem)
@@ -261,12 +261,14 @@ func legacyImage(ctx context.Context, c *vmtest.Checks, home, root string) {
 	path := filepath.Join(root, "image.tar")
 	_, err = vmtest.ImageArchive(path, vmtest.SweepTag, "one")
 	c.Expect(err == nil, "archive: %v", err)
-	_, err = loaded(ctx, r, path)
+	manifest, err := loaded(ctx, r, path)
 	c.Expect(err == nil, "load: %v", err)
+	pin := "test/sweep@" + manifest
+	c.Expect(vmtest.LegacyCache(home, pin) == nil, "legacy pin")
 	err = vmtest.LegacyCache(home, vmtest.SweepTag)
 	c.Expect(err == nil, "legacy cache: %v", err)
 	held, err := r.Images(ctx, "", runtime.GOARCH)
-	c.Expect(err == nil && len(held) == 0, "selectable: %v %v", held, err)
+	c.Expect(err == nil && (len(held) == 1) == (snapshotLayout == "flat"), "selectable: %v %v", held, err)
 	// A different digest stops both paths after the cache check, before a VM boots.
 	other := vmtest.Sha([]byte("other"))
 	dir := filepath.Join(root, "snapshots")
@@ -275,7 +277,11 @@ func legacyImage(ctx context.Context, c *vmtest.Checks, home, root string) {
 	c.Expect(err == nil, "snapshot: %v", err)
 	_, err = r.BuildSnapshot(ctx, Build{Dir: dir, Image: vmtest.SweepTag, Digest: other, Log: discard()})
 	key, _ := commandKey(errors.Unwrap(err))
-	c.Expect(key == "image_cache_origin", "build: %v", err)
+	wantBuild := "image_cache_origin"
+	if snapshotLayout == "flat" {
+		wantBuild = "build_image_changed"
+	}
+	c.Expect(key == wantBuild, "build: %v", err)
 	_, err = r.Start(ctx, Boot{Snapshot: snapshot, Log: discard()})
 	key, _ = commandKey(errors.Unwrap(err))
 	want := "image_cache_origin"
@@ -283,4 +289,19 @@ func legacyImage(ctx context.Context, c *vmtest.Checks, home, root string) {
 		want = "snapshot_image"
 	}
 	c.Expect(key == want, "boot: %v", err)
+	loadedImages, err := r.LoadImage(ctx, path, nil)
+	if err != nil {
+		c.Expect(false, "reload: %v", err)
+		return
+	}
+	artifact, err := captured(ctx, dir, manifest)
+	c.Expect(err == nil, "capture: %v", err)
+	capture, err := msb.OpenSnapshot(ctx, artifact)
+	if err != nil {
+		c.Expect(false, "open capture: %v", err)
+		return
+	}
+	build := Build{Dir: dir, Log: discard(), Digest: loadedImages[0].ConfigDigest, Name: func(string) string { return "guildbotics-bbbbbbbbbbbbbbbb" }}
+	_, err = r.placeSnapshot(ctx, build, capture)
+	c.Expect(err == nil, "place after reload: %v", err)
 }

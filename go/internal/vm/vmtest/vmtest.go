@@ -117,6 +117,11 @@ func ImageArchive(path, tag, content string) (string, error) {
 // Snapshot writes at path a snapshot as the runtime writes one after a
 // build, of the image whose manifest is manifest.
 func Snapshot(path, manifest string) error {
+	return SnapshotOn(path, SweepTag, manifest)
+}
+
+// SnapshotOn records the source reference used by the snapshot.
+func SnapshotOn(path, reference, manifest string) error {
 	const layer = "layer_0123456789abcdef0123456789abcdef"
 	layers := filepath.Join(path, "layers")
 	if err := os.MkdirAll(layers, 0o700); err != nil {
@@ -132,7 +137,7 @@ func Snapshot(path, manifest string) error {
 	descriptor, err := json.Marshal(map[string]any{
 		"schema": "microsandbox.snapshot/1", "scope": "file", "snapshot_id": "snap_" + Sha([]byte(path))[7:39], "parent": nil,
 		"capture":   map[string]any{"consistency": "crash-consistent", "created_at": "2026-11-12T00:00:00Z", "source_checkpoint": nil, "source_lineage": "build"},
-		"image":     map[string]any{"reference": SweepTag, "manifest_digest": manifest},
+		"image":     map[string]any{"reference": reference, "manifest_digest": manifest},
 		"root_disk": map[string]string{"layout": layout},
 		"state": map[string]any{"kind": "file", "disk_format": "raw", "filesystem": "ext4", "head": layer, "virtual_size": 4096,
 			"layers": []any{map[string]any{"layer_id": layer, "format": "raw", "virtual_size": 4096, "backing": nil, "payload": map[string]any{"file_kind": "regular", "integrity": nil}}}},

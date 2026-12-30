@@ -123,7 +123,16 @@ func preparationReportsActualWork(ctx context.Context, c *vmtest.Checks, home, r
 		return
 	}
 	snapshot := recipe.Name("")
-	c.Expect(os.MkdirAll(filepath.Join(environment.SnapshotsDir(home), snapshot), 0o755) == nil, "the snapshot")
+	archive := filepath.Join(root, "default.tar")
+	_, err = vmtest.ImageArchive(archive, recipe.Image, "default")
+	c.Expect(err == nil, "default archive: %v", err)
+	_, err = r.LoadImage(ctx, archive, nil)
+	c.Expect(err == nil, "load default: %v", err)
+	record := func(n, ref string) {
+		manifest, err := vmtest.Manifest(ctx, ref)
+		c.Expect(err == nil && vmtest.SnapshotOn(filepath.Join(environment.SnapshotsDir(home), n), ref, manifest) == nil, "snapshot %s: %v", ref, err)
+	}
+	record(snapshot, recipe.Image)
 	preparation := ci.MemberPreparation{Version: base.BuildVersion(), Enabled: true, Snapshot: &snapshot, Images: []ci.Image{}}
 	packed, err := memberrun.Pack(pkg)
 	c.Expect(err == nil, "packing: %v", err)
@@ -151,7 +160,7 @@ func preparationReportsActualWork(ctx context.Context, c *vmtest.Checks, home, r
 	api := runner.NewAPI(server.URL, "fixture", nil)
 	workRoot := filepath.Join(root, "member-runs")
 	w := NewWorker(WorkerOptions{Root: workRoot, VMHome: home, Runtime: r, Log: discardLog(),
-		Images: executor.NewMicrosandbox(executor.Options{Home: home, Runtime: r, Runner: "member-runs", Log: discardLog()})})
+		Images: executor.NewMicrosandbox(executor.Options{Home: home, Runtime: r, Runner: "member-runs", Log: discardLog()}).MemberImages()})
 	oldCache := filepath.Join(workRoot, "build-cache", strings.Repeat("1", 64), "go-build")
 	c.Expect(os.MkdirAll(oldCache, 0o755) == nil, "the old cache")
 	checkAgain := func() {
@@ -278,13 +287,21 @@ func preparationReportsActualWork(ctx context.Context, c *vmtest.Checks, home, r
 	c.Expect(slices.Equal(w.Inventory(ctx, api).Checkouts, []string{kept}), "the checkouts reported")
 
 	// A ready managed snapshot still boots on its OCI image.
-	archive := filepath.Join(root, "default.tar")
-	_, err = vmtest.ImageArchive(archive, recipe.Image, "default")
-	c.Expect(err == nil, "default archive: %v", err)
-	_, err = r.LoadImage(ctx, archive, nil)
-	c.Expect(err == nil, "load default: %v", err)
 	err = vmtest.LegacyCache(home, recipe.Image)
 	c.Expect(err == nil, "legacy default: %v", err)
+	const tag = "test/declared:dev"
+	_, err = vmtest.ImageArchive(archive, tag, "declared")
+	c.Expect(err == nil, "declared archive: %v", err)
+	loaded, err := r.LoadImage(ctx, archive, nil)
+	if err != nil {
+		c.Expect(false, "load declared: %v", err)
+		return
+	}
+	digest := loaded[0].ConfigDigest
+	declared := recipe.Name(digest)
+	record(declared, tag)
+	c.Expect(vmtest.LegacyCache(home, tag) == nil, "legacy declared")
+	preparation.Images = []ci.Image{{Reference: tag, Architecture: ci.Architecture(), Digest: digest}}
 	checkAgain()
 	w.Inventory(ctx, api)
 	next("preparation").reply <- jsonReply(preparation)
@@ -292,8 +309,14 @@ func preparationReportsActualWork(ctx context.Context, c *vmtest.Checks, home, r
 	if runtime.GOOS == "darwin" {
 		c.Expect(len(report.Snapshots) == 0, "advertised a managed snapshot with no reusable image: %+v", report)
 	} else {
-		c.Expect(slices.Equal(report.Snapshots, []string{snapshot}), "lost the standalone disk: %+v", report)
+		c.Expect(len(report.Snapshots) == 2 && slices.Contains(report.Snapshots, snapshot) && slices.Contains(report.Snapshots, declared), "lost the standalone disk: %+v", report)
 	}
+	c.Expect(vmtest.SnapshotOn(filepath.Join(environment.SnapshotsDir(home), snapshot), "test/missing:dev", vmtest.Sha(nil)) == nil, "missing source")
+	checkAgain()
+	w.Inventory(ctx, api)
+	next("preparation").reply <- jsonReply(preparation)
+	report = settled()
+	c.Expect(!slices.Contains(report.Snapshots, snapshot), "advertised missing source: %+v", report)
 }
 
 // A claimed run joins the Hub's relay with the runner's token and the

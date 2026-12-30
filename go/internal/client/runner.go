@@ -380,7 +380,7 @@ func memberWorker(work, msbHome string, runtime *vm.Runtime, transport http.Roun
 	guest.Unavailable = o.Unavailable
 	o.Guest = guest
 	o.Images = executor.NewMicrosandbox(executor.Options{Home: msbHome, Runtime: runtime, RuntimeError: o.Unavailable,
-		Runner: "member-runs", Log: log})
+		Runner: "member-runs", Log: log}).MemberImages()
 	return NewWorker(o)
 }
 

@@ -2,17 +2,20 @@ package branvil_test
 
 import (
 	"context"
+	"encoding/json/v2"
 	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"guildbotics/go/internal/base/basetest"
+	"guildbotics/go/internal/branvil"
 	"guildbotics/go/internal/branvil/branviltest"
 	"guildbotics/go/internal/branvil/cifile"
 	"guildbotics/go/internal/runner"
 	"guildbotics/go/internal/runner/ci"
 	"guildbotics/go/internal/runner/executor/executortest"
+	"guildbotics/go/internal/vm/vmtest"
 )
 
 // syncImagesFixture synchronizes an image cache under os.Args[1] with the
@@ -55,6 +58,26 @@ func syncImagesFixture() int {
 	}
 	if err := api.SyncImages(ctx, ms); err != nil {
 		return fail("synchronizing again: %v", err)
+	}
+	// A legacy tag must not hide the users of a healthy tag sorted after it.
+	path := filepath.Join(home, "legacy.tar")
+	const legacy = "aaa/legacy:dev"
+	if _, err := vmtest.ImageArchive(path, legacy, "old"); err != nil {
+		return fail("archive: %v", err)
+	}
+	if _, err := (branvil.RunnerOperation{Action: "load", Target: path}).Run(ctx, ms); err != nil {
+		return fail("load: %v", err)
+	}
+	if err := vmtest.LegacyCache(home, legacy); err != nil {
+		return fail("legacy: %v", err)
+	}
+	var op branvil.RunnerOperation
+	if err := json.Unmarshal(fmt.Appendf(nil, `{"Action":"view","Uses":{%q:[],%q:[{"repository":"test/project"}]}}`, legacy, reference), &op); err != nil {
+		return fail("view request: %v", err)
+	}
+	view, err := op.Run(ctx, ms)
+	if err != nil || len(view.Images.Missing) != 1 || view.Images.Missing[0].Image != legacy || len(view.Images.Cached) != 1 || len(view.Images.Cached[0].UsedBy) != 1 {
+		return fail("view: %+v %v", view.Images, err)
 	}
 	return 0
 }

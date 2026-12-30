@@ -130,9 +130,8 @@ func ImageNeedsReload(err error) bool {
 	return ok && f.Key == runtimeKeys+"image_cache_origin"
 }
 
-func (r *Runtime) inspect(ctx context.Context, reference string) (*msb.ImageDetail, error) {
-	return r.inspectCache(ctx, reference, true)
-}
+// SnapshotUsesOCI reports whether member snapshots boot with an OCI image.
+const SnapshotUsesOCI = snapshotLayout != "flat"
 
 func (r *Runtime) inspectCache(ctx context.Context, reference string, requireOCI bool) (*msb.ImageDetail, error) {
 	detail, err := msb.Image.Inspect(ctx, reference)
@@ -158,7 +157,7 @@ func (r *Runtime) Images(ctx context.Context, defaultImage, architecture string)
 		if !eligibleImage(handle.Reference(), defaultImage, handle.Architecture(), architecture) {
 			continue
 		}
-		detail, err := r.inspect(ctx, handle.Reference())
+		detail, err := r.inspectCache(ctx, handle.Reference(), SnapshotUsesOCI)
 		if ImageNeedsReload(err) {
 			continue
 		}
@@ -200,7 +199,7 @@ func (r *Runtime) unregistered(ctx context.Context, reference string, held []*ms
 	if err != nil {
 		return nil, err
 	}
-	detail, err := r.inspect(ctx, reference)
+	detail, err := r.inspectCache(ctx, reference, true)
 	if err != nil {
 		return nil, err
 	}
@@ -425,7 +424,7 @@ func (r *Runtime) LoadImageHeld(ctx context.Context, path string, tags []string)
 	}
 	loaded := make([]LoadedImage, 0, len(handles))
 	for _, handle := range handles {
-		detail, err := r.inspect(ctx, handle.Reference())
+		detail, err := r.inspectCache(ctx, handle.Reference(), true)
 		if err != nil {
 			return nil, loadFailed(err)
 		}
@@ -463,8 +462,8 @@ func (r *Runtime) ImageReferences(ctx context.Context) ([]string, error) {
 
 // InspectImage is the image the runtime holds as reference, nil when it
 // holds none by that spelling.
-func (r *Runtime) InspectImage(ctx context.Context, reference string) (*ImageDetail, error) {
-	detail, err := r.inspect(ctx, reference)
+func (r *Runtime) InspectImage(ctx context.Context, reference string, requireOCI bool) (*ImageDetail, error) {
+	detail, err := r.inspectCache(ctx, reference, requireOCI)
 	if msb.IsKind(err, msb.ErrImageNotFound) {
 		return nil, nil
 	}

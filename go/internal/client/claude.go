@@ -86,8 +86,7 @@ func (w *Worker) prepareClaude(ctx context.Context, templates string, images []e
 	// A build that runs is on its way, whatever failed before.
 	build := environment.ClaudeBuild{Home: w.vmHome, Runtime: w.runtime, Output: func(string) { w.setPreparing() }, Log: w.log}
 	names, err := build.Prepare(ctx, recipe, images)
-	// Keep the default snapshot while its image cannot be used.
-	if err != nil || len(names) < len(images) || images[0].Digest != "" || !w.active.TryLock() {
+	if err != nil || len(names) < len(images) || !w.active.TryLock() {
 		return names, err
 	}
 	defer w.active.Unlock()

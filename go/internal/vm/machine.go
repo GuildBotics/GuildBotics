@@ -65,6 +65,45 @@ type Machine struct {
 // stopTimeout is how long a microVM, or a killed process in it, is given to stop.
 const stopTimeout = 5 * time.Second
 
+// CheckSnapshotImage checks the same image that Start will use.
+func (r *Runtime) CheckSnapshotImage(ctx context.Context, path string) error {
+	root, err := readRoot(path)
+	if err != nil {
+		return err
+	}
+	_, err = r.snapshotConfig(ctx, root)
+	return err
+}
+
+func (r *Runtime) snapshotConfig(ctx context.Context, root root) (*msb.ImageConfig, error) {
+	var err error
+	var image *msb.ImageHandle
+	var config *msb.ImageConfig
+	if snapshotLayout == "flat" {
+		detail, inspectErr := r.inspectCache(ctx, root.image, false)
+		if inspectErr != nil {
+			return nil, inspectErr
+		}
+		if detail.Config == nil {
+			return nil, failure("no_config_digest", nil, "reference", root.image)
+		}
+		image, config = detail.ImageHandle, detail.Config
+	} else {
+		image, err = msb.Image.Get(ctx, root.image)
+		if err == nil {
+			err = r.verifyImage(image, true)
+		}
+	}
+	if err != nil {
+		return nil, err
+	}
+	if image.ManifestDigest() != root.digest {
+		return nil, failure("snapshot_image", nil,
+			"reference", root.image, "held", image.ManifestDigest(), "digest", root.digest)
+	}
+	return config, nil
+}
+
 // Start boots a microVM on a clone of the snapshot's disk, which no other
 // microVM writes, with its network, mounts and resources set from the start.
 // The boot outlives ctx: a microVM that boots after ctx is done is removed.
@@ -77,29 +116,9 @@ func (r *Runtime) Start(ctx context.Context, b Boot) (*Machine, error) {
 	if err != nil {
 		return nil, failed(err)
 	}
-	var image *msb.ImageHandle
-	var config *msb.ImageConfig
-	if snapshotLayout == "flat" {
-		detail, inspectErr := r.inspectCache(ctx, root.image, false)
-		if inspectErr != nil {
-			return nil, failed(inspectErr)
-		}
-		if detail.Config == nil {
-			return nil, failed(failure("no_config_digest", nil, "reference", root.image))
-		}
-		image, config = detail.ImageHandle, detail.Config
-	} else {
-		image, err = msb.Image.Get(ctx, root.image)
-		if err == nil {
-			err = r.verifyImage(image, true)
-		}
-	}
+	config, err := r.snapshotConfig(ctx, root)
 	if err != nil {
 		return nil, failed(err)
-	}
-	if image.ManifestDigest() != root.digest {
-		return nil, failed(failure("snapshot_image", nil,
-			"reference", root.image, "held", image.ManifestDigest(), "digest", root.digest))
 	}
 	m := r.machine("guildbotics-"+randomHex(6), b.Log)
 	m.stop, m.within = m.remove, b.Within
