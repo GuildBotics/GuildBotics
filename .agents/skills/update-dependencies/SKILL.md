@@ -120,8 +120,11 @@ For the development image, include these changes to
 `docker/agent-environment/Dockerfile` in the same PR, even if only the
 Dockerfile is behind:
 
-- Match `FROM` and `UV_VERSION` to the adopted recipe's `image` and
-  `uv_version`. Check uv's release notes against the Dockerfile's Python
+- Use `node:<node_version>-bookworm-slim` for `FROM`. Verify this exact tag
+  separately in the official list above. If unavailable, hold the development
+  image pin and report why. Keep the default image on the full variant.
+- Match `UV_VERSION` to the adopted recipe's `uv_version`. Check uv's
+  release notes against the Dockerfile's Python
   installation commands too.
 - Take `LYCHEE_VERSION` from the latest stable release at
   `https://github.com/lycheeverse/lychee/releases/latest`, stripping
