@@ -476,7 +476,7 @@ type PullQuery struct {
 
 func (a *App) listPulls(ctx context.Context, c *caller, repoPath string, q PullQuery, page *pageReq) (Page[PullView], error) {
 	// post_merge=active adds, first, the merged pull requests whose checks on
-	// the receiving branch's current tip are pending or failing.
+	// the receiving branch are pending or failing.
 	if q.PostMerge != nil && *q.PostMerge != "active" {
 		return Page[PullView]{}, errInvalid("unknown variant `%s`, expected `active`", *q.PostMerge)
 	}
@@ -497,7 +497,18 @@ func (a *App) listPulls(ctx context.Context, c *caller, repoPath string, q PullQ
 	}
 	active := *q.State == "open" && q.PostMerge != nil
 	var tips map[string]string
-	if active || readiness {
+	var activeMain map[string]commitVerification
+	if active && (q.Base == nil || *q.Base == repo.DefaultBranch) {
+		h, err := a.verificationHistory(ctx, repo)
+		if err != nil {
+			return Page[PullView]{}, err
+		}
+		tips = branchTipsOf(h.refs)
+		activeMain, err = h.activeVerifications(ctx, a, repo)
+		if err != nil {
+			return Page[PullView]{}, err
+		}
+	} else if active || readiness {
 		if tips, err = a.tips(ctx, repo); err != nil {
 			return Page[PullView]{}, err
 		}
@@ -510,8 +521,15 @@ func (a *App) listPulls(ctx context.Context, c *caller, repoPath string, q PullQ
 		if err != nil || !active {
 			return open, err
 		}
+		for sha := range activeMain {
+			merged, err := a.mergedPulls(r, repo, sha, repo.DefaultBranch)
+			if err != nil {
+				return nil, err
+			}
+			open = append(open, merged...)
+		}
 		for branch, sha := range tips {
-			if q.Base != nil && *q.Base != branch {
+			if branch == repo.DefaultBranch || q.Base != nil && *q.Base != branch {
 				continue
 			}
 			merged, err := a.mergedPulls(r, repo, sha, branch)
@@ -540,7 +558,9 @@ func (a *App) listPulls(ctx context.Context, c *caller, repoPath string, q PullQ
 		}
 		item := row{pull: p}
 		var pos []byte
-		if merged {
+		if merged && p.Base == repo.DefaultBranch {
+			item.status = activeMain[*p.MergeSHA].postMergeStatus()
+		} else if merged {
 			checks, err := a.postMergeChecks(ctx, repo, p, tips)
 			if err != nil {
 				return Page[PullView]{}, err

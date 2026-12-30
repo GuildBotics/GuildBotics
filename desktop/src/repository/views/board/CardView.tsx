@@ -108,7 +108,7 @@ function CardPulls({
         status,
         url: merged ? href.pullVerification(route.repo, route.number) : pull.url,
         reason: merged
-          ? t("ci.postMergeStatus", { status: t(`ci.${status}`) })
+          ? `${t(`ci.${status}`)} · ${t("ci.postMergeConfirmation")}`
           : `${t("ci.label")}: ${t(`ci.${status}`)}`,
       },
     ];

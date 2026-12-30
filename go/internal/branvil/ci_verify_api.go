@@ -314,6 +314,10 @@ func (a *App) verificationForCommit(ctx context.Context, repo *Repo, sha string)
 	if err != nil || !onMain {
 		return nil, err
 	}
+	return h.verificationAt(a, repo, sha, newer)
+}
+
+func (h *verificationHistory) verificationAt(a *App, repo *Repo, sha string, newer []string) (*commitVerification, error) {
 	return read(a.Store, func(r *store.Reader) (*commitVerification, error) {
 		nearest, err := h.nearest(r, repo, newer)
 		if err != nil {

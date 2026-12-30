@@ -166,15 +166,15 @@ describe("task flow cards", () => {
       "/workspaces/acme/repos/demo/pulls/3",
     );
     expect(screen.queryByRole("button", { name: /All .* PRs/ })).not.toBeInTheDocument();
-    const checkChanged = () =>
-      act(() => applyChange({ kind: "check", path: "acme/demo", id: "merge-commit" }, client));
+    const checkChanged = (kind: "check" | "verification") =>
+      act(() => applyChange({ kind, path: "acme/demo", id: "newer" }, client));
     status = "failing";
-    checkChanged();
+    checkChanged("verification");
     expect(
-      await screen.findByRole("link", { name: /!3 Merged.*Post-merge verification: failing/ }),
+      await screen.findByRole("link", { name: /!3 Merged.*failing.*Post-merge verification/ }),
     ).toHaveAttribute("href", "/workspaces/acme/repos/demo/pulls/3#post-merge-checks");
     status = "passing";
-    checkChanged();
+    checkChanged("check");
     expect(await screen.findByRole("link", { name: "!3 Merged" })).toHaveAttribute(
       "href",
       "/workspaces/acme/repos/demo/pulls/3",
