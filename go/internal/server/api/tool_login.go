@@ -212,18 +212,21 @@ func (a *API) toolUsage(w http.ResponseWriter, r *http.Request) {
 	if tool.Name == environment.ClaudeTool {
 		machines := []map[string]any{}
 		refreshing := false
-		status := a.toolLogin.Status(tool)
-		if status.Credentials == "unavailable" {
+		var readers []environment.ClaudeMachine
+		var err error
+		if a.toolLogin.ClaudeMachines != nil {
+			readers, err = a.toolLogin.ClaudeMachines(true)
+		}
+		if err != nil {
 			fail(w, r, http.StatusServiceUnavailable, "config_not_found", nil)
 			return
 		}
-		for _, m := range status.Machines {
-			if !m.ReadUsage {
-				continue
-			}
+		for _, m := range readers {
 			row := map[string]any{"machine": m.Machine, "usage": nil, "state": m.State}
 			app := a.memberApp()
 			switch {
+			case m.Outdated:
+				row["reason"] = "outdated"
 			case m.State != environment.ClaudeReady:
 			case app == nil || !app.CISettings().MemberRunsEnabled(m.Machine):
 				row["reason"] = "environmentOff"

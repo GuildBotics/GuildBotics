@@ -410,6 +410,14 @@ test("scrolls AI settings links below the fixed save heading", async ({ page }) 
       });
     };
   });
+  await page.route("**/-/guildbotics/api/machines", (route) =>
+    route.fulfill({
+      json: {
+        hub: { runner: "hub-runner", name: "Office" },
+        machines: [{ runner: "runner-studio", name: "Studio", roles: ["runner"] }],
+      },
+    }),
+  );
   await page.goto("/setup?section=environment");
   await page.getByRole("link", { name: "Find Claude Code in LLM / AI CLI tools" }).click();
   await expect(page).toHaveURL(/focus=intelligence-tool-claude$/);
@@ -418,10 +426,14 @@ test("scrolls AI settings links below the fixed save heading", async ({ page }) 
   await expectBelowSaveHeader(tool);
   await card.getByRole("button", { name: "Terms and selection of Claude Code" }).click();
   const terms = page.getByRole("dialog", { name: "Terms and selection of Claude Code" });
-  const reader = terms.getByRole("switch");
+  // The Hub is first, even when other runners are registered.
+  const reader = terms.getByRole("switch").first();
+  const studio = terms.getByRole("switch", { name: "Read usage on Studio" });
+  await expect(studio).toBeDisabled();
   await expect(reader).toBeDisabled();
   await terms.getByRole("checkbox").first().check();
   await expect(reader).toBeChecked();
+  await expect(studio).toBeDisabled();
   await reader.uncheck();
   await expect(terms.getByRole("checkbox").first()).toBeChecked();
   if (process.env.GUILDBOTICS_SCREENSHOT_DIR) {

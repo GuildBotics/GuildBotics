@@ -331,7 +331,7 @@ export type CliAgentUsageResponse = {
     machine: string;
     usage: CliAgentUsage | null;
     state: MachineLoginState;
-    reason?: "environmentOff" | "checking" | "readFailed";
+    reason?: "outdated" | "environmentOff" | "checking" | "readFailed";
   }[];
   usage: CliAgentUsage | null;
   check: CliAgentUsageCheck | null;

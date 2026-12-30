@@ -233,19 +233,13 @@ func (c *Choices) Claude(machine string) (contract string, chosen, here bool) {
 	return contract, slices.Contains(slices.Collect(maps.Values(choice.Machines)), current), choice.Machines[machine] == current
 }
 
-// ClaudeMachines are the machines the person chose for Claude Code.
-func (c *Choices) ClaudeMachines() []string {
-	var machines []string
-	for _, machine := range slices.Sorted(maps.Keys(c.tools[ClaudeTool].Machines)) {
-		if _, _, here := c.Claude(machine); here {
-			machines = append(machines, machine)
-		}
-	}
-	return machines
-}
-
 // ReadsClaudeUsage distinguishes an unset preference from an explicit empty list.
 func (c *Choices) ReadsClaudeUsage(machine string) bool {
+	return !c.outdated(ClaudeTool) && c.ClaudeUsageSelected(machine)
+}
+
+// ClaudeUsageSelected also includes readers waiting for renewed consent.
+func (c *Choices) ClaudeUsageSelected(machine string) bool {
 	chosen := c.tools[ClaudeTool]
 	if chosen.UsageMachines == nil {
 		return machine == HubMachine && chosen.Machines[machine] != ""

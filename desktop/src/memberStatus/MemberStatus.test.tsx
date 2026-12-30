@@ -384,6 +384,23 @@ describe("member status", () => {
     expect(screen.queryByText(/claude.ai/)).toBeNull();
   });
 
+  it("keeps the Claude machine visible while its selection needs saving again", async () => {
+    renderMemberUsage(
+      {
+        usage: null,
+        check: null,
+        refreshing: false,
+        machines: [{ machine: "hub-runner", state: "", reason: "outdated", usage: null }],
+      },
+      "claude",
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Sample" }));
+    expect(
+      await screen.findAllByText(/Office · Stopped until you save the selection again/),
+    ).toHaveLength(2);
+    expect(screen.queryByText(/Usage reading is off/)).toBeNull();
+  });
+
   it.each(["ja", "en"])("distinguishes disabled Claude usage in %s", async (language) => {
     await i18n.changeLanguage(language);
     try {

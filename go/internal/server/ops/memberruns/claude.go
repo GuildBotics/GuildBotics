@@ -52,8 +52,9 @@ func (w *claudeWork) allowed(machine string) bool {
 }
 
 // ClaudeMachines are how Claude Code stands on the machines the person chose
-// for it.
-func (h *Hub) ClaudeMachines(data, pkg string) ([]environment.ClaudeMachine, error) {
+// for it. Login status follows the install choice. Usage follows the saved
+// readers, including those waiting for renewed consent.
+func (h *Hub) ClaudeMachines(data, pkg string, readers bool) ([]environment.ClaudeMachine, error) {
 	choices, err := environment.ReadChoices(data, pkg)
 	if err != nil {
 		return nil, err
@@ -61,11 +62,21 @@ func (h *Hub) ClaudeMachines(data, pkg string) ([]environment.ClaudeMachine, err
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	machines := []environment.ClaudeMachine{}
-	for _, machine := range choices.ClaudeMachines() {
-		contract, _, _ := choices.Claude(machine)
+	selection := choices.View(environment.ClaudeTool)
+	for _, machine := range selection.Machines {
+		contract, _, here := choices.Claude(machine)
+		if readers && !choices.ClaudeUsageSelected(machine) || !readers && !here {
+			continue
+		}
+		row := environment.ClaudeMachine{Machine: machine}
+		if readers && (selection.Outdated || !here) {
+			row.Outdated = true
+			machines = append(machines, row)
+			continue
+		}
 		login := h.claudeState(data, contract, machine)
-		row := environment.ClaudeMachine{Machine: machine, State: login.State, ReadUsage: choices.ReadsClaudeUsage(machine)}
-		if row.ReadUsage && login.State == environment.ClaudeReady {
+		row.State = login.State
+		if readers && login.State == environment.ClaudeReady {
 			if machine == HubRunner {
 				row.Usage, row.FailedAt = environment.ClaudeReading(filepath.Join(data, "msb"), login)
 			} else {

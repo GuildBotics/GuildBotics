@@ -57,13 +57,15 @@ export function MemberCell({
     const title = display === name && name === HUB_MACHINE ? t("memberStatus.usage.hub") : display;
     const detail = usage?.failed
       ? t("memberStatus.usage.readFailed")
-      : state !== "ready"
-        ? t(`setup.intelligence.environment.machineLogin.${state || "unknown"}`)
-        : reason
-          ? t(`memberStatus.usage.${reason}`)
-          : !sample
-            ? t("memberStatus.usage.claudeGuide")
-            : null;
+      : reason === "outdated"
+        ? t("setup.intelligence.environment.selectionOutdated")
+        : state !== "ready"
+          ? t(`setup.intelligence.environment.machineLogin.${state || "unknown"}`)
+          : reason
+            ? t(`memberStatus.usage.${reason}`)
+            : !sample
+              ? t("memberStatus.usage.claudeGuide")
+              : null;
     return [title, sample && usageReadingStatus(sample, false, true, t), detail]
       .filter(Boolean)
       .join(" · ");

@@ -526,3 +526,33 @@ func TestClaudeUsageRequestsRemoteReadingOnlyOnDemand(t *testing.T) {
 	}
 	prepare(false)
 }
+
+func TestClaudeUsageKeepsReadersWhenTermsChange(t *testing.T) {
+	pkg := toolPackage(t)
+	f := newSetupFixture(t, servertest.Options{Package: pkg, MemberRuns: true})
+	f.init(t, nil)
+	selectUsage(t, f.Fixture, pkg, []string{"fixture-runner", memberruns.HubRunner}, []string{memberruns.HubRunner})
+	choicetest.Revise(t, pkg, "claude", func(terms map[string]any) {
+		terms["routes"].(map[string]any)["scheduled"].(map[string]any)["offer"] = "withheld"
+	})
+	tool := diagnosticRow(t, f.result(t, "GET", "/intelligences/agent-environment", nil, 200)["tools"], "name", "claude")
+	if login := diagnosticRow(t, tool["machines"], "machine", memberruns.HubRunner); login["state"] != "not_set_up" {
+		t.Fatal(login)
+	}
+	check := func() {
+		t.Helper()
+		got := readUsage(t, f, "claude", "")
+		rows := got["machines"].([]any)
+		if len(rows) != 1 || got["refreshing"] != false {
+			t.Fatal(got)
+		}
+		row := diagnosticFields(t, rows[0])
+		if row["machine"] != memberruns.HubRunner || row["reason"] != "outdated" || row["usage"] != nil {
+			t.Fatal(row)
+		}
+	}
+
+	check()
+	choicetest.Revise(t, pkg, "claude", raiseRevision)
+	check()
+}
