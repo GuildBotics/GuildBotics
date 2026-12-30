@@ -96,8 +96,14 @@ func (r *Runtime) verifyImage(image *msb.ImageHandle, requireOCI bool) error {
 	if err != nil {
 		return err
 	}
-	// The SDK spells Docker Hub without the index prefix.
 	canonical := ref.Name()
+	// Name drops the tag of a reference that also pins a digest. The SDK keeps it.
+	if tagged, digest, pinned := strings.Cut(image.Reference(), "@"); pinned {
+		if tag, err := name.NewTag(tagged, name.WithDefaultTag("")); err == nil && tag.TagStr() != "" {
+			canonical = tag.Name() + "@" + digest
+		}
+	}
+	// The SDK spells Docker Hub without the index prefix.
 	if rest, ok := strings.CutPrefix(canonical, "index.docker.io/"); ok {
 		canonical = "docker.io/" + rest
 	}
