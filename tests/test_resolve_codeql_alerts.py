@@ -731,6 +731,27 @@ def test_a_report_that_failed_is_posted_once(
     assert ["未解消の指摘はありません" in post for post in others] == [True] * next_day
 
 
+def test_delayed_report_keeps_the_time_alerts_were_read(world: World) -> None:
+    at(world, "14:30")
+    world.analyze()
+    at(world, "14:45")
+    world.down.add("chat post")
+    first = world.run()
+    assert not world.posts
+
+    at(world, "09:30", 1)
+    world.alert(7)
+    world.analyze(7)
+    at(world, "10:00", 1)
+    second = world.run()
+    checks(world, "10:15", "10:30", 1)
+    previous, current = world.posts
+    for text in (first, previous):
+        assert "2026-12-27 14:45 JST 時点で未解消の指摘はありません。" in text
+    for text in (second, current):
+        assert "2026-12-28 10:00 JST 時点で未解消の指摘: high 1 件" in text
+
+
 def test_slack_links_only_the_run_and_keeps_each_attempt(world: World) -> None:
     world.alert(7)
     number = world.analyze(7)
@@ -859,6 +880,10 @@ def test_daily_start_and_previous_result_are_distinct(world: World) -> None:
     at(world, "10:00")
     first = world.run()
     [yesterday] = world.posts
+    at(world, "10:02")
+    pending = world.run()
+    assert "2026-12-27 JST の要求はまだ実行履歴に反映されていません。" in pending
+    assert "解析の完了を待っています" not in pending
 
     at(world, "10:04")
     head = "a" * 40
@@ -871,9 +896,9 @@ def test_daily_start_and_previous_result_are_distinct(world: World) -> None:
     assert [op for op, _ in world.writes] == ["start"]
     previous_post, today = world.posts
     assert previous_post == yesterday
-    for run, date, attempt, output, post in (
-        (world.runs[0], "2026-12-26", 2, first, yesterday),
-        (world.runs[1], "2026-12-27", 1, second, today),
+    for run, date, attempt, clock, output, post in (
+        (world.runs[0], "2026-12-26", 2, "10:00", first, yesterday),
+        (world.runs[1], "2026-12-27", 1, "10:15", second, today),
     ):
         label = f"{date} JST {run['head_sha'][:12]} の解析"
         url = run["html_url"]
@@ -881,7 +906,7 @@ def test_daily_start_and_previous_result_are_distinct(world: World) -> None:
         assert f"{label}: <{url}> ({attempt} 回目)" in post
         for text in (output, post):
             assert text.count("/actions/runs/") == 1
-            assert "今回の確認時点で未解消の指摘はありません。" in text
+            assert f"2026-12-27 {clock} JST 時点で未解消の指摘はありません。" in text
     assert "2026-12-27 JST の解析を開始しました。結果待ちです。" in first.splitlines()
     assert all("解析を開始" not in text for text in (yesterday, second, today))
 
@@ -971,6 +996,16 @@ def test_an_analysis_that_does_not_end_is_told_once_a_day(
         world.end(number)
         world.run()
         assert "結果待ち" not in world.posts[-1]
+
+
+def test_a_late_dispatch_identifies_the_previous_run(world: World) -> None:
+    at(world, "18:00", -1)
+    world.analyze()
+    checks(world, "10:00", "13:15")
+    previous, late = world.posts
+    assert "runs/1> (1 回目)" in previous
+    assert "新しい実行は未確認です。直前の実行を示します。" in late
+    assert "runs/1> (1 回目、結果待ち)" in late
 
 
 def test_a_refused_start_does_not_hold_the_last_result(

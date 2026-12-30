@@ -17,6 +17,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path, PurePosixPath
@@ -1183,15 +1184,17 @@ class Upkeep:
                 break
         return "", []
 
-    def unfinished(self, run: Json | None, found: list[Json]) -> bool:
-        """Whether more of the run comes without another request."""
+    def waiting_for(self, run: Json | None, found: list[Json]) -> str:
+        """Distinguish a pending request from a visible run still in progress."""
         asked = self.state.get("asked")
         shown = [run["id"], run["run_attempt"]] if run else [0, 0]
-        return bool(
-            (asked and asked["run"] == shown and not elapsed(asked["at"], REQUESTED))
-            or (run and run["status"] != "completed")
-            or any(item["state"] == "awaiting_result" for item in found)
-        )
+        if asked and asked["run"] == shown and not elapsed(asked["at"], REQUESTED):
+            return "pending"
+        if (run and run["status"] != "completed") or any(
+            item["state"] == "awaiting_result" for item in found
+        ):
+            return "running"
+        return ""
 
     def results(self, status: Json) -> tuple[list[Json], Json | None]:
         """What became certain since the last report, oldest first, and an older
@@ -1206,7 +1209,7 @@ class Upkeep:
                 found = self.delivered(old)
                 missing = [item for item in found if item["state"] != "reported"]
                 result = {"run": old, "missing": missing, "action": "replaced"}
-                if self.unfinished(old, found):
+                if self.waiting_for(old, found):
                     return out, result
                 out.append(result)
                 self.state["reported"] = f"{old['id']}:{old['run_attempt']}"
@@ -1231,7 +1234,7 @@ class Upkeep:
 
     def named(self, status: Json) -> tuple[str, str]:
         """What tells the report of a result from every other in the channel."""
-        late = ["結果待ち"] if status["action"] == "late" else []
+        late = ["結果待ち"] if status.get("late") else []
         if not (run := status["run"]):
             return self.name, "".join(late)
         return run["html_url"], "、".join([f"{run['run_attempt']} 回目", *late])
@@ -1255,8 +1258,8 @@ class Upkeep:
         missing = [item for item in found if item["state"] != "reported"]
         status: Json = {"run": run, "configurations": found, "missing": missing}
         status |= {"action": "none", "final": False}
-        if self.unfinished(run, found):
-            status["action"] = "running"
+        if waiting := self.waiting_for(run, found):
+            status["action"] = waiting
             return status
         due = self.daily and (
             run is None
@@ -2805,7 +2808,7 @@ class Upkeep:
             return "停止中（1 日以上記録がありません）"
         return "調査中"
 
-    def findings(self) -> list[Json]:
+    def findings(self) -> tuple[datetime, Counter[str]]:
         """Give every open finding of the default branch to a member, one ticket
         for the new findings of a rule. What was merged and did not help comes
         back, in the end to the owner."""
@@ -2817,6 +2820,7 @@ class Upkeep:
                 "alerts", tool=TOOL, ref=f"refs/heads/{self.branch}", state="open"
             )
         ]
+        checked = now()
         current = {str(alert["number"]) for alert in alerts}
         analyzed = self.analyzed()[0]
         for number in [number for number in known if number not in current]:
@@ -2951,7 +2955,7 @@ class Upkeep:
                     rec["again"] = ""
             self.save()
         self.save()
-        return alerts
+        return checked, Counter(alert["severity"] for alert in alerts)
 
     def pull_findings(self) -> None:
         """Tell the author of a pull request once per head what its analysis
@@ -3013,35 +3017,38 @@ class Upkeep:
 
     # The pass
 
-    def report(self, status: Json, alerts: list[Json] | None) -> str:
+    def report(self, status: Json, alerts: tuple[datetime, Counter[str]] | None) -> str:
         run = status["run"]
-        open_alerts: dict[str, int] = {}
-        for alert in alerts or []:
-            level = alert["severity"]
-            open_alerts[level] = open_alerts.get(level, 0) + 1
         lines = [f"CodeQL の解析（{self.name}）"]
         name, attempt = self.named(status)
         if run:
+            if status.get("late") and status["action"] in ("started", "pending"):
+                lines.append("新しい実行は未確認です。直前の実行を示します。")
             day = _moment(run["created_at"]).astimezone(JST).date()
             lines.append(f"{day} JST {run['head_sha'][:12]} の解析: {name} ({attempt})")
-        elif status["action"] == "late":
+        elif status.get("late"):
             lines.append(f"{name} ({attempt})")
         for item in status["missing"]:
             lines.append(
                 f"未完了: {item['category']} = {item['state']} {item.get('error', '')}".rstrip()
             )
-        action = status["action"]
+        action = "late" if status.get("late") else status["action"]
         if action in ACTIONS and (action != "replaced" or status["missing"]):
             lines.append(ACTIONS[action])
-        if open_alerts:
-            counts = "、".join(f"{k} {v} 件" for k, v in sorted(open_alerts.items()))
-            lines.append(f"今回の確認時点で未解消の指摘: {counts}")
-        elif alerts is None:
+        if alerts is None:
             lines.append("未解消の指摘を読み取れません。")
-        elif not status["missing"]:
-            lines.append("今回の確認時点で未解消の指摘はありません。")
         else:
-            lines.append("解析がそろっていないため、指摘がないとは言えません。")
+            checked, levels = alerts
+            at = f"{checked.astimezone(JST):%Y-%m-%d %H:%M} JST 時点"
+            if levels:
+                counts = "、".join(f"{k} {v} 件" for k, v in sorted(levels.items()))
+                lines.append(f"{at}で未解消の指摘: {counts}")
+            elif not status["missing"]:
+                lines.append(f"{at}で未解消の指摘はありません。")
+            else:
+                lines.append(
+                    f"{at}では解析がそろっていないため、指摘がないとは言えません。"
+                )
         by_ticket: dict[str, list[str]] = {}
         for number, url in self.state["findings"].items():
             by_ticket.setdefault(url, []).append(f"#{number}")
@@ -3106,12 +3113,15 @@ class Upkeep:
             self.notes.append(f"以前の解析を読み取れません: {error}")
             waiting = status
         if self.late(waiting):
-            results.append((waiting or {}) | {"action": "late"})
+            results.append((waiting or {}) | {"late": True})
         text = self.report(status, alerts)
-        if status["action"] == "started":
+        if status["action"] in ("started", "pending"):
             # The dispatch has no run ID yet. Keep it out of completed reports.
             day = _moment(self.state["asked"]["at"]).astimezone(JST).date()
-            text += f"\n{day} JST の解析を開始しました。結果待ちです。"
+            if status["action"] == "started":
+                text += f"\n{day} JST の解析を開始しました。結果待ちです。"
+            else:
+                text += f"\n{day} JST の要求はまだ実行履歴に反映されていません。"
         for result in results if self.channel else []:
             name, attempt = self.named(result)
             self.state["reports"].append(
