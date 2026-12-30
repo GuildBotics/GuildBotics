@@ -497,14 +497,14 @@ func (a *App) listPulls(ctx context.Context, c *caller, repoPath string, q PullQ
 	}
 	active := *q.State == "open" && q.PostMerge != nil
 	var tips map[string]string
-	var mainStatus map[string]*string
+	var activeMain map[string]commitVerification
 	if active && (q.Base == nil || *q.Base == repo.DefaultBranch) {
 		h, err := a.verificationHistory(ctx, repo)
 		if err != nil {
 			return Page[PullView]{}, err
 		}
 		tips = branchTipsOf(h.refs)
-		mainStatus, err = h.activeVerifications(ctx, a, repo)
+		activeMain, err = h.activeVerifications(ctx, a, repo)
 		if err != nil {
 			return Page[PullView]{}, err
 		}
@@ -521,7 +521,7 @@ func (a *App) listPulls(ctx context.Context, c *caller, repoPath string, q PullQ
 		if err != nil || !active {
 			return open, err
 		}
-		for sha := range mainStatus {
+		for sha := range activeMain {
 			merged, err := a.mergedPulls(r, repo, sha, repo.DefaultBranch)
 			if err != nil {
 				return nil, err
@@ -559,7 +559,7 @@ func (a *App) listPulls(ctx context.Context, c *caller, repoPath string, q PullQ
 		item := row{pull: p}
 		var pos []byte
 		if merged && p.Base == repo.DefaultBranch {
-			item.status = mainStatus[*p.MergeSHA]
+			item.status = activeMain[*p.MergeSHA].postMergeStatus()
 		} else if merged {
 			checks, err := a.postMergeChecks(ctx, repo, p, tips)
 			if err != nil {

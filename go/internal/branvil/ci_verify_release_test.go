@@ -1082,8 +1082,13 @@ func TestActiveMergesFollowMainVerification(t *testing.T) {
 	}
 	a := runner.ClaimHead(merge("a"))
 	active("a=pending")
-	merge("b")
+	w.PushChange("c", "feature.txt", "work before B")
+	w.Git("checkout", "-q", "a")
+	b := merge("b")
 	active("b=pending a=pending")
+	// C fast-forwards main after incorporating B through its second parent.
+	w.Git("checkout", "-q", "c")
+	w.Git("merge", "-q", "--no-edit", b)
 	c := merge("c")
 	active("c=pending b=pending a=pending")
 	if w.Checks(2).S("post_merge_checks", "verification", "mark") != "waiting" {
@@ -1120,4 +1125,21 @@ func TestActiveMergesFollowMainVerification(t *testing.T) {
 	finishAs(runner, t, next, "success")
 	awaitVerification(w, g, "passed")
 	active("")
+	for _, n := range []uint64{2, 3, 7} {
+		if w.Checks(n).S("post_merge_checks", "status") != "passing" {
+			t.Errorf("PR %d lost its successful status", n)
+		}
+	}
+	if w.Checks(2).S("post_merge_checks", "verification", "covered_by", "sha") != c {
+		t.Fatal("B lost the successful verification by C")
+	}
+	if w.Checks(5).S("post_merge_checks", "verification", "covered_by", "sha") != f || w.Checks(6).S("post_merge_checks", "verification", "mark") != "failed" {
+		t.Fatal("lost failed verification history")
+	}
+	for _, n := range []uint64{5, 6} {
+		post := w.Checks(n).At("post_merge_checks")
+		if !post.Null("status") {
+			t.Errorf("PR %d still active after G: %s", n, post.S("status"))
+		}
+	}
 }

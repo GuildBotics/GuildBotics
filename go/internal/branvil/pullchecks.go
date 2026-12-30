@@ -146,9 +146,10 @@ func (v commitVerification) postMergeStatus() *string {
 	}
 }
 
-// Walk the unverified first-parent suffix once, including commits that
-// cover earlier merges. No per-pull job reports are needed.
-func (h *verificationHistory) activeVerifications(ctx context.Context, a *App, repo *Repo) (map[string]*string, error) {
+// A fast-forward can put the previous main tip on a second parent.
+// Main tips are ancestors of each other, so topological order visits
+// their verification sources newest first, even with skewed commit dates.
+func (h *verificationHistory) activeVerifications(ctx context.Context, a *App, repo *Repo) (map[string]commitVerification, error) {
 	if h.tip == "" {
 		return nil, nil
 	}
@@ -159,24 +160,59 @@ func (h *verificationHistory) activeVerifications(ctx context.Context, a *App, r
 		}
 		revision = v.LastVerified.SHA + ".." + h.tip
 	}
-	text, err := a.git.runOK(ctx, a.Layout.RepoDir(repo.Path), "rev-list", "--first-parent", "--exclude-first-parent-only", revision, "--")
+	text, err := a.git.runOK(ctx, a.Layout.RepoDir(repo.Path), "rev-list", "--topo-order", revision, "--")
 	if err != nil {
 		return nil, err
 	}
-	return read(a.Store, func(r *store.Reader) (map[string]*string, error) {
-		status := map[string]*string{}
+	return read(a.Store, func(r *store.Reader) (map[string]commitVerification, error) {
+		active := map[string]commitVerification{}
 		var nearest *verificationSource
 		for _, sha := range strings.Fields(text) {
 			v, err := h.at(r, repo, sha, &nearest)
 			if err != nil {
 				return nil, err
 			}
-			if st := v.postMergeStatus(); *st != "passing" {
-				status[sha] = st
+			if *v.postMergeStatus() != "passing" {
+				active[sha] = v
 			}
 		}
-		return status, nil
+		return active, nil
 	})
+}
+
+// Keep historical evidence separate from the live warning on a card.
+func (a *App) mergeVerification(ctx context.Context, repo *Repo, sha string) (*commitVerification, *string, error) {
+	h, err := a.verificationHistory(ctx, repo)
+	if err != nil {
+		return nil, nil, err
+	}
+	active, err := h.activeVerifications(ctx, a, repo)
+	if err != nil {
+		return nil, nil, err
+	}
+	if v, ok := active[sha]; ok {
+		return &v, v.postMergeStatus(), nil
+	}
+	if h.current == nil || h.current.LastVerified == nil {
+		return nil, nil, nil
+	}
+	last := h.current.LastVerified.SHA
+	var newer []string
+	if sha != last {
+		text, err := a.git.runOK(ctx, a.Layout.RepoDir(repo.Path), "rev-list", "--ancestry-path", "--topo-order", "--reverse", sha+".."+last, "--")
+		if err != nil || text == "" {
+			return nil, nil, err
+		}
+		newer = strings.Fields(text)
+	}
+	v, err := h.verificationAt(a, repo, sha, newer)
+	if err != nil {
+		return nil, nil, err
+	}
+	if status := v.postMergeStatus(); *status == "passing" {
+		return v, status, nil
+	}
+	return v, nil, nil
 }
 
 func (a *App) postMergeChecks(ctx context.Context, repo *Repo, p *Pull, tips map[string]string) (*postMergeChecks, error) {
@@ -185,12 +221,12 @@ func (a *App) postMergeChecks(ctx context.Context, repo *Repo, p *Pull, tips map
 	}
 	sha := *p.MergeSHA
 	if p.Base == repo.DefaultBranch {
-		v, err := a.verificationForCommit(ctx, repo, sha)
+		v, status, err := a.mergeVerification(ctx, repo, sha)
 		if err != nil {
 			return nil, err
 		}
 		if v != nil {
-			post := &postMergeChecks{SHA: sha, Branch: p.Base, Pulls: []uint64{}, Checks: []CICheck{}, Verification: v, Status: v.postMergeStatus()}
+			post := &postMergeChecks{SHA: sha, Branch: p.Base, Pulls: []uint64{}, Checks: []CICheck{}, Verification: v, Status: status}
 			if v.CoveredBy != nil || deref(v.Mark) == "waiting" {
 				return post, nil
 			}
