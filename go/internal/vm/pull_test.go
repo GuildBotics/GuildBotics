@@ -65,6 +65,12 @@ func pullImages(ctx context.Context, c *vmtest.Checks, home, root string) {
 	repository := at + "/test/pulled"
 
 	first, d1 := push("v1.tar", "one\n")
+	// The first pull names both the tag and the digest, as the image the
+	// clients are built in is: no other spelling's cache entry stands in.
+	both := reference + "@" + d1
+	c.Expect(r.PullImage(ctx, both) == nil, "pulling by the tag and the digest")
+	detail, err := r.InspectImage(ctx, both, true)
+	c.Expect(err == nil && detail != nil && detail.ManifestDigest == d1, "not held by the tag and the digest: %v", err)
 	c.Expect(r.PullImage(ctx, reference) == nil, "pulling the first version")
 	images := held("first")
 	c.Expect(images[reference] == d1 && images[repository+"@"+d1] == d1, "the first version is not held at the registry's manifest %s: %v", d1, images)
