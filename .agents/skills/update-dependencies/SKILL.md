@@ -171,12 +171,18 @@ Never rebuild or declare images during the unattended run.
 ### Check the distribution client build image
 
 Run `scripts/check-client-image.sh` on the default branch even when no pin
-changed. Use an isolated Docker runner that can run Linux amd64 and arm64
-(native or emulated), with Docker Hub, snapshot.debian.org and deb.debian.org
-reachable. Never mount a host socket in a member VM. The disposable containers
-use the digest in `go/internal/hubcli/clients.go` and the Hub's embedded
-`client-image.sh`, including MinGW and the arm64 cross toolchain. Only the
-audit uses today's signed security index. It does not update the Hub.
+changed. It checks the inventories in `records/client-image/` with APT and
+dpkg against today's signed, unexpired Debian security index on deb.debian.org.
+It needs no Docker or snapshot access and does not update the Hub.
+
+When changing the pinned image or embedded recipe, run
+`scripts/check-client-image.sh --generate` in an isolated Docker environment
+with Python 3.11+, Linux amd64 and arm64 (native or emulated), Docker Hub
+and snapshot.debian.org access. Never mount a host socket in a member VM.
+This runs the Hub recipe before recording every installed Debian binary,
+including MinGW, the arm64 cross toolchain and pinned fixes. Review both TSV
+diffs in the same PR. Run `scripts/check-client-image.sh --verify` offline
+as CI does, then repeat the daily check.
 
 Report each platform separately, including zero, the image digest, count,
 package names, installed and candidate versions and proposed fix. On failure
