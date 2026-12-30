@@ -467,6 +467,7 @@ export interface MergeChecks {
 export type PostMergeStatus = "pending" | "failing" | "passing";
 
 export interface PostMergeChecks extends CheckSet {
+  verification?: CommitVerification;
   status: PostMergeStatus | null;
   sha: string;
   branch: string;

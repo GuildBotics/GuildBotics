@@ -1057,3 +1057,67 @@ func TestReleaseCommitRanges(t *testing.T) {
 		t.Fatal(page)
 	}
 }
+
+func TestActiveMergesFollowMainVerification(t *testing.T) {
+	t.Parallel()
+	w := bt.NewWorld(t, nil)
+	runner := bt.NewRunner(w, "main-builder")
+	spare := bt.NewRunner(w, "pull-builder")
+	merge := func(branch string) string {
+		t.Helper()
+		w.PushChange(branch, ciPipelineFile, ciMark(bt.Pipeline("fast"), "post_merge", "fast")+"\n# "+branch)
+		p := w.OpenPull(branch, []any{})
+		return w.Want(200, "POST", w.PullPath(numberOf(p))+"/merge", w.Owner, mergeInputFor(p)).S("merge_sha")
+	}
+	active := func(want string) {
+		t.Helper()
+		rows := w.OK(w.RepoPath()+"/pulls?state=open&post_merge=active&sort=readiness", w.Owner).Items("items")
+		var got []string
+		for _, row := range rows {
+			got = append(got, row.S("head")+"="+row.S("post_merge_status"))
+		}
+		if strings.Join(got, " ") != want {
+			t.Fatalf("active merges: %v, want %s", got, want)
+		}
+	}
+	a := runner.ClaimHead(merge("a"))
+	active("a=pending")
+	merge("b")
+	active("b=pending a=pending")
+	c := merge("c")
+	active("c=pending b=pending a=pending")
+	if w.Checks(2).S("post_merge_checks", "verification", "mark") != "waiting" {
+		t.Fatal("B should be waiting")
+	}
+	finishAs(runner, t, a, "success")
+	batch := runner.ClaimHead(c)
+	active("c=pending b=pending")
+	if w.Checks(2).S("post_merge_checks", "verification", "covered_by", "sha") != c {
+		t.Fatal("C should cover B")
+	}
+	d := merge("d")
+	active("d=pending c=pending b=pending")
+	finishAs(runner, t, batch, "success")
+	first := runner.ClaimHead(d)
+	active("d=pending")
+	merge("e")
+	f := merge("f")
+	finishAs(runner, t, first, "success")
+	failed := runner.ClaimHead(f)
+	g := merge("g")
+	for i := range 4 {
+		worker := []*bt.Runner{runner, spare}[i%2]
+		if i > 0 {
+			failed = worker.ClaimHead(f)
+		}
+		finishAs(worker, t, failed, "failure")
+	}
+	next := runner.ClaimHead(g)
+	active("g=pending f=failing e=failing")
+	if w.Checks(5).S("post_merge_checks", "status") != "failing" {
+		t.Fatal("E should show the failed batch")
+	}
+	finishAs(runner, t, next, "success")
+	awaitVerification(w, g, "passed")
+	active("")
+}

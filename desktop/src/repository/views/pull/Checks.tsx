@@ -27,6 +27,7 @@ import * as api from "../../api/endpoints";
 import type {
   Check,
   CheckSet,
+  CommitVerification,
   Checks,
   Job,
   PathSkip,
@@ -349,28 +350,33 @@ export function ChecksCard({
           query={checks}
           data={confirmation ?? undefined}
           sha={confirmation?.sha}
+          verification={confirmation?.verification}
           state={confirmation?.status ?? null}
           empty={confirmation ? undefined : t("ci.postMergeUnavailable")}
           onOpen={onOpen}
         >
-          {confirmation && (
-            <Group gap="xs" mb="xs">
-              <Text size="sm" c="dimmed">
-                {t(
-                  confirmation.pulls.length ? "ci.postMergePullReason" : "ci.postMergeBranchReason",
+          {confirmation &&
+            !confirmation.verification?.covered_by &&
+            confirmation.verification?.mark !== "waiting" && (
+              <Group gap="xs" mb="xs">
+                <Text size="sm" c="dimmed">
+                  {t(
+                    confirmation.pulls.length
+                      ? "ci.postMergePullReason"
+                      : "ci.postMergeBranchReason",
+                  )}
+                </Text>
+                {confirmation.pulls.length ? (
+                  confirmation.pulls.map((number) => (
+                    <Link key={number} to={href.pull(repo, number)}>
+                      !{number}
+                    </Link>
+                  ))
+                ) : (
+                  <Link to={href.commit(repo, confirmation.sha)}>{confirmation.branch}</Link>
                 )}
-              </Text>
-              {confirmation.pulls.length ? (
-                confirmation.pulls.map((number) => (
-                  <Link key={number} to={href.pull(repo, number)}>
-                    !{number}
-                  </Link>
-                ))
-              ) : (
-                <Link to={href.commit(repo, confirmation.sha)}>{confirmation.branch}</Link>
-              )}
-            </Group>
-          )}
+              </Group>
+            )}
         </CheckList>
       </>
     );
@@ -453,16 +459,7 @@ export function CommitChecksCard({
   const t = useT();
   const checks = useCommitChecks(repo, sha);
   const verification = checks.data?.verification;
-  const covered = verification?.covered_by;
-  const mark = covered?.mark ?? (verification?.mark === "waiting" ? "waiting" : null);
   const timing = verification && releaseTiming(t, verification);
-  const sentence =
-    covered &&
-    t(
-      covered.mark === "verifying"
-        ? "verification.covered.running"
-        : "verification.covered.finished",
-    ).split("{{sha}}");
   return (
     <CheckList
       repo={repo}
@@ -471,19 +468,9 @@ export function CommitChecksCard({
       data={checks.data}
       sha={checks.data?.sha}
       embedded={embedded}
-      badge={
-        mark && <StateBadge tone={verificationTone[mark]}>{t(`verification.${mark}`)}</StateBadge>
-      }
-      showChecks={!mark || !!checks.data?.checks.length}
+      verification={verification}
       onOpen={onOpen}
     >
-      {covered && sentence && (
-        <Text size="sm">
-          {sentence[0]}
-          <Sha repo={repo} value={covered.sha} shortLength={VERIFICATION_SHA_LENGTH} />
-          {sentence[1]}
-        </Text>
-      )}
       {timing && (
         <Text size="xs" c="dimmed">
           {timing}
@@ -504,8 +491,7 @@ function CheckList({
   requiredChecks = [],
   empty,
   state = data ? rollup(data) : undefined,
-  badge,
-  showChecks = true,
+  verification,
   onOpen,
   children,
 }: {
@@ -519,12 +505,20 @@ function CheckList({
   requiredChecks?: string[];
   empty?: string;
   state?: CiRollup | null;
-  badge?: React.ReactNode;
-  showChecks?: boolean;
+  verification?: CommitVerification;
   onOpen: (check: Check) => void;
   children?: React.ReactNode;
 }) {
   const t = useT();
+  const covered = verification?.covered_by;
+  const mark = covered?.mark ?? (verification?.mark === "waiting" ? "waiting" : null);
+  const sentence =
+    covered &&
+    t(
+      covered.mark === "verifying"
+        ? "verification.covered.running"
+        : "verification.covered.finished",
+    ).split("{{sha}}");
   const target = useFragmentTarget(fragment ?? "");
   const Container = embedded ? Box : Card;
   return (
@@ -542,7 +536,11 @@ function CheckList({
           title={title}
           badge={
             !query.error &&
-            (badge ?? (state && <StateBadge tone={CI_TONE[state]}>{t(`ci.${state}`)}</StateBadge>))
+            (mark ? (
+              <StateBadge tone={verificationTone[mark]}>{t(`verification.${mark}`)}</StateBadge>
+            ) : (
+              state && <StateBadge tone={CI_TONE[state]}>{t(`ci.${state}`)}</StateBadge>
+            ))
           }
           action={
             sha !== undefined && (
@@ -559,8 +557,15 @@ function CheckList({
           <ErrorMessage error={query.error} />
         ) : (
           <>
+            {covered && sentence && (
+              <Text size="sm">
+                {sentence[0]}
+                <Sha repo={repo} value={covered.sha} shortLength={VERIFICATION_SHA_LENGTH} />
+                {sentence[1]}
+              </Text>
+            )}
             {children}
-            {showChecks && (
+            {(!mark || !!data?.checks.length) && (
               <ul className="list check-list">
                 <li className="list-header check-cols" aria-hidden="true">
                   <span>{t("pull.checks")}</span>

@@ -5,6 +5,7 @@ import (
 	"encoding/json/jsontext"
 	"slices"
 	"strconv"
+	"strings"
 
 	"guildbotics/go/internal/branvil/store"
 )
@@ -26,8 +27,9 @@ type pullChecks struct {
 
 // postMergeChecks are the checks of a merged pull request's merge commit.
 type postMergeChecks struct {
-	SHA    string `json:"sha"`
-	Branch string `json:"branch"`
+	Verification *commitVerification `json:"verification,omitzero"`
+	SHA          string              `json:"sha"`
+	Branch       string              `json:"branch"`
 	// Pulls are the pull requests whose heads were registered on the
 	// receiving branch; empty for a branch's own verification.
 	Pulls          []uint64  `json:"pulls"`
@@ -129,11 +131,77 @@ func displayChecks(p *Pull, head string, checks CIChecks) (CIChecks, error) {
 	return checks, err
 }
 
+func (v commitVerification) postMergeStatus() *string {
+	mark := deref(v.Mark)
+	if v.CoveredBy != nil {
+		mark = v.CoveredBy.Mark
+	}
+	switch mark {
+	case "verified":
+		return ptr("passing")
+	case "failed":
+		return ptr("failing")
+	default:
+		return ptr("pending")
+	}
+}
+
+// Walk the unverified first-parent suffix once, including commits that
+// cover earlier merges. No per-pull job reports are needed.
+func (h *verificationHistory) activeVerifications(ctx context.Context, a *App, repo *Repo) (map[string]*string, error) {
+	if h.tip == "" {
+		return nil, nil
+	}
+	revision := h.tip
+	if v := h.current; v != nil && v.LastVerified != nil {
+		if v.LastVerified.SHA == h.tip {
+			return nil, nil
+		}
+		revision = v.LastVerified.SHA + ".." + h.tip
+	}
+	text, err := a.git.runOK(ctx, a.Layout.RepoDir(repo.Path), "rev-list", "--first-parent", "--exclude-first-parent-only", revision, "--")
+	if err != nil {
+		return nil, err
+	}
+	return read(a.Store, func(r *store.Reader) (map[string]*string, error) {
+		status := map[string]*string{}
+		var nearest *verificationSource
+		for _, sha := range strings.Fields(text) {
+			v, err := h.at(r, repo, sha, &nearest)
+			if err != nil {
+				return nil, err
+			}
+			if st := v.postMergeStatus(); *st != "passing" {
+				status[sha] = st
+			}
+		}
+		return status, nil
+	})
+}
+
 func (a *App) postMergeChecks(ctx context.Context, repo *Repo, p *Pull, tips map[string]string) (*postMergeChecks, error) {
 	if p.MergeSHA == nil {
 		return nil, nil
 	}
 	sha := *p.MergeSHA
+	if p.Base == repo.DefaultBranch {
+		v, err := a.verificationForCommit(ctx, repo, sha)
+		if err != nil {
+			return nil, err
+		}
+		if v != nil {
+			post := &postMergeChecks{SHA: sha, Branch: p.Base, Pulls: []uint64{}, Checks: []CICheck{}, Verification: v, Status: v.postMergeStatus()}
+			if v.CoveredBy != nil || deref(v.Mark) == "waiting" {
+				return post, nil
+			}
+			report, err := a.HeadChecks(ctx, repo, sha)
+			if err != nil {
+				return nil, err
+			}
+			post.Checks, post.ChecksExpected = report.Checks, report.ChecksExpected
+			return post, nil
+		}
+	}
 	pulls, err := read(a.Store, func(r *store.Reader) (*[]uint64, error) {
 		run, err := GetRun(r, repo.ID, sha)
 		if err != nil || run == nil {
