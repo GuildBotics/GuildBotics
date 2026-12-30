@@ -82,7 +82,7 @@ func TestAToolIsChosenByItsTermsBeforeItIsDownloaded(t *testing.T) {
 		for tool, wanted := range map[string][]string{
 			"codex":  {"0.180.0", " <https://learn.chatgpt.com/docs/pricing>\n"},
 			"claude": {"2.1.358", " <https://code.claude.com/docs/en/data-usage>\n", said[1]},
-			"grok":   {"1.0.116", " <https://docs.grok.com/build/enterprise#zero-data-retention>", " <https://spacexsi.com/legal/brand-guidelines>\n"},
+			"grok":   {"1.0.122", " <https://docs.grok.com/build/enterprise#zero-data-retention>", " <https://spacexsi.com/legal/brand-guidelines>\n"},
 		} {
 			out, errOut, err := run(language, "terms", tool)
 			if err != nil || strings.Contains(out, "**") || strings.Contains(out, "](") {

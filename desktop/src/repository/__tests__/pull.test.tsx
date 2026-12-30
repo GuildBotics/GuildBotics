@@ -393,6 +393,40 @@ it("shows the observed Branvil checks for an upstream revision that was still ru
   ).toBeInTheDocument();
 });
 
+it("follows a waiting merge into the verification of a later commit", async () => {
+  let waiting = true;
+  fakeApi(
+    pullRoutes({
+      [`GET ${P}`]: json(200, pull({ state: "closed", merged: true })),
+      [`GET ${P}/checks`]: () =>
+        json(200, {
+          ...CHECKS,
+          checks: [],
+          post_merge_checks: {
+            sha: HEAD,
+            branch: "main",
+            checks: [],
+            pulls: [],
+            status: "pending",
+            verification: waiting
+              ? { mark: "waiting" }
+              : { mark: null, covered_by: { sha: NEW_HEAD, mark: "verifying" } },
+          },
+        }),
+    }),
+  );
+  const { client } = renderApp("/workspaces/acme/repos/demo/pulls/3", "ja");
+  const section = within(await screen.findByRole("region", { name: "マージ後の確認" }));
+  expect(await section.findByText("確認待ち")).toBeInTheDocument();
+  waiting = false;
+  act(() => applyChange({ kind: "verification", path: "acme/demo", id: NEW_HEAD }, client));
+  const link = await section.findByRole("link", { name: NEW_HEAD.slice(0, 8) });
+  expect(link).toHaveAttribute("href", href.commit("acme/demo", NEW_HEAD));
+  expect(link.closest("p")).toHaveTextContent("でまとめて確認します");
+  expect(section.queryByText("確認待ち")).not.toBeInTheDocument();
+  expect(section.queryByRole("list")).not.toBeInTheDocument();
+});
+
 it("shows unavailable evidence on merges that predate merge check recording", async () => {
   fakeApi(
     pullRoutes({

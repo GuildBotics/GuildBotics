@@ -73,6 +73,7 @@ type ClaudeLogin struct {
 // ClaudeMachine is how Claude Code stands on a machine the person chose for it;
 // "" is one that has not said.
 type ClaudeMachine struct {
+	Outdated bool              `json:"-"`
 	Machine  string            `json:"machine"`
 	FailedAt time.Time         `json:"-"`
 	Usage    *base.ClaudeUsage `json:"-"`

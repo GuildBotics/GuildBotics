@@ -253,13 +253,17 @@ func (g *Git) branchTips(ctx context.Context, dir string) (map[string]string, er
 	if err != nil {
 		return nil, err
 	}
+	return branchTipsOf(refs), nil
+}
+
+func branchTipsOf(refs map[string]string) map[string]string {
 	tips := map[string]string{}
 	for name, sha := range refs {
 		if branch, ok := strings.CutPrefix(name, "refs/heads/"); ok {
 			tips[branch] = sha
 		}
 	}
-	return tips, nil
+	return tips
 }
 
 func (g *Git) commitExists(ctx context.Context, dir, sha string) (bool, error) {

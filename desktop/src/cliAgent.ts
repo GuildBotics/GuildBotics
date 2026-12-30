@@ -3,7 +3,6 @@ import type { Tone } from "./repository/components/common";
 
 import {
   type AgentEnvironmentStatusResponse,
-  type CliAgentUsage,
   type CliAgentUsageResponse,
   type CliTerms,
   type EnvironmentToolStatus,
@@ -113,23 +112,6 @@ export function usageRefetchMs(usage: CliAgentUsageResponse | undefined): number
   return usage?.check?.status === "failed" ? USAGE_RETRY_MS : USAGE_REFRESH_MS;
 }
 
-// A shared weekly reset identifies a subscription even when the readings
-// differ. Without one, keep the machine separate.
-function claudeReadings(machines: NonNullable<CliAgentUsageResponse["machines"]>, now: number) {
-  const readings = new Map<string, { machine: string; usage: CliAgentUsage }>();
-  for (const { machine, usage } of machines) {
-    if (!usage) continue;
-    const reset = usage.windows.find((w) => w.window === "week")?.resets_at;
-    if (reset && Date.parse(reset) <= now) continue;
-    const key = reset || machine;
-    const previous = readings.get(key);
-    if (!previous || Date.parse(usage.checked_at) > Date.parse(previous.usage.checked_at)) {
-      readings.set(key, { machine, usage });
-    }
-  }
-  return [...readings.values()];
-}
-
 // Account usage of the member's AI CLI tool, or null while the first reading
 // loads and for tools without a structured usage interface. Members on the same
 // tool share one query, including all selected machines for Claude Code.
@@ -155,8 +137,16 @@ export function useMemberCliAgentUsage(personId: string, enabled: boolean) {
   if (!data) return null;
   // A poll can cross the weekly reset even when the API returns the same samples.
   const lastPoll = Math.max(usage.dataUpdatedAt, usage.errorUpdatedAt);
-  const machines = data.machines && claudeReadings(data.machines, lastPoll);
-  return { ...data, machines, refreshing: !usage.isError && data.refreshing };
+  const machines = data.machines?.map((row) => {
+    const reset = row.usage?.windows.find((w) => w.window === "week")?.resets_at;
+    return reset && Date.parse(reset) <= lastPoll ? { ...row, usage: null } : row;
+  });
+  return {
+    ...data,
+    machines,
+    failed: usage.isError,
+    refreshing: !usage.isError && data.refreshing,
+  };
 }
 
 /** The Hub's own machine among those a tool is chosen for. */

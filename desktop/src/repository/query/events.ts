@@ -114,11 +114,16 @@ export function predicatesFor(event: ChangeEvent, client: QueryClient): Predicat
       return [
         (q) => {
           const k = keyOf(q);
+          if (event.kind === "verification" && isPullList(q, path)) return true;
+          if (!isRepo(q, path)) return false;
+          if (k[2] === "verification" || k[2] === "releases") return true;
+          if (event.kind !== "verification") return false;
+          if (k[2] === "pull-list") return true;
+          if (k[4] !== "checks") return false;
           return (
-            isRepo(q, path) &&
-            (k[2] === "verification" ||
-              k[2] === "releases" ||
-              (event.kind === "verification" && k[2] === "commit" && k[4] === "checks"))
+            k[2] === "commit" ||
+            (k[2] === "pull" &&
+              (unanswered(q) || (q.state.data as Checks | undefined)?.post_merge_checks != null))
           );
         },
       ];

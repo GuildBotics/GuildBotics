@@ -100,7 +100,7 @@ func NewMicrosandbox(o Options) *Microsandbox {
 		runner: o.Runner, git: o.Git, gitEnv: o.GitEnv, images: o.Images, log: o.Log, now: o.Now,
 	}
 	if m.images == nil {
-		m.images = runtimeImages{m}
+		m.images = runtimeImages{m: m, requireOCI: true}
 	}
 	if m.log == nil {
 		m.log = slog.Default()
@@ -168,6 +168,9 @@ func (m *Microsandbox) Images(ctx context.Context) ([]ImageInfo, error) {
 			continue
 		}
 		image, err := m.Inspect(ctx, reference)
+		if vm.ImageNeedsReload(err) {
+			continue
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -464,7 +467,15 @@ func (m *Microsandbox) Sweep(ctx context.Context) {
 }
 
 // runtimeImages is the runtime's image cache.
-type runtimeImages struct{ m *Microsandbox }
+type runtimeImages struct {
+	m          *Microsandbox
+	requireOCI bool
+}
+
+// MemberImages checks the runtime cache for the disk layout used by members.
+func (m *Microsandbox) MemberImages() Images {
+	return runtimeImages{m: m, requireOCI: vm.SnapshotUsesOCI}
+}
 
 func (i runtimeImages) References(ctx context.Context) ([]string, error) {
 	r, err := i.m.backend()
@@ -481,7 +492,7 @@ func (i runtimeImages) Inspect(ctx context.Context, reference string) (*ImageInf
 	if err != nil {
 		return nil, err
 	}
-	detail, err := r.InspectImage(ctx, reference)
+	detail, err := r.InspectImage(ctx, reference, i.requireOCI)
 	if err == nil && detail == nil {
 		references, err := r.ImageReferences(ctx)
 		if err != nil {
@@ -491,7 +502,7 @@ func (i runtimeImages) Inspect(ctx context.Context, reference string) (*ImageInf
 		if at < 0 {
 			return nil, nil
 		}
-		detail, err = r.InspectImage(ctx, references[at])
+		detail, err = r.InspectImage(ctx, references[at], i.requireOCI)
 		if err != nil || detail == nil {
 			return nil, err
 		}

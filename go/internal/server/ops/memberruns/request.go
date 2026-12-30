@@ -44,7 +44,7 @@ func (h *Hub) Request(w http.ResponseWriter, r *http.Request, m Machine, runner 
 			contract, chosen, here := choices.Claude(runner)
 			preparation.Claude = &ci.ClaudeChoice{Contract: contract, Chosen: chosen, Here: here}
 			h.mu.Lock()
-			preparation.ReadClaudeUsage = route.Enabled && here && h.clock().Now().Before(h.usageRequests[runner]) && h.claudeState(m.Data, contract, runner).State == environment.ClaudeReady
+			preparation.ReadClaudeUsage = route.Enabled && here && choices.ReadsClaudeUsage(runner) && h.clock().Now().Before(h.usageRequests[runner]) && h.claudeState(m.Data, contract, runner).State == environment.ClaudeReady
 			delete(h.usageRequests, runner)
 			h.mu.Unlock()
 		}

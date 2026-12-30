@@ -335,6 +335,7 @@ fallback	go/internal/vm/flat.go cachedImage.matches Unmarshal x1
 propagated	go/internal/vm/image.go Runtime.verifyImage Unmarshal x1
 propagated	go/internal/vm/snapshot.go SnapshotLayoutChanged Unmarshal x1
 propagated	go/internal/vm/snapshot.go readRoot Unmarshal x1
+fixture	go/internal/vm/vmtest/vmtest.go LegacyCache Unmarshal x1
 component	go/internal/wire/entry.go Entry.UnmarshalJSON Unmarshal x1
 component	go/internal/wire/postprocess.go main Unmarshal x1
 component	go/internal/wire/read.go Read Unmarshal x1

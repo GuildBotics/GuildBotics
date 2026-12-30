@@ -411,7 +411,7 @@ func TestAMachineThatWentAwayNoLongerTellsOfItsLogin(t *testing.T) {
 		r.MemberRuns.Claude = &ci.ClaudeLogin{Contract: "claude-ai", State: string(environment.ClaudeReady), ID: "one", Disk: "disk"}
 		h.RemoteClaim("runner", &r, nil)
 		for _, want := range []environment.ClaudeState{environment.ClaudeReady, ""} {
-			machines, err := h.ClaudeMachines(data, pkg)
+			machines, err := h.ClaudeMachines(data, pkg, false)
 			if err != nil || !slices.Contains(machines, environment.ClaudeMachine{Machine: "runner", State: want}) {
 				t.Errorf("want %q: %v %v", want, machines, err)
 			}
@@ -421,7 +421,7 @@ func TestAMachineThatWentAwayNoLongerTellsOfItsLogin(t *testing.T) {
 		h.RemoteClaim("runner", &r, nil)
 		r.MemberRuns = nil
 		h.RemoteClaim("runner", &r, nil)
-		if machines, err := h.ClaudeMachines(data, pkg); err != nil || !slices.Contains(machines, environment.ClaudeMachine{Machine: "runner"}) {
+		if machines, err := h.ClaudeMachines(data, pkg, false); err != nil || !slices.Contains(machines, environment.ClaudeMachine{Machine: "runner"}) {
 			t.Errorf("without member runs: %v %v", machines, err)
 		}
 	})

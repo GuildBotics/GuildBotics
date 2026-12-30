@@ -65,6 +65,7 @@ type MemberRuntime interface {
 	RemoveVolume(ctx context.Context, name string) error
 	BuildSnapshot(ctx context.Context, b vm.Build) (string, error)
 	RemoveSnapshot(ctx context.Context, path string) error
+	CheckSnapshotImage(ctx context.Context, path string) error
 }
 
 // MemberImages finds the image the runner holds under a reference: its
@@ -356,12 +357,24 @@ func (w *Worker) prepare(ctx context.Context, api *runner.API, stage *ci.Prepara
 			failure = reason
 		}
 	}
+	// Different tags with the same config share a snapshot. Check the image
+	// recorded at capture, including partial recipes, before advertising it.
+	advertise := func(dir string, names []string) {
+		for _, n := range names {
+			if err := w.runtime.CheckSnapshotImage(ctx, filepath.Join(dir, n)); err != nil {
+				w.log.Warn("cannot use member snapshot: "+err.Error(), "snapshot", n)
+				fail(ci.FailureSnapshot)
+				continue
+			}
+			*snapshots = append(*snapshots, n)
+		}
+	}
 	built, names, err := w.prepareSnapshot(ctx, recipe, recipe.Image, "")
 	if err != nil {
 		w.log.Warn("cannot prepare the default member snapshot: " + err.Error())
 		fail(ci.FailureSnapshot)
 	}
-	*snapshots = append(*snapshots, names...)
+	advertise(environment.SnapshotsDir(w.vmHome), names)
 	cpu := ci.Architecture()
 	keep := []string{name}
 	claudeImages := []environment.ClaudeImage{{}}
@@ -382,7 +395,7 @@ func (w *Worker) prepare(ctx context.Context, api *runner.API, stage *ci.Prepara
 			w.log.Warn("cannot prepare member snapshot: "+err.Error(), "reference", image.Reference)
 			fail(ci.FailureSnapshot)
 		}
-		*snapshots = append(*snapshots, names...)
+		advertise(environment.SnapshotsDir(w.vmHome), names)
 		built = built || created
 		claudeImages = append(claudeImages, environment.ClaudeImage{Reference: held.Reference, Digest: image.Digest})
 	}
@@ -400,7 +413,7 @@ func (w *Worker) prepare(ctx context.Context, api *runner.API, stage *ci.Prepara
 			w.log.Warn("cannot prepare the environment of Claude Code: " + err.Error())
 			fail(ci.FailureSnapshot)
 		}
-		*snapshots = append(*snapshots, names...)
+		advertise(environment.ClaudeSnapshotsDir(w.vmHome), names)
 	}
 	for _, image := range status.Images {
 		if !slices.ContainsFunc(status.Images, func(candidate ci.Image) bool {

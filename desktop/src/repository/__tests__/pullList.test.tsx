@@ -79,14 +79,14 @@ describe("pull request pagination", () => {
         "href",
         "/workspaces/acme/repos/demo/pulls/293#post-merge-checks",
       );
-      const update = () =>
-        act(() => applyChange({ kind: "check", path: "acme/demo", id: "merge-commit" }, client));
+      const update = (kind: "check" | "verification") =>
+        act(() => applyChange({ kind, path: "acme/demo", id: "newer" }, client));
       status = "failing";
-      update();
+      update("verification");
       expect(await within(childRow).findByText(failed)).toBeInTheDocument();
       expect(within(childRow).queryByText(pending)).not.toBeInTheDocument();
       status = null;
-      update();
+      update("check");
       await waitFor(() =>
         expect(screen.queryByRole("row", { name: childName })).not.toBeInTheDocument(),
       );

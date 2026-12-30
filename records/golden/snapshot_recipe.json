@@ -29,7 +29,7 @@
     },
     {
       "label": "grok",
-      "script": "curl -fsSL https://x.ai/cli/install.sh | GROK_BIN_DIR=/usr/local/bin bash -s 1.0.116\ncp -L /usr/local/bin/grok /usr/local/bin/grok.bin\nmv -f /usr/local/bin/grok.bin /usr/local/bin/grok\nrm -f /usr/local/bin/agent\nrm -rf \"$HOME/.grok\"\ngrok --version"
+      "script": "curl -fsSL https://x.ai/cli/install.sh | GROK_BIN_DIR=\"$HOME/.grok/bin\" PATH=\"$HOME/.grok/bin:$PATH\" bash -s 1.0.122\ninstall -m 755 \"$HOME/.grok/bin/grok\" /usr/local/bin/grok\nrm -rf \"$HOME/.grok\"\ngrok --version"
     },
     {
       "label": "network",
@@ -43,15 +43,15 @@
   "names": [
     {
       "held": null,
-      "expected": "guildbotics-890edd315b6c6c01"
+      "expected": "guildbotics-a100b3df4bdb91ab"
     },
     {
       "held": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-      "expected": "guildbotics-c4eea6b46c629088"
+      "expected": "guildbotics-2eba9ea71197fc0d"
     },
     {
       "held": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-      "expected": "guildbotics-5f40c031fc73a578"
+      "expected": "guildbotics-f4b6cc1b03397307"
     }
   ]
 }

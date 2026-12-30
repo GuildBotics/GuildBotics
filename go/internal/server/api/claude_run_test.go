@@ -377,6 +377,20 @@ func TestClaudeCodeOnTheHubSignsInByItself(t *testing.T) {
 	}
 }
 
+func selectUsage(t *testing.T, f *servertest.Fixture, pkg string, machines, readers []string) {
+	t.Helper()
+	request := must(environment.ReadChoices(f.Data(), pkg)).Offered("claude")
+	request.Machines, request.UsageMachines = machines, readers
+	reply := f.Call(t, "PUT", api.Prefix+"/intelligences/cli-agents/claude/selection", request)
+	if reply.Status != 200 {
+		t.Fatal(reply.Status, string(reply.Body))
+	}
+	saved := must(environment.ReadChoices(f.Data(), pkg)).View("claude")
+	if !slices.Equal(saved.UsageMachines, readers) || saved.UsageMachines == nil || !slices.Equal(saved.Machines, machines) {
+		t.Fatal(saved)
+	}
+}
+
 func TestClaudeUsageFollowsTheChosenMachineAndContract(t *testing.T) {
 	f, s, _ := memberRunFixture(t, nil)
 	pkg := claudeMember(t, f, memberruns.HubRunner, "fixture-runner")
@@ -393,6 +407,11 @@ func TestClaudeUsageFollowsTheChosenMachineAndContract(t *testing.T) {
 		}
 		return string(reply.Body)
 	}
+	if got := read(); strings.Contains(got, "fixture-runner") || !strings.Contains(got, memberruns.HubRunner) {
+		t.Fatal(got)
+	}
+	both := []string{"fixture-runner", memberruns.HubRunner}
+	selectUsage(t, f, pkg, both, both)
 	got := read()
 	for _, want := range []string{"fixture-runner", memberruns.HubRunner, `"used_percent":37`, "2026-12-28T10:00:00Z", "2026-12-28T11:00:00Z"} {
 		if !strings.Contains(got, want) {
@@ -436,7 +455,26 @@ func TestClaudeUsageRequestsRemoteReadingOnlyOnDemand(t *testing.T) {
 		}
 	}
 	usage := func() map[string]any { return readUsage(t, setupFixture{f, pkg}, "claude", "") }
+	remote := []string{"fixture-runner"}
+	invalid := must(environment.ReadChoices(f.Data(), pkg)).Offered("claude")
+	invalid.Machines, invalid.UsageMachines = remote, []string{memberruns.HubRunner}
+	if reply := f.Call(t, "PUT", api.Prefix+"/intelligences/cli-agents/claude/selection", invalid); reply.Status != http.StatusConflict {
+		t.Fatal(reply.Status)
+	}
+	if got := usage(); len(got["machines"].([]any)) != 0 {
+		t.Fatal(got)
+	}
 	prepare(false)
+	selectUsage(t, f, pkg, remote, remote)
+	if got := usage(); got["refreshing"] != true {
+		t.Fatal(got)
+	}
+	selectUsage(t, f, pkg, remote, []string{})
+	prepare(false)
+	if got := usage(); len(got["machines"].([]any)) != 0 {
+		t.Fatal(got)
+	}
+	selectUsage(t, f, pkg, remote, remote)
 	if got := usage(); got["refreshing"] != true {
 		t.Fatal(got)
 	}
@@ -451,6 +489,9 @@ func TestClaudeUsageRequestsRemoteReadingOnlyOnDemand(t *testing.T) {
 	r.claude.Usage.CheckedAt = time.Now().Add(-6 * time.Minute)
 	r.claude.UsageFailedAt = time.Now()
 	r.claim()
+	if got := usage(); diagnosticFields(t, got["machines"].([]any)[0])["reason"] != "readFailed" {
+		t.Fatal(got)
+	}
 	if got := usage(); got["refreshing"] != false || diagnosticFields(t, got["machines"].([]any)[0])["usage"] == nil {
 		t.Fatal(got)
 	}
@@ -484,4 +525,34 @@ func TestClaudeUsageRequestsRemoteReadingOnlyOnDemand(t *testing.T) {
 		t.Fatal(got)
 	}
 	prepare(false)
+}
+
+func TestClaudeUsageKeepsReadersWhenTermsChange(t *testing.T) {
+	pkg := toolPackage(t)
+	f := newSetupFixture(t, servertest.Options{Package: pkg, MemberRuns: true})
+	f.init(t, nil)
+	selectUsage(t, f.Fixture, pkg, []string{"fixture-runner", memberruns.HubRunner}, []string{memberruns.HubRunner})
+	choicetest.Revise(t, pkg, "claude", func(terms map[string]any) {
+		terms["routes"].(map[string]any)["scheduled"].(map[string]any)["offer"] = "withheld"
+	})
+	tool := diagnosticRow(t, f.result(t, "GET", "/intelligences/agent-environment", nil, 200)["tools"], "name", "claude")
+	if login := diagnosticRow(t, tool["machines"], "machine", memberruns.HubRunner); login["state"] != "not_set_up" {
+		t.Fatal(login)
+	}
+	check := func() {
+		t.Helper()
+		got := readUsage(t, f, "claude", "")
+		rows := got["machines"].([]any)
+		if len(rows) != 1 || got["refreshing"] != false {
+			t.Fatal(got)
+		}
+		row := diagnosticFields(t, rows[0])
+		if row["machine"] != memberruns.HubRunner || row["reason"] != "outdated" || row["usage"] != nil {
+			t.Fatal(row)
+		}
+	}
+
+	check()
+	choicetest.Revise(t, pkg, "claude", raiseRevision)
+	check()
 }

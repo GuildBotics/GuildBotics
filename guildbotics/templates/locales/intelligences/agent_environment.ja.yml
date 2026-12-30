@@ -48,6 +48,7 @@ ja:
     no_config_digest: "image %{reference} には設定の digest がありません。"
     images_busy: "image の読み込みかビルドが始まるところです。使われなくなった image は次の機会に削除します。"
     snapshot_unprotected: "スナップショットの索引が %{path} の image を保持していないため、image を削除しませんでした。"
+    image_cache_origin: "イメージ %{reference} の取得元を確認できないため、キャッシュを匿名で再利用できません。対象 CPU 用のアーカイブを Hub に登録して再同期するか、この端末で読み込み直してください。"
     image_cache_mismatch: "image %{reference} の登録内容と起動用キャッシュが一致しません。この image をもう一度読み込むか、取得し直してください。"
     image_cache_unreadable: "image %{reference} の起動用キャッシュを読み取れませんでした（%{error}）。ファイルを確認し、必要に応じて image をもう一度読み込むか、取得し直してください。"
     build_image_changed: "ビルド用の環境が起動する前に、この端末の image %{reference} が変わりました。"

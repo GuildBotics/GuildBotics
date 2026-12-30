@@ -3,6 +3,7 @@ package executortest
 import (
 	"context"
 	"log/slog"
+	"path/filepath"
 
 	"guildbotics/go/internal/runner/executor"
 	"guildbotics/go/internal/vm"
@@ -18,4 +19,16 @@ func Runtime(ctx context.Context, home, runner string) (*executor.Microsandbox, 
 	return executor.NewMicrosandbox(executor.Options{
 		Home: home, Runtime: r, RuntimeError: err, Runner: runner, Log: slog.New(slog.DiscardHandler),
 	}), err
+}
+
+// LoadLegacyImage adds a tag as it was cached before the SDK recorded its origin.
+func LoadLegacyImage(ms *executor.Microsandbox, tag string, load func(string) error) error {
+	path := filepath.Join(ms.Home(), "legacy.tar")
+	if _, err := vmtest.ImageArchive(path, tag, "old"); err != nil {
+		return err
+	}
+	if err := load(path); err != nil {
+		return err
+	}
+	return vmtest.LegacyCache(ms.Home(), tag)
 }

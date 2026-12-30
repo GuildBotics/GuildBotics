@@ -101,7 +101,7 @@ func (s *Runner) ReadClaudeUsage(ctx context.Context) {
 		return
 	}
 	contract, _, here := choices.Claude(environment.HubMachine)
-	if !here {
+	if !here || !choices.ReadsClaudeUsage(environment.HubMachine) {
 		return
 	}
 	local := environment.LocalClaude{Home: filepath.Join(s.ToolLogin.Data, "msb"), Package: s.Package, Contract: contract}
