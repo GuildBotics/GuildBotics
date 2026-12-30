@@ -1,4 +1,4 @@
-# linux/arm64 bookworm golang:1.27.5-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e recipe=c051aa99d01dcc5c27e232e762977525efe77ada19de72dad2571b42ff43820b packages=7c02f4143b422832fe240a438e90dcd306a9f696b8202528de23396645c6a998
+# linux/arm64 bookworm golang:1.27.5-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e recipe=225d6c59df44d6bc602f087683be34a7eeef366ebd1a4ff59bfaaadbb4cf0aab packages=3ce2ccc98453d0248517ca603b6d2c2e4363543d07bbcfa9042bb907b46e8234
 adduser	3.134	all
 apt	2.6.2	arm64
 base-files	12.4+deb12u15	arm64
@@ -189,7 +189,7 @@ libutf8proc2	2.8.0-1	arm64
 libuuid1	2.38.1-5+deb12u4	arm64
 libxxhash0	0.8.1-1	arm64
 libzstd1	1.5.4+dfsg2-5+deb12u1	arm64
-linux-libc-dev	6.1.195-1	arm64
+linux-libc-dev	6.1.196-1	arm64
 linux-libc-dev-amd64-cross	6.1.4-1cross1	all
 login	1:4.13.1+dfsg1-0+deb12u1	arm64
 logsave	1.47.0-2+b2	arm64
