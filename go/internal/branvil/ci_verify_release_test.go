@@ -687,7 +687,7 @@ func releasePlanInput(slot, zone string) map[string]any {
 	return map[string]any{"schedule": []string{slot}, "time_zone": zone}
 }
 
-func TestOwnerPausesOnlyAutomaticReleases(t *testing.T) {
+func TestOwnerControlsAutomaticReleasesWithTheSchedule(t *testing.T) {
 	t.Parallel()
 	w := bt.NewWorld(t, nil)
 	path := w.RepoPath() + "/releases"
@@ -710,18 +710,16 @@ func TestOwnerPausesOnlyAutomaticReleases(t *testing.T) {
 	head := w.Land("schedule", []bt.File{{Path: ciPipelineFile, Content: pipeline}}, nil)
 	finishAs(runner, t, runner.ClaimHead(head), "success")
 	awaitVerification(w, head, "passed")
-	pause := map[string]any{"paused": true}
-	w.Want(403, "POST", path, w.Rowan, pause)
+	w.Want(400, "POST", path, w.Owner, map[string]any{"paused": true})
 	w.Want(400, "POST", path, w.Owner, map[string]any{"paused": true, "sha": head})
-	w.Want(200, "POST", path, w.Owner, pause)
-	if got := w.OK(path, w.Rowan); !got.B("paused") || !got.Null("next_at") {
-		t.Fatalf("paused: %v", got)
+	patch["release_plan"] = map[string]any{"schedule": []string{}, "time_zone": "UTC"}
+	w.Want(200, "PATCH", w.RepoPath(), w.Owner, patch)
+	got := w.OK(path, w.Rowan)
+	if _, exists := got.V.(map[string]any)["paused"]; exists || !got.Null("next_at") || len(got.Items("schedule")) != 0 {
+		t.Fatal(got)
 	}
-	if got := w.Want(200, "POST", path, w.Owner, map[string]any{"sha": head}); !got.B("paused") || len(got.Items("releases")) != 1 {
+	if got := w.Want(200, "POST", path, w.Owner, map[string]any{"sha": head}); len(got.Items("releases")) != 1 {
 		t.Fatalf("manual: %v", got)
-	}
-	if got := w.Want(200, "POST", path, w.Owner, map[string]any{"paused": false}); got.B("paused") || got.S("next_at") == "" {
-		t.Fatalf("resumed: %v", got)
 	}
 }
 

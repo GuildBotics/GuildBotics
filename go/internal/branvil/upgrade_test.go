@@ -295,10 +295,9 @@ func TestRestoringABackupOfTheRustBuildKeepsEveryRecord(t *testing.T) {
 	fixtureJSON(t, "backup/manifest.json", &manifest)
 	var answers map[string]any
 	fixtureJSON(t, "api.json", &answers)
-	// The Rust build predates pausing and reservations. Restored repositories
-	// start unpaused, with nothing reserved.
+	// The Rust build predates reservations.
 	releases := answers["/repos/acme%2Fdemo/releases"].(map[string]any)
-	releases["paused"], releases["reserved"] = false, []any{}
+	releases["reserved"] = []any{}
 	// The first release also contains the initial commit in the restored history.
 	releases["releases"].([]any)[0].(map[string]any)["has_other_commits"] = true
 	synctest.Test(t, func(t *testing.T) {
@@ -319,7 +318,6 @@ func TestUpgradeReleaseSchedules(t *testing.T) {
 	path := w.RepoPath()
 	w.PushChange("old", branvil.PipelinePath, "[release]\nschedule=['08:00','*:35']\ntime_zone='Asia/Tokyo'\n"+branviltest.Pipeline("test"))
 	w.Want(200, "PATCH", path, w.Owner, map[string]any{"revision": w.OK(path, w.Owner).N("revision"), "default_branch": "old"})
-	w.Want(200, "POST", path+"/releases", w.Owner, map[string]any{"paused": true})
 	w.Want(201, "POST", "/repos", w.Owner, map[string]any{"path": "acme/manual", "default_branch": "main"})
 	w.PushTo("acme/manual", "main")
 	broken := map[string]string{
@@ -381,7 +379,7 @@ func TestUpgradeReleaseSchedules(t *testing.T) {
 			}
 		}
 		got := s.OK(path+"/releases", w.Owner)
-		if !got.B("paused") || got.S("schedule", 0) != "08:00" || got.S("schedule", 1) != "*:35" || got.S("time_zone") != "Asia/Tokyo" {
+		if got.S("schedule", 0) != "08:00" || got.S("schedule", 1) != "*:35" || got.S("time_zone") != "Asia/Tokyo" {
 			t.Fatal(got)
 		}
 		if manual := s.OK("/repos/"+branviltest.Encode("acme/manual")+"/releases", w.Owner); len(manual.Items("schedule")) != 0 || !manual.Null("next_at") {
@@ -394,7 +392,7 @@ func TestUpgradeReleaseSchedules(t *testing.T) {
 		}
 		s = branviltest.Start(t, data, &branvil.MemoryVault{})
 		defer s.Stop()
-		if got := s.OK(path+"/releases", w.Owner); !got.B("paused") || got.S("schedule", 0) != "09:45" {
+		if got := s.OK(path+"/releases", w.Owner); got.S("schedule", 0) != "09:45" {
 			t.Fatal(got)
 		}
 	}

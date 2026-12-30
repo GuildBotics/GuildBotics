@@ -82,42 +82,13 @@ const timeLabel = (t: Translate, time: string) =>
     : t("release.daily", { time });
 
 function ReleaseRule({ repo, owner, data }: { repo: string; owner: boolean; data: Releases }) {
-  const client = useQueryClient();
-  const pause = useMutation({
-    mutationFn: (paused: boolean) => api.repos.setReleasePaused(repo, paused),
-    onSuccess: (view) => {
-      client.setQueryData(keys.releases(repo), view);
-    },
-  });
   const t = useT();
   return (
-    <Stack gap="sm" component="section" aria-label={t("release.rule")}>
-      <Header
-        order={4}
-        grow
-        title={t("release.rule")}
-        action={
-          owner &&
-          (data.paused || data.next_at) && (
-            <Button
-              variant="default"
-              loading={pause.isPending}
-              onClick={() => pause.mutate(!data.paused)}
-            >
-              {t(data.paused ? "release.resume" : "release.pause")}
-            </Button>
-          )
-        }
-      />
+    <Stack gap="sm" component="section" aria-label={t("release.method")}>
+      <Header order={4} title={t("release.method")} />
       {owner && (
         <Text size="sm">
           <Link to={href.repoSettings(repo)}>{t("release.edit")}</Link>
-        </Text>
-      )}
-      {pause.error && <ErrorMessage error={pause.error} />}
-      {data.paused && (
-        <Text size="sm" fw={600}>
-          {t("release.paused")}
         </Text>
       )}
       {data.problem ? (
@@ -125,7 +96,7 @@ function ReleaseRule({ repo, owner, data }: { repo: string; owner: boolean; data
       ) : data.schedule.length > 0 ? (
         <>
           <Text size="sm">
-            {t(data.paused ? "release.pausedSchedule" : "release.schedule", {
+            {t("release.schedule", {
               times: data.schedule.map((time) => timeLabel(t, time)).join(t("release.and")),
               zone: data.time_zone,
             })}

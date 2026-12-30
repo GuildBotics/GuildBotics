@@ -149,8 +149,6 @@ export const repos = {
     request<Releases>("POST", `/repos/${enc(repo)}/releases`, { body: { promote, confirm } }),
   retryPreview: (repo: string, tag: string) =>
     request<Releases>("POST", `/repos/${enc(repo)}/releases`, { body: { retry: tag } }),
-  setReleasePaused: (repo: string, paused: boolean) =>
-    request<Releases>("POST", `/repos/${enc(repo)}/releases`, { body: { paused } }),
   /** `name` follows the release tag prefix; absent takes the default name. */
   release: (repo: string, sha: string, name?: string) =>
     request<Releases>("POST", `/repos/${enc(repo)}/releases`, { body: { sha, name } }),

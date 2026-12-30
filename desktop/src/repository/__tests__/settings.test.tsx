@@ -487,11 +487,14 @@ describe("settings", () => {
     const save = screen.getByRole("button", { name: "Save" });
     expect(save).toBeDisabled();
     const times = screen.getByLabelText("Release times");
+    expect(times).toBeValid();
     for (const invalid of ["9:00", "09:00,", Array(25).fill("*:30").join(",")]) {
       await fill(user, times, invalid);
       expect(times).toBeInvalid();
       expect(save).toBeDisabled();
       await user.clear(times);
+      expect(times).toBeValid();
+      expect(save).toBeDisabled();
     }
     await fill(user, times, "09:00, *:30");
     expect(times).toBeValid();

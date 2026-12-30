@@ -25,7 +25,6 @@ const releases = {
   tag_prefix: "release/",
   schedule: ["12:00"],
   time_zone: "Asia/Tokyo",
-  paused: false,
   next_at: "2026-11-27T03:00:00Z",
   problem: null,
   next_name: "release/2026-11-27-1",
@@ -48,41 +47,30 @@ for (const width of [1440, 1024]) {
   test(`keeps release list columns aligned at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 1240 });
     let candidatesData = commits;
-    let paused = false;
-    let archived = false;
+    let problem: string | null = null;
     let preview = false;
     let historyData = releases.releases;
     await page.route("**/api/v1/**", async (route) => {
       const path = decodeURIComponent(new URL(route.request().url()).pathname);
       if (path.endsWith(`/repos/${repo}/releases`)) {
-        if (route.request().method() === "POST") {
-          if (route.request().postDataJSON().promote) {
-            return route.fulfill({
-              json: {
-                promotion: {
-                  name: "stable/2026-11-26-1",
-                  previous: "stable/2026-11-24-1",
-                  changes: [commits[0].title, commits[1].title],
-                  manual: [],
-                },
+        if (route.request().method() === "POST" && route.request().postDataJSON().promote) {
+          return route.fulfill({
+            json: {
+              promotion: {
+                name: "stable/2026-11-26-1",
+                previous: "stable/2026-11-24-1",
+                changes: [commits[0].title, commits[1].title],
+                manual: [],
               },
-            });
-          }
-          if (archived) {
-            return route.fulfill({
-              status: 409,
-              json: { error: { code: "repo_archived", message: "Archived" } },
-            });
-          }
-          paused = route.request().postDataJSON().paused;
+            },
+          });
         }
         return route.fulfill({
           json: {
             ...releases,
+            problem,
             publish_previews: preview,
             tag_prefix: preview ? "preview/" : releases.tag_prefix,
-            paused,
-            next_at: paused ? null : releases.next_at,
             releases: historyData,
           },
         });
@@ -156,18 +144,8 @@ for (const width of [1440, 1024]) {
     const history = page.getByRole("table", { name: "これまでのリリース" });
     await expect(history.getByRole("row")).toHaveCount(3);
     await captureRepositoryScreen(page, "releases", width);
-    const pause = page.getByRole("button", { name: "自動リリースの一時停止" });
-    await pause.tap();
-    const resume = page.getByRole("button", { name: "自動リリースの再開" });
-    await expect(resume).toBeVisible();
-    await captureRepositoryScreen(page, "paused", width);
-    await resume.tap();
-    await expect(pause).toBeVisible();
-    archived = true;
-    await pause.tap();
-    await expect(page.getByText(/アーカイブしたリポジトリは変更できません/)).toBeVisible();
-    await expect(pause).toBeEnabled();
-    await captureRepositoryScreen(page, "failure", width);
+    await expect(page.getByRole("heading", { name: "リリース方法" })).toBeVisible();
+    await expect(page.getByText(/次の自動のリリース/)).toBeVisible();
     await expect(candidates.getByRole("columnheader")).toHaveCount(6);
     await expect(history.getByRole("columnheader")).toHaveCount(6);
     await expect(history.getByRole("button", { name: "タグ" })).toHaveCount(0);
@@ -255,12 +233,15 @@ for (const width of [1440, 1024]) {
     await source.tap();
     await expect(page).toHaveURL(new RegExp(`/commits/${commits[2].sha}$`));
 
+    problem = "Invalid schedule";
     candidatesData = [];
     historyData = [];
     await page.goto("/workspaces/acme/repos/demo/releases");
     await expect(candidates.locator(".empty-row")).toBeVisible();
     await expect(history.locator(".empty-row")).toBeVisible();
     await captureRepositoryScreen(page, "empty", width);
+    await expect(page.getByText(/リリースのルールを読めない/)).toBeVisible();
+    problem = null;
     candidatesData = Array.from({ length: 30 }, (_, index) => ({
       ...covered,
       sha: (index + 1).toString(16).padStart(40, "0"),

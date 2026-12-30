@@ -258,7 +258,7 @@ func upgradeSchedules(path string, g *Git, out io.Writer) (bool, error) {
 				return err
 			}
 			// A matching cursor may still have a release due after downtime.
-			if !state.Paused && len(rule.schedule) > 0 && deref(state.Schedule) != rule.scheduleKey() {
+			if len(rule.schedule) > 0 && deref(state.Schedule) != rule.scheduleKey() {
 				state.reset(rule, time.Now())
 				if err := w.Put(store.CIReleases, idKey(repo.ID), state); err != nil {
 					return err

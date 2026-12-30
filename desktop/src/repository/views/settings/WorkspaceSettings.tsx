@@ -253,7 +253,10 @@ function EditableRepo({ repo, tab }: { repo: Repository; tab: "basic" | "ci" }) 
     return upstreamRepository !== baseline.upstream?.repository;
   }
   const planDirty = JSON.stringify(form.plan) !== JSON.stringify(saved.plan);
-  const times = form.plan.enabled ? form.plan.times.split(",").map((slot) => slot.trim()) : [];
+  const times =
+    form.plan.enabled && form.plan.times.trim()
+      ? form.plan.times.split(",").map((slot) => slot.trim())
+      : [];
   const dirty = {
     basic: JSON.stringify(form.basic) !== JSON.stringify(saved.basic),
     ci: previewDirty || planDirty || JSON.stringify(form.ci) !== JSON.stringify(saved.ci),
@@ -337,6 +340,7 @@ function EditableRepo({ repo, tab }: { repo: Repository; tab: "basic" | "ci" }) 
         : null;
   const canSave =
     previewValid &&
+    (!form.plan.enabled || times.length > 0) &&
     !timesError &&
     !pending &&
     !stale &&
