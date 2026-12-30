@@ -145,6 +145,15 @@ for (const width of [1440, 1024]) {
     await expect(history.getByRole("row")).toHaveCount(3);
     await captureRepositoryScreen(page, "releases", width);
     await expect(page.getByRole("heading", { name: "リリース方法" })).toBeVisible();
+    const gaps = await page
+      .getByRole("heading", { name: /^(リリース方法|未リリースのコミット|これまでのリリース)$/ })
+      .evaluateAll((headings) =>
+        headings.map((heading) => {
+          const content = heading.closest(".mantine-Stack-root")!.children[1];
+          return content.getBoundingClientRect().top - heading.getBoundingClientRect().bottom;
+        }),
+      );
+    expect(gaps).toEqual([12, 12, 12]);
     await expect(page.getByText(/次の自動のリリース/)).toBeVisible();
     await expect(candidates.getByRole("columnheader")).toHaveCount(6);
     await expect(history.getByRole("columnheader")).toHaveCount(6);

@@ -85,7 +85,7 @@ function ReleaseRule({ repo, owner, data }: { repo: string; owner: boolean; data
   const t = useT();
   return (
     <Stack gap="sm" component="section" aria-label={t("release.method")}>
-      <Header order={4} title={t("release.method")} />
+      <Header order={4} grow title={t("release.method")} />
       {owner && (
         <Text size="sm">
           <Link to={href.repoSettings(repo)}>{t("release.edit")}</Link>
