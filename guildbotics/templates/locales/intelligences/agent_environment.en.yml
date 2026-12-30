@@ -55,6 +55,7 @@ en:
     no_config_digest: "The image %{reference} has no configuration digest."
     images_busy: "An image load or a build is starting; the images no longer used are removed next time."
     snapshot_unprotected: "The index of snapshots does not keep the image of %{path}, so no image was removed."
+    image_cache_origin: "Cannot verify the origin of image %{reference} for anonymous reuse. Register the archive for this CPU on the Hub and sync again, or reload it on this device."
     image_cache_mismatch: "The registered version of image %{reference} does not match the cached version used at startup. Load or pull the image again."
     image_cache_unreadable: "Could not read the startup cache for image %{reference} (%{error}). Check the file and load or pull the image again if needed."
     build_image_changed: "The image %{reference} on this device changed before the build environment started."

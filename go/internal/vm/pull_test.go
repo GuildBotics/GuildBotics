@@ -136,6 +136,9 @@ func pullImages(ctx context.Context, c *vmtest.Checks, home, root string) {
 		update()
 		for _, ref := range []string{reference, "test/alias:1"} {
 			original := held(ref)[ref]
+			if ref == "test/alias:1" {
+				c.Expect(vmtest.LegacyCache(home, ref) == nil, "legacy alias")
+			}
 			local := original
 			if ref == reference {
 				local = vmtest.Sha(manifest)

@@ -20,6 +20,7 @@ import (
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/runner/ci"
 	"guildbotics/go/internal/runner/executor"
+	"guildbotics/go/internal/vm"
 )
 
 var (
@@ -291,6 +292,10 @@ func (a *API) syncArchive(ctx context.Context, ms *executor.Microsandbox, snapsh
 	defer lock.Release()
 	digest := func(reference string) (string, error) {
 		held, err := ms.Inspect(ctx, reference)
+		// Match Inventory: an unusable entry has no runnable digest.
+		if vm.ImageNeedsReload(err) {
+			return "", nil
+		}
 		if err != nil || held == nil {
 			return "", err
 		}

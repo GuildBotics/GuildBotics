@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json/v2"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -90,7 +91,7 @@ func (r *Runtime) manifestPath(canonical string) string {
 
 // The SDK catalog and the cache used to boot are updated separately.
 // Never select an image or discard its old pin while they disagree.
-func (r *Runtime) verifyImage(image *msb.ImageHandle) error {
+func (r *Runtime) verifyImage(image *msb.ImageHandle, requireOCI bool) error {
 	ref, err := name.ParseReference(image.Reference())
 	if err != nil {
 		return err
@@ -102,7 +103,8 @@ func (r *Runtime) verifyImage(image *msb.ImageHandle) error {
 	}
 	data, err := os.ReadFile(r.manifestPath(canonical))
 	var cached struct {
-		Digest string `json:"manifest_digest"`
+		Digest   string `json:"manifest_digest"`
+		PullAuth string `json:"pull_auth"`
 	}
 	if err == nil {
 		err = json.Unmarshal(data, &cached)
@@ -113,15 +115,30 @@ func (r *Runtime) verifyImage(image *msb.ImageHandle) error {
 	if cached.Digest == "" || cached.Digest != image.ManifestDigest() {
 		return failure("image_cache_mismatch", nil, "reference", image.Reference())
 	}
+	// Anonymous PullPolicyNever accepts local archives and anonymous pulls.
+	// Older SDKs did not record the origin. Only a fresh import can establish it.
+	if requireOCI && cached.PullAuth != "local_archive" && cached.PullAuth != "anonymous" {
+		return failure("image_cache_origin", nil, "reference", image.Reference())
+	}
 	return nil
 }
 
-func (r *Runtime) inspect(ctx context.Context, reference string) (*msb.ImageDetail, error) {
+// ImageNeedsReload identifies a consistent cache entry that anonymous
+// sandboxes cannot reuse. Other inspection failures must stay visible.
+func ImageNeedsReload(err error) bool {
+	f, ok := errors.AsType[*Failure](err)
+	return ok && f.Key == runtimeKeys+"image_cache_origin"
+}
+
+// SnapshotUsesOCI reports whether member snapshots boot with an OCI image.
+const SnapshotUsesOCI = snapshotLayout != "flat"
+
+func (r *Runtime) inspectCache(ctx context.Context, reference string, requireOCI bool) (*msb.ImageDetail, error) {
 	detail, err := msb.Image.Inspect(ctx, reference)
 	if err != nil {
 		return nil, err
 	}
-	if err = r.verifyImage(detail.ImageHandle); err != nil {
+	if err = r.verifyImage(detail.ImageHandle, requireOCI); err != nil {
 		return nil, err
 	}
 	return detail, nil
@@ -140,7 +157,10 @@ func (r *Runtime) Images(ctx context.Context, defaultImage, architecture string)
 		if !eligibleImage(handle.Reference(), defaultImage, handle.Architecture(), architecture) {
 			continue
 		}
-		detail, err := r.inspect(ctx, handle.Reference())
+		detail, err := r.inspectCache(ctx, handle.Reference(), SnapshotUsesOCI)
+		if ImageNeedsReload(err) {
+			continue
+		}
 		if err != nil {
 			return nil, failed(err)
 		}
@@ -179,7 +199,7 @@ func (r *Runtime) unregistered(ctx context.Context, reference string, held []*ms
 	if err != nil {
 		return nil, err
 	}
-	detail, err := r.inspect(ctx, reference)
+	detail, err := r.inspectCache(ctx, reference, true)
 	if err != nil {
 		return nil, err
 	}
@@ -404,7 +424,7 @@ func (r *Runtime) LoadImageHeld(ctx context.Context, path string, tags []string)
 	}
 	loaded := make([]LoadedImage, 0, len(handles))
 	for _, handle := range handles {
-		detail, err := r.inspect(ctx, handle.Reference())
+		detail, err := r.inspectCache(ctx, handle.Reference(), true)
 		if err != nil {
 			return nil, loadFailed(err)
 		}
@@ -442,8 +462,8 @@ func (r *Runtime) ImageReferences(ctx context.Context) ([]string, error) {
 
 // InspectImage is the image the runtime holds as reference, nil when it
 // holds none by that spelling.
-func (r *Runtime) InspectImage(ctx context.Context, reference string) (*ImageDetail, error) {
-	detail, err := r.inspect(ctx, reference)
+func (r *Runtime) InspectImage(ctx context.Context, reference string, requireOCI bool) (*ImageDetail, error) {
+	detail, err := r.inspectCache(ctx, reference, requireOCI)
 	if msb.IsKind(err, msb.ErrImageNotFound) {
 		return nil, nil
 	}

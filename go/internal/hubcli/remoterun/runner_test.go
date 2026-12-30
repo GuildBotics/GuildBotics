@@ -89,7 +89,8 @@ type standInRuntime struct {
 	failing []string
 }
 
-func (s standInRuntime) Home() string { return s.home }
+func (standInRuntime) CheckSnapshotImage(context.Context, string) error { return nil }
+func (s standInRuntime) Home() string                                   { return s.home }
 func (s standInRuntime) VolumeKeys(_ context.Context, prefix string) ([]string, error) {
 	held, err := filepath.Glob(filepath.Join(s.home, "volumes", prefix+"*"))
 	return held, err

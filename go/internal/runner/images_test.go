@@ -12,6 +12,8 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync/atomic"
 	"testing"
 
 	"guildbotics/go/internal/base/basetest"
@@ -28,6 +30,7 @@ func TestMain(m *testing.M) {
 	basetest.Main(m, map[string]func() int{
 		"hub-collects":       func() int { return vmtest.Checked(hubCollectsOldVersions) },
 		"concurrent-install": func() int { return vmtest.Checked(concurrentInstall) },
+		"legacy-cache":       func() int { return vmtest.Checked(legacyCache) },
 	})
 }
 
@@ -133,4 +136,56 @@ func concurrentInstall(ctx context.Context, c *vmtest.Checks, home, root string)
 func TestADownloadCannotOverwriteAConcurrentlyInstalledVersion(t *testing.T) {
 	t.Parallel()
 	vmtest.InRole(t, "concurrent-install")
+}
+
+func TestSyncReloadsLegacyCacheOnce(t *testing.T) {
+	t.Parallel()
+	vmtest.InRole(t, "legacy-cache")
+}
+
+func legacyCache(ctx context.Context, c *vmtest.Checks, home, root string) {
+	ms, _ := (&Settings{MsbHome: home, RuntimeFiles: vmtest.Bundle, Log: slog.New(slog.DiscardHandler)}).microsandbox(ctx, "test")
+	const tag = "test/image:dev"
+	archive, digest := imageArchive(c, root, tag, "1")
+	_, err := ms.Load(ctx, archive)
+	c.Expect(err == nil, "load: %v", err)
+	if err = vmtest.LegacyCache(home, tag); err != nil {
+		c.Expect(false, "%v", err)
+		return
+	}
+	inv, err := ms.Inventory(ctx)
+	c.Expect(err == nil && len(inv.Images) == 0 && strings.Contains(inv.Detail, tag), "legacy inventory: %+v %v", inv, err)
+	resolve := func() (string, error) {
+		d, lock, err := ms.ResolveImage(ctx, &ci.JobDef{Image: tag}, nil)
+		if lock != nil {
+			lock.Release()
+		}
+		return d, err
+	}
+	_, err = resolve()
+	c.Expect(err != nil, "resolved legacy cache")
+	data, err := os.ReadFile(archive)
+	c.Expect(err == nil, "archive: %v", err)
+	sum := sha256.Sum256(data)
+	saved := ci.Archive{ID: hex.EncodeToString(sum[:]), Images: []ci.Image{{Reference: tag, Architecture: ci.Architecture(), Digest: digest}}}
+	var downloads atomic.Int32
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/v1/runner/images", func(w http.ResponseWriter, _ *http.Request) { _ = json.MarshalWrite(w, []ci.Archive{saved}) })
+	mux.HandleFunc("GET /api/v1/runner/images/"+saved.ID, func(w http.ResponseWriter, _ *http.Request) {
+		if downloads.Add(1) > 1 {
+			_, _ = w.Write(data)
+		}
+	})
+	server := httptest.NewServer(mux)
+	defer server.Close()
+	api := NewAPI(server.URL, "unused", nil)
+	err = api.SyncImages(ctx, ms)
+	c.Expect(err != nil && strings.Contains(err.Error(), tag), "bad download: %v", err)
+	for range 2 {
+		err = api.SyncImages(ctx, ms)
+		c.Expect(err == nil, "retry: %v", err)
+		got, err := resolve()
+		c.Expect(err == nil && got == digest, "resolved %q: %v", got, err)
+	}
+	c.Expect(downloads.Load() == 2, "downloads: %d", downloads.Load())
 }

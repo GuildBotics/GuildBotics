@@ -36,6 +36,7 @@ type panelVM struct {
 	done    chan struct{}
 }
 
+func (panelVM) CheckSnapshotImage(context.Context, string) error       { return nil }
 func (m panelVM) Home() string                                         { return m.home }
 func (m panelVM) VolumeKeys(context.Context, string) ([]string, error) { return nil, nil }
 func (m panelVM) Boot(context.Context, vm.Boot) (environment.RunningVM, error) {
