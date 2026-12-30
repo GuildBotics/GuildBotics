@@ -189,6 +189,8 @@ type previewPublication struct {
 	Destination string `json:"destination"`
 }
 type releaseState struct {
+	// The frozen schema 59 upgrade reads Paused. Keep it false and outside the store.
+	Paused       bool                           `json:"-"`
 	Publications map[string]*previewPublication `json:"publications,omitempty"`
 	LastSlot     *string                        `json:"last_slot"`
 	Schedule     *string                        `json:"schedule"`
