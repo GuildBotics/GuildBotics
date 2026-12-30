@@ -54,6 +54,7 @@ image = "guildbotics/agent-environment:dev"
 commands = ['''
 set -eu
 export UV_CACHE_DIR=/work/.ci/uv UV_LOCKED=1
+scripts/check-client-image.sh --verify
 uv sync --only-group repo-policy
 uv run --no-sync python -m pytest --noconftest -m repo_policy tests/test_hub_instructions.py tests/test_retired_names.py tests/test_npm_workspace.py tests/test_codeql_workflow.py tests/guildbotics/test_layer_boundaries.py tests/guildbotics/test_no_compat_code.py tests/scripts/test_check_schema_raise.py::test_repository_itself tests/test_go_module.py tests/scripts/test_licenses.py::test_every_pull_request_is_checked
 ''']
