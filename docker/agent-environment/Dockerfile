@@ -32,7 +32,7 @@
 # was built with, so nothing below lives under /root: interpreters and toolchains sit under /opt
 # and are reached through /usr/local/bin and the ENV settings, which the
 # environment passes to every process it starts.
-FROM node:24.24.0-bookworm
+FROM node:24.24.0-bookworm-slim
 
 ARG UV_VERSION=0.14.0
 ARG PYTHON_VERSION=3.15
@@ -50,10 +50,9 @@ ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update --error-on=any \
     && apt-get upgrade -y \
     && apt-get install -y --no-install-recommends \
-        build-essential \
-        mingw-w64 \
-        pkg-config \
-        libssl-dev \
+        ca-certificates curl git \
+        g++ make gcc-mingw-w64-x86-64-win32 \
+        procps python3 unzip \
     && if [ "$(dpkg --print-architecture)" = arm64 ]; then \
         apt-get install -y --no-install-recommends gcc-x86-64-linux-gnu libc6-dev-amd64-cross; \
     fi \
@@ -110,3 +109,7 @@ RUN npx --yes "playwright@${PLAYWRIGHT_VERSION}" install --with-deps chromium \
 # helper: every Codex session then fails to start. Nothing above installs it;
 # this fails the build if a package added later pulls it in.
 RUN ! command -v bwrap
+# Check the final package set, including the libraries Playwright pulled in.
+RUN dpkg-query -W -f='${source:Package}\n' > /tmp/sources \
+    && ! grep -Fx imagemagick /tmp/sources \
+    && rm /tmp/sources
