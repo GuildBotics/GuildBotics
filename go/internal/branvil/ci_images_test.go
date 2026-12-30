@@ -15,7 +15,6 @@ import (
 	"guildbotics/go/internal/runner"
 	"guildbotics/go/internal/runner/ci"
 	"guildbotics/go/internal/runner/executor/executortest"
-	"guildbotics/go/internal/vm/vmtest"
 )
 
 // syncImagesFixture synchronizes an image cache under os.Args[1] with the
@@ -60,15 +59,12 @@ func syncImagesFixture() int {
 		return fail("synchronizing again: %v", err)
 	}
 	// A legacy tag must not hide the users of a healthy tag sorted after it.
-	path := filepath.Join(home, "legacy.tar")
 	const legacy = "aaa/legacy:dev"
-	if _, err := vmtest.ImageArchive(path, legacy, "old"); err != nil {
-		return fail("archive: %v", err)
+	load := func(path string) error {
+		_, err := (branvil.RunnerOperation{Action: "load", Target: path}).Run(ctx, ms)
+		return err
 	}
-	if _, err := (branvil.RunnerOperation{Action: "load", Target: path}).Run(ctx, ms); err != nil {
-		return fail("load: %v", err)
-	}
-	if err := vmtest.LegacyCache(home, legacy); err != nil {
+	if err := executortest.LoadLegacyImage(ms, legacy, load); err != nil {
 		return fail("legacy: %v", err)
 	}
 	var op branvil.RunnerOperation
