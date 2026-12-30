@@ -735,7 +735,6 @@ def misshapen(opinion: Json) -> list[str]:
 SETTLED = ("none", "exhausted")
 ACTIONS = {
     "running": "解析の完了を待っています。次の確認で続けます。",
-    "started": "解析を開始しました。次の確認で続けます。",
     "retried": "不足分の再試行を依頼しました。次の確認で続けます。",
     "exhausted": "今日の再試行は上限に達しました。次の日の解析で続けます。",
     "replaced": "新しい解析があるため、この解析は再試行しません。",
@@ -3023,7 +3022,8 @@ class Upkeep:
         lines = [f"CodeQL の解析（{self.name}）"]
         name, attempt = self.named(status)
         if run:
-            lines.append(f"{run['head_sha'][:12]} の解析: {name} ({attempt})")
+            day = _moment(run["created_at"]).astimezone(JST).date()
+            lines.append(f"{day} JST {run['head_sha'][:12]} の解析: {name} ({attempt})")
         elif status["action"] == "late":
             lines.append(f"{name} ({attempt})")
         for item in status["missing"]:
@@ -3035,11 +3035,11 @@ class Upkeep:
             lines.append(ACTIONS[action])
         if open_alerts:
             counts = "、".join(f"{k} {v} 件" for k, v in sorted(open_alerts.items()))
-            lines.append(f"未解消の指摘: {counts}")
+            lines.append(f"今回の確認時点で未解消の指摘: {counts}")
         elif alerts is None:
             lines.append("未解消の指摘を読み取れません。")
         elif not status["missing"]:
-            lines.append("未解消の指摘はありません。")
+            lines.append("今回の確認時点で未解消の指摘はありません。")
         else:
             lines.append("解析がそろっていないため、指摘がないとは言えません。")
         by_ticket: dict[str, list[str]] = {}
@@ -3108,6 +3108,10 @@ class Upkeep:
         if self.late(waiting):
             results.append((waiting or {}) | {"action": "late"})
         text = self.report(status, alerts)
+        if status["action"] == "started":
+            # The dispatch has no run ID yet. Keep it out of completed reports.
+            day = _moment(self.state["asked"]["at"]).astimezone(JST).date()
+            text += f"\n{day} JST の解析を開始しました。結果待ちです。"
         for result in results if self.channel else []:
             name, attempt = self.named(result)
             self.state["reports"].append(

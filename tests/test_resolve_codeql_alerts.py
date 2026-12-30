@@ -852,6 +852,40 @@ def test_an_unreadable_history_does_not_trigger_an_analysis(world: World) -> Non
     assert not world.writes
 
 
+def test_daily_start_and_previous_result_are_distinct(world: World) -> None:
+    at(world, "18:11", -1)
+    previous = world.analyze()
+    world.attempt(previous, {"go"})
+    at(world, "10:00")
+    first = world.run()
+    [yesterday] = world.posts
+
+    at(world, "10:04")
+    head = "a" * 40
+    world.commits[head] = world.commits[world.commit({})]
+    world.branches["main"] = head
+    world.analyze()
+    at(world, "10:15")
+    second = world.run()
+    checks(world, "10:30", "14:45")
+    assert [op for op, _ in world.writes] == ["start"]
+    previous_post, today = world.posts
+    assert previous_post == yesterday
+    for run, date, attempt, output, post in (
+        (world.runs[0], "2026-12-26", 2, first, yesterday),
+        (world.runs[1], "2026-12-27", 1, second, today),
+    ):
+        label = f"{date} JST {run['head_sha'][:12]} の解析"
+        url = run["html_url"]
+        assert f"{label}: {url} ({attempt} 回目)" in output
+        assert f"{label}: <{url}> ({attempt} 回目)" in post
+        for text in (output, post):
+            assert text.count("/actions/runs/") == 1
+            assert "今回の確認時点で未解消の指摘はありません。" in text
+    assert "2026-12-27 JST の解析を開始しました。結果待ちです。" in first.splitlines()
+    assert all("解析を開始" not in text for text in (yesterday, second, today))
+
+
 def test_yesterdays_analysis_finishes_before_today_starts(world: World) -> None:
     at(world, "23:59", -1)
     number = world.analyze()
