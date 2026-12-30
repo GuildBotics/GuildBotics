@@ -89,7 +89,19 @@ var sdkVolumes = volumeStore{
 		handles, err := msb.ListVolumes(ctx)
 		volumes := make([]storedVolume, 0, len(handles))
 		for _, h := range handles {
-			volumes = append(volumes, storedVolume{h.Name(), h.Kind() == msb.VolumeKindDisk, h.CreatedAt()})
+			if h.Kind() != msb.VolumeKindDisk || !ownDisk(h.Name()) {
+				continue
+			}
+			info, err := h.Info(ctx)
+			if msb.IsKind(err, msb.ErrVolumeNotFound) {
+				continue
+			}
+			if err != nil {
+				return nil, err
+			}
+			if info.CreatedAt != nil {
+				volumes = append(volumes, storedVolume{h.Name(), true, *info.CreatedAt})
+			}
 		}
 		return volumes, err
 	},
@@ -99,7 +111,7 @@ var sdkVolumes = volumeStore{
 		if err != nil {
 			return "", err
 		}
-		return handle.Status(), nil
+		return handle.Status(ctx)
 	},
 	destroy: func(ctx context.Context, name string) error {
 		handle, err := msb.GetSandbox(ctx, name)

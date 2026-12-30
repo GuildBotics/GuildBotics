@@ -31,11 +31,6 @@ func (g MicroVM) Run(ctx context.Context, e Entry) (wire.CommandReplyJson, error
 	if e.Started != nil {
 		e.Started()
 	}
-	if e.Claude != nil {
-		sampling, cancel := context.WithCancel(ctx)
-		defer cancel()
-		go area.sample(sampling, e.Claude.Contract)
-	}
 	return g.runEntry(ctx, area, jobs, e)
 }
 

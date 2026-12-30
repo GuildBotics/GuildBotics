@@ -14,7 +14,7 @@ import (
 	_ "github.com/mattn/go-sqlite3"
 )
 
-// microsandbox v0.7.14 stores absolute extent names and keys its snapshot
+// microsandbox stores absolute extent names and keys its snapshot
 // index by path. SDK Reindex adds a second row and retains the original.
 type RuntimeMove struct {
 	files        map[string]string

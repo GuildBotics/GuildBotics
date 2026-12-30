@@ -17,6 +17,7 @@
     "BSD-2-Clause": "The copyright notices and license texts are reproduced here.",
     "BSD-2-Clause OR Apache-2.0 OR MIT": "The copyright notices and license texts are reproduced here. Where the package offers a choice, the terms of each are met this way.",
     "BSD-3-Clause": "The copyright notices and license texts are reproduced here.",
+    "BSD-3-Clause AND BSD-2-Clause": "The copyright notices and license texts are reproduced here.",
     "BSD-3-Clause AND LicenseRef-Go-source-notices": "The license, the patent grant and the notices that parts of the standard library have only in their source files are reproduced here.",
     "BSD-3-Clause AND MIT": "The copyright notices and license texts are reproduced here.",
     "BSD-3-Clause OR Apache-2.0": "The copyright notices and license texts are reproduced here. Where the package offers a choice, the terms of each are met this way.",
@@ -67,6 +68,23 @@
     {
       "kind": "crate",
       "name": "aead",
+      "version": "0.5.2",
+      "declared": "MIT OR Apache-2.0",
+      "license": "MIT OR Apache-2.0",
+      "source": "https://github.com/RustCrypto/traits/tree/1ae238c527c204dd9590e3abc406cfbb342d46ea/aead",
+      "systems": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "texts": [
+        "949ab7b3e714.txt",
+        "a9040321c371.txt"
+      ]
+    },
+    {
+      "kind": "crate",
+      "name": "aead",
       "version": "0.6.1",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
@@ -99,10 +117,10 @@
     {
       "kind": "crate",
       "name": "aes",
-      "version": "0.9.0",
+      "version": "0.9.4",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/RustCrypto/block-ciphers/tree/001e7409150504101b2064b9951de49e25994b0f/aes",
+      "source": "https://github.com/RustCrypto/block-ciphers/tree/9a84f2f8b581f62bcd00e16b5e11a2f6251916ee/aes",
       "systems": [
         "linux",
         "macos",
@@ -116,10 +134,10 @@
     {
       "kind": "crate",
       "name": "aes-gcm",
-      "version": "0.11.0",
+      "version": "0.11.1",
       "declared": "Apache-2.0 OR MIT",
       "license": "Apache-2.0 OR MIT",
-      "source": "https://github.com/RustCrypto/AEADs/tree/a10b56f281e2d3770e86aec024ea735b2dfa566b/aes-gcm",
+      "source": "https://github.com/RustCrypto/AEADs/tree/2eff6ccb137850202ad581afb6e947f302ccbbcf/aes-gcm",
       "systems": [
         "linux",
         "macos",
@@ -132,11 +150,45 @@
     },
     {
       "kind": "crate",
+      "name": "age",
+      "version": "0.13.0",
+      "declared": "MIT OR Apache-2.0",
+      "license": "MIT OR Apache-2.0",
+      "source": "https://github.com/str4d/rage/tree/be76859e15521b697a69a22db6dd6253027a9fc0/age",
+      "systems": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "texts": [
+        "a60eea817514.txt",
+        "fe56c030c2d8.txt"
+      ]
+    },
+    {
+      "kind": "crate",
+      "name": "age-core",
+      "version": "0.13.0",
+      "declared": "MIT OR Apache-2.0",
+      "license": "MIT OR Apache-2.0",
+      "source": "https://github.com/str4d/rage/tree/be76859e15521b697a69a22db6dd6253027a9fc0/age-core",
+      "systems": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "texts": [
+        "a60eea817514.txt",
+        "fe56c030c2d8.txt"
+      ]
+    },
+    {
+      "kind": "crate",
       "name": "aho-corasick",
-      "version": "1.1.4",
+      "version": "1.1.5",
       "declared": "Unlicense OR MIT",
       "license": "Unlicense OR MIT",
-      "source": "https://github.com/BurntSushi/aho-corasick/tree/17f8b32e3b7c845ef3c5429b823804f552f14ec9",
+      "source": "https://github.com/BurntSushi/aho-corasick/tree/5178060ce73d91938f8582d0360e3be031380440",
       "systems": [
         "linux",
         "macos",
@@ -203,10 +255,10 @@
     {
       "kind": "crate",
       "name": "anyhow",
-      "version": "1.0.104",
+      "version": "1.0.105",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/dtolnay/anyhow/tree/1dbe1862aae650423e3361fbd20b7d17c5109cc3",
+      "source": "https://github.com/dtolnay/anyhow/tree/c89c9b82b155f701a20eb4a9d3609ad09df5a62f",
       "systems": [
         "linux",
         "macos",
@@ -219,18 +271,35 @@
     },
     {
       "kind": "crate",
-      "name": "argon2",
-      "version": "0.6.0-rc.8",
+      "name": "arc-swap",
+      "version": "1.9.5",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/RustCrypto/password-hashes/tree/c6539fdd15bdc59ea6ee1dc10f361be3b97baaed/argon2",
+      "source": "https://github.com/vorner/arc-swap/tree/c88f8bfad9e013fad3fd6e2bba26ac6b975edb55",
       "systems": [
         "linux",
         "macos",
         "windows"
       ],
       "texts": [
-        "33f702959c0e.txt",
+        "a60eea817514.txt",
+        "ff3f1cd12af8.txt"
+      ]
+    },
+    {
+      "kind": "crate",
+      "name": "argon2",
+      "version": "0.6.0",
+      "declared": "MIT OR Apache-2.0",
+      "license": "MIT OR Apache-2.0",
+      "source": "https://github.com/RustCrypto/password-hashes/tree/b1e0ad6fe229b1ba74e4696c7359ab45d7e931f0/argon2",
+      "systems": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "texts": [
+        "57a4d75c1d09.txt",
         "a9040321c371.txt"
       ]
     },
@@ -248,6 +317,57 @@
       ],
       "texts": [
         "4da95ec4ecb6.txt",
+        "a60eea817514.txt"
+      ]
+    },
+    {
+      "kind": "crate",
+      "name": "asn1-rs",
+      "version": "0.7.2",
+      "declared": "MIT OR Apache-2.0",
+      "license": "MIT OR Apache-2.0",
+      "source": "https://github.com/rusticata/asn1-rs/tree/84c7ac4cc40616497d922c7e5730fb75cff59256",
+      "systems": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "texts": [
+        "a5c61b93b6ee.txt",
+        "a60eea817514.txt"
+      ]
+    },
+    {
+      "kind": "crate",
+      "name": "asn1-rs-derive",
+      "version": "0.6.0",
+      "declared": "MIT OR Apache-2.0",
+      "license": "MIT OR Apache-2.0",
+      "source": "https://github.com/rusticata/asn1-rs/tree/f0bf28d2ce0697604110db64d89ca78bbf53ef58/derive",
+      "systems": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "texts": [
+        "a5c61b93b6ee.txt",
+        "a60eea817514.txt"
+      ]
+    },
+    {
+      "kind": "crate",
+      "name": "asn1-rs-impl",
+      "version": "0.2.0",
+      "declared": "MIT OR Apache-2.0",
+      "license": "MIT OR Apache-2.0",
+      "source": "https://github.com/rusticata/asn1-rs/tree/a20e5f7319c896737ad0f2557037817b91ad854f/impl",
+      "systems": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "texts": [
+        "a5c61b93b6ee.txt",
         "a60eea817514.txt"
       ]
     },
@@ -271,10 +391,10 @@
     {
       "kind": "crate",
       "name": "async-compression",
-      "version": "0.4.51",
+      "version": "0.4.52",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/Nullus157/async-compression/tree/f2559fdceae5c0c440ed0e8ed8c6fe278252fb52/crates/async-compression",
+      "source": "https://github.com/Nullus157/async-compression/tree/e6376649679145e3ed26af0a7678cc885b3038f8/crates/async-compression",
       "systems": [
         "linux",
         "macos",
@@ -371,10 +491,10 @@
     {
       "kind": "crate",
       "name": "aws-lc-rs",
-      "version": "1.18.1",
+      "version": "1.19.0",
       "declared": "ISC AND (Apache-2.0 OR ISC)",
       "license": "ISC AND (Apache-2.0 OR ISC)",
-      "source": "https://github.com/aws/aws-lc-rs/tree/22e629d5c46276497a24ee3e575be4315940e7cb/aws-lc-rs",
+      "source": "https://github.com/aws/aws-lc-rs/tree/5d496f88b40f327e28315deecc1a5a1fd1e81e95/aws-lc-rs",
       "systems": [
         "linux",
         "macos",
@@ -388,10 +508,10 @@
     {
       "kind": "crate",
       "name": "aws-lc-sys",
-      "version": "0.45.0",
+      "version": "0.47.0",
       "declared": "ISC AND (Apache-2.0 OR ISC) AND Apache-2.0 AND MIT AND BSD-3-Clause AND (Apache-2.0 OR ISC OR MIT) AND (Apache-2.0 OR ISC OR MIT-0)",
       "license": "ISC AND (Apache-2.0 OR ISC) AND Apache-2.0 AND MIT AND BSD-3-Clause AND (Apache-2.0 OR ISC OR MIT) AND (Apache-2.0 OR ISC OR MIT-0)",
-      "source": "https://github.com/aws/aws-lc-rs/tree/7943223c99d909bc399bdf1b856821bb04f1f3c5/aws-lc-sys",
+      "source": "https://github.com/aws/aws-lc-rs/tree/5d496f88b40f327e28315deecc1a5a1fd1e81e95/aws-lc-sys",
       "systems": [
         "linux",
         "macos",
@@ -477,6 +597,23 @@
     },
     {
       "kind": "crate",
+      "name": "basic-toml",
+      "version": "0.1.10",
+      "declared": "MIT OR Apache-2.0",
+      "license": "MIT OR Apache-2.0",
+      "source": "https://github.com/dtolnay/basic-toml/tree/c54c9bd3ade1a609f5da6e31cf6ee72d6c7552fb",
+      "systems": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "texts": [
+        "23f18e03dc49.txt",
+        "62c7a1e35f56.txt"
+      ]
+    },
+    {
+      "kind": "crate",
       "name": "bcrypt-pbkdf",
       "version": "0.11.0",
       "declared": "MIT OR Apache-2.0",
@@ -494,11 +631,27 @@
     },
     {
       "kind": "crate",
+      "name": "bech32",
+      "version": "0.12.0",
+      "declared": "MIT",
+      "license": "MIT",
+      "source": "https://crates.io/crates/bech32/0.12.0",
+      "systems": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "texts": [
+        "9877c7b48cde.txt"
+      ]
+    },
+    {
+      "kind": "crate",
       "name": "bincode",
       "version": "2.0.1",
       "declared": "MIT",
       "license": "MIT",
-      "source": "https://github.com/chromium/chromium/tree/f9b93a49b0146ef3cfea07ba4887c57c1d01cedf/third_party/rust/chromium_crates_io/vendor/bincode-v2",
+      "source": "https://github.com/bincode-org/bincode/tree/4673360aa638b2b907dff24538de54f258d157da",
       "systems": [
         "linux",
         "macos",
@@ -514,7 +667,7 @@
       "version": "2.0.1",
       "declared": "MIT",
       "license": "MIT",
-      "source": "https://github.com/chromium/chromium/tree/f9b93a49b0146ef3cfea07ba4887c57c1d01cedf/third_party/rust/chromium_crates_io/vendor/bincode_derive-v2",
+      "source": "https://github.com/bincode-org/bincode/tree/4673360aa638b2b907dff24538de54f258d157da/derive",
       "systems": [
         "linux",
         "macos",
@@ -544,10 +697,10 @@
     {
       "kind": "crate",
       "name": "bitflags",
-      "version": "2.11.1",
+      "version": "2.13.2",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/bitflags/bitflags/tree/4ed9ffa949970239cd2d87c775e9fdcf9c438fb5",
+      "source": "https://github.com/bitflags/bitflags/tree/80ce9b545acb0bd42150695fc351889cac1d8eb4",
       "systems": [
         "linux",
         "macos",
@@ -561,10 +714,10 @@
     {
       "kind": "crate",
       "name": "blake2",
-      "version": "0.11.0-rc.6",
+      "version": "0.11.0",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/RustCrypto/hashes/tree/70eae76f4f86e0974aeb5aac7399652e542333ea/blake2",
+      "source": "https://github.com/RustCrypto/hashes/tree/fa3084083d946ac12436567d5a59c0935d5db1fa/blake2",
       "systems": [
         "linux",
         "macos",
@@ -601,9 +754,7 @@
       "license": "MIT OR Apache-2.0",
       "source": "https://github.com/RustCrypto/utils/tree/6d35952d3d3b124bc1049ad6fb406b42b1ce4bfe/block-buffer",
       "systems": [
-        "linux",
-        "macos",
-        "windows"
+        "linux"
       ],
       "texts": [
         "a9040321c371.txt",
@@ -613,10 +764,10 @@
     {
       "kind": "crate",
       "name": "block-buffer",
-      "version": "0.12.0",
+      "version": "0.12.1",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/RustCrypto/utils/tree/3cc4e95206b3e56b9d4ea2ef08ba4901a601d819/block-buffer",
+      "source": "https://github.com/RustCrypto/utils/tree/cbd0963c685df025c42bed31f78c50d1bada3805/block-buffer",
       "systems": [
         "linux",
         "macos",
@@ -697,10 +848,10 @@
     {
       "kind": "crate",
       "name": "bytes",
-      "version": "1.12.1",
+      "version": "1.12.2",
       "declared": "MIT",
       "license": "MIT",
-      "source": "https://github.com/tokio-rs/bytes/tree/76c0fbb54ed4336caf9d2311658a2f4a5627c21d",
+      "source": "https://github.com/tokio-rs/bytes/tree/67edc2b999d669eb4f471aff576e213dbcb58871",
       "systems": [
         "linux",
         "macos",
@@ -759,7 +910,6 @@
       "texts": [
         "23f18e03dc49.txt",
         "3b26cd02b9d9.txt",
-        "6b1691fdee3b.txt",
         "a60eea817514.txt",
         "a8799c2a07da.txt"
       ]
@@ -834,10 +984,10 @@
     {
       "kind": "crate",
       "name": "cfg-if",
-      "version": "1.0.4",
+      "version": "1.0.5",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/rust-lang/cfg-if/tree/3510ca6abea34cbbc702509a4e50ea9709925eda",
+      "source": "https://github.com/rust-lang/cfg-if/tree/8b0a2b0fc1fa3b3741b9e72895f390cf499fe36f",
       "systems": [
         "linux",
         "macos",
@@ -851,10 +1001,61 @@
     {
       "kind": "crate",
       "name": "chacha20",
-      "version": "0.10.0",
+      "version": "0.10.2",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/RustCrypto/stream-ciphers/tree/23f4f70aa6315207d1dc5b85de597091b92e420b/chacha20",
+      "source": "https://github.com/RustCrypto/stream-ciphers/tree/6b236b758a0279f64d777797514813b2cb572c8b/chacha20",
+      "systems": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "texts": [
+        "a9040321c371.txt",
+        "b8c6939380a4.txt"
+      ]
+    },
+    {
+      "kind": "crate",
+      "name": "chacha20",
+      "version": "0.9.1",
+      "declared": "Apache-2.0 OR MIT",
+      "license": "Apache-2.0 OR MIT",
+      "source": "https://github.com/RustCrypto/stream-ciphers/tree/b5d39c45c45df97335f4b6effb853cde97810de1/chacha20",
+      "systems": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "texts": [
+        "a9040321c371.txt",
+        "b6f6f01b03ee.txt"
+      ]
+    },
+    {
+      "kind": "crate",
+      "name": "chacha20poly1305",
+      "version": "0.10.1",
+      "declared": "Apache-2.0 OR MIT",
+      "license": "Apache-2.0 OR MIT",
+      "source": "https://github.com/RustCrypto/AEADs/tree/746f70a5f6c7371e723dc64e04f2115b56f24d27/chacha20poly1305",
+      "systems": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "texts": [
+        "3c0dfa33fd2e.txt",
+        "a9040321c371.txt"
+      ]
+    },
+    {
+      "kind": "crate",
+      "name": "chacha20poly1305",
+      "version": "0.11.0",
+      "declared": "Apache-2.0 OR MIT",
+      "license": "Apache-2.0 OR MIT",
+      "source": "https://github.com/RustCrypto/AEADs/tree/e37a978ccf0992d9053fbc039470d6527108e393/chacha20poly1305",
       "systems": [
         "linux",
         "macos",
@@ -937,7 +1138,9 @@
       "license": "MIT OR Apache-2.0",
       "source": "https://github.com/RustCrypto/traits/tree/0af93f6076a76757c65cb2ef6f6abd9756440478/cipher",
       "systems": [
-        "linux"
+        "linux",
+        "macos",
+        "windows"
       ],
       "texts": [
         "5c7bd92d1f09.txt",
@@ -981,10 +1184,10 @@
     {
       "kind": "crate",
       "name": "compression-codecs",
-      "version": "0.4.46",
+      "version": "0.4.48",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/Nullus157/async-compression/tree/f2559fdceae5c0c440ed0e8ed8c6fe278252fb52/crates/compression-codecs",
+      "source": "https://github.com/Nullus157/async-compression/tree/53e686c1b8722bdc886f0be8507df2d8454e5349/crates/compression-codecs",
       "systems": [
         "linux",
         "macos",
@@ -1014,28 +1217,11 @@
     },
     {
       "kind": "crate",
-      "name": "concurrent-queue",
-      "version": "2.5.0",
-      "declared": "Apache-2.0 OR MIT",
-      "license": "Apache-2.0 OR MIT",
-      "source": "https://github.com/smol-rs/concurrent-queue/tree/e874f701f8413de01948c4903f894e5c845d8950",
-      "systems": [
-        "linux",
-        "macos",
-        "windows"
-      ],
-      "texts": [
-        "23f18e03dc49.txt",
-        "a60eea817514.txt"
-      ]
-    },
-    {
-      "kind": "crate",
       "name": "const-oid",
-      "version": "0.10.2",
+      "version": "0.10.3",
       "declared": "Apache-2.0 OR MIT",
       "license": "Apache-2.0 OR MIT",
-      "source": "https://github.com/RustCrypto/formats/tree/e5c7e4c110cfeec8cd17802f11ead7eac700c8a8/const-oid",
+      "source": "https://github.com/RustCrypto/formats/tree/3c35e972cd4bbaf72c947364fdb964f8f95c3e9a/const-oid",
       "systems": [
         "linux",
         "macos",
@@ -1049,10 +1235,10 @@
     {
       "kind": "crate",
       "name": "const_format",
-      "version": "0.2.35",
+      "version": "0.2.37",
       "declared": "Zlib",
       "license": "Zlib",
-      "source": "https://github.com/rodrimati1992/const_format_crates/tree/e935016d43cb168b10bbe47a501de35b2136747c/const_format",
+      "source": "https://github.com/rodrimati1992/const_format_crates/tree/870221d7185797effaa2740fa4933ce3b499890d/const_format",
       "systems": [
         "linux",
         "macos",
@@ -1065,10 +1251,10 @@
     {
       "kind": "crate",
       "name": "const_format_proc_macros",
-      "version": "0.2.34",
+      "version": "0.2.37",
       "declared": "Zlib",
       "license": "Zlib",
-      "source": "https://github.com/rodrimati1992/const_format_crates/tree/4b07771f27021174e78714de51f21eb9e2770ec3/const_format_proc_macros",
+      "source": "https://github.com/rodrimati1992/const_format_crates/tree/870221d7185797effaa2740fa4933ce3b499890d/const_format_proc_macros",
       "systems": [
         "linux",
         "macos",
@@ -1114,18 +1300,33 @@
     },
     {
       "kind": "crate",
+      "name": "cookie-factory",
+      "version": "0.3.3",
+      "declared": "MIT",
+      "license": "MIT",
+      "source": "https://github.com/rust-bakery/cookie-factory/tree/d36b805dbd7dd65f2df947235c5bcc573afe2c76",
+      "systems": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "texts": [
+        "d09216dc1ea5.txt"
+      ]
+    },
+    {
+      "kind": "crate",
       "name": "core-foundation",
       "version": "0.10.1",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/servo/core-foundation-rs/tree/5eb228da0e6268cfafd9f9c49fc3ac2dc7c5d434/core-foundation",
+      "source": "https://github.com/servo/core-foundation-rs/tree/548b65cd3046bb46fc5cebb9f39e7bfd56eaeaa2/core-foundation",
       "systems": [
         "macos"
       ],
       "texts": [
         "62065228e42c.txt",
-        "a60eea817514.txt",
-        "ec82b96487e9.txt"
+        "a60eea817514.txt"
       ]
     },
     {
@@ -1140,8 +1341,7 @@
       ],
       "texts": [
         "62065228e42c.txt",
-        "a60eea817514.txt",
-        "ec82b96487e9.txt"
+        "a60eea817514.txt"
       ]
     },
     {
@@ -1156,8 +1356,23 @@
       ],
       "texts": [
         "62065228e42c.txt",
-        "a60eea817514.txt",
-        "ec82b96487e9.txt"
+        "a60eea817514.txt"
+      ]
+    },
+    {
+      "kind": "crate",
+      "name": "core_detect",
+      "version": "1.0.0",
+      "declared": "MIT OR Apache-2.0",
+      "license": "MIT OR Apache-2.0",
+      "source": "https://github.com/thomcc/core_detect/tree/a0f957776563806e7d20978471676e0db72892ba",
+      "systems": [
+        "linux",
+        "windows"
+      ],
+      "texts": [
+        "8569ebf6bf52.txt",
+        "a60eea817514.txt"
       ]
     },
     {
@@ -1186,7 +1401,6 @@
       "source": "https://github.com/RustCrypto/utils/tree/9d92d5e95ab4c07c5d8bfd024bf2a17e96d20feb/cpufeatures",
       "systems": [
         "linux",
-        "macos",
         "windows"
       ],
       "texts": [
@@ -1197,18 +1411,18 @@
     {
       "kind": "crate",
       "name": "cpufeatures",
-      "version": "0.3.0",
+      "version": "0.3.1",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/RustCrypto/utils/tree/31e6ec3727f11f9f5e0c106e282014653a4d7bb7/cpufeatures",
+      "source": "https://github.com/RustCrypto/utils/tree/e3ac92bfd33051e146025baa2d0ce79891b7fc73/cpufeatures",
       "systems": [
         "linux",
         "macos",
         "windows"
       ],
       "texts": [
-        "a9040321c371.txt",
-        "ae9baa7beea9.txt"
+        "73b9dc2e79c7.txt",
+        "a9040321c371.txt"
       ]
     },
     {
@@ -1231,10 +1445,10 @@
     {
       "kind": "crate",
       "name": "crc-catalog",
-      "version": "2.4.0",
+      "version": "2.5.0",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/akhilles/crc-catalog/tree/b500ea693c552f8d946e290722a7b3ee8b9a7ee2",
+      "source": "https://github.com/akhilles/crc-catalog/tree/ed4ad631f22b05055c21a3a4127eb7cf6d75bb62",
       "systems": [
         "linux",
         "macos",
@@ -1248,10 +1462,10 @@
     {
       "kind": "crate",
       "name": "crc32fast",
-      "version": "1.5.0",
+      "version": "1.5.5",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/srijs/rust-crc32fast/tree/dbf4f76cd71cdcc57d9164cbd46890d53ce0423c",
+      "source": "https://github.com/srijs/rust-crc32fast/tree/8a93d2a70c00ab3e72beda42014b18fad8e496ea",
       "systems": [
         "linux",
         "macos",
@@ -1300,10 +1514,10 @@
     {
       "kind": "crate",
       "name": "crossbeam-deque",
-      "version": "0.8.7",
+      "version": "0.8.8",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/crossbeam-rs/crossbeam/tree/9b56303b8aa9ff8ec5bbebb9d2da05e034977889/crossbeam-deque",
+      "source": "https://github.com/crossbeam-rs/crossbeam/tree/2920c984290229ab4e0ca0452ef09e48a82063f3/crossbeam-deque",
       "systems": [
         "linux",
         "macos",
@@ -1317,10 +1531,10 @@
     {
       "kind": "crate",
       "name": "crossbeam-epoch",
-      "version": "0.9.20",
+      "version": "0.9.21",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/crossbeam-rs/crossbeam/tree/239bae00257967a109911b9ebe7c0554d6333501/crossbeam-epoch",
+      "source": "https://github.com/crossbeam-rs/crossbeam/tree/2920c984290229ab4e0ca0452ef09e48a82063f3/crossbeam-epoch",
       "systems": [
         "linux",
         "macos",
@@ -1351,10 +1565,10 @@
     {
       "kind": "crate",
       "name": "crossbeam-utils",
-      "version": "0.8.21",
+      "version": "0.8.23",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/crossbeam-rs/crossbeam/tree/ccd83ac4108a2a1b41e9c6e79c87267167d18dfa/crossbeam-utils",
+      "source": "https://github.com/crossbeam-rs/crossbeam/tree/2920c984290229ab4e0ca0452ef09e48a82063f3/crossbeam-utils",
       "systems": [
         "linux",
         "macos",
@@ -1371,7 +1585,7 @@
       "version": "0.29.0",
       "declared": "MIT",
       "license": "MIT",
-      "source": "https://github.com/crossterm-rs/crossterm/tree/1196eaa4a7b347357f76844b982353195a714c11",
+      "source": "https://github.com/crossterm-rs/crossterm/tree/36d95b26a26e64b0f8c12edfe11f410a6d56a812",
       "systems": [
         "linux",
         "macos",
@@ -1387,7 +1601,7 @@
       "version": "0.9.1",
       "declared": "MIT",
       "license": "MIT",
-      "source": "https://crates.io/crates/crossterm_winapi/0.9.1",
+      "source": "https://github.com/crossterm-rs/crossterm-winapi/tree/9b19db7d2c952b57703cecd47c7c7ada928bd3a5",
       "systems": [
         "windows"
       ],
@@ -1399,10 +1613,10 @@
     {
       "kind": "crate",
       "name": "crypto-bigint",
-      "version": "0.7.5",
+      "version": "0.7.11",
       "declared": "Apache-2.0 OR MIT",
       "license": "Apache-2.0 OR MIT",
-      "source": "https://github.com/RustCrypto/crypto-bigint/tree/2b54d248cce00457e3afb5650d9b14632ef4a116",
+      "source": "https://github.com/RustCrypto/crypto-bigint/tree/6447487610c531bc0d956812fc6e1f6f3f3e3c64",
       "systems": [
         "linux",
         "macos",
@@ -1450,10 +1664,10 @@
     {
       "kind": "crate",
       "name": "crypto-primes",
-      "version": "0.7.0",
+      "version": "0.7.2",
       "declared": "Apache-2.0 OR MIT",
       "license": "Apache-2.0 OR MIT",
-      "source": "https://github.com/entropyxyz/crypto-primes/tree/b8822950bb8d611e63d43602454f78613d5bd5c1",
+      "source": "https://github.com/entropyxyz/crypto-primes/tree/46a94adf4fabc7ddebb1d3275ab5205b4ec3673f",
       "systems": [
         "linux",
         "macos",
@@ -1484,10 +1698,10 @@
     {
       "kind": "crate",
       "name": "ctutils",
-      "version": "0.4.2",
+      "version": "0.4.8",
       "declared": "Apache-2.0 OR MIT",
       "license": "Apache-2.0 OR MIT",
-      "source": "https://github.com/RustCrypto/utils/tree/53f7fc3fa806e6d4e9650675e7b97d3621cff340/ctutils",
+      "source": "https://github.com/RustCrypto/utils/tree/ddefdcacb3414980b5105a967a1413eaaf385541/ctutils",
       "systems": [
         "linux",
         "macos",
@@ -1501,17 +1715,17 @@
     {
       "kind": "crate",
       "name": "curve25519-dalek",
-      "version": "5.0.0",
+      "version": "5.1.0",
       "declared": "BSD-3-Clause",
       "license": "BSD-3-Clause",
-      "source": "https://github.com/dalek-cryptography/curve25519-dalek/tree/07bef73ff85998a206cd2cea7f2605c801d0d1c9/curve25519-dalek",
+      "source": "https://github.com/dalek-cryptography/curve25519-dalek/tree/d0d2dd7863decd4db8e05d7c575c16cdca94b83b/curve25519-dalek",
       "systems": [
         "linux",
         "macos",
         "windows"
       ],
       "texts": [
-        "403c53069750.txt"
+        "9a4eec2812a4.txt"
       ]
     },
     {
@@ -1597,10 +1811,10 @@
     {
       "kind": "crate",
       "name": "data-encoding",
-      "version": "2.10.0",
+      "version": "2.11.1",
       "declared": "MIT",
       "license": "MIT",
-      "source": "https://github.com/ia0/data-encoding/tree/73e45bed622e89e388f8090a84de5a9a78185c71/lib",
+      "source": "https://github.com/ia0/data-encoding/tree/834737d9c3dc957ce1b653959e3f35061dd77ade/lib",
       "systems": [
         "linux",
         "macos",
@@ -1628,10 +1842,10 @@
     {
       "kind": "crate",
       "name": "dbus-secret-service",
-      "version": "4.1.0",
+      "version": "4.2.0",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/open-source-cooperative/dbus-secret-service/tree/cb2a4a0654f6977bf15f13ee78be3a09d3d3ed26",
+      "source": "https://github.com/open-source-cooperative/dbus-secret-service/tree/c438cb049bdb3c7a577848ab0e7320511033997b",
       "systems": [
         "linux"
       ],
@@ -1660,27 +1874,44 @@
     {
       "kind": "crate",
       "name": "der",
-      "version": "0.8.0",
+      "version": "0.8.3",
       "declared": "Apache-2.0 OR MIT",
       "license": "Apache-2.0 OR MIT",
-      "source": "https://github.com/RustCrypto/formats/tree/7784544099435bddfe0fd4c9a0ef4f60ce37093b/der",
+      "source": "https://github.com/RustCrypto/formats/tree/ea3b305a38f96c03b49a54c9ec54ef2a2ca04629/der",
       "systems": [
         "linux",
         "macos",
         "windows"
       ],
       "texts": [
-        "a9040321c371.txt",
-        "ae9baa7beea9.txt"
+        "73b9dc2e79c7.txt",
+        "a9040321c371.txt"
+      ]
+    },
+    {
+      "kind": "crate",
+      "name": "der-parser",
+      "version": "10.0.0",
+      "declared": "MIT OR Apache-2.0",
+      "license": "MIT OR Apache-2.0",
+      "source": "https://github.com/rusticata/der-parser/tree/79ec2d0cfe1e3ba2deb49ee1f68f984f4ef3a971",
+      "systems": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "texts": [
+        "a5c61b93b6ee.txt",
+        "a60eea817514.txt"
       ]
     },
     {
       "kind": "crate",
       "name": "deranged",
-      "version": "0.5.8",
+      "version": "0.5.9",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/jhpratt/deranged/tree/8da5f98357452cba0fe546f7273b0f01382cf427/deranged",
+      "source": "https://github.com/jhpratt/deranged/tree/aeb03a4be17fe287d5fdd509e9ae134d4b9999fc/deranged",
       "systems": [
         "linux",
         "macos",
@@ -1694,10 +1925,10 @@
     {
       "kind": "crate",
       "name": "derive-where",
-      "version": "1.6.1",
+      "version": "1.7.0",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/ModProg/derive-where/tree/ea1f478c4a1e5ea436195d02ee9dabbbd0107902",
+      "source": "https://github.com/ModProg/derive-where/tree/31882a53695f1d1d085e6afc07b31620bb56787f",
       "systems": [
         "linux",
         "macos",
@@ -1799,9 +2030,7 @@
       "license": "MIT OR Apache-2.0",
       "source": "https://github.com/RustCrypto/traits/tree/344389411fd9718a0742435152e933a9e71461ee/digest",
       "systems": [
-        "linux",
-        "macos",
-        "windows"
+        "linux"
       ],
       "texts": [
         "9e0dfd2dd417.txt",
@@ -1811,10 +2040,10 @@
     {
       "kind": "crate",
       "name": "digest",
-      "version": "0.11.2",
+      "version": "0.11.3",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/RustCrypto/traits/tree/2465f98a7ebc9f1c8d10dab0e5f30113505a1826/digest",
+      "source": "https://github.com/RustCrypto/traits/tree/2fb9ed8922e244117040bb037a7d141a6a2b8228/digest",
       "systems": [
         "linux",
         "macos",
@@ -1831,7 +2060,7 @@
       "version": "7.0.0",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://codeberg.org/dirs/dirs-rs/src/commit/793c8a97bea55669a806499839abd7b1d844279f",
+      "source": "https://crates.io/crates/dirs/7.0.0",
       "systems": [
         "linux",
         "macos",
@@ -1863,10 +2092,10 @@
     {
       "kind": "crate",
       "name": "displaydoc",
-      "version": "0.2.5",
+      "version": "0.2.7",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/yaahc/displaydoc/tree/e4028851bfb82998300237f7568a45f589a19e40",
+      "source": "https://github.com/yaahc/displaydoc/tree/20016487354a96b22a7b97974483ae4f51a1bddc",
       "systems": [
         "linux",
         "macos",
@@ -1914,10 +2143,10 @@
     {
       "kind": "crate",
       "name": "ecdsa",
-      "version": "0.17.0",
+      "version": "0.17.1",
       "declared": "Apache-2.0 OR MIT",
       "license": "Apache-2.0 OR MIT",
-      "source": "https://github.com/RustCrypto/signatures/tree/a51becc840c9979a40da931c187cb38807514455/ecdsa",
+      "source": "https://github.com/RustCrypto/signatures/tree/36a36a27b0ad8747b2dda4bc6716d522f9cf2f4e/ecdsa",
       "systems": [
         "linux",
         "macos",
@@ -1964,10 +2193,10 @@
     {
       "kind": "crate",
       "name": "either",
-      "version": "1.15.0",
+      "version": "1.19.0",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/rayon-rs/either/tree/59ae1fce0cec62c886fcd486e06b7e219bc7ce48",
+      "source": "https://github.com/rayon-rs/either/tree/1e4326df5972eb4a0ced66cb3b67fa0c5aca8493",
       "systems": [
         "linux",
         "macos",
@@ -1981,10 +2210,10 @@
     {
       "kind": "crate",
       "name": "elliptic-curve",
-      "version": "0.14.1",
+      "version": "0.14.3",
       "declared": "Apache-2.0 OR MIT",
       "license": "Apache-2.0 OR MIT",
-      "source": "https://github.com/RustCrypto/traits/tree/049d1fcc3ee4d9ebce4e65a0b5beb492bcb470de/elliptic-curve",
+      "source": "https://github.com/RustCrypto/traits/tree/8fffd5b1e6c5b9272b18efa967c55a8bd78d0d9b/elliptic-curve",
       "systems": [
         "linux",
         "macos",
@@ -1998,10 +2227,10 @@
     {
       "kind": "crate",
       "name": "encoding_rs",
-      "version": "0.8.35",
+      "version": "0.8.44",
       "declared": "(Apache-2.0 OR MIT) AND BSD-3-Clause",
       "license": "(Apache-2.0 OR MIT) AND BSD-3-Clause",
-      "source": "https://github.com/hsivonen/encoding_rs/tree/2fa58aecf537cc76ff52c0eb3d5e9f8fda466844",
+      "source": "https://github.com/hsivonen/encoding_rs/tree/8e8556af3cf976392b993a9dbe07456a5ef58469",
       "systems": [
         "linux",
         "macos",
@@ -2020,7 +2249,7 @@
       "version": "0.3.13",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT",
-      "source": "https://gitlab.com/antonok/enum_dispatch/-/tree/c20b482de9bcfd320ff5d0ad6a69e8c379094d9f",
+      "source": "https://crates.io/crates/enum_dispatch/0.3.13",
       "systems": [
         "linux",
         "macos",
@@ -2034,10 +2263,10 @@
     {
       "kind": "crate",
       "name": "equivalent",
-      "version": "1.0.2",
+      "version": "1.0.3",
       "declared": "Apache-2.0 OR MIT",
       "license": "Apache-2.0 OR MIT",
-      "source": "https://github.com/indexmap-rs/equivalent/tree/44cdd44f8b8ebb5f9ae096c7550a5e74ffb7d6ae",
+      "source": "https://github.com/indexmap-rs/equivalent/tree/4ee88130bd4ab3229e785533da2af641be22deac",
       "systems": [
         "linux",
         "macos",
@@ -2051,10 +2280,10 @@
     {
       "kind": "crate",
       "name": "errno",
-      "version": "0.3.14",
+      "version": "0.3.15",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/lambda-fairy/rust-errno/tree/ffc03bfb9eb491013567115e6eea560948cd9e52",
+      "source": "https://github.com/lambda-fairy/rust-errno/tree/4e3a9fc63211c0a958036dce5f9dbbeae54f8bc9",
       "systems": [
         "linux",
         "macos"
@@ -2067,10 +2296,10 @@
     {
       "kind": "crate",
       "name": "event-listener",
-      "version": "5.4.1",
+      "version": "5.4.2",
       "declared": "Apache-2.0 OR MIT",
       "license": "Apache-2.0 OR MIT",
-      "source": "https://github.com/smol-rs/event-listener/tree/0c18ca2308f0dea9147b94141cc2796e85cb42ae",
+      "source": "https://github.com/smol-rs/event-listener/tree/77004ac77dcef7884bf71a99c276a50f83a7fa4e",
       "systems": [
         "linux",
         "macos",
@@ -2084,10 +2313,10 @@
     {
       "kind": "crate",
       "name": "fastrand",
-      "version": "2.3.0",
+      "version": "2.5.0",
       "declared": "Apache-2.0 OR MIT",
       "license": "Apache-2.0 OR MIT",
-      "source": "https://github.com/smol-rs/fastrand/tree/8419f8916f08c63572b4f7cbdc07cec94c1fc5ed",
+      "source": "https://github.com/smol-rs/fastrand/tree/7a1cc2c69ebde6cb3442809213db3fe19a2cb0ba",
       "systems": [
         "linux",
         "macos",
@@ -2118,10 +2347,10 @@
     {
       "kind": "crate",
       "name": "filetime",
-      "version": "0.2.27",
+      "version": "0.2.30",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/alexcrichton/filetime/tree/cca080e562c1afc12100b12c2d0d633c59cd532d",
+      "source": "https://github.com/alexcrichton/filetime/tree/13bf4e976d2488444a9c0245fe05bf177126cb28",
       "systems": [
         "linux",
         "macos",
@@ -2134,11 +2363,28 @@
     },
     {
       "kind": "crate",
+      "name": "find-crate",
+      "version": "0.6.3",
+      "declared": "Apache-2.0 OR MIT",
+      "license": "Apache-2.0 OR MIT",
+      "source": "https://github.com/taiki-e/find-crate/tree/16f57b46d92b7458a4cab2f83e4e2284435673a2",
+      "systems": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "texts": [
+        "23f18e03dc49.txt",
+        "a6cba85bc92e.txt"
+      ]
+    },
+    {
+      "kind": "crate",
       "name": "flate2",
-      "version": "1.1.10",
+      "version": "1.1.11",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/rust-lang/flate2-rs/tree/ed93d4fc60eaf876c6aded741bf992d524551930",
+      "source": "https://github.com/rust-lang/flate2-rs/tree/cd06529164c5447958f309e649ffe6c9d6329865",
       "systems": [
         "linux",
         "macos",
@@ -2151,11 +2397,79 @@
     },
     {
       "kind": "crate",
+      "name": "fluent",
+      "version": "0.17.0",
+      "declared": "Apache-2.0 OR MIT",
+      "license": "Apache-2.0 OR MIT",
+      "source": "https://github.com/projectfluent/fluent-rs/tree/83e9a4517a1de90b7715b0446a2e13acf67af4e1/fluent",
+      "systems": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "texts": [
+        "49c0b000c037.txt",
+        "5db2b182453f.txt"
+      ]
+    },
+    {
+      "kind": "crate",
+      "name": "fluent-bundle",
+      "version": "0.16.0",
+      "declared": "Apache-2.0 OR MIT",
+      "license": "Apache-2.0 OR MIT",
+      "source": "https://github.com/projectfluent/fluent-rs/tree/f22da4ea48328b4c617b7666c482634c49fbe0a7/fluent-bundle",
+      "systems": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "texts": [
+        "49c0b000c037.txt",
+        "5db2b182453f.txt"
+      ]
+    },
+    {
+      "kind": "crate",
+      "name": "fluent-langneg",
+      "version": "0.13.1",
+      "declared": "Apache-2.0 OR MIT",
+      "license": "Apache-2.0 OR MIT",
+      "source": "https://github.com/projectfluent/fluent-langneg-rs/tree/7fdc590466ea63ca2367ac10fb1b881fe561f1a8",
+      "systems": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "texts": [
+        "016fcc020488.txt",
+        "b40930bbcf80.txt"
+      ]
+    },
+    {
+      "kind": "crate",
+      "name": "fluent-syntax",
+      "version": "0.12.0",
+      "declared": "Apache-2.0 OR MIT",
+      "license": "Apache-2.0 OR MIT",
+      "source": "https://github.com/projectfluent/fluent-rs/tree/f22da4ea48328b4c617b7666c482634c49fbe0a7/fluent-syntax",
+      "systems": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "texts": [
+        "49c0b000c037.txt",
+        "5db2b182453f.txt"
+      ]
+    },
+    {
+      "kind": "crate",
       "name": "flume",
       "version": "0.12.0",
-      "declared": "MIT OR Apache-2.0",
-      "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/zesterer/flume/tree/aa0e9dc3ee0134799fb2ad4b5ca60a34d2660359",
+      "declared": "Apache-2.0 OR MIT",
+      "license": "Apache-2.0 OR MIT",
+      "source": "https://github.com/zesterer/flume/tree/58e0c09b7af2c135d13017c1fd56b8ed9d0c76a5",
       "systems": [
         "linux",
         "macos",
@@ -2189,7 +2503,7 @@
       "version": "0.2.0",
       "declared": "Zlib",
       "license": "Zlib",
-      "source": "https://github.com/orlp/foldhash/tree/40424f4c27d78e8bff27d3a85da2ae9f71c328ad",
+      "source": "https://github.com/orlp/foldhash/tree/8f878c636fda9c9e93384824ea45e06d03f009f5",
       "systems": [
         "linux",
         "macos",
@@ -2202,10 +2516,10 @@
     {
       "kind": "crate",
       "name": "form_urlencoded",
-      "version": "1.2.2",
+      "version": "1.2.3",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/servo/rust-url/tree/aae60cff2b6fec6fcf57d08447c53f291c6b51f1/form_urlencoded",
+      "source": "https://github.com/servo/rust-url/tree/ad1c66cbff6e318393d872641e30589ff9687b9c/form_urlencoded",
       "systems": [
         "linux",
         "macos",
@@ -2309,7 +2623,7 @@
       "version": "0.5.0",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/Matthias247/futures-intrusive/tree/025907349436a8b54b220ade224851a17df2ee4a",
+      "source": "https://github.com/Matthias247/futures-intrusive/tree/0adfe0e6690d95d8c1d958416955b7a69b203655",
       "systems": [
         "linux",
         "macos",
@@ -2423,22 +2737,6 @@
     },
     {
       "kind": "crate",
-      "name": "generic-array",
-      "version": "1.4.1",
-      "declared": "MIT",
-      "license": "MIT",
-      "source": "https://github.com/fizyk20/generic-array/tree/82aa258fca5e68538a595e95e606f28da9cca09a",
-      "systems": [
-        "linux",
-        "macos",
-        "windows"
-      ],
-      "texts": [
-        "eb69613e00e5.txt"
-      ]
-    },
-    {
-      "kind": "crate",
       "name": "getrandom",
       "version": "0.2.17",
       "declared": "MIT OR Apache-2.0",
@@ -2474,10 +2772,10 @@
     {
       "kind": "crate",
       "name": "getrandom",
-      "version": "0.4.2",
+      "version": "0.4.3",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/rust-random/getrandom/tree/4d826731b20a09e69cca91c66aea57ab3cf00072",
+      "source": "https://github.com/rust-random/getrandom/tree/5e7cd5733536844a9856dc7259bd4696bbe5e3ae",
       "systems": [
         "linux",
         "macos",
@@ -2491,10 +2789,10 @@
     {
       "kind": "crate",
       "name": "getset",
-      "version": "0.1.6",
+      "version": "0.1.7",
       "declared": "MIT",
       "license": "MIT",
-      "source": "https://github.com/jbaublitz/getset/tree/fb7ea4f02f3994c5c4a814bf92211b842ca41ea2",
+      "source": "https://crates.io/crates/getset/0.1.7",
       "systems": [
         "linux",
         "macos",
@@ -2609,12 +2907,14 @@
     {
       "kind": "crate",
       "name": "hashbrown",
-      "version": "0.17.1",
+      "version": "0.17.2",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/rust-lang/hashbrown/tree/c62a63a61b7caf2de8f9ecb7b06a66b0ab6bdf3d",
+      "source": "https://github.com/rust-lang/hashbrown/tree/838464314d0fac9e797c9dc1da99e5a4c07c54ae",
       "systems": [
-        "macos"
+        "linux",
+        "macos",
+        "windows"
       ],
       "texts": [
         "a60eea817514.txt",
@@ -2719,7 +3019,6 @@
         "windows"
       ],
       "texts": [
-        "02445953ec4a.txt",
         "62fb8a3a9621.txt",
         "dc470946f0a1.txt"
       ]
@@ -2790,11 +3089,28 @@
     },
     {
       "kind": "crate",
+      "name": "hpke",
+      "version": "0.15.2",
+      "declared": "MIT OR Apache-2.0",
+      "license": "MIT OR Apache-2.0",
+      "source": "https://github.com/rozbb/rust-hpke/tree/4165b3bdbc8146683e5311d332247015ccb44bbe",
+      "systems": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "texts": [
+        "0967d697f912.txt",
+        "a84d077b0e89.txt"
+      ]
+    },
+    {
+      "kind": "crate",
       "name": "http",
       "version": "1.5.0",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/hyperium/http/tree/16fc9a7b840c2181e7f8b37397c107b0ffcd050d",
+      "source": "https://github.com/hyperium/http/tree/e559023f67e3fad6ecc3ee91307be178e0f13626",
       "systems": [
         "linux",
         "macos",
@@ -2825,33 +3141,33 @@
     {
       "kind": "crate",
       "name": "http-body",
-      "version": "1.0.1",
+      "version": "1.1.0",
       "declared": "MIT",
       "license": "MIT",
-      "source": "https://github.com/hyperium/http-body/tree/69e80eb41cae652a1a38e1ce77690be1a0e7f356/http-body",
+      "source": "https://github.com/hyperium/http-body/tree/2fb78de9c875c364b7eb1a1a117acc3b83ffb13a/http-body",
       "systems": [
         "linux",
         "macos",
         "windows"
       ],
       "texts": [
-        "cddabf8adc6c.txt"
+        "248378d0a338.txt"
       ]
     },
     {
       "kind": "crate",
       "name": "http-body-util",
-      "version": "0.1.3",
+      "version": "0.1.5",
       "declared": "MIT",
       "license": "MIT",
-      "source": "https://github.com/hyperium/http-body/tree/ad4a9c9450596ee3f41390448205432a8179d80c/http-body-util",
+      "source": "https://github.com/hyperium/http-body/tree/07838bd97b714b95bd783cd695ebf211b67545c4/http-body-util",
       "systems": [
         "linux",
         "macos",
         "windows"
       ],
       "texts": [
-        "b843fb7430ef.txt"
+        "248378d0a338.txt"
       ]
     },
     {
@@ -2873,11 +3189,28 @@
     },
     {
       "kind": "crate",
-      "name": "hybrid-array",
-      "version": "0.4.13",
+      "name": "httpdate",
+      "version": "1.0.3",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/RustCrypto/hybrid-array/tree/e9042b5de62fd29b5bfdbd2c3873731a131c446f",
+      "source": "https://github.com/pyfisch/httpdate/tree/638da761065df8b67282b0a1d139c0a7e4a02429",
+      "systems": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "texts": [
+        "4d10fe5f3aa1.txt",
+        "934887691e05.txt"
+      ]
+    },
+    {
+      "kind": "crate",
+      "name": "hybrid-array",
+      "version": "0.4.15",
+      "declared": "MIT OR Apache-2.0",
+      "license": "MIT OR Apache-2.0",
+      "source": "https://github.com/RustCrypto/hybrid-array/tree/09310c55b75e2cd408951c7e2e86dba16c63fc68",
       "systems": [
         "linux",
         "macos",
@@ -2891,10 +3224,10 @@
     {
       "kind": "crate",
       "name": "hyper",
-      "version": "1.12.0",
+      "version": "1.13.0",
       "declared": "MIT",
       "license": "MIT",
-      "source": "https://github.com/hyperium/hyper/tree/7f67699ce32d717081deb7018b4da7d679277ac0",
+      "source": "https://github.com/hyperium/hyper/tree/55247767429fb29753f724b467869aa6203db532",
       "systems": [
         "linux",
         "macos",
@@ -2907,10 +3240,10 @@
     {
       "kind": "crate",
       "name": "hyper-rustls",
-      "version": "0.27.7",
+      "version": "0.27.10",
       "declared": "Apache-2.0 OR ISC OR MIT",
       "license": "Apache-2.0 OR ISC OR MIT",
-      "source": "https://github.com/rustls/hyper-rustls/tree/aff7441ec40be7c334886f8807f32cccecb5adbe",
+      "source": "https://github.com/rustls/hyper-rustls/tree/ce45b6b0dfdf238f9058b89feb1e3b8eaebbc5b0",
       "systems": [
         "linux",
         "macos",
@@ -2919,8 +3252,7 @@
       "texts": [
         "709e3175b421.txt",
         "7cfafc877ecc.txt",
-        "a60eea817514.txt",
-        "a813004c7738.txt"
+        "a60eea817514.txt"
       ]
     },
     {
@@ -2937,6 +3269,70 @@
       ],
       "texts": [
         "9e0a97848ea5.txt"
+      ]
+    },
+    {
+      "kind": "crate",
+      "name": "i18n-config",
+      "version": "0.4.8",
+      "declared": "MIT",
+      "license": "MIT",
+      "source": "https://github.com/kellpossible/cargo-i18n/tree/ae88dc79fda061e1bbf96b8d8e8fe8d23f1e52e7/i18n-config",
+      "systems": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "texts": [
+        "58fb6a6162e2.txt"
+      ]
+    },
+    {
+      "kind": "crate",
+      "name": "i18n-embed",
+      "version": "0.16.0",
+      "declared": "MIT",
+      "license": "MIT",
+      "source": "https://github.com/kellpossible/cargo-i18n/tree/7c53d3e58c98a265a2535fb6cf71f58d40e42ae4/i18n-embed",
+      "systems": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "texts": [
+        "58fb6a6162e2.txt"
+      ]
+    },
+    {
+      "kind": "crate",
+      "name": "i18n-embed-fl",
+      "version": "0.10.1",
+      "declared": "MIT",
+      "license": "MIT",
+      "source": "https://github.com/kellpossible/cargo-i18n/tree/d3c20dcc62967abd3d7a8129d6c8a957e2c14173/i18n-embed-fl",
+      "systems": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "texts": [
+        "58fb6a6162e2.txt"
+      ]
+    },
+    {
+      "kind": "crate",
+      "name": "i18n-embed-impl",
+      "version": "0.8.4",
+      "declared": "MIT",
+      "license": "MIT",
+      "source": "https://github.com/kellpossible/cargo-i18n/tree/b3a58bc1321c6c3c8e032026e79228385639d0c4/i18n-embed/i18n-embed-impl",
+      "systems": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "texts": [
+        "58fb6a6162e2.txt"
       ]
     },
     {
@@ -2958,10 +3354,10 @@
     {
       "kind": "crate",
       "name": "icu_collections",
-      "version": "2.1.1",
+      "version": "2.4.0",
       "declared": "Unicode-3.0",
       "license": "Unicode-3.0",
-      "source": "https://github.com/unicode-org/icu4x/tree/3e17c83b6f0117aa3a3c923cce166e4146e1f39e/components/collections",
+      "source": "https://github.com/unicode-org/icu4x/tree/031d9e89f6a3fd26a14491e090729d46094328fd/components/collections",
       "systems": [
         "linux",
         "macos",
@@ -2974,10 +3370,10 @@
     {
       "kind": "crate",
       "name": "icu_locale_core",
-      "version": "2.1.1",
+      "version": "2.4.0",
       "declared": "Unicode-3.0",
       "license": "Unicode-3.0",
-      "source": "https://github.com/unicode-org/icu4x/tree/3e17c83b6f0117aa3a3c923cce166e4146e1f39e/components/locale_core",
+      "source": "https://github.com/unicode-org/icu4x/tree/031d9e89f6a3fd26a14491e090729d46094328fd/components/locale_core",
       "systems": [
         "linux",
         "macos",
@@ -2990,10 +3386,10 @@
     {
       "kind": "crate",
       "name": "icu_normalizer",
-      "version": "2.1.1",
+      "version": "2.4.0",
       "declared": "Unicode-3.0",
       "license": "Unicode-3.0",
-      "source": "https://github.com/unicode-org/icu4x/tree/3e17c83b6f0117aa3a3c923cce166e4146e1f39e/components/normalizer",
+      "source": "https://github.com/unicode-org/icu4x/tree/031d9e89f6a3fd26a14491e090729d46094328fd/components/normalizer",
       "systems": [
         "linux",
         "macos",
@@ -3006,10 +3402,10 @@
     {
       "kind": "crate",
       "name": "icu_normalizer_data",
-      "version": "2.1.1",
+      "version": "2.4.0",
       "declared": "Unicode-3.0",
       "license": "Unicode-3.0",
-      "source": "https://github.com/unicode-org/icu4x/tree/3e17c83b6f0117aa3a3c923cce166e4146e1f39e/provider/data/normalizer",
+      "source": "https://github.com/unicode-org/icu4x/tree/031d9e89f6a3fd26a14491e090729d46094328fd/provider/data/normalizer",
       "systems": [
         "linux",
         "macos",
@@ -3022,10 +3418,10 @@
     {
       "kind": "crate",
       "name": "icu_properties",
-      "version": "2.1.2",
+      "version": "2.4.0",
       "declared": "Unicode-3.0",
       "license": "Unicode-3.0",
-      "source": "https://github.com/unicode-org/icu4x/tree/3fa7ff0553a3e1e31e27b7346c055de111dcbdad/components/properties",
+      "source": "https://github.com/unicode-org/icu4x/tree/031d9e89f6a3fd26a14491e090729d46094328fd/components/properties",
       "systems": [
         "linux",
         "macos",
@@ -3038,10 +3434,10 @@
     {
       "kind": "crate",
       "name": "icu_properties_data",
-      "version": "2.1.2",
+      "version": "2.4.0",
       "declared": "Unicode-3.0",
       "license": "Unicode-3.0",
-      "source": "https://github.com/unicode-org/icu4x/tree/9aef9ef39d82a7edb07237d2796d23148ba826d7/provider/data/properties",
+      "source": "https://github.com/unicode-org/icu4x/tree/031d9e89f6a3fd26a14491e090729d46094328fd/provider/data/properties",
       "systems": [
         "linux",
         "macos",
@@ -3054,10 +3450,10 @@
     {
       "kind": "crate",
       "name": "icu_provider",
-      "version": "2.1.1",
+      "version": "2.4.0",
       "declared": "Unicode-3.0",
       "license": "Unicode-3.0",
-      "source": "https://github.com/unicode-org/icu4x/tree/3e17c83b6f0117aa3a3c923cce166e4146e1f39e/provider/core",
+      "source": "https://github.com/unicode-org/icu4x/tree/031d9e89f6a3fd26a14491e090729d46094328fd/provider/core",
       "systems": [
         "linux",
         "macos",
@@ -3090,7 +3486,7 @@
       "version": "1.1.0",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/servo/rust-url/tree/aae60cff2b6fec6fcf57d08447c53f291c6b51f1/idna",
+      "source": "https://github.com/servo/rust-url/tree/91377f48bf35011d042aa5abef9e7f2a0a625aaa/idna",
       "systems": [
         "linux",
         "macos",
@@ -3104,10 +3500,10 @@
     {
       "kind": "crate",
       "name": "idna_adapter",
-      "version": "1.2.1",
+      "version": "1.2.2",
       "declared": "Apache-2.0 OR MIT",
       "license": "Apache-2.0 OR MIT",
-      "source": "https://github.com/hsivonen/idna_adapter/tree/f948802e3a2ae936eec51886eefbd7d536a28791",
+      "source": "https://github.com/hsivonen/idna_adapter/tree/1d9782f32c9e29218542b4a9411a82b35ec5c8cb",
       "systems": [
         "linux",
         "macos",
@@ -3121,10 +3517,10 @@
     {
       "kind": "crate",
       "name": "indexmap",
-      "version": "2.13.0",
+      "version": "2.14.2",
       "declared": "Apache-2.0 OR MIT",
       "license": "Apache-2.0 OR MIT",
-      "source": "https://github.com/indexmap-rs/indexmap/tree/a4aba99f09636ad727d934d367f701c965367cc3",
+      "source": "https://github.com/indexmap-rs/indexmap/tree/41a870887c4c77adf665886e63df08f406bfe37a",
       "systems": [
         "linux",
         "macos",
@@ -3138,10 +3534,10 @@
     {
       "kind": "crate",
       "name": "inotify",
-      "version": "0.11.1",
+      "version": "0.11.5",
       "declared": "ISC",
       "license": "ISC",
-      "source": "https://github.com/hannobraun/inotify/tree/425d4e130c607bd71a8fb2ed6cafed6467d82c31",
+      "source": "https://github.com/hannobraun/inotify-rs/tree/7f1a8001400b59e75345c47ab991eb21f0ba5a86",
       "systems": [
         "linux"
       ],
@@ -3152,10 +3548,10 @@
     {
       "kind": "crate",
       "name": "inotify-sys",
-      "version": "0.1.5",
+      "version": "0.1.8",
       "declared": "ISC",
       "license": "ISC",
-      "source": "https://github.com/hannobraun/inotify-sys/tree/57f7facfa12ae0aff2054972691b4cd5f5afc154",
+      "source": "https://github.com/hannobraun/inotify-sys/tree/7777596bdf176fb25b4bc91a31cfede0c0afb3c3",
       "systems": [
         "linux"
       ],
@@ -3171,7 +3567,9 @@
       "license": "MIT OR Apache-2.0",
       "source": "https://github.com/RustCrypto/utils/tree/784ff3c76c907f80363ada7dc69c1d5831d4789f/inout",
       "systems": [
-        "linux"
+        "linux",
+        "macos",
+        "windows"
       ],
       "texts": [
         "304b898acad7.txt",
@@ -3181,10 +3579,10 @@
     {
       "kind": "crate",
       "name": "inout",
-      "version": "0.2.2",
+      "version": "0.2.6",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/RustCrypto/utils/tree/2d5eac49c253b19a064b33fc1f9ca7839732cb30/inout",
+      "source": "https://github.com/RustCrypto/utils/tree/d730578e69d68e185d07cb55e32eff1691133a46/inout",
       "systems": [
         "linux",
         "macos",
@@ -3193,6 +3591,40 @@
       "texts": [
         "a07fcacc3c60.txt",
         "a9040321c371.txt"
+      ]
+    },
+    {
+      "kind": "crate",
+      "name": "intl-memoizer",
+      "version": "0.5.3",
+      "declared": "Apache-2.0 OR MIT",
+      "license": "Apache-2.0 OR MIT",
+      "source": "https://github.com/projectfluent/fluent-rs/tree/f22da4ea48328b4c617b7666c482634c49fbe0a7/intl-memoizer",
+      "systems": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "texts": [
+        "49c0b000c037.txt",
+        "5db2b182453f.txt"
+      ]
+    },
+    {
+      "kind": "crate",
+      "name": "intl_pluralrules",
+      "version": "7.0.2",
+      "declared": "Apache-2.0 OR MIT",
+      "license": "Apache-2.0 OR MIT",
+      "source": "https://github.com/zbraniecki/pluralrules/tree/d0715d5b7cca72e228d6e6c4de154bd30dfdd06a/intl_pluralrules",
+      "systems": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "texts": [
+        "23f18e03dc49.txt",
+        "62c7a1e35f56.txt"
       ]
     },
     {
@@ -3254,11 +3686,28 @@
     },
     {
       "kind": "crate",
+      "name": "io_tee",
+      "version": "0.1.1",
+      "declared": "MIT OR Apache-2.0",
+      "license": "Apache-2.0",
+      "source": "https://github.com/TheOnlyMrCat/io_tee/tree/8a7adecebf3429cbc58a0368751d1851dfaf58ed",
+      "systems": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "texts": [
+        "c71d239df917.txt"
+      ],
+      "note": "The README offers Apache-2.0 or MIT. The distribution includes the standard Apache-2.0 text for this unmodified crate."
+    },
+    {
+      "kind": "crate",
       "name": "ipnet",
-      "version": "2.12.0",
+      "version": "2.12.2",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/krisprice/ipnet/tree/65c04c35566890a1c8381fa524d0ab42e7d32364",
+      "source": "https://github.com/krisprice/ipnet/tree/13c5c5873c02127679b1e8e64b538e4e36942640",
       "systems": [
         "linux",
         "macos",
@@ -3288,23 +3737,6 @@
     },
     {
       "kind": "crate",
-      "name": "iri-string",
-      "version": "0.7.12",
-      "declared": "MIT OR Apache-2.0",
-      "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/lo48576/iri-string/tree/291f00b53bab2811b7f8584db9aa737b2031ffae",
-      "systems": [
-        "linux",
-        "macos",
-        "windows"
-      ],
-      "texts": [
-        "21ab3c8e9af7.txt",
-        "c71d239df917.txt"
-      ]
-    },
-    {
-      "kind": "crate",
       "name": "itertools",
       "version": "0.14.0",
       "declared": "MIT OR Apache-2.0",
@@ -3323,10 +3755,10 @@
     {
       "kind": "crate",
       "name": "itoa",
-      "version": "1.0.18",
+      "version": "1.0.19",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/dtolnay/itoa/tree/af77385d0daf4d0e949e81f2588be2e44f69f086",
+      "source": "https://github.com/dtolnay/itoa/tree/9339ca99a43c550b5ee36e2afe524d1c90413461",
       "systems": [
         "linux",
         "macos",
@@ -3340,18 +3772,18 @@
     {
       "kind": "crate",
       "name": "keccak",
-      "version": "0.2.0",
+      "version": "0.2.2",
       "declared": "Apache-2.0 OR MIT",
       "license": "Apache-2.0 OR MIT",
-      "source": "https://github.com/RustCrypto/sponges/tree/8b2c41b0d22a70a2250519587040f90aa491af57/keccak",
+      "source": "https://github.com/RustCrypto/sponges/tree/ae480398120a0e753048dcf03dfeb2f6882c15aa/keccak",
       "systems": [
         "linux",
         "macos",
         "windows"
       ],
       "texts": [
-        "a9040321c371.txt",
-        "bdebaf9156a2.txt"
+        "8c7516d4b27b.txt",
+        "a9040321c371.txt"
       ]
     },
     {
@@ -3390,11 +3822,43 @@
     },
     {
       "kind": "crate",
+      "name": "konst",
+      "version": "0.2.20",
+      "declared": "Zlib",
+      "license": "Zlib",
+      "source": "https://github.com/rodrimati1992/konst/tree/ad6db2fc0d38b79ef0b34b18b81e4e71c09814f5/konst",
+      "systems": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "texts": [
+        "7307b6cdfdb8.txt"
+      ]
+    },
+    {
+      "kind": "crate",
+      "name": "konst_macro_rules",
+      "version": "0.2.19",
+      "declared": "Zlib",
+      "license": "Zlib",
+      "source": "https://github.com/rodrimati1992/konst/tree/6463c1578d96c8b41f59a93496473be6212f6297/konst_macro_rules",
+      "systems": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "texts": [
+        "7307b6cdfdb8.txt"
+      ]
+    },
+    {
+      "kind": "crate",
       "name": "kvm-bindings",
-      "version": "0.14.0",
+      "version": "0.14.2",
       "declared": "Apache-2.0",
       "license": "Apache-2.0",
-      "source": "https://github.com/rust-vmm/kvm/tree/bd3260e132706a07e1422be5a0b02e49736329bb/kvm-bindings",
+      "source": "https://github.com/rust-vmm/rust-vmm/tree/100cf08527aeba423cd83da4104360d032da387c/kvm/kvm-bindings",
       "systems": [
         "linux"
       ],
@@ -3405,10 +3869,10 @@
     {
       "kind": "crate",
       "name": "kvm-ioctls",
-      "version": "0.24.0",
+      "version": "0.25.1",
       "declared": "Apache-2.0 OR MIT",
       "license": "(Apache-2.0 OR MIT) AND BSD-3-Clause",
-      "source": "https://github.com/rust-vmm/kvm/tree/bd3260e132706a07e1422be5a0b02e49736329bb/kvm-ioctls",
+      "source": "https://github.com/rust-vmm/rust-vmm/tree/100cf08527aeba423cd83da4104360d032da387c/kvm/kvm-ioctls",
       "systems": [
         "linux"
       ],
@@ -3421,17 +3885,17 @@
     {
       "kind": "crate",
       "name": "lazy_static",
-      "version": "1.5.0",
+      "version": "1.5.1",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/rust-lang-nursery/lazy-static.rs/tree/be7c1c43f264699f956b70ce8e29941bd1e61bde",
+      "source": "https://github.com/rust-lang-nursery/lazy-static.rs/tree/4c1b9a170c157d679592e2682b13cc780c1db814",
       "systems": [
         "linux",
         "macos",
         "windows"
       ],
       "texts": [
-        "0621878e61f0.txt",
+        "23f18e03dc49.txt",
         "a60eea817514.txt"
       ]
     },
@@ -3487,37 +3951,20 @@
     },
     {
       "kind": "crate",
-      "name": "libm",
-      "version": "0.2.16",
-      "declared": "MIT",
-      "license": "MIT",
-      "source": "https://github.com/rust-lang/compiler-builtins/tree/dfd2203a4d6110820ad7bb65cafe1bf331a03a3d/libm",
-      "systems": [
-        "linux",
-        "macos",
-        "windows"
-      ],
-      "texts": [
-        "3823dda7cf04.txt",
-        "ab6eec6caf0f.txt"
-      ]
-    },
-    {
-      "kind": "crate",
       "name": "libsqlite3-sys",
-      "version": "0.30.1",
+      "version": "0.40.0",
       "declared": "MIT",
       "license": "MIT AND blessing",
-      "source": "https://github.com/rusqlite/rusqlite/tree/16afb9b50e5866b3e387f6ef7f2351f41f614990/libsqlite3-sys",
+      "source": "https://github.com/rusqlite/rusqlite/tree/812d63147ebea21c9c3de4db9e556f2e4e9f8161/libsqlite3-sys",
       "systems": [
         "linux",
         "macos",
         "windows"
       ],
       "texts": [
-        "f59ba65550f2.txt"
+        "c10c1f273375.txt"
       ],
-      "note": "Builds in SQLite 3.46.0, which is in the public domain"
+      "note": "Builds in SQLite 3.54.1, which is in the public domain"
     },
     {
       "kind": "crate",
@@ -3554,10 +4001,10 @@
     {
       "kind": "crate",
       "name": "litemap",
-      "version": "0.8.1",
+      "version": "0.8.3",
       "declared": "Unicode-3.0",
       "license": "Unicode-3.0",
-      "source": "https://github.com/unicode-org/icu4x/tree/35400b48e393030538e7d4ebd13ac0e5e2d2cd2f/utils/litemap",
+      "source": "https://github.com/unicode-org/icu4x/tree/a14f2dad852be26bad277ae704abf27a15cbfed1/utils/litemap",
       "systems": [
         "linux",
         "macos",
@@ -3570,10 +4017,10 @@
     {
       "kind": "crate",
       "name": "litrs",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/LukasKalbertodt/litrs/tree/66ceed89adfd30d1fd04fabfdfe436aedc4cadbf",
+      "source": "https://github.com/LukasKalbertodt/litrs/tree/510d5d778413d51da7d11f8e498d27bba86739e1",
       "systems": [
         "linux",
         "macos",
@@ -3604,10 +4051,10 @@
     {
       "kind": "crate",
       "name": "log",
-      "version": "0.4.29",
+      "version": "0.4.35",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/rust-lang/log/tree/b1e2df7bce7a1b685aa9bfd1db0a5cac1f0fc27d",
+      "source": "https://github.com/rust-lang/log/tree/a46450ba763280c29d35b53aa8ad0ff1fc1d78d0",
       "systems": [
         "linux",
         "macos",
@@ -3621,10 +4068,10 @@
     {
       "kind": "crate",
       "name": "lru",
-      "version": "0.19.0",
+      "version": "0.19.2",
       "declared": "MIT",
       "license": "MIT",
-      "source": "https://github.com/jeromefroe/lru-rs/tree/3ed2e28cfc53059c5a29d6c4f73f5ddf26a29e98",
+      "source": "https://github.com/jeromefroe/lru-rs/tree/4a7baad195fa3fad6d77612d4284db04e4b55ac4",
       "systems": [
         "macos"
       ],
@@ -3638,7 +4085,7 @@
       "version": "0.2.0",
       "declared": "MIT",
       "license": "MIT",
-      "source": "https://github.com/hawkw/matchers/tree/92217ada16bb2c873e2ac6e49f4e74ec93a23b22",
+      "source": "https://github.com/hawkw/matchers/tree/a73b203f95b61113a2012ecada9ee287c1d8abee",
       "systems": [
         "linux",
         "macos",
@@ -3668,10 +4115,10 @@
     {
       "kind": "crate",
       "name": "md5",
-      "version": "0.8.0",
+      "version": "0.8.1",
       "declared": "Apache-2.0 OR MIT",
       "license": "Apache-2.0 OR MIT",
-      "source": "https://github.com/stainless-steel/md5/tree/a8a69bddd60f2105161b93361851a6593c18833b",
+      "source": "https://github.com/stainless-steel/md5/tree/e1ad96d3b6eda6a6e51e524e994d01d77fe412a2",
       "systems": [
         "linux",
         "macos",
@@ -3684,10 +4131,10 @@
     {
       "kind": "crate",
       "name": "memchr",
-      "version": "2.8.0",
+      "version": "2.8.3",
       "declared": "Unlicense OR MIT",
       "license": "Unlicense OR MIT",
-      "source": "https://github.com/BurntSushi/memchr/tree/886ca4ca4820297191c6e9f7b023dc356f31a4d1",
+      "source": "https://github.com/BurntSushi/memchr/tree/5fdb40c054e1fff359a2f7bdf7f87a13b34b465d",
       "systems": [
         "linux",
         "macos",
@@ -3735,10 +4182,10 @@
     {
       "kind": "crate",
       "name": "mime",
-      "version": "0.3.17",
+      "version": "0.3.18",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/hyperium/mime/tree/ce5062d216bf757a0ed3fc70f0fe255d1c8d74ae",
+      "source": "https://github.com/hyperium/mime/tree/89e3ef41c4b890a68a6ec002980ab14bff61d3d8",
       "systems": [
         "linux",
         "macos",
@@ -3747,6 +4194,40 @@
       "texts": [
         "8b87502eddb2.txt",
         "a60eea817514.txt"
+      ]
+    },
+    {
+      "kind": "crate",
+      "name": "mime_guess",
+      "version": "2.0.5",
+      "declared": "MIT",
+      "license": "MIT",
+      "source": "https://github.com/abonander/mime_guess/tree/805964fb54871f0154ee155bf21729b77ffd4a1c",
+      "systems": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "texts": [
+        "14373973f98d.txt"
+      ]
+    },
+    {
+      "kind": "crate",
+      "name": "minimal-lexical",
+      "version": "0.2.1",
+      "declared": "MIT OR Apache-2.0",
+      "license": "MIT OR Apache-2.0",
+      "source": "https://github.com/Alexhuszagh/minimal-lexical/tree/e997c46656ebe83e696b866bd954da1fa3f64eef",
+      "systems": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "texts": [
+        "23f18e03dc49.txt",
+        "8173d5c29b4f.txt",
+        "dbe1fff0fb13.txt"
       ]
     },
     {
@@ -3774,7 +4255,7 @@
       "version": "0.9.1",
       "declared": "MIT OR Zlib OR Apache-2.0",
       "license": "MIT OR Zlib OR Apache-2.0",
-      "source": "https://github.com/Frommi/miniz_oxide/tree/760072554b0e80efc832a681e3affba1e652a030/miniz_oxide",
+      "source": "https://github.com/Frommi/miniz_oxide/tree/4e582392df3a739d2b0dfd2c537dc33e8942be38/miniz_oxide",
       "systems": [
         "linux",
         "macos",
@@ -3783,7 +4264,6 @@
       "texts": [
         "0a54e647fe54.txt",
         "4108245a1f2d.txt",
-        "5579a7cb05e2.txt",
         "799e9ca9d179.txt",
         "a6cba85bc92e.txt"
       ]
@@ -3791,10 +4271,10 @@
     {
       "kind": "crate",
       "name": "mio",
-      "version": "1.2.0",
+      "version": "1.2.5",
       "declared": "MIT",
       "license": "MIT",
-      "source": "https://github.com/tokio-rs/mio/tree/ce39a6be2cc739165daaeb10cce609b9b77242ac",
+      "source": "https://github.com/tokio-rs/mio/tree/101e5b7c92b1b5f8abc0ba3eb81b264943e13e37",
       "systems": [
         "linux",
         "macos",
@@ -3807,10 +4287,10 @@
     {
       "kind": "crate",
       "name": "ml-kem",
-      "version": "0.3.2",
+      "version": "0.3.4",
       "declared": "Apache-2.0 OR MIT",
       "license": "Apache-2.0 OR MIT",
-      "source": "https://github.com/RustCrypto/KEMs/tree/440768245bba59784b504269cb3087a6c21af45c/ml-kem",
+      "source": "https://github.com/RustCrypto/KEMs/tree/6855b16a6cca9fc1c3eaea76776a7cd50ad67846/ml-kem",
       "systems": [
         "linux",
         "macos",
@@ -3824,10 +4304,10 @@
     {
       "kind": "crate",
       "name": "module-lattice",
-      "version": "0.2.3",
+      "version": "0.2.4",
       "declared": "Apache-2.0 OR MIT",
       "license": "Apache-2.0 OR MIT",
-      "source": "https://github.com/RustCrypto/KEMs/tree/ac34c85db783520bda5a8fbe8e7b694c7c72d6fe/module-lattice",
+      "source": "https://github.com/RustCrypto/KEMs/tree/d1f3b0897b220c1cc4ab203c53465416c59a903c/module-lattice",
       "systems": [
         "linux",
         "macos",
@@ -3874,10 +4354,10 @@
     {
       "kind": "crate",
       "name": "msb_krun",
-      "version": "0.1.45",
+      "version": "0.1.48",
       "declared": "Apache-2.0",
       "license": "Apache-2.0 AND BSD-3-Clause",
-      "source": "https://github.com/superradcompany/libkrun/tree/344cb2488c0475e644ed21152344a408973d4369/src/krun",
+      "source": "https://github.com/superradcompany/libkrun/tree/6ef82d24963646c5f25d7d29b89dc546a7bfdec3/src/krun",
       "systems": [
         "linux",
         "macos",
@@ -3891,10 +4371,10 @@
     {
       "kind": "crate",
       "name": "msb_krun_arch",
-      "version": "0.1.45",
+      "version": "0.1.48",
       "declared": "Apache-2.0 AND BSD-3-Clause",
       "license": "Apache-2.0 AND BSD-3-Clause",
-      "source": "https://github.com/superradcompany/libkrun/tree/344cb2488c0475e644ed21152344a408973d4369/src/arch",
+      "source": "https://github.com/superradcompany/libkrun/tree/6ef82d24963646c5f25d7d29b89dc546a7bfdec3/src/arch",
       "systems": [
         "linux",
         "macos",
@@ -3908,10 +4388,10 @@
     {
       "kind": "crate",
       "name": "msb_krun_arch_gen",
-      "version": "0.1.45",
+      "version": "0.1.48",
       "declared": "Apache-2.0 AND BSD-3-Clause",
       "license": "Apache-2.0 AND BSD-3-Clause",
-      "source": "https://github.com/superradcompany/libkrun/tree/344cb2488c0475e644ed21152344a408973d4369/src/arch_gen",
+      "source": "https://github.com/superradcompany/libkrun/tree/6ef82d24963646c5f25d7d29b89dc546a7bfdec3/src/arch_gen",
       "systems": [
         "linux",
         "macos",
@@ -3925,10 +4405,10 @@
     {
       "kind": "crate",
       "name": "msb_krun_cpuid",
-      "version": "0.1.45",
+      "version": "0.1.48",
       "declared": "Apache-2.0 AND BSD-3-Clause",
       "license": "Apache-2.0 AND BSD-3-Clause",
-      "source": "https://github.com/superradcompany/libkrun/tree/344cb2488c0475e644ed21152344a408973d4369/src/cpuid",
+      "source": "https://github.com/superradcompany/libkrun/tree/6ef82d24963646c5f25d7d29b89dc546a7bfdec3/src/cpuid",
       "systems": [
         "linux"
       ],
@@ -3940,10 +4420,10 @@
     {
       "kind": "crate",
       "name": "msb_krun_devices",
-      "version": "0.1.45",
+      "version": "0.1.48",
       "declared": "Apache-2.0 AND BSD-3-Clause",
       "license": "Apache-2.0 AND BSD-3-Clause",
-      "source": "https://github.com/superradcompany/libkrun/tree/344cb2488c0475e644ed21152344a408973d4369/src/devices",
+      "source": "https://github.com/superradcompany/libkrun/tree/6ef82d24963646c5f25d7d29b89dc546a7bfdec3/src/devices",
       "systems": [
         "linux",
         "macos",
@@ -3957,10 +4437,10 @@
     {
       "kind": "crate",
       "name": "msb_krun_hvf",
-      "version": "0.1.45",
+      "version": "0.1.48",
       "declared": "Apache-2.0",
       "license": "Apache-2.0 AND BSD-3-Clause",
-      "source": "https://github.com/superradcompany/libkrun/tree/344cb2488c0475e644ed21152344a408973d4369/src/hvf",
+      "source": "https://github.com/superradcompany/libkrun/tree/6ef82d24963646c5f25d7d29b89dc546a7bfdec3/src/hvf",
       "systems": [
         "macos"
       ],
@@ -3972,10 +4452,10 @@
     {
       "kind": "crate",
       "name": "msb_krun_kernel",
-      "version": "0.1.45",
+      "version": "0.1.48",
       "declared": "Apache-2.0 AND BSD-3-Clause",
       "license": "Apache-2.0 AND BSD-3-Clause",
-      "source": "https://github.com/superradcompany/libkrun/tree/344cb2488c0475e644ed21152344a408973d4369/src/kernel",
+      "source": "https://github.com/superradcompany/libkrun/tree/6ef82d24963646c5f25d7d29b89dc546a7bfdec3/src/kernel",
       "systems": [
         "linux",
         "macos",
@@ -3989,10 +4469,10 @@
     {
       "kind": "crate",
       "name": "msb_krun_polly",
-      "version": "0.1.45",
+      "version": "0.1.48",
       "declared": "Apache-2.0",
       "license": "Apache-2.0 AND BSD-3-Clause",
-      "source": "https://github.com/superradcompany/libkrun/tree/344cb2488c0475e644ed21152344a408973d4369/src/polly",
+      "source": "https://github.com/superradcompany/libkrun/tree/6ef82d24963646c5f25d7d29b89dc546a7bfdec3/src/polly",
       "systems": [
         "linux",
         "macos",
@@ -4006,10 +4486,10 @@
     {
       "kind": "crate",
       "name": "msb_krun_smbios",
-      "version": "0.1.45",
+      "version": "0.1.48",
       "declared": "Apache-2.0",
       "license": "Apache-2.0 AND BSD-3-Clause",
-      "source": "https://github.com/superradcompany/libkrun/tree/344cb2488c0475e644ed21152344a408973d4369/src/smbios",
+      "source": "https://github.com/superradcompany/libkrun/tree/6ef82d24963646c5f25d7d29b89dc546a7bfdec3/src/smbios",
       "systems": [
         "linux",
         "macos",
@@ -4023,10 +4503,10 @@
     {
       "kind": "crate",
       "name": "msb_krun_utils",
-      "version": "0.1.45",
+      "version": "0.1.48",
       "declared": "Apache-2.0 AND BSD-3-Clause",
       "license": "Apache-2.0 AND BSD-3-Clause",
-      "source": "https://github.com/superradcompany/libkrun/tree/344cb2488c0475e644ed21152344a408973d4369/src/utils",
+      "source": "https://github.com/superradcompany/libkrun/tree/6ef82d24963646c5f25d7d29b89dc546a7bfdec3/src/utils",
       "systems": [
         "linux",
         "macos",
@@ -4040,10 +4520,10 @@
     {
       "kind": "crate",
       "name": "msb_krun_vmm",
-      "version": "0.1.45",
+      "version": "0.1.48",
       "declared": "Apache-2.0 AND BSD-3-Clause",
       "license": "Apache-2.0 AND BSD-3-Clause",
-      "source": "https://github.com/superradcompany/libkrun/tree/344cb2488c0475e644ed21152344a408973d4369/src/vmm",
+      "source": "https://github.com/superradcompany/libkrun/tree/6ef82d24963646c5f25d7d29b89dc546a7bfdec3/src/vmm",
       "systems": [
         "linux",
         "macos",
@@ -4052,6 +4532,24 @@
       "texts": [
         "27d2a3f846e1.txt",
         "c71d239df917.txt"
+      ]
+    },
+    {
+      "kind": "crate",
+      "name": "multiversion_no_op",
+      "version": "1.0.0",
+      "declared": "Apache-2.0 OR MIT",
+      "license": "Apache-2.0 OR MIT",
+      "source": "https://github.com/hsivonen/multiversion_no_op/tree/5463f2d9272305f21eed5111eaf221a195abf2f4",
+      "systems": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "texts": [
+        "3fa4ca83dcc9.txt",
+        "c71d239df917.txt",
+        "d2a809eafabb.txt"
       ]
     },
     {
@@ -4073,10 +4571,10 @@
     {
       "kind": "crate",
       "name": "nix",
-      "version": "0.31.3",
+      "version": "0.31.4",
       "declared": "MIT",
       "license": "MIT",
-      "source": "https://github.com/nix-rust/nix/tree/b5933ca178802b558a667514f717a86b3a1cedcc",
+      "source": "https://github.com/nix-rust/nix/tree/e9cde51b62589b375c4db3d2c706d2bcb0147472",
       "systems": [
         "linux",
         "macos",
@@ -4088,11 +4586,43 @@
     },
     {
       "kind": "crate",
+      "name": "nom",
+      "version": "7.1.3",
+      "declared": "MIT",
+      "license": "MIT",
+      "source": "https://github.com/Geal/nom/tree/869f8972a4383b13cf89574fda28cb7dbfd56517",
+      "systems": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "texts": [
+        "4dbda0434445.txt"
+      ]
+    },
+    {
+      "kind": "crate",
+      "name": "nom",
+      "version": "8.0.0",
+      "declared": "MIT",
+      "license": "MIT",
+      "source": "https://github.com/rust-bakery/nom/tree/2cec1b3e4c9ccac62c902d60c00de6d1549ccbe1",
+      "systems": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "texts": [
+        "4dbda0434445.txt"
+      ]
+    },
+    {
+      "kind": "crate",
       "name": "notify",
-      "version": "8.2.1",
+      "version": "8.2.2",
       "declared": "CC0-1.0",
       "license": "CC0-1.0",
-      "source": "https://github.com/notify-rs/notify/tree/7f6995de25f07bf28ab513c64375d94b4ccd08a1/notify",
+      "source": "https://github.com/notify-rs/notify/tree/603674a8c7b7dfa396b2cc9925f75606a18bf295/notify",
       "systems": [
         "linux",
         "macos",
@@ -4105,10 +4635,10 @@
     {
       "kind": "crate",
       "name": "notify-types",
-      "version": "2.1.0",
+      "version": "2.3.1",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/notify-rs/notify/tree/c38f28ae50d2a034ba5dde9bf4e6039d9a1c9642/notify-types",
+      "source": "https://github.com/notify-rs/notify/tree/136a7478cb6053f8fed22c2ba9e86a512b9a5774/notify-types",
       "systems": [
         "linux",
         "macos",
@@ -4137,12 +4667,14 @@
     {
       "kind": "crate",
       "name": "num-bigint",
-      "version": "0.4.6",
+      "version": "0.4.8",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/rust-num/num-bigint/tree/a25836ec6c341d1aa40c97335842f330b6a62911",
+      "source": "https://github.com/rust-num/num-bigint/tree/65330056d6c00def4c6cda78c87453f4c2a76913",
       "systems": [
-        "linux"
+        "linux",
+        "macos",
+        "windows"
       ],
       "texts": [
         "6485b8ed310d.txt",
@@ -4201,10 +4733,10 @@
     {
       "kind": "crate",
       "name": "num-integer",
-      "version": "0.1.46",
+      "version": "0.1.47",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/rust-num/num-integer/tree/ede2d2cb993e55e7b1c992bfd22ecbf16601a652",
+      "source": "https://github.com/rust-num/num-integer/tree/765fd9b3eb9397471d41b9f613e530f6d9d6383f",
       "systems": [
         "linux",
         "macos",
@@ -4218,10 +4750,10 @@
     {
       "kind": "crate",
       "name": "num-iter",
-      "version": "0.1.45",
+      "version": "0.1.46",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/rust-num/num-iter/tree/3f9c189bddc6ecbacddc298adaa0da3d73397070",
+      "source": "https://github.com/rust-num/num-iter/tree/6bfec7678bae3f4a38d1eeeab20532ac0bae7c9c",
       "systems": [
         "linux"
       ],
@@ -4268,7 +4800,7 @@
       "version": "0.3.2",
       "declared": "Zlib OR Apache-2.0 OR MIT",
       "license": "Zlib OR Apache-2.0 OR MIT",
-      "source": "https://github.com/madsmtm/objc2/tree/7ae07cf7fd238026137ace8e62f94a43cab4870a/framework-crates/objc2-core-foundation",
+      "source": "https://github.com/madsmtm/objc2/tree/7b1abfd750a2cacaea71d6a56ecfb83cb7de560b/framework-crates/objc2-core-foundation",
       "systems": [
         "macos"
       ],
@@ -4285,7 +4817,7 @@
       "version": "0.3.2",
       "declared": "Zlib OR Apache-2.0 OR MIT",
       "license": "Zlib OR Apache-2.0 OR MIT",
-      "source": "https://github.com/madsmtm/objc2/tree/7ae07cf7fd238026137ace8e62f94a43cab4870a/framework-crates/objc2-core-services",
+      "source": "https://github.com/madsmtm/objc2/tree/7b1abfd750a2cacaea71d6a56ecfb83cb7de560b/framework-crates/objc2-core-services",
       "systems": [
         "macos"
       ],
@@ -4319,7 +4851,7 @@
       "version": "0.18.0",
       "declared": "Apache-2.0",
       "license": "Apache-2.0",
-      "source": "https://github.com/oras-project/rust-oci-client/tree/129ee8fcd4408d6adb96f95eede414c16e2fd414",
+      "source": "https://crates.io/crates/oci-client/0.18.0",
       "systems": [
         "linux",
         "macos",
@@ -4347,6 +4879,23 @@
     },
     {
       "kind": "crate",
+      "name": "oid-registry",
+      "version": "0.8.1",
+      "declared": "MIT OR Apache-2.0",
+      "license": "MIT OR Apache-2.0",
+      "source": "https://github.com/rusticata/oid-registry/tree/33b20513b73ce04e1de48232beba3fa89df33b1d",
+      "systems": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "texts": [
+        "a5c61b93b6ee.txt",
+        "a60eea817514.txt"
+      ]
+    },
+    {
+      "kind": "crate",
       "name": "olpc-cjson",
       "version": "0.1.4",
       "declared": "MIT OR Apache-2.0",
@@ -4358,7 +4907,6 @@
         "windows"
       ],
       "texts": [
-        "1c47ea01c989.txt",
         "90c9a2570c64.txt",
         "c71d239df917.txt"
       ]
@@ -4382,11 +4930,28 @@
     },
     {
       "kind": "crate",
-      "name": "openssl-probe",
-      "version": "0.2.1",
+      "name": "opaque-debug",
+      "version": "0.3.1",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/rustls/openssl-probe/tree/9181752ff5eab32339111dbdcc6cdc9f5a5eb06e",
+      "source": "https://github.com/RustCrypto/utils/tree/dd4adddf8b716bb51eb8ccb8c73e47bff1e358aa/opaque-debug",
+      "systems": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "texts": [
+        "a9040321c371.txt",
+        "f59f5a781935.txt"
+      ]
+    },
+    {
+      "kind": "crate",
+      "name": "openssl-probe",
+      "version": "0.2.2",
+      "declared": "MIT OR Apache-2.0",
+      "license": "MIT OR Apache-2.0",
+      "source": "https://github.com/rustls/openssl-probe/tree/f5964f9e8994251dea150d3e82fcabca8433731c",
       "systems": [
         "linux"
       ],
@@ -4401,7 +4966,7 @@
       "version": "0.2.0",
       "declared": "MPL-2.0",
       "license": "MPL-2.0",
-      "source": "https://github.com/soc/option-ext/tree/20079f31943272573aa0ec1985eb362e56137220",
+      "source": "https://github.com/soc/option-ext/tree/272f22fc9ea1ac6b08f01704af52c4ac338df4e2",
       "systems": [
         "linux",
         "macos",
@@ -4450,7 +5015,7 @@
       "version": "0.18.5",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/someguynamedjosh/ouroboros/tree/23703fec6c8f73c6d744ed3cb231b55ab136c249/ouroboros_macro",
+      "source": "https://github.com/someguynamedjosh/ouroboros/tree/a8cd334fbb25e6559ed5343e7826d283d0ac001c/ouroboros_macro",
       "systems": [
         "linux",
         "macos",
@@ -4498,10 +5063,10 @@
     {
       "kind": "crate",
       "name": "p521",
-      "version": "0.14.0",
+      "version": "0.14.1",
       "declared": "Apache-2.0 OR MIT",
       "license": "Apache-2.0 OR MIT",
-      "source": "https://github.com/RustCrypto/elliptic-curves/tree/e6b9f475e83b627abca7ef4ef17791540845522f/p521",
+      "source": "https://github.com/RustCrypto/elliptic-curves/tree/42d76c29f2663c334b344ed75310259d09223a96/p521",
       "systems": [
         "linux",
         "macos",
@@ -4532,10 +5097,10 @@
     {
       "kind": "crate",
       "name": "pageant",
-      "version": "0.2.3",
+      "version": "0.2.5",
       "declared": "Apache-2.0",
       "license": "Apache-2.0",
-      "source": "https://github.com/warp-tech/russh/tree/8a51a0dca4f6fbdcc3ce98c627254026b25b3252/pageant",
+      "source": "https://github.com/warp-tech/russh/tree/183a22e8f8f490fa09b6eb7bd044ef99d8c4414f/pageant",
       "systems": [
         "windows"
       ],
@@ -4614,6 +5179,22 @@
     },
     {
       "kind": "crate",
+      "name": "pem",
+      "version": "4.0.0",
+      "declared": "MIT",
+      "license": "MIT",
+      "source": "https://github.com/jcreekmore/pem-rs/tree/99c15c08f1389153ed037c33750f8605bbf8bd55",
+      "systems": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "texts": [
+        "b7c76ff4466a.txt"
+      ]
+    },
+    {
+      "kind": "crate",
       "name": "pem-rfc7468",
       "version": "1.0.0",
       "declared": "Apache-2.0 OR MIT",
@@ -4635,7 +5216,7 @@
       "version": "2.3.2",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/servo/rust-url/tree/aae60cff2b6fec6fcf57d08447c53f291c6b51f1/percent_encoding",
+      "source": "https://github.com/servo/rust-url/tree/91377f48bf35011d042aa5abef9e7f2a0a625aaa/percent_encoding",
       "systems": [
         "linux",
         "macos",
@@ -4648,11 +5229,45 @@
     },
     {
       "kind": "crate",
-      "name": "pin-project-lite",
-      "version": "0.2.17",
+      "name": "pin-project",
+      "version": "1.2.0",
       "declared": "Apache-2.0 OR MIT",
       "license": "Apache-2.0 OR MIT",
-      "source": "https://github.com/taiki-e/pin-project-lite/tree/3bdf763446aa78f90e3bdac1ef583e014832ab4c",
+      "source": "https://github.com/taiki-e/pin-project/tree/f49edb9596fdf8bb09d48091755e522bb4a119be",
+      "systems": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "texts": [
+        "23f18e03dc49.txt",
+        "a6cba85bc92e.txt"
+      ]
+    },
+    {
+      "kind": "crate",
+      "name": "pin-project-internal",
+      "version": "1.2.0",
+      "declared": "Apache-2.0 OR MIT",
+      "license": "Apache-2.0 OR MIT",
+      "source": "https://github.com/taiki-e/pin-project/tree/f49edb9596fdf8bb09d48091755e522bb4a119be/pin-project-internal",
+      "systems": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "texts": [
+        "23f18e03dc49.txt",
+        "a6cba85bc92e.txt"
+      ]
+    },
+    {
+      "kind": "crate",
+      "name": "pin-project-lite",
+      "version": "0.2.19",
+      "declared": "Apache-2.0 OR MIT",
+      "license": "Apache-2.0 OR MIT",
+      "source": "https://github.com/taiki-e/pin-project-lite/tree/84b4841c36fc562b54b8c4be8f31d741cf20dc83",
       "systems": [
         "linux",
         "macos",
@@ -4666,27 +5281,27 @@
     {
       "kind": "crate",
       "name": "pkcs1",
-      "version": "0.8.0-rc.4",
+      "version": "0.8.0",
       "declared": "Apache-2.0 OR MIT",
       "license": "Apache-2.0 OR MIT",
-      "source": "https://github.com/RustCrypto/formats/tree/4db4c09f2083b5fccd08e9451b13682ca114f09f/pkcs1",
+      "source": "https://github.com/RustCrypto/formats/tree/743467565def5ce77f31b9e83994751e82c64723/pkcs1",
       "systems": [
         "linux",
         "macos",
         "windows"
       ],
       "texts": [
-        "4148e7b027fb.txt",
+        "57a4d75c1d09.txt",
         "a9040321c371.txt"
       ]
     },
     {
       "kind": "crate",
       "name": "pkcs5",
-      "version": "0.8.0",
+      "version": "0.8.1",
       "declared": "Apache-2.0 OR MIT",
       "license": "Apache-2.0 OR MIT",
-      "source": "https://github.com/RustCrypto/formats/tree/26a7708c74fdb342a7b31ba73898a8b2db94b306/pkcs5",
+      "source": "https://github.com/RustCrypto/formats/tree/083f9eef3de475168316f62ee9eab7156dc66a2b/pkcs5",
       "systems": [
         "linux",
         "macos",
@@ -4734,10 +5349,27 @@
     {
       "kind": "crate",
       "name": "poly1305",
-      "version": "0.9.0",
+      "version": "0.8.0",
       "declared": "Apache-2.0 OR MIT",
       "license": "Apache-2.0 OR MIT",
-      "source": "https://github.com/RustCrypto/universal-hashes/tree/ec9e338d63b53699beeabe748b5350a779a50d59/poly1305",
+      "source": "https://github.com/RustCrypto/universal-hashes/tree/47a72962e8898fc70ab79d4ab40949efe61a23d2/poly1305",
+      "systems": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "texts": [
+        "6d99fffea918.txt",
+        "a9040321c371.txt"
+      ]
+    },
+    {
+      "kind": "crate",
+      "name": "poly1305",
+      "version": "0.9.1",
+      "declared": "Apache-2.0 OR MIT",
+      "license": "Apache-2.0 OR MIT",
+      "source": "https://github.com/RustCrypto/universal-hashes/tree/4f5691919d96ec0089ecca4492be7f1848c78fdf/poly1305",
       "systems": [
         "linux",
         "macos",
@@ -4751,10 +5383,10 @@
     {
       "kind": "crate",
       "name": "polyval",
-      "version": "0.7.1",
+      "version": "0.7.3",
       "declared": "Apache-2.0 OR MIT",
       "license": "Apache-2.0 OR MIT",
-      "source": "https://github.com/RustCrypto/universal-hashes/tree/d187ef855909d5ab587a341bfa71ded20ecb2687/polyval",
+      "source": "https://github.com/RustCrypto/universal-hashes/tree/b69f449b165afe7a0dcfe076a2572098f2f0a17f/polyval",
       "systems": [
         "linux",
         "macos",
@@ -4768,10 +5400,10 @@
     {
       "kind": "crate",
       "name": "portable-atomic",
-      "version": "1.13.1",
+      "version": "1.15.0",
       "declared": "Apache-2.0 OR MIT",
       "license": "Apache-2.0 OR MIT",
-      "source": "https://github.com/taiki-e/portable-atomic/tree/1639861c663868f83a38dd7798aae30c5bb21c62",
+      "source": "https://github.com/taiki-e/portable-atomic/tree/e4595528211f1d53b7f4d93e528ef84b491fc871",
       "systems": [
         "linux",
         "macos",
@@ -4785,10 +5417,10 @@
     {
       "kind": "crate",
       "name": "potential_utf",
-      "version": "0.1.4",
+      "version": "0.1.6",
       "declared": "Unicode-3.0",
       "license": "Unicode-3.0",
-      "source": "https://github.com/unicode-org/icu4x/tree/35400b48e393030538e7d4ebd13ac0e5e2d2cd2f/utils/potential_utf",
+      "source": "https://github.com/unicode-org/icu4x/tree/a14f2dad852be26bad277ae704abf27a15cbfed1/utils/potential_utf",
       "systems": [
         "linux",
         "macos",
@@ -4801,10 +5433,10 @@
     {
       "kind": "crate",
       "name": "powerfmt",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/jhpratt/powerfmt/tree/5889a2a65c99836fd718340726f6b4379bc5028f/powerfmt",
+      "source": "https://github.com/jhpratt/powerfmt/tree/3dd45162a7e64d6b354675e4282d0550dce8bfc8/powerfmt",
       "systems": [
         "linux",
         "macos",
@@ -4868,11 +5500,11 @@
     },
     {
       "kind": "crate",
-      "name": "proc-macro-error-attr2",
-      "version": "2.0.0",
+      "name": "proc-macro-error-attr3",
+      "version": "3.1.1",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/GnomedDev/proc-macro-error-2/tree/4302a1d749def2b2929b1292bf418bd58df04486/proc-macro-error-attr",
+      "source": "https://github.com/gamma0987/proc-macro-error3/tree/0f0e21bb2a46509c923b87459c6be314bc0cabb5/proc-macro-error-attr",
       "systems": [
         "linux",
         "macos",
@@ -4885,19 +5517,19 @@
     },
     {
       "kind": "crate",
-      "name": "proc-macro-error2",
-      "version": "2.0.1",
+      "name": "proc-macro-error3",
+      "version": "3.1.1",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/GnomedDev/proc-macro-error-2/tree/9b129234ed8f50d3ff8da09041dcbd980b63fc8c",
+      "source": "https://github.com/gamma0987/proc-macro-error3/tree/0f0e21bb2a46509c923b87459c6be314bc0cabb5",
       "systems": [
         "linux",
         "macos",
         "windows"
       ],
       "texts": [
-        "544b3aed1fd7.txt",
-        "6fd0f3522047.txt"
+        "4d6bf8cef395.txt",
+        "9e7dc31602dc.txt"
       ]
     },
     {
@@ -4923,7 +5555,7 @@
       "version": "0.10.1",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/SergioBenitez/proc-macro2-diagnostics/tree/74a56ac68109d59b1ea4cc22eefd6ff30934847b",
+      "source": "https://github.com/SergioBenitez/proc-macro2-diagnostics/tree/45fa2d68669d10daeaf0f9b664a96576626fae16",
       "systems": [
         "linux",
         "macos",
@@ -4954,10 +5586,10 @@
     {
       "kind": "crate",
       "name": "rand",
-      "version": "0.10.3",
+      "version": "0.10.4",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/rust-random/rand/tree/9e7d328f60d6372ae22927f37d1a816fc980f25e",
+      "source": "https://github.com/rust-random/rand/tree/c03e547d051fee1e7c8b1217ff04b11bf0ea5138",
       "systems": [
         "linux",
         "macos",
@@ -4972,10 +5604,10 @@
     {
       "kind": "crate",
       "name": "rand",
-      "version": "0.9.4",
+      "version": "0.9.5",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/rust-random/rand/tree/ba4c4c62d5a3dc73a5c975a53d9a139372c011cc",
+      "source": "https://github.com/rust-random/rand/tree/3474ec047279e5de32676c50154ff7d76d12a94e",
       "systems": [
         "linux",
         "macos",
@@ -5008,10 +5640,10 @@
     {
       "kind": "crate",
       "name": "rand_core",
-      "version": "0.10.0",
+      "version": "0.10.1",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/rust-random/rand_core/tree/0ce22c945d12cbad6b10eccb872961f4da061df2",
+      "source": "https://github.com/rust-random/rand_core/tree/5cd7df496d0bff1d95534ac8b66a2610f5bf7808",
       "systems": [
         "linux",
         "macos",
@@ -5026,10 +5658,28 @@
     {
       "kind": "crate",
       "name": "rand_core",
+      "version": "0.6.4",
+      "declared": "MIT OR Apache-2.0",
+      "license": "MIT OR Apache-2.0",
+      "source": "https://github.com/rust-random/rand/tree/89a1336b934c68ddce548127c6f8afd910b35a18/rand_core",
+      "systems": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "texts": [
+        "209fbbe0ad52.txt",
+        "6df43f6f4b5d.txt",
+        "90eb64f0279b.txt"
+      ]
+    },
+    {
+      "kind": "crate",
+      "name": "rand_core",
       "version": "0.9.5",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/rust-random/rand_core/tree/a34dab266970cd0986ecbefe6b5b7afa619234f4",
+      "source": "https://github.com/rust-random/rand/tree/a34dab266970cd0986ecbefe6b5b7afa619234f4",
       "systems": [
         "linux",
         "macos",
@@ -5077,11 +5727,27 @@
     },
     {
       "kind": "crate",
-      "name": "reflink-copy",
-      "version": "0.1.30",
+      "name": "rcgen",
+      "version": "0.14.10",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/cargo-bins/reflink-copy/tree/897c9ba31abe6cf7863f7b18b7e16b6c34cf9191",
+      "source": "https://github.com/rustls/rcgen/tree/f4a3b165c467c070d5c74b86acc2c3f0a0be10ab/rcgen",
+      "systems": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "texts": [
+        "debe6fed7ac1.txt"
+      ]
+    },
+    {
+      "kind": "crate",
+      "name": "reflink-copy",
+      "version": "0.1.33",
+      "declared": "MIT OR Apache-2.0",
+      "license": "MIT OR Apache-2.0",
+      "source": "https://github.com/cargo-bins/reflink-copy/tree/aa0087337545f12f213aad30a2cd8af85b16c8e0",
       "systems": [
         "linux",
         "macos",
@@ -5095,10 +5761,10 @@
     {
       "kind": "crate",
       "name": "regex",
-      "version": "1.13.1",
+      "version": "1.13.2",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/rust-lang/regex/tree/2b527599eb9eea0dcc288c704584f242f26a5c61",
+      "source": "https://github.com/rust-lang/regex/tree/4226f214c56e584304520adb9080bcc4c792390e",
       "systems": [
         "linux",
         "macos",
@@ -5112,10 +5778,10 @@
     {
       "kind": "crate",
       "name": "regex-automata",
-      "version": "0.4.16",
+      "version": "0.4.19",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/rust-lang/regex/tree/40e98238fff903f3e1ec95bbdb487185dd60504a/regex-automata",
+      "source": "https://github.com/rust-lang/regex/tree/4226f214c56e584304520adb9080bcc4c792390e/regex-automata",
       "systems": [
         "linux",
         "macos",
@@ -5129,10 +5795,10 @@
     {
       "kind": "crate",
       "name": "regex-syntax",
-      "version": "0.8.11",
+      "version": "0.8.12",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/rust-lang/regex/tree/140167995737fa11dfe11b8af8b9aa143b790b4e/regex-syntax",
+      "source": "https://github.com/rust-lang/regex/tree/4226f214c56e584304520adb9080bcc4c792390e/regex-syntax",
       "systems": [
         "linux",
         "macos",
@@ -5202,10 +5868,10 @@
     {
       "kind": "crate",
       "name": "rsa",
-      "version": "0.10.0-rc.18",
+      "version": "0.10.0",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/RustCrypto/RSA/tree/e31a0209de98cce82de44a5efc241912eb38f6ea",
+      "source": "https://github.com/RustCrypto/RSA/tree/48270237f4cd9c75ed511f1079518369f2213892",
       "systems": [
         "linux",
         "macos",
@@ -5219,10 +5885,10 @@
     {
       "kind": "crate",
       "name": "russh",
-      "version": "0.65.0",
+      "version": "0.65.4",
       "declared": "Apache-2.0",
       "license": "Apache-2.0",
-      "source": "https://github.com/warp-tech/russh/tree/183a22e8f8f490fa09b6eb7bd044ef99d8c4414f/russh",
+      "source": "https://github.com/warp-tech/russh/tree/4977b1afba8802137ac93f3e2c8bf916c35f437c/russh",
       "systems": [
         "linux",
         "macos",
@@ -5251,10 +5917,10 @@
     {
       "kind": "crate",
       "name": "russh-sftp",
-      "version": "2.3.0",
+      "version": "2.4.0",
       "declared": "Apache-2.0",
       "license": "Apache-2.0",
-      "source": "https://github.com/AspectUnk/russh-sftp/tree/dcc0c06a2aa14da96fb453f05b530c8fffba1b1a",
+      "source": "https://github.com/AspectUnk/russh-sftp/tree/e145c1f7ece99f41f558949ef59731f2cd1a9dfe",
       "systems": [
         "linux",
         "macos",
@@ -5270,7 +5936,7 @@
       "version": "0.52.0",
       "declared": "Apache-2.0",
       "license": "Apache-2.0",
-      "source": "https://github.com/warp-tech/russh/tree/a404ae31ccb192ad4ef65ac8a65ad96bac2f77f6/russh-util",
+      "source": "https://github.com/warp-tech/russh/tree/3d09c20c52a542ffa327723d3a44cb1edd9b0ca4/russh-util",
       "systems": [
         "linux",
         "macos",
@@ -5282,11 +5948,59 @@
     },
     {
       "kind": "crate",
-      "name": "rust_decimal",
-      "version": "1.42.1",
+      "name": "rust-embed",
+      "version": "8.14.0",
       "declared": "MIT",
       "license": "MIT",
-      "source": "https://github.com/paupino/rust-decimal/tree/c7efe1690bd8e460731ff97a7c4941ecffc8751b",
+      "source": "https://crates.io/crates/rust-embed/8.14.0",
+      "systems": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "texts": [
+        "57f956f28566.txt"
+      ]
+    },
+    {
+      "kind": "crate",
+      "name": "rust-embed-impl",
+      "version": "8.14.0",
+      "declared": "MIT",
+      "license": "MIT",
+      "source": "https://crates.io/crates/rust-embed-impl/8.14.0",
+      "systems": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "texts": [
+        "57f956f28566.txt"
+      ]
+    },
+    {
+      "kind": "crate",
+      "name": "rust-embed-utils",
+      "version": "8.14.0",
+      "declared": "MIT",
+      "license": "MIT",
+      "source": "https://crates.io/crates/rust-embed-utils/8.14.0",
+      "systems": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "texts": [
+        "57f956f28566.txt"
+      ]
+    },
+    {
+      "kind": "crate",
+      "name": "rust_decimal",
+      "version": "1.43.0",
+      "declared": "MIT",
+      "license": "MIT",
+      "source": "https://github.com/paupino/rust-decimal/tree/8592462ca2d928ea46e6358e530a5c7d4b38f7d6",
       "systems": [
         "linux",
         "macos",
@@ -5299,10 +6013,10 @@
     {
       "kind": "crate",
       "name": "rustc-hash",
-      "version": "2.1.2",
+      "version": "2.1.3",
       "declared": "Apache-2.0 OR MIT",
       "license": "Apache-2.0 OR MIT",
-      "source": "https://github.com/rust-lang/rustc-hash/tree/fdb275c8a0135403067ce1c4be8e97e53c473764",
+      "source": "https://github.com/rust-lang/rustc-hash/tree/c13e7ccca705e6255387a2ebc6dca142d6881621",
       "systems": [
         "linux",
         "macos",
@@ -5315,11 +6029,28 @@
     },
     {
       "kind": "crate",
+      "name": "rusticata-macros",
+      "version": "4.1.0",
+      "declared": "MIT OR Apache-2.0",
+      "license": "MIT OR Apache-2.0",
+      "source": "https://github.com/rusticata/rusticata-macros/tree/d6b00e821e9148bada1aa4eccc29a5948dc4ab23",
+      "systems": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "texts": [
+        "a5c61b93b6ee.txt",
+        "a60eea817514.txt"
+      ]
+    },
+    {
+      "kind": "crate",
       "name": "rustix",
-      "version": "1.1.4",
+      "version": "1.1.6",
       "declared": "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT",
       "license": "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT",
-      "source": "https://github.com/bytecodealliance/rustix/tree/c4caf5caaa7e93828a2e4a4cdba1dd0171e45717",
+      "source": "https://github.com/bytecodealliance/rustix/tree/4a563ad698b2c20ff848515821023d2265a788d0",
       "systems": [
         "linux",
         "macos"
@@ -5361,7 +6092,6 @@
         "windows"
       ],
       "texts": [
-        "2775d45acac7.txt",
         "709e3175b421.txt",
         "7cfafc877ecc.txt",
         "a60eea817514.txt"
@@ -5387,10 +6117,10 @@
     {
       "kind": "crate",
       "name": "rustls-pki-types",
-      "version": "1.15.1",
+      "version": "1.16.0",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/rustls/pki-types/tree/e29ad15465126acc089b39611bcec85e27ce0817",
+      "source": "https://github.com/rustls/pki-types/tree/26de75cf1eab9143c5a97faa1effca237b401b86",
       "systems": [
         "linux",
         "macos",
@@ -5421,10 +6151,10 @@
     {
       "kind": "crate",
       "name": "rustls-webpki",
-      "version": "0.103.16",
+      "version": "0.103.17",
       "declared": "ISC",
       "license": "ISC",
-      "source": "https://github.com/rustls/webpki/tree/8ecdcc76f56b68fda67a6adf7976f5eed5006a4c",
+      "source": "https://github.com/rustls/webpki/tree/7d4f8d83cc13d3f4169ef774aebb6319a376e000",
       "systems": [
         "linux",
         "macos",
@@ -5437,10 +6167,10 @@
     {
       "kind": "crate",
       "name": "rustversion",
-      "version": "1.0.22",
+      "version": "1.0.23",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/dtolnay/rustversion/tree/9e86f839b6a34a7d9398f243d88bf400b7fa1f7c",
+      "source": "https://github.com/dtolnay/rustversion/tree/3a7c76605450b9a7299c6502a421909de9126a59",
       "systems": [
         "linux",
         "macos",
@@ -5471,10 +6201,10 @@
     {
       "kind": "crate",
       "name": "saa",
-      "version": "5.6.2",
+      "version": "5.6.5",
       "declared": "Apache-2.0",
       "license": "Apache-2.0",
-      "source": "https://github.com/wvwwvwwv/synchronous-and-asynchronous/tree/4aa8d7b4e0fcb2479354009eead084c020e37264",
+      "source": "https://crates.io/crates/saa/5.6.5",
       "systems": [
         "linux",
         "macos",
@@ -5525,7 +6255,7 @@
       "version": "3.8.8",
       "declared": "Apache-2.0",
       "license": "Apache-2.0",
-      "source": "https://github.com/wvwwvwwv/scalable-concurrent-containers/tree/9c492bab13e71862c346a906a545b8acce0a5a77",
+      "source": "https://crates.io/crates/scc/3.8.8",
       "systems": [
         "linux",
         "macos",
@@ -5572,10 +6302,10 @@
     {
       "kind": "crate",
       "name": "sdd",
-      "version": "4.8.11",
+      "version": "4.10.3",
       "declared": "Apache-2.0",
       "license": "Apache-2.0",
-      "source": "https://github.com/wvwwvwwv/scalable-delayed-dealloc/tree/31dd2d86184598447297436e1bc7f1319bc81b1a",
+      "source": "https://crates.io/crates/sdd/4.10.3",
       "systems": [
         "linux",
         "macos",
@@ -5588,10 +6318,10 @@
     {
       "kind": "crate",
       "name": "sea-bae",
-      "version": "0.2.1",
+      "version": "0.2.2",
       "declared": "MIT",
       "license": "MIT",
-      "source": "https://github.com/SeaQL/sea-bae/tree/0dc7ed5fd662458ecda09d9b78f5c66bd6ba042c",
+      "source": "https://github.com/SeaQL/sea-bae/tree/69863a9b02bbc2eed3d04fe20a5845a147e3a749",
       "systems": [
         "linux",
         "macos",
@@ -5599,8 +6329,7 @@
       ],
       "texts": [
         "cbbc837589ee.txt"
-      ],
-      "note": "The package has no license file: the text is that of its declared license, with the authors of its manifest"
+      ]
     },
     {
       "kind": "crate",
@@ -5657,10 +6386,10 @@
     {
       "kind": "crate",
       "name": "sea-query",
-      "version": "1.0.1",
+      "version": "1.0.2",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/SeaQL/sea-query/tree/3ab69b8ec21a8b028d7366bb683bac0bfdf212ca",
+      "source": "https://github.com/SeaQL/sea-query/tree/53cb792a51157ce098f6cb7ee9ac1396022a608d",
       "systems": [
         "linux",
         "macos",
@@ -5694,7 +6423,7 @@
       "version": "0.9.1",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/SeaQL/sea-query/tree/3c7451c965fab4878eecbc5f8ecff6d24a614bdf/sea-query-sqlx",
+      "source": "https://github.com/SeaQL/sea-query/tree/24986a26992729e235e9078abd7e1b9407471837/sea-query-sqlx",
       "systems": [
         "linux",
         "macos",
@@ -5728,7 +6457,7 @@
       "version": "0.3.0",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/SeaQL/sea-schema/tree/99cab50cfdc0f175fde041856d53b07c3139eae8/sea-schema-derive",
+      "source": "https://github.com/SeaQL/sea-schema/tree/3adebabf9e27cecedf200d82016b7d0dfec16c19/sea-schema-derive",
       "systems": [
         "linux",
         "macos",
@@ -5754,6 +6483,23 @@
       "texts": [
         "57a4d75c1d09.txt",
         "a9040321c371.txt"
+      ]
+    },
+    {
+      "kind": "crate",
+      "name": "secrecy",
+      "version": "0.10.3",
+      "declared": "Apache-2.0 OR MIT",
+      "license": "Apache-2.0 OR MIT",
+      "source": "https://github.com/iqlusioninc/crates/tree/70eaa76ea3f4bacd67f3027c4a52948485a67d32/secrecy",
+      "systems": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "texts": [
+        "1264c45618bc.txt",
+        "c71d239df917.txt"
       ]
     },
     {
@@ -5788,6 +6534,23 @@
     },
     {
       "kind": "crate",
+      "name": "self_cell",
+      "version": "1.3.0",
+      "declared": "Apache-2.0 OR GPL-2.0-only",
+      "license": "Apache-2.0",
+      "source": "https://github.com/Voultapher/self_cell/tree/93cb06e430e7516ac9b436029a15127782b6c2b6",
+      "systems": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "texts": [
+        "8177f9751321.txt",
+        "c71d239df917.txt"
+      ]
+    },
+    {
+      "kind": "crate",
       "name": "semver",
       "version": "1.0.28",
       "declared": "MIT OR Apache-2.0",
@@ -5806,10 +6569,10 @@
     {
       "kind": "crate",
       "name": "serde",
-      "version": "1.0.229",
+      "version": "1.0.230",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/serde-rs/serde/tree/7fc3b4c30c94f73a96ebd1553f2b090d928fc3a8/serde",
+      "source": "https://github.com/serde-rs/serde/tree/0233d417233589e5429d6235cacdb93d738d543a/serde",
       "systems": [
         "linux",
         "macos",
@@ -5840,10 +6603,10 @@
     {
       "kind": "crate",
       "name": "serde_core",
-      "version": "1.0.229",
+      "version": "1.0.230",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/serde-rs/serde/tree/7fc3b4c30c94f73a96ebd1553f2b090d928fc3a8/serde_core",
+      "source": "https://github.com/serde-rs/serde/tree/0233d417233589e5429d6235cacdb93d738d543a/serde_core",
       "systems": [
         "linux",
         "macos",
@@ -5857,10 +6620,10 @@
     {
       "kind": "crate",
       "name": "serde_derive",
-      "version": "1.0.229",
+      "version": "1.0.230",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/serde-rs/serde/tree/7fc3b4c30c94f73a96ebd1553f2b090d928fc3a8/serde_derive",
+      "source": "https://github.com/serde-rs/serde/tree/0233d417233589e5429d6235cacdb93d738d543a/serde_derive",
       "systems": [
         "linux",
         "macos",
@@ -5891,10 +6654,10 @@
     {
       "kind": "crate",
       "name": "serde_json",
-      "version": "1.0.154",
+      "version": "1.0.157",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/serde-rs/json/tree/20572a6d066958542d79cdd6cf1a7cd9f0c8e1f8",
+      "source": "https://github.com/serde-rs/json/tree/fb0e0849a5f39efdf2847519d762fd130ec9f290",
       "systems": [
         "linux",
         "macos",
@@ -5911,7 +6674,7 @@
       "version": "0.7.1",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/nox/serde_urlencoded/tree/1be447e04d37eb6752f1fae917abdb73087be02e",
+      "source": "https://github.com/nox/serde_urlencoded/tree/d8bc15d16adf6b3ba6ae46d199d7109cf5079efa",
       "systems": [
         "linux",
         "macos",
@@ -5947,9 +6710,7 @@
       "license": "MIT OR Apache-2.0",
       "source": "https://github.com/RustCrypto/hashes/tree/82c36a428f8d6f05f3bfccdedb243e9d1f85359d/sha2",
       "systems": [
-        "linux",
-        "macos",
-        "windows"
+        "linux"
       ],
       "texts": [
         "a9040321c371.txt",
@@ -5976,10 +6737,10 @@
     {
       "kind": "crate",
       "name": "sha3",
-      "version": "0.11.0",
+      "version": "0.12.0",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/RustCrypto/hashes/tree/6c69ea988cac53319564ed90cd87671ed50d3579/sha3",
+      "source": "https://github.com/RustCrypto/hashes/tree/0bdea4f919f86c17f75c6177567520010fedb735/sha3",
       "systems": [
         "linux",
         "macos",
@@ -5992,18 +6753,18 @@
     },
     {
       "kind": "crate",
-      "name": "sha3",
-      "version": "0.12.0",
+      "name": "shake",
+      "version": "0.1.0",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/RustCrypto/hashes/tree/0bdea4f919f86c17f75c6177567520010fedb735/sha3",
+      "source": "https://github.com/RustCrypto/XOFs/tree/8f3e56dc4e197b8adbc3d5a9ed109e326d6b159c/shake",
       "systems": [
         "linux",
         "macos",
         "windows"
       ],
       "texts": [
-        "6462612d92b8.txt",
+        "083cb05a34eb.txt",
         "a9040321c371.txt"
       ]
     },
@@ -6091,10 +6852,10 @@
     {
       "kind": "crate",
       "name": "simd-adler32",
-      "version": "0.3.9",
+      "version": "0.3.10",
       "declared": "MIT",
       "license": "MIT",
-      "source": "https://github.com/mcountryman/simd-adler32/tree/0b94f6a278f5662f24d311c9c1f16bcf272b7f43",
+      "source": "https://github.com/mcountryman/simd-adler32/tree/d93164f98d7fe2daf883f2e1bec82778dd26199a",
       "systems": [
         "linux",
         "macos",
@@ -6102,6 +6863,23 @@
       ],
       "texts": [
         "42a35170233e.txt"
+      ]
+    },
+    {
+      "kind": "crate",
+      "name": "simdutf8",
+      "version": "0.1.5",
+      "declared": "MIT OR Apache-2.0",
+      "license": "MIT OR Apache-2.0",
+      "source": "https://github.com/rusticstuff/simdutf8/tree/87ee8d9d20b849eae1974a82b248ee6fe7491bcc",
+      "systems": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "texts": [
+        "508a77d2e7b5.txt",
+        "a6cba85bc92e.txt"
       ]
     },
     {
@@ -6123,10 +6901,10 @@
     {
       "kind": "crate",
       "name": "smallvec",
-      "version": "1.16.4",
+      "version": "1.16.6",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/servo/rust-smallvec/tree/eab77462eda2767d2386f1d251928f474827e1c7",
+      "source": "https://github.com/smallvec/smallvec/tree/347b5c346168f9648bf4298d6ed49deda7e18aeb",
       "systems": [
         "linux",
         "macos",
@@ -6157,10 +6935,10 @@
     {
       "kind": "crate",
       "name": "spin",
-      "version": "0.9.8",
+      "version": "0.9.9",
       "declared": "MIT",
       "license": "MIT",
-      "source": "https://github.com/mvdnes/spin-rs/tree/5be251f5b52b653c2c40fcdc1089d38114125efa",
+      "source": "https://github.com/mvdnes/spin-rs/tree/d882207a7befa5dd74981306e9c2cc2c3ef21cd7",
       "systems": [
         "linux",
         "macos",
@@ -6173,10 +6951,10 @@
     {
       "kind": "crate",
       "name": "spki",
-      "version": "0.8.0",
+      "version": "0.8.1",
       "declared": "Apache-2.0 OR MIT",
       "license": "Apache-2.0 OR MIT",
-      "source": "https://github.com/RustCrypto/formats/tree/1ee89d6d785e89e9a31130dcc2cbc66984e3988b/spki",
+      "source": "https://github.com/RustCrypto/formats/tree/9e21af601bf08f1d8ccd9713d08d1aba832a9ca8/spki",
       "systems": [
         "linux",
         "macos",
@@ -6207,10 +6985,10 @@
     {
       "kind": "crate",
       "name": "sqlx",
-      "version": "0.9.0",
+      "version": "0.9.1",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/launchbadge/sqlx/tree/75bc0487eb661da811bb7a3c5d158f1bd463fef4",
+      "source": "https://github.com/launchbadge/sqlx/tree/30f4eae0793ecaafbf6808623c84ff57e8001222",
       "systems": [
         "linux",
         "macos",
@@ -6224,10 +7002,10 @@
     {
       "kind": "crate",
       "name": "sqlx-core",
-      "version": "0.9.0",
+      "version": "0.9.1",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/launchbadge/sqlx/tree/75bc0487eb661da811bb7a3c5d158f1bd463fef4/sqlx-core",
+      "source": "https://github.com/launchbadge/sqlx/tree/30f4eae0793ecaafbf6808623c84ff57e8001222/sqlx-core",
       "systems": [
         "linux",
         "macos",
@@ -6241,10 +7019,10 @@
     {
       "kind": "crate",
       "name": "sqlx-sqlite",
-      "version": "0.9.0",
+      "version": "0.9.1",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/launchbadge/sqlx/tree/75bc0487eb661da811bb7a3c5d158f1bd463fef4/sqlx-sqlite",
+      "source": "https://github.com/launchbadge/sqlx/tree/30f4eae0793ecaafbf6808623c84ff57e8001222/sqlx-sqlite",
       "systems": [
         "linux",
         "macos",
@@ -6261,7 +7039,7 @@
       "version": "0.3.0",
       "declared": "Apache-2.0 OR MIT",
       "license": "Apache-2.0 OR MIT",
-      "source": "https://github.com/RustCrypto/SSH/tree/1de13c4428fc9bfb544426c5859dd5d26a40795d/ssh-cipher",
+      "source": "https://github.com/RustCrypto/SSH/tree/1377518e23007565ea68714ccce641caa1393b3b/ssh-cipher",
       "systems": [
         "linux",
         "macos",
@@ -6292,10 +7070,10 @@
     {
       "kind": "crate",
       "name": "ssh-key",
-      "version": "0.7.0-rc.11",
+      "version": "0.7.0-rc.12",
       "declared": "Apache-2.0 OR MIT",
       "license": "Apache-2.0 OR MIT",
-      "source": "https://github.com/RustCrypto/SSH/tree/7a1c757d2e2fcde32680e373d5226481de6d434e/ssh-key",
+      "source": "https://github.com/RustCrypto/SSH/tree/9a7a73baf33d83dd3d8b8b862c417a04c1e613eb/ssh-key",
       "systems": [
         "linux",
         "macos",
@@ -6312,7 +7090,7 @@
       "version": "1.2.1",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/storyyeller/stable_deref_trait/tree/2f3c4a2e3534ca382f60b532f64b78b37220c36f",
+      "source": "https://github.com/storyyeller/stable_deref_trait/tree/30002b4228f7cdee309217b6bf6eee099dda0b00",
       "systems": [
         "linux",
         "macos",
@@ -6346,7 +7124,7 @@
       "version": "0.11.1",
       "declared": "MIT",
       "license": "MIT",
-      "source": "https://github.com/rapidfuzz/strsim-rs/tree/f72cd1cbbfc0b43db217a9c57c543b025bdba863",
+      "source": "https://github.com/rapidfuzz/strsim-rs/tree/76c5a900e6e12cfc605eee5ab6e36300384c8682",
       "systems": [
         "linux",
         "macos",
@@ -6362,7 +7140,7 @@
       "version": "0.27.2",
       "declared": "MIT",
       "license": "MIT",
-      "source": "https://github.com/Peternator7/strum/tree/36c051b91086b37d531c63ccf5a49266832a846d/strum",
+      "source": "https://github.com/Peternator7/strum/tree/c8d6241123d68b2e56a8d546300508294338f69a/strum",
       "systems": [
         "linux",
         "macos",
@@ -6394,7 +7172,7 @@
       "version": "0.27.2",
       "declared": "MIT",
       "license": "MIT",
-      "source": "https://github.com/Peternator7/strum/tree/ba4708d00a4088f8e6d639b6b264b500e8591d62/strum_macros",
+      "source": "https://github.com/Peternator7/strum/tree/c8d6241123d68b2e56a8d546300508294338f69a/strum_macros",
       "systems": [
         "linux",
         "macos",
@@ -6456,10 +7234,10 @@
     {
       "kind": "crate",
       "name": "syn",
-      "version": "3.0.9",
+      "version": "3.0.10",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/dtolnay/syn/tree/7c44a5565b4421035101cc16184e9af08ab5fc77",
+      "source": "https://github.com/dtolnay/syn/tree/97ec37dda8a893a460066da694fd1eb7cb30538a",
       "systems": [
         "linux",
         "macos",
@@ -6492,7 +7270,23 @@
       "version": "0.13.2",
       "declared": "MIT",
       "license": "MIT",
-      "source": "https://github.com/mystor/synstructure/tree/8b2f74716775a933f6af43707df845601c9bdd36",
+      "source": "https://github.com/mystor/synstructure/tree/91ead072fa43c55f35880bd7f75a2b0eab72a04e",
+      "systems": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "texts": [
+        "219920e865ee.txt"
+      ]
+    },
+    {
+      "kind": "crate",
+      "name": "synstructure",
+      "version": "0.14.0",
+      "declared": "MIT",
+      "license": "MIT",
+      "source": "https://github.com/mystor/synstructure/tree/30cfafe36e42405e717a8e55da042a2835a698d7",
       "systems": [
         "linux",
         "macos",
@@ -6569,10 +7363,44 @@
     {
       "kind": "crate",
       "name": "thiserror",
+      "version": "1.0.69",
+      "declared": "MIT OR Apache-2.0",
+      "license": "MIT OR Apache-2.0",
+      "source": "https://github.com/dtolnay/thiserror/tree/41938bd3a03a70d34ed8e53d99c89c770c7c9c41",
+      "systems": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "texts": [
+        "23f18e03dc49.txt",
+        "62c7a1e35f56.txt"
+      ]
+    },
+    {
+      "kind": "crate",
+      "name": "thiserror",
       "version": "2.0.21",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
       "source": "https://github.com/dtolnay/thiserror/tree/b1827ee06f81a7d7f954e676771e19a97f9f8e3b",
+      "systems": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "texts": [
+        "23f18e03dc49.txt",
+        "62c7a1e35f56.txt"
+      ]
+    },
+    {
+      "kind": "crate",
+      "name": "thiserror-impl",
+      "version": "1.0.69",
+      "declared": "MIT OR Apache-2.0",
+      "license": "MIT OR Apache-2.0",
+      "source": "https://github.com/dtolnay/thiserror/tree/41938bd3a03a70d34ed8e53d99c89c770c7c9c41/impl",
       "systems": [
         "linux",
         "macos",
@@ -6603,10 +7431,10 @@
     {
       "kind": "crate",
       "name": "thread_local",
-      "version": "1.1.9",
+      "version": "1.1.10",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/Amanieu/thread_local-rs/tree/4b7cc0f30b81b768fafc4b0ef4d541bfc94a0433",
+      "source": "https://github.com/Amanieu/thread_local-rs/tree/4724199250d3307824cefe8a0fa5b232d95edae3",
       "systems": [
         "linux",
         "macos",
@@ -6671,10 +7499,10 @@
     {
       "kind": "crate",
       "name": "tinystr",
-      "version": "0.8.2",
+      "version": "0.8.5",
       "declared": "Unicode-3.0",
       "license": "Unicode-3.0",
-      "source": "https://github.com/unicode-org/icu4x/tree/35400b48e393030538e7d4ebd13ac0e5e2d2cd2f/utils/tinystr",
+      "source": "https://github.com/unicode-org/icu4x/tree/031d9e89f6a3fd26a14491e090729d46094328fd/utils/tinystr",
       "systems": [
         "linux",
         "macos",
@@ -6687,10 +7515,10 @@
     {
       "kind": "crate",
       "name": "tinyvec",
-      "version": "1.11.0",
+      "version": "1.13.3",
       "declared": "Zlib OR Apache-2.0 OR MIT",
       "license": "Zlib OR Apache-2.0 OR MIT",
-      "source": "https://github.com/Lokathor/tinyvec/tree/d6c8a5f222f73e86056d086072effdf0deaa39ee",
+      "source": "https://github.com/Lokathor/tinyvec/tree/e343bbbb5a6594c9d57de718e6f232e6c0115dcb",
       "systems": [
         "linux",
         "macos",
@@ -6700,24 +7528,6 @@
         "84b34dd7608f.txt",
         "c71d239df917.txt",
         "fd80a26fbb3f.txt"
-      ]
-    },
-    {
-      "kind": "crate",
-      "name": "tinyvec_macros",
-      "version": "0.1.1",
-      "declared": "MIT OR Apache-2.0 OR Zlib",
-      "license": "MIT OR Apache-2.0 OR Zlib",
-      "source": "https://github.com/Soveu/tinyvec_macros/tree/2bfddbcd1debe072cd04f7a36566230890154529",
-      "systems": [
-        "linux",
-        "macos",
-        "windows"
-      ],
-      "texts": [
-        "1cdc81fa4411.txt",
-        "1dd8eca0f836.txt",
-        "6abdec69ada0.txt"
       ]
     },
     {
@@ -6739,10 +7549,10 @@
     {
       "kind": "crate",
       "name": "tokio-macros",
-      "version": "2.7.0",
+      "version": "2.7.2",
       "declared": "MIT",
       "license": "MIT",
-      "source": "https://github.com/tokio-rs/tokio/tree/01a7f1dfabc93293743701074752ff0d8e787595/tokio-macros",
+      "source": "https://github.com/tokio-rs/tokio/tree/4308c74a65218e8ebea1a84e09c0ba4b0882f881/tokio-macros",
       "systems": [
         "linux",
         "macos",
@@ -6819,6 +7629,23 @@
     },
     {
       "kind": "crate",
+      "name": "toml",
+      "version": "0.5.11",
+      "declared": "MIT OR Apache-2.0",
+      "license": "MIT OR Apache-2.0",
+      "source": "https://github.com/toml-rs/toml/tree/0c2004aaa5d273075809428d8d7e3fc595141ef5/crates/toml",
+      "systems": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "texts": [
+        "378f5840b258.txt",
+        "a60eea817514.txt"
+      ]
+    },
+    {
+      "kind": "crate",
       "name": "tower",
       "version": "0.5.3",
       "declared": "MIT",
@@ -6836,10 +7663,10 @@
     {
       "kind": "crate",
       "name": "tower-http",
-      "version": "0.6.8",
+      "version": "0.6.11",
       "declared": "MIT",
       "license": "MIT",
-      "source": "https://github.com/tower-rs/tower-http/tree/33166c8104be9b40ec15c480503d50d8c2312062/tower-http",
+      "source": "https://github.com/tower-rs/tower-http/tree/1d082ef7bdb6d80a2964698804a46c338b4c6a99/tower-http",
       "systems": [
         "linux",
         "macos",
@@ -6981,6 +7808,40 @@
     },
     {
       "kind": "crate",
+      "name": "turboshake",
+      "version": "0.7.1",
+      "declared": "MIT OR Apache-2.0",
+      "license": "MIT OR Apache-2.0",
+      "source": "https://github.com/RustCrypto/XOFs/tree/8f3e56dc4e197b8adbc3d5a9ed109e326d6b159c/turboshake",
+      "systems": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "texts": [
+        "083cb05a34eb.txt",
+        "a9040321c371.txt"
+      ]
+    },
+    {
+      "kind": "crate",
+      "name": "type-map",
+      "version": "0.5.1",
+      "declared": "MIT OR Apache-2.0",
+      "license": "MIT OR Apache-2.0",
+      "source": "https://github.com/kardeiz/type-map/tree/d3ab3e642736d87f3fa8b1e6c8f13a93fcfb72e1",
+      "systems": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "texts": [
+        "1e932f2af080.txt",
+        "5c18446aec2f.txt"
+      ]
+    },
+    {
+      "kind": "crate",
       "name": "typed-path",
       "version": "0.13.0",
       "declared": "MIT OR Apache-2.0",
@@ -7016,11 +7877,45 @@
     },
     {
       "kind": "crate",
-      "name": "unicase",
-      "version": "2.9.0",
+      "name": "unic-langid",
+      "version": "0.9.6",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/seanmonstar/unicase/tree/3101cfd168190b60bf445dee32c5a20bd74996e0",
+      "source": "https://github.com/zbraniecki/unic-locale/tree/4f37b35b55ab2354319abe11db6e84fe83abe895/unic-langid",
+      "systems": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "texts": [
+        "23f18e03dc49.txt",
+        "a60eea817514.txt"
+      ]
+    },
+    {
+      "kind": "crate",
+      "name": "unic-langid-impl",
+      "version": "0.9.6",
+      "declared": "MIT OR Apache-2.0",
+      "license": "MIT OR Apache-2.0",
+      "source": "https://github.com/zbraniecki/unic-locale/tree/4f37b35b55ab2354319abe11db6e84fe83abe895/unic-langid-impl",
+      "systems": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "texts": [
+        "23f18e03dc49.txt",
+        "a60eea817514.txt"
+      ]
+    },
+    {
+      "kind": "crate",
+      "name": "unicase",
+      "version": "2.10.0",
+      "declared": "MIT OR Apache-2.0",
+      "license": "MIT OR Apache-2.0",
+      "source": "https://github.com/seanmonstar/unicase/tree/1e739ff80fe2297c52efda9d05f0bea1038a7eb9",
       "systems": [
         "linux",
         "macos",
@@ -7034,10 +7929,10 @@
     {
       "kind": "crate",
       "name": "unicode-ident",
-      "version": "1.0.24",
+      "version": "1.0.27",
       "declared": "(MIT OR Apache-2.0) AND Unicode-3.0",
       "license": "(MIT OR Apache-2.0) AND Unicode-3.0",
-      "source": "https://github.com/dtolnay/unicode-ident/tree/5b54a632702b5744a1c40ea01c127c0ac0498172",
+      "source": "https://github.com/dtolnay/unicode-ident/tree/c1ac3afb721f3cea6527bc2255340a04d0de3ca0",
       "systems": [
         "linux",
         "macos",
@@ -7052,10 +7947,10 @@
     {
       "kind": "crate",
       "name": "unicode-normalization",
-      "version": "0.1.25",
-      "declared": "MIT OR Apache-2.0",
+      "version": "0.1.26",
+      "declared": "(MIT OR Apache-2.0) AND Unicode-3.0",
       "license": "(MIT OR Apache-2.0) AND Unicode-3.0",
-      "source": "https://github.com/unicode-rs/unicode-normalization/tree/277de760b369271af9d842dcdcc55bfbaad9b3ff",
+      "source": "https://github.com/unicode-rs/unicode-normalization/tree/16c9597b73ec5b6b8ed55f4249a5ac854892544c",
       "systems": [
         "linux",
         "macos",
@@ -7071,10 +7966,10 @@
     {
       "kind": "crate",
       "name": "unicode-segmentation",
-      "version": "1.13.2",
+      "version": "1.13.3",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/unicode-rs/unicode-segmentation/tree/d446fa8f0089b10fb1f971a452e7ccd995646f7a",
+      "source": "https://github.com/unicode-rs/unicode-segmentation/tree/66a032fd8d667bc47ac5b640b151dff3f5356d07",
       "systems": [
         "linux",
         "macos",
@@ -7107,6 +8002,23 @@
     {
       "kind": "crate",
       "name": "universal-hash",
+      "version": "0.5.1",
+      "declared": "MIT OR Apache-2.0",
+      "license": "MIT OR Apache-2.0",
+      "source": "https://github.com/RustCrypto/traits/tree/742af86f821d7f79e76962d302c819b14622a485/universal-hash",
+      "systems": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "texts": [
+        "6b50510a0400.txt",
+        "a9040321c371.txt"
+      ]
+    },
+    {
+      "kind": "crate",
+      "name": "universal-hash",
       "version": "0.6.1",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
@@ -7124,26 +8036,10 @@
     {
       "kind": "crate",
       "name": "untrusted",
-      "version": "0.7.1",
-      "declared": "ISC",
-      "license": "ISC",
-      "source": "https://github.com/briansmith/untrusted/tree/194fa524b08947c87bef606b356da7f424a0fdc7",
-      "systems": [
-        "linux",
-        "macos",
-        "windows"
-      ],
-      "texts": [
-        "7abd9b6960dc.txt"
-      ]
-    },
-    {
-      "kind": "crate",
-      "name": "untrusted",
       "version": "0.9.0",
       "declared": "ISC",
       "license": "ISC",
-      "source": "https://github.com/briansmith/untrusted/tree/b7c4aea36ca2ddcec71c323fb7b27d5724d73f3a",
+      "source": "https://github.com/briansmith/untrusted/tree/89c8b8415f692d3803d183fc5fbf9ec08a6adcf4",
       "systems": [
         "linux",
         "macos",
@@ -7172,45 +8068,11 @@
     },
     {
       "kind": "crate",
-      "name": "ureq",
-      "version": "3.5.0",
-      "declared": "MIT OR Apache-2.0",
-      "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/algesten/ureq/tree/1bd534e8aa0ba34b1ab33982c109de09ba54e1cb",
-      "systems": [
-        "linux",
-        "macos",
-        "windows"
-      ],
-      "texts": [
-        "7e5886959f67.txt",
-        "c71d239df917.txt"
-      ]
-    },
-    {
-      "kind": "crate",
-      "name": "ureq-proto",
-      "version": "0.6.5",
-      "declared": "MIT OR Apache-2.0",
-      "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/algesten/ureq-proto/tree/9448eeaedfffacda03aa51cfef5e6659b7f69d93",
-      "systems": [
-        "linux",
-        "macos",
-        "windows"
-      ],
-      "texts": [
-        "5b460f37be48.txt",
-        "c71d239df917.txt"
-      ]
-    },
-    {
-      "kind": "crate",
       "name": "url",
-      "version": "2.5.8",
+      "version": "2.5.9",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/servo/rust-url/tree/d6ea13c5f8e7e6e627f6390161b3e185bda5e5ce/url",
+      "source": "https://github.com/servo/rust-url/tree/ad1c66cbff6e318393d872641e30589ff9687b9c/url",
       "systems": [
         "linux",
         "macos",
@@ -7223,28 +8085,11 @@
     },
     {
       "kind": "crate",
-      "name": "utf8-zero",
-      "version": "0.8.1",
-      "declared": "MIT OR Apache-2.0",
-      "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/algesten/utf8-zero/tree/b6967a15edb15bde05b587f23783109c92acc0bb",
-      "systems": [
-        "linux",
-        "macos",
-        "windows"
-      ],
-      "texts": [
-        "23f18e03dc49.txt",
-        "62c7a1e35f56.txt"
-      ]
-    },
-    {
-      "kind": "crate",
       "name": "utf8_iter",
-      "version": "1.0.4",
+      "version": "1.1.0",
       "declared": "Apache-2.0 OR MIT",
       "license": "Apache-2.0 OR MIT",
-      "source": "https://github.com/hsivonen/utf8_iter/tree/6b604ea2365bd535fb66eb4bfe92a9e00e333090",
+      "source": "https://github.com/hsivonen/utf8_iter/tree/17ac91ec5c6e18cf31a38dc1c0a704aebd35bb1f",
       "systems": [
         "linux",
         "macos",
@@ -7258,11 +8103,29 @@
     },
     {
       "kind": "crate",
-      "name": "uuid",
-      "version": "1.24.0",
+      "name": "utf_types",
+      "version": "1.0.0",
       "declared": "Apache-2.0 OR MIT",
       "license": "Apache-2.0 OR MIT",
-      "source": "https://github.com/uuid-rs/uuid/tree/6a8aeab3d02838f6fef71e69cdfda963e8c4158b",
+      "source": "https://github.com/hsivonen/utf_types/tree/3e8dc643be477f9f0be8cfa21e519b742649fa80",
+      "systems": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "texts": [
+        "3210be7332b5.txt",
+        "3fa4ca83dcc9.txt",
+        "c71d239df917.txt"
+      ]
+    },
+    {
+      "kind": "crate",
+      "name": "uuid",
+      "version": "1.29.3",
+      "declared": "Apache-2.0 OR MIT",
+      "license": "Apache-2.0 OR MIT",
+      "source": "https://github.com/uuid-rs/uuid/tree/266c044a9cd9845de011251525f45a6bee341774",
       "systems": [
         "linux",
         "macos",
@@ -7270,8 +8133,7 @@
       ],
       "texts": [
         "436bc5a105d8.txt",
-        "a60eea817514.txt",
-        "b4b2c0de2a05.txt"
+        "a60eea817514.txt"
       ]
     },
     {
@@ -7340,10 +8202,10 @@
     {
       "kind": "crate",
       "name": "walkdir",
-      "version": "2.5.0",
+      "version": "2.5.1",
       "declared": "Unlicense OR MIT",
       "license": "Unlicense OR MIT",
-      "source": "https://github.com/BurntSushi/walkdir/tree/4f26be4d450910916ea11533b2efc52b9a6483bc",
+      "source": "https://github.com/BurntSushi/walkdir/tree/c00aa730c3e58ebe9677052c5f123f80d53fc9ff",
       "systems": [
         "linux",
         "macos",
@@ -7390,10 +8252,10 @@
     {
       "kind": "crate",
       "name": "webpki-roots",
-      "version": "1.0.10",
+      "version": "1.0.12",
       "declared": "CDLA-Permissive-2.0",
       "license": "CDLA-Permissive-2.0",
-      "source": "https://github.com/rustls/webpki-roots/tree/70760478b9d3ea729b22faa0b5324da38a297c1c/webpki-roots",
+      "source": "https://github.com/rustls/webpki-roots/tree/b5d2438fce188490ae60193c187a3b0b02f61d54/webpki-roots",
       "systems": [
         "linux",
         "macos",
@@ -7440,7 +8302,7 @@
       "version": "0.62.2",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/microsoft/windows-rs/tree/d468916ac27a36fb8a12bafc1bf5c0ec2fe92238/crates/libs/windows",
+      "source": "https://github.com/microsoft/windows-rs/tree/32c3144490c016fe496a0aed769bce60987a2e9d/crates/libs/windows",
       "systems": [
         "windows"
       ],
@@ -7455,7 +8317,7 @@
       "version": "0.3.2",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/microsoft/windows-rs/tree/d468916ac27a36fb8a12bafc1bf5c0ec2fe92238/crates/libs/collections",
+      "source": "https://github.com/microsoft/windows-rs/tree/32c3144490c016fe496a0aed769bce60987a2e9d/crates/libs/collections",
       "systems": [
         "windows"
       ],
@@ -7470,7 +8332,7 @@
       "version": "0.62.2",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/microsoft/windows-rs/tree/d468916ac27a36fb8a12bafc1bf5c0ec2fe92238/crates/libs/core",
+      "source": "https://github.com/microsoft/windows-rs/tree/32c3144490c016fe496a0aed769bce60987a2e9d/crates/libs/core",
       "systems": [
         "windows"
       ],
@@ -7485,7 +8347,7 @@
       "version": "0.3.2",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/microsoft/windows-rs/tree/d468916ac27a36fb8a12bafc1bf5c0ec2fe92238/crates/libs/future",
+      "source": "https://github.com/microsoft/windows-rs/tree/32c3144490c016fe496a0aed769bce60987a2e9d/crates/libs/future",
       "systems": [
         "windows"
       ],
@@ -7500,7 +8362,7 @@
       "version": "0.60.2",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/microsoft/windows-rs/tree/d468916ac27a36fb8a12bafc1bf5c0ec2fe92238/crates/libs/implement",
+      "source": "https://github.com/microsoft/windows-rs/tree/32c3144490c016fe496a0aed769bce60987a2e9d/crates/libs/implement",
       "systems": [
         "windows"
       ],
@@ -7515,7 +8377,7 @@
       "version": "0.59.3",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/microsoft/windows-rs/tree/d468916ac27a36fb8a12bafc1bf5c0ec2fe92238/crates/libs/interface",
+      "source": "https://github.com/microsoft/windows-rs/tree/32c3144490c016fe496a0aed769bce60987a2e9d/crates/libs/interface",
       "systems": [
         "windows"
       ],
@@ -7545,7 +8407,7 @@
       "version": "0.3.1",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/microsoft/windows-rs/tree/d468916ac27a36fb8a12bafc1bf5c0ec2fe92238/crates/libs/numerics",
+      "source": "https://github.com/microsoft/windows-rs/tree/32c3144490c016fe496a0aed769bce60987a2e9d/crates/libs/numerics",
       "systems": [
         "windows"
       ],
@@ -7560,7 +8422,7 @@
       "version": "0.6.1",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/microsoft/windows-rs/tree/d468916ac27a36fb8a12bafc1bf5c0ec2fe92238/crates/libs/registry",
+      "source": "https://github.com/microsoft/windows-rs/tree/32c3144490c016fe496a0aed769bce60987a2e9d/crates/libs/registry",
       "systems": [
         "windows"
       ],
@@ -7575,7 +8437,7 @@
       "version": "0.4.1",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/microsoft/windows-rs/tree/d468916ac27a36fb8a12bafc1bf5c0ec2fe92238/crates/libs/result",
+      "source": "https://github.com/microsoft/windows-rs/tree/32c3144490c016fe496a0aed769bce60987a2e9d/crates/libs/result",
       "systems": [
         "windows"
       ],
@@ -7590,7 +8452,7 @@
       "version": "0.5.1",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/microsoft/windows-rs/tree/d468916ac27a36fb8a12bafc1bf5c0ec2fe92238/crates/libs/strings",
+      "source": "https://github.com/microsoft/windows-rs/tree/32c3144490c016fe496a0aed769bce60987a2e9d/crates/libs/strings",
       "systems": [
         "windows"
       ],
@@ -7620,7 +8482,7 @@
       "version": "0.60.2",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/microsoft/windows-rs/tree/3d19e0068cc80b7076f3aa945a9e0a46da0bfa62/crates/libs/sys",
+      "source": "https://github.com/microsoft/windows-rs/tree/4b8893b307719ec23cce698269ca572ef301dc5c/crates/libs/sys",
       "systems": [
         "windows"
       ],
@@ -7635,7 +8497,7 @@
       "version": "0.61.2",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/microsoft/windows-rs/tree/d468916ac27a36fb8a12bafc1bf5c0ec2fe92238/crates/libs/sys",
+      "source": "https://github.com/microsoft/windows-rs/tree/32c3144490c016fe496a0aed769bce60987a2e9d/crates/libs/sys",
       "systems": [
         "windows"
       ],
@@ -7665,7 +8527,7 @@
       "version": "0.53.5",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/microsoft/windows-rs/tree/65c0c07b5b88ac031cf56acddd9f892efee1634a/crates/libs/targets",
+      "source": "https://github.com/microsoft/windows-rs/tree/32c3144490c016fe496a0aed769bce60987a2e9d/crates/libs/targets",
       "systems": [
         "windows"
       ],
@@ -7710,7 +8572,7 @@
       "version": "0.53.1",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/microsoft/windows-rs/tree/65c0c07b5b88ac031cf56acddd9f892efee1634a/crates/targets/x86_64_msvc",
+      "source": "https://github.com/microsoft/windows-rs/tree/d468916ac27a36fb8a12bafc1bf5c0ec2fe92238/crates/targets/x86_64_msvc",
       "systems": [
         "windows"
       ],
@@ -7736,10 +8598,10 @@
     {
       "kind": "crate",
       "name": "wnaf",
-      "version": "0.14.0",
+      "version": "0.14.1",
       "declared": "Apache-2.0 OR MIT",
       "license": "Apache-2.0 OR MIT",
-      "source": "https://github.com/RustCrypto/elliptic-curves/tree/7f576df6998ab2f5928adce3e793301a836e1fe0/wnaf",
+      "source": "https://github.com/RustCrypto/elliptic-curves/tree/f722e37cee96e31e1b98b970f58bde43ef1a7b88/wnaf",
       "systems": [
         "linux",
         "macos",
@@ -7753,10 +8615,10 @@
     {
       "kind": "crate",
       "name": "writeable",
-      "version": "0.6.2",
+      "version": "0.6.4",
       "declared": "Unicode-3.0",
       "license": "Unicode-3.0",
-      "source": "https://github.com/unicode-org/icu4x/tree/039b55e3e76811d1ac2a559de03c0c5c5ff2b15f/utils/writeable",
+      "source": "https://github.com/unicode-org/icu4x/tree/a14f2dad852be26bad277ae704abf27a15cbfed1/utils/writeable",
       "systems": [
         "linux",
         "macos",
@@ -7768,11 +8630,61 @@
     },
     {
       "kind": "crate",
-      "name": "xattr",
-      "version": "1.6.1",
+      "name": "x-wing",
+      "version": "0.1.1",
+      "declared": "Apache-2.0 OR MIT",
+      "license": "Apache-2.0 OR MIT",
+      "source": "https://github.com/RustCrypto/KEMs/tree/086c295975026cc9fcecc508f38cdcb9a08d4906/x-wing",
+      "systems": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "texts": [
+        "a9040321c371.txt",
+        "d0fb27c23e80.txt"
+      ]
+    },
+    {
+      "kind": "crate",
+      "name": "x25519-dalek",
+      "version": "3.0.0",
+      "declared": "BSD-3-Clause",
+      "license": "BSD-3-Clause",
+      "source": "https://github.com/dalek-cryptography/curve25519-dalek/tree/07bef73ff85998a206cd2cea7f2605c801d0d1c9/x25519-dalek",
+      "systems": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "texts": [
+        "6fe6d6a54d01.txt"
+      ]
+    },
+    {
+      "kind": "crate",
+      "name": "x509-parser",
+      "version": "0.18.1",
       "declared": "MIT OR Apache-2.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/Stebalien/xattr/tree/3e1914f5dac41437db1fed74f6284fd84cb26b26",
+      "source": "https://github.com/rusticata/x509-parser/tree/33b15d2db5a19b15c17bb15fa57b08691316ee95",
+      "systems": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "texts": [
+        "a5c61b93b6ee.txt",
+        "a60eea817514.txt"
+      ]
+    },
+    {
+      "kind": "crate",
+      "name": "xattr",
+      "version": "1.7.0",
+      "declared": "MIT OR Apache-2.0",
+      "license": "MIT OR Apache-2.0",
+      "source": "https://github.com/Stebalien/xattr/tree/c0d3de0d4229e496584c4beb5882cbb1739f0632",
       "systems": [
         "linux",
         "macos"
@@ -7801,11 +8713,28 @@
     },
     {
       "kind": "crate",
+      "name": "yasna",
+      "version": "0.6.0",
+      "declared": "MIT OR Apache-2.0",
+      "license": "MIT OR Apache-2.0",
+      "source": "https://github.com/qnighy/yasna.rs/tree/3c7f2ba61cfb59c478137051a7e79ad8af0e2247",
+      "systems": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "texts": [
+        "2a7df90e60fd.txt",
+        "a60eea817514.txt"
+      ]
+    },
+    {
+      "kind": "crate",
       "name": "yoke",
-      "version": "0.8.1",
+      "version": "0.8.4",
       "declared": "Unicode-3.0",
       "license": "Unicode-3.0",
-      "source": "https://github.com/unicode-org/icu4x/tree/35400b48e393030538e7d4ebd13ac0e5e2d2cd2f/utils/yoke",
+      "source": "https://github.com/unicode-org/icu4x/tree/031d9e89f6a3fd26a14491e090729d46094328fd/utils/yoke",
       "systems": [
         "linux",
         "macos",
@@ -7818,10 +8747,10 @@
     {
       "kind": "crate",
       "name": "yoke-derive",
-      "version": "0.8.1",
+      "version": "0.8.4",
       "declared": "Unicode-3.0",
       "license": "Unicode-3.0",
-      "source": "https://github.com/unicode-org/icu4x/tree/35400b48e393030538e7d4ebd13ac0e5e2d2cd2f/utils/yoke/derive",
+      "source": "https://github.com/unicode-org/icu4x/tree/a59ab860d4bda548e94dfbf992d87fe1f761bc55/utils/yoke/derive",
       "systems": [
         "linux",
         "macos",
@@ -7834,10 +8763,10 @@
     {
       "kind": "crate",
       "name": "zerocopy",
-      "version": "0.8.48",
+      "version": "0.8.64",
       "declared": "BSD-2-Clause OR Apache-2.0 OR MIT",
       "license": "BSD-2-Clause OR Apache-2.0 OR MIT",
-      "source": "https://github.com/google/zerocopy/tree/aa7c31671cb5ce509551edafa23c6865df83b180",
+      "source": "https://github.com/google/zerocopy/tree/2a2de7378759cdcc2ccb9e0d4b408cf6d9126b17/zerocopy",
       "systems": [
         "linux",
         "macos",
@@ -7852,10 +8781,10 @@
     {
       "kind": "crate",
       "name": "zerocopy-derive",
-      "version": "0.8.48",
+      "version": "0.8.64",
       "declared": "BSD-2-Clause OR Apache-2.0 OR MIT",
       "license": "BSD-2-Clause OR Apache-2.0 OR MIT",
-      "source": "https://github.com/google/zerocopy/tree/aa7c31671cb5ce509551edafa23c6865df83b180/zerocopy-derive",
+      "source": "https://github.com/google/zerocopy/tree/2a2de7378759cdcc2ccb9e0d4b408cf6d9126b17/zerocopy/zerocopy-derive",
       "systems": [
         "linux",
         "macos",
@@ -7870,10 +8799,10 @@
     {
       "kind": "crate",
       "name": "zerofrom",
-      "version": "0.1.6",
+      "version": "0.1.8",
       "declared": "Unicode-3.0",
       "license": "Unicode-3.0",
-      "source": "https://github.com/unicode-org/icu4x/tree/35400b48e393030538e7d4ebd13ac0e5e2d2cd2f/utils/zerofrom",
+      "source": "https://github.com/unicode-org/icu4x/tree/e9575f7e4b5aeddfeeb87ada5d3e715950e8233e/utils/zerofrom",
       "systems": [
         "linux",
         "macos",
@@ -7886,10 +8815,10 @@
     {
       "kind": "crate",
       "name": "zerofrom-derive",
-      "version": "0.1.6",
+      "version": "0.1.8",
       "declared": "Unicode-3.0",
       "license": "Unicode-3.0",
-      "source": "https://github.com/unicode-org/icu4x/tree/35400b48e393030538e7d4ebd13ac0e5e2d2cd2f/utils/zerofrom/derive",
+      "source": "https://github.com/unicode-org/icu4x/tree/ce235d80cf7cbd028e8bd59920420e1203b205b3/utils/zerofrom/derive",
       "systems": [
         "linux",
         "macos",
@@ -7902,10 +8831,10 @@
     {
       "kind": "crate",
       "name": "zeroize",
-      "version": "1.9.1",
+      "version": "1.9.2",
       "declared": "Apache-2.0 OR MIT",
       "license": "Apache-2.0 OR MIT",
-      "source": "https://github.com/RustCrypto/utils/tree/34a6ebcb9b920ec7ae5809e470fce94fe7c0cb55/zeroize",
+      "source": "https://github.com/RustCrypto/utils/tree/c66481d9952cb8f363e7140c7122e3d238581ca6/zeroize",
       "systems": [
         "linux",
         "macos",
@@ -7936,10 +8865,10 @@
     {
       "kind": "crate",
       "name": "zerotrie",
-      "version": "0.2.3",
+      "version": "0.2.5",
       "declared": "Unicode-3.0",
       "license": "Unicode-3.0",
-      "source": "https://github.com/unicode-org/icu4x/tree/039b55e3e76811d1ac2a559de03c0c5c5ff2b15f/utils/zerotrie",
+      "source": "https://github.com/unicode-org/icu4x/tree/a14f2dad852be26bad277ae704abf27a15cbfed1/utils/zerotrie",
       "systems": [
         "linux",
         "macos",
@@ -7952,10 +8881,10 @@
     {
       "kind": "crate",
       "name": "zerovec",
-      "version": "0.11.5",
+      "version": "0.11.9",
       "declared": "Unicode-3.0",
       "license": "Unicode-3.0",
-      "source": "https://github.com/unicode-org/icu4x/tree/35400b48e393030538e7d4ebd13ac0e5e2d2cd2f/utils/zerovec",
+      "source": "https://github.com/unicode-org/icu4x/tree/031d9e89f6a3fd26a14491e090729d46094328fd/utils/zerovec",
       "systems": [
         "linux",
         "macos",
@@ -7968,10 +8897,10 @@
     {
       "kind": "crate",
       "name": "zerovec-derive",
-      "version": "0.11.2",
+      "version": "0.11.7",
       "declared": "Unicode-3.0",
       "license": "Unicode-3.0",
-      "source": "https://github.com/unicode-org/icu4x/tree/35400b48e393030538e7d4ebd13ac0e5e2d2cd2f/utils/zerovec/derive",
+      "source": "https://github.com/unicode-org/icu4x/tree/031d9e89f6a3fd26a14491e090729d46094328fd/utils/zerovec/derive",
       "systems": [
         "linux",
         "macos",
@@ -7984,10 +8913,10 @@
     {
       "kind": "crate",
       "name": "zlib-rs",
-      "version": "0.6.3",
+      "version": "0.6.8",
       "declared": "Zlib",
       "license": "Zlib",
-      "source": "https://github.com/trifectatechfoundation/zlib-rs/tree/e00c7acb20a98b193892ecf67a3bd0da37058d59/zlib-rs",
+      "source": "https://github.com/trifectatechfoundation/zlib-rs/tree/0254e07204884bfc902d6ebb68c8b703d0ea49cf/zlib-rs",
       "systems": [
         "linux",
         "macos",
@@ -8000,10 +8929,10 @@
     {
       "kind": "crate",
       "name": "zmij",
-      "version": "1.0.21",
+      "version": "1.0.23",
       "declared": "MIT",
       "license": "MIT",
-      "source": "https://github.com/dtolnay/zmij/tree/6531ba31ccf5d14b604ca41f6e2414a8dd779af0",
+      "source": "https://github.com/dtolnay/zmij/tree/7b7cc48b58028e8af7be87e94c0c1c8936f1a57c",
       "systems": [
         "linux",
         "macos",
@@ -8016,10 +8945,10 @@
     {
       "kind": "crate",
       "name": "zstd",
-      "version": "0.13.4",
+      "version": "0.13.5",
       "declared": "BSD-3-Clause",
       "license": "BSD-3-Clause",
-      "source": "https://github.com/gyscos/zstd-rs/tree/357eb72b038676f8609dcb9e3f727e7da050e055",
+      "source": "https://github.com/gyscos/zstd-rs/tree/e5dde1189a18aa29e1eaf95962888653ac90a14b",
       "systems": [
         "linux",
         "windows"
@@ -8031,10 +8960,10 @@
     {
       "kind": "crate",
       "name": "zstd",
-      "version": "0.14.0",
+      "version": "0.14.4",
       "declared": "BSD-3-Clause",
       "license": "BSD-3-Clause",
-      "source": "https://github.com/gyscos/zstd-rs/tree/648acb476da66b4bb856043c9b8ea1fdbfe69093",
+      "source": "https://github.com/gyscos/zstd-rs/tree/5c4970b9ca1735b1bb19008729d5f4538fbdbc23",
       "systems": [
         "linux",
         "macos",
@@ -8047,43 +8976,41 @@
     {
       "kind": "crate",
       "name": "zstd-safe",
-      "version": "7.4.0",
+      "version": "7.4.1",
       "declared": "BSD-3-Clause",
       "license": "BSD-3-Clause",
-      "source": "https://github.com/gyscos/zstd-rs/tree/357eb72b038676f8609dcb9e3f727e7da050e055/zstd-safe",
+      "source": "https://github.com/gyscos/zstd-rs/tree/e5dde1189a18aa29e1eaf95962888653ac90a14b/zstd-safe",
       "systems": [
         "linux",
         "windows"
       ],
       "texts": [
-        "bf7017a73a95.txt",
         "ce4868c8e4eb.txt"
       ]
     },
     {
       "kind": "crate",
       "name": "zstd-safe",
-      "version": "8.0.0",
+      "version": "8.3.0",
       "declared": "BSD-3-Clause",
       "license": "BSD-3-Clause",
-      "source": "https://github.com/gyscos/zstd-rs/tree/648acb476da66b4bb856043c9b8ea1fdbfe69093/zstd-safe",
+      "source": "https://github.com/gyscos/zstd-rs/tree/5c4970b9ca1735b1bb19008729d5f4538fbdbc23/zstd-safe",
       "systems": [
         "linux",
         "macos",
         "windows"
       ],
       "texts": [
-        "bf7017a73a95.txt",
         "ce4868c8e4eb.txt"
       ]
     },
     {
       "kind": "crate",
       "name": "zstd-sys",
-      "version": "2.1.2+zstd.1.5.7",
-      "declared": "BSD-3-Clause",
-      "license": "BSD-3-Clause",
-      "source": "https://github.com/gyscos/zstd-rs/tree/75bc74045a2f6ea0439aeed7e159a266da20aac0/zstd-safe/zstd-sys",
+      "version": "2.1.3+zstd.1.5.7",
+      "declared": "BSD-3-Clause AND BSD-2-Clause",
+      "license": "BSD-3-Clause AND BSD-2-Clause",
+      "source": "https://github.com/gyscos/zstd-rs/tree/5c4970b9ca1735b1bb19008729d5f4538fbdbc23/zstd-safe/zstd-sys",
       "systems": [
         "linux",
         "macos",
@@ -8091,6 +9018,7 @@
       ],
       "texts": [
         "705526649763.txt",
+        "982cd76c8a6b.txt",
         "bf7017a73a95.txt",
         "ce4868c8e4eb.txt"
       ]
@@ -8394,9 +9322,24 @@
     {
       "kind": "module",
       "name": "github.com/superradcompany/microsandbox/sdk/go",
-      "version": "v0.7.14",
+      "version": "v0.8.7",
       "license": "Apache-2.0",
-      "source": "https://pkg.go.dev/github.com/superradcompany/microsandbox/sdk/go@v0.7.14",
+      "source": "https://pkg.go.dev/github.com/superradcompany/microsandbox/sdk/go@v0.8.7",
+      "systems": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "texts": [
+        "a276ca3381fe.txt"
+      ]
+    },
+    {
+      "kind": "module",
+      "name": "github.com/superradcompany/microsandbox/sdk/go/core",
+      "version": "v0.8.7",
+      "license": "Apache-2.0",
+      "source": "https://pkg.go.dev/github.com/superradcompany/microsandbox/sdk/go/core@v0.8.7",
       "systems": [
         "linux",
         "macos",
@@ -8741,9 +9684,9 @@
     {
       "kind": "other",
       "name": "Rust standard library",
-      "version": "1.99.1",
+      "version": "1.100.1",
       "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/rust-lang/rust/tree/1.99.1/library",
+      "source": "https://github.com/rust-lang/rust/tree/1.100.1/library",
       "systems": [
         "linux",
         "macos",
@@ -8772,7 +9715,7 @@
         "ff8f68cb076c.txt"
       ],
       "marks": [
-        "rustc/58cf8f9c35b355199727627d07ae34a4e2846d67",
+        "rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf",
         "addr2line-0.27.1",
         "gimli-0.34.0",
         "hashbrown-0.17.1",
@@ -8799,8 +9742,8 @@
       "note": "go/internal/base/language_aliases.json lists codes from its tables, which come from the Unicode CLDR"
     }
   ],
-  "native_sdk": "v0.7.14",
-  "resolved_crates": "bdebcfeddd98",
+  "native_sdk": "v0.8.7",
+  "resolved_crates": "c49f7532cb86",
   "assets": {
     "github.com/superradcompany/microsandbox/sdk/go/internal/bundle/": "github.com/superradcompany/microsandbox/sdk/go",
     "go/internal/base/language_aliases.json": "langcodes and language_data",

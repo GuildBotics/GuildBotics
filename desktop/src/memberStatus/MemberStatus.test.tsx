@@ -369,6 +369,21 @@ describe("member status", () => {
     expect(row).not.toHaveTextContent("T03");
   });
 
+  it("shows an initial Claude request without the fallback link", async () => {
+    renderMemberUsage(
+      {
+        usage: null,
+        check: null,
+        refreshing: true,
+        machines: [{ machine: "runner-123", usage: null }],
+      },
+      "claude",
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Sample" }));
+    expect(await screen.findAllByText("Checking usage…")).toHaveLength(2);
+    expect(screen.queryByText(/claude.ai/)).toBeNull();
+  });
+
   it.each(["ja", "en"])(
     "shows where to check Claude usage without a reading in %s",
     async (language) => {

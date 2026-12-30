@@ -211,8 +211,19 @@ func (a *API) toolUsage(w http.ResponseWriter, r *http.Request) {
 	}
 	if tool.Name == environment.ClaudeTool {
 		machines := []map[string]any{}
+		refreshing := false
 		for _, m := range a.toolLogin.Status(tool).Machines {
 			row := map[string]any{"machine": m.Machine, "usage": nil}
+			if m.State == environment.ClaudeReady && environment.ClaudeUsageDue(a.now(), m.Usage, m.FailedAt) && a.memberRuns != nil {
+				if app := a.memberApp(); app != nil && app.CISettings().MemberRunsEnabled(m.Machine) {
+					if m.Machine != environment.HubMachine {
+						a.memberRuns.RequestClaudeUsage(m.Machine)
+						refreshing = true
+					} else if a.commands != nil && a.Work.Go(a.commands.ReadClaudeUsage) {
+						refreshing = true
+					}
+				}
+			}
 			if u := m.Usage; u.Valid() {
 				reached := false
 				windows := []map[string]any{}
@@ -235,7 +246,7 @@ func (a *API) toolUsage(w http.ResponseWriter, r *http.Request) {
 			}
 			machines = append(machines, row)
 		}
-		reply(w, http.StatusOK, map[string]any{"agent": tool.Name, "usage": nil, "check": nil, "refreshing": false, "machines": machines})
+		reply(w, http.StatusOK, map[string]any{"agent": tool.Name, "usage": nil, "check": nil, "refreshing": refreshing, "machines": machines})
 		return
 	}
 	probe := a.probe(tool.Name)

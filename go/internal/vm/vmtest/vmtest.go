@@ -144,13 +144,13 @@ func Snapshot(path, manifest string) error {
 
 // Reindex has the runtime index the snapshots in dir.
 func Reindex(ctx context.Context, dir string) error {
-	_, err := msb.Snapshot.Reindex(ctx, dir)
+	_, err := msb.ReindexSnapshots(ctx, dir)
 	return err
 }
 
 // Rows are the paths of the snapshots the runtime's index names.
 func Rows(ctx context.Context) ([]string, error) {
-	handles, err := msb.Snapshot.List(ctx)
+	handles, err := msb.ListSnapshots(ctx)
 	paths := make([]string, len(handles))
 	for i, handle := range handles {
 		paths[i] = handle.Reference()

@@ -82,8 +82,10 @@ github.com/stretchr/objx v0.5.2/go.mod h1:FRsXN1f5AsAjCGJKqEizvkpNtU+EGNCLh3NxZ/
 github.com/stretchr/testify v0.0.0-20161117074351-18a02ba4a312/go.mod h1:a8OnRcib4nhh0OaRAV+Yts87kKdq0PP7pXfy6kDkUVs=
 github.com/stretchr/testify v1.12.1 h1:EuwCh5fleGS7H32xRwO3wRGT7DxrDhLAT6FF8MpWDWE=
 github.com/stretchr/testify v1.12.1/go.mod h1:MDEgiDPPsNp5cuIrHPPCyornHKgEVbtFUmoNlxoYthg=
-github.com/superradcompany/microsandbox/sdk/go v0.7.14 h1:ox+nU7WUXIgFuSMOWf7T/PR6IrGvk+dZ0vG59ek2VAY=
-github.com/superradcompany/microsandbox/sdk/go v0.7.14/go.mod h1:p7Tm/p9zkO7sHO3N8A1fiTVeLB2w/fQoKdYlpN/5neA=
+github.com/superradcompany/microsandbox/sdk/go v0.8.7 h1:4dFycAnGdn7CYcTR8O1uuHgwDkf5RqbLdvc9SQAA87Q=
+github.com/superradcompany/microsandbox/sdk/go v0.8.7/go.mod h1:rt0ulUzXGWCEeSKWgNIezNK7gy4RYhDSa7aoQL51HKQ=
+github.com/superradcompany/microsandbox/sdk/go/core v0.8.7 h1:K+Tjhi6Vkou37qZqMBoXERf0Exk9QLHCjIJDbRPhkPA=
+github.com/superradcompany/microsandbox/sdk/go/core v0.8.7/go.mod h1:UqeGW1GYxxMR/M2b+R+C54jkloA5/JiV6A8PPMUcuE4=
 github.com/yuin/goldmark v1.8.7 h1:XT/tNqCIbabh0ln675w4x3dv04kQBKi8NwYqi9IJaxI=
 github.com/yuin/goldmark v1.8.7/go.mod h1:ip/1k0VRfGynBgxOz0yCqHrbZXhcjxyuS66Brc7iBKg=
 github.com/zalando/go-keyring v0.2.8 h1:6sD/Ucpl7jNq10rM2pgqTs0sZ9V3qMrqfIIy5YPccHs=

@@ -234,6 +234,7 @@ device	go/internal/environment/claudestorage.go retireWorkspace os.RemoveAll x1
 device	go/internal/environment/claudestorage.go sharedVM.collect os.ReadDir x1
 device	go/internal/environment/claudestorage.go sharedVM.reclaim os.Remove x1
 device	go/internal/environment/claudestorage.go sharedVM.track os.Lstat x1
+device	go/internal/environment/claudeusage.go LocalClaude.idleUsage base.TryLock x2
 device	go/internal/environment/claudestorage.go sharedVM.track os.MkdirAll x1
 device	go/internal/environment/claudestorage.go sharedVM.track os.OpenFile x1
 image	go/internal/environment/configuration.go Configuration.Close os.RemoveAll x1

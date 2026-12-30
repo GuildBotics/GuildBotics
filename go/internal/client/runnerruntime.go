@@ -26,18 +26,18 @@ const runtimeReleases = "https://github.com/superradcompany/microsandbox/release
 type runtimeAsset struct{ asset, path, hash string }
 
 var windowsRuntime = [2]runtimeAsset{
-	{"msb-windows-x86_64.exe", "bin/msb.exe", "3b828d85a5168988ac0d3989614a798d79e75268758147f0b2d85301acef8987"},
-	{"libkrunfw-windows-x86_64.dll", "lib/libkrunfw.dll", "985ecbdffdf33f024eaf53b75f6e8f3d8b4d6ffd538e63bc5aca73f4e71b1fb3"},
+	{"msb-windows-x86_64.exe", "bin/msb.exe", "05f8fc16dcd0a680a87b9c18c8cd28ab97f63e4a42e9c97cd6b2ef63750e78ac"},
+	{"libkrunfw-windows-x86_64.dll", "lib/libkrunfw.dll", "3a9d045972633a3a4cccff1afa57bc6036c0febb0f20ceff4561bb06a5013435"},
 }
 
 var linuxRuntime = [2]runtimeAsset{
-	{"msb-linux-x86_64", "bin/msb", "cd9fa9270987f1627cf1fd04205e5e9d8ad3d3075ffc0e98236a2398d8636f3e"},
-	{"libkrunfw-linux-x86_64.so", "lib/libkrunfw.so", "e5480f2feb911c5d9a508559cc13e35983c9811acc2f136e24bb8040461a7a52"},
+	{"msb-linux-x86_64", "bin/msb", "bb2eca72f33bd845c65c7f693d4e12a2e1c0bab3d6c931aef84af6173b15fc5e"},
+	{"libkrunfw-linux-x86_64.so", "lib/libkrunfw.so", "2b7ac057570c7b83ea418ddb88e5b6f1767427c3bf341837cc47123fdc83e161"},
 }
 
 var macRuntime = [2]runtimeAsset{
-	{"msb-darwin-aarch64", "bin/msb", "825e8a1e948b8a578739d66cfddeb9dd02deb17a517eb31de09fceba8b4ab155"},
-	{"libkrunfw-darwin-aarch64.dylib", "lib/libkrunfw.5.dylib", "0104316ba962bb6f4bbf6da882e4b1dc5eb0453af8153c3e636d7433508d80ef"},
+	{"msb-darwin-aarch64", "bin/msb", "5f2392c9ff838fb6df111d9c178592b5362c57eb29401ebdb0f04c6d58fed1ac"},
+	{"libkrunfw-darwin-aarch64.dylib", "lib/libkrunfw.5.dylib", "ffce321daf9a1d17c4d6fe6d54104ccce45815630ae6daa81e281050d8055da7"},
 }
 
 type runnerTarget struct {

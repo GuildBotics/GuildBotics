@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"guildbotics/go/internal/base"
+	"guildbotics/go/internal/branvil"
+	"guildbotics/go/internal/branvil/branviltest"
 	"guildbotics/go/internal/client"
 	"guildbotics/go/internal/environment"
 	"guildbotics/go/internal/environment/choicetest"
@@ -62,7 +64,23 @@ func (m panelMachine) Exec(ctx context.Context, _ vm.Process, _ vm.Stop) (vm.End
 	return vm.Ended{Reply: append(data, '\n')}, err
 }
 
-func TestClaudeUsageFromBothRunningMachines(t *testing.T) {
+type panelHost struct{ *branvil.Service }
+
+func (h panelHost) MemberApp() *branvil.App                          { return h.App }
+func (h panelHost) ServeHTTP(w http.ResponseWriter, r *http.Request) { h.Handler().ServeHTTP(w, r) }
+
+func (m panelVM) Once(ctx context.Context, b vm.Boot, p vm.Process) (vm.Ended, error) {
+	if b.User != "guildbotics-claude" || p.Env["GUILDBOTICS_HOST_URL"] != "" || len(b.Network.HostPorts) != 0 {
+		return vm.Ended{}, os.ErrInvalid
+	}
+	data, err := (panelMachine{panelVM: m}).Capture(ctx, p.Argv, nil, p.Env, 4096)
+	return vm.Ended{Reply: data}, err
+}
+
+func TestClaudeUsageFromBothRunningMachines(t *testing.T) { checkMachineUsage(t, true) }
+func TestClaudeUsageBeforeAnyWork(t *testing.T)           { checkMachineUsage(t, false) }
+
+func checkMachineUsage(t *testing.T, running bool) {
 	check := func(err error) {
 		t.Helper()
 		if err != nil {
@@ -71,9 +89,13 @@ func TestClaudeUsageFromBothRunningMachines(t *testing.T) {
 	}
 	pkg, err := filepath.Abs("../../../guildbotics")
 	check(err)
-	f := servertest.New(t, servertest.Options{Package: pkg, MemberRuns: true})
+	hub := &panelVM{percent: 17, done: make(chan struct{})}
+	f := servertest.New(t, servertest.Options{Package: pkg, MemberRuns: true, Guest: environment.MicroVM{Runtime: hub}})
+	server := branviltest.Start(t, t.TempDir(), &branvil.MemoryVault{})
+	f.API.AttachCodeHost(panelHost{server.Service})
+	check(server.Service.App.CISettings().SetMemberRunsEnabled("remote", true))
 	choicetest.Choose(t, f.Data(), pkg, "claude", "remote")
-	hub := panelVM{home: filepath.Join(f.Data(), "msb"), percent: 17, done: make(chan struct{})}
+	hub.home = filepath.Join(f.Data(), "msb")
 	remote := panelVM{home: t.TempDir(), percent: 61, done: make(chan struct{})}
 	root := t.TempDir()
 	templates := filepath.Join(root, "package", base.BuildVersion(), "templates")
@@ -84,7 +106,8 @@ func TestClaudeUsageFromBothRunningMachines(t *testing.T) {
 	check(err)
 	check(os.MkdirAll(filepath.Join(environment.SnapshotsDir(remote.home), normal.Name("")), 0700))
 	check(os.MkdirAll(filepath.Join(environment.ClaudeSnapshotsDir(remote.home), claude.Name("")), 0700))
-	prep, err := json.Marshal(ci.MemberPreparation{Version: base.BuildVersion(), Enabled: true, Snapshot: new(normal.Name("")), Claude: &ci.ClaudeChoice{Contract: "claude-ai", Chosen: true, Here: true}})
+	check(os.MkdirAll(filepath.Join(environment.ClaudeSnapshotsDir(hub.home), claude.Name("")), 0700))
+	prep, err := json.Marshal(ci.MemberPreparation{ReadClaudeUsage: true, Version: base.BuildVersion(), Enabled: true, Snapshot: new(normal.Name("")), Claude: &ci.ClaudeChoice{Contract: "claude-ai", Chosen: true, Here: true}})
 	check(err)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(prep) }))
 	defer srv.Close()
@@ -96,14 +119,29 @@ func TestClaudeUsageFromBothRunningMachines(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
+	started := make(chan struct{}, 2)
 	finished := make(chan error, 2)
-	for _, machine := range []panelVM{hub, remote} {
+	for _, machine := range []panelVM{*hub, remote} {
 		login(machine.home, "ready")
+		if !running {
+			continue
+		}
 		go func() {
 			guest := environment.MicroVM{Runtime: machine}
-			_, err := guest.Run(ctx, environment.Entry{Claude: &environment.Claude{Person: environment.ClaudePerson, Contract: "claude-ai"}, Boot: vm.Boot{CPUs: 1, MemoryMiB: 1024}})
+			_, err := guest.Run(ctx, environment.Entry{Started: func() { started <- struct{}{} }, Claude: &environment.Claude{Person: environment.ClaudePerson, Contract: "claude-ai"}, Boot: vm.Boot{CPUs: 1, MemoryMiB: 1024}})
 			finished <- err
 		}()
+	}
+	if running {
+		for range 2 {
+			select {
+			case <-started:
+			case err := <-finished:
+				t.Fatalf("early exit: %v", err)
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			}
+		}
 	}
 	read := func() map[string]any {
 		inv := worker.Inventory(ctx, endpoint)
@@ -131,8 +169,10 @@ func TestClaudeUsageFromBothRunningMachines(t *testing.T) {
 	}
 	close(hub.done)
 	close(remote.done)
-	check(<-finished)
-	check(<-finished)
+	if running {
+		check(<-finished)
+		check(<-finished)
+	}
 	rows := read()
 	for name, want := range map[string]float64{environment.HubMachine: 17, "remote": 61} {
 		reading := rows[name].(map[string]any)

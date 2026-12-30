@@ -416,3 +416,72 @@ func TestClaudeUsageFollowsTheChosenMachineAndContract(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestClaudeUsageRequestsRemoteReadingOnlyOnDemand(t *testing.T) {
+	f, s, _ := memberRunFixture(t, nil)
+	pkg := claudeMember(t, f, "fixture-runner")
+	remoteRunners(t, s)
+	r := enrollStandIn(t, s, "fixture-runner")
+	r.claude = &ci.ClaudeLogin{Contract: "claude-ai", State: string(environment.ClaudeReady), ID: "first", Disk: "disk"}
+	r.claim()
+	prepare := func(want bool) {
+		t.Helper()
+		req := must(http.NewRequest("GET", r.base+"/member-runs/preparation", nil))
+		req.Header.Set("Authorization", "Bearer "+r.token)
+		resp := must(http.DefaultClient.Do(req))
+		defer resp.Body.Close()
+		var fields map[string]any
+		if err := json.UnmarshalRead(resp.Body, &fields); err != nil || (fields["read_claude_usage"] == true) != want {
+			t.Fatalf("preparation %d, request %v: %v", resp.StatusCode, fields["read_claude_usage"], err)
+		}
+	}
+	usage := func() map[string]any { return readUsage(t, setupFixture{f, pkg}, "claude", "") }
+	prepare(false)
+	if got := usage(); got["refreshing"] != true {
+		t.Fatal(got)
+	}
+	prepare(true)
+	prepare(false)
+	r.claude.Usage = &base.ClaudeUsage{CheckedAt: time.Now(), Windows: []base.ClaudeWindow{{Window: "week", UsedPercent: 42}}}
+	r.claim()
+	if got := usage(); got["refreshing"] != false || diagnosticFields(t, got["machines"].([]any)[0])["usage"] == nil {
+		t.Fatal(got)
+	}
+	prepare(false)
+	r.claude.Usage.CheckedAt = time.Now().Add(-6 * time.Minute)
+	r.claude.UsageFailedAt = time.Now()
+	r.claim()
+	if got := usage(); got["refreshing"] != false || diagnosticFields(t, got["machines"].([]any)[0])["usage"] == nil {
+		t.Fatal(got)
+	}
+	prepare(false)
+	r.claude.UsageFailedAt = time.Now().Add(-31 * time.Second)
+	r.claim()
+	if got := usage(); got["refreshing"] != true || diagnosticFields(t, got["machines"].([]any)[0])["usage"] == nil {
+		t.Fatal(got)
+	}
+	prepare(true)
+	if err := s.Service.App.CISettings().SetMemberRunsEnabled("fixture-runner", false); err != nil {
+		t.Fatal(err)
+	}
+	if got := usage(); got["refreshing"] != false {
+		t.Fatal(got)
+	}
+	prepare(false)
+	if err := s.Service.App.CISettings().SetMemberRunsEnabled("fixture-runner", true); err != nil {
+		t.Fatal(err)
+	}
+	for _, state := range []environment.ClaudeState{environment.ClaudeSignedOut, environment.ClaudeNotSetUp, environment.ClaudeOtherContract} {
+		r.claude.State = string(state)
+		r.claim()
+		if got := usage(); got["refreshing"] != false || diagnosticFields(t, got["machines"].([]any)[0])["usage"] != nil {
+			t.Fatal(got)
+		}
+		prepare(false)
+	}
+	chooseClaudeOn(t, f, pkg, memberruns.HubRunner)
+	if got := usage(); len(got["machines"].([]any)) != 1 || diagnosticFields(t, got["machines"].([]any)[0])["machine"] != memberruns.HubRunner {
+		t.Fatal(got)
+	}
+	prepare(false)
+}

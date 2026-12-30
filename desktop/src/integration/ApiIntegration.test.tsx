@@ -348,6 +348,33 @@ describe("Service Runtime integration (real client + mock server)", () => {
     expect(card.queryByText(/ \/ 5/)).not.toBeInTheDocument();
   });
 
+  it("keeps telling why the tickets cannot be counted while it reads them again", async () => {
+    const reason = "The code hosting service is not configured.";
+    const server = serviceServer()
+      .json(
+        "GET",
+        "/scheduler/status",
+        runtimeStatus({ scheduler: runtimeUnit({ state: "running", running: true }) }),
+      )
+      .on("GET", "/service/ticket-load", () => ({
+        status: 400,
+        body: { code: "branvil", message: reason },
+      }));
+    const { queryClient } = renderApp(server, "/service");
+    const card = within(await screen.findByRole("region", { name: "Member workers" }));
+    await card.findByText(reason);
+
+    const unanswered = vi.fn(() => new Promise<Response>(() => {}));
+    vi.stubGlobal("fetch", unanswered);
+    await act(async () => {
+      void queryClient.invalidateQueries({ queryKey: ["ticketLoad"] });
+      await vi.waitFor(() => expect(unanswered).toHaveBeenCalled());
+      // The queries tell the screen of the started read in the next task.
+      await new Promise((resolve) => setTimeout(resolve));
+    });
+    expect(card.getByText(reason)).toBeInTheDocument();
+  });
+
   it("sends the real POST /scheduler/stop with the token when running", async () => {
     const server = serviceServer();
     server.json(

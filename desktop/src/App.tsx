@@ -969,13 +969,14 @@ function ServicePage() {
   const schedulerRunning = scheduler.data?.scheduler.state === "running";
   const ticketLoad = useQuery({
     queryKey: ["ticketLoad", scheduler.data?.scheduler.started_at, i18n.language],
-    queryFn: getTicketLoad,
+    // As data, the reason of a failure stays on screen during the next read.
+    queryFn: () => getTicketLoad().catch((error: Error) => error),
     enabled: schedulerRunning,
     refetchInterval: 5000,
   });
   // A stopped service keeps its start time, and with it the last count read.
-  const loadProblem = schedulerRunning ? ticketLoad.error : null;
-  const load = schedulerRunning && !loadProblem ? ticketLoad.data : null;
+  const load = schedulerRunning ? ticketLoad.data : null;
+  const loadProblem = load instanceof Error ? load : null;
   const editMemberSettings = (
     <Button component={WorkspaceNavLink} to="/setup?section=members&tab=patrol" variant="default">
       {t("overview.openMemberPatrolSettings")}
@@ -1179,7 +1180,7 @@ function ServicePage() {
                 members: scheduler.data?.scheduler.active_member_count ?? activeMembers.length,
               }),
             ],
-            ...(load
+            ...(load && !(load instanceof Error)
               ? [
                   [
                     t("service.inProgressTickets"),

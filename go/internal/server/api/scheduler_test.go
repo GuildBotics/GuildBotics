@@ -503,6 +503,16 @@ func TestSchedulerPatrolRunsTicketThroughGuestWindowAndRecordsCompletion(t *test
 	}
 }
 
+func TestTicketLoadExplainsTheMissingTicketService(t *testing.T) {
+	t.Parallel()
+	f, _ := runFixture(t, nil)
+	f.RunService(t)
+	load := f.Call(t, "GET", api.Prefix+"/service/ticket-load", nil)
+	if load.Status != 400 || load.JSON(t)["message"] != base.T("en", "app_api.errors.code_host_not_configured") {
+		t.Fatalf("%d %s", load.Status, load.Body)
+	}
+}
+
 func TestGuestRequiredIOStoresFullMaskedReplayAndRefusesDuplicateOrLockedRedaction(t *testing.T) {
 	t.Parallel()
 	const example = "synthetic-example-value"

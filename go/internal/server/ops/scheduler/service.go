@@ -577,16 +577,20 @@ type TicketLoad struct {
 	Deferred bool `json:"deferred"`
 }
 
-// TicketLoad is nil while the service is stopped or has no tickets to count.
+// TicketLoad is nil while no member runs.
 func (s *Service) TicketLoad(ctx context.Context) (*TicketLoad, error) {
 	s.mu.Lock()
 	run := s.current
 	s.mu.Unlock()
-	// Every member reads the same workspace.
-	if run == nil || len(run.members) == 0 || run.members[0].tickets == nil {
+	if run == nil || len(run.members) == 0 {
 		return nil, nil
 	}
-	count, err := run.members[0].tickets.InProgressTicketCount(ctx)
+	// Every member reads the same workspace.
+	tickets := run.members[0].tickets
+	if tickets == nil {
+		return nil, base.ServiceDiagnostic(base.ServiceUnsupported, "app_api.errors.code_host_not_configured", nil)
+	}
+	count, err := tickets.InProgressTicketCount(ctx)
 	if err != nil {
 		return nil, err
 	}

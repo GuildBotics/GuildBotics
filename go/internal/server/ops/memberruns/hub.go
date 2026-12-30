@@ -213,6 +213,7 @@ type Hub struct {
 	// claudeRefused the logins that work could not use since.
 	claude        map[string]runnerClaude
 	claudeRefused map[string]string
+	usageRequests map[string]time.Time
 	dirty         bool
 	changed       chan struct{}
 }
@@ -261,7 +262,7 @@ func Open(file string, log *slog.Logger) (*Hub, error) {
 	}
 	h := &Hub{file: file, log: log, active: map[string]activeRun{}, locations: locations,
 		runnerSeen: map[string]time.Time{}, changed: make(chan struct{}),
-		claude: map[string]runnerClaude{}, claudeRefused: map[string]string{}}
+		claude: map[string]runnerClaude{}, claudeRefused: map[string]string{}, usageRequests: map[string]time.Time{}}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if compact(h.locations, func(runner string) bool { return runner == HubRunner }) {

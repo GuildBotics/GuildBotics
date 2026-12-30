@@ -1,6 +1,7 @@
 package commands
 
 import (
+	"context"
 	"path/filepath"
 	"slices"
 
@@ -91,4 +92,27 @@ func ToolRefusal(err error, language string) *Refusal {
 	refusal := commandError(environment.Spoken(err, language), nil)
 	refusal.FailureCategory = ToolNotAllowed
 	return refusal
+}
+
+// ReadClaudeUsage rechecks the choice before opening the local runtime.
+func (s *Runner) ReadClaudeUsage(ctx context.Context) {
+	choices, err := environment.ReadChoices(s.ToolLogin.Data, s.Package)
+	if err != nil {
+		return
+	}
+	contract, _, here := choices.Claude(environment.HubMachine)
+	if !here {
+		return
+	}
+	local := environment.LocalClaude{Home: filepath.Join(s.ToolLogin.Data, "msb"), Package: s.Package, Contract: contract}
+	if s.Resolvers != nil {
+		local.Nameservers = s.Resolvers()
+	}
+	if guest, err := s.Guest(ctx); err == nil {
+		if g, ok := guest.(environment.MicroVM); ok {
+			local.Runtime, _ = g.Runtime.(environment.ClaudeRuntime)
+			local.Log = g.Log
+		}
+	}
+	local.ReadUsage(ctx)
 }

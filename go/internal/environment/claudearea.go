@@ -76,8 +76,7 @@ func (g MicroVM) join(ctx context.Context, e *Entry) (*workArea, error) {
 		}
 		key = filepath.Join(home, "workspaces", VolumeKey(e.WorkspaceKey))
 	}
-	value, _ := machinePools.LoadOrStore(key, &machinePool{admit: make(chan struct{}, 1), changed: make(chan struct{})})
-	pool := value.(*machinePool)
+	pool := poolFor(key)
 	return pool.enter(ctx, home, e, func(login string, b vm.Boot) (execution, func(), error) {
 		b.Log = g.Log
 		if login != "" {
@@ -93,6 +92,11 @@ func (g MicroVM) join(ctx context.Context, e *Entry) (*workArea, error) {
 	})
 }
 
+func poolFor(key string) *machinePool {
+	value, _ := machinePools.LoadOrStore(key, &machinePool{admit: make(chan struct{}, 1), changed: make(chan struct{})})
+	return value.(*machinePool)
+}
+
 type startMachine func(string, vm.Boot) (execution, func(), error)
 
 func (pool *machinePool) enter(ctx context.Context, home string, e *Entry, start startMachine) (*workArea, error) {
@@ -100,6 +104,7 @@ func (pool *machinePool) enter(ctx context.Context, home string, e *Entry, start
 	var state ClaudeLogin
 	var login, workspace string
 	if e.Claude != nil {
+		defer pool.readings.admitting()()
 		if err = e.Claude.Apply(&e.Boot, &e.Process); err != nil {
 			return nil, err
 		}
@@ -165,6 +170,9 @@ func (pool *machinePool) enter(ctx context.Context, home string, e *Entry, start
 	if err := a.prepare(ctx, s, e); err != nil {
 		a.release()
 		return nil, err
+	}
+	if !a.isolated {
+		pool.readings.add(a)
 	}
 	return a, nil
 }
@@ -391,6 +399,9 @@ func (a *workArea) close() {
 
 func (a *workArea) release() {
 	pool := a.pool
+	if !a.isolated {
+		pool.readings.remove(a)
+	}
 	s := pool.live
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
