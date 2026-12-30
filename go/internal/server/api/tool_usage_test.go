@@ -320,7 +320,7 @@ func TestClaudeUsageRouteReturnsOnlyMachineReadings(t *testing.T) {
 		return environment.ClaudeMachine{Machine: machine, State: environment.ClaudeReady, Usage: &base.ClaudeUsage{CheckedAt: now, Windows: []base.ClaudeWindow{{Window: "week", UsedPercent: percent, ResetsAt: now.Add(time.Hour)}}}}
 	}
 	machines := []environment.ClaudeMachine{sample(environment.HubMachine, 21), sample("remote", 65)}
-	f.API.SetDiagnosticToolService(&toollogin.Service{ClaudeMachines: func() ([]environment.ClaudeMachine, error) { return machines, nil }})
+	f.API.SetDiagnosticToolService(&toollogin.Service{ClaudeMachines: func(bool) ([]environment.ClaudeMachine, error) { return machines, nil }})
 	got := readUsage(t, f, "claude", "?refresh=true")
 	rows := got["machines"].([]any)
 	if len(rows) != 2 || got["usage"] != nil {

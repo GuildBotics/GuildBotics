@@ -18,10 +18,10 @@ import (
 	"guildbotics/go/internal/branvil/branviltest"
 	"guildbotics/go/internal/client"
 	"guildbotics/go/internal/environment"
-	"guildbotics/go/internal/environment/choicetest"
 	"guildbotics/go/internal/runner"
 	"guildbotics/go/internal/runner/ci"
 	"guildbotics/go/internal/server/api"
+	"guildbotics/go/internal/server/ops/memberruns"
 	"guildbotics/go/internal/server/servertest"
 	"guildbotics/go/internal/vm"
 	"guildbotics/go/internal/wire"
@@ -95,7 +95,18 @@ func checkMachineUsage(t *testing.T, running bool) {
 	server := branviltest.Start(t, t.TempDir(), &branvil.MemoryVault{})
 	f.API.AttachCodeHost(panelHost{server.Service})
 	check(server.Service.App.CISettings().SetMemberRunsEnabled("remote", true))
-	choicetest.Choose(t, f.Data(), pkg, "claude", "remote")
+	choices, err := environment.ReadChoices(f.Data(), pkg)
+	check(err)
+	request := choices.Offered("claude")
+	request.Machines = append(request.Machines, "remote")
+	selectReaders := func(readers []string) {
+		request.UsageMachines = readers
+		response := f.Call(t, "PUT", api.Prefix+"/intelligences/cli-agents/claude/selection", request)
+		if response.Status != 200 {
+			t.Fatal(response.Status, string(response.Body))
+		}
+	}
+	selectReaders([]string{})
 	hub.home = filepath.Join(f.Data(), "msb")
 	remote := panelVM{home: t.TempDir(), percent: 61, done: make(chan struct{})}
 	root := t.TempDir()
@@ -108,9 +119,9 @@ func checkMachineUsage(t *testing.T, running bool) {
 	check(os.MkdirAll(filepath.Join(environment.SnapshotsDir(remote.home), normal.Name("")), 0700))
 	check(os.MkdirAll(filepath.Join(environment.ClaudeSnapshotsDir(remote.home), claude.Name("")), 0700))
 	check(os.MkdirAll(filepath.Join(environment.ClaudeSnapshotsDir(hub.home), claude.Name("")), 0700))
-	prep, err := json.Marshal(ci.MemberPreparation{ReadClaudeUsage: true, Version: base.BuildVersion(), Enabled: true, Snapshot: new(normal.Name("")), Claude: &ci.ClaudeChoice{Contract: "claude-ai", Chosen: true, Here: true}})
-	check(err)
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(prep) }))
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		f.MemberRuns.Request(w, r, memberruns.Machine{Data: f.Data(), Package: pkg}, "remote", branvil.MemberRunnerRoute{Kind: branvil.MemberRunnerPreparation, Enabled: true})
+	}))
 	defer srv.Close()
 	worker := client.NewWorker(client.WorkerOptions{Root: root, VMHome: remote.home, Runtime: remote, Log: slog.New(slog.DiscardHandler)})
 	endpoint := runner.NewAPI(srv.URL, "fixture", nil)
@@ -145,8 +156,6 @@ func checkMachineUsage(t *testing.T, running bool) {
 		}
 	}
 	read := func() map[string]any {
-		inv := worker.Inventory(ctx, endpoint)
-		f.MemberRuns.RemoteClaim("remote", &ci.RunnerReport{MemberRuns: &inv}, nil)
 		response := f.Call(t, "GET", api.Prefix+"/intelligences/cli-agents/claude/usage", nil)
 		result := map[string]any{}
 		for _, raw := range response.JSON(t)["machines"].([]any) {
@@ -155,7 +164,19 @@ func checkMachineUsage(t *testing.T, running bool) {
 		}
 		return result
 	}
+	// The previous poll reported a ready login. The worker's next poll
+	// picks up the Hub's request and reports its own reading.
+	f.MemberRuns.RemoteClaim("remote", &ci.RunnerReport{MemberRuns: &ci.MemberInventory{Claude: &ci.ClaudeLogin{Contract: "claude-ai", State: "ready", ID: "operation", Disk: "disk"}}}, nil)
+	if rows := read(); len(rows) != 0 {
+		t.Fatal(rows)
+	}
+	selectReaders(request.Machines)
+	read()
 	for {
+		inv := worker.Inventory(ctx, endpoint)
+		if inv.Claude != nil && inv.Claude.State == "ready" {
+			f.MemberRuns.RemoteClaim("remote", &ci.RunnerReport{MemberRuns: &inv}, nil)
+		}
 		rows := read()
 		if rows[environment.HubMachine] != nil && rows["remote"] != nil {
 			break
@@ -183,6 +204,11 @@ func checkMachineUsage(t *testing.T, running bool) {
 			t.Fatal(name, reading)
 		}
 	}
+	selectReaders([]string{"remote"})
+	if rows := read(); len(rows) != 1 || rows["remote"] == nil {
+		t.Fatal(rows)
+	}
+	selectReaders([]string{environment.HubMachine})
 	login(hub.home, "signed_out")
 	if read()[environment.HubMachine] != nil {
 		t.Fatal("signed out reading")

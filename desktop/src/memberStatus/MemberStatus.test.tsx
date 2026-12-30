@@ -375,50 +375,60 @@ describe("member status", () => {
         usage: null,
         check: null,
         refreshing: true,
-        machines: [{ machine: "runner-123", usage: null }],
+        machines: [{ machine: "runner-123", state: "ready", reason: "checking", usage: null }],
       },
       "claude",
     );
     await userEvent.click(screen.getByRole("button", { name: "Sample" }));
-    expect(await screen.findAllByText("Checking usage…")).toHaveLength(2);
+    expect(await screen.findAllByText(/Studio · Checking usage…/)).toHaveLength(2);
     expect(screen.queryByText(/claude.ai/)).toBeNull();
   });
 
-  it.each(["ja", "en"])(
-    "shows where to check Claude usage without a reading in %s",
-    async (language) => {
-      await i18n.changeLanguage(language);
-      try {
-        renderMemberUsage(
-          {
-            usage: null,
-            check: null,
-            refreshing: false,
-            machines: [
-              { machine: "runner-123", usage: null },
-              { machine: "hub-runner", usage: null },
-            ],
-          },
-          "claude",
-        );
-        await userEvent.click(screen.getByRole("button", { name: "Sample" }));
-        expect(within(screen.getAllByRole("row")[1]).getByText(/claude.ai/)).toBeVisible();
-        expect(within(screen.getByRole("rowheader")).getByText(/claude.ai/)).toHaveTextContent(
-          language === "ja" ? /確認/ : /Check/,
-        );
-        expect(screen.queryByRole("meter")).toBeNull();
-      } finally {
-        await i18n.changeLanguage("en");
-      }
-    },
-  );
+  it("keeps the Claude machine visible while its selection needs saving again", async () => {
+    renderMemberUsage(
+      {
+        usage: null,
+        check: null,
+        refreshing: false,
+        machines: [{ machine: "hub-runner", state: "", reason: "outdated", usage: null }],
+      },
+      "claude",
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Sample" }));
+    expect(
+      await screen.findAllByText(/Office · Stopped until you save the selection again/),
+    ).toHaveLength(2);
+    expect(screen.queryByText(/Usage reading is off/)).toBeNull();
+  });
+
+  it.each(["ja", "en"])("distinguishes disabled Claude usage in %s", async (language) => {
+    await i18n.changeLanguage(language);
+    try {
+      renderMemberUsage(
+        {
+          usage: null,
+          check: null,
+          refreshing: false,
+          machines: [],
+        },
+        "claude",
+      );
+      await userEvent.click(screen.getByRole("button", { name: "Sample" }));
+      expect(
+        await screen.findAllByText(language === "ja" ? /読み取りは無効/ : /Usage reading is off/),
+      ).toHaveLength(1);
+      expect(screen.queryByRole("meter")).toBeNull();
+    } finally {
+      await i18n.changeLanguage("en");
+    }
+  });
 
   it.each([
     ["only one reading", null, [61]],
-    ["same reset", "2027-01-03T05:00:00Z", [61]],
+    ["same reset", "2027-01-03T05:00:00Z", [61, 61]],
     ["different resets", "2027-01-04T05:00:00Z", [17, 61]],
     ["unknown reset", "", [17, 61]],
-  ] as const)("shows Claude usage by weekly reset with %s", async (_, reset, expected) => {
+  ] as const)("shows Claude usage per machine with %s", async (_, reset, expected) => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2026-12-31T00:00:00Z"));
     const sample = (used_percent: number, checked_at: string, resets_at: string) => ({
@@ -435,16 +445,14 @@ describe("member status", () => {
         machines: [
           {
             machine: "hub-runner",
-            usage: reset === null ? null : sample(17, "2026-12-30T16:00:00Z", reset),
+            state: "ready",
+            reason: reset === null || reset === "" ? "readFailed" : undefined,
+            usage: reset === null ? null : sample(expected[0], "2026-12-30T16:00:00Z", reset),
           },
           {
             machine: "runner-123",
+            state: "ready",
             usage: sample(61, "2026-12-30T17:00:00Z", "2027-01-03T05:00:00Z"),
-          },
-          {
-            machine: "runner-away",
-            usage:
-              reset === null ? null : sample(12, "2026-12-30T15:00:00Z", "2027-01-03T05:00:00Z"),
           },
         ],
       },
@@ -454,7 +462,9 @@ describe("member status", () => {
     await userEvent.click(screen.getByRole("button", { name: "Sample" }));
     for (const row of screen.getAllByRole("row").slice(0, 2)) {
       expect(row).toHaveTextContent("Studio");
-      expect(row.textContent?.includes("Office")).toBe(expected.length === 2);
+      expect(row).toHaveTextContent("Office");
+      if (reset === "") expect(row).toHaveTextContent(/Office · As of .+ · Could not read usage/);
+      if (reset === null) expect(row).toHaveTextContent(/Office · Could not read usage/);
       expect(row).not.toHaveTextContent(/runner-|claude.ai/);
       expect(
         within(row)
@@ -462,7 +472,7 @@ describe("member status", () => {
           .map((m) => Number(m.getAttribute("aria-valuenow"))),
       ).toEqual(expected);
     }
-    const week = screen.getAllByRole("meter", { name: "1w 61%" })[1].closest("tr")!;
+    const week = screen.getAllByRole("meter", { name: "1w 61%" }).at(-1)!.closest("tr")!;
     expect(week).toHaveTextContent("50%");
     expect(week).toHaveTextContent("11 pt over pace");
     expect(week.querySelector("time")).toHaveAttribute("datetime", "2027-01-03T05:00:00Z");
@@ -470,12 +480,12 @@ describe("member status", () => {
     if (reset === "2027-01-04T05:00:00Z") {
       vi.setSystemTime(new Date("2027-01-03T05:00:00Z"));
       await queryClient.invalidateQueries({ queryKey: ["cli-agent-usage"] });
-      await waitFor(() => expect(screen.queryAllByText(/Studio/)).toHaveLength(0));
+      await waitFor(() => expect(screen.queryAllByText(/Studio · As of/)).toHaveLength(0));
       expect(screen.getAllByRole("meter", { name: "1w 17%" })).toHaveLength(2);
       vi.setSystemTime(new Date("2027-01-04T06:00:00Z"));
       fakeApi({ [`GET ${prefix}/intelligences/cli-agents/claude/usage`]: json(503, {}) });
       await queryClient.invalidateQueries({ queryKey: ["cli-agent-usage"] });
-      expect(await screen.findAllByText(/claude.ai/)).toHaveLength(2);
+      expect(await screen.findAllByText(/Could not read usage/)).toHaveLength(4);
       expect(screen.queryByRole("meter")).toBeNull();
     }
   });

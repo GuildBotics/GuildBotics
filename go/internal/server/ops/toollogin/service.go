@@ -38,7 +38,7 @@ type Service struct {
 	Prepare func(ctx context.Context, workspace, tool string) (vm.Boot, Private, error)
 	// ClaudeMachines are how Claude Code stands on the machines chosen for it;
 	// nil when only the Hub's server knows.
-	ClaudeMachines func() ([]environment.ClaudeMachine, error)
+	ClaudeMachines func(readers bool) ([]environment.ClaudeMachine, error)
 
 	loansMu sync.Mutex
 	loans   map[string]*activeLoans
@@ -129,7 +129,7 @@ func (s *Service) Status(t Tool) Status {
 		status := Status{Name: t.Name, Provisioned: provisioned, Credentials: "own", LoginCommand: ownLoginCommand, Usage: unchecked}
 		if s.ClaudeMachines != nil {
 			var err error
-			if status.Machines, err = s.ClaudeMachines(); err != nil {
+			if status.Machines, err = s.ClaudeMachines(false); err != nil {
 				status.Credentials = "unavailable"
 			}
 		}
