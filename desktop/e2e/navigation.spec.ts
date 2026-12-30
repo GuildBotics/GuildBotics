@@ -428,7 +428,7 @@ test("scrolls AI settings links below the fixed save heading", async ({ page }) 
   const terms = page.getByRole("dialog", { name: "Terms and selection of Claude Code" });
   // The Hub is first, even when other runners are registered.
   const reader = terms.getByRole("switch").first();
-  const studio = terms.getByRole("switch", { name: "Read usage on Studio" });
+  const studio = terms.getByRole("switch", { name: "Read usage on Studio", exact: true });
   await expect(studio).toBeDisabled();
   await expect(reader).toBeDisabled();
   await terms.getByRole("checkbox").first().check();
