@@ -440,6 +440,46 @@ describe("AgentEnvironmentCard", () => {
     );
   });
 
+  it("saves all readers off without changing the Claude execution machines", async () => {
+    const data = status();
+    const selection = { ...data.tools[1].selection, machines: ["hub-runner", "remote"] };
+    data.tools = [{ ...data.tools[1], terms: cliTerms({ needs_hub: false }), selection }];
+    routes[environment] = json(200, data);
+    let sent: unknown;
+    routes["PUT /-/guildbotics/api/intelligences/cli-agents/claude/selection"] = (request) => {
+      sent = request.body;
+      data.tools[0].selection = { ...selection, usage_machines: [] };
+      routes[environment] = json(200, data);
+      return json(200, {});
+    };
+    renderCard();
+    const name = t("setup.intelligence.environment.termsTitle", { tool: "Claude Code" });
+    await userEvent.click(await screen.findByRole("button", { name }));
+    const dialog = within(await screen.findByRole("dialog", { name }));
+    const [hub, remote] = dialog.getAllByRole("switch");
+    expect(hub).toBeChecked();
+    expect(remote).not.toBeChecked();
+    await userEvent.click(remote);
+    expect(remote).toBeChecked();
+    await userEvent.click(hub);
+    await userEvent.click(remote);
+    await userEvent.click(
+      dialog.getByRole("button", { name: t("setup.intelligence.environment.selectSave") }),
+    );
+    await waitFor(() =>
+      expect(sent).toMatchObject({
+        machines: selection.machines,
+        usage_machines: [],
+        login: false,
+      }),
+    );
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await userEvent.click(screen.getByRole("button", { name }));
+    const reopened = within(await screen.findByRole("dialog", { name }));
+    expect(reopened.getAllByRole("switch", { checked: false })).toHaveLength(2);
+    expect(reopened.getAllByRole("checkbox", { checked: true })).toHaveLength(2);
+  });
+
   it("tells what stopping does once every machine is cleared", async () => {
     const data = status();
     data.tools = [{ ...data.tools[0], terms: cliTerms(), selection: selectedTool }];

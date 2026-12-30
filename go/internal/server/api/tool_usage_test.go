@@ -317,7 +317,7 @@ func TestClaudeUsageRouteReturnsOnlyMachineReadings(t *testing.T) {
 	f := newSetupFixture(t, servertest.Options{})
 	now := time.Date(2026, 12, 28, 10, 0, 0, 0, time.UTC)
 	sample := func(machine string, percent float64) environment.ClaudeMachine {
-		return environment.ClaudeMachine{Machine: machine, State: environment.ClaudeReady, Usage: &base.ClaudeUsage{CheckedAt: now, Windows: []base.ClaudeWindow{{Window: "week", UsedPercent: percent, ResetsAt: now.Add(time.Hour)}}}}
+		return environment.ClaudeMachine{ReadUsage: true, Machine: machine, State: environment.ClaudeReady, Usage: &base.ClaudeUsage{CheckedAt: now, Windows: []base.ClaudeWindow{{Window: "week", UsedPercent: percent, ResetsAt: now.Add(time.Hour)}}}}
 	}
 	machines := []environment.ClaudeMachine{sample(environment.HubMachine, 21), sample("remote", 65)}
 	f.API.SetDiagnosticToolService(&toollogin.Service{ClaudeMachines: func() ([]environment.ClaudeMachine, error) { return machines, nil }})

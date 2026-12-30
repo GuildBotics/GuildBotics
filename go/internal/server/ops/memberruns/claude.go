@@ -64,8 +64,8 @@ func (h *Hub) ClaudeMachines(data, pkg string) ([]environment.ClaudeMachine, err
 	for _, machine := range choices.ClaudeMachines() {
 		contract, _, _ := choices.Claude(machine)
 		login := h.claudeState(data, contract, machine)
-		row := environment.ClaudeMachine{Machine: machine, State: login.State}
-		if login.State == environment.ClaudeReady {
+		row := environment.ClaudeMachine{Machine: machine, State: login.State, ReadUsage: choices.ReadsClaudeUsage(machine)}
+		if row.ReadUsage && login.State == environment.ClaudeReady {
 			if machine == HubRunner {
 				row.Usage, row.FailedAt = environment.ClaudeReading(filepath.Join(data, "msb"), login)
 			} else {

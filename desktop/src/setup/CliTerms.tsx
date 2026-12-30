@@ -1,4 +1,4 @@
-import { Anchor, Button, Checkbox, Group, List, Modal, Stack, Text } from "@mantine/core";
+import { Anchor, Button, Checkbox, Switch, Group, List, Modal, Stack, Text } from "@mantine/core";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -100,6 +100,7 @@ function useToolMachines(chosen: string[]) {
 function useSelection(tool: EnvironmentToolStatus, terms: Terms, onSaved: () => void) {
   const queryClient = useQueryClient();
   const [machines, setMachines] = useState(tool.selection.machines);
+  const [readers, setReaders] = useState(tool.selection.usage_machines ?? [HUB_MACHINE]);
   const save = useMutation({
     mutationFn: () =>
       selectCliAgent(tool.name, {
@@ -107,6 +108,10 @@ function useSelection(tool: EnvironmentToolStatus, terms: Terms, onSaved: () => 
         method: terms.method,
         login: terms.needs_hub && machines.includes(HUB_MACHINE),
         machines: cliToolOffers(terms, "install") ? machines : [],
+        usage_machines:
+          tool.name === "claude" && cliToolOffers(terms, "install")
+            ? machines.filter((m) => readers.includes(m))
+            : undefined,
       }),
     onSuccess: async () => {
       queryClient.removeQueries({ queryKey: ["cli-agent-usage", tool.name] });
@@ -119,7 +124,7 @@ function useSelection(tool: EnvironmentToolStatus, terms: Terms, onSaved: () => 
     // The terms may have changed meanwhile: show the ones to choose under now.
     onError: () => queryClient.invalidateQueries({ queryKey: ["agent-environment-status"] }),
   });
-  return { machines, setMachines, save };
+  return { machines, setMachines, readers, setReaders, save };
 }
 
 function TermsDialog({
@@ -134,7 +139,7 @@ function TermsDialog({
   onClose: () => void;
 }) {
   const { t } = useTranslation();
-  const { machines, setMachines, save } = useSelection(tool, terms, onClose);
+  const { machines, setMachines, readers, setReaders, save } = useSelection(tool, terms, onClose);
   const machineText = useT();
   const toolMachines = useToolMachines(tool.selection.machines);
   const hub = machines.includes(HUB_MACHINE);
@@ -171,25 +176,44 @@ function TermsDialog({
           >
             <Stack gap="xs" mt="xs">
               {toolMachines.map((machine) => (
-                <Checkbox
-                  key={machine.value}
-                  value={machine.value}
-                  label={machine.label}
-                  description={
-                    terms.needs_hub && machine.value === HUB_MACHINE
-                      ? t("setup.intelligence.environment.hubRequired")
-                      : machine.enabled === undefined
-                        ? undefined
-                        : machine.enabled
-                          ? machineText("machines.runsOn")
-                          : t("setup.intelligence.environment.machineOff", {
-                              state: machineText("machines.runsOff"),
-                            })
-                  }
-                  disabled={
-                    save.isPending || (terms.needs_hub && machine.value !== HUB_MACHINE && !hub)
-                  }
-                />
+                <Group key={machine.value} justify="space-between" align="flex-start">
+                  <Checkbox
+                    flex={1}
+                    value={machine.value}
+                    label={machine.label}
+                    description={
+                      terms.needs_hub && machine.value === HUB_MACHINE
+                        ? t("setup.intelligence.environment.hubRequired")
+                        : machine.enabled === undefined
+                          ? undefined
+                          : machine.enabled
+                            ? machineText("machines.runsOn")
+                            : t("setup.intelligence.environment.machineOff", {
+                                state: machineText("machines.runsOff"),
+                              })
+                    }
+                    disabled={
+                      save.isPending || (terms.needs_hub && machine.value !== HUB_MACHINE && !hub)
+                    }
+                  />
+                  {tool.name === "claude" && (
+                    <Switch
+                      label={t("setup.intelligence.environment.readUsage")}
+                      aria-label={t("setup.intelligence.environment.readUsageOn", {
+                        machine: machine.label,
+                      })}
+                      disabled={save.isPending || !machines.includes(machine.value)}
+                      checked={machines.includes(machine.value) && readers.includes(machine.value)}
+                      onChange={() =>
+                        setReaders((prev) =>
+                          prev.includes(machine.value)
+                            ? prev.filter((m) => m !== machine.value)
+                            : [...prev, machine.value],
+                        )
+                      }
+                    />
+                  )}
+                </Group>
               ))}
             </Stack>
           </Checkbox.Group>

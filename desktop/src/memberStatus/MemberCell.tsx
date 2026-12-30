@@ -46,16 +46,37 @@ export function MemberCell({
   const label = useRunnerLabel();
   const machines = useMachines(30000, !!readings?.length).data;
   const rows = machines ? machineRows(machines, [], label) : [];
-  const readingTitle = (name: string, sample: CliAgentUsage) => {
+  const readingTitle = ({
+    machine: name,
+    usage: sample,
+    state,
+    reason,
+  }: NonNullable<typeof readings>[number]) => {
     const row = rows.find((r) => (r.hub ? name === HUB_MACHINE : r.machine?.runner === name));
     const display = row?.name || label(name);
-    const title =
-      display !== name ? display : name === HUB_MACHINE ? t("memberStatus.usage.hub") : "";
-    return [title, usageReadingStatus(sample, false, true, t)].filter(Boolean).join(" · ");
+    const title = display === name && name === HUB_MACHINE ? t("memberStatus.usage.hub") : display;
+    const detail = usage?.failed
+      ? t("memberStatus.usage.readFailed")
+      : state !== "ready"
+        ? t(`setup.intelligence.environment.machineLogin.${state || "unknown"}`)
+        : reason
+          ? t(`memberStatus.usage.${reason}`)
+          : !sample
+            ? t("memberStatus.usage.claudeGuide")
+            : null;
+    return [title, sample && usageReadingStatus(sample, false, true, t), detail]
+      .filter(Boolean)
+      .join(" · ");
   };
-  const claudeStatus = readings && (refreshing || readings.length === 0) && (
+  const claudeStatus = readings?.length === 0 && (
     <Text size="xs" c="dimmed" lh={1.3}>
-      {t(refreshing ? "memberStatus.usage.checking" : "memberStatus.usage.claudeGuide")}
+      {t(
+        usage?.failed
+          ? "memberStatus.usage.readFailed"
+          : refreshing
+            ? "memberStatus.usage.checking"
+            : "memberStatus.usage.disabled",
+      )}
     </Text>
   );
   const reading = usage?.usage;
@@ -116,12 +137,12 @@ export function MemberCell({
               )
             )}
             {claudeStatus}
-            {readings?.map(({ machine, usage: sample }) => (
-              <Fragment key={machine}>
-                <Text size="xs" c="dimmed" truncate>
-                  {readingTitle(machine, sample)}
+            {readings?.map((row) => (
+              <Fragment key={row.machine}>
+                <Text size="xs" c="dimmed" lh={1.3} style={{ overflowWrap: "anywhere" }}>
+                  {readingTitle(row)}
                 </Text>
-                <MemberUsageMeters usage={sample} current refreshing={false} />
+                {row.usage && <MemberUsageMeters usage={row.usage} current refreshing={false} />}
               </Fragment>
             ))}
             {reading && (
@@ -153,13 +174,12 @@ export function MemberCell({
                     .join(" · ")}
                 </Text>
               )}
-              {claudeStatus}
-              {readings?.map(({ machine, usage: sample }) => (
-                <Stack gap="xxs" key={machine}>
+              {readings?.map((row) => (
+                <Stack gap="xxs" key={row.machine}>
                   <Text size="sm" fw={500} style={{ overflowWrap: "anywhere" }}>
-                    {readingTitle(machine, sample)}
+                    {readingTitle(row)}
                   </Text>
-                  <MemberUsageTable usage={sample} current />
+                  {row.usage && <MemberUsageTable usage={row.usage} current />}
                 </Stack>
               ))}
               {reading && (reading.windows.length > 0 || resets) && (

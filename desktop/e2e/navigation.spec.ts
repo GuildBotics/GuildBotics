@@ -418,6 +418,28 @@ test("scrolls AI settings links below the fixed save heading", async ({ page }) 
   await expectBelowSaveHeader(tool);
   await card.getByRole("button", { name: "Terms and selection of Claude Code" }).click();
   const terms = page.getByRole("dialog", { name: "Terms and selection of Claude Code" });
+  const reader = terms.getByRole("switch");
+  await expect(reader).toBeDisabled();
+  await terms.getByRole("checkbox").first().check();
+  await expect(reader).toBeChecked();
+  await reader.uncheck();
+  await expect(terms.getByRole("checkbox").first()).toBeChecked();
+  if (process.env.GUILDBOTICS_SCREENSHOT_DIR) {
+    const dir = process.env.GUILDBOTICS_SCREENSHOT_DIR;
+    mkdirSync(dir, { recursive: true });
+    for (const width of [1440, 1024])
+      for (const colorScheme of ["light", "dark"] as const) {
+        await page.setViewportSize({ width, height: 900 });
+        await page.emulateMedia({ colorScheme });
+        await terms.getByRole("checkbox").first().scrollIntoViewIfNeeded();
+        await terms.screenshot({
+          mask: [terms.locator(".mantine-Checkbox-label, .secret, .mantine-PasswordInput-input")],
+          path: join(dir, `selection-${width}-${colorScheme}.png`),
+          animations: "disabled",
+        });
+      }
+    await page.setViewportSize({ width: 1024, height: 330 });
+  }
   await terms.getByText("Read more", { exact: true }).click();
   await expect(terms.getByRole("region", { name: "Login kept by the Hub" })).toContainText(
     "Prohibited by the terms",
@@ -743,7 +765,12 @@ touchTest("shows concurrent member work and opens details", async ({ page }) => 
     }),
   );
   await page.route("**/-/guildbotics/api/machines", (route) =>
-    route.fulfill({ json: { hub: { runner: "hub-runner", name: "Office" }, machines: [] } }),
+    route.fulfill({
+      json: {
+        hub: { runner: "hub-runner", name: "Office" },
+        machines: [{ runner: "runner-studio", name: "Studio", roles: ["runner"] }],
+      },
+    }),
   );
   const weekly = {
     window: "weekly",
@@ -763,6 +790,7 @@ touchTest("shows concurrent member work and opens details", async ({ page }) => 
           machines: [
             {
               machine: "hub-runner",
+              state: "ready",
               usage: {
                 agent: "claude",
                 checked_at: started,
@@ -770,7 +798,7 @@ touchTest("shows concurrent member work and opens details", async ({ page }) => 
                 windows: [{ ...weekly, window: "week", used_percent: 73 }],
               },
             },
-            { machine: "runner-studio", usage: null },
+            { machine: "runner-studio", state: "ready", reason: "checking", usage: null },
           ],
         },
       });
@@ -1074,8 +1102,8 @@ touchTest("shows concurrent member work and opens details", async ({ page }) => 
   await expect(miraDetails).not.toContainText("runner-studio");
   await expect(miraDetails).not.toContainText("claude.ai");
   await expect(miraDetails.getByText(/Office · As of/)).toBeVisible();
-  await expect(miraDetails.getByText("Checking usage…")).toBeVisible();
-  await expect(mira.getByText("Checking usage…")).toBeVisible();
+  await expect(miraDetails.getByText(/Studio · Checking usage…/)).toBeVisible();
+  await expect(mira.getByText(/Studio · Checking usage…/)).toBeVisible();
   const panelTop = (await miraDetails.locator(".member-status-panel").boundingBox())!.y;
   expect(panelTop - contentBottom).toBeGreaterThanOrEqual(0);
   expect(panelTop - contentBottom).toBeLessThanOrEqual(8);
@@ -1084,7 +1112,12 @@ touchTest("shows concurrent member work and opens details", async ({ page }) => 
   for (const colorScheme of ["light", "dark"] as const) {
     await page.emulateMedia({ colorScheme });
     await expect(page.locator("html")).toHaveAttribute("data-mantine-color-scheme", colorScheme);
-    await capture("claude-usage", page.viewportSize()!.width, colorScheme);
+    if (directory) {
+      for (const width of [1440, 1024]) {
+        await page.setViewportSize({ width, height: 900 });
+        await capture("claude-usage", width, colorScheme);
+      }
+    }
     const colors = await mira.evaluate((row) => {
       const background = (element: Element | null) =>
         element ? getComputedStyle(element).backgroundColor : "";
