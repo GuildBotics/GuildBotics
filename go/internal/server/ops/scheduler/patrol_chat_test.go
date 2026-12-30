@@ -214,6 +214,30 @@ func TestPatrolKeepsIneligibleInstructionsAndReportsWhy(t *testing.T) {
 	}
 }
 
+func TestMentionInstructionStartsNothingUnderTheTicketLimit(t *testing.T) {
+	w := branviltest.NewWorld(t, nil)
+	f := newPatrolFixture(t, w)
+	chat := &queuedChat{}
+	f.run.opts.Chat = chat
+	f.run.settings.TicketLimit = 1
+	f.cycle(t.Context(), succeeded, true, f.ticket("At work").S("url"))
+	f.run.opts.Runner.Boundary = new(execution.Boundary)
+	mention := w.Want(201, "POST", w.RepoPath()+"/tickets", w.Owner,
+		map[string]any{"title": "Asks", "body": "ask @mira", "assignee": "rowan", "lane": "ready"})
+	i := execution.Instruction{Owner: patrolPerson, Receiver: "rowan", Kind: "ticket_mention", URL: mention.S("url"),
+		Channel: "C", Thread: "T", Event: "event", Text: "answer now", Service: "local"}
+	if err := f.run.appendEvidence(observability.OpenRunStore(f.run.opts.Setting.Workspace), f.records()[0].RunID, "work_instruction", []execution.Instruction{i}); err != nil {
+		t.Fatal(err)
+	}
+	f.member.cycle(t.Context(), f.run, false, f.now)
+	if len(f.calls) != 2 || f.calls[1] != i.URL || len(chat.replies) != 0 {
+		t.Fatal(f.calls, chat.replies)
+	}
+	if got := w.Want(200, "GET", w.RepoPath()+"/tickets/"+mention.S("key"), w.Owner, nil).S("lane"); got != "ready" {
+		t.Fatal(got)
+	}
+}
+
 func (f *patrolFixture) awaitPull(head, url, kind, subject string, record observability.RunRecord) {
 	t := f.t
 	t.Helper()

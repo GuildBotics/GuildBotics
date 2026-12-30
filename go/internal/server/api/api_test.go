@@ -254,7 +254,7 @@ func TestRegisteredRoutesAreFrozenEndpoints(t *testing.T) {
 			route.Path == "/diagnostics/traces/{id}/files" || route.Path == "/diagnostics/traces/{id}/file" {
 			continue
 		}
-		if route.Method == "GET" && (route.Path == "/device/workspaces/details" || route.Path == "/member/redaction-keys" || route.Path == "/service/member-ticket-load" || route.Path == "/commands/runs/{id}" ||
+		if route.Method == "GET" && (route.Path == "/device/workspaces/details" || route.Path == "/member/redaction-keys" || route.Path == "/service/ticket-load" || route.Path == "/commands/runs/{id}" ||
 			route.Path == "/clients/{target}" || route.Path == "/clients/{target}/binary") ||
 			route.Method == "DELETE" && route.Path == "/intelligences/cli-agents/{agent}/login" ||
 			route.Method == "POST" && (route.Path == "/workspace/storage" || route.Path == "/git-credentials" || route.Path == "/commands/runs/{id}/cancel" || strings.HasPrefix(route.Path, "/config/providers/")) {

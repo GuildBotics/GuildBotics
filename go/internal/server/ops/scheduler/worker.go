@@ -536,6 +536,33 @@ type selectedTask struct {
 	*branvil.Task
 	work   ticketWork
 	direct *directInput
+	// limited is whether starting it takes a place under the ticket limit.
+	limited bool
+}
+
+var errTicketLimit = base.ServiceDiagnostic(base.ServiceUnavailable, "cli.server.ticket_limit_reached", nil)
+
+func (m *member) atTicketLimit(ctx context.Context, r *running) (bool, error) {
+	count, err := m.tickets.InProgressTicketCount(ctx)
+	return count >= int(r.settings.TicketLimit), err
+}
+
+// startTicket counts again as it moves a limited ticket: members select at
+// the same time and share one limit.
+func (m *member) startTicket(ctx context.Context, r *running, task *selectedTask) error {
+	r.starting.Lock()
+	defer r.starting.Unlock()
+	if task.limited {
+		full, err := m.atTicketLimit(ctx, r)
+		if err != nil {
+			return err
+		}
+		if full {
+			return errTicketLimit
+		}
+	}
+	_, err := m.tickets.MoveTicket(ctx, task.URL, "in_progress")
+	return err
 }
 
 func (m *member) nextTask(ctx context.Context, r *running, source string) (*selectedTask, bool, error) {
@@ -617,17 +644,18 @@ candidates:
 			m.reviewLimit(ctx, r, task)
 			continue
 		}
-		if !task.Repair && source != "manual" && task.TriggerReason == "ready_lane" {
-			count, err := m.tickets.InProgressTicketCount(ctx)
+		limited := !task.Repair && source != "manual" && task.TriggerReason == "ready_lane"
+		if limited {
+			full, err := m.atTicketLimit(ctx, r)
 			if err != nil {
 				r.opts.Setting.Log.Warn("cannot measure in-progress ticket load", "person", m.person, "error", err)
 				continue
 			}
-			if count >= int(r.settings.TicketLimit) {
+			if full {
 				continue
 			}
 		}
-		return &selectedTask{Task: task, work: work}, i == len(all)-1, nil
+		return &selectedTask{Task: task, work: work, limited: limited}, i == len(all)-1, nil
 	}
 	return nil, true, nil
 }

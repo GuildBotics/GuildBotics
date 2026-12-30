@@ -211,20 +211,15 @@ test("starts the events target, reaches running via real events, then stops", as
 
   const workerPanel = panel(page, "Member workers");
   await expect(
-    workerPanel.getByRole("textbox", { name: "In-progress ticket limit per member" }),
-  ).toHaveValue("2");
+    workerPanel.getByRole("textbox", { name: "In-progress ticket limit (all members)" }),
+  ).toHaveValue("5");
   await expect(workerPanel.getByText("Local Agent", { exact: true })).toHaveCount(0);
-  await expect(workerPanel.getByText("0 / 2 in progress", { exact: true })).toHaveCount(0);
-  await expect(workerPanel.getByText("Starts allowed", { exact: true })).toHaveCount(0);
+  await expect(workerPanel.getByText("0 / 5", { exact: true })).toBeVisible();
 
   const serviceUrl = page.url();
   await page.getByRole("link", { name: "Members" }).click();
   const memberStatusUrl = page.url();
-  const member = page.getByRole("row").filter({
-    has: page.getByRole("rowheader", { name: "Local Agent" }),
-  });
-  await expect(member.getByText("0 / 2 in progress", { exact: true })).toBeVisible();
-  await expect(member.getByText("Starts allowed", { exact: true })).toBeVisible();
+  await expect(page.getByRole("rowheader", { name: "Local Agent" })).toBeVisible();
 
   const screenshotDir = process.env.GUILDBOTICS_SCREENSHOT_DIR;
   if (screenshotDir) {
@@ -313,19 +308,11 @@ async function captureScreens(
         if (screen === "service") {
           await expect(
             panel(page, "Member workers").getByRole("textbox", {
-              name: "In-progress ticket limit per member",
+              name: "In-progress ticket limit (all members)",
             }),
-          ).toHaveValue("2");
+          ).toHaveValue("5");
         }
         if (screen === "members") {
-          const count = page.getByText("0 / 2 in progress", { exact: true });
-          const startStatus = page.getByText("Starts allowed", { exact: true });
-          for (const text of [count, startStatus]) {
-            await expect(text).toBeVisible();
-            expect(
-              await text.evaluate((el) => el.scrollWidth - el.clientWidth),
-            ).toBeLessThanOrEqual(1);
-          }
           await expect(page.getByRole("meter")).toHaveCount(1);
           await expect(page.getByRole("meter", { name: /85%/ })).toBeVisible();
           // The row itself does nothing when pressed, so it keeps its background on hover.

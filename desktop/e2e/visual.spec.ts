@@ -208,15 +208,8 @@ for (const width of [1440, 1024]) {
         span_count: 0,
         attributes: {},
       };
-      await page.route("**/service/member-ticket-load", (route) =>
-        route.fulfill({
-          json: Object.fromEntries(
-            ["local-agent", "rui", "mika", "sana"].map((id, i) => [
-              id,
-              { count: i === 1 ? 1 : 0, limit: 3, deferred: false },
-            ]),
-          ),
-        }),
+      await page.route("**/service/ticket-load", (route) =>
+        route.fulfill({ json: { count: 1, limit: 5, deferred: false } }),
       );
       await page.route("**/board/cards?*", (route) =>
         route.fulfill({

@@ -481,15 +481,17 @@ func TestSchedulerPatrolRunsTicketThroughGuestWindowAndRecordsCompletion(t *test
 	case <-time.After(10 * time.Second):
 		t.Fatal("patrol did not start")
 	}
-	load := f.Call(t, "GET", api.Prefix+"/service/member-ticket-load", nil)
+	load := f.Call(t, "GET", api.Prefix+"/service/ticket-load", nil)
 	if load.Header.Get("Cache-Control") != "no-store" {
 		t.Fatal(load.Header)
 	}
-	row, _ := load.JSON(t)[member].(map[string]any)
-	if row["count"] != float64(1) || row["limit"] != float64(2) || row["deferred"] != false {
+	if row := load.JSON(t); row["count"] != float64(1) || row["limit"] != float64(5) || row["deferred"] != false {
 		t.Fatal(row)
 	}
 	stopScheduler(t, f, false)
+	if stopped := f.Call(t, "GET", api.Prefix+"/service/ticket-load", nil); stopped.Status != 200 || strings.TrimSpace(string(stopped.Body)) != "null" {
+		t.Fatalf("stopped load: %d %s", stopped.Status, stopped.Body)
+	}
 	runs := must(observability.OpenRunStore(f.Workspace()).Records())
 	if len(runs) != 1 {
 		t.Fatal(runs)
@@ -498,6 +500,16 @@ func TestSchedulerPatrolRunsTicketThroughGuestWindowAndRecordsCompletion(t *test
 	if run.Status != observability.Succeeded || run.SafeSummary != "Done." || run.Source != "routine" ||
 		run.MemberID != member || run.WorkIdentity["ticket_url"] != ticket || run.Result == nil || run.Result.SubjectURL != ticket {
 		t.Fatal(run)
+	}
+}
+
+func TestTicketLoadExplainsTheMissingTicketService(t *testing.T) {
+	t.Parallel()
+	f, _ := runFixture(t, nil)
+	f.RunService(t)
+	load := f.Call(t, "GET", api.Prefix+"/service/ticket-load", nil)
+	if load.Status != 400 || load.JSON(t)["message"] != base.T("en", "app_api.errors.code_host_not_configured") {
+		t.Fatalf("%d %s", load.Status, load.Body)
 	}
 }
 

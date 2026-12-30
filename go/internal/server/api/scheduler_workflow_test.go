@@ -719,6 +719,7 @@ func TestPatrolStartsReviewAndFeedbackWhileTicketsAreAtLimit(t *testing.T) {
 	feedbackPull = must(author.CreatePull(t.Context(), branviltest.Repo,
 		branvil.NewPull{Head: "authored", Title: "Authored PR", Tickets: []branvil.LinkInput{{URL: feedbackTicket, Closes: true}}})).View.URL
 	setRoutine(t, f, patrol, 3)
+	replaceFixtureFile(t, filepath.Join(f.Workspace(), ".guildbotics/local/service.yml"), "scheduled: false\nevent_queue: false\nmax_in_progress_tickets: 2\nroutine_interval_minutes: 60\n")
 	f.RunService(t)
 	next := func() wire.CommandFactsJson {
 		t.Helper()

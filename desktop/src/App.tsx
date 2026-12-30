@@ -106,6 +106,7 @@ import {
   getServiceSettings,
   getSystemAlerts,
   getTeam,
+  getTicketLoad,
   getTraceDetail,
   getTraces,
   getTranscriptSettings,
@@ -875,7 +876,7 @@ function useServiceSettings() {
 }
 
 function ServicePage() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const queryClient = useQueryClient();
   const { settings, loadError, save, saving, saveErrors } = useServiceSettings();
   // At least one source runs: the last one left on cannot be switched off.
@@ -965,6 +966,17 @@ function ServicePage() {
   const stopDisabled = !runtimeActive;
 
   const stopError = forceStopMutation.error ?? stopMutation.error;
+  const schedulerRunning = scheduler.data?.scheduler.state === "running";
+  const ticketLoad = useQuery({
+    queryKey: ["ticketLoad", scheduler.data?.scheduler.started_at, i18n.language],
+    // As data, the reason of a failure stays on screen during the next read.
+    queryFn: () => getTicketLoad().catch((error: Error) => error),
+    enabled: schedulerRunning,
+    refetchInterval: 5000,
+  });
+  // A stopped service keeps its start time, and with it the last count read.
+  const load = schedulerRunning ? ticketLoad.data : null;
+  const loadProblem = load instanceof Error ? load : null;
   const editMemberSettings = (
     <Button component={WorkspaceNavLink} to="/setup?section=members&tab=patrol" variant="default">
       {t("overview.openMemberPatrolSettings")}
@@ -1168,8 +1180,17 @@ function ServicePage() {
                 members: scheduler.data?.scheduler.active_member_count ?? activeMembers.length,
               }),
             ],
+            ...(load && !(load instanceof Error)
+              ? [
+                  [
+                    t("service.inProgressTickets"),
+                    t(load.deferred ? "service.ticketLoadDeferred" : "service.ticketLoad", load),
+                  ] as [string, string],
+                ]
+              : []),
           ]}
         >
+          <ServiceError title={t("service.ticketLoadError")} error={loadProblem} />
           <NumberInput
             label={t("overview.maxConsecutiveErrors")}
             min={1}

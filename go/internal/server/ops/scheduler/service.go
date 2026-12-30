@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json/v2"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -93,6 +92,8 @@ type running struct {
 	receptionFailedAt string
 	// place is the manual slot a manual ticket run holds.
 	place *commands.Place
+	// starting makes counting and moving a ticket one step for all members.
+	starting sync.Mutex
 }
 
 var ErrServerStopping = errors.New("server is stopping")
@@ -569,28 +570,32 @@ func (s *Service) RequestShutdown(request func(bool), force bool) bool {
 	return running
 }
 
-func (s *Service) TicketLoad(ctx context.Context, language string) map[string]any {
+// TicketLoad is the workspace's In progress tickets against the limit.
+type TicketLoad struct {
+	Count    int  `json:"count"`
+	Limit    int  `json:"limit"`
+	Deferred bool `json:"deferred"`
+}
+
+// TicketLoad is nil while no member runs.
+func (s *Service) TicketLoad(ctx context.Context) (*TicketLoad, error) {
 	s.mu.Lock()
 	run := s.current
 	s.mu.Unlock()
-	rows := make(map[string]any)
-	if run == nil {
-		return rows
+	if run == nil || len(run.members) == 0 {
+		return nil, nil
 	}
-	for _, m := range run.members {
-		if m.tickets == nil {
-			rows[m.person] = map[string]any{"error": base.T(language, "app_api.errors.code_host_not_configured")}
-			continue
-		}
-		count, err := m.tickets.InProgressTicketCount(ctx)
-		if err != nil {
-			rows[m.person] = map[string]any{"error": fmt.Sprint(err)}
-		} else {
-			limit := int(run.settings.TicketLimit)
-			rows[m.person] = map[string]any{"count": count, "limit": limit, "deferred": count >= limit}
-		}
+	// Every member reads the same workspace.
+	tickets := run.members[0].tickets
+	if tickets == nil {
+		return nil, base.ServiceDiagnostic(base.ServiceUnsupported, "app_api.errors.code_host_not_configured", nil)
 	}
-	return rows
+	count, err := tickets.InProgressTicketCount(ctx)
+	if err != nil {
+		return nil, err
+	}
+	limit := int(run.settings.TicketLimit)
+	return &TicketLoad{Count: count, Limit: limit, Deferred: count >= limit}, nil
 }
 
 func wakesPatrol(notice branvil.Notice) bool {
