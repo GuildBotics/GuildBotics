@@ -103,7 +103,7 @@ cache = { paths = [".ci/npm", ".ci/uv", ".ci/go"], key_files = ["package-lock.js
 [[jobs]]
 name = "desktop-quality"
 required = true
-paths = ["desktop/**", "guildbotics/templates/locales/app_api/ticket_timeline.json", "guildbotics/templates/locales/integrations/branvil/ci.json", "guildbotics/templates/locales/intelligences/service_terms.json", "go/internal/branvil/testdata/markdown-references.json", "package.json", "package-lock.json", ".prettierrc.json", "jscpd.config.json"]
+paths = ["desktop/**", "records/licenses/conditions.json", "guildbotics/templates/locales/app_api/ticket_timeline.json", "guildbotics/templates/locales/integrations/branvil/ci.json", "guildbotics/templates/locales/intelligences/service_terms.json", "go/internal/branvil/testdata/markdown-references.json", "package.json", "package-lock.json", ".prettierrc.json", "jscpd.config.json"]
 image = "guildbotics/agent-environment:dev"
 commands = [
   "npm_config_cache=/work/.ci/npm npm ci",
@@ -117,7 +117,7 @@ artifacts = [{ name = "web-tests", paths = ["desktop/test-results/timing.json", 
 name = "desktop-e2e"
 required = true
 paths = [
-  ".guildbotics-ci.toml", "desktop/**", "package.json", "package-lock.json",
+  ".guildbotics-ci.toml", "desktop/**", "records/licenses/conditions.json", "package.json", "package-lock.json",
   "guildbotics/**", "pyproject.toml", "uv.lock",
   "go/**", "go.mod", "go.sum", "assets.go", "scripts/go-build.sh",
   "skills/guildbotics/SKILL.md", "hub-update.json",

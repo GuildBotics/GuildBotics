@@ -643,7 +643,7 @@ def update(root: Path) -> int:
     return 0
 
 
-def accept(root: Path, today: str, reviewed: list[str]) -> int:
+def accept(root: Path, today: str, reviewed: list[str], terms_reviewed: bool) -> int:
     conditions, links = load(root, CONDITIONS), sections(root)
     for name in reviewed:
         if conditions["reviewed"].pop(name, None) and name not in conditions["topics"]:
@@ -667,7 +667,8 @@ def accept(root: Path, today: str, reviewed: list[str]) -> int:
             if "text" not in entry:
                 entry["hash"], entry["dated"] = page.read()
                 print(f"{name} reads {entry['hash']}")
-        entry["checked"] = today
+        if name in conditions["pages"] or terms_reviewed:
+            entry["checked"] = today
         entry.pop("pending", None)
     write(root, CONDITIONS, conditions)
     return 0
@@ -846,6 +847,11 @@ def main() -> int:
     parser.add_argument("command", choices=("check", "update", "terms"))
     parser.add_argument("reviewed", nargs="*")
     parser.add_argument(
+        "--terms-reviewed",
+        action="store_true",
+        help="Record a fresh review of the terms for every named topic.",
+    )
+    parser.add_argument(
         "--root", type=Path, default=Path(__file__).resolve().parents[1]
     )
     parser.add_argument("--today", default=datetime.date.today().isoformat())
@@ -855,7 +861,7 @@ def main() -> int:
             return check(args.root)
         if args.command == "update":
             if args.reviewed:
-                return accept(args.root, args.today, args.reviewed)
+                return accept(args.root, args.today, args.reviewed, args.terms_reviewed)
             return update(args.root)
         return terms(args.root, args.today)
     except (

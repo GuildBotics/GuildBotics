@@ -720,7 +720,10 @@ not be read is neither the same nor changed. For each change:
    and counts of inline links too. Exercise individual and combined providers,
    added slots, switching and inheritance. Check the CLI tool's own `checked`
    and `version`, and each service topic's `checked` used by the desktop
-   build. Preserve the last terms review date for editorial changes alone.
+   build. `update <topic>` accepts code and editorial changes without changing
+   the review date. Only after rereading the applicable terms, run
+   `update <topic> --terms-reviewed` for those topics separately. This records
+   today as their review date. Updating a page still records its own check.
    Use isolated fixtures. Daily monitoring alone needs no device or live setup.
 8. Check the links apart from the texts, also those of the record and this
    procedure. Of the links people open, `check` finds one that was dropped or

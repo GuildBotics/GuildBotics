@@ -663,7 +663,7 @@
         },
         {
           "en": "**Charges** On plans where Grok and Grok Build share a usage allowance, whatever schedules and patrols use while you are away also reduces what you can use in the Grok app. Depending on the plan and model, prepaid credits are consumed or overage charges apply. You can check your usage with `/usage` in the official Grok Build.",
-          "ja": "**料金**　Grok と Grok Build で利用枠を共有するプランでは、不在中に予約や定期巡回で使った分だけ、Grok アプリで使える枠も減ります。プランやモデルによっては、前払いのクレジットを消費したり、超過料金がかかったりします。利用量は公式の Grok Build の /usage で確認できます。"
+          "ja": "**料金**　Grok と Grok Build で利用枠を共有するプランでは、不在中に予約や定期巡回で使った分だけ、Grok アプリで使える枠も減ります。プランやモデルによっては、前払いのクレジットを消費したり、超過料金がかかったりします。利用量は公式の Grok Build の `/usage` で確認できます。"
         },
         {
           "en": "[Pricing](https://docs.grok.com/build/agents-window/help/account-and-billing/pricing)  [Usage allowance and limits](https://docs.grok.com/build/agents-window/help/models-and-usage/usage-limits)",
@@ -695,7 +695,7 @@
         },
         {
           "en": "You can check the settings for keeping code data and using it for training with `/privacy` in the official Grok Build.",
-          "ja": "コードデータの保存や学習への利用については、公式の Grok Build の /privacy で設定を確認できます。"
+          "ja": "コードデータの保存や学習への利用については、公式の Grok Build の `/privacy` で設定を確認できます。"
         },
         {
           "en": "**When you publish or distribute text or images** If the consumer terms apply to you, check the permissions needed to use what was generated. Where you publish or distribute text or images, show \"Written with Grok\" or \"Created with Grok\" legibly. How to show it for code alone is not specified. Under an enterprise contract, check the contract of your organization.",

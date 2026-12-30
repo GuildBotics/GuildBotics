@@ -1116,13 +1116,28 @@ function IntelligenceSection({
   useEffect(() => {
     if (focusElement && focusedToolReady) scrollToElement(focusElement);
   }, [focusElement, focusedToolReady]);
-  // The advanced editor writes different files from the basic settings above
-  // it, but they are one screen to the user, so one button saves both.
-  const [additionalProviders, setAdditionalProviders] = useState<string[]>([]);
+  // A closed advanced panel suspends its editor. Read the saved slots here,
+  // without activating the editor's save handler for basic-only changes.
+  const saved = useQuery({
+    queryKey: ["intelligence-config", "team"],
+    queryFn: () => getIntelligenceConfig(),
+    enabled: persisted,
+  });
+  const [editing, setEditing] = useState<IntelligenceConfig>();
+  const models = editing ?? saved.data;
+  const additionalPaths = new Set(
+    Object.entries(models?.model_mapping ?? {})
+      .filter(([slot]) => slot !== "default")
+      .map(([, path]) => path),
+  );
+  const additionalProviders =
+    models?.models
+      .filter((model) => additionalPaths.has(model.path))
+      .map((model) => model.provider) ?? [];
+  // One Save button covers both basic settings and the advanced draft.
   const saveAdvanced = useRef<AdvancedSave | null>(null);
   const [savingSection, setSavingSection] = useState(false);
   const [sectionSaveError, setSectionSaveError] = useState<string>();
-  const [advancedLoadFailed, setAdvancedLoadFailed] = useState(false);
   const saveSection = async () => {
     if (saveAdvanced.current && !saveAdvanced.current.valid) {
       setSectionSaveError("setup.invalidSave.title");
@@ -1142,7 +1157,9 @@ function IntelligenceSection({
         // the user just saw says happened.
         return;
       }
-      await save?.(written);
+      if (save) await save(written);
+      // A basic-only save also changes the mappings used when the editor opens.
+      else if (persisted) await saved.refetch();
     } catch {
       setSectionSaveError("setup.intelligence.saveAdvancedError");
     } finally {
@@ -1176,7 +1193,7 @@ function IntelligenceSection({
           }
           badge={t("setup.intelligence.teamDefault")}
         />
-        {advancedLoadFailed && <Refusal>{t("setup.intelligence.loadAdvancedError")}</Refusal>}
+        {saved.isError && <Refusal>{t("setup.intelligence.loadAdvancedError")}</Refusal>}
       </Box>
       <Stack mt="md" gap="md">
         {/* LLM Settings Section */}
@@ -1280,10 +1297,9 @@ function IntelligenceSection({
               }}
               tools={tools}
               providers={providers}
-              onAdditionalProviders={setAdditionalProviders}
+              onEditing={setEditing}
               teamLlmApiType={form.values.llmApiType}
               teamCliAgent={form.values.cliAgent}
-              onLoadFailed={setAdvancedLoadFailed}
             />
           </DisclosurePanel>
         ) : null}
@@ -1807,7 +1823,7 @@ function IntelligenceEditor({
   llmProviderAvailability,
   providers,
   onRegisterSave,
-  onAdditionalProviders,
+  onEditing,
   teamLlmApiType,
   teamCliAgent,
   onLoadFailed,
@@ -1824,10 +1840,10 @@ function IntelligenceEditor({
   providers: LlmProviderInfo[];
   /** The enclosing section's save button drives this editor too. */
   onRegisterSave?: (advanced: AdvancedSave | null) => void;
-  onAdditionalProviders?: (providers: string[]) => void;
+  onEditing?: (config: IntelligenceConfig | undefined) => void;
   teamLlmApiType?: string;
   teamCliAgent?: string;
-  onLoadFailed: (failed: boolean) => void;
+  onLoadFailed?: (failed: boolean) => void;
 }) {
   const { t } = useTranslation();
   const machine = useServerMachineLabel();
@@ -1898,16 +1914,11 @@ function IntelligenceEditor({
   };
   const config = activeDraftState?.config ?? query.data;
   const draft = config ? applyTeamDefaults(config) : null;
-  // Keep the team notice beside the default choice even when the editor is collapsed.
+  const editing = activeDraftState?.config;
   useEffect(() => {
-    if (!onAdditionalProviders || !config) return;
-    const paths = Object.entries(config.model_mapping)
-      .filter(([slot]) => slot !== "default")
-      .map(([, path]) => path);
-    onAdditionalProviders(
-      config.models.filter((model) => paths.includes(model.path)).map((model) => model.provider),
-    );
-  }, [config, onAdditionalProviders]);
+    onEditing?.(editing);
+    return () => onEditing?.(undefined);
+  }, [editing, onEditing]);
   const teamConfig = useQuery({
     queryKey: ["intelligence-config", "team"],
     queryFn: () => getIntelligenceConfig(),
@@ -1916,8 +1927,8 @@ function IntelligenceEditor({
   const loadFailed =
     enabled && (query.isError || (Boolean(draft?.inherited) && teamConfig.isError));
   useEffect(() => {
-    onLoadFailed(loadFailed);
-    return () => onLoadFailed(false);
+    onLoadFailed?.(loadFailed);
+    return () => onLoadFailed?.(false);
   }, [loadFailed, onLoadFailed]);
 
   const editorId = useId();
