@@ -188,8 +188,8 @@ func New(opts Options) *API {
 		a.toolLogin = a.environment.ToolLogin(a.keychain)
 	}
 	if a.toolLogin != nil && opts.MemberRuns != nil {
-		a.toolLogin.ClaudeMachines = func() ([]env.ClaudeMachine, error) {
-			return opts.MemberRuns.ClaudeMachines(a.toolLogin.Data, a.toolLogin.Package)
+		a.toolLogin.ClaudeMachines = func(readers bool) ([]env.ClaudeMachine, error) {
+			return opts.MemberRuns.ClaudeMachines(a.toolLogin.Data, a.toolLogin.Package, readers)
 		}
 	}
 	if a.attemptLimit < 1 {

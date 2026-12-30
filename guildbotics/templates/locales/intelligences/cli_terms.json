@@ -368,8 +368,8 @@
           "ja": "追加利用を有効にしていると、利用枠の上限に達した後も作業が続き、不在中に追加料金が発生することがあります。また、プランの利用枠に含まれないモデルや機能を使う場合は、利用枠が残っていても追加料金が発生します。"
         },
         {
-          "en": "While Member status is open, each selected machine where you are signed in checks usage through the official CLI. If no work is running, a temporary virtual machine starts for the check and stops afterward. The Hub receives only the allowance names, percentages, reset times, reading time and whether the check succeeded. Member status shows the last reading for each machine. For current usage, check Settings → Usage on claude.ai.",
-          "ja": "「メンバー状況」を開いている間、選択したログイン済みのマシンで公式 CLI から使用量を読み取ります。作業がないときは、確認用の仮想マシンを起動し、読み取りが終わると停止します。使用量の確認で Hub に送るのは、枠の名前、使用率、リセット時刻、取得時刻と成否だけです。「メンバー状況」にはマシンごとに前回の値を表示します。最新の使用量は claude.ai の「Settings」→「Usage」で確認してください。"
+          "en": "While Member status is open, the official CLI checks usage only on machines where you are signed in and Read usage is on. Turning it off does not change where jobs run. If no work is running, a temporary virtual machine starts for the check and stops afterward. The Hub receives only the allowance names, percentages, reset times, reading time and whether the check succeeded. Member status shows the last reading for each machine. For current usage, check Settings → Usage on claude.ai.",
+          "ja": "「メンバー状況」を開いている間、「使用量の読み取り」をオンにしたログイン済みのマシンでのみ、公式 CLI から使用量を読み取ります。オフにしても作業の実行先は変わりません。作業がないときは、確認用の仮想マシンを起動し、読み取りが終わると停止します。使用量の確認で Hub に送るのは、枠の名前、使用率、リセット時刻、取得時刻と成否だけです。「メンバー状況」にはマシンごとに前回の値を表示します。最新の使用量は claude.ai の「Settings」→「Usage」で確認してください。"
         },
         {
           "en": "Check the spending limit of usage credits under \"Settings → Usage\" in Claude, or in the settings of your organization.",

@@ -30,9 +30,10 @@ const toolKeys = "intelligences.agent_environment.tool."
 // judgment each machine and use was confirmed under. The uses the tool runs for
 // are confirmed together. It holds no credential and no text of a contract.
 type choice struct {
-	Method   string            `json:"method"`
-	Uses     map[string]string `json:"uses"`
-	Machines map[string]string `json:"machines"`
+	UsageMachines []string          `json:"usage_machines,omitzero"`
+	Method        string            `json:"method"`
+	Uses          map[string]string `json:"uses"`
+	Machines      map[string]string `json:"machines"`
 }
 
 // Choices are the person's choices beside the terms they were made under.
@@ -45,20 +46,22 @@ type Choices struct {
 // the machines get the tool. An outdated one runs nothing until the person
 // confirms it again.
 type ChoiceView struct {
-	Login     bool     `json:"login"`
-	Machines  []string `json:"machines"`
-	Downloads bool     `json:"downloads"`
-	Outdated  bool     `json:"outdated"`
+	UsageMachines []string `json:"usage_machines,omitzero"`
+	Login         bool     `json:"login"`
+	Machines      []string `json:"machines"`
+	Downloads     bool     `json:"downloads"`
+	Outdated      bool     `json:"outdated"`
 }
 
 // ChoiceRequest is what the person chose after reading the terms Judgment
 // names. Login has the Hub keep the login. No machine declines the tool,
 // whatever its terms are now.
 type ChoiceRequest struct {
-	Judgment string   `json:"judgment"`
-	Method   string   `json:"method"`
-	Login    bool     `json:"login"`
-	Machines []string `json:"machines"`
+	UsageMachines []string `json:"usage_machines,omitzero"`
+	Judgment      string   `json:"judgment"`
+	Method        string   `json:"method"`
+	Login         bool     `json:"login"`
+	Machines      []string `json:"machines"`
 }
 
 // NotAllowed is why a tool is not used: a use of it is withheld, or the person
@@ -230,21 +233,24 @@ func (c *Choices) Claude(machine string) (contract string, chosen, here bool) {
 	return contract, slices.Contains(slices.Collect(maps.Values(choice.Machines)), current), choice.Machines[machine] == current
 }
 
-// ClaudeMachines are the machines the person chose for Claude Code.
-func (c *Choices) ClaudeMachines() []string {
-	var machines []string
-	for _, machine := range slices.Sorted(maps.Keys(c.tools[ClaudeTool].Machines)) {
-		if _, _, here := c.Claude(machine); here {
-			machines = append(machines, machine)
-		}
+// ReadsClaudeUsage distinguishes an unset preference from an explicit empty list.
+func (c *Choices) ReadsClaudeUsage(machine string) bool {
+	return !c.outdated(ClaudeTool) && c.ClaudeUsageSelected(machine)
+}
+
+// ClaudeUsageSelected also includes readers waiting for renewed consent.
+func (c *Choices) ClaudeUsageSelected(machine string) bool {
+	chosen := c.tools[ClaudeTool]
+	if chosen.UsageMachines == nil {
+		return machine == HubMachine && chosen.Machines[machine] != ""
 	}
-	return machines
+	return slices.Contains(chosen.UsageMachines, machine) && chosen.Machines[machine] != ""
 }
 
 // View is the person's choice of the tool.
 func (c *Choices) View(tool string) ChoiceView {
 	chosen := c.tools[tool]
-	view := ChoiceView{Login: chosen.Uses["login"] != "", Machines: slices.AppendSeq([]string{}, maps.Keys(chosen.Machines)),
+	view := ChoiceView{UsageMachines: chosen.UsageMachines, Login: chosen.Uses["login"] != "", Machines: slices.AppendSeq([]string{}, maps.Keys(chosen.Machines)),
 		Downloads: c.downloads(tool), Outdated: c.outdated(tool)}
 	slices.Sort(view.Machines)
 	return view
@@ -263,6 +269,11 @@ func (c *Choices) Offered(tool string) ChoiceRequest {
 // Choose replaces what the person chose of the tool, called label.
 func Choose(data, pkg, tool, label string, request ChoiceRequest) error {
 	return changeChoices(data, pkg, func(c *Choices) error {
+		for _, machine := range request.UsageMachines {
+			if tool != ClaudeTool || !slices.Contains(request.Machines, machine) {
+				return ErrTermsChanged
+			}
+		}
 		if len(request.Machines) == 0 {
 			delete(c.tools, tool)
 			return nil
@@ -283,7 +294,7 @@ func Choose(data, pkg, tool, label string, request ChoiceRequest) error {
 		if request.Login {
 			confirmed = append([]string{"login"}, runs...)
 		}
-		chosen := choice{Method: request.Method, Uses: map[string]string{}, Machines: map[string]string{}}
+		chosen := choice{UsageMachines: request.UsageMachines, Method: request.Method, Uses: map[string]string{}, Machines: map[string]string{}}
 		for _, use := range confirmed {
 			if err := c.route(tool, label, use); err != nil {
 				return err
@@ -302,8 +313,10 @@ func Choose(data, pkg, tool, label string, request ChoiceRequest) error {
 // that takes its name later starts with none.
 func ForgetMachine(data, pkg, machine string) error {
 	return changeChoices(data, pkg, func(c *Choices) error {
-		for _, chosen := range c.tools {
+		for tool, chosen := range c.tools {
 			delete(chosen.Machines, machine)
+			chosen.UsageMachines = slices.DeleteFunc(chosen.UsageMachines, func(m string) bool { return m == machine })
+			c.tools[tool] = chosen
 		}
 		return nil
 	})

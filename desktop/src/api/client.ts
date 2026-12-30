@@ -327,7 +327,12 @@ export type CliAgentUsageCheck = {
 // previous reading rather than a current one. `refreshing` says a newer
 // probe is running.
 export type CliAgentUsageResponse = {
-  machines?: { machine: string; usage: CliAgentUsage | null }[];
+  machines?: {
+    machine: string;
+    usage: CliAgentUsage | null;
+    state: MachineLoginState;
+    reason?: "outdated" | "environmentOff" | "checking" | "readFailed";
+  }[];
   usage: CliAgentUsage | null;
   check: CliAgentUsageCheck | null;
   refreshing: boolean;
@@ -835,6 +840,7 @@ export type CliTerms = {
 
 /** What the person chose of an AI CLI tool; `outdated` runs nothing until it is saved again. */
 export type CliSelection = {
+  usage_machines?: string[];
   login: boolean;
   machines: string[];
   downloads: boolean;
@@ -1336,7 +1342,13 @@ export async function getAgentEnvironmentStatus(): Promise<AgentEnvironmentStatu
 /** Replace what the person chose of a tool; no use and no machine declines it. */
 export async function selectCliAgent(
   tool: string,
-  body: { judgment: string; method: string; login: boolean; machines: string[] },
+  body: {
+    judgment: string;
+    method: string;
+    login: boolean;
+    machines: string[];
+    usage_machines?: string[];
+  },
 ): Promise<void> {
   return request(`/intelligences/cli-agents/${encodeURIComponent(tool)}/selection`, {
     method: "PUT",

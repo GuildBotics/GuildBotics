@@ -212,16 +212,36 @@ func (a *API) toolUsage(w http.ResponseWriter, r *http.Request) {
 	if tool.Name == environment.ClaudeTool {
 		machines := []map[string]any{}
 		refreshing := false
-		for _, m := range a.toolLogin.Status(tool).Machines {
-			row := map[string]any{"machine": m.Machine, "usage": nil}
-			if m.State == environment.ClaudeReady && environment.ClaudeUsageDue(a.now(), m.Usage, m.FailedAt) && a.memberRuns != nil {
-				if app := a.memberApp(); app != nil && app.CISettings().MemberRunsEnabled(m.Machine) {
+		var readers []environment.ClaudeMachine
+		var err error
+		if a.toolLogin.ClaudeMachines != nil {
+			readers, err = a.toolLogin.ClaudeMachines(true)
+		}
+		if err != nil {
+			fail(w, r, http.StatusServiceUnavailable, "config_not_found", nil)
+			return
+		}
+		for _, m := range readers {
+			row := map[string]any{"machine": m.Machine, "usage": nil, "state": m.State}
+			app := a.memberApp()
+			switch {
+			case m.Outdated:
+				row["reason"] = "outdated"
+			case m.State != environment.ClaudeReady:
+			case app == nil || !app.CISettings().MemberRunsEnabled(m.Machine):
+				row["reason"] = "environmentOff"
+			default:
+				if a.memberRuns != nil && environment.ClaudeUsageDue(a.now(), m.Usage, m.FailedAt) {
 					if m.Machine != environment.HubMachine {
 						a.memberRuns.RequestClaudeUsage(m.Machine)
-						refreshing = true
+						row["reason"] = "checking"
 					} else if a.commands != nil && a.Work.Go(a.commands.ReadClaudeUsage) {
-						refreshing = true
+						row["reason"] = "checking"
 					}
+					refreshing = refreshing || row["reason"] == "checking"
+				}
+				if !m.FailedAt.IsZero() && (!m.Usage.Valid() || m.FailedAt.After(m.Usage.CheckedAt)) {
+					row["reason"] = "readFailed"
 				}
 			}
 			if u := m.Usage; u.Valid() {
