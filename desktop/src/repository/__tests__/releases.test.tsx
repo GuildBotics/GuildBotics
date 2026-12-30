@@ -28,7 +28,6 @@ const releases = (extra: Partial<Releases> = {}): Releases => ({
   tag_prefix: "release/",
   schedule: ["12:00", "*:30"],
   time_zone: "Asia/Tokyo",
-  paused: false,
   next_at: "2026-11-26T03:00:00.000Z",
   problem: null,
   next_name: "release/2026-11-26-1",
@@ -68,29 +67,6 @@ const releaseButton = (title: string) => {
 };
 
 describe("releases page", () => {
-  it("pauses the selected repository and restores its next release on resume", async () => {
-    const user = userEvent.setup();
-    const path = "/api/v1/repos/acme/demo/releases";
-    let reply = json(200, releases({ paused: true, next_at: null }));
-    const api = fakeApi({
-      ...shell,
-      [`GET ${path}`]: json(200, releases()),
-      [`POST ${path}`]: () => reply,
-    });
-    renderApp("/workspaces/acme/repos/demo/releases");
-    await user.click(await screen.findByRole("button", { name: "Pause automatic releases" }));
-    const resume = await screen.findByRole("button", { name: "Resume automatic releases" });
-    expect(screen.queryByText(/Next automatic release/)).toBeNull();
-    expect(releaseButton("Oldest point")).toBeEnabled();
-    reply = json(200, releases());
-    await user.click(resume);
-    expect(await screen.findByText(/Next automatic release/)).toBeVisible();
-    expect(api.calls("POST", path).map((call) => call.body)).toEqual([
-      { paused: true },
-      { paused: false },
-    ]);
-  });
-
   it.each([
     ["verifying", "確認中", "リリースを予約"],
     ["verified", "確認済み", null],

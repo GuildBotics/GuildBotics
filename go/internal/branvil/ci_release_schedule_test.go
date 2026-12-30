@@ -284,7 +284,7 @@ func testScheduleMigration(t *testing.T, previous string) {
 	})
 }
 
-func TestReleaseScheduleAfterResume(t *testing.T) {
+func TestReleaseScheduleAfterReenabling(t *testing.T) {
 	for _, first := range []string{"before next slot", "at next slot"} {
 		t.Run(first, func(t *testing.T) {
 			t.Parallel()
@@ -296,10 +296,6 @@ func TestReleaseScheduleAfterResume(t *testing.T) {
 			ctx := t.Context()
 			must[string](t)(a.git.runOK(ctx, a.Layout.RepoDir(repo.Path), "update-ref", "refs/branvil/verified/"+sha, sha, zeroSHA))
 			synctest.Test(t, func(t *testing.T) {
-				pause := func(paused bool) {
-					t.Helper()
-					must[*releaseView](t)(a.releases(ctx, owner, repo.Path, nil, &releaseInput{Paused: &paused}))
-				}
 				patrol := func(want int) {
 					t.Helper()
 					if err := a.advanceRelease(ctx, repo, time.Now()); err != nil {
@@ -310,12 +306,16 @@ func TestReleaseScheduleAfterResume(t *testing.T) {
 						t.Fatalf("%s: releases %v, want %d", time.Now(), view.Releases, want)
 					}
 				}
+				setSchedule := func(times ...string) {
+					t.Helper()
+					repo = must[*Repo](t)(a.updateRecord(repo.ID, RepoPatch{Revision: repo.Revision, ReleasePlan: &ReleasePlan{times, "UTC"}}))
+				}
 				patrol(0)
-				pause(true)
-				repo = must[*Repo](t)(a.updateRecord(repo.ID, RepoPatch{Revision: repo.Revision, ReleasePlan: &ReleasePlan{[]string{"*:00"}, "UTC"}}))
-				// No patrol observes the two scheduled times missed while paused.
+				setSchedule("*:00")
+				setSchedule()
+				// No patrol observes the two missed slots.
 				time.Sleep(150 * time.Minute)
-				pause(false)
+				setSchedule("*:00")
 				if first == "before next slot" {
 					patrol(0)
 				}
@@ -328,11 +328,13 @@ func TestReleaseScheduleAfterResume(t *testing.T) {
 
 func TestAReservedReleaseFollowsAnOlderPointBeforeNewerCommits(t *testing.T) {
 	t.Parallel()
-	for _, trigger := range []string{"schedule", "by hand while paused", "by hand before a failure"} {
+	for _, trigger := range []string{"schedule", "by hand without a schedule", "by hand before a failure"} {
 		t.Run(trigger, func(t *testing.T) {
 			t.Parallel()
 			a, owner, repo, _ := pullFixture(t)
-			repo = must[*Repo](t)(a.updateRecord(repo.ID, RepoPatch{Revision: repo.Revision, ReleasePlan: &ReleasePlan{[]string{"12:00"}, "UTC"}}))
+			if trigger == "schedule" {
+				repo = must[*Repo](t)(a.updateRecord(repo.ID, RepoPatch{Revision: repo.Revision, ReleasePlan: &ReleasePlan{[]string{"12:00"}, "UTC"}}))
+			}
 			work := newWorkTree(t, a, "main")
 			work.write(PipelinePath, "[[jobs]]\nname='test'\nimage='alpine'\ncommands=['true']\n")
 			point := work.commit("point")
@@ -383,8 +385,6 @@ func TestAReservedReleaseFollowsAnOlderPointBeforeNewerCommits(t *testing.T) {
 				want(&releaseInput{SHA: point, Name: &name}, point)
 				return
 			}
-			// Pausing stops the schedule only.
-			want(&releaseInput{Paused: ptr(true)})
 			want(&releaseInput{SHA: point}, reserved, point)
 			advance(noon)
 			want(nil, reserved, point)

@@ -190,7 +190,6 @@ type previewPublication struct {
 }
 type releaseState struct {
 	Publications map[string]*previewPublication `json:"publications,omitempty"`
-	Paused       bool                           `json:"paused,omitempty"`
 	LastSlot     *string                        `json:"last_slot"`
 	Schedule     *string                        `json:"schedule"`
 	Released     map[string]string              `json:"released"`
@@ -211,7 +210,7 @@ func releasesOf(r *store.Reader, repo string) (*releaseState, error) {
 
 func (s *releaseState) reset(rule releaseRule, at time.Time) {
 	s.Schedule, s.LastSlot = nil, nil
-	if !s.Paused && len(rule.schedule) > 0 {
+	if len(rule.schedule) > 0 {
 		prev, _ := releaseSlots(rule, at)
 		s.Schedule, s.LastSlot = ptr(rule.scheduleKey()), ptr(formatTime(prev))
 	}
@@ -381,9 +380,6 @@ func (a *App) advanceRelease(ctx context.Context, repo *Repo, at time.Time) erro
 		}
 		state = m.state
 	}
-	if state.Paused {
-		return nil
-	}
 	if problem != nil || len(rule.schedule) == 0 {
 		if state.Schedule == nil && state.LastSlot == nil {
 			return nil
@@ -508,7 +504,6 @@ type releaseInput struct {
 	Promote string  `json:"promote,omitempty"`
 	Confirm string  `json:"confirm,omitempty"`
 	Retry   string  `json:"retry,omitempty"`
-	Paused  *bool   `json:"paused"`
 	SHA     string  `json:"sha,omitzero"`
 	Name    *string `json:"name"`
 	// Reserve true reserves the release of sha; false withdraws it.
@@ -528,7 +523,6 @@ type releaseView struct {
 	PendingStable   string         `json:"pending_stable,omitzero"`
 	Promotion       *promotion     `json:"promotion,omitempty"`
 	PublishPreviews bool           `json:"publish_previews,omitzero"`
-	Paused          bool           `json:"paused"`
 	TagPrefix       string         `json:"tag_prefix"`
 	Schedule        []string       `json:"schedule"`
 	TimeZone        string         `json:"time_zone"`
@@ -551,14 +545,14 @@ func (a *App) releases(ctx context.Context, c *caller, path string, since *strin
 			return nil, err
 		}
 		if input.Promote != "" || input.Confirm != "" {
-			if input.Promote == "" || input.SHA != "" || input.Paused != nil || input.Name != nil || input.Retry != "" || input.Reserve != nil {
+			if input.Promote == "" || input.SHA != "" || input.Name != nil || input.Retry != "" || input.Reserve != nil {
 				return nil, errInvalid("Specify a preview separately.")
 			}
 			return a.promote(ctx, c, path, input)
 		}
-		if input.Paused != nil || input.Retry != "" {
-			if input.SHA != "" || input.Name != nil || input.Reserve != nil || (input.Paused != nil && input.Retry != "") {
-				return nil, errInvalid("Specify paused separately from sha and name.")
+		if input.Retry != "" {
+			if input.SHA != "" || input.Name != nil || input.Reserve != nil {
+				return nil, errInvalid("Specify retry separately from sha and name.")
 			}
 		} else if !oid(input.SHA) {
 			return nil, errInvalid("sha must be a full commit SHA.")
@@ -601,16 +595,6 @@ func (a *App) releases(ctx context.Context, c *caller, path string, since *strin
 				return err
 			}
 			a.Events.Publish("release", repo.Path, "")
-		} else if input != nil && input.Paused != nil {
-			if m.state.Paused != *input.Paused {
-				m.state.Paused = *input.Paused
-				// Resume at the next scheduled time, even if no patrol ran while paused.
-				m.state.reset(rule, at)
-				if err := a.putRelease(repo, m.state); err != nil {
-					return err
-				}
-				a.Events.Publish("release", repo.Path, "")
-			}
 		} else if input != nil {
 			if input.Reserve != nil {
 				err = a.reserveRelease(repo, m, input)
@@ -633,7 +617,7 @@ func (a *App) releases(ctx context.Context, c *caller, path string, since *strin
 		if err != nil {
 			return err
 		}
-		view = &releaseView{PublishPreviews: repo.PublishPreviews, Paused: m.state.Paused, TagPrefix: rule.prefix, Schedule: rule.schedule, TimeZone: rule.zone.String(),
+		view = &releaseView{PublishPreviews: repo.PublishPreviews, TagPrefix: rule.prefix, Schedule: rule.schedule, TimeZone: rule.zone.String(),
 			Problem: problem, NextName: m.nextName(rule, at), Points: points, Reserved: []verificationSource{}, Releases: []releaseSummary{}}
 		if err := a.Store.Read(func(r *store.Reader) error {
 			current, err := verificationOf(r, repo.ID, "")
@@ -652,7 +636,7 @@ func (a *App) releases(ctx context.Context, c *caller, path string, since *strin
 		}); err != nil {
 			return err
 		}
-		if !view.Paused && !next.IsZero() && problem == nil {
+		if !next.IsZero() && problem == nil {
 			view.NextAt = ptr(formatTime(next))
 		}
 		history := m.history
