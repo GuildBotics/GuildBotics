@@ -34,6 +34,7 @@ dpkg-query() {
         fi
         return
     fi
+    if [[ ${!#} == linux-libc-dev ]]; then echo "$installed_headers"; return; fi
     if [[ ${!#} == expat && $case == absent ]]; then return 1; fi
     if [[ ${!#} == expat && $case == mixed ]]; then echo "2.5.0-1+deb12u7"; return; fi
     echo "2.5.0-1+deb12u$patch"
@@ -89,10 +90,12 @@ done > "$index"
 
 HASHES = {
     "amd64": {
+        "linux-libc-dev": "6dc6ba4313af2dd04b2ad152dfc2725c0b0c6a686a6c01e39ef00823a9752f6c",
         "libexpat1": "ab185e13e7c2d81f727424f3d9df1437ddf514ecff897783f02d736d98979ee6",
         "expat": "15f67bbfb4ffdaba3f6d182c426adc69960233d054432f82b7389bf4f9e89f2d",
     },
     "arm64": {
+        "linux-libc-dev": "5d9d76333c9ea9589755b53d124ff304838b84bdcb82dd9a3955c7c1e7320abf",
         "libexpat1": "25f67f09d3088ac28bbb69147a8bc13d5aa01321e7b255cc86f469200f2d5440",
         "expat": "d50d0a6d5d2faa7842c08e0b593d2f8017f140cb738959db87b1a90af3c17de6",
     },
@@ -122,7 +125,7 @@ def check(tmp_path):
     apt.write_text(APT)
     apt.chmod(0o755)
 
-    def run(*args, case="absent", patch=6):
+    def run(*args, case="absent", patch=6, headers="6.1.196-1"):
         return subprocess.run(
             ["bash", "scripts/check-client-image.sh", *args],
             cwd=tmp_path,
@@ -131,6 +134,7 @@ def check(tmp_path):
                 "TMPDIR": str(tmp_path),
                 "case": case,
                 "patch": str(patch),
+                "installed_headers": headers,
             },
             capture_output=True,
             text=True,
@@ -140,29 +144,28 @@ def check(tmp_path):
 
 
 @pytest.mark.parametrize(
-    "case,patch",
+    "case,patch,headers,updates",
     [
-        ("installed", 5),
-        ("absent", 5),
-        ("mixed", 5),
-        ("current", 6),
-        ("newer", 7),
-        ("corrupt", 5),
+        ("installed", 5, "6.1.195-1", ["linux-libc-dev", "libexpat1", "expat"]),
+        ("absent", 5, "6.1.196-1", ["libexpat1"]),
+        ("mixed", 5, "6.1.197-1", ["libexpat1"]),
+        ("current", 6, "6.1.196-1", []),
+        ("newer", 7, "6.1.197-1", []),
+        ("absent", 6, "6.1.195-1", ["linux-libc-dev"]),
+        ("corrupt", 5, "6.1.196-1", ["libexpat1"]),
+        ("corrupt", 5, "6.1.195-1", ["linux-libc-dev"]),
     ],
 )
-def test_generate(tmp_path, check, case, patch):
-    run = check("--generate", case=case, patch=patch)
+def test_generate(tmp_path, check, case, patch, headers, updates):
+    run = check("--generate", case=case, patch=patch, headers=headers)
     for arch, packages in HASHES.items():
         expected = []
-        if case in ("installed", "absent", "mixed", "corrupt"):
-            for name, digest in packages.items():
-                file = f"{name}_2.5.0-1+deb12u6_{arch}.deb"
-                expected.extend([f"{name}=2.5.0-1+deb12u6", f"verify {digest} {file}"])
-                if case == "corrupt":
-                    break
+        for name in updates:
+            version = "6.1.196-1" if name == "linux-libc-dev" else "2.5.0-1+deb12u6"
+            file = f"{name}_{version}_{arch}.deb"
+            expected.extend([f"{name}={version}", f"verify {packages[name]} {file}"])
+            if case != "corrupt":
                 expected.append(f"install {file}")
-                if case in ("absent", "mixed"):
-                    break
         assert (tmp_path / arch / "actions").read_text().splitlines() == expected, (
             run.stderr
         )
