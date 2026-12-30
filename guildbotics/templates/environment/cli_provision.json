@@ -133,10 +133,10 @@
     "name": "grok",
     "label": "Grok Build",
     "package": "",
-    "install": "curl -fsSL https://x.ai/cli/install.sh | GROK_BIN_DIR=/usr/local/bin bash -s 1.0.116\ncp -L /usr/local/bin/grok /usr/local/bin/grok.bin\nmv -f /usr/local/bin/grok.bin /usr/local/bin/grok\nrm -f /usr/local/bin/agent\nrm -rf \"$HOME/.grok\"\ngrok --version",
+    "install": "curl -fsSL https://x.ai/cli/install.sh | GROK_BIN_DIR=\"$HOME/.grok/bin\" PATH=\"$HOME/.grok/bin:$PATH\" bash -s 1.0.122\ninstall -m 755 \"$HOME/.grok/bin/grok\" /usr/local/bin/grok\nrm -rf \"$HOME/.grok\"\ngrok --version",
     "provision": {
       "package": "",
-      "install": "curl -fsSL https://x.ai/cli/install.sh | GROK_BIN_DIR=/usr/local/bin bash -s 1.0.116\ncp -L /usr/local/bin/grok /usr/local/bin/grok.bin\nmv -f /usr/local/bin/grok.bin /usr/local/bin/grok\nrm -f /usr/local/bin/agent\nrm -rf \"$HOME/.grok\"\ngrok --version",
+      "install": "curl -fsSL https://x.ai/cli/install.sh | GROK_BIN_DIR=\"$HOME/.grok/bin\" PATH=\"$HOME/.grok/bin:$PATH\" bash -s 1.0.122\ninstall -m 755 \"$HOME/.grok/bin/grok\" /usr/local/bin/grok\nrm -rf \"$HOME/.grok\"\ngrok --version",
       "state_root": ".grok",
       "state_root_env": "GROK_HOME",
       "user_skills": ".grok/skills",

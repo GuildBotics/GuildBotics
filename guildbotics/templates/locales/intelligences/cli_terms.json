@@ -591,9 +591,9 @@
       }
     },
     "grok": {
-      "version": "1.0.116",
+      "version": "1.0.122",
       "revision": 2,
-      "checked": "2026-12-27",
+      "checked": "2026-12-30",
       "title": { "en": "Use it with your Grok contract", "ja": "Grok の契約で使う" },
       "basic": [
         {

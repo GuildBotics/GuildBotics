@@ -1,5 +1,6 @@
 """Check generated repository files through their command lines."""
 
+import json
 import shutil
 import subprocess
 import sys
@@ -52,3 +53,37 @@ def test_catalog_cli_detects_drift_and_restores_the_file(
     assert result.returncode == 0, result.stderr
     assert file.read_bytes() == expected
     assert not obsolete.exists()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Linux snapshot shell")
+def test_grok_snapshot_keeps_only_the_executable(tmp_path):
+    catalog = ROOT / "guildbotics/templates/environment/cli_provision.json"
+    tools = json.loads(catalog.read_text(encoding="utf-8"))
+    script = next(tool["install"] for tool in tools if tool["name"] == "grok")
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    curl = tmp_path / "curl"
+    curl.write_text(
+        """#!/bin/sh
+cat <<'INSTALL'
+set -eu
+case ":$PATH:" in *":$GROK_BIN_DIR:"*) ;; *) exit 1 ;; esac
+mkdir -p "$HOME/.grok" "$GROK_BIN_DIR"
+printf '#!/bin/sh\\necho %s\\n' "$1" > "$HOME/.grok/build"
+chmod +x "$HOME/.grok/build"
+for name in grok agent gork; do
+    ln -s "$HOME/.grok/build" "$GROK_BIN_DIR/$name"
+done
+INSTALL
+""",
+        encoding="utf-8",
+    )
+    curl.chmod(0o755)
+    subprocess.run(
+        ["bash", "-ec", script.replace("/usr/local/bin", str(bindir))],
+        env={"HOME": str(tmp_path), "PATH": f"{tmp_path}:{bindir}:/usr/bin:/bin"},
+        check=True,
+    )
+    assert list(bindir.iterdir()) == [bindir / "grok"]
+    assert not (bindir / "grok").is_symlink()
+    assert not (tmp_path / ".grok").exists()
