@@ -9,6 +9,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -24,6 +25,7 @@ import (
 
 	"guildbotics/go/internal/base/basetest"
 
+	"github.com/google/go-containerregistry/pkg/name"
 	msb "github.com/superradcompany/microsandbox/sdk/go"
 )
 
@@ -262,4 +264,31 @@ func RunnerLeftovers(ctx context.Context, runner string) ([]string, error) {
 		}
 	}
 	return left, err
+}
+
+// LegacyCache reproduces a manifest written before the SDK recorded pull_auth.
+func LegacyCache(home, reference string) error {
+	ref, err := name.ParseReference(reference)
+	if err != nil {
+		return err
+	}
+	canonical := strings.TrimPrefix(ref.Name(), "index.")
+	path := filepath.Join(home, "cache", "manifests", strings.TrimPrefix(Sha([]byte(canonical)), "sha256:")+".json")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	var fields map[string]jsontext.Value
+	if err = json.Unmarshal(data, &fields); err != nil {
+		return err
+	}
+	if string(fields["pull_auth"]) != `"local_archive"` {
+		return fmt.Errorf("archive origin: %s", fields["pull_auth"])
+	}
+	delete(fields, "pull_auth")
+	data, err = json.Marshal(fields)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, data, 0o600)
 }

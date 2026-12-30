@@ -356,7 +356,18 @@ func (w *Worker) prepare(ctx context.Context, api *runner.API, stage *ci.Prepara
 			failure = reason
 		}
 	}
-	built, names, err := w.prepareSnapshot(ctx, recipe, recipe.Image, "")
+	// Managed snapshots need the OCI image even when no build runs.
+	// Check the default here; declared images are inspected below.
+	var built bool
+	var names []string
+	var claudeImages []environment.ClaudeImage
+	if runtime.GOOS == "darwin" && w.images != nil {
+		_, err = w.images.Inspect(ctx, recipe.Image)
+	}
+	if err == nil {
+		claudeImages = append(claudeImages, environment.ClaudeImage{})
+		built, names, err = w.prepareSnapshot(ctx, recipe, recipe.Image, "")
+	}
 	if err != nil {
 		w.log.Warn("cannot prepare the default member snapshot: " + err.Error())
 		fail(ci.FailureSnapshot)
@@ -364,7 +375,6 @@ func (w *Worker) prepare(ctx context.Context, api *runner.API, stage *ci.Prepara
 	*snapshots = append(*snapshots, names...)
 	cpu := ci.Architecture()
 	keep := []string{name}
-	claudeImages := []environment.ClaudeImage{{}}
 	for _, image := range status.Images {
 		if image.Architecture != cpu {
 			continue
@@ -386,7 +396,7 @@ func (w *Worker) prepare(ctx context.Context, api *runner.API, stage *ci.Prepara
 		built = built || created
 		claudeImages = append(claudeImages, environment.ClaudeImage{Reference: held.Reference, Digest: image.Digest})
 	}
-	if claude {
+	if claude && len(claudeImages) > 0 {
 		// The other work does not wait for this environment.
 		w.mu.Lock()
 		for _, name := range *snapshots {

@@ -136,7 +136,7 @@ func (r *Runtime) collectImages(ctx context.Context, keep map[string]bool) error
 	}
 	for _, image := range images {
 		if !DigestReference(image.Reference()) {
-			if err := r.verifyImage(image); err != nil {
+			if err := r.verifyImage(image, false); err != nil {
 				return err
 			}
 			keep[image.ManifestDigest()] = true

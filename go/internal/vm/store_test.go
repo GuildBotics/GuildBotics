@@ -29,6 +29,7 @@ func TestMain(m *testing.M) {
 		"not-a-dir":            func() int { return vmtest.Checked(notADirectory) },
 		"place-capture":        func() int { return vmtest.Checked(placeCaptures) },
 		"mixed-image":          func() int { return vmtest.Checked(mixedImage) },
+		"legacy-image":         func() int { return vmtest.Checked(legacyImage) },
 		"missing-image":        func() int { return vmtest.Checked(missingImage) },
 		"pull":                 func() int { return vmtest.Checked(pullImages) },
 	}
@@ -244,4 +245,42 @@ func mixedImage(ctx context.Context, c *vmtest.Checks, home, root string) {
 			c.Expect(strings.Contains(message, vmtest.SweepTag) && strings.Contains(message, inner.Cause.Error()), "%s: %s", lang, message)
 		}
 	}
+}
+
+func TestLegacyImageAtSnapshotBuildAndBoot(t *testing.T) {
+	t.Parallel()
+	vmtest.InRole(t, "legacy-image")
+}
+
+func legacyImage(ctx context.Context, c *vmtest.Checks, home, root string) {
+	r, err := Open(ctx, home, vmtest.Bundle)
+	if err != nil {
+		c.Expect(false, "runtime: %v", err)
+		return
+	}
+	path := filepath.Join(root, "image.tar")
+	_, err = vmtest.ImageArchive(path, vmtest.SweepTag, "one")
+	c.Expect(err == nil, "archive: %v", err)
+	_, err = loaded(ctx, r, path)
+	c.Expect(err == nil, "load: %v", err)
+	err = vmtest.LegacyCache(home, vmtest.SweepTag)
+	c.Expect(err == nil, "legacy cache: %v", err)
+	held, err := r.Images(ctx, "", runtime.GOARCH)
+	c.Expect(err == nil && len(held) == 0, "selectable: %v %v", held, err)
+	// A different digest stops both paths after the cache check, before a VM boots.
+	other := vmtest.Sha([]byte("other"))
+	dir := filepath.Join(root, "snapshots")
+	snapshot := filepath.Join(dir, "snapshot")
+	err = vmtest.Snapshot(snapshot, other)
+	c.Expect(err == nil, "snapshot: %v", err)
+	_, err = r.BuildSnapshot(ctx, Build{Dir: dir, Image: vmtest.SweepTag, Digest: other, Log: discard()})
+	key, _ := commandKey(errors.Unwrap(err))
+	c.Expect(key == "image_cache_origin", "build: %v", err)
+	_, err = r.Start(ctx, Boot{Snapshot: snapshot, Log: discard()})
+	key, _ = commandKey(errors.Unwrap(err))
+	want := "image_cache_origin"
+	if snapshotLayout == "flat" {
+		want = "snapshot_image"
+	}
+	c.Expect(key == want, "boot: %v", err)
 }

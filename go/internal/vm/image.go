@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json/v2"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -90,7 +91,7 @@ func (r *Runtime) manifestPath(canonical string) string {
 
 // The SDK catalog and the cache used to boot are updated separately.
 // Never select an image or discard its old pin while they disagree.
-func (r *Runtime) verifyImage(image *msb.ImageHandle) error {
+func (r *Runtime) verifyImage(image *msb.ImageHandle, requireOCI bool) error {
 	ref, err := name.ParseReference(image.Reference())
 	if err != nil {
 		return err
@@ -102,7 +103,8 @@ func (r *Runtime) verifyImage(image *msb.ImageHandle) error {
 	}
 	data, err := os.ReadFile(r.manifestPath(canonical))
 	var cached struct {
-		Digest string `json:"manifest_digest"`
+		Digest   string `json:"manifest_digest"`
+		PullAuth string `json:"pull_auth"`
 	}
 	if err == nil {
 		err = json.Unmarshal(data, &cached)
@@ -113,15 +115,31 @@ func (r *Runtime) verifyImage(image *msb.ImageHandle) error {
 	if cached.Digest == "" || cached.Digest != image.ManifestDigest() {
 		return failure("image_cache_mismatch", nil, "reference", image.Reference())
 	}
+	// Anonymous PullPolicyNever accepts local archives and anonymous pulls.
+	// Older SDKs did not record the origin. Only a fresh import can establish it.
+	if requireOCI && cached.PullAuth != "local_archive" && cached.PullAuth != "anonymous" {
+		return failure("image_cache_origin", nil, "reference", image.Reference())
+	}
 	return nil
 }
 
+// ImageNeedsReload identifies a consistent cache entry that anonymous
+// sandboxes cannot reuse. Other inspection failures must stay visible.
+func ImageNeedsReload(err error) bool {
+	f, ok := errors.AsType[*Failure](err)
+	return ok && f.Key == runtimeKeys+"image_cache_origin"
+}
+
 func (r *Runtime) inspect(ctx context.Context, reference string) (*msb.ImageDetail, error) {
+	return r.inspectCache(ctx, reference, true)
+}
+
+func (r *Runtime) inspectCache(ctx context.Context, reference string, requireOCI bool) (*msb.ImageDetail, error) {
 	detail, err := msb.Image.Inspect(ctx, reference)
 	if err != nil {
 		return nil, err
 	}
-	if err = r.verifyImage(detail.ImageHandle); err != nil {
+	if err = r.verifyImage(detail.ImageHandle, requireOCI); err != nil {
 		return nil, err
 	}
 	return detail, nil
@@ -141,6 +159,9 @@ func (r *Runtime) Images(ctx context.Context, defaultImage, architecture string)
 			continue
 		}
 		detail, err := r.inspect(ctx, handle.Reference())
+		if ImageNeedsReload(err) {
+			continue
+		}
 		if err != nil {
 			return nil, failed(err)
 		}

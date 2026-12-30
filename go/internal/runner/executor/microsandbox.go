@@ -168,6 +168,9 @@ func (m *Microsandbox) Images(ctx context.Context) ([]ImageInfo, error) {
 			continue
 		}
 		image, err := m.Inspect(ctx, reference)
+		if vm.ImageNeedsReload(err) {
+			continue
+		}
 		if err != nil {
 			return nil, err
 		}

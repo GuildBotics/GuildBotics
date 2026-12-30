@@ -80,7 +80,7 @@ func (r *Runtime) Start(ctx context.Context, b Boot) (*Machine, error) {
 	var image *msb.ImageHandle
 	var config *msb.ImageConfig
 	if snapshotLayout == "flat" {
-		detail, inspectErr := r.inspect(ctx, root.image)
+		detail, inspectErr := r.inspectCache(ctx, root.image, false)
 		if inspectErr != nil {
 			return nil, failed(inspectErr)
 		}
@@ -91,7 +91,7 @@ func (r *Runtime) Start(ctx context.Context, b Boot) (*Machine, error) {
 	} else {
 		image, err = msb.Image.Get(ctx, root.image)
 		if err == nil {
-			err = r.verifyImage(image)
+			err = r.verifyImage(image, true)
 		}
 	}
 	if err != nil {

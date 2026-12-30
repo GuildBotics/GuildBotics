@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -275,6 +276,24 @@ func preparationReportsActualWork(ctx context.Context, c *vmtest.Checks, home, r
 	keys, err = environment.MemberFolderKeys(r, environment.CheckoutFolderPrefix)
 	c.Expect(err == nil && slices.Equal(keys, []string{kept}), "the clones: %v %v", keys, err)
 	c.Expect(slices.Equal(w.Inventory(ctx, api).Checkouts, []string{kept}), "the checkouts reported")
+
+	// A ready managed snapshot still boots on its OCI image.
+	archive := filepath.Join(root, "default.tar")
+	_, err = vmtest.ImageArchive(archive, recipe.Image, "default")
+	c.Expect(err == nil, "default archive: %v", err)
+	_, err = r.LoadImage(ctx, archive, nil)
+	c.Expect(err == nil, "load default: %v", err)
+	err = vmtest.LegacyCache(home, recipe.Image)
+	c.Expect(err == nil, "legacy default: %v", err)
+	checkAgain()
+	w.Inventory(ctx, api)
+	next("preparation").reply <- jsonReply(preparation)
+	report = settled()
+	if runtime.GOOS == "darwin" {
+		c.Expect(len(report.Snapshots) == 0, "advertised a managed snapshot with no reusable image: %+v", report)
+	} else {
+		c.Expect(slices.Equal(report.Snapshots, []string{snapshot}), "lost the standalone disk: %+v", report)
+	}
 }
 
 // A claimed run joins the Hub's relay with the runner's token and the
