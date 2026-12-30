@@ -59,6 +59,9 @@ func TestABuiltClientIsCheckedAgainstItsNotices(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Include the GCC 15 marker even on Bookworm. The CLI below also
+	// checks the original client built by the host compiler.
+	binary = append(binary, "\x00GCC: (Ubuntu 15.2.0-16ubuntu1) 15.2.0\x00"...)
 	built, err := read(binary, os.DirFS(inventoryDir))
 	if err != nil {
 		t.Fatal(err)
@@ -92,7 +95,7 @@ func TestABuiltClientIsCheckedAgainstItsNotices(t *testing.T) {
 	}
 	for _, want := range []string{
 		"module github.com/alecthomas/kong ", "\tlinked Go module\t",
-		"crate tokio ", "\tsource path in the microsandbox library\t", "other Rust standard library ",
+		"crate tokio ", "\tsource path in the microsandbox library\t", "other Rust standard library ", "\tfound GCC: ",
 		"asset go/internal/base/time_zones.txt\tIANA Time Zone Database\n", "excluded msb and libkrunfw\t",
 	} {
 		if !strings.Contains(report.String(), want) {
@@ -118,7 +121,7 @@ func TestABuiltClientIsCheckedAgainstItsNotices(t *testing.T) {
 		want("the client has the unlisted Rust crate tokio-")
 		want("the crates are not those update resolved")
 		remove(i, "tokio")
-		want("code of an unlisted compiler or C library: GCC: ")
+		want("code of an unlisted compiler or C library: GCC: 15")
 		remove(i, "GCC runtime library (libgcc)")
 		want("code of an unlisted compiler or C library: /lib64/ld-linux")
 		remove(i, "GNU C Library startup code")
