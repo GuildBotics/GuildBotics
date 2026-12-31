@@ -1,6 +1,8 @@
 package api
 
 import (
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"net/http"
 	"net/url"
@@ -14,6 +16,7 @@ import (
 	"guildbotics/go/internal/environment"
 	"guildbotics/go/internal/observability"
 	"guildbotics/go/internal/protocol"
+	"guildbotics/go/internal/server/ops/commands"
 	"guildbotics/go/internal/setup"
 	"guildbotics/go/internal/wire"
 )
@@ -47,6 +50,21 @@ func (a *API) diagnosticScenario(w http.ResponseWriter, r *http.Request) {
 	root, valid := a.requestedWorkspace(w, r)
 	if !valid {
 		return
+	}
+	setting := a.commandSettingAt(root)
+	// Stream progress on the original request so disconnecting still cancels
+	// the probes. Other callers receive a single JSON result.
+	const streamType = "application/x-ndjson"
+	var stream *jsontext.Encoder
+	if r.Header.Get("Accept") == streamType {
+		w.Header().Set("Content-Type", streamType)
+		stream = jsontext.NewEncoder(w)
+		setting.Waiting = func(waiting bool) {
+			if r.Context().Err() == nil {
+				_ = json.MarshalEncode(stream, map[string]bool{"waiting_for_capacity": waiting})
+				_ = http.NewResponseController(w).Flush()
+			}
+		}
 	}
 	lang, person := language(r), query.Get("person_id")
 	checks, active, providers := []setup.ProviderCheck{}, []string{}, []string{}
@@ -94,9 +112,12 @@ func (a *API) diagnosticScenario(w http.ResponseWriter, r *http.Request) {
 					map[string]any{"inactive_members": []string{person}}))
 			}
 			checks = append(checks, diagnosticCheck(lang, "members", "active_members", "ok", "", map[string]any{"members": active}))
-			checks = append(checks, a.llmDiagnostic(r, root, active[0], trace))
+			checks = append(checks, a.llmDiagnostic(r, setting, active[0], trace))
 			for _, member := range members {
-				checks = append(checks, a.cliDiagnostic(r, root, team.Language, member.PersonID, trace))
+				if r.Context().Err() != nil {
+					return
+				}
+				checks = append(checks, a.cliDiagnostic(r, setting, team.Language, member.PersonID, trace))
 			}
 		}
 		if len(members) > 0 && branvil {
@@ -144,7 +165,12 @@ func (a *API) diagnosticScenario(w http.ResponseWriter, r *http.Request) {
 			payload["providers"] = providers
 		}
 	}
-	reply(w, 200, map[string]any{"ok": ok, "active_members": active, "checks": checks, "warnings": warnings, "errors": failures})
+	result := map[string]any{"ok": ok, "active_members": active, "checks": checks, "warnings": warnings, "errors": failures}
+	if stream != nil {
+		_ = json.MarshalEncode(stream, result)
+		return
+	}
+	reply(w, 200, result)
 }
 
 func (a *API) diagnosticMembers(root, lang string) (config.Team, error) {
@@ -173,7 +199,7 @@ func (a *API) branvilDiagnostic(root, lang string) setup.ProviderCheck {
 	return row
 }
 
-func (a *API) diagnosticProbe(r *http.Request, root, command, person string, trace observability.Trace) (wire.CommandReplyJson, string, bool) {
+func (a *API) diagnosticProbe(r *http.Request, setting commands.Setting, command, person string, trace observability.Trace) (wire.CommandReplyJson, string, bool) {
 	lang := language(r)
 	if a.commands == nil {
 		return wire.CommandReplyJson{}, base.T(lang, "app_api.errors.internal_error"), false
@@ -187,8 +213,6 @@ func (a *API) diagnosticProbe(r *http.Request, root, command, person string, tra
 		return wire.CommandReplyJson{}, err.Error(), false
 	}
 	defer os.RemoveAll(dir)
-	setting := a.commandSetting()
-	setting.Workspace = root
 	result, refused := a.commands.Diagnostic(r.Context(), setting, protocol.RunRequest{
 		Command: command, Person: &person,
 		Message: "This is a read-only diagnostics check. Reply with exactly OK. Do not create, modify, delete, or inspect unrelated files.",
@@ -202,22 +226,22 @@ func (a *API) diagnosticProbe(r *http.Request, root, command, person string, tra
 	return result, "", true
 }
 
-func (a *API) llmDiagnostic(r *http.Request, root, person string, trace observability.Trace) setup.ProviderCheck {
+func (a *API) llmDiagnostic(r *http.Request, setting commands.Setting, person string, trace observability.Trace) setup.ProviderCheck {
 	lang := language(r)
 	templates := a.intelligenceTemplates()
-	provider, key, err := configuredProviderKey(root, templates)
+	provider, key, err := configuredProviderKey(setting.Workspace, templates)
 	ctx := map[string]any{"provider": provider}
 	if err != nil {
 		return failedDiagnostic(lang, "llm", "llm_api_key", person, environment.Spoken(err, lang), ctx)
 	}
 	if key != "" &&
-		(a.commands == nil || !a.commands.HasHostSecret(a.commandSetting(), key)) {
+		(a.commands == nil || !a.commands.HasHostSecret(setting, key)) {
 		ctx["env_key"] = key
 		row := diagnosticCheck(lang, "llm", "llm_api_key", "error", person, ctx)
 		row.Credential = true
 		return row
 	}
-	result, message, ok := a.diagnosticProbe(r, root, "diagnostics/llm", person, trace)
+	result, message, ok := a.diagnosticProbe(r, setting, "diagnostics/llm", person, trace)
 	if ok {
 		return diagnosticCheck(lang, "llm", "llm_live_call", "ok", person, ctx)
 	}
@@ -231,8 +255,9 @@ func (a *API) llmDiagnostic(r *http.Request, root, person string, trace observab
 	return failedDiagnostic(lang, "llm", "llm_live_call", person, message, ctx)
 }
 
-func (a *API) cliDiagnostic(r *http.Request, root, projectLang, person string, trace observability.Trace) setup.ProviderCheck {
+func (a *API) cliDiagnostic(r *http.Request, setting commands.Setting, projectLang, person string, trace observability.Trace) setup.ProviderCheck {
 	lang := language(r)
+	root := setting.Workspace
 	roots := config.CommandRoots{Config: configDir(root), Templates: a.intelligenceTemplates()}
 	name := "diagnostics/cli_agent"
 	path, err := roots.Resolve(name, projectLang, person)
@@ -265,7 +290,7 @@ func (a *API) cliDiagnostic(r *http.Request, root, projectLang, person string, t
 	}
 	var tool string
 	_ = base.DecodeJSON(definition.Definition["adapter"], &tool)
-	outcome, message, ok := a.diagnosticProbe(r, root, name, person, trace)
+	outcome, message, ok := a.diagnosticProbe(r, setting, name, person, trace)
 	var row setup.ProviderCheck
 	switch {
 	case ok:

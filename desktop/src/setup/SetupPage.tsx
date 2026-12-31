@@ -141,6 +141,7 @@ import {
   getTeam,
   initConfig,
   runScenarioDiagnostics,
+  validateSettings,
   updateDefaultPerson,
   updateMemberConfig,
   updateIntelligenceConfig,
@@ -5572,7 +5573,9 @@ function ScenarioDiagnosticsSummary({
   checks,
   error,
   loading,
+  waiting,
 }: {
+  waiting: boolean;
   checks: DiagnosticCheck[];
   error: Error | null;
   loading: boolean;
@@ -5580,6 +5583,22 @@ function ScenarioDiagnosticsSummary({
   const { t } = useTranslation();
   const machine = useServerMachineLabel();
   const sectionLabel = useDiagnosticSectionLabel();
+  if (loading && waiting) {
+    return (
+      <InfoCallout>
+        <Text size="sm">{t("overview.scenarioDiagnostics.waiting")}</Text>
+        <Anchor
+          component={WorkspaceLink}
+          to={repositoryHref.settings("machines")}
+          size="sm"
+          target="_blank"
+          rel="noopener"
+        >
+          {t("app.nav.setup")} → {t("app.nav.machines")}
+        </Anchor>
+      </InfoCallout>
+    );
+  }
   if (loading) return <Loading />;
   if (error) return <ErrorMessage error={error} title={t("overview.scenarioDiagnostics.failed")} />;
   if (checks.length === 0) {
@@ -5646,8 +5665,10 @@ function VerificationSection({
   activeMemberCount: number;
 }) {
   const { t } = useTranslation();
+  const [waiting, setWaiting] = useState(false);
   const diagnosticsMutation = useMutation({
-    mutationFn: () => runScenarioDiagnostics(),
+    mutationFn: () => validateSettings(setWaiting),
+    onSettled: () => setWaiting(false),
   });
 
   const hasProjectConfig = Boolean(config?.project_file_exists);
@@ -5680,6 +5701,7 @@ function VerificationSection({
           checks={diagnosticsMutation.data?.checks ?? []}
           error={diagnosticsMutation.error}
           loading={diagnosticsMutation.isPending}
+          waiting={waiting}
         />
         <dl className="status-list">
           <dt>{t("overview.config")}</dt>

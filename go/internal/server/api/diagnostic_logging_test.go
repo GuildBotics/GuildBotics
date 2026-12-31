@@ -146,6 +146,18 @@ func TestCancelledDiagnosticDoesNotClaimCompletion(t *testing.T) {
 	if event["type"] != "command.failed" || jsonObject(event["payload"])["error_type"] != "CancelledError" {
 		t.Fatal(event)
 	}
+	alerts := func() []any {
+		return diagnosticArray(jsonObject(observability.ListSystemAlerts(store, nil, nil, ""))["alerts"])
+	}
+	if got := alerts(); len(got) != 0 {
+		t.Fatalf("cancelled diagnostic raised an alert: %v", got)
+	}
+	failed := observability.OpenTrace(store, "diagnostics").Command("diagnostics")
+	var incomplete map[string]any
+	failed.DiagnosticTerminal(t.Context(), &incomplete, "cancelled")()
+	if got := alerts(); len(got) != 1 || jsonObject(got[0])["trace_id"] != failed.ID() {
+		t.Fatalf("missing diagnostic failure: %v", got)
+	}
 }
 
 func TestCLIDiagnosticExitDetailsAreBoundedAndPreferStderr(t *testing.T) {

@@ -208,9 +208,13 @@ func (t Trace) Event(eventType string, payload map[string]any) {
 // returns, including when the request is cancelled before a result exists.
 func (t Trace) DiagnosticTerminal(ctx context.Context, result *map[string]any, cancelledMessage string) func() {
 	return func() {
-		if ctx.Err() != nil || *result == nil {
+		if ctx.Err() != nil {
 			t.Event("command.failed", map[string]any{"command": "diagnostics", "error_type": "CancelledError",
-				"code": "command_cancelled", "message": cancelledMessage})
+				"code": "cancelled", "message": cancelledMessage})
+			return
+		}
+		if *result == nil {
+			t.Event("command.failed", map[string]any{"command": "diagnostics", "error_type": "panic"})
 			return
 		}
 		t.Event("diagnostics.completed", *result)

@@ -369,7 +369,7 @@ var ErrCancelled = errors.New("cancelled")
 // Reserve enqueues work and waits for its placement, placing it on the
 // Hub's machine itself when the Hub has room, every two seconds and
 // whenever the queue changes. Cancelled with ctx, it leaves the queue.
-func (h *Hub) Reserve(ctx context.Context, source CapacitySource, work *Work) (Placement, *Registration, error) {
+func (h *Hub) Reserve(ctx context.Context, source CapacitySource, work *Work, waiting func(bool)) (Placement, *Registration, error) {
 	wait := h.Enqueue(work)
 	check := time.NewTimer(0)
 	defer check.Stop()
@@ -409,6 +409,13 @@ func (h *Hub) Reserve(ctx context.Context, source CapacitySource, work *Work) (P
 		}
 		h.FillLocalCapacity(capacity)
 		release()
+		// Report only if the first placement attempt left this work queued.
+		// The callback may write to a client, so hold neither lock here.
+		if waiting != nil && len(wait.Placement) == 0 {
+			waiting(true)
+			defer waiting(false)
+			waiting = nil
+		}
 	}
 }
 

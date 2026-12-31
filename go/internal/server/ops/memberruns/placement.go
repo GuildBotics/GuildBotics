@@ -88,12 +88,8 @@ func (p *Placer) Place(ctx context.Context, run commands.Placing) (*commands.Pla
 		case <-waiting.Done():
 		}
 	}()
-	if run.Waiting != nil {
-		run.Waiting(true)
-		defer run.Waiting(false)
-	}
 	work.reportWait = commands.WaitReporter(ctx)
-	place, registration, err := p.Hub.Reserve(waiting, app, work)
+	place, registration, err := p.Hub.Reserve(waiting, app, work, run.Waiting)
 	if work.reportWait != nil {
 		work.reportWait("")
 	}

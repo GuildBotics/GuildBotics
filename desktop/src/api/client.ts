@@ -1096,6 +1096,31 @@ export async function runScenarioDiagnostics(
   return request(`/diagnostics/scenario${query}`, { method: "POST" });
 }
 
+// The validation request carries placement changes and ends with the
+// scenario result. Network chunks can split a line or contain several.
+export async function validateSettings(
+  onWaiting: (waiting: boolean) => void,
+): Promise<ScenarioDiagnosticsResponse> {
+  const response = await send("/diagnostics/scenario", {
+    method: "POST",
+    headers: { Accept: "application/x-ndjson" },
+  });
+  const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = "";
+  for (;;) {
+    const { done, value } = await reader.read();
+    buffer += value ?? "";
+    const lines = buffer.split("\n");
+    buffer = lines.pop()!;
+    if (done) return JSON.parse(buffer);
+    for (const line of lines) {
+      const row = JSON.parse(line);
+      if ("waiting_for_capacity" in row) onWaiting(row.waiting_for_capacity);
+      else return row;
+    }
+  }
+}
+
 export async function getTraces(params: {
   source?: string;
   personId?: string;

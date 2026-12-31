@@ -2,6 +2,7 @@ package api_test
 
 import (
 	"archive/tar"
+	"bufio"
 	"bytes"
 	"compress/gzip"
 	"context"
@@ -143,6 +144,7 @@ type standIn struct {
 	unprepared bool
 	// unavailable is a machine that can start no microVM for now.
 	unavailable bool
+	lowMemory   bool
 }
 
 func enrollStandIn(t *testing.T, s *branviltest.Server, name string) standIn {
@@ -164,6 +166,9 @@ func (r standIn) claimWithDisk(disk *ci.Disk) map[string]any {
 		Machine:    &ci.Machine{LogicalCPUs: 8, TotalMemoryMiB: 16384, AvailableMemoryMiB: 16384},
 		MemberRuns: &ci.MemberInventory{Snapshots: snapshots, Claude: r.claude, Checkouts: []string{}, Preparation: &ci.PreparationState{State: ci.PreparationReady}}}
 	report.Machine.Disk = disk
+	if r.lowMemory {
+		report.Machine.AvailableMemoryMiB = 1
+	}
 	if r.unavailable {
 		report.ExecutorState = ci.ExecutorUnavailable
 	}
@@ -576,6 +581,73 @@ func (r standIn) finishWithReply(relay *memberrun.Relay, usage *sampling.Usage, 
 		Usage: usage, Reply: memberrun.MemberReply{Reply: must(json.Marshal(reply))}}}, must(memberrun.Pack(r.t.TempDir()))))
 	if err := relay.SendControl(packet); err != nil {
 		r.t.Fatal(err)
+	}
+}
+
+func TestDiagnosticReportsCapacityWaitUntilPlacement(t *testing.T) {
+	t.Parallel()
+	f, s, _ := memberRunFixture(t, nil)
+	remoteRunners(t, s)
+	runner := enrollStandIn(t, s, "fixture-runner")
+	runner.lowMemory = true
+	runner.claim()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	request := f.Request(t, "POST", api.Prefix+"/diagnostics/scenario", nil,
+		"Authorization", "Bearer "+f.Token, "Accept", "application/x-ndjson")
+	open := func() *http.Response {
+		t.Helper()
+		response, err := f.Client.Do(request.Clone(ctx))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return response
+	}
+	next := func(stream *bufio.Scanner) map[string]any {
+		t.Helper()
+		if !stream.Scan() {
+			t.Fatalf("missing diagnostic update: %v", stream.Err())
+		}
+		var row map[string]any
+		if err := json.Unmarshal(stream.Bytes(), &row); err != nil {
+			t.Fatal(err)
+		}
+		return row
+	}
+	// Reloading the page closes the waiting request.
+	first := open()
+	if row := next(bufio.NewScanner(first.Body)); row["waiting_for_capacity"] != true {
+		t.Fatal(row)
+	}
+	first.Body.Close()
+	until(t, "the diagnostic is cancelled", func() bool {
+		return len(diagnostics(t, f, "command.failed")) == 1
+	})
+	alerts := f.Call(t, "GET", api.Prefix+"/system-alerts", nil).JSON(t)
+	assertNoDiagnosticRow(t, alerts["alerts"], "command_failed")
+
+	response := open()
+	defer response.Body.Close()
+	stream := bufio.NewScanner(response.Body)
+	for range 2 { // The LLM and CLI probes each need a placement.
+		if row := next(stream); row["waiting_for_capacity"] != true || !f.MemberRuns.Waiting() {
+			t.Fatalf("expected a pending diagnostic: %v", row)
+		}
+		if runner.claim()["work"] == "member" {
+			t.Fatal("placed a probe without enough free memory")
+		}
+		runner.lowMemory = false
+		claim := runner.claimMemberRun()
+		if row := next(stream); row["waiting_for_capacity"] != false {
+			t.Fatalf("still waiting after placement: %v", row)
+		}
+		relay, _, _ := runner.connect(claim)
+		runner.lowMemory = true
+		runner.finishWithReply(relay, nil, wire.CommandReplyJson{TextOutput: "OK"})
+	}
+	result := next(stream)
+	if result["ok"] != true {
+		t.Fatal(result)
 	}
 }
 
