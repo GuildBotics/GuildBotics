@@ -14,6 +14,7 @@ import (
 
 func TestWindowsServerRootsAndSleep(t *testing.T) {
 	opts := options(t)
+	opts.MachineName = "test-hub"
 	home := filepath.Join(filepath.Dir(opts.Data), "machine")
 	opts.Data = filepath.Join(home, "data")
 	opts.IdentityRoot = filepath.Join(home, "identity")

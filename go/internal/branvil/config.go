@@ -206,10 +206,6 @@ func (l Layout) Create() error {
 		return err
 	}
 	if runtime.GOOS == "windows" {
-		const config = "[core]\n\tlongpaths = true\n"
-		if contents, err := os.ReadFile(l.GitConfig()); err != nil || string(contents) != config {
-			return base.AtomicWrite(l.GitConfig(), []byte(config))
-		}
 		return nil
 	}
 	if _, err := os.Stat(l.GitConfig()); errors.Is(err, os.ErrNotExist) {

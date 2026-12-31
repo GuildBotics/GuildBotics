@@ -95,6 +95,17 @@ func gitStartError(ctx context.Context, command string, err error) *AppError {
 	return errInternal(fmt.Sprintf("cannot start %s: %v", command, err))
 }
 
+// Git must handle long paths before it opens any configuration file:
+// the service's own global config can itself be beyond MAX_PATH.
+func (g *Git) command(ctx context.Context, args, env []string) *exec.Cmd {
+	global := g.layout.GitConfig()
+	if runtime.GOOS == "windows" {
+		global = "/dev/null"
+		args = append([]string{"-c", "core.longpaths=true"}, args...)
+	}
+	return base.Command(ctx, g.program, args, runner.GitEnv(global, env), string(g.layout))
+}
+
 // run runs git with args, on the repository dir unless it is empty.
 func (g *Git) run(ctx context.Context, dir string, args ...string) (*Output, error) {
 	return g.runEnv(ctx, dir, nil, args...)
@@ -116,11 +127,11 @@ func (g *Git) runInput(ctx context.Context, dir string, env []string, input io.R
 	defer func() { <-g.permits }()
 	argv := args
 	if dir != "" {
-		argv = append([]string{"--git-dir", dir}, args...)
+		argv = append([]string{"--git-dir", base.GitPath(dir)}, args...)
 	}
 	runCtx, cancel := context.WithTimeout(ctx, g.timeout)
 	defer cancel()
-	cmd := base.Command(runCtx, g.program, argv, runner.GitEnv(g.layout.GitConfig(), env), string(g.layout))
+	cmd := g.command(runCtx, argv, env)
 	stdout, stderr := &capped{limit: maxOutput}, &capped{limit: maxStderr}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = input, stdout, stderr
 	// At its time limit, SIGTERM to its group (Git and the hooks it started)
@@ -188,7 +199,7 @@ func (g *Git) initBare(ctx context.Context, dir, defaultBranch string) error {
 	if err := os.MkdirAll(filepath.Dir(dir), 0o777); err != nil {
 		return errInternal(err)
 	}
-	if _, err := g.runOK(ctx, "", "init", "--bare", "--quiet", "--initial-branch="+defaultBranch, dir); err != nil {
+	if _, err := g.runOK(ctx, "", "init", "--bare", "--quiet", "--initial-branch="+defaultBranch, base.GitPath(dir)); err != nil {
 		return err
 	}
 	if err := g.configure(ctx, dir); err != nil {
@@ -206,7 +217,7 @@ func (g *Git) configure(ctx context.Context, dir string) error {
 	// it out any more.
 	stalled := strconv.FormatInt(int64(g.timeout/time.Second), 10)
 	for _, kv := range [][2]string{
-		{"core.hooksPath", g.layout.Hooks()},
+		{"core.hooksPath", base.GitPath(g.layout.Hooks())},
 		{"http.lowSpeedLimit", "1"},
 		{"http.lowSpeedTime", stalled},
 		{"core.logAllRefUpdates", "always"},

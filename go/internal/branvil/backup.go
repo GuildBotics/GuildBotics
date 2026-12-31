@@ -280,10 +280,10 @@ func backupBundle(ctx context.Context, git *Git, repo Repo, dest string) (backup
 	}
 	rel := "repos/" + repo.ID + ".bundle"
 	path := filepath.Join(dest, rel)
-	if _, err := git.runOK(ctx, dir, "bundle", "create", path, "--all"); err != nil {
+	if _, err := git.runOK(ctx, dir, "bundle", "create", base.GitPath(path), "--all"); err != nil {
 		return entry, err
 	}
-	heads, err := git.runOK(ctx, dir, "bundle", "list-heads", path)
+	heads, err := git.runOK(ctx, dir, "bundle", "list-heads", base.GitPath(path))
 	if err != nil {
 		return entry, err
 	}
@@ -620,7 +620,7 @@ func restoreRepos(ctx context.Context, git *Git, repos []backupRepo, bundles map
 			if name != "repos/"+repo.ID+".bundle" || path == "" {
 				return fmt.Errorf("missing bundle for %s", repo.Path)
 			}
-			if _, err := git.runOK(ctx, dir, "fetch", "--quiet", "--no-tags", "--update-head-ok", path, "+refs/*:refs/*"); err != nil {
+			if _, err := git.runOK(ctx, dir, "fetch", "--quiet", "--no-tags", "--update-head-ok", base.GitPath(path), "+refs/*:refs/*"); err != nil {
 				return err
 			}
 			if err := os.Remove(path); err != nil {

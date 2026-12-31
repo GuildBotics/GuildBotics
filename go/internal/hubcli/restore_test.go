@@ -100,7 +100,7 @@ func TestRestoreReceivedBackupStartsAHubElsewhere(t *testing.T) {
 		t.Helper()
 		settle(m)
 		ready := make(chan *branvil.App, 1)
-		hub, err := server.Start(server.Options{Data: m.data, IdentityRoot: m.identity, Port: port, Keychain: m.keys, Language: "en",
+		hub, err := server.Start(server.Options{MachineName: "test-hub", Data: m.data, IdentityRoot: m.identity, Port: port, Keychain: m.keys, Language: "en",
 			CodeHost: server.Branvil(m.host, git, vault(m), nil, func(app *branvil.App) error { ready <- app; return nil })})
 		must(err)
 		failure := make(chan any, 1)

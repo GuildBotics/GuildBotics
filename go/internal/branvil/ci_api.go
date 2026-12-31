@@ -18,7 +18,6 @@ import (
 	"guildbotics/go/internal/branvil/cifile"
 	"guildbotics/go/internal/branvil/store"
 	"guildbotics/go/internal/loopbackauth"
-	"guildbotics/go/internal/runner"
 	"guildbotics/go/internal/runner/ci"
 )
 
@@ -771,8 +770,8 @@ func (a *App) sourceAttempt(r *request) (*Attempt, error) {
 // and the pack, and waits for Git. It must be called once, also when the
 // answer is given up (ctx ended).
 func (a *App) packObjects(ctx context.Context, dir, tips string) (func(header string, w io.Writer) error, error) {
-	argv := []string{"--git-dir", dir, "pack-objects", "--revs", "--stdout", "-q", "--delta-base-offset"}
-	cmd := base.Command(ctx, a.git.program, argv, runner.GitEnv(a.Layout.GitConfig(), nil), string(a.Layout))
+	argv := []string{"--git-dir", base.GitPath(dir), "pack-objects", "--revs", "--stdout", "-q", "--delta-base-offset"}
+	cmd := a.git.command(ctx, argv, nil)
 	cmd.SysProcAttr, cmd.ExtraFiles = groupAttr(), a.git.extraFiles()
 	cmd.Cancel = func() error { return stopGroup(cmd.Process) }
 	cmd.WaitDelay = termGrace

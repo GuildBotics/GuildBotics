@@ -38,7 +38,7 @@ func installHooks(layout Layout) error {
 	if err != nil {
 		return err
 	}
-	quoted := "'" + strings.ReplaceAll(filepath.ToSlash(exe), "'", "'\\''") + "'"
+	quoted := "'" + strings.ReplaceAll(base.GitPath(exe), "'", "'\\''") + "'"
 	for _, kind := range []string{"pre-receive", "post-receive"} {
 		script := "#!/bin/sh\nexec " + quoted + " server git-hook " + kind + "\n"
 		if err := base.AtomicWriteMode(filepath.Join(layout.Hooks(), kind), []byte(script), 0o700); err != nil {
