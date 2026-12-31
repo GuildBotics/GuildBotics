@@ -120,7 +120,7 @@ func (e cliEntry) hubAutoUpdate(ctx context.Context, checkout string, once bool)
 	ext := ""
 	windows := platform == "Windows" || strings.HasPrefix(platform, "MINGW") || strings.HasPrefix(platform, "MSYS")
 	if windows {
-		root = filepath.Join(os.Getenv("USERPROFILE"), ".guildbotics-hub")
+		root = filepath.Join(os.Getenv("USERPROFILE"), hubtask.StateDir)
 		checkout = filepath.FromSlash(base.GitPath(checkout))
 		ext = ".exe"
 	} else if platform == "Linux" {

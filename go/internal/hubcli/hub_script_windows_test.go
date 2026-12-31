@@ -101,6 +101,14 @@ GOCACHE="$FIXTURE_CACHE" go build -ldflags "-X 'main.source=$(cygpath -am "$PWD"
 	before := acl(storage)
 	old := commit("old")
 	action("install", true)
+	current := filepath.Join(state, "builds", "current.exe")
+	checkSource := func(exe, sha string) {
+		t.Helper()
+		if got := run(true, exe, "server", "hub-probe", "--source"); filepath.Base(got) != sha {
+			t.Fatalf("%s reported %q, want revision %s", exe, got, sha)
+		}
+	}
+	checkSource(current, old)
 	settings := read(filepath.Join(state, "task.env"))
 	for _, p := range []string{"GUILDBOTICS_CODE_HOST_DATA_DIR=" + filepath.ToSlash(host), "GUILDBOTICS_HUB_STORAGE=" + filepath.ToSlash(storage)} {
 		if !strings.Contains(strings.ToLower(settings), strings.ToLower(p)) {
@@ -127,7 +135,32 @@ GOCACHE="$FIXTURE_CACHE" go build -ldflags "-X 'main.source=$(cygpath -am "$PWD"
 	if _, err := os.Stat(filepath.Join(state, "hub.pid")); !os.IsNotExist(err) {
 		t.Fatal("stale task PID", err)
 	}
+	// A failed Hub leaves a live supervisor waiting to retry, with no
+	// worker PID. The installer must not wait for the task to exit.
+	failed := filepath.Join(state, "start-failed")
+	task = exec.CommandContext(ctx, filepath.Join(state, "hub-task.exe"), "hub", repo)
+	task.Env = env.With("FAIL_HUB_START", "1").List()
+	if err := task.Start(); err != nil {
+		t.Fatal(err)
+	}
+	for ctx.Err() == nil {
+		if _, err := os.Stat(failed); err == nil {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	killErr := task.Process.Kill()
+	_ = task.Wait()
+	if killErr != nil || ctx.Err() != nil || !strings.Contains(read(log), "exit status 1") {
+		t.Fatalf("failed worker did not leave a retrying task: %v, %v", killErr, ctx.Err())
+	}
+	if _, err := os.Stat(filepath.Join(state, "hub.pid")); !os.IsNotExist(err) {
+		t.Fatal("failed worker PID", err)
+	}
 	action("restart", true)
+	if _, err := os.Stat(failed); !os.IsNotExist(err) {
+		t.Fatal("stale failure after restart", err)
+	}
 	action("auto-install", true)
 	if _, err := os.Stat(filepath.Join(root, "task-update.xml")); err != nil {
 		t.Fatal(err)
@@ -142,16 +175,15 @@ GOCACHE="$FIXTURE_CACHE" go build -ldflags "-X 'main.source=$(cygpath -am "$PWD"
 	if err := writeBackupManifest(live, []string{filepath.Join(root, "identity")}); err != nil {
 		t.Fatal(err)
 	}
-	current := filepath.Join(state, "builds", "current.exe")
-	commit("broken")
+	broken := commit("broken")
+	writeFixture(t, filepath.Join(root, "fail-start"), "", 0600)
 	if out := action("update", false); !strings.Contains(out, "previous build is running again") {
 		t.Fatal(out)
 	}
+	checkSource(filepath.Join(root, "failed.exe"), broken)
 	check := func(sha, value string) {
 		t.Helper()
-		if got := run(true, current, "server", "hub-probe", "--source"); filepath.Base(got) != sha {
-			t.Fatal(got)
-		}
+		checkSource(current, sha)
 		for _, f := range formats {
 			if read(filepath.Join(live, "0", f.key)) != value {
 				t.Fatal(f.key)

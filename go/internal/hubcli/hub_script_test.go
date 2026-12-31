@@ -1532,6 +1532,7 @@ func TestHubWindowsTasks(t *testing.T) {
 	requireHubFile(t, h.state, false)
 	h.remove("no-hypervisor")
 	h.operationWith(settings, "install", true)
+	requireHubFile(t, filepath.Join(storage, "Hub-copy", "builds", h.git("rev-parse", "HEAD"), ".hub-source.lock"), true)
 	requireHubText(t, h.read("task-hub"), h.repo)
 	requireHubText(t, readHubFixture(t, filepath.Join(h.state, "task.env")), "GUILDBOTICS_HOME="+machine, "GUILDBOTICS_HUB_INSTANCE=copy", "GUILDBOTICS_HUB_STORAGE="+storage)
 	h.operation("status", true)
@@ -1564,6 +1565,10 @@ func TestHubWindowsTasks(t *testing.T) {
 	h.commit("broken", 10)
 	h.write("fail-start", "broken")
 	requireHubText(t, h.operation("update", false), "previous build is running again")
+	if strings.Contains(h.read("calls"), "sleep|1\n") {
+		t.Fatal("waited for a retry after the worker had already failed")
+	}
+	requireHubFile(t, filepath.Join(h.state, "start-failed"), false)
 	requireHubText(t, readHubFixture(t, current), "# build: new")
 	for _, path := range []string{current, filepath.Join(h.state, "hub.pid"), filepath.Join(h.root, "holder")} {
 		if err := os.Remove(path); err != nil {

@@ -9,6 +9,9 @@ import (
 	"strings"
 )
 
+// StateDir holds Windows Hub instances under the user's profile.
+const StateDir = ".guildbotics-hub"
+
 type Settings struct {
 	Env        map[string]string
 	Shell, Git string

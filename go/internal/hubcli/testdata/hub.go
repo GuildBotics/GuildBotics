@@ -42,6 +42,9 @@ func main() {
 			time.Sleep(10 * time.Millisecond)
 		}
 		fmt.Println("started", os.Getenv("GUILDBOTICS_SERVER_PORT"))
+		if os.Getenv("FAIL_HUB_START") == "1" {
+			os.Exit(1)
+		}
 	case "hold":
 		if os.WriteFile(filepath.Join(root, "mapped"), nil, 0600) != nil {
 			os.Exit(1)

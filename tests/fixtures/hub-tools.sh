@@ -9,7 +9,8 @@ name=${0##*/}
 case "$name" in
     uname) cat "$FAKE_ROOT/os" ;;
     id) printf '1234\n' ;;
-    npm|sleep|gcc) : ;;
+    npm|gcc) : ;;
+    sleep) rm -f "$FAKE_ROOT/retrying" ;;
     cygpath)
         case "$2" in
             /usr/bin/sh.exe) echo /bin/sh ;;
@@ -35,10 +36,12 @@ case "$name" in
                     if [ "$build" != "$(cat "$FAKE_ROOT/fail-start" 2>/dev/null)" ]; then
                         echo 42 >"$root/hub.pid"
                         echo 42 >"$FAKE_ROOT/holder"
+                    else
+                        touch "$root/start-failed" "$FAKE_ROOT/retrying"
                     fi
                 fi ;;
-            running|status) [ -e "$root/hub.pid" ] ;;
-            stop) if [ "$role" = hub ]; then rm -f "$FAKE_ROOT/holder"; fi ;;
+            running|status) [ -e "$root/hub.pid" ] || [ -e "$FAKE_ROOT/retrying" ] ;;
+            stop) if [ "$role" = hub ]; then rm -f "$FAKE_ROOT/holder" "$FAKE_ROOT/retrying"; fi ;;
             remove) rm -f "$FAKE_ROOT/task-$role" ;;
             *) exit 2 ;;
         esac ;;

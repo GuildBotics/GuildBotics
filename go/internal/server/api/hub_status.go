@@ -11,6 +11,7 @@ import (
 
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/config"
+	"guildbotics/go/internal/hubtask"
 )
 
 type hubPhase struct {
@@ -31,7 +32,7 @@ func hubUpdateDirectory(executable string) string {
 	parent := filepath.Dir(dir)
 	switch filepath.Base(executable) {
 	case "current.exe":
-		if filepath.Base(parent) == ".guildbotics-hub" {
+		if filepath.Base(parent) == hubtask.StateDir {
 			return dir
 		}
 	case "current":

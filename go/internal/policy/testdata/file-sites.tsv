@@ -342,6 +342,9 @@ transfer	go/internal/hubcli/member_migration.go upgradeMemberSettings base.Atomi
 transfer	go/internal/hubcli/member_migration.go upgradeMemberSettings os.Stat x1
 managed	go/internal/hubcli/member_migration.go upgradeMemberSettings path x1
 device	go/internal/hubcli/service.go cliEntry.serverStop base.AtomicWrite x1
+fixture	go/internal/hubcli/testdata/hub.go main os.ReadFile x2
+fixture	go/internal/hubcli/testdata/hub.go main os.Remove x1
+fixture	go/internal/hubcli/testdata/hub.go main os.WriteFile x2
 transfer	go/internal/hubcli/transfer.go cliEntry.exportHub base.AtomicWrite x3
 transfer	go/internal/hubcli/transfer.go cliEntry.exportHub os.Lstat x1
 transfer	go/internal/hubcli/transfer.go cliEntry.exportHub os.MkdirTemp x1
@@ -382,6 +385,8 @@ transfer	go/internal/hubcli/upgrade_files.go upgradeFiles.finish os.Rename x1
 transfer	go/internal/hubcli/upgrade_files.go upgradeFiles.stagedFile os.MkdirTemp x1
 transfer	go/internal/hubcli/upgrade_files.go upgradeFiles.stagedFile os.OpenFile x1
 managed	go/internal/hubcli/workspace.go cliEntry.workspace path x1
+device	go/internal/hubtask/settings.go <package> path x1
+device	go/internal/hubtask/settings.go Read os.ReadFile x1
 managed	go/internal/integrations/local.go localChatDir path x1
 named	go/internal/member/archive.go ExtractArtifact os.MkdirAll x1
 named	go/internal/member/archive.go ExtractArtifact os.OpenRoot x1

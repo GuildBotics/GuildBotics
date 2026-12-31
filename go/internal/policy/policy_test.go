@@ -29,6 +29,8 @@ const (
 var layers = map[string][]string{
 	"base":          {},
 	"licenses":      {},
+	"hubtask":       {},
+	"taskprocess":   {},
 	"loopbackauth":  {"base"},
 	"wire":          {},
 	"vm":            {"base"},
@@ -49,9 +51,9 @@ var layers = map[string][]string{
 }
 
 var except = map[string][]string{
-	"client": {"branvil", "server", "hubcli"},
+	"client": {"branvil", "server", "hubcli", "hubtask"},
 	"server": {"client", "hubcli"},
-	"cli":    {"branvil", "server", "hubcli"},
+	"cli":    {"branvil", "server", "hubcli", "hubtask"},
 	"hubcli": {},
 }
 
@@ -59,7 +61,7 @@ var except = map[string][]string{
 const nativeJobs = internal + "runner/native"
 
 // hubOnly are the package trees the client build must not contain.
-var hubOnly = []string{"branvil", "server", "hubcli", "environment/host"}
+var hubOnly = []string{"branvil", "server", "hubcli", "hubtask", "environment/host"}
 
 // entries are where the process environment may be read: the commands and
 // the command line. Everything else but the test supports takes it as values,
@@ -288,6 +290,17 @@ func TestTheClientBuildHasNoHubPackages(t *testing.T) {
 			if !slices.Equal(files[p.ImportPath], p.GoFiles) {
 				t.Errorf("embed_runtime changes %s of the %s client build", p.ImportPath, target)
 			}
+		}
+		if target == "windows/amd64" {
+			// The distribution also includes a separately built supervisor.
+			// go list only needs a file for go:embed, not the compiled image.
+			overlay := filepath.Join(t.TempDir(), "overlay.json")
+			const image = `{"Replace":{"go/internal/client/runner-supervisor.exe":"go/cmd/runner-supervisor/main_windows.go"}}`
+			if err := os.WriteFile(overlay, []byte(image), 0600); err != nil {
+				t.Fatal(err)
+			}
+			deps = append(deps, goList(t, target, "-overlay", overlay, "-tags", "embed_supervisor", "-deps",
+				"./go/cmd/guildbotics-client", "./go/cmd/runner-supervisor")...)
 		}
 		for _, p := range deps {
 			layer, below := layerOf(p.ImportPath)

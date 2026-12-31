@@ -27,14 +27,13 @@ function Register-ScheduledTask($TaskName, $Action, $Trigger) {
 }
 function Start-ScheduledTask {
     $t = Import-Clixml $record
-    if ($role -eq 'update') {
-        $t.State = 'Running'
-        $t | Export-Clixml $record
-        return
-    }
-    $tree = & (Join-Path $root 'builds\current.exe') server hub-probe --source
-    if ((Get-Content -LiteralPath (Join-Path $tree 'build-id')) -ne 'broken') {
-        $t.State = 'Running'
+    $t.State = 'Running'
+    $failure = Join-Path $env:FAKE_ROOT 'fail-start'
+    if ($role -eq 'hub' -and (Test-Path $failure)) {
+        Copy-Item -LiteralPath (Join-Path $root 'builds\current.exe') -Destination (Join-Path $env:FAKE_ROOT 'failed.exe')
+        Remove-Item $failure
+        [IO.File]::WriteAllText((Join-Path $root 'start-failed'), '')
+    } elseif ($role -eq 'hub') {
         [IO.File]::WriteAllText((Join-Path $root 'hub.pid'), '42')
         [IO.File]::WriteAllText((Join-Path $env:FAKE_ROOT 'holder'), '42')
     }

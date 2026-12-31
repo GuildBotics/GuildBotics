@@ -496,6 +496,8 @@ build_head() {
         rm -f "$scratch/source.tar"
         (
             cd "$source"
+            # Windows locks are mandatory. Leave go.mod writable.
+            if [ "$os" = Windows ]; then : >.hub-source.lock; fi
             npm ci
             npm run build --workspace desktop
             # The archive is no repository: the version comes from its .build-commit.
