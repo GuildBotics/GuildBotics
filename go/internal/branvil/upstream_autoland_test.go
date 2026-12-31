@@ -84,13 +84,24 @@ func TestGitHubAutolandLeavesAnUnownedBranchForTheOwner(t *testing.T) {
 	if got := ownerPulls(w)[branviltest.Repo]; got != 1 {
 		t.Errorf("a publication left to the owner counts %v", got)
 	}
+	gh.Checks("mergeable_state", "blocked")
 	manual := w.Want(200, "POST", path+"/publish", w.Owner, mergeInputFor(p))
-	if manual.B("upstream", "auto") || gh.Creates() != 1 || gh.RepoGit("rev-parse", "feature") != ours {
+	if manual.B("upstream", "auto") || manual.S("landing", "next") != "host_checks" || gh.Creates() != 1 || gh.RepoGit("rev-parse", "feature") != ours {
 		t.Fatal(manual)
 	}
-	if got := ownerPulls(w)[branviltest.Repo]; got != 0 {
-		t.Errorf("a publication waiting on the host counts %v", got)
+	check := func(next string, count float64) {
+		t.Helper()
+		refreshGitHub(w)
+		if p := w.OK(path, w.Mira); p.S("landing", "next") != next {
+			t.Fatal(p)
+		}
+		if got := ownerPulls(w)[branviltest.Repo]; got != count {
+			t.Errorf("%s counts %v, want %v", next, got, count)
+		}
 	}
+	check("host_checks", 0)
+	gh.SetPull("mergeable_state", "clean")
+	check("owner_merge_host", 1)
 }
 
 func TestGitHubAutolandRetriesFailedNoticeAndSkipsManualPublication(t *testing.T) {
