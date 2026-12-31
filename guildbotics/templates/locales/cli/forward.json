@@ -1,0 +1,32 @@
+{
+  "en": {
+    "admin": "Use elevated 64-bit Windows PowerShell as the Hub owner.",
+    "port": "Check GUILDBOTICS_SERVER_PORT (1–65535) and GUILDBOTICS_HUB_INSTANCE. A copy needs its own explicit port.",
+    "conflict": "Not managed by this Hub or conflicting configuration. Stopped at",
+    "permissions": "Check owner and access rules for",
+    "readable": "The forwarding account can read",
+    "rights": "Check the local logon policy. Network logon is required.",
+    "reboot": "Restart Windows, then repeat forward-setup.",
+    "setting": "sshd is missing an effective setting",
+    "setup": "Install or repair the forwarding account, helper and SSH settings. Restart sshd if running, otherwise enable automatic startup and start it. Existing firewall rules are preserved.",
+    "install": "Add OpenSSH Server. Windows also provisions the OpenSSH-Server-In-TCP inbound firewall rule for TCP 22.",
+    "remove": "Remove forwarding and restart sshd. Keep this account SID for profile cleanup after reboot.",
+    "ready": "Ready",
+    "incomplete": "Forwarding is not ready. Check files, permissions, account, service and sshd settings."
+  },
+  "ja": {
+    "admin": "Hub のオーナーとして 64 ビット版 Windows PowerShell を管理者権限で実行してください。",
+    "port": "GUILDBOTICS_SERVER_PORT（1～65535）と GUILDBOTICS_HUB_INSTANCE を確認してください。写しには別のポートを明示します。",
+    "conflict": "この Hub の管理外か、設定が競合するため停止しました。",
+    "permissions": "所有者とアクセス権を確認してください。",
+    "readable": "受け付け用のユーザーが読み取れます。",
+    "rights": "ローカルのログオン権限を確認してください。ネットワークのログオンが必要です。",
+    "reboot": "Windows を再起動し、forward-setup を再実行してください。",
+    "setting": "sshd で次の設定が有効になっていません。",
+    "setup": "受け付け用のユーザー、プログラムと SSH の設定を作成または修復します。sshd は稼働中なら再起動し、停止中なら自動起動にして起動します。既存のファイアウォール規則は維持します。",
+    "install": "OpenSSH サーバーを追加します。Windows が TCP 22 の受信規則 OpenSSH-Server-In-TCP も作成します。",
+    "remove": "受け付けを削除し、sshd を再起動します。再起動後のプロファイル削除用に SID を控えてください。",
+    "ready": "準備ができました。",
+    "incomplete": "受け付けの準備ができていません。ファイル、アクセス権、ユーザー、サービスと sshd の設定を確認してください。"
+  }
+}

@@ -82,6 +82,7 @@ func (k *TestKeychain) Create(string) error {
 
 // Options change the fixture's server.
 type Options struct {
+	SSH    auth.SSH
 	Backup func(context.Context, string, bool) error
 	// NoWorkspace selects no workspace.
 	NoWorkspace bool
@@ -182,6 +183,7 @@ func New(t *testing.T, opts Options) *Fixture {
 		}
 	}
 	f.API = api.New(api.Options{
+		SSH:    opts.SSH,
 		Backup: opts.Backup, BuildClient: opts.BuildClient,
 		MemberRuns: f.MemberRuns,
 		Auth:       f.Auth, Data: data, IdentityRoot: filepath.Join(root, "identity"), MachineName: MachineName, UI: opts.UI,

@@ -30,6 +30,7 @@ import (
 
 // Options are what the API serves.
 type Options struct {
+	SSH    auth.SSH
 	Backup func(context.Context, string, bool) error
 	Auth   *auth.Auth
 	// Data is the machine's own records: <machine root>/data.
@@ -87,6 +88,7 @@ type Selected struct {
 
 // API is what every request of the server shares.
 type API struct {
+	ssh                    auth.SSH
 	createBackup           func(context.Context, string, bool) error
 	backupLock             sync.Mutex
 	auth                   *auth.Auth
@@ -141,6 +143,7 @@ type API struct {
 // New is the API of opts.
 func New(opts Options) *API {
 	a := &API{
+		ssh:                opts.SSH,
 		createBackup:       opts.Backup,
 		auth:               opts.Auth,
 		data:               opts.Data,

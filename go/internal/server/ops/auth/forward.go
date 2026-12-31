@@ -6,17 +6,36 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 )
 
+// SSH locates the machine-wide OpenSSH installation. Only Windows uses
+// ProgramData and records the owning Hub instance in each port directory.
+type SSH struct{ ProgramData, Instance string }
+
 // ForwardListener is reachable only on the Hub itself. In particular sshd
 // never permits forwarding to this port. The helper's private HTTP header
 // also prevents browser forms from submitting enrollment requests.
-func (a *Auth) ForwardListener(port int) (func(), error) {
+func (a *Auth) ForwardListener(port int, ssh SSH) (func(), error) {
 	dir := "/etc/guildbotics-forward/" + strconv.Itoa(port)
-	if _, err := os.Stat(dir + "/keys"); os.IsNotExist(err) {
+	keys, command := dir+"/keys", dir+"/apply"
+	if ssh.ProgramData != "" {
+		dir = filepath.Join(ssh.ProgramData, "guildbotics-forward", strconv.Itoa(port))
+		marker, err := os.ReadFile(filepath.Join(dir, "managed"))
+		if err != nil && !os.IsNotExist(err) {
+			return nil, err
+		}
+		instance, _, ok := strings.Cut(string(marker), "\n")
+		if !ok || instance != ssh.Instance {
+			return func() {}, nil
+		}
+		// The Windows helper supplies its own executable path and shell quoting.
+		keys, command = filepath.Join(dir, "keys.exe"), "apply"
+	}
+	if _, err := os.Stat(keys); os.IsNotExist(err) {
 		return func() {}, nil
 	} else if err != nil {
 		return nil, err
@@ -25,7 +44,7 @@ func (a *Auth) ForwardListener(port int) (func(), error) {
 	if err != nil {
 		return nil, err
 	}
-	srv := &http.Server{Handler: a.forward(strconv.Itoa(port), dir+"/apply"), ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 5 * time.Second, WriteTimeout: approvalLifetime + 10*time.Second, MaxHeaderBytes: 4096}
+	srv := &http.Server{Handler: a.forward(strconv.Itoa(port), command), ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 5 * time.Second, WriteTimeout: approvalLifetime + 10*time.Second, MaxHeaderBytes: 4096}
 	go func() { _ = srv.Serve(listener) }()
 	return func() { _ = srv.Close() }, nil
 }

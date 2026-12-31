@@ -460,6 +460,7 @@ device	go/internal/server/ops/auth/auth.go Auth.save base.AtomicWrite x1
 device	go/internal/server/ops/auth/auth.go BackupRegistrations base.AtomicWrite x1
 device	go/internal/server/ops/auth/auth.go Open os.MkdirAll x1
 device	go/internal/server/ops/auth/auth.go Open os.ReadFile x1
+device	go/internal/server/ops/auth/forward.go Auth.ForwardListener os.ReadFile x1
 device	go/internal/server/ops/auth/forward.go Auth.ForwardListener os.Stat x1
 managed	go/internal/server/ops/chat/state.go Store.root path x1
 device	go/internal/server/ops/clientrelease/clientrelease.go Load os.ReadFile x2
