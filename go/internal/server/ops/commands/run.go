@@ -848,8 +848,8 @@ func (f *failed) FailureMessage() (string, bool) {
 }
 
 // resolvedGuest is what the guest is told of its member and the
-// commands it may run, as the host resolves them, each command at its path
-// in the microVM.
+// commands it may run, as the host resolves them, each command and clone at
+// its path in the microVM.
 func resolvedGuest(team config.Team, r config.CommandRoots, s Setting, person, pkg string, copied *environment.Configuration) (wire.ResolvedGuestJson, error) {
 	resolved, err := team.ResolveGuest(r, s.Workspace, s.IdentityRoot, person)
 	if err != nil {
@@ -860,6 +860,11 @@ func resolvedGuest(team config.Team, r config.CommandRoots, s Setting, person, p
 			path = original
 		}
 		if resolved.Commands[name], err = commandPath(pkg, path); err != nil {
+			return wire.ResolvedGuestJson{}, err
+		}
+	}
+	for name, path := range resolved.ClonePaths {
+		if resolved.ClonePaths[name], err = environment.GuestPath(path); err != nil {
 			return wire.ResolvedGuestJson{}, err
 		}
 	}

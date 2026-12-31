@@ -43,7 +43,8 @@ type Workspace struct {
 	// Area is the workspace's managed directory, which HostRoot is in.
 	Area base.Area
 	// Clones is the member's clone disk, which the command's microVM
-	// mounts; Cwd is where relative paths start.
+	// mounts; Cwd is where relative paths start. Both are host paths; a
+	// clone is named to and by the requester at its path in the microVM.
 	Clones, Cwd string
 	// Work is the kind and identity of the work the command runs for.
 	Work  *[2]string
@@ -60,30 +61,29 @@ type Workspace struct {
 	RenderError func(error) string
 }
 
-// Resolve is the host path a caller's path names.
+// Resolve is the path in the microVM a caller's path names.
 func (w *Workspace) Resolve(p string) (string, error) {
-	if !filepath.IsAbs(p) {
-		p = w.Cwd + string(filepath.Separator) + p
+	if !path.IsAbs(p) {
+		cwd, err := environment.GuestPath(w.Cwd)
+		if err != nil {
+			return "", failure("path")
+		}
+		p = cwd + "/" + p
 	}
-	resolved, err := base.NormalizePath(p, "")
-	if err != nil {
+	if strings.IndexByte(p, 0) >= 0 || slices.Contains(strings.Split(p, "/"), "..") {
 		return "", failure("path")
 	}
-	return resolved, nil
+	return path.Clean(p), nil
 }
 
 func (w *Workspace) code() (*branvil.Agent, error) { return w.Code() }
 
-// run runs argv in the microVM, in the clone at the host path cwd.
+// run runs argv in the microVM, in its directory cwd.
 func (w *Workspace) run(ctx context.Context, cwd string, argv []string, env map[string]string, input []byte, limit int) (Output, error) {
 	if w.Processes == nil {
 		return Output{}, failure("work")
 	}
-	guest, err := environment.GuestPath(cwd)
-	if err != nil {
-		return Output{}, failure("path")
-	}
-	out, err := w.Processes.ExecuteUntil(ctx, vm.GuestProcess{Argv: argv, Cwd: guest, Env: env, Stdin: input, Limit: limit}, w.Deadline)
+	out, err := w.Processes.ExecuteUntil(ctx, vm.GuestProcess{Argv: argv, Cwd: cwd, Env: env, Stdin: input, Limit: limit}, w.Deadline)
 	if err != nil {
 		reason := err.Error()
 		if failed, ok := errors.AsType[*vm.Failure](err); ok {
@@ -260,8 +260,9 @@ func (w *Workspace) active(ctx context.Context, record checkout) bool {
 // assignment is the record of the clone at p, which must be the member's
 // own; nil for a clone no prepare registered.
 func (w *Workspace) assignment(ctx context.Context, p string) (*checkout, error) {
+	clones, err := environment.GuestPath(w.Clones)
 	// Only the spelling is checked: a clone's .git may point elsewhere.
-	if !strings.HasPrefix(p, w.Clones+string(filepath.Separator)) {
+	if err != nil || !strings.HasPrefix(p, clones+"/") {
 		return nil, failure("path")
 	}
 	common, err := w.git(ctx, p, nil, "rev-parse", "--path-format=absolute", "--git-common-dir")
@@ -269,10 +270,6 @@ func (w *Workspace) assignment(ctx context.Context, p string) (*checkout, error)
 		return nil, err
 	}
 	place := path.Dir(common.Text())
-	clones, err := environment.GuestPath(w.Clones)
-	if err != nil {
-		return nil, failure("path")
-	}
 	if path.Base(common.Text()) != ".git" || path.Dir(place) != clones {
 		return nil, nil
 	}
@@ -528,6 +525,10 @@ func (w *Workspace) Prepare(ctx context.Context, repository, requested string, s
 	if err != nil {
 		return nil, err
 	}
+	clones, err := environment.GuestPath(w.Clones)
+	if err != nil {
+		return nil, failure("path")
+	}
 	target := w.target(ctx)
 	owned := ""
 	var idle []string
@@ -540,7 +541,7 @@ func (w *Workspace) Prepare(ctx context.Context, repository, requested string, s
 			owned = slot
 		}
 		if !w.active(ctx, record) {
-			if ok, _ := w.reusable(ctx, origin, filepath.Join(w.Clones, slot), public); ok {
+			if ok, _ := w.reusable(ctx, origin, path.Join(clones, slot), public); ok {
 				idle = append(idle, slot)
 			}
 		}
@@ -558,7 +559,7 @@ func (w *Workspace) Prepare(ctx context.Context, repository, requested string, s
 			slot = candidate
 		}
 	}
-	p := filepath.Join(w.Clones, slot)
+	p := path.Join(clones, slot)
 	head, err := w.gitRun(ctx, p, nil, maxOutput, "rev-parse", "-q", "--verify", "HEAD")
 	initialized := err == nil && head.Code == 0
 	reset := !initialized || slices.Contains(idle, slot)
@@ -567,7 +568,7 @@ func (w *Workspace) Prepare(ctx context.Context, repository, requested string, s
 		if err := w.save(slot, record); err != nil {
 			return nil, err
 		}
-		if _, err := w.git(ctx, w.Clones, nil, "init", "-q", "--", slot); err != nil {
+		if _, err := w.git(ctx, clones, nil, "init", "-q", "--", slot); err != nil {
 			return nil, err
 		}
 	}
@@ -646,7 +647,7 @@ func (w *Workspace) Prepare(ctx context.Context, repository, requested string, s
 		}
 		// A discarded slot stays reserved even once deleted. A retried
 		// removal never reads Git metadata a failed one left in part.
-		removed, err := w.run(ctx, w.Clones, []string{"rm", "-rf", "--", other}, map[string]string{}, nil, maxOutput)
+		removed, err := w.run(ctx, clones, []string{"rm", "-rf", "--", other}, map[string]string{}, nil, maxOutput)
 		if err == nil && removed.Code == 0 {
 			retired.Removed = true
 			if err := w.save(other, retired); err != nil {

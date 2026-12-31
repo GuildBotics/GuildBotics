@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"guildbotics/go/internal/base"
+	"guildbotics/go/internal/environment"
 	"guildbotics/go/internal/environment/host"
 )
 
@@ -164,12 +165,18 @@ func TestGitUnfinishedPopulationKeepsOwnerIndexBytesAndChosenBranch(t *testing.T
 
 func TestGitPublishIsBranchOnlyAndKeepsUnstagedWork(t *testing.T) {
 	e := newGitEntry(t)
-	path := e.prepare("one", "ticket/1")
+	// The requester works in the microVM: it is told the clone's path there,
+	// and names the clone by it.
+	guest := e.prepare("one", "ticket/1")
+	if clones, err := environment.GuestPath(e.clones); err != nil || !strings.HasPrefix(guest, clones+"/") {
+		t.Fatalf("clone at %s: %v", guest, err)
+	}
+	path := onHost(guest)
 	stage(t, path, "ours\n")
 	memberFile(t, filepath.Join(path, "untracked"), "keep")
 	gitIn(t, path, "tag", "private")
 	gitIn(t, path, "branch", "private")
-	result := okGit(t, e.publish("one", path, "message\n"))
+	result := okGit(t, e.publish("one", guest, "message\n"))
 	if result["status"] != "published" || gitIn(t, e.bare, "rev-parse", "refs/heads/ticket/1") != result["commit_sha"] {
 		t.Fatal(result)
 	}
@@ -182,7 +189,7 @@ func TestGitPublishIsBranchOnlyAndKeepsUnstagedWork(t *testing.T) {
 	if !exists(filepath.Join(path, "untracked")) || gitIn(t, path, "config", "user.name") != "Fixture Member" {
 		t.Fatal("unstaged work or the member identity was lost")
 	}
-	if status := okGit(t, e.push("one", path))["status"]; status != "up_to_date" {
+	if status := okGit(t, e.push("one", guest))["status"]; status != "up_to_date" {
 		t.Fatal(status)
 	}
 }
