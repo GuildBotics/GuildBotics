@@ -26,7 +26,7 @@ class LoginSocket {
   }
 }
 
-const t = i18n.getFixedT("en");
+const t = i18n.t;
 
 beforeEach(async () => {
   await i18n.changeLanguage("en");
@@ -54,7 +54,10 @@ it("authenticates the private channel and relays a device login", async () => {
     "ws://" + window.location.host + "/-/guildbotics/api/intelligences/cli-agents/grok/login",
   );
   socket.onopen?.();
-  expect(socket.send).toHaveBeenNthCalledWith(1, JSON.stringify({ csrf: "test-session" }));
+  expect(socket.send).toHaveBeenNthCalledWith(
+    1,
+    JSON.stringify({ csrf: "test-session", language: "en" }),
+  );
 
   const prompt = new TextEncoder().encode("\x1b[94mhttps://example.test/authorize\x1b[0m ログイン");
   socket.receive(prompt.slice(0, 4).buffer);
@@ -80,16 +83,21 @@ it("authenticates the private channel and relays a device login", async () => {
   );
 });
 
-it("shows the reason the private login was refused", async () => {
+it("asks for and shows the reason of a refused login in the display language", async () => {
+  await i18n.changeLanguage("ja");
   const { socket } = await openLogin();
-  socket.receive('{"saved":false,"error":"Build the agent environment first."}');
-  expect(screen.getByRole("alert")).toHaveTextContent("Build the agent environment first.");
+  socket.onopen?.();
+  expect(JSON.parse(socket.send.mock.calls[0][0])).toMatchObject({ language: "ja" });
+  socket.receive('{"saved":false,"error":"先に実行環境をビルドしてください。"}');
+  expect(screen.getByRole("alert")).toHaveTextContent("先に実行環境をビルドしてください。");
+  // Trying again at once would not help, so nothing says to.
+  expect(screen.queryByText(t("setup.intelligence.environment.loginError"))).toBeNull();
 });
 
 it("reports a lost connection", async () => {
   const { socket } = await openLogin();
   act(() => socket.onclose?.());
-  expect(screen.getByRole("status")).toHaveTextContent(
+  expect(screen.getByRole("alert")).toHaveTextContent(
     t("setup.intelligence.environment.loginError"),
   );
 });

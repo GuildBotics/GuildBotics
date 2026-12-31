@@ -41,6 +41,9 @@ type SnapshotView struct {
 	// Partial says which commands start while the snapshot is not ready, ""
 	// when none does.
 	Partial string `json:"partial"`
+	// WaitingTools are the AI CLI tools chosen that no command can use until
+	// the snapshot is ready.
+	WaitingTools []string `json:"waiting_tools"`
 }
 
 // ImageView is the base image the declaration names and what the runtime

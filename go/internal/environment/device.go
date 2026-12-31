@@ -278,6 +278,11 @@ func (d *Device) readSnapshot(workspace string, recipe Recipe, held string) {
 				d.partial = &vm.Failure{Key: snapshotKeys + "partial", Params: []string{"tools", recipe.missing(d.parts[0].Recipe)}}
 			}
 		}
+		for _, tool := range recipe.Tools {
+			if d.Elsewhere([]string{tool}) != nil {
+				d.view.Snapshot.WaitingTools = append(d.view.Snapshot.WaitingTools, tool)
+			}
+		}
 		return
 	}
 	d.snapshot = path

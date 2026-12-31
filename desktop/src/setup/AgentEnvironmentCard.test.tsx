@@ -382,6 +382,39 @@ describe("AgentEnvironmentCard", () => {
     await expectReadyAfterPoll();
   });
 
+  it("holds a login back until the build that adds its tool ends", async () => {
+    const building = status();
+    building.snapshot = {
+      state: "building",
+      name: "next",
+      detail: "",
+      output: [],
+      waiting_tools: ["grok"],
+    };
+    building.tools[2] = { ...building.tools[2], provisioned: true };
+    routes[environment] = json(200, building);
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    renderCard();
+    const hint = t("setup.intelligence.environment.loginAfterBuild");
+    const row = (tool: string) =>
+      within(document.getElementById(`agent-environment-tool-${tool}`)!);
+    const login = (tool: string) =>
+      row(tool).getByRole("button", { name: t("setup.intelligence.environment.login") });
+    await screen.findByText(t("setup.intelligence.environment.snapshotStates.building"));
+    expect(login("grok")).toBeDisabled();
+    expect(row("grok").getByText(hint)).toBeVisible();
+    // The environment in use has this one, so its login works meanwhile.
+    expect(login("codex")).toBeEnabled();
+    expect(row("codex").queryByText(hint)).not.toBeInTheDocument();
+
+    const ready = status();
+    ready.tools = building.tools;
+    routes[environment] = json(200, ready);
+    await act(async () => vi.advanceTimersByTimeAsync(2000));
+    await waitFor(() => expect(login("grok")).toBeEnabled());
+    expect(screen.queryByText(hint)).not.toBeInTheDocument();
+  });
+
   it("chooses a machine without the Hub for a tool that signs in on each machine", async () => {
     const data = status();
     data.tools = [

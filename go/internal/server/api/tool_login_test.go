@@ -94,14 +94,14 @@ func TestBrowserAuthDialogueSealsLoginAndUpdatesStatus(t *testing.T) {
 		t.Fatal("handshake or an invalid first message started a login")
 	}
 	bad.CloseNow()
-	login := func(prompted func()) string {
+	login := func(language string, prompted func()) string {
 		t.Helper()
 		good, _, err := websocket.Dial(t.Context(), endpoint, options)
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer good.CloseNow()
-		first, _ := json.Marshal(map[string]string{"csrf": csrf})
+		first, _ := json.Marshal(map[string]string{"csrf": csrf, "language": language})
 		if err := good.Write(t.Context(), websocket.MessageText, first); err != nil {
 			t.Fatal(err)
 		}
@@ -128,27 +128,28 @@ func TestBrowserAuthDialogueSealsLoginAndUpdatesStatus(t *testing.T) {
 			t.Fatalf("%d %s", response.Status, response.Body)
 		}
 	}
-	refused := func(answer string) {
+	refused := func(language string, prompted func()) {
 		t.Helper()
-		if !strings.Contains(answer, `"saved":false`) || !strings.Contains(answer, base.T("en", "intelligences.agent_environment.tool.login_deleted", "tool", "Codex")) {
+		answer := login(language, prompted)
+		if !strings.Contains(answer, `"saved":false`) || !strings.Contains(answer, base.T(language, "intelligences.agent_environment.tool.login_deleted", "tool", "Codex")) {
 			t.Fatal(answer)
 		}
 	}
-	refused(login(remove))
+	refused("en", remove)
 	if status := service.Status(tool); status.Credentials != "missing" {
 		t.Fatalf("%#v", status)
 	}
 	var kept []byte
-	refused(login(func() {
+	refused("ja", func() {
 		remove()
-		if answer := login(func() {}); !strings.Contains(answer, `"saved":true`) {
+		if answer := login("ja", func() {}); !strings.Contains(answer, `"saved":true`) {
 			t.Fatal(answer)
 		}
 		if kept, err = os.ReadFile(sealed); err != nil {
 			t.Fatal(err)
 		}
-	}))
-	if answer := login(func() {}); strings.Contains(answer, `"saved":true`) {
+	})
+	if answer := login("ja", func() {}); strings.Contains(answer, `"saved":true`) {
 		t.Fatal(answer)
 	}
 	after, err := os.ReadFile(sealed)
