@@ -187,6 +187,8 @@ func start(opts Options, lock *base.FileLock) (*Server, error) {
 	if selected != "" {
 		if err := execution.Recover(opts.IdentityRoot, selected); err != nil {
 			opts.Logger.Error("cannot recover interrupted runs", "error", err)
+		} else if _, err := workspace.EnsureWorkspaceIdentity(opts.IdentityRoot, selected, opts.Now()); err != nil {
+			opts.Logger.Error("cannot open workspace identity", "error", err)
 		}
 	}
 	options := api.Options{

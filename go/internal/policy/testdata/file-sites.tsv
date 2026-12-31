@@ -384,6 +384,7 @@ transfer	go/internal/hubcli/upgrade_files.go upgradeFiles.finish os.RemoveAll x1
 transfer	go/internal/hubcli/upgrade_files.go upgradeFiles.finish os.Rename x1
 transfer	go/internal/hubcli/upgrade_files.go upgradeFiles.stagedFile os.MkdirTemp x1
 transfer	go/internal/hubcli/upgrade_files.go upgradeFiles.stagedFile os.OpenFile x1
+device	go/internal/hubcli/workspace.go cliEntry.useWorkspace base.TryLock x1
 managed	go/internal/hubcli/workspace.go cliEntry.workspace path x1
 device	go/internal/hubtask/settings.go <package> path x1
 device	go/internal/hubtask/settings.go Read os.ReadFile x1

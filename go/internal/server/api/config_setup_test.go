@@ -1233,6 +1233,28 @@ func TestConfigWorkspaceSwitchSeparatesWorkspaceKeys(t *testing.T) {
 	}
 }
 
+func TestConfigInitPreservesProjectOnInvalidWorkspaceIdentity(t *testing.T) {
+	t.Parallel()
+	f := newSetupFixture(t, servertest.Options{})
+	f.init(t, map[string]any{"description": "Original"})
+	project := filepath.Join(f.config(), setup.ProjectFile)
+	before := fileBytes(t, project)
+	replaceFixtureFile(t, workspace.WorkspaceIdentityPath(f.Workspace()), "broken")
+	f.request(t, "POST", "/config/init", map[string]any{"config_dir": f.config(), "language": "ja"}, 500)
+	if !bytes.Equal(before, fileBytes(t, project)) {
+		t.Fatal("invalid workspace identity did not prevent project replacement")
+	}
+}
+
+func TestConfigInitDoesNotOpenAWorkspaceDuringShutdown(t *testing.T) {
+	t.Parallel()
+	f := newSetupFixture(t, servertest.Options{NoWorkspace: true})
+	f.API.Shutdown.Request(false)
+	f.API.Work.Close()
+	f.request(t, "POST", "/config/init", map[string]any{"config_dir": f.config(), "language": "en"}, 503)
+	assertMissing(t, filepath.Join(f.Data(), workspace.ActiveFile))
+}
+
 func TestConfigStatusWithoutWorkspace(t *testing.T) {
 	t.Parallel()
 	f := newSetupFixture(t, servertest.Options{NoWorkspace: true})

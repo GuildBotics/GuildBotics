@@ -349,7 +349,9 @@ func TestEveryMutatingRouteIsClassifiedForAStoppingServer(t *testing.T) {
 		"POST /intelligences/agent-environment/ci-images/state": "reads Branvil's CI settings",
 	}
 	for route := range sharedConfigRequests(t, "unused") {
-		allowed[route] = "writes shared configuration synchronously"
+		if route != "POST /config/init" { // Initialization can start a workspace session.
+			allowed[route] = "writes shared configuration synchronously"
+		}
 	}
 	f := servertest.New(t, servertest.Options{NoWorkspace: true})
 	routes, stopping := f.API.Routes()

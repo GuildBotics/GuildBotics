@@ -168,17 +168,24 @@ func (a *API) switchWorkspace(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if status, ok := a.runWorkspaceSwitch(w, r, *req.Directory); ok {
+		reply(w, 200, status)
+	}
+}
+
+// runWorkspaceSwitch takes over the selection lock and finishes before shutdown.
+func (a *API) runWorkspaceSwitch(w http.ResponseWriter, r *http.Request, requested string) (map[string]any, bool) {
 	result := make(chan switchResult, 1)
 	if !a.Work.Go(func(context.Context) {
 		switched := func() switchResult {
 			defer a.switching.Unlock()
-			return a.selectWorkspace(*req.Directory, language(r))
+			return a.selectWorkspace(requested, language(r))
 		}()
 		result <- switched
 	}) {
 		a.switching.Unlock()
 		fail(w, r, 503, "server_stopping", nil)
-		return
+		return nil, false
 	}
 	switched := <-result
 	switch {
@@ -187,8 +194,9 @@ func (a *API) switchWorkspace(w http.ResponseWriter, r *http.Request) {
 	case switched.err != nil:
 		a.setupError(w, r, switched.err)
 	default:
-		reply(w, 200, switched.status)
+		return switched.status, true
 	}
+	return nil, false
 }
 
 type switchResult struct {
@@ -244,6 +252,9 @@ func (a *API) selectWorkspace(requested, lang string) switchResult {
 	// The caller holds the exclusive selection lock. The initial check
 	// established that no scheduler or admitted execution was still running,
 	// and neither can start while the selection is locked.
+	if _, err := workspace.EnsureWorkspaceIdentity(a.identityRoot, root, a.now()); err != nil {
+		return switchResult{err: err}
+	}
 	if err := execution.Recover(a.identityRoot, root); err != nil {
 		return switchResult{err: err}
 	}

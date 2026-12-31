@@ -164,7 +164,20 @@ func (a *API) initProject(w http.ResponseWriter, r *http.Request) {
 		a.setupError(w, r, err)
 		return
 	}
+	if _, err := workspace.EnsureWorkspaceIdentity(a.identityRoot, root, a.now()); err != nil {
+		a.setupError(w, r, err)
+		return
+	}
 	revisions, err := service.SaveProject(req.ProjectForm, nil, true)
+	if err == nil && a.Selected().Workspace == "" {
+		// Open the first project without displacing a concurrent selection.
+		release := a.Switch()
+		if a.Selected().Workspace != "" {
+			release()
+		} else if _, ok := a.runWorkspaceSwitch(w, r, root); !ok {
+			return
+		}
+	}
 	a.revisionsReply(w, r, revisions, err)
 }
 
