@@ -30,7 +30,8 @@ component	go/internal/base/files_unix.go RequestFile os.CreateTemp x1
 component	go/internal/base/files_unix.go RequestFile os.Remove x1
 component	go/internal/base/files_unix.go replaceFile os.Rename x1
 component	go/internal/base/files_windows.go PrivateDirectory os.MkdirAll x1
-component	go/internal/base/files_windows.go replaceFile os.Rename x1
+component	go/internal/base/files_windows.go replaceFile os.Lstat x1
+component	go/internal/base/files_windows.go replaceFile os.Rename x2
 component	go/internal/base/home.go <package> os.Lstat x1
 component	go/internal/base/home.go <package> os.Open x1
 device	go/internal/base/home.go <package> path x1
@@ -436,7 +437,7 @@ managed	go/internal/server/api/scheduler.go API.schedulerStartError path x1
 transfer	go/internal/server/api/storage.go API.moveStorage os.Lstat x1
 transfer	go/internal/server/api/storage.go API.moveStorage os.Mkdir x1
 transfer	go/internal/server/api/storage.go API.moveStorage os.Remove x2
-transfer	go/internal/server/api/storage.go API.moveStorage path x5
+transfer	go/internal/server/api/storage.go API.moveStorage path x4
 transfer	go/internal/server/api/storage.go API.storage os.MkdirTemp x1
 transfer	go/internal/server/api/storage.go API.storage os.Remove x2
 transfer	go/internal/server/api/storage.go copyStorage filepath.WalkDir x1

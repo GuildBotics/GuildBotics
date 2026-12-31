@@ -36,6 +36,10 @@ func (e cliEntry) relocate(data, host string, args relocation) error {
 	if err != nil {
 		return err
 	}
+	roots, err := workspace.Registered(data)
+	if err != nil {
+		return err
+	}
 	moves := map[string]string{}
 	targets := map[string]bool{}
 	for _, pair := range args.Workspace {
@@ -46,6 +50,13 @@ func (e cliEntry) relocate(data, host string, args relocation) error {
 		old, err := base.NormalizePath(a, "")
 		if err != nil {
 			return err
+		}
+		// The records are matched by text, and Windows spells one path in more
+		// than one case.
+		for _, root := range roots {
+			if rel, err := filepath.Rel(root, old); err == nil && rel == "." {
+				old = root
+			}
 		}
 		next, err := base.HostDirectory(b, false)
 		if err != nil {

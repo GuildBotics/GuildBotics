@@ -560,6 +560,9 @@ func TestAWorkspaceKeptOnAnotherDiskIsRecordedThere(t *testing.T) {
 func TestAMoveRemovesAnyCloneAndTouchesNoOtherWorkspace(t *testing.T) {
 	t.Parallel()
 	f, root, other, move := storageFixture(t)
+	// One that was never set up moves too.
+	fresh := f.result(t, "POST", "/workspace/storage", map[string]any{"name": "fresh", "action": "create"}, 200)["workspace"]
+	f.request(t, "POST", "/workspace/storage", map[string]any{"name": "fresh", "action": "move", "from": fresh, "to": t.TempDir()}, 200)
 	target := t.TempDir()
 	untouched := treeOf(t, other)
 	pkg := filepath.Join(root, ".guildbotics", "local", "clones", "alex", "mod", "pkg")

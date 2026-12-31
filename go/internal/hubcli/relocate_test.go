@@ -93,7 +93,7 @@ func TestRelocateCopiedHub(t *testing.T) {
 		return w.Put(store.Members, key, &m)
 	}))
 	must(svc.Close())
-	args := []string{"server", "hub-data", "relocate", "--from-home", old, "--from-code-host", oldHost, "--workspace", before + "=" + next, "--workspace", second + "=" + secondNext}
+	args := []string{"server", "hub-data", "relocate", "--from-home", old, "--from-code-host", oldHost, "--workspace", respelled(before) + "=" + next, "--workspace", second + "=" + secondNext}
 	run := func(want int) string {
 		t.Helper()
 		var out bytes.Buffer
@@ -194,6 +194,15 @@ func runRuntimeCLI(t *testing.T, role string, env basetest.Env, args ...string) 
 	}
 }
 
+// respelled is path with its drive in the other case than the runtime indexed
+// on Windows, which is the same path.
+func respelled(path string) string {
+	if runtime.GOOS == "windows" {
+		return strings.ToLower(path[:1]) + path[1:]
+	}
+	return path
+}
+
 func TestRelocateRuntime(t *testing.T) {
 	t.Parallel()
 	env := cliTestEnv(t)
@@ -212,7 +221,7 @@ func TestRelocateRuntime(t *testing.T) {
 	disk := filepath.Join(worker, "cache", "vmdk", "ci.vmdk")
 	writeFixture(t, disk, "RW 16 FLAT \""+filepath.Join(old, "cache", "fsmeta", "a.erofs")+"\" 0\n", 0600)
 	writeFixture(t, filepath.Join(worker, "cache", "fsmeta", "a.erofs"), "fixture", 0600)
-	args := []string{"server", "hub-data", "relocate", "--from-home", old, "--from-code-host", host, "--workspace", old + "=" + next}
+	args := []string{"server", "hub-data", "relocate", "--from-home", respelled(old), "--from-code-host", host, "--workspace", respelled(old) + "=" + next}
 	broken := filepath.Join(worker, "db", "msb.db")
 	writeFixture(t, broken, "invalid sqlite database", 0600)
 	out, err := basetest.Command(t, "guildbotics", env, args...).CombinedOutput()
@@ -277,7 +286,7 @@ func TestRelocateRuntimeHomeIndex(t *testing.T) {
 			}
 			env = env.With(base.HomeEnv, next, base.IdentityRootEnv, t.TempDir(), "GUILDBOTICS_CODE_HOST_DATA_DIR", host)
 			for range 2 {
-				runRuntimeCLI(t, "guildbotics", env, "server", "hub-data", "relocate", "--from-home", old, "--from-code-host", host)
+				runRuntimeCLI(t, "guildbotics", env, "server", "hub-data", "relocate", "--from-home", respelled(old), "--from-code-host", host)
 				runRuntimeCLI(t, "relocation-runtime", env.With("MSB_HOME", dst), dst, "check")
 			}
 		})

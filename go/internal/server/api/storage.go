@@ -222,9 +222,13 @@ func (a *API) moveStorage(app *branvil.App, name, from, to string) error {
 	if _, err = base.HostDirectory(from, false); err != nil {
 		return err
 	}
-	if _, err = base.HostDirectory(filepath.Join(from, ".guildbotics"), true); err != nil {
+	// A workspace that was never set up has no .guildbotics to move yet. It is
+	// not kept open, for Windows would not remove it after the move.
+	srcDir, err := base.OpenHostDirectory(source, true)
+	if err != nil {
 		return err
 	}
+	_ = srcDir.Close()
 	dir, err := base.OpenHostDirectory(to, true)
 	if err != nil {
 		return err

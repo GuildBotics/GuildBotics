@@ -148,19 +148,19 @@ func (p *RuntimeMove) Snapshots(home, old string, moves map[string]string, worke
 	}
 	p.transactions = append(p.transactions, tx)
 	translate := func(path string) string {
-		if !filepath.IsAbs(path) || withinPath(path, home) {
+		if _, ok := below(path, home); ok || !filepath.IsAbs(path) {
 			return path
 		}
 		for a, b := range moves {
-			if withinPath(path, environment.SnapshotsDir(b)) {
+			if _, ok := below(path, environment.SnapshotsDir(b)); ok {
 				return path
 			}
-			if withinPath(path, environment.SnapshotsDir(a)) {
-				return b + strings.TrimPrefix(path, a)
+			if rel, ok := below(path, environment.SnapshotsDir(a)); ok {
+				return filepath.Join(environment.SnapshotsDir(b), rel)
 			}
 		}
-		if withinPath(path, old) {
-			return home + strings.TrimPrefix(path, old)
+		if rel, ok := below(path, old); ok {
+			return filepath.Join(home, rel)
 		}
 		if worker {
 			suffix := environment.SnapshotsDir("") + string(filepath.Separator)
@@ -233,10 +233,13 @@ func moveSnapshots(tx *sql.Tx, translate func(string) string, invalid error) err
 	}
 	return nil
 }
-func withinPath(path, root string) bool {
+
+// below is path relative to root, if it is root or below it. Windows spells
+// one name in more than one case, so no prefix is cut off as text.
+func below(path, root string) (string, bool) {
 	if !filepath.IsAbs(path) || !filepath.IsAbs(root) {
-		return false
+		return "", false
 	}
 	rel, err := filepath.Rel(root, path)
-	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+	return rel, err == nil && filepath.IsLocal(rel)
 }
