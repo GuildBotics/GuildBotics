@@ -13,7 +13,7 @@ GuildBotics はリポジトリ・PR・CI・チケットを持つコードホス�
 
 ## 必要なもの
 
-- Hub（GuildBotics とメンバーが動くマシン）: KVM と systemd のユーザーサービスが使える Linux、または macOS 14 以降の Apple Silicon の Mac。どちらも Git、Node.js 24 と npm、`scripts/hub-server.sh` のビルドに使う `go.mod` の版以上の Go と C コンパイラ（Linux は gcc、Mac は Xcode の Command Line Tools）。
+- Hub（GuildBotics とメンバーが動くマシン）: KVM と systemd のユーザーサービスが使える Linux、macOS 14 以降の Apple Silicon の Mac、またはハードウェア仮想化と Windows ハイパーバイザー プラットフォームが有効な Windows 11（x86_64）。ビルドには Git（Windows は Git Bash を含む Git for Windows）、Node.js 24 と npm、`go.mod` の版以上の Go、C コンパイラ（Linux は gcc、Mac は Xcode の Command Line Tools、Windows は MinGW-w64 gcc）が必要です。
 - OpenAI・Anthropic・Google Gemini のいずれかの API キーと、Claude Code・Codex・Grok Build のいずれかのアカウント。選ぶ前に「[AI CLI ツールとご自身の契約](#ai-cli-ツールとご自身の契約)」をお読みください。
 - 他のマシン（Windows・Linux・macOS）に必要なのは OpenSSH クライアントだけです。Windows では「オプション機能」で Windows 標準の OpenSSH クライアントを有効にしてください。Mac の機種と macOS の版の条件は Hub と同じです。そのマシンに入れるクライアントは、オーナーが選んだ OS の分だけ Hub が作ります。専用のイメージの隔離環境で作るときは、初回の取得に数分かかり、約 5 GB の空きを使います。Hub が Mac なら、macOS 用は隔離環境を使わずに作ります。Hub が Linux なら OpenSSH サーバー、macOS ならリモートログインを有効にします。
 - Windows 11 Pro x64 で稼働中の Hub で他のマシンを受け付けるには、Windows 標準の OpenSSH サーバー、64 ビット版 Windows PowerShell、`go.mod` に指定した版の Go が必要です。サーバーは受け付けの設定時に追加できます。接続元から SSH（TCP 22）に届くことをファイアウォールで確認し、Hub のポートはループバックだけで待ち受けます。
@@ -35,6 +35,8 @@ GuildBotics は、利用者が管理する環境で作業を自動化するオ�
 
 [正式版のページ](https://github.com/GuildBotics/GuildBotics/releases/latest)から `stable/` で始まるタグ名をコピーします。まだ正式版がない場合は公開をお待ちください。自動更新専用の clone を用意し、下の `stable/...` をコピーしたタグ名に置き換えます。macOS では Apple Development 証明書を用意し、先に `export GUILDBOTICS_HUB_SIGNING_IDENTITY='証明書の名前'` を実行します。Linux ではユーザーサービスがロック解除済みの Secret Service キーリングを利用できるようにします。
 
+Windows では「Windows の機能の有効化または無効化」で「Windows ハイパーバイザー プラットフォーム」を有効にして再起動します。Hub のユーザーでサインインし、通常権限の **Git Bash** で以下を実行します。ホームは Windows のユーザープロファイルの既定値を使い、ビルドに必要なツールが PATH にあり、`go env CGO_ENABLED` が `1` を返すことを確認してください。
+
 ```sh
 git clone --branch stable/... https://github.com/GuildBotics/GuildBotics.git
 cd GuildBotics
@@ -43,6 +45,8 @@ scripts/hub-server.sh install
 scripts/hub-server.sh auto-install
 "$HOME/.guildbotics/bin/guildbotics" open
 ```
+
+Windows では、Hub と自動更新は資格情報マネージャーを使うため、サインイン時に起動します。画面をロックしても動きますが、サインアウトすると止まり、再起動後はサインインするまで動きません。Windows Update 後の自動サインインには、**設定 → アカウント → サインイン オプション → 追加の設定**で、サインイン情報を使って更新後のセットアップを自動的に完了する設定を有効にします。設定が使えない場合や再起動の種類によっては手動でサインインが必要です。再起動後は `scripts/hub-server.sh status` で確認してください。
 
 Linux では導入時に lingering が有効になり、起動時にサービスが立ち上がります。macOS ではキーチェーンのアクセスを「常に許可」にします。導入中に通信が切れたら、復旧後に install から再試行します。
 

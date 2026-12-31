@@ -117,7 +117,7 @@ func (files *upgradeFiles) apply(roots dataRoots, host, journal string) error {
 	if journal != "" && len(*files) > 0 {
 		var entries strings.Builder
 		for _, f := range *files {
-			fmt.Fprintln(&entries, f.dir)
+			fmt.Fprintln(&entries, base.GitPath(f.dir))
 			fmt.Fprintln(&entries, filepath.Base(f.path))
 		}
 		if err := base.AtomicWriteMode(journal, []byte(entries.String()), 0600); err != nil {

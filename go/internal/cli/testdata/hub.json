@@ -412,7 +412,7 @@
       "-h"
     ],
     "code": 0,
-    "stdout": "Watch origin/main of the Hub checkout and update the Hub (its LaunchAgent)\n\nUsage: guildbotics server hub-auto-update [OPTIONS] --checkout <CHECKOUT>\n\nOptions:\n      --checkout <CHECKOUT>  The Hub checkout\n      --once                 Inspect once instead of every interval\n  -h, --help                 Print help\n",
+    "stdout": "Watch for releases and update the Hub service\n\nUsage: guildbotics server hub-auto-update [OPTIONS] --checkout <CHECKOUT>\n\nOptions:\n      --checkout <CHECKOUT>  The Hub checkout\n      --once                 Inspect once instead of every interval\n  -h, --help                 Print help\n",
     "stderr": ""
   },
   {
@@ -432,7 +432,7 @@
       "-h"
     ],
     "code": 0,
-    "stdout": "Report the lock holder to the Hub's LaunchAgent script\n\nUsage: guildbotics server hub-probe [OPTIONS]\n\nOptions:\n      --ready         \n      --exit-timeout  \n      --source        Print the source tree this executable was built from\n  -h, --help          Print help\n",
+    "stdout": "Report the lock holder to the Hub service script\n\nUsage: guildbotics server hub-probe [OPTIONS]\n\nOptions:\n      --ready         \n      --exit-timeout  \n      --source        Print the source tree this executable was built from\n  -h, --help          Print help\n",
     "stderr": ""
   },
   {

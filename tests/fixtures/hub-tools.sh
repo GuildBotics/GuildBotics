@@ -9,7 +9,42 @@ name=${0##*/}
 case "$name" in
     uname) cat "$FAKE_ROOT/os" ;;
     id) printf '1234\n' ;;
-    npm|sleep) : ;;
+    npm|gcc) : ;;
+    sleep) rm -f "$FAKE_ROOT/retrying" ;;
+    cygpath)
+        case "$2" in
+            /usr/bin/sh.exe) echo /bin/sh ;;
+            */git.exe) echo "${2%.exe}" ;;
+            *) printf '%s\n' "$2" ;;
+        esac ;;
+    powershell.exe)
+        shift 6
+        op=$1 root=$2 role=$3
+        case "$op" in
+            preflight) [ ! -f "$FAKE_ROOT/no-hypervisor" ] ;;
+            secure) mkdir -p "$root" ;;
+            switch)
+                if [ -e "$root/builds/current.exe" ]; then
+                    mv "$root/builds/current.exe" "$root/builds/current.exe.old-$$"
+                fi
+                mv "$root/operation/current.exe" "$root/builds/current.exe" ;;
+            start)
+                [ -x "$root/$role-task.exe" ] || exit 2
+                echo "$4" >"$FAKE_ROOT/task-$role"
+                if [ "$role" = hub ]; then
+                    build=$(sed -n 's/^# build: //p' "$root/builds/current.exe")
+                    if [ "$build" != "$(cat "$FAKE_ROOT/fail-start" 2>/dev/null)" ]; then
+                        echo 42 >"$root/hub.pid"
+                        echo 42 >"$FAKE_ROOT/holder"
+                    else
+                        touch "$root/start-failed" "$FAKE_ROOT/retrying"
+                    fi
+                fi ;;
+            running|status) [ -e "$root/hub.pid" ] || [ -e "$FAKE_ROOT/retrying" ] ;;
+            stop) if [ "$role" = hub ]; then rm -f "$FAKE_ROOT/holder" "$FAKE_ROOT/retrying"; fi ;;
+            remove) rm -f "$FAKE_ROOT/task-$role" ;;
+            *) exit 2 ;;
+        esac ;;
     # A test links these to record the call; the real tool still does the work.
     rm|tar)
         PATH=${PATH#*:}
@@ -23,7 +58,14 @@ case "$name" in
             # go run ./go/cmd/msb-runtime: tests/scripts/test_go_build.py
             # covers the runtime install.
             run) : ;;
-            env) tr '[:upper:]' '[:lower:]' <"$FAKE_ROOT/os" ;;
+            env)
+                case "$2" in
+                    GOARCH) echo amd64 ;;
+                    CGO_ENABLED) echo 1 ;;
+                    CC) echo gcc ;;
+                    GOOS) sed 's/^MINGW.*/Windows/' "$FAKE_ROOT/os" | tr '[:upper:]' '[:lower:]' ;;
+                    *) exit 2 ;;
+                esac ;;
             build)
                 if [ -f "$FAKE_ROOT/start-during-build" ]; then touch "$FAKE_ROOT/service-running"; fi
                 if [ -f "$FAKE_ROOT/stop-during-build" ]; then rm -f "$FAKE_ROOT/service-running"; fi
@@ -158,7 +200,7 @@ case "$name" in
             *) exit 2 ;;
         esac
         ;;
-    current|guildbotics-bin|update-from|update-to|guildbotics)
+    current|guildbotics-bin|update-from|update-to|guildbotics|current.exe|guildbotics-bin.exe|update-from.exe|update-to.exe|guildbotics.exe)
         build=$(sed -n 's/^# build: //p' "$0")
         # The settings this program runs with, as pasted guidance gives them.
         printf 'home=%s code-host=%s identity=%s port=%s\n' "${GUILDBOTICS_HOME-unset}" \

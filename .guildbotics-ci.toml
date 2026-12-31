@@ -178,8 +178,8 @@ GOOS=linux CC=x86_64-linux-gnu-gcc "$staticcheck" ./go/... .
 # Check the full Windows Hub and client dependency graph.
 export GOOS=windows CC=x86_64-w64-mingw32-gcc
 packages="$(go list -deps -f '{{with .Module}}{{if eq .Path "guildbotics"}}{{$.ImportPath}}{{end}}{{end}}' ./go/cmd/guildbotics-client ./go/cmd/guildbotics ./go/cmd/hub-accept)"
-go vet $packages ./go/cmd/runner-supervisor
-"$staticcheck" $packages ./go/cmd/runner-supervisor
+go vet $packages ./go/cmd/runner-supervisor ./go/cmd/hub-supervisor
+"$staticcheck" $packages ./go/cmd/runner-supervisor ./go/cmd/hub-supervisor
 ''']
 timeout_secs = 900
 # Exact cache hits are never rewritten. Include the SDK pin in the key,
@@ -193,7 +193,7 @@ paths = [
   "go/**", "go.mod", "go.sum", "assets.go", "records/golden/**", "wire/**",
   "guildbotics/templates/intelligences/agent_environment.yml",
   "scripts/go-build.sh", "scripts/build-client.sh", "pyproject.toml", "uv.lock",
-  "scripts/hub-server.sh", "tests/fixtures/hub-tools.sh",
+  "scripts/hub-server.sh", "scripts/hub-server.ps1", "tests/fixtures/hub-tools.sh",
   # assets.go embeds them.
   "scripts/hub-forward.ps1",
   "skills/guildbotics/SKILL.md", "guildbotics/templates/locales/**",
@@ -221,6 +221,7 @@ paths = [
   "skills/guildbotics/SKILL.md", "hub-update.json", "records/golden/**",
   "scripts/go-build.sh", "scripts/build-client.sh", "scripts/test-windows-client.sh", "scripts/hub-forward.ps1",
   "scripts/hub-accept*.ps1", "scripts/HubLogon.cs",
+  "scripts/hub-server.sh", "scripts/hub-server.ps1", "tests/fixtures/hub-tools.sh",
   "scripts/windows-ci-image.py", ".guildbotics-ci.toml", ".github/workflows/ci.yml",
 ]
 image = "guildbotics/windows-ci:dev"

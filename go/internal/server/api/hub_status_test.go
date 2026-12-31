@@ -207,3 +207,26 @@ func TestHubUpdatePreferencesPinTheDisplayedRelease(t *testing.T) {
 		t.Fatal("new request suppressed")
 	}
 }
+
+func TestWindowsHubUpdateStatus(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), ".guildbotics-hub", "Hub-test")
+	f := newSetupFixture(t, servertest.Options{HubExecutable: filepath.Join(dir, "builds", "current.exe")})
+	const sha = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	replaceFixtureFile(t, filepath.Join(dir, base.HubUpdateStateFile),
+		`{"status":{"kind":"manual","sha":"`+sha+`","release":"stable/test","steps":[{"version":8,"ticket":"https://example.test/task"}]}}`)
+	read := func() map[string]any {
+		got := f.result(t, "GET", "/hub-status", nil, 200)
+		if got["preferences"] == nil {
+			t.Fatal(got)
+		}
+		return diagnosticFields(t, got["update"])
+	}
+	if got := read(); got["confirmed"] != false || got["kind"] != "manual" || got["sha"] != sha {
+		t.Fatal(got)
+	}
+	cookie, csrf := sessionOf(t, f.Fixture)
+	res := f.Do(t, f.Request(t, "POST", api.Prefix+"/hub-status/confirm", map[string]any{"sha": sha}, "Cookie", cookie, loopbackauth.CSRFHeader, csrf))
+	if res.Status != 200 || read()["confirmed"] != true {
+		t.Fatal(res.Status)
+	}
+}

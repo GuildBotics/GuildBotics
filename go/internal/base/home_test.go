@@ -1,9 +1,13 @@
 package base
 
 import (
+	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
+
+	"guildbotics/go/internal/base/basetest"
 )
 
 // envOf is a LookupEnv of the given variables only.
@@ -47,26 +51,56 @@ func TestTheRootIsTheConfiguredOneOrUnderHome(t *testing.T) {
 	}
 }
 
+func init() {
+	testRoles["hold-source"] = func() int {
+		sourceRoot = os.Args[1]
+		HoldSourceTree()
+		_, _ = os.Stdout.Write([]byte{1})
+		_, _ = io.Copy(io.Discard, os.Stdin)
+		return 0
+	}
+}
+
 func TestASourceTreeIsRemovedOnlyOnceNoProcessHoldsIt(t *testing.T) {
 	t.Parallel()
 	tree := filepath.Join(t.TempDir(), "build")
 	writeTestFile(t, filepath.Join(tree, "guildbotics", "x"), "")
 	writeTestFile(t, filepath.Join(tree, "go.mod"), "")
-	holder, err := os.Open(filepath.Join(tree, "go.mod"))
+	if runtime.GOOS == "windows" {
+		writeTestFile(t, filepath.Join(tree, ".hub-source.lock"), "")
+	}
+	holder := basetest.Command(t, "hold-source", basetest.NewEnv(t), tree)
+	stop, err := holder.StdinPipe()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := lockShared(holder); err != nil {
+	ready, err := holder.StdoutPipe()
+	if err != nil {
 		t.Fatal(err)
 	}
+	if err := holder.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		_ = stop.Close()
+		if holder.ProcessState == nil {
+			_ = holder.Wait()
+		}
+	}()
+	if _, err := io.ReadFull(ready, make([]byte, 1)); err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, filepath.Join(tree, "go.mod"), "module updated")
 	if removed, err := RemoveUnusedTree(tree); removed || err != nil {
 		t.Fatalf("a held tree was removed: %v, %v", removed, err)
 	}
 	if _, err := os.Stat(filepath.Join(tree, "guildbotics")); err != nil {
 		t.Fatal(err)
 	}
-	_ = unlockFile(holder, false)
-	_ = holder.Close()
+	_ = stop.Close()
+	if err := holder.Wait(); err != nil {
+		t.Fatal(err)
+	}
 	if removed, err := RemoveUnusedTree(tree); !removed || err != nil {
 		t.Fatalf("an unused tree was kept: %v, %v", removed, err)
 	}

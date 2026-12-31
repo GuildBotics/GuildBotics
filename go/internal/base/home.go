@@ -126,20 +126,26 @@ func PythonPackage() string {
 	return filepath.Join(SourceRoot(), "guildbotics")
 }
 
-const sourceMark = "go.mod"
+// Windows byte-range locks also block writes. Only archived Hub builds
+// have the separate mark, so a development checkout stays untouched.
+func sourceMark(tree string) string {
+	if runtime.GOOS == "windows" {
+		return filepath.Join(tree, ".hub-source.lock")
+	}
+	return filepath.Join(tree, "go.mod")
+}
 
 // HoldSourceTree marks this executable's source tree in use until the
 // process exits: the Hub update removes a build's tree only when no process
-// holds it. Only advisory locks leave the tree's files writable, so Windows
-// holds none.
+// holds it.
 func HoldSourceTree() { _ = sourceTreeHold() }
 
 // sourceTreeHold keeps the shared-locked file open for the process's life.
 var sourceTreeHold = sync.OnceValue(func() *os.File {
-	if runtime.GOOS == "windows" || SourceRoot() == "" {
+	if SourceRoot() == "" {
 		return nil
 	}
-	file, err := os.Open(filepath.Join(SourceRoot(), sourceMark))
+	file, err := os.Open(sourceMark(SourceRoot()))
 	if err != nil {
 		return nil
 	}
@@ -156,7 +162,7 @@ var sourceTreeHold = sync.OnceValue(func() *os.File {
 // that never ran.
 func RemoveUnusedTree(tree string) (bool, error) {
 	// Hold the lock until removal so another process cannot acquire it.
-	file, err := OpenDeletable(filepath.Join(tree, sourceMark))
+	file, err := OpenDeletable(sourceMark(tree))
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return false, err
 	}
