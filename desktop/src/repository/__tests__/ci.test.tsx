@@ -342,10 +342,9 @@ describe("CI settings", () => {
     const user = userEvent.setup();
     renderApp("/workspaces/acme/setup?section=environment");
     const images = await screen.findByRole("region", { name: "Images" });
+    const cache = await within(images).findByRole("list", { name: "In the cache" });
     expect(within(images).queryByRole("alert")).not.toBeInTheDocument();
-    const [row] = within(within(images).getByRole("list", { name: "In the cache" })).getAllByRole(
-      "listitem",
-    ) as [HTMLElement];
+    const [row] = within(cache).getAllByRole("listitem") as [HTMLElement];
     expect(within(row).getByText("guildbotics/agent-environment:dev")).toBeInTheDocument();
     expect(row).toHaveTextContent("3.4 GiB · 10/18/2026 · Used by: acme/demo (test)");
     expect(within(row).queryByText("Added")).not.toBeInTheDocument();
@@ -377,7 +376,7 @@ describe("CI settings", () => {
     fakeApi({ ...SHELL, "GET /api/v1/admin/ci": json(200, withImages({ cached: [] })) });
     renderApp("/workspaces/acme/setup?section=environment");
     const images = await screen.findByRole("region", { name: "Images" });
-    expect(within(images).getByText("Add an image for jobs to run in")).toBeInTheDocument();
+    expect(await within(images).findByText("Add an image for jobs to run in")).toBeInTheDocument();
     expect(
       within(images).getByText(
         "Write the added image's reference as image in .guildbotics-ci.toml.",
@@ -407,7 +406,10 @@ describe("CI settings", () => {
     fakeApi({ ...SHELL, "GET /api/v1/admin/ci": json(200, withImages({ missing })) });
     renderApp("/workspaces/acme/setup?section=environment");
     const images = await screen.findByRole("region", { name: "Images" });
-    const [agent, absent] = within(images).getAllByRole("alert") as [HTMLElement, HTMLElement];
+    const [agent, absent] = (await within(images).findAllByRole("alert")) as [
+      HTMLElement,
+      HTMLElement,
+    ];
     expect(agent).toHaveTextContent(
       "The image that test, desktop-quality of acme/demo use is not in the cache",
     );
@@ -440,11 +442,8 @@ describe("CI settings", () => {
     });
     const user = userEvent.setup();
     renderApp("/workspaces/acme/setup?section=environment");
-    await user.click(
-      within(await screen.findByRole("region", { name: "Images" })).getByRole("button", {
-        name: "Add image",
-      }),
-    );
+    const images = await screen.findByRole("region", { name: "Images" });
+    await user.click(await within(images).findByRole("button", { name: "Add image" }));
     let dialog = await screen.findByRole("dialog", { name: "Add image" });
     expect(within(dialog).getByRole("radio", { name: "Pull from a registry" })).toBeChecked();
     expect(within(dialog).getByRole("textbox", { name: "Image reference" })).toHaveAttribute(
@@ -561,7 +560,7 @@ describe("CI settings", () => {
     renderApp("/workspaces/acme/setup?section=environment");
     const images = await screen.findByRole("region", { name: "Images" });
     expect(
-      within(images).getByText("An image is being added: /Users/u/image.tar"),
+      await within(images).findByText("An image is being added: /Users/u/image.tar"),
     ).toBeInTheDocument();
     await user.click(within(images).getByRole("button", { name: "Add image" }));
     const dialog = await screen.findByRole("dialog", { name: "Add image" });
