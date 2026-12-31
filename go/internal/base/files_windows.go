@@ -11,6 +11,19 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+// CheckGitDirectory checks the working directory, not files beneath it.
+// Git for Windows can open long files but cannot chdir into long paths.
+func CheckGitDirectory(path string) error {
+	name, err := windows.UTF16FromString(path)
+	if err != nil {
+		return err
+	}
+	if len(name) > windows.MAX_PATH {
+		return &os.PathError{Op: "chdir", Path: path, Err: windows.ERROR_FILENAME_EXCED_RANGE}
+	}
+	return nil
+}
+
 // The whole range LockFileEx takes for a whole-file lock.
 const wholeFile = ^uint32(0)
 

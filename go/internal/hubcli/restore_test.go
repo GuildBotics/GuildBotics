@@ -16,9 +16,11 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf16"
 
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/branvil"
+	"guildbotics/go/internal/branvil/branviltest"
 	"guildbotics/go/internal/branvil/store"
 	"guildbotics/go/internal/client"
 	"guildbotics/go/internal/config"
@@ -200,12 +202,25 @@ func TestRestoreReceivedBackupStartsAHubElsewhere(t *testing.T) {
 	multi := join(tmp, "multi")
 	second := join(src.home, "second")
 	writeFixture(t, join(second, ".guildbotics", "config", "marker"), "second", 0400)
+	// Keep the repository accessible to chdir while the restored tag file
+	// exceeds MAX_PATH. An empty repository never imports a bundle.
+	tag := "refs/tags/" + strings.Repeat("v", 150)
+	var object string
 	serve(src, func(api func(string, string, any) (int, map[string]any)) {
 		if code, view := api("POST", "/repos", map[string]any{"path": "Example/demo"}); code != 201 {
 			panic(fmt.Sprint("repository: ", code, view))
 		}
 		if code, view := api("POST", "/repos/Example%2Fdemo/tickets", map[string]any{"title": "Survives the restore"}); code != 201 {
 			panic(fmt.Sprint("ticket: ", code, view))
+		}
+		repo := branvil.Layout(src.host).RepoDir("Example/demo")
+		blob, err := branviltest.Git(t, repo, "hash-object", "-w", "--stdin")
+		if err != nil {
+			panic(err)
+		}
+		object = blob
+		if _, err := branviltest.Git(t, repo, "-c", "core.longpaths=true", "update-ref", tag, object); err != nil {
+			panic(err)
 		}
 		served(src, "server", "hub-data", "backup", "--to", archive, "--without-ci-files")
 		if err := workspace.Register(src.data, second); err != nil {
@@ -323,7 +338,12 @@ func TestRestoreReceivedBackupStartsAHubElsewhere(t *testing.T) {
 	// named after the old code host directory.
 	moved := place("moved")
 	if runtime.GOOS == "windows" {
-		moved = place(join(strings.Repeat("a", 130), strings.Repeat("b", 130), "moved"))
+		// A short staging name must not hide an unusable final location.
+		tooDeep := join(tmp, strings.Repeat("x", 220))
+		if out := run(src, 1, "server", "hub-data", "restore", "--from", multi, "--data-dir", tooDeep); !strings.Contains(out, "chdir") {
+			t.Fatal(out)
+		}
+		moved = place(strings.Repeat("a", max(1, 135-len(utf16.Encode([]rune(base.GitPath(tmp)))))))
 	}
 	moved.keys = src.keys
 	if out := run(moved, 1, "server", "hub-data", "restore", "--from", generation,
@@ -337,6 +357,10 @@ func TestRestoreReceivedBackupStartsAHubElsewhere(t *testing.T) {
 		"--from-code-host", src.host, "--workspace", src.project+"="+moved.project,
 		"--workspace", second+"="+join(moved.home, "second"))
 	checkMember(moved.identity, moved.project)
+	repo := branvil.Layout(moved.host).RepoDir("Example/demo")
+	if got, err := branviltest.Git(t, repo, "-c", "core.longpaths=true", "rev-parse", tag); err != nil || got != object {
+		t.Fatalf("restored tag: %q, %v", got, err)
+	}
 	if _, err := os.Stat(journal); !os.IsNotExist(err) {
 		t.Fatal("restore used the live upgrade journal", err)
 	}

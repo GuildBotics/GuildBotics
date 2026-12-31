@@ -210,6 +210,9 @@ func OpenOrigin(ctx context.Context, program, root, repository, url string, dead
 		return nil, err
 	}
 	dir := filepath.Join(root, "repositories", filepath.FromSlash(repository)+".git")
+	if err := base.CheckGitDirectory(dir); err != nil {
+		return nil, capability.Refusal("capabilities.member_git.git_failed_reason", "reason", err.Error())
+	}
 	parent := filepath.Dir(dir)
 	for _, path := range []string{root, parent} {
 		if _, err := base.HostDirectory(path, true); err != nil {
@@ -277,8 +280,7 @@ func (o *Origin) commandAt(ctx context.Context, cwd string, args, env []string, 
 	}
 	ctx, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
-	cmd := base.Command(ctx, o.program, append([]string{"-c", "fetch.fsckObjects=true"}, args...),
-		runner.GitEnv(os.DevNull, env), cwd)
+	cmd := runner.HubGitCommand(ctx, o.program, cwd, os.DevNull, append([]string{"-c", "fetch.fsckObjects=true"}, args...), env)
 	stdout, stderr := &capped{limit: limit}, &capped{limit: maxOutput}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = bytes.NewReader(input), stdout, stderr
 	err = cmd.Run()

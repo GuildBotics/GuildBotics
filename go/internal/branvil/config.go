@@ -193,6 +193,9 @@ func (l Layout) RepoDir(path string) string {
 
 // Create makes the directories, the root readable by its owner only.
 func (l Layout) Create() error {
+	if err := base.CheckGitDirectory(string(l)); err != nil {
+		return err
+	}
 	if err := base.PrivateDirectory(string(l)); err != nil {
 		return err
 	}

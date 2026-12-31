@@ -94,15 +94,8 @@ func gitStartError(ctx context.Context, command string, err error) *AppError {
 	return errInternal(fmt.Sprintf("cannot start %s: %v", command, err))
 }
 
-// Git must handle long paths before it opens any configuration file:
-// the service's own global config can itself be beyond MAX_PATH.
 func (g *Git) command(ctx context.Context, args, env []string) *base.Cmd {
-	global := g.layout.GitConfig()
-	if runtime.GOOS == "windows" {
-		global = "/dev/null"
-		args = append([]string{"-c", "core.longpaths=true"}, args...)
-	}
-	return base.Command(ctx, g.program, args, runner.GitEnv(global, env), string(g.layout))
+	return runner.HubGitCommand(ctx, g.program, string(g.layout), g.layout.GitConfig(), args, env)
 }
 
 // run runs git with args, on the repository dir unless it is empty.
@@ -195,6 +188,9 @@ func (g *Git) version(ctx context.Context) (string, error) {
 
 // initBare creates an empty bare repository owned by Branvil.
 func (g *Git) initBare(ctx context.Context, dir, defaultBranch string) error {
+	if err := base.CheckGitDirectory(dir); err != nil {
+		return err
+	}
 	if err := os.MkdirAll(filepath.Dir(dir), 0o777); err != nil {
 		return errInternal(err)
 	}
@@ -212,6 +208,9 @@ func (g *Git) initBare(ctx context.Context, dir, defaultBranch string) error {
 
 // configure (re)applies the configuration every managed repository carries.
 func (g *Git) configure(ctx context.Context, dir string) error {
+	if err := base.CheckGitDirectory(dir); err != nil {
+		return err
+	}
 	// A stalled upstream host ends a fetch or push even when nothing times
 	// it out any more.
 	stalled := strconv.FormatInt(int64(g.timeout/time.Second), 10)

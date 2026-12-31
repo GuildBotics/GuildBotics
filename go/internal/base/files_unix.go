@@ -10,6 +10,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+func CheckGitDirectory(string) error { return nil }
+
 // tryLockFile takes flock: the lock belongs to the open file description,
 // so two opens in one process contend as two processes do.
 func tryLockFile(file *os.File) (bool, error) {

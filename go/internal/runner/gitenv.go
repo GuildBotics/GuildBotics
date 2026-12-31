@@ -1,5 +1,22 @@
 package runner
 
+import (
+	"context"
+	"runtime"
+
+	"guildbotics/go/internal/base"
+)
+
+// HubGitCommand sets long paths before Git reads even the global config.
+// The Hub's empty config can itself be beyond MAX_PATH.
+func HubGitCommand(ctx context.Context, program, dir, global string, args, env []string) *base.Cmd {
+	if runtime.GOOS == "windows" {
+		global = "/dev/null"
+		args = append([]string{"-c", "core.longpaths=true"}, args...)
+	}
+	return base.Command(ctx, program, args, GitEnv(global, env), dir)
+}
+
 // GitEnv is the whole environment of a Git child, followed by extra
 // (KEY=VALUE entries for that child only). Nothing of this process's
 // environment is passed on, so no GIT_* variable of the host leaks in, and

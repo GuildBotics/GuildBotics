@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf16"
 	"unicode/utf8"
 
 	"guildbotics/go/internal/base"
@@ -306,5 +307,20 @@ func TestBinaryBundleFailuresNeverEnterDiagnosticsAndTextIsBounded(t *testing.T)
 	}
 	if _, err := (Output{Code: 1, Stdout: bytes.Repeat([]byte("x"), 5000)}).checkedText(true); param(refusal(t, err), "reason") != "" {
 		t.Errorf("oversized: %v", err)
+	}
+}
+
+func TestMemberFetchKeepsPublishedRefsBeyondMaxPath(t *testing.T) {
+	root := t.TempDir()
+	upstream := seeded(t, root)
+	commit := fixtureGit(t, upstream, "rev-parse", "HEAD")
+	deep := filepath.Join(root, strings.Repeat("d", max(1, 166-len(utf16.Encode([]rune(base.GitPath(root)))))))
+	o := testOrigin(t, deep, filepath.ToSlash(upstream))
+	if err := o.Fetch(t.Context(), nil); err != nil {
+		t.Fatal(err)
+	}
+	refs, err := o.Refs(t.Context(), published)
+	if err != nil || refs[published+commit] != commit {
+		t.Fatalf("published refs: %v, %v", refs, err)
 	}
 }

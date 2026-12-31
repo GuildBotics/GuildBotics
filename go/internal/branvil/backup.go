@@ -426,10 +426,10 @@ func (m *backupManifest) checksum(dir *base.Dir, rel string) error {
 // with the restored store and repositories. It answers the upstream
 // credentials the backup left out.
 func Restore(ctx context.Context, from, dataDir, gitPath string, out io.Writer) ([]BackupAccount, error) {
-	return RestoreWithLimits(ctx, from, dataDir, gitPath, out, 2, 4096, false)
+	return RestoreWithLimits(ctx, from, dataDir, dataDir, gitPath, out, 2, 4096, false)
 }
 
-func RestoreWithLimits(ctx context.Context, from, dataDir, gitPath string, out io.Writer, cpus uint8, memory uint32, link bool) ([]BackupAccount, error) {
+func RestoreWithLimits(ctx context.Context, from, dataDir, finalDir, gitPath string, out io.Writer, cpus uint8, memory uint32, link bool) ([]BackupAccount, error) {
 	root, err := os.OpenRoot(from)
 	if err != nil {
 		return nil, err
@@ -445,6 +445,15 @@ func RestoreWithLimits(ctx context.Context, from, dataDir, gitPath string, out i
 	}
 	if m.Format != 1 || m.Service != "branvil" || (m.SchemaVersion < store.RedbSchemaVersion || m.SchemaVersion > store.SchemaVersion) {
 		return nil, fmt.Errorf("unsupported Branvil backup format or schema (%d, %d)", m.Format, m.SchemaVersion)
+	}
+	// The Hub may install this staging directory under a longer name.
+	if err := base.CheckGitDirectory(finalDir); err != nil {
+		return nil, err
+	}
+	for _, repo := range m.Repositories {
+		if err := base.CheckGitDirectory(Layout(finalDir).RepoDir(repo.Path)); err != nil {
+			return nil, err
+		}
 	}
 	dest, err := base.HostDirectory(dataDir, true)
 	if err != nil {
