@@ -16,6 +16,7 @@ import (
 	"guildbotics/go/internal/environment"
 	capability "guildbotics/go/internal/member"
 	"guildbotics/go/internal/protocol"
+	"guildbotics/go/internal/runner"
 	"guildbotics/go/internal/vm"
 )
 
@@ -369,19 +370,13 @@ func (w *Workspace) send(ctx context.Context, origin *Origin, p string, refs map
 	if err != nil {
 		return err
 	}
-	revisions := slices.Clone(wanted)
-	for _, sha := range sortedKeys(held) {
-		revisions = append(revisions, "^"+sha)
-	}
-	for attempt, input := range [][]string{revisions, wanted} {
-		bundle, err := origin.commandAt(ctx, origin.dir, []string{"bundle", "create", "-q", "-", "--stdin"}, nil, lines(input), protocol.MaxMemberBundle)
-		if err == nil {
-			bundle, err = bundle.checkedBundle()
-		}
+	for attempt, known := range [][]string{sortedKeys(held), nil} {
+		header, tips := runner.BundleInput(refs, wanted, known)
+		bundle, err := origin.bundle(ctx, header, tips)
 		if err != nil {
 			return err
 		}
-		result, err := w.run(ctx, p, []string{"sh", "-c", unbundle}, map[string]string{}, bundle.Stdout, maxOutput)
+		result, err := w.run(ctx, p, []string{"sh", "-c", unbundle}, map[string]string{}, bundle, maxOutput)
 		if err != nil {
 			return err
 		}
@@ -1049,27 +1044,37 @@ func (o *Origin) tracking(ctx context.Context, data map[string]any) (map[string]
 	if err != nil {
 		return nil, nil, err
 	}
-	var revisions []string
+	var wanted []string
 	for _, name := range sortedKeys(refs) {
 		if !known[refs[name]] {
-			revisions = append(revisions, name)
+			wanted = append(wanted, name)
 		}
 	}
-	if len(revisions) == 0 {
+	if len(wanted) == 0 {
 		return answer, nil, nil
 	}
-	for _, sha := range sortedKeys(known) {
-		revisions = append(revisions, "^"+sha)
-	}
-	missing, err := o.Git(ctx, lines(revisions), "rev-list", "--max-count=1", "--stdin")
+	header, tips := runner.BundleInput(refs, wanted, sortedKeys(known))
+	missing, err := o.Git(ctx, []byte(tips), "rev-list", "--max-count=1", "--stdin")
 	if err != nil || len(missing.Stdout) == 0 {
 		return answer, nil, err
 	}
-	bundle, err := o.commandAt(ctx, o.dir, []string{"bundle", "create", "-q", "-", "--stdin"}, nil, lines(revisions), protocol.MaxMemberBundle)
-	if err == nil {
-		bundle, err = bundle.checkedBundle()
+	bundle, err := o.bundle(ctx, header, tips)
+	return answer, bundle, err
+}
+
+func (o *Origin) bundle(ctx context.Context, header, tips string) ([]byte, error) {
+	if len(header) >= protocol.MaxMemberBundle {
+		return nil, failure("bundle")
 	}
-	return answer, bundle.Stdout, err
+	stdout := &capped{data: []byte(header), limit: protocol.MaxMemberBundle}
+	pack, err := o.commandAt(ctx, o.dir, []string{"pack-objects", "--revs", "--stdout", "-q"}, nil, []byte(tips), stdout)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := pack.checkedBundle(); err != nil {
+		return nil, err
+	}
+	return pack.Stdout, nil
 }
 
 // BindBranch hands a checkout prepared before a pull existed to its author work.

@@ -174,7 +174,7 @@ func (o *Origin) showPaths(ctx context.Context, commit string, paths []string, r
 	case stderr.over:
 		return nil, failure("bundle")
 	case exited:
-		_, err = Output{Code: max(exit.ExitCode(), 1), Stderr: stderr.Bytes()}.checked()
+		_, err = Output{Code: max(exit.ExitCode(), 1), Stderr: stderr.data}.checked()
 		return nil, err
 	case waited != nil:
 		return nil, failure("git_failed")

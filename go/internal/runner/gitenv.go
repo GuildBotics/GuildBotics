@@ -3,6 +3,7 @@ package runner
 import (
 	"context"
 	"runtime"
+	"strings"
 
 	"guildbotics/go/internal/base"
 )
@@ -35,4 +36,26 @@ func GitEnv(globalConfig string, extra []string) []string {
 		"GIT_TERMINAL_PROMPT=0",
 		"LC_ALL=C",
 	}, extra...)
+}
+
+// BundleInput uses already resolved refs. Git bundle can try to open ref
+// paths before reading core.longpaths. Give pack-objects only object IDs,
+// and advertise the same tips and prerequisites in the bundle header.
+func BundleInput(refs map[string]string, names, known []string) (header, tips string) {
+	var h, t strings.Builder
+	if len(refs[names[0]]) == 64 {
+		h.WriteString("# v3 git bundle\n@object-format=sha256\n")
+	} else {
+		h.WriteString("# v2 git bundle\n")
+	}
+	for _, id := range known {
+		h.WriteString("-" + id + "\n")
+		t.WriteString("^" + id + "\n")
+	}
+	for _, name := range names {
+		h.WriteString(refs[name] + " " + name + "\n")
+		t.WriteString(refs[name] + "\n")
+	}
+	h.WriteByte('\n')
+	return h.String(), t.String()
 }

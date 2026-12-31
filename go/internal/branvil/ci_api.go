@@ -731,7 +731,7 @@ func (a *App) source(r *request, w http.ResponseWriter) {
 	// slot.
 	ctx, cancel := context.WithCancel(r.ctx())
 	defer cancel()
-	stream, err := a.packObjects(ctx, dir, tips)
+	stream, err := a.git.packObjects(ctx, dir, tips)
 	if err != nil {
 		writeError(w, gitStartError(r.ctx(), "git pack-objects", err))
 		return
@@ -769,10 +769,10 @@ func (a *App) sourceAttempt(r *request) (*Attempt, error) {
 // gives them (once a transfer slot is held); the stream then writes header
 // and the pack, and waits for Git. It must be called once, also when the
 // answer is given up (ctx ended).
-func (a *App) packObjects(ctx context.Context, dir, tips string) (func(header string, w io.Writer) error, error) {
+func (g *Git) packObjects(ctx context.Context, dir, tips string) (func(header string, w io.Writer) error, error) {
 	argv := []string{"--git-dir", base.GitPath(dir), "pack-objects", "--revs", "--stdout", "-q", "--delta-base-offset"}
-	cmd := a.git.command(ctx, argv, nil)
-	cmd.SysProcAttr, cmd.ExtraFiles = groupAttr(), a.git.extraFiles()
+	cmd := g.command(ctx, argv, nil)
+	cmd.SysProcAttr, cmd.ExtraFiles = groupAttr(), g.extraFiles()
 	cmd.Cancel = func() error { return stopGroup(cmd.Process) }
 	cmd.WaitDelay = termGrace
 	stdin, err := cmd.StdinPipe()

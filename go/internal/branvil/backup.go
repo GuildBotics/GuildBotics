@@ -19,6 +19,7 @@ import (
 
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/branvil/store"
+	"guildbotics/go/internal/runner"
 )
 
 const backupManifestName = "manifest.json"
@@ -274,25 +275,27 @@ func (a *App) backupRepos(ctx context.Context, dest string, withoutCI bool, m *b
 func backupBundle(ctx context.Context, git *Git, repo Repo, dest string) (backupRepo, error) {
 	entry := backupRepo{ID: repo.ID, Path: repo.Path, DefaultBranch: repo.DefaultBranch, Refs: map[string]string{}}
 	dir := git.layout.RepoDir(repo.Path)
-	refs, err := git.allRefs(ctx, dir)
+	refs, err := git.listRefs(ctx, dir, true)
 	if err != nil || len(refs) == 0 {
 		return entry, err
 	}
 	rel := "repos/" + repo.ID + ".bundle"
 	path := filepath.Join(dest, rel)
-	if _, err := git.runOK(ctx, dir, "bundle", "create", base.GitPath(path), "--all"); err != nil {
-		return entry, err
-	}
-	heads, err := git.runOK(ctx, dir, "bundle", "list-heads", base.GitPath(path))
+	header, tips := runner.BundleInput(refs, slices.Sorted(maps.Keys(refs)), nil)
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return entry, err
 	}
-	for _, line := range lines(heads) {
-		sha, name, ok := strings.Cut(line, " ")
-		if ok && strings.HasPrefix(name, "refs/") {
-			entry.Refs[name] = sha
-		}
+	ctx, cancel := context.WithTimeout(ctx, git.timeout)
+	defer cancel()
+	stream, err := git.packObjects(ctx, dir, tips)
+	if err == nil {
+		err = stream(header, file)
 	}
+	if err := errors.Join(err, file.Close()); err != nil {
+		return entry, err
+	}
+	entry.Refs = refs
 	entry.Bundle = &rel
 	return entry, nil
 }
@@ -637,7 +640,7 @@ func restoreRepos(ctx context.Context, git *Git, repos []backupRepo, bundles map
 			}
 			delete(bundles, name)
 		}
-		refs, err := git.allRefs(ctx, dir)
+		refs, err := git.listRefs(ctx, dir, true)
 		if err != nil {
 			return err
 		}

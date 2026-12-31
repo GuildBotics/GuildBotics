@@ -437,3 +437,14 @@ func TestPullsTicketsAndTokensSurviveRestart(t *testing.T) {
 		t.Errorf("new ticket number: %s", got)
 	}
 }
+
+func TestBackupRefusesAnIncompleteGitRefListing(t *testing.T) {
+	w := branviltest.NewWorld(t, nil)
+	broken := filepath.Join(branvil.Layout(w.Data).RepoDir(branviltest.Repo), "refs", "tags", "broken")
+	if err := os.WriteFile(broken, []byte("broken\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := branvil.RequestBackup(t.Context(), w.URL, w.Owner, filepath.Join(w.Dir, "backup"), false, false); err == nil {
+		t.Fatal("backup silently omitted an unreadable tag")
+	}
+}

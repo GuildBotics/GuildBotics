@@ -250,12 +250,24 @@ func lines(text string) []string {
 // allRefs is every ref of the repository (including hidden ones) with its
 // object.
 func (g *Git) allRefs(ctx context.Context, dir string) (map[string]string, error) {
-	text, err := g.runOK(ctx, dir, "for-each-ref", "--format=%(objectname) %(refname)")
+	return g.listRefs(ctx, dir, false)
+}
+
+// Git can skip a broken ref with a warning and still exit successfully.
+// A backup must never take that partial listing as its manifest.
+func (g *Git) listRefs(ctx context.Context, dir string, snapshot bool) (map[string]string, error) {
+	out, err := g.run(ctx, dir, "for-each-ref", "--format=%(objectname) %(refname)")
 	if err != nil {
 		return nil, err
 	}
+	if !out.ok() || snapshot && out.Stderr != "" {
+		return nil, errInternal(gitDiagnostic(out.Stderr))
+	}
+	if snapshot && (out.Truncated || !utf8.Valid(out.Stdout)) {
+		return nil, errInternal("incomplete or invalid Git ref listing")
+	}
 	refs := map[string]string{}
-	for _, line := range lines(text) {
+	for _, line := range lines(strings.TrimSpace(out.text())) {
 		if sha, name, ok := strings.Cut(line, " "); ok {
 			refs[name] = sha
 		}
