@@ -199,7 +199,7 @@ func TestRestoreReceivedBackupStartsAHubElsewhere(t *testing.T) {
 	archive := join(tmp, "taken")
 	multi := join(tmp, "multi")
 	second := join(src.home, "second")
-	writeFixture(t, join(second, ".guildbotics", "config", "marker"), "second", 0600)
+	writeFixture(t, join(second, ".guildbotics", "config", "marker"), "second", 0400)
 	serve(src, func(api func(string, string, any) (int, map[string]any)) {
 		if code, view := api("POST", "/repos", map[string]any{"path": "Example/demo"}); code != 201 {
 			panic(fmt.Sprint("repository: ", code, view))

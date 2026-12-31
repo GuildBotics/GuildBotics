@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -731,8 +732,12 @@ func copyLocked(roots []string, destination string) error {
 	if err != nil {
 		return err
 	}
+	flags := os.O_RDONLY
+	if runtime.GOOS == "windows" {
+		flags = os.O_WRONLY // FlushFileBuffers requires write access.
+	}
 	for _, path := range copied {
-		file, err := os.Open(path)
+		file, err := os.OpenFile(path, flags, 0)
 		if err != nil {
 			return err
 		}
@@ -773,6 +778,10 @@ func copyRecords(source, target string) ([]string, error) {
 			return err
 		}
 		_, err = io.Copy(out, file)
+		// Windows needs the original writable handle to flush read-only copies.
+		if runtime.GOOS == "windows" && stat.Mode().Perm()&0o200 == 0 {
+			return errors.Join(err, out.Sync(), out.Close())
+		}
 		if err := errors.Join(err, out.Close()); err != nil {
 			return err
 		}
