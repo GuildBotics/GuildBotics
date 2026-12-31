@@ -41,9 +41,8 @@ type TraceSearch struct {
 	AttrKey          *string
 	AttrValue        *string
 	IncludeAssistant bool
-	// PreferRunningIn prioritizes live runs and labels unfinished runs from
-	// older instances as interrupted.
-	PreferRunningIn  *string
+	// PreferRunning lists live runs first.
+	PreferRunning    bool
 	IncludeSystem    bool
 	SearchTranscript bool
 	Limit            int
@@ -122,6 +121,7 @@ func (d Diagnostics) SearchTraces(search TraceSearch, trigger func(string) strin
 			groups[id] = append(groups[id], record)
 		}
 	}
+	live := liveTraces(indexed)
 	var completions map[[2]string]string
 	summaries := []any{}
 	for _, id := range sortedNames(groups) {
@@ -132,6 +132,7 @@ func (d Diagnostics) SearchTraces(search TraceSearch, trigger func(string) strin
 			}
 			return completedTitle(completions, attrs, person)
 		})
+		markInterrupted(summary, live)
 		if s, ok := nonEmpty(search.Source); ok && str(summary, "source") != s {
 			continue
 		}
@@ -190,10 +191,6 @@ func (d Diagnostics) SearchTraces(search TraceSearch, trigger func(string) strin
 				continue
 			}
 		}
-		if instance := search.PreferRunningIn; instance != nil && eqStr(summary["status"], "running") &&
-			!eqStr(get(summary, "attributes", "server.instance_id"), *instance) {
-			summary["status"] = "interrupted"
-		}
 		summaries = append(summaries, summary)
 	}
 	if search.IncludeSystem && search.Source == nil && search.Person == nil && search.Command == nil && search.AttrKey == nil {
@@ -214,11 +211,10 @@ func (d Diagnostics) SearchTraces(search TraceSearch, trigger func(string) strin
 			}
 		}
 	}
-	preferRunning := search.PreferRunningIn != nil
 	sort.SliceStable(summaries, func(i, j int) bool {
 		a, b := summaries[i], summaries[j]
-		ar := preferRunning && eqStr(get(a, "status"), "running")
-		br := preferRunning && eqStr(get(b, "status"), "running")
+		ar := search.PreferRunning && eqStr(get(a, "status"), "running")
+		br := search.PreferRunning && eqStr(get(b, "status"), "running")
 		if ar != br {
 			return ar
 		}
@@ -263,6 +259,28 @@ func (d Diagnostics) LatestSystemRecords(limit int) (any, error) {
 	return map[string]any{"trace_id": "system:" + id, "records": shown}, nil
 }
 
+// liveTraces is the traces with execution records since the newest system
+// session started. A session starts only while no work runs, so an unfinished
+// trace outside them lost its server.
+func liveTraces(indexed []any) map[string]bool {
+	live := map[string]bool{}
+	for _, r := range indexed {
+		kind := str(r, "type")
+		if kind == "system.started" {
+			clear(live)
+		} else if strings.HasSuffix(kind, ".started") || strings.HasSuffix(kind, ".finished") {
+			live[str(r, "trace_id")] = true
+		}
+	}
+	return live
+}
+
+func markInterrupted(summary map[string]any, live map[string]bool) {
+	if eqStr(summary["status"], "running") && !live[str(summary, "trace_id")] {
+		summary["status"] = string(Interrupted)
+	}
+}
+
 // TraceDetail is a trace's summary and records, a chat trigger's title
 // named by trigger as in SearchTraces.
 func (d Diagnostics) TraceDetail(id string, trigger func(string) string) (any, error) {
@@ -287,9 +305,11 @@ func (d Diagnostics) TraceDetail(id string, trigger func(string) string) (any, e
 			}
 		}
 		if len(own) > 0 {
-			summary = summarize(id, own, trigger, func(attrs map[string]any, person string) string {
+			found := summarize(id, own, trigger, func(attrs map[string]any, person string) string {
 				return completedTitle(d.completionSummaries(), attrs, person)
 			})
+			markInterrupted(found, liveTraces(indexed))
+			summary = found
 		}
 	}
 	if s, ok := summary.(map[string]any); ok {

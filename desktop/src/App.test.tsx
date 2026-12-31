@@ -766,6 +766,7 @@ describe("isTerminalTraceStatus", () => {
     expect(isTerminalTraceStatus("abandoned")).toBe(true);
     expect(isTerminalTraceStatus("incomplete")).toBe(true);
     expect(isTerminalTraceStatus("awaiting_checks")).toBe(true);
+    expect(isTerminalTraceStatus("interrupted")).toBe(true);
     expect(isTerminalTraceStatus("running")).toBe(false);
     expect(isTerminalTraceStatus("info")).toBe(false);
   });

@@ -78,16 +78,29 @@ func TestDiagnosticsFollowTheSwitchedWorkspace(t *testing.T) {
 
 func TestDiagnosticTracesFilterBeforeLimitAndPreserveTraceStatus(t *testing.T) {
 	f := newSetupFixture(t, servertest.Options{})
-	store := observability.NewRecorder(nil).Diagnostics(f.Workspace())
-	for i, row := range [][4]string{
-		{"older", "command.started", "demo", "instance"}, {"former", "command.started", "demo", "previous-server"},
-		{"newer", "command.started", "demo", "instance"}, {"newer", "command.finished", "demo", "instance"},
-		{"assistant", "command.started", "demos", "instance"},
+	second := 0
+	record := func(store observability.Diagnostics, rows ...[3]string) {
+		for _, row := range rows {
+			second++
+			store.Record(map[string]any{
+				"kind": "event", "type": row[1], "trace_id": row[0], "timestamp": time.Date(2026, 11, 1, 12, 0, second, 0, time.UTC).Format(time.RFC3339),
+				"source": "manual", "command": row[2], "attributes": map[string]any{"run.entry": "command"}, "payload": map[string]any{},
+			})
+		}
+	}
+	// The first server ends without ending its session or its runs.
+	for _, rows := range [][][3]string{
+		{{"resumed", "command.started", "demo"}, {"former", "command.started", "demo"}},
+		{{"resumed", "command.started", "demo"}, {"older", "command.started", "demo"}, {"newer", "command.started", "demo"},
+			{"newer", "command.finished", "demo"}, {"assistant", "command.started", "demos"},
+			// A later notice about the stopped run does not start it again.
+			{"former", "target.recorded", "demo"}},
 	} {
-		store.Record(map[string]any{
-			"kind": "event", "type": row[1], "trace_id": row[0], "timestamp": time.Date(2026, 11, 1, 12, 0, i+1, 0, time.UTC).Format(time.RFC3339),
-			"source": "manual", "command": row[2], "attributes": map[string]any{"run.entry": "command", "server.instance_id": row[3]}, "payload": map[string]any{},
-		})
+		store := observability.NewRecorder(nil).Diagnostics(f.Workspace())
+		if err := store.StartSystemSession("instance"); err != nil {
+			t.Fatal(err)
+		}
+		record(store, rows...)
 	}
 	path := "/diagnostics/traces?source=manual&attr_key=run.entry&attr_value=command&command=demo"
 	traces := func(query string) []any {
@@ -96,14 +109,20 @@ func TestDiagnosticTracesFilterBeforeLimitAndPreserveTraceStatus(t *testing.T) {
 	if diagnosticFields(t, traces("&limit=1")[0])["trace_id"] != "newer" {
 		t.Fatal("limit did not select the most recent matching trace")
 	}
-	preferred := traces("&prefer_running=true")
-	if len(preferred) != 3 {
-		t.Fatalf("preferred traces %v", preferred)
-	}
-	for i, want := range [][2]string{{"older", "running"}, {"newer", "success"}, {"former", "interrupted"}} {
-		got := diagnosticFields(t, preferred[i])
-		if got["trace_id"] != want[0] || got["status"] != want[1] {
-			t.Errorf("trace %d = %v", i, got)
+	for query, wanted := range map[string][][2]string{
+		"":                     {{"newer", "success"}, {"older", "running"}, {"former", "interrupted"}, {"resumed", "running"}},
+		"&prefer_running=true": {{"older", "running"}, {"resumed", "running"}, {"newer", "success"}, {"former", "interrupted"}},
+	} {
+		listed := traces(query)
+		if len(listed) != len(wanted) {
+			t.Fatalf("traces %q %v", query, listed)
+		}
+		for i, want := range wanted {
+			got := diagnosticFields(t, listed[i])
+			detail := diagnosticFields(t, f.result(t, "GET", "/diagnostics/traces/"+want[0], nil, 200)["summary"])
+			if got["trace_id"] != want[0] || got["status"] != want[1] || detail["status"] != want[1] {
+				t.Errorf("trace %d of %q = %v, detail %v", i, query, got, detail)
+			}
 		}
 	}
 	for _, bad := range []string{"limit=0", "limit=1001", "limit=x", "prefer_running=1", "limit=1&limit=2"} {

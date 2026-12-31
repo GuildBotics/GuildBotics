@@ -3,6 +3,7 @@ package hubcli
 import (
 	"bytes"
 	"encoding/json/v2"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,6 +11,7 @@ import (
 
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/base/basetest"
+	"guildbotics/go/internal/observability"
 )
 
 func TestWorkspaceCLISelectsAndReportsWithoutReadingBrokenGrants(t *testing.T) {
@@ -81,6 +83,29 @@ func TestWorkspaceCLIReportsRegistryDamage(t *testing.T) {
 		}
 		if raw, err := os.ReadFile(registry); err != nil || string(raw) != content {
 			t.Fatalf("registry modified: %q %v", raw, err)
+		}
+	}
+}
+
+func TestDiagnosticsCLIShowsRunsOfAnEarlierHubAsInterrupted(t *testing.T) {
+	t.Parallel()
+	env := cliTestEnv(t).With("LANGUAGE", "en")
+	root := filepath.Join(env.Home, "workspace")
+	// Each Hub is killed: neither its session nor its run has an end.
+	for _, id := range []string{"killed", "current"} {
+		store := observability.NewRecorder(slog.New(slog.DiscardHandler)).Diagnostics(root)
+		if err := store.StartSystemSession(id); err != nil {
+			t.Fatal(err)
+		}
+		store.Record(map[string]any{"kind": "event", "type": "command.started", "trace_id": id, "source": "manual",
+			"command": "ask", "timestamp": "2026-12-31T10:00:00Z"})
+	}
+	for id, want := range map[string]string{"killed": "interrupted", "current": "running"} {
+		for _, args := range [][]string{{"traces", "--source", "manual", "--query", id}, {"trace", id}} {
+			out, err := basetest.Command(t, "guildbotics", env, append(append([]string{"diagnostics"}, args...), "--workspace", root)...).CombinedOutput()
+			if err != nil || !strings.Contains(string(out), `"status":"`+want+`"`) {
+				t.Errorf("%v: %v %s", args, err, out)
+			}
 		}
 	}
 }

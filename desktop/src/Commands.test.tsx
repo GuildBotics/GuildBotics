@@ -1091,7 +1091,6 @@ describe("Command editor screen", () => {
 
   it("shows a previous server instance's unfinished command as interrupted", async () => {
     runs = [run("earlier", "interrupted")];
-    routes["GET " + tracePath + "/earlier"] = json(200, run("earlier", "running"));
     await renderPage();
     await findEditor();
 

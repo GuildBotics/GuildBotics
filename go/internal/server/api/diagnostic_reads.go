@@ -62,11 +62,8 @@ func (a *API) diagnosticTraces(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var preferRunning *string
 	switch q.Get("prefer_running") {
-	case "true":
-		preferRunning = &a.instanceID
-	case "false":
+	case "true", "false":
 	case "":
 		if !q.Has("prefer_running") {
 			break
@@ -87,7 +84,7 @@ func (a *API) diagnosticTraces(w http.ResponseWriter, r *http.Request) {
 	value, err := a.recorder.Diagnostics(root).SearchTraces(observability.TraceSearch{
 		Source: queryText(q, "source"), Person: queryText(q, "person_id"), Command: queryText(q, "command"),
 		Query: queryText(q, "q"), AttrKey: queryText(q, "attr_key"), AttrValue: queryText(q, "attr_value"),
-		Limit: limit, IncludeAssistant: q.Get("include_assistant") != "false", SearchTranscript: q.Get("search_transcript") == "true", IncludeSystem: true, PreferRunningIn: preferRunning,
+		Limit: limit, IncludeAssistant: q.Get("include_assistant") != "false", SearchTranscript: q.Get("search_transcript") == "true", IncludeSystem: true, PreferRunning: q.Get("prefer_running") == "true",
 	}, chatTraceTitle(r))
 	a.diagnosticResult(w, r, value, err)
 }

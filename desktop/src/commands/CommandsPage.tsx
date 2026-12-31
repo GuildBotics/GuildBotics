@@ -489,13 +489,9 @@ function CommandsWorkspace({ storageDir }: { storageDir: string | undefined }) {
     queryFn: () => getTraceDetail(visibleTraceId as string),
     enabled: Boolean(visibleTraceId),
     refetchInterval: (query: { state: { data?: TraceDetailResponse } }) =>
-      commandTraceRefetchInterval(
-        visibleRun?.status === "interrupted"
-          ? visibleRun.status
-          : query.state.data?.summary?.status,
-      ),
+      commandTraceRefetchInterval(query.state.data?.summary?.status),
   });
-  const runSummary = visibleRun?.status === "interrupted" ? visibleRun : traceDetail.data?.summary;
+  const runSummary = traceDetail.data?.summary;
 
   const [runBusy, setRunBusy] = useState(false);
   const saveAndRun = useCallback(async () => {
