@@ -352,13 +352,13 @@ func (s *Service) Login(ctx context.Context, workspace string, t Tool, lang stri
 		return s.problem(t, lang, "login_not_saved")
 	}
 	defer held.Release()
+	if err := ctx.Err(); err != nil {
+		return err // Cancelled after the files were read back, or while waiting.
+	}
 	if last, err := s.deletion(t); err != nil {
 		return s.problem(t, lang, "login_not_saved")
 	} else if last != begun {
 		return s.problem(t, lang, "login_deleted")
-	}
-	if err := s.seal(t, result.Files, []byte(rand.Text())); err != nil {
-		return s.problem(t, lang, "login_not_saved")
 	}
 	for _, name := range t.Provision.Persisted {
 		if data, found := result.Files[name]; found {
@@ -371,7 +371,14 @@ func (s *Service) Login(ctx context.Context, workspace string, t Tool, lang stri
 			}
 		}
 	}
-	return s.Outcome(t, false)
+	if err := s.Outcome(t, false); err != nil {
+		return s.problem(t, lang, "login_not_saved")
+	}
+	// Last, so that a login told not to be saved is not.
+	if err := s.seal(t, result.Files, []byte(rand.Text())); err != nil {
+		return s.problem(t, lang, "login_not_saved")
+	}
+	return nil
 }
 
 // deleteWait lets a turn record its outcome. A reading of the usage or a
