@@ -27,6 +27,25 @@ func memberResult(t *testing.T, response servertest.Response) protocol.MemberRes
 	return result
 }
 
+func TestMemberImmediatelyAfterFirstProjectSetup(t *testing.T) {
+	t.Parallel()
+	f := newSetupFixture(t, servertest.Options{NoWorkspace: true})
+	f.init(t, nil)
+	// A local client reads the persisted selection and ID without calling /health.
+	root, err := workspace.ReadActive(f.Data())
+	if err != nil || root != f.Workspace() {
+		t.Fatalf("selected workspace = %q, %v", root, err)
+	}
+	id, found, err := workspace.ReadWorkspaceIdentity(root)
+	if err != nil || !found {
+		t.Fatalf("identity after setup: found=%v err=%v", found, err)
+	}
+	request := protocol.MemberRequest{Version: base.BuildVersion(), WorkspaceID: id.WorkspaceID, Arguments: []string{"help"}}
+	if result := memberResult(t, f.Call(t, "POST", api.Prefix+"/member/run", request)); result.ExitCode != 0 {
+		t.Fatal(result.Stderr)
+	}
+}
+
 func TestMemberPlanAndRunShareGrammarAndFraming(t *testing.T) {
 	f := servertest.New(t, servertest.Options{})
 	health := f.Call(t, "GET", api.Prefix+"/health", nil).JSON(t)

@@ -139,10 +139,7 @@ func (a *API) memberRequest(w http.ResponseWriter, r *http.Request, plan, git bo
 		refuseMemberWorkspace(w, r, "—")
 		return
 	}
-	identity, found, err := workspace.ReadWorkspaceIdentity(selected)
-	if err == nil && !found {
-		identity, err = workspace.EnsureWorkspaceIdentity(a.identityRoot, selected, a.now())
-	}
+	identity, err := workspace.EnsureWorkspaceIdentity(a.identityRoot, selected, a.now())
 	if err != nil {
 		release()
 		input.close()

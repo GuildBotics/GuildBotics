@@ -111,6 +111,9 @@ func ReadWorkspaceIdentity(workspace string) (WorkspaceIdentity, bool, error) {
 // first use. It is decided under the shared write lock of the identity root
 // and the workspace, so two processes starting together never differ.
 func EnsureWorkspaceIdentity(identityRoot, workspace string, now time.Time) (WorkspaceIdentity, error) {
+	if identity, found, err := ReadWorkspaceIdentity(workspace); err != nil || found {
+		return identity, err
+	}
 	path := WorkspaceIdentityPath(workspace)
 	identity := WorkspaceIdentity{SchemaVersion: base.SharedRecordSchemaVersion}
 	err := base.NewSharedWrites(identityRoot, workspace).At(path, func(w *base.Writer) error {
