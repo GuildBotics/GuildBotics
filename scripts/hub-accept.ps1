@@ -33,9 +33,10 @@ $keys = "$dir\keys.exe"
 $marker = "$dir\managed"
 $path = $keys.Replace('\','/')
 if ($path -notmatch '^[a-z]:/[a-z0-9_./ ()-]+$') { throw "$($msg.conflict) $path" }
-$adminFile = 'O:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)'
+$adminFile = "O:$($adminSid)D:P(A;;FA;;;SY)(A;;FA;;;$adminSid)"
 $publicFile = $adminFile + '(A;;0x1200a9;;;BU)'
-$folder = 'O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)'
+$adminFolder = "O:$($adminSid)D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;$adminSid)"
+$folder = $adminFolder + '(A;OICI;0x1200a9;;;BU)'
 $settings = @(
     'AuthorizedKeysFile none'
     "AuthorizedKeysCommand `"$path`" %k"
@@ -67,7 +68,8 @@ function Test-Effective {
 function New-ProtectedDirectory($path, $acl) {
     if (-not (Test-Path -LiteralPath $path)) {
         New-Item -ItemType Directory -Path $path | Out-Null
-        Set-Protection $path $acl
+        try { Set-Protection $path $acl }
+        catch { [IO.Directory]::Delete($path); throw }
     }
 }
 
@@ -84,16 +86,16 @@ foreach ($item in $ssh,$config,$drop,$conf,$root,$dir,$keys,$marker) {
     }
 }
 foreach ($item in $root,$dir) {
-    if ((Test-Path -LiteralPath $item) -and (Get-Protection $item) -ne $folder) { throw "$($msg.permissions) $item" }
+    if ((Test-Path -LiteralPath $item) -and -not (Test-Protection $item $folder)) { throw "$($msg.permissions) $item" }
 }
 foreach ($item in $ssh,$config,$drop,$conf) {
     if (Test-Path -LiteralPath $item) { Assert-ServerProtection $item }
 }
 $account = Get-Account
 if (Test-Path -LiteralPath $marker) {
-    if ((Get-Protection $marker) -ne $publicFile -or -not $account -or
+    if (-not (Test-Protection $marker $publicFile) -or -not $account -or
         [IO.File]::ReadAllText($marker) -cne "$instance`n$($account.SID.Value)") { throw "$($msg.conflict) $user" }
-} elseif ($account -or (Test-Path -LiteralPath $dir) -or (Test-Path -LiteralPath $conf)) {
+} elseif ($account -or $null -ne (Get-LogonEntry) -or (Test-Path -LiteralPath $dir) -or (Test-Path -LiteralPath $conf)) {
     throw "$($msg.conflict) $user"
 }
 $hasConf = Test-Path -LiteralPath $conf
@@ -105,8 +107,9 @@ if ($existing) { $before = [IO.File]::ReadAllBytes($config) }
 $bytes = [Text.Encoding]::GetEncoding(28591)
 $main = $bytes.GetString($before)
 $line = "$include`r`n"
-$hasInclude = $main -cmatch "(?m)^$([regex]::Escape($include))\r?$"
-if ((-not $account -and $hasInclude) -or $main -match "(?im)^\s*Match\s+.*\b$user\b") { throw "$($msg.conflict) $config" }
+$includes = [regex]::Matches($main, "(?m)^$([regex]::Escape($include))(\r?\n|\z)")
+$hasInclude = $includes.Count -gt 0
+if ($includes.Count -gt 1 -or (-not $account -and $hasInclude) -or $main -match "(?im)^\s*Match\s+.*\b$user\b") { throw "$($msg.conflict) $config" }
 if (Test-Path -LiteralPath $drop) {
     foreach ($file in (Get-ChildItem -LiteralPath $drop -File -Filter '*.conf')) {
         if ($file.FullName -ne $conf -and (Select-String -LiteralPath $file.FullName -Pattern "^\s*Match\s+.*\b$user\b" -Quiet)) {
@@ -117,11 +120,11 @@ if (Test-Path -LiteralPath $drop) {
 $server = Get-Server
 
 if ($Action -eq 'forward-remove') {
-    if (-not $account -or ($hasInclude -and -not $main.Contains($line))) { throw $msg.incomplete }
+    if (-not $account) { throw $msg.incomplete }
     Write-Host "$($msg.remove) $user $($account.SID.Value) $conf $dir"
     if ($hasConf -or $hasInclude) {
         try {
-            if ($hasInclude) { Set-Include ($bytes.GetBytes($main.Replace($line, ''))) }
+            if ($hasInclude) { Set-Include ($bytes.GetBytes($main.Remove($includes[0].Index, $includes[0].Length))) }
             if ($hasConf) { Remove-Item -LiteralPath $conf }
             Test-ServerConfig
             Restart-Server
@@ -142,10 +145,10 @@ if ($Action -eq 'forward-remove') {
 }
 
 $hash = (Get-FileHash -LiteralPath $Helper -Algorithm SHA256).Hash
-$installed = (Test-Path -LiteralPath $keys) -and (Get-Protection $keys) -eq $publicFile -and
+$installed = (Test-Path -LiteralPath $keys) -and (Test-Protection $keys $publicFile) -and
     (Get-FileHash -LiteralPath $keys -Algorithm SHA256).Hash -eq $hash
 $ready = $account -and (Test-Account $account) -and $installed -and $hasConf -and
-    (Get-Protection $conf) -eq $adminFile -and $hasInclude -and $server.State -eq 'Running' -and
+    (Test-Protection $conf $adminFile) -and $hasInclude -and $server.State -eq 'Running' -and
     (Test-Effective) -and
     (Test-LoadedConfig $server)
 if ($account -and -not (Test-PrivatePaths $account)) { throw $msg.incomplete }
@@ -159,20 +162,26 @@ Write-Host "$($msg.setup) $user $dir $conf"
 if (-not $hasInclude) { Write-Host "+ $config  $include" }
 if (-not $server) { Write-Host $msg.install; Install-Server }
 New-ProtectedDirectory $root $folder
-New-ProtectedDirectory $ssh 'O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;;0x1200a9;;;BU)'
-New-ProtectedDirectory $drop 'O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)'
+New-ProtectedDirectory $ssh ($adminFolder + '(A;;0x1200a9;;;BU)')
+New-ProtectedDirectory $drop $adminFolder
 if (-not $existing) {
     Initialize-Server
     $before = [IO.File]::ReadAllBytes($config)
 }
 if (-not $account) {
-    $account = New-Account
+    # Reserve this port exclusively before creating the account. Only this
+    # invocation may clean up a directory without a valid marker.
+    New-Item -ItemType Directory -Path $dir | Out-Null
     try {
-        New-ProtectedDirectory $dir $folder
+        Set-Protection $dir $folder
+        $account = New-Account
         [IO.File]::WriteAllText($marker, "$instance`n$($account.SID.Value)")
         Set-Protection $marker $publicFile
     } catch {
-        Remove-Account $account
+        # The disabled account has no logon settings or rights to undo yet.
+        if ($account) { Remove-LocalUser -SID $account.SID }
+        [IO.File]::Delete($marker)
+        [IO.Directory]::Delete($dir)
         throw
     }
     if (-not (Test-PrivatePaths $account)) { throw $msg.incomplete }

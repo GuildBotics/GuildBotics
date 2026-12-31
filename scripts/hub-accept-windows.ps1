@@ -1,5 +1,7 @@
 # Windows operations used by hub-accept.ps1. No cmdlet changes the signed-in
 # user's group memberships or the policy of other accounts.
+$adminSid = 'BA'
+
 function Assert-Administrator {
     $principal = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
     if (-not [Environment]::Is64BitProcess -or -not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw $msg.admin }
@@ -26,9 +28,13 @@ function New-Account {
     }
 }
 
+function Get-LogonEntry {
+    if (Test-Path -LiteralPath $logon) { (Get-Item -LiteralPath $logon).GetValue($user) }
+}
+
 function Test-Account($account) {
-    $value = Get-ItemProperty -LiteralPath $logon -Name $user -ErrorAction SilentlyContinue
-    $account.Enabled -and $null -ne $value -and $value.$user -eq 0 -and [HubLogon]::Rights($account.SID, 'check')
+    $value = Get-LogonEntry
+    $account.Enabled -and $null -ne $value -and $value -eq 0 -and [HubLogon]::Rights($account.SID, 'check')
 }
 
 function Enable-Account($account) {
@@ -45,29 +51,44 @@ function Remove-Account($account) {
     Remove-LocalUser -SID $account.SID
 }
 
-function Get-Protection($path) {
+# Compare the ordered ACEs without descriptor bookkeeping flags like
+# SE_DACL_AUTO_INHERITED that Windows may set on a protected DACL.
+function Test-Protection($path, $sddl) {
     $acl = Get-Acl -LiteralPath $path
-    $acl.GetSecurityDescriptorSddlForm([Security.AccessControl.AccessControlSections]'Owner,Access')
+    $actual = [Security.AccessControl.RawSecurityDescriptor]::new($acl.GetSecurityDescriptorBinaryForm(), 0)
+    $expected = [Security.AccessControl.RawSecurityDescriptor]::new($sddl)
+    if (-not $acl.AreAccessRulesProtected -or -not $actual.Owner.Equals($expected.Owner) -or
+        $null -eq $actual.DiscretionaryAcl -or $actual.DiscretionaryAcl.Count -ne $expected.DiscretionaryAcl.Count) {
+        return $false
+    }
+    for ($i = 0; $i -lt $actual.DiscretionaryAcl.Count; $i++) {
+        if (-not $actual.DiscretionaryAcl[$i].Equals($expected.DiscretionaryAcl[$i])) { return $false }
+    }
+    $true
 }
 
 function Set-Protection($path, $sddl) {
     $acl = Get-Acl -LiteralPath $path
     $acl.SetSecurityDescriptorSddlForm($sddl)
     Set-Acl -LiteralPath $path -AclObject $acl
-    if ((Get-Protection $path) -ne $sddl) { throw "$($msg.permissions) $path" }
+    if (-not (Test-Protection $path $sddl)) { throw "$($msg.permissions) $path" }
+}
+
+function Get-LocalGroupSids {
+    $local = [ADSI]"WinNT://$env:COMPUTERNAME/$user,user"
+    foreach ($group in $local.psbase.Invoke('Groups')) {
+        $raw = $group.GetType().InvokeMember('objectSid', 'GetProperty', $null, $group, $null)
+        $sid = [Security.Principal.SecurityIdentifier]::new([byte[]]$raw, 0).Value
+        if ($sid -eq 'S-1-5-32-544') { throw "$($msg.permissions) $user" }
+        $sid
+    }
 }
 
 function Test-PrivatePaths($account) {
     # A network logon includes Users and Authenticated Users even with no
     # explicit group assignment. Evaluate FILE_LIST_DIRECTORY in ACE order.
     $ids = @($account.SID.Value, 'S-1-1-0', 'S-1-5-2', 'S-1-5-11', 'S-1-5-32-545', 'S-1-5-113')
-    $local = [ADSI]"WinNT://$env:COMPUTERNAME/$user,user"
-    foreach ($group in $local.psbase.Invoke('Groups')) {
-        $raw = $group.GetType().InvokeMember('objectSid', 'GetProperty', $null, $group, $null)
-        $sid = [Security.Principal.SecurityIdentifier]::new([byte[]]$raw, 0).Value
-        if ($sid -eq 'S-1-5-32-544') { throw "$($msg.permissions) $user" }
-        $ids += $sid
-    }
+    $ids += @(Get-LocalGroupSids)
     $homeDir = $env:GUILDBOTICS_HOME
     if (-not $homeDir) { $homeDir = Join-Path $env:USERPROFILE '.guildbotics' }
     $dirs = @($env:USERPROFILE, $homeDir, "$homeDir\data", "$homeDir\data\code-host", "$homeDir\data\server", "$homeDir\identity", "$homeDir\workspaces",
