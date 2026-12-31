@@ -55,6 +55,9 @@ func TestBrowserAuthDialogueSealsLoginAndUpdatesStatus(t *testing.T) {
 				if called.Load() == 4 {
 					return vm.PrivateSession{}, errors.New("login failed")
 				}
+				if called.Load() == 5 {
+					return vm.PrivateSession{Ended: vm.Ended{Code: 1}}, nil
+				}
 				claims, _ := json.Marshal(map[string]int64{"exp": time.Now().Add(time.Hour).Unix()})
 				token := "test." + base64.RawURLEncoding.EncodeToString(claims) + ".synthetic"
 				data, _ := json.Marshal(map[string]any{"tokens": map[string]string{"access_token": token, "refresh_token": "synthetic-refresh"}})
@@ -155,6 +158,16 @@ func TestBrowserAuthDialogueSealsLoginAndUpdatesStatus(t *testing.T) {
 	after, err := os.ReadFile(sealed)
 	if status := service.Status(tool); err != nil || !bytes.Equal(after, kept) || !status.Saved || status.AuthenticationFailed || called.Load() != 4 {
 		t.Fatalf("%v %#v (%d calls)", err, status, called.Load())
+	}
+	// The reason is about this login, not about the use of the saved one.
+	for _, key := range []string{"login_incomplete", "login_not_saved"} {
+		if key == "login_not_saved" {
+			f.Keys.Set(servertest.Locked)
+		}
+		want := base.T("ja", "intelligences.agent_environment.tool."+key, "tool", "Codex")
+		if answer := login("ja", func() {}); !strings.Contains(answer, want) {
+			t.Errorf("%s: %s", key, answer)
+		}
 	}
 }
 

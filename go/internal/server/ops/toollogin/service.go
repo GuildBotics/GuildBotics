@@ -332,7 +332,7 @@ func (s *Service) Login(ctx context.Context, workspace string, t Tool, lang stri
 	}
 	begun, err := s.deletion(t)
 	if err != nil {
-		return s.problem(t, lang, "credentials_unavailable")
+		return s.problem(t, lang, "login_not_saved")
 	}
 	d.Interactive = true
 	result, err := s.run(ctx, workspace, t, nil, t.Provision.Login, d)
@@ -341,7 +341,7 @@ func (s *Service) Login(ctx context.Context, workspace string, t Tool, lang stri
 		return err
 	}
 	if result.FilesErr != nil || result.EndedErr != nil || result.Ended.Code != 0 {
-		return s.problem(t, lang, "login_refused")
+		return s.problem(t, lang, "login_incomplete")
 	}
 	if _, _, err := t.access(result.Files); err != nil {
 		return s.problem(t, lang, "login_not_an_account")
@@ -349,25 +349,25 @@ func (s *Service) Login(ctx context.Context, workspace string, t Tool, lang stri
 	file, _ := s.vault(t)
 	held, err := config.HoldCredentials(file, lockTimeout)
 	if err != nil {
-		return s.problem(t, lang, "credentials_unavailable")
+		return s.problem(t, lang, "login_not_saved")
 	}
 	defer held.Release()
 	if last, err := s.deletion(t); err != nil {
-		return s.problem(t, lang, "credentials_unavailable")
+		return s.problem(t, lang, "login_not_saved")
 	} else if last != begun {
 		return s.problem(t, lang, "login_deleted")
 	}
 	if err := s.seal(t, result.Files, []byte(rand.Text())); err != nil {
-		return s.problem(t, lang, "credentials_unavailable")
+		return s.problem(t, lang, "login_not_saved")
 	}
 	for _, name := range t.Provision.Persisted {
 		if data, found := result.Files[name]; found {
 			path := filepath.Join(s.toolDir(t), t.Provision.Root, filepath.FromSlash(name))
 			if _, _, err := base.ReadHostFileIfPresent(path); err != nil {
-				return s.problem(t, lang, "credentials_unavailable")
+				return s.problem(t, lang, "login_not_saved")
 			}
 			if err := base.AtomicWriteMode(path, data, 0o600); err != nil {
-				return s.problem(t, lang, "credentials_unavailable")
+				return s.problem(t, lang, "login_not_saved")
 			}
 		}
 	}

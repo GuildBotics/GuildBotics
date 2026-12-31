@@ -171,7 +171,10 @@ export async function startEnvironmentBuild(client: QueryClient) {
   client.setQueryData<AgentEnvironmentStatusResponse>(
     queryKey,
     (status) =>
-      status && { ...status, snapshot: { name: status.snapshot.name, detail: "", ...started } },
+      status && {
+        ...status,
+        snapshot: { ...status.snapshot, detail: "", next_retry_at: null, ...started },
+      },
   );
 }
 

@@ -132,7 +132,7 @@ function renderCard(focusElement?: string) {
 }
 
 describe("AgentEnvironmentCard", () => {
-  it("shows when a failed snapshot will automatically rebuild", async () => {
+  it("shows when a failed snapshot will automatically rebuild, until a build starts", async () => {
     const at = Date.parse("2026-11-17T12:00:00Z");
     routes[environment] = json(
       200,
@@ -151,6 +151,14 @@ describe("AgentEnvironmentCard", () => {
     await screen.findByText("Next automatic build:");
     expect(screen.getByText("Runs that do not use Grok Build go on.")).toBeVisible();
     expect(document.querySelector("time")).toHaveAttribute("datetime", new Date(at).toISOString());
+
+    routes[build] = json(200, { state: "building", output: [] });
+    await userEvent.click(
+      screen.getByRole("button", { name: t("setup.intelligence.environment.build") }),
+    );
+    await screen.findByText(t("setup.intelligence.environment.snapshotStates.building"));
+    expect(screen.queryByText("Next automatic build:")).not.toBeInTheDocument();
+    expect(screen.getByText("Runs that do not use Grok Build go on.")).toBeVisible();
   });
   beforeEach(async () => {
     await i18n.changeLanguage("en");
@@ -363,7 +371,13 @@ describe("AgentEnvironmentCard", () => {
       routes[environment] = json(
         200,
         status({
-          snapshot: { state: "missing", name: "next", detail: "", output: [] },
+          snapshot: {
+            state: "missing",
+            name: "next",
+            detail: "",
+            output: [],
+            waiting_tools: ["codex"],
+          },
           tools: [{ ...data.tools[0], selection: selectedTool }],
         }),
       );
@@ -379,6 +393,11 @@ describe("AgentEnvironmentCard", () => {
     expect(
       await screen.findByText(t("setup.intelligence.environment.snapshotStates.building")),
     ).toBeVisible();
+    // The login waits from the start of the build, before the state is read again.
+    expect(
+      screen.getByRole("button", { name: t("setup.intelligence.environment.login") }),
+    ).toBeDisabled();
+    expect(screen.getByText(t("setup.intelligence.environment.loginAfterBuild"))).toBeVisible();
     await expectReadyAfterPoll();
   });
 
