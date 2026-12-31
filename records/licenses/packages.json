@@ -473,7 +473,7 @@
   "npm:p-limit@3.1.0": {"use": "development", "declared": "MIT", "source": "registry.npmjs.org", "locked": "70e304b929fa", "texts": ["5c932d88256b"], "license": "MIT"},
   "npm:p-locate@5.0.0": {"use": "development", "declared": "MIT", "source": "registry.npmjs.org", "locked": "04d2d483e5a7", "texts": ["5c932d88256b"], "license": "MIT"},
   "npm:package-manager-detector@1.9.0": {"use": "development", "declared": "MIT", "source": "registry.npmjs.org", "locked": "d0d68bb97e5a", "texts": ["05c365176db3"], "license": "MIT"},
-  "npm:parse5@8.1.0": {"use": "development", "declared": "MIT", "source": "registry.npmjs.org", "locked": "b20c3ca2f34d", "texts": ["8c535800331e"], "license": "MIT"},
+  "npm:parse5@8.1.1": {"use": "development", "declared": "MIT", "source": "registry.npmjs.org", "locked": "b78f204374a9", "texts": ["8c535800331e"], "license": "MIT"},
   "npm:path-data-parser@0.1.0": {"use": "screens", "declared": "MIT", "source": "registry.npmjs.org", "locked": "985c39d72053", "texts": ["e9754a00aebd"], "notice": "41ee62427246", "license": "MIT"},
   "npm:path-exists@4.0.0": {"use": "development", "declared": "MIT", "source": "registry.npmjs.org", "locked": "943278589e69", "texts": ["48da2f39e100"], "license": "MIT"},
   "npm:path-key@3.1.1": {"use": "development", "declared": "MIT", "source": "registry.npmjs.org", "locked": "c50b0546b18e", "texts": ["48da2f39e100"], "license": "MIT"},
