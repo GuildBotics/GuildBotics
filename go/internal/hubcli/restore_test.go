@@ -20,12 +20,12 @@ import (
 
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/branvil"
-	"guildbotics/go/internal/branvil/branviltest"
 	"guildbotics/go/internal/branvil/store"
 	"guildbotics/go/internal/client"
 	"guildbotics/go/internal/config"
 	"guildbotics/go/internal/protocol"
 	transfer "guildbotics/go/internal/protocol/backup"
+	"guildbotics/go/internal/runner"
 	"guildbotics/go/internal/server"
 	"guildbotics/go/internal/server/branvilvault"
 	"guildbotics/go/internal/server/ops/auth"
@@ -205,6 +205,24 @@ func TestRestoreReceivedBackupStartsAHubElsewhere(t *testing.T) {
 	// Keep the repository accessible to chdir while the restored tag file
 	// exceeds MAX_PATH. An empty repository never imports a bundle.
 	tag := "refs/tags/" + strings.Repeat("v", 150)
+	// Address the bare repository explicitly, as the Hub does. Only stdout
+	// is an object ID. Keep Git diagnostics separate from the next command.
+	repoGit := func(host string, args ...string) (string, error) {
+		repo := branvil.Layout(host).RepoDir("Example/demo")
+		cmd := runner.HubGitCommand(t.Context(), git, host, os.DevNull,
+			append([]string{"--git-dir", base.GitPath(repo)}, args...),
+			[]string{"GIT_COMMITTER_NAME=Fixture", "GIT_COMMITTER_EMAIL=fixture@example.invalid"})
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
+		if args[0] == "hash-object" {
+			cmd.Stdin = strings.NewReader("restore fixture\n")
+		}
+		out, err := cmd.Output()
+		if err != nil {
+			return "", fmt.Errorf("git %s: %w: %s", args[0], err, stderr.String())
+		}
+		return strings.TrimSpace(string(out)), nil
+	}
 	var object string
 	serve(src, func(api func(string, string, any) (int, map[string]any)) {
 		if code, view := api("POST", "/repos", map[string]any{"path": "Example/demo"}); code != 201 {
@@ -213,13 +231,12 @@ func TestRestoreReceivedBackupStartsAHubElsewhere(t *testing.T) {
 		if code, view := api("POST", "/repos/Example%2Fdemo/tickets", map[string]any{"title": "Survives the restore"}); code != 201 {
 			panic(fmt.Sprint("ticket: ", code, view))
 		}
-		repo := branvil.Layout(src.host).RepoDir("Example/demo")
-		blob, err := branviltest.Git(t, repo, "hash-object", "-w", "--stdin")
+		blob, err := repoGit(src.host, "hash-object", "-w", "--stdin")
 		if err != nil {
 			panic(err)
 		}
 		object = blob
-		if _, err := branviltest.Git(t, repo, "-c", "core.longpaths=true", "update-ref", tag, object); err != nil {
+		if _, err := repoGit(src.host, "update-ref", tag, object); err != nil {
 			panic(err)
 		}
 		served(src, "server", "hub-data", "backup", "--to", archive, "--without-ci-files")
@@ -357,9 +374,8 @@ func TestRestoreReceivedBackupStartsAHubElsewhere(t *testing.T) {
 		"--from-code-host", src.host, "--workspace", src.project+"="+moved.project,
 		"--workspace", second+"="+join(moved.home, "second"))
 	checkMember(moved.identity, moved.project)
-	repo := branvil.Layout(moved.host).RepoDir("Example/demo")
-	if got, err := branviltest.Git(t, repo, "-c", "core.longpaths=true", "rev-parse", tag); err != nil || got != object {
-		t.Fatalf("restored tag: %q, %v", got, err)
+	if got, err := repoGit(moved.host, "rev-parse", tag); err != nil || got != object {
+		t.Fatalf("restored tag: got %q, want %q: %v", got, object, err)
 	}
 	if _, err := os.Stat(journal); !os.IsNotExist(err) {
 		t.Fatal("restore used the live upgrade journal", err)
