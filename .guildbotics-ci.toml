@@ -177,7 +177,7 @@ GOOS=linux CC=x86_64-linux-gnu-gcc go vet ./go/... .
 GOOS=linux CC=x86_64-linux-gnu-gcc "$staticcheck" ./go/... .
 # Check the full Windows Hub and client dependency graph.
 export GOOS=windows CC=x86_64-w64-mingw32-gcc
-packages="$(go list -deps -f '{{with .Module}}{{if eq .Path "guildbotics"}}{{$.ImportPath}}{{end}}{{end}}' ./go/cmd/guildbotics-client ./go/cmd/guildbotics)"
+packages="$(go list -deps -f '{{with .Module}}{{if eq .Path "guildbotics"}}{{$.ImportPath}}{{end}}{{end}}' ./go/cmd/guildbotics-client ./go/cmd/guildbotics ./go/cmd/hub-accept)"
 go vet $packages ./go/cmd/runner-supervisor
 "$staticcheck" $packages ./go/cmd/runner-supervisor
 ''']
@@ -220,6 +220,7 @@ paths = [
   "go/**", "**/*.go", "go.mod", "go.sum", "guildbotics/templates/**",
   "skills/guildbotics/SKILL.md", "hub-update.json", "records/golden/**",
   "scripts/go-build.sh", "scripts/build-client.sh", "scripts/test-windows-client.sh", "scripts/hub-forward.ps1",
+  "scripts/hub-accept*.ps1", "scripts/HubLogon.cs",
   "scripts/windows-ci-image.py", ".guildbotics-ci.toml", ".github/workflows/ci.yml",
 ]
 image = "guildbotics/windows-ci:dev"

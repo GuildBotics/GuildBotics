@@ -16,6 +16,7 @@ GuildBotics はリポジトリ・PR・CI・チケットを持つコードホス�
 - Hub（GuildBotics とメンバーが動くマシン）: KVM と systemd のユーザーサービスが使える Linux、または macOS 14 以降の Apple Silicon の Mac。どちらも Git、Node.js 24 と npm、`scripts/hub-server.sh` のビルドに使う `go.mod` の版以上の Go と C コンパイラ（Linux は gcc、Mac は Xcode の Command Line Tools）。
 - OpenAI・Anthropic・Google Gemini のいずれかの API キーと、Claude Code・Codex・Grok Build のいずれかのアカウント。選ぶ前に「[AI CLI ツールとご自身の契約](#ai-cli-ツールとご自身の契約)」をお読みください。
 - 他のマシン（Windows・Linux・macOS）に必要なのは OpenSSH クライアントだけです。Windows では「オプション機能」で Windows 標準の OpenSSH クライアントを有効にしてください。Mac の機種と macOS の版の条件は Hub と同じです。そのマシンに入れるクライアントは、オーナーが選んだ OS の分だけ Hub が作ります。専用のイメージの隔離環境で作るときは、初回の取得に数分かかり、約 5 GB の空きを使います。Hub が Mac なら、macOS 用は隔離環境を使わずに作ります。Hub が Linux なら OpenSSH サーバー、macOS ならリモートログインを有効にします。
+- Windows 11 Pro x64 で稼働中の Hub で他のマシンを受け付けるには、Windows 標準の OpenSSH サーバー、64 ビット版 Windows PowerShell、`go.mod` に指定した版の Go が必要です。サーバーは受け付けの設定時に追加できます。接続元から SSH（TCP 22）に届くことをファイアウォールで確認し、Hub のポートはループバックだけで待ち受けます。
 
 作業中のメンバーにチャットで指示を届けるには、「エージェント実行環境」の同時実行数を、全マシンの**合計で 2 以上**にすることをおすすめします。進行中の作業とチャットへの対応がそれぞれ 1 枠を使うためです。Hub でもエージェント実行環境が有効なら、合計に含めます。該当するマシンが 1 台なら、CPU とメモリに余裕があることを確認し、**設定 → マシン**でそのマシンの行を開き、「エージェント実行環境」の「同時実行数」を 2 以上にします。CI ジョブの枠は「CI 実行環境」の「同時実行数」で別に設定します。メモリは共有するので、同時に動かす CI ジョブの分も空けておきます。
 
@@ -79,7 +80,12 @@ Linux では導入時に lingering が有効になり、起動時にサービス
 | ランナー | 隔離環境（エージェントと CI）を動かせる | Windows・Linux（x86_64）または macOS（Apple Silicon）の実行用マシン |
 | バックアップ | Hub のデータの退避を受け取って写せる | Hub の写しを置くマシン |
 
-1. Hub で管理者が一度だけ `sudo sh scripts/hub-server.sh forward-setup` を実行し、`sudo sh scripts/hub-server.sh forward-status` で確認します。オーナーが Hub を再起動し、**設定 → マシン**の「マシンを追加」で、つなぐマシンの OS をオンにします。クライアントができると参加コマンドが出るので、ホスト鍵の指紋と合わせて確認します。
+1. Hub で一度だけ受け付けを設定し、オーナーが Hub を再起動します。
+
+   - Linux・macOS では管理者が `sudo sh scripts/hub-server.sh forward-setup` を実行し、`sudo sh scripts/hub-server.sh forward-status` で確認します。
+   - Windows ではオーナーが信頼できるリリースの作業コピーで `go build -o target/keys.exe ./go/cmd/hub-accept` を実行します。同じユーザーで Windows PowerShell を管理者として開き、同じディレクトリで Hub の環境変数を設定して `.\scripts\hub-accept.ps1 forward-setup`、`.\scripts\hub-accept.ps1 forward-status` の順に実行します。設定時に `gbf<ポート>` を作り、sshd を再起動します。確認時には SYSTEM の一時タスクで sshd の有効な設定を調べます。導入先が別なら `-InstallDir`、追加のデータの場所は `-PrivatePath` で指定します。受け付け用のユーザーが読める場所が表示されたら、アクセス権を絞ってから進めます。受け付けを取り除くときは接続を切り、Hub を止めて `.\scripts\hub-accept.ps1 forward-remove` を実行します。再起動後にプロファイルを消すため、表示された SID を控えます。
+
+   **設定 → マシン**の「マシンを追加」で、つなぐマシンの OS をオンにします。クライアントができると参加コマンドが出るので、ホスト鍵の指紋と合わせて確認します。
 2. 接続する側で同じリリースのスクリプトを使い、`sh scripts/hub-forward.sh join --hub HOST`（Windows は `powershell -File scripts/hub-forward.ps1 -Action join -Hub HOST`）を実行します。SSH の指紋が一致することを確かめてから許可します。転送専用の鍵が作られます。
 3. 両方に表示されたマシン名と承認コードを照合し、用途に合わせて役割を選び、承認します。
    - GuildBotics の画面を見ながら対話で開発するマシンには、**オーナーとメンバー**を付けます。同じ OS アカウントで動く対話モードのエージェントも、オーナーとして Hub を操作できます。

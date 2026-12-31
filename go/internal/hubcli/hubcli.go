@@ -30,6 +30,7 @@ import (
 	runnerhost "guildbotics/go/internal/runner/host"
 	"guildbotics/go/internal/server"
 	"guildbotics/go/internal/server/branvilvault"
+	"guildbotics/go/internal/server/ops/auth"
 	"guildbotics/go/internal/server/ops/commands"
 	opsenvironment "guildbotics/go/internal/server/ops/environment"
 	"guildbotics/go/internal/server/ops/scheduler"
@@ -238,6 +239,7 @@ func ServerOptions(language string) (server.Options, error) {
 		chatAttemptLimit = scheduler.AttemptLimit(value)
 	}
 	return server.Options{
+		SSH: hubSSH(),
 		Backup: func(ctx context.Context, to string, light bool) error {
 			return (cliEntry{language: language}).backup(ctx, data, to, light, !light)
 		},
@@ -370,4 +372,11 @@ func awakeHook(data string, logger *slog.Logger) func() func() {
 			<-done
 		}
 	}
+}
+
+func hubSSH() auth.SSH {
+	if runtime.GOOS == "windows" {
+		return auth.SSH{ProgramData: os.Getenv("ProgramData"), Instance: os.Getenv("GUILDBOTICS_HUB_INSTANCE")}
+	}
+	return auth.SSH{}
 }

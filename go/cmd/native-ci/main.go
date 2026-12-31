@@ -25,6 +25,9 @@ import (
 // Host-only tests are automatic. These contracts must be present even if
 // build tags change or a test is moved to a different file.
 const windows = `
+TestWindowsSSHEnrollment
+TestWindowsForwardSetup
+TestRunnerMachineEnrollmentRotatesCredentials
 TestWindowsServerRootsAndSleep
 TestWindowsInterruptedPush
 TestWindowsClientBuildCancellation
@@ -256,7 +259,7 @@ func listArgs(target string) []string {
 	case "darwin":
 		return []string{"list", "-json", "./go/...", "."}
 	case "windows":
-		return []string{"list", "-deps", "-json", "./go/cmd/guildbotics-client", "./go/cmd/runner-supervisor", "./go/cmd/guildbotics"}
+		return []string{"list", "-deps", "-json", "./go/cmd/guildbotics-client", "./go/cmd/runner-supervisor", "./go/cmd/guildbotics", "./go/cmd/hub-accept"}
 	default:
 		panic(target)
 	}

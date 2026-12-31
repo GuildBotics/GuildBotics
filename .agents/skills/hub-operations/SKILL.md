@@ -1,6 +1,6 @@
 ---
 name: hub-operations
-description: Use when installing, updating, recovering or troubleshooting the Linux or macOS Hub (scripts/hub-server.sh), or when connecting another machine to it as a client or CI runner.
+description: Use when installing, updating, recovering or troubleshooting the Linux or macOS Hub (scripts/hub-server.sh), configuring Windows Hub SSH access, or when connecting another machine to it as a client or CI runner.
 ---
 
 # Hub operations
@@ -54,6 +54,14 @@ Usage, checks and messages are in `scripts/hub-server.sh`, `scripts/hub-forward.
 - Set `GUILDBOTICS_HUB_INSTANCE` and a different `GUILDBOTICS_HOME`, `GUILDBOTICS_CODE_HOST_DATA_DIR` and `GUILDBOTICS_SERVER_PORT`; unset `GUILDBOTICS_IDENTITY_ROOT`; use a separate checkout.
 
 ### Remove the test copy
+
+On Windows, keep the copy's environment, confirm the port and instance, disconnect clients and stop that Hub. In the same elevated Windows PowerShell used for setup run `.\scripts\hub-accept.ps1 forward-remove`. Save the printed SID and username. This removes only this port's Include, drop-in, user and helper. Keep the shared SSH service and firewall rules. For the profile:
+
+1. Reboot Windows after removing the account. Set `$sid` to the recorded SID. Check `$profileKey = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\$sid"` and compare `ProfileImagePath` with the expected `C:\Users\gbf<port>`. Stop on any mismatch, reused name, reparse point, unexpected files or loaded profile.
+2. Run `$p = Get-CimInstance Win32_UserProfile -Filter "SID='$sid'"`. If present, verify `LocalPath`, `Loaded` is false and `Special` is false, then run `$p | Remove-CimInstance`. Verify both the directory and the registry key are gone even if the command succeeds.
+3. If removal reports a missing file (0x80070002) and leaves both behind, recheck those safeguards. In an elevated Command Prompt use `rd /s /q "C:\Users\gbf<port>"` with the verified port. Only once the folder is gone, remove the matching registration in elevated PowerShell with `Remove-Item -LiteralPath $profileKey -Recurse`. Check both paths again. Leave other profiles alone.
+
+On Linux and macOS:
 
 1. Keep the test environment and checkout. Verify the instance name is set, the port belongs to the copy and both data directories are private to it. In the platform-specific `HUB` path above, replace the final `Hub` with `Hub-$GUILDBOTICS_HUB_INSTANCE`. Run `sh scripts/hub-server.sh auto-uninstall`, then `sh scripts/hub-server.sh uninstall`. Stop on any failure.
 2. As the installing user, set `key="credential.http://127.0.0.1:${GUILDBOTICS_SERVER_PORT}.helper"` and check `git config --global --get-all "$key"`. Run `git config --global --unset-all "$key"` only if the entries are exactly an empty reset followed by the test copy's CLI with `git-credential`. If mixed with other entries, review them manually before deleting the CLI. Preserve unrelated helpers.
@@ -136,7 +144,12 @@ Access stays paused. On the Hub, run `guildbotics machine list`. Compare the bac
 | Runner | Run isolated environments for member runs and CI | A Windows or Linux x86_64 worker or an Apple Silicon Mac |
 | Backup | Receive and copy Hub backups | A backup destination |
 
-1. On the Hub, an administrator runs `sudo sh scripts/hub-server.sh forward-setup` once, checks `sudo sh scripts/hub-server.sh forward-status`, then the owner restarts the Hub. Press **Add machine** in **Settings → Machines** and turn on the operating system of the machine to connect. The join command appears once its client is built, next to the host key fingerprint.
+1. Prepare forwarding once on the Hub. The owner then restarts the Hub.
+
+   - Linux and macOS: an administrator runs `sudo sh scripts/hub-server.sh forward-setup` and checks `sudo sh scripts/hub-server.sh forward-status`.
+   - Windows: as owner, build `go build -o target/keys.exe ./go/cmd/hub-accept` in the trusted release checkout. Keep that binary for comparisons. In elevated 64-bit Windows PowerShell as the same owner, use the Hub's working directory and environment (including the explicit port and instance of a copy). Run `.\scripts\hub-accept.ps1 forward-setup` and `.\scripts\hub-accept.ps1 forward-status`. Pass `-InstallDir` for a separate Hub installation and `-PrivatePath` for relocated workspaces and other private roots. Restrict any listed readable directories, including inherited Users and Authenticated Users access. The script adds OpenSSH Server if absent, preserves existing firewall rules, and starts or restarts sshd. Check TCP 22 from the intended network. Both commands check effective settings via a temporary SYSTEM task. Only the dedicated local account runs key lookups and session watches. For removal follow the Windows steps in **Remove the test copy**.
+
+   Press **Add machine** in **Settings → Machines** and turn on the operating system of the machine to connect. The join command appears once its client is built, next to the host key fingerprint.
 2. On the other machine, use the scripts from the same release. Run `sh scripts/hub-forward.sh join --hub HOST` or on Windows `powershell -File scripts/hub-forward.ps1 -Action join -Hub HOST`. Compare the SSH fingerprint before accepting. The script uses a dedicated key.
 3. Compare the machine name and approval code on both screens. Choose roles based on how you use the machine, then approve it. Give the Owner and Member roles only to machines that the owner alone uses.
    - To develop with an interactive agent while using the GuildBotics screens, select **Owner and Member**. Interactive agents running under the same OS account as you can also operate the Hub as the owner.

@@ -6,6 +6,7 @@ import (
 	"encoding/json/v2"
 	"net/http"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -55,7 +56,11 @@ func (a *API) machines(w http.ResponseWriter, r *http.Request) {
 	}
 	host, _ := os.Hostname()
 	fingerprint := ""
-	if key, err := os.ReadFile("/etc/ssh/ssh_host_ed25519_key.pub"); err == nil {
+	hostKey := "/etc/ssh/ssh_host_ed25519_key.pub"
+	if a.ssh.ProgramData != "" {
+		hostKey = filepath.Join(a.ssh.ProgramData, "ssh", "ssh_host_ed25519_key.pub")
+	}
+	if key, err := os.ReadFile(hostKey); err == nil {
 		parts := strings.Fields(string(key))
 		if len(parts) > 1 {
 			if raw, err := base64.StdEncoding.DecodeString(parts[1]); err == nil {

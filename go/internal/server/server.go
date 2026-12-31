@@ -33,6 +33,7 @@ const embeddedCloseTimeout = 5 * time.Second
 
 // Options are what a server starts from, as its entry reads them.
 type Options struct {
+	SSH    auth.SSH
 	Backup func(context.Context, string, bool) error
 	// BuildClient builds and publishes this build's client for a system.
 	BuildClient   func(ctx context.Context, system string) error
@@ -189,6 +190,7 @@ func start(opts Options, lock *base.FileLock) (*Server, error) {
 		}
 	}
 	options := api.Options{
+		SSH:              opts.SSH,
 		Backup:           opts.Backup,
 		BuildClient:      opts.BuildClient,
 		Auth:             credentials,
@@ -236,7 +238,7 @@ func (s *Server) Stop(force bool) { s.api.Shutdown.Request(force) }
 // screens and the CLI stay available while the server drains: the API
 // refuses only what would start more work for it to wait for.
 func (s *Server) Serve() (*Held, error) {
-	closeForward, err := s.credentials.ForwardListener(s.opts.Port)
+	closeForward, err := s.credentials.ForwardListener(s.opts.Port, s.opts.SSH)
 	if err != nil {
 		_ = s.listener.Close()
 		return &Held{s.lock}, err
