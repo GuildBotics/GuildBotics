@@ -313,7 +313,9 @@ func TestRestoreReceivedBackupStartsAHubElsewhere(t *testing.T) {
 	journal := join(tmp, "live-journal")
 	t.Setenv("GUILDBOTICS_HUB_UPGRADE_JOURNAL", journal)
 	manual := join(tmp, "manual")
-	run(src, 0, "server", "hub-data", "restore", "--from", multi, "--data-dir", manual)
+	if out := run(src, 0, "server", "hub-data", "restore", "--from", multi, "--data-dir", manual); strings.Contains(out, "Add image") {
+		t.Error("inspection copy prompted a change to the running Hub")
+	}
 	checkMember(join(manual, "0"), join(manual, "1"))
 	if os.SameFile(stat(live), stat(zip(multi))) || os.SameFile(stat(zip(multi)), stat(zip(manual))) {
 		t.Fatal("manual backup or restore shared a ZIP")
@@ -374,10 +376,15 @@ func TestRestoreReceivedBackupStartsAHubElsewhere(t *testing.T) {
 	if out := run(moved, 1, "server", "hub-data", "restore", "--from", multi, "--link-ci-artifacts"); !strings.Contains(out, "--data-dir") {
 		t.Fatal(out)
 	}
+	t.Setenv("LANGUAGE", "ja")
 	out := run(moved, 0, "server", "hub-data", "restore", "--from", multi,
 		"--from-code-host", src.host, "--workspace", src.project+"="+moved.project,
 		"--workspace", second+"="+join(moved.home, "second"))
+	t.Setenv("LANGUAGE", "en")
 	checkMember(moved.identity, moved.project)
+	if !strings.Contains(out, ".guildbotics-ci.toml") || !strings.Contains(out, "設定 → エージェント実行環境 → イメージ → イメージを追加") {
+		t.Error("restore with readable secrets did not explain how to register CI images")
+	}
 	if got, err := repoGit(moved.host, "rev-parse", tag); err != nil || got != object {
 		t.Fatalf("restored tag: got %q, want %q: %v", got, object, err)
 	}
@@ -391,7 +398,7 @@ func TestRestoreReceivedBackupStartsAHubElsewhere(t *testing.T) {
 	if got, err := os.ReadFile(join(moved.home, "second", ".guildbotics", "config", "marker")); err != nil || string(got) != "second" {
 		t.Fatal("second workspace was not restored", err)
 	}
-	if strings.Contains(out, "TEST_NAME") || strings.Contains(out, "account of owner") {
+	if strings.Contains(out, "TEST_NAME") || strings.Contains(out, "owner の github") {
 		t.Fatalf("readable secrets reported as lost: %s", out)
 	}
 	if v, ok, err := workspaceSecrets(moved).Get("TEST_NAME"); err != nil || !ok || v != secret {
@@ -457,7 +464,8 @@ func TestRestoreReceivedBackupStartsAHubElsewhere(t *testing.T) {
 	must(os.Remove(active))
 	out = run(other, 0, restore...)
 	for _, want := range []string{"Set TEST_NAME again: guildbotics secrets --workspace " + other.project + " set TEST_NAME",
-		"Set the github account of owner again", "Set the webhook URL again", "guildbotics environment login", "guildbotics machine resume"} {
+		"Set the github account of owner again", "Set the webhook URL again", "guildbotics environment login", "guildbotics machine resume",
+		".guildbotics-ci.toml", "Settings → Agent execution environment → Images → Add image"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q: %s", want, out)
 		}

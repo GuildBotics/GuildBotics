@@ -9,6 +9,7 @@ import {
 } from "../repository/views/settings/SettingsList";
 import { href as repositoryHref, type Route } from "../repository/router/routes";
 import { useT } from "../repository/i18n";
+import { NewWorkspaceButton } from "../repository/components/NewWorkspace";
 import {
   ErrorMessage,
   errorText,
@@ -617,10 +618,12 @@ export function SetupPage({
     return revisionsWritten;
   };
 
+  const needsWorkspace =
+    repositoriesAvailable && !repositorySettings && !workspace && config.data?.workspace === null;
   const items = useSetupSections({
-    active: repositorySettings ? null : activeSection,
-    sections: coreSections,
-    initialStatus: hasExistingProject ? undefined : initialProgress,
+    active: needsWorkspace ? "project" : repositorySettings ? null : activeSection,
+    sections: needsWorkspace ? ["project"] : coreSections,
+    initialStatus: hasExistingProject || needsWorkspace ? undefined : initialProgress,
     repositoriesAvailable: showRepositorySettings,
     repositorySection: repositorySettings && !repository.pending ? repository.current : undefined,
     owner: repository.owner,
@@ -632,9 +635,25 @@ export function SetupPage({
       : t("setup.title");
   usePageTitle(title);
   const sections = <SetupSectionNav items={items} />;
+  const navigation = menu === undefined ? sections : menu && createPortal(sections, menu);
+  if (needsWorkspace) {
+    return (
+      <Stack gap="lg">
+        {navigation}
+        <Header title={title} />
+        <Card p="lg">
+          <Header order={4} title={t("setup.nav.project")} />
+          <Stack gap="sm" align="flex-start">
+            <Text size="sm">{t("setup.createWorkspaceFirst")}</Text>
+            <NewWorkspaceButton destination={(name) => `${workspacePath(name)}/setup`} />
+          </Stack>
+        </Card>
+      </Stack>
+    );
+  }
   return (
     <Stack gap="lg">
-      {menu === undefined ? sections : menu && createPortal(sections, menu)}
+      {navigation}
       <Header
         title={title}
         description={

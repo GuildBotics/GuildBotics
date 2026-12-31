@@ -40,6 +40,66 @@ async function expectStart(name: string) {
 }
 
 describe("workspace navigation", () => {
+  it("waits for the new workspace configuration before accepting a description", async () => {
+    let release!: (value: ReturnType<typeof json>) => void;
+    const config = new Promise<ReturnType<typeof json>>((resolve) => {
+      release = resolve;
+    });
+    const fake = setup(false, false, { "GET /-/guildbotics/api/config/status": () => config });
+    renderApp("/workspaces/acme/setup");
+    await waitFor(() =>
+      expect(fake.calls("GET", "/-/guildbotics/api/config/status")).toHaveLength(1),
+    );
+    expect(screen.queryByLabelText("Project description")).not.toBeInTheDocument();
+    release(json(200, { workspace: "/acme", workspace_name: "acme", project_file_exists: false }));
+    expect(await screen.findByLabelText("Project description")).toBeVisible();
+  });
+
+  it.each(["workspaces", "config"])(
+    "waits for %s before offering first setup",
+    async (resource) => {
+      let failed = true;
+      setup(true, false, {
+        "GET /-/guildbotics/api/config/status": () =>
+          failed && resource === "config"
+            ? json(503, {})
+            : json(200, { workspace: null, project_file_exists: false, branvil_available: true }),
+        "GET /api/v1/workspaces": () =>
+          failed && resource === "workspaces" ? json(503, {}) : page([]),
+      });
+      renderApp("/setup");
+      const retry = await screen.findByRole("button", { name: "Retry" });
+      expect(screen.queryByRole("button", { name: "New workspace" })).not.toBeInTheDocument();
+      expect(screen.queryByLabelText("Project description")).not.toBeInTheDocument();
+      failed = false;
+      await userEvent.click(retry);
+      expect(await screen.findByRole("button", { name: "New workspace" })).toBeVisible();
+    },
+  );
+
+  it("creates a workspace before accepting input in first setup", async () => {
+    const fake = setup(true, false, {
+      "GET /-/guildbotics/api/config/status": json(200, {
+        project_file_exists: false,
+        branvil_available: true,
+        workspace: null,
+      }),
+    });
+    const user = userEvent.setup();
+    renderApp("/setup");
+    await screen.findByRole("heading", { name: "First setup" });
+    expect(screen.queryByLabelText("Project description")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Next" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "New workspace" }));
+    const dialog = await screen.findByRole("dialog", { name: "New workspace" });
+    await user.type(within(dialog).getByRole("textbox", { name: "Name" }), "gamma");
+    await user.click(within(dialog).getByRole("button", { name: "Create" }));
+    await waitFor(() => expect(window.location.pathname).toBe("/workspaces/gamma/setup"));
+    expect(fake.calls("POST", "/-/guildbotics/api/workspace/storage")).toMatchObject([
+      { body: { action: "create", name: "gamma" } },
+    ]);
+  });
+
   it.each(["home", "switch", "create from sidebar", "create from home"] as const)(
     "opens the task flow for %s",
     async (entry) => {

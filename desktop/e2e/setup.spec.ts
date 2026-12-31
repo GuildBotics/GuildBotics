@@ -379,3 +379,45 @@ test("creates a named workspace, moves its data and deletes only the registratio
     readFileSync(join(destination, ".guildbotics", "config", "team", "project.yml"), "utf8"),
   ).toContain("Example for relocation");
 });
+
+// The stack has a selected folder. Start without it, then use the real creation and setup APIs.
+for (const width of process.env.GUILDBOTICS_SCREENSHOT_DIR ? [1440, 1024] : [1024]) {
+  test(`creates the first workspace and continues setup at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 850 });
+    const name = "example-" + width;
+    await page.route("**/-/guildbotics/api/config/status", (route) =>
+      route.request().headers()["x-guildbotics-workspace"]
+        ? route.continue()
+        : route.fulfill({
+            json: { workspace: null, project_file_exists: false, branvil_available: true },
+          }),
+    );
+    // Keep the other journeys' workspaces out of the list even when creation refreshes it.
+    await page.route(/\/api\/v1\/workspaces(\?.*)?$/, async (route) => {
+      const response = await route.fetch();
+      const list = await response.json();
+      list.items = list.items.filter((item: { name: string }) => item.name === name);
+      await route.fulfill({ response, json: list });
+    });
+    await page.route("**/-/guildbotics/api/health", (route) =>
+      route.fulfill({ json: { machine_name: "Example device" } }),
+    );
+    await page.goto("/setup");
+    await expect(page.getByRole("heading", { name: "First setup" })).toBeVisible();
+    await captureRepositoryScreen(page, "setup-empty", width);
+    if (process.env.GUILDBOTICS_SCREENSHOT_PHASE === "before") return;
+    await page.getByRole("button", { name: "New workspace" }).click();
+    const dialog = page.getByRole("dialog", { name: "New workspace" });
+    await dialog.getByRole("textbox", { name: "Name" }).fill("example-workspace-".repeat(5));
+    await dialog.getByRole("button", { name: "Create", exact: true }).click();
+    await expect(dialog.getByRole("alert")).toBeVisible();
+    await captureRepositoryScreen(page, "setup-error", width);
+    await dialog.getByRole("textbox", { name: "Name" }).fill(name);
+    await dialog.getByRole("button", { name: "Create", exact: true }).click();
+    await expect(page).toHaveURL("/workspaces/" + name + "/setup");
+    await page.getByLabel("Project description").fill("Example");
+    await expect(page.getByRole("button", { name: "Next", exact: true })).toBeEnabled();
+    await page.getByText("Advanced settings", { exact: true }).click();
+    await captureRepositoryScreen(page, "setup-model", width);
+  });
+}

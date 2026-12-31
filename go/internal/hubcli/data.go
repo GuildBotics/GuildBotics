@@ -580,6 +580,7 @@ func (e cliEntry) restoreHub(ctx context.Context, data string, args restoration)
 		}
 	}
 	fmt.Fprintln(e.stdout, e.sentence("restore_logins"))
+	fmt.Fprintln(e.stdout, e.sentence("restore_ci_images"))
 	if len(registered) > 1 {
 		fmt.Fprintln(e.stdout, e.sentence("restore_select"))
 	}

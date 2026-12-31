@@ -33,7 +33,9 @@ GuildBotics は、利用者が管理する環境で作業を自動化するオ�
 
 ## はじめる
 
-[正式版のページ](https://github.com/GuildBotics/GuildBotics/releases/latest)から `stable/` で始まるタグ名をコピーします。まだ正式版がない場合は公開をお待ちください。自動更新専用の clone を用意し、下の `stable/...` をコピーしたタグ名に置き換えます。macOS では Apple Development 証明書を用意し、先に `export GUILDBOTICS_HUB_SIGNING_IDENTITY='証明書の名前'` を実行します。Linux ではユーザーサービスがロック解除済みの Secret Service キーリングを利用できるようにします。
+[正式版のページ](https://github.com/GuildBotics/GuildBotics/releases/latest)から `stable/` で始まるタグ名をコピーします。まだ正式版がない場合は公開をお待ちください。自動更新専用の clone を用意し、下の `stable/...` をコピーしたタグ名に置き換えます。macOS では Apple Development 証明書を用意し、先に `export GUILDBOTICS_HUB_SIGNING_IDENTITY='証明書の名前'` を実行します。バックアップから戻す場合は、下の `install` の前に[復元手順](#バックアップから復元する)に進みます。
+
+Linux では、Hub のユーザーが `/dev/kvm` を読み書きできることと、systemd 256 以降のユーザー用資格情報、TPM2 とホスト鍵が使えることを確認します。待機中も作業を受け付けるため、管理者が先に `systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.target` でマシン全体のスリープを無効にします。導入は Hub のユーザーで行います。
 
 Windows では「Windows の機能の有効化または無効化」で「Windows ハイパーバイザー プラットフォーム」を有効にして再起動します。Hub のユーザーでサインインし、通常権限の **Git Bash** で以下を実行します。ホームは Windows のユーザープロファイルの既定値を使い、ビルドに必要なツールが PATH にあり、`go env CGO_ENABLED` が `1` を返すことを確認してください。
 
@@ -50,11 +52,13 @@ Windows では、Hub と自動更新は資格情報マネージャーを使う�
 
 Linux では導入時に lingering が有効になり、起動時にサービスが立ち上がります。macOS ではキーチェーンのアクセスを「常に許可」にします。導入中に通信が切れたら、復旧後に install から再試行します。
 
-**はじめに**の画面で:
+以下の `guildbotics` は導入した CLI です。PATH にない場合は `"$HOME/.guildbotics/bin/guildbotics"` を使います。
 
-1. **ワークスペース**: プロジェクトの GuildBotics の設定を置くフォルダです。リポジトリの外に置きます（例: `~/repos/myproject` に対して `~/teams/myproject`）。
+**はじめに**で **新しいワークスペース** を押し、名前（例 `acme`）を入力して **作成** を押します。保存先は Hub が用意します。左上の **ワークスペース**（折りたたみ時は **…**）から **＋ 新規作成** を選んだ場合は、作成後に **設定** を開きます。
+
+1. **ワークスペース** でプロジェクトの説明を入力し、エージェントの既定言語を選びます。
 2. **LLM・AI CLI ツール**: 既定の LLM と AI CLI ツールを選び、LLM の API キーを入れます。
-3. **メンバー**: メンバーを1人以上追加します。
+3. **メンバー** で有効なメンバーを 1 人以上追加します。チャットを使わない場合は **連携** を「使わない」のままにします。
 4. **初期設定を作成**を押します。
 
 続けて**設定**の画面で:
@@ -68,6 +72,28 @@ Linux では導入時に lingering が有効になり、起動時にサービス
 設定を別のディスクに置くときは、`.guildbotics` 自体だけをリンクにします。その下の `local`、`local/run`、`local/run/shared-write.lock` のどれかがリンクだと、GuildBotics はワークスペースを開きません。リンクを実際のディレクトリに置き換えるか、リンクになったロックファイルを削除して、開き直してください。`config` の中のリンクは `config` の中を、`local/debug.env`・`local/secrets.json`・`local/secrets.enc.json` のリンクは `.guildbotics` の中を指すようにします。それ以外を指すチーム設定・実行記録の設定・デバッグ設定・保存した API キーとトークンは読み込みません。API キーとトークンを読めない間は使用も変更もしないので、リンクをそのワークスペース自身のファイルに戻してください。`config/transcripts.yml` を読めない間は古い実行記録を削除しないので、リンクを実際のファイルに置き換えると削除が再開します。`.guildbotics` と `~/.guildbotics/data` に書き込めるのは、GuildBotics を動かす OS アカウントだけにします。ネットワークドライブなどで、1つのフォルダを2台の Hub から開かないでください。使用中のロックファイルが差し替えられた場合や、ロックを共有しないドライブでは、同時の保存が互いを上書きすることがあります。その場合は、もう一方の書き込みを止め、設定をバックアップから戻します。
 
 `config` の中のコマンドのファイルや `commands` ディレクトリが `config` の外へのリンクだと、そのコマンドは候補に出ず、実行もされません。同じ名前の次の候補（同梱のコマンドなど）があればそれを使い、なければコマンドが見つからないと表示します。実際のファイルを `config` の中に置いてください。
+
+### チケットから最初の PR と CI まで
+
+Hub だけで、上流のないリポジトリの Linux ジョブを動かす例です。
+
+1. **設定 → マシン** の Hub の行で **エージェント実行環境** と **CI 実行環境** をオンにします。
+2. **設定 → エージェント実行環境 → イメージ → イメージを追加** で **レジストリから取得** を選び、`debian:bookworm` を入力して **追加** を押します。手元のイメージなら **Hub のファイルから読み込む** で信頼できるアーカイブの絶対パスを指定します。追加が終わったら **参照をコピー** を押します。ジョブはイメージを自動取得しません。
+3. **設定 → リポジトリ**でリポジトリを作ります。手元の Git リポジトリで `git remote add origin <クローンURL>` を実行します。`origin` がすでにある場合は `git remote set-url origin <クローンURL>` で接続先を変更します。
+4. 既定ブランチのルートに次の `.guildbotics-ci.toml` を置き、`image` はコピーした参照に合わせます。このジョブはチェックアウトしたファイルを読めるか確かめます。
+
+   ```toml
+   [[jobs]]
+   name = "checkout"
+   required = true
+   image = "debian:bookworm"
+   commands = ["test -f .guildbotics-ci.toml"]
+   ```
+
+5. 手元の既定ブランチ（例 `main`）でこのファイルをコミットします。リポジトリのルートで `guildbotics member git push --person alice --repo-path . --workspace-mode current` を実行します。`alice` は登録したメンバーの ID に置き換えてください。既定ブランチに直接 push できるのは作成時だけです。
+6. **設定 → メンバー** で担当者を編集し、**巡回** で **このメンバーの巡回実行コマンドを設定する** をオンにします。**巡回実行コマンド** で **チケット駆動ワークフロー**（`workflows/ticket_driven_workflow`）を選んで保存します。未設定のメンバーは「着手可」のチケットを取りに行きません。
+7. **自動実行** で **巡回実行コマンド** の **サービス実行に含める** をオンにし、**実行** を押します。すでに実行中なら停止してから開始し直すと、変更が反映されます。
+8. **チケット管理** で次の変更をチケットに書き、担当メンバーを指定して進行状況を **着手可** にします。巡回で担当者が作業を始め、PR を作成します。PR のチェックで `checkout` が **成功** になったことを確認します。
 
 ### Hub の更新
 
@@ -105,11 +131,34 @@ Linux では導入時に lingering が有効になり、起動時にサービス
 
 Mac で外付けディスクを使う場合は、`security find-identity -v -p codesigning` で Team ID のある Apple Development の署名用 ID を探します。次の `SHA-1` をその ID のハッシュに置き換えて、`GUILDBOTICS_CLIENT_SIGNING_IDENTITY='SHA-1' sh scripts/hub-forward.sh join --hub HOST` で参加（または再参加）します。クライアントは ID を記憶し、更新のたびに管理 CLI を `local.guildbotics.client` として署名します。証明書を更新したら、同じ Team ID の新しい SHA-1 を指定して `join` をやり直します。署名をやめるには、`leave` の後に `GUILDBOTICS_CLIENT_SIGNING_IDENTITY` を指定せずに `join` します。**システム設定 → プライバシーとセキュリティ → ファイルとフォルダ**で、`guildbotics` に「リムーバブルボリューム」へのアクセスを一度許可してください。内蔵ディスクだけを使う場合は署名を省略できます。
 
-外部スクリプトで行っていた転送と時刻指定は製品で行えます。受け取る側で `sh scripts/hub-forward.sh join --hub HOST --backup-dir /mnt/archive --keep-light 24 --keep-full 7`（Windows は `powershell -File scripts/hub-forward.ps1 -Action join -Hub HOST -BackupDir D:\Archive -KeepLight 24 -KeepFull 7`）を実行し、承認時に「バックアップ」を選びます。Hub 上なら `guildbotics machine approve CODE --backup` で承認できます。保存先は管理対象のインストール先の外に置き、ハードリンクを使える専用のディレクトリを絶対パスで指定します。保持数は受け取り側で決め、変更時は再度 `join` します。役割を外したときも `leave` 後も写しは残ります。
+## バックアップ
+
+軽い退避にも全体の退避にも CI イメージは含まれません。再取得できないイメージは、ランナーの CPU ごとに元のアーカイブを別に保管します。
+
+受け取る側で `sh scripts/hub-forward.sh join --hub HOST --backup-dir /mnt/archive --keep-light 24 --keep-full 7`（Windows は `powershell -File scripts/hub-forward.ps1 -Action join -Hub HOST -BackupDir D:\Archive -KeepLight 24 -KeepFull 7`）を実行し、承認時に「バックアップ」を選びます。Hub 上なら `guildbotics machine approve CODE --backup` で承認できます。保存先は管理対象のインストール先の外に置き、ハードリンクを使える専用のディレクトリを絶対パスで指定します。保持数は受け取り側で決め、変更時は再度 `join` します。役割を外したときも `leave` 後も写しは残ります。
 
 **設定 → マシン**で Hub の行を開き、CI のログと成果物を省く軽い退避の間隔（既定は 60 分）と全体の退避時刻（既定は Hub の 21:00）を設定します。保存先、保持数、最終成功時刻、失敗や遅れは、バックアップの役割のマシンの行で確認できます。受け取り側は毎分確認し、停止中に過ぎた分は種類ごとに 1 回だけ取り直します。
 
-`server hub-data restore` 後は接続が止まります。Hub 上で `guildbotics machine list` を実行し、退避時刻と最終接続時刻を見比べます。紛失したものや確認できないものは `guildbotics machine disconnect ID` で切り離し、確認できたものだけ `guildbotics machine resume ID` で再開します。画面には `guildbotics open` で入り直します。SSH のホスト鍵が変わったら `join` をやり直し、Hub で新しい指紋を照合してください。停止した Hub の export/import では最新の承認状態を引き継ぎます。
+### バックアップから復元する
+
+元の Hub を停止したまま、同じ OS の新しいマシンに退避時と同じ版の clone を用意します。`guildbotics-full` または `guildbotics-light` の下から、完了した日時のフォルダを丸ごと非公開の場所にコピーします。以下の `/staging/generation` をそのコピーの絶対パスに置き換えます。
+
+[はじめる](#はじめる)の `install` の直前で、元のポート（`GUILDBOTICS_SERVER_PORT`、既定 7878）と導入時の `GUILDBOTICS_CODE_HOST_DATA_DIR` を設定します。既定の保存先を変えるときは `GUILDBOTICS_HOME` や `GUILDBOTICS_IDENTITY_ROOT` も指定します。復元には空の保存先を使います。Windows は Git Bash、macOS はデスクトップにログインした状態で、Hub のユーザーとして clone のルートから一時 CLI をビルドして復元します。
+
+```sh
+mkdir -p target/restore
+cli=./target/restore/guildbotics
+if [ "$(go env GOOS)" = windows ]; then cli="$cli.exe"; fi
+scripts/go-build.sh -o "$cli" ./go/cmd/guildbotics
+if [ "$(go env GOOS)" = linux ]; then "$cli" server hub-credentials; fi
+"$cli" server hub-data restore --from /staging/generation
+```
+
+保存先を変える場合は、復元コマンドに `--from-code-host "旧コードホストの絶対パス"`、移動するワークスペースごとに `--workspace "旧パス=新パス"` を付けます。パスの確認方法と検査用コピーの作り方は [hub-operations](.agents/skills/hub-operations/SKILL.md#backup-and-restore) にあります。復元に成功し、ワークスペースが複数ある場合は `"$cli" workspace use "復元したワークスペースの絶対パス"` で 1 つ選びます。その後、同じ環境で `scripts/hub-server.sh install` と `scripts/hub-server.sh auto-install` を実行します。
+
+復元後は他のマシンからの接続が止まります。Hub 上で `guildbotics machine list` を実行し、退避時刻と最終接続時刻を見比べます。紛失したものや確認できないものは `guildbotics machine disconnect ID` で切り離し、確認できたものだけ `guildbotics machine resume ID` で再開します。画面には `guildbotics open` で入り直します。SSH のホスト鍵が変わったら `join` をやり直し、Hub で新しい指紋を照合してください。停止した Hub の export/import では最新の承認状態を引き継ぎます。
+
+復元時に案内された秘密を設定し直し、AI CLI ツールに再ログインします。**設定 → エージェント実行環境 → イメージ → イメージを追加** で、各リポジトリの `.guildbotics-ci.toml` の Linux ジョブが使う `image` を同じ参照で登録し直します。レジストリから取得するか、必要な CPU ごとに保管したアーカイブを読み込みます。別のランナーでもレジストリのイメージを使う場合は、その端末で `guildbotics runner pull IMAGE` を実行します。[最初の PR と CI の手順](#チケットから最初の-pr-と-ci-まで)と同様に、PR のチェックが成功することを確認します。
 
 ## AI CLI に頼む
 
@@ -130,10 +179,7 @@ Mac で外付けディスクを使う場合は、`security find-identity -v -p c
 
 エージェントが見落としやすい点:
 
-- チケットの作業と `guildbotics member git` は、コードホストのリポジトリが対象です。上流のない空のリポジトリから最初の PR までの手順は次のとおりです。
-  1. **設定 → リポジトリ**でリポジトリを作ります。手元の Git リポジトリで `git remote add origin <クローンURL>` を実行します。`origin` がすでにある場合は `git remote set-url origin <クローンURL>` で接続先を変更します。
-  2. 手元で既定ブランチ（例：`main`）を開き、コミットがなければ最初のコミットを作ります。リポジトリのルートで `guildbotics member git push --person alice --repo-path . --workspace-mode current` を実行します。`alice` は登録したメンバーの ID に置き換えてください。既定ブランチに直接 push できるのは作成時だけです。
-  3. 次の変更をチケットに書き、担当メンバーを指定して進行状況を「着手可」にします。巡回が有効なら、担当メンバーがチケット用のブランチで作業し、既定ブランチに向けて PR を作ります。
+- チケットの作業と `guildbotics member git` は、[コードホストに置いたリポジトリ](#チケットから最初の-pr-と-ci-まで)が対象です。
 - コマンドは Hub またはランナーの隔離環境で、実行ごとの専用ディレクトリから始まります。端末の作業コピーや環境変数は渡されません。画面で選択した入力ファイルは読み取り専用です。ネットワークはワークスペースの `intelligences/agent_environment.yml` で許可した範囲で使えます。
 - GitHub に追従させる場合、PR を作る各メンバーにそれぞれの GitHub のアカウントが必要です。依存関係のアラートには Dependabot alerts の読み取り権限が必要です。
 
