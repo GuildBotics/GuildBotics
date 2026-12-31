@@ -361,6 +361,10 @@ func TestRestoreReceivedBackupStartsAHubElsewhere(t *testing.T) {
 			t.Fatal(out)
 		}
 		moved = place(strings.Repeat("a", max(1, 135-len(utf16.Encode([]rune(base.GitPath(tmp)))))))
+		tagPath := join(branvil.Layout(moved.host).RepoDir("Example/demo"), tag)
+		if len(utf16.Encode([]rune(base.GitPath(tagPath)))) <= 260 {
+			t.Fatal("restored tag path must exceed MAX_PATH")
+		}
 	}
 	moved.keys = src.keys
 	if out := run(moved, 1, "server", "hub-data", "restore", "--from", generation,

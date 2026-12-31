@@ -12,6 +12,11 @@ import (
 // The Hub's empty config can itself be beyond MAX_PATH.
 func HubGitCommand(ctx context.Context, program, dir, global string, args, env []string) *base.Cmd {
 	if runtime.GOOS == "windows" {
+		// Git limits the length of an explicit GIT_DIR even with longpaths.
+		// Enter the bare repository first so Git only sees "." as GIT_DIR.
+		if len(args) >= 2 && args[0] == "--git-dir" {
+			args = append([]string{"-C", args[1], "--git-dir", "."}, args[2:]...)
+		}
 		global = "/dev/null"
 		args = append([]string{"-c", "core.longpaths=true"}, args...)
 	}
