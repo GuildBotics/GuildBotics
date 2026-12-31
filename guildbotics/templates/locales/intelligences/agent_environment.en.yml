@@ -130,6 +130,8 @@ en:
     credentials_locked: "The keychain that holds the %{tool} login on this device is locked; unlock it and try again."
     credentials_unavailable: "The %{tool} login on this device cannot be used right now: the keychain or the disk refused it. Fix that and try again, or log in again with `%{command}`."
     credentials_corrupt: "The %{tool} login saved on this device cannot be opened; log in again with `%{command}`."
+    login_incomplete: "The %{tool} login did not complete. Check what it showed and try again."
+    login_not_saved: "The %{tool} login could not be saved on the Hub: the keychain or the disk refused it. Fix that and log in again."
     login_not_an_account: "%{tool} login finished without an account login GuildBotics can keep; log in with your account."
     refresh_failed: "The %{tool} login on this device could not be refreshed; log in again with `%{command}`."
     login_refused: "%{tool} refused the login on this device; log in again with `%{command}`."

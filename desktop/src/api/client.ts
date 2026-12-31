@@ -753,6 +753,8 @@ export type EnvironmentSnapshotStatus = {
   detail: string;
   // Which commands start while the snapshot is not ready; empty when none does.
   partial?: string;
+  // The tools chosen that cannot be used until the snapshot is ready.
+  waiting_tools?: string[];
   // The tail of the build this backend last ran.
   output: string[];
 };
@@ -1832,7 +1834,8 @@ export function loginCliAgent(
   const decoder = new TextDecoder();
   let finished = false;
   socket.onopen = () => {
-    if (!finished) socket.send(JSON.stringify({ csrf: getCsrfToken(), workspace }));
+    if (!finished)
+      socket.send(JSON.stringify({ csrf: getCsrfToken(), workspace, language: apiLanguage }));
   };
   socket.onmessage = (event) => {
     if (finished) return;

@@ -350,7 +350,13 @@ export function AgentEnvironmentCard({ focusElement }: { focusElement?: string }
                   </Group>
                   <ToolMembers members={tool.members} />
                   <CliTerms tool={tool} />
-                  <ToolLogin tool={tool} />
+                  <ToolLogin
+                    tool={tool}
+                    building={
+                      data.snapshot.state === "building" &&
+                      Boolean(data.snapshot.waiting_tools?.includes(tool.name))
+                    }
+                  />
                 </div>
               ))}
             </div>
@@ -525,7 +531,7 @@ function DeleteToolLogin({ tool }: { tool: EnvironmentToolStatus }) {
 }
 
 /** One tool's login on this device, with the command that performs it. */
-function ToolLogin({ tool }: { tool: EnvironmentToolStatus }) {
+function ToolLogin({ tool, building }: { tool: EnvironmentToolStatus; building: boolean }) {
   const { t } = useTranslation();
   const machine = useServerMachineLabel();
   const queryClient = useQueryClient();
@@ -615,7 +621,7 @@ function ToolLogin({ tool }: { tool: EnvironmentToolStatus }) {
       </Group>
       {resultKey && saved}
       <Group gap="xs">
-        <BrowserToolLogin tool={tool.name} />
+        <BrowserToolLogin tool={tool.name} disabled={building} />
         {tool.usage_supported && (
           <Button
             size="compact-xs"
@@ -638,9 +644,11 @@ function ToolLogin({ tool }: { tool: EnvironmentToolStatus }) {
             {t("setup.intelligence.environment.errorDetails")}
           </Button>
         )}
-        {tool.usage_supported && (
+        {(building || tool.usage_supported) && (
           <Text size="xs" c="dimmed">
-            {t("setup.intelligence.environment.loginRecheckHint")}
+            {t(
+              `setup.intelligence.environment.${building ? "loginAfterBuild" : "loginRecheckHint"}`,
+            )}
           </Text>
         )}
       </Group>

@@ -227,11 +227,14 @@ func (noImages) HeldImageDigest(context.Context, string, string, string) (string
 }
 
 // failedBuild leaves the workspace what a failed build of the environment
-// with every chosen tool leaves.
-func failedBuild(t *testing.T, f *servertest.Fixture, pkg string) {
+// with every chosen tool leaves, and calls during while it runs.
+func failedBuild(t *testing.T, f *servertest.Fixture, pkg string, during ...func()) {
 	t.Helper()
 	name := choicetest.Recipe(t, f.Data(), pkg).Name("")
 	if _, err := environment.BuildSnapshot(t.Context(), f.Workspace(), name, "en", func(context.Context, string) (string, error) {
+		for _, look := range during {
+			look()
+		}
 		return "", errors.New("the download failed")
 	}); err == nil {
 		t.Fatal("the build succeeded")
@@ -252,7 +255,13 @@ func TestAToolThatCannotBeDownloadedStopsNoOtherTool(t *testing.T) {
 	replaceFixtureFile(t, configPath(f, "intelligences/agent_environment.yml"), "dns: {nameservers: [1.1.1.1]}\n")
 	codex := choicetest.Recipe(t, f.Data(), pkg).Name("")
 	choicetest.Download(t, f.Data(), pkg, "grok")
-	failedBuild(t, f, pkg)
+	failedBuild(t, f, pkg, func() {
+		// Until the build ends, only the tool it adds cannot be logged in to.
+		snapshot, _ := f.Call(t, "GET", environmentPath, nil).JSON(t)["snapshot"].(map[string]any)
+		if snapshot["state"] != "building" || !reflect.DeepEqual(snapshot["waiting_tools"], []any{"grok"}) {
+			t.Errorf("while building: %v", snapshot)
+		}
+	})
 	ask := map[string]any{"command": "ask", "message": "hello", "person": member}
 	if response := f.Call(t, "POST", runPath, ask); response.Status != http.StatusOK {
 		t.Fatalf("%d %s", response.Status, response.Body)

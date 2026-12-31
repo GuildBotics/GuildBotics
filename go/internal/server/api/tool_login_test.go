@@ -3,7 +3,6 @@ package api_test
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"encoding/json/v2"
 	"errors"
 	"io/fs"
@@ -18,7 +17,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/coder/websocket"
 
@@ -39,14 +37,13 @@ func TestBrowserAuthDialogueSealsLoginAndUpdatesStatus(t *testing.T) {
 		Prepare: func(context.Context, string, string) (vm.Boot, toollogin.Private, error) {
 			return vm.Boot{}, func(ctx context.Context, boot vm.Boot, p vm.Process, files map[string][]byte, capture []string, d vm.Dialogue) (vm.PrivateSession, error) {
 				called.Add(1)
-				if !d.Interactive || len(files) != 0 || len(capture) != 1 || path.Base(capture[0]) != "auth.json" ||
+				if !d.Interactive || len(files) != 0 || len(capture) != 2 || path.Base(capture[0]) != "auth.json" || path.Base(capture[1]) != "agent_id" ||
 					!boot.Network.Unrestricted || boot.Network.LocalNetwork || len(boot.Network.HostPorts) != 0 {
 					t.Error("interactive login did not start in a private home")
 				}
 				d.Output([]byte("https://example.test/login device-code"))
 				select {
-				case <-ctx.Done():
-					return vm.PrivateSession{}, ctx.Err()
+				case <-ctx.Done(): // The files are read back also from a login cancelled.
 				case answer := <-d.Input:
 					if string(answer) != "synthetic-answer\n" {
 						t.Errorf("unexpected login input %q", answer)
@@ -55,14 +52,15 @@ func TestBrowserAuthDialogueSealsLoginAndUpdatesStatus(t *testing.T) {
 				if called.Load() == 4 {
 					return vm.PrivateSession{}, errors.New("login failed")
 				}
-				claims, _ := json.Marshal(map[string]int64{"exp": time.Now().Add(time.Hour).Unix()})
-				token := "test." + base64.RawURLEncoding.EncodeToString(claims) + ".synthetic"
-				data, _ := json.Marshal(map[string]any{"tokens": map[string]string{"access_token": token, "refresh_token": "synthetic-refresh"}})
-				return vm.PrivateSession{Files: map[string][]byte{capture[0]: data}}, nil
+				if called.Load() == 5 {
+					return vm.PrivateSession{Ended: vm.Ended{Code: 1}}, nil
+				}
+				data := []byte(`{"default":{"key":"synthetic","refresh_token":"synthetic-refresh","expires_at":"2100-01-01T00:00:00Z"}}`)
+				return vm.PrivateSession{Files: map[string][]byte{capture[0]: data, capture[1]: []byte("synthetic-agent")}}, nil
 			}, nil
 		},
 	}
-	seedDiagnosticTool(t, setupFixture{f, ""}, "codex")
+	seedDiagnosticTool(t, setupFixture{f, ""}, "grok")
 	a := api.New(api.Options{Data: f.Data(), Auth: f.Auth, Workspace: f.Workspace(), ToolLogin: service})
 	// Use a TCP or in-memory HTTP connection through the same API dispatcher.
 	client := basetest.ServeInMemory(t, a.Handler())
@@ -72,7 +70,7 @@ func TestBrowserAuthDialogueSealsLoginAndUpdatesStatus(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("start owner session: %v", err)
 	}
-	endpoint := strings.Replace(servertest.Origin, "http:", "ws:", 1) + api.Prefix + "/intelligences/cli-agents/codex/login"
+	endpoint := strings.Replace(servertest.Origin, "http:", "ws:", 1) + api.Prefix + "/intelligences/cli-agents/grok/login"
 	credentials := f.Auth.CookieName() + "=" + cookie
 	for _, headers := range []http.Header{{"Origin": {servertest.Origin}}, {"Cookie": {credentials}},
 		{"Cookie": {credentials}, "Origin": {"http://foreign.test"}}} {
@@ -94,14 +92,13 @@ func TestBrowserAuthDialogueSealsLoginAndUpdatesStatus(t *testing.T) {
 		t.Fatal("handshake or an invalid first message started a login")
 	}
 	bad.CloseNow()
-	login := func(prompted func()) string {
+	begin := func(language string) *websocket.Conn {
 		t.Helper()
 		good, _, err := websocket.Dial(t.Context(), endpoint, options)
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer good.CloseNow()
-		first, _ := json.Marshal(map[string]string{"csrf": csrf})
+		first, _ := json.Marshal(map[string]string{"csrf": csrf, "language": language})
 		if err := good.Write(t.Context(), websocket.MessageText, first); err != nil {
 			t.Fatal(err)
 		}
@@ -109,6 +106,12 @@ func TestBrowserAuthDialogueSealsLoginAndUpdatesStatus(t *testing.T) {
 			string(data) != "https://example.test/login device-code" {
 			t.Fatalf("login prompt: %d %q %v", kind, data, err)
 		}
+		return good
+	}
+	login := func(language string, prompted func()) string {
+		t.Helper()
+		good := begin(language)
+		defer good.CloseNow()
 		prompted()
 		if err := good.Write(t.Context(), websocket.MessageText, []byte("synthetic-answer\n")); err != nil {
 			t.Fatal(err)
@@ -121,39 +124,81 @@ func TestBrowserAuthDialogueSealsLoginAndUpdatesStatus(t *testing.T) {
 	}
 	// A login under way when the saved one is deleted is not saved, also after
 	// another login was, which stays.
-	tool, _ := toollogin.Find("codex")
-	sealed := filepath.Join(f.Data(), "agent_environment", "codex", "login.sealed")
+	tool, _ := toollogin.Find("grok")
+	sealed := filepath.Join(f.Data(), "agent_environment", "grok", "login.sealed")
 	remove := func() {
-		if response := f.Call(t, "DELETE", api.Prefix+"/intelligences/cli-agents/codex/login", nil); response.Status != http.StatusOK {
+		if response := f.Call(t, "DELETE", api.Prefix+"/intelligences/cli-agents/grok/login", nil); response.Status != http.StatusOK {
 			t.Fatalf("%d %s", response.Status, response.Body)
 		}
 	}
-	refused := func(answer string) {
+	refused := func(language string, prompted func()) {
 		t.Helper()
-		if !strings.Contains(answer, `"saved":false`) || !strings.Contains(answer, base.T("en", "intelligences.agent_environment.tool.login_deleted", "tool", "Codex")) {
+		answer := login(language, prompted)
+		if !strings.Contains(answer, `"saved":false`) || !strings.Contains(answer, base.T(language, "intelligences.agent_environment.tool.login_deleted", "tool", "Grok Build")) {
 			t.Fatal(answer)
 		}
 	}
-	refused(login(remove))
+	refused("en", remove)
 	if status := service.Status(tool); status.Credentials != "missing" {
 		t.Fatalf("%#v", status)
 	}
 	var kept []byte
-	refused(login(func() {
+	refused("ja", func() {
 		remove()
-		if answer := login(func() {}); !strings.Contains(answer, `"saved":true`) {
+		if answer := login("ja", func() {}); !strings.Contains(answer, `"saved":true`) {
 			t.Fatal(answer)
 		}
 		if kept, err = os.ReadFile(sealed); err != nil {
 			t.Fatal(err)
 		}
-	}))
-	if answer := login(func() {}); strings.Contains(answer, `"saved":true`) {
+	})
+	if answer := login("ja", func() {}); strings.Contains(answer, `"saved":true`) {
 		t.Fatal(answer)
 	}
 	after, err := os.ReadFile(sealed)
 	if status := service.Status(tool); err != nil || !bytes.Equal(after, kept) || !status.Saved || status.AuthenticationFailed || called.Load() != 4 {
 		t.Fatalf("%v %#v (%d calls)", err, status, called.Load())
+	}
+	// The reason is about this login, not about the use of the saved one, and
+	// one that is told not to be saved is not, whatever could not be written.
+	remove()
+	area := filepath.Dir(sealed)
+	for _, c := range []struct{ key, blocked string }{
+		{"login_incomplete", ""}, {"login_not_saved", ".grok/agent_id"}, {"login_not_saved", "authentication-failed"}, {"", ""}, {"login_not_saved", "vault"},
+	} {
+		blocked := filepath.Join(area, filepath.FromSlash(c.blocked))
+		switch c.blocked {
+		case "":
+		case "vault":
+			remove()
+			f.Keys.Set(servertest.Locked)
+		default:
+			_ = os.Remove(blocked)
+			if err := os.MkdirAll(filepath.Join(blocked, "kept"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		want := `"saved":true`
+		if c.key != "" {
+			want = base.T("ja", "intelligences.agent_environment.tool."+c.key, "tool", "Grok Build")
+		}
+		answer := login("ja", func() {})
+		if saved := service.Status(tool).Saved; !strings.Contains(answer, want) || saved != (c.key == "") {
+			t.Errorf("%+v: %s, saved: %t", c, answer, saved)
+		}
+		if c.blocked != "" && c.blocked != "vault" {
+			if err := os.RemoveAll(blocked); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	// Closing the dialog cancels the login, also when its files were read back.
+	f.Keys.Set(servertest.Fixed)
+	begin("ja").CloseNow()
+	a.Work.Close()
+	a.Work.Wait()
+	if service.Status(tool).Saved {
+		t.Error("a cancelled login was saved")
 	}
 }
 

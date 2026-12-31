@@ -16,7 +16,7 @@ import { loginText } from "./loginText";
 import { loginCliAgent } from "../api/client";
 
 /** Provider prompts, URLs and device codes stay in this mounted dialog only. */
-export function BrowserToolLogin({ tool }: { tool: string }) {
+export function BrowserToolLogin({ tool, disabled }: { tool: string; disabled?: boolean }) {
   const { t } = useTranslation();
   const query = useQueryClient();
   const [opened, setOpened] = useState(false);
@@ -59,7 +59,7 @@ export function BrowserToolLogin({ tool }: { tool: string }) {
   }
   return (
     <>
-      <Button size="compact-xs" variant="default" onClick={start}>
+      <Button size="compact-xs" variant="default" disabled={disabled} onClick={start}>
         {t("setup.intelligence.environment.login")}
       </Button>
       <Modal
@@ -104,15 +104,12 @@ export function BrowserToolLogin({ tool }: { tool: string }) {
               </Group>
             </form>
           ) : (
-            <Stack gap="xs">
-              <Text
-                role="status"
-                c={result ? "var(--color-success-text)" : "var(--color-danger-text)"}
-              >
-                {t(`setup.intelligence.environment.${result ? "loginSaved" : "loginError"}`)}
-              </Text>
-              {error && <Text role="alert">{error}</Text>}
-            </Stack>
+            <Text
+              role={result ? "status" : "alert"}
+              c={result ? "var(--color-success-text)" : "var(--color-danger-text)"}
+            >
+              {error || t(`setup.intelligence.environment.${result ? "loginSaved" : "loginError"}`)}
+            </Text>
           )}
         </Stack>
       </Modal>

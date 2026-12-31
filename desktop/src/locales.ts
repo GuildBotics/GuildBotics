@@ -958,6 +958,7 @@ export const resources = {
             toolCredentialsUnavailable: "The credential store on {{machine}} is unavailable",
             toolCredentialsCorrupt: "Credentials on {{machine}} could not be read. Log in again.",
             login: "Log in",
+            loginAfterBuild: "You can log in when the environment build finishes.",
             browserLoginHint:
               "Open the URL shown below in your browser and follow the provider's instructions. If asked for a code, paste it below. Closing this dialog cancels login.",
             loginCode: "Code or answer",
@@ -2222,6 +2223,7 @@ export const resources = {
             toolCredentialsCorrupt:
               "{{machine}} の認証情報を読み取れません。再ログインしてください。",
             login: "ログイン",
+            loginAfterBuild: "実行環境のビルドが終わると、ログインできます。",
             browserLoginHint:
               "表示された URL をブラウザで開き、案内に従ってください。コードの入力を求められたら、下に貼り付けて送信してください。この画面を閉じるとログインを中止します。",
             loginCode: "コードまたは応答",

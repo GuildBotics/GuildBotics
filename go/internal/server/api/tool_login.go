@@ -40,6 +40,7 @@ func (a *API) browserLogin(w http.ResponseWriter, r *http.Request) {
 	var start struct {
 		CSRF      string `json:"csrf"`
 		Workspace string `json:"workspace,omitzero"`
+		Language  string `json:"language,omitzero"`
 	}
 	if err != nil || kind != websocket.MessageText || json.Unmarshal(data, &start) != nil ||
 		subtle.ConstantTimeCompare([]byte(start.CSRF), []byte(csrf)) != 1 || a.Shutdown.Stopping() {
@@ -53,6 +54,8 @@ func (a *API) browserLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer release()
+	// A browser sets no headers on a WebSocket.
+	r.Header.Set(languageHeader, start.Language)
 	if start.Workspace != "" {
 		r.Header.Set(workspaceHeader, start.Workspace)
 	}
