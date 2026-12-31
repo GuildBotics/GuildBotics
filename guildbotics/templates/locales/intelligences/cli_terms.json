@@ -169,8 +169,8 @@
           "ja": "**送信する内容**　ご自身の指示に加え、チケット、ソースコード、コマンドの出力、ほかの人のチャット投稿など、Codex が作業で参照できる情報は、いずれも OpenAI に送信される可能性があります。"
         },
         {
-          "en": "**Handling of the login information and data** The login information is encrypted and kept in a dedicated file on the Hub. The key used for the encryption is protected by the keychain on macOS, and by the credential management of systemd on Linux.",
-          "ja": "**ログイン情報とデータの扱い**　ログイン情報は Hub 内の専用ファイルに暗号化して保存します。暗号化に使う鍵は、macOS ではキーチェーン、Linux では systemd の認証情報管理機能で保護します。"
+          "en": "**Handling of the login information and data** The login information is encrypted and kept in a dedicated file on the Hub. The key used for the encryption is protected by the keychain on macOS, systemd credentials on Linux, or Credential Manager on Windows.",
+          "ja": "**ログイン情報とデータの扱い**　ログイン情報は Hub 内の専用ファイルに暗号化して保存します。暗号化に使う鍵は、macOS ではキーチェーン、Linux では systemd の認証情報管理機能、Windows では資格情報マネージャーで保護します。"
         },
         {
           "en": "You log in on the Hub with a device code. The usual working environment is given a substitute value, and the Hub attaches your login information when it sends to OpenAI. It also relays usage queries and the communication of account settings, plugins and connected apps. When you migrate the Hub, the saved login information moves with it. If you do not want to keep the login information on the Hub, you can use the official Codex CLI directly on your own device.",
@@ -710,8 +710,8 @@
           "ja": "**プランと利用枠**　現行の有料プランでは、Grok と Grok Build で共通の利用枠があります。旧プランの超過料金や他社モデルの利用料は、契約とモデルの設定によって異なります。"
         },
         {
-          "en": "**Handling of the login information** The login information is encrypted and kept in a dedicated file on the Hub. The key used for the encryption is protected by the keychain on macOS, and by the credential management of systemd on Linux.",
-          "ja": "**ログイン情報の扱い**　ログイン情報は Hub 内の専用ファイルに暗号化して保存します。暗号化に使う鍵は、macOS ではキーチェーン、Linux では systemd の認証情報管理機能で保護します。"
+          "en": "**Handling of the login information** The login information is encrypted and kept in a dedicated file on the Hub. The key used for the encryption is protected by the keychain on macOS, systemd credentials on Linux, or Credential Manager on Windows.",
+          "ja": "**ログイン情報の扱い**　ログイン情報は Hub 内の専用ファイルに暗号化して保存します。暗号化に使う鍵は、macOS ではキーチェーン、Linux では systemd の認証情報管理機能、Windows では資格情報マネージャーで保護します。"
         },
         {
           "en": "You log in on the Hub with a device code. The usual working environment is given a substitute value, and the Hub attaches the login information to the communication with the provider. It also relays the communication of account information and settings. When you migrate the Hub, the saved login information moves with it. If you do not want to keep the login information on the Hub, you can use the official Grok Build directly on your own device.",

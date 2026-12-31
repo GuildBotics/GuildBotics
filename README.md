@@ -13,7 +13,7 @@ GuildBotics includes a code host with repositories, pull requests, CI and ticket
 
 ## What You Need
 
-- The Hub, where GuildBotics and the members run: Linux with KVM access and systemd user services, or an Apple Silicon Mac with macOS 14 or later. Both need Git, Node.js 24 with npm, and what `scripts/hub-server.sh` builds with: Go at the version in `go.mod` or later and a C compiler (gcc on Linux, the Xcode Command Line Tools on a Mac).
+- The Hub, where GuildBotics and the members run: Linux with KVM and systemd user services, an Apple Silicon Mac with macOS 14 or later, or Windows 11 (x86_64) with hardware virtualization and Windows Hypervisor Platform enabled. Building the Hub requires Git (Git for Windows with Git Bash on Windows), Node.js 24 with npm, Go at the version in `go.mod` or later, and a C compiler (gcc on Linux, the Xcode Command Line Tools on Mac, MinGW-w64 gcc on Windows).
 - An API key for OpenAI, Anthropic or Google Gemini, and an account for Claude Code, Codex or Grok Build. Read [AI CLI tools and your contracts](#ai-cli-tools-and-your-contracts) before you choose one.
 - Other machines (Windows, Linux or macOS) need only an OpenSSH client. On Windows, enable the built-in OpenSSH Client from Optional Features. A Mac has the same hardware and macOS requirements as the Hub. The Hub builds the client they install, only for the operating systems the owner picks. Building in the isolated environment of a dedicated image takes a few minutes to download the first time and uses about 5 GB of disk. A Hub on a Mac builds the macOS client without it. Enable the OpenSSH server on Linux or Remote Login on macOS on the Hub.
 
@@ -34,6 +34,8 @@ GuildBotics is open source software that automates work in an environment you ma
 
 Copy the `stable/` tag from the [latest stable release](https://github.com/GuildBotics/GuildBotics/releases/latest). If none exists yet, wait for the first stable release. Use a dedicated clone and replace `stable/...` below with that tag. On macOS, obtain an Apple Development certificate and run `export GUILDBOTICS_HUB_SIGNING_IDENTITY='certificate name'` first. On Linux, give the user service access to an unlocked Secret Service keyring.
 
+On Windows, enable **Windows Hypervisor Platform** in **Turn Windows features on or off** and restart. Sign in as the Hub user and run the commands in **Git Bash** without elevation. Check that `go env CGO_ENABLED` prints `1` and the build tools are on PATH. Use the default home directory under your Windows profile.
+
 ```sh
 git clone --branch stable/... https://github.com/GuildBotics/GuildBotics.git
 cd GuildBotics
@@ -42,6 +44,8 @@ scripts/hub-server.sh install
 scripts/hub-server.sh auto-install
 "$HOME/.guildbotics/bin/guildbotics" open
 ```
+
+On Windows, the Hub and updater start at sign-in. They need the signed-in user's Credential Manager. Locking the desktop leaves them running. Signing out stops them, and after a restart they wait for sign-in. For Windows updates, open **Settings → Accounts → Sign-in options → Additional settings** and turn on **Use my sign-in info to automatically finish setting up after an update** if available. Check `scripts/hub-server.sh status` after a restart. Some restarts still need a manual sign-in.
 
 Installation enables lingering on Linux so the service starts at boot. On macOS, choose Always Allow for Keychain access. If downloads fail during installation, retry from the install command once connectivity returns.
 

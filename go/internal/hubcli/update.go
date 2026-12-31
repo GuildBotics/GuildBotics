@@ -22,6 +22,7 @@ import (
 
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/branvil"
+	"guildbotics/go/internal/hubtask"
 )
 
 const schemaSource = "go/internal/branvil/store/schema.go"
@@ -56,10 +57,11 @@ type episode struct {
 type hubUpdater struct {
 	required map[string]bool
 	cliEntry
-	checkout, instance, dir, current string
-	wait                             time.Duration
-	settings                         map[string]*string
-	state                            updateState
+	checkout, instance, dir, current, marker string
+	shell, gitExe                            string
+	wait                                     time.Duration
+	settings                                 map[string]*string
+	state                                    updateState
 }
 
 func updateSeconds(variable string, fallback uint64) (time.Duration, error) {
@@ -78,9 +80,6 @@ func updateSeconds(variable string, fallback uint64) (time.Duration, error) {
 }
 
 func (e cliEntry) hubAutoUpdate(ctx context.Context, checkout string, once bool) error {
-	if runtime.GOOS == "windows" {
-		return errors.New(base.T(e.language, "cli.server.hub_platform"))
-	}
 	interval, err := updateSeconds("GUILDBOTICS_HUB_UPDATE_INTERVAL", 300)
 	if err != nil {
 		return err
@@ -89,9 +88,9 @@ func (e cliEntry) hubAutoUpdate(ctx context.Context, checkout string, once bool)
 	if err != nil {
 		return err
 	}
-	home := os.Getenv("HOME")
+	home := base.UserHome(os.LookupEnv)
 	if home == "" {
-		return errors.New("HOME is not set")
+		return errors.New(base.UserHomeEnv() + " is not set")
 	}
 	home, err = base.Canonicalize(home)
 	if err != nil {
@@ -108,19 +107,29 @@ func (e cliEntry) hubAutoUpdate(ctx context.Context, checkout string, once bool)
 		}
 		return separator + instance
 	}
-	// Use the same platform detection as hub-server.sh.
-	platform, err := exec.CommandContext(ctx, "uname", "-s").Output()
-	if err != nil {
-		return err
+	// Task Scheduler need not have Git Bash on PATH.
+	platform := "Windows"
+	if runtime.GOOS != "windows" {
+		out, err := exec.CommandContext(ctx, "uname", "-s").Output()
+		if err != nil {
+			return err
+		}
+		platform = strings.TrimSpace(string(out))
 	}
-	linux := strings.TrimSpace(string(platform)) == "Linux"
 	root := filepath.Join(home, "Library", "Application Support", "GuildBotics")
-	if linux {
+	ext := ""
+	windows := platform == "Windows" || strings.HasPrefix(platform, "MINGW") || strings.HasPrefix(platform, "MSYS")
+	if windows {
+		root = filepath.Join(os.Getenv("USERPROFILE"), ".guildbotics-hub")
+		checkout = filepath.FromSlash(base.GitPath(checkout))
+		ext = ".exe"
+	} else if platform == "Linux" {
 		root = filepath.Join(cmp.Or(os.Getenv("XDG_STATE_HOME"), filepath.Join(home, ".local", "state")), "guildbotics")
 	}
 	dir := filepath.Join(root, "Hub"+suffix("-"))
 	updater := &hubUpdater{cliEntry: e, checkout: checkout, instance: instance, dir: dir,
-		current: filepath.Join(dir, "builds", "current"), wait: wait, settings: make(map[string]*string)}
+		current: filepath.Join(dir, "builds", "current"+ext), marker: filepath.Join(dir, "builds", "update-from"+ext),
+		shell: "sh", gitExe: "git", wait: wait, settings: make(map[string]*string)}
 	content, found, err := base.ReadHostFileIfPresent(filepath.Join(dir, base.HubUpdateStateFile))
 	if err != nil {
 		return err
@@ -143,7 +152,20 @@ func (e cliEntry) hubAutoUpdate(ctx context.Context, checkout string, once bool)
 		updater.state.Blockers["preflight"] = current
 	}
 	label := "local.guildbotics" + suffix(".")
-	if linux {
+	if windows {
+		settings, err := hubtask.Read(dir)
+		if err != nil {
+			return err
+		}
+		updater.shell, updater.gitExe = settings.Shell, settings.Git
+		for name, value := range settings.Env {
+			if value == "" {
+				updater.settings[name] = nil
+			} else {
+				updater.settings[name] = &value
+			}
+		}
+	} else if platform == "Linux" {
 		config := cmp.Or(os.Getenv("XDG_CONFIG_HOME"), filepath.Join(home, ".config"))
 		if err := updater.readUnit(filepath.Join(config, "systemd", "user", label+".service")); err != nil {
 			return err
@@ -227,10 +249,17 @@ func (h *hubUpdater) readUnit(path string) error {
 }
 
 func (h *hubUpdater) command(ctx context.Context, program, input, waiting string, args ...string) (string, error) {
-	command := exec.CommandContext(ctx, program, args...)
+	exe := program
+	if program == "git" {
+		exe = h.gitExe
+	}
+	command := exec.CommandContext(ctx, exe, args...)
 	command.Dir = h.checkout
 	command.Env = slices.DeleteFunc(os.Environ(), func(value string) bool {
 		name, _, _ := strings.Cut(value, "=")
+		if runtime.GOOS == "windows" {
+			name = strings.ToUpper(name)
+		}
 		_, found := h.settings[name]
 		return found
 	})
@@ -405,10 +434,10 @@ func (h *hubUpdater) guildbotics() string {
 	}
 	for _, name := range agentSettings {
 		if value := h.settings[name]; value != nil {
-			words = append(words, name+"="+base.ShellJoin(*value))
+			words = append(words, name+"="+base.ShellJoin(base.GitPath(*value)))
 		}
 	}
-	return strings.Join(append(words, base.ShellJoin(h.current)), " ")
+	return strings.Join(append(words, base.ShellJoin(base.GitPath(h.current))), " ")
 }
 
 func (h *hubUpdater) script() string {
@@ -416,7 +445,7 @@ func (h *hubUpdater) script() string {
 	if h.instance != "" {
 		setting = "GUILDBOTICS_HUB_INSTANCE=" + base.ShellJoin(h.instance)
 	}
-	return "env " + setting + " " + base.ShellJoin(filepath.Join(h.checkout, "scripts", "hub-server.sh"))
+	return "env " + setting + " " + base.ShellJoin(base.GitPath(filepath.Join(h.checkout, "scripts", "hub-server.sh")))
 }
 
 type serviceState struct {

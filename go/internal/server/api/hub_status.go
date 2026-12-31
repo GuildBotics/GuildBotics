@@ -25,10 +25,19 @@ func hubUpdateDirectory(executable string) string {
 	builds := filepath.Dir(executable)
 	dir := filepath.Dir(builds)
 	name := filepath.Base(dir)
-	if filepath.Base(executable) == "current" && filepath.Base(builds) == "builds" &&
-		(name == "Hub" || strings.HasPrefix(name, "Hub-")) &&
-		(filepath.Base(filepath.Dir(dir)) == "guildbotics" || strings.HasSuffix(filepath.Dir(dir), string(filepath.Separator)+filepath.Join("Library", "Application Support", "GuildBotics"))) {
-		return dir
+	if filepath.Base(builds) != "builds" || (name != "Hub" && !strings.HasPrefix(name, "Hub-")) {
+		return ""
+	}
+	parent := filepath.Dir(dir)
+	switch filepath.Base(executable) {
+	case "current.exe":
+		if filepath.Base(parent) == ".guildbotics-hub" {
+			return dir
+		}
+	case "current":
+		if filepath.Base(parent) == "guildbotics" || strings.HasSuffix(parent, string(filepath.Separator)+filepath.Join("Library", "Application Support", "GuildBotics")) {
+			return dir
+		}
 	}
 	return ""
 }

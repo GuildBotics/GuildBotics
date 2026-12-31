@@ -11,9 +11,10 @@ import (
 	"strings"
 	"syscall"
 	"time"
-	"unsafe"
 
 	"golang.org/x/sys/windows"
+
+	"guildbotics/go/internal/taskprocess"
 )
 
 func main() {
@@ -24,16 +25,7 @@ func main() {
 	if err != nil || port == 0 {
 		os.Exit(1)
 	}
-	// Put ourselves in the job before starting any worker. Task termination
-	// closes the sole handle even when Windows bypasses deferred cleanup.
-	job, err := windows.CreateJobObject(nil, nil)
-	if err != nil {
-		os.Exit(1)
-	}
-	var limits windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
-	limits.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
-	_, err = windows.SetInformationJobObject(job, windows.JobObjectExtendedLimitInformation, uintptr(unsafe.Pointer(&limits)), uint32(unsafe.Sizeof(limits)))
-	if err != nil || windows.AssignProcessToJobObject(job, windows.CurrentProcess()) != nil {
+	if !taskprocess.JoinJob() {
 		os.Exit(1)
 	}
 	root := os.Args[2]

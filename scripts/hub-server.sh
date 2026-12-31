@@ -22,7 +22,8 @@ auto-install    Register automatic updates that follow releases.
 auto-uninstall  Stop and unregister automatic updates.
 auto-once       Run one automatic update inspection (also used by tests).
 
-Run as the Hub owner, in a desktop session on macOS or with systemd --user on Linux.
+Run as the Hub owner in Git Bash on Windows, in a desktop session on macOS,
+or with systemd --user on Linux.
 Set GUILDBOTICS_HUB_INSTANCE to run a separate Hub copy beside the Hub.
 EOF
 }
@@ -37,7 +38,16 @@ case "$action" in
     *) usage >&2; exit 2 ;;
 esac
 os=$(uname -s)
-case "$os" in Darwin|Linux) ;; *) fail "Supported systems: macOS and Linux." ;; esac
+case "$os" in
+    Darwin|Linux) ;;
+    MINGW*|MSYS*) os=Windows ;;
+    *) fail "Supported systems: macOS, Linux and Windows (Git Bash)." ;;
+esac
+ext=
+native() {
+    if [ "$os" = Windows ] && [ -n "$1" ]; then cygpath -am "$1"
+    else printf '%s\n' "$1"; fi
+}
 
 repo=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd -P)
 # A Hub copy, for verifying updates beside the Hub, has its own agents and state.
@@ -50,8 +60,36 @@ esac
 if [ -n "$instance" ]; then self="env GUILDBOTICS_HUB_INSTANCE=$instance"
 else self="env -u GUILDBOTICS_HUB_INSTANCE"; fi
 self="$self $(quote "$repo/scripts/hub-server.sh")"
+check_build_tools() {
+    node --version | grep -Eq '^v24\.' || fail "Node.js 24 must be in PATH."
+    npm --version >/dev/null || fail "Install npm."
+    git --version >/dev/null || fail "Install Git (Git for Windows on Windows)."
+    # Without a download: the Go in PATH must build go.mod itself.
+    (cd "$repo" && GOTOOLCHAIN=local go list -m >/dev/null) ||
+        fail "Put Go $(sed -n 's/^go //p' "$repo/go.mod") or later in PATH."
+}
 label=local.guildbotics${instance:+.$instance}
-if [ "$os" = Linux ]; then
+if [ "$os" = Windows ]; then
+    ext=.exe
+    service="scheduled task"
+    profile=$(cygpath -au "$USERPROFILE")
+    : "${HOME:=$profile}"
+    export HOME
+    hub=$profile/.guildbotics-hub/Hub${instance:+-$instance}
+    agent_file=$hub/task.env
+    logs=$hub/logs/guildbotics
+    win() {
+        powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$(cygpath -aw "$repo/scripts/hub-server.ps1")" "$1" "$(cygpath -aw "${3:-$hub}")" "${2:-hub}" "$(cygpath -aw "$repo")"
+    }
+    if [ "$action" = status ]; then win status; exit; fi
+    if [ "$action" = install ]; then
+        check_build_tools
+        [ "$(go env GOARCH)" = amd64 ] && [ "$(go env CGO_ENABLED)" = 1 ] &&
+            "$(go env CC)" --version >/dev/null || fail "Use Go amd64 and a C compiler (MinGW-w64 gcc) with cgo enabled."
+        win preflight || fail "Enable hardware virtualization and Windows Hypervisor Platform, then restart."
+    fi
+    win secure
+elif [ "$os" = Linux ]; then
     if [ "$action" = install ]; then
         sleep_targets="sleep.target suspend.target hibernate.target hybrid-sleep.target"
         for unit in $sleep_targets; do
@@ -88,9 +126,10 @@ builds=$hub/builds
 # launchd runs a signed copy of the active build at one fixed path, so macOS
 # keeps the Documents folder access it granted to that path. The copy is the
 # only record of the active build: it names the source tree it was built from.
-current=$builds/current
+current=$builds/current$ext
 # During an update, the copy that ran before it: what a rollback restores.
-pending=$builds/update-from
+pending=$builds/update-from$ext
+next=$builds/update-to$ext
 journal=$builds/update-files.list
 signing=$hub/signing-identity
 # Source trees, Go's caches, backups and the rehearsal: large, and rewritten
@@ -109,6 +148,10 @@ mkdir -p "$builds"
 lock=$hub/operation
 mkdir "$lock" 2>/dev/null || fail "Another Hub operation holds $lock."
 stage=setup
+if [ "$os" = Windows ]; then
+    # A running updater may still hold an earlier image. Retry on every operation.
+    rm -f "$current".old-* 2>/dev/null || :
+fi
 finish() {
     if [ "$1" -ne 0 ]; then
         running=$("$current" server hub-probe --source 2>/dev/null || true)
@@ -167,26 +210,82 @@ remove_unit() {
 
 plist_value() { plutil -extract "$1" raw -o - "$agent_file" 2>/dev/null; }
 setting() {
-    if [ "$os" = Linux ]; then unit_setting "$1"
+    if [ "$os" = Windows ]; then
+        value=$(sed -n "s/^$1=//p" "$agent_file") || return
+        [ -n "$value" ] || return 1
+        case "$1" in
+            PATH) cygpath -up "$value" ;;
+            GUILDBOTICS_HUB_STORAGE) cygpath -au "$value" ;;
+            *) printf '%s\n' "$value" ;;
+        esac
+    elif [ "$os" = Linux ]; then unit_setting "$1"
     else plist_value "EnvironmentVariables.$1"; fi
+}
+# A disk that is not mounted stops the operation: creating its path would put
+# the build on another disk, which the mounted disk would later hide.
+require_storage() {
+    [ -z "${GUILDBOTICS_HUB_STORAGE:-}" ] || [ -d "$GUILDBOTICS_HUB_STORAGE" ] ||
+        fail "GUILDBOTICS_HUB_STORAGE ($GUILDBOTICS_HUB_STORAGE) is not available. Mount the disk and retry."
 }
 use_storage() {
     [ -n "${GUILDBOTICS_HUB_STORAGE:-}" ] || return 0
     storage=$GUILDBOTICS_HUB_STORAGE/Hub${instance:+-$instance}
+    if [ "$os" = Windows ]; then
+        # Never point cleanup at an unverified external directory.
+        [ "$action" != uninstall ] || return 0
+        require_storage
+        win secure hub "$storage"
+    fi
     sources=$storage/builds
     backups=$storage/backups
     scratch=$storage/update-files
 }
+write_task_settings() {
+    {
+        printf 'PATH=%s\n' "$(cygpath -mp "$PATH")"
+        printf 'SH=%s\n' "$(native /usr/bin/sh.exe)"
+        git_exe=$(command -v git)
+        case "$git_exe" in *.exe) ;; *) git_exe=$git_exe.exe ;; esac
+        printf 'GIT=%s\n' "$(native "$git_exe")"
+        printf 'GUILDBOTICS_HUB_INSTANCE=%s\n' "$instance"
+        printf 'GUILDBOTICS_HOME=%s\n' "$GUILDBOTICS_HOME"
+        printf 'GUILDBOTICS_CODE_HOST_DATA_DIR=%s\n' "$GUILDBOTICS_CODE_HOST_DATA_DIR"
+        printf 'GUILDBOTICS_SERVER_PORT=%s\n' "${GUILDBOTICS_SERVER_PORT:-}"
+        printf 'GUILDBOTICS_IDENTITY_ROOT=%s\n' "${GUILDBOTICS_IDENTITY_ROOT:-}"
+        printf 'GUILDBOTICS_HUB_STORAGE=%s\n' "$(native "${GUILDBOTICS_HUB_STORAGE:-}")"
+    } >"$lock/task.env"
+    mv -f "$lock/task.env" "$agent_file"
+}
+# A build is named by its revision directory; the executable reports that
+# directory by its physical path, which need not spell $builds.
+built_from() {
+    tree=$("$1" server hub-probe --source) || return
+    printf '%s/%s/guildbotics-bin%s\n' "$sources" "${tree##*/}" "$ext"
+}
+start_task() {
+    tree=$(built_from "$current") || return
+    mkdir -p "$hub/logs" &&
+        cp "${tree%/*}/hub-supervisor.exe" "$lock/$1-task.exe" &&
+        mv -f "$lock/$1-task.exe" "$hub/$1-task.exe" && win start "$1"
+}
 installed() {
-    if [ "$os" = Linux ]; then
+    if [ "$os" = Windows ]; then
+        [ -f "$agent_file" ] && grep -Fxq "GUILDBOTICS_HUB_INSTANCE=$instance" "$agent_file"
+    elif [ "$os" = Linux ]; then
         grep -Fqx "ExecStart=:/usr/bin/env \"$(unit_escape "$current")\" server start" "$agent_file" 2>/dev/null
     else
         [ "$(plist_value ProgramArguments.0)" = "$current" ]
     fi
 }
 require_agent() {
-    installed && [ -x "$current" ] ||
-        fail "The integrated $service is not installed. Run: $self install"
+    if installed; then
+        if [ -x "$current" ]; then return 0; fi
+        if [ "$os" = Windows ] && [ -f "$pending" ]; then
+            [ "$action" = recover ] && return 0
+            fail "An update has not finished. Run: $self recover"
+        fi
+    fi
+    fail "The integrated $service is not installed. Run: $self install"
 }
 read_settings() {
     # Run commands against the same
@@ -199,7 +298,9 @@ read_settings() {
     GUILDBOTICS_IDENTITY_ROOT=$(setting GUILDBOTICS_IDENTITY_ROOT || true)
     GUILDBOTICS_HUB_STORAGE=$(setting GUILDBOTICS_HUB_STORAGE || true)
     export GUILDBOTICS_CODE_HOST_DATA_DIR GUILDBOTICS_HOME GUILDBOTICS_SERVER_PORT GUILDBOTICS_IDENTITY_ROOT
-    if [ "$os" = Linux ]; then
+    if [ "$os" = Windows ]; then
+        export PATH="$agent_path" GUILDBOTICS_HUB_STORAGE
+    elif [ "$os" = Linux ]; then
         LANG=$(unit_setting LANG)
         export LANG PATH="$agent_path" GUILDBOTICS_HUB_STORAGE
     fi
@@ -208,9 +309,12 @@ read_settings() {
 case "$action" in
     auto-install|auto-uninstall)
         auto_label=$label.update
-        if [ "$os" = Linux ]; then
+        if [ "$os" != Darwin ]; then
             if [ "$action" = auto-uninstall ]; then
-                remove_unit "$auto_label.service"
+                if [ "$os" = Windows ]; then
+                    win remove update
+                    rm -f "$hub/update-task.exe"
+                else remove_unit "$auto_label.service"; fi
                 exit 0
             fi
             require_agent
@@ -231,14 +335,12 @@ case "$action" in
             # launchd runs the loop from the signed build, which names it to macOS.
             [ -x "$current" ] || fail "The integrated $service is not installed. Run: $self install"
         fi
-        # Updates build with these tools from the recorded PATH.
-        node --version | grep -Eq '^v24\.' || fail "Node.js 24 must be in PATH."
-        npm --version >/dev/null
-        git --version >/dev/null
-        # Without a download: the Go in PATH must build go.mod itself.
-        (cd "$repo" && GOTOOLCHAIN=local go list -m >/dev/null) ||
-            fail "Put Go $(sed -n 's/^go //p' "$repo/go.mod") or later in PATH."
-        if [ "$os" = Linux ]; then
+        check_build_tools
+        if [ "$os" = Windows ]; then
+            win stop update
+            start_task update
+            exit 0
+        elif [ "$os" = Linux ]; then
             loginctl enable-linger
             remove_unit "$auto_label.service"
             write_unit "$auto_label.service"
@@ -265,7 +367,12 @@ case "$action" in
         ;;
 esac
 
-if [ "$os" = Linux ]; then
+if [ "$os" = Windows ]; then
+    loaded() { win running; }
+    unload() { win stop && rm -f "$hub/hub.pid" "$hub/start-failed"; }
+    job_pid() { loaded && cat "$hub/hub.pid"; }
+    bootstrap() { start_task hub; }
+elif [ "$os" = Linux ]; then
     loaded() { systemctl --user is-active --quiet "$target"; }
     unload() {
         if [ -f "$agent_file" ]; then systemctl --user stop "$target"; fi
@@ -323,7 +430,8 @@ wait_ready() {
     deadline=$(($(date +%s) + 1200))
     while [ "$(date +%s)" -lt "$deadline" ]; do
         if agent_ready; then return 0; fi
-        if [ "$os" = Linux ]; then
+        if [ "$os" != Darwin ]; then
+            if [ "$os" = Windows ] && [ -e "$hub/start-failed" ]; then return 1; fi
             loaded || return 1
             sleep 1
             continue
@@ -346,12 +454,9 @@ start_agent() {
     return 1
 }
 point_current() {
-    cp "$1" "$lock/current" && mv -f "$lock/current" "$current"
-}
-# A build is named by its revision directory; the executable reports that
-# directory by its physical path, which need not spell $builds.
-built_from() {
-    tree=$("$1" server hub-probe --source) && printf '%s/%s/guildbotics-bin\n' "$sources" "${tree##*/}"
+    cp "$1" "$lock/current$ext" || return
+    if [ "$os" = Windows ]; then win switch
+    else mv -f "$lock/current" "$current"; fi
 }
 team_of() { codesign -dv "$1" 2>&1 | sed -n 's/^TeamIdentifier=//p'; }
 
@@ -375,7 +480,7 @@ build_head() {
         fail "No verified release for this checkout. Select an update on the Hub."
     fi
     source=$sources/$revision
-    candidate=$source/guildbotics-bin
+    candidate=$source/guildbotics-bin$ext
     # A killed operation can leave its scratch files behind.
     rm -rf "$scratch"
     mkdir -p "$sources" "$scratch"
@@ -474,12 +579,6 @@ write_plist() {
     plutil -lint "$lock/agent.plist" >/dev/null || return
     mv -f "$lock/agent.plist" "$agent_file"
 }
-# A disk that is not mounted stops the operation: creating its path would put
-# the build on another disk, which the mounted disk would later hide.
-require_storage() {
-    [ -z "${GUILDBOTICS_HUB_STORAGE:-}" ] || [ -d "$GUILDBOTICS_HUB_STORAGE" ] ||
-        fail "GUILDBOTICS_HUB_STORAGE ($GUILDBOTICS_HUB_STORAGE) is not available. Mount the disk and retry."
-}
 # Guidance runs with this Hub's settings, whatever the shell it is pasted into
 # sets: a bare guildbotics may run another Hub's build against other data.
 hub_env() {
@@ -512,13 +611,13 @@ remove_unused_builds() {
     running_tree=${previous%/*}
     candidate_tree=${candidate%/*}
     set -- --keep "${running_tree##*/}" --keep "${candidate_tree##*/}"
-    if cli=$("$GUILDBOTICS_HOME/bin/guildbotics" server hub-probe --source 2>/dev/null); then
+    if cli=$("$GUILDBOTICS_HOME/bin/guildbotics$ext" server hub-probe --source 2>/dev/null); then
         set -- "$@" --keep "${cli##*/}"
     fi
     "$candidate" server hub-prune "$@" "$sources" || :
 }
 upgrade_live() {
-    GUILDBOTICS_HUB_UPGRADE_JOURNAL="$journal" "$1" server hub-data upgrade
+    GUILDBOTICS_HUB_UPGRADE_JOURNAL="$(native "$journal")" "$1" server hub-data upgrade
 }
 # Each pair names a private staging directory and the original sibling.
 finish_files() {
@@ -530,6 +629,11 @@ finish_files() {
     [ -f "$list" ] || return 0
     while IFS= read -r dir; do
         IFS= read -r name || return 1
+        if [ "$os" = Windows ]; then
+            case "$dir" in [a-zA-Z]:[\\/]*|/*) ;; *) return 1 ;; esac
+            case "$name" in *'\'*|*:*) return 1 ;; esac
+            dir=$(cygpath -au "$dir") || return
+        fi
         case "$dir" in /*/.hub-upgrade-*) ;; *) return 1 ;; esac
         case "$name" in ""|.|..|*/*) return 1 ;; esac
         if [ -f "$dir/old.tmp" ]; then
@@ -546,7 +650,7 @@ finish_files() {
 }
 complete_activation() {
     finish_files commit || return
-    rm -f "$pending" "$builds/update-to" "$journal.committed" || return
+    rm -f "$pending" "$next" "$journal.committed" || return
     # Activation is committed: cleanup must not block asset installation or
     # turn a successful update into a failure in the automatic update loop.
     activation_install_status=0
@@ -566,11 +670,11 @@ rollback() {
     # place and stay stopped for the operator to decide how to restore it.
     if ! "$current" server hub-data check; then
         if [ "$os" = Linux ]; then systemctl --user disable "$target" || return
-        else launchctl disable "$target" || return; fi
+        elif [ "$os" = Darwin ]; then launchctl disable "$target" || return; fi
         printf 'The previous build cannot check the live data. Backups: %s. Decide what to restore before restarting.\n' "$backups" >&2
         return 1
     fi
-    start_agent && rm -f "$pending" "$builds/update-to"
+    start_agent && rm -f "$pending" "$next"
 }
 
 if [ "$action" != install ]; then
@@ -585,15 +689,32 @@ fi
 case "$action" in
     install)
         agent_path=$PATH
-        : "${GUILDBOTICS_HOME:=$HOME/.guildbotics}"
-        case "${GUILDBOTICS_CODE_HOST_DATA_DIR:-}" in
-            /*) ;;
-            *) fail "Set GUILDBOTICS_CODE_HOST_DATA_DIR to the absolute path of the code host's data." ;;
-        esac
-        case "$GUILDBOTICS_HOME" in /*) ;; *) fail "GUILDBOTICS_HOME must be an absolute path." ;; esac
+        if [ "$os" = Windows ]; then
+            : "${GUILDBOTICS_HOME:=$profile/.guildbotics}"
+            windows_path() {
+                case "$2" in
+                    ''|/*|[A-Za-z]:[\\/]*) native "$2" ;;
+                    *) fail "$1 must be an absolute path." ;;
+                esac
+            }
+            [ -n "${GUILDBOTICS_CODE_HOST_DATA_DIR:-}" ] || fail "Set GUILDBOTICS_CODE_HOST_DATA_DIR to the absolute path of the code host's data."
+            GUILDBOTICS_HOME=$(windows_path GUILDBOTICS_HOME "$GUILDBOTICS_HOME")
+            GUILDBOTICS_CODE_HOST_DATA_DIR=$(windows_path GUILDBOTICS_CODE_HOST_DATA_DIR "${GUILDBOTICS_CODE_HOST_DATA_DIR:-}")
+            GUILDBOTICS_IDENTITY_ROOT=$(windows_path GUILDBOTICS_IDENTITY_ROOT "${GUILDBOTICS_IDENTITY_ROOT:-}")
+            GUILDBOTICS_HUB_STORAGE=$(windows_path GUILDBOTICS_HUB_STORAGE "${GUILDBOTICS_HUB_STORAGE:-}")
+            if [ -n "$GUILDBOTICS_HUB_STORAGE" ]; then GUILDBOTICS_HUB_STORAGE=$(cygpath -au "$GUILDBOTICS_HUB_STORAGE"); fi
+            export GUILDBOTICS_IDENTITY_ROOT GUILDBOTICS_HUB_STORAGE
+        else
+            : "${GUILDBOTICS_HOME:=$HOME/.guildbotics}"
+            case "${GUILDBOTICS_CODE_HOST_DATA_DIR:-}" in
+                /*) ;;
+                *) fail "Set GUILDBOTICS_CODE_HOST_DATA_DIR to the absolute path of the code host's data." ;;
+            esac
+            case "$GUILDBOTICS_HOME" in /*) ;; *) fail "GUILDBOTICS_HOME must be an absolute path." ;; esac
+        fi
         case "${GUILDBOTICS_HUB_STORAGE:-}" in ''|/*) ;; *) fail "GUILDBOTICS_HUB_STORAGE must be an absolute path." ;; esac
         identity=${GUILDBOTICS_HUB_SIGNING_IDENTITY:-}
-        [ "$os" = Linux ] || [ -n "$identity" ] ||
+        [ "$os" != Darwin ] || [ -n "$identity" ] ||
             fail "Set GUILDBOTICS_HUB_SIGNING_IDENTITY to the code signing identity."
         case "$HOME$PATH$GUILDBOTICS_HOME$GUILDBOTICS_CODE_HOST_DATA_DIR${GUILDBOTICS_IDENTITY_ROOT:-}${GUILDBOTICS_SERVER_PORT:-}${GUILDBOTICS_HUB_STORAGE:-}$identity" in
             *'
@@ -650,6 +771,7 @@ case "$action" in
         stage="installing the agent"
         if [ "$os" = Linux ]; then loginctl enable-linger; fi
         point_current "$candidate"
+        if [ "$os" = Windows ]; then write_task_settings; fi
         if [ "$os" = Darwin ]; then
             printf '%s\n' "$identity" >"$signing"
             printf 'Allow Keychain access and Documents folder access if macOS asks.\n'
@@ -694,15 +816,15 @@ case "$action" in
         stage="building the clients for other machines"
         "$candidate" server hub-clients --previous "$(basename "${previous%/*}")"
         # Copy while the server still runs; current stays until the switch.
-        cp "$current" "$lock/update-from"
+        cp "$current" "$lock/update-from$ext"
         backup_and_rehearse
         stage="stopping the previous build"
         stop_start=$(now_ms)
         printf "Hub preparation: %s ms\n" "$((stop_start - preparation_start))"
-        stop_agent "$hub/service-before" update 1
+        stop_agent "$(native "$hub/service-before")" update 1
         assert_stopped "$current"
-        cp "$candidate" "$builds/update-to"
-        mv -f "$lock/update-from" "$pending"
+        cp "$candidate" "$next"
+        mv -f "$lock/update-from$ext" "$pending"
         stage="activating the new build"
         if upgrade_live "$candidate" &&
             point_current "$candidate" && start_agent; then
@@ -723,6 +845,11 @@ case "$action" in
     recover)
         stage=recovery
         [ -f "$pending" ] || fail "There is no interrupted update to recover."
+        # File.Move can be interrupted after retiring the mapped image.
+        if [ "$os" = Windows ] && [ ! -e "$current" ]; then
+            if [ -f "$journal.committed" ]; then point_current "$next"
+            else point_current "$pending"; fi
+        fi
         if agent_ready; then
             complete_activation
         elif [ -f "$journal.committed" ]; then
@@ -738,10 +865,10 @@ case "$action" in
             # Data the owner put back in the previous format fails the
             # check and returns to the previous build; checked data finishes
             # its conversion.
-            if [ -x "$builds/update-to" ] &&
-                "$builds/update-to" server hub-data check &&
-                upgrade_live "$builds/update-to" &&
-                point_current "$builds/update-to" && start_agent; then
+            if [ -x "$next" ] &&
+                "$next" server hub-data check &&
+                upgrade_live "$next" &&
+                point_current "$next" && start_agent; then
                 complete_activation
             else
                 rollback
@@ -751,7 +878,10 @@ case "$action" in
     uninstall)
         stage=uninstall
         stop_agent
-        if [ "$os" = Linux ]; then remove_unit "$target"
+        if [ "$os" = Windows ]; then
+            win remove
+            rm -f "$agent_file" "$hub/hub-task.exe"
+        elif [ "$os" = Linux ]; then remove_unit "$target"
         else rm -f "$agent_file"; fi
         ;;
 esac

@@ -1508,3 +1508,76 @@ func TestHubScriptRecoversInterruptedFileExchange(t *testing.T) {
 		})
 	}
 }
+
+func TestHubWindowsTasks(t *testing.T) {
+	h := newScriptHub(t)
+	h.home = filepath.Join(h.root, "home with spaces")
+	h.write("os", "MINGW64_NT-10.0\n")
+	for _, tool := range []string{"powershell.exe", "gcc", "cygpath"} {
+		if err := os.Symlink("stub", filepath.Join(h.root, "tools", tool)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, path := range []string{"bin/msb.exe", "lib/libkrunfw.dll"} {
+		writeFixture(t, filepath.Join(h.home, ".microsandbox", path), "fixture", 0700)
+	}
+	h.state = filepath.Join(h.home, ".guildbotics-hub", "Hub-copy")
+	h.env = h.env.With("USERPROFILE", h.home, "GUILDBOTICS_HUB_INSTANCE", "copy")
+	storage := t.TempDir()
+	machine := filepath.Join(h.root, "Hub tools")
+	identity := filepath.Join(h.root, "identity")
+	settings := h.env.With("GUILDBOTICS_HOME", machine, "GUILDBOTICS_HUB_STORAGE", storage, "GUILDBOTICS_IDENTITY_ROOT", identity, "GUILDBOTICS_SERVER_PORT", "8082")
+	h.write("no-hypervisor", "")
+	requireHubText(t, h.operationWith(settings, "install", false), "Windows Hypervisor Platform")
+	requireHubFile(t, h.state, false)
+	h.remove("no-hypervisor")
+	h.operationWith(settings, "install", true)
+	requireHubText(t, h.read("task-hub"), h.repo)
+	requireHubText(t, readHubFixture(t, filepath.Join(h.state, "task.env")), "GUILDBOTICS_HOME="+machine, "GUILDBOTICS_HUB_INSTANCE=copy", "GUILDBOTICS_HUB_STORAGE="+storage)
+	h.operation("status", true)
+	h.write("holder", "901")
+	requireHubText(t, h.operation("restart", false), "outside this scheduled task")
+	if h.read("holder") != "901" {
+		t.Fatal("stopped unrelated server")
+	}
+	h.write("holder", "42")
+	h.operation("restart", true)
+	h.operation("auto-install", true)
+	requireHubText(t, h.read("task-update"), h.repo)
+	h.remote()
+	h.publishCandidate("new")
+	// Only platform detection is available on the incoming PATH. Git and
+	// sh have to come from the task record, as do the child settings.
+	empty := t.TempDir()
+	writeFixture(t, filepath.Join(empty, "uname"), "#!/bin/sh\necho MINGW64_NT-10.0\n", 0700)
+	cmd := basetest.Command(t, "guildbotics", h.env.With("PATH", empty, "GUILDBOTICS_HOME", "/other", "GUILDBOTICS_SERVER_PORT", "9999"),
+		"server", "hub-auto-update", "--checkout", h.repo, "--once")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	current := h.buildFile("current.exe")
+	requireHubText(t, readHubFixture(t, current), "# build: new")
+	h.operation("auto-once", true)
+	requireHubText(t, readHubFixture(t, current), "# build: new")
+	requireHubText(t, h.read("settings"), "home="+machine, "identity="+identity, "port=8082")
+	requireHubFile(t, filepath.Join(storage, "Hub-copy", "backups"), true)
+	h.commit("broken", 10)
+	h.write("fail-start", "broken")
+	requireHubText(t, h.operation("update", false), "previous build is running again")
+	requireHubText(t, readHubFixture(t, current), "# build: new")
+	for _, path := range []string{current, filepath.Join(h.state, "hub.pid"), filepath.Join(h.root, "holder")} {
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeFixture(t, h.buildFile("update-from.exe"), readHubFixture(t, filepath.Join(machine, "bin", "guildbotics")), 0700)
+	h.operation("recover", true)
+	requireHubText(t, readHubFixture(t, current), "# build: new")
+	requireHubFile(t, h.buildFile("update-from.exe"), false)
+	h.operation("auto-uninstall", true)
+	h.operation("uninstall", true)
+	for _, name := range []string{"task-hub", "task-update"} {
+		requireHubFile(t, filepath.Join(h.root, name), false)
+	}
+	requireHubFile(t, filepath.Join(h.state, "task.env"), false)
+}
