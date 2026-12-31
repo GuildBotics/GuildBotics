@@ -761,6 +761,33 @@ describe("SetupPage", () => {
     ).toBeTruthy();
   });
 
+  it("shows where to check capacity only while the diagnostic is queued", async () => {
+    const user = userEvent.setup();
+    let stream!: ReadableStreamDefaultController;
+    const readable = new ReadableStream({
+      start(controller) {
+        stream = controller;
+      },
+    });
+    routes[paths.diagnostics] = () => new Response(readable);
+    renderSetupPage("/setup?section=verification");
+    const run = await screen.findByRole("button", { name: "Validate settings" });
+    await user.click(run);
+    expect(requests(paths.diagnostics)[0].headers.Accept).toBe("application/x-ndjson");
+    const send = (text: string) => stream.enqueue(new TextEncoder().encode(text));
+    send('{"waiting_for_');
+    send('capacity":true}\n');
+    const link = await screen.findByRole("link", { name: "Settings → Machines" });
+    expect(link).toHaveAttribute("href", "/settings/repositories/machines");
+    expect(screen.getByText(/waiting for.*memory/i)).toBeVisible();
+    send('{"waiting_for_capacity":false}\n');
+    await waitFor(() => expect(link).not.toBeInTheDocument());
+    expect(run).toBeDisabled();
+    send(JSON.stringify(scenarioResponse()));
+    stream.close();
+    expect(await screen.findByText(t("overview.scenarioDiagnostics.ok"))).toBeVisible();
+  });
+
   it("renders warning and error scenario checks in verification section", async () => {
     const user = userEvent.setup();
     routes[paths.project] = json(200, projectConfig({ github_enabled: true }));

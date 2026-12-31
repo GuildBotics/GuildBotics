@@ -70,6 +70,7 @@ export function fakeApi(
     counters.set(routeKey, n + 1);
     const pick = Array.isArray(route) ? (route[Math.min(n, route.length - 1)] as Reply) : route;
     const reply = typeof pick === "function" ? await pick(rec) : pick;
+    if (reply instanceof Response) return reply;
     const status = reply.status ?? 200;
     return new Response(status === 204 ? null : JSON.stringify(reply.body ?? {}), {
       status,

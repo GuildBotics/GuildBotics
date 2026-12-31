@@ -79,6 +79,7 @@ type Setting struct {
 	// Recorder writes the run's trace.
 	Recorder *observability.Recorder
 	Announce observability.Announce
+	Waiting  func(bool)
 	Now      func() time.Time
 }
 
@@ -748,6 +749,9 @@ func (s *Started) run(ctx context.Context) (wire.CommandReplyJson, error) {
 		waiting := func(waiting bool) {
 			if r.Boundary != nil {
 				r.Boundary.SetWaiting(c.RunID, waiting)
+			}
+			if s.setting.Waiting != nil {
+				s.setting.Waiting(waiting)
 			}
 		}
 		placed, err = r.Placement.Place(ctx, Placing{Command: c, Host: device, Guest: guest, Interrupted: s.interrupted, Log: s.setting.Log, Waiting: waiting, HubOnly: allowed != nil})

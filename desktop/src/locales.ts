@@ -1285,6 +1285,8 @@ export const resources = {
           notRun:
             "Runs a read-only scenario check across LLM, AI CLI tool, integrated services, and Git. It does not update the integrated services' data.",
           running: "Validating settings...",
+          waiting:
+            "Waiting for a machine to become available. Validation will start automatically. Check the machine memory reserve, memory per run and parallel runs.",
           failed: "Validation failed",
           ok: "Settings validated",
           okDescription: "{{count}} checks passed. Integrated services are checked read-only.",
@@ -2912,6 +2914,8 @@ export const resources = {
           notRun:
             "LLM、AI CLIツール、連携先、Git を読み取り専用で検証します。連携先のデータは更新しません。",
           running: "設定を検証しています...",
+          waiting:
+            "マシンの空きを待っています。空きができると自動で検証を始めます。メモリの予備、1 作業あたりのメモリ、同時実行数を確認してください。",
           failed: "検証に失敗しました",
           ok: "設定を検証しました",
           okDescription:
