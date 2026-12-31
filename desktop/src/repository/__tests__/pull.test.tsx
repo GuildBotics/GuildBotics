@@ -1281,6 +1281,14 @@ describe("pull request review", () => {
       retryJob,
     ],
   };
+  const missingNetwork = {
+    notices: [
+      { key: "image_unavailable", params: { image: "win:1" } },
+      { key: "runner_ci_off", params: { runner: "worker", cpu: "amd64" } },
+      { key: "check_windows_network", params: { runners: "worker" } },
+      retryJob,
+    ],
+  };
   const retried = {
     notices: [
       { key: "runners_never_seen", params: { image: "alpine:3.22", last: "", secs: "120" } },
@@ -1323,6 +1331,18 @@ describe("pull request review", () => {
       "ja",
       missingImage,
       "このジョブのイメージ alpine:3.22 を使える CI のランナーが、接続中のランナーにありません。 ランナー worker（CPU amd64）: イメージが登録されていません。 hub-operations スキルの手順で、Windows のランナーに Windows 用のイメージ alpine:3.22 を登録してください。 ジョブをやり直してください。",
+    ],
+    [
+      "the missing Windows network",
+      "en",
+      missingNetwork,
+      "No connected CI runner can use the image win:1 of this job. Runner worker (CPU amd64): it has the image, but its CI is off. To use it, turn CI on in Settings → Machines. The image is registered, but the dedicated CI network of the Windows runner (worker) is not ready. Check it as the hub-operations skill describes. Retry the job.",
+    ],
+    [
+      "the missing Windows network",
+      "ja",
+      missingNetwork,
+      "このジョブのイメージ win:1 を使える CI のランナーが、接続中のランナーにありません。 ランナー worker（CPU amd64）: イメージはありますが、CI が OFF です。使うには、設定 → マシンで ON にしてください。 イメージは登録されていますが、Windows のランナー（worker）の CI 専用ネットワークが使えません。hub-operations スキルの手順で確認してください。 ジョブをやり直してください。",
     ],
     [
       "the absent runners of a job retried automatically",

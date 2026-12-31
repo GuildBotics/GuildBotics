@@ -210,16 +210,16 @@ func (a *App) SweepCI(ctx context.Context) error {
 		var live []runnerSeen
 		var available []ci.Image
 		for _, seen := range sortedReports(reports) {
-			if seen.online(absent) {
-				live = append(live, seen)
-				if seen.report.CanRun() && a.ci.settings.CIEnabled(seen.name) {
-					available = append(available, seen.report.Images...)
-				}
+			if !seen.online(absent) {
+				continue
 			}
-		}
-		available, err := cifile.CurrentImages(string(a.Layout), available)
-		if err != nil {
-			return errInternal(err)
+			if seen.report.Images, err = cifile.CurrentImages(string(a.Layout), seen.report.Images); err != nil {
+				return errInternal(err)
+			}
+			live = append(live, seen)
+			if seen.report.CanRun() && a.ci.settings.CIEnabled(seen.name) {
+				available = append(available, seen.report.Images...)
+			}
 		}
 		at := now()
 		before := Earlier(at, absentSecs)
@@ -230,16 +230,32 @@ func (a *App) SweepCI(ctx context.Context) error {
 					return nil
 				}
 				notices := []CINotice{{"image_unavailable", map[string]string{"image": x.Job.Image}}}
+				registered := false
+				var unprotected []string
 				for _, r := range live {
-					key := "runner_unavailable"
-					missingIsolation := x.Job.OS == ci.Windows && x.Network && slices.ContainsFunc(r.report.Images, func(i ci.Image) bool { return i.Runs(&x.Job) && !i.PublicNetwork })
-					if r.report.CanRun() && !missingIsolation {
+					key, ready := "runner_unavailable", r.report.CanRun()
+					has := slices.ContainsFunc(r.report.Images, func(i ci.Image) bool { return i.Runs(&x.Job) })
+					registered = registered || has
+					switch {
+					case ready && !has:
 						key = "runner_image_missing"
+					case ready && !a.ci.settings.CIEnabled(r.name):
+						key = "runner_ci_off"
+					}
+					// matchesImage asks more than Runs only of the network.
+					if ready && has && !slices.ContainsFunc(r.report.Images, x.matchesImage) {
+						unprotected = append(unprotected, r.name)
 					}
 					notices = append(notices, CINotice{key, map[string]string{"runner": r.name, "cpu": r.report.Architecture}})
 					if detail := r.report.DetailFor(x.Job.OS); detail != nil {
 						notices = append(notices, diagnostic(*detail))
 					}
+				}
+				switch {
+				case len(unprotected) > 0:
+					return append(notices, CINotice{"check_windows_network", map[string]string{"runners": strings.Join(unprotected, ", ")}})
+				case registered:
+					return notices
 				}
 				return append(notices, registerImage(&x.Job))
 			})
