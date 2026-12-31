@@ -333,6 +333,18 @@ func TestHubScriptUpdateWaitsForManualStepsAndBuildsClients(t *testing.T) {
 	h.current("newer")
 }
 
+func TestHubScriptInstallWithoutReleaseExplainsHowToRetry(t *testing.T) {
+	h := newScriptHub(t)
+	h.git("remote", "add", "origin", "https://github.com/GuildBotics/GuildBotics.git")
+	out := h.operation("install", false)
+	if out != "No stable release selected. Check out a stable/* tag and run install again.\n" {
+		t.Errorf("unexpected install diagnostic: %q", out)
+	}
+	requireHubFile(t, filepath.Join(h.state, "operation"), false)
+	requireHubFile(t, h.plist(), false)
+	requireHubText(t, readHubFixture(t, filepath.Join(h.state, "last-failure")), "Hub install failed")
+}
+
 func TestHubScriptFailedActivationWaitsForAnotherRelease(t *testing.T) {
 	h := newScriptHub(t)
 	h.operation("install", true)
@@ -341,8 +353,10 @@ func TestHubScriptFailedActivationWaitsForAnotherRelease(t *testing.T) {
 	h.git("push", "origin", "main")
 	h.git("reset", "--hard", "HEAD^")
 	h.releases(target)
-	h.write("fail-build", "")
-	h.operation("auto-once", true)
+	h.write("fail-build", "compiler diagnostic\n")
+	if out := h.operation("auto-once", true); strings.Count(out, "compiler diagnostic") != 1 {
+		t.Errorf("failed build output: %s", out)
+	}
 	h.current("old")
 	if state := h.updateState(); state.Attempt != target || state.Result != "failed" || state.Failure == nil {
 		t.Fatalf("failed update: %+v", state)

@@ -39,17 +39,26 @@ func TestWindowsInstallUsesUserprofileAndUpdatesUserPathOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	exe := built(t, temp)
+	bin := filepath.Join(home, ".guildbotics", "bin")
+	identity := filepath.Join(home, ".guildbotics", "identity")
+	if err := os.MkdirAll(identity, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	install := func() {
 		cmd := exec.Command(exe, "install")
 		cmd.Env = environment([]string{"XDG_CONFIG_HOME", "GUILDBOTICS_HOME", "CLAUDE_CONFIG_DIR", "GROK_HOME", "GUILDBOTICS_IDENTITY_ROOT"},
 			"USERPROFILE="+home, "GIT_CONFIG_GLOBAL="+filepath.Join(home, ".gitconfig"),
 			"HOME="+filepath.Join(temp, "wrong-home"), "CODEX_HOME="+filepath.Join(home, ".codex"))
-		if output, err := cmd.CombinedOutput(); err != nil {
+		output, err := cmd.CombinedOutput()
+		if err != nil {
 			t.Fatalf("%v\n%s", err, output)
+		}
+		if bytes.Contains(output, []byte(`\\?\`)) || !bytes.Contains(output, []byte(filepath.Join(bin, "guildbotics.exe"))) ||
+			!bytes.Contains(output, []byte(identity)) {
+			t.Fatalf("install paths: %s", output)
 		}
 	}
 	install()
-	bin := filepath.Join(home, ".guildbotics", "bin")
 	expected := bin
 	if original != "" {
 		expected = strings.TrimRight(original, ";") + ";" + bin

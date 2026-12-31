@@ -115,7 +115,7 @@ func Install(ctx context.Context, m Machine, stdin io.Reader, cleanup bool) erro
 		_, err := fmt.Fprintln(m.Stdout, base.T(language, key, params...))
 		return err
 	}
-	if err := say("cli.install.cli", "path", managed); err != nil {
+	if err := say("cli.install.cli", "path", base.DisplayPath(managed)); err != nil {
 		return err
 	}
 	if err := installSkills(m.Env, home, say); err != nil {
@@ -126,7 +126,7 @@ func Install(ctx context.Context, m Machine, stdin io.Reader, cleanup bool) erro
 	}
 	if path, _ := m.Env.Lookup("PATH"); path != "" {
 		if shadow := shadowing(path, managed, m.Env.get("PATHEXT")); shadow != "" {
-			if err := say("cli.install.shadowed", "path", shadow); err != nil {
+			if err := say("cli.install.shadowed", "path", base.DisplayPath(shadow)); err != nil {
 				return err
 			}
 		}
@@ -146,7 +146,7 @@ func Install(ctx context.Context, m Machine, stdin io.Reader, cleanup bool) erro
 		return err
 	}
 	for _, path := range plan.directories {
-		fmt.Fprintln(m.Stdout, path)
+		fmt.Fprintln(m.Stdout, base.DisplayPath(path))
 	}
 	for _, credential := range plan.credentials {
 		fmt.Fprintln(m.Stdout, credential[0]+"/"+credential[1])
@@ -204,7 +204,7 @@ func installSkills(env Environment, home string, say func(key string, params ...
 		if installed {
 			key = "cli.install.skill"
 		}
-		if err := say(key, "tool", tool.Name, "path", filepath.Join(directory, "SKILL.md")); err != nil {
+		if err := say(key, "tool", tool.Name, "path", base.DisplayPath(filepath.Join(directory, "SKILL.md"))); err != nil {
 			return err
 		}
 	}

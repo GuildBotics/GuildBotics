@@ -54,7 +54,7 @@ func openCheckout(c *OwnerClient, p string, env Environment) (*checkout, error) 
 		p = env.Cwd + string(filepath.Separator) + p
 	}
 	if requested, err := base.Canonicalize(p); err != nil || requested != root {
-		return nil, c.gitError("current_path", "path", root)
+		return nil, c.gitError("current_path", "path", base.DisplayPath(root))
 	}
 	return &checkout{root, env, c.language}, nil
 }
@@ -146,7 +146,7 @@ func (k *checkout) commit(c *OwnerClient, message string, identity map[string]an
 	if sha != nil {
 		status = "committed"
 	}
-	return map[string]any{"repo_path": k.root, "branch": branch, "commit_sha": sha, "has_changes": sha != nil, "status": status}, nil
+	return map[string]any{"repo_path": base.DisplayPath(k.root), "branch": branch, "commit_sha": sha, "has_changes": sha != nil, "status": status}, nil
 }
 
 // bundle writes to path a bundle of reference without the history of the
@@ -322,7 +322,7 @@ func (c *OwnerClient) runGit(ctx context.Context, request protocol.MemberRequest
 	if err != nil {
 		return none, err
 	}
-	exchange["branch"], exchange["head"], exchange["repo_path"] = branch, head, k.root
+	exchange["branch"], exchange["head"], exchange["repo_path"] = branch, head, base.DisplayPath(k.root)
 	answer, err := c.phase(ctx, &request, protocol.MemberKnown, exchange, "", "")
 	if err != nil {
 		return none, err
@@ -431,7 +431,7 @@ func (c *OwnerClient) phase(ctx context.Context, request *protocol.MemberRequest
 		return nil, base.ResponseDecodeError(c.language, "Hub POST /member/git", err)
 	}
 	if result.ExitCode != 0 {
-		return nil, errors.New(strings.TrimRight(result.Stderr, " \t\r\n"))
+		return nil, errors.New(result.ErrorText())
 	}
 	size := 0
 	if value, exists := result.Metadata["size"]; exists {

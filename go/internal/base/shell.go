@@ -1,6 +1,7 @@
 package base
 
 import (
+	"path/filepath"
 	"runtime"
 	"strings"
 )
@@ -17,6 +18,12 @@ func GitPath(path string) string {
 		return "//" + unc
 	}
 	return path
+}
+
+// DisplayPath spells a canonical path for the user in native separators,
+// without the Windows extended-length prefix.
+func DisplayPath(path string) string {
+	return filepath.FromSlash(GitPath(path))
 }
 
 // ManagedCLICommand is the managed executable and its arguments as every

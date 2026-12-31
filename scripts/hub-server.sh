@@ -172,6 +172,7 @@ if ! mkdir "$lock" 2>/dev/null; then
 fi
 owner=
 stage=setup
+failure_hint=
 if [ "$os" = Windows ]; then
     # A running updater may still hold an earlier image. Retry on every operation.
     rm -f "$current".old-* 2>/dev/null || :
@@ -180,7 +181,8 @@ finish() {
     if [ "$1" -ne 0 ]; then
         running=$("$current" server hub-probe --source 2>/dev/null || true)
         message="$(date -u +%FT%TZ): Hub $action failed during $stage (exit $1, active revision: ${running##*/}, requested revision: ${revision:-unknown})."
-        printf '%s\n' "$message" | tee "$hub/last-failure" >&2 || true
+        printf '%s\n' "$message" >"$hub/last-failure" || true
+        printf '%s\n' "${failure_hint:-$message}" >&2 || true
     fi
     # The next operation shares the scratch directory: clear it before unlocking.
     rm -rf "$scratch" || :
@@ -794,7 +796,10 @@ case "$action" in
             https://github.com/GuildBotics/GuildBotics|https://github.com/GuildBotics/GuildBotics.git|git@github.com:GuildBotics/GuildBotics.git)
                 if [ ! -e "$current" ]; then
                     GUILDBOTICS_HUB_RELEASE=${GUILDBOTICS_HUB_RELEASE:-$(git -C "$repo" tag --points-at HEAD --list 'stable/*' --sort=-version:refname | head -1)}
-                    : "${GUILDBOTICS_HUB_RELEASE:?Check out a stable release tag first}"
+                    if [ -z "$GUILDBOTICS_HUB_RELEASE" ]; then
+                        failure_hint="No stable release selected. Check out a stable/* tag and run install again."
+                        exit 2
+                    fi
                     export GUILDBOTICS_HUB_RELEASE
                     tag_ref=refs/tags/$GUILDBOTICS_HUB_RELEASE
                     [ "$(git -C "$repo" rev-parse HEAD)" = "$(git -C "$repo" ls-remote --refs https://github.com/GuildBotics/GuildBotics.git "$tag_ref" | cut -f1)" ] || fail "Release tag mismatch."
