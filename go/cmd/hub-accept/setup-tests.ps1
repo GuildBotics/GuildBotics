@@ -1,6 +1,9 @@
 param($Sandbox)
 $ErrorActionPreference = 'Stop'
 $source = (Resolve-Path "$PSScriptRoot\..\..\..").Path
+# A folder outside the profile may let its owner only modify it, not set an owner.
+$testSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+icacls $Sandbox /grant "*${testSid}:(OI)(CI)F" | Out-Null
 # Parse the real cmdlet definitions and compile the LSA binding, then replace
 # machine operations in the test checkout without touching the host.
 . "$source\scripts\hub-accept-windows.ps1"
@@ -16,7 +19,6 @@ $env:GUILDBOTICS_SERVER_PORT = '8989'
 $helperFile = "$Sandbox\helper.exe"
 [IO.File]::WriteAllText($helperFile, 'first')
 # Use the actual filesystem for DACLs and same-volume replacements.
-$testSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 $env:USERPROFILE = "$Sandbox\owner"
 $env:GUILDBOTICS_HOME = "$env:USERPROFILE\.guildbotics"
 $env:GUILDBOTICS_CODE_HOST_DATA_DIR = $null

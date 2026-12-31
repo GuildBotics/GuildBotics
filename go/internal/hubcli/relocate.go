@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"guildbotics/go/internal/base"
@@ -37,7 +38,7 @@ func (e cliEntry) relocate(data, host string, args relocation) error {
 		return err
 	}
 	moves := map[string]string{}
-	targets := map[string]bool{}
+	var named []string
 	for _, pair := range args.Workspace {
 		a, b, ok := strings.Cut(pair, "=")
 		if !ok {
@@ -51,11 +52,16 @@ func (e cliEntry) relocate(data, host string, args relocation) error {
 		if err != nil {
 			return err
 		}
-		if targets[next] || moves[old] != "" || targets[old] || moves[next] != "" || old == next {
-			return invalid
+		for _, path := range []string{old, next} {
+			if slices.ContainsFunc(named, func(other string) bool { return base.SamePath(path, other) }) {
+				return invalid
+			}
+			named = append(named, path)
 		}
 		moves[old] = next
-		targets[next] = true
+		// A record that names the target already takes this spelling too, so
+		// that two of one directory are seen as one.
+		moves[next] = next
 	}
 	selectRoots, err := workspace.RelocateSelection(data, e.language, moves, invalid)
 	if err != nil {

@@ -135,7 +135,8 @@ func (p *RuntimeMove) Snapshots(home, old string, moves map[string]string, worke
 	if !info.Mode().IsRegular() {
 		return fmt.Errorf("%s: %w", path, invalid)
 	}
-	u := url.URL{Scheme: "file", Path: path, RawQuery: "mode=rw&_txlock=immediate"}
+	// A drive letter without the slash would be the URI's authority.
+	u := url.URL{Scheme: "file", Path: "/" + strings.TrimPrefix(filepath.ToSlash(path), "/"), RawQuery: "mode=rw&_txlock=immediate"}
 	db, err := sql.Open("sqlite3", u.String())
 	if err != nil {
 		return fmt.Errorf("%s: %w", path, err)
@@ -147,35 +148,52 @@ func (p *RuntimeMove) Snapshots(home, old string, moves map[string]string, worke
 	}
 	p.transactions = append(p.transactions, tx)
 	translate := func(path string) string {
-		if !filepath.IsAbs(path) || withinPath(path, home) {
+		if _, ok := below(path, home); ok || !filepath.IsAbs(path) {
 			return path
 		}
 		for a, b := range moves {
-			if withinPath(path, environment.SnapshotsDir(b)) {
+			if _, ok := below(path, environment.SnapshotsDir(b)); ok {
 				return path
 			}
-			if withinPath(path, environment.SnapshotsDir(a)) {
-				return b + strings.TrimPrefix(path, a)
+			if rel, ok := below(path, environment.SnapshotsDir(a)); ok {
+				return filepath.Join(environment.SnapshotsDir(b), rel)
 			}
 		}
-		if withinPath(path, old) {
-			return home + strings.TrimPrefix(path, old)
+		if rel, ok := below(path, old); ok {
+			return filepath.Join(home, rel)
 		}
 		if worker {
 			suffix := environment.SnapshotsDir("") + string(filepath.Separator)
-			if _, tail, ok := strings.Cut(path, "/"+suffix); ok && filepath.IsLocal(tail) {
+			if _, tail, ok := strings.Cut(path, string(filepath.Separator)+suffix); ok && filepath.IsLocal(tail) {
 				return filepath.Join(home, suffix, tail)
 			}
 		}
 		return path
 	}
-	if err := moveSnapshots(tx, translate, invalid); err != nil {
+	// The runtime indexes the name on disk, which Windows also opens in another
+	// case, and there in its long spelling.
+	indexed := func(path string) (string, error) {
+		plain, long := strings.CutPrefix(path, `\\?\`)
+		next := translate(plain)
+		if next == plain {
+			return path, nil
+		}
+		if _, err := base.HostDirectory(next, false); err != nil {
+			return "", err
+		}
+		next, err := filepath.EvalSymlinks(next)
+		if long {
+			next = `\\?\` + next
+		}
+		return next, err
+	}
+	if err := moveSnapshots(tx, indexed, invalid); err != nil {
 		return fmt.Errorf("%s: %w", path, err)
 	}
 	return nil
 }
 
-func moveSnapshots(tx *sql.Tx, translate func(string) string, invalid error) error {
+func moveSnapshots(tx *sql.Tx, translate func(string) (string, error), invalid error) error {
 	rows, err := tx.Query("SELECT artifact_path, group_path, digest FROM snapshot_index")
 	if err != nil {
 		return err
@@ -183,6 +201,7 @@ func moveSnapshots(tx *sql.Tx, translate func(string) string, invalid error) err
 	defer rows.Close()
 	type record struct {
 		path   string
+		next   string
 		group  sql.NullString
 		digest string
 	}
@@ -194,12 +213,14 @@ func moveSnapshots(tx *sql.Tx, translate func(string) string, invalid error) err
 			return err
 		}
 		indexed[r.path] = r.digest
-		if next := translate(r.path); next != r.path {
-			if _, err := base.HostDirectory(next, false); err != nil {
-				return err
-			}
+		if r.next, err = translate(r.path); err != nil {
+			return err
+		}
+		if r.next != r.path {
 			if r.group.Valid {
-				r.group.String = translate(r.group.String)
+				if r.group.String, err = translate(r.group.String); err != nil {
+					return err
+				}
 			}
 			edits = append(edits, r)
 		}
@@ -208,15 +229,14 @@ func moveSnapshots(tx *sql.Tx, translate func(string) string, invalid error) err
 		return err
 	}
 	for _, r := range edits {
-		next := translate(r.path)
-		if digest, ok := indexed[next]; ok {
+		if digest, ok := indexed[r.next]; ok {
 			if digest != r.digest {
 				return invalid
 			}
 			_, err = tx.Exec("DELETE FROM snapshot_index WHERE artifact_path=?", r.path)
 		} else {
-			indexed[next] = r.digest
-			_, err = tx.Exec("UPDATE snapshot_index SET artifact_path=?, group_path=? WHERE artifact_path=?", next, r.group, r.path)
+			indexed[r.next] = r.digest
+			_, err = tx.Exec("UPDATE snapshot_index SET artifact_path=?, group_path=? WHERE artifact_path=?", r.next, r.group, r.path)
 		}
 		if err != nil {
 			return err
@@ -224,10 +244,13 @@ func moveSnapshots(tx *sql.Tx, translate func(string) string, invalid error) err
 	}
 	return nil
 }
-func withinPath(path, root string) bool {
+
+// below is path relative to root, if it is root or below it. Windows spells
+// one name in more than one case, so no prefix is cut off as text.
+func below(path, root string) (string, bool) {
 	if !filepath.IsAbs(path) || !filepath.IsAbs(root) {
-		return false
+		return "", false
 	}
 	rel, err := filepath.Rel(root, path)
-	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+	return rel, err == nil && filepath.IsLocal(rel)
 }

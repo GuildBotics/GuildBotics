@@ -759,6 +759,7 @@ func TestShutdownDuringServiceStart(t *testing.T) {
 	setup.init(t, nil)
 	setup.add(t, agentSetup("alice"))
 	f := setup.Fixture
+	defer f.API.StopService(true, false)
 	started := make(chan servertest.Response, 1)
 	starting.Store(true)
 	go func() { started <- f.Call(t, "POST", schedulerURL+"/start", nil) }()

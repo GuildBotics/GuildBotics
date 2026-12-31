@@ -12,6 +12,9 @@ import (
 
 func CheckGitDirectory(string) error { return nil }
 
+// replaceFile renames from to to, replacing it.
+func replaceFile(from, to string) error { return os.Rename(from, to) }
+
 // tryLockFile takes flock: the lock belongs to the open file description,
 // so two opens in one process contend as two processes do.
 func tryLockFile(file *os.File) (bool, error) {

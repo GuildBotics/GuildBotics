@@ -357,6 +357,9 @@ func TestAnOpenedWorkspacesTeamIsReadOnlyFromItsOwnSettings(t *testing.T) {
 
 // Members that cannot be listed are not a team without members.
 func TestMembersThatCannotBeListedAreNotAnEmptyTeam(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows reports a file in the place of a folder as missing")
+	}
 	t.Parallel()
 	f := newSetupFixture(t, servertest.Options{})
 	opened := filepath.Join(f.Root, "opened")
@@ -557,6 +560,9 @@ func TestAWorkspaceKeptOnAnotherDiskIsRecordedThere(t *testing.T) {
 func TestAMoveRemovesAnyCloneAndTouchesNoOtherWorkspace(t *testing.T) {
 	t.Parallel()
 	f, root, other, move := storageFixture(t)
+	// One that was never set up moves too.
+	fresh := f.result(t, "POST", "/workspace/storage", map[string]any{"name": "fresh", "action": "create"}, 200)["workspace"]
+	f.request(t, "POST", "/workspace/storage", map[string]any{"name": "fresh", "action": "move", "from": fresh, "to": t.TempDir()}, 200)
 	target := t.TempDir()
 	untouched := treeOf(t, other)
 	pkg := filepath.Join(root, ".guildbotics", "local", "clones", "alex", "mod", "pkg")

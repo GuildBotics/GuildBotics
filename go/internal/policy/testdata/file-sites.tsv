@@ -25,11 +25,13 @@ component	go/internal/base/files.go TryLock os.OpenFile x1
 component	go/internal/base/files.go atomicWrite os.CreateTemp x1
 component	go/internal/base/files.go atomicWrite os.MkdirAll x1
 component	go/internal/base/files.go atomicWrite os.Remove x1
-component	go/internal/base/files.go atomicWrite os.Rename x1
 component	go/internal/base/files_unix.go OpenDeletable os.OpenFile x1
 component	go/internal/base/files_unix.go RequestFile os.CreateTemp x1
 component	go/internal/base/files_unix.go RequestFile os.Remove x1
+component	go/internal/base/files_unix.go replaceFile os.Rename x1
 component	go/internal/base/files_windows.go PrivateDirectory os.MkdirAll x1
+component	go/internal/base/files_windows.go replaceFile os.Lstat x1
+component	go/internal/base/files_windows.go replaceFile os.Rename x2
 component	go/internal/base/home.go <package> os.Lstat x1
 component	go/internal/base/home.go <package> os.Open x1
 device	go/internal/base/home.go <package> path x1
@@ -263,6 +265,7 @@ device	go/internal/environment/language_other.go OSTimeZone os.Readlink x1
 asset	go/internal/environment/recipe.go LoadRecipe os.ReadFile x2
 transfer	go/internal/environment/relocation/runtime.go RuntimeMove.Apply base.AtomicWrite x1
 transfer	go/internal/environment/relocation/runtime.go RuntimeMove.Snapshots os.Lstat x1
+transfer	go/internal/environment/relocation/runtime.go RuntimeMove.Snapshots filepath.EvalSymlinks x1
 transfer	go/internal/environment/relocation/runtime.go RuntimeMove.disks os.Lstat x1
 transfer	go/internal/environment/relocation/runtime.go RuntimeMove.disks os.ReadDir x1
 image	go/internal/environment/runfiles.go PruneRunFiles os.Lstat x1
@@ -435,7 +438,7 @@ managed	go/internal/server/api/scheduler.go API.schedulerStartError path x1
 transfer	go/internal/server/api/storage.go API.moveStorage os.Lstat x1
 transfer	go/internal/server/api/storage.go API.moveStorage os.Mkdir x1
 transfer	go/internal/server/api/storage.go API.moveStorage os.Remove x2
-transfer	go/internal/server/api/storage.go API.moveStorage path x5
+transfer	go/internal/server/api/storage.go API.moveStorage path x4
 transfer	go/internal/server/api/storage.go API.storage os.MkdirTemp x1
 transfer	go/internal/server/api/storage.go API.storage os.Remove x2
 transfer	go/internal/server/api/storage.go copyStorage filepath.WalkDir x1
@@ -538,6 +541,7 @@ device	go/internal/server/ops/toollogin/service.go Service.Outcome os.Remove x1
 device	go/internal/server/ops/toollogin/service.go Service.Status os.Stat x1
 managed	go/internal/server/server.go Server.activeAgents path x1
 device	go/internal/server/server.go Start base.PrivateDirectory x1
+fixture	go/internal/server/servertest/servertest.go New filepath.EvalSymlinks x1
 fixture	go/internal/server/servertest/servertest.go New os.MkdirAll x1
 fixture	go/internal/server/servertest/servertest.go New os.ReadFile x1
 device	go/internal/workspace/identity.go EnsureDeviceIdentity base.AtomicWrite x1

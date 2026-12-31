@@ -1,10 +1,6 @@
 package base
 
-import (
-	"os"
-
-	"golang.org/x/sys/windows"
-)
+import "os"
 
 // Remove removes the file, the link or the empty directory name under d; a
 // junction there is removed, not followed. The held d cannot be replaced
@@ -39,18 +35,7 @@ func (d *Dir) renameTo(from string, target *Dir, to string) error {
 	if err != nil {
 		return err
 	}
-	source, err := windows.UTF16PtrFromString(path)
-	if err != nil {
-		return &os.LinkError{Op: "rename", Old: path, New: renamed, Err: err}
-	}
-	destination, err := windows.UTF16PtrFromString(renamed)
-	if err == nil {
-		err = windows.MoveFileEx(source, destination, windows.MOVEFILE_REPLACE_EXISTING)
-	}
-	if err != nil {
-		return &os.LinkError{Op: "rename", Old: path, New: renamed, Err: err}
-	}
-	return nil
+	return replaceFile(path, renamed)
 }
 
 // Link creates a hard link to source in the open directory.

@@ -26,12 +26,12 @@ func (e *SharedWriteBusyError) Status() int { return 503 }
 // Code is the API error code, whose sentence is app_api.errors.config_busy.
 func (e *SharedWriteBusyError) Code() string { return "config_busy" }
 
-// sharedWriteLock is a root's lock under its .guildbotics, beside its
+// SharedWriteLock is a root's lock under its .guildbotics, beside its
 // device-local files.
-var sharedWriteLock = filepath.Join("local", "run", "shared-write.lock")
+var SharedWriteLock = filepath.Join("local", "run", "shared-write.lock")
 
 func holdSharedWrite(root string, timeout time.Duration) (*FileLock, error) {
-	lock, err := WorkspaceArea(root).HoldLock(filepath.Join(root, ".guildbotics", sharedWriteLock), timeout)
+	lock, err := WorkspaceArea(root).HoldLock(filepath.Join(root, ".guildbotics", SharedWriteLock), timeout)
 	if held, ok := errors.AsType[*LockTimeoutError](err); ok {
 		return nil, &SharedWriteBusyError{held.Path}
 	}

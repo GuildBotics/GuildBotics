@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -132,7 +133,7 @@ func TestEveryToolLendsOnlyItselfAndRewritesMountedFilesInPlace(t *testing.T) {
 				t.Fatal(err)
 			}
 			after, err := os.Stat(file)
-			if err != nil || !os.SameFile(before, after) || after.Mode().Perm()&0o077 != 0 {
+			if err != nil || !os.SameFile(before, after) || runtime.GOOS != "windows" && after.Mode().Perm()&0o077 != 0 {
 				t.Fatalf("mounted stand-in was replaced or exposed: %v", err)
 			}
 			loan.End()

@@ -257,7 +257,7 @@ func TestARunThatFailsAnswersHowItEnded(t *testing.T) {
 		// A file of the configuration the guest is told of is the person's
 		// to fix, named.
 		{"configuration", nil, http.StatusBadRequest,
-			`{"code":"command_error","context":{"trace_id":"ID"},"message":"CONFIG/intelligences/brain_mapping.yml: Invalid configuration YAML"}`, "CommandError"},
+			`{"code":"command_error","context":{"trace_id":"ID"},"message":"CONFIG: Invalid configuration YAML"}`, "CommandError"},
 		{"cancelled", func(ctx context.Context) (wire.CommandReplyJson, error) {
 			<-ctx.Done()
 			return wire.CommandReplyJson{}, ctx.Err()
@@ -287,7 +287,7 @@ func TestARunThatFailsAnswersHowItEnded(t *testing.T) {
 				t.Fatalf("%d %s: %d traces, %v", response.Status, response.Body, len(sessions), err)
 			}
 			id := strings.TrimSuffix(sessions[0].Name(), ".jsonl")
-			if response.Status != c.status || string(response.Body) != strings.NewReplacer("ID", id, "CONFIG", config).Replace(c.body) {
+			if response.Status != c.status || string(response.Body) != strings.NewReplacer("ID", id, "CONFIG", strings.Trim(string(must(json.Marshal(filepath.Join(config, "intelligences", "brain_mapping.yml")))), "\"")).Replace(c.body) {
 				t.Errorf("%d %s", response.Status, response.Body)
 			}
 			text := string(must(os.ReadFile(filepath.Join(f.Workspace(), ".guildbotics", "local", "run", "sessions", sessions[0].Name()))))

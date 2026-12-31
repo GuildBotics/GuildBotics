@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -89,6 +90,9 @@ func TestHubBuildsOnlyTheClientsOtherMachinesUse(t *testing.T) {
 
 // Neither a failed download nor another file's digest reaches the build.
 func TestClientBuildStopsWithoutThePinnedCompiler(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a microVM runs the script there")
+	}
 	t.Parallel()
 	script, err := os.ReadFile("../../../scripts/build-client.sh")
 	if err != nil {

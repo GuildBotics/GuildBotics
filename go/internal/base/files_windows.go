@@ -24,6 +24,22 @@ func CheckGitDirectory(path string) error {
 	return nil
 }
 
+// replaceFile renames from to to, replacing it. Windows refuses to replace a
+// file while another reads it, so a refusal is tried again for a second. That
+// of a directory, which holds an open file, is not known to end.
+func replaceFile(from, to string) error {
+	if info, err := os.Lstat(from); err != nil || info.IsDir() {
+		return os.Rename(from, to)
+	}
+	for wait := time.Millisecond; ; wait *= 2 {
+		err := os.Rename(from, to)
+		if wait > time.Second || !errors.Is(err, windows.ERROR_ACCESS_DENIED) && !errors.Is(err, windows.ERROR_SHARING_VIOLATION) {
+			return err
+		}
+		time.Sleep(wait)
+	}
+}
+
 // The whole range LockFileEx takes for a whole-file lock.
 const wholeFile = ^uint32(0)
 

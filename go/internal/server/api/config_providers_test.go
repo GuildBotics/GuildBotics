@@ -342,7 +342,7 @@ func TestConfigEmbeddedBranvilWorkspacesAndMemberProfiles(t *testing.T) {
 		t.Fatalf("owner name after second human: %s", got)
 	}
 	all := f.request(t, "GET", "/device/workspaces", nil, 200)
-	if !strings.Contains(string(all.Body), f.Workspace()) {
+	if !strings.Contains(string(all.Body), string(must(json.Marshal(f.Workspace())))) {
 		t.Fatalf("registered paths %s", all.Body)
 	}
 }
@@ -516,7 +516,7 @@ func TestWorkspaceStorage(t *testing.T) {
 	if err := os.WriteFile(marker, []byte("keep"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	target := t.TempDir()
+	target := must(filepath.EvalSymlinks(t.TempDir()))
 	conflict := filepath.Join(target, ".guildbotics")
 	if err := os.Mkdir(conflict, 0700); err != nil {
 		t.Fatal(err)

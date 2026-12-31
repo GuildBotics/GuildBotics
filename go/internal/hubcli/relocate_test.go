@@ -49,7 +49,9 @@ func TestRelocateCopiedHub(t *testing.T) {
 	t.Setenv("GUILDBOTICS_CODE_HOST_DATA_DIR", host)
 	t.Setenv("LANGUAGE", "en")
 	must(workspace.WriteActive(data, before))
-	must(workspace.Register(data, next))
+	// Windows can hold one directory in two cases.
+	must(workspace.Register(data, respelled(before)))
+	must(workspace.Register(data, respelled(next)))
 	second, secondNext := filepath.Join(old, "second"), realTempDir(t)
 	must(workspace.Register(data, second))
 	keys := &relocationKeys{}
@@ -130,7 +132,39 @@ func TestRelocateCopiedHub(t *testing.T) {
 		t.Fatal("changed webhook", err)
 	}
 	must(vault.Delete(account(dest)))
-	run(0)
+	// Two workspaces of Branvil would run in one directory.
+	assign := func(change func(*branvil.Service) error) {
+		t.Helper()
+		svc, err := branvil.Open(t.Context(), cfg, vault, "http://localhost", git)
+		must(err)
+		defer svc.Close()
+		must(change(svc))
+	}
+	assign(func(svc *branvil.Service) error { return svc.RegisterExecutionRoot(respelled(next), "Other") })
+	run(1)
+	if kept, err := os.ReadFile(activePath); err != nil || !bytes.Equal(kept, original) {
+		t.Fatalf("changed selection: %s %v", kept, err)
+	}
+	assign(func(svc *branvil.Service) error { return svc.ForgetExecutionRoot(respelled(next)) })
+	moved := func() {
+		t.Helper()
+		run(0)
+		if active, err := workspace.ReadActive(data); err != nil || active != next {
+			t.Fatal(active, err)
+		}
+		svc, err := branvil.Open(t.Context(), cfg, vault, "http://localhost", git)
+		must(err)
+		defer svc.Close()
+		if name, err := svc.AgentWorkspace(next); err != nil || name != "Original" {
+			t.Fatal(name, err)
+		}
+	}
+	moved()
+	// Simulate a stop between the registry and the selection, resumed in the
+	// other case.
+	must(os.WriteFile(activePath, original, 0600))
+	args[8] = respelled(before) + "=" + next
+	moved()
 	// Simulate a stop after sealing the renamed values but before indexing them.
 	must(os.WriteFile(index, previous, 0600))
 	run(0)
@@ -143,9 +177,6 @@ func TestRelocateCopiedHub(t *testing.T) {
 	if got, ok, err := vault.Get(account(dest)); err != nil || !ok || got != value {
 		t.Fatal("missing credential", err)
 	}
-	if active, err := workspace.ReadActive(data); err != nil || active != next {
-		t.Fatal(active, err)
-	}
 	want := []string{identity, next, secondNext}
 	slices.Sort(want[1:])
 	if roots, err := liveRoots(data); err != nil || !slices.Equal(roots.Files, want) {
@@ -154,9 +185,6 @@ func TestRelocateCopiedHub(t *testing.T) {
 	svc, err = branvil.Open(t.Context(), cfg, vault, "http://localhost", git)
 	must(err)
 	defer svc.Close()
-	if name, err := svc.AgentWorkspace(next); err != nil || name != "Original" {
-		t.Fatal(name, err)
-	}
 	if sent, err := svc.SendWebhook(t.Context(), "fixture"); !sent || err != nil {
 		t.Fatal("webhook", err)
 	}
@@ -171,7 +199,8 @@ func relocationRuntime(ctx context.Context, c *vmtest.Checks, home, root string)
 	dir := environment.SnapshotsDir(root)
 	if len(os.Args) > 2 {
 		rows, err := vmtest.Rows(ctx)
-		c.Expect(err == nil && slices.Equal(rows, []string{filepath.Join(dir, "sample")}), "index %v %v", rows, err)
+		// Windows indexes the long spelling of the name on disk.
+		c.Expect(err == nil && len(rows) == 1 && strings.TrimPrefix(rows[0], `\\?\`) == filepath.Join(dir, "sample"), "index %v %v", rows, err)
 		_, err = vmtest.Manifest(ctx, vmtest.SweepTag)
 		c.Expect(err == nil, "manifest %v", err)
 		return
@@ -193,13 +222,22 @@ func runRuntimeCLI(t *testing.T, role string, env basetest.Env, args ...string) 
 	}
 }
 
+// respelled is path with its drive in the other case than the runtime indexed
+// on Windows, which is the same path.
+func respelled(path string) string {
+	if runtime.GOOS == "windows" {
+		return strings.ToLower(path[:1]) + path[1:]
+	}
+	return path
+}
+
 func TestRelocateRuntime(t *testing.T) {
 	t.Parallel()
 	env := cliTestEnv(t)
 	old := filepath.Join(env.Home, "before")
 	next := filepath.Join(env.Home, "after")
 	host := t.TempDir()
-	worker := filepath.Join(t.TempDir(), "msb-home")
+	worker := filepath.Join(realTempDir(t), "msb-home")
 	writeFixture(t, filepath.Join(host, "config.toml"), "[runner]\ndata_dir = '"+filepath.Dir(worker)+"'\n", 0600)
 	home := func(root string) string { return filepath.Join(root, "data", "msb") }
 
@@ -209,9 +247,9 @@ func TestRelocateRuntime(t *testing.T) {
 	}
 	env = env.With(base.HomeEnv, next, base.IdentityRootEnv, t.TempDir(), "GUILDBOTICS_CODE_HOST_DATA_DIR", host)
 	disk := filepath.Join(worker, "cache", "vmdk", "ci.vmdk")
-	writeFixture(t, disk, "RW 16 FLAT \"/old-worker/cache/fsmeta/a.erofs\" 0\n", 0600)
+	writeFixture(t, disk, "RW 16 FLAT \""+filepath.Join(old, "cache", "fsmeta", "a.erofs")+"\" 0\n", 0600)
 	writeFixture(t, filepath.Join(worker, "cache", "fsmeta", "a.erofs"), "fixture", 0600)
-	args := []string{"server", "hub-data", "relocate", "--from-home", old, "--from-code-host", host, "--workspace", old + "=" + next}
+	args := []string{"server", "hub-data", "relocate", "--from-home", respelled(old), "--from-code-host", host, "--workspace", respelled(old) + "=" + respelled(next)}
 	broken := filepath.Join(worker, "db", "msb.db")
 	writeFixture(t, broken, "invalid sqlite database", 0600)
 	out, err := basetest.Command(t, "guildbotics", env, args...).CombinedOutput()
@@ -274,9 +312,9 @@ func TestRelocateRuntimeHomeIndex(t *testing.T) {
 			if err := os.RemoveAll(old); err != nil {
 				t.Fatal(err)
 			}
-			env = env.With(base.HomeEnv, next, base.IdentityRootEnv, t.TempDir(), "GUILDBOTICS_CODE_HOST_DATA_DIR", host)
+			env = env.With(base.HomeEnv, respelled(next), base.IdentityRootEnv, t.TempDir(), "GUILDBOTICS_CODE_HOST_DATA_DIR", host)
 			for range 2 {
-				runRuntimeCLI(t, "guildbotics", env, "server", "hub-data", "relocate", "--from-home", old, "--from-code-host", host)
+				runRuntimeCLI(t, "guildbotics", env, "server", "hub-data", "relocate", "--from-home", respelled(old), "--from-code-host", host)
 				runRuntimeCLI(t, "relocation-runtime", env.With("MSB_HOME", dst), dst, "check")
 			}
 		})

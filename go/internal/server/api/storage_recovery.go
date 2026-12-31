@@ -95,6 +95,8 @@ func (a *API) finishMove(m storageMove, committed bool) error {
 	}
 	_ = os.Remove(m.marker(keep))
 	_ = os.Remove(m.marker(discard))
+	// Windows keeps a directory that is still open.
+	_ = dir.Close()
 	_ = os.Remove(filepath.Join(discard, ".guildbotics"))
 	return nil
 }

@@ -48,7 +48,7 @@ func TestCIImageRoutesActAsTheBranvilOwnerAndExplainRefusals(t *testing.T) {
 	links := t.TempDir()
 	for name, target := range map[string]string{"file.tar": archive, "folder": filepath.Dir(archive)} {
 		if err := os.Symlink(target, filepath.Join(links, name)); err != nil {
-			t.Fatal(err)
+			t.Skipf("cannot create the fixture link: %v", err)
 		}
 	}
 	for path, reason := range map[string]string{
