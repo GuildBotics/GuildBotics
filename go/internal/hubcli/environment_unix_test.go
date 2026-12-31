@@ -15,6 +15,7 @@ import (
 	"guildbotics/go/internal/base/basetest"
 	"guildbotics/go/internal/environment"
 	"guildbotics/go/internal/environment/choicetest"
+	"guildbotics/go/internal/vm"
 )
 
 // The tool commands speak the language of the workspace's own project: neither
@@ -203,5 +204,43 @@ func TestAToolIsChosenByItsTermsBeforeItIsDownloaded(t *testing.T) {
 	}
 	if tools := choices.Tools("studio-runner"); len(tools) != 0 {
 		t.Errorf("the machine's shared environment has %v", tools)
+	}
+}
+
+// A login that has no environment to run in names the command that builds it,
+// for the workspace of the login.
+func TestALoginWithoutAnEnvironmentTellsTheCommandThatBuildsIt(t *testing.T) {
+	t.Parallel()
+	env := cliTestEnv(t)
+	env = env.With("GUILDBOTICS_HOME", filepath.Join(env.Home, "machine"))
+	data := filepath.Join(env.Home, "machine", "data")
+	// The placeholder runtime files are not run: the login stops before.
+	for _, path := range vm.RuntimeFiles(filepath.Join(data, "msb")) {
+		writeFixture(t, path, "runtime", 0o755)
+	}
+	choicetest.Choose(t, data, "", "codex")
+	// Test binaries have no source tree, so the templates resolve from here.
+	pkg, err := filepath.Abs(filepath.Join("..", "..", "..", "guildbotics"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, language := range []string{"en", "ja"} {
+		workspace := filepath.Join(env.Home, "workspace "+language)
+		writeFixture(t, filepath.Join(workspace, workspaceProject), "language: "+language+"\n", 0o600)
+		writeFixture(t, filepath.Join(workspace, ".guildbotics", "config", "intelligences", "agent_environment.yml"), "dns: {nameservers: [1.1.1.1]}\n", 0o600)
+		cmd := basetest.Command(t, "guildbotics", env, "environment", "--workspace", workspace, "login", "codex")
+		cmd.Dir = pkg
+		out, err := cmd.CombinedOutput()
+		if err == nil {
+			t.Fatalf("logged in without an environment: %s", out)
+		}
+		for _, want := range []string{
+			base.T(language, "intelligences.agent_environment.snapshot.missing"),
+			"`guildbotics environment build --workspace '" + workspace + "'`",
+		} {
+			if !strings.Contains(string(out), want) {
+				t.Errorf("no %q in %s", want, out)
+			}
+		}
 	}
 }

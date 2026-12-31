@@ -198,6 +198,12 @@ func (s SnapshotStatus) Ready() (string, error) {
 	return "", &vm.Failure{Key: snapshotKeys + s.State.String()}
 }
 
+// Unbuilt is whether err is the refusal of Ready that a build resolves.
+func Unbuilt(err error) bool {
+	failure, ok := errors.AsType[*vm.Failure](err)
+	return ok && slices.Contains([]string{snapshotKeys + "missing", snapshotKeys + "stale", snapshotKeys + "failed"}, failure.Key)
+}
+
 // NeedsBuild is whether the snapshot is built at now: a missing or changed
 // recipe at once, a failed one once its delay is over.
 func (s SnapshotStatus) NeedsBuild(now time.Time) bool {

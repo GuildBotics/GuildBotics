@@ -385,7 +385,14 @@ func (e cliEntry) tool(ctx context.Context, tools *toollogin.Service, root, name
 			language = base.Language(named)
 		}
 	}
-	speak := func(err error) error { return errors.New(environment.Spoken(err, language)) }
+	speak := func(err error) error {
+		said := environment.Spoken(err, language)
+		if environment.Unbuilt(err) {
+			command := base.ManagedCLICommand("guildbotics", "environment", "build", "--workspace", base.GitPath(root))
+			said += "\n" + base.T(language, "intelligences.agent_environment.snapshot.build_first", "command", command)
+		}
+		return errors.New(said)
+	}
 	if usage {
 		result, err := tools.Usage(ctx, root, tool, language)
 		if err != nil {
