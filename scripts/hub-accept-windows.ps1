@@ -71,9 +71,12 @@ function Test-Protection($path, $sddl) {
 }
 
 function Set-Protection($path, $sddl) {
-    $acl = Get-Acl -LiteralPath $path
-    $acl.SetSecurityDescriptorSddlForm($sddl)
-    Set-Acl -LiteralPath $path -AclObject $acl
+    # Persist only owner and DACL. Rewriting the audit rules requires
+    # SeSecurityPrivilege even though we do not manage them.
+    $item = Get-Item -LiteralPath $path -Force
+    $acl = $item.GetAccessControl()
+    $acl.SetSecurityDescriptorSddlForm($sddl, [Security.AccessControl.AccessControlSections]'Owner,Access')
+    $item.SetAccessControl($acl)
     if (-not (Test-Protection $path $sddl)) { throw "$($msg.permissions) $path" }
 }
 

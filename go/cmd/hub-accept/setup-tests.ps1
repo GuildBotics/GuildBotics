@@ -30,6 +30,7 @@ if (Test-Protection $env:USERPROFILE ($ownerOnly.Replace('FA', 'FR'))) { throw '
 if (-not (Test-Protection $env:USERPROFILE ($ownerOnly.Replace('D:P(', 'D:PAI(')))) { throw 'auto-inheritance flag' }
 if (Test-Protection $env:USERPROFILE ($ownerOnly.Replace("O:$testSid", 'O:SY'))) { throw 'wrong owner accepted' }
 $global:machine = @{ Changed=0; Effective=$true }
+$applyProtection = ${function:Set-Protection}
 @'
 . "$source\scripts\hub-accept-windows.ps1"
 $adminSid = $testSid
@@ -53,15 +54,10 @@ function Remove-Account($account) {
     Remove-LocalUser -SID $account.SID
 }
 function Get-LocalGroupSids {}
-function Set-Acl {
-    param($LiteralPath, $AclObject)
+function Set-Protection($path, $sddl) {
     $global:machine.Changed++
-    if ($global:machine.FailMarker -and $LiteralPath -eq $marker) { throw 'marker ACL failure' }
-    Microsoft.PowerShell.Security\Set-Acl @PSBoundParameters
-    if (-not (Test-Protection $LiteralPath $sddl)) {
-        $readBack = (Get-Acl -LiteralPath $LiteralPath).Sddl
-        throw "ACL mismatch for $LiteralPath. Requested $sddl. Read $readBack"
-    }
+    if ($global:machine.FailMarker -and $path -eq $marker) { throw 'marker ACL failure' }
+    & $applyProtection $path $sddl
 }
 function Assert-ServerProtection($path) {}
 function Test-LoadedConfig($service) { $true }
@@ -139,9 +135,9 @@ $machine.Effective = $true
 foreach ($group in 'AU','BU') {
     Set-Protection $env:USERPROFILE ($ownerOnly + "(A;;FR;;;$group)")
     Assert-Rejected forward-status
+    Set-Protection $env:USERPROFILE $ownerOnly
+    Invoke-Entry forward-status
 }
-Set-Protection $env:USERPROFILE $ownerOnly
-Invoke-Entry forward-status
 Set-Protection $binary "O:$($testSid)D:P(A;;FA;;;$testSid)(A;;FA;;;BU)"
 Assert-Rejected forward-status
 $env:GUILDBOTICS_HUB_INSTANCE = 'other'
