@@ -95,6 +95,7 @@ func TestProtectedBranchesAndInternalRefsRefusePushes(t *testing.T) {
 	for _, c := range []struct{ user, token, ref, reason string }{
 		{"alice", ownerToken, "+HEAD:main", "protected"},
 		{"alice", ownerToken, ":main", "protected"},
+		{"alice", ownerToken, "HEAD:refs/heads/stable", "protected"},
 		{"alice", ownerToken, "HEAD:refs/branvil/verified/" + sha, "hidden ref"},
 		{"rowan", w.FixtureToken("rowan", "push"), "HEAD:refs/pull/1/head", "branch or tag"},
 		{"rowan", w.FixtureToken("rowan", "push"), "HEAD:refs/heads/stable", "protected"},
