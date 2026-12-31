@@ -17,8 +17,10 @@ import (
 
 	"guildbotics/go/internal/branvil/branviltest"
 	"guildbotics/go/internal/runner"
+	"guildbotics/go/internal/runner/ci"
 	"guildbotics/go/internal/runner/executor"
 	"guildbotics/go/internal/runner/executor/executortest"
+	"guildbotics/go/internal/runner/native"
 	"guildbotics/go/internal/runner/workspace"
 )
 
@@ -149,6 +151,148 @@ func TestSynchronizationDoesNotBlockCachedJobsOrRunnerReports(t *testing.T) {
 		if err := ended(t, served); err == nil {
 			t.Errorf("blocked %v: the runner served on", blocked)
 		}
+	}
+}
+
+// A job whose image no runner has says how to register it, with the
+// diagnostics of its own OS alone.
+func TestAJobWithoutItsImageExplainsItsOwnOS(t *testing.T) {
+	t.Parallel()
+	systems := []string{"linux", "windows", "macos"}
+	for host, said := range map[string]string{"windows": "No Windows CI image is registered", "macos": "macOS CI jobs cannot run"} {
+		t.Run(host, func(t *testing.T) {
+			t.Parallel()
+			world := branviltest.NewWorld(t, func(data string) {
+				branviltest.SetCIConfig(t, data, map[string]any{"runner_absent_secs": 2})
+			})
+			token := world.Member(world.Owner, "runner1", "runner")
+			head := world.PushChange("ci", ".guildbotics-ci.toml",
+				"[[jobs]]\nname = 'linux'\nimage = 'absent'\ncommands = ['echo ok']\n\n"+nativeJob("windows", "absent")+nativeJob("macos", "absent"))
+			world.OpenPull("ci", []any{})
+			w := &runnerWorld{world, head, runner.NewRunner(runner.NewAPI(world.URL, token, nil), filepath.Join(world.Dir, "runner"), branviltest.GitPath(t))}
+			home := t.TempDir()
+			both := runner.WithNative(executortest.NewFake(), emptyNative(host, home))
+			branviltest.Eventually(t, "the jobs fail to start", func() bool {
+				w.once(both)
+				return !slices.ContainsFunc(systems, func(os string) bool { return w.check(os).S("conclusion") != "startup_failure" })
+			})
+			for _, os := range systems {
+				check := w.check(os)
+				notices := w.Job(check.S("attempt_id")).Items("notices")
+				if len(notices) < 2 || len(check.Items("notices")) != len(notices) {
+					t.Errorf("%s: notices of the check %v, of the job %v", os, check, notices)
+					continue
+				}
+				if register := notices[len(notices)-2]; register.S("key") != "register_"+os+"_image" || register.S("params", "image") != "absent" {
+					t.Errorf("%s: %v", os, register)
+				}
+				for _, native := range []string{said, home} {
+					if strings.Contains(check.S("details"), native) != (os == host) {
+						t.Errorf("%s: %q in %s", os, native, check.S("details"))
+					}
+				}
+			}
+		})
+	}
+}
+
+// nativeJob is a job of the pipeline named after its os.
+func nativeJob(os, image string) string {
+	return fmt.Sprintf("[[jobs]]\nname = '%s'\nos = '%[1]s'\nimage = '%s'\ncommands = ['echo ok']\n\n", os, image)
+}
+
+// emptyNative runs the jobs of os, with no image registered in home.
+func emptyNative(os, home string) native.Executor {
+	if os == ci.Windows {
+		return &native.HyperV{Home: home, Language: "en"}
+	}
+	return native.New(native.Options{Home: home, Language: "en", Privileged: func(string) bool { return false }})
+}
+
+// lostImage is an executor whose image went after the runner reported it.
+type lostImage struct{ *executortest.Fake }
+
+func (lostImage) ResolveImage(context.Context, *ci.JobDef, chan<- []byte) (string, *executor.ImageLock, error) {
+	return "", nil, executor.ImageMissing("")
+}
+
+// reportedNative is an executor that reported an alpine it cannot resolve.
+type reportedNative struct{ native.Executor }
+
+func (n reportedNative) Inventory() executor.Inventory {
+	return executor.Inventory{Images: []ci.Image{{Reference: "alpine", OS: n.OS(), Architecture: ci.Architecture(), Digest: executortest.DigestOf("alpine")}}}
+}
+
+// brokenRuntime is a Hyper-V that does not answer.
+type brokenRuntime struct{ native.Containers }
+
+func (brokenRuntime) Check(string) error { return errors.New("HCS unavailable") }
+
+func TestAnImageThatWentAfterTheClaimSaysHowToRegisterIt(t *testing.T) {
+	t.Parallel()
+	for _, os := range []string{"linux", "windows", "macos"} {
+		t.Run(os, func(t *testing.T) {
+			t.Parallel()
+			pipeline, home := "[[jobs]]\nname = 'linux'\nimage = 'alpine'\ncommands = ['echo ok']\n", t.TempDir()
+			want := []string{"claimed_image_missing", "register_linux_image", "retry_job"}
+			var e executor.Executor = lostImage{executortest.NewFake()}
+			if os != "linux" {
+				pipeline = nativeJob(os, "alpine")
+				want = []string{"claimed_image_missing", "runner_diagnostic", "register_" + os + "_image", "retry_job"}
+				e = runner.WithNative(executortest.NewFake(), reportedNative{emptyNative(os, home)})
+			}
+			w := newRunnerWorld(t, pipeline, 3, nil)
+			if !w.once(e) {
+				t.Fatal("nothing claimed")
+			}
+			check := w.check(os)
+			var keys []string
+			for _, n := range check.Items("notices") {
+				keys = append(keys, n.S("key"))
+			}
+			if check.S("conclusion") != "startup_failure" || !slices.Equal(keys, want) ||
+				check.S("notices", 0, "params", "image") != "alpine" || check.S("notices", 0, "params", "runner") != "runner1" ||
+				strings.Contains(check.S("details"), home) != (os != "linux") {
+				t.Errorf("check: %v", check)
+			}
+		})
+	}
+}
+
+// A registered image that cannot be checked is not said to be missing.
+func TestAnImageThatCannotBeCheckedKeepsItsError(t *testing.T) {
+	t.Parallel()
+	home := t.TempDir()
+	if err := os.WriteFile(filepath.Join(home, "images.json"), []byte(`{"alpine":"`+executortest.DigestOf("alpine")+`"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	w := newRunnerWorld(t, nativeJob("windows", "alpine"), 3, nil)
+	if !w.once(runner.WithNative(executortest.NewFake(), reportedNative{&native.HyperV{Home: home, Language: "en", Runtime: brokenRuntime{}}})) {
+		t.Fatal("nothing claimed")
+	}
+	if check := w.check("windows"); !strings.Contains(check.S("details"), "HCS unavailable") || !check.Null("notices") {
+		t.Errorf("check: %v", check)
+	}
+}
+
+// A protected branch's job that no runner took says that its automatic retry
+// is queued, not to retry it by hand.
+func TestAnAutomaticallyRetriedJobSaysSo(t *testing.T) {
+	t.Parallel()
+	w := branviltest.NewWorld(t, func(data string) {
+		branviltest.SetCIConfig(t, data, map[string]any{"runner_absent_secs": 2})
+	})
+	head, pull := queuePipeline(w, "setup")
+	merged := w.Want(http.StatusOK, "POST", fmt.Sprintf("%s/pulls/%v/merge", w.RepoPath(), pull.At("number").V), w.Owner,
+		map[string]any{"expected_head": head, "expected_base": pull.S("base_sha")})
+	first := w.CommitChecks(merged.S("merge_sha")).S("checks", 0, "attempt_id")
+	branviltest.Eventually(t, "the job fails for want of a runner", func() bool { return w.Job(first).S("conclusion") == "startup_failure" })
+	next := w.CommitChecks(merged.S("merge_sha")).At("checks", 0)
+	job := w.Job(first)
+	if next.S("status") != "queued" || job.S("notices", 0, "key") != "runners_never_seen" ||
+		job.S("notices", 1, "key") != "automatic_retry_queued" || job.S("notices", 1, "params", "attempt") != next.S("attempt_id") ||
+		strings.Contains(job.S("details"), "Retry the job") {
+		t.Errorf("job %v, next %v", job, next)
 	}
 }
 

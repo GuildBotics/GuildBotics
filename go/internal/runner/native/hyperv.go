@@ -46,6 +46,7 @@ type Guest interface {
 	Close() error
 }
 
+func (h *HyperV) OS() string                         { return ci.Windows }
 func (h *HyperV) Location() (string, string, string) { return "Windows Hyper-V", h.Home, h.Home }
 func (h *HyperV) Sweep(ctx context.Context)          { h.Runtime.Sweep(ctx) }
 func (h *HyperV) message(key string, args ...string) string {
@@ -96,9 +97,12 @@ func (h *HyperV) ResolveImage(job *ci.JobDef) (string, error) {
 		}
 	}
 	if inv.Detail != "" {
-		return "", errors.New(inv.Detail)
+		registered, err := readImages(h.Home)
+		if err != nil || slices.ContainsFunc(slices.Collect(maps.Keys(registered)), func(ref string) bool { return ci.SameReference(ref, job.Image) }) {
+			return "", errors.New(inv.Detail)
+		}
 	}
-	return "", errors.New(h.message("image", "image", job.Image, "path", h.Home))
+	return "", executor.ImageMissing(h.message("image", "image", job.Image, "path", h.Home))
 }
 
 const (

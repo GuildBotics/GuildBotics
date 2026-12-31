@@ -27,9 +27,9 @@ func TestImagesResolveThroughTheCacheByTag(t *testing.T) {
 		t.Errorf("%+v, %v", inventory, err)
 	}
 	log := make(chan []byte, 1)
-	for image, want := range map[string]string{"registry.test/tool:1": valid, "registry.test/none:1": ""} {
+	for image, want := range map[string]error{"registry.test/tool:1": nil, "registry.test/none:1": executor.ImageMissing("")} {
 		digest, lock, err := m.ResolveImage(t.Context(), &ci.JobDef{Image: image}, log)
-		if err != nil || digest != want {
+		if err != want || (digest == valid) != (want == nil) {
 			t.Errorf("%s: %q, %v", image, digest, err)
 		}
 		lock.Release()

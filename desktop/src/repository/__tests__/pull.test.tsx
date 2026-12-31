@@ -1267,22 +1267,102 @@ describe("pull request review", () => {
     expect(await within(header).findByRole("alert")).toHaveTextContent("Retry failed");
   });
 
+  const retryJob = { key: "retry_job", params: {} };
+  const disabled = { ci_disabled_runners: ["worker"], notices: [retryJob] };
+  const disabledRequeued = {
+    ci_disabled_runners: ["worker"],
+    notices: [{ key: "queued_again", params: { attempt: "att_2" } }],
+  };
+  const missingImage = {
+    notices: [
+      { key: "image_unavailable", params: { image: "alpine:3.22" } },
+      { key: "runner_image_missing", params: { runner: "worker", cpu: "amd64" } },
+      { key: "register_windows_image", params: { image: "alpine:3.22" } },
+      retryJob,
+    ],
+  };
+  const missingNetwork = {
+    notices: [
+      { key: "image_unavailable", params: { image: "win:1" } },
+      { key: "runner_ci_off", params: { runner: "worker", cpu: "amd64" } },
+      { key: "check_windows_network", params: { runners: "worker" } },
+      retryJob,
+    ],
+  };
+  const retried = {
+    notices: [
+      { key: "runners_never_seen", params: { image: "alpine:3.22", last: "", secs: "120" } },
+      { key: "automatic_retry_queued", params: { attempt: "att_2", number: "1", max: "3" } },
+    ],
+  };
   it.each([
     [
+      "the disabled runner",
       "en",
-      "CI is off on every runner that can take this job (worker). Turn CI on in Settings → Machines, then retry.",
+      disabled,
+      "CI is off on every runner that can take this job (worker). Turn CI on in Settings → Machines. Retry the job.",
     ],
     [
+      "the disabled runner",
       "ja",
-      "このジョブを取れるランナー（worker）はすべて CI が OFF です。設定 → マシンで ON にしてから、やり直してください。",
+      disabled,
+      "このジョブを取れるランナー（worker）はすべて CI が OFF です。設定 → マシンで ON にしてください。 ジョブをやり直してください。",
     ],
-  ] as const)("shows the disabled runner and recovery action in %s", async (language, reason) => {
+    [
+      "the disabled runner of a job queued again",
+      "en",
+      disabledRequeued,
+      "CI is off on every runner that can take this job (worker). Turn CI on in Settings → Machines. The job is queued again as att_2.",
+    ],
+    [
+      "the disabled runner of a job queued again",
+      "ja",
+      disabledRequeued,
+      "このジョブを取れるランナー（worker）はすべて CI が OFF です。設定 → マシンで ON にしてください。 このジョブは att_2 としてキューに入り直しています。",
+    ],
+    [
+      "the missing image",
+      "en",
+      missingImage,
+      "No connected CI runner can use the image alpine:3.22 of this job. Runner worker (CPU amd64): the image is not registered. Register the Windows image alpine:3.22 on a Windows runner as the hub-operations skill describes. Retry the job.",
+    ],
+    [
+      "the missing image",
+      "ja",
+      missingImage,
+      "このジョブのイメージ alpine:3.22 を使える CI のランナーが、接続中のランナーにありません。 ランナー worker（CPU amd64）: イメージが登録されていません。 hub-operations スキルの手順で、Windows のランナーに Windows 用のイメージ alpine:3.22 を登録してください。 ジョブをやり直してください。",
+    ],
+    [
+      "the missing Windows network",
+      "en",
+      missingNetwork,
+      "No connected CI runner can use the image win:1 of this job. Runner worker (CPU amd64): it has the image, but its CI is off. To use it, turn CI on in Settings → Machines. The image is registered, but the dedicated CI network of the Windows runner (worker) is not ready. Check it as the hub-operations skill describes. Retry the job.",
+    ],
+    [
+      "the missing Windows network",
+      "ja",
+      missingNetwork,
+      "このジョブのイメージ win:1 を使える CI のランナーが、接続中のランナーにありません。 ランナー worker（CPU amd64）: イメージはありますが、CI が OFF です。使うには、設定 → マシンで ON にしてください。 イメージは登録されていますが、Windows のランナー（worker）の CI 専用ネットワークが使えません。hub-operations スキルの手順で確認してください。 ジョブをやり直してください。",
+    ],
+    [
+      "the absent runners of a job retried automatically",
+      "en",
+      retried,
+      "No CI runner has contacted the Hub since it started, so the job for the image alpine:3.22 could not start. Start a runner on a machine that has the image. Automatic retry 1/3 queued as att_2.",
+    ],
+    [
+      "the absent runners of a job retried automatically",
+      "ja",
+      retried,
+      "Hub の起動後、CI のランナーから連絡がなく、イメージ alpine:3.22 のジョブを開始できませんでした。イメージのあるマシンでランナーを起動してください。 自動再試行 1/3 が att_2 としてキューに入っています。",
+    ],
+  ] as const)("shows %s and recovery action in %s", async (_, language, why, reason) => {
     const failed = {
       status: "completed",
       conclusion: "startup_failure",
       attempt: 1,
       runner: null,
-      ci_disabled_runners: ["worker"],
+      ...why,
       details: "diagnostic fallback",
     };
     fakeApi(

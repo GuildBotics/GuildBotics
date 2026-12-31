@@ -629,8 +629,8 @@ func TestInventoryFiltersClaimsAndMissingImagesExpire(t *testing.T) {
 			t.Error("not claimed with the image")
 		}
 		registerClaimed(t, w, reg("s2", "feature", "test"))
-		changed := must[[][2]string](t)(FailUnavailable(w, ciT1, ciT2, func(a *Attempt) *string {
-			return ptr(fmt.Sprintf("Missing image %s for CPU amd64", a.Job.Image))
+		changed := must[[][2]string](t)(FailUnavailable(w, ciT1, ciT2, func(a *Attempt) []CINotice {
+			return []CINotice{{"runner_image_missing", map[string]string{"runner": "r", "cpu": "amd64"}}}
 		}))
 		if len(changed) == 0 {
 			t.Error("nothing failed")

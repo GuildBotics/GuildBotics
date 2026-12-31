@@ -292,7 +292,7 @@ func (a *App) checkOf(at *Attempt, result *Source) CICheck {
 	return CICheck{PathSkip: clonePtr(at.PathSkip), Name: at.Job.Name, Status: at.Status,
 		Conclusion: clonePtr(at.Conclusion), AttemptID: ptr(at.ID), Attempt: ptr(at.Number), Runner: clonePtr(at.Runner),
 		RetryDecision: clonePtr(at.RetryDecision), RetryWait: a.retryWait(at), DetailsURL: ptr(a.jobURL(at.RepoPath, at.ID)),
-		Details: at.DisplayDetails(), CIDisabledRunners: at.CIDisabledRunners, AwaitedRunners: a.awaitedRunners(at, nil), ArtifactNames: names,
+		Details: at.DisplayDetails(), CIDisabledRunners: at.CIDisabledRunners, Notices: at.Notices, AwaitedRunners: a.awaitedRunners(at, nil), ArtifactNames: names,
 		ReusedFrom: a.reusedFrom(at, result), StartedAt: clonePtr(at.StartedAt), FinishedAt: clonePtr(at.FinishedAt)}
 }
 

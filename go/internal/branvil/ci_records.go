@@ -2,10 +2,12 @@ package branvil
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	"guildbotics/go/internal/base"
@@ -350,6 +352,36 @@ type RunnerRecovery struct {
 	SuccessfulRunner string `json:"successful_runner"`
 }
 
+// CINotice is a sentence of the CI message catalog (ciMessage) and what it
+// names; the GUI shows it in its own language.
+type CINotice struct {
+	Key    string            `json:"key"`
+	Params map[string]string `json:"params"`
+}
+
+// noticeText is notices in English.
+func noticeText(notices []CINotice) string {
+	texts := make([]string, len(notices))
+	for i, n := range notices {
+		var values []string
+		for name, value := range n.Params {
+			values = append(values, "{{"+name+"}}", value)
+		}
+		texts[i] = strings.NewReplacer(values...).Replace(ciMessage(n.Key))
+	}
+	return strings.Join(texts, " ")
+}
+
+// registerImage is how to give a runner the image of job.
+func registerImage(job *ci.JobDef) CINotice {
+	return CINotice{"register_" + cmp.Or(job.OS, "linux") + "_image", map[string]string{"image": job.Image}}
+}
+
+// diagnostic is what a runner says of its machine.
+func diagnostic(detail string) CINotice {
+	return CINotice{"runner_diagnostic", map[string]string{"detail": cut(detail)}}
+}
+
 // Attempt is one try of one job.
 type Attempt struct {
 	VerifiedSHA     *string                     `json:"verified_sha"`
@@ -390,6 +422,8 @@ type Attempt struct {
 	Conclusion        *string  `json:"conclusion"`
 	Details           *string  `json:"details"`
 	CIDisabledRunners []string `json:"ci_disabled_runners"`
+	// Notices are why no runner could start it, which Details says in English.
+	Notices []CINotice `json:"notices,omitempty"`
 	// LeaseHash is the hex SHA-256 of the current lease (the lease itself
 	// is only given to the runner that claimed the attempt).
 	LeaseHash       *string `json:"lease_hash"`
@@ -546,17 +580,32 @@ func (a *Attempt) RunnerRecovery(history []Attempt) *RunnerRecovery {
 	return nil
 }
 
-func (a *Attempt) recoveryHint(next *Attempt) string {
-	if next != nil && next.AutoRetry != nil {
-		return fmt.Sprintf("Automatic retry %d/%d queued as %s", next.AutoRetry.Number, MaxAutoRetries, next.ID)
+// recoveryHint is what follows a's failure: next, the attempt queued in its
+// place (nil when there is none), or what is left to do.
+func (a *Attempt) recoveryHint(next *Attempt) CINotice {
+	switch {
+	case next != nil && next.AutoRetry != nil:
+		return CINotice{"automatic_retry_queued", map[string]string{"attempt": next.ID,
+			"number": strconv.FormatUint(next.AutoRetry.Number, 10), "max": strconv.FormatUint(MaxAutoRetries, 10)}}
+	case next != nil:
+		return CINotice{"queued_again", map[string]string{"attempt": next.ID}}
+	case a.Purpose == PurposeProbe:
+		return CINotice{"probe_follows", map[string]string{}}
+	case a.Purpose == PurposeHistorical:
+		return CINotice{"historical", map[string]string{}}
 	}
-	switch a.Purpose {
-	case PurposeProbe:
-		return "the narrowing schedules the next probe"
-	case PurposeHistorical:
-		return "the attempt is historical"
+	return CINotice{"retry_job", map[string]string{}}
+}
+
+// explain records why no runner could start a, by notices and the runners
+// with CI off, and its recovery, next being the attempt queued in its place.
+func (a *Attempt) explain(notices []CINotice, next *Attempt) {
+	a.Notices = append(notices, a.recoveryHint(next))
+	said := a.Notices
+	if len(a.CIDisabledRunners) > 0 {
+		said = append([]CINotice{{"runners_disabled", map[string]string{"names": strings.Join(a.CIDisabledRunners, ", ")}}}, said...)
 	}
-	return "retry the job"
+	a.Details = ptr(cut(noticeText(said)))
 }
 
 // DisplayDetails are the details as shown: an automatic retry says which.

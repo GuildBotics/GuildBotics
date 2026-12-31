@@ -245,14 +245,78 @@ func TestWindowsNetworkFailureReportsIsolationDiagnostic(t *testing.T) {
 	t.Parallel()
 	w := bt.NewWorld(t, func(data string) { bt.SetCIConfig(t, data, map[string]any{"runner_absent_secs": 2}) })
 	r, n, report := windowsNetworkJob(t, w)
-	report.ExecutorDetail = new("dedicated NAT is missing")
+	report.NativeDetail = &ci.NativeDetail{OS: ci.Windows, Detail: "dedicated NAT is missing"}
+	// Another ready runner lacks the image, as the Hub's own does.
+	other, without := bt.NewRunner(w, "linux-ci"), bt.RunnerReport()
+	without.Images = without.Images[:0]
 	bt.Eventually(t, "a Windows job without isolation shows the runner diagnostic", func() bool {
 		if got := r.ClaimWith(report); got != nil {
 			t.Fatalf("unexpected claim: %v", got)
 		}
+		if got := other.ClaimWith(without); got != nil {
+			t.Fatalf("unexpected claim without the image: %v", got)
+		}
 		return testCheck(t, w, n).S("conclusion") == "startup_failure"
 	})
-	if details := testCheck(t, w, n).S("details"); !strings.Contains(details, *report.ExecutorDetail) || strings.Contains(details, "image not cached") {
+	check := testCheck(t, w, n)
+	if details := check.S("details"); !strings.Contains(details, report.NativeDetail.Detail) {
 		t.Errorf("startup failure: %s", details)
+	}
+	var missing []string
+	advice := bt.J{}
+	for _, notice := range check.Items("notices") {
+		switch key := notice.S("key"); {
+		case key == "runner_image_missing":
+			missing = append(missing, notice.S("params", "runner"))
+		case key == "check_windows_network":
+			advice = notice
+		case strings.HasPrefix(key, "register_"):
+			t.Errorf("told to register an image that is registered: %v", notice)
+		}
+	}
+	if !slices.Equal(missing, []string{"linux-ci"}) || advice.V == nil || advice.S("params", "runners") != "win-ci" {
+		t.Errorf("without the image %v, advice %v: %v", missing, advice, check)
+	}
+}
+
+// What keeps a runner that has the image from the job is named; the image
+// needs no registration.
+func TestARunnerWithTheImageIsNotToldToRegisterIt(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		version string
+		ciOff   bool
+		says    string
+	}{
+		"another version": {"another-build", false, "runner_unavailable"},
+		"CI off":          {bt.RunnerReport().Version, true, "runner_ci_off"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := bt.NewWorld(t, func(data string) { bt.SetCIConfig(t, data, map[string]any{"runner_absent_secs": 2}) })
+			r, report := bt.NewRunner(w, "with-image"), bt.RunnerReport()
+			report.Version = tc.version
+			if tc.ciOff {
+				w.Want(200, "PUT", "/admin/ci/runners/with-image/ci", w.Owner, map[string]any{"enabled": false})
+				// The runner that would take the job disconnects.
+				bt.NewRunner(w, "gone").ClaimWith(bt.RunnerReport())
+			}
+			w.PushChange("feature", ciPipelineFile, bt.Pipeline("test"))
+			n := numberOf(w.OpenPull("feature", []any{}))
+			bt.Eventually(t, "the job fails to start", func() bool {
+				if got := r.ClaimWith(report); got != nil {
+					t.Fatalf("unexpected claim: %v", got)
+				}
+				checks := w.Checks(n).Items("checks")
+				return len(checks) == 1 && checks[0].S("conclusion") == "startup_failure"
+			})
+			var keys []string
+			for _, notice := range testCheck(t, w, n).Items("notices") {
+				keys = append(keys, notice.S("key"))
+			}
+			if want := []string{"image_unavailable", tc.says, "retry_job"}; !slices.Equal(keys, want) {
+				t.Errorf("notices %v, want %v", keys, want)
+			}
+		})
 	}
 }

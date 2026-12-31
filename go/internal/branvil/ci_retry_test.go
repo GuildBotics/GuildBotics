@@ -166,7 +166,7 @@ func TestRecoveryGuidanceFollowsQueuedRetriesAndReturnsToManualAfterTheBudget(t 
 				current := retryLatest(t, &w.Reader, "sha")
 				if number <= MaxAutoRetries {
 					if current.Status != "queued" || !strings.Contains(details, fmt.Sprintf("Automatic retry %d/3 queued as %s", number, current.ID)) ||
-						strings.Contains(details, "retry the job") {
+						strings.Contains(details, "Retry the job") {
 						t.Errorf("%s %d: %s %s", cause, number, current.Status, details)
 					}
 					if _, err := retry(w, ended.ID, 10, secondEnd); err == nil {
@@ -174,7 +174,7 @@ func TestRecoveryGuidanceFollowsQueuedRetriesAndReturnsToManualAfterTheBudget(t 
 					}
 					continue
 				}
-				if current.ID != ended.ID || !strings.Contains(details, "retry the job") || strings.Contains(details, "queued as") {
+				if current.ID != ended.ID || !strings.Contains(details, "Retry the job") || strings.Contains(details, "queued as") {
 					t.Errorf("%s: %s", cause, details)
 				}
 				manual := must[*Attempt](t)(retry(w, ended.ID, 10, secondEnd))
@@ -189,11 +189,7 @@ func TestRecoveryGuidanceFollowsQueuedRetriesAndReturnsToManualAfterTheBudget(t 
 
 func TestDisabledRunnerRecoveryPreservesTheProtectedRetryBudget(t *testing.T) {
 	t.Parallel()
-	// The service formats the locale's runners_disabled message.
-	disabled := func(*Attempt) (*Unavailable, error) {
-		return &Unavailable{Details: "CI is off on every runner that can take this job (worker). Turn CI on in Settings → Machines, then retry.",
-			Disabled: true, Runners: []string{"worker"}}, nil
-	}
+	disabled := func(*Attempt) (*Unavailable, error) { return &Unavailable{Disabled: []string{"worker"}}, nil }
 	ciStore(t, func(w *store.Writer) error {
 		requireTest(t, w)
 		must[bool](t)(Register(w, reg("sha", "main", "test"), 10, ciT0))
@@ -207,6 +203,9 @@ func TestDisabledRunnerRecoveryPreservesTheProtectedRetryBudget(t *testing.T) {
 				t.Errorf("failed %+v", failed)
 			}
 			waiting := retryLatest(t, &w.Reader, "sha")
+			if len(failed.Notices) != 1 || failed.Notices[0].Params["attempt"] != waiting.ID || !strings.Contains(*failed.Details, "queued") {
+				t.Errorf("recovery %v: %s", failed.Notices, *failed.Details)
+			}
 			if waiting.Number != before.Number+1 || !waiting.WaitForRunner || !sameJSON(waiting.AutoRetry, before.AutoRetry) {
 				t.Errorf("waiting %+v", waiting)
 			}
