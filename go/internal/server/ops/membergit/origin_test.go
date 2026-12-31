@@ -358,4 +358,18 @@ func TestMemberFetchKeepsPublishedRefsBeyondMaxPath(t *testing.T) {
 	if got := fixtureGit(t, clone, "rev-parse", "FETCH_HEAD"); got != next {
 		t.Fatalf("incremental tracking commit: %s, want %s", got, next)
 	}
+
+	// Publishing back requires bundle verification against the long refs.
+	fixtureGit(t, clone, "checkout", "-qb", "topic", next)
+	fixtureGit(t, clone, "commit", "--allow-empty", "-qm", "publish")
+	head := fixtureGit(t, clone, "rev-parse", "HEAD")
+	incoming := filepath.Join(root, "publish.bundle")
+	fixtureGit(t, clone, "bundle", "create", filepath.ToSlash(incoming), "refs/heads/topic", "^"+next)
+	data, err := os.ReadFile(incoming)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := o.receive(t.Context(), "topic", head, data, true); err != nil || !ok {
+		t.Fatalf("receive published commit: %v, %v", ok, err)
+	}
 }
