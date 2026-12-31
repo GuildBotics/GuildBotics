@@ -200,6 +200,15 @@ type gitEntry struct {
 // newGitEntry is acme/demo, whose main has one commit with a readme.
 func newGitEntry(t *testing.T) *gitEntry {
 	t.Helper()
+	e := newEmptyGitEntry(t)
+	gitIn(t, e.seed, "push", "-q", "origin", "main")
+	gitIn(t, e.bare, "symbolic-ref", "HEAD", "refs/heads/main")
+	return e
+}
+
+// newEmptyGitEntry leaves the seed's first commit local.
+func newEmptyGitEntry(t *testing.T) *gitEntry {
+	t.Helper()
 	s, server := memberServer(t, true)
 	memberFile(t, filepath.Join(s.IdentityRoot, ".guildbotics/config/team/members/alex/identity.yml"),
 		"person_id: alex\nname: Alex\nperson_type: agent\naccount_info: {git_user: Fixture Member, git_email: fixture@example.invalid}\n")
@@ -217,8 +226,6 @@ func newGitEntry(t *testing.T) *gitEntry {
 	}
 	stage(t, e.seed, "first\n")
 	gitIn(t, e.seed, "commit", "-qm", "first")
-	gitIn(t, e.seed, "push", "-q", "origin", "main")
-	gitIn(t, e.bare, "symbolic-ref", "HEAD", "refs/heads/main")
 	if err := os.MkdirAll(e.clones, 0o700); err != nil {
 		t.Fatal(err)
 	}

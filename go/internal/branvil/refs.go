@@ -34,7 +34,6 @@ func checkPush(repo *Repo, member *Member, updates []refChange, existing map[str
 	if err := writable(repo); err != nil {
 		return err
 	}
-	owner := member.Kind == MemberOwner
 	for _, u := range updates {
 		creating := u.Old == zeroSHA
 		switch {
@@ -46,7 +45,8 @@ func checkPush(repo *Repo, member *Member, updates []refChange, existing map[str
 			if repo.Upstream != nil && branch == repo.DefaultBranch {
 				return errForbidden("%s follows the upstream: it changes there, and GuildBotics follows it.", branch)
 			}
-			if repo.IsProtected(branch) && !(creating && existing[u.Ref] == "" && owner) {
+			initial := branch == repo.DefaultBranch && creating && existing[u.Ref] == ""
+			if repo.IsProtected(branch) && !initial {
 				return errForbidden("%s is protected: change it through a pull request (direct pushes, deletions, and force pushes are refused).", branch)
 			}
 		case strings.HasPrefix(u.Ref, "refs/tags/"):
@@ -54,7 +54,7 @@ func checkPush(repo *Repo, member *Member, updates []refChange, existing map[str
 			if strings.HasPrefix(tag, "stable/") || strings.HasPrefix(tag, releasePrefix) || released[tag] != "" {
 				return errForbidden("%s is a release tag: releases are made on the repository's Releases page.", u.Ref)
 			}
-			if !creating && !owner {
+			if !creating && member.Kind != MemberOwner {
 				return errForbidden("%s exists; only the owner moves or deletes a tag.", u.Ref)
 			}
 		default:

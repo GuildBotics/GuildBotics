@@ -118,6 +118,47 @@ func asResult(r protocol.MemberResult) host.MemberResult {
 	return host.MemberResult{ExitCode: r.ExitCode, Stdout: r.Stdout, Stderr: r.Stderr}
 }
 
+func TestFirstMemberPushCreatesMainForTicketPullRequests(t *testing.T) {
+	e := newEmptyGitEntry(t)
+	pushMain := func() protocol.MemberResult {
+		t.Helper()
+		data := map[string]any{
+			"remotes":   []any{e.s.Branvil.BaseURL + "/git/" + gitRepo + ".git"},
+			"repo_path": e.seed, "branch": "main", "head": gitIn(t, e.seed, "rev-parse", "HEAD"),
+		}
+		known, _ := e.exchange(protocol.MemberKnown, data, nil)
+		responseObject(t, known)
+		path := filepath.Join(t.TempDir(), "main.bundle")
+		gitIn(t, e.seed, "bundle", "create", path, "main")
+		result, _ := e.exchange(protocol.MemberPush, data, must(os.ReadFile(path)))
+		return result
+	}
+	first := gitIn(t, e.seed, "rev-parse", "HEAD")
+	if pushed := responseObject(t, pushMain()); pushed["pushed"] != true {
+		t.Fatal(pushed)
+	}
+	stage(t, e.seed, "direct\n")
+	gitIn(t, e.seed, "commit", "-qm", "direct")
+	if r := pushMain(); r.ExitCode == 0 || !strings.Contains(r.Stderr, "main is protected") {
+		t.Fatalf("second push to main: %d %s", r.ExitCode, r.Stderr)
+	}
+
+	issue := e.assigned("First change")
+	w := work{"ticket", issue}
+	path := repoPath(t, e.command(w, "prepare", "", "--issue-url", issue))
+	if got := gitIn(t, path, "rev-parse", "HEAD"); got != first {
+		t.Fatalf("ticket starts at %s, want %s", got, first)
+	}
+	stage(t, path, "change\n")
+	okGit(t, e.command(w, "publish", "change", "--repo-path", path, "--content-stdin"))
+	branch := "ticket/" + lastSegment(issue)
+	pr := okGit(t, e.member(w, "body", "pr", "create", "--person", "alex", "--repo", gitRepo,
+		"--head", branch, "--title", "First change", "--issue-url", issue, "--content-stdin"))
+	if pr["base"] != "main" || pr["head"] != branch {
+		t.Fatal(pr)
+	}
+}
+
 func TestInteractiveExchangeRetriesHistoryAndReturnsOnlyMissingTracking(t *testing.T) {
 	e := newGitEntry(t)
 	succeeds := func(r protocol.MemberResult, payload []byte) (map[string]any, []byte) {

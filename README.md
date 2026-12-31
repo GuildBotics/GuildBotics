@@ -130,7 +130,10 @@ Examples:
 
 Points an agent may miss:
 
-- Ticket work and `guildbotics member git` act on code host repositories: create the repository in **Settings → Repositories** and point your checkout's `origin` at the repository's **Clone URL**.
+- Ticket work and `guildbotics member git` use repositories on the built-in code host. To go from an empty repository without an upstream to your first pull request, follow these steps.
+  1. Create the repository in **Settings → Repositories**. In your local Git repository, run `git remote add origin <clone-url>` with the **Clone URL**. If `origin` already exists, change its destination with `git remote set-url origin <clone-url>`.
+  2. Check out the default branch (for example, `main`) locally and make a first commit if needed. From the repository root, run `guildbotics member git push --person alice --repo-path . --workspace-mode current`, replacing `alice` with your member's ID. A direct push to the default branch is allowed only when it creates the branch.
+  3. Describe the next change in a ticket, assign it to the member and set **Progress** to **Ready**. With patrol enabled, the member works on a ticket branch and opens a pull request against the default branch.
 - Commands start in a private directory for each run on the Hub or another runner. The host environment and local checkout stay on the device. Files selected in the editor are read-only. Network access requires permission in the workspace's `intelligences/agent_environment.yml`.
 - With a GitHub upstream, every member that authors pull requests needs its own GitHub account; dependency alerts need Dependabot alerts read access.
 
