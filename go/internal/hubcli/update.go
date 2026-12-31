@@ -116,7 +116,7 @@ func (e cliEntry) hubAutoUpdate(ctx context.Context, checkout string, once bool)
 	}
 	if platform == "Windows" {
 		home = os.Getenv("USERPROFILE")
-		checkout = filepath.FromSlash(base.GitPath(checkout))
+		checkout = base.DisplayPath(checkout)
 	}
 	dir, current, marker := base.HubBuilds(strings.ToLower(platform), home, os.Getenv("XDG_STATE_HOME"), instance)
 	updater := &hubUpdater{cliEntry: e, checkout: checkout, instance: instance, dir: dir,
@@ -293,7 +293,7 @@ func (h *hubUpdater) command(ctx context.Context, program, input, waiting string
 		if failure.ExitCode() < 0 {
 			code = "by a signal"
 		}
-		return "", fmt.Errorf("%s %s exited %s", filepath.Base(program), args[0], code)
+		err = fmt.Errorf("%s %s exited %s", filepath.Base(program), args[0], code)
 	}
 	return strings.TrimSpace(string(result)), err
 }

@@ -70,6 +70,12 @@ type MemberResult struct {
 	Metadata map[string]any `json:"-"`
 }
 
+// ErrorText returns the diagnostic without the CLI formatting so the
+// caller can report it as an error or a warning.
+func (r MemberResult) ErrorText() string {
+	return strings.TrimRight(strings.TrimPrefix(r.Stderr, "Error: "), " \t\r\n")
+}
+
 func (r MemberResult) MarshalJSON() ([]byte, error) {
 	value := map[string]any{}
 	maps.Copy(value, r.Metadata)

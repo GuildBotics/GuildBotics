@@ -4,13 +4,11 @@ import (
 	"io"
 	"path/filepath"
 	"slices"
-	"strings"
 	"time"
 
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/branvil"
 	capability "guildbotics/go/internal/member"
-	"guildbotics/go/internal/observability"
 	"guildbotics/go/internal/protocol"
 	"guildbotics/go/internal/server/ops/membergit"
 )
@@ -62,7 +60,7 @@ func (s *session) gitWorkspace() (*membergit.Workspace, func()) {
 		Clones:    filepath.Join(s.service.Workspace, ".guildbotics", "local", "clones", s.person.PersonID),
 		Processes: s.service.processes, Code: code, Tickets: tickets, Guard: s.guard,
 		Name: name, Email: email, Language: s.language, Deadline: time.Now().Add(Timeout),
-		RenderError: func(err error) string { return errorText(err, s.language, s.mask) },
+		RenderError: func(err error) string { return renderError(err, s.language, s.mask, false).ErrorText() },
 	}
 	if s.holder != "" {
 		w.Claim = func(repo, branch string) ([2]string, error) {
@@ -80,13 +78,6 @@ func (s *session) gitWorkspace() (*membergit.Workspace, func()) {
 		w.Cwd, w.Work = inv.Cwd, &[2]string{inv.WorkKind, inv.WorkIdentity}
 	}
 	return w, func() { closeCode(); closeTickets() }
-}
-
-// errorText is an error as the member reads it, without the "Error: "
-// prefix of a command's diagnostic.
-func errorText(err error, language string, mask observability.Redactor) string {
-	text := renderError(err, language, mask, false).Stderr
-	return strings.TrimSuffix(strings.TrimPrefix(text, "Error: "), "\n")
 }
 
 func (s *session) git() (answer, error) {

@@ -69,7 +69,10 @@ case "$name" in
             build)
                 if [ -f "$FAKE_ROOT/start-during-build" ]; then touch "$FAKE_ROOT/service-running"; fi
                 if [ -f "$FAKE_ROOT/stop-during-build" ]; then rm -f "$FAKE_ROOT/service-running"; fi
-                [ ! -f "$FAKE_ROOT/fail-build" ] || exit 1
+                if [ -f "$FAKE_ROOT/fail-build" ]; then
+                    cat "$FAKE_ROOT/fail-build"
+                    exit 1
+                fi
                 mkdir -p "$GOCACHE" "$GOMODCACHE"
                 while [ "$1" != -o ]; do shift; done
                 # A build is this stub marked with the commit's build-id and, like

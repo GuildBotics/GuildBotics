@@ -258,8 +258,10 @@ func (h *hubUpdater) apply(ctx context.Context, sha, workspace, marker, reason, 
 		return err
 	}
 	output, err := h.command(ctx, h.shell, "", sha, "scripts/hub-server.sh", "update")
-	if err == nil {
+	if output != "" {
 		fmt.Fprintln(h.stdout, output)
+	}
+	if err == nil {
 		h.state.Result = "success"
 	} else {
 		phase("--clear")
