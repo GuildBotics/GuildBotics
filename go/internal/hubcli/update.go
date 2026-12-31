@@ -9,6 +9,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"maps"
 	"os"
@@ -270,7 +271,9 @@ func (h *hubUpdater) command(ctx context.Context, program, input, waiting string
 	}
 	command.Stdin = strings.NewReader(input)
 	if program != "git" && program != "plutil" {
-		command.Stderr = h.stderr
+		// Windows opens the log for appending only, which Git Bash cannot
+		// write to. Hide the file, so that the output goes through a pipe.
+		command.Stderr = struct{ io.Writer }{h.stderr}
 	}
 	var result []byte
 	var err error
