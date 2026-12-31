@@ -118,7 +118,7 @@ func (e cliEntry) hubAutoUpdate(ctx context.Context, checkout string, once bool)
 		home = os.Getenv("USERPROFILE")
 		checkout = filepath.FromSlash(base.GitPath(checkout))
 	}
-	dir, current, marker := hubtask.Builds(strings.ToLower(platform), home, os.Getenv("XDG_STATE_HOME"), instance)
+	dir, current, marker := base.HubBuilds(strings.ToLower(platform), home, os.Getenv("XDG_STATE_HOME"), instance)
 	updater := &hubUpdater{cliEntry: e, checkout: checkout, instance: instance, dir: dir,
 		current: current, marker: marker,
 		shell: "sh", gitExe: "git", wait: wait, settings: make(map[string]*string)}

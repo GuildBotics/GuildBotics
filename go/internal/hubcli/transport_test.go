@@ -334,6 +334,25 @@ func TestCLIServiceWritesOnlyOneRequestAndPreservesServerRefusals(t *testing.T) 
 	}
 }
 
+func TestCLIProbeDistinguishesServingFromDraining(t *testing.T) {
+	for _, phase := range []string{"preparing", "draining"} {
+		p := newCLIPeer(t, func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/hub-status" {
+				t.Error(r.URL.Path)
+			}
+			fmt.Fprintf(w, "{\"operation\":{\"phase\":%q}}", phase)
+		})
+		out, err := basetest.Command(t, "guildbotics", p.env, "server", "hub-probe", "--serving").CombinedOutput()
+		if phase == "draining" {
+			if err == nil || len(out) != 0 {
+				t.Fatalf("draining probe: %v %s", err, out)
+			}
+		} else if err != nil || strings.TrimSpace(string(out)) != strconv.Itoa(os.Getpid()) {
+			t.Fatalf("serving probe: %v %s", err, out)
+		}
+	}
+}
+
 func TestCLIStopAuthenticatesAndRecordsServiceIntentAtTheRunningPort(t *testing.T) {
 	t.Parallel()
 	var mu sync.Mutex

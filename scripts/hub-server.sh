@@ -156,7 +156,7 @@ hold_switch() {
     esac
 }
 take_over() {
-    [ "$action" = recover ] && [ -f "$pending" ] || return 1
+    [ "$action" = recover ] || return 1
     # An unmarked operation may be snapshot cleanup or still starting.
     set -- "$lock"/live.*.owner
     [ "$#" = 1 ] && [ -d "$1" ] || return 1
@@ -165,8 +165,10 @@ take_over() {
     # Claim exactly the observed generation. Two recoveries cannot both win.
     rmdir "$1"
 }
-if ! mkdir "$lock" 2>/dev/null && ! take_over; then
-    fail "Another Hub operation holds $lock. Wait for it to finish and try again."
+resumed=false
+if ! mkdir "$lock" 2>/dev/null; then
+    take_over || fail "Another Hub operation holds $lock. Wait for it to finish and try again."
+    resumed=true
 fi
 owner=
 stage=setup
@@ -683,9 +685,14 @@ finish_files() {
     done <"$list"
     if [ "$1" = rollback ]; then rm -f "$list"; fi
 }
-complete_activation() {
+# A serving job may already have written new data. Retire any exchange
+# journal with the recovery pair so a later rollback cannot replay it.
+finish_switch() {
     finish_files commit || return
-    rm -f "$pending" "$next" "$journal.committed" || return
+    rm -f "$pending" "$next" "$journal.committed"
+}
+complete_activation() {
+    finish_switch || return
     # Activation is committed: cleanup must not block asset installation or
     # turn a successful update into a failure in the automatic update loop.
     activation_install_status=0
@@ -694,6 +701,17 @@ complete_activation() {
         printf 'Snapshot cleanup deferred. After the environment build finishes, run: %s environment prune\n' "$(cli_hint)" >&2
     fi
     return "$activation_install_status"
+}
+keep_previous() {
+    finish_switch || return
+    printf 'The update was not applied. The previous build is running again. Run: %s update\n' "$self" >&2
+}
+confirm_previous() {
+    # Use the candidate for this probe: the old CLI may predate --serving.
+    holder=$("$next" server hub-probe --serving) &&
+        [ -n "$holder" ] && [ "$holder" = "$(job_pid)" ] ||
+        fail "Cannot confirm the previous Hub is still serving. Wait for shutdown to finish. Run: $self recover"
+    keep_previous
 }
 rollback() {
     # The start failed before its authenticated readiness was observed.
@@ -709,7 +727,7 @@ rollback() {
         printf 'The previous build cannot check the live data. Backups: %s. Decide what to restore before restarting.\n' "$backups" >&2
         return 1
     fi
-    start_agent && rm -f "$pending" "$next"
+    start_agent && keep_previous
 }
 
 if [ "$action" != install ]; then
@@ -859,7 +877,11 @@ case "$action" in
         stop_start=$(now_ms)
         printf "Hub preparation: %s ms\n" "$((stop_start - preparation_start))"
         mv -f "$lock/update-from$ext" "$pending"
-        stop_agent "$(native "$hub/service-before")" update 1
+        if ! stop_agent "$(native "$hub/service-before")" update 1; then
+            # Only withdraw the pair if the installed job is still serving.
+            confirm_previous
+            exit 1
+        fi
         assert_stopped "$current"
         stage="activating the new build"
         if upgrade_live "$candidate" &&
@@ -868,7 +890,7 @@ case "$action" in
             complete_activation
             printf 'Hub updated to %s.\n' "$revision"
         else
-            if rollback; then printf 'The previous build is running again.\n' >&2; fi
+            rollback
             exit 1
         fi
         ;;
@@ -880,14 +902,24 @@ case "$action" in
         ;;
     recover)
         stage=recovery
-        [ -f "$pending" ] || fail "There is no interrupted update to recover."
+        if [ ! -f "$pending" ]; then
+            "$resumed" || fail "There is no interrupted update to recover."
+            # An interrupted preparation may have left a partial candidate.
+            rm -f "$next"
+            printf 'Cleared the interrupted operation. No switch is pending. Run: %s update\n' "$self"
+            exit 0
+        fi
         # File.Move can be interrupted after retiring the mapped image.
         if [ "$os" = Windows ] && [ ! -e "$current" ]; then
             if [ -f "$journal.committed" ]; then point_current "$next"
             else point_current "$pending"; fi
         fi
         if agent_ready; then
-            complete_activation
+            # A reboot can also bring the old job back before the switch.
+            active=$(built_from "$current")
+            previous=$(built_from "$pending")
+            if [ "$active" = "$previous" ]; then confirm_previous
+            else complete_activation; fi
         elif [ -f "$journal.committed" ]; then
             unload
             assert_stopped "$current"

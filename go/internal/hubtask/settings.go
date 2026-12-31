@@ -1,35 +1,12 @@
-// Package hubtask locates installed Hub builds and reads Windows task settings.
+// Package hubtask reads Windows task settings.
 package hubtask
 
 import (
-	"cmp"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 )
-
-// StateDir holds Windows Hub instances under the user's profile.
-const StateDir = ".guildbotics-hub"
-
-// Builds locates the active build and the copy kept during a switch.
-// Both stay in the service directory even with external build storage.
-func Builds(platform, home, stateHome, instance string) (dir, current, previous string) {
-	root := filepath.Join(home, "Library", "Application Support", "GuildBotics")
-	ext := ""
-	switch platform {
-	case "windows":
-		root = filepath.Join(home, StateDir)
-		ext = ".exe"
-	case "linux":
-		root = filepath.Join(cmp.Or(stateHome, filepath.Join(home, ".local", "state")), "guildbotics")
-	}
-	if instance != "" {
-		instance = "-" + instance
-	}
-	dir = filepath.Join(root, "Hub"+instance)
-	return dir, filepath.Join(dir, "builds", "current"+ext), filepath.Join(dir, "builds", "update-from"+ext)
-}
 
 type Settings struct {
 	Env        map[string]string

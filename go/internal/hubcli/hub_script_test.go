@@ -432,6 +432,64 @@ func TestHubScriptUpdateRequiresTheRecordedSigningIdentity(t *testing.T) {
 		filepath.Join(h.root, "branvil")+"</string>")
 }
 
+func TestHubScriptRetriesAfterFailedStop(t *testing.T) {
+	h := newScriptHub(t)
+	h.operation("install", true)
+	h.commit("new", 10)
+	h.write("fail-stop", "")
+	requireHubText(t, h.operation("update", false), "stopping the previous build")
+	h.current("old")
+	requireHubFile(t, filepath.Join(h.root, "holder"), true)
+	for _, name := range []string{"update-from", "update-to"} {
+		requireHubFile(t, h.buildFile(name), false)
+	}
+	h.remove("fail-stop")
+	h.operation("update", true)
+	h.current("new")
+}
+
+func TestHubScriptPreservesRecoveryWhileStopDrains(t *testing.T) {
+	h := linuxHub(t)
+	h.operation("install", true)
+	h.commit("new", 10)
+	h.write("fail-stop", "")
+	h.write("draining", "")
+	h.operation("update", false)
+	requireHubFile(t, h.buildFile("update-from"), true)
+	requireHubText(t, h.operation("recover", false), "Wait")
+	requireHubFile(t, h.buildFile("update-from"), true)
+	h.current("old")
+	h.remove("holder")
+	h.remove("draining")
+	h.operation("recover", true)
+	h.current("new")
+}
+
+func TestHubScriptPersistentOperationNoticeRunsRecover(t *testing.T) {
+	h := newScriptHub(t)
+	h.operation("install", true)
+	lock := filepath.Join(h.state, "operation")
+	writeFixture(t, filepath.Join(lock, "live.fixture"), "", 0600)
+	if err := os.Mkdir(filepath.Join(lock, "live.fixture.owner"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	h.operation("auto-once", true)
+	// Age the recorded episode without waiting for the notification interval.
+	state := h.updateState()
+	episode := state.Blockers["operation"]
+	episode.Since = 1
+	state.Blockers["operation"] = episode
+	raw, err := json.Marshal(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFixture(t, filepath.Join(h.state, "auto-update.json"), string(raw), 0600)
+	h.operation("auto-once", true)
+	h.guided(h.otherHubSettings(), h.read("notifications"), "Next: run ", ".\n", "")
+	requireHubFile(t, lock, false)
+	h.current("old")
+}
+
 func TestHubScriptRecoverLeavesUnknownOperationAlone(t *testing.T) {
 	h := newScriptHub(t)
 	h.operation("install", true)
@@ -449,7 +507,9 @@ func TestHubScriptRecoverLeavesUnknownOperationAlone(t *testing.T) {
 }
 
 func TestHubScriptRecoverDuringSwitch(t *testing.T) {
-	for stage, setup := range map[string]func(*testing.T) scriptHub{"stop": linuxHub, "upgrade": newScriptHub} {
+	for stage, setup := range map[string]func(*testing.T) scriptHub{
+		"prepare": newScriptHub, "before-stop": linuxHub, "stop": linuxHub, "upgrade": newScriptHub,
+	} {
 		t.Run(stage, func(t *testing.T) {
 			h := setup(t)
 			h.operation("install", true)
@@ -483,7 +543,8 @@ func TestHubScriptRecoverDuringSwitch(t *testing.T) {
 			lock := filepath.Join(h.state, "operation")
 			requireHubText(t, h.operation("recover", false), "Wait")
 			requireHubFile(t, lock, true)
-			requireHubFile(t, filepath.Join(h.root, "holder"), false)
+			stillRunning := stage == "prepare" || stage == "before-stop"
+			requireHubFile(t, filepath.Join(h.root, "holder"), stillRunning)
 			h.current("old")
 			if err := cmd.Process.Kill(); err != nil {
 				t.Fatal(err)
@@ -498,7 +559,17 @@ func TestHubScriptRecoverDuringSwitch(t *testing.T) {
 				t.Log(lines.Text())
 			}
 			requireHubFile(t, lock, true)
-			h.operation("recover", true)
+			out := h.operation("recover", true)
+			if stillRunning {
+				h.current("old")
+				requireHubFile(t, lock, false)
+				requireHubFile(t, h.buildFile("update-from"), false)
+				requireHubFile(t, h.buildFile("update-to"), false)
+				if stage == "before-stop" {
+					requireHubText(t, out, "not applied")
+				}
+				h.guided(h.otherHubSettings(), out, "Run: ", "\n", "")
+			}
 			h.current("new")
 			requireHubFile(t, filepath.Join(h.root, "holder"), true)
 			requireHubFile(t, lock, false)
@@ -661,6 +732,7 @@ func TestHubScriptAutoUpdateSavesServiceIntentAtStop(t *testing.T) {
 		{"respect a start during build", "start-during-build", "new", "success", false, true},
 		{"old build does not report service intent", "no-service-state", "new", "success", true, false},
 		{"failed build does not stop or resume service", "fail-build", "old", "failed", false, false},
+		{"failed stop leaves the update retryable", "fail-stop", "old", "failed", false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newScriptHub(t)
@@ -687,6 +759,11 @@ func TestHubScriptAutoUpdateSavesServiceIntentAtStop(t *testing.T) {
 			expectResume := tc.wantRunning && tc.marker != "fail-start"
 			if strings.Contains(actions, "service|start") != expectResume {
 				t.Fatalf("unexpected service resume:\n%s", actions)
+			}
+			if tc.marker == "fail-stop" {
+				h.remove("fail-stop")
+				h.guided(h.otherHubSettings(), h.read("notifications"), "Check the Hub log and run ", " if needed", "")
+				h.current("new")
 			}
 			if tc.marker == "fail-build" {
 				requireHubText(t, actions, "server|hub-phase|--clear")
@@ -1106,6 +1183,7 @@ func TestHubScriptCopyUsesSeparateLaunchAgentAndStorage(t *testing.T) {
 	requireHubFile(t, filepath.Join(storage, "Hub"), false)
 	requireHubFile(t, h.plist(), false)
 
+	old := readHubFixture(t, current)
 	h.remote()
 	h.publishCandidate("new")
 	h.write("fail-prune", "")
@@ -1152,7 +1230,7 @@ func TestHubScriptCopyUsesSeparateLaunchAgentAndStorage(t *testing.T) {
 	}
 
 	pending := filepath.Join(state, "builds", "update-from")
-	writeFixture(t, pending, "interrupted", 0o700)
+	writeFixture(t, pending, old, 0o700)
 	h.operationWith(copyEnv, "auto-once", true)
 	notice = h.read("notifications")
 	requireHubText(t, notice, "Hub copy copy (GUILDBOTICS_HUB_INSTANCE=copy) ")
@@ -1165,7 +1243,7 @@ func TestHubScriptCopyUsesSeparateLaunchAgentAndStorage(t *testing.T) {
 		{out, "Run: ", "\n"},
 		{recovery, "Next: run ", ".\n"},
 	} {
-		writeFixture(t, pending, "interrupted", 0o700)
+		writeFixture(t, pending, old, 0o700)
 		h.guided(otherHub, guidance.output, guidance.before, guidance.after, "")
 		requireHubFile(t, pending, false)
 		if strings.Contains(h.read("calls"), "Hub-other") {
@@ -1553,6 +1631,24 @@ func TestHubLinuxRollback(t *testing.T) {
 	h.current("new")
 }
 
+func TestHubScriptRecoverKeepsWritesOfRestartedPreviousBuild(t *testing.T) {
+	h := linuxHub(t)
+	h.operation("install", true)
+	writeFixture(t, h.buildFile("update-from"), readHubFixture(t, h.buildFile("current")), 0700)
+	writeFixture(t, h.buildFile("update-to"), readHubFixture(t, h.buildFile("current")), 0700)
+	dir := filepath.Join(h.root, ".hub-upgrade-example")
+	h.write("record", "written after restart")
+	h.write(".hub-upgrade-example/old.tmp", "before")
+	writeFixture(t, h.buildFile("update-files.list"), dir+"\nrecord\n", 0600)
+	requireHubText(t, h.operation("recover", true), "not applied")
+	if got := h.read("record"); got != "written after restart" {
+		t.Fatal(got)
+	}
+	requireHubFile(t, dir, false)
+	requireHubFile(t, h.buildFile("update-files.list"), false)
+	requireHubFile(t, h.buildFile("update-from"), false)
+}
+
 func TestHubScriptRecoversInterruptedFileExchange(t *testing.T) {
 	for _, committed := range []bool{false, true} {
 		t.Run(fmt.Sprint(committed), func(t *testing.T) {
@@ -1575,7 +1671,10 @@ func TestHubScriptRecoversInterruptedFileExchange(t *testing.T) {
 				want = "new"
 			}
 			writeFixture(t, h.buildFile(list), dir+"\nrecord\n", 0o600)
-			h.operation("recover", true)
+			out := h.operation("recover", true)
+			if !committed {
+				requireHubText(t, out, "not applied")
+			}
 			h.current(want)
 			if got := h.read("record"); got != want {
 				t.Fatalf("record=%s want %s", got, want)

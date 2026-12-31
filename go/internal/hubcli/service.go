@@ -43,21 +43,32 @@ func (e cliEntry) owner(ctx context.Context, data string, running *protocol.Runn
 	return owner, nil
 }
 
-func (e cliEntry) probe(ctx context.Context, ready bool) (int, error) {
+func (e cliEntry) probe(ctx context.Context, ready, serving bool) (int, error) {
 	data, holder, err := e.running()
 	if err != nil {
 		return 1, err
 	}
 	if holder == nil {
-		if ready {
+		if ready || serving {
 			return 1, nil
 		}
 		return 0, nil
 	}
-	if ready {
+	if ready || serving {
 		owner, err := client.ConnectLocal(ctx, data, holder.Port, e.language)
 		if err != nil || owner == nil {
 			return 1, err
+		}
+		// The proof endpoint stays available while the Hub drains work.
+		if serving {
+			var status struct {
+				Operation *struct {
+					Phase string `json:"phase"`
+				} `json:"operation"`
+			}
+			if err := owner.Get(ctx, "/hub-status", &status); err != nil || status.Operation != nil && status.Operation.Phase == "draining" {
+				return 1, err
+			}
 		}
 		current, err := protocol.Running(data, e.language)
 		if err != nil || current == nil || *current != *holder {

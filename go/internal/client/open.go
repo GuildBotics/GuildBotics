@@ -7,12 +7,9 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"os"
-	"path/filepath"
 	"runtime"
 
 	"guildbotics/go/internal/base"
-	"guildbotics/go/internal/hubtask"
 	"guildbotics/go/internal/protocol"
 )
 
@@ -61,15 +58,15 @@ func ownerConnection(ctx context.Context, m Machine) (*OwnerClient, error) {
 	if err != nil {
 		return nil, err
 	}
-	owner, err := ConnectLocal(ctx, data, port, language)
+	owner, local, err := connectLocal(ctx, data, port, language)
 	if err != nil {
 		return nil, err
 	}
 	if owner == nil {
 		// A pending local switch can leave even the active executable missing.
-		if home := base.UserHome(m.Env.Lookup); home != "" {
-			_, _, marker := hubtask.Builds(runtime.GOOS, home, m.Env.get("XDG_STATE_HOME"), m.Env.get("GUILDBOTICS_HUB_INSTANCE"))
-			if file, err := os.Stat(marker); err == nil && filepath.IsAbs(marker) && file.Mode().IsRegular() {
+		if home := base.UserHome(m.Env.Lookup); local && home != "" {
+			dir, _, marker := base.HubBuilds(runtime.GOOS, home, m.Env.get("XDG_STATE_HOME"), m.Env.get("GUILDBOTICS_HUB_INSTANCE"))
+			if base.Area(dir).IsFile(marker) {
 				return nil, errors.New(base.T(language, "cli.server.update_interrupted"))
 			}
 		}
