@@ -6,6 +6,9 @@ import (
 	"path/filepath"
 )
 
+// Cmd is the child process configured by Command.
+type Cmd = exec.Cmd
+
 // Command is how code below the entry points starts a child process:
 // program is an absolute path the entry resolved, and env and dir are built
 // for the child, never this process's own, which a nil Env or empty Dir

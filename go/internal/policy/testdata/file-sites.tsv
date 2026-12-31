@@ -27,6 +27,9 @@ component	go/internal/base/files.go atomicWrite os.MkdirAll x1
 component	go/internal/base/files.go atomicWrite os.Remove x1
 component	go/internal/base/files.go atomicWrite os.Rename x1
 component	go/internal/base/files_unix.go OpenDeletable os.OpenFile x1
+component	go/internal/base/files_unix.go RequestFile os.CreateTemp x1
+component	go/internal/base/files_unix.go RequestFile os.Remove x1
+component	go/internal/base/files_windows.go PrivateDirectory os.MkdirAll x1
 component	go/internal/base/home.go <package> os.Lstat x1
 component	go/internal/base/home.go <package> os.Open x1
 device	go/internal/base/home.go <package> path x1
@@ -312,7 +315,7 @@ transfer	go/internal/hubcli/data.go cliEntry.restoreHub os.Remove x1
 transfer	go/internal/hubcli/data.go cliEntry.restoreHub os.RemoveAll x3
 transfer	go/internal/hubcli/data.go cliEntry.restoreHub os.Rename x2
 transfer	go/internal/hubcli/data.go cliEntry.restoreHub path x4
-transfer	go/internal/hubcli/data.go copyLocked os.Open x1
+transfer	go/internal/hubcli/data.go copyLocked os.OpenFile x1
 transfer	go/internal/hubcli/data.go copyRecords os.MkdirAll x2
 transfer	go/internal/hubcli/data.go copyRecords os.OpenFile x1
 transfer	go/internal/hubcli/data.go copyRecords path x1
@@ -420,8 +423,7 @@ asset	go/internal/server/api/hub_status.go API.hubStatus os.ReadFile x1
 device	go/internal/server/api/hub_status.go hubCheck os.ReadFile x1
 device	go/internal/server/api/machines.go API.machines os.ReadFile x1
 managed	go/internal/server/api/member.go API.memberRedactionKeys path x1
-named	go/internal/server/api/member.go memberInput.close os.Remove x1
-named	go/internal/server/api/member.go readMemberInput os.CreateTemp x1
+named	go/internal/server/api/member.go readMemberInput base.RequestFile x1
 managed	go/internal/server/api/notes.go API.notes path x1
 managed	go/internal/server/api/scheduler.go API.schedulerStartError path x1
 transfer	go/internal/server/api/storage.go API.moveStorage os.Lstat x1
@@ -528,6 +530,7 @@ device	go/internal/server/ops/toollogin/service.go Service.Outcome base.AtomicWr
 device	go/internal/server/ops/toollogin/service.go Service.Outcome os.Remove x1
 device	go/internal/server/ops/toollogin/service.go Service.Status os.Stat x1
 managed	go/internal/server/server.go Server.activeAgents path x1
+device	go/internal/server/server.go Start base.PrivateDirectory x1
 fixture	go/internal/server/servertest/servertest.go New os.MkdirAll x1
 fixture	go/internal/server/servertest/servertest.go New os.ReadFile x1
 device	go/internal/workspace/identity.go EnsureDeviceIdentity base.AtomicWrite x1

@@ -12,6 +12,20 @@ import (
 // StartTree keeps a child and its descendants in a job until Wait and the
 // returned cleanup. Only this process holds the handle, including on a crash.
 func StartTree(cmd *exec.Cmd) (func(), error) {
+	// Git and the Hub runner receive absolute data paths. CreateProcess
+	// still limits the initial working directory, even with long paths
+	// enabled in the child. Keep deep data roots out of that argument.
+	cwd, err := windows.UTF16FromString(cmd.Dir)
+	if err != nil {
+		return nil, err
+	}
+	if len(cwd) > windows.MAX_PATH {
+		dir, err := windows.GetSystemDirectory()
+		if err != nil {
+			return nil, err
+		}
+		cmd.Dir = dir
+	}
 	job, err := windows.CreateJobObject(nil, nil)
 	if err != nil {
 		return nil, err

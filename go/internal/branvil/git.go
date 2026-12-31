@@ -8,7 +8,6 @@ import (
 	"io"
 	"log/slog"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -97,7 +96,7 @@ func gitStartError(ctx context.Context, command string, err error) *AppError {
 
 // Git must handle long paths before it opens any configuration file:
 // the service's own global config can itself be beyond MAX_PATH.
-func (g *Git) command(ctx context.Context, args, env []string) *exec.Cmd {
+func (g *Git) command(ctx context.Context, args, env []string) *base.Cmd {
 	global := g.layout.GitConfig()
 	if runtime.GOOS == "windows" {
 		global = "/dev/null"
@@ -585,7 +584,7 @@ type gitActivity struct {
 	interrupted bool
 }
 
-func (g *Git) start(cmd *exec.Cmd, dir string) (func(bool), error) {
+func (g *Git) start(cmd *base.Cmd, dir string) (func(bool), error) {
 	track := runtime.GOOS == "windows" && dir != ""
 	if track {
 		g.mu.Lock()

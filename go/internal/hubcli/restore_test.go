@@ -323,7 +323,7 @@ func TestRestoreReceivedBackupStartsAHubElsewhere(t *testing.T) {
 	// named after the old code host directory.
 	moved := place("moved")
 	if runtime.GOOS == "windows" {
-		moved = place(join(strings.Repeat("a", 110), strings.Repeat("b", 110), "moved"))
+		moved = place(join(strings.Repeat("a", 130), strings.Repeat("b", 130), "moved"))
 	}
 	moved.keys = src.keys
 	if out := run(moved, 1, "server", "hub-data", "restore", "--from", generation,
