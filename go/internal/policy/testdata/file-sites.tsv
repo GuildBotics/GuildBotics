@@ -265,6 +265,7 @@ device	go/internal/environment/language_other.go OSTimeZone os.Readlink x1
 asset	go/internal/environment/recipe.go LoadRecipe os.ReadFile x2
 transfer	go/internal/environment/relocation/runtime.go RuntimeMove.Apply base.AtomicWrite x1
 transfer	go/internal/environment/relocation/runtime.go RuntimeMove.Snapshots os.Lstat x1
+transfer	go/internal/environment/relocation/runtime.go RuntimeMove.Snapshots filepath.EvalSymlinks x1
 transfer	go/internal/environment/relocation/runtime.go RuntimeMove.disks os.Lstat x1
 transfer	go/internal/environment/relocation/runtime.go RuntimeMove.disks os.ReadDir x1
 image	go/internal/environment/runfiles.go PruneRunFiles os.Lstat x1

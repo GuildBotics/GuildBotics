@@ -51,7 +51,7 @@ func TestRelocateCopiedHub(t *testing.T) {
 	must(workspace.WriteActive(data, before))
 	// Windows can hold one directory in two cases.
 	must(workspace.Register(data, respelled(before)))
-	must(workspace.Register(data, next))
+	must(workspace.Register(data, respelled(next)))
 	second, secondNext := filepath.Join(old, "second"), realTempDir(t)
 	must(workspace.Register(data, second))
 	keys := &relocationKeys{}
@@ -140,12 +140,12 @@ func TestRelocateCopiedHub(t *testing.T) {
 		defer svc.Close()
 		must(change(svc))
 	}
-	assign(func(svc *branvil.Service) error { return svc.RegisterExecutionRoot(next, "Other") })
+	assign(func(svc *branvil.Service) error { return svc.RegisterExecutionRoot(respelled(next), "Other") })
 	run(1)
 	if kept, err := os.ReadFile(activePath); err != nil || !bytes.Equal(kept, original) {
 		t.Fatalf("changed selection: %s %v", kept, err)
 	}
-	assign(func(svc *branvil.Service) error { return svc.ForgetExecutionRoot(next) })
+	assign(func(svc *branvil.Service) error { return svc.ForgetExecutionRoot(respelled(next)) })
 	moved := func() {
 		t.Helper()
 		run(0)
@@ -199,7 +199,7 @@ func relocationRuntime(ctx context.Context, c *vmtest.Checks, home, root string)
 	dir := environment.SnapshotsDir(root)
 	if len(os.Args) > 2 {
 		rows, err := vmtest.Rows(ctx)
-		// Windows indexes the long spelling of the path.
+		// Windows indexes the long spelling of the name on disk.
 		c.Expect(err == nil && len(rows) == 1 && strings.TrimPrefix(rows[0], `\\?\`) == filepath.Join(dir, "sample"), "index %v %v", rows, err)
 		_, err = vmtest.Manifest(ctx, vmtest.SweepTag)
 		c.Expect(err == nil, "manifest %v", err)
@@ -249,7 +249,7 @@ func TestRelocateRuntime(t *testing.T) {
 	disk := filepath.Join(worker, "cache", "vmdk", "ci.vmdk")
 	writeFixture(t, disk, "RW 16 FLAT \""+filepath.Join(old, "cache", "fsmeta", "a.erofs")+"\" 0\n", 0600)
 	writeFixture(t, filepath.Join(worker, "cache", "fsmeta", "a.erofs"), "fixture", 0600)
-	args := []string{"server", "hub-data", "relocate", "--from-home", respelled(old), "--from-code-host", host, "--workspace", respelled(old) + "=" + next}
+	args := []string{"server", "hub-data", "relocate", "--from-home", respelled(old), "--from-code-host", host, "--workspace", respelled(old) + "=" + respelled(next)}
 	broken := filepath.Join(worker, "db", "msb.db")
 	writeFixture(t, broken, "invalid sqlite database", 0600)
 	out, err := basetest.Command(t, "guildbotics", env, args...).CombinedOutput()
@@ -312,7 +312,7 @@ func TestRelocateRuntimeHomeIndex(t *testing.T) {
 			if err := os.RemoveAll(old); err != nil {
 				t.Fatal(err)
 			}
-			env = env.With(base.HomeEnv, next, base.IdentityRootEnv, t.TempDir(), "GUILDBOTICS_CODE_HOST_DATA_DIR", host)
+			env = env.With(base.HomeEnv, respelled(next), base.IdentityRootEnv, t.TempDir(), "GUILDBOTICS_CODE_HOST_DATA_DIR", host)
 			for range 2 {
 				runRuntimeCLI(t, "guildbotics", env, "server", "hub-data", "relocate", "--from-home", respelled(old), "--from-code-host", host)
 				runRuntimeCLI(t, "relocation-runtime", env.With("MSB_HOME", dst), dst, "check")

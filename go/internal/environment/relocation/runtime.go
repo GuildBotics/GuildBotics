@@ -170,21 +170,30 @@ func (p *RuntimeMove) Snapshots(home, old string, moves map[string]string, worke
 		}
 		return path
 	}
-	// On Windows the runtime indexes the long spelling of a path.
-	respelled := func(path string) string {
+	// The runtime indexes the name on disk, which Windows also opens in another
+	// case, and there in its long spelling.
+	indexed := func(path string) (string, error) {
 		plain, long := strings.CutPrefix(path, `\\?\`)
-		if plain = translate(plain); long {
-			return `\\?\` + plain
+		next := translate(plain)
+		if next == plain {
+			return path, nil
 		}
-		return plain
+		if _, err := base.HostDirectory(next, false); err != nil {
+			return "", err
+		}
+		next, err := filepath.EvalSymlinks(next)
+		if long {
+			next = `\\?\` + next
+		}
+		return next, err
 	}
-	if err := moveSnapshots(tx, respelled, invalid); err != nil {
+	if err := moveSnapshots(tx, indexed, invalid); err != nil {
 		return fmt.Errorf("%s: %w", path, err)
 	}
 	return nil
 }
 
-func moveSnapshots(tx *sql.Tx, translate func(string) string, invalid error) error {
+func moveSnapshots(tx *sql.Tx, translate func(string) (string, error), invalid error) error {
 	rows, err := tx.Query("SELECT artifact_path, group_path, digest FROM snapshot_index")
 	if err != nil {
 		return err
@@ -192,6 +201,7 @@ func moveSnapshots(tx *sql.Tx, translate func(string) string, invalid error) err
 	defer rows.Close()
 	type record struct {
 		path   string
+		next   string
 		group  sql.NullString
 		digest string
 	}
@@ -203,12 +213,14 @@ func moveSnapshots(tx *sql.Tx, translate func(string) string, invalid error) err
 			return err
 		}
 		indexed[r.path] = r.digest
-		if next := translate(r.path); next != r.path {
-			if _, err := base.HostDirectory(next, false); err != nil {
-				return err
-			}
+		if r.next, err = translate(r.path); err != nil {
+			return err
+		}
+		if r.next != r.path {
 			if r.group.Valid {
-				r.group.String = translate(r.group.String)
+				if r.group.String, err = translate(r.group.String); err != nil {
+					return err
+				}
 			}
 			edits = append(edits, r)
 		}
@@ -217,15 +229,14 @@ func moveSnapshots(tx *sql.Tx, translate func(string) string, invalid error) err
 		return err
 	}
 	for _, r := range edits {
-		next := translate(r.path)
-		if digest, ok := indexed[next]; ok {
+		if digest, ok := indexed[r.next]; ok {
 			if digest != r.digest {
 				return invalid
 			}
 			_, err = tx.Exec("DELETE FROM snapshot_index WHERE artifact_path=?", r.path)
 		} else {
-			indexed[next] = r.digest
-			_, err = tx.Exec("UPDATE snapshot_index SET artifact_path=?, group_path=? WHERE artifact_path=?", next, r.group, r.path)
+			indexed[r.next] = r.digest
+			_, err = tx.Exec("UPDATE snapshot_index SET artifact_path=?, group_path=? WHERE artifact_path=?", r.next, r.group, r.path)
 		}
 		if err != nil {
 			return err

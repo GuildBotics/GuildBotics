@@ -59,6 +59,9 @@ func (e cliEntry) relocate(data, host string, args relocation) error {
 			named = append(named, path)
 		}
 		moves[old] = next
+		// A record that names the target already takes this spelling too, so
+		// that two of one directory are seen as one.
+		moves[next] = next
 	}
 	selectRoots, err := workspace.RelocateSelection(data, e.language, moves, invalid)
 	if err != nil {

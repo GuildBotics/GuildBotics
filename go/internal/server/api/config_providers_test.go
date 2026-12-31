@@ -516,7 +516,7 @@ func TestWorkspaceStorage(t *testing.T) {
 	if err := os.WriteFile(marker, []byte("keep"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	target := t.TempDir()
+	target := must(filepath.EvalSymlinks(t.TempDir()))
 	conflict := filepath.Join(target, ".guildbotics")
 	if err := os.Mkdir(conflict, 0700); err != nil {
 		t.Fatal(err)
