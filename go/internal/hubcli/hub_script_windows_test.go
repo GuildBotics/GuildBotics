@@ -194,8 +194,9 @@ GOCACHE="$FIXTURE_CACHE" go build -ldflags "-X 'main.source=$(cygpath -am "$PWD"
 	if err := task.Start(); err != nil {
 		t.Fatal(err)
 	}
+	// The updater gives the next step once the script has ended.
 	var updateLog []byte
-	for updates.Err() == nil && !strings.Contains(string(updateLog), "Hub update failed") {
+	for updates.Err() == nil && !strings.Contains(string(updateLog), " Next: ") {
 		time.Sleep(100 * time.Millisecond)
 		updateLog, _ = os.ReadFile(filepath.Join(state, "logs", "guildbotics-update.log"))
 	}
