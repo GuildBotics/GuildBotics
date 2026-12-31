@@ -430,6 +430,10 @@ def new_destination(root):
     edit(root / "scripts/fetch.sh", "tool-1", "tool-1 https://api.example.com/v1")
 
 
+def new_image(root):
+    edit(root / "scripts/fetch.sh", "tool-1", "tool-1\ndocker run golang:1.27.5-trixie")
+
+
 def changed_relay(root):
     edit(root / "relay.go", "keep()", "keep()\n\tsend()")
 
@@ -556,6 +560,7 @@ def text_read_nowhere(root):
         (python_metadata, "python:py-lib@1.0.0: it declares 'GPL-3.0-only'"),
         (new_asset, "file:screen/font.woff2: new, for files"),
         (new_destination, "outside:scripts/fetch.sh: it names"),
+        (new_image, "golang:1.27.5-trixie"),
         (changed_relay, "login: relay.go#Relay changed. Who can read it?"),
         (renamed_relay, "login: relay.go#Relay is gone. Who can read it?"),
         (changed_setup, "login: relay.go#setup changed. Who can read it?"),

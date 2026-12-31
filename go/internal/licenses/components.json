@@ -9600,19 +9600,19 @@
     {
       "kind": "other",
       "name": "GNU C Library startup code",
-      "version": "2.36",
+      "version": "2.41",
       "license": "LGPL-2.1-or-later WITH GNU-compiler-exception",
-      "source": "https://github.com/bminor/glibc/tree/glibc-2.36",
+      "source": "https://github.com/bminor/glibc/tree/glibc-2.41",
       "systems": [
         "linux"
       ],
       "texts": [
-        "441b16c01ba3.txt"
+        "376be0f64bfa.txt"
       ],
       "marks": [
         "/lib64/ld-linux-x86-64.so.2"
       ],
-      "note": "crt1.o, crti.o, crtn.o and libc_nonshared.a, by the linker map. The library itself is the system’s"
+      "note": "crt1.o, crti.o and crtn.o, by the linker map. The library itself is the system’s"
     },
     {
       "kind": "other",
@@ -9684,9 +9684,9 @@
     {
       "kind": "other",
       "name": "MinGW-w64 runtime",
-      "version": "10.0.0",
+      "version": "12.0.0",
       "license": "LicenseRef-MinGW-w64-runtime",
-      "source": "https://github.com/mingw-w64/mingw-w64/tree/v10.0.0/mingw-w64-crt",
+      "source": "https://github.com/mingw-w64/mingw-w64/tree/v12.0.0/mingw-w64-crt",
       "systems": [
         "windows"
       ],
@@ -9694,9 +9694,10 @@
         "6d9584e2d10c.txt"
       ],
       "marks": [
+        "GCC: 13",
         "Mingw-w64 runtime failure"
       ],
-      "note": "Startup code, libmingw32, libmingwex and the import libraries, by the linker map"
+      "note": "Debian mingw-w64-x86-64-dev supplies crt2.o, libmingw32, libmingwex and import libraries built with GCC 13. The final link uses GCC 14."
     },
     {
       "kind": "other",
