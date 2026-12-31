@@ -3,6 +3,7 @@ package branvil
 import (
 	"io"
 
+	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/branvil/store"
 )
 
@@ -39,10 +40,11 @@ func Relocate(dir, from, target string, roots map[string]string, rename func(map
 				continue
 			}
 			root := *row.ExecutionRoot
-			if dir != target && roots[root] == "" {
+			to := base.MovedPath(roots, root)
+			if dir != target && to == "" {
 				return conflict
 			}
-			if to, ok := roots[root]; ok {
+			if to != "" {
 				root = to
 				row.ExecutionRoot = &root
 				if err := w.Put(store.Workspaces, idKey(row.ID), &row); err != nil {

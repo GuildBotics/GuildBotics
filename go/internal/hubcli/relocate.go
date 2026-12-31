@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"guildbotics/go/internal/base"
@@ -36,12 +37,8 @@ func (e cliEntry) relocate(data, host string, args relocation) error {
 	if err != nil {
 		return err
 	}
-	roots, err := workspace.Registered(data)
-	if err != nil {
-		return err
-	}
 	moves := map[string]string{}
-	targets := map[string]bool{}
+	var named []string
 	for _, pair := range args.Workspace {
 		a, b, ok := strings.Cut(pair, "=")
 		if !ok {
@@ -51,22 +48,17 @@ func (e cliEntry) relocate(data, host string, args relocation) error {
 		if err != nil {
 			return err
 		}
-		// The records are matched by text, and Windows spells one path in more
-		// than one case.
-		for _, root := range roots {
-			if rel, err := filepath.Rel(root, old); err == nil && rel == "." {
-				old = root
-			}
-		}
 		next, err := base.HostDirectory(b, false)
 		if err != nil {
 			return err
 		}
-		if targets[next] || moves[old] != "" || targets[old] || moves[next] != "" || old == next {
-			return invalid
+		for _, path := range []string{old, next} {
+			if slices.ContainsFunc(named, func(other string) bool { return base.SamePath(path, other) }) {
+				return invalid
+			}
+			named = append(named, path)
 		}
 		moves[old] = next
-		targets[next] = true
 	}
 	selectRoots, err := workspace.RelocateSelection(data, e.language, moves, invalid)
 	if err != nil {

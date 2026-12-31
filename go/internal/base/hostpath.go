@@ -156,6 +156,27 @@ func HostDirectory(path string, missing bool) (string, error) {
 	return path, nil
 }
 
+// SamePath is whether two plain absolute paths, which may not exist, are one
+// name to the OS: Windows does not tell its cases apart.
+func SamePath(a, b string) bool {
+	rel, err := filepath.Rel(a, b)
+	return err == nil && rel == "."
+}
+
+// MovedPath is where moves puts the directory a record names path, or empty.
+// Records can hold one directory in several cases; the exact name goes first.
+func MovedPath(moves map[string]string, path string) string {
+	if to := moves[path]; to != "" {
+		return to
+	}
+	for from, to := range moves {
+		if SamePath(from, path) {
+			return to
+		}
+	}
+	return ""
+}
+
 // PathWithin is whether the plain absolute path is root or below it, by its
 // spelling or by the directory it opens: a case-insensitive volume, a mount
 // or a link gives one directory several names. Either may not exist yet.

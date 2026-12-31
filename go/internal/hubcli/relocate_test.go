@@ -49,6 +49,8 @@ func TestRelocateCopiedHub(t *testing.T) {
 	t.Setenv("GUILDBOTICS_CODE_HOST_DATA_DIR", host)
 	t.Setenv("LANGUAGE", "en")
 	must(workspace.WriteActive(data, before))
+	// Windows can hold one directory in two cases.
+	must(workspace.Register(data, respelled(before)))
 	must(workspace.Register(data, next))
 	second, secondNext := filepath.Join(old, "second"), realTempDir(t)
 	must(workspace.Register(data, second))
@@ -93,7 +95,7 @@ func TestRelocateCopiedHub(t *testing.T) {
 		return w.Put(store.Members, key, &m)
 	}))
 	must(svc.Close())
-	args := []string{"server", "hub-data", "relocate", "--from-home", old, "--from-code-host", oldHost, "--workspace", respelled(before) + "=" + next, "--workspace", second + "=" + secondNext}
+	args := []string{"server", "hub-data", "relocate", "--from-home", old, "--from-code-host", oldHost, "--workspace", before + "=" + next, "--workspace", second + "=" + secondNext}
 	run := func(want int) string {
 		t.Helper()
 		var out bytes.Buffer
@@ -130,7 +132,39 @@ func TestRelocateCopiedHub(t *testing.T) {
 		t.Fatal("changed webhook", err)
 	}
 	must(vault.Delete(account(dest)))
-	run(0)
+	// Two workspaces of Branvil would run in one directory.
+	assign := func(change func(*branvil.Service) error) {
+		t.Helper()
+		svc, err := branvil.Open(t.Context(), cfg, vault, "http://localhost", git)
+		must(err)
+		defer svc.Close()
+		must(change(svc))
+	}
+	assign(func(svc *branvil.Service) error { return svc.RegisterExecutionRoot(next, "Other") })
+	run(1)
+	if kept, err := os.ReadFile(activePath); err != nil || !bytes.Equal(kept, original) {
+		t.Fatalf("changed selection: %s %v", kept, err)
+	}
+	assign(func(svc *branvil.Service) error { return svc.ForgetExecutionRoot(next) })
+	moved := func() {
+		t.Helper()
+		run(0)
+		if active, err := workspace.ReadActive(data); err != nil || active != next {
+			t.Fatal(active, err)
+		}
+		svc, err := branvil.Open(t.Context(), cfg, vault, "http://localhost", git)
+		must(err)
+		defer svc.Close()
+		if name, err := svc.AgentWorkspace(next); err != nil || name != "Original" {
+			t.Fatal(name, err)
+		}
+	}
+	moved()
+	// Simulate a stop between the registry and the selection, resumed in the
+	// other case.
+	must(os.WriteFile(activePath, original, 0600))
+	args[8] = respelled(before) + "=" + next
+	moved()
 	// Simulate a stop after sealing the renamed values but before indexing them.
 	must(os.WriteFile(index, previous, 0600))
 	run(0)
@@ -143,9 +177,6 @@ func TestRelocateCopiedHub(t *testing.T) {
 	if got, ok, err := vault.Get(account(dest)); err != nil || !ok || got != value {
 		t.Fatal("missing credential", err)
 	}
-	if active, err := workspace.ReadActive(data); err != nil || active != next {
-		t.Fatal(active, err)
-	}
 	want := []string{identity, next, secondNext}
 	slices.Sort(want[1:])
 	if roots, err := liveRoots(data); err != nil || !slices.Equal(roots.Files, want) {
@@ -154,9 +185,6 @@ func TestRelocateCopiedHub(t *testing.T) {
 	svc, err = branvil.Open(t.Context(), cfg, vault, "http://localhost", git)
 	must(err)
 	defer svc.Close()
-	if name, err := svc.AgentWorkspace(next); err != nil || name != "Original" {
-		t.Fatal(name, err)
-	}
 	if sent, err := svc.SendWebhook(t.Context(), "fixture"); !sent || err != nil {
 		t.Fatal("webhook", err)
 	}

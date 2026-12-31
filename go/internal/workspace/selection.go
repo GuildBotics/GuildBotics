@@ -233,7 +233,7 @@ func RelocateSelection(data, language string, moves map[string]string, invalid e
 	seen := map[string]bool{}
 	var updated []string
 	for _, root := range roots {
-		if to := moves[root]; to != "" {
+		if to := base.MovedPath(moves, root); to != "" {
 			root = to
 		}
 		if !seen[root] {
@@ -241,7 +241,7 @@ func RelocateSelection(data, language string, moves map[string]string, invalid e
 			seen[root] = true
 		}
 	}
-	to := moves[active.Workspace]
+	to := base.MovedPath(moves, active.Workspace)
 	return func() error {
 		if !slices.Equal(roots, updated) {
 			_, err := updateRegistry(data, func([]string) ([]string, bool) { return updated, true })
