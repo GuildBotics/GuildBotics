@@ -63,6 +63,11 @@ func TestEnrollNamesTheApprovedRoles(t *testing.T) {
 	t.Cleanup(hub.Close)
 	_, port, _ := strings.Cut(hub.URL, "127.0.0.1:")
 	m, _ := enrollmentMachine(t, port)
+	// An unfinished local update must not hide a forwarded Hub on another port.
+	_, _, marker := base.HubBuilds(runtime.GOOS, m.Env.Cwd, "", "")
+	if err := base.AtomicWrite(marker, []byte("old")); err != nil {
+		t.Fatal(err)
+	}
 	var opened []string
 	m.Open = func(url string) { opened = append(opened, url) }
 	var output bytes.Buffer

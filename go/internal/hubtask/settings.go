@@ -1,5 +1,4 @@
-// Package hubtask reads the Windows Hub's installation settings. Only the
-// installer writes this file. No shell or PowerShell evaluation is involved.
+// Package hubtask reads Windows task settings.
 package hubtask
 
 import (
@@ -8,9 +7,6 @@ import (
 	"path/filepath"
 	"strings"
 )
-
-// StateDir holds Windows Hub instances under the user's profile.
-const StateDir = ".guildbotics-hub"
 
 type Settings struct {
 	Env        map[string]string

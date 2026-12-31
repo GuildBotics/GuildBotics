@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"runtime"
 
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/protocol"
@@ -57,11 +58,18 @@ func ownerConnection(ctx context.Context, m Machine) (*OwnerClient, error) {
 	if err != nil {
 		return nil, err
 	}
-	owner, err := ConnectLocal(ctx, data, port, language)
+	owner, local, err := connectLocal(ctx, data, port, language)
 	if err != nil {
 		return nil, err
 	}
 	if owner == nil {
+		// A pending local switch can leave even the active executable missing.
+		if home := base.UserHome(m.Env.Lookup); local && home != "" {
+			dir, _, marker := base.HubBuilds(runtime.GOOS, home, m.Env.get("XDG_STATE_HOME"), m.Env.get("GUILDBOTICS_HUB_INSTANCE"))
+			if base.Area(dir).IsFile(marker) {
+				return nil, errors.New(base.T(language, "cli.server.update_interrupted"))
+			}
+		}
 		// The Hub enforces the owner role on each request.
 		if owner, err = consentClient(ctx, data, port, language, "cli.server.role_missing_owner", m.Keychain(serverService, account(port)).Read); err != nil {
 			return nil, err

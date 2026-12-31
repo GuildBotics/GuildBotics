@@ -20,14 +20,20 @@ import (
 // sending authenticated requests to it. An absent credential or listener
 // yields a nil client.
 func ConnectLocal(ctx context.Context, data string, port int, language string) (*OwnerClient, error) {
+	owner, _, err := connectLocal(ctx, data, port, language)
+	return owner, err
+}
+
+// The presence of a local owner credential identifies this port even offline.
+func connectLocal(ctx context.Context, data string, port int, language string) (*OwnerClient, bool, error) {
 	token, err := os.ReadFile(filepath.Join(protocol.CredentialsDir(data, port), protocol.OwnerTokenFile))
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
+		return nil, false, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	return connect(ctx, port, string(token), language), nil
+	return connect(ctx, port, string(token), language), true, nil
 }
 
 // LocalOwner is the proven local owner for a request to the embedded code host.

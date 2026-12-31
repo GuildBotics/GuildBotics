@@ -1,6 +1,7 @@
 package base
 
 import (
+	"cmp"
 	"encoding/json/v2"
 	"fmt"
 	"path/filepath"
@@ -12,6 +13,28 @@ const (
 	HubUpdateStateFile        = "auto-update.json"
 	hubUpdateConfirmationFile = "auto-update-confirmed.json"
 )
+
+// WindowsHubStateDir holds Windows Hub instances under the user's profile.
+const WindowsHubStateDir = ".guildbotics-hub"
+
+// HubBuilds locates the active build and the copy kept during a switch.
+// Both stay in the service directory even with external build storage.
+func HubBuilds(platform, home, stateHome, instance string) (dir, current, previous string) {
+	root := filepath.Join(home, "Library", "Application Support", "GuildBotics")
+	ext := ""
+	switch platform {
+	case "windows":
+		root = filepath.Join(home, WindowsHubStateDir)
+		ext = ".exe"
+	case "linux":
+		root = filepath.Join(cmp.Or(stateHome, filepath.Join(home, ".local", "state")), "guildbotics")
+	}
+	if instance != "" {
+		instance = "-" + instance
+	}
+	dir = filepath.Join(root, "Hub"+instance)
+	return dir, filepath.Join(dir, "builds", "current"+ext), filepath.Join(dir, "builds", "update-from"+ext)
+}
 
 type HubManualStep struct {
 	Document string `json:"document,omitzero"`

@@ -254,6 +254,20 @@ GOCACHE="$FIXTURE_CACHE" go build -ldflags "-X 'main.source=$(cygpath -am "$PWD"
 	if err := os.Remove(filepath.Join(root, "holder")); err != nil {
 		t.Fatal(err)
 	}
+	lock := filepath.Join(state, "operation")
+	if err := os.MkdirAll(filepath.Join(lock, "live.fixture.owner"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	handle, err := os.Create(filepath.Join(lock, "live.fixture"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out := action("recover", false); !strings.Contains(out, "Wait") {
+		t.Fatal(out)
+	}
+	if err := handle.Close(); err != nil {
+		t.Fatal(err)
+	}
 	action("recover", true)
 	check(next, "1")
 	action("uninstall", true)

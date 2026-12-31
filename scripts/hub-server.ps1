@@ -36,6 +36,13 @@ if ($operation -eq 'secure') {
     exit 0
 }
 
+if ($operation -eq 'released') {
+    try {
+        [IO.File]::Open($root, 'Open', 'Read', 'None').Dispose()
+    } catch [IO.IOException] { exit 1 }
+    exit 0
+}
+
 if ($operation -eq 'switch') {
     # File.Move can rename an image still mapped by the update task.
     $current = Join-Path $root 'builds\current.exe'

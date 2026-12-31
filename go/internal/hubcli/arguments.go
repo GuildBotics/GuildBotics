@@ -71,10 +71,13 @@ type serverArguments struct {
 		Keep   []string `sep:"none"`
 		Builds string   `arg:""`
 	} `cmd:"" hidden:""`
-	Start          *struct{ Services bool }                   `cmd:""`
-	Stop           *struct{ Force, Interrupt bool }           `cmd:""`
-	HubCredentials *struct{}                                  `cmd:"" hidden:""`
-	HubProbe       *struct{ Ready, ExitTimeout, Source bool } `cmd:"" hidden:""`
+	Start          *struct{ Services bool }         `cmd:""`
+	Stop           *struct{ Force, Interrupt bool } `cmd:""`
+	HubCredentials *struct{}                        `cmd:"" hidden:""`
+	HubProbe       *struct {
+		Ready, ExitTimeout, Source bool
+		Serving                    bool `hidden:""`
+	} `cmd:"" hidden:""`
 }
 
 type dataDirectory struct {

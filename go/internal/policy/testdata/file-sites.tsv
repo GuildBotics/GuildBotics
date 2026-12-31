@@ -43,6 +43,7 @@ component	go/internal/base/hostpath.go PathWithin filepath.EvalSymlinks x1
 component	go/internal/base/hostpath.go PathWithin os.Stat x2
 component	go/internal/base/hostpath_eval.go Canonicalize filepath.EvalSymlinks x1
 component	go/internal/base/hostpath_windows.go Dir.Lstat os.Lstat x1
+device	go/internal/base/hubupdate.go <package> path x1
 managed	go/internal/base/sharedwrites.go holdSharedWrite path x1
 component	go/internal/base/sharedwrites.go resolveLinks os.Lstat x1
 component	go/internal/base/sharedwrites.go resolveLinks os.Readlink x1
@@ -95,7 +96,7 @@ device	go/internal/client/install.go installSkills os.Stat x1
 device	go/internal/client/install.go shadowing os.Stat x1
 device	go/internal/client/launchagent.go launchAgent base.AtomicWrite x1
 device	go/internal/client/launchagent.go launchAgent os.Remove x1
-device	go/internal/client/local.go ConnectLocal os.ReadFile x1
+device	go/internal/client/local.go connectLocal os.ReadFile x1
 named	go/internal/client/member.go OwnerClient.memberWorkspace os.Stat x1
 managed	go/internal/client/member.go OwnerClient.memberWorkspace path x1
 named	go/internal/client/member.go readLimitedFile os.Open x1
@@ -371,7 +372,7 @@ device	go/internal/hubcli/update.go hubUpdater.blockedFile os.Stat x1
 device	go/internal/hubcli/update.go hubUpdater.readUnit os.ReadFile x1
 device	go/internal/hubcli/update.go hubUpdater.restoreService os.Remove x1
 device	go/internal/hubcli/update.go hubUpdater.save base.AtomicWriteMode x1
-device	go/internal/hubcli/update_apply.go hubUpdater.apply os.Stat x2
+device	go/internal/hubcli/update_apply.go hubUpdater.apply os.Stat x3
 device	go/internal/hubcli/update_apply.go hubUpdater.inspect base.AtomicWriteMode x1
 device	go/internal/hubcli/update_apply.go hubUpdater.inspect os.Stat x1
 device	go/internal/hubcli/update_apply.go hubUpdater.tryFinishSnapshot os.Mkdir x1
@@ -385,7 +386,6 @@ transfer	go/internal/hubcli/upgrade_files.go upgradeFiles.finish os.Rename x1
 transfer	go/internal/hubcli/upgrade_files.go upgradeFiles.stagedFile os.MkdirTemp x1
 transfer	go/internal/hubcli/upgrade_files.go upgradeFiles.stagedFile os.OpenFile x1
 managed	go/internal/hubcli/workspace.go cliEntry.workspace path x1
-device	go/internal/hubtask/settings.go <package> path x1
 device	go/internal/hubtask/settings.go Read os.ReadFile x1
 managed	go/internal/integrations/local.go localChatDir path x1
 named	go/internal/member/archive.go ExtractArtifact os.MkdirAll x1

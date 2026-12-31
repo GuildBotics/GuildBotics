@@ -27,13 +27,14 @@ type updaterEnvironment struct {
 
 func (h *hubUpdater) inspect(ctx context.Context, sha, stage *string) error {
 	operation := filepath.Join(h.dir, "operation")
+	recoverCommand := "run " + h.script() + " recover"
 	if blocked, err := h.blockedFile(ctx, *sha, "operation", operation, "The same Hub operation lock has persisted",
-		"verify that its processes ended before removing "+base.ShellJoin(base.GitPath(operation)), h.wait); err != nil || blocked {
+		recoverCommand, h.wait); err != nil || blocked {
 		return err
 	}
 	marker := h.marker
 	if blocked, err := h.blockedFile(ctx, *sha, "recovery", marker, "An interrupted update remains",
-		"run "+h.script()+" recover", 0); err != nil || blocked {
+		recoverCommand, 0); err != nil || blocked {
 		return err
 	}
 	*stage = "service"
@@ -270,10 +271,14 @@ func (h *hubUpdater) apply(ctx context.Context, sha, workspace, marker, reason, 
 		if failure == "" || failure == previousFailure {
 			failure = err.Error()
 		}
+		retry := " update"
 		if _, err := os.Stat(marker); err == nil {
 			failure += " Interrupted update remains; recovery required."
+			retry = " recover"
+		} else if _, err := os.Stat(filepath.Join(h.dir, "operation")); err == nil {
+			retry = " recover"
 		}
-		h.fail(ctx, sha, *stage, failure, base.T(h.language, "cli.server.update_retry", "command", h.script()+" recover"), "")
+		h.fail(ctx, sha, *stage, failure, base.T(h.language, "cli.server.update_retry", "command", h.script()+retry), "")
 	}
 	if err := h.save(h.state); err != nil {
 		return err
