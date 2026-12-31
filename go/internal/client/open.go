@@ -7,8 +7,12 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
+	"runtime"
 
 	"guildbotics/go/internal/base"
+	"guildbotics/go/internal/hubtask"
 	"guildbotics/go/internal/protocol"
 )
 
@@ -62,6 +66,13 @@ func ownerConnection(ctx context.Context, m Machine) (*OwnerClient, error) {
 		return nil, err
 	}
 	if owner == nil {
+		// A pending local switch can leave even the active executable missing.
+		if home := base.UserHome(m.Env.Lookup); home != "" {
+			_, _, marker := hubtask.Builds(runtime.GOOS, home, m.Env.get("XDG_STATE_HOME"), m.Env.get("GUILDBOTICS_HUB_INSTANCE"))
+			if file, err := os.Stat(marker); err == nil && filepath.IsAbs(marker) && file.Mode().IsRegular() {
+				return nil, errors.New(base.T(language, "cli.server.update_interrupted"))
+			}
+		}
 		// The Hub enforces the owner role on each request.
 		if owner, err = consentClient(ctx, data, port, language, "cli.server.role_missing_owner", m.Keychain(serverService, account(port)).Read); err != nil {
 			return nil, err

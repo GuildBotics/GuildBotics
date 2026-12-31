@@ -209,6 +209,10 @@ case "$name" in
         printf '%s' "$build" >>"$FAKE_ROOT/actions"
         for arg do printf '|%s' "$arg" >>"$FAKE_ROOT/actions"; done
         printf '\n' >>"$FAKE_ROOT/actions"
+        if [ "$*" = "server hub-data upgrade" ] && [ -f "$FAKE_ROOT/pause-upgrade" ]; then
+            echo switching
+            read -r resume
+        fi
         case "$1:${2:-}" in
             server:hub-build-info) exec "$GUILDBOTICS_TEST_BINARY" "$@" ;;
             server:hub-credentials) exec "$GUILDBOTICS_TEST_BINARY" "$@" ;;
@@ -353,6 +357,10 @@ case "$name" in
                     printf '{"service_running":%s}\n' "$active" >"$GUILDBOTICS_HUB_SERVICE_STATE"
                 fi
                 rm -f "$FAKE_ROOT/holder" "$FAKE_ROOT/job-pid" "$FAKE_ROOT/service-running"
+                if [ -f "$FAKE_ROOT/pause-stop" ]; then
+                    echo switching
+                    read -r resume
+                fi
                 ;;
             install:)
                 [ "$build" = old ] || [ ! -f "$FAKE_ROOT/fail-install" ] || exit 1

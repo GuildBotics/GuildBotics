@@ -146,7 +146,29 @@ if [ "$action" = auto-once ]; then exec "$current" server hub-auto-update --chec
 # Use one lock for the build pointer, backup rotation and service changes.
 mkdir -p "$builds"
 lock=$hub/operation
-mkdir "$lock" 2>/dev/null || fail "Another Hub operation holds $lock."
+# The shell and its children keep descriptor 9 open through the switch.
+# The OS releases it on exit, including an abrupt shutdown. macOS ships
+# flock(2) via Perl, Linux has the util-linux command.
+hold_switch() {
+    case "$os" in
+        Linux) flock -n 9 ;;
+        Darwin) perl -MFcntl=:flock -e 'flock(STDIN, LOCK_EX | LOCK_NB) or exit 1' <&9 ;;
+    esac
+}
+take_over() {
+    [ "$action" = recover ] && [ -f "$pending" ] || return 1
+    # An unmarked operation may be snapshot cleanup or still starting.
+    set -- "$lock"/live.*.owner
+    [ "$#" = 1 ] && [ -d "$1" ] || return 1
+    if [ "$os" = Windows ]; then win released hub "${1%.owner}" || return 1
+    else hold_switch 9<"${1%.owner}" || return 1; fi
+    # Claim exactly the observed generation. Two recoveries cannot both win.
+    rmdir "$1"
+}
+if ! mkdir "$lock" 2>/dev/null && ! take_over; then
+    fail "Another Hub operation holds $lock. Wait for it to finish and try again."
+fi
+owner=
 stage=setup
 if [ "$os" = Windows ]; then
     # A running updater may still hold an earlier image. Retry on every operation.
@@ -160,11 +182,22 @@ finish() {
     fi
     # The next operation shares the scratch directory: clear it before unlocking.
     rm -rf "$scratch" || :
+    if [ -n "$owner" ]; then
+        rmdir "$owner" || return 1
+        exec 9>&-
+    fi
     rm -rf "$lock"
 }
 trap 'finish "$?"' 0
 trap 'exit 130' INT
 trap 'exit 143' HUP TERM
+if [ "$action" = update ] || [ "$action" = recover ]; then
+    live=$(mktemp "$lock/live.XXXXXXXX")
+    exec 9>>"$live"
+    hold_switch
+    mkdir "$live.owner"
+    owner=$live.owner
+fi
 
 # Only read the Environment lines generated here. Never source unit content.
 unit_escape() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g; s/%/%%/g'; }
@@ -820,13 +853,14 @@ case "$action" in
         # Copy while the server still runs; current stays until the switch.
         cp "$current" "$lock/update-from$ext"
         backup_and_rehearse
+        # Publish the recovery pair before the first stop can disable the service.
+        cp "$candidate" "$next"
         stage="stopping the previous build"
         stop_start=$(now_ms)
         printf "Hub preparation: %s ms\n" "$((stop_start - preparation_start))"
+        mv -f "$lock/update-from$ext" "$pending"
         stop_agent "$(native "$hub/service-before")" update 1
         assert_stopped "$current"
-        cp "$candidate" "$next"
-        mv -f "$lock/update-from$ext" "$pending"
         stage="activating the new build"
         if upgrade_live "$candidate" &&
             point_current "$candidate" && start_agent; then

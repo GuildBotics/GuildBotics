@@ -3,11 +3,13 @@
 package hubcli
 
 import (
+	"bufio"
 	"context"
 	"encoding/base64"
 	"encoding/json/v2"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -428,6 +430,81 @@ func TestHubScriptUpdateRequiresTheRecordedSigningIdentity(t *testing.T) {
 	h.current("new")
 	requireHubText(t, readHubFixture(t, h.plist()), "<key>GUILDBOTICS_CODE_HOST_DATA_DIR</key><string>"+
 		filepath.Join(h.root, "branvil")+"</string>")
+}
+
+func TestHubScriptRecoverLeavesUnknownOperationAlone(t *testing.T) {
+	h := newScriptHub(t)
+	h.operation("install", true)
+	writeFixture(t, h.buildFile("update-from"), readHubFixture(t, h.buildFile("current")), 0700)
+	lock := filepath.Join(h.state, "operation")
+	if err := os.Mkdir(lock, 0700); err != nil {
+		t.Fatal(err)
+	}
+	requireHubText(t, h.operation("recover", false), "Wait")
+	requireHubFile(t, lock, true)
+	requireHubFile(t, h.buildFile("update-from"), true)
+	if h.read("actions") != "" {
+		t.Fatal("recovery reached the Hub without proof of ownership")
+	}
+}
+
+func TestHubScriptRecoverDuringSwitch(t *testing.T) {
+	for stage, setup := range map[string]func(*testing.T) scriptHub{"stop": linuxHub, "upgrade": newScriptHub} {
+		t.Run(stage, func(t *testing.T) {
+			h := setup(t)
+			h.operation("install", true)
+			h.commit("new", 10)
+			h.write("pause-"+stage, "")
+			cmd := exec.CommandContext(t.Context(), "sh", "scripts/hub-server.sh", "update")
+			cmd.Dir, cmd.Env = h.repo, h.env.List()
+			reader, input, err := os.Pipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer input.Close()
+			output, writer, err := os.Pipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer output.Close()
+			cmd.Stdin, cmd.Stdout, cmd.Stderr = reader, writer, writer
+			if err := cmd.Start(); err != nil {
+				t.Fatal(err)
+			}
+			reader.Close()
+			writer.Close()
+			lines := bufio.NewScanner(output)
+			for lines.Scan() && lines.Text() != "switching" {
+				t.Log(lines.Text())
+			}
+			if lines.Text() != "switching" {
+				t.Fatalf("update did not reach %s: %v", stage, cmd.Wait())
+			}
+			lock := filepath.Join(h.state, "operation")
+			requireHubText(t, h.operation("recover", false), "Wait")
+			requireHubFile(t, lock, true)
+			requireHubFile(t, filepath.Join(h.root, "holder"), false)
+			h.current("old")
+			if err := cmd.Process.Kill(); err != nil {
+				t.Fatal(err)
+			}
+			_ = cmd.Wait()
+			h.remove("pause-" + stage)
+			// The child still owns the live operation after the shell dies.
+			requireHubText(t, h.operation("recover", false), "Wait")
+			input.Close()
+			// The child closes its inherited output when it exits.
+			for lines.Scan() {
+				t.Log(lines.Text())
+			}
+			requireHubFile(t, lock, true)
+			h.operation("recover", true)
+			h.current("new")
+			requireHubFile(t, filepath.Join(h.root, "holder"), true)
+			requireHubFile(t, lock, false)
+			requireHubFile(t, h.buildFile("update-from"), false)
+		})
+	}
 }
 
 func TestHubScriptRecoversAnInterruptedActivation(t *testing.T) {
