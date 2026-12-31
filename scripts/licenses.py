@@ -57,7 +57,7 @@ OUTSIDE = re.compile(
     r"""(?:https?|wss?)://(?!127\.|json-schema\.org|www\.w3\.org|github\.com/GuildBotics/)"""
     r"""(?:[\w-]+\.)+(?!(?:test|invalid|internal)\b)[a-z]+[^\s"'`<>)\\,|]*"""
     r"""|\buses: [\w-]+/\S+@\S+|^FROM .+|\bARG \w+=\S+|\b[0-9a-f]{64}\b"""
-    r"""|\b(?:ghcr|docker)\.io/[^\s"'`)]+|\b\w+:[\w.-]+-bookworm\b"""
+    r"""|\b(?:ghcr|docker)\.io/[^\s"'`)]+|\b\w+:[\w.-]+-(?:bookworm|trixie)\b"""
     r"""|\b[\w-]{2,40}==\d[\d.]*|\bnpx (?:--?\S+ )*[\w@/.-]+""",
     re.M,
 )

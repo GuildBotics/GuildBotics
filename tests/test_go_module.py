@@ -20,6 +20,6 @@ def test_the_go_version_is_the_go_of_the_images() -> None:
     )
 
     clients = (ROOT / "go/internal/hubcli/clients.go").read_text("utf-8")
-    [client_go] = re.findall(r'"golang:(\S+?)-bookworm@', clients)
+    [client_go] = re.findall(r'"golang:([\d.]+)-[a-z]+@', clients)
 
     assert module_go == image_go == client_go
