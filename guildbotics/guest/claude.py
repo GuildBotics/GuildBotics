@@ -6,10 +6,12 @@ import asyncio
 import json
 import os
 import re
-from contextlib import suppress
+from contextlib import ExitStack, suppress
 from dataclasses import replace
 from datetime import UTC, datetime
 from logging import getLogger
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any, NoReturn
 
 from guildbotics.guest.claude_login import (
@@ -111,6 +113,24 @@ class ClaudeStreamJsonAdapter(StreamJsonAdapter):
         conversation: ConversationRecord,
         emit: EventSink,
     ) -> AgentTerminalResult:
+        with ExitStack() as files:
+            repository = (
+                _repository_arguments(context.cwd, files)
+                if context.prepared_checkout
+                else []
+            )
+            return await self._run_session(
+                prompt, context, conversation, emit, repository
+            )
+
+    async def _run_session(
+        self,
+        prompt: str,
+        context: AgentExecutionContext,
+        conversation: ConversationRecord,
+        emit: EventSink,
+        repository: list[str],
+    ) -> AgentTerminalResult:
         policy = os.environ.get(_POLICY_ENV, "")
         self._environment = await start_turn(context, "claude", own_login=True)
         await self._confirm_contract(self._environment)
@@ -132,6 +152,7 @@ class ClaudeStreamJsonAdapter(StreamJsonAdapter):
             "--mcp-config",
             _claude_mcp_config(broker),
             "--strict-mcp-config",
+            *repository,
         ]
         _warn_unusable_effort_settings(context)
         setting_args, effective_effort = _effort_arguments(context, conversation)
@@ -390,6 +411,26 @@ class ClaudeStreamJsonAdapter(StreamJsonAdapter):
             AgentRuntimeErrorCategory.CONFIGURATION,
             t("intelligences.cli_agent.claude_unprotected"),
         )
+
+
+def _repository_arguments(root: Path, files: ExitStack) -> list[str]:
+    """Load CLAUDE.md and its imports while keeping project and local settings
+    disabled. Never load .claude itself as a plugin: it may supply hooks,
+    servers or settings. Expose only skills under a stable plugin name.
+    """
+    args = [
+        "--add-dir",
+        str(root),
+        "--settings",
+        json.dumps({"env": {"CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD": "1"}}),
+    ]
+    skills = root / ".claude" / "skills"
+    if skills.is_dir():
+        plugin = Path(files.enter_context(TemporaryDirectory())) / "repo-skills"
+        plugin.mkdir()
+        (plugin / "skills").symlink_to(skills, target_is_directory=True)
+        args.extend(("--plugin-dir", str(plugin)))
+    return args
 
 
 def _applied_policy(raw: dict[str, Any]) -> str:

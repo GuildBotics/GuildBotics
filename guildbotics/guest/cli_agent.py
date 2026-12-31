@@ -485,6 +485,7 @@ class CliAgentBrain(Brain):
             person_id=self.person_id,
             run_id=facts.run_id,
             cwd=Path(cwd),
+            prepared_checkout=bool(configured.get("prepared_checkout")),
             conversation_key=key,
             trace_id=facts.trace_id,
             resume_policy=ResumePolicy(configured.get("resume_policy") or "fresh"),

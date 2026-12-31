@@ -1,5 +1,6 @@
 import json
 import os
+from pathlib import Path
 from typing import Any
 
 from guildbotics.runtime import Context
@@ -24,25 +25,6 @@ COMMAND_METADATA = {
 }
 
 
-def _prepare_command(person_id: str, ticket_url: str, pull_request_url: str) -> str:
-    """Build the exact ``git prepare`` command for this run.
-
-    The workflow already knows whether this is pull request work
-    (``pull_request_url`` is set), so it hands the agent a ready-to-run
-    command. Pull request work anchors on ``--pr-url`` so the PR head branch
-    is checked out; without it ``prepare`` would work on a new
-    ``ticket/<key>`` branch instead of the PR.
-    """
-    if pull_request_url:
-        return (
-            f"guildbotics member git prepare --person {person_id} "
-            f"--pr-url {pull_request_url}"
-        )
-    return (
-        f"guildbotics member git prepare --person {person_id} --issue-url {ticket_url}"
-    )
-
-
 async def main(context: Context) -> Any:
     """Work on the ticket or PR the host selected, with an AI CLI turn.
 
@@ -61,7 +43,16 @@ async def main(context: Context) -> Any:
     ticket_url = turn["ticket_url"]
     pull_request_url = turn["pull_request_url"]
     trigger_reason = turn["trigger_reason"]
-    member_workspace = get_member_clone_path(person_id)
+    mention = work.kind == "ticket_mention"
+    if mention:
+        member_workspace = get_member_clone_path(person_id)
+        branch = ""
+    else:
+        from guildbotics.guest.window import prepare_checkout
+
+        checkout = await prepare_checkout(person_id, ticket_url, pull_request_url)
+        member_workspace = Path(checkout["repo_path"])
+        branch = checkout["branch"]
     return await context.invoke(
         "functions/handle_ticket",
         person_id=person_id,
@@ -76,7 +67,7 @@ async def main(context: Context) -> Any:
             (trigger_reason or "pull_request_feedback")
             if pull_request_url
             else "ticket_mention"
-            if work.kind == "ticket_mention"
+            if mention
             else "ticket"
         ),
         trigger_reason=trigger_reason,
@@ -93,10 +84,11 @@ async def main(context: Context) -> Any:
         language=context.language_name,
         member_workspace=str(member_workspace),
         artifact_directory=os.getcwd(),
-        prepare_command=_prepare_command(person_id, ticket_url, pull_request_url),
+        branch=branch,
         agent_execution_context={
             # A new run feeds its instructions into the work's existing session.
             "resume_policy": "auto",
+            "prepared_checkout": not mention,
             "attempt": 1,
             "max_completion_attempts": turn["max_completion_attempts"],
         },

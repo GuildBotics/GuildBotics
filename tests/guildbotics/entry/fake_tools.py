@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 _RPC = r"""
-import json, sys
+import json, os, sys
 SCENARIO = json.loads(%(scenario)r)
 LOG = %(log)r
 
@@ -32,7 +32,7 @@ def resolve(each):
         return {"jsonrpc": "2.0", "id": asked[each["reply_to"]], **reply}
     return each
 
-log({"argv": sys.argv[1:]})
+log({"argv": sys.argv[1:], "cwd": os.getcwd()})
 answers = SCENARIO["answers"]
 after = SCENARIO["after"]
 asked = {}
