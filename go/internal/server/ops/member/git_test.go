@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -32,14 +33,18 @@ const (
 	gitFork = "fork/repo"
 )
 
+// longPaths lets the fixture's Git on Windows open what a test's long
+// directory holds, as any Git in a microVM can.
+var longPaths = []string{"GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=core.longPaths", "GIT_CONFIG_VALUE_0=true"}
+
 // hostGit runs the fixture's Git on the host, without the system's or the
 // user's configuration.
 func hostGit(t *testing.T, dir string, input []byte, args ...string) (string, string, error) {
 	t.Helper()
 	cmd := exec.Command(branviltest.GitPath(t), args...)
 	cmd.Dir = dir
-	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + dir, "GIT_CONFIG_GLOBAL=" + os.DevNull, "GIT_CONFIG_NOSYSTEM=1",
-		"GIT_AUTHOR_NAME=Fixture", "GIT_AUTHOR_EMAIL=fixture@example.invalid", "GIT_COMMITTER_NAME=Fixture", "GIT_COMMITTER_EMAIL=fixture@example.invalid"}
+	cmd.Env = append([]string{"PATH=" + os.Getenv("PATH"), "HOME=" + dir, "GIT_CONFIG_GLOBAL=" + os.DevNull, "GIT_CONFIG_NOSYSTEM=1",
+		"GIT_AUTHOR_NAME=Fixture", "GIT_AUTHOR_EMAIL=fixture@example.invalid", "GIT_COMMITTER_NAME=Fixture", "GIT_COMMITTER_EMAIL=fixture@example.invalid"}, longPaths...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = bytes.NewReader(input), &stdout, &stderr
 	err := cmd.Run()
@@ -89,9 +94,17 @@ type launch struct {
 	env  map[string]string
 }
 
-// gitVM is the command's microVM. Its clone disk is mounted at the same
-// guest path as on the host, which on Unix is the host path itself, and it
-// runs every process without the host's environment.
+// onHost is the directory of the host that is at guest in the microVM: on
+// Unix the same path, on Windows the drive's.
+func onHost(guest string) string {
+	if runtime.GOOS != "windows" {
+		return guest
+	}
+	return guest[1:2] + ":" + guest[2:]
+}
+
+// gitVM is the command's microVM. Its clone disk is the host's directory,
+// and it runs every process without the host's environment.
 type gitVM struct {
 	mu       sync.Mutex
 	launched []launch
@@ -135,8 +148,8 @@ func (v *gitVM) run(p vm.GuestProcess) (vm.Output, error) {
 		return vm.Output{}, errors.New("injected failure")
 	}
 	cmd := exec.Command(p.Argv[0], p.Argv[1:]...)
-	cmd.Dir = p.Cwd
-	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "GIT_CONFIG_GLOBAL=" + os.DevNull, "GIT_CONFIG_NOSYSTEM=1", "GUILDBOTICS_TEST_GUEST=1"}
+	cmd.Dir = onHost(p.Cwd)
+	cmd.Env = append([]string{"PATH=" + os.Getenv("PATH"), "GIT_CONFIG_GLOBAL=" + os.DevNull, "GIT_CONFIG_NOSYSTEM=1", "GUILDBOTICS_TEST_GUEST=1"}, longPaths...)
 	for k, value := range p.Env {
 		cmd.Env = append(cmd.Env, k+"="+value)
 	}
@@ -148,6 +161,11 @@ func (v *gitVM) run(p vm.GuestProcess) (vm.Output, error) {
 		code = exit.ExitCode()
 	} else if err != nil {
 		return vm.Output{}, &vm.Failure{Key: "capabilities.member_git.guest_start_failed", Params: []string{"reason", err.Error()}}
+	}
+	if runtime.GOOS == "windows" && slices.Contains(p.Argv, "--git-common-dir") {
+		// The microVM's Git names the clone's path there, not the drive's.
+		stdout.Reset()
+		stdout.WriteString(p.Cwd + "/.git\n")
 	}
 	if stdout.Len() > p.Limit {
 		return vm.Output{}, &vm.Failure{Key: "capabilities.member_git.guest_stdout_limit", Params: []string{"reason", "limit"}}

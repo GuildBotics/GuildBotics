@@ -135,7 +135,7 @@ func TestAnOwnerRunsACommandInItsOwnEnvironmentAndReadsItsOutput(t *testing.T) {
 		t.Fatalf("%d %s", response.Status, response.Body)
 	}
 	request := must(envtest.Request(given))
-	cwd := must(base.NormalizePath(filepath.Join(f.Data(), "run", "empty"), ""))
+	cwd := must(environment.GuestPath(must(base.NormalizePath(filepath.Join(f.Data(), "run", "empty"), ""))))
 	if request.Name != probe || request.Path != environment.CodeRoot+"/templates/commands/functions/get_os_ui_language.py" ||
 		request.Cwd != cwd || !slices.Equal(request.Args, []string{"--plain"}) || request.Pipe != "piped" {
 		t.Errorf("request %+v", request)
@@ -164,6 +164,11 @@ func TestAnOwnerRunsACommandInItsOwnEnvironmentAndReadsItsOutput(t *testing.T) {
 		`"language":"ja","member":{"is_active":true,"name":"Fixture Member","person_id":"fixture-member","person_type":"agent","speaking_style":"calm"}}`
 	if string(got) != want {
 		t.Errorf("resolved %s", got)
+	}
+	// The member's clone is at its path in the microVM too, also on Windows.
+	clone := must(environment.GuestPath(filepath.Join(f.Workspace(), ".guildbotics", "local", "clones", member)))
+	if clones, _ := resolved["clone_paths"].(map[string]any); len(clones) != 1 || clones[member] != clone {
+		t.Errorf("clones %v, want %s", clones, clone)
 	}
 	if types := traceTypes(t, f, traceID); !slices.Equal(types, []string{"command.started", "command.resources", "command.output", "command.finished"}) {
 		t.Errorf("trace %v", types)
