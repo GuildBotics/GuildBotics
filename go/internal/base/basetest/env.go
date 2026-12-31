@@ -31,6 +31,7 @@ func NewEnv(t *testing.T) Env {
 	}
 	vars := map[string]string{"HOME": home, "PATH": os.Getenv("PATH")}
 	if runtime.GOOS == "windows" {
+		vars["USERPROFILE"] = home
 		for _, key := range windowsSystem {
 			vars[key] = os.Getenv(key)
 		}

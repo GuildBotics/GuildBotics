@@ -25,11 +25,12 @@ component	go/internal/base/files.go TryLock os.OpenFile x1
 component	go/internal/base/files.go atomicWrite os.CreateTemp x1
 component	go/internal/base/files.go atomicWrite os.MkdirAll x1
 component	go/internal/base/files.go atomicWrite os.Remove x1
-component	go/internal/base/files.go atomicWrite os.Rename x1
 component	go/internal/base/files_unix.go OpenDeletable os.OpenFile x1
 component	go/internal/base/files_unix.go RequestFile os.CreateTemp x1
 component	go/internal/base/files_unix.go RequestFile os.Remove x1
+component	go/internal/base/files_unix.go replaceFile os.Rename x1
 component	go/internal/base/files_windows.go PrivateDirectory os.MkdirAll x1
+component	go/internal/base/files_windows.go replaceFile os.Rename x1
 component	go/internal/base/home.go <package> os.Lstat x1
 component	go/internal/base/home.go <package> os.Open x1
 device	go/internal/base/home.go <package> path x1
@@ -538,6 +539,7 @@ device	go/internal/server/ops/toollogin/service.go Service.Outcome os.Remove x1
 device	go/internal/server/ops/toollogin/service.go Service.Status os.Stat x1
 managed	go/internal/server/server.go Server.activeAgents path x1
 device	go/internal/server/server.go Start base.PrivateDirectory x1
+fixture	go/internal/server/servertest/servertest.go New filepath.EvalSymlinks x1
 fixture	go/internal/server/servertest/servertest.go New os.MkdirAll x1
 fixture	go/internal/server/servertest/servertest.go New os.ReadFile x1
 device	go/internal/workspace/identity.go EnsureDeviceIdentity base.AtomicWrite x1

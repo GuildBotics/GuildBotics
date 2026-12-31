@@ -76,7 +76,7 @@ func TestLocalAndUnselectedFilesDoNotWaitButSharedFilesDo(t *testing.T) {
 	if exists(path) {
 		t.Error("the shared file was written")
 	}
-	if exists(filepath.Join(writes.Workspace, ".guildbotics", sharedWriteLock)) {
+	if exists(filepath.Join(writes.Workspace, ".guildbotics", SharedWriteLock)) {
 		t.Error("the workspace lock was tried before the identity lock was held")
 	}
 	identity := filepath.Join(writes.Identity, ".guildbotics", "config", "a")

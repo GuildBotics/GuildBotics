@@ -19,7 +19,6 @@ import (
 	"testing"
 	"time"
 
-	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/base/basetest"
 	"guildbotics/go/internal/environment"
 	"guildbotics/go/internal/server/api"
@@ -151,7 +150,8 @@ type Fixture struct {
 // New is a fixture whose server selected the workspace.
 func New(t *testing.T, opts Options) *Fixture {
 	t.Helper()
-	root, err := base.NormalizePath(t.TempDir(), "")
+	// TEMP can hold an 8.3 name on Windows, which the product spells in full.
+	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}

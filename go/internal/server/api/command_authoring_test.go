@@ -148,7 +148,7 @@ func TestAnAuthoringTurnIsAReadOnlyRunOfItsConversationAnsweredAsABadGateway(t *
 		t.Errorf("work directory %v", err)
 	}
 	request, facts := must(envtest.Request(a.last())), must(envtest.Facts(a.last()))
-	if request.Name != "assistants/author_command" || request.Cwd != must(base.NormalizePath(work, "")) || !facts.Access.ReadOnly ||
+	if request.Name != "assistants/author_command" || request.Cwd != must(environment.GuestPath(must(base.NormalizePath(work, "")))) || !facts.Access.ReadOnly ||
 		facts.WorkKind != "command_authoring" || facts.WorkIdentity != "c-1" || !request.WantsResult {
 		t.Errorf("request %+v facts %+v", request, facts)
 	}

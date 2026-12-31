@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -117,7 +118,11 @@ func TestEnvironmentImageDeclareMergesDigestsAndPreservesOtherSettings(t *testin
 func TestEnvironmentImageDeclareOfAnImageNotHeldShowsTheManagedCLIsLoadCommand(t *testing.T) {
 	t.Parallel()
 	env := cliTestEnv(t).With("LANGUAGE", "en")
-	root := filepath.Join(env.Home, `it's a "machine"`)
+	name := `it's a "machine"`
+	if runtime.GOOS == "windows" {
+		name = "it's a machine" // Windows has no quotes in names.
+	}
+	root := filepath.Join(env.Home, name)
 	env = env.With("GUILDBOTICS_HOME", root)
 	workspace := filepath.Join(env.Home, "workspace")
 	writeFixture(t, filepath.Join(workspace, workspaceProject), "name: Fixture\n", 0o600)

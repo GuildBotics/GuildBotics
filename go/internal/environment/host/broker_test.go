@@ -5,6 +5,7 @@ import (
 	"encoding/json/v2"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -33,6 +34,9 @@ func memberRequest(grant, command string) MemberRequest {
 // test's fork when it runs (Go issue 22315).
 func memberCLI(t *testing.T, text string) string {
 	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("the stand-in is a shell script")
+	}
 	program := filepath.Join(t.TempDir(), "member-cli")
 	write := exec.Command("/bin/sh", "-c", `/bin/cat > "$1" && /bin/chmod 700 "$1"`, "sh", program)
 	write.Stdin = strings.NewReader("#!/bin/sh\n" + text + "\n")

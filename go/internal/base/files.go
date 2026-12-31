@@ -140,7 +140,7 @@ func atomicWrite(path string, data []byte, mode *fs.FileMode) error {
 	if err := fill(file, data, mode); err != nil {
 		return err
 	}
-	if err := os.Rename(file.Name(), path); err != nil {
+	if err := replaceFile(file.Name(), path); err != nil {
 		return err
 	}
 	renamed = true

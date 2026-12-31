@@ -357,6 +357,9 @@ func TestAnOpenedWorkspacesTeamIsReadOnlyFromItsOwnSettings(t *testing.T) {
 
 // Members that cannot be listed are not a team without members.
 func TestMembersThatCannotBeListedAreNotAnEmptyTeam(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows reports a file in the place of a folder as missing")
+	}
 	t.Parallel()
 	f := newSetupFixture(t, servertest.Options{})
 	opened := filepath.Join(f.Root, "opened")

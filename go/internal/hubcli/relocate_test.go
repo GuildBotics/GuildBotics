@@ -171,7 +171,8 @@ func relocationRuntime(ctx context.Context, c *vmtest.Checks, home, root string)
 	dir := environment.SnapshotsDir(root)
 	if len(os.Args) > 2 {
 		rows, err := vmtest.Rows(ctx)
-		c.Expect(err == nil && slices.Equal(rows, []string{filepath.Join(dir, "sample")}), "index %v %v", rows, err)
+		// Windows indexes the long spelling of the path.
+		c.Expect(err == nil && len(rows) == 1 && strings.TrimPrefix(rows[0], `\\?\`) == filepath.Join(dir, "sample"), "index %v %v", rows, err)
 		_, err = vmtest.Manifest(ctx, vmtest.SweepTag)
 		c.Expect(err == nil, "manifest %v", err)
 		return
@@ -199,7 +200,7 @@ func TestRelocateRuntime(t *testing.T) {
 	old := filepath.Join(env.Home, "before")
 	next := filepath.Join(env.Home, "after")
 	host := t.TempDir()
-	worker := filepath.Join(t.TempDir(), "msb-home")
+	worker := filepath.Join(realTempDir(t), "msb-home")
 	writeFixture(t, filepath.Join(host, "config.toml"), "[runner]\ndata_dir = '"+filepath.Dir(worker)+"'\n", 0600)
 	home := func(root string) string { return filepath.Join(root, "data", "msb") }
 
@@ -209,7 +210,7 @@ func TestRelocateRuntime(t *testing.T) {
 	}
 	env = env.With(base.HomeEnv, next, base.IdentityRootEnv, t.TempDir(), "GUILDBOTICS_CODE_HOST_DATA_DIR", host)
 	disk := filepath.Join(worker, "cache", "vmdk", "ci.vmdk")
-	writeFixture(t, disk, "RW 16 FLAT \"/old-worker/cache/fsmeta/a.erofs\" 0\n", 0600)
+	writeFixture(t, disk, "RW 16 FLAT \""+filepath.Join(old, "cache", "fsmeta", "a.erofs")+"\" 0\n", 0600)
 	writeFixture(t, filepath.Join(worker, "cache", "fsmeta", "a.erofs"), "fixture", 0600)
 	args := []string{"server", "hub-data", "relocate", "--from-home", old, "--from-code-host", host, "--workspace", old + "=" + next}
 	broken := filepath.Join(worker, "db", "msb.db")

@@ -97,7 +97,7 @@ func freePort(t *testing.T) int {
 // temporary directory through /var, a link to /private/var.
 func realTempDir(t *testing.T) string {
 	t.Helper()
-	dir, err := base.NormalizePath(t.TempDir(), "")
+	dir, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}

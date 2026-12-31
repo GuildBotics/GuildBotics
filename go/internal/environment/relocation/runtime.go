@@ -135,7 +135,8 @@ func (p *RuntimeMove) Snapshots(home, old string, moves map[string]string, worke
 	if !info.Mode().IsRegular() {
 		return fmt.Errorf("%s: %w", path, invalid)
 	}
-	u := url.URL{Scheme: "file", Path: path, RawQuery: "mode=rw&_txlock=immediate"}
+	// A drive letter without the slash would be the URI's authority.
+	u := url.URL{Scheme: "file", Path: "/" + strings.TrimPrefix(filepath.ToSlash(path), "/"), RawQuery: "mode=rw&_txlock=immediate"}
 	db, err := sql.Open("sqlite3", u.String())
 	if err != nil {
 		return fmt.Errorf("%s: %w", path, err)
@@ -163,13 +164,21 @@ func (p *RuntimeMove) Snapshots(home, old string, moves map[string]string, worke
 		}
 		if worker {
 			suffix := environment.SnapshotsDir("") + string(filepath.Separator)
-			if _, tail, ok := strings.Cut(path, "/"+suffix); ok && filepath.IsLocal(tail) {
+			if _, tail, ok := strings.Cut(path, string(filepath.Separator)+suffix); ok && filepath.IsLocal(tail) {
 				return filepath.Join(home, suffix, tail)
 			}
 		}
 		return path
 	}
-	if err := moveSnapshots(tx, translate, invalid); err != nil {
+	// On Windows the runtime indexes the long spelling of a path.
+	respelled := func(path string) string {
+		plain, long := strings.CutPrefix(path, `\\?\`)
+		if plain = translate(plain); long {
+			return `\\?\` + plain
+		}
+		return plain
+	}
+	if err := moveSnapshots(tx, respelled, invalid); err != nil {
 		return fmt.Errorf("%s: %w", path, err)
 	}
 	return nil

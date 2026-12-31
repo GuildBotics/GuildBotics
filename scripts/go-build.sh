@@ -83,7 +83,7 @@ if [[ "$package" == ./go/cmd/guildbotics-client && "$(go env GOOS)" == darwin ]]
 fi
 base=guildbotics/go/internal/base
 source_root="$root"
-if [[ "$package" == ./go/cmd/guildbotics ]] && command -v cygpath >/dev/null; then
+if command -v cygpath >/dev/null; then
     source_root="$(cygpath -m "$root")"
 fi
 source_arg="$base.sourceRoot=$source_root"

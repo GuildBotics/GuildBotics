@@ -222,11 +222,9 @@ func (a *API) moveStorage(app *branvil.App, name, from, to string) error {
 	if _, err = base.HostDirectory(from, false); err != nil {
 		return err
 	}
-	srcDir, err := base.OpenHostDirectory(filepath.Join(from, ".guildbotics"), true)
-	if err != nil {
+	if _, err = base.HostDirectory(filepath.Join(from, ".guildbotics"), true); err != nil {
 		return err
 	}
-	defer srcDir.Close()
 	dir, err := base.OpenHostDirectory(to, true)
 	if err != nil {
 		return err
@@ -299,6 +297,10 @@ func copyStorage(src, dest, part string) error {
 		rel, err := filepath.Rel(src, path)
 		if err != nil {
 			return err
+		}
+		// The move holds it, and Windows refuses to read a locked file.
+		if rel == base.SharedWriteLock {
+			return nil
 		}
 		target := filepath.Join(dest, rel)
 		if d.IsDir() {

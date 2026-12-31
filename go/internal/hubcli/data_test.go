@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -450,7 +451,11 @@ func TestHubDataUpgradesMemberSettingsOnBackup(t *testing.T) {
 	oldIdentity := "person_id: mira\nname: Mira\nperson_type: agent\nspeaking_style: concise\naccount_info: {git_email: mira@example.org}\nrelationships: peers\nprofile: {character: {traits: [kind]}, custom: keep}\n"
 	oldMember := "is_active: true\nprofile: {roles: {engineer: {}}}\nmessage_channels: [{name: room}]\nroutine_commands: [daily]\n"
 	writeFixture(t, identity, oldIdentity, 0600)
-	writeFixture(t, participation, oldMember, 0400)
+	kept := os.FileMode(0400)
+	if runtime.GOOS == "windows" {
+		kept = 0666 // Windows has no modes, and replaces no read-only file.
+	}
+	writeFixture(t, participation, oldMember, kept)
 	writeFixture(t, filepath.Join(workspace, "team/project.yml"), "name: Example\nlanguage: en\n", 0600)
 	roles := filepath.Join(workspace, "roles/default.yml")
 	writeFixture(t, roles, "[", 0600)
@@ -492,7 +497,7 @@ func TestHubDataUpgradesMemberSettingsOnBackup(t *testing.T) {
 			t.Fatalf("%s: %s %v", path, raw, err)
 		}
 	}
-	if info, err := os.Stat(participation); err != nil || info.Mode().Perm() != 0400 {
+	if info, err := os.Stat(participation); err != nil || info.Mode().Perm() != kept {
 		t.Fatalf("changed member permissions: %v %v", info, err)
 	}
 	if err := os.Chmod(participation, 0600); err != nil {
