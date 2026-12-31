@@ -126,7 +126,7 @@ func (r *Runtime) Start(ctx context.Context, b Boot) (*Machine, error) {
 	if scratch == 0 {
 		scratch = ScratchMiB
 	}
-	removeStaleDisks(ctx, sdkVolumes(msb.ListVolumes), r.volumes(), time.Now(), m.log)
+	removeStaleDisks(ctx, sdkVolumes, r.volumes(), time.Now(), m.log)
 	// The named disks stay held, as the host's files, until it is removed.
 	mountList := slices.Clone(b.Mounts)
 	release, err := r.holdDisks(ctx, m.name, mountList)

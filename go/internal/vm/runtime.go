@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"guildbotics/go/internal/base"
@@ -29,10 +30,10 @@ type Runtime struct {
 var opened struct {
 	sync.Mutex
 	home string
-	// The SDK uses this home even between Runtime instances. Retain the
-	// initial volume listing's pool so GC cannot close the last connection
-	// and unlink SQLite's WAL index during the next call's file checks.
-	catalog msb.Context
+	// Keep the last active pool reachable so GC cannot unlink SQLite's WAL
+	// index during the next inspection. Idle connections can expire, so
+	// each cleanup replaces it after its first successful catalog access.
+	catalog atomic.Pointer[msb.LocalContext]
 }
 
 // OpenBuilder opens a runtime for snapshot builds. The SDK's registry
@@ -80,25 +81,40 @@ func Open(ctx context.Context, home string, files fs.FS) (*Runtime, error) {
 	if err := os.Chmod(home, 0o700); err != nil {
 		return nil, failure("not_placed", err, "home", home)
 	}
-	catalog, err := msb.ConfiguredContext()
-	if err == nil && catalog.Kind() != msb.ContextLocal {
-		err = failure("backend_not_local", nil, "kind", string(catalog.Kind()))
-	}
-	if err != nil {
+	if _, err := localCatalog(); err != nil {
 		return nil, failure("not_placed", err, "home", home)
 	}
 	r := &Runtime{home: home}
 	removeExecLogs(home, slog.Default())
-	store := sdkVolumes(func(ctx context.Context) ([]*msb.Volume, error) {
-		handles, err := catalog.Volumes().List(ctx)
-		// A cancelled open may never have initialized the new pool.
-		if err == nil {
-			opened.catalog = catalog
-		}
-		return handles, err
-	})
-	removeStaleDisks(ctx, store, r.volumes(), time.Now(), slog.Default())
+	removeStaleDisks(ctx, sdkVolumes, r.volumes(), time.Now(), slog.Default())
 	return r, nil
+}
+
+// Resolve the destination anew on every call to preserve the SDK's
+// configuration and catalog file checks.
+func localCatalog() (*msb.LocalContext, error) {
+	catalog, err := msb.ConfiguredContext()
+	if err != nil {
+		return nil, err
+	}
+	local, ok := catalog.(*msb.LocalContext)
+	if !ok {
+		return nil, failure("backend_not_local", nil, "kind", string(catalog.Kind()))
+	}
+	return local, nil
+}
+
+func listVolumes(ctx context.Context) ([]*msb.Volume, error) {
+	catalog, err := localCatalog()
+	if err != nil {
+		return nil, err
+	}
+	volumes, err := catalog.Volumes().List(ctx)
+	// A cancelled open may never have initialized the new pool.
+	if err == nil {
+		opened.catalog.Store(catalog)
+	}
+	return volumes, err
 }
 
 // Install downloads the runtime this SDK pins and installs it under home,

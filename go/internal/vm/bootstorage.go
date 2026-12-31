@@ -15,7 +15,7 @@ type bootStorage struct {
 	removeDisk func(context.Context, string) error
 }
 
-var sdkBootStorage = bootStorage{msb.CreateSandbox, createDisk, destroySandbox, msb.RemoveVolume}
+var sdkBootStorage = bootStorage{msb.CreateSandbox, createDisk, sdkVolumes.destroy, msb.RemoveVolume}
 
 func (r *Runtime) bootStorage() bootStorage {
 	if r.storage != nil {
