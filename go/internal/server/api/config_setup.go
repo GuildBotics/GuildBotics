@@ -174,7 +174,7 @@ func (a *API) initProject(w http.ResponseWriter, r *http.Request) {
 		release := a.Switch()
 		if a.Selected().Workspace != "" {
 			release()
-		} else if _, ok := a.runWorkspaceSwitch(w, r, root); !ok {
+		} else if _, ok := a.runWorkspaceSwitch(w, r, root, release); !ok {
 			return
 		}
 	}

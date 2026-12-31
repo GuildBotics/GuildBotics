@@ -154,36 +154,54 @@ func (a *API) switchWorkspace(w http.ResponseWriter, r *http.Request) {
 		invalid(w, r, "workspace_dir is required")
 		return
 	}
-	if !a.switching.TryLock() {
+	requested, release := a.lockWorkspaceSelection(*req.Directory)
+	if release == nil {
 		refuse(w, r, a.activeSwitchRefusal(true))
 		return
 	}
 	if r.Header.Get(workspaceHeader) != "" {
 		root, ok := a.requestedWorkspace(w, r)
 		if !ok || root == "" || root != *req.Directory {
-			a.switching.Unlock()
+			release()
 			if ok {
 				fail(w, r, 409, "command_workspace_changing", nil)
 			}
 			return
 		}
 	}
-	if status, ok := a.runWorkspaceSwitch(w, r, *req.Directory); ok {
+	if status, ok := a.runWorkspaceSwitch(w, r, requested, release); ok {
 		reply(w, 200, status)
 	}
 }
 
+// Reselection shares the lock with running work. Keep the selected spelling
+// even when the same directory was named differently on this volume.
+func (a *API) lockWorkspaceSelection(requested string) (string, func()) {
+	if release, ok := a.Admit(); ok {
+		current := a.Selected().Workspace
+		root, err := environment.WorkspaceLocation(requested, a.intelligenceHome())
+		if err == nil && current != "" && (root == current || sameDirectory(root, current)) {
+			return current, release
+		}
+		release()
+	}
+	if !a.switching.TryLock() {
+		return "", nil
+	}
+	return requested, a.switching.Unlock
+}
+
 // runWorkspaceSwitch takes over the selection lock and finishes before shutdown.
-func (a *API) runWorkspaceSwitch(w http.ResponseWriter, r *http.Request, requested string) (map[string]any, bool) {
+func (a *API) runWorkspaceSwitch(w http.ResponseWriter, r *http.Request, requested string, release func()) (map[string]any, bool) {
 	result := make(chan switchResult, 1)
 	if !a.Work.Go(func(context.Context) {
 		switched := func() switchResult {
-			defer a.switching.Unlock()
+			defer release()
 			return a.selectWorkspace(requested, language(r))
 		}()
 		result <- switched
 	}) {
-		a.switching.Unlock()
+		release()
 		fail(w, r, 503, "server_stopping", nil)
 		return nil, false
 	}
@@ -223,9 +241,6 @@ func (a *API) activeSwitchRefusal(admitted bool) *commands.Refusal {
 }
 
 func (a *API) selectWorkspace(requested, lang string) switchResult {
-	if refused := a.activeSwitchRefusal(false); refused != nil {
-		return switchResult{refused: refused}
-	}
 	path, err := base.NormalizePath(requested, "")
 	if err == nil {
 		path = filepath.Clean(path)
@@ -249,22 +264,34 @@ func (a *API) selectWorkspace(requested, lang string) switchResult {
 	if err != nil {
 		return switchResult{refused: &commands.Refusal{Status: 400, Code: "unsafe_host_path", Reason: environment.Spoken(err, lang)}}
 	}
-	// The caller holds the exclusive selection lock. The initial check
-	// established that no scheduler or admitted execution was still running,
-	// and neither can start while the selection is locked.
+	// Recheck under the final lock: another switch may have completed
+	// before we acquired exclusive access.
+	previous := a.Selected().Workspace
+	same := root == previous || (previous != "" && sameDirectory(root, previous))
+	if same {
+		root = previous
+	} else if refused := a.activeSwitchRefusal(false); refused != nil {
+		return switchResult{refused: refused}
+	}
 	if _, err := workspace.EnsureWorkspaceIdentity(a.identityRoot, root, a.now()); err != nil {
 		return switchResult{err: err}
 	}
-	if err := execution.Recover(a.identityRoot, root); err != nil {
-		return switchResult{err: err}
-	}
-	if previous := a.Selected().Workspace; previous != "" {
-		if err := a.recorder.Diagnostics(previous).FinishSystemSession(); err != nil {
+	if !same {
+		if err := execution.Recover(a.identityRoot, root); err != nil {
 			return switchResult{err: err}
 		}
+		if previous != "" {
+			if err := a.recorder.Diagnostics(previous).FinishSystemSession(); err != nil {
+				return switchResult{err: err}
+			}
+		}
 	}
+	// An explicit startup root may not yet be the persisted selection.
 	if err := workspace.WriteActive(a.data, root); err != nil {
 		return switchResult{err: err}
+	}
+	if same {
+		return switchResult{status: a.status(root, lang)}
 	}
 	a.selection.Store(&Selected{Workspace: root})
 	a.setDiagnosticLevel(a.debugSettings(root))

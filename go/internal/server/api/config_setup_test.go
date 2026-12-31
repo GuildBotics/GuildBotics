@@ -925,6 +925,13 @@ func TestConfigWorkspaceRefusesActiveWorkAndInvalidOrStalePaths(t *testing.T) {
 	}
 	func() {
 		defer release()
+		if err := os.Remove(workspace.WorkspaceIdentityPath(f.Workspace())); err != nil {
+			t.Fatal(err)
+		}
+		f.request(t, "POST", "/workspace", map[string]any{"workspace_dir": f.Workspace() + string(filepath.Separator) + "."}, 200)
+		if _, found, err := workspace.ReadWorkspaceIdentity(f.Workspace()); err != nil || !found {
+			t.Fatalf("reselected workspace identity: found=%v err=%v", found, err)
+		}
 		blocked := f.result(t, "POST", "/workspace", map[string]any{"workspace_dir": other}, 409)
 		wantConfigCode(t, blocked, "workspace_switch_blocked_by_active_work")
 		if blocked["context"].(map[string]any)["active_work_count"] != float64(1) {
@@ -977,7 +984,7 @@ func TestConfigComposedSavesRequireTheSelectedDirectory(t *testing.T) {
 
 func TestConfigWorkspaceSwitchRefusesRunningServiceUntilStopped(t *testing.T) {
 	t.Parallel()
-	fixture, _ := runFixture(t, nil)
+	fixture, id := runFixture(t, nil)
 	f := setupFixture{Fixture: fixture}
 	replaceFixtureFile(t, filepath.Join(f.Workspace(), ".guildbotics", "local", "service.yml"), "scheduled: true\nroutine: false\nevent_queue: false\n")
 	state := func() map[string]any { return f.result(t, "GET", "/scheduler/status", nil, 200) }
@@ -1011,6 +1018,16 @@ func TestConfigWorkspaceSwitchRefusesRunningServiceUntilStopped(t *testing.T) {
 	assertMissing(t, filepath.Join(other, ".guildbotics", "local", "run"))
 	if registered := must(workspace.Registered(f.Data())); slices.Contains(registered, other) {
 		t.Fatal("refused switch registered the destination")
+	}
+	current := f.result(t, "POST", "/workspace", map[string]any{"workspace_dir": f.Workspace()}, 200)
+	if current["workspace"] != f.Workspace() || must(workspace.ReadActive(f.Data())) != f.Workspace() {
+		t.Fatal("reselection did not persist the current workspace")
+	}
+	if identity, found, err := workspace.ReadWorkspaceIdentity(f.Workspace()); err != nil || !found || identity.WorkspaceID != id {
+		t.Fatalf("reselection changed workspace identity: found=%v err=%v", found, err)
+	}
+	if state()["scheduler"].(map[string]any)["running"] != true {
+		t.Fatal("reselection stopped the scheduler")
 	}
 	if got := stopScheduler(t, fixture, true)["has_active_work"]; got != false {
 		t.Fatalf("stopped work status = %v", got)
@@ -1319,6 +1336,16 @@ func TestConfigIdentityDeletionKeepsSharedOrUnavailableSecrets(t *testing.T) {
 	}
 }
 
+func TestConfigWorkspaceReselectionRefusesClosedWork(t *testing.T) {
+	t.Parallel()
+	f := newSetupFixture(t, servertest.Options{})
+	f.API.Work.Close()
+	got := f.result(t, "POST", "/workspace", map[string]any{"workspace_dir": f.Workspace()}, 503)
+	wantConfigCode(t, got, "server_stopping")
+	assertMissing(t, workspace.WorkspaceIdentityPath(f.Workspace()))
+	assertMissing(t, filepath.Join(f.Data(), workspace.ActiveFile))
+}
+
 func TestConfigWorkspaceSwitchFinishesAfterTheRequestIsCancelled(t *testing.T) {
 	t.Parallel()
 	f := newSetupFixture(t, servertest.Options{})
@@ -1351,6 +1378,8 @@ func TestConfigWorkspaceSwitchFinishesAfterTheRequestIsCancelled(t *testing.T) {
 	if f.result(t, "GET", "/health", nil, 200)["workspace"] != f.Workspace() {
 		t.Fatal("switch published before persisting registry")
 	}
+	reselect := f.result(t, "POST", "/workspace", map[string]any{"workspace_dir": f.Workspace()}, 409)
+	wantConfigCode(t, reselect, "workspace_switch_blocked_by_active_work")
 	wantConfigCode(t, f.result(t, "POST", "/scheduler/start", nil, 409), "command_workspace_changing")
 	wantConfigCode(t, f.result(t, "POST", "/member/run", map[string]any{"version": "x", "workspace_id": "x", "arguments": []string{"help"}}, 409), "command_workspace_changing")
 	f.API.Work.Close()
