@@ -149,7 +149,8 @@ func (v *gitVM) run(p vm.GuestProcess) (vm.Output, error) {
 	}
 	cmd := exec.Command(p.Argv[0], p.Argv[1:]...)
 	cmd.Dir = onHost(p.Cwd)
-	cmd.Env = append([]string{"PATH=" + os.Getenv("PATH"), "GIT_CONFIG_GLOBAL=" + os.DevNull, "GIT_CONFIG_NOSYSTEM=1", "GUILDBOTICS_TEST_GUEST=1"}, longPaths...)
+	cmd.Env = append([]string{"PATH=" + os.Getenv("PATH"), "GIT_CONFIG_GLOBAL=" + os.DevNull, "GIT_CONFIG_NOSYSTEM=1", "GUILDBOTICS_TEST_GUEST=1",
+		"TMPDIR=" + filepath.ToSlash(os.TempDir())}, longPaths...)
 	for k, value := range p.Env {
 		cmd.Env = append(cmd.Env, k+"="+value)
 	}
