@@ -133,18 +133,12 @@ func (a *App) serveGit(w http.ResponseWriter, r *http.Request, repo *Repo, membe
 			return
 		}
 		var err error
-		input, err = os.CreateTemp(string(a.Layout), "git-request-*")
+		input, err = base.RequestFile(string(a.Layout), "git-request-")
 		if err != nil {
 			http.Error(w, "Cannot buffer the Git request.", http.StatusInternalServerError)
 			return
 		}
 		defer input.Close()
-		// The descriptor is the only name Git needs. Unlink it immediately
-		// so an interrupted service cannot leave a large request on disk.
-		if err := os.Remove(input.Name()); err != nil {
-			http.Error(w, "Cannot buffer the Git request.", http.StatusInternalServerError)
-			return
-		}
 		n, err := io.Copy(input, http.MaxBytesReader(w, r.Body, limit))
 		if err != nil {
 			var tooLarge *http.MaxBytesError
@@ -175,7 +169,8 @@ func (a *App) serveGit(w http.ResponseWriter, r *http.Request, repo *Repo, membe
 	}
 	defer stdout.Close()
 	cmd.Stderr = stderr
-	if err := cmd.Start(); err != nil {
+	finish, err := a.git.start(cmd, a.Layout.RepoDir(repo.Path))
+	if err != nil {
 		http.Error(w, "Cannot start Git.", http.StatusInternalServerError)
 		return
 	}
@@ -196,9 +191,11 @@ func (a *App) serveGit(w http.ResponseWriter, r *http.Request, repo *Repo, membe
 		}
 	}()
 	defer func() {
+		interrupted := ctx.Err() != nil
 		cancel()
 		_ = stdout.Close()
-		_ = cmd.Wait()
+		err := cmd.Wait()
+		finish(interrupted || err != nil)
 		close(done)
 	}()
 	reader := bufio.NewReader(stdout)

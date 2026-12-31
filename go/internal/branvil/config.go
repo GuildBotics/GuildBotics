@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/pelletier/go-toml/v2"
@@ -177,7 +178,7 @@ func (l Layout) Repos() string { return l.path("repos") }
 // Hooks are Branvil's own hooks; every repository's core.hooksPath points here.
 func (l Layout) Hooks() string { return l.path("hooks") }
 
-// GitConfig is an empty global Git configuration for the service's Git
+// GitConfig is the isolated global Git configuration for the service's Git
 // processes.
 func (l Layout) GitConfig() string { return l.path("git", "gitconfig") }
 
@@ -192,15 +193,24 @@ func (l Layout) RepoDir(path string) string {
 
 // Create makes the directories, the root readable by its owner only.
 func (l Layout) Create() error {
+	if err := base.PrivateDirectory(string(l)); err != nil {
+		return err
+	}
 	for _, dir := range []string{string(l), l.Repos(), l.Hooks(), filepath.Dir(l.GitConfig()), l.Attachments()} {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			return fmt.Errorf("creating %s: %w", dir, err)
 		}
 	}
 	// Only the service's user reads the database, repositories, and logs.
-	// (On Windows the directory inherits the user profile's ACL.)
 	if err := os.Chmod(string(l), 0o700); err != nil {
 		return err
+	}
+	if runtime.GOOS == "windows" {
+		const config = "[core]\n\tlongpaths = true\n"
+		if contents, err := os.ReadFile(l.GitConfig()); err != nil || string(contents) != config {
+			return base.AtomicWrite(l.GitConfig(), []byte(config))
+		}
+		return nil
 	}
 	if _, err := os.Stat(l.GitConfig()); errors.Is(err, os.ErrNotExist) {
 		return os.WriteFile(l.GitConfig(), nil, 0o600)

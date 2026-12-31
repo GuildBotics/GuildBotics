@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -498,6 +499,7 @@ func TestHealthNamesTheServerItsWorkspaceAndThisMachine(t *testing.T) {
 		Workspace   string `json:"workspace"`
 		WorkspaceID string `json:"workspace_id"`
 		Machine     string `json:"machine_name"`
+		OS          string `json:"os"`
 		CommandTime uint64 `json:"command_time"`
 	}
 	getHealth := func() health {
@@ -511,7 +513,7 @@ func TestHealthNamesTheServerItsWorkspaceAndThisMachine(t *testing.T) {
 	}
 	first := getHealth()
 	if first.Status != "ok" || first.Version != base.BuildVersion() || first.Instance != "instance" ||
-		first.Workspace != f.Workspace() || first.Machine != servertest.MachineName {
+		first.Workspace != f.Workspace() || first.Machine != servertest.MachineName || first.OS != runtime.GOOS {
 		t.Errorf("health %+v", first)
 	}
 	identity, err := os.ReadFile(filepath.Join(f.Workspace(), ".guildbotics", "state", "workspace.json"))

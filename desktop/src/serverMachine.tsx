@@ -6,13 +6,17 @@ import { useTranslation } from "react-i18next";
 import { StateBadge } from "./repository/components/common";
 import { HUB_MACHINE } from "./cliAgent";
 import { useMemberLookup, useSession } from "./repository/query/hooks";
-import { getServerMachineName } from "./api/client";
+import { getServerMachine } from "./api/client";
+
+export function useServerMachine() {
+  return useQuery({ queryKey: ["server-machine"], queryFn: getServerMachine }).data;
+}
 
 /** The name of the machine the Hub runs on. */
 export function useServerMachineName(): string | undefined {
   const owner = useSession().data?.me.kind === "owner";
   const runner = useMemberLookup(owner)(HUB_MACHINE);
-  const host = useQuery({ queryKey: ["server-machine-name"], queryFn: getServerMachineName }).data;
+  const host = useServerMachine()?.machine_name;
   return runner?.kind === "runner" && runner.display_name.trim() ? runner.display_name : host;
 }
 

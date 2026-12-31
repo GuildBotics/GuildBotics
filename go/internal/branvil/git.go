@@ -8,10 +8,13 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -42,6 +45,8 @@ const termGrace = 2 * time.Second
 type Git struct {
 	layout  Layout
 	lock    *os.File
+	mu      sync.Mutex
+	active  map[string]*gitActivity
 	program string
 	permits chan struct{}
 	timeout time.Duration
@@ -124,10 +129,12 @@ func (g *Git) runInput(ctx context.Context, dir string, env []string, input io.R
 	cmd.SysProcAttr, cmd.ExtraFiles = groupAttr(), g.extraFiles()
 	cmd.Cancel = func() error { return stopGroup(cmd.Process) }
 	cmd.WaitDelay = termGrace
-	if err := cmd.Start(); err != nil {
+	finish, err := g.start(cmd, dir)
+	if err != nil {
 		return nil, gitStartError(ctx, "git", err)
 	}
-	err := cmd.Wait()
+	err = cmd.Wait()
+	finish(runCtx.Err() != nil)
 	if err != nil && runCtx.Err() != nil {
 		if ctx.Err() != nil {
 			return nil, errUnavailable("Git is shutting down.")
@@ -554,10 +561,59 @@ func validBranch(name string) bool {
 }
 
 func (g *Git) extraFiles() []*os.File {
-	if g.lock == nil {
+	if g.lock == nil || runtime.GOOS == "windows" {
 		return nil
 	}
 	return []*os.File{g.lock}
+}
+
+// A receive hook can itself call Git through the server. Do not block
+// nested commands or remove a lock while another command can own it.
+type gitActivity struct {
+	count       int
+	interrupted bool
+}
+
+func (g *Git) start(cmd *exec.Cmd, dir string) (func(bool), error) {
+	track := runtime.GOOS == "windows" && dir != ""
+	if track {
+		g.mu.Lock()
+		if g.active == nil {
+			g.active = make(map[string]*gitActivity)
+		}
+		if g.active[dir] == nil {
+			g.active[dir] = new(gitActivity)
+		}
+		g.active[dir].count++
+		g.mu.Unlock()
+	}
+	cleanup, err := base.StartTree(cmd)
+	finish := func(interrupted bool) {
+		if cleanup != nil {
+			cleanup()
+		}
+		if !track {
+			return
+		}
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		a := g.active[dir]
+		a.interrupted = a.interrupted || interrupted
+		a.count--
+		if a.count == 0 {
+			delete(g.active, dir)
+			if a.interrupted {
+				if err := removeStaleLocks(dir); err != nil {
+					slog.Error("cleaning interrupted Git locks", "error", err)
+				}
+			}
+		}
+	}
+	if err != nil {
+		finish(false)
+		return nil, err
+	}
+	return finish, nil
 }
 
 func removeStaleLocks(dir string) error {

@@ -56,7 +56,6 @@ type memberInput struct {
 
 func (i memberInput) close() {
 	if i.file != nil {
-		defer os.Remove(i.file.Name())
 		i.file.Close()
 	}
 }
@@ -100,7 +99,7 @@ func readMemberInput(w http.ResponseWriter, r *http.Request, plan, git bool, dir
 			limit = int64(len(files)) * (protocol.MaxMemberAttachment + 4)
 		}
 	}
-	input.file, err = os.CreateTemp(directory, "guildbotics-member-*")
+	input.file, err = base.RequestFile(directory, "guildbotics-member-")
 	if err != nil {
 		fail(w, r, http.StatusInternalServerError, "member_invalid_request", nil)
 		return input, false

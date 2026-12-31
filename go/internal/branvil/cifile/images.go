@@ -94,7 +94,7 @@ func sameImage(a, b ci.Image) bool {
 // metadata reads only the bounded metadata entry wanted; layers remain on
 // disk.
 func metadata(path, wanted string) ([]byte, error) {
-	file, err := os.Open(path)
+	file, err := base.OpenDeletable(path)
 	if err != nil {
 		return nil, err
 	}

@@ -127,6 +127,11 @@ func Start(opts Options) (*Server, error) {
 	if opts.Now == nil {
 		opts.Now = time.Now
 	}
+	for _, root := range []string{filepath.Dir(opts.Data), opts.IdentityRoot} {
+		if err := base.PrivateDirectory(root); err != nil {
+			return nil, err
+		}
+	}
 	lock, err := protocol.HoldLock(opts.Data, opts.Port, opts.Language)
 	if err != nil {
 		return nil, err
@@ -237,6 +242,12 @@ func (s *Server) Serve() (*Held, error) {
 		return &Held{s.lock}, err
 	}
 	defer closeForward()
+	release, err := preventSleep()
+	if err != nil {
+		_ = s.listener.Close()
+		return &Held{s.lock}, err
+	}
+	defer release()
 	shutdown, work := s.api.Shutdown, s.api.Work
 	// Every request reaches the API's guard: net/http would answer OPTIONS *
 	// itself, without the Host check and the security headers.

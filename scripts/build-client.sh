@@ -51,4 +51,4 @@ case "$1" in
         export GOOS=darwin GOARCH=arm64 ;;
     *) echo "build-client.sh: unknown system: $1" >&2; exit 2 ;;
 esac
-exec "$root/scripts/go-build.sh" -o "$2" ./go/cmd/guildbotics-client
+exec bash "$root/scripts/go-build.sh" -o "$2" ./go/cmd/guildbotics-client

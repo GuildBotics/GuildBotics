@@ -19,6 +19,11 @@ import (
 
 // fixtureClientBuild stands in for the microVM that builds a client.
 func fixtureClientBuild(_ context.Context, _, system, out, _ string, output io.Writer) error {
+	if path := os.Getenv("GB_TEST_BLOCK_BUILD"); path != "" {
+		cmd := exec.Command(os.Args[0])
+		cmd.Env = append(os.Environ(), "GB_TEST_ROLE=blocked-build")
+		return cmd.Run()
+	}
 	if system == "macos" {
 		_, _ = io.WriteString(output, "ld: missing header\n")
 		return errors.New("exit 1")

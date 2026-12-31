@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"maps"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -325,7 +326,7 @@ func (m *backupManifest) copyFile(src string, dir *base.Dir, rel string, source 
 	link := source == snapshotFiles || source == liveFilesWithLinks && immutableArtifact(rel)
 	name := filepath.Base(rel)
 	if !link || dir.Link(src, name) != nil {
-		f, err := os.Open(src)
+		f, err := base.OpenDeletable(src)
 		// A concurrent upload may have renamed its temporary file.
 		if source.live() && errors.Is(err, fs.ErrNotExist) {
 			return nil
@@ -360,7 +361,7 @@ func fillBackupFile(src io.Reader, f *os.File) error {
 
 // Only published ZIPs are immutable. Logs and partial uploads can still change.
 func immutableArtifact(name string) bool {
-	ok, _ := filepath.Match("ci/artifacts/*/?*.zip", name)
+	ok, _ := path.Match("ci/artifacts/*/?*.zip", filepath.ToSlash(name))
 	return ok
 }
 

@@ -175,11 +175,11 @@ staticcheck="$(go tool -n staticcheck)"
 export GOARCH=amd64 CGO_ENABLED=1
 GOOS=linux CC=x86_64-linux-gnu-gcc go vet ./go/... .
 GOOS=linux CC=x86_64-linux-gnu-gcc "$staticcheck" ./go/... .
-# Windows builds only the client, so only its packages are checked there.
+# Check the full Windows Hub and client dependency graph.
 export GOOS=windows CC=x86_64-w64-mingw32-gcc
-client="$(go list -deps -f '{{with .Module}}{{if eq .Path "guildbotics"}}{{$.ImportPath}}{{end}}{{end}}' ./go/cmd/guildbotics-client)"
-go vet $client ./go/cmd/runner-supervisor
-"$staticcheck" $client ./go/cmd/runner-supervisor
+packages="$(go list -deps -f '{{with .Module}}{{if eq .Path "guildbotics"}}{{$.ImportPath}}{{end}}{{end}}' ./go/cmd/guildbotics-client ./go/cmd/guildbotics)"
+go vet $packages ./go/cmd/runner-supervisor
+"$staticcheck" $packages ./go/cmd/runner-supervisor
 ''']
 timeout_secs = 900
 # Exact cache hits are never rewritten. Include the SDK pin in the key,
@@ -219,7 +219,7 @@ os = "windows"
 paths = [
   "go/**", "**/*.go", "go.mod", "go.sum", "guildbotics/templates/**",
   "skills/guildbotics/SKILL.md", "hub-update.json", "records/golden/**",
-  "scripts/go-build.sh", "scripts/test-windows-client.sh", "scripts/hub-forward.ps1",
+  "scripts/go-build.sh", "scripts/build-client.sh", "scripts/test-windows-client.sh", "scripts/hub-forward.ps1",
   "scripts/windows-ci-image.py", ".guildbotics-ci.toml", ".github/workflows/ci.yml",
 ]
 image = "guildbotics/windows-ci:dev"
@@ -236,7 +236,9 @@ if ($LASTEXITCODE) {
     exit $LASTEXITCODE
 }
 ''', '''
-# Exercise a local build of the client.
+# Build with the same embedded runtime as a deployed Hub.
+bash --noprofile --norc scripts/go-build.sh --embed-runtime -o target/go/guildbotics.exe ./go/cmd/guildbotics
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
 bash --noprofile --norc scripts/test-windows-client.sh
 ''']
 artifacts = [{ name = "go-windows-report", paths = [".ci/junit.xml"], junit = ".ci/junit.xml" }]

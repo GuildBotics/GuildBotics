@@ -25,6 +25,15 @@ func TestMain(m *testing.M) {
 		"relocation-runtime": func() int { return vmtest.Checked(relocationRuntime) },
 		"upgrade-fixture":    fixtureUpgrade,
 		"guildbotics":        func() int { return Run(os.Args[1:], os.Stdout, os.Stderr) },
+		"blocked-build": func() int {
+			f, err := os.Create(os.Getenv("GB_TEST_BLOCK_BUILD"))
+			if err != nil {
+				panic(err)
+			}
+			defer f.Close()
+			time.Sleep(time.Minute)
+			return 1
+		},
 		"client-build": func() int {
 			buildClient = fixtureClientBuild
 			return Run(os.Args[1:], os.Stdout, os.Stderr)

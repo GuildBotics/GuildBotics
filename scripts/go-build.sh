@@ -54,13 +54,15 @@ shift 3
 tags=()
 if "$embed"; then
     home="${MSB_HOME:-$HOME/.microsandbox}"
+    msb=msb
     case "$(go env GOOS)" in
         darwin) lib=libkrunfw.5.dylib ;;
         linux) lib=libkrunfw.so.5.6.1 ;;
-        *) echo "go-build.sh: the Hub runs on macOS or Linux" >&2; exit 1 ;;
+        windows) lib=libkrunfw.dll; msb=msb.exe ;;
+        *) echo "go-build.sh: unsupported Hub OS" >&2; exit 1 ;;
     esac
     pinned="$(cd "$root" && go list -m -f '{{.Version}}' github.com/superradcompany/microsandbox/sdk/go)"
-    if [[ "$("$home/bin/msb" --version 2>/dev/null)" != "msb ${pinned#v}" ]]; then
+    if [[ "$("$home/bin/$msb" --version 2>/dev/null)" != "msb ${pinned#v}" ]]; then
         echo "Installing microsandbox $pinned" >&2
         (cd "$root" && go run ./go/cmd/msb-runtime "$home")
     else
@@ -68,7 +70,7 @@ if "$embed"; then
     fi
     runtime="$root/go/internal/environment/host/runtime"
     mkdir -p "$runtime"
-    cp "$home/bin/msb" "$runtime/msb"
+    cp "$home/bin/$msb" "$runtime/msb"
     cp "$home/lib/$lib" "$runtime/libkrunfw"
     tags=(-tags embed_runtime)
 fi
@@ -80,7 +82,11 @@ if [[ "$package" == ./go/cmd/guildbotics-client && "$(go env GOOS)" == darwin ]]
     tags=(-tags client_keychain)
 fi
 base=guildbotics/go/internal/base
-source_arg="$base.sourceRoot=$root"
+source_root="$root"
+if [[ "$package" == ./go/cmd/guildbotics ]] && command -v cygpath >/dev/null; then
+    source_root="$(cygpath -m "$root")"
+fi
+source_arg="$base.sourceRoot=$source_root"
 # go build splits -ldflags independently of the shell. Quote the full
 # argument because an archived Hub build can live under Application Support.
 if [[ "$source_arg" == *"'"* ]]; then

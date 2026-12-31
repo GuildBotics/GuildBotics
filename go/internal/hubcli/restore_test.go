@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -287,7 +288,7 @@ func TestRestoreReceivedBackupStartsAHubElsewhere(t *testing.T) {
 	}
 	must(os.Chmod(zip(multi), 0400))
 	before := stat(live)
-	if before.Mode().Perm() != 0600 {
+	if before.Mode().Perm() != 0600 && !(runtime.GOOS == "windows" && before.Mode().Perm() == 0666) {
 		t.Fatal("manual chmod reached the Hub")
 	}
 	must(os.Chmod(zip(multi), 0600))
@@ -321,6 +322,9 @@ func TestRestoreReceivedBackupStartsAHubElsewhere(t *testing.T) {
 	// The same machine, another place: the device key opens the secrets,
 	// named after the old code host directory.
 	moved := place("moved")
+	if runtime.GOOS == "windows" {
+		moved = place(join(strings.Repeat("a", 110), strings.Repeat("b", 110), "moved"))
+	}
 	moved.keys = src.keys
 	if out := run(moved, 1, "server", "hub-data", "restore", "--from", generation,
 		"--workspace", src.project+"="+moved.project); !strings.Contains(out, "--from-code-host") {

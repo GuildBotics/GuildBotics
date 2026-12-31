@@ -66,3 +66,19 @@ func Touch(file *os.File, t time.Time) error {
 func ProtectNewFiles() {
 	unix.Umask(unix.Umask(0o022) | 0o022)
 }
+
+// RequestFile lives only until its last descriptor is closed.
+func RequestFile(dir, prefix string) (*os.File, error) {
+	f, err := os.CreateTemp(dir, prefix+"*")
+	if err != nil {
+		return nil, err
+	}
+	if err = os.Remove(f.Name()); err != nil {
+		f.Close()
+		return nil, err
+	}
+	return f, nil
+}
+
+// PrivateDirectory leaves Unix permissions to the existing directory creators.
+func PrivateDirectory(string) error { return nil }

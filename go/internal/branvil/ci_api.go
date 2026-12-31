@@ -441,7 +441,7 @@ func (a *App) ArtifactFile(c *caller, repoPath, sha, name string) (*os.File, err
 	if x == nil {
 		return nil, notFound
 	}
-	file, err := os.Open(a.ArtifactPath(x.ID, name))
+	file, err := base.OpenDeletable(a.ArtifactPath(x.ID, name))
 	if err != nil {
 		return nil, notFound
 	}
@@ -689,7 +689,7 @@ func (a *App) imageArchive(r *request, w http.ResponseWriter) {
 		writeError(w, errInvalid("%s", err.Error()))
 		return
 	}
-	file, err := os.Open(path)
+	file, err := base.OpenDeletable(path)
 	if err != nil {
 		writeError(w, errNotFound("CI archive not found"))
 		return
@@ -784,10 +784,12 @@ func (a *App) packObjects(ctx context.Context, dir, tips string) (func(header st
 	if err != nil {
 		return nil, err
 	}
-	if err := cmd.Start(); err != nil {
+	cleanup, err := base.StartTree(cmd)
+	if err != nil {
 		return nil, err
 	}
 	return func(header string, w io.Writer) error {
+		defer cleanup()
 		// pack-objects reads every tip before it writes.
 		_, err := io.WriteString(stdin, tips)
 		if cerr := stdin.Close(); err == nil {
@@ -800,7 +802,7 @@ func (a *App) packObjects(ctx context.Context, dir, tips string) (func(header st
 			_, err = io.Copy(w, stdout)
 		}
 		if err != nil {
-			_ = stopGroup(cmd.Process)
+			_ = cmd.Cancel()
 		}
 		if werr := cmd.Wait(); err == nil && (werr != nil || ctx.Err() != nil) {
 			return errors.New("git pack-objects failed or timed out")
