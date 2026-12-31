@@ -80,7 +80,6 @@ ja:
   hub_credential_encrypt: "Hub の資格情報 %{name} を暗号化して保存できません。"
   runner_credential_unavailable: "ランナーのトークンを systemd の暗号化した資格情報として保存できません: %{reason}。Linux のランナーには、`systemd-creds --user` を使える systemd 256 以上が必要です。"
   runner_linger_failed: "このユーザーの常駐（`loginctl enable-linger`）を有効にできなかったため、ランナーはログインするまで起動しません。管理者に `sudo loginctl enable-linger <ユーザー>` を依頼してから、もう一度 hub-forward.sh join を実行してください。"
-  hub_platform: "Hub には macOS または Linux が必要です。"
   hub_unit_missing: "%{path} に %{name} が設定されていません。"
   backup_options: "join で絶対パスの --backup-dir と正の保持数を指定してください。"
   backup_kept: "退避を残した場所 %{path}"

@@ -28,10 +28,10 @@ type updaterEnvironment struct {
 func (h *hubUpdater) inspect(ctx context.Context, sha, stage *string) error {
 	operation := filepath.Join(h.dir, "operation")
 	if blocked, err := h.blockedFile(ctx, *sha, "operation", operation, "The same Hub operation lock has persisted",
-		"verify that its processes ended before removing "+base.ShellJoin(operation), h.wait); err != nil || blocked {
+		"verify that its processes ended before removing "+base.ShellJoin(base.GitPath(operation)), h.wait); err != nil || blocked {
 		return err
 	}
-	marker := filepath.Join(h.dir, "builds", "update-from")
+	marker := h.marker
 	if blocked, err := h.blockedFile(ctx, *sha, "recovery", marker, "An interrupted update remains",
 		"run "+h.script()+" recover", 0); err != nil || blocked {
 		return err
@@ -82,7 +82,7 @@ func (h *hubUpdater) inspect(ctx context.Context, sha, stage *string) error {
 	*stage = "checkout"
 	if !history.SinceOnMain {
 		h.blocker(ctx, head, *stage, "Checkout cannot fast-forward to the release",
-			"restore "+base.ShellJoin(h.checkout)+" to a checkout on origin/main", "", 0)
+			"restore "+base.ShellJoin(base.GitPath(h.checkout))+" to a checkout on origin/main", "", 0)
 		return nil
 	}
 	h.clearBlocker(*stage)
@@ -126,7 +126,7 @@ func (h *hubUpdater) inspect(ctx context.Context, sha, stage *string) error {
 		return err
 	}
 	if dirty != "" {
-		h.fail(ctx, *sha, "checkout", "Checkout has uncommitted changes", "commit or remove the changes in "+base.ShellJoin(h.checkout), "")
+		h.fail(ctx, *sha, "checkout", "Checkout has uncommitted changes", "commit or remove the changes in "+base.ShellJoin(base.GitPath(h.checkout)), "")
 		return nil
 	}
 	confirmed, err := h.confirmRequirements(ctx, running, *candidate)
@@ -256,7 +256,7 @@ func (h *hubUpdater) apply(ctx context.Context, sha, workspace, marker, reason, 
 		h.state.Result = "failed"
 		return err
 	}
-	output, err := h.command(ctx, "sh", "", sha, "scripts/hub-server.sh", "update")
+	output, err := h.command(ctx, h.shell, "", sha, "scripts/hub-server.sh", "update")
 	if err == nil {
 		fmt.Fprintln(h.stdout, output)
 		h.state.Result = "success"
@@ -316,7 +316,7 @@ func (h *hubUpdater) tryFinishSnapshot(ctx context.Context) (err error) {
 		return err
 	}
 	defer func() { err = errors.Join(err, os.Remove(lock)) }()
-	if _, err := os.Stat(filepath.Join(h.dir, "builds", "update-from")); !errors.Is(err, fs.ErrNotExist) {
+	if _, err := os.Stat(h.marker); !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
 	source, err := h.activeSource(ctx)
@@ -339,7 +339,7 @@ func (h *hubUpdater) tryFinishSnapshot(ctx context.Context) (err error) {
 			reason := base.T(h.language, "cli.server.snapshot_"+snapshot)
 			next := base.T(h.language, "cli.server.snapshot_rebuild")
 			if snapshot == "failed" {
-				command := h.guildbotics() + " environment build --workspace " + base.ShellJoin(cleanup.Workspace)
+				command := h.guildbotics() + " environment build --workspace " + base.ShellJoin(base.GitPath(cleanup.Workspace))
 				next = base.T(h.language, "cli.server.snapshot_retry", "command", command)
 			}
 			h.noticeIn(ctx, h.language, cleanup.SHA, "snapshot", reason, next, cleanup.SHA+":snapshot:"+snapshot)

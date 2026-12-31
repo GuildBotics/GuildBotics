@@ -26,6 +26,8 @@ import (
 // build tags change or a test is moved to a different file.
 const windows = `
 TestWindowsServerRootsAndSleep
+TestWindowsHubUpdateStatus
+TestWindowsHubExchange
 TestWindowsInterruptedPush
 TestWindowsClientBuildCancellation
 TestSmartHTTPCloneFetchAndPushRequireTheMembersToken

@@ -1,6 +1,6 @@
 ---
 name: hub-operations
-description: Use when installing, updating, recovering or troubleshooting the Linux or macOS Hub (scripts/hub-server.sh), or when connecting another machine to it as a client or CI runner.
+description: Use when installing, updating, recovering or troubleshooting the Linux, macOS or Windows Hub (scripts/hub-server.sh), or when connecting another machine to it as a client or CI runner.
 ---
 
 # Hub operations
@@ -9,9 +9,17 @@ Usage, checks and messages are in `scripts/hub-server.sh`, `scripts/hub-forward.
 
 ## Ground rules
 
-- `install`, `update`, `recover`, `restart`, `uninstall`, `auto-*` and answering macOS dialogs are the owner's actions in the Hub account (desktop session on macOS). Propose them; do not run them unasked.
-- The Hub checkout (the checkout in the Linux update unit or `~/Library/LaunchAgents/local.guildbotics.update.plist`) belongs to automatic update: never edit, commit, switch or reset it. It is its own `git clone`, never a linked worktree.
-- Never delete `builds/current`, `builds/update-from` or `builds/update-to` under `$HUB` by hand.
+- `install`, `update`, `recover`, `restart`, `uninstall`, `auto-*` and answering macOS dialogs are the owner's actions in the Hub account (desktop session on macOS or Windows). Propose them; do not run them unasked.
+- The Hub checkout (the checkout in the Windows update task, Linux update unit or `~/Library/LaunchAgents/local.guildbotics.update.plist`) belongs to automatic update: never edit, commit, switch or reset it. It is its own `git clone`, never a linked worktree.
+- Never delete `builds/current`, `builds/update-from` or `builds/update-to` under `$HUB` by hand. On Windows these three names end in `.exe`.
+
+## Windows 11 x86_64 tasks
+
+- Use Git Bash from Git for Windows in the Hub user's ordinary desktop session. Enable hardware virtualization and **Windows Hypervisor Platform** and restart first. Put Git, Go, MinGW-w64 gcc, Node.js 24 and npm on PATH. Check `go env GOARCH CGO_ENABLED CC` for amd64, 1 and the compiler. The installer probes the hypervisor before building. No signing identity is needed.
+- Set `HUB="$(cygpath -u "$USERPROFILE")/.guildbotics-hub/Hub"`. State and logs stay outside AppData. Use local NTFS directories under trusted parents. The installer creates a private Hub directory here and under any separate storage, with access for the Hub user, SYSTEM and Administrators. It refuses an existing unprotected Hub directory. Leave the parent permissions intact.
+- From the dedicated release clone, set an absolute `GUILDBOTICS_CODE_HOST_DATA_DIR` and run `scripts/hub-server.sh install`, then `scripts/hub-server.sh auto-install`. Paths can use `/d/data` or a quoted Windows path such as `'D:\data'`. Inspect the recorded settings in `$HUB/task.env` without sourcing it. The tasks and builds use the recorded PATH. The updater also records the absolute paths of Git and its shell.
+- Check `scripts/hub-server.sh status` and in PowerShell run `Get-ScheduledTask -TaskName 'GuildBotics-S-*-Hub*' | Select-Object TaskName,State,Actions`. Look for `GuildBotics-<SID>-hub-Hub` and `GuildBotics-<SID>-update-Hub` for this user, both running. For a copy the last component is `Hub-<instance>`. Read `$HUB/logs/guildbotics.log` and `$HUB/logs/guildbotics-update.log`. The PID in `$HUB/hub.pid` belongs to the server child.
+- Credential Manager requires an interactive sign-in. Lock the session to leave the Hub running. Signing out stops both tasks. After a restart they wait for sign-in. For automatic sign-in after Windows updates, enable **Settings → Accounts → Sign-in options → Additional settings → Use my sign-in info to automatically finish setting up after an update** when available. Verify the tasks after reboot and sign in manually if needed.
 
 ## Linux user services
 
@@ -33,8 +41,8 @@ Usage, checks and messages are in `scripts/hub-server.sh`, `scripts/hub-forward.
 ## Install
 
 - Run `install` and `auto-install` from a plain shell (on macOS, Terminal.app, no development venv): its `PATH` (Git, Go at the `go.mod` version or later, Node.js 24, npm) is recorded and used by every later build. The build installs the microVM runtime the microsandbox SDK pins in `~/.microsandbox` (downloading it unless it is there) and embeds it.
-- `GUILDBOTICS_HOME`, `GUILDBOTICS_SERVER_PORT` and `GUILDBOTICS_HUB_STORAGE` are fixed in the unit or plist at `install`. Changing them or the signing team means `auto-uninstall`, `uninstall`, reinstall.
-- `install` neither backs up nor upgrades data, so reinstall from the running build's commit: `git switch --detach "$(basename "$("$HUB/builds/current" server hub-probe --source)")"`, reinstall, check the unit as above or the macOS plist with `plutil -extract EnvironmentVariables.<KEY> raw`, then back to `main` and `auto-install`.
+- `GUILDBOTICS_HOME`, `GUILDBOTICS_SERVER_PORT` and `GUILDBOTICS_HUB_STORAGE` are fixed in the unit, plist or Windows task settings at `install`. Changing them or the signing team means `auto-uninstall`, `uninstall`, reinstall.
+- `install` neither backs up nor upgrades data, so reinstall from the running build's commit: `git switch --detach "$(basename "$("$HUB/builds/current" server hub-probe --source)")"`, reinstall, check the task settings or unit as above or the macOS plist with `plutil -extract EnvironmentVariables.<KEY> raw`, then back to `main` and `auto-install`.
 - First start on macOS: the owner allows Keychain access to service `GuildBotics` / account `agent-environment-credentials` ("Always Allow") and Documents access when workspaces live under `~/Documents`.
 - `GUILDBOTICS_HUB_STORAGE`: an existing directory (APFS on macOS), not via a symlink, on a disk mounted before service startup (the running build reads its source there). The old location is not cleaned automatically.
 
@@ -43,10 +51,10 @@ Usage, checks and messages are in `scripts/hub-server.sh`, `scripts/hub-forward.
 - Manual update: fast-forward the Hub checkout to a release commit, then `update`. Advance the stored-format version one release at a time.
 - A manual-step release stops automatic update until the owner does the listed tickets' work and presses the confirm button in the update banner.
 - Before it stops the running build, `update` builds the clients of every system the running version has one for, in a microVM under `$GUILDBOTICS_HOME/data/build` (the macOS client on a Mac is built directly). If that fails, the Hub keeps running the current version. A Hub with no client turned on under **Add machine** builds nothing.
-- A failed commit is not retried; a newer suitable release or a manual fix moves on. Look at the terminal, `$HUB/last-failure`, `~/Library/Logs/guildbotics.log` and `guildbotics-update.log` on macOS, or the Linux logs above.
+- A failed commit is not retried; a newer suitable release or a manual fix moves on. Look at the terminal, `$HUB/last-failure`, `~/Library/Logs/guildbotics.log` and `guildbotics-update.log` on macOS, or the Linux or Windows logs above. On Windows use Git Bash for the printed commands. A missing `builds/current.exe` with `builds/update-from.exe` can mean the switch stopped between renames. Run `scripts/hub-server.sh recover` with the same instance. Leave `current.exe.old-*` for the next operation to clean up after the updater exits.
 - Previous build cannot check the upgraded data (service disabled): the owner decides what to restore, since writes after the backup may exist. For the code host, put the `branvil-schema-<version>-<time>.redb` copy in place of `branvil.redb`; `backups/` also holds repositories, logs and artifacts. Then `recover`.
-- Leftover `$HUB/operation`: remove it only after `ps` shows no `hub-server.sh`, `go` or `hub-auto-update` operation running.
-- To end a normal stop waiting for work or CI, find its process with `status` and send SIGTERM.
+- Leftover `$HUB/operation`: remove it only after `ps` (on Windows, inspect the command lines in Task Manager) shows no `hub-server.sh`, `go` or `hub-auto-update` operation running.
+- To end a normal stop waiting for work or CI, on Windows run `"$HUB/builds/current.exe" server stop --force` in Git Bash with the installed machine root and port. This cancels active work. On Linux and macOS find its process with `status` and send SIGTERM.
 - Recipe-changing PRs need no snapshot prebuilt before merge: the server rebuilds missing or stale snapshots itself.
 
 ## Hub copy for update testing
@@ -55,11 +63,11 @@ Usage, checks and messages are in `scripts/hub-server.sh`, `scripts/hub-forward.
 
 ### Remove the test copy
 
-1. Keep the test environment and checkout. Verify the instance name is set, the port belongs to the copy and both data directories are private to it. In the platform-specific `HUB` path above, replace the final `Hub` with `Hub-$GUILDBOTICS_HUB_INSTANCE`. Run `sh scripts/hub-server.sh auto-uninstall`, then `sh scripts/hub-server.sh uninstall`. Stop on any failure.
+1. Keep the test environment and checkout. Verify the instance name is set, the port belongs to the copy and both data directories are private to it. In the platform-specific `HUB` path above, replace the final `Hub` with `Hub-$GUILDBOTICS_HUB_INSTANCE`. Run `sh scripts/hub-server.sh auto-uninstall`, then `sh scripts/hub-server.sh uninstall`. Stop on any failure. On Windows verify both tasks for that instance are gone. Its logs and launchers live inside its own `$HUB`. Keep the installed CLI of any other instance.
 2. As the installing user, set `key="credential.http://127.0.0.1:${GUILDBOTICS_SERVER_PORT}.helper"` and check `git config --global --get-all "$key"`. Run `git config --global --unset-all "$key"` only if the entries are exactly an empty reset followed by the test copy's CLI with `git-credential`. If mixed with other entries, review them manually before deleting the CLI. Preserve unrelated helpers.
 3. Before deleting files, use `readlink` to identify installer links such as `~/.guildbotics/bin/guildbotics`. Unlink only those pointing into the copy. On macOS, also remove the test logs `~/Library/Logs/guildbotics-$GUILDBOTICS_HUB_INSTANCE.log` and `~/Library/Logs/guildbotics-$GUILDBOTICS_HUB_INSTANCE-update.log` only if exclusive to the copy. A second instance named `$GUILDBOTICS_HUB_INSTANCE-update` shares the update log.
 4. Clear the read-only Go modules with `GOMODCACHE="$HUB/go/mod" go clean -modcache`. If using separate storage, substitute `$GUILDBOTICS_HUB_STORAGE/Hub-$GUILDBOTICS_HUB_INSTANCE` for `$HUB` in that command. Then remove the verified test directories (`$HUB`, `$GUILDBOTICS_HOME`, `$GUILDBOTICS_CODE_HOST_DATA_DIR` and any separate instance storage).
-5. If you ran `forward-setup`, disconnect test clients. As root on the Hub, use the test port for `<port>` throughout. Remove `/etc/ssh/sshd_config.d/00-guildbotics-<port>.conf`. Only after `sshd -t` succeeds, reload sshd (`systemctl reload sshd` or `systemctl reload ssh` on Linux, `launchctl kickstart -k system/com.openssh.sshd` on macOS).
+5. On Linux or macOS, if you ran `forward-setup`, disconnect test clients. As root on the Hub, use the test port for `<port>` throughout. Remove `/etc/ssh/sshd_config.d/00-guildbotics-<port>.conf`. Only after `sshd -t` succeeds, reload sshd (`systemctl reload sshd` or `systemctl reload ssh` on Linux, `launchctl kickstart -k system/com.openssh.sshd` on macOS).
 
    Still as root, verify `/etc/guildbotics-forward/<port>/managed` exists before removing the account or directory. If missing, stop. On Linux record the UID of `gbf<port>`, run `userdel gbf<port>` and undo the setup mask with `systemctl unmask user@<uid>.service`. On macOS, if `com.apple.access_ssh` exists and lists the account, run `dseditgroup -o edit -d gbf<port> -t user com.apple.access_ssh` first. Then remove the macOS account with `dscl . -delete /Users/gbf<port>`. After successful account removal, delete `/etc/guildbotics-forward/<port>/`.
 
@@ -73,9 +81,9 @@ In Settings → Machines, open the Hub and set the interval for light backups (6
 
 This assumes the Hub distributes trusted client binaries. Keep a separate offline copy inaccessible to the Hub to protect against a compromised software distributor.
 
-To recover, keep the lost Hub stopped and copy one completed timestamp directory under `guildbotics-full` or `guildbotics-light` to a private staging directory on the machine that will run the Hub. Preserve its structure and leave the original untouched. To inspect it first, run `guildbotics server hub-data restore --from /staging/generation --data-dir /new/empty/dir`, then `server hub-data check --data-dir` on that directory.
+Restore on the same operating system as the source Hub. On Windows use Git Bash as the Hub user and a private NTFS staging folder. To recover, keep the lost Hub stopped and copy one completed timestamp directory under `guildbotics-full` or `guildbotics-light` to a private staging directory on the machine that will run the Hub. Preserve its structure and leave the original untouched. To inspect it first, run `guildbotics server hub-data restore --from /staging/generation --data-dir /new/empty/dir`, then `server hub-data check --data-dir` on that directory.
 
-Before installing or starting the new Hub, export the settings it will be installed with (`GUILDBOTICS_HOME`, `GUILDBOTICS_IDENTITY_ROOT` unless it is the default, `GUILDBOTICS_CODE_HOST_DATA_DIR`) and the original `GUILDBOTICS_SERVER_PORT`, so recorded URLs stay valid. On macOS work in the owner's desktop session, where the keychain opens. On Linux first run `guildbotics server hub-credentials` as the Hub user. Then restore without `--data-dir`:
+Before installing or starting the new Hub, export the settings it will be installed with (`GUILDBOTICS_HOME`, `GUILDBOTICS_IDENTITY_ROOT` unless it is the default, `GUILDBOTICS_CODE_HOST_DATA_DIR`) and the original `GUILDBOTICS_SERVER_PORT`, so recorded URLs stay valid. On macOS work in the owner's desktop session, where the keychain opens. On Windows sign in as the original Hub user so Credential Manager is available. On Linux first run `guildbotics server hub-credentials` as the Hub user. Then restore without `--data-dir`:
 
 ```sh
 guildbotics server hub-data restore --from /staging/generation \
@@ -84,7 +92,7 @@ guildbotics server hub-data restore --from /staging/generation \
 
 - The records go to the identity root, the code host directory, the port's server registrations and each workspace's `.guildbotics`. None may hold records yet. Workspaces return to their old paths (the `roots` in the backup's `manifest.json`) unless moved with `--workspace`. Omit `--from-code-host` when the code host directory is unchanged. Upstream credentials are named after that path, and restore refuses a wrong one.
 - Member clones are not backed up. `member git prepare` creates them again from the code host. The code host's CI work and microsandbox directories return to this machine's defaults.
-- Secret stores open only with the device key that sealed them: the macOS login keychain, or `$GUILDBOTICS_HOME/hub` on Linux. Otherwise restore empties them and prints what to set again: each secret (`guildbotics secrets ... set`), the upstream accounts and the webhook URL. Backups never include AI CLI tool logins. Sign in again with `guildbotics environment login`.
+- Secret stores open only with the device key that sealed them: the macOS login keychain, Windows Credential Manager, or `$GUILDBOTICS_HOME/hub` on Linux. Otherwise restore empties them and prints what to set again: each secret (`guildbotics secrets ... set`), the upstream accounts and the webhook URL. Backups never include AI CLI tool logins. Sign in again with `guildbotics environment login`.
 - With several workspaces, choose one with `guildbotics workspace use`. Then have the owner install the Hub with those settings.
 
 Access stays paused. On the Hub, run `guildbotics machine list`. Compare the backup time with last connections, disconnect lost or unverified machines with `guildbotics machine disconnect ID`, then run `guildbotics machine resume ID` for each trusted machine. Disconnect every machine detached since the backup before resuming any. Sign in again with `guildbotics open`. If the SSH host key changed, verify the new fingerprint against the Hub on each machine and repeat join. A stopped Hub moved by export/import retains its current approvals.
