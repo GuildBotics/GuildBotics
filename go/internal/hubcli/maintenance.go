@@ -41,7 +41,7 @@ func (e cliEntry) server(ctx context.Context, action string, args serverArgument
 		case args.HubProbe.ExitTimeout:
 			fmt.Fprintln(e.stdout, int(forcedStopTimeout.Seconds()))
 		default:
-			code, err := e.probe(ctx, args.HubProbe.Ready)
+			code, err := e.probe(ctx, args.HubProbe.Ready, args.HubProbe.Serving)
 			if err != nil {
 				return e.outcome(err)
 			}

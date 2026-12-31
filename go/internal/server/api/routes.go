@@ -69,7 +69,7 @@ func (a *API) routes() []route {
 		{Route: loopbackauth.Route{Method: "POST", Path: "/config/providers/slack/verify-tokens", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.slackVerify)}},
 		{Route: loopbackauth.Route{Method: "POST", Path: "/config/members/{name}/avatar/{provider}", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.slackAvatar)}},
 		{Route: loopbackauth.Route{Method: "GET", Path: "/config/status", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.configStatus)}},
-		{Route: loopbackauth.Route{Method: "POST", Path: "/config/init", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.initProject)}},
+		{Route: loopbackauth.Route{Method: "POST", Path: "/config/init", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.initProject)}, stopping: true},
 		{Route: loopbackauth.Route{Method: "POST", Path: "/workspace/storage", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.storage)}, stopping: true},
 		{Route: loopbackauth.Route{Method: "GET", Path: "/device/workspaces/details", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.registrationDetails)}, stopping: true},
 		{Route: loopbackauth.Route{Method: "POST", Path: "/workspace", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.switchWorkspace)}, stopping: true},

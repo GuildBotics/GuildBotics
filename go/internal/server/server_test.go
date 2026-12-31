@@ -510,6 +510,9 @@ func TestTheServerOpensTheWorkspaceNamedOrLastSelected(t *testing.T) {
 		if got := s.api.Selected().Workspace; got != want {
 			t.Errorf("%s: opened %q", named, got)
 		}
+		if _, err := os.Stat(filepath.Join(want, ".guildbotics", "state", "workspace.json")); err != nil {
+			t.Errorf("%s: workspace identity before health check: %v", named, err)
+		}
 		registry, err := os.ReadFile(filepath.Join(opts.Data, "workspaces.json"))
 		if quoted, _ := base.CompactJSON(want); err != nil || string(registry) != "["+quoted+"]\n" {
 			t.Errorf("%s: registry %q %v", named, registry, err)

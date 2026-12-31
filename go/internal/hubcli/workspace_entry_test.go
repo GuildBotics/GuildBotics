@@ -12,7 +12,42 @@ import (
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/base/basetest"
 	"guildbotics/go/internal/observability"
+	"guildbotics/go/internal/server"
+	"guildbotics/go/internal/server/ops/commands"
+	"guildbotics/go/internal/workspace"
 )
+
+func TestWorkspaceUseChangesTheRunningHubForMemberCommands(t *testing.T) {
+	t.Parallel()
+	env := cliTestEnv(t)
+	machine := filepath.Join(env.Home, "machine")
+	env = env.With(base.HomeEnv, machine, base.UserHomeEnv(), env.Home)
+	hub, err := server.Start(server.Options{
+		Data: filepath.Join(machine, "data"), IdentityRoot: filepath.Join(machine, "identity"),
+		Port: freePort(t), Language: "en", MachineName: "test-hub", Commands: &commands.Runner{Home: env.Home},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		held, err := hub.Serve()
+		held.Release()
+		done <- err
+	}()
+	defer func() {
+		hub.Stop(true)
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}()
+	root := realTempDir(t)
+	for _, args := range [][]string{{"workspace", "use", root}, {"member", "help"}} {
+		if out, err := basetest.Command(t, "guildbotics", env, args...).CombinedOutput(); err != nil {
+			t.Fatalf("%v: %v %s", args, err, out)
+		}
+	}
+}
 
 func TestWorkspaceCLISelectsAndReportsWithoutReadingBrokenGrants(t *testing.T) {
 	t.Parallel()
@@ -44,6 +79,9 @@ func TestWorkspaceCLISelectsAndReportsWithoutReadingBrokenGrants(t *testing.T) {
 		project := filepath.Join(root, strings.ReplaceAll(scope, "/", "-"))
 		writeFixture(t, filepath.Join(project, ".guildbotics", scope, "cli_agent_filesystem_grants.yml"), "documents: [", 0o600)
 		used := run(true, "use", "--format", "json", project)
+		if _, found, err := workspace.ReadWorkspaceIdentity(project); err != nil || !found {
+			t.Fatalf("identity after offline selection: found=%v err=%v", found, err)
+		}
 		current := run(true, "current", "--format", "json")
 		var selected map[string]any
 		if err := json.Unmarshal([]byte(used), &selected); err != nil || selected["workspace"] != project || selected["workspace_exists"] != true {

@@ -102,12 +102,6 @@ func (e cliEntry) hubAutoUpdate(ctx context.Context, checkout string, once bool)
 		return err
 	}
 	instance := os.Getenv("GUILDBOTICS_HUB_INSTANCE")
-	suffix := func(separator string) string {
-		if instance == "" {
-			return ""
-		}
-		return separator + instance
-	}
 	// Task Scheduler need not have Git Bash on PATH.
 	platform := "Windows"
 	if runtime.GOOS != "windows" {
@@ -117,19 +111,16 @@ func (e cliEntry) hubAutoUpdate(ctx context.Context, checkout string, once bool)
 		}
 		platform = strings.TrimSpace(string(out))
 	}
-	root := filepath.Join(home, "Library", "Application Support", "GuildBotics")
-	ext := ""
-	windows := platform == "Windows" || strings.HasPrefix(platform, "MINGW") || strings.HasPrefix(platform, "MSYS")
-	if windows {
-		root = filepath.Join(os.Getenv("USERPROFILE"), hubtask.StateDir)
-		checkout = filepath.FromSlash(base.GitPath(checkout))
-		ext = ".exe"
-	} else if platform == "Linux" {
-		root = filepath.Join(cmp.Or(os.Getenv("XDG_STATE_HOME"), filepath.Join(home, ".local", "state")), "guildbotics")
+	if strings.HasPrefix(platform, "MINGW") || strings.HasPrefix(platform, "MSYS") {
+		platform = "Windows"
 	}
-	dir := filepath.Join(root, "Hub"+suffix("-"))
+	if platform == "Windows" {
+		home = os.Getenv("USERPROFILE")
+		checkout = filepath.FromSlash(base.GitPath(checkout))
+	}
+	dir, current, marker := base.HubBuilds(strings.ToLower(platform), home, os.Getenv("XDG_STATE_HOME"), instance)
 	updater := &hubUpdater{cliEntry: e, checkout: checkout, instance: instance, dir: dir,
-		current: filepath.Join(dir, "builds", "current"+ext), marker: filepath.Join(dir, "builds", "update-from"+ext),
+		current: current, marker: marker,
 		shell: "sh", gitExe: "git", wait: wait, settings: make(map[string]*string)}
 	content, found, err := base.ReadHostFileIfPresent(filepath.Join(dir, base.HubUpdateStateFile))
 	if err != nil {
@@ -152,8 +143,11 @@ func (e cliEntry) hubAutoUpdate(ctx context.Context, checkout string, once bool)
 		current.Since = time.Now().UnixMilli()
 		updater.state.Blockers["preflight"] = current
 	}
-	label := "local.guildbotics" + suffix(".")
-	if windows {
+	label := "local.guildbotics"
+	if instance != "" {
+		label += "." + instance
+	}
+	if platform == "Windows" {
 		settings, err := hubtask.Read(dir)
 		if err != nil {
 			return err

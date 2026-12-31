@@ -3,6 +3,7 @@ ja:
   required_run: "%{subject}（この版で一度起動します。%{reason}）"
   update_retry: "Hub ログを確認し、必要なら %{command} を実行してください。次のリリースで再試行し、未完了の起動も引き継ぎます。"
   decision_unreadable: "判定記録 %{id} を読み取れません。ファイルと読み取り権限を確認してください。"
+  update_interrupted: "このマシンの Hub の更新が完了していません。実行中の操作があれば終了を待ち、Hub のリポジトリで同じインスタンスを指定して scripts/hub-server.sh recover を実行してください（Windows では Git Bash を使用）。"
   unreachable: "Hub と転送の状態を確認してください。未接続なら hub-forward.sh join --hub <Hub> または hub-forward.ps1 join -Hub <Hub> で参加してください。"
   role_missing: "このマシンにはオーナーもメンバーの役割もないため、Hub の資格情報がありません。メンバーのコマンド（guildbotics member）にはメンバーの役割、guildbotics run と Git の利用にはメンバーかオーナーの役割が要ります。hub-forward.sh join --hub <Hub> または hub-forward.ps1 join -Hub <Hub> を実行し、要る役割（--member か --owner）を付けて承認してもらってください。"
   role_missing_owner: "画面（guildbotics open）と診断（guildbotics diagnostics）にはオーナーの役割が要りますが、このマシンにはありません。hub-forward.sh join --hub <Hub> または hub-forward.ps1 join -Hub <Hub> を実行し、--owner を付けて承認してもらってください。"

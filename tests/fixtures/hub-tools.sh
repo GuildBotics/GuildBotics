@@ -209,6 +209,13 @@ case "$name" in
         printf '%s' "$build" >>"$FAKE_ROOT/actions"
         for arg do printf '|%s' "$arg" >>"$FAKE_ROOT/actions"; done
         printf '\n' >>"$FAKE_ROOT/actions"
+        pause() {
+            if [ -f "$FAKE_ROOT/pause-$1" ]; then
+                echo switching
+                read -r resume
+            fi
+        }
+        if [ "$*" = "server hub-data upgrade" ]; then pause upgrade; fi
         case "$1:${2:-}" in
             server:hub-build-info) exec "$GUILDBOTICS_TEST_BINARY" "$@" ;;
             server:hub-credentials) exec "$GUILDBOTICS_TEST_BINARY" "$@" ;;
@@ -257,6 +264,7 @@ case "$name" in
                 esac
                 ;;
             server:hub-clients)
+                pause prepare
                 [ ! -f "$FAKE_ROOT/fail-clients" ] || exit 1
                 ;;
             server:hub-releases)
@@ -329,6 +337,7 @@ case "$name" in
                 else printf '{"image":{"reference":null},"snapshot":{"state":"ready"}}\n'; fi
                 ;;
             server:hub-probe)
+                if [ "${3:-}" = --serving ] && [ -f "$FAKE_ROOT/draining" ]; then exit 1; fi
                 if [ "${3:-}" = --source ]; then
                     sed -n 's/^# source: //p' "$0"
                     exit 0
@@ -346,6 +355,7 @@ case "$name" in
                 printf '%s\n' "${GUILDBOTICS_HUB_STOP_INTERRUPT-unset}" >>"$FAKE_ROOT/stop-interrupts"
                 # Like clap, refuse an option: the build being stopped may predate any.
                 [ "$#" -eq 2 ] || exit 2
+                pause before-stop
                 [ ! -f "$FAKE_ROOT/fail-stop" ] || exit 1
                 # A build from before the request ignores it.
                 if [ -n "${GUILDBOTICS_HUB_SERVICE_STATE:-}" ] && [ ! -f "$FAKE_ROOT/no-service-state" ]; then
@@ -353,6 +363,7 @@ case "$name" in
                     printf '{"service_running":%s}\n' "$active" >"$GUILDBOTICS_HUB_SERVICE_STATE"
                 fi
                 rm -f "$FAKE_ROOT/holder" "$FAKE_ROOT/job-pid" "$FAKE_ROOT/service-running"
+                pause stop
                 ;;
             install:)
                 [ "$build" = old ] || [ ! -f "$FAKE_ROOT/fail-install" ] || exit 1

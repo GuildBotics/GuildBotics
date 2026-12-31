@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -333,6 +334,25 @@ func TestCLIServiceWritesOnlyOneRequestAndPreservesServerRefusals(t *testing.T) 
 	}
 }
 
+func TestCLIProbeDistinguishesServingFromDraining(t *testing.T) {
+	for _, phase := range []string{"preparing", "draining"} {
+		p := newCLIPeer(t, func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/hub-status" {
+				t.Error(r.URL.Path)
+			}
+			fmt.Fprintf(w, "{\"operation\":{\"phase\":%q}}", phase)
+		})
+		out, err := basetest.Command(t, "guildbotics", p.env, "server", "hub-probe", "--serving").CombinedOutput()
+		if phase == "draining" {
+			if err == nil || len(out) != 0 {
+				t.Fatalf("draining probe: %v %s", err, out)
+			}
+		} else if err != nil || strings.TrimSpace(string(out)) != strconv.Itoa(os.Getpid()) {
+			t.Fatalf("serving probe: %v %s", err, out)
+		}
+	}
+}
+
 func TestCLIStopAuthenticatesAndRecordsServiceIntentAtTheRunningPort(t *testing.T) {
 	t.Parallel()
 	var mu sync.Mutex
@@ -408,6 +428,34 @@ func TestCLIStopAuthenticatesAndRecordsServiceIntentAtTheRunningPort(t *testing.
 	defer mu.Unlock()
 	if !slices.Equal(operations, []string{"GET /scheduler/status", "POST /shutdown"}) {
 		t.Errorf("requests %v", operations)
+	}
+}
+
+func TestCLIOpenGuidesRecoveryOfTheLocalHub(t *testing.T) {
+	env := cliTestEnv(t)
+	state := filepath.Join(env.Home, "state")
+	root := filepath.Join(state, "guildbotics")
+	marker := "update-from"
+	switch runtime.GOOS {
+	case "windows":
+		root = filepath.Join(env.Home, ".guildbotics-hub")
+		marker += ".exe"
+	case "darwin":
+		root = filepath.Join(env.Home, "Library", "Application Support", "GuildBotics")
+	}
+	port := freePort(t)
+	machine := filepath.Join(env.Home, "machine")
+	writeFixture(t, filepath.Join(protocol.CredentialsDir(filepath.Join(machine, "data"), port), protocol.OwnerTokenFile), peerToken, 0600)
+	env = env.With("USERPROFILE", env.Home, "XDG_STATE_HOME", state, "GUILDBOTICS_HOME", machine,
+		"GUILDBOTICS_SERVER_PORT", strconv.Itoa(port), "GUILDBOTICS_HUB_INSTANCE", "copy")
+	writeFixture(t, filepath.Join(root, "Hub-copy", "builds", marker), "old", 0700)
+	for _, lang := range []string{"ja", "en"} {
+		cmd := basetest.Command(t, "guildbotics", env.With("LANGUAGE", lang), "open", "--print")
+		out, err := cmd.CombinedOutput()
+		if err == nil || cmd.ProcessState.ExitCode() != 1 || !strings.Contains(string(out), "scripts/hub-server.sh recover") ||
+			!strings.Contains(string(out), base.T(lang, "cli.server.update_interrupted")) || strings.Contains(string(out), "hub-forward") {
+			t.Errorf("%s: %v, %s", lang, err, out)
+		}
 	}
 }
 
