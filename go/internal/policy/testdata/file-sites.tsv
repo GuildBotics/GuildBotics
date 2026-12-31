@@ -342,7 +342,7 @@ transfer	go/internal/hubcli/member_migration.go upgradeMemberSettings base.Atomi
 transfer	go/internal/hubcli/member_migration.go upgradeMemberSettings os.Stat x1
 managed	go/internal/hubcli/member_migration.go upgradeMemberSettings path x1
 device	go/internal/hubcli/service.go cliEntry.serverStop base.AtomicWrite x1
-fixture	go/internal/hubcli/testdata/hub.go main os.ReadFile x2
+fixture	go/internal/hubcli/testdata/hub.go main os.ReadFile x3
 fixture	go/internal/hubcli/testdata/hub.go main os.Remove x1
 fixture	go/internal/hubcli/testdata/hub.go main os.WriteFile x2
 transfer	go/internal/hubcli/transfer.go cliEntry.exportHub base.AtomicWrite x3
