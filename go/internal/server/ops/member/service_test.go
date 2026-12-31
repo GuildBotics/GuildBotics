@@ -141,6 +141,7 @@ func TestTicketCommandsUseApprovalAndRecordOnlySuccessfulWrites(t *testing.T) {
 	if refused.ExitCode != 1 || refused.Stdout != "" || !strings.Contains(refused.Stderr, base.T("en", "cli.member.human_approval_required", "action", base.T("en", "cli.member.ticket_create"))) {
 		t.Fatalf("%#v", refused)
 	}
+	readProcedure(t, s, nil, creating)
 	made := responseObject(t, ownerMember(t, s, "body", "ticket", "create", "--tracker", "acme/demo", "--title", "New", "--human-approved"))
 	url := made["url"].(string)
 	if made["target"] != nil || made["author"] != "alex" {
@@ -263,6 +264,7 @@ func TestMemberReadOnlyGuestAndFilesStayWithinTheInvocation(t *testing.T) {
 	if file["media_type"] != "application/octet-stream" || file["markdown"] != "[\\_\\_init\\_\\_.py]("+file["url"].(string)+")" {
 		t.Fatal(file)
 	}
+	readProcedure(t, s, nil, creating)
 	url := responseObject(t, ownerMember(t, s, file["markdown"].(string), "ticket", "create", "--tracker", "acme/demo", "--title", "Attachment", "--human-approved"))["url"].(string)
 	download := s.Execute(t.Context(), protocol.MemberRequest{Arguments: []string{
 		"ticket", "attachment", "download", "--person", "ben", "--url", url, "--id", file["id"].(string), "--dest", t.TempDir(), "--format", "json",
@@ -305,6 +307,7 @@ func memberWithWorld(t *testing.T, world *branviltest.World) Service {
 func TestTicketCompletionAndCheckWaitSeeTheirLinkedPullRequest(t *testing.T) {
 	world := branviltest.NewWorld(t, nil)
 	s := memberWithWorld(t, world)
+	readProcedure(t, s, nil, creating)
 	ticket := responseObject(t, ownerMember(t, s, "body", "ticket", "create", "--tracker", branviltest.Repo, "--title", "New", "--human-approved"))
 	url := ticket["url"].(string)
 	// The ticket's default first page consists entirely of closed PRs.
@@ -558,6 +561,7 @@ func TestMemberSessionReusesTraceAndKeepsItsFirstTarget(t *testing.T) {
 			Arguments: []string{"ticket", "create", "--tracker", "acme/demo", "--person", "alex", "--title", title, "--human-approved", "--content-stdin"},
 		}, false, nil, nil).Result
 	}
+	wantProcedures(t, call("First"), creating)
 	first := responseObject(t, call("First"))
 	responseObject(t, call("Second"))
 	if denied := call("bad\ntitle"); denied.ExitCode != 2 {
@@ -662,6 +666,10 @@ func TestMemberRepairCannotHandOffOrFinishWithOnlyAComment(t *testing.T) {
 	fix := world.OpenPull("fix", []any{map[string]any{"url": url, "closes": false}})
 	responseObject(t, call("Report", "task", "complete", "--status", "done"))
 	inv.RunID, inv.WorkKind, inv.WorkIdentity = "review", "pull_request_review", fix.S("url")
+	ctx := s.Execute(t.Context(), protocol.MemberRequest{Arguments: []string{"context", "--person", "alex"}}, false, nil, &inv).Result
+	if ctx.ExitCode != 0 || !strings.Contains(ctx.Stdout, reference[reviewing]) || !strings.Contains(ctx.Stdout, reference[repairing]) {
+		t.Fatal(ctx.Stderr)
+	}
 	responseObject(t, call("Verified", "pr", "review", "--url", fix.S("url"), "--event", "approve", "--head", fix.S("head_sha")))
 	world.Want(http.StatusOK, "POST", world.PullPath(uint64(fix.N("number")))+"/close", world.Owner, nil)
 	responseObject(t, call("Reviewed", "task", "complete", "--status", "done"))
@@ -697,6 +705,7 @@ func TestMemberRepairCanFinishAfterTicketCloses(t *testing.T) {
 
 func TestWorkflowTicketUpdateKeepsItsLaneAndRejectsInteractiveOnlyChanges(t *testing.T) {
 	s := memberFixture(t, true)
+	readProcedure(t, s, nil, creating)
 	makeTicket := func(title string) string {
 		return responseObject(t, ownerMember(t, s, "body", "ticket", "create", "--tracker", "acme/demo", "--title", title, "--human-approved"))["url"].(string)
 	}
@@ -763,6 +772,7 @@ func TestMissingCodeHostDoesNotBlockAnUnrelatedRunCompletion(t *testing.T) {
 func TestWaitingRecipientsNeedAnActivePatrolAndReachableItem(t *testing.T) {
 	s := memberFixture(t, true)
 	prefs := filepath.Join(s.Workspace, ".guildbotics/config/team/members/ben/member.yml")
+	readProcedure(t, s, nil, creating)
 	url := responseObject(t, ownerMember(t, s, "body", "ticket", "create", "--tracker", "acme/demo", "--title", "Question", "--human-approved"))["url"].(string)
 	inv := host.Invocation{PersonID: "alex", RunID: "waiting", WorkKind: "ticket_mention", WorkIdentity: url}
 	call := func(body string, args ...string) protocol.MemberResult {
@@ -807,6 +817,7 @@ func TestWaitingRecipientsNeedAnActivePatrolAndReachableItem(t *testing.T) {
 
 func TestSimultaneousInteractiveAndBoundCommandsKeepTheirOwnRecords(t *testing.T) {
 	s := memberFixture(t, true)
+	readProcedure(t, s, nil, creating)
 	url := responseObject(t, ownerMember(t, s, "body", "ticket", "create", "--tracker", "acme/demo", "--title", "Shared item", "--human-approved"))["url"].(string)
 	inv := host.Invocation{PersonID: "alex", TraceID: "bound-trace", RunID: "bound-run", WorkKind: "ticket_mention", WorkIdentity: url}
 	bound := make(chan protocol.MemberResult, 1)
@@ -840,6 +851,7 @@ func TestGuestDownloadReportsItsStartFailureWithoutOpeningHostPaths(t *testing.T
 	if attachment["markdown"] != "![caller.png]("+attachment["url"].(string)+")" {
 		t.Fatal(attachment)
 	}
+	readProcedure(t, s, nil, creating)
 	url := responseObject(t, ownerMember(t, s, attachment["markdown"].(string), "ticket", "create", "--tracker", "acme/demo", "--title", "Attachment", "--human-approved"))["url"].(string)
 	dest := filepath.Join(s.Workspace, "visitor-directory")
 	processes := environment.NewGuestProcesses()

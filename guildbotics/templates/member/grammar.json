@@ -24,10 +24,18 @@
     "help": "Show non-secret member context."
   },
   "help": {
-    "options": [],
+    "options": [
+      {
+        "spelling": "--person"
+      },
+      {
+        "spelling": "--section",
+        "help": "Read one procedure by its exact heading. Requires --person for session delivery."
+      }
+    ],
     "read_only": true,
     "content_required": false,
-    "help": "Print the member capability reference (commands and cross-cutting rules). This is the same reference embedded in ``member context``; use it to reread the available commands without re-running the full context."
+    "help": "Print the common reference and procedure index, or one named procedure."
   },
   "memory record": {
     "options": [

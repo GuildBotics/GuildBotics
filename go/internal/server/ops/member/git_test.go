@@ -349,7 +349,7 @@ func (e *gitEntry) showOf(repository string, paths ...string) host.MemberResult 
 func (e *gitEntry) exchange(phase protocol.MemberPhase, data map[string]any, incoming []byte) (protocol.MemberResult, []byte) {
 	e.t.Helper()
 	command := "push"
-	if phase == protocol.MemberRecord {
+	if phase == protocol.MemberRecord || phase == protocol.MemberIdentity {
 		command = "commit"
 	}
 	request := protocol.MemberRequest{

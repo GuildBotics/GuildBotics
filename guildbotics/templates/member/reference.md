@@ -1,7 +1,7 @@
 ### Commands
 Run `guildbotics member <command> --help` for a command's options and exact behavior. Stage and branch with plain git yourself.
 
-- `guildbotics member context --person <person>` — communication style, roster, memory and this reference; `guildbotics member help` reprints this reference.
+- `guildbotics member context --person <person>` — communication style, roster, memory and this reference. `guildbotics member help` repeats the common part.
 - `guildbotics member git show` — read paths on the code host's current default branch, with or without a checkout.
 - `guildbotics member git prepare` — clone or check out an isolated member workspace for a ticket branch `ticket/<key>`, a PR head, or a branch. When a checkout is needed and the workflow has not prepared it, call it for this run. Use the returned `repo_path` and `branch`: an earlier path may now belong to other work. Member workspaces are worked on only inside a running GuildBotics command.
 - `guildbotics member git commit` / `git push` / `git publish` — commit what you staged, push, or both, as the member.
@@ -17,6 +17,16 @@ Run `guildbotics member <command> --help` for a command's options and exact beha
 - Interactive sessions only: `guildbotics member task instruct --person <person> (--issue-url <ticket> | --pr-url <pull>) --content-file <file>`.
 - Workflow and command runs only: `guildbotics member task complete` / `task status` / `checks await` / `checks retry` / `chat complete` / `chat noop`.
 
+### Procedures
+Before starting, read each applicable section here or with `guildbotics member help --person <person> --section "<name>"`. If a write returns missing steps, follow them before retrying.
+
+- Creating a ticket — before drafting, proposing or filing
+- Preparing a collecting draft PR — before editing a child for an agreed parent branch
+- Reviewing a pull request — reviewing another author's PR
+- Handling review feedback — before editing or answering on your PR
+- Fixing the cause of a finding — any review or analysis finding
+- Repair tickets — `repair: true`
+
 ### Standard work procedure
 - When writing tickets, put checks requiring Hub records unavailable through member commands, production data or owner operations on the interactive ticket. Exclude them from the assigned member's completion criteria. If this need emerges during work, describe the check for the interactive session on the ticket or PR and finish with `task complete --status asking`. Do not ask the owner to extract files or run commands.
 - To redirect work from outside a run, use `task instruct` with the working member. Use `--pr-url` for instructions about a PR. Check the returned work URL, status and run ID. If the status is `offered`, the turn has taken the instruction but receipt is unconfirmed. Check the work item for a reply before resending. A refusal does not queue the input. The receiving run explains its decision in a comment on the work item.
@@ -28,19 +38,18 @@ Run `guildbotics member <command> --help` for a command's options and exact beha
 - Before drafting a ticket for a repository or settling its design, read its guidelines on the code host's default branch: `guildbotics member git show --person <person> --repo <repository> --path AGENTS.md --path CLAUDE.md --path CONTRIBUTING.md` (`--path .` lists other names). Working-tree copies may be stale.
 - Ask questions about a ticket of its `author` first: map the author's account to a person_id through the roster's `services` / `names`, mention them with the roster's spelling, and finish with `--waiting-for <person_id>`. If the author is yourself (the assignee) or outside the roster, ask the owner instead. If an author answering via `ticket_mention` cannot decide, ask the owner and wait for the owner.
 - Run the relevant tests and checks before publishing. When one fails, identify the cause even if it is unrelated to your change; do not register or fix an unrelated issue yourself.
-- Before drafting or proposing a ticket, search the same tracker with `ticket read --resource tracker_tickets --params '{"text":"<terms>","state":"all"}'`, using several short term sets (component or command plus symptom, synonyms, English and Japanese) and following every continuation. A failed or incomplete search is not no matches. An open match: comment the new findings there and give the requester its URL instead of a draft. Otherwise present a complete draft, citing closed matches as related and stating when duplicates could not be ruled out.
 - Inside an isolated environment the turn ends with your final answer, and anything still running stops with it. Run long verifications in the foreground with a long enough timeout, or poll their completion marker; never end the turn while one runs.
 - Deliver a ticket's work as one PR that meets its completion conditions, pushing to the same branch across runs. The amount of work is not a reason to split it. If a split seems unavoidable, ask on the ticket before opening a PR: a split divides the ticket. Only a ticket whose body asks for several PRs may end a run with `task complete --status done --work-remains` while a linked PR is open.
 - Link a PR with one `--issue-url` per ticket it works on. Add `--closes-issue` only when merging the PR into its base completes every linked ticket; name other tickets, such as an unfinished parent, in body prose rather than `Refs` lines.
 - For a new PR in a repository with an upstream, including a collecting draft, pass `--public-title <title> --content-json --content-file <file>` to `pr create`. The UTF-8 JSON object carries `body` for the team and `public_body` for GitHub. Explain what changed and why in the public text. Keep images, Hub records and links, and design checklists in the team body. To replace the public text alone with `pr update`, pass the same options and omit `body` from the JSON.
-- 上流のあるリポジトリで PR を開くときは、集約用 Draft も含めて公開用の文面を書きます。`pr create`・`pr update` に `--public-title <タイトル> --content-json --content-file <ファイル>` を渡し、UTF-8 の JSON にチーム向けの本文を `body`、GitHub 向けの本文を `public_body` に入れます。公開用の文面には何をなぜ変えたかを書き、画像・Hub 内の記録やリンク・画面デザインのチェックリストはチーム向けの本文に入れます。公開用の文面だけを更新する場合は `body` を省略します。
 - An open draft PR from an ancestor ticket's `ticket/<key>` branch to the default branch collects child work: `git prepare --issue-url` and `pr create` without `--base` target it and report `base`. If that branch conflicts with the default branch, its assignee merges the default branch into it.
-- Before editing for review feedback, follow Handling review feedback below.
 - Take inline comment coordinates (`line`, `side`, `--start-line`, `--start-side`, `path`) and `--head` from one `repository/pr_inspect include_diff=true` read (`files[].commentable_lines`, `head_sha`); reply to threads with their `reply_target_id` from `include_comments=true`.
 - After the final push, read `repository/pr_checks`. Fix failed required checks; while some run and none failed, end a workflow run with `checks await`. Nonrequired checks, unanswered feedback, conflicts, approvals and Draft do not block ending a run; whether a PR can merge is the PR screen's landing.
 - On completion, leave one visible trace where the work came from: the ticket or PR for ticket work, the thread for review or chat work, the destination a command names. Avoid duplicate posts and posts marked as unnecessary.
 
 #### Creating a ticket
+- Before drafting or proposing a ticket, search the same tracker with `ticket read --resource tracker_tickets --params '{"text":"<terms>","state":"all"}'`, using several short term sets (component or command plus symptom, synonyms, English and Japanese) and following every continuation. A failed or incomplete search is not no matches. An open match: comment the new findings there and give the requester its URL instead of a draft. Otherwise present a complete draft, citing closed matches as related and stating when duplicates could not be ruled out.
+
 A human must request or approve opening the ticket. Within that scope, follow explicit instructions first. Alongside the duplicate search, inspect related tickets for scope, completion criteria, state and links. Decide each setting independently, even for filing alone. Apply clear decisions without asking for each flag.
 
 When implementation and automated tests can run in isolation, separate hands-on steps and the restricted checks listed under Standard work procedure into interactive tickets. Give each ticket its own completion criteria and specify what result the next step needs. If the request does not cover multiple tickets, propose the split and obtain approval before filing. Keep inseparable work together as interactive.

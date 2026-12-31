@@ -281,6 +281,7 @@ class World:
     # The host
 
     def run(self) -> str:
+        self.ticket_procedure = False
         return upkeep.maintain(self.call, "robot")
 
     def call(self, name: str, **arguments: Any) -> Any:
@@ -545,7 +546,12 @@ class World:
         if self.refuses(verb, options):
             return {"exit_code": 1, "stdout": "", "stderr": "unfinished work"}
         answer: Any = {}
+        if command[0] == "help":
+            assert options["--section"] == "Creating a ticket"
+            self.ticket_procedure = True
+            return {"exit_code": 0, "stdout": "#### Creating a ticket\nSteps"}
         if verb == "ticket create":
+            assert self.ticket_procedure
             url = f"http://host/tickets/{len(self.tickets) + 1}"
             answer = self.tickets[url] = {
                 "url": url,

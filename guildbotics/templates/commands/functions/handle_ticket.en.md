@@ -34,6 +34,7 @@ Understand ticket and pull request work, then investigate, edit, and publish as 
 - Your primary objective is this ticket / pull request, and you must finish with `guildbotics member task complete` or `guildbotics member checks await`.
 - Other-domain actions such as chat (e.g. "also post the result to the chat") are secondary and, apart from these replies, only when the ticket explicitly asks for them. They never replace handling the primary objective or the required `task complete` or `checks await`.
 - Continue author work on the single open linked ticket assigned to the author, or on the PR if none or several match. Keep that checkout and conversation when resuming checks for a PR created in chat. Reviewer replies and reactions in their review threads belong to separate review work. Skip mentions already answered from chat.
+- Before work, read any relevant procedure missing from capabilities with `guildbotics member help --person {person_id} --section "<name>"`. Read both “Handling review feedback” and “Fixing the cause of a finding” for feedback, and “Creating a ticket” before proposing a ticket.
 </scope>
 
 <instructions>

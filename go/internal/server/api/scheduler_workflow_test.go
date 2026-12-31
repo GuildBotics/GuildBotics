@@ -692,6 +692,23 @@ func TestPatrolStartsReviewAndFeedbackWhileTicketsAreAtLimit(t *testing.T) {
 			return wire.CommandReplyJson{}, ctx.Err()
 		case <-release:
 		}
+		if facts.WorkKind == "pull_request_review" || facts.WorkIdentity == feedbackTicket {
+			status, answer, err := hostCall(ctx, entry, "member", map[string]any{"arguments": []string{"context", "--person", facts.PersonID}})
+			if err != nil || status != 200 {
+				return wire.CommandReplyJson{}, fmt.Errorf("member context: %d %v", status, err)
+			}
+			result, _ := answer["result"].(map[string]any)
+			output, _ := result["stdout"].(string)
+			expected := []string{"Reviewing a pull request"}
+			if facts.WorkIdentity == feedbackTicket {
+				expected = []string{"Handling review feedback", "Fixing the cause of a finding"}
+			}
+			for _, name := range expected {
+				if !strings.Contains(output, "#### "+name+"\n") {
+					return wire.CommandReplyJson{}, fmt.Errorf("missing %q in context: %v", name, result["stderr"])
+				}
+			}
+		}
 		switch {
 		case facts.WorkKind == "pull_request_review":
 			err = hostMember(ctx, entry, "Reviewed.", "pr", "review", "--url", facts.WorkIdentity, "--event", "approve", "--head", reviewHead)

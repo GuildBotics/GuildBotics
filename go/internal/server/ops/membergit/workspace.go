@@ -47,8 +47,9 @@ type Workspace struct {
 	// clone is named to and by the requester at its path in the microVM.
 	Clones, Cwd string
 	// Work is the kind and identity of the work the command runs for.
-	Work  *[2]string
-	Claim func(repo, branch string) ([2]string, error)
+	Work       *[2]string
+	Claim      func(repo, branch string) ([2]string, error)
+	BeforePush func(repo, branch string) error
 	// Processes run in the command's microVM.
 	Processes *environment.GuestProcesses
 	// Code and Tickets are the code host and the ticket service.
@@ -669,15 +670,17 @@ func (w *Workspace) Commit(ctx context.Context, p, message string) (Commit, erro
 		return Commit{}, err
 	}
 	defer lock.Release()
-	if record, err := w.assignment(ctx, p); err != nil {
+	record, err := w.assignment(ctx, p)
+	if err != nil {
 		return Commit{}, err
-	} else if record == nil && w.Claim != nil {
+	}
+	if record == nil && (w.Claim != nil || w.BeforePush != nil) {
 		return Commit{}, failure("assignment")
 	}
-	return w.commit(ctx, p, message)
+	return w.commit(ctx, p, message, record)
 }
 
-func (w *Workspace) commit(ctx context.Context, p, message string) (Commit, error) {
+func (w *Workspace) commit(ctx context.Context, p, message string, record *checkout) (Commit, error) {
 	env := map[string]string{"GIT_AUTHOR_NAME": w.Name, "GIT_AUTHOR_EMAIL": w.Email, "GIT_COMMITTER_NAME": w.Name, "GIT_COMMITTER_EMAIL": w.Email}
 	git := func(input []byte, args ...string) (Output, error) {
 		return w.run(ctx, p, append([]string{"git"}, args...), env, input, maxOutput)
@@ -692,6 +695,11 @@ func (w *Workspace) commit(ctx context.Context, p, message string) (Commit, erro
 	}
 	if checked, err := git(nil, "check-ref-format", "--branch", branch); err != nil || checked.Code != 0 {
 		return Commit{}, errors.Join(err, branchError("capabilities.member_git.invalid_branch", branch))
+	}
+	if w.BeforePush != nil {
+		if err := w.BeforePush(record.Repository, branch); err != nil {
+			return Commit{}, err
+		}
 	}
 	staged, err := git(nil, "diff", "--cached", "--quiet", "--exit-code")
 	if err != nil {
@@ -809,6 +817,11 @@ func (w *Workspace) Push(ctx context.Context, p string) (map[string]any, error) 
 		return nil, failure("detached")
 	}
 	branch := current.Text()
+	if w.BeforePush != nil {
+		if err := w.BeforePush(assignment.Repository, branch); err != nil {
+			return nil, err
+		}
+	}
 	origin, err := w.origin(ctx, w.HostRoot, assignment.Repository)
 	if err != nil {
 		return nil, err
@@ -910,7 +923,7 @@ func PublishedReceipt(pushed map[string]any, sha *string, changed bool) map[stri
 func (w *Workspace) Exchange(ctx context.Context, phase protocol.MemberPhase, data map[string]any, incoming []byte, beforePush func()) (map[string]any, []byte, error) {
 	switch phase {
 	case protocol.MemberIdentity:
-		if w.Claim == nil {
+		if w.Claim == nil && w.BeforePush == nil {
 			return map[string]any{"user": w.Name, "email": w.Email}, nil, nil
 		}
 	case protocol.MemberRecord:
@@ -933,10 +946,16 @@ func (w *Workspace) Exchange(ctx context.Context, phase protocol.MemberPhase, da
 	if !ok {
 		return nil, nil, failure("path")
 	}
-	if w.Claim != nil && (phase == protocol.MemberPush || phase == protocol.MemberIdentity || phase == protocol.MemberKnown) {
+	if phase == protocol.MemberPush || phase == protocol.MemberIdentity || phase == protocol.MemberKnown {
 		branch, _ := data["branch"].(string)
-		if _, err := w.Claim(repository, branch); err != nil {
-			return nil, nil, err
+		if w.Claim != nil {
+			if _, err := w.Claim(repository, branch); err != nil {
+				return nil, nil, err
+			}
+		} else if w.BeforePush != nil {
+			if err := w.BeforePush(repository, branch); err != nil {
+				return nil, nil, err
+			}
 		}
 	}
 	if phase == protocol.MemberIdentity {
