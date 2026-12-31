@@ -9,6 +9,7 @@ the host's (``go/internal/server``).
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import pytest
 
@@ -22,6 +23,7 @@ from tests.guildbotics.entry.fake_tools import (
     stream_tool,
 )
 from tests.guildbotics.entry.host_double import Refused
+from tests.guildbotics.entry.test_grok_turns import chunk, grok
 
 ISSUE_URL = "https://github.com/GuildBotics/GuildBotics/issues/1"
 PR_URL = "https://github.com/GuildBotics/GuildBotics/pull/2"
@@ -50,6 +52,14 @@ def _invocation(url: str, trigger_reason: str = "", **payload) -> dict:
     }
 
 
+@pytest.fixture(autouse=True)
+def checkout(guest, host):
+    root = guest.clone / "checkout"
+    root.mkdir()
+    host.answer_member(("git", "prepare"), {"repo_path": str(root), "branch": "topic"})
+    return root
+
+
 @pytest.fixture
 def workflow(guest, host, tmp_path):
     guest.ai_cli("agent", "codex")
@@ -63,7 +73,9 @@ def _prompt(log) -> str:
 
 
 @pytest.mark.asyncio
-async def test_a_ticket_run_is_one_turn_in_the_members_clone(guest, host, workflow):
+async def test_a_ticket_run_is_one_turn_in_the_members_clone(
+    guest, host, workflow, checkout
+):
     codex_answering(host, workflow, DONE)
 
     reply = await guest.run(
@@ -79,13 +91,14 @@ async def test_a_ticket_run_is_one_turn_in_the_members_clone(guest, host, workfl
     assert reply.failure is None
     assert reply.result == {"status": "done", "message": "done"}
     (begin,) = [args for name, args in host.calls if name == "begin_turn"]
-    assert begin["cwd"] == str(guest.clone)
+    assert [call.arguments for call in host.members] == [
+        ["git", "prepare", "--person", "aiko", "--issue-url", ISSUE_URL]
+    ]
+    assert begin["cwd"] == read_log(workflow)[0]["cwd"] == str(checkout)
+    assert received(workflow, "turn/start")[0]["cwd"] == str(checkout)
     prompt = _prompt(workflow)
     assert "方針変更" in prompt and "origin-thread" in prompt
-    assert (
-        f"guildbotics member git prepare --person aiko --issue-url {ISSUE_URL}"
-        in prompt
-    )
+    assert str(checkout) in prompt and "topic" in prompt
     assert "guildbotics_execution_mode=workflow" in prompt
     assert host.conversation().key.work_identity == ISSUE_URL
     assert ("record_completed", {"attempt": 1}) in host.calls
@@ -100,7 +113,7 @@ async def test_a_ticket_run_is_one_turn_in_the_members_clone(guest, host, workfl
     ],
 )
 async def test_pull_request_work_checks_out_the_pull_requests_head(
-    guest, host, workflow, trigger_reason, work_type
+    guest, host, workflow, trigger_reason, work_type, checkout
 ):
     codex_answering(host, workflow, DONE)
 
@@ -111,16 +124,21 @@ async def test_pull_request_work_checks_out_the_pull_requests_head(
 
     assert reply.failure is None
     prompt = _prompt(workflow)
-    assert f"git prepare --person aiko --pr-url {PR_URL}" in prompt
-    assert "git prepare --person aiko --issue-url" not in prompt
+    assert [call.arguments for call in host.members] == [
+        ["git", "prepare", "--person", "aiko", "--pr-url", PR_URL]
+    ]
+    assert received(workflow, "turn/start")[0]["cwd"] == str(checkout)
     assert work_type in prompt
 
 
 @pytest.mark.asyncio
-async def test_a_resumed_run_is_told_what_the_awaiting_run_said(guest, host, workflow):
-    codex_answering(host, workflow, DONE)
+async def test_grok_continues_chat_work_in_the_pr_checkout(
+    guest, host, workflow, checkout
+):
+    guest.ai_cli("agent", "grok")
+    host.tool("grok", grok(workflow, chunk(DONE)))
 
-    await guest.run(
+    reply = await guest.run(
         "workflows/ticket_driven_workflow",
         invocation=_invocation(
             PR_URL,
@@ -132,9 +150,136 @@ async def test_a_resumed_run_is_told_what_the_awaiting_run_said(guest, host, wor
         ),
     )
 
-    prompt = _prompt(workflow)
+    assert reply.failure is None
+    assert read_log(workflow)[0]["cwd"] == str(checkout)
+    assert host.members[0].arguments[-2:] == ["--pr-url", PR_URL]
+    assert received(workflow, "session/new")[0]["cwd"] == str(checkout)
+    prompt = json.dumps(received(workflow, "session/prompt"))
     assert "Opened the PR for the thread; report there." in prompt
     assert "pull_request_checks" in prompt
+
+
+@pytest.mark.asyncio
+async def test_a_mention_needs_no_checkout(guest, host, workflow):
+    codex_answering(host, workflow, DONE)
+    reply = await guest.run(
+        "workflows/ticket_driven_workflow",
+        invocation=_invocation(ISSUE_URL, work_kind="ticket_mention"),
+    )
+    assert reply.failure is None
+    assert host.members == []
+    assert received(workflow, "turn/start")[0]["cwd"] == str(guest.clone)
+
+
+@pytest.mark.asyncio
+async def test_checkout_failure_ends_the_run_before_any_turn(guest, host, workflow):
+    host.answer_member(
+        ("git", "prepare"),
+        {"exit_code": 1, "stdout": "", "stderr": "Error: checkout refused"},
+    )
+    codex_answering(host, workflow, DONE)
+    reply = await guest.run(
+        "workflows/ticket_driven_workflow", invocation=_invocation(ISSUE_URL)
+    )
+    assert reply.failure is not None and "checkout refused" in reply.failure.message
+    assert "begin_turn" not in host.names()
+
+
+@pytest.mark.asyncio
+async def test_claude_reads_only_instructions_and_skills_from_the_checkout(
+    guest, host, checkout, tmp_path
+):
+    guest.ai_cli("agent", "claude")
+    host.completed = True
+    log = tmp_path / "claude.log"
+    skills = checkout / ".claude" / "skills"
+    skills.mkdir(parents=True)
+    (skills.parent / "settings.json").write_text("{}")
+    (skills.parent / "hooks").mkdir()
+    (checkout / "CLAUDE.md").write_text("@AGENTS.md")
+    (checkout / "AGENTS.md").write_text("Instructions")
+    host.tool(
+        "claude",
+        """
+import json, pathlib, sys
+if "--plugin-dir" in sys.argv:
+    plugin = pathlib.Path(sys.argv[sys.argv.index("--plugin-dir") + 1])
+    view = {item.name: str(item.resolve()) for item in plugin.iterdir()}
+    pathlib.Path("observed.json").write_text(json.dumps(view))
+"""
+        + stream_tool(
+            log, [{"type": "result", "session_id": "session-1", "result": DONE}]
+        ),
+    )
+
+    for run in ("run-1", "run-2"):
+        reply = await guest.run(
+            "workflows/ticket_driven_workflow",
+            invocation=_invocation(ISSUE_URL),
+            run_id=run,
+            work_kind="ticket",
+            work_identity=ISSUE_URL,
+        )
+        assert reply.failure is None
+        args = argv(log)[-1]
+        assert args[args.index("--setting-sources") + 1] == "user"
+        assert args[args.index("--add-dir") + 1] == str(checkout)
+        assert json.loads(args[args.index("--settings") + 1]) == {
+            "env": {"CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD": "1"}
+        }
+        assert json.loads((checkout / "observed.json").read_text()) == {
+            "skills": str(skills)
+        }
+        assert not Path(args[args.index("--plugin-dir") + 1]).exists()
+    first, second = argv(log)
+    assert "--resume" not in first
+    assert second[second.index("--resume") + 1] == "session-1"
+
+
+@pytest.mark.asyncio
+async def test_claude_restarts_when_the_previous_session_is_missing(
+    guest, host, checkout, tmp_path
+):
+    guest.ai_cli("agent", "claude")
+    host.completed = True
+    log = tmp_path / "claude.log"
+    host.tool(
+        "claude",
+        stream_tool(log, [{"type": "result", "session_id": "old", "result": DONE}]),
+    )
+    command = "workflows/ticket_driven_workflow"
+    work = {
+        "invocation": _invocation(
+            PR_URL, "pull_request_review", work_kind="pull_request_review"
+        ),
+        "work_kind": "pull_request_review",
+        "work_identity": PR_URL,
+    }
+    assert (await guest.run(command, **work)).failure is None
+
+    other = checkout.with_name("another-checkout")
+    other.mkdir()
+    host.answer_member(("git", "prepare"), {"repo_path": str(other), "branch": "topic"})
+    host.tool(
+        "claude",
+        """
+import sys
+if "--resume" in sys.argv:
+    sys.stdin.readline()
+    print('{"type":"result","subtype":"error_during_execution","is_error":true}')
+    sys.exit(1)
+"""
+        + stream_tool(log, [{"type": "result", "session_id": "new", "result": DONE}]),
+    )
+    reply = await guest.run(command, **work, run_id="run-2")
+    assert reply.failure is None
+    assert [args["cwd"] for name, args in host.calls if name == "begin_turn"] == [
+        str(checkout),
+        str(other),
+        str(other),
+    ]
+    assert host.conversation().provider_session_id == "new"
+    assert "--resume" not in argv(log)[-1]
 
 
 @pytest.mark.asyncio

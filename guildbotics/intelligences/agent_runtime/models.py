@@ -104,6 +104,7 @@ class AgentExecutionContext:
     run_id: str
     cwd: Path
     conversation_key: ConversationKey
+    prepared_checkout: bool = False
     resume_policy: ResumePolicy = ResumePolicy.AUTO
     context_cursor: str = ""
     event_id: str = ""

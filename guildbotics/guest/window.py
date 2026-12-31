@@ -16,7 +16,7 @@ from logging import Logger
 from typing import Any
 
 from guildbotics.entities import Person, Team
-from guildbotics.guest.host_client import HostClient
+from guildbotics.guest.host_client import HostClient, command_window
 from guildbotics.runtime.chat_service import ChatPostResult, ChatService
 from guildbotics.runtime.code_hosting_service import CodeHostingService
 from guildbotics.runtime.integration_factory import IntegrationFactory
@@ -150,6 +150,22 @@ async def _member_result(
             stderr or f"The member command exited with {result['exit_code']}."
         )
     return json.loads(result["stdout"])
+
+
+async def prepare_checkout(
+    person_id: str, ticket_url: str, pull_request_url: str
+) -> dict[str, Any]:
+    """Prepare the work in this VM through the same window as member git."""
+    client = command_window()
+    assert client is not None
+    target = (
+        ("--pr-url", pull_request_url)
+        if pull_request_url
+        else ("--issue-url", ticket_url)
+    )
+    return await _member_result(
+        client, ["git", "prepare", "--person", person_id, *target]
+    )
 
 
 class WindowChatService(ChatService):
