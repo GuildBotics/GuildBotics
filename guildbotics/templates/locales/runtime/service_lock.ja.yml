@@ -42,6 +42,7 @@ ja:
   restore_webhook: "設定 → 通知 で Webhook の URL を設定し直してください。"
   restore_secret: "このマシンでは退避の秘密を開けません。%{name} を設定し直してください: guildbotics secrets %{scope} set %{name}"
   restore_logins: "退避には AI CLI ツールのログインが含まれません。ログインし直してください: guildbotics environment login <TOOL>"
+  restore_ci_images: "バックアップに CI イメージは含まれません。.guildbotics-ci.toml で各 Linux ジョブの image を確認してください。Hub の起動後、CI を実行する前に「設定 → エージェント実行環境 → イメージ → イメージを追加」でレジストリかファイルから登録し直してください。"
   restore_select: "開くワークスペースを選んでください: guildbotics workspace use <WORKSPACE_DIR>"
   restore_machines: "接続は一時停止したままです。Hub を起動したら guildbotics machine list で確かめ、信頼できないマシンを guildbotics machine disconnect <ID> で切り離し、ほかを guildbotics machine resume <ID> で再開してください。"
   transfer_peer: "相手の Hub の移行用公開鍵を確認してください。"

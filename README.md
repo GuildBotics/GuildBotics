@@ -33,7 +33,9 @@ GuildBotics is open source software that automates work in an environment you ma
 
 ## Getting Started
 
-Copy the `stable/` tag from the [latest stable release](https://github.com/GuildBotics/GuildBotics/releases/latest). If none exists yet, wait for the first stable release. Use a dedicated clone and replace `stable/...` below with that tag. On macOS, obtain an Apple Development certificate and run `export GUILDBOTICS_HUB_SIGNING_IDENTITY='certificate name'` first. On Linux, give the user service access to an unlocked Secret Service keyring.
+Copy the `stable/` tag from the [latest stable release](https://github.com/GuildBotics/GuildBotics/releases/latest). If none exists yet, wait for the first stable release. Use a dedicated clone and replace `stable/...` below with that tag. On macOS, obtain an Apple Development certificate and run `export GUILDBOTICS_HUB_SIGNING_IDENTITY='certificate name'` first. If you are restoring a backup, follow [Restore a backup](#restore-a-backup) before running `install` below.
+
+On Linux, check that the Hub user has read and write access to `/dev/kvm` and that systemd 256 or later with user credentials, TPM2 and the host key are available. To keep the Hub available while idle, have an administrator disable sleep system-wide with `systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.target`. Install as the Hub user.
 
 On Windows, enable **Windows Hypervisor Platform** in **Turn Windows features on or off** and restart. Sign in as the Hub user and run the commands in **Git Bash** without elevation. Check that `go env CGO_ENABLED` prints `1` and the build tools are on PATH. Use the default home directory under your Windows profile.
 
@@ -50,11 +52,13 @@ On Windows, the Hub and updater start at sign-in. They need the signed-in user's
 
 Installation enables lingering on Linux so the service starts at boot. On macOS, choose Always Allow for Keychain access. If downloads fail during installation, retry from the install command once connectivity returns.
 
-In **First setup**:
+If the installed CLI is outside your PATH, use `"$HOME/.guildbotics/bin/guildbotics"` for `guildbotics` below.
 
-1. **Workspace**: the folder that holds the project's GuildBotics settings. Keep it outside your repositories, for example `~/teams/myproject` next to `~/repos/myproject`.
+In **First setup**, click **New workspace**, enter a name such as `acme` and click **Create**. The Hub chooses a storage location. You can also use **Workspace** at the top left (**…** in the collapsed sidebar) and select **+ New workspace…**. If you use the sidebar, open **Settings** after creation.
+
+1. In **Workspace**, describe the project and choose the default language for agents.
 2. **LLM / AI CLI tools**: choose the default LLM and AI CLI tool and enter the LLM API key.
-3. **Members**: add at least one member.
+3. In **Members**, add at least one active member. Leave **Chat** under **Integrations** set to **Not used** if you do not need it.
 4. Click **Create initial settings**.
 
 Then in **Settings**:
@@ -68,6 +72,28 @@ Then in **Settings**:
 To keep the settings on another disk, make only `.guildbotics` itself a link. If `local`, `local/run`, or `local/run/shared-write.lock` below it is a link, GuildBotics refuses to open the workspace: replace the link with a real directory, or delete the linked lock file, and open it again. A link inside `config` must stay inside `config`, and a link at `local/debug.env`, `local/secrets.json`, or `local/secrets.enc.json` inside `.guildbotics`: GuildBotics does not read team, transcript, or debug settings, or saved API keys and tokens, that a link takes elsewhere. While it cannot read the saved keys and tokens, it neither uses nor changes them: put the workspace's own files back in place of the links. While it cannot read `config/transcripts.yml`, it removes no old transcripts, so replace the link with a real file to resume the cleanup. Let only the OS account that runs GuildBotics write to `.guildbotics` and `~/.guildbotics/data`, and do not open one folder from two Hubs, for example on a network drive. If a lock file is replaced while in use, or a drive does not share locks, simultaneous saves can overwrite each other. In that case stop the other writer and restore the settings from a backup.
 
 A command file or `commands` directory in `config` that a link takes outside `config` is neither offered nor run. GuildBotics uses the next command of the same name instead, such as the bundled one, and reports the command as not found when there is none. Put the real file in `config`.
+
+### From a ticket to your first PR and CI check
+
+This example uses the Hub alone to run a Linux job for a repository without an upstream.
+
+1. In **Settings → Machines**, open the Hub row and turn on **Member runs** and **CI**.
+2. Open **Settings → Agent execution environment → Images → Add image**. Select **Pull from a registry**, enter `debian:bookworm` and click **Add**. For a local image, select **Load from a file on the Hub** and enter the absolute path to a trusted archive. When the operation finishes, click **Copy reference**. Jobs never pull images automatically.
+3. Create the repository in **Settings → Repositories**. In your local Git repository, run `git remote add origin <clone-url>` with the **Clone URL**. If `origin` already exists, change its destination with `git remote set-url origin <clone-url>`.
+4. On the default branch, put this `.guildbotics-ci.toml` at the repository root. Set `image` to the reference you copied. This job checks that the checkout contains the pipeline file.
+
+   ```toml
+   [[jobs]]
+   name = "checkout"
+   required = true
+   image = "debian:bookworm"
+   commands = ["test -f .guildbotics-ci.toml"]
+   ```
+
+5. Commit the file on the local default branch (for example, `main`). From the repository root, run `guildbotics member git push --person alice --repo-path . --workspace-mode current`, replacing `alice` with your member's ID. A direct push to the default branch is allowed only when it creates the branch.
+6. In **Settings → Members**, edit the assignee. On the **Patrol** tab, turn on **Configure patrol commands for this member**, select **Ticket-driven workflow** (`workflows/ticket_driven_workflow`) under **Patrol commands** and save. Without this command the member will skip Ready tickets.
+7. Under **Automation → Patrol commands**, turn on **Include in service run** and click **Run**. If the service is running, stop and start it to apply the changes.
+8. In **Ticket management**, describe the next change in a ticket, assign it to the member and set **Progress** to **Ready**. Patrol starts the work and the member opens a PR. Check that `checkout` succeeds in the PR's checks.
 
 ### Hub updates
 
@@ -105,11 +131,34 @@ Set `data_dir` in `[runner]` to an absolute path on the disk you want the runner
 
 On a Mac that uses an external disk, run `security find-identity -v -p codesigning` and use the SHA-1 of an Apple Development identity with a Team ID. Join or rejoin with `GUILDBOTICS_CLIENT_SIGNING_IDENTITY='SHA-1' sh scripts/hub-forward.sh join --hub HOST`. The client remembers the identity and signs the managed CLI as `local.guildbotics.client` on every update. After renewing the certificate, repeat `join` with the new SHA-1 for the same Team ID. To stop signing, run `leave` and then `join` without setting `GUILDBOTICS_CLIENT_SIGNING_IDENTITY`. In **System Settings → Privacy & Security → Files and Folders**, allow **Removable Volumes** for `guildbotics` once. Signing is optional for internal storage.
 
-The backup service replaces external scheduling and transfer scripts. On the receiving machine use `sh scripts/hub-forward.sh join --hub HOST --backup-dir /mnt/archive --keep-light 24 --keep-full 7` or `powershell -File scripts/hub-forward.ps1 -Action join -Hub HOST -BackupDir D:\Archive -KeepLight 24 -KeepFull 7`. Select Backup when approving, or use `guildbotics machine approve CODE --backup` (add `--runner` if needed). Use a private absolute directory on a filesystem with hard links, outside the managed installation. The receiver controls retention. Repeat join to change it. Leaving or removing the role keeps the copies.
+## Backups
+
+Both kinds of backup exclude CI images. Keep separate copies of any archives you cannot fetch again, one per runner CPU architecture.
+
+On the receiving machine use `sh scripts/hub-forward.sh join --hub HOST --backup-dir /mnt/archive --keep-light 24 --keep-full 7` or `powershell -File scripts/hub-forward.ps1 -Action join -Hub HOST -BackupDir D:\Archive -KeepLight 24 -KeepFull 7`. Select Backup when approving, or use `guildbotics machine approve CODE --backup` (add `--runner` if needed). Use a private absolute directory on a filesystem with hard links, outside the managed installation. The receiver controls retention. Repeat join to change it. Leaving or removing the role keeps the copies.
 
 In Settings → Machines, open the Hub and set the interval for light backups (60 minutes by default, excluding CI logs and artifacts) and the daily full backup time (21:00 on the Hub by default). Open a backup machine there to check its destination, retention, last successes and any warnings. The receiver polls once per minute and catches up once per kind after downtime.
 
-After `server hub-data restore`, access stays paused. On the Hub, run `guildbotics machine list`. Compare the backup time with last connections, disconnect lost or unverified machines with `guildbotics machine disconnect ID`, then run `guildbotics machine resume ID` for each trusted machine. Sign in again with `guildbotics open`. If the SSH host key changed, repeat join and verify the new fingerprint on the Hub. A stopped Hub moved by export/import retains its current approvals.
+### Restore a backup
+
+Keep the original Hub stopped. On a new machine running the same OS, clone the release that made the backup. Copy one completed timestamp directory from `guildbotics-full` or `guildbotics-light` to a private location. Replace `/staging/generation` below with the absolute path to that copy.
+
+Stop just before `install` in [Getting Started](#getting-started). Export the original port (`GUILDBOTICS_SERVER_PORT`, default 7878) and the `GUILDBOTICS_CODE_HOST_DATA_DIR` you will use for installation. Set `GUILDBOTICS_HOME` and `GUILDBOTICS_IDENTITY_ROOT` if you use custom locations. Choose empty restore destinations. As the Hub user, build a temporary CLI in the clone root and restore the backup. Use Git Bash on Windows and a signed-in desktop session on macOS.
+
+```sh
+mkdir -p target/restore
+cli=./target/restore/guildbotics
+if [ "$(go env GOOS)" = windows ]; then cli="$cli.exe"; fi
+scripts/go-build.sh -o "$cli" ./go/cmd/guildbotics
+if [ "$(go env GOOS)" = linux ]; then "$cli" server hub-credentials; fi
+"$cli" server hub-data restore --from /staging/generation
+```
+
+If paths change, append `--from-code-host "/old/code-host"` for the original code host path and `--workspace "/old/path=/new/path"` for each workspace you move. See [hub-operations](.agents/skills/hub-operations/SKILL.md#backup-and-restore) for finding the paths and checking a separate copy. After a successful restore with several workspaces, select one with `"$cli" workspace use "/restored/workspace"`. Then run `scripts/hub-server.sh install` and `scripts/hub-server.sh auto-install` in the same environment.
+
+After restore, access stays paused. On the Hub, run `guildbotics machine list`. Compare the backup time with last connections, disconnect lost or unverified machines with `guildbotics machine disconnect ID`, then run `guildbotics machine resume ID` for each trusted machine. Sign in again with `guildbotics open`. If the SSH host key changed, repeat join and verify the new fingerprint on the Hub. A stopped Hub moved by export/import retains its current approvals.
+
+Set the secrets listed by restore and log in to the AI CLI tools again. Under **Settings → Agent execution environment → Images → Add image**, pull or load each Linux image again using the reference in the job's `image` field in `.guildbotics-ci.toml`. For archives, load one per runner CPU architecture. For registry images on other runners, run `guildbotics runner pull IMAGE` on each. Verify that a PR's checks pass as in [your first CI check](#from-a-ticket-to-your-first-pr-and-ci-check).
 
 ## Ask an AI CLI
 
@@ -130,10 +179,7 @@ Examples:
 
 Points an agent may miss:
 
-- Ticket work and `guildbotics member git` use repositories on the built-in code host. To go from an empty repository without an upstream to your first pull request, follow these steps.
-  1. Create the repository in **Settings → Repositories**. In your local Git repository, run `git remote add origin <clone-url>` with the **Clone URL**. If `origin` already exists, change its destination with `git remote set-url origin <clone-url>`.
-  2. Check out the default branch (for example, `main`) locally and make a first commit if needed. From the repository root, run `guildbotics member git push --person alice --repo-path . --workspace-mode current`, replacing `alice` with your member's ID. A direct push to the default branch is allowed only when it creates the branch.
-  3. Describe the next change in a ticket, assign it to the member and set **Progress** to **Ready**. With patrol enabled, the member works on a ticket branch and opens a pull request against the default branch.
+- Ticket work and `guildbotics member git` use [repositories on the built-in code host](#from-a-ticket-to-your-first-pr-and-ci-check).
 - Commands start in a private directory for each run on the Hub or another runner. The host environment and local checkout stay on the device. Files selected in the editor are read-only. Network access requires permission in the workspace's `intelligences/agent_environment.yml`.
 - With a GitHub upstream, every member that authors pull requests needs its own GitHub account; dependency alerts need Dependabot alerts read access.
 

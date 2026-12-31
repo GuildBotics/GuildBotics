@@ -20,7 +20,7 @@ import { Header } from "../ui/Header";
 import { readStored, writeStored } from "../ui/storage";
 import { useOwnerPulls, useWorkspaceRepos } from "./query/hooks";
 import { ErrorMessage, Loading } from "./components/common";
-import { NewWorkspaceModal } from "./components/NewWorkspace";
+import { NewWorkspaceButton } from "./components/NewWorkspace";
 import { useT } from "./i18n";
 import { Link } from "./router/Router";
 import { href, type Route } from "./router/routes";
@@ -107,7 +107,6 @@ export function RepositoryPage({
 /** `/` opens the shown workspace's first page; with no workspace yet, offers to create one. */
 function Home({ current }: { current: CurrentWorkspace }) {
   const t = useT();
-  const [creating, setCreating] = useState(false);
   if (current.name) return <Navigate to={href.workspace(current.name)} replace />;
   if (current.query.isError) return null;
   if (current.query.isPending) return <Loading />;
@@ -117,10 +116,7 @@ function Home({ current }: { current: CurrentWorkspace }) {
       <Text size="sm" c="dimmed">
         {t("workspace.noneHelp")}
       </Text>
-      <Button variant="filled" onClick={() => setCreating(true)}>
-        {t("workspace.new")}
-      </Button>
-      <NewWorkspaceModal opened={creating} onClose={() => setCreating(false)} />
+      <NewWorkspaceButton />
     </Stack>
   );
 }

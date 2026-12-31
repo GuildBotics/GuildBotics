@@ -83,29 +83,48 @@ Usage, checks and messages are in `scripts/hub-server.sh`, `scripts/hub-forward.
 2. Run `$p = Get-CimInstance Win32_UserProfile -Filter "SID='$sid'"`. If present, verify `LocalPath`, `Loaded` is false and `Special` is false, then run `$p | Remove-CimInstance`. Verify both the directory and the registry key are gone even if the command succeeds.
 3. If removal reports a missing file (0x80070002) and leaves both behind, recheck those safeguards. In an elevated Command Prompt use `rd /s /q "C:\Users\gbf<port>"` with the verified port. Only once the folder is gone, remove the matching registration in elevated PowerShell with `Remove-Item -LiteralPath $profileKey -Recurse`. Check both paths again. Leave other profiles alone.
 
+## First setup and the first ticket
+
+- Open the Hub with `"${GUILDBOTICS_HOME:-$HOME/.guildbotics}/bin/guildbotics" open` (default home `~/.guildbotics`). From **First setup → New workspace**, enter a name and click **Create**. The Hub allocates the directory. The top-left **Workspace** selector (**…** when collapsed) also offers **+ New workspace…** and opens the board. Return through **Settings**. Describe the project, select the LLM and AI CLI tool, enter the provider key, add an active member and create the initial settings.
+- In **Settings → Machines** enable member runs and CI on the Hub. In **Agent execution environment**, select the tool and machines after reviewing the terms, build if necessary, wait for readiness and sign in. Use **Verification → Validate settings**. For Linux CI, add the image under **Images → Add image** before pushing the initial default branch. Copy its reference into the job's `image` in `.guildbotics-ci.toml`. See [the first PR example](../../../README.md#from-a-ticket-to-your-first-pr-and-ci-check).
+- Edit the member's **Patrol** tab, enable **Configure patrol commands for this member**, select **Ticket-driven workflow** (`workflows/ticket_driven_workflow`) and save. In **Automation → Patrol commands**, enable **Include in service run** and start or restart the service. Assign a Ready ticket and verify the member opens a PR and the checks succeed.
+
 ## Backup and restore
 
 The backup service replaces external scheduling and transfer scripts. On the receiving machine use `sh scripts/hub-forward.sh join --hub HOST --backup-dir /mnt/archive --keep-light 24 --keep-full 7` or `powershell -File scripts/hub-forward.ps1 -Action join -Hub HOST -BackupDir D:\Archive -KeepLight 24 -KeepFull 7`. Select Backup when approving, or use `guildbotics machine approve CODE --backup` (add `--runner` if needed). Use a private absolute directory on a filesystem with hard links, outside the managed installation. The receiver controls retention. Repeat join to change it. Leaving or removing the role keeps the copies.
 
 In Settings → Machines, open the Hub and set the interval for light backups (60 minutes by default, excluding CI logs and artifacts) and the daily full backup time (21:00 on the Hub by default). Open a backup machine there to check its destination, retention, last successes and any warnings. The receiver polls once per minute and catches up once per kind after downtime.
 
+Neither backup includes CI images. Keep the trusted source archives for all CPU architectures separately if they cannot be pulled again.
+
 This assumes the Hub distributes trusted client binaries. Keep a separate offline copy inaccessible to the Hub to protect against a compromised software distributor.
 
-Restore on the same operating system as the source Hub. On Windows use Git Bash as the Hub user and a private NTFS staging folder. To recover, keep the lost Hub stopped and copy one completed timestamp directory under `guildbotics-full` or `guildbotics-light` to a private staging directory on the machine that will run the Hub. Preserve its structure and leave the original untouched. To inspect it first, run `guildbotics server hub-data restore --from /staging/generation --data-dir /new/empty/dir`, then `server hub-data check --data-dir` on that directory.
-
-Before installing or starting the new Hub, export the settings it will be installed with (`GUILDBOTICS_HOME`, `GUILDBOTICS_IDENTITY_ROOT` unless it is the default, `GUILDBOTICS_CODE_HOST_DATA_DIR`) and the original `GUILDBOTICS_SERVER_PORT`, so recorded URLs stay valid. On macOS work in the owner's desktop session, where the keychain opens. On Windows sign in as the original Hub user so Credential Manager is available. On Linux first run `guildbotics server hub-credentials` as the Hub user. Then restore without `--data-dir`:
+Restore on the same operating system as the source Hub. On Windows use Git Bash as the Hub user and a private NTFS staging folder. To recover, keep the lost Hub stopped and copy one completed timestamp directory under `guildbotics-full` or `guildbotics-light` to a private staging directory on the machine that will run the Hub. Preserve its structure and leave the original untouched. On a fresh machine, build a temporary CLI from the root of the release clone matching the backup before `install` creates records. This build needs no embedded VM runtime.
 
 ```sh
-guildbotics server hub-data restore --from /staging/generation \
+mkdir -p target/restore
+cli=./target/restore/guildbotics
+if [ "$(go env GOOS)" = windows ]; then cli="$cli.exe"; fi
+scripts/go-build.sh -o "$cli" ./go/cmd/guildbotics
+```
+
+For an inspection copy, run `"$cli" server hub-data restore --from /staging/generation --data-dir /new/empty/dir`, then `"$cli" server hub-data check --data-dir /new/empty/dir`.
+
+Before installing or starting the new Hub, export the settings it will be installed with (`GUILDBOTICS_HOME`, `GUILDBOTICS_IDENTITY_ROOT` unless it is the default, `GUILDBOTICS_CODE_HOST_DATA_DIR`) and the original `GUILDBOTICS_SERVER_PORT`, so recorded URLs stay valid. On macOS work in the owner's desktop session, where the keychain opens. On Windows sign in as the original Hub user so Credential Manager is available. On Linux first run `"$cli" server hub-credentials` as the Hub user. Then restore without `--data-dir`:
+
+```sh
+"$cli" server hub-data restore --from /staging/generation \
   --from-code-host "$old_code_host" --workspace "$old_workspace=$new_workspace"
 ```
 
 - The records go to the identity root, the code host directory, the port's server registrations and each workspace's `.guildbotics`. None may hold records yet. Workspaces return to their old paths (the `roots` in the backup's `manifest.json`) unless moved with `--workspace`. Omit `--from-code-host` when the code host directory is unchanged. Upstream credentials are named after that path, and restore refuses a wrong one.
 - Member clones are not backed up. `member git prepare` creates them again from the code host. The code host's CI work and microsandbox directories return to this machine's defaults.
 - Secret stores open only with the device key that sealed them: the macOS login keychain, Windows Credential Manager, or `$GUILDBOTICS_HOME/hub` on Linux. Otherwise restore empties them and prints what to set again: each secret (`guildbotics secrets ... set`), the upstream accounts and the webhook URL. Backups never include AI CLI tool logins. Sign in again with `guildbotics environment login`.
-- With several workspaces, choose one with `guildbotics workspace use`. Then have the owner install the Hub with those settings.
+- With several workspaces, choose one with `"$cli" workspace use WORKSPACE_DIR`. Then have the owner install the Hub and automatic updates with the same settings.
 
 Access stays paused. On the Hub, run `guildbotics machine list`. Compare the backup time with last connections, disconnect lost or unverified machines with `guildbotics machine disconnect ID`, then run `guildbotics machine resume ID` for each trusted machine. Disconnect every machine detached since the backup before resuming any. Sign in again with `guildbotics open`. If the SSH host key changed, verify the new fingerprint against the Hub on each machine and repeat join. A stopped Hub moved by export/import retains its current approvals.
+
+Before resuming CI, read the Linux jobs' `image` fields in each repository's `.guildbotics-ci.toml`. In **Settings → Agent execution environment → Images → Add image**, pull each registry reference by tag on the Hub or load the original archive from its absolute path on the Hub. For archives, register each runner CPU architecture again (CLI equivalent: `guildbotics environment image load --ci IMAGE.tar`). For registry images on additional runners, run `guildbotics runner pull IMAGE` on each. Check that CI is on in **Settings → Machines** and confirm a PR check succeeds. See the archive precautions below before loading.
 
 - To keep the secrets when the old machine still runs, use the transfer below instead.
 - To replace live data, stop the Hub, move its records aside and restore into the emptied locations at the same port.

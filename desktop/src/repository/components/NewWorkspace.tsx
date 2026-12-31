@@ -9,8 +9,35 @@ import { keys } from "../query/keys";
 import { href } from "../router/routes";
 import { ErrorMessage } from "./common";
 
+type Destination = (name: string) => string;
+
+export function NewWorkspaceButton({ destination }: { destination?: Destination }) {
+  const t = useT();
+  const [creating, setCreating] = useState(false);
+  return (
+    <>
+      <Button variant="filled" onClick={() => setCreating(true)}>
+        {t("workspace.new")}
+      </Button>
+      <NewWorkspaceModal
+        opened={creating}
+        onClose={() => setCreating(false)}
+        destination={destination}
+      />
+    </>
+  );
+}
+
 /** Creates a workspace and opens its first page. */
-export function NewWorkspaceModal({ opened, onClose }: { opened: boolean; onClose: () => void }) {
+export function NewWorkspaceModal({
+  opened,
+  onClose,
+  destination = href.workspace,
+}: {
+  opened: boolean;
+  onClose: () => void;
+  destination?: Destination;
+}) {
   const navigate = useNavigate();
   const t = useT();
   const client = useQueryClient();
@@ -24,7 +51,7 @@ export function NewWorkspaceModal({ opened, onClose }: { opened: boolean; onClos
     onSuccess: (w) => {
       setName("");
       onClose();
-      requestNavigation(() => navigate(href.workspace(w.workspace_name)));
+      requestNavigation(() => navigate(destination(w.workspace_name)));
     },
     onSettled: () => void client.invalidateQueries({ queryKey: keys.workspaces() }),
   });

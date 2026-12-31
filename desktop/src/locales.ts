@@ -699,6 +699,8 @@ export const resources = {
           chat: "Chat",
         },
         title: "First setup",
+        createWorkspaceFirst:
+          "First create a workspace to store your project settings. Enter a name and click Create to continue setup.",
         configuredTitle: "Settings",
         saveInitial: "Create initial settings",
         saveErrorTitle: "Save failed",
@@ -1966,6 +1968,8 @@ export const resources = {
           chat: "チャット",
         },
         title: "はじめに",
+        createWorkspaceFirst:
+          "まず、プロジェクトの設定を保存するワークスペースを作ります。名前を入力して「作成」を押すと、初期設定に進みます。",
         configuredTitle: "設定",
         saveInitial: "初期設定を作成",
         saveErrorTitle: "保存に失敗しました",

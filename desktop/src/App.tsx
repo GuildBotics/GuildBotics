@@ -294,10 +294,11 @@ export function App() {
   const workspaceUnresolved =
     current.query.isError &&
     ((Boolean(current.rememberedName) && current.rememberedName !== config.data?.workspace_name) ||
-      (Boolean(repositorySettings) && !current.name));
+      ((Boolean(repositorySettings) || (setup && config.data?.workspace === null)) &&
+        !current.name));
   const waitingForWorkspace =
-    selectsWorkspace &&
-    (config.isPending || (hosted && (current.query.isPending || workspaceUnresolved)));
+    ((selectsWorkspace || (setup && !repositorySettings)) && config.isPending) ||
+    (selectsWorkspace && hosted && (current.query.isPending || workspaceUnresolved));
   const visibleWorkspace = waitingForWorkspace || localSetup ? null : current.name;
   const scope = visibleWorkspace ? workspacePath(visibleWorkspace) : "";
   const runtimeStatus = useQuery({
@@ -480,6 +481,8 @@ export function App() {
             <TranscriptSettingsPanel />
           </Card>
         </Stack>
+      ) : setup && !repositorySettings && config.isLoadingError ? (
+        <ErrorMessage error={config.error} retry={() => void config.refetch()} />
       ) : setup ? (
         <SetupPage
           menu={menu}
