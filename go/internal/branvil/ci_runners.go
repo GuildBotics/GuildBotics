@@ -132,8 +132,7 @@ func (a *App) failDisabledAttempts(startupGrace bool) error {
 			if len(disabled) == 0 {
 				return nil, nil
 			}
-			return &Unavailable{Disabled: true, Runners: disabled,
-				Details: strings.ReplaceAll(ciMessage("runners_disabled"), "{{names}}", strings.Join(disabled, ", "))}, nil
+			return &Unavailable{Disabled: disabled}, nil
 		})
 	})
 	if err != nil {
@@ -239,7 +238,7 @@ func (a *App) SweepCI(ctx context.Context) error {
 					}
 					notices = append(notices, CINotice{key, map[string]string{"runner": r.name, "cpu": r.report.Architecture}})
 					if detail := r.report.DetailFor(x.Job.OS); detail != nil {
-						notices = append(notices, CINotice{"runner_diagnostic", map[string]string{"detail": cut(*detail)}})
+						notices = append(notices, diagnostic(*detail))
 					}
 				}
 				return append(notices, registerImage(&x.Job))

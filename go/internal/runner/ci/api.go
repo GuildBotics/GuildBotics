@@ -9,7 +9,6 @@
 package ci
 
 import (
-	"cmp"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
@@ -97,11 +96,11 @@ type RunnerReport struct {
 	ExecutorDetail *string       `json:"executor_detail"`
 	// NativeDetail is the diagnostic of the jobs for the machine's own OS;
 	// ExecutorDetail is of the Linux ones.
-	NativeDetail *string  `json:"native_detail,omitzero"`
-	Images       []Image  `json:"images"`
-	Accept       bool     `json:"accept"`
-	RunningJobs  uint64   `json:"running_jobs"`
-	Machine      *Machine `json:"machine"`
+	NativeDetail *NativeDetail `json:"native_detail,omitzero"`
+	Images       []Image       `json:"images"`
+	Accept       bool          `json:"accept"`
+	RunningJobs  uint64        `json:"running_jobs"`
+	Machine      *Machine      `json:"machine"`
 	// CacheGroups are the fingerprints of cache groups with a published
 	// generation. Nil means the inventory was unavailable, while an empty
 	// inventory means no cache.
@@ -121,20 +120,32 @@ func (r *RunnerReport) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 // MatchesHubVersion is whether the report comes from this build.
 func (r *RunnerReport) MatchesHubVersion() bool { return r.Version == base.BuildVersion() }
 
+// NativeDetail is the diagnostic of the jobs for OS, a JobDef's.
+type NativeDetail struct {
+	OS     string `json:"os"`
+	Detail string `json:"detail"`
+}
+
 // DetailFor is the diagnostic of the jobs for os ("" is Linux).
 func (r *RunnerReport) DetailFor(os string) *string {
 	if os == "" {
 		return r.ExecutorDetail
 	}
-	return r.NativeDetail
+	if r.NativeDetail == nil || r.NativeDetail.OS != os {
+		return nil
+	}
+	return &r.NativeDetail.Detail
 }
 
 // Detail is the diagnostics of the jobs for every OS.
 func (r *RunnerReport) Detail() *string {
-	if r.ExecutorDetail == nil || r.NativeDetail == nil {
-		return cmp.Or(r.ExecutorDetail, r.NativeDetail)
+	switch {
+	case r.NativeDetail == nil:
+		return r.ExecutorDetail
+	case r.ExecutorDetail == nil:
+		return &r.NativeDetail.Detail
 	}
-	return new(*r.ExecutorDetail + "; " + *r.NativeDetail)
+	return new(*r.ExecutorDetail + "; " + r.NativeDetail.Detail)
 }
 
 // CanRun is whether the runner can run this build's jobs.

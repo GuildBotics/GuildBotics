@@ -316,7 +316,7 @@ func TestAnInterruptedJobIsQueuedAgainAheadOfWhatWasQueuedAfterIt(t *testing.T) 
 		t.Errorf("another runner's: %v", changed)
 	}
 	interrupt("R", "GuildBotics stopped")
-	if old := attemptIn(t, s, again.Attempt.ID); !strings.Contains(*old.Details, "GuildBotics stopped; retry") {
+	if old := attemptIn(t, s, again.Attempt.ID); !strings.Contains(*old.Details, "GuildBotics stopped. Retry the job.") {
 		t.Errorf("details %q", *old.Details)
 	}
 	if c := claimIn(t, s, ciT2); c.Attempt.SHA != "s2" {
@@ -547,7 +547,7 @@ func TestQueuedAttemptsFailToStartWithoutARunner(t *testing.T) {
 		t.Errorf("failed %v", changed)
 	}
 	l := latestIn(t, s, "s1")
-	if *l[0].Conclusion != "startup_failure" || *l[0].Details != "Diagnostics: no runner; retry the job." {
+	if *l[0].Conclusion != "startup_failure" || *l[0].Details != "Diagnostics: “no runner” Retry the job." {
 		t.Errorf("latest %+v", l[0])
 	}
 	// Retry makes attempt 2.

@@ -428,7 +428,7 @@ type RetryWait =
   | ({ reason: "resources" } & ResourceShortfall)
   | { reason: "prefer_other"; until: string };
 
-/** A sentence on why no runner could start a job, and what it names. */
+/** A sentence on why no runner could start a job or what follows, and what it names. */
 export interface CINotice {
   key:
     | "runners_silent"
@@ -440,7 +440,12 @@ export interface CINotice {
     | "runner_diagnostic"
     | "register_linux_image"
     | "register_windows_image"
-    | "register_macos_image";
+    | "register_macos_image"
+    | "retry_job"
+    | "automatic_retry_queued"
+    | "queued_again"
+    | "probe_follows"
+    | "historical";
   params: Record<string, string>;
 }
 

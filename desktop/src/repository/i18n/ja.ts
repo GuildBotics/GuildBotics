@@ -1062,6 +1062,11 @@ export const ja: Record<MessageKey, string> = {
   "ci.notice.register_linux_image": ciMessages.ja.register_linux_image,
   "ci.notice.register_windows_image": ciMessages.ja.register_windows_image,
   "ci.notice.register_macos_image": ciMessages.ja.register_macos_image,
+  "ci.notice.retry_job": ciMessages.ja.retry_job,
+  "ci.notice.automatic_retry_queued": ciMessages.ja.automatic_retry_queued,
+  "ci.notice.queued_again": ciMessages.ja.queued_again,
+  "ci.notice.probe_follows": ciMessages.ja.probe_follows,
+  "ci.notice.historical": ciMessages.ja.historical,
   "ci.awaitedRunners": "{{names}} の再接続を待っています",
   "ci.settings.displayName": "表示名",
   "ci.settings.displayNameHelp":

@@ -49,6 +49,12 @@ type Inventory struct {
 	Detail string
 }
 
+// ImageMissing is the error of resolving an image the machine does not have,
+// saying what else its owner needs to know ("" is nothing).
+type ImageMissing string
+
+func (m ImageMissing) Error() string { return string(m) }
+
 // OutcomeKind is how a job's commands ended.
 type OutcomeKind uint8
 
@@ -166,7 +172,7 @@ type Executor interface {
 	Inventory(ctx context.Context) (Inventory, error)
 	Health(ctx context.Context) Health
 	// ResolveImage is the configuration digest of the image the cache holds
-	// under the job's image, or "" when it holds none (telling log when it
+	// under the job's image, or ImageMissing when it holds none (telling log when it
 	// waits for a pull or a load). The lock that comes with the answer keeps
 	// the cache from re-pointing the tag until Run has started the job, so
 	// that the job runs the image of that digest. It ends when ctx does.

@@ -440,7 +440,11 @@ func (m *Microsandbox) ResolveImage(ctx context.Context, job *ci.JobDef, log cha
 		return "", nil, err
 	}
 	held, err := m.Inspect(ctx, job.Image)
-	if err == nil && held != nil && !ci.ValidDigest(held.ConfigDigest) {
+	switch {
+	case err != nil:
+	case held == nil:
+		err = ImageMissing("")
+	case !ci.ValidDigest(held.ConfigDigest):
 		err = fmt.Errorf("msb image inspect reports '%s' as the configuration digest of %s, not sha256:<64 hex>",
 			held.ConfigDigest, job.Image)
 	}
@@ -448,9 +452,7 @@ func (m *Microsandbox) ResolveImage(ctx context.Context, job *ci.JobDef, log cha
 		lock.Release()
 		return "", nil, err
 	}
-	if held != nil {
-		lock.digest = held.ConfigDigest
-	}
+	lock.digest = held.ConfigDigest
 	return lock.digest, lock, nil
 }
 

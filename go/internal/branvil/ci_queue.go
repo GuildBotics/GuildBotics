@@ -1633,6 +1633,7 @@ func Finish(w *store.Writer, id, lease, conclusion string, details *string, info
 		return &a, putAttempt(w, nil, rerun)
 	}
 	var next *Attempt
+	var notices []CINotice
 	if a.CancelRequested {
 		why := "Cancelled."
 		if a.Details != nil {
@@ -1656,8 +1657,11 @@ func Finish(w *store.Writer, id, lease, conclusion string, details *string, info
 		}
 	} else {
 		if info.ImageMissing {
-			a.Notices = []CINotice{{"claimed_image_missing", map[string]string{"image": a.Job.Image, "runner": *a.Runner}}, registerImage(&a.Job)}
-			details = ptr(noticeText(a.Notices))
+			notices = []CINotice{{"claimed_image_missing", map[string]string{"image": a.Job.Image, "runner": *a.Runner}}}
+			if details != nil {
+				notices = append(notices, diagnostic(*details))
+			}
+			notices = append(notices, registerImage(&a.Job))
 		}
 		conclude(&a, conclusion, details, now)
 		a.ReusedFrom = info.ReusedFrom
@@ -1666,6 +1670,9 @@ func Finish(w *store.Writer, id, lease, conclusion string, details *string, info
 		if next, err = prepareAutoRetry(w, &a, retryNormal, now); err != nil {
 			return nil, err
 		}
+	}
+	if notices != nil {
+		a.explain(notices, next)
 	}
 	if err := putAttempt(w, old, &a); err != nil {
 		return nil, err
@@ -2059,7 +2066,7 @@ func interrupt(w *store.Writer, old *Attempt, why, now string) error {
 	case requeue:
 		details = fmt.Sprintf("Interrupted: %s; queued again in its place.", why)
 	default:
-		details = fmt.Sprintf("Interrupted twice: %s; %s.", why, old.recoveryHint(next))
+		details = fmt.Sprintf("Interrupted twice: %s. %s", why, noticeText([]CINotice{old.recoveryHint(next)}))
 	}
 	conclude(&a, "cancelled", &details, now)
 	if err := putAttempt(w, old, &a); err != nil {
@@ -2087,19 +2094,16 @@ func FailUnavailable(w *store.Writer, before, now string, reason func(*Attempt) 
 		if len(notices) == 0 {
 			return nil, nil
 		}
-		return &Unavailable{Details: noticeText(notices), Notices: notices}, nil
+		return &Unavailable{Notices: notices}, nil
 	})
 }
 
 // Unavailable is why no runner can take a queued attempt: no runner took it
-// in time (Notices, with their text in Details), or the runners for CI are
-// disabled (Disabled: Details is then the locale's runners_disabled message
-// naming Runners, which the attempt records).
+// in time (Notices), or the runners for CI are disabled (Disabled, which the
+// attempt records).
 type Unavailable struct {
-	Details  string
 	Notices  []CINotice
-	Disabled bool
-	Runners  []string
+	Disabled []string
 }
 
 // FitsRunner is whether the runner name, with its images, limits and
@@ -2148,19 +2152,15 @@ func FailUnavailableAttempts(w *store.Writer, now string, reason func(*Attempt) 
 		a := *old
 		conclude(&a, "startup_failure", nil, now)
 		b := retryAbsent
-		if why.Disabled {
+		if why.Disabled != nil {
 			b = retryDisabled
-			a.CIDisabledRunners = why.Runners
+			a.CIDisabledRunners = why.Disabled
 		}
 		next, err := prepareAutoRetry(w, &a, b, now)
 		if err != nil {
 			return nil, err
 		}
-		details := why.Details
-		if !why.Disabled {
-			details = cut(fmt.Sprintf("%s; %s.", strings.TrimSuffix(why.Details, "."), old.recoveryHint(next)))
-		}
-		a.Details, a.Notices = &details, why.Notices
+		a.explain(why.Notices, next)
 		if err := putAttempt(w, old, &a); err != nil {
 			return nil, err
 		}

@@ -614,13 +614,11 @@ function useCheckReason() {
     details?: string | null;
   }) => {
     const names = (runners: string[]) => ({ names: runners.map((name) => label(name)).join(", ") });
-    if (ci_disabled_runners) return t("ci.runnersDisabled", names(ci_disabled_runners));
-    if (notices)
-      return notices
-        .map(({ key, params }) =>
-          t(`ci.notice.${key}`, { ...params, runner: label(params.runner ?? "") }),
-        )
-        .join(" ");
+    const sentences = (notices ?? []).map(({ key, params }) =>
+      t(`ci.notice.${key}`, { ...params, runner: label(params.runner ?? "") }),
+    );
+    if (ci_disabled_runners) sentences.unshift(t("ci.runnersDisabled", names(ci_disabled_runners)));
+    if (sentences.length) return sentences.join(" ");
     if (awaited_runners) return t("ci.awaitedRunners", names(awaited_runners));
     return details;
   };

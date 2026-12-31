@@ -1059,6 +1059,11 @@ export const en = {
   "ci.notice.register_linux_image": ciMessages.en.register_linux_image,
   "ci.notice.register_windows_image": ciMessages.en.register_windows_image,
   "ci.notice.register_macos_image": ciMessages.en.register_macos_image,
+  "ci.notice.retry_job": ciMessages.en.retry_job,
+  "ci.notice.automatic_retry_queued": ciMessages.en.automatic_retry_queued,
+  "ci.notice.queued_again": ciMessages.en.queued_again,
+  "ci.notice.probe_follows": ciMessages.en.probe_follows,
+  "ci.notice.historical": ciMessages.en.historical,
   "ci.awaitedRunners": "Waiting for {{names}} to reconnect",
   "ci.settings.displayName": "Display name",
   "ci.settings.displayNameHelp":

@@ -139,13 +139,13 @@ func TestAJobForADisconnectedMacWaitsUntilItReturns(t *testing.T) {
 
 	w.PushChange("feature", "f.txt", "3\n")
 	broken := ready
-	broken.Images, broken.NativeDetail = ready.Images[:0], new("Softnet has no permission")
+	broken.Images, broken.NativeDetail = ready.Images[:0], &ci.NativeDetail{OS: ci.MacOS, Detail: "Softnet has no permission"}
 	off.ClaimWith(broken)
 	bt.Eventually(t, "a connected Mac without its image fails the job", func() bool {
 		mac.ClaimWith(broken)
 		return check("test").S("conclusion") == "startup_failure"
 	})
-	if c := check("test"); !strings.Contains(c.S("details"), "the image is not registered. Diagnostics: Softnet has no permission") ||
+	if c := check("test"); !strings.Contains(c.S("details"), "the image is not registered. Diagnostics: “Softnet has no permission") ||
 		strings.Contains(c.S("details"), "guildbotics runner pull") {
 		t.Errorf("details: %v", c)
 	}

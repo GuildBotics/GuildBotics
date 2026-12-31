@@ -117,6 +117,20 @@ func readImages(home string) (map[string]string, error) {
 	return images, err
 }
 
+// registered are the registered images whose VM exists.
+func (t *Tart) registered() ([]ci.Image, error) {
+	recorded, err := readImages(t.Home)
+	var images []ci.Image
+	for _, reference := range slices.Sorted(maps.Keys(recorded)) {
+		digest := recorded[reference]
+		_, err := os.Stat(filepath.Join(t.TartHome(), "vms", imageVM(digest)))
+		if err == nil && ci.ValidDigest(digest) {
+			images = append(images, ci.Image{Reference: reference, OS: ci.MacOS, Architecture: ci.Architecture(), Digest: digest})
+		}
+	}
+	return images, err
+}
+
 // usable are the images jobs can run on, and what is missing for a job to
 // run at all.
 func (t *Tart) usable() ([]ci.Image, error) {
@@ -132,19 +146,10 @@ func (t *Tart) usable() ([]ci.Image, error) {
 	} else if !t.Privileged(t.Softnet) {
 		missing("softnet_permission", "path", t.Softnet)
 	}
-	recorded, err := readImages(t.Home)
+	images, err := t.registered()
 	if err != nil {
 		missing("images_unreadable", "path", t.Home, "reason", err.Error())
-	}
-	var images []ci.Image
-	for _, reference := range slices.Sorted(maps.Keys(recorded)) {
-		digest := recorded[reference]
-		_, err := os.Stat(filepath.Join(t.TartHome(), "vms", imageVM(digest)))
-		if err == nil && ci.ValidDigest(digest) {
-			images = append(images, ci.Image{Reference: reference, OS: ci.MacOS, Architecture: ci.Architecture(), Digest: digest})
-		}
-	}
-	if err == nil && len(images) == 0 {
+	} else if len(images) == 0 {
 		missing("no_image", "path", t.Home)
 	}
 	if len(problems) > 0 {
@@ -155,6 +160,9 @@ func (t *Tart) usable() ([]ci.Image, error) {
 
 // imageVM is the name of the VM that is the image of digest.
 func imageVM(digest string) string { return imagePrefix + strings.TrimPrefix(digest, "sha256:") }
+
+// OS is macOS.
+func (t *Tart) OS() string { return ci.MacOS }
 
 func (t *Tart) Location() (string, string, string) { return "macOS VM", t.Home, t.TartHome() }
 
@@ -170,16 +178,17 @@ func (t *Tart) Inventory() executor.Inventory {
 // ResolveImage is the digest of the image of job. It needs no lock: an
 // image's VM is named after its digest, which Run starts from.
 func (t *Tart) ResolveImage(job *ci.JobDef) (string, error) {
+	runs := func(image ci.Image) bool { return image.Runs(job) }
 	images, err := t.usable()
-	if err != nil {
-		return "", err
+	if i := slices.IndexFunc(images, runs); i >= 0 {
+		return images[i].Digest, nil
 	}
-	for _, image := range images {
-		if image.Runs(job) {
-			return image.Digest, nil
+	if err != nil {
+		if registered, unread := t.registered(); unread != nil || slices.ContainsFunc(registered, runs) {
+			return "", err
 		}
 	}
-	return "", errors.New(base.T(t.Language, "cli.server.runner_macos_image", "image", job.Image, "path", t.Home))
+	return "", executor.ImageMissing(base.T(t.Language, "cli.server.runner_macos_image", "image", job.Image, "path", t.Home))
 }
 
 // Sweep removes the VMs earlier runs of this runner left.

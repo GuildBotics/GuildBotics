@@ -246,13 +246,13 @@ func (r *Runner) claim(ctx context.Context, e executor.Executor, accept bool, ma
 			images = inventory.Images
 		}
 	}
-	var nativeDetail *string
+	var nativeDetail *ci.NativeDetail
 	if both, ok := e.(executors); ok {
 		own := both.native.Inventory()
 		images = append(images, own.Images...)
 		health.Ready = health.Ready || len(own.Images) > 0
 		if own.Detail != "" {
-			nativeDetail = &own.Detail
+			nativeDetail = &ci.NativeDetail{OS: both.native.OS(), Detail: own.Detail}
 		}
 	}
 	if sync := r.currentSyncDetail(); health.Ready && sync != "" {
@@ -464,19 +464,24 @@ func (r *Runner) work(ctx, job context.Context, e executor.Executor, health exec
 	// the VM has picked the image.
 	digest, imageLock, err := e.ResolveImage(job, def, log)
 	defer imageLock.Release()
+	missing, isMissing := errors.AsType[executor.ImageMissing](err)
 	switch {
 	case err != nil && job.Err() != nil:
 		say("job ended: cancelled while waiting for the image cache")
 		return ended("cancelled", "Stopped on request.")
+	case isMissing && c.ReuseOnly:
+		return "deferred", nil, ci.ResultInfo{}
+	case isMissing:
+		say("image " + def.Image + " is not on the runner. " + missing.Error())
+		var details *string
+		if missing != "" {
+			details = new(missing.Error())
+		}
+		return "startup_failure", details, ci.ResultInfo{ImageMissing: true}
 	case err != nil:
 		why := "Checking the image failed: " + err.Error()
 		say(why)
 		return ended("startup_failure", why)
-	case digest == "" && c.ReuseOnly:
-		return "deferred", nil, ci.ResultInfo{}
-	case digest == "":
-		say("image " + def.Image + " is not in the runner's image cache")
-		return "startup_failure", nil, ci.ResultInfo{ImageMissing: true}
 	}
 	say("image " + def.Image + " is " + digest)
 	info := ci.ResultInfo{ImageDigest: &digest}
