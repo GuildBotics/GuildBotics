@@ -812,7 +812,12 @@ export interface Releases {
   /** Unreleased release points, newest first. */
   points: ReleasePoint[];
   /** Commits waiting for their reserved release, newest first. */
-  reserved: { sha: string; mark: VerificationMark }[];
+  reserved: {
+    sha: string;
+    mark: VerificationMark | "waiting";
+    include_later?: boolean;
+    target_sha?: string;
+  }[];
   releases: Release[];
 }
 export type VerificationMark = "verified" | "verifying" | "failed";

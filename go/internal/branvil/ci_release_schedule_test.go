@@ -328,7 +328,7 @@ func TestReleaseScheduleAfterReenabling(t *testing.T) {
 
 func TestAReservedReleaseFollowsAnOlderPointBeforeNewerCommits(t *testing.T) {
 	t.Parallel()
-	for _, trigger := range []string{"schedule", "by hand without a schedule", "by hand before a failure"} {
+	for _, trigger := range []string{"schedule", "by hand without a schedule", "by hand before a failure", "same batch", "later batch"} {
 		t.Run(trigger, func(t *testing.T) {
 			t.Parallel()
 			a, owner, repo, _ := pullFixture(t)
@@ -338,19 +338,17 @@ func TestAReservedReleaseFollowsAnOlderPointBeforeNewerCommits(t *testing.T) {
 			work := newWorkTree(t, a, "main")
 			work.write(PipelinePath, "[[jobs]]\nname='test'\nimage='alpine'\ncommands=['true']\n")
 			point := work.commit("point")
+			work.write("file", "waiting")
+			waiting := work.commit("waiting")
 			work.write("file", "reserved")
 			reserved := work.commit("reserved")
 			work.write("file", "newest")
 			newest := work.commit("newest")
 			work.push(repo, newest+":refs/heads/main")
 			ctx := t.Context()
+			must[*releaseView](t)(a.releases(ctx, owner, repo.Path, nil, &releaseInput{SHA: waiting, Reserve: ptr(true), IncludeLater: true}))
 			for _, sha := range []string{point, reserved, newest} {
 				must[string](t)(a.git.runOK(ctx, a.Layout.RepoDir(repo.Path), "update-ref", "refs/branvil/verified/"+sha, sha, zeroSHA))
-			}
-			if err := a.Store.Write(func(w *store.Writer) error {
-				return w.Put(store.CIReleasePoints, RunKey(repo.ID, point), []releaseNote{{Job: "test", Message: "point"}})
-			}); err != nil {
-				t.Fatal(err)
 			}
 			want := func(input *releaseInput, released ...string) {
 				t.Helper()
@@ -370,7 +368,27 @@ func TestAReservedReleaseFollowsAnOlderPointBeforeNewerCommits(t *testing.T) {
 				}
 			}
 			noon := time.Date(2030, 1, 2, 12, 0, 0, 0, time.UTC)
-			want(&releaseInput{SHA: reserved, Reserve: ptr(true)})
+			// A manual request can win the repository lock before the sweep.
+			switch trigger {
+			case "same batch":
+				want(&releaseInput{SHA: reserved, Name: ptr("chosen")}, reserved)
+				advance(noon)
+				want(nil, reserved)
+				return
+			case "later batch":
+				want(&releaseInput{SHA: newest}, newest, reserved)
+				return
+			}
+			if err := a.Store.Write(func(w *store.Writer) error {
+				return w.Put(store.CIReleasePoints, RunKey(repo.ID, point), []releaseNote{{Job: "test", Message: "point"}})
+			}); err != nil {
+				t.Fatal(err)
+			}
+			// Both reservations point to the same batch. Neither can skip the point.
+			view := must[*releaseView](t)(a.releases(ctx, owner, repo.Path, nil, &releaseInput{SHA: reserved, Reserve: ptr(true)}))
+			if len(view.Reserved) != 2 || view.Reserved[1].TargetSHA != reserved || len(view.Releases) != 0 {
+				t.Fatalf("held reservations: %v", view.Reserved)
+			}
 			if trigger == "schedule" {
 				for range 2 {
 					advance(noon)

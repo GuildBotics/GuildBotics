@@ -886,7 +886,7 @@ a.reference-badge:hover .mantine-Badge-label {
 }
 
 .release-candidates {
-  grid-template-columns: 104px minmax(170px, 1fr) 205px max-content 146px 152px;
+  grid-template-columns: 104px minmax(144px, 1fr) max-content max-content 146px 152px;
   overflow-x: auto;
 }
 

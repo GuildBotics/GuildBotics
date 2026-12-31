@@ -195,8 +195,9 @@ type releaseState struct {
 	LastSlot     *string                        `json:"last_slot"`
 	Schedule     *string                        `json:"schedule"`
 	Released     map[string]string              `json:"released"`
-	// Reserved commits are released once they can be, without a schedule.
-	Reserved []string `json:"reserved,omitempty"`
+	// Reserved pins a commit. ReservedFrom waits for the first verified commit containing it.
+	Reserved     []string `json:"reserved,omitempty"`
+	ReservedFrom []string `json:"reserved_from,omitempty"`
 }
 
 func releasesOf(r *store.Reader, repo string) (*releaseState, error) {
@@ -372,7 +373,7 @@ func (a *App) advanceRelease(ctx context.Context, repo *Repo, at time.Time) erro
 	if err != nil {
 		return err
 	}
-	if problem == nil && len(state.Reserved) > 0 {
+	if problem == nil && state.reservationCount() > 0 {
 		m, err := a.releaseMain(ctx, repo)
 		if err != nil {
 			return err
@@ -411,9 +412,32 @@ func (a *App) advanceRelease(ctx context.Context, repo *Repo, at time.Time) erro
 	return a.putRelease(repo, state)
 }
 
-// reserved are the reserved commits no release contains yet, newest first.
-func (m *releaseMain) reserved() []string {
-	return slices.DeleteFunc(slices.Clone(m.unreleased()), func(sha string) bool { return !slices.Contains(m.state.Reserved, sha) })
+func (s *releaseState) reservationCount() int {
+	return len(s.Reserved) + len(s.ReservedFrom)
+}
+
+func (s *releaseState) removeReservations(drop func(string) bool) {
+	s.Reserved = slices.DeleteFunc(s.Reserved, drop)
+	s.ReservedFrom = slices.DeleteFunc(s.ReservedFrom, drop)
+}
+
+// Walk the first-parent history newest first. Each success supersedes the
+// newer ones for reservations at or before it. Until then the view follows
+// the current attempt, even if an earlier batch failed.
+func (m *releaseMain) reservationTargets(unreleased []string, current *verification) map[string]string {
+	targets := make(map[string]string, m.state.reservationCount())
+	target := ""
+	for _, sha := range unreleased {
+		if m.verified(sha) || current != nil && current.SHA == sha {
+			target = sha
+		}
+		if slices.Contains(m.state.ReservedFrom, sha) {
+			targets[sha] = target
+		} else if slices.Contains(m.state.Reserved, sha) {
+			targets[sha] = sha
+		}
+	}
+	return targets
 }
 
 // releaseDue releases, oldest first, the verified commits that are reserved
@@ -426,49 +450,93 @@ func (a *App) releaseDue(ctx context.Context, repo *Repo, m *releaseMain, rule r
 	if err != nil {
 		return false, err
 	}
+	done, err := a.releaseRange(ctx, repo, m, rule, at, unreleased, points, scheduled)
+	if err != nil {
+		return false, err
+	}
+	// A reservation outlives a crash between the release record and its tag.
+	count := m.state.reservationCount()
+	remaining := m.unreleased()
+	m.state.removeReservations(func(sha string) bool { return !slices.Contains(remaining, sha) })
+	if count == m.state.reservationCount() {
+		return done, nil
+	}
+	return done, a.putRelease(repo, m.state)
+}
+
+func (a *App) releaseRange(ctx context.Context, repo *Repo, m *releaseMain, rule releaseRule, at time.Time, unreleased []string, points []releasePoint, scheduled bool) (bool, error) {
+	due := map[string]bool{}
+	for _, target := range m.reservationTargets(unreleased, nil) {
+		due[target] = true
+	}
 	newest := slices.IndexFunc(unreleased, m.verified)
-	done := true
 	for i, sha := range slices.Backward(unreleased) {
 		point := slices.ContainsFunc(points, func(p releasePoint) bool { return p.SHA == sha })
-		if m.verified(sha) && (slices.Contains(m.state.Reserved, sha) || scheduled && (point || i == newest)) {
+		if m.verified(sha) && (due[sha] || scheduled && (point || i == newest)) {
 			if err := a.releaseCommit(ctx, repo, m, m.nextName(rule, at), sha); err != nil {
 				return false, err
 			}
 		} else if point {
-			done = false
-			break
+			return false, nil
 		}
 	}
-	// A reservation outlives a crash between the release record and its tag.
-	waiting := m.reserved()
-	if len(waiting) == len(m.state.Reserved) {
-		return done, nil
+	return true, nil
+}
+
+func (m *releaseMain) checkReservation(r *store.Reader, repo *Repo, input *releaseInput) error {
+	unreleased := m.unreleased()
+	i := slices.Index(unreleased, input.SHA)
+	if i < 0 {
+		return errReleaseNotNewer(repo, input.SHA)
 	}
-	m.state.Reserved = waiting
-	return done, a.putRelease(repo, m.state)
+	if !input.IncludeLater {
+		if slices.Contains(m.state.ReservedFrom, input.SHA) {
+			return errVerificationChanged()
+		}
+		running, err := verifyRunning(r, repo.ID, input.SHA)
+		if err != nil || running || m.verified(input.SHA) {
+			return err
+		}
+		return errReleaseNotVerified(repo, input.SHA)
+	}
+	current, err := verificationOf(r, repo.ID, "")
+	if err != nil {
+		return err
+	}
+	h := verificationHistory{m.tip, m.refs, current}
+	// Waiting means neither this commit nor a newer one has a verification.
+	source, err := h.nearest(r, repo, unreleased[:i+1])
+	if err != nil || source == nil {
+		return err
+	}
+	return errVerificationChanged()
 }
 
 func (a *App) reserveRelease(repo *Repo, m *releaseMain, input *releaseInput) error {
-	reserved := slices.DeleteFunc(m.reserved(), func(sha string) bool { return sha == input.SHA })
 	if *input.Reserve {
-		if !slices.Contains(m.unreleased(), input.SHA) {
-			return errReleaseNotNewer(repo, input.SHA)
-		}
-		running, err := read(a.Store, func(r *store.Reader) (bool, error) { return verifyRunning(r, repo.ID, input.SHA) })
-		if err != nil {
+		if err := a.Store.Read(func(r *store.Reader) error {
+			return m.checkReservation(r, repo, input)
+		}); err != nil {
 			return err
 		}
-		if !running && !m.verified(input.SHA) {
-			return errReleaseNotVerified(repo, input.SHA)
-		}
-		reserved = append(reserved, input.SHA)
 	}
-	m.state.Reserved = reserved
+	m.state.removeReservations(func(sha string) bool { return sha == input.SHA })
+	if *input.Reserve {
+		if input.IncludeLater {
+			m.state.ReservedFrom = append(m.state.ReservedFrom, input.SHA)
+		} else {
+			m.state.Reserved = append(m.state.Reserved, input.SHA)
+		}
+	}
 	if err := a.putRelease(repo, m.state); err != nil {
 		return err
 	}
 	a.Events.Publish("release", repo.Path, "")
 	return nil
+}
+
+func errVerificationChanged() error {
+	return errConflictCode("release_verification_changed", "Verification changed. Check the commit before reserving again.")
 }
 
 func errReleaseNotNewer(repo *Repo, sha string) error {
@@ -509,7 +577,8 @@ type releaseInput struct {
 	SHA     string  `json:"sha,omitzero"`
 	Name    *string `json:"name"`
 	// Reserve true reserves the release of sha; false withdraws it.
-	Reserve *bool `json:"reserve"`
+	Reserve      *bool `json:"reserve"`
+	IncludeLater bool  `json:"include_later,omitzero"`
 }
 
 type releaseSummary struct {
@@ -519,6 +588,12 @@ type releaseSummary struct {
 	Publication     *previewPublication `json:"publication,omitempty"`
 	Name            string              `json:"name"`
 	verificationCommitInfo
+}
+
+type releaseReservation struct {
+	verificationSource
+	IncludeLater bool   `json:"include_later,omitzero"`
+	TargetSHA    string `json:"target_sha,omitzero"`
 }
 
 type releaseView struct {
@@ -533,7 +608,7 @@ type releaseView struct {
 	NextName        string         `json:"next_name"`
 	Points          []releasePoint `json:"points"`
 	// Reserved are the commits waiting for their reserved release, newest first.
-	Reserved    []verificationSource `json:"reserved"`
+	Reserved    []releaseReservation `json:"reserved"`
 	Releases    []releaseSummary     `json:"releases"`
 	SinceOnMain *bool                `json:"since_on_main"`
 }
@@ -545,6 +620,9 @@ func (a *App) releases(ctx context.Context, c *caller, path string, since *strin
 	if input != nil {
 		if err := c.requireOwner(); err != nil {
 			return nil, err
+		}
+		if input.IncludeLater && (input.Reserve == nil || !*input.Reserve) {
+			return nil, errInvalid("include_later requires a reservation.")
 		}
 		if input.Promote != "" || input.Confirm != "" {
 			if input.Promote == "" || input.SHA != "" || input.Name != nil || input.Retry != "" || input.Reserve != nil {
@@ -615,24 +693,36 @@ func (a *App) releases(ctx context.Context, c *caller, path string, since *strin
 				}
 			}
 		}
-		points, err := a.releasePoints(repo, m.unreleased())
+		unreleased := m.unreleased()
+		points, err := a.releasePoints(repo, unreleased)
 		if err != nil {
 			return err
 		}
 		view = &releaseView{PublishPreviews: repo.PublishPreviews, TagPrefix: rule.prefix, Schedule: rule.schedule, TimeZone: rule.zone.String(),
-			Problem: problem, NextName: m.nextName(rule, at), Points: points, Reserved: []verificationSource{}, Releases: []releaseSummary{}}
+			Problem: problem, NextName: m.nextName(rule, at), Points: points, Reserved: []releaseReservation{}, Releases: []releaseSummary{}}
 		if err := a.Store.Read(func(r *store.Reader) error {
 			current, err := verificationOf(r, repo.ID, "")
 			if err != nil {
 				return err
 			}
 			h := verificationHistory{m.tip, m.refs, current}
-			for _, sha := range m.reserved() {
-				mark, err := h.mark(r, repo, sha)
-				if err != nil {
-					return err
+			targets := m.reservationTargets(unreleased, current)
+			for _, sha := range unreleased {
+				target, ok := targets[sha]
+				if !ok {
+					continue
 				}
-				view.Reserved = append(view.Reserved, verificationSource{sha, mark})
+				row := releaseReservation{verificationSource: verificationSource{sha, "waiting"}}
+				if slices.Contains(m.state.ReservedFrom, sha) {
+					row.IncludeLater, row.TargetSHA = true, target
+				}
+				if target != "" {
+					row.Mark, err = h.mark(r, repo, target)
+					if err != nil {
+						return err
+					}
+				}
+				view.Reserved = append(view.Reserved, row)
 			}
 			return nil
 		}); err != nil {
@@ -713,7 +803,7 @@ func (a *App) requestRelease(ctx context.Context, repo *Repo, m *releaseMain, ru
 	if problem != nil {
 		return errConflictCode("release_pipeline_invalid", "The release rule is unknown: %s", *problem)
 	}
-	name := m.nextName(rule, at)
+	var name string
 	if input.Name != nil {
 		name = rule.prefix + *input.Name
 		if len(*input.Name) == 0 || len(*input.Name) > 64 || !validTagText(name) || strings.HasSuffix(name, "/") || strings.HasSuffix(name, ".") {
@@ -728,12 +818,23 @@ func (a *App) requestRelease(ctx context.Context, repo *Repo, m *releaseMain, ru
 	if !m.verified(input.SHA) {
 		return errReleaseNotVerified(repo, input.SHA)
 	}
-	points, err := a.releasePoints(repo, unreleased[index+1:])
+	older := unreleased[index+1:]
+	points, err := a.releasePoints(repo, older)
 	if err != nil {
 		return err
 	}
 	if len(points) > 0 {
 		return errConflictCode("release_point_first", "%s is a release point: release it before %s.", points[len(points)-1].SHA, input.SHA)
+	}
+	// The owner may get the lock before the verification sweep. Honor
+	// earlier batches first, leaving the requested SHA its manual name.
+	if len(m.state.ReservedFrom) > 0 {
+		if _, err := a.releaseRange(ctx, repo, m, rule, at, older, points, false); err != nil {
+			return err
+		}
+	}
+	if input.Name == nil {
+		name = m.nextName(rule, at)
 	}
 	return a.releaseCommit(ctx, repo, m, name, input.SHA)
 }

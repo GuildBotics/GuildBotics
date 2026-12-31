@@ -79,6 +79,15 @@ func TestOnlyTheOwnerReleasesAndReleaseTagsAreNeverPushed(t *testing.T) {
 	}
 }
 
+func finishWithReleasePoint(t *testing.T, runner *bt.Runner, attempt bt.J) {
+	t.Helper()
+	status, out := runner.Post(attempt, "finish", map[string]any{"lease": attempt.S("lease"), "conclusion": "success",
+		"image_digest": bt.RunnerDigest, "release_points": []string{"storage format 47 → 48"}})
+	if status != 200 {
+		t.Fatalf("finish: %d %v", status, out)
+	}
+}
+
 func TestAReleasePointARunnerReportsHoldsBackNewerCommits(t *testing.T) {
 	t.Parallel()
 	w := bt.NewWorld(t, nil)
@@ -95,11 +104,7 @@ func TestAReleasePointARunnerReportsHoldsBackNewerCommits(t *testing.T) {
 		return out
 	}
 	release(409, "release_not_verified", raised, nil)
-	status, out := runner.Post(attempt, "finish", map[string]any{"lease": attempt.S("lease"), "conclusion": "success",
-		"image_digest": bt.RunnerDigest, "release_points": []string{"storage format 47 → 48"}})
-	if status != 200 {
-		t.Fatalf("finish: %d %v", status, out)
-	}
+	finishWithReleasePoint(t, runner, attempt)
 	awaitVerification(w, raised, "passed")
 	points := w.OK(path, w.Owner).Items("points")
 	if len(points) != 1 || points[0].S("sha") != raised {
@@ -801,6 +806,117 @@ func TestAReservedReleaseTagsItsCommitOnceItPasses(t *testing.T) {
 	finishAs(runners[0], t, runners[0].ClaimHead(later), "success")
 	awaitVerification(w, later, "passed")
 	wantReleased()
+}
+
+func TestWaitingReservationReleasesFirstPassingBatch(t *testing.T) {
+	t.Parallel()
+	for _, scenario := range []string{"alone", "together", "after failure", "retry", "schedule", "manual"} {
+		t.Run(scenario, func(t *testing.T) {
+			t.Parallel()
+			w := bt.NewWorld(t, nil)
+			path := w.RepoPath() + "/releases"
+			runner := bt.NewRunner(w, "batch")
+			first := w.Land("first", []bt.File{{Path: ciPipelineFile, Content: bt.Pipeline("test")}}, nil)
+			claim := runner.ClaimHead(first)
+			land := func(name string) string {
+				return w.Land(name, []bt.File{{Path: "file", Content: name}}, nil)
+			}
+			sha := land("waiting")
+			reserve := map[string]any{"sha": sha, "reserve": true, "include_later": true}
+			w.Want(403, "POST", path, w.Rowan, reserve)
+			w.Want(400, "POST", path, w.Owner, map[string]any{"sha": sha, "include_later": true})
+			w.Want(200, "POST", path, w.Owner, reserve)
+			withdraw := map[string]any{"sha": sha, "reserve": false}
+			w.Want(403, "POST", path, w.Rowan, withdraw)
+			if got := w.Want(200, "POST", path, w.Owner, withdraw); len(got.Items("reserved")) != 0 {
+				t.Fatal(got)
+			}
+			w.Want(200, "POST", path, w.Owner, reserve)
+			check := func(mark, target string) {
+				t.Helper()
+				v := w.OK(path, w.Rowan)
+				row := v.At("reserved", 0)
+				if len(v.Items("reserved")) != 1 || row.S("sha") != sha || !row.B("include_later") ||
+					row.S("mark") != mark || row.S("target_sha") != target || len(v.Items("releases")) != 0 {
+					t.Fatalf("want %s %s for %s, got %v", mark, target, sha, v)
+				}
+			}
+			check("waiting", "")
+			target := sha
+			if scenario != "alone" {
+				target = land("batch")
+			}
+			held := scenario == "manual" || scenario == "schedule"
+			if held {
+				finishWithReleasePoint(t, runner, claim)
+			} else {
+				finishAs(runner, t, claim, "success")
+			}
+			claim = runner.ClaimHead(target)
+			check("verifying", target)
+			if v := w.Want(409, "POST", path, w.Owner, reserve); v.S("error", "code") != "release_verification_changed" {
+				t.Fatal(v)
+			}
+			if scenario == "after failure" || scenario == "retry" {
+				second := bt.NewRunner(w, "batch-second")
+				for i := range 4 {
+					r := []*bt.Runner{runner, second}[i%2]
+					if i > 0 {
+						claim = r.ClaimHead(target)
+					}
+					finishAs(r, t, claim, "failure")
+				}
+				awaitVerification(w, target, "failed")
+				w.Restart()
+				check("failed", target)
+				runner = bt.RunnerAt(t, w.URL, runner.Token)
+				if scenario == "retry" {
+					w.Want(200, "POST", w.RepoPath()+"/jobs/"+claim.S("attempt_id")+"/retry", w.Owner, map[string]any{})
+				} else {
+					target = land("fix")
+				}
+				claim = runner.ClaimHead(target)
+				check("verifying", target)
+			}
+			if held {
+				finishAs(runner, t, claim, "success")
+				awaitVerification(w, target, "passed")
+				check("verified", target)
+				if scenario == "manual" {
+					w.Want(200, "POST", path, w.Owner, map[string]any{"sha": first})
+				} else {
+					// Resume at a missed slot with both releases ready.
+					w.Want(200, "PATCH", w.RepoPath(), w.Owner, map[string]any{
+						"revision":     w.OK(w.RepoPath(), w.Owner).N("revision"),
+						"release_plan": releasePlanInput("12:00", "UTC"),
+					})
+					w.Stop()
+					bt.EditRecords(t, branvil.Layout(w.Data).DB(), store.CIReleases, func(v map[string]any) {
+						v["last_slot"] = "2000-01-01T12:00:00Z"
+					})
+					w.Restart()
+				}
+				bt.Eventually(t, "point then reserved batch", func() bool {
+					v := w.OK(path, w.Owner)
+					return len(v.Items("reserved")) == 0 && len(v.Items("releases")) == 2 &&
+						v.S("releases", 0, "sha") == target && v.S("releases", 1, "sha") == first
+				})
+				return
+			}
+			later := land("later")
+			finishAs(runner, t, claim, "success")
+			finishAs(runner, t, runner.ClaimHead(later), "success")
+			awaitVerification(w, later, "passed")
+			bt.Eventually(t, "first passing batch released", func() bool {
+				return len(w.OK(path, w.Owner).Items("releases")) > 0
+			})
+			w.Want(409, "POST", path, w.Owner, map[string]any{"sha": target})
+			v := w.OK(path, w.Owner)
+			if len(v.Items("reserved")) != 0 || len(v.Items("releases")) != 1 || v.S("releases", 0, "sha") != target {
+				t.Fatalf("want only %s, got %v", target, v)
+			}
+		})
+	}
 }
 
 func TestReleaseViewKeepsOlderPrefixesAndFiltersTheFirstParentHistory(t *testing.T) {

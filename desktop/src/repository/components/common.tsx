@@ -103,6 +103,7 @@ export function errorText(error: unknown, t: Translate): string {
       code === "release_point_first" ||
       code === "release_not_newer" ||
       code === "release_not_verified" ||
+      code === "release_verification_changed" ||
       code === "release_tag_exists" ||
       code === "release_pipeline_invalid"
     ) {

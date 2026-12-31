@@ -7,6 +7,7 @@ const repo = "acme/demo";
 const authoredAt = "2026-11-26T03:00:00Z";
 const author = "Synthetic Author";
 const commits = [
+  { sha: "1".repeat(40), title: "次の配布に検索機能を加える", mark: "waiting" },
   { sha: "d".repeat(40), title: "リリース設定と配布用の変更をまとめる", mark: "verified" },
   { sha: "c".repeat(40), title: "データ形式の更新を反映する", mark: "verified" },
   { sha: "b".repeat(40), title: "確認結果の再試行を記録する", mark: "failed" },
@@ -17,9 +18,15 @@ const commits = [
     covered_by: { sha: "b".repeat(40), mark: "failed" },
   },
   { sha: "9".repeat(40), title: "実行中の確認の表示を見直す", mark: "verifying" },
+  {
+    sha: "8".repeat(40),
+    title: "検索結果を更新する",
+    mark: null,
+    covered_by: { sha: "9".repeat(40), mark: "verifying" },
+  },
   { sha: "a".repeat(40), title: "確認結果の表示を改善する", mark: "verified" },
 ].map((commit) => ({ ...commit, author, authored_at: authoredAt }));
-const covered = commits[3];
+const [queued, latest, separate, failed, covered, running, included] = commits;
 const oldCommit = commits.pop()!;
 const releases = {
   tag_prefix: "release/",
@@ -30,11 +37,19 @@ const releases = {
   next_name: "release/2026-11-27-1",
   points: [
     {
-      sha: commits[1].sha,
+      sha: latest.sha,
+      notes: [{ job: "data", attempt_id: "att_2", message: "Update the database" }],
+    },
+    {
+      sha: separate.sha,
       notes: [{ job: "schema", attempt_id: "att_1", message: "Update the data format" }],
     },
   ],
-  reserved: [{ sha: commits[2].sha, mark: "failed" }],
+  reserved: [
+    { sha: latest.sha, mark: "verified" },
+    { sha: failed.sha, mark: "failed" },
+    { sha: included.sha, mark: "verifying", target_sha: running.sha, include_later: true },
+  ],
   releases: [
     { ...oldCommit, has_other_commits: true, name: "release/2026-11-25-1" },
     { ...oldCommit, name: "release/2026-11-24-1" },
@@ -59,7 +74,7 @@ for (const width of [1440, 1024]) {
               promotion: {
                 name: "stable/2026-11-26-1",
                 previous: "stable/2026-11-24-1",
-                changes: [commits[0].title, commits[1].title],
+                changes: [latest.title, separate.title],
                 manual: [],
               },
             },
@@ -68,6 +83,8 @@ for (const width of [1440, 1024]) {
         return route.fulfill({
           json: {
             ...releases,
+            reserved: candidatesData === commits ? releases.reserved : [],
+            points: candidatesData === commits ? releases.points : [],
             problem,
             publish_previews: preview,
             tag_prefix: preview ? "preview/" : releases.tag_prefix,
@@ -143,6 +160,13 @@ for (const width of [1440, 1024]) {
     await expect(candidates.getByRole("row")).toHaveCount(commits.length + 1);
     const history = page.getByRole("table", { name: "これまでのリリース" });
     await expect(history.getByRole("row")).toHaveCount(3);
+    const waiting = candidates.getByRole("row").filter({ hasText: queued.title });
+    await expect(
+      waiting.getByRole("button", { name: "リリースを予約" }),
+    ).toHaveAccessibleDescription(/予約後にマージ/);
+    const batch = candidates.getByRole("row").filter({ hasText: included.title });
+    await expect(batch.getByText("99999999 で確認中")).toBeVisible();
+    await expect(batch.getByRole("button", { name: "予約を取り消す" })).toBeVisible();
     await captureRepositoryScreen(page, "releases", width);
     await expect(page.getByRole("heading", { name: "リリース方法" })).toBeVisible();
     const gaps = await page
@@ -215,7 +239,10 @@ for (const width of [1440, 1024]) {
     }
     await page.emulateMedia({ colorScheme: "dark" });
     await expect(page.locator("html")).toHaveAttribute("data-mantine-color-scheme", "dark");
-    const point = candidates.getByRole("button", { name: "単独リリースの理由" });
+    const point = candidates
+      .getByRole("row")
+      .filter({ hasText: separate.title })
+      .getByRole("button", { name: "単独リリースの理由" });
     await point.tap();
     await expect(page.getByText(/Update the data format/)).toBeVisible();
     await expect(page.getByRole("link", { name: "schema" })).toHaveAttribute(
@@ -224,23 +251,23 @@ for (const width of [1440, 1024]) {
     );
     await page.keyboard.press("Escape");
 
-    const cell = candidates.getByRole("cell", { name: commits[0].title, exact: true });
+    const cell = candidates.getByRole("cell", { name: queued.title, exact: true });
     const bounds = (await cell.boundingBox())!;
     await page.touchscreen.tap(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
-    await expect(page).toHaveURL(new RegExp(`/commits/${commits[0].sha}$`));
+    await expect(page).toHaveURL(new RegExp(`/commits/${queued.sha}$`));
 
     await page.goto(`/workspaces/${repo.replace("/", "/repos/")}/commits/${covered.sha}`);
     const checks = page.getByRole("region", { name: "チェック" });
     const source = checks.getByRole("link", { name: "bbbbbbbb", exact: true });
     await expect(source).toHaveAttribute(
       "href",
-      `/workspaces/acme/repos/demo/commits/${commits[2].sha}`,
+      `/workspaces/acme/repos/demo/commits/${failed.sha}`,
     );
     await expect(checks.getByText("bbbbbbbb 以降のリリースに含まれます")).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
     await captureRepositoryScreen(page, "commit-checks", width);
     await source.tap();
-    await expect(page).toHaveURL(new RegExp(`/commits/${commits[2].sha}$`));
+    await expect(page).toHaveURL(new RegExp(`/commits/${failed.sha}$`));
 
     problem = "Invalid schedule";
     candidatesData = [];
