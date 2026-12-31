@@ -194,7 +194,7 @@ func (r *Runtime) builds() buildObjects {
 			return err
 		},
 		volumes: func(ctx context.Context) ([]string, error) {
-			volumes, err := msb.ListVolumes(ctx)
+			volumes, err := listVolumes(ctx)
 			names := make([]string, len(volumes))
 			for i, volume := range volumes {
 				names[i] = volume.Name()

@@ -23,6 +23,20 @@ const SnapshotBuildLock = "build.lock"
 // a directory nothing but the runtime may read as a snapshot.
 const captureDir = ".capture"
 
+// A retained pool can lose all its connections while idle. Use a fresh
+// SDK context for the existing index queries, even for an empty index.
+func listSnapshots(ctx context.Context) ([]*msb.Checkpoint, error) {
+	catalog, err := localCatalog()
+	if err != nil {
+		return nil, err
+	}
+	rows, err := catalog.Checkpoints().List(ctx)
+	if err == nil {
+		opened.catalog.Store(catalog)
+	}
+	return rows, err
+}
+
 // SweepImages removes the images no snapshot, no tag and no microVM uses,
 // after bringing the runtime's index of snapshots in line with indexed,
 // the directories of snapshots of every workspace on this device. It
@@ -37,12 +51,12 @@ func (r *Runtime) SweepImages(ctx context.Context, indexed []string) error {
 		return failure("images_busy", nil)
 	}
 	defer lock.Release()
-	rows, err := msb.ListSnapshots(ctx)
+	rows, err := listSnapshots(ctx)
 	if err != nil {
 		return err
 	}
 	for _, row := range rows {
-		if err := removeGoneRow(ctx, row); err != nil {
+		if err := r.removeGoneRow(ctx, row); err != nil {
 			return err
 		}
 	}
@@ -87,7 +101,7 @@ func (r *Runtime) SweepImages(ctx context.Context, indexed []string) error {
 
 // removeGoneRow removes the index's row of a snapshot that is no longer
 // there, unless a build in its directory may be putting a new one there.
-func removeGoneRow(ctx context.Context, row *msb.Checkpoint) error {
+func (r *Runtime) removeGoneRow(ctx context.Context, row *msb.Checkpoint) error {
 	path := row.Reference()
 	file, err := os.Open(filepath.Join(filepath.Dir(path), SnapshotBuildLock))
 	switch {
@@ -102,7 +116,7 @@ func removeGoneRow(ctx context.Context, row *msb.Checkpoint) error {
 		return err
 	}
 	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
-		return msb.RemoveSnapshot(ctx, path, true)
+		return r.RemoveSnapshot(ctx, path)
 	}
 	return nil
 }
@@ -110,7 +124,7 @@ func removeGoneRow(ctx context.Context, row *msb.Checkpoint) error {
 // snapshotImages are the manifest digests of the images the indexed
 // snapshots were built on; false when one of them cannot be opened.
 func snapshotImages(ctx context.Context) (map[string]bool, bool, error) {
-	rows, err := msb.ListSnapshots(ctx)
+	rows, err := listSnapshots(ctx)
 	if err != nil {
 		return nil, false, err
 	}
@@ -155,7 +169,16 @@ func (r *Runtime) collectImages(ctx context.Context, keep map[string]bool) error
 
 // RemoveSnapshot removes the snapshot at path with the runtime's row of it.
 func (r *Runtime) RemoveSnapshot(ctx context.Context, path string) error {
-	return msb.RemoveSnapshot(ctx, path, true)
+	// Retire can prune several snapshots before the first sweep.
+	catalog, err := localCatalog()
+	if err != nil {
+		return err
+	}
+	if err := catalog.Checkpoints().Remove(ctx, path, true); err != nil {
+		return err
+	}
+	opened.catalog.Store(catalog)
+	return nil
 }
 
 // SnapshotImage is the manifest digest of the image the snapshot at path
@@ -175,7 +198,7 @@ func (r *Runtime) captureSnapshot(ctx context.Context, b Build, vm string) (stri
 	if _, err := os.Lstat(captures); err == nil {
 		// An interrupted build left it: listing settles the capture it was
 		// placing, which the index cannot once the capture is gone.
-		if _, err := msb.ListSnapshots(ctx); err != nil {
+		if _, err := listSnapshots(ctx); err != nil {
 			return "", err
 		}
 		if err := os.RemoveAll(captures); err != nil {
@@ -222,7 +245,7 @@ func (r *Runtime) placeSnapshot(ctx context.Context, b Build, capture *msb.Check
 		_, err = msb.ReindexSnapshots(ctx, b.Dir)
 	}
 	if err == nil {
-		err = msb.RemoveSnapshot(ctx, captured, true)
+		err = r.RemoveSnapshot(ctx, captured)
 	}
 	if err != nil {
 		b.Log.Warn("the index of snapshots was not settled after a build", "error", err)
@@ -233,7 +256,7 @@ func (r *Runtime) placeSnapshot(ctx context.Context, b Build, capture *msb.Check
 // VolumeKeys are what follows prefix in the names of the runtime's named
 // volumes that start with it, sorted.
 func (r *Runtime) VolumeKeys(ctx context.Context, prefix string) ([]string, error) {
-	volumes, err := msb.ListVolumes(ctx)
+	volumes, err := listVolumes(ctx)
 	if err != nil {
 		return nil, err
 	}

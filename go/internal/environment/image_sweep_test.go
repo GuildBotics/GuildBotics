@@ -15,6 +15,56 @@ import (
 
 func init() {
 	testRoles["image-sweep"] = func() int { return vmtest.Checked(sweepImages) }
+	testRoles["idle-sweep"] = afterIdle(func(ctx context.Context, r *vm.Runtime, _ string) error {
+		return r.SweepImages(ctx, nil)
+	})
+	testRoles["idle-prune"] = afterIdle(func(ctx context.Context, r *vm.Runtime, root string) error {
+		path := filepath.Join(SnapshotsDir(root), sweepCurrent)
+		if err := vmtest.Snapshot(path, vmtest.Sha([]byte("stale"))); err != nil {
+			return err
+		}
+		return r.RemoveSnapshot(ctx, path)
+	})
+	testRoles["idle-volumes"] = afterIdle(func(ctx context.Context, r *vm.Runtime, _ string) error {
+		return RetireMemberDisks(ctx, r)
+	})
+}
+
+func TestCleanupWithoutAnOpenCatalogConnection(t *testing.T) {
+	for _, role := range []string{"idle-sweep", "idle-prune", "idle-volumes"} {
+		t.Run(role, func(t *testing.T) {
+			t.Parallel()
+			vmtest.InRole(t, role)
+		})
+	}
+}
+
+// Make the catalog unavailable during Open so each cleanup starts with
+// no live connections, just as after the SDK retires idle connections.
+func afterIdle(cleanup func(context.Context, *vm.Runtime, string) error) func() int {
+	return func() int {
+		return vmtest.Checked(func(ctx context.Context, c *vmtest.Checks, home, root string) {
+			path := filepath.Join(home, "db", "msb.db")
+			if err := os.MkdirAll(path, 0o700); err != nil {
+				c.Expect(false, "blocking the catalog: %v", err)
+				return
+			}
+			r, err := vm.Open(ctx, home, vmtest.Bundle)
+			if c.Expect(err == nil, "opening: %v", err); err != nil {
+				return
+			}
+			if err := os.Remove(path); err != nil {
+				c.Expect(false, "unblocking the catalog: %v", err)
+				return
+			}
+			err = cleanup(ctx, r, root)
+			if c.Expect(err == nil, "cleaning up: %v", err); err != nil {
+				return
+			}
+			err = vmtest.SandboxReference(home, "")
+			c.Expect(err == nil, "closing a separate connection: %v", err)
+		})
+	}
 }
 
 // sweepCurrent is the recipe's snapshot the workspace built last.
@@ -32,6 +82,7 @@ func sweepImages(ctx context.Context, c *vmtest.Checks, home, root string) {
 		c.Expect(err == nil, "%s: %v", what, err)
 		return err == nil
 	}
+	must(vmtest.SandboxReference(home, ""), "closing a separate connection after open")
 	archive := func(file, tag, content string) string {
 		layer, err := vmtest.ImageArchive(filepath.Join(root, file), tag, content)
 		must(err, file)
@@ -155,6 +206,13 @@ func sweepImages(ctx context.Context, c *vmtest.Checks, home, root string) {
 	must(vmtest.SandboxReference(home, running), "recording a running microVM")
 	must(r.SweepImages(ctx, indexed), "sweeping")
 	c.Expect(vmtest.Layer(home, runningLayer), "a running microVM's image went")
+
+	// A cancelled volume listing on a second open must not release the
+	// first runtime's catalog before the fixture closes its connection.
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	_, err = vm.Open(cancelled, home, vmtest.Bundle)
+	c.Expect(err == nil || errors.Is(err, context.Canceled), "reopening: %v", err)
 	must(vmtest.SandboxReference(home, ""), "removing the running microVM")
 	must(r.SweepImages(ctx, indexed), "sweeping")
 	c.Expect(!vmtest.Layer(home, runningLayer), "an image no microVM boots stays")

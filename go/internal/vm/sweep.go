@@ -86,7 +86,7 @@ var endedStates = []msb.SandboxStatus{msb.SandboxStatusCreated, msb.SandboxStatu
 // sdkVolumes are the volumes of the runtime the SDK is bound to.
 var sdkVolumes = volumeStore{
 	list: func(ctx context.Context) ([]storedVolume, error) {
-		handles, err := msb.ListVolumes(ctx)
+		handles, err := listVolumes(ctx)
 		volumes := make([]storedVolume, 0, len(handles))
 		for _, h := range handles {
 			if h.Kind() != msb.VolumeKindDisk || !ownDisk(h.Name()) {
