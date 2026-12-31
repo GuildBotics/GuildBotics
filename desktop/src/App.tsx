@@ -1449,30 +1449,26 @@ function compositeTraceSummary(
   };
 }
 
+// The first of these that any execution has is the status of them combined.
+const COMPOSITE_STATUS_PRECEDENCE = [
+  "failed",
+  "running",
+  "retry_scheduled",
+  "awaiting_checks",
+  "interrupted",
+];
+
 function compositeTraceStatus(summaries: TraceSummary[]): TraceSummary["status"] {
-  if (
-    summaries.some(
-      (summary) =>
-        summary.status === "failed" ||
-        summary.status === "abandoned" ||
-        summary.status === "incomplete",
-    )
-  ) {
-    return "failed";
+  const statuses = summaries.map(({ status }) =>
+    status === "abandoned" || status === "incomplete" ? "failed" : status,
+  );
+  const first = COMPOSITE_STATUS_PRECEDENCE.find((status) => statuses.includes(status));
+  if (first) {
+    return first;
   }
-  if (summaries.some((summary) => summary.status === "running")) {
-    return "running";
-  }
-  if (summaries.some((summary) => summary.status === "retry_scheduled")) {
-    return "retry_scheduled";
-  }
-  if (summaries.some((summary) => summary.status === "awaiting_checks")) {
-    return "awaiting_checks";
-  }
-  if (summaries.length > 0 && summaries.every((summary) => summary.status === "success")) {
-    return "success";
-  }
-  return "info";
+  return statuses.length > 0 && statuses.every((status) => status === "success")
+    ? "success"
+    : "info";
 }
 
 function minTimestamp(values: string[]): string | null {

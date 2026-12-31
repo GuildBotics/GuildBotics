@@ -818,6 +818,39 @@ describe("Diagnostics executions tab", () => {
     });
   });
 
+  it.each([
+    { statuses: ["interrupted"], shown: "interrupted", ended: true },
+    { statuses: ["interrupted", "interrupted"], shown: "interrupted", ended: true },
+    { statuses: ["success", "interrupted"], shown: "interrupted", ended: true },
+    { statuses: ["interrupted", "running"], shown: "running", ended: false },
+    { statuses: ["interrupted", "failed"], shown: "failed", ended: true },
+    { statuses: ["success", "success"], shown: "success", ended: true },
+  ])("shows $statuses executions combined as $shown", async ({ statuses, shown, ended }) => {
+    const ids = statuses.map((status, index) => {
+      const id = `run-${index}`;
+      traceDetails({
+        summary: executionSummary(id, { status, event_count: 2, log_count: 1 }),
+        records: [],
+      });
+      return id;
+    });
+
+    renderApp(`/diagnostics?tab=executions&trace_ids=${encodeURIComponent(ids.join(","))}`);
+
+    expect(
+      await screen.findByText(t(`diagnostics.executions.status.${shown}`), {
+        selector: ".exec-summary *",
+      }),
+    ).toBeVisible();
+    const counts = t("diagnostics.executions.counts", {
+      events: 2 * statuses.length,
+      logs: statuses.length,
+    });
+    expect(screen.queryAllByText(counts, { selector: ".exec-summary *" })).toHaveLength(
+      ended ? 1 : 0,
+    );
+  });
+
   it("filters the timeline to logs only", async () => {
     const user = userEvent.setup();
     routes[traces] = json(200, {

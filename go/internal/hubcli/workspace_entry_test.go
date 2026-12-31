@@ -91,7 +91,8 @@ func TestDiagnosticsCLIShowsRunsOfAnEarlierHubAsInterrupted(t *testing.T) {
 	t.Parallel()
 	env := cliTestEnv(t).With("LANGUAGE", "en")
 	root := filepath.Join(env.Home, "workspace")
-	// Each Hub is killed: neither its session nor its run has an end.
+	// The first Hub is killed, so its session and run have no end. The
+	// second starts after it and is still running its own.
 	for _, id := range []string{"killed", "current"} {
 		store := observability.NewRecorder(slog.New(slog.DiscardHandler)).Diagnostics(root)
 		if err := store.StartSystemSession(id); err != nil {
