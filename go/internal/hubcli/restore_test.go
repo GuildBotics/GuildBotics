@@ -10,11 +10,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf16"
 
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/branvil"
@@ -23,6 +25,7 @@ import (
 	"guildbotics/go/internal/config"
 	"guildbotics/go/internal/protocol"
 	transfer "guildbotics/go/internal/protocol/backup"
+	"guildbotics/go/internal/runner"
 	"guildbotics/go/internal/server"
 	"guildbotics/go/internal/server/branvilvault"
 	"guildbotics/go/internal/server/ops/auth"
@@ -99,7 +102,7 @@ func TestRestoreReceivedBackupStartsAHubElsewhere(t *testing.T) {
 		t.Helper()
 		settle(m)
 		ready := make(chan *branvil.App, 1)
-		hub, err := server.Start(server.Options{Data: m.data, IdentityRoot: m.identity, Port: port, Keychain: m.keys, Language: "en",
+		hub, err := server.Start(server.Options{MachineName: "test-hub", Data: m.data, IdentityRoot: m.identity, Port: port, Keychain: m.keys, Language: "en",
 			CodeHost: server.Branvil(m.host, git, vault(m), nil, func(app *branvil.App) error { ready <- app; return nil })})
 		must(err)
 		failure := make(chan any, 1)
@@ -198,13 +201,43 @@ func TestRestoreReceivedBackupStartsAHubElsewhere(t *testing.T) {
 	archive := join(tmp, "taken")
 	multi := join(tmp, "multi")
 	second := join(src.home, "second")
-	writeFixture(t, join(second, ".guildbotics", "config", "marker"), "second", 0600)
+	writeFixture(t, join(second, ".guildbotics", "config", "marker"), "second", 0400)
+	// Keep the repository accessible to chdir while the restored tag file
+	// exceeds MAX_PATH. An empty repository never imports a bundle.
+	tag := "refs/tags/" + strings.Repeat("v", 150)
+	// Address the bare repository explicitly, as the Hub does. Only stdout
+	// is an object ID. Keep Git diagnostics separate from the next command.
+	repoGit := func(host string, args ...string) (string, error) {
+		repo := branvil.Layout(host).RepoDir("Example/demo")
+		cmd := runner.HubGitCommand(t.Context(), git, host, os.DevNull,
+			append([]string{"--git-dir", base.GitPath(repo)}, args...),
+			[]string{"GIT_COMMITTER_NAME=Fixture", "GIT_COMMITTER_EMAIL=fixture@example.invalid"})
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
+		if args[0] == "hash-object" {
+			cmd.Stdin = strings.NewReader("restore fixture\n")
+		}
+		out, err := cmd.Output()
+		if err != nil {
+			return "", fmt.Errorf("git %s: %w: %s", args[0], err, stderr.String())
+		}
+		return strings.TrimSpace(string(out)), nil
+	}
+	var object string
 	serve(src, func(api func(string, string, any) (int, map[string]any)) {
 		if code, view := api("POST", "/repos", map[string]any{"path": "Example/demo"}); code != 201 {
 			panic(fmt.Sprint("repository: ", code, view))
 		}
 		if code, view := api("POST", "/repos/Example%2Fdemo/tickets", map[string]any{"title": "Survives the restore"}); code != 201 {
 			panic(fmt.Sprint("ticket: ", code, view))
+		}
+		blob, err := repoGit(src.host, "hash-object", "-w", "--stdin")
+		if err != nil {
+			panic(err)
+		}
+		object = blob
+		if _, err := repoGit(src.host, "update-ref", tag, object); err != nil {
+			panic(err)
 		}
 		served(src, "server", "hub-data", "backup", "--to", archive, "--without-ci-files")
 		if err := workspace.Register(src.data, second); err != nil {
@@ -287,7 +320,7 @@ func TestRestoreReceivedBackupStartsAHubElsewhere(t *testing.T) {
 	}
 	must(os.Chmod(zip(multi), 0400))
 	before := stat(live)
-	if before.Mode().Perm() != 0600 {
+	if before.Mode().Perm() != 0600 && !(runtime.GOOS == "windows" && before.Mode().Perm() == 0666) {
 		t.Fatal("manual chmod reached the Hub")
 	}
 	must(os.Chmod(zip(multi), 0600))
@@ -321,6 +354,18 @@ func TestRestoreReceivedBackupStartsAHubElsewhere(t *testing.T) {
 	// The same machine, another place: the device key opens the secrets,
 	// named after the old code host directory.
 	moved := place("moved")
+	if runtime.GOOS == "windows" {
+		// A short staging name must not hide an unusable final location.
+		tooDeep := join(tmp, strings.Repeat("x", 220))
+		if out := run(src, 1, "server", "hub-data", "restore", "--from", multi, "--data-dir", tooDeep); !strings.Contains(out, "chdir") {
+			t.Fatal(out)
+		}
+		moved = place(strings.Repeat("a", max(1, 135-len(utf16.Encode([]rune(base.GitPath(tmp)))))))
+		tagPath := join(branvil.Layout(moved.host).RepoDir("Example/demo"), tag)
+		if len(utf16.Encode([]rune(base.GitPath(tagPath)))) <= 260 {
+			t.Fatal("restored tag path must exceed MAX_PATH")
+		}
+	}
 	moved.keys = src.keys
 	if out := run(moved, 1, "server", "hub-data", "restore", "--from", generation,
 		"--workspace", src.project+"="+moved.project); !strings.Contains(out, "--from-code-host") {
@@ -333,6 +378,9 @@ func TestRestoreReceivedBackupStartsAHubElsewhere(t *testing.T) {
 		"--from-code-host", src.host, "--workspace", src.project+"="+moved.project,
 		"--workspace", second+"="+join(moved.home, "second"))
 	checkMember(moved.identity, moved.project)
+	if got, err := repoGit(moved.host, "rev-parse", tag); err != nil || got != object {
+		t.Fatalf("restored tag: got %q, want %q: %v", got, object, err)
+	}
 	if _, err := os.Stat(journal); !os.IsNotExist(err) {
 		t.Fatal("restore used the live upgrade journal", err)
 	}

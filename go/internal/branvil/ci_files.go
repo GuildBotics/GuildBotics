@@ -125,7 +125,7 @@ func (a *App) LogSize(id string) uint64 {
 // LogTail is the last tail bytes of attempt id's log (lossy UTF-8) and its
 // full size.
 func (a *App) LogTail(id string, tail uint64) (string, uint64, error) {
-	file, err := os.Open(a.LogPath(id))
+	file, err := base.OpenDeletable(a.LogPath(id))
 	if errors.Is(err, fs.ErrNotExist) {
 		return "", 0, nil
 	}

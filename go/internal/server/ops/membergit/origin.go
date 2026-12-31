@@ -210,6 +210,9 @@ func OpenOrigin(ctx context.Context, program, root, repository, url string, dead
 		return nil, err
 	}
 	dir := filepath.Join(root, "repositories", filepath.FromSlash(repository)+".git")
+	if err := base.CheckGitDirectory(dir); err != nil {
+		return nil, capability.Refusal("capabilities.member_git.git_failed_reason", "reason", err.Error())
+	}
 	parent := filepath.Dir(dir)
 	for _, path := range []string{root, parent} {
 		if _, err := base.HostDirectory(path, true); err != nil {
@@ -221,7 +224,7 @@ func OpenOrigin(ctx context.Context, program, root, repository, url string, dead
 	}
 	o := &Origin{program: program, root: root, dir: dir, url: url, deadline: deadline}
 	if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) {
-		out, err := o.commandAt(ctx, parent, []string{"init", "--bare", "-q", "--", filepath.Base(dir)}, nil, nil, maxOutput)
+		out, err := o.commandAt(ctx, parent, []string{"init", "--bare", "-q", "--", filepath.Base(dir)}, nil, nil, &capped{limit: maxOutput})
 		if err == nil {
 			_, err = out.checked()
 		}
@@ -254,32 +257,32 @@ type exitError interface {
 // capped keeps the first limit bytes written to it and drains the rest, so
 // the process never blocks on a full pipe.
 type capped struct {
-	bytes.Buffer
+	data  []byte
 	limit int
 	over  bool
 }
 
 func (c *capped) Write(p []byte) (int, error) {
-	if room := c.limit - c.Len(); room < len(p) {
+	if room := c.limit - len(c.data); room < len(p) {
 		c.over = true
-		c.Buffer.Write(p[:max(room, 0)])
+		c.data = append(c.data, p[:max(room, 0)]...)
 		return len(p), nil
 	}
-	return c.Buffer.Write(p)
+	c.data = append(c.data, p...)
+	return len(p), nil
 }
 
 // commandAt runs the host's Git in cwd with input, isolated from every Git
 // configuration but the repository's own and from the caller's GIT_*.
-func (o *Origin) commandAt(ctx context.Context, cwd string, args, env []string, input []byte, limit int) (Output, error) {
+func (o *Origin) commandAt(ctx context.Context, cwd string, args, env []string, input []byte, stdout *capped) (Output, error) {
 	wait, err := remaining(o.deadline)
 	if err != nil {
 		return Output{}, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
-	cmd := base.Command(ctx, o.program, append([]string{"-c", "fetch.fsckObjects=true"}, args...),
-		runner.GitEnv(os.DevNull, env), cwd)
-	stdout, stderr := &capped{limit: limit}, &capped{limit: maxOutput}
+	cmd := runner.HubGitCommand(ctx, o.program, cwd, os.DevNull, append([]string{"-c", "fetch.fsckObjects=true"}, args...), env)
+	stderr := &capped{limit: maxOutput}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = bytes.NewReader(input), stdout, stderr
 	err = cmd.Run()
 	switch exit, exited := errors.AsType[exitError](err); {
@@ -288,20 +291,20 @@ func (o *Origin) commandAt(ctx context.Context, cwd string, args, env []string, 
 	case stdout.over || stderr.over:
 		return Output{}, failure("bundle")
 	case err == nil:
-		return Output{Stdout: stdout.Bytes(), Stderr: stderr.Bytes()}, nil
+		return Output{Stdout: stdout.data, Stderr: stderr.data}, nil
 	case exited:
 		code := exit.ExitCode()
 		if code < 0 {
 			code = 1
 		}
-		return Output{Code: code, Stdout: stdout.Bytes(), Stderr: stderr.Bytes()}, nil
+		return Output{Code: code, Stdout: stdout.data, Stderr: stderr.data}, nil
 	default:
 		return Output{}, failure("git_failed")
 	}
 }
 
 func (o *Origin) run(ctx context.Context, input []byte, args ...string) (Output, error) {
-	return o.commandAt(ctx, o.dir, args, nil, input, maxOutput)
+	return o.commandAt(ctx, o.dir, args, nil, input, &capped{limit: maxOutput})
 }
 
 // Git runs args in the repository and refuses a failure.
@@ -358,7 +361,7 @@ func (o *Origin) authenticated(ctx context.Context, credential *base.GitCredenti
 		env = []string{"GIT_ASKPASS=" + script, "GIT_USERNAME=" + credential.Username(), "GIT_PASSWORD=" + credential.Password()}
 	}
 	// The repository's own configuration may not add a credential helper.
-	out, err := o.commandAt(ctx, o.dir, append([]string{"-c", "credential.helper="}, args...), env, input, maxOutput)
+	out, err := o.commandAt(ctx, o.dir, append([]string{"-c", "credential.helper="}, args...), env, input, &capped{limit: maxOutput})
 	if err != nil {
 		return out, err
 	}

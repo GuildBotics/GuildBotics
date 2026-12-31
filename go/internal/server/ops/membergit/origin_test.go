@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf16"
 	"unicode/utf8"
 
 	"guildbotics/go/internal/base"
@@ -306,5 +307,69 @@ func TestBinaryBundleFailuresNeverEnterDiagnosticsAndTextIsBounded(t *testing.T)
 	}
 	if _, err := (Output{Code: 1, Stdout: bytes.Repeat([]byte("x"), 5000)}).checkedText(true); param(refusal(t, err), "reason") != "" {
 		t.Errorf("oversized: %v", err)
+	}
+}
+
+func TestMemberFetchKeepsPublishedRefsBeyondMaxPath(t *testing.T) {
+	root := t.TempDir()
+	upstream := seeded(t, root)
+	commit := fixtureGit(t, upstream, "rev-parse", "HEAD")
+	branch := strings.Repeat("b", 64)
+	fixtureGit(t, upstream, "branch", branch)
+	deep := filepath.Join(root, strings.Repeat("d", max(1, 166-len(utf16.Encode([]rune(base.GitPath(root)))))))
+	o := testOrigin(t, deep, filepath.ToSlash(upstream))
+	if err := o.Fetch(t.Context(), nil); err != nil {
+		t.Fatal(err)
+	}
+	refs, err := o.Refs(t.Context(), published)
+	if err != nil || refs[published+commit] != commit {
+		t.Fatalf("published refs: %v, %v", refs, err)
+	}
+	_, bundle, err := o.tracking(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(root, "tracking.bundle")
+	if err := os.WriteFile(path, bundle, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	clone := t.TempDir()
+	fixtureGit(t, clone, "init", "-q")
+	fixtureGit(t, clone, "fetch", "-q", filepath.ToSlash(path), "refs/remotes/origin/"+branch)
+	if got := fixtureGit(t, clone, "rev-parse", "FETCH_HEAD"); got != commit {
+		t.Fatalf("restored tracking commit: %s, want %s", got, commit)
+	}
+	fixtureGit(t, upstream, "commit", "--allow-empty", "-qm", "next")
+	next := fixtureGit(t, upstream, "rev-parse", "HEAD")
+	if err := o.Fetch(t.Context(), nil); err != nil {
+		t.Fatal(err)
+	}
+	_, delta, err := o.tracking(t.Context(), map[string]any{"known": []any{commit}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(delta, []byte("\n-"+commit)) {
+		t.Fatal("incremental bundle lost its prerequisite")
+	}
+	if err := os.WriteFile(path, delta, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fixtureGit(t, clone, "fetch", "-q", filepath.ToSlash(path), "refs/remotes/origin/main")
+	if got := fixtureGit(t, clone, "rev-parse", "FETCH_HEAD"); got != next {
+		t.Fatalf("incremental tracking commit: %s, want %s", got, next)
+	}
+
+	// Publishing back requires bundle verification against the long refs.
+	fixtureGit(t, clone, "checkout", "-qb", "topic", next)
+	fixtureGit(t, clone, "commit", "--allow-empty", "-qm", "publish")
+	head := fixtureGit(t, clone, "rev-parse", "HEAD")
+	incoming := filepath.Join(root, "publish.bundle")
+	fixtureGit(t, clone, "bundle", "create", filepath.ToSlash(incoming), "refs/heads/topic", "^"+next)
+	data, err := os.ReadFile(incoming)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := o.receive(t.Context(), "topic", head, data, true); err != nil || !ok {
+		t.Fatalf("receive published commit: %v, %v", ok, err)
 	}
 }

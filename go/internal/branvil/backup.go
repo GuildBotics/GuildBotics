@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"maps"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -18,6 +19,7 @@ import (
 
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/branvil/store"
+	"guildbotics/go/internal/runner"
 )
 
 const backupManifestName = "manifest.json"
@@ -273,25 +275,27 @@ func (a *App) backupRepos(ctx context.Context, dest string, withoutCI bool, m *b
 func backupBundle(ctx context.Context, git *Git, repo Repo, dest string) (backupRepo, error) {
 	entry := backupRepo{ID: repo.ID, Path: repo.Path, DefaultBranch: repo.DefaultBranch, Refs: map[string]string{}}
 	dir := git.layout.RepoDir(repo.Path)
-	refs, err := git.allRefs(ctx, dir)
+	refs, err := git.listRefs(ctx, dir, true)
 	if err != nil || len(refs) == 0 {
 		return entry, err
 	}
 	rel := "repos/" + repo.ID + ".bundle"
 	path := filepath.Join(dest, rel)
-	if _, err := git.runOK(ctx, dir, "bundle", "create", path, "--all"); err != nil {
-		return entry, err
-	}
-	heads, err := git.runOK(ctx, dir, "bundle", "list-heads", path)
+	header, tips := runner.BundleInput(refs, slices.Sorted(maps.Keys(refs)), nil)
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return entry, err
 	}
-	for _, line := range lines(heads) {
-		sha, name, ok := strings.Cut(line, " ")
-		if ok && strings.HasPrefix(name, "refs/") {
-			entry.Refs[name] = sha
-		}
+	ctx, cancel := context.WithTimeout(ctx, git.timeout)
+	defer cancel()
+	stream, err := git.packObjects(ctx, dir, tips)
+	if err == nil {
+		err = stream(header, file)
 	}
+	if err := errors.Join(err, file.Close()); err != nil {
+		return entry, err
+	}
+	entry.Refs = refs
 	entry.Bundle = &rel
 	return entry, nil
 }
@@ -325,7 +329,7 @@ func (m *backupManifest) copyFile(src string, dir *base.Dir, rel string, source 
 	link := source == snapshotFiles || source == liveFilesWithLinks && immutableArtifact(rel)
 	name := filepath.Base(rel)
 	if !link || dir.Link(src, name) != nil {
-		f, err := os.Open(src)
+		f, err := base.OpenDeletable(src)
 		// A concurrent upload may have renamed its temporary file.
 		if source.live() && errors.Is(err, fs.ErrNotExist) {
 			return nil
@@ -360,7 +364,7 @@ func fillBackupFile(src io.Reader, f *os.File) error {
 
 // Only published ZIPs are immutable. Logs and partial uploads can still change.
 func immutableArtifact(name string) bool {
-	ok, _ := filepath.Match("ci/artifacts/*/?*.zip", name)
+	ok, _ := path.Match("ci/artifacts/*/?*.zip", filepath.ToSlash(name))
 	return ok
 }
 
@@ -425,10 +429,10 @@ func (m *backupManifest) checksum(dir *base.Dir, rel string) error {
 // with the restored store and repositories. It answers the upstream
 // credentials the backup left out.
 func Restore(ctx context.Context, from, dataDir, gitPath string, out io.Writer) ([]BackupAccount, error) {
-	return RestoreWithLimits(ctx, from, dataDir, gitPath, out, 2, 4096, false)
+	return RestoreWithLimits(ctx, from, dataDir, dataDir, gitPath, out, 2, 4096, false)
 }
 
-func RestoreWithLimits(ctx context.Context, from, dataDir, gitPath string, out io.Writer, cpus uint8, memory uint32, link bool) ([]BackupAccount, error) {
+func RestoreWithLimits(ctx context.Context, from, dataDir, finalDir, gitPath string, out io.Writer, cpus uint8, memory uint32, link bool) ([]BackupAccount, error) {
 	root, err := os.OpenRoot(from)
 	if err != nil {
 		return nil, err
@@ -444,6 +448,15 @@ func RestoreWithLimits(ctx context.Context, from, dataDir, gitPath string, out i
 	}
 	if m.Format != 1 || m.Service != "branvil" || (m.SchemaVersion < store.RedbSchemaVersion || m.SchemaVersion > store.SchemaVersion) {
 		return nil, fmt.Errorf("unsupported Branvil backup format or schema (%d, %d)", m.Format, m.SchemaVersion)
+	}
+	// The Hub may install this staging directory under a longer name.
+	if err := base.CheckGitDirectory(finalDir); err != nil {
+		return nil, err
+	}
+	for _, repo := range m.Repositories {
+		if err := base.CheckGitDirectory(Layout(finalDir).RepoDir(repo.Path)); err != nil {
+			return nil, err
+		}
 	}
 	dest, err := base.HostDirectory(dataDir, true)
 	if err != nil {
@@ -619,7 +632,7 @@ func restoreRepos(ctx context.Context, git *Git, repos []backupRepo, bundles map
 			if name != "repos/"+repo.ID+".bundle" || path == "" {
 				return fmt.Errorf("missing bundle for %s", repo.Path)
 			}
-			if _, err := git.runOK(ctx, dir, "fetch", "--quiet", "--no-tags", "--update-head-ok", path, "+refs/*:refs/*"); err != nil {
+			if _, err := git.runOK(ctx, dir, "fetch", "--quiet", "--no-tags", "--update-head-ok", base.GitPath(path), "+refs/*:refs/*"); err != nil {
 				return err
 			}
 			if err := os.Remove(path); err != nil {
@@ -627,7 +640,7 @@ func restoreRepos(ctx context.Context, git *Git, repos []backupRepo, bundles map
 			}
 			delete(bundles, name)
 		}
-		refs, err := git.allRefs(ctx, dir)
+		refs, err := git.listRefs(ctx, dir, true)
 		if err != nil {
 			return err
 		}

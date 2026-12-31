@@ -176,7 +176,7 @@ var buildClient = func(ctx context.Context, data, system, out, language string, 
 	defer machine.Close()
 	code, err := machine.RunScript(ctx, `export PATH=/usr/local/go/bin:$PATH GOTOOLCHAIN=local
 export GOCACHE=/cache/build GOMODCACHE=/cache/mod ZIG_HOME=/cache/zig ZIG_GLOBAL_CACHE_DIR=/cache/zig-cache
-/source/scripts/build-client.sh `+system+" /out/"+system, "/root", show)
+bash /source/scripts/build-client.sh `+system+" /out/"+system, "/root", show)
 	if err == nil && code != 0 {
 		err = fmt.Errorf("build-client.sh: exit %d", code)
 	}
@@ -187,12 +187,22 @@ export GOCACHE=/cache/build GOMODCACHE=/cache/mod ZIG_HOME=/cache/zig ZIG_GLOBAL
 // has one microVM runtime home, and the server's is the members'. Its output
 // goes to the Hub's log, and its error tells why it failed.
 func runHubClients(ctx context.Context, program, system string) error {
+	if runtime.GOOS == "windows" {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, clientBuildTimeout)
+		defer cancel()
+	}
 	cmd := exec.CommandContext(ctx, program, "server", "hub-clients", "--system", system)
 	var reason bytes.Buffer
 	cmd.Stdout, cmd.Stderr = os.Stderr, &reason
 	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
 	cmd.WaitDelay = 30 * time.Second
-	if err := cmd.Run(); err != nil {
+	cleanup, err := base.StartTree(cmd)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+	if err := cmd.Wait(); err != nil {
 		if text := strings.TrimSpace(strings.TrimPrefix(reason.String(), "Error: ")); text != "" {
 			return errors.New(text)
 		}

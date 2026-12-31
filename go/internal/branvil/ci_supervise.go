@@ -127,11 +127,13 @@ func (a *App) runHubRunner(ctx context.Context, url string) error {
 	// Ctrl-C, which the service answers by draining.
 	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
 	cmd.SysProcAttr = groupAttr()
-	if err := cmd.Start(); err != nil {
+	cleanup, err := base.StartTree(cmd)
+	if err != nil {
 		return err
 	}
 	a.ci.log.Info(fmt.Sprintf("CI: started the automatic runner (pid %d)", cmd.Process.Pid))
 	status := cmd.Wait()
+	cleanup()
 	if ctx.Err() != nil {
 		return nil
 	}

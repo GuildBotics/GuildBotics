@@ -17,7 +17,7 @@ var fileCalls = map[string][]string{
 		"Stat", "Symlink", "Truncate", "WriteFile",
 	},
 	"filepath": {"EvalSymlinks", "Glob", "Walk", "WalkDir"},
-	"base":     {"AtomicWrite", "AtomicWriteMode", "HoldLock", "OpenDeletable", "ReadIfPresent", "ReadRegular", "TryLock"},
+	"base":     {"AtomicWrite", "AtomicWriteMode", "HoldLock", "OpenDeletable", "PrivateDirectory", "ReadIfPresent", "ReadRegular", "RequestFile", "TryLock"},
 }
 
 // fileSite is the file call node makes, or the name of the managed directory

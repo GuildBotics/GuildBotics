@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"guildbotics/go/internal/base/basetest"
 	"guildbotics/go/internal/branvil"
@@ -24,7 +25,19 @@ import (
 )
 
 func TestMain(m *testing.M) {
-	basetest.Main(m, map[string]func() int{"branvil-crash": serveCrashFixture, "image-sync": syncImagesFixture})
+	basetest.Main(m, map[string]func() int{
+		"branvil-crash": serveCrashFixture,
+		"image-sync":    syncImagesFixture,
+		"blocked-hook": func() int {
+			f, err := os.Create("refs/heads/interrupted.lock")
+			if err != nil {
+				panic(err)
+			}
+			defer f.Close()
+			time.Sleep(time.Minute)
+			return 1
+		},
+	})
 }
 
 func serveCrashFixture() int {
@@ -50,7 +63,7 @@ func serveCrashFixture() int {
 	return 0
 }
 
-func startCrashFixture(t *testing.T, w *branviltest.World, failpoint string) (string, func()) {
+func startCrashFixture(t *testing.T, w *branviltest.World, failpoint string) (string, func(), *os.Process) {
 	t.Helper()
 	env := basetest.NewEnv(t).With("GUILDBOTICS_FAILPOINT", failpoint)
 	cmd := basetest.Command(t, "branvil-crash", env, w.Data, branviltest.GitPath(t))
@@ -71,7 +84,7 @@ func startCrashFixture(t *testing.T, w *branviltest.World, failpoint string) (st
 		if err := cmd.Wait(); err == nil {
 			t.Fatal("failpoint did not stop the service")
 		}
-	}
+	}, cmd.Process
 }
 
 func captureServiceLog(t *testing.T) *bytes.Buffer {
@@ -92,7 +105,7 @@ func TestStartupCompletesOrDropsTheJournaledMerge(t *testing.T) {
 			path := landPath(w, 1)
 			pull := w.OK(path, w.Mira)
 			w.Stop()
-			url, wait := startCrashFixture(t, w, "merge_"+phase+"_update_ref")
+			url, wait, _ := startCrashFixture(t, w, "merge_"+phase+"_update_ref")
 			payload, err := json.Marshal(mergeInputFor(pull))
 			if err != nil {
 				t.Fatal(err)
@@ -154,7 +167,7 @@ func TestStartupRecordsPushWhenPostReceiveCrashes(t *testing.T) {
 	before := w.OK(path, w.Mira)
 	push := w.FixtureToken("mira", "push")
 	w.Stop()
-	url, wait := startCrashFixture(t, w, "post_receive_before_record")
+	url, wait, _ := startCrashFixture(t, w, "post_receive_before_record")
 	if err := os.WriteFile(filepath.Join(w.Work, "f.txt"), []byte("one\ntwo\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -422,5 +435,16 @@ func TestPullsTicketsAndTokensSurviveRestart(t *testing.T) {
 	}
 	if got := w.Ticket("Next").S("key"); got != "2" {
 		t.Errorf("new ticket number: %s", got)
+	}
+}
+
+func TestBackupRefusesAnIncompleteGitRefListing(t *testing.T) {
+	w := branviltest.NewWorld(t, nil)
+	broken := filepath.Join(branvil.Layout(w.Data).RepoDir(branviltest.Repo), "refs", "tags", "broken")
+	if err := os.WriteFile(broken, []byte("broken\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := branvil.RequestBackup(t.Context(), w.URL, w.Owner, filepath.Join(w.Dir, "backup"), false, false); err == nil {
+		t.Fatal("backup silently omitted an unreadable tag")
 	}
 }

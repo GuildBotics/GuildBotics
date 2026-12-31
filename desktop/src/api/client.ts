@@ -1803,9 +1803,9 @@ export function newIdempotencyKey(): string {
   return crypto.randomUUID();
 }
 
-/** The name of the machine the server runs on, which "this machine" means. */
-export async function getServerMachineName(): Promise<string> {
-  return (await request<{ machine_name: string }>("/health")).machine_name;
+/** The machine hosting the Hub. */
+export function getServerMachine() {
+  return request<{ machine_name: string; os: string }>("/health");
 }
 
 export async function getRunFiles(

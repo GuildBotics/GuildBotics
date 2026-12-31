@@ -53,6 +53,7 @@ beforeEach(() => {
     max_in_progress_tickets: 2,
   };
   routes = {
+    "GET /-/guildbotics/api/health": json(200, { machine_name: "studio", os: "darwin" }),
     [config]: json(200, configStatus()),
     [team]: json(200, {
       project: { language_code: "en" },
@@ -88,6 +89,18 @@ beforeEach(() => {
 });
 
 describe("Service Runtime screen", () => {
+  it.each(["darwin", "windows", "linux"])(
+    "offers sleep control only on a Mac Hub (%s)",
+    async (os) => {
+      routes["GET /-/guildbotics/api/health"] = json(200, { machine_name: "studio", os });
+      renderApp("/service");
+      await screen.findByRole("switch", { name: t("service.startWithServer.title") });
+      const control = { name: t("service.keepAwake.title") };
+      if (os === "darwin") expect(await screen.findByRole("switch", control)).toBeVisible();
+      else expect(screen.queryByRole("switch", control)).toBeNull();
+    },
+  );
+
   it.each(["starting", "running", "stopping", "stopped", "failed"] as const)(
     "marks only a transition with a dot and names every state (%s)",
     async (state) => {

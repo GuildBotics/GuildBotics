@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json/v2"
 	"net/http"
+	"runtime"
 	"strings"
 	"time"
 	"unicode"
@@ -40,6 +41,7 @@ func (a *API) health(w http.ResponseWriter, r *http.Request) {
 		"command_time":        a.receipts.Time(),
 		"workspace":           opened,
 		"machine_name":        device.DisplayName,
+		"os":                  runtime.GOOS,
 	})
 }
 

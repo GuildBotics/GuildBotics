@@ -9,9 +9,11 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -42,6 +44,8 @@ const termGrace = 2 * time.Second
 type Git struct {
 	layout  Layout
 	lock    *os.File
+	mu      sync.Mutex
+	active  map[string]*gitActivity
 	program string
 	permits chan struct{}
 	timeout time.Duration
@@ -90,6 +94,10 @@ func gitStartError(ctx context.Context, command string, err error) *AppError {
 	return errInternal(fmt.Sprintf("cannot start %s: %v", command, err))
 }
 
+func (g *Git) command(ctx context.Context, args, env []string) *base.Cmd {
+	return runner.HubGitCommand(ctx, g.program, string(g.layout), g.layout.GitConfig(), args, env)
+}
+
 // run runs git with args, on the repository dir unless it is empty.
 func (g *Git) run(ctx context.Context, dir string, args ...string) (*Output, error) {
 	return g.runEnv(ctx, dir, nil, args...)
@@ -111,11 +119,11 @@ func (g *Git) runInput(ctx context.Context, dir string, env []string, input io.R
 	defer func() { <-g.permits }()
 	argv := args
 	if dir != "" {
-		argv = append([]string{"--git-dir", dir}, args...)
+		argv = append([]string{"--git-dir", base.GitPath(dir)}, args...)
 	}
 	runCtx, cancel := context.WithTimeout(ctx, g.timeout)
 	defer cancel()
-	cmd := base.Command(runCtx, g.program, argv, runner.GitEnv(g.layout.GitConfig(), env), string(g.layout))
+	cmd := g.command(runCtx, argv, env)
 	stdout, stderr := &capped{limit: maxOutput}, &capped{limit: maxStderr}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = input, stdout, stderr
 	// At its time limit, SIGTERM to its group (Git and the hooks it started)
@@ -124,10 +132,12 @@ func (g *Git) runInput(ctx context.Context, dir string, env []string, input io.R
 	cmd.SysProcAttr, cmd.ExtraFiles = groupAttr(), g.extraFiles()
 	cmd.Cancel = func() error { return stopGroup(cmd.Process) }
 	cmd.WaitDelay = termGrace
-	if err := cmd.Start(); err != nil {
+	finish, err := g.start(cmd, dir)
+	if err != nil {
 		return nil, gitStartError(ctx, "git", err)
 	}
-	err := cmd.Wait()
+	err = cmd.Wait()
+	finish(runCtx.Err() != nil)
 	if err != nil && runCtx.Err() != nil {
 		if ctx.Err() != nil {
 			return nil, errUnavailable("Git is shutting down.")
@@ -178,10 +188,13 @@ func (g *Git) version(ctx context.Context) (string, error) {
 
 // initBare creates an empty bare repository owned by Branvil.
 func (g *Git) initBare(ctx context.Context, dir, defaultBranch string) error {
+	if err := base.CheckGitDirectory(dir); err != nil {
+		return err
+	}
 	if err := os.MkdirAll(filepath.Dir(dir), 0o777); err != nil {
 		return errInternal(err)
 	}
-	if _, err := g.runOK(ctx, "", "init", "--bare", "--quiet", "--initial-branch="+defaultBranch, dir); err != nil {
+	if _, err := g.runOK(ctx, "", "init", "--bare", "--quiet", "--initial-branch="+defaultBranch, base.GitPath(dir)); err != nil {
 		return err
 	}
 	if err := g.configure(ctx, dir); err != nil {
@@ -195,11 +208,14 @@ func (g *Git) initBare(ctx context.Context, dir, defaultBranch string) error {
 
 // configure (re)applies the configuration every managed repository carries.
 func (g *Git) configure(ctx context.Context, dir string) error {
+	if err := base.CheckGitDirectory(dir); err != nil {
+		return err
+	}
 	// A stalled upstream host ends a fetch or push even when nothing times
 	// it out any more.
 	stalled := strconv.FormatInt(int64(g.timeout/time.Second), 10)
 	for _, kv := range [][2]string{
-		{"core.hooksPath", g.layout.Hooks()},
+		{"core.hooksPath", base.GitPath(g.layout.Hooks())},
 		{"http.lowSpeedLimit", "1"},
 		{"http.lowSpeedTime", stalled},
 		{"core.logAllRefUpdates", "always"},
@@ -234,12 +250,24 @@ func lines(text string) []string {
 // allRefs is every ref of the repository (including hidden ones) with its
 // object.
 func (g *Git) allRefs(ctx context.Context, dir string) (map[string]string, error) {
-	text, err := g.runOK(ctx, dir, "for-each-ref", "--format=%(objectname) %(refname)")
+	return g.listRefs(ctx, dir, false)
+}
+
+// Git can skip a broken ref with a warning and still exit successfully.
+// A backup must never take that partial listing as its manifest.
+func (g *Git) listRefs(ctx context.Context, dir string, snapshot bool) (map[string]string, error) {
+	out, err := g.run(ctx, dir, "for-each-ref", "--format=%(objectname) %(refname)")
 	if err != nil {
 		return nil, err
 	}
+	if !out.ok() || snapshot && out.Stderr != "" {
+		return nil, errInternal(gitDiagnostic(out.Stderr))
+	}
+	if snapshot && (out.Truncated || !utf8.Valid(out.Stdout)) {
+		return nil, errInternal("incomplete or invalid Git ref listing")
+	}
 	refs := map[string]string{}
-	for _, line := range lines(text) {
+	for _, line := range lines(strings.TrimSpace(out.text())) {
 		if sha, name, ok := strings.Cut(line, " "); ok {
 			refs[name] = sha
 		}
@@ -554,10 +582,59 @@ func validBranch(name string) bool {
 }
 
 func (g *Git) extraFiles() []*os.File {
-	if g.lock == nil {
+	if g.lock == nil || runtime.GOOS == "windows" {
 		return nil
 	}
 	return []*os.File{g.lock}
+}
+
+// A receive hook can itself call Git through the server. Do not block
+// nested commands or remove a lock while another command can own it.
+type gitActivity struct {
+	count       int
+	interrupted bool
+}
+
+func (g *Git) start(cmd *base.Cmd, dir string) (func(bool), error) {
+	track := runtime.GOOS == "windows" && dir != ""
+	if track {
+		g.mu.Lock()
+		if g.active == nil {
+			g.active = make(map[string]*gitActivity)
+		}
+		if g.active[dir] == nil {
+			g.active[dir] = new(gitActivity)
+		}
+		g.active[dir].count++
+		g.mu.Unlock()
+	}
+	cleanup, err := base.StartTree(cmd)
+	finish := func(interrupted bool) {
+		if cleanup != nil {
+			cleanup()
+		}
+		if !track {
+			return
+		}
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		a := g.active[dir]
+		a.interrupted = a.interrupted || interrupted
+		a.count--
+		if a.count == 0 {
+			delete(g.active, dir)
+			if a.interrupted {
+				if err := removeStaleLocks(dir); err != nil {
+					slog.Error("cleaning interrupted Git locks", "error", err)
+				}
+			}
+		}
+	}
+	if err != nil {
+		finish(false)
+		return nil, err
+	}
+	return finish, nil
 }
 
 func removeStaleLocks(dir string) error {

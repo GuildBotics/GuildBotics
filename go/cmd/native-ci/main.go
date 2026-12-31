@@ -25,6 +25,17 @@ import (
 // Host-only tests are automatic. These contracts must be present even if
 // build tags change or a test is moved to a different file.
 const windows = `
+TestWindowsServerRootsAndSleep
+TestWindowsInterruptedPush
+TestWindowsClientBuildCancellation
+TestSmartHTTPCloneFetchAndPushRequireTheMembersToken
+TestProtectedBranchesAndInternalRefsRefusePushes
+TestStartupRemovesStaleGitLocks
+TestRestoreReceivedBackupStartsAHubElsewhere
+TestMemberFetchKeepsPublishedRefsBeyondMaxPath
+TestHubBuildsOnlyTheClientsOtherMachinesUse
+TestServerBuildsAClientInAnotherProcess
+TestTheRunnerHostServesTheHubsClientRelease
 TestWindowsInstallUsesUserprofileAndUpdatesUserPathOnce
 TestWindowsReplacesARunningImage
 TestWindowsTaskReplacementAndSupervisorExecute
@@ -96,6 +107,7 @@ TestAMoveTellsAnOverlapFromASeparateDirectoryInAnotherSpelling
 `
 
 type pkg struct {
+	Deps                                                         []string
 	ImportPath, Dir                                              string
 	Module                                                       *struct{ Main bool }
 	GoFiles, CgoFiles, TestGoFiles, XTestGoFiles, IgnoredGoFiles []string
@@ -150,7 +162,7 @@ func platformTest(f *ast.FuncDecl) bool {
 	return false
 }
 
-func (p pkg) tests(target string, required []string) []string {
+func (p pkg) tests(clientPackage bool, required []string) []string {
 	var tests []string
 	portableFiles, unavailable := strings.Fields(portable), strings.Fields(unsupported)
 	for _, name := range slices.Concat(p.TestGoFiles, p.XTestGoFiles) {
@@ -170,7 +182,7 @@ func (p pkg) tests(target string, required []string) []string {
 			if !strings.HasPrefix(n, "Test") || n == "TestMain" || strings.HasPrefix(n, "TestRealDevice") {
 				continue
 			}
-			client := target == "windows" && !slices.Contains(unavailable, n) && (!shared || platformTest(f))
+			client := clientPackage && !slices.Contains(unavailable, n) && (!shared || platformTest(f))
 			if native || slices.Contains(required, n) || client {
 				tests = append(tests, n)
 			}
@@ -198,6 +210,8 @@ type plan struct {
 func selectTests(target string, listing []byte) plan {
 	required := strings.Fields(map[string]string{"windows": windows, "darwin": darwin}[target])
 	result := plan{pending: map[string]bool{}}
+	var packages []pkg
+	client := map[string]bool{}
 	dec := json.NewDecoder(bytes.NewReader(listing))
 	for dec.More() {
 		var p pkg
@@ -207,10 +221,20 @@ func selectTests(target string, listing []byte) plan {
 		if p.Module == nil || !p.Module.Main {
 			continue
 		}
+		packages = append(packages, p)
+		if p.ImportPath == "guildbotics/go/cmd/guildbotics-client" || p.ImportPath == "guildbotics/go/cmd/runner-supervisor" {
+			client[p.ImportPath] = true
+			for _, dep := range p.Deps {
+				client[dep] = true
+			}
+		}
+	}
+	for _, p := range packages {
 		if target == "darwin" && p.native() {
 			result.checks = append(result.checks, p.ImportPath)
 		}
-		tests := p.tests(target, required)
+		// The Hub adds only Windows-specific files and explicit contracts.
+		tests := p.tests(target == "windows" && client[p.ImportPath], required)
 		if len(tests) > 0 {
 			result.packages = append(result.packages, p.ImportPath)
 			result.names = append(result.names, tests...)
@@ -232,7 +256,7 @@ func listArgs(target string) []string {
 	case "darwin":
 		return []string{"list", "-json", "./go/...", "."}
 	case "windows":
-		return []string{"list", "-deps", "-json", "./go/cmd/guildbotics-client", "./go/cmd/runner-supervisor"}
+		return []string{"list", "-deps", "-json", "./go/cmd/guildbotics-client", "./go/cmd/runner-supervisor", "./go/cmd/guildbotics"}
 	default:
 		panic(target)
 	}

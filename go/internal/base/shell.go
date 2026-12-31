@@ -1,6 +1,23 @@
 package base
 
-import "strings"
+import (
+	"runtime"
+	"strings"
+)
+
+// GitPath is a Windows path as Git's shell takes it: forward slashes,
+// without the \\?\ prefix, a UNC path as //server/share.
+func GitPath(path string) string {
+	if runtime.GOOS != "windows" {
+		return path
+	}
+	path = strings.ReplaceAll(path, `\`, "/")
+	path = strings.TrimPrefix(path, "//?/")
+	if unc, ok := strings.CutPrefix(path, "UNC/"); ok {
+		return "//" + unc
+	}
+	return path
+}
 
 // ManagedCLICommand is the managed executable and its arguments as every
 // host instruction spells them, quoted for a POSIX shell.

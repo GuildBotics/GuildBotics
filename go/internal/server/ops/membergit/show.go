@@ -147,7 +147,7 @@ func (o *Origin) showPaths(ctx context.Context, commit string, paths []string, r
 	}
 	ctx, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
-	cmd := base.Command(ctx, o.program, []string{"-c", "fetch.fsckObjects=true", "cat-file", "--batch-command"}, runner.GitEnv(os.DevNull, nil), o.dir)
+	cmd := runner.HubGitCommand(ctx, o.program, o.dir, os.DevNull, []string{"-c", "fetch.fsckObjects=true", "cat-file", "--batch-command"}, nil)
 	input, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, failure("git_failed")
@@ -174,7 +174,7 @@ func (o *Origin) showPaths(ctx context.Context, commit string, paths []string, r
 	case stderr.over:
 		return nil, failure("bundle")
 	case exited:
-		_, err = Output{Code: max(exit.ExitCode(), 1), Stderr: stderr.Bytes()}.checked()
+		_, err = Output{Code: max(exit.ExitCode(), 1), Stderr: stderr.data}.checked()
 		return nil, err
 	case waited != nil:
 		return nil, failure("git_failed")

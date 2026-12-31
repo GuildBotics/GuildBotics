@@ -148,7 +148,7 @@ import { useCurrentWorkspace } from "./repository/workspace";
 import { WorkspaceNavLink } from "./ui/workspaceLinks";
 import { ChangeStreamLost } from "./repository/query/events";
 import { useRunnerLabel } from "./repository/query/hooks";
-import { ServerMachineBadge, useServerMachineLabel } from "./serverMachine";
+import { ServerMachineBadge, useServerMachine, useServerMachineLabel } from "./serverMachine";
 import { SetupPage, SettingsNav } from "./setup/SetupPage";
 import {
   tracePresentationLabel,
@@ -876,6 +876,7 @@ function useServiceSettings() {
 }
 
 function ServicePage() {
+  const machine = useServerMachine();
   const { t, i18n } = useTranslation();
   const queryClient = useQueryClient();
   const { settings, loadError, save, saving, saveErrors } = useServiceSettings();
@@ -1232,15 +1233,17 @@ function ServicePage() {
           onChange={(start_with_server) => save({ start_with_server })}
           error={saveErrors.get("start_with_server")}
         />
-        <ServiceSwitchSetting
-          title={t("service.keepAwake.title")}
-          description={t("service.keepAwake.description")}
-          serverMachine
-          enabled={Boolean(settings?.keep_awake)}
-          disabled={!settings}
-          onChange={(keep_awake) => save({ keep_awake })}
-          error={saveErrors.get("keep_awake")}
-        />
+        {machine?.os === "darwin" && (
+          <ServiceSwitchSetting
+            title={t("service.keepAwake.title")}
+            description={t("service.keepAwake.description")}
+            serverMachine
+            enabled={Boolean(settings?.keep_awake)}
+            disabled={!settings}
+            onChange={(keep_awake) => save({ keep_awake })}
+            error={saveErrors.get("keep_awake")}
+          />
+        )}
       </Stack>
     </Stack>
   );

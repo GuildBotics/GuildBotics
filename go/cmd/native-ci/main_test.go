@@ -25,7 +25,12 @@ func TestRealDeviceSession(t *testing.T) {}`,
 		}
 		p.TestGoFiles = append(p.TestGoFiles, name)
 	}
-	got := p.tests("windows", nil)
+	hub := p.tests(false, []string{"TestIndirect"})
+	slices.Sort(hub)
+	if !slices.Equal(hub, []string{"TestIndirect", "TestNative"}) {
+		t.Fatal(hub)
+	}
+	got := p.tests(true, nil)
 	slices.Sort(got)
 	if !slices.Equal(got, []string{"TestIndirect", "TestNative", "TestPath", "TestPlatform"}) {
 		t.Fatal(got)

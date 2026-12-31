@@ -229,9 +229,7 @@ func installGit(ctx context.Context, m Machine, managed string) error {
 		return err
 	}
 	key := "credential.http://127.0.0.1:" + strconv.Itoa(port) + ".helper"
-	if runtime.GOOS == "windows" {
-		managed = shellPath(managed)
-	}
+	managed = base.GitPath(managed)
 	helper := "!" + base.ManagedCLICommand(managed, "git-credential")
 	git := m.Env.Git
 	if git == "" {
@@ -260,17 +258,6 @@ func installGit(ctx context.Context, m Machine, managed string) error {
 		}
 	}
 	return nil
-}
-
-// shellPath is a Windows path as Git's shell takes it: forward slashes,
-// without the \\?\ prefix, a UNC path as //server/share.
-func shellPath(path string) string {
-	path = strings.ReplaceAll(path, `\`, "/")
-	path = strings.TrimPrefix(path, "//?/")
-	if unc, ok := strings.CutPrefix(path, "UNC/"); ok {
-		return "//" + unc
-	}
-	return path
 }
 
 // shadowing is the first executable named like the managed CLI on PATH,

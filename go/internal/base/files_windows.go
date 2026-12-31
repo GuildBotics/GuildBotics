@@ -1,12 +1,28 @@
 package base
 
 import (
+	"crypto/rand"
 	"errors"
 	"os"
+	"path/filepath"
 	"time"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
+
+// CheckGitDirectory checks the working directory, not files beneath it.
+// Git for Windows can open long files but cannot chdir into long paths.
+func CheckGitDirectory(path string) error {
+	name, err := windows.UTF16FromString(path)
+	if err != nil {
+		return err
+	}
+	if len(name) > windows.MAX_PATH {
+		return &os.PathError{Op: "chdir", Path: path, Err: windows.ERROR_FILENAME_EXCED_RANGE}
+	}
+	return nil
+}
 
 // The whole range LockFileEx takes for a whole-file lock.
 const wholeFile = ^uint32(0)
@@ -76,3 +92,56 @@ func Touch(file *os.File, t time.Time) error {
 // ProtectNewFiles does nothing on Windows, where new files take their
 // parent's access control list rather than a umask.
 func ProtectNewFiles() {}
+
+// RequestFile is deleted by the kernel even when the server crashes.
+func RequestFile(dir, prefix string) (*os.File, error) {
+	path := filepath.Join(dir, prefix+rand.Text())
+	name, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return nil, err
+	}
+	h, err := windows.CreateFile(name, windows.GENERIC_READ|windows.GENERIC_WRITE|windows.DELETE, 0, nil, windows.CREATE_NEW, windows.FILE_FLAG_DELETE_ON_CLOSE|windows.FILE_ATTRIBUTE_TEMPORARY, 0)
+	if err != nil {
+		return nil, err
+	}
+	return os.NewFile(uintptr(h), path), nil
+}
+
+// PrivateDirectory replaces inherited access even for an existing Hub root.
+// Files and directories below it inherit the same three full-control entries.
+func PrivateDirectory(path string) error {
+	user, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil {
+		return err
+	}
+	sd, err := windows.SecurityDescriptorFromString("D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;" + user.User.Sid.String() + ")")
+	if err != nil {
+		return err
+	}
+	acl, _, err := sd.DACL()
+	if err != nil {
+		return err
+	}
+	if err = os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		return err
+	}
+	name, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return err
+	}
+	attr := windows.SecurityAttributes{SecurityDescriptor: sd}
+	attr.Length = uint32(unsafe.Sizeof(attr))
+	if err = windows.CreateDirectory(name, &attr); !errors.Is(err, windows.ERROR_ALREADY_EXISTS) {
+		return err
+	}
+	// Set the DACL on the opened directory, never through a junction.
+	h, info, err := openNoFollow(path, windows.WRITE_DAC|windows.READ_CONTROL|windows.FILE_READ_ATTRIBUTES, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE, windows.OPEN_EXISTING, 0)
+	if err != nil {
+		return err
+	}
+	defer windows.CloseHandle(h)
+	if info.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY == 0 {
+		return windows.ERROR_DIRECTORY
+	}
+	return windows.SetSecurityInfo(h, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, acl, nil)
+}

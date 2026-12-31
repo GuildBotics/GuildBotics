@@ -18,7 +18,6 @@ import (
 	"guildbotics/go/internal/branvil/cifile"
 	"guildbotics/go/internal/branvil/store"
 	"guildbotics/go/internal/loopbackauth"
-	"guildbotics/go/internal/runner"
 	"guildbotics/go/internal/runner/ci"
 )
 
@@ -441,7 +440,7 @@ func (a *App) ArtifactFile(c *caller, repoPath, sha, name string) (*os.File, err
 	if x == nil {
 		return nil, notFound
 	}
-	file, err := os.Open(a.ArtifactPath(x.ID, name))
+	file, err := base.OpenDeletable(a.ArtifactPath(x.ID, name))
 	if err != nil {
 		return nil, notFound
 	}
@@ -689,7 +688,7 @@ func (a *App) imageArchive(r *request, w http.ResponseWriter) {
 		writeError(w, errInvalid("%s", err.Error()))
 		return
 	}
-	file, err := os.Open(path)
+	file, err := base.OpenDeletable(path)
 	if err != nil {
 		writeError(w, errNotFound("CI archive not found"))
 		return
@@ -732,7 +731,7 @@ func (a *App) source(r *request, w http.ResponseWriter) {
 	// slot.
 	ctx, cancel := context.WithCancel(r.ctx())
 	defer cancel()
-	stream, err := a.packObjects(ctx, dir, tips)
+	stream, err := a.git.packObjects(ctx, dir, tips)
 	if err != nil {
 		writeError(w, gitStartError(r.ctx(), "git pack-objects", err))
 		return
@@ -770,10 +769,10 @@ func (a *App) sourceAttempt(r *request) (*Attempt, error) {
 // gives them (once a transfer slot is held); the stream then writes header
 // and the pack, and waits for Git. It must be called once, also when the
 // answer is given up (ctx ended).
-func (a *App) packObjects(ctx context.Context, dir, tips string) (func(header string, w io.Writer) error, error) {
-	argv := []string{"--git-dir", dir, "pack-objects", "--revs", "--stdout", "-q", "--delta-base-offset"}
-	cmd := base.Command(ctx, a.git.program, argv, runner.GitEnv(a.Layout.GitConfig(), nil), string(a.Layout))
-	cmd.SysProcAttr, cmd.ExtraFiles = groupAttr(), a.git.extraFiles()
+func (g *Git) packObjects(ctx context.Context, dir, tips string) (func(header string, w io.Writer) error, error) {
+	argv := []string{"--git-dir", base.GitPath(dir), "pack-objects", "--revs", "--stdout", "-q", "--delta-base-offset"}
+	cmd := g.command(ctx, argv, nil)
+	cmd.SysProcAttr, cmd.ExtraFiles = groupAttr(), g.extraFiles()
 	cmd.Cancel = func() error { return stopGroup(cmd.Process) }
 	cmd.WaitDelay = termGrace
 	stdin, err := cmd.StdinPipe()
@@ -784,10 +783,12 @@ func (a *App) packObjects(ctx context.Context, dir, tips string) (func(header st
 	if err != nil {
 		return nil, err
 	}
-	if err := cmd.Start(); err != nil {
+	cleanup, err := base.StartTree(cmd)
+	if err != nil {
 		return nil, err
 	}
 	return func(header string, w io.Writer) error {
+		defer cleanup()
 		// pack-objects reads every tip before it writes.
 		_, err := io.WriteString(stdin, tips)
 		if cerr := stdin.Close(); err == nil {
@@ -800,7 +801,7 @@ func (a *App) packObjects(ctx context.Context, dir, tips string) (func(header st
 			_, err = io.Copy(w, stdout)
 		}
 		if err != nil {
-			_ = stopGroup(cmd.Process)
+			_ = cmd.Cancel()
 		}
 		if werr := cmd.Wait(); err == nil && (werr != nil || ctx.Err() != nil) {
 			return errors.New("git pack-objects failed or timed out")

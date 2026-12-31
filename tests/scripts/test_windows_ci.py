@@ -34,12 +34,12 @@ def test_native_job_selection(tmp_path, monkeypatch):
         "hub-update.json",
         "records/golden/data/input",
         "scripts/go-build.sh",
+        "scripts/build-client.sh",
         "scripts/test-windows-client.sh",
     }
     forward = {"tests/scripts/test_hub_forward_windows.py"}
     macos = {".guildbotics-ci.toml", "scripts/hub-forward.ps1"} | go
     macos -= {"records/golden/data/input", "scripts/test-windows-client.sh"}
-    macos |= {"scripts/build-client.sh"}
     for name in shared | go | forward | macos | {"README.md"}:
         path = tmp_path / name
         path.parent.mkdir(parents=True, exist_ok=True)

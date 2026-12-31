@@ -17,7 +17,6 @@ import (
 
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/branvil/store"
-	"guildbotics/go/internal/runner"
 )
 
 func (a *App) smartHTTP(w http.ResponseWriter, r *http.Request) {
@@ -112,11 +111,11 @@ func (a *App) serveGit(w http.ResponseWriter, r *http.Request, repo *Repo, membe
 	_ = controller.SetReadDeadline(deadline)
 	_ = controller.SetWriteDeadline(deadline.Add(termGrace))
 	env := append(a.hookEnv(repo.ID, member.Name),
-		"GIT_PROJECT_ROOT="+a.Layout.Repos(), "GIT_HTTP_EXPORT_ALL=1",
+		"GIT_PROJECT_ROOT="+base.GitPath(a.Layout.Repos()), "GIT_HTTP_EXPORT_ALL=1",
 		"PATH_INFO=/"+repo.Path+".git/"+service, "REQUEST_METHOD="+r.Method,
 		"QUERY_STRING="+r.URL.RawQuery, "CONTENT_TYPE="+r.Header.Get("Content-Type"),
 		"REMOTE_USER="+member.Name, "REMOTE_ADDR=127.0.0.1",
-		"GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=core.hooksPath", "GIT_CONFIG_VALUE_0="+a.Layout.Hooks(),
+		"GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=core.hooksPath", "GIT_CONFIG_VALUE_0="+base.GitPath(a.Layout.Hooks()),
 	)
 	for _, pair := range [][2]string{{"Git-Protocol", "GIT_PROTOCOL"}, {"Content-Encoding", "HTTP_CONTENT_ENCODING"}} {
 		if value := r.Header.Get(pair[0]); value != "" {
@@ -133,18 +132,12 @@ func (a *App) serveGit(w http.ResponseWriter, r *http.Request, repo *Repo, membe
 			return
 		}
 		var err error
-		input, err = os.CreateTemp(string(a.Layout), "git-request-*")
+		input, err = base.RequestFile(string(a.Layout), "git-request-")
 		if err != nil {
 			http.Error(w, "Cannot buffer the Git request.", http.StatusInternalServerError)
 			return
 		}
 		defer input.Close()
-		// The descriptor is the only name Git needs. Unlink it immediately
-		// so an interrupted service cannot leave a large request on disk.
-		if err := os.Remove(input.Name()); err != nil {
-			http.Error(w, "Cannot buffer the Git request.", http.StatusInternalServerError)
-			return
-		}
 		n, err := io.Copy(input, http.MaxBytesReader(w, r.Body, limit))
 		if err != nil {
 			var tooLarge *http.MaxBytesError
@@ -161,7 +154,7 @@ func (a *App) serveGit(w http.ResponseWriter, r *http.Request, repo *Repo, membe
 		}
 		env = append(env, "CONTENT_LENGTH="+strconv.FormatInt(n, 10))
 	}
-	cmd := base.Command(ctx, a.git.program, []string{"http-backend"}, runner.GitEnv(a.Layout.GitConfig(), env), string(a.Layout))
+	cmd := a.git.command(ctx, []string{"http-backend"}, env)
 	cmd.SysProcAttr, cmd.ExtraFiles = groupAttr(), a.git.extraFiles()
 	cmd.Cancel = func() error { return stopGroup(cmd.Process) }
 	cmd.WaitDelay = termGrace
@@ -175,7 +168,8 @@ func (a *App) serveGit(w http.ResponseWriter, r *http.Request, repo *Repo, membe
 	}
 	defer stdout.Close()
 	cmd.Stderr = stderr
-	if err := cmd.Start(); err != nil {
+	finish, err := a.git.start(cmd, a.Layout.RepoDir(repo.Path))
+	if err != nil {
 		http.Error(w, "Cannot start Git.", http.StatusInternalServerError)
 		return
 	}
@@ -196,9 +190,11 @@ func (a *App) serveGit(w http.ResponseWriter, r *http.Request, repo *Repo, membe
 		}
 	}()
 	defer func() {
+		interrupted := ctx.Err() != nil
 		cancel()
 		_ = stdout.Close()
-		_ = cmd.Wait()
+		err := cmd.Wait()
+		finish(interrupted || err != nil)
 		close(done)
 	}()
 	reader := bufio.NewReader(stdout)
