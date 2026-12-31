@@ -175,6 +175,12 @@ export const ja: Record<MessageKey, string> = {
   "release.reserve": "リリースを予約",
   "release.withdraw": "予約を取り消す",
   "release.reserved": "予約済み",
+  "release.waitingHelp":
+    "「確認待ち」で予約すると、この変更を含み、最初に確認が通ったコミットをリリースします。予約後にマージされた変更も含まれる場合があります。",
+  "release.batchFailed":
+    "{{target}} の確認に失敗しました。{{sha}} を含む確認が通るまで、予約したリリースを待ちます。",
+  "release.error.release_verification_changed":
+    "確認の状態が変わったため、予約できませんでした。最新の状態を確認してください。",
   "release.reservationFailed":
     "{{sha}} は確認に失敗したため、予約したリリースを行っていません。確認が通るまでリリースしません。",
   "release.point": "単独リリース",

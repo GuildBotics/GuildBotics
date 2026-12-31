@@ -174,6 +174,12 @@ export const en = {
   "release.reserve": "Reserve release",
   "release.withdraw": "Unreserve",
   "release.reserved": "Reserved",
+  "release.waitingHelp":
+    "For a waiting commit, we release the first commit that includes it and passes verification. This may include changes merged after you reserve.",
+  "release.batchFailed":
+    "Verification failed for {{target}}. The reservation will wait until a commit containing {{sha}} passes verification.",
+  "release.error.release_verification_changed":
+    "Verification changed. Check the current status before reserving again.",
   "release.reservationFailed":
     "The reserved release of {{sha}} was not made because verification failed. It is not released until verification passes.",
   "release.point": "Release separately",

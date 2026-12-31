@@ -152,8 +152,10 @@ export const repos = {
   /** `name` follows the release tag prefix; absent takes the default name. */
   release: (repo: string, sha: string, name?: string) =>
     request<Releases>("POST", `/repos/${enc(repo)}/releases`, { body: { sha, name } }),
-  reserveRelease: (repo: string, sha: string, reserve: boolean) =>
-    request<Releases>("POST", `/repos/${enc(repo)}/releases`, { body: { sha, reserve } }),
+  reserveRelease: (
+    repo: string,
+    body: { sha: string; reserve: boolean; include_later?: boolean },
+  ) => request<Releases>("POST", `/repos/${enc(repo)}/releases`, { body }),
   commitChecks: (repo: string, sha: string) =>
     get<CommitChecks>(`/repos/${enc(repo)}/commits/${enc(sha)}/checks`),
   /** `reader`: a member names it, `null` picks again, absent keeps it. */

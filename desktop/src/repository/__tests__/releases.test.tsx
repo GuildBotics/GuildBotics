@@ -103,7 +103,7 @@ describe("releases page", () => {
       ).toHaveClass("list-line");
       expect(releaseButton("Covered")).toBeNull();
       expect(row("Waiting").getByText("確認待ち")).toBeVisible();
-      expect(row("Waiting").getByText("次の確認のあとのリリースに含まれます")).toBeVisible();
+      expect(row("Waiting").getByRole("button", { name: "リリースを予約" })).toBeVisible();
       expect(releaseButton("Waiting")).toBeNull();
       if (timing) {
         expect(row("Direct").getByText(timing)).toBeVisible();
@@ -146,6 +146,71 @@ describe("releases page", () => {
       expect(checks.getByText(`${NEWEST.slice(0, 8)} 以降のリリースに含まれます`)).toBeVisible();
     },
   );
+
+  it("reserves a waiting commit, follows the next attempt after failure and withdraws by original SHA", async () => {
+    const user = userEvent.setup();
+    const path = "/api/v1/repos/acme/demo/releases";
+    const waiting = { ...commit(POINT, "Waiting"), mark: "waiting" };
+    const reservation = { sha: POINT, include_later: true };
+    let current = releases({ points: [] });
+    let items = [waiting];
+    const api = fakeApi({
+      ...shell,
+      [`GET ${path}`]: () => json(200, current),
+      [`POST ${path}`]: () => json(200, current),
+      "GET /api/v1/repos/acme/demo/verification/commits": () => page(items),
+    });
+    const open = () => renderApp("/workspaces/acme/repos/demo/releases", "ja");
+    const first = open();
+    const reserve = await screen.findByRole("button", { name: "リリースを予約" });
+    expect(reserve).toHaveAccessibleDescription(/予約後にマージされた変更/);
+    current = releases({ points: [], reserved: [{ ...reservation, mark: "waiting" }] });
+    await user.click(reserve);
+    expect(await screen.findByText("予約済み")).toBeVisible();
+    first.unmount();
+
+    items = [{ ...waiting, mark: "failed" }];
+    current.reserved = [{ ...reservation, mark: "failed", target_sha: POINT }];
+    const failed = open();
+    expect(await screen.findByText(/cccccccc の確認に失敗/)).toBeVisible();
+    expect(await screen.findByText("予約済み")).toBeVisible();
+    failed.unmount();
+
+    current.reserved = [{ ...reservation, mark: "verifying", target_sha: NEWEST }];
+    open();
+    expect(await screen.findByText("dddddddd で確認中")).toBeVisible();
+    expect(
+      within(screen.getByRole("region", { name: "未リリースのコミット" })).queryByRole("alert"),
+    ).toBeNull();
+    current = releases({ points: [] });
+    await user.click(screen.getByRole("button", { name: "予約を取り消す" }));
+    await waitFor(() => expect(screen.queryByText("予約済み")).toBeNull());
+    expect(api.calls("POST", path).map((call) => call.body)).toEqual([
+      { ...reservation, reserve: true },
+      { sha: POINT, reserve: false },
+    ]);
+  });
+
+  it("refreshes a stale waiting row without silently reserving the new target", async () => {
+    const user = userEvent.setup();
+    const path = "/api/v1/repos/acme/demo/releases";
+    let mark = "waiting";
+    const api = fakeApi({
+      ...shell,
+      [`GET ${path}`]: json(200, releases({ points: [] })),
+      [`POST ${path}`]: apiError(409, "release_verification_changed", "changed"),
+      "GET /api/v1/repos/acme/demo/verification/commits": () =>
+        page([{ ...commit(POINT, "Batch"), mark }]),
+    });
+    renderApp("/workspaces/acme/repos/demo/releases", "ja");
+    const reserve = await screen.findByRole("button", { name: "リリースを予約" });
+    mark = "verified";
+    await user.click(reserve);
+    expect(await screen.findByText(/確認の状態が変わった/)).toBeVisible();
+    await screen.findByText("確認済み");
+    expect(releaseButton("Batch")).toBeEnabled();
+    expect(api.calls("POST", path)).toHaveLength(1);
+  });
 
   it("reserves the release of a commit under verification and explains why it was not made", async () => {
     const user = userEvent.setup();
@@ -193,7 +258,7 @@ describe("releases page", () => {
     const waiting = (await screen.findByText("Verified")).closest<HTMLElement>('[role="row"]')!;
     expect(within(waiting).getByText("予約済み")).toBeVisible();
     expect(within(waiting).getByText("単独リリース")).toBeVisible();
-    expect(within(waiting).queryByText("確認済み")).toBeNull();
+    expect(within(waiting).getByText("確認済み")).toBeVisible();
   });
 
   it("keeps the repository across tabs and remembers it on sidebar entry", async () => {
@@ -845,17 +910,22 @@ it("groups the two editions and opens the required preview before publishing", a
     { promote: "preview/2", confirm: "stable/2" },
   ]);
 });
-it("hides promotion from agents", async () => {
+it("hides release, reservation and promotion actions from agents", async () => {
   fakeApi({
     ...shell,
     "GET /api/v1/session": json(200, { ...SESSION, me: { ...SESSION.me, kind: "agent" } }),
     "GET /api/v1/repos/acme/demo/releases": json(200, promotionView()),
+    "GET /api/v1/repos/acme/demo/verification/commits": page([
+      { ...commit("f".repeat(40), "Waiting"), mark: "waiting" },
+      commit(NEWEST, "Newest"),
+    ]),
   });
   renderApp("/workspaces/acme/repos/demo/releases");
   expect(await screen.findByText("Running")).toBeVisible();
   await screen.findByText("Newest");
   expect(releaseButton("Newest")).toBeNull();
   expect(screen.queryByRole("button", { name: "Promote to stable" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Reserve release" })).toBeNull();
 });
 
 it.each([
