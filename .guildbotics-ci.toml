@@ -237,6 +237,8 @@ if ($LASTEXITCODE) {
 }
 ''', '''
 # Build with the same embedded runtime as a deployed Hub.
+# Git Bash can set HOME to / here. Give Bash and native Go the same drive path.
+$env:MSB_HOME = "$PWD/.ci/microsandbox".Replace('\', '/')
 bash --noprofile --norc scripts/go-build.sh --embed-runtime -o target/go/guildbotics.exe ./go/cmd/guildbotics
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
 bash --noprofile --norc scripts/test-windows-client.sh
