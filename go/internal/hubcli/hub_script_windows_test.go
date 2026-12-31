@@ -45,6 +45,11 @@ func TestWindowsHubExchange(t *testing.T) {
 	write("hub.go", read("testdata/hub.go")+"\n")
 	write("go.mod", "module fixture\n\ngo 1.27\n")
 	write(".gitattributes", "* text=auto eol=lf\n")
+	write("hub-update.json", `{"manual_update_version":0,"instructions":null}`)
+	for _, f := range formats {
+		write(f.path, "const "+f.name+" = 6\n")
+	}
+	write(upgradeSource, "var upgradePath = []upgradeStep{\n}\n")
 	write("scripts/go-build.sh", `#!/bin/sh
 set -eu
 cp "$SUPERVISOR" hub-supervisor.exe
@@ -165,7 +170,6 @@ GOCACHE="$FIXTURE_CACHE" go build -ldflags "-X 'main.source=$(cygpath -am "$PWD"
 	if _, err := os.Stat(filepath.Join(root, "task-update.xml")); err != nil {
 		t.Fatal(err)
 	}
-	action("auto-uninstall", true)
 	writeFixture(t, filepath.Join(root, "steps"), "1", 0600)
 	live := filepath.Join(root, "live")
 	for _, f := range formats {
@@ -177,9 +181,30 @@ GOCACHE="$FIXTURE_CACHE" go build -ldflags "-X 'main.source=$(cygpath -am "$PWD"
 	}
 	broken := commit("broken")
 	writeFixture(t, filepath.Join(root, "fail-start"), "", 0600)
-	if out := action("update", false); !strings.Contains(out, "previous build is running again") {
-		t.Fatal(out)
+	run(true, "git", "clone", "-q", "--bare", ".", filepath.Join(root, "origin.git"))
+	run(true, "git", "remote", "add", "origin", filepath.Join(root, "origin.git"))
+	run(true, "git", "reset", "-q", "--hard", old)
+	writeFixture(t, filepath.Join(root, "releases"), `{"since_on_main":true,"releases":[{"name":"release/broken","sha":"`+broken+`"}]}`, 0600)
+	// The update task runs the script in Git Bash, which reports to the
+	// supervisor's log.
+	updates, stop := context.WithTimeout(t.Context(), time.Minute)
+	defer stop()
+	task = exec.CommandContext(updates, filepath.Join(state, "update-task.exe"), "update", repo)
+	task.Env = env.List()
+	if err := task.Start(); err != nil {
+		t.Fatal(err)
 	}
+	var updateLog []byte
+	for updates.Err() == nil && !strings.Contains(string(updateLog), "Hub update failed") {
+		time.Sleep(100 * time.Millisecond)
+		updateLog, _ = os.ReadFile(filepath.Join(state, "logs", "guildbotics-update.log"))
+	}
+	stop()
+	_ = task.Wait()
+	if !strings.Contains(string(updateLog), "The previous build is running again.") {
+		t.Fatalf("%s", updateLog)
+	}
+	action("auto-uninstall", true)
 	checkSource(filepath.Join(root, "failed.exe"), broken)
 	check := func(sha, value string) {
 		t.Helper()
