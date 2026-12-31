@@ -125,6 +125,8 @@ ja:
   option_choice: "許可された選択肢を指定してください: %{option}。"
   option_integer: "許可された範囲内の整数を指定してください: %{option}。"
   option_required: "必須オプションがありません: %{option}。"
+  procedure_unknown: "該当する手順がありません。指定できる名前は %{names} です。"
+  procedure_required: "書き込みを行いませんでした。次の手順に従ってから再実行してください。\n\n%{steps}"
   person_mismatch: "呼出元に指定された member として実行してください。"
   human_subject: "人のメンバーを AI の実行主体にはできません。"
   context_invalid: "member の文脈が不正です。"

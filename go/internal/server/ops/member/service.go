@@ -11,7 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"guildbotics"
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/branvil"
 	"guildbotics/go/internal/config"
@@ -104,7 +103,15 @@ func (s Service) Execute(ctx context.Context, request protocol.MemberRequest, pl
 		return Response{Result: renderError(capability.Refusal("cli.member.lease.invalid_delegation"), language, observability.Redactor{}, false)}
 	}
 	if parsed.Name == "help" {
-		return Response{Result: protocol.MemberResult{Stdout: reference() + "\n"}}
+		if !parsed.Has("section") {
+			return Response{Result: protocol.MemberResult{Stdout: reference[""]}}
+		}
+		if section := parsed.Text("section"); section == "" || reference[section] == "" {
+			return Response{Result: renderError(capability.Refusal("cli.member.procedure_unknown", "names", strings.Join(procedureNames, ", ")), language, observability.Redactor{}, false)}
+		}
+		if invocation == nil && !parsed.Has("person") {
+			return Response{Result: renderError(capability.Refusal("cli.member.option_required", "option", "--person"), language, observability.Redactor{}, false)}
+		}
 	}
 	var body *string
 	if request.Phase == nil {
@@ -119,6 +126,7 @@ func (s Service) Execute(ctx context.Context, request protocol.MemberRequest, pl
 	call.beginClaims()
 	defer call.endClaims()
 	if request.Phase != nil {
+		call.interactive.Host, call.interactive.ThreadKey = request.InteractiveHost, request.InteractiveThreadKey
 		return call.exchange(request, incoming)
 	}
 	if invocation == nil {
@@ -241,6 +249,10 @@ func (s *session) execute(request protocol.MemberRequest, incoming io.Reader) (a
 	switch name := s.command.Name; {
 	case name == "task instruct":
 		return s.instruct()
+	case name == "help":
+		name := s.command.Text("section")
+		_, err := s.deliver(name)
+		return answer{text: new(strings.TrimSpace(reference[name]))}, err
 	case name == "context":
 		return s.context()
 	case strings.HasPrefix(name, "memory "):
@@ -306,12 +318,4 @@ func textAt(m map[string]any, key string) string { value, _ := m[key].(string); 
 func objectAt(m map[string]any, key string) map[string]any {
 	value, _ := m[key].(map[string]any)
 	return value
-}
-
-func reference() string {
-	data, err := guildbotics.Assets.ReadFile("guildbotics/templates/member/reference.md")
-	if err != nil {
-		panic(err)
-	}
-	return string(data)
 }

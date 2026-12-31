@@ -70,6 +70,25 @@ func (s *session) gitWorkspace() (*membergit.Workspace, func()) {
 			}
 			return s.branchClaim(a, repo, branch)
 		}
+	} else if s.answersFeedback() {
+		// A ticket or PR run already owns its checkout. Check the actual
+		// destination even if it differs from the prepared branch.
+		w.BeforePush = func(repo, branch string) error {
+			a, err := code()
+			if err != nil {
+				return err
+			}
+			urls, err := a.OpenPullRequests(s.ctx, repo, branch)
+			if err != nil {
+				return err
+			}
+			for _, url := range urls {
+				if _, err := s.pullClaim(a, url, true); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
 	}
 	if s.service.Branvil != nil {
 		w.Program = s.service.Branvil.GitProgram()

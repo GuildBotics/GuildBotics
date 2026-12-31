@@ -34,7 +34,7 @@ func (e *Error) ExitCode() int {
 	switch e.Key {
 	case "cli.member.option_choice", "cli.member.option_flag", "cli.member.option_integer",
 		"cli.member.option_required", "cli.member.option_value", "cli.member.unknown_command",
-		"cli.member.unknown_option", "cli.member.content.empty", "cli.member.content.exclusive",
+		"cli.member.unknown_option", "cli.member.procedure_unknown", "cli.member.content.empty", "cli.member.content.exclusive",
 		"cli.member.content.file_in_environment", "cli.member.content.required",
 		"cli.member.title_invalid", "cli.member.params_invalid", "cli.member.state_reason",
 		"cli.member.ticket_links_exclusive", "cli.member.ticket_links_required", "cli.member.ticket_links_invalid",

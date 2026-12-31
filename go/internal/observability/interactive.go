@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -14,21 +15,26 @@ import (
 
 // InteractiveSession is the identity of one conversation of a member.
 type InteractiveSession struct {
-	TraceID    string `json:"trace_id"`
-	PersonID   string `json:"person_id"`
-	Workspace  string `json:"workspace"`
-	Host       string `json:"host"`
-	ThreadKey  string `json:"thread_key,omitzero"`
-	StartedAt  string `json:"started_at"`
-	LastSeenAt string `json:"last_seen_at"`
-	ExpiresAt  string `json:"expires_at"`
+	Delivered  []string `json:"delivered,omitzero"`
+	TraceID    string   `json:"trace_id"`
+	PersonID   string   `json:"person_id"`
+	Workspace  string   `json:"workspace"`
+	Host       string   `json:"host"`
+	ThreadKey  string   `json:"thread_key,omitzero"`
+	StartedAt  string   `json:"started_at"`
+	LastSeenAt string   `json:"last_seen_at"`
+	ExpiresAt  string   `json:"expires_at"`
 }
 
 // Value is the session as serde writes it.
 func (s InteractiveSession) Value() map[string]any {
-	return map[string]any{"trace_id": s.TraceID, "person_id": s.PersonID, "workspace": s.Workspace,
+	value := map[string]any{"trace_id": s.TraceID, "person_id": s.PersonID, "workspace": s.Workspace,
 		"host": s.Host, "thread_key": s.ThreadKey, "started_at": s.StartedAt,
 		"last_seen_at": s.LastSeenAt, "expires_at": s.ExpiresAt}
+	if len(s.Delivered) > 0 {
+		value["delivered"] = s.Delivered
+	}
+	return value
 }
 
 // InteractiveSessionFromValue reads a session.
@@ -107,8 +113,8 @@ func CheckInteractiveState(data []byte) error {
 // StartOrTouch is the conversation of the member's client, kept alive until
 // idle after now. The local state is also changed under the caller's
 // workspace lock: simultaneous commands must select the same conversation
-// identity.
-func (s InteractiveSessions) StartOrTouch(writer *base.Writer, person, host, thread string, now time.Time, idle time.Duration) (InteractiveSession, error) {
+// identity. The returned delivery list precedes this call.
+func (s InteractiveSessions) StartOrTouch(writer *base.Writer, person, host, thread string, now time.Time, idle time.Duration, delivered ...string) (InteractiveSession, error) {
 	path := filepath.Join(s.root, ".guildbotics", filepath.FromSlash(InteractiveTraceRecord))
 	if err := writer.Check(path); err != nil {
 		return InteractiveSession{}, err
@@ -132,7 +138,13 @@ func (s InteractiveSessions) StartOrTouch(writer *base.Writer, person, host, thr
 	}
 	session.LastSeenAt = base.FormatRFC3339(now)
 	session.ExpiresAt = base.FormatRFC3339(now.Add(idle))
-	sessions[key] = session
+	updated := session
+	for _, name := range delivered {
+		if !slices.Contains(updated.Delivered, name) {
+			updated.Delivered = append(updated.Delivered, name)
+		}
+	}
+	sessions[key] = updated
 	state := map[string]any{}
 	for key, session := range sessions {
 		state[key] = session.Value()

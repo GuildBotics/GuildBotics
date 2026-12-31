@@ -263,6 +263,35 @@ def test_guidelines_use_member_git_show_without_a_checkout():
 REVIEW_HEADING = "Handling review feedback"
 
 
+def test_procedure_references_resolve():
+    reference = capability_reference_text()
+    headings = set(re.findall(r"^#{3,4} (.+)$", reference, re.MULTILINE))
+    index = reference.split("### Procedures\n")[1].split("\n### ")[0]
+    names = set(re.findall(r"^- (.+?) —", index, re.MULTILINE))
+    assert len(names) == 6 and names <= headings
+    for path in (
+        SKILL_PATH,
+        *(
+            FUNCTIONS_DIR / f"{name}.{lang}.md"
+            for name in WORKFLOW_PROMPTS
+            for lang in ("en", "ja")
+        ),
+    ):
+        body = path.read_text(encoding="utf-8")
+        commands = re.findall(r'member help --person \S+ --section "([^"]+)"', body)
+        assert commands, path
+        assert {name for name in commands if not name.startswith("<")} <= names, path
+        for name in re.findall(r"[“「]([A-Z][a-z]+ [a-zA-Z ]+)[”」]", body):
+            assert name in names, (path, name)
+    for skill in ("resolve-codeql-alerts", "handle-review-feedback"):
+        body = Path(f".agents/skills/{skill}/SKILL.md").read_text(encoding="utf-8")
+        sections = re.findall(
+            r'["“]([^"“”\n]+)["”] (?:section )?in\s+`guildbotics/templates/member/reference.md`',
+            body,
+        )
+        assert sections and set(sections) <= names, skill
+
+
 def test_review_feedback_entrypoints_reference_the_shared_procedure():
     assert f"#### {REVIEW_HEADING}\n" in capability_reference_text()
     for language in ("en", "ja"):

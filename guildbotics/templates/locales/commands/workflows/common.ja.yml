@@ -9,7 +9,7 @@ ja:
   agent_chat_continuation: "workflow の作業を現在の状態から続けてください。対象は workflow run ID `%{run_id}`、chat event ID `%{event_id}` で、この run の完了記録はまだ存在しません。別の run や別の event の完了をこの run の完了と見なさないでください。trigger event を再処理したり、完了済みの操作を繰り返したりせず、不足している作業を終えて、必須の完了コマンドを実行してください。"
   workflow_contract: |-
     この実行は非対話の workflow 実行です(guildbotics_execution_mode=workflow)。この prompt が primary contract であり、skill から手順を置き換えたり推測したりしないでください。
-    - 最初に `guildbotics member context --person %{person_id}` を実行し、出力の capabilities セクション(同内容は `guildbotics member help` でも参照可)を、コマンド構文・安全ルール・communication style・ticket/repository/git/chat 書き込み・memory handling・標準作業手順の source of truth としてください。
+    - 最初に `guildbotics member context --person %{person_id}` を実行し、出力の capabilities セクション(共通部分と手順一覧は `guildbotics member help` で再読可)を、コマンド構文・安全ルール・communication style・ticket/repository/git/chat 書き込み・memory handling・標準作業手順の source of truth としてください。
     - isolated member workspace で作業してください。`--workspace-mode current` は決して使わないでください。
     - この実行は非対話です。ユーザーの応答を待ってはいけません。情報が不足している場合は、ticket か PR(ticket/PR コメントまたは review reply)かチャットの thread に質問を投稿し、status `asking` で complete してください。
     - credential・アクセス権・必要文脈の不足で処理できない場合は、以下の指示がその場合に求めるコメントを残し、safe summary を書いて status `blocked` で complete してください。

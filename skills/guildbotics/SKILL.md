@@ -15,7 +15,7 @@ The GuildBotics server must be running on the Hub; the member CLI delegates ever
 "$HOME/.guildbotics/bin/guildbotics" member context --person <person_id>
 ```
 
-Its output is the source of truth for the member's `communication_style`, and its `capabilities` section is the reference for every member command and procedure (`member help` reprints it). Make no ticket, repository, git or chat write before reading it. If it reports no active workspace, ask the user to select one on the Hub's screens. A read-only credential check (`member context --person <person_id> --check-credentials --format json`) is allowed when the user asks for it.
+Its output is the source of truth for the member's `communication_style`, and its `capabilities` section lists commands and procedures. Read each applicable procedure before starting with `"$HOME/.guildbotics/bin/guildbotics" member help --person <person_id> --section "<name>"`. Make no ticket, repository, git or chat write before reading it. If it reports no active workspace, ask the user to select one on the Hub's screens. A read-only credential check (`member context --person <person_id> --check-credentials --format json`) is allowed when the user asks for it.
 
 ## Active Member Session Rules
 
@@ -38,7 +38,7 @@ The user's currently open repository is the shared pair-programming workspace.
 
 ## Starting ticket work in the conversation
 
-- For a human-requested or approved ticket, follow **Creating a ticket** in the member reference. Honor explicit instructions and infer interactive mode, parent and prerequisites independently from completion criteria and related tickets. Clarify conflicts or uncertainty before filing. Include all settings in one create call per ticket and report the links, settings and reasons.
+- Before drafting, proposing or filing a ticket, use `member help --person <person_id> --section "Creating a ticket"`. Honor explicit instructions and infer interactive mode, parent and prerequisites independently from completion criteria and related tickets. Clarify conflicts or uncertainty before filing. Include all settings in one create call per ticket and report the links, settings and reasons.
 - Within the approved ticket scope, separate hands-on checks from implementation that can run in isolation. Obtain approval for additional tickets first. Keep implementation outside interactive ancestry and link necessary prerequisites in execution order (interactive pre-check, implementation, interactive verification). Clarify blocked requests for immediate work before filing.
 - For filing alone use `--lane new --human-approved` and leave unassigned. A parent or blocker otherwise sets the initial progress to Ready. For implementation requested now with no open prerequisites use `--interactive --assignee <active_person_id> --lane in_progress --human-approved` with any applicable parent and blockers. Later changes to interactive mode require a human request or approval for that ticket.
 - When the user asks to work on an existing ticket, read it first. Leave a closed ticket alone and say reopening is a human decision. If someone else is assigned, ask before changing anything. Otherwise apply in ONE `member ticket update --url <ticket_url> --interactive --assignee <person_id> --lane in_progress --human-approved`, omitting what is already set (set the ticket's own `--interactive` even when an `interactive_ancestor` applies, since the ancestor can change); keep the current progress (omit `--lane`) while a `blocked_by` ticket is open, and say so. Report the resulting assignee, interactive flag and progress using the screen names; if the update fails, read the ticket again and report its actual state.
@@ -52,11 +52,11 @@ The user's currently open repository is the shared pair-programming workspace.
 
 ## Reviewing a pull request
 
-When asked to review a PR or assess follow-up evidence from its author, follow “Reviewing a pull request” in the capabilities from `member context`.
+When asked to review a PR or assess follow-up evidence from its author, follow “Reviewing a pull request” from `member help --person <person_id> --section "Reviewing a pull request"`.
 
 ## Definition of Done
 
-Before the final reply, finish the standard work procedure in the user's repository: verification, the publishing the user asked for, and memory. While you wait for CI in the turn, compare the `feedback` of every `repository/pr_checks` read with the first one; when it changes, stop waiting, answer the new feedback with the Handling review feedback procedure, publish any fix, and wait again from the latest `feedback`.
+Before the final reply, finish the standard work procedure in the user's repository: verification, the publishing the user asked for, and memory. While you wait for CI in the turn, compare the `feedback` of every `repository/pr_checks` read with the first one; when it changes, stop waiting, read “Handling review feedback” and “Fixing the cause of a finding” with `member help --person <person_id> --section "<name>"`, answer the new feedback, publish any fix, and wait again from the latest `feedback`.
 
 When the user asks the member to remember, correct or archive something, do it with `member memory ... --person <person_id>`.
 

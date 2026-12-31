@@ -80,8 +80,8 @@ func (s *session) repository(request protocol.MemberRequest, incoming io.Reader)
 		}
 		var err error
 		agent, err = s.agent(kind)
-		if err == nil && s.holder != "" && !p.ReadOnly {
-			err = s.claimWrite(agent)
+		if err == nil && !p.ReadOnly {
+			err = s.checkWrite(agent)
 		}
 		return agent, err
 	}

@@ -125,6 +125,8 @@ en:
   option_choice: "The option value is not one of the allowed choices: %{option}."
   option_integer: "Specify an integer within the allowed range: %{option}."
   option_required: "A required option is missing: %{option}."
+  procedure_unknown: "Unknown procedure. Available names are %{names}."
+  procedure_required: "No write was made. Follow these steps before retrying.\n\n%{steps}"
   person_mismatch: "Member commands must act as the bound member."
   human_subject: "A human member cannot be used as an AI execution subject."
   context_invalid: "The member context is invalid."

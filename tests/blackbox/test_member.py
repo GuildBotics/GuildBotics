@@ -11,6 +11,7 @@ from tests.blackbox.harness import PERSON, REPOSITORY, TRACKER
 
 
 def test_ticket_create_read_and_comment(stack):
+    stack.cli("member", "help", "--person", PERSON, "--section", "Creating a ticket")
     created = stack.member(
         "ticket",
         "create",
@@ -150,6 +151,7 @@ def test_ticket_attachment_transfers_the_callers_file(
     )
     assert attachment["name"] == source.name
     assert attachment["markdown"] == f"{prefix}({attachment['url']})"
+    stack.cli("member", "help", "--person", PERSON, "--section", "Creating a ticket")
     created = stack.member(
         "ticket",
         "create",

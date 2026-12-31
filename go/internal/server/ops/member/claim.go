@@ -161,6 +161,15 @@ func (s *session) pullClaim(code *branvil.Agent, url string, ownerOnly bool) ([2
 		return work, err
 	}
 	author := strings.EqualFold(p.Author, s.person.PersonID)
+	feedback := s.answersFeedback() && author && len(p.Unanswered) > 0
+	if feedback {
+		if err := s.requireProcedures(handling, fixing); err != nil {
+			return work, err
+		}
+	}
+	if s.holder == "" {
+		return work, nil
+	}
 	if !author && !ownerOnly {
 		return [2]string{"pull_request_review", p.URL}, s.claim("pull_request_review", p.URL)
 	}
@@ -181,7 +190,9 @@ func (s *session) pullClaim(code *branvil.Agent, url string, ownerOnly bool) ([2
 		return work, s.forward(p.Author, kind, subject, refusal)
 	}
 	work = [2]string{kind, subject}
-	if len(p.Unanswered) > 0 && !s.service.Boundary.Owns(s.holder, execution.Item(s.service.Workspace, s.person.PersonID, kind, subject)) {
+	// Interactive replies and pushes can take the normal reservation after
+	// reading the procedures. Chat still forwards to pending author work.
+	if len(p.Unanswered) > 0 && (s.invocation != nil || !feedback) && !s.service.Boundary.Owns(s.holder, execution.Item(s.service.Workspace, s.person.PersonID, kind, subject)) {
 		return work, s.forward(s.person.PersonID, kind, subject, capability.Refusal("cli.member.work_busy", "person", s.person.PersonID, "kind", kind, "url", subject))
 	}
 	if kind == "ticket" {
@@ -224,9 +235,37 @@ func (s *session) branchClaim(code *branvil.Agent, repo, branch string) ([2]stri
 	return work, branchErr
 }
 
-func (s *session) claimWrite(a *branvil.Agent) error {
+func (s *session) answersFeedback() bool {
+	switch s.command.Name {
+	case "pr reply", "pr comment", "git push", "git publish":
+		return true
+	}
+	return false
+}
+
+func (s *session) checkWrite(a *branvil.Agent) error {
 	p := s.command
 	url := p.Text("url")
+	switch p.Name {
+	case "ticket create":
+		return s.requireProcedures(creating)
+	case "pr review", "pr review-comment":
+		if err := s.requireProcedures(reviewing); err != nil {
+			return err
+		}
+	case "pr create":
+		if p.Text("draft") == "true" {
+			if err := s.requireProcedures(collecting); err != nil {
+				return err
+			}
+		}
+	case "pr reply", "pr comment":
+		_, err := s.pullClaim(a, url, false)
+		return err
+	}
+	if s.holder == "" {
+		return nil
+	}
 	switch p.Name {
 	case "ticket update", "ticket comment", "ticket reaction add":
 		return s.ticketClaim(a, url, p.Name == "ticket update")
@@ -237,7 +276,7 @@ func (s *session) claimWrite(a *branvil.Agent) error {
 			return err
 		}
 		s.branchWork = work
-	case "pr update", "pr comment", "pr reaction add", "pr reply", "pr review", "pr review-comment":
+	case "pr update", "pr reaction add", "pr review", "pr review-comment":
 		if _, err := s.pullClaim(a, url, p.Name == "pr update"); err != nil {
 			return err
 		}

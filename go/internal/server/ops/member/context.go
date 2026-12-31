@@ -45,10 +45,14 @@ func (s *session) context() (answer, error) {
 		}
 		roster = append(roster, map[string]any{"person_id": id, "name": textAt(person, "name"), "person_type": textAt(person, "person_type"), "services": services})
 	}
+	capabilities, err := s.capabilities()
+	if err != nil {
+		return answer{}, err
+	}
 	output := map[string]any{
 		"person_id": s.person.PersonID, "name": s.person.Name, "person_type": s.person.PersonType,
 		"is_active": s.person.IsActive, "speaking_style": textAt(member, "speaking_style"),
-		"communication_style": communicationStyle(member), "roster": roster, "memory": context, "capabilities": reference(),
+		"communication_style": communicationStyle(member), "roster": roster, "memory": context, "capabilities": capabilities,
 	}
 	if s.command.Flag("check-credentials") {
 		if chat, service, err := s.chatService(); err == nil {

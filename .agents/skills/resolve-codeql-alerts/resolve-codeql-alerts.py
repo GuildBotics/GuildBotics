@@ -349,6 +349,7 @@ class Host:
 
     def __init__(self, call: Callable[..., Any], person: str) -> None:
         self._call, self.person = call, person
+        self._ticket_steps = False
 
     def op(self, operation: str, **arguments: Any) -> Any:
         try:
@@ -358,6 +359,9 @@ class Host:
             raise known.get(error.category, Delay)(str(error)) from error
 
     def member(self, *arguments: str, content: str | None = None) -> Any:
+        if arguments[:2] == ("ticket", "create") and not self._ticket_steps:
+            self.member("help", "--section", "Creating a ticket")
+            self._ticket_steps = True
         command = [*arguments, "--person", self.person]
         if content is not None:
             command.append("--content-stdin")
@@ -367,6 +371,8 @@ class Host:
             raise Delay(str(error)) from error
         if result["exit_code"]:
             raise Delay(f"{' '.join(arguments[:2])}: {result['stderr'].strip()}")
+        if arguments[0] == "help":
+            return result["stdout"]
         return json.loads(result["stdout"])
 
     def pages(self, group: str, resource: str, subject: str, **params: Any) -> list:

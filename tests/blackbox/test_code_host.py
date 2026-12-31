@@ -6,6 +6,7 @@ from tests.blackbox.harness import PERSON
 
 
 def create_ticket(stack, title, *options):
+    stack.cli("member", "help", "--person", PERSON, "--section", "Creating a ticket")
     return stack.member(
         "ticket",
         "create",

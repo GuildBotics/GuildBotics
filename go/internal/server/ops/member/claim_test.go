@@ -192,6 +192,8 @@ func TestChatClaimsPullWithTwoAssignedTickets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	readProcedure(t, e.s, inv, handling)
+	wantProcedures(t, e.operation(inv, "answer", "pr", "reply", "--url", url, "--reply-target-id", comment.View.ID), fixing)
 	responseObject(t, e.operation(inv, "answer", "pr", "reply", "--url", url, "--reply-target-id", comment.View.ID))
 	if r := e.operation(nil, "", "pr", "update", "--url", url, "--title", "wrong"); r.ExitCode == 0 {
 		t.Fatal(r)
@@ -214,6 +216,7 @@ func TestReviewRepliesRemainIndependentOfAuthorWork(t *testing.T) {
 	if r := e.operation(inv, "", "pr", "update", "--url", url, "--title", "wrong"); r.ExitCode == 0 {
 		t.Fatal(r)
 	}
+	readProcedure(t, e.s, inv, reviewing)
 	inline := responseObject(t, e.operation(inv, "question", "pr", "review-comment", "--url", url, "--head", head, "--path", "file", "--side", "RIGHT", "--line", "1"))
 	id := inline["id"].(string)
 	reply, err := other.Reply(t.Context(), url, id, "answer")
