@@ -28,8 +28,9 @@ type CICheck struct {
 	DetailsURL     *string         `json:"details_url,omitzero"`
 	// Details are why the check is where it is (a failure reason,
 	// "superseded", "no runner", "waiting for room in the queue", ...).
-	Details           *string  `json:"details,omitzero"`
-	CIDisabledRunners []string `json:"ci_disabled_runners,omitempty"`
+	Details           *string    `json:"details,omitzero"`
+	CIDisabledRunners []string   `json:"ci_disabled_runners,omitempty"`
+	Notices           []CINotice `json:"notices,omitempty"`
 	// AwaitedRunners are the disconnected runners a queued check waits for.
 	AwaitedRunners []string    `json:"awaited_runners,omitempty"`
 	ArtifactNames  []string    `json:"artifact_names"`

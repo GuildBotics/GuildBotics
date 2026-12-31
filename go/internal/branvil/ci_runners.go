@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -187,18 +188,18 @@ func (a *App) SweepCI(ctx context.Context) error {
 		lastText = max(lastText, seen.lastSeenAt)
 	}
 	if !startupGrace && time.Since(lastContact) >= absent {
+		silent := "runners_silent"
 		if lastText == "" {
-			lastText = "none since GuildBotics started"
+			silent = "runners_never_seen"
 		}
-		details := fmt.Sprintf("No CI runner has contacted the server for %d s (last contact: %s). Start `guildbotics runner`", absentSecs, lastText)
 		at := now()
 		before := Earlier(at, absentSecs)
 		changed, err := write(a.Store, func(w *store.Writer) ([][2]string, error) {
-			return FailUnavailable(w, before, at, func(x *Attempt) *string {
+			return FailUnavailable(w, before, at, func(x *Attempt) []CINotice {
 				if len(a.awaitedRunners(x, reports)) > 0 {
 					return nil
 				}
-				return ptr(fmt.Sprintf("%s; missing %s", details, imageText(&x.Job)))
+				return []CINotice{{silent, map[string]string{"secs": strconv.FormatUint(absentSecs, 10), "last": lastText, "image": x.Job.Image}}}
 			})
 		})
 		if err != nil {
@@ -224,32 +225,24 @@ func (a *App) SweepCI(ctx context.Context) error {
 		at := now()
 		before := Earlier(at, absentSecs)
 		changed, err := write(a.Store, func(w *store.Writer) ([][2]string, error) {
-			return FailUnavailable(w, before, at, func(x *Attempt) *string {
+			return FailUnavailable(w, before, at, func(x *Attempt) []CINotice {
 				if slices.ContainsFunc(available, x.matchesImage) ||
 					len(a.awaitedRunners(x, reports)) > 0 {
 					return nil
 				}
-				var reasons []string
+				notices := []CINotice{{"image_unavailable", map[string]string{"image": x.Job.Image}}}
 				for _, r := range live {
-					detail := "runner version or executor unavailable"
+					key := "runner_unavailable"
 					missingIsolation := x.Job.OS == ci.Windows && x.Network && slices.ContainsFunc(r.report.Images, func(i ci.Image) bool { return i.Runs(&x.Job) && !i.PublicNetwork })
 					if r.report.CanRun() && !missingIsolation {
-						detail = "image not cached"
-						if r.report.ExecutorDetail != nil {
-							detail += " (" + *r.report.ExecutorDetail + ")"
-						}
-					} else if r.report.ExecutorDetail != nil {
-						detail = *r.report.ExecutorDetail
+						key = "runner_image_missing"
 					}
-					reasons = append(reasons, fmt.Sprintf("runner %s (CPU %s): %s", r.name, r.report.Architecture, detail))
+					notices = append(notices, CINotice{key, map[string]string{"runner": r.name, "cpu": r.report.Architecture}})
+					if detail := r.report.DetailFor(x.Job.OS); detail != nil {
+						notices = append(notices, CINotice{"runner_diagnostic", map[string]string{"detail": cut(*detail)}})
+					}
 				}
-				details := fmt.Sprintf("No ready CI runner can execute %s: %s. Check runner diagnostics for executor/synchronization failures",
-					imageText(&x.Job), strings.Join(reasons, "; "))
-				if x.Job.OS != "" {
-					return &details
-				}
-				return ptr(fmt.Sprintf("%s. Register this CPU's archive under Settings → Agent execution environment or `guildbotics environment image load --ci`, or for registry images run `guildbotics runner pull %s` on that runner",
-					details, x.Job.Image))
+				return append(notices, registerImage(&x.Job))
 			})
 		})
 		if err != nil {
@@ -536,11 +529,6 @@ func (a *App) onlineAlternatives(r *store.Reader, runner string) ([]ClaimRunner,
 			RAMUnsupportedImages: seen.report.RAMUnsupportedImages})
 	}
 	return out, nil
-}
-
-// imageText names job's image, and its OS unless that is Linux.
-func imageText(job *ci.JobDef) string {
-	return strings.TrimSpace(job.OS + " image " + job.Image)
 }
 
 // matchingRunners are the enabled runners that can run this attempt.
@@ -986,8 +974,8 @@ func (a *App) RunnerDiagnostics(requiredImages []string) (*RunnerDiagnostics, er
 			r := enabled[i]
 			view.Detail = fmt.Sprintf("%s reported version %s, which differs from the Hub.", r.name, r.report.Version)
 			view.VersionMismatch = &VersionMismatch{r.name, r.report.Version}
-		} else if i := slices.IndexFunc(enabled, func(r runnerSeen) bool { return r.report.ExecutorDetail != nil }); i >= 0 {
-			view.Detail = *enabled[i].report.ExecutorDetail
+		} else if i := slices.IndexFunc(enabled, func(r runnerSeen) bool { return r.report.Detail() != nil }); i >= 0 {
+			view.Detail = *enabled[i].report.Detail()
 		}
 	}
 	for _, m := range members {
@@ -1015,7 +1003,7 @@ func (a *App) RunnerDiagnostics(requiredImages []string) (*RunnerDiagnostics, er
 			report := seen.report
 			row.LastSeenAt, row.Version, row.VersionMatches = ptr(seen.lastSeenAt), ptr(report.Version), ptr(report.MatchesHubVersion())
 			row.MaxJobs, row.Executor, row.ExecutorState = ptr(report.MaxJobs), ptr(report.Executor), ptr(report.ExecutorState)
-			row.ExecutorDetail, row.Architecture, row.Machine = report.ExecutorDetail, ptr(report.Architecture), report.Machine
+			row.ExecutorDetail, row.Architecture, row.Machine = report.Detail(), ptr(report.Architecture), report.Machine
 			if row.MemberRunsEnabled && row.Connection == "online" && report.MatchesHubVersion() && report.MemberRuns != nil {
 				row.MemberRunPreparation = report.MemberRuns.Preparation
 			}

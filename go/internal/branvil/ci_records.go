@@ -2,6 +2,7 @@ package branvil
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
@@ -350,6 +351,31 @@ type RunnerRecovery struct {
 	SuccessfulRunner string `json:"successful_runner"`
 }
 
+// CINotice is a sentence of the CI message catalog (ciMessage) and what it
+// names; the GUI shows it in its own language.
+type CINotice struct {
+	Key    string            `json:"key"`
+	Params map[string]string `json:"params"`
+}
+
+// noticeText is notices in English.
+func noticeText(notices []CINotice) string {
+	texts := make([]string, len(notices))
+	for i, n := range notices {
+		var values []string
+		for name, value := range n.Params {
+			values = append(values, "{{"+name+"}}", value)
+		}
+		texts[i] = strings.NewReplacer(values...).Replace(ciMessage(n.Key))
+	}
+	return strings.Join(texts, " ")
+}
+
+// registerImage is how to give a runner the image of job.
+func registerImage(job *ci.JobDef) CINotice {
+	return CINotice{"register_" + cmp.Or(job.OS, "linux") + "_image", map[string]string{"image": job.Image}}
+}
+
 // Attempt is one try of one job.
 type Attempt struct {
 	VerifiedSHA     *string                     `json:"verified_sha"`
@@ -390,6 +416,8 @@ type Attempt struct {
 	Conclusion        *string  `json:"conclusion"`
 	Details           *string  `json:"details"`
 	CIDisabledRunners []string `json:"ci_disabled_runners"`
+	// Notices are why no runner could start it, which Details says in English.
+	Notices []CINotice `json:"notices,omitempty"`
 	// LeaseHash is the hex SHA-256 of the current lease (the lease itself
 	// is only given to the runner that claimed the attempt).
 	LeaseHash       *string `json:"lease_hash"`

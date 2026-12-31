@@ -1655,6 +1655,10 @@ func Finish(w *store.Writer, id, lease, conclusion string, details *string, info
 			next.RetryDecision = old.RetryDecision
 		}
 	} else {
+		if info.ImageMissing {
+			a.Notices = []CINotice{{"claimed_image_missing", map[string]string{"image": a.Job.Image, "runner": *a.Runner}}, registerImage(&a.Job)}
+			details = ptr(noticeText(a.Notices))
+		}
 		conclude(&a, conclusion, details, now)
 		a.ReusedFrom = info.ReusedFrom
 	}
@@ -2073,26 +2077,27 @@ func canFailWithoutRunner(a *Attempt) bool {
 
 // FailUnavailable concludes `startup_failure` for the queued attempts
 // created before before (no runner took them in time) for which reason has
-// details, except retries already waiting for a runner.
-func FailUnavailable(w *store.Writer, before, now string, reason func(*Attempt) *string) ([][2]string, error) {
+// notices, except retries already waiting for a runner.
+func FailUnavailable(w *store.Writer, before, now string, reason func(*Attempt) []CINotice) ([][2]string, error) {
 	return FailUnavailableAttempts(w, now, func(a *Attempt) (*Unavailable, error) {
 		if a.CreatedAt >= before || !canFailWithoutRunner(a) {
 			return nil, nil
 		}
-		details := reason(a)
-		if details == nil {
+		notices := reason(a)
+		if len(notices) == 0 {
 			return nil, nil
 		}
-		return &Unavailable{Details: *details}, nil
+		return &Unavailable{Details: noticeText(notices), Notices: notices}, nil
 	})
 }
 
 // Unavailable is why no runner can take a queued attempt: no runner took it
-// in time (Details), or the runners for CI are disabled (Disabled: Details
-// is then the locale's runners_disabled message naming Runners, which the
-// attempt records).
+// in time (Notices, with their text in Details), or the runners for CI are
+// disabled (Disabled: Details is then the locale's runners_disabled message
+// naming Runners, which the attempt records).
 type Unavailable struct {
 	Details  string
+	Notices  []CINotice
 	Disabled bool
 	Runners  []string
 }
@@ -2153,9 +2158,9 @@ func FailUnavailableAttempts(w *store.Writer, now string, reason func(*Attempt) 
 		}
 		details := why.Details
 		if !why.Disabled {
-			details = cut(fmt.Sprintf("%s; %s.", why.Details, old.recoveryHint(next)))
+			details = cut(fmt.Sprintf("%s; %s.", strings.TrimSuffix(why.Details, "."), old.recoveryHint(next)))
 		}
-		a.Details = &details
+		a.Details, a.Notices = &details, why.Notices
 		if err := putAttempt(w, old, &a); err != nil {
 			return nil, err
 		}

@@ -17,8 +17,10 @@ import (
 
 	"guildbotics/go/internal/branvil/branviltest"
 	"guildbotics/go/internal/runner"
+	"guildbotics/go/internal/runner/ci"
 	"guildbotics/go/internal/runner/executor"
 	"guildbotics/go/internal/runner/executor/executortest"
+	"guildbotics/go/internal/runner/native"
 	"guildbotics/go/internal/runner/workspace"
 )
 
@@ -149,6 +151,63 @@ func TestSynchronizationDoesNotBlockCachedJobsOrRunnerReports(t *testing.T) {
 		if err := ended(t, served); err == nil {
 			t.Errorf("blocked %v: the runner served on", blocked)
 		}
+	}
+}
+
+// A job whose image no runner has says how to register it, with the
+// diagnostics of its own OS alone.
+func TestAJobWithoutItsImageExplainsItsOwnOS(t *testing.T) {
+	t.Parallel()
+	world := branviltest.NewWorld(t, func(data string) {
+		branviltest.SetCIConfig(t, data, map[string]any{"runner_absent_secs": 2})
+	})
+	token := world.Member(world.Owner, "runner1", "runner")
+	head := world.PushChange("ci", ".guildbotics-ci.toml",
+		"[[jobs]]\nname = 'linux'\nimage = 'absent'\ncommands = ['echo ok']\n\n[[jobs]]\nname = 'windows'\nos = 'windows'\nimage = 'absent'\ncommands = ['echo ok']\n")
+	world.OpenPull("ci", []any{})
+	w := &runnerWorld{world, head, runner.NewRunner(runner.NewAPI(world.URL, token, nil), filepath.Join(world.Dir, "runner"), branviltest.GitPath(t))}
+	home := t.TempDir()
+	both := runner.WithNative(executortest.NewFake(), &native.HyperV{Home: home, Language: "en"})
+	branviltest.Eventually(t, "both jobs fail to start", func() bool {
+		w.once(both)
+		return w.check("linux").S("conclusion") == "startup_failure" && w.check("windows").S("conclusion") == "startup_failure"
+	})
+	for _, os := range []string{"linux", "windows"} {
+		check := w.check(os)
+		notices := w.Job(check.S("attempt_id")).Items("notices")
+		if len(notices) == 0 || len(check.Items("notices")) != len(notices) {
+			t.Errorf("%s: notices of the check %v, of the job %v", os, check, notices)
+			continue
+		}
+		if last := notices[len(notices)-1]; last.S("key") != "register_"+os+"_image" || last.S("params", "image") != "absent" {
+			t.Errorf("%s: %v", os, last)
+		}
+		for _, native := range []string{"No Windows CI image is registered", home} {
+			if strings.Contains(check.S("details"), native) != (os == "windows") {
+				t.Errorf("%s: %q in %s", os, native, check.S("details"))
+			}
+		}
+	}
+}
+
+// lostImage is an executor whose image went after the runner reported it.
+type lostImage struct{ *executortest.Fake }
+
+func (lostImage) ResolveImage(context.Context, *ci.JobDef, chan<- []byte) (string, *executor.ImageLock, error) {
+	return "", nil, nil
+}
+
+func TestAnImageThatWentAfterTheClaimSaysHowToRegisterIt(t *testing.T) {
+	t.Parallel()
+	w := newRunnerWorld(t, "[[jobs]]\nname = 'test'\nimage = 'alpine'\ncommands = ['echo ok']\n", 3, nil)
+	if !w.once(lostImage{executortest.NewFake()}) {
+		t.Fatal("nothing claimed")
+	}
+	check := w.check("test")
+	if check.S("conclusion") != "startup_failure" || !strings.Contains(check.S("details"), "guildbotics runner pull alpine") ||
+		check.S("notices", 0, "key") != "claimed_image_missing" || check.S("notices", 0, "params", "runner") != "runner1" ||
+		check.S("notices", 1, "key") != "register_linux_image" {
+		t.Errorf("check: %v", check)
 	}
 }
 

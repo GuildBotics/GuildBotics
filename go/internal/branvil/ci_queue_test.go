@@ -547,7 +547,7 @@ func TestQueuedAttemptsFailToStartWithoutARunner(t *testing.T) {
 		t.Errorf("failed %v", changed)
 	}
 	l := latestIn(t, s, "s1")
-	if *l[0].Conclusion != "startup_failure" || *l[0].Details != "no runner; retry the job." {
+	if *l[0].Conclusion != "startup_failure" || *l[0].Details != "Diagnostics: no runner; retry the job." {
 		t.Errorf("latest %+v", l[0])
 	}
 	// Retry makes attempt 2.

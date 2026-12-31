@@ -110,7 +110,9 @@ func retry(w *store.Writer, id string, queueMax int, now string) (*Attempt, erro
 // failQueued concludes `startup_failure` for queued attempts created before
 // before (no runner took them in time).
 func failQueued(w *store.Writer, before, details, now string) ([][2]string, error) {
-	return FailUnavailable(w, before, now, func(*Attempt) *string { return &details })
+	return FailUnavailable(w, before, now, func(*Attempt) []CINotice {
+		return []CINotice{{"runner_diagnostic", map[string]string{"detail": details}}}
+	})
 }
 
 // pendingCount is the queued attempts, up to limit.

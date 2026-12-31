@@ -246,14 +246,14 @@ func (r *Runner) claim(ctx context.Context, e executor.Executor, accept bool, ma
 			images = inventory.Images
 		}
 	}
+	var nativeDetail *string
 	if both, ok := e.(executors); ok {
 		own := both.native.Inventory()
 		images = append(images, own.Images...)
 		health.Ready = health.Ready || len(own.Images) > 0
-		if health.Detail != "" && own.Detail != "" {
-			health.Detail += "; "
+		if own.Detail != "" {
+			nativeDetail = &own.Detail
 		}
-		health.Detail += own.Detail
 	}
 	if sync := r.currentSyncDetail(); health.Ready && sync != "" {
 		if health.Detail != "" {
@@ -263,7 +263,7 @@ func (r *Runner) claim(ctx context.Context, e executor.Executor, accept bool, ma
 	}
 	report := ci.RunnerReport{
 		Version: base.BuildVersion(), MaxJobs: maxJobs, Architecture: ci.Architecture(), Executor: e.Name(),
-		ExecutorState: ci.ExecutorUnavailable, Images: images, Accept: accept, RunningJobs: uint64(runningJobs),
+		ExecutorState: ci.ExecutorUnavailable, NativeDetail: nativeDetail, Images: images, Accept: accept, RunningJobs: uint64(runningJobs),
 	}
 	if health.Ready {
 		report.ExecutorState = ci.ExecutorReady
@@ -475,9 +475,8 @@ func (r *Runner) work(ctx, job context.Context, e executor.Executor, health exec
 	case digest == "" && c.ReuseOnly:
 		return "deferred", nil, ci.ResultInfo{}
 	case digest == "":
-		why := fmt.Sprintf("The image %s is not in the runner's image cache (jobs never pull); pull or load it under Settings → Agent execution environment for the runner on the Hub, or run `guildbotics runner pull %s` on the runner's machine.", def.Image, def.Image)
-		say(why)
-		return ended("startup_failure", why)
+		say("image " + def.Image + " is not in the runner's image cache")
+		return "startup_failure", nil, ci.ResultInfo{ImageMissing: true}
 	}
 	say("image " + def.Image + " is " + digest)
 	info := ci.ResultInfo{ImageDigest: &digest}

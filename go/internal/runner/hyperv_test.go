@@ -128,10 +128,10 @@ func TestRunnerReportsEachAvailableOS(t *testing.T) {
 		if report.CanRun() != (tc.linux || tc.win) || report.MaxJobs != 3 || have[""] != tc.linux || have[ci.Windows] != tc.win {
 			t.Fatalf("%+v: %+v", tc, report)
 		}
-		if tc.win && !tc.network && (report.ExecutorDetail == nil || !strings.Contains(*report.ExecutorDetail, "test NAT unavailable")) {
+		if tc.win && !tc.network && (report.NativeDetail == nil || !strings.Contains(*report.NativeDetail, "test NAT unavailable")) {
 			t.Fatal(report)
 		}
-		if !tc.win && (report.ExecutorDetail == nil || !strings.Contains(*report.ExecutorDetail, "HCS unavailable")) {
+		if !tc.win && (report.NativeDetail == nil || !strings.Contains(*report.NativeDetail, "HCS unavailable")) {
 			t.Fatal(report)
 		}
 	}

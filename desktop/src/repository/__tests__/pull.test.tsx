@@ -1267,22 +1267,46 @@ describe("pull request review", () => {
     expect(await within(header).findByRole("alert")).toHaveTextContent("Retry failed");
   });
 
+  const disabled = { ci_disabled_runners: ["worker"] };
+  const missingImage = {
+    notices: [
+      { key: "image_unavailable", params: { image: "alpine:3.22" } },
+      { key: "runner_image_missing", params: { runner: "worker", cpu: "amd64" } },
+      { key: "register_windows_image", params: { image: "alpine:3.22" } },
+    ],
+  };
   it.each([
     [
+      "the disabled runner",
       "en",
+      disabled,
       "CI is off on every runner that can take this job (worker). Turn CI on in Settings → Machines, then retry.",
     ],
     [
+      "the disabled runner",
       "ja",
+      disabled,
       "このジョブを取れるランナー（worker）はすべて CI が OFF です。設定 → マシンで ON にしてから、やり直してください。",
     ],
-  ] as const)("shows the disabled runner and recovery action in %s", async (language, reason) => {
+    [
+      "the missing image",
+      "en",
+      missingImage,
+      "No connected CI runner can use the image alpine:3.22 of this job. Runner worker (CPU amd64): the image is not registered. Register the Windows image alpine:3.22 on a Windows runner as the hub-operations skill describes, then retry.",
+    ],
+    [
+      "the missing image",
+      "ja",
+      missingImage,
+      "このジョブのイメージ alpine:3.22 を使える CI のランナーが、接続中のランナーにありません。 ランナー worker（CPU amd64）: イメージが登録されていません。 hub-operations スキルの手順で、Windows のランナーに Windows 用のイメージ alpine:3.22 を登録してから、やり直してください。",
+    ],
+  ] as const)("shows %s and recovery action in %s", async (_, language, why, reason) => {
     const failed = {
       status: "completed",
       conclusion: "startup_failure",
       attempt: 1,
       runner: null,
-      ci_disabled_runners: ["worker"],
+      ...why,
       details: "diagnostic fallback",
     };
     fakeApi(

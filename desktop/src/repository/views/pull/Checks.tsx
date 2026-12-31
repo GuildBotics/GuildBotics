@@ -608,10 +608,19 @@ function useCheckReason() {
   return ({
     details,
     ci_disabled_runners,
+    notices,
     awaited_runners,
-  }: Pick<Check, "ci_disabled_runners" | "awaited_runners"> & { details?: string | null }) => {
+  }: Pick<Check, "ci_disabled_runners" | "notices" | "awaited_runners"> & {
+    details?: string | null;
+  }) => {
     const names = (runners: string[]) => ({ names: runners.map((name) => label(name)).join(", ") });
     if (ci_disabled_runners) return t("ci.runnersDisabled", names(ci_disabled_runners));
+    if (notices)
+      return notices
+        .map(({ key, params }) =>
+          t(`ci.notice.${key}`, { ...params, runner: label(params.runner ?? "") }),
+        )
+        .join(" ");
     if (awaited_runners) return t("ci.awaitedRunners", names(awaited_runners));
     return details;
   };
@@ -640,6 +649,7 @@ function CheckRow({
   const reason = useCheckReason()({
     details: job.data?.details ?? check.details,
     ci_disabled_runners: job.data?.ci_disabled_runners ?? check.ci_disabled_runners,
+    notices: job.data?.notices ?? check.notices,
     awaited_runners: check.awaited_runners,
   });
   const runner = check.runner ? `${t("ci.runner")}: ${label(check.runner)}` : undefined;

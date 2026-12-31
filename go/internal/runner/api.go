@@ -461,7 +461,8 @@ func (a *API) Finish(ctx context.Context, c *Claim, conclusion string, details *
 		ReusedFrom    *string              `json:"reused_from"`
 		CacheKey      *string              `json:"cache_key"`
 		ReleasePoints []string             `json:"release_points"`
+		ImageMissing  bool                 `json:"image_missing,omitzero"`
 	}{c.Lease, conclusion, details, info.ImageDigest, info.PeakMemoryMiB, info.Resources, info.ReusedFrom,
-		info.CacheKey, releasePoints}}, nil)
+		info.CacheKey, releasePoints, info.ImageMissing}}, nil)
 	return err
 }

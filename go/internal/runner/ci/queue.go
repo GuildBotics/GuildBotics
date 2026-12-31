@@ -96,6 +96,9 @@ type ResultInfo struct {
 	Resources     *AttemptResources `json:"resources"`
 	ReusedFrom    *string           `json:"reused_from"`
 	CacheKey      *string           `json:"cache_key"`
+	// ImageMissing is that the job did not start for want of its image in
+	// the runner's cache; the Hub words the reason.
+	ImageMissing bool `json:"image_missing"`
 }
 
 // ReleasePointMarker is what a line of a job's output starts with to make

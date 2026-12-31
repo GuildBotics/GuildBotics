@@ -428,6 +428,22 @@ type RetryWait =
   | ({ reason: "resources" } & ResourceShortfall)
   | { reason: "prefer_other"; until: string };
 
+/** A sentence on why no runner could start a job, and what it names. */
+export interface CINotice {
+  key:
+    | "runners_silent"
+    | "runners_never_seen"
+    | "image_unavailable"
+    | "claimed_image_missing"
+    | "runner_image_missing"
+    | "runner_unavailable"
+    | "runner_diagnostic"
+    | "register_linux_image"
+    | "register_windows_image"
+    | "register_macos_image";
+  params: Record<string, string>;
+}
+
 export interface Check {
   runner_recovery?: RunnerRecovery | null;
   path_skip?: PathSkip | null;
@@ -440,6 +456,7 @@ export interface Check {
   details_url?: string;
   details?: string;
   ci_disabled_runners?: string[];
+  notices?: CINotice[];
   awaited_runners?: string[];
   reused_from?: ReusedFrom;
   started_at?: string;
@@ -562,6 +579,7 @@ export interface Job {
   finished_at: string | null;
   details: string | null;
   ci_disabled_runners?: string[];
+  notices?: CINotice[];
   awaited_runners?: string[];
   artifact_names: string[];
   reused_from: ReusedFrom | null;

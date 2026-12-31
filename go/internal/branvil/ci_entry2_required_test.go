@@ -245,14 +245,14 @@ func TestWindowsNetworkFailureReportsIsolationDiagnostic(t *testing.T) {
 	t.Parallel()
 	w := bt.NewWorld(t, func(data string) { bt.SetCIConfig(t, data, map[string]any{"runner_absent_secs": 2}) })
 	r, n, report := windowsNetworkJob(t, w)
-	report.ExecutorDetail = new("dedicated NAT is missing")
+	report.NativeDetail = new("dedicated NAT is missing")
 	bt.Eventually(t, "a Windows job without isolation shows the runner diagnostic", func() bool {
 		if got := r.ClaimWith(report); got != nil {
 			t.Fatalf("unexpected claim: %v", got)
 		}
 		return testCheck(t, w, n).S("conclusion") == "startup_failure"
 	})
-	if details := testCheck(t, w, n).S("details"); !strings.Contains(details, *report.ExecutorDetail) || strings.Contains(details, "image not cached") {
+	if details := testCheck(t, w, n).S("details"); !strings.Contains(details, *report.NativeDetail) || strings.Contains(details, "the image is not registered") {
 		t.Errorf("startup failure: %s", details)
 	}
 }

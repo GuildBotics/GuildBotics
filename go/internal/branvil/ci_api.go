@@ -59,6 +59,8 @@ type AttemptView struct {
 	Details         *string                     `json:"details"`
 	// CIDisabledRunners is left out when empty.
 	CIDisabledRunners []string `json:"ci_disabled_runners,omitempty"`
+	// Notices is left out when empty.
+	Notices []CINotice `json:"notices,omitempty"`
 	// AwaitedRunners is left out when empty.
 	AwaitedRunners  []string `json:"awaited_runners,omitempty"`
 	CancelRequested bool     `json:"cancel_requested"`
@@ -113,7 +115,7 @@ func (a *App) attemptView(x *Attempt) (*AttemptView, error) {
 		Attempt: x.Number, Runner: x.Runner, SHA: x.SHA, ImageDigest: x.ImageDigest, Allocation: x.Allocation,
 		RunnerClaim: x.RunnerClaim, PeakMemoryMiB: x.PeakMemoryMiB, Resources: x.Resources, Spaces: x.Spaces,
 		ReusedFrom: a.reusedFrom(x, &s.source), Status: x.Status, Conclusion: x.Conclusion, Details: s.details,
-		CIDisabledRunners: x.CIDisabledRunners, AwaitedRunners: a.awaitedRunners(x, nil), CancelRequested: x.CancelRequested, CreatedAt: x.CreatedAt,
+		CIDisabledRunners: x.CIDisabledRunners, Notices: x.Notices, AwaitedRunners: a.awaitedRunners(x, nil), CancelRequested: x.CancelRequested, CreatedAt: x.CreatedAt,
 		StartedAt: x.StartedAt, FinishedAt: x.FinishedAt, ArtifactNames: names, LogBytes: a.LogSize(x.ID)}, nil
 }
 
@@ -962,6 +964,7 @@ type FinishInput struct {
 	ReusedFrom    *string              `json:"reused_from,omitzero"`
 	CacheKey      *string              `json:"cache_key,omitzero"`
 	ReleasePoints []string             `json:"release_points,omitzero"`
+	ImageMissing  bool                 `json:"image_missing,omitzero"`
 }
 
 // FinishAttempt records the result of attempt id, with the failing tests of
@@ -985,7 +988,7 @@ func (a *App) FinishAttempt(ctx context.Context, c *caller, id string, input Fin
 		}
 		at := now()
 		info := ci.ResultInfo{ImageDigest: input.ImageDigest, PeakMemoryMiB: input.PeakMemoryMiB, Resources: input.Resources,
-			ReusedFrom: input.ReusedFrom, CacheKey: input.CacheKey}
+			ReusedFrom: input.ReusedFrom, CacheKey: input.CacheKey, ImageMissing: input.ImageMissing}
 		var err error
 		finished, err = write(a.Store, func(w *store.Writer) (*Attempt, error) {
 			x, err := Finish(w, id, input.Lease, input.Conclusion, input.Details, info, at)
