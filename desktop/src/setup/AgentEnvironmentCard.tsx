@@ -102,6 +102,14 @@ export function AgentEnvironmentCard({ focusElement }: { focusElement?: string }
   }, [focused, loaded, focusElement]);
 
   const data = status.data;
+  // What a login waits for while its tool is not in the environment. Where no
+  // build can start, the login itself tells the reason.
+  const buildHint =
+    data?.snapshot.state === "building"
+      ? "loginAfterBuild"
+      : data && environmentBuildable(data)
+        ? "loginNeedsBuild"
+        : undefined;
   const snapshot = data?.snapshot;
   const failureDetail = snapshot?.state === "failed" ? snapshot.detail : "";
   const buildOutput =
@@ -352,9 +360,8 @@ export function AgentEnvironmentCard({ focusElement }: { focusElement?: string }
                   <CliTerms tool={tool} />
                   <ToolLogin
                     tool={tool}
-                    building={
-                      data.snapshot.state === "building" &&
-                      Boolean(data.snapshot.waiting_tools?.includes(tool.name))
+                    waitHint={
+                      data.snapshot.waiting_tools?.includes(tool.name) ? buildHint : undefined
                     }
                   />
                 </div>
@@ -531,7 +538,13 @@ function DeleteToolLogin({ tool }: { tool: EnvironmentToolStatus }) {
 }
 
 /** One tool's login on this device, with the command that performs it. */
-function ToolLogin({ tool, building }: { tool: EnvironmentToolStatus; building: boolean }) {
+function ToolLogin({
+  tool,
+  waitHint,
+}: {
+  tool: EnvironmentToolStatus;
+  waitHint?: "loginAfterBuild" | "loginNeedsBuild";
+}) {
   const { t } = useTranslation();
   const machine = useServerMachineLabel();
   const queryClient = useQueryClient();
@@ -621,7 +634,7 @@ function ToolLogin({ tool, building }: { tool: EnvironmentToolStatus; building: 
       </Group>
       {resultKey && saved}
       <Group gap="xs">
-        <BrowserToolLogin tool={tool.name} disabled={building} />
+        <BrowserToolLogin tool={tool.name} disabled={Boolean(waitHint)} />
         {tool.usage_supported && (
           <Button
             size="compact-xs"
@@ -644,11 +657,9 @@ function ToolLogin({ tool, building }: { tool: EnvironmentToolStatus; building: 
             {t("setup.intelligence.environment.errorDetails")}
           </Button>
         )}
-        {(building || tool.usage_supported) && (
+        {(waitHint || tool.usage_supported) && (
           <Text size="xs" c="dimmed">
-            {t(
-              `setup.intelligence.environment.${building ? "loginAfterBuild" : "loginRecheckHint"}`,
-            )}
+            {t(`setup.intelligence.environment.${waitHint ?? "loginRecheckHint"}`)}
           </Text>
         )}
       </Group>

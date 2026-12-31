@@ -96,6 +96,7 @@ en:
   snapshot:
     next_retry: "Next automatic build: %{time}"
     missing: "The agent environment is missing on this device."
+    build_first: "Build the environment with `%{command}` first, then try again."
     stale: "The agent environment on this device is older than the declaration."
     building: "The agent environment is being built on this device; try again when it is ready."
     failed: "The agent environment failed to build on this device: %{detail}"
