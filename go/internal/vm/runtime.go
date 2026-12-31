@@ -29,6 +29,10 @@ type Runtime struct {
 var opened struct {
 	sync.Mutex
 	home string
+	// The SDK uses this home even between Runtime instances. Retain the
+	// initial volume listing's pool so GC cannot close the last connection
+	// and unlink SQLite's WAL index during the next call's file checks.
+	catalog msb.Context
 }
 
 // OpenBuilder opens a runtime for snapshot builds. The SDK's registry
@@ -76,16 +80,24 @@ func Open(ctx context.Context, home string, files fs.FS) (*Runtime, error) {
 	if err := os.Chmod(home, 0o700); err != nil {
 		return nil, failure("not_placed", err, "home", home)
 	}
-	info, err := msb.ConfiguredContext()
-	if err == nil && info.Kind() != msb.ContextLocal {
-		err = failure("backend_not_local", nil, "kind", string(info.Kind()))
+	catalog, err := msb.ConfiguredContext()
+	if err == nil && catalog.Kind() != msb.ContextLocal {
+		err = failure("backend_not_local", nil, "kind", string(catalog.Kind()))
 	}
 	if err != nil {
 		return nil, failure("not_placed", err, "home", home)
 	}
 	r := &Runtime{home: home}
 	removeExecLogs(home, slog.Default())
-	removeStaleDisks(ctx, sdkVolumes, r.volumes(), time.Now(), slog.Default())
+	store := sdkVolumes(func(ctx context.Context) ([]*msb.Volume, error) {
+		handles, err := catalog.Volumes().List(ctx)
+		// A cancelled open may never have initialized the new pool.
+		if err == nil {
+			opened.catalog = catalog
+		}
+		return handles, err
+	})
+	removeStaleDisks(ctx, store, r.volumes(), time.Now(), slog.Default())
 	return r, nil
 }
 

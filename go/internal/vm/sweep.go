@@ -83,47 +83,50 @@ type volumeStore struct {
 // booted leaves it crashed), and its disks are removed only with it.
 var endedStates = []msb.SandboxStatus{msb.SandboxStatusCreated, msb.SandboxStatusStopped, msb.SandboxStatusCrashed}
 
-// sdkVolumes are the volumes of the runtime the SDK is bound to.
-var sdkVolumes = volumeStore{
-	list: func(ctx context.Context) ([]storedVolume, error) {
-		handles, err := msb.ListVolumes(ctx)
-		volumes := make([]storedVolume, 0, len(handles))
-		for _, h := range handles {
-			if h.Kind() != msb.VolumeKindDisk || !ownDisk(h.Name()) {
-				continue
+func sdkVolumes(list func(context.Context) ([]*msb.Volume, error)) volumeStore {
+	return volumeStore{
+		list: func(ctx context.Context) ([]storedVolume, error) {
+			handles, err := list(ctx)
+			volumes := make([]storedVolume, 0, len(handles))
+			for _, h := range handles {
+				if h.Kind() != msb.VolumeKindDisk || !ownDisk(h.Name()) {
+					continue
+				}
+				info, err := h.Info(ctx)
+				if msb.IsKind(err, msb.ErrVolumeNotFound) {
+					continue
+				}
+				if err != nil {
+					return nil, err
+				}
+				if info.CreatedAt != nil {
+					volumes = append(volumes, storedVolume{h.Name(), true, *info.CreatedAt})
+				}
 			}
-			info, err := h.Info(ctx)
-			if msb.IsKind(err, msb.ErrVolumeNotFound) {
-				continue
-			}
+			return volumes, err
+		},
+		remove: msb.RemoveVolume,
+		status: func(ctx context.Context, name string) (msb.SandboxStatus, error) {
+			handle, err := msb.GetSandbox(ctx, name)
 			if err != nil {
-				return nil, err
+				return "", err
 			}
-			if info.CreatedAt != nil {
-				volumes = append(volumes, storedVolume{h.Name(), true, *info.CreatedAt})
-			}
-		}
-		return volumes, err
-	},
-	remove: msb.RemoveVolume,
-	status: func(ctx context.Context, name string) (msb.SandboxStatus, error) {
-		handle, err := msb.GetSandbox(ctx, name)
-		if err != nil {
-			return "", err
-		}
-		return handle.Status(ctx)
-	},
-	destroy: func(ctx context.Context, name string) error {
-		handle, err := msb.GetSandbox(ctx, name)
-		if err == nil {
-			err = handle.Destroy(ctx)
-		}
-		// As when its own process removes it: one that does not stop is killed.
-		if err != nil && !gone(err) && handle != nil {
-			err = handle.Destroy(ctx, msb.WithDestroyForce())
-		}
-		return err
-	},
+			return handle.Status(ctx)
+		},
+		destroy: destroySandbox,
+	}
+}
+
+func destroySandbox(ctx context.Context, name string) error {
+	handle, err := msb.GetSandbox(ctx, name)
+	if err == nil {
+		err = handle.Destroy(ctx)
+	}
+	// As when its own process removes it: one that does not stop is killed.
+	if err != nil && !gone(err) && handle != nil {
+		err = handle.Destroy(ctx, msb.WithDestroyForce())
+	}
+	return err
 }
 
 // removeStaleDisks removes the microVMs' disks older than staleAfter, which

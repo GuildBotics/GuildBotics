@@ -218,7 +218,11 @@ func Held(ctx context.Context) ([]string, error) {
 // boots the image whose manifest is manifest, without booting it; ""
 // removes the record.
 func SandboxReference(home, manifest string) error {
+	// Release unreferenced SDK contexts before the fixture's connection
+	// closes. The runtime must keep the same WAL index for the next sweep.
+	runtime.GC()
 	const script = `
+import os
 import sqlite3
 import sys
 
@@ -238,6 +242,11 @@ with sqlite3.connect(sys.argv[1]) as db:
         )
     else:
         db.execute("DELETE FROM sandbox WHERE name = ?", ("image-sweep-fixture",))
+shm = sys.argv[1] + "-shm"
+before = os.stat(shm)
+db.close()
+if not os.path.samestat(before, os.stat(shm)):
+    raise RuntimeError("the catalog WAL index changed before the next sweep")
 `
 	// Python on Windows installs no python3.
 	python := "python3"

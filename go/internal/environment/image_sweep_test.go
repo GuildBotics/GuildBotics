@@ -155,6 +155,13 @@ func sweepImages(ctx context.Context, c *vmtest.Checks, home, root string) {
 	must(vmtest.SandboxReference(home, running), "recording a running microVM")
 	must(r.SweepImages(ctx, indexed), "sweeping")
 	c.Expect(vmtest.Layer(home, runningLayer), "a running microVM's image went")
+
+	// A cancelled volume listing on a second open must not release the
+	// first runtime's catalog before the fixture closes its connection.
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	_, err = vm.Open(cancelled, home, vmtest.Bundle)
+	c.Expect(err == nil || errors.Is(err, context.Canceled), "reopening: %v", err)
 	must(vmtest.SandboxReference(home, ""), "removing the running microVM")
 	must(r.SweepImages(ctx, indexed), "sweeping")
 	c.Expect(!vmtest.Layer(home, runningLayer), "an image no microVM boots stays")
