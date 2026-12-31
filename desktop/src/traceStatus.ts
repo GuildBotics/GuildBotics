@@ -17,6 +17,7 @@ export function traceStatusColor(status: string): Tone {
 const TERMINAL_TRACE_STATUSES = new Set([
   "success",
   "failed",
+  "interrupted",
   "retry_scheduled",
   "abandoned",
   "incomplete",

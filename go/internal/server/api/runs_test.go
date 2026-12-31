@@ -416,7 +416,7 @@ func TestARunRecordsItsStartAndFailureAndReleasesItsPlace(t *testing.T) {
 			t.Fatalf("records %v %v", started, failed)
 		}
 		attributes, _ := started[0]["attributes"].(map[string]any)
-		if started[0]["source"] != "manual" || attributes["run.entry"] != "command" || attributes["server.instance_id"] != "instance" ||
+		if started[0]["source"] != "manual" || attributes["run.entry"] != "command" ||
 			!reflect.DeepEqual(started[0]["payload"], map[string]any{"command": "demo", "person": member}) {
 			t.Errorf("started %v", started[0])
 		}

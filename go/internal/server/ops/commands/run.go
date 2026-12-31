@@ -302,7 +302,7 @@ func (r *Runner) start(s Setting, request protocol.RunRequest, language string, 
 	label := work.Label
 	if label == "" {
 		label = request.Command
-		trace = trace.Attribute("run.entry", "command").Attribute("server.instance_id", s.InstanceID)
+		trace = trace.Attribute("run.entry", "command")
 	}
 	for key, value := range work.Attributes {
 		trace = trace.Attribute(key, value)
