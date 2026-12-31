@@ -55,8 +55,11 @@ function Remove-Account($account) {
 # SE_DACL_AUTO_INHERITED that Windows may set on a protected DACL.
 function Test-Protection($path, $sddl) {
     $acl = Get-Acl -LiteralPath $path
-    $actual = [Security.AccessControl.RawSecurityDescriptor]::new($acl.GetSecurityDescriptorBinaryForm(), 0)
-    $expected = [Security.AccessControl.RawSecurityDescriptor]::new($sddl)
+    # FileSystemSecurity canonicalizes explicit ACEs (including ordering
+    # peers by SID). Apply the same conversion to both descriptors.
+    $container = $acl -is [Security.AccessControl.DirectorySecurity]
+    $actual = [Security.AccessControl.CommonSecurityDescriptor]::new($container, $false, $acl.GetSecurityDescriptorBinaryForm(), 0)
+    $expected = [Security.AccessControl.CommonSecurityDescriptor]::new($container, $false, $sddl)
     if (-not $acl.AreAccessRulesProtected -or -not $actual.Owner.Equals($expected.Owner) -or
         $null -eq $actual.DiscretionaryAcl -or $actual.DiscretionaryAcl.Count -ne $expected.DiscretionaryAcl.Count) {
         return $false

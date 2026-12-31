@@ -25,6 +25,7 @@ $env:GUILDBOTICS_HUB_STORAGE = $null
 New-Item -ItemType Directory -Path $env:USERPROFILE | Out-Null
 $ownerOnly = "O:$($testSid)D:P(A;OICI;FA;;;$testSid)"
 Set-Protection $env:USERPROFILE $ownerOnly
+if (Test-Protection $env:USERPROFILE ($ownerOnly.Replace('FA', 'FR'))) { throw 'wrong access mask accepted' }
 # The same ACEs with either value of the AI flag must be accepted.
 if (-not (Test-Protection $env:USERPROFILE ($ownerOnly.Replace('D:P(', 'D:PAI(')))) { throw 'auto-inheritance flag' }
 if (Test-Protection $env:USERPROFILE ($ownerOnly.Replace("O:$testSid", 'O:SY'))) { throw 'wrong owner accepted' }
@@ -57,6 +58,10 @@ function Set-Acl {
     $global:machine.Changed++
     if ($global:machine.FailMarker -and $LiteralPath -eq $marker) { throw 'marker ACL failure' }
     Microsoft.PowerShell.Security\Set-Acl @PSBoundParameters
+    if (-not (Test-Protection $LiteralPath $sddl)) {
+        $readBack = (Get-Acl -LiteralPath $LiteralPath).Sddl
+        throw "ACL mismatch for $LiteralPath. Requested $sddl. Read $readBack"
+    }
 }
 function Assert-ServerProtection($path) {}
 function Test-LoadedConfig($service) { $true }
