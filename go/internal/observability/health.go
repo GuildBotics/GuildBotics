@@ -361,6 +361,7 @@ func anyEqStr(v any, s string) bool {
 func (s *SystemAlerts) apply(r any) {
 	person, trace := str(r, "person_id"), str(r, "trace_id")
 	payload := get(r, "payload")
+	command := firstNonEmpty(str(r, "command"), str(payload, "command"))
 	switch kind := str(r, "type"); kind {
 	case "diagnostics.completed", "verify.completed":
 		verify := kind == "verify.completed"
@@ -440,7 +441,6 @@ func (s *SystemAlerts) apply(r any) {
 				}
 			}
 		}
-		command := firstNonEmpty(str(r, "command"), str(payload, "command"))
 		code := "command_failed"
 		if rate {
 			code = "rate_limited"
@@ -455,7 +455,7 @@ func (s *SystemAlerts) apply(r any) {
 		s.open(code+":"+person+":"+command, code, "warning", r, person, command, "", trace, "", actions)
 	case "command.finished":
 		for k, a := range s.alerts {
-			if execution(k) && eqStr(a["person_id"], person) &&
+			if execution(k) && eqStr(a["person_id"], person) && eqStr(a["command"], command) &&
 				!(eqStr(a["code"], "rate_limited") && trace != "" && eqStr(a["trace_id"], trace)) {
 				delete(s.alerts, k)
 			}

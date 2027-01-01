@@ -46,7 +46,8 @@ type heartbeat struct {
 }
 
 type pendingSchedule struct {
-	schedule    *scheduled
+	line        string
+	rules       []*scheduled
 	at, readyAt time.Time
 }
 
@@ -64,8 +65,10 @@ type member struct {
 	scheduled                                             []*scheduled
 	scheduleRows                                          []any
 	scheduleProblem                                       string
+	savedSchedules                                        []byte
+	failedCommands                                        map[string]bool
 	routines                                              []string
-	pending                                               []pendingSchedule
+	pending                                               []*pendingSchedule
 	routineIndex                                          int
 	nextCheck, nextRoutine, nextRoutineCheck, patrolRetry time.Time
 	patrol, woken                                         bool
@@ -203,7 +206,7 @@ func (m *member) applySchedules(metadata map[string]any, now time.Time, startup 
 		}
 	}
 	m.scheduled, m.scheduleRows = next, rows
-	m.pending = slices.DeleteFunc(m.pending, func(p pendingSchedule) bool { return !slices.Contains(next, p.schedule) })
+	m.pending = slices.DeleteFunc(m.pending, func(p *pendingSchedule) bool { return !p.retained(next) })
 	return nil
 }
 
@@ -230,6 +233,7 @@ func (m *member) cycle(ctx context.Context, r *running, wake bool, local time.Ti
 	started := r.opts.Setting.Now()
 	settings := r.settings
 	if result, handled := m.instructions(ctx, r, now); handled {
+		m.lastSource = "routine"
 		return result
 	}
 	if settings.Scheduled && !now.Before(m.nextCheck) {
@@ -249,27 +253,25 @@ func (m *member) cycle(ctx context.Context, r *running, wake bool, local time.Ti
 			}
 			ready, err := schedule.ready(now)
 			if err != nil {
+				m.lastSource = "scheduled"
 				return failed
 			}
 			if ready {
-				m.pending = append(m.pending, pendingSchedule{schedule: schedule, at: now, readyAt: now})
+				m.enqueue(schedule, now)
 			}
 		}
+		m.checkpoint(r)
 	}
 	if settings.Scheduled {
-		i := slices.IndexFunc(m.pending, func(p pendingSchedule) bool {
-			return !now.Before(p.readyAt) && m.allowed(r, p.schedule.line, "scheduled")
+		i := slices.IndexFunc(m.pending, func(p *pendingSchedule) bool {
+			return !now.Before(p.readyAt) && m.allowed(r, p.line, "scheduled")
 		})
 		if i >= 0 {
 			pending := m.pending[i]
 			m.pending = slices.Delete(m.pending, i, i+1)
 			m.lastSource = "scheduled"
-			return m.runLine(ctx, r, pending.schedule.line, "scheduled", pending.at, func(result outcome) {
-				if (result == deferred || result == failedRepair) && slices.Contains(m.scheduled, pending.schedule) {
-					// Retry the same occurrence even if the schedule has advanced while it ran.
-					pending.readyAt = wallTime(r.opts.Setting.Now().Local()).Truncate(time.Minute).Add(time.Minute)
-					m.pending = append(m.pending, pending)
-				}
+			return m.runLine(ctx, r, pending.line, "scheduled", pending.at, func(result outcome) {
+				m.finishSchedule(r, pending, result)
 			})
 		}
 	}
@@ -358,7 +360,10 @@ func (m *member) cycle(ctx context.Context, r *running, wake bool, local time.Ti
 						settle(ctx, refusal)
 						return refusal
 					}
-					_, refusal := m.runCommand(ctx, r, work.Request, work.Work)
+					start, refusal := r.opts.Runner.StartWork(r.opts.Setting, work.Request, m.language, work.Work)
+					if refusal == nil {
+						_, refusal = start.Run(ctx)
+					}
 					// A competing run claimed the thread after selection. Leave the
 					// batch pending for ThreadBusy to gate on the next poll.
 					if !settled && (refusal == nil || !refusal.WorkBusy) {
@@ -407,35 +412,66 @@ func (m *member) submit(ctx context.Context, source string, run func(context.Con
 
 func (m *member) runLine(ctx context.Context, r *running, line, source string, at time.Time, finish func(outcome)) outcome {
 	words, err := splitCommand(line)
+	work := commands.Work{Source: source, Kind: line, Identity: m.slot(source, line, at),
+		Attributes: map[string]string{"service_run_id": r.id}}
 	if err != nil || len(words) == 0 {
-		name := "command"
+		work.InvalidLine = true
+		words = []string{"command"}
 		if raw := strings.Fields(line); len(raw) > 0 {
-			name = raw[0]
+			words[0] = raw[0]
 		}
-		work := commands.Work{Source: source, Kind: line, Identity: m.slot(source, line, at), InvalidLine: true}
-		return m.submit(ctx, source, func(ctx context.Context) outcome { return m.run(ctx, r, name, nil, work) }, finish)
-	}
-	if words[0] == TicketCommand {
+	} else if words[0] == TicketCommand {
 		result, _ := m.patrolWithFinish(ctx, r, source, at, words[1:], finish)
 		return result
+	} else {
+		trigger := wire.WorkflowInvocationTriggerTypeGeneric
+		if source == "scheduled" {
+			trigger = wire.WorkflowInvocationTriggerTypeScheduled
+			work.Interrupted = r.interrupted
+		}
+		work.Invocation = &wire.CommandRequestJsonInvocation{Command: words[0], PersonID: m.person,
+			Source: wire.WorkflowInvocationSource(source), TriggerType: trigger}
 	}
-	trigger := wire.WorkflowInvocationTriggerTypeGeneric
-	if source == "scheduled" {
-		trigger = wire.WorkflowInvocationTriggerTypeScheduled
-	}
-	work := commands.Work{Source: source, Kind: line, Identity: m.slot(source, line, at),
-		Attributes: map[string]string{"service_run_id": r.id},
-		Invocation: &wire.CommandRequestJsonInvocation{Command: words[0], PersonID: m.person,
-			Source: wire.WorkflowInvocationSource(source), TriggerType: trigger}}
-	return m.submit(ctx, source, func(ctx context.Context) outcome { return m.run(ctx, r, words[0], words[1:], work) }, finish)
+	return m.submitCommand(ctx, r, source, words[0], nil, func(context.Context) (*commands.Started, *commands.Refusal) {
+		return r.opts.Runner.StartWork(r.opts.Setting, protocol.RunRequest{Command: words[0], Person: &m.person, Args: words[1:]}, m.language, work)
+	}, finish)
 }
 
-func (m *member) run(ctx context.Context, r *running, name string, args []string, work commands.Work) outcome {
-	if r.opts.Runner == nil || r.opts.Runner.Guest == nil {
-		return deferred
-	}
-	_, refusal := m.runCommand(ctx, r, protocol.RunRequest{Command: name, Person: &m.person, Args: args}, work)
-	return m.disposition(ctx, r, name, refusal)
+// Send notices and update the command's failure streak on the worker, in
+// completion order, even when multiple occurrences are running together.
+func (m *member) submitCommand(ctx context.Context, r *running, source, name string, task *selectedTask, start func(context.Context) (*commands.Started, *commands.Refusal), finish func(outcome)) outcome {
+	var started *commands.Started
+	var refusal *commands.Refusal
+	return m.submit(ctx, source, func(ctx context.Context) outcome {
+		if r.opts.Runner == nil || r.opts.Runner.Guest == nil {
+			return deferred
+		}
+		started, refusal = start(ctx)
+		if refusal == nil {
+			_, refusal = started.Run(ctx)
+		}
+		result := m.disposition(ctx, r, name, refusal)
+		if task != nil && task.Repair && result == failed {
+			return failedRepair
+		}
+		return result
+	}, func(result outcome) {
+		if source == "scheduled" {
+			var id string
+			if started != nil {
+				id = started.ID()
+			}
+			if task != nil && result == failed && refusal != nil {
+				m.notify(ctx, r, task.Task, started, workNotice{source: source, id: id, reason: "failed",
+					comment: task.failureComment, summary: m.scheduledFailure(r, name, id, refusal)})
+			} else {
+				m.scheduledResult(ctx, r, name, started, id, refusal, result)
+			}
+		}
+		if finish != nil {
+			finish(result)
+		}
+	})
 }
 
 func (r *running) lastParticipation(person string) *config.Mapping {
@@ -445,14 +481,6 @@ func (r *running) lastParticipation(person string) *config.Mapping {
 		}
 	}
 	return nil
-}
-
-func (m *member) runCommand(ctx context.Context, r *running, request protocol.RunRequest, work commands.Work) (commands.Ran, *commands.Refusal) {
-	start, refusal := r.opts.Runner.StartWork(r.opts.Setting, request, m.language, work)
-	if refusal != nil {
-		return commands.Ran{}, refusal
-	}
-	return start.Run(ctx)
 }
 
 func (m *member) disposition(ctx context.Context, r *running, name string, refusal *commands.Refusal) outcome {
@@ -497,14 +525,8 @@ func (m *member) patrolWithFinish(ctx context.Context, r *running, source string
 			finish(result)
 		}
 	} else if task != nil {
-		result = m.submit(ctx, source, func(ctx context.Context) outcome {
-			_, refusal := m.runTicket(ctx, r, task, source, at, protocol.RunRequest{Command: TicketCommand, Person: &m.person, Args: args})
-			result := m.disposition(ctx, r, TicketCommand, refusal)
-			if task.Repair && result == failed {
-				// Failed repairs count as attempts but do not stop the worker.
-				return failedRepair
-			}
-			return result
+		result = m.submitCommand(ctx, r, source, TicketCommand, task, func(ctx context.Context) (*commands.Started, *commands.Refusal) {
+			return m.prepareTicket(ctx, r, task, source, at, protocol.RunRequest{Command: TicketCommand, Person: &m.person, Args: args})
 		}, func(result outcome) {
 			if result == deferred {
 				delete(m.attempted, task.URL)
@@ -523,8 +545,13 @@ func (m *member) patrolWithFinish(ctx context.Context, r *running, source string
 		} else {
 			m.attempted[task.URL] = true
 		}
-	} else if finish != nil {
-		finish(result)
+	} else {
+		if source == "scheduled" {
+			m.scheduledResult(ctx, r, TicketCommand, nil, "", nil, succeeded)
+		}
+		if finish != nil {
+			finish(result)
+		}
 	}
 	if exhausted {
 		clear(m.attempted)
@@ -534,8 +561,9 @@ func (m *member) patrolWithFinish(ctx context.Context, r *running, source string
 
 type selectedTask struct {
 	*branvil.Task
-	work   ticketWork
-	direct *directInput
+	work           ticketWork
+	direct         *directInput
+	failureComment string
 	// limited is whether starting it takes a place under the ticket limit.
 	limited bool
 }
@@ -646,6 +674,8 @@ func (m *member) nextTask(ctx context.Context, r *running, source string) (*sele
 	mentions := runhistory.Mentions(m.person, records)
 	var rateLimited bool
 	all = slices.DeleteFunc(all, func(t branvil.Task) bool { return m.attempted[t.URL] || mentions.Processed(&t) })
+	// Another candidate may still run. If none does, keep the slot on an outage.
+	var outage error
 candidates:
 	for i, candidate := range all {
 		fresh, err := store.MemberRecords(m.person)
@@ -659,7 +689,7 @@ candidates:
 			}
 		}
 		if err != nil {
-			if service, ok := errors.AsType[*base.ServiceError](err); ok && service.IsUnavailable() {
+			if selectionDeferred(ctx, err) {
 				return nil, false, err
 			}
 			m.attempted[candidate.URL] = true
@@ -668,8 +698,11 @@ candidates:
 		if task == nil || runhistory.Mentions(m.person, fresh).Processed(task) {
 			continue
 		}
-		work := m.ticketWork(ctx, r.opts.Setting.Workspace, task)
-		if work.kind == "" {
+		work, err := m.ticketWork(ctx, r.opts.Setting.Workspace, task)
+		if err != nil {
+			if selectionDeferred(ctx, err) {
+				outage = err
+			}
 			continue
 		}
 		if r.opts.Runner != nil && r.opts.Runner.Boundary != nil {
@@ -686,7 +719,9 @@ candidates:
 			}
 		}
 		if task.TriggerReason == "pull_request_review_limit" {
-			m.reviewLimit(ctx, r, task)
+			if err := m.reviewLimit(ctx, r, task); err != nil {
+				outage = err
+			}
 			continue
 		}
 		limited := !task.Repair && source != "manual" && task.TriggerReason == "ready_lane"
@@ -697,6 +732,9 @@ candidates:
 			reason, err := m.ticketWait(ctx, r, task.URL)
 			if err != nil {
 				r.opts.Setting.Log.Warn("cannot check ticket limits", "person", m.person, "error", err)
+				if selectionDeferred(ctx, err) {
+					outage = err
+				}
 				continue
 			}
 			if reason != "" {
@@ -706,24 +744,31 @@ candidates:
 		}
 		return &selectedTask{Task: task, work: work, limited: limited}, i == len(all)-1, nil
 	}
-	return nil, true, nil
+	return nil, true, outage
+}
+
+func selectionDeferred(ctx context.Context, err error) bool {
+	service, ok := errors.AsType[*base.ServiceError](err)
+	return ctx.Err() != nil || ok && service.IsUnavailable()
 }
 
 func (m *member) selectionFailed(ctx context.Context, r *running, source string, err error) outcome {
 	r.opts.Setting.Log.Warn("could not select work", "person", m.person, "error", err)
 	trace := observability.OpenTrace(r.opts.Setting.Recorder.Diagnostics(r.opts.Setting.Workspace), source).
 		Attribute("service_run_id", r.id)
-	_, _ = observability.RunCommand(ctx, trace, TicketCommand, m.person, func(context.Context) (struct{}, error) {
-		_, failure := r.opts.Runner.SelectionFailure(r.opts.Setting, m.language, err)
-		return struct{}{}, failure
+	refusal, _ := observability.RunCommand(ctx, trace, TicketCommand, m.person, func(context.Context) (*commands.Refusal, error) {
+		return r.opts.Runner.SelectionFailure(r.opts.Setting, m.language, err)
 	})
-	if service, ok := errors.AsType[*base.ServiceError](err); ok && service.IsUnavailable() {
+	if selectionDeferred(ctx, err) {
 		return deferred
+	}
+	if source == "scheduled" {
+		m.scheduledResult(ctx, r, TicketCommand, nil, trace.ID(), refusal, failed)
 	}
 	return failed
 }
 
-func (m *member) reviewLimit(ctx context.Context, r *running, task *branvil.Task) {
+func (m *member) reviewLimit(ctx context.Context, r *running, task *branvil.Task) error {
 	trace := observability.OpenTrace(r.opts.Setting.Recorder.Diagnostics(r.opts.Setting.Workspace), "review_limit").
 		Person(m.person).Command("pull_request_review_limit").Attribute("target.url", task.URL).Attribute("target.kind", "pull_request")
 	count := uint32(0)
@@ -733,6 +778,7 @@ func (m *member) reviewLimit(ctx context.Context, r *running, task *branvil.Task
 	payload := map[string]any{"run_id": trace.ID(), "count": count,
 		"pull_request": map[string]any{"url": task.URL, "label": task.Label, "title": task.Title}}
 	started := base.FormatRFC3339(r.opts.Setting.Now().UTC())
+	var outage error
 	trace.ReviewLimit(payload, func() {
 		changed, err := m.code.ConvertPullToDraft(ctx, task.URL)
 		if !changed && err == nil {
@@ -740,7 +786,8 @@ func (m *member) reviewLimit(ctx context.Context, r *running, task *branvil.Task
 		}
 		key, reason := "review_limit_reached", base.ReasonReviewLimit
 		if err != nil {
-			if service, ok := errors.AsType[*base.ServiceError](err); ok && service.IsUnavailable() {
+			if selectionDeferred(ctx, err) {
+				outage = err
 				trace.Event("review_limit.deferred", payload)
 				return
 			}
@@ -784,6 +831,7 @@ func (m *member) reviewLimit(ctx context.Context, r *running, task *branvil.Task
 				setting.Log.Warn("cannot record review limit hold", "error", err)
 			}
 		}
-		m.notify(ctx, r, task, nil, trace.ID(), string(reason), comment, body, nil)
+		m.notify(ctx, r, task, nil, workNotice{source: "review_limit", id: trace.ID(), reason: string(reason), comment: comment, body: body})
 	})
+	return outage
 }

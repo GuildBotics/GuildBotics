@@ -1197,6 +1197,7 @@ function ServicePage() {
           <ServiceError title={t("service.ticketLoadError")} error={loadProblem} />
           <NumberInput
             label={t("overview.maxConsecutiveErrors")}
+            description={t("overview.maxConsecutiveErrorsDescription")}
             min={1}
             max={20}
             step={1}

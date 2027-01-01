@@ -550,6 +550,7 @@ describe("Service Runtime screen", () => {
     await user.clear(interval);
     await user.type(interval, "30");
     const maxErrors = screen.getByRole("textbox", { name: t("overview.maxConsecutiveErrors") });
+    expect(maxErrors).toHaveAccessibleDescription(t("overview.maxConsecutiveErrorsDescription"));
     await user.clear(maxErrors);
     await user.type(maxErrors, "7");
 

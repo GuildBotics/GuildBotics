@@ -186,7 +186,10 @@ func (m *member) instructionTask(ctx context.Context, r *running, h branvil.RunH
 			}
 		}
 	}
-	work := m.ticketWork(ctx, r.opts.Setting.Workspace, task)
+	work, err := m.ticketWork(ctx, r.opts.Setting.Workspace, task)
+	if err != nil {
+		return nil, "", err
+	}
 	if work.kind != i.Kind || work.subject != i.URL {
 		return nil, "owner", nil
 	}

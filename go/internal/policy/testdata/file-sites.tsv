@@ -510,6 +510,7 @@ device	go/internal/server/ops/memberruns/hub.go Hub.flush base.AtomicWrite x1
 image	go/internal/server/ops/memberruns/hub.go Hub.preparationImages path x1
 device	go/internal/server/ops/memberruns/hub.go Open base.ReadIfPresent x1
 image	go/internal/server/ops/memberruns/hub.go cacheMembers path x1
+managed	go/internal/server/ops/scheduler/schedules.go schedulePath path x1
 device	go/internal/server/ops/scheduler/service.go Service.Start filepath.EvalSymlinks x1
 device	go/internal/server/ops/scheduler/service.go Service.Start os.ReadFile x1
 managed	go/internal/server/ops/scheduler/settings.go SettingsPath path x1

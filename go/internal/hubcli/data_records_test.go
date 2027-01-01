@@ -119,6 +119,7 @@ func TestHubDataChecksSavedRecordKinds(t *testing.T) {
 		{"local/member_git/member/checkouts/record.json", "null", "invalid type"},
 		{"local/member_git/member/runner-checkouts/slot/record.json", "null", "invalid type"},
 		{"local/service.yml", "routine_interval_minutes: 0", "invalid service settings values"},
+		{"local/schedules/fixture.json", "{}", "invalid schedule state"},
 		{"local/agent-runtime/conversations/member/adapter/work.json", `{"version":2}`, "conversation record version"},
 		{"local/services/chat/channel.jsonl", `{"message_id":"message","occurred_at":"2026-12-13T00:00:00Z"}` + "\n{@\n", "line 2: Invalid JSON syntax near byte"},
 		{"local/chat-receivers/record.json", "{}", "requires state and checked_at"},

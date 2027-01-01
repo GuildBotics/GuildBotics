@@ -25,15 +25,16 @@ type field struct {
 func (f field) has(n int) bool { return f.values&(1<<n) != 0 }
 
 type scheduled struct {
-	line, spec    string
-	fields        [5]field
-	random        [5]*interval
-	boundary, due time.Time
-	executed      bool
+	line, spec, key string
+	unsettled       []time.Time
+	fields          [5]field
+	random          [5]*interval
+	boundary, due   time.Time
+	executed        bool
 }
 
 func parseSchedule(line, spec string, now time.Time) (scheduled, error) {
-	s := scheduled{line: line, spec: spec}
+	s := scheduled{line: line, spec: spec, key: scheduleKey(line + "\x00" + spec)}
 	parts := strings.Fields(strings.ToUpper(spec))
 	if len(parts) != len(s.fields) {
 		return s, fmt.Errorf("exactly 5 fields required")
@@ -252,14 +253,16 @@ func (s *scheduled) sample(t time.Time) (time.Time, error) {
 }
 
 func (s *scheduled) ready(now time.Time) (bool, error) {
-	if !s.executed && !now.Before(s.due) {
-		s.executed = true
-		return true, nil
+	if s.executed && !now.Before(s.boundary) {
+		if err := s.advance(s.boundary); err != nil {
+			return false, err
+		}
 	}
-	if !now.Before(s.boundary) {
-		return false, s.advance(s.boundary)
+	if s.executed || now.Before(s.due) {
+		return false, nil
 	}
-	return false, nil
+	s.executed = true
+	return true, nil
 }
 
 func wallTime(t time.Time) time.Time {

@@ -61,10 +61,7 @@ func (r *Runner) codeHost() *branvil.App {
 // registeredCall answers a registered run's operation. What it changes
 // upstream is on the run's record, whether or not it succeeds.
 func (t *turns) registeredCall(ctx context.Context, args jsontext.Value) (any, *host.CallError) {
-	var req struct {
-		Operation string         `json:"operation"`
-		Arguments jsontext.Value `json:"arguments"`
-	}
+	var req wire.RegisteredArgumentsJson
 	app := t.started.runner.codeHost()
 	if t.registered == nil || app == nil {
 		return nil, host.Refused(base.T(t.lang, "app_api.errors.host_call_unsupported"))

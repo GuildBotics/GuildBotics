@@ -25,6 +25,10 @@ from guildbotics.intelligences.agent_runtime.models import (
     ConversationRecord,
     ResumePolicy,
 )
+from guildbotics.runtime.member_service import HostCallError as HostCallError
+from guildbotics.runtime.member_service import (
+    MemberCommandResult as MemberCommandResult,
+)
 from guildbotics.runtime.workflow_invocation import WorkflowInvocation
 from guildbotics.utils.correlation import SpanContext
 from guildbotics.utils.fileio import RESOLVED_GUEST_ENV as RESOLVED_GUEST_ENV
@@ -39,19 +43,6 @@ COMMAND_ENV = "GUILDBOTICS_COMMAND"
 TURN_WORKING_DIRECTORY = "working_directory"
 #: The variable a turn's provider reads the member broker's token from.
 MEMBER_BROKER_TOKEN_ENV = "GUILDBOTICS_MEMBER_BROKER_TOKEN"
-
-
-class HostCallError(Exception):
-    """A call the host refused (``category`` ``refused``), could not be
-    reached for (``unavailable``: the command's grant ended with it), or that
-    failed there; the message is fit to show."""
-
-    def __init__(
-        self, category: str, message: str, details: Mapping[str, Any] | None = None
-    ) -> None:
-        super().__init__(message)
-        self.category = category
-        self.details = dict(details or {})
 
 
 @dataclass(frozen=True, slots=True)
@@ -313,14 +304,6 @@ class ChangedFile(TypedDict):
 CLIENT_INFO = {"name": "guildbotics", "title": "GuildBotics", "version": "1"}
 
 
-class MemberCommandResult(BaseModel):
-    """The exit code and streams of one member invocation."""
-
-    exit_code: int
-    stdout: str
-    stderr: str
-
-
 class Unpacked(TypedDict):
     """Where a download was written, as its reader reports it."""
 
@@ -440,6 +423,13 @@ class MemberArguments(BaseModel):
     stdin: str = ""
 
 
+class RegisteredArguments(BaseModel):
+    """The host reads these fields and Branvil checks each operation's arguments."""
+
+    operation: str
+    arguments: Any = None
+
+
 class AcquireInferenceArguments(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -463,4 +453,5 @@ HOST_ARGUMENTS = {
     "record": RecordArguments,
     "required_io": RequiredIoArguments,
     "member": MemberArguments,
+    "registered": RegisteredArguments,
 }
